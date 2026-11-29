@@ -2569,6 +2569,7 @@ export const RU: Record<string, string> = {
   "Click the second width face, then the second tab face.": "Щёлкните вторую грань ширины, затем вторую грань выступа.",
   "Pick a flat face.": "Выберите плоскую грань.",
   "Pick a flat face parallel to the first one (Alt+click again for the next face).": "Выберите плоскую грань, параллельную первой (Alt+щелчок ещё раз — следующая грань).",
+  "That is the side of a member: pick its end face.": "Это боковая грань элемента: выберите его торцевую грань.",
   "Display State": "Состояние отображения",
   "Display states": "Состояния отображения",
   "Add display state": "Добавить состояние отображения",
