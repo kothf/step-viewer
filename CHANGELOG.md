@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.783.0] - 2026-11-29
+## [1.784.0] - 2026-11-29
 
 ### Fixed
 
@@ -17,6 +17,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Hands-on tests of the material library and mass properties (`tests/human/materials.mjs`: search, keyboard, apply and undo, mass and moments of a block, My materials new/copy/delete/export/import, colour, override, save and open, Russian, a STEP file's Mass page) and of Smart measure (`tests/human/measure.mjs`: faces, edges, circles, cylinders, vertices, distances, angles, pitch, pin, delete, whole part, units, copy, associative depth, the D/A/B tools). Test list in the project files `tests/materials-measure-tests.md`.
+
+## [1.783.0] - 2026-11-29
+
+### Added
+
+- Assemblies: mates take more than flat and cylindrical faces. A click close to an edge picks the edge (a straight edge works as a line, a round edge as a circle with its axis and centre), close to a corner the vertex, and conical faces (their axis) and spherical faces (their centre) are taken too. The Mate panel's Origin row puts the component's own XY, YZ or ZX plane, X, Y or Z axis or origin point in place of the last pick. The mate types offered follow: a vertex or a component origin point takes Coincident, Distance and Limit distance; a sphere also Tangent and Concentric; an edge against a face starts with Coincident. A round edge coincident with a face lies in it.
+- Hands-on tests `tests/human/mates3.mjs` (a vertex with a component's origin point, an origin axis with a hole, a round edge on a face) and unit tests `tests/unit/mateRefs.test.ts`.
+- Hands-on tests `tests/human/mates4.mjs` (angle, perpendicular, tangent, parallel, lock, limit angle, symmetric, width, slot, hinge, screw, gear, collision detection while dragging, mates kept after the part is made longer) and `tests/human/motion2.mjs` (linear motor, exploded view, camera and appearance tracks, several studies, interference with a placement track, video/GIF/frames, a motor driving a gear mate, undo of a study change).
+
+### Fixed
+
+- Assemblies: a Hinge mate between a pin and a hole whose flat faces both face the same way (a pin dropped in with its top flush) could not be solved; its faces now touch the nearer way round, and Aligned / Anti-aligned (and Flip mate alignment) work on a hinge as on a coincident mate.
+- Assemblies: Width and Slot mates took a second face that is not parallel to the first (an Alt+click behind a face often lands on the bottom) and centred the part on a meaningless plane; such a face is now refused with a message, and the next Alt+click goes on to the face behind it.
 
 ## [1.782.0] - 2026-11-29
 
@@ -5259,7 +5272,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.783.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.784.0...HEAD
+[1.784.0]: https://github.com/kothf/step-viewer/compare/v1.783.0...v1.784.0
 [1.783.0]: https://github.com/kothf/step-viewer/compare/v1.782.0...v1.783.0
 [1.782.0]: https://github.com/kothf/step-viewer/compare/v1.781.0...v1.782.0
 [1.781.0]: https://github.com/kothf/step-viewer/compare/v1.780.0...v1.781.0
