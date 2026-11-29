@@ -104,3 +104,17 @@ test("AT-PRT-1: turned off the grid's axes (cells cut by the skin's edge and the
   const ratio = run(settings(20)).maxU / run().maxU;
   assert.ok(Math.abs(ratio / want - 1) < 0.04, `printed/solid ${ratio.toFixed(4)} against ${want.toFixed(4)}`);
 });
+
+test("FR-PRT-011: what fails first, and the printed mass", async () => {
+  const { printCheck, bedFace } = await import("../../src/sim/print");
+  const s = settings(20), mat = { density: 1.24, sy: 50.8, sz: 37.6 };
+  // stress across the layers near the bond strength: the layers govern
+  const c = printCheck({ skin: 1000, core: 3000, skinVm: 20, coreVm: 0.5, bond: 30 }, s, mat);
+  assert.equal(c.governs, "bond");
+  assert.ok(Math.abs(c.bond! - 37.6 / 30) < 1e-12 && Math.abs(c.skin! - 50.8 / 20) < 1e-12);
+  assert.ok(Math.abs(c.mass - 1.24e-6 * (1000 + 0.2 * 3000)) < 1e-15);
+  assert.equal(c.bondEstimate, false);
+  // no bond strength: half the yield, said to be an estimate
+  assert.equal(printCheck({ skin: 1, core: 1, skinVm: 1, coreVm: 0, bond: 1 }, s, { density: 1, sy: 40 }).bondEstimate, true);
+  assert.deepEqual(bedFace([{ type: "plane", area: 4, normal: [0, 0, 1] }, { type: "plane", area: 4, normal: [0, 0, -1] }, { type: "cylinder", area: 9 }])!, { up: [0, 0, 1], face: 1 });
+});

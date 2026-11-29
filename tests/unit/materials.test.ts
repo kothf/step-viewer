@@ -210,3 +210,15 @@ test("My materials export and import (FR-MAT-001): round trip, replace by name, 
   assert.throws(() => mergeCustom(mine, "not json"), /NOT_MATERIALS/);
   assert.throws(() => mergeCustom(mine, "{\"a\": 1}"), /NOT_MATERIALS/);
 });
+
+test("printed materials carry their layer bond strength (FR-PRT-002)", () => {
+  for (const [n, sz] of [["PLA (3D printed)", 37.6], ["PETG (3D printed)", 30], ["ASA (3D printed)", 11], ["PC Blend (3D printed)", 21]] as const) {
+    const m = findMaterial(n)!;
+    assert.equal(m.sz, sz, n);
+    assert.ok(m.E && m.nu && m.sy && m.sz! < m.sy!, n);
+    assert.equal(resolveRef(toRef(m)).sz, sz);
+  }
+  assert.equal(findMaterial("PLA")!.sz, undefined);
+  assert.equal(validMaterial({ name: "x", density: 1, sz: -1 })!.sz, undefined);
+  assert.equal(validMaterial({ name: "x", density: 1, sz: 12 })!.sz, 12);
+});

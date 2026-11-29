@@ -351,3 +351,37 @@ export function bedGuess(tris: ArrayLike<number>, face?: ArrayLike<number>, name
   if (!best) return { up: [0, 0, 1] };
   return { up: [-best.n[0], -best.n[1], -best.n[2]], ...(best.name ? { bed: best.name } : {}) };
 }
+
+/**
+ * What fails first in a printed part (FR-PRT-011): safety factors of the solid skin (von Mises against the yield,
+ * else tensile, strength), the infill (its share of the strength) and the layer bond (tension across the layers
+ * against the bond strength), and the printed mass, kg. A factor is null where nothing is stressed or no strength is known.
+ */
+export interface PrintCheck { skin: number | null; core: number | null; bond: number | null; bondEstimate: boolean; governs: "skin" | "core" | "bond" | null; mass: number }
+
+export function printCheck(
+  pp: { skin: number; core: number; skinVm: number; coreVm: number; bond: number },
+  s: PrintSettings, mat: { density: number; sy?: number | null; su?: number | null; sz?: number | null },
+): PrintCheck {
+  const strength = mat.sy || mat.su || 0, b = bondStrength(s, mat);
+  const sf = (cap: number, v: number) => (cap > 0 && v > 1e-12 ? cap / v : null);
+  const skin = sf(strength, pp.skinVm), core = pp.core > 0 ? sf(strength * coreStrength(s), pp.coreVm) : null, bond = sf(b.v, pp.bond);
+  let governs: PrintCheck["governs"] = null, lo = Infinity;
+  for (const [k, v] of [["skin", skin], ["core", core], ["bond", bond]] as const) if (v != null && v < lo) { lo = v; governs = k; }
+  return { skin, core, bond, bondEstimate: b.estimate, governs, mass: mat.density * 1e-6 * (pp.skin + coreDensity(s) * pp.core) };
+}
+
+/** The largest flat face as the bed (its outward normal points down), on equal areas the one facing most nearly −Z. */
+export function bedFace(faces: { type: string; area: number; normal?: number[] }[]): { up: [number, number, number]; face: number } | null {
+  let best = -1;
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i];
+    if (f.type !== "plane" || !f.normal) continue;
+    if (best < 0) { best = i; continue; }
+    const b = faces[best];
+    if (f.area > b.area * (1 + 1e-6) || (f.area > b.area * (1 - 1e-6) && f.normal[2] < b.normal![2] - 1e-6)) best = i;
+  }
+  if (best < 0) return null;
+  const n = faces[best].normal!;
+  return { up: [-n[0] + 0, -n[1] + 0, -n[2] + 0], face: best };
+}
