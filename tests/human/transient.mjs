@@ -90,11 +90,14 @@ const r1seen = await pg.evaluate(() => window.__r1);
 if (!r1p) r1p = r1seen.map(x => x.t).find(x => /time/i.test(x)) ?? null;
 const r1back = r1seen.some((x, i) => i > 0 && Number.isFinite(x.v) && Number.isFinite(r1seen[i - 1].v) && x.v < r1seen[i - 1].v - 0.5);
 const r1lower = r1seen.some(x => /^[a-z]/.test(x.t));
+// a warm-up runs at most 2 steady passes first: every "Pass n of m" names the same m, at most 2
+const r1ms = new Set(r1seen.map(x => x.t.match(/Pass \d+ of (\d+)/)?.[1]).filter(Boolean).map(Number));
+const r1count = [...r1ms].every(m => m <= 2) && r1ms.size <= 1;
 if (await pg.isVisible('#st-sim button[data-a="simstop"]')) await pg.click('#st-sim button[data-a="simstop"]');
 await pg.waitForFunction(() => !window.__sv.sim.state().running, null, { timeout: 60000 });
 await pg.waitForTimeout(400);
 const r1 = await sim();
-check("R1", !!r1p && /Stepping in time/.test(r1p) && !r1back && !r1lower && (r1.error ? !r1.done : true), "the status line says Stepping in time with a bar that never goes back; Stop ends it", { progress: r1p, back: r1back, lower: r1lower, texts: [...new Set(r1seen.map(x => x.t))], error: r1.error, done: r1.done, frames: r1.transient?.times.length }, r1shot);
+check("R1", !!r1p && /Stepping in time/.test(r1p) && !r1back && !r1lower && r1count && (r1.error ? !r1.done : true), "the status line says Stepping in time with a bar that never goes back, the steady passes before it are counted once (at most 2); Stop ends it", { progress: r1p, passCounts: [...r1ms], back: r1back, lower: r1lower, texts: [...new Set(r1seen.map(x => x.t))], error: r1.error, done: r1.done, frames: r1.transient?.times.length }, r1shot);
 await solve();
 const base = await sim(), T = base.transient;
 const steps = await text('#sim-tree [data-v="tsteps"]');
