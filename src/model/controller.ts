@@ -3090,7 +3090,9 @@ export class ModelController {
     // Shift+D: breadcrumbs and the confirmation corner to the cursor (FR-SEL-009; D stays the distance tool).
     if (k === "d" && e.shiftKey && this.pointerIn && (document.getElementById("mc-crumbs") || this.mode.kind !== "none")) { stop(); this.crumbsToCursor(); return; }
     if (k === "escape" && this.mode.kind === "none") { this.hideCrumbs(); if (this.multi || this.pushFace != null) { this.multi = null; this.pushFace = null; this.drawDecor(); } }
-    if (k === "escape" && document.querySelector("#mc-sbar, #mc-cbar")) { stop(); this.hideShortcutBar(); return; }
+    if (k === "escape" && document.querySelector("#mc-sbar")) { stop(); this.hideShortcutBar(); return; }
+    // The context bar belongs to the face or edge just picked: one Esc drops both, so Smart measure's result clears too.
+    if (k === "escape" && document.querySelector("#mc-cbar")) { this.hideShortcutBar(); if (this.mode.kind !== "none") { stop(); return; } }
     if (k === "escape" && this.instant && this.mode.kind === "none" && !document.querySelector("#mc-menu:not([hidden])")) { stop(); this.hideInstant(); return; }
     const m = this.mode;
     // S: the shortcut bar at the cursor (CAD app habit, FR-UI-023).
@@ -11003,6 +11005,9 @@ export class ModelController {
   }
 
   massOverride() { return this.store?.doc.massOverride ?? null; }
+
+  /** The part's material (null = not specified), for the mass panel's note. */
+  partMaterial() { return this.store?.doc.material ?? null; }
 
   /** The open sketch's normal (Normal to). */
   sketchNormal(): V3 | null { const m = this.mode; return m.kind === "sketch" ? m.editor.frame.n : null; }

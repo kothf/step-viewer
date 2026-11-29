@@ -3849,6 +3849,14 @@ try {
     const camDir = await mp.evaluate(() => { const v = window.__sv.viewer; const d = v.camera.position.clone().sub(v.controls.target).normalize(); return [d.x, d.y, d.z].map(x => Math.round(x * 100) / 100); });
     const cbarGone = await mp.evaluate(() => !document.querySelector("#mc-cbar"));
     check(faceBar === "Sketch|Normal to|Edit sketch|Edit feature" && camDir.join() === "0,0,1" && cbarGone, `model 1.22: a flat face shows the context toolbar; Normal to turns the view (${faceBar}, ${camDir})`);
+    // 1.783: one Esc after a face pick clears Smart measure's result and the face's context bar together.
+    await mp.mouse.click(topF[0], topF[1]);
+    await mp.waitForTimeout(150);
+    const hadEsc = await mp.evaluate(() => !!window.__sv.state.live && !!document.querySelector("#mc-cbar"));
+    await mp.keyboard.press("Escape");
+    await mp.waitForTimeout(100);
+    const afterEsc = await mp.evaluate(() => ({ live: !!window.__sv.state.live, bar: !!document.querySelector("#mc-cbar") }));
+    check(hadEsc && !afterEsc.live && !afterEsc.bar, `model 1.784: one Esc clears the face pick's result and context bar (${hadEsc}, ${JSON.stringify(afterEsc)})`);
     await mp.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(1, -1, 0.8), false); v.fit(false); });
     const edgeP = await world([0, -30, 20]);
     await mp.mouse.click(edgeP[0], edgeP[1]);
@@ -20589,7 +20597,7 @@ try {
     const cv = await cp.evaluate(() => ({ v: window.__sv.model.last().props.volume, ok: window.__sv.model.last().statuses.every(s => s.ok), spots: (window.__sv.model.last().spots?.cv ?? []).filter(s => !s.key.startsWith("@")).map(s => [s.key, Math.round(s.p[0]), Math.round(s.p[1])]) }));
     check(cv.ok && Math.abs(cv.v - (120000 - 3 * Math.PI * 25 * 20)) < 1 && JSON.stringify(cv.spots.map(q => `${q[1]},${q[2]}`).sort()) === '["-10,-20","-10,20","10,0"]',
       `model 1.779: curve driven pattern round a circle, 4 equal with one skipped = 3 holes, instances a quarter turn apart (${JSON.stringify(cv)})`);
-    // model 1.784: a thin wall from an open line beside the block, then Extrude on an open sketch turns Thin on by itself.
+    // model 1.785: a thin wall from an open line beside the block, then Extrude on an open sketch turns Thin on by itself.
     await cp.evaluate(() => window.__sv.model.store.change("Wall", doc => {
       doc.features = doc.features.filter(f => f.id === "s" || f.id === "x");
       const pt = (id, x, y) => ({ id, t: "point", x, y });
@@ -20605,7 +20613,7 @@ try {
     const auto = await cp.evaluate(() => { const m = window.__sv.model.mode(); return { sketch: m.draft?.sketch, thin: m.draft?.thin, open: !!document.querySelector('#mc-pm [data-k="thinOn"], #mc-pm input[data-k="thin"]') }; });
     await cp.click("#mc-cancel").catch(() => {});
     check(wall.ok && Math.abs(wall.v - (120000 + 600)) < 0.5 && auto.sketch === "o" && auto.thin?.t?.v === 2,
-      `model 1.784: a thin extrude of an open line is a 30 × 2 × 10 wall, and Extrude on an open chain starts with Thin on (${JSON.stringify({ wall, auto })})`);
+      `model 1.785: a thin extrude of an open line is a 30 × 2 × 10 wall, and Extrude on an open chain starts with Thin on (${JSON.stringify({ wall, auto })})`);
     await ctx.close();
   }
 } catch (err) {

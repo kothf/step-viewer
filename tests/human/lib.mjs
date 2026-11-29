@@ -34,7 +34,12 @@ export const idle = async pg => {
   await pg.waitForTimeout(150);
 };
 /** Screen point of a world point. */
-export const screenOf = (pg, p) => pg.evaluate(p => {
+export const screenOf = async (pg, p) => {
+  // a camera move still running (Normal to on a new sketch, a view button) would put the point elsewhere
+  await pg.waitForFunction(() => !window.__sv.viewer.animating, null, { timeout: 15000 }).catch(() => {});
+  return screenOfNow(pg, p);
+};
+const screenOfNow = (pg, p) => pg.evaluate(p => {
   const v = window.__sv.viewer, q = new (v.camera.position.constructor)(...p).project(v.camera), r = v.renderer.domElement.getBoundingClientRect();
   return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height];
 }, p);
