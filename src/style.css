@@ -1859,6 +1859,8 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .sim-probe i { position: absolute; left: -12px; bottom: -4px; width: 7px; height: 7px; border-radius: 50%; background: #111; border: 1.5px solid #fff; }
 .sim-probe button { width: 18px; height: 18px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; line-height: 1; }
 .sim-probe button:hover { background: var(--panel-2); color: var(--text); }
+.sim-probe.sim-hover { z-index: 5; pointer-events: none; padding: 1px 6px; border-color: var(--accent); box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); }
+.sim-probe.sim-hover i { background: var(--accent); }
 .sim-peak { padding-right: 6px; pointer-events: none; }
 .sim-peak.warn { border-color: var(--warn, #e8590c); pointer-events: auto; }
 .sim-peak.warn i { background: var(--warn, #e8590c); }

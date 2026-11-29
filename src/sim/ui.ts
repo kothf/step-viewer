@@ -155,7 +155,7 @@ const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "
 /** Commands of a bar group that sit in its ▾ menu (FLY_TITLE names the menu). */
 const MORE: Record<"sup" | "load" | "cool", string[]> = { sup: ["dirs", "elastic", "disp"], load: ["torque", "bearing", "remote", "hydro", "centrifugal", "temperature"], cool: ["radx", "chassis", "insul"] };
 const FLY_TITLE: Record<string, string> = { sup: "More supports", load: "More loads", cool: "More cooling conditions" };
-const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", "mode-structural": "σ", "mode-thermal": "℃", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
+const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
 /** A forced air condition's speed, m/s (from the fan when it has one). */
 const forcedSpeed = (f: ForcedAir) => (f.fan ? fanSpeed(f.fan.q, f.fan.a) : f.speed);
 /** The flow direction's label (+X…−Z), or the nearest. */
@@ -438,12 +438,15 @@ export class SimController {
     const lg = $("#sim-legend");
     lg.addEventListener("change", e => this.legendChange(e.target as HTMLInputElement));
     // the time slider moves the shown time as it is dragged
+    const cv = this.host.viewer.renderer.domElement;
+    cv.addEventListener("pointermove", e => this.hoverProbe(e));
+    cv.addEventListener("pointerleave", () => this.hideHover());
     lg.addEventListener("input", e => { const el = e.target as HTMLInputElement; if (el.dataset.k === "time") { this.stopPlay(); this.seek(Number(el.value), true); } });
     lg.addEventListener("click", e => {
       const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
-      if (a === "close") { this.plot.on = false; this.probing = false; this.showPlot(); this.renderAll(); }
-      else if (a === "probe") { this.probing = !this.probing; this.pathing = false; this.pathFirst = null; this.drawPath(); this.renderLegend(); }
-      else if (a === "path") { this.pathing = !this.pathing; this.pathFirst = null; this.probing = false; this.drawPath(); this.renderLegend(); }
+      if (a === "close") { this.plot.on = false; this.setProbing(false); this.showPlot(); this.renderAll(); }
+      else if (a === "probe") this.setProbing(!this.probing);
+      else if (a === "path") { this.pathing = !this.pathing; this.pathFirst = null; this.setProbing(false); this.drawPath(); this.renderLegend(); }
       else if (a === "noprobes") this.setProbes(t("Clear probes"), () => []);
       else if (a === "probecsv") this.exportProbes();
     else if (a === "gif") void this.recordGif().then(b => { if (b) toast(t("GIF saved"), "success"); });
@@ -734,7 +737,11 @@ export class SimController {
     return j && this.client.holds(j) ? j : 0;
   }
 
-  get active() { return !!this.edit || ((this.probing || this.pathing) && !!this.saved); }
+  /** Probing or drawing a path on the plot: the view's own hover marks keep out of the way. */
+  probingNow() { return (this.probing || this.pathing) && !!this.saved && !this.edit; }
+  /** The status bar's prompt while probing ("" when not). */
+  probeHint() { return this.probing && this.saved && !this.edit ? t(this.res?.passes.at(-1)?.thermal ? "click the model to pin the temperature at a point" : "click the model to pin the plotted value at a point") : ""; }
+    get active() { return !!this.edit || ((this.probing || this.pathing) && !!this.saved); }
 
   /** The mode shown of modal results: the picked one, else the first that is not a rigid-body motion. */
   private modeIndex(r: PassResult | undefined): number {
@@ -1046,6 +1053,7 @@ export class SimController {
     if (c === "solve") { void this.solve(); return; }
     if (c === "stop") { this.client.cancel(); return; }
     if (c === "report") { void this.report(); return; }
+    if (c === "probe") { this.probeCommand(); return; }
     if (c === "results") { this.plot.on = !this.plot.on; this.showPlot(); this.renderAll(); this.drawMarks(); return; }
     // a command of the other analysis than the open study's: the study of that kind used last, or a new one
     if (c !== "mat") this.useStudy(c === "fan" || isThermalType(c));
@@ -1390,7 +1398,7 @@ export class SimController {
 
   key(e: KeyboardEvent): boolean {
     if (!this.edit && this.pathing && this.saved && e.key === "Escape") { this.pathing = false; this.pathFirst = null; this.drawPath(); this.renderLegend(); return true; }
-    if (!this.edit && this.probing && this.saved && e.key === "Escape") { this.probing = false; this.renderLegend(); return true; }
+    if (!this.edit && this.probing && this.saved && e.key === "Escape") { this.setProbing(false); return true; }
     if (!this.edit) return false;
     if (e.key === "Escape") { this.cancel(); return true; }
     if (e.key === "Enter") { this.ok(); return true; }
@@ -2892,8 +2900,72 @@ export class SimController {
     if (at) this.setProbes(t("Probe"), list => [...list, at]);
   }
 
-  /** The point of the undeformed model under the pointer, on the plot. */
-  private plotPointAt(x: number, y: number): [number, number, number] | null {
+  /** The Probe command of the bar: shows the plot when hidden and turns probing on or off. */
+  private probeCommand() {
+    const r = this.res?.passes.at(-1);
+    if (!r || this.stale()) { toast(t("Solve the study first: a probe reads its results."), "warn"); return; }
+    if (r.modes) { toast(t("Mode shapes have no scale: probes read static and thermal results."), "warn"); return; }
+    if (!this.plot.on) { this.plot.on = true; this.showPlot(); this.drawMarks(); }
+    this.pathing = false; this.pathFirst = null; this.drawPath();
+    this.setProbing(!this.probing);
+    this.renderAll();
+  }
+
+  /** The bar's Probe button, beside Results. */
+  private probeButton(btn: (id: string, label: string, title: string, o?: { on?: boolean; dis?: boolean; why?: string }) => string, busy: boolean, thermal: boolean): string {
+    const r = this.res?.passes.at(-1), fresh = !!r && !this.stale();
+    const why = busy ? "" : !fresh ? t("Solve the study first") : r!.modes ? t("Mode shapes have no values to read") : "";
+    return btn("probe", t("Probe"), t(thermal ? "Click the result plot to read the temperature at a point" : "Click the result plot to read the stress, displacement or safety factor at a point"), { on: this.probing && fresh, dis: busy || !!why, why });
+  }
+
+  /** Turns probing on or off: the legend's and the bar's buttons, the cursor and the value under the pointer. */
+  private setProbing(on: boolean) {
+    if (this.probing === on) return;
+    this.probing = on;
+    if (on) { this.pathing = false; this.pathFirst = null; }
+    this.hideHover();
+    this.renderLegend();
+    this.renderBar();
+    window.dispatchEvent(new Event("sim-probing"));
+  }
+
+  private hoverEl: HTMLElement | null = null;
+  private hintWas = false;
+  private hoverAt: { x: number; y: number } | null = null;
+  private hoverFrame = 0;
+
+  /** While probing, the plotted value under the pointer, before it is pinned. */
+  private hoverProbe(e: PointerEvent) {
+    if (!this.probing || !this.saved || this.edit || e.buttons) { this.hideHover(); return; }
+    this.hoverAt = { x: e.clientX, y: e.clientY };
+    if (this.hoverFrame) return;
+    this.hoverFrame = requestAnimationFrame(() => {
+      this.hoverFrame = 0;
+      const at = this.hoverAt, hit = at && this.probing ? this.plotHit(at.x, at.y) : null, a = this.vals;
+      if (!at || !hit || !a) { this.hideHover(); return; }
+      const v = valueAt(a, { i: hit.i, w: hit.w, d: 0 });
+      if (!Number.isFinite(v)) { this.hideHover(); return; }
+      const [unit, f] = this.plotUnit();
+      if (!this.hoverEl) {
+        const el = this.hoverEl = document.createElement("div");
+        el.id = "sim-hoverval"; el.className = "sim-probe sim-hover"; el.setAttribute("aria-hidden", "true");
+        $("#viewport").appendChild(el);
+      }
+      const vp = $("#viewport").getBoundingClientRect();
+      this.hoverEl.innerHTML = `<i></i><span translate="no">${sig(v * f)}${unit ? ` ${esc(unit)}` : ""}</span>`;
+      this.hoverEl.style.left = `${at.x - vp.left}px`;
+      this.hoverEl.style.top = `${at.y - vp.top}px`;
+      this.hoverEl.hidden = false;
+    });
+  }
+
+  private hideHover() {
+    this.hoverAt = null;
+    if (this.hoverEl) this.hoverEl.hidden = true;
+  }
+
+  /** The plot triangle under the pointer (its three vertices) and the point's weights in it. */
+  private plotHit(x: number, y: number): { i: [number, number, number]; w: [number, number, number] } | null {
     const ov = this.overlay, v = this.host.viewer;
     if (!ov) return null;
     const r = v.renderer.domElement.getBoundingClientRect();
@@ -2906,11 +2978,15 @@ export class SimController {
     if (!h || !f) return null;
     const pa = ov.geometry.getAttribute("position"), P = (i: number) => new THREE.Vector3().fromBufferAttribute(pa, i);
     const w = THREE.Triangle.getBarycoord(ov.worldToLocal(h.point.clone()), P(f.a), P(f.b), P(f.c), new THREE.Vector3());
-    if (!w) return null;
+    return w ? { i: [f.a, f.b, f.c], w: [w.x, w.y, w.z] } : null;
+  }
+
+  /** The point of the undeformed model under the pointer, on the plot. */
+  private plotPointAt(x: number, y: number): [number, number, number] | null {
+    const h = this.plotHit(x, y), p0 = this.res?.mesh.pos;
+    if (!h || !p0) return null;
     // kept as a point of the undeformed model, so it is read again after every solve
-    const p0 = this.res?.mesh.pos;
-    if (!p0) return null;
-    return [0, 1, 2].map(c => w.x * p0[3 * f.a + c] + w.y * p0[3 * f.b + c] + w.z * p0[3 * f.c + c]) as [number, number, number];
+    return [0, 1, 2].map(c => h.w[0] * p0[3 * h.i[0] + c] + h.w[1] * p0[3 * h.i[1] + c] + h.w[2] * p0[3 * h.i[2] + c]) as [number, number, number];
   }
 
   // ---------- results along a path (FR-RES-031) ----------
@@ -4351,8 +4427,8 @@ export class SimController {
     const el = $("#sim-tools");
     if (cmTab() !== "simulation") return;
     const st = this.study(), busy = this.running;
-    const btn = (id: string, label: string, title: string, o: { on?: boolean; dis?: boolean } = {}) =>
-      `<button class="mc-b${o.on ? " on" : ""}" data-s="${id}" title="${esc(title)}"${o.on != null ? ` aria-pressed="${!!o.on}"` : ""}${o.dis ? " disabled" : ""}><span class="mc-i" aria-hidden="true">${ICON[id]}</span><span class="mc-l">${esc(label)}</span></button>`;
+    const btn = (id: string, label: string, title: string, o: { on?: boolean; dis?: boolean; why?: string } = {}) =>
+      `<button class="mc-b${o.on ? " on" : ""}" data-s="${id}" title="${esc(title)}"${o.on != null ? ` aria-pressed="${!!o.on}"` : ""}${o.dis ? ` disabled${o.why ? ` data-why="${esc(o.why)}"` : ""}` : ""}><span class="mc-i" aria-hidden="true">${ICON[id]}</span><span class="mc-l">${esc(label)}</span></button>`;
     const group = (label: string, inner: string) => `<div class="mc-g" role="group" aria-label="${esc(label)}">${inner}</div>`;
     const sep = `<div class="mc-sep"></div>`;
     // the less used commands of a group wait behind ▾, so the bar keeps its words (a CAD app's Fixtures ▾ / External Loads ▾)
@@ -4368,6 +4444,7 @@ export class SimController {
       + mode("mode-thermal", t("Thermal"), t("Thermal analysis: temperatures and heat flow"), thermal) + `</div>`;
     const solve = (busy ? btn("stop", t("Stop"), t("Stop the analysis")) : btn("solve", t("Solve"), t("Run the analysis"), { dis: !st }))
       + btn("results", t("Results"), t("Show or hide the result plot on the model"), { on: this.plot.on && !!this.res && !this.stale(), dis: !this.res || this.stale() })
+      + this.probeButton(btn, busy, thermal)
       + btn("report", t("Report"), t("Save the study and its results as a report"), { dis: busy || !this.res || this.stale() });
     if (thermal) {
       el.innerHTML = pick + sep + group(t("Study"), btn("newthermal", t("Thermal study"), t(asm ? "New thermal study: the temperatures of this assembly and where its heat goes" : TIP.newthermal), { dis: busy }) + (asm ? "" : btn("mat", t("Material"), t("The part's material: thermal conductivity"), { dis: busy })) + btn("ambient", t("Ambient"), t(TIP.ambient), { dis: busy }) + btn("transient", t("Over time"), t(TIP.transient), { dis: busy, on: !!(st?.kind === "thermal" && st.settings.transient) }))
@@ -5072,7 +5149,7 @@ export class SimController {
     const r = this.res?.passes.at(-1);
     const show = !!r && !!this.saved && !!this.host.doc();
     el.hidden = !show;
-    if (!show) { el.innerHTML = ""; $("#viewport").classList.remove("sim-probing"); return; }
+    if (!show) { el.innerHTML = ""; $("#viewport").classList.remove("sim-probing"); this.hideHover(); return; }
     const k = this.plot.kind, sf = k === "sf";
     const [unit, f] = this.plotUnit();
     const modes = r!.modes, mi = this.modeIndex(r);
@@ -5099,6 +5176,8 @@ export class SimController {
       + (this.probes.length ? `<button class="btn small" data-a="noprobes">${esc(t("Clear probes"))}</button><button class="btn small" data-a="probecsv" title="${esc(t("Save the probes' places and values as a CSV file"))}">${esc(t("Export CSV"))}</button>` : "") + `</div>`);
     if (this.pathing) el.insertAdjacentHTML("beforeend", `<p class="ana-note" data-v="pathhint">${esc(t(this.pathFirst ? "Click the end point of the path." : "Click the start point of the path."))}</p>`);
     if (modes && (this.probing || this.pathing)) { this.probing = false; this.pathing = false; }
+    if (!this.probing) this.hideHover();
+    if (this.probing !== this.hintWas) { this.hintWas = this.probing; window.dispatchEvent(new Event("sim-probing")); }
     $("#viewport").classList.toggle("sim-probing", this.probing || this.pathing);
   }
 

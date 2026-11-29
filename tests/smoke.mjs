@@ -16672,6 +16672,27 @@ try {
     const prOff = (await sim()).probing;
     check(pr.s.probing && pr.s.probes.length === 1 && Math.abs(pr.s.probes[0] / (0.354 * r1.maxU) - 1) < 0.06 && /^0[.,]1\d* mm$/.test(pr.label) && pr.clear && !prOff && !!(await sim()).study,
       `sim 1.609: a probe pins the plotted value at the clicked point; Esc ends probing (${JSON.stringify({ probes: pr.s.probes, tip: r1.maxU, label: pr.label, clear: pr.clear, prOff })})`);
+    // 1.780: the Simulation bar's Probe (beside Results) does the same: pressed while on, the value follows the pointer before a click pins it.
+    await mp.click("#cm-t-simulation");
+    await simCmd(mp, "probe");
+    p = await at("f1:end");
+    await mp.mouse.move(p.x + 3, p.y + 2);
+    await mp.waitForTimeout(150);
+    const bp = await mp.evaluate(() => ({ pressed: document.querySelector('#sim-tools [data-s="probe"]')?.getAttribute("aria-pressed"), hover: (() => { const h = document.querySelector("#sim-hoverval"); return h && !h.hidden ? h.textContent : ""; })() }));
+    await mp.mouse.click(p.x + 3, p.y + 2);
+    await mp.waitForTimeout(150);
+    const bpN = (await sim()).probes.length;
+    await mp.click('#sim-probes [data-rm="1"]');
+    await mp.keyboard.press("Escape");
+    await mp.waitForTimeout(100);
+    const bpOff = await mp.evaluate(() => ({ pressed: document.querySelector('#sim-tools [data-s="probe"]')?.getAttribute("aria-pressed"), hover: !!document.querySelector("#sim-hoverval:not([hidden])"), n: window.__sv.sim.state().probes.length }));
+    check(bp.pressed === "true" && /mm$/.test(bp.hover) && bpN === 2 && bpOff.pressed === "false" && !bpOff.hover && bpOff.n === 1,
+      `sim 1.780: the bar's Probe turns probing on, shows the value under the pointer, pins it on a click; × removes it and Esc ends probing (${JSON.stringify({ bp, bpN, bpOff })})`);
+    // the added and removed probe were two undo steps: take them back so the undo checks below start where they did
+    await mp.keyboard.press("Control+z");
+    await settle();
+    await mp.keyboard.press("Control+z");
+    await settle();
     // Report: the Simulation tab's Report asks for the format; the web page carries the set-up, the results, three pictures and the statement; the PDF opens.
     await mp.click("#cm-t-simulation");
     await mp.click('#sim-tools [data-s="report"]');
@@ -17472,7 +17493,7 @@ try {
     const b1 = await bar();
     const empty = await tp.evaluate(() => !!document.querySelector('#sim-tree .sim-empty [data-a="newthermal"]'));
     check(b0.on === "mode-structural" && b0.ids.includes("force") && b0.ids.includes("fixed") && !b0.ids.includes("heat") && b0.checked === 1 && !b0.wide && b0.words === 2
-      && b1.on === "mode-thermal" && b1.checked === 1 && !b1.wide && b1.bare.length === 0 && JSON.stringify(b1.ids) === JSON.stringify(["mode-structural", "mode-thermal", "newthermal", "mat", "ambient", "transient", "heat", "vheat", "hflux", "temp", "conv", "fan", "rad", "solve", "results", "report"]) && empty,
+      && b1.on === "mode-thermal" && b1.checked === 1 && !b1.wide && b1.bare.length === 0 && JSON.stringify(b1.ids) === JSON.stringify(["mode-structural", "mode-thermal", "newthermal", "mat", "ambient", "transient", "heat", "vheat", "hflux", "temp", "conv", "fan", "rad", "solve", "results", "probe", "report"]) && empty,
       `thermal 1.651: the Simulation bar has a Structural | Thermal switch; Thermal shows the thermal study's commands in place of supports and loads (${JSON.stringify({ b0, b1, empty })})`);
     // 8 W made in the whole bar (a thermal study is made on the way), the top face held at 30 °C
     await tp.click('#sim-tools [data-s="heat"]');
