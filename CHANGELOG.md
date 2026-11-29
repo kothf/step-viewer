@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.785.0] - 2026-11-29
+
+### Added
+
+- Thin walls from open sketches: Extrude and Revolve of an open line, arc or spline chain make a wall of the thin thickness on Side 1, Side 2 or centred, with every end condition (Up to face too). Extrude or Revolve started on an open chain turns Thin feature on by itself (2 mm), as other CAD apps do; before, the panel only said the profile was open.
+- A sketch dimension takes an equation the way other CAD apps write it: `=D1/2` in the Modify box (the leading `=` is dropped and the sketch's own dimension names work; it is stored as `D1@Sketch1/2`).
+- Hands-on tests of extrude and revolve end conditions, sketch entities, relations, dimensions and tools, and every surface command: `tests/human/extrude.mjs`, `sketch2.mjs`, `surface.mjs`, with the test list in the project files.
+
+### Fixed
+
+- Up to face: a click on the target face took the extrude's own sketch plane drawn over it.
+- Up to face ignored Thin feature on a closed profile (the result was a full prism).
+- Replace Face: the surface usually lies over the faces to replace, so every click took the surface. A click on the picked surface now takes the solid face behind it.
+
 ## [1.784.0] - 2026-11-29
 
 ### Fixed
@@ -5272,7 +5286,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.784.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.785.0...HEAD
+[1.785.0]: https://github.com/kothf/step-viewer/compare/v1.784.0...v1.785.0
 [1.784.0]: https://github.com/kothf/step-viewer/compare/v1.783.0...v1.784.0
 [1.783.0]: https://github.com/kothf/step-viewer/compare/v1.782.0...v1.783.0
 [1.782.0]: https://github.com/kothf/step-viewer/compare/v1.781.0...v1.782.0
