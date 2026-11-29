@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.786.0] - 2026-11-29
+
+### Added
+
+- Hands-on tests for sheet metal and weldments, which had none: `tests/human/sheetmetal.mjs`, `sheetmetal2.mjs`, `sheetmetal3.mjs` (base, edge, hem, miter, swept and lofted flanges, tab, corner relief, forming tools, tab and slot, unfold/fold, flatten, flat DXF, properties, convert, rip + insert bends, bend table, edit again, flat pattern drawing) and `weldments.mjs`, `weldments2.mjs`, `weldments3.mjs` (members, corner callouts, Locate profile, rotation, groups, weld gap, merge, undo in the panel, Trim/Extend face/body/end miter, end caps, gussets, fillet beads, custom profile, coped cut, the cut list dialog with stock bars and sub-weldments, a sketch change, suppress, save and reopen).
+
+### Fixed
+
+- Sheet metal: a ripped box with Insert Bends flattened into five bodies: the wall ends that lean through the thickness left thin wedges apart from the flat pattern. They are dropped now, so the flat pattern is one body.
+- Weldments: End Cap took any flat face, so a click into a tube's open end landed on its inner wall and capped it with a long plate. A member's side faces are now refused with a message; its end faces are taken as before.
+
 ## [1.785.0] - 2026-11-29
 
 ### Added
@@ -5286,7 +5297,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.785.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.786.0...HEAD
+[1.786.0]: https://github.com/kothf/step-viewer/compare/v1.785.0...v1.786.0
 [1.785.0]: https://github.com/kothf/step-viewer/compare/v1.784.0...v1.785.0
 [1.784.0]: https://github.com/kothf/step-viewer/compare/v1.783.0...v1.784.0
 [1.783.0]: https://github.com/kothf/step-viewer/compare/v1.782.0...v1.783.0

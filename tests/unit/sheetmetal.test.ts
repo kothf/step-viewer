@@ -1019,6 +1019,10 @@ test("sheet metal: rip the corners of a shelled box (FR-FT-120)", async () => {
   const fromIn = run(doc([...box, all, { ...ins, face: { name: "sh:off:e:start" } }]));
   assert.equal(fromIn.sheet!.bends.length, 4);
   assert.equal(fromIn.sheet!.panels.length, 5);
+  // The ripped box flattens into one body: the leaning wall ends left wedge chips apart in the flat pattern.
+  const flatBox = run(doc([...box, all, ins, flat]));
+  assert.equal(flatBox.props.bodies, 1);
+  close(flatBox.props.volume, run(doc([...box, all, ins])).props.volume, 0.01);
   // Errors: one-way rip on an outside edge, a zero gap.
   const bad = (f: SmRipFeature) => m.evaluate(doc([...box, f])).statuses.find(x => x.id === "r")!;
   assert.equal(bad(rip({ edges: [{ faces: ["e:side:sl1", "e:side:sl2"] }], side: "a" })).code, "E-SM-RIPSIDE");
