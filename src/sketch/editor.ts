@@ -2126,9 +2126,18 @@ export class SketchEditor {
     const lr = label.getBoundingClientRect();
     const value = dim.val.expr ?? (dim.t === "angle" ? trimNum((dim.val.v * 180) / Math.PI, 4) : trimNum(dim.val.v / u.mm, 6));
     // The sketch with the typed value, solved; an error key when it cannot be.
-    const tryValue = (text: string): { sk: SketchFeature; r: SolveResult } | { err: string; params?: Record<string, string | number> } | null => {
+    // "=D1/2" as in other CAD apps: a leading "=" is dropped and this sketch's own dimension names are written
+    // in full (D1@Sketch1), the way variables name them.
+    const vars = this.host.vars?.() ?? {};
+    const qualify = (text: string) => text.trim().replace(/^=\s*/, "").replace(/(^|[^@\w])([A-Za-z_]\w*)(?![\w@(])/g, (m, pre: string, n: string) =>
+      orig.dims.some(d => d.name === n && d.id !== dim.id) && !(n in vars) ? `${pre}${n}@${orig.name}` : m);
+    const tryValue = (raw: string): { sk: SketchFeature; r: SolveResult } | { err: string; params?: Record<string, string | number> } | null => {
+      const text = qualify(raw);
       let v: number;
-      try { v = evaluate(text, dim.t === "angle" ? "angle" : "length", dim.t === "angle" ? "deg" : this.host.unit().name, this.host.vars?.() ?? {}); }
+      // The sketch's own dimensions as they are now (the document may lag behind the open sketch).
+      const own: Record<string, number> = {};
+      for (const d of orig.dims) if (!d.driven) own[`${d.name}@${orig.name}`] = d.val.v;
+      try { v = evaluate(text, dim.t === "angle" ? "angle" : "length", dim.t === "angle" ? "deg" : this.host.unit().name, { ...vars, ...own }); }
       catch (err) { return { err: (err as ExprError).key ?? String(err), params: (err as ExprError).params }; }
       if (dim.t !== "angle" && !(v > 0)) return { err: "The value must be more than 0." };
       if (Math.abs(v - dim.val.v) < 1e-12 && (dim.val.expr ?? "") === (isPlain(text) ? "" : text.trim())) return null;

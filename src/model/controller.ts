@@ -119,6 +119,8 @@ export interface ModelHost {
   show(data: PartData | null, name: string, first: boolean): void;
   /** Face (index into the shown part's faces) under a screen point. */
   faceAt(clientX: number, clientY: number): { faceId: number; point: V3 } | null;
+  /** Every face under a screen point, front to back (to reach a face behind a surface). */
+  facesUnder?(clientX: number, clientY: number): { faceId: number; point: V3 }[];
   /** Edge under a screen point (snapping), or the face when no edge is close. */
   edgeAt(clientX: number, clientY: number): { edge?: EdgeInfo; faceId?: number } | null;
   /** The nearest visible edge within the snap radius of a screen point, even where a point snap would win; `px` = its distance. */
@@ -1607,6 +1609,8 @@ export class ModelController {
     }
     this.preselect(draft, preSel);
     this.recallOptions(type, draft);
+    // An open chain can only make a wall (a CAD app turns Thin on by itself).
+    if ((draft.type === "extrude" || draft.type === "revolve") && pick?.type === "sketch" && !draft.thin && openProfile(pick, draft.type === "revolve" ? draft.axis : undefined)) draft.thin = { t: { v: 2 }, mode: "inside" };
     // The flat pattern stays last (a CAD app): new features go in before it.
     const index = d.features[end - 1]?.type === "smflat" ? end - 1 : end;
     const focus: Focus | undefined = type === "plane" ? "base" : type === "shell" || type === "delface" || type === "moveface" || type === "dome" || type === "offsurf" || (type === "wrap" && !(draft as WrapFeature).face) ? "faces" : type === "trimsurf" ? ((draft as TrimSurfFeature).surface ? "ttool" : "tsurf") : type === "draft" ? ((draft as DraftFeature).plane ? "faces" : "nplane") : type === "hole" ? ((draft as HoleFeature).plane ? "pts" : "hplane")
@@ -2988,13 +2992,16 @@ export class ModelController {
           if (!v) return;
           if (tg === "vertex") f.upToVertex = v; else if (tg === "vertex2") f.upToVertex2 = v; else { f.startVertex = v; m.focus = "upto"; }
         } else {
-          const r = this.pickRef(e);
+          // The sketch's own plane is never an end: a click through it takes the face behind (a reference plane
+          // drawn above the body would otherwise always win and fail with "The face is in the sketch plane").
+          const own = (this.store?.feature(f.sketch) as SketchFeature | undefined)?.plane;
+          const r = this.pickRef(e, tg === "start-surface" ? undefined : own);
           if (!r) return;
           if (tg === "upto") f.upTo = r; else if (tg === "upto2") f.upTo2 = r; else { f.startRef = r; m.focus = "upto"; }
         }
         this.draftChanged();
       } else if (m.kind === "feature" && m.draft.type === "revolve" && m.draft.end === "upto") {
-        const r = this.pickRef(e);
+        const r = this.pickRef(e, (this.store?.feature(m.draft.sketch) as SketchFeature | undefined)?.plane);
         if (r) { m.draft.upTo = r; this.draftChanged(); }
       } else if (m.kind === "feature" && (m.draft.type === "axis" || m.draft.type === "point")) this.pickRefGeometry(e, m.draft);
       else if (m.kind === "feature" && m.draft.type === "csys") this.pickCsys(e, m.draft);
@@ -3172,11 +3179,13 @@ export class ModelController {
   }
 
   /** A plane under the pointer: a standard or reference plane drawn in the view, or a flat model face, whichever is nearer. */
-  private pickRef(e: PointerEvent): PlaneRef | null {
+  private pickRef(e: PointerEvent, skip?: PlaneRef): PlaneRef | null {
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const rc = new THREE.Raycaster();
     rc.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), v.camera);
-    const ph = rc.intersectObjects(this.planeMeshes, false)[0];
+    // `skip`: a plane that cannot be the answer (an extrude's own sketch plane): the click goes through it to what lies behind.
+    const skipKey = skip ? JSON.stringify(skip) : "";
+    const ph = rc.intersectObjects(this.planeMeshes, false).find(h => !skipKey || JSON.stringify(h.object.userData.ref) !== skipKey);
     const f = this.host.faceAt(e.clientX, e.clientY);
     const fd = f ? new THREE.Vector3(...f.point).distanceTo(rc.ray.origin) : Infinity;
     // A face beats the standard planes (drawn over the whole model); reference planes count when nearer.
@@ -4499,9 +4508,14 @@ export class ModelController {
       this.draftChanged();
       return;
     }
-    const hit = this.host.faceAt(e.clientX, e.clientY);
+    let hit = this.host.faceAt(e.clientX, e.clientY);
     if (f.type === "replaceface") {
-      // Replace face: a surface face picks the replacement, a solid face toggles the faces to replace.
+      // Replace face: a surface face picks the replacement, a solid face toggles the faces to replace. The surface
+      // usually lies over those faces, so a click on the picked surface takes the solid face behind it.
+      if (hit && f.surface && this.isSheetFace(hit.faceId) && this.faceRef(hit.faceId)?.name === f.surface.name) {
+        const behind = this.host.facesUnder?.(e.clientX, e.clientY).find(h => !this.isSheetFace(h.faceId));
+        if (behind) hit = behind;
+      }
       const fr = hit ? this.faceRef(hit.faceId) : null;
       if (!fr || fr.name.startsWith(`${f.id}:`)) { toast(t("Pick a face.")); return; }
       if (this.isSheetFace(hit!.faceId)) f.surface = fr;
@@ -4655,7 +4669,7 @@ export class ModelController {
       return { title: t("Replace Face"), body: group(t("Replace face parameters"), `<div class="pm-field"><span>${esc(t("Target faces"))}</span><button class="pm-box" translate="no">${esc(t("{n} face|{n} faces", { n: f.faces.length }))}</button></div>`
           + `<div class="pm-field"><span>${esc(t("Replacement surface"))}</span><button class="pm-box" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
           + (f.faces.length ? `<button class="btn small" data-k="clearFaces">${esc(t("Clear faces"))}</button>` : ""))
-        + help(t("Click flat faces of the solid to replace, then a surface body: the faces around them grow or shrink to meet it. The surface must cover the faces' whole outline.")) };
+        + help(t("Click the surface body, then the flat faces of the solid to replace; a click on the picked surface takes the face behind it. The faces around them grow or shrink to meet the surface, which must cover their whole outline.")) };
     }
     return { title: t("Thicken"), body: group(t("Thicken parameters"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
         + sel("side", t("Direction"), opt("one", t("Side 1"), f.side) + opt("other", t("Side 2"), f.side) + opt("both", t("Both sides"), f.side))
@@ -8276,7 +8290,10 @@ export class ModelController {
         + (f.start === "surface" || f.start === "vertex" ? `<div class="pm-field"><span>${esc(t("Start at"))}</span><button class="pm-box${tg?.startsWith("start") ? " focus" : ""}" data-focus="start" translate="no">${esc(f.start === "surface" ? this.refLabel(f.startRef) : this.vertexLabel(f.startVertex))}</button></div>` : "");
       const endSel = `<label class="pm-field"><span>${esc(t("End condition"))}</span><select data-k="end">${ends.map(([v, l]) => `<option value="${v}"${f.end === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
       const upto = f.end === "upto" || f.end === "offset";
-      const thinSel = f.thin ? `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="thinMode">${([["inside", t("Inside the profile")], ["outside", t("Outside the profile")], ["mid", t("Mid-plane")]] as const).map(([v, l]) => `<option value="${v}"${f.thin!.mode === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` + numField("thin.t", t("Thickness"), f.thin.t, "length") : "";
+      const openSk = this.store?.feature(f.sketch);
+      const thinOpen = openSk?.type === "sketch" && openProfile(openSk);
+      const thinSel = f.thin ? `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="thinMode">${([["inside", thinOpen ? t("Side 1") : t("Inside the profile")], ["outside", thinOpen ? t("Side 2") : t("Outside the profile")], ["mid", t("Mid-plane")]] as const).map(([v, l]) => `<option value="${v}"${f.thin!.mode === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` + numField("thin.t", t("Thickness"), f.thin.t, "length")
+        + (thinOpen ? `<p class="pm-help muted">${esc(t("Side 1 is on the left of the chain's first line; the preview shows it."))}</p>` : "") : "";
       // Direction 2 (FR-FT-011): its own end condition, as a CAD app offers (no mid plane or through all - both).
       const e2 = f.end2 ?? "blind";
       const bodyName = (r: FaceRef | undefined) => r ? t("Body of {name}", { name: featureLabel(this.store?.feature(r.name.split(":")[0])?.name ?? "?") }) : t("None");
@@ -8318,7 +8335,7 @@ export class ModelController {
           + chk("flip", f.flip, t("Reverse direction")) + (rvEnd === "upto" ? "" : `<p class="pm-help muted">${esc(t("Or drag the orange handle in the view."))}</p>`))
         + (rvEnd === "blind" ? group(t("Direction 2"), chk("dir2", !!(f.angle2 && f.angle2.v > 0), t("Direction 2")) + (f.angle2 && f.angle2.v > 0 ? numField("angle2", t("Angle 2"), f.angle2, "angle") : "")) : "")
         + group(t("Profile"), sketchSel(f.sketch) + opSel(f.op) + (f.op === "boss" && this.last?.data ? chk("merge", f.merge !== false, t("Merge result")) : ""))
-        + group(t("Thin feature"), chk("thinOn", !!f.thin, t("Thin feature")) + (f.thin ? `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="thinMode">${([["inside", t("Inside the profile")], ["outside", t("Outside the profile")], ["mid", t("Mid-plane")]] as const).map(([v, l]) => `<option value="${v}"${f.thin!.mode === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` + numField("thin.t", t("Thickness"), f.thin.t, "length") : ""))
+        + group(t("Thin feature"), chk("thinOn", !!f.thin, t("Thin feature")) + (f.thin ? `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="thinMode">${([["inside", sk && openProfile(sk, f.axis) ? t("Side 1") : t("Inside the profile")], ["outside", sk && openProfile(sk, f.axis) ? t("Side 2") : t("Outside the profile")], ["mid", t("Mid-plane")]] as const).map(([v, l]) => `<option value="${v}"${f.thin!.mode === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` + numField("thin.t", t("Thickness"), f.thin.t, "length") : ""))
         + this.contoursGroup(f, m.focus) + this.scopeGroup(f, m.focus);
     } else if (f.type === "fillet" || f.type === "chamfer") {
       title = f.type === "fillet" ? t("Fillet") : t("Chamfer");
@@ -11095,6 +11112,13 @@ const CONTOUR_CUT = [0xffd43b, 0xe8a800] as const;
 const hasContours = (f: Feature): f is ContourFeature => f.type === "extrude" || f.type === "revolve" || f.type === "planesurf";
 /** A sketch that is one open chain of curves (a rib line). */
 const sketchOpenOk = (s: SketchFeature) => { const p = sketchPath(s); return !p.error && !p.closed; };
+/** A sketch with no closed region whose curves (less the revolve axis) make one open chain: a thin wall's profile. */
+const openProfile = (s: SketchFeature, axis?: string) => {
+  const skip = axis ? new Set([axis]) : undefined;
+  if (!sketchProfile(s, skip).error) return false;
+  const own = axis ? { ...s, ents: s.ents.filter(e => e.id !== axis) } : s;
+  return sketchOpenOk(own);
+};
 
 /** The sweep flyout's commands (FRS 9.9). */
 /** Flyout buttons of the Features tab (FR-UI-011): related commands share one button that shows the last one used. */

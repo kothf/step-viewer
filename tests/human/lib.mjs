@@ -75,6 +75,12 @@ export async function cmd(pg, label) {
       }
     }
   }
+  // Not on the Sketch tab: close the sketch first, as a person would, and look again.
+  if (await pg.evaluate(() => document.getElementById("app").classList.contains("sketching"))) {
+    await pg.click('#mc-tools [data-c="exit"]').catch(() => {});
+    await pg.waitForTimeout(800);
+    if (!(await pg.evaluate(() => document.getElementById("app").classList.contains("sketching")))) return cmd(pg, label);
+  }
   throw new Error(`No command labelled ${label}`);
 }
 export async function finish(browser, pg) {
@@ -157,4 +163,20 @@ export async function simCmd(pg, s) {
   if (!SIM_FLY[s]) return pg.click(`#sim-tools [data-s="${s}"]`);
   await pg.click(`#sim-tools [data-fly="${SIM_FLY[s]}"]`);
   await pg.click(`#mc-menu [data-s="${s}"]`);
+}
+
+// A sketch tool by its id ("line", "cline", "tarc", …): its own button, else through its group's ▾ menu, as a person does.
+const SK_GROUPS = { line: ["line", "cline", "mline", "spline", "sspline", "eqn"], rect: ["rect", "crect", "rect3", "crect3", "pgram", "polygon"], circle: ["circle", "circle3", "pcircle", "ellipse", "earc", "parabola", "conic"], arc: ["arc", "arc3", "tarc"], slot: ["slot", "cslot", "aslot", "aslot3"], trim: ["trim", "extend", "split", "jog", "segment"], dim: ["dim", "hord", "vord"], point: ["point", "text"], fillet: ["fillet", "chamfer"], offset: ["offset", "convert", "intersect"] };
+const SK_LABEL = { point: "Point", text: "Text", line: "Line", cline: "Centerline", mline: "Midpoint line", spline: "Spline", sspline: "Style spline", rect: "Corner rectangle", crect: "Centre rectangle", rect3: "3-point corner rectangle", crect3: "3-point centre rectangle", pgram: "Parallelogram", polygon: "Polygon", circle: "Circle", circle3: "3-point circle", pcircle: "Perimeter circle", arc: "Centre-point arc", arc3: "3-point arc", tarc: "Tangent arc", slot: "Straight slot", cslot: "Centerpoint straight slot", aslot: "Centerpoint arc slot", aslot3: "3-point arc slot", ellipse: "Ellipse", earc: "Partial ellipse", parabola: "Parabola", conic: "Conic", eqn: "Equation driven curve", trim: "Trim", extend: "Extend", split: "Split", jog: "Jog line", segment: "Segment", fillet: "Sketch fillet", chamfer: "Sketch chamfer", offset: "Offset entities", convert: "Convert entities", intersect: "Intersection curve", dim: "Smart dimension", hord: "Horizontal ordinate", vord: "Vertical ordinate" };
+export async function skTool(pg, id) {
+  if (await pg.$("#cm-t-sketch")) await pg.click("#cm-t-sketch");
+  const own = await pg.$(`#mc-tools [data-c="sk:${id}"]`);
+  if (own) { await own.click(); await pg.waitForTimeout(100); return; }
+  const g = Object.entries(SK_GROUPS).find(([, ids]) => ids.includes(id));
+  if (!g) throw new Error(`No sketch tool ${id}`);
+  const caret = await pg.$(`#mc-tools [data-fly="${g[0]}"]`);
+  if (!caret) throw new Error(`No ▾ for the ${g[0]} group`);
+  await caret.click();
+  await pg.locator("#mc-menu").getByRole("menuitem", { name: SK_LABEL[id], exact: true }).click();
+  await pg.waitForTimeout(100);
 }

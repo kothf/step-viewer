@@ -20586,6 +20586,23 @@ try {
     const cv = await cp.evaluate(() => ({ v: window.__sv.model.last().props.volume, ok: window.__sv.model.last().statuses.every(s => s.ok), spots: (window.__sv.model.last().spots?.cv ?? []).filter(s => !s.key.startsWith("@")).map(s => [s.key, Math.round(s.p[0]), Math.round(s.p[1])]) }));
     check(cv.ok && Math.abs(cv.v - (120000 - 3 * Math.PI * 25 * 20)) < 1 && JSON.stringify(cv.spots.map(q => `${q[1]},${q[2]}`).sort()) === '["-10,-20","-10,20","10,0"]',
       `model 1.779: curve driven pattern round a circle, 4 equal with one skipped = 3 holes, instances a quarter turn apart (${JSON.stringify(cv)})`);
+    // model 1.782: a thin wall from an open line beside the block, then Extrude on an open sketch turns Thin on by itself.
+    await cp.evaluate(() => window.__sv.model.store.change("Wall", doc => {
+      doc.features = doc.features.filter(f => f.id === "s" || f.id === "x");
+      const pt = (id, x, y) => ({ id, t: "point", x, y });
+      doc.features.push({ id: "w", type: "sketch", name: "Sketch4", plane: { std: "XY" }, rels: [], dims: [], ents: [pt("w0", 60, 0), pt("w1", 90, 0), { id: "wl", t: "line", a: "w0", b: "w1" }] },
+        { id: "we", type: "extrude", name: "Extrude2", sketch: "w", op: "boss", end: "blind", depth: { v: 10 }, thin: { t: { v: 2 }, mode: "inside" } },
+        { id: "o", type: "sketch", name: "Sketch5", plane: { std: "XY" }, rels: [], dims: [], ents: [pt("o0", -40, 40), pt("o1", 40, 40), pt("o2", 40, 60), { id: "ol0", t: "line", a: "o0", b: "o1" }, { id: "ol1", t: "line", a: "o1", b: "o2" }] });
+    }));
+    await settle();
+    const wall = await vol();
+    await cp.click('#mc-tree .ft-row[data-id="o"]');
+    await cp.click('#mc-tools [data-c="extrude"]');
+    await cp.waitForTimeout(400);
+    const auto = await cp.evaluate(() => { const m = window.__sv.model.mode(); return { sketch: m.draft?.sketch, thin: m.draft?.thin, open: !!document.querySelector('#mc-pm [data-k="thinOn"], #mc-pm input[data-k="thin"]') }; });
+    await cp.click("#mc-cancel").catch(() => {});
+    check(wall.ok && Math.abs(wall.v - (120000 + 600)) < 0.5 && auto.sketch === "o" && auto.thin?.t?.v === 2,
+      `model 1.782: a thin extrude of an open line is a 30 × 2 × 10 wall, and Extrude on an open chain starts with Thin on (${JSON.stringify({ wall, auto })})`);
     await ctx.close();
   }
 } catch (err) {

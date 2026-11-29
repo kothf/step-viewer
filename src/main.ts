@@ -196,6 +196,10 @@ const modeller = new ModelController({
     const f = faceUnder(x - r.left, y - r.top);
     return f ? { faceId: f.face.id, point: f.point.toArray() as [number, number, number] } : null;
   },
+  facesUnder: (x, y) => {
+    const r = viewer.renderer.domElement.getBoundingClientRect();
+    return snapper.facesUnder(x - r.left, y - r.top).map(s => ({ faceId: s.face!.id, point: s.point.toArray() as [number, number, number] }));
+  },
   snapAt: (x, y) => {
     const r = viewer.renderer.domElement.getBoundingClientRect();
     const s = snapper.pick(x - r.left, y - r.top);
