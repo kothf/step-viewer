@@ -570,6 +570,8 @@ export function weldPick(ctx: WeldCtx, e: PointerEvent, f: WeldFeature, focus: s
     }
   } else if (f.type === "endcap") {
     if (!flat) { toast(t("Pick a flat face.")); return focus; }
+    // A member's side faces are never its end (a click into a tube's open end lands on the inner wall).
+    if (memberFace(ctx, fr.name) && /:side:\d+$/.test(fr.name)) { toast(t("That is the side of a member: pick its end face.")); return focus; }
     toggle(f.faces);
   } else if (f.type === "gusset") {
     if (!flat) { toast(t("Pick a flat face.")); return focus; }

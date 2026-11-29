@@ -489,8 +489,27 @@ export function flatBody(api: SheetApi, st: SheetState, fid: string, folded: Nam
   // An extruded hole's pre-pierce hole.
   for (const m of st.forms ?? []) if (m.pierce) removed.push(footprint(api, st.root, [{ ent: "f", kind: "circle", c: m.c, r: m.pierce }], st.T, `${fid}:pp`));
   if (!removed.length) return { body: out };
-  out = boolAll(api, "cut", out, removed, fid);
+  out = dropChips(api, boolAll(api, "cut", out, removed, fid), folded ? solidsOf(api, folded).length : 1);
   return { body: out, edges: topEdges(api, out, st.root, st.T) };
+}
+
+/**
+ * Chips the cuts left apart from the flat pattern. A mitred or ripped wall end leans through the thickness while the
+ * flat pattern's end is square, so what the lean took off can leave a thin wedge beyond it (an Insert Bends box flattened
+ * into 5 bodies). Pieces under 1 % of the pattern that the folded body doesn't have are dropped.
+ */
+function dropChips(api: SheetApi, body: Named, want: number): Named {
+  const solids = solidsOf(api, body).map(s => ({ s, v: volumeOf(api, s.shape) })).sort((a, b) => b.v - a.v);
+  const n = Math.max(1, want);
+  if (solids.length <= n) return body;
+  const total = solids.reduce((a, x) => a + x.v, 0);
+  const keep = solids.filter((x, i) => i < n || x.v > total * 0.01);
+  if (keep.length === solids.length) return body;
+  const oc = api.oc, comp = new oc.TopoDS_Compound(), bld = new oc.BRep_Builder();
+  bld.MakeCompound(comp);
+  for (const x of keep) bld.Add(comp, x.s.shape);
+  const faces = api.sub(comp, "FACE");
+  return { shape: comp, faces, names: faces.map(fc => { const i = body.faces.findIndex(g => g.IsSame(fc)); return i >= 0 ? body.names[i] : "x"; }) };
 }
 
 function volumeOf(api: SheetApi, shape: any): number {
