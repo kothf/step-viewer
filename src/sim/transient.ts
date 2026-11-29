@@ -19,11 +19,19 @@ export function exprShare(f: string, t: number): number {
 
 /** An expression that reads at t = 0 and a few later times and gives finite numbers (null), else the error's key. */
 export function exprProblem(f: string): string | null {
-  if (!f.trim()) return "Empty expression";
+  return exprIssue(f)?.key ?? null;
+}
+
+/** As `exprProblem`, with the error's parameters (the key may hold placeholders such as “{s}”). */
+export function exprIssue(f: string): { key: string; params?: Record<string, string> } | null {
+  if (!f.trim()) return { key: "Empty expression" };
   try {
-    for (const t of [0, 1, 7.5, 60, 3600]) if (!Number.isFinite(exprShare(f, t))) return "Not a number";
+    for (const t of [0, 1, 7.5, 60, 3600]) if (!Number.isFinite(exprShare(f, t))) return { key: "Not a number" };
     return null;
-  } catch (e) { return (e as { key?: string; message?: string }).key ?? (e as Error).message ?? "Not a number"; }
+  } catch (e) {
+    const x = e as { key?: string; params?: Record<string, string>; message?: string };
+    return x.key ? { key: x.key, ...(x.params ? { params: x.params } : {}) } : { key: x.message ?? "Not a number" };
+  }
 }
 
 /** A transient study's times (FR-TSOL-006): end and output interval, s; start temperature, °C (absent = ambient). */

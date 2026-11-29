@@ -53,12 +53,13 @@ import { GLOBAL_PASSES, MAX_PASSES, edgeLines, frameComps, spotPoints, envelope,
 import { shownValue, typedValue } from "./values";
 import { BOLTED_TCC, DEFAULT_AIR_GAP, PAD_LIBRARY, padEntry, THERMAL_LINK_TYPES, DEFAULT_FORCED, FLOWS, fanSpeed, type ForcedAir, NUT_FACTOR, boltPreload, DEFAULT_PAD, DEFAULT_TCC, linkConductance, DEFAULT_AMBIENT, DOWNS, ENCLOSURES, enclosureFactor, type Enclosure, FILM_PRESETS, THERMAL_LOADS, THERMAL_PASSES, PACKAGE_MIN_POWER, type PackageHeat, THERMAL_SUPPORTS, isThermalType, type StudyBolt, hasSurroundings, addSurroundings } from "./types";
 import { thermalSummary, type ThermalSummary } from "./summary";
-import { BOARD_RC, SERIES_COLORS, componentSeries, exprProblem, parseProfile, profileText, timeChartSvg, timeText as timeIn, timeToReach, transientCsv, type PowerProfile } from "./transient";
+import { BOARD_RC, SERIES_COLORS, componentSeries, exprIssue, parseProfile, profileText, timeChartSvg, timeText as timeIn, timeToReach, transientCsv, type PowerProfile } from "./transient";
 import { fluxArrows } from "./arrows";
 import { parseKTable, kTableText, ktFactors, type KTable } from "./ktable";
 import { keepsSplit, DEFAULT_CHASSIS_RTH, DEFAULT_GAP, DEFAULT_AIR_SPAN, DEFAULT_MODES, DEFAULT_REF, GRAVITY, LOAD_LABEL, MAX_MODES, MAX_REFINE, MODAL_PASSES, ON_TYPES, REFINE_LABEL, SUPPORT_LABEL, WELD_LABEL, SPOT_LABEL, DEFAULT_SPOT, DEFAULT_GLUE, glueStiffness, DEFAULT_THROAT, CONNECTOR_LABEL, MASS_LABEL, DEFAULT_SPRING, extrasOf, type StudyWeld, type StudyConnector, type StudyMass, type StudyExtra, caseStudy, compOf, offComps, itemName, newCase, newStudy, nextId, pickCount, type LoadType, type PlotKind, type Study, type StudyKind, type StudyComp, type StudyLoad, type StudyRefine, type StudySupport, type SupportType } from "./types";
 
 /** Hours to two significant figures (capacitor life). */
+const TABLE_BAD = "The table cannot be read: one row per line with a time and a share of the power, times not going back.";
 const hours = (h: number) => String(Math.round(+h.toPrecision(2)));
 
 /** What a study needs of its document: a part's, or an assembly's (which has no material or bodies of its own). */
@@ -372,7 +373,7 @@ export class SimController {
   private vals: Float32Array | null = null;
   private probeLayer: HTMLElement | null = null;
   /** The last report saved (for tests). */
-  private lastReport: { kind: string; blocks: number; images: number; marks: Extreme[][] } | null = null;
+  private lastReport: { kind: string; blocks: number; images: number; series: number; texts: string; marks: Extreme[][] } | null = null;
   /** The highest and lowest values marked on each picture of the report being made. */
   private repMarks: Extreme[][] = [];
   /** Modal results: the mode shown (−1 = the first elastic one) and whether its shape swings. */
@@ -1027,8 +1028,9 @@ export class SimController {
     if (c === "newmodal") { this.newStudy("modal"); return; }
     if (c === "newthermal") { this.newStudy("thermal"); return; }
     if (c === "transient") {
-      const cur = this.study();
-      if (cur?.kind !== "thermal") return;
+      // with no thermal study yet, Over time makes one (or opens the last) and turns it on, as other first commands do
+      let cur = this.study();
+      if (cur?.kind !== "thermal") { this.useStudy(true); cur = this.study(); if (cur?.kind !== "thermal") return; if (cur.settings.transient) { this.host.showTab(); return; } }
       const on = !cur.settings.transient;
       this.host.change(t(on ? "Transient study" : "Steady study"), d => { const x = d.studies?.find(y => y.id === cur.id); if (!x) return; if (on) x.settings.transient = { end: 3600, out: 60 }; else delete x.settings.transient; });
       this.host.showTab();
@@ -1413,7 +1415,8 @@ export class SimController {
     if (!p) return this.progress;
     const stage = t(STAGE_TEXT[p.stage]);
     const pre = this.errorIn ? `${this.errorIn}: ` : "";
-    return pre + (p.of ? t("Pass {n} of {m}: {stage}", { n: p.pass, m: Math.max(p.of, p.pass), stage }) : stage);
+    // a stage on its own starts the line, so it starts with a capital
+    return pre + (p.of ? t("Pass {n} of {m}: {stage}", { n: p.pass, m: Math.max(p.of, p.pass), stage }) : pre ? stage : `${stage.charAt(0).toUpperCase()}${stage.slice(1)}…`);
   }
 
   /** The status bar's line: stage, bar, per cent, time so far and Stop. Only its own nodes are touched. */
@@ -4139,8 +4142,8 @@ export class SimController {
     let inner = `<label class="pm-field"><span>${esc(t("Power"))}</span><select data-k="profile">${[["", "Constant"], ["step", "Switched on later"], ["duty", "Duty cycle"], ["table", "Table"], ["expr", "Expression of t"]].map(([v, l2]) => `<option value="${v}"${v === kind ? " selected" : ""}>${esc(t(l2))}</option>`).join("")}</select></label>`;
     if (p?.kind === "step") inner += qf("pat", t("On from"), p.at ?? 0);
     else if (p?.kind === "duty") inner += qf("pon", t("On for"), p.on) + qf("pper", t("Every"), p.period) + qf("pdel", t("Starting at"), p.delay ?? 0);
-    else if (p?.kind === "expr") { const bad = exprProblem(p.f); inner += `<label class="pm-field pm-col"><span>${esc(t("Share of the power at t, s"))}</span><input type="text" data-k="pexpr" value="${esc(p.f)}" spellcheck="false" aria-invalid="${!!bad}" /></label>` + (bad ? `<p class="pm-help sim-bad" data-v="pexprbad">${esc(t(bad))}</p>` : ""); }
-    else if (p?.kind === "table") inner += `<label class="pm-field pm-col"><span>${esc(t("Time, s and share of the power"))}</span><textarea data-k="ptable" rows="5" spellcheck="false">${esc(p.pts.map(r => `${trim(r[0])} ${trim(r[1])}`).join("\n"))}</textarea></label>`;
+    else if (p?.kind === "expr") { const bad = exprIssue(p.f); inner += `<label class="pm-field pm-col"><span>${esc(t("Share of the power at t, s"))}</span><input type="text" data-k="pexpr" value="${esc(p.f)}" spellcheck="false" aria-invalid="${!!bad}" /></label>` + (bad ? `<p class="pm-help sim-bad" data-v="pexprbad" role="alert">${esc(t(bad.key, bad.params))}</p>` : ""); }
+    else if (p?.kind === "table") inner += `<label class="pm-field pm-col"><span>${esc(t("Time, s and share of the power"))}</span><textarea data-k="ptable" rows="5" spellcheck="false" aria-describedby="sim-ptable-bad">${esc(p.pts.map(r => `${trim(r[0])} ${trim(r[1])}`).join("\n"))}</textarea></label><p class="sim-prob" id="sim-ptable-bad" data-v="ptablebad" role="alert" hidden>${esc(t(TABLE_BAD))}</p>`;
     inner += `<p class="pm-help muted">${esc(kind === "duty" ? t("Full power for the on time of every cycle, none for the rest.") : kind === "table" ? t("One row per line: time and the share of the power (1 = full), straight between rows.") : kind === "expr" ? t("An expression of the time t in seconds, 1 = full power, e.g. 0.5 + 0.5*sin(2*pi*t/60) or min(1, t/120). sin and cos take radians; below 0 counts as 0.") : kind === "step" ? t("No power until then, full power after.") : t("Full power from the start."))}</p>`;
     return group(t("Over time"), inner);
   }
@@ -4155,7 +4158,7 @@ export class SimController {
       + `<label class="pm-field"><span>${esc(t("Start temperature"))}, °C</span><input type="number" data-k="tstart" step="any" value="${tr.t0 != null ? sig(tr.t0) : ""}" placeholder="${esc(t("ambient"))} ${sig(amb)}"${dis}></label>`;
     if (!this.host.asm()) {
       const m = this.matOf(doc);
-      html += m?.density && m.cp ? `<p class="sim-note muted" data-v="rcp">${esc(t("Density"))} ${sig(m.density)} g/cm³ · ${esc(t("specific heat"))} ${sig(m.cp)} J/(kg·K)</p>` : `<p class="sim-prob" data-v="rcp">${esc(t("A transient study needs a material with a density and a specific heat."))}</p>`;
+      html += !m ? "" : m.density && m.cp ? `<p class="sim-note muted" data-v="rcp">${esc(t("Density"))} ${sig(m.density)} g/cm³ · ${esc(t("specific heat"))} ${sig(m.cp)} J/(kg·K)</p>` : `<p class="sim-prob" data-v="rcp">${esc(t("A transient study needs a material with a density and a specific heat."))} <button class="btn small" data-a="tmat"${dis}>${esc(t("Pick a material"))}</button></p>`;
     }
     return html + `<p class="sim-note muted">${esc(t("The solver picks its own time steps. Each heat source can be switched on later or cycled: open it to set its power over time."))}</p></div>`;
   }
@@ -4217,9 +4220,15 @@ export class SimController {
       ...T.flows.map((f, i) => [`${f.out < 0 ? t("Heat brought in") : t("Heat taken away")}: ${this.nameOf(res.ids[i] ?? "")}`, `${sig(Math.abs(f.out))} W (${t("mean")} ${sig(f.mean)} °C${f.h !== undefined ? `, ${sig(f.h * 1e6)} W/(m²·K)` : ""})`]), [t("Heat taken away in total"), `${sig(out)} W`]]);
     const run = res.tr?.transient;
     if (run) {
-      const k = Math.max(0, this.frame), end = run.times[run.times.length - 1];
-      kv([[t("Time shown"), timeText(run.times[k])], [t("Start"), `${sig(run.t0)} °C`], [t("Hottest at the end"), `${sig(run.max[run.max.length - 1])} °C ${t("after {t}", { t: timeText(end) })}`],
+      const k = Math.max(0, this.frame), end = run.times[run.times.length - 1], set = st.settings.transient;
+      const series = this.probeSeries(), comps = this.compSeries(), shown = this.compsShown(comps), colorOf = (i: number) => SERIES_COLORS[i % SERIES_COLORS.length];
+      const lines = [{ name: t("Hottest point"), v: Array.from(run.max), color: "#e03131" }, ...series.map((s, i) => ({ name: s.name, v: Array.from(s.v), color: colorOf(i) })),
+        ...comps.flatMap((c, j) => (shown.has(c.d) ? [{ name: c.name, v: Array.from(c.v), color: colorOf(series.length + j) }] : []))];
+      blocks.push({ kind: "h", text: t("Over time") });
+      kv([...(set ? [[t("End time"), timeText(set.end)], [t("Results every"), timeText(set.out)], [t("Start temperature"), set.t0 != null ? `${sig(set.t0)} °C` : `${t("ambient")} ${sig(st.settings.ambient ?? DEFAULT_AMBIENT)} °C`]] : []),
+        [t("Time shown"), timeText(run.times[k])], [t("Start"), `${sig(run.t0)} °C`], [t("Hottest at the end"), `${sig(run.max[run.max.length - 1])} °C ${t("after {t}", { t: timeText(end) })}`],
         ...(run.steady != null ? [[t("Steady state at full power"), `${sig(run.steady)} °C`]] : []), [t("Time steps"), String(run.steps)], [t("Heat capacity"), `${sig(run.capacity)} J/K`]]);
+      blocks.push({ kind: "series", times: Array.from(run.times), lines, label: t("Temperature over time"), endText: timeText(end) });
       const step = Math.max(1, Math.ceil(run.times.length / 12));
       blocks.push({ kind: "table", widths: [2, 2, 2, 2], rows: [[`${t("Time")}`, `${t("Hottest point")}, °C`, `${t("Heat put in")}, W`, `${t("Heat taken away")}, W`],
         ...run.times.flatMap((tm, i) => (i % step === 0 || i === run.times.length - 1 ? [[timeText(tm), sig(run.max[i]), sig(run.put[i]), sig(run.out[i])]] : []))] });
@@ -4300,7 +4309,7 @@ export class SimController {
         for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, i + 0x8000));
         download(reportPdf(jsPDF, rep, btoa(bin)), `${stem}-report.pdf`);
       }
-      this.lastReport = { kind, blocks: rep.blocks.length, images: rep.blocks.filter(b => b.kind === "image").length, marks: this.repMarks };
+      this.lastReport = { kind, blocks: rep.blocks.length, images: rep.blocks.filter(b => b.kind === "image").length, series: rep.blocks.filter(b => b.kind === "series").length, texts: rep.blocks.flatMap(b => (b.kind === "table" ? b.rows.flat() : b.kind === "h" || b.kind === "p" ? [b.text] : [])).join("\n"), marks: this.repMarks };
     } catch (e) {
       toast(t("Could not save: {err}", { err: (e as Error).message }), true);
     }
@@ -4361,7 +4370,7 @@ export class SimController {
       + btn("results", t("Results"), t("Show or hide the result plot on the model"), { on: this.plot.on && !!this.res && !this.stale(), dis: !this.res || this.stale() })
       + btn("report", t("Report"), t("Save the study and its results as a report"), { dis: busy || !this.res || this.stale() });
     if (thermal) {
-      el.innerHTML = pick + sep + group(t("Study"), btn("newthermal", t("Thermal study"), t(asm ? "New thermal study: the temperatures of this assembly and where its heat goes" : TIP.newthermal), { dis: busy }) + (asm ? "" : btn("mat", t("Material"), t("The part's material: thermal conductivity"), { dis: busy })) + btn("ambient", t("Ambient"), t(TIP.ambient), { dis: busy }) + btn("transient", t("Over time"), t(TIP.transient), { dis: busy || st?.kind !== "thermal", on: !!(st?.kind === "thermal" && st.settings.transient) }))
+      el.innerHTML = pick + sep + group(t("Study"), btn("newthermal", t("Thermal study"), t(asm ? "New thermal study: the temperatures of this assembly and where its heat goes" : TIP.newthermal), { dis: busy }) + (asm ? "" : btn("mat", t("Material"), t("The part's material: thermal conductivity"), { dis: busy })) + btn("ambient", t("Ambient"), t(TIP.ambient), { dis: busy }) + btn("transient", t("Over time"), t(TIP.transient), { dis: busy, on: !!(st?.kind === "thermal" && st.settings.transient) }))
         + sep + group(t("Heat sources"), THERMAL_LOADS.filter(k => k !== "pkgheat").map(k => btn(k, t(LOAD_LABEL[k]), t(TIP[k]), { dis: busy })).join(""))
         + sep + group(t("Cooling"), THERMAL_SUPPORTS.filter(k => !MORE.cool.includes(k)).map((k, i, a) => fly(btn(k, t(SUPPORT_LABEL[k]), t(TIP[k]), { dis: busy }) + (k === "conv" ? btn("fan", t("Forced air"), t(TIP.fan), { dis: busy }) : ""), i === a.length - 1 ? "cool" : "")).join(""))
         + sep + group(t("Solve"), solve);
@@ -5136,6 +5145,7 @@ export class SimController {
     else if (a === "findlinks") void this.findLinks();
     else if (a === "compmat") void this.pickCompMat(b.dataset.c ?? "");
     else if (a === "smat") void this.pickStudyMat(b.dataset.b ?? "");
+    else if (a === "tmat") void this.pickMat();
     else if (a === "matelink") {
       const st = this.study(), la = b.dataset.la ?? "", lb = b.dataset.lb ?? "";
       if (st && la && lb) this.host.change(t("Connection type"), d => {
@@ -5512,9 +5522,9 @@ export class SimController {
       else delete l.profile;
     }
     else if (k === "pexpr") {
-      const l = e.draft as StudyLoad, bad = exprProblem(el.value);
+      const l = e.draft as StudyLoad, bad = exprIssue(el.value);
       el.setAttribute("aria-invalid", String(!!bad));
-      if (bad) { toast(`${t("The expression cannot be read")}: ${t(bad)}`, "warn"); return; }
+      if (bad) { toast(`${t("The expression cannot be read")}: ${t(bad.key, bad.params)}`, "warn"); return; }
       if (l.profile?.kind !== "expr") return;
       l.profile = { kind: "expr", f: el.value.trim() };
       this.renderTree();
@@ -5523,7 +5533,10 @@ export class SimController {
     else if (k === "ptable") {
       const l = e.draft as StudyLoad, pts = parseProfile(el.value), bad = !pts;
       el.setAttribute("aria-invalid", String(bad));
-      if (bad || l.profile?.kind !== "table") return;
+      const note = el.closest(".pm-field")?.nextElementSibling as HTMLElement | null;
+      if (note?.dataset.v === "ptablebad") note.hidden = !bad;
+      if (bad) { toast(t(TABLE_BAD), "warn"); return; }
+      if (l.profile?.kind !== "table") return;
       l.profile = { kind: "table", pts: pts! };
       this.renderTree();
       return;
