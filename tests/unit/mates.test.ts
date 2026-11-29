@@ -332,6 +332,12 @@ test("FR-MATE-005: gear, screw, hinge and slot mates", () => {
   const s3 = solve({ doc: h, geo: gg, size: 100 });
   assert.ok(s3.ok && s3.dof.q === 1, JSON.stringify(s3));
   assert.ok(Math.abs(applyPoint(s3.tfs.q, [0, 0, 10])[2] - 5) < 1e-5);
+  // Aligned hinge (1.782.0): the pin's top flush with the plate top, both facing up: the pin drops in upright.
+  const gcap = (pt: string, f: string) => (pt === "pin" && f === "cap" ? ({ k: "plane", p: [0, 0, 10], n: [0, 0, 1] } as Geo) : gg(pt, f));
+  h.mates = [{ ...M("h", "hinge", ["p", "hole"], ["q", "shank"]), c: { comp: "p", face: "top" }, d: { comp: "q", face: "cap" }, align: "aligned" }];
+  const s5 = solve({ doc: h, geo: gcap, size: 100 });
+  assert.ok(s5.ok, JSON.stringify(s5.bad));
+  assert.ok(Math.abs(applyPoint(s5.tfs.q, [0, 0, 10])[2] - 5) < 1e-5 && applyDir(s5.tfs.q, [0, 0, 1])[2] > 0.999999, JSON.stringify(s5.tfs.q));
   h.mates = [{ ...M("sl", "slot", ["p", "slotA"], ["q", "shank"]), c: { comp: "p", face: "slotB" } }];
   const s4 = solve({ doc: h, geo: gg, size: 100 });
   assert.ok(s4.ok, JSON.stringify(s4.bad));
