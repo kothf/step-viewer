@@ -222,9 +222,9 @@ export function residuals(m: Mate, ga: Geo, gb: Geo, L: number, tfa?: Tf, tfb?: 
       break;
     }
     case "hinge":
-      // Concentric on a/b, coincident on the faces c/d.
+      // Concentric on a/b, coincident on the faces c/d (anti-aligned unless the mate says aligned: a pin dropped in flush).
       parallel(); offs(cross(sub(gb.p, ga.p), da));
-      if (gc?.k === "plane" && gd?.k === "plane") { dirs(sub(gc.n, scale(gd.n, -1))); out.push(dot(gc.n, sub(gd.p, gc.p))); }
+      if (gc?.k === "plane" && gd?.k === "plane") { dirs(sub(gc.n, scale(gd.n, s))); out.push(dot(gc.n, sub(gd.p, gc.p))); }
       break;
     case "gear": {
       if (!tfa || !tfb || !m.t0 || ga.k !== "axis" || gb.k !== "axis") break;

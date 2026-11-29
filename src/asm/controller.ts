@@ -2241,12 +2241,18 @@ export class AsmController {
     // Symmetric and width take more references after the first two.
     if (m.a && m.b && m.type && MORE_REFS.has(m.type)) {
       const g = this.worldGeo(ref)!;
+      // Width and slot faces face each other: a second face not parallel to the first measures nothing.
+      const across = (p: MateRef | undefined) => { const q = p ? this.worldGeo(p) : null; return g.k === "plane" && q?.k === "plane" && Math.abs(q.n[0] * g.n[0] + q.n[1] * g.n[1] + q.n[2] * g.n[2]) < 1 - 1e-6; };
       if (!m.c) {
         if (g.k !== "plane") { toast(t("Pick a flat face."), true); return; }
+        if ((m.type === "width" || m.type === "slot") && across(m.a)) { toast(t("Pick a flat face parallel to the first one (Alt+click again for the next face)."), true); return; }
         m.c = ref;
       } else if (((m.type === "width" && this.worldGeo(m.b)?.k === "plane") || m.type === "hinge") && !m.d) {
         if (g.k !== "plane") { toast(t("Pick a flat face."), true); return; }
+        if (m.type === "width" && across(m.b)) { toast(t("Pick a flat face parallel to the first one (Alt+click again for the next face)."), true); return; }
         m.d = ref;
+        // A hinge's faces touch the nearer way round, as a coincident mate's (the pin's top flush in the hole, or its head on the face).
+        if (m.type === "hinge" && !m.alignSet) { const gc = m.c ? this.worldGeo(m.c) : null; if (gc?.k === "plane" && g.k === "plane") m.align = gc.n[0] * g.n[0] + gc.n[1] * g.n[1] + gc.n[2] * g.n[2] >= 0 ? "aligned" : "anti"; }
       } else { m.c = ref; m.d = undefined; }
       this.drawPicks();
       this.previewMate();
@@ -4432,7 +4438,7 @@ export class AsmController {
     if (!bar) { bar = document.createElement("div"); bar.id = "asm-matebar"; bar.className = "asm-matebar"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", t("Mate")); vp.appendChild(bar); }
     const types = MATE_TYPES.filter(k => fits.has(k));
     const pointy = [m.a, m.b].some(r => this.worldGeo(r!)?.k === "point");
-    const canAlign = !pointy && (m.type === "coincident" || m.type === "parallel" || m.type === "distance" || m.type === "limitdist");
+    const canAlign = !pointy && (m.type === "coincident" || m.type === "parallel" || m.type === "distance" || m.type === "limitdist" || (m.type === "hinge" && !!m.d));
     const deg = m.type === "angle";
     const val = m.type === "distance" || deg ? Math.round((deg ? ((m.value ?? 0) * 180) / Math.PI : m.value ?? 0) * 1e6) / 1e6 : null;
     bar.innerHTML = types.map(k => `<button class="mb-t${m.type === k ? " on" : ""}" data-mbt="${k}" aria-pressed="${m.type === k}" title="${esc(t(MATE_LABEL[k]))}" aria-label="${esc(t(MATE_LABEL[k]))}">${MATE_ICON[k]}</button>`).join("")
@@ -4493,7 +4499,7 @@ export class AsmController {
     const typeBtn = (k: MateType) => `<button class="btn small${m.type === k ? " on" : ""}" data-mt="${k}" aria-pressed="${m.type === k}"${fits.has(k) ? "" : " disabled"}><span aria-hidden="true">${MATE_ICON[k]}</span> ${esc(t(MATE_LABEL[k]))}</button>`;
     const val = m.type === "distance" ? `<label class="pm-field"><span>${esc(t("Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-mv value="${esc(String(Math.round((m.value ?? 0) * 1e6) / 1e6))}" spellcheck="false" /><span class="muted">mm</span></span></label>`
       : m.type === "angle" ? `<label class="pm-field"><span>${esc(t("Angle"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-mv value="${esc(String(Math.round(((m.value ?? 0) * 180) / Math.PI * 1e6) / 1e6))}" spellcheck="false" /><span class="muted">°</span></span></label>` : "";
-    const canAlign = !pointy && (m.type === "coincident" || m.type === "parallel" || m.type === "distance" || m.type === "limitdist");
+    const canAlign = !pointy && (m.type === "coincident" || m.type === "parallel" || m.type === "distance" || m.type === "limitdist" || (m.type === "hinge" && !!m.d));
     // The picked component's own origin planes, axes and point (FR-MATE-001) replace the last pick.
     const last = m.b ?? m.a;
     const origin = last ? `<div class="pm-field asm-morg"><span>${esc(t("Origin"))}</span><span class="pm-mates">${ORIGIN_REFS.map(k => `<button class="btn small${last.face === `@o:${k}` ? " on" : ""}" data-morg="${k}" title="${esc(t(ORIGIN_LABEL[k]))}" aria-label="${esc(t(ORIGIN_LABEL[k]))}" translate="no">${k === "O" ? "⊙" : k}</button>`).join("")}</span></div>` : "";
