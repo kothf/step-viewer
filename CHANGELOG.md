@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.787.0] - 2026-11-29
+
+### Added
+
+- Structural analysis of 3D printed parts (FRS-structural 8.4). A static or modal study of a part can be marked **Printed with infill**: the part is then analysed as the slicer prints it, solid walls, top and bottom layers around a sparse infill. Set the infill (%), its pattern (gyroid, cubic, grid, rectilinear, triangles, honeycomb, lightning), walls (count × line width), top and bottom thickness, and the print direction (pick the face that lies on the bed, or ±X/Y/Z); the defaults are the usual slicer profile (2 × 0.45 mm walls, 15 % gyroid) lying on the part's largest flat face.
+- **Show walls and infill** cuts the part with a section plane and colours the solid walls and the infill on the cap, before anything is solved.
+- The results say in words what gives way first, the solid walls, the infill or the bond between the layers, with each safety factor and the printed mass; the report has them too.
+- Printed materials from Prusament's technical data: PLA, PETG, ASA and PC Blend (3D printed), with the new **Layer bond strength** property (strength across the layers). Your own materials can carry it as well; without it the layer bond is taken as half the plastic's strength and marked as an estimate.
+
 ## [1.786.0] - 2026-11-29
 
 ### Added
@@ -5297,7 +5306,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.786.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.787.0...HEAD
+[1.787.0]: https://github.com/kothf/step-viewer/compare/v1.786.0...v1.787.0
 [1.786.0]: https://github.com/kothf/step-viewer/compare/v1.785.0...v1.786.0
 [1.785.0]: https://github.com/kothf/step-viewer/compare/v1.784.0...v1.785.0
 [1.784.0]: https://github.com/kothf/step-viewer/compare/v1.783.0...v1.784.0
