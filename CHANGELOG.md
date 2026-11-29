@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.784.0] - 2026-11-29
+## [1.785.0] - 2026-11-29
 
 ### Added
 
@@ -15,6 +15,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Sheet metal: a ripped box with Insert Bends flattened into five bodies: the wall ends that lean through the thickness left thin wedges apart from the flat pattern. They are dropped now, so the flat pattern is one body.
 - Weldments: End Cap took any flat face, so a click into a tube's open end landed on its inner wall and capped it with a long plate. A member's side faces are now refused with a message; its end faces are taken as before.
+
+## [1.784.0] - 2026-11-29
+
+### Fixed
+
+- Smart measure: one **Esc** after clicking a face clears the result and the face's context bar together. Before, the first Esc only closed the bar.
+- **Mass properties** of a part with no material says which density it uses and points to **Material…**. Before, it silently used the last density.
+- The material library finds Russian names (Латунь, Сталь 45) in the English interface too.
+- **New material**: a missing name, a wrong density or another number that cannot be read is shown under its field, which is marked and focused. It was only a message at the bottom of the screen.
+
+### Added
+
+- Hands-on tests of the material library and mass properties (`tests/human/materials.mjs`: search, keyboard, apply and undo, mass and moments of a block, My materials new/copy/delete/export/import, colour, override, save and open, Russian, a STEP file's Mass page) and of Smart measure (`tests/human/measure.mjs`: faces, edges, circles, cylinders, vertices, distances, angles, pitch, pin, delete, whole part, units, copy, associative depth, the D/A/B tools). Test list in the project files `tests/materials-measure-tests.md`.
 
 ## [1.783.0] - 2026-11-29
 
@@ -5270,7 +5283,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.784.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.785.0...HEAD
+[1.785.0]: https://github.com/kothf/step-viewer/compare/v1.784.0...v1.785.0
 [1.784.0]: https://github.com/kothf/step-viewer/compare/v1.783.0...v1.784.0
 [1.783.0]: https://github.com/kothf/step-viewer/compare/v1.782.0...v1.783.0
 [1.782.0]: https://github.com/kothf/step-viewer/compare/v1.781.0...v1.782.0
