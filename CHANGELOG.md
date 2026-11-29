@@ -5,11 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.780.0] - 2026-11-29
+## [1.781.0] - 2026-11-29
 
 ### Added
 - **Probe** on the Simulation bar, beside Results, in both thermal and structural studies: click it, then point at the result plot. The value under the pointer (temperature, stress, displacement or whatever the plot shows) follows it before you click; a click pins it as a label on the model, listed in the Study tab with its place. × on a label removes it, Esc or Probe again ends probing. The button is off until the study is solved and says why. The plot is shown first when it was hidden.
 - Hands-on test of the probe in thermal and structural studies in `tests/human/simprobe.mjs`.
+
+## [1.780.0] - 2026-11-29
+
+### Fixed
+
+- Transient thermal: **Over time** on the Thermal bar works with no study open yet: it makes a thermal study and turns it transient (it was greyed out).
+- A transient study whose material has no density or specific heat says so in the Time section with a **Pick a material** button. With no material at all, only the Material section says it, once.
+- The status line while a warm-up solves reads "Stepping in time…" with a capital, and its bar no longer jumps back between time steps.
+- A power table that cannot be read (times going back, a row without two numbers) is refused with a message under the field. It was refused silently.
+- An expression power profile that cannot be read names what is wrong. The message showed "{s}" instead.
+- The study report of a warm-up holds the time settings (end time, results every, start temperature) and the temperature-over-time chart with the hottest point, probes and the components shown.
+
+### Added
+
+- Accuracy tests of transient thermal studies against closed-form answers: cool-down, a face suddenly held at a temperature, a film at Bi = 1, a ramped heater, the energy over a run, the steady end and a small rise (`tests/unit/thermal-transient-accuracy.test.ts`), and a hands-on test of the whole transient workflow (`tests/human/transient.mjs`).
 
 ## [1.779.0] - 2026-11-28
 
@@ -5223,7 +5238,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.780.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.781.0...HEAD
+[1.781.0]: https://github.com/kothf/step-viewer/compare/v1.780.0...v1.781.0
 [1.780.0]: https://github.com/kothf/step-viewer/compare/v1.779.0...v1.780.0
 [1.779.0]: https://github.com/kothf/step-viewer/compare/v1.778.0...v1.779.0
 [1.778.0]: https://github.com/kothf/step-viewer/compare/v1.777.0...v1.778.0

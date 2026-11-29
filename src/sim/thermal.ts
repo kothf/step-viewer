@@ -15,7 +15,7 @@ import { type MomentTables, conductFromMoments, degreeOf, massFromMoments, momen
 import { facePoints, fitFacePoints, fitPlanePoints, gridTrianglePoints, smallTriangleDegrees, type Inside, type Points } from "./quad";
 import { DIRECT_LIMIT, MEMORY_LIMIT, directFits, memoryMb, topEigen, triArea, triBox, triNormals } from "./static";
 import { exchangeResistance } from "./viewfactor";
-import { progress } from "./progress";
+import { holdStage, progress } from "./progress";
 import { helperCount, kernel, parallelFor, sharedF64, sharedI32, worthSharing, type ParJob } from "./threads";
 
 /** Stefan–Boltzmann constant, W/(mm²·K⁴). */
@@ -2339,6 +2339,11 @@ const RELIN = 2;
  * convection are linearised about the temperatures, again when they moved more than the step allowance since.
  */
 export function transientThermal(pb: ThermalProblem, run: TransientRun): TransientResult {
+  holdStage("time");
+  try { return stepInTime(pb, run); } finally { holdStage(null); }
+}
+
+function stepInTime(pb: ThermalProblem, run: TransientRun): TransientResult {
   // a conductivity that changes with temperature is taken at the element temperatures, again whenever they moved more than the step allowance
   const tab = ktOf(pb);
   // the steady pass before it has made this very set-up
