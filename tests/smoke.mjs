@@ -16688,6 +16688,11 @@ try {
     const bpOff = await mp.evaluate(() => ({ pressed: document.querySelector('#sim-tools [data-s="probe"]')?.getAttribute("aria-pressed"), hover: !!document.querySelector("#sim-hoverval:not([hidden])"), n: window.__sv.sim.state().probes.length }));
     check(bp.pressed === "true" && /mm$/.test(bp.hover) && bpN === 2 && bpOff.pressed === "false" && !bpOff.hover && bpOff.n === 1,
       `sim 1.780: the bar's Probe turns probing on, shows the value under the pointer, pins it on a click; × removes it and Esc ends probing (${JSON.stringify({ bp, bpN, bpOff })})`);
+    // the added and removed probe were two undo steps: take them back so the undo checks below start where they did
+    await mp.keyboard.press("Control+z");
+    await settle();
+    await mp.keyboard.press("Control+z");
+    await settle();
     // Report: the Simulation tab's Report asks for the format; the web page carries the set-up, the results, three pictures and the statement; the PDF opens.
     await mp.click("#cm-t-simulation");
     await mp.click('#sim-tools [data-s="report"]');
