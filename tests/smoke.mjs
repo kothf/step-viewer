@@ -16,6 +16,14 @@ import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { extname, join, resolve, sep } from "node:path";
 import { chromium } from "playwright";
 import { createRequire } from "node:module";
+// A Simulation bar command, through its group's ▾ menu when it sits there.
+const SIM_FLY = { dirs: "sup", elastic: "sup", disp: "sup", torque: "load", bearing: "load", remote: "load", hydro: "load", centrifugal: "load", temperature: "load", radx: "cool", chassis: "cool", insul: "cool" };
+async function simCmd(pg, s) {
+  if (!SIM_FLY[s]) return pg.click(`#sim-tools [data-s="${s}"]`);
+  await pg.click(`#sim-tools [data-fly="${SIM_FLY[s]}"]`);
+  await pg.click(`#mc-menu [data-s="${s}"]`);
+}
+
 
 const root = resolve(process.argv[2] || "dist/step-viewer");
 const fixtures = resolve("node_modules/occt-import-js/test/testfiles");
@@ -3920,7 +3928,7 @@ try {
     await mp.click("#mc-ok");
     await idle();
     const vLp = await vol(), stLp = await lastSt();
-    check(patMenu === "Linear pattern|Circular pattern|Mirror|Sketch driven pattern|Table driven pattern" && Math.abs(vLp - (120000 - 4 * hole)) < 1 && stLp === "lpattern:ok", `model 1.23: linear pattern of a hole along a picked edge, 4 × 20 mm (${patMenu}, ${Math.round(vLp)}, ${stLp})`);
+    check(patMenu === "Linear pattern|Circular pattern|Mirror|Sketch driven pattern|Table driven pattern|Curve driven pattern" && Math.abs(vLp - (120000 - 4 * hole)) < 1 && stLp === "lpattern:ok", `model 1.23: linear pattern of a hole along a picked edge, 4 × 20 mm (${patMenu}, ${Math.round(vLp)}, ${stLp})`);
     // 1.502: Instances to skip picked in the view: a dot per instance; a click skips it, another brings it back.
     {
       const pid = await mp.evaluate(() => window.__sv.model.store.doc.features.at(-1).id);
@@ -8904,9 +8912,9 @@ try {
     await mp.click('#asm-tree [data-a="vmclear"]');
     const vmBack = await mp.evaluate(() => document.querySelectorAll("#asm-tree .ft-mate").length);
     check(/^Mates of /.test(vmates.head ?? "") && vmates.rows === vmates.all && vmBack === vmates.all, `asm 1.771: View mates lists the component's mates; ✕ shows all (${JSON.stringify({ vmates, vmBack })})`);
-    // 1.775: mate references beside faces: the learnt references of a part hold its edges, vertices and origin.
+    // 1.782: mate references beside faces: the learnt references of a part hold its edges, vertices and origin.
     const refs = await mp.evaluate(() => { const a = window.__sv.asm, c = a.doc.components[1], m = a.geo.get(c.part), keys = [...m.keys()]; return { edges: keys.filter(k => k.startsWith("@e:")).length, verts: keys.filter(k => k.startsWith("@v:")).length, xy: a.localGeo({ comp: c.id, face: "@o:XY" })?.k, o: a.localGeo({ comp: c.id, face: "@o:O" })?.k }; });
-    check(refs.edges > 0 && refs.xy === "plane" && refs.o === "point", `asm 1.775: a component's edges and origin are mate references (${JSON.stringify(refs)})`);
+    check(refs.edges > 0 && refs.xy === "plane" && refs.o === "point", `asm 1.782: a component's edges and origin are mate references (${JSON.stringify(refs)})`);
     // Delete the coincident mate from the tree: the pin can slide along the axis again.
     await mp.hover("#asm-tree .ft-mate >> nth=1");
     await mp.click('#asm-tree .ft-mate >> nth=1 >> [data-a="del"]');
@@ -16667,6 +16675,27 @@ try {
     const prOff = (await sim()).probing;
     check(pr.s.probing && pr.s.probes.length === 1 && Math.abs(pr.s.probes[0] / (0.354 * r1.maxU) - 1) < 0.06 && /^0[.,]1\d* mm$/.test(pr.label) && pr.clear && !prOff && !!(await sim()).study,
       `sim 1.609: a probe pins the plotted value at the clicked point; Esc ends probing (${JSON.stringify({ probes: pr.s.probes, tip: r1.maxU, label: pr.label, clear: pr.clear, prOff })})`);
+    // 1.780: the Simulation bar's Probe (beside Results) does the same: pressed while on, the value follows the pointer before a click pins it.
+    await mp.click("#cm-t-simulation");
+    await simCmd(mp, "probe");
+    p = await at("f1:end");
+    await mp.mouse.move(p.x + 3, p.y + 2);
+    await mp.waitForTimeout(150);
+    const bp = await mp.evaluate(() => ({ pressed: document.querySelector('#sim-tools [data-s="probe"]')?.getAttribute("aria-pressed"), hover: (() => { const h = document.querySelector("#sim-hoverval"); return h && !h.hidden ? h.textContent : ""; })() }));
+    await mp.mouse.click(p.x + 3, p.y + 2);
+    await mp.waitForTimeout(150);
+    const bpN = (await sim()).probes.length;
+    await mp.click('#sim-probes [data-rm="1"]');
+    await mp.keyboard.press("Escape");
+    await mp.waitForTimeout(100);
+    const bpOff = await mp.evaluate(() => ({ pressed: document.querySelector('#sim-tools [data-s="probe"]')?.getAttribute("aria-pressed"), hover: !!document.querySelector("#sim-hoverval:not([hidden])"), n: window.__sv.sim.state().probes.length }));
+    check(bp.pressed === "true" && /mm$/.test(bp.hover) && bpN === 2 && bpOff.pressed === "false" && !bpOff.hover && bpOff.n === 1,
+      `sim 1.780: the bar's Probe turns probing on, shows the value under the pointer, pins it on a click; × removes it and Esc ends probing (${JSON.stringify({ bp, bpN, bpOff })})`);
+    // the added and removed probe were two undo steps: take them back so the undo checks below start where they did
+    await mp.keyboard.press("Control+z");
+    await settle();
+    await mp.keyboard.press("Control+z");
+    await settle();
     // Report: the Simulation tab's Report asks for the format; the web page carries the set-up, the results, three pictures and the statement; the PDF opens.
     await mp.click("#cm-t-simulation");
     await mp.click('#sim-tools [data-s="report"]');
@@ -17092,14 +17121,14 @@ try {
     // then a centrifugal load: 6000 rpm about X throws the bar (0.628 kg, centre at y = 100, z = 10) outwards with ρ ω² V r.
     await mp.click('#sim-tools [data-s="new"]');
     await settle();
-    await mp.click('#sim-tools [data-s="elastic"]');
+    await simCmd(mp, "elastic");
     p = await at("f1:side:s1l1");
     await mp.mouse.click(p.x, p.y);
     await mp.waitForTimeout(200);
     const elPanel = await mp.evaluate(() => ({ kn: document.querySelector('#sim-pm [data-q="kn"]')?.value, kt: document.querySelector('#sim-pm [data-q="kt"]')?.value, title: document.querySelector("#sim-pm h3")?.textContent }));
     await mp.click("#sim-pm .pm-ok");
     await settle();
-    await mp.click('#sim-tools [data-s="disp"]');
+    await simCmd(mp, "disp");
     p = await at("f1:end");
     await mp.mouse.click(p.x, p.y);
     await mp.waitForTimeout(200);
@@ -17117,7 +17146,7 @@ try {
     await mp.waitForFunction(() => { const s = window.__sv.sim.state(); return s.done || s.error; }, null, { timeout: 240000 });
     await mp.waitForTimeout(300);
     const n1 = await sim();
-    await mp.click('#sim-tools [data-s="centrifugal"]');
+    await simCmd(mp, "centrifugal");
     await mp.waitForTimeout(200);
     await mp.selectOption('#sim-pm [data-k="axis"]', "x");
     await mp.fill('#sim-pm [data-n="value"]', "6000");
@@ -17137,7 +17166,7 @@ try {
       `sim 1.621: an elastic support and an enforced displacement solve without a load and balance each other; a centrifugal load throws the bar outwards (${JSON.stringify({ elPanel, dvPanel, nSet, e1: n1.error, r: n1.reactions.map(r => r.force), maxU: n1.maxU, cfRow, e2: n2.error, applied: n2.applied?.force })})`);
     // 1.622: Torque and Bearing load take cylindrical faces only (the bar has none: a flat face is refused with a hint);
     // Hydrostatic pressure: water 1 m above the bar's top face (20 × 200 mm) presses 1000 × 9.80665 × 1 Pa × 4000 mm² = 39.2 N down.
-    await mp.click('#sim-tools [data-s="torque"]');
+    await simCmd(mp, "torque");
     await mp.waitForTimeout(200);
     p = await at("f1:end");
     await mp.mouse.click(p.x, p.y);
@@ -17145,13 +17174,13 @@ try {
     const tqPanel = await mp.evaluate(() => ({ title: document.querySelector("#sim-pm h3")?.textContent, value: document.querySelector('#sim-pm [data-n="value"]')?.value,
       faces: document.querySelector("#sim-pm .sim-faces")?.textContent, toast: [...document.querySelectorAll(".toast")].map(e => e.textContent).join("|") }));
     await mp.click("#sim-pm .pm-cancel");
-    await mp.click('#sim-tools [data-s="bearing"]');
+    await simCmd(mp, "bearing");
     await mp.waitForTimeout(200);
     const brPanel = await mp.evaluate(() => ({ title: document.querySelector("#sim-pm h3")?.textContent, inputs: document.querySelectorAll("#sim-pm [data-n]").length }));
     await mp.click("#sim-pm .pm-cancel");
     await mp.locator('#sim-tree .sim-row [data-a="toggle"]').last().click();
     await settle();
-    await mp.click('#sim-tools [data-s="hydro"]');
+    await simCmd(mp, "hydro");
     await mp.waitForTimeout(200);
     p = await at("f1:end");
     await mp.mouse.click(p.x, p.y);
@@ -17168,7 +17197,7 @@ try {
     await mp.waitForTimeout(300);
     const n3 = await sim();
     await mp.click("#lang-btn");
-    await mp.click('#sim-tools [data-s="torque"]');
+    await simCmd(mp, "torque");
     await mp.waitForTimeout(200);
     const tqRu = await mp.evaluate(() => { const en = /^(Torque|Reverse direction|About the faces|Click cylindrical)/; return [...document.querySelectorAll("#sim-pm h3, #sim-pm legend, #sim-pm label, #sim-pm p, #sim-pm .sim-faces")].map(e => e.textContent.trim()).filter(x => en.test(x)); });
     await mp.click("#sim-pm .pm-cancel");
@@ -17182,12 +17211,17 @@ try {
     // Its resultant is the force at the point: about the origin the moment is (0, 100, 120) × (0, 50, 0) = (−6000, 0, 0) N·mm.
     await mp.locator('#sim-tree .sim-row [data-a="toggle"]').last().click();
     await settle();
-    await mp.click('#sim-tools [data-s="remote"]');
+    await simCmd(mp, "remote");
     await mp.waitForTimeout(200);
     p = await at("f1:end");
     await mp.mouse.click(p.x, p.y);
     await mp.waitForTimeout(200);
-    for (const [k, v] of [["a0", "0"], ["a1", "100"], ["a2", "120"]]) { await mp.fill(`#sim-pm [data-q="${k}"]`, v); await mp.keyboard.press("Tab"); }
+    // 1.775: typed as a person does, X Tab Y Tab Z Tab: each value is taken and Tab goes on to the next field
+    // (the redrawn panel lost the tab order, so Z was dropped)
+    await mp.click('#sim-pm [data-q="a0"]');
+    for (const v of ["0", "100", "120"]) { await mp.keyboard.press("Control+a"); await mp.keyboard.type(v); await mp.keyboard.press("Tab"); }
+    const tabbed = await mp.evaluate(() => ({ at: [0, 1, 2].map(i => document.querySelector(`#sim-pm [data-q="a${i}"]`)?.value), focus: document.activeElement?.dataset.n ?? document.activeElement?.dataset.k ?? document.activeElement?.tagName }));
+    check(JSON.stringify(tabbed.at) === JSON.stringify(["0", "100", "120"]) && tabbed.focus !== "BODY", `sim 1.775: X Tab Y Tab Z Tab in a load panel keeps every value and moves on (${JSON.stringify(tabbed)})`);
     for (const [k, v] of [["c0", "0"], ["c1", "50"], ["c2", "0"]]) { await mp.fill(`#sim-pm [data-n="${k}"]`, v); await mp.keyboard.press("Tab"); }
     const rmPanel = await mp.evaluate(() => ({ title: document.querySelector("#sim-pm h3")?.textContent, groups: [...document.querySelectorAll("#sim-pm legend")].map(e => e.textContent), pick: !!document.querySelector('#sim-pm [data-k="pickat"]'),
       wide: document.querySelector("#tab-sim").scrollWidth - document.querySelector("#tab-sim").clientWidth }));
@@ -17442,17 +17476,27 @@ try {
     }, name);
     const sim = () => tp.evaluate(() => window.__sv.sim.state());
     const bar = () => tp.evaluate(() => ({ ids: [...document.querySelectorAll("#sim-tools [data-s]")].map(b => b.dataset.s), on: document.querySelector("#sim-tools .sim-mode-b.on")?.dataset.s ?? "", checked: [...document.querySelectorAll('#sim-tools [role="radio"][aria-checked="true"]')].length,
-      wide: document.querySelector("#cm-body").scrollWidth > document.querySelector("#cm-body").clientWidth + 1, words: [...document.querySelectorAll("#sim-tools .sim-mode-b .mc-l")].filter(e => e.getBoundingClientRect().width > 0).length }));
+      wide: document.querySelector("#cm-body").scrollWidth > document.querySelector("#cm-body").clientWidth + 1, words: [...document.querySelectorAll("#sim-tools .sim-mode-b .mc-l")].filter(e => e.getBoundingClientRect().width > 0).length,
+      bare: [...document.querySelectorAll("#sim-tools .mc-b")].filter(b => !(b.querySelector(".mc-l")?.getBoundingClientRect().width > 0)).map(b => b.dataset.s) }));
     const solved = async () => { await tp.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && (s.done || s.error); }, null, { timeout: 240000 }); await tp.waitForTimeout(300); };
     await tp.click("#cm-t-simulation");
     await tp.waitForTimeout(300);
     const b0 = await bar();
+    // 1.775.0: the less used supports and loads wait behind ▾, so every command keeps its words at 1440 px
+    await tp.click('#sim-tools [data-fly="load"]');
+    await tp.waitForTimeout(150);
+    const fly = await tp.evaluate(() => ({ items: [...document.querySelectorAll("#mc-menu [data-s]")].map(b => b.dataset.s), exp: document.querySelector('#sim-tools [data-fly="load"]')?.getAttribute("aria-expanded"), focus: document.activeElement?.closest("#mc-menu") ? document.activeElement.dataset.s : "" }));
+    await tp.keyboard.press("Escape");
+    await tp.waitForTimeout(100);
+    const flyGone = await tp.evaluate(() => document.querySelector("#mc-menu").hidden && document.activeElement?.dataset.fly === "load");
+    check(b0.bare.length === 0 && JSON.stringify(fly.items) === JSON.stringify(["torque", "bearing", "remote", "hydro", "centrifugal", "temperature"]) && fly.exp === "true" && fly.focus === "torque" && flyGone,
+      `sim 1.775: every Simulation bar command shows its label at 1440 px; More loads ▾ lists the rest and Esc goes back to it (${JSON.stringify({ bare: b0.bare, fly, flyGone })})`);
     await tp.click('#sim-tools [data-s="mode-thermal"]');
     await tp.waitForTimeout(150);
     const b1 = await bar();
     const empty = await tp.evaluate(() => !!document.querySelector('#sim-tree .sim-empty [data-a="newthermal"]'));
     check(b0.on === "mode-structural" && b0.ids.includes("force") && b0.ids.includes("fixed") && !b0.ids.includes("heat") && b0.checked === 1 && !b0.wide && b0.words === 2
-      && b1.on === "mode-thermal" && b1.checked === 1 && !b1.wide && JSON.stringify(b1.ids) === JSON.stringify(["mode-structural", "mode-thermal", "newthermal", "mat", "ambient", "transient", "heat", "vheat", "hflux", "temp", "conv", "fan", "rad", "radx", "chassis", "insul", "solve", "results", "report"]) && empty,
+      && b1.on === "mode-thermal" && b1.checked === 1 && !b1.wide && b1.bare.length === 0 && JSON.stringify(b1.ids) === JSON.stringify(["mode-structural", "mode-thermal", "newthermal", "mat", "ambient", "transient", "heat", "vheat", "hflux", "temp", "conv", "fan", "rad", "solve", "results", "probe", "report"]) && empty,
       `thermal 1.651: the Simulation bar has a Structural | Thermal switch; Thermal shows the thermal study's commands in place of supports and loads (${JSON.stringify({ b0, b1, empty })})`);
     // 8 W made in the whole bar (a thermal study is made on the way), the top face held at 30 °C
     await tp.click('#sim-tools [data-s="heat"]');
@@ -18180,8 +18224,8 @@ try {
   }
 
   // --- thermal 1.655 (FRS-thermal J5, FR-TSTU-004, FR-TBRD-001): a study straight from a board's STEP and its package ---
-  // In shard 2 since 1.724.0: shard 6 reached the 12 minute limit (this block solves the board five times, about 2.5 min).
-  if (inShard(2)) {
+  // In shard 1 since 1.779.0 (shard 2 since 1.724.0, shard 6 before: each reached the 12 minute limit; this block solves the board five times, about 2.5 min).
+  if (inShard(1)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const bp = await ctx.newPage();
     bp.on("pageerror", e => errors.push(e.message));
@@ -18734,7 +18778,7 @@ try {
     }));
     await sp.waitForTimeout(300);
     // Loads ▸ Temperature: 120 °C everywhere, stress-free at 20 °C; the thermal study is offered as a source
-    await sp.click('#sim-tools [data-s="temperature"]');
+    await simCmd(sp, "temperature");
     await sp.waitForSelector("#sim-pm .pm-ok");
     const opts = await sp.evaluate(() => [...document.querySelectorAll('#sim-pm [data-k="tfrom"] option')].map(o => o.value));
     await sp.selectOption('#sim-pm [data-k="tfrom"]', "");
@@ -18821,7 +18865,7 @@ try {
     await ap.waitForTimeout(200);
     await ap.keyboard.press("Escape");
     await ap.waitForTimeout(200);
-    const tempOn = await ap.evaluate(() => !document.querySelector('#sim-tools [data-s="temperature"]')?.disabled);
+    const tempOn = await ap.evaluate(() => !document.querySelector('#sim-tools [data-fly="load"]')?.disabled);
     await ap.evaluate(c1 => window.__sv.asm.change(d => {
       const st = d.studies.at(-1), F = (c, f) => ({ name: `${c}@${f}` });
       st.supports.push({ id: "s1", type: "sliding", faces: [F(c1, "f1:side:s1l1"), F("c2", "f1:side:s1l3"), F(c1, "f1:start"), F("c2", "f1:start"), F(c1, "f1:side:s1l4"), F("c2", "f1:side:s1l4")] });
@@ -18830,7 +18874,7 @@ try {
     }), c1);
     await ap.waitForTimeout(400);
     // Loads ▸ Temperature: 120 °C everywhere, stress-free at 20 °C
-    await ap.click('#sim-tools [data-s="temperature"]');
+    await simCmd(ap, "temperature");
     await ap.waitForSelector("#sim-pm .pm-ok");
     await ap.selectOption('#sim-pm [data-k="tfrom"]', "");
     await ap.waitForTimeout(150);
@@ -18944,8 +18988,8 @@ try {
     await solved();
     const t0 = await sim();
     // radiation between the second bar's face towards the first and the first bar's face towards it
-    const tools = await ap.evaluate(() => [...document.querySelectorAll("#sim-tools [data-s]")].map(b => b.dataset.s));
-    await ap.click('#sim-tools [data-s="radx"]');
+    const tools = await ap.evaluate(() => [...document.querySelectorAll("#sim-tools [data-s], #sim-tools [data-fly]")].map(b => b.dataset.s ?? `fly:${b.dataset.fly}`));
+    await simCmd(ap, "radx");
     await ap.waitForTimeout(200);
     p = await at(1, 0, -1);
     await ap.mouse.click(p.x, p.y);
@@ -18980,7 +19024,7 @@ try {
     const x1 = t1.thermal?.exchanges?.[0];
     const R = (0.1 / 0.9) / 2000 + 1 / (2000 * (x1?.f ?? 1)) + (0.2 / 0.8) / 2000;
     const law = x1 ? 5.670374419e-14 * ((x1.ta + 273.15) ** 4 - (x1.tb + 273.15) ** 4) / R : 0;
-    check(/E-TH-LOOSE/.test(t0.error ?? "") && tools.includes("radx") && asked.side === "true" && /1 face/.test(asked.boxes[0] ?? "") && panel.boxes.length === 2 && /1 face/.test(panel.boxes[1] ?? "") && panel.emis === "0.9" && ruPm.length === 0
+    check(/E-TH-LOOSE/.test(t0.error ?? "") && tools.includes("fly:cool") && asked.side === "true" && /1 face/.test(asked.boxes[0] ?? "") && panel.boxes.length === 2 && /1 face/.test(panel.boxes[1] ?? "") && panel.emis === "0.9" && ruPm.length === 0
       && item.a?.length === 1 && /^c2@/.test(item.a[0]) && item.b?.length === 1 && !/^c2@/.test(item.b[0]) && item.e[0] === 0.9 && item.e[1] === 0.8 && /ε 0\.9 \/ 0\.8/.test(item.row)
       && !t1.error && x1 && Math.abs(x1.f - F) < 0.02 && Math.abs(x1.heat - 0.5) < 0.01 && Math.abs(t1.thermal.out[0] - 0.5) < 0.01 && Math.abs(law - 0.5) < 0.01 && x1.ta > x1.tb + 20
       && res.rows.length === 1 && res.wide <= 0 && ru.length === 0,
@@ -19278,7 +19322,7 @@ try {
     await solved();
     const open = await ip.evaluate(() => window.__sv.sim.state().thermal);
     // the Insulated button: a panel with only the faces and its help; Russian throughout
-    await ip.click('#sim-tools [data-s="insul"]');
+    await simCmd(ip, "insul");
     await ip.waitForSelector("#sim-pm .sim-faces");
     const panel = await ip.evaluate(() => ({ help: [...document.querySelectorAll("#sim-pm .pm-help")].map(p => p.textContent).join(" "), inputs: document.querySelectorAll("#sim-pm input[data-q]").length }));
     await ip.click("#lang-btn");
@@ -19399,7 +19443,7 @@ try {
     await cp.click('#sim-tools [data-s="mode-thermal"]');
     await cp.waitForTimeout(300);
     // the bar button opens a chassis wall by its resistance; the other choice holds it at a temperature
-    await cp.click('#sim-tools [data-s="chassis"]');
+    await simCmd(cp, "chassis");
     await cp.waitForSelector('#sim-pm select[data-k="cmode"]');
     const p1 = await cp.evaluate(() => ({ mode: document.querySelector('#sim-pm select[data-k="cmode"]').value, rth: document.querySelector('#sim-pm input[data-q="rth"]')?.value, amb: !!document.querySelector('#sim-pm input[data-q="amb"]') }));
     await cp.selectOption('#sim-pm select[data-k="cmode"]', "temp");
@@ -20535,6 +20579,16 @@ try {
     const back = await vol();
     check(holes.ok && sup.suppressed && sup.supBy === "h" && sup.ok && Math.abs(sup.v - 120000) < 0.5 && Math.abs(back.v - holes.v) < 1e-6,
       `model 1.774: suppressing a hole suppresses its pattern too, Unsuppress brings both back (${JSON.stringify({ holes: holes.v, sup: { s: sup.suppressed, by: sup.supBy, v: sup.v, ok: sup.ok }, back: back.v })})`);
+    // model 1.779: curve driven pattern of the hole round a circle of radius 20 about (-10, 0), 4 equal; one skipped.
+    await cp.evaluate(() => window.__sv.model.store.change("Curve", doc => {
+      doc.features = doc.features.filter(f => f.id !== "p");
+      doc.features.push({ id: "rc", type: "sketch", name: "Sketch3", plane: { std: "XY" }, rels: [], dims: [], ents: [{ id: "o", t: "point", x: -10, y: 0 }, { id: "ck", t: "circle", c: "o", r: 20 }] },
+        { id: "cv", type: "spattern", name: "CurvePattern1", features: ["h"], src: "curve", path: { sketch: "rc" }, count: 4, equal: true, align: true, skip: ["2"] });
+    }));
+    await settle();
+    const cv = await cp.evaluate(() => ({ v: window.__sv.model.last().props.volume, ok: window.__sv.model.last().statuses.every(s => s.ok), spots: (window.__sv.model.last().spots?.cv ?? []).filter(s => !s.key.startsWith("@")).map(s => [s.key, Math.round(s.p[0]), Math.round(s.p[1])]) }));
+    check(cv.ok && Math.abs(cv.v - (120000 - 3 * Math.PI * 25 * 20)) < 1 && JSON.stringify(cv.spots.map(q => `${q[1]},${q[2]}`).sort()) === '["-10,-20","-10,20","10,0"]',
+      `model 1.779: curve driven pattern round a circle, 4 equal with one skipped = 3 holes, instances a quarter turn apart (${JSON.stringify(cv)})`);
     await ctx.close();
   }
 } catch (err) {

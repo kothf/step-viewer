@@ -952,10 +952,11 @@ async function openFiles(files: File[]) {
   }
   const drawingFile = files.find(f => isDrawingName(f.name));
   if (drawingFile) return drawing.openFile(drawingFile);
-  const partFile = files.find(f => modeller.isPartName(f.name));
-  if (partFile) { if (!(await toOpenTab(partFile, "part"))) await modeller.openFile(partFile); return; }
+  // an assembly picked with its part files (its whole folder): the assembly opens, the parts are its references
   const asmFile = files.find(f => asm.isAsmName(f.name));
   if (asmFile) { if (!(await toOpenTab(asmFile, "asm"))) await asm.openFile(asmFile); return; }
+  const partFile = files.find(f => modeller.isPartName(f.name));
+  if (partFile) { if (!(await toOpenTab(partFile, "part"))) await modeller.openFile(partFile); return; }
   const sw = files.filter(f => isSolidWorksName(f.name));
   if (sw.length) return openSolidWorks(sw);
   const model = files.find(f => is3dName(f.name));
@@ -2008,7 +2009,8 @@ function updateHint() {
   // tools the user picked on purpose (they count picks and end with Esc).
   if (state.tool === "select") {
     h.hidden = true;
-    st.innerHTML = !viewer.parts.length ? "" : thermal.active() && !state.selection
+    const probe = sim.probeHint();
+    st.innerHTML = !viewer.parts.length ? "" : probe ? `<b>${t("Probe")}</b>: ${probe} · ${t("Esc to end")}` : thermal.active() && !state.selection
       ? `<b>${t("Thermal map")}</b>: ${t("hover a part for its temperature; double-click it to show it alone")} · ${t("a click measures as usual")}`
       : state.selection && !state.livePair
       ? `<b>${t("Smart measure")}</b>: ${t("click a second point, edge or face to measure between them")} · ${t("Esc to clear")}`
@@ -2665,6 +2667,8 @@ function hover() {
     hideSnapMarks(); setHoverKind(canvas, null); return; // orbiting
   }
   if (section.arrowHot) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
+  // probing a result plot: the plot shows the value under the pointer; no snap marks over it
+  if (sim.probingNow()) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
   const r = canvas.getBoundingClientRect();
   if (state.tool === "sectionFace") {
     // Picking a face to cut on: light up the whole face under the cursor, no point snapping.
@@ -2834,6 +2838,7 @@ const simAsmModel = () => {
   } else if (asmSimModel.model && !asmSimModel.model.frame.parent) viewer.modelRoot.add(asmSimModel.model.frame);
   return asmSimModel.model;
 };
+window.addEventListener("sim-probing", () => updateHint());
 const sim = new SimController({
   viewer,
   section,

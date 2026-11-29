@@ -18,7 +18,7 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { Viewer } from "../viewer/Viewer";
-import type { EdgeInfo, PartData } from "../topology";
+import type { EdgeInfo, FaceInfo, PartData } from "../topology";
 import { edgeLoop, sameEdges, tangentChain } from "./chain";
 import { DocStore, dependants, moved, newPart, nextName, orderProblem, parents, setSuppressed, uid } from "./doc";
 import { hasHolePoints, syncHole, syncHoleSketches } from "./holePos";
@@ -39,8 +39,8 @@ import { allCtxRefs, ctxMark, moveEdgeGeo, type AnyCtxRef, type PartContext } fr
 import type { ModelEdge } from "../sketch/external";
 import { silhouettes } from "../sketch/silhouette";
 import { applyDir as tfDir, applyPoint as tfPoint, invert as tfInvert } from "../asm/math";
-import { filletCorner, fillets3d, inferAxis, lineAngle, onAxis, segPoints, solve3d } from "../sketch/sketch3d";
-import type { SkEnt, SketchPatternFeature, FeatureFolder, ThreadFeature, Sketch3dFeature, Sk3Rel, Sk3Point, CurveFeature, SweepSurfFeature, SweepPath,
+import { filletCorner, fillets3d, arc3, arcAt, geoNearest, inferAxis, lineAngle, linePlaneAngle, onAxis, segPoints, solve3d } from "../sketch/sketch3d";
+import type { SkEnt, SketchPatternFeature, FeatureFolder, ThreadFeature, Sketch3dFeature, Sk3Rel, Sk3Geo, Sk3Seg, Sk3Point, CurveFeature, SweepSurfFeature, SweepPath,
   AxisFeature, ChamferFeature, CsysFeature, CircularPatternFeature, EdgeRef, ExtrudeFeature, Feature, FeatureStatus, FilletFeature, ScaleFeature, Frame, LinearPatternFeature, LineRef,
   GlobalVar, HelixFeature, LoftFeature, RibFeature, SplitFeature, FaceRef, RecognizedHole, ImportFeature, HealFeature, DomeFeature, WrapFeature, FlexFeature, HoleSink, HoleElem, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, UntrimSurfFeature, IntersectFeature, SweepFeature, HoleFeature, MirrorFeature, Num, PartDoc, PlaneFeature, PlaneRef, PointFeature, RevolveFeature, ShellFeature, DraftFeature, SketchFeature, V3, VertexRef,
 } from "./types";
@@ -80,7 +80,7 @@ import { SEL_FILTER } from "../tools/Snapper";
 import { lassoMode, mergeSel, rectRegion, regionInside, regionProbe, regionTaken, type Rect, type Region as SelArea } from "../boxSelect";
 import { SelDrag } from "../selDrag";
 import { bodyMasses, combine } from "../tools/inertia";
-import { units, UNITS } from "../tools/units";
+import { units, UNITS, type Unit } from "../tools/units";
 import { csys } from "../tools/csys";
 import { COACH, coachFirst } from "../coach";
 import { setTips } from "../hints";
@@ -174,7 +174,7 @@ type Mode =
 /** Features that take a Feature scope (FR-FT-007). */
 type ScopedFeature = ExtrudeFeature | RevolveFeature | SweepFeature | LoftFeature | HoleFeature;
 const isScoped = (f: Feature): f is ScopedFeature => f.type === "extrude" || f.type === "revolve" || f.type === "sweep" || f.type === "loft" || f.type === "hole";
-type Focus = "wbodies" | "wbound" | "wfaces" | "wf1" | "wf2" | "tsurf" | "ttool" | "keep" | "fs1" | "fs2" | "fc" | "main" | "bodies" | "base" | "axis" | "upto" | "start" | "origin" | "cx" | "cz" | "seeds" | "psketch" | "hupto" | "upbody" | "upto2" | "upbody2" | "mthick" | "dir" | "dir2" | "mplane" | "faces" | "hplane" | "hsketch" | "pts" | "nplane" | "sbv" | "contours" | "skip" | "pref" | "pref2" | "scope" | "smvertex";
+type Focus = "wbodies" | "wbound" | "wfaces" | "wf1" | "wf2" | "tsurf" | "ttool" | "keep" | "fs1" | "fs2" | "fc" | "main" | "bodies" | "base" | "axis" | "upto" | "start" | "origin" | "cx" | "cz" | "seeds" | "psketch" | "hupto" | "upbody" | "upto2" | "upbody2" | "mthick" | "dir" | "dir2" | "mplane" | "faces" | "hplane" | "hsketch" | "pts" | "nplane" | "sbv" | "contours" | "skip" | "pref" | "pref2" | "scope" | "smvertex" | "cpath";
 type CopyFeature = MirrorFeature | LinearPatternFeature | CircularPatternFeature | SketchPatternFeature;
 type BodyFeature = IntersectFeature | CombineFeature | IndentFeature | SplitBodyFeature | DeleteBodyFeature | MoveBodyFeature | ScaleFeature | FlexFeature;
 /** A fillet or chamfer has what it needs to preview: edges, or the face sets of a face fillet / full round. */
@@ -262,7 +262,7 @@ function applyHoleSize(f: HoleFeature) {
 const DEFAULT_COLOR: V3 = [0.72, 0.75, 0.8];
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
 const ICONS: Record<string, string> = { sketch3d: "⟁", curve: "〰", sweepsurf: "⤼", helix: "∿", sweep: "⤳", loft: "⏢", rib: "⊿", split: "⊘", import: "⇩", combine: "⊕", indent: "⊔", intersect: "⧇", untrimsurf: "⬚", bsplit: "◨", delbody: "⊖", movebody: "⇲", moveface: "⇧", dome: "◓", wrap: "◍", delface: "⌫", planesurf: "▢", extsurf: "⊓", offsurf: "⫽", knit: "⧉", thicken: "▤", replaceface: "⇄", revsurf: "◠", loftsurf: "⏥", trimsurf: "✂", fillsurf: "◈", extendsurf: "⇱", scale: "⤢", flex: "⌒", thread: "≋", hole: "◎", sketch: "✎", extrude: "▰", cut: "▱", revolve: "↻", fillet: "◜", chamfer: "◺", plane: "▭", axis: "⟋", point: "✳", csys: "⊹", shell: "◫", draft: "◿", mirror: "⧎", lpattern: "⋯", cpattern: "✲", spattern: "⁘", part: "◆", material: "▦", heal: "✚", member: "⌗", trimext: "⇥", endcap: "▮", gusset: "◣", weldbead: "◢", ...SM_TREE_ICONS };
-const BASES = [...SM_BASES, "Revolve cut", "Sketch", "Extrude", "Cut", "Revolve", "Fillet", "Chamfer", "Plane", "Axis", "Point", "Coordinate system", "Shell", "Draft", "Mirror", "LPattern", "CirPattern", "Hole", "Thread", "Cut-Sweep", "Cut-Loft", "Helix", "Sweep", "Loft", "Rib", "Split Line", "Combine", "Split", "Body-Delete/Keep", "Body-Move/Copy", "Imported", "Scale", "DeleteFace", "MoveFace", "Surface-Plane", "Surface-Extrude", "Surface-Offset", "Surface-Knit", "Thicken", "ReplaceFace", "Surface-Revolve", "Surface-Loft", "Surface-Trim", "Structural Member", "Trim/Extend", "End cap", "Gusset", "Fillet Bead", "SketchPattern", "TablePattern"];
+const BASES = [...SM_BASES, "Revolve cut", "Sketch", "Extrude", "Cut", "Revolve", "Fillet", "Chamfer", "Plane", "Axis", "Point", "Coordinate system", "Shell", "Draft", "Mirror", "LPattern", "CirPattern", "Hole", "Thread", "Cut-Sweep", "Cut-Loft", "Helix", "Sweep", "Loft", "Rib", "Split Line", "Combine", "Split", "Body-Delete/Keep", "Body-Move/Copy", "Imported", "Scale", "DeleteFace", "MoveFace", "Surface-Plane", "Surface-Extrude", "Surface-Offset", "Surface-Knit", "Thicken", "ReplaceFace", "Surface-Revolve", "Surface-Loft", "Surface-Trim", "Structural Member", "Trim/Extend", "End cap", "Gusset", "Fillet Bead", "SketchPattern", "TablePattern", "CurvePattern"];
 
 const d3v = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -299,6 +299,8 @@ function statusText(s: FeatureStatus) {
     if (h) return t("Check and heal: {a} free edges before, {b} after; {v0} before, {v1} after; {n} solid bodies.", { a: h[1], b: h[2], v0: t(h[3]), v1: t(h[4]), n: h[5] });
     const cv = s.warning.match(/^The cover is ([\d.]+) mm too thin to hide the retracted screw's thread/);
     if (cv) return t("The cover is {d} mm too thin to hide the retracted screw's thread: add a boss under the hole or use a shorter screw.", { d: cv[1] });
+    const pc = s.warning.match(/^(\d+) of (\d+) copies run past the end of the curve/);
+    if (pc) return t("{n} of {m} copies run past the end of the curve and were left out.", { n: pc[1], m: pc[2] });
     const c = s.warning.match(/^(\d+) of (\d+) copies fall outside the body and were skipped: (.*)\.$/);
     return c ? t("{n} of {m} copies fall outside the body and were skipped (instances {list}).", { n: c[1], m: c[2], list: c[3] }) : t(s.warning);
   }
@@ -1075,11 +1077,18 @@ export class ModelController {
     for (const [id, sk] of Object.entries(upd)) {
       const cur = this.store!.feature(id);
       if (sk.type === "sketch3d") {
-        // A 3D sketch moved onto the sketch points it is on: take over its point positions (no undo step), also in an open panel.
+        // A 3D sketch moved onto the sketch points, model faces and edges it is on: take over its point positions (no undo step), also in an open panel.
         if (cur?.type !== "sketch3d") continue;
         const pos = new Map(sk.pts.map(q => [q.id, q.p]));
         const m = this.mode, open = m.kind === "feature" && m.draft.id === id && m.draft.type === "sketch3d" ? m.draft : null;
-        const move = (g: Sketch3dFeature) => { let ch = false; for (const q of g.pts) { const p = pos.get(q.id); if (p && p.some((c, k) => Math.abs(c - q.p[k]) > 1e-9)) { q.p = [...p] as V3; ch = true; } } return ch; };
+        const geo = new Map(sk.rels.filter(x => x.geo).map(x => [x.id, x.geo!]));
+        const move = (g: Sketch3dFeature) => {
+          let ch = false;
+          for (const q of g.pts) { const p = pos.get(q.id); if (p && p.some((c, k) => Math.abs(c - q.p[k]) > 1e-9)) { q.p = [...p] as V3; ch = true; } }
+          // What points on model faces and edges are held on, as the rebuild measured it.
+          for (const x of g.rels) { const n = geo.get(x.id); if (n && JSON.stringify(n) !== JSON.stringify(x.geo)) { x.geo = structuredClone(n); ch = true; } }
+          return ch;
+        };
         const next = structuredClone(cur);
         if (move(next)) this.store!.amend(d => { const i = d.features.findIndex(f => f.id === id); if (i >= 0) d.features[i] = next; });
         if (open && move(open)) this.drawDecor();
@@ -1386,7 +1395,7 @@ export class ModelController {
   }
 
   /** Extrude / Cut / Revolve / Fillet / Chamfer: opens the property panel with a draft. */
-  startFeature(type: "extrude" | "cut" | "revolve" | "fillet" | "chamfer" | "plane" | "axis" | "point" | "csys" | "shell" | "draft" | "mirror" | "lpattern" | "cpattern" | "spattern" | "tpattern" | "hole" | "thread" | "helix" | "sweep" | "sweepcut" | "loft" | "loftcut" | "boundary" | "boundarycut" | "rib" | "split" | "combine" | "indent" | "intersect" | "bsplit" | "delbody" | "movebody" | "scale" | "flex" | "delface" | "moveface" | "dome" | "wrap" | "heal" | "smbase" | "smloft" | "smflange" | "smhem" | "smbend" | "smjog" | "smcorner" | "smclosed" | "smrelief" | "smgusset" | "smcross" | "smvent" | "smcut" | "smconvert" | "sminsert" | "smform" | "smunfold" | "smfold" | "smmiter" | "smswept" | "smtabslot" | "smrip" | CurveTool | SurfTool | WeldTool) {
+  startFeature(type: "extrude" | "cut" | "revolve" | "fillet" | "chamfer" | "plane" | "axis" | "point" | "csys" | "shell" | "draft" | "mirror" | "lpattern" | "cpattern" | "spattern" | "tpattern" | "cvpattern" | "hole" | "thread" | "helix" | "sweep" | "sweepcut" | "loft" | "loftcut" | "boundary" | "boundarycut" | "rib" | "split" | "combine" | "indent" | "intersect" | "bsplit" | "delbody" | "movebody" | "scale" | "flex" | "delface" | "moveface" | "dome" | "wrap" | "heal" | "smbase" | "smloft" | "smflange" | "smhem" | "smbend" | "smjog" | "smcorner" | "smclosed" | "smrelief" | "smgusset" | "smcross" | "smvent" | "smcut" | "smconvert" | "sminsert" | "smform" | "smunfold" | "smfold" | "smmiter" | "smswept" | "smtabslot" | "smrip" | CurveTool | SurfTool | WeldTool) {
     if (!this.store) return;
     // Starting a feature from inside a sketch exits the sketch and uses it (FR-SK-004).
     this.afterSketch = null;
@@ -1561,7 +1570,7 @@ export class ModelController {
       const face = shellFace != null ? this.host.viewer.parts[0]?.data.faces[shellFace] : undefined;
       if (shellFace != null && face?.type === "plane") { const pr = this.planeOfFace(shellFace); if (pr) dr.plane = pr; }
       draft = dr;
-    } else if (type === "shell" || type === "mirror" || type === "lpattern" || type === "cpattern" || type === "spattern" || type === "tpattern" || type === "delface" || type === "moveface" || type === "dome") {
+    } else if (type === "shell" || type === "mirror" || type === "lpattern" || type === "cpattern" || type === "spattern" || type === "tpattern" || type === "cvpattern" || type === "delface" || type === "moveface" || type === "dome") {
       if (!this.last?.data) { toast(t("There is no body yet."), true); return; }
       const seeds = seedSel ? [seedSel] : [];
       if (type === "delface" || type === "moveface" || type === "dome") {
@@ -1575,6 +1584,12 @@ export class ModelController {
         draft = { id, type: "shell", name: nextName(d, "shell"), thickness: { v: 2 }, faces: multiFaces ?? (fr ? [fr] : []) } satisfies ShellFeature;
       } else if (type === "mirror") draft = { id, type: "mirror", name: nextName(d, "mirror"), features: seeds } satisfies MirrorFeature;
       else if (type === "lpattern") draft = { id, type: "lpattern", name: nextName(d, "lpattern"), features: seeds, spacing: { v: 10 }, count: 3 } satisfies LinearPatternFeature;
+      else if (type === "cvpattern") {
+        // Curve driven: the last sketch, helix or curve feature that makes one chain is offered as the curve.
+        const path = [...d.features.slice(0, end)].reverse().find(x => (x.type === "sketch" && !freePoints(x).length && x.ents.some(e => e.t !== "point" && !("ref" in e && e.ref))) || x.type === "helix" || x.type === "curve" || x.type === "sketch3d");
+        const pth: SweepPath | undefined = !path ? undefined : path.type === "sketch" ? { sketch: path.id } : path.type === "helix" ? { helix: path.id } : { curve: path.id };
+        draft = { id, type: "spattern", name: nextName(d, "spattern").replace("SketchPattern", "CurvePattern"), features: seeds, src: "curve", count: 4, spacing: { v: 10 }, align: true, ...(pth ? { path: pth } : {}) } satisfies SketchPatternFeature;
+      }
       else if (type === "spattern" || type === "tpattern") {
         // Sketch-driven: the last sketch with free points; table-driven: two rows to start from.
         const sk = type === "spattern" ? [...d.features.slice(0, end)].reverse().find(x => x.type === "sketch" && freePoints(x).length) : undefined;
@@ -1599,6 +1614,7 @@ export class ModelController {
       : type === "lpattern" || type === "cpattern" ? ((draft as CopyFeature).features.length ? "dir" : "seeds")
       : type === "spattern" ? ((draft as SketchPatternFeature).sketch || (draft as CopyFeature).features.length ? "seeds" : "psketch")
       : type === "tpattern" ? "seeds"
+      : type === "cvpattern" ? ((draft as SketchPatternFeature).path && (draft as CopyFeature).features.length ? "skip" : (draft as CopyFeature).features.length ? "cpath" : "seeds")
       : type === "csys" ? ((draft as CsysFeature).origin ? "cz" : "origin")
       : type === "combine" || type === "indent" ? ((draft as CombineFeature).main ? "bodies" : "main") : type === "bsplit" ? "mplane" : type === "delbody" || type === "movebody" || type === "scale" || type === "flex" || type === "intersect" ? "bodies"
       : WELD_TOOL_SET.has(type) ? weldFocus(draft) as Focus | undefined : undefined;
@@ -1769,6 +1785,7 @@ export class ModelController {
     if (isCopy(f) && f.copy === "faces" && !f.faces?.length) { toast(t("Pick the faces to copy."), true); return; }
     if (isCopy(f) && f.copy === "bodies" && !f.bodies?.length) { toast(t("Pick the bodies to copy."), true); return; }
     if (f.type === "spattern" && f.src === "sketch" && !f.sketch) { toast(t("Pick a sketch with points."), true); return; }
+    if (f.type === "spattern" && f.src === "curve" && !f.path) { toast(t("Pick the curve to follow: a sketch, a helix or a curve."), true); return; }
     if (f.type === "spattern" && f.src === "table" && !f.table?.length) { toast(t("Add table rows with offsets other than 0, 0."), true); return; }
     if (f.type === "lpattern" && !f.dir) { toast(t("Pick a direction: an edge, a face or an axis."), true); return; }
     if (f.type === "cpattern" && !f.axis) { toast(t("Pick an axis: a round edge or face, a straight edge or a reference axis."), true); return; }
@@ -3086,7 +3103,7 @@ export class ModelController {
       // 3D sketch (FR-SK-080): Tab turns the sketch plane, Esc ends the chain, Delete removes the selection.
       const s3 = this.s3(m.draft);
       if (k === "tab") { stop(); s3.plane = s3.plane === "XY" ? "YZ" : s3.plane === "YZ" ? "ZX" : "XY"; this.renderPanel(); this.drawDecor(); return; }
-      if (k === "escape" && (s3.anchor || s3.tool)) { stop(); if (s3.anchor) { s3.anchor = null; s3.spline = null; } else s3.tool = null; this.cursor3d = null; this.renderPanel(); this.drawDecor(); return; }
+      if (k === "escape" && (s3.anchor || s3.tool)) { stop(); if (s3.arcEnd) s3.arcEnd = null; else if (s3.anchor) { s3.anchor = null; s3.spline = null; } else s3.tool = null; this.cursor3d = null; this.renderPanel(); this.drawDecor(); return; }
       if (k === "escape" && s3.sel.length) { stop(); s3.sel = []; this.renderPanel(); this.drawDecor(); return; }
       // Esc with nothing left to clear leaves an unchanged 3D sketch; a changed one stays open (✕ discards it), as in the 2D sketch.
       if (k === "escape" && this.changed3d(m.draft)) { stop(); toast(t("The sketch has changes: ✓ keeps them, ✕ discards them.")); return; }
@@ -5216,7 +5233,7 @@ export class ModelController {
    */
   private drawValueCallouts() {
     const layer = document.getElementById("mc-layer");
-    layer?.querySelectorAll(".mc-vcall").forEach(x => x.remove());
+    layer?.querySelectorAll(".mc-vcall, .mc-mtcall").forEach(x => x.remove());
     const m = this.mode, pm = document.getElementById("mc-pm");
     if (m.kind !== "feature" || !layer || !pm || !this.last) return;
     const f = m.draft;
@@ -5268,6 +5285,23 @@ export class ModelController {
       }
       layer.append(el);
     });
+    // Multi-thickness shell: each wall with its own thickness shows it on the wall; a click types it.
+    if (f.type === "shell" && f.multi?.length) {
+      const data = this.host.viewer.parts[0]?.data, names = this.last.faceNames;
+      f.multi.forEach((x, i) => {
+        const fi = names?.indexOf(x.name) ?? -1, fc = fi >= 0 ? data?.faces[fi] : undefined;
+        const inp = pm.querySelector<HTMLInputElement>(`input[data-mt="${i}"]`);
+        if (!fc || !inp) return;
+        const b = document.createElement("button");
+        b.className = "mc-handle mc-callout mc-mtcall";
+        b.dataset.at = JSON.stringify(fc.center);
+        b.dataset.mt = String(i);
+        b.title = t("Click to type the value");
+        b.textContent = `${t("Thickness")}: ${inp.value} ${units.current}`;
+        b.addEventListener("click", () => { inp.focus(); inp.select(); });
+        layer.append(b);
+      });
+    }
     this.placeCallouts();
   }
 
@@ -5567,7 +5601,7 @@ export class ModelController {
    */
   private drawPatternSpots() {
     const m = this.mode;
-    if (m.kind !== "feature" || m.focus !== "skip" || (m.draft.type !== "lpattern" && m.draft.type !== "cpattern")) return;
+    if (m.kind !== "feature" || m.focus !== "skip" || (m.draft.type !== "lpattern" && m.draft.type !== "cpattern" && !(m.draft.type === "spattern" && m.draft.src === "curve"))) return;
     const f = m.draft;
     const spots = (this.last?.spots?.[f.id] ?? []).filter(s => !s.key.startsWith("@"));
     const skip = new Set(f.skip ?? []);
@@ -6474,6 +6508,32 @@ export class ModelController {
     this.decor.add(e);
   }
 
+  /** Radii between the ends of a variable radius fillet edge (FR-FT-032): rows of position % and radius, and + Point. */
+  private varPoints(e: FilletFeature["edges"][number], i: number, unit: Unit): string {
+    const fu = UNITS[unit].f;
+    const rows = (e.mid ?? []).map((m, k) => `<span class="pm-vr-p" data-vp="${i}:${k}"><span class="pm-vr-t" aria-hidden="true">${k + 1}</span>`
+      + `<span class="pm-in"><input type="text" inputmode="decimal" data-vt="${i}:${k}" value="${esc(trimNum(m.t * 100, 3))}" aria-label="${esc(t("Position along the edge"))} ${k + 1}, ${esc(t("Edge {n}", { n: i + 1 }))}" spellcheck="false" /><span class="muted">%</span></span>`
+      + `<span class="pm-in"><input type="text" inputmode="decimal" data-vr="${i}:${k}" value="${esc(trimNum(m.r * fu, 6))}" aria-label="${esc(t("Radius"))} ${k + 1}, ${esc(t("Edge {n}", { n: i + 1 }))}" spellcheck="false" /><span class="muted">${unit}</span></span>`
+      + `<button class="icon" data-vrm="${i}:${k}" title="${esc(t("Remove point"))}" aria-label="${esc(t("Remove point"))} ${k + 1}, ${esc(t("Edge {n}", { n: i + 1 }))}">✕</button></span>`).join("");
+    return `<span class="pm-vr-pts">${rows}<button class="btn small" data-vadd="${i}">${esc(t("+ Point"))}</button></span>`;
+  }
+
+  /** The point a share `t` of the edge's length from `from` (its start or end), on its polyline. */
+  private alongEdge(e: EdgeInfo, fromStart: boolean, t: number): V3 {
+    const p = e.pts, n = p.length / 3;
+    if (n < 2) return e.mid;
+    const idx = (k: number) => (fromStart ? k : n - 1 - k) * 3;
+    let total = 0;
+    for (let k = 1; k < n; k++) { const a = idx(k - 1), b = idx(k); total += Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]); }
+    let goal = t * total;
+    for (let k = 1; k < n; k++) {
+      const a = idx(k - 1), b = idx(k), l = Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]);
+      if (goal <= l || k === n - 1) { const u = l > 0 ? Math.min(1, goal / l) : 0; return [p[a] + (p[b] - p[a]) * u, p[a + 1] + (p[b + 1] - p[a + 1]) * u, p[a + 2] + (p[b + 2] - p[a + 2]) * u]; }
+      goal -= l;
+    }
+    return e.mid;
+  }
+
   private drawRoundPreview(f: FilletFeature | ChamferFeature) {
     const pv = this.last?.preview;
     if (pv?.position.length && roundReady(f)) {
@@ -6506,6 +6566,16 @@ export class ModelController {
           label.addEventListener("click", () => { const inp = $("#mc-pm").querySelector<HTMLInputElement>(`input[data-${key}="${i}"]`); inp?.focus(); inp?.select(); });
           $("#mc-layer").appendChild(label);
         });
+        (r.mid ?? []).forEach((m, k) => {
+          const label = document.createElement("button");
+          label.className = "mc-handle mc-callout";
+          label.dataset.vp = `${i}:${k}`;
+          label.textContent = `R${i + 1}·${k + 1}: ${size(m.r)}`;
+          label.title = t("Click to type the size");
+          label.dataset.at = JSON.stringify(this.alongEdge(e, startAt === e.start, m.t));
+          label.addEventListener("click", () => { const inp = $("#mc-pm").querySelector<HTMLInputElement>(`input[data-vr="${i}:${k}"]`); inp?.focus(); inp?.select(); });
+          $("#mc-layer").appendChild(label);
+        });
       });
       this.placeCallouts();
       if (fixed) void this.rebuild();
@@ -6529,6 +6599,28 @@ export class ModelController {
     }
     const ed = f.edges.length ? this.edgeOf(f.edges[0]) : null;
     if (!ed) return;
+    const cm = f.type === "chamfer" ? f.mode ?? "equal" : "equal";
+    if (f.type === "chamfer" && (cm === "two" || cm === "angle")) {
+      // Two distances, or distance and angle: each value on the face it is measured on, as in other CAD apps,
+      // so Flip direction visibly swaps them. Distance 1 runs on the edge's first face (its second when flipped).
+      const sides = this.chamferSides(f.edges[0], ed, f.flip);
+      const items: [string, string, string][] = cm === "two"
+        ? [[`D1: ${size(f.distance.v)}`, "distance", "d1"], [`D2: ${size(f.distance2?.v ?? f.distance.v)}`, "distance2", "d2"]]
+        : [[`D: ${size(f.distance.v)}`, "distance", "d1"], [`${trimNum(((f.angle?.v ?? 0) * 180) / Math.PI, 2)}°`, "angle", "a"]];
+      items.forEach(([text, key, tag], k) => {
+        const b = document.createElement("button");
+        b.className = "mc-handle mc-callout";
+        b.textContent = text;
+        b.title = t("Click to type the size");
+        b.dataset.at = JSON.stringify(sides?.[k] ?? ed.mid);
+        b.dataset.side = tag;
+        if (!sides) b.dataset.row = String(k);
+        b.addEventListener("click", () => { const inp = $("#mc-pm").querySelector<HTMLInputElement>(`input[data-num="${key}"]`); inp?.focus(); inp?.select(); });
+        $("#mc-layer").appendChild(b);
+      });
+      this.placeCallouts();
+      return;
+    }
     const label = document.createElement("button");
     label.className = "mc-handle mc-callout";
     label.textContent = f.type === "fillet" ? `${t("Radius")}: ${size(f.radius.v)}`
@@ -6540,6 +6632,36 @@ export class ModelController {
     label.addEventListener("click", () => ($("#mc-pm").querySelector<HTMLInputElement>(f.type === "fillet" ? "input[data-num=radius]" : "input[data-num=distance]"))?.focus());
     $("#mc-layer").appendChild(label);
     this.placeCallouts();
+  }
+
+  /**
+   * Where a two-sided chamfer's values sit: a point on each face of the edge, off its middle and square to it
+   * (Distance 1's face first). Null when the faces cannot be told apart.
+   */
+  private chamferSides(ref: EdgeRef, ed: EdgeInfo, flip?: boolean): [V3, V3] | null {
+    const data = this.host.viewer.parts[0]?.data, names = this.last?.faceNames;
+    if (!data || !names) return null;
+    const first = ref.faces[flip ? 1 : 0];
+    const k = names[ed.faces[0]] === first ? 0 : names[ed.faces[1]] === first ? 1 : -1;
+    if (k < 0) return null;
+    const td = [ed.end[0] - ed.start[0], ed.end[1] - ed.start[1], ed.end[2] - ed.start[2]];
+    const tl = Math.hypot(...td) || 1;
+    const tu = td.map(x => x / tl);
+    const away = (fi: number): V3 | null => {
+      const c = data.faces[fi]?.centroid;
+      if (!c) return null;
+      const d = [c[0] - ed.mid[0], c[1] - ed.mid[1], c[2] - ed.mid[2]];
+      const a = d[0] * tu[0] + d[1] * tu[1] + d[2] * tu[2];
+      const q = [d[0] - a * tu[0], d[1] - a * tu[1], d[2] - a * tu[2]];
+      const ql = Math.hypot(...q);
+      if (ql < 1e-9) return null;
+      // Most of the way to the face's middle, at most a third of the edge, so the two labels stand apart but near the edge.
+      const s = Math.min(ql * 0.6, Math.max(tl * 0.3, 2));
+      return [ed.mid[0] + (q[0] / ql) * s, ed.mid[1] + (q[1] / ql) * s, ed.mid[2] + (q[2] / ql) * s];
+    };
+    const own = k === 0 ? 0 : 1;
+    const p1 = away(ed.faces[own]), p2 = away(ed.faces[1 - own]);
+    return p1 && p2 ? [p1, p2] : null;
   }
 
   private placeCallouts() {
@@ -6565,6 +6687,21 @@ export class ModelController {
       el.style.left = `${((s.x + 1) / 2) * v.size.x}px`;
       el.style.top = `${((1 - s.y) / 2) * v.size.y - 24 + 28 * Number(el.dataset.row ?? 0)}px`;
     });
+  }
+
+  /** The status bar line of the open command: what a click in the view does now (it follows the focused box). */
+  private syncModeStatus() {
+    const m = this.mode;
+    if (m.kind !== "sketch") {
+      $("#mc-status").textContent = m.kind === "plane" ? t(m.edit?.pickX ? "Click a straight edge for the sketch X axis." : m.edit ? "Pick the new plane or flat face for the sketch." : this.afterSketch ? "Pick a plane or a flat face for the sketch, or a sketch in the tree." : "Pick a plane or a flat face for the sketch.")
+        : m.kind === "feature" && m.draft.type === "fillet" && m.draft.kind ? t(m.focus === "fs2" ? (m.draft.kind === "full" ? "Click the faces of side face set 2; click again to remove." : "Click the faces of face set 2; click again to remove.") : m.focus === "fc" ? "Click the centre faces; click again to remove." : m.draft.kind === "full" ? "Click the faces of side face set 1; click again to remove." : "Click the faces of face set 1; click again to remove.")
+        : m.kind === "feature" && m.draft.type === "fillet" && m.focus === "sbv" ? t("Click near a corner where three or more filleted edges meet.")
+        : m.kind === "feature" && m.draft.type === "chamfer" && m.draft.mode === "vertex" ? t("Click an edge near the corner to cut off; click again to remove.")
+        : m.kind === "feature" && (m.draft.type === "fillet" || m.draft.type === "chamfer") ? t("Click edges, or a face for all its edges; click again to remove.")
+        : m.kind === "feature" && m.draft.type === "shell" ? t(m.focus === "mthick" ? "Click walls that need their own thickness; click again to remove." : "Click the faces to leave open; click again to remove.")
+        : m.kind === "feature" && m.draft.type === "sketch3d" ? $("#mc-status").textContent
+        : m.kind === "feature" ? t("Set the values in the panel; the view shows the result.") : "";
+    }
   }
 
   /** "Start a sketch on a plane" over an empty part (FR-HLP-005). */
@@ -6595,6 +6732,7 @@ export class ModelController {
       mirror: [t("Mirror"), t("Mirror features, or the whole body, about a plane")],
       spattern: [t("Sketch driven pattern"), t("Sketch driven pattern: a copy at each point of a sketch")],
       tpattern: [t("Table driven pattern"), t("Table driven pattern: copies at X/Y offsets from a table")],
+      cvpattern: [t("Curve driven pattern"), t("Curve driven pattern: copies along a sketch curve, a helix or a 3D curve")],
       plane: [t("Plane"), t("Reference plane: offset from a plane or face, or at an angle about an edge")],
       axis: [t("Axis"), t("Reference axis: a straight edge, a round face's axis, or two planes")],
       point: [t("Point"), t("Reference point: a vertex, an arc centre, a face centre or an edge midpoint")],
@@ -6612,6 +6750,7 @@ export class ModelController {
     if ((d.type === "sweep" || d.type === "loft") && d.op === "cut") return `${d.type}cut`;
     if (d.type === "extrude" && d.op === "cut") return "cut";
     if (d.type === "spattern" && d.src === "table") return "tpattern";
+    if (d.type === "spattern" && d.src === "curve") return "cvpattern";
     if (d.type === "smtab") return "smbase";
     return d.type;
   }
@@ -6773,12 +6912,7 @@ export class ModelController {
     if ((m.kind !== "none") !== this.wasCmd) { this.wasCmd = m.kind !== "none"; if (this.wasCmd) this.host.selectLeftTab("features"); }
     this.syncFlyTree();
     this.syncSketchSection();
-    if (m.kind !== "sketch") {
-      $("#mc-status").textContent = m.kind === "plane" ? t(m.edit?.pickX ? "Click a straight edge for the sketch X axis." : m.edit ? "Pick the new plane or flat face for the sketch." : this.afterSketch ? "Pick a plane or a flat face for the sketch, or a sketch in the tree." : "Pick a plane or a flat face for the sketch.")
-        : m.kind === "feature" && (m.draft.type === "fillet" || m.draft.type === "chamfer") ? t("Click edges, or a face for all its edges; click again to remove.")
-        : m.kind === "feature" && m.draft.type === "sketch3d" ? $("#mc-status").textContent
-        : m.kind === "feature" ? t("Set the values in the panel; the view shows the result.") : "";
-    }
+    this.syncModeStatus();
     $("#mc-confirm").hidden = m.kind === "none";
     if (m.kind !== "none") document.getElementById("mc-crumbs")?.remove();
     if (m.kind !== this.crumbMode) { this.crumbMode = m.kind; this.crumbAt = null; this.placeCrumbs(); }
@@ -7355,7 +7489,7 @@ export class ModelController {
         break;
       case "exit": this.ok(); break;
       case "sketch": this.noteRecent(c); this.startSketch(); break;
-      case "extrude": case "cut": case "revolve": case "fillet": case "chamfer": case "plane": case "axis": case "point": case "csys": case "shell": case "draft": case "mirror": case "lpattern": case "cpattern": case "spattern": case "tpattern": case "hole": case "thread": case "helix": case "sweep": case "sweepcut": case "loft": case "loftcut": case "boundary": case "boundarycut": case "rib": case "split": case "combine": case "indent": case "intersect": case "bsplit": case "delbody": case "movebody": case "scale": case "flex": case "delface": case "moveface": case "dome": case "wrap": case "heal": case "planesurf": case "extsurf": case "offsurf": case "knit": case "thicken": case "replaceface": case "revsurf": case "loftsurf": case "trimsurf": case "fillsurf": case "extendsurf": case "untrimsurf": case "sweepsurf": case "xyzcurve": case "compcurve": case "projcurve": case "sketch3d": case "member": case "trimext": case "endcap": case "gusset": case "weldbead": this.lastCmd = this.activeCmd = c; this.noteRecent(c); this.startFeature(c); break;
+      case "extrude": case "cut": case "revolve": case "fillet": case "chamfer": case "plane": case "axis": case "point": case "csys": case "shell": case "draft": case "mirror": case "lpattern": case "cpattern": case "spattern": case "tpattern": case "cvpattern": case "hole": case "thread": case "helix": case "sweep": case "sweepcut": case "loft": case "loftcut": case "boundary": case "boundarycut": case "rib": case "split": case "combine": case "indent": case "intersect": case "bsplit": case "delbody": case "movebody": case "scale": case "flex": case "delface": case "moveface": case "dome": case "wrap": case "heal": case "planesurf": case "extsurf": case "offsurf": case "knit": case "thicken": case "replaceface": case "revsurf": case "loftsurf": case "trimsurf": case "fillsurf": case "extendsurf": case "untrimsurf": case "sweepsurf": case "xyzcurve": case "compcurve": case "projcurve": case "sketch3d": case "member": case "trimext": case "endcap": case "gusset": case "weldbead": this.lastCmd = this.activeCmd = c; this.noteRecent(c); this.startFeature(c); break;
       case "cutlist": if (m.kind === "sketch") this.ok(); this.cutList(); break;
       case "import": if (m.kind === "sketch") this.ok(); this.importBodyFile(); break;
       case "smbase": case "smloft": case "smflange": case "smhem": case "smbend": case "smjog": case "smcorner": case "smclosed": case "smrelief": case "smgusset": case "smcross": case "smvent": case "smcut": case "smconvert": case "sminsert": case "smform": case "smunfold": case "smfold": case "smmiter": case "smswept": case "smtabslot": case "smrip": this.startFeature(c); break;
@@ -7641,6 +7775,11 @@ export class ModelController {
         }
         if (mm.kind === "feature" && mm.draft.type === "spattern" && mm.draft.src === "sketch" && this.store!.feature(id)?.type === "sketch" && (mm.focus === "psketch" || !mm.draft.sketch)) {
           mm.draft.sketch = id; delete mm.draft.refPt; mm.focus = "seeds"; this.draftChanged(); return;
+        }
+        if (mm.kind === "feature" && mm.draft.type === "spattern" && mm.draft.src === "curve" && (mm.focus === "cpath" || !mm.draft.path) && ["sketch", "helix", "curve", "sketch3d"].includes(this.store!.feature(id)?.type ?? "")) {
+          const ty = this.store!.feature(id)!.type;
+          mm.draft.path = ty === "sketch" ? { sketch: id } : ty === "helix" ? { helix: id } : { curve: id };
+          mm.focus = mm.draft.features.length ? "skip" : "seeds"; this.draftChanged(); return;
         }
         if (mm.kind === "feature" && mm.draft.type === "spattern" && mm.draft.src === "table" && this.store!.feature(id)?.type === "csys") { mm.draft.csys = id; this.draftChanged(); return; }
         if (mm.kind === "feature" && isCopy(mm.draft) && (mm.draft.copy ?? "features") === "features" && SEED_TYPES.has(this.store!.feature(id)?.type ?? "") && id !== mm.draft.id) { this.toggleSeed(mm.draft, id); return; }
@@ -8021,6 +8160,7 @@ export class ModelController {
     this.renderPanel0();
     this.measureButton();
     this.coach();
+    if (this.mode.kind === "feature") this.syncModeStatus();
   }
 
   /** The 📏 Measure toggle in a feature panel's head (gap list M8). */
@@ -8187,10 +8327,10 @@ export class ModelController {
       const vari = f.type === "fillet" && !!f.variable;
       const rIn = (key: string, i: number, v: number, label: string) => `<span class="pm-in"><input type="text" inputmode="decimal" data-${key}="${i}" value="${esc(trimNum(v * UNITS[unit].f, 6))}" aria-label="${esc(label)} ${esc(t("Edge {n}", { n: i + 1 }))}" spellcheck="false" /><span class="muted">${unit}</span></span>`;
       const fu = UNITS[unit].f;
-      const items = `<ul class="pm-items" aria-label="${esc(t("Edges"))}">${f.edges.map((e, i) => `<li><span>${esc(t("Edge {n}", { n: i + 1 }))}</span>${vari ? rIn("er", i, (e as { r?: number }).r ?? (f as FilletFeature).radius.v, t("Start radius")) + rIn("er2", i, (e as { r2?: number; r?: number }).r2 ?? (e as { r?: number }).r ?? (f as FilletFeature).radius.v, t("End radius")) : ""}${multi ? `<span class="pm-in"><input type="text" inputmode="decimal" data-er="${i}" value="${esc(trimNum(((e as { r?: number }).r ?? (f as FilletFeature).radius.v) * fu, 6))}" aria-label="${esc(t("Radius"))} ${esc(t("Edge {n}", { n: i + 1 }))}" spellcheck="false" /><span class="muted">${unit}</span></span>` : ""}<button class="icon" data-rm="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(t("Edge {n}", { n: i + 1 }))}">✕</button></li>`).join("")}</ul>`
+      const items = `<ul class="pm-items" aria-label="${esc(t("Edges"))}">${f.edges.map((e, i) => `<li${vari ? ' class="pm-vr"' : ""}><span>${esc(t("Edge {n}", { n: i + 1 }))}</span>${vari ? `<span class="pm-vr-r"><span class="pm-vr-t" aria-hidden="true" title="${esc(t("Start radius"))}">a</span>${rIn("er", i, (e as { r?: number }).r ?? (f as FilletFeature).radius.v, t("Start radius"))}<span class="pm-vr-t" aria-hidden="true" title="${esc(t("End radius"))}">b</span>${rIn("er2", i, (e as { r2?: number; r?: number }).r2 ?? (e as { r?: number }).r ?? (f as FilletFeature).radius.v, t("End radius"))}</span>${this.varPoints(e as FilletFeature["edges"][number], i, unit)}` : ""}${multi ? `<span class="pm-in"><input type="text" inputmode="decimal" data-er="${i}" value="${esc(trimNum(((e as { r?: number }).r ?? (f as FilletFeature).radius.v) * fu, 6))}" aria-label="${esc(t("Radius"))} ${esc(t("Edge {n}", { n: i + 1 }))}" spellcheck="false" /><span class="muted">${unit}</span></span>` : ""}<button class="icon" data-rm="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(t("Edge {n}", { n: i + 1 }))}">✕</button></li>`).join("")}</ul>`
         + (f.edges.length ? `<button class="btn small" data-k="clear">${esc(t("Clear edges"))}</button>` : `<p class="pm-help muted">${esc(t("click edges or faces in the view"))}</p>`);
       const sizes = (f.type === "chamfer" ? `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="mode"><option value="equal"${cm === "equal" ? " selected" : ""}>${esc(t("Equal distance"))}</option><option value="two"${cm === "two" ? " selected" : ""}>${esc(t("Two distances"))}</option><option value="angle"${cm === "angle" ? " selected" : ""}>${esc(t("Distance and angle"))}</option><option value="offset"${cm === "offset" ? " selected" : ""}>${esc(t("Offset face"))}</option><option value="vertex"${cm === "vertex" ? " selected" : ""}>${esc(t("Vertex"))}</option></select></label>` : "")
-        + (f.type === "fillet" ? numField("radius", multi ? t("Default radius") : t("Radius"), f.radius, "length") + chk("multi", f.multi, t("Multiple radius fillet")) + chk("variable", f.variable, t("Variable radius fillet")) + (multi ? `<p class="pm-help muted">${esc(t("Type each edge's radius in the list, or click its callout in the view."))}</p>` : "") + (vari ? `<p class="pm-help muted">${esc(t("Each edge goes from its start radius (a) to its end radius (b): type them in the list or click the callouts at the edge ends."))}</p>` : "") : numField("distance", t("Distance"), f.distance, "length"))
+        + (f.type === "fillet" ? numField("radius", multi ? t("Default radius") : t("Radius"), f.radius, "length") + chk("multi", f.multi, t("Multiple radius fillet")) + chk("variable", f.variable, t("Variable radius fillet")) + (multi ? `<p class="pm-help muted">${esc(t("Type each edge's radius in the list, or click its callout in the view."))}</p>` : "") + (vari ? `<p class="pm-help muted">${esc(t("Each edge goes from its start radius (a) to its end radius (b): type them in the list or click the callouts at the edge ends."))} ${esc(t("+ Point adds a radius between the ends; its position is a share of the edge length from end a."))}</p>` : "") : numField("distance", t("Distance"), f.distance, "length"))
         + (f.type === "chamfer" && (cm === "two" || cm === "vertex") ? numField("distance2", t("Distance 2"), f.distance2 ?? { v: f.distance.v }, "length") : "")
         + (f.type === "chamfer" && cm === "vertex" ? numField("distance3", t("Distance 3"), f.distance3 ?? { v: f.distance.v }, "length") + `<p class="pm-help muted">${esc(t("Distance 1 runs along the edge you clicked next to the corner; 2 and 3 along the other two edges."))}</p>` : "")
         + (f.type === "chamfer" && cm === "offset" ? `<p class="pm-help muted">${esc(t("Both faces move in by the distance; the chamfer runs where they meet, so it stays even on faces that are not square."))}</p>` : "")
@@ -8391,8 +8531,9 @@ export class ModelController {
           + (picked.length ? `<button class="btn small" data-k="clearCopy">${esc(what === "faces" ? t("Clear faces") : t("Clear bodies"))}</button>` : "")
           + (f.type === "mirror" && what === "bodies" ? chk("merge", f.merge, t("Merge solids")) : "")
           + `<p class="pm-help muted">${esc(what === "faces" ? t("Click all the faces of a boss or a cut: the copies add or remove the same shape.") : t("Click a face of each body to copy; the copies become new bodies."))}</p>`);
-      const skipN = (f.type === "lpattern" || f.type === "cpattern") ? (f.skip ?? []).length : 0;
-      const skip = (f.type === "lpattern" || f.type === "cpattern") ? group(t("Instances to skip"), box("skip", t("Instances"), skipN ? t("{n} skipped", { n: skipN }) : t("None"))
+      const skipping = f.type === "lpattern" || f.type === "cpattern" || (f.type === "spattern" && f.src === "curve");
+      const skipN = skipping ? (f.skip ?? []).length : 0;
+      const skip = skipping ? group(t("Instances to skip"), box("skip", t("Instances"), skipN ? t("{n} skipped", { n: skipN }) : t("None"))
         + `<p class="pm-help muted">${esc(t("Click this box, then the dots in the view: a filled dot is an instance, a hollow one is skipped."))}</p>`
         + `<label class="pm-field"><span>${esc(t("Skip"))}</span><input type="text" data-k="skip" value="${esc((f.skip ?? []).join("; "))}" spellcheck="false" placeholder="${f.type === "lpattern" && f.dir2 ? "1,1; 2,0" : "2; 3"}" /></label><p class="pm-help muted">${esc(f.type === "lpattern" && f.dir2 ? t("Instance numbers as column,row from 0 (the seed is 0,0), separated by semicolons.") : f.type === "cpattern" && f.dir2 ? t("Instance numbers from 0 (the seed is 0), direction 2 as -1, -2…, separated by semicolons.") : t("Instance numbers from 0 (the seed is 0), separated by semicolons."))}</p>`) : "";
       if (f.type === "shell") {
@@ -8425,8 +8566,18 @@ export class ModelController {
           + seedGroup + skip
           + `<p class="pm-help muted">${esc(t("For a direction, click a straight edge, a flat face (its normal) or a reference axis in the tree."))}</p>`;
       } else if (f.type === "spattern") {
-        title = f.src === "table" ? t("Table driven pattern") : t("Sketch driven pattern");
-        if (f.src === "sketch") {
+        title = f.src === "table" ? t("Table driven pattern") : f.src === "curve" ? t("Curve driven pattern") : t("Sketch driven pattern");
+        if (f.src === "curve") {
+          const pf = f.path ? this.store!.feature(pathId(f.path)) : undefined;
+          body = group(t("Direction 1"), box("cpath", t("Curve"), pf ? featureLabel(pf.name) : t("None"))
+            + intField("count", t("Instances"), f.count ?? 4)
+            + chk("equal", f.equal, t("Equal spacing"))
+            + (f.equal ? "" : numField("spacing", t("Spacing"), f.spacing ?? { v: 10 }, "length"))
+            + chk("flip", f.flip, t("Reverse direction"))
+            + chk("align", f.align, t("Align to curve"))
+            + `<p class="pm-help muted">${esc(t("Pick a sketch, a helix or a 3D curve in the Features tree. Copies go along it from the point nearest the seed; Equal spacing spreads them over the whole curve, Align to curve turns each one with the curve."))}</p>`)
+            + seedGroup + skip;
+        } else if (f.src === "sketch") {
           const sk = sketches.find(x => x.id === f.sketch);
           const pts = sk ? freePoints(sk) : [];
           const u = { mm: 1 / UNITS[this.doc.units.length].f, label: this.doc.units.length };
@@ -8739,6 +8890,7 @@ export class ModelController {
         }
         if (k === "geometry" && isCopy(f)) { upd(() => { if (val) delete f.vary; else f.vary = true; }, true); return; }
         if (k === "merge" && f.type === "mirror") { upd(() => { if (val) f.merge = true; else delete f.merge; }, true); return; }
+        if (f.type === "spattern" && (k === "equal" || k === "align" || k === "flip")) { upd(() => { if (val) f[k] = true; else delete f[k]; }, true); return; }
         if (f.type === "spattern" && (k === "refPt" || k === "csys")) { upd(() => { if (val) f[k] = String(val); else delete f[k]; }, true); return; }
         if (f.type === "spattern" && k === "tableText") {
           const u = { mm: 1 / UNITS[this.doc.units.length].f, label: this.doc.units.length };
@@ -8748,7 +8900,7 @@ export class ModelController {
           upd(() => { f.table = rows.map(r => ({ x: { v: r[0] * u.mm }, y: { v: r[1] * u.mm } })); }, true);
           return;
         }
-        if (k === "skip" && (f.type === "lpattern" || f.type === "cpattern")) {
+        if (k === "skip" && (f.type === "lpattern" || f.type === "cpattern" || f.type === "spattern")) {
           const list = String(val).split(/[;\s]+/).map(x => x.trim()).filter(Boolean);
           const ok = list.every(x => (f.type === "lpattern" && f.dir2 ? /^\d+,\d+$/ : f.type === "cpattern" && f.dir2 ? /^-?\d+$/ : /^\d+$/).test(x));
           if (!ok) { el.setAttribute("aria-invalid", "true"); toast(t("Write instance numbers like 2; 3 (or 1,1; 2,0 with two directions)."), true); return; }
@@ -8988,6 +9140,48 @@ export class ModelController {
       inp.addEventListener("change", apply);
       inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); apply(); } });
     });
+    // Radii between the ends of a variable radius edge: position %, radius, add and remove.
+    const vpoint = (key: string) => { const [i, k] = key.split(":").map(Number); return f.type === "fillet" ? { e: f.edges[i], i, k } : null; };
+    pm.querySelectorAll<HTMLInputElement>("input[data-vt], input[data-vr]").forEach(inp => {
+      const apply = () => {
+        const at = vpoint(inp.dataset.vt ?? inp.dataset.vr!);
+        const m = at?.e?.mid?.[at.k];
+        if (!at || !m) return;
+        let v: number;
+        try { v = inp.dataset.vt != null ? evaluate(inp.value, "number", unit, evalVars(this.doc, unit).values) / 100 : evaluate(inp.value, "length", unit, evalVars(this.doc, unit).values); }
+        catch (err) { inp.setAttribute("aria-invalid", "true"); toast(t((err as ExprError).key ?? String(err), (err as ExprError).params), true); return; }
+        if (inp.dataset.vt != null ? !(v > 0 && v < 1) : !(v > 0)) { inp.setAttribute("aria-invalid", "true"); toast(t(inp.dataset.vt != null ? "The position must be between 0 and 100 %." : "The value must be more than 0."), true); return; }
+        inp.removeAttribute("aria-invalid");
+        if (inp.dataset.vt != null) { if (m.t === v) return; m.t = v; at.e.mid!.sort((a, b) => a.t - b.t); this.renderPanel(); }
+        else { if (m.r === v) return; m.r = v; }
+        this.drawDecor(); void this.rebuild();
+      };
+      inp.addEventListener("change", apply);
+      inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); apply(); } });
+    });
+    pm.querySelectorAll<HTMLElement>("[data-vadd]").forEach(b => b.addEventListener("click", () => {
+      if (f.type !== "fillet") return;
+      const e = f.edges[+b.dataset.vadd!];
+      if (!e) return;
+      // The middle of the widest gap between the ends and the points there are; radius = straight between its neighbours.
+      const r0 = e.r ?? f.radius.v, r1 = e.r2 ?? r0;
+      const stops = [{ t: 0, r: r0 }, ...(e.mid ?? []), { t: 1, r: r1 }];
+      let g = 0;
+      for (let k = 1; k < stops.length; k++) if (stops[k].t - stops[k - 1].t > stops[g + 1].t - stops[g].t) g = k - 1;
+      const a = stops[g], c = stops[g + 1];
+      (e.mid ??= []).push({ t: (a.t + c.t) / 2, r: (a.r + c.r) / 2 });
+      e.mid.sort((x, y) => x.t - y.t);
+      const k = e.mid.findIndex(x => x.t === (a.t + c.t) / 2);
+      this.renderPanel(); this.drawDecor(); void this.rebuild();
+      const inp = $("#mc-pm").querySelector<HTMLInputElement>(`input[data-vr="${b.dataset.vadd}:${k}"]`); inp?.focus(); inp?.select();
+    }));
+    pm.querySelectorAll<HTMLElement>("[data-vrm]").forEach(b => b.addEventListener("click", () => {
+      const at = vpoint(b.dataset.vrm!);
+      if (!at?.e?.mid) return;
+      at.e.mid.splice(at.k, 1);
+      if (!at.e.mid.length) delete at.e.mid;
+      this.renderPanel(); this.drawDecor(); void this.rebuild();
+    }));
     pm.querySelector("[data-k=clearParting]")?.addEventListener("click", () => { if (f.type === "draft") { f.parting = []; this.draftChanged(); } });
     pm.querySelector("[data-k=sbfocus]")?.addEventListener("click", () => { if (m.kind === "feature") { m.focus = m.focus === "sbv" ? undefined : "sbv"; this.renderPanel(); this.drawDecor(); } });
     pm.querySelectorAll<HTMLElement>("[data-rmsb]").forEach(b => b.addEventListener("click", () => {
@@ -9913,7 +10107,7 @@ export class ModelController {
   }
 
   /** 3D sketch editing state (view-only): tool, sketch plane, the chain's last point, the spline being drawn, selection. */
-  private sk3: { id: string; tool: "line" | "spline" | null; plane: "XY" | "YZ" | "ZX"; anchor: string | null; spline: string | null; sel: string[] } = { id: "", tool: null, plane: "XY", anchor: null, spline: null, sel: [] };
+  private sk3: { id: string; tool: "line" | "spline" | "arc" | "convert" | null; plane: "XY" | "YZ" | "ZX"; anchor: string | null; spline: string | null; sel: string[]; /** Arc tool: the end point clicked after the start, waiting for the point the arc passes through. */ arcEnd?: string | null } = { id: "", tool: null, plane: "XY", anchor: null, spline: null, sel: [] };
   private s3(f: Sketch3dFeature) {
     if (this.sk3.id !== f.id) this.sk3 = { id: f.id, tool: f.segs.length ? null : "line", plane: "XY", anchor: null, spline: null, sel: [] };
     return this.sk3;
@@ -9941,7 +10135,7 @@ export class ModelController {
   }
 
   /** Where a click in the view puts a 3D sketch point: an existing point, a snap point, a face, else the sketch plane through the last point. */
-  private click3d(e: PointerEvent, f: Sketch3dFeature): { id?: string; p?: V3; at?: { sketch: string; pt: string }; axis?: "alongX" | "alongY" | "alongZ" } | null {
+  private click3d(e: PointerEvent, f: Sketch3dFeature): { id?: string; p?: V3; at?: { sketch: string; pt: string }; axis?: "alongX" | "alongY" | "alongZ"; model?: Omit<Sk3Rel, "id" | "e"> } | null {
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const scr = (p: V3) => { const q = new THREE.Vector3(...p).project(v.camera); return [((q.x + 1) / 2) * r.width + r.left, ((1 - q.y) / 2) * r.height + r.top]; };
     const near = f.pts.find(p => { const [x, y] = scr(p.p); return Math.hypot(x - e.clientX, y - e.clientY) < 8; });
@@ -9949,10 +10143,25 @@ export class ModelController {
     // A point of a shown 2D sketch before the 3D sketch: the new point stays on it when that sketch changes (exam #6).
     const on = this.sketchPointAt(e.clientX, e.clientY, f.id, scr);
     if (on) return on;
+    // On the model: a vertex, an edge or a face holds the new point (On vertex / On edge / On face, as other CAD apps add
+    // while drawing); Ctrl places it there with no relation. Midpoints and centres only place it.
+    const free = e.ctrlKey || e.metaKey;
     const snap = this.host.snapAt?.(e.clientX, e.clientY);
-    if (snap) return { p: snap.point };
+    if (snap) {
+      const ed = snap.kind === "vertex" && !free ? this.host.edgeAt(e.clientX, e.clientY)?.edge : undefined;
+      const ref = ed ? this.edgeRefs([ed])[0] : undefined;
+      return ref ? { p: snap.point, model: { t: "onVertex", vertex: { edge: ref, at: snap.point }, geo: { k: "point", o: snap.point } } } : { p: snap.point };
+    }
+    const eh = free ? null : this.host.edgeAt(e.clientX, e.clientY);
+    if (eh?.edge) {
+      const on = this.edgeClick(eh.edge, e.clientX, e.clientY, scr), ref = this.edgeRefs([eh.edge])[0];
+      if (on && ref) return { p: on, model: { t: "onEdge", edge: { ...ref, hint: on }, geo: this.edgeGeo3(eh.edge) } };
+    }
     const face = this.host.faceAt(e.clientX, e.clientY);
-    if (face) return { p: face.point };
+    if (face) {
+      const ref = free ? null : this.faceRef(face.faceId), fi = this.host.viewer.parts[0]?.data.faces[face.faceId];
+      return ref ? { p: face.point, model: { t: "onFace", face: { ...ref, hint: face.point }, ...(fi ? { geo: this.faceGeo3(fi, face.point) } : {}) } } : { p: face.point };
+    }
     const s3 = this.s3(f);
     const o = (s3.anchor && f.pts.find(p => p.id === s3.anchor)?.p) || [0, 0, 0];
     const n = s3.plane === "XY" ? [0, 0, 1] : s3.plane === "YZ" ? [1, 0, 0] : [0, 1, 0];
@@ -9966,6 +10175,38 @@ export class ModelController {
     // A line drawn close to an axis snaps onto it and gets Along X/Y/Z, as in other CAD apps; Ctrl draws it as it is.
     const axis = s3.tool === "line" && s3.anchor && !e.ctrlKey && !e.metaKey ? inferAxis(o, p) : null;
     return axis ? { p: onAxis(o, p, axis), axis } : { p };
+  }
+
+  /** The point of a model edge's polyline nearest the pointer on screen. */
+  private edgeClick(ed: EdgeInfo, x: number, y: number, scr: (p: V3) => number[]): V3 | null {
+    let best: V3 | null = null, bd = Infinity;
+    for (let i = 0; i + 5 < ed.pts.length; i += 3) {
+      const a: V3 = [ed.pts[i], ed.pts[i + 1], ed.pts[i + 2]], b: V3 = [ed.pts[i + 3], ed.pts[i + 4], ed.pts[i + 5]];
+      const [ax, ay] = scr(a), [bx, by] = scr(b), ux = bx - ax, uy = by - ay, l2 = ux * ux + uy * uy || 1e-9;
+      const tt = Math.max(0, Math.min(1, ((x - ax) * ux + (y - ay) * uy) / l2)), d = Math.hypot(x - ax - ux * tt, y - ay - uy * tt);
+      if (d < bd) { bd = d; best = a.map((v, k) => v + (b[k] - v) * tt) as V3; }
+    }
+    if (!best) return null;
+    // Straight and round edges: the point put exactly on the curve.
+    return geoNearest(this.edgeGeo3(ed), best);
+  }
+
+  /** A shown model edge as the 3D sketch solver holds points on it (until the rebuild measures it exactly). */
+  private edgeGeo3(ed: EdgeInfo): Sk3Geo {
+    if (ed.type === "line") return { k: "line", o: ed.start, d: ed.dir ?? (ed.end.map((v, k) => v - ed.start[k]) as V3) };
+    if (ed.center && ed.axis && ed.radius) return { k: "circle", o: ed.center, n: ed.axis, r: ed.radius };
+    const pts: V3[] = [];
+    for (let i = 0; i + 2 < ed.pts.length; i += 3) pts.push([ed.pts[i], ed.pts[i + 1], ed.pts[i + 2]]);
+    return { k: "poly", pts };
+  }
+
+  /** A shown model face as the 3D sketch solver holds points on it: planes, cylinders and spheres exactly, other faces by the plane touching them at `p`. */
+  private faceGeo3(fi: FaceInfo, p: V3): Sk3Geo {
+    const kind = fi.surface ?? fi.type;
+    if (kind === "plane" && fi.normal) return { k: "plane", o: fi.centroid, n: fi.normal };
+    if (kind === "cylinder" && fi.axis && fi.radius) return { k: "cyl", o: fi.center, d: fi.axis, r: fi.radius };
+    if (kind === "sphere" && fi.radius) return { k: "sphere", o: fi.center, r: fi.radius };
+    return { k: "plane", o: p, n: fi.normal ?? [0, 0, 1] };
   }
 
   /** The 3D sketch point or segment under the pointer (points first, within 8 px; segments within 6 px). */
@@ -10023,14 +10264,30 @@ export class ModelController {
       this.host.viewer.invalidate();
       return;
     }
+    if (s3.tool === "convert") {
+      // Convert edges: light the model edge a click takes.
+      this.cursor3d = null;
+      const ed = this.host.edgeAt(e.clientX, e.clientY)?.edge;
+      if (ed) { const pos: number[] = []; for (let i = 0; i + 5 < ed.pts.length; i += 3) pos.push(...ed.pts.slice(i, i + 6)); const l = this.mkLines(pos, HOVER, 4.5); l.userData.sk3Hover = true; add(l); }
+      this.host.viewer.renderer.domElement.style.cursor = ed ? "pointer" : "";
+      this.host.viewer.invalidate();
+      return;
+    }
     const at = this.click3d(e, f);
     const p = at ? (at.id ? f.pts.find(q => q.id === at.id)?.p : at.p) : undefined;
-    this.cursor3d = p ? { p, id: at!.id, axis: at!.axis, on: !!at!.id || !!at!.at } : null;
+    this.cursor3d = p ? { p, id: at!.id, axis: at!.axis, on: !!at!.id || !!at!.at || !!at!.model } : null;
     if (!p) { this.host.viewer.invalidate(); return; }
     const a = s3.anchor ? f.pts.find(q => q.id === s3.anchor)?.p : undefined;
     if (a) {
       let pos: number[] = [];
       if (s3.tool === "line") pos = [...a, ...p];
+      else if (s3.tool === "arc") {
+        // Arc: a line to the end point first; once the end is down, the arc through the pointer.
+        const en = s3.arcEnd ? f.pts.find(q => q.id === s3.arcEnd)?.p : undefined;
+        const g = en ? arc3(a, p, en) : null;
+        if (en && g) { let prev = a; for (let i = 1; i <= 48; i++) { const q = arcAt(g, (g.sweep * i) / 48); pos.push(...prev, ...q); prev = q; } }
+        else pos = en ? [...a, ...en] : [...a, ...p];
+      }
       else {
         const sg = s3.spline ? f.segs.find(x => x.id === s3.spline) : undefined;
         const ids = sg ? sg.pts : [s3.anchor!];
@@ -10129,12 +10386,26 @@ export class ModelController {
       this.renderPanel(); this.drawDecor();
       return;
     }
+    if (s3.tool === "convert") { this.convert3d(e, f); return; }
     const at = this.click3d(e, f);
     if (!at) return;
     this.change3d(f, () => {
       let pid = at.id;
-      if (!pid) { pid = uid("p"); f.pts.push({ id: pid, p: at.p!, ...(at.at ? { fixed: true, at: at.at } : {}) }); }
+      if (!pid) {
+        pid = uid("p"); f.pts.push({ id: pid, p: at.p!, ...(at.at ? { fixed: true, at: at.at } : {}) });
+        if (at.model) f.rels.push({ id: uid("r"), e: [pid], ...at.model } as Sk3Rel);
+      }
       const a = s3.anchor;
+      if (s3.tool === "arc" && a && a !== pid) {
+        // 3-point arc: start (the anchor), end, then a point it passes through; the end becomes the next start.
+        if (!s3.arcEnd) { s3.arcEnd = pid; return; }
+        if (pid === s3.arcEnd) return;
+        const e = s3.arcEnd, P = (id: string) => f.pts.find(q => q.id === id)!.p;
+        if (!arc3(P(a), P(pid), P(e))) { toast(t("The three points lie on one line: click a point off the line from the start to the end."), true); f.pts = f.pts.filter(q => q.id !== pid || at.id); return; }
+        f.segs.push({ id: uid("a"), t: "arc", pts: [a, pid, e] });
+        s3.arcEnd = null; s3.anchor = e;
+        return;
+      }
       if (a && a !== pid) {
         if (s3.tool === "line") {
           const lid = uid("l");
@@ -10147,6 +10418,76 @@ export class ModelController {
         }
       }
       s3.anchor = pid;
+    });
+  }
+
+  /** Convert Entities in a 3D sketch: the model edge under the pointer becomes a line, an arc (a full circle two arcs) or a spline
+   *  whose ends are held on the edge's vertices and whose other points are held on the edge, so it follows the model. */
+  private convert3d(e: PointerEvent, f: Sketch3dFeature) {
+    const ed = this.host.edgeAt(e.clientX, e.clientY)?.edge;
+    if (!ed) { toast(t("Click a model edge to convert it.")); return; }
+    const ref = this.edgeRefs([ed])[0];
+    if (!ref) return;
+    const geo = this.edgeGeo3(ed), poly: V3[] = [];
+    for (let i = 0; i + 2 < ed.pts.length; i += 3) poly.push([ed.pts[i], ed.pts[i + 1], ed.pts[i + 2]]);
+    if (poly.length < 2) return;
+    // Points along the edge's polyline by arc length (u in 0..1), put on the curve.
+    const lens = [0];
+    for (let i = 1; i < poly.length; i++) lens.push(lens[i - 1] + Math.hypot(...([0, 1, 2].map(k => poly[i][k] - poly[i - 1][k]) as V3)));
+    const L = lens[lens.length - 1] || 1;
+    const along = (u: number): V3 => {
+      const s = u * L; let i = 1;
+      while (i < poly.length - 1 && lens[i] < s) i++;
+      const a = poly[i - 1], b = poly[i], tt = (s - lens[i - 1]) / ((lens[i] - lens[i - 1]) || 1);
+      return geoNearest(geo, a.map((v, k) => v + (b[k] - v) * tt) as V3);
+    };
+    const tol = 1e-6 * Math.max(1, L);
+    const same = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < tol;
+    const closed = ed.closed || same(ed.start, ed.end);
+    const kind: Sk3Seg["t"] = ed.type === "line" ? "line" : ed.center && ed.axis && ed.radius ? "arc" : "spline";
+    // A segment of that kind already on these end points: the edge was converted before.
+    const ends = (g: Sk3Seg) => [g.pts[0], g.pts[g.pts.length - 1]].map(id => f.pts.find(q => q.id === id)?.p);
+    if (!closed && f.segs.some(g => g.t === kind && (([a, b]) => !!a && !!b && ((same(a, ed.start) && same(b, ed.end)) || (same(a, ed.end) && same(b, ed.start))))(ends(g)))) { toast(t("That edge is converted already.")); return; }
+    this.change3d(f, () => {
+      // An end: an existing point there, else a new point held on the edge's vertex.
+      const vertex = (p: V3): string => {
+        const hit = f.pts.find(q => same(q.p, p));
+        if (hit) return hit.id;
+        const id = uid("p");
+        f.pts.push({ id, p });
+        f.rels.push({ id: uid("r"), e: [id], t: "onVertex", vertex: { edge: ref, at: p }, geo: { k: "point", o: p } });
+        return id;
+      };
+      const onEdge = (p: V3): string => {
+        const id = uid("p");
+        f.pts.push({ id, p });
+        f.rels.push({ id: uid("r"), e: [id], t: "onEdge", edge: { ...ref, hint: p }, geo: structuredClone(geo) });
+        return id;
+      };
+      const made: string[] = [];
+      if (kind === "line") { const id = uid("l"); f.segs.push({ id, t: "line", pts: [vertex(ed.start), vertex(ed.end)] }); made.push(id); }
+      else if (kind === "arc") {
+        const a = vertex(ed.start);
+        if (closed) {
+          // A full circle: two half arcs from its seam vertex.
+          const h = onEdge(along(0.5));
+          const g1 = uid("a"), g2 = uid("a");
+          f.segs.push({ id: g1, t: "arc", pts: [a, onEdge(along(0.25)), h] }, { id: g2, t: "arc", pts: [h, onEdge(along(0.75)), a] });
+          made.push(g1, g2);
+        } else { const id = uid("a"); f.segs.push({ id, t: "arc", pts: [a, onEdge(along(0.5)), vertex(ed.end)] }); made.push(id); }
+      } else {
+        // Other curves: a spline through points along the edge (a closed one as two halves).
+        const n = Math.max(3, Math.min(9, Math.round(L / 5) + 1));
+        const part = (u0: number, u1: number, a: string, b: string) => {
+          const ids = [a];
+          for (let i = 1; i < n - 1; i++) ids.push(onEdge(along(u0 + ((u1 - u0) * i) / (n - 1))));
+          const id = uid("s"); f.segs.push({ id, t: "spline", pts: [...ids, b] }); made.push(id);
+        };
+        const a = vertex(ed.start);
+        if (closed) { const h = onEdge(along(0.5)); part(0, 0.5, a, h); part(0.5, 1, h, a); }
+        else part(0, 1, a, vertex(ed.end));
+      }
+      this.s3(f).sel = made;
     });
   }
 
@@ -10164,6 +10505,7 @@ export class ModelController {
       f.dims = f.dims.filter(d => d.e.every(x => ids.has(x)));
       s3.sel = [];
       if (s3.anchor && !ids.has(s3.anchor)) { s3.anchor = null; s3.spline = null; }
+      if (s3.arcEnd && !ids.has(s3.arcEnd)) s3.arcEnd = null;
     });
   }
 
@@ -10237,7 +10579,7 @@ export class ModelController {
       el.className = `sk-rel sk3-rel${box.rels.some(r => r.e.some(x => sel.has(x))) ? " sel" : ""}`;
       el.dataset.at = JSON.stringify(box.p);
       el.dataset.rel = key;
-      el.innerHTML = box.rels.map(r => relIcon((r.t === "onLine" ? "onCurve" : r.t) as RelIconKind)).join("");
+      el.innerHTML = box.rels.map(r => relIcon((r.t === "onLine" ? "onCurve" : r.t === "onFace" ? "onPlane" : r.t === "onEdge" ? "edge" : r.t === "onVertex" ? "coincident" : r.t) as RelIconKind)).join("");
       el.title = box.rels.map(r => this.relLabel3d(r)).join(", ");
       el.addEventListener("click", () => { s3.sel = [...new Set(box.rels.flatMap(r => r.e))]; this.renderPanel(); this.drawDecor(); });
       layer.appendChild(el);
@@ -10245,7 +10587,7 @@ export class ModelController {
     const u = UNITS[units.current].f;
     const round = new Map(fillets3d(f).list.map(x => [x.id, x]));
     f.dims.forEach((d, i) => {
-      const p = d.t === "fillet" ? (round.get(d.id)?.m ?? P(d.e[0])) : d.t === "length" ? mid(d.e[0]) : d.t === "distance" ? half(P(d.e[0]), P(d.e[1])) : d.t === "planeDist" ? P(d.e[0]) : (() => {
+      const p = d.t === "fillet" ? (round.get(d.id)?.m ?? P(d.e[0])) : d.t === "length" ? mid(d.e[0]) : d.t === "distance" ? half(P(d.e[0]), P(d.e[1])) : d.t === "planeDist" ? P(d.e[0]) : d.t === "planeAngle" || d.t === "radius" ? mid(d.e[0]) : (() => {
         // Angle: by the shared end of the two lines, else between their middles.
         const a = f.segs.find(g => g.id === d.e[0]), b = f.segs.find(g => g.id === d.e[1]);
         const common = a?.pts.find(q => b?.pts.includes(q));
@@ -10257,8 +10599,8 @@ export class ModelController {
       el.dataset.at = JSON.stringify(p);
       el.dataset.dim = d.id;
       el.setAttribute("translate", "no");
-      el.textContent = d.t === "angle" ? `${trimNum((d.val.v * 180) / Math.PI, 2)}°` : d.t === "fillet" ? `R${trimNum(d.val.v * u, 3)}` : trimNum(d.val.v * u, 3);
-      el.title = `D${i + 1}${d.t === "planeDist" ? ` (${t("Distance to {p}", { p: d.plane ?? "XY" })})` : ""}: ${t("Click to type the size")}`;
+      el.textContent = d.t === "angle" || d.t === "planeAngle" ? `${trimNum((d.val.v * 180) / Math.PI, 2)}°` : d.t === "fillet" || d.t === "radius" ? `R${trimNum(d.val.v * u, 3)}` : trimNum(d.val.v * u, 3);
+      el.title = `D${i + 1}${d.t === "planeDist" ? ` (${t("Distance to {p}", { p: d.plane ?? "XY" })})` : d.t === "planeAngle" ? ` (${t("Angle to {p}", { p: d.plane ?? "XY" })})` : ""}: ${t("Click to type the size")}`;
       el.addEventListener("click", () => this.editDim3d(f, d.id, el));
       layer.appendChild(el);
     });
@@ -10266,14 +10608,14 @@ export class ModelController {
 
   private relLabel3d(r: Sk3Rel): string {
     return r.t === "alongX" ? t("Along X") : r.t === "alongY" ? t("Along Y") : r.t === "alongZ" ? t("Along Z") : r.t === "parallelPlane" ? t("Parallel to {p}", { p: r.plane ?? "XY" })
-      : r.t === "parallel" ? t("Parallel") : r.t === "perpendicular" ? t("Perpendicular") : r.t === "equal" ? t("Equal") : r.t === "midpoint" ? t("Midpoint") : r.t === "onLine" ? t("On line") : r.t === "tangent" ? t("Tangent") : r.t === "onPlane" ? t("On {p}", { p: r.plane ?? "XY" }) : t("Coincident");
+      : r.t === "parallel" ? t("Parallel") : r.t === "perpendicular" ? t("Perpendicular") : r.t === "equal" ? t("Equal") : r.t === "midpoint" ? t("Midpoint") : r.t === "onLine" ? t("On line") : r.t === "tangent" ? t("Tangent") : r.t === "onPlane" ? t("On {p}", { p: r.plane ?? "XY" }) : r.t === "onFace" ? t("On face") : r.t === "onEdge" ? t("On edge") : r.t === "onVertex" ? t("On model vertex") : t("Coincident");
   }
 
   /** The Modify box for a 3D sketch dimension clicked in the view: the sketch follows as you type, ✓ keeps it. */
   private editDim3d(f: Sketch3dFeature, id: string, el: HTMLElement) {
     const d = f.dims.find(x => x.id === id);
     if (!d) return;
-    const angle = d.t === "angle", unit = units.current, u = UNITS[unit].f, i = f.dims.indexOf(d);
+    const angle = d.t === "angle" || d.t === "planeAngle", unit = units.current, u = UNITS[unit].f, i = f.dims.indexOf(d);
     const before = JSON.stringify(f.pts), val0 = { ...d.val };
     const value = d.val.expr ?? (angle ? trimNum((d.val.v * 180) / Math.PI, 4) : trimNum(d.val.v * u, 4));
     const read = (text: string): number | null => {
@@ -10307,26 +10649,27 @@ export class ModelController {
   private sk3Panel(f: Sketch3dFeature, group: (legend: string, inner: string) => string): { title: string; body: string } {
     const s3 = this.s3(f), u = UNITS[units.current].f, sel = new Set(s3.sel);
     const pIdx = (id: string) => f.pts.findIndex(p => p.id === id) + 1;
-    const segName = (id: string) => { const sg = f.segs.find(g => g.id === id); if (!sg) return "?"; const k = f.segs.filter(g => g.t === sg.t).indexOf(sg) + 1; return sg.t === "line" ? t("Line {n}", { n: k }) : t("Spline {n}", { n: k }); };
+    const segName = (id: string) => { const sg = f.segs.find(g => g.id === id); if (!sg) return "?"; const k = f.segs.filter(g => g.t === sg.t).indexOf(sg) + 1; return sg.t === "line" ? t("Line {n}", { n: k }) : sg.t === "arc" ? t("Arc {n}", { n: k }) : t("Spline {n}", { n: k }); };
     const entName = (id: string) => f.pts.some(p => p.id === id) ? `P${pIdx(id)}` : segName(id);
     const tb = (id: string, label: string, on: boolean) => `<button class="btn small${on ? " primary" : ""}" data-s3t="${id}" aria-pressed="${on}">${esc(label)}</button>`;
-    const tools = `<div class="pm-rels">${tb("select", t("Select"), !s3.tool)}${tb("line", t("Line"), s3.tool === "line")}${tb("spline", t("Spline"), s3.tool === "spline")}${s3.anchor ? `<button class="btn small" data-s3a="end">${esc(t("End chain"))}</button>` : ""}</div>`
+    const tools = `<div class="pm-rels">${tb("select", t("Select"), !s3.tool)}${tb("line", t("Line"), s3.tool === "line")}${tb("arc", t("Arc"), s3.tool === "arc")}${tb("spline", t("Spline"), s3.tool === "spline")}${tb("convert", t("Convert edges"), s3.tool === "convert")}${s3.anchor ? `<button class="btn small" data-s3a="end">${esc(t("End chain"))}</button>` : ""}</div>`
       + `<label class="pm-field"><span>${esc(t("Sketch plane"))}</span><select data-s3p translate="no">${(["XY", "YZ", "ZX"] as const).map(p => `<option value="${p}"${p === s3.plane ? " selected" : ""}>${p}</option>`).join("")}</select></label>`
-      + `<p class="pm-help muted">${esc(t("Click to place points; each click draws to the last one. Points land on model vertices and faces, else on the sketch plane through the last point. A line close to an axis snaps onto it (Ctrl draws it as it is). Tab turns the plane, Esc ends the chain. With Select, drag a point to move it."))}</p>`;
+      + `<p class="pm-help muted">${esc(t("Click to place points; each click draws to the last one. Points land on model vertices, edges and faces and stay on them, else on the sketch plane through the last point. A line close to an axis snaps onto it (Ctrl draws it as it is). Tab turns the plane, Esc ends the chain. With Select, drag a point to move it. Convert edges turns clicked model edges into sketch lines, arcs and splines."))}</p>`;
     const rows = f.pts.map((p, i) => `<tr${sel.has(p.id) ? ' class="on"' : ""}><th scope="row"><button class="link" data-s3sel="${p.id}" translate="no">P${i + 1}</button></th>${p.p.map((v, j) => `<td><input type="text" inputmode="decimal" class="pm-n" data-s3x="${i}:${j}" value="${trimNum(v * u, 4)}" aria-label="${"XYZ"[j]}${i + 1}" /></td>`).join("")}<td><input type="checkbox" data-s3f="${i}"${p.fixed ? " checked" : ""} title="${esc(t("Fixed"))}" aria-label="${esc(t("Fixed"))} P${i + 1}" /></td></tr>`).join("");
     const pts = f.pts.length ? `<table class="pm-pts"><thead><tr><th>#</th><th>X</th><th>Y</th><th>Z</th><th>${esc(t("Fixed"))}</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="pm-help muted">${esc(t("None yet."))}</p>`;
     const L = (sg: Sketch3dFeature["segs"][number]) => { const a = f.pts.find(p => p.id === sg.pts[0])?.p, b = f.pts.find(p => p.id === sg.pts[sg.pts.length - 1])?.p; return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) : 0; };
     const segs = f.segs.length ? `<ul class="pm-dims">${f.segs.map(sg => `<li><button class="link${sel.has(sg.id) ? " on" : ""}" data-s3sel="${sg.id}" aria-pressed="${sel.has(sg.id)}">${esc(segName(sg.id))}</button> <span class="muted" translate="no">${sg.pts.map(q => `P${pIdx(q)}`).join("–")}${sg.t === "line" ? ` · ${trimNum(L(sg) * u, 3)} ${units.current}` : ""}</span></li>`).join("")}</ul>` : "";
     // Relations and dimensions that fit the selection.
     const lines = s3.sel.filter(id => f.segs.find(g => g.id === id)?.t === "line"), points = s3.sel.filter(id => f.pts.some(p => p.id === id));
-    const splines = s3.sel.filter(id => f.segs.find(g => g.id === id)?.t === "spline");
+    const splines = s3.sel.filter(id => { const g = f.segs.find(x => x.id === id); return g?.t === "spline" || g?.t === "arc"; });
     const rb = (k: string, label: string) => { const ic = k.split(":")[0]; return `<button class="btn small${ic === "dim" ? "" : " rel-btn"}" data-s3r="${k}">${ic === "dim" ? "" : relIcon(ic as RelIconKind)}<span>${esc(label)}</span></button>`; };
     let add = "";
     if (splines.length) {
       // A spline and a line or another spline sharing an end: Tangent (a sweep path runs on smoothly there).
       const two = [...splines, ...lines].map(id => f.segs.find(g => g.id === id)!);
       if (two.length === 2 && !points.length && [two[0].pts[0], two[0].pts[two[0].pts.length - 1]].some(q => q === two[1].pts[0] || q === two[1].pts[two[1].pts.length - 1])) add = rb("tangent", t("Tangent"));
-    } else if (lines.length === 1 && !points.length) add = rb("alongX", t("Along X")) + rb("alongY", t("Along Y")) + rb("alongZ", t("Along Z")) + (["XY", "YZ", "ZX"] as const).map(p => rb(`parallelPlane:${p}`, t("Parallel to {p}", { p }))).join("") + rb("dim:length", t("Length"));
+      if (two.length === 1 && two[0].t === "arc" && !points.length && !f.dims.some(d => d.t === "radius" && d.e[0] === two[0].id)) add = rb("dim:radius", t("Radius"));
+    } else if (lines.length === 1 && !points.length) add = rb("alongX", t("Along X")) + rb("alongY", t("Along Y")) + rb("alongZ", t("Along Z")) + (["XY", "YZ", "ZX"] as const).map(p => rb(`parallelPlane:${p}`, t("Parallel to {p}", { p }))).join("") + rb("dim:length", t("Length")) + (["XY", "YZ", "ZX"] as const).map(p => rb(`dim:pangle:${p}`, t("Angle to {p}", { p }))).join("");
     if (lines.length === 2 && !points.length) add = rb("parallel", t("Parallel")) + rb("perpendicular", t("Perpendicular")) + rb("equal", t("Equal")) + rb("dim:angle", t("Angle"));
     if (lines.length === 1 && points.length === 1) add = rb("midpoint", t("Midpoint")) + rb("onCurve:onLine", t("On line"));
     if (points.length === 2 && !lines.length) add = rb("coincident", t("Coincident")) + rb("dim:distance", t("Distance"));
@@ -10336,16 +10679,19 @@ export class ModelController {
     if (s3.sel.length) add += `<button class="btn small danger" data-s3a="del">${esc(t("Delete"))}</button>`;
     const relLabel = (r: Sk3Rel) => this.relLabel3d(r);
     const rels = f.rels.map(r => `<li><span class="rel-row">${relIcon((r.t === "onLine" ? "onCurve" : r.t) as RelIconKind)}${esc(relLabel(r))}</span> <span class="muted" translate="no">${r.e.map(entName).join(", ")}</span> <button class="icon" data-s3rdel="${r.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></li>`).join("");
-    const dims = f.dims.map((d, i) => `<li class="s3dim"><label class="pm-field"><span translate="no">D${i + 1} (${d.t === "fillet" ? `<span translate="yes">${esc(t("Fillet"))}</span> ` : ""}${esc(d.e.map(entName).join(", "))}${d.t === "planeDist" ? ` – ${d.plane ?? "XY"}` : ""})</span><input type="text" inputmode="decimal" class="pm-n" data-s3dim="${d.id}" value="${esc(d.val.expr ?? (d.t === "angle" ? trimNum((d.val.v * 180) / Math.PI, 4) : trimNum(d.val.v * u, 4)))}" />${d.t === "angle" ? "°" : ""}</label> <button class="icon" data-s3ddel="${d.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></li>`).join("");
+    const dims = f.dims.map((d, i) => `<li class="s3dim"><label class="pm-field"><span translate="no">D${i + 1} (${d.t === "fillet" ? `<span translate="yes">${esc(t("Fillet"))}</span> ` : ""}${esc(d.e.map(entName).join(", "))}${d.t === "planeDist" || d.t === "planeAngle" ? ` – ${d.plane ?? "XY"}` : ""})</span><input type="text" inputmode="decimal" class="pm-n" data-s3dim="${d.id}" value="${esc(d.val.expr ?? (d.t === "angle" || d.t === "planeAngle" ? trimNum((d.val.v * 180) / Math.PI, 4) : trimNum(d.val.v * u, 4)))}" />${d.t === "angle" || d.t === "planeAngle" ? "°" : ""}</label> <button class="icon" data-s3ddel="${d.id}" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></li>`).join("");
     // The status line says what a click does now (FR-SK-080).
     const ms = document.getElementById("mc-status");
     if (ms) ms.textContent = !s3.tool ? t("Select: click a point or line, Ctrl+click adds; drag a point to move it.")
-      : t(s3.anchor ? "{tool}: click the next point on plane {p} (Tab turns it); Esc ends the chain." : "{tool}: click the first point on plane {p} (Tab turns it).", { tool: s3.tool === "line" ? t("Line") : t("Spline"), p: s3.plane });
+      : s3.tool === "convert" ? t("Convert edges: click model edges; each becomes a line, arc or spline held on the edge.")
+      : s3.tool === "arc" && s3.arcEnd ? t("Arc: click a point the arc passes through, on plane {p} (Tab turns it).", { p: s3.plane })
+      : s3.tool === "arc" && s3.anchor ? t("Arc: click where the arc ends, on plane {p} (Tab turns it); Esc ends the chain.", { p: s3.plane })
+      : t(s3.anchor ? "{tool}: click the next point on plane {p} (Tab turns it); Esc ends the chain." : "{tool}: click the first point on plane {p} (Tab turns it).", { tool: s3.tool === "line" ? t("Line") : s3.tool === "arc" ? t("Arc") : t("Spline"), p: s3.plane });
     const st = solve3d(f);
     const status = !st.ok ? t("The relations and dimensions conflict.") : st.dof === 0 ? t("Fully defined") : t("{n} degree of freedom left|{n} degrees of freedom left", { n: st.dof });
     return { title: t("3D Sketch"), body: group(t("Tools"), tools)
       + group(t("Points"), pts)
-      + group(t("Lines and splines"), segs || `<p class="pm-help muted">${esc(t("None yet."))}</p>`)
+      + group(t("Lines, arcs and splines"), segs || `<p class="pm-help muted">${esc(t("None yet."))}</p>`)
       + group(t("Relations"), (s3.sel.length ? `<p class="pm-help" data-s3picked>${esc(t("Selected"))}: <span translate="no">${esc(s3.sel.map(entName).join(", "))}</span></p>` : "") + (add ? `<div class="pm-rels">${add}</div>` : `<p class="pm-help muted">${esc(t("Select a line, two lines, two points, a point and a line, or a spline and the segment it joins (in the view or above; Ctrl+click adds) to add relations and dimensions. Select one point to put it on a standard plane or give its distance from one; select a corner point to round it with a fillet."))}</p>`) + (rels ? `<ul class="pm-dims">${rels}</ul>` : ""))
       + group(t("Dimensions"), dims ? `<ul class="pm-dims">${dims}</ul>` : `<p class="pm-help muted">${esc(t("None yet."))}</p>`)
       + `<p class="pm-help" role="status" data-s3status>${esc(status)}</p>` };
@@ -10357,7 +10703,7 @@ export class ModelController {
       try { const v = evaluate(inp.value, "length", unit as never, evalVars(this.doc, unit as never).values); inp.removeAttribute("aria-invalid"); return v; }
       catch (err) { inp.setAttribute("aria-invalid", "true"); toast(t((err as ExprError).key ?? String(err), (err as ExprError).params), true); return null; }
     };
-    pm.querySelectorAll<HTMLButtonElement>("[data-s3t]").forEach(b => b.addEventListener("click", () => { const k = b.dataset.s3t; s3.tool = k === "line" || k === "spline" ? k : null; s3.spline = null; if (!s3.tool) s3.anchor = null; this.renderPanel(); this.drawDecor(); }));
+    pm.querySelectorAll<HTMLButtonElement>("[data-s3t]").forEach(b => b.addEventListener("click", () => { const k = b.dataset.s3t; s3.tool = k === "line" || k === "spline" || k === "arc" || k === "convert" ? k : null; s3.spline = null; s3.arcEnd = null; if (!s3.tool) s3.anchor = null; this.renderPanel(); this.drawDecor(); }));
     pm.querySelector<HTMLSelectElement>("[data-s3p]")?.addEventListener("change", ev => { s3.plane = (ev.target as HTMLSelectElement).value as "XY" | "YZ" | "ZX"; this.drawDecor(); });
     // A click selects just that item; Ctrl/Shift+click adds or removes it (weldments exam #7: plain clicks toggled a hidden multi-selection).
     pm.querySelectorAll<HTMLButtonElement>("[data-s3sel]").forEach(b => b.addEventListener("click", ev => { const id = b.dataset.s3sel!; s3.sel = ev.ctrlKey || ev.metaKey || ev.shiftKey ? (s3.sel.includes(id) ? s3.sel.filter(x => x !== id) : [...s3.sel, id]) : [id]; this.renderPanel(); this.drawDecor(); }));
@@ -10387,6 +10733,17 @@ export class ModelController {
           return;
         }
         if (k === "midpoint" || k === "onCurve:onLine") { f.rels.push({ id: uid("r"), t: k === "midpoint" ? "midpoint" : "onLine", e: [points[0], lines[0]] }); return; }
+        if (k === "dim:radius") {
+          const sg = f.segs.find(g => g.t === "arc" && s3.sel.includes(g.id)), P = (id: string) => f.pts.find(p => p.id === id)!.p, g = sg && arc3(P(sg.pts[0]), P(sg.pts[1]), P(sg.pts[2]));
+          if (sg && g) f.dims.push({ id: uid("d"), t: "radius", e: [sg.id], val: { v: Math.round(g.r * 1000) / 1000 } });
+          return;
+        }
+        if (k.startsWith("dim:pangle:")) {
+          const plane = k.slice(11) as "XY" | "YZ" | "ZX", a = linePlaneAngle(f, lines[0], plane);
+          if (a == null || a < 1e-6 || a > Math.PI / 2 - 1e-6) { toast(t(a != null && a > 1e-6 ? "The line is square to {p}: use Along {a} instead." : "The line lies along {p}: use Parallel to {p} instead.", { p: plane, a: "ZXY"["XY YZ ZX".split(" ").indexOf(plane)] }), true); return; }
+          f.dims.push({ id: uid("d"), t: "planeAngle", e: [lines[0]], plane, val: { v: Math.round(((a * 180) / Math.PI) * 1000) / 1000 * (Math.PI / 180) } });
+          return;
+        }
         if (k.startsWith("dim:plane:")) {
           const plane = k.slice(10) as "XY" | "YZ" | "ZX", c = Math.abs(f.pts.find(p => p.id === points[0])!.p[{ XY: 2, YZ: 0, ZX: 1 }[plane]]);
           if (c < 1e-6) { toast(t("The point lies on {p}: use On {p} instead.", { p: plane }), true); return; }
@@ -10406,7 +10763,7 @@ export class ModelController {
         f.rels.push(r);
       });
     }));
-    pm.querySelector("[data-s3a=end]")?.addEventListener("click", () => { s3.anchor = null; s3.spline = null; this.renderPanel(); this.drawDecor(); });
+    pm.querySelector("[data-s3a=end]")?.addEventListener("click", () => { s3.anchor = null; s3.spline = null; s3.arcEnd = null; this.renderPanel(); this.drawDecor(); });
     pm.querySelector("[data-s3a=del]")?.addEventListener("click", () => this.delete3d(f));
     pm.querySelectorAll<HTMLButtonElement>("[data-s3rdel]").forEach(b => b.addEventListener("click", () => this.change3d(f, () => { f.rels = f.rels.filter(r => r.id !== b.dataset.s3rdel); })));
     pm.querySelectorAll<HTMLButtonElement>("[data-s3ddel]").forEach(b => b.addEventListener("click", () => this.change3d(f, () => { f.dims = f.dims.filter(d => d.id !== b.dataset.s3ddel); })));
@@ -10415,7 +10772,7 @@ export class ModelController {
         const d = f.dims.find(x => x.id === inp.dataset.s3dim);
         if (!d) return;
         let v: number | null;
-        if (d.t === "angle") {
+        if (d.t === "angle" || d.t === "planeAngle") {
           try { v = evaluate(inp.value, "angle", "deg" as never, evalVars(this.doc, unit as never).values); inp.removeAttribute("aria-invalid"); }
           catch (err) { inp.setAttribute("aria-invalid", "true"); toast(t((err as ExprError).key ?? String(err), (err as ExprError).params), true); return; }
           if (!(v > 0 && v < Math.PI)) { inp.setAttribute("aria-invalid", "true"); toast(t("The angle must be between 0° and 180°."), true); return; }
@@ -10747,7 +11104,7 @@ const FROM_SKETCH_SKIP = new Set(["sketch", "import", "save", "step", "filter", 
 const CM_FLY: Record<string, string[]> = {
   sweep: ["sweep", "loft", "boundary"],
   sweepcut: ["sweepcut", "loftcut", "boundarycut"],
-  pattern: ["lpattern", "cpattern", "mirror", "spattern", "tpattern"],
+  pattern: ["lpattern", "cpattern", "mirror", "spattern", "tpattern", "cvpattern"],
   plane: ["plane", "axis", "point", "csys", "extrefs"],
   curves: ["helix", "sketch3d", "xyzcurve", "compcurve", "projcurve", "split"],
   bodies: ["import", "heal", "combine", "indent", "dome", "wrap", "intersect", "bsplit", "movebody", "delbody", "scale", "flex"],
@@ -10880,6 +11237,7 @@ const ICON_SVG: Record<string, string> = {
   lpattern: S('<rect x="1.5" y="6" width="3.5" height="3.5"/><rect x="6.25" y="6" width="3.5" height="3.5" opacity=".7"/><rect x="11" y="6" width="3.5" height="3.5" opacity=".45"/><path d="M2 13h12M12 11.5l2 1.5-2 1.5"/>'),
   spattern: S('<path d="M2 13 14 3" stroke-dasharray="1.5 1.5"/><rect x="1" y="11" width="3.5" height="3.5"/><rect x="6.25" y="6.25" width="3.5" height="3.5" opacity=".7"/><rect x="11.5" y="1.5" width="3.5" height="3.5" opacity=".45"/>'),
   tpattern: S('<path d="M1.5 2.5h13v11h-13zM1.5 6h13M1.5 9.5h13M6 2.5v11"/>'),
+  cvpattern: S('<path d="M1.5 13C4 4 10 12 14.5 3" stroke-dasharray="1.5 1.5"/><circle cx="2.5" cy="11" r="1.6"/><circle cx="8" cy="8.3" r="1.6" opacity=".7"/><circle cx="13" cy="5" r="1.6" opacity=".45"/>'),
   cpattern: S('<circle cx="8" cy="8" r="1"/><circle cx="8" cy="3" r="1.6"/><circle cx="12.5" cy="10.5" r="1.6" opacity=".7"/><circle cx="3.5" cy="10.5" r="1.6" opacity=".45"/>'),
   filter: S('<path d="M2 3h12l-4.5 5.5V13l-3 1.5v-6z"/>'),
   "sel:faces": S('<path d="M2.5 5.5 8 2.5l5.5 3v6L8 14.5l-5.5-3z" fill="currentColor" fill-opacity=".35"/>'),

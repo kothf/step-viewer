@@ -5,12 +5,81 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.775.0] - 2026-11-28
+## [1.782.0] - 2026-11-29
 
 ### Added
 
 - Assemblies: mates take more than flat and cylindrical faces. A click close to an edge picks the edge (a straight edge works as a line, a round edge as a circle with its axis and centre), close to a corner the vertex, and conical faces (their axis) and spherical faces (their centre) are taken too. The Mate panel's Origin row puts the component's own XY, YZ or ZX plane, X, Y or Z axis or origin point in place of the last pick. The mate types offered follow: a vertex or a component origin point takes Coincident, Distance and Limit distance; a sphere also Tangent and Concentric; an edge against a face starts with Coincident. A round edge coincident with a face lies in it.
 - Hands-on tests `tests/human/mates3.mjs` (a vertex with a component's origin point, an origin axis with a hole, a round edge on a face) and unit tests `tests/unit/mateRefs.test.ts`.
+## [1.781.0] - 2026-11-29
+
+### Added
+- **Probe** on the Simulation bar, beside Results, in both thermal and structural studies: click it, then point at the result plot. The value under the pointer (temperature, stress, displacement or whatever the plot shows) follows it before you click; a click pins it as a label on the model, listed in the Study tab with its place. × on a label removes it, Esc or Probe again ends probing. The button is off until the study is solved and says why. The plot is shown first when it was hidden.
+- Hands-on test of the probe in thermal and structural studies in `tests/human/simprobe.mjs`.
+
+## [1.780.0] - 2026-11-29
+
+### Fixed
+
+- Transient thermal: **Over time** on the Thermal bar works with no study open yet: it makes a thermal study and turns it transient (it was greyed out).
+- A transient study whose material has no density or specific heat says so in the Time section with a **Pick a material** button. With no material at all, only the Material section says it, once.
+- The status line while a warm-up solves reads "Stepping in time…" with a capital, and its bar no longer jumps back between time steps.
+- A power table that cannot be read (times going back, a row without two numbers) is refused with a message under the field. It was refused silently.
+- An expression power profile that cannot be read names what is wrong. The message showed "{s}" instead.
+- The study report of a warm-up holds the time settings (end time, results every, start temperature) and the temperature-over-time chart with the hottest point, probes and the components shown.
+
+### Added
+
+- Accuracy tests of transient thermal studies against closed-form answers: cool-down, a face suddenly held at a temperature, a film at Bi = 1, a ramped heater, the energy over a run, the steady end and a small rise (`tests/unit/thermal-transient-accuracy.test.ts`), and a hands-on test of the whole transient workflow (`tests/human/transient.mjs`).
+
+## [1.779.0] - 2026-11-28
+
+### Added
+- **Curve driven pattern** (Features tab, pattern ▾): copies of features, faces or bodies along a sketch curve, a helix or a 3D curve, starting from the point of the curve nearest the seed. Set the number of instances and the spacing along the curve, or tick **Equal spacing** to spread them over the whole curve (a closed curve wraps round). **Align to curve** turns each copy with the curve, so it keeps its pose to it; untick it and the copies only move. **Reverse direction** and **Instances to skip** (click the dots in the view) work as in the linear pattern. Copies that would run past the end of an open curve are left out with a warning.
+
+## [1.778.0] - 2026-11-28
+
+### Added
+- Variable radius fillet: radii between the ends of an edge. **+ Point** under an edge adds a point in the middle of its widest gap; type its position (% of the edge length from end a) and its radius, or remove it with ✕. Each point has its own callout on the edge, and the preview follows.
+
+## [1.777.0] - 2026-11-28
+
+### Fixed
+
+- Variable radius fillet: the start (a) and end (b) radius of each edge sit on their own line under the edge's name, so they fit the panel (the end field ran out of it).
+- The status line under the command bar says what a click does in every fillet, chamfer and shell mode: the face set or centre faces being picked in a face or full round fillet, the corner of a vertex chamfer, setback corners, faces to leave open or walls with their own thickness in a shell. It said "Click edges" in all of them.
+
+### Added
+
+- Chamfer with two distances, or a distance and an angle: each value shows on the face it is measured on (D1, D2), so Flip direction visibly swaps them, as in other CAD apps. A click on one types it.
+- Shell with multi-thickness: each wall with its own thickness shows it on the wall; a click types it.
+- Hands-on test of the rest of the core modelling list (a face click adds its edges, variable, face and full round fillets, chamfer modes and vertex chamfer, a pattern of a mirror, multi-thickness shell, hole position by dimensions to the edges, a hole following an upstream edit, the Russian panels) in `tests/human/core2.mjs`.
+
+## [1.776.0] - 2026-11-28
+
+### Added
+
+- 3D sketch: a selected line takes Angle to XY, Angle to YZ or Angle to ZX, a dimension shown in the view and typed in the Modify box.
+- 3D sketch: the Arc tool draws a 3-point arc (start, end, then a point it passes through, previewed through the pointer); the chain goes on from its end. An arc takes a Radius dimension and Tangent to the line or arc it joins, and a Sweep follows it with an exact arc edge.
+- 3D sketch: points clicked on a model face, edge or vertex are held there (On face, On edge, On model vertex, shown as glyphs) and follow the model when it changes; Ctrl places a point without the relation.
+- 3D sketch: **Convert edges** turns each clicked model edge into a line, an arc (a full circle two arcs) or a spline held on that edge, so it follows the model.
+
+### Fixed
+
+- Sweep: a path with a sharp corner next to an arc or spline is refused with a message (make that join tangent) instead of giving a solid of volume 0.
+
+## [1.775.0] - 2026-11-28
+
+### Fixed
+
+- Simulation: every command on the Simulation bar shows its name at 1440 px again (it fell back to bare glyphs). The less used supports, loads and cooling conditions are in ▾ menus beside Fixed support / Sliding / Hinge, Gravity and Convection, as other CAD apps group them.
+- Simulation: typing a force's X, Tab, Y, Tab, Z, Tab in a study panel kept only the first values; the panel no longer loses its place in the tab order.
+- Simulation: the "Pick a material…" warning goes away once a material is picked.
+- Opening an assembly together with its part files (its whole folder) opened one of the parts instead of the assembly, so its results file was not shown either.
+
+### Added
+
+- Hands-on test of setting up studies (first command with no study, edit / suppress / delete from the tree, force direction, a global variable in a load, Solve on change, convection presets, an assembly's results beside it and in Pack and Go) in `tests/human/simsetup2.mjs`.
 
 ## [1.774.0] - 2026-11-28
 
@@ -5175,7 +5244,14 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.775.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.782.0...HEAD
+[1.782.0]: https://github.com/kothf/step-viewer/compare/v1.781.0...v1.782.0
+[1.781.0]: https://github.com/kothf/step-viewer/compare/v1.780.0...v1.781.0
+[1.780.0]: https://github.com/kothf/step-viewer/compare/v1.779.0...v1.780.0
+[1.779.0]: https://github.com/kothf/step-viewer/compare/v1.778.0...v1.779.0
+[1.778.0]: https://github.com/kothf/step-viewer/compare/v1.777.0...v1.778.0
+[1.777.0]: https://github.com/kothf/step-viewer/compare/v1.776.0...v1.777.0
+[1.776.0]: https://github.com/kothf/step-viewer/compare/v1.775.0...v1.776.0
 [1.775.0]: https://github.com/kothf/step-viewer/compare/v1.774.0...v1.775.0
 [1.774.0]: https://github.com/kothf/step-viewer/compare/v1.773.0...v1.774.0
 [1.773.0]: https://github.com/kothf/step-viewer/compare/v1.772.0...v1.773.0

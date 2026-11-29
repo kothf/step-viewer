@@ -1,6 +1,7 @@
 // Structural analysis report (FRS-structural 10.4, FR-REP-001): the study, its set-up and its results as a
 // stand-alone HTML page or a PDF. This file only lays a report out; the caller supplies the texts (already in
 // the UI language) and the pictures.
+import { timeChartSvg } from "./transient";
 import type { jsPDF as JsPDF } from "jspdf";
 
 export type ReportBlock =
@@ -11,7 +12,9 @@ export type ReportBlock =
   /** A picture (data URL) with its pixel size and a caption. */
   | { kind: "image"; src: string; w: number; h: number; caption: string }
   /** The convergence chart: estimated error per pass, %. */
-  | { kind: "chart"; errs: (number | null)[]; label: string };
+  | { kind: "chart"; errs: (number | null)[]; label: string }
+  /** Temperatures over time (a transient study): one line per series, °C. */
+  | { kind: "series"; times: number[]; lines: { name: string; v: number[]; color: string }[]; label: string; /** The end time as shown, in the report's language. */ endText: string };
 
 export interface SimReport {
   title: string;
@@ -67,7 +70,7 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:26px 0 8px;border-bott
 th,td{text-align:left;padding:4px 8px;border-bottom:1px solid #e3e7ee;vertical-align:top}th{background:#eef1f6;font-weight:600}
 figure{margin:10px 0}figure img{max-width:100%;border:1px solid #d5dae3}figcaption{color:#5b6472;font-size:12.5px}
 .sim-conv{width:330px;max-width:100%}.sim-conv .g{stroke:#d5dae3;stroke-width:.5}.sim-conv .a{font-size:7px;fill:#5b6472}
-.sim-conv polyline{fill:none;stroke:#1c64d8;stroke-width:1.4}.sim-conv circle{fill:#1c64d8}.sim-conv circle.x{fill:#fff;stroke:#1c64d8;stroke-width:1.2}
+.sim-conv polyline{fill:none;stroke:#1c64d8;stroke-width:1.4}.sim-tchart{width:480px}.sw{display:inline-block;width:10px;height:3px;margin:0 4px 2px 8px;vertical-align:middle}.sim-conv circle{fill:#1c64d8}.sim-conv circle.x{fill:#fff;stroke:#1c64d8;stroke-width:1.2}
 @media print{body{margin:0 auto}h2{break-after:avoid}figure,tr{break-inside:avoid}}`;
 
 /** The report as one self-contained HTML page (pictures inline). */
@@ -80,6 +83,7 @@ export function reportHtml(r: SimReport, lang = "en"): string {
       const [head, ...rows] = b.rows;
       body += `<table><thead><tr>${head.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     } else if (b.kind === "image") body += `<figure><img src="${b.src}" width="${b.w}" height="${b.h}" style="height:auto" alt="${esc(b.caption)}"/><figcaption>${esc(b.caption)}</figcaption></figure>`;
+    else if (b.kind === "series") body += `<figure>${timeChartSvg(b.times, b.lines, -1, () => b.endText)}<figcaption>${esc(b.label)}: ${b.lines.map(l => `<span class="sw" style="background:${l.color}"></span>${esc(l.name)}`).join(" ")}</figcaption></figure>`;
     else body += `<figure>${chartSvg(b.errs, b.label)}<figcaption>${esc(b.label)}</figcaption></figure>`;
   }
   return `<!doctype html><html lang="${esc(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(r.title)}</title><style>${CSS}</style></head><body>${body}</body></html>`;
@@ -134,6 +138,26 @@ export function reportPdf(jsPDF: typeof JsPDF, r: SimReport, font: string): Blob
       doc.setDrawColor(200); doc.setLineWidth(0.1); doc.rect(M, y, w, h);
       y += h + 1;
       text(b.caption, 8, 100, 3);
+    } else if (b.kind === "series") {
+      if (b.times.length < 2 || !b.lines.length) continue;
+      const h = 48, x0 = M + 12, x1 = M + IW * 0.7, end = b.times[b.times.length - 1] || 1;
+      room(h + 12);
+      let lo = Infinity, hi = -Infinity;
+      for (const l of b.lines) for (const v of l.v) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      if (!(hi > lo)) hi = lo + 1;
+      const X = (t: number) => x0 + ((x1 - x0) * t) / end, Y = (v: number) => y + h - (h * (v - lo)) / (hi - lo);
+      doc.setFontSize(6); doc.setTextColor(100); doc.setDrawColor(210); doc.setLineWidth(0.1);
+      for (const v of [hi, (hi + lo) / 2, lo]) { doc.line(x0, Y(v), x1, Y(v)); doc.text(String(Number(v.toPrecision(3))), x0 - 1, Y(v) + 1, { align: "right" }); }
+      doc.text("0", x0, y + h + 3.5, { align: "center" }); doc.text(b.endText, x1, y + h + 3.5, { align: "right" });
+      doc.setLineWidth(0.35);
+      for (const l of b.lines) {
+        const c = l.color.match(/[0-9a-f]{2}/gi)?.map(x => parseInt(x, 16)) ?? [0, 0, 0];
+        doc.setDrawColor(c[0], c[1], c[2]);
+        for (let i = 1; i < b.times.length; i++) if (Number.isFinite(l.v[i - 1]) && Number.isFinite(l.v[i])) doc.line(X(b.times[i - 1]), Y(l.v[i - 1]), X(b.times[i]), Y(l.v[i]));
+      }
+      doc.setTextColor(0);
+      y += h + 5;
+      text(`${b.label}: ${b.lines.map(l => l.name).join(", ")}`, 8, 100, 3);
     } else {
       const g = chartGeo(b.errs);
       if (!g) continue;

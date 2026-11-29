@@ -12,7 +12,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { areaOf, massOf, optimalBox, stateAt } from "./memo";
 import type { V2, SkEnt } from "../model/types";
-import type { FlexFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, Sketch3dFeature, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
+import type { FlexFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
 import { dir2Apart, dir2Feature, threadThrough, holeExits, headKind } from "../model/types";
 import { featureRefs } from "../model/doc";
 import { applyRefFixes, type RefFix } from "../model/refFix";
@@ -24,7 +24,7 @@ import { loopPolygon, polyArea, sketchCurves, sketchPath, sketchProfile, type Pr
 import { splineBezierN } from "../sketch/spline";
 import { segSpline } from "../sketch/wrap";
 import { FlexError, flexAffine, flexIdle, flexLinear, flexMap, flexPoint, type FlexMap } from "../model/flex";
-import { chain3d, fillets3d, segPoints, solve3d } from "../sketch/sketch3d";
+import { arc3, chain3d, fillets3d, segPoints, solve3d } from "../sketch/sketch3d";
 import { applyExt, piercePoint, projectEdge, uvOf, type ModelEdge } from "../sketch/external";
 import { circleEdge, lineEdge } from "../sketch/silhouette";
 import { solve } from "../sketch/solver";
@@ -1340,7 +1340,7 @@ export class Modeller {
     const vari = f.type === "fillet" && !!f.variable;
     const rad2 = (i: number) => (vari ? (f as FilletFeature).edges[i].r2 ?? rad(i) : rad(i));
     const radV = (i: number) => (vari ? (f as FilletFeature).edges[i].r ?? size : rad(i));
-    if (f.edges.some((_e, i) => !(radV(i) > 1e-6) || !(rad2(i) > 1e-6))) throw new FeatureError("E-FT-ZERO", "The size must be more than 0.");
+    if (f.edges.some((_e, i) => !(radV(i) > 1e-6) || !(rad2(i) > 1e-6) || (vari && (f as FilletFeature).edges[i].mid?.some(m => !(m.r > 1e-6))))) throw new FeatureError("E-FT-ZERO", "The size must be more than 0.");
     const make = (list: number[]) => {
       const mk = f.type === "fillet"
         ? new oc.BRepFilletAPI_MakeFillet(prev.shape, oc.ChFi3d_FilletShape.ChFi3d_Rational)
@@ -1352,7 +1352,24 @@ export class Modeller {
           const at = (f as FilletFeature).edges[i].at;
           const p0 = this.xyz(oc.BRep_Tool.Pnt(oc.TopExp.FirstVertex(e, true))), p1 = this.xyz(oc.BRep_Tool.Pnt(oc.TopExp.LastVertex(e, true)));
           const swap = !!at && d3(p1, at) < d3(p0, at);
-          (mk as any).Add_3(swap ? rad2(i) : radV(i), swap ? radV(i) : rad2(i), e);
+          const mid = ((f as FilletFeature).edges[i].mid ?? []).filter(m => m.t > 1e-6 && m.t < 1 - 1e-6 && m.r > 1e-6);
+          if (mid.length) {
+            // Radii at points along the edge (FR-FT-032): (curve parameter, radius) pairs from end to end.
+            const c = new oc.BRepAdaptor_Curve_2(e);
+            const u0 = c.FirstParameter(), u1 = c.LastParameter();
+            const len = oc.GCPnts_AbscissaPoint.Length_7(c, u0, u1, 1e-7);
+            // `t` runs from the `r` end; that end is the curve's first vertex unless swapped (orientation aside).
+            const v0 = this.xyz(oc.BRep_Tool.Pnt(oc.TopExp.FirstVertex(e, false)));
+            const fromFirst = d3(v0, swap ? p1 : p0) < d3(v0, swap ? p0 : p1);
+            const rows: [number, number][] = [[0, radV(i)], ...mid.map(m => [m.t, m.r] as [number, number]), [1, rad2(i)]]
+              .map(([t, r]) => [fromFirst ? t : 1 - t, r] as [number, number]).sort((a, b) => a[0] - b[0]);
+            const arr = new oc.TColgp_Array1OfPnt2d_2(1, rows.length);
+            rows.forEach(([t, r], k) => {
+              const u = t <= 0 ? u0 : t >= 1 ? u1 : new oc.GCPnts_AbscissaPoint_2(c, t * len, u0).Parameter();
+              arr.SetValue(k + 1, new oc.gp_Pnt2d_3(u, r));
+            });
+            (mk as any).Add_5(arr, e);
+          } else (mk as any).Add_3(swap ? rad2(i) : radV(i), swap ? radV(i) : rad2(i), e);
         } else if (f.type === "fillet" || mode === "equal") mk.Add_2(rad(i), e);
         else if (mode === "offset") mk.Add_2(this.offsetChamfer(prev, e, f.edges[i], size), e);
         else {
@@ -1387,7 +1404,7 @@ export class Modeller {
         if (j >= 0) out.names[j] = `${f.id}:${f.type}:${i}`;
       }
     });
-    if (f.type === "fillet" && f.setbacks?.length) return this.setbackCorners(f, prev, out, edges, used, (i: number) => Math.max(radV(i), rad2(i)));
+    if (f.type === "fillet" && f.setbacks?.length) return this.setbackCorners(f, prev, out, edges, used, (i: number) => Math.max(radV(i), rad2(i), ...((f.edges[i].mid ?? []).map(m => m.r))));
     return out;
   }
 
@@ -3478,7 +3495,7 @@ export class Modeller {
     if ("helix" in path || "curve" in path) {
       const c = this.curves.get("helix" in path ? path.helix : path.curve);
       if (!c) throw new FeatureError("E-FT-PARENT", "helix" in path ? "The helix is missing or has an error." : "The curve is missing or has an error.");
-      if (!c.wire) throw new FeatureError("E-SWP-PATH", "A 3D sketch path must be one chain of lines and splines.");
+      if (!c.wire) throw new FeatureError("E-SWP-PATH", "A 3D sketch path must be one chain of lines, arcs and splines.");
       return c.wire;
     }
     const { sk, frame } = this.sketchOf(path.sketch, doc, body, frames, "a path sketch");
@@ -3494,10 +3511,21 @@ export class Modeller {
    * A 3D sketch's points held on 2D sketch points (`Sk3Point.at`) moved to where those points are now, then the sketch solved
    * again, so a 3D sketch drawn on a frame sketch follows it (weldments exam #6). Null when nothing moved.
    */
-  follow3d(f: Sketch3dFeature, doc: PartDoc, frames: Record<string, Frame>): Sketch3dFeature | null {
-    if (!f.pts.some(q => q.at)) return null;
+  follow3d(f: Sketch3dFeature, doc: PartDoc, frames: Record<string, Frame>, body: Named | null = null): Sketch3dFeature | null {
+    const held = (r: Sk3Rel) => (r.t === "onFace" && !!r.face) || (r.t === "onEdge" && !!r.edge) || (r.t === "onVertex" && !!r.vertex);
+    if (!f.pts.some(q => q.at) && !f.rels.some(held)) return null;
     const next: Sketch3dFeature = structuredClone(f);
     let lost = 0, changed = false;
+    // Points on model faces, edges and vertices: measure what they are on as the body is now.
+    for (const r of next.rels) {
+      if (!held(r)) continue;
+      const q = next.pts.find(p => p.id === r.e[0]);
+      if (!q) continue;
+      let g: Sk3Geo;
+      try { g = this.geo3(r, body, frames, q.p); } catch { lost++; continue; }
+      if (JSON.stringify(g) !== JSON.stringify(r.geo)) { r.geo = g; changed = true; }
+    }
+    if (!changed && next.rels.some(r => held(r) && r.geo) && solve3d(next).residual > 1e-9) changed = true;
     for (const q of next.pts) {
       if (!q.at) continue;
       const sk = doc.features.find(g => g.id === q.at!.sketch), fr = frames[q.at.sketch];
@@ -3507,7 +3535,7 @@ export class Modeller {
       if (Math.hypot(w[0] - q.p[0], w[1] - q.p[1], w[2] - q.p[2]) > 1e-9) { q.p = w; changed = true; }
       q.fixed = true;
     }
-    if (lost) this.warning = "Some 3D sketch points lost the sketch points they were on; they stay where they were.";
+    if (lost) this.warning = "Some 3D sketch points lost the sketch points, model faces or edges they were on; they stay where they were.";
     if (!changed) return null;
     const r = solve3d(next);
     if (!r.ok) throw new FeatureError("E-3D-FOLLOW", "The 3D sketch cannot follow the sketch points it is on: its relations or dimensions conflict.");
@@ -3515,10 +3543,36 @@ export class Modeller {
     return next;
   }
 
+  /** What a 3D sketch point is held on (a model face, edge or vertex) as the body is now, for the solver. */
+  private geo3(r: Sk3Rel, body: Named | null, frames: Record<string, Frame>, p: V3): Sk3Geo {
+    const oc = this.oc, T = oc.GeomAbs_SurfaceType, q = (v: V3): V3 => v.map(x => Math.round(x * 1e9) / 1e9) as V3;
+    if (r.t === "onVertex") return { k: "point", o: q(this.vertexPos(r.vertex, body, frames)) };
+    if (r.t === "onEdge") {
+      const me = this.modelEdge(this.resolveEdge(body, r.edge!));
+      if (me.type === "line") return { k: "line", o: q(me.start), d: q(unit(sub3(me.end, me.start))) };
+      if ((me.type === "circle" || me.type === "arc") && me.center && me.axis && me.radius) return { k: "circle", o: q(me.center), n: q(me.axis), r: me.radius };
+      const pts: V3[] = [];
+      for (let i = 0; i + 2 < (me.pts ?? []).length; i += 3) pts.push(q([me.pts![i], me.pts![i + 1], me.pts![i + 2]]));
+      return { k: "poly", pts };
+    }
+    const face = this.resolveFace(body, r.face!);
+    const ad = new oc.BRepAdaptor_Surface_2(face, true);
+    try {
+      const ty = ad.GetType();
+      if (ty === T.GeomAbs_Plane) { const pl = ad.Plane(); return { k: "plane", o: q(this.xyz(pl.Location())), n: q(this.xyz(pl.Axis().Direction())) }; }
+      if (ty === T.GeomAbs_Cylinder) { const c = ad.Cylinder(); return { k: "cyl", o: q(this.xyz(c.Location())), d: q(this.xyz(c.Axis().Direction())), r: c.Radius() }; }
+      if (ty === T.GeomAbs_Sphere) { const c = ad.Sphere(); return { k: "sphere", o: q(this.xyz(c.Location())), r: c.Radius() }; }
+    } finally { ad.delete(); }
+    // Other surfaces: the plane touching the face at the point nearest where the point is.
+    const d = new oc.BRepExtrema_DistShapeShape_2(new oc.BRepBuilderAPI_MakeVertex(this.P(p)).Vertex(), face, oc.Extrema_ExtFlag.Extrema_ExtFlag_MIN, oc.Extrema_ExtAlgo.Extrema_ExtAlgo_Grad, new oc.Message_ProgressRange_1());
+    const o = d.IsDone() && d.NbSolution() ? this.xyz(d.PointOnShape2(1)) : p;
+    return { k: "plane", o: q(o), n: q(this.normalNear(face, o)) };
+  }
+
   /** 3D sketch (FR-SK-080): its lines and splines as one wire when they form a chain (a sweep path); drawn from the document. */
   private sketch3d(f: Sketch3dFeature): Curve {
     const oc = this.oc;
-    if (!f.segs.some(s => s.pts.length >= 2)) throw new FeatureError("E-3D-EMPTY", "The 3D sketch has no lines or splines.");
+    if (!f.segs.some(s => s.pts.length >= 2)) throw new FeatureError("E-3D-EMPTY", "The 3D sketch has no lines, arcs or splines.");
     const ch = chain3d(f);
     if ("error" in ch) return { wire: null, pts: [] };
     const P = (id: string): V3 => f.pts.find(p => p.id === id)?.p ?? [0, 0, 0];
@@ -3530,7 +3584,9 @@ export class Modeller {
       let q = ids.map(P);
       const seg = f.segs.find(s => s.pts.length === ids.length && (s.pts.every((x, i) => x === ids[i]) || s.pts.every((x, i) => x === ids[ids.length - 1 - i])));
       if (seg?.t === "line") { q = segPoints(f, seg); if (seg.pts[0] !== ids[0]) q.reverse(); }
-      const e = seg?.t === "spline" && q.length > 2 ? this.bezierEdge(splineBezierN(q)) : new oc.BRepBuilderAPI_MakeEdge_3(this.P(q[0]), this.P(q[q.length - 1])).Edge();
+      const g3 = seg?.t === "arc" && q.length === 3 ? arc3(q[0], q[1], q[2]) : null;
+      const e = g3 ? new oc.BRepBuilderAPI_MakeEdge_24(new oc.Handle_Geom_Curve_2(new oc.GC_MakeArcOfCircle_4(this.P(q[0]), this.P(q[1]), this.P(q[2])).Value().get())).Edge()
+        : seg?.t === "spline" && q.length > 2 ? this.bezierEdge(splineBezierN(q)) : new oc.BRepBuilderAPI_MakeEdge_3(this.P(q[0]), this.P(q[q.length - 1])).Edge();
       mk.Add_1(e);
       // A sketch fillet at the corner after this segment: its arc joins this line to the next one.
       const r = round.get(ids[ids.length - 1]);
@@ -3649,6 +3705,7 @@ export class Modeller {
       oc.TopExp.Vertices_2(spine, va, vb);
       endVertex = vb;
     }
+    const curvedCorner = this.curvedCorner(spine);
     const pipe = (w: any, edgeEnt: [any, string][]): Named => {
       const mk = new oc.BRepOffsetAPI_MakePipeShell(spine);
       if (guide) {
@@ -3674,6 +3731,9 @@ export class Modeller {
       if (!mk.IsDone()) throw new FeatureError("E-SWP-FAIL", "The sweep failed. Is the profile too big for the path's bends, or far from the path?");
       if (!mk.MakeSolid()) throw new FeatureError("E-SWP-FAIL", "The sweep did not close into a solid.");
       let shape = mk.Shape();
+      // A sharp corner next to an arc or spline: OCCT's mitre gives a broken solid there (volume wrong or 0).
+      if (curvedCorner && !new oc.BRepCheck_Analyzer(shape, true, false).IsValid_2())
+        throw new FeatureError("E-SWP-CORNER", "The path has a sharp corner next to an arc or spline: make that join tangent (select both and add Tangent).");
       if (this.volume(shape) < 0) shape = shape.Reversed();
       return this.nameSweep(mk, f.id, edgeEnt, shape);
     };
@@ -3699,6 +3759,27 @@ export class Modeller {
       }
     }
     return this.applyTool(f, tools, prev);
+  }
+
+  /** Whether a path wire has a sharp corner (tangents more than 0.1° apart) where an arc or spline meets the next edge. */
+  private curvedCorner(spine: any): boolean {
+    const oc = this.oc;
+    const ends: { a: V3; b: V3; line: boolean }[] = [];
+    for (const ex = new oc.BRepTools_WireExplorer_2(spine); ex.More(); ex.Next()) {
+      const e = ex.Current(), ad = new oc.BRepAdaptor_Curve_2(e);
+      const p = new oc.gp_Pnt_1(), v0 = new oc.gp_Vec_1(), v1 = new oc.gp_Vec_1();
+      ad.D1(ad.FirstParameter(), p, v0); ad.D1(ad.LastParameter(), p, v1);
+      let a = unit(this.xyz(v0)), b = unit(this.xyz(v1));
+      if (e.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED) [a, b] = [mul(b, -1), mul(a, -1)];
+      ends.push({ a, b, line: ad.GetType() === oc.GeomAbs_CurveType.GeomAbs_Line });
+    }
+    const closed = oc.BRep_Tool.IsClosed_1(spine);
+    for (let i = 0; i < ends.length; i++) {
+      const j = i + 1 < ends.length ? i + 1 : closed ? 0 : -1;
+      if (j < 0 || (ends[i].line && ends[j].line)) continue;
+      if (dot(ends[i].b, ends[j].a) < Math.cos(Math.PI / 1800)) return true;
+    }
+    return false;
   }
 
   /** Loft (FR-FT-082): through the profiles' outer contours in order, with ThruSections. */
@@ -6684,6 +6765,7 @@ export class Modeller {
    */
   private sketchPattern(f: SketchPatternFeature, doc: PartDoc, prev: Named | null, frames: Record<string, Frame>): Named {
     const oc = this.oc;
+    if (f.src === "curve") return this.curvePattern(f, doc, prev, frames);
     const set = this.seedSet(f, doc, prev);
     const offs: V3[] = [];
     if (f.src === "table") {
@@ -6714,6 +6796,108 @@ export class Modeller {
     });
     if (!xfs.length) throw new FeatureError("E-SPAT-NONE", f.src === "table" ? "Add table rows with offsets other than 0, 0." : "The sketch has no free points away from the seed.");
     return this.copyBy(f, prev!, set, xfs, { doc, frames });
+  }
+
+  /**
+   * Curve driven pattern (FR-FT-076): the curve sampled into a polyline with arc lengths; the seed sits at the
+   * point nearest its centre, copies go `spacing` (or the length shared out with `equal`) further along, the
+   * other way with `flip`; a closed curve wraps round, an open one stops at its end. With `align` each copy is
+   * turned by the rotation-minimising frame carried from the seed's place to its own, so it keeps its pose to
+   * the curve; else it only moves.
+   */
+  private curvePattern(f: SketchPatternFeature, doc: PartDoc, prev: Named | null, frames: Record<string, Frame>): Named {
+    const oc = this.oc;
+    const set = this.seedSet(f, doc, prev);
+    if (!f.path) throw new FeatureError("E-CPAT-PATH", "Pick the curve to follow: a sketch, a helix or a curve.");
+    const wire = this.pathWire(f.path, doc, prev, frames);
+    const n = Math.max(1, Math.round(f.count ?? 0));
+    if (n < 2) throw new FeatureError("E-PAT-COUNT", "The pattern needs at least 2 instances.");
+    const ad = new oc.BRepAdaptor_CompCurve_2(wire, false);
+    const t0 = ad.FirstParameter(), t1 = ad.LastParameter();
+    const m = Math.max(256, Math.min(8000, 200 * this.sub(wire, "EDGE").length));
+    const P: V3[] = [], T: V3[] = [];
+    for (let k = 0; k <= m; k++) {
+      const p = new oc.gp_Pnt_1(), v = new oc.gp_Vec_1();
+      ad.D1(t0 + ((t1 - t0) * k) / m, p, v);
+      P.push(this.xyz(p));
+      const tv = this.xyz(v);
+      T.push(Math.hypot(...tv) > 1e-12 ? unit(tv) : k ? T[k - 1] : unit(sub3(P[1] ?? tv, P[0])));
+      p.delete(); v.delete();
+    }
+    ad.delete();
+    const len: number[] = [0];
+    for (let k = 1; k <= m; k++) len.push(len[k - 1] + d3(P[k], P[k - 1]));
+    const L = len[m];
+    if (!(L > 1e-6)) throw new FeatureError("E-CPAT-PATH", "Pick the curve to follow: a sketch, a helix or a curve.");
+    const closed = d3(P[0], P[m]) < 1e-6 * Math.max(1, L);
+    // Rotation-minimising frames along the curve (double reflection), from an arbitrary normal at the start.
+    const a: V3 = Math.abs(T[0][0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const R: V3[] = [unit(cross(cross(T[0], a), T[0]))];
+    for (let k = 1; k <= m; k++) {
+      let r = R[k - 1];
+      const v1 = sub3(P[k], P[k - 1]), c1 = dot(v1, v1);
+      if (c1 > 1e-18) {
+        const rL = sub3(r, mul(v1, (2 / c1) * dot(v1, r))), tL = sub3(T[k - 1], mul(v1, (2 / c1) * dot(v1, T[k - 1])));
+        const v2 = sub3(T[k], tL), c2 = dot(v2, v2);
+        r = unit(c2 > 1e-18 ? sub3(rL, mul(v2, (2 / c2) * dot(v2, rL))) : rL);
+      }
+      R.push(r);
+    }
+    // The place, tangent and normal at an arc length.
+    const at = (s: number): { p: V3; t: V3; r: V3 } => {
+      let lo = 0, hi = m;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (len[mid] <= s) lo = mid; else hi = mid; }
+      const w = len[hi] > len[lo] ? (s - len[lo]) / (len[hi] - len[lo]) : 0;
+      const lerp = (A: V3, B: V3) => add(mul(A, 1 - w), mul(B, w));
+      const t = unit(lerp(T[lo], T[hi]));
+      const r0 = lerp(R[lo], R[hi]);
+      return { p: lerp(P[lo], P[hi]), t, r: unit(sub3(r0, mul(t, dot(r0, t)))) };
+    };
+    const c = this.spotCentre(set, prev);
+    if (!c) throw new FeatureError("E-PAT-NONE", "No copy touches the body.");
+    // The seed's place: the nearest point of the polyline to its centre.
+    let s0 = 0, best = Infinity;
+    for (let k = 0; k < m; k++) {
+      const A = P[k], B = P[k + 1], ab = sub3(B, A), q = dot(ab, ab);
+      const u = q > 1e-18 ? Math.min(1, Math.max(0, dot(sub3(c, A), ab) / q)) : 0;
+      const dd = d3(c, add(A, mul(ab, u)));
+      if (dd < best) { best = dd; s0 = len[k] + u * (len[k + 1] - len[k]); }
+    }
+    const step = f.equal ? L / (closed ? n : n - 1) : f.spacing?.v ?? 0;
+    if (!(step > 1e-6)) throw new FeatureError("E-FT-ZERO", "The spacing must be more than 0.");
+    const sign = f.flip ? -1 : 1;
+    const F0 = at(s0), B0 = cross(F0.t, F0.r);
+    const skip = new Set(f.skip ?? []);
+    const xfs: { trsf: any; tag: (k: number) => string; label: string }[] = [];
+    const spots: PatternSpot[] = [];
+    let past = 0;
+    for (let i = 1; i < n; i++) {
+      let s = s0 + sign * step * i;
+      if (closed) s = ((s % L) + L) % L;
+      else if (s < -1e-9 || s > L + 1e-9) { past++; continue; }
+      s = Math.min(L, Math.max(0, s));
+      const Fi = at(s), key = String(i);
+      let M: number[];
+      if (f.align) {
+        // R maps the seed's frame (t, r, b) onto this place's.
+        const Bi = cross(Fi.t, Fi.r);
+        M = [0, 1, 2].flatMap(row => [0, 1, 2].map(col => Fi.t[row] * F0.t[col] + Fi.r[row] * F0.r[col] + Bi[row] * B0[col]));
+      } else M = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      const Mp = (v: V3): V3 => [M[0] * v[0] + M[1] * v[1] + M[2] * v[2], M[3] * v[0] + M[4] * v[1] + M[5] * v[2], M[6] * v[0] + M[7] * v[1] + M[8] * v[2]];
+      // The seed's centre keeps its offset from the curve point, turned along.
+      const tr = sub3(Fi.p, Mp(F0.p));
+      spots.push({ key, p: add(Mp(c), tr) });
+      if (skip.has(key)) continue;
+      const trsf = new oc.gp_Trsf_1();
+      trsf.SetValues(M[0], M[1], M[2], tr[0], M[3], M[4], M[5], tr[1], M[6], M[7], M[8], tr[2]);
+      xfs.push({ trsf, tag: k => f.copy === "bodies" ? `c${i}b${k}` : `c${i}s${k}`, label: key });
+    }
+    spots.push({ key: "@1", p: F0.p, d: mul(F0.t, sign) });
+    this.spots.set(f.id, spots);
+    if (!xfs.length) throw new FeatureError("E-CPAT-PAST", past ? "Every copy runs past the end of the curve: reverse the direction or lower the spacing." : "Every instance is skipped.");
+    const out = this.copyBy(f, prev!, set, xfs, { doc, frames });
+    if (past && !this.warning) this.warning = `${past} of ${n - 1} copies run past the end of the curve and were left out.`;
+    return out;
   }
 
   private size(shape: any) {
@@ -6868,7 +7052,7 @@ export class Modeller {
           else if (f.type === "mirror") body = this.mirror(f, doc, body, frames);
           else if (f.type === "helix") this.curves.set(f.id, this.helix(f, doc, body, frames));
           else if (f.type === "sketch3d") {
-            const moved3 = this.follow3d(f, doc, frames);
+            const moved3 = this.follow3d(f, doc, frames, body);
             if (moved3) { doc.features[i] = moved3; sketches[f.id] = moved3; }
             this.curves.set(f.id, this.sketch3d(moved3 ?? f));
           }

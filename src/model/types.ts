@@ -347,9 +347,10 @@ export interface FilletFeature {
   radius: Num;
   /**
    * With `multi`, an edge's own radius `r` (mm) replaces `radius` (FR-FT-031). With `variable`, `r` is
-   * the radius at the end nearer `at` (world mm; the edge's first vertex when unset) and `r2` at the other.
+   * the radius at the end nearer `at` (world mm; the edge's first vertex when unset) and `r2` at the other;
+   * `mid` adds radii at points between them, `t` = share of the edge length from the `r` end (0..1).
    */
-  edges: (EdgeRef & { r?: number; r2?: number; at?: V3 })[];
+  edges: (EdgeRef & { r?: number; r2?: number; at?: V3; mid?: { t: number; r: number }[] })[];
   /** Variable radius fillet (FR-FT-032): each edge goes from `r` to `r2`. */
   variable?: boolean;
   /** Multiple radius fillet: each edge can have its own radius. */
@@ -565,14 +566,14 @@ export interface CircularPatternFeature extends CopySource {
 }
 
 /**
- * Sketch-driven and table-driven patterns (FR-FT-073): a copy at each point of a sketch (moved from the
+ * Sketch-driven, table-driven and curve-driven patterns (FR-FT-073, FR-FT-076): a copy at each point of a sketch (moved from the
  * seed's reference point, its centroid unless a sketch point is picked) or at each X/Y row of a table in a
  * coordinate system (offsets from the seed).
  */
 export interface SketchPatternFeature extends CopySource {
   id: string; type: "spattern"; name: string; suppressed?: boolean;
   features: string[];
-  src: "sketch" | "table";
+  src: "sketch" | "table" | "curve";
   sketch?: string;
   /** Sketch point used as the seed's reference point; absent: the seed's centroid. */
   refPt?: string;
@@ -580,6 +581,19 @@ export interface SketchPatternFeature extends CopySource {
   table?: { x: Num; y: Num }[];
   /** Coordinate system feature for the table; absent: the part's axes. */
   csys?: string;
+  /**
+   * Curve driven (src "curve"): copies go along `path` from the point of the curve nearest the seed's centre,
+   * `count` instances (the seed is the first) `spacing` apart along the curve, or spread over the whole curve with
+   * `equal`; `align` turns each copy with the curve's tangent (rotation-minimising frame), else copies only move.
+   */
+  path?: SweepPath;
+  count?: number;
+  spacing?: Num;
+  equal?: boolean;
+  align?: boolean;
+  flip?: boolean;
+  /** Instances to skip ("1", "2", …; the seed is 0). */
+  skip?: string[];
 }
 
 /**
@@ -775,11 +789,18 @@ export interface CurveFeature {
 /** A 3D sketch point (FR-SK-080), part coordinates in mm. */
 export interface Sk3Point { id: string; p: V3; fixed?: boolean; /** Held on a 2D sketch's point (a CAD app's coincident to a sketch point): kept fixed and moved there on every rebuild. */ at?: { sketch: string; pt: string } }
 /** A 3D sketch line (two points) or spline (two or more points, the C2 interpolant). */
-export interface Sk3Seg { id: string; t: "line" | "spline"; pts: string[] }
+export interface Sk3Seg { id: string; /** arc: pts = [start, a point on it, end] (a 3-point arc). */ t: "line" | "spline" | "arc"; pts: string[] }
 /** 3D sketch relations: a line along an axis or parallel to a standard plane, two lines parallel/perpendicular/equal, two points coincident, a point at a line's middle or on a line (e = [point, line]). */
-export interface Sk3Rel { id: string; t: "alongX" | "alongY" | "alongZ" | "parallelPlane" | "parallel" | "perpendicular" | "equal" | "coincident" | "midpoint" | "onLine" | "tangent" | "onPlane"; /** onPlane: e = [point] on the standard plane `plane`. */ e: string[]; plane?: "XY" | "YZ" | "ZX" }
+/** A model face, edge or vertex a 3D sketch point is held on, as last measured (the solver uses this; the kernel measures it again on every rebuild). */
+export type Sk3Geo = { k: "point"; o: V3 } | { k: "plane"; o: V3; n: V3 } | { k: "line"; o: V3; d: V3 } | { k: "cyl"; o: V3; d: V3; r: number } | { k: "sphere"; o: V3; r: number } | { k: "circle"; o: V3; n: V3; r: number } | { k: "poly"; pts: V3[] };
+export interface Sk3Rel {
+  id: string; t: "alongX" | "alongY" | "alongZ" | "parallelPlane" | "parallel" | "perpendicular" | "equal" | "coincident" | "midpoint" | "onLine" | "tangent" | "onPlane" | "onFace" | "onEdge" | "onVertex";
+  /** onPlane: e = [point] on the standard plane `plane`. onFace / onEdge / onVertex: e = [point] held on the model `face` / `edge` / `vertex` (a CAD app's On surface / On edge / Coincident to a model vertex). */
+  e: string[]; plane?: "XY" | "YZ" | "ZX";
+  face?: FaceRef; edge?: EdgeRef; vertex?: VertexRef; geo?: Sk3Geo;
+}
 /** 3D sketch dimensions: a line's length, the distance between two points, or the angle between two lines (radians). */
-export interface Sk3Dim { id: string; /** "fillet" = a sketch fillet: e = [corner point of two lines], val = radius; the lines keep their sharp corner (dimensions measure to it) and are rounded where drawn and built. */ t: "length" | "distance" | "angle" | "fillet" | "planeDist"; e: string[]; val: Num; /** planeDist: e = [point], its distance from the standard plane `plane`. */ plane?: "XY" | "YZ" | "ZX" }
+export interface Sk3Dim { id: string; /** "fillet" = a sketch fillet: e = [corner point of two lines], val = radius; the lines keep their sharp corner (dimensions measure to it) and are rounded where drawn and built. */ t: "length" | "distance" | "angle" | "fillet" | "planeDist" | "planeAngle" | "radius"; e: string[]; val: Num; /** radius: e = [arc]. planeDist: e = [point], its distance from the standard plane `plane`; planeAngle: e = [line], its angle to `plane` (0..π/2). */ plane?: "XY" | "YZ" | "ZX" }
 
 /**
  * 3D sketch (FR-SK-080): points, lines and splines in space with relations and dimensions. The

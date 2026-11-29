@@ -14,16 +14,21 @@ export interface SimProgress {
 }
 
 let sink: ((p: SimProgress) => void) | null = null;
-let pass = 0, passes = 0, last = 0, lastStage = "";
+let pass = 0, passes = 0, last = 0, lastStage = "", held: SimStage | null = null;
 const clock = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 /** Where reports go (null = nowhere). */
-export function progressTo(f: ((p: SimProgress) => void) | null) { sink = f; pass = 0; passes = 0; last = 0; lastStage = ""; }
+export function progressTo(f: ((p: SimProgress) => void) | null) { sink = f; pass = 0; passes = 0; last = 0; lastStage = ""; held = null; }
+/**
+ * While a stage is held, the stages run inside it are not reported: a run in time factorises a matrix now and then,
+ * and reporting that as its own stage made the bar jump back and the text flicker between the two.
+ */
+export function holdStage(s: SimStage | null) { held = s; }
 /** The pass being solved, for the reports that follow. */
 export function progressPass(n: number, of: number) { pass = n; passes = of; }
 /** A report: at most one every 80 ms within a stage, always when the stage changes. */
 export function progress(stage: SimStage, done = -1, total = 1) {
-  if (!sink) return;
+  if (!sink || (held && stage !== held)) return;
   const t = clock();
   if (stage === lastStage && t - last < 80) return;
   last = t; lastStage = stage;
