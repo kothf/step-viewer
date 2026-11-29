@@ -724,7 +724,12 @@ export class Modeller {
   /** Ends and extremes of the outer loops of a sketch's regions (to find the profile's middle). */
   private profilePts(sk: SketchFeature): V2[] {
     const prof = sketchProfile(sk);
-    if (prof.error) throw new FeatureError(prof.error.code, prof.error.message);
+    if (prof.error) {
+      // An open chain (a thin wall): its curves' ends and middles.
+      const p = sketchPath(sk);
+      if (!p.error && !p.closed && p.segs.length) return p.segs.flatMap(sg => loopPolygon([sg], 2));
+      throw new FeatureError(prof.error.code, prof.error.message);
+    }
     return prof.faces.flatMap(pf => pf.outer.flatMap(sg => (sg.kind === "circle" ? [[sg.c[0] - sg.r, sg.c[1]], [sg.c[0] + sg.r, sg.c[1]]] : sg.kind === "ellipse" ? [sg.el.c] : sg.kind === "spline" ? [sg.bz[0], sg.bz[sg.bz.length - 1]] : [sg.a, sg.b]))) as V2[];
   }
 
@@ -923,9 +928,10 @@ export class Modeller {
       // profile closes without it, so a stand-alone line or centreline still works as before.
       const axSkip = new Set([ax.id]);
       const skip = ax.cons || (!f.contours?.length && !sketchProfile(sk, axSkip).error) ? axSkip : undefined;
-      const { faces, edgeEnt } = this.profileFaces(sk, frame, [0, 0, 0], skip, f.contours);
+      const open = f.thin && !f.contours?.length ? this.openThin(sk, frame, [0, 0, 0], f.thin, ax.cons ? undefined : axSkip) : null;
+      const { faces, edgeEnt } = open ?? this.profileFaces(sk, frame, [0, 0, 0], skip, f.contours);
       for (let face0 of faces) {
-        let face = f.thin ? this.thinFace(face0, f.thin) : face0;
+        let face = f.thin && !open ? this.thinFace(face0, f.thin) : face0;
         if (back > 1e-9 && angle < Math.PI * 2 - 1e-9) {
           const tr = new oc.gp_Trsf_1();
           tr.SetRotation_1(new oc.gp_Ax1_2(this.P(A), this.D(dirV)), -sgn * back);
@@ -1023,9 +1029,10 @@ export class Modeller {
     }
     if (!(d1 + d2 > 1e-6)) throw new FeatureError("E-FT-ZERO", "The depth must be more than 0.");
     const off = add(so, mul(frame.n, -d2 * dir));
-    const { faces, edgeEnt } = this.profileFaces(sk, frame, off, undefined, f.contours);
+    const open = f.thin && !f.contours?.length ? this.openThin(sk, frame, off, f.thin) : null;
+    const { faces, edgeEnt } = open ?? this.profileFaces(sk, frame, off, undefined, f.contours);
     for (const face0 of faces) {
-      const face = f.thin ? this.thinFace(face0, f.thin) : face0;
+      const face = f.thin && !open ? this.thinFace(face0, f.thin) : face0;
       const mk = new oc.BRepPrimAPI_MakePrism_1(face, this.V(mul(frame.n, (d1 + d2) * dir)), false, true);
       mk.Build(new oc.Message_ProgressRange_1());
       if (!mk.IsDone()) throw new FeatureError("E-FT-FAIL", "The extrusion failed.");
@@ -1076,7 +1083,10 @@ export class Modeller {
     }
     const dir = Math.sign(s);
     const big = Math.abs(s) * 2 + (prev ? this.size(prev.shape) : 0) * 2 + 10;
-    const { faces, edgeEnt } = this.profileFaces(sk, frame, so, undefined, f.contours);
+    // Thin walls go up to the face too (closed profiles were not thinned here before 1.782.0).
+    const open = f.thin && !f.contours?.length ? this.openThin(sk, frame, so, f.thin) : null;
+    const { faces: faces0, edgeEnt } = open ?? this.profileFaces(sk, frame, so, undefined, f.contours);
+    const faces = f.thin && !open ? faces0.map(x => this.thinFace(x, f.thin!)) : faces0;
     const tools: Named[] = [];
     for (const face of faces) {
       const mk = new oc.BRepPrimAPI_MakePrism_1(face, this.V(mul(frame.n, big * dir)), false, true);
@@ -2958,6 +2968,88 @@ export class Modeller {
   }
 
   /**
+   * The band between two open offsets s0 < s1 of an open chain of sketch curves (side +d = n × the chain's
+   * start direction), closed straight across both ends: a rib's section, and a thin feature's wall from an
+   * open sketch (FR-FT-015). `edgeEnt` names each band edge after the nearest curve and its side.
+   */
+  private bandFace(segs: Seg[], frame: Frame, offV: V3, s0: number, s1: number, code: string, msg: string): { face: any; edgeEnt: [any, string][] } {
+    const oc = this.oc;
+    const mw = new oc.BRepBuilderAPI_MakeWire_1();
+    for (const sg of segs) mw.Add_1(this.segEdge(sg, frame, offV));
+    if (!mw.IsDone()) throw new FeatureError(code, msg);
+    const w = mw.Wire();
+    const ends = (x: any): [V3, V3] => { const a = new oc.BRepAdaptor_CompCurve_2(x, false); return [this.xyz(a.Value(a.FirstParameter())), this.xyz(a.Value(a.LastParameter()))]; };
+    const dirOf = (sg: Seg) => sg.kind === "line" ? unit(add(this.w(frame, sg.b), mul(this.w(frame, sg.a), -1))) : null;
+    const t0 = dirOf(segs[0]);
+    const straight = !!t0 && segs.every(sg => { const d = dirOf(sg); return !!d && Math.abs(Math.abs(dot(d, t0)) - 1) < 1e-9; });
+    const off = (d: number): any => {
+      if (Math.abs(d) < 1e-12) return w;
+      if (straight) {
+        // One straight line (or several in line): OCCT cannot tell its plane, so move it instead.
+        const tr = new oc.gp_Trsf_1();
+        tr.SetTranslation_1(this.V(mul(cross(frame.n, t0!), d)));
+        return oc.TopoDS.Wire_1(new oc.BRepBuilderAPI_Transform_2(w, tr, true).Shape());
+      }
+      const make = (k: number) => {
+        const mk = new oc.BRepOffsetAPI_MakeOffset_3(w, oc.GeomAbs_JoinType.GeomAbs_Intersection, true);
+        try { mk.Perform(k, 0); } catch { /* reported below */ }
+        if (!mk.IsDone()) throw new FeatureError(code, msg);
+        return oc.TopoDS.Wire_1(mk.Shape());
+      };
+      // OCCT picks the wire's plane normal itself: check the side and offset the other way if needed.
+      const o = make(d), [p0] = ends(o);
+      const ad = new oc.BRepAdaptor_CompCurve_2(w, false), q = new oc.gp_Pnt_1(), v = new oc.gp_Vec_1();
+      ad.D1(ad.FirstParameter(), q, v);
+      const side = dot(add(p0, mul(this.xyz(q), -1)), cross(frame.n, unit(this.xyz(v))));
+      return side * d > 0 ? o : make(-d);
+    };
+    const A = off(s1), B = off(s0);
+    const [a0, a1] = ends(A), [b0, b1] = ends(B);
+    // A forward, across the far end, B backward, back to the start: edges in wire order so MakeWire joins each.
+    const ordered = (x: any) => { const o: any[] = []; for (const ex = new oc.BRepTools_WireExplorer_2(x); ex.More(); ex.Next()) o.push(ex.Current()); return o; };
+    const mk = new oc.BRepBuilderAPI_MakeWire_1();
+    const tags: [any, string][] = [];
+    const nearest = (e: any) => {
+      const p = this.edgeMid(e);
+      let best = segs[0].ent, bd = Infinity;
+      for (const sg of segs) for (const q of loopPolygon([sg], 8)) { const dd = d3(p, add(this.w(frame, q), offV)); if (dd < bd) { bd = dd; best = sg.ent; } }
+      return best;
+    };
+    for (const e of ordered(A)) { mk.Add_1(e); tags.push([e, `${nearest(e)}~a`]); }
+    if (d3(a1, b1) > 1e-9) { const e = new oc.BRepBuilderAPI_MakeEdge_3(this.P(a1), this.P(b1)).Edge(); mk.Add_1(e); tags.push([e, "cap1"]); }
+    for (const e of ordered(B).reverse()) { const r = oc.TopoDS.Edge_1(e.Reversed()); mk.Add_1(r); tags.push([r, `${nearest(e)}~b`]); }
+    if (d3(b0, a0) > 1e-9) { const e = new oc.BRepBuilderAPI_MakeEdge_3(this.P(b0), this.P(a0)).Edge(); mk.Add_1(e); tags.push([e, "cap0"]); }
+    if (!mk.IsDone()) throw new FeatureError(code, msg);
+    const face = new oc.BRepBuilderAPI_MakeFace_15(mk.Wire(), true).Face();
+    // The face copies nothing, but match by place to be safe.
+    const edgeEnt: [any, string][] = [];
+    for (const e of this.sub(face, "EDGE")) {
+      const m = this.edgeMid(e);
+      let best = "", bd = Infinity;
+      for (const [g, n] of tags) { const dd = d3(m, this.edgeMid(g)); if (dd < bd) { bd = dd; best = n; } }
+      if (best) edgeEnt.push([e, best]);
+    }
+    return { face, edgeEnt };
+  }
+
+  /**
+   * A thin feature on an open sketch (FR-FT-015): one band per open chain, inside = one side, outside =
+   * the other, mid = centred. Null when the sketch closes (the usual thin of the profile face then).
+   */
+  private openThin(sk: SketchFeature, frame: Frame, offV: V3, thin: { t: Num; mode: "inside" | "outside" | "mid" }, skip?: Set<string>): { faces: any[]; edgeEnt: [any, string][] } | null {
+    const prof = sketchProfile(sk, skip);
+    if (!prof.error) return null;
+    const own = skip?.size ? { ...sk, ents: sk.ents.filter(e => !skip.has(e.id)) } : sk;
+    const p = sketchPath(own);
+    if (p.error || p.closed) return null;
+    const t = thin.t.v;
+    if (!(t > 1e-6)) throw new FeatureError("E-FT-ZERO", "The wall thickness must be more than 0.");
+    const [s0, s1] = thin.mode === "mid" ? [-t / 2, t / 2] : thin.mode === "outside" ? [-t, 0] : [0, t];
+    const { face, edgeEnt } = this.bandFace(p.segs, frame, offV, s0, s1, "E-FT-THIN", "The wall could not be offset from the open sketch.");
+    return { faces: [face], edgeEnt };
+  }
+
+  /**
    * Thin feature (FR-FT-015): the profile face becomes a band of thickness t along its boundary,
    * inside it, outside it or centred on it (2D offsets of the face's wires, then a face boolean).
    */
@@ -4202,41 +4294,7 @@ export class Modeller {
       }
       // Normal to sketch: the region between two open offsets of the chain, run along the normal.
       along = mul(frame.n, sgn);
-      // The side +d goes to: n × the chain's direction at its start.
-      const t0 = p.segs[0].kind === "line" ? unit(add(this.w(frame, p.segs[0].b), mul(this.w(frame, p.segs[0].a), -1))) : null;
-      const straight = p.segs.every(sg => sg.kind === "line") && p.segs.every(sg => sg.kind === "line" && Math.abs(Math.abs(dot(unit(add(this.w(frame, sg.b), mul(this.w(frame, sg.a), -1))), t0!)) - 1) < 1e-9);
-      const off = (d: number): any => {
-        if (Math.abs(d) < 1e-12) return w;
-        if (straight) {
-          // One straight line (or several in line): OCCT cannot tell its plane, so move it instead.
-          const tr = new oc.gp_Trsf_1();
-          tr.SetTranslation_1(this.V(mul(cross(frame.n, t0!), d)));
-          return oc.TopoDS.Wire_1(new oc.BRepBuilderAPI_Transform_2(w, tr, true).Shape());
-        }
-        const make = (k: number) => {
-          const mk = new oc.BRepOffsetAPI_MakeOffset_3(w, oc.GeomAbs_JoinType.GeomAbs_Intersection, true);
-          mk.Perform(k, 0);
-          if (!mk.IsDone()) throw new FeatureError("E-RIB-FAIL", "The rib's thickness could not be offset from the sketch.");
-          return oc.TopoDS.Wire_1(mk.Shape());
-        };
-        // OCCT picks the wire's plane normal itself: check the side and offset the other way if needed.
-        const o = make(d), [p0] = ends(o);
-        const ad = new oc.BRepAdaptor_CompCurve_2(w, false), q = new oc.gp_Pnt_1(), v = new oc.gp_Vec_1();
-        ad.D1(ad.FirstParameter(), q, v);
-        const side = dot(add(p0, mul(this.xyz(q), -1)), cross(frame.n, unit(this.xyz(v))));
-        return side * d > 0 ? o : make(-d);
-      };
-      const A = off(s1), B = off(s0);
-      const [a0, a1] = ends(A), [b0, b1] = ends(B);
-      // A forward, across the far end, B backward, back to the start: edges in wire order so MakeWire joins each.
-      const ordered = (x: any) => { const o: any[] = []; for (const ex = new oc.BRepTools_WireExplorer_2(x); ex.More(); ex.Next()) o.push(ex.Current()); return o; };
-      const mk = new oc.BRepBuilderAPI_MakeWire_1();
-      for (const e of ordered(A)) mk.Add_1(e);
-      if (d3(a1, b1) > 1e-9) mk.Add_1(new oc.BRepBuilderAPI_MakeEdge_3(this.P(a1), this.P(b1)).Edge());
-      for (const e of ordered(B).reverse()) mk.Add_1(oc.TopoDS.Edge_1(e.Reversed()));
-      if (d3(b0, a0) > 1e-9) mk.Add_1(new oc.BRepBuilderAPI_MakeEdge_3(this.P(b0), this.P(a0)).Edge());
-      if (!mk.IsDone()) throw new FeatureError("E-RIB-FAIL", "The rib's thickness could not be offset from the sketch.");
-      const face = new oc.BRepBuilderAPI_MakeFace_15(mk.Wire(), true).Face();
+      const face = this.bandFace(p.segs, frame, [0, 0, 0], s0, s1, "E-RIB-FAIL", "The rib's thickness could not be offset from the sketch.").face;
       return named(new oc.BRepPrimAPI_MakePrism_1(face, this.V(mul(along, big)), true, true).Shape());
     };
     for (const sgn of f.flip ? [-1, 1] : [1, -1]) {
