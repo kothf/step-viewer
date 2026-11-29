@@ -3,7 +3,8 @@
 
 import { outputTimes, profileBreaks, profileFactor, profileStep, type PowerProfile } from "./transient";
 import { MeshBody, insideOf } from "./body";
-import { solveStatic, staticMemory, MEMORY_LIMIT, momentField, triArea, triNormals, type Bolt, type BoltResult, type Weld, type WeldResult, type Connector, type ConnectorResult, type FaceMass, type Contact, type Load, type Reaction, type Support, type TempField } from "./static";
+import { solveStatic, staticMemory, MEMORY_LIMIT, momentField, triArea, triNormals, type Bolt, type BoltResult, type Weld, type WeldResult, type Connector, type ConnectorResult, type FaceMass, type Contact, type Load, type Reaction, type Support, type TempField, type StaticResult } from "./static";
+import { printField, type PrintField, type PrintSettings } from "./print";
 import { makeGrid, type Grid } from "./grid";
 import { gridTrianglePoints } from "./quad";
 import { DEFAULT_AMBIENT, DEFAULT_REF, keepsSplit, enclosureFactor, fanSpeed, GRAVITY, MAX_REFINE, PACKAGE_MIN_POWER, compOf, isThermalType, type Study, type StudyEdge, type StudyPoint } from "./types";
@@ -425,7 +426,21 @@ export interface ThermalComp {
   conv?: number; rad?: number; held?: number; cond?: number;
 }
 
+/** A 3D printed part's pass (FR-PRT-010..012): skin and core volumes, mm³, and the three checks' highest stresses (MPa) and where they are. */
+export interface PrintPass {
+  skin: number;
+  core: number;
+  /** Von Mises in the skin, at the sample points. */
+  skinVm: number; skinAt: number[];
+  /** Tensile stress across the layers (along up), anywhere sampled. */
+  bond: number; bondAt: number[];
+  /** Von Mises in the core (as the core carries it), at points inside the part. */
+  coreVm: number; coreAt: number[];
+}
+
 export interface PassResult {
+  /** A 3D printed part (FR-PRT-010). */
+  print?: PrintPass;
   pass: number;
   /** Highest degree in use. */
   p: number;
@@ -890,6 +905,8 @@ export interface ModeInfo {
 }
 
 export interface RunInput {
+  /** A 3D printed part (FR-PRT-001): skin and core by these settings, one body only. */
+  print?: PrintSettings;
   body: SimBody;
   mat: SimMaterial;
   /**
@@ -1250,6 +1267,8 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
   const inside = insideOf(body);
   const h = cellSize(inp.body, inp.cells);
   const passes = Math.max(1, Math.min(MAX_PASSES, Math.round(inp.passes)));
+  const pfield = printOf(inp, domains);
+  let inner: Float32Array | undefined;
   let grid: Grid | undefined, last = 0, prev: Float64Array | undefined;
   const known: number[] = [];
   // local passes: each element's degree, and its share of the error when its degree was last raised
@@ -1280,7 +1299,7 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
     }
     const r = solveStatic({
       lo: inp.body.lo, hi: inp.body.hi, inside, h, p, grid, prev, degrees, domains, gap: inp.asm?.gap, links: inp.asm?.links, bolts: inp.bolts, welds: inp.welds, connectors: inp.problem.connectors, masses: inp.problem.masses,
-      mat: { E: inp.mat.E, nu: inp.mat.nu, rho: inp.mat.rho },
+      mat: { E: inp.mat.E, nu: inp.mat.nu, rho: inp.mat.rho }, ...(pfield ? { print: pfield } : {}),
       fixed: inp.problem.fixed, loads: inp.problem.loads, gravity: inp.problem.gravity, spin: inp.problem.spin, relief: inp.problem.relief, memory: inp.memory,
       ...(field ? { thermo: { alpha: inp.temp!.alpha, ...(domains && inp.temp!.alphas ? { alphas: inp.temp!.alphas } : {}), ref: inp.problem.thermo!.ref, field, tris: inp.problem.thermo!.tris } } : {}),
     });
@@ -1292,7 +1311,8 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
     const errors: (number | null)[] = [...known, passError(known)];
     keep?.(r.sample, inside);
     progress("results", 0, 1);
-    const { u, vm, err, dom } = r.sample(inp.pos, inp.nrm);
+    const smp = r.sample(inp.pos, inp.nrm), { u, vm, err, dom } = smp;
+    const print = pfield ? printPass(r, smp, inp.pos, (inner ??= printInner(inp.body, inside))) : undefined;
     let maxU = 0, maxVm = 0;
     for (let i = 0; i < vm.length; i++) {
       maxVm = Math.max(maxVm, vm[i]);
@@ -1316,9 +1336,47 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
       }
       if (need > (inp.memory ?? MEMORY_LIMIT)) capped = Math.ceil(need / 2 ** 20);
     }
-    yield { pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
+    yield { ...(print ? { print } : {}), pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
     if (converged || capped) return;
   }
+}
+
+/** The print's field of a run (FR-PRT-003), kept per settings and body; null when not printed. Refused with bodies of their own. */
+const printFields = new WeakMap<PrintSettings, WeakMap<ArrayLike<number>, PrintField>>();
+function printOf(inp: RunInput, domains: unknown): PrintField | null {
+  if (!inp.print) return null;
+  if (domains || inp.asm) throw new Error("E-SIM-PRINT: bodies");
+  if (inp.temp) throw new Error("E-SIM-PRINT: temperature");
+  let m = printFields.get(inp.print);
+  if (!m) printFields.set(inp.print, (m = new WeakMap()));
+  let f = m.get(inp.body.tris);
+  if (!f) m.set(inp.body.tris, (f = printField(inp.body.tris, inp.print)));
+  return f;
+}
+/** Points inside the part on a grid over its box, for the core check (FR-PRT-011). */
+export function printInner(b: SimBody, inside: (x: number, y: number, z: number) => boolean, n = 14): Float32Array {
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) {
+    const x = b.lo[0] + ((i + 0.5) / n) * (b.hi[0] - b.lo[0]), y = b.lo[1] + ((j + 0.5) / n) * (b.hi[1] - b.lo[1]), z = b.lo[2] + ((k + 0.5) / n) * (b.hi[2] - b.lo[2]);
+    if (inside(x, y, z)) out.push(x, y, z);
+  }
+  return Float32Array.from(out);
+}
+/** A pass's print checks: skin von Mises and layer tension at the surface points, core stress and layer tension inside. */
+function printPass(r: StaticResult, smp: ReturnType<StaticResult["sample"]>, pos: ArrayLike<number>, inner: Float32Array): PrintPass {
+  const out: PrintPass = { skin: r.printVol?.skin ?? 0, core: r.printVol?.core ?? 0, skinVm: 0, skinAt: [0, 0, 0], bond: 0, bondAt: [0, 0, 0], coreVm: 0, coreAt: [0, 0, 0] };
+  const look = (s: ReturnType<StaticResult["sample"]>, P: ArrayLike<number>) => {
+    for (let i = 0; i < s.vm.length; i++) {
+      const at = [P[3 * i], P[3 * i + 1], P[3 * i + 2]];
+      if (s.core?.[i]) { if (s.vm[i] > out.coreVm) { out.coreVm = s.vm[i]; out.coreAt = at; } }
+      else if (s.vm[i] > out.skinVm) { out.skinVm = s.vm[i]; out.skinAt = at; }
+      const t = s.szz?.[i] ?? 0;
+      if (t > out.bond) { out.bond = t; out.bondAt = at; }
+    }
+  };
+  look(smp, pos);
+  if (inner.length) look(r.sample(inner), inner);
+  return out;
 }
 
 /**
@@ -1333,6 +1391,7 @@ export function* runModal(inp: RunInput): Generator<PassResult> {
   const inside = insideOf(body);
   const h = cellSize(inp.body, inp.cells);
   const passes = Math.max(1, Math.min(GLOBAL_PASSES, Math.round(inp.passes)));
+  const pfield = printOf(inp, domains);
   let count = Math.max(1, Math.round(inp.modal?.count ?? 6));
   const range = inp.modal?.range, most = Math.max(count, Math.round(inp.modal?.max ?? count));
   let grid: Grid | undefined, start: Float64Array[] | undefined, before: number[] | null = null;
@@ -1342,7 +1401,7 @@ export function* runModal(inp: RunInput): Generator<PassResult> {
     const t0 = Date.now(), p = k + 2;
     const solve = () => solveStatic({
       lo: inp.body.lo, hi: inp.body.hi, inside, h, p, grid, domains, gap: inp.asm?.gap, links: inp.asm?.links, bolts: inp.bolts, welds: inp.welds, connectors: inp.problem.connectors, masses: inp.problem.masses,
-      mat: { E: inp.mat.E, nu: inp.mat.nu, rho: inp.mat.rho },
+      mat: { E: inp.mat.E, nu: inp.mat.nu, rho: inp.mat.rho }, ...(pfield ? { print: pfield } : {}),
       fixed: inp.problem.fixed, loads: [], modal: { count, start }, memory: inp.memory,
     });
     let r = solve();

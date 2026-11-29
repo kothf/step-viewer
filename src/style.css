@@ -1962,6 +1962,13 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .sim-lfilter select { flex: 1 1 100px; min-width: 0; max-width: 100%; font-size: 11px; }
 .sim-contacts tbody tr[data-a="link"] { cursor: pointer; }
 .sim-contacts tbody tr[data-a="link"]:hover, .sim-contacts tbody tr[data-a="link"]:focus-visible { background: var(--panel-2); }
+/* 3D printed parts (FR-PRT-001) */
+.sim-unit { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sim-unit input { flex: 1 1 0; min-width: 0; width: 0; }
+.sim-walls .sim-unit input { min-width: 4.5em; }
+.sim-unit i { font-style: normal; color: var(--muted); font-size: 12px; flex: none; }
+.sim-print .pm-field { margin-top: 4px; }
+.sim-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; border: 1px solid rgba(0, 0, 0, 0.25); }
 .sim-smat { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--muted); }
 .sim-smat .btn, .sim-smats .btn { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sim-smats li { grid-template-columns: minmax(0, 1fr) auto; }

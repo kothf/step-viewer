@@ -2867,6 +2867,12 @@ const sim = new SimController({
   redraw: () => { if (!asm.active) partSim.redraw(); },
   picked: () => (asm.active ? [] : partSim.picked()),
   clearPick: () => { if (!asm.active) partSim.clearPick(); },
+  addSection: axis => {
+    if (!section.canAdd) { toast(t("Up to 3 section planes"), true); return; }
+    const a = new THREE.Vector3(...axis), c = viewer.computeBounds().getCenter(new THREE.Vector3());
+    section.add(axis[0] ? "YZ" : axis[1] ? "XZ" : "XY", a, c.dot(a));
+    renderSections();
+  },
   faceAt: (x, y) => {
     const r = viewer.renderer.domElement.getBoundingClientRect();
     const f = faceUnder(x - r.left, y - r.top);

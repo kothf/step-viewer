@@ -7977,6 +7977,42 @@ try {
     await ctx.close();
   }
 
+  // --- sim 1.787: a 3D printed part (FR-PRT): walls and infill on the section cap, results say what gives way first ---
+  if (inShard(2)) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    await mp.goto(`${origin}/index.html?debug&nocache`);
+    await mp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    await mp.evaluate(() => window.__sv.model.store.change("Part", d => {
+      const P = (k, x, y) => ({ id: `s1p${k}`, t: "point", x, y }), L = (k, a, b) => ({ id: `s1l${k}`, t: "line", a: `s1p${a}`, b: `s1p${b}` });
+      d.features.push({ id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P(1, 0, 0), P(2, 120, 0), P(3, 120, 20), P(4, 0, 20), L(1, 1, 2), L(2, 2, 3), L(3, 3, 4), L(4, 4, 1)] },
+        { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 10 } });
+      d.material = { name: "PLA (3D printed)", density: 1.24, E: 2.2, nu: 0.36, sy: 50.8, su: 59.3, sz: 37.6 };
+      d.studies = [{ id: "st1", name: "Static 1", kind: "static", supports: [{ id: "s1", type: "fixed", faces: [{ name: "f1:side:s1l4" }] }], loads: [{ id: "l1", type: "force", comp: [{ v: 0 }, { v: 0 }, { v: -100 }], faces: [{ name: "f1:side:s1l2" }] }], settings: { passes: 2, energyTol: 0 } }];
+    }));
+    await mp.waitForTimeout(150);
+    await mp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    await mp.click("#cm-t-simulation");
+    await mp.waitForTimeout(300);
+    const hint = await mp.isVisible('#sim-tree [data-v="printhint"]');
+    await mp.click('#sim-tree input[data-k="print"]');
+    await mp.waitForTimeout(300);
+    await mp.click('#sim-tree [data-a="pshow"]');
+    await mp.waitForFunction(() => window.__sv.sim.state().print?.caps.painted > 0, null, { timeout: 20000 }).catch(() => {});
+    const pre = await mp.evaluate(() => { const p = window.__sv.sim.state().print; return { up: p?.settings.up, bed: p?.settings.bed, caps: p?.caps, k: p?.k, wall: document.querySelector('[data-v="pwall"]')?.textContent }; });
+    await mp.click('#sim-tools [data-s="solve"]');
+    await mp.waitForFunction(() => { const s = window.__sv.sim.state(); return s.done || s.error; }, null, { timeout: 240000 });
+    const res = await mp.evaluate(() => { const s = window.__sv.sim.state(); return { err: s.error, check: s.print?.check, verdict: document.querySelector('[data-v="pverdict"]')?.textContent ?? "", mass: document.querySelector('[data-v="pmass"]')?.textContent }; });
+    check(hint && pre.up?.join() === "0,0,1" && pre.bed === "f1:start" && pre.caps?.painted > 0 && pre.caps.skin > 0 && pre.caps.core > 0 && pre.k > 0.02 && pre.k < 0.06 && /0\.9 mm/.test(pre.wall ?? "")
+      && !res.err && res.check && res.check.governs === "skin" && res.check.bond > res.check.skin && /walls give way first/.test(res.verdict) && Math.abs(res.check.mass * 1000 - 9.7) < 1.5 && /g$/.test(res.mass ?? ""),
+      `sim 1.787: a 3D printed part shows its walls and infill and says what gives way first (${JSON.stringify({ hint, pre, res })})`);
+    await ctx.close();
+  }
+
   // --- 1.53: sketch: converted edges follow the model and dangle (FR-SK-064), dimension names (065), draggable text (066), edit sketch plane (007) ---
   if (inShard(6)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

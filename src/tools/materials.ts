@@ -32,6 +32,8 @@ export interface Material {
   alpha?: number | null;
   /** Surface emissivity, 0..1: what radiation from all open surfaces uses for a body of this material (absent = the study's value). */
   emis?: number | null;
+  /** Layer bond strength of a 3D printed material: tensile strength across the layers, MPa (absent = not printed). */
+  sz?: number | null;
   /** Appearance colour, #rrggbb. */
   color?: string;
   /** Key of `SOURCES`. */
@@ -80,6 +82,7 @@ export const SOURCES: Record<string, { text: string; ru?: string; basis: "min" |
   astmTi: { text: "ASTM B348, ASM Handbook, Vol. 2", ru: "ASTM B348, справочник ASM Handbook, т. 2", basis: "min" },
   nickel: { text: "Producers' data sheets (Special Metals, Haynes, Carpenter); ASTM B164, B446, B637", ru: "Паспорта производителей (Special Metals, Haynes, Carpenter); ASTM B164, B446, B637", basis: "min" },
   crc: { text: "CRC Handbook of Chemistry and Physics; ASM Handbook, Vol. 2", ru: "Справочник CRC Handbook of Chemistry and Physics; ASM Handbook, т. 2", basis: "typ" },
+  prusament: { text: "Prusament technical data sheets (printed ISO 527 specimens, along and across the layers); ν 0.35 assumed", ru: "Технические паспорта Prusament (напечатанные образцы ISO 527, вдоль и поперёк слоёв); ν 0,35 принят", basis: "typ" },
   plastic: { text: "Producers' data sheets (ISO 527, dry as moulded)", ru: "Паспорта производителей (ISO 527, сухой материал)", basis: "typ" },
   rubber: { text: "Typical 70 Shore A compound; modulus from the hardness (Gent)", ru: "Типовая смесь 70 Shore A; модуль по твёрдости (Gent)", basis: "typ" },
   comp: { text: "Daniel, Ishai: Engineering Mechanics of Composite Materials (along the fibres)", ru: "Daniel, Ishai: Engineering Mechanics of Composite Materials (вдоль волокон)", basis: "typ" },
@@ -225,6 +228,10 @@ const ROWS: Row[] = [
   ["plastic", "ASA", "ASA", "Luran S 778T", [1.07, 2.5, _, 54, 54, 0.17, 1300, 95], "plastic", "#e9e4d4"],
   ["plastic", "PLA", "PLA", "", [1.24, 3.6, 0.36, 60, 60, 0.13, 1800, 68], "plastic", "#dfe3e6"],
   ["plastic", "PETG", "PETG", "", [1.27, 2.1, _, 50, 50, 0.21, 1300, 51], "plastic", "#dfe6ea"],
+  ["plastic", "PLA (3D printed)", "PLA (3D-печать)", "Prusament PLA · FDM", [1.24, 2.2, 0.36, 50.8, 59.3, 0.13, 1800, 68], "prusament", "#dfe3e6"],
+  ["plastic", "PETG (3D printed)", "PETG (3D-печать)", "Prusament PETG · FDM", [1.27, 1.5, 0.35, 47, 50, 0.21, 1300, 51], "prusament", "#dfe6ea"],
+  ["plastic", "ASA (3D printed)", "ASA (3D-печать)", "Prusament ASA · FDM", [1.07, 1.6, 0.35, 42, 42, 0.17, 1300, 95], "prusament", "#e9e4d4"],
+  ["plastic", "PC Blend (3D printed)", "PC Blend (3D-печать)", "Prusament PC Blend · FDM", [1.22, 1.9, 0.35, 63, 63, 0.2, 1200, 65], "prusament", "#dfe9ee"],
   ["plastic", "PET (PET-P)", "PET (ПЭТ)", "", [1.38, 3.2, _, 69, 69, 0.29, 1170, 70], "plastic", "#f1f1ee"],
   ["plastic", "Nylon PA6", "Нейлон PA6", "ПА6 · капролон", [1.14, 3.0, 0.39, 80, 80, 0.25, 1700, 80], "plastic", "#efece2"],
   ["plastic", "Nylon PA66", "Нейлон PA66", "ПА66", [1.14, 2.4, 0.39, 83, 83, 0.25, 1700, 80], "plastic", "#efece2"],
@@ -436,6 +443,10 @@ export const CHECKED: Record<string, string> = {
   "Steel ASTM A500 Grade B (shaped tube)": "major-metals-website.pages.dev/welded-steel-tubing/astm-a500",
   "Steel C22 (normalized)": "en.saarstahl.com/app/uploads/2024/03/20160401100253-0402_C22.pdf",
   // 1.399.0: four plastics from their makers' data sheets.
+  "PLA (3D printed)": "cdn.shopify.com/s/files/1/1745/6181/files/PRUSA_PLA_TechSheet_ENG.pdf",
+  "PETG (3D printed)": "cdn.shopify.com/s/files/1/1745/6181/files/PETG_TechSheet_ENG.pdf",
+  "ASA (3D printed)": "storage.googleapis.com/prusa3d-content-prod-14e8-wordpress-prusament-prod/2024/05/bc8551ef-tds_prusament-asa_2024_en.pdf",
+  "PC Blend (3D printed)": "prusament.com/wp-content/uploads/2022/10/PCBlend_Prusament_TDS_2022_16_EN.pdf",
   "PLA": "cdn.shopify.com/s/files/1/1223/5992/files/PLA_4043D_TDS.pdf",
   "PETG": "protolabs.com/media/pzub5tfo/eastar-6763.pdf",
   "PEI (Ultem 1000)": "cdn.shopify.com/s/files/1/0260/7421/files/ULTEM_1000_DATA_SHEET.pdf",
@@ -471,8 +482,11 @@ export const CHECKED: Record<string, string> = {
   "PC/ABS": "www.protolabs.com/media/y5hnhojw/bayblend_t65_xf_iso_en.pdf",
 };
 
+/** Layer bond strength (MPa) of the printed materials: Prusament's tensile strength across the layers / interlayer adhesion. */
+const BOND: Record<string, number> = { "PLA (3D printed)": 37.6, "PETG (3D printed)": 30, "ASA (3D printed)": 11, "PC Blend (3D printed)": 21 };
+
 export const LIBRARY: Material[] = ROWS.map(([cat, name, , eq, [density, E, nu, sy, su, k, cp, alpha], src, color]) =>
-  ({ name, density, cat, eq, E, nu, sy, su, k, cp, alpha, src, ref: CHECKED[name], color: color ?? CATEGORIES.find(c => c.id === cat)!.color }));
+  ({ name, density, cat, eq, E, nu, sy, su, k, cp, alpha, ...(BOND[name] ? { sz: BOND[name] } : {}), src, ref: CHECKED[name], color: color ?? CATEGORIES.find(c => c.id === cat)!.color }));
 
 /** Russian names of the materials, categories and sources (spread into the dictionary in i18n.ru.ts). */
 export const MATERIAL_RU: Record<string, string> = Object.fromEntries([
@@ -483,7 +497,7 @@ export const MATERIAL_RU: Record<string, string> = Object.fromEntries([
 
 // ---------- the user's own materials (this browser) ----------
 const STORE = "mc:materials";
-const NUMS = ["E", "nu", "sy", "su", "k", "cp", "alpha", "emis"] as const;
+const NUMS = ["E", "nu", "sy", "su", "k", "cp", "alpha", "emis", "sz"] as const;
 export type MatNum = typeof NUMS[number];
 export const MAT_NUMS: readonly MatNum[] = NUMS;
 
@@ -495,7 +509,7 @@ export function validMaterial(x: unknown): Material | null {
   const density = Number(o.density);
   if (!name || !(density > 0) || !isFinite(density)) return null;
   const m: Material = { name, density, cat: "custom" };
-  for (const k of NUMS) { const v = o[k]; if (typeof v === "number" && isFinite(v) && (k !== "emis" || (v > 0 && v <= 1))) m[k] = v; }
+  for (const k of NUMS) { const v = o[k]; if (typeof v === "number" && isFinite(v) && (k !== "emis" || (v > 0 && v <= 1)) && (k !== "sz" || v > 0)) m[k] = v; }
   if (typeof o.color === "string" && /^#[0-9a-f]{6}$/i.test(o.color)) m.color = o.color.toLowerCase();
   if (typeof o.eq === "string" && o.eq.trim()) m.eq = o.eq.trim().slice(0, 120);
   return m;

@@ -45,6 +45,7 @@ import { compareRows, noteSummary, parseSummaries, type CompareRow, type Summary
 import { pathChart, pathChartSvg, pathCsv, pathLength, pathPoints, pathRows, type PathRow } from "./path";
 import { chartSvg, reportHtml, reportPdf, type ReportBlock, type SimReport } from "./report";
 import { MEMORY_LIMIT } from "./static";
+import { PATTERNS, PRINT_DEFAULTS, bedFace, bondStrength, cleanPrint, coreDensity, coreStiffness, coreStrength, printCheck, printField, wallThickness, type PrintCheck, type PrintField, type PrintSettings } from "./print";
 import { BOARD_MATERIAL, DEFAULT_STACK, boardComponent, boardConductivity, boardK, partTemps, plateAxis, type BoardStack, type PartTemp } from "../thermal/study";
 import { boardMap, gerberName, mapPicture, stackK, type CopperMap } from "../thermal/copper";
 import { copperFromGerber } from "../thermal/copperRaster";
@@ -102,6 +103,8 @@ export interface SimHost {
   picked?(): number[];
   /** Lets go of that selection once a command has taken it. */
   clearPick?(): void;
+  /** Adds a section plane through the model's middle, square to `axis` (model coordinates). */
+  addSection?(axis: [number, number, number]): void;
 }
 
 type Edit = { kind: "support"; draft: StudySupport; isNew: boolean } | { kind: "load"; draft: StudyLoad; isNew: boolean } | { kind: "refine"; draft: StudyRefine; isNew: boolean } | { kind: "weld"; draft: StudyWeld; isNew: boolean } | { kind: "connector"; draft: StudyConnector; isNew: boolean } | { kind: "mass"; draft: StudyMass; isNew: boolean };
@@ -221,6 +224,14 @@ const SPOT_RESULT_NOTE = "Spot weld stress: the largest force of one spot over i
 const GLUE_NOTE = "Adhesive: the two components are joined through an elastic layer of this thickness and modulus. Set the gap tolerance to at least the layer's thickness when they are modelled apart.";
 const WELD_RESULT_NOTE = "Weld stress: the largest force per length over the throat. Compare it with the allowable stress of the weld metal.";
 const BOLT_COLOR = 0x7048e8;
+/** 3D printed parts: the print direction arrow, and the solid skin and the infill on section caps. */
+const PRINT_COLOR = 0x0ca678;
+const SKIN_RGB = [0.91, 0.35, 0.05], CORE_RGB = [1, 0.85, 0.66];
+/** Grid of a section cap showing skin and infill (finer than the results' one: a skin is often 1 mm thick). */
+const PRINT_CAP_GRID = 320;
+const PATTERN_NAME: Record<string, string> = { gyroid: "Gyroid", cubic: "Cubic", grid: "Grid", rectilinear: "Rectilinear", triangles: "Triangles", honeycomb: "Honeycomb", lightning: "Lightning" };
+const UPS: [string, [number, number, number]][] = [["+Z", [0, 0, 1]], ["−Z", [0, 0, -1]], ["+Y", [0, 1, 0]], ["−Y", [0, -1, 0]], ["+X", [1, 0, 0]], ["−X", [-1, 0, 0]]];
+const PRINT_NOTE = "Walls, top and bottom layers are solid; the inside is infill, with the stiffness and strength its pattern gives at that density. The layers bond less well than the plastic itself, so tension across them is checked on its own.";
 /** Parts listed against a package map, and the difference (K) a row is marked at. */
 const MAP_ROWS = 12, MAP_FAR = 5;
 /** Colours of the thermal conditions on the model (FR-TLOAD-011, FR-TBC-013): heat red, held temperature blue, convection cyan, radiation amber. */
@@ -358,6 +369,10 @@ export class SimController {
   private usedScale = 0;
   /** Probe mode: a click on the plot pins the value there. */
   private probing = false;
+  /** 3D printed parts (FR-PRT-001): the next view click picks the face lying on the bed; skin and core shown on section caps. */
+  private pickingBed = false;
+  private printShow = false;
+  private printPrev: { key: string; field: PrintField } | null = null;
   // results along a path (FR-RES-031): picking its two points, and the values along it
   private pathing = false;
   private pathFirst: [number, number, number] | null = null;
@@ -600,6 +615,9 @@ export class SimController {
     const loads = st.loads.map(l => (l.type === "pkgheat" && l.parts ? { ...l, parts: l.parts.map(({ limit: _l, life: _f, rjc: _r, ...x }) => x) } : l));
     const parts: unknown[] = [...model.head, st.supports, loads, st.settings, st.suppressed ?? null];
     if (st.refine?.length) parts.push(st.refine);
+    // a printed part (FR-PRT-001): the layer bond strength only rates the result
+    const pr = this.printOf(st);
+    if (pr) { const { bond: _b, bed: _f, ...solve } = pr; parts.push(["print", solve]); }
     // thermal stress: the temperatures come from another study, so its set-up counts too
     const from = st.loads.find(l => l.type === "temperature" && l.from)?.from, src = from ? this.host.doc()?.studies?.find(x => x.id === from) : null;
     if (src) parts.push(["temp-from", src.supports, src.loads, src.settings, src.mats ?? null, src.suppressed ?? null, ...(src.links?.length || src.comps ? [src.links ?? null, src.comps ?? null] : []), ...(src.kt && Object.keys(src.kt).length ? [["kt", src.kt]] : []), ...(src.k3 && Object.keys(src.k3).length ? [["k3", src.k3]] : [])]);
@@ -741,7 +759,7 @@ export class SimController {
   probingNow() { return (this.probing || this.pathing) && !!this.saved && !this.edit; }
   /** The status bar's prompt while probing ("" when not). */
   probeHint() { return this.probing && this.saved && !this.edit ? t(this.res?.passes.at(-1)?.thermal ? "click the model to pin the temperature at a point" : "click the model to pin the plotted value at a point") : ""; }
-    get active() { return !!this.edit || ((this.probing || this.pathing) && !!this.saved); }
+    get active() { return !!this.edit || this.pickingBed || ((this.probing || this.pathing) && !!this.saved); }
 
   /** The mode shown of modal results: the picked one, else the first that is not a rigid-body motion. */
   private modeIndex(r: PassResult | undefined): number {
@@ -755,7 +773,7 @@ export class SimController {
   state() {
     const last = this.res?.passes.at(-1);
     return {
-      waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
+      print: this.printState(), waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
       passes: this.res?.passes.map(p => ({ p: p.p, raised: p.raised ?? null, cells: p.cells, dofs: p.dofs, energy: p.energy, change: p.change, ms: p.ms, memory: p.memory ?? null })) ?? [], errors: last?.errors ?? [], capped: last?.capped ?? null, auto: !!this.study()?.auto, autoRuns: this.autoRuns,
       maxU: last?.maxU ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running,
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
@@ -1262,6 +1280,7 @@ export class SimController {
   click(e: PointerEvent): boolean {
     const ed = this.edit;
     if (!ed && this.pathing && this.saved) { this.pathClick(e.clientX, e.clientY); return true; }
+    if (!ed && this.pickingBed) { this.bedAt(e.clientX, e.clientY); return true; }
     if (!ed && this.probing && this.saved) { this.probeAt(e.clientX, e.clientY); return true; }
     if (!ed) return false;
     if (ed.draft.type === "gravity" || this.unpicked(ed.draft)) return true;
@@ -1399,6 +1418,7 @@ export class SimController {
   key(e: KeyboardEvent): boolean {
     if (!this.edit && this.pathing && this.saved && e.key === "Escape") { this.pathing = false; this.pathFirst = null; this.drawPath(); this.renderLegend(); return true; }
     if (!this.edit && this.probing && this.saved && e.key === "Escape") { this.setProbing(false); return true; }
+    if (!this.edit && this.pickingBed && e.key === "Escape") { this.pickingBed = false; this.renderTree(); return true; }
     if (!this.edit) return false;
     if (e.key === "Escape") { this.cancel(); return true; }
     if (e.key === "Enter") { this.ok(); return true; }
@@ -1621,7 +1641,7 @@ export class SimController {
         ...(modal ? { modal: st.settings.range
           ? { count: DEFAULT_MODES, max: MAX_MODES, range: [st.settings.range.from, st.settings.range.to] as [number, number] }
           : { count: Math.max(1, Math.min(MAX_MODES, Math.round(st.settings.modes ?? DEFAULT_MODES))) } } : {}),
-        mat: m && !asm ? simMat(m) : regions![0].mat, ...(regions ? { regions } : {}), ...(joined ? { asm: joined } : {}), ...(temp ? { temp } : {}), ...(bolts.length ? { bolts } : {}), ...(welds.length ? { welds } : {}),
+        mat: m && !asm ? simMat(m) : regions![0].mat, ...(regions ? { regions } : {}), ...(this.printOf(st) ? { print: this.printOf(st)! } : {}), ...(joined ? { asm: joined } : {}), ...(temp ? { temp } : {}), ...(bolts.length ? { bolts } : {}), ...(welds.length ? { welds } : {}),
       }, p => {
         mine.push(p);
         res.ms = performance.now() - t0;
@@ -2588,6 +2608,7 @@ export class SimController {
       case "E-TH-CONTACT": return t("A contact needs a conductance above 0.");
       case "E-TH-VALUE": return t("{name}: give a value above 0 (an emissivity is between 0 and 1).", { name });
       case "E-SIM-FREE": return rest.trim() === "6" && !this.study()?.supports.length ? t("Add a support first, or turn on Inertia relief for a part that nothing holds.") : t("The supports leave the part free to move ({n} free motions). Add or change the supports.", { n: rest.trim() });
+      case "E-SIM-PRINT": return rest.trim() === "temperature" ? t("A 3D printed part takes no temperature load yet. Turn 3D printed off or leave the temperature load out.") : t("A 3D printed part is analysed as one body of one material. Give the bodies one material, or turn 3D printed off.");
       case "E-SIM-BODIES": return t("Some bodies of the part touch no other body. A study needs one connected piece: join the bodies or delete the loose ones.");
       case "E-SIM-COMPMAT": return t("The component {name} has no material with an elastic modulus and Poisson's ratio. Give its part one (right-click the component, Material…).", { name: msg.split(": ")[1] ?? "" });
       case "E-SIM-LOOSE": return t("Nothing holds {names}: they touch no held component and have no support. Add a support, move them into contact or raise the gap tolerance.", { names: rest.split(",").map(i => this.comps[Number(i)]?.name ?? i).join(", ") });
@@ -2805,6 +2826,16 @@ export class SimController {
     const two = ed ? this.twoSided(ed) : null;
     if (ed && two) draw({ ...ed.draft, faces: this.connSide === 2 ? two.faces : two.faces2 } as typeof ed.draft, false, false);
     if (ed) draw(ed.draft, ed.kind === "load", true);
+    // the way up on the bed: the layers lie square to this arrow
+    const pr = this.printOf(st);
+    if (pr && !plotted) {
+      const box = new THREE.Box3().setFromBufferAttribute(part.geometry.getAttribute("position") as THREE.BufferAttribute), c = box.getCenter(new THREE.Vector3());
+      const dir = new THREE.Vector3(...pr.up), len = this.host.viewer.modelSize * 0.35, reach = Math.abs(dir.dot(box.getSize(new THREE.Vector3()))) / 2;
+      const arrow = new THREE.ArrowHelper(dir, c.clone().addScaledVector(dir, reach), len, PRINT_COLOR, len * 0.22, len * 0.1);
+      arrow.traverse(o => { o.renderOrder = 2961; const mm = (o as THREE.Mesh).material as THREE.Material | undefined; if (mm) { mm.depthTest = false; mm.transparent = true; } o.raycast = () => {}; });
+      arrow.userData.simPrint = pr.up;
+      this.marks.add(arrow);
+    }
     this.showTags(tags, part);
     this.host.viewer.invalidate();
   }
@@ -2863,6 +2894,8 @@ export class SimController {
   }
   /** Lowest safety factor against yield: the part's yield over `peak`, or body by body with their own materials. */
   private lowSf(r: PassResult, peak: number): number | null {
+    const pc = this.printChecked(r);
+    if (pc) { const v = [pc.skin, pc.core, pc.bond].filter((x): x is number => x != null); return v.length ? Math.min(...v) : null; }
     const B = this.res?.bodyMats;
     if (B && r.dom) {
       let lo = Infinity;
@@ -2871,6 +2904,176 @@ export class SimController {
     }
     const sy = this.matOf(this.host.doc())?.sy;
     return sy && peak > 0 ? sy / peak : null;
+  }
+
+  // ---------- 3D printed parts (FR-PRT-001..012) ----------
+
+  /** The study's print settings when they apply: a static or modal study of a part. */
+  private printOf(st: Study | null | undefined): PrintSettings | null {
+    return st?.print && st.kind !== "thermal" && !this.host.asm() ? cleanPrint(st.print) : null;
+  }
+
+  /** Changes the study's print settings (one undo step); `null` = the part is solid again. */
+  private setPrint(label: string, fn: ((p: PrintSettings) => void) | null) {
+    const st = this.study();
+    if (!st) return;
+    this.host.change(label, d => {
+      const s = d.studies?.find(x => x.id === st.id);
+      if (!s) return;
+      if (!fn) { delete s.print; return; }
+      const p = cleanPrint(s.print ?? this.printStart());
+      fn(p);
+      s.print = cleanPrint(p);
+    });
+    this.printPrev = null;
+    this.drawMarks();
+    this.capsSoon();
+  }
+
+  /** Settings a new print starts from: the usual slicer profile, lying on its largest flat face. */
+  private printStart(): PrintSettings {
+    const part = this.host.model(), bed = part ? bedFace(part.faces) : null;
+    const name = bed ? this.host.faceNames()[part!.faces[bed.face].id] : undefined;
+    return { ...PRINT_DEFAULTS, up: bed?.up ?? [0, 0, 1], ...(name ? { bed: name } : {}) };
+  }
+
+  /** A view click while picking the bed: a flat face lies on the bed, so up is against its outward normal. */
+  private bedAt(x: number, y: number) {
+    const hit = this.host.faceAt(x, y), part = this.host.model(), f = hit && part ? part.faces.find(q => q.id === hit.faceId) ?? part.faces[hit.faceId] : null;
+    if (!f || f.type !== "plane" || !f.normal) { toast(t("Click a flat face: the one the part lies on in the printer."), "warn"); return; }
+    const n = f.normal, name = this.host.faceNames()[hit!.faceId];
+    this.pickingBed = false;
+    this.setPrint(t("Bed face"), p => { p.up = [-n[0] + 0, -n[1] + 0, -n[2] + 0]; if (name) p.bed = name; else delete p.bed; });
+  }
+
+  /** The skin test on the shown model, kept while the model and the settings stay the same. */
+  private printPreview(pr: PrintSettings): PrintField | null {
+    const part = this.host.model();
+    if (!part) return null;
+    const key = JSON.stringify([this.host.stateKey(), pr]);
+    if (this.printPrev?.key === key) return this.printPrev.field;
+    const g = part.geometry, pa = g.getAttribute("position"), ix = g.getIndex(), n = ix ? ix.count : pa.count, tris = new Float64Array(3 * n);
+    for (let i = 0; i < n; i++) { const v = ix ? ix.getX(i) : i; tris[3 * i] = pa.getX(v); tris[3 * i + 1] = pa.getY(v); tris[3 * i + 2] = pa.getZ(v); }
+    const field = printField(tris, pr);
+    this.printPrev = { key, field };
+    return field;
+  }
+
+  /** Shows skin and infill on the section caps (no results needed): orange = solid, light = infill. */
+  private paintPrintCaps() {
+    const pr = this.printOf(this.study()), part = this.host.model();
+    if (!pr || !part) return;
+    const field = this.printPreview(pr);
+    if (!field) return;
+    const v = this.host.viewer, size = v.modelSize * 1.3, back = new THREE.Matrix4().copy(part.frame.matrixWorld).invert();
+    let painted = 0, skin = 0, core = 0;
+    for (const cap of this.caps) {
+      const mesh = cap.mesh;
+      let geo = this.capGeos.get(mesh);
+      if (!geo || geo.getAttribute("position").count !== (PRINT_CAP_GRID + 1) ** 2) {
+        geo?.dispose();
+        geo = new THREE.PlaneGeometry(size, size, PRINT_CAP_GRID, PRINT_CAP_GRID);
+        geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(3 * geo.getAttribute("position").count), 3));
+      }
+      const pa = geo.getAttribute("position"), ca = geo.getAttribute("color") as THREE.BufferAttribute, col = ca.array as Float32Array, p = new THREE.Vector3();
+      mesh.updateMatrixWorld(true);
+      const m = new THREE.Matrix4().multiplyMatrices(back, mesh.matrixWorld);
+      for (let i = 0; i < pa.count; i++) {
+        p.fromBufferAttribute(pa, i).applyMatrix4(m);
+        const s = field.skin(p.x, p.y, p.z), c = s ? SKIN_RGB : CORE_RGB;
+        if (s) skin++; else core++;
+        col[3 * i] = c[0]; col[3 * i + 1] = c[1]; col[3 * i + 2] = c[2];
+      }
+      ca.needsUpdate = true;
+      if (mesh.geometry !== geo) {
+        mesh.geometry = geo;
+        this.capGeos.set(mesh, geo);
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        mat.vertexColors = true; mat.color.set(0xffffff); mat.map = null; mat.needsUpdate = true;
+        mesh.userData.simCap = "print";
+      }
+      painted++;
+    }
+    this.printCaps = { painted, skin, core };
+    v.invalidate();
+  }
+  private printCaps = { painted: 0, skin: 0, core: 0 };
+
+  /** Show skin and infill: on a section plane across the part (one is added when none is on). */
+  private togglePrintShow() {
+    this.printShow = !this.printShow;
+    const pr = this.printOf(this.study()), part = this.host.model();
+    if (this.printShow && pr && part && !this.host.section.planes.some(p => p.enabled)) {
+      // across the part's longest side square to up: walls, top and bottom all show
+      const box = new THREE.Box3().setFromBufferAttribute(part.geometry.getAttribute("position") as THREE.BufferAttribute), sz = box.getSize(new THREE.Vector3());
+      let axis = 0, best = -1;
+      for (let a = 0; a < 3; a++) { const along = sz.getComponent(a) * (1 - Math.abs(pr.up[a])); if (along > best) { best = along; axis = a; } }
+      const n: [number, number, number] = [0, 0, 0]; n[axis] = 1;
+      this.host.addSection?.(n);
+    }
+    this.capsSoon();
+    this.renderTree();
+  }
+
+  /** The printed part's checks on a pass: what fails first and the printed mass. */
+  private printChecked(r: PassResult | undefined): PrintCheck | null {
+    const st = this.study(), pr = this.printOf(st), m = this.matOf(this.host.doc());
+    if (!r?.print || !pr || !m || r.modes) return null;
+    // as the safety factor above: a singular peak (a sharp corner) gives way to the highest real one
+    const hs = r === this.res?.passes.at(-1) ? this.hotList() : [], real = hs.some(h => h.singular) ? hs.find(h => !h.singular) : undefined;
+    return printCheck(real ? { ...r.print, skinVm: Math.min(r.print.skinVm, real.vm) } : r.print, pr, m);
+  }
+
+  /** The Study tab's 3D printed section: off = a solid part; on = the slicer's settings and what they make of the part. */
+  private printHtml(st: Study, m: MatRef | null): string {
+    const pr = this.printOf(st), printed = !!m && /3D printed/i.test(m.name);
+    let html = `<div class="sim-sec sim-print"><h4>${esc(t("3D printed"))}</h4><label class="chk" title="${esc(t(PRINT_NOTE))}"><input type="checkbox" data-k="print"${pr ? " checked" : ""} />${esc(t("Printed with infill"))}</label>`;
+    if (!pr) return html + (printed ? `<p class="sim-note" data-v="printhint">${esc(t("The material is a printed one. Tick Printed with infill to analyse the walls and the infill as the slicer makes them."))}</p>` : "") + `</div>`;
+    const num = (k: string, v: number, unit: string, label: string, min: number, max: number, step: number) =>
+      `<label class="pm-field"><span>${esc(t(label))}</span><span class="sim-unit"><input type="number" data-k="${k}" value="${trim(v)}" min="${min}" max="${max}" step="${step}" />${unit ? `<i>${esc(unit)}</i>` : ""}</span></label>`;
+    const upKey = UPS.find(([, u]) => u.every((c, i) => Math.abs(c - pr.up[i]) < 1e-6))?.[0];
+    const bed = pr.bed && this.host.faceNames().includes(pr.bed) ? pr.bed : undefined;
+    html += num("pinfill", pr.infill, "%", "Infill", 0, 100, 5)
+      + `<label class="pm-field"><span>${esc(t("Pattern"))}</span><select data-k="ppattern">${PATTERNS.map(p => `<option value="${p}"${p === pr.pattern ? " selected" : ""}>${esc(t(PATTERN_NAME[p]))}</option>`).join("")}</select></label>`
+      + `<div class="pm-field sim-walls"><span>${esc(t("Walls"))}</span><span class="sim-unit"><input type="number" data-k="pper" value="${pr.perimeters}" min="0" max="50" step="1" aria-label="${esc(t("Number of walls"))}" /><i>×</i><input type="number" data-k="pwidth" value="${trim(pr.width)}" min="0.05" max="5" step="0.05" aria-label="${esc(t("Line width"))}" /><i>mm</i></span></div>`
+      + `<p class="sim-note muted" data-v="pwall">${esc(t("{n} mm thick in all", { n: trim(wallThickness(pr)) }))}</p>`
+      + num("ptop", pr.top, "mm", "Top layers", 0, 50, 0.1) + num("pbot", pr.bottom, "mm", "Bottom layers", 0, 50, 0.1)
+      + `<label class="pm-field"><span>${esc(t("Up on the bed"))}</span><select data-k="pup">${bed ? `<option value="bed"${!upKey || pr.bed ? " selected" : ""}>${esc(t("Off the picked face"))}</option>` : ""}${UPS.map(([k]) => `<option value="${k}"${!pr.bed && k === upKey ? " selected" : ""}>${k}</option>`).join("")}${!upKey && !bed ? `<option value="" selected>${esc(t("Other"))}</option>` : ""}</select></label>`
+      + `<div class="sim-probebar"><button class="btn small${this.pickingBed ? " on" : ""}" data-a="pbed" aria-pressed="${this.pickingBed}">${esc(this.pickingBed ? t("Click the face on the bed…") : t("Pick the bed face"))}</button>`
+      + `<button class="btn small${this.printShow ? " on" : ""}" data-a="pshow" aria-pressed="${this.printShow}" title="${esc(t("Cut the part with a section plane and colour the solid walls and the infill"))}">${esc(t("Show walls and infill"))}</button></div>`;
+    html += `<p class="sim-note muted" data-v="pbedname">${esc(bed && pr.bed ? t("The picked face lies on the bed. The green arrow points up from it: layers lie square to it.") : t("The green arrow points up from the bed: layers lie square to it."))}</p>`;
+    if (this.printShow) html += `<p class="sim-note muted" data-v="pshownote"><i class="sim-sw" style="background:#e8590c"></i> ${esc(t("solid"))} <i class="sim-sw" style="background:#ffd9a8"></i> ${esc(t("infill"))}</p>`;
+    const k = coreStiffness(pr), sc = coreStrength(pr), rho = coreDensity(pr);
+    html += `<p class="sim-note muted" data-v="pcore">${esc(t("The infill carries {k} % of the stiffness and {s} % of the strength of solid plastic, at {m} % of its weight.", { k: trim(+(100 * k).toPrecision(2)), s: trim(+(100 * sc).toPrecision(2)), m: trim(+(100 * rho).toPrecision(2)) }))}</p>`;
+    if (m) {
+      const b = bondStrength(pr, m);
+      html += `<p class="sim-note muted" data-v="pbond">${b.v > 0 ? esc(b.estimate ? t("Layer bond: about {v} MPa (half the plastic's strength: the material gives no value across the layers).", { v: sig(b.v) }) : t("Layer bond: {v} MPa across the layers.", { v: sig(b.v) })) : esc(t("The material gives no strength: safety factors cannot be worked out."))}</p>`;
+    }
+    return html + `</div>`;
+  }
+
+  /** The printed part's verdict in words (static results). */
+  private printResultsHtml(r: PassResult): string {
+    const pc = this.printChecked(r), pp = r.print;
+    if (!pc || !pp) return "";
+    const pr = this.printOf(this.study())!;
+    const cell = (v: number | null) => (v == null ? "–" : sig(v));
+    const low = (v: number | null) => (v != null && v < 1 ? ' class="sim-low"' : "");
+    const verdict = pc.governs === "bond" ? t("The layers give way first: they pull apart at a safety factor of {sf}. Printing the part turned so that the load runs along the layers makes it stronger.", { sf: sig(pc.bond!) })
+      : pc.governs === "core" ? t("The infill gives way first, at a safety factor of {sf}. More infill or a stronger pattern helps most.", { sf: sig(pc.core!) })
+      : pc.governs === "skin" ? t("The solid walls give way first, at a safety factor of {sf}. More walls or top and bottom layers help most.", { sf: sig(pc.skin!) })
+      : t("The material gives no strength: safety factors cannot be worked out.");
+    const fails = [pc.skin, pc.core, pc.bond].some(v => v != null && v < 1);
+    return `<h5 class="sim-sub">${esc(t("Printed part"))}</h5><p class="sim-note${fails ? " sim-prob" : ""}" data-v="pverdict">${esc(verdict)}</p>`
+      + `<h5 class="sim-sub">${esc(t("Safety factor"))}</h5><dl class="sim-kv"><dt>${esc(t("Solid walls"))}</dt><dd data-v="psf-skin"${low(pc.skin)} title="${esc(t("von Mises stress {v} MPa", { v: sig(pp.skinVm) }))}">${cell(pc.skin)}</dd>`
+      + `<dt>${esc(t("Infill"))}</dt><dd data-v="psf-core"${low(pc.core)} title="${esc(t("von Mises stress {v} MPa", { v: sig(pp.coreVm) }))}">${cell(pc.core)}</dd>`
+      + `<dt>${esc(t("Layer bond"))}</dt><dd data-v="psf-bond"${low(pc.bond)} title="${esc(t("Tension across the layers {v} MPa", { v: sig(pp.bond) }))}">${cell(pc.bond)}${pc.bondEstimate ? " ≈" : ""}</dd>`
+      + `</dl><dl class="sim-kv"><dt>${esc(t("Printed mass"))}</dt><dd data-v="pmass" title="${esc(t("Solid {s} cm³, infill {c} cm³ at {i} %", { s: sig(pp.skin / 1000), c: sig(pp.core / 1000), i: trim(pr.infill) }))}">${sig(pc.mass * 1000)} g</dd></dl>`;
+  }
+
+  private printState() {
+    const st = this.study(), pr = this.printOf(st), last = this.res?.passes.at(-1), pc = this.printChecked(last);
+    return pr ? { settings: pr, picking: this.pickingBed, show: this.printShow, caps: this.printCaps, k: coreStiffness(pr), pass: last?.print ?? null, check: pc } : null;
   }
 
   /** The study's ambient temperature (°C): what a temperature rise is measured from. */
@@ -3377,9 +3580,10 @@ export class SimController {
     this.caps = caps;
     for (const [m, g] of this.capGeos) if (!caps.some(c => c.mesh === m)) { g.dispose(); this.capGeos.delete(m); }
     if (!this.capGeos.size) this.capInfo = { painted: 0, points: 0, hit: 0, min: 0, max: 0 };
-    const note = !!this.saved && caps.length > 0 && !this.running && !this.res?.passes.at(-1)?.modes && !this.capsPaintable();
+    const note = !!this.saved && !this.printShow && caps.length > 0 && !this.running && !this.res?.passes.at(-1)?.modes && !this.capsPaintable();
     if (note !== this.capNote) { this.capNote = note; this.renderLegend(); }
     if (caps.length && this.capsPaintable()) void this.paintCaps();
+    else if (caps.length && this.printShow && this.printOf(this.study())) this.paintPrintCaps();
   }
 
   /** Colours every section cap by the shown result, read from the solution inside the body. */
@@ -4078,6 +4282,7 @@ export class SimController {
     if (m) kv([[t("Name"), m.name], [t("Elastic modulus"), `${sig(m.E ?? NaN)} GPa`], [t("Poisson's ratio"), sig(m.nu ?? NaN)], [t("Density"), `${sig(m.density)} g/cm³`],
       ...(m.sy ? [[t("Yield strength"), `${sig(m.sy)} MPa`]] : [])]);
     this.bodyMatBlocks(doc, blocks);
+    this.printBlocks(st, m, blocks);
     blocks.push({ kind: "h", text: t("Supports") });
     if (st.settings.relief) blocks.push({ kind: "p", text: `${t("Inertia relief")}. ${t(RELIEF_NOTE)}` });
     else blocks.push({ kind: "table", widths: [3, 3, 2, 4], rows: [[t("Name"), t("Type"), t("Applied to"), t("Details")], ...st.supports.map(s => [name(s), t(SUPPORT_LABEL[s.type]), faces(s),
@@ -4122,6 +4327,9 @@ export class SimController {
     else if (eBefore != null) rows.push([t("Estimated error"), `< ${sig(eBefore)} %`]);
     if (!this.enveloped) rows.push([t("Applied load"), `${f(last.applied.force)} N (${last.applied.force.map(x => sig(x)).join(", ")})`]);
     last.reactions.forEach((re, i) => rows.push([`${t("Reaction")} ${this.nameOf(res.ids[i] ?? "")}`, `${f(re.force)} N (${re.force.map(x => sig(x)).join(", ")})`]));
+    const pc = this.enveloped ? null : this.printChecked(last);
+    if (pc) rows.push([t("Safety factor of the walls"), pc.skin == null ? "–" : sig(pc.skin)], [t("Safety factor of the infill"), pc.core == null ? "–" : sig(pc.core)],
+      [t("Safety factor of the layer bond"), pc.bond == null ? "–" : sig(pc.bond)], [t("Printed mass"), `${sig(pc.mass * 1000)} g`]);
     kv(rows);
     const keep = { ...this.plot };
     const kinds: PlotKind[] = ["vm", "u", ...(this.hasYield() ? ["sf" as PlotKind] : [])];
@@ -4152,6 +4360,18 @@ export class SimController {
     return { title: t("Structural analysis report"), sub: `${doc.name} · ${st.name} · ${new Date().toLocaleString(lang())} · MöbiusCAD ${__APP_VERSION__}`, blocks };
   }
 
+  /** The report's print settings (FR-PRT-012). */
+  private printBlocks(st: Study, m: MatRef | null, blocks: ReportBlock[]) {
+    const pr = this.printOf(st);
+    if (!pr) return;
+    blocks.push({ kind: "h", text: t("Printed part") });
+    const b = m ? bondStrength(pr, m) : null;
+    blocks.push({ kind: "table", widths: [2, 3], rows: [[t("Property"), t("Value")], [t("Infill"), `${trim(pr.infill)} %, ${t(PATTERN_NAME[pr.pattern])}`], [t("Walls"), `${pr.perimeters} × ${trim(pr.width)} mm`],
+      [t("Top layers"), `${trim(pr.top)} mm`], [t("Bottom layers"), `${trim(pr.bottom)} mm`], [t("Up on the bed"), `X ${sig(pr.up[0])}, Y ${sig(pr.up[1])}, Z ${sig(pr.up[2])}`],
+      ...(b ? [[t("Layer bond strength"), `${sig(b.v)} MPa${b.estimate ? " ≈" : ""}`]] : [])] });
+    blocks.push({ kind: "p", text: t(PRINT_NOTE) });
+  }
+
   private modalReport(doc: SimDoc, st: Study, res: Results, last: PassResult): SimReport {
     const m = this.matOf(doc), off = new Set(st.suppressed ?? []), blocks: ReportBlock[] = [];
     const kv = (rows: string[][]) => blocks.push({ kind: "table", rows: [[t("Property"), t("Value")], ...rows], widths: [2, 3] });
@@ -4161,6 +4381,7 @@ export class SimController {
     blocks.push({ kind: "h", text: t("Material") });
     if (m) kv([[t("Name"), m.name], [t("Elastic modulus"), `${sig(m.E ?? NaN)} GPa`], [t("Poisson's ratio"), sig(m.nu ?? NaN)], [t("Density"), `${sig(m.density)} g/cm³`]]);
     this.bodyMatBlocks(doc, blocks);
+    this.printBlocks(st, m, blocks);
     blocks.push({ kind: "h", text: t("Supports") });
     if (st.supports.length) blocks.push({ kind: "table", widths: [3, 3, 2, 4], rows: [[t("Name"), t("Type"), t("Applied to"), t("Details")], ...st.supports.map(s => [(s.name ?? s.id) + (off.has(s.id) ? ` (${t("left out")})` : ""), t(SUPPORT_LABEL[s.type]), this.pickText(s),
       s.type === "hinge" && s.axialFree ? t("Free to slide along the axis") : s.type === "dirs" ? ["X", "Y", "Z"].filter((_, i) => (s.dirs ?? [true, true, true])[i]).join(", ") : ""])] });
@@ -4502,7 +4723,8 @@ export class SimController {
     else html += `<div class="sim-sec sim-mat"><h4>${esc(t("Material"))}</h4><button class="pm-box${matOk ? "" : " sim-warn"}" data-a="mat">${doc.material ? `<span translate="no">${esc(doc.material.name)}</span>` : esc(t("No material"))}</button>` + studyMat
       + (thermal ? (m && matOk ? `<p class="sim-note muted" data-v="kcond">${esc(t("Thermal conductivity"))} ${st.k3?.[""] ? this.k3Text(st.k3[""]) : st.kt?.[""]?.length ? this.ktRange(st.kt[""]) : `${sig(m.k!)} W/(m·K)`}</p>${this.k3Html(st, "", m.k)}${this.ktHtml(st, "")}` : `<p class="sim-prob">${esc(t("The analysis needs a material with a thermal conductivity."))}</p>`)
         : m && matOk ? `<p class="sim-note muted">E ${sig(m.E!)} GPa · ν ${sig(m.nu!)}${m.sy ? ` · ${esc(t("yield"))} ${sig(m.sy)} MPa` : ""}</p>` : `<p class="sim-prob">${esc(t("The analysis needs a material with an elastic modulus and Poisson's ratio."))}</p>`)
-      + (ownMats.length ? `<p class="sim-note muted sim-bodymats">${esc(t("Bodies with their own material:"))} <span translate="no">${esc(ownMats.join(", "))}</span></p>` : "") + `</div>`;
+      + (ownMats.length ? `<p class="sim-note muted sim-bodymats">${esc(t("Bodies with their own material:"))} <span translate="no">${esc(ownMats.join(", "))}</span></p>` : "") + `</div>`
+      + (thermal ? "" : this.printHtml(st, m));
     // a warm-up takes long: it is solved on request only (FR-TSOL-020)
     const warm = thermal && !!st.settings.transient;
     const auto = `<label class="chk sim-auto" title="${esc(warm ? t("A warm-up is solved only when you press Solve") : t("After every change to the model or to the study, the study is solved again by itself"))}"><input type="checkbox" data-k="auto"${st.auto && !warm ? " checked" : ""}${warm ? " disabled" : ""} />${esc(t("Solve on change"))}</label>`;
@@ -4744,6 +4966,7 @@ export class SimController {
       if (bal.off != null) html += `<dt title="${esc(t("How far the reactions are from balancing the applied loads, as a share of the load"))}">${esc(t("Out of balance"))}</dt><dd data-v="balance"${bal.off > 1 ? ' class="sim-low"' : ""}>${pct(bal.off).replace("<", "&lt;")} %</dd>`;
     }
     html += `</dl>`;
+    if (!env) html += this.printResultsHtml(last);
     if (!env) html += `<table class="sim-passes"><thead><tr><th>${esc(t("Pass"))}</th><th>${esc(t("Unknowns"))}</th><th>${esc(t("Energy change"))}</th><th>${esc(t("Est. error"))}</th><th>${esc(t("Time"))}</th></tr></thead><tbody>`
       + r.passes.map((p, i) => `<tr><td>${p.pass}</td><td${p.memory ? ` title="${esc(t("Memory: about {n} MB", { n: Math.max(1, Math.round(p.memory / 2 ** 20)) }))}"` : ""}>${p.dofs.toLocaleString("en-US").replace(/,/g, " ")}</td><td>${p.change == null ? "–" : `${pct(p.change).replace("<", "&lt;")} %`}</td><td>${errs[i] == null ? "–" : `${i === errs.length - 1 && !pct(errs[i]!).startsWith("<") ? "≈ " : ""}${pct(errs[i]!).replace("<", "&lt;")} %`}</td><td>${(p.ms / 1000).toFixed(1)} s</td></tr>`).join("") + `</tbody></table>`
       + chartSvg(errs, t("Estimated error per pass"));
@@ -5216,6 +5439,8 @@ export class SimController {
       this.host.change(t("Delete load case"), d => { const s = d.studies?.find(x => x.id === st.id); if (s?.cases) { s.cases = s.cases.filter(c => c.id !== cid); if (!s.cases.length) delete s.cases; } });
     }
     else if (a === "mat") void this.pickMat();
+    else if (a === "pbed") { this.pickingBed = !this.pickingBed; this.renderTree(); }
+    else if (a === "pshow") this.togglePrintShow();
     else if (a === "solve") void this.solve();
     else if (a === "report") void this.report();
     else if (a === "probecsv") this.exportProbes();
@@ -5339,6 +5564,19 @@ export class SimController {
       this.renaming = false;
       if (st0 && name && name !== st0.name) this.host.change(t("Rename study"), d => { const x = d.studies?.find(y => y.id === st0.id); if (x) x.name = name; });
       else this.renderTree();
+    }
+    else if (el.dataset.k === "print") { if (!el.checked) { this.pickingBed = false; this.printShow = false; } this.setPrint(t("3D printed"), el.checked ? () => {} : null); }
+    else if (el.dataset.k && /^p(infill|pattern|per|width|top|bot|up)$/.test(el.dataset.k)) {
+      const k = el.dataset.k, v = Number(el.value);
+      if (k !== "ppattern" && k !== "pup" && !(isFinite(v) && el.value.trim() !== "" && v >= Number(el.min) && v <= Number(el.max))) { el.setAttribute("aria-invalid", "true"); toast(t("Type a number from {a} to {b}.", { a: el.min, b: el.max }), "warn"); return; }
+      el.removeAttribute("aria-invalid");
+      const label = { pinfill: "Infill", ppattern: "Infill pattern", pper: "Walls", pwidth: "Line width", ptop: "Top layers", pbot: "Bottom layers", pup: "Up on the bed" }[k]!;
+      if (k === "pup" && el.value === "bed") { this.pickingBed = true; this.renderTree(); return; }
+      this.setPrint(t(label), p => {
+        if (k === "pinfill") p.infill = v; else if (k === "ppattern") p.pattern = el.value as PrintSettings["pattern"]; else if (k === "pper") p.perimeters = v;
+        else if (k === "pwidth") p.width = v; else if (k === "ptop") p.top = v; else if (k === "pbot") p.bottom = v;
+        else { const u = UPS.find(([n]) => n === el.value)?.[1]; if (u) { p.up = [...u]; delete p.bed; } }
+      });
     }
     else if (el.dataset.k === "passes") this.host.change(t("Passes"), d => { const s = d.studies?.find(x => x.id === st.id); if (s) s.settings.passes = Number(el.value) || 3; });
     else if (el.dataset.k === "modes") {

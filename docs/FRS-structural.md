@@ -84,7 +84,7 @@ As in `FRS-modelling.md` section 1.5:
 
 - **ID**: `FR-<area>-<nnn>` for functional, `NFR-<area>-<nnn>` for non-functional. Areas: STU (studies), SMAT (analysis materials), SUP (supports), LOAD (loads), SOL (solving), RES (results), REP (reports), CON (connections), SUI (simulation UI), SARC (architecture).
 - **Priority**: **M** must (the phase is not done without it), **S** should, **C** could.
-- **Phase**: SA0 to SA6, see section 5. Phase names are prefixed SA so they do not collide with the modelling phases P0–P7.
+- **Phase**: SA0 to SA7, see section 5. Phase names are prefixed SA so they do not collide with the modelling phases P0–P7.
 
 Internal units stay millimetres and radians (`units.ts`). The solver works in the consistent set **N, mm, s, MPa, t/mm³** (E in MPa, density in tonnes per mm³, frequencies in Hz). Values are shown in the document units (stress in MPa or psi, force in N or lbf).
 
@@ -204,6 +204,7 @@ Each phase ships as one or more releases through the normal flow. A phase is com
 | **SA4** | Assembly modal | Modal study on assemblies with the SA3 connections (linear types); added masses; comparing two assembly designs | AT-SA4-1..3 |
 | **SA5** | Further analyses | Linear buckling, steady-state thermal and thermal stress (now planned in `docs/FRS-thermal.md`), separating and frictional contact (non-linear), fatigue estimate from S-N data, design variants table | per analysis |
 | **SA6** | Non-linear and dynamics (optional) | Bilinear plasticity, large displacements, transient and frequency response | separate decision |
+| **SA7** | 3D printed parts | FDM parts as skin plus infill core: printed materials with layer bond strength, print direction, skin/core/layer checks (section 8.4) | one release per slice |
 
 Indicative effort for one developer with AI assistance: SA0 1–2 weeks, SA1 3–4 weeks, SA2 2 weeks, SA3 3–4 weeks, SA4 1 week. Planning numbers, not commitments; SA0 may change them.
 
@@ -321,6 +322,66 @@ The recommended method, to be confirmed by the SA0 spike:
 - **FR-LOAD-021** (SA1, M) Values accept expressions and units like feature inputs (`expr.ts`), and may use global variables (`PartDoc.vars`), so a load can be driven by an equation.
 - **FR-LOAD-022** (SA2, S) Load cases: several sets of loads in one static study solved together (one factorisation, several right-hand sides), with results per case and an envelope (max over cases).
 - **FR-LOAD-023** (SA2, C) Partial face loads: a load on a region of a face bounded by a split line (the modeller's Split Line feature makes the region).
+
+### 8.4 3D printed parts (FDM)
+
+A part printed on an FDM printer is not solid: the slicer lays a few solid **perimeters** along every wall and a few
+solid **top and bottom layers** under every upward and downward face, and fills the rest with a sparse **infill**
+lattice (the infill %). Its stiffness and strength come mostly from that skin; the core adds little stiffness, and
+the bond between layers is the weakest direction. The study models this as **skin plus core**: one geometry, one
+material, with the stiffness and density changing from point to point. No lattice is meshed, so a printed part
+solves as fast as a solid one.
+
+**Model**
+
+- **FR-PRT-001** (SA7, M) A static or modal study of a part has a **3D printed** option (off by default) with:
+  infill % (0..100), infill pattern (gyroid, cubic, grid, rectilinear, triangles, honeycomb, lightning), perimeters
+  (count), extrusion width (mm), top and bottom solid thickness (mm), the print direction (which way is up on the
+  bed) and the layer bond strength (MPa, from the material, else a share of its strength). Values are kept in the
+  study (`Study.print`), in the results key, and in the report.
+- **FR-PRT-002** (SA7, M) Defaults are the slicer's usual profile (0.2 mm layers): 2 perimeters of 0.45 mm, top
+  0.7 mm, bottom 0.5 mm, 15 % gyroid. The print direction defaults to the part lying on its largest flat face (the
+  face a person would put on the bed); the user can pick another flat face as the bed face or choose ±X/±Y/±Z.
+- **FR-PRT-003** (SA7, M) **Skin**: a point is skin when it lies within the perimeter thickness W = perimeters ×
+  width of the surface measured across the print direction, or within the top thickness below an up-facing surface
+  or the bottom thickness above a down-facing one, measured along it (the distance is taken in a space stretched
+  along the print direction by W/T, so sloped faces fall in between). Walls thinner than two skins are all skin.
+- **FR-PRT-004** (SA7, M) **Core**: the rest. Its density is the infill share of the material's; its stiffness is
+  C·ρᵉ times the material's (relative density ρ = infill %/100, Gibson–Ashby scaling) with C and e per pattern,
+  and its strength Cs·ρ^es times the material's strength. The constants are listed in the study and the report
+  as estimates. 100 % infill = solid.
+- **FR-PRT-005** (SA7, M) The solver integrates the stiffness and the mass with that field: per cell, the
+  quadrature points (the fine points of cut cells, sub-cell Gauss points where a whole cell spans skin and core)
+  carry their weight × the local factor and are moment-fitted back to the cell's rule; the faces between elements
+  carry the local factor in their consistency and penalty terms, and the penalty is measured on such elements. A
+  cell all in skin or all in core needs no extra work.
+
+**Results**
+
+- **FR-PRT-010** (SA7, M) Stresses on the surface are skin stresses. Inside the part (section caps, paths, probes
+  inside) a core point shows the homogenised stress of the lattice.
+- **FR-PRT-011** (SA7, M) Three checks, each with its safety factor and the place it is lowest, shown together
+  with the one that decides marked: **skin** (von Mises against the printed yield strength), **layer bond** (the
+  tensile stress along the print direction, on the surface and inside, against the layer bond strength) and
+  **core** (the core's von Mises against the lattice strength). The card says in words what is likely to fail and
+  what to change ("Layers pull apart at …: print it lying on another face, or add perimeters").
+- **FR-PRT-012** (SA7, S) The mass shown is the printed mass (skin + infill), with the solid mass beside it.
+- **FR-PRT-013** (SA7, S) A preview of skin and core: a section through the part with the skin solid and the core
+  drawn as a light lattice, and the print direction drawn as an arrow with the bed plane, updated as the values
+  change, before solving.
+
+**Materials**
+
+- **FR-PRT-020** (SA7, M) The library has printed-specimen rows (PLA, PETG, ASA, PC Blend, from the filament
+  maker's printed ISO 527 test values) with a **layer bond** strength (`Material.sz`, MPa). A material without
+  one takes 50 % of its yield (else tensile) strength, labelled as an estimate.
+
+**Limits** (said in the study and the report)
+
+- Stiffness is isotropic (the skin's lower stiffness across layers, about 5 to 10 %, is not modelled); strength is
+  checked by direction.
+- Parts only (one body); an assembly component or a body of a multibody part is not yet printed. Not with a
+  temperature load.
 
 ---
 
@@ -570,6 +631,18 @@ Documents without `studies` open as before. A document with studies opened and s
 - **AT-SA4-2** A point mass on a cantilever: first frequency within 2 % of the beam + tip mass formula.
 - **AT-SA4-3** Compare two assembly designs in the study comparison table.
 
+**SA7 3D printed parts**
+
+- **AT-PRT-1** Cantilever 120 × 20 × 10 mm with a skin of 1 mm on every face and a core at 6 % of E: tip
+  deflection within 3 % of composite (transformed section) beam theory, EI = E·(I − I_core) + E_core·I_core.
+- **AT-PRT-2** The same block with 100 % infill gives the solid result exactly; with 0 % infill the shell result
+  (skin only) within 3 %.
+- **AT-PRT-3** Printed mass of a 40 mm cube at 20 % infill = skin volume × ρ + core volume × 0.2 ρ within 1 %.
+- **AT-PRT-4** A bracket printed standing up (layers across the bending stress) is flagged as failing at the layer
+  bond, the same bracket printed lying down by the skin; the card names the bed face that helps.
+- **AT-PRT-5** Hands-on: turn 3D printed on, change infill and the bed face, see the preview change, solve, read
+  the three checks (tests/human/simprint.mjs).
+
 ### 16.3 Benchmark set
 
 | Case | Quantity | Reference |
@@ -625,6 +698,7 @@ Documents without `studies` open as before. A document with studies opened and s
 | E-SIM-MEM | The study needs about {gb} GB, more than this browser allows. Use fewer passes or exclude bodies. |
 | E-SIM-DIVERGE | The solution did not converge. Check supports and connections. |
 | E-SIM-STOPPED | The solver stopped. The last finished pass is shown. |
+| E-SIM-PRINT | 3D printed needs a part of one body; turn it off for {what}. |
 | E-SIM-SHEET | Surface bodies are not analysed and were left out. |
 
 ### Appendix C. Mapping to existing code (for implementers)
