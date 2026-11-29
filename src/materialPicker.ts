@@ -129,16 +129,31 @@ export function pickMaterial(o: PickOptions = {}): Promise<Picked | undefined> {
   const saveForm = () => {
     const get = (k: string) => props.querySelector<HTMLInputElement>(`[data-f="${k}"]`)!.value.trim();
     const n = (k: string) => { const s = get(k).replace(",", "."); return s === "" ? undefined : Number(s); };
+    // A wrong value is said under its own field, which takes the focus (not in a toast that hides the field's name).
+    props.querySelectorAll(".mat-ferr").forEach(e => e.remove());
+    props.querySelectorAll("[data-f][aria-invalid]").forEach(e => { e.removeAttribute("aria-invalid"); e.removeAttribute("aria-describedby"); });
+    const bad = (k: string, msg: string) => {
+      const el = props.querySelector<HTMLInputElement>(`[data-f="${k}"]`)!;
+      const p = document.createElement("p");
+      p.className = "field-err mat-ferr";
+      p.id = `mat-err-${k}`;
+      p.setAttribute("role", "alert");
+      p.textContent = msg;
+      el.closest("label")!.after(p);
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", p.id);
+      el.focus();
+    };
     const m: Material = { name: get("name"), density: n("density") ?? NaN, cat: "custom", eq: get("eq") || undefined, color: get("color") };
-    if (!m.name) { toast(t("Give the material a name."), true); return; }
-    if (!(m.density > 0) || !isFinite(m.density)) { toast(t("Density must be a number greater than 0 g/cm³."), true); return; }
+    if (!m.name) { bad("name", t("Give the material a name.")); return; }
+    if (!(m.density > 0) || !isFinite(m.density)) { bad("density", t("Density must be a number greater than 0 g/cm³.")); return; }
     for (const k of MAT_NUMS) {
       const v = n(k);
       if (v === undefined) continue;
-      if (!isFinite(v) || (k !== "alpha" && v < 0) || (k === "nu" && v > 0.5) || (k === "emis" && !(v > 0 && v <= 1))) { toast(t("Check the value of {p}.", { p: t(MAT_PROPS.find(p => p[0] === k)![1]) }), true); return; }
+      if (!isFinite(v) || (k !== "alpha" && v < 0) || (k === "nu" && v > 0.5) || (k === "emis" && !(v > 0 && v <= 1))) { bad(k, t("Check the value of {p}.", { p: t(MAT_PROPS.find(p => p[0] === k)![1]) })); return; }
       m[k] = v;
     }
-    if (!saveCustom(m)) { toast(t("A library material already has this name. Choose another name."), true); return; }
+    if (!saveCustom(m)) { bad("name", t("A library material already has this name. Choose another name.")); return; }
     if (form?.old && form.old !== m.name) removeCustom(form.old);
     all = allMaterials();
     form = null;
@@ -201,6 +216,13 @@ export function pickMaterial(o: PickOptions = {}): Promise<Picked | undefined> {
       const el = e.target as HTMLInputElement;
       if (el.dataset.a === "file") { const f = el.files?.[0]; el.value = ""; if (f) void f.text().then(importText); return; }
       if (el.dataset.a === "colour") { colour = el.checked; try { localStorage.setItem(COLOUR_KEY, colour ? "1" : "0"); } catch { /* private mode */ } }
+    });
+    props.addEventListener("input", e => {
+      const el = (e.target as HTMLElement).closest<HTMLInputElement>("[data-f][aria-invalid]");
+      if (!el) return;
+      el.removeAttribute("aria-invalid");
+      el.removeAttribute("aria-describedby");
+      props.querySelector(`#mat-err-${el.dataset.f}`)?.remove();
     });
     dlg.addEventListener("click", e => {
       const a = (e.target as HTMLElement).closest<HTMLElement>("button[data-a]")?.dataset.a;

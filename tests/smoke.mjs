@@ -3849,6 +3849,14 @@ try {
     const camDir = await mp.evaluate(() => { const v = window.__sv.viewer; const d = v.camera.position.clone().sub(v.controls.target).normalize(); return [d.x, d.y, d.z].map(x => Math.round(x * 100) / 100); });
     const cbarGone = await mp.evaluate(() => !document.querySelector("#mc-cbar"));
     check(faceBar === "Sketch|Normal to|Edit sketch|Edit feature" && camDir.join() === "0,0,1" && cbarGone, `model 1.22: a flat face shows the context toolbar; Normal to turns the view (${faceBar}, ${camDir})`);
+    // 1.783: one Esc after a face pick clears Smart measure's result and the face's context bar together.
+    await mp.mouse.click(topF[0], topF[1]);
+    await mp.waitForTimeout(150);
+    const hadEsc = await mp.evaluate(() => !!window.__sv.state.live && !!document.querySelector("#mc-cbar"));
+    await mp.keyboard.press("Escape");
+    await mp.waitForTimeout(100);
+    const afterEsc = await mp.evaluate(() => ({ live: !!window.__sv.state.live, bar: !!document.querySelector("#mc-cbar") }));
+    check(hadEsc && !afterEsc.live && !afterEsc.bar, `model 1.784: one Esc clears the face pick's result and context bar (${hadEsc}, ${JSON.stringify(afterEsc)})`);
     await mp.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(1, -1, 0.8), false); v.fit(false); });
     const edgeP = await world([0, -30, 20]);
     await mp.mouse.click(edgeP[0], edgeP[1]);

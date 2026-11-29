@@ -40,6 +40,8 @@ test("material search: names, designations of other standards and Russian", () =
   assert.deepEqual(names("д16т"), ["Aluminium EN AW-2024 T3"]);
   assert.equal(names("сталь 45", ru)[0], "Steel C45 (normalized)");
   assert.equal(names("дуб", ru)[0], "Wood (oak)");
+  // Russian names are found in the English UI too (no translator passed)
+  assert.ok(names("латунь").some(n => n.startsWith("Brass")));
   assert.equal(names("s355")[0], "Steel S355J2");
   assert.equal(names("no such thing").length, 0);
 });

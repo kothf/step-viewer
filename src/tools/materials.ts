@@ -618,8 +618,9 @@ export function searchMaterials(list: Material[], query: string, tr: (s: string)
   const whole = norm(query);
   const scored: [Material, number][] = [];
   for (const m of list) {
-    const name = norm(m.name), loc = norm(tr(m.name)), eq = norm(m.eq ?? "");
-    const hay = `${name}|${loc}|${eq}`;
+    // The Russian name counts in either language: a grade is often known by it (Латунь, Сталь 45).
+    const name = norm(m.name), loc = norm(tr(m.name)), ru = norm(MATERIAL_RU[m.name] ?? ""), eq = norm(m.eq ?? "");
+    const hay = `${name}|${loc}|${ru}|${eq}`;
     if (!words.every(w => hay.includes(w))) continue;
     scored.push([m, name.startsWith(whole) || loc.startsWith(whole) ? 0 : name.includes(whole) || loc.includes(whole) ? 1 : eq.includes(whole) ? 2 : 3]);
   }
