@@ -6584,4 +6584,13 @@ export const RU: Record<string, string> = {
   "through still air": "через неподвижный воздух",
   "They do not touch: the heat crosses the still air between them": "Они не касаются: тепло проходит через неподвижный воздух между ними",
   "All the heat is made in the parts: the solve finds how much goes into the board, the air and the heatsinks.": "Всё тепло выделяется в деталях: расчёт сам находит, сколько уходит в плату, в воздух и в радиаторы.",
+  "Solve the study first: a probe reads its results.": "Сначала решите исследование: проба читает его результаты.",
+  "Mode shapes have no scale: probes read static and thermal results.": "У форм колебаний нет масштаба: пробы читают статические и тепловые результаты.",
+  "click the model to pin the temperature at a point": "щёлкните по модели, чтобы закрепить температуру в точке",
+  "click the model to pin the plotted value at a point": "щёлкните по модели, чтобы закрепить значение в точке",
+  "Solve the study first": "Сначала решите исследование",
+  "Mode shapes have no values to read": "У форм колебаний нет значений для чтения",
+  "Click the result plot to read the temperature at a point": "Щёлкните по эпюре результата, чтобы узнать температуру в точке",
+  "Click the result plot to read the stress, displacement or safety factor at a point": "Щёлкните по эпюре результата, чтобы узнать напряжение, перемещение или запас прочности в точке",
+  "Esc to end": "Esc — завершить",
 };

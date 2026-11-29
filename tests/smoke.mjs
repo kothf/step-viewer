@@ -16672,6 +16672,22 @@ try {
     const prOff = (await sim()).probing;
     check(pr.s.probing && pr.s.probes.length === 1 && Math.abs(pr.s.probes[0] / (0.354 * r1.maxU) - 1) < 0.06 && /^0[.,]1\d* mm$/.test(pr.label) && pr.clear && !prOff && !!(await sim()).study,
       `sim 1.609: a probe pins the plotted value at the clicked point; Esc ends probing (${JSON.stringify({ probes: pr.s.probes, tip: r1.maxU, label: pr.label, clear: pr.clear, prOff })})`);
+    // 1.780: the Simulation bar's Probe (beside Results) does the same: pressed while on, the value follows the pointer before a click pins it.
+    await mp.click("#cm-t-simulation");
+    await simCmd(mp, "probe");
+    p = await at("f1:end");
+    await mp.mouse.move(p.x + 3, p.y + 2);
+    await mp.waitForTimeout(150);
+    const bp = await mp.evaluate(() => ({ pressed: document.querySelector('#sim-tools [data-s="probe"]')?.getAttribute("aria-pressed"), hover: (() => { const h = document.querySelector("#sim-hoverval"); return h && !h.hidden ? h.textContent : ""; })() }));
+    await mp.mouse.click(p.x + 3, p.y + 2);
+    await mp.waitForTimeout(150);
+    const bpN = (await sim()).probes.length;
+    await mp.click('#sim-probes [data-rm="1"]');
+    await mp.keyboard.press("Escape");
+    await mp.waitForTimeout(100);
+    const bpOff = await mp.evaluate(() => ({ pressed: document.querySelector('#sim-tools [data-s="probe"]')?.getAttribute("aria-pressed"), hover: !!document.querySelector("#sim-hoverval:not([hidden])"), n: window.__sv.sim.state().probes.length }));
+    check(bp.pressed === "true" && /mm$/.test(bp.hover) && bpN === 2 && bpOff.pressed === "false" && !bpOff.hover && bpOff.n === 1,
+      `sim 1.780: the bar's Probe turns probing on, shows the value under the pointer, pins it on a click; × removes it and Esc ends probing (${JSON.stringify({ bp, bpN, bpOff })})`);
     // Report: the Simulation tab's Report asks for the format; the web page carries the set-up, the results, three pictures and the statement; the PDF opens.
     await mp.click("#cm-t-simulation");
     await mp.click('#sim-tools [data-s="report"]');

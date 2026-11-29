@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.780.0] - 2026-11-29
+
+### Added
+- **Probe** on the Simulation bar, beside Results, in both thermal and structural studies: click it, then point at the result plot. The value under the pointer (temperature, stress, displacement or whatever the plot shows) follows it before you click; a click pins it as a label on the model, listed in the Study tab with its place. × on a label removes it, Esc or Probe again ends probing. The button is off until the study is solved and says why. The plot is shown first when it was hidden.
+- Hands-on test of the probe in thermal and structural studies in `tests/human/simprobe.mjs`.
+
 ## [1.779.0] - 2026-11-28
 
 ### Added
@@ -5217,7 +5223,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.779.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.780.0...HEAD
+[1.780.0]: https://github.com/kothf/step-viewer/compare/v1.779.0...v1.780.0
 [1.779.0]: https://github.com/kothf/step-viewer/compare/v1.778.0...v1.779.0
 [1.778.0]: https://github.com/kothf/step-viewer/compare/v1.777.0...v1.778.0
 [1.777.0]: https://github.com/kothf/step-viewer/compare/v1.776.0...v1.777.0
