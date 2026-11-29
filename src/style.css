@@ -1534,6 +1534,8 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .mat-f { display: grid; grid-template-columns: minmax(0, 1fr) 96px 62px; align-items: center; gap: 6px; margin: 4px 0; font-size: var(--fs-caption); }
 .mat-f input { width: 100%; min-width: 0; }
 .mat-f input[type=color] { padding: 0; height: 26px; }
+.mat-ferr { margin: -2px 0 6px; }
+.mat-f input[aria-invalid=true] { border-color: var(--danger); }
 .mat-foot { margin-top: 10px; flex-wrap: wrap; }
 .mat-gap { flex: 1; }
 .pm-mat { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -4927,6 +4927,7 @@ export const RU: Record<string, string> = {
   "Some bodies have no moments of inertia; only their mass is counted.": "У некоторых тел нет моментов инерции; учтена только их масса.",
   "Each part uses its own material; parts without one use {d} g/cm³.": "У каждой детали свой материал; для деталей без материала взято {d} г/см³.",
   "The density is 0, so there is no mass.": "Плотность равна 0, поэтому массы нет.",
+  "The part has no material, so the mass uses {d} g/cm³. Choose one with Material….": "У детали нет материала, поэтому масса посчитана с плотностью {d} г/см³. Выберите материал кнопкой «Материал…».",
   "Whole model ({n} parts)": "Вся модель ({n} деталь)|Вся модель ({n} детали)|Вся модель ({n} деталей)",
   "{n} selected parts": "Выбрана {n} деталь|Выбрано {n} детали|Выбрано {n} деталей",
   "Mass properties copied": "Массовые характеристики скопированы",

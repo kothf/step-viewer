@@ -3864,6 +3864,8 @@ function massView(): MassView | null {
   if (run.c.partial) notes.push(t("Some bodies have no moments of inertia; only their mass is counted."));
   if (run.perPart) notes.push(t("Each part uses its own material; parts without one use {d} g/cm³.", { d: run.density }));
   if (run.c.mass <= 0) notes.push(t("The density is 0, so there is no mass."));
+  // A part without a material still weighs something: say which density that is, so it is not taken for the part's own.
+  if (modeller.active && !asm.active && run.whole && !modeller.partMaterial()) notes.unshift(t("The part has no material, so the mass uses {d} g/cm³. Choose one with Material….", { d: run.density }));
   return {
     rep: massReport(run.c, frameOf(f)),
     scope: run.whole ? t("Whole model ({n} parts)", { n: run.n }) : t("{n} selected parts", { n: run.n }),
