@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.782.0] - 2026-11-29
+
+### Fixed
+- Transient thermal: while a warm-up solves, the status line counted the steady passes before it as "Pass 1 of 3" and then "Pass 1 of 2". It now says "of 2" throughout (a warm-up runs at most two steady passes first), and a warm-up with no heat load starts with "Stepping in time…".
+
+### Added
+- Hands-on test of transient studies of assemblies in `tests/human/transientasm.mjs`: a steel block heated beside a copper one lags behind with a curve each, and a component material with no specific heat is named in the message. The amp board's one-hour warm-up takes about 18 s in the browser.
+
 ## [1.781.0] - 2026-11-29
 
 ### Added
@@ -5238,7 +5246,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.781.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.782.0...HEAD
+[1.782.0]: https://github.com/kothf/step-viewer/compare/v1.781.0...v1.782.0
 [1.781.0]: https://github.com/kothf/step-viewer/compare/v1.780.0...v1.781.0
 [1.780.0]: https://github.com/kothf/step-viewer/compare/v1.779.0...v1.780.0
 [1.779.0]: https://github.com/kothf/step-viewer/compare/v1.778.0...v1.779.0

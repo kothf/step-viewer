@@ -1827,7 +1827,9 @@ export class SimController {
       const run = runs[ci], setup = run.setup, pre = run.c ? `${run.c.name}: ` : "";
       const mine: PassResult[] = run.c ? [] : res.passes;
       if (run.c) { res.cases!.push({ id: run.c.id, name: run.c.name, passes: mine, job: 0 }); res.passes = mine; this.caseSel = ci; this.errorIn = run.c.name; this.hot = null; }
-      this.progress = pre + t("Pass {n} of {m}…", { n: 1, m: total });
+      // a warm-up runs at most 2 steady passes before it steps in time (run.ts runTransient), none without heat
+      const shown = transient ? Math.min(2, total) : total;
+      this.progress = transient && !st.loads.length ? t("Stepping in time…") : pre + t("Pass {n} of {m}…", { n: 1, m: shown });
       this.renderAll();
       await this.client.solve({
         body: geo, problem: { fixed: [], loads: [], problems: [], supportIds: [] }, passes: total, energyTol: st.settings.energyTol, pos: mesh.pos, nrm: mesh.nrm, ...(memLimit() ? { memory: memLimit() } : {}),
@@ -1839,7 +1841,7 @@ export class SimController {
         res.ms = performance.now() - t0;
         this.res = res;
         this.plot.on = true;
-        if (!p.done) this.progress = transient && (p.pass >= Math.min(2, total) || !st.loads.length) ? t("Stepping in time…") : pre + t("Pass {n} of {m}…", { n: p.pass + 1, m: total });
+        if (!p.done) this.progress = transient && (p.pass >= Math.min(2, total) || !st.loads.length) ? t("Stepping in time…") : pre + t("Pass {n} of {m}…", { n: p.pass + 1, m: shown });
         if (p.transient) this.useFrame(res, p.transient.times.length - 1);
         this.showPlot();
         this.renderAll();
