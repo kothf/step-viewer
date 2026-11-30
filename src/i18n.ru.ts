@@ -6103,6 +6103,8 @@ export const RU: Record<string, string> = {
   "Show where it is": "Показать, где она",
   "Export deformed shape": "Экспорт деформированной формы",
   "These results are from before the change.": "Эти результаты получены до изменения.",
+  "A part made of several bodies is one row: the material is its most stressed body's, the results its highest.": "Деталь из нескольких тел занимает одну строку: материал её самого нагруженного тела, результаты — наибольшие.",
+  "A part made of several bodies is one row: the material is its hottest body's, the temperatures its highest.": "Деталь из нескольких тел занимает одну строку: материал её самого горячего тела, температуры — наибольшие.",
   "Start a thermal study first": "Сначала создайте тепловое исследование",
   "Start a structural study first": "Сначала создайте прочностное исследование",
   "A thermal study finds the temperatures of the assembly and where its heat goes.": "Тепловое исследование находит температуры сборки и пути отвода её тепла.",

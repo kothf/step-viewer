@@ -35,7 +35,7 @@ import type { Connection } from "./connect";
 import { boltCheck } from "./bolts";
 import { DEFAULT_CLASS, PROPERTY_CLASSES, proofStress } from "../asm/fasteners";
 import { hotCsv, loadBalance, stlBytes, thermalHotCsv } from "./exports";
-import { aloneIndex, isoIndex, componentRows, moveWithParts, vertexParts, withoutParts, type CompRow } from "./comps";
+import { aloneIndex, isoIndex, componentRows, moveWithParts, vertexParts, withoutParts, partGroups, partContacts, type CompRow } from "./comps";
 import { meshArea, plotTarget, refineMesh, type PlotMesh } from "./plotmesh";
 import { locate, probeCsv, valueAt, type Located } from "./probes";
 import { hotSpots, thermalHotSpots, type HotSpot, type ThermalHot } from "./hotspots";
@@ -4314,12 +4314,20 @@ export class SimController {
   }
 
   /** The report's table of the materials bodies have of their own (nothing when no body has one). */
+  /** Report: each component's solids as one part (`comps.ts` `partGroups`). */
+  private partGroups(score: (d: number) => number) { return partGroups(this.res?.comps ?? [], score); }
+
+  /** Report: contacts between parts (`comps.ts` `partContacts`). */
+  private partContacts<C extends { a: number; b: number; area: number }>(cs: C[], add: (into: C, c: C, flip: boolean) => void): C[] { return partContacts(this.res?.comps ?? [], cs, add); }
+
   private bodyMatBlocks(doc: SimDoc, blocks: ReportBlock[]) {
     const res = this.res;
     this.connBlocks(blocks);
     if (res?.comps) {
       // an assembly: its components with their materials, and the pairs joined
-      blocks.push({ kind: "table", widths: [4, 4, 2], rows: [[t("Components"), t("Material"), t("Yield strength")], ...res.comps.map((c, i) => [c.name, `${res.bodyMats?.[i]?.name ?? ""}${res.bodyMats?.[i]?.rigid ? ` (${t("Rigid").toLowerCase()})` : ""}`, res.bodyMats?.[i]?.sy ? `${sig(res.bodyMats[i].sy)} MPa` : "–"])] });
+      const cr = this.compRows(), vmOf = (d: number) => cr.find(x => x.d === d)?.maxVm ?? -Infinity, parts = this.partGroups(vmOf), several = parts.some(g => g.ds.length > 1), pname = (d: number) => parts.find(g => g.ds.includes(d))?.name ?? res.comps?.[d]?.name ?? "";
+      blocks.push({ kind: "table", widths: [4, 4, 2], rows: [[t("Components"), t("Material"), t("Yield strength")], ...parts.map(({ name, top: i }) => [name, `${res.bodyMats?.[i]?.name ?? ""}${res.bodyMats?.[i]?.rigid ? ` (${t("Rigid").toLowerCase()})` : ""}`, res.bodyMats?.[i]?.sy ? `${sig(res.bodyMats[i].sy)} MPa` : "–"])] });
+      if (several) blocks.push({ kind: "p", muted: true, text: t("A part made of several bodies is one row: the material is its most stressed body's, the results its highest.") });
       const asBolt = new Set((res.bolts ?? []).flatMap(b => b.members)), left = (res.off ?? []).filter(id => !asBolt.has(id));
       if (left.length) { const cs = this.host.comps(); blocks.push({ kind: "p", text: `${t("Left out of the study")}: ${left.map(id => cs.find(c => c.id === id)?.name ?? id).join(", ")}` }); }
       const br = this.boltRows();
@@ -4342,18 +4350,26 @@ export class SimController {
           ...wr.map(x => [x.name, sig(x.length), trim(x.throat), sig(x.force), sig(x.peak), sig(x.stress)])] });
         blocks.push({ kind: "p", text: t(WELD_RESULT_NOTE) });
       }
-      const cs = res.passes.at(-1)?.contacts ?? [];
+      const cs = this.partContacts(res.passes.at(-1)?.contacts ?? [], (w, c, flip) => {
+        const f = flip ? -1 : 1;
+        if (w.force && c.force) w.force = [0, 1, 2].map(j => w.force![j] + f * c.force![j]) as [number, number, number];
+        w.moment = undefined; // each piece's moment is about its own centre: no one sum
+      });
       if (cs.length) {
         blocks.push({ kind: "h", text: t("Connections") });
         const v3 = (v: number[] | undefined, k: number) => (v ? `${sig(Math.hypot(v[0], v[1], v[2]) * k)} (${v.map(x => sig(x * k)).join(", ")})` : "–");
-        blocks.push({ kind: "table", widths: [4, 1.5, 3, 3, 1.5], rows: [[t("Components"), `${t("Area")}, mm²`, `${t("Force")}, N`, `${t("Moment")}, N·m`, t("Type")], ...cs.map(c => [`${res.comps![c.a]?.name ?? ""} – ${res.comps![c.b]?.name ?? ""}`, sig(c.area), v3(c.force, 1), v3(c.moment, 1e-3), t(c.type === "sliding" ? "Sliding" : c.type === "adhesive" ? "Adhesive" : "Bonded")])] });
+        blocks.push({ kind: "table", widths: [4, 1.5, 3, 3, 1.5], rows: [[t("Components"), `${t("Area")}, mm²`, `${t("Force")}, N`, `${t("Moment")}, N·m`, t("Type")], ...cs.map(c => [`${pname(c.a)} – ${pname(c.b)}`, sig(c.area), v3(c.force, 1), v3(c.moment, 1e-3), t(c.type === "sliding" ? "Sliding" : c.type === "adhesive" ? "Adhesive" : "Bonded")])] });
         blocks.push({ kind: "p", text: t("Force: what the first component passes to the second. Moment: about the centre of the contact.") });
       }
-      const rows = this.compRows();
-      if (rows.length > 1) {
-        const uf = UNITS[units.current].f;
+      if (cr.length > 1 && parts.length > 1) {
+        const uf = UNITS[units.current].f, row = (d: number) => cr.find(x => x.d === d);
         blocks.push({ kind: "h", text: t("By component") });
-        blocks.push({ kind: "table", widths: [4, 2, 2, 2], rows: [[t("Component"), `${t("von Mises stress")}, MPa`, `${t("Displacement")}, ${units.current}`, t("Lowest safety factor (yield)")], ...rows.map(x => [res.comps![x.d].name, res.bodyMats?.[x.d]?.rigid ? t("Rigid").toLowerCase() : sig(x.maxVm), sig(x.maxU * uf), x.sf == null ? "–" : sig(x.sf)])] });
+        blocks.push({ kind: "table", widths: [4, 2, 2, 2], rows: [[t("Component"), `${t("von Mises stress")}, MPa`, `${t("Displacement")}, ${units.current}`, t("Lowest safety factor (yield)")], ...parts.flatMap(g => {
+          const xs = g.ds.map(row).filter((x): x is CompRow => !!x);
+          if (!xs.length) return [];
+          const rigid = g.ds.every(d => res.bodyMats?.[d]?.rigid), sfs = xs.map(x => x.sf).filter((x): x is number => x != null);
+          return [[g.name, rigid ? t("Rigid").toLowerCase() : sig(Math.max(...xs.map(x => x.maxVm))), sig(Math.max(...xs.map(x => x.maxU)) * uf), sfs.length ? sig(Math.min(...sfs)) : "–"]];
+        })] });
       }
       return;
     }
@@ -4605,9 +4621,11 @@ export class SimController {
     const on = (it: StudySupport | StudyLoad) => ((it.type === "heat" && it.body) || it.type === "vheat" ? (res.comps ? t("whole component") : t("whole body")) : this.pickText(it));
     kv([[t("Document"), doc.name], [t("Study"), st.name], [t("Kind"), st.settings.transient ? t("Transient thermal") : t("Thermal")], [t("Ambient temperature"), `${sig(st.settings.ambient ?? DEFAULT_AMBIENT)} °C`], [t("Enclosure"), `${t(ENCLOSURES.find(x => x.id === (st.settings.enclosure ?? "open"))?.label ?? "Custom")} (${sig(enclosureFactor(st.settings))})`], [t("Passes"), `${res.passes.length} / ${Math.min(THERMAL_PASSES, st.settings.passes)}`],
       ...(res.comps ? [] : [[t("Material"), m?.name ?? "–"], [t("Thermal conductivity"), `${sig(m?.k ?? 0)} W/(m·K)`]])]);
+    const parts = this.partGroups(d => T.comps?.[d]?.max ?? -Infinity), pname = (d: number) => parts.find(g => g.ds.includes(d))?.name ?? res.comps?.[d]?.name ?? "";
     if (res.comps && res.bodyMats) {
       blocks.push({ kind: "h", text: t("Components") });
-      blocks.push({ kind: "table", widths: [3, 3, 2], rows: [[t("Component"), t("Material"), `${t("Thermal conductivity")}, W/(m·K)`], ...res.comps.map((c, i) => [c.name, res.bodyMats![i]?.name ?? "–", res.bodyMats![i]?.kz ? `${sig(res.bodyMats![i].k ?? 0)} / ${sig(res.bodyMats![i].kz!)}` : sig(res.bodyMats![i]?.k ?? 0)])] });
+      blocks.push({ kind: "table", widths: [3, 3, 2], rows: [[t("Component"), t("Material"), `${t("Thermal conductivity")}, W/(m·K)`], ...parts.map(({ name, top: i }) => [name, res.bodyMats![i]?.name ?? "–", res.bodyMats![i]?.kz ? `${sig(res.bodyMats![i].k ?? 0)} / ${sig(res.bodyMats![i].kz!)}` : sig(res.bodyMats![i]?.k ?? 0)])] });
+      if (parts.some(g => g.ds.length > 1)) blocks.push({ kind: "p", muted: true, text: t("A part made of several bodies is one row: the material is its hottest body's, the temperatures its highest.") });
     }
     blocks.push({ kind: "h", text: t("Heat sources") });
     if (!st.loads.length) blocks.push({ kind: "p", text: t("None.") });
@@ -4643,12 +4661,12 @@ export class SimController {
       blocks.push({ kind: "h", text: t("Radiation between faces") });
       blocks.push({ kind: "table", widths: [3, 2, 2, 3], rows: [[t("Name"), t("View factor"), `${t("Heat")}, W`, `${t("Mean temperatures")}, °C`], ...T.exchanges.map((x, i) => [this.nameOf(res.xids?.[i] ?? ""), sig(x.f), sig(x.heat), Number.isFinite(x.ta) ? `${sig(x.ta)} → ${sig(x.tb)}` : "–"])] });
     }
-    if (res.comps && T.comps) blocks.push({ kind: "table", widths: [3, 2, 2, 2], rows: [[t("Component"), `${t("Max")}, °C`, `${t("Mean")}, °C`, `${t("Heat")}, W`], ...T.comps.map((c, i) => [res.comps![i]?.name ?? "", sig(c.max), sig(c.mean), c.power ? sig(c.power) : "–"])] });
-    if (res.comps && T.comps && T.comps.length > 1 && T.comps.every(c => c.conv !== undefined)) {
+    if (res.comps && T.comps) blocks.push({ kind: "table", widths: [3, 2, 2, 2], rows: [[t("Component"), `${t("Max")}, °C`, `${t("Mean")}, °C`, `${t("Heat")}, W`], ...parts.map(g => { const c = T.comps![g.top], p = g.ds.reduce((a, d) => a + (T.comps![d]?.power ?? 0), 0); return [g.name, sig(c?.max ?? NaN), sig(c?.mean ?? NaN), p ? sig(p) : "–"]; })] });
+    if (res.comps && T.comps && parts.length > 1 && T.comps.every(c => c.conv !== undefined)) {
       const held = T.comps.some(c => Math.abs(c.held!) > 1e-9), w = (v: number) => sig(v).replace("-", "−");
       blocks.push({ kind: "h", text: t("Where the heat goes") });
       blocks.push({ kind: "table", widths: held ? [3, 2, 2, 2, 2] : [3, 2, 2, 2], rows: [[t("Component"), `${t("Air")}, W`, `${t("Radiation")}, W`, ...(held ? [`${t("Fixed T")}, W`] : []), `${t("Neighbours")}, W`],
-        ...T.comps.map((c, i) => [res.comps![i]?.name ?? "", w(c.conv!), w(c.rad!), ...(held ? [w(c.held!)] : []), w(c.cond!)])] });
+        ...parts.map(g => { const sum = (k: "conv" | "rad" | "held" | "cond") => g.ds.reduce((a, d) => a + (T.comps![d]?.[k] ?? 0), 0); return [g.name, w(sum("conv")), w(sum("rad")), ...(held ? [w(sum("held"))] : []), w(sum("cond"))]; })] });
     }
     const pts = this.partTempRows(res);
     if (pts.length) {
@@ -4657,10 +4675,11 @@ export class SimController {
       blocks.push({ kind: "table", widths: life ? [3, 2, 2, 2, 2] : [3, 2, 2, 2], rows: [[t("Part"), "°C", t("Kind"), `${t("Limit")}, °C`, ...(life ? [`${t("Life")}, h`] : [])], ...pts.map(x => [x.name, sig(x.t), (x.kind === "junction" ? t("Junction") : x.kind === "case" ? t("Case") : t("Body")) + (x.caseOnly ? "*" : ""), x.limit === undefined ? "–" : sig(x.limit), ...(life ? [x.life === undefined ? "–" : hours(x.life)] : [])])] });
       if (pts.some(x => x.caseOnly)) blocks.push({ kind: "p", text: t("* Case temperature only: type the part's Rjc (junction to case, K/W) in the Parts table of the package heat load to get its junction temperature.") });
     }
-    if (res.comps && T.contacts?.length) {
+    const tcs = res.comps ? this.partContacts(T.contacts ?? [], (w, c, flip) => { w.heat += flip ? -c.heat : c.heat; if (Math.abs(c.ta - c.tb) > Math.abs(w.ta - w.tb)) { w.ta = flip ? c.tb : c.ta; w.tb = flip ? c.ta : c.tb; } if (w.type !== c.type) w.type = "resistance"; }) : [];
+    if (tcs.length) {
       blocks.push({ kind: "h", text: t("Connections") });
       blocks.push({ kind: "table", widths: [4, 2, 2, 2, 2], rows: [[t("Components"), t("Contact"), `${t("Area")}, mm²`, `${t("Heat")}, W`, "ΔT, °C"],
-        ...T.contacts.map(c => [`${res.comps![c.a]?.name ?? ""} – ${res.comps![c.b]?.name ?? ""}`, t(c.type === "perfect" ? "Perfect" : c.type === "air" ? "Still air" : "Pad or contact resistance"), sig(c.area), sig(Math.abs(c.heat)), pct(Math.abs(c.ta - c.tb))])] });
+        ...tcs.map(c => [`${pname(c.a)} – ${pname(c.b)}`, t(c.type === "perfect" ? "Perfect" : c.type === "air" ? "Still air" : "Pad or contact resistance"), sig(c.area), sig(Math.abs(c.heat)), pct(Math.abs(c.ta - c.tb))])] });
     }
     const paths = this.heatPaths(res);
     if (paths.length) {
