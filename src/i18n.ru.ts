@@ -5668,6 +5668,8 @@ export const RU: Record<string, string> = {
   "One pass only: no convergence check.": "Только один проход: сходимость не проверялась.",
   "Click cylindrical faces on the model": "Укажите цилиндрические грани на модели",
   "Click faces on the model": "Укажите грани на модели",
+  "Click them on the model": "Укажите их на модели",
+  "On the model": "На модели",
   "Free to slide along the axis": "Свободно скользит вдоль оси",
   "Held directions": "Закреплённые направления",
   "Use it on flat faces, or as a symmetry plane.": "Применяйте к плоским граням или как плоскость симметрии.",

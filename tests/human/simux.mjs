@@ -54,6 +54,8 @@ await pg.click('#sim-tree .sim-todo [data-c="fixed"]');
 await pg.waitForSelector("#sim-pm .pm-ok");
 await snap(pg, "fixed-panel");
 console.log("PM-FIXED", await text("#sim-pm"));
+const pmf = await pg.evaluate(() => { const g = [...document.querySelectorAll("#sim-pm .pm-group")].find(x => x.querySelector('[data-k="on"]')); return { legend: g?.querySelector("legend")?.textContent ?? "", box: g?.querySelector(".sim-faces")?.textContent ?? "" }; });
+check("UX-14", pmf.legend === "On the model" && pmf.box === "Click them on the model", "Support panel: Faces is said once, in the Holds choice", pmf);
 await clickAt(pg, await screenOf(pg, [box[3], cy, cz]));
 await snap(pg, "fixed-picked");
 await pg.click("#sim-pm .pm-ok");
@@ -70,6 +72,8 @@ await pg.click("#sim-pm .pm-ok");
 await idle(pg);
 await snap(pg, "ready");
 console.log("TREE-READY", await text("#sim-tree"));
+const rows = await pg.evaluate(() => [...document.querySelectorAll("#sim-tree .sim-row")].map(r => { const n = r.querySelector(".sim-name").getBoundingClientRect(), m = r.querySelector(".sim-meta").getBoundingClientRect(); return { below: m.top >= n.bottom - 1, nameH: Math.round(n.height) }; }));
+check("UX-15", rows.length >= 2 && rows.every(r => r.below && r.nameH < 30), "Item rows: the name on one line, what it acts on below it", rows);
 await pg.click('#sim-tools [data-s="solve"]');
 await pg.waitForTimeout(1500);
 await snap(pg, "solving");
@@ -104,6 +108,10 @@ for (const w of [1280, 1024]) {
   await snap(pg, `w${w}`);
   const over = await pg.evaluate(() => { const b = document.querySelector("#sim-tools"); return b ? b.scrollWidth - b.clientWidth : 0; });
   console.log("BAR-OVERFLOW", w, over);
+  if (w === 1024) {
+    const kept = await pg.evaluate(() => ({ icons: document.querySelector("#cm")?.classList.contains("cm-icons"), solve: getComputedStyle(document.querySelector('#sim-tools [data-s="solve"] .mc-l')).display, newb: getComputedStyle(document.querySelector('#sim-tools [data-s="new"] .mc-l')).display, force: getComputedStyle(document.querySelector('#sim-tools [data-s="force"] .mc-l')).display }));
+    check("UX-16", over <= 1 && (!kept.icons || (kept.solve !== "none" && kept.newb !== "none")), "1024 px: when the bar drops labels, New study and Solve keep theirs and nothing scrolls", { over, ...kept });
+  }
 }
 await pg.setViewportSize({ width: 1440, height: 900 });
 
