@@ -19039,7 +19039,7 @@ try {
   }
 
   // --- radiation between faces 1.666 (FRS-thermal FR-TBC-007): heat crossing a gap only by radiation ---
-  if (inShard(3)) {
+  if (inShard(5)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const ap = await ctx.newPage();
     ap.on("pageerror", e => errors.push(e.message));
@@ -19410,7 +19410,7 @@ try {
   }
 
   // --- insulated faces and power by an expression 1.691 (FRS-thermal FR-TBC-002, FR-TLOAD-005) ---
-  if (inShard(3)) {
+  if (inShard(5)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const ip = await ctx.newPage();
     ip.on("pageerror", e => errors.push(e.message));
