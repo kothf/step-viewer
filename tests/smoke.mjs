@@ -17808,7 +17808,17 @@ try {
     await sp.click('#sim-tools [data-s="solve"]');
     await sp.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && (s.done || s.error); }, null, { timeout: 240000 });
     const res = await sp.evaluate(() => { const s = window.__sv.sim.state(); return { error: s.error, max: s.thermal?.max }; });
+    await sp.evaluate(() => window.__sv.model.store.undo());
+    await sp.click("#lang-btn");
+    await sp.waitForTimeout(400);
+    const ru = await sp.evaluate(() => document.querySelector('#sim-tree [data-v="surround"]')?.textContent ?? "");
+    await sp.click("#lang-btn");
+    check(box0.shown && /no way out/.test(box0.text) && box0.room.length === 0 && box0.notes === 1 && after.room.length === 3 && JSON.stringify(after.sup) === JSON.stringify([["conv", true, true, null], ["rad", true, false, 0.9]]) && !after.shown
+      && !res.error && res.max > 25 && res.max < 200 && /Окружение не задано/.test(ru) && /Добавить окружение/.test(ru),
+      `thermal 1.762/1.789: a thermal study with only a heat source offers Add surroundings in one empty-state line, with no ambient, enclosure or down yet; the button adds still air and radiation on every open surface, the room's settings appear, and it solves (${JSON.stringify({ box0, after, res, ru })})`);
     // 1.789: every section folds from its heading, stays folded through a redraw, and opens again
+    await sp.evaluate(() => window.__sv.model.store.redo());
+    await sp.waitForTimeout(300);
     const fold = async () => sp.evaluate(() => { const b = document.querySelector("#sim-tree .sim-cool .sim-fold"); return { exp: b?.getAttribute("aria-expanded"), hidden: document.querySelector("#sim-tree .sim-cool .sim-sec-b")?.hidden, n: b?.dataset.n, all: document.querySelectorAll("#sim-tree > .sim-sec > h4 > .sim-fold").length, secs: document.querySelectorAll("#sim-tree > .sim-sec").length }; });
     const f0 = await fold();
     await sp.click("#sim-tree .sim-cool .sim-fold");
@@ -17823,14 +17833,6 @@ try {
     const f2 = await fold();
     check(f0.exp === "true" && !f0.hidden && f0.n === "2" && f0.all === f0.secs && f0.all >= 4 && f1.exp === "false" && f1.hidden === true && f2.exp === "true" && !f2.hidden,
       `sim 1.789: the study's sections fold from their headings (count shown), stay folded after a redraw and open with the keyboard (${JSON.stringify({ f0, f1, f2 })})`);
-    await sp.evaluate(() => window.__sv.model.store.undo());
-    await sp.click("#lang-btn");
-    await sp.waitForTimeout(400);
-    const ru = await sp.evaluate(() => document.querySelector('#sim-tree [data-v="surround"]')?.textContent ?? "");
-    await sp.click("#lang-btn");
-    check(box0.shown && /no way out/.test(box0.text) && box0.room.length === 0 && box0.notes === 1 && after.room.length === 3 && JSON.stringify(after.sup) === JSON.stringify([["conv", true, true, null], ["rad", true, false, 0.9]]) && !after.shown
-      && !res.error && res.max > 25 && res.max < 200 && /Окружение не задано/.test(ru) && /Добавить окружение/.test(ru),
-      `thermal 1.762/1.789: a thermal study with only a heat source offers Add surroundings in one empty-state line, with no ambient, enclosure or down yet; the button adds still air and radiation on every open surface, the room's settings appear, and it solves (${JSON.stringify({ box0, after, res, ru })})`);
     await ctx.close();
   }
 
