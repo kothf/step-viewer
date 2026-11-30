@@ -1,7 +1,7 @@
 // Insert part in place (FR-ASM-031): names, empty parts left out, the new part saved as its own file.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BAD_FILE_CHARS, hasContent, nextPartName } from "../../src/asm/inPlace";
+import { asmCtxMark, BAD_FILE_CHARS, hasContent, nextPartName } from "../../src/asm/inPlace";
 import { memDir, writeRefs, type RefBase } from "../../src/asm/refs";
 import { newPart } from "../../src/model/doc";
 import { IDENTITY } from "../../src/asm/math";
@@ -36,4 +36,18 @@ test("a part made in place is written beside the assembly as its own file", asyn
   const r = await writeRefs(doc, dir, base, "test", "", "A.mcadasm");
   assert.ok(dir.files.has("Part1.mcadprt"));
   assert.equal(r.doc.parts.k2.link?.path, "Part1.mcadprt");
+});
+
+test("the assembly tree marks a part made in context: in, locked or out of context", () => {
+  const pd = newPart("Lid");
+  const has = (id: string) => ({ c_plate: "Plate<1>" } as Record<string, string>)[id];
+  assert.equal(asmCtxMark(pd, "c_new", has), null);
+  const sk: SketchFeature = { id: "s", type: "sketch", name: "Sketch1", plane: { ctx: { comp: "c_plate", face: "f1:end", host: "c_new", p: [0, 0, 10], n: [0, 0, 1] } }, ents: [], rels: [], dims: [] };
+  pd.features.push(sk);
+  assert.deepEqual(asmCtxMark(pd, "c_new", has), { kind: "in", names: ["Plate<1>"] });
+  (sk.plane as { ctx: { locked?: boolean } }).ctx.locked = true;
+  assert.equal(asmCtxMark(pd, "c_new", has)?.kind, "locked");
+  // Another instance of the part (made in context of c_new), or the referenced component gone: out of context.
+  assert.equal(asmCtxMark(pd, "c_other", has)?.kind, "out");
+  assert.equal(asmCtxMark(pd, "c_new", () => undefined)?.kind, "out");
 });

@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.794.0] - 2026-11-30
+
+### Added
+
+- Insert part in place: the panel has Top (XY), Front (XZ) and Right (YZ) buttons that start the new part's first sketch on a plane of the assembly origin, so a part can be made in place in an empty assembly or away from any face.
+- The assembly tree marks a part made in context like other CAD apps do: -> in context, ->* when its references are locked, ->? when one points outside this assembly or to a component that is gone. Hovering the mark names the components it references.
+
 ## [1.793.0] - 2026-11-30
 
 ### Changed
@@ -5364,7 +5371,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.793.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.794.0...HEAD
+[1.794.0]: https://github.com/kothf/step-viewer/compare/v1.793.0...v1.794.0
 [1.793.0]: https://github.com/kothf/step-viewer/compare/v1.792.0...v1.793.0
 [1.792.0]: https://github.com/kothf/step-viewer/compare/v1.791.0...v1.792.0
 [1.791.0]: https://github.com/kothf/step-viewer/compare/v1.790.0...v1.791.0
