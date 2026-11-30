@@ -113,3 +113,27 @@ export function moveWithParts(arr: Float32Array, partOf: ArrayLike<number>, tfs:
     arr[q + 2] = m[2] * x + m[6] * y + m[10] * z + w * m[14];
   }
 }
+
+/** A report's row per part: the solids of each component (keys `<comp>` or `<comp>#<solid>`, named "Name (k)" when there are several) as one part, in the order they first come; `top` = the solid `score` rates highest, which stands for the part. */
+export function partGroups(comps: { key: string; name: string }[], score: (d: number) => number): { key: string; name: string; ds: number[]; top: number }[] {
+  const by = new Map<string, number[]>(), part = (k: string) => k.replace(/#.*$/, "");
+  comps.forEach((c, d) => { const k = part(c.key); by.set(k, [...(by.get(k) ?? []), d]); });
+  return [...by].map(([key, ds]) => {
+    const top = ds.reduce((a, d) => (score(d) > score(a) ? d : a), ds[0]), nm = comps[ds[0]]?.name ?? "";
+    return { key, name: ds.length > 1 ? nm.replace(/ \(\d+\)$/, "") : nm, ds, top };
+  });
+}
+
+/** Contacts between parts: pieces between solids of the same two parts go into the first one (areas summed, the rest by `add`, `flip` when the piece runs the other way); contacts inside one part are left out. */
+export function partContacts<C extends { a: number; b: number; area: number }>(comps: { key: string }[], cs: C[], add: (into: C, c: C, flip: boolean) => void): C[] {
+  const of = (d: number) => (comps[d]?.key ?? `@${d}`).replace(/#.*$/, ""), by = new Map<string, C>();
+  for (const c of cs) {
+    const a = of(c.a), b = of(c.b);
+    if (a === b) continue;
+    const k = a < b ? `${a}|${b}` : `${b}|${a}`, was = by.get(k);
+    if (!was) { by.set(k, { ...c }); continue; }
+    was.area += c.area;
+    add(was, c, of(was.a) !== a);
+  }
+  return [...by.values()];
+}

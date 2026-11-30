@@ -13756,8 +13756,9 @@ try {
   }
 
   // --- Weldments (FR-FT-121): structural members on a sketch, cut list, end cap, Russian panel ---
-  // Shard 5 since 1.791.0 (shard 1 reached the 12 minute limit).
-  if (inShard(5)) {
+  // Shard 1 again since 1.793.0 (312 s without it; shard 5 reached the 12 minute limit with it).
+  // Shard 5 in 1.791.0 and 1.792.0, when shard 1 still held the thermal 1.655 block.
+  if (inShard(1)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const mp = await ctx.newPage();
     mp.on("pageerror", e => errors.push(e.message));
