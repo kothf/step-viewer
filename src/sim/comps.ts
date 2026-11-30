@@ -115,12 +115,12 @@ export function moveWithParts(arr: Float32Array, partOf: ArrayLike<number>, tfs:
 }
 
 /** A report's row per part: the solids of each component (keys `<comp>` or `<comp>#<solid>`, named "Name (k)" when there are several) as one part, in the order they first come; `top` = the solid `score` rates highest, which stands for the part. */
-export function partGroups(comps: { key: string; name: string }[], score: (d: number) => number): { name: string; ds: number[]; top: number }[] {
+export function partGroups(comps: { key: string; name: string }[], score: (d: number) => number): { key: string; name: string; ds: number[]; top: number }[] {
   const by = new Map<string, number[]>(), part = (k: string) => k.replace(/#.*$/, "");
   comps.forEach((c, d) => { const k = part(c.key); by.set(k, [...(by.get(k) ?? []), d]); });
-  return [...by.values()].map(ds => {
+  return [...by].map(([key, ds]) => {
     const top = ds.reduce((a, d) => (score(d) > score(a) ? d : a), ds[0]), nm = comps[ds[0]]?.name ?? "";
-    return { name: ds.length > 1 ? nm.replace(/ \(\d+\)$/, "") : nm, ds, top };
+    return { key, name: ds.length > 1 ? nm.replace(/ \(\d+\)$/, "") : nm, ds, top };
   });
 }
 

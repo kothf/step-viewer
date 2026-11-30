@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Study reports list a part made of several bodies once instead of once per body ("BA1 (1)", "BA1 (2)", …). Its row shows its hottest body (thermal) or most stressed body (structural): that body's material, the part's highest temperature or stress, and its heat summed over the bodies. A note under the table says so.
 - Connections in a report are listed per pair of parts, with the contacts between one part's own bodies left out.
+- The Study tab's component tables (By component, Where the heat goes, the structural By component table) show a part made of several bodies as one row with its highest values and a body count. The row is closed by default; click it, or press Enter on it, to see its bodies.
 
 ## [1.792.0] - 2026-11-30
 

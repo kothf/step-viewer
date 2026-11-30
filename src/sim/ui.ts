@@ -350,6 +350,8 @@ export class SimController {
   private marks = new THREE.Group();
   /** An assembly's solids as last sent to the solver (the solver names them by their place in this list). */
   private comps: { key: string; name: string; body?: string[] }[] = [];
+  /** View only: parts made of several bodies whose body rows are shown in the Study tab's tables (part key). */
+  private openParts = new Set<string>();
   private saved: { meshes: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }[] } | null = null;
   private overlay: THREE.Mesh | null = null;
   // an assembly's plot follows its components (FR-CON-031): the part of each plot vertex, what is drawn, and how
@@ -436,6 +438,12 @@ export class SimController {
     const tree = $("#sim-tree");
     tree.addEventListener("click", e => this.treeClick(e));
     tree.addEventListener("change", e => this.treeChange(e.target as HTMLInputElement));
+    // rows that act on a click (tabindex 0) take Enter and Space too
+    tree.addEventListener("keydown", e => {
+      const row = e.target as HTMLElement;
+      if ((e.key !== "Enter" && e.key !== " ") || row.tagName !== "TR" || !row.dataset.a) return;
+      e.preventDefault(); row.click();
+    });
     const pm = $("#sim-pm");
     pm.addEventListener("click", e => this.panelClick(e));
     pm.addEventListener("change", e => { if (e.target === this.tabbed) { this.tabbed = null; return; } this.panelChange(e.target as HTMLInputElement); });
@@ -2559,7 +2567,10 @@ export class SimController {
       + (limits.size ? `<p class="${over ? "sim-warn" : "sim-note muted"}" data-v="tover">${esc(over ? t("{n} part is over its temperature limit.|{n} parts are over their temperature limits.", { n: over }) : t("Every part is within its temperature limit."))}</p>` : "")
       + this.nearHtml(r) + this.partTempsHtml()
       + `<table class="sim-comptable sim-tcomps"><thead><tr><th>${esc(t("Component"))}</th><th title="${esc(t("Highest temperature"))}">${esc(t("Max"))}, °C</th>${limits.size ? `<th title="${esc(t("Temperature limit from the package"))}">${esc(t("Limit"))}, °C</th>` : `<th title="${esc(t("Mean temperature of its surface"))}">${esc(t("Mean"))}, °C</th>`}${power ? `<th title="${esc(t("Heat made in the component"))}">${esc(t("Heat"))}, W</th>` : ""}</tr></thead><tbody>`
-      + rows.map((x, d) => `<tr data-a="rcomp" data-rcomp="${d}" tabindex="0" class="${d === alone ? "sel" : ""}${bad(x, d) ? " bad" : ""}"><td translate="no" title="${esc(r.comps![d].name)}">${esc(r.comps![d].name)}</td><td data-v="tcmax"${x.deep ? ` data-deep="1" title="${esc(t("The hottest point is inside the body."))}"` : ""}>${sig(x.max)}</td>${limits.size ? `<td data-v="tclimit">${lim(d) === undefined ? "" : sig(lim(d)!)}</td>` : `<td>${sig(x.mean)}</td>`}${power ? `<td data-v="tcpower">${x.power ? sig(x.power) : ""}</td>` : ""}</tr>`).join("") + `</tbody></table>`
+      + this.partRowsHtml(r, rows.map((_x, d) => d), d => rows[d]?.max ?? -Infinity,
+        (d, cls) => { const x = rows[d]; return `<tr data-a="rcomp" data-rcomp="${d}" tabindex="0" class="${d === alone ? "sel" : ""}${bad(x, d) ? " bad" : ""}${cls}"><td translate="no" title="${esc(r.comps![d].name)}">${esc(r.comps![d].name)}</td><td data-v="tcmax"${x.deep ? ` data-deep="1" title="${esc(t("The hottest point is inside the body."))}"` : ""}>${sig(x.max)}</td>${limits.size ? `<td data-v="tclimit">${lim(d) === undefined ? "" : sig(lim(d)!)}</td>` : `<td>${sig(x.mean)}</td>`}${power ? `<td data-v="tcpower">${x.power ? sig(x.power) : ""}</td>` : ""}</tr>`; },
+        g => { const x = rows[g.top], p = g.ds.reduce((a, d) => a + rows[d].power, 0); return `<td data-v="tcmax">${sig(x.max)}</td>${limits.size ? `<td data-v="tclimit">${lim(g.top) === undefined ? "" : sig(lim(g.top)!)}</td>` : `<td>${sig(x.mean)}</td>`}${power ? `<td data-v="tcpower">${p ? sig(p) : ""}</td>` : ""}`; },
+        g => g.ds.some(d => bad(rows[d], d))) + `</tbody></table>`
       + this.heatOutHtml(r, last, alone)
       + `<p class="sim-note muted" data-v="compnote">${alone >= 0 ? `${esc(t("Showing {name} alone, on its own colour scale.", { name: r.comps[alone].name }))} <button class="btn small" data-a="rcompall">${esc(t("Show all"))}</button>` : esc(t("Click a row to show that component alone."))}</p>`;
   }
@@ -2583,11 +2594,11 @@ export class SimController {
     const rad = rows.some(x => Math.abs(x.rad!) >= tiny), held = rows.some(x => Math.abs(x.held!) >= tiny);
     return `<h5 class="sim-sub">${esc(t("Where the heat goes"))}, W</h5>`
       + `<table class="sim-comptable sim-heatout"><thead><tr><th>${esc(t("Component"))}</th><th title="${esc(t("Taken away by convection from its own surface"))}">${esc(t("Air"))}</th>${rad ? `<th title="${esc(t("Radiated to the surroundings and, net, to other components"))}">${esc(t("Radiation"))}</th>` : ""}${held ? `<th title="${esc(t("Taken by fixed temperatures on its faces"))}">${esc(t("Fixed T"))}</th>` : ""}<th title="${esc(t("Conducted to the components it touches, net"))}">${esc(t("Neighbours"))}</th></tr></thead><tbody>`
-      + rows.map((x, d) => {
-        const nb = this.neighbourHeat(r, last, d);
+      + this.partRowsHtml(r, rows.map((_x, d) => d), d => rows[d]?.max ?? -Infinity, (d, cls) => {
+        const x = rows[d], nb = this.neighbourHeat(r, last, d);
         const tip = nb.map(n => t("{name}: {w} W", { name: n.name, w: w(n.heat) })).join("\n");
-        return `<tr data-a="rcomp" data-rcomp="${d}" data-hout="${d}" tabindex="0" class="${d === alone ? "sel" : ""}"><td translate="no" title="${esc(r.comps![d].name)}">${esc(r.comps![d].name)}</td><td data-v="hoair">${w(x.conv!)}</td>${rad ? `<td data-v="horad">${w(x.rad!)}</td>` : ""}${held ? `<td data-v="hoheld">${w(x.held!)}</td>` : ""}<td data-v="hocond"${tip ? ` title="${esc(tip)}"` : ""}>${w(x.cond!)}</td></tr>`;
-      }).join("") + `</tbody></table>`
+        return `<tr data-a="rcomp" data-rcomp="${d}" data-hout="${d}" tabindex="0" class="${d === alone ? "sel" : ""}${cls}"><td translate="no" title="${esc(r.comps![d].name)}">${esc(r.comps![d].name)}</td><td data-v="hoair">${w(x.conv!)}</td>${rad ? `<td data-v="horad">${w(x.rad!)}</td>` : ""}${held ? `<td data-v="hoheld">${w(x.held!)}</td>` : ""}<td data-v="hocond"${tip ? ` title="${esc(tip)}"` : ""}>${w(x.cond!)}</td></tr>`;
+      }, g => { const sum = (k: "conv" | "rad" | "held" | "cond") => g.ds.reduce((a, d) => a + rows[d][k]!, 0); return `<td data-v="hoair">${w(sum("conv"))}</td>${rad ? `<td data-v="horad">${w(sum("rad"))}</td>` : ""}${held ? `<td data-v="hoheld">${w(sum("held"))}</td>` : ""}<td data-v="hocond">${w(sum("cond"))}</td>`; }) + `</tbody></table>`
       + `<p class="sim-note muted" data-v="houtnote">${esc(t("A component's heat leaves by these paths; a negative value is heat it takes in. Hover the Neighbours cell for each one."))}</p>`;
   }
 
@@ -3506,9 +3517,12 @@ export class SimController {
   private compTableHtml(): string {
     const r = this.res, rows = this.compRows();
     if (!r?.comps || rows.length < 2) return "";
-    const uf = UNITS[units.current].f, alone = this.aloneDom(), sf = rows.some(x => x.sf != null);
+    const uf = UNITS[units.current].f, alone = this.aloneDom(), sf = rows.some(x => x.sf != null), at = new Map(rows.map(x => [x.d, x]));
     return `<h5 class="sim-sub">${esc(t("By component"))}</h5><table class="sim-passes sim-comptable"><thead><tr><th>${esc(t("Component"))}</th><th title="${esc(t("von Mises stress"))}">${esc(t("Stress"))}, MPa</th><th title="${esc(t("Displacement"))}">${esc(t("Displ."))}, ${esc(units.current)}</th>${sf ? `<th title="${esc(t("Lowest safety factor (yield)"))}">${esc(t("SF"))}</th>` : ""}</tr></thead><tbody>`
-      + rows.map(x => `<tr data-a="rcomp" data-rcomp="${x.d}" tabindex="0" class="${x.d === alone ? "sel" : ""}"><td translate="no" title="${esc(r.comps![x.d].name)}">${esc(r.comps![x.d].name)}</td><td${r.bodyMats?.[x.d]?.rigid ? ' data-v="crigid"' : ""}>${r.bodyMats?.[x.d]?.rigid ? esc(t("Rigid").toLowerCase()) : sig(x.maxVm)}</td><td>${sig(x.maxU * uf)}</td>${sf ? `<td${x.sf != null && x.sf < 1 ? ' class="sim-low"' : ""}>${x.sf == null ? "–" : sig(x.sf)}</td>` : ""}</tr>`).join("") + `</tbody></table>`
+      + this.partRowsHtml(r, rows.map(x => x.d), d => at.get(d)?.maxVm ?? -Infinity, (d, cls) => { const x = at.get(d)!; return `<tr data-a="rcomp" data-rcomp="${x.d}" tabindex="0" class="${x.d === alone ? "sel" : ""}${cls}"><td translate="no" title="${esc(r.comps![x.d].name)}">${esc(r.comps![x.d].name)}</td><td${r.bodyMats?.[x.d]?.rigid ? ' data-v="crigid"' : ""}>${r.bodyMats?.[x.d]?.rigid ? esc(t("Rigid").toLowerCase()) : sig(x.maxVm)}</td><td>${sig(x.maxU * uf)}</td>${sf ? `<td${x.sf != null && x.sf < 1 ? ' class="sim-low"' : ""}>${x.sf == null ? "–" : sig(x.sf)}</td>` : ""}</tr>`; },
+        g => { const xs = g.ds.map(d => at.get(d)!), rigid = g.ds.every(d => r.bodyMats?.[d]?.rigid), sfs = xs.map(x => x.sf).filter((v): v is number => v != null), low = sfs.length ? Math.min(...sfs) : null;
+          return `<td>${rigid ? esc(t("Rigid").toLowerCase()) : sig(Math.max(...xs.filter(x => !r.bodyMats?.[x.d]?.rigid).map(x => x.maxVm)))}</td><td>${sig(Math.max(...xs.map(x => x.maxU)) * uf)}</td>${sf ? `<td${low != null && low < 1 ? ' class="sim-low"' : ""}>${low == null ? "–" : sig(low)}</td>` : ""}`; },
+        g => g.ds.some(d => (at.get(d)?.sf ?? Infinity) < 1)) + `</tbody></table>`
       + `<p class="sim-note muted" data-v="compnote">${alone >= 0 ? `${esc(t("Showing {name} alone, on its own colour scale.", { name: r.comps[alone].name }))} <button class="btn small" data-a="rcompall">${esc(t("Show all"))}</button>` : esc(t("Click a row to show that component alone."))}</p>`;
   }
 
@@ -4319,6 +4333,17 @@ export class SimController {
 
   /** Report: contacts between parts (`comps.ts` `partContacts`). */
   private partContacts<C extends { a: number; b: number; area: number }>(cs: C[], add: (into: C, c: C, flip: boolean) => void): C[] { return partContacts(this.res?.comps ?? [], cs, add); }
+
+  /** Study tab tables: the rows of a part made of several bodies folded under one part row (`partopen` opens it); `ds` = the bodies that have a row, `body(d, cls)` = a body's row, `head(g)` = the part row's cells after its name, `bad(g)` marks it. A part holding the body shown alone is open. */
+  private partRowsHtml(r: Results, ds: number[], score: (d: number) => number, body: (d: number, cls: string) => string, head: (g: { ds: number[]; top: number }) => string, bad: (g: { ds: number[] }) => boolean = () => false): string {
+    const has = new Set(ds), alone = this.aloneDom();
+    return partGroups(r.comps ?? [], score).map(g => ({ ...g, ds: g.ds.filter(d => has.has(d)) })).filter(g => g.ds.length).map(g => {
+      if (g.ds.length < 2) return body(g.ds[0], "");
+      const top = g.ds.includes(g.top) ? g.top : g.ds[0], open = this.openParts.has(g.key) || g.ds.includes(alone);
+      return `<tr class="sim-part${bad(g) ? " bad" : ""}" data-a="partopen" data-part="${esc(g.key)}" tabindex="0" aria-expanded="${open}"><td translate="no" title="${esc(t("{name}: {n} body|{name}: {n} bodies", { name: g.name, n: g.ds.length }))}"><span class="sim-twist" aria-hidden="true">${open ? "▾" : "▸"}</span>${esc(g.name)} <span class="sim-nb">${g.ds.length}</span></td>${head({ ds: g.ds, top })}</tr>`
+        + (open ? g.ds.map(d => body(d, " sim-child")).join("") : "");
+    }).join("");
+  }
 
   private bodyMatBlocks(doc: SimDoc, blocks: ReportBlock[]) {
     const res = this.res;
@@ -5701,6 +5726,12 @@ export class SimController {
       this.drawMarks();
     }
     else if (a === "rcomp") this.pickComp(Number(b.dataset.rcomp));
+    else if (a === "partopen") {
+      const k = b.dataset.part ?? "", table = b.closest("table")?.className ?? "";
+      if (!this.openParts.delete(k)) this.openParts.add(k);
+      this.renderAll();
+      ($("#sim-tree").querySelector(`table[class="${CSS.escape(table)}"] tr[data-a=partopen][data-part="${CSS.escape(k)}"]`) as HTMLElement | null)?.focus();
+    }
     else if (a === "rcompall") this.pickComp(this.compSel);
     else if (a === "hot") {
       const i = Number(b.dataset.hot);

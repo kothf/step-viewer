@@ -1839,6 +1839,11 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .sim-comptable td:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sim-comptable tbody tr { cursor: pointer; }
 .sim-comptable tbody tr.sel { font-weight: 600; }
+.sim-comptable tbody tr.sim-part td:first-child { font-weight: 600; }
+.sim-comptable .sim-twist { display: inline-block; width: 1.1em; color: var(--muted, #888); }
+.sim-comptable .sim-nb { font-weight: 400; font-size: 11px; color: var(--muted, #888); padding: 0 5px; border: 1px solid var(--line, #ccc); border-radius: 8px; }
+.sim-comptable tbody tr.sim-child td:first-child { padding-left: 1.6em; }
+.sim-comptable tbody tr:focus-visible { outline: 2px solid var(--accent, #228be6); outline-offset: -2px; }
 .sim-meta { color: var(--muted); font-size: 11px; text-align: right; min-width: 0; }
 .sim-ib { width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; }
 .sim-ib:hover { background: var(--panel-2); color: var(--text); }

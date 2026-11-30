@@ -74,6 +74,22 @@ const s1 = await sim();
 const comps = (s1.thermal?.comps ?? []).map(c => c.name);
 check("RP-2", !s1.error && comps.length === 2 && comps.every(n => / \(\d\)$/.test(n)), "the study solves the component's two bodies apart, named (1) and (2)", { error: s1.error, comps }, await snap(pg, "solved"));
 
+// RP-4: the Study tab's component tables fold the two bodies under one part row, closed until clicked.
+const tab = () => pg.evaluate(() => [...document.querySelectorAll("#sim-tree table.sim-tcomps tbody tr")].map(r => ({ part: r.classList.contains("sim-part"), child: r.classList.contains("sim-child"), open: r.getAttribute("aria-expanded"), text: r.querySelector("td")?.textContent?.trim() })));
+await pg.click("#t-sim").catch(() => {});
+await pg.waitForSelector("#sim-tree table.sim-tcomps tr.sim-part");
+const closed = await tab();
+await pg.click("#sim-tree table.sim-tcomps tr.sim-part");
+await pg.waitForTimeout(300);
+const opened = await tab();
+const shotOpen = await snap(pg, "part-open");
+await pg.focus("#sim-tree table.sim-tcomps tr.sim-part");
+await pg.keyboard.press("Enter");
+await pg.waitForTimeout(300);
+const again = await tab();
+check("RP-4", closed.length === 1 && closed[0].part && closed[0].open === "false" && opened.length === 3 && opened.filter(r => r.child).length === 2 && opened[0].open === "true" && again.length === 1,
+  "the component table shows one part row, closed by default; a click opens its two bodies and Enter closes it again", { closed, opened, again }, shotOpen);
+
 // RP-3: the report has the component once, under its own name, with the note, and no connection inside it.
 await pg.click('#sim-tools [data-s="report"]');
 await pg.waitForSelector("dialog.choose-dlg[open]");
