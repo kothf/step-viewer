@@ -1564,6 +1564,8 @@ function showModelled(parts: PartData[], tree: TreeNode, name: string, first: bo
     showEntity(hl.hoverFace, hl.hoverEdge, null);
   }
   viewer.load(parts, tree, first && parts.length > 0);
+  // the section caps' stencil passes hang on the part groups load just replaced
+  if (!first && section.planes.some(p => p.enabled)) section.rebuild();
   if (surfAna.kind) void surfAna.refresh();
   if (!first) remeasure();
   if (parts.length) warmDrawing();
@@ -2870,7 +2872,8 @@ const sim = new SimController({
   addSection: axis => {
     if (!section.canAdd) { toast(t("Up to 3 section planes"), true); return; }
     const a = new THREE.Vector3(...axis), c = viewer.computeBounds().getCenter(new THREE.Vector3());
-    section.add(axis[0] ? "YZ" : axis[1] ? "XZ" : "XY", a, c.dot(a));
+    const m = Math.max(...axis.map(Math.abs)), lab = Math.abs(axis[0]) === m ? "YZ" : Math.abs(axis[1]) === m ? "XZ" : "XY";
+    section.add(m > 0.9999 * Math.hypot(...axis) ? lab : "Face", a.normalize(), c.dot(a));
     renderSections();
   },
   faceAt: (x, y) => {

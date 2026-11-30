@@ -75,6 +75,18 @@ await pg.waitForTimeout(800);
 const p5 = await pr();
 check("SP-5", p5.show && p5.caps.painted > 0 && p5.caps.skin > 0 && p5.caps.core > 0, "a section plane comes in and its cap shows solid walls and infill apart", { caps: p5.caps }, await snap(pg, "simprint-caps"));
 
+// SP-5b: every pattern is drawn at its spacing, the walls take about the infill share of the core, the cut is one layer.
+const pats = {};
+for (const pat of ["rectilinear", "grid", "triangles", "cubic", "honeycomb", "gyroid", "lightning"]) {
+  await pg.selectOption('#sim-tree select[data-k="ppattern"]', pat);
+  await pg.waitForTimeout(1200);
+  const c = (await pr()).caps;
+  pats[pat] = { share: +(c.infill / c.core).toFixed(3), layer: c.layer };
+  await snap(pg, "simprint-pattern-" + pat);
+}
+const share = (await pr()).settings.infill / 100;
+check("SP-5b", Object.values(pats).every(p => p.layer > 0 && Math.abs(p.share - share) < 0.35 * share), "each infill pattern shows its own walls on the cut, at the infill's share", { pats, share });
+
 // SP-6: solved, the results say what gives way first.
 await pg.click('#sim-tools [data-s="solve"]');
 await pg.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && (s.done || s.error); }, null, { timeout: 300000 });

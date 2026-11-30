@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.788.0] - 2026-11-30
+
+### Changed
+
+- **Show walls and infill** on a 3D printed part now looks like a slicer's layer preview. The cut lies square to the print direction and shows one layer, with its number and height. It draws the external perimeter, the perimeters, the solid infill under top and bottom faces, and the infill pattern itself at its real line spacing for the chosen infill %: gyroid waves, cubic, grid, rectilinear lines that turn each layer, triangles, honeycomb hexagons and lightning branches. A colour key under the button says which is which. Move the cut to step through the layers.
+
+### Fixed
+
+- With a section plane on, editing a part (or changing a study setting kept in it) no longer leaves the cut face empty.
+
 ## [1.787.0] - 2026-11-29
 
 ### Added
@@ -5306,7 +5316,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.787.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.788.0...HEAD
+[1.788.0]: https://github.com/kothf/step-viewer/compare/v1.787.0...v1.788.0
 [1.787.0]: https://github.com/kothf/step-viewer/compare/v1.786.0...v1.787.0
 [1.786.0]: https://github.com/kothf/step-viewer/compare/v1.785.0...v1.786.0
 [1.785.0]: https://github.com/kothf/step-viewer/compare/v1.784.0...v1.785.0

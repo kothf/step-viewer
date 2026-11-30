@@ -283,6 +283,8 @@ export interface PrintField {
    * mm; negative in the skin), at most `cap`.
    */
   depth(x: number, y: number, z: number, cap: number): number;
+  /** The distance (mm) from the point to the surface within its own layer (the walls' perimeters), at most `cap`. */
+  wallDist(x: number, y: number, z: number, cap: number): number;
   /** The smallest skin thickness (walls, top, bottom), mm. */
   thin: number;
   up: number[];
@@ -298,7 +300,9 @@ export function printField(tris: ArrayLike<number>, s: PrintSettings): PrintFiel
   const up = s.up, W = Math.max(1e-3, wallThickness(s));
   const sTop = W / Math.max(1e-3, s.top), sBot = W / Math.max(1e-3, s.bottom);
   const top = new Stretched(tris, up, sTop), bot = sBot === sTop ? top : new Stretched(tris, up, sBot);
-  const a = [0, 0, 0], b = [0, 0, 0];
+  const a = [0, 0, 0], b = [0, 0, 0], f = [0, 0, 0];
+  // distances along up stretched far: only surface at the point's own height is near (made when first asked)
+  let flat: Stretched | null = null;
   const lo2 = [0, 0, 0], hi2 = [0, 0, 0];
   const corners = (S: Stretched, lo: number[], hi: number[]) => {
     lo2[0] = lo2[1] = lo2[2] = Infinity; hi2[0] = hi2[1] = hi2[2] = -Infinity;
@@ -314,6 +318,11 @@ export function printField(tris: ArrayLike<number>, s: PrintSettings): PrintFiel
       const d1 = top.dist(a[0], a[1], a[2], W + cap, 1);
       bot.map(x, y, z, b);
       return Math.min(d1, bot.dist(b[0], b[1], b[2], Math.min(d1, W + cap), -1)) - W;
+    },
+    wallDist(x, y, z, cap) {
+      flat ??= new Stretched(tris, up, 50);
+      flat.map(x, y, z, f);
+      return flat.dist(f[0], f[1], f[2], cap, 0);
     },
     skin(x, y, z) {
       top.map(x, y, z, a);
