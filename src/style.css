@@ -1767,6 +1767,16 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .sim-tree { padding: 6px 10px 12px; font-size: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
 .sim-empty { display: grid; gap: 8px; justify-items: start; color: var(--muted); }
 .sim-empty p { margin: 0; }
+.sim-start { display: grid; gap: 2px; justify-items: start; }
+.sim-start p { font-size: 12px; }
+.sim-back { margin-top: 4px !important; }
+.sim-todo { margin: 0 0 6px; }
+.sim-todo-h { margin: 0 0 2px; font-weight: 600; }
+.sim-todo ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.sim-todo li { display: flex; gap: 6px; align-items: baseline; }
+.sim-todo li.done { color: var(--muted); }
+.sim-link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; text-align: left; }
+.sim-link:hover { text-decoration: none; }
 .sim-head { display: flex; align-items: center; gap: 8px; }
 .sim-head { gap: 4px; }
 .sim-head select, .sim-head b, .sim-head input[type=text] { flex: 1; min-width: 0; font-size: 13px; }
