@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.792.0] - 2026-11-30
+
+### Changed
+
+- Support and load panels no longer say "faces" three times: the picks are listed **On the model**, with **Click them on the model** only while nothing is picked.
+- Study tab rows keep the item's name on one line (long names end in …) and put its values on a line of their own below, at the full width of the tab.
+- Thermal component rows of a board study show the whole material name on its own line, with the XYZ and k(T) buttons after it.
+- On a narrow window (about 1024 px) the Simulation bar keeps the labels of New study, Solve and Stop when the other buttons drop theirs to icons.
+
 ## [1.791.0] - 2026-11-30
 
 ### Changed
@@ -5347,7 +5356,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.791.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.792.0...HEAD
+[1.792.0]: https://github.com/kothf/step-viewer/compare/v1.791.0...v1.792.0
 [1.791.0]: https://github.com/kothf/step-viewer/compare/v1.790.0...v1.791.0
 [1.790.0]: https://github.com/kothf/step-viewer/compare/v1.789.0...v1.790.0
 [1.789.0]: https://github.com/kothf/step-viewer/compare/v1.788.0...v1.789.0
