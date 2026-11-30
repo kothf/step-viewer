@@ -53,7 +53,7 @@ import { copperFromGerber } from "../thermal/copperRaster";
 import { overall, type SimProgress, type SimStage } from "./progress";
 import { GLOBAL_PASSES, MAX_PASSES, edgeLines, frameComps, spotPoints, envelope, positiveAxis, sameName, studyProblem, thermalSetup, withoutFaces, type PassResult, type RunInput, type SimBody } from "./run";
 import { shownValue, typedValue } from "./values";
-import { BOLTED_TCC, DEFAULT_AIR_GAP, PAD_LIBRARY, padEntry, THERMAL_LINK_TYPES, DEFAULT_FORCED, FLOWS, fanSpeed, type ForcedAir, NUT_FACTOR, boltPreload, DEFAULT_PAD, DEFAULT_TCC, linkConductance, DEFAULT_AMBIENT, DOWNS, ENCLOSURES, enclosureFactor, type Enclosure, FILM_PRESETS, THERMAL_LOADS, THERMAL_PASSES, PACKAGE_MIN_POWER, type PackageHeat, THERMAL_SUPPORTS, isThermalType, type StudyBolt, hasSurroundings, addSurroundings } from "./types";
+import { BOLTED_TCC, DEFAULT_AIR_GAP, PAD_LIBRARY, padEntry, THERMAL_LINK_TYPES, DEFAULT_FORCED, FLOWS, fanSpeed, type ForcedAir, NUT_FACTOR, boltPreload, DEFAULT_PAD, DEFAULT_TCC, linkConductance, DEFAULT_AMBIENT, DOWNS, ENCLOSURES, enclosureFactor, type Enclosure, FILM_PRESETS, THERMAL_LOADS, THERMAL_PASSES, PACKAGE_MIN_POWER, type PackageHeat, THERMAL_SUPPORTS, isThermalType, type StudyBolt, hasSurroundings, addSurroundings, usesAmbient } from "./types";
 import { thermalSummary, type ThermalSummary } from "./summary";
 import { BOARD_RC, SERIES_COLORS, componentSeries, exprIssue, parseProfile, profileText, timeChartSvg, timeText as timeIn, timeToReach, transientCsv, type PowerProfile } from "./transient";
 import { fluxArrows } from "./arrows";
@@ -460,6 +460,15 @@ export class SimController {
     const cv = this.host.viewer.renderer.domElement;
     cv.addEventListener("pointermove", e => this.hoverProbe(e));
     cv.addEventListener("pointerleave", () => this.hideHover());
+    // a plain click beside the shown results (empty space, or a component greyed out) goes back to the whole picture
+    let down: { x: number; y: number } | null = null;
+    cv.addEventListener("pointerdown", e => { down = e.button === 0 && !e.ctrlKey && !e.shiftKey && !e.metaKey && !e.altKey ? { x: e.clientX, y: e.clientY } : null; });
+    cv.addEventListener("pointerup", e => {
+      const d = down; down = null;
+      if (!d || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return;
+      if (!this.plot.on || this.probing || (this.compSel < 0 && this.hotSel < 0 && this.thotSel < 0) || this.plotHit(e.clientX, e.clientY)) return;
+      this.showWhole();
+    });
     lg.addEventListener("input", e => { const el = e.target as HTMLInputElement; if (el.dataset.k === "time") { this.stopPlay(); this.seek(Number(el.value), true); } });
     lg.addEventListener("click", e => {
       const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
@@ -1068,7 +1077,12 @@ export class SimController {
     if (c === "ambient") {
       if (this.study()?.kind !== "thermal") this.useStudy(true);
       const el = document.querySelector<HTMLInputElement>('#sim-tree input[data-k="ambient"]');
-      el?.scrollIntoView({ block: "nearest" }); el?.focus(); el?.select();
+      this.reveal(el ?? document.querySelector('#sim-tree [data-a="surround"]'));
+      if (el) { el.scrollIntoView({ block: "nearest" }); el.focus(); el.select(); return; }
+      // the ambient comes with the surroundings: point at Add surroundings
+      const add = document.querySelector<HTMLButtonElement>('#sim-tree [data-a="surround"]');
+      add?.scrollIntoView({ block: "nearest" }); add?.focus();
+      toast(t("The ambient temperature appears once the study has surroundings or cooling to the air."), "info");
       return;
     }
     if (c === "mat") { void this.pickMat(); return; }
@@ -3479,6 +3493,13 @@ export class SimController {
       + `<p class="sim-note muted" data-v="compnote">${alone >= 0 ? `${esc(t("Showing {name} alone, on its own colour scale.", { name: r.comps[alone].name }))} <button class="btn small" data-a="rcompall">${esc(t("Show all"))}</button>` : esc(t("Click a row to show that component alone."))}</p>`;
   }
 
+  /** Back to every component's results with nothing picked (a component shown alone, a hot spot or hottest point). */
+  private showWhole() {
+    this.compSel = -1; this.hotSel = -1; this.thotSel = -1;
+    this.showPlot();
+    this.renderAll();
+  }
+
   /** Shows one component's results alone (the same again: all of them). */
   private pickComp(d: number) {
     this.compSel = d === this.compSel ? -1 : d;
@@ -4810,13 +4831,14 @@ export class SimController {
     if (thermal) {
       const amb = st.settings.ambient ?? DEFAULT_AMBIENT, passes = Math.min(THERMAL_PASSES, st.settings.passes);
       html += `<div class="sim-sec sim-heat"><h4>${esc(t("Heat sources"))}</h4><ul class="sim-list">${st.loads.map(l => row(l, true)).join("") || none(t("None yet: pick one in the Simulation tab."))}</ul></div>` + casesHtml()
-        + `<div class="sim-sec sim-cool"><h4>${esc(t("Cooling and fixed temperatures"))}</h4><ul class="sim-list">${st.supports.map(x => row(x, false)).join("") || none(t("None yet: the heat needs a way out. Pick one in the Simulation tab."))}</ul>`
-        + (hasSurroundings(st) ? "" : `<div class="sim-surround" data-v="surround"><p class="sim-note">${esc(t("No surroundings yet: the heat has no way out. Add still air and radiation to the room on every open surface, then set the ambient below, or pick cooling in the Simulation tab."))}</p><button class="btn small" data-a="surround">${esc(t("Add surroundings"))}</button></div>`)
-        + `<label class="pm-field"><span>${esc(t("Ambient temperature"))}, °C</span><input type="number" data-k="ambient" step="any" value="${sig(amb)}" title="${esc(t(TIP.ambient))}"></label>`
-        + this.enclosureHtml(st)
-        + `<p class="sim-note muted">${esc(t("Faces with no condition are insulated: no heat crosses them."))}</p></div>`
+        + `<div class="sim-sec sim-cool"><h4>${esc(t("Cooling and fixed temperatures"))}</h4>`
+        + (st.supports.length ? `<ul class="sim-list">${st.supports.map(x => row(x, false)).join("")}</ul>` : "")
+        // one empty state with its action; the room's settings come with the surroundings (or any convection, radiation or chassis wall)
+        + (hasSurroundings(st) ? "" : `<div class="sim-surround" data-v="surround"><p class="sim-note">${esc(t("No surroundings yet: the heat has no way out. Add still air and radiation to the room on every open surface, or pick cooling in the Simulation tab."))}</p><button class="btn small" data-a="surround">${esc(t("Add surroundings"))}</button></div>`)
+        + (usesAmbient(st) ? `<label class="pm-field"><span>${esc(t("Ambient temperature"))}, °C</span><input type="number" data-k="ambient" step="any" value="${sig(amb)}" title="${esc(t(TIP.ambient))}"></label>` + this.enclosureHtml(st) : "")
+        + (st.supports.length ? `<p class="sim-note muted">${esc(t("Faces with no condition are insulated: no heat crosses them."))}</p>` : "") + `</div>`
         + this.timeHtml(st, doc)
-        + `<div class="sim-sec"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field"><span>${esc(t("Passes"))}</span><select data-k="passes">${Array.from({ length: THERMAL_PASSES }, (_, i) => i + 1).map(k => `<option value="${k}"${k === passes ? " selected" : ""}>${k}</option>`).join("")}</select></label>`
+        + `<div class="sim-sec sim-acc"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field"><span>${esc(t("Passes"))}</span><select data-k="passes">${Array.from({ length: THERMAL_PASSES }, (_, i) => i + 1).map(k => `<option value="${k}"${k === passes ? " selected" : ""}>${k}</option>`).join("")}</select></label>`
         + `<label class="pm-field"><span>${esc(t("Stop at temperature change"))}, %</span><input type="number" data-k="tol" min="0" max="20" step="0.1" value="${sig(st.settings.energyTol)}"></label>`
         + `<p class="sim-note muted">${esc(t("Each pass raises the accuracy on the same geometry and stops early once no temperature changes by more than {n} % of the temperature range.", { n: sig(st.settings.energyTol) }))}</p>` + auto + `</div>`;
     }
@@ -4829,7 +4851,7 @@ export class SimController {
     if (!modal && !thermal) html += `<div class="sim-sec sim-loads"><h4>${esc(t("Loads"))}</h4><ul class="sim-list">${st.loads.map(l => row(l, true)).join("") || none(t("None yet: pick one in the Simulation tab."))}</ul></div>`;
     if (!thermal) html += casesHtml();
     if (thermal) { /* its sections are above */ }
-    else if (modal) html += `<div class="sim-sec"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field"><span>${esc(t("Find"))}</span><select data-k="find"><option value="count"${st.settings.range ? "" : " selected"}>${esc(t("The lowest modes"))}</option><option value="range"${st.settings.range ? " selected" : ""}>${esc(t("Modes in a frequency range"))}</option></select></label>`
+    else if (modal) html += `<div class="sim-sec sim-acc"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field"><span>${esc(t("Find"))}</span><select data-k="find"><option value="count"${st.settings.range ? "" : " selected"}>${esc(t("The lowest modes"))}</option><option value="range"${st.settings.range ? " selected" : ""}>${esc(t("Modes in a frequency range"))}</option></select></label>`
       + (st.settings.range
         ? `<label class="pm-field"><span>${esc(t("From"))}, Hz</span><input type="number" data-k="rfrom" min="0" step="any" value="${sig(st.settings.range.from)}"></label><label class="pm-field"><span>${esc(t("To"))}, Hz</span><input type="number" data-k="rto" min="0" step="any" value="${sig(st.settings.range.to)}"></label>`
         : `<label class="pm-field"><span>${esc(t("Modes"))}</span><input type="number" data-k="modes" min="1" max="${MAX_MODES}" step="1" value="${st.settings.modes ?? DEFAULT_MODES}"></label>`)
@@ -4838,13 +4860,62 @@ export class SimController {
       + `<p class="sim-note muted">${esc(t("Each pass raises the accuracy on the same geometry and stops early once no frequency changes by more than {n} %.", { n: sig(st.settings.energyTol) }))}</p>`
       + `<label class="pm-field"><span>${esc(t("Excitation"))}</span><input type="text" data-k="excite" value="${esc(st.excite ?? "")}" placeholder="${esc(t("e.g. 3000 rpm or 50 Hz"))}" title="${esc(t("A frequency the part is shaken at, such as a motor speed: modes within 10 % of it are marked"))}" spellcheck="false" /></label>`
       + `<label class="chk sim-auto" title="${esc(t("After every change to the model or to the study, the study is solved again by itself"))}"><input type="checkbox" data-k="auto"${st.auto ? " checked" : ""} />${esc(t("Solve on change"))}</label>` + `</div>`;
-    else html += `<div class="sim-sec"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field"><span>${esc(t("Passes"))}</span><select data-k="passes">${Array.from({ length: MAX_PASSES }, (_, i) => i + 1).map(k => `<option value="${k}"${k === st.settings.passes ? " selected" : ""}>${k}</option>`).join("")}</select></label>`
+    else html += `<div class="sim-sec sim-acc"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field"><span>${esc(t("Passes"))}</span><select data-k="passes">${Array.from({ length: MAX_PASSES }, (_, i) => i + 1).map(k => `<option value="${k}"${k === st.settings.passes ? " selected" : ""}>${k}</option>`).join("")}</select></label>`
       + `<label class="pm-field"><span>${esc(t("Stop at energy change"))}, %</span><input type="number" data-k="tol" min="0" max="20" step="0.1" value="${sig(st.settings.energyTol)}"></label>`
       + `<p class="sim-note muted">${esc(t("Each pass raises the accuracy on the same geometry and stops early once the strain energy changes by less than {n} %.", { n: sig(st.settings.energyTol) }))} ${esc(t("Passes after the third raise it only where the estimated error is highest."))}</p>`
       + (st.refine?.length ? `<ul class="sim-list sim-refs">${st.refine.map(r => row(r, false)).join("")}</ul>` : "")
       + `<label class="chk sim-auto" title="${esc(t("After every change to the model or to the study, the study is solved again by itself"))}"><input type="checkbox" data-k="auto"${st.auto ? " checked" : ""} />${esc(t("Solve on change"))}</label>` + `</div>`;
     html += `<div class="sim-sec sim-res" aria-live="polite"><h4>${esc(t("Results"))}</h4>${this.resultsHtml()}</div>`;
     el.innerHTML = html;
+    this.foldSections(el, thermal);
+  }
+
+  /** The study's sections folded by the user, by analysis and section (localStorage `mc:simFold`). */
+  private folded(): Set<string> {
+    try { const v = JSON.parse(localStorage.getItem("mc:simFold") ?? "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string") : []); } catch { return new Set(); }
+  }
+  /** Turns each section's heading into a fold button (aria-expanded) over a body; a section holding a problem, an out-of-date result or the item being edited stays open. */
+  private foldSections(el: HTMLElement, thermal: boolean) {
+    const shut = this.folded();
+    let n = 0;
+    for (const sec of el.querySelectorAll<HTMLElement>(":scope > .sim-sec")) {
+      const h = sec.firstElementChild;
+      if (!(h instanceof HTMLHeadingElement)) continue;
+      const cls = [...sec.classList].find(c => c !== "sim-sec" && c.startsWith("sim-")) ?? `sec${n}`;
+      const key = `${thermal ? "thermal" : "structural"}:${cls}`;
+      const body = document.createElement("div");
+      body.className = "sim-sec-b"; body.id = `sim-sec-b${n++}`;
+      while (h.nextSibling) body.appendChild(h.nextSibling);
+      sec.appendChild(body);
+      const keep = !!body.querySelector(".sim-prob, .sim-row.bad, .sim-row.cur, .sim-warn");
+      const open = keep || !shut.has(key);
+      const rows = body.querySelectorAll(":scope > .sim-list > .sim-row").length;
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "sim-fold"; btn.dataset.a = "fold"; btn.dataset.sec = key;
+      btn.setAttribute("aria-expanded", String(open)); btn.setAttribute("aria-controls", body.id);
+      // chevron and item count are drawn by CSS, so the heading's text stays its title
+      if (rows) { btn.dataset.n = String(rows); btn.setAttribute("aria-label", `${h.textContent}, ${rows}`); }
+      btn.textContent = h.textContent;
+      h.textContent = ""; h.appendChild(btn);
+      body.hidden = !open;
+      sec.classList.toggle("shut", !open);
+    }
+  }
+  /** Folds or opens one section, remembered for every study of that analysis. */
+  private toggleFold(btn: HTMLElement) {
+    const sec = btn.closest<HTMLElement>(".sim-sec"), body = sec?.querySelector<HTMLElement>(":scope > .sim-sec-b"), key = btn.dataset.sec;
+    if (!sec || !body || !key) return;
+    const open = body.hidden, shut = this.folded();
+    body.hidden = !open; btn.setAttribute("aria-expanded", String(open)); sec.classList.toggle("shut", !open);
+    if (open) shut.delete(key); else shut.add(key);
+    try { localStorage.setItem("mc:simFold", JSON.stringify([...shut])); } catch { /* no storage */ }
+  }
+  /** Opens the section holding an element before it is scrolled to or focused. */
+  private reveal(target: Element | null) {
+    const sec = target?.closest<HTMLElement>(".sim-sec"), body = sec?.querySelector<HTMLElement>(":scope > .sim-sec-b");
+    if (!sec || !body || !body.hidden) return;
+    body.hidden = false; sec.classList.remove("shut");
+    sec.querySelector(".sim-fold")?.setAttribute("aria-expanded", "true");
   }
 
   private sumStore(): SummaryStore {
@@ -5178,7 +5249,7 @@ export class SimController {
       return;
     }
     const sel = go === "over" ? ".sim-ptemps, .sim-tcomps, [data-v=tover]" : "[data-v=balance], [data-v=error]";
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(`#sim-tree ${sel.split(", ").join(", #sim-tree ")}`)?.scrollIntoView({ block: "center" }));
+    requestAnimationFrame(() => { const x = document.querySelector<HTMLElement>(`#sim-tree ${sel.split(", ").join(", #sim-tree ")}`); this.reveal(x); x?.scrollIntoView({ block: "center" }); });
   }
 
   /** The hottest points and the sharp corners of the heat flux (FR-TRES-003). */
@@ -5480,6 +5551,7 @@ export class SimController {
     if (!b) return;
     const a = b.dataset.a!, id = b.closest<HTMLElement>("[data-id]")?.dataset.id;
     const st = this.study();
+    if (a === "fold") { this.toggleFold(b); return; }
     if (a === "tcsv") { this.exportTransient(); return; }
     if (a === "balcsv") { this.exportBalance(); return; }
     if (a === "cmpmap") { void this.pickMap(); return; }

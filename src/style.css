@@ -1773,6 +1773,17 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .sim-head input[type=text] { padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); }
 .sim-legend .ana-row select[data-k=isoside] { flex: 1; min-width: 0; }
 .sim-sec h4 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+/* study sections: one fold button per heading, a line between topics */
+.sim-tree > .sim-sec { border-top: 1px solid var(--line); padding-top: 6px; }
+.sim-tree > .sim-sec > h4 { margin: 0; }
+.sim-fold { display: flex; align-items: center; gap: 6px; width: calc(100% + 8px); min-height: 28px; padding: 2px 4px; margin: 0 -4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; cursor: pointer; }
+.sim-fold:hover { background: var(--panel-2); color: var(--text); }
+.sim-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sim-fold::before { content: "›"; display: inline-block; width: 10px; font-size: 14px; line-height: 1; text-align: center; transition: transform .15s; }
+.sim-fold[aria-expanded=true]::before { transform: rotate(90deg); }
+.sim-fold[data-n]::after { content: attr(data-n); margin-left: auto; padding: 0 6px; border-radius: 9px; background: var(--panel-2); color: var(--text); font-size: 11px; letter-spacing: 0; }
+.sim-sec-b { margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) { .sim-fold::before { transition: none; } }
 .sim-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .sim-row { display: grid; grid-template-columns: minmax(min-content, 1fr) fit-content(55%) auto auto; align-items: center; gap: 4px; border-radius: 6px; }
 .sim-row.cur { background: var(--accent-soft); }
