@@ -4871,7 +4871,7 @@ try {
   }
 
   // --- 1.759.0: Insert part in place (FR-ASM-031): New part, first sketch on a face of another component, fixed in place ---
-  if (inShard(1)) {
+  if (inShard(2)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const ip = await ctx.newPage();
     ip.on("pageerror", e => errors.push(e.message));
