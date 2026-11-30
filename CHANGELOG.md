@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.790.0] - 2026-11-30
+
 ### Changed
 
 - The Simulation bar and the Study tab now always agree. Switching the bar between Structural and Thermal while a study of the other kind is open shows that analysis's start choices, with **Back to** the open study; Solve, Results, Probe and Report wait until there is a study of that kind, and the other study's plot and legend step aside.
@@ -5335,7 +5337,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.789.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.790.0...HEAD
+[1.790.0]: https://github.com/kothf/step-viewer/compare/v1.789.0...v1.790.0
 [1.789.0]: https://github.com/kothf/step-viewer/compare/v1.788.0...v1.789.0
 [1.788.0]: https://github.com/kothf/step-viewer/compare/v1.787.0...v1.788.0
 [1.787.0]: https://github.com/kothf/step-viewer/compare/v1.786.0...v1.787.0
