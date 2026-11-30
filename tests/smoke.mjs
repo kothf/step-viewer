@@ -8165,7 +8165,7 @@ try {
   }
 
   // --- 1.57: multibody (FRS 9.10, AT-P3-3): split a body by a plane and combine it back, a boss that does not merge ---
-  if (inShard(5)) {
+  if (inShard(1)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const mp = await ctx.newPage();
     mp.on("pageerror", e => errors.push(e.message));
@@ -16596,7 +16596,7 @@ try {
   }
 
   // --- Disk cache of opened files (1.563.0): a STEP file opened again shows its mesh and exact values from IndexedDB; export still reads the B-rep ---
-  if (inShard(5)) {
+  if (inShard(1)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const openStep = async () => {
       const pg = await ctx.newPage();
