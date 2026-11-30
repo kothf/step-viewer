@@ -17833,6 +17833,24 @@ try {
     const f2 = await fold();
     check(f0.exp === "true" && !f0.hidden && f0.n === "2" && f0.all === f0.secs && f0.all >= 4 && f1.exp === "false" && f1.hidden === true && f2.exp === "true" && !f2.hidden,
       `sim 1.789: the study's sections fold from their headings (count shown), stay folded after a redraw and open with the keyboard (${JSON.stringify({ f0, f1, f2 })})`);
+    // 1.790: the bar's analysis and the open study agree; a new static study lists what it still needs
+    await sp.click('#sim-tools [data-s="mode-structural"]');
+    await sp.waitForTimeout(300);
+    const aw = await sp.evaluate(() => ({ starts: [...document.querySelectorAll("#sim-tree .sim-start [data-a]")].map(b => b.dataset.a).join(), back: !!document.querySelector('#sim-tree [data-a="back"]'), solveOff: !!document.querySelector('#sim-tools [data-s="solve"]')?.disabled, legend: !!document.querySelector("#sim-legend:not([hidden])") }));
+    await sp.click('#sim-tree [data-a="back"]');
+    await sp.waitForTimeout(300);
+    const bk = await sp.evaluate(() => ({ mode: window.__sv.sim.state().barMode, kind: window.__sv.sim.state().kind }));
+    await sp.click('#sim-tools [data-s="mode-structural"]');
+    await sp.waitForTimeout(300);
+    await sp.click('#sim-tree [data-a="new"]');
+    await sp.waitForTimeout(400);
+    const td = await sp.evaluate(() => ({ todo: [...document.querySelectorAll("#sim-tree .sim-todo li")].map(l => l.dataset.todo + (l.classList.contains("done") ? "+" : "")).join(), none: document.querySelector("#sim-tree .sim-loads")?.innerText ?? "" }));
+    await sp.click('#sim-tree [data-a="todo"][data-c="fixed"]');
+    await sp.waitForSelector("#sim-pm .pm-ok", { timeout: 5000 });
+    const tdCmd = await sp.evaluate(() => document.querySelector("#sim-pm")?.innerText ?? "");
+    await sp.click("#sim-pm .pm-cancel");
+    check(aw.starts === "new,newmodal" && aw.back && aw.solveOff && !aw.legend && bk.mode === "thermal" && bk.kind === "thermal" && /support\+?,load/.test(td.todo) && /Add one from the bar: Force/.test(td.none) && /Fixed support/.test(tdCmd),
+      `sim 1.790: switching the bar to Structural over a thermal study shows the structural start choices and Back, with Solve off; a new static study lists material, support and load, and the support line starts Fixed support (${JSON.stringify({ aw, bk, td, tdCmd })})`);
     await ctx.close();
   }
 

@@ -38,7 +38,7 @@ warm-up UI (`transient` V13).
 
 ## Slices
 
-1. Bar and study agree; what is missing before solving; empty states (1, 2, 3, 4, 8).
+1. Bar and study agree; what is missing before solving; empty states (1, 2, 3, 4, 8). Done in 1.790.0.
 2. Results: out of date, legend over time, compare, summary, export label (5, 6, 7, 11, 12).
 3. Layout and copy of the Study tab rows, support panel, board components, narrow bar (9, 10, 13, 14).
 

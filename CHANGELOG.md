@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- The Simulation bar and the Study tab now always agree. Switching the bar between Structural and Thermal while a study of the other kind is open shows that analysis's start choices, with **Back to** the open study; Solve, Results, Probe and Report wait until there is a study of that kind, and the other study's plot and legend step aside.
+- With no study yet, the Study tab offers only the bar's analysis: **New static study** (stress, displacement and safety factor) and **New modal study** (natural frequencies and mode shapes) on Structural, **New thermal study** on Thermal, each with one line on what it answers.
+- Before a study is solved, its Results section lists everything still missing under **To solve:** (a material, a support, a load; or a heat source and a way out for the heat), ticking each step off as it is done. Each open step is a link that starts the command for it.
+- Empty Supports, Loads and Heat sources sections name the commands to use ("None yet. Add one from the bar: Fixed support, Sliding, …") instead of pointing at the Simulation tab you are already in.
+- The study's kind no longer repeats its name ("Static 1 Static"): it shows only when the name does not already say it.
+
 ## [1.789.0] - 2026-11-30
 
 ### Changed
