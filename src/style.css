@@ -884,6 +884,7 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .pm-actions { display: flex; gap: 6px; margin-top: 10px; }
 .pm-err { color: var(--danger); font-size: 12px; margin: 6px 0; }
 .pm-planes, .pm-rels { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.pm-bare { margin: 12px 0 4px; }
 .pm-sec { margin-top: 8px; }
 .pm-sec h4 { margin: 0 0 4px; font-size: 12px; }
 .pm-dims { list-style: none; margin: 0; padding: 0; font-size: 12px; }

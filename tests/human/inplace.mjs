@@ -84,5 +84,29 @@ const toastText = await pg.evaluate(() => [...document.querySelectorAll(".toast"
 const img5 = await snap(pg, "empty-not-added");
 check("IP-5", a5.comps.length === 2 && /not added/.test(toastText), "a new part left empty is not added, and a toast says so", { n: a5.comps.length, toastText }, img5);
 
+// 6. The part made in context carries the -> mark in the assembly tree; hovering it names the face's component.
+const row = await pg.evaluate(() => { const c = window.__sv.asm.doc.components.find(x => x.name === "Cover<1>"), e = c && document.querySelector(`#asm-tree .ft-row[data-id="${c.id}"] .ft-ext`); return e ? { text: e.textContent, title: e.title } : null; });
+const ext = await pg.$('#asm-tree .ft-ext');
+if (ext) await ext.hover();
+await pg.waitForTimeout(300);
+const img6 = await snap(pg, "tree-mark");
+check("IP-6", row?.text === "->" && /Base<1>|<1>/.test(row.title), "the new part's tree row shows -> and its tooltip names the component it references", row, img6);
+
+// 7. New part on a plane of the assembly origin: Front (XZ) opens it sketching on XZ.
+await pg.click('#asm-tools [data-ac="newpart"]');
+await pg.waitForTimeout(400);
+const img7a = await snap(pg, "origin-planes");
+await pg.click('#asm-pm [data-std="XZ"]');
+await pg.waitForFunction(() => document.querySelector("#app").classList.contains("sketching"), null, { timeout: 30000 });
+await pg.waitForTimeout(1200);
+const p7 = await pg.evaluate(() => window.__sv.model.store.doc.features[0]?.plane);
+const img7 = await snap(pg, "sketch-on-xz");
+check("IP-7", p7?.std === "XZ", "Front (XZ) in the panel starts the first sketch on the assembly origin's XZ plane", { p7 }, img7);
+await pg.keyboard.press("Escape");
+await pg.waitForTimeout(500);
+await pg.click('#mc-ret [data-a="ret"]');
+await pg.waitForFunction(() => document.querySelector("#app").classList.contains("asm"), null, { timeout: 30000 });
+await pg.waitForTimeout(1200);
+
 check("IP-errors", !pg.errors.length, "no page errors", pg.errors.slice(0, 5));
 await finish(browser, pg);

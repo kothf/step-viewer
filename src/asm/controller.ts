@@ -18,7 +18,7 @@ import { featureLabel } from "../model/controller";
 import { askFileName, confirmModal, toast, untoast } from "../ui";
 import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
 import { encodeAsmPreview, placedPreview, readAsmPreview } from "./preview";
-import { BAD_FILE_CHARS, hasContent, nextPartName } from "./inPlace";
+import { asmCtxMark, BAD_FILE_CHARS, hasContent, nextPartName } from "./inPlace";
 import { IDENTITY, applyDir, applyPoint, compose, fromPose, invert, poseAngles, rotation, translation } from "./math";
 import { activateState, addState, deleteState } from "./states";
 import { stepName } from "./steps";
@@ -85,6 +85,7 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const FOREIGN = /\.(step|stp|iges|igs|brep)$/i;
 const MATE_TYPES: MateType[] = ["coincident", "parallel", "perpendicular", "tangent", "concentric", "lock", "distance", "angle"];
+const STD_PLANE_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
 const ADV_TYPES: MateType[] = ["symmetric", "width", "limitdist", "limitangle"];
 const MECH_TYPES: MateType[] = ["hinge", "slot", "gear", "screw"];
 const MATE_ICON: Record<MateType, string> = { coincident: "⊼", parallel: "∥", perpendicular: "⊥", tangent: "◠", concentric: "◎", lock: "🔒", distance: "↔", angle: "∠", symmetric: "⧓", width: "⇹", limitdist: "⟷", limitangle: "⦣", hinge: "⌒", slot: "⊂", gear: "⚙", screw: "⫰" };
@@ -2876,8 +2877,10 @@ export class AsmController {
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Insert part in place"))}</h3><span class="pm-okc"><button class="pm-ok" data-a="ok" title="${esc(t("Place at the assembly origin (Enter)"))}" aria-label="${esc(t("Place at the assembly origin (Enter)"))}">✓</button><button class="pm-cancel" data-a="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<fieldset class="pm-group"><legend>${esc(t("New part"))}</legend><label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-pn value="${esc(r.name)}" spellcheck="false" translate="no" aria-describedby="asm-pn-err"${r.err ? ' aria-invalid="true"' : ""} /></label>`
       + `<p id="asm-pn-err" class="pm-err" role="alert"${r.err ? "" : " hidden"}>${esc(r.err ?? "")}</p>`
-      + `<p class="pm-help muted">${esc(this.doc?.components.length ? t("Click a flat face of a component: the first sketch goes on it and follows it.") : t("Nothing to sketch on yet: start at the assembly origin."))}</p>`
-      + `<button class="btn small" data-a="origin">${esc(t("Start at the assembly origin"))}</button>`
+      + `<p class="pm-help muted">${esc(this.doc?.components.length ? t("Click a flat face of a component: the first sketch goes on it and follows it.") : t("No component to sketch on yet: use a plane of the assembly origin."))}</p>`
+      + `<p class="pm-help muted">${esc(t("Or sketch on a plane of the assembly origin:"))}</p>`
+      + `<div class="pm-planes">${(["XY", "XZ", "YZ"] as const).map(s => `<button class="btn small" data-std="${s}">${esc(t(STD_PLANE_NAMES[s]))}</button>`).join("")}</div>`
+      + `<div class="pm-bare"><button class="btn small" data-a="origin">${esc(t("Start without a sketch"))}</button></div>`
       + `<p class="pm-help muted">${esc(t("Return to assembly adds it, fixed in place, and Save writes its own file beside the assembly."))}</p></fieldset>`;
     const ni = pm.querySelector<HTMLInputElement>("[data-pn]")!;
     ni.addEventListener("input", () => {
@@ -2887,6 +2890,7 @@ export class AsmController {
     ni.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); this.placePart(); } else if (e.key === "Escape") { e.preventDefault(); this.closeTools(); } });
     pm.querySelector("[data-a=ok]")!.addEventListener("click", () => this.placePart());
     pm.querySelector("[data-a=origin]")!.addEventListener("click", () => this.placePart());
+    pm.querySelectorAll<HTMLElement>("[data-std]").forEach(b => b.addEventListener("click", () => this.placePart({ std: b.dataset.std as "XY" | "XZ" | "YZ" })));
     pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => this.closeTools());
   }
 
@@ -2930,7 +2934,7 @@ export class AsmController {
   }
 
   /** Makes the new part and opens it in context; `on` = the face its first sketch goes on (world mm). */
-  private placePart(on?: { comp: string; face: string; label: string; p: V3; n: V3 }) {
+  private placePart(on?: { comp: string; face: string; label: string; p: V3; n: V3 } | { std: "XY" | "XZ" | "YZ" }) {
     const r = this.placing, doc = this.doc;
     if (!r || !doc || !this.host.editPart) return;
     const err = this.partNameProblem(r.name);
@@ -2943,7 +2947,8 @@ export class AsmController {
     this.clearPicks();
     this.host.viewer.renderer.domElement.style.cursor = "";
     this.renderAll();
-    const first: PlaneRef | undefined = on ? { ctx: { comp: on.comp, face: on.face, host: id, label: on.label, p: on.p, n: on.n } } : undefined;
+    // The part's origin is the assembly's, so an assembly origin plane is the part's own standard plane.
+    const first: PlaneRef | undefined = !on ? undefined : "std" in on ? { std: on.std } : { ctx: { comp: on.comp, face: on.face, host: id, label: on.label, p: on.p, n: on.n } };
     const parked = { doc, fileName: this.fileName, handle: this.handle, undo: this.undoStack, savedAt: this.savedAt, sel: this.selected, folder: this.folder, refBase: this.refBase, missing: this.missingLinks, why: this.refWhy };
     this.host.editPart(pd, file, this.label().replace(/ •$/, ""), back => {
       const faces = new Map(this.geo);
@@ -4135,7 +4140,11 @@ export class AsmController {
       const link = lk ? `<span class="ft-link${gone ? " ft-err" : " muted"}" title="${esc(ltxt)}" role="img" aria-label="${esc(ltxt)}">${gone ? "⚠" : "⛓"}</span>` : "";
       const flex = sub && c.flexible ? `<span class="ft-flex muted" title="${esc(t("Flexible: its own mates solve in this assembly"))}">${esc(t("flexible"))}</span>` : "";
       const pcfg = !sub && (doc.parts[c.part]?.doc.configs?.length ?? 0) > 1 ? ` (${doc.parts[c.part].doc.config})` : "";
-      html += row(c.id, sub ? (c.flexible ? "⬚" : "◫") : "▣", mark + c.name + pcfg, `${c.hidden || c.suppressed ? " sup" : ""} ft-comp${sub ? " ft-sub" : ""}${sub && c.flexible ? " ft-flexible" : ""}`, link + flex + err + tools);
+      // Made in context (FR-ASM-031): -> in context, ->* locked, ->? out of context, as in the part's own tree.
+      const xm = !sub && doc.parts[c.part] ? asmCtxMark(doc.parts[c.part].doc, c.id, id => this.anyComp(id)?.name) : null;
+      const xt = !xm ? "" : xm.kind === "out" ? t("External references out of context") : xm.kind === "locked" ? t("External references (locked) to {names}", { names: xm.names.join(", ") }) : t("External references to {names}", { names: xm.names.join(", ") });
+      const ext = xm ? `<span class="ft-ext" title="${esc(xt)}" role="img" aria-label="${esc(xt)}" translate="no">${xm.kind === "out" ? "->?" : xm.kind === "locked" ? "->*" : "->"}</span>` : "";
+      html += row(c.id, sub ? (c.flexible ? "⬚" : "◫") : "▣", mark + c.name + pcfg, `${c.hidden || c.suppressed ? " sup" : ""} ft-comp${sub ? " ft-sub" : ""}${sub && c.flexible ? " ft-flexible" : ""}`, ext + link + flex + err + tools);
       if (sub) {
         const kids = (this.expanded?.doc.components ?? []).filter(k => k.id.startsWith(`${c.id}/`) && !k.id.slice(c.id.length + 1).includes("/"));
         if (kids.length) html += `<div class="ft-group" role="group">${kids.map(k => row(k.id, "▣", k.name, " ft-inst")).join("")}</div>`;
