@@ -5019,7 +5019,7 @@ export class SimController {
     if (!st || !this.res || this.running || this.stale()) return "";
     const c = this.compareWith(st), cmp = this.compared();
     let html = `<h5 class="sim-sub">${esc(t("Compare"))}</h5>`;
-    if (!cmp) return html + `<p class="sim-note muted" data-v="cmpnone">${esc(t("Nothing to compare with yet: solve another study of this kind, or change the model and solve again."))}</p>`;
+    if (!cmp) return "";
     html += `<label class="pm-field"><span>${esc(t("With"))}</span><select data-k="cmp">${c.opts.map(o => `<option value="${esc(o.v)}"${o.v === c.sel ? " selected" : ""}${o.v === "prev" ? "" : ' translate="no"'}>${esc(o.label)}</option>`).join("")}</select></label>`;
     html += `<table class="sim-cmptable"><thead><tr><th></th><th>${esc(t("This"))}</th><th>${esc(t("Other"))}</th><th>${esc(t("Difference"))}</th></tr></thead><tbody>`
       + cmp.rows.map(r => `<tr data-cmp="${esc(r.key)}"><td${r.key.startsWith("c:") ? ' translate="no"' : ""}>${esc(this.compareLabel(r.key))}</td><td>${esc(this.compareValue(r.key, r.a))}</td><td>${esc(this.compareValue(r.key, r.b))}</td><td data-v="cmpchange">${esc(this.compareChange(r))}</td></tr>`).join("") + `</tbody></table>`;
@@ -5110,13 +5110,20 @@ export class SimController {
     return passes.filter(p => p.raised != null && p.pass > GLOBAL_PASSES).map(p => t("Pass {n}: accuracy raised in {k} of {m} cells.", { n: p.pass, k: p.raised!, m: p.cells }));
   }
 
+  /** The results; out-of-date ones stay readable but greyed under the notice that says so (data.stale). */
   private resultsHtml(): string {
+    const body = this.resultsBody(), last = this.res?.passes.at(-1);
+    if (!last || !this.stale()) return body;
+    return `<p class="sim-prob">${esc(t("Out of date: the model or the study changed."))} <button class="btn small" data-a="solve">${esc(t("Solve"))}</button></p>`
+      + `<div class="sim-oldres" data-v="oldres" title="${esc(t("These results are from before the change."))}">${body}</div>`;
+  }
+
+  private resultsBody(): string {
     const r = this.res, last = r?.passes.at(-1);
     let html = "";
     if (this.running) html += `<p class="sim-run"><i class="spin" aria-hidden="true"></i><span class="sim-run-t">${esc(this.statusText())}</span> <button class="btn small" data-a="stop">${esc(t("Stop"))}</button></p>`;
     if (this.error && !this.running) html += `<p class="sim-prob">${this.errorIn ? `<span translate="no">${esc(this.errorIn)}</span>: ` : ""}${esc(this.errorText(this.error))}</p>`;
     if (!r || !last) { const st = this.study(); return html || (st ? this.todoHtml(st) : "") + `<p class="sim-note muted">${esc(t("Not solved yet."))}</p><button class="btn small" data-a="solve">${esc(t("Solve"))}</button>`; }
-    if (this.stale()) html += `<p class="sim-prob">${esc(t("Out of date: the model or the study changed."))} <button class="btn small" data-a="solve">${esc(t("Solve"))}</button></p>`;
     if (last.modes) return html + this.modalHtml(r, last);
     if (last.thermal) return html + this.thermalHtml(r, last);
     const f = (v: number[]) => sig(Math.hypot(v[0], v[1], v[2]));
@@ -5175,7 +5182,7 @@ export class SimController {
         : t("One pass only: no convergence check."))}</p>`;
       if (r.parts) html += `<p class="sim-note muted sim-bonded">${esc(t("The part's {n} bodies are analysed bonded: joined wherever they touch.", { n: r.parts }))}${r.bodyMats ? ` ${esc(t("Each body has its own material."))}` : ""}</p>`;
       html += `<p class="sim-note muted sim-assume">${esc(t(ASSUMPTIONS))}</p>`;
-      if (!this.stale()) html += `<button class="btn small" data-a="report">${esc(t("Report…"))}</button> <button class="btn small" data-a="stl" title="${esc(t("Save the deformed shape, at the scale shown, as an STL file"))}">${esc(t("Deformed shape as"))} <span translate="no">STL</span></button>`;
+      if (!this.stale()) html += `<button class="btn small" data-a="report">${esc(t("Report…"))}</button> <button class="btn small" data-a="stl" title="${esc(t("Save the deformed shape, at the scale shown, as an STL file"))}">${esc(t("Export deformed shape"))} (<span translate="no">STL</span>)</button>`;
     }
     return html;
   }
@@ -5257,14 +5264,15 @@ export class SimController {
     const sm = this.summaryOf(), run = this.res?.tr?.transient;
     el.hidden = !sm;
     if (!sm) { el.innerHTML = ""; return; }
-    const f = this.sumFolded;
-    const head = `<button class="th-sum-h" data-a="fold" aria-expanded="${!f}" title="${esc(f ? t("Show the summary") : t("Fold the summary"))}"><span data-v="hottest">${esc(t("Hottest"))} <b><span translate="no">${esc(sm.hot.name)}</span> ${sig(sm.hot.t)} °C</b></span><i aria-hidden="true">${f ? "▸" : "▾"}</i></button>`;
+    const f = this.sumFolded, one = (this.res?.comps?.length ?? 0) < 2;
+    const head = `<button class="th-sum-h" data-a="fold" aria-expanded="${!f}" title="${esc(f ? t("Show the summary") : t("Fold the summary"))}"><span data-v="hottest">${one ? `${esc(t("Hottest point"))} <b>${sig(sm.hot.t)} °C</b>` : `${esc(t("Hottest"))} <b><span translate="no">${esc(sm.hot.name)}</span> ${sig(sm.hot.t)} °C</b>`}</span><i aria-hidden="true">${f ? "▸" : "▾"}</i></button>`;
     let lines = "";
     if (!f) {
       lines += `<ul>`;
       if (run) lines += `<li class="muted" data-v="stime">${esc(t("At {t}", { t: timeText(run.times[Math.max(0, this.frame)]) }))}</li>`;
-      lines += `<li data-go="hot" tabindex="0" data-v="shot">${esc(t("Hottest point"))} ${sig(sm.hot.t)} °C</li>`;
-      lines += `<li data-go="cold" tabindex="0" data-v="scold">${esc(t("Coolest"))} <span translate="no">${esc(sm.cold.name)}</span> ${sig(sm.cold.t)} °C</li>`;
+      lines += `<li data-go="hot" tabindex="0" data-v="shot">${one ? esc(t("Show where it is")) : `${esc(t("Hottest point"))} ${sig(sm.hot.t)} °C`}</li>`;
+      lines += one ? `<li data-go="cold" tabindex="0" data-v="scold">${esc(t("Coolest point"))} ${sig(sm.cold.t)} °C</li>`
+        : `<li data-go="cold" tabindex="0" data-v="scold">${esc(t("Coolest"))} <span translate="no">${esc(sm.cold.name)}</span> ${sig(sm.cold.t)} °C</li>`;
       if (sm.over !== null) lines += `<li data-go="over" tabindex="0" data-v="sover" class="${sm.over ? "bad" : ""}">${esc(sm.over ? t("{n} part over its limit|{n} parts over their limits", { n: sm.over }) : t("No part is over its limit."))}</li>`;
       if (sm.life) lines += `<li data-go="over" tabindex="0" data-v="slife" class="${sm.life.h < DEFAULT_LIMITS.life ? "warn" : ""}">${esc(t("Shortest life: {name} {h} h", { name: sm.life.name, h: hours(sm.life.h) }))}</li>`;
       if (sm.balance) lines += `<li data-go="balance" tabindex="0" data-v="sbalance" class="${sm.balance.off > 1 ? "warn" : ""}">${esc(t("Heat in {w} W, out of balance {p} %", { w: sig(sm.balance.put), p: pct(sm.balance.off) }))}</li>`;
@@ -5401,7 +5409,7 @@ export class SimController {
       if (st) html += `<p class="sim-note muted">${esc(this.modalNote(st, last))}</p>`;
       if (r.parts) html += `<p class="sim-note muted sim-bonded">${esc(t("The part's {n} bodies are analysed bonded: joined wherever they touch.", { n: r.parts }))}${r.bodyMats ? ` ${esc(t("Each body has its own material."))}` : ""}</p>`;
       html += `<p class="sim-note muted sim-assume">${esc(t(ASSUMPTIONS))}</p>`;
-      if (!this.stale()) html += `<button class="btn small" data-a="report">${esc(t("Report…"))}</button> <button class="btn small" data-a="stl" title="${esc(t("Save the deformed shape, at the scale shown, as an STL file"))}">${esc(t("Deformed shape as"))} <span translate="no">STL</span></button>`;
+      if (!this.stale()) html += `<button class="btn small" data-a="report">${esc(t("Report…"))}</button> <button class="btn small" data-a="stl" title="${esc(t("Save the deformed shape, at the scale shown, as an STL file"))}">${esc(t("Export deformed shape"))} (<span translate="no">STL</span>)</button>`;
     }
     return html;
   }

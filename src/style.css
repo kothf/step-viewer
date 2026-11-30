@@ -1868,9 +1868,11 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .sim-tcomplist .chk { display: flex; gap: 6px; align-items: center; }
 .sim-tcomplist [data-v=tcompmax] { margin-left: auto; color: var(--muted); font: 12px var(--mono); }
 #sim-legend .sim-time select { max-width: 64px; }
-#sim-legend .sim-time { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
-#sim-legend .sim-time input[type=range] { flex: 1; min-width: 0; }
-#sim-legend .sim-time [data-v=ttime] { font: 12px var(--mono); min-width: 56px; text-align: right; }
+#sim-legend .sim-time { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 4px 0; min-width: 0; }
+#sim-legend .sim-time input[type=range] { order: 9; flex: 1 1 100%; min-width: 0; margin: 0; }
+#sim-legend .sim-time [data-v=ttime] { font: 12px var(--mono); margin-right: auto; }
+#sim-legend > * { min-width: 0; }
+.sim-oldres, .sim-oldres dd, .sim-oldres td, .sim-oldres th, .sim-oldres b { color: var(--muted); }
 .sim-conv circle.x { fill: var(--panel); stroke: var(--accent); stroke-width: 1.5; }
 #sim-pm .btn.small { margin-top: 4px; }
 .sim-legend:has(~ #ana-panel:not([hidden])) { bottom: 190px; }

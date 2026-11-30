@@ -37,10 +37,10 @@ await idle(pg);
 await pg.click('#sim-tools [data-s="solve"]');
 await solved();
 const s1 = await sim();
-const table = () => pg.evaluate(() => ({ none: document.querySelector('#sim-tree [data-v="cmpnone"]')?.textContent ?? "", opts: [...document.querySelectorAll('#sim-tree [data-k="cmp"] option')].map(o => [o.value, o.textContent]),
+const table = () => pg.evaluate(() => ({ none: !document.querySelector('#sim-tree [data-k="cmp"]'), opts: [...document.querySelectorAll('#sim-tree [data-k="cmp"] option')].map(o => [o.value, o.textContent]),
   rows: [...document.querySelectorAll("#sim-tree .sim-cmptable tbody tr")].map(r => [r.dataset.cmp, ...[...r.cells].map(c => c.textContent)]) }));
 const c1 = await table();
-check("TC-1", !s1.error && /Nothing to compare/.test(c1.none) && !c1.rows.length, "first solve: nothing to compare with yet, and the Study tab says so", { c1, max: s1.thermal?.max }, await snap(pg, "first"));
+check("TC-1", !s1.error && c1.none && !c1.rows.length, "first solve: nothing to compare with yet, so the Study tab shows no Compare section", { c1, max: s1.thermal?.max }, await snap(pg, "first"));
 
 // the heat raised to 20 W and solved again: compared with the 10 W result
 await pg.click('#sim-tree .sim-heat .sim-row [data-a="edit"]');

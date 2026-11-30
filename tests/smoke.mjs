@@ -17808,7 +17808,15 @@ try {
     await sp.click('#sim-tools [data-s="solve"]');
     await sp.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && (s.done || s.error); }, null, { timeout: 240000 });
     const res = await sp.evaluate(() => { const s = window.__sv.sim.state(); return { error: s.error, max: s.thermal?.max }; });
+    // 1.791: one part's summary says Hottest point without the part's name, a first result has no empty Compare section,
+    // and results made out of date by a change stay under the notice, greyed, with Solve beside it
+    const r1 = await sp.evaluate(() => ({ head: document.querySelector('#sim-summary [data-v="hottest"]')?.textContent ?? "", cold: document.querySelector('#sim-summary [data-v="scold"]')?.textContent ?? "",
+      cmp: !!document.querySelector('#sim-tree .sim-cmptable, #sim-tree [data-k="cmp"]'), old: !!document.querySelector('#sim-tree [data-v="oldres"]') }));
     await sp.evaluate(() => window.__sv.model.store.undo());
+    await sp.waitForTimeout(300);
+    const r2 = await sp.evaluate(() => ({ old: !!document.querySelector('#sim-tree [data-v="oldres"] dd'), solve: !!document.querySelector('#sim-tree .sim-res .sim-prob [data-a="solve"]') }));
+    check(/^Hottest point [\d.]+ °C$/.test(r1.head.trim()) && /^Coolest point /.test(r1.cold.trim()) && !r1.cmp && !r1.old && r2.old && r2.solve,
+      `sim 1.791: a one-part thermal result's summary reads Hottest point / Coolest point, no empty Compare section shows, and out-of-date results stay greyed under the notice with Solve (${JSON.stringify({ r1, r2 })})`);
     await sp.click("#lang-btn");
     await sp.waitForTimeout(400);
     const ru = await sp.evaluate(() => document.querySelector('#sim-tree [data-v="surround"]')?.textContent ?? "");
@@ -20449,7 +20457,7 @@ try {
     await mp.click('#sim-tools [data-s="solve"]');
     await solved();
     const v1 = await sim();
-    const vNone = await mp.evaluate(() => !!document.querySelector('#sim-tree [data-v="cmpnone"]'));
+    const vNone = await mp.evaluate(() => !document.querySelector('#sim-tree .sim-cmptable, #sim-tree [data-k="cmp"]'));
     await mp.click('#sim-tree [data-a="dupstudy"]');
     await mp.waitForTimeout(400);
     const v2 = await sim();
