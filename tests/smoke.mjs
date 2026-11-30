@@ -8003,13 +8003,19 @@ try {
     await mp.waitForTimeout(300);
     await mp.click('#sim-tree [data-a="pshow"]');
     await mp.waitForFunction(() => window.__sv.sim.state().print?.caps.painted > 0, null, { timeout: 20000 }).catch(() => {});
-    const pre = await mp.evaluate(() => { const p = window.__sv.sim.state().print; return { up: p?.settings.up, bed: p?.settings.bed, caps: p?.caps, k: p?.k, wall: document.querySelector('[data-v="pwall"]')?.textContent }; });
+    const pre = await mp.evaluate(() => { const p = window.__sv.sim.state().print; return { up: p?.settings.up, bed: p?.settings.bed, caps: p?.caps, k: p?.k, wall: document.querySelector('[data-v="pwall"]')?.textContent, layer: document.querySelector('[data-v="player"]')?.textContent }; });
+    // 1.788: the cut is a layer as the slicer previews it; another pattern draws again, and a model rebuild keeps the cut filled
+    await mp.selectOption('#sim-tree select[data-k="ppattern"]', "honeycomb");
+    await mp.waitForTimeout(1500);
+    const hc = await mp.evaluate(() => { const v = window.__sv.viewer; let st = 0; v.scene.traverse(o => { if (o.material?.stencilWrite && !o.userData.sectionCap) st++; }); return { caps: window.__sv.sim.state().print?.caps, st, pattern: window.__sv.sim.state().print?.settings.pattern }; });
     await mp.click('#sim-tools [data-s="solve"]');
     await mp.waitForFunction(() => { const s = window.__sv.sim.state(); return s.done || s.error; }, null, { timeout: 240000 });
     const res = await mp.evaluate(() => { const s = window.__sv.sim.state(); return { err: s.error, check: s.print?.check, verdict: document.querySelector('[data-v="pverdict"]')?.textContent ?? "", mass: document.querySelector('[data-v="pmass"]')?.textContent }; });
     check(hint && pre.up?.join() === "0,0,1" && pre.bed === "f1:start" && pre.caps?.painted > 0 && pre.caps.skin > 0 && pre.caps.core > 0 && pre.k > 0.02 && pre.k < 0.06 && /0\.9 mm/.test(pre.wall ?? "")
+      && pre.caps.layer > 0 && pre.caps.layer <= pre.caps.layers && /Layer \d+ of \d+/.test(pre.layer ?? "") && pre.caps.infill / pre.caps.core > 0.08 && pre.caps.infill / pre.caps.core < 0.25
+      && hc.pattern === "honeycomb" && hc.caps?.painted > 0 && hc.st >= 2 && Math.abs(hc.caps.infill - pre.caps.infill) > 1
       && !res.err && res.check && res.check.governs === "skin" && res.check.bond > res.check.skin && /walls give way first/.test(res.verdict) && Math.abs(res.check.mass * 1000 - 9.7) < 1.5 && /g$/.test(res.mass ?? ""),
-      `sim 1.787: a 3D printed part shows its walls and infill and says what gives way first (${JSON.stringify({ hint, pre, res })})`);
+      `sim 1.787: a 3D printed part shows its walls and infill and says what gives way first (${JSON.stringify({ hint, pre, hc, res })})`);
     await ctx.close();
   }
 

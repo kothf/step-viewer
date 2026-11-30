@@ -45,6 +45,7 @@ import { compareRows, noteSummary, parseSummaries, type CompareRow, type Summary
 import { pathChart, pathChartSvg, pathCsv, pathLength, pathPoints, pathRows, type PathRow } from "./path";
 import { chartSvg, reportHtml, reportPdf, type ReportBlock, type SimReport } from "./report";
 import { MEMORY_LIMIT } from "./static";
+import { LAYER, infillCover, layerOf, infillSpacing, printAxes, wallDistance } from "./infillPattern";
 import { PATTERNS, PRINT_DEFAULTS, bedFace, bondStrength, cleanPrint, coreDensity, coreStiffness, coreStrength, printCheck, printField, wallThickness, type PrintCheck, type PrintField, type PrintSettings } from "./print";
 import { BOARD_MATERIAL, DEFAULT_STACK, boardComponent, boardConductivity, boardK, partTemps, plateAxis, type BoardStack, type PartTemp } from "../thermal/study";
 import { boardMap, gerberName, mapPicture, stackK, type CopperMap } from "../thermal/copper";
@@ -226,9 +227,12 @@ const WELD_RESULT_NOTE = "Weld stress: the largest force per length over the thr
 const BOLT_COLOR = 0x7048e8;
 /** 3D printed parts: the print direction arrow, and the solid skin and the infill on section caps. */
 const PRINT_COLOR = 0x0ca678;
-const SKIN_RGB = [0.91, 0.35, 0.05], CORE_RGB = [1, 0.85, 0.66];
-/** Grid of a section cap showing skin and infill (finer than the results' one: a skin is often 1 mm thick). */
-const PRINT_CAP_GRID = 320;
+/** The slicer preview's colours of what is extruded (sRGB), and the air between the infill's walls. */
+const PRINT_EXT = [255, 125, 56], PRINT_PER = [255, 214, 77], PRINT_SOLID = [150, 84, 204], PRINT_INFILL = [176, 48, 41], PRINT_AIR = [238, 238, 242];
+/** Largest texture side of a cap showing the print. */
+const PRINT_TEX_MAX = 2048;
+/** Shading across one extrusion (t = 0..1 across it): lit in the middle, darker at its sides, as a round bead. */
+const bead = (t: number) => 0.62 + 0.38 * Math.sin(Math.PI * Math.min(1, Math.max(0, t)));
 const PATTERN_NAME: Record<string, string> = { gyroid: "Gyroid", cubic: "Cubic", grid: "Grid", rectilinear: "Rectilinear", triangles: "Triangles", honeycomb: "Honeycomb", lightning: "Lightning" };
 const UPS: [string, [number, number, number]][] = [["+Z", [0, 0, 1]], ["−Z", [0, 0, -1]], ["+Y", [0, 1, 0]], ["−Y", [0, -1, 0]], ["+X", [1, 0, 0]], ["−X", [-1, 0, 0]]];
 const PRINT_NOTE = "Walls, top and bottom layers are solid; the inside is infill, with the stiffness and strength its pattern gives at that density. The layers bond less well than the plastic itself, so tension across them is checked on its own.";
@@ -2959,57 +2963,114 @@ export class SimController {
     return field;
   }
 
-  /** Shows skin and infill on the section caps (no results needed): orange = solid, light = infill. */
+  /**
+   * The print on the section caps, as the slicer's preview shows a layer (no results needed): external perimeter,
+   * perimeters, solid infill under top and bottom faces, and the infill's own pattern at its real spacing.
+   */
   private paintPrintCaps() {
     const pr = this.printOf(this.study()), part = this.host.model();
     if (!pr || !part) return;
     const field = this.printPreview(pr);
     if (!field) return;
     const v = this.host.viewer, size = v.modelSize * 1.3, back = new THREE.Matrix4().copy(part.frame.matrixWorld).invert();
-    let painted = 0, skin = 0, core = 0;
+    const { e1, e2, n } = printAxes(pr.up), w = Math.max(0.05, pr.width), W = wallThickness(pr), d = infillSpacing(pr);
+    // heights along up from the bed, so the first layer is layer 1
+    const pa0 = part.geometry.getAttribute("position");
+    let h0 = Infinity, h1 = -Infinity;
+    for (let i = 0; i < pa0.count; i++) { const h = pa0.getX(i) * n[0] + pa0.getY(i) * n[1] + pa0.getZ(i) * n[2]; if (h < h0) h0 = h; if (h > h1) h1 = h; }
+    // texels a third of an extrusion wide where the cap allows (a bigger part draws coarser)
+    const T = Math.max(256, Math.min(PRINT_TEX_MAX, Math.ceil(size / (w / 3)))), px = size / T, TILE = 8;
+    const info = { painted: 0, skin: 0, core: 0, infill: 0, layer: 0, layers: Math.max(1, Math.ceil((h1 - h0) / LAYER - 1e-6)), texel: px };
+    const p = new THREE.Vector3(), lo = [0, 0, 0], hi = [0, 0, 0];
     for (const cap of this.caps) {
       const mesh = cap.mesh;
-      let geo = this.capGeos.get(mesh);
-      if (!geo || geo.getAttribute("position").count !== (PRINT_CAP_GRID + 1) ** 2) {
-        geo?.dispose();
-        geo = new THREE.PlaneGeometry(size, size, PRINT_CAP_GRID, PRINT_CAP_GRID);
-        geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(3 * geo.getAttribute("position").count), 3));
-      }
-      const pa = geo.getAttribute("position"), ca = geo.getAttribute("color") as THREE.BufferAttribute, col = ca.array as Float32Array, p = new THREE.Vector3();
+      let geo = this.printGeos.get(mesh);
+      if (!geo) { geo = new THREE.PlaneGeometry(size, size, 1, 1); this.printGeos.set(mesh, geo); }
       mesh.updateMatrixWorld(true);
+      // part point of cap texel (i, j): o + (i + ½)·ex + (j + ½)·ey (PlaneGeometry: x right, y up, uv row 0 at the bottom)
       const m = new THREE.Matrix4().multiplyMatrices(back, mesh.matrixWorld);
-      for (let i = 0; i < pa.count; i++) {
-        p.fromBufferAttribute(pa, i).applyMatrix4(m);
-        const s = field.skin(p.x, p.y, p.z), c = s ? SKIN_RGB : CORE_RGB;
-        if (s) skin++; else core++;
-        col[3 * i] = c[0]; col[3 * i + 1] = c[1]; col[3 * i + 2] = c[2];
+      const o = new THREE.Vector3(-size / 2, -size / 2, 0).applyMatrix4(m);
+      const ex = new THREE.Vector3(size / 2, -size / 2, 0).applyMatrix4(m).sub(o).divideScalar(T);
+      const ey = new THREE.Vector3(-size / 2, size / 2, 0).applyMatrix4(m).sub(o).divideScalar(T);
+      const flat = Math.abs(new THREE.Vector3().crossVectors(ex, ey).normalize().dot(p.set(n[0], n[1], n[2]))) > 0.999;
+      const data = new Uint8Array(4 * T * T);
+      const at = (i: number, j: number, out: number[]) => {
+        out[0] = o.x + (i + 0.5) * ex.x + (j + 0.5) * ey.x; out[1] = o.y + (i + 0.5) * ex.y + (j + 0.5) * ey.y; out[2] = o.z + (i + 0.5) * ex.z + (j + 0.5) * ey.z;
+      };
+      const q = [0, 0, 0];
+      // the slicer draws each layer at one height: a cut square to up is one layer (taken at its middle), else each texel
+      // takes the middle of the layer it lies in
+      at(T / 2, T / 2, q);
+      const hFlat = flat ? (layerOf(q[0] * n[0] + q[1] * n[1] + q[2] * n[2] - h0) + 0.5) * LAYER : NaN;
+      for (let tj = 0; tj < T; tj += TILE) for (let ti = 0; ti < T; ti += TILE) {
+        // a tile no surface comes near is all infill: skip the skin tests there
+        lo[0] = lo[1] = lo[2] = Infinity; hi[0] = hi[1] = hi[2] = -Infinity;
+        for (const [ci, cj] of [[ti - 1, tj - 1], [ti + TILE, tj - 1], [ti - 1, tj + TILE], [ti + TILE, tj + TILE]]) {
+          at(ci, cj, q);
+          for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); }
+        }
+        const near = field.maybeSkin(lo, hi);
+        for (let j = tj; j < Math.min(T, tj + TILE); j++) for (let i = ti; i < Math.min(T, ti + TILE); i++) {
+          at(i, j, q);
+          const x = q[0], y = q[1], z = q[2], h = flat ? hFlat : (layerOf(x * n[0] + y * n[1] + z * n[2] - h0) + 0.5) * LAYER, u = x * e1[0] + y * e1[1] + z * e1[2], vv = x * e2[0] + y * e2[1] + z * e2[2];
+          let rgb = PRINT_AIR, shade = 1;
+          const dIn = near ? field.wallDist(x, y, z, W + w) : Infinity;
+          if (dIn < W) {
+            // perimeters: one extrusion wide each, the outermost apart
+            const k = Math.floor(dIn / w), t = dIn / w - k;
+            rgb = k === 0 ? PRINT_EXT : PRINT_PER; shade = bead(t); info.skin++;
+          } else if (near && field.skin(x, y, z)) {
+            // solid layers under top and bottom faces: touching lines at 45°, turning each layer
+            const odd = layerOf(h) & 1, r = (((odd ? u - vv : u + vv) / Math.SQRT2) / w) % 1;
+            rgb = PRINT_SOLID; shade = bead(r < 0 ? r + 1 : r); info.skin++;
+          } else {
+            info.core++;
+            const c = infillCover(pr.pattern, u, vv, h, d, w, px);
+            if (c > 0) {
+              const r = Math.min(1, wallDistance(pr.pattern, u, vv, h, d) / (w / 2));
+              const s0 = 0.62 + 0.38 * Math.cos(r * Math.PI / 2);
+              info.infill += c;
+              // edge texels blend into the air between the walls
+              const k = 4 * (j * T + i);
+              for (let a = 0; a < 3; a++) data[k + a] = Math.round(PRINT_AIR[a] * (1 - c) + PRINT_INFILL[a] * s0 * c);
+              data[k + 3] = 255;
+              continue;
+            }
+          }
+          const k = 4 * (j * T + i);
+          data[k] = Math.round(rgb[0] * shade); data[k + 1] = Math.round(rgb[1] * shade); data[k + 2] = Math.round(rgb[2] * shade); data[k + 3] = 255;
+        }
       }
-      ca.needsUpdate = true;
-      if (mesh.geometry !== geo) {
-        mesh.geometry = geo;
-        this.capGeos.set(mesh, geo);
-        const mat = mesh.material as THREE.MeshStandardMaterial;
-        mat.vertexColors = true; mat.color.set(0xffffff); mat.map = null; mat.needsUpdate = true;
-        mesh.userData.simCap = "print";
-      }
-      painted++;
+      if (flat && !info.layer) info.layer = Math.min(info.layers, Math.max(1, layerOf(hFlat) + 1));
+      const tex = new THREE.DataTexture(data, T, T, THREE.RGBAFormat);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      // no mipmaps: a texture of any size made from data is left blank by some GPUs when asked for them
+      tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+      tex.needsUpdate = true;
+      this.printTex.get(mesh)?.dispose();
+      this.printTex.set(mesh, tex);
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      mesh.geometry = geo;
+      mat.vertexColors = false; mat.color.set(0xffffff); mat.map = tex; mat.needsUpdate = true;
+      mesh.userData.simCap = "print";
+      info.painted++;
     }
-    this.printCaps = { painted, skin, core };
+    const was = this.printCaps.layer;
+    this.printCaps = info;
     v.invalidate();
+    if (was !== info.layer) this.renderTree();
   }
-  private printCaps = { painted: 0, skin: 0, core: 0 };
+  private printCaps = { painted: 0, skin: 0, core: 0, infill: 0, layer: 0, layers: 0, texel: 0 };
+  private printGeos = new Map<THREE.Mesh, THREE.BufferGeometry>();
+  private printTex = new Map<THREE.Mesh, THREE.Texture>();
 
   /** Show skin and infill: on a section plane across the part (one is added when none is on). */
   private togglePrintShow() {
     this.printShow = !this.printShow;
     const pr = this.printOf(this.study()), part = this.host.model();
     if (this.printShow && pr && part && !this.host.section.planes.some(p => p.enabled)) {
-      // across the part's longest side square to up: walls, top and bottom all show
-      const box = new THREE.Box3().setFromBufferAttribute(part.geometry.getAttribute("position") as THREE.BufferAttribute), sz = box.getSize(new THREE.Vector3());
-      let axis = 0, best = -1;
-      for (let a = 0; a < 3; a++) { const along = sz.getComponent(a) * (1 - Math.abs(pr.up[a])); if (along > best) { best = along; axis = a; } }
-      const n: [number, number, number] = [0, 0, 0]; n[axis] = 1;
-      this.host.addSection?.(n);
+      // along a layer, as the slicer's preview shows the print; the section's slider then steps through the layers
+      this.host.addSection?.([pr.up[0], pr.up[1], pr.up[2]]);
     }
     this.capsSoon();
     this.renderTree();
@@ -3042,7 +3103,12 @@ export class SimController {
       + `<div class="sim-probebar"><button class="btn small${this.pickingBed ? " on" : ""}" data-a="pbed" aria-pressed="${this.pickingBed}">${esc(this.pickingBed ? t("Click the face on the bed…") : t("Pick the bed face"))}</button>`
       + `<button class="btn small${this.printShow ? " on" : ""}" data-a="pshow" aria-pressed="${this.printShow}" title="${esc(t("Cut the part with a section plane and colour the solid walls and the infill"))}">${esc(t("Show walls and infill"))}</button></div>`;
     html += `<p class="sim-note muted" data-v="pbedname">${esc(bed && pr.bed ? t("The picked face lies on the bed. The green arrow points up from it: layers lie square to it.") : t("The green arrow points up from the bed: layers lie square to it."))}</p>`;
-    if (this.printShow) html += `<p class="sim-note muted" data-v="pshownote"><i class="sim-sw" style="background:#e8590c"></i> ${esc(t("solid"))} <i class="sim-sw" style="background:#ffd9a8"></i> ${esc(t("infill"))}</p>`;
+    if (this.printShow) {
+      const sw = (c: number[], label: string) => `<span class="sim-swl"><i class="sim-sw" style="background:rgb(${c.join(",")})"></i>${esc(t(label))}</span>`;
+      const pc = this.printCaps, layer = pc.layer ? t("Layer {n} of {all}, {h} mm up", { n: pc.layer, all: pc.layers, h: (pc.layer * LAYER).toFixed(1) }) : t("Move the cut square to the arrow to see one layer");
+      html += `<p class="sim-note muted sim-printkey" data-v="pshownote">${sw(PRINT_EXT, "External perimeter")}${sw(PRINT_PER, "Perimeters")}${sw(PRINT_SOLID, "Solid infill")}${sw(PRINT_INFILL, "Infill")}</p>`
+        + `<p class="sim-note muted" data-v="player">${esc(layer)}</p>`;
+    }
     const k = coreStiffness(pr), sc = coreStrength(pr), rho = coreDensity(pr);
     html += `<p class="sim-note muted" data-v="pcore">${esc(t("The infill carries {k} % of the stiffness and {s} % of the strength of solid plastic, at {m} % of its weight.", { k: trim(+(100 * k).toPrecision(2)), s: trim(+(100 * sc).toPrecision(2)), m: trim(+(100 * rho).toPrecision(2)) }))}</p>`;
     if (m) {
@@ -3579,6 +3645,7 @@ export class SimController {
   private capsChanged(caps: { mesh: THREE.Mesh }[]) {
     this.caps = caps;
     for (const [m, g] of this.capGeos) if (!caps.some(c => c.mesh === m)) { g.dispose(); this.capGeos.delete(m); }
+    for (const [m, g] of this.printGeos) if (!caps.some(c => c.mesh === m)) { g.dispose(); this.printGeos.delete(m); this.printTex.get(m)?.dispose(); this.printTex.delete(m); }
     if (!this.capGeos.size) this.capInfo = { painted: 0, points: 0, hit: 0, min: 0, max: 0 };
     const note = !!this.saved && !this.printShow && caps.length > 0 && !this.running && !this.res?.passes.at(-1)?.modes && !this.capsPaintable();
     if (note !== this.capNote) { this.capNote = note; this.renderLegend(); }
@@ -3600,7 +3667,7 @@ export class SimController {
         for (const cap of [...this.caps]) {
           const mesh = cap.mesh;
           let geo = this.capGeos.get(mesh);
-          if (!geo) {
+          if (!geo || geo.getAttribute("position").count !== (CAP_GRID + 1) ** 2) {
             geo = new THREE.PlaneGeometry(size, size, CAP_GRID, CAP_GRID);
             geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(3 * geo.getAttribute("position").count), 3));
           }
