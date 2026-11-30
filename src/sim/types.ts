@@ -491,6 +491,10 @@ export function hasSurroundings(st: Study): boolean {
   const off = new Set(st.suppressed ?? []);
   return st.supports.some(s => WAY_OUT.includes(s.type) && !off.has(s.id));
 }
+/** Whether the study has a condition that goes by the room around the model (convection, radiation, a chassis wall), so the ambient temperature, enclosure and down matter; shown with them, suppressed or not. */
+export function usesAmbient(st: Study): boolean {
+  return st.supports.some(s => s.type === "conv" || s.type === "rad" || s.type === "chassis");
+}
 /** Add surroundings (a board study exported with heat sources only): still air on every open surface (natural convection) and radiation to the room at the emissivity given; ambient stays as set (default 25 °C). */
 export function addSurroundings(st: Study, emis = 0.9): void {
   const s1: StudySupport = { id: nextId(st, "s"), name: itemName(st, "conv"), type: "conv", faces: [], all: true, natural: true, h: FILM_PRESETS[0][1] };
