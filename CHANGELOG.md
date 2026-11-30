@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.789.0] - 2026-11-30
+
+### Changed
+
+- A thermal study's Cooling section shows Ambient temperature, Enclosure and Down only once the study has surroundings, or convection, radiation or a chassis wall of its own. Until then it shows one line saying the heat has no way out, with **Add surroundings** under it; the two lines that said the same thing are now one. The **Ambient** button on the Thermal bar points at Add surroundings while there is no ambient to set.
+- The Study tab of structural and thermal studies is split into sections with a line between them (Material or Components, supports or cooling, loads or heat sources, time, accuracy, results…). Each section folds from its heading, which shows how many items it holds; folded sections stay folded for every study of that kind. A section with a problem, out-of-date results or the item you are editing stays open.
+
+### Fixed
+
+- After showing one component's results alone, or picking a hot spot, a click on empty space beside the model goes back to the whole picture.
+
 ## [1.788.0] - 2026-11-30
 
 ### Changed
@@ -5316,7 +5327,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.788.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.789.0...HEAD
+[1.789.0]: https://github.com/kothf/step-viewer/compare/v1.788.0...v1.789.0
 [1.788.0]: https://github.com/kothf/step-viewer/compare/v1.787.0...v1.788.0
 [1.787.0]: https://github.com/kothf/step-viewer/compare/v1.786.0...v1.787.0
 [1.786.0]: https://github.com/kothf/step-viewer/compare/v1.785.0...v1.786.0

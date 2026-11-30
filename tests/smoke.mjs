@@ -17796,24 +17796,41 @@ try {
     await sp.press('#sim-pm [data-n="value"]', "Tab");
     await sp.click("#sim-pm .pm-ok");
     await sp.waitForTimeout(300);
-    const box0 = await sp.evaluate(() => ({ shown: !!document.querySelector('#sim-tree [data-v="surround"] [data-a="surround"]'), text: document.querySelector('#sim-tree [data-v="surround"]')?.textContent ?? "" }));
+    const box0 = await sp.evaluate(() => ({ shown: !!document.querySelector('#sim-tree [data-v="surround"] [data-a="surround"]'), text: document.querySelector('#sim-tree [data-v="surround"]')?.textContent ?? "",
+      room: ["ambient", "enclosure", "down"].filter(k => document.querySelector(`#sim-tree [data-k="${k}"]`)), notes: document.querySelectorAll("#sim-tree .sim-cool .sim-note").length }));
     await sp.click('#sim-tree [data-a="surround"]');
     await sp.waitForTimeout(300);
     const after = await sp.evaluate(() => {
       const st = window.__sv.model.store.doc.studies.at(-1);
-      return { sup: st.supports.map(s => [s.type, !!s.all, !!s.natural, s.emis ?? null]), shown: !!document.querySelector('#sim-tree [data-v="surround"]') };
+      return { sup: st.supports.map(s => [s.type, !!s.all, !!s.natural, s.emis ?? null]), shown: !!document.querySelector('#sim-tree [data-v="surround"]'),
+        room: ["ambient", "enclosure", "down"].filter(k => document.querySelector(`#sim-tree [data-k="${k}"]`)) };
     });
     await sp.click('#sim-tools [data-s="solve"]');
     await sp.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && (s.done || s.error); }, null, { timeout: 240000 });
     const res = await sp.evaluate(() => { const s = window.__sv.sim.state(); return { error: s.error, max: s.thermal?.max }; });
+    // 1.789: every section folds from its heading, stays folded through a redraw, and opens again
+    const fold = async () => sp.evaluate(() => { const b = document.querySelector("#sim-tree .sim-cool .sim-fold"); return { exp: b?.getAttribute("aria-expanded"), hidden: document.querySelector("#sim-tree .sim-cool .sim-sec-b")?.hidden, n: b?.dataset.n, all: document.querySelectorAll("#sim-tree > .sim-sec > h4 > .sim-fold").length, secs: document.querySelectorAll("#sim-tree > .sim-sec").length }; });
+    const f0 = await fold();
+    await sp.click("#sim-tree .sim-cool .sim-fold");
+    await sp.waitForTimeout(150);
+    await sp.fill('#sim-tree [data-k="tol"]', "2");
+    await sp.press('#sim-tree [data-k="tol"]', "Tab");
+    await sp.waitForTimeout(300);
+    const f1 = await fold();
+    await sp.focus("#sim-tree .sim-cool .sim-fold");
+    await sp.keyboard.press("Enter");
+    await sp.waitForTimeout(150);
+    const f2 = await fold();
+    check(f0.exp === "true" && !f0.hidden && f0.n === "2" && f0.all === f0.secs && f0.all >= 4 && f1.exp === "false" && f1.hidden === true && f2.exp === "true" && !f2.hidden,
+      `sim 1.789: the study's sections fold from their headings (count shown), stay folded after a redraw and open with the keyboard (${JSON.stringify({ f0, f1, f2 })})`);
     await sp.evaluate(() => window.__sv.model.store.undo());
     await sp.click("#lang-btn");
     await sp.waitForTimeout(400);
     const ru = await sp.evaluate(() => document.querySelector('#sim-tree [data-v="surround"]')?.textContent ?? "");
     await sp.click("#lang-btn");
-    check(box0.shown && /no way out/.test(box0.text) && JSON.stringify(after.sup) === JSON.stringify([["conv", true, true, null], ["rad", true, false, 0.9]]) && !after.shown
+    check(box0.shown && /no way out/.test(box0.text) && box0.room.length === 0 && box0.notes === 1 && after.room.length === 3 && JSON.stringify(after.sup) === JSON.stringify([["conv", true, true, null], ["rad", true, false, 0.9]]) && !after.shown
       && !res.error && res.max > 25 && res.max < 200 && /Окружение не задано/.test(ru) && /Добавить окружение/.test(ru),
-      `thermal 1.762: a thermal study with only a heat source offers Add surroundings, which adds still air and radiation on every open surface, and then solves (${JSON.stringify({ box0, after, res, ru })})`);
+      `thermal 1.762/1.789: a thermal study with only a heat source offers Add surroundings in one empty-state line, with no ambient, enclosure or down yet; the button adds still air and radiation on every open surface, the room's settings appear, and it solves (${JSON.stringify({ box0, after, res, ru })})`);
     await ctx.close();
   }
 
@@ -20204,6 +20221,14 @@ try {
     await mp.click('#sim-tree [data-a="rcompall"]');
     await mp.waitForTimeout(300);
     const k2 = await sim();
+    // 1.789: a click on empty space beside the model goes back to every component
+    await mp.click('#sim-tree .sim-comptable tbody tr[data-rcomp="0"]');
+    await mp.waitForTimeout(300);
+    const kBox = await mp.evaluate(() => { const r = window.__sv.viewer.renderer.domElement.getBoundingClientRect(); return { x: r.left + 24, y: r.top + r.height / 2 }; });
+    await mp.mouse.click(kBox.x, kBox.y);
+    await mp.waitForTimeout(300);
+    const k3 = await sim();
+    check(k3.compSel === -1 && k3.drawn === k0.drawn, `sim 1.789: a click on empty space beside the model shows every component's results again (${JSON.stringify({ compSel: k3.compSel, drawn: [k0.drawn, k3.drawn] })})`);
     const kTop = Math.max(...(k0.compRows ?? []).map(x => x.vm));
     check(k0.compRows?.length === 2 && kRows.length === 2 && Math.abs(kTop / k0.maxVm - 1) < 1e-6 && k0.compSel === -1 && k0.drawn > 0
       && k1.compSel === 0 && k1.drawn > 0 && k1.drawn < k0.drawn && Math.abs(k1.plot.range[1] / k0.compRows[0].vm - 1) < 1e-6 && kNote.includes("alone")
