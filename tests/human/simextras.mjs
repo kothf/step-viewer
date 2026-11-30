@@ -82,7 +82,7 @@ const s7 = await sim();
 const tris = stl.readUInt32LE(80);
 check("SX-4", csv[0].startsWith("Hot spot,X (mm)") && csv.length >= 2 && /-hot-spots\.csv$/.test(d1.suggestedFilename()) && /-deformed\.stl$/.test(d2.suggestedFilename())
   && stl.length === 84 + 50 * tris && tris === s7.stl.tris && tris > 100 && s7.stl.scale > 1,
-  "Export CSV under the hot spots saves their places and stresses; Deformed shape as STL saves the shape at the scale shown", { csv: csv.slice(0, 3), names: [d1.suggestedFilename(), d2.suggestedFilename()], tris, stl: s7.stl }, await snap(pg, "exports"));
+  "Export CSV under the hot spots saves their places and stresses; Export deformed shape (STL) saves the shape at the scale shown", { csv: csv.slice(0, 3), names: [d1.suggestedFilename(), d2.suggestedFilename()], tris, stl: s7.stl }, await snap(pg, "exports"));
 
 // a second study; the one picked is remembered for the document
 await pg.click('#sim-tools [data-s="newmodal"]');

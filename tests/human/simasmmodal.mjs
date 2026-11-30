@@ -68,9 +68,9 @@ const s1 = await sim();
 // the free plate is a steel cantilever 40 × 20 × 5: first bending about 2600 Hz by beam theory, a little less on a root that gives
 const beam = (1.875104 ** 2 / (2 * Math.PI * 40 * 40)) * Math.sqrt((210000 * 25) / (12 * 7.85e-9));
 const f1 = s1.modes.find(m => !m.rigid)?.hz ?? 0;
-const none = await pg.evaluate(() => document.querySelector('#sim-tree [data-v="cmpnone"]')?.textContent ?? "");
-check("SAM-2", !s1.error && s1.asm && s1.kind === "modal" && f1 < beam && f1 > 0.85 * beam && Math.abs(s1.mass * 1000 / 0.0628 - 1) < 0.02 && none.length > 20 && (await wide()) <= 0,
-  "Modal study of the assembly: the second plate, joined to the held one only where their ends touch, vibrates as a cantilever (first bending a little under the beam value), and the mass is that of both; nothing to compare with yet", { error: s1.error, f1, beam, mass: s1.mass, none, wide: await wide() }, await snap(pg, "modal"));
+const none = await pg.evaluate(() => !document.querySelector('#sim-tree .sim-cmptable, #sim-tree [data-k="cmp"]'));
+check("SAM-2", !s1.error && s1.asm && s1.kind === "modal" && f1 < beam && f1 > 0.85 * beam && Math.abs(s1.mass * 1000 / 0.0628 - 1) < 0.02 && none && (await wide()) <= 0,
+  "Modal study of the assembly: the second plate, joined to the held one only where their ends touch, vibrates as a cantilever (first bending a little under the beam value), and the mass is that of both; nothing to compare with yet, so no Compare section", { error: s1.error, f1, beam, mass: s1.mass, none, wide: await wide() }, await snap(pg, "modal"));
 
 // a copy of the study with 0.1 kg on the free plate's top face
 await pg.click('#sim-tree [data-a="dupstudy"]');

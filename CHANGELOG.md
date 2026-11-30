@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.791.0] - 2026-11-30
+
+### Changed
+
+- Results made out of date by a change to the model or the study stay readable under the **Out of date** notice, greyed, with **Solve** beside the notice, instead of a separate line among the values.
+- A study's first result no longer shows an empty Compare section; it appears once there is an earlier result or another study to compare with.
+- The warm-up legend keeps Play, the shown time, the speed and GIF on one row with the time slider below them, so nothing runs past the card.
+- The STL button says what it exports: **Export deformed shape (STL)**.
+- The summary card of a one-part thermal result says **Hottest point** and **Coolest point** without repeating the part's name; **Show where it is** picks the hottest point.
+
 ## [1.790.0] - 2026-11-30
 
 ### Changed
@@ -5337,7 +5347,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.790.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.791.0...HEAD
+[1.791.0]: https://github.com/kothf/step-viewer/compare/v1.790.0...v1.791.0
 [1.790.0]: https://github.com/kothf/step-viewer/compare/v1.789.0...v1.790.0
 [1.789.0]: https://github.com/kothf/step-viewer/compare/v1.788.0...v1.789.0
 [1.788.0]: https://github.com/kothf/step-viewer/compare/v1.787.0...v1.788.0

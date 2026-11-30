@@ -82,6 +82,8 @@ console.log("LEGEND", await text("#sim-legend"));
 // scroll the results into view
 await pg.evaluate(() => document.querySelector("#sim-tree .sim-res")?.scrollIntoView());
 await snap(pg, "solved-results");
+const sr = await pg.evaluate(() => ({ cmp: !!document.querySelector("#sim-tree .sim-res [data-k=cmp], #sim-tree .sim-res [data-v=cmpnone]"), stl: document.querySelector('#sim-tree [data-a="stl"]')?.textContent ?? "" }));
+check("UX-10", !sr.cmp && /^Export deformed shape \(STL\)$/.test(sr.stl.trim()), "First solve: no empty Compare section, and the STL button says Export deformed shape (STL)", sr);
 // out of date: change the force
 await pg.click('#sim-tree .sim-loads [data-a="edit"]');
 await pg.waitForSelector("#sim-pm .pm-ok");
@@ -92,6 +94,8 @@ await idle(pg);
 await snap(pg, "stale");
 console.log("TREE-STALE", await text("#sim-tree .sim-res"));
 console.log("LEGEND-STALE", await text("#sim-legend"));
+const old = await pg.evaluate(() => { const o = document.querySelector('#sim-tree [data-v="oldres"]'), dd = o?.querySelector("dd"); return { wrapped: !!o, prob: /Out of date/.test(document.querySelector("#sim-tree .sim-res .sim-prob")?.textContent ?? ""), solve: !!document.querySelector('#sim-tree .sim-res .sim-prob [data-a="solve"]'), grey: dd ? getComputedStyle(dd).color : "" }; });
+check("UX-11", old.wrapped && old.prob && old.solve && old.grey === "rgb(91, 101, 116)", "Out-of-date results stay readable but grey under the notice, Solve beside it", old);
 
 // narrow widths
 for (const w of [1280, 1024]) {
@@ -150,6 +154,8 @@ await snap(pg, "thermal-solved");
 console.log("TREE-THERMAL-SOLVED", await text("#sim-tree"));
 console.log("LEGEND-T", await text("#sim-legend"));
 console.log("SUMMARY", await text("#sim-summary"));
+const sum = await pg.evaluate(() => ({ head: document.querySelector('#sim-summary [data-v="hottest"]')?.textContent ?? "", lines: [...document.querySelectorAll("#sim-summary li[data-v]")].map(l => l.textContent) }));
+check("UX-12", /^Hottest point [\d.]+ °C$/.test(sum.head.trim()) && /^Show where it is$/.test(sum.lines[0] ?? "") && /^Coolest point /.test(sum.lines[1] ?? ""), "One part: the summary's head says Hottest point and the lines start with where it is and the coolest point, no part name twice", sum);
 // click empty space
 await clickAt(pg, [300, 820]);
 await snap(pg, "thermal-emptyclick");
@@ -158,4 +164,15 @@ await pg.focus("#sim-tree");
 const order = [];
 for (let i = 0; i < 25; i++) { await pg.keyboard.press("Tab"); order.push(await pg.evaluate(() => { const a = document.activeElement; return `${a?.tagName}.${a?.className}|${(a?.getAttribute("aria-label") || a?.textContent || "").slice(0, 30)}`; })); }
 console.log("TAB", order.join("\n  "));
+// a warm-up: the time row in the legend must fit the card
+await pg.keyboard.press("Escape");
+await simCmd(pg, "transient");
+await idle(pg);
+await pg.click('#sim-tools [data-s="solve"]');
+await pg.waitForTimeout(800);
+await pg.waitForFunction(() => !window.__sv.sim.state().running, null, { timeout: 300000 });
+await pg.waitForTimeout(600);
+await snap(pg, "warmup-solved");
+const lg = await pg.evaluate(() => { const l = document.querySelector("#sim-legend"), tm = l?.querySelector(".sim-time"); const r = l?.getBoundingClientRect(), over = tm ? [...tm.children].filter(c => { const b = c.getBoundingClientRect(); return b.width > 0 && (b.right > r.right + 1 || b.left < r.left - 1); }).map(c => c.className || c.tagName) : ["none"]; return { time: !!tm, over, scroll: l ? l.scrollWidth - l.clientWidth : -1 }; });
+check("UX-13", lg.time && lg.over.length === 0 && lg.scroll <= 1, "Warm-up: the time slider, Play and the time stay inside the legend card", lg);
 await finish(browser, pg);
