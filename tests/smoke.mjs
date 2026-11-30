@@ -17857,7 +17857,15 @@ try {
     await sp.click('#sim-tree [data-a="todo"][data-c="fixed"]');
     await sp.waitForSelector("#sim-pm .pm-ok", { timeout: 5000 });
     const tdCmd = await sp.evaluate(() => document.querySelector("#sim-pm")?.innerText ?? "");
+    // 1.792: the support panel says Faces once (in its Holds choice); the bar keeps New study and Solve labelled when it drops labels
+    const pm3 = await sp.evaluate(() => { const g = [...document.querySelectorAll("#sim-pm .pm-group")].find(x => x.querySelector('[data-k="on"]')); return { legend: g?.querySelector("legend")?.textContent ?? "", box: g?.querySelector(".sim-faces")?.textContent ?? "" }; });
     await sp.click("#sim-pm .pm-cancel");
+    await sp.setViewportSize({ width: 1024, height: 800 });
+    await sp.waitForTimeout(500);
+    const bar3 = await sp.evaluate(() => { const lab = s => getComputedStyle(document.querySelector(`#sim-tools [data-s="${s}"] .mc-l`)).display; const b = document.querySelector("#cm-body"); return { icons: document.querySelector("#cm")?.classList.contains("cm-icons"), solve: lab("solve"), nw: lab("new"), over: b ? b.scrollWidth - b.clientWidth : 0 }; });
+    await sp.setViewportSize({ width: 1440, height: 900 });
+    check(pm3.legend === "On the model" && pm3.box === "Click them on the model" && (!bar3.icons || (bar3.solve !== "none" && bar3.nw !== "none")),
+      `sim 1.792: the support panel names faces once, and at 1024 px New study and Solve keep their labels (${JSON.stringify({ pm3, bar3 })})`);
     check(aw.starts === "new,newmodal" && aw.back && aw.solveOff && !aw.legend && bk.mode === "thermal" && bk.kind === "thermal" && /support\+?,load/.test(td.todo) && /Add one from the bar: Force/.test(td.none) && /Fixed support/.test(tdCmd),
       `sim 1.790: switching the bar to Structural over a thermal study shows the structural start choices and Back, with Solve off; a new static study lists material, support and load, and the support line starts Fixed support (${JSON.stringify({ aw, bk, td, tdCmd })})`);
     await ctx.close();
