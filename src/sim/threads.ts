@@ -10,6 +10,7 @@
 import { cholSolve, factorDiag, factorSerial, solveBlock, stepCosts, targetOf, updateBlock, type CholPlan, type SolvePlan } from "./blockchol";
 import { adoptMemory, kernelBuffer, memoryOf, releaseBuffer } from "./cholwasm";
 import { progress } from "./progress";
+import { simKernelCalls } from "./simwasm";
 
 /** What a helper needs of a factorisation: the plan's arrays and the factor, all on shared memory. */
 export interface CholJob {
@@ -44,7 +45,7 @@ export const canShare = () => sharedOk;
 export function setHelpers(list: HelperLike[]) { for (const h of helpers) h.terminate(); helpers = sharedOk ? list : []; if (!sharedOk) for (const h of list) h.terminate(); }
 export const helperCount = () => helpers.length;
 /** Jobs shared so far, the steps shared out and the helpers that took part in the last job (tests, debug). */
-export const threadStats = () => ({ ...stats, helpers: helpers.length });
+export const threadStats = () => ({ ...stats, helpers: helpers.length, rust: simKernelCalls() });
 
 /** Memory for a factor: shared when there are helpers to share it with (`extra` doubles of room after it, where the kernel's memory is had). */
 export function factorBuffer(n: number, extra = 0): Float64Array {

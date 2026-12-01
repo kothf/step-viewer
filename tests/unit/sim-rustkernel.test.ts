@@ -1,0 +1,76 @@
+// Structural analysis: the element matrix loops in WebAssembly (native/sim-kernel, Rust) give the same numbers as the
+// TypeScript loops, bit for bit, on a body that cuts cells (so the penalty measuring runs too) with local passes.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { studyProblem, runStatic } from "../../src/sim/run";
+import { dropFactors } from "../../src/sim/static";
+import { setSimKernel, simKernelCalls } from "../../src/sim/simwasm";
+import { newStudy } from "../../src/sim/types";
+
+// a 100 × 20 × 10 bar turned about two axes, so its faces cut the grid's cells
+const ang = 0.37, bng = 0.21;
+const turn = (p: number[]) => {
+  const [x, y, z] = p, y1 = y * Math.cos(ang) - z * Math.sin(ang), z1 = y * Math.sin(ang) + z * Math.cos(ang);
+  return [x * Math.cos(bng) - y1 * Math.sin(bng), x * Math.sin(bng) + y1 * Math.cos(bng), z1];
+};
+function rectFace(axis: number, at: number, lo: number[], hi: number[], out: boolean): number[] {
+  const a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
+  const P = (u: number, v: number) => { const p = [0, 0, 0]; p[axis] = at; p[a1] = u; p[a2] = v; return turn(p); };
+  const A = P(lo[a1], lo[a2]), B = P(hi[a1], lo[a2]), C = P(hi[a1], hi[a2]), D = P(lo[a1], hi[a2]);
+  return out ? [...A, ...B, ...C, ...A, ...C, ...D] : [...A, ...C, ...B, ...A, ...D, ...C];
+}
+const lo0 = [0, 0, 0], hi0 = [100, 20, 10];
+const tris: number[] = [], face: number[] = [], names: string[] = [];
+for (let a = 0; a < 3; a++) for (const end of [0, 1]) {
+  const t = rectFace(a, end ? hi0[a] : lo0[a], lo0, hi0, !!end);
+  names.push("xyz"[a] + end);
+  tris.push(...t);
+  for (let k = 0; k < t.length / 9; k++) face.push(names.length - 1);
+}
+const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+for (let i = 0; i < tris.length; i++) { lo[i % 3] = Math.min(lo[i % 3], tris[i]); hi[i % 3] = Math.max(hi[i % 3], tris[i]); }
+const body = { tris: Float64Array.from(tris), face: Int32Array.from(face), names, lo, hi };
+const st = newStudy([], "static");
+st.supports.push({ id: "s1", type: "fixed", faces: [{ name: "x0" }] });
+st.loads.push({ id: "l1", type: "force", faces: [{ name: "x1" }], comp: [{ v: 0 }, { v: 0 }, { v: -1000 }] });
+const tip = turn([100, 10, 5]);
+const run = () => {
+  dropFactors();
+  return [...runStatic({ body, mat: { name: "Steel", E: 210000, nu: 0.3, rho: 7.85e-9 }, problem: studyProblem(st, body), passes: 4, energyTol: 0,
+    pos: new Float32Array(tip), nrm: new Float32Array([1, 0, 0]), cells: 24 })];
+};
+
+test("the Rust kernel and the TypeScript loops give the same static results, bit for bit", () => {
+  setSimKernel(false);
+  const before = simKernelCalls(), plain = run();
+  assert.equal(simKernelCalls(), before, "the kernel stays off");
+  setSimKernel(true);
+  const fast = run();
+  assert.ok(simKernelCalls() > before, "the kernel ran");
+  assert.equal(fast.length, plain.length);
+  for (let i = 0; i < plain.length; i++) {
+    const a = plain[i] as any, b = fast[i] as any;
+    assert.equal(b.energy, a.energy, `energy of pass ${i + 1}`);
+    assert.deepEqual(Array.from(b.vm), Array.from(a.vm), `stresses of pass ${i + 1}`);
+    assert.deepEqual(Array.from(b.u), Array.from(a.u), `displacements of pass ${i + 1}`);
+  }
+  assert.ok(plain.some((r: any) => r.raised), "a local pass ran");
+});
+
+test("the Rust moment sums equal the TypeScript ones, bit for bit, for points in lines and loose points", async () => {
+  const { fitPoints, MOM_SIZE } = await import("../../src/sim/quad");
+  const a: number[] = [];
+  // lines along each axis (what volumePoints gives), then loose points
+  for (let v = 0; v < 3; v++) for (let l = 0; l < 7; l++) {
+    const p = [Math.random(), Math.random(), Math.random()];
+    for (let t = 0; t < 9; t++) { const q = [...p]; q[v] = t / 9; a.push(q[0], q[1], q[2], Math.random() * 1e-3); }
+  }
+  for (let t = 0; t < 50; t++) a.push(Math.random(), Math.random(), Math.random(), Math.random() * 1e-3);
+  const P = { a: Float64Array.from(a), n: a.length / 4 };
+  for (const [q, have] of [[5, 0], [9, 5], [13, 0], [13, 9]]) {
+    const run = (on: boolean) => { setSimKernel(on); const mom = new Float64Array(MOM_SIZE); if (have) fitPoints(P as any, [0, 0, 0], [1, 1, 1], have, mom, 0); const r = fitPoints(P as any, [0, 0, 0], [1, 1, 1], q, mom, have); return [Array.from(mom), Array.from(r.a.subarray(0, 4 * r.n))]; };
+    const plain = run(false), fast = run(true);
+    assert.deepEqual(fast, plain, `q ${q} from ${have}`);
+  }
+  setSimKernel(true);
+});
