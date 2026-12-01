@@ -2,7 +2,7 @@
 // TypeScript loops, bit for bit, on a body that cuts cells (so the penalty measuring runs too) with local passes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { studyProblem, runStatic } from "../../src/sim/run";
+import { studyProblem, runStatic, runThermal, thermalSetup } from "../../src/sim/run";
 import { dropFactors } from "../../src/sim/static";
 import { setSimKernel, simKernelCalls } from "../../src/sim/simwasm";
 import { newStudy } from "../../src/sim/types";
@@ -55,6 +55,27 @@ test("the Rust kernel and the TypeScript loops give the same static results, bit
     assert.deepEqual(Array.from(b.u), Array.from(a.u), `displacements of pass ${i + 1}`);
   }
   assert.ok(plain.some((r: any) => r.raised), "a local pass ran");
+});
+
+test("the Rust kernel and the TypeScript loops give the same thermal results, bit for bit", () => {
+  const th = newStudy([], "thermal");
+  th.supports.push({ id: "t1", type: "temp", faces: [{ name: "x0" }], temp: 100 });
+  th.supports.push({ id: "t2", type: "conv", faces: ["x1", "y0", "y1", "z0", "z1"].map(name => ({ name })), h: 800, ambient: 25 });
+  const pos = new Float32Array([...tip, ...turn([50, 10, 5])]), nrm = new Float32Array(6);
+  const go = () => [...runThermal({ body, mat: { name: "Steel", E: 0, nu: 0, rho: 0 }, problem: studyProblem(th, body), passes: 4, cells: 24, energyTol: -1, pos, nrm,
+    thermal: { k: 0.05, setup: thermalSetup(th, body) } })];
+  setSimKernel(false);
+  const before = simKernelCalls(), plain = go();
+  assert.equal(simKernelCalls(), before, "the kernel stays off");
+  setSimKernel(true);
+  const fast = go();
+  assert.ok(simKernelCalls() > before, "the kernel ran");
+  assert.equal(fast.length, plain.length);
+  for (let i = 0; i < plain.length; i++) {
+    const a = plain[i] as any, b = fast[i] as any;
+    assert.deepEqual(Array.from(b.vm), Array.from(a.vm), `temperatures of pass ${i + 1}`);
+    assert.deepEqual(Array.from(b.u), Array.from(a.u), `heat flux of pass ${i + 1}`);
+  }
 });
 
 test("the Rust moment sums equal the TypeScript ones, bit for bit, for points in lines and loose points", async () => {
