@@ -1,6 +1,6 @@
 {
   "name": "step-viewer",
-  "version": "1.794.0",
+  "version": "1.795.0",
   "description": "Browser STEP/IGES viewer and Gerber PCB viewer for engineers: B-rep aware measurements, sections with caps, exploded view, mass properties.",
   "scripts": {
     "predev": "node scripts/copy-occt.mjs",
@@ -12,7 +12,8 @@
     "test:unit": "node scripts/unit.mjs",
     "release-notes": "node scripts/release-notes.mjs",
     "build:parasolid": "node scripts/build-parasolid.mjs",
-    "build:cholwasm": "node scripts/build-cholwasm.mjs"
+    "build:cholwasm": "node scripts/build-cholwasm.mjs",
+    "build:simwasm": "node scripts/build-simwasm.mjs"
   },
   "license": "MIT",
   "dependencies": {

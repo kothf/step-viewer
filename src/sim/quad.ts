@@ -2,6 +2,8 @@
 // Gauss-Legendre rules, and volume/face point sets for a box clipped by an inside test: boxes the
 // boundary passes through are split (octree) down to a depth, then their Gauss points are kept when inside.
 
+import { momentsBlock } from "./simwasm";
+
 const RULES = new Map<number, { x: Float64Array; w: Float64Array }>();
 
 /** n-point Gauss-Legendre rule on [-1, 1] (Newton on P_n). */
@@ -480,6 +482,7 @@ export const MOM_SIZE = (() => { let n = 0; for (let i = 0; i < MOM_CAP; i++) fo
  * moments are a product: Σ w L along the line, once, times the two other directions' values. */
 function fitMoments(src: Points, c: number[], h: number[], q: number, mom: Float64Array, have: number) {
   if (have >= q) return;
+  if (q <= MOM_CAP && momentsBlock(src, c, h, q, mom, have)) return;
   const deg = q - 1, lx = new Float64Array(q), ly = new Float64Array(q), lz = new Float64Array(q), tmp = new Float64Array(q), a = src.a, n = src.n;
   const ls = [lx, ly, lz];
   for (let t = 0; t < n; ) {

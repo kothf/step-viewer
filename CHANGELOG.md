@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.795.0] - 2026-12-01
+
+### Changed
+
+- Structural studies solve faster: the loops that put each element's equations together (stiffness, the faces between elements, the penalty measuring and the moment fitting of cut cells) now run as WebAssembly with SIMD, written in Rust. A bracket study with 5 passes in Chrome takes 14.6 s instead of 20.7 s on one thread and 10.2 s instead of 12.5 s on three; building the equations is about 3 times faster. Thermal studies gain a little from the faster moment fitting. The results are the same, to the last digit.
+
 ## [1.794.0] - 2026-11-30
 
 ### Added
@@ -5371,7 +5377,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.794.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.795.0...HEAD
+[1.795.0]: https://github.com/kothf/step-viewer/compare/v1.794.0...v1.795.0
 [1.794.0]: https://github.com/kothf/step-viewer/compare/v1.793.0...v1.794.0
 [1.793.0]: https://github.com/kothf/step-viewer/compare/v1.792.0...v1.793.0
 [1.792.0]: https://github.com/kothf/step-viewer/compare/v1.791.0...v1.792.0

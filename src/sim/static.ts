@@ -15,6 +15,7 @@ import { progress } from "./progress";
 import { printFace, printFaces, printRules, type PrintRules } from "./printRules";
 import type { PrintField } from "./print";
 import { kernel, parallelFor, sharedF64, sharedI32, worthSharing, type ParJob } from "./threads";
+import { faceBlock, measureBlock, volumeBlock } from "./simwasm";
 
 export interface Material {
   /** Young's modulus, MPa. */
@@ -539,6 +540,7 @@ const SMEAS = 10;
 function measureCell(t: number, sam: ArrayLike<number>, task: ArrayLike<number>, blocks: Float64Array, bas: Basis, TT: Float64Array, M: Float64Array): number {
   const o = SMEAS * t, n = task[o + 7], mm = 3 * n, cc = [task[o + 3], task[o + 4], task[o + 5]], sz = task[o + 6], lam = task[o + 8], mu = task[o + 9];
   const T = TT.subarray(0, mm * mm), nrm = [0, 0, 0];
+  if (measureBlock(T, sam, task[o], task[o + 1], cc, sz, bas.p, n, lam, mu)) return topEigen(T, blocks.subarray(task[o + 2], task[o + 2] + mm * mm), mm);
   T.fill(0);
   for (let q = task[o]; q < task[o + 1]; q++) {
     const s = 7 * q, w = sam[s + 3];
@@ -604,6 +606,7 @@ function volumeTerms(A: BlockMatrix, grid: Grid, nbs: Int32Array, bas: Basis, la
     for (let e = 0; e < nel; e++) {
       progress("assemble", e, 2 * nel);
       const E = grid.elems[e], K = A.block(e, e), nb = nbs[e], L = lameOf(e);
+      if (volumeBlock(K, E.cells.map(ptsOf), E.c, E.s, bas.p, nb, L.lam, L.mu)) continue;
       for (const ci of E.cells) volumeCell(K, ptsOf(ci), bas, E.c, E.s, nb, L.lam, L.mu);
       mirrorBlocks(K, nb);
     }
@@ -686,8 +689,9 @@ kernel<FaceJob, { j: FaceJob; bas: Basis; bas2: Basis; MA: Float64Array; MB: Flo
     const k = j.task, o = FACE_TASK * t, a = j.pts, nb = bas.n, na = k[o + 11], nc = k[o + 12], lam = k[o + 13], mu = k[o + 14], gamma = k[o + 15];
     const ma = 3 * na, mc = 3 * nc, q = j.slot / 3, so = j.slot * t;
     const Saa = j.out.subarray(so, so + ma * ma), Sab = j.out.subarray(so + q, so + q + ma * mc), Sbb = j.out.subarray(so + 2 * q, so + 2 * q + mc * mc);
-    Saa.fill(0); Sab.fill(0); Sbb.fill(0);
     const nrm = [0, 0, 0], ca = [k[o + 3], k[o + 4], k[o + 5]], cb = [k[o + 7], k[o + 8], k[o + 9]], sa = k[o + 6], sb = k[o + 10];
+    if (faceBlock(Saa, Sab, Sbb, { a: a.subarray(4 * k[o], 4 * (k[o] + k[o + 1])), n: k[o + 1] }, k[o + 2], ca, sa, cb, sb, j.p, na, nc, lam, mu, gamma)) return;
+    Saa.fill(0); Sab.fill(0); Sbb.fill(0);
     nrm[k[o + 2]] = 1;
     for (let i = k[o], end = k[o] + k[o + 1]; i < end; i++) {
       const x = a[4 * i], y = a[4 * i + 1], z = a[4 * i + 2], w = a[4 * i + 3];
@@ -708,7 +712,8 @@ kernel<VolumeJob, { j: VolumeJob; bas: Basis }>("volume", {
   init: j => ({ j, bas: new Basis(j.p) }),
   run({ j, bas }, e) {
     const a = j.at, o = VOL_TASK * e, nb = j.nb[e], m2 = 9 * nb * nb;
-    const K = j.out.subarray(a[o + 2], a[o + 2] + m2);
+    const K = j.out.subarray(a[o + 2], a[o + 2] + m2), P = { a: j.pts.subarray(4 * a[o], 4 * a[o + 1]), n: a[o + 1] - a[o] };
+    if (volumeBlock(K, [P], [a[o + 3], a[o + 4], a[o + 5]], a[o + 6], bas.p, nb, a[o + 7], a[o + 8])) return;
     volumeCell(K, { a: j.pts.subarray(4 * a[o], 4 * a[o + 1]), n: a[o + 1] - a[o] }, bas, [a[o + 3], a[o + 4], a[o + 5]], a[o + 6], nb, a[o + 7], a[o + 8]);
     mirrorBlocks(K, nb);
   },
@@ -950,6 +955,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     gamma = Math.max(gam[ea], gam[eb]);
     // the four blocks are symmetric as a whole: aa and bb are summed for b ≥ a, ab in full, ba is its transpose
     const ma = 3 * na, mc = 3 * nc;
+    if (!faceBlock(Saa.subarray(0, ma * ma), Sab.subarray(0, ma * mc), Sbb.subarray(0, mc * mc), pts, axis, EA.c, EA.s, EB.c, EB.s, bas.p, na, nc, lam, mu, gamma)) {
     Saa.fill(0, 0, ma * ma); Sab.fill(0, 0, ma * mc); Sbb.fill(0, 0, mc * mc);
     for (let k = 0; k < pts.n; k++) {
       const o = 4 * k, w = pts.a[o + 3];
@@ -960,6 +966,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
       facePair(Saa, bas.v, MA, 1, na, bas.v, MA, 1, na, w, gamma, true);
       facePair(Sab, bas.v, MA, 1, na, bas2.v, MB, -1, nc, w, gamma, false);
       facePair(Sbb, bas2.v, MB, -1, nc, bas2.v, MB, -1, nc, w, gamma, true);
+    }
     }
     addSym(Kaa, Saa, na); addSym(Kbb, Sbb, nc);
     for (let i = 0; i < ma; i++) for (let j = 0; j < mc; j++) { const v = Sab[i * mc + j]; Kab[i * mc + j] += v; Kba[j * ma + i] += v; }
