@@ -372,3 +372,81 @@ pub unsafe extern "C" fn moments(pts: *const f64, n: usize, cx: f64, cy: f64, cz
         t = end;
     }
 }
+
+/// `row[b] += s·x[b] + t·y[b]` (sub: `−=`) for b < n, two entries per vector.
+#[inline(always)]
+unsafe fn axpy2(row: *mut f64, n: usize, s: f64, x: *const f64, t: f64, y: *const f64, sub: bool) {
+    let (vs, vt) = (f64x2_splat(s), f64x2_splat(t));
+    let mut b = 0;
+    unsafe {
+        while b + 1 < n {
+            let v = f64x2_add(f64x2_mul(vs, ld(x.add(b))), f64x2_mul(vt, ld(y.add(b))));
+            if sub { dec(row.add(b), v) } else { acc(row.add(b), v) }
+            b += 2;
+        }
+        if b < n { let v = s * *x.add(b) + t * *y.add(b); if sub { *row.add(b) -= v } else { *row.add(b) += v } }
+    }
+}
+
+/// thermal.ts `faceBlocks`: one face between two elements, its four blocks summed from zero over n points into
+/// `out` = Saa (ma × ma), Sab (ma × mb), Sba (mb × ma), Sbb (mb × mb), one after the other.
+#[unsafe(export_name = "tface")]
+pub unsafe extern "C" fn tface(pts: *const f64, n: usize, axis: usize, k: f64, gamma: f64, cax: f64, cay: f64, caz: f64, sa: f64, cbx: f64, cby: f64, cbz: f64, sb: f64,
+    p: usize, ma: usize, mb: usize, out: *mut f64) {
+    let mut ex = [[0u8; 3]; MAXN];
+    exponents(p, &mut ex);
+    let (l1, l2) = (ma * ma, ma * mb);
+    let s = unsafe { core::slice::from_raw_parts_mut(out, l1 + 2 * l2 + mb * mb) };
+    s.fill(0.0);
+    let (saa, sab, sba, sbb) = (s.as_mut_ptr(), unsafe { s.as_mut_ptr().add(l1) }, unsafe { s.as_mut_ptr().add(l1 + l2) }, unsafe { s.as_mut_ptr().add(l1 + 2 * l2) });
+    let (ca, cb) = ([cax, cay, caz], [cbx, cby, cbz]);
+    let mut na = [0.0; MAXN]; let mut nb = [0.0; MAXN];
+    let mut ga = [[0.0; MAXN]; 3]; let mut gb = [[0.0; MAXN]; 3];
+    let mut a_ = [0.0; MAXN]; let mut b_ = [0.0; MAXN];
+    for i in 0..n {
+        let (x, y, z, w) = unsafe { (*pts.add(4 * i), *pts.add(4 * i + 1), *pts.add(4 * i + 2), *pts.add(4 * i + 3)) };
+        eval(p, &ex, ma, x, y, z, ca, sa, &mut na, &mut ga);
+        eval(p, &ex, mb, x, y, z, cb, sb, &mut nb, &mut gb);
+        let hw = 0.5 * w * k; let gh = 0.5 * gamma * w;
+        for b in 0..ma { a_[b] = gh * na[b] - hw * ga[axis][b]; }
+        for b in 0..mb { b_[b] = gh * nb[b] + hw * gb[axis][b]; }
+        for r in 0..ma { unsafe {
+            axpy2(saa.add(r * ma), r + 1, na[r], a_.as_ptr(), a_[r], na.as_ptr(), false);
+            axpy2(sab.add(r * mb), mb, na[r], b_.as_ptr(), a_[r], nb.as_ptr(), true);
+        } }
+        for r in 0..mb { unsafe { axpy2(sbb.add(r * mb), r + 1, nb[r], b_.as_ptr(), b_[r], nb.as_ptr(), false); } }
+    }
+    unsafe {
+        for r in 0..ma { for b in 0..r { *saa.add(b * ma + r) = *saa.add(r * ma + b); } }
+        for r in 0..mb { for b in 0..r { *sbb.add(b * mb + r) = *sbb.add(r * mb + b); } }
+        for r in 0..ma { for b in 0..mb { *sba.add(b * ma + r) = *sab.add(r * mb + b); } }
+    }
+}
+
+/// T of thermal.ts `measureCell`: Σ w (k ∂N/∂n)² over n samples (7 numbers each), nb functions, full nb × nb.
+#[unsafe(export_name = "tmeasure")]
+pub unsafe extern "C" fn tmeasure(sam: *const f64, n: usize, cx: f64, cy: f64, cz: f64, s: f64, p: usize, nb: usize, kx: f64, ky: f64, kz: f64, out: *mut f64) {
+    let mut ex = [[0u8; 3]; MAXN];
+    exponents(p, &mut ex);
+    let t = unsafe { core::slice::from_raw_parts_mut(out, nb * nb) };
+    t.fill(0.0);
+    let tp = t.as_mut_ptr();
+    let c = [cx, cy, cz];
+    let mut v = [0.0; MAXN]; let mut g = [[0.0; MAXN]; 3]; let mut m = [0.0; MAXN];
+    for q in 0..n {
+        let e = unsafe { core::slice::from_raw_parts(sam.add(7 * q), 7) };
+        let w = e[3];
+        eval(p, &ex, nb, e[0], e[1], e[2], c, s, &mut v, &mut g);
+        let (ax, ay, az) = (kx * e[4], ky * e[5], kz * e[6]);
+        for a in 0..nb { m[a] = g[0][a] * ax + g[1][a] * ay + g[2][a] * az; }
+        for a in 0..nb {
+            let ma = w * m[a];
+            let vm = f64x2_splat(ma);
+            let row = unsafe { tp.add(a * nb) };
+            let mut b = 0;
+            while b + 1 <= a { unsafe { acc(row.add(b), f64x2_mul(vm, ld(m.as_ptr().add(b)))); } b += 2; }
+            if b <= a { unsafe { *row.add(b) += ma * m[b]; } }
+        }
+    }
+    for a in 0..nb { for b in 0..a { t[b * nb + a] = t[a * nb + b]; } }
+}

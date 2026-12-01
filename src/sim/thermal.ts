@@ -17,6 +17,7 @@ import { DIRECT_LIMIT, MEMORY_LIMIT, directFits, memoryMb, topEigen, triArea, tr
 import { exchangeResistance } from "./viewfactor";
 import { holdStage, progress } from "./progress";
 import { helperCount, kernel, parallelFor, sharedF64, sharedI32, worthSharing, type ParJob } from "./threads";
+import { thermalFaceBlock, thermalMeasureBlock } from "./simwasm";
 
 /** Stefan–Boltzmann constant, W/(mm²·K⁴). */
 export const SIGMA = 5.670374419e-14;
@@ -786,6 +787,8 @@ const TMEAS = 11;
 /** The largest λ of T x = λ K x of one cut element: T = Σ w (k ∂N/∂n)² over its samples, K its conduction block. */
 function measureCell(t: number, sam: ArrayLike<number>, task: ArrayLike<number>, blocks: Float64Array, bas: Basis, T: Float64Array, M: Float64Array): number {
   const o = TMEAS * t, nb = task[o + 7], cc = [task[o + 3], task[o + 4], task[o + 5]], sz = task[o + 6], g = bas.g;
+  if (thermalMeasureBlock(T, sam, task[o], task[o + 1], cc, sz, bas.p, nb, task[o + 8], task[o + 9], task[o + 10]))
+    return topEigen(T.subarray(0, nb * nb), blocks.subarray(task[o + 2], task[o + 2] + nb * nb), nb);
   T.fill(0, 0, nb * nb);
   for (let q = task[o]; q < task[o + 1]; q++) {
     const s = 7 * q, w = sam[s + 3];
@@ -1155,6 +1158,7 @@ function looseDomains(c: Ctx, contacts: ThermalContact[], at: Float64Array[], ex
  */
 function faceBlocks(S: Float64Array, q: number, a: ArrayLike<number>, from: number, end: number, axis: number, k: number, gamma: number,
   bas: Basis, bas2: Basis, ca: ArrayLike<number>, sa: number, cb: ArrayLike<number>, sb: number, ma: number, mb: number, MA: Float64Array, MB: Float64Array) {
+  if (thermalFaceBlock(S, q, a, from, end, axis, k, gamma, bas.p, ca, sa, cb, sb, ma, mb)) return;
   const Saa = S.subarray(0, ma * ma), Sab = S.subarray(q, q + ma * mb), Sba = S.subarray(2 * q, 2 * q + mb * ma), Sbb = S.subarray(3 * q, 3 * q + mb * mb);
   Saa.fill(0); Sab.fill(0); Sba.fill(0); Sbb.fill(0);
   // per point the four blocks are N c' + c N' with c = (γw/2) N ∓ (w/2) k ∂N/∂n of each side: aa and bb are

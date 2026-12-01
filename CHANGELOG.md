@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.796.0] - 2026-12-01
+
+### Changed
+
+- Thermal studies are faster: the face terms between elements and the penalty measuring of cut cells now run in the WebAssembly kernel with SIMD as well, with the same temperatures bit for bit. A board made of boxes with film and radiation on every open face solves in 8.1 s instead of 10 s on one thread.
+
 ## [1.795.0] - 2026-12-01
 
 ### Changed
@@ -5377,7 +5383,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.795.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.796.0...HEAD
+[1.796.0]: https://github.com/kothf/step-viewer/compare/v1.795.0...v1.796.0
 [1.795.0]: https://github.com/kothf/step-viewer/compare/v1.794.0...v1.795.0
 [1.794.0]: https://github.com/kothf/step-viewer/compare/v1.793.0...v1.794.0
 [1.793.0]: https://github.com/kothf/step-viewer/compare/v1.792.0...v1.793.0

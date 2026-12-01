@@ -12,6 +12,9 @@ interface SimKernel {
     p: number, na: number, nc: number, lam: number, mu: number, gamma: number, saa: number, sab: number, sbb: number, scratch: number): void;
   measure(sam: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nf: number, lam: number, mu: number, out: number, scratch: number): void;
   moments(pts: number, n: number, cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, q: number, mom: number, have: number): void;
+  tface(pts: number, n: number, axis: number, k: number, gamma: number, cax: number, cay: number, caz: number, sa: number, cbx: number, cby: number, cbz: number, sb: number,
+    p: number, ma: number, mb: number, out: number): void;
+  tmeasure(sam: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nb: number, kx: number, ky: number, kz: number, out: number): void;
   volume(pts: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nb: number, lam: number, mu: number, out: number, scratch: number): void;
 }
 
@@ -116,6 +119,38 @@ export function momentsBlock(P: Pts, c: ArrayLike<number>, h: ArrayLike<number>,
   mem.set(mom, mp);
   k.moments(at, P.n, c[0], c[1], c[2], h[0], h[1], h[2], q, 8 * mp, have);
   mom.set(new Float64Array(k.memory.buffer, 8 * mp, mom.length));
+  calls++;
+  return true;
+}
+
+/** thermal.ts `faceBlocks`: the four blocks of one face from zero into S at 0, q, 2q, 3q. False when there is no kernel here. */
+export function thermalFaceBlock(S: Float64Array, q: number, a: ArrayLike<number>, from: number, end: number, axis: number, kc: number, gamma: number,
+  p: number, ca: ArrayLike<number>, sa: number, cb: ArrayLike<number>, sb: number, ma: number, mb: number): boolean {
+  const k = kernel();
+  if (!k) return false;
+  const n = end - from, l1 = ma * ma, l2 = ma * mb, l3 = mb * mb, at = k.room(8 * (4 * n + l1 + 2 * l2 + l3));
+  if (!at) return false;
+  const pp = at / 8, op = pp + 4 * n, mem = new Float64Array(k.memory.buffer), f = a as Float64Array;
+  if (f.subarray) mem.set(f.subarray(4 * from, 4 * end), pp);
+  else for (let i = 0; i < 4 * n; i++) mem[pp + i] = a[4 * from + i];
+  k.tface(at, n, axis, kc, gamma, ca[0], ca[1], ca[2], sa, cb[0], cb[1], cb[2], sb, p, ma, mb, 8 * op);
+  const W = new Float64Array(k.memory.buffer, 8 * op, l1 + 2 * l2 + l3);
+  S.set(W.subarray(0, l1), 0); S.set(W.subarray(l1, l1 + l2), q); S.set(W.subarray(l1 + l2, l1 + 2 * l2), 2 * q); S.set(W.subarray(l1 + 2 * l2), 3 * q);
+  calls++;
+  return true;
+}
+
+/** T of thermal.ts `measureCell` (samples from `from` to `to`) into T's first nb × nb. False when there is no kernel here. */
+export function thermalMeasureBlock(T: Float64Array, sam: ArrayLike<number>, from: number, to: number, c: ArrayLike<number>, s: number, p: number, nb: number, kx: number, ky: number, kz: number): boolean {
+  const k = kernel();
+  if (!k) return false;
+  const n = to - from, at = k.room(8 * (7 * n + nb * nb));
+  if (!at) return false;
+  const pp = at / 8, op = pp + 7 * n, mem = new Float64Array(k.memory.buffer), f = sam as Float64Array;
+  if (f.subarray) mem.set(f.subarray(7 * from, 7 * to), pp);
+  else for (let i = 0; i < 7 * n; i++) mem[pp + i] = sam[7 * from + i];
+  k.tmeasure(at, n, c[0], c[1], c[2], s, p, nb, kx, ky, kz, 8 * op);
+  T.set(new Float64Array(k.memory.buffer, 8 * op, nb * nb));
   calls++;
   return true;
 }
