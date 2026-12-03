@@ -2262,6 +2262,29 @@ try {
   }
 
   // --- Part modelling 1.19.4: revolve angle handle, cut preview of the removed material ---
+  // --- STEP read in pieces on several workers (1.811.0): the same model as one read ---
+  if (inShard(4)) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const pg = await ctx.newPage();
+    pg.on("pageerror", e => errors.push(e.message));
+    const read = async q => {
+      await pg.goto(`${origin}/index.html?debug&nocache&nokernel${q}&url=${encodeURIComponent("/fixtures/cax-if/as1-oc-214.stp")}`);
+      await pg.waitForFunction(() => window.__sv?.viewer.parts.length > 0 && document.querySelector("#loading").hidden, null, { timeout: 60000 });
+      return pg.evaluate(() => ({
+        names: window.__sv.viewer.parts.map(p => p.data.name),
+        faces: window.__sv.viewer.parts.map(p => p.data.faces.length),
+        split: window.__sv.split(),
+        tree: document.querySelector("#tree")?.textContent ?? "",
+      }));
+    };
+    const whole = await read("&nosplit");
+    const split = await read("&split=2");
+    check(split.split?.pieces === 2 && whole.split === null, `step split 1.811: read in 2 pieces (${JSON.stringify(split.split)})`);
+    check(JSON.stringify(split.names) === JSON.stringify(whole.names) && JSON.stringify(split.faces) === JSON.stringify(whole.faces) && split.tree === whole.tree && whole.names.length > 10,
+      `step split 1.811: same parts, faces and tree as one read (${whole.names.length} parts)`);
+    await ctx.close();
+  }
+
   if (inShard(4)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const mp = await ctx.newPage();

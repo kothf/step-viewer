@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.811.0] - 2026-12-03
+
+### Changed
+
+- Big STEP files open about twice as fast on computers with 4 or more cores: a STEP file of 8 MB or more is cut into pieces, one per core (up to 4, one core left for the page), that are read at the same time and joined into the same model one read gives (same tree, names, colours and parts, in the same order). A 108 MB file with 2000 parts showed its picture after 38 s instead of 81 to 98 s. A file whose geometry is mostly one part (one big plate) is still read whole.
+
 ## [1.810.0] - 2026-12-03
 
 ### Fixed
@@ -5518,7 +5524,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.810.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.811.0...HEAD
+[1.811.0]: https://github.com/kothf/step-viewer/compare/v1.810.0...v1.811.0
 [1.810.0]: https://github.com/kothf/step-viewer/compare/v1.809.0...v1.810.0
 [1.809.0]: https://github.com/kothf/step-viewer/compare/v1.808.0...v1.809.0
 [1.808.0]: https://github.com/kothf/step-viewer/compare/v1.807.0...v1.808.0

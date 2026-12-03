@@ -5,6 +5,7 @@ import { analyzeMesh, convertTree, type PartData, type TreeNode } from "../topol
 import { facetFaces } from "../meshFaces";
 import { fixResultNames } from "../names";
 import { cacheEnable, cacheOpen, cachePut } from "../buildCache";
+import { splitStep } from "../stepSplit";
 // A 16×10×4 mm block with a hole (written by the app's own STEP export), read once while idle.
 import warmupStep from "./warmup.step?raw";
 
@@ -23,6 +24,15 @@ export interface MeshRequest {
 export interface WarmRequest {
   kind: "warm";
   occtBase: string;
+}
+
+/** Cuts a big STEP file into pieces that several import workers read side by side (src/stepSplit.ts). */
+export interface SplitRequest {
+  kind: "split";
+  buffer: ArrayBuffer;
+  pieces: number;
+  /** Largest share of the geometry one shape may hold (default 0.5); tests force a split with 1. */
+  maxShare?: number;
 }
 
 export interface ImportRequest {
@@ -102,7 +112,18 @@ async function warm(occtBase: string) {
   for (let i = 0; i < 2; i++) occt.ReadStepFile(bytes, { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", ...QUALITY.fine });
 }
 
-self.onmessage = async (e: MessageEvent<ImportRequest | MeshRequest | WarmRequest>) => {
+self.onmessage = async (e: MessageEvent<ImportRequest | MeshRequest | WarmRequest | SplitRequest>) => {
+  if (e.data.kind === "split") {
+    // The pieces, or none (the file does not split well): either way the file comes back for a whole read.
+    const { buffer, pieces, maxShare } = e.data;
+    const t = performance.now();
+    let out: Uint8Array[] | null = null;
+    const info: { reason?: string } = {};
+    try { out = splitStep(new Uint8Array(buffer), { pieces, maxShare }, info); } catch (err) { info.reason = String(err); }
+    const bufs = out?.map(p => p.buffer as ArrayBuffer) ?? [];
+    post({ type: "split", buffer, pieces: out ? bufs : null, reason: info.reason, ms: performance.now() - t }, [buffer, ...bufs]);
+    return;
+  }
   if (e.data.kind === "warm") {
     // Best effort: a failure here shows up again (with a message) when a file is opened.
     try { await warm(e.data.occtBase); } catch { occtPromise = null; }
