@@ -20,7 +20,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { Viewer } from "../viewer/Viewer";
 import type { EdgeInfo, FaceInfo, PartData } from "../topology";
 import { edgeLoop, sameEdges, tangentChain } from "./chain";
-import { DocStore, dependants, moved, newPart, nextName, orderProblem, parents, setSuppressed, uid } from "./doc";
+import { DocStore, dependants, featureRefs, moved, newPart, nextName, orderProblem, parents, setSuppressed, uid } from "./doc";
 import { hasHolePoints, syncHole, syncHoleSketches } from "./holePos";
 import { canCopy, copyClip, pasteClip, type Clip } from "./paste";
 import { activate, addConfig, applyConfigTable, configTable, nextConfigName, removeConfig, renameConfig } from "./configs";
@@ -1159,6 +1159,174 @@ export class ModelController {
     return this.last?.frames[sk.id] ?? STD_FRAMES.XY;
   }
 
+  /**
+   * A revolve's axis when the profile is picked: its own centreline, else the line of a sketch before it that
+   * holds nothing but that line (an axis drawn on its own, as in other CAD apps), else a line of its own sketch.
+   */
+  private autoAxis(f: RevolveFeature | RevolveSurfFeature, sk: SketchFeature, before: number) {
+    const lines = sk.ents.filter(e => e.t === "line");
+    const own = lines.find(l => l.cons && !l.ref);
+    delete f.axisRef;
+    f.axis = "";
+    if (own) { f.axis = own.id; return; }
+    const lone = this.doc.features.slice(0, before).filter((g): g is SketchFeature => g.type === "sketch" && !g.suppressed && g.id !== sk.id && !!loneLine(g)).at(-1);
+    if (lone) { f.axisRef = { sk: { sketch: lone.id, ent: loneLine(lone)! } }; return; }
+    f.axis = (lines.find(l => !l.ref) ?? lines[0])?.id ?? "";
+  }
+
+  /** The Axis list of a revolve: lines of its sketch, lines of the sketches before it, reference and standard axes. */
+  private axisOptions(f: RevolveFeature | RevolveSurfFeature, sk: SketchFeature | undefined, before: number): string {
+    const cur = axisValue(f);
+    const o = (v: string, label: string) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label)}</option>`;
+    const lineLabel = (l: { cons?: boolean }, i: number) => t("Line {n}", { n: i + 1 }) + (l.cons ? ` (${t("construction")})` : "");
+    const lines = (g: SketchFeature) => g.ents.filter((e): e is SketchFeature["ents"][number] & { t: "line" } => e.t === "line" && !e.id.includes("~"));
+    let html = cur ? "" : `<option value="" selected>${esc(t("Pick an axis"))}</option>`;
+    if (sk) { const ls = lines(sk); if (ls.length) html += `<optgroup label="${esc(t("Profile sketch"))}">${ls.map((l, i) => o(l.id, lineLabel(l, i))).join("")}</optgroup>`; }
+    const fs = this.doc.features.slice(0, before);
+    for (const g of fs) {
+      if (g.type !== "sketch" || g.suppressed || g.id === sk?.id) continue;
+      const ls = lines(g);
+      if (ls.length) html += `<optgroup label="${esc(featureLabel(g.name))}">${ls.map((l, i) => o(`sk:${g.id}:${l.id}`, `${featureLabel(g.name)}: ${lineLabel(l, i)}`)).join("")}</optgroup>`;
+    }
+    const axes = fs.filter(g => g.type === "axis" && !g.suppressed);
+    html += `<optgroup label="${esc(t("Axes"))}">${axes.map(g => o(`ax:${g.id}`, featureLabel(g.name))).join("")}${(["X", "Y", "Z"] as const).map(a => o(`std:${a}`, t("{a} axis", { a }))).join("")}</optgroup>`;
+    if (cur === "edge") html += o("edge", t("Straight edge (picked in the view)"));
+    return html;
+  }
+
+  /** The straight line of a sketch drawn in the view nearest the pointer (within 8 px), among the sketches before `before`. */
+  private sketchLineAt(x: number, y: number, before: number, only?: Set<string>): { sketch: string; ent: string } | null {
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
+    const scr = (p: V3) => { const q = new THREE.Vector3(...p).project(v.camera); return q.z > 1 ? null : [((q.x + 1) / 2) * r.width + r.left, ((1 - q.y) / 2) * r.height + r.top]; };
+    let best: { sketch: string; ent: string } | null = null, bd = 8;
+    for (const g of this.doc.features.slice(0, before)) {
+      if (g.type !== "sketch" || g.suppressed || !(only?.has(g.id) || this.sketchShown(g))) continue;
+      const fr = this.frameOf(g), W = (px: number, py: number) => [0, 1, 2].map(k => fr.o[k] + fr.x[k] * px + fr.y[k] * py) as V3;
+      for (const e of g.ents) {
+        if (e.t !== "line" || e.id.includes("~")) continue;
+        const pa = g.ents.find(q => q.id === e.a), pb = g.ents.find(q => q.id === e.b);
+        if (pa?.t !== "point" || pb?.t !== "point") continue;
+        const a = scr(W(pa.x, pa.y)), b = scr(W(pb.x, pb.y));
+        if (!a || !b) continue;
+        const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+        const u = L > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L)) : 0;
+        const d = Math.hypot(a[0] + dx * u - x, a[1] + dy * u - y);
+        if (d < bd) { bd = d; best = { sketch: g.id, ent: e.id }; }
+      }
+    }
+    return best;
+  }
+
+  /** The sketch drawn in the view whose curve is nearest the pointer (within 8 px), among those before `before`. */
+  private sketchAt(x: number, y: number, before: number, only?: Set<string>): string | null {
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
+    const scr = (p: number[], i: number) => { const q = new THREE.Vector3(p[i], p[i + 1], p[i + 2]).project(v.camera); return q.z > 1 ? null : [((q.x + 1) / 2) * r.width + r.left, ((1 - q.y) / 2) * r.height + r.top]; };
+    let best: string | null = null, bd = 8;
+    for (const g of this.doc.features.slice(0, before)) {
+      if (g.type !== "sketch" || g.suppressed || !(only?.has(g.id) || this.sketchShown(g))) continue;
+      const fr = this.frameOf(g);
+      for (const pos of [sketchSegments(g, fr), sketchSegments(g, fr, true)]) {
+        for (let i = 0; i + 5 < pos.length; i += 6) {
+          const a = scr(pos, i), b = scr(pos, i + 3);
+          if (!a || !b) continue;
+          const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+          const u = L > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L)) : 0;
+          const d = Math.hypot(a[0] + dx * u - x, a[1] + dy * u - y);
+          if (d < bd) { bd = d; best = g.id; }
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * A click on a sketch while an Extrude or Revolve is open (Andrey 2026-12-03, as other CAD apps): a sketch with a
+   * profile becomes the profile; for a revolve a line of its own sketch, a construction line or a sketch holding only a
+   * line becomes the axis. True when the click was taken.
+   */
+  private pickSketchIn(e: PointerEvent, f: ExtrudeFeature | RevolveFeature | RevolveSurfFeature, index: number): boolean {
+    const refd = new Set(featureRefs(f).features);
+    const rev = f.type !== "extrude";
+    const sl = rev ? this.sketchLineAt(e.clientX, e.clientY, index, refd) : null;
+    const id = this.sketchAt(e.clientX, e.clientY, index, refd);
+    if (!id && !sl) return false;
+    const sid = id ?? sl!.sketch;
+    const g = this.store!.feature(sid) as SketchFeature;
+    if (rev && sl && sl.sketch === sid) {
+      const ln = g.ents.find(x => x.id === sl.ent);
+      const axisLike = sid === f.sketch || !!ln?.cons || loneLine(g) === sl.ent || (!profileOk(g) && f.sketch !== "");
+      if (axisLike) {
+        if (sid === f.sketch) { f.axis = sl.ent; delete f.axisRef; } else { f.axis = ""; f.axisRef = { sk: sl }; }
+        this.draftChanged();
+        return true;
+      }
+    }
+    if (sid === f.sketch || !profileOk(g)) return false;
+    f.sketch = sid;
+    if (rev) {
+      const keep = f.axisRef && !f.axis && f.axisRef.sk?.sketch !== sid;
+      if (!keep) this.autoAxis(f, g, index);
+    }
+    this.draftChanged();
+    return true;
+  }
+
+  /** Extrude, Revolve and Revolved Surface take a sketch clicked in the view (an extrude not while a box waits for a face, an end or contours). */
+  private sketchPickable(m: Mode): boolean {
+    if (m.kind !== "feature") return false;
+    const f = m.draft;
+    if (f.type === "extrude") return !this.extrudeTarget(f, m.focus) && m.focus !== "scope" && m.focus !== "contours";
+    return f.type === "revolve" || f.type === "revsurf";
+  }
+
+  /** A sketch curve under the pointer that a click would take. */
+  private sketchUnder(e: PointerEvent, f: ExtrudeFeature | RevolveFeature | RevolveSurfFeature, index: number): boolean {
+    const refd = new Set(featureRefs(f).features);
+    return !!this.sketchAt(e.clientX, e.clientY, index, refd);
+  }
+
+  /** A revolve's axis in world coordinates as a segment (for the angle grip and the highlight), else null. */
+  private revAxisLine(f: RevolveFeature | RevolveSurfFeature): [V3, V3] | null {
+    const ends = (g: SketchFeature | undefined, id: string): [V3, V3] | null => {
+      const l = g?.ents.find(e => e.id === id);
+      if (!g || l?.t !== "line") return null;
+      const pa = g.ents.find(e => e.id === l.a), pb = g.ents.find(e => e.id === l.b);
+      if (pa?.t !== "point" || pb?.t !== "point") return null;
+      const fr = this.frameOf(g), W = (px: number, py: number) => [0, 1, 2].map(k => fr.o[k] + fr.x[k] * px + fr.y[k] * py) as V3;
+      return [W(pa.x, pa.y), W(pb.x, pb.y)];
+    };
+    const sk = (id: string) => { const g = this.store?.feature(id); return g?.type === "sketch" ? g : undefined; };
+    if (f.axis || !f.axisRef) return f.axis ? ends(sk(f.sketch), f.axis) : null;
+    const a = f.axisRef;
+    if (a.sk) return ends(sk(a.sk.sketch), a.sk.ent);
+    if (a.edge) { const ed = this.edgeOf(a.edge); if (!ed || ed.pts.length < 6) return null; const n = ed.pts.length; return [[ed.pts[0], ed.pts[1], ed.pts[2]], [ed.pts[n - 3], ed.pts[n - 2], ed.pts[n - 1]]]; }
+    const box = this.host.viewer.computeBounds(), h = box.isEmpty() ? 50 : Math.max(10, box.getSize(new THREE.Vector3()).length() * 0.6);
+    let o: V3 = [0, 0, 0], d: V3 = [0, 0, 1];
+    if (a.std) d = a.std === "X" ? [1, 0, 0] : a.std === "Y" ? [0, 1, 0] : [0, 0, 1];
+    else if (a.axis) { const fr = this.last?.frames[a.axis]; if (!fr) return null; o = fr.o; d = fr.n; }
+    else return null;
+    return [[o[0] - d[0] * h, o[1] - d[1] * h, o[2] - d[2] * h], [o[0] + d[0] * h, o[1] + d[1] * h, o[2] + d[2] * h]];
+  }
+
+  /** A click in the view on a revolve: a sketch line, or a straight edge (not with Up to, where a click picks the end), becomes the axis. */
+  private pickRevAxis(e: PointerEvent, f: RevolveFeature | RevolveSurfFeature, index: number): boolean {
+    const refd = new Set(featureRefs(f).features);
+    const sl = this.sketchLineAt(e.clientX, e.clientY, index, refd);
+    if (sl) {
+      if (sl.sketch === f.sketch) { f.axis = sl.ent; delete f.axisRef; } else { f.axis = ""; f.axisRef = { sk: sl }; }
+      this.draftChanged();
+      return true;
+    }
+    if (f.type === "revolve" && f.end === "upto") return false;
+    const hit = this.host.edgeAt(e.clientX, e.clientY);
+    if (hit?.edge?.type === "line") {
+      const er = this.refOfEdge(hit.edge);
+      if (er && !er.faces.some(n => n.startsWith(`${f.id}:`))) { f.axis = ""; f.axisRef = { edge: er }; this.draftChanged(); return true; }
+    }
+    if (hit) toast(t("Pick a line of a sketch, a straight edge or an axis as the axis."));
+    return false;
+  }
+
   // ---------- commands ----------
 
   /** The features Ctrl+C took (FR-HIS-014); kept for this window only, like a CAD app's clipboard. */
@@ -1455,9 +1623,9 @@ export class ModelController {
       }
     } else if (type === "revolve") {
       if (!pick) { toast(t("Draw a sketch first."), true); return; }
-      const lines = pick.ents.filter(e => e.t === "line");
-      const axis = (lines.find(l => l.cons && !l.ref) ?? lines.find(l => !l.ref) ?? lines[0])?.id ?? "";
-      draft = { id, type: "revolve", name: nextName(d, "revolve"), sketch: pick.id, op: "boss", axis, angle: { v: 2 * Math.PI } } satisfies RevolveFeature;
+      const rv: RevolveFeature = { id, type: "revolve", name: nextName(d, "revolve"), sketch: pick.id, op: "boss", axis: "", angle: { v: 2 * Math.PI } };
+      this.autoAxis(rv, pick, end);
+      draft = rv;
     } else if (type === "plane") {
       const selPlane = this.selected?.startsWith("std:") ? { std: this.selected.slice(4) as "XY" } : this.selected && this.store.feature(this.selected)?.type === "plane" ? { plane: this.selected } : null;
       const base: PlaneRef = (preFace != null ? this.planeOfFace(preFace) : null) ?? selPlane ?? { std: "XY" };
@@ -1610,7 +1778,7 @@ export class ModelController {
     this.preselect(draft, preSel);
     this.recallOptions(type, draft);
     // An open chain can only make a wall (a CAD app turns Thin on by itself).
-    if ((draft.type === "extrude" || draft.type === "revolve") && pick?.type === "sketch" && !draft.thin && openProfile(pick, draft.type === "revolve" ? draft.axis : undefined)) draft.thin = { t: { v: 2 }, mode: "inside" };
+    if ((draft.type === "extrude" || draft.type === "revolve") && pick?.type === "sketch" && !draft.thin && openProfile(pick, draft.type === "revolve" ? draft.axis || undefined : undefined)) draft.thin = { t: { v: 2 }, mode: "inside" };
     // The flat pattern stays last (a CAD app): new features go in before it.
     const index = d.features[end - 1]?.type === "smflat" ? end - 1 : end;
     const focus: Focus | undefined = type === "plane" ? "base" : type === "shell" || type === "delface" || type === "moveface" || type === "dome" || type === "offsurf" || (type === "wrap" && !(draft as WrapFeature).face) ? "faces" : type === "trimsurf" ? ((draft as TrimSurfFeature).surface ? "ttool" : "tsurf") : type === "draft" ? ((draft as DraftFeature).plane ? "faces" : "nplane") : type === "hole" ? ((draft as HoleFeature).plane ? "pts" : "hplane")
@@ -1767,7 +1935,7 @@ export class ModelController {
     if (m.kind !== "feature") return;
     const f = m.draft;
     if ((f.type === "fillet" || f.type === "chamfer") && !roundReady(f)) { toast(t(f.type === "fillet" && f.kind === "full" ? "Pick side face set 1, the centre face set and side face set 2." : f.type === "fillet" && f.kind === "face" ? "Pick the faces of face set 1 and face set 2." : f.type === "chamfer" && f.mode === "vertex" ? "Pick at least one vertex." : "Pick at least one edge."), true); return; }
-    if (f.type === "revolve" && !f.axis) { toast(t("Pick a line of the sketch as the axis."), true); return; }
+    if (f.type === "revolve" && !f.axis && !f.axisRef) { toast(t("Pick the axis: a line of a sketch, a straight edge or an axis."), true); return; }
     if (f.type === "revolve" && f.end === "upto" && !f.upTo) { toast(t("Pick the face or plane the revolve goes up to."), true); return; }
     if (f.type === "extrude" && (f.end === "upto" || f.end === "offset") && !f.upTo) { toast(t("Pick the face or plane the extrusion goes up to."), true); return; }
     if (f.type === "extrude" && f.end === "vertex" && !f.upToVertex) { toast(t("Pick the vertex the extrusion goes up to."), true); return; }
@@ -2927,7 +3095,10 @@ export class ModelController {
       const m = this.mode;
       if (m.kind === "feature" && m.draft.type === "sketch3d" && !e.buttons) this.move3d(e, m.draft);
       if (m.kind === "sketch" && m.editor.pointerMove(e)) e.stopPropagation();
-      else if (this.arrow && !e.buttons) canvas.style.cursor = this.arrowHit(e) ? "grab" : "";
+      else if (!e.buttons && (this.arrow || this.sketchPickable(m))) {
+        // The grab hand over a drag arrow; a pointer over a sketch a click would take (profile or axis).
+        canvas.style.cursor = this.arrow && this.arrowHit(e) ? "grab" : m.kind === "feature" && this.sketchPickable(m) && this.sketchUnder(e, m.draft as ExtrudeFeature, m.index) ? "pointer" : "";
+      }
     }, true);
     vp.addEventListener("pointerup", e => {
       if (this.arrowDrag) { e.stopPropagation(); this.endArrowDrag(); return; }
@@ -3000,6 +3171,10 @@ export class ModelController {
           if (tg === "upto") f.upTo = r; else if (tg === "upto2") f.upTo2 = r; else { f.startRef = r; m.focus = "upto"; }
         }
         this.draftChanged();
+      } else if (m.kind === "feature" && (m.draft.type === "revolve" || m.draft.type === "revsurf") && (this.pickSketchIn(e, m.draft, m.index) || this.pickRevAxis(e, m.draft, m.index))) {
+        // a sketch clicked: the profile or the axis; a straight edge: the axis
+      } else if (m.kind === "feature" && m.draft.type === "extrude" && this.pickSketchIn(e, m.draft, m.index)) {
+        // another sketch clicked: the profile
       } else if (m.kind === "feature" && m.draft.type === "revolve" && m.draft.end === "upto") {
         const r = this.pickRef(e, (this.store?.feature(m.draft.sketch) as SketchFeature | undefined)?.plane);
         if (r) { m.draft.upTo = r; this.draftChanged(); }
@@ -4435,13 +4610,16 @@ export class ModelController {
     if (m.focus === "dir" || m.focus === "dir2") {
       const hit = this.host.edgeAt(e.clientX, e.clientY);
       let ref: LineRef | null = null;
-      if (hit?.edge && (hit.edge.type === "line" || hit.edge.type === "circle" || hit.edge.type === "arc")) { const er = this.refOfEdge(hit.edge); if (er && !er.faces.some(own)) ref = { edge: er }; }
+      // A line of a sketch drawn in the view (a centreline as the pattern axis) comes first.
+      const sl = this.sketchLineAt(e.clientX, e.clientY, m.index);
+      if (sl) ref = { sk: sl };
+      else if (hit?.edge && (hit.edge.type === "line" || hit.edge.type === "circle" || hit.edge.type === "arc")) { const er = this.refOfEdge(hit.edge); if (er && !er.faces.some(own)) ref = { edge: er }; }
       else if (hit?.faceId != null) {
         const face = this.host.viewer.parts[0]?.data.faces[hit.faceId];
         const fr = this.faceRef(hit.faceId);
         if (fr && !own(fr.name) && face && (face.type === "plane" || face.type === "cylinder")) ref = { face: fr };
       }
-      if (!ref) { toast(t("Pick a straight or round edge, or a flat or round face.")); return; }
+      if (!ref) { toast(t("Pick a sketch line, a straight or round edge, or a flat or round face.")); return; }
       if (f.type === "cpattern") f.axis = ref;
       else if (m.focus === "dir2" && f.type === "lpattern") f.dir2 = ref;
       else if (f.type === "lpattern") f.dir = ref;
@@ -4557,8 +4735,9 @@ export class ModelController {
       const hasLine = (s: SketchFeature) => s.ents.some(e => e.t === "line") && s.ents.filter(e => !e.cons && e.t !== "point").length > 0;
       const sk = (sel && hasLine(sel) ? sel : undefined) ?? sketches.filter(s => !used.has(s.id) && !this.doc.features.some(g => absorbs(g, s.id)) && hasLine(s)).at(-1) ?? sketches.filter(hasLine).at(-1);
       if (!sk) { toast(t("Draw a sketch with a line for the axis first."), true); return null; }
-      const lines = sk.ents.filter(e => e.t === "line");
-      return { id, type, name: nm, sketch: sk.id, axis: (lines.find(l => l.cons && !l.ref) ?? lines.find(l => !l.ref) ?? lines[0]).id, angle: { v: 2 * Math.PI } } satisfies RevolveSurfFeature;
+      const rs: RevolveSurfFeature = { id, type, name: nm, sketch: sk.id, axis: "", angle: { v: 2 * Math.PI } };
+      this.autoAxis(rs, sk, this.doc.rollback ?? this.doc.features.length);
+      return rs;
     }
     if (type === "sweepsurf") {
       // Profile: the selected (or last unused) chain sketch; path: the last helix or curve, else another unused sketch.
@@ -4627,9 +4806,9 @@ export class ModelController {
     if (f.type === "revsurf") {
       const list = sketches.filter(s => s.ents.some(e => e.t === "line") || s.id === f.sketch);
       const sk = sketches.find(s => s.id === f.sketch);
-      const lines = (sk?.ents ?? []).filter(e => e.t === "line");
+      const m0 = this.mode.kind === "feature" ? this.mode.index : this.doc.features.length;
       return { title: t("Surface-Revolve"), body: group(t("Axis of revolution"), sel("sketch", t("Sketch"), skOpts(list, f.sketch))
-          + sel("rsaxis", t("Axis"), lines.map((l, i) => opt(l.id, `${t("Line")} ${i + 1}${l.cons ? ` (${t("construction")})` : ""}`, f.axis)).join("")))
+          + `<label class="pm-field"><span>${esc(t("Axis"))}</span><select data-k="rsaxis">${this.axisOptions(f, sk, m0)}</select></label>` + `<p class="pm-help muted">${esc(t("Or click a sketch line, a straight edge or an axis in the view."))}</p>`)
         + group(t("Direction 1"), numField("angle", t("Angle"), f.angle, "angle") + chk("flip", f.flip, t("Reverse direction")))
         + help(t("Every curve of the sketch but the axis turns about it into a surface.")) };
     }
@@ -4998,6 +5177,8 @@ export class ModelController {
     if (!r) return t("None");
     if (r.axis) { const f = this.store?.feature(r.axis); return f ? featureLabel(f.name) : t("Missing"); }
     if (r.edge) return t("Edge picked");
+    if (r.std) return t("{a} axis", { a: r.std });
+    if (r.sk) { const g = this.store?.feature(r.sk.sketch); return g ? t("Line of {name}", { name: featureLabel(g.name) }) : t("Missing"); }
     const owner = r.face ? this.store?.feature(r.face.name.split(":")[0]) : undefined;
     return owner ? t("Face of {name}", { name: featureLabel(owner.name) }) : t("Face");
   }
@@ -5153,17 +5334,29 @@ export class ModelController {
     const m = this.mode;
     // Sketches no feature uses yet are shown (a CAD app shows unabsorbed sketches).
     const used = new Set(this.doc.features.flatMap(f => this.doc.features.filter(g => g.type === "sketch" && absorbs(f, g.id)).map(g => g.id)));
-    if (m.kind === "feature" && (m.draft.type === "extrude" || m.draft.type === "revolve")) used.add(m.draft.sketch);
+    // The open feature's own sketches (profile, path, guides, a revolve's axis line) stay drawn while it is open,
+    // even when used or hidden, so they can be seen and picked again, as in other CAD apps.
+    const mine = new Set(m.kind === "feature" ? [...featureRefs(m.draft).features, ...this.doc.features.filter(g => g.type === "sketch" && absorbs(m.draft, g.id)).map(g => g.id)] : []);
     const end = this.doc.rollback ?? this.doc.features.length;
     this.boxing = true;
     this.doc.features.slice(0, end).forEach(f => {
       if (f.type !== "sketch" || f.suppressed || (m.kind === "sketch" && m.id === f.id)) return;
       // Edit sketch plane: the sketch shows on the plane picked so far, highlighted.
       const moving = m.kind === "plane" && m.edit?.id === f.id;
-      if (((f.hidden ?? used.has(f.id)) || !viewItemShown("sketches")) && !moving) return;
+      const own = mine.has(f.id);
+      if (((f.hidden ?? used.has(f.id)) || !viewItemShown("sketches")) && !moving && !own) return;
       const g = moving ? { ...f, plane: m.edit!.plane } : f;
-      this.lines(sketchSegments(g, this.frameOf(g)), moving ? 0xf08c00 : dark ? 0x8ab4ff : 0x1d4ed8, moving ? 2.2 : 1.4);
+      const col = moving ? 0xf08c00 : own ? (dark ? 0x74c0fc : 0x1971c2) : dark ? 0x8ab4ff : 0x1d4ed8;
+      this.lines(sketchSegments(g, this.frameOf(g)), col, moving ? 2.2 : own ? 2 : 1.4);
+      // Centrelines and other construction curves, dashed (an axis drawn in its own sketch was invisible: Andrey 2026-12-03).
+      const cs = sketchSegments(g, this.frameOf(g), true);
+      if (cs.length) this.lines(cs, col, 1.2, true);
     });
+    // A revolve's axis: drawn over everything in orange, whatever it is.
+    if (m.kind === "feature" && (m.draft.type === "revolve" || m.draft.type === "revsurf")) {
+      const ax = this.revAxisLine(m.draft);
+      if (ax) this.lines([...ax[0], ...ax[1]], 0xf08c00, 3, true);
+    }
     if (m.kind === "feature" && hasContours(m.draft)) this.drawContours(m.draft, m.focus === "contours", dark);
     if (m.kind === "feature" && m.draft.type === "flex") this.drawFlexPlanes(m.draft.id);
     if (!(m.kind === "feature" && m.focus === "contours") && this.ctHover !== -1) this.hoverContour(null);
@@ -6059,15 +6252,15 @@ export class ModelController {
 
   /** Revolve angle handle (FR-FT-030): an arc swept about the axis through the profile's centre, with a grip at the end angle. */
   private drawAngleHandle(f: RevolveFeature, sk: SketchFeature, W: (x: number, y: number) => THREE.Vector3) {
-    const ax = sk.ents.find(e => e.id === f.axis);
-    if (!ax || ax.t !== "line") return;
-    const pa = sk.ents.find(e => e.id === ax.a), pb = sk.ents.find(e => e.id === ax.b);
-    if (pa?.t !== "point" || pb?.t !== "point") return;
-    const A = W(pa.x, pa.y), u = W(pb.x, pb.y).sub(A);
+    const seg = this.revAxisLine(f);
+    if (!seg) return;
+    const A = new THREE.Vector3(...seg[0]), u = new THREE.Vector3(...seg[1]).sub(A);
     if (u.length() < 1e-9) return;
     u.normalize().multiplyScalar(f.flip ? -1 : 1);
     // Profile centre: the points of the sketch other than the axis's own.
-    const pts = sk.ents.filter(e => e.t === "point" && e.id !== ax.a && e.id !== ax.b) as { x: number; y: number }[];
+    const ax = f.axis ? sk.ents.find(e => e.id === f.axis) : undefined;
+    const ae = ax?.t === "line" ? [ax.a, ax.b] : [];
+    const pts = sk.ents.filter(e => e.t === "point" && !ae.includes(e.id)) as { x: number; y: number }[];
     if (!pts.length) return;
     const P = W(pts.reduce((a, p) => a + p.x, 0) / pts.length, pts.reduce((a, p) => a + p.y, 0) / pts.length);
     const c = A.clone().addScaledVector(u, P.clone().sub(A).dot(u));
@@ -7799,9 +7992,17 @@ export class ModelController {
         }
         if (mm.kind === "feature" && mm.draft.type === "spattern" && mm.draft.src === "table" && this.store!.feature(id)?.type === "csys") { mm.draft.csys = id; this.draftChanged(); return; }
         if (mm.kind === "feature" && isCopy(mm.draft) && (mm.draft.copy ?? "features") === "features" && SEED_TYPES.has(this.store!.feature(id)?.type ?? "") && id !== mm.draft.id) { this.toggleSeed(mm.draft, id); return; }
+        // Revolve: a reference axis picked in the tree is the axis, and so is a sketch holding just one line (an axis
+        // drawn on its own), unless the profile is not picked yet.
+        if (mm.kind === "feature" && (mm.draft.type === "revolve" || mm.draft.type === "revsurf")) {
+          const g = this.store!.feature(id);
+          if (g?.type === "axis") { mm.draft.axis = ""; mm.draft.axisRef = { axis: id }; this.draftChanged(); return; }
+          const lone = g?.type === "sketch" ? loneLine(g) : null;
+          if (g?.type === "sketch" && lone && id !== mm.draft.sketch && mm.draft.sketch) { mm.draft.axis = ""; mm.draft.axisRef = { sk: { sketch: id, ent: lone } }; this.draftChanged(); return; }
+        }
         if (mm.kind === "feature" && (mm.draft.type === "extrude" || mm.draft.type === "revolve") && this.store!.feature(id)?.type === "sketch") {
           mm.draft.sketch = id;
-          if (mm.draft.type === "revolve") { const sk = this.store!.feature(id) as SketchFeature; const ls = sk.ents.filter(x => x.t === "line"); mm.draft.axis = (ls.find(l => l.cons && !l.ref) ?? ls.find(l => !l.ref) ?? ls[0])?.id ?? ""; }
+          if (mm.draft.type === "revolve") this.autoAxis(mm.draft, this.store!.feature(id) as SketchFeature, mm.index);
           this.draftChanged();
           return;
         }
@@ -8328,16 +8529,16 @@ export class ModelController {
     } else if (f.type === "revolve") {
       title = t("Revolve");
       const sk = this.store.feature(f.sketch) as SketchFeature | undefined;
-      const lines = sk?.ents.filter(e => e.t === "line") ?? [];
       const rvEnd = f.end === "upto" ? "upto" : f.mid ? "mid" : "blind";
-      body = group(t("Axis of revolution"), `<label class="pm-field"><span>${esc(t("Axis"))}</span><select data-k="axis">${lines.map((l, i) => `<option value="${l.id}"${l.id === f.axis ? " selected" : ""}>${esc(t("Line {n}", { n: i + 1 }))}${l.cons ? ` (${esc(t("construction"))})` : ""}</option>`).join("")}</select></label>`)
+      body = group(t("Axis of revolution"), `<label class="pm-field"><span>${esc(t("Axis"))}</span><select data-k="axis">${this.axisOptions(f, sk, m.index)}</select></label>`
+          + `<p class="pm-help muted">${esc(t("Or click a sketch line, a straight edge or an axis in the view."))}</p>`)
         + group(t("Direction 1"), `<label class="pm-field"><span>${esc(t("Revolve type"))}</span><select data-k="rvEnd">${([["blind", t("Blind")], ["mid", t("Mid plane")], ["upto", t("Up to face or plane")]] as const).map(([v, l]) => `<option value="${v}"${rvEnd === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
           + (rvEnd === "upto" ? `<div class="pm-field"><span>${esc(t("Up to"))}</span><button class="pm-box focus" data-k="focus-upto" aria-label="${esc(t("Up to"))}: ${esc(this.refLabel(f.upTo))}" translate="no">${esc(this.refLabel(f.upTo))}</button></div><p class="pm-help muted">${esc(t("Click a flat face or a plane through the axis, in the view or the tree."))}</p>`
             : numField("angle", t("Angle"), f.angle, "angle"))
           + chk("flip", f.flip, t("Reverse direction")) + (rvEnd === "upto" ? "" : `<p class="pm-help muted">${esc(t("Or drag the orange handle in the view."))}</p>`))
         + (rvEnd === "blind" ? group(t("Direction 2"), chk("dir2", !!(f.angle2 && f.angle2.v > 0), t("Direction 2")) + (f.angle2 && f.angle2.v > 0 ? numField("angle2", t("Angle 2"), f.angle2, "angle") : "")) : "")
         + group(t("Profile"), sketchSel(f.sketch) + opSel(f.op) + (f.op === "boss" && this.last?.data ? chk("merge", f.merge !== false, t("Merge result")) : ""))
-        + group(t("Thin feature"), chk("thinOn", !!f.thin, t("Thin feature")) + (f.thin ? `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="thinMode">${([["inside", sk && openProfile(sk, f.axis) ? t("Side 1") : t("Inside the profile")], ["outside", sk && openProfile(sk, f.axis) ? t("Side 2") : t("Outside the profile")], ["mid", t("Mid-plane")]] as const).map(([v, l]) => `<option value="${v}"${f.thin!.mode === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` + numField("thin.t", t("Thickness"), f.thin.t, "length") : ""))
+        + group(t("Thin feature"), chk("thinOn", !!f.thin, t("Thin feature")) + (f.thin ? `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="thinMode">${([["inside", sk && openProfile(sk, f.axis || undefined) ? t("Side 1") : t("Inside the profile")], ["outside", sk && openProfile(sk, f.axis || undefined) ? t("Side 2") : t("Outside the profile")], ["mid", t("Mid-plane")]] as const).map(([v, l]) => `<option value="${v}"${f.thin!.mode === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` + numField("thin.t", t("Thickness"), f.thin.t, "length") : ""))
         + this.contoursGroup(f, m.focus) + this.scopeGroup(f, m.focus);
     } else if (f.type === "fillet" || f.type === "chamfer") {
       title = f.type === "fillet" ? t("Fillet") : t("Chamfer");
@@ -9024,11 +9225,10 @@ export class ModelController {
           }, true);
           return;
         }
-        if (f.type === "revsurf" && k === "rsaxis") { upd(() => { f.axis = String(val); }, true); return; }
+        if (f.type === "revsurf" && k === "rsaxis") { upd(() => setAxisValue(f, String(val)), true); return; }
         if (f.type === "revsurf" && k === "sketch") {
           const sk = this.store!.feature(String(val)) as SketchFeature;
-          const ls = sk.ents.filter(x => x.t === "line");
-          upd(() => { f.sketch = String(val); f.axis = (ls.find(l => l.cons && !l.ref) ?? ls.find(l => !l.ref) ?? ls[0])?.id ?? ""; }, true);
+          upd(() => { f.sketch = String(val); this.autoAxis(f, sk, m.index); }, true);
           return;
         }
         if (f.type === "untrimsurf" && k === "untrimMode") { upd(() => { if (val === "holes") f.mode = "holes"; else delete f.mode; }, true); return; }
@@ -9102,10 +9302,10 @@ export class ModelController {
         }
         if (k === "sketch" && f.type === "revolve") {
           const sk = this.store!.feature(String(val)) as SketchFeature;
-          const ls = sk.ents.filter(x => x.t === "line");
-          upd(() => { f.sketch = String(val); f.axis = (ls.find(l => l.cons && !l.ref) ?? ls.find(l => !l.ref) ?? ls[0])?.id ?? ""; }, true);
+          upd(() => { f.sketch = String(val); this.autoAxis(f, sk, m.index); }, true);
           return;
         }
+        if (k === "axis" && f.type === "revolve") { upd(() => setAxisValue(f, String(val)), true); return; }
         upd(() => {
           if (typeof val === "boolean" && !val) delete g[k]; else g[k] = val;
           if (k === "op" && val !== "cut") delete g.outside;
@@ -11043,8 +11243,8 @@ function pushEdge(pos: number[], ed: EdgeInfo) {
   for (let i = 0; i + 5 < p.length; i += 3) pos.push(p[i], p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5]);
 }
 
-/** Line segments of a sketch's curves in world space (for sketches shown outside the sketcher). */
-function sketchSegments(sk: SketchFeature, f: Frame): number[] {
+/** Line segments of a sketch's curves in world space (for sketches shown outside the sketcher); `cons` = only its construction curves. */
+function sketchSegments(sk: SketchFeature, f: Frame, cons = false): number[] {
   const pts = new Map<string, [number, number]>([[ORIGIN, [0, 0]]]);
   for (const e of sk.ents) if (e.t === "point") pts.set(e.id, [e.x, e.y]);
   const w = (p: [number, number]) => [f.o[0] + f.x[0] * p[0] + f.y[0] * p[1], f.o[1] + f.x[1] * p[0] + f.y[1] * p[1], f.o[2] + f.x[2] * p[0] + f.y[2] * p[1]];
@@ -11058,7 +11258,7 @@ function sketchSegments(sk: SketchFeature, f: Frame): number[] {
     }
   };
   for (const e of sk.ents) {
-    if (e.cons) continue;
+    if (!e.cons !== !cons || ("ref" in e && e.ref) || e.t === "point") continue;
     if (e.t === "line") seg(pts.get(e.a)!, pts.get(e.b)!);
     else if (e.t === "circle") arc(pts.get(e.c)!, e.r, 0, 2 * Math.PI);
     else if (e.t === "arc") {
@@ -11124,6 +11324,30 @@ const openProfile = (s: SketchFeature, axis?: string) => {
   const own = axis ? { ...s, ents: s.ents.filter(e => e.id !== axis) } : s;
   return sketchOpenOk(own);
 };
+
+/** A sketch that can be a profile: closed regions, or one chain of curves (a thin wall). */
+const profileOk = (s: SketchFeature) => !sketchProfile(s).error || !sketchPath(s).error;
+/** The id of the one line a sketch holds when it holds nothing else (points aside): an axis drawn on its own. */
+function loneLine(s: SketchFeature): string | null {
+  const curves = s.ents.filter(e => e.t !== "point" && !("ref" in e && e.ref));
+  return curves.length === 1 && curves[0].t === "line" ? curves[0].id : null;
+}
+/** The value of a revolve's axis in its Axis list. */
+function axisValue(f: { axis: string; axisRef?: LineRef }): string {
+  if (f.axis || !f.axisRef) return f.axis;
+  const a = f.axisRef;
+  return a.sk ? `sk:${a.sk.sketch}:${a.sk.ent}` : a.axis ? `ax:${a.axis}` : a.std ? `std:${a.std}` : a.edge ? "edge" : "";
+}
+/** Sets a revolve's axis from its Axis list. */
+function setAxisValue(f: { axis: string; axisRef?: LineRef }, v: string) {
+  if (v === "edge" || v === axisValue(f)) return;
+  f.axis = "";
+  delete f.axisRef;
+  if (v.startsWith("sk:")) { const i = v.indexOf(":", 3); f.axisRef = { sk: { sketch: v.slice(3, i), ent: v.slice(i + 1) } }; }
+  else if (v.startsWith("ax:")) f.axisRef = { axis: v.slice(3) };
+  else if (v.startsWith("std:")) f.axisRef = { std: v.slice(4) as "X" };
+  else f.axis = v;
+}
 
 /** The sweep flyout's commands (FRS 9.9). */
 /** Flyout buttons of the Features tab (FR-UI-011): related commands share one button that shows the last one used. */

@@ -27,6 +27,8 @@ type Pending = { resolve: (v: any) => void; reject: (e: Error) => void };
 
 /** A worker whose WASM heap has grown past this is replaced at the next file (OCCT objects are not freed one by one). */
 const RECYCLE_HEAP = 1024 * 1024 * 1024;
+/** A model closed or replaced by one with no B-rep stops a worker whose heap passed this (bytes). */
+const SPARE_HEAP = 512 * 1024 * 1024;
 
 export class KernelClient {
   private worker: Worker | null = null;
@@ -107,7 +109,8 @@ export class KernelClient {
 
   /** Stops background work for a model that has no B-rep (a mesh file, or a PCB). An idle worker stays for the next file. */
   clear() {
-    if (this.pending.size) this.stop();
+    // A worker left large by a big file gives its memory back now, not at the next file (WASM memory never shrinks).
+    if (this.pending.size || this.heap > SPARE_HEAP) this.stop();
     this.file = null;
     this.lazy = null;
     this.set("off");
