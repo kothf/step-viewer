@@ -2,7 +2,8 @@ import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from ".
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
 import { showSelStatus } from "./selStatus";
 import "./style.css";
-import { cacheClear, cacheGet, cacheKey, cacheSize, cacheStats } from "./buildCache";
+import { cacheClear, cacheGet, cacheKey, cachePut, cacheSize, cacheStats } from "./buildCache";
+import { joinTrees } from "./stepSplit";
 import { lassoMode, setLassoMode } from "./boxSelect";
 import { installHoverCursors, setHoverKind, hoverKindOfSnap } from "./hoverCursor";
 import type { NamedView } from "./model/types";
@@ -1178,6 +1179,83 @@ function runImport(name: string, msg: unknown, transfer: Transferable[]) {
   }).catch(err => { setLoading(false); setDoc(name, "error"); toast(t("Could not open {name}: {err}", { name, err: t(err.message) }), true); return null; });
 }
 
+type Imported = { parts: PartData[]; tree: TreeNode; timing?: Record<string, number> };
+/** A STEP file at least this big (bytes) is read in pieces on several cores (src/stepSplit.ts). */
+const SPLIT_OVER = 8 * 1048576;
+/** How many pieces a STEP file is read in: 0 = whole. `?split=<n>` forces n pieces, `?nosplit` turns it off. */
+function splitPieces(name: string, size: number) {
+  if (!/\.(step|stp)$/i.test(name)) return 0;
+  const q = new URLSearchParams(location.search);
+  if (q.has("nosplit")) return 0;
+  const forced = Number(q.get("split"));
+  if (forced >= 2) return Math.min(8, forced);
+  const cores = navigator.hardwareConcurrency || 2;
+  if (size < SPLIT_OVER || cores < 4) return 0;
+  // one core stays with the page and the exact-geometry read
+  return Math.min(4, cores - 1);
+}
+/** Runs one request on a worker of its own; rejects with the worker's error text. */
+function importOn(w: Worker, msg: object, transfer: Transferable[], progress: (pct: number) => void) {
+  return new Promise<Imported>((resolve, reject) => {
+    w.onmessage = (e: MessageEvent) => {
+      const d = e.data;
+      if (d.type === "progress") progress(d.pct ?? 0);
+      else if (d.type === "done") resolve(d);
+      else if (d.type === "error") reject(new Error(d.text));
+    };
+    w.postMessage(msg, transfer);
+  });
+}
+/** Splitting stats of the last open, for `?debug` and the tests. */
+let lastSplit: { pieces: number; reason?: string; ms: number } | null = null;
+/**
+ * Reads a STEP/IGES/BREP file: a big STEP file is cut into pieces that several import workers read at once,
+ * and their meshes and trees are joined into what one read gives (same order, so exact values still match);
+ * anything else, or a file that does not split well, goes to the one import worker as before.
+ */
+async function importModel(name: string, buffer: ArrayBuffer, occtBase: string, quality: string, key: string | null): Promise<Imported | null> {
+  const k = splitPieces(name, buffer.byteLength);
+  const whole = (b: ArrayBuffer) => runImport(name, { buffer: b, name, occtBase, quality, cacheKey: key }, [b]);
+  if (k < 2) return whole(buffer);
+  const seq = ++importSeq;
+  setLoading(true, t("Cutting {name} into {n} parts to read at once…", { name, n: k }), 3);
+  const sp = await new Promise<{ buffer: ArrayBuffer; pieces: ArrayBuffer[] | null; reason?: string; ms: number }>(resolve => {
+    worker.onmessage = (e: MessageEvent) => { if (e.data.type === "split") resolve(e.data); };
+    worker.postMessage({ kind: "split", buffer, pieces: k, maxShare: new URLSearchParams(location.search).has("split") ? 1 : undefined, id: seq }, [buffer]);
+  });
+  lastSplit = { pieces: sp.pieces?.length ?? 0, reason: sp.reason, ms: sp.ms };
+  if (!sp.pieces) return whole(sp.buffer);
+  const t0 = performance.now();
+  const helpers = sp.pieces.slice(1).map(() => new ImportWorker());
+  const workers = [worker, ...helpers];
+  const pct = sp.pieces.map(() => 0);
+  const shown = () => setLoading(true, t("Reading {name} on {n} cores…", { name, n: workers.length }), 5 + 0.9 * pct.reduce((a, b) => a + b, 0) / pct.length);
+  shown();
+  try {
+    const res = await Promise.all(sp.pieces.map((b, i) => importOn(workers[i], { buffer: b, name, occtBase, quality, cacheKey: null, id: seq }, [b], p => { pct[i] = p; shown(); })));
+    type Raw = { name: string; meshes: number[]; children: Raw[] };
+    const raw = (n: TreeNode): Raw => ({ name: n.name, meshes: n.parts, children: n.children.map(raw) });
+    const back = (n: Raw): TreeNode => ({ name: n.name, parts: n.meshes, children: n.children.map(back) });
+    const j = joinTrees(res.map(r => raw(r.tree)));
+    if (!j) throw new Error("pieces differ");
+    const parts = j.from.map(([q, m]) => res[q].parts[m]);
+    const tree = back(j.tree);
+    const timing: Record<string, number> = { split: sp.ms, pieces: res.length, read: performance.now() - t0 };
+    for (const r of res) timing.heap = Math.max(timing.heap ?? 0, r.timing?.heap ?? 0);
+    void cachePut(key, { parts, tree });
+    return { parts, tree, timing };
+  } catch (err) {
+    // a piece failed or the pieces did not join: read the file whole, as before
+    lastSplit.reason = err instanceof Error ? err.message : String(err);
+    worker.terminate(); worker = new ImportWorker();
+    return whole(sp.buffer);
+  } finally {
+    for (const h of helpers) h.terminate();
+    // the WASM memory of a big read never shrinks: start the import worker over
+    if (worker === workers[0]) { worker.terminate(); worker = new ImportWorker(); }
+  }
+}
+
 /** STL, OBJ or 3MF: triangles only, grouped into faces so the measuring tools work. No B-rep, so no exact values or STEP. */
 async function openMesh(buffer: ArrayBuffer, name: string) {
   pendingSrc = { name, data: buffer.slice(0) };
@@ -1435,7 +1513,7 @@ async function openBuffer(buffer: ArrayBuffer, name: string) {
   if (cached) timings.cached = 1;
   // Its exact values are most likely on disk too: no need to let the first frames draw before reading them.
   const parts = startKernel(src.slice(0), name, token, t0, quality, !!cached);
-  const result = cached ?? (token === loadToken ? await runImport(name, { buffer, name, occtBase, quality, cacheKey: key }, [buffer]) : null);
+  const result = cached ?? (token === loadToken ? await importModel(name, buffer, occtBase, quality, key) : null);
   parts(result?.parts ?? null);
   if (!result || token !== loadToken) return;
   Object.assign(timings, result.timing, { worker: performance.now() - t0 });
@@ -4327,4 +4405,4 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing) } });
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit } });

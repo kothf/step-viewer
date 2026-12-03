@@ -15,7 +15,7 @@ const occt = await require("occt-import-js")();
 const oc = await init();
 const params = { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection: 0.0008, angularDeflection: 0.25 };
 console.log("file".padEnd(22), "  read  topol  kload  exact  faces  tris");
-for (const f of files) for (let rep = 0; rep < 2; rep++) {
+for (const f of files) for (let rep = 0; rep < Number(process.env.REPS ?? 2); rep++) {
   const bytes = new Uint8Array(readFileSync(f));
   const row: number[] = [];
   let a = t();
