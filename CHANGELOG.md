@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.807.0] - 2026-12-03
+
+### Added
+
+- Flow analysis (solver only, not in the app yet): the turbulent backward-facing steps are now checked against OpenFOAM with the same k-ω SST model (`bench/flowstep-openfoam.sh`). Our reattachment lengths are within 3 % (Re 5,100) and 4 % (Re 36,000, finest grid) of OpenFOAM's; the 20 % gap to the measurement at Re 5,100 is the model's own.
+
+### Changed
+
+- Flow analysis: the pressure solver groups cells along their strongest links on stretched grids, a third fewer steps per solve there.
+
 ## [1.806.0] - 2026-12-03
 
 ### Fixed
@@ -5477,7 +5487,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.806.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.807.0...HEAD
+[1.807.0]: https://github.com/kothf/step-viewer/compare/v1.806.0...v1.807.0
 [1.806.0]: https://github.com/kothf/step-viewer/compare/v1.805.0...v1.806.0
 [1.805.0]: https://github.com/kothf/step-viewer/compare/v1.804.0...v1.805.0
 [1.804.0]: https://github.com/kothf/step-viewer/compare/v1.803.0...v1.804.0

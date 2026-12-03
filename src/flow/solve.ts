@@ -148,7 +148,11 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   for (let f = 0; f < nf; f++) flux[f] = rho * fA[f] * (fw[f] * U[fa[f]][fo[f]] + (1 - fw[f]) * U[fa[f]][fn[f]]);
   // The pressure correction's matrix shares the cells' links.
   const PA: SparseSym = { n: nc, ptr, col: adj, val: new Float64Array(ptr[nc]), diag: pD };
-  const blocks = { agg: m.agg, n: m.nagg };
+  // The box's 2 × 2 × 2 blocks coarsen every direction alike, which stalls on stretched cells (a long pipe took
+  // 70 iterations per pressure solve instead of 6): there the blocks follow the strongest links instead.
+  let stretch = 1;
+  for (let a = 0; a < 3; a++) for (let q = 0; q < 3; q++) if (m.two[a] && m.two[q]) stretch = Math.max(stretch, m.cs[a] / m.cs[q]);
+  const blocks = stretch > 1.5 ? null : { agg: m.agg, n: m.nagg };
   const dot = (g: Float64Array, c: number, r: Float64Array, f: number) => g[3 * c] * r[3 * f] + g[3 * c + 1] * r[3 * f + 1] + g[3 * c + 2] * r[3 * f + 2];
   /** The same without the part along the face's axis. */
   const tan = (g: Float64Array, c: number, r: Float64Array, f: number, a: number) => dot(g, c, r, f) - g[3 * c + a] * r[3 * f + a];

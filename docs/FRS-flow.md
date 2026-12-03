@@ -463,7 +463,7 @@ Documents without flow studies open as before; older MöbiusCAD versions carry `
 | ID | Test |
 | --- | --- |
 | AT-FL0-1 | The laminar benchmarks of NFR-FL-020 pass in node. |
-| AT-FL0-2 | Backward-facing step at Re 5,000 with k-ω SST: reattachment within 10 % of the experiment and of OpenFOAM on a comparable grid. |
+| AT-FL0-2 | Backward-facing step with k-ω SST: reattachment within 10 % of OpenFOAM with the same model on a fine grid (`bench/flowstep-openfoam.sh`). Against the experiments the model itself is 23 % long at Re 5,100 (Jovic & Driver: 7.4 step heights in OpenFOAM, 6.0 measured) and 4 % long at Re 36,000 (Driver & Seegmiller: 6.48, 6.26 measured), so the first draft's "within 10 % of the experiment" holds only for the second. |
 | AT-FL0-3 | A 500,000-cell turbulent pipe solves within NFR-FL-002 on the reference desktop in Chrome, on four threads. |
 | AT-FL0-4 | WebGPU and lattice Boltzmann measured on the cylinder and the step; D-F1 and D-F2 decided in `docs/flow-spike.md`. |
 | AT-FL0-5 | Thread count changes no number (NFR-FL-023). |
