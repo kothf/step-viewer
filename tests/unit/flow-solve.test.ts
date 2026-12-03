@@ -6,6 +6,7 @@ import { solveFlow, sampler, wallForce, gradient, type FlowBc } from "../../src/
 import { stepProblem, reattachment, sphereProblem, cylinderProblem, channelProblem, pipeProblem } from "../../src/flow/cases";
 import { reichardt, wallYPlus } from "../../src/flow/sst";
 import { Multigrid, mgcg, mulSym, type SparseSym } from "../../src/flow/amg";
+import { setFlowKernel } from "../../src/flow/kernel";
 
 const WALL: FlowBc = { kind: "wall" }, EMPTY: FlowBc = { kind: "empty" };
 
@@ -203,4 +204,40 @@ test("laminar pipe cut out of the grid (Re 100): friction within 1 % of 64/Re", 
   let probes = 0;
   for (let c = 0; c < m.nc; c++) if (m.wallP[c] >= 0) probes++;
   assert.ok(probes > 0, "probe cells");
+});
+
+test("pressure kernel in WebAssembly makes the same numbers as the TypeScript loops; a refreshed multigrid equals a new one", () => {
+  const run = (kernel: boolean) => {
+    setFlowKernel(kernel);
+    const { pb } = sphereProblem(100, 4, 1);
+    const r = solveFlow(pb, { iterations: 12, tol: 1e-12 });
+    setFlowKernel(true);
+    return r;
+  };
+  const a = run(true), b = run(false);
+  assert.deepEqual(Array.from(a.p), Array.from(b.p));
+  assert.deepEqual(Array.from(a.u), Array.from(b.u));
+  // A Poisson matrix on a grid, then the same pattern with other values: refresh against a multigrid built anew.
+  const n = 12, N = n * n * n, ptr = new Int32Array(N + 1), cols: number[] = [], id = (i: number, j: number, k: number) => (i * n + j) * n + k;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) {
+    for (const [di, dj, dk] of [[-1, 0, 0], [0, -1, 0], [0, 0, -1], [0, 0, 1], [0, 1, 0], [1, 0, 0]]) {
+      const a = i + di, b = j + dj, c = k + dk;
+      if (a >= 0 && a < n && b >= 0 && b < n && c >= 0 && c < n) cols.push(id(a, b, c));
+    }
+    ptr[id(i, j, k) + 1] = cols.length;
+  }
+  const A: SparseSym = { n: N, ptr, col: Int32Array.from(cols), val: new Float64Array(cols.length), diag: new Float64Array(N) };
+  const fill = (w: number) => {
+    A.diag.fill(0.01);
+    for (let r = 0; r < N; r++) for (let q = ptr[r]; q < ptr[r + 1]; q++) { const v = 1 + w * ((r + A.col[q]) % 7); A.val[q] = -v; A.diag[r] += v; }
+  };
+  const blocks = () => { const agg = new Int32Array(N); for (let r = 0; r < N; r++) agg[r] = r >> 3; return { agg, n: Math.ceil(N / 8) }; };
+  const pick = (A: SparseSym, l: number) => l === 0 ? blocks() : null;
+  fill(0);
+  const M = new Multigrid(A, pick);
+  fill(0.3); M.refresh();
+  const F = new Multigrid(A, pick);
+  // Coarse levels pair by the strongest link, which the new values may change: the first coarse level has the same blocks.
+  assert.deepEqual(Array.from(M.levels[1].A.val), Array.from(F.levels[1].A.val));
+  assert.deepEqual(Array.from(M.levels[1].A.diag), Array.from(F.levels[1].A.diag));
 });

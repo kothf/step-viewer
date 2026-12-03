@@ -3,10 +3,36 @@
 // gives), the coarse matrix is the sum of the fine one over the blocks (Galerkin with constant prolongation), and
 // symmetric Gauss-Seidel smooths, forward before and backward after, so the preconditioner stays symmetric.
 
+import { plainArena, type Arena, type FlowKernel } from "./kernel";
+
 /** A symmetric sparse matrix by rows: `diag` plus off-diagonal `col`/`val` in `ptr` ranges. */
 export interface SparseSym { n: number; ptr: Int32Array; col: Int32Array; val: Float64Array; diag: Float64Array }
 
-interface Level { A: SparseSym; agg: Int32Array | null; x: Float64Array; b: Float64Array; r: Float64Array }
+interface Level {
+  A: SparseSym; agg: Int32Array | null; x: Float64Array; b: Float64Array; r: Float64Array;
+  /** Where each off-diagonal entry of A goes in the next level's matrix: an index of its `val`, −2 = its diagonal, −1 = nowhere. */
+  map: Int32Array | null;
+  /** The kernel, when every array of the level is in its memory. */
+  k: FlowKernel | null;
+}
+
+/** Where the entries of A go in its coarse matrix C (see `Level.map`). */
+function coarseMap(A: SparseSym, agg: Int32Array, C: SparseSym): Int32Array {
+  const map = new Int32Array(A.col.length).fill(-1);
+  for (let i = 0; i < A.n; i++) {
+    const I = agg[i];
+    if (I < 0) continue;
+    for (let k = A.ptr[i]; k < A.ptr[i + 1]; k++) {
+      const J = agg[A.col[k]];
+      if (J < 0) continue;
+      if (J === I) { map[k] = -2; continue; }
+      let lo = C.ptr[I], hi = C.ptr[I + 1] - 1;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (C.col[mid] < J) lo = mid + 1; else hi = mid; }
+      map[k] = lo;
+    }
+  }
+  return map;
+}
 
 /** The sum of A over blocks (`agg[i]` = block of row i, −1 = row left out). */
 export function coarsen(A: SparseSym, agg: Int32Array, nc: number): SparseSym {
@@ -65,14 +91,18 @@ export class Multigrid {
   /** Coarse corrections are scaled by this: constant prolongation undershoots smooth errors. */
   static overCorrect = 1.8;
   levels: Level[] = [];
+  /** `mgcg`'s four vectors, kept between solves. */
+  work: Float64Array[] | null = null;
   /**
    * Builds the levels. `blocks(level)` may give geometric blocks for a level (the box's 2 × 2 × 2 cells);
    * null = pairs by the strongest link (applied twice per level).
    */
-  constructor(A: SparseSym, blocks: (A: SparseSym, level: number) => { agg: Int32Array; n: number } | null = () => null, minSize = 64) {
+  constructor(A: SparseSym, blocks: (A: SparseSym, level: number) => { agg: Int32Array; n: number } | null = () => null, minSize = 64, arena: Arena = plainArena) {
     let cur = A;
+    const mem = arena.k?.memory.buffer, inside = (...a: ArrayBufferView[]) => !!mem && a.every(v => v.buffer === mem);
     for (let l = 0; ; l++) {
-      const lv: Level = { A: cur, agg: null, x: new Float64Array(cur.n), b: new Float64Array(cur.n), r: new Float64Array(cur.n) };
+      const lv: Level = { A: cur, agg: null, x: arena.f64(cur.n), b: arena.f64(cur.n), r: arena.f64(cur.n), map: null, k: null };
+      if (inside(cur.ptr, cur.col, cur.val, cur.diag, lv.x, lv.b, lv.r)) lv.k = arena.k;
       this.levels.push(lv);
       if (cur.n <= minSize || l > 20) break;
       let ag = blocks(cur, l);
@@ -84,7 +114,31 @@ export class Multigrid {
       }
       if (ag.n >= cur.n * 0.9) break;
       lv.agg = ag.agg;
-      cur = coarsen(cur, ag.agg, ag.n);
+      const C = coarsen(cur, ag.agg, ag.n);
+      lv.map = coarseMap(cur, ag.agg, C);
+      const ptr = arena.i32(C.n + 1), col = arena.i32(C.col.length), val = arena.f64(C.val.length), diag = arena.f64(C.n);
+      ptr.set(C.ptr); col.set(C.col); val.set(C.val); diag.set(C.diag);
+      cur = { n: C.n, ptr, col, val, diag };
+    }
+  }
+
+  /**
+   * The coarse matrices again from the first level's present values (same pattern, same blocks as when built):
+   * each coarse entry is summed in the order `coarsen` sums it.
+   */
+  refresh() {
+    for (let l = 0; l + 1 < this.levels.length; l++) {
+      const { A, agg, map } = this.levels[l], C = this.levels[l + 1].A;
+      C.val.fill(0); C.diag.fill(0);
+      for (let i = 0; i < A.n; i++) {
+        const I = agg![i];
+        if (I < 0) continue;
+        C.diag[I] += A.diag[i];
+        for (let k = A.ptr[i]; k < A.ptr[i + 1]; k++) {
+          const t = map![k];
+          if (t >= 0) C.val[t] += A.val[k]; else if (t === -2) C.diag[I] += A.val[k];
+        }
+      }
     }
   }
 
@@ -99,19 +153,33 @@ export class Multigrid {
     const L = this.levels[l], A = L.A, x = L.x, b = L.b;
     x.fill(0);
     if (l === this.levels.length - 1) {
-      for (let s = 0; s < 30; s++) { gs(A, x, b, false); gs(A, x, b, true); }
+      for (let s = 0; s < 30; s++) { sweep(L, false); sweep(L, true); }
       return;
     }
-    gs(A, x, b, false);
-    residual(A, x, b, L.r);
+    sweep(L, false);
+    if (L.k) L.k.fres(A.n, A.ptr.byteOffset, A.col.byteOffset, A.val.byteOffset, A.diag.byteOffset, x.byteOffset, b.byteOffset, L.r.byteOffset);
+    else residual(A, x, b, L.r);
     const C = this.levels[l + 1], agg = L.agg!;
     C.b.fill(0);
     for (let i = 0; i < A.n; i++) if (agg[i] >= 0) C.b[agg[i]] += L.r[i];
     this.cycle(l + 1);
     const w = Multigrid.overCorrect;
     for (let i = 0; i < A.n; i++) if (agg[i] >= 0) x[i] += w * C.x[agg[i]];
-    gs(A, x, b, true);
+    sweep(L, true);
   }
+
+  /** y = A x for the first level's matrix. */
+  mul(x: Float64Array, y: Float64Array) {
+    const L = this.levels[0], A = L.A;
+    if (L.k && x.buffer === L.k.memory.buffer && y.buffer === x.buffer) L.k.fmul(A.n, A.ptr.byteOffset, A.col.byteOffset, A.val.byteOffset, A.diag.byteOffset, x.byteOffset, y.byteOffset);
+    else mulSym(A, x, y);
+  }
+}
+
+function sweep(L: Level, back: boolean) {
+  const A = L.A;
+  if (L.k) L.k.fgs(A.n, A.ptr.byteOffset, A.col.byteOffset, A.val.byteOffset, A.diag.byteOffset, L.x.byteOffset, L.b.byteOffset, back ? 1 : 0);
+  else gs(A, L.x, L.b, back);
 }
 
 function gs(A: SparseSym, x: Float64Array, b: Float64Array, back: boolean) {
@@ -145,10 +213,11 @@ export function mulSym(A: SparseSym, x: Float64Array, y: Float64Array) {
 
 /**
  * Conjugate gradients with the multigrid preconditioner. `active` = rows taking part (diag ≠ 0); with `singular`
- * (no fixed pressure anywhere) b's mean is taken out first and x's mean after. Returns the iterations.
+ * (no fixed pressure anywhere) b's mean is taken out first and x's mean after. Returns the iterations. A must be
+ * the matrix M was built on.
  */
-export function mgcg(A: SparseSym, M: Multigrid, b: Float64Array, x: Float64Array, singular: boolean, tol: number, maxIt: number) {
-  const n = A.n, r = new Float64Array(n), z = new Float64Array(n), d = new Float64Array(n), q = new Float64Array(n);
+export function mgcg(A: SparseSym, M: Multigrid, b: Float64Array, x: Float64Array, singular: boolean, tol: number, maxIt: number, arena: Arena = plainArena) {
+  const n = A.n, w = M.work ??= [arena.f64(n), arena.f64(n), arena.f64(n), arena.f64(n)], [r, z, d, q] = w;
   const demean = (v: Float64Array) => {
     let s = 0, k = 0;
     for (let i = 0; i < n; i++) if (A.diag[i]) { s += v[i]; k++; }
@@ -167,7 +236,7 @@ export function mgcg(A: SparseSym, M: Multigrid, b: Float64Array, x: Float64Arra
   for (let i = 0; i < n; i++) { d[i] = z[i]; rz += r[i] * z[i]; }
   let it = 0;
   for (; it < maxIt; it++) {
-    mulSym(A, d, q);
+    M.mul(d, q);
     let dq = 0;
     for (let i = 0; i < n; i++) dq += d[i] * q[i];
     if (!(dq > 0)) break;
