@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.799.0] - 2026-12-03
+
+### Fixed
+
+- **Simulate** on a board package: a body the package does not list (a heatsink, a bracket) kept its STEP name only as "<file> <n>" and was taken for moulded plastic, so a regulator bolted to an aluminium heatsink named HS1 read 289 °C instead of 79 °C. Such bodies now keep their own names, and a body named like a heatsink (HS1, HSK2, "cooler") is taken for aluminium. A part made of several bodies (die, tab and case) shows each by its STEP name.
+
+### Added
+
+- Three test boards in the board design app's export format (`tests/fixtures/thermal/make-boards.ts`: an EL34 push-pull amp, an ECC83 preamp upright in a closed box, a heater supply with a finned heatsink and a TO-220 with its die, tab and case) and a hands-on check that each one opens, simulates and balances (`tests/human/thermalboards.mjs`).
+
 ## [1.798.0] - 2026-12-03
 
 ### Fixed
@@ -5400,7 +5410,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.798.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.799.0...HEAD
+[1.799.0]: https://github.com/kothf/step-viewer/compare/v1.798.0...v1.799.0
 [1.798.0]: https://github.com/kothf/step-viewer/compare/v1.797.0...v1.798.0
 [1.797.0]: https://github.com/kothf/step-viewer/compare/v1.796.0...v1.797.0
 [1.796.0]: https://github.com/kothf/step-viewer/compare/v1.795.0...v1.796.0

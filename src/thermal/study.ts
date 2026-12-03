@@ -284,7 +284,8 @@ export const GUESS = {
 /** What a board part is most likely made of, by its designator, value and body name (FR-TBRD-011). */
 export function guessMaterial(part: Pick<ThermalPart, "designator" | "part" | "mount" | "path"> | null, body: string): string {
   const d = (part?.designator ?? "").trim(), text = `${part?.part ?? ""} ${body}`.toLowerCase();
-  if (/heat ?sink|radiator|радиатор|kühlkörper/.test(text)) return GUESS.sink;
+  // heatsinks by name or by their designator (HS1, HSK2) on a body no part owns
+  if (/heat ?sink|radiator|радиатор|kühlkörper|\bcooler\b/.test(text) || (!part && /^(hs|hsk|rad)\s*\d/i.test(body.trim()))) return GUESS.sink;
   if (/\b(tab|lead|pin|leg|busbar|bracket)\b/.test(text)) return GUESS.metal;
   // a part made to sit on a heatsink carries its heat in a metal tab
   if (part?.path === "heatsink" || /heatsink/.test(part?.mount ?? "")) return GUESS.metal;
@@ -366,7 +367,15 @@ export function boardPlan(man: ThermalManifest, match: PartMatch, bodies: ModelB
   const zero = match.bodies.get(0);
   const board = zero?.length ? zero[0] : findBoard(bodies, new Set(owner.keys()));
   const mats = bodies.map((b, i) => (i === board ? "" : guessMaterial(owner.get(i) ?? null, b.name)));
-  const names = bodies.map((_b, i) => (i === board ? "PCB" : owner.get(i)?.designator ?? ""));
+  // a part of one body takes its designator; a part of several (die, tab, case) and a body no part owns (a heatsink,
+  // a bracket) keep the STEP's own name, else the assembly would call them "<file> <n>"
+  const count = new Map<number, number>();
+  for (const p of owner.values()) count.set(p.id, (count.get(p.id) ?? 0) + 1);
+  const names = bodies.map((b, i) => {
+    if (i === board) return "PCB";
+    const p = owner.get(i), own = b.name.trim();
+    return p && (count.get(p.id)! < 2 || !own) ? p.designator ?? own : own;
+  });
   const same = (x: string, y: string) => x.trim().toLowerCase() === y.trim().toLowerCase();
   const given = bodies.map((b, i) => {
     const p = i === board ? null : owner.get(i);
