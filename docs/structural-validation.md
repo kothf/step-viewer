@@ -70,7 +70,7 @@ The test set that followed (an engine stage assembly, `tests/human/set-shaft.mjs
    full, so the scraps of cells at its rim were joined to nothing. One of them, holding next to no material, made
    the stiffness matrix indefinite. Such a component's own fullest cells are now what the scraps join.
 
-## Assemblies (1.797.0)
+## Assemblies (1.798.0)
 
 Two solids of different materials touching over whole faces, bonded. Built with OpenCASCADE by
 `bench/simvalasm.bench.ts`, written as one STEP file; Gmsh fragments them (shared nodes on the touching faces, i.e.
@@ -109,7 +109,7 @@ Modes, Hz (CalculiX / app):
 
 All within 1.4 %.
 
-What it found, fixed in 1.797.0:
+What it found, fixed in 1.798.0:
 
 1. A heated part's reactions were wrong: the reaction left out the thermal part of the stress at the support
    (σ = D ε − β ΔT I). A free bar held at one end and warmed by 100 °C read 126 kN at its support; it now reads 0.

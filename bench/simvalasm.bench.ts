@@ -13,7 +13,7 @@ import { Kernel } from "../src/kernel/occ";
 import { asmSimGeometry } from "../src/kernel/simgeo";
 import { studyProblem, runStatic, runModal, type Sampler } from "../src/sim/run";
 import { newStudy } from "../src/sim/types";
-import { cleanPrint, coreStiffness, coreDensity, wallThickness, type PrintSettings } from "../src/sim/print";
+import { printField, cleanPrint, coreStiffness, coreDensity, wallThickness, type PrintSettings } from "../src/sim/print";
 // @ts-expect-error no types
 import init from "opencascade.js/dist/node.js";
 
@@ -26,7 +26,9 @@ type Solid = { kind: "box"; lo: V3; hi: V3; mat: typeof STEEL; hole?: { c: [numb
 interface Pick { n: V3; p: V3; body: number }
 interface Case { id: string; what: string; kind?: "static" | "modal" | "thermal"; solids: Solid[]; fixed: Pick[]; loaded: Pick[]; force: V3; temp?: number; modes?: number; size: number; sing: [V3, V3][];
   /** A 3D printed part (one box solid, maybe with a hole): CalculiX gets its skin and core as two bonded solids, the core at the field's stiffness and density; the app solves the one body with these settings. `fine` = CalculiX elements in the skin. */
-  print?: Partial<PrintSettings>; fine?: number }
+  print?: Partial<PrintSettings>; fine?: number;
+  /** Only stresses at points it keeps are compared (e.g. away from a clamped end, whose corner stress grows without bound). */
+  keep?: (x: number, y: number, z: number) => boolean }
 
 /** A circle as segments, for the lines where the stress is unbounded. */
 const ring = (cx: number, cy: number, z: number, r: number): [V3, V3][] => Array.from({ length: 24 }, (_, i) => {
@@ -61,10 +63,10 @@ const CASES: Case[] = [
     fixed: [{ n: [-1, 0, 0], p: [0, 0, 5], body: 0 }], loaded: [], force: [0, 0, 0], size: 1.5, sing: [] },
   { id: "print-beam", what: "Printed beam: 60 × 15 × 10 mm PETG, gyroid 15 %, 3 perimeters of 0.5 mm, top 1.2, bottom 1.0, one end held, the other pushed down",
     solids: [{ kind: "box", lo: [0, 0, 0], hi: [60, 15, 10], mat: PETG }], print: { infill: 15, pattern: "gyroid", perimeters: 3, width: 0.5, top: 1.2, bottom: 1, up: [0, 0, 1] },
-    fixed: [{ n: [-1, 0, 0], p: [0, 7.5, 5], body: 0 }], loaded: [{ n: [1, 0, 0], p: [60, 7.5, 5], body: 0 }], force: [0, 0, -20], size: 2, fine: 0.5, sing: [] },
-  { id: "print-plate", what: "Printed plate with a hole: 60 × 30 × 8 mm PETG, Ø 12 mm hole, grid 30 %, 3 perimeters of 0.5 mm, one end held, the other pulled",
-    solids: [{ kind: "box", lo: [0, 0, 0], hi: [60, 30, 8], mat: PETG, hole: { c: [40, 15], r: 6 } }], print: { infill: 30, pattern: "grid", perimeters: 3, width: 0.5, top: 1.2, bottom: 1, up: [0, 0, 1] },
-    fixed: [{ n: [-1, 0, 0], p: [0, 15, 4], body: 0 }], loaded: [{ n: [1, 0, 0], p: [60, 15, 4], body: 0 }], force: [300, 0, 0], size: 2, fine: 0.5, sing: [] },
+    fixed: [{ n: [-1, 0, 0], p: [0, 7.5, 5], body: 0 }], loaded: [{ n: [1, 0, 0], p: [60, 7.5, 5], body: 0 }], force: [0, 0, -20], size: 2, fine: 0.5, sing: [], keep: x => x > 15 && x < 50 },
+  { id: "print-plate", what: "Printed plate with a hole: 44 × 20 × 6 mm PETG, Ø 10 mm hole, grid 30 %, 3 perimeters of 0.5 mm, one end held, the other pulled",
+    solids: [{ kind: "box", lo: [0, 0, 0], hi: [44, 20, 6], mat: PETG, hole: { c: [28, 10], r: 5 } }], print: { infill: 30, pattern: "grid", perimeters: 3, width: 0.5, top: 1.2, bottom: 1, up: [0, 0, 1] },
+    fixed: [{ n: [-1, 0, 0], p: [0, 10, 3], body: 0 }], loaded: [{ n: [1, 0, 0], p: [44, 10, 3], body: 0 }], force: [300, 0, 0], size: 2, fine: 0.5, sing: [], keep: x => x > 12 && x < 40 },
 ];
 const PASSES = Number(process.env.SIMVAL_PASSES ?? 6), CELLS = Number(process.env.SIMVAL_CELLS ?? 150);
 
@@ -187,22 +189,29 @@ for (const c of CASES.filter(c => !only || c.id === only)) {
   const diag = Math.hypot(own.hi[0] - geo.lo[0], geo.hi[1] - geo.lo[1], geo.hi[2] - geo.lo[2]);
   const clear = Math.max(3 * c.size, 0.03 * diag), near = nearTo(along(c.sing, clear / 2), clear);
   // per body: the peak away from the support and from the lines where the stress is unbounded
-  const nb = mats.length, pk = Array.from({ length: nb }, () => [0, 0]);
+  const nb = mats.length, pk = Array.from({ length: nb }, () => [0, 0]), at = Array.from({ length: nb }, () => [[0, 0, 0], [0, 0, 0]]);
   let s2 = 0, q2 = 0, cnt = 0, wrongBody = 0;
+  // per body: the stress field's RMS difference; a print also: the core's peak 0.5 mm or more past the skin
+  const bs2 = new Float64Array(nb), bq2 = new Float64Array(nb), deep = [0, 0];
+  const pf = ps ? printField(own.tris, ps) : null;
   for (let i = 0; i < ref.vm.length; i++) {
-    if (!ref.far[i] || near(ref.ip[3 * i], ref.ip[3 * i + 1], ref.ip[3 * i + 2])) continue;
+    if (!ref.far[i] || near(ref.ip[3 * i], ref.ip[3 * i + 1], ref.ip[3 * i + 2]) || (c.keep && !c.keep(ref.ip[3 * i], ref.ip[3 * i + 1], ref.ip[3 * i + 2]))) continue;
     const b = ref.body[i];
     if (inner.dom && inner.dom[i] !== b) { wrongBody++; continue; }
     cnt++;
-    pk[b][0] = Math.max(pk[b][0], ref.vm[i]); pk[b][1] = Math.max(pk[b][1], inner.vm[i]);
+    const ipt = [ref.ip[3 * i], ref.ip[3 * i + 1], ref.ip[3 * i + 2]];
+    if (ref.vm[i] > pk[b][0]) { pk[b][0] = ref.vm[i]; at[b][0] = ipt; }
+    if (inner.vm[i] > pk[b][1]) { pk[b][1] = inner.vm[i]; at[b][1] = ipt; }
     s2 += (ref.vm[i] - inner.vm[i]) ** 2; q2 += ref.vm[i] ** 2;
+    bs2[b] += (ref.vm[i] - inner.vm[i]) ** 2; bq2[b] += ref.vm[i] ** 2;
+    if (pf && b === 1 && pf.depth(ipt[0], ipt[1], ipt[2], 1) >= 0.5) { deep[0] = Math.max(deep[0], ref.vm[i]); deep[1] = Math.max(deep[1], inner.vm[i]); }
   }
   const react = last.reactions.reduce((s: number[], x: any) => s.map((v, j) => v + x.force[j]), [0, 0, 0]);
   const size = Math.hypot(...c.force) || 1, balance = Math.hypot(...react.map((v: number, j: number) => v + c.force[j])) / size;
   // all the load put on the second body goes through the joint into the first
   const ct = (last.contacts ?? [])[0], through = ct?.force ? Math.hypot(...ct.force.map((v: number, j: number) => Math.abs(v) - Math.abs(c.force[j]))) / size : NaN;
   const row = { id: c.id, what: c.what, force: c.force, ref: { nodes: ref.nodes, elements: ref.elements, size: c.size }, mine: { passes: last.pass, p: last.p, unknowns: last.dofs, cells: last.cells, s: ms / 1000 },
-    maxU: [maxRef, maxMine, (maxMine / maxRef - 1) * 100], uField: Math.sqrt(d2 / r2) * 100, peaks: pk.map(([a, b]) => [a, b, (b / a - 1) * 100]), vmField: Math.sqrt(s2 / q2) * 100,
+    maxU: [maxRef, maxMine, (maxMine / maxRef - 1) * 100], uField: Math.sqrt(d2 / r2) * 100, peaks: pk.map(([a, b]) => [a, b, (b / a - 1) * 100]), peakAt: at, bodyField: Array.from(bs2, (v, b) => Math.sqrt(v / bq2[b]) * 100), ...(pf ? { deepCore: [deep[0], deep[1], (deep[1] / deep[0] - 1) * 100] } : {}), vmField: Math.sqrt(s2 / q2) * 100,
     points: cnt, of: ref.vm.length, wrongBody, balance: balance * 100, joint: { area: ct?.area, force: ct?.force, off: through * 100 }, contacts: last.contacts?.length };
   rows.push(row);
   console.log(JSON.stringify(row));

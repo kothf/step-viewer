@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.797.0] - 2026-12-03
+## [1.798.0] - 2026-12-03
 
 ### Fixed
 
@@ -15,6 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Assemblies solve faster where round faces meet: the joints between bodies sum half of each symmetric block and put fewer points on the long thin facets of a bore. A pin bonded in a lug solves in 91 s instead of 237 s, with the same results.
 - Assemblies, their modes and thermal stress in assemblies are now checked against CalculiX (docs/structural-validation.md): displacements and peak stresses within 1.4 %, frequencies within 1.4 %.
+
+## [1.797.0] - 2026-12-03
+
+### Added
+
+- Docs: **functional requirements for flow analysis** (`docs/FRS-flow.md`): air and liquid flow through and around parts and assemblies, in the browser, with no meshing step. Internal flow first (pressure drop through valves, manifolds and ducts, with pipe ends closed by virtual lids and a leak finder), then a virtual wind tunnel (drag, lift, pressure on the surface, the wake), heat carried by the flow (cooling an enclosure with fans and vents, film coefficients handed to thermal studies), transient flow, and extras such as rotating fans and flow pressure as a structural load. Every phase is checked against OpenFOAM and published experiments. The UI is a third position, Flow, on the Simulation bar, planned around journeys with click budgets.
 
 ## [1.796.0] - 2026-12-01
 
@@ -5394,7 +5400,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.797.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.798.0...HEAD
+[1.798.0]: https://github.com/kothf/step-viewer/compare/v1.797.0...v1.798.0
 [1.797.0]: https://github.com/kothf/step-viewer/compare/v1.796.0...v1.797.0
 [1.796.0]: https://github.com/kothf/step-viewer/compare/v1.795.0...v1.796.0
 [1.795.0]: https://github.com/kothf/step-viewer/compare/v1.794.0...v1.795.0
