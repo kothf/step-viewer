@@ -326,8 +326,10 @@ export interface RevolveFeature {
   merge?: boolean;
   /** Feature scope (FR-FT-007), as on an extrude. */
   scope?: FaceRef[];
-  /** A line of the sketch (usually construction) used as the axis. */
+  /** A line of the sketch (usually construction) used as the axis; "" when `axisRef` names it. */
   axis: string;
+  /** The axis elsewhere: a line of another sketch, a straight edge, a reference axis or a standard axis. */
+  axisRef?: LineRef;
   angle: Num;
   mid?: boolean;
   flip?: boolean;
@@ -444,7 +446,11 @@ export interface CsysFeature {
 }
 
 /** A direction or axis: a straight or round edge, a flat or round face, a reference axis or a standard axis (through the origin). */
-export interface LineRef { edge?: EdgeRef; face?: FaceRef; axis?: string; std?: "X" | "Y" | "Z" }
+export interface LineRef {
+  edge?: EdgeRef; face?: FaceRef; axis?: string; std?: "X" | "Y" | "Z";
+  /** A line of a sketch made before the feature (a revolve axis drawn in its own sketch): sketch id, line id. */
+  sk?: { sketch: string; ent: string };
+}
 
 /** Shell (FR-FT-060): hollows the body to a wall thickness, leaving the picked faces open. */
 export interface ShellFeature {
@@ -1103,6 +1109,8 @@ export interface RevolveSurfFeature {
   id: string; type: "revsurf"; name: string; suppressed?: boolean;
   sketch: string;
   axis: string;
+  /** As on a revolve: the axis outside the sketch. */
+  axisRef?: LineRef;
   angle: Num;
   flip?: boolean;
 }

@@ -192,7 +192,9 @@ export function featureRefs(f: Feature): { faces: string[]; features: string[] }
     if (l.edge) faces.push(...l.edge.faces);
     if (l.face) faces.push(l.face.name);
     if (l.axis) features.push(l.axis);
+    if (l.sk) features.push(l.sk.sketch);
   };
+  if (f.type === "revolve" || f.type === "revsurf") line(f.axisRef);
   if (f.type === "csys") { line(f.x); line(f.z); }
   if (f.type === "plane") line(f.about);
   if (f.type === "moveface") line(f.axis);
