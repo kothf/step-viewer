@@ -1180,7 +1180,7 @@ export class ModelController {
     const o = (v: string, label: string) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label)}</option>`;
     const lineLabel = (l: { cons?: boolean }, i: number) => t("Line {n}", { n: i + 1 }) + (l.cons ? ` (${t("construction")})` : "");
     const lines = (g: SketchFeature) => g.ents.filter((e): e is SketchFeature["ents"][number] & { t: "line" } => e.t === "line" && !e.id.includes("~"));
-    let html = cur ? "" : `<option value="" selected>${esc(t("Pick in the view or here"))}</option>`;
+    let html = cur ? "" : `<option value="" selected>${esc(t("Pick an axis"))}</option>`;
     if (sk) { const ls = lines(sk); if (ls.length) html += `<optgroup label="${esc(t("Profile sketch"))}">${ls.map((l, i) => o(l.id, lineLabel(l, i))).join("")}</optgroup>`; }
     const fs = this.doc.features.slice(0, before);
     for (const g of fs) {
@@ -1269,6 +1269,20 @@ export class ModelController {
     }
     this.draftChanged();
     return true;
+  }
+
+  /** Extrude, Revolve and Revolved Surface take a sketch clicked in the view (an extrude not while a box waits for a face, an end or contours). */
+  private sketchPickable(m: Mode): boolean {
+    if (m.kind !== "feature") return false;
+    const f = m.draft;
+    if (f.type === "extrude") return !this.extrudeTarget(f, m.focus) && m.focus !== "scope" && m.focus !== "contours";
+    return f.type === "revolve" || f.type === "revsurf";
+  }
+
+  /** A sketch curve under the pointer that a click would take. */
+  private sketchUnder(e: PointerEvent, f: ExtrudeFeature | RevolveFeature | RevolveSurfFeature, index: number): boolean {
+    const refd = new Set(featureRefs(f).features);
+    return !!this.sketchAt(e.clientX, e.clientY, index, refd);
   }
 
   /** A revolve's axis in world coordinates as a segment (for the angle grip and the highlight), else null. */
@@ -3081,7 +3095,10 @@ export class ModelController {
       const m = this.mode;
       if (m.kind === "feature" && m.draft.type === "sketch3d" && !e.buttons) this.move3d(e, m.draft);
       if (m.kind === "sketch" && m.editor.pointerMove(e)) e.stopPropagation();
-      else if (this.arrow && !e.buttons) canvas.style.cursor = this.arrowHit(e) ? "grab" : "";
+      else if (!e.buttons && (this.arrow || this.sketchPickable(m))) {
+        // The grab hand over a drag arrow; a pointer over a sketch a click would take (profile or axis).
+        canvas.style.cursor = this.arrow && this.arrowHit(e) ? "grab" : m.kind === "feature" && this.sketchPickable(m) && this.sketchUnder(e, m.draft as ExtrudeFeature, m.index) ? "pointer" : "";
+      }
     }, true);
     vp.addEventListener("pointerup", e => {
       if (this.arrowDrag) { e.stopPropagation(); this.endArrowDrag(); return; }

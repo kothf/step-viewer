@@ -749,7 +749,7 @@ export const RU: Record<string, string> = {
   "Pick the axis: a line of a sketch, a straight edge or an axis.": "Выберите ось: отрезок эскиза, прямое ребро или ось.",
   "Pick a line of a sketch, a straight edge or an axis as the axis.": "Выберите в качестве оси отрезок эскиза, прямое ребро или ось.",
   "Or click a sketch line, a straight edge or an axis in the view.": "Или щёлкните в окне отрезок эскиза, прямое ребро или ось.",
-  "Pick in the view or here": "Выберите в окне или здесь",
+  "Pick an axis": "Выберите ось",
   "{a} axis": "Ось {a}",
   "Straight edge (picked in the view)": "Прямое ребро (выбрано в окне)",
   "Line of {name}": "Отрезок эскиза {name}",
