@@ -1,0 +1,366 @@
+// Flow analysis (docs/FRS-flow.md, FL0): the octree grid. A box of root cells is split where asked (each split
+// halves a cell along every direction that has more than one root cell, so a 2D problem gets a quadtree), kept
+// 2:1 across faces, cut by the walls (a fluid test) and handed to the solver as cells and faces:
+// internal faces join two cells (a coarse cell has up to four faces on a side), boundary faces lie on the box.
+//
+// Cut cells: each cell gets its fluid share and each face its open share by k-sampling; a cell with a wall inside
+// gets one wall, whose area vector follows from the open faces (they and the wall close the fluid part) and whose
+// distance from the cell centre comes from a point on the wall found along that vector.
+
+/** True where a point is fluid. */
+export type FluidAt = (x: number, y: number, z: number) => boolean;
+
+/** Cells whose fluid share is below this are blocked (no unknowns). */
+export const MIN_SHARE = 0.02;
+
+export interface MeshBox {
+  /** Root cells along x, y, z. */
+  n: readonly [number, number, number];
+  /** Root cell size (m). */
+  h: readonly [number, number, number];
+  /** The box's low corner (m). */
+  o: readonly [number, number, number];
+}
+
+export interface MeshOptions {
+  /** True where a point is fluid; absent = the whole box. */
+  fluid?: FluidAt;
+  /** Cells the walls pass through, and cells within `buffer` of their own size of a wall, are split to this level. */
+  wallLevel?: number;
+  /** See `wallLevel`; default 1. */
+  buffer?: number;
+  /** More splitting: true = split this cell (centre, size along x, its level). */
+  refine?: (x: number, y: number, z: number, size: number, level: number) => boolean;
+  /** No cell is split beyond this level; default `wallLevel` or 0. */
+  maxLevel?: number;
+  /** Samples per direction for volume and face shares; default 8. */
+  k?: number;
+}
+
+export interface FlowMesh {
+  box: MeshBox;
+  /** Directions with more than one root cell. */
+  two: readonly [boolean, boolean, boolean];
+  /** Fluid cells. */
+  nc: number;
+  /** Cell centres and sizes (3 per cell), level, index at its level (3 per cell). */
+  cx: Float64Array; cs: Float64Array; level: Uint8Array; ci: Int32Array;
+  /** Fluid volume (m³) and fluid share of the cell's box. */
+  vol: Float64Array; share: Float64Array;
+  /** Internal faces: owner and neighbour cell (the normal points from owner to neighbour, along +axis). */
+  nf: number; fo: Int32Array; fn: Int32Array; fa: Uint8Array;
+  /** Open area (m²), distance between the two centres along the axis, weight of the owner in the face value. */
+  fA: Float64Array; fd: Float64Array; fw: Float64Array;
+  /** Face centre less the owner's and the neighbour's centre (3 per face); 1 = the centres are not in line. */
+  fro: Float64Array; frn: Float64Array; fskew: Uint8Array;
+  /** The faces with `fskew`, by the level of the smaller cell: level l's are `skew[skewAt[l] .. skewAt[l + 1])`. */
+  skew: Int32Array; skewAt: Int32Array;
+  /** Boundary faces: cell, patch (the box face 2·axis + side), axis, side sign, open area, distance, centre. */
+  nb: number; bcell: Int32Array; bpatch: Int32Array; baxis: Uint8Array; bsign: Int8Array; bA: Float64Array; bd: Float64Array; bx: Float64Array;
+  /** 1 = the cell is whole and has cells all over its other side (second-order wall formulas apply). */
+  bopp: Uint8Array;
+  /** Wall inside a cell: area (m², 0 = none), unit normal out of the fluid, distance from the cell centre. */
+  wallA: Float64Array; wallN: Float64Array; wallD: Float64Array;
+  /** True when some faces join cells of different sizes. */
+  hanging: boolean;
+  /** Cell to cell links: neighbours of cell c are `adj[ptr[c] .. ptr[c + 1])`; a face's two slots in `adj`. */
+  ptr: Int32Array; adj: Int32Array; fso: Int32Array; fsn: Int32Array;
+  /** First multigrid blocks: the cells of one parent. */
+  agg: Int32Array; nagg: number;
+  /** Cell by `key(level, i, j, k)`; −1 = split. */
+  index: Map<number, number>;
+}
+
+const M = 16384;
+const key = (l: number, i: number, j: number, k: number) => (((l + 1) * M + i) * M + j) * M + k;
+
+/** Builds the grid. */
+export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
+  const two: [boolean, boolean, boolean] = [box.n[0] > 1, box.n[1] > 1, box.n[2] > 1];
+  const fluid = opt.fluid, kS = opt.k ?? 8, maxLevel = opt.maxLevel ?? opt.wallLevel ?? 0, wallLevel = Math.min(opt.wallLevel ?? 0, maxLevel);
+  const buffer = opt.buffer ?? 1;
+  const sizeAt = (l: number, a: number) => two[a] ? box.h[a] / (1 << l) : box.h[a];
+  const countAt = (l: number, a: number) => two[a] ? box.n[a] << l : 1;
+  // Leaves as (level, i, j, k); `tree` knows leaves (≥ 0) and split cells (−1).
+  let L: number[] = [], I: number[] = [], J: number[] = [], K: number[] = [];
+  const tree = new Map<number, number>();
+  for (let k = 0; k < box.n[2]; k++) for (let j = 0; j < box.n[1]; j++) for (let i = 0; i < box.n[0]; i++) {
+    tree.set(key(0, i, j, k), L.length); L.push(0); I.push(i); J.push(j); K.push(k);
+  }
+  const centre = (l: number, i: number, j: number, k: number, out: number[]) => {
+    out[0] = box.o[0] + (i + 0.5) * sizeAt(l, 0); out[1] = box.o[1] + (j + 0.5) * sizeAt(l, 1); out[2] = box.o[2] + (k + 0.5) * sizeAt(l, 2);
+  };
+  const P = [0, 0, 0];
+  /** Do the walls pass through the cell's box grown by `grow` of its size (corners, face and edge middles, centre)? */
+  const mixedBox = (l: number, i: number, j: number, k: number, grow: number) => {
+    if (!fluid) return false;
+    centre(l, i, j, k, P);
+    const c0 = P[0], c1 = P[1], c2 = P[2], r = 0.5 + grow;
+    let any = false, all = true;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let e = -1; e <= 1; e++) {
+      if ((!two[0] && a) || (!two[1] && b) || (!two[2] && e)) continue;
+      const f = fluid(c0 + a * r * sizeAt(l, 0), c1 + b * r * sizeAt(l, 1), c2 + e * r * sizeAt(l, 2));
+      any ||= f; all &&= f;
+      if (any && !all) return true;
+    }
+    return false;
+  };
+  const split = (c: number) => {
+    const l = L[c], i = I[c], j = J[c], k = K[c];
+    tree.set(key(l, i, j, k), -1);
+    let first = true;
+    for (let e = 0; e < (two[2] ? 2 : 1); e++) for (let b = 0; b < (two[1] ? 2 : 1); b++) for (let a = 0; a < (two[0] ? 2 : 1); a++) {
+      const ni = two[0] ? 2 * i + a : 0, nj = two[1] ? 2 * j + b : 0, nk = two[2] ? 2 * k + e : 0;
+      let id: number;
+      if (first) { id = c; first = false; L[c] = l + 1; I[c] = ni; J[c] = nj; K[c] = nk; }
+      else { id = L.length; L.push(l + 1); I.push(ni); J.push(nj); K.push(nk); }
+      tree.set(key(l + 1, ni, nj, nk), id);
+    }
+  };
+  /** The leaf at or above (l, i, j, k): its index, −1 when that place is split finer, −2 outside the box. */
+  const leafAt = (l: number, i: number, j: number, k: number) => {
+    if (i < 0 || j < 0 || k < 0 || i >= countAt(l, 0) || j >= countAt(l, 1) || k >= countAt(l, 2)) return -2;
+    for (; l >= 0; l--) {
+      const v = tree.get(key(l, i, j, k));
+      if (v !== undefined) return v;
+      if (two[0]) i >>= 1; if (two[1]) j >>= 1; if (two[2]) k >>= 1;
+    }
+    return -2;
+  };
+  // Split where asked.
+  for (let c = 0; c < L.length; c++) {
+    for (;;) {
+      const l = L[c];
+      if (l >= maxLevel) break;
+      let want = l < wallLevel && mixedBox(l, I[c], J[c], K[c], buffer);
+      if (!want && opt.refine) { centre(l, I[c], J[c], K[c], P); want = opt.refine(P[0], P[1], P[2], sizeAt(l, 0), l); }
+      if (!want) break;
+      split(c);
+    }
+  }
+  // 2:1 across faces.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (let c = 0; c < L.length; c++) {
+      const l = L[c], q = [I[c], J[c], K[c]];
+      for (let a = 0; a < 3; a++) {
+        if (!two[a]) continue;
+        for (let s = -1; s <= 1; s += 2) {
+          q[a] += s;
+          const m = leafAt(l, q[0], q[1], q[2]);
+          q[a] -= s;
+          if (m >= 0 && L[m] < l - 1) { split(m); changed = true; }
+        }
+      }
+    }
+  }
+  const N = L.length;
+  // Fluid shares.
+  const share = new Float64Array(N).fill(1), mixed = new Uint8Array(N), cen = new Float64Array(3 * N), X = new Float64Array(3 * N), S = new Float64Array(3 * N);
+  for (let c = 0; c < N; c++) {
+    centre(L[c], I[c], J[c], K[c], P);
+    X[3 * c] = P[0]; X[3 * c + 1] = P[1]; X[3 * c + 2] = P[2];
+    for (let a = 0; a < 3; a++) S[3 * c + a] = sizeAt(L[c], a);
+    if (!fluid) continue;
+    if (!mixedBox(L[c], I[c], J[c], K[c], 0)) { share[c] = fluid(X[3 * c], X[3 * c + 1], X[3 * c + 2]) ? 1 : 0; continue; }
+    mixed[c] = 1;
+    const ka = two[0] ? kS : 1, kb = two[1] ? kS : 1, ke = two[2] ? kS : 1;
+    let s = 0, mx = 0, my = 0, mz = 0;
+    for (let a = 0; a < ka; a++) for (let b = 0; b < kb; b++) for (let e = 0; e < ke; e++) {
+      const x = X[3 * c] + ((a + 0.5) / ka - 0.5) * S[3 * c], y = X[3 * c + 1] + ((b + 0.5) / kb - 0.5) * S[3 * c + 1], z = X[3 * c + 2] + ((e + 0.5) / ke - 0.5) * S[3 * c + 2];
+      if (fluid(x, y, z)) { s++; mx += x; my += y; mz += z; }
+    }
+    share[c] = s / (ka * kb * ke);
+    if (s) { cen[3 * c] = mx / s; cen[3 * c + 1] = my / s; cen[3 * c + 2] = mz / s; }
+  }
+  const blocked = new Uint8Array(N);
+  for (let c = 0; c < N; c++) if (share[c] < MIN_SHARE) blocked[c] = 1;
+  // Faces (cells still numbered as leaves).
+  const fo: number[] = [], fn: number[] = [], fa: number[] = [], fA: number[] = [];
+  const bcell: number[] = [], bpatch: number[] = [], bA: number[] = [];
+  /** Open share of the face of cell c (the smaller of the two) on side s of axis a. */
+  const openShare = (c: number, m: number, a: number, s: number) => {
+    if (!fluid || (!mixed[c] && (m < 0 || !mixed[m]))) return 1;
+    const b1 = (a + 1) % 3, b2 = (a + 2) % 3, k1 = two[b1] ? kS : 1, k2 = two[b2] ? kS : 1;
+    let hit = 0;
+    P[a] = X[3 * c + a] + (s ? 0.5 : -0.5) * S[3 * c + a];
+    for (let u = 0; u < k1; u++) for (let v = 0; v < k2; v++) {
+      P[b1] = X[3 * c + b1] + ((u + 0.5) / k1 - 0.5) * S[3 * c + b1];
+      P[b2] = X[3 * c + b2] + ((v + 0.5) / k2 - 0.5) * S[3 * c + b2];
+      if (fluid(P[0], P[1], P[2])) hit++;
+    }
+    return hit / (k1 * k2);
+  };
+  for (let c = 0; c < N; c++) {
+    if (blocked[c]) continue;
+    const l = L[c], q = [I[c], J[c], K[c]];
+    for (let a = 0; a < 3; a++) {
+      if (!two[a]) continue;
+      const area = S[3 * c + (a + 1) % 3] * S[3 * c + (a + 2) % 3];
+      for (let s = 0; s < 2; s++) {
+        q[a] += s ? 1 : -1;
+        const m = leafAt(l, q[0], q[1], q[2]);
+        q[a] -= s ? 1 : -1;
+        if (m === -1) continue; // finer cells there make these faces
+        if (m === -2) {
+          const sh = openShare(c, -1, a, s);
+          if (sh > 0) { bcell.push(c); bpatch.push(2 * a + s); bA.push(area * sh); }
+          continue;
+        }
+        if (blocked[m]) continue;
+        if (L[m] === l && !s) continue; // made from the other side
+        const sh = openShare(c, m, a, s);
+        if (!(sh > 0)) continue;
+        if (s) { fo.push(c); fn.push(m); } else { fo.push(m); fn.push(c); }
+        fa.push(a); fA.push(area * sh);
+      }
+    }
+  }
+  // A cell no open face reaches is blocked too (and so on).
+  for (;;) {
+    const reach = new Uint8Array(N);
+    for (let f = 0; f < fo.length; f++) if (fo[f] >= 0) { reach[fo[f]] = 1; reach[fn[f]] = 1; }
+    for (let b = 0; b < bcell.length; b++) if (bcell[b] >= 0) reach[bcell[b]] = 1;
+    let gone = 0;
+    for (let c = 0; c < N; c++) if (!blocked[c] && !reach[c]) { blocked[c] = 1; gone++; }
+    if (!gone) break;
+    for (let f = 0; f < fo.length; f++) if (fo[f] >= 0 && (blocked[fo[f]] || blocked[fn[f]])) fo[f] = -1;
+    for (let b = 0; b < bcell.length; b++) if (bcell[b] >= 0 && blocked[bcell[b]]) bcell[b] = -1;
+  }
+  // Number the fluid cells.
+  const id = new Int32Array(N).fill(-1);
+  let nc = 0;
+  for (let c = 0; c < N; c++) if (!blocked[c]) id[c] = nc++;
+  const m: FlowMesh = {
+    box, two, nc,
+    cx: new Float64Array(3 * nc), cs: new Float64Array(3 * nc), level: new Uint8Array(nc), ci: new Int32Array(3 * nc),
+    vol: new Float64Array(nc), share: new Float64Array(nc),
+    nf: 0, fo: new Int32Array(0), fn: new Int32Array(0), fa: new Uint8Array(0), fA: new Float64Array(0), fd: new Float64Array(0), fw: new Float64Array(0),
+    fro: new Float64Array(0), frn: new Float64Array(0), fskew: new Uint8Array(0), skew: new Int32Array(0), skewAt: new Int32Array(0),
+    nb: 0, bcell: new Int32Array(0), bpatch: new Int32Array(0), baxis: new Uint8Array(0), bsign: new Int8Array(0), bA: new Float64Array(0), bd: new Float64Array(0), bx: new Float64Array(0),
+    bopp: new Uint8Array(0),
+    wallA: new Float64Array(nc), wallN: new Float64Array(3 * nc), wallD: new Float64Array(nc),
+    hanging: false, ptr: new Int32Array(nc + 1), adj: new Int32Array(0), fso: new Int32Array(0), fsn: new Int32Array(0),
+    agg: new Int32Array(nc), nagg: 0, index: new Map(),
+  };
+  for (const [k, v] of tree) m.index.set(k, v < 0 ? -1 : id[v] < 0 ? -3 : id[v]);
+  const groups = new Map<number, number>();
+  for (let c = 0; c < N; c++) {
+    const n = id[c];
+    if (n < 0) continue;
+    for (let a = 0; a < 3; a++) { m.cx[3 * n + a] = X[3 * c + a]; m.cs[3 * n + a] = S[3 * c + a]; }
+    m.level[n] = L[c]; m.ci[3 * n] = I[c]; m.ci[3 * n + 1] = J[c]; m.ci[3 * n + 2] = K[c];
+    m.share[n] = share[c]; m.vol[n] = share[c] * S[3 * c] * S[3 * c + 1] * S[3 * c + 2];
+    const pk = key(L[c] - 1, two[0] ? I[c] >> 1 : 0, two[1] ? J[c] >> 1 : 0, two[2] ? K[c] >> 1 : 0);
+    let g = groups.get(pk);
+    if (g === undefined) { g = groups.size; groups.set(pk, g); }
+    m.agg[n] = g;
+  }
+  m.nagg = groups.size;
+  // Internal faces.
+  const keepF: number[] = [];
+  for (let f = 0; f < fo.length; f++) if (fo[f] >= 0) keepF.push(f);
+  const nf = m.nf = keepF.length;
+  m.fo = new Int32Array(nf); m.fn = new Int32Array(nf); m.fa = new Uint8Array(nf); m.fA = new Float64Array(nf); m.fd = new Float64Array(nf); m.fw = new Float64Array(nf);
+  m.fro = new Float64Array(3 * nf); m.frn = new Float64Array(3 * nf); m.fskew = new Uint8Array(nf);
+  const wall = new Float64Array(3 * nc), side = new Float64Array(6 * nc); // area of internal faces per cell side
+  const deg = new Int32Array(nc);
+  keepF.forEach((f, t) => {
+    const o = id[fo[f]], n = id[fn[f]], a = fa[f], small = m.cs[3 * o + a] <= m.cs[3 * n + a] ? o : n;
+    m.fo[t] = o; m.fn[t] = n; m.fa[t] = a; m.fA[t] = fA[f];
+    const dO = 0.5 * m.cs[3 * o + a], dN = 0.5 * m.cs[3 * n + a];
+    m.fd[t] = dO + dN; m.fw[t] = dN / (dO + dN);
+    for (let q = 0; q < 3; q++) {
+      const xf = q === a ? m.cx[3 * o + a] + dO : m.cx[3 * small + q];
+      m.fro[3 * t + q] = xf - m.cx[3 * o + q]; m.frn[3 * t + q] = xf - m.cx[3 * n + q];
+      if (q !== a && (Math.abs(m.fro[3 * t + q]) > 1e-12 * m.cs[3 * o + q] || Math.abs(m.frn[3 * t + q]) > 1e-12 * m.cs[3 * n + q])) m.fskew[t] = 1;
+    }
+    if (m.fskew[t]) m.hanging = true;
+    wall[3 * o + a] -= fA[f]; wall[3 * n + a] += fA[f];
+    side[6 * o + 2 * a + 1] += fA[f]; side[6 * n + 2 * a] += fA[f];
+    deg[o]++; deg[n]++;
+  });
+  {
+    const lv = (t: number) => Math.max(m.level[m.fo[t]], m.level[m.fn[t]]), list: number[] = [];
+    let top = 0;
+    for (let t = 0; t < nf; t++) if (m.fskew[t]) { list.push(t); top = Math.max(top, lv(t)); }
+    list.sort((x, y) => lv(x) - lv(y) || x - y);
+    m.skew = Int32Array.from(list); m.skewAt = new Int32Array(top + 2);
+    for (const t of list) m.skewAt[lv(t) + 1]++;
+    for (let l = 0; l <= top; l++) m.skewAt[l + 1] += m.skewAt[l];
+  }
+  // Boundary faces.
+  const keepB: number[] = [];
+  for (let b = 0; b < bcell.length; b++) if (bcell[b] >= 0) keepB.push(b);
+  const nb = m.nb = keepB.length;
+  m.bcell = new Int32Array(nb); m.bpatch = new Int32Array(nb); m.baxis = new Uint8Array(nb); m.bsign = new Int8Array(nb); m.bA = new Float64Array(nb); m.bd = new Float64Array(nb);
+  m.bx = new Float64Array(3 * nb); m.bopp = new Uint8Array(nb);
+  keepB.forEach((b, t) => {
+    const c = id[bcell[b]], a = bpatch[b] >> 1, sg = bpatch[b] & 1 ? 1 : -1;
+    m.bcell[t] = c; m.bpatch[t] = bpatch[b]; m.baxis[t] = a; m.bsign[t] = sg; m.bA[t] = bA[b]; m.bd[t] = 0.5 * m.cs[3 * c + a];
+    for (let q = 0; q < 3; q++) m.bx[3 * t + q] = m.cx[3 * c + q] + (q === a ? sg * m.bd[t] : 0);
+    wall[3 * c + a] -= sg * bA[b];
+  });
+  for (let t = 0; t < nb; t++) {
+    const c = m.bcell[t], a = m.baxis[t], full = m.cs[3 * c + (a + 1) % 3] * m.cs[3 * c + (a + 2) % 3];
+    if (m.share[c] === 1 && side[6 * c + 2 * a + (m.bsign[t] > 0 ? 0 : 1)] > 0.99 * full) m.bopp[t] = 1;
+  }
+  // Links.
+  for (let c = 0; c < nc; c++) m.ptr[c + 1] = m.ptr[c] + deg[c];
+  m.adj = new Int32Array(m.ptr[nc]); m.fso = new Int32Array(nf); m.fsn = new Int32Array(nf);
+  const fill = m.ptr.slice(0, nc);
+  for (let t = 0; t < nf; t++) {
+    const o = m.fo[t], n = m.fn[t];
+    m.fso[t] = fill[o]; m.adj[fill[o]++] = n;
+    m.fsn[t] = fill[n]; m.adj[fill[n]++] = o;
+  }
+  // Walls: the open faces' area vectors and the wall's add up to zero.
+  if (fluid) {
+    const back = new Int32Array(nc);
+    for (let c = 0; c < N; c++) if (id[c] >= 0) back[id[c]] = c;
+    for (let n = 0; n < nc; n++) {
+      const w0 = wall[3 * n], w1 = wall[3 * n + 1], w2 = wall[3 * n + 2], area = Math.hypot(w0, w1, w2);
+      let least = Infinity, diag = 0, hmin = Infinity;
+      for (let a = 0; a < 3; a++) {
+        if (!two[a]) continue;
+        least = Math.min(least, m.cs[3 * n + (a + 1) % 3] * m.cs[3 * n + (a + 2) % 3]);
+        diag = Math.hypot(diag, m.cs[3 * n + a]); hmin = Math.min(hmin, m.cs[3 * n + a]);
+      }
+      if (area < 1e-9 * least) continue;
+      const nx = w0 / area, ny = w1 / area, nz = w2 / area, c = back[n];
+      m.wallA[n] = area; m.wallN[3 * n] = nx; m.wallN[3 * n + 1] = ny; m.wallN[3 * n + 2] = nz;
+      // A point on the wall: from the fluid centroid along the normal into the solid, by bisection.
+      const from = mixed[c] ? [cen[3 * c], cen[3 * c + 1], cen[3 * c + 2]] : [m.cx[3 * n], m.cx[3 * n + 1], m.cx[3 * n + 2]];
+      let lo = 0, hi = 0;
+      for (let s = 1; s <= 16; s++) { hi = s * diag / 8; if (!fluid(from[0] + nx * hi, from[1] + ny * hi, from[2] + nz * hi)) break; lo = hi; }
+      for (let s = 0; s < 30; s++) {
+        const md = 0.5 * (lo + hi);
+        if (fluid(from[0] + nx * md, from[1] + ny * md, from[2] + nz * md)) lo = md; else hi = md;
+      }
+      // Measured from the cell centre (where the unknowns are), which came out closer than from the fluid centroid
+      // (cylinder at Re 20: drag 1.4 % low against 2.2 % at 20 cells across).
+      const t = 0.5 * (lo + hi);
+      const d = (from[0] + nx * t - m.cx[3 * n]) * nx + (from[1] + ny * t - m.cx[3 * n + 1]) * ny + (from[2] + nz * t - m.cx[3 * n + 2]) * nz;
+      m.wallD[n] = Math.max(d, 0.05 * hmin);
+    }
+  }
+  return m;
+}
+
+/** The fluid cell holding a point; −1 = none (outside the box or in a solid). */
+export function cellAt(m: FlowMesh, x: number, y: number, z: number): number {
+  const b = m.box, P = [x, y, z], q = [0, 0, 0];
+  for (let a = 0; a < 3; a++) {
+    if (!m.two[a]) continue;
+    const s = Math.floor((P[a] - b.o[a]) / b.h[a]);
+    if (s < 0 || s >= b.n[a]) return -1;
+    q[a] = s;
+  }
+  for (let l = 0; l < 32; l++) {
+    const v = m.index.get(key(l, q[0], q[1], q[2]));
+    if (v === undefined) return -1;
+    if (v !== -1) return v < 0 ? -1 : v;
+    for (let a = 0; a < 3; a++) if (m.two[a]) q[a] = Math.min(Math.floor((P[a] - b.o[a]) / (b.h[a] / (2 << l))), (b.n[a] << (l + 1)) - 1);
+  }
+  return -1;
+}
