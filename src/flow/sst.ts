@@ -3,7 +3,16 @@
 // wall, which is the viscous sublayer near the wall and the log law far from it, so a grid may resolve the wall
 // (y+ about 1), stand in the log layer (y+ 30 and more) or anything between. Units are SI.
 
-import { gradient, type FlowProblem } from "./solve";
+import type { FlowProblem } from "./solve";
+import { op, type Team } from "./team";
+import type { TeamMesh } from "./ops";
+
+/** What the model takes from the solver: the team, the grid on it, the gradient, the cells by colour. */
+export interface SstTeam {
+  team: Team; tm: TeamMesh;
+  grad(phi: Float64Array, fixed: Float64Array | null, wall: number | undefined, out: Float64Array): void;
+  ord: Int32Array; cp: number[];
+}
 
 /** Turbulence at inlets and at the start. */
 export interface Turbulence {
@@ -50,17 +59,18 @@ export class Sst {
   private kFix: Float64Array; private wFix: Float64Array;
   private gk: Float64Array; private gw: Float64Array;
   private S: Float64Array; private F1: Float64Array; private P: Float64Array; private omW: Float64Array;
-  private aP: Float64Array; private aN: Float64Array; private b: Float64Array;
+  private aP: Float64Array; private aN: Float64Array; private b: Float64Array; private E: Float64Array;
+  private wallA: Float64Array; private wallD: Float64Array;
 
-  constructor(private pb: FlowProblem, t: Turbulence, private kind: Uint8Array, private ub: Float64Array) {
-    const m = pb.mesh, { nc, nb } = m, nu = pb.mu / pb.rho;
+  constructor(private pb: FlowProblem, t: Turbulence, private kind: Uint8Array, private ub: Float64Array, private tc: SstTeam) {
+    const m = pb.mesh, team = tc.team, { nc, nb } = m, nu = pb.mu / pb.rho;
     let speed = t.speed ?? 0;
     if (!speed) for (let i = 0; i < nb; i++) speed = Math.max(speed, Math.hypot(ub[3 * i], ub[3 * i + 1], ub[3 * i + 2]));
     this.kin = Math.max(1.5 * ((t.intensity ?? 0.05) * (speed || 1)) ** 2, 1e-12);
     this.omin = this.kin / (nu * (t.ratio ?? 10));
     this.alpha = t.alpha ?? 0.7;
-    this.k = new Float64Array(nc).fill(this.kin); this.om = new Float64Array(nc).fill(this.omin);
-    this.mut = new Float64Array(nc).fill(pb.rho * this.kin / this.omin);
+    this.k = team.f64(nc).fill(this.kin); this.om = team.f64(nc).fill(this.omin);
+    this.mut = team.f64(nc).fill(pb.rho * this.kin / this.omin);
     // Wall elements.
     const cells: number[] = [], faces: number[] = [], ys: number[] = [], ns: number[] = [], xs: number[] = [], sz: number[] = [];
     for (let i = 0; i < nb; i++) {
@@ -81,18 +91,66 @@ export class Sst {
     this.wcell = Int32Array.from(cells); this.wface = Int32Array.from(faces); this.wy = Float64Array.from(ys); this.wn = Float64Array.from(ns);
     this.utau = new Float64Array(ne); this.prim = new Uint8Array(ne);
     // Wall distance: to each element as a flat patch of its size; a wall cell takes its own nearest wall.
-    const y = this.y = new Float64Array(nc).fill(Infinity);
-    for (let c = 0; c < nc; c++) {
+    const y = this.y = team.f64(nc).fill(Infinity);
+    // The elements are binned on a regular grid; a cell looks through rings of bins until no element further
+    // out can be nearer (an element is at least its centre's distance less half its size away). The nearest
+    // of all is the same number in whatever order the elements are seen.
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    let smax = 0;
+    for (let e = 0; e < ne; e++) {
+      for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], xs[3 * e + a]); hi[a] = Math.max(hi[a], xs[3 * e + a]); }
+      smax = Math.max(smax, sz[e]);
+    }
+    let vol = 1;
+    for (let a = 0; a < 3; a++) if (m.two[a]) vol *= Math.max(hi[a] - lo[a], smax, 1e-30);
+    const dims = +m.two[0] + +m.two[1] + +m.two[2];
+    let bin = Math.max(smax, 2 * Math.pow(vol / Math.max(ne, 1), 1 / Math.max(dims, 1)), 1e-30);
+    const nbin = [1, 1, 1];
+    for (;;) {
+      let tot = 1;
+      for (let a = 0; a < 3; a++) { nbin[a] = m.two[a] ? Math.max(1, Math.ceil((hi[a] - lo[a]) / bin + 1e-9)) : 1; tot *= nbin[a]; }
+      if (tot <= 4 * ne + 64) break;
+      bin *= 1.26;
+    }
+    const binOf = (x: number, a: number) => m.two[a] ? Math.min(nbin[a] - 1, Math.max(0, Math.floor((x - lo[a]) / bin))) : 0;
+    const bptr = new Int32Array(nbin[0] * nbin[1] * nbin[2] + 1), bof = new Int32Array(ne);
+    for (let e = 0; e < ne; e++) { bof[e] = (binOf(xs[3 * e], 0) * nbin[1] + binOf(xs[3 * e + 1], 1)) * nbin[2] + binOf(xs[3 * e + 2], 2); bptr[bof[e] + 1]++; }
+    for (let i = 0; i < bptr.length - 1; i++) bptr[i + 1] += bptr[i];
+    const bel = new Int32Array(ne), bat = bptr.slice(0, -1);
+    for (let e = 0; e < ne; e++) bel[bat[bof[e]]++] = e;
+    for (let c = 0; ne && c < nc; c++) {
       let best = Infinity;
-      for (let e = 0; e < ne; e++) {
-        let dn = 0, d2 = 0;
-        for (let a = 0; a < 3; a++) {
-          if (!m.two[a]) continue;
-          const r = m.cx[3 * c + a] - xs[3 * e + a];
-          dn += r * ns[3 * e + a]; d2 += r * r;
+      const x0 = m.cx[3 * c], x1 = m.cx[3 * c + 1], x2 = m.cx[3 * c + 2];
+      // Bin coordinates of the cell (may lie outside the elements' box) and its distance to that box.
+      const ci = [0, 0, 0];
+      let out = 0;
+      for (let a = 0; a < 3; a++) {
+        if (!m.two[a]) continue;
+        const x = m.cx[3 * c + a];
+        ci[a] = Math.floor((x - lo[a]) / bin);
+        const o = Math.max(lo[a] - x, x - hi[a], 0);
+        out = Math.max(out, o);
+      }
+      const rmax = Math.max(nbin[0], nbin[1], nbin[2]) + Math.ceil(out / bin) + 1;
+      for (let r = 0; r <= rmax; r++) {
+        // Every element not yet seen has its centre at least (r − 1) bins away along some axis.
+        if (r > 0 && Math.sqrt(best) + smax / 2 <= (r - 1) * bin) break;
+        const i0 = Math.max(0, ci[0] - r), i1 = Math.min(nbin[0] - 1, ci[0] + r);
+        const j0 = Math.max(0, ci[1] - r), j1 = Math.min(nbin[1] - 1, ci[1] + r);
+        const k0 = Math.max(0, ci[2] - r), k1 = Math.min(nbin[2] - 1, ci[2] + r);
+        for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) {
+          if (Math.max(m.two[0] ? Math.abs(i - ci[0]) : 0, m.two[1] ? Math.abs(j - ci[1]) : 0, m.two[2] ? Math.abs(k - ci[2]) : 0) !== r && !(r === 0)) continue;
+          const b = (i * nbin[1] + j) * nbin[2] + k;
+          for (let q = bptr[b]; q < bptr[b + 1]; q++) {
+            const e = bel[q];
+            let dn = 0, d2 = 0;
+            if (m.two[0]) { const rr = x0 - xs[3 * e]; dn += rr * ns[3 * e]; d2 += rr * rr; }
+            if (m.two[1]) { const rr = x1 - xs[3 * e + 1]; dn += rr * ns[3 * e + 1]; d2 += rr * rr; }
+            if (m.two[2]) { const rr = x2 - xs[3 * e + 2]; dn += rr * ns[3 * e + 2]; d2 += rr * rr; }
+            const tt = Math.max(Math.sqrt(Math.max(d2 - dn * dn, 0)) - sz[e] / 2, 0), d = dn * dn + tt * tt;
+            if (d < best) best = d;
+          }
         }
-        const tt = Math.max(Math.sqrt(Math.max(d2 - dn * dn, 0)) - sz[e] / 2, 0), d = dn * dn + tt * tt;
-        if (d < best) best = d;
       }
       y[c] = Math.sqrt(best);
     }
@@ -105,9 +163,10 @@ export class Sst {
       if (kind[i] === 1) this.kFix[i] = 0;
       else if (kind[i] === 2) { this.kFix[i] = this.kin; this.wFix[i] = this.omin; }
     }
-    this.gk = new Float64Array(3 * nc); this.gw = new Float64Array(3 * nc);
-    this.S = new Float64Array(nc); this.F1 = new Float64Array(nc); this.P = new Float64Array(nc); this.omW = new Float64Array(nc);
-    this.aP = new Float64Array(nc); this.aN = new Float64Array(m.ptr[nc]); this.b = new Float64Array(nc);
+    this.gk = team.f64(3 * nc); this.gw = team.f64(3 * nc);
+    this.S = team.f64(nc); this.F1 = team.f64(nc); this.P = team.f64(nc); this.omW = team.f64(nc);
+    this.aP = team.f64(nc); this.aN = team.f64(m.ptr[nc]); this.b = team.f64(nc); this.E = team.f64(m.nf);
+    this.wallA = team.f64of(m.wallA); this.wallD = team.f64of(m.wallD);
   }
 
   /** Wall distance of a wall element. */
@@ -138,39 +197,17 @@ export class Sst {
 
   /** One iteration of k and ω for the present velocities and fluxes; updates the viscosities at faces and walls. */
   step(U: Float64Array[], gu: Float64Array[], flux: Float64Array, bflux: Float64Array, muF: Float64Array, muB: Float64Array, muW: Float64Array) {
-    const { pb, k, om, mut, y, S, F1, P, omW, gk, gw, kind } = this, m = pb.mesh;
-    const { nc, nf, nb, fo, fn, fa, fA, fd, fw, fro, frn, fskew, ptr, adj, fso, fsn } = m, { rho, mu } = pb, nu = mu / rho;
-    for (let c = 0; c < nc; c++) {
-      let s = 0;
-      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { const e = gu[i][3 * c + j] + gu[j][3 * c + i]; s += e * e; }
-      S[c] = Math.sqrt(s / 2);
-      P[c] = -1;
-    }
+    const { pb, k, om, mut, y, S, F1, P, omW, gk, gw, kind, aP, aN, b, E, alpha } = this, m = pb.mesh, { team, tm, ord, cp } = this.tc;
+    const { nc, nf, nb } = m, { rho, mu } = pb, nu = mu / rho, ncl = cp.length - 1;
+    team.run(SST_STRAIN, nc, [...gu, S, P]);
     this.walls(U, muB, muW);
-    gradient(m, k, this.kFix, 0, gk);
-    gradient(m, om, this.wFix, undefined, gw);
-    const cd = (c: number) => 2 * rho * SW2 / om[c] * (gk[3 * c] * gw[3 * c] + gk[3 * c + 1] * gw[3 * c + 1] + gk[3 * c + 2] * gw[3 * c + 2]);
-    for (let c = 0; c < nc; c++) {
-      const yy = y[c] * y[c], a = Math.min(Math.max(Math.sqrt(k[c]) / (BSTAR * om[c] * y[c]), 500 * nu / (yy * om[c])), 4 * rho * SW2 * k[c] / (Math.max(cd(c), 1e-10) * yy));
-      F1[c] = Math.tanh(a ** 4);
-    }
-    const tan = (g: Float64Array, c: number, r: Float64Array, f: number, a: number) => {
-      let s = 0;
-      for (let q = 0; q < 3; q++) if (q !== a) s += g[3 * c + q] * r[3 * f + q];
-      return s;
-    };
-    const { aP, aN, b, alpha } = this;
+    this.tc.grad(k, this.kFix, 0, gk);
+    this.tc.grad(om, this.wFix, undefined, gw);
+    team.run(SST_F1, nc, [k, om, y, gk, gw, F1], [], [rho, nu]);
     for (let eq = 0; eq < 2; eq++) {
       const phi = eq ? om : k, g = eq ? gw : gk, s1 = eq ? SW1 : SK1, s2 = eq ? SW2 : SK2, inlet = eq ? this.omin : this.kin;
-      aP.fill(0); b.fill(0);
-      for (let f = 0; f < nf; f++) {
-        const o = fo[f], n = fn[f], w = fw[f], F = flux[f];
-        const so = F1[o] * s1 + (1 - F1[o]) * s2, sn = F1[n] * s1 + (1 - F1[n]) * s2;
-        const D = (mu + w * so * mut[o] + (1 - w) * sn * mut[n]) * fA[f] / fd[f];
-        aN[fso[f]] = D + Math.max(-F, 0); aP[o] += D + Math.max(F, 0);
-        aN[fsn[f]] = D + Math.max(F, 0); aP[n] += D + Math.max(-F, 0);
-        if (fskew[f]) { const e = D * (tan(g, n, frn, f, fa[f]) - tan(g, o, fro, f, fa[f])); b[o] += e; b[n] -= e; }
-      }
+      team.run(SST_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fd, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, flux, F1, mut, g, aN, E], [], [mu, s1, s2]);
+      team.run(GATHER1, nc, [tm.cfp, tm.cff, tm.fso, tm.fsn, aN, E, aP, b]);
       for (let i = 0; i < nb; i++) {
         const kd = kind[i], c = m.bcell[i], F = bflux[i];
         if (kd === 3) aP[c] += Math.max(F, 0);
@@ -179,37 +216,139 @@ export class Sst {
           aP[c] += D + Math.max(F, 0); b[c] += (D + Math.max(-F, 0)) * inlet;
         } else if (kd === 1 && !eq) aP[c] += mu * m.bA[i] / m.bd[i];
       }
-      for (let c = 0; c < nc; c++) {
-        const V = m.vol[c];
-        if (!eq) {
-          if (m.wallA[c]) aP[c] += mu * m.wallA[c] / m.wallD[c];
-          const Pk = P[c] >= 0 ? P[c] : Math.min(mut[c] * S[c] * S[c], 10 * BSTAR * rho * k[c] * om[c]);
-          b[c] += Pk * V; aP[c] += BSTAR * rho * om[c] * V;
-        } else {
-          const f1 = F1[c], gam = f1 * G1 + (1 - f1) * G2, beta = f1 * B1 + (1 - f1) * B2;
-          // γ ρ P̃ / μt without dividing by k: P̃ / μt = min(S², 10 β* ω max(a1 ω, S F2) / a1).
-          const ar = Math.max(2 * Math.sqrt(k[c]) / (BSTAR * om[c] * y[c]), 500 * nu / (y[c] * y[c] * om[c])), F2 = Math.tanh(ar * ar);
-          b[c] += gam * rho * Math.min(S[c] * S[c], 10 * BSTAR * om[c] * Math.max(A1 * om[c], S[c] * F2) / A1) * V;
-          aP[c] += beta * rho * om[c] * V;
-          const x = (1 - f1) * cd(c) * V;
-          if (x > 0) b[c] += x; else aP[c] -= x / om[c];
-        }
-      }
-      for (let c = 0; c < nc; c++) b[c] += (1 - alpha) / alpha * aP[c] * phi[c];
-      if (eq) for (let c = 0; c < nc; c++) if (omW[c]) phi[c] = omW[c];
-      for (let sw = 0; sw < 3; sw++) for (let pass = 0; pass < 2; pass++) for (let cc = 0; cc < nc; cc++) {
-        const c = pass ? nc - 1 - cc : cc;
-        if (eq && omW[c]) continue;
-        let s = b[c];
-        for (let q = ptr[c]; q < ptr[c + 1]; q++) s += aN[q] * phi[adj[q]];
-        phi[c] = Math.max(s * alpha / aP[c], eq ? 1e-8 : 1e-16);
+      // Sources and relaxation; ω of the wall cells is then held at its wall value.
+      if (!eq) team.run(SST_K, nc, [tm.vol, this.wallA, this.wallD, P, mut, S, k, om, aP, b], [], [mu, rho, alpha]);
+      else team.run(SST_W, nc, [tm.vol, k, om, y, S, F1, gk, gw, aP, b, omW], [], [rho, nu, alpha]);
+      const gs = [tm.ptr, tm.adj, aN, aP, phi, b, ord, omW], fl = eq ? 1e-8 : 1e-16;
+      for (let sw = 0; sw < 3; sw++) {
+        for (let c = 0; c < ncl; c++) team.run(SST_GS, cp[c + 1] - cp[c], gs, [cp[c], eq], [alpha, fl]);
+        for (let c = ncl - 1; c >= 0; c--) team.run(SST_GS, cp[c + 1] - cp[c], gs, [cp[c], eq], [alpha, fl]);
       }
     }
-    for (let c = 0; c < nc; c++) {
-      const ar = Math.max(2 * Math.sqrt(k[c]) / (BSTAR * om[c] * y[c]), 500 * nu / (y[c] * y[c] * om[c])), F2 = Math.tanh(ar * ar);
-      mut[c] = Math.min(rho * A1 * k[c] / Math.max(A1 * om[c], S[c] * F2), 1e5 * mu);
-    }
-    for (let f = 0; f < nf; f++) muF[f] = mu + fw[f] * mut[fo[f]] + (1 - fw[f]) * mut[fn[f]];
+    team.run(SST_MUT, nc, [k, om, y, S, mut], [], [rho, nu, mu]);
+    team.run(MUF, nf, [tm.fo, tm.fn, tm.fw, mut, muF], [], [mu]);
     for (let i = 0; i < nb; i++) if (kind[i] === 2) muB[i] = mu + mut[m.bcell[i]];
   }
 }
+
+// The model's loops as ops of team.ts. Those that take a hyperbolic tangent have no Rust twin (a tangent of Rust's
+// would not be the browser's to the last bit): they run in TypeScript on every thread.
+
+/** Strain rate from the velocity gradients; production marked as not given by a wall. Arrays: gu0..2, S, P. */
+const SST_STRAIN = op("fsststrain", 5, (A, ip, _fp, lo, hi) => {
+  const S = A[ip[3]], P = A[ip[4]];
+  for (let c = lo; c < hi; c++) {
+    let s = 0;
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { const e = A[ip[i]][3 * c + j] + A[ip[j]][3 * c + i]; s += e * e; }
+    S[c] = Math.sqrt(s / 2);
+    P[c] = -1;
+  }
+  return 0;
+});
+/** The blending function F1. Arrays: k, om, y, gk, gw, F1. Reals: ρ, ν. */
+const SST_F1 = op("fsstf1", 6, (A, ip, fp, lo, hi) => {
+  const k = A[ip[0]], om = A[ip[1]], y = A[ip[2]], gk = A[ip[3]], gw = A[ip[4]], F1 = A[ip[5]], rho = fp[0], nu = fp[1];
+  for (let c = lo; c < hi; c++) {
+    const cd = 2 * rho * SW2 / om[c] * (gk[3 * c] * gw[3 * c] + gk[3 * c + 1] * gw[3 * c + 1] + gk[3 * c + 2] * gw[3 * c + 2]);
+    const yy = y[c] * y[c], a = Math.min(Math.max(Math.sqrt(k[c]) / (BSTAR * om[c] * y[c]), 500 * nu / (yy * om[c])), 4 * rho * SW2 * k[c] / (Math.max(cd, 1e-10) * yy));
+    F1[c] = Math.tanh(a ** 4);
+  }
+  return 0;
+});
+/**
+ * k or ω, per face: the two matrix entries and what the face adds to its owner's right-hand side (the neighbour
+ * takes the opposite). Arrays: fo, fn, fa, fA, fd, fw, fro, frn, fskew, fso, fsn, flux, F1, mut, g, aN, E. Reals: μ, σ1, σ2.
+ */
+const SST_FACE = op("fsstface", 17, (A, ip, fp, lo, hi) => {
+  const fo = A[ip[0]], fn = A[ip[1]], fa = A[ip[2]], fA = A[ip[3]], fd = A[ip[4]], fw = A[ip[5]], fro = A[ip[6]], frn = A[ip[7]], fskew = A[ip[8]];
+  const fso = A[ip[9]], fsn = A[ip[10]], flux = A[ip[11]], F1 = A[ip[12]], mut = A[ip[13]], g = A[ip[14]], aN = A[ip[15]], E = A[ip[16]];
+  const mu = fp[0], s1 = fp[1], s2 = fp[2];
+  for (let f = lo; f < hi; f++) {
+    const o = fo[f], n = fn[f], w = fw[f], F = flux[f];
+    const so = F1[o] * s1 + (1 - F1[o]) * s2, sn = F1[n] * s1 + (1 - F1[n]) * s2;
+    const D = (mu + w * so * mut[o] + (1 - w) * sn * mut[n]) * fA[f] / fd[f];
+    aN[fso[f]] = D + Math.max(-F, 0);
+    aN[fsn[f]] = D + Math.max(F, 0);
+    let e = 0;
+    if (fskew[f]) {
+      const a = fa[f];
+      let tn = 0, to = 0;
+      for (let q = 0; q < 3; q++) if (q !== a) { tn += g[3 * n + q] * frn[3 * f + q]; to += g[3 * o + q] * fro[3 * f + q]; }
+      e = D * (tn - to);
+    }
+    E[f] = e;
+  }
+  return 0;
+});
+/** A cell's diagonal and right-hand side from its faces. Arrays: cfp, cff, fso, fsn, aN, E, aP, b. */
+const GATHER1 = op("fgather1", 8, (A, ip, _fp, lo, hi) => {
+  const cfp = A[ip[0]], cff = A[ip[1]], fso = A[ip[2]], fsn = A[ip[3]], aN = A[ip[4]], E = A[ip[5]], aP = A[ip[6]], b = A[ip[7]];
+  for (let c = lo; c < hi; c++) {
+    let d = 0, s = 0;
+    for (let q = cfp[c]; q < cfp[c + 1]; q++) {
+      const g = cff[q];
+      if (g >= 0) { d += aN[fsn[g]]; s += E[g]; } else { d += aN[fso[~g]]; s -= E[~g]; }
+    }
+    aP[c] = d; b[c] = s;
+  }
+  return 0;
+});
+/** k: walls inside cells, production, destruction, relaxation. Arrays: vol, wallA, wallD, P, mut, S, k, om, aP, b. Reals: μ, ρ, α. */
+const SST_K = op("fsstk", 10, (A, ip, fp, lo, hi) => {
+  const vol = A[ip[0]], wallA = A[ip[1]], wallD = A[ip[2]], P = A[ip[3]], mut = A[ip[4]], S = A[ip[5]], k = A[ip[6]], om = A[ip[7]], aP = A[ip[8]], b = A[ip[9]];
+  const mu = fp[0], rho = fp[1], alpha = fp[2];
+  for (let c = lo; c < hi; c++) {
+    const V = vol[c];
+    if (wallA[c]) aP[c] += mu * wallA[c] / wallD[c];
+    const Pk = P[c] >= 0 ? P[c] : Math.min(mut[c] * S[c] * S[c], 10 * BSTAR * rho * k[c] * om[c]);
+    b[c] += Pk * V; aP[c] += BSTAR * rho * om[c] * V;
+    b[c] += (1 - alpha) / alpha * aP[c] * k[c];
+  }
+  return 0;
+});
+/** ω: production, destruction, cross diffusion, relaxation; wall cells then take their wall value. Arrays: vol, k, om, y, S, F1, gk, gw, aP, b, omW. Reals: ρ, ν, α. */
+const SST_W = op("fsstw", 11, (A, ip, fp, lo, hi) => {
+  const vol = A[ip[0]], k = A[ip[1]], om = A[ip[2]], y = A[ip[3]], S = A[ip[4]], F1 = A[ip[5]], gk = A[ip[6]], gw = A[ip[7]], aP = A[ip[8]], b = A[ip[9]], omW = A[ip[10]];
+  const rho = fp[0], nu = fp[1], alpha = fp[2];
+  for (let c = lo; c < hi; c++) {
+    const V = vol[c], f1 = F1[c], gam = f1 * G1 + (1 - f1) * G2, beta = f1 * B1 + (1 - f1) * B2;
+    // γ ρ P̃ / μt without dividing by k: P̃ / μt = min(S², 10 β* ω max(a1 ω, S F2) / a1).
+    const ar = Math.max(2 * Math.sqrt(k[c]) / (BSTAR * om[c] * y[c]), 500 * nu / (y[c] * y[c] * om[c])), F2 = Math.tanh(ar * ar);
+    b[c] += gam * rho * Math.min(S[c] * S[c], 10 * BSTAR * om[c] * Math.max(A1 * om[c], S[c] * F2) / A1) * V;
+    aP[c] += beta * rho * om[c] * V;
+    const cd = 2 * rho * SW2 / om[c] * (gk[3 * c] * gw[3 * c] + gk[3 * c + 1] * gw[3 * c + 1] + gk[3 * c + 2] * gw[3 * c + 2]);
+    const x = (1 - f1) * cd * V;
+    if (x > 0) b[c] += x; else aP[c] -= x / om[c];
+    b[c] += (1 - alpha) / alpha * aP[c] * om[c];
+    if (omW[c]) om[c] = omW[c];
+  }
+  return 0;
+});
+/** Gauss-Seidel of k or ω on the cells `ord[base + lo .. base + hi)` (one colour). Arrays: ptr, adj, aN, aP, phi, b, ord, omW. Whole numbers: base, ω?. Reals: α, the least value. */
+const SST_GS = op("fsstgs", 8, (A, ip, fp, lo, hi) => {
+  const ptr = A[ip[0]], adj = A[ip[1]], aN = A[ip[2]], aP = A[ip[3]], phi = A[ip[4]], b = A[ip[5]], ord = A[ip[6]], omW = A[ip[7]], base = ip[8], eq = ip[9], al = fp[0], fl = fp[1];
+  for (let t = lo; t < hi; t++) {
+    const c = ord[base + t];
+    if (eq && omW[c]) continue;
+    let s = b[c];
+    for (let q = ptr[c]; q < ptr[c + 1]; q++) s += aN[q] * phi[adj[q]];
+    const v = s * al / aP[c];
+    phi[c] = v < fl ? fl : v;
+  }
+  return 0;
+});
+/** Turbulent viscosity. Arrays: k, om, y, S, mut. Reals: ρ, ν, μ. */
+const SST_MUT = op("fsstmut", 5, (A, ip, fp, lo, hi) => {
+  const k = A[ip[0]], om = A[ip[1]], y = A[ip[2]], S = A[ip[3]], mut = A[ip[4]], rho = fp[0], nu = fp[1], mu = fp[2];
+  for (let c = lo; c < hi; c++) {
+    const ar = Math.max(2 * Math.sqrt(k[c]) / (BSTAR * om[c] * y[c]), 500 * nu / (y[c] * y[c] * om[c])), F2 = Math.tanh(ar * ar);
+    mut[c] = Math.min(rho * A1 * k[c] / Math.max(A1 * om[c], S[c] * F2), 1e5 * mu);
+  }
+  return 0;
+});
+/** Viscosity at faces: μ + the cells' weighted turbulent viscosity. Arrays: fo, fn, fw, mut, muF. Real: μ. */
+const MUF = op("fmuf", 5, (A, ip, fp, lo, hi) => {
+  const fo = A[ip[0]], fn = A[ip[1]], fw = A[ip[2]], mut = A[ip[3]], muF = A[ip[4]], mu = fp[0];
+  for (let f = lo; f < hi; f++) muF[f] = mu + fw[f] * mut[fo[f]] + (1 - fw[f]) * mut[fn[f]];
+  return 0;
+});

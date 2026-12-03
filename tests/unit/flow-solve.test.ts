@@ -6,7 +6,10 @@ import { solveFlow, sampler, wallForce, gradient, type FlowBc } from "../../src/
 import { stepProblem, reattachment, sphereProblem, cylinderProblem, channelProblem, pipeProblem } from "../../src/flow/cases";
 import { reichardt, wallYPlus } from "../../src/flow/sst";
 import { Multigrid, mgcg, mulSym, type SparseSym } from "../../src/flow/amg";
-import { setFlowKernel } from "../../src/flow/kernel";
+import { Team, setFlowKernel } from "../../src/flow/team";
+
+/** A matrix on a team's arrays. */
+const onTeam = (t: Team, A: SparseSym): SparseSym => ({ n: A.n, ptr: t.i32of(A.ptr), col: t.i32of(A.col), val: t.f64of(A.val), diag: t.f64of(A.diag) });
 
 const WALL: FlowBc = { kind: "wall" }, EMPTY: FlowBc = { kind: "empty" };
 
@@ -118,9 +121,10 @@ test("multigrid conjugate gradients solves a Poisson problem with holes like pla
   }
   const ptr = new Int32Array(N + 1);
   rows.forEach((r, c) => { ptr[c + 1] = ptr[c] + r.length; });
-  const A: SparseSym = { n: N, ptr, col: Int32Array.from(rows.flat()), val: Float64Array.from(vals.flat()), diag };
-  const b = new Float64Array(N).map((_, c) => diag[c] ? Math.sin(c) : 0), x = new Float64Array(N), y = new Float64Array(N);
-  const its = mgcg(A, new Multigrid(A), b.slice(), x, false, 1e-10, 200);
+  const team = new Team(1 << 20, N);
+  const A = onTeam(team, { n: N, ptr, col: Int32Array.from(rows.flat()), val: Float64Array.from(vals.flat()), diag });
+  const b = new Float64Array(N).map((_, c) => diag[c] ? Math.sin(c) : 0), x = team.f64(N), y = new Float64Array(N);
+  const its = mgcg(A, new Multigrid(A, team), team.f64of(b), x, false, 1e-10, 200);
   mulSym(A, x, y);
   let e = 0;
   for (let c = 0; c < N; c++) e = Math.max(e, Math.abs(y[c] - b[c]));
@@ -206,7 +210,7 @@ test("laminar pipe cut out of the grid (Re 100): friction within 1 % of 64/Re", 
   assert.ok(probes > 0, "probe cells");
 });
 
-test("pressure kernel in WebAssembly makes the same numbers as the TypeScript loops; a refreshed multigrid equals a new one", () => {
+test("loops in WebAssembly make the same numbers as the TypeScript loops; a refreshed multigrid equals a new one", () => {
   const run = (kernel: boolean) => {
     setFlowKernel(kernel);
     const { pb } = sphereProblem(100, 4, 1);
@@ -226,7 +230,8 @@ test("pressure kernel in WebAssembly makes the same numbers as the TypeScript lo
     }
     ptr[id(i, j, k) + 1] = cols.length;
   }
-  const A: SparseSym = { n: N, ptr, col: Int32Array.from(cols), val: new Float64Array(cols.length), diag: new Float64Array(N) };
+  const team = new Team(1 << 22, cols.length);
+  const A = onTeam(team, { n: N, ptr, col: Int32Array.from(cols), val: new Float64Array(cols.length), diag: new Float64Array(N) });
   const fill = (w: number) => {
     A.diag.fill(0.01);
     for (let r = 0; r < N; r++) for (let q = ptr[r]; q < ptr[r + 1]; q++) { const v = 1 + w * ((r + A.col[q]) % 7); A.val[q] = -v; A.diag[r] += v; }
@@ -234,9 +239,9 @@ test("pressure kernel in WebAssembly makes the same numbers as the TypeScript lo
   const blocks = () => { const agg = new Int32Array(N); for (let r = 0; r < N; r++) agg[r] = r >> 3; return { agg, n: Math.ceil(N / 8) }; };
   const pick = (A: SparseSym, l: number) => l === 0 ? blocks() : null;
   fill(0);
-  const M = new Multigrid(A, pick);
+  const M = new Multigrid(A, team, pick);
   fill(0.3); M.refresh();
-  const F = new Multigrid(A, pick);
+  const F = new Multigrid(A, team, pick);
   // Coarse levels pair by the strongest link, which the new values may change: the first coarse level has the same blocks.
   assert.deepEqual(Array.from(M.levels[1].A.val), Array.from(F.levels[1].A.val));
   assert.deepEqual(Array.from(M.levels[1].A.diag), Array.from(F.levels[1].A.diag));

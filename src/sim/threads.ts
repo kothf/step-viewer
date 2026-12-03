@@ -44,6 +44,8 @@ export const canShare = () => sharedOk;
 /** The helper threads to share with (made by the caller: a worker in the browser, a worker thread in node). */
 export function setHelpers(list: HelperLike[]) { for (const h of helpers) h.terminate(); helpers = sharedOk ? list : []; if (!sharedOk) for (const h of list) h.terminate(); }
 export const helperCount = () => helpers.length;
+/** Hands a job to every helper (a job that keeps them: the flow solver's team). */
+export function postHelpers(job: ParJob) { for (const h of helpers) h.postMessage(job); }
 /** Jobs shared so far, the steps shared out and the helpers that took part in the last job (tests, debug). */
 export const threadStats = () => ({ ...stats, helpers: helpers.length, rust: simKernelCalls() });
 

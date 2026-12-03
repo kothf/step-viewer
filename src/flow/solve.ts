@@ -5,8 +5,9 @@
 // Turbulence: the k-ω SST model of sst.ts, when the problem asks for it. This is the solver's reference in
 // TypeScript; the Rust loops come in the next slices of FL0.
 
-import { Multigrid, mgcg, type SparseSym } from "./amg";
-import { flowArena } from "./kernel";
+import { Multigrid, colours, mgcg, type SparseSym } from "./amg";
+import { Team } from "./team";
+import { ABS_SUM, CORRECT, DP, FLUX_FIX, GRAD_CELL, GRAD_SET, MOM_CELL, MOM_FACE, MOM_GS, MOM_SRC, P_CELL, RC_FACE, teamMesh } from "./ops";
 import { cellAt, type FlowMesh } from "./mesh";
 import { Sst, type Turbulence } from "./sst";
 
@@ -79,14 +80,26 @@ export interface FlowResult extends FlowFields {
  * gradient is exact in one go (the larger cell's own sum does not change: its small faces' shifts cancel).
  */
 export function gradient(m: FlowMesh, phi: Float64Array, fixed: Float64Array | null, wall: number | undefined, out: Float64Array) {
-  const { nc, nf, nb, fo, fn, fa, fA, fw, fro, frn, skew, skewAt } = m;
-  const den = new Float64Array(3 * nc), acc = new Float64Array(3 * nc);
+  const { nc, nf, fo, fn, fa, fA, fw } = m;
+  // Two work arrays per grid, kept.
+  let w = gradWork.get(m);
+  if (!w) gradWork.set(m, w = [new Float64Array(3 * nc), new Float64Array(3 * nc)]);
+  const [den, acc] = w;
+  acc.fill(0);
   for (let c = 0; c < nc; c++) den[3 * c] = den[3 * c + 1] = den[3 * c + 2] = m.vol[c];
   for (let f = 0; f < nf; f++) {
     const o = fo[f], n = fn[f], a = fa[f], v = fw[f] * phi[o] + (1 - fw[f]) * phi[n];
     acc[3 * o + a] += fA[f] * (v - phi[o]);
     acc[3 * n + a] -= fA[f] * (v - phi[n]);
   }
+  gradientEdges(m, phi, fixed, wall, den, acc);
+  for (let c = 0; c < nc; c++) for (let a = 0; a < 3; a++) out[3 * c + a] = den[3 * c + a] > 1e-9 * m.vol[c] ? acc[3 * c + a] / den[3 * c + a] : 0;
+  gradientSkew(m, den, acc, out);
+}
+
+/** The gradient's sums at boundary faces and at walls inside cells. */
+function gradientEdges(m: FlowMesh, phi: Float64Array, fixed: Float64Array | null, wall: number | undefined, den: Float64Array, acc: Float64Array) {
+  const { nc, nb } = m;
   for (let b = 0; b < nb; b++) {
     const c = m.bcell[b], a = m.baxis[b], fx = fixed ? fixed[b] : NaN;
     if (fx === fx) acc[3 * c + a] += m.bsign[b] * m.bA[b] * (fx - phi[c]);
@@ -100,8 +113,12 @@ export function gradient(m: FlowMesh, phi: Float64Array, fixed: Float64Array | n
       acc[3 * c] += d * m.wallN[3 * c]; acc[3 * c + 1] += d * m.wallN[3 * c + 1]; acc[3 * c + 2] += d * m.wallN[3 * c + 2];
     }
   }
+}
+
+/** The gradient's correction where cells of different sizes meet, level by level from the largest. */
+function gradientSkew(m: FlowMesh, den: Float64Array, acc: Float64Array, out: Float64Array) {
+  const { fo, fn, fa, fA, fw, fro, frn, skew, skewAt } = m;
   const set = (c: number) => { for (let a = 0; a < 3; a++) out[3 * c + a] = den[3 * c + a] > 1e-9 * m.vol[c] ? acc[3 * c + a] / den[3 * c + a] : 0; };
-  for (let c = 0; c < nc; c++) set(c);
   for (let l = 0; l + 1 < skewAt.length; l++) {
     for (let i = skewAt[l]; i < skewAt[l + 1]; i++) {
       const f = skew[i], o = fo[f], n = fn[f], a = fa[f], small = m.level[o] > m.level[n];
@@ -114,22 +131,33 @@ export function gradient(m: FlowMesh, phi: Float64Array, fixed: Float64Array | n
   }
 }
 
+const gradWork = new WeakMap<FlowMesh, [Float64Array, Float64Array]>();
+
 /** Solves a steady flow problem on an octree grid. */
 export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
-  const m = pb.mesh, { nc, nf, nb, fo, fn, fa, fA, fd, fw, fro, frn, fskew, ptr, adj, fso, fsn } = m;
+  const m = pb.mesh, { nc, nf, nb, fo, fn, fa, fA, fd, fw, ptr, fso, fsn } = m;
   const { rho, mu, bc } = pb;
-  const muF = new Float64Array(nf).fill(mu), muB = new Float64Array(nb).fill(mu), muW = new Float64Array(nc).fill(mu);
+  const muB = new Float64Array(nb).fill(mu), muW = new Float64Array(nc).fill(mu);
   const alphaU = set.alphaU ?? 0.9, maxIt = set.iterations ?? 2000, tol = set.tol ?? 1e-6, blend = set.blend ?? 1, sweeps = set.sweeps ?? 2;
   const wallU = set.wallGradient ? 0 : undefined, limit = set.limit !== false;
-  const U = [set.start?.u.slice() ?? new Float64Array(nc), set.start?.v.slice() ?? new Float64Array(nc), set.start?.w.slice() ?? new Float64Array(nc)];
-  const p = set.start?.p.slice() ?? new Float64Array(nc);
-  const flux = new Float64Array(nf), bflux = new Float64Array(nb);
-  const aN = new Float64Array(ptr[nc]), aP = new Float64Array(nc), Dp = new Float64Array(nc);
-  const b = [new Float64Array(nc), new Float64Array(nc), new Float64Array(nc)];
-  const gp = new Float64Array(3 * nc), gu = [new Float64Array(3 * nc), new Float64Array(3 * nc), new Float64Array(3 * nc)];
-  // The pressure matrix and its solver's arrays live in the WebAssembly kernel's memory when there is one.
-  const arena = flowArena(2.5 * (12 * m.ptr[nc] + 16 * nc) + 80 * nc + 65536);
-  const pD = arena.f64(nc), pK = new Float64Array(nf), pB = new Float64Array(nc), pc = new Float64Array(nc);
+  // The arrays the loops work on are the team's: in the WebAssembly memory its threads share.
+  const team = new Team(180 * nf + 70 * ptr[nc] + 800 * nc + (1 << 20), Math.max(ptr[nc], nf, nc));
+  try {
+  const tm = teamMesh(team, m);
+  const U = [team.f64(nc), team.f64(nc), team.f64(nc)], p = team.f64(nc);
+  if (set.start) { U[0].set(set.start.u); U[1].set(set.start.v); U[2].set(set.start.w); p.set(set.start.p); }
+  const flux = team.f64(nf), bflux = new Float64Array(nb), muF = team.f64(nf).fill(mu), pK = team.f64(nf);
+  const aN = team.f64(ptr[nc]), aP = team.f64(nc), Dp = team.f64(nc);
+  const b = [team.f64(nc), team.f64(nc), team.f64(nc)], E = [team.f64(nf), team.f64(nf), team.f64(nf)];
+  const gp = team.f64(3 * nc), gu = [team.f64(3 * nc), team.f64(3 * nc), team.f64(3 * nc)], den = team.f64(3 * nc), acc = team.f64(3 * nc);
+  const pD = team.f64(nc), pB = team.f64(nc), pc = team.f64(nc);
+  /** `gradient` with the faces' part and the division on the team. */
+  const grad = (phi: Float64Array, fixed: Float64Array | null, wall: number | undefined, out: Float64Array) => {
+    team.run(GRAD_CELL, nc, [tm.cfp, tm.cff, tm.fo, tm.fn, tm.fa, tm.fA, tm.fw, phi, tm.vol, den, acc]);
+    gradientEdges(m, phi, fixed, wall, den, acc);
+    team.run(GRAD_SET, nc, [den, acc, tm.vol, out]);
+    gradientSkew(m, den, acc, out);
+  };
   // Boundary faces: kind (0 empty, 1 wall, 2 inlet, 3 outlet), given velocity, fixed values.
   const kind = new Uint8Array(nb), ub = new Float64Array(3 * nb);
   const pFix = new Float64Array(nb).fill(NaN), pZero = new Float64Array(nb).fill(NaN);
@@ -150,8 +178,9 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   }
   for (let f = 0; f < nf; f++) flux[f] = rho * fA[f] * (fw[f] * U[fa[f]][fo[f]] + (1 - fw[f]) * U[fa[f]][fn[f]]);
   // The pressure correction's matrix shares the cells' links.
-  const PA: SparseSym = { n: nc, ptr: arena.i32(nc + 1), col: arena.i32(ptr[nc]), val: arena.f64(ptr[nc]), diag: pD };
-  PA.ptr.set(ptr); PA.col.set(adj);
+  const PA: SparseSym = { n: nc, ptr: tm.ptr, col: tm.adj, val: team.f64(ptr[nc]), diag: pD };
+  // Gauss-Seidel takes the cells colour by colour (cells of one colour share no face), forwards and back.
+  const cl = colours(PA, true), ord = team.i32of(cl.ord), ncl = cl.cp.length - 1;
   // The box's 2 × 2 × 2 blocks coarsen every direction alike, which stalls on stretched cells (a long pipe took
   // 70 iterations per pressure solve instead of 6): there the blocks follow the strongest links instead.
   let stretch = 1;
@@ -161,14 +190,11 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   // bring new values.
   let mg: Multigrid | null = null;
   const solveP = (singular: boolean, tol: number, maxIt: number) => {
-    if (mg) mg.refresh(); else mg = new Multigrid(PA, (_A, l) => l === 0 ? blocks : null, 64, arena);
-    return mgcg(PA, mg, pB, pc, singular, tol, maxIt, arena);
+    if (mg) mg.refresh(); else mg = new Multigrid(PA, team, (_A, l) => l === 0 ? blocks : null);
+    return mgcg(PA, mg, pB, pc, singular, tol, maxIt);
   };
-  const dot = (g: Float64Array, c: number, r: Float64Array, f: number) => g[3 * c] * r[3 * f] + g[3 * c + 1] * r[3 * f + 1] + g[3 * c + 2] * r[3 * f + 2];
-  /** The same without the part along the face's axis. */
-  const tan = (g: Float64Array, c: number, r: Float64Array, f: number, a: number) => dot(g, c, r, f) - g[3 * c + a] * r[3 * f + a];
   const probe = !pb.turbulence;
-  const sst = pb.turbulence ? new Sst(pb, pb.turbulence, kind, ub) : null;
+  const sst = pb.turbulence ? new Sst(pb, pb.turbulence, kind, ub, { team, tm, grad, ord, cp: cl.cp }) : null;
   if (!set.start && open) {
     // Start from the potential flow of the inlets (from rest, the first momentum step of a fast flow has next to
     // no diagonal and throws the velocities far off): a flux field that already conserves mass.
@@ -196,34 +222,11 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const history: FlowResiduals[] = [];
   let converged = false, it = 0, refMom = 0, refMass = 0;
   for (; it < maxIt; it++) {
-    gradient(m, p, pFix, undefined, gp);
-    for (let q = 0; q < 3; q++) gradient(m, U[q], uFix[q], wallU, gu[q]);
-    aP.fill(0); aN.fill(0); b[0].fill(0); b[1].fill(0); b[2].fill(0);
-    for (let f = 0; f < nf; f++) {
-      const o = fo[f], n = fn[f], a = fa[f], F = flux[f], D = muF[f] * fA[f] / fd[f];
-      aN[fso[f]] = D + Math.max(-F, 0); aP[o] += D + Math.max(F, 0);
-      aN[fsn[f]] = D + Math.max(F, 0); aP[n] += D + Math.max(-F, 0);
-      if (blend) {
-        // Deferred correction: linear upwind minus upwind, on the right-hand side.
-        const up = F >= 0 ? o : n, r = F >= 0 ? fro : frn;
-        const dn = F >= 0 ? n : o;
-        for (let q = 0; q < 3; q++) {
-          let d = dot(gu[q], up, r, f);
-          if (limit) { const dv = U[q][dn] - U[q][up]; d = d * dv <= 0 ? 0 : Math.abs(d) > Math.abs(dv) ? dv : d; }
-          const e = blend * F * d;
-          b[q][o] -= e; b[q][n] += e;
-        }
-      }
-      if (sst) {
-        // The other half of the turbulent stress, μt ∂u_a/∂x_q through a face along a (nothing when μ is uniform).
-        const mt = (muF[f] - mu) * fA[f], w = fw[f];
-        for (let q = 0; q < 3; q++) { const e = mt * (w * gu[a][3 * o + q] + (1 - w) * gu[a][3 * n + q]); b[q][o] += e; b[q][n] -= e; }
-      }
-      if (fskew[f]) {
-        // Diffusion between the points of the two cells that face each other across the face.
-        for (let q = 0; q < 3; q++) { const e = D * (tan(gu[q], n, frn, f, a) - tan(gu[q], o, fro, f, a)); b[q][o] += e; b[q][n] -= e; }
-      }
-    }
+    grad(p, pFix, undefined, gp);
+    // With turbulence the velocity gradients were made at the end of the iteration before, from these velocities.
+    if (!sst || it === 0) for (let q = 0; q < 3; q++) grad(U[q], uFix[q], wallU, gu[q]);
+    team.run(MOM_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fd, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, flux, muF, aN, ...U, ...gu, ...E], [limit ? 1 : 0, sst ? 1 : 0], [blend, mu]);
+    team.run(MOM_CELL, nc, [tm.cfp, tm.cff, tm.fso, tm.fsn, aN, ...E, aP, ...b]);
     for (let i = 0; i < nb; i++) {
       const k = kind[i], c = m.bcell[i], F = bflux[i];
       if (!k) continue;
@@ -258,68 +261,38 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     // Momentum: relaxed, solved component by component by Gauss-Seidel sweeps.
     const rm = [0, 0, 0];
     for (let q = 0; q < 3; q++) {
-      const u = U[q], bq = b[q];
-      for (let c = 0; c < nc; c++) bq[c] += -m.vol[c] * gp[3 * c + q] + (1 - alphaU) / alphaU * aP[c] * u[c];
-      let r = 0;
-      for (let c = 0; c < nc; c++) {
-        let s = bq[c] - aP[c] / alphaU * u[c];
-        for (let k = ptr[c]; k < ptr[c + 1]; k++) s += aN[k] * u[adj[k]];
-        r += Math.abs(s);
-      }
-      rm[q] = r;
-      for (let sw = 0; sw < sweeps; sw++) for (let pass = 0; pass < 2; pass++) for (let cc = 0; cc < nc; cc++) {
-        const c = pass ? nc - 1 - cc : cc;
-        let s = bq[c];
-        for (let k = ptr[c]; k < ptr[c + 1]; k++) s += aN[k] * u[adj[k]];
-        u[c] = s * alphaU / aP[c];
+      rm[q] = team.run(MOM_SRC, nc, [tm.ptr, tm.adj, aN, aP, tm.vol, gp, U[q], b[q]], [q], [alphaU]);
+      const gs = [tm.ptr, tm.adj, aN, aP, U[q], b[q], ord];
+      for (let sw = 0; sw < sweeps; sw++) {
+        for (let c = 0; c < ncl; c++) team.run(MOM_GS, cl.cp[c + 1] - cl.cp[c], gs, [cl.cp[c]], [alphaU]);
+        for (let c = ncl - 1; c >= 0; c--) team.run(MOM_GS, cl.cp[c + 1] - cl.cp[c], gs, [cl.cp[c]], [alphaU]);
       }
     }
     // SIMPLEC: D = V / (a_P/α − Σ a_N).
-    for (let c = 0; c < nc; c++) {
-      let s = aP[c] / alphaU;
-      for (let k = ptr[c]; k < ptr[c + 1]; k++) s -= aN[k];
-      Dp[c] = m.vol[c] / s;
-    }
-    // Rhie-Chow face fluxes: the mean of u + D ∇p less D times the pressure step across the face.
-    for (let f = 0; f < nf; f++) {
-      const o = fo[f], n = fn[f], a = fa[f], w = fw[f], Df = w * Dp[o] + (1 - w) * Dp[n];
-      let dp = p[n] - p[o], um = w * (U[a][o] + Dp[o] * gp[3 * o + a]) + (1 - w) * (U[a][n] + Dp[n] * gp[3 * n + a]);
-      if (fskew[f]) {
-        dp += tan(gp, n, frn, f, a) - tan(gp, o, fro, f, a);
-        um += w * tan(gu[a], o, fro, f, a) + (1 - w) * tan(gu[a], n, frn, f, a);
-      }
-      flux[f] = rho * fA[f] * (um - Df * dp / fd[f]);
-      pK[f] = rho * fA[f] * Df / fd[f];
-    }
+    team.run(DP, nc, [tm.ptr, aN, aP, tm.vol, Dp], [], [alphaU]);
+    // Rhie-Chow face fluxes: the mean of u + D ∇p less D times the pressure step across the face; with them the
+    // pressure correction's coefficients.
+    team.run(RC_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fd, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, Dp, p, gp, ...U, ...gu, flux, pK, PA.val], [], [rho]);
     for (let i = 0; i < nb; i++) {
       if (kind[i] !== 3) continue;
       const c = m.bcell[i], a = m.baxis[i], sg = m.bsign[i];
       bflux[i] = rho * m.bA[i] * (sg * U[a][c] - Dp[c] * ((pFix[i] - p[c]) / m.bd[i] - sg * gp[3 * c + a]));
     }
     // Pressure correction.
-    pD.fill(0); pB.fill(0);
-    for (let f = 0; f < nf; f++) {
-      const o = fo[f], n = fn[f], k = pK[f];
-      PA.val[fso[f]] = -k; PA.val[fsn[f]] = -k;
-      pD[o] += k; pD[n] += k; pB[o] -= flux[f]; pB[n] += flux[f];
-    }
+    team.run(P_CELL, nc, [tm.cfp, tm.cff, pK, flux, pD, pB]);
     for (let i = 0; i < nb; i++) {
       const c = m.bcell[i];
       pB[c] -= bflux[i];
       if (kind[i] === 3) pD[c] += rho * m.bA[i] * Dp[c] / m.bd[i];
     }
-    let mass = 0;
-    for (let c = 0; c < nc; c++) mass += Math.abs(pB[c]);
+    const mass = team.run(ABS_SUM, nc, [pB]);
     solveP(!open, set.pTol ?? 0.01, 200);
-    for (let f = 0; f < nf; f++) flux[f] += pK[f] * (pc[fo[f]] - pc[fn[f]]);
+    team.run(FLUX_FIX, nf, [tm.fo, tm.fn, pK, pc, flux]);
     for (let i = 0; i < nb; i++) if (kind[i] === 3) bflux[i] += rho * m.bA[i] * Dp[m.bcell[i]] / m.bd[i] * pc[m.bcell[i]];
-    gradient(m, pc, pZero, undefined, gp);
-    for (let c = 0; c < nc; c++) {
-      p[c] += pc[c];
-      for (let q = 0; q < 3; q++) U[q][c] -= Dp[c] * gp[3 * c + q];
-    }
+    grad(pc, pZero, undefined, gp);
+    team.run(CORRECT, nc, [p, pc, Dp, gp, ...U]);
     if (sst) {
-      for (let q = 0; q < 3; q++) gradient(m, U[q], uFix[q], wallU, gu[q]);
+      for (let q = 0; q < 3; q++) grad(U[q], uFix[q], wallU, gu[q]);
       sst.step(U, gu, flux, bflux, muF, muB, muW);
     }
     // Scaled residuals: by the first five iterations' largest (as other CFD codes do).
@@ -329,13 +302,15 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     if (set.onIteration?.(it, res) === false) { it++; break; }
     if (it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol) { converged = true; it++; break; }
   }
-  const out: FlowResult = { u: U[0], v: U[1], w: U[2], p, flux, bflux, iterations: it, converged, history, muW, muB };
+  // The team's memory goes to the next solve: the result takes copies.
+  const out: FlowResult = { u: U[0].slice(), v: U[1].slice(), w: U[2].slice(), p: p.slice(), flux: flux.slice(), bflux, iterations: it, converged, history, muW, muB };
   if (sst) {
     const yp = new Float64Array(nc);
     for (let e = 0; e < sst.wcell.length; e++) yp[sst.wcell[e]] = Math.max(yp[sst.wcell[e]], sst.utau[e] * sst.wallY(e) * rho / mu);
-    out.k = sst.k; out.omega = sst.om; out.mut = sst.mut; out.yPlus = yp;
+    out.k = sst.k.slice(); out.omega = sst.om.slice(); out.mut = sst.mut.slice(); out.yPlus = yp;
   }
   return out;
+  } finally { team.stop(); }
 }
 
 /** A sampler of a cell field: the value at a point from the cell that holds it and its gradient (NaN outside). */
