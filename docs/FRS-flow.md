@@ -157,7 +157,7 @@ Gaps to fill: no fluid region or openings, no finite-volume or turbulence code, 
 
 Each journey has a click budget; the acceptance tests in section 16 check them.
 
-- **J1 Pressure drop through a part (about 6 clicks).** Simulation tab ▸ Flow ▸ New flow study ▸ Internal. Click the inlet pipe end and type 2 L/min; click the outlet pipe end (pressure opening at 0 Pa is the default); the fluid region is found and shown (water by default for a closed part, air when the user picks it); Solve. The summary card says "Pressure drop 1.8 kPa at 2.0 L/min, max speed 4.1 m/s, turbulent (Re 9,400), converged".
+- **J1 Pressure drop through a part (about 6 clicks).** Simulation tab ▸ Flow ▸ New flow study ▸ Internal. Click the inlet pipe end (a lid appears and the panel opens on Inlet flow rate) and type 2 L/min; click the outlet pipe end ("Outlet: open to atmosphere" is the default); the tree says "Fluid region closed" and the region shows for a moment (water by default for a closed part, air when the user picks it); Solve. The summary card says "Pressure drop 1.8 kPa at 2.0 L/min, max speed 4.1 m/s, turbulent (Re 9,400), converged".
 - **J2 Wind tunnel (3 clicks + speed).** New flow study ▸ Wind tunnel. The tunnel box is sized and drawn around the model, wind along −X of the current view's "into the screen" direction or a picked axis; type 30 m/s; Solve. The card says "Drag 12.4 N (Cd 0.31), lift −2.1 N, frontal area 0.041 m², converged".
 - **J3 Find the leak (1 click).** When the internal region is not closed (an opening left uncapped, a gap between parts), the study says where: "The fluid leaks out near the arrow" with a path drawn from inside to outside and a button to close that opening with a lid.
 - **J4 Cool an enclosure (thermal study + 3 clicks).** In an enclosure assembly with a board study: Flow ▸ New flow study ▸ From thermal study "Board 1" copies the heat sources, solids and fan/vent items; add a fan face (fan curve from the library) and a vent; Solve. The thermal study then shows "Air from flow study" on its convection items and its temperatures follow the solved air.
@@ -226,6 +226,7 @@ Indicative effort with AI assistance: FL0 1–2 weeks, FL1 2–3 weeks, FL2 1–
 
 - **FR-FUI-001** (FL1, M) Help ▸ Flow analysis has concrete steps for J1–J5, reachable from the Flow bar's empty state and from every error's "How to fix" link; first-use coach cards (`coach.ts`) on the first lid, the first Solve and the convergence chart, shown once each.
 - **FR-FUI-002** (FL1, M) Every field shows its unit beside it and a typical range in its tooltip (inlet 0.1–20 m/s for liquids, 1–60 m/s for air); typed values take units (`values.ts` habit: "2 L/min", "30 km/h").
+- **FR-FUI-004** (FL1, M) The Flow switch's tooltip says "Flow: air and liquids through and around the model (CFD)", and Ctrl+K command search finds the flow commands by CFD, airflow, pressure drop, wind tunnel, drag, lift, fan, cooling (walkthrough W-1).
 - **FR-FUI-003** (FL1, M) Set-up commands follow the order of the tree; a command whose prerequisite is missing is disabled with the reason in its tooltip (`data-why`), never hidden.
 
 ### 6.4 States every flow container must have
@@ -245,7 +246,7 @@ From the UI/UX behaves (loading, empty, ready, error, warning per container):
 
 ### 7.1 Studies
 
-- **FR-FSTU-001** (FL1, M) New flow study ▾ offers **Internal flow** and **Wind tunnel**; from FL3 also **From thermal study…**. A flow study lives in `PartDoc.studies` / `AsmDoc.studies` with `kind: "flow"` and `flow.type` internal | external, beside structural and thermal studies, and is saved, undone, duplicated, renamed and compared like them.
+- **FR-FSTU-001** (FL1, M) New flow study ▾ offers **Internal flow** and **Wind tunnel**; from FL3 also **From thermal study…**. Each menu item has a second line in plain words: "Through the part: pipes, valves, ducts, enclosures" and "Around the part: drag and lift" (walkthrough W-2). A flow study lives in `PartDoc.studies` / `AsmDoc.studies` with `kind: "flow"` and `flow.type` internal | external, beside structural and thermal studies, and is saved, undone, duplicated, renamed and compared like them.
 - **FR-FSTU-002** (FL1, M) A new study fills defaults so that one opening pair (internal) or one speed (external) is all that is missing: fluid water for internal flow in a part with a closed inner cavity and pipe-like openings, else air; 20 °C; 101.325 kPa; gravity off (on with heat, FL3); goals added automatically for every opening and force (FR-FSOL-010).
 - **FR-FSTU-003** (FL1, M) The study works on parts (single and multibody) and assemblies; components can be left out of the fluid region (`Study.comps[id].off`, as structural and thermal) or marked as **fluid-transparent** (a cover the air can pass, FL3 porous).
 - **FR-FSTU-020** (FL1, M) Openings, walls, goals and heat items refer to faces by persistent face names (`FaceRef`, re-found by `refindFace` like features) and survive design changes; a face that is gone marks its item with E-SIM-REF and a Pick again button.
@@ -254,7 +255,9 @@ From the UI/UX behaves (loading, empty, ready, error, warning per container):
 
 - **FR-FSTU-010** (FL1, M) **Lids.** Clicking an opening's rim edge, the inner cylindrical face at a pipe end, or a planar end face that is open to the outside closes that opening with a virtual lid: the planar loop (the inner wire of the end) becomes a flat face named `lid:<n>` that belongs to the study, not to the model. The lid is drawn in the view (translucent, opening colour) and listed under Openings. A lid can carry an inlet, an outlet, a fan or a wall.
 - **FR-FSTU-011** (FL1, M) **Region finding.** With the lids in place, the fluid region is every cell inside the model's enclosed cavities that connects to at least one opening (flood fill on the octree from the lids). Cavities not connected to any opening are left out and listed ("2 closed pockets are not part of the flow"). The region is drawn as a translucent volume on demand (Show region).
-- **FR-FSTU-012** (FL1, M) **Leak finder (J3).** When the flood fill from the inlets reaches the domain box, the study refuses to solve with E-FL-LEAK and draws the shortest cell path from an inlet to the outside as a line with an arrow at the gap, zooms to it, and offers Close with a lid (when the gap is a planar loop) or Show region. Gaps narrower than the smallest cell are treated as closed and listed as a warning (FR-FSOL-005).
+- **FR-FSTU-014** (FL1, M) **Openings by clicking (J1).** In a flow study with no command running, clicking a pipe end (rim edge, inner face at the end, or an open planar end) makes a lid and opens the opening panel at once: the first opening defaults to Inlet flow rate with its value field focused, the second to "Outlet: open to atmosphere (0 Pa)", later ones to Outlet; the type select in the panel changes it (velocity, flow rate, pressure; fan and vent from FL3). The hover cursor shows the lid outline before the click (walkthrough W-3, W-4).
+- **FR-FSTU-015** (FL1, M) **Region feedback.** As soon as the openings close a region, the tree's Region row says "Fluid region closed: 12.4 cm³, 2 openings" and the region is shown translucent for 2 s, then fades (Show region keeps it); while it is not closed the row says what is missing (walkthrough W-5).
+- **FR-FSTU-012** (FL1, M) **Leak finder (J3).** The region check runs on every set-up change on a coarse grid (not only at Solve), so a leak shows in the Region row as soon as it exists. When the flood fill from the inlets reaches the domain box, the study refuses to solve with E-FL-LEAK and draws the shortest cell path from an inlet to the outside as a line with an arrow at the gap, zooms to it, and offers Close with a lid (when the gap is a planar loop) or, for a gap between parts that no lid can close, Zoom to gap with the gap's width (walkthrough W-6). Gaps narrower than the smallest cell are treated as closed and listed as a warning (FR-FSOL-005).
 - **FR-FSTU-013** (FL1, S) An assembly's fluid region spans components: a pipe screwed into a manifold is one region; a gasket left out opens a leak the finder shows.
 
 ### 7.3 External fluid region
@@ -463,8 +466,8 @@ Documents without flow studies open as before; older MöbiusCAD versions carry `
 | AT-FL0-3 | A 500,000-cell turbulent pipe solves within NFR-FL-002 on the reference desktop in Chrome, on four threads. |
 | AT-FL0-4 | WebGPU and lattice Boltzmann measured on the cylinder and the step; D-F1 and D-F2 decided in `docs/flow-spike.md`. |
 | AT-FL0-5 | Thread count changes no number (NFR-FL-023). |
-| AT-FL1-1 | J1 within 6 clicks after the Flow switch: a straight pipe with lids at both ends, 2 L/min water, Solve; pressure drop within 2 % of Hagen-Poiseuille (laminar) or the Moody chart (turbulent). |
-| AT-FL1-2 | An uncapped opening gives E-FL-LEAK with the path drawn at that opening; Close with a lid fixes it in one click (J3). |
+| AT-FL1-1 | J1 within 6 clicks after the Flow switch: a straight pipe, a click on each end (no command: lid + panel, FR-FSTU-014), 2 L/min water, Region row says closed before Solve, Solve; pressure drop within 2 % of Hagen-Poiseuille (laminar) or the Moody chart (turbulent). |
+| AT-FL1-2 | An uncapped opening shows E-FL-LEAK in the Region row before Solve with the path drawn at that opening; Close with a lid fixes it in one click; a gap between two components offers Zoom to gap (J3). |
 | AT-FL1-3 | A tee with two outlets at 0 Pa: flow split and mass balance within 0.1 %; agrees with OpenFOAM within 3 %. |
 | AT-FL1-4 | Editing the pipe's length keeps the lids and openings; the summary card shows the new pressure drop after Solve; undo brings the cached result back. |
 | AT-FL1-5 | The convergence chart shows the pressure drop settling within the tolerance; Stop keeps the last pass. |
@@ -544,6 +547,34 @@ Analytic and classic: Poiseuille pipe and channel, Couette flow, lid-driven cavi
 | E-FL-FAN | The fan cannot reach the flow the system needs (no operating point on its curve). |
 
 The structural codes E-SIM-REF, E-SIM-EMPTY, E-SIM-MEMORY and E-SIM-STOPPED apply as they are.
+
+### Appendix C0. Cognitive walkthrough of J1 and J3 (2026-12-03, on this spec)
+
+User group: mechanical designer who knows CAD and MöbiusCAD's structural studies, little CFD (assumption from the user classes in 4.1; no user tests yet). Task: "How much pressure does my manifold lose at 2 L/min?" Judged: the planned UI of version 0.1 of this document.
+
+| Step | Right thing | Notice | Connect | Progress | Finding |
+| --- | --- | --- | --- | --- | --- |
+| 1 Open the Simulation tab | yes | yes | yes | yes | – |
+| 2 Click Flow on the switch | yes | yes | no: "Flow" may not read as pressure drop or CFD | yes | W-1 |
+| 3 New flow study ▸ Internal flow | yes | yes | no: "internal" is solver jargon | yes | W-2 |
+| 4 Click the inlet pipe end, type 2 L/min | no: the spec needed a command first | no: nothing showed where a click makes a lid | yes | yes | W-3 |
+| 5 Click the outlet pipe end | yes | yes | no: "pressure opening 0 Pa gauge" is jargon | yes | W-4 |
+| 6 See that the region is closed | yes | no: region shown only on demand | yes | no: nothing said it is ready | W-5 |
+| 7 Solve, read the card | yes | yes | yes | yes | – |
+| J3 Leak | yes | no: the leak appeared only at Solve | yes | no: a gap between parts had no fix | W-6 |
+
+Passed 3 of 8 steps. Findings, all fixed in this version:
+
+| ID | Severity | Principle | Place | Fix |
+| --- | --- | --- | --- | --- |
+| W-1 | minor | H2 match with the real world | Flow switch | Tooltip and search keywords (FR-FUI-004) |
+| W-2 | major | H2, signifier | New flow study menu | Plain second line on each kind (FR-FSTU-001) |
+| W-3 | major | signifier, H7 flexibility | Openings | Click a pipe end with no command: lid + opening panel, hover preview (FR-FSTU-014) |
+| W-4 | minor | H2 | Outlet default | "Outlet: open to atmosphere (0 Pa)" (FR-FSTU-014) |
+| W-5 | major | feedback, H1 visibility of system status | Region | Region row + brief translucent view (FR-FSTU-015) |
+| W-6 | major | feedback, H9 recover from errors | Leak | Check on every change; Zoom to gap when no lid fits (FR-FSTU-012) |
+
+Acceptance criteria for the fixes (added to AT-FL1-1/2): (1) Given a new internal study, when the user clicks a pipe end with no command, then a lid appears and the panel opens with the flow rate field focused. (2) Given two openings that close the region, then the Region row says "closed" with the volume within one second, without pressing Solve. (3) Given a gap between two components, then the Region row shows the leak and Zoom to gap frames it. (4) With the keyboard alone (Ctrl+K "pressure drop"), the user reaches New flow study. A test with real users on the built FL1 must confirm these.
 
 ### Appendix C. Mapping to existing code (for implementers)
 
