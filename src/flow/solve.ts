@@ -80,7 +80,11 @@ export interface FlowResult extends FlowFields {
  */
 export function gradient(m: FlowMesh, phi: Float64Array, fixed: Float64Array | null, wall: number | undefined, out: Float64Array) {
   const { nc, nf, nb, fo, fn, fa, fA, fw, fro, frn, skew, skewAt } = m;
-  const den = new Float64Array(3 * nc), acc = new Float64Array(3 * nc);
+  // Two work arrays per grid, kept: a solve takes eight gradients per iteration.
+  let w = gradWork.get(m);
+  if (!w) gradWork.set(m, w = [new Float64Array(3 * nc), new Float64Array(3 * nc)]);
+  const [den, acc] = w;
+  acc.fill(0);
   for (let c = 0; c < nc; c++) den[3 * c] = den[3 * c + 1] = den[3 * c + 2] = m.vol[c];
   for (let f = 0; f < nf; f++) {
     const o = fo[f], n = fn[f], a = fa[f], v = fw[f] * phi[o] + (1 - fw[f]) * phi[n];
@@ -113,6 +117,8 @@ export function gradient(m: FlowMesh, phi: Float64Array, fixed: Float64Array | n
     for (let i = skewAt[l]; i < skewAt[l + 1]; i++) { const f = skew[i]; set(m.level[fo[f]] > m.level[fn[f]] ? fo[f] : fn[f]); }
   }
 }
+
+const gradWork = new WeakMap<FlowMesh, [Float64Array, Float64Array]>();
 
 /** Solves a steady flow problem on an octree grid. */
 export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
@@ -197,7 +203,8 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   let converged = false, it = 0, refMom = 0, refMass = 0;
   for (; it < maxIt; it++) {
     gradient(m, p, pFix, undefined, gp);
-    for (let q = 0; q < 3; q++) gradient(m, U[q], uFix[q], wallU, gu[q]);
+    // With turbulence the velocity gradients were made at the end of the iteration before, from these velocities.
+    if (!sst || it === 0) for (let q = 0; q < 3; q++) gradient(m, U[q], uFix[q], wallU, gu[q]);
     aP.fill(0); aN.fill(0); b[0].fill(0); b[1].fill(0); b[2].fill(0);
     for (let f = 0; f < nf; f++) {
       const o = fo[f], n = fn[f], a = fa[f], F = flux[f], D = muF[f] * fA[f] / fd[f];

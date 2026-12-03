@@ -82,17 +82,65 @@ export class Sst {
     this.utau = new Float64Array(ne); this.prim = new Uint8Array(ne);
     // Wall distance: to each element as a flat patch of its size; a wall cell takes its own nearest wall.
     const y = this.y = new Float64Array(nc).fill(Infinity);
-    for (let c = 0; c < nc; c++) {
+    // The elements are binned on a regular grid; a cell looks through rings of bins until no element further
+    // out can be nearer (an element is at least its centre's distance less half its size away). The nearest
+    // of all is the same number in whatever order the elements are seen.
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    let smax = 0;
+    for (let e = 0; e < ne; e++) {
+      for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], xs[3 * e + a]); hi[a] = Math.max(hi[a], xs[3 * e + a]); }
+      smax = Math.max(smax, sz[e]);
+    }
+    let vol = 1;
+    for (let a = 0; a < 3; a++) if (m.two[a]) vol *= Math.max(hi[a] - lo[a], smax, 1e-30);
+    const dims = +m.two[0] + +m.two[1] + +m.two[2];
+    let bin = Math.max(smax, 2 * Math.pow(vol / Math.max(ne, 1), 1 / Math.max(dims, 1)), 1e-30);
+    const nbin = [1, 1, 1];
+    for (;;) {
+      let tot = 1;
+      for (let a = 0; a < 3; a++) { nbin[a] = m.two[a] ? Math.max(1, Math.ceil((hi[a] - lo[a]) / bin + 1e-9)) : 1; tot *= nbin[a]; }
+      if (tot <= 4 * ne + 64) break;
+      bin *= 1.26;
+    }
+    const binOf = (x: number, a: number) => m.two[a] ? Math.min(nbin[a] - 1, Math.max(0, Math.floor((x - lo[a]) / bin))) : 0;
+    const bptr = new Int32Array(nbin[0] * nbin[1] * nbin[2] + 1), bof = new Int32Array(ne);
+    for (let e = 0; e < ne; e++) { bof[e] = (binOf(xs[3 * e], 0) * nbin[1] + binOf(xs[3 * e + 1], 1)) * nbin[2] + binOf(xs[3 * e + 2], 2); bptr[bof[e] + 1]++; }
+    for (let i = 0; i < bptr.length - 1; i++) bptr[i + 1] += bptr[i];
+    const bel = new Int32Array(ne), bat = bptr.slice(0, -1);
+    for (let e = 0; e < ne; e++) bel[bat[bof[e]]++] = e;
+    for (let c = 0; ne && c < nc; c++) {
       let best = Infinity;
-      for (let e = 0; e < ne; e++) {
-        let dn = 0, d2 = 0;
-        for (let a = 0; a < 3; a++) {
-          if (!m.two[a]) continue;
-          const r = m.cx[3 * c + a] - xs[3 * e + a];
-          dn += r * ns[3 * e + a]; d2 += r * r;
+      const x0 = m.cx[3 * c], x1 = m.cx[3 * c + 1], x2 = m.cx[3 * c + 2];
+      // Bin coordinates of the cell (may lie outside the elements' box) and its distance to that box.
+      const ci = [0, 0, 0];
+      let out = 0;
+      for (let a = 0; a < 3; a++) {
+        if (!m.two[a]) continue;
+        const x = m.cx[3 * c + a];
+        ci[a] = Math.floor((x - lo[a]) / bin);
+        const o = Math.max(lo[a] - x, x - hi[a], 0);
+        out = Math.max(out, o);
+      }
+      const rmax = Math.max(nbin[0], nbin[1], nbin[2]) + Math.ceil(out / bin) + 1;
+      for (let r = 0; r <= rmax; r++) {
+        // Every element not yet seen has its centre at least (r − 1) bins away along some axis.
+        if (r > 0 && Math.sqrt(best) + smax / 2 <= (r - 1) * bin) break;
+        const i0 = Math.max(0, ci[0] - r), i1 = Math.min(nbin[0] - 1, ci[0] + r);
+        const j0 = Math.max(0, ci[1] - r), j1 = Math.min(nbin[1] - 1, ci[1] + r);
+        const k0 = Math.max(0, ci[2] - r), k1 = Math.min(nbin[2] - 1, ci[2] + r);
+        for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) {
+          if (Math.max(m.two[0] ? Math.abs(i - ci[0]) : 0, m.two[1] ? Math.abs(j - ci[1]) : 0, m.two[2] ? Math.abs(k - ci[2]) : 0) !== r && !(r === 0)) continue;
+          const b = (i * nbin[1] + j) * nbin[2] + k;
+          for (let q = bptr[b]; q < bptr[b + 1]; q++) {
+            const e = bel[q];
+            let dn = 0, d2 = 0;
+            if (m.two[0]) { const rr = x0 - xs[3 * e]; dn += rr * ns[3 * e]; d2 += rr * rr; }
+            if (m.two[1]) { const rr = x1 - xs[3 * e + 1]; dn += rr * ns[3 * e + 1]; d2 += rr * rr; }
+            if (m.two[2]) { const rr = x2 - xs[3 * e + 2]; dn += rr * ns[3 * e + 2]; d2 += rr * rr; }
+            const tt = Math.max(Math.sqrt(Math.max(d2 - dn * dn, 0)) - sz[e] / 2, 0), d = dn * dn + tt * tt;
+            if (d < best) best = d;
+          }
         }
-        const tt = Math.max(Math.sqrt(Math.max(d2 - dn * dn, 0)) - sz[e] / 2, 0), d = dn * dn + tt * tt;
-        if (d < best) best = d;
       }
       y[c] = Math.sqrt(best);
     }
