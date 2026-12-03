@@ -5,12 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.801.0] - 2026-12-03
+## [1.802.0] - 2026-12-03
 
 ### Added
 
 - Flow analysis, second step of the solver spike (FL0 in `docs/FRS-flow.md`, not in the app yet): the solver now works on an **octree grid**. Cells are split where the walls are, or where asked, with at most one level between neighbours, and the faces between a large cell and its smaller neighbours are corrected by the cells' gradients, so a linear field stays exact across them. A cylinder in a channel at Re 20 with 10 cells across it and 40 at its wall gives the drag of Schäfer and Turek within 0.2 % and the recirculation length within 2.4 % from 10,000 cells in 3.5 s; the grid of equal cells needed 36,000 cells and 31 s for 1.4 %.
 - More laminar benchmarks pass: the backward-facing step of Armaly et al. at Re 389 reattaches at 7.91 step heights (7.94 measured), a sphere at Re 100 has a drag coefficient of 1.111 (1.092 on the Schiller-Naumann curve, 1.092 with 12 cells across it), the lid-driven cavity at Re 1000 is within 1.3 % of Ghia et al.
+- Flow analysis, turbulence (FL0, not in the app yet): the **k-ω SST** model with one wall treatment for every grid. Each wall's friction comes from Reichardt's law of the wall, so the cell at the wall may lie in the viscous sublayer, in the log layer or between. Developed flow between two plates at Re 50,000 has a friction coefficient within 2 % of the direct simulation with wall cells at y+ 60 and at y+ 30; a round pipe cut out of the grid at Re 100,000 is 2.8 % below Prandtl's friction law with 10 cells across the radius.
+- The flow solver starts from the potential flow of the inlets (from rest a fast flow threw the first step far off), keeps the second-order face values of convection between the two cells' values, and gives turbulent flows the other half of the turbulent stress.
+
+## [1.801.0] - 2026-12-03
+
+### Fixed
+
+- Structural studies of **3D printed parts**: with a thick skin (a cell near the surface at most about twice the skin deep), the results went wrong from the fourth pass on, the energy falling and then turning negative. Those cells built their skin and infill rule from too few points, so the highest-degree functions in them had no stiffness. They now take enough points, and a printed plate with a hole agrees with CalculiX within 0.34 % in displacement and 0.7 % in peak stress (docs/structural-validation.md).
 
 ## [1.800.0] - 2026-12-03
 
@@ -5423,7 +5431,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.801.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.802.0...HEAD
+[1.802.0]: https://github.com/kothf/step-viewer/compare/v1.801.0...v1.802.0
 [1.801.0]: https://github.com/kothf/step-viewer/compare/v1.800.0...v1.801.0
 [1.800.0]: https://github.com/kothf/step-viewer/compare/v1.799.0...v1.800.0
 [1.799.0]: https://github.com/kothf/step-viewer/compare/v1.798.0...v1.799.0
