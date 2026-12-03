@@ -189,6 +189,8 @@ export class Modeller {
 
   /** Face naming version 2 (PartDoc.naming): sweep sides matched to sketch curves by a point on the edge. */
   private pointNaming = false;
+  /** The document `evaluate` is building (a line of another sketch is read from it). */
+  private evalDoc: PartDoc | null = null;
 
   /** A point on the edge at its middle parameter (an arc's centre of mass lies off it, inside the circle). */
   private edgeOnPoint(edge: any): V3 {
@@ -909,13 +911,7 @@ export class Modeller {
         for (const t of this.extrudeTools(g, sk, frame, prev, frames, so)) tools.push({ ...t, names: t.names.map(ren) });
       }
     } else {
-      const ax = sk.ents.find(e => e.id === f.axis);
-      if (!ax || ax.t !== "line") throw new FeatureError("E-FT-AXIS", "Pick a line of the sketch as the axis.");
-      const pa = sk.ents.find(e => e.id === ax.a), pb = sk.ents.find(e => e.id === ax.b);
-      if (!pa || pa.t !== "point" || !pb || pb.t !== "point") throw new FeatureError("E-FT-AXIS", "The axis line is broken.");
-      const A = this.w(frame, [pa.x, pa.y]), B = this.w(frame, [pb.x, pb.y]);
-      const dirV: V3 = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
-      if (Math.hypot(...dirV) < 1e-9) throw new FeatureError("E-FT-AXIS", "The axis line has no length.");
+      const { A, dirV, ax } = this.revolveAxis(f, sk, frame, prev, frames);
       const sgn = f.flip ? -1 : 1;
       const upto = f.end === "upto";
       let angle = Math.min(f.angle.v, Math.PI * 2);
@@ -926,9 +922,9 @@ export class Modeller {
       if (!f.mid) angle += back;
       // A solid profile line may be the axis too (a CAD app allows it): leave the axis out only when the
       // profile closes without it, so a stand-alone line or centreline still works as before.
-      const axSkip = new Set([ax.id]);
-      const skip = ax.cons || (!f.contours?.length && !sketchProfile(sk, axSkip).error) ? axSkip : undefined;
-      const open = f.thin && !f.contours?.length ? this.openThin(sk, frame, [0, 0, 0], f.thin, ax.cons ? undefined : axSkip) : null;
+      const axSkip = ax ? new Set([ax.id]) : undefined;
+      const skip = ax && (ax.cons || (!f.contours?.length && !sketchProfile(sk, axSkip).error)) ? axSkip : undefined;
+      const open = f.thin && !f.contours?.length ? this.openThin(sk, frame, [0, 0, 0], f.thin, !ax || ax.cons ? undefined : axSkip) : null;
       const { faces, edgeEnt } = open ?? this.profileFaces(sk, frame, [0, 0, 0], skip, f.contours);
       for (let face0 of faces) {
         let face = f.thin && !open ? this.thinFace(face0, f.thin) : face0;
@@ -2466,10 +2462,15 @@ export class Modeller {
     return { body: f.merge === false ? this.compoundOf([...this.bodyList(body), solid]) : this.bool("fuse", body, solid, f.id), sheets: rest };
   }
 
-  /** Revolved surface: each sketch curve but the axis turned about it; touching sheets are sewn into one surface body. */
-  private revSurf(f: RevolveSurfFeature, doc: PartDoc, body: Named | null, sheets: Named | null, frames: Record<string, Frame>): Named | null {
-    const oc = this.oc;
-    const { sk, frame } = this.sketchOf(f.sketch, doc, body, frames, "a sketch");
+  /**
+   * The axis of a revolve: a line of its own sketch (`ax`, left out of the profile when it has to be), else
+   * `axisRef` (a line of another sketch, a straight edge, a reference or standard axis).
+   */
+  private revolveAxis(f: { axis: string; axisRef?: LineRef }, sk: SketchFeature, frame: Frame, body: Named | null, frames: Record<string, Frame>): { A: V3; dirV: V3; ax?: SketchFeature["ents"][number] & { t: "line" } } {
+    if (f.axisRef && !f.axis) {
+      const l = this.lineOf(f.axisRef, body, frames, "the axis: a line of a sketch, a straight edge or an axis");
+      return { A: l.o, dirV: l.d };
+    }
     const ax = sk.ents.find(e => e.id === f.axis);
     if (!ax || ax.t !== "line") throw new FeatureError("E-FT-AXIS", "Pick a line of the sketch as the axis.");
     const pa = sk.ents.find(e => e.id === ax.a), pb = sk.ents.find(e => e.id === ax.b);
@@ -2477,9 +2478,17 @@ export class Modeller {
     const A = this.w(frame, [pa.x, pa.y]), B = this.w(frame, [pb.x, pb.y]);
     const dirV = sub3(B, A);
     if (Math.hypot(...dirV) < 1e-9) throw new FeatureError("E-FT-AXIS", "The axis line has no length.");
+    return { A, dirV, ax };
+  }
+
+  /** Revolved surface: each sketch curve but the axis turned about it; touching sheets are sewn into one surface body. */
+  private revSurf(f: RevolveSurfFeature, doc: PartDoc, body: Named | null, sheets: Named | null, frames: Record<string, Frame>): Named | null {
+    const oc = this.oc;
+    const { sk, frame } = this.sketchOf(f.sketch, doc, body, frames, "a sketch");
+    const { A, dirV, ax } = this.revolveAxis(f, sk, frame, body, frames);
     const angle = Math.min(f.angle.v, 2 * Math.PI);
     if (!(angle > 1e-9)) throw new FeatureError("E-FT-ZERO", "The angle must be more than 0.");
-    const segs = sketchCurves(sk).filter(sg => sg.ent !== f.axis);
+    const segs = sketchCurves(sk).filter(sg => !ax || sg.ent !== ax.id);
     if (!segs.length) throw new FeatureError("E-SRF-EMPTY", "The sketch has no curves.");
     const axis = new oc.gp_Ax1_2(this.P(A), this.D(mul(dirV, f.flip ? -1 : 1)));
     const sew = new oc.BRepBuilderAPI_Sewing(1e-6, true, true, true, false);
@@ -6493,6 +6502,19 @@ export class Modeller {
     const oc = this.oc;
     if (!ref) throw new FeatureError("E-PAT-DIR", `Pick ${what}.`);
     if (ref.std) return { o: [0, 0, 0], d: ref.std === "X" ? [1, 0, 0] : ref.std === "Y" ? [0, 1, 0] : [0, 0, 1] };
+    if (ref.sk) {
+      // A line of another sketch (an axis drawn on its own): its ends in that sketch's frame.
+      const sk = this.evalDoc?.features.find(x => x.id === ref.sk!.sketch);
+      if (!sk || sk.type !== "sketch") throw new FeatureError("E-FT-PARENT", "The sketch of the axis line is missing.");
+      if (sk.suppressed) throw new FeatureError("E-FT-PARENT", "A sketch this feature uses is suppressed.");
+      const ln = sk.ents.find(e => e.id === ref.sk!.ent);
+      const pa = ln?.t === "line" ? sk.ents.find(e => e.id === ln.a) : undefined, pb = ln?.t === "line" ? sk.ents.find(e => e.id === ln.b) : undefined;
+      if (pa?.t !== "point" || pb?.t !== "point") throw new FeatureError("E-FT-AXIS", "The axis line is gone from its sketch.");
+      const fr = frames[sk.id] ?? this.frameOf(sk, body, frames);
+      const A = this.w(fr, [pa.x, pa.y]), B = this.w(fr, [pb.x, pb.y]), d = sub3(B, A);
+      if (Math.hypot(...d) < 1e-9) throw new FeatureError("E-FT-AXIS", "The axis line has no length.");
+      return { o: A, d: unit(d) };
+    }
     if (ref.axis) {
       const fr = frames[ref.axis];
       if (!fr) throw new FeatureError("E-FT-PARENT", "The reference axis is missing or has an error.");
@@ -7006,6 +7028,7 @@ export class Modeller {
     const end = doc.rollback ?? doc.features.length;
     // Sketches whose On edge curves moved with the model (FR-SK-064): later features use the moved copy.
     doc = { ...doc, features: [...doc.features] };
+    this.evalDoc = doc;
     const sketches: Record<string, SketchFeature | Sketch3dFeature> = {};
     // References that resolved under other names or at another place than stored (per feature), for the document to take over.
     const refs: Record<string, RefFix[]> = {};
