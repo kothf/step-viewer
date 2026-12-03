@@ -2,8 +2,12 @@
 // aggregation multigrid: each coarse unknown is a block of fine ones (2 × 2 × 2 cells of the box, or what the caller
 // gives), the coarse matrix is the sum of the fine one over the blocks (Galerkin with constant prolongation), and
 // symmetric Gauss-Seidel smooths, forward before and backward after, so the preconditioner stays symmetric.
+//
+// Every loop is an op of team.ts, so it runs on all threads with the same numbers as on one. Gauss-Seidel goes by
+// colours for that: rows of one colour share no link, so they can be relaxed in any order or at once; the sweep
+// takes the colours in turn, and backwards in reverse.
 
-import { plainArena, type Arena, type FlowKernel } from "./kernel";
+import { op, Team } from "./team";
 
 /** A symmetric sparse matrix by rows: `diag` plus off-diagonal `col`/`val` in `ptr` ranges. */
 export interface SparseSym { n: number; ptr: Int32Array; col: Int32Array; val: Float64Array; diag: Float64Array }
@@ -12,8 +16,27 @@ interface Level {
   A: SparseSym; agg: Int32Array | null; x: Float64Array; b: Float64Array; r: Float64Array;
   /** Where each off-diagonal entry of A goes in the next level's matrix: an index of its `val`, −2 = its diagonal, −1 = nowhere. */
   map: Int32Array | null;
-  /** The kernel, when every array of the level is in its memory. */
-  k: FlowKernel | null;
+  /** The rows of each block of the next level, in order: `kids[kp[I] .. kp[I + 1])`. */
+  kp: Int32Array | null; kids: Int32Array | null;
+  /** Rows by colour: `ord[cp[c] .. cp[c + 1])`. */
+  ord: Int32Array; cp: number[];
+}
+
+/** Colours the rows greedily in their order (smallest colour no neighbour has); rows with no diagonal get none (unless `all`). */
+export function colours(A: SparseSym, all = false): { ord: Int32Array; cp: number[] } {
+  const n = A.n, col = new Int32Array(n).fill(-1), cnt: number[] = [], seen: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (!all && !A.diag[i]) continue;
+    for (let k = A.ptr[i]; k < A.ptr[i + 1]; k++) { const c = col[A.col[k]]; if (c >= 0) seen[c] = i; }
+    let c = 0;
+    while (seen[c] === i) c++;
+    col[i] = c; cnt[c] = (cnt[c] ?? 0) + 1;
+  }
+  const cp = [0];
+  for (let c = 0; c < cnt.length; c++) cp.push(cp[c] + (cnt[c] ?? 0));
+  const ord = new Int32Array(cp[cp.length - 1]), at = cp.slice(0, -1);
+  for (let i = 0; i < n; i++) if (col[i] >= 0) ord[at[col[i]]++] = i;
+  return { ord, cp };
 }
 
 /** Where the entries of A go in its coarse matrix C (see `Level.map`). */
@@ -87,6 +110,107 @@ export function pairAggregates(A: SparseSym): { agg: Int32Array; n: number } {
   return { agg, n };
 }
 
+// The ops. Arrays first (`A[ip[q]]`), whole numbers after them, reals in `fp`; a chunk is the items lo .. hi.
+
+/** Gauss-Seidel on the rows `ord[base + lo .. base + hi)` (one colour). Arrays: ptr, col, val, diag, x, b, ord. */
+const GSC = op("fgsc", 7, (A, ip, _fp, lo, hi) => {
+  const ptr = A[ip[0]], col = A[ip[1]], val = A[ip[2]], diag = A[ip[3]], x = A[ip[4]], b = A[ip[5]], ord = A[ip[6]], base = ip[7];
+  for (let t = lo; t < hi; t++) {
+    const i = ord[base + t], d = diag[i];
+    if (!d) continue;
+    let s = b[i];
+    for (let k = ptr[i]; k < ptr[i + 1]; k++) s -= val[k] * x[col[k]];
+    x[i] = s / d;
+  }
+  return 0;
+});
+/** r = b − A x. Arrays: ptr, col, val, diag, x, b, r. */
+const RES = op("fres", 7, (A, ip, _fp, lo, hi) => {
+  const ptr = A[ip[0]], col = A[ip[1]], val = A[ip[2]], diag = A[ip[3]], x = A[ip[4]], b = A[ip[5]], r = A[ip[6]];
+  for (let i = lo; i < hi; i++) {
+    let s = b[i] - diag[i] * x[i];
+    for (let k = ptr[i]; k < ptr[i + 1]; k++) s -= val[k] * x[col[k]];
+    r[i] = s;
+  }
+  return 0;
+});
+/** y = A x; returns x·y. Arrays: ptr, col, val, diag, x, y. */
+const MUL = op("fmul", 6, (A, ip, _fp, lo, hi) => {
+  const ptr = A[ip[0]], col = A[ip[1]], val = A[ip[2]], diag = A[ip[3]], x = A[ip[4]], y = A[ip[5]];
+  let dot = 0;
+  for (let i = lo; i < hi; i++) {
+    let s = diag[i] * x[i];
+    for (let k = ptr[i]; k < ptr[i + 1]; k++) s += val[k] * x[col[k]];
+    y[i] = s; dot += x[i] * s;
+  }
+  return dot;
+});
+/** Coarse right-hand side: each block's sum of the fine residual. Arrays: kp, kids, r, cb. */
+const RESTRICT = op("frestrict", 4, (A, ip, _fp, lo, hi) => {
+  const kp = A[ip[0]], kids = A[ip[1]], r = A[ip[2]], cb = A[ip[3]];
+  for (let I = lo; I < hi; I++) {
+    let s = 0;
+    for (let q = kp[I]; q < kp[I + 1]; q++) s += r[kids[q]];
+    cb[I] = s;
+  }
+  return 0;
+});
+/** x += w × the block's coarse value. Arrays: agg, x, cx; real: w. */
+const PROLONG = op("fprolong", 3, (A, ip, fp, lo, hi) => {
+  const agg = A[ip[0]], x = A[ip[1]], cx = A[ip[2]], w = fp[0];
+  for (let i = lo; i < hi; i++) if (agg[i] >= 0) x[i] += w * cx[agg[i]];
+  return 0;
+});
+/** A coarse matrix's rows lo .. hi from the fine values. Arrays: kp, kids, ptr, val, diag, map, cptr, cval, cdiag. */
+const REFRESH = op("frefresh", 9, (A, ip, _fp, lo, hi) => {
+  const kp = A[ip[0]], kids = A[ip[1]], ptr = A[ip[2]], val = A[ip[3]], diag = A[ip[4]], map = A[ip[5]], cptr = A[ip[6]], cval = A[ip[7]], cdiag = A[ip[8]];
+  for (let I = lo; I < hi; I++) {
+    for (let t = cptr[I]; t < cptr[I + 1]; t++) cval[t] = 0;
+    let d = 0;
+    for (let q = kp[I]; q < kp[I + 1]; q++) {
+      const i = kids[q];
+      d += diag[i];
+      for (let k = ptr[i]; k < ptr[i + 1]; k++) { const t = map[k]; if (t >= 0) cval[t] += val[k]; else if (t === -2) d += val[k]; }
+    }
+    cdiag[I] = d;
+  }
+  return 0;
+});
+/** r = b; returns b·b. Arrays: b, r. */
+const CG_START = op("fcgstart", 2, (A, ip, _fp, lo, hi) => {
+  const b = A[ip[0]], r = A[ip[1]];
+  let s = 0;
+  for (let i = lo; i < hi; i++) { r[i] = b[i]; s += b[i] * b[i]; }
+  return s;
+});
+/** d = z; returns r·z. Arrays: z, d, r. */
+const CG_FIRST = op("fcgfirst", 3, (A, ip, _fp, lo, hi) => {
+  const z = A[ip[0]], d = A[ip[1]], r = A[ip[2]];
+  let s = 0;
+  for (let i = lo; i < hi; i++) { d[i] = z[i]; s += r[i] * z[i]; }
+  return s;
+});
+/** x += α d, r −= α q; returns r·r. Arrays: x, d, r, q; real: α. */
+const CG_STEP = op("fcgstep", 4, (A, ip, fp, lo, hi) => {
+  const x = A[ip[0]], d = A[ip[1]], r = A[ip[2]], q = A[ip[3]], al = fp[0];
+  let s = 0;
+  for (let i = lo; i < hi; i++) { x[i] += al * d[i]; r[i] -= al * q[i]; s += r[i] * r[i]; }
+  return s;
+});
+/** Returns a·b. Arrays: a, b. */
+const DOT = op("fdot", 2, (A, ip, _fp, lo, hi) => {
+  const a = A[ip[0]], b = A[ip[1]];
+  let s = 0;
+  for (let i = lo; i < hi; i++) s += a[i] * b[i];
+  return s;
+});
+/** d = z + β d. Arrays: d, z; real: β. */
+const CG_DIR = op("fcgdir", 2, (A, ip, fp, lo, hi) => {
+  const d = A[ip[0]], z = A[ip[1]], be = fp[0];
+  for (let i = lo; i < hi; i++) d[i] = z[i] + be * d[i];
+  return 0;
+});
+
 export class Multigrid {
   /** Coarse corrections are scaled by this: constant prolongation undershoots smooth errors. */
   static overCorrect = 1.8;
@@ -94,15 +218,14 @@ export class Multigrid {
   /** `mgcg`'s four vectors, kept between solves. */
   work: Float64Array[] | null = null;
   /**
-   * Builds the levels. `blocks(level)` may give geometric blocks for a level (the box's 2 × 2 × 2 cells);
-   * null = pairs by the strongest link (applied twice per level).
+   * Builds the levels on the team's arrays (A's must be the team's). `blocks(level)` may give geometric blocks for
+   * a level (the box's 2 × 2 × 2 cells); null = pairs by the strongest link (applied twice per level).
    */
-  constructor(A: SparseSym, blocks: (A: SparseSym, level: number) => { agg: Int32Array; n: number } | null = () => null, minSize = 64, arena: Arena = plainArena) {
+  constructor(A: SparseSym, readonly team: Team, blocks: (A: SparseSym, level: number) => { agg: Int32Array; n: number } | null = () => null, minSize = 64) {
     let cur = A;
-    const mem = arena.k?.memory.buffer, inside = (...a: ArrayBufferView[]) => !!mem && a.every(v => v.buffer === mem);
     for (let l = 0; ; l++) {
-      const lv: Level = { A: cur, agg: null, x: arena.f64(cur.n), b: arena.f64(cur.n), r: arena.f64(cur.n), map: null, k: null };
-      if (inside(cur.ptr, cur.col, cur.val, cur.diag, lv.x, lv.b, lv.r)) lv.k = arena.k;
+      const cl = colours(cur);
+      const lv: Level = { A: cur, agg: null, x: team.f64(cur.n), b: team.f64(cur.n), r: team.f64(cur.n), map: null, kp: null, kids: null, ord: team.i32of(cl.ord), cp: cl.cp };
       this.levels.push(lv);
       if (cur.n <= minSize || l > 20) break;
       let ag = blocks(cur, l);
@@ -113,12 +236,16 @@ export class Multigrid {
         ag = { agg, n: a2.n };
       }
       if (ag.n >= cur.n * 0.9) break;
-      lv.agg = ag.agg;
+      lv.agg = team.i32of(ag.agg);
       const C = coarsen(cur, ag.agg, ag.n);
-      lv.map = coarseMap(cur, ag.agg, C);
-      const ptr = arena.i32(C.n + 1), col = arena.i32(C.col.length), val = arena.f64(C.val.length), diag = arena.f64(C.n);
-      ptr.set(C.ptr); col.set(C.col); val.set(C.val); diag.set(C.diag);
-      cur = { n: C.n, ptr, col, val, diag };
+      lv.map = team.i32of(coarseMap(cur, ag.agg, C));
+      const kp = team.i32(ag.n + 1), kids = team.i32(cur.n);
+      for (let i = 0; i < cur.n; i++) if (ag.agg[i] >= 0) kp[ag.agg[i] + 1]++;
+      for (let I = 0; I < ag.n; I++) kp[I + 1] += kp[I];
+      const at = kp.slice(0, ag.n);
+      for (let i = 0; i < cur.n; i++) if (ag.agg[i] >= 0) kids[at[ag.agg[i]]++] = i;
+      lv.kp = kp; lv.kids = kids;
+      cur = { n: C.n, ptr: team.i32of(C.ptr), col: team.i32of(C.col), val: team.f64of(C.val), diag: team.f64of(C.diag) };
     }
   }
 
@@ -128,17 +255,8 @@ export class Multigrid {
    */
   refresh() {
     for (let l = 0; l + 1 < this.levels.length; l++) {
-      const { A, agg, map } = this.levels[l], C = this.levels[l + 1].A;
-      C.val.fill(0); C.diag.fill(0);
-      for (let i = 0; i < A.n; i++) {
-        const I = agg![i];
-        if (I < 0) continue;
-        C.diag[I] += A.diag[i];
-        for (let k = A.ptr[i]; k < A.ptr[i + 1]; k++) {
-          const t = map![k];
-          if (t >= 0) C.val[t] += A.val[k]; else if (t === -2) C.diag[I] += A.val[k];
-        }
-      }
+      const { A, map, kp, kids } = this.levels[l], C = this.levels[l + 1].A;
+      this.team.run(REFRESH, C.n, [kp!, kids!, A.ptr, A.val, A.diag, map!, C.ptr, C.val, C.diag]);
     }
   }
 
@@ -149,56 +267,34 @@ export class Multigrid {
     x.set(this.levels[0].x);
   }
 
+  private sweep(L: Level, back: boolean) {
+    const A = L.A, nc = L.cp.length - 1;
+    for (let t = 0; t < nc; t++) {
+      const c = back ? nc - 1 - t : t;
+      this.team.run(GSC, L.cp[c + 1] - L.cp[c], [A.ptr, A.col, A.val, A.diag, L.x, L.b, L.ord], [L.cp[c]]);
+    }
+  }
+
   private cycle(l: number) {
-    const L = this.levels[l], A = L.A, x = L.x, b = L.b;
+    const L = this.levels[l], A = L.A, x = L.x, b = L.b, team = this.team;
     x.fill(0);
     if (l === this.levels.length - 1) {
-      for (let s = 0; s < 30; s++) { sweep(L, false); sweep(L, true); }
+      for (let s = 0; s < 30; s++) { this.sweep(L, false); this.sweep(L, true); }
       return;
     }
-    sweep(L, false);
-    if (L.k) L.k.fres(A.n, A.ptr.byteOffset, A.col.byteOffset, A.val.byteOffset, A.diag.byteOffset, x.byteOffset, b.byteOffset, L.r.byteOffset);
-    else residual(A, x, b, L.r);
-    const C = this.levels[l + 1], agg = L.agg!;
-    C.b.fill(0);
-    for (let i = 0; i < A.n; i++) if (agg[i] >= 0) C.b[agg[i]] += L.r[i];
+    this.sweep(L, false);
+    team.run(RES, A.n, [A.ptr, A.col, A.val, A.diag, x, b, L.r]);
+    const C = this.levels[l + 1];
+    team.run(RESTRICT, C.A.n, [L.kp!, L.kids!, L.r, C.b]);
     this.cycle(l + 1);
-    const w = Multigrid.overCorrect;
-    for (let i = 0; i < A.n; i++) if (agg[i] >= 0) x[i] += w * C.x[agg[i]];
-    sweep(L, true);
+    team.run(PROLONG, A.n, [L.agg!, x, C.x], [], [Multigrid.overCorrect]);
+    this.sweep(L, true);
   }
 
-  /** y = A x for the first level's matrix. */
+  /** y = A x for the first level's matrix (x, y: the team's); returns x·y. */
   mul(x: Float64Array, y: Float64Array) {
-    const L = this.levels[0], A = L.A;
-    if (L.k && x.buffer === L.k.memory.buffer && y.buffer === x.buffer) L.k.fmul(A.n, A.ptr.byteOffset, A.col.byteOffset, A.val.byteOffset, A.diag.byteOffset, x.byteOffset, y.byteOffset);
-    else mulSym(A, x, y);
-  }
-}
-
-function sweep(L: Level, back: boolean) {
-  const A = L.A;
-  if (L.k) L.k.fgs(A.n, A.ptr.byteOffset, A.col.byteOffset, A.val.byteOffset, A.diag.byteOffset, L.x.byteOffset, L.b.byteOffset, back ? 1 : 0);
-  else gs(A, L.x, L.b, back);
-}
-
-function gs(A: SparseSym, x: Float64Array, b: Float64Array, back: boolean) {
-  const n = A.n, { ptr, col, val, diag } = A;
-  for (let t = 0; t < n; t++) {
-    const i = back ? n - 1 - t : t, d = diag[i];
-    if (!d) continue;
-    let s = b[i];
-    for (let k = ptr[i]; k < ptr[i + 1]; k++) s -= val[k] * x[col[k]];
-    x[i] = s / d;
-  }
-}
-
-function residual(A: SparseSym, x: Float64Array, b: Float64Array, r: Float64Array) {
-  const n = A.n, { ptr, col, val, diag } = A;
-  for (let i = 0; i < n; i++) {
-    let s = b[i] - diag[i] * x[i];
-    for (let k = ptr[i]; k < ptr[i + 1]; k++) s -= val[k] * x[col[k]];
-    r[i] = s;
+    const A = this.levels[0].A;
+    return this.team.run(MUL, A.n, [A.ptr, A.col, A.val, A.diag, x, y]);
   }
 }
 
@@ -212,12 +308,12 @@ export function mulSym(A: SparseSym, x: Float64Array, y: Float64Array) {
 }
 
 /**
- * Conjugate gradients with the multigrid preconditioner. `active` = rows taking part (diag ≠ 0); with `singular`
- * (no fixed pressure anywhere) b's mean is taken out first and x's mean after. Returns the iterations. A must be
- * the matrix M was built on.
+ * Conjugate gradients with the multigrid preconditioner (b and x: the team's arrays). Rows with a zero diagonal
+ * take no part; with `singular` (no fixed pressure anywhere) b's mean is taken out first and x's mean after.
+ * Returns the iterations. A must be the matrix M was built on.
  */
-export function mgcg(A: SparseSym, M: Multigrid, b: Float64Array, x: Float64Array, singular: boolean, tol: number, maxIt: number, arena: Arena = plainArena) {
-  const n = A.n, w = M.work ??= [arena.f64(n), arena.f64(n), arena.f64(n), arena.f64(n)], [r, z, d, q] = w;
+export function mgcg(A: SparseSym, M: Multigrid, b: Float64Array, x: Float64Array, singular: boolean, tol: number, maxIt: number) {
+  const n = A.n, team = M.team, w = M.work ??= [team.f64(n), team.f64(n), team.f64(n), team.f64(n)], [r, z, d, q] = w;
   const demean = (v: Float64Array) => {
     let s = 0, k = 0;
     for (let i = 0; i < n; i++) if (A.diag[i]) { s += v[i]; k++; }
@@ -226,31 +322,24 @@ export function mgcg(A: SparseSym, M: Multigrid, b: Float64Array, x: Float64Arra
   };
   if (singular) demean(b);
   x.fill(0);
-  let bn = 0;
-  for (let i = 0; i < n; i++) { r[i] = b[i]; bn += b[i] * b[i]; }
-  bn = Math.sqrt(bn);
+  const bn = Math.sqrt(team.run(CG_START, n, [b, r]));
   if (bn === 0) return 0;
   M.apply(r, z);
   if (singular) demean(z);
-  let rz = 0;
-  for (let i = 0; i < n; i++) { d[i] = z[i]; rz += r[i] * z[i]; }
+  let rz = team.run(CG_FIRST, n, [z, d, r]);
   let it = 0;
   for (; it < maxIt; it++) {
-    M.mul(d, q);
-    let dq = 0;
-    for (let i = 0; i < n; i++) dq += d[i] * q[i];
+    const dq = M.mul(d, q);
     if (!(dq > 0)) break;
     const al = rz / dq;
-    let rn = 0;
-    for (let i = 0; i < n; i++) { x[i] += al * d[i]; r[i] -= al * q[i]; rn += r[i] * r[i]; }
+    const rn = team.run(CG_STEP, n, [x, d, r, q], [], [al]);
     if (Math.sqrt(rn) <= tol * bn) { it++; break; }
     M.apply(r, z);
     if (singular) demean(z);
-    let rz2 = 0;
-    for (let i = 0; i < n; i++) rz2 += r[i] * z[i];
+    const rz2 = team.run(DOT, n, [r, z]);
     const be = rz2 / rz;
     rz = rz2;
-    for (let i = 0; i < n; i++) d[i] = z[i] + be * d[i];
+    team.run(CG_DIR, n, [d, z], [], [be]);
   }
   if (singular) demean(x);
   return it;
