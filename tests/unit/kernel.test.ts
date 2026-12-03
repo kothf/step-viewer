@@ -88,6 +88,26 @@ test("revolve a ring (AT-P1-8)", async () => {
   assert.ok(mesh.index.array.length > 0);
 });
 
+test("revolve and revolved surface about a line of another sketch, std and axis refs (Andrey 2026-12-03)", async () => {
+  const m = new Modeller(await occ());
+  const s = rect("r", 35, 10, 10, 20, { std: "XZ" });
+  const a: SketchFeature = { id: "a", type: "sketch", name: "a", plane: { std: "XZ" }, rels: [], dims: [], ents: [
+    { id: "a0", t: "point", x: 0, y: -10 }, { id: "a1", t: "point", x: 0, y: 50 }, { id: "al", t: "line", a: "a0", b: "a1" }] };
+  const ring = Math.PI * (40 * 40 - 30 * 30) * 20;
+  const rev = (axisRef: object): Feature => ({ id: "f1", type: "revolve", name: "Revolve1", sketch: "r", op: "boss", axis: "", axisRef, angle: { v: Math.PI * 2 } } as Feature);
+  close(run(m, doc([s, a, rev({ sk: { sketch: "a", ent: "al" } })])).props!.volume, ring);
+  close(run(m, doc([s, a, rev({ std: "Z" })])).props!.volume, ring);
+  // A line gone from its sketch: an error, not a crash.
+  const bad = m.evaluate(doc([s, a, rev({ sk: { sketch: "a", ent: "gone" } })]));
+  assert.ok(bad.statuses.some(x => !x.ok && /axis line/.test(x.message ?? "")), JSON.stringify(bad.statuses));
+  // Revolved surface of an open line about the other sketch's line.
+  const ln: SketchFeature = { id: "l", type: "sketch", name: "l", plane: { std: "XZ" }, rels: [], dims: [], ents: [
+    { id: "b0", t: "point", x: 10, y: 0 }, { id: "b1", t: "point", x: 10, y: 20 }, { id: "bl", t: "line", a: "b0", b: "b1" }] };
+  const rs: Feature = { id: "f2", type: "revsurf", name: "Surface-Revolve1", sketch: "l", axis: "", axisRef: { sk: { sketch: "a", ent: "al" } }, angle: { v: 2 * Math.PI } } as Feature;
+  const r = run(m, doc([ln, a, rs]));
+  close(m.props(r.sheets as never).area, 2 * Math.PI * 10 * 20, 1e-6);
+});
+
 test("revolve about a profile line on the axis; holes on a revolved web go into the material (exam bugs 15, 18)", async () => {
   const m = new Modeller(await occ());
   // A closed profile whose bottom line lies on the axis (sketch x on world X): Ø20 x 10 then Ø12 x 10.

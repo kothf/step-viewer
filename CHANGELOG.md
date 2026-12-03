@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.805.0] - 2026-12-03
+## [1.806.0] - 2026-12-03
 
 ### Fixed
 
@@ -15,6 +15,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Hands-on large model checks (`tests/human/large.mjs`, test files from `tests/fixtures/big/make-big.ts`): open time, memory, turning and Smart measure on 2000 solids and on a plate with 2500 counterbored holes, the engine assembly and its drawing, and memory after closing.
+
+## [1.805.0] - 2026-12-03
+
+### Fixed
+
+- **Revolve**: the sketches disappeared while the Revolve was open, and the axis had to be a line of the profile sketch itself. A line drawn on its own in another sketch could not be picked. Now the profile sketch and any sketch the feature uses stay drawn (highlighted) while it is open, construction lines dashed. The axis can be:
+  - a line of the profile sketch;
+  - a line of another sketch;
+  - a straight edge;
+  - an axis feature;
+  - X, Y or Z.
+
+  Pick it from the Axis list (grouped by sketch) or click it in the view, where it is drawn as an orange dashed line. When an earlier sketch holds only a line, the Revolve takes it as the axis at once. The same goes for **Revolved Surface**.
+- Editing any feature (Extrude, Sweep, Loft, Rib…) hid the sketches it uses; they now stay drawn while it is open.
+
+### Added
+
+- While an **Extrude** or **Revolve** is open, clicking a sketch in the view makes it the profile, and clicking a lone line makes it the axis. In the tree, clicking a sketch holding only a line sets the Revolve's axis instead of replacing the profile.
+- **Linear** and **circular patterns** take a line of a sketch as their direction or axis.
 
 ## [1.804.0] - 2026-12-03
 
@@ -5458,7 +5477,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.805.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.806.0...HEAD
+[1.806.0]: https://github.com/kothf/step-viewer/compare/v1.805.0...v1.806.0
 [1.805.0]: https://github.com/kothf/step-viewer/compare/v1.804.0...v1.805.0
 [1.804.0]: https://github.com/kothf/step-viewer/compare/v1.803.0...v1.804.0
 [1.803.0]: https://github.com/kothf/step-viewer/compare/v1.802.0...v1.803.0

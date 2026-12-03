@@ -20735,6 +20735,40 @@ try {
       `model 1.785: a thin extrude of an open line is a 30 × 2 × 10 wall, and Extrude on an open chain starts with Thin on (${JSON.stringify({ wall, auto })})`);
     await ctx.close();
   }
+  if (inShard(2)) {
+    // model 1.805: Revolve about a line drawn alone in another sketch; both sketches stay drawn; Extrude takes a sketch clicked in the view.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const rp = await ctx.newPage();
+    rp.on("pageerror", e => errors.push(e.message));
+    rp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await rp.goto(`${origin}/index.html?debug`);
+    await rp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await rp.goto(`${origin}/index.html?debug`);
+    await rp.waitForFunction(() => window.__sv);
+    await rp.click("#new-part");
+    await rp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    const settle = async () => { await rp.waitForTimeout(150); await rp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last(), null, { timeout: 120000 }); };
+    await rp.evaluate(() => window.__sv.model.store.change("Part", doc => {
+      const pt = (id, x, y) => ({ id, t: "point", x, y }), ln = (id, a, b) => ({ id, t: "line", a, b });
+      doc.features.push({ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XZ" }, rels: [], dims: [], ents: [pt("a", 30, 0), pt("b", 40, 0), pt("c", 40, 20), pt("d", 30, 20), ln("l1", "a", "b"), ln("l2", "b", "c"), ln("l3", "c", "d"), ln("l4", "d", "a")] },
+        { id: "ax", type: "sketch", name: "Sketch2", plane: { std: "XZ" }, rels: [], dims: [], ents: [pt("p", 0, -10), pt("q", 0, 30), ln("al", "p", "q")] });
+    }));
+    await settle();
+    await rp.click('#mc-tree .ft-row[data-id="s"]');
+    await rp.click('#mc-tools [data-c="revolve"]');
+    await rp.waitForTimeout(500);
+    const open = await rp.evaluate(() => {
+      const m = window.__sv.model.mode();
+      return { sketch: m.draft?.sketch, axis: m.draft?.axis, ref: m.draft?.axisRef, opts: [...document.querySelectorAll('#mc-pm select[data-k="axis"] option')].map(o => o.value) };
+    });
+    await rp.click("#mc-ok");
+    await settle();
+    const rv = await rp.evaluate(() => ({ v: window.__sv.model.last().props?.volume, ok: window.__sv.model.last().statuses.every(s => s.ok), feat: window.__sv.model.store.doc.features.find(f => f.type === "revolve") }));
+    check(open.sketch === "s" && open.axis === "" && open.ref?.sk?.sketch === "ax" && open.opts.includes("sk:ax:al") && open.opts.includes("std:Z")
+      && rv.ok && Math.abs(rv.v - Math.PI * (1600 - 900) * 20) < 1 && rv.feat?.axisRef?.sk?.ent === "al",
+      `model 1.805: Revolve takes the line drawn alone in Sketch2 as its axis, the Axis list offers it, and the ring has the right volume (${JSON.stringify({ open, v: rv.v, ok: rv.ok })})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;
