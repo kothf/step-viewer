@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.809.0] - 2026-12-03
+## [1.810.0] - 2026-12-03
 
 ### Fixed
 
@@ -15,6 +15,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Tests
 
 - `tests/human/russian.mjs`: opens the start screen, File menu, Help, Settings, every part command and flyout item, the sketch tab, the structural and thermal commands, the assembly tools and a drawing in Russian and lists English text left on screen (report `russian-left.md`). Brand and standard names (McMaster-Carr, ASME) are allowed.
+
+## [1.809.0] - 2026-12-03
+
+### Added
+
+- Flow analysis (solver only, not in the app yet): the turbulent backward-facing steps are now checked against OpenFOAM with the same k-ω SST model (`bench/flowstep-openfoam.sh`). Our reattachment lengths are within 3 % (Re 5,100) and 4 % (Re 36,000, finest grid) of OpenFOAM's; the 20 % gap to the measurement at Re 5,100 is the model's own.
+
+### Changed
+
+- Flow analysis: the pressure solver groups cells along their strongest links on stretched grids, a third fewer steps per solve there.
+- Flow analysis: the pressure solver keeps its coarse grids for the whole solve instead of making them again every iteration (a 100,000-cell case went from 0.20 to 0.13 s per iteration). Its sparse loops also exist in Rust / WebAssembly with the same results bit for bit; on one thread they are no faster than the TypeScript ones, they are there so the solver's arrays can be shared between threads next.
 
 ## [1.808.0] - 2026-12-03
 
@@ -5507,7 +5518,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.809.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.810.0...HEAD
+[1.810.0]: https://github.com/kothf/step-viewer/compare/v1.809.0...v1.810.0
 [1.809.0]: https://github.com/kothf/step-viewer/compare/v1.808.0...v1.809.0
 [1.808.0]: https://github.com/kothf/step-viewer/compare/v1.807.0...v1.808.0
 [1.807.0]: https://github.com/kothf/step-viewer/compare/v1.806.0...v1.807.0

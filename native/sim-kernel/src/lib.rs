@@ -450,3 +450,49 @@ pub unsafe extern "C" fn tmeasure(sam: *const f64, n: usize, cx: f64, cy: f64, c
     }
     for a in 0..nb { for b in 0..a { t[b * nb + a] = t[a * nb + b]; } }
 }
+
+// ---- Flow analysis (src/flow/amg.ts): the pressure solver's loops over a sparse matrix by rows. An instance of
+// its own serves the flow solver; its arrays live in this module's memory (src/flow/kernel.ts hands out the places),
+// so nothing is copied per call. The same operations in the same order as the TypeScript loops.
+
+/// One Gauss-Seidel sweep of amg.ts `gs`, forward or backward; rows with a zero diagonal are left alone.
+#[unsafe(export_name = "fgs")]
+pub unsafe extern "C" fn fgs(n: usize, ptr: *const i32, col: *const i32, val: *const f64, diag: *const f64, x: *mut f64, b: *const f64, back: i32) {
+    unsafe {
+        for t in 0..n {
+            let i = if back != 0 { n - 1 - t } else { t };
+            let d = *diag.add(i);
+            if d == 0.0 { continue; }
+            let mut s = *b.add(i);
+            let (k0, k1) = (*ptr.add(i) as usize, *ptr.add(i + 1) as usize);
+            for k in k0..k1 { s -= *val.add(k) * *x.add(*col.add(k) as usize); }
+            *x.add(i) = s / d;
+        }
+    }
+}
+
+/// r = b − A x as amg.ts `residual`.
+#[unsafe(export_name = "fres")]
+pub unsafe extern "C" fn fres(n: usize, ptr: *const i32, col: *const i32, val: *const f64, diag: *const f64, x: *const f64, b: *const f64, r: *mut f64) {
+    unsafe {
+        for i in 0..n {
+            let mut s = *b.add(i) - *diag.add(i) * *x.add(i);
+            let (k0, k1) = (*ptr.add(i) as usize, *ptr.add(i + 1) as usize);
+            for k in k0..k1 { s -= *val.add(k) * *x.add(*col.add(k) as usize); }
+            *r.add(i) = s;
+        }
+    }
+}
+
+/// y = A x as amg.ts `mulSym`.
+#[unsafe(export_name = "fmul")]
+pub unsafe extern "C" fn fmul(n: usize, ptr: *const i32, col: *const i32, val: *const f64, diag: *const f64, x: *const f64, y: *mut f64) {
+    unsafe {
+        for i in 0..n {
+            let mut s = *diag.add(i) * *x.add(i);
+            let (k0, k1) = (*ptr.add(i) as usize, *ptr.add(i + 1) as usize);
+            for k in k0..k1 { s += *val.add(k) * *x.add(*col.add(k) as usize); }
+            *y.add(i) = s;
+        }
+    }
+}
