@@ -61,6 +61,8 @@ export interface FlowMesh {
   bopp: Uint8Array;
   /** Wall inside a cell: area (m², 0 = none), unit normal out of the fluid, distance from the cell centre. */
   wallA: Float64Array; wallN: Float64Array; wallD: Float64Array;
+  /** Cut cells whose centre is at or behind the wall: the cell a point `wallH` off the wall lies in (−1 = none) and that point less the cell's centre. */
+  wallP: Int32Array; wallR: Float64Array; wallH: Float64Array;
   /** True when some faces join cells of different sizes. */
   hanging: boolean;
   /** Cell to cell links: neighbours of cell c are `adj[ptr[c] .. ptr[c + 1])`; a face's two slots in `adj`. */
@@ -75,6 +77,8 @@ const M = 16384;
 const key = (l: number, i: number, j: number, k: number) => (((l + 1) * M + i) * M + j) * M + k;
 
 /** Builds the grid. */
+/** A cut cell whose centre is nearer the wall than this share of its size takes its wall shear from a point this far off the wall. */
+const PROBE_NEAR = 0.25, PROBE_OFF = 0.8;
 export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
   const two: [boolean, boolean, boolean] = [box.n[0] > 1, box.n[1] > 1, box.n[2] > 1];
   const fluid = opt.fluid, kS = opt.k ?? 8, maxLevel = opt.maxLevel ?? opt.wallLevel ?? 0, wallLevel = Math.min(opt.wallLevel ?? 0, maxLevel);
@@ -239,7 +243,7 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     fro: new Float64Array(0), frn: new Float64Array(0), fskew: new Uint8Array(0), skew: new Int32Array(0), skewAt: new Int32Array(0),
     nb: 0, bcell: new Int32Array(0), bpatch: new Int32Array(0), baxis: new Uint8Array(0), bsign: new Int8Array(0), bA: new Float64Array(0), bd: new Float64Array(0), bx: new Float64Array(0),
     bopp: new Uint8Array(0),
-    wallA: new Float64Array(nc), wallN: new Float64Array(3 * nc), wallD: new Float64Array(nc),
+    wallA: new Float64Array(nc), wallN: new Float64Array(3 * nc), wallD: new Float64Array(nc), wallP: new Int32Array(nc).fill(-1), wallR: new Float64Array(3 * nc), wallH: new Float64Array(nc),
     hanging: false, ptr: new Int32Array(nc + 1), adj: new Int32Array(0), fso: new Int32Array(0), fsn: new Int32Array(0),
     agg: new Int32Array(nc), nagg: 0, index: new Map(),
   };
@@ -316,7 +320,7 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
   }
   // Walls: the open faces' area vectors and the wall's add up to zero.
   if (fluid) {
-    const back = new Int32Array(nc);
+    const back = new Int32Array(nc), probes: number[] = [];
     for (let c = 0; c < N; c++) if (id[c] >= 0) back[id[c]] = c;
     for (let n = 0; n < nc; n++) {
       const w0 = wall[3 * n], w1 = wall[3 * n + 1], w2 = wall[3 * n + 2], area = Math.hypot(w0, w1, w2);
@@ -342,6 +346,15 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
       const t = 0.5 * (lo + hi);
       const d = (from[0] + nx * t - m.cx[3 * n]) * nx + (from[1] + ny * t - m.cx[3 * n + 1]) * ny + (from[2] + nz * t - m.cx[3 * n + 2]) * nz;
       m.wallD[n] = Math.max(d, 0.05 * hmin);
+      if (d < PROBE_NEAR * hmin) probes.push(n, from[0] + nx * t, from[1] + ny * t, from[2] + nz * t, hmin);
+    }
+    for (let i = 0; i < probes.length; i += 5) {
+      const n = probes[i], h = PROBE_OFF * probes[i + 4];
+      const x = probes[i + 1] - h * m.wallN[3 * n], y = probes[i + 2] - h * m.wallN[3 * n + 1], z = probes[i + 3] - h * m.wallN[3 * n + 2];
+      const c = cellAt(m, x, y, z);
+      if (c < 0 || c === n) continue;
+      m.wallP[n] = c; m.wallH[n] = h;
+      m.wallR[3 * n] = x - m.cx[3 * c]; m.wallR[3 * n + 1] = y - m.cx[3 * c + 1]; m.wallR[3 * n + 2] = z - m.cx[3 * c + 2];
     }
   }
   return m;
