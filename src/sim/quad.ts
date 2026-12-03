@@ -353,6 +353,35 @@ export function triangleGauss(a: ArrayLike<number>, b: ArrayLike<number>, c: Arr
   }
 }
 
+/**
+ * A sliver triangle (the facet of a bore or a rounded edge, far narrower than a cell): `n` Gauss points along its
+ * longest edge, `m` across to the third corner (weight 1 − t). Polynomials along the edge are integrated as the
+ * full n × n rule does; across, the triangle is so narrow that `m` points leave an error of its width over the
+ * cell size to the power 2m − 1.
+ */
+export function sliverGauss(a: ArrayLike<number>, b: ArrayLike<number>, c: ArrayLike<number>, n: number, m: number, out: Points) {
+  const V = [a, b, c], L = [0, 1, 2].map(i => { const p = V[i], q = V[(i + 1) % 3]; return Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]); });
+  const k = L[0] >= L[1] && L[0] >= L[2] ? 0 : L[1] >= L[2] ? 1 : 2, p = V[k], q = V[(k + 1) % 3], r = V[(k + 2) % 3];
+  const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2], vx = r[0] - p[0], vy = r[1] - p[1], vz = r[2] - p[2];
+  const a2 = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  if (a2 === 0) return;
+  const gs = gauss(n), gt = gauss(m);
+  for (let j = 0; j < m; j++) {
+    const t = (1 + gt.x[j]) / 2, wt = (gt.w[j] / 2) * (1 - t);
+    for (let i = 0; i < n; i++) {
+      const s = (1 + gs.x[i]) / 2, ws = gs.w[i] / 2, f = 1 - t;
+      out.push(p[0] + f * s * ux + t * vx, p[1] + f * s * uy + t * vy, p[2] + f * s * uz + t * vz, a2 * ws * wt);
+    }
+  }
+}
+/** The width of a triangle (its least height) over `h`. */
+function sliverWidth(a: ArrayLike<number>, b: ArrayLike<number>, c: ArrayLike<number>, h: number): number {
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+  const a2 = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  const L = Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz), Math.hypot(c[0] - b[0], c[1] - b[1], c[2] - b[2]));
+  return L > 0 ? a2 / L / h : 0;
+}
+
 /** Symmetric rules on a triangle (Dunavant): per degree the points as barycentric (s, t) and weight, weights summing to 1. */
 const TRI_RULES: (Float64Array | null)[] = (() => {
   const orbit = (out: number[], a: number, w: number) => { const b = 1 - 2 * a; out.push(a, a, w, b, a, w, a, b, w); };
@@ -426,7 +455,7 @@ export function smallTriangleDegrees(tris: ArrayLike<number>, h: number): Uint8A
   return out;
 }
 
-export function gridTrianglePoints(tris: ArrayLike<number>, lo: number[], h: number, n: number, degAt?: (t: number, x: number, y: number, z: number) => number, small?: Uint8Array): { pts: Points; tri: Int32Array } {
+export function gridTrianglePoints(tris: ArrayLike<number>, lo: number[], h: number, n: number, degAt?: (t: number, x: number, y: number, z: number) => number, small?: Uint8Array, slivers = false): { pts: Points; tri: Int32Array } {
   const pts = new Points();
   const tri: number[] = [];
   const nt = tris.length / 9;
@@ -465,7 +494,12 @@ export function gridTrianglePoints(tris: ArrayLike<number>, lo: number[], h: num
       for (let i = 1; i + 1 < P.length; i++) {
       const before = pts.n;
       if (degAt || few) triangleRule(P[0], P[i], P[i + 1], deg, pts);
-      else triangleGauss(P[0], P[i], P[i + 1], n, pts);
+      else if (slivers && n > 3) {
+        // with `slivers`: a piece narrower than h / 8 takes 3 points across (2 under h / 32), the full rule along
+        const wd = sliverWidth(P[0], P[i], P[i + 1], h);
+        if (wd < 1 / 8) sliverGauss(P[0], P[i], P[i + 1], n, wd < 1 / 32 ? 2 : 3, pts);
+        else triangleGauss(P[0], P[i], P[i + 1], n, pts);
+      } else triangleGauss(P[0], P[i], P[i + 1], n, pts);
       for (let k = before; k < pts.n; k++) tri.push(t);
       }
     }

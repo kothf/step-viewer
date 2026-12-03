@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.797.0] - 2026-12-03
+
+### Fixed
+
+- A heated part held on a face showed a reaction force where there is none: a bar held at one end and warmed by 100 °C read about 126 kN at its support instead of 0. The reaction now takes the thermal part of the stress into account, as the stresses already did.
+
+### Changed
+
+- Assemblies solve faster where round faces meet: the joints between bodies sum half of each symmetric block and put fewer points on the long thin facets of a bore. A pin bonded in a lug solves in 91 s instead of 237 s, with the same results.
+- Assemblies, their modes and thermal stress in assemblies are now checked against CalculiX (docs/structural-validation.md): displacements and peak stresses within 1.4 %, frequencies within 1.4 %.
+
 ## [1.796.0] - 2026-12-01
 
 ### Changed
@@ -5383,7 +5394,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.796.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.797.0...HEAD
+[1.797.0]: https://github.com/kothf/step-viewer/compare/v1.796.0...v1.797.0
 [1.796.0]: https://github.com/kothf/step-viewer/compare/v1.795.0...v1.796.0
 [1.795.0]: https://github.com/kothf/step-viewer/compare/v1.794.0...v1.795.0
 [1.794.0]: https://github.com/kothf/step-viewer/compare/v1.793.0...v1.794.0
