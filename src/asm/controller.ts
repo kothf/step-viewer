@@ -9,7 +9,7 @@ import { MATE_LABEL, mateName } from "./mateName";
 import type { NamedView } from "../model/types";
 import * as THREE from "three";
 import { penetrates } from "./clash";
-import { ModelKernel, type ImportedBody } from "../model/kernelClient";
+import { KERNEL_OFFLINE_TEXT, kernelOffline, ModelKernel, type ImportedBody } from "../model/kernelClient";
 import type { ModelSnap } from "../drawing/drawing.worker";
 import { newPart, uid } from "../model/doc";
 import { PART_EXT, toJson, unpackPart } from "../model/file";
@@ -211,7 +211,7 @@ export class AsmController {
 
   constructor(private host: AsmHost, occtBase: string) {
     this.kernel = new ModelKernel(occtBase);
-    this.kernel.onCrash = () => toast(t("The geometry kernel stopped; it was restarted."), "warn");
+    this.kernel.onCrash = msg => toast(kernelOffline(msg) ? t(KERNEL_OFFLINE_TEXT) : t("The geometry kernel stopped; it was restarted."), "warn");
     this.bindDom();
     host.viewer.scene.add(this.overlay);
     host.viewer.scene.add(this.toolGhost);

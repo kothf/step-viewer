@@ -39,8 +39,27 @@ self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(u => new Request(at(u), { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
+// Older copies: a tab still running the version before keeps loading its own files (workers, the PDF
+// writer, …) from its copy, so the copy just before this one stays while more than one window is open;
+// it goes once a single window is left (a reload or a new start loads this version). Never more than two.
+const prune = () => self.clients.matchAll({ type: "window" }).then(ws => caches.keys().then(ks => {
+  const old = ks.filter(k => k.startsWith("mobiuscad-") && k !== CACHE);
+  const keep = ws.length > 1 ? old.slice(-1) : [];
+  return Promise.all(old.filter(k => !keep.includes(k)).map(k => caches.delete(k)));
+}));
+
 self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("mobiuscad-") && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(prune().then(() => self.clients.claim()));
+});
+
+const mine = key => caches.open(CACHE).then(c => c.match(key));
+
+// The full OpenCASCADE build is not in the install list (50 MB, only for modelling and exact geometry). The page
+// asks for it once it has started, so modelling works offline after one visit, not only after a model was built online.
+const FULL = "occt/opencascade.full.wasm";
+self.addEventListener("message", e => {
+  if (e.data !== "kernel") return;
+  e.waitUntil(caches.open(CACHE).then(c => c.match(at(FULL)).then(hit => hit || c.add(new Request(at(FULL), { cache: "reload" })))).catch(() => {}));
 });
 
 self.addEventListener("fetch", e => {
@@ -55,13 +74,19 @@ self.addEventListener("fetch", e => {
     // The page: network first (new versions show at once), the cached one offline.
     e.respondWith(fetch(req).then(r => {
       if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(at("index.html"), copy)); }
+      e.waitUntil(prune());
       return isolated(r);
-    }).catch(() => caches.match(at("index.html")).then(isolated)));
+    }).catch(() => mine(at("index.html")).then(isolated)));
+    return;
+  }
+  // A file of an older version (a tab opened before the update): from that version's copy while it is kept.
+  if (!own.has(key) && key.startsWith(at("assets/"))) {
+    e.respondWith(caches.match(key).then(hit => hit ? isolated(hit) : fetch(req)));
     return;
   }
   // App files and the OpenCASCADE builds: cache first. Anything else (opened models) goes to the network.
   if (!own.has(key) && !key.startsWith(at("occt/"))) return;
-  e.respondWith(caches.match(key).then(hit => hit || fetch(req).then(r => {
+  e.respondWith(mine(key).then(hit => hit || fetch(req).then(r => {
     if (r.ok && r.status === 200) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(key, copy)); }
     return r;
   })).then(isolated));
