@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - Flow analysis: the pressure solver groups cells along their strongest links on stretched grids, a third fewer steps per solve there.
+- Flow analysis: the pressure solver keeps its coarse grids for the whole solve instead of making them again every iteration (a 100,000-cell case went from 0.20 to 0.13 s per iteration). Its sparse loops also exist in Rust / WebAssembly with the same results bit for bit; on one thread they are no faster than the TypeScript ones, they are there so the solver's arrays can be shared between threads next.
 
 ## [1.806.0] - 2026-12-03
 

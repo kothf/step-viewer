@@ -6,6 +6,7 @@
 // TypeScript; the Rust loops come in the next slices of FL0.
 
 import { Multigrid, mgcg, type SparseSym } from "./amg";
+import { flowArena } from "./kernel";
 import { cellAt, type FlowMesh } from "./mesh";
 import { Sst, type Turbulence } from "./sst";
 
@@ -126,7 +127,9 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const aN = new Float64Array(ptr[nc]), aP = new Float64Array(nc), Dp = new Float64Array(nc);
   const b = [new Float64Array(nc), new Float64Array(nc), new Float64Array(nc)];
   const gp = new Float64Array(3 * nc), gu = [new Float64Array(3 * nc), new Float64Array(3 * nc), new Float64Array(3 * nc)];
-  const pD = new Float64Array(nc), pK = new Float64Array(nf), pB = new Float64Array(nc), pc = new Float64Array(nc);
+  // The pressure matrix and its solver's arrays live in the WebAssembly kernel's memory when there is one.
+  const arena = flowArena(2.5 * (12 * m.ptr[nc] + 16 * nc) + 80 * nc + 65536);
+  const pD = arena.f64(nc), pK = new Float64Array(nf), pB = new Float64Array(nc), pc = new Float64Array(nc);
   // Boundary faces: kind (0 empty, 1 wall, 2 inlet, 3 outlet), given velocity, fixed values.
   const kind = new Uint8Array(nb), ub = new Float64Array(3 * nb);
   const pFix = new Float64Array(nb).fill(NaN), pZero = new Float64Array(nb).fill(NaN);
@@ -147,12 +150,20 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   }
   for (let f = 0; f < nf; f++) flux[f] = rho * fA[f] * (fw[f] * U[fa[f]][fo[f]] + (1 - fw[f]) * U[fa[f]][fn[f]]);
   // The pressure correction's matrix shares the cells' links.
-  const PA: SparseSym = { n: nc, ptr, col: adj, val: new Float64Array(ptr[nc]), diag: pD };
+  const PA: SparseSym = { n: nc, ptr: arena.i32(nc + 1), col: arena.i32(ptr[nc]), val: arena.f64(ptr[nc]), diag: pD };
+  PA.ptr.set(ptr); PA.col.set(adj);
   // The box's 2 × 2 × 2 blocks coarsen every direction alike, which stalls on stretched cells (a long pipe took
   // 70 iterations per pressure solve instead of 6): there the blocks follow the strongest links instead.
   let stretch = 1;
   for (let a = 0; a < 3; a++) for (let q = 0; q < 3; q++) if (m.two[a] && m.two[q]) stretch = Math.max(stretch, m.cs[a] / m.cs[q]);
   const blocks = stretch > 1.5 ? null : { agg: m.agg, n: m.nagg };
+  // One multigrid for the whole solve: its blocks and patterns are those of the first matrix, later matrices only
+  // bring new values.
+  let mg: Multigrid | null = null;
+  const solveP = (singular: boolean, tol: number, maxIt: number) => {
+    if (mg) mg.refresh(); else mg = new Multigrid(PA, (_A, l) => l === 0 ? blocks : null, 64, arena);
+    return mgcg(PA, mg, pB, pc, singular, tol, maxIt, arena);
+  };
   const dot = (g: Float64Array, c: number, r: Float64Array, f: number) => g[3 * c] * r[3 * f] + g[3 * c + 1] * r[3 * f + 1] + g[3 * c + 2] * r[3 * f + 2];
   /** The same without the part along the face's axis. */
   const tan = (g: Float64Array, c: number, r: Float64Array, f: number, a: number) => dot(g, c, r, f) - g[3 * c + a] * r[3 * f + a];
@@ -172,7 +183,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       if (kind[i] === 2) { pB[c] -= bflux[i] / rho; any = any || bflux[i] !== 0; } else if (kind[i] === 3) pD[c] += m.bA[i] / m.bd[i];
     }
     if (any) {
-      mgcg(PA, new Multigrid(PA, (_A, l) => l === 0 ? blocks : null), pB, pc, false, 1e-8, 500);
+      solveP(false, 1e-8, 500);
       for (let f = 0; f < nf; f++) flux[f] = rho * fA[f] / fd[f] * (pc[fo[f]] - pc[fn[f]]);
       for (let i = 0; i < nb; i++) if (kind[i] === 3) bflux[i] = rho * m.bA[i] / m.bd[i] * pc[m.bcell[i]];
       const fix = new Float64Array(nb).fill(NaN);
@@ -299,7 +310,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     }
     let mass = 0;
     for (let c = 0; c < nc; c++) mass += Math.abs(pB[c]);
-    mgcg(PA, new Multigrid(PA, (_A, l) => l === 0 ? blocks : null), pB, pc, !open, set.pTol ?? 0.01, 200);
+    solveP(!open, set.pTol ?? 0.01, 200);
     for (let f = 0; f < nf; f++) flux[f] += pK[f] * (pc[fo[f]] - pc[fn[f]]);
     for (let i = 0; i < nb; i++) if (kind[i] === 3) bflux[i] += rho * m.bA[i] * Dp[m.bcell[i]] / m.bd[i] * pc[m.bcell[i]];
     gradient(m, pc, pZero, undefined, gp);
