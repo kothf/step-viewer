@@ -5,7 +5,7 @@
 // Units: mm, N, MPa (so E in MPa, density in t/mm³).
 
 import { Basis, basisSize } from "./basis";
-import { gauss, gridTrianglePoints, facePoints, fitFacePoints, fitPlanePoints, type Inside } from "./quad";
+import { gauss, gridTrianglePoints, facePoints, fitFacePoints, fitPlanePoints, smallTriangleDegrees, type Inside } from "./quad";
 import { makeGrid, memoryBytes, refit, type Grid } from "./grid";
 import { BlockMatrix, matrixKey } from "./sparse";
 import { BlockCholesky, cholPlan, type CholPlan } from "./blockchol";
@@ -336,6 +336,9 @@ export interface StaticResult {
 /** Unknowns up to which the direct solver is used. */
 export const DIRECT_LIMIT = 6000;
 /** The memory budget of a solve (NFR-SIM-005), bytes. */
+/** Joins between bodies: triangles far smaller than a cell take a lower rule (off = the full rule everywhere, tests). */
+let smallJoins = true;
+export function setSmallJoins(on: boolean) { smallJoins = on; }
 export const MEMORY_LIMIT = 1.5 * 2 ** 30;
 /** What the stiffness matrix of a pass takes, bytes (FR-SOL-020): degree `p`, or each element's own up to `p`. */
 export function staticMemory(grid: Grid, p: number, degrees?: ArrayLike<number> | null): number {
@@ -974,16 +977,38 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   // a sliding joint shares only the motion along this normal (null: all of it)
   let slideN: number[] | null = null;
   // block (rows i, cols j): −½ s_i N_i M_j − ½ s_j N_j M_iᵀ + γ s_i s_j N_i N_j I
-  function pair(K: Float64Array, Ni: Float64Array, Mi: Float64Array, si: number, ni: number, Nj: Float64Array, Mj: Float64Array, sj: number, nj: number, w: number) {
-    const hw = 0.5 * w, gw = gamma * w * si * sj, m = 3 * nj, sn = slideN;
+  // with i = j the block is symmetric, so b ≥ a is made and mirrored (the same values `pair` adds)
+  function pairSym(K: Float64Array, N: Float64Array, M: Float64Array, s: number, n: number, w: number) {
+    const hw = 0.5 * w, gw = gamma * w * s * s, m = 3 * n, sn = slideN;
+    for (let a = 0; a < n; a++) {
+      const na = N[a] * s * hw;
+      for (let b = a; b < n; b++) {
+        const nbv = N[b] * s * hw, pen = gw * N[a] * N[b];
+        for (let c = 0; c < 3; c++) {
+          const row = (3 * a + c) * m + 3 * b, col = 3 * a + c;
+          for (let d = b === a ? c : 0; d < 3; d++) {
+            const v = -na * M[9 * b + c * 3 + d] - nbv * M[9 * a + d * 3 + c] + (sn ? pen * sn[c] * sn[d] : c === d ? pen : 0);
+            K[row + d] += v;
+            if (b !== a || d !== c) K[(3 * b + d) * m + col] += v;
+          }
+        }
+      }
+    }
+  }
+  // the block ab, its transpose added to ba
+  function pairBoth(K: Float64Array, KT: Float64Array, Ni: Float64Array, Mi: Float64Array, si: number, ni: number, Nj: Float64Array, Mj: Float64Array, sj: number, nj: number, w: number) {
+    const hw = 0.5 * w, gw = gamma * w * si * sj, m = 3 * nj, mt = 3 * ni, sn = slideN;
     for (let a = 0; a < ni; a++) {
       const na = Ni[a] * si * hw;
       for (let b = 0; b < nj; b++) {
         const nbv = Nj[b] * sj * hw, pen = gw * Ni[a] * Nj[b];
         for (let c = 0; c < 3; c++) {
-          const row = (3 * a + c) * m + 3 * b;
-          for (let d = 0; d < 3; d++)
-            K[row + d] += -na * Mj[9 * b + c * 3 + d] - nbv * Mi[9 * a + d * 3 + c] + (sn ? pen * sn[c] * sn[d] : c === d ? pen : 0);
+          const row = (3 * a + c) * m + 3 * b, col = 3 * a + c;
+          for (let d = 0; d < 3; d++) {
+            const v = -na * Mj[9 * b + c * 3 + d] - nbv * Mi[9 * a + d * 3 + c] + (sn ? pen * sn[c] * sn[d] : c === d ? pen : 0);
+            K[row + d] += v;
+            KT[(3 * b + d) * mt + col] += v;
+          }
         }
       }
     }
@@ -1041,7 +1066,9 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         if (!apart) near.push(d);
       }
       if (!near.length) continue;
-      const T = doms[a].tris, { pts, tri } = gridTrianglePoints(T, grid.lo, grid.h, tq), nrms = triNormals(T);
+      // triangles far smaller than a cell take a lower symmetric rule (as thermal joins do), sliver facets (a bore's)
+      // fewer points across
+      const T = doms[a].tris, { pts, tri } = gridTrianglePoints(T, grid.lo, grid.h, tq, undefined, smallJoins ? smallTriangleDegrees(T, grid.h) : undefined, smallJoins), nrms = triNormals(T);
       for (let k = 0; k < pts.n; k++) {
         const o = 4 * k, t = tri[k], w = pts.a[o + 3];
         const nrm = [nrms[3 * t], nrms[3 * t + 1], nrms[3 * t + 2]];
@@ -1105,10 +1132,10 @@ export function solveStatic(pb: StaticProblem): StaticResult {
           gamma = gam[rigidD[a] ? eb : ea];
         }
         joins.push(contacts.indexOf(f.c), ea, eb, x, y, z, w, nrm[0], nrm[1], nrm[2], gamma);
-        pair(A.block(ea, ea), bas.v, MA, 1, na, bas.v, MA, 1, na, w);
-        pair(A.block(ea, eb), bas.v, MA, 1, na, bas2.v, MB, -1, nc, w);
-        pair(A.block(eb, ea), bas2.v, MB, -1, nc, bas.v, MA, 1, na, w);
-        pair(A.block(eb, eb), bas2.v, MB, -1, nc, bas2.v, MB, -1, nc, w);
+        // aa and bb are symmetric and ba is ab turned over: each value is made once and put in both places
+        pairSym(A.block(ea, ea), bas.v, MA, 1, na, w);
+        pairBoth(A.block(ea, eb), A.block(eb, ea), bas.v, MA, 1, na, bas2.v, MB, -1, nc, w);
+        pairSym(A.block(eb, eb), bas2.v, MB, -1, nc, w);
         slideN = null;
       }
     }
@@ -1862,7 +1889,16 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   const sn = [0, 0, 0], uu = [0, 0, 0];
   const reactions = pb.fixed.map(s => {
     const R: Reaction = { force: [0, 0, 0], moment: [0, 0, 0] };
+    // with a temperature load σ n holds −β ΔT n too (σ = D ε − β ΔT I): the support's points are gathered first, so
+    // the temperature field is asked once for all of them
+    let dTs: Float64Array | null = null, at = 0;
+    if (betaE && pb.thermo && !s.spring) {
+      const pts: number[] = [];
+      located(s.tris, (_e, px, py, pz) => { pts.push(px, py, pz); });
+      dTs = pts.length ? pb.thermo.field(Float64Array.from(pts), false).t : new Float64Array(0);
+    }
     located(s.tris, (e, px, py, pz, w, nrm) => {
+      const dT = dTs ? dTs[at++] - pb.thermo!.ref : 0;
       const E = grid.elems[e];
       bas.eval(px, py, pz, E.c, E.s);
       setMat(e);
@@ -1885,7 +1921,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         }
       }
       if (s.value) for (let c = 0; c < 3; c++) uu[c] -= s.value[c];
-      for (let c = 0; c < 3; c++) sn[c] -= 2 * gam[e] * uu[c];
+      for (let c = 0; c < 3; c++) sn[c] -= 2 * gam[e] * uu[c] + (dT ? betaE![e] * dT * nrm[c] : 0);
       add(R, px, py, pz, w * (P[0] * sn[0] + P[1] * sn[1] + P[2] * sn[2]), w * (P[3] * sn[0] + P[4] * sn[1] + P[5] * sn[2]), w * (P[6] * sn[0] + P[7] * sn[1] + P[8] * sn[2]));
     });
     // the penalty's pull: −w P u

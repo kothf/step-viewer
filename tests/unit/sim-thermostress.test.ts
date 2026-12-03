@@ -55,8 +55,21 @@ test("thermal stress: a bar held at both ends is pushed by E α ΔT", () => {
   assert.ok(Math.abs(r.vm[1] / sig - 1) < 1e-3, `vm top ${r.vm[1]} for ${sig}`);
   // sideways it is free: it widens by (1 + ν) α ΔT
   assert.ok(Math.abs(r.u[5] / ((1 + nu) * alpha * 100 * T) - 1) < 1e-3, `uz ${r.u[5]}`);
-  // the reactions balance: the two ends push equally and oppositely
+  // the reactions balance: the two ends push equally and oppositely, each by σ times its area
   assert.ok(r.reactions.length >= 2);
+  const fx = r.reactions.slice(0, 2).map(q => q.force[0]);
+  assert.ok(Math.abs(Math.abs(fx[0]) / (sig * B * T) - 1) < 1e-2, `end reaction ${fx[0]} for ${sig * B * T}`);
+  assert.ok(Math.abs(fx[0] + fx[1]) < 1e-3 * sig * B * T, `ends ${fx}`);
+});
+
+test("thermal stress: a bar held at one end and warmed takes no net force from its support", () => {
+  const st = newStudy([]);
+  st.supports.push({ id: "s1", type: "fixed", faces: [{ name: "x0" }] });
+  st.loads.push({ id: "l1", type: "temperature", faces: [], value: { v: 120 }, ref: 20 });
+  const r = run(st, { alpha });
+  // σ = D ε − β ΔT I: before 1.797.0 the reaction left −β ΔT n out and read about β ΔT B T (126 kN here)
+  const f = Math.hypot(...r.reactions[0].force), scale = E * alpha * 100 * B * T;
+  assert.ok(f < 1e-3 * scale, `net reaction ${f} N against ${scale}`);
 });
 
 test("thermal stress: a thermal study's linear field in a free bar stretches it without stress", () => {
