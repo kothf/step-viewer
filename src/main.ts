@@ -103,6 +103,17 @@ document.documentElement.dataset.theme = storage.get("sv:theme") ?? (prefersDark
 startI18n();
 
 const vpEl = $("#viewport");
+// Without WebGL 2 nothing of the app can run: say so and how to turn it on, rather than leave a page that does nothing.
+if (!document.createElement("canvas").getContext("webgl2")) {
+  const box = document.createElement("div");
+  box.id = "no-webgl";
+  box.className = "no-webgl";
+  box.setAttribute("role", "alert");
+  box.innerHTML = `<h2>${esc(t("This browser could not start 3D graphics"))}</h2>`
+    + `<p>${esc(t("MöbiusCAD needs WebGL 2. Turn on hardware acceleration in the browser's settings (Firefox: Settings ▸ General ▸ Performance; Chrome: Settings ▸ System), update the graphics driver, or open MöbiusCAD in another browser."))}</p>`;
+  document.body.appendChild(box);
+  throw new Error("WebGL 2 is not available");
+}
 const viewer = new Viewer(vpEl);
 /** Board thermal maps: a thermal package shown on the model file it belongs to. */
 const thermal = new ThermalMaps({
@@ -309,13 +320,34 @@ $("#app-version").textContent = `v${__APP_VERSION__}`;
       const first = !navigator.serviceWorker.controller;
       // The version in the URL gives every release its own worker URL: a CDN that keeps sw.js for a day
       // (aerocat.tech's Cloudflare did) would otherwise hand out an old worker that precaches old files.
+      // A deploy while this tab is open: the new worker takes over (it keeps this version's files, so the tab
+      // goes on working) and the status bar says a newer version is ready, with Reload. Never reloads by itself.
+      if (!first) navigator.serviceWorker.addEventListener("controllerchange", () => {
+        const v = /[?&]v=([^&]+)/.exec(navigator.serviceWorker.controller?.scriptURL ?? "")?.[1];
+        if (v && v !== __APP_VERSION__) showUpdate(decodeURIComponent(v));
+      });
       navigator.serviceWorker.register(`./sw.js?v=${__APP_VERSION__}`, { updateViaCache: "none" }).then(reg => {
         const w = reg.installing;
         if (first && w) w.addEventListener("statechange", () => { if (w.state === "activated") toast(t("MöbiusCAD now also starts offline in this browser.")); });
+        // keep the modelling kernel for offline use too (not when the browser asks to save data)
+        if (!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) void navigator.serviceWorker.ready.then(r => r.active?.postMessage("kernel"));
       }).catch(() => { /* offline start is a bonus */ });
     });
   }
 }
+/** Status bar line for a newer version that a deploy brought while this tab was open (FR-STO-030). */
+function showUpdate(v: string) {
+  const el = $("#st-update");
+  el.innerHTML = `<span>${esc(t("MöbiusCAD {v} is ready.", { v }))}</span> <button type="button" class="st-link" data-a="upreload">${esc(t("Reload"))}</button>`
+    + `<button type="button" class="st-x" data-a="upx" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button>`;
+  el.title = t("A newer version was published. This tab keeps running {old} until you reload it; save your work first.", { old: __APP_VERSION__ });
+  el.hidden = false;
+}
+$("#st-update").addEventListener("click", e => {
+  const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
+  if (a === "upreload") location.reload();
+  else if (a === "upx") { const el = $("#st-update"); el.hidden = true; el.innerHTML = ""; }
+});
 $(".brand").title = `MöbiusCAD v${__APP_VERSION__}`;
 
 // ---------- state ----------

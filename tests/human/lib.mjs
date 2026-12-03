@@ -1,12 +1,18 @@
 // Human-style test helpers: every action is a real mouse click, drag or key press on the packaged app;
 // window.__sv is only read (to find where things are on screen and to check results).
-import { chromium } from "playwright";
+import { chromium, firefox, webkit } from "playwright";
 export const OUT = process.env.HT_OUT || "/mnt/project-files/gap-tests";
 export const BASE = process.env.HT_URL || "http://localhost:8123";
 export const results = [];
+/** HT_BROWSER = chromium (default) | firefox | webkit: the same scenarios in another engine. */
+export const BROWSER = process.env.HT_BROWSER || "chromium";
+// Firefox has no WebGL headless: run it under a display (xvfb-run) with software GL (LIBGL_ALWAYS_SOFTWARE=1).
+export const launch = () => BROWSER === "firefox" ? firefox.launch({ headless: !process.env.DISPLAY, firefoxUserPrefs: { "webgl.force-enabled": true, "webgl.disable-fail-if-major-performance-caveat": true } })
+  : BROWSER === "webkit" ? webkit.launch({ headless: !process.env.DISPLAY })
+  : chromium.launch({ args: ["--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader"] });
 let shot = 0;
 export async function open(name, query = "") {
-  const browser = await chromium.launch({ args: ["--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader"] });
+  const browser = await launch();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const pg = await ctx.newPage();
   pg.errors = [];

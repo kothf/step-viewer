@@ -4,7 +4,7 @@
 // inches, copy, associative pin after a depth change, status bar, other tools, bounding box.
 import { open, snap, check, finish, makeBlock, idle, clickAt, screenOf, eyeDir } from "./lib.mjs";
 const { browser, pg } = await open("measure");
-await pg.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+await pg.context().grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {}); // not in every engine
 await makeBlock(pg, 100, 60, 20);
 // Two Ø10 holes at x = ±25, cut through from the top face.
 await clickAt(pg, await screenOf(pg, [0, 20, 20]));

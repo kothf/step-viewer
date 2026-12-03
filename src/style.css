@@ -465,7 +465,7 @@ details > :last-child { margin-bottom: 12px; }
 .st-thermal .st-link { background: none; border: 0; padding: 0 2px; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .st-thermal .st-x { background: none; border: 0; padding: 0 4px; color: var(--muted); font: inherit; cursor: pointer; line-height: 1; }
 .st-thermal .st-x:hover { color: var(--text); }
-#app.model .st-thermal, #app.asm .st-thermal, #app.gerber .st-thermal { display: none; }
+#app.model .st-thermal:not(.st-update), #app.asm .st-thermal:not(.st-update), #app.gerber .st-thermal:not(.st-update) { display: none; }
 .st-units { border: 1px solid transparent; background: none; color: var(--text); font: inherit; padding: 1px 6px; border-radius: 4px; cursor: pointer; min-height: 20px; }
 .st-units:hover, .st-units[aria-expanded="true"] { border-color: var(--line); background: var(--panel-2); }
 .st-units-menu { gap: 2px; min-width: 180px; }
@@ -1406,6 +1406,9 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 /* Over a drawing the tabs stay at the bottom of the window. */
 #app.drawing .doc-tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1060; }
 #app.drawing.has-doc-tabs .drw { bottom: 30px; }
+/* a newer version's line shows over a drawing too: at the right of the drawing's own status row */
+#app.drawing #st-update:not([hidden]) { position: fixed; right: 12px; bottom: 0; min-height: 28px; z-index: 1061; background: var(--panel); padding: 0 4px; }
+#app.drawing.has-doc-tabs #st-update:not([hidden]) { bottom: 31px; }
 .pm-hpts .pm-in input { width: 64px; }
 .pm-hpts li > span:first-child { flex: 0 0 auto; min-width: 14px; }
 
@@ -2116,3 +2119,8 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .pm-items li.pm-vr .pm-vr-p input[data-vt] { width: 40px; }
 .sim-printkey { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 .sim-swl { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+
+/* no WebGL 2: the one thing on the page */
+.no-webgl { position: fixed; inset: 0; z-index: 5000; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; padding: 24px 16px; background: var(--bg); color: var(--text); text-align: center; }
+.no-webgl h2 { margin: 0; font-size: 20px; }
+.no-webgl p { margin: 0; max-width: 560px; font-size: 14px; color: var(--muted); line-height: 1.5; }
