@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.813.0] - 2026-12-04
+
+### Changed
+
+- Flow analysis (solver only, not in the app yet): the pressure solver's multigrid visits its coarser levels twice (a W-cycle on levels 1 to 5). A pressure solve of a 548,000-cell turbulent pipe now takes 4 to 7 conjugate gradient steps where it took 14 to 25, and the first one 20 where it took 73; an iteration takes about 0.33 s on four cores, against 0.45 s. Results moved in the last digits.
+
 ## [1.812.0] - 2026-12-03
 
 ### Changed
@@ -5532,7 +5538,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.812.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.813.0...HEAD
+[1.813.0]: https://github.com/kothf/step-viewer/compare/v1.812.0...v1.813.0
 [1.812.0]: https://github.com/kothf/step-viewer/compare/v1.811.0...v1.812.0
 [1.811.0]: https://github.com/kothf/step-viewer/compare/v1.810.0...v1.811.0
 [1.810.0]: https://github.com/kothf/step-viewer/compare/v1.809.0...v1.810.0

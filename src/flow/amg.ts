@@ -214,6 +214,13 @@ const CG_DIR = op("fcgdir", 2, (A, ip, fp, lo, hi) => {
 export class Multigrid {
   /** Coarse corrections are scaled by this: constant prolongation undershoots smooth errors. */
   static overCorrect = 1.8;
+  /**
+   * Visits to the next coarser level from levels 1 to `deep` (2 = a W-cycle there; the first level and the
+   * levels below `deep` go down once): with constant prolongation one visit leaves the smooth error mostly as
+   * it was, and conjugate gradients then needed four times the steps.
+   */
+  static visits = 2;
+  static deep = 5;
   levels: Level[] = [];
   /** `mgcg`'s four vectors, kept between solves. */
   work: Float64Array[] | null = null;
@@ -282,13 +289,15 @@ export class Multigrid {
       for (let s = 0; s < 30; s++) { this.sweep(L, false); this.sweep(L, true); }
       return;
     }
-    this.sweep(L, false);
-    team.run(RES, A.n, [A.ptr, A.col, A.val, A.diag, x, b, L.r]);
-    const C = this.levels[l + 1];
-    team.run(RESTRICT, C.A.n, [L.kp!, L.kids!, L.r, C.b]);
-    this.cycle(l + 1);
-    team.run(PROLONG, A.n, [L.agg!, x, C.x], [], [Multigrid.overCorrect]);
-    this.sweep(L, true);
+    const C = this.levels[l + 1], visits = l >= 1 && l <= Multigrid.deep ? Multigrid.visits : 1;
+    for (let v = 0; v < visits; v++) {
+      this.sweep(L, false);
+      team.run(RES, A.n, [A.ptr, A.col, A.val, A.diag, x, b, L.r]);
+      team.run(RESTRICT, C.A.n, [L.kp!, L.kids!, L.r, C.b]);
+      this.cycle(l + 1);
+      team.run(PROLONG, A.n, [L.agg!, x, C.x], [], [Multigrid.overCorrect]);
+      this.sweep(L, true);
+    }
   }
 
   /** y = A x for the first level's matrix (x, y: the team's); returns x·y. */
