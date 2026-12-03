@@ -69,7 +69,7 @@ async function timedOpen(paths, label, { exact = true, timeout = 600000 } = {}) 
 }
 /** Frames a second while the view turns (software GL, so a floor, not what a GPU gives). */
 async function fps() {
-  const box = await pg.locator("#viewport canvas").first().boundingBox();
+  const box = await pg.locator("#viewport").boundingBox();
   const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
   await pg.evaluate(() => { window.__frames = 0; const f = () => { window.__frames++; window.__raf = requestAnimationFrame(f); }; f(); });
   const t0 = Date.now();
@@ -81,7 +81,7 @@ async function fps() {
 }
 /** Smart measure on the middle of the view: a click gives a readout (seconds until it shows, or null). */
 async function measures() {
-  const box = await pg.locator("#viewport canvas").first().boundingBox();
+  const box = await pg.locator("#viewport").boundingBox();
   await pg.mouse.move(box.x + box.width / 2 - 4, box.y + box.height / 2 - 3);
   await pg.waitForTimeout(500);
   const t0 = Date.now();
