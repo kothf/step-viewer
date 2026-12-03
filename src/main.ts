@@ -762,6 +762,9 @@ function clearModelView() {
   modelSrc = null;
   document.title = "MöbiusCAD";
   setDoc("", "idle");
+  // The status bar spoke of the closed model ("Exact geometry", "1 parts · 6 faces …"): nothing is open now.
+  kernel.clear();
+  $("#st-stats").textContent = "";
   buildTree();
   renderProps();
   $("#empty").hidden = false;
