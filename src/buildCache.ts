@@ -12,10 +12,15 @@
 const DB = "mc-build-cache";
 /** Entries `{ v }` and their bookkeeping `{ size, at }` by key, in two stores so eviction reads only the small one. */
 const DATA = "e", META = "m";
+/**
+ * Devices with more than 4 GB of memory (or that do not say) keep bigger entries: the mesh of a 2000-solid STEP
+ * (2.1 M triangles) is about 180 MB, and missing the cache cost it 70 s of reading on every open.
+ */
+const roomy = (((globalThis as { navigator?: { deviceMemory?: number } }).navigator?.deviceMemory) ?? 8) > 4;
 /** The cache's size before the least recently used entries go (bytes, estimated). */
-export const CACHE_LIMIT = 400 * 1048576;
+export const CACHE_LIMIT = (roomy ? 1024 : 400) * 1048576;
 /** One entry larger than this is not stored. */
-const ENTRY_MAX = 96 * 1048576;
+export const ENTRY_MAX = (roomy ? 320 : 96) * 1048576;
 
 /** Hits, misses and writes so far (for `?debug` and the smoke test). */
 export const cacheStats = { hits: 0, misses: 0, puts: 0, errors: 0 };
@@ -91,7 +96,7 @@ export async function cacheGet<T>(key: string | null): Promise<T | undefined> {
   try {
     const tx = d.transaction([DATA, META], "readwrite");
     const req = tx.objectStore(DATA).get(key);
-    const v = await new Promise<{ v: T } | undefined>(resolve => { req.onsuccess = () => resolve(req.result); req.onerror = () => resolve(undefined); });
+    const v = await new Promise<{ v: T; b?: Blob } | undefined>(resolve => { req.onsuccess = () => resolve(req.result); req.onerror = () => resolve(undefined); });
     if (v) {
       // Used now: it is the last to go.
       const m = tx.objectStore(META), mr = m.get(key);
@@ -99,6 +104,7 @@ export async function cacheGet<T>(key: string | null): Promise<T | undefined> {
     }
     await done(tx);
     if (v) cacheStats.hits++; else cacheStats.misses++;
+    if (v?.b) await fromBlobs(v.v, v.b);
     return v?.v;
   } catch { cacheStats.errors++; return undefined; }
 }
@@ -111,15 +117,68 @@ export async function cachePut(key: string | null, value: unknown): Promise<void
   if (!key) return;
   const size = sizeOf(value);
   if (size > ENTRY_MAX) return;
+  // Taken now, so the caller may transfer or change the arrays as soon as this returns.
+  const entry = size > BLOB_OVER ? toBlobs(value) : { v: value };
   const d = opened ?? await open();
   if (!d) return;
   try {
     const tx = d.transaction([DATA, META], "readwrite");
-    tx.objectStore(DATA).put({ v: value }, key);
+    tx.objectStore(DATA).put(entry, key);
     tx.objectStore(META).put({ size, at: Date.now() }, key);
     if (await done(tx)) cacheStats.puts++;
     await evict(d);
   } catch { cacheStats.errors++; }
+}
+
+/**
+ * Chrome refuses an IndexedDB value whose serialized size passes about 127 MB ("The serialized keys and/or value are
+ * too large"), so a 2000-solid STEP's mesh (160 MB) was never cached; a blob is stored beside the value and does not
+ * count. Entries over this size keep all their typed arrays in one blob (one blob per array would be a file each).
+ */
+const BLOB_OVER = 64 * 1048576, BLOB = "__mcBlob";
+const VIEWS: Record<string, new (b: ArrayBuffer) => ArrayBufferView> = {
+  Float32Array, Float64Array, Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
+};
+const plain = (v: object) => { const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; };
+/** A copy of `v` whose typed arrays are places in the blob `b` (the arrays' bytes, copied now); `v` is left alone. */
+export function toBlobs(v: unknown): { v: unknown; b: Blob } {
+  const bits: ArrayBufferView[] = [];
+  let at = 0;
+  const walk = (x: unknown, depth: number): unknown => {
+    if (x == null || typeof x !== "object" || depth > 12) return x;
+    if (ArrayBuffer.isView(x)) {
+      const t = x.constructor.name;
+      if (!VIEWS[t]) return x;
+      bits.push(x);
+      const r = { [BLOB]: at, t, n: x.byteLength };
+      at += x.byteLength;
+      return r;
+    }
+    if (Array.isArray(x)) return x.map(y => walk(y, depth + 1));
+    if (!plain(x)) return x;
+    const o: Record<string, unknown> = {};
+    for (const k in x as Record<string, unknown>) o[k] = walk((x as Record<string, unknown>)[k], depth + 1);
+    return o;
+  };
+  const out = walk(v, 0);
+  return { v: out, b: new Blob(bits as BlobPart[]) };
+}
+/** Puts the typed arrays `toBlobs` took out back, in place (each on its own buffer, so it may be transferred). */
+export async function fromBlobs(v: unknown, blob: Blob): Promise<void> {
+  const all = await blob.arrayBuffer();
+  const walk = (x: unknown, set: (y: unknown) => void, depth: number) => {
+    if (x == null || typeof x !== "object" || depth > 13 || ArrayBuffer.isView(x)) return;
+    const o = (x as Record<string, unknown>)[BLOB];
+    if (typeof o === "number") {
+      const { t, n } = x as { t: string; n: number };
+      set(new VIEWS[t](all.slice(o, o + n)));
+      return;
+    }
+    if (Array.isArray(x)) { x.forEach((y, i) => walk(y, z => { x[i] = z; }, depth + 1)); return; }
+    if (!plain(x)) return;
+    for (const k in x as Record<string, unknown>) walk((x as Record<string, unknown>)[k], z => { (x as Record<string, unknown>)[k] = z; }, depth + 1);
+  };
+  walk(v, () => {}, 0);
 }
 
 /** Drops one entry (a result found to differ from a fresh build). */

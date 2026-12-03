@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.806.0] - 2026-12-03
+
+### Fixed
+
+- A very large file (a STEP of 2000 solids, 108 MB) opened just as slowly the second time: its built geometry was too big to keep in the disk cache, which the browser refused without a word. Large cache entries now keep their numbers as one binary block, so such a file opens again from the cache in about 7 seconds instead of 80.
+- Closing a large file now gives its memory back: the helpers that read the file and computed its exact geometry kept their memory (more than 2 GB after a 21 MB plate with 2500 holes). They are now restarted when they hold more than 512 MB and have nothing to do.
+
+### Added
+
+- Hands-on large model checks (`tests/human/large.mjs`, test files from `tests/fixtures/big/make-big.ts`): open time, memory, turning and Smart measure on 2000 solids and on a plate with 2500 counterbored holes, the engine assembly and its drawing, and memory after closing.
+
 ## [1.805.0] - 2026-12-03
 
 ### Fixed
@@ -5466,7 +5477,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.805.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.806.0...HEAD
+[1.806.0]: https://github.com/kothf/step-viewer/compare/v1.805.0...v1.806.0
 [1.805.0]: https://github.com/kothf/step-viewer/compare/v1.804.0...v1.805.0
 [1.804.0]: https://github.com/kothf/step-viewer/compare/v1.803.0...v1.804.0
 [1.803.0]: https://github.com/kothf/step-viewer/compare/v1.802.0...v1.803.0

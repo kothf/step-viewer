@@ -15,6 +15,8 @@ export interface MeshRequest {
   meshes: { name: string; pos: Float32Array; idx: Uint32Array | null; color?: number[] }[];
   /** Disk cache key the result is stored under (null: not stored). */
   cacheKey?: string | null;
+  /** The page's number for this request, sent back with `idle`. */
+  id?: number;
 }
 
 /** Loads OpenCASCADE and reads a tiny model while the app is idle, so the first real file opens faster. */
@@ -31,6 +33,8 @@ export interface ImportRequest {
   quality: "draft" | "normal" | "fine";
   /** Disk cache key the result is stored under (null: not stored). */
   cacheKey?: string | null;
+  /** The page's number for this request, sent back with `idle`. */
+  id?: number;
 }
 
 const QUALITY = {
@@ -61,15 +65,17 @@ function prepareCache(key: string | null | undefined) {
   return cacheOpen().catch(() => {});
 }
 
-function finish(parts: PartData[], tree: TreeNode, timing: Record<string, number> = {}, key?: string | null) {
+function finish(parts: PartData[], tree: TreeNode, timing: Record<string, number> = {}, key?: string | null, id?: number) {
   // The cache takes its copy now (the database is open), before the arrays are handed over below.
-  if (key) void cachePut(key, { parts, tree });
+  const put = key ? cachePut(key, { parts, tree }) : Promise.resolve();
   const transfer: Transferable[] = [];
   for (const p of parts) {
     transfer.push(p.positions.buffer, p.normals.buffer, p.index.buffer, p.edgeSegs.buffer);
     if (p.colors) transfer.push(p.colors.buffer);
   }
   post({ type: "done", parts, tree, timing }, transfer);
+  // Stored (or not stored): the page may now replace this worker without cutting the write short.
+  void put.finally(() => post({ type: "idle", heap: timing.heap ?? 0, id }));
 }
 
 async function importMesh(r: MeshRequest) {
@@ -85,7 +91,7 @@ async function importMesh(r: MeshRequest) {
   const tree: TreeNode = n === 1 ? { name: r.name, parts: [0], children: [] }
     : { name: r.name, parts: [], children: parts.map((p, i) => ({ name: p.name, parts: [i], children: [] })) };
   await cache;
-  finish(parts, tree, {}, r.cacheKey);
+  finish(parts, tree, {}, r.cacheKey, r.id);
 }
 
 async function warm(occtBase: string) {
@@ -134,8 +140,10 @@ self.onmessage = async (e: MessageEvent<ImportRequest | MeshRequest | WarmReques
       parts.push(analyzeMesh(res.meshes[i]));
     }
     lap("topology");
+    // WASM memory never shrinks: the page replaces this worker when a big file left it large.
+    timing.heap = occt.HEAPU8?.byteLength ?? 0;
     await cache;
-    finish(parts, convertTree(res.root), timing, cacheKey);
+    finish(parts, convertTree(res.root), timing, cacheKey, e.data.id);
   } catch (err) {
     post({ type: "error", text: err instanceof Error ? err.message : String(err) });
   }
