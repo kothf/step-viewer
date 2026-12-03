@@ -992,7 +992,12 @@ async function openResults(f: File) {
 }
 
 // ---------- loading ----------
-const worker = new ImportWorker();
+let worker = new ImportWorker();
+/**
+ * An import that left OpenCASCADE's WASM memory past this (bytes) replaces the import worker: the memory never
+ * shrinks, and a 108 MB STEP kept about 1.5 GB of it after its tab was closed.
+ */
+const IMPORT_RECYCLE = 512 * 1048576;
 let loadToken = 0;
 // Get OpenCASCADE (≈3 MB compressed) loaded and warmed up while the user picks a file.
 {
@@ -1123,15 +1128,21 @@ async function openFile(file: File) {
 }
 
 /** Runs the import worker on one request; null when it failed (the error is shown). */
+let importSeq = 0;
 function runImport(name: string, msg: unknown, transfer: Transferable[]) {
+  const seq = ++importSeq;
   return new Promise<{ parts: PartData[]; tree: TreeNode; timing?: Record<string, number> }>((resolve, reject) => {
     worker.onmessage = (e: MessageEvent) => {
       const d = e.data;
       if (d.type === "progress") setLoading(true, t(d.text, d.params), d.pct);
       else if (d.type === "done") resolve(d);
+      else if (d.type === "idle") {
+        // only when no later request went to the worker meanwhile
+        if (d.heap > IMPORT_RECYCLE && d.id === seq && seq === importSeq) { worker.terminate(); worker = new ImportWorker(); }
+      }
       else reject(new Error(d.text));
     };
-    worker.postMessage(msg, transfer);
+    worker.postMessage({ ...(msg as object), id: seq }, transfer);
   }).catch(err => { setLoading(false); setDoc(name, "error"); toast(t("Could not open {name}: {err}", { name, err: t(err.message) }), true); return null; });
 }
 
