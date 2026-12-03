@@ -104,7 +104,7 @@ function nearTo(pts: number[], d: number): (x: number, y: number, z: number) => 
 
 const rows: any[] = [];
 for (const c of CASES.filter(c => !only || c.id === only)) {
-  const ps = c.print ? cleanPrint(c.print) : null;
+  const ps = c.print ? cleanPrint({ ...c.print, ...(process.env.SIMVAL_INFILL ? { infill: Number(process.env.SIMVAL_INFILL) } : {}) }) : null;
   let mats = c.solids.map(s => s.mat), shapes = c.solids.map(shapeOf), vols: number[] | null = null;
   if (ps) {
     // the skin as the app's field makes it on a box: walls W, top and bottom solid layers; a hole gets walls too
