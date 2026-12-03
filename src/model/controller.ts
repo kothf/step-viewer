@@ -30,7 +30,7 @@ import { journalDrop, journalList, journalSave, packPart, unpackPart, unpackPart
 import { resultsOf, takeResults } from "../sim/resultsFile";
 import { decodePreview, encodePreview } from "./preview";
 import { snapshotList, snapshotRead, snapshotSave, SNAPSHOT_KEEP } from "./snapshots";
-import { KERNEL_MEMORY, ModelKernel, type Rebuild } from "./kernelClient";
+import { KERNEL_MEMORY, KERNEL_OFFLINE_TEXT, kernelOffline, ModelKernel, type Rebuild } from "./kernelClient";
 import { pathId, hasDir2, dir2Apart, dir2Blind, clearDir2, threadThrough, holeExits, headKind, holeCount, DIR2_ENDS, type Dir2End } from "./types";
 import { defaultToward } from "./flex";
 import { parseXyz } from "./curves";
@@ -307,7 +307,7 @@ function statusText(s: FeatureStatus) {
     return c ? t("{n} of {m} copies fall outside the body and were skipped (instances {list}).", { n: c[1], m: c[2], list: c[3] }) : t(s.warning);
   }
   if (s.code === "E-TN-LOST") return t("A face or edge this feature used is gone (reference lost).");
-  if (s.code === "E-KRN-CRASH") return t("The geometry kernel stopped; it was restarted.");
+  if (s.code === "E-KRN-CRASH") return kernelOffline(s.message) ? t(KERNEL_OFFLINE_TEXT) : t("The geometry kernel stopped; it was restarted.");
   if (s.code === "E-KRN-MEMORY") return t("The geometry kernel ran out of memory and was restarted. Undo the last change or suppress the features after it.");
   return t(s.message ?? "Error");
 }
@@ -669,7 +669,8 @@ export class ModelController {
     this.kernel = new ModelKernel(occtBase);
     document.getElementById("ft-search")?.addEventListener("input", () => this.renderTree());
     this.kernel.onProgress = p => this.showProgress(p.i, p.of, p.name);
-    this.kernel.onCrash = msg => toast(KERNEL_MEMORY.test(msg) ? t("The geometry kernel ran out of memory and was restarted. Undo the last change or suppress the features after it.") : t("The geometry kernel stopped; it was restarted."), "warn");
+    this.kernel.onCrash = msg => toast(KERNEL_MEMORY.test(msg) ? t("The geometry kernel ran out of memory and was restarted. Undo the last change or suppress the features after it.")
+      : kernelOffline(msg) ? t(KERNEL_OFFLINE_TEXT) : t("The geometry kernel stopped; it was restarted."), "warn");
     // A result shown from the disk cache that the kernel's own build did not match (it never should): build again.
     this.kernel.onStale = () => void this.rebuild();
     host.viewer.scene.add(this.decor);

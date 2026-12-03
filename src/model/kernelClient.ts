@@ -60,6 +60,9 @@ export interface AsmFeatureStatus { id: string; ok: boolean; cut: string[]; mess
 
 /** What a kernel that ran out of memory says (emscripten aborts, allocation failures). */
 export const KERNEL_MEMORY = /malloc failed|bad_alloc|out of memory|Cannot enlarge memory|Array buffer allocation failed|Aborted\(OOM\)|OOM/i;
+/** The kernel could not be downloaded: no network and not kept for offline use yet (it is kept the first time it loads online). */
+export const kernelOffline = (msg = "") => (typeof navigator !== "undefined" && navigator.onLine === false) || /Failed to fetch|NetworkError|Load failed|network error|both async and sync fetching of the wasm failed/i.test(msg);
+export const KERNEL_OFFLINE_TEXT = "Modelling needs the geometry kernel, which is downloaded the first time it is used online. Connect to the internet once; after that modelling works offline too.";
 
 /** The message of calls cut short by `stop()`. */
 export const STOPPED = "The geometry kernel was stopped.";
