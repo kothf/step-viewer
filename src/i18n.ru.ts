@@ -338,6 +338,8 @@ export const RU: Record<string, string> = {
   "s": "с",
   "idle": "простой",
   "Reading {name}…": "Чтение {name}…",
+  "Cutting {name} into {n} parts to read at once…": "{name} делится на {n} частей для чтения одновременно…",
+  "Reading {name} on {n} cores…": "Чтение {name} на {n} ядрах…",
   "Building scene…": "Построение сцены…",
   "Loading geometry kernel…": "Загрузка геометрического ядра…",
   "Parsing and tessellating B-rep…": "Разбор и триангуляция B-rep…",
