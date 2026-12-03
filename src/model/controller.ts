@@ -1262,6 +1262,8 @@ export class ModelController {
       }
     }
     if (sid === f.sketch || !profileOk(g)) return false;
+    // A sketch holding only one line sets the axis of a revolve whose profile is picked, never the profile.
+    if (rev && f.sketch && loneLine(g)) { f.axis = ""; f.axisRef = { sk: { sketch: sid, ent: loneLine(g)! } }; this.draftChanged(); return true; }
     f.sketch = sid;
     if (rev) {
       const keep = f.axisRef && !f.axis && f.axisRef.sk?.sketch !== sid;
@@ -1596,7 +1598,8 @@ export class ModelController {
     const end = d.rollback ?? d.features.length;
     const sketches = d.features.slice(0, end).filter((f): f is SketchFeature => f.type === "sketch");
     const used = new Set(d.features.flatMap(f => (f.type === "extrude" || f.type === "revolve" ? [f.sketch] : [])));
-    const chosen = (this.selected && sketches.find(s => s.id === this.selected)) || [...sketches].reverse().find(s => !used.has(s.id));
+    // A sketch holding only one line is an axis drawn on its own: never the profile picked for you (Andrey 2026-12-03).
+    const chosen = (this.selected && sketches.find(s => s.id === this.selected)) || [...sketches].reverse().find(s => !used.has(s.id) && !loneLine(s)) || [...sketches].reverse().find(s => !used.has(s.id));
     // Nothing to use (no sketch picked, every one already used): sketch the profile first on the picked face or a
     // plane the user picks, and the command carries on when the sketch is closed (it used to re-use the last
     // sketch, so Cut cut its own Extrude's profile through the whole part).
@@ -1623,8 +1626,12 @@ export class ModelController {
       }
     } else if (type === "revolve") {
       if (!pick) { toast(t("Draw a sketch first."), true); return; }
-      const rv: RevolveFeature = { id, type: "revolve", name: nextName(d, "revolve"), sketch: pick.id, op: "boss", axis: "", angle: { v: 2 * Math.PI } };
-      this.autoAxis(rv, pick, end);
+      // A sketch holding only one line is the axis, never the profile: the profile is then the latest sketch with one.
+      const lone = loneLine(pick) ? pick : null;
+      const prof = lone ? (sketches.filter(s => s !== lone && !loneLine(s) && profileOk(s) && !used.has(s.id)).at(-1) ?? sketches.filter(s => s !== lone && !loneLine(s) && profileOk(s)).at(-1) ?? pick) : pick;
+      const rv: RevolveFeature = { id, type: "revolve", name: nextName(d, "revolve"), sketch: prof.id, op: "boss", axis: "", angle: { v: 2 * Math.PI } };
+      this.autoAxis(rv, prof, end);
+      if (lone && prof !== lone) { rv.axis = ""; rv.axisRef = { sk: { sketch: lone.id, ent: loneLine(lone)! } }; }
       draft = rv;
     } else if (type === "plane") {
       const selPlane = this.selected?.startsWith("std:") ? { std: this.selected.slice(4) as "XY" } : this.selected && this.store.feature(this.selected)?.type === "plane" ? { plane: this.selected } : null;
@@ -4733,10 +4740,14 @@ export class ModelController {
     }
     if (type === "revsurf") {
       const hasLine = (s: SketchFeature) => s.ents.some(e => e.t === "line") && s.ents.filter(e => !e.cons && e.t !== "point").length > 0;
-      const sk = (sel && hasLine(sel) ? sel : undefined) ?? sketches.filter(s => !used.has(s.id) && !this.doc.features.some(g => absorbs(g, s.id)) && hasLine(s)).at(-1) ?? sketches.filter(hasLine).at(-1);
+      // A sketch holding only one line is the axis, so the profile is another sketch when there is one.
+      const prof = (s: SketchFeature) => hasLine(s) && !loneLine(s);
+      const pick = (sel && hasLine(sel) ? sel : undefined) ?? sketches.filter(s => !used.has(s.id) && !this.doc.features.some(g => absorbs(g, s.id)) && prof(s)).at(-1) ?? sketches.filter(hasLine).at(-1);
+      const sk = pick && loneLine(pick) ? (sketches.filter(s => s !== pick && s.ents.some(e => !e.cons && e.t !== "point") && !loneLine(s)).at(-1) ?? pick) : pick;
       if (!sk) { toast(t("Draw a sketch with a line for the axis first."), true); return null; }
       const rs: RevolveSurfFeature = { id, type, name: nm, sketch: sk.id, axis: "", angle: { v: 2 * Math.PI } };
       this.autoAxis(rs, sk, this.doc.rollback ?? this.doc.features.length);
+      if (pick && sk !== pick) { rs.axis = ""; rs.axisRef = { sk: { sketch: pick.id, ent: loneLine(pick)! } }; }
       return rs;
     }
     if (type === "sweepsurf") {
@@ -8473,7 +8484,8 @@ export class ModelController {
       const shown = n.expr ?? (q === "angle" ? trimNum((n.v * 180) / Math.PI, 4) : trimNum(n.v * UNITS[unit].f, 6));
       return `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-num="${key}" data-q="${q}" value="${esc(shown)}" spellcheck="false" /><span class="muted">${q === "angle" ? "°" : unit}</span></span></label>`;
     };
-    const sketchSel = (cur: string) => `<label class="pm-field"><span>${esc(t("Sketch"))}</span><select data-k="sketch">${sketches.map(s => `<option value="${s.id}"${s.id === cur ? " selected" : ""}>${esc(featureLabel(s.name))}</option>`).join("")}</select></label>`;
+    // A revolve's Profile list leaves out sketches holding only one line: such a sketch is an axis (Andrey 2026-12-03).
+    const sketchSel = (cur: string, rev = false) => `<label class="pm-field"><span>${esc(t("Sketch"))}</span><select data-k="sketch">${sketches.filter(s => !rev || s.id === cur || !loneLine(s)).map(s => `<option value="${s.id}"${s.id === cur ? " selected" : ""}>${esc(featureLabel(s.name))}</option>`).join("")}</select></label>`;
     const name = `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="name" value="${esc(featureLabel(f.name))}" spellcheck="false" translate="no" /></label>`;
     const status = (f.type === "fillet" || f.type === "chamfer") ? this.last?.preview?.status as FeatureStatus | undefined : this.last?.statuses.find(s => s.id === f.id);
     const err = status && !status.ok ? `<p class="pm-err" role="alert">⚠ ${esc(statusText(status))}</p>` : "";
@@ -8537,7 +8549,7 @@ export class ModelController {
             : numField("angle", t("Angle"), f.angle, "angle"))
           + chk("flip", f.flip, t("Reverse direction")) + (rvEnd === "upto" ? "" : `<p class="pm-help muted">${esc(t("Or drag the orange handle in the view."))}</p>`))
         + (rvEnd === "blind" ? group(t("Direction 2"), chk("dir2", !!(f.angle2 && f.angle2.v > 0), t("Direction 2")) + (f.angle2 && f.angle2.v > 0 ? numField("angle2", t("Angle 2"), f.angle2, "angle") : "")) : "")
-        + group(t("Profile"), sketchSel(f.sketch) + opSel(f.op) + (f.op === "boss" && this.last?.data ? chk("merge", f.merge !== false, t("Merge result")) : ""))
+        + group(t("Profile"), sketchSel(f.sketch, true) + opSel(f.op) + (f.op === "boss" && this.last?.data ? chk("merge", f.merge !== false, t("Merge result")) : ""))
         + group(t("Thin feature"), chk("thinOn", !!f.thin, t("Thin feature")) + (f.thin ? `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="thinMode">${([["inside", sk && openProfile(sk, f.axis || undefined) ? t("Side 1") : t("Inside the profile")], ["outside", sk && openProfile(sk, f.axis || undefined) ? t("Side 2") : t("Outside the profile")], ["mid", t("Mid-plane")]] as const).map(([v, l]) => `<option value="${v}"${f.thin!.mode === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` + numField("thin.t", t("Thickness"), f.thin.t, "length") : ""))
         + this.contoursGroup(f, m.focus) + this.scopeGroup(f, m.focus);
     } else if (f.type === "fillet" || f.type === "chamfer") {

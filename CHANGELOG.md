@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.807.0] - 2026-12-03
+## [1.808.0] - 2026-12-03
 
 ### Added
 
@@ -15,6 +15,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Flow analysis: the pressure solver groups cells along their strongest links on stretched grids, a third fewer steps per solve there.
 - Flow analysis: the pressure solver keeps its coarse grids for the whole solve instead of making them again every iteration (a 100,000-cell case went from 0.20 to 0.13 s per iteration). Its sparse loops also exist in Rust / WebAssembly with the same results bit for bit; on one thread they are no faster than the TypeScript ones, they are there so the solver's arrays can be shared between threads next.
+
+## [1.807.0] - 2026-12-03
+
+### Fixed
+
+- **Revolve**: the axis may now run through the profile, as in other CAD apps. The axis line is construction: the profile is cut along it and each side is turned on its own, so a circle revolved about one of its radii (or about any line through it) gives a ball. The same goes for a part turned less than 360° and for **Revolved Surface** (a line crossing the axis gives two cones meeting at it). This used to fail with "The revolve failed. Is the profile crossing the axis?", even when the axis line was drawn outside the circle but pointed through it.
+- **Revolve**, **Extrude**, **Cut** and **Revolved Surface**: a sketch holding only one line (an axis drawn on its own) took over as the profile when it was the last sketch, picked in the tree first, or chosen in the Profile list, which then failed with "The sketch has open contours". Such a sketch is now only the axis of a revolve: the profile stays the sketch with a closed outline, and the Profile list of a revolve no longer offers it. Extrude and Cut pick the last sketch with a profile.
 
 ## [1.806.0] - 2026-12-03
 
@@ -5489,6 +5496,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.807.0...HEAD
+[1.808.0]: https://github.com/kothf/step-viewer/compare/v1.807.0...v1.808.0
 [1.807.0]: https://github.com/kothf/step-viewer/compare/v1.806.0...v1.807.0
 [1.806.0]: https://github.com/kothf/step-viewer/compare/v1.805.0...v1.806.0
 [1.805.0]: https://github.com/kothf/step-viewer/compare/v1.804.0...v1.805.0
