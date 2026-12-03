@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { solveFlow, sampleField, wallForce, type FlowGrid, type FlowProblem } from "../../src/flow/fv";
 import { cutCells } from "../../src/flow/cut";
+import { stepProblem, reattachment, sphereProblem } from "../../src/flow/cases";
 import { Multigrid, mgcg, mulSym, type SparseSym } from "../../src/flow/amg";
 
 // Ghia, Ghia & Shin (1982), lid-driven cavity, u along the vertical centreline.
@@ -89,4 +90,31 @@ test("cut cells: cylinder in a channel at Re 20 (Schäfer & Turek 2D-1) drag wit
   const F = wallForce(pb, r), q = 0.5 * (2 * Um / 3) ** 2 * D * g.h[2];
   assert.ok(Math.abs(F[0] / q / 5.57953 - 1) < 0.05, `Cd ${F[0] / q}`);
   assert.ok(Math.abs(F[1] / q) < 0.05, `Cl ${F[1] / q}`);
+});
+
+test("backward-facing step at Re 389 (Armaly et al.): reattachment within 5 % of 7.94 step heights", () => {
+  const s = stepProblem(389, 33, 20, 5), r = solveFlow(s.pb, { iterations: 3000, tol: 1e-6 });
+  assert.ok(r.converged, `not converged in ${r.iterations}`);
+  const x = (reattachment(s.pb.grid, r.u, s.x0) - s.x0) / s.S;
+  assert.ok(Math.abs(x / 7.94 - 1) < 0.05, `reattachment ${x}`);
+});
+
+test("sphere at Re 100: drag within 3 % of the Schiller-Naumann curve", () => {
+  const s = sphereProblem(100, 8), r = solveFlow(s.pb, { iterations: 500, tol: 1e-6 });
+  assert.ok(r.converged, `not converged in ${r.iterations}`);
+  const F = wallForce(s.pb, r), cd = F[0] / s.q;
+  assert.ok(Math.abs(cd / 1.0917 - 1) < 0.03, `Cd ${cd}`);
+});
+
+// Ghia, Ghia & Shin (1982), Re 1000, u along the vertical centreline at GHIA_Y.
+const GHIA_U1000 = [0.65928, 0.57492, 0.51117, 0.46604, 0.33304, 0.18719, 0.05702, -0.0608, -0.10648, -0.27805, -0.38289, -0.2973, -0.2222, -0.20196, -0.18109];
+
+test("lid-driven cavity at Re 1000 matches Ghia et al. within 2 % of the lid speed", () => {
+  const n = 64, g: FlowGrid = { n: [n, n, 1], h: [1 / n, 1 / n, 1 / n], o: [0, 0, 0] };
+  const r = solveFlow({ grid: g, rho: 1, mu: 0.001, bc: [{ kind: "wall" }, { kind: "wall" }, { kind: "wall" }, { kind: "wall", u: [1, 0, 0] }, { kind: "empty" }, { kind: "empty" }] },
+    { iterations: 3000, tol: 1e-6 });
+  assert.ok(r.converged, `not converged in ${r.iterations}`);
+  let worst = 0;
+  GHIA_Y.forEach((y, i) => { worst = Math.max(worst, Math.abs(sampleField(g, r.u, 0.5, y, 0.5) - GHIA_U1000[i])); });
+  assert.ok(worst < 0.02, `worst ${worst}`);
 });
