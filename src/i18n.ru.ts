@@ -820,6 +820,7 @@ export const RU: Record<string, string> = {
   "{n} feature|{n} features": "{n} элемент|{n} элемента|{n} элементов",
   "no body": "нет тела",
   "rebuild": "перестроение",
+  "{n} ms": "{n} мс",
   "Origin": "Начало координат",
   "Error": "Ошибка",
   "Unsuppress": "Включить",

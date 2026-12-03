@@ -469,9 +469,9 @@ export const REFINE_LABEL = "Local accuracy";
 /** A new chassis wall: a folded steel or aluminium chassis passes about 1.5 K/W to the room air. */
 export const DEFAULT_CHASSIS_RTH = 1.5;
 
-/** Default name of a new item: "Fixed 1", "Force 2". */
-export function itemName(st: Study, type: SupportType | LoadType | "refine" | "weld" | "spot" | "connector" | "mass"): string {
-  const label = type === "refine" ? REFINE_LABEL : type === "spot" ? SPOT_LABEL : type === "weld" ? WELD_LABEL : type === "connector" ? CONNECTOR_LABEL : type === "mass" ? MASS_LABEL : (SUPPORT_LABEL as Record<string, string>)[type] ?? (LOAD_LABEL as Record<string, string>)[type];
+/** Default name of a new item: "Fixed 1", "Force 2"; `tr` translates the label into the UI language (names are the user's, kept as typed). */
+export function itemName(st: Study, type: SupportType | LoadType | "refine" | "weld" | "spot" | "connector" | "mass", tr: (en: string) => string = s => s): string {
+  const label = tr(type === "refine" ? REFINE_LABEL : type === "spot" ? SPOT_LABEL : type === "weld" ? WELD_LABEL : type === "connector" ? CONNECTOR_LABEL : type === "mass" ? MASS_LABEL : (SUPPORT_LABEL as Record<string, string>)[type] ?? (LOAD_LABEL as Record<string, string>)[type]);
   const names = new Set([...st.supports, ...st.loads, ...(st.refine ?? []), ...extrasOf(st)].map(i => i.name));
   let n = 1;
   while (names.has(`${label} ${n}`)) n++;
@@ -496,9 +496,9 @@ export function usesAmbient(st: Study): boolean {
   return st.supports.some(s => s.type === "conv" || s.type === "rad" || s.type === "chassis");
 }
 /** Add surroundings (a board study exported with heat sources only): still air on every open surface (natural convection) and radiation to the room at the emissivity given; ambient stays as set (default 25 °C). */
-export function addSurroundings(st: Study, emis = 0.9): void {
-  const s1: StudySupport = { id: nextId(st, "s"), name: itemName(st, "conv"), type: "conv", faces: [], all: true, natural: true, h: FILM_PRESETS[0][1] };
+export function addSurroundings(st: Study, emis = 0.9, tr: (en: string) => string = s => s): void {
+  const s1: StudySupport = { id: nextId(st, "s"), name: itemName(st, "conv", tr), type: "conv", faces: [], all: true, natural: true, h: FILM_PRESETS[0][1] };
   st.supports.push(s1);
-  const s2: StudySupport = { id: nextId(st, "s"), name: itemName(st, "rad"), type: "rad", faces: [], all: true, emis };
+  const s2: StudySupport = { id: nextId(st, "s"), name: itemName(st, "rad", tr), type: "rad", faces: [], all: true, emis };
   st.supports.push(s2);
 }
