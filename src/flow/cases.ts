@@ -60,3 +60,44 @@ export function cylinderProblem(per: number, level = 0, buffer = 1) {
   const pb: FlowProblem = { mesh, rho: 1, mu: 1e-3, bc: [{ kind: "inlet", u: (_x, y) => [4 * Um * y * (H - y) / (H * H), 0, 0] }, { kind: "outlet", p: 0 }, WALL, WALL, EMPTY, EMPTY] };
   return { pb, q: 0.5 * (2 * Um / 3) ** 2 * D * h, D };
 }
+
+/**
+ * Turbulent flow between two plates 2 apart, the lower half (the top face is the mid-plane): mean speed 1,
+ * Re = mean speed × whole height / kinematic viscosity. `ny` root cells across the half height, `level` splits
+ * at the wall; root cells are `stretch` times as long as high, the channel `L` half heights long.
+ */
+export function channelProblem(Re: number, ny: number, level = 0, L = 300, stretch = 8) {
+  const h = 1 / ny, nx = Math.round(L / (stretch * h));
+  const mesh = buildMesh({ n: [nx, ny, 1], h: [L / nx, h, h], o: [0, 0, 0] },
+    level ? { maxLevel: level, refine: (_x, y, _z, _s, l) => y < h * 2 ** -l * 2.5 } : {});
+  const pb: FlowProblem = { mesh, rho: 1, mu: 2 / Re, bc: [{ kind: "inlet", u: [1, 0, 0] }, { kind: "outlet", p: 0 }, WALL, EMPTY, EMPTY, EMPTY], turbulence: {} };
+  return { pb, L };
+}
+
+/**
+ * Turbulent flow in a round pipe of diameter 1 along x, a quarter of it (nothing crosses the low y and z faces):
+ * mean speed 1, Re = 1 / kinematic viscosity. `nr` root cells across the radius, `level` splits at the wall.
+ */
+export function pipeProblem(Re: number, nr: number, level = 0, L = 150, stretch = 8) {
+  const h = 0.5 / nr, nx = Math.round(L / (stretch * h));
+  const mesh = buildMesh({ n: [nx, nr + 1, nr + 1], h: [L / nx, h, h], o: [0, 0, 0] }, { fluid: (_x, y, z) => y * y + z * z < 0.25, wallLevel: level });
+  const pb: FlowProblem = { mesh, rho: 1, mu: 1 / Re, bc: [{ kind: "inlet", u: [1, 0, 0] }, { kind: "outlet", p: 0 }, EMPTY, EMPTY, EMPTY, EMPTY], turbulence: {} };
+  return { pb, L };
+}
+
+/**
+ * Turbulent backward-facing step, step height 1 and free-stream speed 1. Default: Jovic & Driver (1994),
+ * Re 5,100, a channel 5 high opening to 6 whose top face is the tunnel's mid-plane, the boundary layer grown
+ * over `lead` step heights of floor to about 1.2 thick at the step, as measured. `ds`: Driver & Seegmiller
+ * (1985), Re 36,000, 8 high opening to 9 under a wall, 110 of floor ahead (boundary layer 1.5). `per` root cells
+ * per step height, split `level` times around the step and the bubble; `L` step heights after the step.
+ */
+export function turbulentStepProblem(per: number, level = 1, L = 30, ds = false, lead = ds ? 110 : 37) {
+  const h = 1 / per, x0 = lead, H = ds ? 8 : 5;
+  const mesh = buildMesh({ n: [Math.round((lead + L) * per), (H + 1) * per, 1], h: [h, h, h], o: [0, 0, 0] }, {
+    fluid: (x, y) => x > x0 || y > 1, maxLevel: level,
+    refine: (x, y) => x > x0 - 2 && x < x0 + 12 && y < 2.5,
+  });
+  const pb: FlowProblem = { mesh, rho: 1, mu: 1 / (ds ? 36000 : 5100), bc: [{ kind: "inlet", u: [1, 0, 0] }, { kind: "outlet", p: 0 }, WALL, ds ? WALL : EMPTY, EMPTY, EMPTY], turbulence: { intensity: 0.03 } };
+  return { pb, x0, h: h / (1 << level) };
+}

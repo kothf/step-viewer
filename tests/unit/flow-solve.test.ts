@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildMesh, cellAt, type FlowMesh } from "../../src/flow/mesh";
 import { solveFlow, sampler, wallForce, gradient, type FlowBc } from "../../src/flow/solve";
-import { stepProblem, reattachment, sphereProblem, cylinderProblem } from "../../src/flow/cases";
+import { stepProblem, reattachment, sphereProblem, cylinderProblem, channelProblem } from "../../src/flow/cases";
+import { reichardt, wallYPlus } from "../../src/flow/sst";
 import { Multigrid, mgcg, mulSym, type SparseSym } from "../../src/flow/amg";
 
 const WALL: FlowBc = { kind: "wall" }, EMPTY: FlowBc = { kind: "empty" };
@@ -156,4 +157,32 @@ test("sphere at Re 100: drag within 3 % of the Schiller-Naumann curve", () => {
   assert.ok(r.converged, `not converged in ${r.iterations}`);
   const cd = wallForce(s.pb, r)[0] / s.q;
   assert.ok(Math.abs(cd / 1.0917 - 1) < 0.03, `Cd ${cd}`);
+});
+
+test("law of the wall: the sublayer near the wall, the log law far from it, and its inverse", () => {
+  assert.ok(Math.abs(reichardt(0.1)[0] / 0.1 - 1) < 0.02);
+  for (const yp of [100, 1000, 10000]) assert.ok(Math.abs(reichardt(yp)[0] / (Math.log(yp) / 0.41 + 5.2) - 1) < 0.03, `u+ at y+ ${yp}`);
+  for (const yp of [0.01, 1, 12, 80, 3000]) {
+    const [f, fp] = reichardt(yp), e = 1e-4 * yp;
+    assert.ok(Math.abs(wallYPlus(yp * f) / yp - 1) < 1e-8);
+    assert.ok(Math.abs((reichardt(yp + e)[0] - reichardt(yp - e)[0]) / (2 * e) / fp - 1) < 1e-5);
+  }
+});
+
+test("turbulent channel at Re 50,000 (k-ω SST, wall cells in the log layer): friction within 4 % of DNS", () => {
+  const Re = 50000, { pb, L } = channelProblem(Re, 10);
+  const r = solveFlow(pb, { iterations: 1500, tol: 1e-6, alphaU: 0.8 });
+  assert.ok(r.converged, `not converged in ${r.iterations}`);
+  const p = sampler(pb.mesh, r.p), cf = (p(0.7 * L, 0.5, 0) - p(0.9 * L, 0.5, 0)) / (0.2 * L) / 0.5;
+  // Dean's correlation is about 3 % above the DNS of Lee & Moser at this Reynolds number.
+  const dns = 0.97 * 0.073 * Re ** -0.25;
+  assert.ok(Math.abs(cf / dns - 1) < 0.04, `Cf ${cf} against ${dns}`);
+  let yp = 0, n = 0, top = 0;
+  for (let c = 0; c < pb.mesh.nc; c++) { if (r.yPlus![c] && pb.mesh.cx[3 * c] > 0.7 * L) { yp += r.yPlus![c]; n++; } top = Math.max(top, r.mut![c] / pb.mu); }
+  assert.ok(yp / n > 40 && yp / n < 80, `y+ ${yp / n}`);
+  assert.ok(top > 50 && top < 300, `turbulent viscosity ratio ${top}`);
+  // The wall shear the wall law gives is the shear the pressure drop balances.
+  let tw = 0, m = 0;
+  for (let i = 0; i < pb.mesh.nb; i++) if (pb.mesh.bpatch[i] === 2 && pb.mesh.bx[3 * i] > 0.7 * L && pb.mesh.bx[3 * i] < 0.9 * L) { tw += r.muB[i] * r.u[pb.mesh.bcell[i]] / pb.mesh.bd[i]; m++; }
+  assert.ok(Math.abs(tw / m / (cf * 0.5) - 1) < 0.01, `wall shear ${tw / m} against ${cf * 0.5}`);
 });

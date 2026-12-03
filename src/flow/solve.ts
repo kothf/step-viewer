@@ -2,10 +2,12 @@
 // finite volume method: collocated, SIMPLEC with Rhie-Chow face velocities, linear upwind convection by deferred
 // correction, faces between cells of different sizes corrected by the cells' gradients. Units are SI.
 //
-// This is the solver's reference in TypeScript; turbulence and the Rust loops come in the next slices of FL0.
+// Turbulence: the k-ω SST model of sst.ts, when the problem asks for it. This is the solver's reference in
+// TypeScript; the Rust loops come in the next slices of FL0.
 
 import { Multigrid, mgcg, type SparseSym } from "./amg";
 import { cellAt, type FlowMesh } from "./mesh";
+import { Sst, type Turbulence } from "./sst";
 
 /** Velocity at a point (inlet profiles, moving walls). */
 export type VelocityAt = (x: number, y: number, z: number) => readonly [number, number, number];
@@ -28,6 +30,8 @@ export interface FlowSettings {
   blend?: number;
   /** Gauss-Seidel sweeps per momentum solve. */
   sweeps?: number;
+  /** Keep the second-order face values of convection between the two cells' values (default true). */
+  limit?: boolean;
   /** Start from these fields (same grid). */
   start?: FlowFields;
   /** Relative tolerance of each pressure solve (0.01: SIMPLE needs no more per outer iteration). */
@@ -49,6 +53,8 @@ export interface FlowProblem {
   rho: number; mu: number;
   /** One per patch of the grid's boundary faces (a box: its six faces in `BoxFace` order). */
   bc: readonly FlowBc[];
+  /** Turbulent flow by the k-ω SST model; absent = laminar. */
+  turbulence?: Turbulence;
 }
 
 export interface FlowResult extends FlowFields {
@@ -57,6 +63,10 @@ export interface FlowResult extends FlowFields {
   iterations: number;
   converged: boolean;
   history: FlowResiduals[];
+  /** Viscosity that gives each wall its shear over the wall distance: walls inside cells, boundary faces. */
+  muW: Float64Array; muB: Float64Array;
+  /** Turbulent flow: k (m²/s²), ω (1/s), turbulent viscosity (Pa·s) per cell, y+ of each wall cell (0 elsewhere). */
+  k?: Float64Array; omega?: Float64Array; mut?: Float64Array; yPlus?: Float64Array;
 }
 
 /**
@@ -103,12 +113,13 @@ export function gradient(m: FlowMesh, phi: Float64Array, fixed: Float64Array | n
   }
 }
 
-/** Solves a steady laminar flow problem on an octree grid. */
+/** Solves a steady flow problem on an octree grid. */
 export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const m = pb.mesh, { nc, nf, nb, fo, fn, fa, fA, fd, fw, fro, frn, fskew, ptr, adj, fso, fsn } = m;
   const { rho, mu, bc } = pb;
+  const muF = new Float64Array(nf).fill(mu), muB = new Float64Array(nb).fill(mu), muW = new Float64Array(nc).fill(mu);
   const alphaU = set.alphaU ?? 0.9, maxIt = set.iterations ?? 2000, tol = set.tol ?? 1e-6, blend = set.blend ?? 1, sweeps = set.sweeps ?? 2;
-  const wallU = set.wallGradient ? 0 : undefined;
+  const wallU = set.wallGradient ? 0 : undefined, limit = set.limit !== false;
   const U = [set.start?.u.slice() ?? new Float64Array(nc), set.start?.v.slice() ?? new Float64Array(nc), set.start?.w.slice() ?? new Float64Array(nc)];
   const p = set.start?.p.slice() ?? new Float64Array(nc);
   const flux = new Float64Array(nf), bflux = new Float64Array(nb);
@@ -141,6 +152,31 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const dot = (g: Float64Array, c: number, r: Float64Array, f: number) => g[3 * c] * r[3 * f] + g[3 * c + 1] * r[3 * f + 1] + g[3 * c + 2] * r[3 * f + 2];
   /** The same without the part along the face's axis. */
   const tan = (g: Float64Array, c: number, r: Float64Array, f: number, a: number) => dot(g, c, r, f) - g[3 * c + a] * r[3 * f + a];
+  const sst = pb.turbulence ? new Sst(pb, pb.turbulence, kind, ub) : null;
+  if (!set.start && open) {
+    // Start from the potential flow of the inlets (from rest, the first momentum step of a fast flow has next to
+    // no diagonal and throws the velocities far off): a flux field that already conserves mass.
+    pD.fill(0); pB.fill(0);
+    for (let f = 0; f < nf; f++) {
+      const k = fA[f] / fd[f];
+      PA.val[fso[f]] = -k; PA.val[fsn[f]] = -k; pD[fo[f]] += k; pD[fn[f]] += k;
+    }
+    let any = false;
+    for (let i = 0; i < nb; i++) {
+      const c = m.bcell[i];
+      if (kind[i] === 2) { pB[c] -= bflux[i] / rho; any = any || bflux[i] !== 0; } else if (kind[i] === 3) pD[c] += m.bA[i] / m.bd[i];
+    }
+    if (any) {
+      mgcg(PA, new Multigrid(PA, (_A, l) => l === 0 ? blocks : null), pB, pc, false, 1e-8, 500);
+      for (let f = 0; f < nf; f++) flux[f] = rho * fA[f] / fd[f] * (pc[fo[f]] - pc[fn[f]]);
+      for (let i = 0; i < nb; i++) if (kind[i] === 3) bflux[i] = rho * m.bA[i] / m.bd[i] * pc[m.bcell[i]];
+      const fix = new Float64Array(nb).fill(NaN);
+      for (let i = 0; i < nb; i++) if (kind[i] === 3) fix[i] = 0; else if (kind[i] === 2) fix[i] = pc[m.bcell[i]] + bflux[i] / rho * m.bd[i] / m.bA[i] ;
+      gradient(m, pc, fix, undefined, gp);
+      for (let c = 0; c < nc; c++) for (let q = 0; q < 3; q++) U[q][c] = -gp[3 * c + q];
+      pc.fill(0);
+    }
+  }
   const history: FlowResiduals[] = [];
   let converged = false, it = 0, refMom = 0, refMass = 0;
   for (; it < maxIt; it++) {
@@ -148,13 +184,24 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     for (let q = 0; q < 3; q++) gradient(m, U[q], uFix[q], wallU, gu[q]);
     aP.fill(0); aN.fill(0); b[0].fill(0); b[1].fill(0); b[2].fill(0);
     for (let f = 0; f < nf; f++) {
-      const o = fo[f], n = fn[f], a = fa[f], F = flux[f], D = mu * fA[f] / fd[f];
+      const o = fo[f], n = fn[f], a = fa[f], F = flux[f], D = muF[f] * fA[f] / fd[f];
       aN[fso[f]] = D + Math.max(-F, 0); aP[o] += D + Math.max(F, 0);
       aN[fsn[f]] = D + Math.max(F, 0); aP[n] += D + Math.max(-F, 0);
       if (blend) {
         // Deferred correction: linear upwind minus upwind, on the right-hand side.
         const up = F >= 0 ? o : n, r = F >= 0 ? fro : frn;
-        for (let q = 0; q < 3; q++) { const e = blend * F * dot(gu[q], up, r, f); b[q][o] -= e; b[q][n] += e; }
+        const dn = F >= 0 ? n : o;
+        for (let q = 0; q < 3; q++) {
+          let d = dot(gu[q], up, r, f);
+          if (limit) { const dv = U[q][dn] - U[q][up]; d = d * dv <= 0 ? 0 : Math.abs(d) > Math.abs(dv) ? dv : d; }
+          const e = blend * F * d;
+          b[q][o] -= e; b[q][n] += e;
+        }
+      }
+      if (sst) {
+        // The other half of the turbulent stress, μt ∂u_a/∂x_q through a face along a (nothing when μ is uniform).
+        const mt = (muF[f] - mu) * fA[f], w = fw[f];
+        for (let q = 0; q < 3; q++) { const e = mt * (w * gu[a][3 * o + q] + (1 - w) * gu[a][3 * n + q]); b[q][o] += e; b[q][n] -= e; }
       }
       if (fskew[f]) {
         // Diffusion between the points of the two cells that face each other across the face.
@@ -166,17 +213,17 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       if (!k) continue;
       if (k === 3) { aP[c] += Math.max(F, 0); continue; }
       // Wall or inlet: diffusion to the face value, second order when there are cells behind.
-      const a = m.baxis[i], h = 2 * m.bd[i], D = mu * m.bA[i] / m.bd[i];
+      const a = m.baxis[i], h = 2 * m.bd[i], D = muB[i] * m.bA[i] / m.bd[i];
       aP[c] += D;
       for (let q = 0; q < 3; q++) {
         const v = ub[3 * i + q];
         b[q][c] += D * v;
-        if (m.bopp[i]) b[q][c] += mu * m.bA[i] * 2 * (2 * (v - U[q][c]) - h * m.bsign[i] * gu[q][3 * c + a]) / (3 * h);
+        if (m.bopp[i] && muB[i] <= 1.02 * mu) b[q][c] += mu * m.bA[i] * 2 * (2 * (v - U[q][c]) - h * m.bsign[i] * gu[q][3 * c + a]) / (3 * h);
         if (F < 0) b[q][c] -= F * v;
       }
       if (F > 0) aP[c] += F;
     }
-    for (let c = 0; c < nc; c++) if (m.wallA[c]) aP[c] += mu * m.wallA[c] / m.wallD[c];
+    for (let c = 0; c < nc; c++) if (m.wallA[c]) aP[c] += muW[c] * m.wallA[c] / m.wallD[c];
     // Momentum: relaxed, solved component by component by Gauss-Seidel sweeps.
     const rm = [0, 0, 0];
     for (let q = 0; q < 3; q++) {
@@ -240,6 +287,10 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       p[c] += pc[c];
       for (let q = 0; q < 3; q++) U[q][c] -= Dp[c] * gp[3 * c + q];
     }
+    if (sst) {
+      for (let q = 0; q < 3; q++) gradient(m, U[q], uFix[q], wallU, gu[q]);
+      sst.step(U, gu, flux, bflux, muF, muB, muW);
+    }
     // Scaled residuals: by the first five iterations' largest (as other CFD codes do).
     if (it < 5) { refMom = Math.max(refMom, rm[0], rm[1], rm[2]); refMass = Math.max(refMass, mass); }
     const res: FlowResiduals = { u: rm[0] / (refMom || 1), v: rm[1] / (refMom || 1), w: rm[2] / (refMom || 1), mass: mass / (refMass || 1) };
@@ -247,7 +298,13 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     if (set.onIteration?.(it, res) === false) { it++; break; }
     if (it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol) { converged = true; it++; break; }
   }
-  return { u: U[0], v: U[1], w: U[2], p, flux, bflux, iterations: it, converged, history };
+  const out: FlowResult = { u: U[0], v: U[1], w: U[2], p, flux, bflux, iterations: it, converged, history, muW, muB };
+  if (sst) {
+    const yp = new Float64Array(nc);
+    for (let e = 0; e < sst.wcell.length; e++) yp[sst.wcell[e]] = Math.max(yp[sst.wcell[e]], sst.utau[e] * sst.wallY(e) * rho / mu);
+    out.k = sst.k; out.omega = sst.om; out.mut = sst.mut; out.yPlus = yp;
+  }
+  return out;
 }
 
 /** A sampler of a cell field: the value at a point from the cell that holds it and its gradient (NaN outside). */
@@ -268,7 +325,7 @@ export function sampler(m: FlowMesh, phi: Float64Array, wall?: number) {
  * Force (N) of the fluid on the walls inside cells: pressure carried to the wall by the cell's gradient, plus the
  * viscous drag of the cell's velocity over the wall distance. The box's own faces are not counted.
  */
-export function wallForce(pb: FlowProblem, r: FlowFields): [number, number, number] {
+export function wallForce(pb: FlowProblem, r: FlowFields & { muW?: Float64Array }): [number, number, number] {
   const m = pb.mesh, F: [number, number, number] = [0, 0, 0], gp = new Float64Array(3 * m.nc);
   gradient(m, r.p, null, undefined, gp);
   for (let c = 0; c < m.nc; c++) {
@@ -277,7 +334,7 @@ export function wallForce(pb: FlowProblem, r: FlowFields): [number, number, numb
     const d = m.wallD[c], n = [m.wallN[3 * c], m.wallN[3 * c + 1], m.wallN[3 * c + 2]];
     const pw = r.p[c] + d * (gp[3 * c] * n[0] + gp[3 * c + 1] * n[1] + gp[3 * c + 2] * n[2]);
     const U = [r.u[c], r.v[c], r.w[c]];
-    for (let a = 0; a < 3; a++) F[a] += pw * A * n[a] + pb.mu * A * U[a] / d;
+    for (let a = 0; a < 3; a++) F[a] += pw * A * n[a] + (r.muW ? r.muW[c] : pb.mu) * A * U[a] / d;
   }
   return F;
 }
