@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.804.0] - 2026-12-03
+## [1.805.0] - 2026-12-03
 
 ### Fixed
 
@@ -15,6 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Hands-on large model checks (`tests/human/large.mjs`, test files from `tests/fixtures/big/make-big.ts`): open time, memory, turning and Smart measure on 2000 solids and on a plate with 2500 counterbored holes, the engine assembly and its drawing, and memory after closing.
+
+## [1.804.0] - 2026-12-03
+
+### Fixed
+
+- Flow analysis (solver spike, not in the app yet): walls that cut through cells. A cell whose centre lies at or behind the wall now takes its wall shear from the velocity a little off the wall in the cell further in, not from its own value over a clamped distance. A laminar pipe cut out of the grid was 2 % low on friction at every grid size; it is now 0.6 % low with 8 cells across the radius, 0.25 % with 12 and 0.13 % with 16. The cylinder in a channel at Re 20 with 20 cells across it went from 1.25 % to 0.2 % low on drag.
 
 ## [1.803.0] - 2026-12-03
 
@@ -5452,7 +5458,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.804.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.805.0...HEAD
+[1.805.0]: https://github.com/kothf/step-viewer/compare/v1.804.0...v1.805.0
 [1.804.0]: https://github.com/kothf/step-viewer/compare/v1.803.0...v1.804.0
 [1.803.0]: https://github.com/kothf/step-viewer/compare/v1.802.0...v1.803.0
 [1.802.0]: https://github.com/kothf/step-viewer/compare/v1.801.0...v1.802.0

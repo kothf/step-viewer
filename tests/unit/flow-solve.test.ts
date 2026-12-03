@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildMesh, cellAt, type FlowMesh } from "../../src/flow/mesh";
 import { solveFlow, sampler, wallForce, gradient, type FlowBc } from "../../src/flow/solve";
-import { stepProblem, reattachment, sphereProblem, cylinderProblem, channelProblem } from "../../src/flow/cases";
+import { stepProblem, reattachment, sphereProblem, cylinderProblem, channelProblem, pipeProblem } from "../../src/flow/cases";
 import { reichardt, wallYPlus } from "../../src/flow/sst";
 import { Multigrid, mgcg, mulSym, type SparseSym } from "../../src/flow/amg";
 
@@ -185,4 +185,22 @@ test("turbulent channel at Re 50,000 (k-ω SST, wall cells in the log layer): fr
   let tw = 0, m = 0;
   for (let i = 0; i < pb.mesh.nb; i++) if (pb.mesh.bpatch[i] === 2 && pb.mesh.bx[3 * i] > 0.7 * L && pb.mesh.bx[3 * i] < 0.9 * L) { tw += r.muB[i] * r.u[pb.mesh.bcell[i]] / pb.mesh.bd[i]; m++; }
   assert.ok(Math.abs(tw / m / (cf * 0.5) - 1) < 0.01, `wall shear ${tw / m} against ${cf * 0.5}`);
+});
+
+test("laminar pipe cut out of the grid (Re 100): friction within 1 % of 64/Re", () => {
+  const Re = 100, nr = 8, { pb, L } = pipeProblem(Re, nr, 0, 20, 4);
+  delete pb.turbulence;
+  const r = solveFlow(pb, { iterations: 600, tol: 1e-7 });
+  assert.ok(r.converged, "converged");
+  const m = pb.mesh, p = sampler(m, r.p), h = 0.25 / nr;
+  let q = 0, A = 0;
+  for (let i = 0; i < m.nb; i++) if (m.bpatch[i] === 0) { q -= r.bflux[i]; A += m.bA[i]; }
+  // A quarter of a pipe of diameter 1: the mean speed over the open inlet faces, the friction factor from the
+  // pressure drop over the developed stretch (ρ = 1).
+  const U = q / A, f = (p(0.6 * L, h, h) - p(0.9 * L, h, h)) / (0.3 * L) / (0.5 * U * U);
+  assert.ok(Math.abs(f / (64 / Re) - 1) < 0.01, `f ${f}`);
+  // Cells whose centre lies in the wall take their shear from the cell further in.
+  let probes = 0;
+  for (let c = 0; c < m.nc; c++) if (m.wallP[c] >= 0) probes++;
+  assert.ok(probes > 0, "probe cells");
 });
