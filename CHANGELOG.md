@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.812.0] - 2026-12-03
+
+### Changed
+
+- Flow analysis (solver only, not in the app yet): the solver's loops now run on all processor cores, and give the same numbers bit for bit whether one thread or several work on them. The loops also exist in Rust / WebAssembly on memory the threads share, again with the same numbers as the TypeScript ones. A 548,000-cell turbulent pipe takes 0.45 s per iteration on four cores, against 3 s before (1.3 s on one core).
+- Flow analysis: setting up a turbulent case of that size took 6 minutes (the distance from every cell to the nearest wall); it now takes a few seconds.
+- Flow analysis: Gauss-Seidel sweeps go through the cells colour by colour (cells of one colour share no face), which is what lets threads share them. Results moved in the last digits.
+
 ## [1.811.0] - 2026-12-03
 
 ### Changed
@@ -5524,7 +5532,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.811.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.812.0...HEAD
+[1.812.0]: https://github.com/kothf/step-viewer/compare/v1.811.0...v1.812.0
 [1.811.0]: https://github.com/kothf/step-viewer/compare/v1.810.0...v1.811.0
 [1.810.0]: https://github.com/kothf/step-viewer/compare/v1.809.0...v1.810.0
 [1.809.0]: https://github.com/kothf/step-viewer/compare/v1.808.0...v1.809.0
