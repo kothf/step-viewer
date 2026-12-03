@@ -895,6 +895,7 @@ export class Modeller {
     if (sk.suppressed) throw new FeatureError("E-FT-PARENT", "The feature's sketch is suppressed.");
     const frame = frames[sk.id] ?? this.frameOf(sk, prev, frames);
     let tools: Named[] = [];
+    let split = false;
     // Start from (FR-FT-013): the profile moves along the sketch normal before it is swept.
     const so = f.type === "extrude" ? mul(frame.n, this.startShift(f, frame, prev, frames)) : [0, 0, 0] as V3;
     if (f.type === "extrude") {
@@ -926,8 +927,10 @@ export class Modeller {
       const skip = ax && (ax.cons || (!f.contours?.length && !sketchProfile(sk, axSkip).error)) ? axSkip : undefined;
       const open = f.thin && !f.contours?.length ? this.openThin(sk, frame, [0, 0, 0], f.thin, !ax || ax.cons ? undefined : axSkip) : null;
       const { faces, edgeEnt } = open ?? this.profileFaces(sk, frame, [0, 0, 0], skip, f.contours);
-      for (let face0 of faces) {
-        let face = f.thin && !open ? this.thinFace(face0, f.thin) : face0;
+      const turned = faces.flatMap(face0 => this.axisSplit(f.thin && !open ? this.thinFace(face0, f.thin) : face0, A, dirV, frame.n, edgeEnt));
+      split = turned.length > faces.length;
+      for (let face0 of turned) {
+        let face = face0;
         if (back > 1e-9 && angle < Math.PI * 2 - 1e-9) {
           const tr = new oc.gp_Trsf_1();
           tr.SetRotation_1(new oc.gp_Ax1_2(this.P(A), this.D(dirV)), -sgn * back);
@@ -946,7 +949,7 @@ export class Modeller {
     // Several regions: fuse the tools first, in one operation. Picked contours next to each other leave
     // their shared curve as split faces; those halves (same name) are joined again, as one profile would give.
     let tool = this.fuseAll(tools, f.id);
-    if (tools.length > 1 && (f.contours?.length || (f.type === "extrude" && dir2Apart(f)))) tool = this.unifyAlike(tool);
+    if (tools.length > 1 && (split || f.contours?.length || (f.type === "extrude" && dir2Apart(f)))) tool = this.unifyAlike(tool);
     if (!(f.type === "extrude" && f.outside)) this.tools.set(f.id, [{ shape: tool, op: f.op === "boss" ? "fuse" : "cut" }]);
     if (f.op === "boss" && prev && f.merge === false) return this.compoundOf([...this.bodyList(prev), tool]);
     // Feature scope (FR-FT-007): only the picked bodies are cut or merged with; the others stay as they are.
@@ -2481,6 +2484,70 @@ export class Modeller {
     return { A, dirV, ax };
   }
 
+  /**
+   * A revolve's axis may run through the profile (Andrey 2026-12-03: the axis is construction, as in other CAD
+   * apps): the profile is cut along the axis line and each side is turned on its own, so the result is the
+   * solid the whole profile sweeps. OCCT fails (or makes a solid through itself) on a face the axis crosses.
+   * Only an axis in the sketch plane is looked at; a profile that only touches it is left whole. `edgeEnt`
+   * gains the pieces of the cut edges, so the side faces keep their curves' names.
+   */
+  private axisSplit(face: any, A: V3, d: V3, n: V3, edgeEnt: [any, string][]): any[] {
+    const oc = this.oc;
+    const u = unit(d);
+    if (Math.abs(dot(u, n)) > 1e-6) return [face];
+    const w = cross(u, n);
+    let lo = 0, hi = 0, size = 0, off = 0;
+    for (const e of this.sub(face, "EDGE")) {
+      const ad = new oc.BRepAdaptor_Curve_2(e);
+      const pts = this.curvePts(ad, ad.FirstParameter(), ad.LastParameter());
+      ad.delete();
+      for (let i = 0; i < pts.length; i += 3) {
+        const v = sub3([pts[i], pts[i + 1], pts[i + 2]], A), s = dot(v, w);
+        lo = Math.min(lo, s); hi = Math.max(hi, s); size = Math.max(size, Math.hypot(...v)); off = Math.max(off, Math.abs(dot(v, n)));
+      }
+    }
+    const tol = 1e-6 * Math.max(1, size);
+    if (off > tol || !(lo < -tol && hi > tol)) return [face];
+    // The half-plane on the +w side of the axis, as a big rectangle in the sketch plane.
+    const L = 4 * size + 10;
+    const at = (a: number, b: number) => this.P(add(A, add(mul(u, a), mul(w, b))));
+    const poly = new oc.BRepBuilderAPI_MakePolygon_1();
+    for (const [a, b] of [[-L, 0], [L, 0], [L, L], [-L, L]]) poly.Add_1(at(a, b));
+    poly.Close();
+    const half = new oc.BRepBuilderAPI_MakeFace_15(poly.Wire(), true).Face();
+    const out: any[] = [];
+    const pieces = (mk: any) => {
+      mk.Build(new oc.Message_ProgressRange_1());
+      if (!mk.IsDone() || mk.HasErrors()) throw new FeatureError("E-FT-FAIL", "The revolve failed. Is the profile crossing the axis?");
+      for (const g of this.sub(mk.Shape(), "FACE")) out.push(oc.TopoDS.Face_1(g));
+      for (const [e, ent] of [...edgeEnt]) for (const p of this.list(mk.Modified(e))) edgeEnt.push([p, ent]);
+    };
+    pieces(new oc.BRepAlgoAPI_Common_3(face, half, new oc.Message_ProgressRange_1()));
+    pieces(new oc.BRepAlgoAPI_Cut_3(face, half, new oc.Message_ProgressRange_1()));
+    return out.length ? out : [face];
+  }
+
+  /** A curve cut where it crosses a revolve's axis (the axis is construction), so each piece turns on its own. */
+  private edgeAtAxis(edge: any, A: V3, d: V3): any[] {
+    const oc = this.oc;
+    const box = new oc.Bnd_Box_1();
+    oc.BRepBndLib.Add(edge, box, false);
+    const lo = box.CornerMin(), hi = box.CornerMax();
+    const L = 4 * (Math.hypot(hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()) + Math.hypot(...sub3([lo.X(), lo.Y(), lo.Z()], A))) + 10;
+    const u = unit(d);
+    const tool = new oc.BRepBuilderAPI_MakeEdge_3(this.P(add(A, mul(u, -L))), this.P(add(A, mul(u, L)))).Edge();
+    const sp = new oc.BRepAlgoAPI_Splitter_1();
+    const args = new oc.TopTools_ListOfShape_1(), tools = new oc.TopTools_ListOfShape_1();
+    args.Append_1(edge);
+    tools.Append_1(tool);
+    sp.SetArguments(args);
+    sp.SetTools(tools);
+    sp.Build(new oc.Message_ProgressRange_1());
+    if (!sp.IsDone() || sp.HasErrors()) return [edge];
+    const out = this.sub(sp.Shape(), "EDGE").map((x: any) => oc.TopoDS.Edge_1(x));
+    return out.length ? out : [edge];
+  }
+
   /** Revolved surface: each sketch curve but the axis turned about it; touching sheets are sewn into one surface body. */
   private revSurf(f: RevolveSurfFeature, doc: PartDoc, body: Named | null, sheets: Named | null, frames: Record<string, Frame>): Named | null {
     const oc = this.oc;
@@ -2493,8 +2560,8 @@ export class Modeller {
     const axis = new oc.gp_Ax1_2(this.P(A), this.D(mul(dirV, f.flip ? -1 : 1)));
     const sew = new oc.BRepBuilderAPI_Sewing(1e-6, true, true, true, false);
     const pieces: [any, string][] = [];
-    for (const sg of segs) {
-      const mk = new oc.BRepPrimAPI_MakeRevol_1(this.segEdge(sg, frame), axis, angle, false);
+    for (const sg of segs) for (const e of this.edgeAtAxis(this.segEdge(sg, frame), A, dirV)) {
+      const mk = new oc.BRepPrimAPI_MakeRevol_1(e, axis, angle, false);
       mk.Build(new oc.Message_ProgressRange_1());
       if (!mk.IsDone()) throw new FeatureError("E-FT-FAIL", "The revolve failed. Is the profile crossing the axis?");
       const sh = mk.Shape();
