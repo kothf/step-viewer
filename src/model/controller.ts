@@ -7746,7 +7746,7 @@ export class ModelController {
     const stats = $("#st-stats");
     if (this.store && this.mode.kind !== "sketch") {
       const f = this.doc.features.length;
-      stats.textContent = [t("{n} feature|{n} features", { n: f }), p ? `V ${trimNum(p.volume * UNITS[units.current].f ** 3, 3)} ${units.current}³` : t("no body"), `${t("rebuild")} ${Math.round(this.rebuildMs)} ms`].join(" · ");
+      stats.textContent = [t("{n} feature|{n} features", { n: f }), p ? `V ${trimNum(p.volume * UNITS[units.current].f ** 3, 3)} ${units.current}³` : t("no body"), `${t("rebuild")} ${t("{n} ms", { n: Math.round(this.rebuildMs) })}`].join(" · ");
     }
   }
 

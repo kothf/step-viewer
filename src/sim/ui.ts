@@ -1116,49 +1116,49 @@ export class SimController {
     if ((THERMAL_SUPPORTS as string[]).includes(c)) {
       const type = c as SupportType, amb = st.settings.ambient ?? DEFAULT_AMBIENT;
       this.connSide = 1;
-      this.edit = { kind: "support", isNew: true, draft: { id: nextId(st, "s"), name: itemName(st, type), type, faces: [], ...(type === "temp" ? { temp: amb } : type === "conv" ? { h: FILM_PRESETS[0][1] } : type === "radx" ? { faces2: [], emis: 0.9, emis2: 0.9 } : type === "chassis" ? { rth: DEFAULT_CHASSIS_RTH } : type === "insul" ? {} : { emis: 0.9 }) } };
+      this.edit = { kind: "support", isNew: true, draft: { id: nextId(st, "s"), name: itemName(st, type, t), type, faces: [], ...(type === "temp" ? { temp: amb } : type === "conv" ? { h: FILM_PRESETS[0][1] } : type === "radx" ? { faces2: [], emis: 0.9, emis2: 0.9 } : type === "chassis" ? { rth: DEFAULT_CHASSIS_RTH } : type === "insul" ? {} : { emis: 0.9 }) } };
       this.renderAll(); this.drawMarks();
       return;
     }
     if ((THERMAL_LOADS as string[]).includes(c)) {
       const type = c as LoadType;
-      this.edit = { kind: "load", isNew: true, draft: { id: nextId(st, "l"), name: itemName(st, type), type, faces: [], value: { v: type === "heat" ? 1 : type === "vheat" ? 1e6 : 1000 } } };
+      this.edit = { kind: "load", isNew: true, draft: { id: nextId(st, "l"), name: itemName(st, type, t), type, faces: [], value: { v: type === "heat" ? 1 : type === "vheat" ? 1e6 : 1000 } } };
       this.renderAll(); this.drawMarks();
       return;
     }
     if (c === "weld" || c === "spot") {
       if (!this.host.asm()) { toast(t("Welds join the components of an assembly.")); return; }
       this.edit = { kind: "weld", isNew: true, draft: c === "spot"
-        ? { id: nextId(st, "w"), name: itemName(st, "spot"), type: "weld", faces: [], on: "points", edges: [], points: [], dia: DEFAULT_SPOT, throat: DEFAULT_THROAT }
-        : { id: nextId(st, "w"), name: itemName(st, "weld"), type: "weld", faces: [], on: "edges", edges: [], throat: DEFAULT_THROAT } };
+        ? { id: nextId(st, "w"), name: itemName(st, "spot", t), type: "weld", faces: [], on: "points", edges: [], points: [], dia: DEFAULT_SPOT, throat: DEFAULT_THROAT }
+        : { id: nextId(st, "w"), name: itemName(st, "weld", t), type: "weld", faces: [], on: "edges", edges: [], throat: DEFAULT_THROAT } };
       this.renderAll();
       this.drawMarks();
       return;
     }
     if (c === "connector" || c === "mass") {
       this.connSide = 1;
-      this.edit = c === "connector" ? { kind: "connector", isNew: true, draft: { id: nextId(st, "k"), name: itemName(st, "connector"), type: "connector", faces: [], faces2: [], kind: "rigid", k: [DEFAULT_SPRING, DEFAULT_SPRING, DEFAULT_SPRING] } }
-        : { kind: "mass", isNew: true, draft: { id: nextId(st, "m"), name: itemName(st, "mass"), type: "mass", faces: [], mass: 1 } };
+      this.edit = c === "connector" ? { kind: "connector", isNew: true, draft: { id: nextId(st, "k"), name: itemName(st, "connector", t), type: "connector", faces: [], faces2: [], kind: "rigid", k: [DEFAULT_SPRING, DEFAULT_SPRING, DEFAULT_SPRING] } }
+        : { kind: "mass", isNew: true, draft: { id: nextId(st, "m"), name: itemName(st, "mass", t), type: "mass", faces: [], mass: 1 } };
       this.renderAll();
       this.drawMarks();
       return;
     }
     if (c === "refine") {
       if (st.kind === "modal") { toast(t("Local accuracy is for static studies.")); return; }
-      this.edit = { kind: "refine", isNew: true, draft: { id: nextId(st, "r"), name: itemName(st, "refine"), type: "refine", faces: [], level: 1 } };
+      this.edit = { kind: "refine", isNew: true, draft: { id: nextId(st, "r"), name: itemName(st, "refine", t), type: "refine", faces: [], level: 1 } };
       this.renderAll();
       this.drawMarks();
       return;
     }
     if ((SUPPORTS as string[]).includes(c)) {
       const type = c as SupportType;
-      this.edit = { kind: "support", isNew: true, draft: { id: nextId(st, "s"), name: itemName(st, type), type, faces: [], ...(type === "dirs" ? { dirs: [true, true, true] as [boolean, boolean, boolean] } : {}),
+      this.edit = { kind: "support", isNew: true, draft: { id: nextId(st, "s"), name: itemName(st, type, t), type, faces: [], ...(type === "dirs" ? { dirs: [true, true, true] as [boolean, boolean, boolean] } : {}),
         ...(type === "disp" ? { dirs: [true, true, true] as [boolean, boolean, boolean], disp: [0, 0, 0] as [number, number, number] } : {}), ...(type === "elastic" ? { kn: 100, kt: 100 } : {}) } };
     } else if ((LOADS as string[]).includes(c)) {
       if (st.kind === "modal") { toast(t("A modal study has no loads: it finds how the part vibrates on its own.")); return; }
       if (c === "temperature" && st.loads.some(l => l.type === "temperature")) { toast(t("A study takes one temperature load.")); return; }
       const type = c as LoadType;
-      const d: StudyLoad = { id: nextId(st, "l"), name: itemName(st, type), type, faces: [] };
+      const d: StudyLoad = { id: nextId(st, "l"), name: itemName(st, type, t), type, faces: [] };
       if (type === "force") { d.normal = true; d.value = { v: 100 }; d.comp = [{ v: 0 }, { v: 0 }, { v: -100 }]; }
       else if (type === "pressure") d.value = { v: 1 };
       else if (type === "moment") d.comp = [{ v: 0 }, { v: 0 }, { v: 1000 }];
@@ -1241,10 +1241,10 @@ export class SimController {
     st.settings.ambient = spec.ambient !== undefined && Number.isFinite(spec.ambient) ? spec.ambient : ENCLOSURES.find(x => x.id === spec.enclosure)?.ambient ?? DEFAULT_AMBIENT;
     if (spec.down) st.settings.down = spec.down;
     if (spec.board?.comp) st.comps = { [spec.board.comp]: { board: { ...DEFAULT_STACK, ...(spec.board.stack ?? {}), ...(spec.board.t > 0 ? { t: Math.round(spec.board.t * 1000) / 1000 } : {}) } } };
-    st.loads.push({ id: "l1", name: itemName(st, "pkgheat"), type: "pkgheat", faces: [], parts: spec.heat, ...(spec.board?.comp ? { board: spec.board.comp, split: true } : {}) });
-    st.supports.push({ id: "s1", name: itemName(st, "conv"), type: "conv", faces: [], all: true, natural: true, h: FILM_PRESETS[0][1] });
+    st.loads.push({ id: "l1", name: itemName(st, "pkgheat", t), type: "pkgheat", faces: [], parts: spec.heat, ...(spec.board?.comp ? { board: spec.board.comp, split: true } : {}) });
+    st.supports.push({ id: "s1", name: itemName(st, "conv", t), type: "conv", faces: [], all: true, natural: true, h: FILM_PRESETS[0][1] });
     const emis = spec.emissivity !== undefined && spec.emissivity > 0 && spec.emissivity <= 1 ? spec.emissivity : 0.9;
-    st.supports.push({ id: "s2", name: itemName(st, "rad"), type: "rad", faces: [], all: true, emis });
+    st.supports.push({ id: "s2", name: itemName(st, "rad", t), type: "rad", faces: [], all: true, emis });
     this.setActive(st.id);
     this.edit = null;
     this.mode = "thermal";
@@ -5664,7 +5664,7 @@ export class SimController {
     if (a === "back") { if (st) this.setMode(st.kind === "thermal" ? "thermal" : "structural"); }
     else if (a === "todo" && st) {
       const c = b.dataset.c ?? "";
-      if (c === "surround") this.host.change(t("Add surroundings"), d => { const s = d.studies?.find(x => x.id === st.id); if (s && !hasSurroundings(s)) addSurroundings(s); });
+      if (c === "surround") this.host.change(t("Add surroundings"), d => { const s = d.studies?.find(x => x.id === st.id); if (s && !hasSurroundings(s)) addSurroundings(s, 0.9, t); });
       else this.command(c);
     }
     else if (a === "new") this.command("new");
@@ -5678,7 +5678,7 @@ export class SimController {
     }
     else if (a === "case") this.pickCase(Number(b.dataset.case));
     else if (a === "surround" && st) {
-      this.host.change(t("Add surroundings"), d => { const s = d.studies?.find(x => x.id === st.id); if (s && !hasSurroundings(s)) addSurroundings(s); });
+      this.host.change(t("Add surroundings"), d => { const s = d.studies?.find(x => x.id === st.id); if (s && !hasSurroundings(s)) addSurroundings(s, 0.9, t); });
     }
     else if (a === "addcase" && st) {
       this.host.change(t("Add load case"), d => { const s = d.studies?.find(x => x.id === st.id); if (s && (s.cases?.length ?? 0) < MAX_CASES) (s.cases ??= []).push(newCase(s)); });

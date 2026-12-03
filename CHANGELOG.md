@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.809.0] - 2026-12-03
+
+### Fixed
+
+- Russian UI: the part status line wrote the rebuild time as "ms"; it now says "мс".
+- Russian UI: new study items (supports, loads, heat sources, cooling, connections) were named in English ("Fixed 1", "Force 1"); they are now named in the language shown when they are made. Items made before keep their names.
+
+### Tests
+
+- `tests/human/russian.mjs`: opens the start screen, File menu, Help, Settings, every part command and flyout item, the sketch tab, the structural and thermal commands, the assembly tools and a drawing in Russian and lists English text left on screen (report `russian-left.md`). Brand and standard names (McMaster-Carr, ASME) are allowed.
+
 ## [1.808.0] - 2026-12-03
 
 ### Fixed
@@ -5496,7 +5507,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.808.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.809.0...HEAD
+[1.809.0]: https://github.com/kothf/step-viewer/compare/v1.808.0...v1.809.0
 [1.808.0]: https://github.com/kothf/step-viewer/compare/v1.807.0...v1.808.0
 [1.807.0]: https://github.com/kothf/step-viewer/compare/v1.806.0...v1.807.0
 [1.806.0]: https://github.com/kothf/step-viewer/compare/v1.805.0...v1.806.0
