@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { Modeller } from "../../src/kernel/model";
 import type { Feature, FilletFeature, PartDoc, Sketch3dFeature, SketchFeature, SkEnt, V3 } from "../../src/model/types";
 import { occ } from "./occ";
+import { sketchRegions } from "../../src/sketch/regions";
 
 const rect = (id: string, cx: number, cy: number, w: number, h: number, plane: SketchFeature["plane"] = { std: "XY" }): SketchFeature => {
   const P = (k: string, x: number, y: number): SkEnt => ({ id: `${id}p${k}`, t: "point", x, y });
@@ -106,6 +107,40 @@ test("revolve and revolved surface about a line of another sketch, std and axis 
   const rs: Feature = { id: "f2", type: "revsurf", name: "Surface-Revolve1", sketch: "l", axis: "", axisRef: { sk: { sketch: "a", ent: "al" } }, angle: { v: 2 * Math.PI } } as Feature;
   const r = run(m, doc([ln, a, rs]));
   close(m.props(r.sheets as never).area, 2 * Math.PI * 10 * 20, 1e-6);
+});
+
+test("revolve with the axis through the profile: each side turned, the axis is construction (Andrey 2026-12-03)", async () => {
+  const m = new Modeller(await occ());
+  // His case: a circle and, in another sketch, a radius line of it as the axis: a sphere.
+  const c = circle("c", 0, 0, 10, { std: "XY" });
+  const a: SketchFeature = { id: "a", type: "sketch", name: "a", plane: { std: "XY" }, rels: [], dims: [], ents: [
+    { id: "a0", t: "point", x: 0, y: 0 }, { id: "a1", t: "point", x: -7, y: 7 }, { id: "al", t: "line", a: "a0", b: "a1" }] };
+  const rev = (axisRef: object, sketch = "c", angle = Math.PI * 2): Feature => ({ id: "f1", type: "revolve", name: "Revolve1", sketch, op: "boss", axis: "", axisRef, angle: { v: angle } } as Feature);
+  const ball = (4 / 3) * Math.PI * 1000;
+  const r = run(m, doc([c, a, rev({ sk: { sketch: "a", ent: "al" } })]));
+  close(r.props!.volume, ball, 1e-4);
+  assert.equal(r.props!.bodies, 1);
+  // 90°: each half turns a quarter of the ball, on either side.
+  close(run(m, doc([c, a, rev({ sk: { sketch: "a", ent: "al" } }, "c", Math.PI / 2)])).props!.volume, ball / 2, 1e-4);
+  // An axis off the centre (x = 5) whose line runs through the circle: the solid the whole circle sweeps.
+  const x5: SketchFeature = { id: "x", type: "sketch", name: "x", plane: { std: "XY" }, rels: [], dims: [], ents: [
+    { id: "x0", t: "point", x: 5, y: 20 }, { id: "x1", t: "point", x: 5, y: 30 }, { id: "xl", t: "line", a: "x0", b: "x1" }] };
+  let want = 0;
+  const N = 20000;
+  for (let i = 0; i < N; i++) {
+    const y = -10 + (20 * (i + 0.5)) / N, h = Math.sqrt(100 - y * y);
+    want += (h > 5 ? Math.PI * (5 + h) ** 2 : Math.PI * ((5 + h) ** 2 - (5 - h) ** 2)) * (20 / N);
+  }
+  close(run(m, doc([c, x5, rev({ sk: { sketch: "x", ent: "xl" } })])).props!.volume, want, 1e-3);
+  // The same circle beside the axis, touching it: a horn torus, as before.
+  const t = circle("t", 10, 0, 10, { std: "XY" });
+  close(run(m, doc([t, rev({ std: "Y" }, "t")])).props!.volume, 2 * Math.PI * 10 * Math.PI * 100, 1e-4);
+  // Revolved surface of a line crossing the axis: two cones meeting at the axis.
+  const ln: SketchFeature = { id: "l", type: "sketch", name: "l", plane: { std: "XY" }, rels: [], dims: [], ents: [
+    { id: "b0", t: "point", x: -5, y: -5 }, { id: "b1", t: "point", x: 5, y: 5 }, { id: "bl", t: "line", a: "b0", b: "b1" }] };
+  const rs = { id: "f2", type: "revsurf", name: "S", sketch: "l", axis: "", axisRef: { std: "Y" }, angle: { v: 2 * Math.PI } } as Feature;
+  const sr = run(m, doc([ln, rs]));
+  close(m.props(sr.sheets as never).area, 2 * Math.PI * 5 * 5 * Math.SQRT2, 1e-4);
 });
 
 test("revolve about a profile line on the axis; holes on a revolved web go into the material (exam bugs 15, 18)", async () => {

@@ -69,4 +69,27 @@ S = await st();
 const img5 = await snap(pg, "extrude-pick");
 check("RA5", S.draft?.sketch === id3, "clicking a sketch's curve in the view while an Extrude is open makes it the profile", { was, now: S.draft?.sketch, id3 }, img5);
 await pg.keyboard.press("Escape"); await idle(pg);
+// Andrey's case (1.807.0): a circle, then a line on its own in Sketch2 from the centre outwards. Revolve with nothing
+// picked keeps the circle as the profile, the line as the axis, and turns a ball (the axis is construction).
+await newPart();
+await sketchOn("Top (XY)");
+await skTool(pg, "circle");
+await clickAt(pg, await P(0, 0, 0)); await clickAt(pg, await P(10, 0, 0)); await pg.keyboard.press("Escape");
+await exitSketch();
+await sketchOn("Top (XY)");
+await skTool(pg, "line");
+await clickAt(pg, await P(0, 0, 0)); await clickAt(pg, await P(-7, 7, 0));
+await pg.keyboard.press("Escape"); await pg.keyboard.press("Escape");
+await exitSketch();
+await pg.keyboard.press("Escape");
+await cmd(pg, "Revolve"); await pg.waitForTimeout(800); await idle(pg);
+S = await st();
+const ids = await pg.evaluate(() => Object.fromEntries(window.__sv.model.store.doc.features.map(f => [f.name, f.id])));
+const prof = await pg.$$eval('#mc-pm select[data-k="sketch"] option', els => els.map(e => e.value));
+const img6 = await snap(pg, "ball-open");
+check("RA6", S.draft?.sketch === ids.Sketch1 && S.draft?.axisRef?.sk?.sketch === ids.Sketch2 && !prof.includes(ids.Sketch2), "the line sketch is the axis, never the profile, and the Profile list leaves it out", { sketch: S.draft?.sketch, axisRef: S.draft?.axisRef, prof }, img6);
+await ok();
+S = await st();
+const img7 = await snap(pg, "ball");
+check("RA7", near(S.v, (4 / 3) * Math.PI * 1000, 30) && !S.bad?.length, "a circle about a line through it gives a ball", { v: S.v, want: Math.round((4 / 3) * Math.PI * 1000), bad: S.bad }, img7);
 await finish(browser, pg);
