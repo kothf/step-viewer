@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.801.0] - 2026-12-03
+
+### Fixed
+
+- Structural studies of **3D printed parts**: with a thick skin (a cell near the surface at most about twice the skin deep), the results went wrong from the fourth pass on, the energy falling and then turning negative. Those cells built their skin and infill rule from too few points, so the highest-degree functions in them had no stiffness. They now take enough points, and a printed plate with a hole agrees with CalculiX within 0.34 % in displacement and 0.7 % in peak stress (docs/structural-validation.md).
+
 ## [1.800.0] - 2026-12-03
 
 ### Fixed
@@ -5416,7 +5422,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.800.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.801.0...HEAD
+[1.801.0]: https://github.com/kothf/step-viewer/compare/v1.800.0...v1.801.0
 [1.800.0]: https://github.com/kothf/step-viewer/compare/v1.799.0...v1.800.0
 [1.799.0]: https://github.com/kothf/step-viewer/compare/v1.798.0...v1.799.0
 [1.798.0]: https://github.com/kothf/step-viewer/compare/v1.797.0...v1.798.0

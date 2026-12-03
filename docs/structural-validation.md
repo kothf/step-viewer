@@ -121,6 +121,27 @@ What it found, fixed in 1.798.0:
 Run again: `node bench/run.mjs bench/simvalasm.bench.ts <work folder> [case]` (`SIMVAL_REUSE=1` keeps CalculiX's
 results, `HOO` = Gmsh's high-order optimisation).
 
+## 3D printed parts (1.801.0)
+
+Two printed parts against CalculiX (`bench/simvalasm.bench.ts`, cases `print-beam` and `print-plate`). CalculiX
+gets the same skin/core model as two materials: the skin (walls, top and bottom layers as the app's print field makes
+them) in the solid PETG and the core in the infill's effective material (`coreStiffness`), meshed by Gmsh as two
+bodies sharing their faces. Here: 600 cells, 6 passes.
+
+| Case | Largest displacement, mm (CalculiX / here) | Displacement field | Peak von Mises skin / core, MPa (CalculiX / here) | Stress field |
+| --- | --- | --- | --- | --- |
+| print-beam: 60 × 15 × 10 mm, gyroid 15 %, cantilever, 20 N down | 0.9620 / 0.9687 (+0.69 %) | 0.71 % | 5.85 / 6.20 (+6.1 %); 0.17 / 0.16 (−3.4 %) | 2.80 % |
+| print-plate: 44 × 20 × 6 mm with a Ø 10 mm hole, grid 30 %, 300 N pull | 0.1488 / 0.1483 (−0.34 %) | 1.89 % | 13.73 / 13.83 (+0.66 %); 1.66 / 1.71 (+3.0 %) | 4.56 % |
+
+The beam's skin peak sits at the held corner, a stress singularity, so it grows with the passes in both solvers.
+
+What it found, fixed in 1.801.0: the printed plate's energy fell from the fourth pass on and went negative, a
+matrix no longer positive definite. A cell near the surface that is at most twice the skin deep took the source
+points of its skin/core rule from a one-level octree: 4 places a direction, so a degree-5 function could strain
+nowhere at all of them and the cell's stiffness was singular; the measured penalty then had nothing to bound. The
+octree now has at least two levels (8 places a direction), and the energies rise pass by pass as they should
+(`tests/unit/sim-print.test.ts`, thick skin at 5 passes).
+
 ## Running it again
 
 ```bash

@@ -37,7 +37,9 @@ function cellPrint(field: PrintField, c: Cell, inside: Inside): CellPrint {
     return cp;
   }
   const h = c.hi[0] - c.lo[0];
-  const depth = Math.max(1, Math.min(5, Math.ceil(Math.log2(h / field.thin))));
+  // At least two levels: the leaves' midpoints then give 8 places a direction, so no strain of a function up to degree 6
+  // vanishes at every source point (with one level, 4 places left degree-5 cells singular and the matrix indefinite).
+  const depth = Math.max(2, Math.min(5, Math.ceil(Math.log2(h / field.thin))));
   const g = gauss(3), lo = [0, 0, 0], hi = [0, 0, 0];
   const rec = (l: number[], u: number[], d: number, whole: boolean) => {
     const st = whole ? 1 : boxState(l, u, inside);

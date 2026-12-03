@@ -118,3 +118,15 @@ test("FR-PRT-011: what fails first, and the printed mass", async () => {
   assert.equal(printCheck({ skin: 1, core: 1, skinVm: 1, coreVm: 0, bond: 1 }, s, { density: 1, sy: 40 }).bondEstimate, true);
   assert.deepEqual(bedFace([{ type: "plane", area: 4, normal: [0, 0, 1] }, { type: "plane", area: 4, normal: [0, 0, -1] }, { type: "cylinder", area: 9 }])!, { up: [0, 0, 1], face: 1 });
 });
+
+test("a thick skin, a cell or less deep, stays stiff at high degrees (source points spread enough)", () => {
+  // walls and top/bottom 3 mm: the cells near the surface are about twice the skin deep, so their source points come
+  // from a shallow octree; with one level they held only 4 places a direction and degree-5 cells had strains that vanished at all
+  // of them, which made the matrix indefinite (the energy fell and went negative in the local passes)
+  const thick = cleanPrint({ ...PRINT_DEFAULTS, infill: 20, perimeters: 6, width: 0.5, top: 3, bottom: 3, up: [0, 0, 1] });
+  const r = cantilever(thick, 5);
+  for (let i = 0; i < r.length; i++) {
+    assert.ok(r[i].energy > 0, `pass ${i + 1}: energy ${r[i].energy}`);
+    if (i) assert.ok(r[i].energy >= r[i - 1].energy * (1 - 1e-6), `pass ${i + 1}: energy ${r[i].energy} after ${r[i - 1].energy}`);
+  }
+});
