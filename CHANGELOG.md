@@ -5,12 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.800.0] - 2026-12-03
+## [1.801.0] - 2026-12-03
 
 ### Added
 
 - Flow analysis, second step of the solver spike (FL0 in `docs/FRS-flow.md`, not in the app yet): the solver now works on an **octree grid**. Cells are split where the walls are, or where asked, with at most one level between neighbours, and the faces between a large cell and its smaller neighbours are corrected by the cells' gradients, so a linear field stays exact across them. A cylinder in a channel at Re 20 with 10 cells across it and 40 at its wall gives the drag of Schäfer and Turek within 0.2 % and the recirculation length within 2.4 % from 10,000 cells in 3.5 s; the grid of equal cells needed 36,000 cells and 31 s for 1.4 %.
 - More laminar benchmarks pass: the backward-facing step of Armaly et al. at Re 389 reattaches at 7.91 step heights (7.94 measured), a sphere at Re 100 has a drag coefficient of 1.111 (1.092 on the Schiller-Naumann curve, 1.092 with 12 cells across it), the lid-driven cavity at Re 1000 is within 1.3 % of Ghia et al.
+
+## [1.800.0] - 2026-12-03
+
+### Fixed
+
+- **Simulate** on a board package: a body the package does not list (a heatsink, a bracket) kept its STEP name only as "<file> <n>" and was taken for moulded plastic, so a regulator bolted to an aluminium heatsink named HS1 read 289 °C instead of 79 °C. Such bodies now keep their own names, and a body named like a heatsink (HS1, HSK2, "cooler") is taken for aluminium. A part made of several bodies (die, tab and case) shows each by its STEP name.
+
+### Added
+
+- Three test boards in the board design app's export format (`tests/fixtures/thermal/make-boards.ts`: an EL34 push-pull amp, an ECC83 preamp upright in a closed box, a heater supply with a finned heatsink and a TO-220 with its die, tab and case) and a hands-on check that each one opens, simulates and balances (`tests/human/thermalboards.mjs`).
 
 ## [1.799.0] - 2026-12-03
 
@@ -5413,7 +5423,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.800.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.801.0...HEAD
+[1.801.0]: https://github.com/kothf/step-viewer/compare/v1.800.0...v1.801.0
 [1.800.0]: https://github.com/kothf/step-viewer/compare/v1.799.0...v1.800.0
 [1.799.0]: https://github.com/kothf/step-viewer/compare/v1.798.0...v1.799.0
 [1.798.0]: https://github.com/kothf/step-viewer/compare/v1.797.0...v1.798.0

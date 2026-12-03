@@ -58,7 +58,7 @@ test("the plan of a board study: board, names, materials and the heat of every p
   const plan = boardPlan(man, match, bodies);
   assert.equal(plan.board, 0);
   assert.ok(Math.abs(plan.thickness - 1.6) < 1e-12);
-  assert.deepEqual(plan.names, ["PCB", "V3", "R14", ""]);
+  assert.deepEqual(plan.names, ["PCB", "V3", "R14", "standoff"]);
   assert.deepEqual(plan.mats, ["", GUESS.glass, GUESS.resistor, GUESS.plastic]);
   assert.deepEqual(plan.heat, [{ id: 1, name: "V3", bodies: [1], p: 18.2, limit: 250 }, { id: 2, name: "R14", bodies: [2], p: 3.1, limit: 155 }, { id: 3, name: "Q9", bodies: [], p: 4, path: "heatsink" }]);
   // a part without a body in the model makes no heat

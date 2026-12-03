@@ -145,6 +145,10 @@ test("the package manifest: materials, body materials, heat bodies and the board
   assert.deepEqual(plan.given, [null, man.materials!.si, man.materials!.cu, "Nylon PA66-GF30"]);
   assert.deepEqual(plan.heat[0].hot, [1]);
   assert.ok(plan.heat[0].junction);
+  // a part of several bodies keeps their STEP names; a body no part owns keeps its own (not "<file> <n>")
+  const hs = boardPlan(man as ThermalManifest, match, [...bodies, body("HS1", [30, 8, 1.6, 50, 20, 30])]);
+  assert.deepEqual(hs.names, ["PCB", "q1 DIE", "Q1 tab", "Q1 case", "HS1"]);
+  assert.equal(hs.mats[4], "Aluminium 6061");
   // every body named as a heat body = no choice made
   const all = boardPlan({ ...man, parts: [{ ...q, heat: ["Q1 die", "Q1 tab", "Q1 case"] } as ThermalPart] } as ThermalManifest, match, bodies);
   assert.equal(all.heat[0].hot, undefined);
