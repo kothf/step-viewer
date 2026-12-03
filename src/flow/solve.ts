@@ -152,6 +152,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const dot = (g: Float64Array, c: number, r: Float64Array, f: number) => g[3 * c] * r[3 * f] + g[3 * c + 1] * r[3 * f + 1] + g[3 * c + 2] * r[3 * f + 2];
   /** The same without the part along the face's axis. */
   const tan = (g: Float64Array, c: number, r: Float64Array, f: number, a: number) => dot(g, c, r, f) - g[3 * c + a] * r[3 * f + a];
+  const probe = !pb.turbulence;
   const sst = pb.turbulence ? new Sst(pb, pb.turbulence, kind, ub) : null;
   if (!set.start && open) {
     // Start from the potential flow of the inlets (from rest, the first momentum step of a fast flow has next to
@@ -223,7 +224,22 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       }
       if (F > 0) aP[c] += F;
     }
-    for (let c = 0; c < nc; c++) if (m.wallA[c]) aP[c] += muW[c] * m.wallA[c] / m.wallD[c];
+    for (let c = 0; c < nc; c++) {
+      if (!m.wallA[c]) continue;
+      // A cell whose centre lies at or behind the wall holds the field carried on to there, so its own value over a
+      // clamped distance is no wall shear (a pipe cut out of the grid came out 2 % low on friction at every grid
+      // size): the shear comes from the velocity at a point off the wall in the cell further in. Written as the
+      // implicit term plus the difference, which keeps the diagonal.
+      const pc = probe ? m.wallP[c] : -1;
+      if (pc < 0) { aP[c] += muW[c] * m.wallA[c] / m.wallD[c]; continue; }
+      const D = muW[c] * m.wallA[c] / m.wallH[c];
+      aP[c] += D;
+      for (let q = 0; q < 3; q++) {
+        const g = gu[q];
+        let v = U[q][pc] + g[3 * pc] * m.wallR[3 * c] + g[3 * pc + 1] * m.wallR[3 * c + 1] + g[3 * pc + 2] * m.wallR[3 * c + 2];
+        b[q][c] += D * U[q][c] - D * v;
+      }
+    }
     // Momentum: relaxed, solved component by component by Gauss-Seidel sweeps.
     const rm = [0, 0, 0];
     for (let q = 0; q < 3; q++) {
@@ -328,13 +344,23 @@ export function sampler(m: FlowMesh, phi: Float64Array, wall?: number) {
 export function wallForce(pb: FlowProblem, r: FlowFields & { muW?: Float64Array }): [number, number, number] {
   const m = pb.mesh, F: [number, number, number] = [0, 0, 0], gp = new Float64Array(3 * m.nc);
   gradient(m, r.p, null, undefined, gp);
+  const probe = !pb.turbulence, U = [r.u, r.v, r.w], gu = U.map(u => new Float64Array(3 * m.nc));
+  if (probe) for (let a = 0; a < 3; a++) gradient(m, U[a], null, undefined, gu[a]);
   for (let c = 0; c < m.nc; c++) {
     const A = m.wallA[c];
     if (!A) continue;
     const d = m.wallD[c], n = [m.wallN[3 * c], m.wallN[3 * c + 1], m.wallN[3 * c + 2]];
     const pw = r.p[c] + d * (gp[3 * c] * n[0] + gp[3 * c + 1] * n[1] + gp[3 * c + 2] * n[2]);
-    const U = [r.u[c], r.v[c], r.w[c]];
-    for (let a = 0; a < 3; a++) F[a] += pw * A * n[a] + (r.muW ? r.muW[c] : pb.mu) * A * U[a] / d;
+    const pc = probe ? m.wallP[c] : -1;
+    for (let a = 0; a < 3; a++) {
+      let u = U[a][c] / d;
+      if (pc >= 0) {
+        const g = gu[a];
+        let v = U[a][pc] + g[3 * pc] * m.wallR[3 * c] + g[3 * pc + 1] * m.wallR[3 * c + 1] + g[3 * pc + 2] * m.wallR[3 * c + 2];
+        u = v / m.wallH[c];
+      }
+      F[a] += pw * A * n[a] + (r.muW ? r.muW[c] : pb.mu) * A * u;
+    }
   }
   return F;
 }
