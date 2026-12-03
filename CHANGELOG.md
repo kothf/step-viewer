@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.803.0] - 2026-12-03
+
+### Fixed
+
+- After **File ▸ Close all** the status bar kept describing the closed model ("Exact geometry", the counts of parts, faces and triangles). It is now cleared once no document is open.
+
+### Added
+
+- Hands-on file exchange checks (`tests/human/exchange.mjs`): parts and drawings saved by older releases (made with `tests/human/oldfiles.mjs`), DXF R12 and 2000 drawing exports, STEP/IGES/BREP/STL samples, units, STEP/STL/3MF/OBJ round trips, SLDPRT/SLDASM and DXF into a sketch.
+
 ## [1.802.0] - 2026-12-03
 
 ### Added
@@ -5431,7 +5441,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.802.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.803.0...HEAD
+[1.803.0]: https://github.com/kothf/step-viewer/compare/v1.802.0...v1.803.0
 [1.802.0]: https://github.com/kothf/step-viewer/compare/v1.801.0...v1.802.0
 [1.801.0]: https://github.com/kothf/step-viewer/compare/v1.800.0...v1.801.0
 [1.800.0]: https://github.com/kothf/step-viewer/compare/v1.799.0...v1.800.0
