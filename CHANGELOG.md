@@ -5,17 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.807.0] - 2026-12-03
+## [1.808.0] - 2026-12-03
 
 ### Fixed
 
-- A tab left open while a new version was published stopped working: the new version's offline copy replaced the old one at once, so the old tab could no longer load its own parts (opening a drawing failed). The old copy is now kept while another window still uses it, and the tab says "MöbiusCAD 1.807.0 is ready." in the status bar with a **Reload** button.
+- A tab left open while a new version was published stopped working: the new version's offline copy replaced the old one at once, so the old tab could no longer load its own parts (opening a drawing failed). The old copy is now kept while another window still uses it, and the tab says "MöbiusCAD 1.808.0 is ready." in the status bar with a **Reload** button.
 - Modelling offline failed with "The geometry kernel stopped" when the app had been opened online only briefly: the geometry kernel was kept for offline use only after modelling had been used once. It is now downloaded into the offline copy soon after the first start, and when it is missing offline the message says to connect once.
 - A browser that cannot start 3D graphics (WebGL 2) showed an empty page. It now says so and what to try.
 
 ### Added
 
 - Hands-on checks in other browsers (`tests/human/browsers.mjs`, `HT_BROWSER=firefox|webkit`) and of the offline copy and updates (`tests/human/pwa.mjs`, `offkernel.mjs`).
+
+## [1.807.0] - 2026-12-03
+
+### Fixed
+
+- **Revolve**: the axis may now run through the profile, as in other CAD apps. The axis line is construction: the profile is cut along it and each side is turned on its own, so a circle revolved about one of its radii (or about any line through it) gives a ball. The same goes for a part turned less than 360° and for **Revolved Surface** (a line crossing the axis gives two cones meeting at it). This used to fail with "The revolve failed. Is the profile crossing the axis?", even when the axis line was drawn outside the circle but pointed through it.
+- **Revolve**, **Extrude**, **Cut** and **Revolved Surface**: a sketch holding only one line (an axis drawn on its own) took over as the profile when it was the last sketch, picked in the tree first, or chosen in the Profile list, which then failed with "The sketch has open contours". Such a sketch is now only the axis of a revolve: the profile stays the sketch with a closed outline, and the Profile list of a revolve no longer offers it. Extrude and Cut pick the last sketch with a profile.
 
 ## [1.806.0] - 2026-12-03
 
@@ -5489,7 +5496,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.807.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.808.0...HEAD
+[1.808.0]: https://github.com/kothf/step-viewer/compare/v1.807.0...v1.808.0
 [1.807.0]: https://github.com/kothf/step-viewer/compare/v1.806.0...v1.807.0
 [1.806.0]: https://github.com/kothf/step-viewer/compare/v1.805.0...v1.806.0
 [1.805.0]: https://github.com/kothf/step-viewer/compare/v1.804.0...v1.805.0

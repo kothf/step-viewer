@@ -20767,6 +20767,19 @@ try {
     check(open.sketch === "s" && open.axis === "" && open.ref?.sk?.sketch === "ax" && open.opts.includes("sk:ax:al") && open.opts.includes("std:Z")
       && rv.ok && Math.abs(rv.v - Math.PI * (1600 - 900) * 20) < 1 && rv.feat?.axisRef?.sk?.ent === "al",
       `model 1.805: Revolve takes the line drawn alone in Sketch2 as its axis, the Axis list offers it, and the ring has the right volume (${JSON.stringify({ open, v: rv.v, ok: rv.ok })})`);
+    // model 1.807: the axis sketch picked first (or drawn last) never becomes the profile, and is not in the Profile list.
+    await rp.evaluate(() => window.__sv.model.store.change("Undo revolve", doc => { doc.features = doc.features.filter(f => f.type !== "revolve"); }));
+    await settle();
+    await rp.click('#mc-tree .ft-row[data-id="ax"]');
+    await rp.click('#mc-tools [data-c="revolve"]');
+    await rp.waitForTimeout(500);
+    const open2 = await rp.evaluate(() => {
+      const m = window.__sv.model.mode();
+      return { sketch: m.draft?.sketch, ref: m.draft?.axisRef, prof: [...document.querySelectorAll('#mc-pm select[data-k="sketch"] option')].map(o => o.value) };
+    });
+    check(open2.sketch === "s" && open2.ref?.sk?.sketch === "ax" && !open2.prof.includes("ax"),
+      `model 1.807: with the axis sketch picked, Revolve keeps Sketch1 as the profile and Sketch2 as the axis (${JSON.stringify(open2)})`);
+    await rp.click("#mc-cancel");
     await ctx.close();
   }
 } catch (err) {
