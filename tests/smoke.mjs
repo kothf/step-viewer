@@ -16275,7 +16275,8 @@ try {
     await fp.click("#file-btn");
     await fp.click("#file-menu [data-f=close-all]");
     await fp.waitForFunction(() => !document.querySelectorAll("#doc-tabs .dt").length && !window.__sv.viewer.parts.length, null, { timeout: 30000 });
-    check(true, "File menu: Ctrl+Alt+W closes the part, Close all closes the rest");
+    const stClosed = await fp.evaluate(() => ({ stats: document.querySelector("#st-stats").textContent, kernel: document.querySelector("#st-kernel").hidden }));
+    check(!stClosed.stats && stClosed.kernel, `File menu: Ctrl+Alt+W closes the part, Close all closes the rest and the status bar no longer speaks of the closed model (1.802: ${JSON.stringify(stClosed)})`);
     // A recent document opens again from the menu.
     await fp.click("#file-btn");
     await fp.waitForSelector("#file-menu [data-f='recent:0']");
