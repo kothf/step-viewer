@@ -26,6 +26,8 @@ export interface FlowGrid {
   o: readonly [number, number, number];
   /** 1 = blocked cell (solid), per cell `i + nx·(j + ny·k)`. */
   solid?: Uint8Array;
+  /** Walls cutting through cells (cut.ts `cutCells`, which also sets `solid`). */
+  cut?: CutCells;
 }
 
 export interface FlowProblem {
@@ -73,6 +75,7 @@ export interface FlowResult extends FlowFields {
 }
 
 import { Multigrid, mgcg, type SparseSym } from "./amg";
+import type { CutCells } from "./cut";
 
 const NB_OUT = -1, NB_SOLID = -2;
 
@@ -116,9 +119,24 @@ function faceVelocity(g: FlowGrid, bc: FlowBc, c: number, f: number, out: number
  * value where given (`fixed[6c + f]`, NaN = not fixed), zero gradient on empty faces.
  */
 function gradient(g: FlowGrid, nb: Int32Array, phi: Float64Array, fixed: Float64Array | null, out: Float64Array) {
-  const N = phi.length;
+  const N = phi.length, cut = g.cut;
   for (let c = 0; c < N; c++) {
     if (g.solid?.[c]) { out[3 * c] = out[3 * c + 1] = out[3 * c + 2] = 0; continue; }
+    if (cut && cut.vol[c] < 1) {
+      // Gauss over the open faces; the wall holds the cell's own value (zero gradient across it).
+      for (let a = 0; a < 3; a++) {
+        let s = 0;
+        for (let sd = 0; sd < 2; sd++) {
+          const f = 2 * a + sd, sh = cut.open[6 * c + f];
+          if (!sh) continue;
+          const m = nb[6 * c + f], fx = fixed ? fixed[6 * c + f] : NaN;
+          const v = m >= 0 ? 0.5 * (phi[c] + phi[m]) : fx === fx ? fx : phi[c];
+          s += (sd ? 1 : -1) * sh * (v - phi[c]);
+        }
+        out[3 * c + a] = s / (cut.vol[c] * g.h[a]);
+      }
+      continue;
+    }
     for (let a = 0; a < 3; a++) {
       let lo = 0, hi = 0;
       for (let s = 0; s < 2; s++) {
@@ -222,7 +240,13 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const { rho, mu, bc } = pb;
   const alphaU = set.alphaU ?? 0.9, maxIt = set.iterations ?? 2000, tol = set.tol ?? 1e-6, blend = set.blend ?? 1, sweeps = set.sweeps ?? 2;
   const V = h[0] * h[1] * h[2], A = [h[1] * h[2], h[0] * h[2], h[0] * h[1]];
-  const nb = neighbours(g);
+  const nb = neighbours(g), cut = g.cut;
+  // Open face areas and fluid volumes (cut cells keep their shares).
+  const AF = new Float64Array(6 * N), VC = new Float64Array(N);
+  for (let c = 0; c < N; c++) {
+    VC[c] = V * (cut ? cut.vol[c] : 1);
+    for (let f = 0; f < 6; f++) AF[6 * c + f] = A[f >> 1] * (cut ? cut.open[6 * c + f] : 1);
+  }
   const U = [set.start?.u.slice() ?? new Float64Array(N), set.start?.v.slice() ?? new Float64Array(N), set.start?.w.slice() ?? new Float64Array(N)];
   const p = set.start?.p.slice() ?? new Float64Array(N);
   const flux = new Float64Array(6 * N);
@@ -248,7 +272,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       if (k === "wall" || k === "inlet") for (let q = 0; q < 3; q++) uFix[q][6 * c + f] = tmp[q];
       if (k === "inlet") {
         const a = f >> 1, sg = f & 1 ? 1 : -1;
-        flux[6 * c + f] = rho * A[a] * sg * tmp[a];
+        flux[6 * c + f] = rho * AF[6 * c + f] * sg * tmp[a];
       }
     }
   }
@@ -257,8 +281,8 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     if (solid?.[c]) continue;
     for (let f = 0; f < 6; f++) {
       const m = nb[6 * c + f], a = f >> 1, sg = f & 1 ? 1 : -1;
-      if (m >= 0) flux[6 * c + f] = rho * A[a] * sg * 0.5 * (U[a][c] + U[a][m]);
-      else if (m === NB_OUT && bc[f].kind === "outlet") flux[6 * c + f] = rho * A[a] * sg * U[a][c];
+      if (m >= 0) flux[6 * c + f] = rho * AF[6 * c + f] * sg * 0.5 * (U[a][c] + U[a][m]);
+      else if (m === NB_OUT && bc[f].kind === "outlet") flux[6 * c + f] = rho * AF[6 * c + f] * sg * U[a][c];
     }
   }
   const history: FlowResiduals[] = [];
@@ -277,7 +301,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
         const m = nb[6 * c + f], a = f >> 1, F = flux[6 * c + f];
         aN[6 * c + f] = 0;
         if (m >= 0) {
-          const D = mu * A[a] / h[a];
+          const D = mu * AF[6 * c + f] / h[a];
           aN[6 * c + f] = D + Math.max(-F, 0);
           ap += D + Math.max(F, 0);
           if (blend) {
@@ -287,21 +311,23 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
           }
           continue;
         }
+        if (m === NB_SOLID && cut) continue; // the cut wall below stands for it
         const kind = m === NB_SOLID ? "wall" : bc[f].kind;
         if (kind === "empty") continue;
         if (kind === "outlet") { ap += Math.max(F, 0); continue; }
         // Wall or inlet: diffusion to the face value, second order when there is a cell behind.
-        const D = 2 * mu * A[a] / h[a];
+        const D = 2 * mu * AF[6 * c + f] / h[a];
         ap += D;
         const o = nb[6 * c + (f ^ 1)];
         for (let q = 0; q < 3; q++) {
           const v = ub[18 * c + 3 * f + q];
           b[q][c] += D * v;
-          if (o >= 0) b[q][c] += mu * A[a] * (2 * v - 3 * U[q][c] + U[q][o]) / (3 * h[a]);
+          if (o >= 0) b[q][c] += mu * AF[6 * c + f] * (2 * v - 3 * U[q][c] + U[q][o]) / (3 * h[a]);
           if (F < 0) b[q][c] -= F * v;
         }
         if (F > 0) ap += F;
       }
+      if (cut && cut.wallA[c]) ap += mu * cut.wallA[c] / cut.wallD[c];
       aP[c] = ap;
     }
     // Momentum: relaxed, solved component by component by Gauss-Seidel sweeps.
@@ -310,7 +336,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       const u = U[q], bq = b[q];
       for (let c = 0; c < N; c++) {
         if (!aP[c]) continue;
-        bq[c] += -V * gp[3 * c + q] + (1 - alphaU) / alphaU * aP[c] * u[c];
+        bq[c] += -VC[c] * gp[3 * c + q] + (1 - alphaU) / alphaU * aP[c] * u[c];
       }
       // Residual of the unrelaxed equation at the start of the solve.
       let r = 0;
@@ -338,24 +364,25 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       if (!aP[c]) { Dp[c] = 0; continue; }
       let s = aP[c] / alphaU;
       for (let f = 0; f < 6; f++) if (nb[6 * c + f] >= 0) s -= aN[6 * c + f];
-      Dp[c] = V / s;
+      Dp[c] = VC[c] / s;
     }
-    // Rhie-Chow face fluxes.
+    // Rhie-Chow face fluxes: the mean of u + D ∇p (H/a in other codes, bounded in cut cells) less D times the
+    // pressure step across the face.
     for (let c = 0; c < N; c++) {
       if (solid?.[c]) continue;
       for (let f = 1; f < 6; f += 2) {
         const m = nb[6 * c + f], a = f >> 1;
         if (m < 0) continue;
         const Df = 0.5 * (Dp[c] + Dp[m]);
-        const un = 0.5 * (U[a][c] + U[a][m]) - Df * ((p[m] - p[c]) / h[a] - 0.5 * (gp[3 * c + a] + gp[3 * m + a]));
-        const F = rho * A[a] * un;
+        const un = 0.5 * (U[a][c] + Dp[c] * gp[3 * c + a] + U[a][m] + Dp[m] * gp[3 * m + a]) - Df * (p[m] - p[c]) / h[a];
+        const F = rho * AF[6 * c + f] * un;
         flux[6 * c + f] = F; flux[6 * m + f - 1] = -F;
       }
       for (let f = 0; f < 6; f++) {
         if (nb[6 * c + f] !== NB_OUT || bc[f].kind !== "outlet") continue;
         const a = f >> 1, sg = f & 1 ? 1 : -1;
         const un = sg * U[a][c] - Dp[c] * ((pFix[6 * c + f] - p[c]) / (0.5 * h[a]) - sg * gp[3 * c + a]);
-        flux[6 * c + f] = rho * A[a] * un;
+        flux[6 * c + f] = rho * AF[6 * c + f] * un;
       }
     }
     // Pressure correction.
@@ -368,8 +395,8 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
         const m = nb[6 * c + f], a = f >> 1;
         pO[6 * c + f] = 0;
         s -= flux[6 * c + f];
-        if (m >= 0) { const k = rho * A[a] * 0.5 * (Dp[c] + Dp[m]) / h[a]; pO[6 * c + f] = k; d += k; }
-        else if (m === NB_OUT && bc[f].kind === "outlet") d += rho * A[a] * Dp[c] / (0.5 * h[a]);
+        if (m >= 0) { const k = rho * AF[6 * c + f] * 0.5 * (Dp[c] + Dp[m]) / h[a]; pO[6 * c + f] = k; d += k; }
+        else if (m === NB_OUT && bc[f].kind === "outlet") d += rho * AF[6 * c + f] * Dp[c] / (0.5 * h[a]);
       }
       pD[c] = d; pB[c] = s; mass += Math.abs(s);
     }
@@ -383,7 +410,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       for (let f = 0; f < 6; f++) {
         const m = nb[6 * c + f], a = f >> 1;
         if (m >= 0) flux[6 * c + f] += pO[6 * c + f] * (pc[c] - pc[m]);
-        else if (m === NB_OUT && bc[f].kind === "outlet") flux[6 * c + f] += rho * A[a] * Dp[c] / (0.5 * h[a]) * pc[c];
+        else if (m === NB_OUT && bc[f].kind === "outlet") flux[6 * c + f] += rho * AF[6 * c + f] * Dp[c] / (0.5 * h[a]) * pc[c];
       }
     }
     gradient(g, nb, pc, pZero, gp);
@@ -412,13 +439,34 @@ export function sampleField(g: FlowGrid, phi: Float64Array, x: number, y: number
     i0[a] = k; t[a] = Math.min(Math.max(s - k, 0), 1);
   }
   const [nx, ny] = g.n;
-  let v = 0;
+  let v = 0, ws = 0;
   for (let d = 0; d < 8; d++) {
     const di = d & 1, dj = (d >> 1) & 1, dk = (d >> 2) & 1;
     const w = (di ? t[0] : 1 - t[0]) * (dj ? t[1] : 1 - t[1]) * (dk ? t[2] : 1 - t[2]);
     if (!w) continue;
-    const i = Math.min(i0[0] + di, g.n[0] - 1), j = Math.min(i0[1] + dj, g.n[1] - 1), k = Math.min(i0[2] + dk, g.n[2] - 1);
-    v += w * phi[i + nx * (j + ny * k)];
+    const i = Math.min(i0[0] + di, g.n[0] - 1), j = Math.min(i0[1] + dj, g.n[1] - 1), k = Math.min(i0[2] + dk, g.n[2] - 1), c = i + nx * (j + ny * k);
+    if (g.solid?.[c]) continue; // blocked cells hold no value
+    v += w * phi[c]; ws += w;
   }
-  return v;
+  return ws ? v / ws : NaN;
+}
+
+/**
+ * Force (N) of the fluid on the walls that cut through cells: pressure carried to the wall by the cell's gradient,
+ * plus the viscous drag of the cell's velocity over the wall distance. Box faces are not counted.
+ */
+export function wallForce(pb: FlowProblem, r: FlowFields): [number, number, number] {
+  const g = pb.grid, cut = g.cut, F: [number, number, number] = [0, 0, 0];
+  if (!cut) return F;
+  const N = r.p.length, nb = neighbours(g), gp = new Float64Array(3 * N);
+  gradient(g, nb, r.p, null, gp);
+  for (let c = 0; c < N; c++) {
+    const A = cut.wallA[c];
+    if (!A || g.solid?.[c]) continue;
+    const d = cut.wallD[c], n = [cut.wallN[3 * c], cut.wallN[3 * c + 1], cut.wallN[3 * c + 2]];
+    const pw = r.p[c] + d * (gp[3 * c] * n[0] + gp[3 * c + 1] * n[1] + gp[3 * c + 2] * n[2]);
+    const U = [r.u[c], r.v[c], r.w[c]];
+    for (let a = 0; a < 3; a++) F[a] += pw * A * n[a] + pb.mu * A * U[a] / d;
+  }
+  return F;
 }

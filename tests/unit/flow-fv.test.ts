@@ -1,7 +1,8 @@
 // Flow analysis FL0 (docs/FRS-flow.md NFR-FL-020/031): the finite volume solver against laminar benchmarks.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { solveFlow, sampleField, type FlowGrid } from "../../src/flow/fv";
+import { solveFlow, sampleField, wallForce, type FlowGrid, type FlowProblem } from "../../src/flow/fv";
+import { cutCells } from "../../src/flow/cut";
 import { Multigrid, mgcg, mulSym, type SparseSym } from "../../src/flow/amg";
 
 // Ghia, Ghia & Shin (1982), lid-driven cavity, u along the vertical centreline.
@@ -73,4 +74,19 @@ test("multigrid conjugate gradients solves a Poisson problem with holes like pla
   for (let c = 0; c < N; c++) e = Math.max(e, Math.abs(y[c] - b[c]));
   assert.ok(e < 1e-8, `residual ${e}`);
   assert.ok(its < 40, `iterations ${its}`);
+});
+
+test("cut cells: cylinder in a channel at Re 20 (Schäfer & Turek 2D-1) drag within 5 %", () => {
+  const D = 0.1, h = D / 10, H = 0.41, Lx = 2.2, Um = 0.3, nx = Math.round(Lx / h), ny = Math.round(H / h);
+  const g: FlowGrid = { n: [nx, ny, 1], h: [Lx / nx, H / ny, h], o: [0, 0, 0] };
+  const cut = cutCells(g, (x, y) => (x - 0.2) ** 2 + (y - 0.2) ** 2 > (D / 2) ** 2, 16);
+  let solidArea = 0;
+  for (let c = 0; c < nx * ny; c++) solidArea += (1 - cut.vol[c]) * g.h[0] * g.h[1];
+  assert.ok(Math.abs(solidArea / (Math.PI * D * D / 4) - 1) < 0.01, `solid area ${solidArea}`);
+  const pb: FlowProblem = { grid: g, rho: 1, mu: 1e-3, bc: [{ kind: "inlet", u: (_x, y) => [4 * Um * y * (H - y) / (H * H), 0, 0] }, { kind: "outlet", p: 0 }, { kind: "wall" }, { kind: "wall" }, { kind: "empty" }, { kind: "empty" }] };
+  const r = solveFlow(pb, { iterations: 2000, tol: 1e-6 });
+  assert.ok(r.converged, `not converged in ${r.iterations}`);
+  const F = wallForce(pb, r), q = 0.5 * (2 * Um / 3) ** 2 * D * g.h[2];
+  assert.ok(Math.abs(F[0] / q / 5.57953 - 1) < 0.05, `Cd ${F[0] / q}`);
+  assert.ok(Math.abs(F[1] / q) < 0.05, `Cl ${F[1] / q}`);
 });
