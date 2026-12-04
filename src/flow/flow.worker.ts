@@ -34,7 +34,7 @@ export interface StreamRequest { id: number; type: "streams"; of: number; seeds:
 /** Lengths in mm; speeds m/s, pressures Pa. `box` = the fluid cells' box. */
 /** Pressure and wall shear at points of the model's surface (mm, unit normals out of the solid). */
 export interface SurfaceRequest { id: number; type: "surface"; of: number; pos: Float32Array; nrm: Float32Array }
-export interface SurfaceReply { id: number; surface: { p: Float32Array; tau: Float32Array; pmin: number; pmax: number; tmax: number; n: number } }
+export interface SurfaceReply { id: number; surface: { p: Float32Array; tau: Float32Array; yp: Float32Array; pmin: number; pmax: number; tmax: number; ypmax: number; n: number } }
 export interface SliceReply { id: number; slice: { axis: number; at: number; lo: [number, number]; hi: [number, number]; na: number; nb: number; speed: Float32Array; p: Float32Array; va: Float32Array; vb: Float32Array; vmax: number; pmin: number; pmax: number; n: number } }
 export interface StreamReply { id: number; streams: { pts: Float32Array; counts: Int32Array; vmax: number } }
 
@@ -105,7 +105,7 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     if (r.type === "surface") {
       if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
       const s = surfaceValues(kept.field, Float32Array.from(r.pos, v => v / 1e3), r.nrm);
-      (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, surface: s } satisfies SurfaceReply, [s.p.buffer, s.tau.buffer]);
+      (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, surface: s } satisfies SurfaceReply, [s.p.buffer, s.tau.buffer, s.yp.buffer]);
       return;
     }
     const t0 = performance.now();

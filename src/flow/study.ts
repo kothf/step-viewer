@@ -53,6 +53,8 @@ export interface TunnelStudy {
   symmetry?: { axis: number; at: number; mid?: boolean };
   /** The wind turned off its axis, degrees (FR-FTUN-001): `attack` towards up, `slip` towards up × wind. */
   angle?: { attack: number; slip: number };
+  /** The point moments are taken about (FR-FTUN-005): absent = the middle of the model's box, "origin", or a point in mm. Not part of the solve. */
+  about?: "origin" | [number, number, number];
   /** Several runs in one solve (FR-FTUN-006): the angle of attack, the side-slip angle (degrees) or the speed (m/s) from–to–step. */
   sweep?: TunnelSweep;
 }
@@ -100,7 +102,35 @@ export function sweepProblem(tn: TunnelStudy): "" | "step" | "one" | "many" | "r
   return "";
 }
 
-export interface SweepRow { v: number; cd: number; cl: number; cs: number; cm: number; drag: number; lift: number; side: number; re: number; converged: boolean }
+/** The point a study's moments are taken about, mm. */
+export function momentCentre(tn: Pick<TunnelStudy, "about">, lo: readonly number[], hi: readonly number[]): [number, number, number] {
+  return tn.about === "origin" ? [0, 0, 0] : tn.about ? [tn.about[0], tn.about[1], tn.about[2]] : [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2])];
+}
+/** A moment (N·m) taken about `from` moved to `to` (points in mm), with the force (N) it comes with. */
+export function momentAt(force: readonly number[], moment: readonly number[], from: readonly number[], to: readonly number[]): [number, number, number] {
+  const d = [0, 1, 2].map(a => (from[a] - to[a]) * 1e-3);
+  return [moment[0] + d[1] * force[2] - d[2] * force[1], moment[1] + d[2] * force[0] - d[0] * force[2], moment[2] + d[0] * force[1] - d[1] * force[0]];
+}
+/** A typed point "x, y, z" in mm (spaces, commas or semicolons between; decimal commas only with semicolons or spaces), or null. */
+export function parsePoint(text: string): [number, number, number] | null {
+  const s = text.trim().replace(/mm\s*$/i, "").trim();
+  const parts = s.includes(";") ? s.split(";") : /,\s/.test(s) || !/\s/.test(s) ? s.split(",") : s.split(/\s+/);
+  if (parts.length !== 3) return null;
+  const v = parts.map(p => Number(p.trim().replace(",", ".")));
+  return v.every(Number.isFinite) ? [v[0], v[1], v[2]] : null;
+}
+
+/** `pm` = what the pitch coefficient needs to follow another moment centre: force and moment (model axes), the pitch axis, the centre used (mm) and 1 / (q A L). */
+export interface SweepRow { pm?: { f: number[]; m: number[]; s: number[]; at: number[]; k: number }; v: number; cd: number; cl: number; cs: number; cm: number; drag: number; lift: number; side: number; re: number; converged: boolean }
+
+/** The rows with the pitch coefficient taken about another point (mm). */
+export function sweepAbout(rows: SweepRow[], to: readonly number[]): SweepRow[] {
+  return rows.map(r => {
+    if (!r.pm) return r;
+    const m = momentAt(r.pm.f, r.pm.m, r.pm.at, to);
+    return { ...r, cm: (m[0] * r.pm.s[0] + m[1] * r.pm.s[1] + m[2] * r.pm.s[2]) * r.pm.k };
+  });
+}
 
 /** The sweep's curve as CSV (English; `unit` = deg or m/s). */
 export function sweepCsv(what: SweepWhat, rows: SweepRow[]): string {

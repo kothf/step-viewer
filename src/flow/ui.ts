@@ -17,7 +17,7 @@ import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunResult } from "./run";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
-import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
+import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
 import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
 
 export interface FlowHost {
@@ -101,6 +101,8 @@ export class FlowUi {
   private zoomed = false;
   private error: { key: string; text: string } | null = null;
   private solves = 0;
+  /** The fold-out with forces in the model's axes stays as the user left it (view only). */
+  private axesOpen = false;
   /** A solve is under way (set before the host redraws, so the bar and the tab show Stop from the first frame). */
   private solving = false;
   private prog: FlowProgress | null = null;
@@ -672,7 +674,7 @@ export class FlowUi {
         r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: x.wind, up: x.up, ground: x.ground, size: x.size, symmetry: sym, angle: tunnelAngle(x), speed: x.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: x.area, length: x.length, bodies: g.bodies },
           p => { this.prog = p; this.host.progress(lead + this.progressText(p), (i + (p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02)) / runs.length); });
         if (![r.drag, r.lift, r.side, r.maxSpeed].every(Number.isFinite)) throw new Error("E-FL-DIVERGED");
-        rows.push({ v: runs[i].v, cd: r.cd, cl: r.cl, cs: r.cs, cm: r.cm[2], drag: r.drag, lift: r.lift, side: r.side, re: r.re, converged: r.converged });
+        rows.push({ pm: { f: r.force, m: r.moment, s: windAxes({ wind: x.wind, up: x.up, angle: tunnelAngle(x) }).side, at: r.about, k: 1 / (r.q * r.area * r.length || 1) }, v: runs[i].v, cd: r.cd, cl: r.cl, cs: r.cs, cm: r.cm[2], drag: r.drag, lift: r.lift, side: r.side, re: r.re, converged: r.converged });
         last = x;
       }
       this.result = { key, study: sid, r: null, tun: { r, setup: JSON.parse(JSON.stringify(last)) as TunnelStudy, lo: [...g.lo], hi: [...g.hi], ...(tn.sweep ? { sweep: { what: tn.sweep.what, rows } } : {}) }, threads: this.client.threads, lids: [], sol: this.client.solved };
@@ -705,7 +707,7 @@ export class FlowUi {
   // ---------- plots ----------
 
   /** What the view shows of a solved study (view only): a cut plane coloured by speed or pressure, and streamlines. */
-  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p", streams: true, /** What colours the model itself in a wind tunnel study: its pressure coefficient (auto), the wall shear, or nothing. */ surface: "auto" as "auto" | "" | "cp" | "shear" };
+  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p", streams: true, /** What colours the model itself in a wind tunnel study: its pressure coefficient (auto), the wall shear, or nothing. */ surface: "auto" as "auto" | "" | "cp" | "shear" | "yplus" };
   /** The plots' data from the worker, for the solve `of`; `lost` = the worker no longer holds that solve. */
   private plots: { of: number; slice: SliceResult | null; streams: StreamResult | null; surface: { mesh: PlotMesh; v: SurfaceResult } | null; lost: boolean } | null = null;
   private surfBusy = false;
@@ -779,12 +781,13 @@ export class FlowUi {
   }
 
   /** What the model's surface is coloured by: only around a model (a wind tunnel study). */
-  private surfKind(): "" | "cp" | "shear" { const s = this.plot.surface; return this.fresh()?.tun ? (s === "auto" ? "cp" : s) : ""; }
+  private surfKind(): "" | "cp" | "shear" | "yplus" { const s = this.plot.surface; const tun = this.fresh()?.tun; return tun ? (s === "auto" || (s === "yplus" && !tun.r.turbulent) ? "cp" : s) : ""; }
   /** The scale's ends of the surface plot: Cp (no unit) or the wall shear in Pa. */
   private surfRange(): [number, number] {
     const v = this.plots?.surface?.v, q = this.fresh()?.tun?.r.q || 1;
     if (!v) return [0, 0];
-    return this.surfKind() === "shear" ? [0, v.tmax] : [v.pmin / q, v.pmax / q];
+    const k = this.surfKind();
+    return k === "shear" ? [0, v.tmax] : k === "yplus" ? [0, v.ypmax] : [v.pmin / q, v.pmax / q];
   }
 
   /** Asks for the wall pressure and shear at the points of the model's display mesh, made finer so the colours have something to stand on. */
@@ -878,7 +881,7 @@ export class FlowUi {
     }
     const S = P.surface, sk = this.surfKind();
     if (sk && S && S.v.n > 0) {
-      const [a, b] = this.surfRange(), q = res.tun?.r.q || 1, val = sk === "shear" ? S.v.tau : S.v.p, k = sk === "shear" ? 1 : 1 / q, w = b - a || 1;
+      const [a, b] = this.surfRange(), q = res.tun?.r.q || 1, val = sk === "shear" ? S.v.tau : sk === "yplus" ? S.v.yp : S.v.p, k = sk === "cp" ? 1 / q : 1, w = b - a || 1;
       const nv = S.mesh.pos.length / 3, col = new Float32Array(3 * nv), c = new THREE.Color(), rgb = [0, 0, 0];
       for (let i = 0; i < nv; i++) {
         if (val[i] === val[i]) { rampColor((val[i] * k - a) / w, rgb); c.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace); } else c.setRGB(0.6, 0.62, 0.65, THREE.SRGBColorSpace);
@@ -887,7 +890,7 @@ export class FlowUi {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(S.mesh.pos, 3)); geo.setAttribute("color", new THREE.BufferAttribute(col, 3)); geo.setIndex(new THREE.BufferAttribute(S.mesh.index, 1));
       // drawn just in front of the model's own faces
-      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
       mesh.renderOrder = 2870; mesh.userData.flow = "surface"; mesh.raycast = () => {};
       this.plotG.add(mesh);
     }
@@ -934,8 +937,8 @@ export class FlowUi {
   private surfLegend(dis: string): string {
     const sk = this.surfKind(), S = this.plots?.surface, [a, b] = this.surfRange();
     const opt = (v: string, label: string) => `<option value="${v}"${v === sk ? " selected" : ""}>${esc(t(label))}</option>`;
-    return `<label class="ana-row flow-surf" title="${esc(t("What the colours on the model's own faces show"))}"><span>${esc(t("On the model"))}</span><select data-k="fsurf"${dis}>${opt("", "Nothing")}${opt("cp", "Pressure coefficient")}${opt("shear", "Wall shear")}</select></label>`
-      + (sk && S ? `<div class="ana-ramp" style="background:${RAMP_CSS}"></div><div class="ana-scale"><span data-v="smin">${num(a, 3)}</span><span>${sk === "shear" ? "Pa" : "Cp"}</span><span data-v="smax">${num(b, 3)}</span></div>`
+    return `<label class="ana-row flow-surf" title="${esc(t("What the colours on the model's own faces show"))}"><span>${esc(t("On the model"))}</span><select data-k="fsurf"${dis}>${opt("", "Nothing")}${opt("cp", "Pressure coefficient")}${opt("shear", "Wall shear")}${this.fresh()?.tun?.r.turbulent ? opt("yplus", "y⁺ of the wall cells") : ""}</select></label>`
+      + (sk && S ? `<div class="ana-ramp" style="background:${RAMP_CSS}"></div><div class="ana-scale"><span data-v="smin">${num(a, 3)}</span><span translate="no">${sk === "shear" ? "Pa" : sk === "yplus" ? "y⁺" : "Cp"}</span><span data-v="smax">${num(b, 3)}</span></div>`
         : sk && !this.plots?.lost ? `<p class="ana-note" role="status" data-v="swait">${esc(t("Reading the surface…"))}</p>` : "");
   }
 
@@ -956,7 +959,7 @@ export class FlowUi {
     else if (k === "fslice") this.plot.slice = (el as HTMLInputElement).checked;
     else if (k === "faxis") { this.plot.axis = Math.max(0, Math.min(2, Number(el.value) || 0)); this.plot.pos = 0.5; }
     else if (k === "fstreams") this.plot.streams = (el as HTMLInputElement).checked;
-    else if (k === "fsurf") this.plot.surface = el.value === "cp" || el.value === "shear" ? el.value : "";
+    else if (k === "fsurf") this.plot.surface = el.value === "cp" || el.value === "shear" || el.value === "yplus" ? el.value : "";
     else return false;
     this.plotSoon();
     document.querySelector<HTMLElement>(`#sim-legend [data-k="${k}"]`)?.focus();
@@ -1001,10 +1004,18 @@ export class FlowUi {
     return html + again(stale);
   }
 
+  /** The point the shown moments are about (mm): the study's own choice, else the one the solve used. */
+  private aboutOf(): [number, number, number] | null {
+    const tun = this.result?.tun, tn = this.setup()?.tunnel;
+    if (!tun) return null;
+    return tn?.about ? momentCentre(tn, tun.lo, tun.hi) : tun.r.about ?? null;
+  }
   /** The forces of a solved wind tunnel study (FR-FRES-006). */
   /** The sweep's curve: a table of the runs, a chart of the coefficients and the CSV. */
   private sweepResultsHtml(sw: { what: SweepWhat; rows: SweepRow[] } | undefined, stale: boolean): string {
     if (!sw || sw.rows.length < 2) return "";
+    const to = this.aboutOf();
+    if (to) sw = { what: sw.what, rows: sweepAbout(sw.rows, to) };
     const c = (v: number) => num(v, 3), u = this.sweepUnit(sw.what), name = this.sweepLabel(sw.what), speed = sw.what === "speed";
     // a speed sweep on a part gives no lift or side force worth a column unless there is some
     const cols: { k: "cd" | "cl" | "cs" | "cm"; label: string; title: string; color: string }[] = [
@@ -1037,16 +1048,21 @@ export class FlowUi {
     const ang = tunnelAngle(tn), ax = windAxes({ wind: tn.wind, up: tn.up, angle: ang }), wind = ax.wind, up = ax.lift, side = ax.side;
     if (ang) html += `<p class="sim-note muted" data-v="tangle">${esc(t("Wind at {a}° of attack and {b}° of side-slip. Drag is along the wind itself, lift and side force square to it.", { a: num(ang.attack, 2), b: num(ang.slip, 2) }))}</p>`;
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const at = this.aboutOf() ?? r.about ?? [0, 0, 0], live = this.setup()?.tunnel?.about, M = r.about ? momentAt(r.force, r.moment, r.about, at) : r.moment, kM = 1 / (r.q * r.area * r.length || 1);
+    const where = live === "origin" ? t("Moments are taken about the origin.") : live ? t("Moments are taken about the point {p} mm.", { p: at.map(v => num(v, 5)).join(", ") }) : t("Moments are taken about the middle of the model's box.");
     html += `<table class="sim-flowtable sim-forcetable${stale ? " stale" : ""}" aria-label="${esc(t("Forces on the model"))}"><thead><tr><th><span class="sr-only">${esc(t("Direction"))}</span></th><th>${esc(t("Force"))}</th><th>${esc(t("Coefficient"))}</th></tr></thead><tbody>`
       + row("drag", t("Drag"), t("Along the wind"), r.drag, "Cd", r.cd)
       + row("lift", t("Lift"), t("Along up ({d}); negative = downforce", { d: dirLabel(tn.up) }), r.lift, "Cl", r.cl)
       + row("side", t("Side force"), t("Across the wind and up"), r.side, "Cs", r.cs)
       + `</tbody></table>`
       + `<table class="sim-flowtable sim-momenttable${stale ? " stale" : ""}" aria-label="${esc(t("Moments on the model"))}"><thead><tr><th><span class="sr-only">${esc(t("Axis"))}</span></th><th>${esc(t("Moment"))}</th><th>${esc(t("Coefficient"))}</th></tr></thead><tbody>`
-      + mrow("roll", t("Roll"), t("About the wind's direction"), dot(r.moment, wind), r.cm[0])
-      + mrow("yaw", t("Yaw"), t("About up ({d})", { d: dirLabel(tn.up) }), dot(r.moment, up), r.cm[1])
-      + mrow("pitch", tAs("Pitch", "Pitch (moment)"), t("About the direction across the wind"), dot(r.moment, side), r.cm[2])
-      + `</tbody></table><p class="sim-note muted" data-v="tabout">${esc(t("Moments are taken about the middle of the model's box."))}</p>`;
+      + mrow("roll", t("Roll"), t("About the wind's direction"), dot(M, wind), dot(M, wind) * kM)
+      + mrow("yaw", t("Yaw"), t("About up ({d})", { d: dirLabel(tn.up) }), dot(M, up), dot(M, up) * kM)
+      + mrow("pitch", tAs("Pitch", "Pitch (moment)"), t("About the direction across the wind"), dot(M, side), dot(M, side) * kM)
+      + `</tbody></table><p class="sim-note muted" data-v="tabout">${esc(where)}</p>`
+      + `<details class="sim-axes"${this.axesOpen ? " open" : ""}><summary>${esc(t("In the model's axes"))}</summary><table class="sim-flowtable sim-axestable${stale ? " stale" : ""}" aria-label="${esc(t("Forces and moments in the model's axes"))}"><thead><tr><th><span class="sr-only">${esc(t("Axis"))}</span></th><th scope="col">${esc(t("Force"))}</th><th scope="col">${esc(t("Moment"))}</th></tr></thead><tbody>`
+      + [0, 1, 2].map(a => `<tr data-ta="${AXES[a]}"><th scope="row" translate="no">${AXES[a]}</th><td data-v="taforce">${esc(force(r.force[a]))}</td><td data-v="tamoment">${esc(moment(M[a]))}</td></tr>`).join("")
+      + `</tbody></table></details>`;
     if (r.bodies && r.bodies.length > 1) {
       const co = (b: { cd: number; cl: number; cs: number }) => `Cd ${c(b.cd)}, Cl ${c(b.cl)}, Cs ${c(b.cs)}`;
       html += `<h5 class="sim-sub">${esc(t("By body"))}</h5><table class="sim-flowtable sim-bodytable${stale ? " stale" : ""}" aria-label="${esc(t("Forces on each body"))}"><thead><tr><th scope="col">${esc(t("Body"))}</th><th scope="col">${esc(t("Drag"))}</th><th scope="col">${esc(t("Lift"))}</th><th scope="col">${esc(t("Side force"))}</th></tr></thead><tbody>`
@@ -1065,6 +1081,12 @@ export class FlowUi {
       + `</dl>`;
     if (r.blockage > BLOCKAGE_LIMIT) html += `<p class="sim-note sim-flowwarn" data-v="tblockres">${esc(t("Blockage is above 3 %: the drag reads high. Give the tunnel more room to the sides and above."))}</p>`;
     if (tn.speed / soundSpeed(fl.fluid) > MACH_LIMIT) html += `<p class="sim-note sim-flowwarn" data-v="tmachres">${esc(t("Above Mach 0.3 the air is compressed noticeably; this study does not count that, so take the forces as rough."))}</p>`;
+    if (r.yplus) {
+      const y = r.yplus, bad = y.between + y.over > 0.2;
+      html += `<p class="sim-note ${bad ? "sim-flowwarn" : "muted"}" data-v="typlus">${esc(bad
+        ? t("Friction is less sure here: on {b} % of the surface the cells at the wall sit between the two layers of the boundary layer (y⁺ 5 to 30){o}. The next grid level brings them closer; the y⁺ colours on the model show where.", { b: Math.round(100 * y.between), o: y.over > 0.005 ? t(" and on {o} % beyond it (above 300)", { o: Math.round(100 * y.over) }) : "" })
+        : t("Wall cells reach y⁺ {m}.", { m: num(y.max, 3) }))}</p>`;
+    }
     if (r.pockets) html += `<p class="sim-note muted" data-v="tpockets">${esc(t("{n} closed cavity inside the model holds no air|{n} closed cavities inside the model hold no air", { n: r.pockets }))}</p>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
     return html;
@@ -1185,6 +1207,8 @@ export class FlowUi {
   /** Called after the Study tab is drawn: puts the keyboard back on the field that changed. */
   treeShown() {
     for (const l of document.querySelectorAll<HTMLElement>("#sim-tree label[title]")) { const c = l.querySelector<HTMLElement>("input, select"); if (c && !c.getAttribute("aria-description")) c.setAttribute("aria-description", l.title); }
+    const ax = document.querySelector<HTMLDetailsElement>("#sim-tree details.sim-axes");
+    if (ax) ax.ontoggle = () => { this.axesOpen = ax.open; };
     if (!this.refocus) return;
     const el = document.querySelector<HTMLElement>(this.refocus);
     if (el && document.activeElement !== el && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) el.focus();
@@ -1239,6 +1263,8 @@ export class FlowUi {
     const ref = `<div class="sim-sec sim-refs"><h4>${esc(t("Reference values"))}</h4>`
       + `<label class="pm-field" title="${esc(t("The area the coefficients are worked out on. Empty = the frontal area: the model's shadow along the wind. With a unit if you like: 2.2 m², 350 cm²"))}"><span>${esc(t("Area"))}</span><span class="pm-in"><input type="text" data-k="tarea"${this.fv("tarea", tn.area ? formatArea(tn.area) : "")} placeholder="${info ? esc(t("{a} (frontal)", { a: formatArea(info.frontal) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tarea")}`
       + `<label class="pm-field" title="${esc(t("For the Reynolds number and the moment coefficients. Empty = the model's length along the wind. With a unit if you like: 4.5 m, 120 mm"))}"><span>${esc(t("Length"))}</span><span class="pm-in"><input type="text" data-k="tlength"${this.fv("tlength", tn.length ? formatLength(tn.length) : "")} placeholder="${info ? esc(t("{l} (model)", { l: formatLength((info.hi[tn.wind.axis] - info.lo[tn.wind.axis]) * 1e-3) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tlength")}`
+      + `<label class="pm-field" title="${esc(t("The point the roll, yaw and pitch moments are taken about. Changing it needs no new solve."))}"><span>${esc(t("Moments about"))}</span><select data-k="tabout"${busy}><option value=""${!tn.about ? " selected" : ""}>${esc(t("Middle of the model"))}</option><option value="origin"${tn.about === "origin" ? " selected" : ""}>${esc(t("Origin"))}</option><option value="point"${Array.isArray(tn.about) ? " selected" : ""}>${esc(t("A point…"))}</option></select></label>`
+      + (Array.isArray(tn.about) ? `<label class="pm-field" title="${esc(t("X, Y, Z in the model's axes, mm. For a wing: a quarter of the chord behind the leading edge"))}"><span>${esc(t("Point"))}</span><span class="pm-in"><input type="text" data-k="taboutpt"${this.fv("taboutpt", tn.about.map(v => num(v, 6)).join(", "))} spellcheck="false" translate="no"${busy} /><span class="muted" translate="no">mm</span></span></label>${this.fm("taboutpt")}` : "")
       + `</div>`;
     const sw = tn.sweep, unit = sw ? this.sweepUnit(sw.what) : "";
     const swIn = (k: "sfrom" | "sto" | "sstep", label: string, v: number) => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}"${this.fv(k, num(v, 4))} spellcheck="false" translate="no"${busy} /><span class="muted" translate="no">${unit}</span></span></label>${this.fm(k)}`;
@@ -1286,7 +1312,8 @@ export class FlowUi {
     if (a === "fsolve") { void this.solve(); return true; }
     if (a === "sweepcsv") {
       const sw = this.result?.tun?.sweep, doc = this.host.doc() as { name?: string } | null;
-      if (sw) download(new Blob([sweepCsv(sw.what, sw.rows)], { type: "text/csv" }), `${`${doc?.name ?? "model"}-${st?.name ?? "study"}`.replace(/[\\/:*?"<>|]+/g, "_")}-sweep.csv`);
+      const to = this.aboutOf();
+      if (sw) download(new Blob([sweepCsv(sw.what, to ? sweepAbout(sw.rows, to) : sw.rows)], { type: "text/csv" }), `${`${doc?.name ?? "model"}-${st?.name ?? "study"}`.replace(/[\\/:*?"<>|]+/g, "_")}-sweep.csv`);
       return true;
     }
     if (a === "stop" && this.solving) { this.client.cancel(); return true; }
@@ -1353,6 +1380,15 @@ export class FlowUi {
         if (v === null) return this.refuse(el, k, t(area ? "Not an area. Type a number above 0, with a unit if you like: 350 cm², 2.2 m². A bare number is cm²." : "Not a length. Type a number above 0, with a unit if you like: 120 mm, 4.5 m. A bare number is mm."));
         this.unbad(k);
         tun(t(area ? "Reference area" : "Reference length"), x => { if (area) { if (v) x.area = v; else delete x.area; } else if (v) x.length = v; else delete x.length; });
+      } else if (k === "tabout") {
+        const v = el.value, info = this.tunnelInfo(fl);
+        this.unbad("taboutpt");
+        tun(t("Moment centre"), x => { if (v === "origin") x.about = "origin"; else if (v === "point") x.about = (info ? [0, 1, 2].map(a => Number((0.5 * (info.lo[a] + info.hi[a])).toPrecision(6))) : [0, 0, 0]) as [number, number, number]; else delete x.about; });
+      } else if (k === "taboutpt") {
+        const v = parsePoint(el.value);
+        if (!v) return this.refuse(el, k, t("Not a point. Type three numbers in mm with commas between: 25, 0, 0."));
+        this.unbad(k);
+        tun(t("Moment centre"), x => { x.about = v; });
       } else return false;
       // the keyboard carries on from the field that changed
       const sel = `#sim-tree [data-k="${k}"]${el.dataset.s ? `[data-s="${el.dataset.s}"]` : ""}`;

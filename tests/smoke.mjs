@@ -21020,6 +21020,34 @@ try {
       await wp.selectOption('#sim-legend [data-k="fsurf"]', "cp");
       await wp.waitForTimeout(300);
     }
+    // flow 1.826 moments: the moment centre moves the moments without a new solve; forces in the model's axes; y+ of the wall cells
+    {
+      const mom = () => wp.evaluate(() => ({ pitch: document.querySelector('#sim-tree tr[data-tm="pitch"] [data-v="tmoment"]')?.textContent ?? null, about: document.querySelector('#sim-tree [data-v="tabout"]')?.textContent ?? null, axes: [...document.querySelectorAll("#sim-tree table.sim-axestable tr[data-ta]")].map(r => r.dataset.ta).join(""), stale: !!document.querySelector('#sim-tree [data-v="flowstale"]') }));
+      const m0 = await mom(), n0 = (await flow()).solves;
+      await wp.selectOption('#sim-tree [data-k="tabout"]', "point");
+      await idleSim();
+      await wp.fill('#sim-tree [data-k="taboutpt"]', "nose");
+      await wp.press('#sim-tree [data-k="taboutpt"]', "Tab");
+      await wp.waitForTimeout(200);
+      const bad = await wp.evaluate(() => { const e = document.querySelector('#sim-tree [data-k="taboutpt"]'); return { v: e?.value, inv: e?.getAttribute("aria-invalid") }; });
+      await wp.fill('#sim-tree [data-k="taboutpt"]', "500, 0, 300");
+      await wp.press('#sim-tree [data-k="taboutpt"]', "Tab");
+      await idleSim();
+      const m1 = await mom(), f1 = await flow();
+      check(m0.axes === "XYZ" && /middle/i.test(m0.about ?? "") && bad.inv === "true" && bad.v === "nose" && /500, 0, 300/.test(m1.about ?? "") && m1.pitch !== m0.pitch && !m1.stale && f1.solves === n0,
+        `flow 1.826 moments: moments about a typed point change at once with no new solve; a wrong text stays in its field (${JSON.stringify({ m0, bad, m1, solves: [n0, f1.solves] })})`);
+      await wp.selectOption('#sim-tree [data-k="tabout"]', "");
+      await idleSim();
+      const yp = f1.tunnel.result?.yplus, has = await wp.evaluate(() => !!document.querySelector('#sim-legend [data-k="fsurf"] option[value="yplus"]'));
+      if (f1.tunnel.result?.turbulent) {
+        await wp.selectOption('#sim-legend [data-k="fsurf"]', "yplus");
+        await wp.waitForTimeout(300);
+        const sy = (await flow()).plot.surf;
+        check(has && yp?.max > 0 && sy?.kind === "yplus" && sy.range[1] > 0 && !!await seen("typlus"), `flow 1.826 moments: y+ of the wall cells colours the model and a line says how they sit (${JSON.stringify({ yp, sy })})`);
+        await wp.selectOption('#sim-legend [data-k="fsurf"]', "cp");
+        await wp.waitForTimeout(300);
+      } else check(!has && !yp, `flow 1.826 moments: a laminar result offers no y+ (${JSON.stringify({ has, yp })})`);
+    }
     // flow 1.820: a symmetry plane: half the cells, about the same drag, no side force; the plane is drawn
     const cd0 = r?.cd, cells0 = r?.cells;
     const symOpts = await wp.evaluate(() => [...document.querySelectorAll('#sim-tree [data-k="tsym"] option')].map(o => o.value));

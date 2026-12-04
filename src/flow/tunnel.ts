@@ -254,6 +254,10 @@ export interface TunnelResult {
   half: boolean;
   /** Tries that ran away before this result: 0, 1 (half of the convection first-order) or 2 (all first-order, stronger damping). */
   retried: number;
+  /** The point the moments are about, mm. */
+  about: [number, number, number];
+  /** Turbulent flow: the highest y⁺ of the wall cells and the shares of the wall area with y⁺ between 5 and 30 and above 300 (FR-FSOL-015). */
+  yplus?: { max: number; between: number; over: number };
   history: number[];
   ms: number;
 }
@@ -403,7 +407,7 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   if (run.away) { retried = 1; run = attempt(probe ? 0 : TUNNEL_INERTIA, RETRY_BLEND, false); }
   if (run.away) { retried = 2; run = attempt(TUNNEL_INERTIA_STRONG, 0, true); }
   const s = run.r;
-  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, muW: s.muW });
+  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, rho: inp.rho, muW: s.muW });
   const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const sum3 = (a: readonly number[], b: readonly number[]): [number, number, number] => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
   const end = read(s);
@@ -440,7 +444,19 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
       return { name: inp.bodies![i].name, force: f, drag: d, lift: li, side: si, cd: d / qa, cl: li / qa, cs: si / qa, wall: wall[i] };
     });
   }
+  let yplus: TunnelResult["yplus"];
+  if (s.yPlus) {
+    let all = 0, between = 0, over = 0, max = 0;
+    for (let c = 0; c < g.nc; c++) {
+      const a = g.wallA[c], y = s.yPlus[c];
+      if (!(a > 0) || !(y > 0)) continue;
+      all += a; if (y > max) max = y;
+      if (y > 300) over += a; else if (y > 5 && y < 30) between += a;
+    }
+    if (all > 0) yplus = { max, between: between / all, over: over / all };
+  }
   return {
+    about: about.map(x => x / mm) as [number, number, number], ...(yplus ? { yplus } : {}),
     force, pressure: l.pressure, friction: l.friction, moment: l.moment, drag, lift, side: sideF,
     cd: drag / qa, cl: lift / qa, cs: sideF / qa, cm: [dot(l.moment, wind) / (qa * length), dot(l.moment, up) / (qa * length), dot(l.moment, side) / (qa * length)],
     cdPressure: dot(l.pressure, wind) / qa, cdFriction: dot(l.friction, wind) / qa,

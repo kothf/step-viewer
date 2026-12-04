@@ -1901,6 +1901,8 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .sim-reachlist { margin: 2px 0 6px; padding-left: 18px; font-size: 12.5px; }
 .sim-tcomps-pick { margin: 2px 0 6px; font-size: 12.5px; }
 .sim-tcomps-pick summary { cursor: pointer; }
+.sim-axes { margin: 2px 0 6px; font-size: 12.5px; }
+.sim-axes summary { cursor: pointer; }
 .sim-tcomplist { list-style: none; margin: 4px 0 0; padding: 0; max-height: 160px; overflow: auto; }
 .sim-tcomplist .chk { display: flex; gap: 6px; align-items: center; }
 .sim-tcomplist [data-v=tcompmax] { margin-left: auto; color: var(--muted); font: 12px var(--mono); }

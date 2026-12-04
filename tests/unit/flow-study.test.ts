@@ -152,3 +152,24 @@ test("sweep: values from–to–step, the study of one run, problems and the CSV
   const svg = sweepChartSvg(rows.map(r => r.v), [{ name: "Cd", v: rows.map(r => r.cd), color: "#e03131" }], "Coefficients");
   assert.ok(svg.includes("<polyline") && (svg.match(/<circle/g) ?? []).length === 2 && !svg.includes("NaN"));
 });
+
+test("moment centre: a moment moves with the point it is taken about, and so does a sweep's pitch coefficient", async () => {
+  const { momentAt, momentCentre, parsePoint, sweepAbout } = await import("../../src/flow/study");
+  // a force of 10 N along +Z at the point (100, 0, 0) mm: no moment about that point, −1 N·m about Y at the origin
+  const m = momentAt([0, 0, 10], [0, 0, 0], [100, 0, 0], [0, 0, 0]);
+  assert.ok(Math.abs(m[0]) < 1e-12 && Math.abs(m[1] + 1) < 1e-12 && Math.abs(m[2]) < 1e-12, String(m));
+  // and back again
+  const b = momentAt([0, 0, 10], m, [0, 0, 0], [100, 0, 0]);
+  assert.ok(b.every(x => Math.abs(x) < 1e-12));
+  assert.deepEqual(momentCentre({}, [0, 0, 0], [10, 20, 30]), [5, 10, 15]);
+  assert.deepEqual(momentCentre({ about: "origin" }, [1, 1, 1], [2, 2, 2]), [0, 0, 0]);
+  assert.deepEqual(momentCentre({ about: [1, 2, 3] }, [0, 0, 0], [9, 9, 9]), [1, 2, 3]);
+  assert.deepEqual(parsePoint("25, 0, -3.5"), [25, 0, -3.5]);
+  assert.deepEqual(parsePoint("25;0,5;1 mm"), [25, 0.5, 1]);
+  assert.deepEqual(parsePoint("1 2 3"), [1, 2, 3]);
+  assert.equal(parsePoint("1, 2"), null);
+  assert.equal(parsePoint("a, b, c"), null);
+  const row = { v: 0, cd: 0, cl: 0, cs: 0, cm: 0, drag: 0, lift: 10, side: 0, re: 1, converged: true, pm: { f: [0, 0, 10], m: [0, 0, 0], s: [0, 1, 0], at: [100, 0, 0], k: 0.5 } };
+  assert.ok(Math.abs(sweepAbout([row], [0, 0, 0])[0].cm + 0.5) < 1e-12);
+  assert.equal(sweepAbout([{ ...row, pm: undefined }], [0, 0, 0])[0].cm, 0);
+});
