@@ -173,6 +173,19 @@ export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLi
   let hmin = Infinity;
   for (let i = 0; i < 3 * m.nc; i++) if (m.cs[i] < hmin) hmin = m.cs[i];
   const steps = [0.05, 0.35, 0.8, 1.5, 2.5, 4], x = [0, 0, 0], nn = [0, 0, 0], o = [0, 0, 0, 0];
+  // per cut cell, made when first asked: its wall's point, the pressure there and the shear
+  const done = new Uint8Array(m.nc), wx = new Float64Array(3 * m.nc), wp = new Float64Array(m.nc), wt = new Float64Array(m.nc), g = f.g[3];
+  const ensure = (j: number) => {
+    if (done[j]) return;
+    done[j] = 1;
+    const d = m.wallD[j], a = m.wallN[3 * j], b = m.wallN[3 * j + 1], e = m.wallN[3 * j + 2];
+    wx[3 * j] = m.cx[3 * j] + d * a; wx[3 * j + 1] = m.cx[3 * j + 1] + d * b; wx[3 * j + 2] = m.cx[3 * j + 2] + d * e;
+    const v = f.p[j] + d * (g[3 * j] * a + g[3 * j + 1] * b + g[3 * j + 2] * e), lo = f.lim[8 * j + 6], hi = f.lim[8 * j + 7], w = hi - lo;
+    // the wall may lie a little beyond the neighbours' values (a stagnation point): half their spread more is let through
+    wp[j] = Math.min(hi + 0.5 * w, Math.max(lo - 0.5 * w, v));
+    const un = f.u[j] * a + f.v[j] * b + f.w[j] * e;
+    wt[j] = (f.muW ? f.muW[j] : mu) * Math.hypot(f.u[j] - un * a, f.v[j] - un * b, f.w[j] - un * e) / d;
+  };
   let pmin = Infinity, pmax = -Infinity, tmax = 0, got = 0;
   for (let i = 0; i < n; i++) {
     for (let a = 0; a < 3; a++) {
@@ -182,14 +195,27 @@ export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLi
     let c = -1;
     for (const k of steps) { c = fluidCell(m, x[0] + k * hmin * nn[0], x[1] + k * hmin * nn[1], x[2] + k * hmin * nn[2]); if (c >= 0) break; }
     if (c < 0) continue;
-    at(f, c, x[0], x[1], x[2], o);
-    p[i] = o[3];
-    // the wall's own direction where the cell holds one (the grid's wall, not the display mesh's facet)
-    const wall = m.wallA[c] > 0, w = wall ? [-m.wallN[3 * c], -m.wallN[3 * c + 1], -m.wallN[3 * c + 2]] : nn;
-    const d = wall ? m.wallD[c] : Math.max(0.25 * Math.min(m.cs[3 * c], m.cs[3 * c + 1], m.cs[3 * c + 2]), (m.cx[3 * c] - x[0]) * nn[0] + (m.cx[3 * c + 1] - x[1]) * nn[1] + (m.cx[3 * c + 2] - x[2]) * nn[2]);
-    const un = f.u[c] * w[0] + f.v[c] * w[1] + f.w[c] * w[2];
-    const ut = Math.hypot(f.u[c] - un * w[0], f.v[c] - un * w[1], f.w[c] - un * w[2]);
-    const t = (wall && f.muW ? f.muW[c] : mu) * ut / d;
+    let pv: number, t: number;
+    if (m.wallA[c] > 0) {
+      // a cell with a wall: its wall's values blended with the neighbouring walls' by distance, so the colours do not step from cell to cell
+      let sw = 0, sp = 0, st = 0;
+      const add = (j: number) => {
+        if (!(m.wallA[j] > 0)) return;
+        ensure(j);
+        const dx = wx[3 * j] - x[0], dy = wx[3 * j + 1] - x[1], dz = wx[3 * j + 2] - x[2], e = 0.35 * m.cs[3 * j], wgt = 1 / (dx * dx + dy * dy + dz * dz + e * e);
+        sw += wgt; sp += wgt * wp[j]; st += wgt * wt[j];
+      };
+      add(c);
+      for (let q = m.ptr[c]; q < m.ptr[c + 1]; q++) add(m.adj[q]);
+      pv = sp / sw; t = st / sw;
+    } else {
+      at(f, c, x[0], x[1], x[2], o);
+      pv = o[3];
+      const d = Math.max(0.25 * Math.min(m.cs[3 * c], m.cs[3 * c + 1], m.cs[3 * c + 2]), (m.cx[3 * c] - x[0]) * nn[0] + (m.cx[3 * c + 1] - x[1]) * nn[1] + (m.cx[3 * c + 2] - x[2]) * nn[2]);
+      const un = f.u[c] * nn[0] + f.v[c] * nn[1] + f.w[c] * nn[2];
+      t = mu * Math.hypot(f.u[c] - un * nn[0], f.v[c] - un * nn[1], f.w[c] - un * nn[2]) / d;
+    }
+    p[i] = pv; o[3] = pv;
     tau[i] = t; got++;
     if (o[3] < pmin) pmin = o[3];
     if (o[3] > pmax) pmax = o[3];
