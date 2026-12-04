@@ -301,6 +301,13 @@ export class Snapper {
       for (const c of cands.slice(0, 40)) if (see || this.isVisible(c.point, false)) return c;
       return null;
     }
+    // The pointer right on a round edge means that edge: a quadrant or seam point of the same circle
+    // further than half the snap radius away would otherwise win and the pick read as a vertex.
+    const onRim = new Set(cands.filter(c => c.kind === "onEdge" && c.px <= 3 && c.edge?.closed).map(c => c.edge!));
+    if (onRim.size) for (let i = cands.length - 1; i >= 0; i--) {
+      const c = cands[i];
+      if ((c.kind === "quadrant" || c.kind === "vertex") && c.edge && onRim.has(c.edge) && c.px > R / 2) { sure.delete(c); cands.splice(i, 1); }
+    }
     cands.sort((a, b) => score(a) - score(b));
     let best: Snap | null = null;
     let tests = 0;

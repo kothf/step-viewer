@@ -1887,6 +1887,8 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 /* the analysis switch keeps its words when the bar falls back to icons */
 .cm.cm-icons .sim-mode .sim-mode-b .mc-l { display: block; }
 .cm.cm-icons #sim-tools .mc-keep .mc-l { display: block; }
+/* the sketch's way out (Extrude, Cut, Revolve, Exit sketch) keeps its words too: the next step must be readable */
+.cm.cm-icons #mc-tools .mc-keepg .mc-l { display: block; }
 .sim-kv { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin: 0 0 8px; }
 .sim-kv dt { color: var(--muted); }
 .sim-kv dd { margin: 0; font-family: var(--mono); text-align: right; }

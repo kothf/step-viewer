@@ -346,6 +346,8 @@ export class SketchEditor {
     return e && e.t === "point" ? [e.x, e.y] : [0, 0];
   }
   private ent(id: string) { return this.sk.ents.find(e => e.id === id); }
+  /** Nothing drawn yet: the sketch is neither fully nor under defined, it is empty. */
+  get empty() { return !this.sk.ents.length; }
   private ell(e: SkEnt & { t: "ellipse" }, mv: (q: V2) => V2 = q => q): Ell { return ellOf(mv(this.pt(e.c)), mv(this.pt(e.a)), mv(this.pt(e.b))); }
   /** Polyline of a spline, optionally moved point by point. */
   private splineLine(e: SkEnt & { t: "spline" }, mv: (q: V2) => V2 = q => q): V2[] {
@@ -4206,15 +4208,15 @@ export class SketchEditor {
 
   statusHint() {
     const st = this.info;
-    const def = isOver(st) ? t("Over defined") : st.dof === 0 ? t("Fully defined") : t("Under defined, {n} DOF", { n: st.dof });
+    const def = this.empty ? t("Nothing drawn yet") : isOver(st) ? t("Over defined") : st.dof === 0 ? t("Fully defined") : t("Under defined, {n} DOF", { n: st.dof });
     const hints: Record<SkTool, string> = {
       select: "Click to select, drag to move; Delete removes",
-      line: "Click points; double-click or Esc ends the chain",
+      line: "Click points, or type a length and an angle after the first; double-click or Esc ends the chain",
       cline: "Click points; double-click or Esc ends the chain of construction lines",
       mline: "Click the middle of the line, then one end",
-      rect: "Click two opposite corners",
-      crect: "Click the centre, then a corner",
-      circle: "Click the centre, then a point on the circle",
+      rect: "Click two opposite corners, or click one and type the width and height",
+      crect: "Click the centre, then a corner, or type the width and height",
+      circle: "Click the centre, then a point on the circle, or type the diameter",
       arc: "Click the centre, the start, then the end (counter-clockwise)",
       point: "Click to place a point",
       text: "Type the text and its height in the panel, then click where it starts",
