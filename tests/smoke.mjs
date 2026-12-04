@@ -20917,6 +20917,18 @@ try {
       && badVal.value === "fast" && badVal.invalid === "true" && /L\/min/.test(badVal.msg)
       && !entered.edit && Math.abs(entered.value - 3 / 60000) < 1e-9 && entered.focus === "oedit" && !escaped.edit && /^3/.test(escaped.text),
       `flow 1.821: row buttons name their opening, a disabled Solve tells why, a bad value stays in its field with the message, Enter accepts and Esc cancels the opening panel (${JSON.stringify({ named, badVal, entered, escaped })})`);
+    // flow 1.822: picking: a click away from any hole makes no opening and says what to click.
+    const wallPt = await fp.evaluate(() => { const v = window.__sv.viewer, d = v.camera.position.clone().sub(v.controls.target); const l = Math.hypot(d.x, d.y) || 1; return [15 * d.x / l, 15 * d.y / l, 40]; });
+    const pw = await at(wallPt);
+    await simCmd(fp, "pressure");
+    await fp.mouse.move(pw[0], pw[1]);
+    await fp.waitForTimeout(400);
+    const farHover = (await flow()).hover;
+    await fp.mouse.click(pw[0], pw[1]);
+    await fp.waitForTimeout(400);
+    const far = await fp.evaluate(() => ({ toast: [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" "), panel: !!document.querySelector("#sim-pm .pm-ok"), n: window.__sv.sim.state().flow.openings.length }));
+    await fp.keyboard.press("Escape");
+    check(!farHover && /Click an opening/.test(far.toast) && !far.panel && far.n === 1, `flow 1.822: a click on the outside wall, away from any hole, makes no opening and says what to click (${JSON.stringify({ farHover, far })})`);
     await ctx.close();
   }
   if (inShard(4)) {

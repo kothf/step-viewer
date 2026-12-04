@@ -33,6 +33,8 @@ export interface FlowRegion {
   leak?: Float64Array;
   /** Closed pockets no lid reaches, and their volume. */
   pockets: number; pocketVolume: number;
+  /** Lids (indices) whose fluid no other lid reaches. */
+  alone: number[];
 }
 
 /** The box of root cells around a model: two cells of room on every side, shifted so that planes of the model do not fall on cell faces. */
@@ -77,7 +79,7 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
   lidCentre.forEach((c, i) => { if (lidArea[i]) for (let q = 0; q < 3; q++) c[q] /= lidArea[i]; });
   let volume = 0;
   for (let c = 0; c < mesh.nc; c++) volume += mesh.vol[c];
-  return { mesh, volume, lidArea, lidCentre, leak: mesh.leak, pockets: mesh.pockets ?? 0, pocketVolume: mesh.pocketVolume ?? 0 };
+  return { mesh, volume, lidArea, lidCentre, leak: mesh.leak, pockets: mesh.pockets ?? 0, pocketVolume: mesh.pocketVolume ?? 0, alone: mesh.alone ?? [] };
 }
 
 /**

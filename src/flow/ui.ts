@@ -13,7 +13,7 @@ import type { Study } from "../sim/types";
 import { FLOW_STOPPED, FlowClient, type RegionResult, type SliceResult, type StreamResult } from "./client";
 import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunResult } from "./run";
-import { lidAt, lidWithin, type LidLoop } from "./lids";
+import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, RE_TUNNEL_TURBULENT, clipTris, defaultUp, frontalArea, tunnelBox, unitOf as dirUnit, type TunnelResult } from "./tunnel";
 import { ALL_DIRS, dirLabel, formatArea, formatLength, parseArea, parseDir, parseLength, soundSpeed, symmetryFits, symmetryPlane, type TunnelStudy } from "./study";
 import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
@@ -134,7 +134,7 @@ export class FlowUi {
     return {
       fluid: fl?.fluid ?? null, openings: (fl?.openings ?? []).map(o => ({ ...o })), edit: this.edit ? { ...this.edit.draft, isNew: this.edit.isNew, bad: this.edit.bad ?? null } : null,
       hover: this.hover ? { face: this.hover.face, r: this.hover.lid.r, o: this.hover.lid.o } : null, want: this.want, checks: this.checks,
-      region: !c ? null : c.state === "done" ? { state: "done", volume: c.r.volume, lidArea: c.r.lidArea, leak: c.r.leak ? Array.from(c.r.leak) : null, pockets: c.r.pockets, pocketVolume: c.r.pocketVolume, cells: c.r.n, gone: c.gone, closed: this.closed() } : { state: c.state },
+      region: !c ? null : c.state === "done" ? { state: "done", volume: c.r.volume, lidArea: c.r.lidArea, leak: c.r.leak ? Array.from(c.r.leak) : null, alone: this.aloneNames(), pockets: c.r.pockets, pocketVolume: c.r.pocketVolume, cells: c.r.n, gone: c.gone, closed: this.closed() } : { state: c.state },
       showRegion: this.showRegion, flashing: performance.now() < this.flashUntil, marks: this.marks.children.map(o => o.userData.flow as string).filter(Boolean),
       lids: (fl?.openings ?? []).map(o => { const l = this.lidShown(o); return l ? { id: o.id, o: l.o, n: l.n, r: l.r, area: l.area } : null; }),
       level: fl?.level ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
@@ -145,7 +145,14 @@ export class FlowUi {
   }
 
   /** The region is closed and holds fluid. */
-  private closed(): boolean { const c = this.check; return !!c && c.state === "done" && !c.r.leak && !c.gone.length && c.r.volume > 0; }
+  private closed(): boolean { const c = this.check; return !!c && c.state === "done" && !c.r.leak && !c.gone.length && c.r.volume > 0 && !(c.r.alone.length && c.r.lidArea.length > 1); }
+  /** The openings no other opening is joined to (dead ends), by name; none while the region still leaks. */
+  private aloneNames(): string[] {
+    const c = this.check, fl = this.setup();
+    if (!c || c.state !== "done" || !fl || c.r.leak || c.r.lidArea.length < 2) return [];
+    const kept = fl.openings.filter(o => !c.gone.includes(o.id));
+    return c.r.alone.map(i => kept[i]?.name).filter((x): x is string => !!x);
+  }
 
   // ---------- geometry ----------
 
@@ -172,7 +179,14 @@ export class FlowUi {
 
   private lidIn(s: Soup, faceName: string, at: readonly number[]): LidLoop | null {
     const f = s.names.indexOf(faceName);
-    return f < 0 ? null : lidAt(s.tris, s.face, f, at, s.size);
+    if (f < 0) return null;
+    const l = lidAt(s.tris, s.face, f, at, s.size);
+    if (!l || !faceLids(s.tris, s.face, f, s.size).flat) return l;
+    // On a flat face with several holes the nearest one is this opening's only while it is where the click was:
+    // within its radius of the rim. (Its hole deleted from the model must not hand the opening to a neighbour.)
+    let d = Infinity;
+    for (let i = 0; i < l.pts.length; i += 3) d = Math.min(d, Math.hypot(l.pts[i] - at[0], l.pts[i + 1] - at[1], l.pts[i + 2] - at[2]));
+    return d <= l.r + 1e-6 * s.size ? l : null;
   }
   private lidShown(o: Pick<FlowOpening, "face" | "at">): LidLoop | null { const s = this.display(); return s ? this.lidIn(s, o.face, o.at) : null; }
 
@@ -227,11 +241,70 @@ export class FlowUi {
 
   // ---------- hover and clicks ----------
 
+  /** Every lid the shown model offers, with its face (made once per display mesh). */
+  private lidsAll = new WeakMap<Soup, { lids: LidLoop[]; face: number[] }>();
+  private allLids(s: Soup) {
+    let a = this.lidsAll.get(s);
+    if (!a) {
+      a = { lids: [], face: [] };
+      for (let f = 0; f < s.names.length; f++) for (const l of faceLids(s.tris, s.face, f, s.size).lids) { a.lids.push(l); a.face.push(f); }
+      this.lidsAll.set(s, a);
+    }
+    return a;
+  }
+
+  /** The view ray under a screen point, in the model's coordinates, and px per mm there is found by `pxBetween`. */
+  private rayAt(x: number, y: number) {
+    const v = this.host.viewer, m = this.host.model();
+    if (!m) return null;
+    const r = v.renderer.domElement.getBoundingClientRect(), rc = new THREE.Raycaster();
+    rc.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2), v.camera);
+    m.frame.updateWorldMatrix(true, false);
+    const inv = new THREE.Matrix4().copy(m.frame.matrixWorld).invert();
+    const o = rc.ray.origin.clone().applyMatrix4(inv), d = rc.ray.direction.clone().transformDirection(inv);
+    return { o: [o.x, o.y, o.z], d: [d.x, d.y, d.z] };
+  }
+  private pxBetween(a: readonly number[], b: readonly number[]) {
+    const v = this.host.viewer, m = this.host.model();
+    if (!m) return Infinity;
+    const r = v.renderer.domElement.getBoundingClientRect();
+    const at = (p: readonly number[]) => { const q = new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(m.frame.matrixWorld).project(v.camera); return [(q.x + 1) / 2 * r.width, (1 - q.y) / 2 * r.height]; };
+    const A = at(a), B = at(b);
+    return Math.hypot(A[0] - B[0], A[1] - B[1]);
+  }
+
+  /** Why the last hover found no opening: "" (nothing there), "far" (a face with holes, clicked away from them), "curved" (a hole that opens on a curved surface). */
+  private miss: "" | "far" | "curved" = "";
+
+  /**
+   * The opening under the pointer: the hole the pointer looks into (its mouth is the first the view ray passes
+   * through, before anything solid); else the nearer end of the bore whose wall is under the pointer; else a hole
+   * of the flat face under the pointer when the pointer is within the hole's radius, or 14 px, of its rim.
+   */
   private hoverAt(x: number, y: number) {
+    this.miss = "";
     if (!this.armed()) { this.setHover(null); return; }
-    const hit = this.host.faceAt(x, y), s = hit ? this.display() : null, name = hit ? this.host.faceNames()[hit.faceId] : undefined;
-    const lid = hit && s && name ? this.lidIn(s, name, hit.point) : null;
-    this.setHover(lid && hit && name ? { lid, face: name, at: hit.point.map(v => Math.round(v * 1e4) / 1e4) as [number, number, number] } : null);
+    const s = this.display();
+    if (!s) { this.setHover(null); return; }
+    const hit = this.host.faceAt(x, y), name = hit ? this.host.faceNames()[hit.faceId] : undefined, f = name ? s.names.indexOf(name) : -1;
+    const round4 = (p: readonly number[]) => p.map(v => Math.round(v * 1e4) / 1e4) as [number, number, number];
+    const own = f >= 0 ? faceLids(s.tris, s.face, f, s.size) : null;
+    const ray = this.rayAt(x, y), all = this.allLids(s), wall = !!(hit && name && own && !own.flat && own.lids.length);
+    if (ray) {
+      const far = hit ? Math.hypot(hit.point[0] - ray.o[0], hit.point[1] - ray.o[1], hit.point[2] - ray.o[2]) - 1e-6 * s.size : Infinity;
+      const k = lidThrough(all.lids, ray.o, ray.d, far), l = k >= 0 ? all.lids[k] : null;
+      // On a bore's wall seen through another, wider mouth (a port inside a housing), the wall's own end is meant.
+      if (l && (!wall || own!.lids.some(q => Math.hypot(q.o[0] - l.o[0], q.o[1] - l.o[1], q.o[2] - l.o[2]) < 0.01 * Math.max(q.r, l.r)))) { this.setHover({ lid: l, face: s.names[all.face[k]], at: round4([l.pts[0], l.pts[1], l.pts[2]]) }); return; }
+    }
+    if (wall) { this.setHover({ lid: lidAt(s.tris, s.face, f, hit!.point, s.size)!, face: name!, at: round4(hit!.point) }); return; }
+    if (hit && name && own?.flat && own.lids.length) {
+      const l = lidAt(s.tris, s.face, f, hit.point, s.size)!;
+      let d = Infinity, near = [0, 0, 0];
+      for (let i = 0; i < l.pts.length; i += 3) { const q = Math.hypot(l.pts[i] - hit.point[0], l.pts[i + 1] - hit.point[1], l.pts[i + 2] - hit.point[2]); if (q < d) { d = q; near = [l.pts[i], l.pts[i + 1], l.pts[i + 2]]; } }
+      if (d <= l.r || this.pxBetween(hit.point, near) <= 14) { this.setHover({ lid: l, face: name, at: round4(near) }); return; }
+      this.miss = "far";
+    } else if (hit && own?.curved.some(c => c.own || Math.hypot(c.c[0] - hit.point[0], c.c[1] - hit.point[1], c.c[2] - hit.point[2]) < 2 * c.r)) this.miss = "curved";
+    this.setHover(null);
   }
 
   private setHover(h: FlowUi["hover"]) {
@@ -260,7 +333,12 @@ export class FlowUi {
     const h = this.hover, fl = this.setup();
     if (!fl) return false;
     if (!h) {
-      if (this.edit || this.want) { toast(t("Click a pipe end: the rim of a hole, or the inside of a bore near its end."), "warn"); return true; }
+      if (this.edit || this.want) {
+        toast(t(this.miss === "far" ? "Click nearer the hole: on its rim, into it, or on its wall."
+          : this.miss === "curved" ? "This hole opens on a curved surface. An opening must be flat for now: click an end of the hole that lies on a flat face."
+          : "Click an opening: the rim of a hole, into the hole, or its wall near the end."), "warn");
+        return true;
+      }
       return false;
     }
     const there = this.openingAt(h.lid);
@@ -269,6 +347,8 @@ export class FlowUi {
       if (there && there.id !== this.edit.draft.id) { toast(t("That opening is {name} already.", { name: there.name }), "warn"); return true; }
       this.edit.draft.face = h.face; this.edit.draft.at = h.at;
       this.host.render(); this.draw();
+      // the keyboard goes back to the value: the click took it to the view
+      this.focusValue();
       return true;
     }
     if (there) { this.open(there); return true; }
@@ -433,7 +513,7 @@ export class FlowUi {
       if (!now || this.check?.key !== key) return;
       const lids: LidLoop[] = [], gone: string[] = [];
       for (const o of now.openings) { const l = this.lidIn(g.soup, o.face, o.at); if (l) lids.push(l); else gone.push(o.id); }
-      if (!lids.length) { this.check = { key, state: "done", r: { volume: 0, lidArea: [], leak: null, pockets: 0, pocketVolume: 0, n: 0, h: 0, cells: new Float32Array(0), ms: 0 }, gone }; this.host.render(); this.draw(); return; }
+      if (!lids.length) { this.check = { key, state: "done", r: { volume: 0, lidArea: [], leak: null, pockets: 0, pocketVolume: 0, alone: [], n: 0, h: 0, cells: new Float32Array(0), ms: 0 }, gone }; this.host.render(); this.draw(); return; }
       const span = Math.max(g.hi[0] - g.lo[0], g.hi[1] - g.lo[1], g.hi[2] - g.lo[2]);
       const h = Math.max(2 * Math.min(...lids.map(l => l.r)) / CHECK_CELLS, span / CHECK_SPAN) * 1e-3;
       const r = await this.client.region({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, h });
@@ -512,7 +592,7 @@ export class FlowUi {
     const why = this.notReady(), g = this.solver;
     if (why || !g) { toast(why || t("The fluid region is still being checked"), "warn"); return; }
     const lids: LidLoop[] = [];
-    for (const o of fl.openings) { const l = this.lidIn(g.soup, o.face, o.at); if (!l) { toast(t("An opening lost its place on the model: open it and click its pipe end again."), "warn"); return; } lids.push(l); }
+    for (const o of fl.openings) { const l = this.lidIn(g.soup, o.face, o.at); if (!l) { toast(t("An opening lost its place on the model: open it and click its hole again."), "warn"); return; } lids.push(l); }
     const key = this.runKey(fl);
     this.error = null; this.prog = null; this.want = null;
     this.solving = true;
@@ -873,9 +953,9 @@ export class FlowUi {
     const solved = group(t("Solve"), solve + btn("results", t("Results"), t("Show or hide the plots on the model: the cut plane and the streamlines"), { on: this.plot.on && !!this.fresh(), dis: busy || !this.fresh(), why: away ? why : this.fresh() ? "" : t("Solve the study first") }));
     if (!away && this.tunnel()) return study + sep + group(t("Tunnel"), btn("wind", t("Wind"), t("The wind's speed and direction"), { dis }) + btn("tzoom", t("Show tunnel"), t("Zoom out to the whole tunnel, or back to the model"), { dis, on: this.zoomed })) + sep + solved;
     return study
-      + sep + group(t("Openings"), o("inflow", "Inlet flow rate", "An opening the fluid enters through, by flow rate (L/min, m³/h). Then click the pipe end on the model.")
-        + o("invel", "Inlet velocity", "An opening the fluid enters through, by mean speed (m/s). Then click the pipe end on the model.")
-        + o("pressure", "Outlet", "An opening at a pressure: open to the atmosphere by default (0 Pa). Then click the pipe end on the model."))
+      + sep + group(t("Openings"), o("inflow", "Inlet flow rate", "An opening the fluid enters through, by flow rate (L/min, m³/h). Then click the hole on the model.")
+        + o("invel", "Inlet velocity", "An opening the fluid enters through, by mean speed (m/s). Then click the hole on the model.")
+        + o("pressure", "Outlet", "An opening at a pressure: open to the atmosphere by default (0 Pa). Then click the hole on the model."))
       + sep + group(t("Region"), btn("region", t("Show region"), t("Show the fluid region the openings close"), { dis: dis || !this.closed(), why: why || (this.closed() ? "" : t("The fluid region is not closed yet")), on: this.showRegion && this.closed() }))
       + sep + solved;
   }
@@ -890,15 +970,19 @@ export class FlowUi {
   private regionHtml(fl: FlowSetup): string {
     const c = this.check, n = fl.openings.length;
     let cls = "", text = "", extra = "";
-    if (!n) text = t("Click the openings on the model: the pipe ends the fluid goes in and out through.");
+    if (!n) text = t("Click the openings on the model: the holes the fluid goes in and out through.");
     else if (!c || c.state === "checking") { cls = "busy"; text = t("Checking the fluid region…"); }
     else if (c.state === "error") { cls = "bad"; text = t("The fluid region could not be checked: {why}", { why: c.text }); }
-    else if (c.gone.length) { cls = "bad"; text = t("An opening lost its place on the model: open it and click its pipe end again."); }
+    else if (c.gone.length) { cls = "bad"; text = t("An opening lost its place on the model: open it and click its hole again."); }
     else if (c.r.leak) {
       cls = "bad";
       text = t(n === 1 ? "Not closed yet: the fluid still gets out along the red line. Click the opening it leaves through." : "Not closed: the fluid gets out of the model along the red line. Click that opening too, or close the gap in the model.");
       extra = `<button class="btn small" data-a="leakzoom">${esc(t("Zoom to the leak"))}</button>`;
     } else if (!(c.r.volume > 0)) { cls = "bad"; text = t("No fluid region found: the model has no cavity behind these openings."); }
+    else if (this.aloneNames().length) {
+      cls = "bad";
+      text = t("{names} is a dead end: no other opening is joined to it. Delete it, or click the other end of its passage.|{names} are dead ends: no other opening is joined to them. Delete them, or click the other ends of their passages.", { n: this.aloneNames().length, names: this.aloneNames().join(", ") });
+    }
     else {
       cls = "ok";
       text = t("Closed: {v}, {n} opening|Closed: {v}, {n} openings", { v: formatVolume(c.r.volume), n });
@@ -926,17 +1010,17 @@ export class FlowUi {
     const gone = new Set(this.check?.state === "done" ? this.check.gone : []);
     const row = (o: FlowOpening) => {
       const s = openingSummary(o), bad = gone.has(o.id) || !this.lidShown(o), l = this.lidShown(o);
-      const meta = [t(s.key, { v: s.value }), l ? `Ø ${num(2 * Math.sqrt(l.area / Math.PI), 3)} mm` : ""].filter(Boolean).join(" · ");
+      const meta = [t(s.key, { v: s.value }), l ? (lidRound(l) ? `Ø ${num(2 * l.r, 3)} mm` : `${num(l.area, 3)} mm²`) : ""].filter(Boolean).join(" · ");
       return `<li class="sim-row${bad ? " bad" : ""}${this.edit?.draft.id === o.id ? " cur" : ""}" data-id="${o.id}">`
         + `<button class="sim-name" data-a="oedit" translate="no" title="${esc(t("Edit {name}", { name: o.name }))}" aria-label="${esc(t("Edit {name}", { name: o.name }))}"><i class="sim-dot ${o.type !== "pressure" && !o.out ? "fin" : "fout"}" aria-hidden="true"></i><span>${esc(o.name)}</span></button>`
         + `<span class="sim-meta">${esc(meta)}</span>`
         + `<button class="sim-ib" data-a="odel" title="${esc(t("Delete {name}", { name: o.name }))}" aria-label="${esc(t("Delete {name}", { name: o.name }))}"${busy}>×</button>`
-        + (bad ? `<p class="sim-prob">${esc(t("Its face is gone from the model."))} <button class="sim-link" data-a="oedit">${esc(t("Pick again"))}</button></p>` : "")
+        + (bad ? `<p class="sim-prob">${esc(t("Its hole is gone from the model."))} <button class="sim-link" data-a="oedit">${esc(t("Pick again"))}</button></p>` : "")
         + `</li>`;
     };
     const leaking = this.check?.state === "done" && !!this.check.r.leak;
     const prob = fl.openings.length && !(leaking && fl.openings.length < 2) ? this.problem(fl) : null;
-    const openings = `<div class="sim-sec sim-openings"><h4>${esc(t("Openings"))}</h4><ul class="sim-list">${fl.openings.length ? fl.openings.map(row).join("") : `<li class="sim-none muted">${esc(t("None yet. Click a pipe end on the model."))}</li>`}</ul>`
+    const openings = `<div class="sim-sec sim-openings"><h4>${esc(t("Openings"))}</h4><ul class="sim-list">${fl.openings.length ? fl.openings.map(row).join("") : `<li class="sim-none muted">${esc(t("None yet. Click a hole on the model."))}</li>`}</ul>`
       + (prob ? `<p class="sim-note" data-v="oprob" data-code="${prob.code}">${esc(t(prob.text, prob.params ?? {}))}</p>` : "") + `</div>`;
     return fluid + this.regionHtml(fl) + openings + accuracy + this.resultsHtml(st, fl);
   }
@@ -1125,7 +1209,7 @@ export class FlowUi {
       : t("Gauge pressure: 0 = open to the atmosphere. With a unit if you like: 2 kPa, 0.1 bar");
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Opening"))}</h3><span class="pm-okc"><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="name" value="${esc(d.name)}" spellcheck="false" translate="no" /></label>`
-      + `<fieldset class="pm-group"><legend>${esc(t("Where"))}</legend><div class="pm-box focus sim-faces" data-v="olid">${lid ? esc(t("Pipe end Ø {d} mm", { d: num(2 * Math.sqrt(lid.area / Math.PI), 3) })) : esc(t("Click a pipe end on the model"))}</div><p class="sim-note muted">${esc(t("Click another pipe end to move it."))}</p></fieldset>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Where"))}</legend><div class="pm-box focus sim-faces" data-v="olid">${lid ? esc(lidRound(lid) ? t("Round hole Ø {d} mm", { d: num(2 * lid.r, 3) }) : t("Hole of {a} mm²", { a: num(lid.area, 3) })) : esc(t("Click a hole on the model"))}</div><p class="sim-note muted">${esc(t("Click another hole to move it."))}</p></fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(t("Condition"))}</legend>`
       + `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="okind">${OPENING_KINDS.map(k => `<option value="${k}"${k === kind ? " selected" : ""}>${esc(t(k === "pressure" ? "Outlet: open to a pressure" : OPENING_LABEL[k]))}</option>`).join("")}</select></label>`
       + `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" data-k="oval" value="${esc(shown)}" title="${esc(range)}" spellcheck="false" translate="no"${e.bad ? ` aria-invalid="true" aria-describedby="sim-oval-err"` : ""} />${bare ? `<span class="muted">${esc(unitOf(d.type))}</span>` : ""}</span></label>`
