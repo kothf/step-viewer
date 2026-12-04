@@ -6839,7 +6839,7 @@ export const RU: Record<string, string> = {
   "Type the size of the flow at {name}.": "Введите величину потока для «{name}».",
   "The flow needs a way in and a way out: add a second opening.": "Течению нужны вход и выход: добавьте второй проём.",
   "The flow needs a way in and a way out: click the openings on the model.": "Течению нужны вход и выход: щёлкните по проёмам на модели.",
-  "Nothing drives the flow: give one opening a flow rate, a velocity or a higher pressure.": "Течение ничем не вызвано: задайте одному проёму расход, скорость или большее давление.",
+  "Nothing drives the flow: give one opening a flow rate, a velocity, a fan or a higher pressure.": "Течение ничем не вызвано: задайте одному проёму расход, скорость, вентилятор или большее давление.",
   "The flow needs a way in: make one opening an inlet or a pressure opening.": "Течению нужен вход: сделайте один проём входом или проёмом с давлением.",
   "The flow needs a way out: make one opening a pressure opening.": "Течению нужен выход: сделайте один проём проёмом с давлением.",
   "The flow rates of the openings do not balance ({in} in, {out} out): set one opening to a pressure.": "Расходы проёмов не сходятся ({in} на входе, {out} на выходе): задайте одному проёму давление.",

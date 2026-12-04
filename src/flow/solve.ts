@@ -19,7 +19,10 @@ export type VelocityAt = (x: number, y: number, z: number) => readonly [number, 
 export type FlowBc =
   | { kind: "wall"; u?: readonly [number, number, number] } // no slip; `u` = the wall's own velocity (a lid)
   | { kind: "inlet"; u: readonly [number, number, number] | VelocityAt } // velocity given
-  | { kind: "outlet"; p: number } // static pressure given, velocity zero gradient
+  // static pressure given, velocity zero gradient; `jump` = the pressure a fan or a grille in the opening sets
+  // against the flow out through it (Pa, at the volume flow out of the region, m³/s, negative = in); `slope` =
+  // the least slope of the jump (Pa per m³/s) the solver steadies itself with while the flow is still far off
+  | { kind: "outlet"; p: number; jump?: (q: number) => number; slope?: number }
   | { kind: "empty" }; // nothing crosses and nothing is felt: a symmetry plane
 
 export interface FlowSettings {
@@ -201,6 +204,10 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const uFree = [new Float64Array(nb).fill(NaN), new Float64Array(nb).fill(NaN), new Float64Array(nb).fill(NaN)];
   const bn = m.bn;
   let open = false;
+  // openings with a fan or a grille: patch, its area, the jump and its slope at the flow of the iteration before
+  const jumps: number[] = [], jumpA = new Float64Array(bc.length), jumpJ = new Float64Array(bc.length), jumpS = new Float64Array(bc.length);
+  for (let i = 0; i < nb; i++) jumpA[m.bpatch[i]] += m.bA[i];
+  bc.forEach((c, k) => { if (c.kind === "outlet" && c.jump) jumps.push(k); });
   for (let i = 0; i < nb; i++) {
     const c = bc[m.bpatch[i]];
     kind[i] = c.kind === "wall" ? 1 : c.kind === "inlet" ? 2 : c.kind === "outlet" ? 3 : 0;
@@ -232,6 +239,9 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     return mgcg(PA, mg, pB, pc, singular, tol, maxIt);
   };
   const probe = !pb.turbulence && set.probe !== false;
+  // cells at an opening keep the plain wall formula: with the point further in, a rim cell of an outlet ran away
+  const atOpening = new Uint8Array(m.nc);
+  for (let i = 0; i < m.nb; i++) if (m.bpatch[i] >= 6) atOpening[m.bcell[i]] = 1;
   const sst = pb.turbulence ? new Sst(pb, pb.turbulence, kind, ub, { team, tm, grad, ord, cp: cl.cp }) : null;
   if (!set.start && open) {
     // Start from the potential flow of the inlets (from rest, the first momentum step of a fast flow has next to
@@ -259,7 +269,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   }
   const energy = pb.heat ? new Energy(m, pb.heat, rho, mu, kind, n => team.f64(n), grad) : null;
   const history: FlowResiduals[] = [];
-  let converged = false, it = 0, refMom = 0, refMass = 0;
+  let converged = false, it = 0, refMom = 0, refMass = 0, jumpStep = 0;
   // Cut cells under half full get a little inertia: a diagonal term T with T × their velocity before on the right,
   // which is nothing once the flow has settled. The convection through a sliver's small open faces follows its own
   // velocity, so without it the diagonal of a cell that slows down goes with the velocity and the next pressure
@@ -333,6 +343,21 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   };
   const live = { u: U[0], v: U[1], w: U[2], p, muW };
   for (; it < maxIt; it++) {
+    if (jumps.length) {
+      // A fan or a grille: the opening's pressure is the one outside plus the jump at the flow the patch passed in
+      // the iteration before.
+      const q = new Float64Array(bc.length);
+      for (let i = 0; i < nb; i++) if (kind[i] === 3) q[m.bpatch[i]] += bflux[i] / rho;
+      jumpStep = 0; let scale = 1e-30;
+      for (const k of jumps) {
+        const o = bc[k] as { jump: (q: number) => number; slope?: number }, f = o.jump, dq = Math.max(1e-14, 1e-4 * Math.abs(q[k])), J = f(q[k]);
+        jumpStep = Math.max(jumpStep, Math.abs(J - jumpJ[k])); scale = Math.max(scale, Math.abs(J), Math.abs(jumpJ[k]));
+        jumpJ[k] = J;
+        jumpS[k] = Math.max(o.slope ?? 0, (f(q[k] + dq) - f(q[k] - dq)) / (2 * dq), q[k] ? (J - f(0)) / q[k] : 0);
+      }
+      jumpStep /= scale;
+      for (let i = 0; i < nb; i++) { const k = m.bpatch[i], o = bc[k] as { p: number; jump?: unknown }; if (kind[i] === 3 && o.jump) pFix[i] = o.p + jumpJ[k]; }
+    }
     grad(p, pFix, undefined, gp);
     // With turbulence the velocity gradients were made at the end of the iteration before, from these velocities.
     if (!sst || it === 0) for (let q = 0; q < 3; q++) grad(U[q], uConv[q], wallU, gu[q]);
@@ -366,7 +391,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       // clamped distance is no wall shear (a pipe cut out of the grid came out 2 % low on friction at every grid
       // size): the shear comes from the velocity at a point off the wall in the cell further in. Written as the
       // implicit term plus the difference, which keeps the diagonal.
-      const pc = probe ? m.wallP[c] : -1;
+      const pc = probe && !atOpening[c] ? m.wallP[c] : -1;
       if (pc < 0) { aP[c] += muW[c] * m.wallA[c] / m.wallD[c]; continue; }
       const D = muW[c] * m.wallA[c] / m.wallH[c];
       aP[c] += D;
@@ -380,6 +405,15 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       const c = smallCells[i], T = smallT[i];
       aP[c] += T;
       for (let q = 0; q < 3; q++) b[q][c] += T * U[q][c];
+    }
+    for (let i = 0; jumps.length && i < nb; i++) {
+      // the slope of a fan's or a grille's jump as a hold on the cells at its opening (with the same on the right:
+      // nothing once settled), so a loss that grows with the flow cannot run ahead of it
+      const k = m.bpatch[i];
+      if (kind[i] !== 3 || !jumpS[k]) continue;
+      const c = m.bcell[i], C = 2 * jumpS[k] * jumpA[k] * m.bA[i];
+      aP[c] += C;
+      for (let d = 0; d < 3; d++) b[d][c] += C * U[d][c];
     }
     if (sst) for (let i = 0; i < sst.linkS.length; i++) {
       const c = sst.linkS[i], x = sst.linkM[i], G = 10 * aP[c];
@@ -433,7 +467,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     if (energy) res.t = rt;
     history.push(res);
     if (set.onIteration?.(it, res, live) === false) { it++; break; }
-    if (it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol && rt < tol) { converged = true; it++; break; }
+    if (it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol && rt < tol && jumpStep < 10 * tol) { converged = true; it++; break; }
   }
   // The team's memory goes to the next solve: the result takes copies.
   const out: FlowResult = { u: U[0].slice(), v: U[1].slice(), w: U[2].slice(), p: p.slice(), flux: flux.slice(), bflux, iterations: it, converged, history, muW, muB };

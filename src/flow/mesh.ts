@@ -513,7 +513,12 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     const t = nbBox + j, c = id[oCell[i]], op = opt.openings![oIdx[i]];
     let hmin = Infinity;
     for (let a = 0; a < 3; a++) if (two[a]) hmin = Math.min(hmin, m.cs[3 * c + a]);
-    m.bcell[t] = c; m.bpatch[t] = 6 + oIdx[i]; m.baxis[t] = 3; m.bA[t] = oA[i]; m.bd[t] = Math.max(oD[i], 0.05 * hmin);
+    m.bcell[t] = c; m.bpatch[t] = 6 + oIdx[i]; m.baxis[t] = 3; m.bA[t] = oA[i];
+    // the distance to the opening is taken from the middle of the cell's fluid: the box's middle of a cell the
+    // opening cuts in half lies on the plane, and a flow coming in there ran away
+    let df = 0;
+    for (let q = 0; q < 3; q++) df += (oX[3 * i + q] - m.fluidC[3 * c + q]) * op.n[q];
+    m.bd[t] = Math.max(oD[i], Math.abs(df), 0.1 * hmin);
     for (let q = 0; q < 3; q++) { m.bx[3 * t + q] = oX[3 * i + q]; m.bn[3 * t + q] = op.n[q]; wall[3 * c + q] -= op.n[q] * oA[i]; openV[3 * c + q] += op.n[q] * oA[i]; }
   });
   for (let c = 0; c < nc; c++) {
