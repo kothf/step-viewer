@@ -41,6 +41,11 @@ export interface MeshOptions {
    * whether that region runs on to the box (`leak`) and how many closed pockets were left out.
    */
   region?: boolean;
+  /**
+   * Keep only the cells the fluid reaches from the box's faces (the fluid around a model in a wind tunnel): closed
+   * cavities inside the model are left out and counted as `pockets`.
+   */
+  outside?: boolean;
   /** True where a point is fluid; absent = the whole box. */
   fluid?: FluidAt;
   /** Cells the walls pass through, and cells within `buffer` of their own size of a wall, are split to this level. */
@@ -308,17 +313,17 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
   }
   // The internal fluid region: what the openings reach through open faces.
   let leak: Float64Array | undefined, pockets = 0, pocketVolume = 0;
-  if (opt.region) {
+  if (opt.region || opt.outside) {
     const nbr: number[][] = [];
     for (let c = 0; c < N; c++) nbr.push([]);
     for (let f = 0; f < fo.length; f++) { nbr[fo[f]].push(fn[f]); nbr[fn[f]].push(fo[f]); }
     const onBox = new Uint8Array(N), from = new Int32Array(N).fill(-2), queue: number[] = [];
     for (const c of bcell) onBox[c] = 1;
-    for (const c of oCell) if (from[c] === -2) { from[c] = -1; queue.push(c); }
+    for (const c of opt.outside ? bcell : oCell) if (c >= 0 && !blocked[c] && from[c] === -2) { from[c] = -1; queue.push(c); }
     let out = -1;
     for (let q = 0; q < queue.length; q++) {
       const c = queue[q];
-      if (onBox[c] && out < 0) out = c;
+      if (onBox[c] && out < 0 && !opt.outside) out = c;
       for (const n of nbr[c]) if (from[n] === -2) { from[n] = c; queue.push(n); }
     }
     if (out >= 0) {
@@ -423,7 +428,7 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
   const keepO: number[] = [];
   for (let i = 0; i < oCell.length; i++) if (id[oCell[i]] >= 0) keepO.push(i);
   const nbBox = keepB.length, nb = m.nb = nbBox + keepO.length;
-  if (opt.region) { m.leak = leak; m.pockets = pockets; m.pocketVolume = pocketVolume; }
+  if (opt.region || opt.outside) { m.leak = leak; m.pockets = pockets; m.pocketVolume = pocketVolume; }
   m.bn = new Float64Array(3 * nb);
   m.bcell = new Int32Array(nb); m.bpatch = new Int32Array(nb); m.baxis = new Uint8Array(nb); m.bsign = new Int8Array(nb); m.bA = new Float64Array(nb); m.bd = new Float64Array(nb);
   m.bx = new Float64Array(3 * nb); m.bopp = new Uint8Array(nb);

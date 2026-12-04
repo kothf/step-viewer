@@ -101,3 +101,20 @@ export function turbulentStepProblem(per: number, level = 1, L = 30, ds = false,
   const pb: FlowProblem = { mesh, rho: 1, mu: 1 / (ds ? 36000 : 5100), bc: [{ kind: "inlet", u: [1, 0, 0] }, { kind: "outlet", p: 0 }, WALL, ds ? WALL : EMPTY, EMPTY, EMPTY], turbulence: { intensity: 0.03 } };
   return { pb, x0, h: h / (1 << level) };
 }
+
+/** A sphere of diameter d (mm) as triangles: an octahedron split `n` times. */
+export function sphereTris(d: number, n = 4): Float64Array {
+  let T: number[][][] = [];
+  const V = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  for (const [a, b, c] of [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]]) T.push([V[a], V[b], V[c]]);
+  const mid = (p: number[], q: number[]) => { const m = [p[0] + q[0], p[1] + q[1], p[2] + q[2]], l = Math.hypot(m[0], m[1], m[2]); return [m[0] / l, m[1] / l, m[2] / l]; };
+  for (let k = 0; k < n; k++) { const N: number[][][] = []; for (const [a, b, c] of T) { const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a); N.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]); } T = N; }
+  return Float64Array.from(T.flat(2).map(x => x * d / 2));
+}
+
+/** A box lo..hi (mm) as 12 triangles. */
+export function boxTris(lo: number[], hi: number[]): Float64Array {
+  const P = (i: number) => [i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]], t: number[] = [];
+  for (const [a, b, c, d] of [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]) t.push(...P(a), ...P(b), ...P(c), ...P(a), ...P(c), ...P(d));
+  return Float64Array.from(t);
+}

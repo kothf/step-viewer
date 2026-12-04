@@ -51,8 +51,8 @@ export interface FlowSettings {
    * over its clamped distance, which settles and reads a developed pipe 2 % low.
    */
   probe?: boolean;
-  /** Called after each outer iteration; return false to stop. */
-  onIteration?: (it: number, res: FlowResiduals) => boolean | void;
+  /** Called after each outer iteration; return false to stop. `now` = the fields as they stand (the solver's own arrays: read, do not keep). */
+  onIteration?: (it: number, res: FlowResiduals, now: FlowFields & { muW: Float64Array }) => boolean | void;
 }
 
 export interface FlowFields { u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array }
@@ -260,6 +260,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       smallCells.push(c); smallT.push(rho * uRef * A * (all + (m.share[c] < 0.5 ? hold * (1 - 2 * m.share[c]) : 0)));
     }
   }
+  const live = { u: U[0], v: U[1], w: U[2], p, muW };
   for (; it < maxIt; it++) {
     grad(p, pFix, undefined, gp);
     // With turbulence the velocity gradients were made at the end of the iteration before, from these velocities.
@@ -349,7 +350,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     if (it < 5) { refMom = Math.max(refMom, rm[0], rm[1], rm[2]); refMass = Math.max(refMass, mass); }
     const res: FlowResiduals = { u: rm[0] / (refMom || 1), v: rm[1] / (refMom || 1), w: rm[2] / (refMom || 1), mass: mass / (refMass || 1) };
     history.push(res);
-    if (set.onIteration?.(it, res) === false) { it++; break; }
+    if (set.onIteration?.(it, res, live) === false) { it++; break; }
     if (it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol) { converged = true; it++; break; }
   }
   // The team's memory goes to the next solve: the result takes copies.
@@ -377,18 +378,23 @@ export function sampler(m: FlowMesh, phi: Float64Array, wall?: number) {
   };
 }
 
+/** What the fluid does to the walls inside cells: the pressure and the friction part of the force (N) and the moment about a point (N·m). */
+export interface WallLoads { pressure: [number, number, number]; friction: [number, number, number]; moment: [number, number, number] }
+
 /**
- * Force (N) of the fluid on the walls inside cells: pressure carried to the wall by the cell's gradient, plus the
- * viscous drag of the cell's velocity over the wall distance. The box's own faces are not counted.
+ * Loads of the fluid on the walls inside cells: pressure carried to the wall by the cell's gradient, plus the
+ * viscous drag of the cell's velocity over the wall distance. The box's own faces are not counted. `only` = the
+ * cells to count (absent = all).
  */
-export function wallForce(pb: FlowProblem, r: FlowFields & { muW?: Float64Array }): [number, number, number] {
-  const m = pb.mesh, F: [number, number, number] = [0, 0, 0], gp = new Float64Array(3 * m.nc);
+export function wallLoads(pb: FlowProblem, r: FlowFields & { muW?: Float64Array }, about: readonly number[] = [0, 0, 0], only?: (c: number) => boolean, probed = true): WallLoads {
+  const m = pb.mesh, P: [number, number, number] = [0, 0, 0], V: [number, number, number] = [0, 0, 0], M: [number, number, number] = [0, 0, 0], gp = new Float64Array(3 * m.nc);
   gradient(m, r.p, null, undefined, gp);
-  const probe = !pb.turbulence, U = [r.u, r.v, r.w], gu = U.map(u => new Float64Array(3 * m.nc));
+  const probe = probed && !pb.turbulence, U = [r.u, r.v, r.w], gu = U.map(u => new Float64Array(3 * m.nc));
   if (probe) for (let a = 0; a < 3; a++) gradient(m, U[a], null, undefined, gu[a]);
+  const f = [0, 0, 0], x = [0, 0, 0];
   for (let c = 0; c < m.nc; c++) {
     const A = m.wallA[c];
-    if (!A) continue;
+    if (!A || (only && !only(c))) continue;
     const d = m.wallD[c], n = [m.wallN[3 * c], m.wallN[3 * c + 1], m.wallN[3 * c + 2]];
     const pw = r.p[c] + d * (gp[3 * c] * n[0] + gp[3 * c + 1] * n[1] + gp[3 * c + 2] * n[2]);
     const pc = probe ? m.wallP[c] : -1;
@@ -396,11 +402,21 @@ export function wallForce(pb: FlowProblem, r: FlowFields & { muW?: Float64Array 
       let u = U[a][c] / d;
       if (pc >= 0) {
         const g = gu[a];
-        let v = U[a][pc] + g[3 * pc] * m.wallR[3 * c] + g[3 * pc + 1] * m.wallR[3 * c + 1] + g[3 * pc + 2] * m.wallR[3 * c + 2];
+        const v = U[a][pc] + g[3 * pc] * m.wallR[3 * c] + g[3 * pc + 1] * m.wallR[3 * c + 1] + g[3 * pc + 2] * m.wallR[3 * c + 2];
         u = v / m.wallH[c];
       }
-      F[a] += pw * A * n[a] + (r.muW ? r.muW[c] : pb.mu) * A * u;
+      const fp = pw * A * n[a], fv = (r.muW ? r.muW[c] : pb.mu) * A * u;
+      P[a] += fp; V[a] += fv; f[a] = fp + fv;
+      // the wall's own point: the cell's centre moved to the wall along its normal
+      x[a] = m.cx[3 * c + a] + d * n[a] - about[a];
     }
+    M[0] += x[1] * f[2] - x[2] * f[1]; M[1] += x[2] * f[0] - x[0] * f[2]; M[2] += x[0] * f[1] - x[1] * f[0];
   }
-  return F;
+  return { pressure: P, friction: V, moment: M };
+}
+
+/** Force (N) of the fluid on the walls inside cells (see `wallLoads`). */
+export function wallForce(pb: FlowProblem, r: FlowFields & { muW?: Float64Array }): [number, number, number] {
+  const l = wallLoads(pb, r);
+  return [l.pressure[0] + l.friction[0], l.pressure[1] + l.friction[1], l.pressure[2] + l.friction[2]];
 }
