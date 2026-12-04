@@ -21058,6 +21058,16 @@ try {
       await wp.keyboard.press("Control+z");
       await wp.keyboard.press("Control+z");
       await idleSim();
+      // flow 1.824: a sweep of the angle of attack: defaults, the list of runs, too many runs refused on Solve
+      if ((await flow()).tunnel.ground !== "none") { await wp.selectOption('#sim-tree [data-k="tground"]', "none"); await idleSim(); }
+      await wp.selectOption('#sim-tree [data-k="swhat"]', "attack");
+      await idleSim();
+      const s1 = await flow(), runs = await seen("sruns");
+      check(s1.tunnel.sweep?.what === "attack" && s1.tunnel.sweep.from === 0 && s1.tunnel.sweep.to === 10 && !!runs, `flow 1.824: a sweep of the angle of attack fills 0 to 10 by 2.5 and lists the runs (${JSON.stringify(s1.tunnel.sweep)})`);
+      await ang("sstep", "0.1");
+      const why = await wp.evaluate(() => { const b = document.querySelector('#sim-tools [data-s="solve"]'); return { dis: b.disabled, why: b.dataset.why ?? "", prob: document.querySelector('#sim-tree [data-v="sprob"]')?.textContent ?? "" }; });
+      check(why.dis && /25/.test(why.why) && /25/.test(why.prob), `flow 1.824: 101 runs are refused in the Sweep section and on Solve (${JSON.stringify(why)})`);
+      await ang("sstep", "2.5");
     }
     // Russian: the study tab has no English left (checked by the language sweep below for static text; here the built strings)
     await wp.click("#lang-btn");

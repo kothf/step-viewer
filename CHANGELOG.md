@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.824.0] - 2026-12-04
+
+### Added
+
+- Wind tunnel: sweeps. The Study tab of a wind tunnel study ends with a **Sweep** section: vary the angle of attack, the side-slip angle or the wind speed from one value to another by a step, and one Solve makes all the runs (up to 25).
+  - The section lists the runs before you solve. A step of 0, too many runs, an angle past 45°, an angle of attack over a ground or a side-slip with a symmetry plane are said in the section and on the Solve button, with what to change.
+  - While solving, the status line counts the runs. Afterwards a table and a chart show Cd, Cl, Cs and Cm against the swept value, and **Save the curve as CSV** writes them with the forces and the Reynolds number.
+  - The force tables and the plots below are of the last run; the study's own angle and speed are not changed.
+
 ## [1.823.0] - 2026-12-04
 
 ### Added
@@ -5647,7 +5656,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.823.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.824.0...HEAD
+[1.824.0]: https://github.com/kothf/step-viewer/compare/v1.823.0...v1.824.0
 [1.823.0]: https://github.com/kothf/step-viewer/compare/v1.822.0...v1.823.0
 [1.822.0]: https://github.com/kothf/step-viewer/compare/v1.821.0...v1.822.0
 [1.821.0]: https://github.com/kothf/step-viewer/compare/v1.820.0...v1.821.0

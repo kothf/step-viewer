@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { cmTab } from "../commandBar";
 import { t, tAs } from "../i18n";
 import { toast } from "../ui";
+import { download } from "../tools/exporters";
 import type { Viewer } from "../viewer/Viewer";
 import type { SimModel } from "../sim/model";
 import type { SimBody } from "../sim/run";
@@ -15,7 +16,7 @@ import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunResult } from "./run";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
-import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, type TunnelStudy } from "./study";
+import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
 import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
 
 export interface FlowHost {
@@ -92,7 +93,7 @@ export class FlowUi {
   private solver: { key: string; soup: Soup; lo: number[]; hi: number[] } | null = null;
   private raf = 0;
   /** The last solve's numbers, with the state they belong to. */
-  private result: { key: string; study: string; r: FlowRunResult | null; tun: { r: TunnelResult; setup: TunnelStudy; lo: number[]; hi: number[] } | null; threads: number; lids: LidLoop[]; sol: Solved | null } | null = null;
+  private result: { key: string; study: string; r: FlowRunResult | null; tun: { r: TunnelResult; setup: TunnelStudy; lo: number[]; hi: number[]; sweep?: { what: SweepWhat; rows: SweepRow[] } } | null; threads: number; lids: LidLoop[]; sol: Solved | null } | null = null;
   /** The view is fitted to the tunnel's box (view only). */
   private zoomed = false;
   private error: { key: string; text: string } | null = null;
@@ -140,7 +141,7 @@ export class FlowUi {
       level: fl?.level ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
       plot: { ...this.plot, shown: this.plotG.children.map(o => o.userData.flow as string), lost: !!this.plots?.lost, lines: this.plots?.streams?.counts.length ?? 0, slice: this.plots?.slice ? { axis: this.plots.slice.axis, at: this.plots.slice.at, n: this.plots.slice.n, vmax: this.plots.slice.vmax, pmin: this.plots.slice.pmin, pmax: this.plots.slice.pmax } : null, range: this.result?.sol?.range ?? null, box: this.result?.sol?.box ?? null },
       result: this.result?.r && this.result.study === this.host.study()?.id ? { ...this.result.r, history: this.result.r.history.length, stale: !fl || this.result.key !== this.runKey(fl), threads: this.result.threads } : null,
-      tunnel: fl?.type === "tunnel" && fl.tunnel ? { ...fl.tunnel, info: this.tunnelInfo(fl), zoomed: this.zoomed, result: this.result?.tun && this.result.study === this.host.study()?.id ? { ...this.result.tun.r, history: this.result.tun.r.history.length, stale: this.result.key !== this.runKey(fl), threads: this.result.threads } : null } : null,
+      tunnel: fl?.type === "tunnel" && fl.tunnel ? { ...fl.tunnel, info: this.tunnelInfo(fl), zoomed: this.zoomed, result: this.result?.tun && this.result.study === this.host.study()?.id ? { ...this.result.tun.r, history: this.result.tun.r.history.length, sweep: this.result.tun.sweep ?? null, stale: this.result.key !== this.runKey(fl), threads: this.result.threads } : null } : null,
     };
   }
 
@@ -559,7 +560,7 @@ export class FlowUi {
   /** What a solve depends on: the model, the fluid, the openings with their conditions, the grid level. */
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
-    return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value])]);
+    return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value])]);
   }
 
   private problem(fl: FlowSetup) { return openingsProblem(fl.openings, o => { const l = this.lidShown(o); return l ? l.area * 1e-6 : null; }); }
@@ -571,6 +572,8 @@ export class FlowUi {
     if (fl.type === "tunnel") {
       if (!this.host.model()) return t("The model is still being built");
       if (!(fl.tunnel && fl.tunnel.speed > 0)) return t("Type the wind speed first");
+      const sw = this.sweepWhy(fl.tunnel);
+      if (sw) return sw;
       const info = this.tunnelInfo(fl);
       return info?.sym && !info.cuts ? t("The symmetry plane does not cut the model") : "";
     }
@@ -580,6 +583,21 @@ export class FlowUi {
     const p = this.problem(fl);
     return p ? t(p.text, p.params ?? {}) : "";
   }
+
+  /** Why the sweep cannot run, in words; "" when it can or there is none. */
+  private sweepWhy(tn: TunnelStudy): string {
+    const p = sweepProblem(tn);
+    if (!p) return "";
+    if (p === "step") return t("The sweep needs a step above 0");
+    if (p === "one") return t("The sweep has one run only: make the step smaller than the way from the first value to the last");
+    if (p === "many") return t("The sweep has more than {n} runs: make the step larger", { n: MAX_SWEEP });
+    if (p === "range") return t("The sweep's angles must stay within −{n}° to {n}°", { n: ANGLE_LIMIT });
+    if (p === "ground") return t("Over a ground the wind stays level: sweep the side-slip angle or the speed");
+    if (p === "speed") return t("The sweep's speeds must be above 0");
+    return t("The sweep turns the wind out of the symmetry plane: take the plane away, or sweep another value");
+  }
+  private sweepUnit(w: SweepWhat) { return w === "speed" ? "m/s" : "°"; }
+  private sweepLabel(w: SweepWhat) { return t(w === "attack" ? "Angle of attack" : w === "slip" ? "Side-slip angle" : "Wind speed"); }
 
   private progressText(p: FlowProgress | null): string {
     if (!p || p.stage === "grid") return t("Making the grid…");
@@ -638,11 +656,21 @@ export class FlowUi {
     this.host.running(true);
     this.host.progress(this.progressText(null), 0);
     try {
-      const g = await this.geometry(), sym = symmetryPlane(tn, g.lo, g.hi);
-      const r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: tn.wind, up: tn.up, ground: tn.ground, size: tn.size, symmetry: sym, angle: tunnelAngle(tn), speed: tn.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: tn.area, length: tn.length },
-        p => { this.prog = p; this.host.progress(this.progressText(p), p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02); });
-      if (![r.drag, r.lift, r.side, r.maxSpeed].every(Number.isFinite)) throw new Error("E-FL-DIVERGED");
-      this.result = { key, study: sid, r: null, tun: { r, setup: JSON.parse(JSON.stringify(tn)) as TunnelStudy, lo: [...g.lo], hi: [...g.hi] }, threads: this.client.threads, lids: [], sol: this.client.solved };
+      const g = await this.geometry();
+      const runs = tn.sweep ? sweepValues(tn.sweep).map(v => ({ v, tn: sweepStudy(tn, v) })) : [{ v: 0, tn }];
+      const rows: SweepRow[] = [];
+      let r!: TunnelResult, last = tn, sym = symmetryPlane(tn, g.lo, g.hi);
+      for (let i = 0; i < runs.length; i++) {
+        const x = runs[i].tn, lead = runs.length > 1 ? `${t("Run {i} of {n}", { i: i + 1, n: runs.length })}: ` : "";
+        sym = symmetryPlane(x, g.lo, g.hi);
+        this.host.progress(lead + this.progressText(null), i / runs.length);
+        r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: x.wind, up: x.up, ground: x.ground, size: x.size, symmetry: sym, angle: tunnelAngle(x), speed: x.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: x.area, length: x.length },
+          p => { this.prog = p; this.host.progress(lead + this.progressText(p), (i + (p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02)) / runs.length); });
+        if (![r.drag, r.lift, r.side, r.maxSpeed].every(Number.isFinite)) throw new Error("E-FL-DIVERGED");
+        rows.push({ v: runs[i].v, cd: r.cd, cl: r.cl, cs: r.cs, cm: r.cm[2], drag: r.drag, lift: r.lift, side: r.side, re: r.re, converged: r.converged });
+        last = x;
+      }
+      this.result = { key, study: sid, r: null, tun: { r, setup: JSON.parse(JSON.stringify(last)) as TunnelStudy, lo: [...g.lo], hi: [...g.hi], ...(tn.sweep ? { sweep: { what: tn.sweep.what, rows } } : {}) }, threads: this.client.threads, lids: [], sol: this.client.solved };
       // beside a symmetry plane the cut shows the flow just off that plane (the middle of the whole model)
       this.plots = null; this.plot.on = true; this.plot.axis = -1; this.plot.pos = sym && sym.axis === 3 - tn.wind.axis - tn.up.axis ? 0.01 : 0.5;
       this.solves++;
@@ -896,7 +924,7 @@ export class FlowUi {
     const res = this.result && this.result.study === st.id && (fl.type === "tunnel" ? !!this.result.tun : !!this.result.r) ? this.result : null;
     if (!res) return html + `<p class="sim-note muted" data-v="flownone">${esc(t("Not solved yet."))}${why ? ` ${esc(why)}${/[.!?]$/.test(why) ? "" : "."}` : ""}</p>${go}</div>`;
     const again = (stale: boolean) => (stale ? "" : go.replace(esc(t("Solve")) + "</button>", esc(t("Solve again")) + "</button>").replace(" primary", "")) + `</div>`;
-    if (res.tun) return html + this.tunnelResultsHtml(res.tun.r, res.tun.setup, fl, res.key !== key, go) + again(res.key !== key);
+    if (res.tun) return html + this.sweepResultsHtml(res.tun.sweep, res.key !== key) + this.tunnelResultsHtml(res.tun.r, res.tun.setup, fl, res.key !== key, go) + again(res.key !== key);
     if (!res.r) return html + `</div>`;
     const r = res.r, stale = res.key !== key;
     if (stale) html += `<p class="sim-prob" data-v="flowstale">${esc(t("Out of date: the model or the study changed."))} ${go}</p>`;
@@ -916,6 +944,27 @@ export class FlowUi {
   }
 
   /** The forces of a solved wind tunnel study (FR-FRES-006). */
+  /** The sweep's curve: a table of the runs, a chart of the coefficients and the CSV. */
+  private sweepResultsHtml(sw: { what: SweepWhat; rows: SweepRow[] } | undefined, stale: boolean): string {
+    if (!sw || sw.rows.length < 2) return "";
+    const c = (v: number) => num(v, 3), u = this.sweepUnit(sw.what), name = this.sweepLabel(sw.what), speed = sw.what === "speed";
+    // a speed sweep on a part gives no lift or side force worth a column unless there is some
+    const cols: { k: "cd" | "cl" | "cs" | "cm"; label: string; title: string; color: string }[] = [
+      { k: "cd", label: "Cd", title: t("Drag"), color: "#e03131" }, { k: "cl", label: "Cl", title: t("Lift"), color: "#1c64d8" },
+      { k: "cs", label: "Cs", title: t("Side force"), color: "#2f9e44" }, { k: "cm", label: "Cm", title: tAs("Pitch", "Pitch (moment)"), color: "#f08c00" }];
+    const loose = sw.rows.some(r => !r.converged);
+    let html = `<table class="sim-flowtable sim-sweeptable${stale ? " stale" : ""}" aria-label="${esc(t("Sweep: {what}", { what: name }))}"><thead><tr><th scope="col" title="${esc(name)}">${esc(t(speed ? "Speed" : "Angle"))}, <span translate="no">${u}</span></th>${cols.map(k => `<th scope="col" title="${esc(k.title)}" translate="no">${k.label}</th>`).join("")}</tr></thead><tbody>`
+      + sw.rows.map((r, i) => `<tr data-sw="${i}"><th scope="row">${num(r.v, 4)}${r.converged ? "" : `<span title="${esc(t("Did not settle: a mean"))}"> ~</span>`}</th>${cols.map(k => `<td data-v="sw${k.k}">${c(r[k.k])}</td>`).join("")}</tr>`).join("")
+      + `</tbody></table>`;
+    html += sweepChartSvg(sw.rows.map(r => r.v), cols.map(k => ({ name: k.label, v: sw.rows.map(r => r[k.k]), color: k.color })), t("Coefficients over the {what}", { what: name.toLowerCase() }))
+      + `<p class="sim-legline" aria-hidden="true">${cols.map(k => `<span><i style="background:${k.color}"></i><span translate="no">${k.label}</span></span>`).join("")}</p>`;
+    if (loose) html += `<p class="sim-note muted" data-v="swloose">${esc(t("Runs marked ~ did not settle: their values are means over the last iterations."))}</p>`;
+    const lastV = sw.rows[sw.rows.length - 1].v;
+    html += `<p><button class="btn small" data-a="sweepcsv">${esc(t("Save the curve as CSV"))}</button></p>`
+      + `<p class="sim-note muted" data-v="swlast">${esc(t("The tables below and the plots are of the last run, {v}.", { v: `${num(lastV, 4)}${speed ? " " : ""}${u}` }))}</p>`;
+    return html;
+  }
+
   private tunnelResultsHtml(r: TunnelResult, tn: TunnelStudy, fl: FlowSetup, stale: boolean, go: string): string {
     let html = "";
     if (stale) html += `<p class="sim-prob" data-v="flowstale">${esc(t("Out of date: the model or the study changed."))} ${go}</p>`;
@@ -1127,7 +1176,21 @@ export class FlowUi {
       + `<label class="pm-field" title="${esc(t("The area the coefficients are worked out on. Empty = the frontal area: the model's shadow along the wind. With a unit if you like: 2.2 m², 350 cm²"))}"><span>${esc(t("Area"))}</span><span class="pm-in"><input type="text" data-k="tarea"${this.fv("tarea", tn.area ? formatArea(tn.area) : "")} placeholder="${info ? esc(t("{a} (frontal)", { a: formatArea(info.frontal) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tarea")}`
       + `<label class="pm-field" title="${esc(t("For the Reynolds number and the moment coefficients. Empty = the model's length along the wind. With a unit if you like: 4.5 m, 120 mm"))}"><span>${esc(t("Length"))}</span><span class="pm-in"><input type="text" data-k="tlength"${this.fv("tlength", tn.length ? formatLength(tn.length) : "")} placeholder="${info ? esc(t("{l} (model)", { l: formatLength((info.hi[tn.wind.axis] - info.lo[tn.wind.axis]) * 1e-3) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tlength")}`
       + `</div>`;
-    return wind + ground + tunnel + ref;
+    const sw = tn.sweep, unit = sw ? this.sweepUnit(sw.what) : "";
+    const swIn = (k: "sfrom" | "sto" | "sstep", label: string, v: number) => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}"${this.fv(k, num(v, 4))} spellcheck="false" translate="no"${busy} /><span class="muted" translate="no">${unit}</span></span></label>${this.fm(k)}`;
+    let sweep = `<div class="sim-sec sim-sweep"><h4>${esc(tAs("Sweep", "Sweep (runs)"))}</h4>`
+      + `<label class="pm-field" title="${esc(t("Solves the study several times in one go, with one value going from a first to a last number, and draws the coefficients over it"))}"><span>${esc(t("Vary"))}</span><select data-k="swhat"${busy}>`
+      + `<option value=""${sw ? "" : " selected"}>${esc(t("Nothing (one run)"))}</option>`
+      + (["attack", "slip", "speed"] as const).map(w => `<option value="${w}"${sw?.what === w ? " selected" : ""}${w === "attack" && overGround && sw?.what !== w ? " disabled" : ""}>${esc(this.sweepLabel(w))}</option>`).join("")
+      + `</select></label>`;
+    if (sw) {
+      const why = this.sweepWhy(tn), vs = sweepValues(sw);
+      sweep += swIn("sfrom", t("From"), sw.from) + swIn("sto", tAs("To", "To (last value)"), sw.to) + swIn("sstep", t("Step"), sw.step)
+        + (why ? `<p class="sim-prob" data-v="sprob">${esc(why)}.</p>`
+          : `<p class="sim-note muted" data-v="sruns">${esc(t("{n} runs: {list} {u}. The value in the Wind section is not used.", { n: vs.length, list: vs.length > 7 ? `${vs.slice(0, 3).map(v => num(v, 4)).join(", ")} … ${num(vs[vs.length - 1], 4)}` : vs.map(v => num(v, 4)).join(", "), u: unit }))}</p>`);
+    }
+    sweep += `</div>`;
+    return wind + ground + tunnel + ref + sweep;
   }
 
   treeClick(a: string, el: HTMLElement): boolean {
@@ -1157,6 +1220,11 @@ export class FlowUi {
       return true;
     }
     if (a === "fsolve") { void this.solve(); return true; }
+    if (a === "sweepcsv") {
+      const sw = this.result?.tun?.sweep, doc = this.host.doc() as { name?: string } | null;
+      if (sw) download(new Blob([sweepCsv(sw.what, sw.rows)], { type: "text/csv" }), `${`${doc?.name ?? "model"}-${st?.name ?? "study"}`.replace(/[\\/:*?"<>|]+/g, "_")}-sweep.csv`);
+      return true;
+    }
     if (a === "stop" && this.solving) { this.client.cancel(); return true; }
     return false;
   }
@@ -1171,7 +1239,7 @@ export class FlowUi {
       return true;
     }
     if (k === "flevel") { const n = Math.max(1, Math.min(7, Math.round(Number(el.value)) || DEFAULT_LEVEL)); set(t("Grid level"), f => { f.level = n; }); return true; }
-    if (fl.tunnel && k.startsWith("t")) {
+    if (fl.tunnel && (k.startsWith("t") || k === "swhat" || k === "sfrom" || k === "sto" || k === "sstep")) {
       const tun = (label: string, fn: (x: TunnelStudy) => void) => set(label, f => { if (f.tunnel) fn(f.tunnel); });
       // a symmetry plane that no longer holds the wind, or became the ground's, goes
       const dropSym = (x: TunnelStudy) => { if (x.symmetry && !symmetryFits(x, x.symmetry.axis)) { delete x.symmetry; toast(t("The symmetry plane was removed: it does not fit this set-up."), "info"); } };
@@ -1191,6 +1259,16 @@ export class FlowUi {
           if (a.attack || a.slip) x.angle = a; else delete x.angle;
           dropSym(x);
         });
+      } else if (k === "swhat") {
+        const w = el.value === "attack" || el.value === "slip" || el.value === "speed" ? el.value : null;
+        for (const b of ["sfrom", "sto", "sstep"]) this.bads.delete(b);
+        tun(tAs("Sweep", "Sweep (runs)"), x => { if (w) x.sweep = { what: w, ...DEFAULT_SWEEPS[w] }; else delete x.sweep; });
+      } else if (k === "sfrom" || k === "sto" || k === "sstep") {
+        const v = parseAngle(el.value), sw = fl.tunnel.sweep;
+        if (!sw) return true;
+        if (v === null || (k === "sstep" && !(v > 0))) return this.refuse(el, k, t(k === "sstep" ? "Type a step above 0, for example 2.5." : "Not a number. Type one, for example 10."));
+        this.unbad(k);
+        tun(tAs("Sweep", "Sweep (runs)"), x => { if (x.sweep) x.sweep[k === "sfrom" ? "from" : k === "sto" ? "to" : "step"] = v; });
       } else if (k === "twind") {
         const d = parseDir(el.value);
         if (d) tun(t("Wind direction"), x => { x.wind = d; if (x.up.axis === d.axis) x.up = defaultUp(d); dropSym(x); });
