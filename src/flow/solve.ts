@@ -50,6 +50,12 @@ export interface FlowSettings {
   freeWalls?: boolean;
   /** Hold on cut cells under half full, as a share of a whole cell's convection (default 0.05, 0 = none): see `solveFlow`. */
   hold?: number;
+  /** A stronger hold on cut cells under `SLIVER` full, growing as 1 / share (default 0). */
+  sliver?: number;
+  /** Friction between a cut cell and its neighbours over the distance between their fluid's middles (default off). */
+  nearSlivers?: boolean;
+  /** Cut cells' viscous stress takes least-squares slopes over the neighbours (default off: it raised the pressure drag of wings). */
+  cutLsq?: boolean;
   /** The same hold on every cell, as a share of a whole cell's convection (default 0): for flows driven by pressure openings alone. */
   inertia?: number;
   /**
@@ -160,6 +166,8 @@ function gradientSkew(m: FlowMesh, den: Float64Array, acc: Float64Array, out: Fl
 const gradWork = new WeakMap<FlowMesh, [Float64Array, Float64Array]>();
 
 /** Solves a steady flow problem on an octree grid. */
+/** Cut cells less full than this count as slivers for `FlowSettings.sliver`. */
+export const SLIVER = 0.2;
 export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const m = pb.mesh, { nc, nf, nb, fo, fn, fa, fA, fd, fw, ptr, fso, fsn } = m;
   const { rho, mu, bc } = pb;
@@ -257,6 +265,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   // velocity, so without it the diagonal of a cell that slows down goes with the velocity and the next pressure
   // gradient throws it far off: rows of slivers along a pipe of cube cells flipped between −0.6 and +0.6 of the
   // mean speed for ever.
+  const sliver = set.sliver ?? 0;
   const hold = set.hold ?? 0.05, smallCells: number[] = [], smallT: number[] = [];
   if (hold || set.inertia) {
     let uRef = 0;
@@ -273,16 +282,62 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     const all = set.inertia ?? 0;
     for (let c = 0; c < nc; c++) if (all || m.share[c] < 0.5) {
       const A = Math.min(m.cs[3 * c] * m.cs[3 * c + 1], m.cs[3 * c + 1] * m.cs[3 * c + 2], m.cs[3 * c] * m.cs[3 * c + 2]);
-      smallCells.push(c); smallT.push(rho * uRef * A * (all + (m.share[c] < 0.5 ? hold * (1 - 2 * m.share[c]) : 0)));
+      smallCells.push(c); smallT.push(rho * uRef * A * (all + (m.share[c] < 0.5 ? hold * (1 - 2 * m.share[c]) : 0) + sliver * Math.max(0, SLIVER / m.share[c] - 1)));
+    }
+  }
+  // Friction between a cut cell and its neighbour acts over the distance between their fluid's middles, not the
+  // boxes' (a sliver's fluid lies right at the face: with the box distance it was tied to the flow above half as
+  // strongly as it is, and stalled in a rising pressure).
+  let fdV = tm.fd;
+  if (set.nearSlivers ?? false) {
+    fdV = team.f64of(m.fd);
+    for (let f = 0; f < nf; f++) {
+      const o = m.fo[f], n = m.fn[f], a = m.fa[f];
+      if (m.share[o] < 1 || m.share[n] < 1) fdV[f] = Math.max(0.2 * m.fd[f], Math.min(m.fd[f], Math.abs(m.fluidC[3 * n + a] - m.fluidC[3 * o + a])));
     }
   }
   const uConv = freeWalls ? uFree : uFix;
+  // Viscous stress in cut cells: Gauss sums over partly open faces are off by about 1 / share there (the unknowns
+  // sit at the box centres), and with an eddy viscosity that error feeds itself. Those terms take least-squares
+  // slopes over the cell's neighbours instead; convection keeps the Gauss ones (they give less false drag).
+  const cutLsq = set.cutLsq ?? false, lsqC: number[] = [], lsqP: number[] = [0], lsqN: number[] = [], lsqK: number[] = [];
+  if (cutLsq) for (let c = 0; c < nc; c++) {
+    if (!(m.share[c] < 1)) continue;
+    const M = [0, 0, 0, 0, 0, 0, 0, 0, 0], rs: number[] = [];
+    for (let j = m.ptr[c]; j < m.ptr[c + 1]; j++) {
+      const n = m.adj[j], r = [m.cx[3 * n] - m.cx[3 * c], m.cx[3 * n + 1] - m.cx[3 * c + 1], m.cx[3 * n + 2] - m.cx[3 * c + 2]], w = 1 / (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+      for (let x = 0; x < 3; x++) for (let y = 0; y < 3; y++) M[3 * x + y] += w * r[x] * r[y];
+      rs.push(n, w * r[0], w * r[1], w * r[2]);
+    }
+    const tr = M[0] + M[4] + M[8]; if (!(tr > 0)) continue;
+    for (let x = 0; x < 3; x++) M[4 * x] += 1e-9 * tr;
+    const [a0, a1, a2, b0, b1, b2, c0, c1, c2] = M, det = a0 * (b1 * c2 - b2 * c1) - a1 * (b0 * c2 - b2 * c0) + a2 * (b0 * c1 - b1 * c0);
+    const I = [(b1 * c2 - b2 * c1) / det, (a2 * c1 - a1 * c2) / det, (a1 * b2 - a2 * b1) / det, (b2 * c0 - b0 * c2) / det, (a0 * c2 - a2 * c0) / det, (a2 * b0 - a0 * b2) / det, (b0 * c1 - b1 * c0) / det, (a1 * c0 - a0 * c1) / det, (a0 * b1 - a1 * b0) / det];
+    // a direction with no neighbour keeps no slope
+    for (let x = 0; x < 3; x++) if (M[4 * x] <= 2e-9 * tr) for (let y = 0; y < 3; y++) I[3 * x + y] = I[3 * y + x] = 0;
+    lsqC.push(c);
+    for (let i = 0; i < rs.length; i += 4) { lsqN.push(rs[i]); for (let x = 0; x < 3; x++) lsqK.push(I[3 * x] * rs[i + 1] + I[3 * x + 1] * rs[i + 2] + I[3 * x + 2] * rs[i + 3]); }
+    lsqP.push(lsqN.length);
+  }
+  const gs = cutLsq ? [team.f64(3 * nc), team.f64(3 * nc), team.f64(3 * nc)] : gu;
+  const stressSlopes = () => {
+    if (!cutLsq) return;
+    for (let q = 0; q < 3; q++) {
+      const phi = U[q], out = gs[q]; out.set(gu[q]);
+      for (let i = 0; i < lsqC.length; i++) {
+        const c = lsqC[i]; let g0 = 0, g1 = 0, g2 = 0;
+        for (let j = lsqP[i]; j < lsqP[i + 1]; j++) { const d = phi[lsqN[j]] - phi[c]; g0 += lsqK[3 * j] * d; g1 += lsqK[3 * j + 1] * d; g2 += lsqK[3 * j + 2] * d; }
+        out[3 * c] = g0; out[3 * c + 1] = g1; out[3 * c + 2] = g2;
+      }
+    }
+  };
   const live = { u: U[0], v: U[1], w: U[2], p, muW };
   for (; it < maxIt; it++) {
     grad(p, pFix, undefined, gp);
     // With turbulence the velocity gradients were made at the end of the iteration before, from these velocities.
     if (!sst || it === 0) for (let q = 0; q < 3; q++) grad(U[q], uConv[q], wallU, gu[q]);
-    team.run(MOM_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fd, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, flux, muF, aN, ...U, ...gu, ...E], [limit ? 1 : 0, sst ? 1 : 0], [blend, mu]);
+    if (!sst || it === 0) stressSlopes();
+    team.run(MOM_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, fdV, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, flux, muF, aN, ...U, ...gu, ...E, ...gs], [limit ? 1 : 0, sst ? 1 : 0], [blend, mu]);
     team.run(MOM_CELL, nc, [tm.cfp, tm.cff, tm.fso, tm.fsn, aN, ...E, aP, ...b]);
     for (let i = 0; i < nb; i++) {
       const k = kind[i], c = m.bcell[i], F = bflux[i];
@@ -317,7 +372,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       aP[c] += D;
       for (let q = 0; q < 3; q++) {
         const g = gu[q];
-        let v = U[q][pc] + g[3 * pc] * m.wallR[3 * c] + g[3 * pc + 1] * m.wallR[3 * c + 1] + g[3 * pc + 2] * m.wallR[3 * c + 2];
+        const v = U[q][pc] + g[3 * pc] * m.wallR[3 * c] + g[3 * pc + 1] * m.wallR[3 * c + 1] + g[3 * pc + 2] * m.wallR[3 * c + 2];
         b[q][c] += D * U[q][c] - D * v;
       }
     }
@@ -365,6 +420,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       sst.step(U, gu, flux, bflux, muF, muB, muW);
       // the model wants the true slope at a wall; convection of the next iteration the cell's own
       if (freeWalls) for (let q = 0; q < 3; q++) grad(U[q], uFree[q], wallU, gu[q]);
+      stressSlopes();
     }
     const rt = energy ? energy.step(flux, bflux, muF, muB, muW, blend) : 0;
     // Scaled residuals: by the first five iterations' largest (as other CFD codes do).

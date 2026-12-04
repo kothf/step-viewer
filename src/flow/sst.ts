@@ -82,7 +82,7 @@ export class Sst {
     for (let c = 0; c < nc; c++) {
       if (!m.wallA[c]) continue;
       const d = m.wallD[c];
-      cells.push(c); faces.push(-1); ys.push(d); ns.push(m.wallN[3 * c], m.wallN[3 * c + 1], m.wallN[3 * c + 2]);
+      cells.push(c); faces.push(-1); ys.push(m.wallT[c] || d); ns.push(m.wallN[3 * c], m.wallN[3 * c + 1], m.wallN[3 * c + 2]);
       xs.push(m.cx[3 * c] + d * m.wallN[3 * c], m.cx[3 * c + 1] + d * m.wallN[3 * c + 1], m.cx[3 * c + 2] + d * m.wallN[3 * c + 2]);
       sz.push(Math.max(m.cs[3 * c] * +m.two[0], m.cs[3 * c + 1] * +m.two[1], m.cs[3 * c + 2] * +m.two[2]));
     }
@@ -173,7 +173,7 @@ export class Sst {
 
   /** The walls' friction: fills the wall viscosities the momentum equations use, and the wall cells' values. */
   private walls(U: Float64Array[], muB: Float64Array, muW: Float64Array) {
-    const { pb, wcell, wface, wy, wn, ub } = this, mu = pb.mu, nu = mu / pb.rho;
+    const { pb, wcell, wface, wy, wn, ub } = this, mu = pb.mu, nu = mu / pb.rho, m = pb.mesh;
     this.omW.fill(0);
     for (let e = 0; e < wcell.length; e++) {
       const c = wcell[e], i = wface[e], y = wy[e];
@@ -184,7 +184,8 @@ export class Sst {
       const yp = wallYPlus(ut * y / nu), [f, fp] = reichardt(yp), ut0 = yp * nu / y;
       const muw = yp > 1e-6 ? mu * yp / f : mu;
       this.utau[e] = ut0;
-      if (i >= 0) muB[i] = muw; else muW[c] = muw;
+      // the solver takes a cell wall's shear as muW × speed / wallD: the law was read at wallT
+      if (i >= 0) muB[i] = muw; else muW[c] = muw * m.wallD[c] / y;
       if (this.prim[e]) {
         this.omW[c] = Math.hypot(6 * nu / (B1 * y * y), ut0 / (Math.sqrt(BSTAR) * KAPPA * y));
         const tw = pb.rho * ut0 * ut0;

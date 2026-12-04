@@ -5,7 +5,7 @@ import { cellAt, type FlowMesh } from "./mesh";
 import { gradient } from "./solve";
 
 /** The fields of a finished solve on their grid (SI units). */
-export interface FlowSolution { mesh: FlowMesh; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Temperature per cell (heat in the flow). */ t?: Float64Array }
+export interface FlowSolution { mesh: FlowMesh; /** Turbulent viscosity and turbulence energy, when the flow is turbulent. */ mut?: Float64Array; k?: Float64Array; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Temperature per cell (heat in the flow). */ t?: Float64Array }
 
 /** A solution with the cell gradients its samples use. */
 export interface FlowField extends FlowSolution { g: [Float64Array, Float64Array, Float64Array, Float64Array]; /** Lowest and highest of each field over a cell and its neighbours (8 per cell): a sample never leaves them. */ lim: Float64Array; top: number; pmin: number; pmax: number; /** With temperatures: their gradient and range. */ gt?: Float64Array; tmin?: number; tmax?: number; box: { lo: [number, number, number]; hi: [number, number, number] } }

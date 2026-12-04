@@ -12,6 +12,8 @@ export type FluidAt = (x: number, y: number, z: number) => boolean;
 
 /** Cells whose fluid share is below this are blocked (no unknowns). */
 export const MIN_SHARE = 0.02;
+/** The least share of a face that counts as open. */
+export const MIN_OPEN = 0.01;
 
 export interface MeshBox {
   /** Root cells along x, y, z. */
@@ -52,6 +54,8 @@ export interface MeshOptions {
   wallLevel?: number;
   /** See `wallLevel`; default 1. */
   buffer?: number;
+  /** Does a wall pass through this box? Asked before the corner samples, which miss a wall thinner than a cell (a trailing edge). */
+  cut?: (lo: number[], hi: number[]) => boolean;
   /** More splitting: true = split this cell (centre, size along x, its level). */
   refine?: (x: number, y: number, z: number, size: number, level: number) => boolean;
   /** No cell is split beyond this level; default `wallLevel` or 0. */
@@ -90,6 +94,10 @@ export interface FlowMesh {
   bopp: Uint8Array;
   /** Wall inside a cell: area (m², 0 = none), unit normal out of the fluid, distance from the cell centre. */
   wallA: Float64Array; wallN: Float64Array; wallD: Float64Array;
+  /** Distance from the wall to the centroid of a cut cell's fluid (the turbulent wall treatment uses it). */
+  wallT: Float64Array;
+  /** The middle of each cell's fluid (a cut cell's centroid; a whole cell's centre). */
+  fluidC: Float64Array;
   /** Cut cells whose centre is at or behind the wall: the cell a point `wallH` off the wall lies in (−1 = none) and that point less the cell's centre. */
   wallP: Int32Array; wallR: Float64Array; wallH: Float64Array;
   /** True when some faces join cells of different sizes. */
@@ -129,6 +137,10 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     if (!fluid) return false;
     centre(l, i, j, k, P);
     const c0 = P[0], c1 = P[1], c2 = P[2], r = 0.5 + grow;
+    if (opt.cut) {
+      const s0 = r * sizeAt(l, 0), s1 = r * sizeAt(l, 1), s2 = r * sizeAt(l, 2);
+      if (opt.cut([c0 - s0, c1 - s1, c2 - s2], [c0 + s0, c1 + s1, c2 + s2])) return true;
+    }
     let any = false, all = true;
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let e = -1; e <= 1; e++) {
       if ((!two[0] && a) || (!two[1] && b) || (!two[2] && e)) continue;
@@ -188,6 +200,31 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     }
   }
   const N = L.length;
+  /** Fluid share of the line from `lo` over `len` along axis e through Q (Q[e] is overwritten); `lineMoment` = ∫ coordinate over the fluid part / len. */
+  let lineMoment = 0;
+  const Q = [0, 0, 0];
+  const lineShare = (at: number[], e: number, lo: number, len: number) => {
+    Q[0] = at[0]; Q[1] = at[1]; Q[2] = at[2];
+    const on = (t: number) => { Q[e] = lo + t * len; return fluid!(Q[0], Q[1], Q[2]); };
+    // samples at both ends too: a sliver thinner than half a step at an end of the line was lost without them
+    // (and a row of such cells left a step in a wall that runs along the grid)
+    const at_ = (i: number) => i <= 0 ? 0 : i > kS ? 1 : (i - 0.5) / kS;
+    let sum = 0, mom = 0, from = 0, was = on(0);
+    for (let i = 1; i <= kS + 2; i++) {
+      const end = i === kS + 2, now = end ? was : on(at_(i));
+      if (!end && now === was) continue;
+      let t = 1;
+      if (!end) {
+        let x0 = at_(i - 1), x1 = at_(i);
+        for (let b = 0; b < 12; b++) { const md = 0.5 * (x0 + x1); if (on(md) === was) x0 = md; else x1 = md; }
+        t = 0.5 * (x0 + x1);
+      }
+      if (was) { sum += t - from; mom += (t - from) * (lo + 0.5 * (t + from) * len); }
+      from = t; was = now;
+    }
+    lineMoment = mom;
+    return sum;
+  };
   // Fluid shares.
   const share = new Float64Array(N).fill(1), mixed = new Uint8Array(N), cen = new Float64Array(3 * N), X = new Float64Array(3 * N), S = new Float64Array(3 * N);
   for (let c = 0; c < N; c++) {
@@ -197,14 +234,17 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     if (!fluid) continue;
     if (!mixedBox(L[c], I[c], J[c], K[c], 0)) { share[c] = fluid(X[3 * c], X[3 * c + 1], X[3 * c + 2]) ? 1 : 0; continue; }
     mixed[c] = 1;
-    const ka = two[0] ? kS : 1, kb = two[1] ? kS : 1, ke = two[2] ? kS : 1;
-    let s = 0, mx = 0, my = 0, mz = 0;
-    for (let a = 0; a < ka; a++) for (let b = 0; b < kb; b++) for (let e = 0; e < ke; e++) {
-      const x = X[3 * c] + ((a + 0.5) / ka - 0.5) * S[3 * c], y = X[3 * c + 1] + ((b + 0.5) / kb - 0.5) * S[3 * c + 1], z = X[3 * c + 2] + ((e + 0.5) / ke - 0.5) * S[3 * c + 2];
-      if (fluid(x, y, z)) { s++; mx += x; my += y; mz += z; }
+    // lines along one direction, each crossing of the wall found by bisection: a smooth wall is measured to 1/k², not 1/k
+    const e = two[2] ? 2 : two[1] ? 1 : 0, a1 = (e + 1) % 3, a2 = (e + 2) % 3, k1 = two[a1] ? kS : 1, k2 = two[a2] ? kS : 1;
+    let s = 0, me = 0, m1 = 0, m2 = 0;
+    for (let u = 0; u < k1; u++) for (let v = 0; v < k2; v++) {
+      P[a1] = X[3 * c + a1] + ((u + 0.5) / k1 - 0.5) * S[3 * c + a1]; P[a2] = X[3 * c + a2] + ((v + 0.5) / k2 - 0.5) * S[3 * c + a2];
+      const f = lineShare(P, e, X[3 * c + e] - 0.5 * S[3 * c + e], S[3 * c + e]);
+      s += f; me += lineMoment; m1 += f * P[a1]; m2 += f * P[a2];
     }
-    share[c] = s / (ka * kb * ke);
-    if (s) { cen[3 * c] = mx / s; cen[3 * c + 1] = my / s; cen[3 * c + 2] = mz / s; }
+    share[c] = s / (k1 * k2);
+    if (share[c] > 1 - 1e-9) share[c] = 1;
+    if (s) { cen[3 * c + e] = me / s; cen[3 * c + a1] = m1 / s; cen[3 * c + a2] = m2 / s; }
   }
   const blocked = new Uint8Array(N);
   for (let c = 0; c < N; c++) if (share[c] < MIN_SHARE) blocked[c] = 1;
@@ -217,12 +257,16 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     const b1 = (a + 1) % 3, b2 = (a + 2) % 3, k1 = two[b1] ? kS : 1, k2 = two[b2] ? kS : 1;
     let hit = 0;
     P[a] = X[3 * c + a] + (s ? 0.5 : -0.5) * S[3 * c + a];
-    for (let u = 0; u < k1; u++) for (let v = 0; v < k2; v++) {
-      P[b1] = X[3 * c + b1] + ((u + 0.5) / k1 - 0.5) * S[3 * c + b1];
-      P[b2] = X[3 * c + b2] + ((v + 0.5) / k2 - 0.5) * S[3 * c + b2];
-      if (fluid(P[0], P[1], P[2])) hit++;
+    // lines along one direction of the face, as the cells' shares
+    const e = two[b2] ? b2 : b1, o = e === b2 ? b1 : b2, ko = e === b2 ? k1 : k2;
+    if (!two[e]) { P[b1] = X[3 * c + b1]; P[b2] = X[3 * c + b2]; return fluid(P[0], P[1], P[2]) ? 1 : 0; }
+    for (let u = 0; u < ko; u++) {
+      P[o] = X[3 * c + o] + ((u + 0.5) / ko - 0.5) * S[3 * c + o];
+      hit += lineShare(P, e, X[3 * c + e] - 0.5 * S[3 * c + e], S[3 * c + e]);
     }
-    return hit / (k1 * k2);
+    const sh = hit / ko;
+    // an opening under a hundredth of the face carries nothing worth its stiffness
+    return sh > 1 - 1e-9 ? 1 : sh < MIN_OPEN ? 0 : sh;
   };
   for (let c = 0; c < N; c++) {
     if (blocked[c]) continue;
@@ -394,7 +438,7 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     fro: new Float64Array(0), frn: new Float64Array(0), fskew: new Uint8Array(0), skew: new Int32Array(0), skewAt: new Int32Array(0),
     nb: 0, bcell: new Int32Array(0), bpatch: new Int32Array(0), baxis: new Uint8Array(0), bsign: new Int8Array(0), bA: new Float64Array(0), bd: new Float64Array(0), bx: new Float64Array(0),
     bn: new Float64Array(0), bopp: new Uint8Array(0),
-    wallA: new Float64Array(nc), wallN: new Float64Array(3 * nc), wallD: new Float64Array(nc), wallP: new Int32Array(nc).fill(-1), wallR: new Float64Array(3 * nc), wallH: new Float64Array(nc),
+    wallA: new Float64Array(nc), wallN: new Float64Array(3 * nc), wallD: new Float64Array(nc), wallT: new Float64Array(nc), fluidC: new Float64Array(3 * nc), wallP: new Int32Array(nc).fill(-1), wallR: new Float64Array(3 * nc), wallH: new Float64Array(nc),
     hanging: false, ptr: new Int32Array(nc + 1), adj: new Int32Array(0), fso: new Int32Array(0), fsn: new Int32Array(0),
     agg: new Int32Array(nc), nagg: 0, index: new Map(),
   };
@@ -404,6 +448,7 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     const n = id[c];
     if (n < 0) continue;
     for (let a = 0; a < 3; a++) { m.cx[3 * n + a] = X[3 * c + a]; m.cs[3 * n + a] = S[3 * c + a]; }
+    for (let a = 0; a < 3; a++) m.fluidC[3 * n + a] = mixed[c] && share[c] > 0 ? cen[3 * c + a] : X[3 * c + a];
     m.level[n] = L[c]; m.ci[3 * n] = I[c]; m.ci[3 * n + 1] = J[c]; m.ci[3 * n + 2] = K[c];
     m.share[n] = share[c]; m.vol[n] = share[c] * S[3 * c] * S[3 * c + 1] * S[3 * c + 2];
     const pk = key(L[c] - 1, two[0] ? I[c] >> 1 : 0, two[1] ? J[c] >> 1 : 0, two[2] ? K[c] >> 1 : 0);
@@ -516,6 +561,9 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
       const t = 0.5 * (lo + hi);
       const d = (from[0] + nx * t - m.cx[3 * n]) * nx + (from[1] + ny * t - m.cx[3 * n + 1]) * ny + (from[2] + nz * t - m.cx[3 * n + 2]) * nz;
       m.wallD[n] = Math.max(d, 0.05 * hmin);
+      // The law of the wall reads the cell's speed at the distance of its fluid's centroid: from the box centre a
+      // sliver's distance is the clamp, and its friction came out half as much again.
+      m.wallT[n] = Math.max(mixed[c] ? t : d, 0.05 * hmin);
       if (d < PROBE_NEAR * hmin) probes.push(n, from[0] + nx * t, from[1] + ny * t, from[2] + nz * t, hmin);
     }
     for (let i = 0; i < probes.length; i += 5) {
@@ -524,6 +572,8 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
       const c = cellAt(m, x, y, z);
       if (c < 0 || c === n) continue;
       m.wallP[n] = c; m.wallH[n] = h;
+      // a cut cell's own slope is off by about 1 / share (a tilted tube ran away on it): its value alone then
+      if (m.share[c] < 1) continue;
       m.wallR[3 * n] = x - m.cx[3 * c]; m.wallR[3 * n + 1] = y - m.cx[3 * c + 1]; m.wallR[3 * n + 2] = z - m.cx[3 * c + 2];
     }
   }
