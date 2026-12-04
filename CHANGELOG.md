@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Flow analysis: the solver runs in its own worker in the browser, with helper threads, so that it can be timed there (`tests/human/flowtime.mjs`). A 548,000-cell turbulent pipe in Chrome on four threads: 3 s for the grid, 4 s for the first iteration, then 0.23 to 0.3 s per iteration; it converges (residuals 10,000 times smaller) in 1,213 iterations, 6.1 minutes.
+- Flow analysis: report of the solver spike, `docs/flow-spike.md`: what was built, accuracy on ten benchmarks, speed, known gaps, and the two decisions (finite volume on CPU threads; no GPU for now).
 
 ## [1.813.0] - 2026-12-04
 
