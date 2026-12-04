@@ -10,6 +10,7 @@ import { Team } from "./team";
 import { ABS_SUM, CORRECT, DP, FLUX_FIX, GRAD_CELL, GRAD_SET, MOM_CELL, MOM_FACE, MOM_GS, MOM_SRC, P_CELL, RC_FACE, teamMesh } from "./ops";
 import { cellAt, type FlowMesh } from "./mesh";
 import { Sst, type Turbulence } from "./sst";
+import { Energy, type FlowHeat, type HeatResult } from "./energy";
 
 /** Velocity at a point (inlet profiles, moving walls). */
 export type VelocityAt = (x: number, y: number, z: number) => readonly [number, number, number];
@@ -65,7 +66,7 @@ export interface FlowSettings {
 export interface FlowFields { u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array }
 
 /** Scaled residuals of one outer iteration: momentum (per component) and continuity. */
-export interface FlowResiduals { u: number; v: number; w: number; mass: number }
+export interface FlowResiduals { u: number; v: number; w: number; mass: number; /** Temperature, with heat in the flow. */ t?: number }
 
 export interface FlowProblem {
   mesh: FlowMesh;
@@ -75,6 +76,8 @@ export interface FlowProblem {
   bc: readonly FlowBc[];
   /** Turbulent flow by the k-ω SST model; absent = laminar. */
   turbulence?: Turbulence;
+  /** Heat in the flow: the temperature is solved with it, and with `beta` and `g` the warm fluid rises. */
+  heat?: FlowHeat;
 }
 
 export interface FlowResult extends FlowFields {
@@ -87,6 +90,8 @@ export interface FlowResult extends FlowFields {
   muW: Float64Array; muB: Float64Array;
   /** Turbulent flow: k (m²/s²), ω (1/s), turbulent viscosity (Pa·s) per cell, y+ of each wall cell (0 elsewhere). */
   k?: Float64Array; omega?: Float64Array; mut?: Float64Array; yPlus?: Float64Array;
+  /** With heat in the flow: temperatures and heat flows. */
+  heat?: HeatResult;
 }
 
 /**
@@ -162,7 +167,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const alphaU = set.alphaU ?? 0.9, maxIt = set.iterations ?? 2000, tol = set.tol ?? 1e-6, blend = set.blend ?? 1, sweeps = set.sweeps ?? 2;
   const wallU = set.wallGradient ? 0 : undefined, limit = set.limit !== false;
   // The arrays the loops work on are the team's: in the WebAssembly memory its threads share.
-  const team = new Team(180 * nf + 70 * ptr[nc] + 800 * nc + (1 << 20), Math.max(ptr[nc], nf, nc));
+  const team = new Team(180 * nf + 70 * ptr[nc] + 840 * nc + (1 << 20), Math.max(ptr[nc], nf, nc));
   try {
   const tm = teamMesh(team, m);
   const U = [team.f64(nc), team.f64(nc), team.f64(nc)], p = team.f64(nc);
@@ -244,6 +249,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       pc.fill(0);
     }
   }
+  const energy = pb.heat ? new Energy(m, pb.heat, rho, mu, kind, n => team.f64(n), grad) : null;
   const history: FlowResiduals[] = [];
   let converged = false, it = 0, refMom = 0, refMass = 0;
   // Cut cells under half full get a little inertia: a diagonal term T with T × their velocity before on the right,
@@ -320,6 +326,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       aP[c] += T;
       for (let q = 0; q < 3; q++) b[q][c] += T * U[q][c];
     }
+    energy?.buoyancy(b);
     // Momentum: relaxed, solved component by component by Gauss-Seidel sweeps.
     const rm = [0, 0, 0];
     for (let q = 0; q < 3; q++) {
@@ -359,12 +366,14 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       // the model wants the true slope at a wall; convection of the next iteration the cell's own
       if (freeWalls) for (let q = 0; q < 3; q++) grad(U[q], uFree[q], wallU, gu[q]);
     }
+    const rt = energy ? energy.step(flux, bflux, muF, muB, muW, blend) : 0;
     // Scaled residuals: by the first five iterations' largest (as other CFD codes do).
     if (it < 5) { refMom = Math.max(refMom, rm[0], rm[1], rm[2]); refMass = Math.max(refMass, mass); }
     const res: FlowResiduals = { u: rm[0] / (refMom || 1), v: rm[1] / (refMom || 1), w: rm[2] / (refMom || 1), mass: mass / (refMass || 1) };
+    if (energy) res.t = rt;
     history.push(res);
     if (set.onIteration?.(it, res, live) === false) { it++; break; }
-    if (it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol) { converged = true; it++; break; }
+    if (it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol && rt < tol) { converged = true; it++; break; }
   }
   // The team's memory goes to the next solve: the result takes copies.
   const out: FlowResult = { u: U[0].slice(), v: U[1].slice(), w: U[2].slice(), p: p.slice(), flux: flux.slice(), bflux, iterations: it, converged, history, muW, muB };
@@ -373,6 +382,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     for (let e = 0; e < sst.wcell.length; e++) yp[sst.wcell[e]] = Math.max(yp[sst.wcell[e]], sst.utau[e] * sst.wallY(e) * rho / mu);
     out.k = sst.k.slice(); out.omega = sst.om.slice(); out.mut = sst.mut.slice(); out.yPlus = yp;
   }
+  if (energy) out.heat = energy.result(bflux, muB, muW, bc.length);
   return out;
   } finally { team.stop(); }
 }

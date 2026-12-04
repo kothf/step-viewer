@@ -118,3 +118,16 @@ export function boxTris(lo: number[], hi: number[]): Float64Array {
   for (const [a, b, c, d] of [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]) t.push(...P(a), ...P(b), ...P(c), ...P(a), ...P(c), ...P(d));
   return Float64Array.from(t);
 }
+
+/**
+ * Heated square cavity of de Vahl Davis (1983): air (Pr 0.71) between a warm wall (low x, T = 1) and a cool one
+ * (high x, T = 0), floor and ceiling insulated, gravity along −y. Side 1, ρ = cp = β = g = ΔT = 1, so
+ * ν = √(Pr / Ra) and the conductivity ν / Pr. `nu(r)` = the mean Nusselt number of the warm and the cool wall.
+ */
+export function heatedCavityProblem(Ra: number, n: number, level = 0, Pr = 0.71) {
+  const h = 1 / n, nu = Math.sqrt(Pr / Ra), k = nu / Pr;
+  const mesh = buildMesh({ n: [n, n, 1], h: [h, h, h], o: [0, 0, 0] }, { fluid: () => true, wallLevel: level });
+  const pb: FlowProblem = { mesh, rho: 1, mu: nu, bc: [WALL, WALL, WALL, WALL, EMPTY, EMPTY],
+    heat: { cp: 1, k, t0: 0.5, beta: 1, g: [0, -1, 0], bc: [{ kind: "temp", T: 1 }, { kind: "temp", T: 0 }] } };
+  return { pb, k, depth: h, nusselt: (patch: Float64Array) => [patch[0] / (k * h), -patch[1] / (k * h)] as const };
+}
