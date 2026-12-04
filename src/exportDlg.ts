@@ -10,13 +10,13 @@ export type ExportFormat = "step" | "stl" | "3mf" | "obj" | "glb" | "png" | "png
 export const MESH_FORMATS: ExportFormat[] = ["stl", "3mf", "obj", "glb"];
 
 const FORMATS: { f: ExportFormat; label: string; note: string }[] = [
-  { f: "stl", label: "STL", note: "Triangle mesh for 3D printing" },
+  { f: "stl", label: "STL", note: "For 3D printing in any slicer" },
   { f: "3mf", label: "3MF", note: "3D printing: closed meshes in millimetres with colours" },
   { f: "step", label: "STEP", note: "Exact solids (AP214) with names and colours" },
-  { f: "obj", label: "OBJ", note: "Triangle mesh with materials" },
-  { f: "glb", label: "glTF (GLB)", note: "Triangle mesh for the web and AR" },
+  { f: "obj", label: "OBJ", note: "Triangles with materials, for render tools" },
+  { f: "glb", label: "glTF (GLB)", note: "For the web and AR viewers" },
   { f: "png", label: "PNG", note: "Picture of the view" },
-  { f: "pngt", label: "PNG (transparent)", note: "Picture of the view without the background" },
+  { f: "pngt", label: "PNG (transparent)", note: "Same, without the background" },
   { f: "pdf", label: "PDF report", note: "Inspection report with the view, sizes and measurements" },
 ];
 const LAST = "mc:exportFormat";

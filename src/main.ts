@@ -1831,7 +1831,9 @@ function buildTree() {
   const host = $("#tree");
   host.innerHTML = "";
   nodeEls.clear();
-  if (!viewer.tree) { emptyState(host, { icon: "model", title: t("No model loaded"), text: t("Open a file or start a new part to see its tree."), cta: t("Open file"), action: openPicker }); return; }
+  // An empty card is not a tree: role tree needs tree items (WCAG 1.3.1, axe aria-required-children).
+  if (!viewer.tree) { host.removeAttribute("role"); emptyState(host, { icon: "model", title: t("No model loaded"), text: t("An opened model's components are listed here."), cta: t("Open file"), action: openPicker }); return; }
+  host.setAttribute("role", "tree");
   const make = (n: TreeNode, depth: number): HTMLElement => {
     const el = document.createElement("div");
     el.className = "node";

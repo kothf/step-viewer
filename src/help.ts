@@ -846,15 +846,49 @@ ${table([
 const HELP: Record<Lang, Tab[]> = { en: EN, ru: RU };
 let selected = "start";
 
-/** Fills the help dialog body for the current language, keeping the open tab. */
+/** Fills the help dialog body for the current language, keeping the open tab. A search box finds lines across every tab. */
 export function renderHelp(host: HTMLElement) {
   const tabs = HELP[lang()];
-  host.innerHTML = `<div class="tabs help-tabs" role="tablist" aria-label="${lang() === "ru" ? "Разделы справки" : "Help sections"}">${tabs.map(tb =>
+  const ru = lang() === "ru";
+  host.innerHTML = `<div class="help-search"><input type="search" id="help-q" placeholder="${ru ? "Найти в справке" : "Search help"}" aria-label="${ru ? "Найти в справке" : "Search help"}" aria-controls="help-found" autocomplete="off"></div>`
+    + `<div class="tabs help-tabs" role="tablist" aria-label="${ru ? "Разделы справки" : "Help sections"}">${tabs.map(tb =>
     `<button role="tab" data-tab="${tb.id}" id="ht-${tb.id}" aria-controls="hp-${tb.id}" aria-selected="false" tabindex="-1">${tb.title}</button>`).join("")}</div>
-    ${tabs.map(tb => `<section class="help-page" role="tabpanel" id="hp-${tb.id}" aria-labelledby="ht-${tb.id}" tabindex="0" hidden>${tb.html}</section>`).join("")}`;
-  const select = bindTabs(host.querySelector<HTMLElement>(".help-tabs")!, id => {
+    ${tabs.map(tb => `<section class="help-page" role="tabpanel" id="hp-${tb.id}" aria-labelledby="ht-${tb.id}" tabindex="0" hidden>${tb.html}</section>`).join("")}`
+    + `<section class="help-page help-found" id="help-found" aria-label="${ru ? "Найдено" : "Found"}" hidden></section><p class="sr-only" id="help-n" aria-live="polite"></p>`;
+  const tabsEl = host.querySelector<HTMLElement>(".help-tabs")!;
+  const found = host.querySelector<HTMLElement>("#help-found")!, count = host.querySelector<HTMLElement>("#help-n")!;
+  const select = bindTabs(tabsEl, id => {
     selected = id;
-    host.querySelectorAll<HTMLElement>(".help-page").forEach(p => (p.hidden = p.id !== `hp-${id}`));
+    host.querySelectorAll<HTMLElement>(".help-page:not(.help-found)").forEach(p => (p.hidden = p.id !== `hp-${id}`));
+  });
+  const q = host.querySelector<HTMLInputElement>("#help-q")!;
+  const search = () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const on = words.length > 0;
+    tabsEl.hidden = on;
+    found.hidden = !on;
+    if (!on) { found.innerHTML = ""; count.textContent = ""; select(selected); return; }
+    host.querySelectorAll<HTMLElement>(".help-page:not(.help-found)").forEach(p => (p.hidden = true));
+    let n = 0, html = "";
+    for (const tb of tabs) {
+      const page = host.querySelector<HTMLElement>(`#hp-${tb.id}`)!;
+      const hits = [...page.querySelectorAll<HTMLElement>("li, p, tr")].filter(e => !e.querySelector("li, p") && words.every(w => (e.textContent ?? "").toLowerCase().includes(w)));
+      if (!hits.length) continue;
+      html += `<h4>${tb.title}</h4><ul>${hits.slice(0, 30).map(e => { n++; const i = [...page.querySelectorAll("li, p, tr")].indexOf(e); return `<li><button type="button" class="linkish" data-go="${tb.id}:${i}">${e.innerHTML.replace(/<\/?(td|th|tr|button|a)[^>]*>/g, " ")}</button></li>`; }).join("")}</ul>`;
+    }
+    found.innerHTML = html || `<p class="muted">${ru ? "Ничего не найдено. Попробуйте другое слово." : "Nothing found. Try another word."}</p>`;
+    count.textContent = ru ? `Найдено: ${n}` : `${n} found`;
+  };
+  q.addEventListener("input", search);
+  q.addEventListener("keydown", e => { if (e.key === "Escape" && q.value) { e.preventDefault(); e.stopPropagation(); q.value = ""; search(); } });
+  found.addEventListener("click", e => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-go]");
+    if (!b) return;
+    const [id, i] = b.dataset.go!.split(":");
+    q.value = ""; search(); select(id);
+    const el = host.querySelector<HTMLElement>(`#hp-${id}`)!.querySelectorAll<HTMLElement>("li, p, tr")[+i];
+    if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("help-hit"); setTimeout(() => el.classList.remove("help-hit"), 1600); }
+    host.querySelector<HTMLElement>(`#ht-${id}`)?.focus();
   });
   select(selected);
   fillCredits(host);

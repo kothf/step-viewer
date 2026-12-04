@@ -243,7 +243,7 @@ input[type="color"] { width: 28px; height: 24px; padding: 0; border: 1px solid v
 .node.hidden-part > .row-n .nm { opacity: 0.45; }
 .node.collapsed > .kids { display: none; }
 .caret { width: 14px; text-align: center; color: var(--muted); font-size: 10px; flex: none; }
-.eye { border: 0; background: none; cursor: pointer; width: 20px; color: var(--muted); padding: 0; flex: none; }
+.eye { border: 0; background: none; cursor: pointer; width: 24px; min-height: 24px; color: var(--muted); padding: 0; flex: none; }
 .swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; border: 1px solid rgba(0,0,0,.2); }
 .nm { overflow: hidden; text-overflow: ellipsis; }
 .cnt { color: var(--muted); font-size: 11px; margin-left: auto; padding-left: 6px; }
@@ -535,7 +535,7 @@ dialog td:first-child { font-family: var(--mono); font-size: 12px; white-space: 
 .g-tab.on { display: flex; }
 .g-layers { overflow: auto; flex: 1; padding: 4px 0; }
 .g-layer {
-  display: grid; grid-template-columns: 12px 20px 26px 1fr; gap: 4px; align-items: center;
+  display: grid; grid-template-columns: 24px 24px 24px 1fr; gap: 2px; align-items: center;
   padding: 5px 8px; border-bottom: 1px solid var(--line); cursor: default;
 }
 .g-layer:hover { background: var(--panel-2); }
@@ -544,7 +544,7 @@ dialog td:first-child { font-family: var(--mono); font-size: 12px; white-space: 
 .g-layer.drop { box-shadow: inset 0 2px 0 var(--accent); }
 .g-layer .grip { cursor: grab; color: var(--muted); font-size: 10px; letter-spacing: -2px; user-select: none; }
 .g-layer .eye { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0; font-size: 14px; }
-.g-layer input[type="color"] { width: 24px; height: 20px; }
+.g-layer input[type="color"] { width: 24px; height: 24px; }
 .g-layer input[type="range"] { width: 56px; min-width: 0; }
 .g-layer .x { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0; }
 .g-layer .x:hover { color: var(--danger); }
@@ -555,9 +555,9 @@ dialog td:first-child { font-family: var(--mono); font-size: 12px; white-space: 
 .m-item.off .val { opacity: 0.45; }
 
 /* ---------- PCB layer rows, keyboard reorder ---------- */
-.g-layer .grip { border: 0; background: none; padding: 0; width: 18px; height: 22px; border-radius: 4px; }
+.g-layer .grip { border: 0; background: none; padding: 0; width: 24px; height: 24px; border-radius: 4px; }
 .g-layer .grip:hover { color: var(--text); }
-.g-layer .eye { width: 22px; height: 22px; border-radius: 4px; }
+.g-layer .eye { width: 24px; height: 24px; border-radius: 4px; }
 .g-layer .eye:hover { color: var(--text); }
 
 /* ---------- tree rows (keyboard) ---------- */
@@ -642,6 +642,12 @@ input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px 
 /* ---------- language, help, tips ---------- */
 .lang-btn { width: auto; min-width: 30px; padding: 0 5px; font-size: 12px; font-weight: 650; letter-spacing: 0.02em; }
 dialog.help { width: min(720px, calc(100vw - 32px)); max-width: min(720px, calc(100vw - 32px)); }
+.help-search { margin: 2px 0 6px; }
+.help-search input { width: 100%; box-sizing: border-box; }
+.help-found .linkish { all: unset; cursor: pointer; display: block; border-radius: 4px; padding: 2px 4px; }
+.help-found .linkish:hover { background: rgba(127, 127, 127, 0.12); }
+.help-found .linkish:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.help-hit { background: color-mix(in srgb, var(--accent) 22%, transparent); transition: background 0.6s; }
 .help-tabs { margin: 4px 0 10px; flex-wrap: wrap; }
 .help-tabs button { flex: 1 1 auto; white-space: nowrap; }
 .help-page { line-height: 1.5; max-height: min(60vh, 560px); overflow: auto; padding-right: 4px; }
@@ -694,7 +700,7 @@ dialog table.keys td:first-child { font-family: inherit; font-size: inherit; whi
   #app:not(.gerber) #views button:not([data-view="fit"]):not([data-view="more"]) { display: none; }
 }
 /* The views hidden in a narrow header are in the ▾ menu beside Fit (exam #61). */
-#views-more { display: none; }
+#views-more { display: none; min-width: 24px; min-height: 24px; }
 @media (max-width: 1599px) { #app:not(.gerber) #views-more { display: inline-flex; } }
 @media (max-width: 1359px) { #app:not(.gerber) .brand-txt { display: none; } }
 @media (max-width: 1279px) {
@@ -761,7 +767,7 @@ input.drop-val { outline: 2px solid var(--accent) !important; background: var(--
 #gst-dlg .gst-t th, #gst-dlg .gst-t td { padding: 3px 6px; text-align: left; }
 #gst-dlg .gst-t select { max-width: 160px; }
 .mc-fly .mc-b { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 3px; }
-.mc-caret { width: 14px; padding: 0; border: 1px solid transparent; border-radius: 0 7px 7px 0; background: none; color: var(--muted); font-size: 10px; cursor: pointer; }
+.mc-caret { width: 24px; min-height: 24px; padding: 0; border: 1px solid transparent; border-radius: 0 7px 7px 0; background: none; color: var(--muted); font-size: 10px; cursor: pointer; }
 .mc-caret:hover, .mc-caret[aria-expanded=true] { background: var(--panel-2); border-color: var(--line); color: var(--text); }
 .mc-menu .mc-i { display: inline-grid; width: 18px; margin-right: 6px; vertical-align: -3px; }
 .mc-b { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 46px; padding: 4px 5px; border: 1px solid transparent; border-radius: 7px; background: none; cursor: pointer; color: var(--text); }
@@ -936,7 +942,7 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .ft-row.ft-comp .ft-ico { color: var(--accent-text); }
 .open-grp { display: flex; align-items: center; gap: 4px; flex: none; }
 .open-grp #new-part { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.open-grp .new-more { width: 20px; min-width: 20px; padding: 0; margin-left: -3px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.open-grp .new-more { width: 24px; min-width: 24px; padding: 0; margin-left: -3px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 /* File, New part and its ▾ share one height, so the group reads as one row of equal buttons. */
 .open-grp > button { height: 32px; }
 .open-grp #new-part { width: 38px; }
@@ -1354,7 +1360,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 /* ---------- command bar (FRS 13.2, FR-UI-010..013): the buttons of the selected tab, the tabs below them ---------- */
 .cm { grid-area: cm; position: relative; display: flex; flex-direction: column; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
 .cm[hidden] { display: none; }
-.cm-body { display: flex; align-items: stretch; min-height: 44px; padding: 3px 8px 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.cm-body { display: flex; align-items: stretch; min-height: 48px; /* one height for every tab set, so the view does not jump between a part and its sketch */ padding: 3px 8px 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .cm-pane { display: flex; align-items: stretch; gap: 2px; flex: none; }
 .cm-pane[hidden] { display: none !important; }
 .cm .mc-tools { flex-wrap: nowrap; background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0; max-width: none; }
@@ -1401,7 +1407,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .doc-tabs .dt-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-tabs .dt-dirty { color: var(--accent-text); }
 .doc-tabs .dt.under .dt-b svg { color: var(--accent-text); }
-.doc-tabs .dt-x { width: 22px; border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; border-radius: 4px; }
+.doc-tabs .dt-x { width: 24px; min-height: 24px; border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; border-radius: 4px; }
 .doc-tabs .dt-x:hover { color: var(--text); background: var(--panel-2); }
 /* Over a drawing the tabs stay at the bottom of the window. */
 #app.drawing .doc-tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1060; }
@@ -1590,7 +1596,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .hud { position: absolute; top: 8px; left: 8px; z-index: 5; display: flex; gap: 4px; padding: 3px; background: color-mix(in srgb, var(--panel) 90%, transparent); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow); backdrop-filter: blur(3px); }
 .hud[hidden] { display: none; }
 .hud .seg { background: var(--panel); }
-.hud [data-hud] { font-size: 14px; line-height: 1; padding: 4px 8px; }
+.hud [data-hud] { font-size: 14px; line-height: 1; padding: 4px 8px; min-height: 24px; min-width: 24px; }
 /* The status line, filter, fly-out tree and breadcrumbs start below the heads-up bar, so it never covers them. */
 #viewport:has(.hud:not([hidden])) .mc-bar { top: 48px; }
 
@@ -1954,7 +1960,8 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .sim-legend .flow-pos output { font: 11px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
 .sim-legend .flow-surf select { flex: 1; min-width: 0; }
 .sim-hot tbody tr.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); }
-.sim-warn { color: var(--warn, #e8590c); cursor: help; }
+.sim-warn { color: var(--warn, #b3460a); cursor: help; }
+:root[data-theme="dark"] .sim-warn { color: var(--warn, #ff9a5c); }
 .sim-near { margin: 4px 0; padding-left: 18px; }
 .sim-sing { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .sim-run .spin { animation: none; } }

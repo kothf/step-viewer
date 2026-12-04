@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.827.0] - 2026-12-04
+
+### Added
+
+- Help has a **search box**: type a word and every matching line from all the Help tabs is listed; click one to open its tab at that line.
+
+### Changed
+
+- A feature panel takes the keyboard when it opens, so Tab goes on from the panel instead of from the top of the page. The view keys (arrows, F and the rest) still work while the panel itself has the focus.
+- The File menu says why a greyed item cannot be used (no document open, a drawing is open, an opened model file is kept as it is).
+- After a dialog opened from the File menu closes, the focus goes back to the File button.
+- Small buttons (menu arrows, document tab ✕, PCB layer eye and colour, the heads-up view buttons) are at least 24 × 24 px, so they are easier to hit.
+- The command bar keeps one height in a part and in its sketch, so the view no longer jumps by a few pixels.
+- Clearer wording in Settings (Autosave, mouse wheel, length unit), the Export formats and the Vault menu.
+- Notifications are announced by screen readers; the "No material" button of a study has readable contrast.
+
 ## [1.826.0] - 2026-12-04
 
 ### Added
@@ -5671,7 +5687,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.826.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.827.0...HEAD
+[1.827.0]: https://github.com/kothf/step-viewer/compare/v1.826.0...v1.827.0
 [1.826.0]: https://github.com/kothf/step-viewer/compare/v1.825.0...v1.826.0
 [1.825.0]: https://github.com/kothf/step-viewer/compare/v1.824.0...v1.825.0
 [1.824.0]: https://github.com/kothf/step-viewer/compare/v1.823.0...v1.824.0

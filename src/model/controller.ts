@@ -1802,6 +1802,7 @@ export class ModelController {
     this.flowWas.set(this.mode, this.boxFlow(draft).filter(b => b.filled).map(b => b.focus).join(","));
     this.host.clearPick();
     this.renderAll();
+    this.panelFocus();
     if (draft.type === "extrude" || draft.type === "revolve") {
       // The cursor starts in Depth (or Angle), so a typed size goes there (a CAD app; exam #7).
       const inp = $("#mc-pm").querySelector<HTMLInputElement>("input[data-num=depth], input[data-num=angle]");
@@ -1878,6 +1879,7 @@ export class ModelController {
     this.flowWas.set(this.mode, this.boxFlow(draft).filter(b => b.filled).map(b => b.focus).join(","));
     this.host.clearPick();
     this.renderAll();
+    this.panelFocus();
     void this.rebuild();
   }
 
@@ -3610,6 +3612,16 @@ export class ModelController {
     if (next) m.focus = next.focus;
   }
   /** The box a panel opens on (FR-UI-109): the given one, unless it is a filled one-item box, then the first empty required box. */
+  /** A panel that opens takes the keyboard (WCAG 2.4.3): Tab goes on from it, not from the top of the page. The panel itself, not a button, so Enter does not press anything. */
+  private panelFocus() {
+    const a = document.activeElement;
+    if (a && a !== document.body && (a as HTMLElement).isConnected && !(a as HTMLElement).closest("#cm, #mc-tree, #mc-bar")) return;
+    const pm = document.getElementById("mc-pm");
+    if (!pm || pm.hidden) return;
+    pm.tabIndex = -1;
+    pm.focus({ preventScroll: true });
+  }
+
   private openFocus(d: Feature, focus: Focus | undefined): Focus | undefined {
     const flow = this.boxFlow(d);
     const cur = flow.find(b => b.focus === focus);

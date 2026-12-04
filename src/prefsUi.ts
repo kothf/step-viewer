@@ -94,9 +94,9 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage | "modelling" | "
       + row("Theme", "", sel(`data-h="theme"`, opt("light", "Light", host.theme()) + opt("dark", "Dark", host.theme())))
       + chk("tips", "Show tips", "Short tips the first time you open a model or board, measure or add a section.", host.tips()))
       + group("Recovery",
-        row("Autosave for recovery", "Unsaved work is kept in the browser for recovery after a crash.", sel(`data-p="autosave"`, autosave))),
+        row("Autosave", "Unsaved work is kept in the browser, so it comes back after a crash.", sel(`data-p="autosave"`, autosave))),
     units: group("Units",
-      row("Units", "Lengths in measurements, panels and new parts. A part keeps its own unit; the status bar changes it too.", sel(`data-h="units"`, UNITS.map(u => opt(u, u, host.units(), true)).join("")))
+      row("Length unit", "Lengths in measurements, panels and new parts. A part keeps its own unit; the status bar changes it too.", sel(`data-h="units"`, UNITS.map(u => opt(u, u, host.units(), true)).join("")))
       + row("Decimals", "Digits after the point in shown values; Auto picks them by size.", sel(`data-h="decimals"`, opt("", "Auto", host.decimals()) + [0, 1, 2, 3, 4, 5, 6].map(d => opt(String(d), String(d), host.decimals(), true)).join(""))))
       + group("Spin boxes",
         row("Length step", "How much ↑/↓ and the spin arrows change a length (Shift: ×10).", num("lenStep", "shown unit", "0.000001"))
@@ -107,7 +107,7 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage | "modelling" | "
     mouse: group("Buttons and wheel",
       `<ul class="set-note">${["Left drag: rotate the view (in a sketch: draw or select).", "Right drag: pan, or a mouse gesture when gestures are on.", "Wheel: zoom about the pointer."].map(s => `<li>${esc(t(s))}</li>`).join("")}</ul>`
       + row("Middle drag", "In a sketch the middle button always rotates, since the left one draws.", sel(`data-p="middle"`, opt("pan", "Pan", p.middle) + opt("rotate", "Rotate (CAD app style)", p.middle)))
-      + row("Wheel zoom", "", sel(`data-p="wheel"`, opt("normal", "Wheel away zooms in", p.wheel) + opt("reverse", "Wheel away zooms out", p.wheel))))
+      + row("Wheel zoom", "", sel(`data-p="wheel"`, opt("normal", "Away from you zooms in", p.wheel) + opt("reverse", "Away from you zooms out", p.wheel))))
       + group("Mouse gestures",
         `<div class="set-row" data-find="${find("Mouse gestures", "Right-drag in a part or a sketch runs a command")}"><span class="set-l"><span class="set-t">${esc(t("Mouse gestures"))}</span>${help("Right-drag in a part or a sketch runs a command")}</span><span class="set-c"><button type="button" class="btn" data-a="gestures">${esc(t("Set up…"))}</button></span></div>`),
     keys: `<p class="set-help set-gnote">${esc(t("Click a box and press the keys for that command; Backspace clears it. Save, undo, copy, Esc and the other fixed keys stay as they are."))}</p>`

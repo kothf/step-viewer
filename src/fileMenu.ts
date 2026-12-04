@@ -65,7 +65,7 @@ const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator
 /** Shortcut text: ⌘ on macOS. */
 const key = (k: string) => (mac ? k.replace(/Ctrl\+/g, "⌘").replace(/Alt\+/g, "⌥").replace(/Shift\+/g, "⇧") : k);
 
-interface Item { id: string; label: string; key?: string; on: boolean; hidden?: boolean; title?: string }
+interface Item { id: string; label: string; key?: string; on: boolean; hidden?: boolean; title?: string; /** why it is disabled */ why?: string }
 
 export class FileMenu {
   readonly el: HTMLElement;
@@ -107,27 +107,28 @@ export class FileMenu {
 
   private items(): (Item | "-")[] {
     const h = this.host, k = h.live(), doc = k === "part" || k === "asm" || k === "drawing" || k === "model";
+    const none = t("No document is open");
     return [
       { id: "new-part", label: t("New part"), key: "Ctrl+Alt+N", on: true },
       { id: "new-asm", label: t("New assembly"), on: true },
-      { id: "new-drawing", label: t("New drawing"), on: doc && k !== "drawing", title: t("Drawing: sheets with views of the open model") },
+      { id: "new-drawing", label: t("New drawing"), on: doc && k !== "drawing", title: t("Drawing: sheets with views of the open model"), why: k === "drawing" ? t("A drawing is open: go back to its model first") : t("Open or start a part or an assembly first") },
       { id: "asm-part", label: t("Make assembly from part"), on: true, hidden: !h.asmFromPart },
       "-",
       { id: "open", label: t("Open…"), key: "Ctrl+O", on: true },
       { id: "open-drawing", label: t("Open drawing"), on: true, hidden: !h.openDrawing, title: t("The drawing of this part or assembly: open, in a tab, in the vault or in the recent documents") },
       { id: "thermal-map", label: t("Add thermal map…"), on: true, hidden: !h.addThermalMap || (k !== "model" && k !== "pcb"), title: t("A thermal package of this board: temperatures from the board design app, shown on the model") },
-      { id: "close", label: t("Close"), key: "Ctrl+Alt+W", on: h.docCount() > 0 },
-      { id: "close-all", label: t("Close all"), on: h.docCount() > 0 },
+      { id: "close", label: t("Close"), key: "Ctrl+Alt+W", on: h.docCount() > 0, why: none },
+      { id: "close-all", label: t("Close all"), on: h.docCount() > 0, why: none },
       "-",
-      { id: "save", label: t("Save"), key: "Ctrl+S", on: k === "part" || k === "asm" || k === "drawing" },
-      { id: "save-as", label: t("Save as…"), key: "Ctrl+Shift+S", on: doc, title: k === "model" ? t("Save a copy of the model file") : undefined },
-      { id: "save-all", label: t("Save all"), key: "Ctrl+Alt+S", on: h.dirtyCount() > 0 },
+      { id: "save", label: t("Save"), key: "Ctrl+S", on: k === "part" || k === "asm" || k === "drawing", why: k === "model" ? t("An opened model file is kept as it is: use Save as… for a copy") : none },
+      { id: "save-as", label: t("Save as…"), key: "Ctrl+Shift+S", on: doc, title: k === "model" ? t("Save a copy of the model file") : undefined, why: none },
+      { id: "save-all", label: t("Save all"), key: "Ctrl+Alt+S", on: h.dirtyCount() > 0, why: h.docCount() > 0 ? t("Every open document is saved") : none },
       "-",
-      { id: "pack", label: t("Pack and Go…"), on: h.docCount() > 0, title: t("All open documents, and an assembly's parts, in one .zip") },
-      { id: "export", label: t("Export…"), on: doc, title: t("PNG, STEP, STL, OBJ, glTF, 3MF, PDF report; for a drawing PDF, SVG, DXF, PNG") },
-      { id: "print", label: t("Print…"), key: "Ctrl+P", on: doc },
+      { id: "pack", label: t("Pack and Go…"), on: h.docCount() > 0, title: t("All open documents, and an assembly's parts, in one .zip"), why: none },
+      { id: "export", label: t("Export…"), on: doc, title: t("PNG, STEP, STL, OBJ, glTF, 3MF, PDF report; for a drawing PDF, SVG, DXF, PNG"), why: none },
+      { id: "print", label: t("Print…"), key: "Ctrl+P", on: doc, why: none },
       "-",
-      { id: "props", label: t("Properties…"), on: doc, title: t("Title, part number, material and other properties of the document") },
+      { id: "props", label: t("Properties…"), on: doc, title: t("Title, part number, material and other properties of the document"), why: none },
       "-",
       { id: "vault", label: t("Vault…"), on: true, title: t("Vault: keep every version of your files, in a folder or in the browser") },
       { id: "settings", label: t("Settings…"), key: "Ctrl+,", on: true, hidden: !h.settings, title: t("Units, language, mouse, sketch and other settings") },
@@ -137,7 +138,12 @@ export class FileMenu {
   private async show(btn: HTMLElement) {
     this.opener = btn;
     this.recent = await recentList();
-    const row = (it: Item) => it.hidden ? "" : `<button role="menuitem" data-f="${it.id}"${it.on ? "" : " disabled"}${it.title ? ` title="${esc(it.title)}"` : ""}><span class="fm-l">${esc(it.label)}</span>${it.key ? `<kbd class="fm-k" translate="no">${esc(key(it.key))}</kbd>` : ""}</button>`;
+    const row = (it: Item) => {
+      if (it.hidden) return "";
+      // a disabled item says why (on hover and to a screen reader), in place of what it does
+      const tip = !it.on && it.why ? it.why : it.title;
+      return `<button role="menuitem" data-f="${it.id}"${it.on ? "" : " disabled"}${tip ? ` title="${esc(tip)}"` : ""}${!it.on && it.why ? ` aria-description="${esc(it.why)}"` : ""}><span class="fm-l">${esc(it.label)}</span>${it.key ? `<kbd class="fm-k" translate="no">${esc(key(it.key))}</kbd>` : ""}</button>`;
+    };
     const recent = this.recent.length
       ? `<hr />${this.recent.map((r, i) => `<button role="menuitem" data-f="recent:${i}" title="${esc(`${r.name}${r.count > 1 ? ` (+${r.count - 1})` : ""} · ${new Date(r.at).toLocaleString()}`)}"><span class="fm-l"><span class="fm-n">${i + 1}</span> <span translate="no">${esc(r.name)}</span>${r.count > 1 ? ` <span class="muted">+${r.count - 1}</span>` : ""}${r.vault ? ` <span class="muted rec-vault">${esc(t("in vault {name}", { name: r.vault.vault }))}</span>` : ""}</span></button>`).join("")}<button role="menuitem" data-f="recent-clear"><span class="fm-l">${esc(t("Clear recent documents"))}</span></button>`
       : "";
@@ -199,6 +205,9 @@ export class FileMenu {
 
   async run(id: string) {
     const h = this.host;
+    // The menu is gone, so a dialog opened from it would give focus back to the page: give it the File button
+    const a = document.activeElement;
+    if ((!a || a === document.body || !(a as HTMLElement).isConnected || this.el.contains(a)) && this.opener?.isConnected) this.opener.focus({ preventScroll: true });
     if (id.startsWith("recent:")) {
       if (h.openRecent) { h.openRecent(+id.slice(7)); return; }
       const fs = await recentFiles(+id.slice(7));
