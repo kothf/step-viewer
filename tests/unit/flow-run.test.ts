@@ -1,0 +1,68 @@
+// Flow analysis: a study's solve (src/flow/run.ts) on a tube made of triangles: conditions of every kind, the
+// numbers at the openings against Poiseuille's law.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { lidAt } from "../../src/flow/lids";
+import { runFlow, type RunOpening } from "../../src/flow/run";
+
+/** A tube along z: outer radius R, bore r, length L (mm); faces 0 = bore, 1 = outside, 2 = bottom ring, 3 = top ring. */
+function tube(R: number, r: number, L: number, n = 48) {
+  const t: number[] = [], f: number[] = [];
+  const tri = (a: number[], b: number[], c: number[], face: number) => { t.push(...a, ...b, ...c); f.push(face); };
+  for (let i = 0; i < n; i++) {
+    const a0 = 2 * Math.PI * i / n, a1 = 2 * Math.PI * (i + 1) / n, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    const P = (q: number, c: number, s: number, z: number) => [q * c, q * s, z];
+    tri(P(r, c0, s0, 0), P(r, c0, s0, L), P(r, c1, s1, L), 0); tri(P(r, c0, s0, 0), P(r, c1, s1, L), P(r, c1, s1, 0), 0);
+    tri(P(R, c0, s0, 0), P(R, c1, s1, L), P(R, c0, s0, L), 1); tri(P(R, c0, s0, 0), P(R, c1, s1, 0), P(R, c1, s1, L), 1);
+    tri(P(r, c0, s0, 0), P(r, c1, s1, 0), P(R, c1, s1, 0), 2); tri(P(r, c0, s0, 0), P(R, c1, s1, 0), P(R, c0, s0, 0), 2);
+    tri(P(r, c0, s0, L), P(R, c1, s1, L), P(r, c1, s1, L), 3); tri(P(r, c0, s0, L), P(R, c0, s0, L), P(R, c1, s1, L), 3);
+  }
+  return { tris: Float64Array.from(t), face: Int32Array.from(f), lo: [-R, -R, 0], hi: [R, R, L] };
+}
+
+const R = 10, r = 6, L = 80, rho = 998, mu = 1e-3;
+const g = tube(R, r, L), size = Math.hypot(2 * R, 2 * R, L);
+const top = lidAt(g.tris, g.face, 3, [8, 0, L], size)!, bottom = lidAt(g.tris, g.face, 2, [8, 0, 0], size)!;
+const base = { tris: g.tris, lo: g.lo, hi: g.hi, lids: [top, bottom], rho, mu, level: 3 };
+const U = 50 * mu / (rho * 2 * r * 1e-3), A = Math.PI * (r * 1e-3) ** 2, Q = U * A;
+/** Poiseuille's drop over the whole tube (the entry length adds to it). */
+const exact = 8 * mu * (L * 1e-3) * Q / (Math.PI * (r * 1e-3) ** 4);
+
+test("lids found on the triangle tube", () => {
+  assert.ok(top && bottom);
+  assert.ok(Math.abs(top.r - r) < 0.1 && top.n[2] > 0.99 && bottom.n[2] < -0.99);
+});
+
+test("flow rate in, open outlet: flow leaves through the outlet, the drop is Poiseuille's plus the entry", () => {
+  const ops: RunOpening[] = [{ type: "flow", value: Q }, { type: "pressure", value: 0 }];
+  let grid = 0, its = 0, last = 0;
+  const res = runFlow({ ...base, openings: ops }, p => { if (p.stage === "grid") grid++; else { its++; last = p.done; } });
+  console.log(`flow in: ${res.cells} cells, ${res.iterations} iterations, drop ${res.drop?.toFixed(4)} Pa (Poiseuille ${exact.toFixed(4)}), max ${res.maxSpeed.toFixed(4)} m/s (2U ${(2 * U).toFixed(4)})`);
+  assert.ok(res.converged && !res.turbulent && grid === 1 && its === res.iterations && last > 0.95);
+  assert.ok(Math.abs(res.openings[0].q / Q - 1) < 1e-6 && Math.abs(res.openings[1].q / Q + 1) < 0.01, JSON.stringify(res.openings));
+  assert.ok(res.drop! > 0.9 * exact && res.drop! < 2.2 * exact, `drop ${res.drop} against ${exact}`);
+  assert.ok(res.maxSpeed > 1.5 * U && res.maxSpeed < 2.2 * U);
+  assert.ok(Math.abs(res.re - 50) < 3);
+});
+
+test("two pressures: the flow runs from the higher to the lower", () => {
+  const res = runFlow({ ...base, openings: [{ type: "pressure", value: 0 }, { type: "pressure", value: 1.5 * exact }] });
+  console.log(`pressures: ${res.iterations} iterations, q ${res.openings.map(o => (o.q / Q).toFixed(3))} of Q, drop ${res.drop?.toFixed(4)}`);
+  assert.ok(res.converged);
+  assert.ok(res.openings[1].q > 0 && res.openings[0].q < 0 && Math.abs(res.openings[0].q + res.openings[1].q) < 0.02 * res.qin);
+  assert.ok(res.qin > 1.1 * Q && res.qin < 1.8 * Q, `q ${res.qin} against ${Q}`);
+});
+
+test("velocity in, flow rate out: balanced flows with no pressure opening", () => {
+  const res = runFlow({ ...base, openings: [{ type: "flow", out: true, value: Q }, { type: "velocity", value: U }] });
+  console.log(`fixed both: ${res.iterations} iterations, q ${res.openings.map(o => (o.q / Q).toFixed(3))} of Q, drop ${res.drop?.toFixed(4)}`);
+  assert.ok(res.converged);
+  assert.ok(Math.abs(res.openings[0].q / Q + 1) < 0.01 && Math.abs(res.openings[1].q / Q - 1) < 0.05);
+  assert.ok(res.drop! > 0.9 * exact && res.drop! < 2.2 * exact);
+});
+
+test("stopping and a missing lid", () => {
+  const res = runFlow({ ...base, openings: [{ type: "flow", value: Q }, { type: "pressure", value: 0 }] }, p => p.stage !== "solve" || p.iteration < 5);
+  assert.ok(!res.converged && res.iterations <= 6);
+  assert.throws(() => runFlow({ ...base, lids: [top], openings: [{ type: "flow", value: Q }] }), /E-FL-LEAK/);
+});

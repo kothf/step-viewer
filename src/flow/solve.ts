@@ -42,6 +42,8 @@ export interface FlowSettings {
   wallGradient?: boolean;
   /** Hold on cut cells under half full, as a share of a whole cell's convection (default 0.05, 0 = none): see `solveFlow`. */
   hold?: number;
+  /** The same hold on every cell, as a share of a whole cell's convection (default 0): for flows driven by pressure openings alone. */
+  inertia?: number;
   /** Called after each outer iteration; return false to stop. */
   onIteration?: (it: number, res: FlowResiduals) => boolean | void;
 }
@@ -233,13 +235,22 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   // gradient throws it far off: rows of slivers along a pipe of cube cells flipped between −0.6 and +0.6 of the
   // mean speed for ever.
   const hold = set.hold ?? 0.05, smallCells: number[] = [], smallT: number[] = [];
-  if (hold) {
+  if (hold || set.inertia) {
     let uRef = 0;
     for (let c = 0; c < nc; c++) uRef = Math.max(uRef, Math.hypot(U[0][c], U[1][c], U[2][c]));
     for (let i = 0; i < nb; i++) uRef = Math.max(uRef, Math.hypot(ub[3 * i], ub[3 * i + 1], ub[3 * i + 2]));
-    for (let c = 0; c < nc; c++) if (m.share[c] < 0.5) {
+    if (!uRef) {
+      // nothing moves yet and no speed is given: the speed the pressure openings' difference can drive
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 0; i < nb; i++) if (kind[i] === 3) { lo = Math.min(lo, pFix[i]); hi = Math.max(hi, pFix[i]); }
+      if (hi > lo) uRef = Math.sqrt(2 * (hi - lo) / rho);
+    }
+    // `inertia`: every cell gets such a term (a flow driven by pressures alone has nothing else that holds its speed
+    // between iterations: at 0.8 relaxation it ran away from the first iteration on).
+    const all = set.inertia ?? 0;
+    for (let c = 0; c < nc; c++) if (all || m.share[c] < 0.5) {
       const A = Math.min(m.cs[3 * c] * m.cs[3 * c + 1], m.cs[3 * c + 1] * m.cs[3 * c + 2], m.cs[3 * c] * m.cs[3 * c + 2]);
-      smallCells.push(c); smallT.push(hold * rho * uRef * A * (1 - 2 * m.share[c]));
+      smallCells.push(c); smallT.push(rho * uRef * A * (all + (m.share[c] < 0.5 ? hold * (1 - 2 * m.share[c]) : 0)));
     }
   }
   for (; it < maxIt; it++) {
@@ -251,7 +262,13 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     for (let i = 0; i < nb; i++) {
       const k = kind[i], c = m.bcell[i], F = bflux[i];
       if (!k) continue;
-      if (k === 3) { aP[c] += Math.max(F, 0); continue; }
+      if (k === 3) {
+        // Fluid that comes in through a pressure opening comes square to it, at the speed of its flux (without
+        // this it would bring no momentum, and a flow driven by two pressures runs away).
+        if (F > 0) aP[c] += F;
+        else if (F < 0) { const v = F / (rho * m.bA[i]); for (let q = 0; q < 3; q++) b[q][c] -= F * v * bn[3 * i + q]; }
+        continue;
+      }
       // Wall or inlet: diffusion to the face value, second order when there are cells behind.
       const a = m.baxis[i], h = 2 * m.bd[i], D = muB[i] * m.bA[i] / m.bd[i];
       aP[c] += D;

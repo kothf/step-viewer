@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Openings are made by clicking: point at a pipe end or the end face of a bore and its lid lights up, click and the Opening panel asks for the condition. The first opening starts as an inlet flow rate, the next ones as outlets open to the atmosphere; inlet or outlet velocity, flow rate and pressure are there too. Values take units as typed (2 L/min, 0.5 m³/h, 10 CFM, 1.2 bar).
 - The fluid region is checked after every change. While it is not closed, a red line on the model shows where the fluid still gets out, so the missing opening is easy to find. Once closed, the Study tab shows its volume and **Show region** draws it inside the part. The openings are checked as well: a way in and a way out, flow rates that balance.
 - Solving and results come in the next releases; Solve says so.
+- Solver side of a study's solve (not on the Solve button yet): from the openings and their conditions it makes the grid, picks laminar or turbulent flow by the Reynolds number and gives each opening's flow rate, mean pressure and speed and the pressure drop. A flow driven by two pressures alone, and one with every opening's flow given, now solve too: fluid that comes in through a pressure opening brings its momentum, and outflows are trimmed so that they equal the inflows on the grid.
 
 ## [1.815.0] - 2026-12-04
 
