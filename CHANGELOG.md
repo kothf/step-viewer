@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.830.0] - 2026-12-04
+
+### Changed
+
+- Flow analysis, wind tunnel: **wings read much closer**. Wall friction in a turbulent flow no longer depends on how the surface crosses the grid cells: thin slivers of cells at the surface are tied to their neighbours. On the set of 24 NACA profiles the lift is now within 0.033 of the reference on average (0.091 before) and 0.085 at worst (0.261 before); thick profiles no longer lose a quarter of their lift. Drag still reads 15 to 50 % high, now evenly (it was 0 to 107 %), and the note under the results says so. The table is in `docs/flow-naca.md`.
+
 ## [1.829.0] - 2026-12-04
 
 ### Added
@@ -5713,7 +5719,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.829.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.830.0...HEAD
+[1.830.0]: https://github.com/kothf/step-viewer/compare/v1.829.0...v1.830.0
 [1.829.0]: https://github.com/kothf/step-viewer/compare/v1.828.0...v1.829.0
 [1.828.0]: https://github.com/kothf/step-viewer/compare/v1.827.0...v1.828.0
 [1.827.0]: https://github.com/kothf/step-viewer/compare/v1.826.0...v1.827.0

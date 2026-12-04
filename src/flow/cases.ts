@@ -157,3 +157,27 @@ export function nacaWing(code: string, chord: number, span: number, n = 80): Flo
   for (const y of [y0, y1]) for (let i = 0; i < n; i++) { const a = i, b = i + 1, c = (N - 1 - i) % N, d = (N - i) % N; T.push(...P(a, y), ...P(b, y), ...P(d, y)); if (c !== b) T.push(...P(b, y), ...P(c, y), ...P(d, y)); }
   return Float64Array.from(T);
 }
+
+/**
+ * Turbulent flow between two plates 2 apart, turned by `deg` through a grid of cubes, so both walls are walls
+ * inside cells (the check that cut-cell wall friction does not depend on how the wall crosses the cells).
+ * `cf(r)` = friction coefficient from the pressure fall along the middle between 0.6 L and 0.9 L.
+ */
+export function tiltedChannelProblem(deg: number, o: { Re?: number; ny?: number; L?: number; shift?: number; band?: number; link?: number } = {}) {
+  const Re = o.Re ?? 50000, ny = o.ny ?? 10, L = o.L ?? 120, a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), h = 1 / ny;
+  const along = (x: number, y: number) => x * c + y * s, across = (x: number, y: number) => -x * s + y * c;
+  const corners = [[0, -1], [0, 1], [L, -1], [L, 1]].map(([t, n]) => [t * c - n * s, t * s + n * c]);
+  const lo = [Math.min(...corners.map(p => p[0])), Math.min(...corners.map(p => p[1]))], hi = [Math.max(...corners.map(p => p[0])), Math.max(...corners.map(p => p[1]))];
+  // the openings must not lie on grid planes
+  const org: [number, number, number] = [lo[0] - 2.37 * h, Math.floor(lo[1] / h) * h - 2 * h - (o.shift ?? 0) * h, 0];
+  const n: [number, number, number] = [Math.ceil((hi[0] - org[0]) / h) + 3, Math.ceil((hi[1] - org[1]) / h) + 2, 1];
+  const mesh = buildMesh({ n, h: [h, h, h], o: org }, {
+    fluid: (x, y) => Math.abs(across(x, y)) < 1 && along(x, y) > 0 && along(x, y) < L, region: true,
+    openings: [{ o: [0, 0, 0], n: [-c, -s, 0] }, { o: [L * c, L * s, 0], n: [c, s, 0] }],
+  });
+  const pb: FlowProblem = { mesh, rho: 1, mu: 2 / Re, bc: [WALL, WALL, WALL, WALL, EMPTY, EMPTY, { kind: "inlet", u: [c, s, 0] }, { kind: "outlet", p: 0 }],
+    turbulence: { band: o.band, link: o.link } };
+  const at = (f: (x: number, y: number, z: number) => number, t: number, nn: number) => f(t * c - nn * s, t * s + nn * c, h / 2);
+  const cf = (r: { p: Float64Array }) => { const p = sampler(mesh, r.p); return (at(p, 0.6 * L, 0) - at(p, 0.9 * L, 0)) / (0.3 * L) / 0.5; };
+  return { pb, L, cf, dean: 0.073 * Re ** -0.25, at, dir: [c, s] };
+}

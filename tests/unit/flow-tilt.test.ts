@@ -1,0 +1,15 @@
+// Wall friction of walls inside cells must not depend on how the wall crosses the cells: a turbulent channel
+// turned through a grid of cubes against Dean's friction law (bench/flowtilt.bench.ts runs any angle).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { tiltedChannelProblem } from "../../src/flow/cases";
+import { solveFlow } from "../../src/flow/solve";
+
+test("turbulent channel turned 27° through the cells: friction within 20 % of Dean with slivers tied to their neighbours", () => {
+  const t = tiltedChannelProblem(27, { ny: 8, L: 80, link: 0.5 });
+  const r = solveFlow(t.pb, { iterations: 2500, tol: 1e-5 });
+  const d = t.cf(r) / t.dean - 1;
+  console.log(`tilt 27°: ${t.pb.mesh.nc} cells, ${r.iterations} iterations, Cf ${t.cf(r).toFixed(5)} (Dean ${t.dean.toFixed(5)}, ${(d * 100).toFixed(1)} %)`);
+  // untied, the slivers along the walls made it 35 % low
+  assert.ok(Math.abs(d) < 0.2, `Cf ${(d * 100).toFixed(1)} % off`);
+});

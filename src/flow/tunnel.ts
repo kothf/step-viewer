@@ -217,7 +217,7 @@ export interface TunnelInput extends TunnelSetup {
   /** The model's bodies (triangles in mm): with two or more the forces are also given for each. */
   bodies?: { name: string; tris: Float64Array }[];
   /** Grid choices in place of the tunnel's own (benches): splits from the root cells to the surface, cells kept at each size beside a wall, the near box's margin and the wake's length in model lengths, samples per cell direction. */
-  grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number; /** Wall law read this many cells off the wall. */ sample?: number; band?: number; link?: number };
+  grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number; band?: number; link?: number };
 }
 
 /** Cells at the model's surface across its largest size, per grid level. */
@@ -238,6 +238,8 @@ export const TUNNEL_INERTIA = 0.05;
  * 10) made the air around a wing ten to twenty times as viscous as it is, and its boundary layer several times too thick. */
 export const TUNNEL_INTENSITY = 0.01, TUNNEL_RATIO = 1;
 export const TUNNEL_ALPHA_U = 0.5, TUNNEL_SLIVER = 0.5;
+/** Turbulent tunnel runs: ω held at the wall law within this many cells of the surface, and cut cells less full than the second tied to their neighbour (friction then does not depend on how the surface crosses the cells). */
+export const TUNNEL_BAND = 2.5, TUNNEL_LINK = 0.5;
 export const RETRY_BLEND = 0.5, TUNNEL_INERTIA_STRONG = 0.2, RUNAWAY_FACTOR = 10, RUNAWAY_AFTER = 20;
 /** Forces are read every so many iterations; the last `FORCE_KEEP` readings make the mean of a flow that does not settle. */
 export const FORCE_EVERY = 5, FORCE_KEEP = 40;
@@ -397,7 +399,7 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   const re = rho * speed * length / mu, turbulent = re > RE_TUNNEL_TURBULENT;
   const tol = inp.tol ?? TUNNEL_TOL, of = inp.iterations ?? TUNNEL_ITERATIONS, history: number[] = [];
   let first = 0;
-  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO, sample: inp.grid?.sample, band: inp.grid?.band, link: inp.grid?.link } : undefined };
+  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO, band: inp.grid?.band ?? TUNNEL_BAND, link: inp.grid?.link ?? TUNNEL_LINK } : undefined };
   // above this Reynolds number a wake sheds and nothing is steady: the probe wall shear (more accurate in creeping
   // and slow flow) would run away there, and the forces are read as a mean over the last iterations
   const probe = !turbulent && re < RE_STEADY;
