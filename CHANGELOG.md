@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.814.0] - 2026-12-04
+
+### Fixed
+
+- Flow analysis (solver only, not in the app yet): a turbulent pipe made of cube cells never settled. The thin slivers of cells that the wall cuts off flipped between flowing forwards and backwards on every iteration. Cut cells less than half full now get a little inertia, which is nothing once the flow has settled, so answers are the same and the slivers come to rest.
+
+### Added
+
+- Flow analysis: the solver runs in its own worker in the browser, with helper threads, so that it can be timed there (`tests/human/flowtime.mjs`). A 548,000-cell turbulent pipe in Chrome on four threads: 3 s for the grid, 4 s for the first iteration, then 0.23 to 0.3 s per iteration; it converges (residuals 10,000 times smaller) in 1,213 iterations, 6.1 minutes.
+
 ## [1.813.0] - 2026-12-04
 
 ### Changed
@@ -5539,6 +5549,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.813.0...HEAD
+[1.814.0]: https://github.com/kothf/step-viewer/compare/v1.813.0...v1.814.0
 [1.813.0]: https://github.com/kothf/step-viewer/compare/v1.812.0...v1.813.0
 [1.812.0]: https://github.com/kothf/step-viewer/compare/v1.811.0...v1.812.0
 [1.811.0]: https://github.com/kothf/step-viewer/compare/v1.810.0...v1.811.0
