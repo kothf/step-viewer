@@ -95,7 +95,7 @@ export class FlowClient {
   solved: { id: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number } } | null = null;
   private plots = new Map<number, { resolve: (m: FlowReply) => void; reject: (e: Error) => void }>();
   private dropPlots() { for (const p of this.plots.values()) p.reject(new Error(FLOW_NO_SOLUTION)); this.plots.clear(); }
-  private plot(q: { type: "slice"; axis: number; at: number; n?: number } | { type: "streams"; seeds: Float32Array }): Promise<FlowReply> {
+  private plot(q: { type: "slice"; axis: number; at: number; n?: number; win?: { lo: [number, number]; hi: [number, number] } } | { type: "streams"; seeds: Float32Array; within?: { lo: number[]; hi: number[] } }): Promise<FlowReply> {
     const w = this.solver, of = this.solved?.id;
     if (!w || of === undefined || this.job) return Promise.reject(new Error(FLOW_NO_SOLUTION));
     const id = ++this.seq;
@@ -103,15 +103,15 @@ export class FlowClient {
   }
 
   /** The solved fields on a plane square to `axis` (0..2) at `at` mm. */
-  async slice(axis: number, at: number, n?: number): Promise<SliceResult> {
-    const m = await this.plot({ type: "slice", axis, at, n });
+  async slice(axis: number, at: number, n?: number, win?: { lo: [number, number]; hi: [number, number] }): Promise<SliceResult> {
+    const m = await this.plot({ type: "slice", axis, at, n, win });
     if (!("slice" in m)) throw new Error(FLOW_NO_SOLUTION);
     return m.slice;
   }
 
   /** Streamlines from seed points (mm, 3 per seed). */
-  async streams(seeds: Float32Array): Promise<StreamResult> {
-    const m = await this.plot({ type: "streams", seeds });
+  async streams(seeds: Float32Array, within?: { lo: number[]; hi: number[] }): Promise<StreamResult> {
+    const m = await this.plot({ type: "streams", seeds, within });
     if (!("streams" in m)) throw new Error(FLOW_NO_SOLUTION);
     return m.streams;
   }

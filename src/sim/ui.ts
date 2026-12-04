@@ -56,6 +56,7 @@ import { shownValue, typedValue } from "./values";
 import { BOLTED_TCC, DEFAULT_AIR_GAP, PAD_LIBRARY, padEntry, THERMAL_LINK_TYPES, DEFAULT_FORCED, FLOWS, fanSpeed, type ForcedAir, NUT_FACTOR, boltPreload, DEFAULT_PAD, DEFAULT_TCC, linkConductance, DEFAULT_AMBIENT, DOWNS, ENCLOSURES, enclosureFactor, type Enclosure, FILM_PRESETS, THERMAL_LOADS, THERMAL_PASSES, PACKAGE_MIN_POWER, type PackageHeat, THERMAL_SUPPORTS, isThermalType, type StudyBolt, hasSurroundings, addSurroundings, usesAmbient } from "./types";
 import { studyTodo } from "./todo";
 import { FlowUi } from "../flow/ui";
+import { newTunnelSetup } from "../flow/study";
 import { thermalSummary, type ThermalSummary } from "./summary";
 import { BOARD_RC, SERIES_COLORS, componentSeries, exprIssue, parseProfile, profileText, timeChartSvg, timeText as timeIn, timeToReach, transientCsv, type PowerProfile } from "./transient";
 import { fluxArrows } from "./arrows";
@@ -165,7 +166,7 @@ const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "
 /** Commands of a bar group that sit in its ▾ menu (FLY_TITLE names the menu). */
 const MORE: Record<"sup" | "load" | "cool", string[]> = { sup: ["dirs", "elastic", "disp"], load: ["torque", "bearing", "remote", "hydro", "centrifugal", "temperature"], cool: ["radx", "chassis", "insul"] };
 const FLY_TITLE: Record<string, string> = { sup: "More supports", load: "More loads", cool: "More cooling conditions" };
-const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", fluid: "◍", inflow: "⇥", invel: "⇥", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
+const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", wind: "↠", tzoom: "▭", fluid: "◍", inflow: "⇥", invel: "⇥", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
 /** A forced air condition's speed, m/s (from the fan when it has one). */
 const forcedSpeed = (f: ForcedAir) => (f.fan ? fanSpeed(f.fan.q, f.fan.a) : f.speed);
 /** The flow direction's label (+X…−Z), or the nearest. */
@@ -270,7 +271,7 @@ const trim = (v: number) => String(Number(v.toPrecision(8)));
 const ASSUMPTIONS = "Linear elastic analysis with small displacements. Results are estimates for design and depend on the loads, supports and connections chosen. They do not replace a validated analysis where one is required.";
 
 /** Bar commands that keep their label when the bar is too narrow for all labels: starting a study and solving it. */
-const KEEP_LABEL = new Set(["new", "newmodal", "newthermal", "newflow", "solve", "stop"]);
+const KEEP_LABEL = new Set(["new", "newmodal", "newthermal", "newflow", "newtunnel", "solve", "stop"]);
 
 export class SimController {
   /** The study shown (view-only; the first one when unset or gone). */
@@ -1094,6 +1095,7 @@ export class SimController {
     this.host.showTab();
     if (c === "mode-structural" || c === "mode-thermal" || c === "mode-flow") { this.setMode(c === "mode-thermal" ? "thermal" : c === "mode-flow" ? "flow" : "structural"); return; }
     if (c === "newflow") { this.newStudy("flow"); return; }
+    if (c === "newtunnel") { this.newStudy("flow", true); return; }
     if (this.mode === "flow" && !this.away() && this.flow.command(c)) return;
     if (this.mode === "flow") return;
     if (c === "new") { this.newStudy(); return; }
@@ -1234,10 +1236,18 @@ export class SimController {
     else this.newStudy(thermal ? "thermal" : "static");
   }
 
-  private newStudy(kind: StudyKind = "static") {
+  private newStudy(kind: StudyKind = "static", tunnel = false) {
     const doc = this.host.doc();
     if (!doc) return;
     const st = newStudy(doc.studies ?? [], kind);
+    if (kind === "flow" && tunnel) {
+      // a wind tunnel study: air around the model, named by what it is
+      st.flow = newTunnelSetup();
+      const names = new Set((doc.studies ?? []).map(s => s.name));
+      let k = 1;
+      while (names.has(`${t("Wind tunnel")} ${k}`)) k++;
+      st.name = `${t("Wind tunnel")} ${k}`;
+    }
     if (kind === "thermal" && thermalAutoDefault()) st.auto = true;
     if (kind === "thermal" && this.host.asm()) {
       const id = this.foundBoard();
@@ -1245,7 +1255,7 @@ export class SimController {
     }
     this.setActive(st.id);
     this.edit = null;
-    this.host.change(kind === "modal" ? t("New modal study") : kind === "thermal" ? t("New thermal study") : kind === "flow" ? t("New flow study") : t("New study"), d => { (d.studies ??= []).push(st); });
+    this.host.change(kind === "modal" ? t("New modal study") : kind === "thermal" ? t("New thermal study") : kind === "flow" ? t(tunnel ? "New wind tunnel study" : "New flow study") : t("New study"), d => { (d.studies ??= []).push(st); });
     this.changed();
     hint("study");
   }
@@ -4932,8 +4942,8 @@ export class SimController {
     let html = `<div class="sim-head">`
       + (this.renaming ? `<input type="text" data-k="sname" value="${esc(st.name)}" aria-label="${esc(t("Study name"))}" translate="no" />` : list.length > 1 ? `<select data-k="study" aria-label="${esc(t("Study"))}" translate="no">${list.map(s => `<option value="${s.id}"${s.id === st.id ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>`
         : `<b translate="no">${esc(st.name)}</b>`)
-      + (() => { const kind = st.kind === "flow" ? t("Flow") : st.kind === "modal" ? t("Modal") : thermal ? t(st.settings.transient ? "Transient thermal" : "Thermal") : t("Static"), said = list.length < 2 && !this.renaming && st.name.toLowerCase().includes(kind.toLowerCase()); return `<span class="muted" data-v="kind"${said ? " hidden" : ""}>${esc(kind)}</span>`; })() + `<button class="sim-ib" data-a="renstudy" aria-pressed="${this.renaming}" title="${esc(t("Rename study"))}" aria-label="${esc(t("Rename study"))}">✎</button><button class="sim-ib" data-a="dupstudy" title="${esc(t("Duplicate study"))}" aria-label="${esc(t("Duplicate study"))}">⧉</button><button class="sim-ib" data-a="delstudy" title="${esc(t("Delete study"))}" aria-label="${esc(t("Delete study"))}">×</button></div>`;
-    if (st.kind === "flow") { el.innerHTML = html + this.flow.treeHtml(st); this.foldSections(el, "flow"); return; }
+      + (() => { const kind = st.kind === "flow" ? t(st.flow?.type === "tunnel" ? "Wind tunnel" : "Flow") : st.kind === "modal" ? t("Modal") : thermal ? t(st.settings.transient ? "Transient thermal" : "Thermal") : t("Static"), said = list.length < 2 && !this.renaming && st.name.toLowerCase().includes(kind.toLowerCase()); return `<span class="muted" data-v="kind"${said ? " hidden" : ""}>${esc(kind)}</span>`; })() + `<button class="sim-ib" data-a="renstudy" aria-pressed="${this.renaming}" title="${esc(t("Rename study"))}" aria-label="${esc(t("Rename study"))}">✎</button><button class="sim-ib" data-a="dupstudy" title="${esc(t("Duplicate study"))}" aria-label="${esc(t("Duplicate study"))}">⧉</button><button class="sim-ib" data-a="delstudy" title="${esc(t("Delete study"))}" aria-label="${esc(t("Delete study"))}">×</button></div>`;
+    if (st.kind === "flow") { el.innerHTML = html + this.flow.treeHtml(st); this.foldSections(el, "flow"); this.flow.treeShown(); return; }
     if (this.host.asm() && thermal) html += this.compsHtml(st) + this.thermalLinksHtml(st);
     else if (this.host.asm()) html += this.compsHtml(st) + this.boltsHtml(st)
       + (st.welds?.length ? `<div class="sim-sec sim-welds"><h4>${esc(t("Welds"))}</h4><p class="sim-note muted">${esc(t(WELD_NOTE))}</p><ul class="sim-list">${st.welds.map(w => row(w, false)).join("")}</ul></div>` : "")
@@ -5704,7 +5714,7 @@ export class SimController {
     if (a === "cmpmap") { void this.pickMap(); return; }
     if (a === "mapclear" && st) { this.maps.delete(st.id); this.mapMemo = null; if (this.plot.kind === "dmap") this.plot.kind = "temp"; this.renderTree(); this.showPlot(); this.renderLegend(); return; }
     if (a === "mapplot") { this.plot.on = true; this.plot.kind = "dmap"; this.iso.value = null; this.showPlot(); this.renderLegend(); return; }
-    if (a === "newflow") { this.command("newflow"); return; }
+    if (a === "newflow" || a === "newtunnel") { this.command(a); return; }
     if (st?.kind === "flow" && !this.away() && this.flow.treeClick(a, b)) return;
     if (a === "back") { if (st) this.setMode(analysisOf(st.kind)); }
     else if (a === "todo" && st) {

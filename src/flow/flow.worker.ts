@@ -29,8 +29,8 @@ export interface SolveReply { id: number; result: FlowRunResult | TunnelResult; 
  * Plots of the solve `of` (the worker keeps the last one's fields): a cut plane square to `axis` at `at` mm, or
  * streamlines from `seeds` (mm, 3 per seed).
  */
-export interface SliceRequest { id: number; type: "slice"; of: number; axis: number; at: number; n?: number }
-export interface StreamRequest { id: number; type: "streams"; of: number; seeds: Float32Array }
+export interface SliceRequest { id: number; type: "slice"; of: number; axis: number; at: number; n?: number; /** Only this stretch along the two other axes, mm. */ win?: { lo: [number, number]; hi: [number, number] } }
+export interface StreamRequest { id: number; type: "streams"; of: number; seeds: Float32Array; /** Lines end where they leave this box, mm. */ within?: { lo: number[]; hi: number[] } }
 /** Lengths in mm; speeds m/s, pressures Pa. `box` = the fluid cells' box. */
 export interface SliceReply { id: number; slice: { axis: number; at: number; lo: [number, number]; hi: [number, number]; na: number; nb: number; speed: Float32Array; p: Float32Array; va: Float32Array; vb: Float32Array; vmax: number; pmin: number; pmax: number; n: number } }
 export interface StreamReply { id: number; streams: { pts: Float32Array; counts: Int32Array; vmax: number } }
@@ -88,10 +88,10 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
       if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
       const mm = 1e3;
       if (r.type === "slice") {
-        const s = planeSlice(kept.field, r.axis, r.at / mm, r.n);
+        const s = planeSlice(kept.field, r.axis, r.at / mm, r.n, r.win && { lo: r.win.lo.map(v => v / mm), hi: r.win.hi.map(v => v / mm) });
         (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, slice: { axis: s.axis, at: r.at, lo: [s.lo[0] * mm, s.lo[1] * mm], hi: [s.hi[0] * mm, s.hi[1] * mm], na: s.na, nb: s.nb, speed: s.speed, p: s.p, va: s.va, vb: s.vb, vmax: s.vmax, pmin: s.pmin, pmax: s.pmax, n: s.n } } satisfies SliceReply, [s.speed.buffer, s.p.buffer, s.va.buffer, s.vb.buffer]);
       } else {
-        const s = streamlines(kept.field, Float32Array.from(r.seeds, v => v / mm));
+        const s = streamlines(kept.field, Float32Array.from(r.seeds, v => v / mm), r.within ? { within: { lo: r.within.lo.map(v => v / mm), hi: r.within.hi.map(v => v / mm) } } : {});
         for (let i = 0; i < s.pts.length; i += 4) { s.pts[i] *= mm; s.pts[i + 1] *= mm; s.pts[i + 2] *= mm; }
         (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, streams: s } satisfies StreamReply, [s.pts.buffer, s.counts.buffer]);
       }

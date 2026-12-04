@@ -20892,6 +20892,99 @@ try {
     check(!!again.leak && gone.inScene === 0, `flow 1.816: undo takes the outlet away, the region leaks again and the plots of the old results go (${JSON.stringify(gone.shown)})`);
     await ctx.close();
   }
+  if (inShard(4)) {
+    // flow 1.819: a wind tunnel study: wind, ground, the tunnel box drawn, Solve, forces table, plots around the model.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const wp = await ctx.newPage();
+    wp.on("pageerror", e => errors.push(e.message));
+    wp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await wp.goto(`${origin}/index.html?debug`);
+    await wp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await wp.goto(`${origin}/index.html?debug`);
+    await wp.waitForFunction(() => window.__sv);
+    await wp.click("#new-part");
+    await wp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    await wp.evaluate(() => window.__sv.model.store.change("Block", doc => {
+      doc.features.push({ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [
+        { id: "a", t: "point", x: -50, y: -30 }, { id: "b", t: "point", x: 50, y: -30 }, { id: "c", t: "point", x: 50, y: 30 }, { id: "d", t: "point", x: -50, y: 30 },
+        { id: "l1", t: "line", a: "a", b: "b" }, { id: "l2", t: "line", a: "b", b: "c" }, { id: "l3", t: "line", a: "c", b: "d" }, { id: "l4", t: "line", a: "d", b: "a" }] },
+        { id: "x", type: "extrude", name: "Extrude1", sketch: "s", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await wp.waitForTimeout(150);
+    await wp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last(), null, { timeout: 120000 });
+    await wp.waitForTimeout(600);
+    const flow = () => wp.evaluate(() => window.__sv.sim.state().flow);
+    const seen = v => wp.evaluate(v => document.querySelector(`#sim-tree [data-v="${v}"]`)?.textContent ?? null, v);
+    const idleSim = async () => { await wp.waitForTimeout(250); await wp.waitForFunction(() => document.querySelector("#mc-busy").hidden); };
+    await wp.click("#cm-t-simulation");
+    await wp.click('#sim-tools [data-s="mode-flow"]');
+    await wp.click('#sim-tree [data-a="newtunnel"]');
+    await idleSim();
+    const w0 = await flow();
+    const sec = await wp.evaluate(() => ["sim-wind", "sim-ground", "sim-tunnel", "sim-refs"].map(c => !!document.querySelector(`#sim-tree .${c}`)));
+    const solveBtn = await wp.evaluate(() => document.querySelector('#sim-tools [data-s="solve"]')?.disabled);
+    check(w0.fluid?.name === "Air" && w0.tunnel?.speed === 10 && w0.marks.includes("tunnel") && w0.marks.some(m => m.startsWith("wind:")) && sec.every(Boolean) && solveBtn === false
+      && Math.abs(w0.tunnel.info.frontal - 0.0012) < 2e-5 && /turbulent/.test(await seen("tre") ?? "") && !await wp.$('#sim-tools [data-s="inflow"]'),
+      `flow 1.819: a new wind tunnel study has air at 10 m/s, the tunnel and the wind arrow drawn, its sections and no opening commands (${JSON.stringify({ marks: w0.marks, sec, frontal: w0.tunnel?.info?.frontal, re: await seen("tre") })})`);
+    // wind speed with a unit, direction, ground: undo steps
+    const sp = wp.locator('#sim-tree [data-k="tspeed"]');
+    await sp.fill("72 km/h"); await sp.press("Tab");
+    await idleSim();
+    await wp.selectOption('#sim-tree [data-k="tground"]', "moving");
+    await idleSim();
+    const w1 = await flow();
+    const focus = await wp.evaluate(() => document.activeElement?.dataset?.k ?? "");
+    check(Math.abs(w1.tunnel.speed - 20) < 1e-9 && w1.tunnel.ground === "moving" && w1.marks.includes("ground:moving") && focus === "tground",
+      `flow 1.819: 72 km/h is stored as 20 m/s, a moving ground is drawn and the focus stays on the changed field (${JSON.stringify({ v: w1.tunnel.speed, marks: w1.marks, focus })})`);
+    await wp.keyboard.press("Control+z");
+    await idleSim();
+    check((await flow()).tunnel.ground === "none", "flow 1.819: Ctrl+Z takes the ground away again");
+    // a tight tunnel warns; Make the tunnel larger cures it
+    for (const k of ["side", "above"]) { const el = wp.locator(`#sim-tree [data-k="tsize"][data-s="${k}"]`); await el.fill("0.5"); await el.press("Tab"); await idleSim(); }
+    const tight = (await flow()).tunnel.info.blockage, warned = !!await seen("tblockwarn");
+    await wp.click('#sim-tree [data-a="tlarger"]');
+    await idleSim();
+    const roomy = (await flow()).tunnel.info.blockage;
+    check(tight > 0.03 && warned && roomy < 0.03 && !await seen("tblockwarn"), `flow 1.819: blockage above 3 % warns and Make the tunnel larger brings it under (${JSON.stringify({ tight, roomy })})`);
+    // Show tunnel zooms out and back
+    await wp.click('#sim-tools [data-s="tzoom"]');
+    await wp.waitForTimeout(700);
+    const zin = (await flow()).tunnel.zoomed, pressed = await wp.evaluate(() => document.querySelector('#sim-tools [data-s="tzoom"]')?.getAttribute("aria-pressed"));
+    await wp.click('#sim-tools [data-s="tzoom"]');
+    await wp.waitForTimeout(700);
+    check(zin === true && pressed === "true" && (await flow()).tunnel.zoomed === false, "flow 1.819: Show tunnel zooms to the whole tunnel and back");
+    // solve at level 1
+    await wp.selectOption('#sim-tree [data-k="flevel"]', "1");
+    await idleSim();
+    await wp.click('#sim-tools [data-s="solve"]');
+    await wp.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && (f.error || f.tunnel?.result); }, null, { timeout: 300000 });
+    await wp.waitForFunction(() => window.__sv.sim.state().flow.plot.shown.length === 2, null, { timeout: 60000 });
+    const w2 = await flow();
+    const rows = await wp.evaluate(() => ({ f: [...document.querySelectorAll("#sim-tree table.sim-forcetable tr[data-tf]")].map(r => `${r.dataset.tf}:${r.querySelector('[data-v="tcoef"]')?.textContent}`), m: [...document.querySelectorAll("#sim-tree table.sim-momenttable tr[data-tm]")].map(r => r.dataset.tm), wide: document.querySelector("#sim-tree").scrollWidth > document.querySelector("#sim-tree").clientWidth + 1 }));
+    const r = w2.tunnel.result;
+    check(!w2.error && r && r.cd > 0.4 && r.cd < 3 && Math.abs(r.drag - r.cd * 0.5 * 1.204 * 400 * r.area) < 1e-6 * Math.abs(r.drag) + 1e-9 && rows.f.length === 3 && rows.f[0].startsWith("drag:Cd") && rows.m.join() === "roll,yaw,pitch" && !rows.wide,
+      `flow 1.819: the wind tunnel solves; drag, lift and side force with coefficients, three moments, nothing wider than the tab (${JSON.stringify({ err: w2.error, cd: r?.cd, cl: r?.cl, cells: r?.cells, rows })})`);
+    const lg = await wp.evaluate(() => ({ scene: (() => { let n = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.flow === "slice" || o.userData.flow === "streams") n++; }); return n; })(), legend: !!document.querySelector('#sim-legend [data-k="fkind"]') }));
+    check(w2.plot.shown.length === 2 && w2.plot.lines > 10 && lg.scene === 2 && lg.legend, `flow 1.819: a cut plane and streamlines are drawn around the model (${JSON.stringify({ shown: w2.plot.shown, lines: w2.plot.lines, lg })})`);
+    // a changed wind makes the results stale
+    await wp.selectOption('#sim-tree [data-k="twind"]', "+Y");
+    await idleSim();
+    const w3 = await flow();
+    check(w3.tunnel.wind.axis === 1 && !!await seen("flowstale") && w3.tunnel.result?.stale === true, "flow 1.819: another wind direction marks the results out of date");
+    // Russian: the study tab has no English left (checked by the language sweep below for static text; here the built strings)
+    await wp.click("#lang-btn");
+    await wp.waitForTimeout(400);
+    const left = await wp.evaluate(() => [...document.querySelectorAll("#sim-tree .sim-sec, #sim-tools")].flatMap(el => {
+      const c = el.cloneNode(true);
+      c.querySelectorAll('[translate="no"], input, option:not([value="none"]):not([value="fixed"]):not([value="moving"])').forEach(x => { if (x.tagName !== "OPTION" || /^[+−-]?[XYZ]$|^\d/.test(x.textContent.trim()) || x.closest('[data-k="fluid"]')) x.remove(); });
+      const words = (c.textContent.match(/[A-Za-z]{5,}/g) ?? []);
+      const titles = [...el.querySelectorAll("[title]")].flatMap(x => x.getAttribute("title").match(/[A-Za-z]{5,}/g) ?? []);
+      return [...words, ...titles];
+    }));
+    check(left.length === 0, `flow 1.819: the wind tunnel study in Russian shows no English words (${JSON.stringify(left.slice(0, 12))})`);
+    await wp.click("#lang-btn");
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;
