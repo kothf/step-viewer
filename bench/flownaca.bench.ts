@@ -31,7 +31,7 @@ export function nacaRun(code: string, attack: number, o: { re?: number; cells?: 
   const r = runTunnel({
     tris, lo, hi, wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: "none", span: 1, size: { ahead: side, behind: 1.5 * side, side, above: side },
     angle: attack ? { attack, slip: 0 } : undefined, speed, rho, mu, level: 7, length: 1, iterations: o.iterations ?? 1500, maxCells: 2e6, about: [250, 0, 0],
-    grid: { cells: o.cells ?? 96, wall: +(process.env.NACA_WALL ?? 2), splits: +(process.env.NACA_SPLITS ?? 6), k: process.env.NACA_K ? +process.env.NACA_K : undefined }, tune: o.tune,
+    grid: { cells: o.cells ?? 96, wall: +(process.env.NACA_WALL ?? 2), splits: +(process.env.NACA_SPLITS ?? 6), sample: +(process.env.NACA_SAMPLE ?? 0) || undefined, band: +(process.env.NACA_BAND ?? 0) || undefined, k: process.env.NACA_K ? +process.env.NACA_K : undefined }, tune: o.tune,
   }, p => { if (o.log && p.stage === "solve" && p.iteration % 50 === 0) console.log(`  ${p.iteration} ${p.residual.toExponential(2)} cells ${p.cells}`); }, s => { sol = s; });
   if (process.env.NACA_SAVE && sol) {
     const S = sol as FlowSolution, m = S.mesh;

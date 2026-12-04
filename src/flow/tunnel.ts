@@ -217,7 +217,7 @@ export interface TunnelInput extends TunnelSetup {
   /** The model's bodies (triangles in mm): with two or more the forces are also given for each. */
   bodies?: { name: string; tris: Float64Array }[];
   /** Grid choices in place of the tunnel's own (benches): splits from the root cells to the surface, cells kept at each size beside a wall, the near box's margin and the wake's length in model lengths, samples per cell direction. */
-  grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number };
+  grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number; /** Wall law read this many cells off the wall. */ sample?: number; band?: number };
 }
 
 /** Cells at the model's surface across its largest size, per grid level. */
@@ -397,7 +397,7 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   const re = rho * speed * length / mu, turbulent = re > RE_TUNNEL_TURBULENT;
   const tol = inp.tol ?? TUNNEL_TOL, of = inp.iterations ?? TUNNEL_ITERATIONS, history: number[] = [];
   let first = 0;
-  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO } : undefined };
+  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO, sample: inp.grid?.sample, band: inp.grid?.band } : undefined };
   // above this Reynolds number a wake sheds and nothing is steady: the probe wall shear (more accurate in creeping
   // and slow flow) would run away there, and the forces are read as a mean over the last iterations
   const probe = !turbulent && re < RE_STEADY;

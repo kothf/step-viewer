@@ -3,6 +3,7 @@
 // wall, which is the viscous sublayer near the wall and the log law far from it, so a grid may resolve the wall
 // (y+ about 1), stand in the log layer (y+ 30 and more) or anything between. Units are SI.
 
+import { cellAt } from "./mesh";
 import type { FlowProblem } from "./solve";
 import { op, type Team } from "./team";
 import type { TeamMesh } from "./ops";
@@ -24,6 +25,10 @@ export interface Turbulence {
   speed?: number;
   /** Under-relaxation of k and ω, default 0.7. */
   alpha?: number;
+  /** Walls inside cells read the wall law this many cell sizes off the wall instead of in their own cell (0 = own cell). */
+  sample?: number;
+  /** ω of every cell within this many cell sizes of a wall inside cells is held at the wall law's value. */
+  band?: number;
 }
 
 const KAPPA = 0.41, BSTAR = 0.09, A1 = 0.31;
@@ -61,6 +66,9 @@ export class Sst {
   private S: Float64Array; private F1: Float64Array; private P: Float64Array; private omW: Float64Array;
   private aP: Float64Array; private aN: Float64Array; private b: Float64Array; private E: Float64Array;
   private wallA: Float64Array; private wallD: Float64Array;
+  /** Sampled wall model: the cell holding each wall element's sample point (−1 = none), the point less that cell's centre, its wall distance. */
+  private bandC: Int32Array = new Int32Array(0); private bandE: Int32Array = new Int32Array(0);
+  private sc: Int32Array; private sr: Float64Array; private sy: Float64Array;
 
   constructor(private pb: FlowProblem, t: Turbulence, private kind: Uint8Array, private ub: Float64Array, private tc: SstTeam) {
     const m = pb.mesh, team = tc.team, { nc, nb } = m, nu = pb.mu / pb.rho;
@@ -89,6 +97,22 @@ export class Sst {
     const ne = cells.length;
     this.wcell = Int32Array.from(cells); this.wface = Int32Array.from(faces); this.wy = Float64Array.from(ys); this.wn = Float64Array.from(ns);
     this.utau = new Float64Array(ne); this.prim = new Uint8Array(ne);
+    this.sc = new Int32Array(ne).fill(-1); this.sr = new Float64Array(3 * ne); this.sy = new Float64Array(ne);
+    if (t.sample) for (let e = 0; e < ne; e++) {
+      if (faces[e] >= 0) continue;
+      const c = cells[e];
+      let h = Infinity;
+      for (let a = 0; a < 3; a++) if (m.two[a]) h = Math.min(h, m.cs[3 * c + a]);
+      // nearer the wall when the far point is in the wall, outside, or in another cut cell (a gap, a trailing edge)
+      for (const f of [t.sample, 0.6 * t.sample]) {
+        const d = f * h, x = xs[3 * e] - d * ns[3 * e], y = xs[3 * e + 1] - d * ns[3 * e + 1], z = xs[3 * e + 2] - d * ns[3 * e + 2]; // the normal points at the wall
+        const q = cellAt(m, x, y, z);
+        if (q < 0 || q === c || m.wallA[q]) continue;
+        this.sc[e] = q; this.sy[e] = d;
+        this.sr[3 * e] = x - m.cx[3 * q]; this.sr[3 * e + 1] = y - m.cx[3 * q + 1]; this.sr[3 * e + 2] = z - m.cx[3 * q + 2];
+        break;
+      }
+    }
     // Wall distance: to each element as a flat patch of its size; a wall cell takes its own nearest wall.
     const y = this.y = team.f64(nc).fill(Infinity);
     // The elements are binned on a regular grid; a cell looks through rings of bins until no element further
@@ -117,6 +141,7 @@ export class Sst {
     for (let i = 0; i < bptr.length - 1; i++) bptr[i + 1] += bptr[i];
     const bel = new Int32Array(ne), bat = bptr.slice(0, -1);
     for (let e = 0; e < ne; e++) bel[bat[bof[e]]++] = e;
+    const near = new Int32Array(nc).fill(-1);
     for (let c = 0; ne && c < nc; c++) {
       let best = Infinity;
       const x0 = m.cx[3 * c], x1 = m.cx[3 * c + 1], x2 = m.cx[3 * c + 2];
@@ -147,7 +172,7 @@ export class Sst {
             if (m.two[1]) { const rr = x1 - xs[3 * e + 1]; dn += rr * ns[3 * e + 1]; d2 += rr * rr; }
             if (m.two[2]) { const rr = x2 - xs[3 * e + 2]; dn += rr * ns[3 * e + 2]; d2 += rr * rr; }
             const tt = Math.max(Math.sqrt(Math.max(d2 - dn * dn, 0)) - sz[e] / 2, 0), d = dn * dn + tt * tt;
-            if (d < best) best = d;
+            if (d < best) { best = d; near[c] = e; }
           }
         }
       }
@@ -157,6 +182,17 @@ export class Sst {
     for (let e = 0; e < ne; e++) if (ys[e] < own[cells[e]]) { own[cells[e]] = ys[e]; first[cells[e]] = e; }
     for (let c = 0; c < nc; c++) if (first[c] >= 0) { y[c] = own[c]; this.prim[first[c]] = 1; }
     for (let c = 0; c < nc; c++) if (!(y[c] < Infinity)) y[c] = 1e30;
+    if (t.band) {
+      const bc: number[] = [], be: number[] = [];
+      for (let c = 0; c < nc; c++) {
+        const e = near[c];
+        if (e < 0 || faces[e] >= 0 || first[c] >= 0) continue;
+        let h = Infinity;
+        for (let a = 0; a < 3; a++) if (m.two[a]) h = Math.min(h, m.cs[3 * cells[e] + a]);
+        if (y[c] < t.band * h) { bc.push(c); be.push(e); }
+      }
+      this.bandC = Int32Array.from(bc); this.bandE = Int32Array.from(be);
+    }
     this.kFix = new Float64Array(nb).fill(NaN); this.wFix = new Float64Array(nb).fill(NaN);
     for (let i = 0; i < nb; i++) {
       if (kind[i] === 1) this.kFix[i] = 0;
@@ -172,11 +208,35 @@ export class Sst {
   wallY(e: number) { return this.wy[e]; }
 
   /** The walls' friction: fills the wall viscosities the momentum equations use, and the wall cells' values. */
-  private walls(U: Float64Array[], muB: Float64Array, muW: Float64Array) {
-    const { pb, wcell, wface, wy, wn, ub } = this, mu = pb.mu, nu = mu / pb.rho, m = pb.mesh;
+  private walls(U: Float64Array[], gu: Float64Array[], muB: Float64Array, muW: Float64Array) {
+    const { pb, wcell, wface, wy, wn, ub, sc, sr, sy } = this, mu = pb.mu, nu = mu / pb.rho, m = pb.mesh;
     this.omW.fill(0);
     for (let e = 0; e < wcell.length; e++) {
       const c = wcell[e], i = wface[e], y = wy[e];
+      if (sc[e] >= 0) {
+        // The wall law read off the wall, where the grid resolves the flow; the shear it gives is put on the wall cell.
+        const q = sc[e], v = [0, 0, 0];
+        for (let a = 0; a < 3; a++) {
+          v[a] = U[a][q];
+          for (let b = 0; b < 3; b++) if (m.two[b]) v[a] += gu[a][3 * q + b] * sr[3 * e + b];
+        }
+        const vn = v[0] * wn[3 * e] + v[1] * wn[3 * e + 1] + v[2] * wn[3 * e + 2];
+        const vt = Math.hypot(v[0] - vn * wn[3 * e], v[1] - vn * wn[3 * e + 1], v[2] - vn * wn[3 * e + 2]);
+        const ys = sy[e], yp = wallYPlus(vt * ys / nu), ut0 = yp * nu / ys, tw = pb.rho * ut0 * ut0;
+        const cn = U[0][c] * wn[3 * e] + U[1][c] * wn[3 * e + 1] + U[2][c] * wn[3 * e + 2];
+        const ct = Math.hypot(U[0][c] - cn * wn[3 * e], U[1][c] - cn * wn[3 * e + 1], U[2][c] - cn * wn[3 * e + 2]);
+        // the own cell's speed by the same law, so the shear does not hang on what the cut cell happens to hold
+        const ypc = ut0 * y / nu, uc = ut0 * reichardt(ypc)[0];
+        this.utau[e] = ut0;
+        muW[c] = Math.max(mu, tw * m.wallD[c] / Math.max(ct, uc, 1e-30));
+        if (this.prim[e]) {
+          const fp = reichardt(ypc)[1];
+          this.omW[c] = Math.hypot(6 * nu / (B1 * y * y), ut0 / (Math.sqrt(BSTAR) * KAPPA * y));
+          this.P[c] = tw * tw / mu * fp * (1 - fp);
+          this.S[c] = ut0 * ut0 / nu * fp;
+        }
+        continue;
+      }
       let u0 = U[0][c], u1 = U[1][c], u2 = U[2][c];
       if (i >= 0) { u0 -= ub[3 * i]; u1 -= ub[3 * i + 1]; u2 -= ub[3 * i + 2]; }
       const un = u0 * wn[3 * e] + u1 * wn[3 * e + 1] + u2 * wn[3 * e + 2];
@@ -193,6 +253,10 @@ export class Sst {
         this.S[c] = ut0 * ut0 / nu * fp;
       }
     }
+    for (let q = 0; q < this.bandC.length; q++) {
+      const c = this.bandC[q], yc = this.y[c];
+      this.omW[c] = Math.hypot(6 * nu / (B1 * yc * yc), this.utau[this.bandE[q]] / (Math.sqrt(BSTAR) * KAPPA * yc));
+    }
   }
 
   /** One iteration of k and ω for the present velocities and fluxes; updates the viscosities at faces and walls. */
@@ -200,7 +264,7 @@ export class Sst {
     const { pb, k, om, mut, y, S, F1, P, omW, gk, gw, kind, aP, aN, b, E, alpha } = this, m = pb.mesh, { team, tm, ord, cp } = this.tc;
     const { nc, nf, nb } = m, { rho, mu } = pb, nu = mu / rho, ncl = cp.length - 1;
     team.run(SST_STRAIN, nc, [...gu, S, P]);
-    this.walls(U, muB, muW);
+    this.walls(U, gu, muB, muW);
     this.tc.grad(k, this.kFix, 0, gk);
     this.tc.grad(om, this.wFix, undefined, gw);
     team.run(SST_F1, nc, [k, om, y, gk, gw, F1], [], [rho, nu]);
