@@ -8,6 +8,7 @@ import { modelRegion } from "./region";
 import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
+import { fieldOf, planeSlice, streamlines, type FlowField } from "./plots";
 
 /** The fluid region of a model (triangles and box in mm) closed by lids; `h` = root cell size in m. */
 export interface RegionRequest { id: number; type: "region"; tris: Float64Array; lo: number[]; hi: number[]; lids: LidLoop[]; h: number }
@@ -20,15 +21,30 @@ export interface RegionReply { id: number; region: { volume: number; lidArea: nu
 /** One solve of a study (`runFlow`); progress comes back at most ten times a second. */
 export interface SolveRequest { id: number; type: "solve"; input: FlowRunInput }
 export interface SolveProgress { id: number; progress: FlowProgress }
-export interface SolveReply { id: number; result: FlowRunResult; threads: number }
+/** `box` = the fluid cells' box in mm (where a cut plane can go), `range` = highest speed and the pressures' range (the plots' scale). */
+export interface SolveReply { id: number; result: FlowRunResult; threads: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number } }
+
+/**
+ * Plots of the solve `of` (the worker keeps the last one's fields): a cut plane square to `axis` at `at` mm, or
+ * streamlines from `seeds` (mm, 3 per seed).
+ */
+export interface SliceRequest { id: number; type: "slice"; of: number; axis: number; at: number; n?: number }
+export interface StreamRequest { id: number; type: "streams"; of: number; seeds: Float32Array }
+/** Lengths in mm; speeds m/s, pressures Pa. `box` = the fluid cells' box. */
+export interface SliceReply { id: number; slice: { axis: number; at: number; lo: [number, number]; hi: [number, number]; na: number; nb: number; speed: Float32Array; p: Float32Array; va: Float32Array; vb: Float32Array; vmax: number; pmin: number; pmax: number; n: number } }
+export interface StreamReply { id: number; streams: { pts: Float32Array; counts: Int32Array; vmax: number } }
 
 export type FlowRequest =
   | RegionRequest
   | SolveRequest
+  | SliceRequest
+  | StreamRequest
   | { id: number; type: "threads"; n: number }
   | { id: number; type: "pipe"; re: number; nr: number; len: number; stretch: number; iterations: number; tol: number };
 export type FlowReply =
   | RegionReply
+  | SliceReply
+  | StreamReply
   | SolveProgress
   | SolveReply
   | { id: number; grid: { cells: number; faces: number; ms: number } }
@@ -37,6 +53,8 @@ export type FlowReply =
   | { id: number; error: string };
 
 let ready: Promise<void> = Promise.resolve();
+/** The fields of the last finished solve, for its plots. */
+let kept: { id: number; field: FlowField } | null = null;
 const post = (m: FlowReply) => (self as DedicatedWorkerGlobalScope).postMessage(m);
 
 self.onmessage = async (e: MessageEvent<FlowRequest>) => {
@@ -55,11 +73,26 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     await ready;
     if (r.type === "solve") {
       let last = 0;
+      kept = null;
       const result = runFlow(r.input, p => {
         const now = performance.now();
         if (p.stage === "grid" || now - last >= 100) { last = now; post({ id: r.id, progress: p }); }
-      });
-      post({ id: r.id, result, threads: threadStats().helpers + 1 });
+      }, sol => { kept = { id: r.id, field: fieldOf(sol) }; });
+      const kb = kept as { id: number; field: FlowField } | null, mm = 1e3;
+      post({ id: r.id, result, threads: threadStats().helpers + 1, box: kb && kb.id === r.id ? { lo: kb.field.box.lo.map(v => v * mm), hi: kb.field.box.hi.map(v => v * mm) } : { lo: [0, 0, 0], hi: [0, 0, 0] }, range: kb ? { v: kb.field.top, pmin: kb.field.pmin, pmax: kb.field.pmax } : { v: 0, pmin: 0, pmax: 0 } });
+      return;
+    }
+    if (r.type === "slice" || r.type === "streams") {
+      if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
+      const mm = 1e3;
+      if (r.type === "slice") {
+        const s = planeSlice(kept.field, r.axis, r.at / mm, r.n);
+        (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, slice: { axis: s.axis, at: r.at, lo: [s.lo[0] * mm, s.lo[1] * mm], hi: [s.hi[0] * mm, s.hi[1] * mm], na: s.na, nb: s.nb, speed: s.speed, p: s.p, va: s.va, vb: s.vb, vmax: s.vmax, pmin: s.pmin, pmax: s.pmax, n: s.n } } satisfies SliceReply, [s.speed.buffer, s.p.buffer, s.va.buffer, s.vb.buffer]);
+      } else {
+        const s = streamlines(kept.field, Float32Array.from(r.seeds, v => v / mm));
+        for (let i = 0; i < s.pts.length; i += 4) { s.pts[i] *= mm; s.pts[i + 1] *= mm; s.pts[i + 2] *= mm; }
+        (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, streams: s } satisfies StreamReply, [s.pts.buffer, s.counts.buffer]);
+      }
       return;
     }
     const t0 = performance.now();

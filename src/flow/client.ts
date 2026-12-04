@@ -1,7 +1,7 @@
 // Flow analysis: the page's side of the flow worker. The region check (FR-FSTU-012) runs in a worker of its own,
 // so it can run beside anything else; a newer check ends the older one.
 import FlowWorker from "./flow.worker?worker";
-import type { FlowReply, RegionReply, RegionRequest } from "./flow.worker";
+import type { FlowReply, RegionReply, RegionRequest, SliceReply, StreamReply } from "./flow.worker";
 import type { FlowProgress, FlowRunInput, FlowRunResult } from "./run";
 import { threadsFor } from "../sim/client";
 
@@ -9,6 +9,10 @@ import { threadsFor } from "../sim/client";
 export const FLOW_STOPPED = "E-FL-STOPPED";
 
 export type RegionResult = RegionReply["region"];
+export type SliceResult = SliceReply["slice"];
+export type StreamResult = StreamReply["streams"];
+/** The worker no longer holds the fields of the solve (it was stopped, or solved again since). */
+export const FLOW_NO_SOLUTION = "E-FL-NOSOLUTION";
 
 export class FlowClient {
   private checker: Worker | null = null;
@@ -54,20 +58,52 @@ export class FlowClient {
       w.postMessage({ id: 0, type: "threads", n: asked > 0 ? asked : threadsFor(navigator.hardwareConcurrency || 1) });
     }
     const id = ++this.seq, worker = w;
+    this.solved = null;
+    this.dropPlots();
     return new Promise((resolve, reject) => {
       this.job = { id, reject };
       const end = () => { if (this.job?.id === id) this.job = null; };
       worker.onmessage = (e: MessageEvent<FlowReply>) => {
-        const m = e.data;
+        const m = e.data, pl = this.plots.get(m.id);
+        if (pl) {
+          this.plots.delete(m.id);
+          if ("error" in m) pl.reject(new Error(m.error)); else pl.resolve(m);
+          return;
+        }
         if (m.id !== id || this.job?.id !== id) return;
         if ("progress" in m) { onProgress(m.progress); return; }
         end();
         if ("error" in m) reject(new Error(m.error));
-        else if ("result" in m) { this.threads = m.threads; resolve(m.result); }
+        else if ("result" in m) { this.threads = m.threads; this.solved = { id, box: m.box, range: m.range }; resolve(m.result); }
       };
-      worker.onerror = e => { if (this.job?.id !== id) return; end(); this.solver?.terminate(); this.solver = null; reject(new Error(e.message)); };
+      worker.onerror = e => { this.dropPlots(); if (this.job?.id !== id) return; end(); this.solver?.terminate(); this.solver = null; reject(new Error(e.message)); };
       worker.postMessage({ id, type: "solve", input });
     });
+  }
+
+  /** The last finished solve the worker still holds the fields of: its id, the fluid's box (mm) and the plots' scale. */
+  solved: { id: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number } } | null = null;
+  private plots = new Map<number, { resolve: (m: FlowReply) => void; reject: (e: Error) => void }>();
+  private dropPlots() { for (const p of this.plots.values()) p.reject(new Error(FLOW_NO_SOLUTION)); this.plots.clear(); }
+  private plot(q: { type: "slice"; axis: number; at: number; n?: number } | { type: "streams"; seeds: Float32Array }): Promise<FlowReply> {
+    const w = this.solver, of = this.solved?.id;
+    if (!w || of === undefined || this.job) return Promise.reject(new Error(FLOW_NO_SOLUTION));
+    const id = ++this.seq;
+    return new Promise((resolve, reject) => { this.plots.set(id, { resolve, reject }); w.postMessage({ id, of, ...q }); });
+  }
+
+  /** The solved fields on a plane square to `axis` (0..2) at `at` mm. */
+  async slice(axis: number, at: number, n?: number): Promise<SliceResult> {
+    const m = await this.plot({ type: "slice", axis, at, n });
+    if (!("slice" in m)) throw new Error(FLOW_NO_SOLUTION);
+    return m.slice;
+  }
+
+  /** Streamlines from seed points (mm, 3 per seed). */
+  async streams(seeds: Float32Array): Promise<StreamResult> {
+    const m = await this.plot({ type: "streams", seeds });
+    if (!("streams" in m)) throw new Error(FLOW_NO_SOLUTION);
+    return m.streams;
   }
 
   /** Stops the running solve: its worker ends (the solver has no pause between iterations to listen in). */
@@ -76,6 +112,7 @@ export class FlowClient {
     if (!j) return;
     this.job = null;
     this.solver?.terminate(); this.solver = null;
+    this.solved = null; this.dropPlots();
     j.reject(new Error(FLOW_STOPPED));
   }
 

@@ -4,6 +4,7 @@
 // Pure: no DOM, no worker; the worker and the tests call it.
 import type { LidLoop } from "./lids";
 import { modelRegion } from "./region";
+import type { FlowSolution } from "./plots";
 import { solveFlow, type FlowBc, type FlowResiduals, type FlowSettings } from "./solve";
 import { reynolds, type OpeningType } from "./study";
 
@@ -74,10 +75,10 @@ export const openingSpeed = (o: RunOpening, area: number) => o.type === "flow" ?
 
 /**
  * Solves the study. `on` is called at each stage and iteration; returning false stops the solve (the result then
- * holds what was reached, `converged` false). Throws `E-FL-LEAK` when the lids do not close the region and
+ * holds what was reached, `converged` false); `keep` gets the fields for the plots. Throws `E-FL-LEAK` when the lids do not close the region and
  * `E-FL-NOFLUID` when there is no fluid behind them.
  */
-export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | void = () => {}): FlowRunResult {
+export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | void = () => {}, keep?: (s: FlowSolution) => void): FlowRunResult {
   const t0 = performance.now(), mm = 1e-3;
   on({ stage: "grid" });
   const rmin = Math.min(...inp.lids.map(l => l.r)), cells = LEVEL_CELLS[Math.max(0, Math.min(6, Math.round(inp.level) - 1))];
@@ -133,6 +134,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
       return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done });
     },
   });
+  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p });
   // numbers at the openings
   const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no);
   for (let b = 0; b < g.nb; b++) {

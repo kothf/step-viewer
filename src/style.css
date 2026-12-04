@@ -1942,6 +1942,10 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 #sim-tree .pm-field { grid-template-columns: 96px minmax(0, 1fr); }
 .sim-modes tfoot td { color: var(--muted); border-bottom: 0; }
 .sim-legend .ana-row select { max-width: 150px; }
+/* Flow plots: the cut plane's position is a slider over the whole row, with where it is beside the label */
+.sim-legend .flow-pos { flex-wrap: wrap; }
+.sim-legend .flow-pos input[type=range] { order: 9; flex: 1 1 100%; width: auto; min-width: 0; margin: 0; }
+.sim-legend .flow-pos output { font: 11px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
 .sim-hot tbody tr.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .sim-warn { color: var(--warn, #e8590c); cursor: help; }
 .sim-near { margin: 4px 0; padding-left: 18px; }

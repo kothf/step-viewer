@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.817.0] - 2026-12-04
+
+### Added
+
+- Flow analysis: plots. After a solve the model shows a **cut plane** through the fluid coloured by speed and **streamlines**, the paths the fluid follows from the openings it enters through; both are seen through the part. A panel at the bottom right of the view holds the colour scale, switches it between Speed and Pressure, turns the plane square to X, Y or Z and slides it through the model (the arrow keys move it in small steps), and turns the plane or the streamlines off. × hides the plots and **Results** on the bar brings them back; once the study changes they go until it is solved again (FR-FRES-010/011).
+
 ## [1.816.0] - 2026-12-04
 
 ### Added
@@ -5570,7 +5576,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.816.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.817.0...HEAD
+[1.817.0]: https://github.com/kothf/step-viewer/compare/v1.816.0...v1.817.0
 [1.816.0]: https://github.com/kothf/step-viewer/compare/v1.815.0...v1.816.0
 [1.815.0]: https://github.com/kothf/step-viewer/compare/v1.814.0...v1.815.0
 [1.814.0]: https://github.com/kothf/step-viewer/compare/v1.813.0...v1.814.0

@@ -442,7 +442,7 @@ export class SimController {
       viewer: host.viewer, doc: () => this.host.doc(), change: (label, fn) => this.host.change(label, fn as (d: SimDoc) => void), model: () => this.host.model(), stateKey: () => this.host.stateKey(),
       faceNames: () => this.host.faceNames(), faceAt: (x, y) => this.host.faceAt(x, y), simGeo: (lin, ang) => this.host.simGeo(lin, ang), idle: () => this.host.idle() && !this.edit, showTab: () => this.host.showTab(),
       study: () => { const st = this.study(); return st?.kind === "flow" && this.mode === "flow" && !this.host.asm() ? st : null; },
-      busy: () => this.running, render: () => this.renderAll(),
+      busy: () => this.running, render: () => this.renderAll(), legend: () => this.renderLegend(),
       running: on => { this.running = on; this.flowProg = on ? { text: "", done: 0 } : null; if (on) this.startStatus(); this.renderAll(); this.renderStatus(); },
       progress: (text, done) => { if (this.flowProg) { this.flowProg = { text, done }; this.renderStatus(); } },
     });
@@ -484,7 +484,7 @@ export class SimController {
     });
     $("#sim-summary").addEventListener("click", e => this.summaryClick(e));
     const lg = $("#sim-legend");
-    lg.addEventListener("change", e => this.legendChange(e.target as HTMLInputElement));
+    lg.addEventListener("change", e => { if (this.mode !== "flow" || !this.flow.legendChange(e.target as HTMLInputElement)) this.legendChange(e.target as HTMLInputElement); });
     // the time slider moves the shown time as it is dragged
     const cv = this.host.viewer.renderer.domElement;
     cv.addEventListener("pointermove", e => this.hoverProbe(e));
@@ -498,9 +498,10 @@ export class SimController {
       if (!this.plot.on || this.probing || (this.compSel < 0 && this.hotSel < 0 && this.thotSel < 0) || this.plotHit(e.clientX, e.clientY)) return;
       this.showWhole();
     });
-    lg.addEventListener("input", e => { const el = e.target as HTMLInputElement; if (el.dataset.k === "time") { this.stopPlay(); this.seek(Number(el.value), true); } });
+    lg.addEventListener("input", e => { const el = e.target as HTMLInputElement; if (el.dataset.k === "time") { this.stopPlay(); this.seek(Number(el.value), true); } else if (el.dataset.k === "fpos" && this.mode === "flow") this.flow.legendChange(el, true); });
     lg.addEventListener("click", e => {
       const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
+      if (this.mode === "flow" && this.flow.legendClick(a)) return;
       if (a === "close") { this.plot.on = false; this.setProbing(false); this.showPlot(); this.renderAll(); }
       else if (a === "probe") this.setProbing(!this.probing);
       else if (a === "path") { this.pathing = !this.pathing; this.pathFirst = null; this.setProbing(false); this.drawPath(); this.renderLegend(); }
@@ -5649,6 +5650,12 @@ export class SimController {
   private renderLegend() {
     this.renderSummary();
     const el = $("#sim-legend");
+    if (this.mode === "flow") {
+      const h = this.host.asm() ? null : this.flow.legendHtml();
+      el.hidden = !h; el.innerHTML = h ?? "";
+      $("#viewport").classList.remove("sim-probing"); this.hideHover();
+      return;
+    }
     const r = this.res?.passes.at(-1);
     const show = !!r && !!this.saved && !!this.host.doc() && !this.away();
     el.hidden = !show;
