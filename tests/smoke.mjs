@@ -21035,6 +21035,30 @@ try {
     await idleSim();
     const w3 = await flow();
     check(w3.tunnel.wind.axis === 1 && !!await seen("flowstale") && w3.tunnel.result?.stale === true, "flow 1.819: another wind direction marks the results out of date");
+    // flow 1.823: wind at an angle: both angles typed, a bad one stays in its field, no angle of attack over a ground
+    {
+      const ang = async (k, v) => { const e = wp.locator(`#sim-tree [data-k="${k}"]`); await e.fill(v); await e.press("Tab"); await idleSim(); await wp.waitForTimeout(200); };
+      const fld = k => wp.evaluate(k => { const e = document.querySelector(`#sim-tree [data-k="${k}"]`); return e ? { v: e.value, dis: e.disabled, bad: e.getAttribute("aria-invalid") === "true" } : null; }, k);
+      const dir = () => wp.evaluate(() => { let d = null; window.__sv.viewer.scene.traverse(o => { if (typeof o.userData?.flow === "string" && o.userData.flow.startsWith("wind:") && o.userData.dir) d = o.userData.dir; }); return d; });
+      await ang("tattack", "10");
+      await ang("tslip", "-15");
+      const a1 = await flow(), d1 = await dir();
+      check(a1.tunnel.angle?.attack === 10 && a1.tunnel.angle?.slip === -15 && d1 && Math.abs(Math.hypot(...d1) - 1) < 1e-6 && d1.every(v => Math.abs(v) > 0.1),
+        `flow 1.823: an angle of attack and a side-slip angle are kept and tilt the wind arrow (${JSON.stringify({ angle: a1.tunnel.angle, d1 })})`);
+      await ang("tslip", "90");
+      const bad = await fld("tslip"), a2 = await flow();
+      check(bad.bad && bad.v === "90" && a2.tunnel.angle?.slip === -15, `flow 1.823: an angle past the limit stays in its field, marked, and the study keeps the old one (${JSON.stringify(bad)})`);
+      await ang("tslip", "-15");
+      await wp.selectOption('#sim-tree [data-k="tground"]', "fixed");
+      await idleSim();
+      const off = await fld("tattack"), d3 = await dir(), a3 = await flow();
+      check(off.dis && !!await seen("tattackoff") && Math.abs(d3[a3.tunnel.up.axis]) < 1e-9, `flow 1.823: over a ground the angle of attack is off and the wind is level (${JSON.stringify({ off, d3 })})`);
+      await wp.keyboard.press("Control+z");
+      await idleSim();
+      await wp.keyboard.press("Control+z");
+      await wp.keyboard.press("Control+z");
+      await idleSim();
+    }
     // Russian: the study tab has no English left (checked by the language sweep below for static text; here the built strings)
     await wp.click("#lang-btn");
     await wp.waitForTimeout(400);

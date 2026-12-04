@@ -1,6 +1,6 @@
 // Flow analysis (docs/FRS-flow.md, FL1): what a flow study holds beside the fields every study has, the fluids it
 // can use, how typed opening values are read, and the checks made before a solve. Pure: no DOM, no solver.
-import type { AxisDir, Ground, TunnelSize } from "./tunnel";
+import { windAxes, type AxisDir, type Ground, type TunnelSize } from "./tunnel";
 
 /** A fluid as the solver needs it: density kg/m³ and dynamic viscosity Pa·s, at 20 °C and 101.325 kPa. */
 export interface FluidRef { name: string; rho: number; mu: number; gas?: boolean; custom?: boolean }
@@ -51,10 +51,26 @@ export interface TunnelStudy {
    * box (found again when the model changes). The half on the + side is solved.
    */
   symmetry?: { axis: number; at: number; mid?: boolean };
+  /** The wind turned off its axis, degrees (FR-FTUN-001): `attack` towards up, `slip` towards up × wind. */
+  angle?: { attack: number; slip: number };
+}
+
+/** The angles a study's solve uses: none of attack over a ground. */
+export const tunnelAngle = (tn: Pick<TunnelStudy, "angle" | "ground">): { attack: number; slip: number } | undefined => {
+  const a = { attack: tn.ground === "none" ? tn.angle?.attack || 0 : 0, slip: tn.angle?.slip || 0 };
+  return a.attack || a.slip ? a : undefined;
+};
+/** A typed angle in degrees ("5", "5°", "-2,5 deg"), or null. */
+export function parseAngle(text: string): number | null {
+  const m = /^\s*([-+−]?\d+(?:[.,]\d+)?)\s*(?:°|deg|degrees)?\s*$/i.exec(text);
+  if (!m) return null;
+  const v = Number(m[1].replace("−", "-").replace(",", "."));
+  return Number.isFinite(v) ? v : null;
 }
 
 /** Whether a symmetry plane square to `axis` can be used: it holds the wind, and is not the ground's own plane. */
-export const symmetryFits = (tn: Pick<TunnelStudy, "wind" | "up" | "ground">, axis: number): boolean => axis !== tn.wind.axis && !(tn.ground !== "none" && axis === tn.up.axis);
+export const symmetryFits = (tn: Pick<TunnelStudy, "wind" | "up" | "ground" | "angle">, axis: number): boolean =>
+  axis !== tn.wind.axis && !(tn.ground !== "none" && axis === tn.up.axis) && Math.abs(windAxes({ wind: tn.wind, up: tn.up, angle: tunnelAngle(tn) }).wind[axis]) < 1e-9;
 /** The plane as the solver takes it, for a model box (mm). */
 export function symmetryPlane(tn: TunnelStudy, lo: readonly number[], hi: readonly number[]): { axis: number; at: number } | undefined {
   const y = tn.symmetry;

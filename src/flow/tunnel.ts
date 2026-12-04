@@ -33,7 +33,46 @@ export interface TunnelSetup {
    * wind's nor, with a ground, up's.
    */
   symmetry?: { axis: number; at: number };
+  /**
+   * The wind turned off its axis (FR-FTUN-001), degrees: `attack` towards up (the wind comes from below the nose),
+   * `slip` towards up × wind (it comes from the side). The tunnel's box stays along the axes: the wind then also
+   * enters and leaves through its side faces. No angle of attack over a ground.
+   */
+  angle?: { attack: number; slip: number };
 }
+
+/** The largest angle of attack or side-slip, degrees: beyond it the wake leaves through the tunnel's side too near the model. */
+export const ANGLE_LIMIT = 45;
+
+const rad = Math.PI / 180;
+/** The angles of a set-up, degrees (0 when none). */
+export const anglesOf = (s: Pick<TunnelSetup, "angle">): { attack: number; slip: number } => ({ attack: s.angle?.attack || 0, slip: s.angle?.slip || 0 });
+
+/**
+ * The wind's own axes (unit vectors in model axes): `wind` the way it blows, `lift` square to it in the plane of
+ * the wind and up, `side` = lift × wind. Without an angle they are the wind axis, up and up × wind.
+ */
+export function windAxes(s: Pick<TunnelSetup, "wind" | "up" | "angle">): { wind: [number, number, number]; lift: [number, number, number]; side: [number, number, number] } {
+  const w0 = unitOf(s.wind), u0 = unitOf(s.up), s0 = cross(u0, w0), { attack, slip } = anglesOf(s);
+  if (!attack && !slip) return { wind: w0, lift: u0, side: s0 };
+  const ca = Math.cos(attack * rad), sa = Math.sin(attack * rad), cb = Math.cos(slip * rad), sb = Math.sin(slip * rad);
+  const wind = [0, 1, 2].map(a => ca * cb * w0[a] + sa * u0[a] + ca * sb * s0[a]) as [number, number, number];
+  const k = wind[0] * u0[0] + wind[1] * u0[1] + wind[2] * u0[2];
+  let lift = [0, 1, 2].map(a => u0[a] - k * wind[a]) as [number, number, number];
+  const n = Math.hypot(lift[0], lift[1], lift[2]) || 1;
+  lift = [lift[0] / n, lift[1] / n, lift[2] / n];
+  return { wind, lift, side: cross(lift, wind) };
+}
+
+/** Why the wind's angles cannot be used with this set-up, or "". */
+export function angleProblem(s: TunnelSetup): "" | "range" | "ground" {
+  const { attack, slip } = anglesOf(s);
+  if (!Number.isFinite(attack) || !Number.isFinite(slip) || Math.abs(attack) > ANGLE_LIMIT || Math.abs(slip) > ANGLE_LIMIT) return "range";
+  return attack && s.ground !== "none" ? "ground" : "";
+}
+
+const cross = (a: readonly number[], b: readonly number[]): [number, number, number] => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+export const unitOf = (d: AxisDir): [number, number, number] => { const v: [number, number, number] = [0, 0, 0]; v[d.axis] = d.sign; return v; };
 
 /** Why a symmetry plane cannot be used with this set-up, or "". */
 export function symmetryProblem(s: TunnelSetup, lo: readonly number[], hi: readonly number[]): "" | "wind" | "ground" | "outside" {
@@ -41,6 +80,8 @@ export function symmetryProblem(s: TunnelSetup, lo: readonly number[], hi: reado
   if (!y) return "";
   if (y.axis === s.wind.axis) return "wind";
   if (y.axis === s.up.axis && s.ground !== "none") return "ground";
+  // a wind that crosses the plane has no mirror image in it
+  if (Math.abs(windAxes(s).wind[y.axis]) > 1e-9) return "wind";
   return y.at < hi[y.axis] - 1e-9 * (hi[y.axis] - lo[y.axis]) ? "" : "outside";
 }
 
@@ -59,9 +100,6 @@ export function clipTris(tris: Float64Array, axis: number, at: number): Float64A
   return new Float64Array(out);
 }
 
-const cross = (a: readonly number[], b: readonly number[]): [number, number, number] => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-export const unitOf = (d: AxisDir): [number, number, number] => { const v: [number, number, number] = [0, 0, 0]; v[d.axis] = d.sign; return v; };
-
 /** Up for a wind: +Z, or +Y when the wind blows along Z. */
 export const defaultUp = (wind: AxisDir): AxisDir => ({ axis: wind.axis === 2 ? 1 : 2, sign: 1 });
 
@@ -75,6 +113,12 @@ export function tunnelBox(lo: readonly number[], hi: readonly number[], s: Tunne
     else if (a === s.up.axis) {
       const under = s.ground === "none" ? s.size.above : 0;
       below = s.up.sign > 0 ? under : s.size.above; above = s.up.sign > 0 ? s.size.above : under;
+    }
+    // a wind at an angle carries the wake towards a side face: that face stands as far off as the wake needs
+    const wa = windAxes(s).wind[a];
+    if (a !== s.wind.axis && Math.abs(wa) > 1e-9 && !(a === s.up.axis && s.ground !== "none")) {
+      if (wa > 0) { above = Math.max(above, s.size.behind * wa); below = Math.max(below, s.size.ahead * wa); }
+      else { below = Math.max(below, -s.size.behind * wa); above = Math.max(above, -s.size.ahead * wa); }
     }
     blo[a] = lo[a] - below * L; bhi[a] = hi[a] + above * L;
     if (s.symmetry?.axis === a) blo[a] = s.symmetry.at;
@@ -117,6 +161,29 @@ export function frontalArea(tris: Float64Array, axis: number, n = 2048): number 
   let count = 0;
   for (let k = 0; k < on.length; k++) count += on[k];
   return count * step * step;
+}
+
+/** Triangles in axes whose third is `dir` (a unit vector): the shadow along `dir` is then the shadow along axis 2. */
+export function turnedTo(tris: Float64Array, dir: readonly number[]): Float64Array {
+  const k = Math.abs(dir[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  let e1 = cross(k, dir);
+  const n = Math.hypot(e1[0], e1[1], e1[2]);
+  e1 = [e1[0] / n, e1[1] / n, e1[2] / n];
+  const e2 = cross(dir, e1), out = new Float64Array(tris.length);
+  for (let i = 0; i < tris.length; i += 3) {
+    const x = tris[i], y = tris[i + 1], z = tris[i + 2];
+    out[i] = x * e1[0] + y * e1[1] + z * e1[2]; out[i + 1] = x * e2[0] + y * e2[1] + z * e2[2]; out[i + 2] = x * dir[0] + y * dir[1] + z * dir[2];
+  }
+  return out;
+}
+
+/** The frontal area and the length along the wind of a model for a set-up's wind (the triangles' units). */
+export function windShadow(tris: Float64Array, s: Pick<TunnelSetup, "wind" | "up" | "angle">, n = 2048): { area: number; length: number } {
+  const { attack, slip } = anglesOf(s);
+  const t = attack || slip ? turnedTo(tris, windAxes(s).wind) : tris, axis = attack || slip ? 2 : s.wind.axis;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = axis; i < t.length; i += 3) { if (t[i] < lo) lo = t[i]; if (t[i] > hi) hi = t[i]; }
+  return { area: frontalArea(t, axis, n), length: hi > lo ? hi - lo : 0 };
 }
 
 export interface TunnelInput extends TunnelSetup {
@@ -190,7 +257,7 @@ export interface TunnelResult {
 const worst = (r: FlowResiduals) => Math.max(r.u, r.v, r.w, r.mass);
 
 /** The tunnel's grid around a model (metres): root cells of `h × 2^splits`, split down to `h` at the model, one size coarser in its wake. */
-export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" | "up" | "ground" | "size" | "grid" | "symmetry">, h: number, splits = inp.grid?.splits ?? TUNNEL_SPLITS): { mesh: FlowMesh; box: { lo: [number, number, number]; hi: [number, number, number] } } {
+export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" | "up" | "ground" | "size" | "grid" | "symmetry" | "angle">, h: number, splits = inp.grid?.splits ?? TUNNEL_SPLITS): { mesh: FlowMesh; box: { lo: [number, number, number]; hi: [number, number, number] } } {
   const mm = 1e-3, G = inp.grid ?? {}, body = new MeshBody(inp.tris), tb = tunnelBox(inp.lo, inp.hi, inp), H = h * (1 << splits);
   const n: [number, number, number] = [0, 0, 0], o: [number, number, number] = [0, 0, 0], top: [number, number, number] = [0, 0, 0];
   for (let a = 0; a < 3; a++) {
@@ -204,9 +271,12 @@ export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" 
   }
   // around the model (three quarters of its length each way: with less the drag of a sphere read 10 % high) and in
   // its wake, two lengths long, cells stay one size above the surface cells
-  const w = inp.wind.axis, L = tb.length * mm, wlo = [0, 0, 0], whi = [0, 0, 0];
-  for (let a = 0; a < 3; a++) { wlo[a] = inp.lo[a] * mm - (G.near ?? 0.75) * L; whi[a] = inp.hi[a] * mm + (G.near ?? 0.75) * L; }
-  if (inp.wind.sign > 0) whi[w] = inp.hi[w] * mm + (G.wake ?? 2) * L; else wlo[w] = inp.lo[w] * mm - (G.wake ?? 2) * L;
+  const L = tb.length * mm, wlo = [0, 0, 0], whi = [0, 0, 0], wd = windAxes(inp).wind, wake = G.wake ?? 2, near = G.near ?? 0.75;
+  for (let a = 0; a < 3; a++) {
+    wlo[a] = inp.lo[a] * mm - near * L; whi[a] = inp.hi[a] * mm + near * L;
+    // the wake runs with the wind, also sideways when the wind blows at an angle
+    if (wd[a] > 0) whi[a] = Math.max(whi[a], inp.hi[a] * mm + wake * L * wd[a]); else if (wd[a] < 0) wlo[a] = Math.min(wlo[a], inp.lo[a] * mm + wake * L * wd[a]);
+  }
   const mesh = buildMesh({ n, h: [H, H, H], o }, {
     fluid: (x, y, z) => !body.inside(x / mm, y / mm, z / mm), outside: true, wallLevel: splits, maxLevel: splits, buffer: G.buffer ?? 2, k: G.k ?? 6,
     refine: (x, y, z, _s, level) => level < splits - 1 && x > wlo[0] && x < whi[0] && y > wlo[1] && y < whi[1] && z > wlo[2] && z < whi[2],
@@ -220,6 +290,7 @@ export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" 
  */
 export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void = () => {}, keep?: (s: FlowSolution) => void): TunnelResult {
   const t0 = performance.now(), mm = 1e-3;
+  if (angleProblem(inp)) throw new Error("E-FL-ANGLE");
   if (symmetryProblem(inp, inp.lo, inp.hi)) throw new Error("E-FL-SYMMETRY");
   on({ stage: "grid" });
   const L = Math.max(inp.hi[0] - inp.lo[0], inp.hi[1] - inp.lo[1], inp.hi[2] - inp.lo[2]) * mm;
@@ -229,20 +300,23 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   for (let k = 0; k < 4 && made.mesh.nc > cap; k++) { h *= Math.cbrt(made.mesh.nc / cap) * 1.05; made = tunnelMesh(inp, h); }
   const g = made.mesh;
   if (!g.nc) throw new Error("E-FL-NOFLUID");
-  const { rho, mu, speed } = inp, wind = unitOf(inp.wind), up = unitOf(inp.up), side = cross(up, wind);
+  const { rho, mu, speed } = inp, axes = windAxes(inp), wind = axes.wind, up = axes.lift, side = axes.side;
   const U: [number, number, number] = [wind[0] * speed, wind[1] * speed, wind[2] * speed];
-  // the box's faces: the wind enters through one and leaves through the opposite one; the ground is a wall (moving
-  // with the wind or not), every other face lets nothing through and holds nothing back
+  // the box's faces: the wind enters through the faces it blows into and leaves through the ones it blows out of
+  // (with no angle: one each); the ground is a wall (moving with the wind or not), every face the wind runs along
+  // lets nothing through and holds nothing back
   const bc: FlowBc[] = [];
   for (let f = 0; f < 6; f++) {
-    const a = f >> 1, hiSide = f & 1;
-    if (a === inp.wind.axis) bc.push((inp.wind.sign > 0) === !hiSide ? { kind: "inlet", u: U } : { kind: "outlet", p: 0 });
+    const a = f >> 1, hiSide = f & 1, out = hiSide ? wind[a] : -wind[a];
+    if (inp.symmetry?.axis === a && !hiSide) bc.push({ kind: "empty" });
     else if (a === inp.up.axis && inp.ground !== "none" && (inp.up.sign > 0) === !hiSide) bc.push(inp.ground === "moving" ? { kind: "wall", u: U } : { kind: "wall" });
+    else if (out < -1e-9) bc.push({ kind: "inlet", u: U });
+    else if (out > 1e-9) bc.push({ kind: "outlet", p: 0 });
     else bc.push({ kind: "empty" });
   }
   // with a symmetry plane: the shadow of the half that is solved, twice (so a model drawn as its half counts right)
-  const sym = inp.symmetry, wa = inp.wind.axis, frontal = (sym ? 2 * frontalArea(clipTris(inp.tris, sym.axis, sym.at), wa) : frontalArea(inp.tris, wa)) * mm * mm;
-  const area = inp.area ?? frontal, length = inp.length ?? (inp.hi[wa] - inp.lo[wa]) * mm;
+  const sym = inp.symmetry, shadow = windShadow(sym ? clipTris(inp.tris, sym.axis, sym.at) : inp.tris, inp), frontal = (sym ? 2 : 1) * shadow.area * mm * mm;
+  const area = inp.area ?? frontal, length = inp.length ?? shadow.length * mm;
   const re = rho * speed * length / mu, turbulent = re > RE_TUNNEL_TURBULENT;
   const tol = inp.tol ?? TUNNEL_TOL, of = inp.iterations ?? TUNNEL_ITERATIONS, history: number[] = [];
   let first = 0;
@@ -302,7 +376,8 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   const q = 0.5 * rho * speed * speed, qa = q * area || 1;
   let maxSpeed = 0;
   for (let c = 0; c < g.nc; c++) if (g.share[c] >= 0.25) maxSpeed = Math.max(maxSpeed, Math.hypot(s.u[c], s.v[c], s.w[c]));
-  const section = [0, 1, 2].filter(a => a !== wa).reduce((p, a) => p * (made.box.hi[a] - made.box.lo[a]) * mm, 1);
+  // the tunnel's section as the wind sees it: each pair of faces counts by how squarely the wind meets it
+  const bs = [0, 1, 2].map(a => (made.box.hi[a] - made.box.lo[a]) * mm), section = Math.abs(wind[0]) * bs[1] * bs[2] + Math.abs(wind[1]) * bs[0] * bs[2] + Math.abs(wind[2]) * bs[0] * bs[1];
   const drag = dot(force, wind), lift = dot(force, up), sideF = dot(force, side);
   return {
     force, pressure: l.pressure, friction: l.friction, moment: l.moment, drag, lift, side: sideF,
