@@ -1277,6 +1277,12 @@ try {
     await pg.click("#help [data-tab=keys]");
     const keysShown = await pg.evaluate(() => !document.querySelector("#hp-keys").hidden && document.querySelector("#hp-keys").textContent.includes("Ctrl+["));
     const leftHelp = await untranslated();
+    // Help search (app UX list ST4): a word finds lines across the tabs; a result opens its tab.
+    await pg.fill("#help-q", "Ctrl");
+    const hs = await pg.evaluate(() => ({ n: document.querySelectorAll("#help-found [data-go]").length, tabsHidden: document.querySelector("#help .help-tabs").hidden, said: document.querySelector("#help-n").textContent }));
+    await pg.click("#help-found [data-go]");
+    const hsGo = await pg.evaluate(() => ({ q: document.querySelector("#help-q").value, open: [...document.querySelectorAll("#help .help-page:not(.help-found)")].filter(p => !p.hidden).length, found: !document.querySelector("#help-found").hidden }));
+    check(hs.n > 0 && hs.tabsHidden && /\d/.test(hs.said) && hsGo.q === "" && hsGo.open === 1 && !hsGo.found, `help: search finds lines across the tabs and a result opens its tab (${JSON.stringify([hs, hsGo])})`);
     // About / Credits: the open-source list comes from the build's credits.json, licence texts ship alongside.
     await pg.click("#help [data-tab=about]");
     await pg.waitForFunction(() => document.querySelectorAll("#hp-about [data-credits-table] tr").length > 1, null, { timeout: 5000 }).catch(() => {});

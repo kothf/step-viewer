@@ -59,12 +59,12 @@ export class VaultMenu {
       const folders = fsa ? await vaultFolders() : [];
       const names = await p.browserVaults();
       return [
-        { head: t("Vault in a folder on this computer") },
+        { head: t("On this computer") },
         { id: "new-dir", label: t("New vault in a folder…"), on: fsa, title: why ?? t("Pick a folder: the vault's files and all their versions are kept there") },
         { id: "open-dir", label: t("Open vault folder…"), on: fsa, title: why },
         ...folders.map((f): Item => ({ id: `folder:${f.key}`, label: f.name, name: true, title: t("Open the vault in this folder") })),
         "-",
-        { head: t("Vaults in this browser") },
+        { head: t("In this browser") },
         ...names.map((n): Item => ({ id: `ws:${n}`, label: n, name: true })),
         { id: "new-ws", label: t("New browser vault…"), title: t("Kept in this browser's own storage; Export ZIP makes a backup") },
         { id: "import", label: t("Import vault ZIP…"), title: t("A vault backup (Export ZIP) becomes a vault in this browser") },
