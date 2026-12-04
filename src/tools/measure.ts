@@ -14,6 +14,8 @@ export interface Entity {
   edge?: EdgeInfo;
   face?: FaceInfo;
   normal?: THREE.Vector3;
+  /** A point found by a quadrant snap: named so, not "Vertex". */
+  quadrant?: boolean;
 }
 
 export type MeasureType =
@@ -64,7 +66,7 @@ let seq = 0;
 const newId = () => `${Date.now().toString(36)}${(seq++).toString(36)}`;
 
 export function entityFromSnap(s: Snap): Entity {
-  if (s.kind === "vertex" || s.kind === "quadrant" || s.kind === "intersection") return { kind: "point", point: s.point, part: s.part, edge: s.edge };
+  if (s.kind === "vertex" || s.kind === "quadrant" || s.kind === "intersection") return { kind: "point", point: s.point, part: s.part, edge: s.edge, ...(s.kind === "quadrant" ? { quadrant: true } : {}) };
   if (s.kind === "onCap") return { kind: "point", point: s.point, part: s.part, normal: s.normal };
   if (s.kind === "onFace" || s.kind === "faceCenter") return { kind: "face", point: s.point, part: s.part, face: s.face, normal: s.normal };
   return { kind: "edge", point: s.point, part: s.part, edge: s.edge };
@@ -88,7 +90,7 @@ export function tx(s: string): string {
 }
 
 export function describeEntity(e: Entity) {
-  if (e.kind === "point") return e.normal ? "Section point" : "Vertex";
+  if (e.kind === "point") return e.normal ? "Section point" : e.quadrant ? "Quadrant point" : "Vertex";
   if (e.kind === "edge") {
     const ed = e.edge!;
     const what = ed.type === "line" ? "Line edge" : ed.type === "circle" ? `Circle R${fmtLen(ed.radius!)}` : ed.type === "arc" ? `Arc R${fmtLen(ed.radius!)}` : "Curve edge";
@@ -645,7 +647,7 @@ export function smartBody(v: Viewer, part: Part, color: string): Measurement {
 function smartSingle(v: Viewer, e: Entity, color: string): Measurement {
   const desc = describeEntity(e);
   if (e.kind === "point") {
-    return smart(base("smart", 0, color, [e.point], [], e.point), "Vertex", 0, "pos", [["Point", "pos", v3(e.point)]]);
+    return smart(base("smart", 0, color, [e.point], [], e.point), e.quadrant ? "Quadrant point" : "Vertex", 0, "pos", [["Point", "pos", v3(e.point)]]);
   }
   const c = circleOf(v, e);
   if (e.kind === "edge") {

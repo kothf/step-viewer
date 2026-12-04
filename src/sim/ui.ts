@@ -484,6 +484,14 @@ export class SimController {
       const el = e.target as HTMLElement;
       // the flow Opening panel: Enter in a field takes the typed value and accepts, Esc cancels (as its ✓ and ✕ say)
       if (this.mode === "flow" && (e.key === "Enter" || e.key === "Escape") && !e.altKey && !e.ctrlKey && !e.metaKey && (el instanceof HTMLInputElement || (el instanceof HTMLSelectElement && e.key === "Escape")) && this.flow.panelKey(e, el)) { e.preventDefault(); e.stopPropagation(); return; }
+      // any other item's panel: Enter in a field takes the typed value and accepts, as ✓ (walkthrough WT5), Esc cancels
+      if (this.mode !== "flow" && this.edit && (e.key === "Enter" || e.key === "Escape") && !e.altKey && !e.ctrlKey && !e.metaKey && el instanceof HTMLInputElement) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.key === "Escape") { this.cancel(); return; }
+        if (el.type === "text" && el.value !== el.defaultValue) { this.tabbed = el; this.panelChange(el); this.tabbed = null; }
+        this.ok();
+        return;
+      }
       if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey || !(el instanceof HTMLInputElement) || el.type !== "text" || el.value === el.defaultValue) return;
       const attr = el.dataset.n != null ? "n" : el.dataset.q != null ? "q" : el.dataset.k != null ? "k" : null;
       if (!attr) return;
@@ -1107,6 +1115,13 @@ export class SimController {
     const doc = this.host.doc();
     if (!doc) return;
     if (!this.host.idle()) { toast(t("Finish the open command first.")); return; }
+    // Another command while an item's panel is open: the item is kept as it stands (as ✓ would), never
+    // dropped without a word; one that is not ready says why and its panel stays.
+    if (this.edit && c !== "stop") {
+      const e = this.edit, picked = pickCount(e.draft) > 0 || (e.draft as { faces2?: string[] }).faces2?.length;
+      if (e.isNew && !picked && !this.unpicked(e.draft) && e.draft.type !== "gravity" && e.draft.type !== "centrifugal") this.cancel();
+      else { this.ok(); if (this.edit) return; }
+    }
     this.host.showTab();
     if (c === "mode-structural" || c === "mode-thermal" || c === "mode-flow") { this.setMode(c === "mode-thermal" ? "thermal" : c === "mode-flow" ? "flow" : "structural"); return; }
     if (c === "newflow") { this.newStudy("flow"); return; }
@@ -1606,7 +1621,8 @@ export class SimController {
     if (!(await this.built())) return;
     const doc = this.host.doc(), st = this.study();
     if (!doc || !st || this.running) return;
-    if (this.edit) { toast(t("Finish the open command first.")); return; }
+    // Solve with a panel open takes the panel as it stands (as ✓ would); a panel that is not ready says why and stays.
+    if (this.edit) { this.ok(); if (this.edit) return; }
     if (st.kind === "flow") return;
     if (st.kind === "thermal") { await this.solveThermal(doc, st); return; }
     const m = this.matOf(doc), asm = this.host.asm();

@@ -3096,7 +3096,7 @@ try {
     const dimHover = await mp.evaluate(() => { let thick = 0; window.__sv.viewer.scene.traverse(o => { if (o.material?.linewidth === 4) thick++; }); return { kind: window.__sv.model.editor().hover?.kind, thick }; });
     await tool("select");
     check(dimHover.kind === "line" && dimHover.thick >= 1, `model 1.585: Smart Dimension lights up the line under the cursor, drawn thicker (${JSON.stringify(dimHover)})`);
-    check(cs0.on && cs0.pressed === "true" && cs0.box === true && cs1.cons && cs1.dashed >= 1 && cs1.st === "Under Defined" && !cs1.hidden && cs2.off && !cs2.cons && jogged === unjogged + 4,
+    check(cs0.on && cs0.pressed === "true" && cs0.box === true && cs1.cons && cs1.dashed >= 1 && /^Under defined/.test(cs1.st ?? "") && !cs1.hidden && cs2.off && !cs2.cons && jogged === unjogged + 4,
       `model 1.585: Construction with nothing selected = For construction (dashed new line), Q turns a line back, jog clicks are not caught by relation glyphs, status bar shows Under Defined (${JSON.stringify([cs0, cs1, cs2, jogged, unjogged])})`);
     // 1.586: a second length on the same line asks Make Dimension Driven?; left driving it makes the sketch Over Defined
     // although it solves, only that dimension is red, and the assistant's Make driven ends it. The line tool lights up

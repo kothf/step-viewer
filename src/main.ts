@@ -302,6 +302,7 @@ const asm = new AsmController({
   selectLeftTab: tab => showLeftTab(tab),
   leaveOthers: () => { docs?.before3d(); ++loadToken; modeller.close(); },
   measureTool: () => state.tool,
+  picking: on => { if (on && state.selection) handlePick(null); updateHint(); },
   opened: label => docs?.opened("asm", label),
   openParts: () => (docs?.tabs ?? []).filter(x => x.kind === "part" && x.state).map(x => { const st = x.state as PartTab; return { doc: st.store.doc, fileName: st.fileName || `${st.store.doc.name}.mcadprt` }; }),
   // Edit part in place: the part takes over the assembly's tab, and Return to assembly takes it back.
@@ -2141,6 +2142,7 @@ function updateHint() {
   // tools the user picked on purpose (they count picks and end with Esc).
   if (state.tool === "select") {
     h.hidden = true;
+    if (asm.active && asm.picking) { st.textContent = asm.pickHint(); return; }
     const probe = sim.probeHint();
     st.innerHTML = !viewer.parts.length ? "" : probe ? `<b>${t("Probe")}</b>: ${probe} · ${t("Esc to end")}` : thermal.active() && !state.selection
       ? `<b>${t("Thermal map")}</b>: ${t("hover a part for its temperature; double-click it to show it alone")} · ${t("a click measures as usual")}`
