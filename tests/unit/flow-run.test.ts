@@ -93,6 +93,10 @@ test("heat in the flow: the walls' watts warm the water by P / (ρ cp Q); walls 
   assert.ok(b.converged && b.heat && b.heat.walls > 0 && Math.abs(b.heat.carried / b.heat.walls - 1) < 0.01);
   // Graetz: Nu about 5.9 over this length, so the water leaves at 60 − 40·exp(−Nu k π L / (ρ cp Q)) = 34.5 °C
   assert.ok(Math.abs(b.openings[1].t! - 34.5) < 1 && b.heat.tmax <= 60.001 && b.heat.tmin > 19.4, `${b.heat.tmin} to ${b.heat.tmax}`);
+  // forty times the flow (Reynolds 2,000): the water never gets warmer than the walls (cut cells read 61.9 °C)
+  const f = runFlow({ ...base, openings: [{ type: "flow", value: 40 * Q }, { type: "pressure", value: 0 }], heat: { cp, k, inlet: 20, walls: { kind: "temp", T: 60 } } });
+  console.log(`warm walls, fast: ${f.heat?.tmin} to ${f.heat?.tmax}, walls ${f.heat?.walls.toFixed(2)} W, carried ${f.heat?.carried.toFixed(2)} W, ${f.iterations} iterations`);
+  assert.ok(f.heat && f.heat.tmax <= 60.001 && f.heat.tmin > 19.99 && Math.abs(f.heat.carried / f.heat.walls - 1) < 0.02, JSON.stringify(f.heat));
   // the same flow drawn out of the outlet (a given outflow) instead: the fluid leaves with its own temperature
   const c = runFlow({ ...base, openings: [{ type: "pressure", value: 0 }, { type: "flow", out: true, value: Q }], heat: { cp, k, inlet: 20, walls: { kind: "power", P } } });
   assert.ok(c.converged && Math.abs((c.openings[1].t! - 20) / rise - 1) < 0.02, `drawn out at ${c.openings[1].t}`);

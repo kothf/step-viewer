@@ -1,5 +1,5 @@
 // Flow analysis: a study's solve (`runFlow`) on a tube of triangles, to see how it settles.
-// node bench/run.mjs bench/flowtube.bench.ts   (TUBE_R bore radius mm, TUBE_L length, TUBE_Q L/min, TUBE_LEVEL, TUBE_MU, TUBE_RHO, TUBE_IT)
+// node bench/run.mjs bench/flowtube.bench.ts   (TUBE_R bore radius mm, TUBE_L length, TUBE_Q L/min, TUBE_LEVEL, TUBE_MU, TUBE_RHO, TUBE_IT, TUBE_HEAT = wall temperature °C)
 import { lidAt } from "../src/flow/lids";
 import { runFlow } from "../src/flow/run";
 import { setFlowKernel } from "../src/flow/team";
@@ -21,7 +21,7 @@ for (let i = 0; i < n; i++) {
 const tris = Float64Array.from(t), face = Int32Array.from(f), size = Math.hypot(2 * R, 2 * R, L);
 const top = lidAt(tris, face, 3, [(r + R) / 2, 0, L], size)!, bottom = lidAt(tris, face, 2, [(r + R) / 2, 0, 0], size)!;
 const Q = env("TUBE_Q", 2) * 1e-3 / 60, rho = env("TUBE_RHO", 998.2), mu = env("TUBE_MU", 1.002e-3);
-const res = runFlow({ tris, lo: [-R, -R, 0], hi: [R, R, L], lids: [top, bottom], openings: [{ type: "flow", value: Q }, { type: "pressure", value: 0 }], rho, mu, level: env("TUBE_LEVEL", 4), iterations: env("TUBE_IT", 1500), tune: JSON.parse(process.env.TUBE_TUNE ?? "{}") },
+const res = runFlow({ tris, lo: [-R, -R, 0], hi: [R, R, L], lids: [top, bottom], openings: [{ type: "flow", value: Q }, { type: "pressure", value: 0 }], rho, mu, level: env("TUBE_LEVEL", 4), heat: process.env.TUBE_HEAT ? { cp: 4182, k: 0.598, beta: 2.1e-4, inlet: 20, walls: { kind: "temp", T: env("TUBE_HEAT", 60) } } : undefined, iterations: env("TUBE_IT", 1500), tune: JSON.parse(process.env.TUBE_TUNE ?? "{}") },
   p => { if (p.stage === "solve" && (p.iteration < 10 || p.iteration % 25 === 0)) console.log(`${p.iteration} ${p.residual.toExponential(2)}`); });
 console.log(JSON.stringify({ ...res, history: undefined }));
 console.log(`Poiseuille ${(8 * mu * L * 1e-3 * Q / (Math.PI * (r * 1e-3) ** 4)).toFixed(4)} Pa`);

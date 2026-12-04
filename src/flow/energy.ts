@@ -34,7 +34,8 @@ export interface HeatResult {
 }
 
 /** Cells less full than this take what flows in at its upwind value: second-order face values there sent temperatures past the wall's. */
-const SMALL = 0.5;
+/** Second-order convection of heat only between whole cells: in cut cells its correction took the fluid past the wall's temperature (a tube at 60 °C read 61.9). */
+const WHOLE = 0.999;
 
 type Grad = (phi: Float64Array, fixed: Float64Array | null, wall: number | undefined, out: Float64Array) => void;
 
@@ -72,7 +73,7 @@ export class Energy {
       const ao = D + Math.max(-F, 0), an = D + Math.max(F, 0);
       aN[fso[f]] = ao; aN[fsn[f]] = an; aP[o] += ao; aP[n] += an;
       let e = 0;
-      if (blend && m.share[o] >= SMALL && m.share[n] >= SMALL) {
+      if (blend && m.share[o] >= WHOLE && m.share[n] >= WHOLE) {
         // second order by deferred correction: linear upwind less upwind, kept between the two cells' values
         const up = F >= 0 ? o : n, dn = F >= 0 ? n : o, r = F >= 0 ? fro : frn;
         let d = g[3 * up] * r[3 * f] + g[3 * up + 1] * r[3 * f + 1] + g[3 * up + 2] * r[3 * f + 2];
