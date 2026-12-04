@@ -20864,6 +20864,19 @@ try {
     await fp.mouse.click(p2[0], p2[1]);
     await fp.waitForSelector("#sim-pm .pm-ok");
     const kind2 = await fp.evaluate(() => document.querySelector('#sim-pm [data-k="okind"]').value);
+    // flow 1.831: fans and grilles are kinds of opening, on the bar and in the panel
+    const fanUi = await fp.evaluate(() => ({ kinds: [...document.querySelector('#sim-pm [data-k="okind"]').options].map(o => o.value), bar: ["fanin", "vent"].map(k => !!document.querySelector(`#sim-tools [data-s="${k}"]`)) }));
+    await fp.selectOption('#sim-pm [data-k="okind"]', "fanin");
+    await fp.waitForSelector('#sim-pm [data-k="ofan"]');
+    await fp.click("#sim-pm .pm-ok");
+    const fanBad = await fp.evaluate(() => document.querySelector('#sim-pm [data-v="ovalbad"]')?.textContent ?? "");
+    await fp.selectOption('#sim-pm [data-k="okind"]', "vent");
+    await fp.waitForFunction(() => document.querySelector('#sim-pm [data-k="oval"]')?.value === "50 %");
+    const ventK = await fp.evaluate(() => document.querySelector('#sim-pm [data-v="oventk"]')?.textContent ?? "");
+    await fp.selectOption('#sim-pm [data-k="okind"]', "pressure");
+    await fp.waitForFunction(() => !document.querySelector('#sim-pm [data-v="oventk"]'));
+    check(["fanin", "fanout", "vent"].every(k => fanUi.kinds.includes(k)) && fanUi.bar.every(Boolean) && /highest pressure/.test(fanBad) && /K = /.test(ventK),
+      `flow 1.831: an opening can be a fan (its two numbers are asked for) or a grille (half open, with its loss coefficient) (${JSON.stringify({ fanUi, fanBad, ventK })})`);
     await fp.click("#sim-pm .pm-ok");
     const shut = await checked(), vol = Math.PI * 100 * 80 * 1e-9;
     const ui2 = await fp.evaluate(() => ({ line: document.querySelector('#sim-tree [data-v="region"]')?.dataset.state, rows: [...document.querySelectorAll("#sim-tree .sim-openings .sim-row")].length, solve: document.querySelector('#sim-tools [data-s="solve"]')?.dataset.why ?? "", region: document.querySelector('#sim-tools [data-s="region"]')?.disabled }));

@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.831.0] - 2026-12-04
+
+### Added
+
+- Flow analysis: **fans and grilles**. An opening of an internal flow study can now be a *Fan* (blowing in or drawing out) or a *Grille* (a vent open to the air around). A fan takes the two numbers of its data sheet, the highest pressure and the free flow; between them its pressure falls in a straight line, and the solve finds the flow where that line meets what the model resists with. A grille takes how much of it is open in per cent (or its loss coefficient, typed as `K 4`) and takes that many dynamic pressures from the flow passing it. The results table says what the fan adds and what the grille takes. Both are on the Simulation bar (*Fan*, *Grille*) and in the opening panel's *Type* list.
+
+### Fixed
+
+- Flow analysis: fluid coming **in** through an opening held at a pressure could run away to nonsense when the opening's plane cut the grid cells in half (a study with two pressures, the higher at such an opening). The distance from a cell to its opening is now taken from the middle of the cell's fluid.
+
 ## [1.830.0] - 2026-12-04
 
 ### Changed
@@ -5719,7 +5729,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.830.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.831.0...HEAD
+[1.831.0]: https://github.com/kothf/step-viewer/compare/v1.830.0...v1.831.0
 [1.830.0]: https://github.com/kothf/step-viewer/compare/v1.829.0...v1.830.0
 [1.829.0]: https://github.com/kothf/step-viewer/compare/v1.828.0...v1.829.0
 [1.828.0]: https://github.com/kothf/step-viewer/compare/v1.827.0...v1.828.0
