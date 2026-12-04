@@ -3125,7 +3125,7 @@ try {
     await mp.waitForTimeout(150);
     const ov1 = await mp.evaluate(() => ({ over: window.__sv.model.editor().info.over.length, bad: document.querySelectorAll(".sk-dim.bad").length, st: document.getElementById("st-skdef")?.textContent, driven: window.__sv.model.editor().sk.dims.filter(d => d.driven).length }));
     for (let k = 0; k < 3; k++) { await mp.keyboard.press("Control+z"); await mp.waitForTimeout(80); }
-    check(lineHover === "point" && /Make Dimension Driven\?/.test(askTxt) && ov0.status === "ok" && ov0.over === 1 && ov0.bad === 1 && ov0.st === "Over Defined" && ov0.fix && ov1.over === 0 && ov1.bad === 0 && ov1.st !== "Over Defined" && ov1.driven >= 1,
+    check(lineHover === "point" && /Make Dimension Driven\?/.test(askTxt) && ov0.status === "ok" && ov0.over === 1 && ov0.bad === 1 && ov0.st === "Over defined" && ov0.fix && ov1.over === 0 && ov1.bad === 0 && ov1.st !== "Over defined" && ov1.driven >= 1,
       `model 1.586: line tool lights the end point, a redundant dimension asks Make Dimension Driven?, left driving it is Over Defined with only it red, Make driven ends it (${JSON.stringify([lineHover, askTxt.slice(0, 40), ov0, ov1])})`);
     // 1.590: the selected line's sizes in the panel (typing a length moves its end, an angle its horizontal
     // relation forbids is refused and changes nothing), closed regions shaded and open ends marked.
