@@ -8,7 +8,8 @@ import { modelRegion } from "./region";
 import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
-import { fieldOf, planeSlice, streamlines, type FlowField } from "./plots";
+import { runTunnel, type TunnelInput, type TunnelResult } from "./tunnel";
+import { fieldOf, planeSlice, streamlines, type FlowField, type FlowSolution } from "./plots";
 
 /** The fluid region of a model (triangles and box in mm) closed by lids; `h` = root cell size in m. */
 export interface RegionRequest { id: number; type: "region"; tris: Float64Array; lo: number[]; hi: number[]; lids: LidLoop[]; h: number }
@@ -19,10 +20,10 @@ export interface RegionRequest { id: number; type: "region"; tris: Float64Array;
 export interface RegionReply { id: number; region: { volume: number; lidArea: number[]; leak: Float32Array | null; pockets: number; pocketVolume: number; n: number; h: number; cells: Float32Array; ms: number } }
 
 /** One solve of a study (`runFlow`); progress comes back at most ten times a second. */
-export interface SolveRequest { id: number; type: "solve"; input: FlowRunInput }
+export type SolveRequest = { id: number; type: "solve"; input: FlowRunInput } | { id: number; type: "tunnel"; input: TunnelInput };
 export interface SolveProgress { id: number; progress: FlowProgress }
 /** `box` = the fluid cells' box in mm (where a cut plane can go), `range` = highest speed and the pressures' range (the plots' scale). */
-export interface SolveReply { id: number; result: FlowRunResult; threads: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number } }
+export interface SolveReply { id: number; result: FlowRunResult | TunnelResult; threads: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number } }
 
 /**
  * Plots of the solve `of` (the worker keeps the last one's fields): a cut plane square to `axis` at `at` mm, or
@@ -71,13 +72,14 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
       return;
     }
     await ready;
-    if (r.type === "solve") {
+    if (r.type === "solve" || r.type === "tunnel") {
       let last = 0;
       kept = null;
-      const result = runFlow(r.input, p => {
+      const on = (p: FlowProgress) => {
         const now = performance.now();
         if (p.stage === "grid" || now - last >= 100) { last = now; post({ id: r.id, progress: p }); }
-      }, sol => { kept = { id: r.id, field: fieldOf(sol) }; });
+      }, keep = (sol: FlowSolution) => { kept = { id: r.id, field: fieldOf(sol) }; };
+      const result = r.type === "tunnel" ? runTunnel(r.input, on, keep) : runFlow(r.input, on, keep);
       const kb = kept as { id: number; field: FlowField } | null, mm = 1e3;
       post({ id: r.id, result, threads: threadStats().helpers + 1, box: kb && kb.id === r.id ? { lo: kb.field.box.lo.map(v => v * mm), hi: kb.field.box.hi.map(v => v * mm) } : { lo: [0, 0, 0], hi: [0, 0, 0] }, range: kb ? { v: kb.field.top, pmin: kb.field.pmin, pmax: kb.field.pmax } : { v: 0, pmin: 0, pmax: 0 } });
       return;

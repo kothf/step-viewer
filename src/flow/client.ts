@@ -3,6 +3,7 @@
 import FlowWorker from "./flow.worker?worker";
 import type { FlowReply, RegionReply, RegionRequest, SliceReply, StreamReply } from "./flow.worker";
 import type { FlowProgress, FlowRunInput, FlowRunResult } from "./run";
+import type { TunnelInput, TunnelResult } from "./tunnel";
 import { threadsFor } from "../sim/client";
 
 /** The message of a solve the user stopped. */
@@ -50,6 +51,15 @@ export class FlowClient {
 
   /** Solves a study in a worker of its own, on all the cores (`?simthreads=<n>` = that many). */
   solve(input: FlowRunInput, onProgress: (p: FlowProgress) => void): Promise<FlowRunResult> {
+    return this.run({ type: "solve", input }, onProgress) as Promise<FlowRunResult>;
+  }
+
+  /** Blows the wind over a model (`runTunnel`), in the same worker and with the same progress as `solve`. */
+  tunnel(input: TunnelInput, onProgress: (p: FlowProgress) => void): Promise<TunnelResult> {
+    return this.run({ type: "tunnel", input }, onProgress) as Promise<TunnelResult>;
+  }
+
+  private run(q: { type: "solve"; input: FlowRunInput } | { type: "tunnel"; input: TunnelInput }, onProgress: (p: FlowProgress) => void): Promise<FlowRunResult | TunnelResult> {
     if (this.job) return Promise.reject(new Error("E-FL-BUSY"));
     let w = this.solver;
     if (!w) {
@@ -77,7 +87,7 @@ export class FlowClient {
         else if ("result" in m) { this.threads = m.threads; this.solved = { id, box: m.box, range: m.range }; resolve(m.result); }
       };
       worker.onerror = e => { this.dropPlots(); if (this.job?.id !== id) return; end(); this.solver?.terminate(); this.solver = null; reject(new Error(e.message)); };
-      worker.postMessage({ id, type: "solve", input });
+      worker.postMessage({ id, ...q });
     });
   }
 
