@@ -126,6 +126,49 @@ await idle(pg);
 const fresh = await pg.evaluate(() => ({ note: document.querySelector('#sim-tree [data-v="flowstale"]')?.textContent ?? "", level: window.__sv.sim.state().flow.level, stale: window.__sv.sim.state().flow.result?.stale }));
 check("FL-10", stale.level === 3 && stale.stale && /Out of date/.test(stale.note) && fresh.level === 4 && fresh.stale === false && !fresh.note, "Grid level 3: the results say they are out of date; undo: current again", { stale, fresh }, img10);
 
+// FL-11: the solved study shows its plots: a cut plane coloured by speed, streamlines from the inlet, and a panel with the scale.
+const plot = () => pg.evaluate(() => { const p = window.__sv.sim.state().flow.plot, lg = document.querySelector("#sim-legend"); let inScene = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.flow === "slice" || o.userData.flow === "streams") inScene++; }); return { ...p, inScene, legend: !lg.hidden, min: lg.querySelector("[data-v=min]")?.textContent, max: lg.querySelector("[data-v=max]")?.textContent, at: lg.querySelector("[data-v=fat]")?.textContent, text: lg.innerText, results: document.querySelector('#sim-tools [data-s="results"]')?.getAttribute("aria-pressed") ?? document.querySelector('#sim-tools [data-s="results"]')?.className }; });
+await pg.waitForFunction(() => { const p = window.__sv.sim.state().flow.plot; return p.shown.includes("slice") && p.shown.includes("streams"); }, null, { timeout: 20000 });
+const p11 = await plot();
+await pg.evaluate(() => { const v = window.__sv.viewer.getView(); window.__sv.viewer.setView({ ...v, p: [v.t[0] + 90, v.t[1] - 120, v.t[2] + 70] }, false); });
+await pg.waitForTimeout(400);
+check("FL-11", p11.legend && p11.shown.includes("slice") && p11.shown.includes("streams") && p11.inScene === 2 && p11.lines >= 8 && p11.slice.n > 100 && p11.slice.vmax > 0.03 && p11.slice.vmax <= p11.range.v * 1.5 + 1e-9 && p11.min === "0" && Number(p11.max) > 0.03 && /mm/.test(p11.at ?? ""),
+  "After the solve the view shows a cut plane through the tube coloured by speed and streamlines from the inlet; the panel has the scale in m/s", { lines: p11.lines, slice: p11.slice, range: p11.range, min: p11.min, max: p11.max, at: p11.at, text: p11.text }, await snap(pg, "flow-plots"));
+
+// FL-12: the slider moves the plane, the axis turns it, Pressure recolours it.
+const pos = pg.locator('#sim-legend [data-k="fpos"]');
+await pos.focus();
+for (let i = 0; i < 20; i++) await pg.keyboard.press("ArrowRight");
+await pg.waitForFunction(a => { const s = window.__sv.sim.state().flow.plot.slice; return s && Math.abs(s.at - a) > 1e-6; }, p11.slice.at, { timeout: 10000 });
+const moved = await plot();
+const focusKept = await pg.evaluate(() => document.activeElement?.dataset?.k === "fpos");
+await pg.selectOption('#sim-legend [data-k="faxis"]', String((p11.slice.axis + 1) % 3));
+await pg.waitForFunction(a => window.__sv.sim.state().flow.plot.slice?.axis === a, (p11.slice.axis + 1) % 3, { timeout: 10000 });
+const turned = await plot();
+const img12a = await snap(pg, "flow-plane-across");
+await pg.selectOption('#sim-legend [data-k="fkind"]', "p");
+await pg.waitForTimeout(300);
+const pres = await plot();
+check("FL-12", moved.slice.at > p11.slice.at && focusKept && moved.at !== p11.at && turned.slice.axis === (p11.slice.axis + 1) % 3 && turned.pos === 0.5 && pres.kind === "p" && /Pa/.test(pres.text) && Number(pres.max) > Number(pres.min),
+  "Arrow keys on Position move the plane and keep the focus; another axis turns the plane; Pressure shows the scale in Pa", { from: p11.at, to: moved.at, focusKept, axis: turned.slice.axis, pos: turned.pos, kind: pres.kind, pres: { min: pres.min, max: pres.max } }, img12a);
+await snap(pg, "flow-plane-pressure");
+
+// FL-13: × hides the plots, Results on the bar brings them back; streamlines can be turned off.
+await pg.click('#sim-legend [data-a="fclose"]');
+await pg.waitForTimeout(300);
+const hid = await plot();
+await pg.click('#sim-tools [data-s="results"]');
+await pg.waitForFunction(() => window.__sv.sim.state().flow.plot.shown.includes("slice"), null, { timeout: 10000 });
+await pg.uncheck('#sim-legend [data-k="fstreams"]');
+await pg.waitForTimeout(300);
+const noLines = await plot();
+await pg.check('#sim-legend [data-k="fstreams"]');
+await pg.selectOption('#sim-legend [data-k="fkind"]', "speed");
+await pg.waitForTimeout(300);
+const again = await plot();
+check("FL-13", !hid.legend && hid.shown.length === 0 && !hid.on && noLines.legend && noLines.shown.includes("slice") && !noLines.shown.includes("streams") && again.shown.includes("streams"),
+  "× hides the plots and the panel; Results brings them back; Streamlines unticked leaves the plane alone", { hid: hid.shown, noLines: noLines.shown, again: again.shown }, await snap(pg, "flow-plots-back"));
+
 // FL-8: the fluid changed to air; undo brings water back; deleting the outlet opens the region again.
 await pg.selectOption('#sim-tree [data-k="fluid"]', "Air");
 await idle(pg);

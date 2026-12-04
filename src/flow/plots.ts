@@ -1,0 +1,157 @@
+// Flow analysis (docs/FRS-flow.md, FL1, FR-FRES-010/011): what the plots of a solved study are made of. A cut plane
+// is a grid of speeds and pressures sampled from the cells; a streamline is a path that follows the velocity from a
+// seed point. Pure: the worker calls it on the solution it keeps, the tests on small cases.
+import { cellAt, type FlowMesh } from "./mesh";
+import { gradient } from "./solve";
+
+/** The fields of a finished solve on their grid (SI units). */
+export interface FlowSolution { mesh: FlowMesh; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array }
+
+/** A solution with the cell gradients its samples use. */
+export interface FlowField extends FlowSolution { g: [Float64Array, Float64Array, Float64Array, Float64Array]; /** Lowest and highest of each field over a cell and its neighbours (8 per cell): a sample never leaves them. */ lim: Float64Array; top: number; pmin: number; pmax: number; box: { lo: [number, number, number]; hi: [number, number, number] } }
+
+/** Blue, cyan, green, yellow, red (the colour scale of the other analyses). */
+export const FLOW_RAMP: readonly (readonly [number, number, number])[] = [[0.11, 0.3, 0.85], [0.1, 0.75, 0.85], [0.25, 0.75, 0.3], [0.95, 0.85, 0.2], [0.88, 0.2, 0.15]];
+/** Writes the colour of x (0..1) into out[o..o+2]. */
+export function rampColor(x: number, out: Float32Array | Uint8ClampedArray | number[], o = 0, scale = 1) {
+  const s = Math.min(1, Math.max(0, Number.isFinite(x) ? x : 0)) * (FLOW_RAMP.length - 1), i = Math.min(FLOW_RAMP.length - 2, Math.floor(s)), f = s - i;
+  for (let k = 0; k < 3; k++) out[o + k] = (FLOW_RAMP[i][k] + (FLOW_RAMP[i + 1][k] - FLOW_RAMP[i][k]) * f) * scale;
+}
+
+/** Gradients, the highest speed and the pressure range (cells at least a quarter full) and the box of the fluid cells. */
+export function fieldOf(s: FlowSolution): FlowField {
+  const m = s.mesh, g = [0, 1, 2, 3].map(() => new Float64Array(3 * m.nc)) as FlowField["g"];
+  gradient(m, s.u, null, 0, g[0]); gradient(m, s.v, null, 0, g[1]); gradient(m, s.w, null, 0, g[2]);
+  gradient(m, s.p, null, undefined, g[3]);
+  let top = 0, pmin = Infinity, pmax = -Infinity;
+  const lo: [number, number, number] = [Infinity, Infinity, Infinity], hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (let c = 0; c < m.nc; c++) {
+    if (m.share[c] >= 0.25) { top = Math.max(top, Math.hypot(s.u[c], s.v[c], s.w[c])); pmin = Math.min(pmin, s.p[c]); pmax = Math.max(pmax, s.p[c]); }
+    for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], m.cx[3 * c + a] - m.cs[3 * c + a] / 2); hi[a] = Math.max(hi[a], m.cx[3 * c + a] + m.cs[3 * c + a] / 2); }
+  }
+  if (!(pmin <= pmax)) pmin = pmax = 0;
+  const lim = new Float64Array(8 * m.nc), F = [s.u, s.v, s.w, s.p];
+  for (let c = 0; c < m.nc; c++) for (let k = 0; k < 4; k++) {
+    let a = F[k][c], b = a;
+    for (let q = m.ptr[c]; q < m.ptr[c + 1]; q++) { const v = F[k][m.adj[q]]; if (v < a) a = v; if (v > b) b = v; }
+    // velocities fall to zero at a wall in the cell
+    if (k < 3 && m.wallA[c] > 0) { if (a > 0) a = 0; if (b < 0) b = 0; }
+    lim[8 * c + 2 * k] = a; lim[8 * c + 2 * k + 1] = b;
+  }
+  return { ...s, g, lim, top, pmin, pmax, box: { lo, hi } };
+}
+
+/** The fluid cell at a point; −1 in a solid, also in the solid part of a cell the wall cuts. */
+export function fluidCell(m: FlowMesh, x: number, y: number, z: number): number {
+  const c = cellAt(m, x, y, z);
+  if (c < 0 || !(m.wallA[c] > 0)) return c;
+  const d = (x - m.cx[3 * c]) * m.wallN[3 * c] + (y - m.cx[3 * c + 1]) * m.wallN[3 * c + 1] + (z - m.cx[3 * c + 2]) * m.wallN[3 * c + 2];
+  return d > m.wallD[c] ? -1 : c;
+}
+
+const out4 = [0, 0, 0, 0];
+/** Velocity and pressure at a point of cell c into `o`: the cell's values carried by its gradients, kept between the values of the cell and its neighbours. */
+function at(f: FlowField, c: number, x: number, y: number, z: number, o: number[] = out4) {
+  const m = f.mesh, dx = x - m.cx[3 * c], dy = y - m.cx[3 * c + 1], dz = z - m.cx[3 * c + 2];
+  const F = [f.u, f.v, f.w, f.p];
+  for (let k = 0; k < 4; k++) {
+    const g = f.g[k], v = F[k][c] + g[3 * c] * dx + g[3 * c + 1] * dy + g[3 * c + 2] * dz, a = f.lim[8 * c + 2 * k], b = f.lim[8 * c + 2 * k + 1];
+    o[k] = v < a ? a : v > b ? b : v;
+  }
+  return o;
+}
+
+export interface PlaneSlice {
+  /** The plane is square to this axis at `at` (m); the grid runs along the two other axes `a` and `b`. */
+  axis: number; at: number; a: number; b: number;
+  /** Lower corner and upper corner along a and b (m), points along each. */
+  lo: [number, number]; hi: [number, number]; na: number; nb: number;
+  /** Speed (m/s) and gauge pressure (Pa) per point, row by row along b; NaN where there is no fluid. */
+  speed: Float32Array; p: Float32Array;
+  /** Velocity along a and b per point (arrows). */
+  va: Float32Array; vb: Float32Array;
+  /** Ranges over the points in the fluid; `n` = how many. */
+  vmax: number; pmin: number; pmax: number; n: number;
+}
+
+/** Samples the solution on a plane square to an axis; `n` = points along the longer side. */
+export function planeSlice(f: FlowField, axis: number, at0: number, n = 160): PlaneSlice {
+  const a = (axis + 1) % 3, b = (axis + 2) % 3, { lo, hi } = f.box;
+  const la = hi[a] - lo[a], lb = hi[b] - lo[b], step = Math.max(la, lb) / Math.max(2, n - 1);
+  const na = Math.max(2, Math.round(la / step) + 1), nb = Math.max(2, Math.round(lb / step) + 1);
+  const speed = new Float32Array(na * nb), p = new Float32Array(na * nb), va = new Float32Array(na * nb), vb = new Float32Array(na * nb);
+  const P = [0, 0, 0];
+  let vmax = 0, pmin = Infinity, pmax = -Infinity, cnt = 0;
+  P[axis] = at0;
+  for (let j = 0; j < nb; j++) for (let i = 0; i < na; i++) {
+    const k = j * na + i;
+    P[a] = lo[a] + la * i / (na - 1); P[b] = lo[b] + lb * j / (nb - 1);
+    const c = fluidCell(f.mesh, P[0], P[1], P[2]);
+    if (c < 0) { speed[k] = p[k] = va[k] = vb[k] = NaN; continue; }
+    const o = at(f, c, P[0], P[1], P[2]);
+    speed[k] = Math.hypot(o[0], o[1], o[2]); p[k] = o[3]; va[k] = o[a]; vb[k] = o[b];
+    vmax = Math.max(vmax, speed[k]); pmin = Math.min(pmin, p[k]); pmax = Math.max(pmax, p[k]); cnt++;
+  }
+  if (!cnt) pmin = pmax = 0;
+  return { axis, at: at0, a, b, lo: [lo[a], lo[b]], hi: [hi[a], hi[b]], na, nb, speed, p, va, vb, vmax, pmin, pmax, n: cnt };
+}
+
+/**
+ * Seed points on a round or outlined opening: `count` points spread evenly over the disc of radius 0.92 r about
+ * `o` (sunflower pattern), moved `inset` into the model (against the normal `n`, which points out). Any units.
+ */
+export function lidSeeds(o: readonly number[], n: readonly number[], r: number, count: number, inset: number, within?: (x: number, y: number, z: number) => boolean): number[] {
+  const u = Math.abs(n[0]) > 0.9 ? [0, 1, 0] : [1, 0, 0], d = u[0] * n[0] + u[1] * n[1] + u[2] * n[2];
+  for (let k = 0; k < 3; k++) u[k] -= d * n[k];
+  const ul = Math.hypot(u[0], u[1], u[2]);
+  for (let k = 0; k < 3; k++) u[k] /= ul;
+  const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  const out: number[] = [], golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < count; i++) {
+    const rr = 0.92 * r * Math.sqrt((i + 0.5) / count), th = i * golden, ca = rr * Math.cos(th), sa = rr * Math.sin(th);
+    const x = o[0] + ca * u[0] + sa * v[0], y = o[1] + ca * u[1] + sa * v[1], z = o[2] + ca * u[2] + sa * v[2];
+    if (within && !within(x, y, z)) continue;
+    out.push(x - inset * n[0], y - inset * n[1], z - inset * n[2]);
+  }
+  return out;
+}
+
+export interface Streamlines {
+  /** Points of all lines one after another: x, y, z (m) and speed (m/s). */
+  pts: Float32Array;
+  /** Points per line. */
+  counts: Int32Array;
+  vmax: number;
+}
+
+/**
+ * Follows the velocity from each seed (3 numbers per seed, m) with midpoint steps of `cfl` of the local cell,
+ * until the path leaves the fluid, stalls, or has `maxSteps` points. A seed outside the fluid gives no line.
+ */
+export function streamlines(f: FlowField, seeds: ArrayLike<number>, opt: { cfl?: number; maxSteps?: number; back?: boolean } = {}): Streamlines {
+  const m = f.mesh, cfl = opt.cfl ?? 0.35, max = opt.maxSteps ?? 3000, dir = opt.back ? -1 : 1, slow = 1e-4 * f.top;
+  const pts: number[] = [], counts: number[] = [], o = [0, 0, 0, 0];
+  let vmax = 0;
+  for (let s = 0; s + 2 < seeds.length; s += 3) {
+    let x = seeds[s], y = seeds[s + 1], z = seeds[s + 2], c = fluidCell(m, x, y, z), n = 0;
+    const start = pts.length;
+    while (c >= 0 && n < max) {
+      at(f, c, x, y, z, o);
+      const sp = Math.hypot(o[0], o[1], o[2]);
+      pts.push(x, y, z, sp); n++;
+      vmax = Math.max(vmax, sp);
+      if (!(sp > slow)) break;
+      const h = cfl * Math.min(m.cs[3 * c], m.cs[3 * c + 1], m.cs[3 * c + 2]), k = dir * h / sp;
+      const mx = x + 0.5 * k * o[0], my = y + 0.5 * k * o[1], mz = z + 0.5 * k * o[2], cm = fluidCell(m, mx, my, mz);
+      if (cm >= 0) {
+        at(f, cm, mx, my, mz, o);
+        const sm = Math.hypot(o[0], o[1], o[2]);
+        if (sm > slow) { const km = dir * h / sm; x += km * o[0]; y += km * o[1]; z += km * o[2]; }
+        else { x = mx; y = my; z = mz; }
+      } else { x += k * o[0]; y += k * o[1]; z += k * o[2]; }
+      c = fluidCell(m, x, y, z);
+    }
+    if (n >= 2) counts.push(n); else pts.length = start;
+  }
+  return { pts: Float32Array.from(pts), counts: Int32Array.from(counts), vmax };
+}

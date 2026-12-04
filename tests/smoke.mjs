@@ -20805,7 +20805,7 @@ try {
     await rp.click("#mc-cancel");
     await ctx.close();
   }
-  if (inShard(1)) {
+  if (inShard(6)) {
     // flow 1.816: Flow mode of the Simulation bar: a flow study, openings by clicking the pipe ends, the leak line, the closed region.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const fp = await ctx.newPage();
@@ -20868,10 +20868,28 @@ try {
     const sr = solved.r, sq = sr?.openings[0].q ?? 0;
     check(!!sr && sr.converged && !sr.stale && sq > 0 && Math.abs(sr.openings[1].q + sq) < 0.02 * sq && sr.drop > 0 && /Pa/.test(solved.drop) && solved.regime.length > 3 && solved.rows === 2 && !solved.status,
       `flow 1.816: Solve gives what went in coming out, a pressure drop and a row per opening (${JSON.stringify({ ...solved, r: sr && { drop: sr.drop, cells: sr.cells, iterations: sr.iterations, converged: sr.converged } })})`);
+    // flow 1.817: plots of the solved study: a cut plane and streamlines on the model, the panel with the scale.
+    await fp.waitForFunction(() => { const p = window.__sv.sim.state().flow.plot; return p.shown.includes("slice") && p.shown.includes("streams"); }, null, { timeout: 30000 });
+    const plotOf = () => fp.evaluate(() => { const p = window.__sv.sim.state().flow.plot, lg = document.getElementById("sim-legend"); let inScene = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.flow === "slice" || o.userData.flow === "streams") inScene++; }); return { shown: p.shown, inScene, lines: p.lines, n: p.slice?.n, axis: p.slice?.axis, at: p.slice?.at, vmax: p.slice?.vmax, top: p.range?.v, kind: p.kind, legend: !lg.hidden, min: lg.querySelector("[data-v=min]")?.textContent, max: lg.querySelector("[data-v=max]")?.textContent, unit: lg.innerText }; });
+    const pl = await plotOf();
+    check(pl.legend && pl.inScene === 2 && pl.lines >= 8 && pl.n > 100 && pl.vmax > 0 && pl.vmax <= pl.top * 1.05 && pl.min === "0" && Number(pl.max) > 0 && /m\/s/.test(pl.unit),
+      `flow 1.817: a solved study shows a cut plane and streamlines with a speed scale (${JSON.stringify({ ...pl, unit: undefined })})`);
+    await fp.selectOption('#sim-legend [data-k="faxis"]', "1");
+    await fp.selectOption('#sim-legend [data-k="fkind"]', "p");
+    await fp.waitForFunction(() => window.__sv.sim.state().flow.plot.slice?.axis === 1, null, { timeout: 30000 });
+    const pl2 = await plotOf();
+    check(pl2.axis === 1 && pl2.kind === "p" && /Pa/.test(pl2.unit) && pl2.inScene === 2, `flow 1.817: Square to Y turns the plane and Pressure gives the scale in Pa (${JSON.stringify({ ...pl2, unit: undefined })})`);
+    await fp.click('#sim-legend [data-a="fclose"]');
+    const hid = await plotOf();
+    await fp.click('#sim-tools [data-s="results"]');
+    await fp.waitForFunction(() => window.__sv.sim.state().flow.plot.shown.length === 2, null, { timeout: 30000 });
+    const back = await plotOf();
+    check(hid.inScene === 0 && !hid.legend && back.inScene === 2 && back.legend, `flow 1.817: × hides the plots and Results on the bar brings them back (${JSON.stringify({ hid: hid.shown, back: back.shown })})`);
     await fp.keyboard.press("Control+z");
     await fp.waitForFunction(() => window.__sv.sim.state().flow.openings.length === 1);
     const again = await checked();
-    check(!!again.leak, `flow 1.816: undo takes the outlet away and the region leaks again`);
+    const gone = await plotOf();
+    check(!!again.leak && gone.inScene === 0, `flow 1.816: undo takes the outlet away, the region leaks again and the plots of the old results go (${JSON.stringify(gone.shown)})`);
     await ctx.close();
   }
 } catch (err) {

@@ -10,9 +10,10 @@ import type { Viewer } from "../viewer/Viewer";
 import type { SimModel } from "../sim/model";
 import type { SimBody } from "../sim/run";
 import type { Study } from "../sim/types";
-import { FLOW_STOPPED, FlowClient, type RegionResult } from "./client";
+import { FLOW_STOPPED, FlowClient, type RegionResult, type SliceResult, type StreamResult } from "./client";
+import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunResult } from "./run";
-import { lidAt, type LidLoop } from "./lids";
+import { lidAt, lidWithin, type LidLoop } from "./lids";
 import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
 
 export interface FlowHost {
@@ -32,6 +33,8 @@ export interface FlowHost {
   busy(): boolean;
   /** Draws the bar, the Study tab and the panel again. */
   render(): void;
+  /** Draws the legend again (the plots' panel on the view). */
+  legend(): void;
   /** A flow solve starts or ends: the bar turns to Stop and the status bar shows its progress line. */
   running(on: boolean): void;
   /** The progress line's text and how far the solve is, 0..1. */
@@ -49,6 +52,11 @@ const CHECK_CELLS = 3, CHECK_SPAN = 90;
 const FLASH_MS = 2000;
 /** Cells drawn at most when the region is shown. */
 const SHOW_CELLS = 60000;
+/** Streamlines of a study, shared between the openings the fluid enters through by their areas. */
+const STREAMS = 48;
+const RAMP_CSS = `linear-gradient(90deg, ${FLOW_RAMP.map(c => `rgb(${c.map(x => Math.round(x * 255)).join(",")})`).join(", ")})`;
+const AXES = ["X", "Y", "Z"] as const;
+type Solved = NonNullable<FlowClient["solved"]>;
 
 /** Triangles with a face index each, faces of one name counted as one (a bore cut in two is one pick). */
 interface Soup { tris: Float64Array; face: Int32Array; names: string[]; size: number }
@@ -76,7 +84,7 @@ export class FlowUi {
   private solver: { key: string; soup: Soup; lo: number[]; hi: number[] } | null = null;
   private raf = 0;
   /** The last solve's numbers, with the state they belong to. */
-  private result: { key: string; study: string; r: FlowRunResult; threads: number } | null = null;
+  private result: { key: string; study: string; r: FlowRunResult; threads: number; lids: LidLoop[]; sol: Solved | null } | null = null;
   private error: { key: string; text: string } | null = null;
   private solves = 0;
   /** A solve is under way (set before the host redraws, so the bar and the tab show Stop from the first frame). */
@@ -113,6 +121,7 @@ export class FlowUi {
       showRegion: this.showRegion, flashing: performance.now() < this.flashUntil, marks: this.marks.children.map(o => o.userData.flow as string).filter(Boolean),
       lids: (fl?.openings ?? []).map(o => { const l = this.lidShown(o); return l ? { id: o.id, o: l.o, n: l.n, r: l.r, area: l.area } : null; }),
       level: fl?.level ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
+      plot: { ...this.plot, shown: this.plotG.children.map(o => o.userData.flow as string), lost: !!this.plots?.lost, lines: this.plots?.streams?.counts.length ?? 0, slice: this.plots?.slice ? { axis: this.plots.slice.axis, at: this.plots.slice.at, n: this.plots.slice.n, vmax: this.plots.slice.vmax, pmin: this.plots.slice.pmin, pmax: this.plots.slice.pmax } : null, range: this.result?.sol?.range ?? null, box: this.result?.sol?.box ?? null },
       result: this.result && this.result.study === this.host.study()?.id ? { ...this.result.r, history: this.result.r.history.length, stale: !fl || this.result.key !== this.runKey(fl), threads: this.result.threads } : null,
     };
   }
@@ -247,6 +256,7 @@ export class FlowUi {
     }
     if (c === "region") { this.setShowRegion(!this.showRegion); return true; }
     if (c === "solve") { void this.solve(); return true; }
+    if (c === "results") { if (this.fresh()) this.setPlots(!this.plot.on); return true; }
     if (c === "stop") { if (this.solving) { this.client.cancel(); return true; } return false; }
     if ((OPENING_KINDS as readonly string[]).includes(c)) {
       if (!this.setup()) return true;
@@ -297,6 +307,7 @@ export class FlowUi {
     if (!this.setup()) { this.want = null; this.hover = null; }
     this.checkSoon();
     this.draw();
+    this.plotSoon();
   }
 
   // ---------- region check ----------
@@ -407,7 +418,8 @@ export class FlowUi {
       const r = await this.client.solve({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => ({ type: o.type, out: o.out, value: o.value })), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL },
         p => { this.prog = p; this.host.progress(this.progressText(p), p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02); });
       if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
-      this.result = { key, study: st.id, r, threads: this.client.threads };
+      this.result = { key, study: st.id, r, threads: this.client.threads, lids, sol: this.client.solved };
+      this.plots = null; this.plot.on = true;
       this.solves++;
     } catch (err) {
       const code = err instanceof Error ? err.message : String(err);
@@ -418,7 +430,180 @@ export class FlowUi {
     this.host.running(false);
     // the keyboard carries on from the results (or the message) the solve brought
     document.querySelector<HTMLElement>("#sim-tree .sim-flowres")?.scrollIntoView({ block: "nearest" });
+    this.plotSoon();
   }
+
+  // ---------- plots ----------
+
+  /** What the view shows of a solved study (view only): a cut plane coloured by speed or pressure, and streamlines. */
+  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p", streams: true };
+  /** The plots' data from the worker, for the solve `of`; `lost` = the worker no longer holds that solve. */
+  private plots: { of: number; slice: SliceResult | null; streams: StreamResult | null; lost: boolean } | null = null;
+  private plotG = new THREE.Group();
+  private sliceBusy = false;
+  private sliceAgain = false;
+
+  /** The shown study's results when they belong to the model and study as they are now. */
+  private fresh() {
+    const st = this.host.study(), fl = st?.flow, r = this.result;
+    return st && fl && r && r.study === st.id && r.key === this.runKey(fl) ? r : null;
+  }
+
+  /** The axis the cut plane is square to: the picked one, else the fluid's thinnest direction (the plane then shows the most). */
+  private plotAxis(sol: Solved): number {
+    if (this.plot.axis >= 0) return this.plot.axis;
+    const d = [0, 1, 2].map(a => sol.box.hi[a] - sol.box.lo[a]);
+    return d.indexOf(Math.min(...d));
+  }
+  private plotAt(sol: Solved): number { const a = this.plotAxis(sol); return sol.box.lo[a] + Math.max(0, Math.min(1, this.plot.pos)) * (sol.box.hi[a] - sol.box.lo[a]); }
+  /** The colour scale's ends in SI units. */
+  private plotRange(sol: Solved): [number, number] { return this.plot.kind === "p" ? [sol.range.pmin, sol.range.pmax] : [0, sol.range.v]; }
+
+  private plotsWanted(): boolean { const sol = this.fresh()?.sol; return !!sol && !!this.plots && !this.plots.lost && this.plot.on && !this.solving && cmTab() === "simulation" && !!this.host.model(); }
+
+  /** Asks the worker for what the view should show and has not got yet. */
+  private plotSoon() {
+    const res = this.fresh(), sol = res?.sol;
+    if (!res || !sol || !this.plot.on || this.solving) { this.drawPlots(); this.host.legend(); return; }
+    if (!this.plots || this.plots.of !== sol.id) this.plots = { of: sol.id, slice: null, streams: null, lost: false };
+    if (this.client.solved?.id !== sol.id) this.plots.lost = true;
+    if (!this.plots.lost) {
+      if (this.plot.slice && !this.sliceFits(sol)) void this.askSlice();
+      if (this.plot.streams && !this.plots.streams) void this.askStreams();
+    }
+    this.drawPlots(); this.host.legend();
+  }
+
+  private sliceFits(sol: Solved): boolean { const s = this.plots?.slice; return !!s && s.axis === this.plotAxis(sol) && Math.abs(s.at - this.plotAt(sol)) < 1e-9; }
+
+  private async askSlice() {
+    const P = this.plots, sol = this.fresh()?.sol;
+    if (!P || P.lost || !sol) return;
+    if (this.sliceBusy) { this.sliceAgain = true; return; }
+    this.sliceBusy = true;
+    try {
+      const s = await this.client.slice(this.plotAxis(sol), this.plotAt(sol));
+      if (this.plots === P) { P.slice = s; this.drawPlots(); }
+    } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
+    this.sliceBusy = false;
+    if (this.sliceAgain) { this.sliceAgain = false; void this.askSlice(); }
+  }
+
+  private async askStreams() {
+    const P = this.plots, res = this.fresh();
+    if (!P || P.lost || !res) return;
+    const into = res.r.openings.map((o, i) => (o.q > 0 && res.lids[i] ? i : -1)).filter(i => i >= 0);
+    const total = into.reduce((a, i) => a + res.lids[i].area, 0), seeds: number[] = [];
+    for (const i of into) {
+      const l = res.lids[i];
+      seeds.push(...lidSeeds(l.o, l.n, l.r, Math.max(8, Math.round(STREAMS * l.area / total)), 0.75 * res.r.h * 1e3, lidWithin(l)));
+    }
+    try {
+      const s = await this.client.streams(Float32Array.from(seeds));
+      if (this.plots === P) { P.streams = s; this.drawPlots(); }
+    } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
+  }
+
+  /** The cut plane and the streamlines on the model, seen through it. */
+  private drawPlots() {
+    for (const o of [...this.plotG.children]) {
+      this.plotG.remove(o);
+      const m = o as THREE.Mesh, mat = m.material as THREE.MeshBasicMaterial | undefined;
+      m.geometry?.dispose(); mat?.map?.dispose(); mat?.dispose();
+    }
+    this.plotG.removeFromParent();
+    const model = this.host.model(), res = this.fresh(), P = this.plots, sol = res?.sol, v = this.host.viewer;
+    if (!model || !res || !sol || !P || P.lost || !this.plot.on || this.solving || cmTab() !== "simulation") { v.invalidate(); return; }
+    model.frame.add(this.plotG);
+    const [lo, hi] = this.plotRange(sol), span = hi - lo || 1, s = P.slice;
+    if (this.plot.slice && s && s.n > 0) {
+      const { na, nb } = s, val = this.plot.kind === "p" ? s.p : s.speed, px = new Uint8ClampedArray(4 * na * nb);
+      for (let k = 0; k < na * nb; k++) if (val[k] === val[k]) { rampColor((val[k] - lo) / span, px, 4 * k, 255); px[4 * k + 3] = 235; }
+      // points outside the fluid take a neighbour's colour (still see-through), so the edge does not fade to black
+      for (let j = 0; j < nb; j++) for (let i = 0; i < na; i++) {
+        const k = j * na + i;
+        if (val[k] === val[k]) continue;
+        const q = i > 0 && val[k - 1] === val[k - 1] ? k - 1 : i < na - 1 && val[k + 1] === val[k + 1] ? k + 1 : j > 0 && val[k - na] === val[k - na] ? k - na : j < nb - 1 && val[k + na] === val[k + na] ? k + na : -1;
+        if (q >= 0) { px[4 * k] = px[4 * q]; px[4 * k + 1] = px[4 * q + 1]; px[4 * k + 2] = px[4 * q + 2]; }
+      }
+      const tex = new THREE.DataTexture(px, na, nb, THREE.RGBAFormat);
+      tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
+      const a = (s.axis + 1) % 3, b = (s.axis + 2) % 3, pos = new Float32Array(12), uv = new Float32Array(8), eu = 0.5 / na, ev = 0.5 / nb;
+      [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([i, j], k) => { pos[3 * k + s.axis] = s.at; pos[3 * k + a] = i ? s.hi[0] : s.lo[0]; pos[3 * k + b] = j ? s.hi[1] : s.lo[1]; uv[2 * k] = i ? 1 - eu : eu; uv[2 * k + 1] = j ? 1 - ev : ev; });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2)); geo.setIndex([0, 1, 2, 0, 2, 3]);
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+      mesh.renderOrder = 2880; mesh.userData.flow = "slice"; mesh.raycast = () => {};
+      this.plotG.add(mesh);
+    }
+    const L = P.streams;
+    if (this.plot.streams && L && L.counts.length) {
+      let segs = 0;
+      for (const n of L.counts) segs += n - 1;
+      const pos = new Float32Array(6 * segs), col = new Float32Array(6 * segs), c = new THREE.Color(), rgb = [0, 0, 0], top = sol.range.v || 1, plain = this.plot.kind === "p";
+      let at = 0, k = 0;
+      const put = (i: number) => {
+        pos[k] = L.pts[4 * i]; pos[k + 1] = L.pts[4 * i + 1]; pos[k + 2] = L.pts[4 * i + 2];
+        if (plain) c.setRGB(0.2, 0.22, 0.25, THREE.SRGBColorSpace); else { rampColor(L.pts[4 * i + 3] / top, rgb); c.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace); }
+        col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b; k += 3;
+      };
+      for (const n of L.counts) { for (let i = 0; i < n - 1; i++) { put(at + i); put(at + i + 1); } at += n; }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false }));
+      lines.renderOrder = 2885; lines.userData.flow = "streams"; lines.userData.lines = L.counts.length; lines.raycast = () => {};
+      this.plotG.add(lines);
+    }
+    v.invalidate();
+  }
+
+  /** The plots' panel on the view: what is shown, the colour scale, where the cut plane is. Null = no panel. */
+  legendHtml(): string | null {
+    const res = this.fresh(), sol = res?.sol;
+    if (!res || !sol || !this.plot.on || this.solving || cmTab() !== "simulation") return null;
+    const lost = !!this.plots?.lost, p = this.plot.kind === "p", [lo, hi] = this.plotRange(sol);
+    const kilo = p && Math.max(Math.abs(lo), Math.abs(hi)) >= 1000, f = kilo ? 1e-3 : 1, unit = p ? (kilo ? "kPa" : "Pa") : "m/s";
+    const axis = this.plotAxis(sol), at = this.plotAt(sol), dis = lost ? " disabled" : "";
+    return `<div class="ana-head"><select data-k="fkind" aria-label="${esc(t("Result"))}"${dis}><option value="speed"${p ? "" : " selected"}>${esc(t("Speed"))}</option><option value="p"${p ? " selected" : ""}>${esc(t("Pressure"))}</option></select>`
+      + `<button class="sim-ib" data-a="fclose" title="${esc(t("Hide the plot"))}" aria-label="${esc(t("Hide the plot"))}">×</button></div>`
+      + `<div class="ana-ramp" style="background:${RAMP_CSS}"></div><div class="ana-scale"><span data-v="min">${num(lo * f, 3)}</span><span>${unit}</span><span data-v="max">${num(hi * f, 3)}</span></div>`
+      + (lost ? `<p class="ana-note" data-v="flost">${esc(t("Solve again to see the plots."))}</p>` : "")
+      + `<label class="chk"><input type="checkbox" data-k="fslice"${this.plot.slice ? " checked" : ""}${dis} />${esc(t("Cut plane"))}</label>`
+      + (this.plot.slice ? `<label class="ana-row"><span>${esc(t("Square to"))}</span><select data-k="faxis"${dis}>${AXES.map((x, i) => `<option value="${i}"${i === axis ? " selected" : ""}>${x}</option>`).join("")}</select></label>`
+        + `<label class="ana-row flow-pos"><span>${esc(t("Position"))}</span><input type="range" data-k="fpos" min="0" max="1" step="0.005" value="${this.plot.pos}" aria-valuetext="${num(at, 3)} mm"${dis} /><output data-v="fat">${AXES[axis]} ${num(at, 3)} mm</output></label>` : "")
+      + `<label class="chk" title="${esc(t("Paths the fluid follows from the openings it enters through"))}"><input type="checkbox" data-k="fstreams"${this.plot.streams ? " checked" : ""}${dis} />${esc(t("Streamlines"))}</label>`;
+  }
+
+  /** A change in the plots' panel; `live` = while the slider moves (the panel is not drawn again, or the drag would end). */
+  legendChange(el: HTMLInputElement | HTMLSelectElement, live = false): boolean {
+    const k = el.dataset.k, sol = this.fresh()?.sol;
+    if (!k || !sol) return false;
+    if (k === "fpos") {
+      this.plot.pos = Math.max(0, Math.min(1, Number(el.value) || 0));
+      const at = this.plotAt(sol), out = el.parentElement?.querySelector<HTMLElement>("[data-v=fat]");
+      if (out) out.textContent = `${AXES[this.plotAxis(sol)]} ${num(at, 3)} mm`;
+      el.setAttribute("aria-valuetext", `${num(at, 3)} mm`);
+      void this.askSlice();
+      if (!live) { this.host.legend(); document.querySelector<HTMLElement>('#sim-legend [data-k="fpos"]')?.focus(); }
+      return true;
+    }
+    if (k === "fkind") this.plot.kind = el.value === "p" ? "p" : "speed";
+    else if (k === "fslice") this.plot.slice = (el as HTMLInputElement).checked;
+    else if (k === "faxis") { this.plot.axis = Math.max(0, Math.min(2, Number(el.value) || 0)); this.plot.pos = 0.5; }
+    else if (k === "fstreams") this.plot.streams = (el as HTMLInputElement).checked;
+    else return false;
+    this.plotSoon();
+    document.querySelector<HTMLElement>(`#sim-legend [data-k="${k}"]`)?.focus();
+    return true;
+  }
+
+  legendClick(a: string | undefined): boolean {
+    if (a !== "fclose") return false;
+    this.setPlots(false);
+    return true;
+  }
+
+  private setPlots(on: boolean) { this.plot.on = on; this.plotSoon(); this.host.render(); }
 
   private resultsHtml(st: Study, fl: FlowSetup): string {
     const head = `<div class="sim-sec sim-flowres"><h4>${esc(t("Results"))}</h4>`;
@@ -459,7 +644,7 @@ export class FlowUi {
         + o("invel", "Inlet velocity", "An opening the fluid enters through, by mean speed (m/s). Then click the pipe end on the model.")
         + o("pressure", "Outlet", "An opening at a pressure: open to the atmosphere by default (0 Pa). Then click the pipe end on the model."))
       + sep + group(t("Region"), btn("region", t("Show region"), t("Show the fluid region the openings close"), { dis: dis || !this.closed(), why: why || (this.closed() ? "" : t("The fluid region is not closed yet")), on: this.showRegion && this.closed() }))
-      + sep + group(t("Solve"), solve);
+      + sep + group(t("Solve"), solve + btn("results", t("Results"), t("Show or hide the plots on the model: the cut plane and the streamlines"), { on: this.plot.on && !!this.fresh(), dis: busy || !this.fresh(), why: away ? why : this.fresh() ? "" : t("Solve the study first") }));
   }
 
   /** The start card of the flow analysis (no flow study yet). */
@@ -636,7 +821,7 @@ export class FlowUi {
     }
     const model = this.host.model(), fl = this.setup(), v = this.host.viewer;
     this.marks.removeFromParent();
-    if (!model || !fl || cmTab() !== "simulation") { v.invalidate(); return; }
+    if (!model || !fl || cmTab() !== "simulation") { if (this.plotG.parent) { this.drawPlots(); this.host.legend(); } v.invalidate(); return; }
     model.frame.add(this.marks);
     const len = v.modelSize * 0.1;
     const list = fl.openings.filter(o => o.id !== this.edit?.draft.id).map(o => ({ o, hot: false }));
@@ -680,6 +865,8 @@ export class FlowUi {
       inst.count = k; inst.renderOrder = 2890; inst.userData.flow = "region"; inst.raycast = () => {};
       this.marks.add(inst);
     }
+    // a rebuild replaces the part's group: the plots go onto the new one
+    if ((this.plotG.parent === model.frame) !== this.plotsWanted()) { this.drawPlots(); this.host.legend(); }
     v.invalidate();
   }
 
