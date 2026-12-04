@@ -23,7 +23,7 @@ const { pb } = pipeProblem(1e5, +(process.env.NR ?? 16), 0, +(process.env.LEN ??
 console.log("cells", pb.mesh.nc, "faces", pb.mesh.nf, "grid", (Date.now() - t0) / 1000, "s");
 t0 = Date.now();
 let last = t0;
-const r = solveFlow(pb, { iterations: +(process.env.IT ?? 10), tol: 1e-9, alphaU: 0.8, onIteration: (it, res) => { const n = Date.now(); console.log(it, n - last, "ms", res.u.toExponential(3), res.mass.toExponential(3)); last = n; } });
+const r = solveFlow(pb, { iterations: +(process.env.IT ?? 10), tol: 1e-9, alphaU: +(process.env.ALPHA ?? 0.8), onIteration: (it, res) => { const n = Date.now(); console.log(it, n - last, "ms", res.u.toExponential(3), res.mass.toExponential(3)); last = n; } });
 let s = 0;
 for (let c = 0; c < r.p.length; c++) s += r.p[c] + r.u[c];
 console.log("total", (Date.now() - t0) / 1000, "s; sum", s, JSON.stringify(teamStats()));

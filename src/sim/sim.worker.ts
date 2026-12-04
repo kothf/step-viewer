@@ -3,8 +3,8 @@
 // The last pass's solution of a static study stays here, so the page can read it at other points
 // (results on section planes, FR-RES-030).
 
-import CholWorker from "./chol.worker?worker";
-import { canShare, setHelpers, threadStats } from "./threads";
+import { startHelpers } from "./helpers";
+import { threadStats } from "./threads";
 import { findConnections, type Connection } from "./connect";
 import { findBolts, type FastenerBody } from "./bolts";
 import { progress, progressTo, type SimProgress } from "./progress";
@@ -25,27 +25,8 @@ export type SimReply =
   | { id: number; bolts: ReturnType<typeof findBolts> }
   | { id: number; error: string };
 
-/**
- * Helper threads for the factorisations (`n` threads in all, this one among them). They need shared memory, which
- * a page has only when it is cross-origin isolated; without it the solver runs on this thread alone.
- */
 let ready: Promise<void> = Promise.resolve();
-function useThreads(n: number) {
-  if (!canShare() || !(self as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated) return;
-  try {
-    const list = Array.from({ length: Math.max(0, Math.min(16, n) - 1) }, () => new CholWorker());
-    // each helper gets its jobs on a port of its own (see chol.worker.ts)
-    setHelpers(list.map(w => {
-      const ch = new MessageChannel();
-      w.postMessage({ port: ch.port2 }, [ch.port2]);
-      return { postMessage: (m: unknown) => ch.port1.postMessage(m), terminate: () => { ch.port1.close(); w.terminate(); } };
-    }));
-    // A helper made just before this thread starts a long solve would not start until the solve ends (a worker's
-    // own workers are started through its event loop), so a solve waits for them to report in, 3 s at most.
-    const up = Promise.all(list.map(w => new Promise<void>(res => { w.onmessage = () => res(); w.onerror = () => res(); })));
-    ready = Promise.race([up, new Promise<void>(res => setTimeout(res, 3000))]).then(() => {});
-  } catch { setHelpers([]); }
-}
+const useThreads = (n: number) => { ready = startHelpers(n); };
 
 const post = (m: SimReply, transfer: Transferable[] = []) => (self as DedicatedWorkerGlobalScope).postMessage(m, transfer);
 const kept = new Map<number, { sample: Sampler; inside: (x: number, y: number, z: number) => boolean }>();

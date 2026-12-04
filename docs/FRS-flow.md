@@ -465,7 +465,7 @@ Documents without flow studies open as before; older MöbiusCAD versions carry `
 | AT-FL0-1 | The laminar benchmarks of NFR-FL-020 pass in node. |
 | AT-FL0-2 | Backward-facing step with k-ω SST: reattachment within 10 % of OpenFOAM with the same model on a fine grid (`bench/flowstep-openfoam.sh`). Against the experiments the model itself is 23 % long at Re 5,100 (Jovic & Driver: 7.4 step heights in OpenFOAM, 6.0 measured) and 4 % long at Re 36,000 (Driver & Seegmiller: 6.48, 6.26 measured), so the first draft's "within 10 % of the experiment" holds only for the second. |
 | AT-FL0-3 | A 500,000-cell turbulent pipe solves within NFR-FL-002 on the reference desktop in Chrome, on four threads. |
-| AT-FL0-4 | WebGPU and lattice Boltzmann measured on the cylinder and the step; D-F1 and D-F2 decided in `docs/flow-spike.md`. |
+| AT-FL0-4 | WebGPU and lattice Boltzmann measured on the cylinder and the step; D-F1 and D-F2 decided in `docs/flow-spike.md`. Decided 2026-12-04 (1.814.0): D-F1 (a), D-F2 none for now; the GPU timings could not be made in the cloud container (no GPU) and are due on a desktop with a GPU before FL4. |
 | AT-FL0-5 | Thread count changes no number (NFR-FL-023). |
 | AT-FL1-1 | J1 within 6 clicks after the Flow switch: a straight pipe, a click on each end (no command: lid + panel, FR-FSTU-014), 2 L/min water, Region row says closed before Solve, Solve; pressure drop within 2 % of Hagen-Poiseuille (laminar) or the Moody chart (turbulent). |
 | AT-FL1-2 | An uncapped opening shows E-FL-LEAK in the Region row before Solve with the path drawn at that opening; Close with a lid fixes it in one click; a gap between two components offers Zoom to gap (J3). |

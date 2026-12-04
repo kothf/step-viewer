@@ -210,6 +210,19 @@ test("laminar pipe cut out of the grid (Re 100): friction within 1 % of 64/Re", 
   assert.ok(probes > 0, "probe cells");
 });
 
+test("turbulent pipe of cube cells: the slivers at the wall settle (they flipped for ever without their hold)", () => {
+  const { pb } = pipeProblem(1e5, 8, 0, 10, 1), m = pb.mesh;
+  const run = (hold: number) => {
+    const r = solveFlow(pb, { iterations: 150, tol: 1e-12, alphaU: 0.8, hold });
+    let back = 0;
+    for (let c = 0; c < m.nc; c++) if (r.u[c] < -0.05) back++;
+    return { v: r.history[r.history.length - 1].v, back };
+  };
+  const held = run(0.05), free = run(0);
+  assert.ok(held.back === 0 && held.v < 5e-3, `held ${JSON.stringify(held)}`);
+  assert.ok(free.back > 0 && free.v > 10 * held.v, `free ${JSON.stringify(free)}`);
+});
+
 test("loops in WebAssembly make the same numbers as the TypeScript loops; a refreshed multigrid equals a new one", () => {
   const run = (kernel: boolean) => {
     setFlowKernel(kernel);

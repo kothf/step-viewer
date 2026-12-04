@@ -40,6 +40,8 @@ export interface FlowSettings {
   pTol?: number;
   /** Velocity gradients take the walls inside cells as holding zero (default: the cell's own value). */
   wallGradient?: boolean;
+  /** Hold on cut cells under half full, as a share of a whole cell's convection (default 0.05, 0 = none): see `solveFlow`. */
+  hold?: number;
   /** Called after each outer iteration; return false to stop. */
   onIteration?: (it: number, res: FlowResiduals) => boolean | void;
 }
@@ -221,6 +223,21 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   }
   const history: FlowResiduals[] = [];
   let converged = false, it = 0, refMom = 0, refMass = 0;
+  // Cut cells under half full get a little inertia: a diagonal term T with T × their velocity before on the right,
+  // which is nothing once the flow has settled. The convection through a sliver's small open faces follows its own
+  // velocity, so without it the diagonal of a cell that slows down goes with the velocity and the next pressure
+  // gradient throws it far off: rows of slivers along a pipe of cube cells flipped between −0.6 and +0.6 of the
+  // mean speed for ever.
+  const hold = set.hold ?? 0.05, smallCells: number[] = [], smallT: number[] = [];
+  if (hold) {
+    let uRef = 0;
+    for (let c = 0; c < nc; c++) uRef = Math.max(uRef, Math.hypot(U[0][c], U[1][c], U[2][c]));
+    for (let i = 0; i < nb; i++) uRef = Math.max(uRef, Math.hypot(ub[3 * i], ub[3 * i + 1], ub[3 * i + 2]));
+    for (let c = 0; c < nc; c++) if (m.share[c] < 0.5) {
+      const A = Math.min(m.cs[3 * c] * m.cs[3 * c + 1], m.cs[3 * c + 1] * m.cs[3 * c + 2], m.cs[3 * c] * m.cs[3 * c + 2]);
+      smallCells.push(c); smallT.push(hold * rho * uRef * A * (1 - 2 * m.share[c]));
+    }
+  }
   for (; it < maxIt; it++) {
     grad(p, pFix, undefined, gp);
     // With turbulence the velocity gradients were made at the end of the iteration before, from these velocities.
@@ -257,6 +274,11 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
         let v = U[q][pc] + g[3 * pc] * m.wallR[3 * c] + g[3 * pc + 1] * m.wallR[3 * c + 1] + g[3 * pc + 2] * m.wallR[3 * c + 2];
         b[q][c] += D * U[q][c] - D * v;
       }
+    }
+    for (let i = 0; i < smallCells.length; i++) {
+      const c = smallCells[i], T = smallT[i];
+      aP[c] += T;
+      for (let q = 0; q < 3; q++) b[q][c] += T * U[q][c];
     }
     // Momentum: relaxed, solved component by component by Gauss-Seidel sweeps.
     const rm = [0, 0, 0];
