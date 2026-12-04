@@ -23,7 +23,7 @@ export interface RegionReply { id: number; region: { volume: number; lidArea: nu
 export type SolveRequest = { id: number; type: "solve"; input: FlowRunInput } | { id: number; type: "tunnel"; input: TunnelInput };
 export interface SolveProgress { id: number; progress: FlowProgress }
 /** `box` = the fluid cells' box in mm (where a cut plane can go), `range` = highest speed and the pressures' range (the plots' scale). */
-export interface SolveReply { id: number; result: FlowRunResult | TunnelResult; threads: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number } }
+export interface SolveReply { id: number; result: FlowRunResult | TunnelResult; threads: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number; tmin?: number; tmax?: number } }
 
 /**
  * Plots of the solve `of` (the worker keeps the last one's fields): a cut plane square to `axis` at `at` mm, or
@@ -35,7 +35,7 @@ export interface StreamRequest { id: number; type: "streams"; of: number; seeds:
 /** Pressure and wall shear at points of the model's surface (mm, unit normals out of the solid). */
 export interface SurfaceRequest { id: number; type: "surface"; of: number; pos: Float32Array; nrm: Float32Array }
 export interface SurfaceReply { id: number; surface: { p: Float32Array; tau: Float32Array; yp: Float32Array; pmin: number; pmax: number; tmax: number; ypmax: number; n: number } }
-export interface SliceReply { id: number; slice: { axis: number; at: number; lo: [number, number]; hi: [number, number]; na: number; nb: number; speed: Float32Array; p: Float32Array; va: Float32Array; vb: Float32Array; vmax: number; pmin: number; pmax: number; n: number } }
+export interface SliceReply { id: number; slice: { axis: number; at: number; lo: [number, number]; hi: [number, number]; na: number; nb: number; speed: Float32Array; p: Float32Array; va: Float32Array; vb: Float32Array; vmax: number; pmin: number; pmax: number; n: number; t?: Float32Array; tmin?: number; tmax?: number } }
 export interface StreamReply { id: number; streams: { pts: Float32Array; counts: Int32Array; vmax: number } }
 
 export type FlowRequest =
@@ -86,7 +86,7 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
       }, keep = (sol: FlowSolution) => { kept = { id: r.id, field: fieldOf(sol) }; };
       const result = r.type === "tunnel" ? runTunnel(r.input, on, keep) : runFlow(r.input, on, keep);
       const kb = kept as { id: number; field: FlowField } | null, mm = 1e3;
-      post({ id: r.id, result, threads: threadStats().helpers + 1, box: kb && kb.id === r.id ? { lo: kb.field.box.lo.map(v => v * mm), hi: kb.field.box.hi.map(v => v * mm) } : { lo: [0, 0, 0], hi: [0, 0, 0] }, range: kb ? { v: kb.field.top, pmin: kb.field.pmin, pmax: kb.field.pmax } : { v: 0, pmin: 0, pmax: 0 } });
+      post({ id: r.id, result, threads: threadStats().helpers + 1, box: kb && kb.id === r.id ? { lo: kb.field.box.lo.map(v => v * mm), hi: kb.field.box.hi.map(v => v * mm) } : { lo: [0, 0, 0], hi: [0, 0, 0] }, range: kb ? { v: kb.field.top, pmin: kb.field.pmin, pmax: kb.field.pmax, tmin: kb.field.tmin, tmax: kb.field.tmax } : { v: 0, pmin: 0, pmax: 0 } });
       return;
     }
     if (r.type === "slice" || r.type === "streams") {
@@ -94,7 +94,7 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
       const mm = 1e3;
       if (r.type === "slice") {
         const s = planeSlice(kept.field, r.axis, r.at / mm, r.n, r.win && { lo: r.win.lo.map(v => v / mm), hi: r.win.hi.map(v => v / mm) });
-        (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, slice: { axis: s.axis, at: r.at, lo: [s.lo[0] * mm, s.lo[1] * mm], hi: [s.hi[0] * mm, s.hi[1] * mm], na: s.na, nb: s.nb, speed: s.speed, p: s.p, va: s.va, vb: s.vb, vmax: s.vmax, pmin: s.pmin, pmax: s.pmax, n: s.n } } satisfies SliceReply, [s.speed.buffer, s.p.buffer, s.va.buffer, s.vb.buffer]);
+        (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, slice: { axis: s.axis, at: r.at, lo: [s.lo[0] * mm, s.lo[1] * mm], hi: [s.hi[0] * mm, s.hi[1] * mm], na: s.na, nb: s.nb, speed: s.speed, p: s.p, va: s.va, vb: s.vb, vmax: s.vmax, pmin: s.pmin, pmax: s.pmax, n: s.n, t: s.t, tmin: s.tmin, tmax: s.tmax } } satisfies SliceReply, [s.speed.buffer, s.p.buffer, s.va.buffer, s.vb.buffer, ...(s.t ? [s.t.buffer] : [])]);
       } else {
         const s = streamlines(kept.field, Float32Array.from(r.seeds, v => v / mm), r.within ? { within: { lo: r.within.lo.map(v => v / mm), hi: r.within.hi.map(v => v / mm) } } : {});
         for (let i = 0; i < s.pts.length; i += 4) { s.pts[i] *= mm; s.pts[i + 1] *= mm; s.pts[i + 2] *= mm; }

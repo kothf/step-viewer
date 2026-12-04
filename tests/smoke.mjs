@@ -20806,7 +20806,7 @@ try {
     await rp.click("#mc-cancel");
     await ctx.close();
   }
-  if (inShard(2)) {
+  if (inShard(3)) {
     // flow 1.816: Flow mode of the Simulation bar: a flow study, openings by clicking the pipe ends, the leak line, the closed region.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const fp = await ctx.newPage();
@@ -20931,7 +20931,7 @@ try {
     check(!farHover && /Click an opening/.test(far.toast) && !far.panel && far.n === 1, `flow 1.822: a click on the outside wall, away from any hole, makes no opening and says what to click (${JSON.stringify({ farHover, far })})`);
     await ctx.close();
   }
-  if (inShard(4)) {
+  if (inShard(1)) {
     // flow 1.819: a wind tunnel study: wind, ground, the tunnel box drawn, Solve, forces table, plots around the model.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const wp = await ctx.newPage();

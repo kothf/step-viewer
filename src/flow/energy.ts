@@ -7,7 +7,8 @@ import type { FlowMesh } from "./mesh";
 /** What a patch of the grid's boundary does to heat. Absent = nothing crosses by conduction (an inlet brings the start temperature). */
 export type HeatBc =
   | { kind: "temp"; T: number } // a wall held at a temperature, or the temperature of what an inlet brings
-  | { kind: "flux"; q: number }; // W/m² into the fluid through a wall
+  | { kind: "flux"; q: number } // W/m² into the fluid through a wall
+  | { kind: "open" }; // an opening the fluid leaves through: it carries its own temperature out
 
 export interface FlowHeat {
   /** Specific heat J/(kg·K) and conductivity W/(m·K) of the fluid. */
@@ -32,6 +33,9 @@ export interface HeatResult {
   patch: Float64Array; walls: number;
 }
 
+/** Cells less full than this take what flows in at its upwind value: second-order face values there sent temperatures past the wall's. */
+const SMALL = 0.5;
+
 type Grad = (phi: Float64Array, fixed: Float64Array | null, wall: number | undefined, out: Float64Array) => void;
 
 /** The temperature equation of one flow solve: `step` once per outer iteration, after the fluxes are made. */
@@ -50,7 +54,7 @@ export class Energy {
     this.fix = new Float64Array(nb).fill(NaN);
     for (let i = 0; i < nb; i++) {
       const c = h.bc?.[m.bpatch[i]];
-      if (kind[i] === 2) this.fix[i] = c?.kind === "temp" ? c.T : h.t0;
+      if (kind[i] === 2) { if (c?.kind !== "open") this.fix[i] = c?.kind === "temp" ? c.T : h.t0; }
       else if (kind[i] === 1 && c?.kind === "temp") this.fix[i] = c.T;
     }
   }
@@ -68,7 +72,7 @@ export class Energy {
       const ao = D + Math.max(-F, 0), an = D + Math.max(F, 0);
       aN[fso[f]] = ao; aN[fsn[f]] = an; aP[o] += ao; aP[n] += an;
       let e = 0;
-      if (blend) {
+      if (blend && m.share[o] >= SMALL && m.share[n] >= SMALL) {
         // second order by deferred correction: linear upwind less upwind, kept between the two cells' values
         const up = F >= 0 ? o : n, dn = F >= 0 ? n : o, r = F >= 0 ? fro : frn;
         let d = g[3 * up] * r[3 * f] + g[3 * up + 1] * r[3 * f + 1] + g[3 * up + 2] * r[3 * f + 2];
@@ -151,7 +155,7 @@ export class Energy {
         patch[pa] += this.cond(muB[i]) * m.bA[i] / m.bd[i] * (tw - T[c]);
         if (k === 1 && m.bopp[i] && muB[i] <= 1.02 * this.mu) { const hh = 2 * m.bd[i]; patch[pa] += this.h.k * m.bA[i] * 2 * (2 * (tw - T[c]) - hh * m.bsign[i] * this.gT[3 * c + m.baxis[i]]) / (3 * hh); }
         patch[pa] -= F * (tw - t0);
-      } else { const q = this.h.bc?.[pa]; if (q?.kind === "flux") patch[pa] += q.q * m.bA[i]; }
+      } else { const q = this.h.bc?.[pa]; if (q?.kind === "flux") patch[pa] += q.q * m.bA[i]; patch[pa] -= F * (T[c] - t0); }
     }
     let walls = 0;
     const wT = this.h.wallT, wQ = this.h.wallQ;

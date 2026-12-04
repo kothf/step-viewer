@@ -5,10 +5,10 @@ import { cellAt, type FlowMesh } from "./mesh";
 import { gradient } from "./solve";
 
 /** The fields of a finished solve on their grid (SI units). */
-export interface FlowSolution { mesh: FlowMesh; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number }
+export interface FlowSolution { mesh: FlowMesh; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Temperature per cell (heat in the flow). */ t?: Float64Array }
 
 /** A solution with the cell gradients its samples use. */
-export interface FlowField extends FlowSolution { g: [Float64Array, Float64Array, Float64Array, Float64Array]; /** Lowest and highest of each field over a cell and its neighbours (8 per cell): a sample never leaves them. */ lim: Float64Array; top: number; pmin: number; pmax: number; box: { lo: [number, number, number]; hi: [number, number, number] } }
+export interface FlowField extends FlowSolution { g: [Float64Array, Float64Array, Float64Array, Float64Array]; /** Lowest and highest of each field over a cell and its neighbours (8 per cell): a sample never leaves them. */ lim: Float64Array; top: number; pmin: number; pmax: number; /** With temperatures: their gradient and range. */ gt?: Float64Array; tmin?: number; tmax?: number; box: { lo: [number, number, number]; hi: [number, number, number] } }
 
 /** Blue, cyan, green, yellow, red (the colour scale of the other analyses). */
 export const FLOW_RAMP: readonly (readonly [number, number, number])[] = [[0.11, 0.3, 0.85], [0.1, 0.75, 0.85], [0.25, 0.75, 0.3], [0.95, 0.85, 0.2], [0.88, 0.2, 0.15]];
@@ -38,7 +38,13 @@ export function fieldOf(s: FlowSolution): FlowField {
     if (k < 3 && m.wallA[c] > 0) { if (a > 0) a = 0; if (b < 0) b = 0; }
     lim[8 * c + 2 * k] = a; lim[8 * c + 2 * k + 1] = b;
   }
-  return { ...s, g, lim, top, pmin, pmax, box: { lo, hi } };
+  if (!s.t) return { ...s, g, lim, top, pmin, pmax, box: { lo, hi } };
+  const gt = new Float64Array(3 * m.nc);
+  gradient(m, s.t, null, undefined, gt);
+  let tmin = Infinity, tmax = -Infinity;
+  for (let c = 0; c < m.nc; c++) if (m.share[c] >= 0.25) { tmin = Math.min(tmin, s.t[c]); tmax = Math.max(tmax, s.t[c]); }
+  if (!(tmin <= tmax)) tmin = tmax = 0;
+  return { ...s, g, lim, top, pmin, pmax, gt, tmin, tmax, box: { lo, hi } };
 }
 
 /** The fluid cell at a point; −1 in a solid, also in the solid part of a cell the wall cuts. */
@@ -51,6 +57,14 @@ export function fluidCell(m: FlowMesh, x: number, y: number, z: number): number 
 
 const out4 = [0, 0, 0, 0];
 /** Velocity and pressure at a point of cell c into `o`: the cell's values carried by its gradients, kept between the values of the cell and its neighbours. */
+/** Temperature at a point of cell c: the cell's value carried by its gradient, kept between the values of the cell and its neighbours. */
+function tempAt(f: FlowField, c: number, x: number, y: number, z: number) {
+  const m = f.mesh, T = f.t!, g = f.gt!;
+  let a = T[c], b = a;
+  for (let q = m.ptr[c]; q < m.ptr[c + 1]; q++) { const v = T[m.adj[q]]; if (v < a) a = v; if (v > b) b = v; }
+  const v = T[c] + g[3 * c] * (x - m.cx[3 * c]) + g[3 * c + 1] * (y - m.cx[3 * c + 1]) + g[3 * c + 2] * (z - m.cx[3 * c + 2]);
+  return v < a ? a : v > b ? b : v;
+}
 function at(f: FlowField, c: number, x: number, y: number, z: number, o: number[] = out4) {
   const m = f.mesh, dx = x - m.cx[3 * c], dy = y - m.cx[3 * c + 1], dz = z - m.cx[3 * c + 2];
   const F = [f.u, f.v, f.w, f.p];
@@ -68,6 +82,8 @@ export interface PlaneSlice {
   lo: [number, number]; hi: [number, number]; na: number; nb: number;
   /** Speed (m/s) and gauge pressure (Pa) per point, row by row along b; NaN where there is no fluid. */
   speed: Float32Array; p: Float32Array;
+  /** Temperature per point (heat in the flow), with its range. */
+  t?: Float32Array; tmin?: number; tmax?: number;
   /** Velocity along a and b per point (arrows). */
   va: Float32Array; vb: Float32Array;
   /** Ranges over the points in the fluid; `n` = how many. */
@@ -82,19 +98,21 @@ export function planeSlice(f: FlowField, axis: number, at0: number, n = 160, win
   const na = Math.max(2, Math.round(la / step) + 1), nb = Math.max(2, Math.round(lb / step) + 1);
   const speed = new Float32Array(na * nb), p = new Float32Array(na * nb), va = new Float32Array(na * nb), vb = new Float32Array(na * nb);
   const P = [0, 0, 0];
-  let vmax = 0, pmin = Infinity, pmax = -Infinity, cnt = 0;
+  const tt = f.t ? new Float32Array(na * nb) : undefined;
+  let vmax = 0, pmin = Infinity, pmax = -Infinity, cnt = 0, tmin = Infinity, tmax = -Infinity;
   P[axis] = at0;
   for (let j = 0; j < nb; j++) for (let i = 0; i < na; i++) {
     const k = j * na + i;
     P[a] = lo[a] + la * i / (na - 1); P[b] = lo[b] + lb * j / (nb - 1);
     const c = fluidCell(f.mesh, P[0], P[1], P[2]);
-    if (c < 0) { speed[k] = p[k] = va[k] = vb[k] = NaN; continue; }
+    if (c < 0) { speed[k] = p[k] = va[k] = vb[k] = NaN; if (tt) tt[k] = NaN; continue; }
+    if (tt) { tt[k] = tempAt(f, c, P[0], P[1], P[2]); tmin = Math.min(tmin, tt[k]); tmax = Math.max(tmax, tt[k]); }
     const o = at(f, c, P[0], P[1], P[2]);
     speed[k] = Math.hypot(o[0], o[1], o[2]); p[k] = o[3]; va[k] = o[a]; vb[k] = o[b];
     vmax = Math.max(vmax, speed[k]); pmin = Math.min(pmin, p[k]); pmax = Math.max(pmax, p[k]); cnt++;
   }
   if (!cnt) pmin = pmax = 0;
-  return { axis, at: at0, a, b, lo: [lo[a], lo[b]], hi: [hi[a], hi[b]], na, nb, speed, p, va, vb, vmax, pmin, pmax, n: cnt };
+  return { axis, at: at0, a, b, lo: [lo[a], lo[b]], hi: [hi[a], hi[b]], na, nb, speed, p, va, vb, vmax, pmin, pmax, n: cnt, ...(tt ? { t: tt, tmin: cnt ? tmin : 0, tmax: cnt ? tmax : 0 } : {}) };
 }
 
 /**
