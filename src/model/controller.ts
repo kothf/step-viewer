@@ -1570,10 +1570,16 @@ export class ModelController {
   /** Extrude / Cut / Revolve / Fillet / Chamfer: opens the property panel with a draft. */
   startFeature(type: "extrude" | "cut" | "revolve" | "fillet" | "chamfer" | "plane" | "axis" | "point" | "csys" | "shell" | "draft" | "mirror" | "lpattern" | "cpattern" | "spattern" | "tpattern" | "cvpattern" | "hole" | "thread" | "helix" | "sweep" | "sweepcut" | "loft" | "loftcut" | "boundary" | "boundarycut" | "rib" | "split" | "combine" | "indent" | "intersect" | "bsplit" | "delbody" | "movebody" | "scale" | "flex" | "delface" | "moveface" | "dome" | "wrap" | "heal" | "smbase" | "smloft" | "smflange" | "smhem" | "smbend" | "smjog" | "smcorner" | "smclosed" | "smrelief" | "smgusset" | "smcross" | "smvent" | "smcut" | "smconvert" | "sminsert" | "smform" | "smunfold" | "smfold" | "smmiter" | "smswept" | "smtabslot" | "smrip" | CurveTool | SurfTool | WeldTool) {
     if (!this.store) return;
+    if (!this.settleOpen()) return;
     // Starting a feature from inside a sketch exits the sketch and uses it (FR-SK-004).
     this.afterSketch = null;
     const fromSketch = this.mode.kind === "sketch" ? this.mode.id : null;
-    if (fromSketch) { this.ok(); this.selected = fromSketch; }
+    if (fromSketch) {
+      this.ok();
+      // a hole's position sketch hands back to the hole's panel: that one is settled too
+      if (this.mode.kind === "feature") { this.draftStart = ""; if (!this.settleOpen()) return; }
+      else this.selected = fromSketch;
+    }
     // Pre-selected edges for fillet and chamfer (FR-SEL-006): the edge picked with Smart measure.
     const selEdge = (type === "fillet" || type === "chamfer") ? this.pickedEdge() : null;
     const threadEdge = type === "thread" ? this.pickedEdge() : null;
@@ -1799,9 +1805,11 @@ export class ModelController {
       : type === "combine" || type === "indent" ? ((draft as CombineFeature).main ? "bodies" : "main") : type === "bsplit" ? "mplane" : type === "delbody" || type === "movebody" || type === "scale" || type === "flex" || type === "intersect" ? "bodies"
       : WELD_TOOL_SET.has(type) ? weldFocus(draft) as Focus | undefined : undefined;
     this.mode = { kind: "feature", draft, index, isNew: true, focus: this.openFocus(draft, focus) };
+    this.draftStart = JSON.stringify(draft);
     this.flowWas.set(this.mode, this.boxFlow(draft).filter(b => b.filled).map(b => b.focus).join(","));
     this.host.clearPick();
     this.renderAll();
+    this.panelFocus();
     if (draft.type === "extrude" || draft.type === "revolve") {
       // The cursor starts in Depth (or Angle), so a typed size goes there (a CAD app; exam #7).
       const inp = $("#mc-pm").querySelector<HTMLInputElement>("input[data-num=depth], input[data-num=angle]");
@@ -1874,14 +1882,35 @@ export class ModelController {
     const draft = structuredClone(f);
     if (draft.type === "sketch3d") this.sk3 = { id: draft.id, tool: null, plane: "XY", anchor: null, spline: null, sel: [] };
     this.mode = { kind: "feature", draft, index: i, isNew: false, focus: this.openFocus(draft, undefined) };
+    this.draftStart = JSON.stringify(draft);
     if (!this.mode.focus) delete this.mode.focus;
     this.flowWas.set(this.mode, this.boxFlow(draft).filter(b => b.filled).map(b => b.focus).join(","));
     this.host.clearPick();
     this.renderAll();
+    this.panelFocus();
     void this.rebuild();
   }
 
   /** ✓: keeps the sketch or the feature. */
+  /** The open feature's draft as its panel opened it: a panel left as it opened holds nothing to lose. */
+  private draftStart = "";
+
+  /**
+   * Another command while a feature's panel is open (walkthrough WT2: the hole was lost when Fillet was
+   * clicked): a panel left as it opened just closes; one with picks or values is applied as ✓ would, and
+   * says so; one that is not ready keeps its panel and says what is missing (ok's own message).
+   */
+  private settleOpen(): boolean {
+    const m = this.mode;
+    if (m.kind !== "feature" || m.instant) return true;
+    if (JSON.stringify(m.draft) === this.draftStart) return true;
+    const name = m.draft.name, isNew = m.isNew;
+    this.ok();
+    if (this.mode.kind === "feature") return false;
+    toast(t(isNew ? "{name} added." : "{name} changed.", { name }), "success");
+    return true;
+  }
+
   ok(repeat = false) {
     const m = this.mode;
     if (m.kind === "sketch") {
@@ -3610,6 +3639,16 @@ export class ModelController {
     if (next) m.focus = next.focus;
   }
   /** The box a panel opens on (FR-UI-109): the given one, unless it is a filled one-item box, then the first empty required box. */
+  /** A panel that opens takes the keyboard (WCAG 2.4.3): Tab goes on from it, not from the top of the page. The panel itself, not a button, so Enter does not press anything. */
+  private panelFocus() {
+    const a = document.activeElement;
+    if (a && a !== document.body && (a as HTMLElement).isConnected && !(a as HTMLElement).closest("#cm, #mc-tree, #mc-bar")) return;
+    const pm = document.getElementById("mc-pm");
+    if (!pm || pm.hidden) return;
+    pm.tabIndex = -1;
+    pm.focus({ preventScroll: true });
+  }
+
   private openFocus(d: Feature, focus: Focus | undefined): Focus | undefined {
     const flow = this.boxFlow(d);
     const cur = flow.find(b => b.focus === focus);
@@ -7114,10 +7153,10 @@ export class ModelController {
     const m = this.mode;
     if (m.kind !== "sketch" || m.editor.pattern) { el.hidden = true; return; }
     const info = m.editor.info;
-    const state = isOver(info) ? "over" : info.dof === 0 ? "full" : "under";
+    const state = m.editor.empty ? "empty" : isOver(info) ? "over" : info.dof === 0 ? "full" : "under";
     el.hidden = false;
     el.dataset.state = state;
-    el.textContent = state === "over" ? t("Over Defined") : state === "full" ? t("Fully Defined") : t("Under Defined");
+    el.textContent = state === "empty" ? t("Nothing drawn yet") : state === "over" ? t("Over defined") : state === "full" ? t("Fully defined") : t("Under defined, {n} DOF", { n: info.dof });
     el.title = state === "under" ? t("Under defined, {n} DOF", { n: info.dof }) + " · " + t("Blue: under defined, can still move") : state === "full" ? t("Black: fully defined by dimensions and relations") : t("Red: over defined, relations or dimensions conflict");
   }
 
@@ -7178,8 +7217,8 @@ export class ModelController {
       }).join("")}</div>`
         + `<div class="mc-sep"></div><div class="mc-g">${btn("cons", t("Construction"), t("Construction geometry (Q): turns the selected curves into dashed construction lines or back; with nothing selected, the curves you draw next are construction lines"), m.editor.forCons)}${btn("skmirror", t("Mirror"), t("Mirror entities: select them and a line to mirror about, then click"))}${btn("skdynmirror", t("Dynamic mirror"), t("Dynamic mirror: select a line, click, then draw; each new entity is mirrored about it"), !!m.editor.dynMirror)}${btn("skdxf", t("DXF"), t("Import a DXF drawing into the sketch"))}${btn("skpic", t("Sketch Picture"), t("Sketch picture: an image on the sketch plane to trace over"))}${btn("skblock", t("Make Block"), t("Make block: the selected entities become one block you can insert again, move, turn and scale"))}${btn("skinsblk", t("Insert Block"), t("Insert block: another copy of a block of this part, or one saved to a file"))}${btn("sksec", t("Section"), t("Section view at the sketch plane: hides the material in front of it"), this.skSection)}</div>`
         + `<div class="mc-sep"></div><div class="mc-g">${btn("sklpat", t("Linear pattern"), t("Linear sketch pattern: select entities, then set count and spacing"))}${btn("skcpat", t("Circular pattern"), t("Circular sketch pattern: select entities (and a centre point), then set count and angle"))}${btn("skmove", t("Move"), t("Move or copy entities by a distance"))}${btn("skrot", t("Rotate"), t("Rotate entities about a point"))}${btn("skscale", t("Scale"), t("Scale entities about a point"))}${btn("skstretch", t("Stretch"), t("Stretch entities: select points or one end of a shape, then move them; lines ending there stretch"))}</div>`
-        + `<div class="mc-sep"></div><div class="mc-g" role="group" aria-label="${esc(t("Features from this sketch"))}">${(["extrude", "cut", "revolve"] as const).map(id => { const [l, ti] = this.cmdInfo(id); return btn(id, l, ti); }).join("")}</div>`
-        + `<div class="mc-sep"></div><div class="mc-g">${btn("exit", t("Exit sketch"), t("Exit sketch (Enter)"))}</div>`;
+        + `<div class="mc-sep"></div><div class="mc-g mc-keepg" role="group" aria-label="${esc(t("Features from this sketch"))}">${(["extrude", "cut", "revolve"] as const).map(id => { const [l, ti] = this.cmdInfo(id); return btn(id, l, ti); }).join("")}</div>`
+        + `<div class="mc-sep"></div><div class="mc-g mc-keepg">${btn("exit", t("Exit sketch"), t("Exit sketch (Enter)"))}</div>`;
     } else {
       // Command manager tabs (FR-UI-010): Features, Sketch, Surfaces, Weldments; Evaluate is main.ts's pane.
       const open = m.kind === "feature" ? this.openCmd(m.draft) : m.kind === "plane" ? "sketch" : null;
@@ -7715,7 +7754,7 @@ export class ModelController {
         if (m.kind === "sketch" && m.editor.startPattern(({ sklpat: "linear", skcpat: "circular", skmove: "move", skrot: "rotate", skscale: "scale", skstretch: "stretch" } as const)[c])) this.renderPanel();
         break;
       case "exit": this.ok(); break;
-      case "sketch": this.noteRecent(c); this.startSketch(); break;
+      case "sketch": this.noteRecent(c); if (this.settleOpen()) this.startSketch(); break;
       case "extrude": case "cut": case "revolve": case "fillet": case "chamfer": case "plane": case "axis": case "point": case "csys": case "shell": case "draft": case "mirror": case "lpattern": case "cpattern": case "spattern": case "tpattern": case "cvpattern": case "hole": case "thread": case "helix": case "sweep": case "sweepcut": case "loft": case "loftcut": case "boundary": case "boundarycut": case "rib": case "split": case "combine": case "indent": case "intersect": case "bsplit": case "delbody": case "movebody": case "scale": case "flex": case "delface": case "moveface": case "dome": case "wrap": case "heal": case "planesurf": case "extsurf": case "offsurf": case "knit": case "thicken": case "replaceface": case "revsurf": case "loftsurf": case "trimsurf": case "fillsurf": case "extendsurf": case "untrimsurf": case "sweepsurf": case "xyzcurve": case "compcurve": case "projcurve": case "sketch3d": case "member": case "trimext": case "endcap": case "gusset": case "weldbead": this.lastCmd = this.activeCmd = c; this.noteRecent(c); this.startFeature(c); break;
       case "cutlist": if (m.kind === "sketch") this.ok(); this.cutList(); break;
       case "import": if (m.kind === "sketch") this.ok(); this.importBodyFile(); break;
@@ -9852,13 +9891,13 @@ export class ModelController {
     if (ed.pattern) { this.renderPatternPanel(pm, ed); return; }
     const sk = ed.sk;
     const info = ed.info;
-    const def = isOver(info) ? t("Over defined") : info.dof === 0 ? t("Fully defined") : t("Under defined, {n} DOF", { n: info.dof });
+    const def = ed.empty ? t("Nothing drawn yet") : isOver(info) ? t("Over defined") : info.dof === 0 ? t("Fully defined") : t("Under defined, {n} DOF", { n: info.dof });
     const rels = ed.validRelations();
     const nSel = ed.selection.size;
     const plane = this.refLabel(sk.plane);
     this.syncSketchStatus();
     pm.innerHTML = okHead(featureLabel(sk.name), { ok: t("Exit sketch (Enter)"), noTranslate: true })
-      + `<p class="pm-help muted">${esc(t("Plane"))}: <span class="pm-skplane" translate="no">${esc(plane)}</span> · <b class="pm-def" data-state="${isOver(info) ? "over" : info.dof === 0 ? "full" : "under"}">${esc(def)}</b>${!isOver(info) && info.dof > 0 ? ` <button class="btn small" data-a="fulldef" title="${esc(t("Add horizontal/vertical relations and dimensions from the origin until nothing is free"))}">${esc(t("Fully define sketch"))}</button>` : ""}</p>`
+      + `<p class="pm-help muted">${esc(t("Plane"))}: <span class="pm-skplane" translate="no">${esc(plane)}</span> · <b class="pm-def" data-state="${ed.empty ? "empty" : isOver(info) ? "over" : info.dof === 0 ? "full" : "under"}">${esc(def)}</b>${!isOver(info) && info.dof > 0 ? ` <button class="btn small" data-a="fulldef" title="${esc(t("Add horizontal/vertical relations and dimensions from the origin until nothing is free"))}">${esc(t("Fully define sketch"))}</button>` : ""}</p>`
       + `<p class="pm-help muted">${esc(t("Draw with the tools above. Double-click a dimension to change it."))}</p>`
       + `<ul class="pm-legend" aria-label="${esc(t("Sketch colours"))}"><li><i class="sw under"></i>${esc(t("Blue: under defined, can still move"))}</li><li><i class="sw full"></i>${esc(t("Black: fully defined by dimensions and relations"))}</li><li><i class="sw over"></i>${esc(t("Red: over defined, relations or dimensions conflict"))}</li><li><i class="sw cons"></i>${esc(t("Dashed: construction geometry, not in profiles"))}</li><li><i class="sw hot"></i>${esc(t("Thick turquoise: under the cursor, what a click takes"))}</li><li><i class="sw sel"></i>${esc(t("Orange: selected"))}</li><li><i class="sw fill"></i>${esc(t("Light blue fill: a closed region a feature can use"))}</li><li><i class="sw open"></i>${esc(t("Orange dot: an open end, joined to nothing"))}</li></ul>`
       + `<div class="pm-sec"><h4>${esc(t("Selected"))}: ${nSel}</h4>`

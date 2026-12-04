@@ -4200,20 +4200,23 @@ export class DrawingWorkspace {
     } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return; }
     const base = this.doc.name || "drawing";
     const out = sheets.map(sh => { const [W, H] = sheetSize(sh); return { prims: this.composed(sh).prims, W, H }; });
+    const one = `${base}-${this.sheet.name}`;
+    let name = "";
+    const save = (b: Blob, n: string) => { name = n; this.host.download(b, n); };
     try {
-      if (kind === "svg") this.host.download(new Blob([sheetSvg(out[0].prims, out[0].W, out[0].H)], { type: "image/svg+xml" }), `${base}-${this.sheet.name}.svg`);
-      else if (kind === "dxf2000") this.host.download(new Blob([sheetDxf2000(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${base}-${this.sheet.name}.dxf`);
-      else if (kind === "dxf") this.host.download(new Blob([sheetDxf(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${base}-${this.sheet.name}.dxf`);
+      if (kind === "svg") save(new Blob([sheetSvg(out[0].prims, out[0].W, out[0].H)], { type: "image/svg+xml" }), `${one}.svg`);
+      else if (kind === "dxf2000") save(new Blob([sheetDxf2000(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${one}.dxf`);
+      else if (kind === "dxf") save(new Blob([sheetDxf(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${one}.dxf`);
       else if (kind === "png") {
         const font = await (await fetch(fontUrl)).arrayBuffer();
         const r = await sheetPng(out[0].prims, out[0].W, out[0].H, font, 300);
-        this.host.download(r.blob, `${base}-${this.sheet.name}.png`);
+        save(r.blob, `${one}.png`);
         if (r.dpi < 300) toast(t("The sheet is large: PNG saved at {dpi} dpi.", { dpi: r.dpi }));
       } else if (kind === "pdf" || kind === "pdf1") {
         const font = await (await fetch(fontUrl)).arrayBuffer();
-        this.host.download(await sheetsPdf(out, font, this.fields().title), kind === "pdf1" ? `${base}-${this.sheet.name}.pdf` : `${base}.pdf`);
+        save(await sheetsPdf(out, font, this.fields().title), kind === "pdf1" ? `${one}.pdf` : `${base}.pdf`);
       } else { printSheets(out, base); return; }
-      toast(t("Exported {kind}", { kind: kind.toUpperCase() }), "success");
+      toast(t("Saved {name}", { name }), "success");
     } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
   }
 

@@ -77,6 +77,8 @@ export interface AsmHost {
   openPart?(): { doc: PartDoc; fileName: string } | null;
   /** The Smart measure tool in use ("select" = the default); box selection only runs with it. */
   measureTool?(): string;
+  /** A panel that picks in the view opened (true) or closed: the host clears a measurement and says what to pick. */
+  picking?(on: boolean): void;
   appVersion: string;
 }
 
@@ -4023,6 +4025,18 @@ export class AsmController {
 
   // ---------- rendering ----------
 
+  private wasPicking = false;
+  /** What the status bar says while a panel picks in the view (FR-UI: the prompt sits where the user looks for it). */
+  pickHint(): string {
+    const m = this.mating;
+    if (m) {
+      if (!m.a) return t("Mate") + ": " + t("click a face, edge or vertex on the first component");
+      if (!m.b) return t("Mate") + ": " + t("click a face, edge or vertex on a second component");
+      return t("Mate") + ": " + t("pick the mate type above the model, then press Enter or ✓");
+    }
+    return t("click in the view as the panel says; Enter accepts, Esc cancels");
+  }
+
   renderAll() {
     if (!this.doc) return;
     this.renderBar();
@@ -4337,6 +4351,7 @@ export class AsmController {
 
   private wasCmd = false;
   private renderPanel() {
+    if (this.picking !== this.wasPicking || this.picking) { this.wasPicking = this.picking; this.host.picking?.(this.picking); }
     // a command's panel lives in the Assembly tab: it comes to the front when a command starts (the Study tab may be there)
     const cmd = this.picking || !!this.interfere || !!this.moving;
     if (cmd !== this.wasCmd) { this.wasCmd = cmd; if (cmd) this.host.selectLeftTab("asm"); }

@@ -77,7 +77,7 @@ export function pickMaterial(o: PickOptions = {}): Promise<Picked | undefined> {
     const found = searchMaterials(pool(), q.value, t);
     const n = (c: MatCat | "all") => (c === "all" ? found : found.filter(m => m.cat === c)).length;
     cats.innerHTML = [{ id: "all" as const, name: "All materials" }, ...CATEGORIES].map(c =>
-      `<button type="button" role="tab" class="mat-cat${cat === c.id ? " on" : ""}" data-cat="${c.id}" aria-selected="${cat === c.id}"${n(c.id) ? "" : " disabled"}>${esc(t(c.name))} <span class="muted">${n(c.id)}</span></button>`).join("");
+      `<button type="button" role="tab" class="mat-cat${cat === c.id ? " on" : ""}" data-cat="${c.id}" aria-selected="${cat === c.id}"${n(c.id) ? "" : ` disabled title="${esc(t("No materials here yet"))}"`}>${esc(t(c.name))} <span class="muted">${n(c.id)}</span></button>`).join("");
   };
   const renderList = () => {
     shown = searchMaterials(pool(), q.value, t).filter(m => cat === "all" || m.cat === cat);

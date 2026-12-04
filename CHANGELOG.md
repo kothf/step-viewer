@@ -5,6 +5,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.828.0] - 2026-12-04
+
+### Changed
+
+- Starting another command while a feature's panel is open no longer throws that feature away: a panel you have picked or typed in is applied as ✓ would apply it, and a message says so; one that is not ready yet stays open and says what is missing. A panel left as it opened just closes. The same goes for a study's support or load panel when you pick another study command or Solve.
+- Enter in a study's support or load panel takes the value you typed and closes the panel, as ✓ does; Esc cancels.
+- Clicking right on the rim of a small hole picks the round edge, not a quadrant point beside it. A quadrant point that is picked is called so on the measurement card, not "Vertex".
+- While sketching, Extrude, Cut, Revolve and Exit sketch keep their names when the command bar runs short of room and shows only icons.
+- The sketch's status says when nothing is drawn yet (an empty sketch was called fully defined), and the status bar writes its state in the same words as the sketch panel, with the degrees of freedom left.
+- The rectangle, centre rectangle, circle and line prompts say that sizes can be typed after the first click.
+- In an assembly, the status bar says what to click while Mate or another command picks in the view, and a measurement left from before the command is cleared.
+- Drawing exports say the name of the file saved.
+
+## [1.827.0] - 2026-12-04
+
+### Added
+
+- Help has a **search box**: type a word and every matching line from all the Help tabs is listed; click one to open its tab at that line.
+
+### Changed
+
+- A feature panel takes the keyboard when it opens, so Tab goes on from the panel instead of from the top of the page. The view keys (arrows, F and the rest) still work while the panel itself has the focus.
+- The File menu says why a greyed item cannot be used (no document open, a drawing is open, an opened model file is kept as it is).
+- After a dialog opened from the File menu closes, the focus goes back to the File button.
+- Small buttons (menu arrows, document tab ✕, PCB layer eye and colour, the heads-up view buttons) are at least 24 × 24 px, so they are easier to hit.
+- The command bar keeps one height in a part and in its sketch, so the view no longer jumps by a few pixels.
+- Clearer wording in Settings (Autosave, mouse wheel, length unit), the Export formats and the Vault menu.
+- Notifications are announced by screen readers; the "No material" button of a study has readable contrast.
+
 ## [1.826.0] - 2026-12-04
 
 ### Added
@@ -5671,7 +5700,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.826.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.828.0...HEAD
+[1.828.0]: https://github.com/kothf/step-viewer/compare/v1.827.0...v1.828.0
+[1.827.0]: https://github.com/kothf/step-viewer/compare/v1.826.0...v1.827.0
 [1.826.0]: https://github.com/kothf/step-viewer/compare/v1.825.0...v1.826.0
 [1.825.0]: https://github.com/kothf/step-viewer/compare/v1.824.0...v1.825.0
 [1.824.0]: https://github.com/kothf/step-viewer/compare/v1.823.0...v1.824.0
