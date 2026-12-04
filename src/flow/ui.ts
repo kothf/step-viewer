@@ -77,7 +77,7 @@ type Check =
 export class FlowUi {
   private client = new FlowClient();
   private marks = new THREE.Group();
-  private edit: { draft: FlowOpening; isNew: boolean; bad?: string } | null = null;
+  private edit: { draft: FlowOpening; isNew: boolean; bad?: string; /** a refused value, as typed */ typed?: string } | null = null;
   /** The lid under the pointer, with where it was found. */
   private hover: { lid: LidLoop; face: string; at: [number, number, number] } | null = null;
   /** The kind the next clicked opening becomes (a bar command), until it is made or Esc. */
@@ -309,6 +309,15 @@ export class FlowUi {
     return false;
   }
 
+  /** Enter or Esc typed in a field of the Opening panel. */
+  panelKey(e: KeyboardEvent, el: HTMLInputElement | HTMLSelectElement): boolean {
+    if (!this.edit) return false;
+    if (e.key === "Escape") { this.cancel(); return true; }
+    if (el instanceof HTMLInputElement && el.value !== el.defaultValue) this.panelChange(el);
+    this.ok();
+    return true;
+  }
+
   // ---------- commands ----------
 
   /** A bar command of the flow analysis; false = not one of them. */
@@ -349,6 +358,8 @@ export class FlowUi {
     const e = this.edit, st = this.host.study();
     if (!e || !st?.flow) return;
     const d = e.draft;
+    // a refused value is still in the field: it is not passed over for the value before it
+    if (e.typed != null) { this.host.render(); this.focusValue(); return; }
     if (!this.lidShown(d)) { e.bad = t("Click the opening on the model first."); this.host.render(); return; }
     if (d.type !== "pressure" && !(d.value > 0)) {
       e.bad = t(d.type === "flow" ? "Type a flow rate above 0, for example 2 L/min." : "Type a velocity above 0, for example 1.5 m/s.");
@@ -366,10 +377,21 @@ export class FlowUi {
     });
     this.host.render(); this.draw();
     // focus goes back to the opening's row, so the keyboard carries on from it
-    document.querySelector<HTMLElement>(`#sim-tree .sim-row[data-id="${d.id}"] .sim-name`)?.focus();
+    this.focusRow(d.id);
   }
 
-  private cancel() { this.edit = null; this.host.render(); this.draw(); }
+  /** The keyboard on an opening's row (now, and again once a rebuild has drawn the tab anew). */
+  private focusRow(id: string | null) {
+    this.refocus = id ? `#sim-tree .sim-row[data-id="${id}"] .sim-name` : `#sim-tree .sim-openings .sim-fold, #sim-tree .sim-openings h4`;
+    document.querySelector<HTMLElement>(this.refocus)?.focus();
+    queueMicrotask(() => this.treeShown());
+  }
+
+  private cancel() {
+    const e = this.edit;
+    this.edit = null; this.host.render(); this.draw();
+    if (e && !e.isNew) this.focusRow(e.draft.id);
+  }
 
   private setShowRegion(on: boolean) {
     this.showRegion = on;
@@ -761,6 +783,7 @@ export class FlowUi {
   legendClick(a: string | undefined): boolean {
     if (a !== "fclose") return false;
     this.setPlots(false);
+    document.querySelector<HTMLElement>('#sim-tools [data-s="results"]')?.focus();
     return true;
   }
 
@@ -788,7 +811,7 @@ export class FlowUi {
       + dd("fmaxv", t("Highest speed"), `${num(r.maxSpeed, 3)} m/s`)
       + dd("fregime", t("Regime"), `${t(r.turbulent ? "Turbulent" : "Laminar")}, Re ${Math.round(Number(r.re.toPrecision(3))).toLocaleString()}`, t("Reynolds number at the fastest opening; above 2,300 the turbulence model (k-ω SST) runs"))
       + `</dl>`;
-    html += `<table class="sim-flowtable${stale ? " stale" : ""}"><thead><tr><th>${esc(t("Opening"))}</th><th>${esc(t("Flow rate"))}</th><th>${esc(t("Speed"))}</th><th>${esc(t("Pressure"))}</th></tr></thead><tbody>`
+    html += `<table class="sim-flowtable${stale ? " stale" : ""}" aria-label="${esc(t("Flow at the openings"))}"><thead><tr><th>${esc(t("Opening"))}</th><th>${esc(t("Flow rate"))}</th><th>${esc(t("Speed"))}</th><th>${esc(t("Pressure"))}</th></tr></thead><tbody>`
       + fl.openings.map((o, i) => { const x = r.openings[i]; return x ? `<tr data-fo="${o.id}"><th scope="row" translate="no">${esc(o.name)}</th><td data-v="foq">${esc(t(x.q >= 0 ? "{v} in" : "{v} out", { v: flow(x.q) }))}</td><td data-v="fov">${num(x.v, 3)} m/s</td><td data-v="fop">${esc(pressure(x.p))}</td></tr>` : ""; }).join("")
       + `</tbody></table>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
@@ -809,16 +832,16 @@ export class FlowUi {
       `<tr data-tm="${k}"><th scope="row" title="${esc(title)}">${esc(label)}</th><td data-v="tmoment">${esc(moment(m))}</td><td data-v="tmcoef">${c(cm)}</td></tr>`;
     const wind = dirUnit(tn.wind), up = dirUnit(tn.up), side = [up[1] * wind[2] - up[2] * wind[1], up[2] * wind[0] - up[0] * wind[2], up[0] * wind[1] - up[1] * wind[0]];
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    html += `<table class="sim-flowtable sim-forcetable${stale ? " stale" : ""}"><thead><tr><th></th><th>${esc(t("Force"))}</th><th>${esc(t("Coefficient"))}</th></tr></thead><tbody>`
+    html += `<table class="sim-flowtable sim-forcetable${stale ? " stale" : ""}" aria-label="${esc(t("Forces on the model"))}"><thead><tr><th><span class="sr-only">${esc(t("Direction"))}</span></th><th>${esc(t("Force"))}</th><th>${esc(t("Coefficient"))}</th></tr></thead><tbody>`
       + row("drag", t("Drag"), t("Along the wind"), r.drag, "Cd", r.cd)
       + row("lift", t("Lift"), t("Along up ({d}); negative = downforce", { d: dirLabel(tn.up) }), r.lift, "Cl", r.cl)
       + row("side", t("Side force"), t("Across the wind and up"), r.side, "Cs", r.cs)
       + `</tbody></table>`
-      + `<table class="sim-flowtable sim-momenttable${stale ? " stale" : ""}" title="${esc(t("Taken about the middle of the model's box"))}"><thead><tr><th></th><th>${esc(t("Moment"))}</th><th>${esc(t("Coefficient"))}</th></tr></thead><tbody>`
+      + `<table class="sim-flowtable sim-momenttable${stale ? " stale" : ""}" aria-label="${esc(t("Moments on the model"))}"><thead><tr><th><span class="sr-only">${esc(t("Axis"))}</span></th><th>${esc(t("Moment"))}</th><th>${esc(t("Coefficient"))}</th></tr></thead><tbody>`
       + mrow("roll", t("Roll"), t("About the wind's direction"), dot(r.moment, wind), r.cm[0])
       + mrow("yaw", t("Yaw"), t("About up ({d})", { d: dirLabel(tn.up) }), dot(r.moment, up), r.cm[1])
       + mrow("pitch", tAs("Pitch", "Pitch (moment)"), t("About the direction across the wind"), dot(r.moment, side), r.cm[2])
-      + `</tbody></table>`;
+      + `</tbody></table><p class="sim-note muted" data-v="tabout">${esc(t("Moments are taken about the middle of the model's box."))}</p>`;
     const share = r.cd ? Math.round(100 * r.cdPressure / r.cd) : 0;
     const dd = (k: string, label: string, v: string, title = "") => `<dt>${esc(label)}</dt><dd data-v="${k}"${title ? ` title="${esc(title)}"` : ""}>${esc(v)}</dd>`;
     html += `<dl class="sim-kv${stale ? " stale" : ""}">`
@@ -888,15 +911,16 @@ export class FlowUi {
   treeHtml(st: Study): string {
     const fl = st.flow;
     if (!fl) return "";
+    if (this.badsOf !== st.id) { this.badsOf = st.id; this.bads.clear(); }
     const f = fl.fluid, lib = FLUIDS.find(x => x.name === f.name && !f.custom);
-    const fluid = `<div class="sim-sec sim-fluid"><h4>${esc(tAs("Fluid", "Fluid (flow)"))}</h4>`
-      + `<label class="pm-field sim-fluidpick"><select data-k="fluid" aria-label="${esc(tAs("Fluid", "Fluid (flow)"))}">${FLUIDS.map(x => `<option value="${esc(x.name)}"${lib === x ? " selected" : ""}>${esc(t(x.name))}</option>`).join("")}<option value="@custom"${lib ? "" : " selected"}>${esc(t("My own fluid…"))}</option></select></label>`
-      + (lib ? `<dl class="sim-kv"><dt>${esc(t("Density"))}</dt><dd data-v="frho">${num(f.rho)} kg/m³</dd><dt>${esc(t("Viscosity"))}</dt><dd data-v="fmu">${num(f.mu * 1e3)} mPa·s</dd></dl><p class="sim-note muted">${esc(t("Values at 20 °C."))}</p>`
-        : `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="fname" value="${esc(f.name)}" spellcheck="false" translate="no" /></label>`
-          + `<label class="pm-field"><span>${esc(t("Density"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="frho" value="${num(f.rho)}" spellcheck="false" /><span class="muted">kg/m³</span></span></label>`
-          + `<label class="pm-field"><span>${esc(t("Viscosity"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fmu" value="${num(f.mu * 1e3)}" spellcheck="false" title="${esc(t("Dynamic viscosity: water 1, air 0.018, light oil 30 to 100 mPa·s"))}" /><span class="muted">mPa·s</span></span></label>`)
-      + `</div>`;
     const level = fl.level ?? DEFAULT_LEVEL, busy = this.host.busy() ? " disabled" : "";
+    const fluid = `<div class="sim-sec sim-fluid"><h4>${esc(tAs("Fluid", "Fluid (flow)"))}</h4>`
+      + `<label class="pm-field sim-fluidpick"><select data-k="fluid" aria-label="${esc(tAs("Fluid", "Fluid (flow)"))}"${busy}>${FLUIDS.map(x => `<option value="${esc(x.name)}"${lib === x ? " selected" : ""}>${esc(t(x.name))}</option>`).join("")}<option value="@custom"${lib ? "" : " selected"}>${esc(t("My own fluid…"))}</option></select></label>`
+      + (lib ? `<dl class="sim-kv"><dt>${esc(t("Density"))}</dt><dd data-v="frho">${num(f.rho)} kg/m³</dd><dt>${esc(t("Viscosity"))}</dt><dd data-v="fmu">${num(f.mu * 1e3)} mPa·s</dd></dl><p class="sim-note muted">${esc(t("Values at 20 °C."))}</p>`
+        : `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="fname" value="${esc(f.name)}" spellcheck="false" translate="no"${busy} /></label>`
+          + `<label class="pm-field"><span>${esc(t("Density"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="frho"${this.fv("frho", num(f.rho))} spellcheck="false"${busy} /><span class="muted">kg/m³</span></span></label>${this.fm("frho")}`
+          + `<label class="pm-field"><span>${esc(t("Viscosity"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fmu"${this.fv("fmu", num(f.mu * 1e3), "sim-fmu-help")} spellcheck="false"${busy} /><span class="muted">mPa·s</span></span></label>${this.fm("fmu")}<p class="sim-note muted" id="sim-fmu-help">${esc(t("Dynamic viscosity: water 1, air 0.018, light oil 30 to 100 mPa·s"))}</p>`)
+      + `</div>`;
     const accuracy = `<div class="sim-sec sim-acc"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field" title="${esc(t(fl.type === "tunnel" ? "Cells along the model, 12 at level 1 to 96 at level 7: more cells follow the flow closer and take longer" : "Cells across the smallest opening: more cells follow the flow closer and take longer"))}"><span>${esc(t("Grid level"))}</span><select data-k="flevel"${busy}>${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}"${n === level ? " selected" : ""}>${n}${n === 1 ? ` (${esc(t("coarse, fast"))})` : n === 7 ? ` (${esc(t("fine, slow"))})` : ""}</option>`).join("")}</select></label></div>`;
     if (fl.type === "tunnel") return fluid + this.tunnelHtml(fl, busy) + accuracy + this.resultsHtml(st, fl);
     const gone = new Set(this.check?.state === "done" ? this.check.gone : []);
@@ -904,9 +928,9 @@ export class FlowUi {
       const s = openingSummary(o), bad = gone.has(o.id) || !this.lidShown(o), l = this.lidShown(o);
       const meta = [t(s.key, { v: s.value }), l ? `Ø ${num(2 * Math.sqrt(l.area / Math.PI), 3)} mm` : ""].filter(Boolean).join(" · ");
       return `<li class="sim-row${bad ? " bad" : ""}${this.edit?.draft.id === o.id ? " cur" : ""}" data-id="${o.id}">`
-        + `<button class="sim-name" data-a="oedit" translate="no" title="${esc(t("Edit"))}"><i class="sim-dot ${o.type !== "pressure" && !o.out ? "fin" : "fout"}" aria-hidden="true"></i><span>${esc(o.name)}</span></button>`
+        + `<button class="sim-name" data-a="oedit" translate="no" title="${esc(t("Edit {name}", { name: o.name }))}" aria-label="${esc(t("Edit {name}", { name: o.name }))}"><i class="sim-dot ${o.type !== "pressure" && !o.out ? "fin" : "fout"}" aria-hidden="true"></i><span>${esc(o.name)}</span></button>`
         + `<span class="sim-meta">${esc(meta)}</span>`
-        + `<button class="sim-ib" data-a="odel" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">×</button>`
+        + `<button class="sim-ib" data-a="odel" title="${esc(t("Delete {name}", { name: o.name }))}" aria-label="${esc(t("Delete {name}", { name: o.name }))}"${busy}>×</button>`
         + (bad ? `<p class="sim-prob">${esc(t("Its face is gone from the model."))} <button class="sim-link" data-a="oedit">${esc(t("Pick again"))}</button></p>` : "")
         + `</li>`;
     };
@@ -918,10 +942,34 @@ export class FlowUi {
   }
 
   /** The Wind, Ground, Tunnel and Reference sections of a wind tunnel study (FR-FTUN-001..005). */
+  /** Values typed into Study tab fields that were refused: kept as typed, with the message shown at the field (view only). */
+  private bads = new Map<string, { text: string; msg: string }>();
+  private badsOf = "";
+  /** value + invalid marks of a Study tab field. */
+  private fv(key: string, value: string, describe = "") {
+    const b = this.bads.get(key), by = [b ? `sim-fb-${key.replace(/\W/g, "-")}` : "", describe].filter(Boolean).join(" ");
+    return ` value="${esc(b ? b.text : value)}"${b ? ` aria-invalid="true"` : ""}${by ? ` aria-describedby="${by}"` : ""}`;
+  }
+  /** The message under a refused field. */
+  private fm(key: string) {
+    const b = this.bads.get(key);
+    return b ? `<p class="sim-prob sim-fbad" id="sim-fb-${key.replace(/\W/g, "-")}" data-v="fbad" data-for="${esc(key)}" role="alert">${esc(b.msg)}</p>` : "";
+  }
+  /** A good value takes the field's message away (also when the value is the one the study holds: no change, no redraw). */
+  private unbad(key: string) { if (this.bads.delete(key)) queueMicrotask(() => { this.host.render(); this.treeShown(); }); }
+  private refuse(el: HTMLInputElement | HTMLSelectElement, key: string, msg: string) {
+    this.bads.set(key, { text: el.value, msg });
+    this.refocus = `#sim-tree [data-k="${el.dataset.k}"]${el.dataset.s ? `[data-s="${el.dataset.s}"]` : ""}`;
+    this.host.render();
+    queueMicrotask(() => this.treeShown());
+    return true;
+  }
+
   /** The field a change came from: the tab is drawn again after it (at once, and after a rebuild), which drops the focus. */
   private refocus = "";
   /** Called after the Study tab is drawn: puts the keyboard back on the field that changed. */
   treeShown() {
+    for (const l of document.querySelectorAll<HTMLElement>("#sim-tree label[title]")) { const c = l.querySelector<HTMLElement>("input, select"); if (c && !c.getAttribute("aria-description")) c.setAttribute("aria-description", l.title); }
     if (!this.refocus) return;
     const el = document.querySelector<HTMLElement>(this.refocus);
     if (el && document.activeElement !== el && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) el.focus();
@@ -935,7 +983,7 @@ export class FlowUi {
     const dirs = (k: string, cur: { axis: number; sign: number }, list: readonly { axis: number; sign: 1 | -1 }[], label: string) => `<select data-k="${k}" aria-label="${esc(label)}"${busy}>${list.map(d => `<option value="${d.sign > 0 ? "+" : "-"}${AXES[d.axis]}"${d.axis === cur.axis && d.sign === cur.sign ? " selected" : ""} translate="no">${dirLabel(d)}</option>`).join("")}</select>`;
     const sp = t("Air usually 1 to 60 m/s. With a unit if you like: 100 km/h, 60 mph");
     let wind = `<div class="sim-sec sim-wind"><h4>${esc(t("Wind"))}</h4>`
-      + `<label class="pm-field"><span>${esc(t("Speed"))}</span><span class="pm-in"><input type="text" data-k="tspeed" value="${esc(shown)}" title="${esc(sp)}" spellcheck="false" translate="no"${busy} />${bare ? `<span class="muted">m/s</span>` : ""}</span></label>`
+      + `<label class="pm-field"><span>${esc(t("Speed"))}</span><span class="pm-in"><input type="text" data-k="tspeed"${this.fv("tspeed", shown)} title="${esc(sp)}" spellcheck="false" translate="no"${busy} />${bare && !this.bads.has("tspeed") ? `<span class="muted">m/s</span>` : ""}</span></label>${this.fm("tspeed")}`
       + `<label class="pm-field" title="${esc(t("The way the air moves, along an axis of the model; the green arrow on the model shows it"))}"><span>${esc(t("Blows towards"))}</span>${dirs("twind", tn.wind, ALL_DIRS, t("Blows towards"))}</label>`;
     if (info && tn.speed > 0) {
       const turb = info.re > RE_TUNNEL_TURBULENT;
@@ -950,26 +998,27 @@ export class FlowUi {
       + `<label class="pm-field" title="${esc(t("Lift is counted along it; the ground lies on the other side, at the model's lowest point"))}"><span>${esc(t("Up"))}</span>${dirs("tup", tn.up, ups, t("Up"))}</label>`
       + (tn.ground !== "none" ? `<p class="sim-note muted">${esc(t(tn.ground === "moving" ? "The ground touches the model's lowest point and moves with the wind, as a road does under a vehicle." : "The ground touches the model's lowest point and stands still, as a wind tunnel's floor does."))}</p>` : "")
       + `</div>`;
-    const sz = (k: keyof TunnelStudy["size"], label: string) => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="tsize" data-s="${k}" value="${num(tn.size[k], 3)}" spellcheck="false"${busy} /><span class="muted" style="white-space:nowrap" title="${esc(t("Model lengths: the model's largest size"))}">L</span></span></label>`;
+    const sz = (k: keyof TunnelStudy["size"], label: string) => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="tsize" data-s="${k}"${this.fv(`tsize:${k}`, num(tn.size[k], 3))} spellcheck="false"${busy} /><span class="muted" style="white-space:nowrap" title="${esc(t("Model lengths: the model's largest size"))}">L</span></span></label>${this.fm(`tsize:${k}`)}`;
     let tunnel = `<div class="sim-sec sim-tunnel"><h4>${esc(t("Tunnel"))}</h4>`;
     if (info) {
       const d = [0, 1, 2].map(a => (info.box.hi[a] - info.box.lo[a]) * 1e-3), w = tn.wind.axis, u = tn.up.axis, o = 3 - w - u;
       tunnel += `<dl class="sim-kv"><dt title="${esc(t("Along the wind × across × up"))}">${esc(t("Size"))}</dt><dd data-v="tbox">${[d[w], d[o], d[u]].map(x => num(x, 3)).join(" × ")} m</dd>`
         + `<dt title="${esc(t("Frontal area over the tunnel's cross-section; under 3 % the tunnel's walls do not squeeze the flow"))}">${esc(t("Blockage"))}</dt><dd data-v="tblock">${num(100 * info.blockage, 2)} %</dd></dl>`;
-      if (info.blockage > BLOCKAGE_LIMIT) tunnel += `<p class="sim-prob" data-v="tblockwarn">${esc(t("Blockage is above 3 %: the walls squeeze the flow and the drag reads high."))} <button class="sim-link" data-a="tlarger"${busy}>${esc(t("Make the tunnel larger"))}</button></p>`;
+      if (info.blockage > BLOCKAGE_LIMIT) tunnel += `<p class="sim-note sim-flowwarn" data-v="tblockwarn">${esc(t("Blockage is above 3 %: the walls squeeze the flow and the drag reads high."))} <button class="sim-link" data-a="tlarger"${busy}>${esc(t("Make the tunnel larger"))}</button></p>`;
     }
     const sy = tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : null, sval = sy ? `${sy.mid ? "m" : "o"}${sy.axis}` : "";
+    const symBad = !!sy && !!info && !info.cuts;
     const sopt = (v: string, label: string) => `<option value="${v}"${v === sval ? " selected" : ""}>${esc(label)}</option>`;
-    tunnel += `<label class="pm-field" title="${esc(t("For a model and a flow that are the same on both sides of a plane along the wind, through the origin or the middle of the model: half the cells, the same forces"))}"><span>${esc(t("Symmetry plane"))}</span><select data-k="tsym"${busy}>${sopt("", t("None (the whole model)"))}`
+    tunnel += `<label class="pm-field" title="${esc(t("For a model and a flow that are the same on both sides of a plane along the wind, through the origin or the middle of the model: half the cells, the same forces"))}"><span>${esc(t("Symmetry plane"))}</span><select data-k="tsym"${symBad ? ` aria-invalid="true" aria-describedby="sim-tsym-err"` : ""}${busy}>${sopt("", t("None (the whole model)"))}`
       + [0, 1, 2].filter(a => symmetryFits(tn, a)).map(a => sopt(`o${a}`, t("{a} = 0 (origin)", { a: AXES[a] })) + sopt(`m${a}`, t("Middle in {a}", { a: AXES[a] }))).join("") + `</select></label>`;
-    if (sy && info && !info.cuts) tunnel += `<p class="sim-prob" data-v="tsymbad">${esc(t("This plane does not cut the model: the whole model lies on its other side. Pick another plane, or none."))}</p>`;
+    if (sy && info && !info.cuts) tunnel += `<p class="sim-prob" id="sim-tsym-err" data-v="tsymbad" role="alert">${esc(t("This plane does not cut the model: the whole model lies on its other side. Pick another plane, or none."))}</p>`;
     else if (sy) tunnel += `<p class="sim-note muted" data-v="tsymnote">${esc(t("Only the +{a} half is solved (the purple plane is where it ends); the forces count for both halves.", { a: AXES[sy.axis] }))}</p>`;
     tunnel += `<p class="sim-note muted">${esc(t("Room around the model, in model lengths (L = its largest size{l}):", { l: info ? `, ${formatLength(info.L * 1e-3)}` : "" }))}</p>`
       + sz("ahead", t("Ahead")) + sz("behind", tAs("Behind", "Behind (tunnel)")) + sz("side", t("To each side")) + sz("above", t(tn.ground === "none" ? "Above and below" : "Above"))
       + `<button class="btn small" data-a="tzoom" aria-pressed="${this.zoomed}">${esc(t("Show tunnel"))}</button></div>`;
     const ref = `<div class="sim-sec sim-refs"><h4>${esc(t("Reference values"))}</h4>`
-      + `<label class="pm-field" title="${esc(t("The area the coefficients are worked out on. Empty = the frontal area: the model's shadow along the wind. With a unit if you like: 2.2 m², 350 cm²"))}"><span>${esc(t("Area"))}</span><span class="pm-in"><input type="text" data-k="tarea" value="${tn.area ? esc(formatArea(tn.area)) : ""}" placeholder="${info ? esc(t("{a} (frontal)", { a: formatArea(info.frontal) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>`
-      + `<label class="pm-field" title="${esc(t("For the Reynolds number and the moment coefficients. Empty = the model's length along the wind. With a unit if you like: 4.5 m, 120 mm"))}"><span>${esc(t("Length"))}</span><span class="pm-in"><input type="text" data-k="tlength" value="${tn.length ? esc(formatLength(tn.length)) : ""}" placeholder="${info ? esc(t("{l} (model)", { l: formatLength((info.hi[tn.wind.axis] - info.lo[tn.wind.axis]) * 1e-3) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>`
+      + `<label class="pm-field" title="${esc(t("The area the coefficients are worked out on. Empty = the frontal area: the model's shadow along the wind. With a unit if you like: 2.2 m², 350 cm²"))}"><span>${esc(t("Area"))}</span><span class="pm-in"><input type="text" data-k="tarea"${this.fv("tarea", tn.area ? formatArea(tn.area) : "")} placeholder="${info ? esc(t("{a} (frontal)", { a: formatArea(info.frontal) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tarea")}`
+      + `<label class="pm-field" title="${esc(t("For the Reynolds number and the moment coefficients. Empty = the model's length along the wind. With a unit if you like: 4.5 m, 120 mm"))}"><span>${esc(t("Length"))}</span><span class="pm-in"><input type="text" data-k="tlength"${this.fv("tlength", tn.length ? formatLength(tn.length) : "")} placeholder="${info ? esc(t("{l} (model)", { l: formatLength((info.hi[tn.wind.axis] - info.lo[tn.wind.axis]) * 1e-3) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tlength")}`
       + `</div>`;
     return wind + ground + tunnel + ref;
   }
@@ -983,7 +1032,9 @@ export class FlowUi {
     if (a === "odel" && o) {
       if (this.host.busy()) return true;
       if (this.edit?.draft.id === o.id) this.edit = null;
+      const i = fl.openings.indexOf(o), near = fl.openings[i + 1] ?? fl.openings[i - 1] ?? null;
       this.host.change(t("Delete {name}", { name: o.name }), d => { const s = d.studies?.find(x => x.id === st.id); if (s?.flow) s.flow.openings = s.flow.openings.filter(x => x.id !== o.id); });
+      this.focusRow(near?.id ?? null);
       return true;
     }
     if (a === "leakzoom") { this.zoomToLeak(); return true; }
@@ -994,6 +1045,8 @@ export class FlowUi {
       if (!info) return true;
       const k = Math.sqrt(info.blockage / 0.025);
       this.host.change(t("Tunnel size"), d => { const s = d.studies?.find(x => x.id === st.id)?.flow?.tunnel; if (s) { s.size.side = Math.ceil(10 * (s.size.side + 0.5) * k - 5) / 10; s.size.above = Math.ceil(10 * (s.size.above + 0.5) * k - 5) / 10; } });
+      this.refocus = `#sim-tree [data-k="tsize"][data-s="side"]`;
+      queueMicrotask(() => this.treeShown());
       return true;
     }
     if (a === "fsolve") { void this.solve(); return true; }
@@ -1014,10 +1067,11 @@ export class FlowUi {
     if (fl.tunnel && k.startsWith("t")) {
       const tun = (label: string, fn: (x: TunnelStudy) => void) => set(label, f => { if (f.tunnel) fn(f.tunnel); });
       // a symmetry plane that no longer holds the wind, or became the ground's, goes
-      const dropSym = (x: TunnelStudy) => { if (x.symmetry && !symmetryFits(x, x.symmetry.axis)) delete x.symmetry; };
+      const dropSym = (x: TunnelStudy) => { if (x.symmetry && !symmetryFits(x, x.symmetry.axis)) { delete x.symmetry; toast(t("The symmetry plane was removed: it does not fit this set-up."), "info"); } };
       if (k === "tspeed") {
         const v = parseOpeningValue(el.value, "velocity");
-        if (v === null || !(v > 0)) { toast(t("Not a speed. Type a number above 0, with a unit if you like: 10 m/s, 100 km/h."), "warn"); this.host.render(); return true; }
+        if (v === null || !(v > 0)) return this.refuse(el, "tspeed", t("Not a speed. Type a number above 0, with a unit if you like: 10 m/s, 100 km/h."));
+        this.unbad("tspeed");
         const text = /[a-zA-Z/]/.test(el.value) ? el.value.trim().replace(/\s+/g, " ") : undefined;
         tun(t("Wind speed"), x => { x.speed = v; if (text) x.text = text; else delete x.text; });
       } else if (k === "twind") {
@@ -1032,11 +1086,13 @@ export class FlowUi {
       else if (k === "tsize") {
         const key = el.dataset.s as keyof TunnelStudy["size"], v = Number(el.value.replace(",", "."));
         if (!(key in fl.tunnel.size)) return true;
-        if (!(v >= 0.5 && v <= 50)) { toast(t("Type the room in model lengths, from 0.5 to 50."), "warn"); this.host.render(); return true; }
+        if (!(v >= 0.5 && v <= 50)) return this.refuse(el, `tsize:${key}`, t("Type the room in model lengths, from 0.5 to 50."));
+        this.unbad(`tsize:${key}`);
         tun(t("Tunnel size"), x => { x.size[key] = v; });
       } else if (k === "tarea" || k === "tlength") {
         const area = k === "tarea", raw = el.value.trim(), v = raw ? (area ? parseArea(raw) : parseLength(raw)) : 0;
-        if (v === null) { toast(t(area ? "Not an area. Type a number above 0, with a unit if you like: 350 cm², 2.2 m². A bare number is cm²." : "Not a length. Type a number above 0, with a unit if you like: 120 mm, 4.5 m. A bare number is mm."), "warn"); this.host.render(); return true; }
+        if (v === null) return this.refuse(el, k, t(area ? "Not an area. Type a number above 0, with a unit if you like: 350 cm², 2.2 m². A bare number is cm²." : "Not a length. Type a number above 0, with a unit if you like: 120 mm, 4.5 m. A bare number is mm."));
+        this.unbad(k);
         tun(t(area ? "Reference area" : "Reference length"), x => { if (area) { if (v) x.area = v; else delete x.area; } else if (v) x.length = v; else delete x.length; });
       } else return false;
       // the keyboard carries on from the field that changed
@@ -1048,7 +1104,10 @@ export class FlowUi {
     if (k === "fname") { const v = el.value.trim(); if (v) set(tAs("Fluid", "Fluid (flow)"), f => { f.fluid.name = v; }); else this.host.render(); return true; }
     if (k === "frho" || k === "fmu") {
       const v = Number(el.value.replace(",", "."));
-      if (!(v > 0)) { toast(t(k === "frho" ? "Type a density above 0." : "Type a viscosity above 0."), "warn"); this.host.render(); return true; }
+      if (!(v > 0)) return this.refuse(el, k, t(k === "frho" ? "Type a density above 0, in kg/m³: water is 998, air 1.2." : "Type a viscosity above 0, in mPa·s: water is 1, air 0.018."));
+      this.unbad(k);
+      this.refocus = `#sim-tree [data-k="${k}"]`;
+      queueMicrotask(() => this.treeShown());
       set(tAs("Fluid", "Fluid (flow)"), f => { const c: FluidRef = { ...f.fluid, custom: true }; if (k === "frho") c.rho = v; else c.mu = v * 1e-3; f.fluid = c; });
       return true;
     }
@@ -1060,7 +1119,7 @@ export class FlowUi {
     const e = this.edit;
     if (!e) return;
     const d = e.draft, kind = kindOf(d), lid = this.lidShown(d);
-    const shown = shownOpening(d), bare = /^[-+\d.,eE\s]*$/.test(shown);
+    const shown = e.typed ?? shownOpening(d), bare = /^[-+\d.,eE\s]*$/.test(shown);
     const label = d.type === "flow" ? t("Flow rate") : d.type === "velocity" ? t("Velocity") : t("Pressure");
     const range = d.type === "flow" ? t("With a unit if you like: 2 L/min, 0.5 m³/h, 10 CFM") : d.type === "velocity" ? t("Liquids usually 0.1 to 20 m/s, air 1 to 60 m/s. With a unit if you like: 30 km/h")
       : t("Gauge pressure: 0 = open to the atmosphere. With a unit if you like: 2 kPa, 0.1 bar");
@@ -1089,15 +1148,18 @@ export class FlowUi {
     else if (k === "okind") {
       const was = d.type, auto = /^(Inlet|Outlet|Вход|Выход) \d+$/.test(d.name) ? Number(d.name.split(" ")[1]) : 0;
       setKind(d, el.value as OpeningKind);
-      if (d.type !== was) { d.value = 0; delete d.text; }
+      if (d.type !== was) { d.value = 0; delete d.text; delete e.typed; }
       if (auto) d.name = this.nameFor(d, auto);
       delete e.bad;
     } else if (k === "oval") {
       const v = parseOpeningValue(el.value, d.type);
       if (v === null) e.bad = t(d.type === "flow" ? "Not a flow rate. Type a number, with a unit if you like: 2 L/min, 0.5 m³/h." : d.type === "velocity" ? "Not a velocity. Type a number, with a unit if you like: 1.5 m/s, 30 km/h." : "Not a pressure. Type a number, with a unit if you like: 2 kPa, 0.1 bar.");
-      else { d.value = v; delete e.bad; if (/[a-zA-Z³/]/.test(el.value)) d.text = el.value.trim().replace(/\s+/g, " "); else delete d.text; }
+      if (v === null) e.typed = el.value;
+      else { d.value = v; delete e.bad; delete e.typed; if (/[a-zA-Z³/]/.test(el.value)) d.text = el.value.trim().replace(/\s+/g, " "); else delete d.text; }
     }
     this.host.render(); this.draw();
+    // the panel was drawn again: the keyboard goes back to the field (Tab from a text field is moved on by the panel itself)
+    if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLElement>(`#sim-pm [data-k="${k}"]`)?.focus();
     return true;
   }
 

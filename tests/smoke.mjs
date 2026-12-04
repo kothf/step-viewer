@@ -7897,6 +7897,7 @@ try {
   }
 
   // 1.47: offline start (FR-STO-030): the service worker precaches the app; a reload offline still starts it.
+  // The big kernel WASM is not asked about: since 1.808.0 the page has the worker cache it as soon as the worker is up, so it may be there already.
   if (inShard(4)) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const pg = await ctx.newPage();
@@ -7910,7 +7911,7 @@ try {
     const iso = await pg.evaluate(async () => ({ on: crossOriginIsolated, sab: typeof SharedArrayBuffer !== "undefined" })).catch(() => ({}));
     await ctx.setOffline(false);
     check(iso.on && iso.sab, `1.717: the page the service worker serves is cross-origin isolated (${JSON.stringify(iso)})`);
-    check(/^\?v=\d+\.\d+\.\d+$/.test(swState.script) && swState.caches === 1 && swState.index && swState.occt && !swState.full && swState.n > 10 && swState.ctl && /^v\d/.test(offVer), `1.47: service worker precaches the app and it starts offline (${JSON.stringify(swState)}, ${offVer})`);
+    check(/^\?v=\d+\.\d+\.\d+$/.test(swState.script) && swState.caches === 1 && swState.index && swState.occt && swState.n > 10 && swState.ctl && /^v\d/.test(offVer), `1.47: service worker precaches the app and it starts offline (${JSON.stringify(swState)}, ${offVer})`);
     await ctx.close();
   }
 
@@ -20805,7 +20806,7 @@ try {
     await rp.click("#mc-cancel");
     await ctx.close();
   }
-  if (inShard(6)) {
+  if (inShard(2)) {
     // flow 1.816: Flow mode of the Simulation bar: a flow study, openings by clicking the pipe ends, the leak line, the closed region.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const fp = await ctx.newPage();
@@ -20890,6 +20891,32 @@ try {
     const again = await checked();
     const gone = await plotOf();
     check(!!again.leak && gone.inScene === 0, `flow 1.816: undo takes the outlet away, the region leaks again and the plots of the old results go (${JSON.stringify(gone.shown)})`);
+    // flow 1.821: a bad value stays in its field with the message beside it; Enter accepts the panel, Esc cancels it;
+    // row buttons name their opening; a disabled bar button gives its reason to a screen reader.
+    const named = await fp.evaluate(() => { const r = document.querySelector("#sim-tree .sim-openings .sim-row"), b = document.querySelector('#sim-tools [data-s="solve"]'); return { edit: r?.querySelector('[data-a="oedit"]')?.getAttribute("aria-label"), del: r?.querySelector('[data-a="odel"]')?.getAttribute("aria-label"), dis: b?.disabled, why: b?.getAttribute("aria-description") ?? "" }; });
+    await fp.click('#sim-tree [data-a="oedit"]');
+    await fp.waitForSelector("#sim-pm .pm-ok");
+    await fp.click('#sim-pm [data-k="oval"]', { clickCount: 3 });
+    await fp.keyboard.type("fast");
+    await fp.keyboard.press("Tab");
+    await fp.waitForTimeout(250);
+    const badVal = await fp.evaluate(() => { const e = document.querySelector('#sim-pm [data-k="oval"]'); const m = (e.getAttribute("aria-describedby") ?? "").split(/\s+/).map(i => document.getElementById(i)).filter(Boolean).map(x => x.textContent).join(" "); return { value: e.value, invalid: e.getAttribute("aria-invalid"), msg: m }; });
+    await fp.click('#sim-pm [data-k="oval"]', { clickCount: 3 });
+    await fp.keyboard.type("3 L/min");
+    await fp.keyboard.press("Enter");
+    await fp.waitForFunction(() => !window.__sv.sim.state().flow.edit, null, { timeout: 5000 }).catch(() => {});
+    const entered = await fp.evaluate(() => { const f = window.__sv.sim.state().flow, a = document.activeElement; return { edit: !!f.edit, text: f.openings[0].text, value: f.openings[0].value, focus: a?.dataset?.a ?? a?.tagName }; });
+    await fp.click('#sim-tree [data-a="oedit"]');
+    await fp.waitForSelector("#sim-pm .pm-ok");
+    await fp.click('#sim-pm [data-k="oval"]', { clickCount: 3 });
+    await fp.keyboard.type("9 L/min");
+    await fp.keyboard.press("Escape");
+    await fp.waitForTimeout(300);
+    const escaped = await fp.evaluate(() => { const f = window.__sv.sim.state().flow; return { edit: !!f.edit, text: f.openings[0].text }; });
+    check(/Inlet 1/.test(named.edit ?? "") && /Inlet 1/.test(named.del ?? "") && named.dis && named.why.length > 5
+      && badVal.value === "fast" && badVal.invalid === "true" && /L\/min/.test(badVal.msg)
+      && !entered.edit && Math.abs(entered.value - 3 / 60000) < 1e-9 && entered.focus === "oedit" && !escaped.edit && /^3/.test(escaped.text),
+      `flow 1.821: row buttons name their opening, a disabled Solve tells why, a bad value stays in its field with the message, Enter accepts and Esc cancels the opening panel (${JSON.stringify({ named, badVal, entered, escaped })})`);
     await ctx.close();
   }
   if (inShard(4)) {

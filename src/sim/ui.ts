@@ -453,6 +453,19 @@ export class SimController {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-s]");
       if (b && !b.disabled) this.command(b.dataset.s!);
     });
+    // the analysis switch is a radio group: the arrow keys move it, as they do in any group of radio buttons
+    $("#sim-tools").addEventListener("keydown", e => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>(".sim-mode [role=radio]");
+      const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+      if (!b || !step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const all = [...$("#sim-tools").querySelectorAll<HTMLButtonElement>(".sim-mode [role=radio]:not(:disabled)")];
+      const next = all[(all.indexOf(b) + step + all.length) % all.length];
+      if (!next || next === b) return;
+      e.preventDefault(); e.stopPropagation();
+      const id = next.dataset.s!;
+      this.command(id);
+      $("#sim-tools").querySelector<HTMLButtonElement>(`[data-s="${id}"]`)?.focus();
+    });
     const tree = $("#sim-tree");
     tree.addEventListener("click", e => this.treeClick(e));
     tree.addEventListener("change", e => this.treeChange(e.target as HTMLInputElement));
@@ -468,7 +481,9 @@ export class SimController {
     // Tab out of a changed value: the change redraws the panel, which lost the browser's place in the tab order
     // (typing X Tab Y Tab Z left Z unchanged), so the value is taken here and the next field focused by hand
     pm.addEventListener("keydown", e => {
-      const el = e.target as HTMLInputElement;
+      const el = e.target as HTMLElement;
+      // the flow Opening panel: Enter in a field takes the typed value and accepts, Esc cancels (as its ✓ and ✕ say)
+      if (this.mode === "flow" && (e.key === "Enter" || e.key === "Escape") && !e.altKey && !e.ctrlKey && !e.metaKey && (el instanceof HTMLInputElement || (el instanceof HTMLSelectElement && e.key === "Escape")) && this.flow.panelKey(e, el)) { e.preventDefault(); e.stopPropagation(); return; }
       if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey || !(el instanceof HTMLInputElement) || el.type !== "text" || el.value === el.defaultValue) return;
       const attr = el.dataset.n != null ? "n" : el.dataset.q != null ? "q" : el.dataset.k != null ? "k" : null;
       if (!attr) return;
@@ -4841,7 +4856,7 @@ export class SimController {
     if (cmTab() !== "simulation") return;
     const st = this.study(), busy = this.running;
     const btn = (id: string, label: string, title: string, o: { on?: boolean; dis?: boolean; why?: string } = {}) =>
-      `<button class="mc-b${o.on ? " on" : ""}${KEEP_LABEL.has(id) ? " mc-keep" : ""}" data-s="${id}" title="${esc(title)}"${o.on != null ? ` aria-pressed="${!!o.on}"` : ""}${o.dis ? ` disabled${o.why ? ` data-why="${esc(o.why)}"` : ""}` : ""}><span class="mc-i" aria-hidden="true">${ICON[id]}</span><span class="mc-l">${esc(label)}</span></button>`;
+      `<button class="mc-b${o.on ? " on" : ""}${KEEP_LABEL.has(id) ? " mc-keep" : ""}" data-s="${id}" title="${esc(title)}"${o.on != null ? ` aria-pressed="${!!o.on}"` : ""}${o.dis ? ` disabled${o.why ? ` data-why="${esc(o.why)}" aria-description="${esc(o.why)}"` : ""}` : ""}><span class="mc-i" aria-hidden="true">${ICON[id]}</span><span class="mc-l">${esc(label)}</span></button>`;
     const group = (label: string, inner: string) => `<div class="mc-g" role="group" aria-label="${esc(label)}">${inner}</div>`;
     const sep = `<div class="mc-sep"></div>`;
     // the less used commands of a group wait behind ▾, so the bar keeps its words (a CAD app's Fixtures ▾ / External Loads ▾)
@@ -4851,7 +4866,7 @@ export class SimController {
     const asm = this.host.asm();
     const thermal = this.mode === "thermal";
     const mode = (id: "mode-structural" | "mode-thermal" | "mode-flow", label: string, title: string, on: boolean, why = "") =>
-      `<button class="mc-b sim-mode-b${on ? " on" : ""}" data-s="${id}" role="radio" aria-checked="${on}" title="${esc(title)}"${why ? ` disabled data-why="${esc(why)}"` : busy && !on ? " disabled" : ""}><span class="mc-i" aria-hidden="true">${ICON[id]}</span><span class="mc-l">${esc(label)}</span></button>`;
+      `<button class="mc-b sim-mode-b${on ? " on" : ""}" data-s="${id}" role="radio" aria-checked="${on}" title="${esc(title)}"${why ? ` disabled data-why="${esc(why)}" aria-description="${esc(why)}"` : busy && !on ? " disabled" : ""}><span class="mc-i" aria-hidden="true">${ICON[id]}</span><span class="mc-l">${esc(label)}</span></button>`;
     const pick = `<div class="mc-g sim-mode" role="radiogroup" aria-label="${esc(t("Analysis"))}">`
       + mode("mode-structural", t("Structural"), t("Structural analysis: stress, displacement and natural frequencies"), this.mode === "structural")
       + mode("mode-thermal", t("Thermal"), t("Thermal analysis: temperatures and heat flow"), thermal)

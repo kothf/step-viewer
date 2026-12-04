@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.821.0] - 2026-12-04
+
+### Changed
+
+- Flow analysis (through a part and the wind tunnel) went through a full UI/UX test list of 115 rows, by hand on the packaged app; what it found is fixed:
+  - A value that cannot be read (density, viscosity, wind speed, tunnel room, reference area and length, an opening's flow, speed or pressure) now stays in its field, marked, with a message under it that says what to type. Before, a note flashed in the corner and the field went back to the old value.
+  - In the opening panel **Enter** takes the typed value and accepts the opening, and **Esc** cancels, also while the cursor is in a field.
+  - The keyboard stays where the work is: after ✓, ✕, Delete, **Make the tunnel larger** and closing the plot panel the focus goes to the row or the field concerned, not to nowhere. **Ctrl+Z** works straight after such a change.
+  - The Flow, Thermal and Structural switch moves with the arrow keys.
+  - A click on empty space while an opening is being placed says what to click.
+  - For screen readers: the edit and delete buttons name their opening, the results tables have names and headers, a disabled command says why, and help that was only in a tooltip is read with its field.
+  - Changing the wind, the up direction or the ground so that the symmetry plane no longer fits now says that the plane was removed.
+  - The set-up cannot be changed while a solve runs (fluid and delete buttons were still live).
+  - Warnings carry a sign, not only a colour. Long row names in the forces table wrap in Russian.
+
+
 ## [1.820.0] - 2026-12-04
 
 ### Added
@@ -5607,7 +5623,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.820.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.821.0...HEAD
+[1.821.0]: https://github.com/kothf/step-viewer/compare/v1.820.0...v1.821.0
 [1.820.0]: https://github.com/kothf/step-viewer/compare/v1.819.0...v1.820.0
 [1.819.0]: https://github.com/kothf/step-viewer/compare/v1.818.0...v1.819.0
 [1.818.0]: https://github.com/kothf/step-viewer/compare/v1.817.0...v1.818.0
