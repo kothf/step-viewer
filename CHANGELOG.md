@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.825.0] - 2026-12-04
+
+### Added
+
+- Wind tunnel: forces per body. When the part has several bodies (a wing and its flap, a car body and its spoiler), the results get a **By body** table with the drag, lift and side force on each body, named as in the Bodies folder. The coefficients, on the study's reference area, are in each row's tooltip; the forces add up to the totals above.
+
 ## [1.824.0] - 2026-12-04
 
 ### Added
@@ -5656,7 +5662,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.824.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.825.0...HEAD
+[1.825.0]: https://github.com/kothf/step-viewer/compare/v1.824.0...v1.825.0
 [1.824.0]: https://github.com/kothf/step-viewer/compare/v1.823.0...v1.824.0
 [1.823.0]: https://github.com/kothf/step-viewer/compare/v1.822.0...v1.823.0
 [1.822.0]: https://github.com/kothf/step-viewer/compare/v1.821.0...v1.822.0
