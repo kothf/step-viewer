@@ -14,8 +14,8 @@ import { FLOW_STOPPED, FlowClient, type RegionResult, type SliceResult, type Str
 import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunResult } from "./run";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
-import { BLOCKAGE_LIMIT, MACH_LIMIT, RE_TUNNEL_TURBULENT, clipTris, defaultUp, frontalArea, tunnelBox, unitOf as dirUnit, type TunnelResult } from "./tunnel";
-import { ALL_DIRS, dirLabel, formatArea, formatLength, parseArea, parseDir, parseLength, soundSpeed, symmetryFits, symmetryPlane, type TunnelStudy } from "./study";
+import { BLOCKAGE_LIMIT, MACH_LIMIT, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
+import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, type TunnelStudy } from "./study";
 import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
 
 export interface FlowHost {
@@ -192,7 +192,7 @@ export class FlowUi {
 
   /** The model's box in the display mesh, mm. */
   private boxes = new WeakMap<Soup, { lo: [number, number, number]; hi: [number, number, number]; frontal: number[] }>();
-  private halfShadow: { s: Soup; key: string; a: number } | null = null;
+  private halfShadow: { s: Soup; key: string; a: number; l?: number } | null = null;
   private boxOf(s: Soup) {
     let b = this.boxes.get(s);
     if (!b) {
@@ -225,18 +225,28 @@ export class FlowUi {
     const b = this.boxOf(s), w = tn.wind.axis;
     if (!(b.hi[0] > b.lo[0])) return null;
     if (b.frontal[w] < 0) b.frontal[w] = frontalArea(s.tris, w, 768) * 1e-6;
-    const sym = symmetryPlane(tn, b.lo, b.hi), cuts = !!sym && sym.at < b.hi[sym.axis];
-    let frontal = b.frontal[w];
-    if (sym && cuts) {
+    const sym = symmetryPlane(tn, b.lo, b.hi), cuts = !!sym && sym.at < b.hi[sym.axis], angle = tunnelAngle(tn);
+    let frontal = b.frontal[w], along = (b.hi[w] - b.lo[w]) * 1e-3;
+    if (angle) {
+      // a wind at an angle: the shadow and the length along the wind itself
+      const key = `a:${w}:${tn.wind.sign}:${tn.up.axis}:${tn.up.sign}:${angle.attack}:${angle.slip}:${sym && cuts ? `${sym.axis}:${sym.at}` : ""}`;
+      if (this.halfShadow?.s !== s || this.halfShadow.key !== key) {
+        const sh = windShadow(sym && cuts ? clipTris(s.tris, sym.axis, sym.at) : s.tris, { wind: tn.wind, up: tn.up, angle }, 768);
+        this.halfShadow = { s, key, a: (sym && cuts ? 2 : 1) * sh.area * 1e-6, l: sh.length * 1e-3 };
+      }
+      const hs = this.halfShadow;
+      frontal = hs.a; along = hs.l ?? along;
+    } else if (sym && cuts) {
       // the shadow of the half that is solved, twice (as the solver counts it)
       const key = `${w}:${sym.axis}:${sym.at}`;
       if (this.halfShadow?.s !== s || this.halfShadow.key !== key) this.halfShadow = { s, key, a: 2 * frontalArea(clipTris(s.tris, sym.axis, sym.at), w, 768) * 1e-6 };
       frontal = this.halfShadow.a;
     }
-    const tb = tunnelBox(b.lo, b.hi, { ...tn, symmetry: sym });
-    const section = [0, 1, 2].filter(a => a !== w).reduce((p, a) => p * (tb.hi[a] - tb.lo[a]) * 1e-3, 1) * (sym ? 2 : 1);
-    const area = tn.area ?? frontal, length = tn.length ?? (b.hi[w] - b.lo[w]) * 1e-3;
-    return { lo: b.lo, hi: b.hi, box: { lo: tb.lo, hi: tb.hi }, L: tb.length, sym, cuts, frontal, area, length, blockage: section > 0 ? frontal / section : 0, re: fl.fluid.rho * tn.speed * length / fl.fluid.mu, mach: tn.speed / soundSpeed(fl.fluid) };
+    const tb = tunnelBox(b.lo, b.hi, { ...tn, symmetry: sym, angle });
+    const wd = windAxes({ wind: tn.wind, up: tn.up, angle }).wind, bs = [0, 1, 2].map(a => (tb.hi[a] - tb.lo[a]) * 1e-3);
+    const section = (Math.abs(wd[0]) * bs[1] * bs[2] + Math.abs(wd[1]) * bs[0] * bs[2] + Math.abs(wd[2]) * bs[0] * bs[1]) * (sym ? 2 : 1);
+    const area = tn.area ?? frontal, length = tn.length ?? along;
+    return { lo: b.lo, hi: b.hi, box: { lo: tb.lo, hi: tb.hi }, L: tb.length, sym, cuts, angle, wind: wd, frontal, area, length, blockage: section > 0 ? frontal / section : 0, re: fl.fluid.rho * tn.speed * length / fl.fluid.mu, mach: tn.speed / soundSpeed(fl.fluid) };
   }
 
   // ---------- hover and clicks ----------
@@ -549,7 +559,7 @@ export class FlowUi {
   /** What a solve depends on: the model, the fluid, the openings with their conditions, the grid level. */
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
-    return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value])]);
+    return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value])]);
   }
 
   private problem(fl: FlowSetup) { return openingsProblem(fl.openings, o => { const l = this.lidShown(o); return l ? l.area * 1e-6 : null; }); }
@@ -579,6 +589,7 @@ export class FlowUi {
   private errorText(code: string): string {
     if (code === "E-FL-LEAK") return t("The fluid region is not closed on the solver's grid: the fluid gets out past an opening. Check the Region line.");
     if (code === "E-FL-NOFLUID") return this.tunnel() ? t("No room for the air: the tunnel holds nothing but the model. Give it more room around the model.") : t("No fluid region found: the model has no cavity behind these openings.");
+    if (code === "E-FL-ANGLE") return t("The wind's angles do not fit this set-up: up to {n}° each, and no angle of attack over a ground.", { n: ANGLE_LIMIT });
     if (code === "E-FL-SYMMETRY") return t("The symmetry plane does not cut the model: the whole model lies on its other side. Pick another plane, or none.");
     if (code === "E-FL-DIVERGED") return t("The solve did not settle: the numbers ran away. Try the next grid level, or check the conditions at the openings.");
     return t("The solve failed: {why}", { why: code });
@@ -628,7 +639,7 @@ export class FlowUi {
     this.host.progress(this.progressText(null), 0);
     try {
       const g = await this.geometry(), sym = symmetryPlane(tn, g.lo, g.hi);
-      const r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: tn.wind, up: tn.up, ground: tn.ground, size: tn.size, symmetry: sym, speed: tn.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: tn.area, length: tn.length },
+      const r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: tn.wind, up: tn.up, ground: tn.ground, size: tn.size, symmetry: sym, angle: tunnelAngle(tn), speed: tn.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: tn.area, length: tn.length },
         p => { this.prog = p; this.host.progress(this.progressText(p), p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02); });
       if (![r.drag, r.lift, r.side, r.maxSpeed].every(Number.isFinite)) throw new Error("E-FL-DIVERGED");
       this.result = { key, study: sid, r: null, tun: { r, setup: JSON.parse(JSON.stringify(tn)) as TunnelStudy, lo: [...g.lo], hi: [...g.hi] }, threads: this.client.threads, lids: [], sol: this.client.solved };
@@ -679,7 +690,8 @@ export class FlowUi {
     if (this.plot.axis >= 0) return this.plot.axis;
     const tun = this.fresh()?.tun;
     // a wind tunnel: the plane along the wind and up, through the middle of the model
-    if (tun) return 3 - tun.setup.wind.axis - tun.setup.up.axis;
+    // (a wind from the side alone is seen best from above: the plane square to up)
+    if (tun) { const a = tunnelAngle(tun.setup); return a && a.slip && !a.attack ? tun.setup.up.axis : 3 - tun.setup.wind.axis - tun.setup.up.axis; }
     const d = [0, 1, 2].map(a => sol.box.hi[a] - sol.box.lo[a]);
     return d.indexOf(Math.min(...d));
   }
@@ -687,9 +699,11 @@ export class FlowUi {
   private plotSpan(sol: Solved): { lo: number[]; hi: number[] } {
     const tun = this.fresh()?.tun;
     if (!tun) return sol.box;
-    const L = Math.max(tun.hi[0] - tun.lo[0], tun.hi[1] - tun.lo[1], tun.hi[2] - tun.lo[2]), w = tun.setup.wind, lo = [0, 0, 0], hi = [0, 0, 0];
+    const L = Math.max(tun.hi[0] - tun.lo[0], tun.hi[1] - tun.lo[1], tun.hi[2] - tun.lo[2]), w = tun.setup.wind, lo = [0, 0, 0], hi = [0, 0, 0], wd = windAxes({ wind: w, up: tun.setup.up, angle: tunnelAngle(tun.setup) }).wind;
     for (let a = 0; a < 3; a++) {
-      const below = a === w.axis ? (w.sign > 0 ? VIEW_AHEAD : VIEW_BEHIND) : VIEW_SIDE, above = a === w.axis ? (w.sign > 0 ? VIEW_BEHIND : VIEW_AHEAD) : VIEW_SIDE;
+      let below = a === w.axis ? (w.sign > 0 ? VIEW_AHEAD : VIEW_BEHIND) : VIEW_SIDE, above = a === w.axis ? (w.sign > 0 ? VIEW_BEHIND : VIEW_AHEAD) : VIEW_SIDE;
+      // a wind at an angle: the wake and the streamlines' start lie off to the side
+      if (a !== w.axis && Math.abs(wd[a]) > 1e-9) { const k = Math.abs(wd[a]); if (wd[a] > 0) { above += VIEW_BEHIND * k; below += (VIEW_AHEAD + 0.5) * k; } else { below += VIEW_BEHIND * k; above += (VIEW_AHEAD + 0.5) * k; } }
       lo[a] = Math.max(sol.box.lo[a], tun.lo[a] - below * L); hi[a] = Math.min(sol.box.hi[a], tun.hi[a] + above * L);
     }
     return { lo, hi };
@@ -752,9 +766,12 @@ export class FlowUi {
     const w = tun.setup.wind, a = (w.axis + 1) % 3, b = (w.axis + 2) % 3, L = Math.max(tun.hi[0] - tun.lo[0], tun.hi[1] - tun.lo[1], tun.hi[2] - tun.lo[2]);
     const n = Math.round(Math.sqrt(STREAMS)), seeds: number[] = [], p = [0, 0, 0];
     p[w.axis] = w.sign > 0 ? tun.lo[w.axis] - 0.75 * VIEW_AHEAD * L : tun.hi[w.axis] + 0.75 * VIEW_AHEAD * L;
+    const wd = windAxes({ wind: w, up: tun.setup.up, angle: tunnelAngle(tun.setup) }).wind, back = (0.5 * (tun.lo[w.axis] + tun.hi[w.axis]) - p[w.axis]) / wd[w.axis];
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
       const grow = (lo: number, hi: number, k: number) => 0.5 * (lo + hi) + ((k + 0.5) / n - 0.5) * 1.3 * (hi - lo);
       p[a] = grow(tun.lo[a], tun.hi[a], i); p[b] = grow(tun.lo[b], tun.hi[b], j);
+      // a wind at an angle: the points move upwind, so their lines still meet the model
+      for (const q of [a, b]) p[q] -= back * wd[q];
       // beside a symmetry plane: a seed on the half that was not solved starts from its mirror image
       for (const q of [a, b]) if (p[q] < sol.box.lo[q]) p[q] = 2 * sol.box.lo[q] - p[q];
       seeds.push(p[0], p[1], p[2]);
@@ -910,7 +927,8 @@ export class FlowUi {
       `<tr data-tf="${k}"><th scope="row" title="${esc(title)}">${esc(label)}</th><td data-v="tforce">${esc(force(f))}</td><td data-v="tcoef"><span translate="no">${co}</span> ${c(cv)}</td></tr>`;
     const mrow = (k: string, label: string, title: string, m: number, cm: number) =>
       `<tr data-tm="${k}"><th scope="row" title="${esc(title)}">${esc(label)}</th><td data-v="tmoment">${esc(moment(m))}</td><td data-v="tmcoef">${c(cm)}</td></tr>`;
-    const wind = dirUnit(tn.wind), up = dirUnit(tn.up), side = [up[1] * wind[2] - up[2] * wind[1], up[2] * wind[0] - up[0] * wind[2], up[0] * wind[1] - up[1] * wind[0]];
+    const ang = tunnelAngle(tn), ax = windAxes({ wind: tn.wind, up: tn.up, angle: ang }), wind = ax.wind, up = ax.lift, side = ax.side;
+    if (ang) html += `<p class="sim-note muted" data-v="tangle">${esc(t("Wind at {a}° of attack and {b}° of side-slip. Drag is along the wind itself, lift and side force square to it.", { a: num(ang.attack, 2), b: num(ang.slip, 2) }))}</p>`;
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     html += `<table class="sim-flowtable sim-forcetable${stale ? " stale" : ""}" aria-label="${esc(t("Forces on the model"))}"><thead><tr><th><span class="sr-only">${esc(t("Direction"))}</span></th><th>${esc(t("Force"))}</th><th>${esc(t("Coefficient"))}</th></tr></thead><tbody>`
       + row("drag", t("Drag"), t("Along the wind"), r.drag, "Cd", r.cd)
@@ -1069,6 +1087,11 @@ export class FlowUi {
     let wind = `<div class="sim-sec sim-wind"><h4>${esc(t("Wind"))}</h4>`
       + `<label class="pm-field"><span>${esc(t("Speed"))}</span><span class="pm-in"><input type="text" data-k="tspeed"${this.fv("tspeed", shown)} title="${esc(sp)}" spellcheck="false" translate="no"${busy} />${bare && !this.bads.has("tspeed") ? `<span class="muted">m/s</span>` : ""}</span></label>${this.fm("tspeed")}`
       + `<label class="pm-field" title="${esc(t("The way the air moves, along an axis of the model; the green arrow on the model shows it"))}"><span>${esc(t("Blows towards"))}</span>${dirs("twind", tn.wind, ALL_DIRS, t("Blows towards"))}</label>`;
+    const overGround = tn.ground !== "none";
+    const angIn = (k: "tattack" | "tslip", label: string, title: string, v: number, off: boolean) => `<label class="pm-field" title="${esc(title)}"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}"${this.fv(k, off ? "0" : num(v, 3))} spellcheck="false" translate="no"${off ? ` disabled aria-description="${esc(t("Over a ground the wind stays level"))}"` : busy} /><span class="muted">°</span></span></label>${this.fm(k)}`;
+    wind += angIn("tattack", t("Angle of attack"), t("Tilts the wind towards up: with a positive angle it meets the model from below. −{n}° to {n}°. Not over a ground", { n: ANGLE_LIMIT }), tn.angle?.attack ?? 0, overGround)
+      + angIn("tslip", t("Side-slip angle"), t("Turns the wind sideways, as a crosswind does. −{n}° to {n}°", { n: ANGLE_LIMIT }), tn.angle?.slip ?? 0, false);
+    if (overGround && tn.angle?.attack) wind += `<p class="sim-note muted" data-v="tattackoff">${esc(t("The angle of attack of {a}° is not used over a ground: the wind stays level there.", { a: num(tn.angle.attack, 3) }))}</p>`;
     if (info && tn.speed > 0) {
       const turb = info.re > RE_TUNNEL_TURBULENT;
       wind += `<dl class="sim-kv"><dt title="${esc(t("Of the model's length along the wind"))}">${esc(t("Reynolds number"))}</dt><dd data-v="tre">${Math.round(Number(info.re.toPrecision(3))).toLocaleString()} (${esc(t(turb ? "turbulent" : "laminar"))})</dd>`
@@ -1158,6 +1181,16 @@ export class FlowUi {
         this.unbad("tspeed");
         const text = /[a-zA-Z/]/.test(el.value) ? el.value.trim().replace(/\s+/g, " ") : undefined;
         tun(t("Wind speed"), x => { x.speed = v; if (text) x.text = text; else delete x.text; });
+      } else if (k === "tattack" || k === "tslip") {
+        const v = parseAngle(el.value);
+        if (v === null || Math.abs(v) > ANGLE_LIMIT) return this.refuse(el, k, t("Not an angle. Type degrees from −{n} to {n}, for example 5.", { n: ANGLE_LIMIT }));
+        this.unbad(k);
+        tun(t(k === "tattack" ? "Angle of attack" : "Side-slip angle"), x => {
+          const a = { attack: x.angle?.attack ?? 0, slip: x.angle?.slip ?? 0 };
+          if (k === "tattack") a.attack = v; else a.slip = v;
+          if (a.attack || a.slip) x.angle = a; else delete x.angle;
+          dropSym(x);
+        });
       } else if (k === "twind") {
         const d = parseDir(el.value);
         if (d) tun(t("Wind direction"), x => { x.wind = d; if (x.up.axis === d.axis) x.up = defaultUp(d); dropSym(x); });
@@ -1324,10 +1357,10 @@ export class FlowUi {
         g.renderOrder = 2889; g.userData.flow = `symmetry:${AXES[u]}`; g.raycast = () => {};
         this.marks.add(g);
       }
-      const w = new THREE.Vector3(...dirUnit(tn.wind)), L = info.L, c = new THREE.Vector3(0.5 * (info.lo[0] + info.hi[0]), 0.5 * (info.lo[1] + info.hi[1]), 0.5 * (info.lo[2] + info.hi[2]));
+      const w = new THREE.Vector3(...info.wind), L = info.L, c = new THREE.Vector3(0.5 * (info.lo[0] + info.hi[0]), 0.5 * (info.lo[1] + info.hi[1]), 0.5 * (info.lo[2] + info.hi[2]));
       const half = 0.5 * (info.hi[tn.wind.axis] - info.lo[tn.wind.axis]), al = 0.6 * L;
       const arrow = new THREE.ArrowHelper(w, c.clone().addScaledVector(w, -(half + 0.25 * L + al)), al, IN_COLOR, al * 0.3, al * 0.14);
-      arrow.userData.flow = `wind:${dirLabel(tn.wind)}`;
+      arrow.userData.flow = `wind:${dirLabel(tn.wind)}`; arrow.userData.dir = [...info.wind];
       arrow.traverse(x => { x.raycast = () => {}; x.renderOrder = 2902; const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } });
       this.marks.add(arrow);
     }

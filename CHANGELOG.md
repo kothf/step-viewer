@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.823.0] - 2026-12-04
+
+### Added
+
+- Wind tunnel: wind at an angle. The Wind section has two new fields, **Angle of attack** (the wind tilts towards up, so it meets the model from below) and **Side-slip angle** (the wind turns sideways, as a crosswind does), each from −45° to 45°.
+  - The wind arrow on the model turns with the angles, and the frontal area, blockage and Reynolds number follow the wind as it really blows.
+  - Drag is measured along the wind itself, lift and side force square to it; the results say so and name the angles.
+  - The tunnel gets room sideways for the wake of a tilted wind, and the cut plane and streamlines follow it.
+  - Over a ground the wind stays level: the angle of attack is switched off there and says why. A symmetry plane is offered only while the wind lies in it, and is removed, with a note, when an angle turns the wind out of it.
+  - Checked on a sphere (same drag at any angle, within 3 %) and on a box in a 20° crosswind against the same box turned 20° in a straight wind (drag within 1 %, side force within 8 % on the coarsest grid and 3 % on the fine one).
+
 ## [1.822.0] - 2026-12-04
 
 ### Changed
@@ -5636,7 +5647,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.822.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.823.0...HEAD
+[1.823.0]: https://github.com/kothf/step-viewer/compare/v1.822.0...v1.823.0
 [1.822.0]: https://github.com/kothf/step-viewer/compare/v1.821.0...v1.822.0
 [1.821.0]: https://github.com/kothf/step-viewer/compare/v1.820.0...v1.821.0
 [1.820.0]: https://github.com/kothf/step-viewer/compare/v1.819.0...v1.820.0
