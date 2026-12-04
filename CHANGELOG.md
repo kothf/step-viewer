@@ -12,7 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Flow analysis, wind tunnel, solver side (not in the app yet; its panel comes in the next release). A tunnel is built around the model on its own: 3 model lengths ahead, 8 behind, 3 beside and above, the wind along a model axis. The ground can be absent, fixed, or moving with the wind (the model then stands on it). The air around the model is found from outside, so hollows inside a model hold no air.
 - The solve gives the force and moment on the model split into pressure and friction, drag, lift and side force, and the coefficients Cd, Cl, Cs and Cm on the frontal area, which is measured from the model's shadow along the wind (or on an area and length you give). Blockage, the share of the tunnel's section the model fills, is reported.
 - A wake that never settles (bluff bodies above a Reynolds number of about 200) gives forces as the mean over the last 200 iterations, with how far the drag swings about it.
-- Checked on a sphere: drag at Reynolds 100 within 2.5 % of the published curve on the third grid level of seven (1.8 % on the fourth); Reynolds 300 and 1,000 within 3 % and 7 %. At Reynolds 10,000 the k-ω SST model reads 10 to 25 % low, since it takes the boundary layer as turbulent from the start (a transition model is the cure, planned as an option).
+- Checked on a sphere: drag at Reynolds 100 within 2.5 % of the published curve on the second grid level of seven (1.8 % on the third); Reynolds 300 and 1,000 within 3 % and 7 %. At Reynolds 10,000 the k-ω SST model reads 10 to 25 % low, since it takes the boundary layer as turbulent from the start (a transition model is the cure, planned as an option).
 
 ## [1.817.0] - 2026-12-04
 
