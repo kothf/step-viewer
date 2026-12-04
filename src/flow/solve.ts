@@ -381,6 +381,15 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       aP[c] += T;
       for (let q = 0; q < 3; q++) b[q][c] += T * U[q][c];
     }
+    if (sst && sst.force) for (let i = 0; i < sst.forceC.length; i++) {
+      const c = sst.forceC[i], G = sst.force * aP[c];
+      aP[c] += G;
+      for (let q = 0; q < 3; q++) b[q][c] += G * sst.forceU[3 * i + q];
+    }
+    if (sst) for (let i = 0; i < sst.linkS.length; i++) {
+      const c = sst.linkS[i], x = sst.linkM[i], G = 10 * aP[c];
+      aP[c] += G; aN[sst.linkKs[i]] += G; aP[x] += G; aN[sst.linkKm[i]] += G;
+    }
     energy?.buoyancy(b);
     // Momentum: relaxed, solved component by component by Gauss-Seidel sweeps.
     const rm = [0, 0, 0];

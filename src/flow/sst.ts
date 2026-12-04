@@ -29,6 +29,17 @@ export interface Turbulence {
   sample?: number;
   /** ω of every cell within this many cell sizes of a wall inside cells is held at the wall law's value. */
   band?: number;
+  /**
+   * With `band` and `sample`: the velocity of every cell in the band is drawn to the wall law's, read `sample` cell
+   * sizes off the wall on the cell's own normal (this many times the cell's own momentum terms; 0 = not).
+   */
+  force?: number;
+  /**
+   * Cut cells less full than this are tied to the neighbour away from their wall (velocities drawn together), and
+   * read the wall law at the pair's distance from the wall: a sliver is then no resistor of its own between the
+   * wall and the flow.
+   */
+  link?: number;
 }
 
 const KAPPA = 0.41, BSTAR = 0.09, A1 = 0.31;
@@ -67,6 +78,12 @@ export class Sst {
   private aP: Float64Array; private aN: Float64Array; private b: Float64Array; private E: Float64Array;
   private wallA: Float64Array; private wallD: Float64Array;
   /** Sampled wall model: the cell holding each wall element's sample point (−1 = none), the point less that cell's centre, its wall distance. */
+  /** Cells whose velocity is drawn to `forceU` (3 per cell) with `force` times their own momentum terms. */
+  forceC: Int32Array = new Int32Array(0); forceU: Float64Array = new Float64Array(0); force = 0;
+  private fE = new Int32Array(0); private fQ = new Int32Array(0); private fR = new Float64Array(0); private fY = new Float64Array(0); private fD = new Float64Array(0);
+  private isWallCell = new Uint8Array(0);
+  /** Tied pairs: cut cell, its neighbour, and each one's slot of the other in the matrix rows. */
+  linkS = new Int32Array(0); linkM = new Int32Array(0); linkKs = new Int32Array(0); linkKm = new Int32Array(0);
   private bandC: Int32Array = new Int32Array(0); private bandE: Int32Array = new Int32Array(0);
   private sc: Int32Array; private sr: Float64Array; private sy: Float64Array;
 
@@ -98,7 +115,7 @@ export class Sst {
     this.wcell = Int32Array.from(cells); this.wface = Int32Array.from(faces); this.wy = Float64Array.from(ys); this.wn = Float64Array.from(ns);
     this.utau = new Float64Array(ne); this.prim = new Uint8Array(ne);
     this.sc = new Int32Array(ne).fill(-1); this.sr = new Float64Array(3 * ne); this.sy = new Float64Array(ne);
-    if (t.sample) for (let e = 0; e < ne; e++) {
+    if (t.sample && !t.force) for (let e = 0; e < ne; e++) {
       if (faces[e] >= 0) continue;
       const c = cells[e];
       let h = Infinity;
@@ -182,6 +199,27 @@ export class Sst {
     for (let e = 0; e < ne; e++) if (ys[e] < own[cells[e]]) { own[cells[e]] = ys[e]; first[cells[e]] = e; }
     for (let c = 0; c < nc; c++) if (first[c] >= 0) { y[c] = own[c]; this.prim[first[c]] = 1; }
     for (let c = 0; c < nc; c++) if (!(y[c] < Infinity)) y[c] = 1e30;
+    if (t.link) {
+      const best = new Float64Array(nc), bm = new Int32Array(nc).fill(-1), bs = new Int32Array(nc), bk = new Int32Array(nc);
+      const slave = (c: number) => first[c] >= 0 && faces[first[c]] < 0 && m.share[c] < t.link!;
+      for (let f = 0; f < m.nf; f++) {
+        const o = m.fo[f], n = m.fn[f], a = m.fa[f];
+        for (const [c, x, sg, kc, kx] of [[o, n, 1, m.fso[f], m.fsn[f]], [n, o, -1, m.fsn[f], m.fso[f]]]) {
+          if (!slave(c) || slave(x)) continue;
+          const sc = -sg * ns[3 * first[c] + a] * m.fA[f];
+          if (sc > best[c]) { best[c] = sc; bm[c] = x; bs[c] = kc; bk[c] = kx; }
+        }
+      }
+      const ls: number[] = [], lm: number[] = [], l1: number[] = [], l2: number[] = [];
+      for (let c = 0; c < nc; c++) {
+        if (bm[c] < 0) continue;
+        const x = bm[c], e = first[c];
+        ls.push(c); lm.push(x); l1.push(bs[c]); l2.push(bk[c]);
+        const yy = (m.vol[c] * ys[e] + m.vol[x] * y[x]) / (m.vol[c] + m.vol[x]);
+        this.wy[e] = yy; y[c] = yy;
+      }
+      this.linkS = Int32Array.from(ls); this.linkM = Int32Array.from(lm); this.linkKs = Int32Array.from(l1); this.linkKm = Int32Array.from(l2);
+    }
     if (t.band) {
       const bc: number[] = [], be: number[] = [];
       for (let c = 0; c < nc; c++) {
@@ -192,6 +230,30 @@ export class Sst {
         if (y[c] < t.band * h) { bc.push(c); be.push(e); }
       }
       this.bandC = Int32Array.from(bc); this.bandE = Int32Array.from(be);
+    }
+    if (t.force && t.band && t.sample) {
+      const fc: number[] = [], fe: number[] = [], fq: number[] = [], fr: number[] = [], fy: number[] = [], fd: number[] = [];
+      for (let c = 0; c < nc; c++) {
+        const e = first[c] >= 0 ? first[c] : near[c];
+        if (e < 0 || faces[e] >= 0) continue;
+        let h = Infinity;
+        for (let a = 0; a < 3; a++) if (m.two[a]) h = Math.min(h, m.cs[3 * cells[e] + a]);
+        const yc = first[c] >= 0 ? ys[e] : y[c];
+        if (!(yc < t.band * h)) continue;
+        for (const f of [t.sample, 1.4 * t.sample]) {
+          const D = f * h, P = [0, 0, 0];
+          for (let a = 0; a < 3; a++) P[a] = first[c] >= 0 ? xs[3 * e + a] - D * ns[3 * e + a] : m.cx[3 * c + a] - (D - yc) * ns[3 * e + a];
+          const q = cellAt(m, P[0], P[1], P[2]);
+          if (q < 0 || q === c || m.wallA[q] || y[q] < t.band * h) continue;
+          fc.push(c); fe.push(e); fq.push(q); fy.push(yc); fd.push(D);
+          for (let a = 0; a < 3; a++) fr.push(P[a] - m.cx[3 * q + a]);
+          break;
+        }
+      }
+      this.forceC = Int32Array.from(fc); this.fE = Int32Array.from(fe); this.fQ = Int32Array.from(fq);
+      this.fR = Float64Array.from(fr); this.fY = Float64Array.from(fy); this.fD = Float64Array.from(fd);
+      this.forceU = new Float64Array(3 * fc.length); this.force = t.force;
+      this.isWallCell = Uint8Array.from(fc.map(c => +(first[c] >= 0)));
     }
     this.kFix = new Float64Array(nb).fill(NaN); this.wFix = new Float64Array(nb).fill(NaN);
     for (let i = 0; i < nb; i++) {
@@ -228,7 +290,7 @@ export class Sst {
         // the own cell's speed by the same law, so the shear does not hang on what the cut cell happens to hold
         const ypc = ut0 * y / nu, uc = ut0 * reichardt(ypc)[0];
         this.utau[e] = ut0;
-        muW[c] = Math.max(mu, tw * m.wallD[c] / Math.max(ct, uc, 1e-30));
+        muW[c] = Math.max(mu, tw * m.wallD[c] / Math.max(ct, +(process.env.SST_FLOOR ?? 1) * uc, 1e-30));
         if (this.prim[e]) {
           const fp = reichardt(ypc)[1];
           this.omW[c] = Math.hypot(6 * nu / (B1 * y * y), ut0 / (Math.sqrt(BSTAR) * KAPPA * y));
@@ -253,8 +315,30 @@ export class Sst {
         this.S[c] = ut0 * ut0 / nu * fp;
       }
     }
+    for (let i = 0; i < this.forceC.length; i++) {
+      const c = this.forceC[i], e = this.fE[i], q = this.fQ[i], yc = this.fY[i], D = this.fD[i], v = [0, 0, 0], n = [wn[3 * e], wn[3 * e + 1], wn[3 * e + 2]];
+      for (let a = 0; a < 3; a++) {
+        v[a] = U[a][q];
+        for (let b = 0; b < 3; b++) if (m.two[b]) v[a] += gu[a][3 * q + b] * this.fR[3 * i + b];
+      }
+      const vn = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
+      const tv = [v[0] - vn * n[0], v[1] - vn * n[1], v[2] - vn * n[2]], vt = Math.hypot(tv[0], tv[1], tv[2]);
+      const yp = wallYPlus(vt * D / nu), ut0 = yp * nu / D, tw = pb.rho * ut0 * ut0, ypc = ut0 * yc / nu, [f, fp] = reichardt(ypc);
+      const sp = vt > 1e-30 ? ut0 * f / vt : 0;
+      for (let a = 0; a < 3; a++) this.forceU[3 * i + a] = tv[a] * sp + vn * n[a] * (yc / D);
+      this.omW[c] = Math.hypot(6 * nu / (B1 * yc * yc), ut0 / (Math.sqrt(BSTAR) * KAPPA * yc));
+      if (this.isWallCell[i]) {
+        this.utau[e] = ut0;
+        const cn = U[0][c] * n[0] + U[1][c] * n[1] + U[2][c] * n[2];
+        const ct = Math.hypot(U[0][c] - cn * n[0], U[1][c] - cn * n[1], U[2][c] - cn * n[2]);
+        muW[c] = Math.max(mu, tw * m.wallD[c] / Math.max(ct, ut0 * f, 1e-30));
+        this.P[c] = tw * tw / mu * fp * (1 - fp);
+        this.S[c] = ut0 * ut0 / nu * fp;
+      }
+    }
     for (let q = 0; q < this.bandC.length; q++) {
       const c = this.bandC[q], yc = this.y[c];
+      if (this.force && this.omW[c]) continue;
       this.omW[c] = Math.hypot(6 * nu / (B1 * yc * yc), this.utau[this.bandE[q]] / (Math.sqrt(BSTAR) * KAPPA * yc));
     }
   }
