@@ -5697,7 +5697,7 @@ export const RU: Record<string, string> = {
   "Forces and moments in the model's axes": "Силы и моменты в осях модели",
   "Friction is less sure here: on {b} % of the surface the cells at the wall sit between the two layers of the boundary layer (y⁺ 5 to 30){o}. The next grid level brings them closer; the y⁺ colours on the model show where.": "Трение здесь менее надёжно: на {b} % поверхности ячейки у стенки лежат между двумя слоями пограничного слоя (y⁺ от 5 до 30){o}. Следующий уровень сетки приблизит их; цвета y⁺ на модели показывают, где это.",
   " and on {o} % beyond it (above 300)": " и на {o} % за его пределами (выше 300)",
-  "Streamlined shapes at this grid: drag reads 5 to 30 % high and thick wings lose up to a quarter of their lift (checked on 24 NACA profiles). Blunt shapes are closer.": "Обтекаемые формы на этой сетке: сопротивление завышено на 5–30 %, а толстые крылья теряют до четверти подъёмной силы (проверено на 24 профилях NACA). Для тупых форм результат ближе.",
+  "Streamlined shapes at this grid: lift reads a few per cent low and drag 15 to 50 % high (checked on 24 NACA profiles). Blunt shapes are closer.": "Обтекаемые формы на этой сетке: подъёмная сила занижена на несколько процентов, сопротивление завышено на 15–50 % (проверено на 24 профилях NACA). Для тупых форм результат ближе.",
   "Wall cells reach y⁺ {m}.": "Ячейки у стенки достигают y⁺ {m}.",
   "y⁺ of the wall cells": "y⁺ ячеек у стенки",
   "Solve the temperature too": "Считать и температуру",

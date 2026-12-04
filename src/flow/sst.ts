@@ -24,6 +24,14 @@ export interface Turbulence {
   speed?: number;
   /** Under-relaxation of k and ω, default 0.7. */
   alpha?: number;
+  /** ω of every cell within this many cell sizes of a wall inside cells is held at the wall law's value. */
+  band?: number;
+  /**
+   * Cut cells less full than this are tied to the neighbour away from their wall (velocities drawn together), and
+   * read the wall law at the pair's distance from the wall: a sliver is then no resistor of its own between the
+   * wall and the flow.
+   */
+  link?: number;
 }
 
 const KAPPA = 0.41, BSTAR = 0.09, A1 = 0.31;
@@ -61,6 +69,9 @@ export class Sst {
   private S: Float64Array; private F1: Float64Array; private P: Float64Array; private omW: Float64Array;
   private aP: Float64Array; private aN: Float64Array; private b: Float64Array; private E: Float64Array;
   private wallA: Float64Array; private wallD: Float64Array;
+  /** Tied pairs: cut cell, its neighbour, and each one's slot of the other in the matrix rows. */
+  linkS = new Int32Array(0); linkM = new Int32Array(0); linkKs = new Int32Array(0); linkKm = new Int32Array(0);
+  private bandC: Int32Array = new Int32Array(0); private bandE: Int32Array = new Int32Array(0);
 
   constructor(private pb: FlowProblem, t: Turbulence, private kind: Uint8Array, private ub: Float64Array, private tc: SstTeam) {
     const m = pb.mesh, team = tc.team, { nc, nb } = m, nu = pb.mu / pb.rho;
@@ -117,6 +128,7 @@ export class Sst {
     for (let i = 0; i < bptr.length - 1; i++) bptr[i + 1] += bptr[i];
     const bel = new Int32Array(ne), bat = bptr.slice(0, -1);
     for (let e = 0; e < ne; e++) bel[bat[bof[e]]++] = e;
+    const near = new Int32Array(nc).fill(-1);
     for (let c = 0; ne && c < nc; c++) {
       let best = Infinity;
       const x0 = m.cx[3 * c], x1 = m.cx[3 * c + 1], x2 = m.cx[3 * c + 2];
@@ -147,7 +159,7 @@ export class Sst {
             if (m.two[1]) { const rr = x1 - xs[3 * e + 1]; dn += rr * ns[3 * e + 1]; d2 += rr * rr; }
             if (m.two[2]) { const rr = x2 - xs[3 * e + 2]; dn += rr * ns[3 * e + 2]; d2 += rr * rr; }
             const tt = Math.max(Math.sqrt(Math.max(d2 - dn * dn, 0)) - sz[e] / 2, 0), d = dn * dn + tt * tt;
-            if (d < best) best = d;
+            if (d < best) { best = d; near[c] = e; }
           }
         }
       }
@@ -157,6 +169,38 @@ export class Sst {
     for (let e = 0; e < ne; e++) if (ys[e] < own[cells[e]]) { own[cells[e]] = ys[e]; first[cells[e]] = e; }
     for (let c = 0; c < nc; c++) if (first[c] >= 0) { y[c] = own[c]; this.prim[first[c]] = 1; }
     for (let c = 0; c < nc; c++) if (!(y[c] < Infinity)) y[c] = 1e30;
+    if (t.link) {
+      const best = new Float64Array(nc), bm = new Int32Array(nc).fill(-1), bs = new Int32Array(nc), bk = new Int32Array(nc);
+      const slave = (c: number) => first[c] >= 0 && faces[first[c]] < 0 && m.share[c] < t.link!;
+      for (let f = 0; f < m.nf; f++) {
+        const o = m.fo[f], n = m.fn[f], a = m.fa[f];
+        for (const [c, x, sg, kc, kx] of [[o, n, 1, m.fso[f], m.fsn[f]], [n, o, -1, m.fsn[f], m.fso[f]]]) {
+          if (!slave(c) || slave(x)) continue;
+          const sc = -sg * ns[3 * first[c] + a] * m.fA[f];
+          if (sc > best[c]) { best[c] = sc; bm[c] = x; bs[c] = kc; bk[c] = kx; }
+        }
+      }
+      const ls: number[] = [], lm: number[] = [], l1: number[] = [], l2: number[] = [];
+      for (let c = 0; c < nc; c++) {
+        if (bm[c] < 0) continue;
+        const x = bm[c], e = first[c];
+        ls.push(c); lm.push(x); l1.push(bs[c]); l2.push(bk[c]);
+        const yy = (m.vol[c] * ys[e] + m.vol[x] * y[x]) / (m.vol[c] + m.vol[x]);
+        this.wy[e] = yy; y[c] = yy;
+      }
+      this.linkS = Int32Array.from(ls); this.linkM = Int32Array.from(lm); this.linkKs = Int32Array.from(l1); this.linkKm = Int32Array.from(l2);
+    }
+    if (t.band) {
+      const bc: number[] = [], be: number[] = [];
+      for (let c = 0; c < nc; c++) {
+        const e = near[c];
+        if (e < 0 || faces[e] >= 0 || first[c] >= 0) continue;
+        let h = Infinity;
+        for (let a = 0; a < 3; a++) if (m.two[a]) h = Math.min(h, m.cs[3 * cells[e] + a]);
+        if (y[c] < t.band * h) { bc.push(c); be.push(e); }
+      }
+      this.bandC = Int32Array.from(bc); this.bandE = Int32Array.from(be);
+    }
     this.kFix = new Float64Array(nb).fill(NaN); this.wFix = new Float64Array(nb).fill(NaN);
     for (let i = 0; i < nb; i++) {
       if (kind[i] === 1) this.kFix[i] = 0;
@@ -172,7 +216,7 @@ export class Sst {
   wallY(e: number) { return this.wy[e]; }
 
   /** The walls' friction: fills the wall viscosities the momentum equations use, and the wall cells' values. */
-  private walls(U: Float64Array[], muB: Float64Array, muW: Float64Array) {
+  private walls(U: Float64Array[], gu: Float64Array[], muB: Float64Array, muW: Float64Array) {
     const { pb, wcell, wface, wy, wn, ub } = this, mu = pb.mu, nu = mu / pb.rho, m = pb.mesh;
     this.omW.fill(0);
     for (let e = 0; e < wcell.length; e++) {
@@ -193,6 +237,10 @@ export class Sst {
         this.S[c] = ut0 * ut0 / nu * fp;
       }
     }
+    for (let q = 0; q < this.bandC.length; q++) {
+      const c = this.bandC[q], yc = this.y[c];
+      this.omW[c] = Math.hypot(6 * nu / (B1 * yc * yc), this.utau[this.bandE[q]] / (Math.sqrt(BSTAR) * KAPPA * yc));
+    }
   }
 
   /** One iteration of k and ω for the present velocities and fluxes; updates the viscosities at faces and walls. */
@@ -200,7 +248,7 @@ export class Sst {
     const { pb, k, om, mut, y, S, F1, P, omW, gk, gw, kind, aP, aN, b, E, alpha } = this, m = pb.mesh, { team, tm, ord, cp } = this.tc;
     const { nc, nf, nb } = m, { rho, mu } = pb, nu = mu / rho, ncl = cp.length - 1;
     team.run(SST_STRAIN, nc, [...gu, S, P]);
-    this.walls(U, muB, muW);
+    this.walls(U, gu, muB, muW);
     this.tc.grad(k, this.kFix, 0, gk);
     this.tc.grad(om, this.wFix, undefined, gw);
     team.run(SST_F1, nc, [k, om, y, gk, gw, F1], [], [rho, nu]);
