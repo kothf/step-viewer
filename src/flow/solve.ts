@@ -40,6 +40,13 @@ export interface FlowSettings {
   pTol?: number;
   /** Velocity gradients take the walls inside cells as holding zero (default: the cell's own value). */
   wallGradient?: boolean;
+  /**
+   * Gradients take the velocity along a wall face of the box as the cell's own (default: with turbulence). A wall
+   * function's profile is flat down to the cell's centre, so the wall's own speed in the gradient gives the cell a
+   * slope it does not have; where cells of two sizes meet at the wall that slope took momentum from the lower small
+   * cell, and a slow zone grew for 12 heights ahead of a block on a fixed ground (its drag read a third).
+   */
+  freeWalls?: boolean;
   /** Hold on cut cells under half full, as a share of a whole cell's convection (default 0.05, 0 = none): see `solveFlow`. */
   hold?: number;
   /** The same hold on every cell, as a share of a whole cell's convection (default 0): for flows driven by pressure openings alone. */
@@ -173,9 +180,12 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     gradientSkew(m, den, acc, out);
   };
   // Boundary faces: kind (0 empty, 1 wall, 2 inlet, 3 outlet), given velocity, fixed values.
+  const freeWalls = set.freeWalls ?? !!pb.turbulence;
   const kind = new Uint8Array(nb), ub = new Float64Array(3 * nb);
   const pFix = new Float64Array(nb).fill(NaN), pZero = new Float64Array(nb).fill(NaN);
   const uFix = [new Float64Array(nb).fill(NaN), new Float64Array(nb).fill(NaN), new Float64Array(nb).fill(NaN)];
+  // the same with the velocity along a wall face left to the cell (`freeWalls`): what convection's gradients take
+  const uFree = [new Float64Array(nb).fill(NaN), new Float64Array(nb).fill(NaN), new Float64Array(nb).fill(NaN)];
   const bn = m.bn;
   let open = false;
   for (let i = 0; i < nb; i++) {
@@ -187,7 +197,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       ub[3 * i] = r[0]; ub[3 * i + 1] = r[1]; ub[3 * i + 2] = r[2];
     }
     if (kind[i] === 3) { pFix[i] = (c as { p: number }).p; pZero[i] = 0; open = true; }
-    if (kind[i] === 1 || kind[i] === 2) for (let q = 0; q < 3; q++) uFix[q][i] = ub[3 * i + q];
+    if (kind[i] === 1 || kind[i] === 2) for (let q = 0; q < 3; q++) { uFix[q][i] = ub[3 * i + q]; if (!(kind[i] === 1 && q !== m.baxis[i])) uFree[q][i] = ub[3 * i + q]; }
     if (kind[i] === 2) bflux[i] = rho * m.bA[i] * (bn[3 * i] * ub[3 * i] + bn[3 * i + 1] * ub[3 * i + 1] + bn[3 * i + 2] * ub[3 * i + 2]);
     else if (kind[i] === 3) { const c = m.bcell[i]; bflux[i] = rho * m.bA[i] * (bn[3 * i] * U[0][c] + bn[3 * i + 1] * U[1][c] + bn[3 * i + 2] * U[2][c]); }
   }
@@ -260,11 +270,12 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       smallCells.push(c); smallT.push(rho * uRef * A * (all + (m.share[c] < 0.5 ? hold * (1 - 2 * m.share[c]) : 0)));
     }
   }
+  const uConv = freeWalls ? uFree : uFix;
   const live = { u: U[0], v: U[1], w: U[2], p, muW };
   for (; it < maxIt; it++) {
     grad(p, pFix, undefined, gp);
     // With turbulence the velocity gradients were made at the end of the iteration before, from these velocities.
-    if (!sst || it === 0) for (let q = 0; q < 3; q++) grad(U[q], uFix[q], wallU, gu[q]);
+    if (!sst || it === 0) for (let q = 0; q < 3; q++) grad(U[q], uConv[q], wallU, gu[q]);
     team.run(MOM_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fd, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, flux, muF, aN, ...U, ...gu, ...E], [limit ? 1 : 0, sst ? 1 : 0], [blend, mu]);
     team.run(MOM_CELL, nc, [tm.cfp, tm.cff, tm.fso, tm.fsn, aN, ...E, aP, ...b]);
     for (let i = 0; i < nb; i++) {
@@ -345,6 +356,8 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     if (sst) {
       for (let q = 0; q < 3; q++) grad(U[q], uFix[q], wallU, gu[q]);
       sst.step(U, gu, flux, bflux, muF, muB, muW);
+      // the model wants the true slope at a wall; convection of the next iteration the cell's own
+      if (freeWalls) for (let q = 0; q < 3; q++) grad(U[q], uFree[q], wallU, gu[q]);
     }
     // Scaled residuals: by the first five iterations' largest (as other CFD codes do).
     if (it < 5) { refMom = Math.max(refMom, rm[0], rm[1], rm[2]); refMass = Math.max(refMass, mass); }

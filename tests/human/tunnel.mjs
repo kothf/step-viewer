@@ -113,4 +113,22 @@ await idle(pg);
 const stale = await txt("flowstale");
 check("WT-9", !!stale, "After the wind speed changes the results say they are out of date", { stale }, await snap(pg, "tunnel-stale"));
 
+// WT-10: a symmetry plane through the middle of the model: half is solved, the drag stays about the same.
+await sp.fill("10"); await sp.press("Tab");
+await idle(pg);
+const cdWhole = r7?.cd, cellsWhole = r7?.cells;
+await pg.selectOption('#sim-tree [data-k="tsym"]', "m1");
+await idle(pg);
+await pg.waitForTimeout(400);
+const f10 = await flow(), img10 = await snap(pg, "tunnel-symmetry");
+check("WT-10", f10.marks.includes("symmetry:Y") && !!(await txt("tsymnote")), "Symmetry plane: the purple plane through the middle of the model is drawn and a note says which half is solved", { marks: f10.marks, symmetry: f10.tunnel.symmetry, note: await txt("tsymnote") }, img10);
+await pg.click('#sim-tools [data-s="solve"]');
+await pg.waitForTimeout(1500);
+await pg.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving; }, null, { timeout: 900000 });
+await pg.waitForFunction(() => { const p = window.__sv.sim.state().flow.plot; return p.shown.includes("slice") && p.shown.includes("streams"); }, null, { timeout: 60000 }).catch(() => {});
+await pg.waitForTimeout(1200);
+const f11 = await flow(), r11 = f11.tunnel.result;
+check("WT-11", !f11.error && r11?.half && r11.cells < 0.6 * cellsWhole && Math.abs(r11.cd / cdWhole - 1) < 0.15 && r11.cs === 0 && !!(await txt("thalf")),
+  "Half the model solves with about half the cells and the whole model's drag; the results say that half was solved", { error: f11.error, cells: [cellsWhole, r11?.cells], cd: [cdWhole, r11?.cd], cl: r11?.cl, cs: r11?.cs, note: await txt("thalf"), lines: f11.plot.lines }, await snap(pg, "tunnel-symmetry-results"));
+
 await finish(browser, pg);

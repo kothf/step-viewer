@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { boxTris, sphereTris } from "../../src/flow/cases";
 import { solveFlow, wallForce, wallLoads } from "../../src/flow/solve";
-import { TUNNEL_SIZE, defaultUp, frontalArea, runTunnel, tunnelBox, tunnelMesh, type TunnelSetup } from "../../src/flow/tunnel";
+import { TUNNEL_SIZE, clipTris, defaultUp, frontalArea, runTunnel, symmetryProblem, tunnelBox, tunnelMesh, type TunnelSetup } from "../../src/flow/tunnel";
 
 const D = 100, lo = [-D / 2, -D / 2, -D / 2], hi = [D / 2, D / 2, D / 2];
 const setup: TunnelSetup = { wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: "none", size: TUNNEL_SIZE };
@@ -62,6 +62,34 @@ test("sphere at Re 100: drag within 3 % of the Schiller-Naumann curve, no lift, 
   assert.ok(Math.abs(r.re - 100) < 1e-9);
 });
 
+test("symmetry plane: holds the wind, is not the ground's, cuts the model; the tunnel ends on it", () => {
+  const sym = (axis: number, at = 0) => ({ ...setup, symmetry: { axis, at } });
+  assert.equal(symmetryProblem(sym(1), lo, hi), "");
+  assert.equal(symmetryProblem(sym(0), lo, hi), "wind");
+  assert.equal(symmetryProblem(sym(2), lo, hi), "");
+  assert.equal(symmetryProblem({ ...sym(2), ground: "fixed" }, lo, hi), "ground");
+  assert.equal(symmetryProblem(sym(1, D / 2), lo, hi), "outside");
+  const b = tunnelBox(lo, hi, sym(1));
+  assert.equal(b.lo[1], 0); assert.equal(b.hi[1], D / 2 + 3 * D);
+  // the half of a box beside the plane: half the shadow, nothing on the other side
+  const half = clipTris(boxTris([0, -20, 0], [30, 20, 50]), 1, 0);
+  assert.ok(Math.abs(frontalArea(half, 0) / 1000 - 1) < 3e-3);
+  for (let i = 1; i < half.length; i += 3) assert.ok(half[i] >= 0);
+  assert.throws(() => runTunnel({ ...sym(0), tris: sphereTris(D), lo, hi, speed: 1, rho: 1, mu: 1e-3, level: 1 }), /E-FL-SYMMETRY/);
+});
+
+test("AT-FL2-4: half a sphere beside a symmetry plane: half the cells, the whole sphere's drag within 1 %", () => {
+  const speed = 1, rho = 1, mu = rho * speed * D * 1e-3 / 100, inp = { ...setup, tris: sphereTris(D), lo, hi, speed, rho, mu, level: 2 };
+  const whole = runTunnel(inp), half = runTunnel({ ...inp, symmetry: { axis: 1, at: 0 } });
+  console.log(`sphere Re 100: whole ${whole.cells} cells Cd ${whole.cd.toFixed(4)}, half ${half.cells} cells Cd ${half.cd.toFixed(4)}`);
+  assert.ok(half.half && !whole.half && half.converged);
+  assert.ok(half.cells < 0.55 * whole.cells, `${half.cells} of ${whole.cells}`);
+  assert.ok(Math.abs(half.cd / whole.cd - 1) < 0.01, `half ${half.cd} whole ${whole.cd}`);
+  assert.ok(Math.abs(half.frontal / whole.frontal - 1) < 5e-3 && Math.abs(half.blockage / whole.blockage - 1) < 0.2, `frontal ${half.frontal} ${whole.frontal}, blockage ${half.blockage} ${whole.blockage}`);
+  // nothing pushes across the plane, and only the moment about its normal is left
+  assert.equal(half.force[1], 0); assert.equal(half.moment[0], 0); assert.equal(half.moment[2], 0);
+});
+
 test("a cube on the ground: drag and a flow that settles, fixed or moving ground", () => {
   const speed = 1, rho = 1, mu = rho * speed * D * 1e-3 / 100, tris = boxTris(lo, hi);
   const fixed = runTunnel({ ...setup, ground: "fixed", tris, lo, hi, speed, rho, mu, level: 1 });
@@ -72,6 +100,17 @@ test("a cube on the ground: drag and a flow that settles, fixed or moving ground
   // the moving ground brings no slow layer to the cube's foot: more drag
   assert.ok(moving.cd > fixed.cd, `moving ${moving.cd} fixed ${fixed.cd}`);
   assert.ok(Math.abs(fixed.box.lo[2] - lo[2]) < 1e-9);
+});
+
+test("a low block in air on a fixed ground at level 2: no slow zone grows ahead of it, drag within 30 % of the moving ground's", () => {
+  // the wall's own speed in the gradients of convection gave the floor cells a slope they do not have (wall
+  // function): a slow zone 12 block heights long grew ahead of the block and its drag read a third
+  const blo = [-50, -30, 0], bhi = [50, 30, 20], tris = boxTris(blo, bhi), air = { speed: 10, rho: 1.204, mu: 1.825e-5 };
+  const fixed = runTunnel({ ...setup, ground: "fixed", tris, lo: blo, hi: bhi, ...air, level: 2 });
+  const moving = runTunnel({ ...setup, ground: "moving", tris, lo: blo, hi: bhi, ...air, level: 2 });
+  console.log(`block on the ground, air 10 m/s: fixed Cd ${fixed.cd.toFixed(3)}, moving Cd ${moving.cd.toFixed(3)}`);
+  assert.ok(fixed.turbulent && fixed.converged, "settles");
+  assert.ok(fixed.cd > 0.7 * moving.cd && fixed.cd <= 1.05 * moving.cd, `fixed ${fixed.cd} moving ${moving.cd}`);
 });
 
 test("a flow that does not settle: forces are the mean of the last iterations", () => {
