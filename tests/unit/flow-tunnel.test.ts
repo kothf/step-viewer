@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { boxTris, sphereTris } from "../../src/flow/cases";
+import { fieldOf, surfaceValues, type FlowSolution } from "../../src/flow/plots";
 import { solveFlow, wallForce, wallLoads } from "../../src/flow/solve";
 import { TUNNEL_SIZE, clipTris, defaultUp, frontalArea, runTunnel, symmetryProblem, tunnelBox, tunnelMesh, type TunnelSetup } from "../../src/flow/tunnel";
 
@@ -50,8 +51,8 @@ test("the air around a model: nothing inside it, a hollow counts as a pocket", (
 
 test("sphere at Re 100: drag within 3 % of the Schiller-Naumann curve, no lift, blockage under 3 %", () => {
   const speed = 1, rho = 1, mu = rho * speed * D * 1e-3 / 100;
-  let its = 0;
-  const r = runTunnel({ ...setup, tris: sphereTris(D), lo, hi, speed, rho, mu, level: 2 }, p => { if (p.stage === "solve") its++; });
+  let its = 0, kept: FlowSolution | null = null as FlowSolution | null;
+  const r = runTunnel({ ...setup, tris: sphereTris(D), lo, hi, speed, rho, mu, level: 2 }, p => { if (p.stage === "solve") its++; }, sol => { kept = sol; });
   console.log(`sphere Re 100: ${r.cells} cells, ${r.iterations} iterations, Cd ${r.cd.toFixed(4)} (pressure ${r.cdPressure.toFixed(3)}, friction ${r.cdFriction.toFixed(3)}), blockage ${(100 * r.blockage).toFixed(2)} %`);
   assert.ok(r.converged && its === r.iterations && !r.turbulent && r.averaged === 0);
   assert.ok(Math.abs(r.cd / 1.0917 - 1) < 0.03, `Cd ${r.cd}`);
@@ -60,6 +61,15 @@ test("sphere at Re 100: drag within 3 % of the Schiller-Naumann curve, no lift, 
   assert.ok(r.blockage > 0.005 && r.blockage < 0.03);
   assert.ok(Math.abs(r.cdPressure + r.cdFriction - r.cd) < 1e-12);
   assert.ok(Math.abs(r.re - 100) < 1e-9);
+  // the surface plot: Cp about 1 where the wind meets the sphere, below zero on its sides; no shear at the front point, most of it before the sides
+  const c = [0, 1, 2].map(i => 0.5e-3 * (lo[i] + hi[i])), R = 0.5e-3 * D, w = setup.wind.axis, sd = (w + 1) % 3, pos: number[] = [], nrm: number[] = [];
+  for (const deg of [180, 120, 90, 0]) { const n = [0, 0, 0]; n[w] = setup.wind.sign * Math.cos(deg * Math.PI / 180); n[sd] = Math.sin(deg * Math.PI / 180); nrm.push(...n); pos.push(c[0] + R * n[0], c[1] + R * n[1], c[2] + R * n[2]); }
+  const sv = surfaceValues(fieldOf(kept!), pos, nrm), cp = Array.from(sv.p, v => v / r.q);
+  console.log(`  Cp front ${cp[0].toFixed(3)}, 60° ${cp[1].toFixed(3)}, side ${cp[2].toFixed(3)}, rear ${cp[3].toFixed(3)}; shear ${Array.from(sv.tau, v => v.toFixed(4)).join(" ")} Pa`);
+  assert.equal(sv.n, 4);
+  assert.ok(cp[0] > 0.9 && cp[0] < 1.3, `front ${cp[0]}`);
+  assert.ok(cp[2] < -0.2 && cp[2] > -1 && cp[3] < 0.1, `side ${cp[2]}, rear ${cp[3]}`);
+  assert.ok(sv.tau[1] > 3 * sv.tau[0] && sv.tau[1] > sv.tau[3], `shear ${sv.tau}`);
 });
 
 test("symmetry plane: holds the wind, is not the ground's, cuts the model; the tunnel ends on it", () => {

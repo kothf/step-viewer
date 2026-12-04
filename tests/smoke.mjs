@@ -20997,14 +20997,57 @@ try {
     await idleSim();
     await wp.click('#sim-tools [data-s="solve"]');
     await wp.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && (f.error || f.tunnel?.result); }, null, { timeout: 300000 });
-    await wp.waitForFunction(() => window.__sv.sim.state().flow.plot.shown.length === 2, null, { timeout: 60000 });
+    await wp.waitForFunction(() => window.__sv.sim.state().flow.plot.shown.length === 3, null, { timeout: 60000 });
     const w2 = await flow();
     const rows = await wp.evaluate(() => ({ f: [...document.querySelectorAll("#sim-tree table.sim-forcetable tr[data-tf]")].map(r => `${r.dataset.tf}:${r.querySelector('[data-v="tcoef"]')?.textContent}`), m: [...document.querySelectorAll("#sim-tree table.sim-momenttable tr[data-tm]")].map(r => r.dataset.tm), wide: document.querySelector("#sim-tree").scrollWidth > document.querySelector("#sim-tree").clientWidth + 1 }));
     const r = w2.tunnel.result;
     check(!w2.error && r && r.cd > 0.4 && r.cd < 3 && Math.abs(r.drag - r.cd * 0.5 * 1.204 * 400 * r.area) < 1e-6 * Math.abs(r.drag) + 1e-9 && rows.f.length === 3 && rows.f[0].startsWith("drag:Cd") && rows.m.join() === "roll,yaw,pitch" && !rows.wide,
       `flow 1.819: the wind tunnel solves; drag, lift and side force with coefficients, three moments, nothing wider than the tab (${JSON.stringify({ err: w2.error, cd: r?.cd, cl: r?.cl, cells: r?.cells, rows })})`);
     const lg = await wp.evaluate(() => ({ scene: (() => { let n = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.flow === "slice" || o.userData.flow === "streams") n++; }); return n; })(), legend: !!document.querySelector('#sim-legend [data-k="fkind"]') }));
-    check(w2.plot.shown.length === 2 && w2.plot.lines > 10 && lg.scene === 2 && lg.legend, `flow 1.819: a cut plane and streamlines are drawn around the model (${JSON.stringify({ shown: w2.plot.shown, lines: w2.plot.lines, lg })})`);
+    check(w2.plot.shown.length === 3 && w2.plot.lines > 10 && lg.scene === 2 && lg.legend, `flow 1.819: a cut plane and streamlines are drawn around the model (${JSON.stringify({ shown: w2.plot.shown, lines: w2.plot.lines, lg })})`);
+    // flow 1.826: the model itself is coloured by its pressure coefficient, or by the wall shear, or left plain
+    {
+      const sf = w2.plot.surf, sel = () => wp.evaluate(() => ({ v: document.querySelector('#sim-legend [data-k="fsurf"]')?.value ?? null, unit: document.querySelector('#sim-legend [data-v="smax"]')?.previousElementSibling?.textContent ?? null, ramps: document.querySelectorAll("#sim-legend .ana-ramp").length }));
+      const l0 = await sel();
+      check(sf?.kind === "cp" && sf.n > 0.9 * sf.points && sf.range[0] < 0 && sf.range[1] > 0.2 && sf.range[1] < 1.6 && l0.v === "cp" && l0.unit === "Cp" && l0.ramps === 2, `flow 1.826: after a wind tunnel solve the model is coloured by Cp, with its own scale (${JSON.stringify({ sf, l0 })})`);
+      await wp.selectOption('#sim-legend [data-k="fsurf"]', "shear");
+      await wp.waitForTimeout(300);
+      const s1 = (await flow()).plot.surf, l1 = await sel();
+      await wp.selectOption('#sim-legend [data-k="fsurf"]', "");
+      await wp.waitForTimeout(300);
+      const s2 = (await flow()).plot, l2 = await sel();
+      check(s1?.kind === "shear" && s1.range[0] === 0 && s1.range[1] > 0 && l1.unit === "Pa" && !s2.shown.includes("surface") && l2.ramps === 1, `flow 1.826: wall shear in Pa from 0; Nothing leaves the model plain (${JSON.stringify({ s1, l1, shown: s2.shown })})`);
+      await wp.selectOption('#sim-legend [data-k="fsurf"]', "cp");
+      await wp.waitForTimeout(300);
+    }
+    // flow 1.826 moments: the moment centre moves the moments without a new solve; forces in the model's axes; y+ of the wall cells
+    {
+      const mom = () => wp.evaluate(() => ({ pitch: document.querySelector('#sim-tree tr[data-tm="pitch"] [data-v="tmoment"]')?.textContent ?? null, about: document.querySelector('#sim-tree [data-v="tabout"]')?.textContent ?? null, axes: [...document.querySelectorAll("#sim-tree table.sim-axestable tr[data-ta]")].map(r => r.dataset.ta).join(""), stale: !!document.querySelector('#sim-tree [data-v="flowstale"]') }));
+      const m0 = await mom(), n0 = (await flow()).solves;
+      await wp.selectOption('#sim-tree [data-k="tabout"]', "point");
+      await idleSim();
+      await wp.fill('#sim-tree [data-k="taboutpt"]', "nose");
+      await wp.press('#sim-tree [data-k="taboutpt"]', "Tab");
+      await wp.waitForTimeout(200);
+      const bad = await wp.evaluate(() => { const e = document.querySelector('#sim-tree [data-k="taboutpt"]'); return { v: e?.value, inv: e?.getAttribute("aria-invalid") }; });
+      await wp.fill('#sim-tree [data-k="taboutpt"]', "500, 0, 300");
+      await wp.press('#sim-tree [data-k="taboutpt"]', "Tab");
+      await idleSim();
+      const m1 = await mom(), f1 = await flow();
+      check(m0.axes === "XYZ" && /middle/i.test(m0.about ?? "") && bad.inv === "true" && bad.v === "nose" && /500, 0, 300/.test(m1.about ?? "") && m1.pitch !== m0.pitch && !m1.stale && f1.solves === n0,
+        `flow 1.826 moments: moments about a typed point change at once with no new solve; a wrong text stays in its field (${JSON.stringify({ m0, bad, m1, solves: [n0, f1.solves] })})`);
+      await wp.selectOption('#sim-tree [data-k="tabout"]', "");
+      await idleSim();
+      const yp = f1.tunnel.result?.yplus, has = await wp.evaluate(() => !!document.querySelector('#sim-legend [data-k="fsurf"] option[value="yplus"]'));
+      if (f1.tunnel.result?.turbulent) {
+        await wp.selectOption('#sim-legend [data-k="fsurf"]', "yplus");
+        await wp.waitForTimeout(300);
+        const sy = (await flow()).plot.surf;
+        check(has && yp?.max > 0 && sy?.kind === "yplus" && sy.range[1] > 0 && !!await seen("typlus"), `flow 1.826 moments: y+ of the wall cells colours the model and a line says how they sit (${JSON.stringify({ yp, sy })})`);
+        await wp.selectOption('#sim-legend [data-k="fsurf"]', "cp");
+        await wp.waitForTimeout(300);
+      } else check(!has && !yp, `flow 1.826 moments: a laminar result offers no y+ (${JSON.stringify({ has, yp })})`);
+    }
     // flow 1.820: a symmetry plane: half the cells, about the same drag, no side force; the plane is drawn
     const cd0 = r?.cd, cells0 = r?.cells;
     const symOpts = await wp.evaluate(() => [...document.querySelectorAll('#sim-tree [data-k="tsym"] option')].map(o => o.value));
@@ -21015,7 +21058,7 @@ try {
       `flow 1.820: the symmetry planes on offer hold the wind; the picked one is drawn, the blockage stays and the results go out of date (${JSON.stringify({ symOpts, marks: y0.marks, b: [w2.tunnel.info.blockage, y0.tunnel.info.blockage] })})`);
     await wp.click('#sim-tools [data-s="solve"]');
     await wp.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && (f.error || (f.tunnel?.result && !f.tunnel.result.stale)); }, null, { timeout: 300000 });
-    await wp.waitForFunction(() => window.__sv.sim.state().flow.plot.shown.length === 2, null, { timeout: 60000 });
+    await wp.waitForFunction(() => window.__sv.sim.state().flow.plot.shown.length === 3, null, { timeout: 60000 });
     const y1 = await flow(), ry = y1.tunnel.result;
     check(!y1.error && ry?.half && ry.cells < 0.6 * cells0 && Math.abs(ry.cd / cd0 - 1) < 0.15 && ry.cs === 0 && !!await seen("thalf") && y1.plot.lines > 10,
       `flow 1.820: half the model beside the plane solves with fewer cells and about the whole model's drag, streamlines drawn (${JSON.stringify({ err: y1.error, cells: [cells0, ry?.cells], cd: [cd0, ry?.cd], cs: ry?.cs, lines: y1.plot.lines })})`);

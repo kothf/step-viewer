@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.826.0] - 2026-12-04
+
+### Added
+
+- Wind tunnel: colours on the model. After a solve the part's own faces are coloured by the **pressure coefficient** (Cp: 1 where the wind stops on the nose, negative where the air speeds up) or by the **wall shear** (Pa). The plot legend has a new choice, *On the model*: Pressure coefficient, Wall shear or Nothing, with its own colour scale beside the cut plane's.
+- Wind tunnel: **Moments about**. Reference values has a new choice of the point the roll, yaw and pitch moments are taken about: the middle of the model, the origin, or a point you type (x, y, z in mm). Changing it moves the moments at once, with no new solve; a sweep's table and chart follow.
+- Wind tunnel: forces and moments **along the model's X, Y, Z**, in a fold-out under the moments table.
+- Wind tunnel: **y⁺ of the wall cells**. A turbulent result says how much of the model's surface has wall cells in the range the wall treatment is weakest in, with a hint to pick a finer grid level, and the colours on the model can show y⁺.
+
 ## [1.825.0] - 2026-12-04
 
 ### Added
@@ -5662,7 +5671,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.825.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.826.0...HEAD
+[1.826.0]: https://github.com/kothf/step-viewer/compare/v1.825.0...v1.826.0
 [1.825.0]: https://github.com/kothf/step-viewer/compare/v1.824.0...v1.825.0
 [1.824.0]: https://github.com/kothf/step-viewer/compare/v1.823.0...v1.824.0
 [1.823.0]: https://github.com/kothf/step-viewer/compare/v1.822.0...v1.823.0

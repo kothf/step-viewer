@@ -5,7 +5,7 @@ import { cellAt, type FlowMesh } from "./mesh";
 import { gradient } from "./solve";
 
 /** The fields of a finished solve on their grid (SI units). */
-export interface FlowSolution { mesh: FlowMesh; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array }
+export interface FlowSolution { mesh: FlowMesh; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number }
 
 /** A solution with the cell gradients its samples use. */
 export interface FlowField extends FlowSolution { g: [Float64Array, Float64Array, Float64Array, Float64Array]; /** Lowest and highest of each field over a cell and its neighbours (8 per cell): a sample never leaves them. */ lim: Float64Array; top: number; pmin: number; pmax: number; box: { lo: [number, number, number]; hi: [number, number, number] } }
@@ -156,4 +156,75 @@ export function streamlines(f: FlowField, seeds: ArrayLike<number>, opt: { cfl?:
     if (n >= 2) counts.push(n); else pts.length = start;
   }
   return { pts: Float32Array.from(pts), counts: Int32Array.from(counts), vmax };
+}
+
+/** Pressure and wall shear on a model's surface (FR-FRES-012). */
+export interface SurfaceValues { /** Pa per point; NaN where no fluid lies off the point. */ p: Float32Array; /** Wall shear stress, Pa. */ tau: Float32Array; pmin: number; pmax: number; tmax: number; /** y⁺ of the wall cell at each point (its distance from the wall in wall units), and the highest. */ yp: Float32Array; ypmax: number; /** Points that got a value. */ n: number }
+
+/**
+ * Samples the wall pressure and the wall shear at points of the model's surface (`pos`, metres; `nrm` = unit normals
+ * out of the solid). Each point is moved a little into the fluid along its normal until it lies in a fluid cell; the
+ * pressure is that cell's carried back to the point, the shear the viscosity times the cell's velocity along the wall
+ * over its distance from the wall. A point below the fluid's box (the half a symmetry plane left out) reads its mirror
+ * image.
+ */
+export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLike<number>): SurfaceValues {
+  const m = f.mesh, n = Math.floor(pos.length / 3), p = new Float32Array(n).fill(NaN), tau = new Float32Array(n).fill(NaN), yp = new Float32Array(n).fill(NaN), mu = f.mu ?? 0, rho = f.rho ?? 0;
+  let hmin = Infinity;
+  for (let i = 0; i < 3 * m.nc; i++) if (m.cs[i] < hmin) hmin = m.cs[i];
+  const steps = [0.05, 0.35, 0.8, 1.5, 2.5, 4], x = [0, 0, 0], nn = [0, 0, 0], o = [0, 0, 0, 0];
+  // per cut cell, made when first asked: its wall's point, the pressure there and the shear
+  const done = new Uint8Array(m.nc), wx = new Float64Array(3 * m.nc), wp = new Float64Array(m.nc), wt = new Float64Array(m.nc), wy = new Float64Array(m.nc), g = f.g[3];
+  const ensure = (j: number) => {
+    if (done[j]) return;
+    done[j] = 1;
+    const d = m.wallD[j], a = m.wallN[3 * j], b = m.wallN[3 * j + 1], e = m.wallN[3 * j + 2];
+    wx[3 * j] = m.cx[3 * j] + d * a; wx[3 * j + 1] = m.cx[3 * j + 1] + d * b; wx[3 * j + 2] = m.cx[3 * j + 2] + d * e;
+    const v = f.p[j] + d * (g[3 * j] * a + g[3 * j + 1] * b + g[3 * j + 2] * e), lo = f.lim[8 * j + 6], hi = f.lim[8 * j + 7], w = hi - lo;
+    // the wall may lie a little beyond the neighbours' values (a stagnation point): half their spread more is let through
+    wp[j] = Math.min(hi + 0.5 * w, Math.max(lo - 0.5 * w, v));
+    const un = f.u[j] * a + f.v[j] * b + f.w[j] * e;
+    wt[j] = (f.muW ? f.muW[j] : mu) * Math.hypot(f.u[j] - un * a, f.v[j] - un * b, f.w[j] - un * e) / d;
+    wy[j] = mu > 0 ? Math.sqrt(wt[j] * rho) * d / mu : 0;
+  };
+  let pmin = Infinity, pmax = -Infinity, tmax = 0, ypmax = 0, got = 0;
+  for (let i = 0; i < n; i++) {
+    for (let a = 0; a < 3; a++) {
+      x[a] = pos[3 * i + a]; nn[a] = nrm[3 * i + a];
+      if (x[a] < f.box.lo[a] - 1e-9) { x[a] = 2 * f.box.lo[a] - x[a]; nn[a] = -nn[a]; }
+    }
+    let c = -1;
+    // the cell the point lies in, wall or not: a cell over an edge of the model has one flat wall, and a point of the surface may lie behind it
+    for (const k of steps) { c = cellAt(m, x[0] + k * hmin * nn[0], x[1] + k * hmin * nn[1], x[2] + k * hmin * nn[2]); if (c >= 0) break; }
+    if (c < 0) continue;
+    let pv: number, t: number, y: number;
+    if (m.wallA[c] > 0) {
+      // a cell with a wall: its wall's values blended with the neighbouring walls' by distance, so the colours do not step from cell to cell
+      let sw = 0, sp = 0, st = 0, sy = 0;
+      const add = (j: number) => {
+        if (!(m.wallA[j] > 0)) return;
+        ensure(j);
+        const dx = wx[3 * j] - x[0], dy = wx[3 * j + 1] - x[1], dz = wx[3 * j + 2] - x[2], e = 0.35 * m.cs[3 * j], wgt = 1 / (dx * dx + dy * dy + dz * dz + e * e);
+        sw += wgt; sp += wgt * wp[j]; st += wgt * wt[j]; sy += wgt * wy[j];
+      };
+      add(c);
+      for (let q = m.ptr[c]; q < m.ptr[c + 1]; q++) add(m.adj[q]);
+      pv = sp / sw; t = st / sw; y = sy / sw;
+    } else {
+      at(f, c, x[0], x[1], x[2], o);
+      pv = o[3];
+      const d = Math.max(0.25 * Math.min(m.cs[3 * c], m.cs[3 * c + 1], m.cs[3 * c + 2]), (m.cx[3 * c] - x[0]) * nn[0] + (m.cx[3 * c + 1] - x[1]) * nn[1] + (m.cx[3 * c + 2] - x[2]) * nn[2]);
+      const un = f.u[c] * nn[0] + f.v[c] * nn[1] + f.w[c] * nn[2];
+      t = mu * Math.hypot(f.u[c] - un * nn[0], f.v[c] - un * nn[1], f.w[c] - un * nn[2]) / d;
+      y = mu > 0 ? Math.sqrt(t * rho) * d / mu : 0;
+    }
+    p[i] = pv; o[3] = pv;
+    tau[i] = t; yp[i] = y; got++;
+    if (y > ypmax) ypmax = y;
+    if (o[3] < pmin) pmin = o[3];
+    if (o[3] > pmax) pmax = o[3];
+    if (t > tmax) tmax = t;
+  }
+  if (!(pmin <= pmax)) pmin = pmax = 0;
+  return { p, tau, yp, pmin, pmax, tmax, ypmax, n: got };
 }
