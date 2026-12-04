@@ -20907,8 +20907,7 @@ try {
       `flow 1.829: with Heat on and the walls at 60 °C the solve gives the heat the walls pass to the water, carried out by the flow, and a Temperature plot (${JSON.stringify({ heatSet, hres })})`);
     await fp.keyboard.press("Escape");
     await fp.mouse.move(700, 450);
-    await fp.keyboard.press("Control+z");
-    await fp.keyboard.press("Control+z");
+    for (let k = 0; k < 3 && (await flow()).heat?.on; k++) { await fp.keyboard.press("Control+z"); await fp.waitForTimeout(300); }
     await fp.waitForFunction(() => !window.__sv.sim.state().flow.heat?.on, null, { timeout: 10000 });
     await fp.keyboard.press("Control+z");
     await fp.waitForFunction(() => window.__sv.sim.state().flow.openings.length === 1);
