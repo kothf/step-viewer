@@ -17584,9 +17584,9 @@ try {
     await tp.waitForTimeout(150);
     const b1 = await bar();
     const empty = await tp.evaluate(() => !!document.querySelector('#sim-tree .sim-empty [data-a="newthermal"]'));
-    check(b0.on === "mode-structural" && b0.ids.includes("force") && b0.ids.includes("fixed") && !b0.ids.includes("heat") && b0.checked === 1 && !b0.wide && b0.words === 2
-      && b1.on === "mode-thermal" && b1.checked === 1 && !b1.wide && b1.bare.length === 0 && JSON.stringify(b1.ids) === JSON.stringify(["mode-structural", "mode-thermal", "newthermal", "mat", "ambient", "transient", "heat", "vheat", "hflux", "temp", "conv", "fan", "rad", "solve", "results", "probe", "report"]) && empty,
-      `thermal 1.651: the Simulation bar has a Structural | Thermal switch; Thermal shows the thermal study's commands in place of supports and loads (${JSON.stringify({ b0, b1, empty })})`);
+    check(b0.on === "mode-structural" && b0.ids.includes("force") && b0.ids.includes("fixed") && !b0.ids.includes("heat") && b0.checked === 1 && !b0.wide && b0.words === 3
+      && b1.on === "mode-thermal" && b1.checked === 1 && !b1.wide && b1.bare.length === 0 && JSON.stringify(b1.ids) === JSON.stringify(["mode-structural", "mode-thermal", "mode-flow", "newthermal", "mat", "ambient", "transient", "heat", "vheat", "hflux", "temp", "conv", "fan", "rad", "solve", "results", "probe", "report"]) && empty,
+      `thermal 1.651: the Simulation bar has a Structural | Thermal | Flow switch; Thermal shows the thermal study's commands in place of supports and loads (${JSON.stringify({ b0, b1, empty })})`);
     // 8 W made in the whole bar (a thermal study is made on the way), the top face held at 30 °C
     await tp.click('#sim-tools [data-s="heat"]');
     await tp.waitForSelector("#sim-pm .pm-ok");
@@ -20803,6 +20803,75 @@ try {
     check(open2.sketch === "s" && open2.ref?.sk?.sketch === "ax" && !open2.prof.includes("ax"),
       `model 1.807: with the axis sketch picked, Revolve keeps Sketch1 as the profile and Sketch2 as the axis (${JSON.stringify(open2)})`);
     await rp.click("#mc-cancel");
+    await ctx.close();
+  }
+  if (inShard(1)) {
+    // flow 1.816: Flow mode of the Simulation bar: a flow study, openings by clicking the pipe ends, the leak line, the closed region.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const fp = await ctx.newPage();
+    fp.on("pageerror", e => errors.push(e.message));
+    fp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await fp.goto(`${origin}/index.html?debug`);
+    await fp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await fp.goto(`${origin}/index.html?debug`);
+    await fp.waitForFunction(() => window.__sv);
+    await fp.click("#new-part");
+    await fp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    const settle = async () => { await fp.waitForTimeout(150); await fp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last(), null, { timeout: 120000 }); };
+    await fp.evaluate(() => window.__sv.model.store.change("Tube", doc => {
+      doc.features.push({ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [{ id: "o", t: "point", x: 0, y: 0 }, { id: "c1", t: "circle", c: "o", r: 15 }, { id: "c2", t: "circle", c: "o", r: 10 }] },
+        { id: "x", type: "extrude", name: "Extrude1", sketch: "s", op: "boss", end: "blind", depth: { v: 80 } });
+    }));
+    await settle();
+    await fp.waitForTimeout(800);
+    const at = w => fp.evaluate(w => { const v = window.__sv.viewer, q = new (v.camera.position.constructor)(...w).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + (q.x + 1) / 2 * r.width, r.top + (1 - q.y) / 2 * r.height]; }, w);
+    const flow = () => fp.evaluate(() => window.__sv.sim.state().flow);
+    const checked = async () => { await fp.waitForFunction(() => { const r = window.__sv.sim.state().flow.region; return r && r.state !== "checking"; }, null, { timeout: 120000 }); await fp.waitForTimeout(200); return (await flow()).region; };
+    await fp.click("#cm-t-simulation");
+    await fp.click('#sim-tools [data-s="mode-flow"]');
+    const off = await fp.evaluate(() => { const b = document.querySelector('#sim-tools [data-s="inflow"]'); return { dis: b?.disabled, why: b?.dataset.why, start: !!document.querySelector('#sim-tree [data-a="newflow"]') }; });
+    check(off.dis && /flow study/.test(off.why ?? "") && off.start, `flow 1.816: Flow mode without a study offers to start one and says why the openings are off (${JSON.stringify(off)})`);
+    await fp.click('#sim-tree [data-a="newflow"]');
+    await fp.waitForFunction(() => window.__sv.sim.state().kind === "flow");
+    const p1 = await at([12.5, 0, 80]);
+    await fp.mouse.move(p1[0], p1[1]);
+    await fp.waitForFunction(() => window.__sv.sim.state().flow.hover, null, { timeout: 10000 });
+    const hov = (await flow()).hover;
+    await fp.mouse.click(p1[0], p1[1]);
+    await fp.waitForSelector("#sim-pm .pm-ok");
+    await fp.fill('#sim-pm [data-k="oval"]', "2 L/min");
+    await fp.press('#sim-pm [data-k="oval"]', "Tab");
+    await fp.click("#sim-pm .pm-ok");
+    const leak = await checked(), f1 = await flow();
+    const line1 = await fp.evaluate(() => document.querySelector('#sim-tree [data-v="region"]')?.dataset.state);
+    check(Math.abs(hov.r - 10) < 0.5 && f1.openings.length === 1 && f1.openings[0].type === "flow" && Math.abs(f1.openings[0].value - 2e-3 / 60) < 1e-9 && leak.state === "done" && leak.leak && leak.leak.at(-1) < 0 && line1 === "bad" && f1.marks.includes("leak"),
+      `flow 1.816: a click on the tube's end makes an inlet of 2 L/min over the bore; with the other end open a leak line leaves through it (${JSON.stringify({ r: hov.r, o: f1.openings[0], tip: leak.leak?.slice(-3), line1 })})`);
+    await fp.mouse.move(720, 500);
+    await fp.keyboard.press("Shift+ArrowUp");
+    await fp.waitForTimeout(700);
+    await fp.keyboard.press("Shift+ArrowUp");
+    await fp.waitForTimeout(900);
+    const p2 = await at([12.5, 0, 0]);
+    await fp.mouse.move(p2[0], p2[1]);
+    await fp.waitForFunction(() => window.__sv.sim.state().flow.hover, null, { timeout: 10000 });
+    await fp.mouse.click(p2[0], p2[1]);
+    await fp.waitForSelector("#sim-pm .pm-ok");
+    const kind2 = await fp.evaluate(() => document.querySelector('#sim-pm [data-k="okind"]').value);
+    await fp.click("#sim-pm .pm-ok");
+    const shut = await checked(), vol = Math.PI * 100 * 80 * 1e-9;
+    const ui2 = await fp.evaluate(() => ({ line: document.querySelector('#sim-tree [data-v="region"]')?.dataset.state, rows: [...document.querySelectorAll("#sim-tree .sim-openings .sim-row")].length, solve: document.querySelector('#sim-tools [data-s="solve"]')?.dataset.why ?? "", region: document.querySelector('#sim-tools [data-s="region"]')?.disabled }));
+    check(kind2 === "pressure" && shut.closed && !shut.leak && Math.abs(shut.volume - vol) < 0.08 * vol && ui2.line === "ok" && ui2.rows === 2 && ui2.solve === "" && ui2.region === false,
+      `flow 1.816: the second end starts as an outlet at 0 Pa and closes the region at the bore's volume (${JSON.stringify({ kind2, v: shut.volume, vol, ui2 })})`);
+    await fp.click('#sim-tools [data-s="solve"]');
+    await fp.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && (f.result || f.error); }, null, { timeout: 180000 });
+    const solved = await fp.evaluate(() => { const f = window.__sv.sim.state().flow, q = s => document.querySelector(`#sim-tree [data-v="${s}"]`)?.textContent ?? ""; return { r: f.result, error: f.error, drop: q("fdrop"), regime: q("fregime"), rows: document.querySelectorAll("#sim-tree .sim-flowtable tbody tr").length, status: !document.getElementById("st-sim").hidden }; });
+    const sr = solved.r, sq = sr?.openings[0].q ?? 0;
+    check(!!sr && sr.converged && !sr.stale && sq > 0 && Math.abs(sr.openings[1].q + sq) < 0.02 * sq && sr.drop > 0 && /Pa/.test(solved.drop) && solved.regime.length > 3 && solved.rows === 2 && !solved.status,
+      `flow 1.816: Solve gives what went in coming out, a pressure drop and a row per opening (${JSON.stringify({ ...solved, r: sr && { drop: sr.drop, cells: sr.cells, iterations: sr.iterations, converged: sr.converged } })})`);
+    await fp.keyboard.press("Control+z");
+    await fp.waitForFunction(() => window.__sv.sim.state().flow.openings.length === 1);
+    const again = await checked();
+    check(!!again.leak, `flow 1.816: undo takes the outlet away and the region leaks again`);
     await ctx.close();
   }
 } catch (err) {
