@@ -89,6 +89,13 @@ test("wind tunnel study: air, a wind along +X, typed areas and lengths in SI", a
   const { newTunnelSetup, parseArea, parseLength, formatArea, formatLength, parseDir, dirLabel, soundSpeed, DEFAULT_WIND } = await import("../../src/flow/study");
   const fl = newTunnelSetup();
   assert.equal(fl.type, "tunnel");
+  // a symmetry plane: through the origin or the middle of the model's box; not across the wind, not the ground's
+  const { symmetryFits, symmetryPlane } = await import("../../src/flow/study");
+  const tn0 = { ...fl.tunnel!, symmetry: { axis: 1, at: 0, mid: true } };
+  assert.deepEqual(symmetryPlane(tn0, [0, 10, 0], [5, 30, 5]), { axis: 1, at: 20 });
+  assert.deepEqual(symmetryPlane({ ...tn0, symmetry: { axis: 1, at: 0 } }, [0, 10, 0], [5, 30, 5]), { axis: 1, at: 0 });
+  assert.equal(symmetryPlane({ ...tn0, symmetry: { axis: 0, at: 0 } }, [0, 0, 0], [1, 1, 1]), undefined);
+  assert.ok(symmetryFits(tn0, 2) && !symmetryFits({ ...tn0, ground: "fixed" }, tn0.up.axis) && !symmetryFits(tn0, 0));
   assert.equal(fl.fluid.name, "Air");
   assert.deepEqual(fl.openings, []);
   assert.deepEqual(fl.tunnel!.wind, { axis: 0, sign: 1 });

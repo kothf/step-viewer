@@ -1,6 +1,7 @@
 // Flow analysis: the wind tunnel (`runTunnel`) around a sphere or a box of triangles.
-// node bench/run.mjs bench/flowtunnel.bench.ts   (TUN_SHAPE sphere|box, TUN_D size mm, TUN_RE, TUN_LEVEL, TUN_IT, TUN_GROUND none|fixed|moving, TUN_SIDE, TUN_TUNE json, TUN_GRID json)
+// node bench/run.mjs bench/flowtunnel.bench.ts   (TUN_SHAPE sphere|box, TUN_D size mm, TUN_RE, TUN_LEVEL, TUN_IT, TUN_GROUND none|fixed|moving, TUN_SIDE, TUN_AHEAD, TUN_SYM axis of a symmetry plane through 0, TUN_PROFILE, TUN_TUNE json, TUN_GRID json)
 import { boxTris, sphereTris } from "../src/flow/cases";
+import { sampler } from "../src/flow/solve";
 import { TUNNEL_SIZE, runTunnel, type Ground } from "../src/flow/tunnel";
 
 const env = (k: string, d: number) => Number(process.env[k] ?? d);
@@ -14,7 +15,13 @@ if (process.argv[1]?.includes("flowtunnel")) {
   const side = env("TUN_SIDE", TUNNEL_SIZE.side);
   const res = runTunnel({
     tris, lo, hi, wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: (process.env.TUN_GROUND ?? "none") as Ground,
-    size: { ...TUNNEL_SIZE, side, above: side }, speed, rho, mu, level: env("TUN_LEVEL", 3), iterations: env("TUN_IT", 600), tune: process.env.TUN_TUNE ? JSON.parse(process.env.TUN_TUNE) : undefined, grid: process.env.TUN_GRID ? JSON.parse(process.env.TUN_GRID) : undefined,
-  }, p => { if (p.stage === "solve" && (p.iteration < 5 || p.iteration % 25 === 0)) console.log(`${p.iteration} ${p.residual.toExponential(2)} cells ${p.cells}`); });
+    size: { ...TUNNEL_SIZE, side, above: side, ahead: env("TUN_AHEAD", TUNNEL_SIZE.ahead) }, symmetry: process.env.TUN_SYM ? { axis: +process.env.TUN_SYM, at: 0 } : undefined, speed, rho, mu, level: env("TUN_LEVEL", 3), iterations: env("TUN_IT", 600), tune: process.env.TUN_TUNE ? JSON.parse(process.env.TUN_TUNE) : undefined, grid: process.env.TUN_GRID ? JSON.parse(process.env.TUN_GRID) : undefined,
+  }, p => { if (p.stage === "solve" && (p.iteration < 5 || p.iteration % 25 === 0)) console.log(`${p.iteration} ${p.residual.toExponential(2)} cells ${p.cells}`); },
+  k => {
+    // TUN_PROFILE "x" (mm): the wind speed over the height at that station, on the middle plane
+    if (!process.env.TUN_PROFILE) return;
+    const at = sampler(k.mesh, k.u);
+    for (const x of process.env.TUN_PROFILE.split(",").map(Number)) console.log(`profile x ${x}: ` + [2, 5, 10, 20, 40, 80, 160, 300].map(z => `${z}:${at(x * 1e-3, env("TUN_PY", 0) * 1e-3, z * 1e-3).toFixed(2)}`).join(" "));
+  });
   console.log(JSON.stringify({ ...res, history: undefined }));
 }

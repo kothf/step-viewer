@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.820.0] - 2026-12-04
+
+### Added
+
+- Wind tunnel: **Symmetry plane** in the Tunnel section. When the model and the flow are the same on both sides of a plane along the wind (through the origin, or the middle of the model), only the half on the + side is solved: about half the cells and half the time. The plane is drawn in purple on the model, the forces and moments are given for the whole model, and the side force is zero. Half a sphere reads the whole sphere's drag within 0.02 %.
+
+### Fixed
+
+- Wind tunnel: a part on a fixed ground in a turbulent wind read about a third of its drag, and less the more room the tunnel had ahead of it. A slow zone a dozen model heights long grew on the ground ahead of the part. A low block in air at 10 m/s now reads Cd 0.74 on a fixed ground against 0.79 on a moving one (0.25 before).
+
 ## [1.819.0] - 2026-12-04
 
 ### Added
@@ -5597,7 +5607,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.819.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.820.0...HEAD
+[1.820.0]: https://github.com/kothf/step-viewer/compare/v1.819.0...v1.820.0
 [1.819.0]: https://github.com/kothf/step-viewer/compare/v1.818.0...v1.819.0
 [1.818.0]: https://github.com/kothf/step-viewer/compare/v1.817.0...v1.818.0
 [1.817.0]: https://github.com/kothf/step-viewer/compare/v1.816.0...v1.817.0

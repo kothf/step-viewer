@@ -20966,6 +20966,31 @@ try {
       `flow 1.819: the wind tunnel solves; drag, lift and side force with coefficients, three moments, nothing wider than the tab (${JSON.stringify({ err: w2.error, cd: r?.cd, cl: r?.cl, cells: r?.cells, rows })})`);
     const lg = await wp.evaluate(() => ({ scene: (() => { let n = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.flow === "slice" || o.userData.flow === "streams") n++; }); return n; })(), legend: !!document.querySelector('#sim-legend [data-k="fkind"]') }));
     check(w2.plot.shown.length === 2 && w2.plot.lines > 10 && lg.scene === 2 && lg.legend, `flow 1.819: a cut plane and streamlines are drawn around the model (${JSON.stringify({ shown: w2.plot.shown, lines: w2.plot.lines, lg })})`);
+    // flow 1.820: a symmetry plane: half the cells, about the same drag, no side force; the plane is drawn
+    const cd0 = r?.cd, cells0 = r?.cells;
+    const symOpts = await wp.evaluate(() => [...document.querySelectorAll('#sim-tree [data-k="tsym"] option')].map(o => o.value));
+    await wp.selectOption('#sim-tree [data-k="tsym"]', "m1");
+    await idleSim();
+    const y0 = await flow();
+    check(symOpts.join() === ",o1,m1,o2,m2" && y0.marks.includes("symmetry:Y") && y0.tunnel.info.cuts && Math.abs(y0.tunnel.info.blockage / w2.tunnel.info.blockage - 1) < 0.03 && !!await seen("tsymnote") && !!await seen("flowstale"),
+      `flow 1.820: the symmetry planes on offer hold the wind; the picked one is drawn, the blockage stays and the results go out of date (${JSON.stringify({ symOpts, marks: y0.marks, b: [w2.tunnel.info.blockage, y0.tunnel.info.blockage] })})`);
+    await wp.click('#sim-tools [data-s="solve"]');
+    await wp.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && (f.error || (f.tunnel?.result && !f.tunnel.result.stale)); }, null, { timeout: 300000 });
+    await wp.waitForFunction(() => window.__sv.sim.state().flow.plot.shown.length === 2, null, { timeout: 60000 });
+    const y1 = await flow(), ry = y1.tunnel.result;
+    check(!y1.error && ry?.half && ry.cells < 0.6 * cells0 && Math.abs(ry.cd / cd0 - 1) < 0.15 && ry.cs === 0 && !!await seen("thalf") && y1.plot.lines > 10,
+      `flow 1.820: half the model beside the plane solves with fewer cells and about the whole model's drag, streamlines drawn (${JSON.stringify({ err: y1.error, cells: [cells0, ry?.cells], cd: [cd0, ry?.cd], cs: ry?.cs, lines: y1.plot.lines })})`);
+    // a ground on the plane's own axis takes the plane away
+    await wp.selectOption('#sim-tree [data-k="tsym"]', "o2");
+    await idleSim();
+    await wp.selectOption('#sim-tree [data-k="tground"]', "fixed");
+    await idleSim();
+    const y2 = await flow();
+    check(!y2.tunnel.symmetry && !y2.marks.some(m => m.startsWith("symmetry")), `flow 1.820: a ground under the model drops a symmetry plane that lies along it (${JSON.stringify(y2.tunnel.symmetry ?? null)})`);
+    await wp.keyboard.press("Control+z");
+    await idleSim();
+    await wp.selectOption('#sim-tree [data-k="tsym"]', "m1");
+    await idleSim();
     // a changed wind makes the results stale
     await wp.selectOption('#sim-tree [data-k="twind"]', "+Y");
     await idleSim();
@@ -20976,7 +21001,7 @@ try {
     await wp.waitForTimeout(400);
     const left = await wp.evaluate(() => [...document.querySelectorAll("#sim-tree .sim-sec, #sim-tools")].flatMap(el => {
       const c = el.cloneNode(true);
-      c.querySelectorAll('[translate="no"], input, option:not([value="none"]):not([value="fixed"]):not([value="moving"])').forEach(x => { if (x.tagName !== "OPTION" || /^[+−-]?[XYZ]$|^\d/.test(x.textContent.trim()) || x.closest('[data-k="fluid"]')) x.remove(); });
+      c.querySelectorAll('[translate="no"], input, option:not([value="none"]):not([value="fixed"]):not([value="moving"]):not([value^="o"]):not([value^="m"]):not([value=""])').forEach(x => { if (x.tagName !== "OPTION" || /^[+−-]?[XYZ]$|^\d/.test(x.textContent.trim()) || x.closest('[data-k="fluid"]')) x.remove(); });
       const words = (c.textContent.match(/[A-Za-z]{5,}/g) ?? []);
       const titles = [...el.querySelectorAll("[title]")].flatMap(x => x.getAttribute("title").match(/[A-Za-z]{5,}/g) ?? []);
       return [...words, ...titles];

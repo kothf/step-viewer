@@ -46,6 +46,19 @@ export interface TunnelStudy {
   speed: number; text?: string;
   /** Reference area (m²) and length (m) typed in place of the frontal area and the model's length along the wind. */
   area?: number; length?: number;
+  /**
+   * A plane of symmetry (FR-FTUN-003): square to `axis` at `at` mm, or with `mid` through the middle of the model's
+   * box (found again when the model changes). The half on the + side is solved.
+   */
+  symmetry?: { axis: number; at: number; mid?: boolean };
+}
+
+/** Whether a symmetry plane square to `axis` can be used: it holds the wind, and is not the ground's own plane. */
+export const symmetryFits = (tn: Pick<TunnelStudy, "wind" | "up" | "ground">, axis: number): boolean => axis !== tn.wind.axis && !(tn.ground !== "none" && axis === tn.up.axis);
+/** The plane as the solver takes it, for a model box (mm). */
+export function symmetryPlane(tn: TunnelStudy, lo: readonly number[], hi: readonly number[]): { axis: number; at: number } | undefined {
+  const y = tn.symmetry;
+  return y && symmetryFits(tn, y.axis) ? { axis: y.axis, at: y.mid ? 0.5 * (lo[y.axis] + hi[y.axis]) : y.at } : undefined;
 }
 
 export interface FlowSetup {
