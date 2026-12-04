@@ -1,6 +1,6 @@
 // Flow analysis (docs/FRS-flow.md, FL1): what a flow study holds beside the fields every study has, the fluids it
 // can use, how typed opening values are read, and the checks made before a solve. Pure: no DOM, no solver.
-import { windAxes, type AxisDir, type Ground, type TunnelSize } from "./tunnel";
+import { ANGLE_LIMIT, windAxes, type AxisDir, type Ground, type TunnelSize } from "./tunnel";
 
 /** A fluid as the solver needs it: density kg/m³ and dynamic viscosity Pa·s, at 20 °C and 101.325 kPa. */
 export interface FluidRef { name: string; rho: number; mu: number; gas?: boolean; custom?: boolean }
@@ -53,6 +53,74 @@ export interface TunnelStudy {
   symmetry?: { axis: number; at: number; mid?: boolean };
   /** The wind turned off its axis, degrees (FR-FTUN-001): `attack` towards up, `slip` towards up × wind. */
   angle?: { attack: number; slip: number };
+  /** Several runs in one solve (FR-FTUN-006): the angle of attack, the side-slip angle (degrees) or the speed (m/s) from–to–step. */
+  sweep?: TunnelSweep;
+}
+
+export type SweepWhat = "attack" | "slip" | "speed";
+export interface TunnelSweep { what: SweepWhat; from: number; to: number; step: number }
+/** Most runs one sweep makes. */
+export const MAX_SWEEP = 25;
+export const DEFAULT_SWEEPS: Record<SweepWhat, Omit<TunnelSweep, "what">> = { attack: { from: 0, to: 10, step: 2.5 }, slip: { from: 0, to: 20, step: 5 }, speed: { from: 5, to: 25, step: 5 } };
+
+/** The values a sweep runs, from `from` to `to` inclusive (the step's sign is ignored); [] when the step is not usable. */
+export function sweepValues(s: TunnelSweep): number[] {
+  const step = Math.abs(s.step), span = s.to - s.from;
+  if (!(step > 0) || ![s.from, s.to].every(Number.isFinite)) return [];
+  const n = Math.floor(Math.abs(span) / step + 1e-9), out: number[] = [];
+  for (let i = 0; i <= n && i < 1000; i++) out.push(Number((s.from + Math.sign(span) * i * step).toPrecision(12)));
+  return out;
+}
+
+/** The study one run of the sweep solves: the tunnel with that value in place. */
+export function sweepStudy(tn: TunnelStudy, v: number): TunnelStudy {
+  const c = JSON.parse(JSON.stringify(tn)) as TunnelStudy, w = tn.sweep?.what;
+  delete c.sweep;
+  if (w === "speed") { c.speed = v; delete c.text; }
+  else if (w) c.angle = { attack: c.angle?.attack ?? 0, slip: c.angle?.slip ?? 0, [w]: v };
+  return c;
+}
+
+/**
+ * Why a sweep cannot run, "" when it can: "step" (no step), "one" (a single value), "many" (over MAX_SWEEP runs),
+ * "range" (an angle past the limit), "ground" (angle of attack over a ground), "speed" (a speed not above zero),
+ * "symmetry" (a run turns the wind out of the symmetry plane).
+ */
+export function sweepProblem(tn: TunnelStudy): "" | "step" | "one" | "many" | "range" | "ground" | "speed" | "symmetry" {
+  const s = tn.sweep;
+  if (!s) return "";
+  const vs = sweepValues(s);
+  if (!vs.length) return "step";
+  if (vs.length < 2) return "one";
+  if (vs.length > MAX_SWEEP) return "many";
+  if (s.what === "speed") return vs.every(v => v > 0) ? "" : "speed";
+  if (s.what === "attack" && tn.ground !== "none") return "ground";
+  if (vs.some(v => Math.abs(v) > ANGLE_LIMIT)) return "range";
+  if (tn.symmetry && vs.some(v => !symmetryFits(sweepStudy(tn, v), tn.symmetry!.axis))) return "symmetry";
+  return "";
+}
+
+export interface SweepRow { v: number; cd: number; cl: number; cs: number; cm: number; drag: number; lift: number; side: number; re: number; converged: boolean }
+
+/** The sweep's curve as CSV (English; `unit` = deg or m/s). */
+export function sweepCsv(what: SweepWhat, rows: SweepRow[]): string {
+  const head = [what === "speed" ? "speed_m_s" : what === "attack" ? "angle_of_attack_deg" : "side_slip_deg", "Cd", "Cl", "Cs", "Cm_pitch", "drag_N", "lift_N", "side_N", "Re", "settled"];
+  return [head.join(","), ...rows.map(r => [r.v, r.cd, r.cl, r.cs, r.cm, r.drag, r.lift, r.side, Math.round(r.re), r.converged ? "yes" : "no"].map(x => typeof x === "number" ? String(Number(x.toPrecision(6))) : x).join(","))].join("\n") + "\n";
+}
+
+/** A chart of coefficients over the swept value (`svg.sim-sweepchart`): one line with dots per series. */
+export function sweepChartSvg(xs: number[], lines: { name: string; v: number[]; color: string }[], label: string): string {
+  if (xs.length < 2 || !lines.length) return "";
+  const W = 320, H = 150, x0 = 38, x1 = W - 10, y0 = 8, y1 = H - 18, a = Math.min(...xs), b = Math.max(...xs);
+  let lo = Math.min(0, ...lines.flatMap(l => l.v)), hi = Math.max(0, ...lines.flatMap(l => l.v));
+  if (!(hi > lo)) hi = lo + 1;
+  const X = (x: number) => x0 + ((x1 - x0) * (x - a)) / (b - a || 1), Y = (v: number) => y1 - ((y1 - y0) * (v - lo)) / (hi - lo);
+  const f = (v: number) => String(Number(v.toPrecision(3))), e = (t: string) => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  let s = `<svg class="sim-conv sim-tchart sim-sweepchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${e(label)}">`;
+  for (const v of [...new Set([hi, 0, lo])]) s += `<line class="g" x1="${x0}" x2="${x1}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="a" x="${x0 - 4}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end">${f(v)}</text>`;
+  s += `<text class="a" x="${x0}" y="${H - 4}" text-anchor="middle">${f(a)}</text><text class="a" x="${x1}" y="${H - 4}" text-anchor="end">${f(b)}</text>`;
+  for (const l of lines) s += `<polyline style="stroke:${l.color}" points="${xs.map((x, i) => `${X(x).toFixed(1)},${Y(l.v[i]).toFixed(1)}`).join(" ")}"/>` + xs.map((x, i) => `<circle style="fill:${l.color}" cx="${X(x).toFixed(1)}" cy="${Y(l.v[i]).toFixed(1)}" r="2.2"/>`).join("");
+  return s + `</svg>`;
 }
 
 /** The angles a study's solve uses: none of attack over a ground. */

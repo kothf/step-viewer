@@ -119,3 +119,36 @@ test("wind tunnel study: air, a wind along +X, typed areas and lengths in SI", a
   assert.ok(Math.abs(soundSpeed(fl.fluid) - 343) < 5);
   assert.ok(soundSpeed({ name: "Water", rho: 998, mu: 1e-3 }) > 1000);
 });
+
+test("sweep: values from–to–step, the study of one run, problems and the CSV", async () => {
+  const { sweepValues, sweepStudy, sweepProblem, sweepCsv, sweepChartSvg, newTunnelSetup } = await import("../../src/flow/study");
+  assert.deepEqual(sweepValues({ what: "attack", from: 0, to: 10, step: 2.5 }), [0, 2.5, 5, 7.5, 10]);
+  assert.deepEqual(sweepValues({ what: "slip", from: 10, to: -10, step: 10 }), [10, 0, -10]);
+  assert.deepEqual(sweepValues({ what: "speed", from: 5, to: 12, step: 5 }), [5, 10]);
+  assert.deepEqual(sweepValues({ what: "speed", from: 0.1, to: 0.3, step: 0.1 }), [0.1, 0.2, 0.3]);
+  assert.deepEqual(sweepValues({ what: "speed", from: 5, to: 12, step: 0 }), []);
+  const tn = newTunnelSetup().tunnel!;
+  tn.angle = { attack: 3, slip: 4 };
+  tn.sweep = { what: "attack", from: 0, to: 10, step: 2.5 };
+  const one = sweepStudy(tn, 7.5);
+  assert.deepEqual(one.angle, { attack: 7.5, slip: 4 });
+  assert.equal(one.sweep, undefined);
+  assert.equal(sweepProblem(tn), "");
+  assert.equal(sweepProblem({ ...tn, ground: "fixed" }), "ground");
+  assert.equal(sweepProblem({ ...tn, sweep: { ...tn.sweep, to: 60, step: 10 } }), "range");
+  assert.equal(sweepProblem({ ...tn, sweep: { ...tn.sweep, step: 0.1 } }), "many");
+  assert.equal(sweepProblem({ ...tn, sweep: { ...tn.sweep, step: 20 } }), "one");
+  assert.equal(sweepProblem({ ...tn, sweep: { ...tn.sweep, step: 0 } }), "step");
+  assert.equal(sweepProblem({ ...tn, sweep: { what: "speed", from: 0, to: 10, step: 5 } }), "speed");
+  const side = [0, 1, 2].find(a => a !== tn.wind.axis && a !== tn.up.axis)!;
+  assert.equal(sweepProblem({ ...tn, angle: undefined, symmetry: { axis: side, at: 0 }, sweep: { what: "slip", from: 0, to: 10, step: 5 } }), "symmetry");
+  assert.equal(sweepProblem({ ...tn, angle: undefined, symmetry: { axis: side, at: 0 } }), "");
+  const sp = sweepStudy({ ...tn, text: "36 km/h", sweep: { what: "speed", from: 5, to: 10, step: 5 } }, 5);
+  assert.equal(sp.speed, 5); assert.equal(sp.text, undefined);
+  const rows = [0, 5].map(v => ({ v, cd: 1 + v / 10, cl: v / 20, cs: 0, cm: -0.01, drag: 2, lift: 1, side: 0, re: 12345.6, converged: v === 0 }));
+  const csv = sweepCsv("attack", rows).trim().split("\n");
+  assert.equal(csv[0], "angle_of_attack_deg,Cd,Cl,Cs,Cm_pitch,drag_N,lift_N,side_N,Re,settled");
+  assert.equal(csv[2], "5,1.5,0.25,0,-0.01,2,1,0,12346,no");
+  const svg = sweepChartSvg(rows.map(r => r.v), [{ name: "Cd", v: rows.map(r => r.cd), color: "#e03131" }], "Coefficients");
+  assert.ok(svg.includes("<polyline") && (svg.match(/<circle/g) ?? []).length === 2 && !svg.includes("NaN"));
+});
