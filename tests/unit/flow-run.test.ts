@@ -66,3 +66,15 @@ test("stopping and a missing lid", () => {
   assert.ok(!res.converged && res.iterations <= 6);
   assert.throws(() => runFlow({ ...base, lids: [top], openings: [{ type: "flow", value: Q }] }), /E-FL-LEAK/);
 });
+
+test("water near Reynolds 2,000 on cube cells settles (it went to infinity with the wall formula that reads a point further in)", () => {
+  const U2 = 2000 * mu / (rho * 2 * r * 1e-3), Q2 = U2 * A;
+  const res = runFlow({ ...base, level: 4, openings: [{ type: "flow", value: Q2 }, { type: "pressure", value: 0 }] });
+  const fd = 8 * mu * (L * 1e-3) * Q2 / (Math.PI * (r * 1e-3) ** 4);
+  console.log(`Re 2000: ${res.cells} cells, ${res.iterations} iterations, drop ${res.drop?.toFixed(3)} Pa (developed ${fd.toFixed(3)}), max ${(res.maxSpeed / U2).toFixed(2)} U`);
+  assert.ok(res.converged && !res.turbulent && res.iterations < 300);
+  assert.ok(Math.abs(res.openings[1].q / Q2 + 1) < 0.01);
+  // the entry length is far longer than the tube: the drop is above the developed one, the core barely faster than the mean
+  assert.ok(res.drop! > fd && res.drop! < 8 * fd, `drop ${res.drop} against ${fd}`);
+  assert.ok(res.maxSpeed > U2 && res.maxSpeed < 1.6 * U2);
+});

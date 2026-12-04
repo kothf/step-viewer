@@ -20860,8 +20860,14 @@ try {
     await fp.click("#sim-pm .pm-ok");
     const shut = await checked(), vol = Math.PI * 100 * 80 * 1e-9;
     const ui2 = await fp.evaluate(() => ({ line: document.querySelector('#sim-tree [data-v="region"]')?.dataset.state, rows: [...document.querySelectorAll("#sim-tree .sim-openings .sim-row")].length, solve: document.querySelector('#sim-tools [data-s="solve"]')?.dataset.why ?? "", region: document.querySelector('#sim-tools [data-s="region"]')?.disabled }));
-    check(kind2 === "pressure" && shut.closed && !shut.leak && Math.abs(shut.volume - vol) < 0.08 * vol && ui2.line === "ok" && ui2.rows === 2 && ui2.solve.length > 10 && ui2.region === false,
+    check(kind2 === "pressure" && shut.closed && !shut.leak && Math.abs(shut.volume - vol) < 0.08 * vol && ui2.line === "ok" && ui2.rows === 2 && ui2.solve === "" && ui2.region === false,
       `flow 1.816: the second end starts as an outlet at 0 Pa and closes the region at the bore's volume (${JSON.stringify({ kind2, v: shut.volume, vol, ui2 })})`);
+    await fp.click('#sim-tools [data-s="solve"]');
+    await fp.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && (f.result || f.error); }, null, { timeout: 180000 });
+    const solved = await fp.evaluate(() => { const f = window.__sv.sim.state().flow, q = s => document.querySelector(`#sim-tree [data-v="${s}"]`)?.textContent ?? ""; return { r: f.result, error: f.error, drop: q("fdrop"), regime: q("fregime"), rows: document.querySelectorAll("#sim-tree .sim-flowtable tbody tr").length, status: !document.getElementById("st-sim").hidden }; });
+    const sr = solved.r, sq = sr?.openings[0].q ?? 0;
+    check(!!sr && sr.converged && !sr.stale && sq > 0 && Math.abs(sr.openings[1].q + sq) < 0.02 * sq && sr.drop > 0 && /Pa/.test(solved.drop) && solved.regime.length > 3 && solved.rows === 2 && !solved.status,
+      `flow 1.816: Solve gives what went in coming out, a pressure drop and a row per opening (${JSON.stringify({ ...solved, r: sr && { drop: sr.drop, cells: sr.cells, iterations: sr.iterations, converged: sr.converged } })})`);
     await fp.keyboard.press("Control+z");
     await fp.waitForFunction(() => window.__sv.sim.state().flow.openings.length === 1);
     const again = await checked();

@@ -10,9 +10,10 @@ import type { Viewer } from "../viewer/Viewer";
 import type { SimModel } from "../sim/model";
 import type { SimBody } from "../sim/run";
 import type { Study } from "../sim/types";
-import { FlowClient, type RegionResult } from "./client";
+import { FLOW_STOPPED, FlowClient, type RegionResult } from "./client";
+import type { FlowProgress, FlowRunResult } from "./run";
 import { lidAt, type LidLoop } from "./lids";
-import { FLUIDS, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
+import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
 
 export interface FlowHost {
   viewer: Viewer;
@@ -31,10 +32,16 @@ export interface FlowHost {
   busy(): boolean;
   /** Draws the bar, the Study tab and the panel again. */
   render(): void;
+  /** A flow solve starts or ends: the bar turns to Stop and the status bar shows its progress line. */
+  running(on: boolean): void;
+  /** The progress line's text and how far the solve is, 0..1. */
+  progress(text: string, done: number): void;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const num = (v: number, digits = 4) => String(Number(v.toPrecision(digits)));
+/** A pressure for reading: Pa up to 1 kPa, then kPa, then bar from 100 kPa. */
+const pressure = (p: number) => { const a = Math.abs(p); return a < 1000 ? `${num(p, 3)} Pa` : a < 1e5 ? `${num(p / 1e3, 3)} kPa` : `${num(p / 1e5, 3)} bar`; };
 const IN_COLOR = 0x2f9e44, OUT_COLOR = 0x1c7ed6, HOVER_COLOR = 0x0ca678, LEAK_COLOR = 0xe03131, REGION_COLOR = 0x339af0;
 /** The check's grid: root cells across the smallest opening, and the most root cells along the model. */
 const CHECK_CELLS = 3, CHECK_SPAN = 90;
@@ -68,6 +75,13 @@ export class FlowUi {
   private shown: { geo: THREE.BufferGeometry; n: number; soup: Soup } | null = null;
   private solver: { key: string; soup: Soup; lo: number[]; hi: number[] } | null = null;
   private raf = 0;
+  /** The last solve's numbers, with the state they belong to. */
+  private result: { key: string; study: string; r: FlowRunResult; threads: number } | null = null;
+  private error: { key: string; text: string } | null = null;
+  private solves = 0;
+  /** A solve is under way (set before the host redraws, so the bar and the tab show Stop from the first frame). */
+  private solving = false;
+  private prog: FlowProgress | null = null;
 
   constructor(private host: FlowHost) {
     this.marks.name = "flow-marks";
@@ -98,6 +112,8 @@ export class FlowUi {
       region: !c ? null : c.state === "done" ? { state: "done", volume: c.r.volume, lidArea: c.r.lidArea, leak: c.r.leak ? Array.from(c.r.leak) : null, pockets: c.r.pockets, pocketVolume: c.r.pocketVolume, cells: c.r.n, gone: c.gone, closed: this.closed() } : { state: c.state },
       showRegion: this.showRegion, flashing: performance.now() < this.flashUntil, marks: this.marks.children.map(o => o.userData.flow as string).filter(Boolean),
       lids: (fl?.openings ?? []).map(o => { const l = this.lidShown(o); return l ? { id: o.id, o: l.o, n: l.n, r: l.r, area: l.area } : null; }),
+      level: fl?.level ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
+      result: this.result && this.result.study === this.host.study()?.id ? { ...this.result.r, history: this.result.r.history.length, stale: !fl || this.result.key !== this.runKey(fl), threads: this.result.threads } : null,
     };
   }
 
@@ -230,6 +246,8 @@ export class FlowUi {
       return true;
     }
     if (c === "region") { this.setShowRegion(!this.showRegion); return true; }
+    if (c === "solve") { void this.solve(); return true; }
+    if (c === "stop") { if (this.solving) { this.client.cancel(); return true; } return false; }
     if ((OPENING_KINDS as readonly string[]).includes(c)) {
       if (!this.setup()) return true;
       if (this.edit) { toast(t("Finish the open command first.")); return true; }
@@ -342,17 +360,106 @@ export class FlowUi {
     this.host.viewer.fit(true, box);
   }
 
+  // ---------- solve ----------
+
+  /** What a solve depends on: the model, the fluid, the openings with their conditions, the grid level. */
+  private runKey(fl: FlowSetup) { return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value])]); }
+
+  private problem(fl: FlowSetup) { return openingsProblem(fl.openings, o => { const l = this.lidShown(o); return l ? l.area * 1e-6 : null; }); }
+
+  /** Why the study cannot be solved yet, in words; "" when it can. */
+  private notReady(): string {
+    const fl = this.setup(), c = this.check;
+    if (!fl) return t("Start a flow study first");
+    if (!fl.openings.length) return t("Click the openings on the model first");
+    if (!c || c.state === "checking") return t("The fluid region is still being checked");
+    if (!this.closed()) return t("The fluid region is not closed yet");
+    const p = this.problem(fl);
+    return p ? t(p.text, p.params ?? {}) : "";
+  }
+
+  private progressText(p: FlowProgress | null): string {
+    if (!p || p.stage === "grid") return t("Making the grid…");
+    return t("Iteration {n}: {cells} cells, {r} of the way", { n: p.iteration, cells: p.cells.toLocaleString(), r: `${Math.round(100 * p.done)} %` });
+  }
+
+  private errorText(code: string): string {
+    if (code === "E-FL-LEAK") return t("The fluid region is not closed on the solver's grid: the fluid gets out past an opening. Check the Region line.");
+    if (code === "E-FL-NOFLUID") return t("No fluid region found: the model has no cavity behind these openings.");
+    if (code === "E-FL-DIVERGED") return t("The solve did not settle: the numbers ran away. Try the next grid level, or check the conditions at the openings.");
+    return t("The solve failed: {why}", { why: code });
+  }
+
+  async solve() {
+    const st = this.host.study(), fl = st?.flow;
+    if (!st || !fl || this.solving || this.host.busy()) return;
+    if (this.edit) { toast(t("Finish the open command first.")); return; }
+    const why = this.notReady(), g = this.solver;
+    if (why || !g) { toast(why || t("The fluid region is still being checked"), "warn"); return; }
+    const lids: LidLoop[] = [];
+    for (const o of fl.openings) { const l = this.lidIn(g.soup, o.face, o.at); if (!l) { toast(t("An opening lost its place on the model: open it and click its pipe end again."), "warn"); return; } lids.push(l); }
+    const key = this.runKey(fl);
+    this.error = null; this.prog = null; this.want = null;
+    this.solving = true;
+    this.host.running(true);
+    this.host.progress(this.progressText(null), 0);
+    try {
+      const r = await this.client.solve({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => ({ type: o.type, out: o.out, value: o.value })), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL },
+        p => { this.prog = p; this.host.progress(this.progressText(p), p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02); });
+      if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
+      this.result = { key, study: st.id, r, threads: this.client.threads };
+      this.solves++;
+    } catch (err) {
+      const code = err instanceof Error ? err.message : String(err);
+      if (code === FLOW_STOPPED) toast(t("Solve stopped."));
+      else this.error = { key, text: this.errorText(code) };
+    }
+    this.prog = null; this.solving = false;
+    this.host.running(false);
+    // the keyboard carries on from the results (or the message) the solve brought
+    document.querySelector<HTMLElement>("#sim-tree .sim-flowres")?.scrollIntoView({ block: "nearest" });
+  }
+
+  private resultsHtml(st: Study, fl: FlowSetup): string {
+    const head = `<div class="sim-sec sim-flowres"><h4>${esc(t("Results"))}</h4>`;
+    if (this.solving) return head + `<p class="sim-run"><i class="spin" aria-hidden="true"></i><span class="sim-run-t" role="status">${esc(this.progressText(this.prog))}</span> <button class="btn small" data-a="stop">${esc(t("Stop"))}</button></p></div>`;
+    const key = this.runKey(fl), why = this.notReady();
+    const go = `<button class="btn small${why ? "" : " primary"}" data-a="fsolve"${why ? ` disabled title="${esc(why)}"` : ""}>${esc(t("Solve"))}</button>`;
+    let html = head;
+    if (this.error && this.error.key === key) html += `<p class="sim-prob" data-v="flowerr" role="alert">${esc(this.error.text)}</p>`;
+    const res = this.result && this.result.study === st.id ? this.result : null;
+    if (!res) return html + `<p class="sim-note muted" data-v="flownone">${esc(t("Not solved yet."))}${why ? ` ${esc(why)}${/[.!?]$/.test(why) ? "" : "."}` : ""}</p>${go}</div>`;
+    const r = res.r, stale = res.key !== key;
+    if (stale) html += `<p class="sim-prob" data-v="flowstale">${esc(t("Out of date: the model or the study changed."))} ${go}</p>`;
+    if (!r.converged) html += `<p class="sim-note sim-flowwarn" data-v="flowopen">${esc(t("Not settled after {n} iterations: take these numbers as rough. Another grid level may settle it.", { n: r.iterations }))}</p>`;
+    const flow = (q: number) => formatOpeningValue(Math.abs(q), "flow"), dd = (k: string, label: string, v: string, title = "") => `<dt>${esc(label)}</dt><dd data-v="${k}"${title ? ` title="${esc(title)}"` : ""}>${esc(v)}</dd>`;
+    html += `<dl class="sim-kv${stale ? " stale" : ""}">`
+      + (r.drop != null ? dd("fdrop", t("Pressure drop"), pressure(r.drop), t("Mean pressure where the fluid enters less where it leaves")) : "")
+      + dd("fthrough", t("Flow through"), flow(r.qin))
+      + dd("fmaxv", t("Highest speed"), `${num(r.maxSpeed, 3)} m/s`)
+      + dd("fregime", t("Regime"), `${t(r.turbulent ? "Turbulent" : "Laminar")}, Re ${Math.round(Number(r.re.toPrecision(3))).toLocaleString()}`, t("Reynolds number at the fastest opening; above 2,300 the turbulence model (k-ω SST) runs"))
+      + `</dl>`;
+    html += `<table class="sim-flowtable${stale ? " stale" : ""}"><thead><tr><th>${esc(t("Opening"))}</th><th>${esc(t("Flow rate"))}</th><th>${esc(t("Speed"))}</th><th>${esc(t("Pressure"))}</th></tr></thead><tbody>`
+      + fl.openings.map((o, i) => { const x = r.openings[i]; return x ? `<tr data-fo="${o.id}"><th scope="row" translate="no">${esc(o.name)}</th><td data-v="foq">${esc(t(x.q >= 0 ? "{v} in" : "{v} out", { v: flow(x.q) }))}</td><td data-v="fov">${num(x.v, 3)} m/s</td><td data-v="fop">${esc(pressure(x.p))}</td></tr>` : ""; }).join("")
+      + `</tbody></table>`;
+    html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
+    return html + (stale ? "" : go.replace(esc(t("Solve")) + "</button>", esc(t("Solve again")) + "</button>").replace(" primary", "")) + `</div>`;
+  }
+
   // ---------- bar, tree, panel ----------
 
   /** The flow commands of the Simulation bar (between the analysis switch and the Solve group). */
   barHtml(btn: (id: string, label: string, title: string, o?: { on?: boolean; dis?: boolean; why?: string }) => string, group: (label: string, inner: string) => string, sep: string, busy: boolean, away: boolean): string {
+    const not = away ? t("Start a flow study first") : this.notReady();
+    const solve = this.solving ? btn("stop", t("Stop"), t("Stop the analysis")) : btn("solve", t("Solve"), t("Run the analysis: flow rates, speeds and the pressure drop"), { dis: busy || !!not, why: not });
     const why = away ? t("Start a flow study first") : "", dis = busy || away;
     const o = (k: OpeningKind, label: string, tip: string) => btn(k, t(label), t(tip), { dis, why, on: this.want === k });
     return group(t("Study"), btn("newflow", t("New study"), t("New flow study: the flow of a liquid or gas through the model, its pressure drop and flow rates"), { dis: busy }) + btn("fluid", tAs("Fluid", "Fluid (flow)"), t("The fluid of the study: water, air, oil or your own"), { dis, why }))
       + sep + group(t("Openings"), o("inflow", "Inlet flow rate", "An opening the fluid enters through, by flow rate (L/min, m³/h). Then click the pipe end on the model.")
         + o("invel", "Inlet velocity", "An opening the fluid enters through, by mean speed (m/s). Then click the pipe end on the model.")
         + o("pressure", "Outlet", "An opening at a pressure: open to the atmosphere by default (0 Pa). Then click the pipe end on the model."))
-      + sep + group(t("Region"), btn("region", t("Show region"), t("Show the fluid region the openings close"), { dis: dis || !this.closed(), why: why || (this.closed() ? "" : t("The fluid region is not closed yet")), on: this.showRegion && this.closed() }));
+      + sep + group(t("Region"), btn("region", t("Show region"), t("Show the fluid region the openings close"), { dis: dis || !this.closed(), why: why || (this.closed() ? "" : t("The fluid region is not closed yet")), on: this.showRegion && this.closed() }))
+      + sep + group(t("Solve"), solve);
   }
 
   /** The start card of the flow analysis (no flow study yet). */
@@ -405,11 +512,12 @@ export class FlowUi {
         + `</li>`;
     };
     const leaking = this.check?.state === "done" && !!this.check.r.leak;
-    const prob = fl.openings.length && !(leaking && fl.openings.length < 2) ? openingsProblem(fl.openings, o => { const l = this.lidShown(o); return l ? l.area * 1e-6 : null; }) : null;
+    const prob = fl.openings.length && !(leaking && fl.openings.length < 2) ? this.problem(fl) : null;
     const openings = `<div class="sim-sec sim-openings"><h4>${esc(t("Openings"))}</h4><ul class="sim-list">${fl.openings.length ? fl.openings.map(row).join("") : `<li class="sim-none muted">${esc(t("None yet. Click a pipe end on the model."))}</li>`}</ul>`
       + (prob ? `<p class="sim-note" data-v="oprob" data-code="${prob.code}">${esc(t(prob.text, prob.params ?? {}))}</p>` : "") + `</div>`;
-    const ready = !prob && this.closed() ? `<p class="sim-note sim-ready" data-v="flowready">${esc(t("The set-up is complete. Solving comes to this tab in the next release."))}</p>` : "";
-    return fluid + this.regionHtml(fl) + openings + ready;
+    const level = fl.level ?? DEFAULT_LEVEL, busy = this.host.busy() ? " disabled" : "";
+    const accuracy = `<div class="sim-sec sim-acc"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field" title="${esc(t("Cells across the smallest opening: more cells follow the flow closer and take longer"))}"><span>${esc(t("Grid level"))}</span><select data-k="flevel"${busy}>${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}"${n === level ? " selected" : ""}>${n}${n === 1 ? ` (${esc(t("coarse, fast"))})` : n === 7 ? ` (${esc(t("fine, slow"))})` : ""}</option>`).join("")}</select></label></div>`;
+    return fluid + this.regionHtml(fl) + openings + accuracy + this.resultsHtml(st, fl);
   }
 
   treeClick(a: string, el: HTMLElement): boolean {
@@ -425,6 +533,8 @@ export class FlowUi {
       return true;
     }
     if (a === "leakzoom") { this.zoomToLeak(); return true; }
+    if (a === "fsolve") { void this.solve(); return true; }
+    if (a === "stop" && this.solving) { this.client.cancel(); return true; }
     return false;
   }
 
@@ -437,6 +547,7 @@ export class FlowUi {
       set(tAs("Fluid", "Fluid (flow)"), f => { f.fluid = lib ? { ...lib } : { name: t("My fluid"), rho: f.fluid.rho, mu: f.fluid.mu, custom: true }; });
       return true;
     }
+    if (k === "flevel") { const n = Math.max(1, Math.min(7, Math.round(Number(el.value)) || DEFAULT_LEVEL)); set(t("Grid level"), f => { f.level = n; }); return true; }
     if (k === "fname") { const v = el.value.trim(); if (v) set(tAs("Fluid", "Fluid (flow)"), f => { f.fluid.name = v; }); else this.host.render(); return true; }
     if (k === "frho" || k === "fmu") {
       const v = Number(el.value.replace(",", "."));

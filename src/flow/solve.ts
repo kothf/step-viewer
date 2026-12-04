@@ -44,6 +44,13 @@ export interface FlowSettings {
   hold?: number;
   /** The same hold on every cell, as a share of a whole cell's convection (default 0): for flows driven by pressure openings alone. */
   inertia?: number;
+  /**
+   * Wall shear of cut cells whose centre is at or behind the wall from a point further in (default true; laminar
+   * only). It leaves such a cell's own velocity without a wall term, and where convection rules (cell Reynolds
+   * numbers of tens, pipes near Reynolds 2,000) those cells flip for ever or run away: false = the cell's own value
+   * over its clamped distance, which settles and reads a developed pipe 2 % low.
+   */
+  probe?: boolean;
   /** Called after each outer iteration; return false to stop. */
   onIteration?: (it: number, res: FlowResiduals) => boolean | void;
 }
@@ -201,7 +208,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     if (mg) mg.refresh(); else mg = new Multigrid(PA, team, (_A, l) => l === 0 ? blocks : null);
     return mgcg(PA, mg, pB, pc, singular, tol, maxIt);
   };
-  const probe = !pb.turbulence;
+  const probe = !pb.turbulence && set.probe !== false;
   const sst = pb.turbulence ? new Sst(pb, pb.turbulence, kind, ub, { team, tm, grad, ord, cp: cl.cp }) : null;
   if (!set.start && open) {
     // Start from the potential flow of the inlets (from rest, the first momentum step of a fast flow has next to

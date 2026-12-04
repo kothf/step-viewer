@@ -1826,7 +1826,12 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .sim-regline.bad { border-left-color: var(--danger); }
 .sim-regline.bad::before { content: "! "; color: var(--danger); font-weight: 700; }
 .sim-regline.busy { color: var(--muted); }
-.sim-ready { padding: 0 2px; }
+.sim-flowtable { width: 100%; border-collapse: collapse; font-size: 11px; margin: 0 0 6px; }
+.sim-flowtable th, .sim-flowtable td { padding: 3px 2px; text-align: right; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sim-flowtable th { color: var(--muted); font: 500 11px inherit; }
+.sim-flowtable th:first-child { text-align: left; overflow: hidden; text-overflow: ellipsis; max-width: 5.5em; }
+.sim-flowres .stale { opacity: 0.5; }
+.sim-flowwarn { color: var(--warn, #e8590c); }
 .sim-fluidpick select { flex: 1; width: 100%; }
 canvas[data-flow-lid] { cursor: pointer !important; }
 .sim-refs { margin-top: 6px; }

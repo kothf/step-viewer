@@ -6,6 +6,7 @@ import { pipeProblem } from "./cases";
 import { solveFlow } from "./solve";
 import { modelRegion } from "./region";
 import type { LidLoop } from "./lids";
+import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
 
 /** The fluid region of a model (triangles and box in mm) closed by lids; `h` = root cell size in m. */
@@ -16,12 +17,20 @@ export interface RegionRequest { id: number; type: "region"; tris: Float64Array;
  */
 export interface RegionReply { id: number; region: { volume: number; lidArea: number[]; leak: Float32Array | null; pockets: number; pocketVolume: number; n: number; h: number; cells: Float32Array; ms: number } }
 
+/** One solve of a study (`runFlow`); progress comes back at most ten times a second. */
+export interface SolveRequest { id: number; type: "solve"; input: FlowRunInput }
+export interface SolveProgress { id: number; progress: FlowProgress }
+export interface SolveReply { id: number; result: FlowRunResult; threads: number }
+
 export type FlowRequest =
   | RegionRequest
+  | SolveRequest
   | { id: number; type: "threads"; n: number }
   | { id: number; type: "pipe"; re: number; nr: number; len: number; stretch: number; iterations: number; tol: number };
 export type FlowReply =
   | RegionReply
+  | SolveProgress
+  | SolveReply
   | { id: number; grid: { cells: number; faces: number; ms: number } }
   | { id: number; iteration: number; ms: number; u: number; mass: number }
   | { id: number; done: true; ms: number; converged: boolean; threads: ReturnType<typeof threadStats>; team: ReturnType<typeof teamStats> }
@@ -44,6 +53,15 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
       return;
     }
     await ready;
+    if (r.type === "solve") {
+      let last = 0;
+      const result = runFlow(r.input, p => {
+        const now = performance.now();
+        if (p.stage === "grid" || now - last >= 100) { last = now; post({ id: r.id, progress: p }); }
+      });
+      post({ id: r.id, result, threads: threadStats().helpers + 1 });
+      return;
+    }
     const t0 = performance.now();
     const { pb } = pipeProblem(r.re, r.nr, 0, r.len, r.stretch);
     let last = performance.now();

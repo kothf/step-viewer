@@ -92,13 +92,39 @@ const r6 = await region(), l6 = await line(), want = Math.PI * r * r * L * 1e-9;
 const img6 = await snap(pg, "flow-closed");
 check("FL-6", k6.kind === "pressure" && r6?.closed && !r6.leak && Math.abs(r6.volume - want) < 0.08 * want && l6?.state === "ok" && /25\.\d cm³|2[45]\.\d cm³/.test(l6.text), "The second pipe end starts as an outlet at 0 Pa; the region closes with the bore's volume", { k6, volume: r6?.volume, want, l6 }, img6);
 
-// FL-7: Show region draws it; the rows read "in, 2 L/min" and "open to atmosphere"; Solve says why it is off.
+// FL-7: Show region draws it; the rows read "in, 2 L/min" and "open to atmosphere"; Solve is ready.
 const s7 = await btn("region");
 await pg.click('#sim-tools [data-s="region"]');
 await pg.waitForTimeout(400);
 const f7 = await flow(), rows = await pg.evaluate(() => [...document.querySelectorAll("#sim-tree .sim-openings .sim-row .sim-meta")].map(e => e.textContent));
 const solve = await btn("solve");
-check("FL-7", !s7.dis && f7.showRegion && f7.marks.includes("region") && /in, 2 L\/min/.test(rows[0] ?? "") && /atmosphere/.test(rows[1] ?? "") && solve.dis && solve.why.length > 10, "Show region draws the fluid; the opening rows read as set; Solve is off and says why", { rows, solve, marks: f7.marks }, await snap(pg, "flow-region"));
+const none = await pg.evaluate(() => document.querySelector('#sim-tree [data-v="flownone"]')?.textContent ?? "");
+check("FL-7", !s7.dis && f7.showRegion && f7.marks.includes("region") && /in, 2 L\/min/.test(rows[0] ?? "") && /atmosphere/.test(rows[1] ?? "") && solve && !solve.dis && /Not solved yet/.test(none) && f7.ready, "Show region draws the fluid; the opening rows read as set; Solve is ready", { rows, solve, none, marks: f7.marks }, await snap(pg, "flow-region"));
+await pg.click('#sim-tools [data-s="region"]');
+
+// FL-9: Solve runs with a progress line and a Stop button in the status bar, then the Study tab shows the numbers.
+await pg.click('#sim-tools [data-s="solve"]');
+await pg.waitForSelector("#st-sim .st-sim-bar", { timeout: 20000 });
+const run = await pg.evaluate(() => ({ text: document.querySelector("#st-sim .st-sim-t")?.textContent, stop: document.querySelector('#st-sim [data-a="simstop"]')?.textContent, bar: !!document.querySelector('#sim-tools [data-s="stop"]'), line: document.querySelector("#sim-tree .sim-run-t")?.textContent }));
+const imgRun = await snap(pg, "flow-solving");
+await pg.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && (f.result || f.error); }, null, { timeout: 600000 });
+await pg.waitForTimeout(300);
+const f9 = await flow(), r9 = f9.result;
+const t9 = await pg.evaluate(() => ({ drop: document.querySelector('#sim-tree [data-v="fdrop"]')?.textContent, through: document.querySelector('#sim-tree [data-v="fthrough"]')?.textContent, regime: document.querySelector('#sim-tree [data-v="fregime"]')?.textContent, rows: [...document.querySelectorAll("#sim-tree .sim-flowtable tbody tr")].map(r => r.textContent), status: !document.getElementById("st-sim").hidden }));
+const Q = 2e-3 / 60;
+check("FL-9", !!run.text && run.stop === "Stop" && run.bar && r9 && r9.converged && !r9.stale && Math.abs(r9.openings[0].q - Q) < 0.02 * Q && Math.abs(r9.openings[1].q + Q) < 0.02 * Q && r9.drop > 0.68 && r9.drop < 6 && !r9.turbulent && /Pa/.test(t9.drop ?? "") && /2 L\/min/.test(t9.through ?? "") && /Laminar/.test(t9.regime ?? "") && t9.rows.length === 2 && /in/.test(t9.rows[0]) && /out/.test(t9.rows[1]) && !t9.status,
+  "Solve shows its progress in the status bar with Stop; then 2 L/min in and out, a pressure drop above the developed-pipe value, laminar", { run, t9, drop: r9?.drop, cells: r9?.cells, iterations: r9?.iterations, s: r9 ? r9.ms / 1000 : null, threads: r9?.threads, error: f9.error }, imgRun);
+await snap(pg, "flow-results");
+
+// FL-10: another grid level makes the numbers out of date; undo makes them current again.
+await pg.selectOption('#sim-tree [data-k="flevel"]', "3");
+await idle(pg);
+const stale = await pg.evaluate(() => ({ note: document.querySelector('#sim-tree [data-v="flowstale"]')?.textContent ?? "", level: window.__sv.sim.state().flow.level, stale: window.__sv.sim.state().flow.result?.stale }));
+const img10 = await snap(pg, "flow-stale");
+await pg.keyboard.press("Control+z");
+await idle(pg);
+const fresh = await pg.evaluate(() => ({ note: document.querySelector('#sim-tree [data-v="flowstale"]')?.textContent ?? "", level: window.__sv.sim.state().flow.level, stale: window.__sv.sim.state().flow.result?.stale }));
+check("FL-10", stale.level === 3 && stale.stale && /Out of date/.test(stale.note) && fresh.level === 4 && fresh.stale === false && !fresh.note, "Grid level 3: the results say they are out of date; undo: current again", { stale, fresh }, img10);
 
 // FL-8: the fluid changed to air; undo brings water back; deleting the outlet opens the region again.
 await pg.selectOption('#sim-tree [data-k="fluid"]', "Air");

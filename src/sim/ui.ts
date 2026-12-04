@@ -300,6 +300,8 @@ export class SimController {
   private mode: Analysis = "structural";
   /** The flow study's side of the bar, the Study tab, the panel and the marks (src/flow/ui.ts). */
   private flow!: FlowUi;
+  /** A running flow solve's line for the status bar. */
+  private flowProg: { text: string; done: number } | null = null;
   /** Transient results: the output time shown (index), and the playback timer. */
   private frame = -1;
   private playTimer = 0;
@@ -441,6 +443,8 @@ export class SimController {
       faceNames: () => this.host.faceNames(), faceAt: (x, y) => this.host.faceAt(x, y), simGeo: (lin, ang) => this.host.simGeo(lin, ang), idle: () => this.host.idle() && !this.edit, showTab: () => this.host.showTab(),
       study: () => { const st = this.study(); return st?.kind === "flow" && this.mode === "flow" && !this.host.asm() ? st : null; },
       busy: () => this.running, render: () => this.renderAll(),
+      running: on => { this.running = on; this.flowProg = on ? { text: "", done: 0 } : null; if (on) this.startStatus(); this.renderAll(); this.renderStatus(); },
+      progress: (text, done) => { if (this.flowProg) { this.flowProg = { text, done }; this.renderStatus(); } },
     });
     $("#sim-tools").addEventListener("click", e => {
       const f = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-fly]");
@@ -1090,6 +1094,7 @@ export class SimController {
     if (c === "mode-structural" || c === "mode-thermal" || c === "mode-flow") { this.setMode(c === "mode-thermal" ? "thermal" : c === "mode-flow" ? "flow" : "structural"); return; }
     if (c === "newflow") { this.newStudy("flow"); return; }
     if (this.mode === "flow" && !this.away() && this.flow.command(c)) return;
+    if (this.mode === "flow") return;
     if (c === "new") { this.newStudy(); return; }
     if (c === "newmodal") { this.newStudy("modal"); return; }
     if (c === "newthermal") { this.newStudy("thermal"); return; }
@@ -1504,6 +1509,7 @@ export class SimController {
   /** What the solve is doing now, in words. */
   private statusText(): string {
     const p = this.prog;
+    if (this.flowProg) return this.flowProg.text;
     if (!p) return this.progress;
     const stage = t(STAGE_TEXT[p.stage]);
     const pre = this.errorIn ? `${this.errorIn}: ` : "";
@@ -1531,19 +1537,20 @@ export class SimController {
       el.innerHTML = `<i class="spin" aria-hidden="true"></i><span class="st-sim-t"></span><span class="st-sim-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></span><span class="st-sim-p mono"></span><span class="st-sim-s mono muted"></span><button type="button" class="st-sim-x" data-a="simstop"></button>`;
       const b = el.querySelector("button")!;
       b.textContent = t("Stop");
-      b.addEventListener("click", () => this.client.cancel());
+      b.addEventListener("click", () => { if (!this.flow.command("stop")) this.client.cancel(); });
     }
     el.hidden = false;
-    const text = this.statusText(), f = this.prog ? overall(this.prog) : 0, pc = Math.round(100 * f);
+    const fp = this.flowProg, known = !!this.prog || !!fp;
+    const text = this.statusText(), f = fp ? fp.done : this.prog ? overall(this.prog) : 0, pc = Math.round(100 * f);
     const s = Math.floor((performance.now() - this.progT0) / 1000);
     const tl = el.querySelector(".st-sim-t") as HTMLElement;
     tl.textContent = text; tl.title = text;
     const bar = el.querySelector(".st-sim-bar") as HTMLElement;
     bar.setAttribute("aria-valuenow", String(pc));
     bar.setAttribute("aria-label", text);
-    bar.classList.toggle("wait", !this.prog);
-    (bar.firstElementChild as HTMLElement).style.width = `${this.prog ? Math.max(2, pc) : 100}%`;
-    (el.querySelector(".st-sim-p") as HTMLElement).textContent = this.prog ? `${pc} %` : "";
+    bar.classList.toggle("wait", !known);
+    (bar.firstElementChild as HTMLElement).style.width = `${known ? Math.max(2, pc) : 100}%`;
+    (el.querySelector(".st-sim-p") as HTMLElement).textContent = known ? `${pc} %` : "";
     (el.querySelector(".st-sim-s") as HTMLElement).textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
     // the Study tab's own line says the same
     const run = document.querySelector("#sim-tree .sim-run-t");
@@ -4839,9 +4846,7 @@ export class SimController {
       + mode("mode-thermal", t("Thermal"), t("Thermal analysis: temperatures and heat flow"), thermal)
       + mode("mode-flow", t("Flow"), t("Flow analysis: a liquid or gas through the model"), this.mode === "flow", asm ? t("Flow analysis works on parts for now: open the part") : "") + `</div>`;
     if (this.mode === "flow") {
-      const why = t(away || !st ? "Start a flow study first" : "The flow solver comes to this tab in the next release: for now the study checks the fluid region and its openings");
-      el.innerHTML = pick + sep + this.flow.barHtml(btn, group, sep, busy, away || !st)
-        + sep + group(t("Solve"), btn("solve", t("Solve"), t("Run the analysis"), { dis: true, why }) + btn("results", t("Results"), t("Show or hide the result plot on the model"), { dis: true, why }));
+      el.innerHTML = pick + sep + this.flow.barHtml(btn, group, sep, busy, away || !st);
       return;
     }
     const solve = away ? btn("solve", t("Solve"), t("Run the analysis"), { dis: true, why: awayWhy }) + btn("results", t("Results"), t("Show or hide the result plot on the model"), { dis: true, why: awayWhy })

@@ -4,7 +4,7 @@
 // Pure: no DOM, no worker; the worker and the tests call it.
 import type { LidLoop } from "./lids";
 import { modelRegion } from "./region";
-import { solveFlow, type FlowBc, type FlowResiduals } from "./solve";
+import { solveFlow, type FlowBc, type FlowResiduals, type FlowSettings } from "./solve";
 import { reynolds, type OpeningType } from "./study";
 
 export interface RunOpening { type: OpeningType; out?: boolean; /** SI: m³/s, m/s, Pa. */ value: number }
@@ -21,6 +21,8 @@ export interface FlowRunInput {
   /** Fluid cells at most (the grid is coarsened to fit). */
   maxCells?: number;
   iterations?: number; tol?: number;
+  /** Solver settings in place of the study's own (benches). */
+  tune?: Partial<FlowSettings>;
 }
 
 /** Root cells across the smallest opening per grid level (cells at walls are half that size). */
@@ -29,8 +31,11 @@ export const MAX_CELLS = 400000;
 /** Pipe flow turns turbulent about here. */
 export const RE_TURBULENT = 2300;
 export const RUN_TOL = 1e-4, RUN_ITERATIONS = 1500;
-/** `FlowSettings.inertia` of a flow driven by pressure openings alone (0.05 settles in about 230 iterations, 0.5 in 600). */
-const PRESSURE_INERTIA = 0.05;
+/**
+ * `FlowSettings.inertia` of every study: a flow driven by pressure openings alone runs away without it, and coarse
+ * grids near Reynolds 2,000 idle at a leftover (0.05 settles in 30 to 250 iterations, 0.5 takes three times as long).
+ */
+const INERTIA = 0.05;
 
 export interface OpeningFlow {
   /** Volume flow into the model, m³/s (negative = out). */
@@ -80,6 +85,11 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   let h = Math.max(2 * rmin / cells, span / 400) * mm;
   const cap = inp.maxCells ?? MAX_CELLS;
   let rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6 });
+  // a wall thinner than the cells of a coarse level lets the fluid through on the grid: smaller cells until it holds
+  for (let k = 0; k < 3 && rg.leak; k++) {
+    h /= 1.5;
+    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6 });
+  }
   for (let k = 0; k < 4 && rg.mesh.nc > cap && !rg.leak; k++) {
     h *= Math.cbrt(rg.mesh.nc / cap) * 1.05;
     rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6 });
@@ -104,7 +114,6 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     bc.push({ kind: "inlet", u: [sign * s * l.n[0], sign * s * l.n[1], sign * s * l.n[2]] });
     re = Math.max(re, reynolds({ name: "", rho, mu }, s, a)); top = Math.max(top, s);
   });
-  const top0 = top;
   if (!top) {
     // pressure openings only: the speed the pressure difference can drive (Bernoulli) sets the regime
     const ps = inp.openings.map(o => o.value), dp = Math.max(...ps) - Math.min(...ps);
@@ -115,7 +124,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   const tol = inp.tol ?? RUN_TOL, of = inp.iterations ?? RUN_ITERATIONS, history: number[] = [];
   let first = 0;
   const s = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined }, {
-    iterations: of, tol, alphaU: 0.8, inertia: top0 ? 0 : PRESSURE_INERTIA,
+    iterations: of, tol, alphaU: 0.8, inertia: INERTIA, probe: false, ...inp.tune,
     onIteration: (it, r) => {
       const w = worst(r);
       history.push(w);
@@ -138,8 +147,9 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     openings.push({ q: q[k], p, v: ar[k] ? Math.abs(q[k]) / ar[k] : 0, area: ar[k] });
     if (q[k] > 0) { qin += q[k]; pin += q[k] * p; } else { qout -= q[k]; pout -= q[k] * p; }
   }
+  // thin slivers at an opening's rim hold values several times the flow's: they are no measure of its speed
   let maxSpeed = 0;
-  for (let c = 0; c < g.nc; c++) maxSpeed = Math.max(maxSpeed, Math.hypot(s.u[c], s.v[c], s.w[c]));
+  for (let c = 0; c < g.nc; c++) if (g.share[c] >= 0.25) maxSpeed = Math.max(maxSpeed, Math.hypot(s.u[c], s.v[c], s.w[c]));
   return {
     openings, drop: qin > 0 && qout > 0 ? pin / qin - pout / qout : null, qin, qout, maxSpeed, re, turbulent,
     cells: g.nc, h, volume: rg.volume, iterations: s.iterations, converged: s.converged, history, ms: performance.now() - t0,

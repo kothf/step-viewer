@@ -1,0 +1,27 @@
+// Flow analysis: a study's solve (`runFlow`) on a tube of triangles, to see how it settles.
+// node bench/run.mjs bench/flowtube.bench.ts   (TUBE_R bore radius mm, TUBE_L length, TUBE_Q L/min, TUBE_LEVEL, TUBE_MU, TUBE_RHO, TUBE_IT)
+import { lidAt } from "../src/flow/lids";
+import { runFlow } from "../src/flow/run";
+import { setFlowKernel } from "../src/flow/team";
+
+if (process.env.TUBE_TS) setFlowKernel(false);
+
+const env = (k: string, d: number) => Number(process.env[k] ?? d);
+const r = env("TUBE_R", 10), R = r * 1.5, L = env("TUBE_L", 80), n = 64;
+const t: number[] = [], f: number[] = [];
+const tri = (a: number[], b: number[], c: number[], face: number) => { t.push(...a, ...b, ...c); f.push(face); };
+for (let i = 0; i < n; i++) {
+  const a0 = 2 * Math.PI * i / n, a1 = 2 * Math.PI * (i + 1) / n, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+  const P = (q: number, c: number, s: number, z: number) => [q * c, q * s, z];
+  tri(P(r, c0, s0, 0), P(r, c0, s0, L), P(r, c1, s1, L), 0); tri(P(r, c0, s0, 0), P(r, c1, s1, L), P(r, c1, s1, 0), 0);
+  tri(P(R, c0, s0, 0), P(R, c1, s1, L), P(R, c0, s0, L), 1); tri(P(R, c0, s0, 0), P(R, c1, s1, 0), P(R, c1, s1, L), 1);
+  tri(P(r, c0, s0, 0), P(r, c1, s1, 0), P(R, c1, s1, 0), 2); tri(P(r, c0, s0, 0), P(R, c1, s1, 0), P(R, c0, s0, 0), 2);
+  tri(P(r, c0, s0, L), P(R, c1, s1, L), P(r, c1, s1, L), 3); tri(P(r, c0, s0, L), P(R, c0, s0, L), P(R, c1, s1, L), 3);
+}
+const tris = Float64Array.from(t), face = Int32Array.from(f), size = Math.hypot(2 * R, 2 * R, L);
+const top = lidAt(tris, face, 3, [(r + R) / 2, 0, L], size)!, bottom = lidAt(tris, face, 2, [(r + R) / 2, 0, 0], size)!;
+const Q = env("TUBE_Q", 2) * 1e-3 / 60, rho = env("TUBE_RHO", 998.2), mu = env("TUBE_MU", 1.002e-3);
+const res = runFlow({ tris, lo: [-R, -R, 0], hi: [R, R, L], lids: [top, bottom], openings: [{ type: "flow", value: Q }, { type: "pressure", value: 0 }], rho, mu, level: env("TUBE_LEVEL", 4), iterations: env("TUBE_IT", 1500), tune: JSON.parse(process.env.TUBE_TUNE ?? "{}") },
+  p => { if (p.stage === "solve" && (p.iteration < 10 || p.iteration % 25 === 0)) console.log(`${p.iteration} ${p.residual.toExponential(2)}`); });
+console.log(JSON.stringify({ ...res, history: undefined }));
+console.log(`Poiseuille ${(8 * mu * L * 1e-3 * Q / (Math.PI * (r * 1e-3) ** 4)).toFixed(4)} Pa`);
