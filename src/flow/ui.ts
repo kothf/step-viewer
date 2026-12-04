@@ -27,7 +27,9 @@ export interface FlowHost {
   stateKey(): unknown;
   faceNames(): string[];
   faceAt(x: number, y: number): { faceId: number; point: [number, number, number] } | null;
-  simGeo(lin: number, ang: number): Promise<{ geo: SimBody }>;
+  simGeo(lin: number, ang: number): Promise<{ geo: SimBody; regions?: { key: string; tris: Float64Array }[] }>;
+  /** The part's bodies as the Bodies folder names them. */
+  bodies(): { key: string; name: string }[];
   idle(): boolean;
   showTab(): void;
   /** The open study when it is a flow study and the bar shows the flow commands. */
@@ -90,7 +92,7 @@ export class FlowUi {
   private flashUntil = 0;
   private flashTimer = 0;
   private shown: { geo: THREE.BufferGeometry; n: number; soup: Soup } | null = null;
-  private solver: { key: string; soup: Soup; lo: number[]; hi: number[] } | null = null;
+  private solver: { key: string; soup: Soup; lo: number[]; hi: number[]; bodies?: { name: string; tris: Float64Array }[] } | null = null;
   private raf = 0;
   /** The last solve's numbers, with the state they belong to. */
   private result: { key: string; study: string; r: FlowRunResult | null; tun: { r: TunnelResult; setup: TunnelStudy; lo: number[]; hi: number[]; sweep?: { what: SweepWhat; rows: SweepRow[] } } | null; threads: number; lids: LidLoop[]; sol: Solved | null } | null = null;
@@ -209,9 +211,11 @@ export class FlowUi {
     const gkey = JSON.stringify(this.host.stateKey());
     if (this.solver?.key !== gkey) {
       const size = this.host.viewer.modelSize;
-      const { geo } = await this.host.simGeo(Math.max(0.002, size * 2e-5), 0.2);
+      const { geo, regions } = await this.host.simGeo(Math.max(0.002, size * 2e-5), 0.2);
+      const names = new Map(this.host.bodies().map(b => [b.key, b.name]));
+      const bodies = regions && regions.length > 1 ? regions.map((r, i) => ({ name: names.get(r.key) ?? `${i + 1}`, tris: r.tris })) : undefined;
       const ext = Math.hypot(geo.hi[0] - geo.lo[0], geo.hi[1] - geo.lo[1], geo.hi[2] - geo.lo[2]) || 1;
-      this.solver = { key: gkey, soup: this.soupOf(geo.tris, geo.face, geo.names, ext), lo: geo.lo, hi: geo.hi };
+      this.solver = { key: gkey, soup: this.soupOf(geo.tris, geo.face, geo.names, ext), lo: geo.lo, hi: geo.hi, bodies };
     }
     return this.solver;
   }
@@ -664,7 +668,7 @@ export class FlowUi {
         const x = runs[i].tn, lead = runs.length > 1 ? `${t("Run {i} of {n}", { i: i + 1, n: runs.length })}: ` : "";
         sym = symmetryPlane(x, g.lo, g.hi);
         this.host.progress(lead + this.progressText(null), i / runs.length);
-        r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: x.wind, up: x.up, ground: x.ground, size: x.size, symmetry: sym, angle: tunnelAngle(x), speed: x.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: x.area, length: x.length },
+        r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: x.wind, up: x.up, ground: x.ground, size: x.size, symmetry: sym, angle: tunnelAngle(x), speed: x.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: x.area, length: x.length, bodies: g.bodies },
           p => { this.prog = p; this.host.progress(lead + this.progressText(p), (i + (p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02)) / runs.length); });
         if (![r.drag, r.lift, r.side, r.maxSpeed].every(Number.isFinite)) throw new Error("E-FL-DIVERGED");
         rows.push({ v: runs[i].v, cd: r.cd, cl: r.cl, cs: r.cs, cm: r.cm[2], drag: r.drag, lift: r.lift, side: r.side, re: r.re, converged: r.converged });
@@ -989,6 +993,12 @@ export class FlowUi {
       + mrow("yaw", t("Yaw"), t("About up ({d})", { d: dirLabel(tn.up) }), dot(r.moment, up), r.cm[1])
       + mrow("pitch", tAs("Pitch", "Pitch (moment)"), t("About the direction across the wind"), dot(r.moment, side), r.cm[2])
       + `</tbody></table><p class="sim-note muted" data-v="tabout">${esc(t("Moments are taken about the middle of the model's box."))}</p>`;
+    if (r.bodies && r.bodies.length > 1) {
+      const co = (b: { cd: number; cl: number; cs: number }) => `Cd ${c(b.cd)}, Cl ${c(b.cl)}, Cs ${c(b.cs)}`;
+      html += `<h5 class="sim-sub">${esc(t("By body"))}</h5><table class="sim-flowtable sim-bodytable${stale ? " stale" : ""}" aria-label="${esc(t("Forces on each body"))}"><thead><tr><th scope="col">${esc(t("Body"))}</th><th scope="col">${esc(t("Drag"))}</th><th scope="col">${esc(t("Lift"))}</th><th scope="col">${esc(t("Side force"))}</th></tr></thead><tbody>`
+        + r.bodies.map((b, i) => `<tr data-tb="${i}" title="${esc(co(b))}"><th scope="row" translate="no">${esc(b.name)}</th><td data-v="tbdrag">${esc(force(b.drag))}</td><td data-v="tblift">${esc(force(b.lift))}</td><td data-v="tbside">${esc(force(b.side))}</td></tr>`).join("")
+        + `</tbody></table><p class="sim-note muted" data-v="tbnote">${esc(t("The coefficients of each body (in the rows' tips) use the study's reference area."))}</p>`;
+    }
     const share = r.cd ? Math.round(100 * r.cdPressure / r.cd) : 0;
     const dd = (k: string, label: string, v: string, title = "") => `<dt>${esc(label)}</dt><dd data-v="${k}"${title ? ` title="${esc(title)}"` : ""}>${esc(v)}</dd>`;
     html += `<dl class="sim-kv${stale ? " stale" : ""}">`

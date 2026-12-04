@@ -441,7 +441,7 @@ export class SimController {
     this.marks.name = "sim-marks";
     this.flow = new FlowUi({
       viewer: host.viewer, doc: () => this.host.doc(), change: (label, fn) => this.host.change(label, fn as (d: SimDoc) => void), model: () => this.host.model(), stateKey: () => this.host.stateKey(),
-      faceNames: () => this.host.faceNames(), faceAt: (x, y) => this.host.faceAt(x, y), simGeo: (lin, ang) => this.host.simGeo(lin, ang), idle: () => this.host.idle() && !this.edit, showTab: () => this.host.showTab(),
+      faceNames: () => this.host.faceNames(), faceAt: (x, y) => this.host.faceAt(x, y), simGeo: (lin, ang) => this.host.simGeo(lin, ang), bodies: () => this.host.asm() ? [] : this.host.bodies(), idle: () => this.host.idle() && !this.edit, showTab: () => this.host.showTab(),
       study: () => { const st = this.study(); return st?.kind === "flow" && this.mode === "flow" && !this.host.asm() ? st : null; },
       busy: () => this.running, render: () => this.renderAll(), legend: () => this.renderLegend(),
       running: on => { this.running = on; this.flowProg = on ? { text: "", done: 0 } : null; if (on) this.startStatus(); this.renderAll(); this.renderStatus(); },
