@@ -96,3 +96,16 @@ What is left. The drag excess is pressure drag from the grid around the profile,
 | 6412 | 8° | 1.344 | 1.393 | -0.049 | 0.0287 | 0.0191 | +50.2 % | 2405 | yes |
 
 67 points with a reference. Lift: mean |ΔCl| 0.033, worst 0.085. Drag: mean |Δ| 26.2 %, median 25.6 %, worst 50.2 %.
+
+## Where the extra drag is (after 1.830.0)
+
+Pressure drag by chord strip (`NACA_PW=1`) and three grid trials on 2412 at 8° and 0012 at 0°:
+
+| Trial | 2412 at 8°: Cd pressure | 0012 at 0°: Cd pressure |
+|---|---|---|
+| Table grid (96 cells per chord, two more levels at the surface) | 0.0114 | 0.0026 |
+| One more level around the leading edge (`NACA_ZONE=…,1`) | 0.0118 | |
+| Two more levels around the leading edge | 0.0121 | |
+| Surface-size cells in a box around the whole profile and the start of the wake (`NACA_ZONE=…,0`, twice the cells) | 0.0109 | 0.0023 |
+
+So the excess does not come from the leading edge or from the coarser cells just outside the surface layer. Friction is 10 to 20 % high as well. The loss is spread along the surface: the wall law in an adverse pressure gradient and the cut cells' own dissipation. A layer of thin cells that follow the surface is the remedy that remains.
