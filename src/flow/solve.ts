@@ -104,7 +104,10 @@ function gradientEdges(m: FlowMesh, phi: Float64Array, fixed: Float64Array | nul
   const { nc, nb } = m;
   for (let b = 0; b < nb; b++) {
     const c = m.bcell[b], a = m.baxis[b], fx = fixed ? fixed[b] : NaN;
-    if (fx === fx) acc[3 * c + a] += m.bsign[b] * m.bA[b] * (fx - phi[c]);
+    if (a === 3) {
+      // A face on an opening inside the box: any direction.
+      if (fx === fx) for (let q = 0; q < 3; q++) acc[3 * c + q] += m.bn[3 * b + q] * m.bA[b] * (fx - phi[c]);
+    } else if (fx === fx) acc[3 * c + a] += m.bsign[b] * m.bA[b] * (fx - phi[c]);
     else if (m.share[c] === 1) den[3 * c + a] -= m.bA[b] * m.bd[b];
   }
   if (wall !== undefined) {
@@ -164,6 +167,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const kind = new Uint8Array(nb), ub = new Float64Array(3 * nb);
   const pFix = new Float64Array(nb).fill(NaN), pZero = new Float64Array(nb).fill(NaN);
   const uFix = [new Float64Array(nb).fill(NaN), new Float64Array(nb).fill(NaN), new Float64Array(nb).fill(NaN)];
+  const bn = m.bn;
   let open = false;
   for (let i = 0; i < nb; i++) {
     const c = bc[m.bpatch[i]];
@@ -175,8 +179,8 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     }
     if (kind[i] === 3) { pFix[i] = (c as { p: number }).p; pZero[i] = 0; open = true; }
     if (kind[i] === 1 || kind[i] === 2) for (let q = 0; q < 3; q++) uFix[q][i] = ub[3 * i + q];
-    if (kind[i] === 2) bflux[i] = rho * m.bA[i] * m.bsign[i] * ub[3 * i + m.baxis[i]];
-    else if (kind[i] === 3) bflux[i] = rho * m.bA[i] * m.bsign[i] * U[m.baxis[i]][m.bcell[i]];
+    if (kind[i] === 2) bflux[i] = rho * m.bA[i] * (bn[3 * i] * ub[3 * i] + bn[3 * i + 1] * ub[3 * i + 1] + bn[3 * i + 2] * ub[3 * i + 2]);
+    else if (kind[i] === 3) { const c = m.bcell[i]; bflux[i] = rho * m.bA[i] * (bn[3 * i] * U[0][c] + bn[3 * i + 1] * U[1][c] + bn[3 * i + 2] * U[2][c]); }
   }
   for (let f = 0; f < nf; f++) flux[f] = rho * fA[f] * (fw[f] * U[fa[f]][fo[f]] + (1 - fw[f]) * U[fa[f]][fn[f]]);
   // The pressure correction's matrix shares the cells' links.
@@ -297,8 +301,8 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     team.run(RC_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fd, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, Dp, p, gp, ...U, ...gu, flux, pK, PA.val], [], [rho]);
     for (let i = 0; i < nb; i++) {
       if (kind[i] !== 3) continue;
-      const c = m.bcell[i], a = m.baxis[i], sg = m.bsign[i];
-      bflux[i] = rho * m.bA[i] * (sg * U[a][c] - Dp[c] * ((pFix[i] - p[c]) / m.bd[i] - sg * gp[3 * c + a]));
+      const c = m.bcell[i], n0 = bn[3 * i], n1 = bn[3 * i + 1], n2 = bn[3 * i + 2];
+      bflux[i] = rho * m.bA[i] * (n0 * U[0][c] + n1 * U[1][c] + n2 * U[2][c] - Dp[c] * ((pFix[i] - p[c]) / m.bd[i] - (n0 * gp[3 * c] + n1 * gp[3 * c + 1] + n2 * gp[3 * c + 2])));
     }
     // Pressure correction.
     team.run(P_CELL, nc, [tm.cfp, tm.cff, pK, flux, pD, pB]);

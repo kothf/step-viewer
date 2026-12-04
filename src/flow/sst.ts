@@ -75,8 +75,7 @@ export class Sst {
     const cells: number[] = [], faces: number[] = [], ys: number[] = [], ns: number[] = [], xs: number[] = [], sz: number[] = [];
     for (let i = 0; i < nb; i++) {
       if (kind[i] !== 1) continue;
-      const c = m.bcell[i], a = m.baxis[i], n = [0, 0, 0];
-      n[a] = m.bsign[i];
+      const c = m.bcell[i], a = m.baxis[i], n = [m.bn[3 * i], m.bn[3 * i + 1], m.bn[3 * i + 2]];
       cells.push(c); faces.push(i); ys.push(m.bd[i]); ns.push(n[0], n[1], n[2]);
       xs.push(m.bx[3 * i], m.bx[3 * i + 1], m.bx[3 * i + 2]); sz.push(Math.max(m.cs[3 * c + (a + 1) % 3] * +m.two[(a + 1) % 3], m.cs[3 * c + (a + 2) % 3] * +m.two[(a + 2) % 3]));
     }
