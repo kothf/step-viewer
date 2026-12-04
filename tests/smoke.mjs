@@ -20805,7 +20805,7 @@ try {
     await rp.click("#mc-cancel");
     await ctx.close();
   }
-  if (inShard(1)) {
+  if (inShard(6)) {
     // flow 1.816: Flow mode of the Simulation bar: a flow study, openings by clicking the pipe ends, the leak line, the closed region.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const fp = await ctx.newPage();
