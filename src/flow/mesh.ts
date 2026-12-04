@@ -84,6 +84,8 @@ export interface FlowMesh {
   bn: Float64Array;
   /** With `region`: cell centres from an opening to the box when the region is not closed, the pockets left out and their volume. */
   leak?: Float64Array; pockets?: number; pocketVolume?: number;
+  /** With `region`: the openings (indices) whose fluid no other opening reaches (a dead end). */
+  alone?: number[];
   /** 1 = the cell is whole and has cells all over its other side (second-order wall formulas apply). */
   bopp: Uint8Array;
   /** Wall inside a cell: area (m², 0 = none), unit normal out of the fluid, distance from the cell centre. */
@@ -313,6 +315,7 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
   }
   // The internal fluid region: what the openings reach through open faces.
   let leak: Float64Array | undefined, pockets = 0, pocketVolume = 0;
+  const alone: number[] = [];
   if (opt.region || opt.outside) {
     const nbr: number[][] = [];
     for (let c = 0; c < N; c++) nbr.push([]);
@@ -330,6 +333,25 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
       const path: number[] = [];
       for (let c = out; c >= 0; c = from[c]) path.unshift(X[3 * c], X[3 * c + 1], X[3 * c + 2]);
       leak = Float64Array.from(path);
+    }
+    // Openings joined to no other: each opening's fluid flooded by itself, labelled.
+    if (!opt.outside) {
+      const label = new Int32Array(N).fill(-1), part: number[] = [];
+      const no = oIdx.reduce((m, i) => Math.max(m, i + 1), 0);
+      for (let i = 0; i < no; i++) part.push(-1);
+      let parts = 0;
+      for (let k = 0; k < oCell.length; k++) {
+        const c0 = oCell[k], oi = oIdx[k];
+        if (c0 < 0 || blocked[c0]) continue;
+        if (label[c0] < 0) {
+          const comp = [c0];
+          label[c0] = parts;
+          for (let q = 0; q < comp.length; q++) for (const n of nbr[comp[q]]) if (label[n] < 0 && from[n] !== -2) { label[n] = parts; comp.push(n); }
+          parts++;
+        }
+        if (part[oi] < 0) part[oi] = label[c0];
+      }
+      for (let i = 0; i < no; i++) if (part[i] >= 0 && !part.some((v, j) => j !== i && v === part[i])) alone.push(i);
     }
     // What is left: the outside (reached from the box) and closed pockets.
     const seen = new Uint8Array(N);
@@ -428,7 +450,7 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
   const keepO: number[] = [];
   for (let i = 0; i < oCell.length; i++) if (id[oCell[i]] >= 0) keepO.push(i);
   const nbBox = keepB.length, nb = m.nb = nbBox + keepO.length;
-  if (opt.region || opt.outside) { m.leak = leak; m.pockets = pockets; m.pocketVolume = pocketVolume; }
+  if (opt.region || opt.outside) { m.leak = leak; m.pockets = pockets; m.pocketVolume = pocketVolume; m.alone = alone; }
   m.bn = new Float64Array(3 * nb);
   m.bcell = new Int32Array(nb); m.bpatch = new Int32Array(nb); m.baxis = new Uint8Array(nb); m.bsign = new Int8Array(nb); m.bA = new Float64Array(nb); m.bd = new Float64Array(nb);
   m.bx = new Float64Array(3 * nb); m.bopp = new Uint8Array(nb);

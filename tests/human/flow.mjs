@@ -48,7 +48,7 @@ await pg.click('#sim-tree [data-a="newflow"]');
 await idle(pg);
 const f2 = await flow(), l2 = await line();
 const kv = await pg.evaluate(() => ({ rho: document.querySelector('#sim-tree [data-v="frho"]')?.textContent, mu: document.querySelector('#sim-tree [data-v="fmu"]')?.textContent, none: document.querySelector("#sim-tree .sim-openings .sim-none")?.textContent }));
-check("FL-2", f2.fluid?.name === "Water" && /998/.test(kv.rho ?? "") && l2?.state === "empty" && /pipe end/.test(kv.none ?? ""), "New flow study: water at 20 °C, the Region line and the empty list say to click the pipe ends", { fluid: f2.fluid, kv, l2 }, await snap(pg, "flow-new"));
+check("FL-2", f2.fluid?.name === "Water" && /998/.test(kv.rho ?? "") && l2?.state === "empty" && /hole/.test(kv.none ?? ""), "New flow study: water at 20 °C, the Region line and the empty list say to click the pipe ends", { fluid: f2.fluid, kv, l2 }, await snap(pg, "flow-new"));
 
 // FL-3: the pointer on the top rim lights the lid; a click opens the Opening panel as an inlet flow rate.
 const topRim = await screenOf(pg, [(R + r) / 2, 0, L]);

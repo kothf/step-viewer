@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.822.0] - 2026-12-04
+
+### Changed
+
+- Flow analysis: picking the openings went through its own hands-on test list (a block with a drilled hole, a tiny hole, a square port, a blind hole and a side hole; a tube with a hole across it). What changed:
+  - An opening is called a **hole** everywhere, not a "pipe end": any hole in the part will do, a drilled one too.
+  - Looking into a hole takes the mouth you look through. Clicking the wall of a hole takes its nearer end. On a flat face a hole is taken only near its rim; a click far from every hole no longer picks the nearest one, it says to click nearer.
+  - A blind hole is taken by its mouth, never by its floor.
+  - A hole that opens on a curved surface is not taken, and the click says so and what to click instead.
+  - The panel says what was picked: **Round hole Ø 12 mm**, or **Hole of 100 mm²** for another shape. After moving an opening to another hole the cursor is back in the value field.
+  - An opening that no other opening reaches (a blind hole, a separate passage) is named in the Region line as a dead end, with what to do about it. Before, the study only said the region was not closed.
+  - When a model edit removes an opening's hole, the opening says so and offers **Pick again**. Before, it could jump to a neighbouring hole.
+
 ## [1.821.0] - 2026-12-04
 
 ### Changed
@@ -5623,7 +5636,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.821.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.822.0...HEAD
+[1.822.0]: https://github.com/kothf/step-viewer/compare/v1.821.0...v1.822.0
 [1.821.0]: https://github.com/kothf/step-viewer/compare/v1.820.0...v1.821.0
 [1.820.0]: https://github.com/kothf/step-viewer/compare/v1.819.0...v1.820.0
 [1.819.0]: https://github.com/kothf/step-viewer/compare/v1.818.0...v1.819.0

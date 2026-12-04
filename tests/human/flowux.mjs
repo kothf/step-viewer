@@ -142,7 +142,7 @@ const o17 = await pg.evaluate(() => { const p = document.querySelector('#sim-tre
 await pg.click('#sim-tree [data-a="oedit"]'); await pg.waitForSelector("#sim-pm .pm-ok");
 await clickAt(pg, [topRim[0] - 320, topRim[1] + 240]);
 const t11 = await toasts(pg);
-check("O11", t11.some(x => /Click a pipe end/.test(x)), "A click on empty space while the panel is open says where to click", t11);
+check("O11", t11.some(x => /Click an opening/.test(x)), "A click on empty space while the panel is open says where to click", t11);
 await pg.keyboard.press("Escape"); await pg.waitForTimeout(200);
 
 // the other end

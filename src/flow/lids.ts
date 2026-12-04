@@ -12,16 +12,25 @@ export interface FaceLoop {
   c: V3; n: V3; off: number;
   /** Enclosed area (in its plane) and the mean distance of its points from the centre. */
   area: number; r: number;
+  /** Above 0 when the face's triangles along the loop look towards the loop's middle (a bore's rim, not a shaft's). */
+  inward: number;
 }
 
 /** A lid: a flat loop with the normal that points out of the cavity it closes. */
 export interface LidLoop { o: V3; n: V3; r: number; area: number; pts: Float64Array }
 
+/** Is the loop a circle (its points at one distance from the centre, within 2 %)? */
+export function lidRound(l: { o: readonly number[]; r: number; pts: Float64Array; area?: number }) {
+  for (let i = 0; i < l.pts.length; i += 3) if (Math.abs(Math.hypot(l.pts[i] - l.o[0], l.pts[i + 1] - l.o[1], l.pts[i + 2] - l.o[2]) - l.r) > 0.02 * l.r) return false;
+  // A square's corners are at one distance too: the area must be the circle's.
+  return l.area === undefined || l.area > 0.9 * Math.PI * l.r * l.r;
+}
+
 const key = (x: number, y: number, z: number, q: number) => `${Math.round(x / q)},${Math.round(y / q)},${Math.round(z / q)}`;
 
 /** The outline loops of the triangles of one face (edges used by one triangle only, chained). */
 export function faceLoops(tris: Float64Array, face: Int32Array, f: number, tol = 1e-6): FaceLoop[] {
-  const ids = new Map<string, number>(), P: number[] = [], edges = new Map<string, [number, number]>();
+  const ids = new Map<string, number>(), P: number[] = [], edges = new Map<string, [number, number, number]>();
   const idOf = (i: number) => {
     const k = key(tris[i], tris[i + 1], tris[i + 2], tol);
     let v = ids.get(k);
@@ -35,7 +44,7 @@ export function faceLoops(tris: Float64Array, face: Int32Array, f: number, tol =
       const a = v[e], b = v[(e + 1) % 3];
       if (a === b) continue;
       const back = `${b}>${a}`;
-      if (edges.has(back)) edges.delete(back); else edges.set(`${a}>${b}`, [a, b]);
+      if (edges.has(back)) edges.delete(back); else edges.set(`${a}>${b}`, [a, b, t]);
     }
   }
   const next = new Map<number, number[]>();
@@ -52,7 +61,16 @@ export function faceLoops(tris: Float64Array, face: Int32Array, f: number, tol =
         at = l.pop()!;
       }
       if (at !== start || ring.length < 3) continue;
-      loops.push(loopOf(ring.map(i => [P[3 * i], P[3 * i + 1], P[3 * i + 2]] as V3)));
+      const lp = loopOf(ring.map(i => [P[3 * i], P[3 * i + 1], P[3 * i + 2]] as V3));
+      // Do the face's triangles along the loop look towards its middle?
+      for (let k = 0; k < ring.length; k++) {
+        const e = edges.get(`${ring[k]}>${ring[(k + 1) % ring.length]}`);
+        if (!e) continue;
+        const i = 9 * e[2], ux = tris[i + 3] - tris[i], uy = tris[i + 4] - tris[i + 1], uz = tris[i + 5] - tris[i + 2], vx = tris[i + 6] - tris[i], vy = tris[i + 7] - tris[i + 1], vz = tris[i + 8] - tris[i + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, a = ring[k], b = ring[(k + 1) % ring.length];
+        lp.inward += nx * (lp.c[0] - (P[3 * a] + P[3 * b]) / 2) + ny * (lp.c[1] - (P[3 * a + 1] + P[3 * b + 1]) / 2) + nz * (lp.c[2] - (P[3 * a + 2] + P[3 * b + 2]) / 2);
+      }
+      loops.push(lp);
     }
   }
   return loops;
@@ -75,7 +93,7 @@ function loopOf(pts: V3[]): FaceLoop {
     off = Math.max(off, Math.abs((p[0] - c[0]) * nn[0] + (p[1] - c[1]) * nn[1] + (p[2] - c[2]) * nn[2]));
     r += Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) / n;
   }
-  return { pts: Float64Array.from(pts.flat()), c, n: nn, off, area: l / 2, r };
+  return { pts: Float64Array.from(pts.flat()), c, n: nn, off, area: l / 2, r, inward: 0 };
 }
 
 /** Mean outward normal and centre of a face's triangles, and whether it is flat. */
@@ -100,27 +118,73 @@ export function faceFrame(tris: Float64Array, face: Int32Array, f: number) {
  * normal that points away from the face. Null when the face has no such loop.
  */
 export function lidAt(tris: Float64Array, face: Int32Array, f: number, at: readonly number[], size: number): LidLoop | null {
-  const loops = faceLoops(tris, face, f, 1e-7 * size).filter(l => l.off < 1e-3 * Math.max(l.r, 1e-9) + 1e-9 * size && l.area > 0);
-  if (!loops.length) return null;
-  const fr = faceFrame(tris, face, f);
-  let cand = loops;
-  if (fr.flat) {
-    // The outer loop is the one with the largest area.
-    const outer = loops.reduce((a, b) => b.area > a.area ? b : a);
-    cand = loops.filter(l => l !== outer);
-    if (!cand.length) return null;
-  }
-  const dist = (l: FaceLoop) => {
+  const cand = faceLids(tris, face, f, size).lids;
+  if (!cand.length) return null;
+  const dist = (l: LidLoop) => {
     // Distance from the click to the loop's points.
     let d = Infinity;
     for (let i = 0; i < l.pts.length; i += 3) d = Math.min(d, Math.hypot(l.pts[i] - at[0], l.pts[i + 1] - at[1], l.pts[i + 2] - at[2]));
     return d;
   };
-  const l = cand.reduce((a, b) => dist(b) < dist(a) ? b : a);
-  let n = l.n;
-  const sign = fr.flat ? n[0] * fr.n[0] + n[1] * fr.n[1] + n[2] * fr.n[2] : n[0] * (l.c[0] - fr.c[0]) + n[1] * (l.c[1] - fr.c[1]) + n[2] * (l.c[2] - fr.c[2]);
-  if (sign < 0) n = [-n[0], -n[1], -n[2]];
-  return { o: l.c, n, r: l.r, area: l.area, pts: l.pts };
+  return cand.reduce((a, b) => dist(b) < dist(a) ? b : a);
+}
+
+/**
+ * Every lid a face offers: the holes of a flat face, or the flat rims of a face whose surface looks towards the
+ * rim's middle (a bore, a countersink; not the outside of a shaft). `curved` lists its rims that are not flat
+ * (a hole that breaks out on a curved surface; `own` = the face is that hole's wall), `flat` says the face is.
+ */
+export function faceLids(tris: Float64Array, face: Int32Array, f: number, size: number): { lids: LidLoop[]; curved: { c: V3; r: number; own: boolean }[]; flat: boolean } {
+  const all = faceLoops(tris, face, f, 1e-7 * size).filter(l => l.area > 0), fr = faceFrame(tris, face, f);
+  const isFlat = (l: FaceLoop) => l.off < 1e-3 * Math.max(l.r, 1e-9) + 1e-9 * size;
+  let cand: FaceLoop[], curved: { c: V3; r: number; own: boolean }[] = [];
+  if (fr.flat) {
+    // The outer loop is the one with the largest area.
+    const outer = all.reduce<FaceLoop | null>((a, b) => !a || b.area > a.area ? b : a, null);
+    cand = all.filter(l => l !== outer && isFlat(l));
+  } else {
+    // A rim that is not flat: the bore's own (it looks at its middle), or a hole in this face (not its largest outline).
+    const big = all.reduce<FaceLoop | null>((a, b) => !a || b.area > a.area ? b : a, null);
+    curved = all.filter(l => !isFlat(l) && (l.inward > 0 || all.length > 1 && l !== big)).map(l => ({ c: l.c, r: l.r, own: l.inward > 0 }));
+    cand = all.filter(l => isFlat(l) && l.inward > 0);
+  }
+  const lids = cand.map(l => {
+    let n = l.n;
+    const sign = fr.flat ? n[0] * fr.n[0] + n[1] * fr.n[1] + n[2] * fr.n[2] : n[0] * (l.c[0] - fr.c[0]) + n[1] * (l.c[1] - fr.c[1]) + n[2] * (l.c[2] - fr.c[2]);
+    if (sign < 0) n = [-n[0], -n[1], -n[2]];
+    return { o: l.c, n, r: l.r, area: l.area, pts: l.pts };
+  }).filter(l => !solidAt(tris, [l.o[0] + 0.05 * l.r * l.n[0], l.o[1] + 0.05 * l.r * l.n[1], l.o[2] + 0.05 * l.r * l.n[2]]));
+  return { lids, curved, flat: fr.flat };
+}
+
+/** Is the point inside the solid the triangles bound? (Crossings of a ray from it, counted.) A blind hole's floor is. */
+export function solidAt(tris: Float64Array, p: readonly number[]): boolean {
+  const d = [0.5377, 0.6521, 0.5343];
+  let n = 0;
+  for (let i = 0; i < tris.length; i += 9) {
+    const e1x = tris[i + 3] - tris[i], e1y = tris[i + 4] - tris[i + 1], e1z = tris[i + 5] - tris[i + 2], e2x = tris[i + 6] - tris[i], e2y = tris[i + 7] - tris[i + 1], e2z = tris[i + 8] - tris[i + 2];
+    const px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x, det = e1x * px + e1y * py + e1z * pz;
+    if (Math.abs(det) < 1e-300) continue;
+    const tx = p[0] - tris[i], ty = p[1] - tris[i + 1], tz = p[2] - tris[i + 2], u = (tx * px + ty * py + tz * pz) / det;
+    if (u < 0 || u > 1) continue;
+    const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x, v = (d[0] * qx + d[1] * qy + d[2] * qz) / det;
+    if (v < 0 || u + v > 1) continue;
+    if ((e2x * qx + e2y * qy + e2z * qz) / det > 0) n++;
+  }
+  return n % 2 === 1;
+}
+
+/** The lid a ray (origin, unit direction) passes through first, no farther than `far` along it: its index, or -1. */
+export function lidThrough(lids: readonly LidLoop[], o: readonly number[], d: readonly number[], far = Infinity): number {
+  let best = -1, tb = far;
+  lids.forEach((l, i) => {
+    const den = d[0] * l.n[0] + d[1] * l.n[1] + d[2] * l.n[2];
+    if (Math.abs(den) < 1e-9) return;
+    const tt = ((l.o[0] - o[0]) * l.n[0] + (l.o[1] - o[1]) * l.n[1] + (l.o[2] - o[2]) * l.n[2]) / den;
+    if (!(tt > 0) || tt >= tb) return;
+    if (lidWithin(l)(o[0] + tt * d[0], o[1] + tt * d[1], o[2] + tt * d[2])) { best = i; tb = tt; }
+  });
+  return best;
 }
 
 /** A test of the points of a lid's plane: inside its loop grown by `grow` (even-odd rule in the plane). */
