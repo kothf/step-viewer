@@ -93,7 +93,7 @@ export class FlowClient {
   }
 
   /** The last finished solve the worker still holds the fields of: its id, the fluid's box (mm) and the plots' scale. */
-  solved: { id: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number } } | null = null;
+  solved: { id: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number; tmin?: number; tmax?: number } } | null = null;
   private plots = new Map<number, { resolve: (m: FlowReply) => void; reject: (e: Error) => void }>();
   private dropPlots() { for (const p of this.plots.values()) p.reject(new Error(FLOW_NO_SOLUTION)); this.plots.clear(); }
   private plot(q: { type: "slice"; axis: number; at: number; n?: number; win?: { lo: [number, number]; hi: [number, number] } } | { type: "streams"; seeds: Float32Array; within?: { lo: number[]; hi: number[] } } | { type: "surface"; pos: Float32Array; nrm: Float32Array }): Promise<FlowReply> {

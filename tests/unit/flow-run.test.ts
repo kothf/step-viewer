@@ -78,3 +78,26 @@ test("water near Reynolds 2,000 on cube cells settles (it went to infinity with 
   assert.ok(res.drop! > fd && res.drop! < 8 * fd, `drop ${res.drop} against ${fd}`);
   assert.ok(res.maxSpeed > U2 && res.maxSpeed < 1.6 * U2);
 });
+
+test("heat in the flow: the walls' watts warm the water by P / (ρ cp Q); walls held warm give what the flow carries off", () => {
+  const ops: RunOpening[] = [{ type: "flow", value: Q }, { type: "pressure", value: 0 }], cp = 4182, k = 0.598;
+  const P = 0.5, a = runFlow({ ...base, openings: ops, heat: { cp, k, inlet: 20, walls: { kind: "power", P } } });
+  const rise = P / (rho * cp * Q);
+  console.log(`heated tube: out ${a.openings[1].t?.toFixed(3)} °C (20 + ${rise.toFixed(3)}), walls ${a.heat?.walls.toFixed(4)} W, carried ${a.heat?.carried.toFixed(4)} W, ${a.heat?.tmin.toFixed(2)} to ${a.heat?.tmax.toFixed(2)} °C, ${a.iterations} iterations`);
+  assert.ok(a.converged && a.heat);
+  assert.ok(Math.abs(a.heat.walls / P - 1) < 1e-9 && Math.abs(a.heat.carried / P - 1) < 0.01, JSON.stringify(a.heat));
+  assert.ok(Math.abs(a.openings[0].t! - 20) < 1e-9 && Math.abs((a.openings[1].t! - 20) / rise - 1) < 0.01);
+  assert.ok(a.heat.tmin > 19.99 && a.heat.tmax > 20 + rise);
+  const b = runFlow({ ...base, openings: ops, heat: { cp, k, inlet: 20, walls: { kind: "temp", T: 60 } } });
+  console.log(`warm walls: ${b.heat?.tmin} to ${b.heat?.tmax}, out ${b.openings[1].t?.toFixed(2)} °C, walls ${b.heat?.walls.toFixed(3)} W, carried ${b.heat?.carried.toFixed(3)} W`);
+  assert.ok(b.converged && b.heat && b.heat.walls > 0 && Math.abs(b.heat.carried / b.heat.walls - 1) < 0.01);
+  // Graetz: Nu about 5.9 over this length, so the water leaves at 60 − 40·exp(−Nu k π L / (ρ cp Q)) = 34.5 °C
+  assert.ok(Math.abs(b.openings[1].t! - 34.5) < 1 && b.heat.tmax <= 60.001 && b.heat.tmin > 19.4, `${b.heat.tmin} to ${b.heat.tmax}`);
+  // forty times the flow (Reynolds 2,000): the water never gets warmer than the walls (cut cells read 61.9 °C)
+  const f = runFlow({ ...base, openings: [{ type: "flow", value: 40 * Q }, { type: "pressure", value: 0 }], heat: { cp, k, inlet: 20, walls: { kind: "temp", T: 60 } } });
+  console.log(`warm walls, fast: ${f.heat?.tmin} to ${f.heat?.tmax}, walls ${f.heat?.walls.toFixed(2)} W, carried ${f.heat?.carried.toFixed(2)} W, ${f.iterations} iterations`);
+  assert.ok(f.heat && f.heat.tmax <= 60.001 && f.heat.tmin > 19.99 && Math.abs(f.heat.carried / f.heat.walls - 1) < 0.02, JSON.stringify(f.heat));
+  // the same flow drawn out of the outlet (a given outflow) instead: the fluid leaves with its own temperature
+  const c = runFlow({ ...base, openings: [{ type: "pressure", value: 0 }, { type: "flow", out: true, value: Q }], heat: { cp, k, inlet: 20, walls: { kind: "power", P } } });
+  assert.ok(c.converged && Math.abs((c.openings[1].t! - 20) / rise - 1) < 0.02, `drawn out at ${c.openings[1].t}`);
+});

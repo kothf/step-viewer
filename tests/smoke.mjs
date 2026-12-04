@@ -20892,6 +20892,23 @@ try {
     await fp.waitForFunction(() => window.__sv.sim.state().flow.plot.shown.length === 2, null, { timeout: 30000 });
     const back = await plotOf();
     check(hid.inScene === 0 && !hid.legend && back.inScene === 2 && back.legend, `flow 1.817: × hides the plots and Results on the bar brings them back (${JSON.stringify({ hid: hid.shown, back: back.shown })})`);
+    // flow 1.829: heat in the flow: walls held at 60 °C warm the water; what the walls give is what the flow carries out.
+    await fp.evaluate(() => document.querySelector('#sim-tree [data-k="fheat"]').scrollIntoView({ block: "center" }));
+    await fp.check('#sim-tree [data-k="fheat"]');
+    await fp.waitForSelector('#sim-tree [data-k="fwalls"]');
+    await fp.selectOption('#sim-tree [data-k="fwalls"]', "temp");
+    await fp.waitForSelector('#sim-tree [data-k="fwallv"]');
+    const heatSet = (await flow()).heat;
+    await simCmd(fp, "solve");
+    await fp.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && ((f.result && !f.result.stale) || f.error); }, null, { timeout: 300000 });
+    await fp.waitForTimeout(300);
+    const hres = await fp.evaluate(() => { const f = window.__sv.sim.state().flow; return { heat: f.result?.heat ?? null, error: f.error, w: document.querySelector('#sim-tree [data-v="fheatw"]')?.textContent ?? "", range: document.querySelector('#sim-tree [data-v="ftrange"]')?.textContent ?? "", kinds: [...(document.querySelector('#sim-legend [data-k="fkind"]')?.options ?? [])].map(o => o.value) }; });
+    check(heatSet?.on && heatSet.walls === "temp" && heatSet.value === 60 && !!hres.heat && hres.heat.walls > 0 && Math.abs(hres.heat.walls - hres.heat.carried) < 0.08 * hres.heat.walls && hres.heat.tmin > 19.9 && hres.heat.tmax < 60.1 && /W/.test(hres.w) && /°C/.test(hres.range) && hres.kinds.includes("t"),
+      `flow 1.829: with Heat on and the walls at 60 °C the solve gives the heat the walls pass to the water, carried out by the flow, and a Temperature plot (${JSON.stringify({ heatSet, hres })})`);
+    await fp.keyboard.press("Escape");
+    await fp.mouse.move(700, 450);
+    for (let k = 0; k < 3 && (await flow()).heat?.on; k++) { await fp.keyboard.press("Control+z"); await fp.waitForTimeout(300); }
+    await fp.waitForFunction(() => !window.__sv.sim.state().flow.heat?.on, null, { timeout: 10000 });
     await fp.keyboard.press("Control+z");
     await fp.waitForFunction(() => window.__sv.sim.state().flow.openings.length === 1);
     const again = await checked();
@@ -20937,7 +20954,7 @@ try {
     check(!farHover && /Click an opening/.test(far.toast) && !far.panel && far.n === 1, `flow 1.822: a click on the outside wall, away from any hole, makes no opening and says what to click (${JSON.stringify({ farHover, far })})`);
     await ctx.close();
   }
-  if (inShard(4)) {
+  if (inShard(1)) {
     // flow 1.819: a wind tunnel study: wind, ground, the tunnel box drawn, Solve, forces table, plots around the model.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const wp = await ctx.newPage();

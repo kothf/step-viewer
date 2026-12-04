@@ -193,7 +193,8 @@ test("turbulent channel at Re 50,000 (k-ω SST, wall cells in the log layer): fr
 });
 
 test("laminar pipe cut out of the grid (Re 100): friction within 1 % of 64/Re", () => {
-  const Re = 100, nr = 8, { pb, L } = pipeProblem(Re, nr, 0, 20, 4);
+  // 12 cells per radius: −0.6 % (8: −1.9 %, 16: −0.1 %; second order, with the exact cut cells of 1.827.0)
+  const Re = 100, nr = 12, { pb, L } = pipeProblem(Re, nr, 0, 20, 4);
   delete pb.turbulence;
   const r = solveFlow(pb, { iterations: 600, tol: 1e-7 });
   assert.ok(r.converged, "converged");

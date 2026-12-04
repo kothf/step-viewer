@@ -52,12 +52,12 @@ export const GRAD_SET = op("fgradset", 4, (A, ip, _fp, lo, hi) => {
 /**
  * Momentum, per face: the two matrix entries and what the face adds to its owner's right-hand side (E, per
  * component; the neighbour takes the opposite). Arrays: fo, fn, fa, fA, fd, fw, fro, frn, fskew, fso, fsn, flux,
- * muF, aN, U0..2, gu0..2, E0..2. Whole numbers: limit, sst. Reals: blend, mu.
+ * muF, aN, U0..2, gu0..2, E0..2, gs0..2 (the slopes the turbulent stress takes). Whole numbers: limit, sst. Reals: blend, mu.
  */
-export const MOM_FACE = op("fmomface", 23, (A, ip, fp, lo, hi) => {
+export const MOM_FACE = op("fmomface", 26, (A, ip, fp, lo, hi) => {
   const fo = A[ip[0]], fn = A[ip[1]], fa = A[ip[2]], fA = A[ip[3]], fd = A[ip[4]], fw = A[ip[5]], fro = A[ip[6]], frn = A[ip[7]], fskew = A[ip[8]];
   const fso = A[ip[9]], fsn = A[ip[10]], flux = A[ip[11]], muF = A[ip[12]], aN = A[ip[13]];
-  const limit = ip[23], sst = ip[24], blend = fp[0], mu = fp[1];
+  const limit = ip[26], sst = ip[27], blend = fp[0], mu = fp[1];
   for (let f = lo; f < hi; f++) {
     const o = fo[f], n = fn[f], a = fa[f], F = flux[f], D = muF[f] * fA[f] / fd[f];
     aN[fso[f]] = D + Math.max(-F, 0);
@@ -74,7 +74,7 @@ export const MOM_FACE = op("fmomface", 23, (A, ip, fp, lo, hi) => {
       }
       if (sst) {
         // The other half of the turbulent stress, μt ∂u_a/∂x_q through a face along a.
-        const ga = A[ip[17 + a]];
+        const ga = A[ip[23 + a]];
         e += mt * (w * ga[3 * o + q] + (1 - w) * ga[3 * n + q]);
       }
       if (sk) {

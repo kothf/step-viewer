@@ -118,3 +118,42 @@ export function boxTris(lo: number[], hi: number[]): Float64Array {
   for (const [a, b, c, d] of [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]) t.push(...P(a), ...P(b), ...P(c), ...P(a), ...P(c), ...P(d));
   return Float64Array.from(t);
 }
+
+/**
+ * Heated square cavity of de Vahl Davis (1983): air (Pr 0.71) between a warm wall (low x, T = 1) and a cool one
+ * (high x, T = 0), floor and ceiling insulated, gravity along −y. Side 1, ρ = cp = β = g = ΔT = 1, so
+ * ν = √(Pr / Ra) and the conductivity ν / Pr. `nu(r)` = the mean Nusselt number of the warm and the cool wall.
+ */
+export function heatedCavityProblem(Ra: number, n: number, level = 0, Pr = 0.71) {
+  const h = 1 / n, nu = Math.sqrt(Pr / Ra), k = nu / Pr;
+  const mesh = buildMesh({ n: [n, n, 1], h: [h, h, h], o: [0, 0, 0] }, { fluid: () => true, wallLevel: level });
+  const pb: FlowProblem = { mesh, rho: 1, mu: nu, bc: [WALL, WALL, WALL, WALL, EMPTY, EMPTY],
+    heat: { cp: 1, k, t0: 0.5, beta: 1, g: [0, -1, 0], bc: [{ kind: "temp", T: 1 }, { kind: "temp", T: 0 }] } };
+  return { pb, k, depth: h, nusselt: (patch: Float64Array) => [patch[0] / (k * h), -patch[1] / (k * h)] as const };
+}
+
+/** Outline of a NACA four-digit profile ("2412"): `n` points per side as [x, z] over a unit chord, from the trailing edge over the top to the nose and back underneath; the trailing edge is closed. */
+export function nacaOutline(code: string, n = 80): [number, number][] {
+  const m = Number(code[0]) / 100, p = Number(code[1]) / 10, t = Number(code.slice(2)) / 100;
+  const up: [number, number][] = [], dn: [number, number][] = [];
+  for (let i = 0; i <= n; i++) {
+    const x = 0.5 * (1 - Math.cos(Math.PI * i / n));
+    const yt = 5 * t * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1036 * x ** 4);
+    let yc = 0, dy = 0;
+    if (m > 0) { if (x < p) { yc = m / (p * p) * (2 * p * x - x * x); dy = 2 * m / (p * p) * (p - x); } else { yc = m / ((1 - p) ** 2) * (1 - 2 * p + 2 * p * x - x * x); dy = 2 * m / ((1 - p) ** 2) * (p - x); } }
+    const th = Math.atan(dy);
+    up.push([x - yt * Math.sin(th), yc + yt * Math.cos(th)]); dn.push([x + yt * Math.sin(th), yc - yt * Math.cos(th)]);
+  }
+  // top from the trailing edge to the nose (n + 1 points), then underneath back to just before the trailing edge
+  return [...up.reverse(), ...dn.slice(1, n)];
+}
+
+/** A straight wing of a NACA four-digit profile as triangles: chord (mm) along X from 0, thickness along Z, span (mm) along Y about 0. */
+export function nacaWing(code: string, chord: number, span: number, n = 80): Float64Array {
+  const o = nacaOutline(code, n), N = o.length, T: number[] = [], y0 = -span / 2, y1 = span / 2;
+  const P = (i: number, y: number) => [o[i % N][0] * chord, y, o[i % N][1] * chord];
+  for (let i = 0; i < N; i++) T.push(...P(i, y0), ...P(i + 1, y0), ...P(i + 1, y1), ...P(i, y0), ...P(i + 1, y1), ...P(i, y1));
+  // the ends: strips between the top and the bottom of the outline (point i on the top faces point N - i underneath)
+  for (const y of [y0, y1]) for (let i = 0; i < n; i++) { const a = i, b = i + 1, c = (N - 1 - i) % N, d = (N - i) % N; T.push(...P(a, y), ...P(b, y), ...P(d, y)); if (c !== b) T.push(...P(b, y), ...P(c, y), ...P(d, y)); }
+  return Float64Array.from(T);
+}

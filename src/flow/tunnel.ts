@@ -34,6 +34,12 @@ export interface TunnelSetup {
    */
   symmetry?: { axis: number; at: number };
   /**
+   * A wing section: the model runs from wall to wall along this axis (neither the wind's nor up's) and the flow is
+   * solved in one layer of cells across it, so nothing flows around the model's ends. Forces are those on the
+   * layer, the reference area its thickness times the length along the wind.
+   */
+  span?: number;
+  /**
    * The wind turned off its axis (FR-FTUN-001), degrees: `attack` towards up (the wind comes from below the nose),
    * `slip` towards up × wind (it comes from the side). The tunnel's box stays along the axes: the wind then also
    * enters and leaves through its side faces. No angle of attack over a ground.
@@ -104,10 +110,17 @@ export function clipTris(tris: Float64Array, axis: number, at: number): Float64A
 export const defaultUp = (wind: AxisDir): AxisDir => ({ axis: wind.axis === 2 ? 1 : 2, sign: 1 });
 
 /** The tunnel's box around a model's box (any length unit): each face's distance from the model in model lengths. */
+/** The model's largest size; of a wing section, across the span left out. */
+export function modelLength(lo: readonly number[], hi: readonly number[], span?: number): number {
+  return Math.max(...[0, 1, 2].filter(a => a !== span).map(a => hi[a] - lo[a]));
+}
+
 export function tunnelBox(lo: readonly number[], hi: readonly number[], s: TunnelSetup): { lo: [number, number, number]; hi: [number, number, number]; length: number } {
-  const L = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const L = modelLength(lo, hi, s.span);
   const blo: [number, number, number] = [0, 0, 0], bhi: [number, number, number] = [0, 0, 0];
   for (let a = 0; a < 3; a++) {
+    // a wing section: the layer lies at the middle of the span (the grid gives it its thickness)
+    if (a === s.span) { blo[a] = bhi[a] = 0.5 * (lo[a] + hi[a]); continue; }
     let below = s.size.side, above = s.size.side;
     if (a === s.wind.axis) { below = s.wind.sign > 0 ? s.size.ahead : s.size.behind; above = s.wind.sign > 0 ? s.size.behind : s.size.ahead; }
     else if (a === s.up.axis) {
@@ -204,7 +217,7 @@ export interface TunnelInput extends TunnelSetup {
   /** The model's bodies (triangles in mm): with two or more the forces are also given for each. */
   bodies?: { name: string; tris: Float64Array }[];
   /** Grid choices in place of the tunnel's own (benches): splits from the root cells to the surface, cells kept at each size beside a wall, the near box's margin and the wake's length in model lengths, samples per cell direction. */
-  grid?: { splits?: number; buffer?: number; near?: number; wake?: number; k?: number };
+  grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number };
 }
 
 /** Cells at the model's surface across its largest size, per grid level. */
@@ -220,9 +233,27 @@ export const RE_STEADY = 200;
 /** `FlowSettings.inertia` of a flow that sheds or is turbulent: coarse grids ran away without it. */
 export const TUNNEL_INERTIA = 0.05;
 /** When a try runs away (the residual `RUNAWAY_FACTOR` times its start after `RUNAWAY_AFTER` iterations): the second-order share of convection of the second try, the damping of the third (first-order). */
+/** Velocity under-relaxation of a turbulent tunnel run (thin wings at Re 1e6 did not settle with the solver's usual one). */
+/** The oncoming air of a tunnel: turbulence intensity and eddy viscosity over the air's own. A pipe's defaults (5 %,
+ * 10) made the air around a wing ten to twenty times as viscous as it is, and its boundary layer several times too thick. */
+export const TUNNEL_INTENSITY = 0.01, TUNNEL_RATIO = 1;
+export const TUNNEL_ALPHA_U = 0.5, TUNNEL_SLIVER = 0.5;
 export const RETRY_BLEND = 0.5, TUNNEL_INERTIA_STRONG = 0.2, RUNAWAY_FACTOR = 10, RUNAWAY_AFTER = 20;
 /** Forces are read every so many iterations; the last `FORCE_KEEP` readings make the mean of a flow that does not settle. */
 export const FORCE_EVERY = 5, FORCE_KEEP = 40;
+/** A solve ends when its residual is under the tolerance and the force over the kept readings moves less than
+ * `FORCE_STEADY` of its size (damping makes residuals small long before the wake and the lift have built up), or,
+ * for a flow that keeps swinging, when the mean of the later half of the readings is within `FORCE_STEADY_MEAN`
+ * of the earlier half's. */
+export const FORCE_STEADY = 2e-3, FORCE_STEADY_MEAN = 5e-4;
+/** Whether the force of the kept readings has stopped moving: the means of their two halves within `rel` of its size. */
+export function forcesSteady(seen: readonly WallLoads[], rel: number): boolean {
+  if (seen.length < FORCE_KEEP) return false;
+  const h = seen.length >> 1, a = [0, 0, 0], b = [0, 0, 0];
+  seen.forEach((x, i) => { const t = i < h ? a : b, n = i < h ? h : seen.length - h; for (let q = 0; q < 3; q++) t[q] += (x.pressure[q] + x.friction[q]) / n; });
+  const size = Math.hypot(...b), d = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  return size > 0 && d <= rel * size;
+}
 
 export interface TunnelResult {
   /** Force of the air on the model in model axes (N), its pressure and friction parts, the moment about `about` (N·m). */
@@ -299,11 +330,13 @@ export function wallOwners(g: FlowMesh, bodies: { tris: Float64Array }[]): Int32
 const worst = (r: FlowResiduals) => Math.max(r.u, r.v, r.w, r.mass);
 
 /** The tunnel's grid around a model (metres): root cells of `h × 2^splits`, split down to `h` at the model, one size coarser in its wake. */
-export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" | "up" | "ground" | "size" | "grid" | "symmetry" | "angle">, h: number, splits = inp.grid?.splits ?? TUNNEL_SPLITS): { mesh: FlowMesh; box: { lo: [number, number, number]; hi: [number, number, number] } } {
+export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" | "up" | "ground" | "size" | "grid" | "symmetry" | "angle" | "span">, h: number, splits = inp.grid?.splits ?? TUNNEL_SPLITS): { mesh: FlowMesh; box: { lo: [number, number, number]; hi: [number, number, number] } } {
   const mm = 1e-3, G = inp.grid ?? {}, body = new MeshBody(inp.tris), tb = tunnelBox(inp.lo, inp.hi, inp), H = h * (1 << splits);
   const n: [number, number, number] = [0, 0, 0], o: [number, number, number] = [0, 0, 0], top: [number, number, number] = [0, 0, 0];
   for (let a = 0; a < 3; a++) {
     const lo = tb.lo[a] * mm, hi = tb.hi[a] * mm;
+    // one layer of root cells across a wing section's span: cells are never split along it
+    if (a === inp.span) { n[a] = 1; o[a] = lo - H / 2; top[a] = o[a] + H; continue; }
     n[a] = Math.max(2, Math.ceil((hi - lo) / H));
     // the ground stays where it is; other faces move out to whole cells, a little off the model's planes
     const grounded = inp.ground !== "none" && a === inp.up.axis;
@@ -315,12 +348,13 @@ export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" 
   // its wake, two lengths long, cells stay one size above the surface cells
   const L = tb.length * mm, wlo = [0, 0, 0], whi = [0, 0, 0], wd = windAxes(inp).wind, wake = G.wake ?? 2, near = G.near ?? 0.75;
   for (let a = 0; a < 3; a++) {
+    if (a === inp.span) { wlo[a] = -Infinity; whi[a] = Infinity; continue; }
     wlo[a] = inp.lo[a] * mm - near * L; whi[a] = inp.hi[a] * mm + near * L;
     // the wake runs with the wind, also sideways when the wind blows at an angle
     if (wd[a] > 0) whi[a] = Math.max(whi[a], inp.hi[a] * mm + wake * L * wd[a]); else if (wd[a] < 0) wlo[a] = Math.min(wlo[a], inp.lo[a] * mm + wake * L * wd[a]);
   }
   const mesh = buildMesh({ n, h: [H, H, H], o }, {
-    fluid: (x, y, z) => !body.inside(x / mm, y / mm, z / mm), outside: true, wallLevel: splits, maxLevel: splits, buffer: G.buffer ?? 2, k: G.k ?? 6,
+    fluid: (x, y, z) => !body.inside(x / mm, y / mm, z / mm), outside: true, cut: (lo, hi) => body.hint(lo.map(v => v / mm), hi.map(v => v / mm)) !== null, wallLevel: splits + (G.wall ?? 0), maxLevel: splits + (G.wall ?? 0), buffer: G.buffer ?? 2, k: G.k ?? 6,
     refine: (x, y, z, _s, level) => level < splits - 1 && x > wlo[0] && x < whi[0] && y > wlo[1] && y < whi[1] && z > wlo[2] && z < whi[2],
   });
   return { mesh, box: { lo: [o[0] / mm, o[1] / mm, o[2] / mm], hi: [top[0] / mm, top[1] / mm, top[2] / mm] } };
@@ -335,9 +369,9 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   if (angleProblem(inp)) throw new Error("E-FL-ANGLE");
   if (symmetryProblem(inp, inp.lo, inp.hi)) throw new Error("E-FL-SYMMETRY");
   on({ stage: "grid" });
-  const L = Math.max(inp.hi[0] - inp.lo[0], inp.hi[1] - inp.lo[1], inp.hi[2] - inp.lo[2]) * mm;
+  const L = modelLength(inp.lo, inp.hi, inp.span) * mm;
   const cap = inp.maxCells ?? TUNNEL_MAX_CELLS;
-  let h = L / TUNNEL_CELLS[Math.max(0, Math.min(6, Math.round(inp.level) - 1))];
+  let h = L / (inp.grid?.cells ?? TUNNEL_CELLS[Math.max(0, Math.min(6, Math.round(inp.level) - 1))]);
   let made = tunnelMesh(inp, h);
   for (let k = 0; k < 4 && made.mesh.nc > cap; k++) { h *= Math.cbrt(made.mesh.nc / cap) * 1.05; made = tunnelMesh(inp, h); }
   const g = made.mesh;
@@ -358,11 +392,12 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   }
   // with a symmetry plane: the shadow of the half that is solved, twice (so a model drawn as its half counts right)
   const sym = inp.symmetry, shadow = windShadow(sym ? clipTris(inp.tris, sym.axis, sym.at) : inp.tris, inp), frontal = (sym ? 2 : 1) * shadow.area * mm * mm;
-  const area = inp.area ?? frontal, length = inp.length ?? shadow.length * mm;
+  const length = inp.length ?? shadow.length * mm;
+  const area = inp.area ?? (inp.span === undefined ? frontal : length * (made.box.hi[inp.span] - made.box.lo[inp.span]) * mm);
   const re = rho * speed * length / mu, turbulent = re > RE_TUNNEL_TURBULENT;
   const tol = inp.tol ?? TUNNEL_TOL, of = inp.iterations ?? TUNNEL_ITERATIONS, history: number[] = [];
   let first = 0;
-  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed } : undefined };
+  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO } : undefined };
   // above this Reynolds number a wake sheds and nothing is steady: the probe wall shear (more accurate in creeping
   // and slow flow) would run away there, and the forces are read as a mean over the last iterations
   const probe = !turbulent && re < RE_STEADY;
@@ -386,17 +421,19 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   // a tight tunnel or a coarse grid can run away with the usual damping: the residual climbs instead of falling.
   // Such a run is stopped early and made again with half of the convection first-order (more numerical diffusion,
   // which holds it), and if that runs away too, all first-order with stronger damping
+  let steady = false;
   const attempt = (inertia: number, blend: number | undefined, last: boolean) => {
-    history.length = 0; seen.length = 0; seenAt.length = 0; seenParts.length = 0; first = 0;
+    steady = false; history.length = 0; seen.length = 0; seenAt.length = 0; seenParts.length = 0; first = 0;
     let away = false;
     const r = solveFlow(pb, {
-      iterations: of, tol, probe, inertia, ...(blend === undefined ? {} : { blend }), ...inp.tune,
+      iterations: of, tol: turbulent ? 0 : tol, probe, inertia, ...(turbulent ? { alphaU: TUNNEL_ALPHA_U, sliver: TUNNEL_SLIVER } : {}), ...(blend === undefined ? {} : { blend }), ...inp.tune,
       onIteration: (it, r, now) => {
         const w = worst(r);
         history.push(w);
         if (it < 3) first = Math.max(first, w);
         if (!last && (!Number.isFinite(w) || (it >= RUNAWAY_AFTER && w > RUNAWAY_FACTOR * first))) { away = true; return false; }
         if (it % FORCE_EVERY === FORCE_EVERY - 1) { const x = read(now); seen.push(x.all); seenParts.push(x.parts); seenAt.push(it + 1); if (seen.length > FORCE_KEEP) { seen.shift(); seenAt.shift(); seenParts.shift(); } }
+        if (turbulent && it % FORCE_EVERY === FORCE_EVERY - 1 && forcesSteady(seen, w < tol ? FORCE_STEADY : FORCE_STEADY_MEAN)) { steady = w < tol; return false; }
         const done = first > tol && w > 0 ? Math.max(0, Math.min(1, Math.log(first / w) / Math.log(first / tol))) : 0;
         return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done });
       },
@@ -407,12 +444,13 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   if (run.away) { retried = 1; run = attempt(probe ? 0 : TUNNEL_INERTIA, RETRY_BLEND, false); }
   if (run.away) { retried = 2; run = attempt(TUNNEL_INERTIA_STRONG, 0, true); }
   const s = run.r;
-  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, rho: inp.rho, muW: s.muW });
+  if (!turbulent) steady = s.converged;
+  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, rho: inp.rho, muW: s.muW, mut: s.mut, k: s.k });
   const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const sum3 = (a: readonly number[], b: readonly number[]): [number, number, number] => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
   const end = read(s);
   let l = end.all, lp = end.parts, swing = 0, averaged = 0;
-  if (!s.converged && seen.length >= 4) {
+  if (!steady && seen.length >= 4) {
     // not settled to the tolerance: the mean over the last readings, and how far the drag swings about it
     const mean: WallLoads = { pressure: [0, 0, 0], friction: [0, 0, 0], moment: [0, 0, 0] };
     let dlo = Infinity, dhi = -Infinity;
@@ -461,6 +499,6 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
     cd: drag / qa, cl: lift / qa, cs: sideF / qa, cm: [dot(l.moment, wind) / (qa * length), dot(l.moment, up) / (qa * length), dot(l.moment, side) / (qa * length)],
     cdPressure: dot(l.pressure, wind) / qa, cdFriction: dot(l.friction, wind) / qa,
     area, length, frontal, q, re, turbulent, blockage: section > 0 ? frontal / (sym ? 2 : 1) / section : 0, half: !!sym, box: made.box, pockets: g.pockets ?? 0,
-    ...(bodies ? { bodies } : {}), maxSpeed, cells: g.nc, h, iterations: s.iterations, converged: s.converged, averaged, cdSwing: swing / qa, retried, history, ms: performance.now() - t0,
+    ...(bodies ? { bodies } : {}), maxSpeed, cells: g.nc, h, iterations: s.iterations, converged: steady, averaged, cdSwing: swing / qa, retried, history, ms: performance.now() - t0,
   };
 }

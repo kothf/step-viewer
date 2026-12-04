@@ -3,19 +3,19 @@
 import { ANGLE_LIMIT, windAxes, type AxisDir, type Ground, type TunnelSize } from "./tunnel";
 
 /** A fluid as the solver needs it: density kg/m³ and dynamic viscosity Pa·s, at 20 °C and 101.325 kPa. */
-export interface FluidRef { name: string; rho: number; mu: number; gas?: boolean; custom?: boolean }
+export interface FluidRef { name: string; rho: number; mu: number; gas?: boolean; custom?: boolean; /** Specific heat J/(kg·K), conductivity W/(m·K), thermal expansion 1/K (heat in the flow). */ cp?: number; k?: number; beta?: number }
 
 /** The fluids offered (FR-FMAT-001). Values at 20 °C from common engineering tables. */
 export const FLUIDS: readonly FluidRef[] = [
-  { name: "Air", rho: 1.204, mu: 1.825e-5, gas: true },
-  { name: "Water", rho: 998.2, mu: 1.002e-3 },
-  { name: "Sea water", rho: 1025, mu: 1.08e-3 },
-  { name: "Ethylene glycol 50 %", rho: 1071, mu: 4.0e-3 },
-  { name: "Engine oil SAE 30", rho: 880, mu: 0.29 },
-  { name: "Hydraulic oil ISO VG 32", rho: 870, mu: 0.074 },
-  { name: "Hydraulic oil ISO VG 46", rho: 875, mu: 0.114 },
-  { name: "Nitrogen", rho: 1.165, mu: 1.76e-5, gas: true },
-  { name: "Helium", rho: 0.1664, mu: 1.96e-5, gas: true },
+  { name: "Air", rho: 1.204, mu: 1.825e-5, gas: true, cp: 1006, k: 0.0257, beta: 3.41e-3 },
+  { name: "Water", rho: 998.2, mu: 1.002e-3, cp: 4182, k: 0.598, beta: 2.07e-4 },
+  { name: "Sea water", rho: 1025, mu: 1.08e-3, cp: 3993, k: 0.596, beta: 2.6e-4 },
+  { name: "Ethylene glycol 50 %", rho: 1071, mu: 4.0e-3, cp: 3280, k: 0.39, beta: 5.0e-4 },
+  { name: "Engine oil SAE 30", rho: 880, mu: 0.29, cp: 1900, k: 0.145, beta: 7.0e-4 },
+  { name: "Hydraulic oil ISO VG 32", rho: 870, mu: 0.074, cp: 1880, k: 0.13, beta: 7.0e-4 },
+  { name: "Hydraulic oil ISO VG 46", rho: 875, mu: 0.114, cp: 1880, k: 0.13, beta: 7.0e-4 },
+  { name: "Nitrogen", rho: 1.165, mu: 1.76e-5, gas: true, cp: 1040, k: 0.0256, beta: 3.41e-3 },
+  { name: "Helium", rho: 0.1664, mu: 1.96e-5, gas: true, cp: 5193, k: 0.150, beta: 3.41e-3 },
 ];
 
 /** `flow` = volume flow m³/s, `velocity` = mean speed square to the opening m/s, `pressure` = static gauge pressure Pa. */
@@ -183,6 +183,44 @@ export interface FlowSetup {
   /** Grid level 1..7 (FR-FSOL-001). */
   level: number;
   tunnel?: TunnelStudy;
+  /** Heat in the flow (internal flow). */
+  heat?: FlowHeatSetup;
+}
+
+/** What the walls of the model do to the fluid's heat. */
+export type WallHeat = "none" | "temp" | "power" | "flux";
+/** Heat in the flow of a study: temperatures in °C. */
+export interface FlowHeatSetup {
+  on: boolean;
+  /** Temperature of the fluid that comes in. */
+  inlet: number;
+  /** All walls: insulated, held at `value` °C, giving `value` W in all, or `value` W/m². */
+  walls: WallHeat; value: number;
+  /** Warm fluid rises: the way gravity pulls. */
+  down?: AxisDir;
+}
+export const DEFAULT_HEAT: FlowHeatSetup = { on: true, inlet: 20, walls: "temp", value: 60 };
+export const WALL_HEAT_DEFAULT: Record<WallHeat, number> = { none: 0, temp: 60, power: 10, flux: 500 };
+/** Thermal properties of a fluid: its own, the library's by name, else air's for a gas (or anything lighter than 50 kg/m³) and water's. */
+export function heatProps(f: FluidRef): { cp: number; k: number; beta: number } {
+  const lib = FLUIDS.find(x => x.name === f.name), like = lib ?? (f.gas || f.rho < 50 ? FLUIDS[0] : FLUIDS[1]);
+  return { cp: f.cp ?? like.cp!, k: f.k ?? like.k!, beta: f.beta ?? like.beta! };
+}
+/** A temperature as typed: "60", "60 °C", "140 F", "333 K" → °C; null = not a temperature. */
+export function parseTemp(text: string): number | null {
+  const m = /^\s*([-+]?\d+(?:[.,]\d+)?)\s*(°?\s*[cCсС]|°?\s*[fF]|[kKкК])?\s*$/.exec(text);
+  if (!m) return null;
+  const v = Number(m[1].replace(",", ".")), u = (m[2] ?? "c").replace(/[°\s]/g, "").toLowerCase();
+  const c = u === "f" ? (v - 32) / 1.8 : u === "k" || u === "к" ? v - 273.15 : v;
+  return c >= -273.15 && c < 5000 ? c : null;
+}
+/** Watts as typed: "10", "10 W", "1.5 kW" → W; with `area` "500 W/m²", "0.05 W/cm²" → W/m². */
+export function parsePower(text: string, area = false): number | null {
+  const m = /^\s*([-+]?\d+(?:[.,]\d+)?)\s*(.*?)\s*$/.exec(text);
+  if (!m) return null;
+  const v = Number(m[1].replace(",", ".")), u = m[2].toLowerCase().replace(/\s/g, "").replace("²", "2").replace("вт", "w").replace("к", "k").replace("м", "m").replace("с", "c");
+  const units: Record<string, number> = area ? { "": 1, "w/m2": 1, "kw/m2": 1e3, "w/cm2": 1e4, "w/mm2": 1e6 } : { "": 1, w: 1, kw: 1e3, mw: 1e-3 };
+  return u in units ? v * units[u] : null;
 }
 
 export const DEFAULT_LEVEL = 4;

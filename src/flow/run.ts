@@ -5,6 +5,7 @@
 import type { LidLoop } from "./lids";
 import { modelRegion } from "./region";
 import type { FlowSolution } from "./plots";
+import type { FlowHeat, HeatBc } from "./energy";
 import { solveFlow, type FlowBc, type FlowResiduals, type FlowSettings } from "./solve";
 import { reynolds, type OpeningType } from "./study";
 
@@ -24,6 +25,24 @@ export interface FlowRunInput {
   iterations?: number; tol?: number;
   /** Solver settings in place of the study's own (benches). */
   tune?: Partial<FlowSettings>;
+  /** Heat in the flow: fluid properties (SI), the temperature of what comes in (°C), what all walls do, gravity (m/s²) for buoyancy. */
+  heat?: RunHeat;
+}
+
+export interface RunHeat {
+  cp: number; k: number; inlet: number;
+  walls?: { kind: "temp"; T: number } | { kind: "flux"; q: number } | { kind: "power"; P: number };
+  beta?: number; g?: readonly [number, number, number];
+}
+
+/** Heat results of a run: temperatures in °C, heat in W. */
+export interface RunHeatResult {
+  /** Lowest, highest (cells at least a quarter full) and volume mean temperature of the fluid. */
+  tmin: number; tmax: number; tmean: number;
+  /** Heat the walls give the fluid, and what the flow carries out less what it brings in. */
+  walls: number; carried: number;
+  /** Area of the walls on the grid, m². */
+  wallArea: number;
 }
 
 /** Root cells across the smallest opening per grid level (cells at walls are half that size). */
@@ -45,6 +64,8 @@ export interface OpeningFlow {
   p: number; v: number;
   /** The opening's area on the grid, m². */
   area: number;
+  /** Flow-weighted mean temperature of the fluid passing it, °C (heat in the flow). */
+  t?: number;
 }
 
 export interface FlowRunResult {
@@ -62,13 +83,14 @@ export interface FlowRunResult {
   /** Largest scaled residual after each iteration. */
   history: number[];
   ms: number;
+  heat?: RunHeatResult;
 }
 
 export type FlowProgress =
   | { stage: "grid" }
   | { stage: "solve"; cells: number; turbulent: boolean; iteration: number; of: number; residual: number; /** 0..1 on the way to the tolerance. */ done: number };
 
-const worst = (r: FlowResiduals) => Math.max(r.u, r.v, r.w, r.mass);
+const worst = (r: FlowResiduals) => Math.max(r.u, r.v, r.w, r.mass, r.t ?? 0);
 
 /** The speed a flow or velocity opening sets, from its value and its area (m²). */
 export const openingSpeed = (o: RunOpening, area: number) => o.type === "flow" ? o.value / area : o.type === "velocity" ? o.value : 0;
@@ -124,7 +146,17 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   const turbulent = re > RE_TURBULENT;
   const tol = inp.tol ?? RUN_TOL, of = inp.iterations ?? RUN_ITERATIONS, history: number[] = [];
   let first = 0;
-  const s = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined }, {
+  let heat: FlowHeat | undefined, wallArea = 0;
+  if (inp.heat) {
+    const x = inp.heat, w = x.walls;
+    for (let c = 0; c < g.nc; c++) wallArea += g.wallA[c];
+    // what comes in has the inlet's temperature; an opening the fluid is drawn out of carries its own out
+    const hb: (HeatBc | undefined)[] = bc.map((b, i) => i >= 6 && b.kind === "inlet" && inp.openings[i - 6].out ? { kind: "open" as const } : undefined);
+    heat = { cp: x.cp, k: x.k, t0: x.inlet, bc: hb, beta: x.g ? x.beta : undefined, g: x.g };
+    if (w?.kind === "temp") heat.wallT = new Float64Array(g.nc).fill(w.T);
+    else if (w && wallArea > 0) heat.wallQ = new Float64Array(g.nc).fill(w.kind === "flux" ? w.q : w.P / wallArea);
+  }
+  const s = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat }, {
     iterations: of, tol, alphaU: 0.8, inertia: INERTIA, probe: false, ...inp.tune,
     onIteration: (it, r) => {
       const w = worst(r);
@@ -134,25 +166,34 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
       return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done });
     },
   });
-  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, muW: s.muW });
+  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, muW: s.muW, t: s.heat?.T });
   // numbers at the openings
-  const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no);
+  const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no), ft = new Float64Array(no), fa = new Float64Array(no), T = s.heat?.T;
   for (let b = 0; b < g.nb; b++) {
     const k = g.bpatch[b] - 6;
     if (k < 0) continue;
     q[k] -= s.bflux[b] / rho; pa[k] += s.p[g.bcell[b]] * g.bA[b]; ar[k] += g.bA[b];
+    if (T) { const f = Math.abs(s.bflux[b]); fa[k] += f; ft[k] += f * (s.bflux[b] < 0 ? inp.heat!.inlet : T[g.bcell[b]]); }
   }
   const openings: OpeningFlow[] = [];
   let qin = 0, qout = 0, pin = 0, pout = 0;
   for (let k = 0; k < no; k++) {
     const o = inp.openings[k], p = o.type === "pressure" ? o.value : ar[k] ? pa[k] / ar[k] : 0;
-    openings.push({ q: q[k], p, v: ar[k] ? Math.abs(q[k]) / ar[k] : 0, area: ar[k] });
+    openings.push({ q: q[k], p, v: ar[k] ? Math.abs(q[k]) / ar[k] : 0, area: ar[k], ...(T && fa[k] > 0 ? { t: ft[k] / fa[k] } : {}) });
     if (q[k] > 0) { qin += q[k]; pin += q[k] * p; } else { qout -= q[k]; pout -= q[k] * p; }
   }
   // thin slivers at an opening's rim hold values several times the flow's: they are no measure of its speed
   let maxSpeed = 0;
   for (let c = 0; c < g.nc; c++) if (g.share[c] >= 0.25) maxSpeed = Math.max(maxSpeed, Math.hypot(s.u[c], s.v[c], s.w[c]));
+  let hr: RunHeatResult | undefined;
+  if (T && s.heat) {
+    let tmin = Infinity, tmax = -Infinity, sum = 0, vol = 0, carried = 0;
+    for (let c = 0; c < g.nc; c++) { sum += T[c] * g.vol[c]; vol += g.vol[c]; if (g.share[c] >= 0.25) { tmin = Math.min(tmin, T[c]); tmax = Math.max(tmax, T[c]); } }
+    for (let k = 6; k < s.heat.patch.length; k++) carried -= s.heat.patch[k];
+    hr = { tmin, tmax, tmean: vol ? sum / vol : inp.heat!.inlet, walls: s.heat.walls, carried, wallArea };
+  }
   return {
+    heat: hr,
     openings, drop: qin > 0 && qout > 0 ? pin / qin - pout / qout : null, qin, qout, maxSpeed, re, turbulent,
     cells: g.nc, h, volume: rg.volume, iterations: s.iterations, converged: s.converged, history, ms: performance.now() - t0,
   };

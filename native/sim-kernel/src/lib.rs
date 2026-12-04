@@ -683,10 +683,11 @@ pub unsafe extern "C" fn fmomface(ip: *const i32, fp: *const f64, lo: usize, hi:
     unsafe {
         let (fo, fnn, fa, f_a, fd, fw, fro, frn, fskew) = (pi(ip, 0), pi(ip, 1), pb(ip, 2), pf(ip, 3), pf(ip, 4), pf(ip, 5), pf(ip, 6), pf(ip, 7), pb(ip, 8));
         let (fso, fsn, flux, mu_f, a_n) = (pi(ip, 9), pi(ip, 10), pf(ip, 11), pf(ip, 12), pf(ip, 13));
-        let (limit, sst, blend, mu) = (int(ip, 23) != 0, int(ip, 24) != 0, *fp, *fp.add(1));
+        let (limit, sst, blend, mu) = (int(ip, 26) != 0, int(ip, 27) != 0, *fp, *fp.add(1));
         let us = [pf(ip, 14), pf(ip, 15), pf(ip, 16)];
         let gs = [pf(ip, 17), pf(ip, 18), pf(ip, 19)];
         let es = [pf(ip, 20), pf(ip, 21), pf(ip, 22)];
+        let gt = [pf(ip, 23), pf(ip, 24), pf(ip, 25)];
         for f in lo..hi {
             let (o, n, a, fl) = (*fo.add(f) as usize, *fnn.add(f) as usize, *fa.add(f) as usize, *flux.add(f));
             let d_ = *mu_f.add(f) * *f_a.add(f) / *fd.add(f);
@@ -706,7 +707,7 @@ pub unsafe extern "C" fn fmomface(ip: *const i32, fp: *const f64, lo: usize, hi:
                     e = -(blend * fl * d);
                 }
                 if sst {
-                    let ga = gs[a];
+                    let ga = gt[a];
                     e += mt * (w * *ga.add(3 * o + q) + (1.0 - w) * *ga.add(3 * n + q));
                 }
                 if sk {

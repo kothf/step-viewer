@@ -14,11 +14,11 @@ import type { Study } from "../sim/types";
 import { FLOW_STOPPED, FlowClient, type RegionResult, type SliceResult, type StreamResult, type SurfaceResult } from "./client";
 import { meshArea, plotTarget, refineMesh, type PlotMesh } from "../sim/plotmesh";
 import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
-import type { FlowProgress, FlowRunResult } from "./run";
+import type { FlowProgress, FlowRunResult, RunHeat } from "./run";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
 import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
-import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
+import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
 
 export interface FlowHost {
   viewer: Viewer;
@@ -50,6 +50,7 @@ export interface FlowHost {
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const num = (v: number, digits = 4) => String(Number(v.toPrecision(digits)));
 /** A pressure for reading: Pa up to 1 kPa, then kPa, then bar from 100 kPa. */
+const watts = (w: number) => { const a = Math.abs(w); return a < 1000 ? `${num(w, 3)} W` : `${num(w / 1e3, 3)} kW`; };
 const pressure = (p: number) => { const a = Math.abs(p); return a < 1000 ? `${num(p, 3)} Pa` : a < 1e5 ? `${num(p / 1e3, 3)} kPa` : `${num(p / 1e5, 3)} bar`; };
 /** A force for reading: mN below 0.01 N, kN from 1000 N. */
 const force = (f: number) => { const a = Math.abs(f); return a === 0 ? "0 N" : a < 0.01 ? `${num(f * 1e3, 3)} mN` : a < 1000 ? `${num(f, 3)} N` : `${num(f / 1e3, 3)} kN`; };
@@ -143,7 +144,7 @@ export class FlowUi {
       region: !c ? null : c.state === "done" ? { state: "done", volume: c.r.volume, lidArea: c.r.lidArea, leak: c.r.leak ? Array.from(c.r.leak) : null, alone: this.aloneNames(), pockets: c.r.pockets, pocketVolume: c.r.pocketVolume, cells: c.r.n, gone: c.gone, closed: this.closed() } : { state: c.state },
       showRegion: this.showRegion, flashing: performance.now() < this.flashUntil, marks: this.marks.children.map(o => o.userData.flow as string).filter(Boolean),
       lids: (fl?.openings ?? []).map(o => { const l = this.lidShown(o); return l ? { id: o.id, o: l.o, n: l.n, r: l.r, area: l.area } : null; }),
-      level: fl?.level ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
+      level: fl?.level ?? null, heat: fl?.heat ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
       plot: { ...this.plot, shown: this.plotG.children.map(o => o.userData.flow as string), lost: !!this.plots?.lost, lines: this.plots?.streams?.counts.length ?? 0, surf: this.plots?.surface ? { kind: this.surfKind(), n: this.plots.surface.v.n, points: this.plots.surface.mesh.pos.length / 3, range: this.surfRange() } : null, slice: this.plots?.slice ? { axis: this.plots.slice.axis, at: this.plots.slice.at, n: this.plots.slice.n, vmax: this.plots.slice.vmax, pmin: this.plots.slice.pmin, pmax: this.plots.slice.pmax } : null, range: this.result?.sol?.range ?? null, box: this.result?.sol?.box ?? null },
       result: this.result?.r && this.result.study === this.host.study()?.id ? { ...this.result.r, history: this.result.r.history.length, stale: !fl || this.result.key !== this.runKey(fl), threads: this.result.threads } : null,
       tunnel: fl?.type === "tunnel" && fl.tunnel ? { ...fl.tunnel, info: this.tunnelInfo(fl), zoomed: this.zoomed, result: this.result?.tun && this.result.study === this.host.study()?.id ? { ...this.result.tun.r, history: this.result.tun.r.history.length, sweep: this.result.tun.sweep ?? null, stale: this.result.key !== this.runKey(fl), threads: this.result.threads } : null } : null,
@@ -567,7 +568,19 @@ export class FlowUi {
   /** What a solve depends on: the model, the fluid, the openings with their conditions, the grid level. */
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
-    return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value])]);
+    return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value]), this.heatInput(fl) ?? 0]]);
+  }
+
+  /** The heat part of a solve: the fluid's thermal properties, what comes in, what the walls do, buoyancy. Undefined = no temperature. */
+  private heatInput(fl: FlowSetup): RunHeat | undefined {
+    const h = fl.heat;
+    if (!h?.on || fl.type === "tunnel") return undefined;
+    const hp = heatProps(fl.fluid), g = h.down ? [0, 1, 2].map(a => a === h.down!.axis ? 9.81 * h.down!.sign : 0) as [number, number, number] : undefined;
+    return {
+      cp: hp.cp, k: hp.k, inlet: h.inlet,
+      ...(h.walls === "temp" ? { walls: { kind: "temp" as const, T: h.value } } : h.walls === "power" ? { walls: { kind: "power" as const, P: h.value } } : h.walls === "flux" ? { walls: { kind: "flux" as const, q: h.value } } : {}),
+      ...(g ? { beta: hp.beta, g } : {}),
+    };
   }
 
   private problem(fl: FlowSetup) { return openingsProblem(fl.openings, o => { const l = this.lidShown(o); return l ? l.area * 1e-6 : null; }); }
@@ -635,7 +648,7 @@ export class FlowUi {
     this.host.running(true);
     this.host.progress(this.progressText(null), 0);
     try {
-      const r = await this.client.solve({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => ({ type: o.type, out: o.out, value: o.value })), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL },
+      const r = await this.client.solve({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => ({ type: o.type, out: o.out, value: o.value })), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl) },
         p => { this.prog = p; this.host.progress(this.progressText(p), p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02); });
       if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
       this.result = { key, study: st.id, r, tun: null, threads: this.client.threads, lids, sol: this.client.solved };
@@ -707,7 +720,7 @@ export class FlowUi {
   // ---------- plots ----------
 
   /** What the view shows of a solved study (view only): a cut plane coloured by speed or pressure, and streamlines. */
-  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p", streams: true, /** What colours the model itself in a wind tunnel study: its pressure coefficient (auto), the wall shear, or nothing. */ surface: "auto" as "auto" | "" | "cp" | "shear" | "yplus" };
+  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p" | "t", streams: true, /** What colours the model itself in a wind tunnel study: its pressure coefficient (auto), the wall shear, or nothing. */ surface: "auto" as "auto" | "" | "cp" | "shear" | "yplus" };
   /** The plots' data from the worker, for the solve `of`; `lost` = the worker no longer holds that solve. */
   private plots: { of: number; slice: SliceResult | null; streams: StreamResult | null; surface: { mesh: PlotMesh; v: SurfaceResult } | null; lost: boolean } | null = null;
   private surfBusy = false;
@@ -746,7 +759,9 @@ export class FlowUi {
   }
   private plotAt(sol: Solved): number { const a = this.plotAxis(sol), b = this.plotSpan(sol); return b.lo[a] + Math.max(0, Math.min(1, this.plot.pos)) * (b.hi[a] - b.lo[a]); }
   /** The colour scale's ends in SI units. */
-  private plotRange(sol: Solved): [number, number] { return this.plot.kind === "p" ? [sol.range.pmin, sol.range.pmax] : [0, sol.range.v]; }
+  private plotRange(sol: Solved): [number, number] { const k = this.plotKind(sol); return k === "t" ? [sol.range.tmin!, sol.range.tmax!] : k === "p" ? [sol.range.pmin, sol.range.pmax] : [0, sol.range.v]; }
+  /** What the cut plane shows: the picked result, or the speed when the solve has no temperature. */
+  private plotKind(sol: Solved): "speed" | "p" | "t" { return this.plot.kind === "t" && sol.range.tmin === undefined ? "speed" : this.plot.kind; }
 
   private plotsWanted(): boolean { const sol = this.fresh()?.sol; return !!sol && !!this.plots && !this.plots.lost && this.plot.on && !this.solving && cmTab() === "simulation" && !!this.host.model(); }
 
@@ -860,7 +875,7 @@ export class FlowUi {
     model.frame.add(this.plotG);
     const [lo, hi] = this.plotRange(sol), span = hi - lo || 1, s = P.slice;
     if (this.plot.slice && s && s.n > 0) {
-      const { na, nb } = s, val = this.plot.kind === "p" ? s.p : s.speed, px = new Uint8ClampedArray(4 * na * nb);
+      const { na, nb } = s, pk = this.plotKind(sol), val = pk === "t" && s.t ? s.t : pk === "p" ? s.p : s.speed, px = new Uint8ClampedArray(4 * na * nb);
       for (let k = 0; k < na * nb; k++) if (val[k] === val[k]) { rampColor((val[k] - lo) / span, px, 4 * k, 255); px[4 * k + 3] = 235; }
       // points outside the fluid take a neighbour's colour (still see-through), so the edge does not fade to black
       for (let j = 0; j < nb; j++) for (let i = 0; i < na; i++) {
@@ -898,7 +913,7 @@ export class FlowUi {
     if (this.plot.streams && L && L.counts.length) {
       let segs = 0;
       for (const n of L.counts) segs += n - 1;
-      const pos = new Float32Array(6 * segs), col = new Float32Array(6 * segs), c = new THREE.Color(), rgb = [0, 0, 0], top = sol.range.v || 1, plain = this.plot.kind === "p";
+      const pos = new Float32Array(6 * segs), col = new Float32Array(6 * segs), c = new THREE.Color(), rgb = [0, 0, 0], top = sol.range.v || 1, plain = this.plotKind(sol) !== "speed";
       let at = 0, k = 0;
       const put = (i: number) => {
         pos[k] = L.pts[4 * i]; pos[k + 1] = L.pts[4 * i + 1]; pos[k + 2] = L.pts[4 * i + 2];
@@ -919,10 +934,10 @@ export class FlowUi {
   legendHtml(): string | null {
     const res = this.fresh(), sol = res?.sol;
     if (!res || !sol || !this.plot.on || this.solving || cmTab() !== "simulation") return null;
-    const lost = !!this.plots?.lost, p = this.plot.kind === "p", [lo, hi] = this.plotRange(sol);
-    const kilo = p && Math.max(Math.abs(lo), Math.abs(hi)) >= 1000, f = kilo ? 1e-3 : 1, unit = p ? (kilo ? "kPa" : "Pa") : "m/s";
+    const lost = !!this.plots?.lost, pk = this.plotKind(sol), p = pk === "p", [lo, hi] = this.plotRange(sol), hot = sol.range.tmin !== undefined;
+    const kilo = p && Math.max(Math.abs(lo), Math.abs(hi)) >= 1000, f = kilo ? 1e-3 : 1, unit = pk === "t" ? "°C" : p ? (kilo ? "kPa" : "Pa") : "m/s";
     const axis = this.plotAxis(sol), at = this.plotAt(sol), dis = lost ? " disabled" : "";
-    return `<div class="ana-head"><select data-k="fkind" aria-label="${esc(t("Result"))}"${dis}><option value="speed"${p ? "" : " selected"}>${esc(t("Speed"))}</option><option value="p"${p ? " selected" : ""}>${esc(t("Pressure"))}</option></select>`
+    return `<div class="ana-head"><select data-k="fkind" aria-label="${esc(t("Result"))}"${dis}><option value="speed"${pk === "speed" ? " selected" : ""}>${esc(t("Speed"))}</option><option value="p"${p ? " selected" : ""}>${esc(t("Pressure"))}</option>${hot ? `<option value="t"${pk === "t" ? " selected" : ""}>${esc(t("Temperature"))}</option>` : ""}</select>`
       + `<button class="sim-ib" data-a="fclose" title="${esc(t("Hide the plot"))}" aria-label="${esc(t("Hide the plot"))}">×</button></div>`
       + `<div class="ana-ramp" style="background:${RAMP_CSS}"></div><div class="ana-scale"><span data-v="min">${num(lo * f, 3)}</span><span>${unit}</span><span data-v="max">${num(hi * f, 3)}</span></div>`
       + (lost ? `<p class="ana-note" data-v="flost">${esc(t("Solve again to see the plots."))}</p>` : "")
@@ -955,7 +970,7 @@ export class FlowUi {
       if (!live) { this.host.legend(); document.querySelector<HTMLElement>('#sim-legend [data-k="fpos"]')?.focus(); }
       return true;
     }
-    if (k === "fkind") this.plot.kind = el.value === "p" ? "p" : "speed";
+    if (k === "fkind") this.plot.kind = el.value === "p" || el.value === "t" ? el.value : "speed";
     else if (k === "fslice") this.plot.slice = (el as HTMLInputElement).checked;
     else if (k === "faxis") { this.plot.axis = Math.max(0, Math.min(2, Number(el.value) || 0)); this.plot.pos = 0.5; }
     else if (k === "fstreams") this.plot.streams = (el as HTMLInputElement).checked;
@@ -996,9 +1011,12 @@ export class FlowUi {
       + dd("fthrough", t("Flow through"), flow(r.qin))
       + dd("fmaxv", t("Highest speed"), `${num(r.maxSpeed, 3)} m/s`)
       + dd("fregime", t("Regime"), `${t(r.turbulent ? "Turbulent" : "Laminar")}, Re ${Math.round(Number(r.re.toPrecision(3))).toLocaleString()}`, t("Reynolds number at the fastest opening; above 2,300 the turbulence model (k-ω SST) runs"))
+      + (r.heat ? dd("fheatw", t("Heat from the walls"), watts(r.heat.walls), t("What the walls give the fluid; the flow carries {w} out", { w: watts(r.heat.carried) }))
+        + dd("ftrange", t("Fluid temperature"), t("{a} to {b} °C", { a: num(r.heat.tmin, 3), b: num(r.heat.tmax, 3) }), t("Coolest and warmest fluid; {m} °C on average", { m: num(r.heat.tmean, 3) })) : "")
       + `</dl>`;
-    html += `<table class="sim-flowtable${stale ? " stale" : ""}" aria-label="${esc(t("Flow at the openings"))}"><thead><tr><th>${esc(t("Opening"))}</th><th>${esc(t("Flow rate"))}</th><th>${esc(t("Speed"))}</th><th>${esc(t("Pressure"))}</th></tr></thead><tbody>`
-      + fl.openings.map((o, i) => { const x = r.openings[i]; return x ? `<tr data-fo="${o.id}"><th scope="row" translate="no">${esc(o.name)}</th><td data-v="foq">${esc(t(x.q >= 0 ? "{v} in" : "{v} out", { v: flow(x.q) }))}</td><td data-v="fov">${num(x.v, 3)} m/s</td><td data-v="fop">${esc(pressure(x.p))}</td></tr>` : ""; }).join("")
+    const temp = !!r.heat;
+    html += `<table class="sim-flowtable${stale ? " stale" : ""}" aria-label="${esc(t("Flow at the openings"))}"><thead><tr><th>${esc(t("Opening"))}</th><th>${esc(t("Flow rate"))}</th>${temp ? "" : `<th>${esc(t("Speed"))}</th>`}<th>${esc(t("Pressure"))}</th>${temp ? `<th>${esc(t("Temperature"))}</th>` : ""}</tr></thead><tbody>`
+      + fl.openings.map((o, i) => { const x = r.openings[i]; return x ? `<tr data-fo="${o.id}"><th scope="row" translate="no">${esc(o.name)}</th><td data-v="foq"${temp ? ` title="${esc(t("Mean speed {v} m/s", { v: num(x.v, 3) }))}"` : ""}>${esc(t(x.q >= 0 ? "{v} in" : "{v} out", { v: flow(x.q) }))}</td>${temp ? "" : `<td data-v="fov">${num(x.v, 3)} m/s</td>`}<td data-v="fop">${esc(pressure(x.p))}</td>${temp ? `<td data-v="fot">${x.t === undefined ? "" : `${num(x.t, 3)} °C`}</td>` : ""}</tr>` : ""; }).join("")
       + `</tbody></table>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
     return html + again(stale);
@@ -1087,6 +1105,7 @@ export class FlowUi {
         ? t("Friction is less sure here: on {b} % of the surface the cells at the wall sit between the two layers of the boundary layer (y⁺ 5 to 30){o}. The next grid level brings them closer; the y⁺ colours on the model show where.", { b: Math.round(100 * y.between), o: y.over > 0.005 ? t(" and on {o} % beyond it (above 300)", { o: Math.round(100 * y.over) }) : "" })
         : t("Wall cells reach y⁺ {m}.", { m: num(y.max, 3) }))}</p>`;
     }
+    if (r.turbulent) html += `<p class="sim-note muted" data-v="tslim">${esc(t("Streamlined shapes at this grid: drag reads 5 to 30 % high and thick wings lose up to a quarter of their lift (checked on 24 NACA profiles). Blunt shapes are closer."))}</p>`;
     if (r.pockets) html += `<p class="sim-note muted" data-v="tpockets">${esc(t("{n} closed cavity inside the model holds no air|{n} closed cavities inside the model hold no air", { n: r.pockets }))}</p>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
     return html;
@@ -1175,7 +1194,26 @@ export class FlowUi {
     const prob = fl.openings.length && !(leaking && fl.openings.length < 2) ? this.problem(fl) : null;
     const openings = `<div class="sim-sec sim-openings"><h4>${esc(t("Openings"))}</h4><ul class="sim-list">${fl.openings.length ? fl.openings.map(row).join("") : `<li class="sim-none muted">${esc(t("None yet. Click a hole on the model."))}</li>`}</ul>`
       + (prob ? `<p class="sim-note" data-v="oprob" data-code="${prob.code}">${esc(t(prob.text, prob.params ?? {}))}</p>` : "") + `</div>`;
-    return fluid + this.regionHtml(fl) + openings + accuracy + this.resultsHtml(st, fl);
+    return fluid + this.regionHtml(fl) + openings + this.heatHtml(fl, !!lib, busy) + accuracy + this.resultsHtml(st, fl);
+  }
+
+  /** The Heat section of an internal flow study: the temperature the fluid comes in at, what the walls do to it, gravity. */
+  private heatHtml(fl: FlowSetup, lib: boolean, busy: string): string {
+    const h = fl.heat, head = `<div class="sim-sec sim-fheat"><h4>${esc(t("Heat"))}</h4><label class="chk" title="${esc(t("The flow carries heat from warm walls to the openings it leaves through"))}"><input type="checkbox" data-k="fheat"${h?.on ? " checked" : ""}${busy} />${esc(t("Solve the temperature too"))}</label>`;
+    if (!h?.on) return head + `</div>`;
+    const hp = heatProps(fl.fluid), unit = h.walls === "temp" ? "°C" : h.walls === "power" ? "W" : "W/m²";
+    const wopt = (v: WallHeat, label: string) => `<option value="${v}"${h.walls === v ? " selected" : ""}>${esc(t(label))}</option>`;
+    const down = h.down ? dirLabel(h.down) : "";
+    const prop = (k: "fcp" | "fk", label: string, v: number, u: string) => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}"${this.fv(k, num(v, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">${u}</span></span></label>${this.fm(k)}`;
+    return head
+      + `<label class="pm-field" title="${esc(t("Temperature of the fluid at the openings it enters through, and of everything before the flow starts"))}"><span>${esc(t("Comes in at"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fheatin"${this.fv("fheatin", num(h.inlet, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">°C</span></span></label>${this.fm("fheatin")}`
+      + `<label class="pm-field"><span>${esc(t("Walls"))}</span><select data-k="fwalls" aria-describedby="sim-fwalls-help"${busy}>${wopt("none", "Insulated")}${wopt("temp", "Set temperature")}${wopt("power", "Heat, total")}${wopt("flux", "Heat per area")}</select></label>`
+      + (h.walls === "none" ? "" : `<label class="pm-field"><span>${esc(t(h.walls === "temp" ? "Temperature" : "Heat"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fwallv"${this.fv("fwallv", num(h.value, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">${unit}</span></span></label>${this.fm("fwallv")}`)
+      + `<p class="sim-note muted" id="sim-fwalls-help">${esc(t("The same on every wall of the fluid region."))}</p>`
+      + `<label class="pm-field" title="${esc(t("With gravity the warm fluid rises: pick the way things fall"))}"><span>${esc(t("Gravity"))}</span><select data-k="fdown"${busy}><option value=""${down ? "" : " selected"}>${esc(t("Not counted"))}</option>${ALL_DIRS.map(d => `<option value="${dirLabel(d)}"${dirLabel(d) === down ? " selected" : ""}>${esc(t("Pulls along {d}", { d: dirLabel(d) }))}</option>`).join("")}</select></label>`
+      + (lib ? `<dl class="sim-kv"><dt>${esc(t("Specific heat"))}</dt><dd data-v="fcp">${num(hp.cp)} J/(kg·K)</dd><dt>${esc(t("Thermal conductivity"))}</dt><dd data-v="fk">${num(hp.k)} W/(m·K)</dd></dl>`
+        : prop("fcp", t("Specific heat"), hp.cp, "J/(kg·K)") + prop("fk", t("Thermal conductivity"), hp.k, "W/(m·K)"))
+      + `</div>`;
   }
 
   /** The Wind, Ground, Tunnel and Reference sections of a wind tunnel study (FR-FTUN-001..005). */
@@ -1394,6 +1432,30 @@ export class FlowUi {
       const sel = `#sim-tree [data-k="${k}"]${el.dataset.s ? `[data-s="${el.dataset.s}"]` : ""}`;
       this.refocus = sel;
       queueMicrotask(() => this.treeShown());
+      return true;
+    }
+    if (k === "fheat" || k === "fheatin" || k === "fwalls" || k === "fwallv" || k === "fdown" || k === "fcp" || k === "fk") {
+      const heat = (fn: (h: FlowHeatSetup) => void) => set(t("Heat"), f => { f.heat ??= { ...DEFAULT_HEAT, on: false }; fn(f.heat); });
+      const keep = () => { this.unbad(k); this.refocus = `#sim-tree [data-k="${k}"]`; queueMicrotask(() => this.treeShown()); };
+      if (k === "fheat") { const on = (el as HTMLInputElement).checked; this.refocus = '#sim-tree [data-k="fheat"]'; heat(h => { h.on = on; }); if (on && this.plot.kind !== "t") this.plot.kind = "t"; }
+      else if (k === "fheatin") {
+        const v = parseTemp(el.value);
+        if (v === null) return this.refuse(el, k, t("Type a temperature in °C, like 20. With a unit if you like: 68 F, 293 K."));
+        keep(); heat(h => { h.inlet = v; });
+      } else if (k === "fwalls") {
+        const w: WallHeat = el.value === "temp" || el.value === "power" || el.value === "flux" ? el.value : "none";
+        this.bads.delete("fwallv"); this.refocus = '#sim-tree [data-k="fwalls"]';
+        heat(h => { if (h.walls !== w) { h.walls = w; h.value = WALL_HEAT_DEFAULT[w]; } });
+      } else if (k === "fwallv") {
+        const w = fl.heat?.walls ?? "none", v = w === "temp" ? parseTemp(el.value) : parsePower(el.value, w === "flux");
+        if (v === null) return this.refuse(el, k, t(w === "temp" ? "Type a temperature in °C, like 60. With a unit if you like: 140 F, 333 K." : w === "power" ? "Type the heat in watts, like 10. Below 0 the walls take heat away." : "Type the heat in W/m², like 500. Below 0 the walls take heat away."));
+        keep(); heat(h => { h.value = v; });
+      } else if (k === "fdown") { const d = parseDir(el.value); this.refocus = '#sim-tree [data-k="fdown"]'; heat(h => { if (d) h.down = d; else delete h.down; }); }
+      else {
+        const v = Number(el.value.replace(",", "."));
+        if (!(v > 0)) return this.refuse(el, k, t(k === "fcp" ? "Type a specific heat above 0, in J/(kg·K): water is 4182, air 1006." : "Type a conductivity above 0, in W/(m·K): water is 0.6, air 0.026."));
+        keep(); set(tAs("Fluid", "Fluid (flow)"), f => { const c: FluidRef = { ...f.fluid, custom: true }; if (k === "fcp") c.cp = v; else c.k = v; f.fluid = c; });
+      }
       return true;
     }
     if (k === "fname") { const v = el.value.trim(); if (v) set(tAs("Fluid", "Fluid (flow)"), f => { f.fluid.name = v; }); else this.host.render(); return true; }

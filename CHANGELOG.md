@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.829.0] - 2026-12-04
+
+### Added
+
+- Flow analysis: **heat in the flow**. An internal flow study has a new *Heat* section: turn on *Solve the temperature too*, say at what temperature the fluid comes in and what the walls do (pass no heat, are held at a temperature, or give a number of watts in all or per area). The results show the heat the walls give the fluid, the coolest, warmest and mean fluid temperature, and the cut plane can be coloured by temperature. With gravity picked, warm fluid rises. The condition is the same on every wall for now.
+- Wind tunnel: a note under a turbulent result says how far to trust streamlined shapes at this grid. It comes from a new check on 24 NACA wing profiles (`docs/flow-naca.md`): thin profiles read their lift within 0.04 of the coefficient, thick ones lose up to a quarter of it and drag reads high.
+
+### Fixed
+
+- Flow analysis: curved surfaces are no longer seen as facets by the solver. The open area of every cut cell is now measured exactly, which halved the pressure drag of a wing and made the pressure drop of a round pipe converge faster with the grid (0.6 % off at 12 cells per radius, 0.1 % at 16).
+- Wind tunnel: a thin trailing edge is no longer missed by the grid refinement (it stayed in coarse cells and gave erratic drag).
+- Wind tunnel: a turbulent run now ends when the forces are steady, not when a residual happens to pass; wall friction is taken at the distance of the fluid's middle in cut cells; very thin cut cells no longer flip.
+
 ## [1.828.0] - 2026-12-04
 
 ### Changed
@@ -5700,7 +5713,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.828.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.829.0...HEAD
+[1.829.0]: https://github.com/kothf/step-viewer/compare/v1.828.0...v1.829.0
 [1.828.0]: https://github.com/kothf/step-viewer/compare/v1.827.0...v1.828.0
 [1.827.0]: https://github.com/kothf/step-viewer/compare/v1.826.0...v1.827.0
 [1.826.0]: https://github.com/kothf/step-viewer/compare/v1.825.0...v1.826.0
