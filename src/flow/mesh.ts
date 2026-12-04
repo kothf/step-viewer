@@ -22,7 +22,25 @@ export interface MeshBox {
   o: readonly [number, number, number];
 }
 
+/**
+ * An opening inside the box: a flat patch the fluid crosses (the lid on a pipe end). `fluid` must be false just
+ * beyond it; the cells it cuts get a boundary face on it with patch 6 + its index.
+ */
+export interface Opening {
+  /** A point on the patch's plane and the unit normal out of the fluid. */
+  o: readonly [number, number, number]; n: readonly [number, number, number];
+  /** True for the points of the plane that are on the patch; absent = wherever fluid meets the plane. */
+  within?: (x: number, y: number, z: number) => boolean;
+}
+
 export interface MeshOptions {
+  /** Openings inside the box. */
+  openings?: readonly Opening[];
+  /**
+   * Keep only the cells the fluid reaches from the openings (the internal fluid region). The result then says
+   * whether that region runs on to the box (`leak`) and how many closed pockets were left out.
+   */
+  region?: boolean;
   /** True where a point is fluid; absent = the whole box. */
   fluid?: FluidAt;
   /** Cells the walls pass through, and cells within `buffer` of their own size of a wall, are split to this level. */
@@ -57,6 +75,10 @@ export interface FlowMesh {
   skew: Int32Array; skewAt: Int32Array;
   /** Boundary faces: cell, patch (the box face 2·axis + side), axis, side sign, open area, distance, centre. */
   nb: number; bcell: Int32Array; bpatch: Int32Array; baxis: Uint8Array; bsign: Int8Array; bA: Float64Array; bd: Float64Array; bx: Float64Array;
+  /** Unit normal out of the fluid (3 per boundary face). A face on an opening has `baxis` 3 and `bsign` 0. */
+  bn: Float64Array;
+  /** With `region`: cell centres from an opening to the box when the region is not closed, the pockets left out and their volume. */
+  leak?: Float64Array; pockets?: number; pocketVolume?: number;
   /** 1 = the cell is whole and has cells all over its other side (second-order wall formulas apply). */
   bopp: Uint8Array;
   /** Wall inside a cell: area (m², 0 = none), unit normal out of the fluid, distance from the cell centre. */
@@ -220,11 +242,113 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
       }
     }
   }
+  // Faces on the openings: the part of each opening's plane inside a cut cell, by sampling the plane.
+  const oCell: number[] = [], oIdx: number[] = [], oA: number[] = [], oX: number[] = [], oD: number[] = [];
+  if (fluid && opt.openings) {
+    const kp = 2 * kS;
+    opt.openings.forEach((op, oi) => {
+      const [nx, ny, nz] = op.n, t1 = Math.abs(nx) < 0.9 ? [0, -nz, ny] : [-nz, 0, nx];
+      const l1 = Math.hypot(t1[0], t1[1], t1[2]);
+      t1[0] /= l1; t1[1] /= l1; t1[2] /= l1;
+      const t2 = [ny * t1[2] - nz * t1[1], nz * t1[0] - nx * t1[2], nx * t1[1] - ny * t1[0]];
+      for (let c = 0; c < N; c++) {
+        if (!mixed[c]) continue;
+        const x0 = X[3 * c], y0 = X[3 * c + 1], z0 = X[3 * c + 2], h0 = S[3 * c], h1 = S[3 * c + 1], h2 = S[3 * c + 2];
+        const dist = (x0 - op.o[0]) * nx + (y0 - op.o[1]) * ny + (z0 - op.o[2]) * nz;
+        const reach = 0.5 * (Math.abs(nx) * h0 + Math.abs(ny) * h1 + Math.abs(nz) * h2);
+        if (Math.abs(dist) > reach) continue;
+        const r = 0.5 * Math.hypot(h0, h1, h2), eps = 1e-3 * Math.min(h0, h1, h2);
+        const px = x0 - dist * nx, py = y0 - dist * ny, pz = z0 - dist * nz;
+        // The plane's piece inside the cell's box, exactly (a square clipped by the box's six sides); the samples
+        // only say what share of it is on the opening, so the sample grid's own step does not show in the area.
+        let poly = [-r, -r, r, -r, r, r, -r, r];
+        const hs = [h0, h1, h2], pc = [px - x0, py - y0, pz - z0];
+        for (let q = 0; q < 3 && poly.length; q++) for (let sg = -1; sg <= 1; sg += 2) {
+          // Keep sg · (pc + a t1 + b t2)_q ≤ h_q / 2.
+          const f = (i: number) => 0.5 * hs[q] - sg * (pc[q] + poly[i] * t1[q] + poly[i + 1] * t2[q]);
+          const next: number[] = [];
+          for (let i = 0; i < poly.length; i += 2) {
+            const j = (i + 2) % poly.length, fi = f(i), fj = f(j);
+            if (fi >= 0) next.push(poly[i], poly[i + 1]);
+            if ((fi >= 0) !== (fj >= 0)) { const w = fi / (fi - fj); next.push(poly[i] + w * (poly[j] - poly[i]), poly[i + 1] + w * (poly[j + 1] - poly[i + 1])); }
+          }
+          poly = next;
+        }
+        let piece = 0;
+        for (let i = 0; i < poly.length; i += 2) { const j = (i + 2) % poly.length; piece += 0.5 * (poly[i] * poly[j + 1] - poly[j] * poly[i + 1]); }
+        piece = Math.abs(piece);
+        let hit = 0, inBox = 0, sx = 0, sy = 0, sz = 0;
+        for (let u = 0; u < kp; u++) for (let v = 0; v < kp; v++) {
+          const a = ((u + 0.5) / kp - 0.5) * 2 * r, b = ((v + 0.5) / kp - 0.5) * 2 * r;
+          const x = px + a * t1[0] + b * t2[0], y = py + a * t1[1] + b * t2[1], z = pz + a * t1[2] + b * t2[2];
+          if (Math.abs(x - x0) > 0.5 * h0 || Math.abs(y - y0) > 0.5 * h1 || Math.abs(z - z0) > 0.5 * h2) continue;
+          inBox++;
+          if (op.within && !op.within(x, y, z)) continue;
+          if (!fluid(x - eps * nx, y - eps * ny, z - eps * nz) || fluid(x + eps * nx, y + eps * ny, z + eps * nz)) continue;
+          hit++; sx += x; sy += y; sz += z;
+        }
+        if (!hit) continue;
+        // A cell with too thin a slice of fluid on this side of the opening has no unknowns: its piece of the
+        // opening goes to the cell behind it.
+        let to = c, d = -dist;
+        if (blocked[c]) {
+          to = -1;
+          const hm = Math.min(two[0] ? h0 : Infinity, two[1] ? h1 : Infinity, two[2] ? h2 : Infinity);
+          for (let st = 1; st <= 3 && to < 0; st++) {
+            const q = [sx / hit - st * 0.6 * hm * nx, sy / hit - st * 0.6 * hm * ny, sz / hit - st * 0.6 * hm * nz];
+            const m = leafAt(L[c], two[0] ? Math.floor((q[0] - box.o[0]) / h0) : 0, two[1] ? Math.floor((q[1] - box.o[1]) / h1) : 0, two[2] ? Math.floor((q[2] - box.o[2]) / h2) : 0);
+            if (m >= 0 && m !== c && !blocked[m]) to = m;
+          }
+          if (to < 0) continue;
+          d = -((X[3 * to] - op.o[0]) * nx + (X[3 * to + 1] - op.o[1]) * ny + (X[3 * to + 2] - op.o[2]) * nz);
+        }
+        oCell.push(to); oIdx.push(oi); oA.push(piece * hit / inBox); oX.push(sx / hit, sy / hit, sz / hit); oD.push(d);
+      }
+    });
+  }
+  // The internal fluid region: what the openings reach through open faces.
+  let leak: Float64Array | undefined, pockets = 0, pocketVolume = 0;
+  if (opt.region) {
+    const nbr: number[][] = [];
+    for (let c = 0; c < N; c++) nbr.push([]);
+    for (let f = 0; f < fo.length; f++) { nbr[fo[f]].push(fn[f]); nbr[fn[f]].push(fo[f]); }
+    const onBox = new Uint8Array(N), from = new Int32Array(N).fill(-2), queue: number[] = [];
+    for (const c of bcell) onBox[c] = 1;
+    for (const c of oCell) if (from[c] === -2) { from[c] = -1; queue.push(c); }
+    let out = -1;
+    for (let q = 0; q < queue.length; q++) {
+      const c = queue[q];
+      if (onBox[c] && out < 0) out = c;
+      for (const n of nbr[c]) if (from[n] === -2) { from[n] = c; queue.push(n); }
+    }
+    if (out >= 0) {
+      const path: number[] = [];
+      for (let c = out; c >= 0; c = from[c]) path.unshift(X[3 * c], X[3 * c + 1], X[3 * c + 2]);
+      leak = Float64Array.from(path);
+    }
+    // What is left: the outside (reached from the box) and closed pockets.
+    const seen = new Uint8Array(N);
+    for (let c = 0; c < N; c++) if (!blocked[c] && from[c] === -2 && !seen[c]) {
+      const comp = [c];
+      let box = false, vol = 0;
+      seen[c] = 1;
+      for (let q = 0; q < comp.length; q++) {
+        const e = comp[q];
+        box ||= !!onBox[e]; vol += share[e] * S[3 * e] * S[3 * e + 1] * S[3 * e + 2];
+        for (const n of nbr[e]) if (!seen[n] && from[n] === -2) { seen[n] = 1; comp.push(n); }
+      }
+      if (!box) { pockets++; pocketVolume += vol; }
+    }
+    for (let c = 0; c < N; c++) if (!blocked[c] && from[c] === -2) blocked[c] = 1;
+    for (let f = 0; f < fo.length; f++) if (blocked[fo[f]] || blocked[fn[f]]) fo[f] = -1;
+    for (let b = 0; b < bcell.length; b++) if (blocked[bcell[b]]) bcell[b] = -1;
+  }
   // A cell no open face reaches is blocked too (and so on).
   for (;;) {
     const reach = new Uint8Array(N);
     for (let f = 0; f < fo.length; f++) if (fo[f] >= 0) { reach[fo[f]] = 1; reach[fn[f]] = 1; }
     for (let b = 0; b < bcell.length; b++) if (bcell[b] >= 0) reach[bcell[b]] = 1;
+    for (const c of oCell) reach[c] = 1;
     let gone = 0;
     for (let c = 0; c < N; c++) if (!blocked[c] && !reach[c]) { blocked[c] = 1; gone++; }
     if (!gone) break;
@@ -242,7 +366,7 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     nf: 0, fo: new Int32Array(0), fn: new Int32Array(0), fa: new Uint8Array(0), fA: new Float64Array(0), fd: new Float64Array(0), fw: new Float64Array(0),
     fro: new Float64Array(0), frn: new Float64Array(0), fskew: new Uint8Array(0), skew: new Int32Array(0), skewAt: new Int32Array(0),
     nb: 0, bcell: new Int32Array(0), bpatch: new Int32Array(0), baxis: new Uint8Array(0), bsign: new Int8Array(0), bA: new Float64Array(0), bd: new Float64Array(0), bx: new Float64Array(0),
-    bopp: new Uint8Array(0),
+    bn: new Float64Array(0), bopp: new Uint8Array(0),
     wallA: new Float64Array(nc), wallN: new Float64Array(3 * nc), wallD: new Float64Array(nc), wallP: new Int32Array(nc).fill(-1), wallR: new Float64Array(3 * nc), wallH: new Float64Array(nc),
     hanging: false, ptr: new Int32Array(nc + 1), adj: new Int32Array(0), fso: new Int32Array(0), fsn: new Int32Array(0),
     agg: new Int32Array(nc), nagg: 0, index: new Map(),
@@ -296,16 +420,35 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
   // Boundary faces.
   const keepB: number[] = [];
   for (let b = 0; b < bcell.length; b++) if (bcell[b] >= 0) keepB.push(b);
-  const nb = m.nb = keepB.length;
+  const keepO: number[] = [];
+  for (let i = 0; i < oCell.length; i++) if (id[oCell[i]] >= 0) keepO.push(i);
+  const nbBox = keepB.length, nb = m.nb = nbBox + keepO.length;
+  if (opt.region) { m.leak = leak; m.pockets = pockets; m.pocketVolume = pocketVolume; }
+  m.bn = new Float64Array(3 * nb);
   m.bcell = new Int32Array(nb); m.bpatch = new Int32Array(nb); m.baxis = new Uint8Array(nb); m.bsign = new Int8Array(nb); m.bA = new Float64Array(nb); m.bd = new Float64Array(nb);
   m.bx = new Float64Array(3 * nb); m.bopp = new Uint8Array(nb);
   keepB.forEach((b, t) => {
     const c = id[bcell[b]], a = bpatch[b] >> 1, sg = bpatch[b] & 1 ? 1 : -1;
     m.bcell[t] = c; m.bpatch[t] = bpatch[b]; m.baxis[t] = a; m.bsign[t] = sg; m.bA[t] = bA[b]; m.bd[t] = 0.5 * m.cs[3 * c + a];
     for (let q = 0; q < 3; q++) m.bx[3 * t + q] = m.cx[3 * c + q] + (q === a ? sg * m.bd[t] : 0);
+    m.bn[3 * t + a] = sg;
     wall[3 * c + a] -= sg * bA[b];
   });
-  for (let t = 0; t < nb; t++) {
+  // Opening faces. What the open faces and the opening leave of a cell's closing vector is its wall; a rest far
+  // smaller than the opening is the sampling's noise, not a wall.
+  const openV = new Float64Array(3 * nc);
+  keepO.forEach((i, j) => {
+    const t = nbBox + j, c = id[oCell[i]], op = opt.openings![oIdx[i]];
+    let hmin = Infinity;
+    for (let a = 0; a < 3; a++) if (two[a]) hmin = Math.min(hmin, m.cs[3 * c + a]);
+    m.bcell[t] = c; m.bpatch[t] = 6 + oIdx[i]; m.baxis[t] = 3; m.bA[t] = oA[i]; m.bd[t] = Math.max(oD[i], 0.05 * hmin);
+    for (let q = 0; q < 3; q++) { m.bx[3 * t + q] = oX[3 * i + q]; m.bn[3 * t + q] = op.n[q]; wall[3 * c + q] -= op.n[q] * oA[i]; openV[3 * c + q] += op.n[q] * oA[i]; }
+  });
+  for (let c = 0; c < nc; c++) {
+    const o = Math.hypot(openV[3 * c], openV[3 * c + 1], openV[3 * c + 2]);
+    if (o && Math.hypot(wall[3 * c], wall[3 * c + 1], wall[3 * c + 2]) < 0.15 * o) wall[3 * c] = wall[3 * c + 1] = wall[3 * c + 2] = 0;
+  }
+  for (let t = 0; t < nbBox; t++) {
     const c = m.bcell[t], a = m.baxis[t], full = m.cs[3 * c + (a + 1) % 3] * m.cs[3 * c + (a + 2) % 3];
     if (m.share[c] === 1 && side[6 * c + 2 * a + (m.bsign[t] > 0 ? 0 : 1)] > 0.99 * full) m.bopp[t] = 1;
   }

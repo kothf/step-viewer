@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.815.0] - 2026-12-04
+
+### Added
+
+- Flow analysis (solver only, not in the app yet): the fluid inside a model. Lids close the model's openings: a click on a flat end face gives the bore's outline, a click on the bore gives its end circle. The fluid region is what the lids reach inside the model; closed pockets no lid reaches are left out and counted. A region that runs on to the outside is a leak, reported with the path from a lid to the outside through the gap. Lids carry inlets and outlets in any direction, not only along the grid. A tube modelled as a part, with lids on both ends, gives the laminar pressure drop within 2 % of theory, also when the tube is turned against the grid.
+
 ## [1.814.0] - 2026-12-04
 
 ### Fixed
@@ -5550,6 +5556,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.813.0...HEAD
+[1.815.0]: https://github.com/kothf/step-viewer/compare/v1.814.0...v1.815.0
 [1.814.0]: https://github.com/kothf/step-viewer/compare/v1.813.0...v1.814.0
 [1.813.0]: https://github.com/kothf/step-viewer/compare/v1.812.0...v1.813.0
 [1.812.0]: https://github.com/kothf/step-viewer/compare/v1.811.0...v1.812.0
