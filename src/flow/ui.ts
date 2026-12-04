@@ -11,7 +11,8 @@ import type { Viewer } from "../viewer/Viewer";
 import type { SimModel } from "../sim/model";
 import type { SimBody } from "../sim/run";
 import type { Study } from "../sim/types";
-import { FLOW_STOPPED, FlowClient, type RegionResult, type SliceResult, type StreamResult } from "./client";
+import { FLOW_STOPPED, FlowClient, type RegionResult, type SliceResult, type StreamResult, type SurfaceResult } from "./client";
+import { meshArea, plotTarget, refineMesh, type PlotMesh } from "../sim/plotmesh";
 import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunResult } from "./run";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
@@ -141,7 +142,7 @@ export class FlowUi {
       showRegion: this.showRegion, flashing: performance.now() < this.flashUntil, marks: this.marks.children.map(o => o.userData.flow as string).filter(Boolean),
       lids: (fl?.openings ?? []).map(o => { const l = this.lidShown(o); return l ? { id: o.id, o: l.o, n: l.n, r: l.r, area: l.area } : null; }),
       level: fl?.level ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
-      plot: { ...this.plot, shown: this.plotG.children.map(o => o.userData.flow as string), lost: !!this.plots?.lost, lines: this.plots?.streams?.counts.length ?? 0, slice: this.plots?.slice ? { axis: this.plots.slice.axis, at: this.plots.slice.at, n: this.plots.slice.n, vmax: this.plots.slice.vmax, pmin: this.plots.slice.pmin, pmax: this.plots.slice.pmax } : null, range: this.result?.sol?.range ?? null, box: this.result?.sol?.box ?? null },
+      plot: { ...this.plot, shown: this.plotG.children.map(o => o.userData.flow as string), lost: !!this.plots?.lost, lines: this.plots?.streams?.counts.length ?? 0, surf: this.plots?.surface ? { kind: this.surfKind(), n: this.plots.surface.v.n, points: this.plots.surface.mesh.pos.length / 3, range: this.surfRange() } : null, slice: this.plots?.slice ? { axis: this.plots.slice.axis, at: this.plots.slice.at, n: this.plots.slice.n, vmax: this.plots.slice.vmax, pmin: this.plots.slice.pmin, pmax: this.plots.slice.pmax } : null, range: this.result?.sol?.range ?? null, box: this.result?.sol?.box ?? null },
       result: this.result?.r && this.result.study === this.host.study()?.id ? { ...this.result.r, history: this.result.r.history.length, stale: !fl || this.result.key !== this.runKey(fl), threads: this.result.threads } : null,
       tunnel: fl?.type === "tunnel" && fl.tunnel ? { ...fl.tunnel, info: this.tunnelInfo(fl), zoomed: this.zoomed, result: this.result?.tun && this.result.study === this.host.study()?.id ? { ...this.result.tun.r, history: this.result.tun.r.history.length, sweep: this.result.tun.sweep ?? null, stale: this.result.key !== this.runKey(fl), threads: this.result.threads } : null } : null,
     };
@@ -704,9 +705,10 @@ export class FlowUi {
   // ---------- plots ----------
 
   /** What the view shows of a solved study (view only): a cut plane coloured by speed or pressure, and streamlines. */
-  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p", streams: true };
+  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p", streams: true, /** What colours the model itself in a wind tunnel study: its pressure coefficient (auto), the wall shear, or nothing. */ surface: "auto" as "auto" | "" | "cp" | "shear" };
   /** The plots' data from the worker, for the solve `of`; `lost` = the worker no longer holds that solve. */
-  private plots: { of: number; slice: SliceResult | null; streams: StreamResult | null; lost: boolean } | null = null;
+  private plots: { of: number; slice: SliceResult | null; streams: StreamResult | null; surface: { mesh: PlotMesh; v: SurfaceResult } | null; lost: boolean } | null = null;
+  private surfBusy = false;
   private plotG = new THREE.Group();
   private sliceBusy = false;
   private sliceAgain = false;
@@ -750,11 +752,12 @@ export class FlowUi {
   private plotSoon() {
     const res = this.fresh(), sol = res?.sol;
     if (!res || !sol || !this.plot.on || this.solving) { this.drawPlots(); this.host.legend(); return; }
-    if (!this.plots || this.plots.of !== sol.id) this.plots = { of: sol.id, slice: null, streams: null, lost: false };
+    if (!this.plots || this.plots.of !== sol.id) this.plots = { of: sol.id, slice: null, streams: null, surface: null, lost: false };
     if (this.client.solved?.id !== sol.id) this.plots.lost = true;
     if (!this.plots.lost) {
       if (this.plot.slice && !this.sliceFits(sol)) void this.askSlice();
       if (this.plot.streams && !this.plots.streams) void this.askStreams();
+      if (this.surfKind() && !this.plots.surface) void this.askSurface();
     }
     this.drawPlots(); this.host.legend();
   }
@@ -773,6 +776,31 @@ export class FlowUi {
     } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
     this.sliceBusy = false;
     if (this.sliceAgain) { this.sliceAgain = false; void this.askSlice(); }
+  }
+
+  /** What the model's surface is coloured by: only around a model (a wind tunnel study). */
+  private surfKind(): "" | "cp" | "shear" { const s = this.plot.surface; return this.fresh()?.tun ? (s === "auto" ? "cp" : s) : ""; }
+  /** The scale's ends of the surface plot: Cp (no unit) or the wall shear in Pa. */
+  private surfRange(): [number, number] {
+    const v = this.plots?.surface?.v, q = this.fresh()?.tun?.r.q || 1;
+    if (!v) return [0, 0];
+    return this.surfKind() === "shear" ? [0, v.tmax] : [v.pmin / q, v.pmax / q];
+  }
+
+  /** Asks for the wall pressure and shear at the points of the model's display mesh, made finer so the colours have something to stand on. */
+  private async askSurface() {
+    const P = this.plots, model = this.host.model();
+    if (!P || P.lost || !model || this.surfBusy) return;
+    this.surfBusy = true;
+    try {
+      const g = model.geometry, p0 = g.getAttribute("position").array as ArrayLike<number>, n0 = (g.getAttribute("normal")?.array ?? null) as ArrayLike<number> | null, idx = g.index ? g.index.array as ArrayLike<number> : null;
+      g.computeBoundingBox();
+      const size = g.boundingBox!.getSize(new THREE.Vector3()).length() || 1;
+      const mesh = refineMesh(p0, n0, idx, plotTarget(meshArea(p0, idx), size / 120, 160000));
+      const v = await this.client.surface(mesh.pos.slice(), mesh.nrm.slice());
+      if (this.plots === P) { P.surface = { mesh, v }; this.drawPlots(); this.host.legend(); }
+    } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
+    this.surfBusy = false;
   }
 
   private async askStreams() {
@@ -848,6 +876,21 @@ export class FlowUi {
       mesh.renderOrder = 2880; mesh.userData.flow = "slice"; mesh.raycast = () => {};
       this.plotG.add(mesh);
     }
+    const S = P.surface, sk = this.surfKind();
+    if (sk && S && S.v.n > 0) {
+      const [a, b] = this.surfRange(), q = res.tun?.r.q || 1, val = sk === "shear" ? S.v.tau : S.v.p, k = sk === "shear" ? 1 : 1 / q, w = b - a || 1;
+      const nv = S.mesh.pos.length / 3, col = new Float32Array(3 * nv), c = new THREE.Color(), rgb = [0, 0, 0];
+      for (let i = 0; i < nv; i++) {
+        if (val[i] === val[i]) { rampColor((val[i] * k - a) / w, rgb); c.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace); } else c.setRGB(0.6, 0.62, 0.65, THREE.SRGBColorSpace);
+        col[3 * i] = c.r; col[3 * i + 1] = c.g; col[3 * i + 2] = c.b;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(S.mesh.pos, 3)); geo.setAttribute("color", new THREE.BufferAttribute(col, 3)); geo.setIndex(new THREE.BufferAttribute(S.mesh.index, 1));
+      // drawn just in front of the model's own faces
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      mesh.renderOrder = 2870; mesh.userData.flow = "surface"; mesh.raycast = () => {};
+      this.plotG.add(mesh);
+    }
     const L = P.streams;
     if (this.plot.streams && L && L.counts.length) {
       let segs = 0;
@@ -883,7 +926,17 @@ export class FlowUi {
       + `<label class="chk"><input type="checkbox" data-k="fslice"${this.plot.slice ? " checked" : ""}${dis} />${esc(t("Cut plane"))}</label>`
       + (this.plot.slice ? `<label class="ana-row"><span>${esc(t("Square to"))}</span><select data-k="faxis"${dis}>${AXES.map((x, i) => `<option value="${i}"${i === axis ? " selected" : ""}>${x}</option>`).join("")}</select></label>`
         + `<label class="ana-row flow-pos"><span>${esc(t("Position"))}</span><input type="range" data-k="fpos" min="0" max="1" step="0.005" value="${this.plot.pos}" aria-valuetext="${num(at, 3)} mm"${dis} /><output data-v="fat">${AXES[axis]} ${num(at, 3)} mm</output></label>` : "")
-      + `<label class="chk" title="${esc(t(res.tun ? "Paths the air follows past the model" : "Paths the fluid follows from the openings it enters through"))}"><input type="checkbox" data-k="fstreams"${this.plot.streams ? " checked" : ""}${dis} />${esc(t("Streamlines"))}</label>`;
+      + `<label class="chk" title="${esc(t(res.tun ? "Paths the air follows past the model" : "Paths the fluid follows from the openings it enters through"))}"><input type="checkbox" data-k="fstreams"${this.plot.streams ? " checked" : ""}${dis} />${esc(t("Streamlines"))}</label>`
+      + (res.tun ? this.surfLegend(dis) : "");
+  }
+
+  /** The legend's part for the colours on the model itself: what they show and their own scale. */
+  private surfLegend(dis: string): string {
+    const sk = this.surfKind(), S = this.plots?.surface, [a, b] = this.surfRange();
+    const opt = (v: string, label: string) => `<option value="${v}"${v === sk ? " selected" : ""}>${esc(t(label))}</option>`;
+    return `<label class="ana-row flow-surf" title="${esc(t("What the colours on the model's own faces show"))}"><span>${esc(t("On the model"))}</span><select data-k="fsurf"${dis}>${opt("", "Nothing")}${opt("cp", "Pressure coefficient")}${opt("shear", "Wall shear")}</select></label>`
+      + (sk && S ? `<div class="ana-ramp" style="background:${RAMP_CSS}"></div><div class="ana-scale"><span data-v="smin">${num(a, 3)}</span><span>${sk === "shear" ? "Pa" : "Cp"}</span><span data-v="smax">${num(b, 3)}</span></div>`
+        : sk && !this.plots?.lost ? `<p class="ana-note" role="status" data-v="swait">${esc(t("Reading the surface…"))}</p>` : "");
   }
 
   /** A change in the plots' panel; `live` = while the slider moves (the panel is not drawn again, or the drag would end). */
@@ -903,6 +956,7 @@ export class FlowUi {
     else if (k === "fslice") this.plot.slice = (el as HTMLInputElement).checked;
     else if (k === "faxis") { this.plot.axis = Math.max(0, Math.min(2, Number(el.value) || 0)); this.plot.pos = 0.5; }
     else if (k === "fstreams") this.plot.streams = (el as HTMLInputElement).checked;
+    else if (k === "fsurf") this.plot.surface = el.value === "cp" || el.value === "shear" ? el.value : "";
     else return false;
     this.plotSoon();
     document.querySelector<HTMLElement>(`#sim-legend [data-k="${k}"]`)?.focus();

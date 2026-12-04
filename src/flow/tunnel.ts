@@ -403,7 +403,7 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   if (run.away) { retried = 1; run = attempt(probe ? 0 : TUNNEL_INERTIA, RETRY_BLEND, false); }
   if (run.away) { retried = 2; run = attempt(TUNNEL_INERTIA_STRONG, 0, true); }
   const s = run.r;
-  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p });
+  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, muW: s.muW });
   const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const sum3 = (a: readonly number[], b: readonly number[]): [number, number, number] => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
   const end = read(s);

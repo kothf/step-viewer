@@ -5,7 +5,7 @@ import { cellAt, type FlowMesh } from "./mesh";
 import { gradient } from "./solve";
 
 /** The fields of a finished solve on their grid (SI units). */
-export interface FlowSolution { mesh: FlowMesh; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array }
+export interface FlowSolution { mesh: FlowMesh; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array }
 
 /** A solution with the cell gradients its samples use. */
 export interface FlowField extends FlowSolution { g: [Float64Array, Float64Array, Float64Array, Float64Array]; /** Lowest and highest of each field over a cell and its neighbours (8 per cell): a sample never leaves them. */ lim: Float64Array; top: number; pmin: number; pmax: number; box: { lo: [number, number, number]; hi: [number, number, number] } }
@@ -156,4 +156,45 @@ export function streamlines(f: FlowField, seeds: ArrayLike<number>, opt: { cfl?:
     if (n >= 2) counts.push(n); else pts.length = start;
   }
   return { pts: Float32Array.from(pts), counts: Int32Array.from(counts), vmax };
+}
+
+/** Pressure and wall shear on a model's surface (FR-FRES-012). */
+export interface SurfaceValues { /** Pa per point; NaN where no fluid lies off the point. */ p: Float32Array; /** Wall shear stress, Pa. */ tau: Float32Array; pmin: number; pmax: number; tmax: number; /** Points that got a value. */ n: number }
+
+/**
+ * Samples the wall pressure and the wall shear at points of the model's surface (`pos`, metres; `nrm` = unit normals
+ * out of the solid). Each point is moved a little into the fluid along its normal until it lies in a fluid cell; the
+ * pressure is that cell's carried back to the point, the shear the viscosity times the cell's velocity along the wall
+ * over its distance from the wall. A point below the fluid's box (the half a symmetry plane left out) reads its mirror
+ * image.
+ */
+export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLike<number>): SurfaceValues {
+  const m = f.mesh, n = Math.floor(pos.length / 3), p = new Float32Array(n).fill(NaN), tau = new Float32Array(n).fill(NaN), mu = f.mu ?? 0;
+  let hmin = Infinity;
+  for (let i = 0; i < 3 * m.nc; i++) if (m.cs[i] < hmin) hmin = m.cs[i];
+  const steps = [0.05, 0.35, 0.8, 1.5, 2.5, 4], x = [0, 0, 0], nn = [0, 0, 0], o = [0, 0, 0, 0];
+  let pmin = Infinity, pmax = -Infinity, tmax = 0, got = 0;
+  for (let i = 0; i < n; i++) {
+    for (let a = 0; a < 3; a++) {
+      x[a] = pos[3 * i + a]; nn[a] = nrm[3 * i + a];
+      if (x[a] < f.box.lo[a] - 1e-9) { x[a] = 2 * f.box.lo[a] - x[a]; nn[a] = -nn[a]; }
+    }
+    let c = -1;
+    for (const k of steps) { c = fluidCell(m, x[0] + k * hmin * nn[0], x[1] + k * hmin * nn[1], x[2] + k * hmin * nn[2]); if (c >= 0) break; }
+    if (c < 0) continue;
+    at(f, c, x[0], x[1], x[2], o);
+    p[i] = o[3];
+    // the wall's own direction where the cell holds one (the grid's wall, not the display mesh's facet)
+    const wall = m.wallA[c] > 0, w = wall ? [-m.wallN[3 * c], -m.wallN[3 * c + 1], -m.wallN[3 * c + 2]] : nn;
+    const d = wall ? m.wallD[c] : Math.max(0.25 * Math.min(m.cs[3 * c], m.cs[3 * c + 1], m.cs[3 * c + 2]), (m.cx[3 * c] - x[0]) * nn[0] + (m.cx[3 * c + 1] - x[1]) * nn[1] + (m.cx[3 * c + 2] - x[2]) * nn[2]);
+    const un = f.u[c] * w[0] + f.v[c] * w[1] + f.w[c] * w[2];
+    const ut = Math.hypot(f.u[c] - un * w[0], f.v[c] - un * w[1], f.w[c] - un * w[2]);
+    const t = (wall && f.muW ? f.muW[c] : mu) * ut / d;
+    tau[i] = t; got++;
+    if (o[3] < pmin) pmin = o[3];
+    if (o[3] > pmax) pmax = o[3];
+    if (t > tmax) tmax = t;
+  }
+  if (!(pmin <= pmax)) pmin = pmax = 0;
+  return { p, tau, pmin, pmax, tmax, n: got };
 }

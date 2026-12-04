@@ -134,7 +134,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
       return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done });
     },
   });
-  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p });
+  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, muW: s.muW });
   // numbers at the openings
   const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no);
   for (let b = 0; b < g.nb; b++) {

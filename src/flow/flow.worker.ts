@@ -9,7 +9,7 @@ import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
 import { runTunnel, type TunnelInput, type TunnelResult } from "./tunnel";
-import { fieldOf, planeSlice, streamlines, type FlowField, type FlowSolution } from "./plots";
+import { fieldOf, planeSlice, streamlines, surfaceValues, type FlowField, type FlowSolution } from "./plots";
 
 /** The fluid region of a model (triangles and box in mm) closed by lids; `h` = root cell size in m. */
 export interface RegionRequest { id: number; type: "region"; tris: Float64Array; lo: number[]; hi: number[]; lids: LidLoop[]; h: number }
@@ -32,6 +32,9 @@ export interface SolveReply { id: number; result: FlowRunResult | TunnelResult; 
 export interface SliceRequest { id: number; type: "slice"; of: number; axis: number; at: number; n?: number; /** Only this stretch along the two other axes, mm. */ win?: { lo: [number, number]; hi: [number, number] } }
 export interface StreamRequest { id: number; type: "streams"; of: number; seeds: Float32Array; /** Lines end where they leave this box, mm. */ within?: { lo: number[]; hi: number[] } }
 /** Lengths in mm; speeds m/s, pressures Pa. `box` = the fluid cells' box. */
+/** Pressure and wall shear at points of the model's surface (mm, unit normals out of the solid). */
+export interface SurfaceRequest { id: number; type: "surface"; of: number; pos: Float32Array; nrm: Float32Array }
+export interface SurfaceReply { id: number; surface: { p: Float32Array; tau: Float32Array; pmin: number; pmax: number; tmax: number; n: number } }
 export interface SliceReply { id: number; slice: { axis: number; at: number; lo: [number, number]; hi: [number, number]; na: number; nb: number; speed: Float32Array; p: Float32Array; va: Float32Array; vb: Float32Array; vmax: number; pmin: number; pmax: number; n: number } }
 export interface StreamReply { id: number; streams: { pts: Float32Array; counts: Int32Array; vmax: number } }
 
@@ -40,12 +43,14 @@ export type FlowRequest =
   | SolveRequest
   | SliceRequest
   | StreamRequest
+  | SurfaceRequest
   | { id: number; type: "threads"; n: number }
   | { id: number; type: "pipe"; re: number; nr: number; len: number; stretch: number; iterations: number; tol: number };
 export type FlowReply =
   | RegionReply
   | SliceReply
   | StreamReply
+  | SurfaceReply
   | SolveProgress
   | SolveReply
   | { id: number; grid: { cells: number; faces: number; ms: number } }
@@ -95,6 +100,12 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
         for (let i = 0; i < s.pts.length; i += 4) { s.pts[i] *= mm; s.pts[i + 1] *= mm; s.pts[i + 2] *= mm; }
         (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, streams: s } satisfies StreamReply, [s.pts.buffer, s.counts.buffer]);
       }
+      return;
+    }
+    if (r.type === "surface") {
+      if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
+      const s = surfaceValues(kept.field, Float32Array.from(r.pos, v => v / 1e3), r.nrm);
+      (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, surface: s } satisfies SurfaceReply, [s.p.buffer, s.tau.buffer]);
       return;
     }
     const t0 = performance.now();
