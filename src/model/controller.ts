@@ -3241,7 +3241,9 @@ export class ModelController {
     const k = e.key.toLowerCase();
     const mod = e.ctrlKey || e.metaKey;
     // A list of the Study tab keeps the focus after a change, and has no undo of its own: Ctrl+Z / Ctrl+Y still reach the document.
-    const studyList = mod && (k === "z" || k === "y") && !!tg.matches?.("#sim-tree select");
+    const studyList = mod && (k === "z" || k === "y") && (!!tg.matches?.("#sim-tree select")
+      // …and so does a field of the Study tab that holds what the document holds (nothing typed in it to undo)
+      || (!!tg.matches?.("#sim-tree input") && ((tg as HTMLInputElement).type !== "text" || (tg as HTMLInputElement).value === (tg as HTMLInputElement).defaultValue)));
     if ((tg.matches?.("input, select, textarea") && !studyList) || tg.closest?.("dialog")) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.tabKey(e)) { stop(); return; }
@@ -4184,6 +4186,8 @@ export class ModelController {
     if (e.button !== 0 || e.pointerType !== "mouse" || e.target !== canvas || e.altKey || e.shiftKey) return;
     if (!this.active || !this.store || !this.last || this.mode.kind !== "none" || this.ghostGroup.visible) return;
     if ((this.host.measureTool?.() ?? "select") !== "select" || !v.controls.enabled || !v.controls.enableRotate || !v.parts[0]) return;
+    // an open study command takes the click itself (it says what to click when the click lands on nothing)
+    if (this.simHook?.active()) return;
     if (this.emptyAt(e.clientX, e.clientY) === false) return;
     v.controls.enabled = false;
     this.boxDrag = new SelDrag(e.clientX, e.clientY, e.ctrlKey || e.metaKey, lassoMode());
