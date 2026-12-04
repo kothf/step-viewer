@@ -3238,9 +3238,11 @@ export class ModelController {
     // An open drawing owns the keyboard: Ctrl+Z there undid the part's last feature (drawings exam #1).
     if (document.getElementById("app")?.classList.contains("drawing")) return;
     const tg = e.target as HTMLElement;
-    if (tg.matches?.("input, select, textarea") || tg.closest?.("dialog")) return;
     const k = e.key.toLowerCase();
     const mod = e.ctrlKey || e.metaKey;
+    // A list of the Study tab keeps the focus after a change, and has no undo of its own: Ctrl+Z / Ctrl+Y still reach the document.
+    const studyList = mod && (k === "z" || k === "y") && !!tg.matches?.("#sim-tree select");
+    if ((tg.matches?.("input, select, textarea") && !studyList) || tg.closest?.("dialog")) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.tabKey(e)) { stop(); return; }
     if (this.mode.kind === "none" && this.simHook?.active() && this.simHook.key(e)) { stop(); return; }

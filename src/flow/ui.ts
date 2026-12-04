@@ -14,6 +14,8 @@ import { FLOW_STOPPED, FlowClient, type RegionResult, type SliceResult, type Str
 import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunResult } from "./run";
 import { lidAt, lidWithin, type LidLoop } from "./lids";
+import { BLOCKAGE_LIMIT, MACH_LIMIT, RE_TUNNEL_TURBULENT, defaultUp, frontalArea, tunnelBox, unitOf as dirUnit, type TunnelResult } from "./tunnel";
+import { ALL_DIRS, dirLabel, formatArea, formatLength, parseArea, parseDir, parseLength, soundSpeed, type TunnelStudy } from "./study";
 import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
 
 export interface FlowHost {
@@ -45,6 +47,12 @@ const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;
 const num = (v: number, digits = 4) => String(Number(v.toPrecision(digits)));
 /** A pressure for reading: Pa up to 1 kPa, then kPa, then bar from 100 kPa. */
 const pressure = (p: number) => { const a = Math.abs(p); return a < 1000 ? `${num(p, 3)} Pa` : a < 1e5 ? `${num(p / 1e3, 3)} kPa` : `${num(p / 1e5, 3)} bar`; };
+/** A force for reading: mN below 0.01 N, kN from 1000 N. */
+const force = (f: number) => { const a = Math.abs(f); return a === 0 ? "0 N" : a < 0.01 ? `${num(f * 1e3, 3)} mN` : a < 1000 ? `${num(f, 3)} N` : `${num(f / 1e3, 3)} kN`; };
+const moment = (m: number) => { const a = Math.abs(m); return a === 0 ? "0 N·m" : a < 0.01 ? `${num(m * 1e3, 3)} mN·m` : `${num(m, 3)} N·m`; };
+const TUNNEL_COLOR = 0x5c7cfa, GROUND_COLOR = 0x868e96;
+/** What the plots of a wind tunnel study show of the tunnel, in model lengths around the model: ahead, behind, to the sides. */
+const VIEW_AHEAD = 1, VIEW_BEHIND = 3, VIEW_SIDE = 1;
 const IN_COLOR = 0x2f9e44, OUT_COLOR = 0x1c7ed6, HOVER_COLOR = 0x0ca678, LEAK_COLOR = 0xe03131, REGION_COLOR = 0x339af0;
 /** The check's grid: root cells across the smallest opening, and the most root cells along the model. */
 const CHECK_CELLS = 3, CHECK_SPAN = 90;
@@ -84,7 +92,9 @@ export class FlowUi {
   private solver: { key: string; soup: Soup; lo: number[]; hi: number[] } | null = null;
   private raf = 0;
   /** The last solve's numbers, with the state they belong to. */
-  private result: { key: string; study: string; r: FlowRunResult; threads: number; lids: LidLoop[]; sol: Solved | null } | null = null;
+  private result: { key: string; study: string; r: FlowRunResult | null; tun: { r: TunnelResult; setup: TunnelStudy; lo: number[]; hi: number[] } | null; threads: number; lids: LidLoop[]; sol: Solved | null } | null = null;
+  /** The view is fitted to the tunnel's box (view only). */
+  private zoomed = false;
   private error: { key: string; text: string } | null = null;
   private solves = 0;
   /** A solve is under way (set before the host redraws, so the bar and the tab show Stop from the first frame). */
@@ -101,13 +111,20 @@ export class FlowUi {
       this.raf = requestAnimationFrame(() => this.hoverAt(x, y));
     });
     cv.addEventListener("pointerleave", () => { cancelAnimationFrame(this.raf); this.setHover(null); });
+    // the drawn tunnel is far larger than the model: keep its lines inside the view's near and far planes
+    host.viewer.clipBounds.push(() => {
+      const box = this.marks.parent ? this.marks.children.find(o => o.userData.flow === "tunnel") : null;
+      return box ? new THREE.Box3().setFromObject(box) : null;
+    });
   }
 
   // ---------- state ----------
 
   private setup(): FlowSetup | null { return this.host.study()?.flow ?? null; }
+  /** The open study's wind tunnel set-up; null for a study of the flow through the model. */
+  private tunnel(): TunnelStudy | null { const fl = this.setup(); return fl?.type === "tunnel" ? fl.tunnel ?? null : null; }
   /** View clicks can make or move an opening: a flow study is open on the Simulation tab and nothing else runs. */
-  private armed(): boolean { return !!this.setup() && cmTab() === "simulation" && this.host.idle() && !this.host.busy(); }
+  private armed(): boolean { return !!this.setup() && !this.tunnel() && cmTab() === "simulation" && this.host.idle() && !this.host.busy(); }
   get editing() { return !!this.edit; }
   /** View clicks and keys come here: a panel is open, or the pointer is on a pipe end that would become an opening. */
   get active() { return !!this.edit || (!!this.hover && this.armed()) || (!!this.want && this.armed()); }
@@ -122,7 +139,8 @@ export class FlowUi {
       lids: (fl?.openings ?? []).map(o => { const l = this.lidShown(o); return l ? { id: o.id, o: l.o, n: l.n, r: l.r, area: l.area } : null; }),
       level: fl?.level ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
       plot: { ...this.plot, shown: this.plotG.children.map(o => o.userData.flow as string), lost: !!this.plots?.lost, lines: this.plots?.streams?.counts.length ?? 0, slice: this.plots?.slice ? { axis: this.plots.slice.axis, at: this.plots.slice.at, n: this.plots.slice.n, vmax: this.plots.slice.vmax, pmin: this.plots.slice.pmin, pmax: this.plots.slice.pmax } : null, range: this.result?.sol?.range ?? null, box: this.result?.sol?.box ?? null },
-      result: this.result && this.result.study === this.host.study()?.id ? { ...this.result.r, history: this.result.r.history.length, stale: !fl || this.result.key !== this.runKey(fl), threads: this.result.threads } : null,
+      result: this.result?.r && this.result.study === this.host.study()?.id ? { ...this.result.r, history: this.result.r.history.length, stale: !fl || this.result.key !== this.runKey(fl), threads: this.result.threads } : null,
+      tunnel: fl?.type === "tunnel" && fl.tunnel ? { ...fl.tunnel, info: this.tunnelInfo(fl), zoomed: this.zoomed, result: this.result?.tun && this.result.study === this.host.study()?.id ? { ...this.result.tun.r, history: this.result.tun.r.history.length, stale: this.result.key !== this.runKey(fl), threads: this.result.threads } : null } : null,
     };
   }
 
@@ -157,6 +175,46 @@ export class FlowUi {
     return f < 0 ? null : lidAt(s.tris, s.face, f, at, s.size);
   }
   private lidShown(o: Pick<FlowOpening, "face" | "at">): LidLoop | null { const s = this.display(); return s ? this.lidIn(s, o.face, o.at) : null; }
+
+  /** The model's box in the display mesh, mm. */
+  private boxes = new WeakMap<Soup, { lo: [number, number, number]; hi: [number, number, number]; frontal: number[] }>();
+  private boxOf(s: Soup) {
+    let b = this.boxes.get(s);
+    if (!b) {
+      b = { lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], frontal: [-1, -1, -1] };
+      for (let i = 0; i < s.tris.length; i++) { const a = i % 3, v = s.tris[i]; if (v < b.lo[a]) b.lo[a] = v; if (v > b.hi[a]) b.hi[a] = v; }
+      this.boxes.set(s, b);
+    }
+    return b;
+  }
+
+  /** The fine triangles the solver works on (a kernel call, kept per state of the model). */
+  private async geometry() {
+    const gkey = JSON.stringify(this.host.stateKey());
+    if (this.solver?.key !== gkey) {
+      const size = this.host.viewer.modelSize;
+      const { geo } = await this.host.simGeo(Math.max(0.002, size * 2e-5), 0.2);
+      const ext = Math.hypot(geo.hi[0] - geo.lo[0], geo.hi[1] - geo.lo[1], geo.hi[2] - geo.lo[2]) || 1;
+      this.solver = { key: gkey, soup: this.soupOf(geo.tris, geo.face, geo.names, ext), lo: geo.lo, hi: geo.hi };
+    }
+    return this.solver;
+  }
+
+  /**
+   * What a wind tunnel study shows before it is solved, from the display mesh: the tunnel's box (mm), the model's
+   * length, the frontal area and the reference values (m², m), blockage, Reynolds and Mach numbers.
+   */
+  private tunnelInfo(fl: FlowSetup) {
+    const tn = fl.tunnel, s = this.display();
+    if (!tn || !s) return null;
+    const b = this.boxOf(s), w = tn.wind.axis;
+    if (!(b.hi[0] > b.lo[0])) return null;
+    if (b.frontal[w] < 0) b.frontal[w] = frontalArea(s.tris, w, 768) * 1e-6;
+    const tb = tunnelBox(b.lo, b.hi, tn), frontal = b.frontal[w];
+    const section = [0, 1, 2].filter(a => a !== w).reduce((p, a) => p * (tb.hi[a] - tb.lo[a]) * 1e-3, 1);
+    const area = tn.area ?? frontal, length = tn.length ?? (b.hi[w] - b.lo[w]) * 1e-3;
+    return { lo: b.lo, hi: b.hi, box: { lo: tb.lo, hi: tb.hi }, L: tb.length, frontal, area, length, blockage: section > 0 ? frontal / section : 0, re: fl.fluid.rho * tn.speed * length / fl.fluid.mu, mach: tn.speed / soundSpeed(fl.fluid) };
+  }
 
   // ---------- hover and clicks ----------
 
@@ -255,11 +313,20 @@ export class FlowUi {
       return true;
     }
     if (c === "region") { this.setShowRegion(!this.showRegion); return true; }
+    if (c === "wind") {
+      if (!this.tunnel()) return true;
+      this.host.showTab();
+      const el = document.querySelector<HTMLInputElement>('#sim-tree input[data-k="tspeed"]');
+      el?.closest(".sim-sec")?.querySelector<HTMLButtonElement>('.sim-fold[aria-expanded="false"]')?.click();
+      el?.scrollIntoView({ block: "nearest" }); el?.focus(); el?.select();
+      return true;
+    }
+    if (c === "tzoom") { this.zoomTunnel(!this.zoomed); return true; }
     if (c === "solve") { void this.solve(); return true; }
     if (c === "results") { if (this.fresh()) this.setPlots(!this.plot.on); return true; }
     if (c === "stop") { if (this.solving) { this.client.cancel(); return true; } return false; }
     if ((OPENING_KINDS as readonly string[]).includes(c)) {
-      if (!this.setup()) return true;
+      if (!this.setup() || this.tunnel()) return true;
       if (this.edit) { toast(t("Finish the open command first.")); return true; }
       this.want = this.want === c ? null : c as OpeningKind;
       this.host.render();
@@ -304,7 +371,8 @@ export class FlowUi {
   /** The study or the model changed: an open panel whose study is gone closes, and the region is checked again. */
   changed() {
     if (this.edit && !this.setup()) this.edit = null;
-    if (!this.setup()) { this.want = null; this.hover = null; }
+    if (!this.setup() || this.tunnel()) { this.want = null; this.hover = null; }
+    if (!this.tunnel()) this.zoomed = false;
     this.checkSoon();
     this.draw();
     this.plotSoon();
@@ -329,16 +397,10 @@ export class FlowUi {
     const fl = this.setup();
     if (!fl || this.check?.key !== key) return;
     try {
-      const gkey = JSON.stringify(this.host.stateKey());
-      if (this.solver?.key !== gkey) {
-        const size = this.host.viewer.modelSize;
-        const { geo } = await this.host.simGeo(Math.max(0.002, size * 2e-5), 0.2);
-        const ext = Math.hypot(geo.hi[0] - geo.lo[0], geo.hi[1] - geo.lo[1], geo.hi[2] - geo.lo[2]) || 1;
-        this.solver = { key: gkey, soup: this.soupOf(geo.tris, geo.face, geo.names, ext), lo: geo.lo, hi: geo.hi };
-      }
+      const g = await this.geometry();
       const now = this.setup();
       if (!now || this.check?.key !== key) return;
-      const g = this.solver, lids: LidLoop[] = [], gone: string[] = [];
+      const lids: LidLoop[] = [], gone: string[] = [];
       for (const o of now.openings) { const l = this.lidIn(g.soup, o.face, o.at); if (l) lids.push(l); else gone.push(o.id); }
       if (!lids.length) { this.check = { key, state: "done", r: { volume: 0, lidArea: [], leak: null, pockets: 0, pocketVolume: 0, n: 0, h: 0, cells: new Float32Array(0), ms: 0 }, gone }; this.host.render(); this.draw(); return; }
       const span = Math.max(g.hi[0] - g.lo[0], g.hi[1] - g.lo[1], g.hi[2] - g.lo[2]);
@@ -374,7 +436,10 @@ export class FlowUi {
   // ---------- solve ----------
 
   /** What a solve depends on: the model, the fluid, the openings with their conditions, the grid level. */
-  private runKey(fl: FlowSetup) { return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value])]); }
+  private runKey(fl: FlowSetup) {
+    const tn = fl.type === "tunnel" ? fl.tunnel : null;
+    return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0] : fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value])]);
+  }
 
   private problem(fl: FlowSetup) { return openingsProblem(fl.openings, o => { const l = this.lidShown(o); return l ? l.area * 1e-6 : null; }); }
 
@@ -382,6 +447,7 @@ export class FlowUi {
   private notReady(): string {
     const fl = this.setup(), c = this.check;
     if (!fl) return t("Start a flow study first");
+    if (fl.type === "tunnel") return !this.host.model() ? t("The model is still being built") : fl.tunnel && fl.tunnel.speed > 0 ? "" : t("Type the wind speed first");
     if (!fl.openings.length) return t("Click the openings on the model first");
     if (!c || c.state === "checking") return t("The fluid region is still being checked");
     if (!this.closed()) return t("The fluid region is not closed yet");
@@ -396,7 +462,7 @@ export class FlowUi {
 
   private errorText(code: string): string {
     if (code === "E-FL-LEAK") return t("The fluid region is not closed on the solver's grid: the fluid gets out past an opening. Check the Region line.");
-    if (code === "E-FL-NOFLUID") return t("No fluid region found: the model has no cavity behind these openings.");
+    if (code === "E-FL-NOFLUID") return this.tunnel() ? t("No room for the air: the tunnel holds nothing but the model. Give it more room around the model.") : t("No fluid region found: the model has no cavity behind these openings.");
     if (code === "E-FL-DIVERGED") return t("The solve did not settle: the numbers ran away. Try the next grid level, or check the conditions at the openings.");
     return t("The solve failed: {why}", { why: code });
   }
@@ -405,6 +471,7 @@ export class FlowUi {
     const st = this.host.study(), fl = st?.flow;
     if (!st || !fl || this.solving || this.host.busy()) return;
     if (this.edit) { toast(t("Finish the open command first.")); return; }
+    if (fl.type === "tunnel") { await this.solveTunnel(st.id, fl); return; }
     const why = this.notReady(), g = this.solver;
     if (why || !g) { toast(why || t("The fluid region is still being checked"), "warn"); return; }
     const lids: LidLoop[] = [];
@@ -418,7 +485,7 @@ export class FlowUi {
       const r = await this.client.solve({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => ({ type: o.type, out: o.out, value: o.value })), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL },
         p => { this.prog = p; this.host.progress(this.progressText(p), p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02); });
       if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
-      this.result = { key, study: st.id, r, threads: this.client.threads, lids, sol: this.client.solved };
+      this.result = { key, study: st.id, r, tun: null, threads: this.client.threads, lids, sol: this.client.solved };
       this.plots = null; this.plot.on = true;
       this.solves++;
     } catch (err) {
@@ -431,6 +498,46 @@ export class FlowUi {
     // the keyboard carries on from the results (or the message) the solve brought
     document.querySelector<HTMLElement>("#sim-tree .sim-flowres")?.scrollIntoView({ block: "nearest" });
     this.plotSoon();
+  }
+
+  /** Blows the wind over the model (FL2). */
+  private async solveTunnel(sid: string, fl: FlowSetup) {
+    const tn = fl.tunnel, why = this.notReady();
+    if (!tn || why) { toast(why || t("Start a flow study first"), "warn"); return; }
+    const key = this.runKey(fl);
+    this.error = null; this.prog = null;
+    this.solving = true;
+    this.host.running(true);
+    this.host.progress(this.progressText(null), 0);
+    try {
+      const g = await this.geometry();
+      const r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: tn.wind, up: tn.up, ground: tn.ground, size: tn.size, speed: tn.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: tn.area, length: tn.length },
+        p => { this.prog = p; this.host.progress(this.progressText(p), p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02); });
+      if (![r.drag, r.lift, r.side, r.maxSpeed].every(Number.isFinite)) throw new Error("E-FL-DIVERGED");
+      this.result = { key, study: sid, r: null, tun: { r, setup: JSON.parse(JSON.stringify(tn)) as TunnelStudy, lo: [...g.lo], hi: [...g.hi] }, threads: this.client.threads, lids: [], sol: this.client.solved };
+      this.plots = null; this.plot.on = true; this.plot.axis = -1; this.plot.pos = 0.5;
+      this.solves++;
+    } catch (err) {
+      const code = err instanceof Error ? err.message : String(err);
+      if (code === FLOW_STOPPED) toast(t("Solve stopped."));
+      else this.error = { key, text: this.errorText(code) };
+    }
+    this.prog = null; this.solving = false;
+    this.host.running(false);
+    document.querySelector<HTMLElement>("#sim-tree .sim-flowres")?.scrollIntoView({ block: "nearest" });
+    this.plotSoon();
+  }
+
+  private zoomTunnel(on: boolean) {
+    const fl = this.setup(), info = fl ? this.tunnelInfo(fl) : null, m = this.host.model();
+    if (!info || !m) return;
+    this.zoomed = on;
+    if (on) {
+      const box = new THREE.Box3();
+      for (let k = 0; k < 8; k++) box.expandByPoint(new THREE.Vector3(k & 1 ? info.box.hi[0] : info.box.lo[0], k & 2 ? info.box.hi[1] : info.box.lo[1], k & 4 ? info.box.hi[2] : info.box.lo[2]).applyMatrix4(m.frame.matrixWorld));
+      this.host.viewer.fit(true, box);
+    } else this.host.viewer.fit(true);
+    this.host.render();
   }
 
   // ---------- plots ----------
@@ -452,10 +559,24 @@ export class FlowUi {
   /** The axis the cut plane is square to: the picked one, else the fluid's thinnest direction (the plane then shows the most). */
   private plotAxis(sol: Solved): number {
     if (this.plot.axis >= 0) return this.plot.axis;
+    const tun = this.fresh()?.tun;
+    // a wind tunnel: the plane along the wind and up, through the middle of the model
+    if (tun) return 3 - tun.setup.wind.axis - tun.setup.up.axis;
     const d = [0, 1, 2].map(a => sol.box.hi[a] - sol.box.lo[a]);
     return d.indexOf(Math.min(...d));
   }
-  private plotAt(sol: Solved): number { const a = this.plotAxis(sol); return sol.box.lo[a] + Math.max(0, Math.min(1, this.plot.pos)) * (sol.box.hi[a] - sol.box.lo[a]); }
+  /** The box the plots show (mm): the fluid's, or for a wind tunnel the stretch around the model worth seeing. */
+  private plotSpan(sol: Solved): { lo: number[]; hi: number[] } {
+    const tun = this.fresh()?.tun;
+    if (!tun) return sol.box;
+    const L = Math.max(tun.hi[0] - tun.lo[0], tun.hi[1] - tun.lo[1], tun.hi[2] - tun.lo[2]), w = tun.setup.wind, lo = [0, 0, 0], hi = [0, 0, 0];
+    for (let a = 0; a < 3; a++) {
+      const below = a === w.axis ? (w.sign > 0 ? VIEW_AHEAD : VIEW_BEHIND) : VIEW_SIDE, above = a === w.axis ? (w.sign > 0 ? VIEW_BEHIND : VIEW_AHEAD) : VIEW_SIDE;
+      lo[a] = Math.max(sol.box.lo[a], tun.lo[a] - below * L); hi[a] = Math.min(sol.box.hi[a], tun.hi[a] + above * L);
+    }
+    return { lo, hi };
+  }
+  private plotAt(sol: Solved): number { const a = this.plotAxis(sol), b = this.plotSpan(sol); return b.lo[a] + Math.max(0, Math.min(1, this.plot.pos)) * (b.hi[a] - b.lo[a]); }
   /** The colour scale's ends in SI units. */
   private plotRange(sol: Solved): [number, number] { return this.plot.kind === "p" ? [sol.range.pmin, sol.range.pmax] : [0, sol.range.v]; }
 
@@ -482,7 +603,8 @@ export class FlowUi {
     if (this.sliceBusy) { this.sliceAgain = true; return; }
     this.sliceBusy = true;
     try {
-      const s = await this.client.slice(this.plotAxis(sol), this.plotAt(sol));
+      const axis = this.plotAxis(sol), b = this.plotSpan(sol), ia = (axis + 1) % 3, ib = (axis + 2) % 3, tun = !!this.fresh()?.tun;
+      const s = await this.client.slice(axis, this.plotAt(sol), tun ? 240 : undefined, tun ? { lo: [b.lo[ia], b.lo[ib]], hi: [b.hi[ia], b.hi[ib]] } : undefined);
       if (this.plots === P) { P.slice = s; this.drawPlots(); }
     } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
     this.sliceBusy = false;
@@ -492,6 +614,8 @@ export class FlowUi {
   private async askStreams() {
     const P = this.plots, res = this.fresh();
     if (!P || P.lost || !res) return;
+    if (res.tun) { await this.askWindStreams(P, res.tun, res.sol); return; }
+    if (!res.r) return;
     const into = res.r.openings.map((o, i) => (o.q > 0 && res.lids[i] ? i : -1)).filter(i => i >= 0);
     const total = into.reduce((a, i) => a + res.lids[i].area, 0), seeds: number[] = [];
     for (const i of into) {
@@ -500,6 +624,23 @@ export class FlowUi {
     }
     try {
       const s = await this.client.streams(Float32Array.from(seeds));
+      if (this.plots === P) { P.streams = s; this.drawPlots(); }
+    } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
+  }
+
+  /** Streamlines of a wind tunnel study: from a grid of points ahead of the model, as wide as it and a little more. */
+  private async askWindStreams(P: NonNullable<FlowUi["plots"]>, tun: NonNullable<NonNullable<FlowUi["result"]>["tun"]>, sol: Solved | null) {
+    if (!sol) return;
+    const w = tun.setup.wind, a = (w.axis + 1) % 3, b = (w.axis + 2) % 3, L = Math.max(tun.hi[0] - tun.lo[0], tun.hi[1] - tun.lo[1], tun.hi[2] - tun.lo[2]);
+    const n = Math.round(Math.sqrt(STREAMS)), seeds: number[] = [], p = [0, 0, 0];
+    p[w.axis] = w.sign > 0 ? tun.lo[w.axis] - 0.75 * VIEW_AHEAD * L : tun.hi[w.axis] + 0.75 * VIEW_AHEAD * L;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const grow = (lo: number, hi: number, k: number) => 0.5 * (lo + hi) + ((k + 0.5) / n - 0.5) * 1.3 * (hi - lo);
+      p[a] = grow(tun.lo[a], tun.hi[a], i); p[b] = grow(tun.lo[b], tun.hi[b], j);
+      seeds.push(p[0], p[1], p[2]);
+    }
+    try {
+      const s = await this.client.streams(Float32Array.from(seeds), this.plotSpan(sol));
       if (this.plots === P) { P.streams = s; this.drawPlots(); }
     } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
   }
@@ -514,6 +655,8 @@ export class FlowUi {
     this.plotG.removeFromParent();
     const model = this.host.model(), res = this.fresh(), P = this.plots, sol = res?.sol, v = this.host.viewer;
     if (!model || !res || !sol || !P || P.lost || !this.plot.on || this.solving || cmTab() !== "simulation") { v.invalidate(); return; }
+    // around a model the plots lie outside it, so the model hides what is behind it; inside a part they show through
+    const outside = !!res.tun;
     model.frame.add(this.plotG);
     const [lo, hi] = this.plotRange(sol), span = hi - lo || 1, s = P.slice;
     if (this.plot.slice && s && s.n > 0) {
@@ -532,7 +675,7 @@ export class FlowUi {
       [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([i, j], k) => { pos[3 * k + s.axis] = s.at; pos[3 * k + a] = i ? s.hi[0] : s.lo[0]; pos[3 * k + b] = j ? s.hi[1] : s.lo[1]; uv[2 * k] = i ? 1 - eu : eu; uv[2 * k + 1] = j ? 1 - ev : ev; });
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2)); geo.setIndex([0, 1, 2, 0, 2, 3]);
-      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthTest: outside, depthWrite: false }));
       mesh.renderOrder = 2880; mesh.userData.flow = "slice"; mesh.raycast = () => {};
       this.plotG.add(mesh);
     }
@@ -550,7 +693,7 @@ export class FlowUi {
       for (const n of L.counts) { for (let i = 0; i < n - 1; i++) { put(at + i); put(at + i + 1); } at += n; }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
-      const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false }));
+      const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthTest: outside, depthWrite: false }));
       lines.renderOrder = 2885; lines.userData.flow = "streams"; lines.userData.lines = L.counts.length; lines.raycast = () => {};
       this.plotG.add(lines);
     }
@@ -571,7 +714,7 @@ export class FlowUi {
       + `<label class="chk"><input type="checkbox" data-k="fslice"${this.plot.slice ? " checked" : ""}${dis} />${esc(t("Cut plane"))}</label>`
       + (this.plot.slice ? `<label class="ana-row"><span>${esc(t("Square to"))}</span><select data-k="faxis"${dis}>${AXES.map((x, i) => `<option value="${i}"${i === axis ? " selected" : ""}>${x}</option>`).join("")}</select></label>`
         + `<label class="ana-row flow-pos"><span>${esc(t("Position"))}</span><input type="range" data-k="fpos" min="0" max="1" step="0.005" value="${this.plot.pos}" aria-valuetext="${num(at, 3)} mm"${dis} /><output data-v="fat">${AXES[axis]} ${num(at, 3)} mm</output></label>` : "")
-      + `<label class="chk" title="${esc(t("Paths the fluid follows from the openings it enters through"))}"><input type="checkbox" data-k="fstreams"${this.plot.streams ? " checked" : ""}${dis} />${esc(t("Streamlines"))}</label>`;
+      + `<label class="chk" title="${esc(t(res.tun ? "Paths the air follows past the model" : "Paths the fluid follows from the openings it enters through"))}"><input type="checkbox" data-k="fstreams"${this.plot.streams ? " checked" : ""}${dis} />${esc(t("Streamlines"))}</label>`;
   }
 
   /** A change in the plots' panel; `live` = while the slider moves (the panel is not drawn again, or the drag would end). */
@@ -612,8 +755,11 @@ export class FlowUi {
     const go = `<button class="btn small${why ? "" : " primary"}" data-a="fsolve"${why ? ` disabled title="${esc(why)}"` : ""}>${esc(t("Solve"))}</button>`;
     let html = head;
     if (this.error && this.error.key === key) html += `<p class="sim-prob" data-v="flowerr" role="alert">${esc(this.error.text)}</p>`;
-    const res = this.result && this.result.study === st.id ? this.result : null;
+    const res = this.result && this.result.study === st.id && (fl.type === "tunnel" ? !!this.result.tun : !!this.result.r) ? this.result : null;
     if (!res) return html + `<p class="sim-note muted" data-v="flownone">${esc(t("Not solved yet."))}${why ? ` ${esc(why)}${/[.!?]$/.test(why) ? "" : "."}` : ""}</p>${go}</div>`;
+    const again = (stale: boolean) => (stale ? "" : go.replace(esc(t("Solve")) + "</button>", esc(t("Solve again")) + "</button>").replace(" primary", "")) + `</div>`;
+    if (res.tun) return html + this.tunnelResultsHtml(res.tun.r, res.tun.setup, fl, res.key !== key, go) + again(res.key !== key);
+    if (!res.r) return html + `</div>`;
     const r = res.r, stale = res.key !== key;
     if (stale) html += `<p class="sim-prob" data-v="flowstale">${esc(t("Out of date: the model or the study changed."))} ${go}</p>`;
     if (!r.converged) html += `<p class="sim-note sim-flowwarn" data-v="flowopen">${esc(t("Not settled after {n} iterations: take these numbers as rough. Another grid level may settle it.", { n: r.iterations }))}</p>`;
@@ -628,7 +774,47 @@ export class FlowUi {
       + fl.openings.map((o, i) => { const x = r.openings[i]; return x ? `<tr data-fo="${o.id}"><th scope="row" translate="no">${esc(o.name)}</th><td data-v="foq">${esc(t(x.q >= 0 ? "{v} in" : "{v} out", { v: flow(x.q) }))}</td><td data-v="fov">${num(x.v, 3)} m/s</td><td data-v="fop">${esc(pressure(x.p))}</td></tr>` : ""; }).join("")
       + `</tbody></table>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
-    return html + (stale ? "" : go.replace(esc(t("Solve")) + "</button>", esc(t("Solve again")) + "</button>").replace(" primary", "")) + `</div>`;
+    return html + again(stale);
+  }
+
+  /** The forces of a solved wind tunnel study (FR-FRES-006). */
+  private tunnelResultsHtml(r: TunnelResult, tn: TunnelStudy, fl: FlowSetup, stale: boolean, go: string): string {
+    let html = "";
+    if (stale) html += `<p class="sim-prob" data-v="flowstale">${esc(t("Out of date: the model or the study changed."))} ${go}</p>`;
+    const c = (v: number) => num(v, 3), pm = "±";
+    if (r.retried) html += `<p class="sim-note" data-v="tretry">${esc(t("The first run did not hold, so this one was made with more numerical damping: expect the drag a little high. A larger tunnel or the next grid level avoids that."))}</p>`;
+    if (!r.converged) html += `<p class="sim-note sim-flowwarn" data-v="tmean">${esc(r.averaged ? t("The flow does not settle (its wake sheds): the forces are means over the last {n} iterations, and the drag coefficient swings {pm}{s} about its mean.", { n: r.averaged, pm, s: c(r.cdSwing) }) : t("Not settled after {n} iterations: take these numbers as rough. Another grid level may settle it.", { n: r.iterations }))}</p>`;
+    const row = (k: string, label: string, title: string, f: number, co: string, cv: number) =>
+      `<tr data-tf="${k}"><th scope="row" title="${esc(title)}">${esc(label)}</th><td data-v="tforce">${esc(force(f))}</td><td data-v="tcoef"><span translate="no">${co}</span> ${c(cv)}</td></tr>`;
+    const mrow = (k: string, label: string, title: string, m: number, cm: number) =>
+      `<tr data-tm="${k}"><th scope="row" title="${esc(title)}">${esc(label)}</th><td data-v="tmoment">${esc(moment(m))}</td><td data-v="tmcoef">${c(cm)}</td></tr>`;
+    const wind = dirUnit(tn.wind), up = dirUnit(tn.up), side = [up[1] * wind[2] - up[2] * wind[1], up[2] * wind[0] - up[0] * wind[2], up[0] * wind[1] - up[1] * wind[0]];
+    const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    html += `<table class="sim-flowtable sim-forcetable${stale ? " stale" : ""}"><thead><tr><th></th><th>${esc(t("Force"))}</th><th>${esc(t("Coefficient"))}</th></tr></thead><tbody>`
+      + row("drag", t("Drag"), t("Along the wind"), r.drag, "Cd", r.cd)
+      + row("lift", t("Lift"), t("Along up ({d}); negative = downforce", { d: dirLabel(tn.up) }), r.lift, "Cl", r.cl)
+      + row("side", t("Side force"), t("Across the wind and up"), r.side, "Cs", r.cs)
+      + `</tbody></table>`
+      + `<table class="sim-flowtable sim-momenttable${stale ? " stale" : ""}" title="${esc(t("Taken about the middle of the model's box"))}"><thead><tr><th></th><th>${esc(t("Moment"))}</th><th>${esc(t("Coefficient"))}</th></tr></thead><tbody>`
+      + mrow("roll", t("Roll"), t("About the wind's direction"), dot(r.moment, wind), r.cm[0])
+      + mrow("yaw", t("Yaw"), t("About up ({d})", { d: dirLabel(tn.up) }), dot(r.moment, up), r.cm[1])
+      + mrow("pitch", tAs("Pitch", "Pitch (moment)"), t("About the direction across the wind"), dot(r.moment, side), r.cm[2])
+      + `</tbody></table>`;
+    const share = r.cd ? Math.round(100 * r.cdPressure / r.cd) : 0;
+    const dd = (k: string, label: string, v: string, title = "") => `<dt>${esc(label)}</dt><dd data-v="${k}"${title ? ` title="${esc(title)}"` : ""}>${esc(v)}</dd>`;
+    html += `<dl class="sim-kv${stale ? " stale" : ""}">`
+      + dd("tsplit", t("Drag from pressure"), `${share} %`, t("The rest is friction on the surface: Cd {p} from pressure, {f} from friction", { p: c(r.cdPressure), f: c(r.cdFriction) }))
+      + dd("tref", t("Reference area"), formatArea(r.area), tn.area ? t("Typed; the frontal area is {a}", { a: formatArea(r.frontal) }) : t("The frontal area: the model's shadow along the wind"))
+      + dd("treflen", t("Reference length"), formatLength(r.length), t("For the Reynolds number and the moment coefficients"))
+      + dd("fregime", t("Regime"), `${t(r.turbulent ? "Turbulent" : "Laminar")}, Re ${Math.round(Number(r.re.toPrecision(3))).toLocaleString()}`, t("Reynolds number of the reference length; above 2,000 the turbulence model (k-ω SST) runs"))
+      + dd("fmaxv", t("Highest speed"), `${num(r.maxSpeed, 3)} m/s`)
+      + dd("tblockr", t("Blockage"), `${num(100 * r.blockage, 2)} %`, t("Frontal area over the tunnel's cross-section; under 3 % the tunnel's walls do not squeeze the flow"))
+      + `</dl>`;
+    if (r.blockage > BLOCKAGE_LIMIT) html += `<p class="sim-note sim-flowwarn" data-v="tblockres">${esc(t("Blockage is above 3 %: the drag reads high. Give the tunnel more room to the sides and above."))}</p>`;
+    if (tn.speed / soundSpeed(fl.fluid) > MACH_LIMIT) html += `<p class="sim-note sim-flowwarn" data-v="tmachres">${esc(t("Above Mach 0.3 the air is compressed noticeably; this study does not count that, so take the forces as rough."))}</p>`;
+    if (r.pockets) html += `<p class="sim-note muted" data-v="tpockets">${esc(t("{n} closed cavity inside the model holds no air|{n} closed cavities inside the model hold no air", { n: r.pockets }))}</p>`;
+    html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
+    return html;
   }
 
   // ---------- bar, tree, panel ----------
@@ -639,18 +825,24 @@ export class FlowUi {
     const solve = this.solving ? btn("stop", t("Stop"), t("Stop the analysis")) : btn("solve", t("Solve"), t("Run the analysis: flow rates, speeds and the pressure drop"), { dis: busy || !!not, why: not });
     const why = away ? t("Start a flow study first") : "", dis = busy || away;
     const o = (k: OpeningKind, label: string, tip: string) => btn(k, t(label), t(tip), { dis, why, on: this.want === k });
-    return group(t("Study"), btn("newflow", t("New study"), t("New flow study: the flow of a liquid or gas through the model, its pressure drop and flow rates"), { dis: busy }) + btn("fluid", tAs("Fluid", "Fluid (flow)"), t("The fluid of the study: water, air, oil or your own"), { dis, why }))
+    const study = group(t("Study"), btn("newflow", t("New study"), t("New flow study: the flow of a liquid or gas through the model, its pressure drop and flow rates"), { dis: busy })
+      + btn("newtunnel", t("Wind tunnel"), t("New wind tunnel study: air blown over the model, its drag, lift and side force"), { dis: busy })
+      + btn("fluid", tAs("Fluid", "Fluid (flow)"), t("The fluid of the study: water, air, oil or your own"), { dis, why }));
+    const solved = group(t("Solve"), solve + btn("results", t("Results"), t("Show or hide the plots on the model: the cut plane and the streamlines"), { on: this.plot.on && !!this.fresh(), dis: busy || !this.fresh(), why: away ? why : this.fresh() ? "" : t("Solve the study first") }));
+    if (!away && this.tunnel()) return study + sep + group(t("Tunnel"), btn("wind", t("Wind"), t("The wind's speed and direction"), { dis }) + btn("tzoom", t("Show tunnel"), t("Zoom out to the whole tunnel, or back to the model"), { dis, on: this.zoomed })) + sep + solved;
+    return study
       + sep + group(t("Openings"), o("inflow", "Inlet flow rate", "An opening the fluid enters through, by flow rate (L/min, m³/h). Then click the pipe end on the model.")
         + o("invel", "Inlet velocity", "An opening the fluid enters through, by mean speed (m/s). Then click the pipe end on the model.")
         + o("pressure", "Outlet", "An opening at a pressure: open to the atmosphere by default (0 Pa). Then click the pipe end on the model."))
       + sep + group(t("Region"), btn("region", t("Show region"), t("Show the fluid region the openings close"), { dis: dis || !this.closed(), why: why || (this.closed() ? "" : t("The fluid region is not closed yet")), on: this.showRegion && this.closed() }))
-      + sep + group(t("Solve"), solve + btn("results", t("Results"), t("Show or hide the plots on the model: the cut plane and the streamlines"), { on: this.plot.on && !!this.fresh(), dis: busy || !this.fresh(), why: away ? why : this.fresh() ? "" : t("Solve the study first") }));
+      + sep + solved;
   }
 
   /** The start card of the flow analysis (no flow study yet). */
   emptyHtml(choice: (a: string, label: string, what: string, primary: boolean) => string): string {
-    return `<p>${esc(t("A flow study finds how a liquid or gas runs through the model: flow rates, speeds and the pressure it takes."))}</p>`
-      + choice("newflow", t("New flow study"), t("Through the part: pipes, valves, ducts, enclosures."), true);
+    return `<p>${esc(t("A flow study finds how a liquid or gas runs through the model or around it: flow rates, speeds, the pressure it takes and the forces it puts on the model."))}</p>`
+      + choice("newflow", t("New flow study"), t("Through the part: pipes, valves, ducts, enclosures."), true)
+      + choice("newtunnel", t("New wind tunnel study"), t("Around the part: drag, lift and side force in a stream of air."), false);
   }
 
   private regionHtml(fl: FlowSetup): string {
@@ -685,6 +877,9 @@ export class FlowUi {
           + `<label class="pm-field"><span>${esc(t("Density"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="frho" value="${num(f.rho)}" spellcheck="false" /><span class="muted">kg/m³</span></span></label>`
           + `<label class="pm-field"><span>${esc(t("Viscosity"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fmu" value="${num(f.mu * 1e3)}" spellcheck="false" title="${esc(t("Dynamic viscosity: water 1, air 0.018, light oil 30 to 100 mPa·s"))}" /><span class="muted">mPa·s</span></span></label>`)
       + `</div>`;
+    const level = fl.level ?? DEFAULT_LEVEL, busy = this.host.busy() ? " disabled" : "";
+    const accuracy = `<div class="sim-sec sim-acc"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field" title="${esc(t(fl.type === "tunnel" ? "Cells along the model, 12 at level 1 to 96 at level 7: more cells follow the flow closer and take longer" : "Cells across the smallest opening: more cells follow the flow closer and take longer"))}"><span>${esc(t("Grid level"))}</span><select data-k="flevel"${busy}>${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}"${n === level ? " selected" : ""}>${n}${n === 1 ? ` (${esc(t("coarse, fast"))})` : n === 7 ? ` (${esc(t("fine, slow"))})` : ""}</option>`).join("")}</select></label></div>`;
+    if (fl.type === "tunnel") return fluid + this.tunnelHtml(fl, busy) + accuracy + this.resultsHtml(st, fl);
     const gone = new Set(this.check?.state === "done" ? this.check.gone : []);
     const row = (o: FlowOpening) => {
       const s = openingSummary(o), bad = gone.has(o.id) || !this.lidShown(o), l = this.lidShown(o);
@@ -700,9 +895,58 @@ export class FlowUi {
     const prob = fl.openings.length && !(leaking && fl.openings.length < 2) ? this.problem(fl) : null;
     const openings = `<div class="sim-sec sim-openings"><h4>${esc(t("Openings"))}</h4><ul class="sim-list">${fl.openings.length ? fl.openings.map(row).join("") : `<li class="sim-none muted">${esc(t("None yet. Click a pipe end on the model."))}</li>`}</ul>`
       + (prob ? `<p class="sim-note" data-v="oprob" data-code="${prob.code}">${esc(t(prob.text, prob.params ?? {}))}</p>` : "") + `</div>`;
-    const level = fl.level ?? DEFAULT_LEVEL, busy = this.host.busy() ? " disabled" : "";
-    const accuracy = `<div class="sim-sec sim-acc"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field" title="${esc(t("Cells across the smallest opening: more cells follow the flow closer and take longer"))}"><span>${esc(t("Grid level"))}</span><select data-k="flevel"${busy}>${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}"${n === level ? " selected" : ""}>${n}${n === 1 ? ` (${esc(t("coarse, fast"))})` : n === 7 ? ` (${esc(t("fine, slow"))})` : ""}</option>`).join("")}</select></label></div>`;
     return fluid + this.regionHtml(fl) + openings + accuracy + this.resultsHtml(st, fl);
+  }
+
+  /** The Wind, Ground, Tunnel and Reference sections of a wind tunnel study (FR-FTUN-001..005). */
+  /** The field a change came from: the tab is drawn again after it (at once, and after a rebuild), which drops the focus. */
+  private refocus = "";
+  /** Called after the Study tab is drawn: puts the keyboard back on the field that changed. */
+  treeShown() {
+    if (!this.refocus) return;
+    const el = document.querySelector<HTMLElement>(this.refocus);
+    if (el && document.activeElement !== el && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) el.focus();
+    if (el) setTimeout(() => { this.refocus = ""; }, 400);
+  }
+
+  private tunnelHtml(fl: FlowSetup, busy: string): string {
+    const tn = fl.tunnel;
+    if (!tn) return "";
+    const info = this.tunnelInfo(fl), shown = tn.text ?? (tn.speed > 0 ? num(tn.speed) : ""), bare = /^[-+\d.,eE\s]*$/.test(shown);
+    const dirs = (k: string, cur: { axis: number; sign: number }, list: readonly { axis: number; sign: 1 | -1 }[], label: string) => `<select data-k="${k}" aria-label="${esc(label)}"${busy}>${list.map(d => `<option value="${d.sign > 0 ? "+" : "-"}${AXES[d.axis]}"${d.axis === cur.axis && d.sign === cur.sign ? " selected" : ""} translate="no">${dirLabel(d)}</option>`).join("")}</select>`;
+    const sp = t("Air usually 1 to 60 m/s. With a unit if you like: 100 km/h, 60 mph");
+    let wind = `<div class="sim-sec sim-wind"><h4>${esc(t("Wind"))}</h4>`
+      + `<label class="pm-field"><span>${esc(t("Speed"))}</span><span class="pm-in"><input type="text" data-k="tspeed" value="${esc(shown)}" title="${esc(sp)}" spellcheck="false" translate="no"${busy} />${bare ? `<span class="muted">m/s</span>` : ""}</span></label>`
+      + `<label class="pm-field" title="${esc(t("The way the air moves, along an axis of the model; the green arrow on the model shows it"))}"><span>${esc(t("Blows towards"))}</span>${dirs("twind", tn.wind, ALL_DIRS, t("Blows towards"))}</label>`;
+    if (info && tn.speed > 0) {
+      const turb = info.re > RE_TUNNEL_TURBULENT;
+      wind += `<dl class="sim-kv"><dt title="${esc(t("Of the model's length along the wind"))}">${esc(t("Reynolds number"))}</dt><dd data-v="tre">${Math.round(Number(info.re.toPrecision(3))).toLocaleString()} (${esc(t(turb ? "turbulent" : "laminar"))})</dd>`
+        + `<dt>${esc(t("Mach number"))}</dt><dd data-v="tmach">${num(info.mach, 2)}</dd></dl>`;
+      if (info.mach > MACH_LIMIT) wind += `<p class="sim-note sim-flowwarn" data-v="tmachwarn">${esc(t("Above Mach 0.3 the air is compressed noticeably; this study does not count that, so take the forces as rough."))}</p>`;
+    } else if (!(tn.speed > 0)) wind += `<p class="sim-prob" data-v="tspeedbad">${esc(t("Type a wind speed above 0, for example 10 m/s."))}</p>`;
+    wind += `</div>`;
+    const ups = ALL_DIRS.filter(d => d.axis !== tn.wind.axis);
+    const ground = `<div class="sim-sec sim-ground"><h4>${esc(t("Ground"))}</h4>`
+      + `<label class="pm-field"><span>${esc(t("Under the model"))}</span><select data-k="tground"${busy}><option value="none"${tn.ground === "none" ? " selected" : ""}>${esc(t("Nothing (free air)"))}</option><option value="fixed"${tn.ground === "fixed" ? " selected" : ""}>${esc(t("Fixed ground"))}</option><option value="moving"${tn.ground === "moving" ? " selected" : ""}>${esc(t("Moving ground (a vehicle on a road)"))}</option></select></label>`
+      + `<label class="pm-field" title="${esc(t("Lift is counted along it; the ground lies on the other side, at the model's lowest point"))}"><span>${esc(t("Up"))}</span>${dirs("tup", tn.up, ups, t("Up"))}</label>`
+      + (tn.ground !== "none" ? `<p class="sim-note muted">${esc(t(tn.ground === "moving" ? "The ground touches the model's lowest point and moves with the wind, as a road does under a vehicle." : "The ground touches the model's lowest point and stands still, as a wind tunnel's floor does."))}</p>` : "")
+      + `</div>`;
+    const sz = (k: keyof TunnelStudy["size"], label: string) => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="tsize" data-s="${k}" value="${num(tn.size[k], 3)}" spellcheck="false"${busy} /><span class="muted" style="white-space:nowrap" title="${esc(t("Model lengths: the model's largest size"))}">L</span></span></label>`;
+    let tunnel = `<div class="sim-sec sim-tunnel"><h4>${esc(t("Tunnel"))}</h4>`;
+    if (info) {
+      const d = [0, 1, 2].map(a => (info.box.hi[a] - info.box.lo[a]) * 1e-3), w = tn.wind.axis, u = tn.up.axis, o = 3 - w - u;
+      tunnel += `<dl class="sim-kv"><dt title="${esc(t("Along the wind × across × up"))}">${esc(t("Size"))}</dt><dd data-v="tbox">${[d[w], d[o], d[u]].map(x => num(x, 3)).join(" × ")} m</dd>`
+        + `<dt title="${esc(t("Frontal area over the tunnel's cross-section; under 3 % the tunnel's walls do not squeeze the flow"))}">${esc(t("Blockage"))}</dt><dd data-v="tblock">${num(100 * info.blockage, 2)} %</dd></dl>`;
+      if (info.blockage > BLOCKAGE_LIMIT) tunnel += `<p class="sim-prob" data-v="tblockwarn">${esc(t("Blockage is above 3 %: the walls squeeze the flow and the drag reads high."))} <button class="sim-link" data-a="tlarger"${busy}>${esc(t("Make the tunnel larger"))}</button></p>`;
+    }
+    tunnel += `<p class="sim-note muted">${esc(t("Room around the model, in model lengths (L = its largest size{l}):", { l: info ? `, ${formatLength(info.L * 1e-3)}` : "" }))}</p>`
+      + sz("ahead", t("Ahead")) + sz("behind", tAs("Behind", "Behind (tunnel)")) + sz("side", t("To each side")) + sz("above", t(tn.ground === "none" ? "Above and below" : "Above"))
+      + `<button class="btn small" data-a="tzoom" aria-pressed="${this.zoomed}">${esc(t("Show tunnel"))}</button></div>`;
+    const ref = `<div class="sim-sec sim-refs"><h4>${esc(t("Reference values"))}</h4>`
+      + `<label class="pm-field" title="${esc(t("The area the coefficients are worked out on. Empty = the frontal area: the model's shadow along the wind. With a unit if you like: 2.2 m², 350 cm²"))}"><span>${esc(t("Area"))}</span><span class="pm-in"><input type="text" data-k="tarea" value="${tn.area ? esc(formatArea(tn.area)) : ""}" placeholder="${info ? esc(t("{a} (frontal)", { a: formatArea(info.frontal) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>`
+      + `<label class="pm-field" title="${esc(t("For the Reynolds number and the moment coefficients. Empty = the model's length along the wind. With a unit if you like: 4.5 m, 120 mm"))}"><span>${esc(t("Length"))}</span><span class="pm-in"><input type="text" data-k="tlength" value="${tn.length ? esc(formatLength(tn.length)) : ""}" placeholder="${info ? esc(t("{l} (model)", { l: formatLength((info.hi[tn.wind.axis] - info.lo[tn.wind.axis]) * 1e-3) })) : ""}" spellcheck="false" translate="no"${busy} /></span></label>`
+      + `</div>`;
+    return wind + ground + tunnel + ref;
   }
 
   treeClick(a: string, el: HTMLElement): boolean {
@@ -718,6 +962,15 @@ export class FlowUi {
       return true;
     }
     if (a === "leakzoom") { this.zoomToLeak(); return true; }
+    if (a === "tzoom") { this.zoomTunnel(!this.zoomed); document.querySelector<HTMLElement>('#sim-tree [data-a="tzoom"]')?.focus(); return true; }
+    if (a === "tlarger" && fl.tunnel && !this.host.busy()) {
+      // the sides and the top move out until the model takes under 3 % of the section (2.5 % aimed at)
+      const info = this.tunnelInfo(fl);
+      if (!info) return true;
+      const k = Math.sqrt(info.blockage / 0.025);
+      this.host.change(t("Tunnel size"), d => { const s = d.studies?.find(x => x.id === st.id)?.flow?.tunnel; if (s) { s.size.side = Math.ceil(10 * (s.size.side + 0.5) * k - 5) / 10; s.size.above = Math.ceil(10 * (s.size.above + 0.5) * k - 5) / 10; } });
+      return true;
+    }
     if (a === "fsolve") { void this.solve(); return true; }
     if (a === "stop" && this.solving) { this.client.cancel(); return true; }
     return false;
@@ -733,6 +986,34 @@ export class FlowUi {
       return true;
     }
     if (k === "flevel") { const n = Math.max(1, Math.min(7, Math.round(Number(el.value)) || DEFAULT_LEVEL)); set(t("Grid level"), f => { f.level = n; }); return true; }
+    if (fl.tunnel && k.startsWith("t")) {
+      const tun = (label: string, fn: (x: TunnelStudy) => void) => set(label, f => { if (f.tunnel) fn(f.tunnel); });
+      if (k === "tspeed") {
+        const v = parseOpeningValue(el.value, "velocity");
+        if (v === null || !(v > 0)) { toast(t("Not a speed. Type a number above 0, with a unit if you like: 10 m/s, 100 km/h."), "warn"); this.host.render(); return true; }
+        const text = /[a-zA-Z/]/.test(el.value) ? el.value.trim().replace(/\s+/g, " ") : undefined;
+        tun(t("Wind speed"), x => { x.speed = v; if (text) x.text = text; else delete x.text; });
+      } else if (k === "twind") {
+        const d = parseDir(el.value);
+        if (d) tun(t("Wind direction"), x => { x.wind = d; if (x.up.axis === d.axis) x.up = defaultUp(d); });
+      } else if (k === "tup") { const d = parseDir(el.value); if (d && d.axis !== fl.tunnel.wind.axis) tun(t("Up direction"), x => { x.up = d; }); }
+      else if (k === "tground") { const g = el.value === "fixed" || el.value === "moving" ? el.value : "none"; tun(t("Ground"), x => { x.ground = g; }); }
+      else if (k === "tsize") {
+        const key = el.dataset.s as keyof TunnelStudy["size"], v = Number(el.value.replace(",", "."));
+        if (!(key in fl.tunnel.size)) return true;
+        if (!(v >= 0.5 && v <= 50)) { toast(t("Type the room in model lengths, from 0.5 to 50."), "warn"); this.host.render(); return true; }
+        tun(t("Tunnel size"), x => { x.size[key] = v; });
+      } else if (k === "tarea" || k === "tlength") {
+        const area = k === "tarea", raw = el.value.trim(), v = raw ? (area ? parseArea(raw) : parseLength(raw)) : 0;
+        if (v === null) { toast(t(area ? "Not an area. Type a number above 0, with a unit if you like: 350 cm², 2.2 m². A bare number is cm²." : "Not a length. Type a number above 0, with a unit if you like: 120 mm, 4.5 m. A bare number is mm."), "warn"); this.host.render(); return true; }
+        tun(t(area ? "Reference area" : "Reference length"), x => { if (area) { if (v) x.area = v; else delete x.area; } else if (v) x.length = v; else delete x.length; });
+      } else return false;
+      // the keyboard carries on from the field that changed
+      const sel = `#sim-tree [data-k="${k}"]${el.dataset.s ? `[data-s="${el.dataset.s}"]` : ""}`;
+      this.refocus = sel;
+      queueMicrotask(() => this.treeShown());
+      return true;
+    }
     if (k === "fname") { const v = el.value.trim(); if (v) set(tAs("Fluid", "Fluid (flow)"), f => { f.fluid.name = v; }); else this.host.render(); return true; }
     if (k === "frho" || k === "fmu") {
       const v = Number(el.value.replace(",", "."));
@@ -835,6 +1116,31 @@ export class FlowUi {
       const n = new THREE.Vector3(...l.n), at = new THREE.Vector3(...l.o), L = Math.max(len, 2.5 * l.r);
       const arrow = inlet ? new THREE.ArrowHelper(n.clone().negate(), at.clone().addScaledVector(n, L), L, color, L * 0.3, L * 0.14) : new THREE.ArrowHelper(n, at, L, color, L * 0.3, L * 0.14);
       arrow.userData.flow = `arrow:${o.id}`;
+      arrow.traverse(x => { x.raycast = () => {}; x.renderOrder = 2902; const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } });
+      this.marks.add(arrow);
+    }
+    const info = fl.type === "tunnel" && fl.tunnel ? this.tunnelInfo(fl) : null;
+    if (info && fl.tunnel) {
+      // the tunnel's box, the ground under the model and the wind's arrow ahead of it
+      const tn = fl.tunnel, { lo, hi } = info.box, pts: number[] = [];
+      const corner = (k: number) => [k & 1 ? hi[0] : lo[0], k & 2 ? hi[1] : lo[1], k & 4 ? hi[2] : lo[2]];
+      for (let k = 0; k < 8; k++) for (const b of [1, 2, 4]) if (!(k & b)) pts.push(...corner(k), ...corner(k | b));
+      const box = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pts, 3)), new THREE.LineBasicMaterial({ color: TUNNEL_COLOR, transparent: true, opacity: 0.8 }));
+      box.renderOrder = 2890; box.userData.flow = "tunnel"; box.raycast = () => {};
+      this.marks.add(box);
+      if (tn.ground !== "none") {
+        const u = tn.up.axis, at = tn.up.sign > 0 ? lo[u] : hi[u], a = (u + 1) % 3, b = (u + 2) % 3, q: number[] = [];
+        for (const [i, j] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { const p = [0, 0, 0]; p[u] = at; p[a] = i ? hi[a] : lo[a]; p[b] = j ? hi[b] : lo[b]; q.push(...p); }
+        const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(q, 3));
+        geo.setIndex([0, 1, 2, 0, 2, 3]);
+        const g = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: GROUND_COLOR, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }));
+        g.renderOrder = 2889; g.userData.flow = `ground:${tn.ground}`; g.raycast = () => {};
+        this.marks.add(g);
+      }
+      const w = new THREE.Vector3(...dirUnit(tn.wind)), L = info.L, c = new THREE.Vector3(0.5 * (info.lo[0] + info.hi[0]), 0.5 * (info.lo[1] + info.hi[1]), 0.5 * (info.lo[2] + info.hi[2]));
+      const half = 0.5 * (info.hi[tn.wind.axis] - info.lo[tn.wind.axis]), al = 0.6 * L;
+      const arrow = new THREE.ArrowHelper(w, c.clone().addScaledVector(w, -(half + 0.25 * L + al)), al, IN_COLOR, al * 0.3, al * 0.14);
+      arrow.userData.flow = `wind:${dirLabel(tn.wind)}`;
       arrow.traverse(x => { x.raycast = () => {}; x.renderOrder = 2902; const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } });
       this.marks.add(arrow);
     }

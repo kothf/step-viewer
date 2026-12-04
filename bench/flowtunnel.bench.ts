@@ -6,11 +6,14 @@ import { TUNNEL_SIZE, runTunnel, type Ground } from "../src/flow/tunnel";
 const env = (k: string, d: number) => Number(process.env[k] ?? d);
 
 if (process.argv[1]?.includes("flowtunnel")) {
-  const d = env("TUN_D", 100), re = env("TUN_RE", 100), speed = 1, rho = 1, mu = rho * speed * d * 1e-3 / re, shape = process.env.TUN_SHAPE ?? "sphere";
-  const tris = shape === "box" ? boxTris([-d / 2, -d / 2, -d / 2], [d / 2, d / 2, d / 2]) : sphereTris(d);
+  // TUN_DIMS "100,60,20" = a box of that size (mm) in air at TUN_V m/s (the app's default study), else a shape of size d at a Reynolds number
+  const dims = process.env.TUN_DIMS?.split(",").map(Number);
+  const d = dims ? Math.max(...dims) : env("TUN_D", 100), re = env("TUN_RE", 100), speed = dims ? env("TUN_V", 10) : 1, rho = dims ? 1.204 : 1, mu = dims ? 1.825e-5 : rho * speed * d * 1e-3 / re, shape = process.env.TUN_SHAPE ?? "sphere";
+  const lo: [number, number, number] = dims ? [-dims[0] / 2, -dims[1] / 2, 0] : [-d / 2, -d / 2, -d / 2], hi: [number, number, number] = dims ? [dims[0] / 2, dims[1] / 2, dims[2]] : [d / 2, d / 2, d / 2];
+  const tris = dims || shape === "box" ? boxTris(lo, hi) : sphereTris(d);
   const side = env("TUN_SIDE", TUNNEL_SIZE.side);
   const res = runTunnel({
-    tris, lo: [-d / 2, -d / 2, -d / 2], hi: [d / 2, d / 2, d / 2], wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: (process.env.TUN_GROUND ?? "none") as Ground,
+    tris, lo, hi, wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: (process.env.TUN_GROUND ?? "none") as Ground,
     size: { ...TUNNEL_SIZE, side, above: side }, speed, rho, mu, level: env("TUN_LEVEL", 3), iterations: env("TUN_IT", 600), tune: process.env.TUN_TUNE ? JSON.parse(process.env.TUN_TUNE) : undefined, grid: process.env.TUN_GRID ? JSON.parse(process.env.TUN_GRID) : undefined,
   }, p => { if (p.stage === "solve" && (p.iteration < 5 || p.iteration % 25 === 0)) console.log(`${p.iteration} ${p.residual.toExponential(2)} cells ${p.cells}`); });
   console.log(JSON.stringify({ ...res, history: undefined }));

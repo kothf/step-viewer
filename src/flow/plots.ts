@@ -74,9 +74,10 @@ export interface PlaneSlice {
   vmax: number; pmin: number; pmax: number; n: number;
 }
 
-/** Samples the solution on a plane square to an axis; `n` = points along the longer side. */
-export function planeSlice(f: FlowField, axis: number, at0: number, n = 160): PlaneSlice {
-  const a = (axis + 1) % 3, b = (axis + 2) % 3, { lo, hi } = f.box;
+/** Samples the solution on a plane square to an axis; `n` = points along the longer side; `win` = only this stretch along the two other axes (a wind tunnel is far larger than what is worth seeing). */
+export function planeSlice(f: FlowField, axis: number, at0: number, n = 160, win?: { lo: readonly number[]; hi: readonly number[] }): PlaneSlice {
+  const a = (axis + 1) % 3, b = (axis + 2) % 3, lo = [...f.box.lo], hi = [...f.box.hi];
+  if (win) { lo[a] = Math.max(lo[a], win.lo[0]); hi[a] = Math.min(hi[a], win.hi[0]); lo[b] = Math.max(lo[b], win.lo[1]); hi[b] = Math.min(hi[b], win.hi[1]); if (!(hi[a] > lo[a])) { lo[a] = f.box.lo[a]; hi[a] = f.box.hi[a]; } if (!(hi[b] > lo[b])) { lo[b] = f.box.lo[b]; hi[b] = f.box.hi[b]; } }
   const la = hi[a] - lo[a], lb = hi[b] - lo[b], step = Math.max(la, lb) / Math.max(2, n - 1);
   const na = Math.max(2, Math.round(la / step) + 1), nb = Math.max(2, Math.round(lb / step) + 1);
   const speed = new Float32Array(na * nb), p = new Float32Array(na * nb), va = new Float32Array(na * nb), vb = new Float32Array(na * nb);
@@ -126,9 +127,10 @@ export interface Streamlines {
 
 /**
  * Follows the velocity from each seed (3 numbers per seed, m) with midpoint steps of `cfl` of the local cell,
- * until the path leaves the fluid, stalls, or has `maxSteps` points. A seed outside the fluid gives no line.
+ * until the path leaves the fluid (or the box `within`), stalls, or has `maxSteps` points. A seed outside the fluid gives no line.
  */
-export function streamlines(f: FlowField, seeds: ArrayLike<number>, opt: { cfl?: number; maxSteps?: number; back?: boolean } = {}): Streamlines {
+export function streamlines(f: FlowField, seeds: ArrayLike<number>, opt: { cfl?: number; maxSteps?: number; back?: boolean; within?: { lo: readonly number[]; hi: readonly number[] } } = {}): Streamlines {
+  const W = opt.within, out = (x: number, y: number, z: number) => !!W && (x < W.lo[0] || x > W.hi[0] || y < W.lo[1] || y > W.hi[1] || z < W.lo[2] || z > W.hi[2]);
   const m = f.mesh, cfl = opt.cfl ?? 0.35, max = opt.maxSteps ?? 3000, dir = opt.back ? -1 : 1, slow = 1e-4 * f.top;
   const pts: number[] = [], counts: number[] = [], o = [0, 0, 0, 0];
   let vmax = 0;
@@ -149,7 +151,7 @@ export function streamlines(f: FlowField, seeds: ArrayLike<number>, opt: { cfl?:
         if (sm > slow) { const km = dir * h / sm; x += km * o[0]; y += km * o[1]; z += km * o[2]; }
         else { x = mx; y = my; z = mz; }
       } else { x += k * o[0]; y += k * o[1]; z += k * o[2]; }
-      c = fluidCell(m, x, y, z);
+      c = out(x, y, z) ? -1 : fluidCell(m, x, y, z);
     }
     if (n >= 2) counts.push(n); else pts.length = start;
   }

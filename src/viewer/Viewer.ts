@@ -202,7 +202,9 @@ export class Viewer {
   /** Tight near/far from the model bounds keeps depth precision (and edge polygon offset) good. */
   private updateClipRange() {
     const x = this.extraBounds?.();
-    const s = (x && !x.isEmpty() ? this.bounds.clone().union(x) : this.bounds).getBoundingSphere(new THREE.Sphere());
+    const all = x && !x.isEmpty() ? this.bounds.clone().union(x) : this.bounds.clone();
+    for (const fn of this.clipBounds) { const b = fn(); if (b && !b.isEmpty()) all.union(b); }
+    const s = all.getBoundingSphere(new THREE.Sphere());
     const d = this.camera.position.distanceTo(s.center);
     const r = Math.max(s.radius, 1e-3) * 4;
     this.persp.near = Math.max(d - r, r * 1e-4);
@@ -321,6 +323,8 @@ export class Viewer {
 
   /** More to fit and keep inside the clip range besides the parts (the part editor's shown sketches and curves). */
   extraBounds: (() => THREE.Box3 | null) | null = null;
+  /** Boxes (world) the clip range must also hold, though Zoom to fit ignores them (a wind tunnel around the model). */
+  clipBounds: (() => THREE.Box3 | null)[] = [];
 
   computeBounds() {
     this.bounds.makeEmpty();

@@ -70,3 +70,15 @@ test("the colour scale runs from blue to red", () => {
   rampColor(NaN, a);
   assert.ok(a[2] > a[0]);
 });
+
+test("a cut plane can be taken over a window, and streamlines end at a box", () => {
+  const f = uniform();
+  const whole = planeSlice(f, 2, 0.2, 41);
+  const win = planeSlice(f, 2, 0.2, 41, { lo: [0.2, 0.1, 0], hi: [0.6, 0.3, 0.4] });
+  assert.ok(win.lo[0] >= 0.2 - 1e-12 && win.hi[0] <= 0.6 + 1e-12 && win.hi[0] - win.lo[0] < whole.hi[0] - whole.lo[0]);
+  assert.ok(win.speed.some(v => Number.isFinite(v)));
+  const all = streamlines(f, [0.05, 0.2, 0.2]);
+  const cut = streamlines(f, [0.05, 0.2, 0.2], { within: { lo: [0, 0, 0], hi: [0.5, 0.4, 0.4] } });
+  const lastX = (L: { pts: Float32Array | number[]; counts: Uint32Array | number[] }) => L.pts[(L.counts[0] - 1) * 4];
+  assert.ok(lastX(cut) <= 0.5 + 0.1 && lastX(all) > lastX(cut));
+});

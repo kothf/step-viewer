@@ -1,5 +1,6 @@
 // Flow analysis (docs/FRS-flow.md, FL1): what a flow study holds beside the fields every study has, the fluids it
 // can use, how typed opening values are read, and the checks made before a solve. Pure: no DOM, no solver.
+import type { AxisDir, Ground, TunnelSize } from "./tunnel";
 
 /** A fluid as the solver needs it: density kg/m³ and dynamic viscosity Pa·s, at 20 °C and 101.325 kPa. */
 export interface FluidRef { name: string; rho: number; mu: number; gas?: boolean; custom?: boolean }
@@ -38,12 +39,23 @@ export interface FlowOpening {
   text?: string;
 }
 
+/** A wind tunnel study's set-up (FL2, FR-FTUN-001..005): the wind, the ground, the room around the model, the reference values. */
+export interface TunnelStudy {
+  wind: AxisDir; up: AxisDir; ground: Ground; size: TunnelSize;
+  /** Wind speed, m/s, and the text as typed ("100 km/h"). */
+  speed: number; text?: string;
+  /** Reference area (m²) and length (m) typed in place of the frontal area and the model's length along the wind. */
+  area?: number; length?: number;
+}
+
 export interface FlowSetup {
-  type: "internal";
+  /** `internal` = through the model, between openings; `tunnel` = around it, in a wind tunnel. */
+  type: "internal" | "tunnel";
   fluid: FluidRef;
   openings: FlowOpening[];
   /** Grid level 1..7 (FR-FSOL-001). */
   level: number;
+  tunnel?: TunnelStudy;
 }
 
 export const DEFAULT_LEVEL = 4;
@@ -51,6 +63,42 @@ export const DEFAULT_LEVEL = 4;
 export function newFlowSetup(fluid: FluidRef = FLUIDS[1]): FlowSetup {
   return { type: "internal", fluid: { ...fluid }, openings: [], level: DEFAULT_LEVEL };
 }
+
+/** A wind tunnel study starts at this grid level: a first answer in about a minute; the next levels refine it. */
+export const DEFAULT_TUNNEL_LEVEL = 2;
+export const DEFAULT_WIND = 10;
+
+/** A new wind tunnel study: air at 10 m/s along +X, up +Z, free air, the usual room around the model. */
+export function newTunnelSetup(fluid: FluidRef = FLUIDS[0]): FlowSetup {
+  return { type: "tunnel", fluid: { ...fluid }, openings: [], level: DEFAULT_TUNNEL_LEVEL, tunnel: { wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: "none", size: { ahead: 3, behind: 8, side: 3, above: 3 }, speed: DEFAULT_WIND } };
+}
+
+/** "+X" … "−Z" for a direction, and back (also with an ASCII minus). */
+export const dirLabel = (d: AxisDir) => `${d.sign > 0 ? "+" : "−"}${"XYZ"[d.axis]}`;
+export function parseDir(s: string): AxisDir | null {
+  const m = /^([+\-−])([XYZ])$/.exec(s.trim().toUpperCase());
+  return m ? { axis: "XYZ".indexOf(m[2]), sign: m[1] === "+" ? 1 : -1 } : null;
+}
+export const ALL_DIRS: readonly AxisDir[] = [0, 1, 2].flatMap(axis => [{ axis, sign: 1 as const }, { axis, sign: -1 as const }]);
+
+/** Speed of sound, m/s: the library's value by name, else air's for a light fluid and a liquid's for a dense one. */
+const SOUND: Record<string, number> = { Air: 343, Nitrogen: 349, Helium: 1007, Water: 1482, "Sea water": 1522, "Ethylene glycol 50 %": 1680, "Engine oil SAE 30": 1400, "Hydraulic oil ISO VG 32": 1400, "Hydraulic oil ISO VG 46": 1400 };
+export const soundSpeed = (f: FluidRef) => (!f.custom && SOUND[f.name]) || (f.rho < 50 ? 343 : 1450);
+
+const AREAS: [string, number][] = [["cm²", 1e-4], ["cm2", 1e-4], ["m²", 1], ["m2", 1], ["mm²", 1e-6], ["mm2", 1e-6], ["in²", 6.4516e-4], ["in2", 6.4516e-4], ["ft²", 0.09290304], ["ft2", 0.09290304]];
+const LENGTHS: [string, number][] = [["mm", 1e-3], ["cm", 1e-2], ["m", 1], ["in", 0.0254], ["ft", 0.3048]];
+function sized(text: string, units: [string, number][]): number | null {
+  const m = /^\s*((?:\d+[.,]?\d*|[.,]\d+)(?:[eE][-+]?\d+)?)\s*(.*?)\s*$/.exec(text);
+  if (!m) return null;
+  const v = Number(m[1].replace(",", ".")), u = m[2] ? units.find(x => x[0].toLowerCase() === m[2].toLowerCase()) : units[0];
+  return Number.isFinite(v) && v > 0 && u ? v * u[1] : null;
+}
+/** A typed reference area in m² (a bare number is cm²), a typed reference length in m (a bare number is mm); null when not one. */
+export const parseArea = (text: string) => sized(text, AREAS);
+export const parseLength = (text: string) => sized(text, LENGTHS);
+/** An area for reading: mm² below 1 cm², cm² below 1 m², else m². `a` in m². */
+export function formatArea(a: number): string { return a < 1e-4 ? `${round(a * 1e6, 3)} mm²` : a < 1 ? `${round(a * 1e4, 3)} cm²` : `${round(a, 3)} m²`; }
+export function formatLength(l: number): string { return l < 1 ? `${round(l * 1e3, 3)} mm` : `${round(l, 3)} m`; }
 
 /** The panel's kinds of opening: the type with its direction. */
 export type OpeningKind = "inflow" | "invel" | "pressure" | "outflow" | "outvel";

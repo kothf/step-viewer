@@ -84,3 +84,31 @@ test("flow study: Reynolds number and volumes", () => {
   assert.equal(formatVolume(5e-7), "500 mm³");
   assert.equal(formatVolume(2.5e-3), "2.5 L");
 });
+
+test("wind tunnel study: air, a wind along +X, typed areas and lengths in SI", async () => {
+  const { newTunnelSetup, parseArea, parseLength, formatArea, formatLength, parseDir, dirLabel, soundSpeed, DEFAULT_WIND } = await import("../../src/flow/study");
+  const fl = newTunnelSetup();
+  assert.equal(fl.type, "tunnel");
+  assert.equal(fl.fluid.name, "Air");
+  assert.deepEqual(fl.openings, []);
+  assert.deepEqual(fl.tunnel!.wind, { axis: 0, sign: 1 });
+  assert.equal(fl.tunnel!.speed, DEFAULT_WIND);
+  assert.equal(fl.tunnel!.ground, "none");
+  const near = (a: number | null, b: number) => assert.ok(a != null && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)), `${a} vs ${b}`);
+  near(parseArea("350"), 0.035);
+  near(parseArea("350 cm²"), 0.035);
+  near(parseArea("2,2 m2"), 2.2);
+  near(parseArea("1200 mm2"), 0.0012);
+  assert.equal(parseArea("big"), null);
+  assert.equal(parseArea("-3"), null);
+  near(parseLength("120"), 0.12);
+  near(parseLength("4.5 m"), 4.5);
+  near(parseLength("12 cm"), 0.12);
+  assert.equal(parseLength("0"), null);
+  assert.match(formatArea(0.0012), /12 cm²/);
+  assert.match(formatLength(0.1), /100 mm/);
+  for (const d of ["+X", "-Y", "+Z"]) { const p = parseDir(d)!; assert.ok(p); assert.equal(parseDir(dirLabel(p))!.axis, p.axis); assert.equal(parseDir(dirLabel(p))!.sign, p.sign); }
+  assert.equal(parseDir("up"), null);
+  assert.ok(Math.abs(soundSpeed(fl.fluid) - 343) < 5);
+  assert.ok(soundSpeed({ name: "Water", rho: 998, mu: 1e-3 }) > 1000);
+});

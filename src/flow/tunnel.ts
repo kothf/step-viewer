@@ -119,6 +119,8 @@ export const TUNNEL_TOL = 1e-4, TUNNEL_ITERATIONS = 1500;
 export const RE_STEADY = 200;
 /** `FlowSettings.inertia` of a flow that sheds or is turbulent: coarse grids ran away without it. */
 export const TUNNEL_INERTIA = 0.05;
+/** When a try runs away (the residual `RUNAWAY_FACTOR` times its start after `RUNAWAY_AFTER` iterations): the second-order share of convection of the second try, the damping of the third (first-order). */
+export const RETRY_BLEND = 0.5, TUNNEL_INERTIA_STRONG = 0.2, RUNAWAY_FACTOR = 10, RUNAWAY_AFTER = 20;
 /** Forces are read every so many iterations; the last `FORCE_KEEP` readings make the mean of a flow that does not settle. */
 export const FORCE_EVERY = 5, FORCE_KEEP = 40;
 
@@ -146,6 +148,8 @@ export interface TunnelResult {
   iterations: number; converged: boolean;
   /** Not converged: the forces are the mean over this many last iterations (0 = the last iteration's), and the drag coefficient swings this far about its mean. */
   averaged: number; cdSwing: number;
+  /** Tries that ran away before this result: 0, 1 (half of the convection first-order) or 2 (all first-order, stronger damping). */
+  retried: number;
   history: number[];
   ms: number;
 }
@@ -213,17 +217,30 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   const probe = !turbulent && re < RE_STEADY;
   const about = inp.about ? inp.about.map(x => x * mm) : [0, 1, 2].map(a => 0.5 * (inp.lo[a] + inp.hi[a]) * mm);
   const seen: WallLoads[] = [], seenAt: number[] = [];
-  const s = solveFlow(pb, {
-    iterations: of, tol, probe, inertia: probe ? 0 : TUNNEL_INERTIA, ...inp.tune,
-    onIteration: (it, r, now) => {
-      const w = worst(r);
-      history.push(w);
-      if (it < 3) first = Math.max(first, w);
-      if (it % FORCE_EVERY === FORCE_EVERY - 1) { seen.push(wallLoads(pb, now, about, undefined, probe)); seenAt.push(it + 1); if (seen.length > FORCE_KEEP) { seen.shift(); seenAt.shift(); } }
-      const done = first > tol && w > 0 ? Math.max(0, Math.min(1, Math.log(first / w) / Math.log(first / tol))) : 0;
-      return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done });
-    },
-  });
+  // a tight tunnel or a coarse grid can run away with the usual damping: the residual climbs instead of falling.
+  // Such a run is stopped early and made again with half of the convection first-order (more numerical diffusion,
+  // which holds it), and if that runs away too, all first-order with stronger damping
+  const attempt = (inertia: number, blend: number | undefined, last: boolean) => {
+    history.length = 0; seen.length = 0; seenAt.length = 0; first = 0;
+    let away = false;
+    const r = solveFlow(pb, {
+      iterations: of, tol, probe, inertia, ...(blend === undefined ? {} : { blend }), ...inp.tune,
+      onIteration: (it, r, now) => {
+        const w = worst(r);
+        history.push(w);
+        if (it < 3) first = Math.max(first, w);
+        if (!last && (!Number.isFinite(w) || (it >= RUNAWAY_AFTER && w > RUNAWAY_FACTOR * first))) { away = true; return false; }
+        if (it % FORCE_EVERY === FORCE_EVERY - 1) { seen.push(wallLoads(pb, now, about, undefined, probe)); seenAt.push(it + 1); if (seen.length > FORCE_KEEP) { seen.shift(); seenAt.shift(); } }
+        const done = first > tol && w > 0 ? Math.max(0, Math.min(1, Math.log(first / w) / Math.log(first / tol))) : 0;
+        return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done });
+      },
+    });
+    return { r, away: away || ![r.u[0], r.p[0]].every(Number.isFinite) };
+  };
+  let run = attempt(probe ? 0 : TUNNEL_INERTIA, undefined, false), retried = 0;
+  if (run.away) { retried = 1; run = attempt(probe ? 0 : TUNNEL_INERTIA, RETRY_BLEND, false); }
+  if (run.away) { retried = 2; run = attempt(TUNNEL_INERTIA_STRONG, 0, true); }
+  const s = run.r;
   keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p });
   const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const sum3 = (a: readonly number[], b: readonly number[]): [number, number, number] => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -250,6 +267,6 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
     cd: drag / qa, cl: lift / qa, cs: sideF / qa, cm: [dot(l.moment, wind) / (qa * length), dot(l.moment, up) / (qa * length), dot(l.moment, side) / (qa * length)],
     cdPressure: dot(l.pressure, wind) / qa, cdFriction: dot(l.friction, wind) / qa,
     area, length, frontal, q, re, turbulent, blockage: section > 0 ? frontal / section : 0, box: made.box, pockets: g.pockets ?? 0,
-    maxSpeed, cells: g.nc, h, iterations: s.iterations, converged: s.converged, averaged, cdSwing: swing / qa, history, ms: performance.now() - t0,
+    maxSpeed, cells: g.nc, h, iterations: s.iterations, converged: s.converged, averaged, cdSwing: swing / qa, retried, history, ms: performance.now() - t0,
   };
 }

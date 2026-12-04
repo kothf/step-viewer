@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.819.0] - 2026-12-04
+
+### Added
+
+- Flow analysis: wind tunnel studies in the app. On the Simulation tab pick Flow, then **Wind tunnel**: the study blows air over the part and gives the forces on it. Set the wind speed (10 m/s, 100 km/h, 60 mph) and the model axis it blows towards; a green arrow on the model shows the wind, and the Study tab shows the Reynolds and Mach numbers as you type.
+- Ground: none (free air), fixed like a tunnel's floor, or moving with the wind like a road under a vehicle, at the model's lowest point; **Up** is the direction lift is counted along.
+- The tunnel is drawn as a box around the model and **Show tunnel** zooms out to it and back. Its room ahead, behind, to the sides and above is typed in model lengths. The Study tab shows the tunnel's size and the blockage; above 3 % it warns and **Make the tunnel larger** moves the walls out.
+- Reference area and length for the coefficients; left empty they are the frontal area (the model's shadow along the wind) and the model's length along the wind.
+- Results: drag, lift and side force with Cd, Cl and Cs, the roll, yaw and pitch moments with their coefficients, the share of the drag that comes from pressure, the regime, the highest speed and the blockage. When the wake sheds and the flow does not settle, the tab says the forces are means and how far the drag coefficient swings.
+- A solve that runs away (a tight tunnel on a coarse grid can) is stopped and made again with more numerical damping, and the results say so.
+- The cut plane and the streamlines are drawn around the model: the plane covers one model length ahead and three behind, the streamlines start upstream of the model, and the model hides what lies behind it.
+
 ## [1.818.0] - 2026-12-04
 
 ### Added
@@ -5585,7 +5597,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.817.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.819.0...HEAD
+[1.819.0]: https://github.com/kothf/step-viewer/compare/v1.818.0...v1.819.0
 [1.818.0]: https://github.com/kothf/step-viewer/compare/v1.817.0...v1.818.0
 [1.817.0]: https://github.com/kothf/step-viewer/compare/v1.816.0...v1.817.0
 [1.816.0]: https://github.com/kothf/step-viewer/compare/v1.815.0...v1.816.0
