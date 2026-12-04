@@ -55,6 +55,7 @@ import { GLOBAL_PASSES, MAX_PASSES, edgeLines, frameComps, spotPoints, envelope,
 import { shownValue, typedValue } from "./values";
 import { BOLTED_TCC, DEFAULT_AIR_GAP, PAD_LIBRARY, padEntry, THERMAL_LINK_TYPES, DEFAULT_FORCED, FLOWS, fanSpeed, type ForcedAir, NUT_FACTOR, boltPreload, DEFAULT_PAD, DEFAULT_TCC, linkConductance, DEFAULT_AMBIENT, DOWNS, ENCLOSURES, enclosureFactor, type Enclosure, FILM_PRESETS, THERMAL_LOADS, THERMAL_PASSES, PACKAGE_MIN_POWER, type PackageHeat, THERMAL_SUPPORTS, isThermalType, type StudyBolt, hasSurroundings, addSurroundings, usesAmbient } from "./types";
 import { studyTodo } from "./todo";
+import { FlowUi } from "../flow/ui";
 import { thermalSummary, type ThermalSummary } from "./summary";
 import { BOARD_RC, SERIES_COLORS, componentSeries, exprIssue, parseProfile, profileText, timeChartSvg, timeText as timeIn, timeToReach, transientCsv, type PowerProfile } from "./transient";
 import { fluxArrows } from "./arrows";
@@ -109,6 +110,10 @@ export interface SimHost {
   addSection?(axis: [number, number, number]): void;
 }
 
+/** The analyses the Simulation bar switches between; a study belongs to one by its kind. */
+type Analysis = "structural" | "thermal" | "flow";
+const analysisOf = (k: StudyKind): Analysis => (k === "thermal" ? "thermal" : k === "flow" ? "flow" : "structural");
+
 type Edit = { kind: "support"; draft: StudySupport; isNew: boolean } | { kind: "load"; draft: StudyLoad; isNew: boolean } | { kind: "refine"; draft: StudyRefine; isNew: boolean } | { kind: "weld"; draft: StudyWeld; isNew: boolean } | { kind: "connector"; draft: StudyConnector; isNew: boolean } | { kind: "mass"; draft: StudyMass; isNew: boolean };
 /** `parts` = bodies of the part when there are several (they are analysed bonded). */
 /** One load case's results; `job` names its solution in the worker (0 = not held). */
@@ -160,7 +165,7 @@ const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "
 /** Commands of a bar group that sit in its ▾ menu (FLY_TITLE names the menu). */
 const MORE: Record<"sup" | "load" | "cool", string[]> = { sup: ["dirs", "elastic", "disp"], load: ["torque", "bearing", "remote", "hydro", "centrifugal", "temperature"], cool: ["radx", "chassis", "insul"] };
 const FLY_TITLE: Record<string, string> = { sup: "More supports", load: "More loads", cool: "More cooling conditions" };
-const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
+const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", fluid: "◍", inflow: "⇥", invel: "⇥", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
 /** A forced air condition's speed, m/s (from the fan when it has one). */
 const forcedSpeed = (f: ForcedAir) => (f.fan ? fanSpeed(f.fan.q, f.fan.a) : f.speed);
 /** The flow direction's label (+X…−Z), or the nearest. */
@@ -265,7 +270,7 @@ const trim = (v: number) => String(Number(v.toPrecision(8)));
 const ASSUMPTIONS = "Linear elastic analysis with small displacements. Results are estimates for design and depend on the loads, supports and connections chosen. They do not replace a validated analysis where one is required.";
 
 /** Bar commands that keep their label when the bar is too narrow for all labels: starting a study and solving it. */
-const KEEP_LABEL = new Set(["new", "newmodal", "newthermal", "solve", "stop"]);
+const KEEP_LABEL = new Set(["new", "newmodal", "newthermal", "newflow", "solve", "stop"]);
 
 export class SimController {
   /** The study shown (view-only; the first one when unset or gone). */
@@ -292,7 +297,9 @@ export class SimController {
   /** Heat flux arrows drawn on the plot (thermal results). */
   private arrows = 0;
   /** Which analysis the command bar shows the commands of; it follows the open study's kind (`modeFor` = the study it was last set from). */
-  private mode: "structural" | "thermal" = "structural";
+  private mode: Analysis = "structural";
+  /** The flow study's side of the bar, the Study tab, the panel and the marks (src/flow/ui.ts). */
+  private flow!: FlowUi;
   /** Transient results: the output time shown (index), and the playback timer. */
   private frame = -1;
   private playTimer = 0;
@@ -429,6 +436,12 @@ export class SimController {
     host.section.capSource = () => (this.overlay && this.plot.deformed && !this.anim && !this.pose.moved ? this.overlay.geometry : null);
     host.section.onCaps = caps => this.capsChanged(caps);
     this.marks.name = "sim-marks";
+    this.flow = new FlowUi({
+      viewer: host.viewer, doc: () => this.host.doc(), change: (label, fn) => this.host.change(label, fn as (d: SimDoc) => void), model: () => this.host.model(), stateKey: () => this.host.stateKey(),
+      faceNames: () => this.host.faceNames(), faceAt: (x, y) => this.host.faceAt(x, y), simGeo: (lin, ang) => this.host.simGeo(lin, ang), idle: () => this.host.idle() && !this.edit, showTab: () => this.host.showTab(),
+      study: () => { const st = this.study(); return st?.kind === "flow" && this.mode === "flow" && !this.host.asm() ? st : null; },
+      busy: () => this.running, render: () => this.renderAll(),
+    });
     $("#sim-tools").addEventListener("click", e => {
       const f = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-fly]");
       if (f && !f.disabled) { this.flyMenu(f); return; }
@@ -784,7 +797,7 @@ export class SimController {
   probingNow() { return (this.probing || this.pathing) && !!this.saved && !this.edit; }
   /** The status bar's prompt while probing ("" when not). */
   probeHint() { return this.probing && this.saved && !this.edit ? t(this.res?.passes.at(-1)?.thermal ? "click the model to pin the temperature at a point" : "click the model to pin the plotted value at a point") : ""; }
-    get active() { return !!this.edit || this.pickingBed || ((this.probing || this.pathing) && !!this.saved); }
+    get active() { return this.flow.active || !!this.edit || this.pickingBed || ((this.probing || this.pathing) && !!this.saved); }
 
   /** The mode shown of modal results: the picked one, else the first that is not a rigid-body motion. */
   private modeIndex(r: PassResult | undefined): number {
@@ -804,7 +817,7 @@ export class SimController {
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
       plot: { ...this.plot, arrows: this.arrows, shown: !!this.saved, range: this.range, scale: this.usedScale, points: (this.res?.mesh.pos.length ?? 0) / 3 }, marks: this.marks.children.length,
       probing: this.probing, probes: this.probes.map(p => this.probeValue(p)), probeAt: this.study()?.probes ?? [], probeCsv: this.probeTable(), report: this.lastReport, cached: !!this.res?.cached, cacheHits: this.cacheHits, fromFile: !!this.res?.fromFile, oldResults: !!this.res?.old, fileHits: this.fileHits, filesRead: this.filesRead, savedStudies: [...(this.files.get(this.host.doc()?.id ?? "")?.keys() ?? [])],
-      compare: this.compared(), mapCmp: (() => { const m = this.mapCompare(); return m ? { name: m.name, rows: m.c.rows, onlyMap: m.c.onlyMap, onlyStudy: m.c.onlyStudy, hot: m.c.hot, mean: m.c.mean, most: m.c.most, shift: this.maps.get(this.study()?.id ?? "")?.shift ?? null, missing: Array.from(m.c.delta).filter(v => !Number.isFinite(v)).length } : null; })(), iso: { ...this.iso, at: this.isoValue() }, renaming: this.renaming, balance: last && !last.modes ? loadBalance(last.reactions, last.applied) : null, stl: this.lastStl, pkg: this.lastPkg ? { ...this.lastPkg, data: undefined } : null, balanceCsv: this.balanceCsvText(), hotCsv: this.res && !this.stale() && !last?.modes ? hotCsv(this.hotList()) : null, kind: this.study()?.kind ?? null, barMode: this.mode, transient: (() => { const T = this.res?.tr?.transient; if (!T) return null; const k = Math.max(0, this.frame); return { times: T.times, max: T.max, min: T.min, put: T.put, out: T.out, steps: T.steps, rejected: T.rejected, steady: T.steady, capacity: T.capacity, frame: k, time: T.times[k], shown: last?.thermal?.max ?? null, playing: !!this.playTimer, probes: this.probeSeries().map(x => Array.from(x.v)), comps: this.compSeries().map(c => ({ name: c.name, v: Array.from(c.v) })), compsShown: [...this.compsShown(this.compSeries())].map(d => this.res?.comps?.[d]?.name ?? ""), speed: this.speed, reach: this.reach, csv: this.transientCsvText() }; })(), thermal: last?.thermal ? { contacts: (last.thermal.contacts ?? []).map(c => ({ a: this.res?.comps?.[c.a]?.name ?? "", b: this.res?.comps?.[c.b]?.name ?? "", area: c.area, type: c.type, heat: c.heat, ta: c.ta, tb: c.tb })), comps: (last.thermal.comps ?? []).map((c, i) => ({ name: this.res?.comps?.[i]?.name ?? "", ...c })), paths: this.heatPaths(), parts: this.partTempRows(), near: this.nearHotRows(), min: last.thermal.min, max: last.thermal.max, applied: last.thermal.applied, out: last.thermal.flows.map(f => f.out), flows: last.thermal.flows, solves: last.thermal.solves, hot: (() => { const th = this.thermalHot(); return th ? { temps: th.temps.map(h => ({ t: h.vm, at: h.at })), corners: th.corners.map(h => ({ q: h.vm, at: h.at, growth: h.growth })), sel: this.thotSel, csv: thermalHotCsv(th.temps, th.corners) } : null; })(), exchanges: (last.thermal.exchanges ?? []).map((x, i) => ({ id: this.res?.xids?.[i] ?? "", ...x })) } : null, modes: last?.modes?.map(m => ({ hz: m.hz, rigid: m.rigid, eff: m.eff })) ?? [], mode: this.modeIndex(last), mass: last?.mass ?? null,
+      compare: this.compared(), mapCmp: (() => { const m = this.mapCompare(); return m ? { name: m.name, rows: m.c.rows, onlyMap: m.c.onlyMap, onlyStudy: m.c.onlyStudy, hot: m.c.hot, mean: m.c.mean, most: m.c.most, shift: this.maps.get(this.study()?.id ?? "")?.shift ?? null, missing: Array.from(m.c.delta).filter(v => !Number.isFinite(v)).length } : null; })(), iso: { ...this.iso, at: this.isoValue() }, renaming: this.renaming, balance: last && !last.modes ? loadBalance(last.reactions, last.applied) : null, stl: this.lastStl, pkg: this.lastPkg ? { ...this.lastPkg, data: undefined } : null, balanceCsv: this.balanceCsvText(), hotCsv: this.res && !this.stale() && !last?.modes ? hotCsv(this.hotList()) : null, kind: this.study()?.kind ?? null, barMode: this.mode, flow: this.flow.state(), transient: (() => { const T = this.res?.tr?.transient; if (!T) return null; const k = Math.max(0, this.frame); return { times: T.times, max: T.max, min: T.min, put: T.put, out: T.out, steps: T.steps, rejected: T.rejected, steady: T.steady, capacity: T.capacity, frame: k, time: T.times[k], shown: last?.thermal?.max ?? null, playing: !!this.playTimer, probes: this.probeSeries().map(x => Array.from(x.v)), comps: this.compSeries().map(c => ({ name: c.name, v: Array.from(c.v) })), compsShown: [...this.compsShown(this.compSeries())].map(d => this.res?.comps?.[d]?.name ?? ""), speed: this.speed, reach: this.reach, csv: this.transientCsvText() }; })(), thermal: last?.thermal ? { contacts: (last.thermal.contacts ?? []).map(c => ({ a: this.res?.comps?.[c.a]?.name ?? "", b: this.res?.comps?.[c.b]?.name ?? "", area: c.area, type: c.type, heat: c.heat, ta: c.ta, tb: c.tb })), comps: (last.thermal.comps ?? []).map((c, i) => ({ name: this.res?.comps?.[i]?.name ?? "", ...c })), paths: this.heatPaths(), parts: this.partTempRows(), near: this.nearHotRows(), min: last.thermal.min, max: last.thermal.max, applied: last.thermal.applied, out: last.thermal.flows.map(f => f.out), flows: last.thermal.flows, solves: last.thermal.solves, hot: (() => { const th = this.thermalHot(); return th ? { temps: th.temps.map(h => ({ t: h.vm, at: h.at })), corners: th.corners.map(h => ({ q: h.vm, at: h.at, growth: h.growth })), sel: this.thotSel, csv: thermalHotCsv(th.temps, th.corners) } : null; })(), exchanges: (last.thermal.exchanges ?? []).map((x, i) => ({ id: this.res?.xids?.[i] ?? "", ...x })) } : null, modes: last?.modes?.map(m => ({ hz: m.hz, rigid: m.rigid, eff: m.eff })) ?? [], mode: this.modeIndex(last), mass: last?.mass ?? null,
       animating: !!this.anim, frames: this.anim?.frames ?? 0, gifs: this.gifs, gif: this.lastGif, near: this.nearModes(this.res?.passes.at(-1)), bodies: this.res?.parts ?? 1, bodyMats: this.res?.bodyMats?.map(b => b.name) ?? null, speed: this.speed, cumul: this.cumul, more: !!this.res?.passes.at(-1)?.more, range: this.study()?.settings.range ?? null,
       caps: { n: this.caps.length, ...this.capInfo },
       compRows: this.compRows().map(x => ({ name: this.res!.comps![x.d].name, vm: x.maxVm, u: x.maxU, sf: x.sf })), compSel: this.aloneDom(), drawn: this.overlay ? this.drawnTris() : 0, pose: { moved: this.pose.moved, off: this.pose.off.filter(Boolean).length }, plotBox: this.plotBox(),
@@ -844,6 +857,7 @@ export class SimController {
     this.syncPath();
     this.renderAll();
     this.drawMarks();
+    this.flow.changed();
     void this.restore();
     this.autoSoon();
   }
@@ -1060,7 +1074,7 @@ export class SimController {
 
   /** Study commands for a face under a right-click while the Simulation tab is on (parts). */
   menu(faceId: number): [string, () => void][] {
-    if (cmTab() !== "simulation" || !this.host.doc() || this.running || this.edit || this.host.asm()) return [];
+    if (cmTab() !== "simulation" || !this.host.doc() || this.running || this.edit || this.host.asm() || this.mode === "flow") return [];
     const thermal = this.mode === "thermal" || this.study()?.kind === "thermal";
     const modal = !thermal && this.study()?.kind === "modal";
     const go = (c: string) => () => { this.menuFace = faceId; this.command(c); };
@@ -1073,7 +1087,9 @@ export class SimController {
     if (!doc) return;
     if (!this.host.idle()) { toast(t("Finish the open command first.")); return; }
     this.host.showTab();
-    if (c === "mode-structural" || c === "mode-thermal") { this.setMode(c === "mode-thermal" ? "thermal" : "structural"); return; }
+    if (c === "mode-structural" || c === "mode-thermal" || c === "mode-flow") { this.setMode(c === "mode-thermal" ? "thermal" : c === "mode-flow" ? "flow" : "structural"); return; }
+    if (c === "newflow") { this.newStudy("flow"); return; }
+    if (this.mode === "flow" && !this.away() && this.flow.command(c)) return;
     if (c === "new") { this.newStudy(); return; }
     if (c === "newmodal") { this.newStudy("modal"); return; }
     if (c === "newthermal") { this.newStudy("thermal"); return; }
@@ -1179,34 +1195,35 @@ export class SimController {
   private syncMode() {
     const st = this.study();
     if (!st) this.modeFor = null;
-    else if (st.id !== this.modeFor) { this.modeFor = st.id; this.mode = st.kind === "thermal" ? "thermal" : "structural"; }
+    else if (st.id !== this.modeFor) { this.modeFor = st.id; this.mode = analysisOf(st.kind); }
     return this.mode;
   }
 
   /** The bar shows another analysis than the open study's (no study of that analysis yet): the panel offers to start one. */
   private away(): boolean {
     const st = this.study();
-    return !!st && (st.kind === "thermal") !== (this.syncMode() === "thermal");
+    return !!st && analysisOf(st.kind) !== this.syncMode();
   }
 
   /** The command bar's analysis: the study of that kind used last becomes the open one (none: the panel offers to start one). */
-  private setMode(m: "structural" | "thermal") {
+  private setMode(m: Analysis) {
     const doc = this.host.doc(), cur = this.study();
     this.mode = m;
     this.modeFor = cur?.id ?? null;
-    if (cur && (cur.kind === "thermal") !== (m === "thermal")) {
-      const other = [...(doc?.studies ?? [])].reverse().find(s => (s.kind === "thermal") === (m === "thermal"));
+    if (cur && analysisOf(cur.kind) !== m) {
+      const other = [...(doc?.studies ?? [])].reverse().find(s => analysisOf(s.kind) === m);
       if (other && !this.running && !this.edit) { this.setActive(other.id); this.changed(); return; }
     }
     this.showPlot();
     this.renderAll();
+    this.flow.changed();
   }
 
   /** Makes the open study one of the wanted analysis: the last such study, else a new one. */
   private useStudy(thermal: boolean) {
-    const doc = this.host.doc(), cur = this.study();
-    if (cur && (cur.kind === "thermal") === thermal) return;
-    const other = [...(doc?.studies ?? [])].reverse().find(s => (s.kind === "thermal") === thermal);
+    const doc = this.host.doc(), cur = this.study(), want: Analysis = thermal ? "thermal" : "structural";
+    if (cur && analysisOf(cur.kind) === want) return;
+    const other = [...(doc?.studies ?? [])].reverse().find(s => analysisOf(s.kind) === want);
     if (other) { this.setActive(other.id); this.changed(); }
     else this.newStudy(thermal ? "thermal" : "static");
   }
@@ -1222,7 +1239,7 @@ export class SimController {
     }
     this.setActive(st.id);
     this.edit = null;
-    this.host.change(kind === "modal" ? t("New modal study") : kind === "thermal" ? t("New thermal study") : t("New study"), d => { (d.studies ??= []).push(st); });
+    this.host.change(kind === "modal" ? t("New modal study") : kind === "thermal" ? t("New thermal study") : kind === "flow" ? t("New flow study") : t("New study"), d => { (d.studies ??= []).push(st); });
     this.changed();
     hint("study");
   }
@@ -1323,6 +1340,7 @@ export class SimController {
 
   /** A click in the view while a panel is open: the face under it joins or leaves the item. */
   click(e: PointerEvent): boolean {
+    if (!this.edit && this.flow.active) return this.flow.click(e);
     const ed = this.edit;
     if (!ed && this.pathing && this.saved) { this.pathClick(e.clientX, e.clientY); return true; }
     if (!ed && this.pickingBed) { this.bedAt(e.clientX, e.clientY); return true; }
@@ -1461,6 +1479,7 @@ export class SimController {
   }
 
   key(e: KeyboardEvent): boolean {
+    if (!this.edit && this.flow.active && this.flow.key(e)) return true;
     if (!this.edit && this.pathing && this.saved && e.key === "Escape") { this.pathing = false; this.pathFirst = null; this.drawPath(); this.renderLegend(); return true; }
     if (!this.edit && this.probing && this.saved && e.key === "Escape") { this.setProbing(false); return true; }
     if (!this.edit && this.pickingBed && e.key === "Escape") { this.pickingBed = false; this.renderTree(); return true; }
@@ -1550,11 +1569,12 @@ export class SimController {
   }
 
   async solve() {
-    if (!this.host.doc() || !this.study() || this.running) return;
+    if (!this.host.doc() || !this.study() || this.running || this.study()?.kind === "flow") return;
     if (!(await this.built())) return;
     const doc = this.host.doc(), st = this.study();
     if (!doc || !st || this.running) return;
     if (this.edit) { toast(t("Finish the open command first.")); return; }
+    if (st.kind === "flow") return;
     if (st.kind === "thermal") { await this.solveThermal(doc, st); return; }
     const m = this.matOf(doc), asm = this.host.asm();
     if (!asm && (!m || !m.E || m.nu == null)) {
@@ -2725,6 +2745,7 @@ export class SimController {
 
   /** Coloured faces of the supports and loads, and an arrow per load, while the Simulation tab is open. */
   private drawMarks() {
+    this.flow?.draw();
     for (const o of [...this.marks.children]) {
       this.marks.remove(o);
       const m = o as THREE.Mesh;
@@ -4808,14 +4829,21 @@ export class SimController {
     // the less used commands of a group wait behind ▾, so the bar keeps its words (a CAD app's Fixtures ▾ / External Loads ▾)
     const fly = (b: string, key: string) => (key ? `<span class="mc-fly">${b}<button class="mc-caret" data-fly="${key}" aria-haspopup="menu" aria-expanded="false" title="${esc(t(FLY_TITLE[key]))}" aria-label="${esc(t(FLY_TITLE[key]))}"${busy ? " disabled" : ""}>▾</button></span>` : b);
     this.syncMode();
-    const away = this.away(), awayWhy = away ? t(this.mode === "thermal" ? "Start a thermal study first" : "Start a structural study first") : "";
+    const away = this.away(), awayWhy = away ? t(this.mode === "thermal" ? "Start a thermal study first" : this.mode === "flow" ? "Start a flow study first" : "Start a structural study first") : "";
     const asm = this.host.asm();
     const thermal = this.mode === "thermal";
-    const mode = (id: "mode-structural" | "mode-thermal", label: string, title: string, on: boolean, why = "") =>
+    const mode = (id: "mode-structural" | "mode-thermal" | "mode-flow", label: string, title: string, on: boolean, why = "") =>
       `<button class="mc-b sim-mode-b${on ? " on" : ""}" data-s="${id}" role="radio" aria-checked="${on}" title="${esc(title)}"${why ? ` disabled data-why="${esc(why)}"` : busy && !on ? " disabled" : ""}><span class="mc-i" aria-hidden="true">${ICON[id]}</span><span class="mc-l">${esc(label)}</span></button>`;
     const pick = `<div class="mc-g sim-mode" role="radiogroup" aria-label="${esc(t("Analysis"))}">`
-      + mode("mode-structural", t("Structural"), t("Structural analysis: stress, displacement and natural frequencies"), !thermal)
-      + mode("mode-thermal", t("Thermal"), t("Thermal analysis: temperatures and heat flow"), thermal) + `</div>`;
+      + mode("mode-structural", t("Structural"), t("Structural analysis: stress, displacement and natural frequencies"), this.mode === "structural")
+      + mode("mode-thermal", t("Thermal"), t("Thermal analysis: temperatures and heat flow"), thermal)
+      + mode("mode-flow", t("Flow"), t("Flow analysis: a liquid or gas through the model"), this.mode === "flow", asm ? t("Flow analysis works on parts for now: open the part") : "") + `</div>`;
+    if (this.mode === "flow") {
+      const why = t(away || !st ? "Start a flow study first" : "The flow solver comes to this tab in the next release: for now the study checks the fluid region and its openings");
+      el.innerHTML = pick + sep + this.flow.barHtml(btn, group, sep, busy, away || !st)
+        + sep + group(t("Solve"), btn("solve", t("Solve"), t("Run the analysis"), { dis: true, why }) + btn("results", t("Results"), t("Show or hide the result plot on the model"), { dis: true, why }));
+      return;
+    }
     const solve = away ? btn("solve", t("Solve"), t("Run the analysis"), { dis: true, why: awayWhy }) + btn("results", t("Results"), t("Show or hide the result plot on the model"), { dis: true, why: awayWhy })
       + btn("probe", t("Probe"), t(thermal ? "Click the result plot to read the temperature at a point" : "Click the result plot to read the stress, displacement or safety factor at a point"), { dis: true, why: awayWhy }) + btn("report", t("Report"), t("Save the study and its results as a report"), { dis: true, why: awayWhy })
       : (busy ? btn("stop", t("Stop"), t("Stop the analysis")) : btn("solve", t("Solve"), t("Run the analysis"), { dis: !st }))
@@ -4840,13 +4868,14 @@ export class SimController {
   /** No study of the bar's analysis yet: what each study answers and one button to start it (and the way back to the open one). */
   private emptyHtml(open: Study | null): string {
     const asm = this.host.asm(), thermal = this.mode === "thermal";
+    const back = open ? `<p class="sim-back"><button class="btn small" data-a="back">${esc(t("Back to {name}", { name: "\u0000" })).replace("\u0000", `<span translate="no">${esc(open.name)}</span>`)}</button></p>` : "";
+    if (this.mode === "flow") return `<div class="sim-empty">${this.flow.emptyHtml((a, label, what, primary) => `<div class="sim-start"><button class="btn${primary ? " primary" : ""}" data-a="${a}">${esc(label)}</button><p class="muted">${esc(what)}</p></div>`)}${back}</div>`;
     const intro = thermal ? t(asm ? "A thermal study finds the temperatures of the assembly and where its heat goes." : "A thermal study finds the temperatures of the part and where its heat goes.")
       : asm ? t("A study holds the supports and loads of one analysis. The assembly is solved as it is, without a mesh: every component with its part's material, joined where they touch.") : t("A study holds the supports and loads of one analysis. The part is solved as it is, without a mesh.");
     const choice = (a: string, label: string, what: string, primary: boolean) => `<div class="sim-start"><button class="btn${primary ? " primary" : ""}" data-a="${a}">${esc(label)}</button><p class="muted">${esc(what)}</p></div>`;
     const choices = thermal ? choice("newthermal", t("New thermal study"), t("Temperatures and heat flow, steady or over time."), true)
       : choice("new", t("New static study"), t("Stress, displacement and safety factor under supports and loads."), true)
         + choice("newmodal", t("New modal study"), t("Natural frequencies and mode shapes."), false);
-    const back = open ? `<p class="sim-back"><button class="btn small" data-a="back">${esc(t("Back to {name}", { name: "\u0000" })).replace("\u0000", `<span translate="no">${esc(open.name)}</span>`)}</button></p>` : "";
     return `<div class="sim-empty"><p>${esc(intro)}</p>${choices}${back}</div>`;
   }
 
@@ -4897,7 +4926,8 @@ export class SimController {
     let html = `<div class="sim-head">`
       + (this.renaming ? `<input type="text" data-k="sname" value="${esc(st.name)}" aria-label="${esc(t("Study name"))}" translate="no" />` : list.length > 1 ? `<select data-k="study" aria-label="${esc(t("Study"))}" translate="no">${list.map(s => `<option value="${s.id}"${s.id === st.id ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>`
         : `<b translate="no">${esc(st.name)}</b>`)
-      + (() => { const kind = st.kind === "modal" ? t("Modal") : thermal ? t(st.settings.transient ? "Transient thermal" : "Thermal") : t("Static"), said = list.length < 2 && !this.renaming && st.name.toLowerCase().includes(kind.toLowerCase()); return `<span class="muted" data-v="kind"${said ? " hidden" : ""}>${esc(kind)}</span>`; })() + `<button class="sim-ib" data-a="renstudy" aria-pressed="${this.renaming}" title="${esc(t("Rename study"))}" aria-label="${esc(t("Rename study"))}">✎</button><button class="sim-ib" data-a="dupstudy" title="${esc(t("Duplicate study"))}" aria-label="${esc(t("Duplicate study"))}">⧉</button><button class="sim-ib" data-a="delstudy" title="${esc(t("Delete study"))}" aria-label="${esc(t("Delete study"))}">×</button></div>`;
+      + (() => { const kind = st.kind === "flow" ? t("Flow") : st.kind === "modal" ? t("Modal") : thermal ? t(st.settings.transient ? "Transient thermal" : "Thermal") : t("Static"), said = list.length < 2 && !this.renaming && st.name.toLowerCase().includes(kind.toLowerCase()); return `<span class="muted" data-v="kind"${said ? " hidden" : ""}>${esc(kind)}</span>`; })() + `<button class="sim-ib" data-a="renstudy" aria-pressed="${this.renaming}" title="${esc(t("Rename study"))}" aria-label="${esc(t("Rename study"))}">✎</button><button class="sim-ib" data-a="dupstudy" title="${esc(t("Duplicate study"))}" aria-label="${esc(t("Duplicate study"))}">⧉</button><button class="sim-ib" data-a="delstudy" title="${esc(t("Delete study"))}" aria-label="${esc(t("Delete study"))}">×</button></div>`;
+    if (st.kind === "flow") { el.innerHTML = html + this.flow.treeHtml(st); this.foldSections(el, "flow"); return; }
     if (this.host.asm() && thermal) html += this.compsHtml(st) + this.thermalLinksHtml(st);
     else if (this.host.asm()) html += this.compsHtml(st) + this.boltsHtml(st)
       + (st.welds?.length ? `<div class="sim-sec sim-welds"><h4>${esc(t("Welds"))}</h4><p class="sim-note muted">${esc(t(WELD_NOTE))}</p><ul class="sim-list">${st.welds.map(w => row(w, false)).join("")}</ul></div>` : "")
@@ -4961,7 +4991,7 @@ export class SimController {
       + `<label class="chk sim-auto" title="${esc(t("After every change to the model or to the study, the study is solved again by itself"))}"><input type="checkbox" data-k="auto"${st.auto ? " checked" : ""} />${esc(t("Solve on change"))}</label>` + `</div>`;
     html += `<div class="sim-sec sim-res" aria-live="polite"><h4>${esc(t("Results"))}</h4>${this.resultsHtml()}</div>`;
     el.innerHTML = html;
-    this.foldSections(el, thermal);
+    this.foldSections(el, thermal ? "thermal" : "structural");
   }
 
   /** The study's sections folded by the user, by analysis and section (localStorage `mc:simFold`). */
@@ -4969,14 +4999,14 @@ export class SimController {
     try { const v = JSON.parse(localStorage.getItem("mc:simFold") ?? "[]"); return new Set(Array.isArray(v) ? v.filter(x => typeof x === "string") : []); } catch { return new Set(); }
   }
   /** Turns each section's heading into a fold button (aria-expanded) over a body; a section holding a problem, an out-of-date result or the item being edited stays open. */
-  private foldSections(el: HTMLElement, thermal: boolean) {
+  private foldSections(el: HTMLElement, analysis: Analysis) {
     const shut = this.folded();
     let n = 0;
     for (const sec of el.querySelectorAll<HTMLElement>(":scope > .sim-sec")) {
       const h = sec.firstElementChild;
       if (!(h instanceof HTMLHeadingElement)) continue;
       const cls = [...sec.classList].find(c => c !== "sim-sec" && c.startsWith("sim-")) ?? `sec${n}`;
-      const key = `${thermal ? "thermal" : "structural"}:${cls}`;
+      const key = `${analysis}:${cls}`;
       const body = document.createElement("div");
       body.className = "sim-sec-b"; body.id = `sim-sec-b${n++}`;
       while (h.nextSibling) body.appendChild(h.nextSibling);
@@ -5464,6 +5494,7 @@ export class SimController {
   private renderPanel() {
     const pm = $("#sim-pm");
     const e = this.edit;
+    if (!e && this.flow.editing) { pm.hidden = false; this.flow.renderPanel(pm); return; }
     pm.hidden = !e;
     if (!e) { pm.innerHTML = ""; return; }
     const d = e.draft;
@@ -5661,7 +5692,9 @@ export class SimController {
     if (a === "cmpmap") { void this.pickMap(); return; }
     if (a === "mapclear" && st) { this.maps.delete(st.id); this.mapMemo = null; if (this.plot.kind === "dmap") this.plot.kind = "temp"; this.renderTree(); this.showPlot(); this.renderLegend(); return; }
     if (a === "mapplot") { this.plot.on = true; this.plot.kind = "dmap"; this.iso.value = null; this.showPlot(); this.renderLegend(); return; }
-    if (a === "back") { if (st) this.setMode(st.kind === "thermal" ? "thermal" : "structural"); }
+    if (a === "newflow") { this.command("newflow"); return; }
+    if (st?.kind === "flow" && !this.away() && this.flow.treeClick(a, b)) return;
+    if (a === "back") { if (st) this.setMode(analysisOf(st.kind)); }
     else if (a === "todo" && st) {
       const c = b.dataset.c ?? "";
       if (c === "surround") this.host.change(t("Add surroundings"), d => { const s = d.studies?.find(x => x.id === st.id); if (s && !hasSurroundings(s)) addSurroundings(s, 0.9, t); });
@@ -5812,6 +5845,7 @@ export class SimController {
   private treeChange(el: HTMLInputElement) {
     const st = this.study();
     if (!st) return;
+    if (el.dataset.k !== "study" && el.dataset.k !== "sname" && st.kind === "flow" && this.flow.treeChange(el)) return;
     if (el.dataset.k === "study") { this.setActive(el.value); this.edit = null; this.changed(); }
     else if (el.dataset.k === "boardpick") this.pickBoard(el.value);
     else if (el.dataset.k === "sname") {
@@ -6056,6 +6090,7 @@ export class SimController {
 
   private panelClick(e: Event) {
     const k = (e.target as HTMLElement).closest<HTMLElement>("button[data-k]")?.dataset.k;
+    if (!this.edit && this.flow.editing) { this.flow.panelClick(k); return; }
     const side = (e.target as HTMLElement).closest<HTMLElement>("[data-side]")?.dataset.side;
     if (side && this.edit && this.twoSided(this.edit)) { this.connSide = side === "2" ? 2 : 1; this.renderPanel(); this.drawMarks(); return; }
     if (k === "ok") this.ok();
@@ -6072,6 +6107,7 @@ export class SimController {
 
   private panelChange(el: HTMLInputElement) {
     const e = this.edit;
+    if (!e && this.flow.editing) { this.flow.panelChange(el); return; }
     if (!e) return;
     const d = e.draft as unknown as Omit<StudySupport, "type"> & Omit<StudyLoad, "type">, k = el.dataset.k, nk = el.dataset.n;
     if (k === "name") d.name = el.value.trim() || d.name;

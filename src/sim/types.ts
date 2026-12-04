@@ -8,6 +8,7 @@ import type { CopperMap } from "../thermal/copper";
 import type { FaceRef, Num, V3 } from "../model/types";
 import type { MatRef } from "../tools/materials";
 import type { PrintSettings } from "./print";
+import { newFlowSetup, type FlowSetup } from "../flow/study";
 
 /** `insul` = insulated faces (FR-TBC-002): no heat crosses them, so "all open surfaces" items leave them out. `temp`, `conv` and `rad` are a thermal study's surface conditions: a fixed temperature, convection to air, radiation to the surroundings; `radx` = radiation between two face sets; `chassis` = a chassis wall (FR-TBC-009): a fixed temperature (`temp`) or a thermal resistance to ambient (`rth`), which takes a board package's chassis shares. */
 export type SupportType = "fixed" | "sliding" | "hinge" | "dirs" | "elastic" | "disp" | "temp" | "conv" | "rad" | "radx" | "chassis" | "insul";
@@ -282,7 +283,8 @@ export const FILM_PRESETS: [string, number][] = [["Still air (natural convection
 
 /** `modal` = natural frequencies and mode shapes: supports only (none = a free body), no loads. */
 /** `thermal` = steady temperatures: heat sources (its loads) and surface conditions (its supports). */
-export type StudyKind = "static" | "modal" | "thermal";
+/** `flow` = flow analysis (docs/FRS-flow.md): its set-up lives in `Study.flow`; supports and loads stay empty. */
+export type StudyKind = "static" | "modal" | "thermal" | "flow";
 export const DEFAULT_MODES = 6, MAX_MODES = 50;
 /** Passes of a modal study: degree 2, 3, 4 over the whole body. */
 export const MODAL_PASSES = 3;
@@ -291,6 +293,8 @@ export interface Study {
   id: string;
   name: string;
   kind: StudyKind;
+  /** Flow studies: fluid, openings and grid level. */
+  flow?: FlowSetup;
   supports: StudySupport[];
   loads: StudyLoad[];
   settings: StudySettings;
@@ -447,10 +451,10 @@ export function caseStudy(st: Study, c: StudyCase): Study {
 export function newStudy(existing: Study[], kind: StudyKind = "static"): Study {
   let n = 1, k = 1;
   const ids = new Set(existing.map(s => s.id)), names = new Set(existing.map(s => s.name));
-  const label = kind === "modal" ? "Modal" : kind === "thermal" ? "Thermal" : "Static";
+  const label = kind === "modal" ? "Modal" : kind === "thermal" ? "Thermal" : kind === "flow" ? "Flow" : "Static";
   while (ids.has(`st${n}`)) n++;
   while (names.has(`${label} ${k}`)) k++;
-  return { id: `st${n}`, name: `${label} ${k}`, kind, supports: [], loads: [], settings: kind === "modal" ? { ...DEFAULT_SETTINGS, modes: DEFAULT_MODES } : kind === "thermal" ? { ...DEFAULT_SETTINGS, energyTol: 1, ambient: DEFAULT_AMBIENT } : { ...DEFAULT_SETTINGS } };
+  return { id: `st${n}`, name: `${label} ${k}`, kind, supports: [], loads: [], settings: kind === "modal" ? { ...DEFAULT_SETTINGS, modes: DEFAULT_MODES } : kind === "thermal" ? { ...DEFAULT_SETTINGS, energyTol: 1, ambient: DEFAULT_AMBIENT } : { ...DEFAULT_SETTINGS }, ...(kind === "flow" ? { flow: newFlowSetup() } : {}) };
 }
 
 /** The next free id with a prefix among a study's supports and loads. */

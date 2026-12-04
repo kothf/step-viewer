@@ -1,0 +1,577 @@
+// Flow analysis (docs/FRS-flow.md, FL1): the flow study's side of the Simulation tab. The SimController owns the
+// bar, the Study tab, the panel and the document; while the open study is a flow study it hands their content to
+// this class: the Fluid, Region and Openings sections, the opening panel, lids made by clicking a pipe end
+// (FR-FSTU-014), the region check in a worker with its leak line (FR-FSTU-012/015), and the marks on the model.
+import * as THREE from "three";
+import { cmTab } from "../commandBar";
+import { t, tAs } from "../i18n";
+import { toast } from "../ui";
+import type { Viewer } from "../viewer/Viewer";
+import type { SimModel } from "../sim/model";
+import type { SimBody } from "../sim/run";
+import type { Study } from "../sim/types";
+import { FlowClient, type RegionResult } from "./client";
+import { lidAt, type LidLoop } from "./lids";
+import { FLUIDS, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
+
+export interface FlowHost {
+  viewer: Viewer;
+  doc(): { id: string; studies?: Study[] } | null;
+  change(label: string, fn: (d: { studies?: Study[] }) => void): void;
+  model(): SimModel | null;
+  stateKey(): unknown;
+  faceNames(): string[];
+  faceAt(x: number, y: number): { faceId: number; point: [number, number, number] } | null;
+  simGeo(lin: number, ang: number): Promise<{ geo: SimBody }>;
+  idle(): boolean;
+  showTab(): void;
+  /** The open study when it is a flow study and the bar shows the flow commands. */
+  study(): Study | null;
+  /** A solve is running. */
+  busy(): boolean;
+  /** Draws the bar, the Study tab and the panel again. */
+  render(): void;
+}
+
+const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const num = (v: number, digits = 4) => String(Number(v.toPrecision(digits)));
+const IN_COLOR = 0x2f9e44, OUT_COLOR = 0x1c7ed6, HOVER_COLOR = 0x0ca678, LEAK_COLOR = 0xe03131, REGION_COLOR = 0x339af0;
+/** The check's grid: root cells across the smallest opening, and the most root cells along the model. */
+const CHECK_CELLS = 3, CHECK_SPAN = 90;
+/** How long the region shows by itself once it closes (FR-FSTU-015), ms. */
+const FLASH_MS = 2000;
+/** Cells drawn at most when the region is shown. */
+const SHOW_CELLS = 60000;
+
+/** Triangles with a face index each, faces of one name counted as one (a bore cut in two is one pick). */
+interface Soup { tris: Float64Array; face: Int32Array; names: string[]; size: number }
+
+type Check =
+  | { key: string; state: "checking" }
+  | { key: string; state: "done"; r: RegionResult; gone: string[] }
+  | { key: string; state: "error"; text: string };
+
+export class FlowUi {
+  private client = new FlowClient();
+  private marks = new THREE.Group();
+  private edit: { draft: FlowOpening; isNew: boolean; bad?: string } | null = null;
+  /** The lid under the pointer, with where it was found. */
+  private hover: { lid: LidLoop; face: string; at: [number, number, number] } | null = null;
+  /** The kind the next clicked opening becomes (a bar command), until it is made or Esc. */
+  private want: OpeningKind | null = null;
+  private check: Check | null = null;
+  private checkTimer = 0;
+  private checks = 0;
+  private showRegion = false;
+  private flashUntil = 0;
+  private flashTimer = 0;
+  private shown: { geo: THREE.BufferGeometry; n: number; soup: Soup } | null = null;
+  private solver: { key: string; soup: Soup; lo: number[]; hi: number[] } | null = null;
+  private raf = 0;
+
+  constructor(private host: FlowHost) {
+    this.marks.name = "flow-marks";
+    const cv = host.viewer.renderer.domElement;
+    cv.addEventListener("pointermove", e => {
+      if (e.buttons) { this.setHover(null); return; }
+      const x = e.clientX, y = e.clientY;
+      cancelAnimationFrame(this.raf);
+      this.raf = requestAnimationFrame(() => this.hoverAt(x, y));
+    });
+    cv.addEventListener("pointerleave", () => { cancelAnimationFrame(this.raf); this.setHover(null); });
+  }
+
+  // ---------- state ----------
+
+  private setup(): FlowSetup | null { return this.host.study()?.flow ?? null; }
+  /** View clicks can make or move an opening: a flow study is open on the Simulation tab and nothing else runs. */
+  private armed(): boolean { return !!this.setup() && cmTab() === "simulation" && this.host.idle() && !this.host.busy(); }
+  get editing() { return !!this.edit; }
+  /** View clicks and keys come here: a panel is open, or the pointer is on a pipe end that would become an opening. */
+  get active() { return !!this.edit || (!!this.hover && this.armed()) || (!!this.want && this.armed()); }
+
+  state() {
+    const c = this.check, fl = this.setup();
+    return {
+      fluid: fl?.fluid ?? null, openings: (fl?.openings ?? []).map(o => ({ ...o })), edit: this.edit ? { ...this.edit.draft, isNew: this.edit.isNew, bad: this.edit.bad ?? null } : null,
+      hover: this.hover ? { face: this.hover.face, r: this.hover.lid.r, o: this.hover.lid.o } : null, want: this.want, checks: this.checks,
+      region: !c ? null : c.state === "done" ? { state: "done", volume: c.r.volume, lidArea: c.r.lidArea, leak: c.r.leak ? Array.from(c.r.leak) : null, pockets: c.r.pockets, pocketVolume: c.r.pocketVolume, cells: c.r.n, gone: c.gone, closed: this.closed() } : { state: c.state },
+      showRegion: this.showRegion, flashing: performance.now() < this.flashUntil, marks: this.marks.children.map(o => o.userData.flow as string).filter(Boolean),
+      lids: (fl?.openings ?? []).map(o => { const l = this.lidShown(o); return l ? { id: o.id, o: l.o, n: l.n, r: l.r, area: l.area } : null; }),
+    };
+  }
+
+  /** The region is closed and holds fluid. */
+  private closed(): boolean { const c = this.check; return !!c && c.state === "done" && !c.r.leak && !c.gone.length && c.r.volume > 0; }
+
+  // ---------- geometry ----------
+
+  private soupOf(tris: Float64Array, face: Int32Array, names: string[], size: number): Soup {
+    const first = new Map<string, number>(), to = names.map((n, i) => { const f = first.get(n); if (f === undefined) { first.set(n, i); return i; } return f; });
+    return { tris, face: Int32Array.from(face, f => to[f] ?? f), names, size };
+  }
+
+  /** The display mesh as a triangle soup: lids for the hover and the marks come from it at once, with no kernel call. */
+  private display(): Soup | null {
+    const m = this.host.model();
+    if (!m) return null;
+    const g = m.geometry;
+    if (this.shown && this.shown.geo === g && this.shown.n === m.faces.length) return this.shown.soup;
+    const pos = g.getAttribute("position"), idx = g.getIndex(), nt = (idx ? idx.count : pos.count) / 3;
+    const tris = new Float64Array(nt * 9), face = new Int32Array(nt).fill(-1);
+    for (let k = 0; k < nt * 3; k++) { const v = idx ? idx.getX(k) : k; tris[3 * k] = pos.getX(v); tris[3 * k + 1] = pos.getY(v); tris[3 * k + 2] = pos.getZ(v); }
+    m.faces.forEach((f, i) => { for (let q = f.triStart; q < f.triStart + f.triCount; q++) face[q] = i; });
+    g.computeBoundingBox();
+    const soup = this.soupOf(tris, face, this.host.faceNames(), g.boundingBox!.getSize(new THREE.Vector3()).length() || 1);
+    this.shown = { geo: g, n: m.faces.length, soup };
+    return soup;
+  }
+
+  private lidIn(s: Soup, faceName: string, at: readonly number[]): LidLoop | null {
+    const f = s.names.indexOf(faceName);
+    return f < 0 ? null : lidAt(s.tris, s.face, f, at, s.size);
+  }
+  private lidShown(o: Pick<FlowOpening, "face" | "at">): LidLoop | null { const s = this.display(); return s ? this.lidIn(s, o.face, o.at) : null; }
+
+  // ---------- hover and clicks ----------
+
+  private hoverAt(x: number, y: number) {
+    if (!this.armed()) { this.setHover(null); return; }
+    const hit = this.host.faceAt(x, y), s = hit ? this.display() : null, name = hit ? this.host.faceNames()[hit.faceId] : undefined;
+    const lid = hit && s && name ? this.lidIn(s, name, hit.point) : null;
+    this.setHover(lid && hit && name ? { lid, face: name, at: hit.point.map(v => Math.round(v * 1e4) / 1e4) as [number, number, number] } : null);
+  }
+
+  private setHover(h: FlowUi["hover"]) {
+    const was = this.hover;
+    if (!was && !h) return;
+    if (was && h && was.face === h.face && Math.hypot(was.lid.o[0] - h.lid.o[0], was.lid.o[1] - h.lid.o[1], was.lid.o[2] - h.lid.o[2]) < 1e-9) { this.hover = h; return; }
+    this.hover = h;
+    const cv = this.host.viewer.renderer.domElement;
+    if (h) { cv.dataset.flowLid = "1"; cv.title = t(this.edit ? "Click: the opening moves here" : "Click: make this opening an inlet or outlet"); }
+    else { delete cv.dataset.flowLid; cv.title = ""; }
+    this.draw();
+  }
+
+  /** The opening a lid already stands for: the same loop (centres within a hundredth of its size). */
+  private openingAt(l: LidLoop): FlowOpening | null {
+    for (const o of this.setup()?.openings ?? []) {
+      const q = this.lidShown(o);
+      if (q && Math.hypot(q.o[0] - l.o[0], q.o[1] - l.o[1], q.o[2] - l.o[2]) < 0.01 * Math.max(l.r, q.r)) return o;
+    }
+    return null;
+  }
+
+  click(e: PointerEvent): boolean {
+    if (!this.armed()) return false;
+    this.hoverAt(e.clientX, e.clientY);
+    const h = this.hover, fl = this.setup();
+    if (!fl) return false;
+    if (!h) {
+      if (this.edit || this.want) { toast(t("Click a pipe end: the rim of a hole, or the inside of a bore near its end."), "warn"); return true; }
+      return false;
+    }
+    const there = this.openingAt(h.lid);
+    if (this.edit) {
+      // the open opening moves to the clicked pipe end (not onto another opening)
+      if (there && there.id !== this.edit.draft.id) { toast(t("That opening is {name} already.", { name: there.name }), "warn"); return true; }
+      this.edit.draft.face = h.face; this.edit.draft.at = h.at;
+      this.host.render(); this.draw();
+      return true;
+    }
+    if (there) { this.open(there); return true; }
+    const { id, n } = nextOpening(fl.openings), kind = defaultKind(fl.openings, this.want ?? undefined);
+    const draft: FlowOpening = { id, name: "", type: "flow", face: h.face, at: h.at, value: 0 };
+    setKind(draft, kind);
+    draft.name = this.nameFor(draft, n);
+    this.want = null;
+    this.edit = { draft, isNew: true };
+    this.host.showTab();
+    this.host.render(); this.draw();
+    this.focusValue();
+    return true;
+  }
+
+  private nameFor(o: FlowOpening, n: number) { return `${t(o.type === "pressure" ? "Outlet" : o.out ? "Outlet" : "Inlet")} ${n}`; }
+
+  private open(o: FlowOpening) {
+    this.edit = { draft: { ...o, at: [...o.at] as [number, number, number] }, isNew: false };
+    this.want = null;
+    this.host.showTab();
+    this.host.render(); this.draw();
+    this.focusValue();
+  }
+
+  private focusValue() {
+    const el = document.querySelector<HTMLInputElement>('#sim-pm input[data-k="oval"]');
+    if (el) { el.focus(); el.select(); }
+  }
+
+  key(e: KeyboardEvent): boolean {
+    if (this.edit) {
+      if (e.key === "Escape") { this.cancel(); return true; }
+      if (e.key === "Enter") { this.ok(); return true; }
+      return false;
+    }
+    if (this.want && e.key === "Escape") { this.want = null; this.host.render(); return true; }
+    return false;
+  }
+
+  // ---------- commands ----------
+
+  /** A bar command of the flow analysis; false = not one of them. */
+  command(c: string): boolean {
+    if (c === "fluid") {
+      if (!this.setup()) return true;
+      this.host.showTab();
+      const el = document.querySelector<HTMLSelectElement>('#sim-tree select[data-k="fluid"]');
+      el?.closest(".sim-sec")?.querySelector<HTMLButtonElement>('.sim-fold[aria-expanded="false"]')?.click();
+      el?.scrollIntoView({ block: "nearest" }); el?.focus();
+      return true;
+    }
+    if (c === "region") { this.setShowRegion(!this.showRegion); return true; }
+    if ((OPENING_KINDS as readonly string[]).includes(c)) {
+      if (!this.setup()) return true;
+      if (this.edit) { toast(t("Finish the open command first.")); return true; }
+      this.want = this.want === c ? null : c as OpeningKind;
+      this.host.render();
+      if (this.want) toast(t("Click the opening on the model: the rim of a hole, or the inside of a bore near its end."), "info");
+      return true;
+    }
+    return false;
+  }
+
+  private ok() {
+    const e = this.edit, st = this.host.study();
+    if (!e || !st?.flow) return;
+    const d = e.draft;
+    if (!this.lidShown(d)) { e.bad = t("Click the opening on the model first."); this.host.render(); return; }
+    if (d.type !== "pressure" && !(d.value > 0)) {
+      e.bad = t(d.type === "flow" ? "Type a flow rate above 0, for example 2 L/min." : "Type a velocity above 0, for example 1.5 m/s.");
+      this.host.render(); this.focusValue();
+      return;
+    }
+    const sid = st.id, label = e.isNew ? t(OPENING_LABEL[kindOf(d)]) : t("Edit {name}", { name: d.name });
+    delete e.bad;
+    this.edit = null;
+    this.host.change(label, doc => {
+      const s = doc.studies?.find(x => x.id === sid);
+      if (!s?.flow) return;
+      const i = s.flow.openings.findIndex(x => x.id === d.id);
+      if (i >= 0) s.flow.openings[i] = d; else s.flow.openings.push(d);
+    });
+    this.host.render(); this.draw();
+    // focus goes back to the opening's row, so the keyboard carries on from it
+    document.querySelector<HTMLElement>(`#sim-tree .sim-row[data-id="${d.id}"] .sim-name`)?.focus();
+  }
+
+  private cancel() { this.edit = null; this.host.render(); this.draw(); }
+
+  private setShowRegion(on: boolean) {
+    this.showRegion = on;
+    this.flashUntil = 0;
+    this.host.render(); this.draw();
+  }
+
+  /** The study or the model changed: an open panel whose study is gone closes, and the region is checked again. */
+  changed() {
+    if (this.edit && !this.setup()) this.edit = null;
+    if (!this.setup()) { this.want = null; this.hover = null; }
+    this.checkSoon();
+    this.draw();
+  }
+
+  // ---------- region check ----------
+
+  private checkKey(fl: FlowSetup) { return JSON.stringify([this.host.stateKey(), fl.openings.map(o => [o.face, o.at])]); }
+
+  private checkSoon() {
+    clearTimeout(this.checkTimer);
+    const fl = this.setup();
+    if (!fl || cmTab() !== "simulation") return;
+    if (!fl.openings.length) { if (this.check) { this.check = null; this.client.stop(); } return; }
+    const key = this.checkKey(fl);
+    if (this.check?.key === key) return;
+    this.check = { key, state: "checking" };
+    this.checkTimer = window.setTimeout(() => void this.runCheck(key), 200);
+  }
+
+  private async runCheck(key: string) {
+    const fl = this.setup();
+    if (!fl || this.check?.key !== key) return;
+    try {
+      const gkey = JSON.stringify(this.host.stateKey());
+      if (this.solver?.key !== gkey) {
+        const size = this.host.viewer.modelSize;
+        const { geo } = await this.host.simGeo(Math.max(0.002, size * 2e-5), 0.2);
+        const ext = Math.hypot(geo.hi[0] - geo.lo[0], geo.hi[1] - geo.lo[1], geo.hi[2] - geo.lo[2]) || 1;
+        this.solver = { key: gkey, soup: this.soupOf(geo.tris, geo.face, geo.names, ext), lo: geo.lo, hi: geo.hi };
+      }
+      const now = this.setup();
+      if (!now || this.check?.key !== key) return;
+      const g = this.solver, lids: LidLoop[] = [], gone: string[] = [];
+      for (const o of now.openings) { const l = this.lidIn(g.soup, o.face, o.at); if (l) lids.push(l); else gone.push(o.id); }
+      if (!lids.length) { this.check = { key, state: "done", r: { volume: 0, lidArea: [], leak: null, pockets: 0, pocketVolume: 0, n: 0, h: 0, cells: new Float32Array(0), ms: 0 }, gone }; this.host.render(); this.draw(); return; }
+      const span = Math.max(g.hi[0] - g.lo[0], g.hi[1] - g.lo[1], g.hi[2] - g.lo[2]);
+      const h = Math.max(2 * Math.min(...lids.map(l => l.r)) / CHECK_CELLS, span / CHECK_SPAN) * 1e-3;
+      const r = await this.client.region({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, h });
+      if (!r || this.check?.key !== key) return;
+      const was = this.closed();
+      this.check = { key, state: "done", r, gone };
+      this.checks++;
+      if (this.closed() && !was && !this.showRegion) {
+        // the region shows by itself for a moment when it closes (FR-FSTU-015)
+        this.flashUntil = performance.now() + FLASH_MS;
+        clearTimeout(this.flashTimer);
+        this.flashTimer = window.setTimeout(() => { this.flashUntil = 0; this.draw(); }, FLASH_MS);
+      }
+    } catch (err) {
+      if (this.check?.key !== key) return;
+      this.check = { key, state: "error", text: err instanceof Error ? err.message : String(err) };
+    }
+    this.host.render(); this.draw();
+  }
+
+  private zoomToLeak() {
+    const c = this.check, m = this.host.model();
+    if (!c || c.state !== "done" || !c.r.leak || !m) return;
+    const L = c.r.leak, n = L.length / 3, box = new THREE.Box3();
+    // the end of the path is where the fluid gets out: frame its last stretch
+    for (let i = Math.max(0, n - 6); i < n; i++) box.expandByPoint(new THREE.Vector3(L[3 * i], L[3 * i + 1], L[3 * i + 2]).applyMatrix4(m.frame.matrixWorld));
+    box.expandByScalar(Math.max(c.r.h * 1e3 * 6, this.host.viewer.modelSize * 0.05));
+    this.host.viewer.fit(true, box);
+  }
+
+  // ---------- bar, tree, panel ----------
+
+  /** The flow commands of the Simulation bar (between the analysis switch and the Solve group). */
+  barHtml(btn: (id: string, label: string, title: string, o?: { on?: boolean; dis?: boolean; why?: string }) => string, group: (label: string, inner: string) => string, sep: string, busy: boolean, away: boolean): string {
+    const why = away ? t("Start a flow study first") : "", dis = busy || away;
+    const o = (k: OpeningKind, label: string, tip: string) => btn(k, t(label), t(tip), { dis, why, on: this.want === k });
+    return group(t("Study"), btn("newflow", t("New study"), t("New flow study: the flow of a liquid or gas through the model, its pressure drop and flow rates"), { dis: busy }) + btn("fluid", tAs("Fluid", "Fluid (flow)"), t("The fluid of the study: water, air, oil or your own"), { dis, why }))
+      + sep + group(t("Openings"), o("inflow", "Inlet flow rate", "An opening the fluid enters through, by flow rate (L/min, m³/h). Then click the pipe end on the model.")
+        + o("invel", "Inlet velocity", "An opening the fluid enters through, by mean speed (m/s). Then click the pipe end on the model.")
+        + o("pressure", "Outlet", "An opening at a pressure: open to the atmosphere by default (0 Pa). Then click the pipe end on the model."))
+      + sep + group(t("Region"), btn("region", t("Show region"), t("Show the fluid region the openings close"), { dis: dis || !this.closed(), why: why || (this.closed() ? "" : t("The fluid region is not closed yet")), on: this.showRegion && this.closed() }));
+  }
+
+  /** The start card of the flow analysis (no flow study yet). */
+  emptyHtml(choice: (a: string, label: string, what: string, primary: boolean) => string): string {
+    return `<p>${esc(t("A flow study finds how a liquid or gas runs through the model: flow rates, speeds and the pressure it takes."))}</p>`
+      + choice("newflow", t("New flow study"), t("Through the part: pipes, valves, ducts, enclosures."), true);
+  }
+
+  private regionHtml(fl: FlowSetup): string {
+    const c = this.check, n = fl.openings.length;
+    let cls = "", text = "", extra = "";
+    if (!n) text = t("Click the openings on the model: the pipe ends the fluid goes in and out through.");
+    else if (!c || c.state === "checking") { cls = "busy"; text = t("Checking the fluid region…"); }
+    else if (c.state === "error") { cls = "bad"; text = t("The fluid region could not be checked: {why}", { why: c.text }); }
+    else if (c.gone.length) { cls = "bad"; text = t("An opening lost its place on the model: open it and click its pipe end again."); }
+    else if (c.r.leak) {
+      cls = "bad";
+      text = t(n === 1 ? "Not closed yet: the fluid still gets out along the red line. Click the opening it leaves through." : "Not closed: the fluid gets out of the model along the red line. Click that opening too, or close the gap in the model.");
+      extra = `<button class="btn small" data-a="leakzoom">${esc(t("Zoom to the leak"))}</button>`;
+    } else if (!(c.r.volume > 0)) { cls = "bad"; text = t("No fluid region found: the model has no cavity behind these openings."); }
+    else {
+      cls = "ok";
+      text = t("Closed: {v}, {n} opening|Closed: {v}, {n} openings", { v: formatVolume(c.r.volume), n });
+      if (c.r.pockets) extra = `<p class="sim-note muted" data-v="pockets">${esc(t("{n} closed pocket is not part of the flow ({v})|{n} closed pockets are not part of the flow ({v})", { n: c.r.pockets, v: formatVolume(c.r.pocketVolume) }))}</p>`;
+    }
+    return `<div class="sim-sec sim-region"><h4>${esc(t("Region"))}</h4><p class="sim-regline ${cls}" data-v="region" data-state="${cls || "empty"}" role="status">${esc(text)}</p>${extra}</div>`;
+  }
+
+  /** The flow study's sections of the Study tab, in set-up order. */
+  treeHtml(st: Study): string {
+    const fl = st.flow;
+    if (!fl) return "";
+    const f = fl.fluid, lib = FLUIDS.find(x => x.name === f.name && !f.custom);
+    const fluid = `<div class="sim-sec sim-fluid"><h4>${esc(tAs("Fluid", "Fluid (flow)"))}</h4>`
+      + `<label class="pm-field sim-fluidpick"><select data-k="fluid" aria-label="${esc(tAs("Fluid", "Fluid (flow)"))}">${FLUIDS.map(x => `<option value="${esc(x.name)}"${lib === x ? " selected" : ""}>${esc(t(x.name))}</option>`).join("")}<option value="@custom"${lib ? "" : " selected"}>${esc(t("My own fluid…"))}</option></select></label>`
+      + (lib ? `<dl class="sim-kv"><dt>${esc(t("Density"))}</dt><dd data-v="frho">${num(f.rho)} kg/m³</dd><dt>${esc(t("Viscosity"))}</dt><dd data-v="fmu">${num(f.mu * 1e3)} mPa·s</dd></dl><p class="sim-note muted">${esc(t("Values at 20 °C."))}</p>`
+        : `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="fname" value="${esc(f.name)}" spellcheck="false" translate="no" /></label>`
+          + `<label class="pm-field"><span>${esc(t("Density"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="frho" value="${num(f.rho)}" spellcheck="false" /><span class="muted">kg/m³</span></span></label>`
+          + `<label class="pm-field"><span>${esc(t("Viscosity"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fmu" value="${num(f.mu * 1e3)}" spellcheck="false" title="${esc(t("Dynamic viscosity: water 1, air 0.018, light oil 30 to 100 mPa·s"))}" /><span class="muted">mPa·s</span></span></label>`)
+      + `</div>`;
+    const gone = new Set(this.check?.state === "done" ? this.check.gone : []);
+    const row = (o: FlowOpening) => {
+      const s = openingSummary(o), bad = gone.has(o.id) || !this.lidShown(o), l = this.lidShown(o);
+      const meta = [t(s.key, { v: s.value }), l ? `Ø ${num(2 * Math.sqrt(l.area / Math.PI), 3)} mm` : ""].filter(Boolean).join(" · ");
+      return `<li class="sim-row${bad ? " bad" : ""}${this.edit?.draft.id === o.id ? " cur" : ""}" data-id="${o.id}">`
+        + `<button class="sim-name" data-a="oedit" translate="no" title="${esc(t("Edit"))}"><i class="sim-dot ${o.type !== "pressure" && !o.out ? "fin" : "fout"}" aria-hidden="true"></i><span>${esc(o.name)}</span></button>`
+        + `<span class="sim-meta">${esc(meta)}</span>`
+        + `<button class="sim-ib" data-a="odel" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">×</button>`
+        + (bad ? `<p class="sim-prob">${esc(t("Its face is gone from the model."))} <button class="sim-link" data-a="oedit">${esc(t("Pick again"))}</button></p>` : "")
+        + `</li>`;
+    };
+    const leaking = this.check?.state === "done" && !!this.check.r.leak;
+    const prob = fl.openings.length && !(leaking && fl.openings.length < 2) ? openingsProblem(fl.openings, o => { const l = this.lidShown(o); return l ? l.area * 1e-6 : null; }) : null;
+    const openings = `<div class="sim-sec sim-openings"><h4>${esc(t("Openings"))}</h4><ul class="sim-list">${fl.openings.length ? fl.openings.map(row).join("") : `<li class="sim-none muted">${esc(t("None yet. Click a pipe end on the model."))}</li>`}</ul>`
+      + (prob ? `<p class="sim-note" data-v="oprob" data-code="${prob.code}">${esc(t(prob.text, prob.params ?? {}))}</p>` : "") + `</div>`;
+    const ready = !prob && this.closed() ? `<p class="sim-note sim-ready" data-v="flowready">${esc(t("The set-up is complete. Solving comes to this tab in the next release."))}</p>` : "";
+    return fluid + this.regionHtml(fl) + openings + ready;
+  }
+
+  treeClick(a: string, el: HTMLElement): boolean {
+    const st = this.host.study(), fl = st?.flow;
+    if (a === "newflow") return false;
+    if (!st || !fl) return false;
+    const id = el.closest<HTMLElement>("[data-id]")?.dataset.id, o = fl.openings.find(x => x.id === id);
+    if (a === "oedit" && o) { if (!this.host.busy()) this.open(o); return true; }
+    if (a === "odel" && o) {
+      if (this.host.busy()) return true;
+      if (this.edit?.draft.id === o.id) this.edit = null;
+      this.host.change(t("Delete {name}", { name: o.name }), d => { const s = d.studies?.find(x => x.id === st.id); if (s?.flow) s.flow.openings = s.flow.openings.filter(x => x.id !== o.id); });
+      return true;
+    }
+    if (a === "leakzoom") { this.zoomToLeak(); return true; }
+    return false;
+  }
+
+  treeChange(el: HTMLInputElement | HTMLSelectElement): boolean {
+    const st = this.host.study(), fl = st?.flow, k = el.dataset.k;
+    if (!st || !fl || !k) return false;
+    const set = (label: string, fn: (f: FlowSetup) => void) => this.host.change(label, d => { const s = d.studies?.find(x => x.id === st.id); if (s?.flow) fn(s.flow); });
+    if (k === "fluid") {
+      const lib = FLUIDS.find(x => x.name === el.value);
+      set(tAs("Fluid", "Fluid (flow)"), f => { f.fluid = lib ? { ...lib } : { name: t("My fluid"), rho: f.fluid.rho, mu: f.fluid.mu, custom: true }; });
+      return true;
+    }
+    if (k === "fname") { const v = el.value.trim(); if (v) set(tAs("Fluid", "Fluid (flow)"), f => { f.fluid.name = v; }); else this.host.render(); return true; }
+    if (k === "frho" || k === "fmu") {
+      const v = Number(el.value.replace(",", "."));
+      if (!(v > 0)) { toast(t(k === "frho" ? "Type a density above 0." : "Type a viscosity above 0."), "warn"); this.host.render(); return true; }
+      set(tAs("Fluid", "Fluid (flow)"), f => { const c: FluidRef = { ...f.fluid, custom: true }; if (k === "frho") c.rho = v; else c.mu = v * 1e-3; f.fluid = c; });
+      return true;
+    }
+    return false;
+  }
+
+  /** The opening panel (`#sim-pm`). */
+  renderPanel(pm: HTMLElement) {
+    const e = this.edit;
+    if (!e) return;
+    const d = e.draft, kind = kindOf(d), lid = this.lidShown(d);
+    const shown = shownOpening(d), bare = /^[-+\d.,eE\s]*$/.test(shown);
+    const label = d.type === "flow" ? t("Flow rate") : d.type === "velocity" ? t("Velocity") : t("Pressure");
+    const range = d.type === "flow" ? t("With a unit if you like: 2 L/min, 0.5 m³/h, 10 CFM") : d.type === "velocity" ? t("Liquids usually 0.1 to 20 m/s, air 1 to 60 m/s. With a unit if you like: 30 km/h")
+      : t("Gauge pressure: 0 = open to the atmosphere. With a unit if you like: 2 kPa, 0.1 bar");
+    pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Opening"))}</h3><span class="pm-okc"><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
+      + `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="name" value="${esc(d.name)}" spellcheck="false" translate="no" /></label>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Where"))}</legend><div class="pm-box focus sim-faces" data-v="olid">${lid ? esc(t("Pipe end Ø {d} mm", { d: num(2 * Math.sqrt(lid.area / Math.PI), 3) })) : esc(t("Click a pipe end on the model"))}</div><p class="sim-note muted">${esc(t("Click another pipe end to move it."))}</p></fieldset>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Condition"))}</legend>`
+      + `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="okind">${OPENING_KINDS.map(k => `<option value="${k}"${k === kind ? " selected" : ""}>${esc(t(k === "pressure" ? "Outlet: open to a pressure" : OPENING_LABEL[k]))}</option>`).join("")}</select></label>`
+      + `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" data-k="oval" value="${esc(shown)}" title="${esc(range)}" spellcheck="false" translate="no"${e.bad ? ` aria-invalid="true" aria-describedby="sim-oval-err"` : ""} />${bare ? `<span class="muted">${esc(unitOf(d.type))}</span>` : ""}</span></label>`
+      + (e.bad ? `<p class="sim-prob" id="sim-oval-err" data-v="ovalbad" role="alert">${esc(e.bad)}</p>` : `<p class="sim-note muted">${esc(range)}</p>`)
+      + `</fieldset>`;
+  }
+
+  panelClick(k: string | undefined): boolean {
+    if (!this.edit) return false;
+    if (k === "ok") this.ok();
+    else if (k === "cancel") this.cancel();
+    return true;
+  }
+
+  panelChange(el: HTMLInputElement | HTMLSelectElement): boolean {
+    const e = this.edit;
+    if (!e) return false;
+    const d = e.draft, k = el.dataset.k;
+    if (k === "name") d.name = el.value.trim() || d.name;
+    else if (k === "okind") {
+      const was = d.type, auto = /^(Inlet|Outlet|Вход|Выход) \d+$/.test(d.name) ? Number(d.name.split(" ")[1]) : 0;
+      setKind(d, el.value as OpeningKind);
+      if (d.type !== was) { d.value = 0; delete d.text; }
+      if (auto) d.name = this.nameFor(d, auto);
+      delete e.bad;
+    } else if (k === "oval") {
+      const v = parseOpeningValue(el.value, d.type);
+      if (v === null) e.bad = t(d.type === "flow" ? "Not a flow rate. Type a number, with a unit if you like: 2 L/min, 0.5 m³/h." : d.type === "velocity" ? "Not a velocity. Type a number, with a unit if you like: 1.5 m/s, 30 km/h." : "Not a pressure. Type a number, with a unit if you like: 2 kPa, 0.1 bar.");
+      else { d.value = v; delete e.bad; if (/[a-zA-Z³/]/.test(el.value)) d.text = el.value.trim().replace(/\s+/g, " "); else delete d.text; }
+    }
+    this.host.render(); this.draw();
+    return true;
+  }
+
+  // ---------- drawing ----------
+
+  private lidMesh(l: LidLoop, color: number, hot: boolean, id: string) {
+    const n = new THREE.Vector3(...l.n), o = new THREE.Vector3(...l.o);
+    const u = new THREE.Vector3(1, 0, 0);
+    if (Math.abs(n.x) > 0.9) u.set(0, 1, 0);
+    u.sub(n.clone().multiplyScalar(u.dot(n))).normalize();
+    const v = new THREE.Vector3().crossVectors(n, u);
+    const np = l.pts.length / 3, flat: THREE.Vector2[] = [], pos: number[] = [];
+    for (let i = 0; i < np; i++) { const p = new THREE.Vector3(l.pts[3 * i], l.pts[3 * i + 1], l.pts[3 * i + 2]); pos.push(p.x, p.y, p.z); p.sub(o); flat.push(new THREE.Vector2(p.dot(u), p.dot(v))); }
+    const tri = THREE.ShapeUtils.triangulateShape(flat, []);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(tri.flat());
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: hot ? 0.6 : 0.4, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    mesh.renderOrder = 2900; mesh.userData.flow = `lid:${id}`; mesh.raycast = () => {};
+    const ring = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)), new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }));
+    ring.renderOrder = 2901; ring.userData.flow = `ring:${id}`; ring.raycast = () => {};
+    this.marks.add(mesh, ring);
+  }
+
+  /** Lids, the hovered pipe end, the leak line and the region, on the model. */
+  draw() {
+    for (const o of [...this.marks.children]) {
+      this.marks.remove(o);
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      (m.material as THREE.Material | undefined)?.dispose?.();
+      if (o instanceof THREE.ArrowHelper) o.dispose();
+    }
+    const model = this.host.model(), fl = this.setup(), v = this.host.viewer;
+    this.marks.removeFromParent();
+    if (!model || !fl || cmTab() !== "simulation") { v.invalidate(); return; }
+    model.frame.add(this.marks);
+    const len = v.modelSize * 0.1;
+    const list = fl.openings.filter(o => o.id !== this.edit?.draft.id).map(o => ({ o, hot: false }));
+    if (this.edit) list.push({ o: this.edit.draft, hot: true });
+    for (const { o, hot } of list) {
+      const l = this.lidShown(o);
+      if (!l) continue;
+      const inlet = o.type !== "pressure" && !o.out, color = inlet ? IN_COLOR : OUT_COLOR;
+      this.lidMesh(l, color, hot, o.id);
+      // an arrow along the flow: into the model at an inlet, out of it at an outlet (the lid's normal points out)
+      const n = new THREE.Vector3(...l.n), at = new THREE.Vector3(...l.o), L = Math.max(len, 2.5 * l.r);
+      const arrow = inlet ? new THREE.ArrowHelper(n.clone().negate(), at.clone().addScaledVector(n, L), L, color, L * 0.3, L * 0.14) : new THREE.ArrowHelper(n, at, L, color, L * 0.3, L * 0.14);
+      arrow.userData.flow = `arrow:${o.id}`;
+      arrow.traverse(x => { x.raycast = () => {}; x.renderOrder = 2902; const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } });
+      this.marks.add(arrow);
+    }
+    if (this.hover && this.armed() && !this.openingShown(this.hover.lid)) this.lidMesh(this.hover.lid, HOVER_COLOR, false, "hover");
+    const c = this.check;
+    if (c && c.state === "done" && c.r.leak && c.r.leak.length >= 6) {
+      const L = c.r.leak, n = L.length / 3;
+      const line = new THREE.Line(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(L, 3)), new THREE.LineBasicMaterial({ color: LEAK_COLOR, depthTest: false, transparent: true }));
+      line.renderOrder = 2903; line.userData.flow = "leak"; line.raycast = () => {};
+      const a = new THREE.Vector3(L[3 * n - 6], L[3 * n - 5], L[3 * n - 4]), b = new THREE.Vector3(L[3 * n - 3], L[3 * n - 2], L[3 * n - 1]), d = b.clone().sub(a);
+      const al = Math.max(len * 0.6, d.length() * 2);
+      const tip = new THREE.ArrowHelper(d.clone().normalize(), b, al, LEAK_COLOR, al * 0.45, al * 0.22);
+      tip.userData.flow = "leaktip";
+      tip.traverse(x => { x.raycast = () => {}; x.renderOrder = 2903; const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } });
+      this.marks.add(line, tip);
+    }
+    if (c && c.state === "done" && this.closed() && (this.showRegion || performance.now() < this.flashUntil)) {
+      // the fluid cells as boxes seen through the model
+      const cells = c.r.cells, n = cells.length / 5, step = Math.max(1, Math.ceil(n / SHOW_CELLS));
+      const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: REGION_COLOR, transparent: true, opacity: 0.22, depthTest: false, depthWrite: false }), Math.ceil(n / step));
+      const m4 = new THREE.Matrix4();
+      let k = 0;
+      for (let i = 0; i < n; i += step) {
+        const s = cells[5 * i + 3] * Math.cbrt(Math.max(0.05, Math.min(1, cells[5 * i + 4])));
+        m4.makeScale(s, s, s).setPosition(cells[5 * i], cells[5 * i + 1], cells[5 * i + 2]);
+        inst.setMatrixAt(k++, m4);
+      }
+      inst.count = k; inst.renderOrder = 2890; inst.userData.flow = "region"; inst.raycast = () => {};
+      this.marks.add(inst);
+    }
+    v.invalidate();
+  }
+
+  /** The hovered lid is an opening drawn already (no second outline over it). */
+  private openingShown(l: LidLoop): boolean { const o = this.openingAt(l); return !!o && o.id !== this.edit?.draft.id; }
+}

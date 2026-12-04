@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.816.0] - 2026-12-04
+
+### Added
+
+- Flow analysis, first step in the app: **Flow** is the third analysis on the Simulation bar, beside Structural and Thermal (parts only for now). **New study** starts a flow study with water; the Study tab lists the fluid (air, water, sea water, glycol, oils, nitrogen, helium, or your own density and viscosity), the fluid region and the openings.
+- Openings are made by clicking: point at a pipe end or the end face of a bore and its lid lights up, click and the Opening panel asks for the condition. The first opening starts as an inlet flow rate, the next ones as outlets open to the atmosphere; inlet or outlet velocity, flow rate and pressure are there too. Values take units as typed (2 L/min, 0.5 m³/h, 10 CFM, 1.2 bar).
+- The fluid region is checked after every change. While it is not closed, a red line on the model shows where the fluid still gets out, so the missing opening is easy to find. Once closed, the Study tab shows its volume and **Show region** draws it inside the part. The openings are checked as well: a way in and a way out, flow rates that balance.
+- Solving and results come in the next releases; Solve says so.
+
 ## [1.815.0] - 2026-12-04
 
 ### Added
@@ -5555,7 +5564,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.813.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.816.0...HEAD
+[1.816.0]: https://github.com/kothf/step-viewer/compare/v1.815.0...v1.816.0
 [1.815.0]: https://github.com/kothf/step-viewer/compare/v1.814.0...v1.815.0
 [1.814.0]: https://github.com/kothf/step-viewer/compare/v1.813.0...v1.814.0
 [1.813.0]: https://github.com/kothf/step-viewer/compare/v1.812.0...v1.813.0
