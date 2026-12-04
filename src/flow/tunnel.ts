@@ -201,6 +201,8 @@ export interface TunnelInput extends TunnelSetup {
   /** The point moments are taken about, mm; absent = the middle of the model's box. */
   about?: readonly number[];
   tune?: Partial<FlowSettings>;
+  /** The model's bodies (triangles in mm): with two or more the forces are also given for each. */
+  bodies?: { name: string; tris: Float64Array }[];
   /** Grid choices in place of the tunnel's own (benches): splits from the root cells to the surface, cells kept at each size beside a wall, the near box's margin and the wake's length in model lengths, samples per cell direction. */
   grid?: { splits?: number; buffer?: number; near?: number; wake?: number; k?: number };
 }
@@ -246,12 +248,48 @@ export interface TunnelResult {
   iterations: number; converged: boolean;
   /** Not converged: the forces are the mean over this many last iterations (0 = the last iteration's), and the drag coefficient swings this far about its mean. */
   averaged: number; cdSwing: number;
+  /** With several bodies: the force on each (N, model axes; along the wind, up and up × wind), its coefficients on the study's reference area, its share of the wall area found (m²). */
+  bodies?: BodyLoad[];
   /** Solved as one half beside a symmetry plane (the forces are for the whole model). */
   half: boolean;
   /** Tries that ran away before this result: 0, 1 (half of the convection first-order) or 2 (all first-order, stronger damping). */
   retried: number;
   history: number[];
   ms: number;
+}
+
+export interface BodyLoad { name: string; force: [number, number, number]; drag: number; lift: number; side: number; cd: number; cl: number; cs: number; wall: number }
+
+/**
+ * The body each wall inside a cell belongs to (−1 = no wall): the wall's point moved a little into the solid lies
+ * in one of the bodies; a point in none (a sliver, a coarse cell) goes to the body whose box is nearest.
+ */
+export function wallOwners(g: FlowMesh, bodies: { tris: Float64Array }[]): Int32Array {
+  const mm = 1e-3, own = new Int32Array(g.nc).fill(-1);
+  const B = bodies.map(b => {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < b.tris.length; i++) { const a = i % 3; if (b.tris[i] < lo[a]) lo[a] = b.tris[i]; if (b.tris[i] > hi[a]) hi[a] = b.tris[i]; }
+    return { body: new MeshBody(b.tris), lo, hi };
+  });
+  const away = (b: typeof B[number], p: number[]) => Math.hypot(...[0, 1, 2].map(a => Math.max(b.lo[a] - p[a], 0, p[a] - b.hi[a])));
+  for (let c = 0; c < g.nc; c++) {
+    if (!g.wallA[c]) continue;
+    const n = [g.wallN[3 * c], g.wallN[3 * c + 1], g.wallN[3 * c + 2]], d = g.wallD[c], h = g.cs[3 * c] ?? 0;
+    let best = -1;
+    // into the solid by a quarter, then three quarters of a cell
+    for (const step of [0.25, 0.75]) {
+      const p = [0, 1, 2].map(a => (g.cx[3 * c + a] + (d + step * h) * n[a]) / mm);
+      for (let i = 0; i < B.length && best < 0; i++) if (away(B[i], p) === 0 && B[i].body.inside(p[0], p[1], p[2])) best = i;
+      if (best >= 0) break;
+    }
+    if (best < 0) {
+      const p = [0, 1, 2].map(a => (g.cx[3 * c + a] + d * n[a]) / mm);
+      let near = Infinity;
+      for (let i = 0; i < B.length; i++) { const r = away(B[i], p); if (r < near) { near = r; best = i; } }
+    }
+    own[c] = best;
+  }
+  return own;
 }
 
 const worst = (r: FlowResiduals) => Math.max(r.u, r.v, r.w, r.mass);
@@ -332,12 +370,20 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
     const f = (v: [number, number, number]) => v.map((x, a) => a === sym.axis ? 0 : 2 * x) as [number, number, number];
     return { pressure: f(l.pressure), friction: f(l.friction), moment: l.moment.map((x, a) => a === sym.axis ? 2 * x : 0) as [number, number, number] };
   };
-  const seen: WallLoads[] = [], seenAt: number[] = [];
+  const seen: WallLoads[] = [], seenAt: number[] = [], seenParts: WallLoads[][] = [];
+  const nb = inp.bodies && inp.bodies.length > 1 ? inp.bodies.length : 0, owner = nb ? wallOwners(g, inp.bodies!) : undefined;
+  const zero = (): WallLoads => ({ pressure: [0, 0, 0], friction: [0, 0, 0], moment: [0, 0, 0] });
+  /** The loads on the whole model and, with several bodies, on each. */
+  const read = (f: Parameters<typeof wallLoads>[1]) => {
+    const parts = owner ? Array.from({ length: nb }, zero) : [];
+    const all = whole(wallLoads(pb, f, about, undefined, probe, owner ? { owner, parts } : undefined));
+    return { all, parts: parts.map(whole) };
+  };
   // a tight tunnel or a coarse grid can run away with the usual damping: the residual climbs instead of falling.
   // Such a run is stopped early and made again with half of the convection first-order (more numerical diffusion,
   // which holds it), and if that runs away too, all first-order with stronger damping
   const attempt = (inertia: number, blend: number | undefined, last: boolean) => {
-    history.length = 0; seen.length = 0; seenAt.length = 0; first = 0;
+    history.length = 0; seen.length = 0; seenAt.length = 0; seenParts.length = 0; first = 0;
     let away = false;
     const r = solveFlow(pb, {
       iterations: of, tol, probe, inertia, ...(blend === undefined ? {} : { blend }), ...inp.tune,
@@ -346,7 +392,7 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
         history.push(w);
         if (it < 3) first = Math.max(first, w);
         if (!last && (!Number.isFinite(w) || (it >= RUNAWAY_AFTER && w > RUNAWAY_FACTOR * first))) { away = true; return false; }
-        if (it % FORCE_EVERY === FORCE_EVERY - 1) { seen.push(whole(wallLoads(pb, now, about, undefined, probe))); seenAt.push(it + 1); if (seen.length > FORCE_KEEP) { seen.shift(); seenAt.shift(); } }
+        if (it % FORCE_EVERY === FORCE_EVERY - 1) { const x = read(now); seen.push(x.all); seenParts.push(x.parts); seenAt.push(it + 1); if (seen.length > FORCE_KEEP) { seen.shift(); seenAt.shift(); seenParts.shift(); } }
         const done = first > tol && w > 0 ? Math.max(0, Math.min(1, Math.log(first / w) / Math.log(first / tol))) : 0;
         return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done });
       },
@@ -360,7 +406,8 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p });
   const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const sum3 = (a: readonly number[], b: readonly number[]): [number, number, number] => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-  let l = whole(wallLoads(pb, s, about, undefined, probe)), swing = 0, averaged = 0;
+  const end = read(s);
+  let l = end.all, lp = end.parts, swing = 0, averaged = 0;
   if (!s.converged && seen.length >= 4) {
     // not settled to the tolerance: the mean over the last readings, and how far the drag swings about it
     const mean: WallLoads = { pressure: [0, 0, 0], friction: [0, 0, 0], moment: [0, 0, 0] };
@@ -370,6 +417,11 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
       const d = dot(sum3(x.pressure, x.friction), wind);
       dlo = Math.min(dlo, d); dhi = Math.max(dhi, d);
     }
+    lp = lp.map((_, i) => {
+      const m = zero();
+      for (const x of seenParts) for (let a = 0; a < 3; a++) { m.pressure[a] += x[i].pressure[a] / seenParts.length; m.friction[a] += x[i].friction[a] / seenParts.length; m.moment[a] += x[i].moment[a] / seenParts.length; }
+      return m;
+    });
     l = mean; swing = (dhi - dlo) / 2; averaged = s.iterations - seenAt[0] + FORCE_EVERY;
   }
   const force: [number, number, number] = [l.pressure[0] + l.friction[0], l.pressure[1] + l.friction[1], l.pressure[2] + l.friction[2]];
@@ -379,11 +431,20 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   // the tunnel's section as the wind sees it: each pair of faces counts by how squarely the wind meets it
   const bs = [0, 1, 2].map(a => (made.box.hi[a] - made.box.lo[a]) * mm), section = Math.abs(wind[0]) * bs[1] * bs[2] + Math.abs(wind[1]) * bs[0] * bs[2] + Math.abs(wind[2]) * bs[0] * bs[1];
   const drag = dot(force, wind), lift = dot(force, up), sideF = dot(force, side);
+  let bodies: BodyLoad[] | undefined;
+  if (owner) {
+    const wall = new Float64Array(nb);
+    for (let c = 0; c < g.nc; c++) if (owner[c] >= 0) wall[owner[c]] += g.wallA[c] * (sym ? 2 : 1);
+    bodies = lp.map((x, i) => {
+      const f = sum3(x.pressure, x.friction), d = dot(f, wind), li = dot(f, up), si = dot(f, side);
+      return { name: inp.bodies![i].name, force: f, drag: d, lift: li, side: si, cd: d / qa, cl: li / qa, cs: si / qa, wall: wall[i] };
+    });
+  }
   return {
     force, pressure: l.pressure, friction: l.friction, moment: l.moment, drag, lift, side: sideF,
     cd: drag / qa, cl: lift / qa, cs: sideF / qa, cm: [dot(l.moment, wind) / (qa * length), dot(l.moment, up) / (qa * length), dot(l.moment, side) / (qa * length)],
     cdPressure: dot(l.pressure, wind) / qa, cdFriction: dot(l.friction, wind) / qa,
     area, length, frontal, q, re, turbulent, blockage: section > 0 ? frontal / (sym ? 2 : 1) / section : 0, half: !!sym, box: made.box, pockets: g.pockets ?? 0,
-    maxSpeed, cells: g.nc, h, iterations: s.iterations, converged: s.converged, averaged, cdSwing: swing / qa, retried, history, ms: performance.now() - t0,
+    ...(bodies ? { bodies } : {}), maxSpeed, cells: g.nc, h, iterations: s.iterations, converged: s.converged, averaged, cdSwing: swing / qa, retried, history, ms: performance.now() - t0,
   };
 }

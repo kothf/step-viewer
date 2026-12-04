@@ -129,3 +129,18 @@ test("wall loads: pressure and friction add up to the wall force", () => {
   for (let a = 0; a < 3; a++) assert.ok(Math.abs(l.pressure[a] + l.friction[a] - f[a]) < 1e-12 * (1 + Math.abs(f[a])));
   assert.ok(l.pressure[0] > 0 && l.friction[0] > 0);
 });
+
+test("forces per body: two cubes in a row add up to the whole, the one in the wake has far less drag", () => {
+  const a = boxTris([0, 0, 0], [40, 40, 40]), b = boxTris([100, 0, 0], [140, 40, 40]), tris = new Float64Array(a.length + b.length);
+  tris.set(a); tris.set(b, a.length);
+  const r = runTunnel({ ...setup, tris, lo: [0, 0, 0], hi: [140, 40, 40], speed: 1, rho: 1, mu: 0.14 / 100, level: 2, iterations: 400, bodies: [{ name: "front", tris: a }, { name: "back", tris: b }] }, () => true);
+  assert.equal(r.bodies?.length, 2);
+  const [f, k] = r.bodies!;
+  assert.ok(Math.abs(f.drag + k.drag - r.drag) < 1e-9 * Math.abs(r.drag), `sum ${f.drag + k.drag} of ${r.drag}`);
+  for (let i = 0; i < 3; i++) assert.ok(Math.abs(f.force[i] + k.force[i] - r.force[i]) <= 1e-9 * Math.hypot(...r.force));
+  assert.ok(f.drag > 0 && k.drag < 0.8 * f.drag, `front ${f.drag}, back ${k.drag}`);
+  // each cube's walls found: the two shares of the wall area are alike (same cube, same grid)
+  assert.ok(Math.abs(f.wall / k.wall - 1) < 0.1, `walls ${f.wall} ${k.wall}`);
+  // one body: no list
+  assert.equal(runTunnel({ ...setup, tris: a, lo: [0, 0, 0], hi: [40, 40, 40], speed: 0.01, rho: 1.2, mu: 1.8e-5 * 40, level: 1, iterations: 5, bodies: [{ name: "one", tris: a }] }, () => true).bodies, undefined);
+});

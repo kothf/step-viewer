@@ -399,7 +399,7 @@ export interface WallLoads { pressure: [number, number, number]; friction: [numb
  * viscous drag of the cell's velocity over the wall distance. The box's own faces are not counted. `only` = the
  * cells to count (absent = all).
  */
-export function wallLoads(pb: FlowProblem, r: FlowFields & { muW?: Float64Array }, about: readonly number[] = [0, 0, 0], only?: (c: number) => boolean, probed = true): WallLoads {
+export function wallLoads(pb: FlowProblem, r: FlowFields & { muW?: Float64Array }, about: readonly number[] = [0, 0, 0], only?: (c: number) => boolean, probed = true, by?: { owner: Int32Array; parts: WallLoads[] }): WallLoads {
   const m = pb.mesh, P: [number, number, number] = [0, 0, 0], V: [number, number, number] = [0, 0, 0], M: [number, number, number] = [0, 0, 0], gp = new Float64Array(3 * m.nc);
   gradient(m, r.p, null, undefined, gp);
   const probe = probed && !pb.turbulence, U = [r.u, r.v, r.w], gu = U.map(u => new Float64Array(3 * m.nc));
@@ -410,7 +410,7 @@ export function wallLoads(pb: FlowProblem, r: FlowFields & { muW?: Float64Array 
     if (!A || (only && !only(c))) continue;
     const d = m.wallD[c], n = [m.wallN[3 * c], m.wallN[3 * c + 1], m.wallN[3 * c + 2]];
     const pw = r.p[c] + d * (gp[3 * c] * n[0] + gp[3 * c + 1] * n[1] + gp[3 * c + 2] * n[2]);
-    const pc = probe ? m.wallP[c] : -1;
+    const pc = probe ? m.wallP[c] : -1, part = by && by.owner[c] >= 0 ? by.parts[by.owner[c]] : undefined;
     for (let a = 0; a < 3; a++) {
       let u = U[a][c] / d;
       if (pc >= 0) {
@@ -420,10 +420,13 @@ export function wallLoads(pb: FlowProblem, r: FlowFields & { muW?: Float64Array 
       }
       const fp = pw * A * n[a], fv = (r.muW ? r.muW[c] : pb.mu) * A * u;
       P[a] += fp; V[a] += fv; f[a] = fp + fv;
+      if (part) { part.pressure[a] += fp; part.friction[a] += fv; }
       // the wall's own point: the cell's centre moved to the wall along its normal
       x[a] = m.cx[3 * c + a] + d * n[a] - about[a];
     }
-    M[0] += x[1] * f[2] - x[2] * f[1]; M[1] += x[2] * f[0] - x[0] * f[2]; M[2] += x[0] * f[1] - x[1] * f[0];
+    const m0 = x[1] * f[2] - x[2] * f[1], m1 = x[2] * f[0] - x[0] * f[2], m2 = x[0] * f[1] - x[1] * f[0];
+    M[0] += m0; M[1] += m1; M[2] += m2;
+    if (part) { part.moment[0] += m0; part.moment[1] += m1; part.moment[2] += m2; }
   }
   return { pressure: P, friction: V, moment: M };
 }
