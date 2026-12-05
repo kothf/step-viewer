@@ -17594,7 +17594,7 @@ try {
     await tp.keyboard.press("Escape");
     await tp.waitForTimeout(100);
     const flyGone = await tp.evaluate(() => document.querySelector("#mc-menu").hidden && document.activeElement?.dataset.fly === "load");
-    check(b0.bare.length === 0 && JSON.stringify(fly.items) === JSON.stringify(["torque", "bearing", "remote", "hydro", "centrifugal", "temperature"]) && fly.exp === "true" && fly.focus === "torque" && flyGone,
+    check(b0.bare.length === 0 && JSON.stringify(fly.items) === JSON.stringify(["torque", "bearing", "remote", "hydro", "centrifugal", "temperature", "flowp"]) && fly.exp === "true" && fly.focus === "torque" && flyGone,
       `sim 1.775: every Simulation bar command shows its label at 1440 px; More loads ▾ lists the rest and Esc goes back to it (${JSON.stringify({ bare: b0.bare, fly, flyGone })})`);
     await tp.click('#sim-tools [data-s="mode-thermal"]');
     await tp.waitForTimeout(150);
