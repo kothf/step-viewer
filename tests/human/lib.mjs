@@ -169,7 +169,7 @@ export async function boreSpot(pg, c, axis, r, a0, a1, depth = 0.3, turn = 0) {
 }
 
 // A Simulation bar command, through its group's ▾ menu when it sits there.
-const SIM_FLY = { dirs: "sup", elastic: "sup", disp: "sup", torque: "load", bearing: "load", remote: "load", hydro: "load", centrifugal: "load", temperature: "load", radx: "cool", chassis: "cool", insul: "cool" };
+const SIM_FLY = { dirs: "sup", elastic: "sup", disp: "sup", torque: "load", bearing: "load", remote: "load", hydro: "load", centrifugal: "load", temperature: "load", radx: "cool", chassis: "cool", insul: "cool", flowp: "load" };
 export async function simCmd(pg, s) {
   if (!SIM_FLY[s]) return pg.click(`#sim-tools [data-s="${s}"]`);
   await pg.click(`#sim-tools [data-fly="${SIM_FLY[s]}"]`);

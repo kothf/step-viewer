@@ -69,6 +69,11 @@ export interface StudyProblem {
    * motion fixed, sliding, hinge, held-direction and displacement supports hold.
    */
   thermo?: { ref: number; uniform?: number; from?: string; tris: Float64Array; id: string };
+  /**
+   * Pressure from flow (FR-FCPL-010): `loads[at]` acts on every face; the UI samples flow study `from` over `tris`
+   * and gives the load its `field` before solving (faces the fluid does not touch take none).
+   */
+  flowp?: { at: number; from: string; id: string; tris: Float64Array }[];
 }
 
 const oneName = new WeakMap<SimBody, Int32Array>();
@@ -326,6 +331,13 @@ export function studyProblem(st: Study, b: SimBody): StudyProblem {
       const kept: number[] = [];
       for (let t = 0; t < face.length; t++) if (!held.has(face[t])) for (let k = 0; k < 9; k++) kept.push(b.tris[9 * t + k]);
       out.thermo = { ref: l.ref ?? DEFAULT_REF, tris: Float64Array.from(kept), id: l.id, ...(l.from ? { from: l.from } : { uniform: l.value?.v ?? DEFAULT_REF }) };
+      continue;
+    }
+    if (l.type === "flowp") {
+      if (!l.from) { out.problems.push({ id: l.id, code: "E-SIM-EMPTY" }); continue; }
+      const tris = Float64Array.from(b.tris);
+      (out.flowp ??= []).push({ at: out.loads.length, from: l.from, id: l.id, tris });
+      out.loads.push({ tris, field: { pos: new Float64Array(0), p: new Float64Array(0) } });
       continue;
     }
     if (l.type === "gravity") {

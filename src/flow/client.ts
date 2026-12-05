@@ -119,8 +119,8 @@ export class FlowClient {
   }
 
   /** Wall pressure (Pa) and wall shear (Pa) at points of the model's surface (mm) with their outward normals. */
-  async surface(pos: Float32Array, nrm: Float32Array, frame?: number): Promise<SurfaceResult> {
-    const m = await this.plot({ type: "surface", pos, nrm, frame });
+  async surface(pos: Float32Array, nrm: Float32Array, frame?: number, mirror?: boolean): Promise<SurfaceResult> {
+    const m = await this.plot({ type: "surface", pos, nrm, frame, ...(mirror === undefined ? {} : { mirror }) });
     if (!("surface" in m)) throw new Error(FLOW_NO_SOLUTION);
     return m.surface;
   }

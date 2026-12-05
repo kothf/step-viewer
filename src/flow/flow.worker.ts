@@ -34,7 +34,7 @@ export interface SliceRequest { id: number; type: "slice"; of: number; /** A kep
 export interface StreamRequest { id: number; type: "streams"; of: number; frame?: number; seeds: Float32Array; /** Lines end where they leave this box, mm. */ within?: { lo: number[]; hi: number[] } }
 /** Lengths in mm; speeds m/s, pressures Pa. `box` = the fluid cells' box. */
 /** Pressure and wall shear at points of the model's surface (mm, unit normals out of the solid). */
-export interface SurfaceRequest { id: number; type: "surface"; of: number; frame?: number; pos: Float32Array; nrm: Float32Array }
+export interface SurfaceRequest { id: number; type: "surface"; of: number; frame?: number; pos: Float32Array; nrm: Float32Array; /** false: no mirror image below the fluid box, and a point takes only a cell whose fluid lies in front of it (loads, internal flow). */ mirror?: boolean }
 export interface SurfaceReply { id: number; surface: { p: Float32Array; tau: Float32Array; yp: Float32Array; pmin: number; pmax: number; tmax: number; ypmax: number; n: number } }
 /** Film coefficients (W/(m²·K)) and air temperatures (°C) at points of the model's surface, mm (FR-FCPL-001). */
 export interface FilmsRequest { id: number; type: "films"; of: number; pos: Float32Array; nrm: Float32Array }
@@ -157,7 +157,7 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     }
     if (r.type === "surface") {
       if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
-      const s = surfaceValues(fieldAt(r.frame), Float32Array.from(r.pos, v => v / 1e3), r.nrm);
+      const s = surfaceValues(fieldAt(r.frame), Float32Array.from(r.pos, v => v / 1e3), r.nrm, r.mirror ?? true);
       (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, surface: s } satisfies SurfaceReply, [s.p.buffer, s.tau.buffer, s.yp.buffer]);
       return;
     }

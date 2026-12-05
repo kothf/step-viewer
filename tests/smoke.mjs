@@ -17,7 +17,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { chromium } from "playwright";
 import { createRequire } from "node:module";
 // A Simulation bar command, through its group's ▾ menu when it sits there.
-const SIM_FLY = { dirs: "sup", elastic: "sup", disp: "sup", torque: "load", bearing: "load", remote: "load", hydro: "load", centrifugal: "load", temperature: "load", radx: "cool", chassis: "cool", insul: "cool" };
+const SIM_FLY = { dirs: "sup", elastic: "sup", disp: "sup", torque: "load", bearing: "load", remote: "load", hydro: "load", centrifugal: "load", temperature: "load", radx: "cool", chassis: "cool", insul: "cool", flowp: "load" };
 async function simCmd(pg, s) {
   if (!SIM_FLY[s]) return pg.click(`#sim-tools [data-s="${s}"]`);
   await pg.click(`#sim-tools [data-fly="${SIM_FLY[s]}"]`);
@@ -17594,7 +17594,7 @@ try {
     await tp.keyboard.press("Escape");
     await tp.waitForTimeout(100);
     const flyGone = await tp.evaluate(() => document.querySelector("#mc-menu").hidden && document.activeElement?.dataset.fly === "load");
-    check(b0.bare.length === 0 && JSON.stringify(fly.items) === JSON.stringify(["torque", "bearing", "remote", "hydro", "centrifugal", "temperature"]) && fly.exp === "true" && fly.focus === "torque" && flyGone,
+    check(b0.bare.length === 0 && JSON.stringify(fly.items) === JSON.stringify(["torque", "bearing", "remote", "hydro", "centrifugal", "temperature", "flowp"]) && fly.exp === "true" && fly.focus === "torque" && flyGone,
       `sim 1.775: every Simulation bar command shows its label at 1440 px; More loads ▾ lists the rest and Esc goes back to it (${JSON.stringify({ bare: b0.bare, fly, flyGone })})`);
     await tp.click('#sim-tools [data-s="mode-thermal"]');
     await tp.waitForTimeout(150);
@@ -20947,6 +20947,18 @@ try {
     await simCmd(fp, "mode-flow");
     await fp.waitForFunction(() => window.__sv.sim.state().kind === "flow", null, { timeout: 10000 });
     check(filmOpts.includes("flow") && /Flow/.test(filmUi.study) && /Solved/.test(filmUi.state), `flow 1.832: convection offers From a flow study and names the solved flow study (${JSON.stringify({ filmOpts, filmUi })})`);
+    // flow 1.842: a static study's Loads offer Pressure from flow, which names the solved flow study and asks for no faces
+    await simCmd(fp, "mode-structural");
+    await fp.waitForTimeout(300);
+    if ((await fp.evaluate(() => window.__sv.sim.state().kind)) !== "static") { await simCmd(fp, "new"); await fp.waitForTimeout(300); }
+    await simCmd(fp, "flowp");
+    await fp.waitForSelector('#sim-pm [data-k="pfrom"]');
+    const pUi = await fp.evaluate(() => ({ study: document.querySelector('#sim-pm [data-k="pfrom"]')?.selectedOptions[0]?.textContent ?? "", state: document.querySelector('#sim-pm [data-v="pfromstate"]')?.textContent ?? "", faces: !!document.querySelector("#sim-pm .sim-faces") }));
+    await fp.click("#sim-pm .pm-cancel");
+    await fp.waitForTimeout(200);
+    await simCmd(fp, "mode-flow");
+    await fp.waitForFunction(() => window.__sv.sim.state().kind === "flow", null, { timeout: 10000 });
+    check(/Flow/.test(pUi.study) && /Solved/.test(pUi.state) && !pUi.faces, `flow 1.842: Pressure from flow names the solved flow study and asks for no faces (${JSON.stringify(pUi)})`);
     await fp.keyboard.press("Escape");
     await fp.mouse.move(700, 450);
     for (let k = 0; k < 6 && (await flow()).heat?.on; k++) { await fp.keyboard.press("Control+z"); await fp.waitForTimeout(300); }

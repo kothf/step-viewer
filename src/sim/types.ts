@@ -14,7 +14,7 @@ import { newFlowSetup, type FlowSetup } from "../flow/study";
 export type SupportType = "fixed" | "sliding" | "hinge" | "dirs" | "elastic" | "disp" | "temp" | "conv" | "rad" | "radx" | "chassis" | "insul";
 /** `heat` (W), `vheat` (W/m³) and `hflux` (W/m²) are a thermal study's heat sources. */
 /** `temperature` (structural): thermal expansion from a uniform temperature (`value` °C) or a thermal study's result (`from`). */
-export type LoadType = "force" | "pressure" | "gravity" | "moment" | "centrifugal" | "torque" | "bearing" | "hydro" | "remote" | "heat" | "vheat" | "hflux" | "pkgheat" | "temperature";
+export type LoadType = "force" | "pressure" | "gravity" | "moment" | "centrifugal" | "torque" | "bearing" | "hydro" | "remote" | "heat" | "vheat" | "hflux" | "pkgheat" | "temperature" | "flowp";
 export const THERMAL_SUPPORTS: SupportType[] = ["temp", "conv", "rad", "radx", "chassis", "insul"];
 /** Heat from package (FR-TBRD-003): the package's split is always kept when the load has a board, whatever `split` says. */
 export const keepsSplit = (l: { board?: string }): boolean => !!l.board;
@@ -164,7 +164,8 @@ export interface StudyLoad {
   split?: boolean;
   /** Transient thermal studies: how the power changes with time (FR-TLOAD-005); absent = constant. */
   profile?: PowerProfile;
-  /** Temperature load (FR-LOAD-011): the thermal study whose last result gives the temperatures; absent = `value` °C everywhere. */
+  /** Temperature load (FR-LOAD-011): the thermal study whose last result gives the temperatures; absent = `value` °C everywhere.
+   * Pressure from flow (FR-FCPL-010): the flow study whose last result gives the pressures. */
   from?: string;
   /** Temperature load: the temperature at which the part is free of stress, °C (default `DEFAULT_REF`). */
   ref?: number;
@@ -468,7 +469,7 @@ export function nextId(st: Study, prefix: "s" | "l" | "r" | "w" | "k" | "m"): st
 }
 
 export const SUPPORT_LABEL: Record<SupportType, string> = { fixed: "Fixed support", sliding: "Sliding", hinge: "Hinge", dirs: "Fixed in directions", elastic: "Elastic support", disp: "Enforced displacement", temp: "Fixed temperature", conv: "Convection", rad: "Radiation", radx: "Radiation between faces", chassis: "Chassis wall", insul: "Insulated" };
-export const LOAD_LABEL: Record<LoadType, string> = { force: "Force", pressure: "Pressure", gravity: "Gravity", moment: "Moment", centrifugal: "Centrifugal load", torque: "Torque", bearing: "Bearing load", hydro: "Hydrostatic pressure", remote: "Remote load", heat: "Heat power", vheat: "Volume heat", hflux: "Heat flux", pkgheat: "Heat from package", temperature: "Temperature" };
+export const LOAD_LABEL: Record<LoadType, string> = { force: "Force", pressure: "Pressure", gravity: "Gravity", moment: "Moment", centrifugal: "Centrifugal load", torque: "Torque", bearing: "Bearing load", hydro: "Hydrostatic pressure", remote: "Remote load", heat: "Heat power", vheat: "Volume heat", hflux: "Heat flux", pkgheat: "Heat from package", temperature: "Temperature", flowp: "Pressure from flow" };
 
 export const REFINE_LABEL = "Local accuracy";
 

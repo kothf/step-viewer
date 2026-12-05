@@ -1056,6 +1056,26 @@ export class FlowUi {
     try { return await this.client.films(pos, nrm); } catch { throw new Error(`E-FL-FILMSTALE: ${st.name}`); }
   }
 
+  /**
+   * FR-FCPL-010: flow studies a structural study can take wall pressure from, and the key of the solve it would take it
+   * from ("" = none fresh: not solved in this session, or changed since).
+   */
+  pressureStudies(): Study[] { return (this.host.doc()?.studies ?? []).filter(s => s.kind === "flow" && !!s.flow); }
+  pressureKey(id: string): string {
+    const st = this.pressureStudies().find(s => s.id === id), r = this.result;
+    if (!st?.flow || !r?.sol || r.study !== id || r.key !== this.runKey(st.flow) || this.client.solved?.id !== r.sol.id) return "";
+    if (st.flow.type === "tunnel" ? !r.tun : !r.r) return "";
+    return `${r.key}|${r.sol.id}`;
+  }
+  /** Wall pressure, Pa, at surface points (mm, outward normals) from flow study `id`; NaN where no fluid touches. Throws a coded error naming the study when it has no fresh result. */
+  async pressures(id: string, pos: Float32Array, nrm: Float32Array): Promise<Float32Array> {
+    const st = this.pressureStudies().find(s => s.id === id);
+    if (!st?.flow) throw new Error(`E-FL-PNONE: ${id}`);
+    if (!this.pressureKey(id)) throw new Error(`E-FL-PSTALE: ${st.name}`);
+    // internal flow: a face outside the fluid takes nothing; a wind tunnel keeps the ground's mirror image
+    try { return (await this.client.surface(pos, nrm, undefined, st.flow.type === "tunnel")).p; } catch { throw new Error(`E-FL-PSTALE: ${st.name}`); }
+  }
+
   /** The shown study's results when they belong to the model and study as they are now. */
   private fresh() {
     const st = this.host.study(), fl = st?.flow, r = this.result;
