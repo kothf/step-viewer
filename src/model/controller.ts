@@ -1504,13 +1504,17 @@ export class ModelController {
     // after start-up the rebuild waits seconds for the kernel to start, and drawing needs only the frame.
     const known = "std" in sk.plane ? STD_FRAMES[sk.plane.std] : this.last?.frames[sk.id];
     if (known) face(known);
+    const viewSet = this.host.viewer.viewKey();
     await this.rebuild();
     const m = this.mode as Mode;
     if (m.kind === "sketch" && m.id === id) {
       const f = this.frameOf(sk);
       m.editor.setSketch(this.store!.feature(id) as SketchFeature, f);
       if (project?.length) m.editor.projectEdges(project);
-      if (!known || !sameFrame(known, f)) face(f);
+      // Frame again with what the rebuild drew (the shown sketches count), unless the view was moved meanwhile;
+      // the first rebuild of an opened part fits the view to the model, so turn back to the sketch then too.
+      const v = this.host.viewer, away = v.viewDir().dot(new THREE.Vector3(...f.n)) > -0.9999;
+      if (!known || !sameFrame(known, f) || away || v.viewKey() === viewSet) face(f);
     }
   }
 
