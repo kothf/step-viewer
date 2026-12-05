@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.834.0] - 2026-12-05
+
+### Added
+
+- Flow analysis: **walls with a heat of their own**. In a flow study with heat, *Wall heat* on the bar (or *Add walls with their own heat…* under *Heat*) opens a panel where you click the faces the fluid touches, then give them a set temperature, a heat in all (shared over those faces by area), a heat per area, or insulation. Each such group is a row under *Heat* that you can open again or delete; the walls condition above it then applies to the *other walls*. Picked faces are shown on the model in orange. A face can belong to one group only, and a click on a picked face takes it out again.
+
 ## [1.833.0] - 2026-12-05
 
 ### Added
@@ -5745,7 +5751,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.833.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.834.0...HEAD
+[1.834.0]: https://github.com/kothf/step-viewer/compare/v1.833.0...v1.834.0
 [1.833.0]: https://github.com/kothf/step-viewer/compare/v1.832.0...v1.833.0
 [1.832.0]: https://github.com/kothf/step-viewer/compare/v1.831.0...v1.832.0
 [1.831.0]: https://github.com/kothf/step-viewer/compare/v1.830.0...v1.831.0
