@@ -61,6 +61,17 @@ You can also open a model by URL: `index.html?url=path/to/model.step` (same orig
 - Volume and mass assume closed solids; open shells are flagged.
 - Gerber: layer mirror/rotate/scale (LM, LR, LS) and block apertures (AB) are not applied, the gaps of thermal macro primitives are not cut, and routed Excellon arcs are drawn straight. The viewer says so when a file uses them.
 
+## Desktop app (Linux)
+
+Each release also ships a `.deb` of the app in its own window, working offline. Install it from the APT repository (Ubuntu 22.04+, Debian 12, Linux Mint 21+):
+
+```bash
+wget -qO- https://kothf.github.io/apt/install.sh | sh
+sudo apt install mobiuscad
+```
+
+or download `mobiuscad_<version>_amd64.deb` from the [latest release](https://github.com/kothf/step-viewer/releases/latest) and open it. The shell lives in `src-tauri/`; build it with `npm run package && npx @tauri-apps/cli@2 build --bundles deb` (needs Rust and `libwebkit2gtk-4.1-dev`).
+
 ## Development
 
 ```bash

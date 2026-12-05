@@ -1,0 +1,11 @@
+[Desktop Entry]
+Categories=Graphics;Engineering;
+Comment=STEP viewer, parametric CAD and PCB viewer
+Comment[ru]=Просмотр STEP, параметрическое моделирование и просмотр печатных плат
+Exec={{exec}} %F
+StartupWMClass={{exec}}
+Icon={{icon}}
+Name=MöbiusCAD
+Keywords=CAD;STEP;IGES;Gerber;PCB;3D;
+Terminal=false
+Type=Application

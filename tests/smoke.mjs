@@ -20959,9 +20959,9 @@ try {
     await simCmd(fp, "mode-flow");
     await fp.waitForFunction(() => window.__sv.sim.state().kind === "flow", null, { timeout: 10000 });
     check(/Flow/.test(pUi.study) && /Solved/.test(pUi.state) && !pUi.faces, `flow 1.842: Pressure from flow names the solved flow study and asks for no faces (${JSON.stringify(pUi)})`);
-    // flow 1.843: Porous body is on the bar; on a part of one body it is off and says the part needs two bodies
+    // flow 1.844: Porous body is on the bar; on a part of one body it is off and says the part needs two bodies
     const porBtn = await fp.evaluate(() => { const b = document.querySelector('#sim-tools [data-s="porous"]'); return b ? { dis: b.disabled, why: b.getAttribute("data-why") ?? "" } : null; });
-    check(!!porBtn && porBtn.dis && /two bodies/.test(porBtn.why), `flow 1.843: Porous body is off on a one-body part and says why (${JSON.stringify(porBtn)})`);
+    check(!!porBtn && porBtn.dis && /two bodies/.test(porBtn.why), `flow 1.844: Porous body is off on a one-body part and says why (${JSON.stringify(porBtn)})`);
     await fp.keyboard.press("Escape");
     await fp.mouse.move(700, 450);
     for (let k = 0; k < 6 && (await flow()).heat?.on; k++) { await fp.keyboard.press("Control+z"); await fp.waitForTimeout(300); }

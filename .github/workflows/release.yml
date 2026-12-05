@@ -6,6 +6,8 @@ name: Release
 #   - a GitHub release with step-viewer-<version>.tar.gz + .sha256
 #     (consumed by aerocat.tech, pinned by version and checksum)
 #   - the same build to GitHub Pages
+#   - the Linux desktop app as mobiuscad_<version>_amd64.deb on the same release (desktop.yml),
+#     which kothf/apt picks up from the latest release and publishes in its APT repository
 on:
   push:
     tags: ['v*.*.*']
@@ -199,6 +201,35 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist/step-viewer
+
+  # The desktop .deb builds beside the release job, so the aerocat.tech pin does not wait for it.
+  desktop:
+    needs: [check, smoke]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.smoke.result == 'success' || needs.smoke.result == 'skipped') }}
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.check.outputs.tag }}
+
+  # A failed desktop build leaves the release without its .deb (the web release is already out);
+  # kothf/apt then keeps the previous package.
+  desktop-upload:
+    needs: [check, release, desktop]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.desktop.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: out
+
+      - name: Attach the .deb to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          ls -l out
+          gh release upload "$TAG" out/*.deb --repo "$GITHUB_REPOSITORY" --clobber
 
   pages:
     needs: release
