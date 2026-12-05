@@ -20963,14 +20963,14 @@ try {
     // flow 1.844: Porous body is on the bar; on a part of one body it is off and says the part needs two bodies
     const porBtn = await fp.evaluate(() => { const b = document.querySelector('#sim-tools [data-s="porous"]'); return b ? { dis: b.disabled, why: b.getAttribute("data-why") ?? "" } : null; });
     check(!!porBtn && porBtn.dis && /two bodies/.test(porBtn.why), `flow 1.844: Porous body is off on a one-body part and says why (${JSON.stringify(porBtn)})`);
-    // flow 1.850: particles in the solved flow: paths on the model, every particle in a row of the table
+    // flow 1.851: particles in the solved flow: paths on the model, every particle in a row of the table
     await fp.evaluate(() => document.querySelector('#sim-tree [data-k="fpon"]').scrollIntoView({ block: "center" }));
     await fp.check('#sim-tree [data-k="fpon"]');
     await fp.waitForFunction(() => !!window.__sv.sim.state().flow.plot.parts, null, { timeout: 60000 });
     const ptc = await fp.evaluate(() => { const f = window.__sv.sim.state().flow, p = f.plot.parts; return { shown: f.plot.shown, n: p.n, paths: p.paths, rows: [...document.querySelectorAll("#sim-tree .sim-fparttable tbody tr")].map(tr => [tr.dataset.fp, parseFloat(tr.querySelector('[data-v="fpshare"]').textContent)]), stokes: document.querySelector('#sim-tree [data-v="fpstokes"]')?.textContent ?? "" }; });
     const ptSum = ptc.rows.reduce((s, r) => s + r[1], 0);
     check(ptc.shown.includes("particles") && ptc.paths === 100 && ptc.n === 100 && Math.abs(ptSum - 100) <= 2 && /Stokes/.test(ptc.stokes),
-      `flow 1.850: Follow particles draws 100 paths and the table accounts for all of them (${JSON.stringify(ptc)})`);
+      `flow 1.851: Follow particles draws 100 paths and the table accounts for all of them (${JSON.stringify(ptc)})`);
     await fp.keyboard.press("Escape");
     await fp.mouse.move(700, 450);
     for (let k = 0; k < 9 && (await flow()).heat?.on; k++) { await fp.keyboard.press("Control+z"); await fp.waitForTimeout(300); }

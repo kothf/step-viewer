@@ -4,6 +4,7 @@
 //
 // The editor works on a copy of the sketch; every finished operation is handed
 // to the host with a label (one undo step each) and solved again.
+import { clearSpot, sketchPolys } from "./labelSpot";
 import { dimCursorOf, setToolCursor, toolCursorOf } from "../hoverCursor";
 import * as THREE from "three";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
@@ -121,7 +122,7 @@ const LOCK_SVG = `<svg width="10" height="11" viewBox="0 0 10 11" aria-hidden="t
 export const REL_NAME: Record<RelKind, string> = {
   coincident: "Coincident", horizontal: "Horizontal", vertical: "Vertical", parallel: "Parallel", perpendicular: "Perpendicular",
   collinear: "Collinear", equal: "Equal", tangent: "Tangent", concentric: "Concentric", midpoint: "Midpoint", fix: "Fix",
-  onCurve: "On curve", symmetric: "Symmetric", intersection: "Intersection", curvature: "Equal curvature", pierce: "Pierce", offset: "Offset",
+  onCurve: "On curve", symmetric: "Symmetric", intersection: "Intersection", curvature: "Equal curvature", pierce: "Pierce", offset: "Offset", pattern: "Pattern copy",
 };
 
 /** A relation's name: a fix that follows a model edge is "On edge". */
@@ -2320,7 +2321,7 @@ export class SketchEditor {
    * until nothing is free. Returns how many items were added (one undo step).
    */
   fullyDefine(): number {
-    const { sketch, added } = fullyDefineSketch(this.sk);
+    const { sketch, added } = fullyDefineSketch(this.sk, { label: this.labelHalf() });
     if (!added) return 0;
     this.sk = sketch;
     this.info = solve(this.sk);
@@ -3629,9 +3630,28 @@ export class SketchEditor {
     return out;
   }
 
+  /** Transforms of the instances as pattern relation values: a turn about the centre, or a move (same order as `patternMoves`). */
+  private patternSteps(): ({ ang: number } | { move: V2 })[] {
+    const p = this.pattern;
+    const out: ({ ang: number } | { move: V2 })[] = [];
+    if (p?.kind === "linear") {
+      const u: V2 = [Math.cos(p.angle), Math.sin(p.angle)], v: V2 = [Math.cos(p.angle2), Math.sin(p.angle2)];
+      for (let j = 0; j < Math.max(1, p.n2); j++) for (let i = 0; i < Math.max(1, p.n); i++) {
+        if (!i && !j) continue;
+        out.push({ move: [u[0] * p.d * i + v[0] * p.d2 * j, u[1] * p.d * i + v[1] * p.d2 * j] });
+      }
+    } else if (p?.kind === "circular") {
+      const full = Math.abs(Math.abs(p.total) - Math.PI * 2) < 1e-9;
+      const step = p.equal ? p.total / (full ? p.n : Math.max(1, p.n - 1)) : p.total;
+      for (let i = 1; i < p.n; i++) out.push({ ang: step * i });
+    }
+    return out;
+  }
+
   /**
-   * Adds the pattern instances. Each copy keeps an equal relation to its seed (lines also stay
-   * parallel in a linear pattern), so changing the seed's size changes every instance.
+   * Adds the pattern instances. Each instance is tied to the seed by one Pattern copy relation (every copy point is
+   * its seed point turned about the centre, or moved by the spacing), and copied circles keep an equal radius, so the
+   * copies follow the seed and add no freedom, as in other CAD apps.
    */
   applyPattern(): number {
     const p = this.pattern;
@@ -3640,8 +3660,15 @@ export class SketchEditor {
     if (p?.kind === "stretch") return this.applyStretch(moves[0].f);
     if (!p || !items.length || !moves.length) { this.cancelPattern(); return 0; }
     if (p.kind === "move" || p.kind === "rotate" || p.kind === "scale") return this.applyTransform(p, items, moves[0]);
+    const steps = this.patternSteps();
+    // The centre of a circular pattern is a point: the picked one, the origin, or a new construction point where the panel puts it.
+    let centre: string | null = null;
+    if (p.kind === "circular") {
+      centre = p.centre ?? (Math.hypot(p.c[0], p.c[1]) < 1e-9 ? ORIGIN : null);
+      if (!centre) { centre = uid("p"); this.sk.ents.push({ id: centre, t: "point", x: p.c[0], y: p.c[1], cons: true }); }
+    }
     const made: string[] = [];
-    for (const { f: mv } of moves) {
+    moves.forEach(({ f: mv }, k) => {
       const map = new Map<string, string>();
       const point = (id: string) => {
         let got = map.get(id);
@@ -3654,8 +3681,6 @@ export class SketchEditor {
         if (e.t === "line") {
           const id = uid("l");
           this.sk.ents.push({ id, t: "line", a: point(e.a), b: point(e.b), ...cons(e) });
-          this.sk.rels.push({ id: uid("r"), t: "equal", e: [e.id, id] });
-          if (p.kind === "linear") this.sk.rels.push({ id: uid("r"), t: "parallel", e: [e.id, id] });
           made.push(id);
         } else if (e.t === "circle") {
           const id = uid("c");
@@ -3677,11 +3702,15 @@ export class SketchEditor {
         } else {
           const id = uid("a");
           this.sk.ents.push({ id, t: "arc", c: point(e.c), a: point(e.a), b: point(e.b), ...cons(e) });
-          this.sk.rels.push({ id: uid("r"), t: "equal", e: [e.id, id] });
           made.push(id);
         }
       }
-    }
+      // One relation per instance: (copy point, seed point) pairs, then the centre for a circular pattern.
+      const pairs: string[] = [];
+      for (const [seed, copy] of map) if (seed !== ORIGIN) pairs.push(copy, seed);
+      const st = steps[k];
+      if (pairs.length && st) this.sk.rels.push({ id: uid("r"), t: "pattern", e: centre ? [...pairs, centre] : pairs, ...st });
+    });
     this.pattern = null;
     this.selection = new Set(made);
     this.commit(p.kind === "linear" ? "Linear sketch pattern" : "Circular sketch pattern");
@@ -4148,6 +4177,20 @@ export class SketchEditor {
     this.statusHint();
   }
 
+  /** Half sizes of a dimension label in sketch units at the current zoom (about 56 × 20 px). */
+  private labelHalf(): V2 {
+    const ps = this.sk.ents.filter((x): x is SkEnt & { t: "point" } => x.t === "point");
+    const c: V2 = ps.length ? [ps.reduce((a, q) => a + q.x, 0) / ps.length, ps.reduce((a, q) => a + q.y, 0) / ps.length] : [0, 0];
+    const k = this.px(c);
+    return [28 * k, 10 * k];
+  }
+
+  /** Label boxes of the sketch's dimensions that have a place, for keeping new labels off them. */
+  private labelBoxes(): { c: V2; h: V2 }[] {
+    const h = this.labelHalf();
+    return this.sk.dims.filter(d => d.pos).map(d => ({ c: d.pos as V2, h }));
+  }
+
   /** Typed sizes become driving dimensions where they add information (no toast when they do not). */
   private addTypedDims(dims: SkDim[], made: SkEnt[] = []): string[] {
     const added: string[] = [];
@@ -4155,7 +4198,10 @@ export class SketchEditor {
     // where a label without a place would sit and hide the origin from the next click).
     const pts = made.filter((x): x is SkEnt & { t: "point" } => x.t === "point").map(x => [x.x, x.y] as V2);
     const centre: V2 = pts.length ? [pts.reduce((a, q) => a + q[0], 0) / pts.length, pts.reduce((a, q) => a + q[1], 0) / pts.length] : [0, 0];
+    // Each label is then moved out along its direction until it lies on no curve and no other label.
+    const polys = sketchPolys(this.sk), boxes = this.labelBoxes(), half = this.labelHalf();
     for (const dim of dims) {
+      const placed = !!dim.pos;
       dim.name = this.nextDimName();
       if (!dim.pos) {
         const ent = this.ent(dim.e[0]);
@@ -4177,6 +4223,15 @@ export class SketchEditor {
           const r = Math.hypot(a[0] - c[0], a[1] - c[1]), k = r + this.px(c) * 24, m = a0 + sw / 2;
           dim.pos = [c[0] + k * Math.cos(m), c[1] + k * Math.sin(m)];
         }
+      }
+      if (!placed && dim.pos) {
+        const ent = this.ent(dim.e[0]);
+        const from: V2 = ent?.t === "circle" || ent?.t === "arc" ? this.pt(ent.c) : centre;
+        let dir = sub2(dim.pos, from);
+        if (Math.hypot(dir[0], dir[1]) < 1e-12) dir = [0, 1];
+        const at = clearSpot(polys, boxes, dim.pos, dir, half, half[1] * 2.5);
+        dim.pos = at;
+        boxes.push({ c: at, h: half });
       }
       const r = tryAdd(this.sk, { dim });
       if (!r.ok || r.redundant) continue;

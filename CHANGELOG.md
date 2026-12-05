@@ -5,11 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.850.0] - 2026-12-05
+## [1.851.0] - 2026-12-05
 
 ### Added
 
 - Flow studies: **Particles** (FL5, FR-FRES-030), a section at the end of the Study tab. Dust, sand, droplets or smoke (or particles of your own diameter and density) are carried by the solved flow: their paths are drawn on the model in dark grey, the ones a wall caught end in a dot, and a table says what share left by each opening (in a wind tunnel: passed the model), stuck to or came to rest on the walls, or was still moving, with the mean time it took. Pick whether particles stick to a wall or bounce off it (with the share of speed kept), how many to follow, and which way gravity pulls (as in the study by default); the section gives the settling speed in still fluid and the Stokes number, which says how closely the particles follow the flow. The legend's Particle paths box hides and shows them. Checked against the exact relaxation of a particle (within 0.002 %) and sand settling in a laminar pipe (within 1.3 % at grid level 2). Limits: particles ride the mean flow; they do not change it, do not meet each other and are not spread by turbulence; spheres only; in a run in time, the flow of the moment shown, held still.
+
+## [1.850.0] - 2026-12-05
+
+### Changed
+- Copies made by a circular or linear sketch pattern stay tied to the pattern, as in other CAD apps: each copy follows the original through a Pattern copy relation (in the Relations list, with its own icon), so the pattern adds no degrees of freedom and a changed original moves every copy. Delete the relation to free a copy.
+- Fully define sketch places its dimensions close to the sketch: distances from the origin go in short rows just outside the sketch, a distance to the left of the origin and one to the right share a row, the shortest nearest the sketch; no label lies on a line, a circle or another label, hand-placed ones included.
+- Dimension labels added while drawing move off the geometry and off other labels.
+
+### Fixed
+- Fully define sometimes moved an earlier label (a slot's radius) far below the sketch when a point level with the origin got a relation instead of a dimension.
 
 ## [1.849.0] - 2026-12-05
 
@@ -5882,7 +5892,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.850.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.851.0...HEAD
+[1.851.0]: https://github.com/kothf/step-viewer/compare/v1.850.0...v1.851.0
 [1.850.0]: https://github.com/kothf/step-viewer/compare/v1.849.0...v1.850.0
 [1.849.0]: https://github.com/kothf/step-viewer/compare/v1.848.0...v1.849.0
 [1.848.0]: https://github.com/kothf/step-viewer/compare/v1.847.0...v1.848.0
