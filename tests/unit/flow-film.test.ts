@@ -107,3 +107,51 @@ test("solve together (FR-FCPL-002): each wall takes the thermal temperature next
   // heat is linear in the wall's rise over the inlet: the two halves add up to the whole (up to the walls at the join)
   assert.ok(Math.abs((half.heat.walls + low.heat.walls) / all.heat.walls - 1) < 0.05, `${half.heat.walls} + ${low.heat.walls} vs ${all.heat.walls}`);
 });
+
+/** The wall item of each tube triangle: bore triangles whose middle passes `on(z mm)` are item 0, the rest none. */
+function boreItems(on: (z: number) => boolean) {
+  const n = gz.face.length, tri = new Int32Array(n).fill(-1);
+  for (let t = 0; t < n; t++) if (gz.face[t] === 1 && on((gz.tris[9 * t + 2] + gz.tris[9 * t + 5] + gz.tris[9 * t + 8]) / 3)) tri[t] = 0;
+  return tri;
+}
+/** The same tube with its bore and outside cut into 8 rings along its length (a face is then picked half by half). */
+const gz = (() => {
+  const t: number[] = [], f: number[] = [], n = 48, nz = 8;
+  for (let q = 0; q < g.face.length; q++) {
+    const o = 9 * q, P = [0, 1, 2].map(i => [g.tris[o + 3 * i], g.tris[o + 3 * i + 1], g.tris[o + 3 * i + 2]]);
+    if (g.face[q] > 1) { t.push(...P.flat()); f.push(g.face[q]); }
+  }
+  for (const [q, face] of [[R, 0], [r, 1]] as const) for (let i = 0; i < n; i++) for (let k = 0; k < nz; k++) {
+    const a0 = 2 * Math.PI * i / n, a1 = 2 * Math.PI * (i + 1) / n, z0 = k * L / nz, z1 = (k + 1) * L / nz;
+    const A = [q * Math.cos(a0), q * Math.sin(a0)], B = [q * Math.cos(a1), q * Math.sin(a1)];
+    const v = (p: number[], z: number) => [p[0], p[1], z];
+    if (face === 0) { t.push(...v(A, z0), ...v(B, z0), ...v(B, z1), ...v(A, z0), ...v(B, z1), ...v(A, z1)); }
+    else { t.push(...v(A, z0), ...v(B, z1), ...v(B, z0), ...v(A, z0), ...v(A, z1), ...v(B, z1)); }
+    f.push(face, face);
+  }
+  return { tris: Float64Array.from(t), face: Int32Array.from(f) };
+})();
+
+test("walls of their own (FR-FBC-022): picked faces at a temperature, the rest at another, as a field that does the same", () => {
+  const items = runFlow({ ...base, tris: gz.tris, heat: { cp, k, inlet: 20, walls: { kind: "temp", T: 20 }, items: { tri: boreItems(z => z < L / 2), conds: [{ kind: "temp", value: 60 }] } } }, () => {});
+  const field = runFlow({ ...base, heat: { cp, k, inlet: 20, walls: boreField(z => (z < L / 2 ? 60 : 20)) } }, () => {});
+  assert.ok(items.heat && field.heat);
+  console.log(`walls of their own: ${items.heat.walls.toFixed(3)} W, the same as a field ${field.heat.walls.toFixed(3)} W`);
+  assert.ok(Math.abs(items.heat.walls / field.heat.walls - 1) < 0.05, `${items.heat.walls} vs ${field.heat.walls}`);
+});
+
+test("walls of their own (FR-FBC-022): a heat in all on the picked faces goes into the fluid, the other walls insulated", () => {
+  const r = runFlow({ ...base, tris: gz.tris, heat: { cp, k, inlet: 20, walls: { kind: "flux", q: 0 }, items: { tri: boreItems(z => z > L / 2), conds: [{ kind: "power", value: 5 }] } } }, () => {});
+  assert.ok(r.heat);
+  console.log(`a heat of 5 W on half the bore: ${r.heat.walls.toFixed(4)} W from the walls, ${r.heat.carried.toFixed(4)} W carried out`);
+  assert.ok(Math.abs(r.heat.walls - 5) < 1e-9 && Math.abs(r.heat.carried / 5 - 1) < 0.02, `${r.heat.walls}, ${r.heat.carried}`);
+});
+
+test("walls of their own (FR-FBC-022): faces the fluid does not touch give it nothing, even where they meet a wetted face", () => {
+  // the tube's two end faces (annuli round the openings) as the item: the wall cells at their rims lie along the bore
+  const tri = Int32Array.from(gz.face, f => f > 1 ? 0 : -1);
+  const r = runFlow({ ...base, tris: gz.tris, heat: { cp, k, inlet: 20, walls: { kind: "flux", q: 0 }, items: { tri, conds: [{ kind: "power", value: 5 }] } } }, () => {});
+  assert.ok(r.heat);
+  console.log(`a heat of 5 W on the end faces: ${r.heat.walls.toFixed(4)} W into the water`);
+  assert.ok(Math.abs(r.heat.walls) < 0.25, `${r.heat.walls}`);
+});

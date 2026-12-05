@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { Modeller } from "../../src/kernel/model";
 import { simGeometry } from "../../src/kernel/simgeo";
 import { faceLoops, lidAt } from "../../src/flow/lids";
-import { modelRegion } from "../../src/flow/region";
+import { modelRegion, wetTriangles } from "../../src/flow/region";
 import { solveFlow, type FlowBc } from "../../src/flow/solve";
 import type { Feature, PartDoc, SketchFeature } from "../../src/model/types";
 import { occ } from "./occ";
@@ -43,6 +43,13 @@ test("tube part: lids from its faces, fluid region, laminar pressure drop", asyn
   const R = 6e-3, L = 80e-3, V = Math.PI * R * R * L;
   assert.ok(Math.abs(rg.volume / V - 1) < 0.03, `volume ${rg.volume} of ${V}`);
   for (const a of rg.lidArea) assert.ok(Math.abs(a / (Math.PI * R * R) - 1) < 0.04, `lid ${a}`);
+  // FR-FHT-001: the bore is wetted, the outside and the end rings are not
+  const wet = wetTriangles(rg.mesh, geo.tris, rg.mesh.cs[0]), share = (f: number) => {
+    let a = 0, w = 0;
+    for (let i = 0; i < geo.face.length; i++) if (geo.face[i] === f) { a++; w += wet[i]; }
+    return w / a;
+  };
+  assert.ok(share(bore) > 0.95 && share(outer) === 0 && share(end) === 0, `wet bore ${share(bore)} outer ${share(outer)} end ${share(end)}`);
   // Water at Re 50.
   const rho = 998, mu = 1.0e-3, U = 50 * mu / (rho * 2 * R);
   const bc: FlowBc[] = [...Array(6).fill({ kind: "wall" }), { kind: "inlet", u: [0, 0, U] }, { kind: "outlet", p: 0 }];
