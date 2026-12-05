@@ -207,6 +207,19 @@ export interface FlowHeatSetup {
   from?: string;
   /** Warm fluid rises: the way gravity pulls. */
   down?: AxisDir;
+  /** Walls with a condition of their own on picked faces (FR-FBC-022); `walls` is then for the other walls. */
+  items?: FlowWallItem[];
+}
+/** What a wall item does: held at a temperature, a heat in all, a heat per area, or insulated. */
+export type WallItemKind = "temp" | "power" | "flux" | "none";
+/** A thermal condition on some faces the fluid wets (FR-FBC-022): `value` in °C, W or W/m² by `kind`. */
+export interface FlowWallItem { id: string; name: string; faces: string[]; kind: WallItemKind; value: number }
+/** The next free wall item id and its number. */
+export function nextWallItem(list: readonly FlowWallItem[]): { id: string; n: number } {
+  const ids = new Set(list.map(o => o.id));
+  let n = 1;
+  while (ids.has(`w${n}`)) n++;
+  return { id: `w${n}`, n };
 }
 export const DEFAULT_HEAT: FlowHeatSetup = { on: true, inlet: 20, walls: "temp", value: 60 };
 export const WALL_HEAT_DEFAULT: Record<WallHeat, number> = { none: 0, temp: 60, power: 10, flux: 500, thermal: 0 };
@@ -427,4 +440,12 @@ export function formatVolume(v: number): string {
   if (cm3 < 1) return `${round(cm3 * 1e3, 3)} mm³`;
   if (cm3 < 1000) return `${round(cm3, 3)} cm³`;
   return `${round(cm3 / 1000, 3)} L`;
+}
+
+/** The wall item of each solver triangle (by its face's name), with the items' conditions (FR-FBC-022). */
+export function wallItems(items: readonly FlowWallItem[], soup: { face: Int32Array; names: string[] }): { tri: Int32Array; conds: { kind: WallItemKind; value: number }[] } {
+  const of = new Map<string, number>();
+  items.forEach((w, i) => { for (const f of w.faces) if (!of.has(f)) of.set(f, i); });
+  const tri = Int32Array.from(soup.face, f => f >= 0 ? of.get(soup.names[f]) ?? -1 : -1);
+  return { tri, conds: items.map(w => ({ kind: w.kind, value: w.value })) };
 }

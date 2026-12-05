@@ -59,6 +59,8 @@ export interface RunHeat {
   /** `field`: each wall held at the temperature of the nearest point of a thermal result (points in mm, °C): the flow and a thermal study solved together (FR-FCPL-002). */
   walls?: { kind: "temp"; T: number } | { kind: "flux"; q: number } | { kind: "power"; P: number } | { kind: "field"; pos: Float32Array; t: Float32Array };
   beta?: number; g?: readonly [number, number, number];
+  /** Walls with a condition of their own (FR-FBC-022): `tri` = the item of each model triangle (-1 = none), `conds` the items' conditions. */
+  items?: { tri: Int32Array; conds: { kind: "temp" | "power" | "flux" | "none"; value: number }[] };
 }
 
 /** Heat results of a run: temperatures in °C, heat in W. */
@@ -196,6 +198,21 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     if (w?.kind === "temp") heat.wallT = new Float64Array(g.nc).fill(w.T);
     else if (w?.kind === "field") heat.wallT = fieldWalls(g, w.pos, w.t, h);
     else if (w && wallArea > 0) heat.wallQ = new Float64Array(g.nc).fill(w.kind === "flux" ? w.q : w.P / wallArea);
+    if (x.items?.conds.length) {
+      // walls of their own: the item of the model face nearest each wall cell
+      const of = cellItems(g, inp.tris, x.items.tri, h), conds = x.items.conds;
+      const wT = heat.wallT ?? new Float64Array(g.nc).fill(NaN), wQ = heat.wallQ ?? new Float64Array(g.nc);
+      const area = new Float64Array(conds.length);
+      for (let c = 0; c < g.nc; c++) if (of[c] >= 0) area[of[c]] += g.wallA[c];
+      for (let c = 0; c < g.nc; c++) {
+        const i = of[c];
+        if (i < 0) continue;
+        const d = conds[i];
+        wT[c] = d.kind === "temp" ? d.value : NaN;
+        wQ[c] = d.kind === "flux" ? d.value : d.kind === "power" && area[i] > 0 ? d.value / area[i] : 0;
+      }
+      heat.wallT = wT; heat.wallQ = wQ;
+    }
   }
   const s = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat }, {
     iterations: of, tol, alphaU: 0.8, inertia: INERTIA, probe: false, ...inp.tune,
@@ -243,14 +260,49 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
 }
 
 /** Per cell, the temperature of the wall inside it: the nearest point of a thermal result to where the wall is (NaN = no wall). */
+/**
+ * The wall item of each grid cell (FR-FBC-022): the item of the model triangle nearest the cell's wall point (-1 = none, or no
+ * wall). Triangles (mm) are sampled at about half a cell so a large flat face is found from anywhere on it.
+ */
+export function cellItems(g: FlowMesh, tris: Float64Array, tri: Int32Array, h: number): Int32Array {
+  // Samples and wall points both move one cell into the fluid (along the face's normal, against the wall's), so at an edge
+  // the wall cell takes the face it lies along, not the face across the edge.
+  const out = new Int32Array(g.nc).fill(-1), step = Math.max(1e-6, h * 1e3 / 2), off = h * 1e3, pos: number[] = [], lab: number[] = [];
+  const nt = Math.min(tri.length, tris.length / 9), cap = Math.max(8, Math.min(160, Math.floor(Math.sqrt(3e6 / Math.max(1, nt)))));
+  for (let t = 0; t < nt; t++) {
+    const o = 9 * t, e = Math.max(Math.hypot(tris[o + 3] - tris[o], tris[o + 4] - tris[o + 1], tris[o + 5] - tris[o + 2]), Math.hypot(tris[o + 6] - tris[o + 3], tris[o + 7] - tris[o + 4], tris[o + 8] - tris[o + 5]), Math.hypot(tris[o] - tris[o + 6], tris[o + 1] - tris[o + 7], tris[o + 2] - tris[o + 8]));
+    const n = Math.min(cap, Math.max(1, Math.ceil(e / step)));
+    const ux = tris[o + 3] - tris[o], uy = tris[o + 4] - tris[o + 1], uz = tris[o + 5] - tris[o + 2], vx = tris[o + 6] - tris[o], vy = tris[o + 7] - tris[o + 1], vz = tris[o + 8] - tris[o + 2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const nl = Math.hypot(nx, ny, nz) || 1; nx *= off / nl; ny *= off / nl; nz *= off / nl;
+    for (let i = 0; i < n; i++) for (let j = 0; i + j < n; j++) {
+      // the middles of a split into n² small triangles (and of the flipped ones), so every sample lies inside
+      for (const [a, b] of i + j < n - 1 ? [[(i + 1 / 3) / n, (j + 1 / 3) / n], [(i + 2 / 3) / n, (j + 2 / 3) / n]] : [[(i + 1 / 3) / n, (j + 1 / 3) / n]]) {
+        const c = 1 - a - b;
+        pos.push(c * tris[o] + a * tris[o + 3] + b * tris[o + 6] + nx, c * tris[o + 1] + a * tris[o + 4] + b * tris[o + 7] + ny, c * tris[o + 2] + a * tris[o + 5] + b * tris[o + 8] + nz);
+        lab.push(tri[t]);
+      }
+    }
+  }
+  const np = lab.length;
+  if (!np || !lab.some(v => v >= 0)) return out;
+  const grid = new PointGrid(pos, Uint32Array.from({ length: np }, (_v, i) => i), Math.max(step, 0.5));
+  for (let c = 0; c < g.nc; c++) {
+    if (!(g.wallA[c] > 0)) continue;
+    const d = g.wallD[c] - h, k = grid.nearest((g.cx[3 * c] + d * g.wallN[3 * c]) * 1e3, (g.cx[3 * c + 1] + d * g.wallN[3 * c + 1]) * 1e3, (g.cx[3 * c + 2] + d * g.wallN[3 * c + 2]) * 1e3);
+    if (k >= 0) out[c] = lab[k];
+  }
+  return out;
+}
 export function fieldWalls(g: FlowMesh, pos: Float32Array, t: Float32Array, h: number): Float64Array {
   const n = Math.floor(Math.min(pos.length / 3, t.length)), out = new Float64Array(g.nc).fill(NaN);
   if (!n) return out;
   const grid = new PointGrid(pos, Uint32Array.from({ length: n }, (_v, i) => i), Math.max(0.5, h * 1e3));
   for (let c = 0; c < g.nc; c++) {
     if (!(g.wallA[c] > 0)) continue;
-    const d = g.wallD[c], k = grid.nearest((g.cx[3 * c] + d * g.wallN[3 * c]) * 1e3, (g.cx[3 * c + 1] + d * g.wallN[3 * c + 1]) * 1e3, (g.cx[3 * c + 2] + d * g.wallN[3 * c + 2]) * 1e3);
+    const d = g.wallD[c] - h, k = grid.nearest((g.cx[3 * c] + d * g.wallN[3 * c]) * 1e3, (g.cx[3 * c + 1] + d * g.wallN[3 * c + 1]) * 1e3, (g.cx[3 * c + 2] + d * g.wallN[3 * c + 2]) * 1e3);
     if (k >= 0) out[c] = t[k];
   }
   return out;
 }
+

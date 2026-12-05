@@ -140,7 +140,29 @@ const STAGE_TEXT: Record<SimStage, string> = {
 /** Angle between neighbouring facets of a thermal study's geometry, rad: the chord deviation decides above a radius of 0.4 mm, and temperatures do not need rounder small holes (a board with 300 holes read in 25 s at 0.05). */
 const THERMAL_ANG = 0.2;
 /** Solving a thermal study together with flow studies (FR-FCPL-002): at most this many rounds, done when the hottest point moves less than this, K; the first round's film when no flow result exists yet, W/(m²·K). */
-const TOGETHER_ROUNDS = 5, TOGETHER_TOL = 0.5, GUESS_FILM = 10;
+/** Solve together stops once the hottest point moves less than `TOGETHER_SHARE` of the part's spread (at most `TOGETHER_TOL` K, at least `TOGETHER_MIN` K): a part only a few kelvin over the water needs the finer step, or the flow's wall heat lags the part's by a fifth. */
+const TOGETHER_ROUNDS = 8, TOGETHER_TOL = 0.5, TOGETHER_SHARE = 0.02, TOGETHER_MIN = 0.02, GUESS_FILM = 10;
+/** Triangles a film is read on: cut along their longest side until no side is over 1/`FILM_PIECES` of the set's box (at most `FILM_PIECES_MAX` triangles). */
+const FILM_PIECES = 50, FILM_PIECES_MAX = 120_000;
+export function filmPieces(t: ArrayLike<number>): Float64Array {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < t.length; i++) { const a = i % 3; if (t[i] < lo[a]) lo[a] = t[i]; if (t[i] > hi[a]) hi[a] = t[i]; }
+  const lim = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / FILM_PIECES, l2 = lim * lim;
+  const out: number[] = [], todo: number[][] = [];
+  for (let i = 0; i + 9 <= t.length; i += 9) todo.push(Array.from({ length: 9 }, (_, j) => t[i + j]));
+  let count = todo.length;
+  while (todo.length) {
+    const q = todo.pop()!;
+    const d = (a: number, b: number) => (q[3 * a] - q[3 * b]) ** 2 + (q[3 * a + 1] - q[3 * b + 1]) ** 2 + (q[3 * a + 2] - q[3 * b + 2]) ** 2;
+    const e = [d(0, 1), d(1, 2), d(2, 0)], k = e[0] >= e[1] && e[0] >= e[2] ? 0 : e[1] >= e[2] ? 1 : 2;
+    if (e[k] <= l2 || count >= FILM_PIECES_MAX) { out.push(...q); continue; }
+    const a = k, b = (k + 1) % 3, c = (k + 2) % 3, m = [0, 1, 2].map(j => (q[3 * a + j] + q[3 * b + j]) / 2), P = (v: number) => q.slice(3 * v, 3 * v + 3);
+    // both halves keep the winding: (a, m, c) and (m, b, c)
+    const h1 = [...P(a), ...m, ...P(c)], h2 = [...m, ...P(b), ...P(c)];
+    todo.push(h1, h2); count++;
+  }
+  return Float64Array.from(out);
+}
 const AUTO_DELAY = 700;
 
 /**
@@ -168,7 +190,7 @@ const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "
 /** Commands of a bar group that sit in its ▾ menu (FLY_TITLE names the menu). */
 const MORE: Record<"sup" | "load" | "cool", string[]> = { sup: ["dirs", "elastic", "disp"], load: ["torque", "bearing", "remote", "hydro", "centrifugal", "temperature"], cool: ["radx", "chassis", "insul"] };
 const FLY_TITLE: Record<string, string> = { sup: "More supports", load: "More loads", cool: "More cooling conditions" };
-const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", wind: "↠", tzoom: "▭", fluid: "◍", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
+const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
 /** A forced air condition's speed, m/s (from the fan when it has one). */
 const forcedSpeed = (f: ForcedAir) => (f.fan ? fanSpeed(f.fan.q, f.fan.a) : f.speed);
 /** The flow direction's label (+X…−Z), or the nearest. */
@@ -297,7 +319,7 @@ export class SimController {
   /** FR-FCPL-002: the surface temperatures (plot mesh points, mm, and °C) each thermal study found last, for flow studies whose walls take them. */
   private surfaces = new Map<string, { pos: Float32Array; t: Float32Array }>();
   /** A thermal study solved together with flow studies: rounds run and the hottest point after each (view only, by study id). */
-  private together = new Map<string, { flows: string[]; tops: number[]; settled: boolean }>();
+  private together = new Map<string, { flows: string[]; tops: number[]; settled: boolean; tol: number }>();
   /** The first round of solving together, before any flow result: films are a plain guess (10 W/(m²·K), air at the flow's inlet). */
   private guessFilms = false;
   /** Put before the thermal solve's progress line ("Round 2 of up to 5: "). */
@@ -457,6 +479,8 @@ export class SimController {
       running: on => { this.running = on; this.flowProg = on ? { text: "", done: 0 } : null; if (on) this.startStatus(); this.renderAll(); this.renderStatus(); },
       progress: (text, done) => { if (this.flowProg) { this.flowProg = { text, done }; this.renderStatus(); } },
       thermalSurface: id => this.thermalSurface(id),
+      solveWith: async id => { this.openStudy(id); await this.solve(); },
+      openStudy: id => this.openStudy(id),
     });
     $("#sim-tools").addEventListener("click", e => {
       const f = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-fly]");
@@ -854,6 +878,7 @@ export class SimController {
   state() {
     const last = this.res?.passes.at(-1);
     return {
+      studyName: this.study()?.name ?? null, items: [...(this.study()?.supports ?? []), ...(this.study()?.loads ?? [])].map(i => ({ type: i.type, name: i.name ?? "", faces: i.faces.map(f => f.name), at: i.faces.map(f => f.hint ?? null), flow: (i as { flow?: string }).flow ?? null, temp: (i as { temp?: number }).temp ?? null, value: (i as { value?: { v: number } }).value?.v ?? null })),
       print: this.printState(), together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
       passes: this.res?.passes.map(p => ({ p: p.p, raised: p.raised ?? null, cells: p.cells, dofs: p.dofs, energy: p.energy, change: p.change, ms: p.ms, memory: p.memory ?? null })) ?? [], errors: last?.errors ?? [], capped: last?.capped ?? null, auto: !!this.study()?.auto, autoRuns: this.autoRuns,
       maxU: last?.maxU ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running,
@@ -1258,6 +1283,17 @@ export class SimController {
   }
 
   /** The command bar's analysis: the study of that kind used last becomes the open one (none: the panel offers to start one). */
+  /** Opens study `id` and switches the bar to its analysis. */
+  private openStudy(id: string) {
+    const st = (this.host.doc()?.studies ?? []).find(s => s.id === id);
+    if (!st || this.running) return;
+    this.setActive(id);
+    this.mode = analysisOf(st.kind);
+    this.modeFor = id;
+    this.edit = null;
+    this.changed();
+  }
+
   private setMode(m: Analysis) {
     const doc = this.host.doc(), cur = this.study();
     this.mode = m;
@@ -1908,13 +1944,17 @@ export class SimController {
    */
   private async flowFilms(su: ThermalSetup) {
     for (const ff of su.flowFilms ?? []) {
-      const s = su.sinks[ff.sink], n = Math.floor(s.tris.length / 9), T = s.tris;
+      const s = su.sinks[ff.sink];
       if (this.guessFilms) {
+        const n = Math.floor(s.tris.length / 9);
         // solving together, first round: a plain film, so the flow has wall temperatures to start from
         const inlet = (this.host.doc()?.studies ?? []).find(x => x.id === ff.study)?.flow?.heat?.inlet ?? DEFAULT_AMBIENT;
         su.sinks[ff.sink] = { ...s, forced: { h: new Float64Array(n).fill(GUESS_FILM * 1e-6), amb: new Float64Array(n).fill(inlet) } };
         continue;
       }
+      // one film per triangle: long ones (a bore's strips run its whole length) are cut first, so the air
+      // warming along the flow and the entry's higher coefficient are followed
+      const T = filmPieces(s.tris), n = Math.floor(T.length / 9);
       const pos = new Float32Array(3 * n), nrm = new Float32Array(3 * n);
       for (let i = 0; i < n; i++) {
         const o = 9 * i, ux = T[o + 3] - T[o], uy = T[o + 4] - T[o + 1], uz = T[o + 5] - T[o + 2], vx = T[o + 6] - T[o], vy = T[o + 7] - T[o + 1], vz = T[o + 8] - T[o + 2];
@@ -1951,10 +1991,10 @@ export class SimController {
   }
   /**
    * FR-FCPL-002, Solve together: the flow studies (walls at this study's temperatures) and this thermal study
-   * (films from them) in turn, until the hottest point moves less than `TOGETHER_TOL` K, at most `TOGETHER_ROUNDS` rounds.
+   * (films from them) in turn, until the hottest point moves less than `rec.tol` K, at most `TOGETHER_ROUNDS` rounds.
    */
   private async solveTogether(doc: SimDoc, st: Study, flows: string[]) {
-    const rec = { flows, tops: [] as number[], settled: false };
+    const rec = { flows, tops: [] as number[], settled: false, tol: TOGETHER_TOL };
     this.together.set(st.id, rec);
     let real = 0;
     for (let i = 0; i < TOGETHER_ROUNDS; i++) {
@@ -1968,11 +2008,12 @@ export class SimController {
       } else this.guessFilms = true;
       this.lead = lead;
       try { await this.solveThermal(doc, st); } finally { this.guessFilms = false; this.lead = ""; }
-      const r = this.res as Results | null, top = r?.study === st.id ? r.passes.at(-1)?.thermal?.max : undefined;
+      const r = this.res as Results | null, th = r?.study === st.id ? r.passes.at(-1)?.thermal : undefined, top = th?.max;
       if (this.error || top === undefined) return;
       rec.tops.push(top);
+      rec.tol = Math.max(TOGETHER_MIN, Math.min(TOGETHER_TOL, TOGETHER_SHARE * (top - (th!.min ?? top))));
       // a round counts once its films came from a flow solve (the guess of a first round does not)
-      if (real > 1 && Math.abs(top - rec.tops[rec.tops.length - 2]) < TOGETHER_TOL) { rec.settled = true; break; }
+      if (real > 1 && Math.abs(top - rec.tops[rec.tops.length - 2]) < rec.tol) { rec.settled = true; break; }
     }
     this.renderAll();
   }
@@ -5477,7 +5518,7 @@ export class SimController {
     const tops = rec.tops.map(v => `${sig(v)} °C`).join(" → ");
     const text = rec.settled
       ? t("Solved together with {flows} in {n} rounds: the hottest point settled.", { flows: names, n: rec.tops.length })
-      : t("Solved together with {flows} in {n} rounds: the hottest point still moved more than {tol} K. Solve again to go on.", { flows: names, n: rec.tops.length, tol: TOGETHER_TOL });
+      : t("Solved together with {flows} in {n} rounds: the hottest point still moved more than {tol} K. Solve again to go on.", { flows: names, n: rec.tops.length, tol: sig(rec.tol) });
     return `<p class="${rec.settled ? "sim-note muted" : "sim-warn"}" data-v="together" title="${esc(t("Hottest point after each round"))}: ${esc(tops)}">${esc(text)}</p>`;
   }
 

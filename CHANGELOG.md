@@ -5,12 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.834.0] - 2026-12-05
+## [1.835.0] - 2026-12-05
 
 ### Added
 
 - Toolbox: **fans**. A new *Fans* category holds 22 axial fans in frames from 20 to 140 mm: Noctua (NF-A4x10, NF-A6, NF-A8, NF-A9, NF-A12x15, NF-A12x25 and its G2, NF-F12, NF-S12A, NF-P12 redux, NF-A14x25 G2), Sunon Maglev (20, 25, 30 and 40 mm), Delta AFB0412HHA and Arctic P12. Each card lists airflow, static pressure, speed, noise and power from the maker's data, with its source. The part has the real frame, bore, hub and mounting hole pattern (simplified blades), is glass-filled nylon, and carries the ratings in its custom properties; every model of a frame size is a configuration.
 - Flow analysis: a **fan opening can take a fan from the library**. Its highest pressure and free flow are filled in, and its pressure falls along a typical axial fan curve through those two numbers instead of a straight line (makers publish the curve only as a picture). The panel marks the frame size that fits a round hole. Typing a number goes back to your own values.
+
+## [1.834.0] - 2026-12-05
+
+### Added
+
+- Flow analysis: **walls with a heat of their own**. In a flow study with heat, *Wall heat* on the bar (or *Add walls with their own heat…* under *Heat*) opens a panel where you click the faces the fluid touches, then give them a set temperature, a heat in all (shared over those faces by area), a heat per area, or insulation. Each such group is a row under *Heat* that you can open again or delete; the walls condition above it then applies to the *other walls*. Picked faces are shown on the model in orange. A face can belong to one group only, and a click on a picked face takes it out again.
+- Flow analysis: **heat through the part**. Under *Heat* in an internal flow study, *Heat through the part…* makes a thermal study of the part that solves with the flow: its convection takes the flow's film on every face the fluid touches (never the outside or the end faces), and the walls' heat conditions move onto the part (a set temperature holds those faces, a heat goes into them). The flow's walls then take the part's temperatures, and the flow's *Solve* opens the part's study and runs the two in turn until they settle. Add the part's heat sources and its outside cooling in that study (*Open the part's heat sources and cooling*).
+
+### Fixed
+
+- Flow and thermal studies solved together: the film is now read along long faces (a bore's faces run its whole length, and one value per face missed the water warming on its way through), and the rounds go on until the hottest point moves less than 2 % of the part's spread of temperatures (at most 0.5 K). A tube a few kelvin over its water now gives the water 11.4 W of the 10 W it makes, where it gave 14.6 W.
 
 ## [1.833.0] - 2026-12-05
 
@@ -5752,7 +5763,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.834.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.835.0...HEAD
+[1.835.0]: https://github.com/kothf/step-viewer/compare/v1.834.0...v1.835.0
 [1.834.0]: https://github.com/kothf/step-viewer/compare/v1.833.0...v1.834.0
 [1.833.0]: https://github.com/kothf/step-viewer/compare/v1.832.0...v1.833.0
 [1.832.0]: https://github.com/kothf/step-viewer/compare/v1.831.0...v1.832.0

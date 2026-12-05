@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FLUIDS, defaultKind, formatOpeningValue, formatVolume, kindOf, newFlowSetup, nextOpening, openingSummary, openingsProblem, parseOpeningValue, parseVent, plateLoss, reynolds, setKind, shownOpening, type FlowOpening } from "../../src/flow/study";
+import { FLUIDS, defaultKind, formatOpeningValue, formatVolume, kindOf, newFlowSetup, nextOpening, openingSummary, openingsProblem, parseOpeningValue, parseVent, plateLoss, reynolds, setKind, shownOpening, nextWallItem, wallItems, type FlowOpening } from "../../src/flow/study";
 import { newStudy } from "../../src/sim/types";
 
 const op = (id: string, o: Partial<FlowOpening>): FlowOpening => ({ id, name: id, type: "flow", face: "f", at: [0, 0, 0], value: 0, ...o });
@@ -204,4 +204,15 @@ test("flow study: fans and vents as openings", () => {
   // changing a fan to another kind drops its flow
   const c = { ...fan }; setKind(c, "pressure");
   assert.equal(c.flow, undefined);
+});
+
+test("flow study: wall items name each solver triangle by its face, the first item holding a face wins", () => {
+  const items = [
+    { id: "w1", name: "Hot", faces: ["a", "c"], kind: "temp" as const, value: 80 },
+    { id: "w2", name: "Heater", faces: ["c", "b"], kind: "power" as const, value: 5 },
+  ];
+  const r = wallItems(items, { face: Int32Array.from([0, 1, 2, -1, 3]), names: ["a", "b", "c", "d"] });
+  assert.deepEqual(Array.from(r.tri), [0, 1, 0, -1, -1]);
+  assert.deepEqual(r.conds, [{ kind: "temp", value: 80 }, { kind: "power", value: 5 }]);
+  assert.deepEqual(nextWallItem(items), { id: "w3", n: 3 });
 });
