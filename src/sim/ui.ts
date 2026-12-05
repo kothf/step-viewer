@@ -139,6 +139,8 @@ const STAGE_TEXT: Record<SimStage, string> = {
 };
 /** Angle between neighbouring facets of a thermal study's geometry, rad: the chord deviation decides above a radius of 0.4 mm, and temperatures do not need rounder small holes (a board with 300 holes read in 25 s at 0.05). */
 const THERMAL_ANG = 0.2;
+/** Solving a thermal study together with flow studies (FR-FCPL-002): at most this many rounds, done when the hottest point moves less than this, K; the first round's film when no flow result exists yet, W/(m²·K). */
+const TOGETHER_ROUNDS = 5, TOGETHER_TOL = 0.5, GUESS_FILM = 10;
 const AUTO_DELAY = 700;
 
 /**
@@ -292,6 +294,14 @@ export class SimController {
   private progT0 = 0;
   private progTimer = 0;
   private error: string | null = null;
+  /** FR-FCPL-002: the surface temperatures (plot mesh points, mm, and °C) each thermal study found last, for flow studies whose walls take them. */
+  private surfaces = new Map<string, { pos: Float32Array; t: Float32Array }>();
+  /** A thermal study solved together with flow studies: rounds run and the hottest point after each (view only, by study id). */
+  private together = new Map<string, { flows: string[]; tops: number[]; settled: boolean }>();
+  /** The first round of solving together, before any flow result: films are a plain guess (10 W/(m²·K), air at the flow's inlet). */
+  private guessFilms = false;
+  /** Put before the thermal solve's progress line ("Round 2 of up to 5: "). */
+  private lead = "";
   /** Item id → problem text, from the last Solve. */
   private problems = new Map<string, string>();
   private plot: { kind: PlotKind; deformed: boolean; scale: number; on: boolean; marks: boolean; vectors: boolean } = { kind: "vm", deformed: true, scale: 0, on: true, marks: true, vectors: false };
@@ -446,6 +456,7 @@ export class SimController {
       busy: () => this.running, render: () => this.renderAll(), legend: () => this.renderLegend(),
       running: on => { this.running = on; this.flowProg = on ? { text: "", done: 0 } : null; if (on) this.startStatus(); this.renderAll(); this.renderStatus(); },
       progress: (text, done) => { if (this.flowProg) { this.flowProg = { text, done }; this.renderStatus(); } },
+      thermalSurface: id => this.thermalSurface(id),
     });
     $("#sim-tools").addEventListener("click", e => {
       const f = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-fly]");
@@ -843,7 +854,7 @@ export class SimController {
   state() {
     const last = this.res?.passes.at(-1);
     return {
-      print: this.printState(), waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
+      print: this.printState(), together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
       passes: this.res?.passes.map(p => ({ p: p.p, raised: p.raised ?? null, cells: p.cells, dofs: p.dofs, energy: p.energy, change: p.change, ms: p.ms, memory: p.memory ?? null })) ?? [], errors: last?.errors ?? [], capped: last?.capped ?? null, auto: !!this.study()?.auto, autoRuns: this.autoRuns,
       maxU: last?.maxU ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running,
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
@@ -1554,11 +1565,11 @@ export class SimController {
   private statusText(): string {
     const p = this.prog;
     if (this.flowProg) return this.flowProg.text;
-    if (!p) return this.progress;
+    if (!p) return this.lead + this.progress;
     const stage = t(STAGE_TEXT[p.stage]);
     const pre = this.errorIn ? `${this.errorIn}: ` : "";
     // a stage on its own starts the line, so it starts with a capital
-    return pre + (p.of ? t("Pass {n} of {m}: {stage}", { n: p.pass, m: Math.max(p.of, p.pass), stage }) : pre ? stage : `${stage.charAt(0).toUpperCase()}${stage.slice(1)}…`);
+    return this.lead + pre + (p.of ? t("Pass {n} of {m}: {stage}", { n: p.pass, m: Math.max(p.of, p.pass), stage }) : pre ? stage : `${stage.charAt(0).toUpperCase()}${stage.slice(1)}…`);
   }
 
   /** The status bar's line: stage, bar, per cent, time so far and Stop. Only its own nodes are touched. */
@@ -1627,7 +1638,7 @@ export class SimController {
     // Solve with a panel open takes the panel as it stands (as ✓ would); a panel that is not ready says why and stays.
     if (this.edit) { this.ok(); if (this.edit) return; }
     if (st.kind === "flow") return;
-    if (st.kind === "thermal") { await this.solveThermal(doc, st); return; }
+    if (st.kind === "thermal") { const fl = this.togetherWith(st); if (fl.length) await this.solveTogether(doc, st, fl); else { this.together.delete(st.id); await this.solveThermal(doc, st); } return; }
     const m = this.matOf(doc), asm = this.host.asm();
     if (!asm && (!m || !m.E || m.nu == null)) {
       toast(t("Pick a material with an elastic modulus and Poisson's ratio first."), "warn");
@@ -1898,6 +1909,12 @@ export class SimController {
   private async flowFilms(su: ThermalSetup) {
     for (const ff of su.flowFilms ?? []) {
       const s = su.sinks[ff.sink], n = Math.floor(s.tris.length / 9), T = s.tris;
+      if (this.guessFilms) {
+        // solving together, first round: a plain film, so the flow has wall temperatures to start from
+        const inlet = (this.host.doc()?.studies ?? []).find(x => x.id === ff.study)?.flow?.heat?.inlet ?? DEFAULT_AMBIENT;
+        su.sinks[ff.sink] = { ...s, forced: { h: new Float64Array(n).fill(GUESS_FILM * 1e-6), amb: new Float64Array(n).fill(inlet) } };
+        continue;
+      }
       const pos = new Float32Array(3 * n), nrm = new Float32Array(3 * n);
       for (let i = 0; i < n; i++) {
         const o = 9 * i, ux = T[o + 3] - T[o], uy = T[o + 4] - T[o + 1], uz = T[o + 5] - T[o + 2], vx = T[o + 6] - T[o], vy = T[o + 7] - T[o + 1], vz = T[o + 8] - T[o + 2];
@@ -1919,6 +1936,45 @@ export class SimController {
       });
       su.sinks[ff.sink] = { ...s, tris, forced: { h, amb } };
     }
+  }
+
+  /** FR-FCPL-002: the surface temperatures thermal study `id` found last (the shown result, else the last one solved here). */
+  thermalSurface(id: string): { pos: Float32Array; t: Float32Array } | null {
+    const r = this.res, lp = r?.passes.at(-1);
+    if (r && r.study === id && lp?.thermal && lp.vm?.length && !r.cases) return { pos: r.mesh.pos, t: Float32Array.from(lp.vm) };
+    return this.surfaces.get(id) ?? null;
+  }
+  /** Flow studies solved together with thermal study `st`: their walls take its temperatures and its convection takes their films. */
+  private togetherWith(st: Study): string[] {
+    const off = new Set(st.suppressed ?? []), films = new Set(st.supports.filter(s => s.type === "conv" && s.flow && !off.has(s.id)).map(s => s.flow!));
+    return (this.host.doc()?.studies ?? []).filter(f => f.kind === "flow" && films.has(f.id) && f.flow?.heat?.on && f.flow.heat.walls === "thermal" && f.flow.heat.from === st.id).map(f => f.id);
+  }
+  /**
+   * FR-FCPL-002, Solve together: the flow studies (walls at this study's temperatures) and this thermal study
+   * (films from them) in turn, until the hottest point moves less than `TOGETHER_TOL` K, at most `TOGETHER_ROUNDS` rounds.
+   */
+  private async solveTogether(doc: SimDoc, st: Study, flows: string[]) {
+    const rec = { flows, tops: [] as number[], settled: false };
+    this.together.set(st.id, rec);
+    let real = 0;
+    for (let i = 0; i < TOGETHER_ROUNDS; i++) {
+      const lead = `${t("Round {i} of up to {n}", { i: i + 1, n: TOGETHER_ROUNDS })}: `;
+      if (i > 0 || this.thermalSurface(st.id)) {
+        for (const f of flows) {
+          const why = await this.flow.solveFor(f, lead);
+          if (why) { const name = (doc.studies ?? []).find(x => x.id === f)?.name ?? ""; this.error = null; toast(`${name}: ${why}`, "error"); this.renderAll(); return; }
+        }
+        real++;
+      } else this.guessFilms = true;
+      this.lead = lead;
+      try { await this.solveThermal(doc, st); } finally { this.guessFilms = false; this.lead = ""; }
+      const r = this.res as Results | null, top = r?.study === st.id ? r.passes.at(-1)?.thermal?.max : undefined;
+      if (this.error || top === undefined) return;
+      rec.tops.push(top);
+      // a round counts once its films came from a flow solve (the guess of a first round does not)
+      if (real > 1 && Math.abs(top - rec.tops[rec.tops.length - 2]) < TOGETHER_TOL) { rec.settled = true; break; }
+    }
+    this.renderAll();
   }
 
   /** A thermal study's solve (FRS-thermal TH2): the part's temperatures from its heat sources and cooling. */
@@ -2023,6 +2079,7 @@ export class SimController {
       this.errorIn = "";
       if (res.cases) { this.caseSel = res.cases.length > 1 ? -1 : 0; this.hot = null; this.applyCase(); if ((this.res as Results | null) === res) this.showPlot(); }
       done = true;
+      { const lp = res.passes.at(-1); if (lp?.vm?.length && !res.cases) this.surfaces.set(st.id, { pos: res.mesh.pos, t: Float32Array.from(lp.vm) }); }
       if ((this.res as Results | null) === res) { this.solved = res; this.running = false; this.capsSoon(); this.syncPath(); }
       const keep: Kept = { passes: res.tr ? [...res.passes.slice(0, -1), res.tr] : res.cases ? res.cases.at(-1)!.passes : res.passes, ids: res.ids, ...(res.xids ? { xids: res.xids } : {}), ...(res.heatsinks ? { heatsinks: res.heatsinks } : {}), ms: res.ms, mesh: res.mesh, ...(res.comps ? { comps: res.comps } : {}), ...(res.off ? { off: res.off } : {}), ...(res.bodyMats ? { bodyMats: res.bodyMats } : {}), ...(res.cases ? { cases: res.cases.map(c => ({ id: c.id, name: c.name, passes: c.passes })) } : {}) };
       this.keep(doc, st, key, keep);
@@ -5408,8 +5465,20 @@ export class SimController {
     });
     if (T.flows.length > 1) html += `<dt>${esc(t("Heat taken away in total"))}</dt><dd data-v="heatout">${sig(out)} W</dd>`;
     if (off != null) html += `<dt title="${esc(t("How far the heat taken away is from the heat put in, as a share of it"))}">${esc(t("Out of balance"))}</dt><dd data-v="balance"${off > 1 ? ' class="sim-low"' : ""}>${pct(off).replace("<", "&lt;")} %</dd>`;
-    html += `</dl>${this.compareHtml()}${this.mapHtml()}<div class="sim-probebar"><button class="btn small" data-a="balcsv" title="${esc(t("Save the heat balance (heat put in, taken away by each item, contacts and components) as a CSV file"))}">${esc(t("Export heat balance CSV"))}</button></div>` + this.exchangeHtml(r, last) + this.thermalCompsHtml(r, last) + this.heatPathsHtml();
+    html += `</dl>${this.togetherHtml(r)}${this.compareHtml()}${this.mapHtml()}<div class="sim-probebar"><button class="btn small" data-a="balcsv" title="${esc(t("Save the heat balance (heat put in, taken away by each item, contacts and components) as a CSV file"))}">${esc(t("Export heat balance CSV"))}</button></div>` + this.exchangeHtml(r, last) + this.thermalCompsHtml(r, last) + this.heatPathsHtml();
     return html + this.thermalHotHtml() + this.thermalPassesHtml(r, last);
+  }
+
+  /** FR-FCPL-002: how solving together with flow studies went (rounds, the hottest point after each, settled or not). */
+  private togetherHtml(r: Results): string {
+    const rec = this.together.get(r.study);
+    if (!rec || !rec.tops.length) return "";
+    const names = rec.flows.map(f => this.host.doc()?.studies?.find(x => x.id === f)?.name ?? "").filter(Boolean).join(", ");
+    const tops = rec.tops.map(v => `${sig(v)} °C`).join(" → ");
+    const text = rec.settled
+      ? t("Solved together with {flows} in {n} rounds: the hottest point settled.", { flows: names, n: rec.tops.length })
+      : t("Solved together with {flows} in {n} rounds: the hottest point still moved more than {tol} K. Solve again to go on.", { flows: names, n: rec.tops.length, tol: TOGETHER_TOL });
+    return `<p class="${rec.settled ? "sim-note muted" : "sim-warn"}" data-v="together" title="${esc(t("Hottest point after each round"))}: ${esc(tops)}">${esc(text)}</p>`;
   }
 
   /** Whether the study summary card is folded to one line (kept in localStorage). */

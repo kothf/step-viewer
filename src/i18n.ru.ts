@@ -7068,4 +7068,12 @@ export const RU: Record<string, string> = {
   "Click the centre, then a corner, or type the width and height": "Щёлкните центр, затем угол, или введите ширину и высоту",
   "Click the centre, then a point on the circle, or type the diameter": "Щёлкните центр, затем точку на окружности, или введите диаметр",
   "Click points, or type a length and an angle after the first; double-click or Esc ends the chain": "Щёлкайте точки или после первой введите длину и угол; двойной щелчок или Esc завершает цепочку",
+  "From a thermal study": "Из теплового расчёта",
+  "Pick a thermal study": "Выберите тепловой расчёт",
+  "Each wall at the temperature that study finds for it. Give its convection the film from this flow study: its Solve then runs both in turn until the temperatures settle.": "Каждая стенка с температурой, которую для неё находит этот расчёт. Задайте его конвекции коэффициент из этого расчёта потока: тогда его «Рассчитать» решает оба по очереди, пока температуры не устоятся.",
+  "Solve thermal study {name} first: the walls take the temperatures it finds. Its Solve runs both studies in turn.": "Сначала рассчитайте тепловой расчёт {name}: стенки берут найденные им температуры. Его «Рассчитать» решает оба расчёта по очереди.",
+  "Round {i} of up to {n}": "Круг {i} из не более {n}",
+  "Solved together with {flows} in {n} rounds: the hottest point settled.": "Рассчитано вместе с {flows}, кругов: {n}. Самая горячая точка устоялась.",
+  "Solved together with {flows} in {n} rounds: the hottest point still moved more than {tol} K. Solve again to go on.": "Рассчитано вместе с {flows}, кругов: {n}. Самая горячая точка ещё сдвигалась больше чем на {tol} K. Рассчитайте снова, чтобы продолжить.",
+  "Hottest point after each round": "Самая горячая точка после каждого круга",
 };

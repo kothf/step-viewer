@@ -78,3 +78,32 @@ test("thermal sink with a per-point air temperature: the face sits at that air p
   const c = solve([30, 50]);
   assert.ok(c.temp(40, 2, 8) > c.temp(40, 8, 2) && Math.abs(c.flows[0].out - q * 100) < 1e-8);
 });
+
+/** The bore as a thermal plot mesh would give it (mm), temperature `T(z mm)` per point. */
+function boreField(T: (z: number) => number) {
+  const pos: number[] = [], t: number[] = [];
+  for (let j = 0; j <= 40; j++) for (let i = 0; i < 48; i++) {
+    const a = 2 * Math.PI * i / 48, z = j * L / 40;
+    pos.push(r * Math.cos(a), r * Math.sin(a), z); t.push(T(z));
+  }
+  return { kind: "field" as const, pos: Float32Array.from(pos), t: Float32Array.from(t) };
+}
+
+test("solve together (FR-FCPL-002): walls from a thermal field held at one temperature act as a set temperature", () => {
+  const plain = runFlow({ ...base, heat: { cp, k, inlet: 20, walls: { kind: "temp", T: 60 } } }, () => {});
+  const field = runFlow({ ...base, heat: { cp, k, inlet: 20, walls: boreField(() => 60) } }, () => {});
+  assert.ok(plain.heat && field.heat);
+  console.log(`field walls: ${field.heat.walls.toFixed(4)} W, set temperature ${plain.heat.walls.toFixed(4)} W`);
+  assert.ok(Math.abs(field.heat.walls / plain.heat.walls - 1) < 1e-6, `${field.heat.walls} vs ${plain.heat.walls}`);
+});
+
+test("solve together (FR-FCPL-002): each wall takes the thermal temperature next to it", () => {
+  const all = runFlow({ ...base, heat: { cp, k, inlet: 20, walls: boreField(() => 60) } }, () => {});
+  const half = runFlow({ ...base, heat: { cp, k, inlet: 20, walls: boreField(z => (z > L / 2 ? 60 : 20)) } }, () => {});
+  const low = runFlow({ ...base, heat: { cp, k, inlet: 20, walls: boreField(z => (z < L / 2 ? 60 : 20)) } }, () => {});
+  assert.ok(all.heat && half.heat && low.heat);
+  console.log(`walls warm everywhere ${all.heat.walls.toFixed(3)} W, at the inlet half ${half.heat.walls.toFixed(3)} W, at the outlet half ${low.heat.walls.toFixed(3)} W`);
+  assert.ok(half.heat.walls > 0 && low.heat.walls > 0 && half.heat.walls < all.heat.walls && low.heat.walls < all.heat.walls);
+  // heat is linear in the wall's rise over the inlet: the two halves add up to the whole (up to the walls at the join)
+  assert.ok(Math.abs((half.heat.walls + low.heat.walls) / all.heat.walls - 1) < 0.05, `${half.heat.walls} + ${low.heat.walls} vs ${all.heat.walls}`);
+});
