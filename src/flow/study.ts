@@ -223,6 +223,8 @@ export interface FlowHeatSetup {
   down?: AxisDir;
   /** Walls with a condition of their own on picked faces (FR-FBC-022); `walls` is then for the other walls. */
   items?: FlowWallItem[];
+  /** Made by From thermal study… (FR-FHT-005): once the region closes, the thermal study `from` takes this flow's film on the faces the fluid touches (then dropped). */
+  link?: boolean;
 }
 /** What a wall item does: held at a temperature, a heat in all, a heat per area, or insulated. */
 export type WallItemKind = "temp" | "power" | "flux" | "none";
