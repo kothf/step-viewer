@@ -34,6 +34,13 @@ export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShap
   const hd = (sym: string, val: number, at: number) => dims.push({ sym, val, axis: "h", a: -val / 2, b: val / 2, at });
   const vd = (sym: string, val: number, a: number, b: number, at: number) => dims.push({ sym, val, axis: "v", a, b, at });
   const d = r.d;
+  if (info.group === "Fans" && r.bw) {
+    // Radial blower seen from the side: the body, the inlet through the top.
+    const a = d, t = r.ft!, w = r.bt!;
+    s.push({ t: "box", x: a, y: a, z0: 0, z1: t }, { t: "rev", pts: rect(0, r.D! / 2, t - w, t), neg: true });
+    hd("A", a, 0); hd("D", r.D!, t); vd("T", t, 0, t, a / 2 * 1.15);
+    return { solids: s, dims };
+  }
   if (info.group === "Fans") {
     const a = d, t = r.ft!;
     s.push({ t: "box", x: a, y: a, z0: 0, z1: t }, { t: "rev", pts: rect(0, r.D! / 2, 0, t), neg: true }, { t: "rev", pts: rect(0, r.dc! / 2, 0, t) });

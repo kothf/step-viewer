@@ -9,7 +9,7 @@ import { newPart } from "../model/doc";
 import { activate, captureState } from "../model/configs";
 import { refreshExprs } from "../model/params";
 import type { ExtrudeFeature, Feature, GlobalVar, Num, PartDoc, SketchFeature, SkDim, SkEnt, SkRel } from "../model/types";
-import { FANS, FAN_SIZES, fanById, fanFrame } from "../flow/fans";
+import { BLOWER_SIZES, FANS, FAN_SIZES, blowerFrame, fanById, fanFrame } from "../flow/fans";
 import { findMaterial, toRef } from "../tools/materials";
 
 export type FastenerKind = "iso4762" | "iso4017" | "iso4014" | "iso7380" | "iso10642" | "iso4026"
@@ -17,7 +17,9 @@ export type FastenerKind = "iso4762" | "iso4017" | "iso4014" | "iso7380" | "iso1
   | "iso2338" | "iso8752" | "din6885" | "bearing" | "bearingf" | "thrust" | "linear" | "needle" | "standoff" | "standoffm" | "spacer" | "din127" | "din471" | "din472"
   | "b183" | "b1821" | "b1822" | "b1822m" | "b1822w"
   /** Axial fans by frame side (mm): `fan40`, `fan120`, … (rows = models, see flow/fans.ts). */
-  | `fan${number}`;
+  | `fan${number}`
+  /** Radial blowers by body side (mm): `blower51`. */
+  | `blower${number}`;
 
 /**
  * Per size: d nominal (pin Ø, key width, bearing bore), dk head Ø, k head height, s key (hex socket or
@@ -34,6 +36,8 @@ interface Row {
   p?: number;
   /** Fans (d = frame side, D = bore, dc = hub Ø): frame thickness, mounting hole pitch and Ø. */
   ft?: number; fp?: number; fh?: number;
+  /** Radial blowers (d = body side, D = inlet Ø, ft = thickness): outlet width and height, wall. */
+  bw?: number; bh?: number; bt?: number;
 }
 
 /** ISO 261 coarse pitches by nominal Ø (the thread drawn on screws and nuts). */
@@ -272,12 +276,19 @@ export const FASTENERS: FastenerInfo[] = [
   { kind: "thrust", label: "Thrust ball bearing (ISO 104)", name: "Thrust ball bearing", group: "Bearings", seat: "flush", screw: false, table: TTHRUST, fit: "D" },
   // Axial fans: frame on z = 0 to its thickness, axis on Z; the air blows towards +Z.
   ...FAN_SIZES.map((sz): FastenerInfo => ({ kind: `fan${sz}`, label: `Axial fan, ${sz} mm frame`, name: `Fan ${sz} mm`, group: "Fans", seat: "under", screw: false, table: fanTable(sz) })),
+  // Radial blowers: body on z = 0 to its thickness, inlet on top (+Z), outlet on the +X side.
+  ...BLOWER_SIZES.map((sz): FastenerInfo => ({ kind: `blower${sz}`, label: `Radial blower, ${sz} mm`, name: `Blower ${sz} mm`, group: "Fans", seat: "under", screw: false, table: blowerTable(sz) })),
 ];
 
 /** The fans of one frame side as toolbox rows, keyed by maker and model. */
 function fanTable(size: number): Record<string, Row> {
   const g = fanFrame(size);
-  return Object.fromEntries(FANS.filter(f => f.size === size).map(f => [f.id, { d: size, D: g.bore, dc: g.hub, ft: f.thick, fp: g.pitch, fh: g.hole }]));
+  return Object.fromEntries(FANS.filter(f => f.size === size && !f.kind).map(f => [f.id, { d: size, D: g.bore, dc: g.hub, ft: f.thick, fp: g.pitch, fh: g.hole }]));
+}
+/** The radial blowers of one body side as toolbox rows. */
+function blowerTable(size: number): Record<string, Row> {
+  const g = blowerFrame(size);
+  return Object.fromEntries(FANS.filter(f => f.size === size && f.kind === "blower").map(f => [f.id, { d: size, D: g.inlet, ft: f.thick, bw: g.outW, bh: g.outH, bt: g.wall }]));
 }
 /** Proof stress (0.2 % proof for the stainless classes), MPa, by property class (ISO 898-1, ISO 3506-1). */
 export const PROPERTY_CLASSES: Record<string, number> = { "4.6": 225, "5.8": 380, "8.8": 580, "10.9": 830, "12.9": 970, "A2-70": 450, "A4-80": 600 };
@@ -456,7 +467,7 @@ export function detailRow(std: FastenerKind, row: Row, L: number): Row {
 
 const VAR_NAMES: Record<keyof Row | "L", string> = {
   ch: "Chamfer", hc: "HeadChamfer", tl: "ThreadL", td: "ThreadDia", si: "ShieldIn", so: "ShieldOut", sd: "ShieldDepth",
-  ls: "StudL", bd: "ThreadDepth", g: "Gap", p: "Pitch", ft: "FrameT", fp: "HolePitch", fh: "MountHole",
+  ls: "StudL", bd: "ThreadDepth", g: "Gap", p: "Pitch", ft: "FrameT", fp: "HolePitch", fh: "MountHole", bw: "OutletW", bh: "OutletH", bt: "Wall",
   d: "Dia", dk: "HeadDia", k: "HeadH", s: "Key", t: "KeyDepth", m: "NutH", d1: "HoleDia", d2: "OuterDia", h: "WasherH", L: "Length",
   dc: "CollarDia", c: "CollarH", b: "KeyW", hk: "KeyH", D: "OutsideDia", B: "Width", lmin: "MinLength", lmax: "MaxLength",
 };
@@ -501,6 +512,14 @@ function rectangle(sk: SketchFeature, vx: string, x: number, vy: string, y: numb
     { id: "dy", name: `D2@${sk.name}`, t: "vdistance", e: ["r1", "r2"], val: { v: y, expr: vy } });
 }
 const num = (v: number, expr: string) => ({ v, expr });
+
+/** A blower's outlet seen from above: from the body's middle out past its +X side (`side` / 2 + 1), `w` wide, centred on Y. */
+function outletRect(sk: SketchFeature, side: number, w: number) {
+  const c = [[0, -w / 2], [side / 2 + 1, -w / 2], [side / 2 + 1, w / 2], [0, w / 2]];
+  c.forEach(([px, py], i) => sk.ents.push({ id: `r${i}`, t: "point", x: px, y: py }));
+  for (let i = 0; i < 4; i++) sk.ents.push({ id: `rl${i}`, t: "line", a: `r${i}`, b: `r${(i + 1) % 4}` });
+  sk.rels.push({ id: "h0", t: "horizontal", e: ["rl0"] }, { id: "v1", t: "vertical", e: ["rl1"] }, { id: "h2", t: "horizontal", e: ["rl2"] }, { id: "v3", t: "vertical", e: ["rl3"] });
+}
 
 /** Four circles of Ø `hole` on the corners of a square of side `pitch` centred on the origin (fan mounting holes). */
 function holes4(sk: SketchFeature, vp: string, pitch: number, vh: string, hole: number) {
@@ -721,6 +740,19 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
       feats.push(s3, ext("e3", "Stud", "s3", "ls", { flip: true }));
       used.push("bd", "ls");
     }
+  } else if (info.group === "Fans" && row.bw) {
+    // Radial blower: the body, the scroll hollowed out of it (a wall left all round), the inlet through the
+    // top and the outlet through the +X side.
+    const t = row.ft!, w = row.bt!, cav = row.d - 2 * w;
+    const s1 = sketch("s1", "Sketch1"); rectangle(s1, v("d"), row.d, v("d"), row.d);
+    const s2 = sketch("s2", "Sketch2"); circle(s2, `${v("d")} - 2 * ${v("bt")}`, cav);
+    const s3 = sketch("s3", "Sketch3"); circle(s3, v("D"), row.D!);
+    const s4 = sketch("s4", "Sketch4"); outletRect(s4, row.d, row.bw!);
+    feats.push(s1, ext("e1", "Body", "s1", "ft"),
+      s2, cut("e2", "Scroll", "s2", num(t - 2 * w, `${v("ft")} - 2 * ${v("bt")}`), num(t - w, `${v("ft")} - ${v("bt")}`)),
+      s3, cut("e3", "Inlet", "s3", num(w, v("bt")), num(t, v("ft"))),
+      s4, cut("e4", "Outlet", "s4", num(row.bh!, v("bh")), num(w + row.bh!, `${v("bt")} + ${v("bh")}`)));
+    used.push("d", "D", "ft", "bw", "bh", "bt");
   } else if (info.group === "Fans") {
     // Frame, the bore the blades turn in, the hub on four spokes at the outlet side, four mounting holes.
     const s1 = sketch("s1", "Sketch1"); rectangle(s1, v("d"), row.d, v("d"), row.d);

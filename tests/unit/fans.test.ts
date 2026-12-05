@@ -5,7 +5,7 @@ import { occ } from "./occ";
 import { Modeller } from "../../src/kernel/model";
 import { activate } from "../../src/model/configs";
 import { refreshExprs } from "../../src/model/params";
-import { FANS, FAN_SIZES, fanById, fanCurve, fanFrame } from "../../src/flow/fans";
+import { BLOWER_SIZES, FANS, FAN_SIZES, blowerFrame, fanById, fanCurve, fanFrame } from "../../src/flow/fans";
 import { fastenerPart, fastenerSizes, searchFasteners } from "../../src/asm/fasteners";
 import { fastenerShape, shapeSvg } from "../../src/asm/toolboxShape";
 import { openingCurve, setKind, useFan, type FlowOpening } from "../../src/flow/study";
@@ -15,7 +15,8 @@ const close = (a: number, b: number, tol = 1e-3) => assert.ok(Math.abs(a - b) <=
 
 test("fans: ratings in SI, ids unique, curves through the published ends", () => {
   assert.equal(new Set(FANS.map(f => f.id)).size, FANS.length);
-  assert.deepEqual(FAN_SIZES, [20, 25, 30, 40, 60, 80, 92, 120, 140]);
+  assert.deepEqual(FAN_SIZES, [20, 25, 30, 40, 60, 80, 92, 120, 140, 200]);
+  assert.deepEqual(BLOWER_SIZES, [51]);
   const a12 = fanById("Noctua NF-A12x25 PWM")!;
   close(a12.pressure, 2.34 * 9.80665, 1e-3);
   assert.equal(a12.flow, 102.1);
@@ -77,4 +78,31 @@ test("fans: Toolbox parts build, switch models and find by name", async () => {
   assert.ok(r.statuses.every(s => s.ok));
   const b = m.props(r.body!);
   assert.ok(b.volume > 0);
+});
+
+test("fans: DIY models and radial blowers", async () => {
+  const a4 = fanById("Noctua NF-A4x20 PWM")!;
+  assert.equal(a4.thick, 20); close(a4.pressure, 2.26 * 9.80665);
+  const bl = fanById("Delta BFB0512HH-F00")!;
+  assert.equal(bl.kind, "blower"); close(bl.pressure, 0.866 * 249.089); close(bl.flow, 4.6 * 1.699011);
+  // a blower holds its pressure longer than an axial fan of the same end points
+  const ax = fanCurve({ flow: bl.flow, pressure: bl.pressure }), bc = fanCurve(bl);
+  assert.ok(bc[5][1] > ax[5][1] * 1.3);
+  assert.ok(!searchFasteners("bfb0512").every(f => f.kind !== "blower51"));
+  assert.ok(fastenerSizes("blower51").includes("Sunon MF50151VX-1B00U-A99"));
+  assert.ok(!fastenerSizes("fan40").some(id => fanById(id)?.kind));
+  const m = new Modeller(await occ()), g = blowerFrame(51);
+  for (const id of fastenerSizes("blower51")) {
+    const pd = fastenerPart("blower51", id), r = m.evaluate(pd), f = fanById(id)!;
+    assert.ok(r.statuses.every(s => s.ok), `${id} ${JSON.stringify(r.statuses)}`);
+    const v = m.props(r.body!).volume, box = 51 * 51 * f.thick, cav = Math.PI * (51 - 2 * g.wall) ** 2 / 4 * (f.thick - 2 * g.wall);
+    // the box less the scroll, less a little for inlet and outlet
+    assert.ok(v < box - cav && v > box - cav - Math.PI * g.inlet ** 2 / 4 * g.wall - g.outW * g.outH * 26, `${id} ${v}`);
+    assert.equal(pd.props?.custom?.Model, f.model);
+    const svg = shapeSvg(fastenerShape("blower51", id), { w: 200, h: 120, dims: true });
+    assert.ok(svg.startsWith("<svg") && !svg.includes("NaN"));
+  }
+  const o: FlowOpening = { id: "o1", name: "Fan 1", type: "flow", face: "f", at: [0, 0, 0], value: 0 };
+  setKind(o, "fanout"); useFan(o, "Delta BFB0524HH-F00");
+  close(openingCurve(o)[5][1], 0.66 * o.value, 1e-2);
 });
