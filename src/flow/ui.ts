@@ -1517,21 +1517,21 @@ export class FlowUi {
     const shown = e.typed ?? shownOpening(d), bare = /^[-+\d.,eE\s]*$/.test(shown);
     const label = d.type === "flow" ? t("Flow rate") : d.type === "velocity" ? t("Velocity") : d.type === "fan" ? t("Highest pressure") : d.type === "vent" ? t("Open area") : t("Pressure");
     const range = d.type === "flow" ? t("With a unit if you like: 2 L/min, 0.5 m³/h, 10 CFM") : d.type === "velocity" ? t("Liquids usually 0.1 to 20 m/s, air 1 to 60 m/s. With a unit if you like: 30 km/h")
-      : d.type === "fan" ? t("The static pressure at no flow, from the fan's data sheet. With a unit if you like: 40 Pa, 4 mmH2O")
+      : d.type === "fan" ? t("At no flow, from the data sheet. With a unit if you like: 40 Pa, 4 mmH2O")
       : d.type === "vent" ? t("How much of the opening is open, in per cent: a perforated plate 30 to 60, a wire grille about 80. Or the loss coefficient itself: K 4")
       : t("Gauge pressure: 0 = open to the atmosphere. With a unit if you like: 2 kPa, 0.1 bar");
-    const shown2 = e.typed2 ?? shownFanFlow(d), bare2 = /^[-+\d.,eE\s]*$/.test(shown2), range2 = t("The flow at no pressure, from the fan's data sheet. With a unit if you like: 60 m³/h, 35 CFM");
+    const shown2 = e.typed2 ?? shownFanFlow(d), bare2 = /^[-+\d.,eE\s]*$/.test(shown2), range2 = t("At no pressure, from the data sheet. With a unit if you like: 60 m³/h, 35 CFM");
     const unit = d.type === "vent" ? (/^[\s\d.,]*$/.test(shown) ? "%" : "") : bare ? unitOf(d.type) : "";
     const lib = fanById(d.fan), fits = lid && lidRound(lid) ? this.fitSize(2 * lid.r) : 0;
-    const pick = d.type !== "fan" ? "" : `<label class="pm-field"><span>${esc(t("Fan model"))}</span><select data-k="ofanmodel"><option value="">${esc(t("Typed from a data sheet"))}</option>`
+    const pick = d.type !== "fan" ? "" : `<label class="pm-field pm-col"><span>${esc(t("Model"))}</span><select data-k="ofanmodel"${lib ? ` title="${esc(lib.id)}"` : ""}><option value="">${esc(t("Typed from a data sheet"))}</option>`
       + FAN_SIZES.map(sz => `<optgroup label="${esc(sz === fits ? t("{n} mm frame (fits this hole)", { n: sz }) : t("{n} mm frame", { n: sz }))}">`
         + FANS.filter(f => f.size === sz).map(f => `<option value="${esc(f.id)}"${f.id === d.fan ? " selected" : ""} translate="no">${esc(`${f.id} (${f.size}×${f.thick}, ${f.volt} V)`)}</option>`).join("") + `</optgroup>`).join("")
       + `</select></label>`
-      + (lib ? `<p class="sim-note muted" data-v="ofanmodelnote">${esc(t("{q} m³/h free flow, {p} Pa highest pressure, from {s}. Type a number below to go back to your own values.", { q: num(lib.flow, 3), p: num(lib.pressure, 3), s: lib.source }))}</p>`
-        : `<p class="sim-note muted">${esc(t("Pick a fan from the library, or type the two numbers from your fan's data sheet below."))}</p>`);
+      + (lib ? `<p class="sim-note muted" data-v="ofanmodelnote">${esc(t("Source: {s}. Type a number below to use your own.", { s: t(lib.source) }))}</p>`
+        : `<p class="sim-note muted">${esc(t("From the library, or type the two numbers of your data sheet below."))}</p>`);
     const fan = d.type !== "fan" ? "" : `<label class="pm-field"><span>${esc(t("Free flow"))}</span><span class="pm-in"><input type="text" data-k="ofan" value="${esc(shown2)}" title="${esc(range2)}" spellcheck="false" translate="no"${e.bad2 ? ` aria-invalid="true" aria-describedby="sim-ofan-err"` : ""} />${bare2 ? `<span class="muted">${esc(unitOf("flow"))}</span>` : ""}</span></label>`
       + (e.bad2 ? `<p class="sim-prob" id="sim-ofan-err" data-v="ofanbad" role="alert">${esc(e.bad2)}</p>` : `<p class="sim-note muted">${esc(range2)}</p>`)
-      + `<p class="sim-note muted" data-v="ofannote">${esc(lib ? t("The pressure is taken to fall from the highest to none along a typical axial fan curve through these two numbers: makers publish the curve only as a picture. The flow found is where that curve meets what the model resists with.") : t("Between the two numbers the fan's pressure is taken to fall in a straight line. The flow found is where that line meets what the model resists with."))}</p>`;
+      + `<p class="sim-note muted" data-v="ofannote">${esc(lib ? t("Between these two numbers it follows a typical axial curve (makers publish theirs only as a picture). The solve finds where it meets what the model resists with.") : t("Between the two numbers the fan's pressure is taken to fall in a straight line. The flow found is where that line meets what the model resists with."))}</p>`;
     const vent = d.type !== "vent" ? "" : `<p class="sim-note muted" data-v="oventk">${esc(t("Loss coefficient K = {k}: the flow loses K times its dynamic pressure, counted on the whole opening", { k: num(d.value, 3) }))}</p>`;
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Opening"))}</h3><span class="pm-okc"><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="name" value="${esc(d.name)}" spellcheck="false" translate="no" /></label>`
