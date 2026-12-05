@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Flow: a turbulent study's set-up finds each cell's wall distance much faster. In the desktop app the 548,000-cell pipe's first step took 36 s and now takes 4.5 s (Chrome: 5 s before, 5 s now); results are the same to the last digit.
 - Desktop app: settings, recent documents and the model cache start empty once after this update (the app's files now come from the computer itself, a new place for stored data). Files on disk are not touched.
 
+### Fixed
+- Thermal and structural studies on several threads could stop with "E-SIM-THREADS" in a later pass of a large model (the points a pass no longer needed were missing in the helper threads). Seen in the desktop app; results on one thread and on several are the same.
+
 ## [1.846.0] - 2026-12-05
 
 ### Added
