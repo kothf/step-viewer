@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.842.0] - 2026-12-05
+
+### Added
+
+- Structural studies: a new load, **Pressure from flow** (FL5, FR-FCPL-010), in the Loads menu. It takes the wall pressure of a solved flow study and puts it on every face the fluid touches: no faces to pick. The panel names the flow study and says whether its result is solved and fresh; a change to the flow makes the structural results out of date, and Solve asks for the flow study to be solved first. Checked against Lamé's thick tube and a linear pressure field (within 3 %). Limits: one way (the part's bending does not change the flow), pressure only (no wall friction), parts only, steady flow, and the flow must be solved in this session.
+
+### Fixed
+
+- Flow studies with a pressure opening at a high absolute value (for example 1 bar) no longer fail: the solver now works relative to the lowest opening pressure and adds it back to the results.
+
 ## [1.841.0] - 2026-12-05
 
 ### Added
@@ -5807,7 +5817,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.841.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.842.0...HEAD
+[1.842.0]: https://github.com/kothf/step-viewer/compare/v1.841.0...v1.842.0
 [1.841.0]: https://github.com/kothf/step-viewer/compare/v1.840.0...v1.841.0
 [1.840.0]: https://github.com/kothf/step-viewer/compare/v1.839.0...v1.840.0
 [1.839.0]: https://github.com/kothf/step-viewer/compare/v1.838.0...v1.839.0

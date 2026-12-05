@@ -183,10 +183,10 @@ export interface SurfaceValues { /** Pa per point; NaN where no fluid lies off t
  * Samples the wall pressure and the wall shear at points of the model's surface (`pos`, metres; `nrm` = unit normals
  * out of the solid). Each point is moved a little into the fluid along its normal until it lies in a fluid cell; the
  * pressure is that cell's carried back to the point, the shear the viscosity times the cell's velocity along the wall
- * over its distance from the wall. A point below the fluid's box (the half a symmetry plane left out) reads its mirror
- * image.
+ * over its distance from the wall. With `mirror`, a point below the fluid's box (the half a symmetry plane left out)
+ * reads its mirror image; without it (internal flow, loads on the part) such a point gets no value.
  */
-export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLike<number>): SurfaceValues {
+export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLike<number>, mirror = true): SurfaceValues {
   const m = f.mesh, n = Math.floor(pos.length / 3), p = new Float32Array(n).fill(NaN), tau = new Float32Array(n).fill(NaN), yp = new Float32Array(n).fill(NaN), mu = f.mu ?? 0, rho = f.rho ?? 0;
   let hmin = Infinity;
   for (let i = 0; i < 3 * m.nc; i++) if (m.cs[i] < hmin) hmin = m.cs[i];
@@ -209,12 +209,14 @@ export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLi
   for (let i = 0; i < n; i++) {
     for (let a = 0; a < 3; a++) {
       x[a] = pos[3 * i + a]; nn[a] = nrm[3 * i + a];
-      if (x[a] < f.box.lo[a] - 1e-9) { x[a] = 2 * f.box.lo[a] - x[a]; nn[a] = -nn[a]; }
+      if (mirror && x[a] < f.box.lo[a] - 1e-9) { x[a] = 2 * f.box.lo[a] - x[a]; nn[a] = -nn[a]; }
     }
     let c = -1;
     // the cell the point lies in, wall or not: a cell over an edge of the model has one flat wall, and a point of the surface may lie behind it
     for (const k of steps) { c = cellAt(m, x[0] + k * hmin * nn[0], x[1] + k * hmin * nn[1], x[2] + k * hmin * nn[2]); if (c >= 0) break; }
     if (c < 0) continue;
+    // a load on the part: the fluid must lie in front of the face (an end face beside an opening shares a cut cell with the bore)
+    if (!mirror && (m.fluidC[3 * c] - x[0]) * nn[0] + (m.fluidC[3 * c + 1] - x[1]) * nn[1] + (m.fluidC[3 * c + 2] - x[2]) * nn[2] <= 0) continue;
     let pv: number, t: number, y: number;
     if (m.wallA[c] > 0) {
       // a cell with a wall: its wall's values blended with the neighbouring walls' by distance, so the colours do not step from cell to cell

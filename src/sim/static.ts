@@ -16,6 +16,7 @@ import { printFace, printFaces, printRules, type PrintRules } from "./printRules
 import type { PrintField } from "./print";
 import { kernel, parallelFor, sharedF64, sharedI32, worthSharing, type ParJob } from "./threads";
 import { faceBlock, measureBlock, volumeBlock } from "./simwasm";
+import { PointGrid } from "../thermal/nearest";
 
 export interface Material {
   /** Young's modulus, MPa. */
@@ -54,6 +55,14 @@ export interface Support {
   points?: ArrayLike<number>;
 }
 
+/** A grid cell for a field's samples: about their mean spacing over the box (sampled surfaces are two-dimensional). */
+function fieldCell(pos: ArrayLike<number>): number {
+  const n = Math.floor(pos.length / 3), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) { const v = pos[3 * i + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
+  const d = [0, 1, 2].map(a => Math.max(0, hi[a] - lo[a])).sort((a, b) => b - a);
+  return Math.max(1e-3, Math.sqrt((d[0] * d[1] || d[0] * d[0]) / Math.max(1, n)) * 2);
+}
+
 export interface Load {
   tris: ArrayLike<number>;
   /** Total force, N, shared over the faces by area (uniform traction). */
@@ -84,6 +93,11 @@ export interface Load {
    * on the fluid's surface, measured along the unit `down`; nothing above the surface.
    */
   hydro?: { p: ArrayLike<number>; down: ArrayLike<number>; gamma: number };
+  /**
+   * Pressure from a flow (FR-FCPL-010): sample points `pos` (mm, x, y, z each) with the pressure there `p` (MPa,
+   * pushing against the outward normal); each quadrature point takes the nearest sample's. NaN = no fluid there.
+   */
+  field?: { pos: ArrayLike<number>; p: ArrayLike<number>; cell?: number; reach?: number };
 }
 
 /**
@@ -1572,7 +1586,11 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     const mo = L.moment ? momentField(tris, L.moment) : null;
     const t = [0, 0, 0];
     // torque and bearing loads are scaled so their totals are the given ones on this quadrature
-    const tq = L.torque, bf = L.bearing, hy = L.hydro;
+    const tq = L.torque, bf = L.bearing, hy = L.hydro, fd = L.field;
+    const fc = fd ? fd.cell ?? fieldCell(fd.pos) : 0;
+    const fg = fd ? new PointGrid(fd.pos, Uint32Array.from({ length: fd.p.length }, (_, i) => i), fc) : null;
+    // a point with no sample this near takes no pressure (else the ring search on a sparse face runs far)
+    const fr = fd ? fd.reach ?? 8 * fc : 0;
     let tqK = 0, bfK = 0;
     const bd = bf ? Math.hypot(bf[0], bf[1], bf[2]) : 0;
     if (tq || bd > 0) {
@@ -1607,6 +1625,10 @@ export function solveStatic(pb: StaticProblem): StaticResult {
       if (mo) {
         const rx = x - mo.c[0], ry = y - mo.c[1], rz = z - mo.c[2], o = mo.w;
         t[0] += o[1] * rz - o[2] * ry; t[1] += o[2] * rx - o[0] * rz; t[2] += o[0] * ry - o[1] * rx;
+      }
+      if (fg) {
+        const i = fg.nearest(x, y, z, fr), q = i >= 0 ? fd!.p[i] : NaN;
+        if (q === q) { t[0] -= q * nrm[0]; t[1] -= q * nrm[1]; t[2] -= q * nrm[2]; }
       }
       add(applied, x, y, z, w * t[0], w * t[1], w * t[2]);
       for (let a = 0; a < nbs[e]; a++) for (let c = 0; c < 3; c++) f[off[e] + 3 * a + c] += w * bas.v[a] * t[c];

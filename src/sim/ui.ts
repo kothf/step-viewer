@@ -61,6 +61,7 @@ import { thermalSummary, type ThermalSummary } from "./summary";
 import { BOARD_RC, SERIES_COLORS, componentSeries, exprIssue, parseProfile, profileText, timeChartSvg, timeText as timeIn, timeToReach, transientCsv, type PowerProfile } from "./transient";
 import { fluxArrows } from "./arrows";
 import { parseKTable, kTableText, ktFactors, type KTable } from "./ktable";
+import { filmPieces, pieceSamples, pressureField } from "./flowLoad";
 import { keepsSplit, DEFAULT_CHASSIS_RTH, DEFAULT_GAP, DEFAULT_AIR_SPAN, DEFAULT_MODES, DEFAULT_REF, GRAVITY, LOAD_LABEL, MAX_MODES, MAX_REFINE, MODAL_PASSES, ON_TYPES, REFINE_LABEL, SUPPORT_LABEL, WELD_LABEL, SPOT_LABEL, DEFAULT_SPOT, DEFAULT_GLUE, glueStiffness, DEFAULT_THROAT, CONNECTOR_LABEL, MASS_LABEL, DEFAULT_SPRING, extrasOf, type StudyWeld, type StudyConnector, type StudyMass, type StudyExtra, caseStudy, compOf, offComps, itemName, newCase, newStudy, nextId, pickCount, type LoadType, type PlotKind, type Study, type StudyKind, type StudyComp, type StudyLoad, type StudyRefine, type StudySupport, type SupportType } from "./types";
 
 /** Hours to two significant figures (capacitor life). */
@@ -142,27 +143,6 @@ const THERMAL_ANG = 0.2;
 /** Solving a thermal study together with flow studies (FR-FCPL-002): at most this many rounds, done when the hottest point moves less than this, K; the first round's film when no flow result exists yet, W/(m²·K). */
 /** Solve together stops once the hottest point moves less than `TOGETHER_SHARE` of the part's spread (at most `TOGETHER_TOL` K, at least `TOGETHER_MIN` K): a part only a few kelvin over the water needs the finer step, or the flow's wall heat lags the part's by a fifth. */
 const TOGETHER_ROUNDS = 8, TOGETHER_TOL = 0.5, TOGETHER_SHARE = 0.02, TOGETHER_MIN = 0.02, GUESS_FILM = 10;
-/** Triangles a film is read on: cut along their longest side until no side is over 1/`FILM_PIECES` of the set's box (at most `FILM_PIECES_MAX` triangles). */
-const FILM_PIECES = 50, FILM_PIECES_MAX = 120_000;
-export function filmPieces(t: ArrayLike<number>): Float64Array {
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < t.length; i++) { const a = i % 3; if (t[i] < lo[a]) lo[a] = t[i]; if (t[i] > hi[a]) hi[a] = t[i]; }
-  const lim = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / FILM_PIECES, l2 = lim * lim;
-  const out: number[] = [], todo: number[][] = [];
-  for (let i = 0; i + 9 <= t.length; i += 9) todo.push(Array.from({ length: 9 }, (_, j) => t[i + j]));
-  let count = todo.length;
-  while (todo.length) {
-    const q = todo.pop()!;
-    const d = (a: number, b: number) => (q[3 * a] - q[3 * b]) ** 2 + (q[3 * a + 1] - q[3 * b + 1]) ** 2 + (q[3 * a + 2] - q[3 * b + 2]) ** 2;
-    const e = [d(0, 1), d(1, 2), d(2, 0)], k = e[0] >= e[1] && e[0] >= e[2] ? 0 : e[1] >= e[2] ? 1 : 2;
-    if (e[k] <= l2 || count >= FILM_PIECES_MAX) { out.push(...q); continue; }
-    const a = k, b = (k + 1) % 3, c = (k + 2) % 3, m = [0, 1, 2].map(j => (q[3 * a + j] + q[3 * b + j]) / 2), P = (v: number) => q.slice(3 * v, 3 * v + 3);
-    // both halves keep the winding: (a, m, c) and (m, b, c)
-    const h1 = [...P(a), ...m, ...P(c)], h2 = [...m, ...P(b), ...P(c)];
-    todo.push(h1, h2); count++;
-  }
-  return Float64Array.from(out);
-}
 const AUTO_DELAY = 700;
 
 /**
@@ -186,11 +166,11 @@ const timeText = (s: number) => timeIn(s, { s: t("s"), min: t("min"), h: t("h") 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const SUPPORTS: SupportType[] = ["fixed", "sliding", "hinge", "dirs", "elastic", "disp"];
-const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "remote", "hydro", "gravity", "centrifugal", "temperature"];
+const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "remote", "hydro", "gravity", "centrifugal", "temperature", "flowp"];
 /** Commands of a bar group that sit in its ▾ menu (FLY_TITLE names the menu). */
-const MORE: Record<"sup" | "load" | "cool", string[]> = { sup: ["dirs", "elastic", "disp"], load: ["torque", "bearing", "remote", "hydro", "centrifugal", "temperature"], cool: ["radx", "chassis", "insul"] };
+const MORE: Record<"sup" | "load" | "cool", string[]> = { sup: ["dirs", "elastic", "disp"], load: ["torque", "bearing", "remote", "hydro", "centrifugal", "temperature", "flowp"], cool: ["radx", "chassis", "insul"] };
 const FLY_TITLE: Record<string, string> = { sup: "More supports", load: "More loads", cool: "More cooling conditions" };
-const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", fromthermal: "℃", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", air: "◌", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
+const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", fromthermal: "℃", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", air: "◌", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ", flowp: "⤋" };
 /** A forced air condition's speed, m/s (from the fan when it has one). */
 const forcedSpeed = (f: ForcedAir) => (f.fan ? fanSpeed(f.fan.q, f.fan.a) : f.speed);
 /** The flow direction's label (+X…−Z), or the nearest. */
@@ -202,6 +182,7 @@ const flowLabel = (d: ArrayLike<number>) => {
 
 const TIP: Record<string, string> = {
   temperature: "Temperature: the part expands as it warms, uniformly or as a thermal study found; held, it is stressed",
+  flowp: "Pressure from flow: the faces the fluid touches take the pressure a flow study found",
   fixed: "Fixed support: the faces cannot move",
   sliding: "Sliding support: the faces slide in their own plane but cannot move across it",
   hinge: "Hinge: cylindrical faces turn about their axis",
@@ -740,6 +721,9 @@ export class SimController {
     // a film taken from a flow study (FR-FCPL-001): its solve counts, so a new flow result makes these results stale
     const films = st.kind === "thermal" ? st.supports.filter(x => x.type === "conv" && x.flow && !(st.suppressed ?? []).includes(x.id)).map(x => [x.id, this.flow.filmKey(x.flow!)]) : [];
     if (films.length) parts.push(["films", films]);
+    // pressure from a flow study (FR-FCPL-010): its solve counts too
+    const fps = st.kind === "static" ? st.loads.filter(l => l.type === "flowp" && l.from && !(st.suppressed ?? []).includes(l.id)).map(l => [l.id, this.flow.pressureKey(l.from!)]) : [];
+    if (fps.length) parts.push(["flowp", fps]);
     if (st.kind === "modal") parts.push("modal");
     else if (st.kind === "thermal") parts.push(this.powerCases(st).length ? ["thermal", st.cases!.map(c => [c.id, c.off])] : "thermal");
     else if (st.cases?.length) parts.push(st.cases.map(c => [c.id, c.off]));
@@ -884,7 +868,7 @@ export class SimController {
       studyName: this.study()?.name ?? null, items: [...(this.study()?.supports ?? []), ...(this.study()?.loads ?? [])].map(i => ({ type: i.type, name: i.name ?? "", faces: i.faces.map(f => f.name), at: i.faces.map(f => f.hint ?? null), flow: (i as { flow?: string }).flow ?? null, temp: (i as { temp?: number }).temp ?? null, value: (i as { value?: { v: number } }).value?.v ?? null })),
       print: this.printState(), together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
       passes: this.res?.passes.map(p => ({ p: p.p, raised: p.raised ?? null, cells: p.cells, dofs: p.dofs, energy: p.energy, change: p.change, ms: p.ms, memory: p.memory ?? null })) ?? [], errors: last?.errors ?? [], capped: last?.capped ?? null, auto: !!this.study()?.auto, autoRuns: this.autoRuns,
-      maxU: last?.maxU ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running,
+      maxU: last?.maxU ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running, flowp: this.flowpInfo,
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
       plot: { ...this.plot, arrows: this.arrows, shown: !!this.saved, range: this.range, scale: this.usedScale, points: (this.res?.mesh.pos.length ?? 0) / 3 }, marks: this.marks.children.length,
       probing: this.probing, probes: this.probes.map(p => this.probeValue(p)), probeAt: this.study()?.probes ?? [], probeCsv: this.probeTable(), report: this.lastReport, cached: !!this.res?.cached, cacheHits: this.cacheHits, fromFile: !!this.res?.fromFile, oldResults: !!this.res?.old, fileHits: this.fileHits, filesRead: this.filesRead, savedStudies: [...(this.files.get(this.host.doc()?.id ?? "")?.keys() ?? [])],
@@ -1254,6 +1238,11 @@ export class SimController {
     } else if ((LOADS as string[]).includes(c)) {
       if (st.kind === "modal") { toast(t("A modal study has no loads: it finds how the part vibrates on its own.")); return; }
       if (c === "temperature" && st.loads.some(l => l.type === "temperature")) { toast(t("A study takes one temperature load.")); return; }
+      if (c === "flowp") {
+        if (this.host.asm()) { toast(t("Pressure from a flow is for parts only, for now.")); return; }
+        if (!this.flow.pressureStudies().length) { toast(t("Make and solve a flow study of this part first: the pressure comes from its result.")); return; }
+        if (st.loads.some(l => l.type === "flowp")) { toast(t("A study takes one pressure from flow.")); return; }
+      }
       const type = c as LoadType;
       const d: StudyLoad = { id: nextId(st, "l"), name: itemName(st, type, t), type, faces: [] };
       if (type === "force") { d.normal = true; d.value = { v: 100 }; d.comp = [{ v: 0 }, { v: 0 }, { v: -100 }]; }
@@ -1264,6 +1253,7 @@ export class SimController {
       else if (type === "bearing") d.comp = [{ v: 0 }, { v: 0 }, { v: -1000 }];
       else if (type === "hydro") { d.value = { v: 1000 }; d.axis = "z"; d.level = 0; }
       else if (type === "temperature") { d.value = { v: 100 }; d.ref = DEFAULT_REF; const th = this.thermalStudies().at(-1); if (th) d.from = th.id; }
+      else if (type === "flowp") { const fl = this.flow.pressureStudies(), solved = fl.filter(x => this.flow.pressureKey(x.id)); d.from = (solved.at(-1) ?? fl.at(-1))!.id; }
       else if (type === "remote") { d.comp = [{ v: 0 }, { v: 0 }, { v: -100 }]; d.mom = [{ v: 0 }, { v: 0 }, { v: 0 }]; d.at = [0, 0, 0]; }
       else d.comp = [{ v: 0 }, { v: 0 }, { v: -GRAVITY }];
       this.edit = { kind: "load", isNew: true, draft: d };
@@ -1565,12 +1555,18 @@ export class SimController {
   }
 
   private unpicked(d: { type: string; body?: boolean; all?: boolean }): boolean {
-    return ((d.type === "heat" && !!d.body || d.type === "vheat") && !this.host.asm()) || d.type === "pkgheat" || d.type === "temperature" || ((d.type === "conv" || d.type === "rad") && !!d.all);
+    return ((d.type === "heat" && !!d.body || d.type === "vheat") && !this.host.asm()) || d.type === "pkgheat" || d.type === "temperature" || d.type === "flowp" || ((d.type === "conv" || d.type === "rad") && !!d.all);
   }
 
   /** The part's thermal studies (sources of a temperature load). */
   private thermalStudies(): Study[] {
     return (this.host.doc()?.studies ?? []).filter(x => x.kind === "thermal");
+  }
+
+  /** "from Flow 1" (the study's name stays as typed in a translated page). */
+  private flowpText(l: StudyLoad, html = false): string {
+    const name = this.flow.pressureStudies().find(x => x.id === l.from)?.name ?? "?";
+    return html ? esc(t("from {name}", { name: "\u0000" })).replace("\u0000", `<span translate="no">${esc(name)}</span>`) : t("from {name}", { name });
   }
 
   /** "120 °C, stress-free at 20 °C" or "from Thermal 1, stress-free at 20 °C". */
@@ -1801,6 +1797,8 @@ export class SimController {
         throw new Error(`${r.problem.problems[0].code}: ${r.problem.problems[0].id}`);
       }
       const problem = runs[0].problem;
+      // pressure from a flow study (FR-FCPL-010): the wall pressure at every piece of the part's surface, once per flow
+      await this.flowPressures(runs.map(r => r.problem));
       // a temperature field from a thermal study of the assembly: that study's bolted pairs, found now
       { const from = !modal && asm ? st.loads.find(l => l.type === "temperature" && l.from && !(st.suppressed ?? []).includes(l.id))?.from : undefined, th = from ? this.thermalStudies().find(x => x.id === from) : null; if (th) await this.boltsOf(th, got.regions ?? []); }
       const temp = modal ? undefined : this.tempInput(doc, st, geo, regions ? alphas : undefined, got);
@@ -1970,6 +1968,31 @@ export class SimController {
     const kmaps = bodies.map((b, i) => { const bd = st.comps?.[compOf(b.key)]?.board; return bd?.map && bks[i] ? boardMap(b.tris, bd, bks[i]!.t) : null; });
     const k3s = bodies.map((_b, i) => { const q = bks[i]?.k3 ?? own3[i]; return q ? q.map(v => v * 1e-3) : null; });
     return { off, geo, bodies, mats, bks, k3s, kOf, nameOf, links, setup, kts: kts.some(Boolean) ? kts : undefined, kmaps: kmaps.some(Boolean) ? kmaps : undefined };
+  }
+
+  /**
+   * FR-FCPL-010: fills each pressure-from-flow load of the problems with the flow's wall pressure. The part's surface is
+   * cut into pieces (as for films) and the flow study is asked for the pressure at each piece's middle; pieces the fluid
+   * does not touch keep NaN, and the solver gives such points no load.
+   */
+  /** What the last Pressure from flow load read (debug and tests): samples, wet ones, MPa range. */
+  private flowpInfo: { n: number; wet: number; cell: number | null; reach: number | null; min: number; max: number; tris: number } | null = null;
+  private async flowPressures(problems: ReturnType<typeof studyProblem>[]) {
+    const done = new Map<string, ReturnType<typeof pressureField>>();
+    for (const pb of problems) for (const f of pb.flowp ?? []) {
+      let field = done.get(f.from);
+      if (!field) {
+        const T = filmPieces(f.tris), smp = pieceSamples(T);
+        const p = await this.flow.pressures(f.from, smp.pos, smp.nrm);
+        field = pressureField(smp.pos, p, 0, T);
+        let lo = Infinity, hi = -Infinity;
+        for (const v of field.p) if (v === v) { if (v < lo) lo = v; if (v > hi) hi = v; }
+        this.flowpInfo = { n: field.p.length, wet: field.wet, cell: field.cell ?? null, reach: field.reach ?? null, min: lo, max: hi, tris: f.tris.length / 9 };
+        if (!field.wet) { this.problems.set(f.id, "E-FL-PMISS"); throw new Error(`E-FL-PMISS: ${f.id}`); }
+        done.set(f.from, field);
+      }
+      pb.loads[f.at].field = field;
+    }
   }
 
   /**
@@ -2885,6 +2908,9 @@ export class SimController {
       case "E-TH-NOSINK": return rest.trim()
         ? t("Nothing takes the heat away from {names}. Add convection, radiation or a fixed temperature: without one they would heat up for ever.", { names: rest.split(",").map(i => this.comps[Number(i)]?.name ?? i).join(", ") })
         : t("Nothing takes the heat away from {name}. Add convection, radiation or a fixed temperature: without one the part would heat up for ever.", { name: this.host.doc()?.name ?? "" });
+      case "E-FL-PSTALE": return t("Solve flow study {name} first: the pressure comes from its result, which is missing or older than the model or the flow.", { name: rest });
+      case "E-FL-PNONE": return t("The flow study the pressure comes from is gone. Pick another one, or leave the load out.");
+      case "E-FL-PMISS": return t("The flow touches none of the part's faces. Check that the flow study is of this part.");
       case "E-FL-FILMSTALE": return t("Solve flow study {name} first: the convection takes its film from its result, which is missing or older than the model or the flow.", { name: rest });
       case "E-FL-FILMHEAT": return t("Flow study {name} has no heat on its walls. Turn on heat there and give the walls a temperature or a power, then solve it.", { name: rest });
       case "E-FL-FILMNONE": return t("The flow study this convection takes its film from is gone. Pick another one.");
@@ -4662,7 +4688,7 @@ export class SimController {
     const blocks: ReportBlock[] = [];
     const kv = (rows: string[][]) => blocks.push({ kind: "table", rows: [[t("Property"), t("Value")], ...rows], widths: [2, 3] });
     const n3 = (c: number[], f: number, unit: string) => `X ${sig(c[0] * f)}, Y ${sig(c[1] * f)}, Z ${sig(c[2] * f)} ${unit}`;
-    const faces = (it: StudySupport | StudyLoad) => it.type === "gravity" || it.type === "temperature" ? "–" : it.type === "centrifugal" && !it.faces.length ? this.axisText(it as StudyLoad) : this.pickText(it);
+    const faces = (it: StudySupport | StudyLoad) => it.type === "gravity" || it.type === "temperature" ? "–" : it.type === "flowp" ? t("faces the fluid touches") : it.type === "centrifugal" && !it.faces.length ? this.axisText(it as StudyLoad) : this.pickText(it);
     const name = (it: StudySupport | StudyLoad) => (it.name ?? it.id) + (off.has(it.id) ? ` (${t("left out")})` : "");
     blocks.push({ kind: "h", text: t("Study") });
     if (last.modes) return this.modalReport(doc, st, res, last);
@@ -4686,7 +4712,7 @@ export class SimController {
       const val = l.type === "force" ? (l.normal && !l.on ? `${sig(l.value?.v ?? 0)} N, ${t("Along the face normal")}${pull}` : n3(c, 1, "N"))
         : l.type === "pressure" ? `${sig(l.value?.v ?? 0)} MPa${pull}` : l.type === "centrifugal" ? `${sig(l.value?.v ?? 0)} rpm${l.accel ? `, ${sig(l.accel)} rad/s²` : ""}`
         : l.type === "torque" ? `${sig((l.value?.v ?? 0) * 1e-3)} N·m${l.flip ? `, ${t("Reverse direction")}` : ""}` : l.type === "bearing" ? n3(c, 1, "N")
-        : l.type === "hydro" ? `${sig(l.value?.v ?? 0)} kg/m³, ${this.levelText(l)}` : l.type === "temperature" ? this.tempText(l)
+        : l.type === "hydro" ? `${sig(l.value?.v ?? 0)} kg/m³, ${this.levelText(l)}` : l.type === "temperature" ? this.tempText(l) : l.type === "flowp" ? this.flowpText(l)
         : l.type === "remote" ? `${n3(c, 1, "N")}; ${n3((l.mom ?? []).map(x => x?.v ?? 0), 1e-3, "N·m")}; ${t("at ({x}, {y}, {z}) mm", { x: sig((l.at ?? [0, 0, 0])[0]), y: sig((l.at ?? [0, 0, 0])[1]), z: sig((l.at ?? [0, 0, 0])[2]) })}` : l.type === "moment" ? n3(c, 1e-3, "N·m") : n3(c, 1e-3, "m/s²");
       return [name(l), t(LOAD_LABEL[l.type]), faces(l), val];
     })] });
@@ -5148,7 +5174,7 @@ export class SimController {
       const isOff = off.has(it.id);
       return `<li class="sim-row${isOff ? " off" : ""}${bad ? " bad" : ""}${this.edit?.draft.id === it.id ? " cur" : ""}" data-id="${it.id}">`
         + `<button class="sim-name" data-a="edit" translate="no" title="${esc(t("Edit"))}"><i class="sim-dot ${it.type === "refine" ? "ref" : it.type === "connector" ? "conn" : it.type === "mass" ? "mass" : it.type === "weld" ? "weld" : load ? "load" : "sup"}" aria-hidden="true"></i><span>${esc(it.name ?? it.id)}</span></button>`
-        + `<span class="sim-meta">${isThermalType(it.type) ? esc(`${(it.type === "heat" && (it as StudyLoad).body) || it.type === "vheat" ? (this.host.asm() ? t("whole component") : t("whole body")) : this.pickText(it)} · ${this.thermalText(it as StudyLoad, st)}`) : it.type === "gravity" ? esc(this.valueText(it as StudyLoad)) : it.type === "temperature" ? this.tempText(it as StudyLoad, true) : it.type === "centrifugal" && !it.faces.length ? esc(this.axisText(it as StudyLoad)) : esc(it.type === "connector" ? t(it.kind === "spring" ? "spring" : "rigid") : [this.pickText(it), this.valueText(it as StudyLoad)].filter(Boolean).join(" · "))}${it.type === "mass" ? ` · ${trim(it.mass)} kg` : it.type === "refine" ? ` · ${esc(t("level {n}", { n: it.level }))}` : it.type === "weld" ? (it.on === "points" ? ` · ⌀ ${trim(it.dia ?? DEFAULT_SPOT)} mm` : ` · a ${trim(it.throat)} mm`) : ""}</span>`
+        + `<span class="sim-meta">${isThermalType(it.type) ? esc(`${(it.type === "heat" && (it as StudyLoad).body) || it.type === "vheat" ? (this.host.asm() ? t("whole component") : t("whole body")) : this.pickText(it)} · ${this.thermalText(it as StudyLoad, st)}`) : it.type === "gravity" ? esc(this.valueText(it as StudyLoad)) : it.type === "temperature" ? this.tempText(it as StudyLoad, true) : it.type === "flowp" ? `${esc(t("faces the fluid touches"))} · ${this.flowpText(it as StudyLoad, true)}` : it.type === "centrifugal" && !it.faces.length ? esc(this.axisText(it as StudyLoad)) : esc(it.type === "connector" ? t(it.kind === "spring" ? "spring" : "rigid") : [this.pickText(it), this.valueText(it as StudyLoad)].filter(Boolean).join(" · "))}${it.type === "mass" ? ` · ${trim(it.mass)} kg` : it.type === "refine" ? ` · ${esc(t("level {n}", { n: it.level }))}` : it.type === "weld" ? (it.on === "points" ? ` · ⌀ ${trim(it.dia ?? DEFAULT_SPOT)} mm` : ` · a ${trim(it.throat)} mm`) : ""}</span>`
         + `<button class="sim-ib" data-a="toggle" aria-pressed="${isOff}" title="${esc(isOff ? t("Include in the analysis") : t("Leave out of the analysis"))}" aria-label="${esc(isOff ? t("Include in the analysis") : t("Leave out of the analysis"))}">${isOff ? "○" : "●"}</button>`
         + `<button class="sim-ib" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">×</button>`
         + (bad ? `<p class="sim-prob">${esc(this.errorText(`${bad}: ${it.id}`))}</p>` : "")
@@ -5850,6 +5876,12 @@ export class SimController {
           + `<label class="pm-field"><span>${esc(t("Stress-free at"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-q="tref" value="${trim(l.ref ?? DEFAULT_REF)}" spellcheck="false" /><span class="muted">°C</span></span></label>`
           + `<p class="pm-help muted">${esc(t("The part grows by its expansion coefficient α times how much warmer it is than the stress-free temperature. Where the supports stop it growing, it is stressed. Uses the material's α."))}</p>`);
       }
+      else if (l.type === "flowp") {
+        const fls = this.flow.pressureStudies(), src = fls.find(x => x.id === l.from), fresh = !!src && !!this.flow.pressureKey(src.id);
+        body += group(t("Pressure"), `<label class="pm-field"><span>${esc(t("Pressure from"))}</span><select data-k="pfrom">${fls.map(x => `<option value="${esc(x.id)}"${x.id === src?.id ? " selected" : ""} translate="no">${esc(x.name)}</option>`).join("")}</select></label>`
+          + `<p class="pm-help${fresh ? " muted" : " sim-warn"}" data-v="pfromstate">${esc(fresh ? t("Solved: the faces take its wall pressure.") : t("Solve that flow study first: the pressure comes from its result."))}</p>`
+          + `<p class="pm-help muted">${esc(t("Every face the fluid touches takes the pressure the flow found next to it; faces it does not touch take none. Only the pressure is used, not the wall friction. The flow does not see the part bend."))}</p>`);
+      }
       else if (l.type === "heat") body += group(t("Heat"), chk("body", l.body, this.host.asm() ? t("Throughout the whole component") : t("Throughout the whole body")) + nf("value", t("Power"), l.value, "W")
         + (l.body && !this.host.asm() ? "" : chk("each", l.each, l.body ? t("Power of each component") : t("Power of each face")))
         + `<p class="pm-help muted">${esc(l.each && !(l.body && !this.host.asm()) ? (l.body ? t("Each component the picked faces are on makes this power, evenly throughout its volume.") : t("Each picked face takes this power, spread evenly over it.")) : l.body ? (this.host.asm() ? t("The total power, made evenly throughout the components the picked faces are on.") : t("The total power, made evenly throughout the part's volume.")) : t("The total power, spread evenly over the picked faces."))}</p>`) + this.profileGroup(l, group);
@@ -6421,6 +6453,7 @@ export class SimController {
     else if (k === "flow") { const f = (e.draft as StudySupport).forced, d = FLOWS.find(x => x[0] === el.value); if (f && d) f.dir = [...d[1]]; }
     else if (k === "fanon") { const f = (e.draft as StudySupport).forced; if (f) { if (el.checked) f.fan = { q: 50, a: Math.round(50 / 3600 / Math.max(0.1, f.speed) * 1e4) }; else { if (f.fan) f.speed = fanSpeed(f.fan.q, f.fan.a) || f.speed; delete f.fan; } } }
     else if (k === "axis") (e.draft as StudyLoad).axis = el.value as "x" | "y" | "z";
+    else if (k === "pfrom") { (e.draft as StudyLoad).from = el.value; this.renderPanel(); }
     else if (k === "tfrom") { const l = e.draft as StudyLoad; if (el.value) l.from = el.value; else { delete l.from; l.value ??= { v: 100 }; } this.renderPanel(); }
     else if (k === "ckind" && e.kind === "connector") e.draft.kind = el.value === "spring" ? "spring" : "rigid";
     else if (k === "level" && e.kind === "refine") e.draft.level = Math.max(1, Math.min(MAX_REFINE, Number(el.value) || 1));

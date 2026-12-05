@@ -207,19 +207,22 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   // differ a little from the model's), or the pressure equation has no answer
   const trim = fixedAll && fout > 0 ? fin / fout : 1;
   const base = inp.openings.map((o, i) => pressureLike(o.type) ? 0 : openingSpeed(o, rg.lidArea[i]) * rg.lidArea[i]);
+  // the solver works on pressures about the lowest opening's (only differences move the fluid; a gauge pressure of a bar
+  // on the openings made its rounding and holds run away), and the result is put back on that level
+  const pRef = inp.openings.some(o => pressureLike(o.type)) ? Math.min(...inp.openings.filter(o => pressureLike(o.type)).map(o => o.value)) : 0;
   inp.openings.forEach((o, i) => {
     const l = inp.lids[i], a = rg.lidArea[i];
-    if (o.type === "pressure") { bc.push({ kind: "outlet", p: o.value, entry: "total" }); return; }
+    if (o.type === "pressure") { bc.push({ kind: "outlet", p: o.value - pRef, entry: "total" }); return; }
     if (o.type === "fan") {
       // the fan adds its pressure rise to the fluid it moves: blowing in raises the opening's pressure, drawing out lowers it
       const cv = o.curve ?? [], dir = o.out ? 1 : -1;
-      bc.push({ kind: "outlet", p: o.value, jump: q => -dir * fanRise(cv, dir * q), entry: "even" });
+      bc.push({ kind: "outlet", p: o.value - pRef, jump: q => -dir * fanRise(cv, dir * q), entry: "even" });
       return;
     }
     if (o.type === "vent") {
       // the loss is taken from the fluid passing either way
       const K = o.loss ?? 0;
-      bc.push({ kind: "outlet", p: o.value, jump: q => K * 0.5 * rho * (q / a) * Math.abs(q / a), entry: "total" });
+      bc.push({ kind: "outlet", p: o.value - pRef, jump: q => K * 0.5 * rho * (q / a) * Math.abs(q / a), entry: "total" });
       return;
     }
     if (!(a > 0)) throw new Error("E-FL-NOFLUID");
@@ -311,7 +314,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
           if (!Number.isFinite(f.u[0]) || !Number.isFinite(f.p[0])) { away = true; return false; }
           if (n >= inner) hard++;
           const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no);
-          for (let b = 0; b < g.nb; b++) { const i = g.bpatch[b] - 6; if (i < 0) continue; q[i] -= f.bflux[b] / rho; pa[i] += f.p[g.bcell[b]] * g.bA[b]; ar[i] += g.bA[b]; }
+          for (let b = 0; b < g.nb; b++) { const i = g.bpatch[b] - 6; if (i < 0) continue; q[i] -= f.bflux[b] / rho; pa[i] += (f.p[g.bcell[b]] + pRef) * g.bA[b]; ar[i] += g.bA[b]; }
           times.push(t);
           for (let i = 0; i < no; i++) { qs[i].push(q[i]); pr[i].push(inp.openings[i].type === "pressure" ? inp.openings[i].value : ar[i] ? pa[i] / ar[i] : 0); }
           if (k % every === 0 || k === steps) shot(t, f);
@@ -339,6 +342,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     frames = fr;
   }
   if (TR) s = fin2;
+  if (pRef) { for (let c = 0; c < s.p.length; c++) s.p[c] += pRef; if (frames) for (const fp of frames.p) for (let c = 0; c < fp.length; c++) fp[c] += pRef; }
   keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, muW: s.muW, t: s.heat?.T, ...(s.heat && inp.heat ? { wq: s.heat.wq, wt: s.heat.wt, t0: inp.heat.inlet } : {}), ...(frames ? { frames } : {}) });
   // numbers at the openings
   const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no), ft = new Float64Array(no), fa = new Float64Array(no), T = s.heat?.T;

@@ -41,7 +41,7 @@ export class PointGrid {
   private key(x: number, y: number, z: number) { return x + this.n[0] * (y + this.n[1] * z); }
 
   /** Index (into `pos`) of the nearest grid point to (x, y, z), or −1 when the grid is empty. */
-  nearest(x: number, y: number, z: number): number {
+  nearest(x: number, y: number, z: number, within = Infinity): number {
     if (!this.pts.length) return -1;
     const n = this.n, p = this.pos;
     // start from the cell of the point clamped into the grid; rings beyond the far side add nothing
@@ -62,7 +62,8 @@ export class PointGrid {
     };
     for (let r = 0; r <= reach; r++) {
       // every unvisited cell is at least (r − 1) cells away, and never nearer than the grid box
-      if (best >= 0) { const floor = Math.max(base, (r - 1) * this.cell); if (floor * floor > bd) break; }
+      const floor = Math.max(base, (r - 1) * this.cell);
+      if (floor > within || (best >= 0 && floor * floor > bd)) break;
       for (let dz = -r; dz <= r; dz++) for (let dy = -r; dy <= r; dy++) {
         const edge = Math.abs(dz) === r || Math.abs(dy) === r;
         if (edge) for (let dx = -r; dx <= r; dx++) visit(c[0] + dx, c[1] + dy, c[2] + dz);
