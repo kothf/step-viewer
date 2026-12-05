@@ -23,6 +23,8 @@ export interface RegionOptions {
   h: number; wallLevel?: number;
   /** Samples per direction for cut cells; default 8. */
   k?: number;
+  /** Points (m) in the fluid that start the region beside the lids: the air of a closed enclosure (FR-FHT-003). */
+  seeds?: readonly (readonly [number, number, number])[];
 }
 
 export interface FlowRegion {
@@ -68,7 +70,7 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
     return true;
   };
   const openings: Opening[] = lids.map((l, i) => ({ o: l.o, n: l.n, within: on[i] }));
-  const mesh = buildMesh(regionBox(o), { fluid, openings, region: true, wallLevel: o.wallLevel ?? 1, k: o.k });
+  const mesh = buildMesh(regionBox(o), { fluid, openings, region: true, wallLevel: o.wallLevel ?? 1, k: o.k, seeds: o.seeds });
   const lidArea = lids.map(() => 0), lidCentre = lids.map(() => [0, 0, 0] as [number, number, number]);
   for (let b = 0; b < mesh.nb; b++) {
     const i = mesh.bpatch[b] - 6;
@@ -86,7 +88,7 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
  * The fluid region of a model given as triangles in millimetres (the solver geometry of a part or assembly),
  * closed by lids found on its faces. The grid is in metres. `cells` = root cells across the smallest lid.
  */
-export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number } = {}): FlowRegion {
+export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[] } = {}): FlowRegion {
   const body = new MeshBody(tris), mm = 1e-3;
   let h = opt.h ?? Infinity;
   if (opt.h === undefined) {
@@ -101,7 +103,51 @@ export function modelRegion(tris: Float64Array, lo: readonly number[], hi: reado
       within: (x, y, z) => on(x / mm, y / mm, z / mm), cover: (x, y, z) => plate(x / mm, y / mm, z / mm),
     };
   });
-  return internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k });
+  return internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
+}
+
+/**
+ * A seed as a point (mm), or as a point on a face and the way into the air off it (6 numbers): then the point
+ * three quarters of a root cell `h` (mm) off the face, or less when solid comes first, so it lies in a kept cell.
+ */
+export function seedPoint(body: MeshBody, p: readonly number[], h: number): [number, number, number] {
+  if (p.length < 6) return [p[0], p[1], p[2]];
+  let t = 0;
+  for (let k = 1; k <= 6; k++) {
+    const s = k * h / 8;
+    if (body.inside(p[0] + s * p[3], p[1] + s * p[4], p[2] + s * p[5])) break;
+    t = s;
+  }
+  // nothing but solid off the face: half way to the first sample
+  if (!t) t = h / 16;
+  return [p[0] + t * p[3], p[1] + t * p[4], p[2] + t * p[5]];
+}
+
+/**
+ * FR-FHT-003: where the air of a closed enclosure may be, from a click on the model at `p` (mm) seen along `d` (the
+ * view direction, unit): first the air behind the wall the click is on (a closed box seen from outside), then the air
+ * in front of it (an inside face seen through a section). Each candidate lies half way across its gap of air, at
+ * most a fifth of the model's size `size` (mm) in, so it stays in the air on any grid. A candidate with no air before
+ * the model's end is left out of the first kind.
+ */
+export function airSeeds(body: MeshBody, p: readonly number[], d: readonly number[], size: number): [number, number, number][] {
+  const step = size / 2000, n = 4000, at = (t: number) => [p[0] + t * d[0], p[1] + t * d[1], p[2] + t * d[2]] as [number, number, number];
+  const solid = (t: number) => { const q = at(t); return body.inside(q[0], q[1], q[2]); };
+  const out: [number, number, number][] = [];
+  // behind the wall: into the solid, through it, then across the air to the next solid
+  let k = 1;
+  while (k < 40 && !solid(k * step)) k++;
+  if (k < 40) {
+    while (k < n && solid(k * step)) k++;
+    const a = k * step;
+    while (k < n && !solid(k * step)) k++;
+    if (k < n) out.push(at(a + Math.min((k * step - a) / 2, size / 5)));
+  }
+  // in front of the face: back along the view ray to the next solid
+  k = 1;
+  while (k < n && !solid(-k * step)) k++;
+  out.push(at(-Math.min(k * step / 2, size / 5)));
+  return out;
 }
 
 /**

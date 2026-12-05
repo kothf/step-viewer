@@ -4,7 +4,8 @@ import { startHelpers } from "../sim/helpers";
 import { threadStats } from "../sim/threads";
 import { pipeProblem } from "./cases";
 import { solveFlow } from "./solve";
-import { modelRegion, wetTriangles } from "./region";
+import { airSeeds, modelRegion, wetTriangles } from "./region";
+import { MeshBody } from "../sim/body";
 import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
@@ -12,12 +13,12 @@ import { runTunnel, type TunnelInput, type TunnelResult } from "./tunnel";
 import { fieldOf, filmValues, planeSlice, streamlines, surfaceValues, type FlowField, type FlowSolution } from "./plots";
 
 /** The fluid region of a model (triangles and box in mm) closed by lids; `h` = root cell size in m. */
-export interface RegionRequest { id: number; type: "region"; tris: Float64Array; lo: number[]; hi: number[]; lids: LidLoop[]; h: number }
+export interface RegionRequest { id: number; type: "region"; tris: Float64Array; lo: number[]; hi: number[]; lids: LidLoop[]; h: number; /** Points in the air of a closed enclosure (mm; with the way into the air: 6 numbers). */ seeds?: number[][]; /** A click in a closed enclosure (mm: the point, then the view direction): the worker finds the air it means (`airSeeds`). */ click?: number[] }
 /**
  * `volume` m³, `lidArea` m² per lid, `leak` = points (mm) from a lid to the outside when the region is not closed,
  * `cells` = 5 numbers per fluid cell (centre mm, size mm, fluid share), for drawing the region.
  */
-export interface RegionReply { id: number; region: { volume: number; lidArea: number[]; leak: Float32Array | null; pockets: number; pocketVolume: number; alone: number[]; n: number; h: number; cells: Float32Array; wet: Uint8Array; ms: number } }
+export interface RegionReply { id: number; region: { volume: number; lidArea: number[]; leak: Float32Array | null; pockets: number; pocketVolume: number; alone: number[]; n: number; h: number; cells: Float32Array; wet: Uint8Array; ms: number; /** The point in the air the click found (mm), for the solve. */ seed?: number[] } }
 
 /** One solve of a study (`runFlow`); progress comes back at most ten times a second. */
 export type SolveRequest = { id: number; type: "solve"; input: FlowRunInput } | { id: number; type: "tunnel"; input: TunnelInput };
@@ -74,12 +75,30 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     if (r.type === "threads") { ready = startHelpers(r.n); return; }
     if (r.type === "region") {
       const t0 = performance.now();
-      const g = modelRegion(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6 }), m = g.mesh;
+      let g: ReturnType<typeof modelRegion> | null = null, seed: number[] | undefined;
+      let h = r.h;
+      if (r.click) {
+        // the air behind the clicked wall, else in front of it: the first whose region is closed; cells made
+        // smaller (1.5 times, up to 3 times) while the air leaks, since a wall thinner than a cell lets it through
+        const size = Math.hypot(r.hi[0] - r.lo[0], r.hi[1] - r.lo[1], r.hi[2] - r.lo[2]);
+        let first: ReturnType<typeof modelRegion> | null = null, firstSeed: number[] | undefined;
+        find: for (const s of airSeeds(new MeshBody(r.tris), r.click.slice(0, 3), r.click.slice(3, 6), size)) {
+          for (let k = 0, hk = r.h; k < 4; k++, hk /= 1.5) {
+            const gk = modelRegion(r.tris, r.lo, r.hi, r.lids, { h: hk, wallLevel: 1, k: 6, seeds: [s] });
+            if (!first) { first = gk; firstSeed = s; }
+            if (!(gk.volume > 0)) break;
+            if (!gk.leak) { g = gk; seed = s; h = hk; break find; }
+          }
+        }
+        if (!g) { g = first; seed = firstSeed; }
+      }
+      if (!g) g = modelRegion(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6, seeds: r.seeds });
+      const m = g.mesh;
       const cells = new Float32Array(m.nc * 5);
       for (let c = 0; c < m.nc; c++) { cells[5 * c] = m.cx[3 * c] * 1e3; cells[5 * c + 1] = m.cx[3 * c + 1] * 1e3; cells[5 * c + 2] = m.cx[3 * c + 2] * 1e3; cells[5 * c + 3] = m.cs[3 * c] * 1e3; cells[5 * c + 4] = m.share[c]; }
       const leak = g.leak ? Float32Array.from(g.leak, v => v * 1e3) : null;
-      const wet = wetTriangles(m, r.tris, r.h);
-      (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, region: { volume: g.volume, lidArea: g.lidArea, leak, pockets: g.pockets, pocketVolume: g.pocketVolume, alone: g.alone, n: m.nc, h: r.h, cells, wet, ms: performance.now() - t0 } } satisfies RegionReply, [cells.buffer, wet.buffer]);
+      const wet = wetTriangles(m, r.tris, h);
+      (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, region: { volume: g.volume, lidArea: g.lidArea, leak, pockets: g.pockets, pocketVolume: g.pocketVolume, alone: g.alone, n: m.nc, h, cells, wet, ms: performance.now() - t0, ...(seed ? { seed } : {}) } } satisfies RegionReply, [cells.buffer, wet.buffer]);
       return;
     }
     await ready;
