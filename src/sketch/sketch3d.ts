@@ -41,6 +41,10 @@ function residuals(sk: Sketch3dFeature, P: (id: string) => V3): number[] {
   const out: number[] = [];
   const seg = (id: string) => sk.segs.find(s => s.id === id);
   const vec = (id: string): V3 | null => { const s = seg(id); return s && s.t === "line" ? sub(P(s.pts[1]), P(s.pts[0])) : null; };
+  // Where the points are stored (the solve's start): dimensions measured unsigned keep that side.
+  const P0 = (id: string): V3 | undefined => sk.pts.find(p => p.id === id)?.p;
+  const vec0 = (id: string): V3 | null => { const s = seg(id); const a = s && s.t === "line" ? P0(s.pts[0]) : undefined, b = s && s.t === "line" ? P0(s.pts[1]) : undefined; return a && b ? sub(b, a) : null; };
+  const side = (v: number | undefined) => (v !== undefined && v < 0 ? -1 : 1);
   for (const r of sk.rels) {
     if (r.t === "coincident") { const d = sub(P(r.e[1]), P(r.e[0])); out.push(...d); continue; }
     if (r.t === "onPlane") { out.push(P(r.e[0])[PLANE_N[r.plane ?? "XY"]]); continue; }
@@ -105,10 +109,11 @@ function residuals(sk: Sketch3dFeature, P: (id: string) => V3): number[] {
     if (d.t === "planeAngle") {
       // The angle between a line and a standard plane (0..90°): atan of its part along the plane's normal over the part in it.
       const u = vec(d.e[0]);
-      if (u) { const n = PLANE_N[d.plane ?? "XY"], z = Math.abs(u[n]); out.push(Math.atan2(z, Math.hypot(u[(n + 1) % 3], u[(n + 2) % 3])) - d.val.v); }
+      // Signed by the side the line leans to as stored, so the solve never flips it through the plane.
+      if (u) { const n = PLANE_N[d.plane ?? "XY"], z = side(vec0(d.e[0])?.[n]) * u[n]; out.push(Math.atan2(z, Math.hypot(u[(n + 1) % 3], u[(n + 2) % 3])) - d.val.v); }
       continue;
     }
-    if (d.t === "planeDist") { out.push(Math.abs(P(d.e[0])[PLANE_N[d.plane ?? "XY"]]) - d.val.v); continue; }
+    if (d.t === "planeDist") { const n = PLANE_N[d.plane ?? "XY"]; out.push(side(P0(d.e[0])?.[n]) * P(d.e[0])[n] - d.val.v); continue; }
     if (d.t === "length") { const s = seg(d.e[0]); if (s) out.push(len(sub(P(s.pts[s.pts.length - 1]), P(s.pts[0]))) - d.val.v); }
     else out.push(len(sub(P(d.e[1]), P(d.e[0]))) - d.val.v);
   }

@@ -2247,6 +2247,11 @@ export class SketchEditor {
     }
     // Pierce: one point, then a model edge that crosses the sketch plane (FR-SK-051).
     if (total === 1 && n("point") === 1 && !this.selection.has(ORIGIN) && this.host.modelEdges && this.host.edgeRef) out.push("pierce");
+    // Several items at once, as other CAD apps allow: every line horizontal, all circles equal, …
+    if (total >= 2 && n("line") === total) out.push("horizontal", "vertical");
+    if (total >= 3 && n("line") === total) out.push("parallel", "collinear", "equal");
+    if (total >= 3 && circ === total) out.push("equal", "concentric");
+    if (total >= 3 && n("point") === total) out.push("horizontal", "vertical", "coincident");
     if (total >= 1 && !this.selection.has(ORIGIN)) out.push("fix");
     return [...new Set(out)];
   }
@@ -2263,6 +2268,7 @@ export class SketchEditor {
       e = [...e.filter(id => id !== axis), axis];
     }
     if (kind === "midpoint" || kind === "coincident" || kind === "intersection") e.sort((a, b) => (kindOf(a) === "point" ? -1 : 0) - (kindOf(b) === "point" ? -1 : 0));
+    if (this.addMany(kind, e)) return;
     const rels: SkRel[] = kind === "fix" ? [{ id: uid("r"), t: "fix", e }] : [{ id: uid("r"), t: kind === "coincident" && kindOf(e[1]) !== "point" ? "onCurve" : kind, e }];
     if (kind === "tangent" && e.every(id => kindOf(id) === "circle" || kindOf(id) === "arc")) {
       // Inside or outside: whichever is closer now.
@@ -2278,6 +2284,33 @@ export class SketchEditor {
     if (r.redundant) this.host.toast(t("The sketch already had that relation (redundant)."), "warn");
     this.commit(`Add ${REL_NAME[kind].toLowerCase()} relation`);
     this.render();
+  }
+
+  /**
+   * A relation on more items than it takes (several lines horizontal, three circles equal, four points
+   * coincident): one relation per line, or the first item tied to each other one, added in turn as one undo
+   * step; refused whole when any of them conflicts. False when the selection is the relation's own size.
+   */
+  private addMany(kind: RelKind, e: string[]): boolean {
+    const kindOf = (id: string) => (id === ORIGIN ? "point" : this.ent(id)?.t);
+    const lines = e.every(id => kindOf(id) === "line");
+    let rels: SkRel[];
+    if ((kind === "horizontal" || kind === "vertical") && lines && e.length >= 2) rels = e.map(id => ({ id: uid("r"), t: kind, e: [id] }));
+    else if (e.length >= 3 && ["horizontal", "vertical", "coincident", "parallel", "collinear", "equal", "concentric"].includes(kind)) rels = e.slice(1).map(id => ({ id: uid("r"), t: kind, e: [e[0], id] }));
+    else return false;
+    let sk = this.sk, last: ReturnType<typeof tryAdd> | null = null, redundant = 0;
+    for (const rel of rels) {
+      const r = tryAdd(sk, { rel });
+      if (!r.ok) { this.host.toast(t("That relation conflicts with the sketch's other relations and dimensions."), "error"); return true; }
+      sk = r.sketch; last = r;
+      if (r.redundant) redundant++;
+    }
+    this.sk = sk;
+    this.info = last!.result;
+    if (redundant === rels.length) this.host.toast(t("The sketch already had that relation (redundant)."), "warn");
+    this.commit(`Add ${REL_NAME[kind].toLowerCase()} relation`);
+    this.render();
+    return true;
   }
 
   /**

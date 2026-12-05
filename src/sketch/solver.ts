@@ -238,7 +238,9 @@ function relTerms(sys: System, ents: Map<string, SkEnt>, r: SkRel, rels: Map<str
       if (li >= 0) {
         const [a, b] = ends(sys, ents, r.e[li]);
         const c = center(sys, ents, r.e[1 - li]), rr = R(sys, ents, r.e[1 - li]);
-        return [term([a, b, c, rr], x => Math.abs(lineDist(c(x), a(x), b(x))) - rr(x))];
+        // The circle stays on the side of the line it is on now (an absolute value would let it jump across).
+        const side = Math.sign(lineDist(c(sys.x), a(sys.x), b(sys.x))) || 1;
+        return [term([a, b, c, rr], x => side * lineDist(c(x), a(x), b(x)) - rr(x))];
       }
       const c1 = center(sys, ents, r.e[0]), r1 = R(sys, ents, r.e[0]), c2 = center(sys, ents, r.e[1]), r2 = R(sys, ents, r.e[1]);
       return [term([c1, r1, c2, r2], x => dist(c1(x), c2(x)) - (r.inner ? Math.abs(r1(x) - r2(x)) : r1(x) + r2(x)))];
@@ -257,7 +259,12 @@ function relTerms(sys: System, ents: Map<string, SkEnt>, r: SkRel, rels: Map<str
       const [a, b] = ends(sys, ents, r.e[2]);
       const pairs: [Pt, Pt][] = kind(0) === "point" ? [[P(sys, r.e[0]), P(sys, r.e[1])]] : (() => {
         const [p1, p2] = ends(sys, ents, r.e[0]), [q1, q2] = ends(sys, ents, r.e[1]);
-        return [[p1, q1], [p2, q2]] as [Pt, Pt][];
+        // Ends matched by where they are now, not by the order the lines were drawn in: two lines drawn
+        // the opposite way round (one up, one down) are still each other's mirror image.
+        const x0 = sys.x, A = a(x0), B = b(x0);
+        const mirror = (q: V2): V2 => { const u = sub(B, A), l = nrm(u), t = dot(sub(q, A), u) / (l * l), f: V2 = [A[0] + t * u[0], A[1] + t * u[1]]; return [2 * f[0] - q[0], 2 * f[1] - q[1]]; };
+        const off = (p: Pt, q: Pt) => dist(mirror(p(x0)), q(x0));
+        return off(p1, q1) + off(p2, q2) <= off(p1, q2) + off(p2, q1) ? [[p1, q1], [p2, q2]] as [Pt, Pt][] : [[p1, q2], [p2, q1]] as [Pt, Pt][];
       })();
       return pairs.flatMap(([p, q]) => [
         term([p, q, a, b], x => lineDist([(p(x)[0] + q(x)[0]) / 2, (p(x)[1] + q(x)[1]) / 2], a(x), b(x))),
@@ -422,7 +429,8 @@ function dimFn(sys: System, ents: Map<string, SkEnt>, d: Pick<SkDim, "t" | "e" |
   return null;
 }
 
-function distFn(sys: System, ents: Map<string, SkEnt>, d: Pick<SkDim, "t" | "e" | "flip" | "dia" | "off" | "cond">, kind: (i: number) => string | undefined, mk: (parts: { vars: number[] }[], f: (x: Float64Array) => number) => Sc): Sc | null {
+function distFn(sys: System, ents: Map<string, SkEnt>, d: Pick<SkDim, "t" | "e" | "flip" | "dia" | "off" | "cond">, kind: (i: number) => string | undefined, mk: (parts: { vars: number[] }[], f: (x: Float64Array) => number) => Sc, signed = false): Sc | null {
+  const abs = signed ? (v: number) => v : Math.abs;
   switch (d.t) {
     case "distance": case "hdistance": case "vdistance": {
       let A: Pt, B: Pt;
@@ -431,29 +439,55 @@ function distFn(sys: System, ents: Map<string, SkEnt>, d: Pick<SkDim, "t" | "e" 
         // Between parallel lines: from the second line's start to the first line.
         const [a, b] = ends(sys, ents, d.e[0]), [c] = ends(sys, ents, d.e[1]);
         const k = d.dia ? 2 : 1;
-        return mk([a, b, c], x => k * Math.abs(lineDist(c(x), a(x), b(x))));
+        return mk([a, b, c], x => k * abs(lineDist(c(x), a(x), b(x))));
       } else if (d.t === "distance" && (kind(0) === "line" || kind(1) === "line")) {
         const li = kind(0) === "line" ? 0 : 1;
         const [a, b] = ends(sys, ents, d.e[li]), p = center(sys, ents, d.e[1 - li]);
         const k = d.dia ? 2 : 1;
-        return mk([a, b, p], x => k * Math.abs(lineDist(p(x), a(x), b(x))));
+        return mk([a, b, p], x => k * abs(lineDist(p(x), a(x), b(x))));
       } else if (d.off) {
         const r0 = R(sys, ents, d.e[0]), r1 = R(sys, ents, d.e[1]);
-        return mk([r0, r1], x => Math.abs(r1(x) - r0(x)));
+        return mk([r0, r1], x => abs(r1(x) - r0(x)));
       } else { A = center(sys, ents, d.e[0]); B = center(sys, ents, d.e[1]); }
-      if (d.t === "hdistance") return mk([A, B], x => Math.abs(B(x)[0] - A(x)[0]));
-      if (d.t === "vdistance") return mk([A, B], x => Math.abs(B(x)[1] - A(x)[1]));
+      if (d.t === "hdistance") return mk([A, B], x => abs(B(x)[0] - A(x)[0]));
+      if (d.t === "vdistance") return mk([A, B], x => abs(B(x)[1] - A(x)[1]));
       return mk([A, B], x => dist(A(x), B(x)));
     }
   }
   return null;
 }
 
+/**
+ * The equation of a driving dimension. Distances and angles are measured unsigned, but the equation keeps the
+ * side the geometry is on when the system is built: a point 30 right of the origin set to 2 stays right of it,
+ * a triangle's apex stays on its side of the base, as in other CAD apps (no jump to the mirror solution).
+ */
 function dimTerm(sys: System, ents: Map<string, SkEnt>, d: SkDim): Term | null {
   const f = dimFn(sys, ents, d);
   if (!f) return null;
   const v = d.val.v;
-  if (d.t === "angle") return { vars: f.vars, f: x => wrap(f(x) - v) };
+  const x0 = sys.x;
+  if (d.t === "angle") {
+    const [a, b] = ends(sys, ents, d.e[0]), [c, e] = ends(sys, ents, d.e[1]);
+    const s1 = d.flip?.[0] ? -1 : 1, s2 = d.flip?.[1] ? -1 : 1;
+    const signedAngle = (x: Float64Array) => {
+      const u = sub(b(x), a(x)), w = sub(e(x), c(x));
+      return Math.atan2(s1 * s2 * cross(u, w), s1 * s2 * dot(u, w));
+    };
+    const side = Math.sign(signedAngle(x0)) || 1;
+    return { vars: f.vars, f: x => wrap(signedAngle(x) - side * v) };
+  }
+  if (d.t === "distance" || d.t === "hdistance" || d.t === "vdistance") {
+    const kind = (i: number) => (d.e[i] === ORIGIN ? "point" : ents.get(d.e[i])?.t);
+    const mk = (parts: { vars: number[] }[], g: (x: Float64Array) => number) => { const h = g as Sc; h.vars = [...new Set(parts.flatMap(p => p.vars))]; return h; };
+    const g = distFn(sys, ents, d, kind, mk, true);
+    if (g) {
+      const side = Math.sign(g(x0)) || 1;
+      const adj: { s: number; r: Sc }[] = [];
+      d.cond?.forEach((c, i) => { const k = kind(i); if ((c === "min" || c === "max") && (k === "circle" || k === "arc")) adj.push({ s: c === "min" ? -1 : 1, r: R(sys, ents, d.e[i]) }); });
+      return { vars: f.vars, f: x => g(x) - side * adj.reduce((t, a) => t - a.s * a.r(x), v) };
+    }
+  }
   return { vars: f.vars, f: x => f(x) - v };
 }
 
@@ -661,6 +695,196 @@ function sizeOf(sk: SketchFeature) {
   return s;
 }
 
+// ---------- shape keeping ----------
+
+/** Variables at most this many: above it the shape stage is skipped (dense normal equations). */
+const SHAPE_VARS = 900;
+/** Weight of "stay where you are" against "keep the shape" (only picks where a free shape scales about). */
+const STAY_W = 1e-4;
+/** Weight of "keep the scale" (log of each group's factor). */
+const SCALE_W = 0.005;
+
+/** Groups of variables tied by equations or by being points of one entity. */
+function components(sys: System, n: number): Int32Array {
+  const up = Int32Array.from({ length: n }, (_, i) => i);
+  const find = (i: number): number => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
+  const join = (vs: number[]) => { for (let k = 1; k < vs.length; k++) { const a = find(vs[0]), b = find(vs[k]); if (a !== b) up[a] = b; } };
+  for (const t of sys.terms) join(t.vars);
+  for (const vs of sys.entVars.values()) join(vs);
+  for (let i = 0; i < n; i++) up[i] = find(i);
+  return up;
+}
+
+/** For each variable, how many variables its drawn group holds (points joined by entities only, not relations). */
+function drawnGroups(sys: System, n: number): Int32Array {
+  const up = Int32Array.from({ length: n }, (_, i) => i);
+  const find = (i: number): number => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
+  for (const vs of sys.entVars.values()) for (let k = 1; k < vs.length; k++) { const a = find(vs[0]), b = find(vs[k]); if (a !== b) up[a] = b; }
+  // A point's two coordinates are one item even when no entity holds it.
+  for (const i of sys.px.values()) if (i >= 0 && i + 1 < n) { const a = find(i), b = find(i + 1); if (a !== b) up[a] = b; }
+  const size = new Int32Array(n), out = new Int32Array(n);
+  for (let i = 0; i < n; i++) size[find(i)]++;
+  for (let i = 0; i < n; i++) out[i] = size[find(i)];
+  return out;
+}
+
+/** Point-to-point vectors each entity is drawn by (the shape the soft equations keep). */
+function entityPairs(sk: SketchFeature): { ent: string; a: string; b: string }[] {
+  const out: { ent: string; a: string; b: string }[] = [];
+  for (const e of sk.ents) {
+    if (e.t === "line") out.push({ ent: e.id, a: e.a, b: e.b });
+    else if (e.t === "arc") out.push({ ent: e.id, a: e.c, b: e.a }, { ent: e.id, a: e.c, b: e.b });
+    else if (e.t === "ellipse") { out.push({ ent: e.id, a: e.c, b: e.a }, { ent: e.id, a: e.c, b: e.b }); for (const q of [e.p0, e.p1]) if (q) out.push({ ent: e.id, a: e.c, b: q }); }
+    else if (e.t === "spline") for (let i = 1; i < e.pts.length; i++) out.push({ ent: e.id, a: e.pts[i - 1], b: e.pts[i] });
+  }
+  return out;
+}
+
+/** Signs that a step turned the sketch over: a line reversed, an arc's sweep jumped, a radius through zero. */
+function turnedOver(sk: SketchFeature, sys: System, xa: Float64Array, xb: Float64Array, scale: number): boolean {
+  const at = (x: Float64Array, id: string): V2 => { const i = sys.px.get(id); return i === undefined || i < 0 ? (sys.fixedXY.get(id) ?? [0, 0]) : [x[i], x[i + 1]]; };
+  const tiny = 1e-6 * scale;
+  for (const e of sk.ents) {
+    if (e.t === "line") {
+      const u = sub(at(xa, e.b), at(xa, e.a)), v = sub(at(xb, e.b), at(xb, e.a));
+      if (nrm(u) > tiny && nrm(v) > tiny && dot(u, v) < 0) return true;
+    } else if (e.t === "arc") {
+      const sw = (x: Float64Array) => { const c = at(x, e.c), u = sub(at(x, e.a), c), v = sub(at(x, e.b), c); let a = Math.atan2(cross(u, v), dot(u, v)); if (a <= 0) a += 2 * Math.PI; return a; };
+      if (Math.abs(sw(xa) - sw(xb)) > Math.PI / 2) return true;
+    } else if (e.t === "circle") {
+      const i = sys.rad.get(e.id);
+      if (i !== undefined && i >= 0 && xb[i] <= 0) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Minimises the soft terms' squares subject to the hard terms being zero: Gauss–Newton steps from the KKT
+ * system [JsᵀJs Jhᵀ; Jh -εI] [dx; λ] = [-Jsᵀrs; -rh] with a backtracking line search on soft cost + ρ|rh|.
+ */
+function constrained(hard: Term[], soft: Term[], x: Float64Array, tol: number, iters = 60): boolean {
+  const n = x.length, m = hard.length, K = n + m;
+  const vals = (ts: Term[]) => { const r = new Float64Array(ts.length); for (let k = 0; k < ts.length; k++) r[k] = ts[k].f(x); return r; };
+  const rho = 100;
+  const merit = (rs: Float64Array, rh: Float64Array) => 0.5 * rs.reduce((q, v) => q + v * v, 0) + rho * rh.reduce((q, v) => q + Math.abs(v), 0);
+  let rs = vals(soft), rh = vals(hard), f = merit(rs, rh);
+  if (!Number.isFinite(f)) return false;
+  for (let it = 0; it < iters; it++) {
+    const M: Float64Array[] = Array.from({ length: K }, () => new Float64Array(K));
+    const rhs = new Float64Array(K);
+    jacobian({ terms: soft } as System, x).rows.forEach((row, k) => {
+      const { idx, val } = row;
+      for (let a = 0; a < idx.length; a++) {
+        rhs[idx[a]] -= val[a] * rs[k];
+        for (let b = 0; b < idx.length; b++) M[idx[a]][idx[b]] += val[a] * val[b];
+      }
+    });
+    for (let i = 0; i < n; i++) M[i][i] += 1e-12 * (1 + M[i][i]);
+    jacobian({ terms: hard } as System, x).rows.forEach((row, k) => {
+      row.idx.forEach((v, a) => { M[n + k][v] += row.val[a]; M[v][n + k] += row.val[a]; });
+      M[n + k][n + k] = -1e-12;
+      rhs[n + k] = -rh[k];
+    });
+    const sol = solveSym(M, rhs);
+    const old = Float64Array.from(x);
+    let accepted = false, stepMax = 0;
+    for (let t = 1; t > 1e-3; t /= 2) {
+      for (let i = 0; i < n; i++) x[i] = old[i] + t * sol[i];
+      const rs2 = vals(soft), rh2 = vals(hard), f2 = merit(rs2, rh2);
+      if (Number.isFinite(f2) && f2 <= f + 1e-12 * (1 + Math.abs(f))) {
+        for (let i = 0; i < n; i++) stepMax = Math.max(stepMax, Math.abs(t * sol[i]));
+        rs = rs2; rh = rh2; f = f2; accepted = true;
+        break;
+      }
+    }
+    if (!accepted) { x.set(old); break; }
+    if (stepMax < 1e-12 * (1 + tol) && maxAbs(rh) <= tol) break;
+  }
+  return Number.isFinite(f);
+}
+
+/**
+ * Shape stage (FR-SLV-005): when a dimension changed or a relation was added, the sketch goes to where the
+ * equations hold while every entity that is not fully defined keeps its shape as far as it can: each line,
+ * arc and spline span stays a copy of itself scaled by one factor per connected group (so a lone dimension
+ * scales the whole profile in proportion, and lines keep their direction), and points barely move otherwise.
+ * The change is followed in steps when one go would turn something over (a line through its own ends, an arc
+ * to its other side). Returns the start point for the exact solve, or null to solve as before.
+ */
+function keepShape(sk: SketchFeature, sys: System, scale: number): Float64Array | null {
+  const n = sys.x.length;
+  if (!n || n > SHAPE_VARS) return null;
+  const x0 = Float64Array.from(sys.x);
+  const r0 = residuals(sys, x0);
+  const tol = 1e-5 * scale;
+  if (maxAbs(r0) <= tol) return null;
+  const comp = components(sys, n);
+  const active = new Set<number>();
+  sys.terms.forEach((t, k) => { if (Math.abs(r0[k]) > tol) for (const v of t.vars) active.add(comp[v]); });
+  if (!active.size) return null;
+  const { pinned } = nullSpace(sys);
+  // The sketch's only dimension (nothing fixed, no model edge): the whole sketch scales about the origin, items
+  // with no relation to the dimensioned one too, as other CAD apps do with the first dimension of a sketch.
+  const whole = sk.dims.filter(d => !d.driven).length === 1 && !sk.rels.some(r => r.t === "fix" || r.t === "pierce");
+  if (whole) { for (let i = 0; i < n; i++) comp[i] = 0; active.clear(); active.add(0); }
+  // One scale factor per active group, after the variables.
+  const sIdx = new Map<number, number>();
+  for (const c of active) sIdx.set(c, n + sIdx.size);
+  const N = n + sIdx.size;
+  const soft: Term[] = [];
+  const P0 = (id: string): V2 => { const i = sys.px.get(id); return i === undefined || i < 0 ? (sys.fixedXY.get(id) ?? [0, 0]) : [x0[i], x0[i + 1]]; };
+  const w = 1 / scale;
+  for (const { ent, a, b } of entityPairs(sk)) {
+    const vs = sys.entVars.get(ent) ?? [];
+    if (!vs.length || vs.every(v => pinned[v]) || !active.has(comp[vs[0]])) continue;
+    const s = sIdx.get(comp[vs[0]])!;
+    const A = P(sys, a), B = P(sys, b), u0 = sub(P0(b), P0(a));
+    if (nrm(u0) < 1e-9 * scale) continue;
+    const vars = [...new Set([...A.vars, ...B.vars, s])];
+    for (const k of [0, 1]) soft.push({ vars, f: x => w * ((B(x)[k] - A(x)[k]) / x[s] - u0[k]) });
+  }
+  for (const e of sk.ents) if (e.t === "circle") {
+    const i = sys.rad.get(e.id);
+    if (i === undefined || i < 0 || pinned[i] || !active.has(comp[i])) continue;
+    const s = sIdx.get(comp[i])!;
+    const r = x0[i];
+    soft.push({ vars: [i, s], f: x => w * (x[i] / x[s] - r) });
+  }
+  // Points of a bigger drawn group stay more firmly: a new coincident between a free point and a corner of a
+  // rectangle moves the point, not the rectangle (weight by the group's size, at most 10× the smallest).
+  const grp = drawnGroups(sys, n);
+  let least = Infinity;
+  for (let i = 0; i < n; i++) if (active.has(comp[i]) && !pinned[i]) least = Math.min(least, grp[i]);
+  if (whole) {
+    // Every point a scaled copy of itself about the origin (radii already are).
+    const s = sIdx.get(0)!;
+    for (const i of sys.px.values()) if (i >= 0) for (const j of [i, i + 1]) if (!pinned[j]) { const o = x0[j]; soft.push({ vars: [j, s], f: x => w * (x[j] / x[s] - o) }); }
+  } else for (let i = 0; i < n; i++) if (active.has(comp[i]) && !pinned[i]) {
+    const o = x0[i], k = STAY_W * w * Math.min(grp[i] / least, 10) ** 2;
+    soft.push({ vars: [i], f: x => k * (x[i] - o) });
+  }
+  // Each factor stays near 1 unless the equations need it otherwise (log, so it can never reach 0: a whole
+  // sketch shrunk to a point keeps every direction and would cost nothing).
+  for (const s of sIdx.values()) soft.push({ vars: [s], f: x => SCALE_W * (x[s] > 0 ? Math.log(x[s]) : -1e3) });
+  const run = (steps: number): Float64Array | null => {
+    const x = new Float64Array(N);
+    x.set(x0);
+    for (const s of sIdx.values()) x[s] = 1;
+    let prev = Float64Array.from(x0);
+    for (let k = 1; k <= steps; k++) {
+      const left = 1 - k / steps;
+      const hard: Term[] = sys.terms.map((t, j) => ({ vars: t.vars, f: (y: Float64Array) => t.f(y) - left * r0[j] }));
+      if (!constrained(hard, soft, x, tol * 1e-3)) return null;
+      const now = x.slice(0, n);
+      if (turnedOver(sk, sys, prev, now, scale)) return null;
+      prev = now;
+    }
+    return prev;
+  };
+  return run(1) ?? run(8) ?? run(32);
+}
+
 /**
  * Solves the sketch in place: moves points and radii so every relation and
  * driving dimension holds, with the least movement. With a drag, the dragged
@@ -687,11 +911,26 @@ export function solve(sk: SketchFeature, drag?: Drag): SolveResult {
         writeBack(sk, sys);
         return solve(sk);
       }
-      // The drag cannot be followed: stay where the constraints hold.
+      // The drag cannot be followed exactly (a dragged line or profile with a point held by the origin, a fix or a
+      // dimension): go as near as the relations and dimensions allow instead of not moving at all, as in other CAD
+      // apps (a line held at one end turns and stretches towards the cursor).
+      const near = build(sk);
+      if (near.x.length <= SHAPE_VARS * 2 && constrained(near.terms, extra, near.x, TOL * scale)) {
+        const e2 = maxAbs(residuals(near, near.x));
+        if (e2 <= TOL * scale * 1e3) { writeBack(sk, near); return solve(sk); }
+      }
     }
   }
   const sys = build(sk);
-  const err = newton(sys, scale);
+  const x0 = Float64Array.from(sys.x);
+  const start = keepShape(sk, sys, scale);
+  if (start) sys.x.set(start);
+  let err = newton(sys, scale);
+  if (start && (err > TOL * scale * 1e3 || turnedOver(sk, sys, start, sys.x, scale))) {
+    // The shape stage led nowhere: solve from where the sketch was, as before.
+    sys.x.set(x0);
+    err = newton(sys, scale);
+  }
   const ok = err <= TOL * scale * 1e3;
   if (ok) {
     writeBack(sk, sys);
