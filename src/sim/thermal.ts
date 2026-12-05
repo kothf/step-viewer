@@ -42,8 +42,9 @@ export interface ThermalSink {
    * along gravity and its area / perimeter, mm.
    */
   natural?: { factor: number; down: ArrayLike<number>; lv: ArrayLike<number>; lh: ArrayLike<number> };
-  /** Forced air (FR-TBC-005): the film coefficient of each triangle of `tris`, W/(mm²·K) (`forcedH` of its face). */
-  forced?: { h: ArrayLike<number> };
+  /** Forced air (FR-TBC-005): the film coefficient of each triangle of `tris`, W/(mm²·K) (`forcedH` of its face);
+   * `amb` = the air temperature at each triangle, °C, in place of `ambient` (a film taken from a flow study, FR-FCPL-001). */
+  forced?: { h: ArrayLike<number>; amb?: ArrayLike<number> };
 }
 
 /** Air near room temperature for the forced convection correlations: conductivity W/(m·K), kinematic viscosity m²/s, Prandtl number. */
@@ -1273,9 +1274,9 @@ function heldTerms(c: Ctx, A: BlockMatrix | null, f: Float64Array, L: Float64Arr
  * A film on boundary points: K += h w N_a N_b, f += h w T∞ N_a. `rad` > 0 makes it radiation of that emissivity,
  * linearised about the temperatures `x` (°C): q = εσ(T⁴ − Ts⁴) ≈ q(T₀) + 4εσT₀³ (T − T₀).
  */
-function filmTerms(c: Ctx, A: BlockMatrix | null, f: Float64Array, L: Float64Array, h: number | ArrayLike<number>, amb: number, rad: number, x: Float64Array | null) {
+function filmTerms(c: Ctx, A: BlockMatrix | null, f: Float64Array, L: Float64Array, h: number | ArrayLike<number>, amb: number, rad: number, x: Float64Array | null, stride = 1) {
   const per = typeof h === "number" ? null : h;
-  surfaceTerms(c, A, f, L, per, per ? 1 : 0, [0, per ? 0 : (h as number), amb, rad, x ? 1 : 0, 0, 0, 0, 0], x);
+  surfaceTerms(c, A, f, L, per, per ? stride : 0, [0, per ? 0 : (h as number), amb, rad, x ? 1 : 0, 0, 0, 0, 0], x);
 }
 
 /**
@@ -1329,9 +1330,9 @@ function filmCell(S: Float64Array, nb: number, mat: boolean, L: ArrayLike<number
       hh = hasX ? 1.25 * h : h;
       rhs = hasX ? hh * t0 - h * (t0 - amb) : h * amb;
     } else {
-      const hp = stride ? per![i] : par[1];
+      const hp = stride ? per![stride * i] : par[1];
       hh = hp;
-      rhs = hp * amb;
+      rhs = hp * (stride === 2 ? per![2 * i + 1] : amb);
       if (rad > 0) {
         let t0 = amb;
         if (hasX) { t0 = 0; for (let a = 0; a < nb; a++) t0 += v[vo + a] * x![fo + a]; }
@@ -1631,7 +1632,8 @@ kernel<TEnergyJob, { j: TEnergyJob; T: MomentTables; K: Float64Array; d: Float64
 /**
  * One element's share of what a film, radiating or natural convection sink takes at the temperatures `x`, summed from
  * zero into `S[so…]` (film heat, radiated heat, area, ∫T, ∫h: the element's room in the plan's `out` holds more) over its points (`vals` = the functions' values kept at them). `par` = ambient, emissivity, film
- * coefficient, kind (0 that coefficient, 1 one per point in `per`, 2 natural with two sizes per point), natural factor, down (3).
+ * coefficient, kind (0 that coefficient, 1 one per point in `per`, 2 natural with two sizes per point, 3 coefficient and air
+ * temperature per point), natural factor, down (3).
  */
 function flowCell(S: Float64Array, so: number, L: ArrayLike<number>, order: ArrayLike<number>, from: number, end: number, nb: number, fo: number,
   x: ArrayLike<number>, vals: Float64Array, vb: number, rs: number, par: ArrayLike<number>, per: ArrayLike<number> | null) {
@@ -1649,6 +1651,7 @@ function flowCell(S: Float64Array, so: number, L: ArrayLike<number>, order: Arra
       hs += w * h;
       conv += w * h * (t - amb);
     } else if (kind === 1) { const h = per![i]; hs += w * h; conv += w * h * (t - amb); }
+    else if (kind === 3) { const h = per![2 * i]; hs += w * h; conv += w * h * (t - per![2 * i + 1]); }
     else conv += w * h0 * (t - amb);
   }
   S[so] = conv; S[so + 1] = rad; S[so + 2] = area; S[so + 3] = sum; S[so + 4] = hs;
@@ -1670,9 +1673,9 @@ kernel<TFlowJob, TFlowJob>("tflow", {
 function planFlow(c: Ctx, s: ThermalSink, L: Float64Array, x: Float64Array, lens?: Float64Array): SinkFlow | null {
   const P = filmPlans.get(L), nat = s.natural, forced = !!s.forced && !!lens;
   if (!P || !P.vals || P.c.grid !== c.grid || P.c.off !== c.off) return null;
-  const kind = nat && lens ? 2 : forced ? 1 : 0;
+  const kind = nat && lens ? 2 : forced ? (s.forced!.amb ? 3 : 1) : 0;
   // the plan holds the per-point numbers of the terms it was made for: the same ones here, or none are needed
-  if (kind && (!P.per || P.per.length !== (kind === 2 ? 2 : 1) * (L.length / 8))) return null;
+  if (kind && (!P.per || P.per.length !== (kind === 1 ? 1 : 2) * (L.length / 8))) return null;
   const { task, out } = P;
   for (let t = 0; t < P.n; t++) if (task[TFILM * t + 10] < 0) return null;
   const par = Float64Array.of(s.ambient ?? 0, s.emissivity ?? 0, s.h ?? 0, kind, nat?.factor ?? 0, nat?.down[0] ?? 0, nat?.down[1] ?? 0, nat?.down[2] ?? 0);
@@ -1697,7 +1700,7 @@ function planFlow(c: Ctx, s: ThermalSink, L: Float64Array, x: Float64Array, lens
 /** What a sink takes, W: the flux the terms above carry through its points. */
 function flowOf(c: Ctx, s: ThermalSink, L: Float64Array, x: Float64Array, lens?: Float64Array): SinkFlow {
   const { grid, nbs, off, bas, k3, gam } = c, nat = s.natural, amb = s.ambient ?? 0;
-  const forced = s.forced && s.temp === undefined && lens ? lens : null;
+  const forced = s.forced && s.temp === undefined && lens ? lens : null, fs = s.forced?.amb ? 2 : 1;
   const held = s.temp !== undefined;
   if (!held) { const r = planFlow(c, s, L, x, lens); if (r) return r; }
   let out = 0, area = 0, sum = 0, hs = 0;
@@ -1730,7 +1733,7 @@ function flowOf(c: Ctx, s: ThermalSink, L: Float64Array, x: Float64Array, lens?:
       const h = nat.factor * naturalH(up, t - amb, lens[o2], lens[o2 + 1]);
       hs += w * h;
       out += w * h * (t - amb);
-    } else if (forced) { const h = forced[o / 8]; hs += w * h; out += w * h * (t - amb); }
+    } else if (forced) { const i = o / 8, h = forced[fs * i]; hs += w * h; out += w * h * (t - (fs === 2 ? forced[2 * i + 1] : amb)); }
     else if (s.temp === undefined) out += w * (s.h ?? 0) * (t - amb);
     if (by) { const d = 3 * c.dom[e]; if (s.temp !== undefined) by[d + 2] += out - was; else { by[d + 1] += rad; by[d] += out - was - rad; } }
   }
@@ -1894,7 +1897,7 @@ function build(pb: ThermalProblem, scaleBy?: Float64Array | ((dom: Uint16Array) 
   const seen = [new Map<object, Float64Array>(), new Map<object, Float64Array>()];
   const at = pb.sinks.map((s, i) => {
     if (s.natural && s.temp === undefined) { const r = naturalPoints(c, s, tq); lens[i] = r.lens; return r.L; }
-    if (s.forced && s.temp === undefined) { const r = groupedPoints(c, s, tq, [s.forced.h]); lens[i] = r.lens; return r.L; }
+    if (s.forced && s.temp === undefined) { const r = groupedPoints(c, s, tq, s.forced.amb ? [s.forced.h, s.forced.amb] : [s.forced.h]); lens[i] = r.lens; return r.L; }
     const free = !!(s.free && doms), kept = seen[free ? 1 : 0], key = s.tris as object, had = kept.get(key);
     if (had) return had;
     const L = free ? freePoints(c, s.tris, tq) : located(c, s.tris, tq);
@@ -1956,7 +1959,7 @@ const meanTemp = (pb: ThermalProblem) => { const temps = pb.sinks.map(s => s.tem
 function sinkLoad(c: Ctx, A: BlockMatrix | null, f: Float64Array, at: Float64Array[], lens: (Float64Array | undefined)[]) {
   c.pb.sinks.forEach((s, i) => {
     if (s.temp !== undefined) heldTerms(c, A, f, at[i], s.temp);
-    else if (s.forced) filmTerms(c, A, f, at[i], lens[i]!, s.ambient ?? 0, 0, null);
+    else if (s.forced) filmTerms(c, A, f, at[i], lens[i]!, s.ambient ?? 0, 0, null, s.forced.amb ? 2 : 1);
     else if (!s.natural && (s.h ?? 0) > 0) filmTerms(c, A, f, at[i], s.h!, s.ambient ?? 0, 0, null);
   });
 }

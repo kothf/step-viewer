@@ -203,7 +203,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
       return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done });
     },
   });
-  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, muW: s.muW, t: s.heat?.T });
+  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, muW: s.muW, t: s.heat?.T, ...(s.heat && inp.heat ? { wq: s.heat.wq, wt: s.heat.wt, t0: inp.heat.inlet } : {}) });
   // numbers at the openings
   const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no), ft = new Float64Array(no), fa = new Float64Array(no), T = s.heat?.T;
   for (let b = 0; b < g.nb; b++) {

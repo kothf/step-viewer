@@ -25,7 +25,7 @@ export interface FlowHost {
   doc(): { id: string; studies?: Study[] } | null;
   change(label: string, fn: (d: { studies?: Study[] }) => void): void;
   model(): SimModel | null;
-  stateKey(): unknown;
+  stateKey(): { head: unknown[]; tail: unknown[] };
   faceNames(): string[];
   faceAt(x: number, y: number): { faceId: number; point: [number, number, number] } | null;
   simGeo(lin: number, ang: number): Promise<{ geo: SimBody; regions?: { key: string; tris: Float64Array }[] }>;
@@ -212,7 +212,7 @@ export class FlowUi {
 
   /** The fine triangles the solver works on (a kernel call, kept per state of the model). */
   private async geometry() {
-    const gkey = JSON.stringify(this.host.stateKey());
+    const gkey = JSON.stringify(this.shapeKey());
     if (this.solver?.key !== gkey) {
       const size = this.host.viewer.modelSize;
       const { geo, regions } = await this.host.simGeo(Math.max(0.002, size * 2e-5), 0.2);
@@ -515,7 +515,9 @@ export class FlowUi {
 
   // ---------- region check ----------
 
-  private checkKey(fl: FlowSetup) { return JSON.stringify([this.host.stateKey(), fl.openings.map(o => [o.face, o.at])]); }
+  /** The model's shape: features, rollback, variables (its materials do not touch the fluid). */
+  private shapeKey() { return this.host.stateKey().head.slice(0, 3); }
+  private checkKey(fl: FlowSetup) { return JSON.stringify([this.shapeKey(), fl.openings.map(o => [o.face, o.at])]); }
 
   private checkSoon() {
     clearTimeout(this.checkTimer);
@@ -573,7 +575,8 @@ export class FlowUi {
   /** What a solve depends on: the model, the fluid, the openings with their conditions, the grid level. */
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
-    return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0]), this.heatInput(fl) ?? 0]]);
+    // the shape only: setting a material for a thermal study keeps the flow's results (and films taken from them) fresh
+    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0]), this.heatInput(fl) ?? 0]]);
   }
 
   /** The heat part of a solve: the fluid's thermal properties, what comes in, what the walls do, buoyancy. Undefined = no temperature. */
@@ -732,6 +735,26 @@ export class FlowUi {
   private plotG = new THREE.Group();
   private sliceBusy = false;
   private sliceAgain = false;
+
+  /**
+   * FR-FCPL-001: a flow study a thermal study can take its film from (internal flow with heat on its walls), and the
+   * key of the solve it would take it from ("" = none fresh): the thermal study's results go stale when it changes.
+   */
+  filmStudies(): Study[] { return (this.host.doc()?.studies ?? []).filter(s => s.kind === "flow" && s.flow?.type !== "tunnel"); }
+  filmKey(id: string): string {
+    const st = this.filmStudies().find(s => s.id === id), r = this.result;
+    if (!st?.flow || !r?.r || r.study !== id || r.key !== this.runKey(st.flow) || !r.sol || this.client.solved?.id !== r.sol.id) return "";
+    return `${r.key}|${r.sol.id}`;
+  }
+  /** Film coefficients W/(m²·K) and air temperatures °C at surface points (mm, outward normals) from flow study `id`; throws a coded error naming it when it has no fresh heat result. */
+  async films(id: string, pos: Float32Array, nrm: Float32Array) {
+    const st = this.filmStudies().find(s => s.id === id);
+    if (!st?.flow) throw new Error(`E-FL-FILMNONE: ${id}`);
+    const h = st.flow.heat;
+    if (!h?.on || h.walls === "none") throw new Error(`E-FL-FILMHEAT: ${st.name}`);
+    if (!this.filmKey(id)) throw new Error(`E-FL-FILMSTALE: ${st.name}`);
+    try { return await this.client.films(pos, nrm); } catch { throw new Error(`E-FL-FILMSTALE: ${st.name}`); }
+  }
 
   /** The shown study's results when they belong to the model and study as they are now. */
   private fresh() {

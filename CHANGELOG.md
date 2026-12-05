@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.832.0] - 2026-12-05
+
+### Added
+
+- Thermal analysis: **cooling from a flow study**. Convection in a thermal study can now take its film from a solved flow study of the same part (*Cooling by* ▸ *From a flow study*). Each face gets the film coefficient and the air (or water) temperature next to it from the heat the flow study's walls gave its fluid, so the fluid warms along the way as it did there, where a fixed film coefficient takes it at one ambient temperature everywhere. The flow study needs heat turned on with its walls held at a temperature or given a power. When the flow study or the model changes, the thermal results say they are out of date, and the thermal study asks for the flow study to be solved again first.
+
 ## [1.831.0] - 2026-12-04
 
 ### Added
@@ -5733,7 +5739,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.831.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.832.0...HEAD
+[1.832.0]: https://github.com/kothf/step-viewer/compare/v1.831.0...v1.832.0
 [1.831.0]: https://github.com/kothf/step-viewer/compare/v1.830.0...v1.831.0
 [1.830.0]: https://github.com/kothf/step-viewer/compare/v1.829.0...v1.830.0
 [1.829.0]: https://github.com/kothf/step-viewer/compare/v1.828.0...v1.829.0

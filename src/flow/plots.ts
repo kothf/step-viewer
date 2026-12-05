@@ -5,7 +5,7 @@ import { cellAt, type FlowMesh } from "./mesh";
 import { gradient } from "./solve";
 
 /** The fields of a finished solve on their grid (SI units). */
-export interface FlowSolution { mesh: FlowMesh; /** Turbulent viscosity and turbulence energy, when the flow is turbulent. */ mut?: Float64Array; k?: Float64Array; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Temperature per cell (heat in the flow). */ t?: Float64Array }
+export interface FlowSolution { mesh: FlowMesh; /** Turbulent viscosity and turbulence energy, when the flow is turbulent. */ mut?: Float64Array; k?: Float64Array; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Temperature per cell (heat in the flow). */ t?: Float64Array; /** Per cell, at its wall: heat into the fluid W/m² and the wall's temperature °C (NaN = none), and the inlet temperature: for films (FR-FCPL-001). */ wq?: Float64Array; wt?: Float64Array; t0?: number }
 
 /** A solution with the cell gradients its samples use. */
 export interface FlowField extends FlowSolution { g: [Float64Array, Float64Array, Float64Array, Float64Array]; /** Lowest and highest of each field over a cell and its neighbours (8 per cell): a sample never leaves them. */ lim: Float64Array; top: number; pmin: number; pmax: number; /** With temperatures: their gradient and range. */ gt?: Float64Array; tmin?: number; tmax?: number; box: { lo: [number, number, number]; hi: [number, number, number] } }
@@ -245,4 +245,69 @@ export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLi
   }
   if (!(pmin <= pmax)) pmin = pmax = 0;
   return { p, tau, yp, pmin, pmax, tmax, ypmax, n: got };
+}
+
+/** Film coefficients and air temperatures at points of a model's surface (`filmValues`). */
+export interface FilmValues { /** W/(m²·K), NaN where no heated wall is near. */ h: Float32Array; /** The air temperature the coefficient goes with, °C. */ t: Float32Array; n: number }
+
+/** How far into the flow the air temperature of a film is read, in cells of the wall cell's smallest size. */
+const FILM_PROBE = 2.5;
+/** The wall-to-air difference is at least this share of the wall's difference from the inlet (a wall the air beside is as warm as gives no coefficient). */
+const FILM_MIN_DT = 0.2;
+
+/**
+ * FR-FCPL-001: what the flow did to the walls, as a film a thermal study can use. Each wall cell's heat into the fluid
+ * q and wall temperature Tw give an air temperature Ta (the fluid FILM_PROBE cells off the wall) and h = q / (Tw − Ta),
+ * so the thermal study takes the same heat where its wall is as warm as the flow's and more or less as it is warmer or
+ * cooler; points take the walls near them blended by distance, as the surface plots do. Units SI, temperatures °C.
+ */
+export function filmValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLike<number>): FilmValues {
+  const m = f.mesh, n = Math.floor(pos.length / 3), H = new Float32Array(n).fill(NaN), TA = new Float32Array(n).fill(NaN);
+  const T = f.t, wq = f.wq, wtt = f.wt;
+  if (!T || !wq || !wtt) return { h: H, t: TA, n: 0 };
+  const t0 = f.t0 ?? 0;
+  let hmin = Infinity;
+  for (let i = 0; i < 3 * m.nc; i++) if (m.cs[i] < hmin) hmin = m.cs[i];
+  const steps = [0.05, 0.35, 0.8, 1.5, 2.5, 4], x = [0, 0, 0], nn = [0, 0, 0];
+  const done = new Uint8Array(m.nc), wx = new Float64Array(3 * m.nc), fh = new Float64Array(m.nc), fa = new Float64Array(m.nc);
+  const ensure = (j: number) => {
+    if (done[j]) return;
+    done[j] = 1;
+    const d = m.wallD[j], a = m.wallN[3 * j], b = m.wallN[3 * j + 1], e = m.wallN[3 * j + 2];
+    wx[3 * j] = m.cx[3 * j] + d * a; wx[3 * j + 1] = m.cx[3 * j + 1] + d * b; wx[3 * j + 2] = m.cx[3 * j + 2] + d * e;
+    const q = wq[j], tw = wtt[j];
+    if (!(q === q) || !(tw === tw)) { fh[j] = NaN; return; }
+    // the air: the cell FILM_PROBE cells off the wall (wallN points into the solid)
+    const off = FILM_PROBE * Math.min(m.cs[3 * j], m.cs[3 * j + 1], m.cs[3 * j + 2]);
+    const k = fluidCell(m, wx[3 * j] - off * a, wx[3 * j + 1] - off * b, wx[3 * j + 2] - off * e);
+    const ta = k >= 0 ? T[k] : T[j];
+    let dt = tw - ta;
+    const d0 = tw - t0;
+    if (Math.abs(d0) > 1e-9 && (dt * d0 <= 0 || Math.abs(dt) < FILM_MIN_DT * Math.abs(d0))) dt = FILM_MIN_DT * d0;
+    if (!(Math.abs(dt) > 1e-9)) { fh[j] = NaN; return; }
+    fh[j] = Math.max(0, q / dt); fa[j] = tw - dt;
+  };
+  let got = 0;
+  for (let i = 0; i < n; i++) {
+    for (let a = 0; a < 3; a++) {
+      x[a] = pos[3 * i + a]; nn[a] = nrm[3 * i + a];
+      if (x[a] < f.box.lo[a] - 1e-9) { x[a] = 2 * f.box.lo[a] - x[a]; nn[a] = -nn[a]; }
+    }
+    let c = -1;
+    for (const k of steps) { c = cellAt(m, x[0] + k * hmin * nn[0], x[1] + k * hmin * nn[1], x[2] + k * hmin * nn[2]); if (c >= 0) break; }
+    if (c < 0) continue;
+    let sw = 0, sh = 0, sa = 0;
+    const add = (j: number) => {
+      if (!(m.wallA[j] > 0)) return;
+      ensure(j);
+      if (!(fh[j] === fh[j])) return;
+      const dx = wx[3 * j] - x[0], dy = wx[3 * j + 1] - x[1], dz = wx[3 * j + 2] - x[2], e = 0.35 * m.cs[3 * j], w = 1 / (dx * dx + dy * dy + dz * dz + e * e);
+      sw += w; sh += w * fh[j]; sa += w * fa[j];
+    };
+    add(c);
+    for (let q = m.ptr[c]; q < m.ptr[c + 1]; q++) add(m.adj[q]);
+    if (!(sw > 0)) continue;
+    H[i] = sh / sw; TA[i] = sa / sw; got++;
+  }
+  return { h: H, t: TA, n: got };
 }
