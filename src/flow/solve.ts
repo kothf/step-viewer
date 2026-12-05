@@ -87,7 +87,7 @@ export interface FlowTransient {
   dt: number; steps: number; inner?: number; innerDrop?: number;
   /** Inlet speeds of patch `patch` times this at time t (end of the step), for inlets that change in time (default 1). */
   scale?: (patch: number, t: number) => number;
-  onStep?: (step: number, t: number, now: FlowFields & { muW: Float64Array; flux: Float64Array }, iterations: number) => boolean | void;
+  onStep?: (step: number, t: number, now: FlowFields & { muW: Float64Array; flux: Float64Array; /** Boundary face mass fluxes, kg/s, positive out. */ bflux: Float64Array }, iterations: number) => boolean | void;
 }
 
 export interface FlowFields { u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array }
@@ -548,7 +548,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       tr.first = false;
       if (energy?.time) nextLevel(energy.time, energy.T);
       if (sst?.time) { nextLevel(sst.time[0], sst.k); nextLevel(sst.time[1], sst.om); }
-      if (done || T.onStep?.(s + 1, (s + 1) * T.dt, { ...live, flux }, n) === false) break;
+      if (done || T.onStep?.(s + 1, (s + 1) * T.dt, { ...live, flux, bflux }, n) === false) break;
     }
   }
   // The team's memory goes to the next solve: the result takes copies.

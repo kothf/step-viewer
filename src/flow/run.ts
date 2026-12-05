@@ -9,7 +9,8 @@ import type { FlowMesh } from "./mesh";
 import type { FlowSolution } from "./plots";
 import type { FlowHeat, HeatBc } from "./energy";
 import { solveFlow, type FlowBc, type FlowResiduals, type FlowSettings } from "./solve";
-import { reynolds, plateLoss, pressureLike, type OpeningType } from "./study";
+import { reynolds, plateLoss, pressureLike, pulseFactor, pulsePeriod, type FlowPulse, type OpeningType } from "./study";
+import { TRANSIENT_FRAMES, TRANSIENT_FRAME_BYTES, START_SHARE } from "./tunnel";
 
 export interface RunOpening {
   type: OpeningType; out?: boolean;
@@ -19,6 +20,8 @@ export interface RunOpening {
   curve?: readonly (readonly [number, number])[];
   /** A vent: loss coefficient on the speed through the whole opening, Δp = K·½ρU². */
   loss?: number;
+  /** `flow` and `velocity`: how the value changes in a run in time (FL4). */
+  pulse?: FlowPulse;
 }
 
 /** Pressure rise of a fan at a flow (m³/s): linear between the rows, the first row held below it, falling on past the last. */
@@ -54,6 +57,8 @@ export interface FlowRunInput {
   tune?: Partial<FlowSettings>;
   /** Heat in the flow: fluid properties (SI), the temperature of what comes in (°C), what all walls do, gravity (m/s²) for buoyancy. */
   heat?: RunHeat;
+  /** Step the flow in time from the steady start (FL4): to `end` s, steps of `dt` (default a fortieth of the shortest pulse, else a hundredth of the run), `inner` iterations a step at most. */
+  transient?: { end: number; dt?: number; inner?: number };
 }
 
 export interface RunHeat {
@@ -120,7 +125,38 @@ export interface FlowRunResult {
   history: number[];
   ms: number;
   heat?: RunHeatResult;
+  time?: FlowTimeResult;
 }
+
+/** A run stepped in time (FL4, FR-FRES-020): the openings after every step. */
+export interface FlowTimeResult {
+  /** Time of each reading, s; per opening the volume flow into the model, m³/s, and its mean pressure, Pa. */
+  times: number[]; q: number[][]; p: number[][];
+  dt: number; steps: number; end: number;
+  /** Means, lowest and highest are over the readings from this time on (the second half), s. */
+  from: number;
+  /** Per opening: mean, lowest and highest flow from `from`, and the period of its swing, s (null = none found). */
+  qMean: number[]; qMin: number[]; qMax: number[]; period: (number | null)[];
+  /** Steps that used all their inner iterations. */
+  hard: number;
+  /** Times of the kept pictures, s. */
+  frames: number[];
+}
+
+/** Period of a swing from its crossings of its mean both ways (half periods), linear between readings; null with fewer than three crossings. */
+export function crossPeriod(t: readonly number[], y: readonly number[], mean: number): number | null {
+  const xs: number[] = [];
+  for (let i = 1; i < y.length; i++) {
+    const a = y[i - 1] - mean, b = y[i] - mean;
+    if ((a < 0 && b >= 0) || (a > 0 && b <= 0)) xs.push(t[i - 1] + (t[i] - t[i - 1]) * (-a / (b - a || 1)));
+  }
+  return xs.length < 3 ? null : 2 * (xs[xs.length - 1] - xs[0]) / (xs.length - 1);
+}
+
+/** Most steps of an internal run in time (the step grows past it). */
+export const FLOW_MAX_STEPS = 2000;
+/** Steps per period of the shortest pulse. */
+export const STEPS_PER_PERIOD = 40;
 
 export type FlowProgress =
   | { stage: "grid" }
@@ -170,6 +206,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   // every opening's flow given: what leaves is made equal to what enters to the last digit (the areas on the grid
   // differ a little from the model's), or the pressure equation has no answer
   const trim = fixedAll && fout > 0 ? fin / fout : 1;
+  const base = inp.openings.map((o, i) => pressureLike(o.type) ? 0 : openingSpeed(o, rg.lidArea[i]) * rg.lidArea[i]);
   inp.openings.forEach((o, i) => {
     const l = inp.lids[i], a = rg.lidArea[i];
     if (o.type === "pressure") { bc.push({ kind: "outlet", p: o.value, entry: "total" }); return; }
@@ -227,7 +264,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
       heat.wallT = wT; heat.wallQ = wQ;
     }
   }
-  const s = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat }, {
+  let s = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat }, {
     // flow driven by buoyancy alone settled only with the velocity relaxed to 0.3 (an enclosure at Ra 1e6 flipped between
     // two states for ever at 0.5 and 0.8, whatever the temperature's relaxation)
     iterations: of, tol, alphaU: natural ? NATURAL_ALPHA_U : 0.8, inertia: INERTIA, probe: false, ...inp.tune,
@@ -236,10 +273,73 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
       history.push(w);
       if (it < 3) first = Math.max(first, w);
       const done = first > tol && w > 0 ? Math.max(0, Math.min(1, Math.log(first / w) / Math.log(first / tol))) : 0;
-      return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done });
+      return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done: inp.transient ? done * START_SHARE : done });
     },
   });
-  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, muW: s.muW, t: s.heat?.T, ...(s.heat && inp.heat ? { wq: s.heat.wq, wt: s.heat.wt, t0: inp.heat.inlet } : {}) });
+  let time: FlowTimeResult | undefined, frames: FlowSolution["frames"];
+  let fin2 = s;
+  const TR = inp.transient;
+  if (TR) {
+    // the flow of each given opening at time t: its own pulse; with every flow given, what leaves follows what enters
+    const share = (t: number) => {
+      const f = inp.openings.map(o => pressureLike(o.type) ? 1 : pulseFactor(o.pulse, t));
+      if (!fixedAll) return f;
+      let a = 0, b = 0;
+      inp.openings.forEach((o, i) => { if (o.out) b += base[i] * f[i]; else a += base[i] * f[i]; });
+      return inp.openings.map((o, i) => o.out && b > 0 ? f[i] * a / b * fout / (fin || 1) : f[i]);
+    };
+    const ps = inp.openings.map(o => pulsePeriod(o.pulse)).filter((x): x is number => x !== null);
+    const dt0 = TR.dt ?? (ps.length ? Math.min(...ps) / STEPS_PER_PERIOD : TR.end / 100);
+    const steps = Math.max(1, Math.min(FLOW_MAX_STEPS, Math.ceil(TR.end / dt0 - 1e-9))), dt = TR.end / steps;
+    const most = Math.max(2, Math.min(TRANSIENT_FRAMES, Math.floor(TRANSIENT_FRAME_BYTES / (16 * g.nc))));
+    const every = Math.max(1, Math.ceil(steps / (most - 1)));
+    const fr = { t: [] as number[], u: [] as Float32Array[], v: [] as Float32Array[], w: [] as Float32Array[], p: [] as Float32Array[] };
+    const shot = (t: number, f: { u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array }) => {
+      fr.t.push(t); fr.u.push(Float32Array.from(f.u)); fr.v.push(Float32Array.from(f.v)); fr.w.push(Float32Array.from(f.w)); fr.p.push(Float32Array.from(f.p));
+    };
+    shot(0, s);
+    const times: number[] = [], qs: number[][] = inp.openings.map(() => []), pr: number[][] = inp.openings.map(() => []);
+    let hard = 0, away = false, at = -1, now: number[] = [];
+    const inner = TR.inner ?? 20;
+    fin2 = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat }, {
+      alphaU: natural ? NATURAL_ALPHA_U : 0.8, probe: false, ...inp.tune, inertia: 0,
+      start: { u: s.u, v: s.v, w: s.w, p: s.p, flux: s.flux, k: s.k, omega: s.omega, mut: s.mut },
+      transient: {
+        dt, steps, inner,
+        scale: (patch, t) => { if (t !== at) { at = t; now = share(t); } return patch >= 6 ? now[patch - 6] : 1; },
+        onStep: (k, t, f, n) => {
+          if (!Number.isFinite(f.u[0]) || !Number.isFinite(f.p[0])) { away = true; return false; }
+          if (n >= inner) hard++;
+          const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no);
+          for (let b = 0; b < g.nb; b++) { const i = g.bpatch[b] - 6; if (i < 0) continue; q[i] -= f.bflux[b] / rho; pa[i] += f.p[g.bcell[b]] * g.bA[b]; ar[i] += g.bA[b]; }
+          times.push(t);
+          for (let i = 0; i < no; i++) { qs[i].push(q[i]); pr[i].push(inp.openings[i].type === "pressure" ? inp.openings[i].value : ar[i] ? pa[i] / ar[i] : 0); }
+          if (k % every === 0 || k === steps) shot(t, f);
+          return on({ stage: "time", cells: g.nc, turbulent, t, end: TR.end, step: k, steps, done: START_SHARE + (1 - START_SHARE) * k / steps });
+        },
+      },
+    });
+    if (away || !times.length) throw new Error("E-FL-DIVERGED");
+    const mean = (y: number[]) => y.reduce((a, b) => a + b, 0) / (y.length || 1);
+    // the period of each opening's swing over the whole run (a swing smaller than a thousandth of the flow is rounding)
+    const period = qs.map(y => {
+      const m = mean(y), lo = Math.min(...y), hi = Math.max(...y);
+      if (!(hi - lo > 1e-3 * Math.max(Math.abs(m), 1e-12))) return null;
+      return crossPeriod(times, y, m);
+    });
+    // means over whole periods of the longest swing at the end (at least one, as many as fit in the second half), else the second half
+    const end = times[times.length - 1], P = Math.max(0, ...period.map(x => x ?? 0));
+    const from0 = P > 0 && P <= end ? end - Math.max(1, Math.floor(end / 2 / P)) * P : end / 2;
+    let i0 = times.findIndex(t => t > from0 + 1e-9 * end); if (i0 < 0) i0 = 0;
+    const tail = (y: number[]) => y.slice(i0);
+    time = {
+      times, q: qs, p: pr, dt, steps, end: TR.end, from: i0 > 0 ? times[i0 - 1] : 0, hard, frames: fr.t,
+      qMean: qs.map(y => mean(tail(y))), qMin: qs.map(y => Math.min(...tail(y))), qMax: qs.map(y => Math.max(...tail(y))), period,
+    };
+    frames = fr;
+  }
+  if (TR) s = fin2;
+  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, muW: s.muW, t: s.heat?.T, ...(s.heat && inp.heat ? { wq: s.heat.wq, wt: s.heat.wt, t0: inp.heat.inlet } : {}), ...(frames ? { frames } : {}) });
   // numbers at the openings
   const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no), ft = new Float64Array(no), fa = new Float64Array(no), T = s.heat?.T;
   for (let b = 0; b < g.nb; b++) {
@@ -273,7 +373,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     }
   }
   return {
-    heat: hr,
+    heat: hr, ...(time ? { time } : {}),
     openings, drop: qin > 0 && qout > 0 ? pin / qin - pout / qout : null, qin, qout, maxSpeed, re, turbulent,
     cells: g.nc, h, volume: rg.volume, iterations: s.iterations, converged: s.converged, history, ms: performance.now() - t0,
   };

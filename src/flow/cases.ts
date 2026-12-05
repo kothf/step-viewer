@@ -181,3 +181,22 @@ export function tiltedChannelProblem(deg: number, o: { Re?: number; ny?: number;
   const cf = (r: { p: Float64Array }) => { const p = sampler(mesh, r.p); return (at(p, 0.6 * L, 0) - at(p, 0.9 * L, 0)) / (0.3 * L) / 0.5; };
   return { pb, L, cf, dean: 0.073 * Re ** -0.25, at, dir: [c, s] };
 }
+
+/**
+ * Womersley's oscillating laminar flow between plates at a given flow rate (half height h, wall at s = h): the complex
+ * ratio of the oscillating speed at distance s from the centre to the oscillating mean speed, α = h·√(ω/ν).
+ */
+type C = [number, number];
+const div = (a: C, b: C): C => { const d = b[0] * b[0] + b[1] * b[1]; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; };
+const cexp = (a: C): C => [Math.exp(a[0]) * Math.cos(a[1]), Math.exp(a[0]) * Math.sin(a[1])];
+const cosh = (a: C): C => { const p = cexp(a), q = cexp([-a[0], -a[1]]); return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; };
+const sinh = (a: C): C => { const p = cexp(a), q = cexp([-a[0], -a[1]]); return [(p[0] - q[0]) / 2, (p[1] - q[1]) / 2]; };
+
+/** Complex ratio of the oscillating speed at distance s from the centre to the oscillating mean speed (half height h). */
+export function womersley(alpha: number, s: number, h = 1): C {
+  const kh: C = [alpha / Math.SQRT2, alpha / Math.SQRT2], ks: C = [kh[0] * s / h, kh[1] * s / h];
+  const top: C = [1 - div(cosh(ks), cosh(kh))[0], -div(cosh(ks), cosh(kh))[1]];
+  const t = div(div(sinh(kh), cosh(kh)), kh), bot: C = [1 - t[0], -t[1]];
+  return div(top, bot);
+}
+

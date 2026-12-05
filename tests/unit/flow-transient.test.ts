@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildMesh } from "../../src/flow/mesh";
 import { solveFlow, wallForce, type FlowBc } from "../../src/flow/solve";
-import { cylinderProblem } from "../../src/flow/cases";
+import { cylinderProblem, womersley } from "../../src/flow/cases";
 import { runTunnel } from "../../src/flow/tunnel";
 
 const WALL: FlowBc = { kind: "wall" }, EMPTY: FlowBc = { kind: "empty" };
@@ -58,6 +58,29 @@ test("a sinusoidal inlet gives a periodic flow with its period (AT-FL4-3)", () =
   assert.ok(ups.length >= 2, `${ups.length} crossings`);
   const period = (ups.at(-1)! - ups[0]) / (ups.length - 1);
   assert.ok(Math.abs(period / P - 1) < 0.02, `period ${period}`);
+});
+
+test("a sine inflow between plates follows Womersley's solution (AT-FL4-3): speed amplitude within 2 %, phase within 2°", () => {
+  // half height 1, wall at y = 0, symmetry at y = 1; α = 4 at U h / ν = 50; 8 cells across, 20 steps a period (app-like)
+  const ny = 8, L = 20, nu = 0.02, alpha = 4, A = 0.5, w = alpha * alpha * nu, T = 2 * Math.PI / w, per = 20, h = 1 / ny, nx = L / (2 * h);
+  const mesh = buildMesh({ n: [nx, ny, 1], h: [L / nx, h, h], o: [0, 0, 0] }, {});
+  const pb = { mesh, rho: 1, mu: nu, bc: [{ kind: "inlet", u: [1, 0, 0] }, { kind: "outlet", p: 0 }, WALL, EMPTY, EMPTY, EMPTY] as FlowBc[] };
+  // the top cell of the column at three quarters of the length
+  let c0 = 0, best = Infinity;
+  for (let c = 0; c < mesh.nc; c++) { const d = Math.abs(mesh.cx[3 * c] - 0.75 * L) + Math.abs(mesh.cx[3 * c + 1] - (1 - h / 2)); if (d < best) { best = d; c0 = c; } }
+  const st = solveFlow(pb, { iterations: 600, tol: 1e-6 });
+  let a = 0, b = 0, n = 0;
+  solveFlow(pb, {
+    start: st,
+    transient: {
+      dt: T / per, steps: 3 * per, inner: 30, scale: (_k, t) => 1 + A * Math.sin(w * t),
+      onStep: (k, t, now) => { if (k > 2 * per) { a += now.u[c0] * Math.sin(w * t); b += now.u[c0] * Math.cos(w * t); n++; } },
+    },
+  });
+  const amp = Math.hypot(2 * a / n, 2 * b / n) / A, ph = Math.atan2(b, a), ref = womersley(alpha, h / 2);
+  const rAmp = Math.hypot(ref[0], ref[1]), rPh = Math.atan2(ref[1], ref[0]);
+  assert.ok(Math.abs(amp / rAmp - 1) < 0.02, `amplitude ${amp} against ${rAmp}`);
+  assert.ok(Math.abs(ph - rPh) * 180 / Math.PI < 2, `phase ${ph * 180 / Math.PI}° against ${rPh * 180 / Math.PI}°`);
 });
 
 test("vortex shedding behind a cylinder at Re 100 (Schäfer & Turek 2D-2, AT-FL4-1): Strouhal within 3 %", () => {
