@@ -1,6 +1,7 @@
 // Flow analysis (docs/FRS-flow.md, FL1): what a flow study holds beside the fields every study has, the fluids it
 // can use, how typed opening values are read, and the checks made before a solve. Pure: no DOM, no solver.
 import { fanById, fanCurve } from "./fans";
+import { exprShare } from "../sim/transient";
 import { ANGLE_LIMIT, windAxes, type AxisDir, type Ground, type TunnelSize } from "./tunnel";
 
 /** A fluid as the solver needs it: density kg/m³ and dynamic viscosity Pa·s, at 20 °C and 101.325 kPa. */
@@ -43,7 +44,26 @@ export interface FlowOpening {
   flowText?: string;
   /** A fan picked from the library (`fans.ts` id): its ratings fill `value` and `flow`, and its P-Q curve drives the flow. */
   fan?: string;
+  /** `flow` and `velocity`: how the value changes in a run in time (FL4, FR-FBC-007); absent = it holds. */
+  pulse?: FlowPulse;
 }
+
+/**
+ * An opening's value over time as a share of its value: a sine about it (`amp` = share either way, `period` s), or an
+ * expression of t in s (`sin(2*pi*t/0.5 s)` style; the expression's units as in equations).
+ */
+export type FlowPulse = { kind: "sine"; amp: number; period: number } | { kind: "expr"; f: string };
+
+/** The share of an opening's value at time t, s (1 without a pulse). */
+export function pulseFactor(p: FlowPulse | undefined, t: number): number {
+  if (!p) return 1;
+  if (p.kind === "sine") return 1 + p.amp * Math.sin(2 * Math.PI * t / (p.period || 1));
+  const v = exprShare(p.f, t);
+  return Number.isFinite(v) ? v : 0;
+}
+
+/** The shortest swing a pulse has, s (null = none known): the time step is a share of it. */
+export const pulsePeriod = (p: FlowPulse | undefined): number | null => p?.kind === "sine" && p.period > 0 ? p.period : null;
 
 /** A wind tunnel study's set-up (FL2, FR-FTUN-001..005): the wind, the ground, the room around the model, the reference values. */
 export interface TunnelStudy {
@@ -177,6 +197,12 @@ export function sweepChartSvg(xs: number[], lines: { name: string; v: number[]; 
 }
 
 /** A time run's force history as CSV: time, Cd, Cl, Cs per step (FR-FRES-020). */
+/** The openings' flows over time as CSV: time, then each opening's flow into the model in L/min (negative = out) and its mean pressure in Pa. */
+export function flowTimeCsv(times: number[], names: string[], q: number[][], p: number[][]): string {
+  const f = (x: number) => String(Number(x.toPrecision(6))), head = ["time_s", ...names.flatMap(n => [`${n} L/min`, `${n} Pa`])].map(h => /[",]/.test(h) ? `"${h.replace(/"/g, '""')}"` : h);
+  return [head.join(","), ...times.map((x, i) => [x, ...names.flatMap((_, k) => [q[k][i] * 6e4, p[k][i]])].map(f).join(","))].join("\n") + "\n";
+}
+
 export function timeCsv(times: number[], cd: number[], cl: number[], cs: number[]): string {
   const f = (x: number) => String(Number(x.toPrecision(6)));
   return ["time_s,Cd,Cl,Cs", ...times.map((x, i) => [x, cd[i], cl[i], cs[i]].map(f).join(","))].join("\n") + "\n";
@@ -243,6 +269,14 @@ export interface FlowSetup {
    * that air (`n`, unit). The region is the fluid it reaches; with no openings, only warm walls move it.
    */
   inside?: { face: string; at: [number, number, number]; n: [number, number, number] };
+  /** Internal flow stepped in time (FL4): how long, s, and that as typed; the openings' pulses then drive it. */
+  time?: { end: number; text?: string };
+}
+
+/** A first flow time for an internal study: three of its openings' slowest swings, else one second. */
+export function defaultFlowTime(fl: FlowSetup): number {
+  const ps = fl.openings.map(o => pulsePeriod(o.pulse)).filter((x): x is number => x !== null);
+  return ps.length ? Number((3 * Math.max(...ps)).toPrecision(3)) : 1;
 }
 
 /** What stops a closed enclosure's solve (no openings): heat with gravity, and a wall the heat can leave through. */

@@ -150,3 +150,13 @@ test("fan curve and plate loss", () => {
   assert.equal(fanRise(c, -1), 100); assert.equal(fanRise(c, 0.5), 90); assert.equal(fanRise(c, 1.5), 40); assert.equal(fanRise(c, 2.5), -40);
   assert.ok(Math.abs(plateLoss(0.5) - 4) < 0.1 && plateLoss(1) === 0 && plateLoss(0.2) > 40);
 });
+
+test("a study stepped in time: a sine inflow comes out at the other end with its period and size (AT-FL4-3)", () => {
+  const P = 2, res = runFlow({ ...base, openings: [{ type: "flow", value: Q, pulse: { kind: "sine", amp: 0.5, period: P } }, { type: "pressure", value: 0 }], transient: { end: 3 * P } });
+  const tm = res.time!;
+  assert.ok(tm && tm.steps === 120, `steps ${tm?.steps}`);
+  assert.ok(Math.abs(tm.period[1]! / P - 1) < 0.01, `outlet period ${tm.period[1]}`);
+  assert.ok(Math.abs(-tm.qMean[1] / Q - 1) < 0.01, `outlet mean ${tm.qMean[1]}`);
+  assert.ok(Math.abs((tm.qMax[1] - tm.qMin[1]) / 2 / (0.5 * Q) - 1) < 0.02, `outlet swing ${tm.qMin[1]}..${tm.qMax[1]}`);
+  assert.ok(tm.frames.length > 10 && tm.frames[0] === 0);
+});
