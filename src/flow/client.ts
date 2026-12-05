@@ -1,7 +1,7 @@
 // Flow analysis: the page's side of the flow worker. The region check (FR-FSTU-012) runs in a worker of its own,
 // so it can run beside anything else; a newer check ends the older one.
 import FlowWorker from "./flow.worker?worker";
-import type { FilmsReply, FlowReply, RegionReply, RegionRequest, SliceReply, StreamReply, SurfaceReply } from "./flow.worker";
+import type { FilmsReply, FlowReply, RegionReply, RegionRequest, SliceReply, SolveReply, StreamReply, SurfaceReply } from "./flow.worker";
 import type { FlowProgress, FlowRunInput, FlowRunResult } from "./run";
 import type { TunnelInput, TunnelResult } from "./tunnel";
 import { threadsFor } from "../sim/client";
@@ -94,10 +94,10 @@ export class FlowClient {
   }
 
   /** The last finished solve the worker still holds the fields of: its id, the fluid's box (mm) and the plots' scale. */
-  solved: { id: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number; tmin?: number; tmax?: number } } | null = null;
+  solved: { id: number; box: { lo: number[]; hi: number[] }; range: SolveReply["range"] } | null = null;
   private plots = new Map<number, { resolve: (m: FlowReply) => void; reject: (e: Error) => void }>();
   private dropPlots() { for (const p of this.plots.values()) p.reject(new Error(FLOW_NO_SOLUTION)); this.plots.clear(); }
-  private plot(q: { type: "slice"; axis: number; at: number; n?: number; win?: { lo: [number, number]; hi: [number, number] } } | { type: "streams"; seeds: Float32Array; within?: { lo: number[]; hi: number[] } } | { type: "surface" | "films"; pos: Float32Array; nrm: Float32Array }): Promise<FlowReply> {
+  private plot(q: ({ type: "slice"; axis: number; at: number; n?: number; win?: { lo: [number, number]; hi: [number, number] } } | { type: "streams"; seeds: Float32Array; within?: { lo: number[]; hi: number[] } } | { type: "surface" | "films"; pos: Float32Array; nrm: Float32Array }) & { frame?: number }): Promise<FlowReply> {
     const w = this.solver, of = this.solved?.id;
     if (!w || of === undefined || this.job) return Promise.reject(new Error(FLOW_NO_SOLUTION));
     const id = ++this.seq;
@@ -105,22 +105,22 @@ export class FlowClient {
   }
 
   /** The solved fields on a plane square to `axis` (0..2) at `at` mm. */
-  async slice(axis: number, at: number, n?: number, win?: { lo: [number, number]; hi: [number, number] }): Promise<SliceResult> {
-    const m = await this.plot({ type: "slice", axis, at, n, win });
+  async slice(axis: number, at: number, n?: number, win?: { lo: [number, number]; hi: [number, number] }, frame?: number): Promise<SliceResult> {
+    const m = await this.plot({ type: "slice", axis, at, n, win, frame });
     if (!("slice" in m)) throw new Error(FLOW_NO_SOLUTION);
     return m.slice;
   }
 
   /** Streamlines from seed points (mm, 3 per seed). */
-  async streams(seeds: Float32Array, within?: { lo: number[]; hi: number[] }): Promise<StreamResult> {
-    const m = await this.plot({ type: "streams", seeds, within });
+  async streams(seeds: Float32Array, within?: { lo: number[]; hi: number[] }, frame?: number): Promise<StreamResult> {
+    const m = await this.plot({ type: "streams", seeds, within, frame });
     if (!("streams" in m)) throw new Error(FLOW_NO_SOLUTION);
     return m.streams;
   }
 
   /** Wall pressure (Pa) and wall shear (Pa) at points of the model's surface (mm) with their outward normals. */
-  async surface(pos: Float32Array, nrm: Float32Array): Promise<SurfaceResult> {
-    const m = await this.plot({ type: "surface", pos, nrm });
+  async surface(pos: Float32Array, nrm: Float32Array, frame?: number): Promise<SurfaceResult> {
+    const m = await this.plot({ type: "surface", pos, nrm, frame });
     if (!("surface" in m)) throw new Error(FLOW_NO_SOLUTION);
     return m.surface;
   }

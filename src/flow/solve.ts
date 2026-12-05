@@ -7,10 +7,10 @@
 
 import { Multigrid, colours, mgcg, type SparseSym } from "./amg";
 import { Team } from "./team";
-import { ABS_SUM, CORRECT, DP, FLUX_FIX, GRAD_CELL, GRAD_SET, MOM_CELL, MOM_FACE, MOM_GS, MOM_SRC, P_CELL, RC_FACE, teamMesh } from "./ops";
+import { ABS_SUM, CORRECT, DP, TIME_FLUX, TIME_TERM, FLUX_FIX, GRAD_CELL, GRAD_SET, MOM_CELL, MOM_FACE, MOM_GS, MOM_SRC, P_CELL, RC_FACE, teamMesh } from "./ops";
 import { cellAt, type FlowMesh } from "./mesh";
 import { Sst, type Turbulence } from "./sst";
-import { Energy, type FlowHeat, type HeatResult } from "./energy";
+import { Energy, levelsOf, nextLevel, type FlowHeat, type HeatResult } from "./energy";
 
 /** Velocity at a point (inlet profiles, moving walls). */
 export type VelocityAt = (x: number, y: number, z: number) => readonly [number, number, number];
@@ -42,8 +42,8 @@ export interface FlowSettings {
   sweeps?: number;
   /** Keep the second-order face values of convection between the two cells' values (default true). */
   limit?: boolean;
-  /** Start from these fields (same grid). */
-  start?: FlowFields;
+  /** Start from these fields (same grid); with turbulence also its k and ω when given. */
+  start?: FlowFields & { k?: Float64Array; omega?: Float64Array; mut?: Float64Array; /** Face mass fluxes of the start (a transient run's first step). */ flux?: Float64Array };
   /** Relative tolerance of each pressure solve (0.01: SIMPLE needs no more per outer iteration). */
   pTol?: number;
   /** Velocity gradients take the walls inside cells as holding zero (default: the cell's own value). */
@@ -74,6 +74,20 @@ export interface FlowSettings {
   probe?: boolean;
   /** Called after each outer iteration; return false to stop. `now` = the fields as they stand (the solver's own arrays: read, do not keep). */
   onIteration?: (it: number, res: FlowResiduals, now: FlowFields & { muW: Float64Array }) => boolean | void;
+  /**
+   * Time stepping (FL4): `steps` steps of `dt` seconds, second order backward in time (the first step backward
+   * Euler), each solved by up to `inner` outer iterations (default 20) until its residuals fall `innerDrop` (default
+   * 1e-3) below the step's first. `start` is the state at t = 0. `onStep` is called after each step with the fields as
+   * they stand (read, do not keep); return false to stop. Without it the solve is steady.
+   */
+  transient?: FlowTransient;
+}
+
+export interface FlowTransient {
+  dt: number; steps: number; inner?: number; innerDrop?: number;
+  /** Inlet speeds of patch `patch` times this at time t (end of the step), for inlets that change in time (default 1). */
+  scale?: (patch: number, t: number) => number;
+  onStep?: (step: number, t: number, now: FlowFields & { muW: Float64Array; flux: Float64Array }, iterations: number) => boolean | void;
 }
 
 export interface FlowFields { u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array }
@@ -188,6 +202,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const U = [team.f64(nc), team.f64(nc), team.f64(nc)], p = team.f64(nc);
   if (set.start) { U[0].set(set.start.u); U[1].set(set.start.v); U[2].set(set.start.w); p.set(set.start.p); }
   const flux = team.f64(nf), bflux = new Float64Array(nb), muF = team.f64(nf).fill(mu), pK = team.f64(nf);
+  if (set.start?.flux) flux.set(set.start.flux);
   const aN = team.f64(ptr[nc]), aP = team.f64(nc), Dp = team.f64(nc);
   const b = [team.f64(nc), team.f64(nc), team.f64(nc)], E = [team.f64(nf), team.f64(nf), team.f64(nf)];
   const gp = team.f64(3 * nc), gu = [team.f64(3 * nc), team.f64(3 * nc), team.f64(3 * nc)], den = team.f64(3 * nc), acc = team.f64(3 * nc);
@@ -248,6 +263,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const atOpening = new Uint8Array(m.nc);
   for (let i = 0; i < m.nb; i++) if (m.bpatch[i] >= 6) atOpening[m.bcell[i]] = 1;
   const sst = pb.turbulence ? new Sst(pb, pb.turbulence, kind, ub, { team, tm, grad, ord, cp: cl.cp }) : null;
+  if (sst && set.start?.k && set.start.omega) { sst.k.set(set.start.k); sst.om.set(set.start.omega); if (set.start.mut) sst.mut.set(set.start.mut); }
   if (!set.start && open) {
     // Start from the potential flow of the inlets (from rest, the first momentum step of a fast flow has next to
     // no diagonal and throws the velocities far off): a flux field that already conserves mass.
@@ -347,7 +363,11 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     }
   };
   const live = { u: U[0], v: U[1], w: U[2], p, muW };
-  for (; it < maxIt; it++) {
+  // Time stepping: the velocities of the last two steps.
+  const Un = [team.f64(nc), team.f64(nc), team.f64(nc)], Um = [team.f64(nc), team.f64(nc), team.f64(nc)], Fn = team.f64(nf), Fm = team.f64(nf);
+  let tr: { dt: number; first: boolean } | null = null;
+  /** One outer iteration: momentum, pressure correction, turbulence and heat; the scaled residuals. */
+  const iterate = (): FlowResiduals => {
     if (jumps.length || entries) {
       // A fan or a grille: the opening's pressure is the one outside plus the jump at the flow the patch passed in
       // the iteration before.
@@ -419,6 +439,10 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
         b[q][c] += D * U[q][c] - D * v;
       }
     }
+    if (tr) {
+      // the time term: ρV (3U − 4Uⁿ + Uⁿ⁻¹) / 2Δt (backward Euler on the first step)
+      team.run(TIME_TERM, nc, [tm.vol, aP, ...b, ...Un, ...Um], [tr.first ? 1 : 0], [rho / tr.dt]);
+    }
     for (let i = 0; i < smallCells.length; i++) {
       const c = smallCells[i], T = smallT[i];
       aP[c] += T;
@@ -453,6 +477,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     // Rhie-Chow face fluxes: the mean of u + D ∇p less D times the pressure step across the face; with them the
     // pressure correction's coefficients.
     team.run(RC_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fd, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, Dp, p, gp, ...U, ...gu, flux, pK, PA.val], [], [rho]);
+    if (tr) team.run(TIME_FLUX, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fw, Dp, flux, Fn, Fm, ...Un, ...Um], [tr.first ? 1 : 0], [rho, rho / (tr.dt * alphaU)]);
     for (let i = 0; i < nb; i++) {
       if (kind[i] !== 3) continue;
       const c = m.bcell[i], n0 = bn[3 * i], n1 = bn[3 * i + 1], n2 = bn[3 * i + 2];
@@ -483,9 +508,48 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     if (it < 5) { refMom = Math.max(refMom, rm[0], rm[1], rm[2]); refMass = Math.max(refMass, mass); }
     const res: FlowResiduals = { u: rm[0] / (refMom || 1), v: rm[1] / (refMom || 1), w: rm[2] / (refMom || 1), mass: mass / (refMass || 1) };
     if (energy) res.t = rt;
-    history.push(res);
-    if (set.onIteration?.(it, res, live) === false) { it++; break; }
-    if (it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol && rt < tol && jumpStep < 10 * tol) { converged = true; it++; break; }
+    return res;
+  };
+  if (!set.transient) {
+    for (; it < maxIt; it++) {
+      const res = iterate(), rt = res.t ?? 0;
+      history.push(res);
+      if (set.onIteration?.(it, res, live) === false) { it++; break; }
+      if (it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol && rt < tol && jumpStep < 10 * tol) { converged = true; it++; break; }
+    }
+  } else {
+    const T = set.transient, inner = T.inner ?? 20, drop = T.innerDrop ?? 1e-3;
+    tr = { dt: T.dt, first: true };
+    for (let q = 0; q < 3; q++) { Un[q].set(U[q]); Um[q].set(U[q]); }
+    Fn.set(flux); Fm.set(flux);
+    if (energy) energy.time = levelsOf(energy.T, T.dt);
+    if (sst) sst.time = [levelsOf(sst.k, T.dt), levelsOf(sst.om, T.dt)];
+    converged = true;
+    const ub0 = T.scale ? ub.slice() : null;
+    for (let s = 0; s < T.steps; s++) {
+      if (ub0 && T.scale) for (let i = 0; i < nb; i++) {
+        if (kind[i] !== 2) continue;
+        const f = T.scale(m.bpatch[i], (s + 1) * T.dt);
+        for (let q = 0; q < 3; q++) { ub[3 * i + q] = f * ub0[3 * i + q]; uFix[q][i] = uFree[q][i] = ub[3 * i + q]; }
+        bflux[i] = rho * m.bA[i] * (bn[3 * i] * ub[3 * i] + bn[3 * i + 1] * ub[3 * i + 1] + bn[3 * i + 2] * ub[3 * i + 2]);
+      }
+      let first: FlowResiduals | null = null, n = 0, done = false;
+      for (; n < inner; n++, it++) {
+        const res = iterate();
+        history.push(res);
+        if (set.onIteration?.(it, res, live) === false) { done = true; it++; break; }
+        if (!first) { first = res; continue; }
+        const big = (r: FlowResiduals) => Math.max(r.u, r.v, r.w);
+        if (big(res) <= drop * (big(first) || 1) && res.mass <= drop * (first.mass || 1)) { n++; it++; break; }
+      }
+      if (n >= inner) converged = false;
+      for (let q = 0; q < 3; q++) { Um[q].set(Un[q]); Un[q].set(U[q]); }
+      Fm.set(Fn); Fn.set(flux);
+      tr.first = false;
+      if (energy?.time) nextLevel(energy.time, energy.T);
+      if (sst?.time) { nextLevel(sst.time[0], sst.k); nextLevel(sst.time[1], sst.om); }
+      if (done || T.onStep?.(s + 1, (s + 1) * T.dt, { ...live, flux }, n) === false) break;
+    }
   }
   // The team's memory goes to the next solve: the result takes copies.
   const out: FlowResult = { u: U[0].slice(), v: U[1].slice(), w: U[2].slice(), p: p.slice(), flux: flux.slice(), bflux, iterations: it, converged, history, muW, muB };

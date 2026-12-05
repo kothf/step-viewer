@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.839.0] - 2026-12-05
+
+### Added
+
+- Flow analysis: **wind tunnel in time** (FL4, FR-FSOL-020, FR-FRES-020). The Study tab of a wind tunnel has a *Time* section: *Step the flow in time* fills a flow time in which the wind passes the model 60 times and says about how many steps that is. One Solve then steps the flow (second-order in time, the status line counts the flow time and steps); the results give the forces as means over the second half, the Strouhal number and swing frequency of the lift (or *None: the lift does not swing*), how far Cd and Cl swing, and a chart of Cd, Cl and Cs over time, with *Save the forces over time as CSV*. The plots get a time slider, *Play* and *Save as GIF* to step through the run. A run in time and a sweep do not go together. Checked on a cylinder at Re 100 in the tunnel: Strouhal 0.14 to 0.15 (measured 0.164), Cd 1.34 to 1.37 (1.33); a round body sheds its wake only from about 24 cells across it, so at the coarse levels the lift may not swing.
+- Flow solver: stepping in time for internal flow too (`FlowSettings.transient`, BDF2), checked against the Schäfer–Turek 2D-2 cylinder.
+
 ## [1.838.0] - 2026-12-05
 
 ### Added
@@ -5787,7 +5794,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.838.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.839.0...HEAD
+[1.839.0]: https://github.com/kothf/step-viewer/compare/v1.838.0...v1.839.0
 [1.838.0]: https://github.com/kothf/step-viewer/compare/v1.837.0...v1.838.0
 [1.837.0]: https://github.com/kothf/step-viewer/compare/v1.836.0...v1.837.0
 [1.836.0]: https://github.com/kothf/step-viewer/compare/v1.835.0...v1.836.0

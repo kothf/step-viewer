@@ -216,6 +216,9 @@ export interface TunnelInput extends TunnelSetup {
   tune?: Partial<FlowSettings>;
   /** The model's bodies (triangles in mm): with two or more the forces are also given for each. */
   bodies?: { name: string; tris: Float64Array }[];
+  /** Step the flow in time after a short steady start (FL4): `end` s of flow time, `dt` s (absent = from the surface
+   * cells' Courant number), `out` s between kept pictures of the flow (absent = `end` / 60). */
+  transient?: TunnelTransient;
   /** Grid choices in place of the tunnel's own (benches): splits from the root cells to the surface, cells kept at each size beside a wall, the near box's margin and the wake's length in model lengths, samples per cell direction. */
   grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number; band?: number; link?: number; /** Benches: a box [x0, y0, z0, x1, y1, z1] in metres whose cells are split `levels` more times. */ zone?: { box: number[]; levels: number } };
 }
@@ -291,8 +294,53 @@ export interface TunnelResult {
   about: [number, number, number];
   /** Turbulent flow: the highest y⁺ of the wall cells and the shares of the wall area with y⁺ between 5 and 30 and above 300 (FR-FSOL-015). */
   yplus?: { max: number; between: number; over: number };
+  /** A run stepped in time: its force history and what it gives; the forces above are then the means from `from`. */
+  time?: TunnelTimeResult;
   history: number[];
   ms: number;
+}
+
+export interface TunnelTransient { end: number; dt?: number; out?: number; /** Iterations within a step (default 20). */ inner?: number }
+
+/** Steady iterations before a transient run starts stepping. */
+export const TRANSIENT_START = 300;
+/** Courant number of the surface cells that sets the time step, and the most steps a run takes (dt grows past it). */
+export const TRANSIENT_CFL = 1, TRANSIENT_MAX_STEPS = 4000;
+/** Pictures of the flow kept over a run: at most this many, within this many bytes (4 numbers per cell as Float32). */
+export const TRANSIENT_FRAMES = 121, START_SHARE = 0.1, TRANSIENT_FRAME_BYTES = 400e6;
+/** Cross speed (share of the wind) given to the start's wake, one model length behind the model: a steady start is
+ * mirror-even, and from it a cylinder at Re 100 took 100 diameters of flow to begin shedding in a wide tunnel. */
+export const TRANSIENT_KICK = 0.1;
+
+/** What a transient tunnel run gives besides the means (FR-FRES-020). */
+export interface TunnelTimeResult {
+  /** Time of each reading, s, and the coefficients then. */
+  times: number[]; cd: number[]; cl: number[]; cs: number[];
+  /** The means are over the readings from this time on (the second half of the run), s. */
+  from: number;
+  /** Lowest and highest of the drag and lift coefficients from `from`, and the lift's standard deviation. */
+  cdMin: number; cdMax: number; clMin: number; clMax: number; clRms: number;
+  /** Frequency of the lift's swing, Hz, and the Strouhal number on the reference length (null = it does not swing). */
+  freq: number | null; st: number | null;
+  dt: number; steps: number; end: number;
+  /** Steps that used all their inner iterations (the step may be too long). */
+  hard: number;
+  /** Times of the kept pictures, s. */
+  frames: number[];
+}
+
+/**
+ * Frequency of a swinging signal from its crossings of its mean: whole periods between the first and the last
+ * upward crossing, linear between readings. Null with fewer than two periods.
+ */
+export function swingFrequency(t: readonly number[], y: readonly number[], mean: number): number | null {
+  const ups: number[] = [];
+  for (let i = 1; i < y.length; i++) {
+    const a = y[i - 1] - mean, b = y[i] - mean;
+    if (a < 0 && b >= 0) ups.push(t[i - 1] + (t[i] - t[i - 1]) * (-a / (b - a || 1)));
+  }
+  if (ups.length < 3) return null;
+  return (ups.length - 1) / (ups[ups.length - 1] - ups[0]);
 }
 
 export interface BodyLoad { name: string; force: [number, number, number]; drag: number; lift: number; side: number; cd: number; cl: number; cs: number; wall: number }
@@ -428,7 +476,7 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
     steady = false; history.length = 0; seen.length = 0; seenAt.length = 0; seenParts.length = 0; first = 0;
     let away = false;
     const r = solveFlow(pb, {
-      iterations: of, tol: turbulent ? 0 : tol, probe, inertia, ...(turbulent ? { alphaU: TUNNEL_ALPHA_U, sliver: TUNNEL_SLIVER } : {}), ...(blend === undefined ? {} : { blend }), ...inp.tune,
+      iterations: startOf, tol: turbulent ? 0 : tol, probe, inertia, ...(turbulent ? { alphaU: TUNNEL_ALPHA_U, sliver: TUNNEL_SLIVER } : {}), ...(blend === undefined ? {} : { blend }), ...inp.tune,
       onIteration: (it, r, now) => {
         const w = worst(r);
         history.push(w);
@@ -437,22 +485,92 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
         if (it % FORCE_EVERY === FORCE_EVERY - 1) { const x = read(now); seen.push(x.all); seenParts.push(x.parts); seenAt.push(it + 1); if (seen.length > FORCE_KEEP) { seen.shift(); seenAt.shift(); seenParts.shift(); } }
         if (turbulent && it % FORCE_EVERY === FORCE_EVERY - 1 && forcesSteady(seen, w < tol ? FORCE_STEADY : FORCE_STEADY_MEAN)) { steady = w < tol; return false; }
         const done = first > tol && w > 0 ? Math.max(0, Math.min(1, Math.log(first / w) / Math.log(first / tol))) : 0;
-        return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done });
+        return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of: startOf, residual: w, done: T ? Math.max(done, (it + 1) / startOf) * START_SHARE : done });
       },
     });
     return { r, away: away || ![r.u[0], r.p[0]].every(Number.isFinite) };
   };
+  const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const sum3 = (a: readonly number[], b: readonly number[]): [number, number, number] => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  /** Steps the flow in time from the steady start `r0`, reading the loads after every step (FR-FSOL-004, FR-FRES-020). */
+  const stepTunnel = (tr: TunnelTransient, r0: ReturnType<typeof solveFlow>) => {
+    const qa = 0.5 * rho * speed * speed * area || 1;
+    const dt0 = tr.dt ?? TRANSIENT_CFL * h / speed;
+    const steps = Math.max(1, Math.min(TRANSIENT_MAX_STEPS, Math.ceil(tr.end / dt0 - 1e-9))), dt = tr.end / steps;
+    // pictures: evenly in time, as many as asked within the budget
+    const most = Math.max(2, Math.min(TRANSIENT_FRAMES, Math.floor(TRANSIENT_FRAME_BYTES / (16 * g.nc))));
+    const every = Math.max(1, Math.ceil(Math.max(steps / (most - 1), (tr.out ?? tr.end / 60) / dt - 1e-9)));
+    const frames = { t: [] as number[], u: [] as Float32Array[], v: [] as Float32Array[], w: [] as Float32Array[], p: [] as Float32Array[] };
+    const shot = (t: number, f: { u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array }) => {
+      frames.t.push(t); frames.u.push(Float32Array.from(f.u)); frames.v.push(Float32Array.from(f.v)); frames.w.push(Float32Array.from(f.w)); frames.p.push(Float32Array.from(f.p));
+    };
+    shot(0, r0);
+    // a push across the wake, so a flow that sheds starts doing it (a flow that does not settles again)
+    const ku = Float64Array.from(r0.u), kv = Float64Array.from(r0.v), kw = Float64Array.from(r0.w), kick = [ku, kv, kw];
+    const kd = sym && Math.abs(up[sym.axis]) > 0.5 ? side : up, mlo = inp.lo.map(x => x * mm), mhi = inp.hi.map(x => x * mm);
+    for (let c = 0; c < g.nc; c++) {
+      let inWake = true;
+      for (let a = 0; a < 3 && inWake; a++) {
+        const x = g.cx[3 * c + a], ext = wind[a] * length;
+        inWake = x >= mlo[a] + Math.min(0, ext) && x <= mhi[a] + Math.max(0, ext);
+      }
+      if (inWake) for (let a = 0; a < 3; a++) kick[a][c] += TRANSIENT_KICK * speed * kd[a];
+    }
+    const times: number[] = [], cd: number[] = [], cl: number[] = [], cs: number[] = [], all: WallLoads[] = [], parts: WallLoads[][] = [];
+    let hard = 0, away = false;
+    const r = solveFlow(pb, {
+      probe, ...(turbulent ? { alphaU: TUNNEL_ALPHA_U, sliver: TUNNEL_SLIVER } : {}), ...inp.tune, inertia: 0,
+      start: { u: ku, v: kv, w: kw, p: r0.p, flux: r0.flux, k: r0.k, omega: r0.omega, mut: r0.mut },
+      transient: {
+        dt, steps, inner: tr.inner,
+        onStep: (k, t, now, n) => {
+          if (!Number.isFinite(now.u[0]) || !Number.isFinite(now.p[0])) { away = true; return false; }
+          if (n >= (tr.inner ?? 20)) hard++;
+          const x = read(now), f = sum3(x.all.pressure, x.all.friction);
+          times.push(t); cd.push(dot(f, wind) / qa); cl.push(dot(f, up) / qa); cs.push(dot(f, side) / qa); all.push(x.all); parts.push(x.parts);
+          if (k % every === 0 || k === steps) shot(t, now);
+          return on({ stage: "time", cells: g.nc, turbulent, t, end: tr.end, step: k, steps, done: START_SHARE + (1 - START_SHARE) * k / steps });
+        },
+      },
+    });
+    if (away || !times.length) throw new Error("E-FL-DIVERGED");
+    // the means over the second half: the first carries the start's leftovers
+    const from = times[times.length - 1] / 2;
+    let i0 = times.findIndex(t => t >= from); if (i0 < 0) i0 = 0;
+    const n = times.length - i0, avg = (xs: WallLoads[]): WallLoads => {
+      const m = zero();
+      for (let i = i0; i < xs.length; i++) for (let a = 0; a < 3; a++) { m.pressure[a] += xs[i].pressure[a] / n; m.friction[a] += xs[i].friction[a] / n; m.moment[a] += xs[i].moment[a] / n; }
+      return m;
+    };
+    const mean = { all: avg(all), parts: (parts[0] ?? []).map((_, b) => avg(parts.map(p => p[b]))) };
+    const tail = (y: number[]) => y.slice(i0), clT = tail(cl), clMean = clT.reduce((a, b) => a + b, 0) / n;
+    const clRms = Math.sqrt(clT.reduce((a, b) => a + (b - clMean) ** 2, 0) / n);
+    // a swing smaller than this share of the drag is rounding, not shedding
+    const freq = clRms > 1e-3 * Math.max(1e-6, Math.abs(cd[cd.length - 1])) ? swingFrequency(tail(times), clT, clMean) : null;
+    const time: TunnelTimeResult = {
+      times, cd, cl, cs, from: times[i0],
+      cdMin: Math.min(...tail(cd)), cdMax: Math.max(...tail(cd)), clMin: Math.min(...clT), clMax: Math.max(...clT), clRms,
+      freq, st: freq === null ? null : freq * length / speed, dt, steps, end: tr.end, hard, frames: frames.t,
+    };
+    return { r, time, mean, frames };
+  };
+  const T = inp.transient, startOf = T && inp.iterations === undefined ? Math.min(of, TRANSIENT_START) : of;
   let run = attempt(probe ? 0 : TUNNEL_INERTIA, undefined, false), retried = 0;
   if (run.away) { retried = 1; run = attempt(probe ? 0 : TUNNEL_INERTIA, RETRY_BLEND, false); }
   if (run.away) { retried = 2; run = attempt(TUNNEL_INERTIA_STRONG, 0, true); }
-  const s = run.r;
+  let s = run.r;
   if (!turbulent) steady = s.converged;
-  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, rho: inp.rho, muW: s.muW, mut: s.mut, k: s.k });
-  const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  const sum3 = (a: readonly number[], b: readonly number[]): [number, number, number] => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-  const end = read(s);
+  let time: TunnelTimeResult | undefined, timeMean: { all: WallLoads; parts: WallLoads[] } | undefined;
+  let frames: FlowSolution["frames"];
+  if (T) {
+    const stepped = stepTunnel(T, s);
+    s = stepped.r; time = stepped.time; timeMean = stepped.mean; frames = stepped.frames;
+  }
+  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, rho: inp.rho, muW: s.muW, mut: s.mut, k: s.k, ...(frames ? { frames } : {}) });
+  const end = timeMean ?? read(s);
   let l = end.all, lp = end.parts, swing = 0, averaged = 0;
-  if (!steady && seen.length >= 4) {
+  if (time) steady = time.hard === 0;
+  else if (!steady && seen.length >= 4) {
     // not settled to the tolerance: the mean over the last readings, and how far the drag swings about it
     const mean: WallLoads = { pressure: [0, 0, 0], friction: [0, 0, 0], moment: [0, 0, 0] };
     let dlo = Infinity, dhi = -Infinity;
@@ -501,6 +619,6 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
     cd: drag / qa, cl: lift / qa, cs: sideF / qa, cm: [dot(l.moment, wind) / (qa * length), dot(l.moment, up) / (qa * length), dot(l.moment, side) / (qa * length)],
     cdPressure: dot(l.pressure, wind) / qa, cdFriction: dot(l.friction, wind) / qa,
     area, length, frontal, q, re, turbulent, blockage: section > 0 ? frontal / (sym ? 2 : 1) / section : 0, half: !!sym, box: made.box, pockets: g.pockets ?? 0,
-    ...(bodies ? { bodies } : {}), maxSpeed, cells: g.nc, h, iterations: s.iterations, converged: steady, averaged, cdSwing: swing / qa, retried, history, ms: performance.now() - t0,
+    ...(bodies ? { bodies } : {}), ...(time ? { time } : {}), maxSpeed, cells: g.nc, h, iterations: s.iterations, converged: steady, averaged, cdSwing: swing / qa, retried, history, ms: performance.now() - t0,
   };
 }

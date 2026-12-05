@@ -24,17 +24,17 @@ export interface RegionReply { id: number; region: { volume: number; lidArea: nu
 export type SolveRequest = { id: number; type: "solve"; input: FlowRunInput } | { id: number; type: "tunnel"; input: TunnelInput };
 export interface SolveProgress { id: number; progress: FlowProgress }
 /** `box` = the fluid cells' box in mm (where a cut plane can go), `range` = highest speed and the pressures' range (the plots' scale). */
-export interface SolveReply { id: number; result: FlowRunResult | TunnelResult; threads: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number; tmin?: number; tmax?: number } }
+export interface SolveReply { id: number; result: FlowRunResult | TunnelResult; threads: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number; tmin?: number; tmax?: number; /** Over every kept picture of a run stepped in time. */ frames?: { v: number; pmin: number; pmax: number } } }
 
 /**
  * Plots of the solve `of` (the worker keeps the last one's fields): a cut plane square to `axis` at `at` mm, or
  * streamlines from `seeds` (mm, 3 per seed).
  */
-export interface SliceRequest { id: number; type: "slice"; of: number; axis: number; at: number; n?: number; /** Only this stretch along the two other axes, mm. */ win?: { lo: [number, number]; hi: [number, number] } }
-export interface StreamRequest { id: number; type: "streams"; of: number; seeds: Float32Array; /** Lines end where they leave this box, mm. */ within?: { lo: number[]; hi: number[] } }
+export interface SliceRequest { id: number; type: "slice"; of: number; /** A kept picture of a run stepped in time (absent = the end). */ frame?: number; axis: number; at: number; n?: number; /** Only this stretch along the two other axes, mm. */ win?: { lo: [number, number]; hi: [number, number] } }
+export interface StreamRequest { id: number; type: "streams"; of: number; frame?: number; seeds: Float32Array; /** Lines end where they leave this box, mm. */ within?: { lo: number[]; hi: number[] } }
 /** Lengths in mm; speeds m/s, pressures Pa. `box` = the fluid cells' box. */
 /** Pressure and wall shear at points of the model's surface (mm, unit normals out of the solid). */
-export interface SurfaceRequest { id: number; type: "surface"; of: number; pos: Float32Array; nrm: Float32Array }
+export interface SurfaceRequest { id: number; type: "surface"; of: number; frame?: number; pos: Float32Array; nrm: Float32Array }
 export interface SurfaceReply { id: number; surface: { p: Float32Array; tau: Float32Array; yp: Float32Array; pmin: number; pmax: number; tmax: number; ypmax: number; n: number } }
 /** Film coefficients (W/(m²·K)) and air temperatures (°C) at points of the model's surface, mm (FR-FCPL-001). */
 export interface FilmsRequest { id: number; type: "films"; of: number; pos: Float32Array; nrm: Float32Array }
@@ -66,7 +66,35 @@ export type FlowReply =
 
 let ready: Promise<void> = Promise.resolve();
 /** The fields of the last finished solve, for its plots. */
-let kept: { id: number; field: FlowField } | null = null;
+let kept: { id: number; field: FlowField; sol: FlowSolution } | null = null;
+/** The field of the last kept picture asked for (a run stepped in time). */
+let shown: { id: number; frame: number; field: FlowField } | null = null;
+/** The field of the kept solve at a picture `frame` (absent, or no pictures = its end). */
+function fieldAt(frame: number | undefined): FlowField {
+  const k = kept!, f = k.sol.frames;
+  if (frame === undefined || !f || frame < 0 || frame >= f.t.length) return k.field;
+  if (shown && shown.id === k.id && shown.frame === frame) return shown.field;
+  const field = fieldOf({ ...k.sol, u: Float64Array.from(f.u[frame]), v: Float64Array.from(f.v[frame]), w: Float64Array.from(f.w[frame]), p: Float64Array.from(f.p[frame]), frames: undefined });
+  shown = { id: k.id, frame, field };
+  return field;
+}
+/** Highest speed and pressure range over every kept picture: one colour scale for the whole run. */
+function framesRange(sol: FlowSolution): { v: number; pmin: number; pmax: number } | undefined {
+  const f = sol.frames;
+  if (!f) return undefined;
+  let v = 0, pmin = Infinity, pmax = -Infinity;
+  for (let i = 0; i < f.t.length; i++) {
+    const u = f.u[i], w = f.v[i], z = f.w[i], p = f.p[i];
+    for (let c = 0; c < u.length; c++) {
+      if (sol.mesh.share[c] < 0.25) continue;
+      const s2 = u[c] * u[c] + w[c] * w[c] + z[c] * z[c];
+      if (s2 > v) v = s2;
+      if (p[c] < pmin) pmin = p[c];
+      if (p[c] > pmax) pmax = p[c];
+    }
+  }
+  return { v: Math.sqrt(v), pmin, pmax };
+}
 const post = (m: FlowReply) => (self as DedicatedWorkerGlobalScope).postMessage(m);
 
 self.onmessage = async (e: MessageEvent<FlowRequest>) => {
@@ -104,24 +132,24 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     await ready;
     if (r.type === "solve" || r.type === "tunnel") {
       let last = 0;
-      kept = null;
+      kept = null; shown = null;
       const on = (p: FlowProgress) => {
         const now = performance.now();
         if (p.stage === "grid" || now - last >= 100) { last = now; post({ id: r.id, progress: p }); }
-      }, keep = (sol: FlowSolution) => { kept = { id: r.id, field: fieldOf(sol) }; };
+      }, keep = (sol: FlowSolution) => { kept = { id: r.id, field: fieldOf(sol), sol }; };
       const result = r.type === "tunnel" ? runTunnel(r.input, on, keep) : runFlow(r.input, on, keep);
-      const kb = kept as { id: number; field: FlowField } | null, mm = 1e3;
-      post({ id: r.id, result, threads: threadStats().helpers + 1, box: kb && kb.id === r.id ? { lo: kb.field.box.lo.map(v => v * mm), hi: kb.field.box.hi.map(v => v * mm) } : { lo: [0, 0, 0], hi: [0, 0, 0] }, range: kb ? { v: kb.field.top, pmin: kb.field.pmin, pmax: kb.field.pmax, tmin: kb.field.tmin, tmax: kb.field.tmax } : { v: 0, pmin: 0, pmax: 0 } });
+      const kb = kept as { id: number; field: FlowField; sol: FlowSolution } | null, mm = 1e3, fr = kb ? framesRange(kb.sol) : undefined;
+      post({ id: r.id, result, threads: threadStats().helpers + 1, box: kb && kb.id === r.id ? { lo: kb.field.box.lo.map(v => v * mm), hi: kb.field.box.hi.map(v => v * mm) } : { lo: [0, 0, 0], hi: [0, 0, 0] }, range: kb ? { v: kb.field.top, pmin: kb.field.pmin, pmax: kb.field.pmax, tmin: kb.field.tmin, tmax: kb.field.tmax, ...(fr ? { frames: fr } : {}) } : { v: 0, pmin: 0, pmax: 0 } });
       return;
     }
     if (r.type === "slice" || r.type === "streams") {
       if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
       const mm = 1e3;
       if (r.type === "slice") {
-        const s = planeSlice(kept.field, r.axis, r.at / mm, r.n, r.win && { lo: r.win.lo.map(v => v / mm), hi: r.win.hi.map(v => v / mm) });
+        const s = planeSlice(fieldAt(r.frame), r.axis, r.at / mm, r.n, r.win && { lo: r.win.lo.map(v => v / mm), hi: r.win.hi.map(v => v / mm) });
         (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, slice: { axis: s.axis, at: r.at, lo: [s.lo[0] * mm, s.lo[1] * mm], hi: [s.hi[0] * mm, s.hi[1] * mm], na: s.na, nb: s.nb, speed: s.speed, p: s.p, va: s.va, vb: s.vb, vmax: s.vmax, pmin: s.pmin, pmax: s.pmax, n: s.n, t: s.t, tmin: s.tmin, tmax: s.tmax } } satisfies SliceReply, [s.speed.buffer, s.p.buffer, s.va.buffer, s.vb.buffer, ...(s.t ? [s.t.buffer] : [])]);
       } else {
-        const s = streamlines(kept.field, Float32Array.from(r.seeds, v => v / mm), r.within ? { within: { lo: r.within.lo.map(v => v / mm), hi: r.within.hi.map(v => v / mm) } } : {});
+        const s = streamlines(fieldAt(r.frame), Float32Array.from(r.seeds, v => v / mm), r.within ? { within: { lo: r.within.lo.map(v => v / mm), hi: r.within.hi.map(v => v / mm) } } : {});
         for (let i = 0; i < s.pts.length; i += 4) { s.pts[i] *= mm; s.pts[i + 1] *= mm; s.pts[i + 2] *= mm; }
         (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, streams: s } satisfies StreamReply, [s.pts.buffer, s.counts.buffer]);
       }
@@ -129,7 +157,7 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     }
     if (r.type === "surface") {
       if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
-      const s = surfaceValues(kept.field, Float32Array.from(r.pos, v => v / 1e3), r.nrm);
+      const s = surfaceValues(fieldAt(r.frame), Float32Array.from(r.pos, v => v / 1e3), r.nrm);
       (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, surface: s } satisfies SurfaceReply, [s.p.buffer, s.tau.buffer, s.yp.buffer]);
       return;
     }
