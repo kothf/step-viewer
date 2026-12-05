@@ -9,6 +9,7 @@ import { MeshBody } from "../sim/body";
 import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
+import { particlePaths, type ParticleSpec } from "./particles";
 import { runTunnel, type TunnelInput, type TunnelResult } from "./tunnel";
 import { fieldOf, filmValues, planeSlice, streamlines, surfaceValues, type FlowField, type FlowSolution } from "./plots";
 
@@ -40,6 +41,9 @@ export interface SurfaceReply { id: number; surface: { p: Float32Array; tau: Flo
 export interface FilmsRequest { id: number; type: "films"; of: number; pos: Float32Array; nrm: Float32Array }
 export interface FilmsReply { id: number; films: { h: Float32Array; t: Float32Array; n: number } }
 export interface SliceReply { id: number; slice: { axis: number; at: number; lo: [number, number]; hi: [number, number]; na: number; nb: number; speed: Float32Array; p: Float32Array; va: Float32Array; vb: Float32Array; vmax: number; pmin: number; pmax: number; n: number; t?: Float32Array; tmin?: number; tmax?: number } }
+/** Particle paths (FR-FRES-015): seeds mm, spec SI; `exits` = box faces (patch 0..5) particles leave through, the rest are walls. */
+export interface ParticleRequest { id: number; type: "particles"; of: number; frame?: number; seeds: Float32Array; spec: ParticleSpec; exits?: number[]; within?: { lo: number[]; hi: number[] }; start?: "fluid" | "rest" }
+export interface ParticleReply { id: number; particles: { pts: Float32Array; t: Float32Array; counts: Int32Array; fate: Uint8Array; exit: Int16Array; time: Float32Array; bounces: Int32Array; end: Float32Array; vmax: number; tau: number; stokes: number; lost: number } }
 export interface StreamReply { id: number; streams: { pts: Float32Array; counts: Int32Array; vmax: number } }
 
 export type FlowRequest =
@@ -47,6 +51,7 @@ export type FlowRequest =
   | SolveRequest
   | SliceRequest
   | StreamRequest
+  | ParticleRequest
   | SurfaceRequest
   | FilmsRequest
   | { id: number; type: "threads"; n: number }
@@ -55,6 +60,7 @@ export type FlowReply =
   | RegionReply
   | SliceReply
   | StreamReply
+  | ParticleReply
   | SurfaceReply
   | FilmsReply
   | SolveProgress
@@ -153,6 +159,15 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
         for (let i = 0; i < s.pts.length; i += 4) { s.pts[i] *= mm; s.pts[i + 1] *= mm; s.pts[i + 2] *= mm; }
         (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, streams: s } satisfies StreamReply, [s.pts.buffer, s.counts.buffer]);
       }
+      return;
+    }
+    if (r.type === "particles") {
+      if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
+      const mm = 1e3, ex = new Set(r.exits ?? []);
+      const s = particlePaths(fieldAt(r.frame), Float64Array.from(r.seeds, v => v / mm), r.spec, { exits: q => ex.has(q), start: r.start, ...(r.within ? { within: { lo: r.within.lo.map(v => v / mm), hi: r.within.hi.map(v => v / mm) } } : {}) });
+      for (let i = 0; i < s.pts.length; i += 4) { s.pts[i] *= mm; s.pts[i + 1] *= mm; s.pts[i + 2] *= mm; }
+      for (let i = 0; i < s.end.length; i++) s.end[i] *= mm;
+      (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, particles: s } satisfies ParticleReply, [s.pts.buffer, s.t.buffer, s.counts.buffer, s.fate.buffer, s.exit.buffer, s.time.buffer, s.bounces.buffer, s.end.buffer]);
       return;
     }
     if (r.type === "surface") {

@@ -1,10 +1,11 @@
 // Flow analysis: the page's side of the flow worker. The region check (FR-FSTU-012) runs in a worker of its own,
 // so it can run beside anything else; a newer check ends the older one.
 import FlowWorker from "./flow.worker?worker";
-import type { FilmsReply, FlowReply, RegionReply, RegionRequest, SliceReply, SolveReply, StreamReply, SurfaceReply } from "./flow.worker";
+import type { FilmsReply, FlowReply, ParticleReply, RegionReply, RegionRequest, SliceReply, SolveReply, StreamReply, SurfaceReply } from "./flow.worker";
 import type { FlowProgress, FlowRunInput, FlowRunResult } from "./run";
 import type { TunnelInput, TunnelResult } from "./tunnel";
 import { threadsFor } from "../sim/client";
+import type { ParticleSpec } from "./particles";
 
 /** The message of a solve the user stopped. */
 export const FLOW_STOPPED = "E-FL-STOPPED";
@@ -14,6 +15,7 @@ export type SliceResult = SliceReply["slice"];
 export type StreamResult = StreamReply["streams"];
 export type SurfaceResult = SurfaceReply["surface"];
 export type FilmsResult = FilmsReply["films"];
+export type ParticleResult = ParticleReply["particles"];
 /** The worker no longer holds the fields of the solve (it was stopped, or solved again since). */
 export const FLOW_NO_SOLUTION = "E-FL-NOSOLUTION";
 
@@ -97,7 +99,7 @@ export class FlowClient {
   solved: { id: number; box: { lo: number[]; hi: number[] }; range: SolveReply["range"] } | null = null;
   private plots = new Map<number, { resolve: (m: FlowReply) => void; reject: (e: Error) => void }>();
   private dropPlots() { for (const p of this.plots.values()) p.reject(new Error(FLOW_NO_SOLUTION)); this.plots.clear(); }
-  private plot(q: ({ type: "slice"; axis: number; at: number; n?: number; win?: { lo: [number, number]; hi: [number, number] } } | { type: "streams"; seeds: Float32Array; within?: { lo: number[]; hi: number[] } } | { type: "surface" | "films"; pos: Float32Array; nrm: Float32Array }) & { frame?: number }): Promise<FlowReply> {
+  private plot(q: ({ type: "slice"; axis: number; at: number; n?: number; win?: { lo: [number, number]; hi: [number, number] } } | { type: "streams"; seeds: Float32Array; within?: { lo: number[]; hi: number[] } } | { type: "surface" | "films"; pos: Float32Array; nrm: Float32Array } | { type: "particles"; seeds: Float32Array; spec: ParticleSpec; exits?: number[]; within?: { lo: number[]; hi: number[] }; start?: "fluid" | "rest" }) & { frame?: number }): Promise<FlowReply> {
     const w = this.solver, of = this.solved?.id;
     if (!w || of === undefined || this.job) return Promise.reject(new Error(FLOW_NO_SOLUTION));
     const id = ++this.seq;
@@ -116,6 +118,13 @@ export class FlowClient {
     const m = await this.plot({ type: "streams", seeds, within, frame });
     if (!("streams" in m)) throw new Error(FLOW_NO_SOLUTION);
     return m.streams;
+  }
+
+  /** Particle paths from seed points (mm, 3 per seed); `exits` = box faces they leave through. */
+  async particles(seeds: Float32Array, spec: ParticleSpec, o: { exits?: number[]; within?: { lo: number[]; hi: number[] }; start?: "fluid" | "rest"; frame?: number } = {}): Promise<ParticleResult> {
+    const m = await this.plot({ type: "particles", seeds, spec, ...o });
+    if (!("particles" in m)) throw new Error(FLOW_NO_SOLUTION);
+    return m.particles;
   }
 
   /** Wall pressure (Pa) and wall shear (Pa) at points of the model's surface (mm) with their outward normals. */

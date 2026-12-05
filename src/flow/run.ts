@@ -363,7 +363,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   }
   if (TR) s = fin2;
   if (pRef) { for (let c = 0; c < s.p.length; c++) s.p[c] += pRef; if (frames) for (const fp of frames.p) for (let c = 0; c < fp.length; c++) fp[c] += pRef; }
-  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, muW: s.muW, t: s.heat?.T, ...(s.heat && inp.heat ? { wq: s.heat.wq, wt: s.heat.wt, t0: inp.heat.inlet } : {}), ...(frames ? { frames } : {}) });
+  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, rho: inp.rho, muW: s.muW, t: s.heat?.T, ...(s.heat && inp.heat ? { wq: s.heat.wq, wt: s.heat.wt, t0: inp.heat.inlet } : {}), ...(frames ? { frames } : {}) });
   // numbers at the openings
   const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no), ft = new Float64Array(no), fa = new Float64Array(no), T = s.heat?.T;
   for (let b = 0; b < g.nb; b++) {
