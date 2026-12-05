@@ -319,7 +319,8 @@ $("#app-version").textContent = `v${__APP_VERSION__}`;
 // under test automation unless the page asks for it (?sw), so tests see the network as it is.
 {
   const qs = new URLSearchParams(location.search);
-  if (!import.meta.env.DEV && "serviceWorker" in navigator && location.protocol.startsWith("http") && (!navigator.webdriver || qs.has("sw")) && !qs.has("nosw")) {
+  // the desktop app serves its own files (src-tauri/src/serve.rs): no offline copy there
+  if (!import.meta.env.DEV && !("__TAURI_INTERNALS__" in window) && "serviceWorker" in navigator && location.protocol.startsWith("http") && (!navigator.webdriver || qs.has("sw")) && !qs.has("nosw")) {
     addEventListener("load", () => {
       const first = !navigator.serviceWorker.controller;
       // The version in the URL gives every release its own worker URL: a CDN that keeps sw.js for a day
@@ -4423,4 +4424,4 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)) } });
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)), simBench: async (o?: unknown) => (await import("./sim/bench")).simBench(o as never) } });

@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The app's own page, served by the shell on 127.0.0.1",
+  "windows": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:*"] },
+  "permissions": [
+    "allow-launch-files", "allow-pick-open", "allow-pick-save", "allow-pick-folder", "allow-read-file",
+    "allow-write-file", "allow-list-dir", "allow-make-dir", "allow-remove", "allow-stat", "allow-set-menu",
+    "allow-menu-state", "allow-quit", "allow-open-url"
+  ]
+}
