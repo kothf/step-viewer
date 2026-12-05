@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.844.0] - 2026-12-05
+
+### Added
+
+- Flow studies: **Porous body** (FL5, FR-FBC-007) on the Simulation bar's Flow tab. A body of the part, such as a filter, foam or a mesh pad, becomes a region the fluid flows through with a pressure drop. Type the body's thickness along the flow and one measured point (pressure drop at a speed: Darcy, the drop grows with the speed) or two (Darcy-Forchheimer, the drop grows faster at higher speeds); the panel shows the fitted coefficients, and the body is drawn on the model. A plug flow across a slab reads within 1 % of the exact drop, and a plug filling a pipe within 3 % of the Darcy-Brinkman solution at grid levels 1 to 3. Limits: internal flow only; the part needs two bodies or more, with at least one left solid; the medium has the same resistance in every direction; the wall friction inside the porous body is kept (Darcy-Brinkman); a very resistive body in a fast flow that does not settle is solved again with a steadier treatment, which can read the drop about 10 % low.
+
 ## [1.843.0] - 2026-12-05
 
 ### Added
@@ -5823,7 +5829,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.843.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.844.0...HEAD
+[1.844.0]: https://github.com/kothf/step-viewer/compare/v1.843.0...v1.844.0
 [1.843.0]: https://github.com/kothf/step-viewer/compare/v1.842.0...v1.843.0
 [1.842.0]: https://github.com/kothf/step-viewer/compare/v1.841.0...v1.842.0
 [1.841.0]: https://github.com/kothf/step-viewer/compare/v1.840.0...v1.841.0

@@ -7,7 +7,7 @@
 
 import { Multigrid, colours, mgcg, type SparseSym } from "./amg";
 import { Team } from "./team";
-import { ABS_SUM, CORRECT, DP, TIME_FLUX, TIME_TERM, FLUX_FIX, GRAD_CELL, GRAD_SET, MOM_CELL, MOM_FACE, MOM_GS, MOM_SRC, P_CELL, RC_FACE, teamMesh } from "./ops";
+import { ABS_SUM, CORRECT, RC_FACE_POROUS, DP, TIME_FLUX, TIME_TERM, FLUX_FIX, GRAD_CELL, GRAD_SET, MOM_CELL, MOM_FACE, MOM_GS, MOM_SRC, P_CELL, RC_FACE, teamMesh } from "./ops";
 import { cellAt, type FlowMesh } from "./mesh";
 import { Sst, type Turbulence } from "./sst";
 import { Energy, levelsOf, nextLevel, type FlowHeat, type HeatResult } from "./energy";
@@ -63,6 +63,11 @@ export interface FlowSettings {
   nearSlivers?: boolean;
   /** Cut cells' viscous stress takes least-squares slopes over the neighbours (default off: it raised the pressure drag of wings). */
   cutLsq?: boolean;
+  /**
+   * Porous bodies with the plain Rhie-Chow faces and no carried face pressures at their surface (default off): steadier
+   * where the porous treatment runs away, a few per cent off in the drop across a body (11 % on a slab in a plug flow).
+   */
+  porousPlain?: boolean;
   /** The same hold on every cell, as a share of a whole cell's convection (default 0): for flows driven by pressure openings alone. */
   inertia?: number;
   /**
@@ -105,6 +110,11 @@ export interface FlowProblem {
   turbulence?: Turbulence;
   /** Heat in the flow: the temperature is solved with it, and with `beta` and `g` the warm fluid rises. */
   heat?: FlowHeat;
+  /**
+   * Porous media (FR-FBC-007, Darcy-Forchheimer): per cell the body force −(a + b |u|) u per volume, a = μ/K
+   * (Pa·s/m²), b = ½ ρ C (kg/m⁴), each already times the share of the cell that is porous. Zero elsewhere.
+   */
+  porous?: { a: Float64Array; b: Float64Array };
 }
 
 export interface FlowResult extends FlowFields {
@@ -208,8 +218,8 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const gp = team.f64(3 * nc), gu = [team.f64(3 * nc), team.f64(3 * nc), team.f64(3 * nc)], den = team.f64(3 * nc), acc = team.f64(3 * nc);
   const pD = team.f64(nc), pB = team.f64(nc), pc = team.f64(nc);
   /** `gradient` with the faces' part and the division on the team. */
-  const grad = (phi: Float64Array, fixed: Float64Array | null, wall: number | undefined, out: Float64Array) => {
-    team.run(GRAD_CELL, nc, [tm.cfp, tm.cff, tm.fo, tm.fn, tm.fa, tm.fA, tm.fw, phi, tm.vol, den, acc]);
+  const grad = (phi: Float64Array, fixed: Float64Array | null, wall: number | undefined, out: Float64Array, w = tm.fw) => {
+    team.run(GRAD_CELL, nc, [tm.cfp, tm.cff, tm.fo, tm.fn, tm.fa, tm.fA, w, phi, tm.vol, den, acc]);
     gradientEdges(m, phi, fixed, wall, den, acc);
     team.run(GRAD_SET, nc, [den, acc, tm.vol, out]);
     gradientSkew(m, den, acc, out);
@@ -296,6 +306,25 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   // velocity, so without it the diagonal of a cell that slows down goes with the velocity and the next pressure
   // gradient throws it far off: rows of slivers along a pipe of cube cells flipped between −0.6 and +0.6 of the
   // mean speed for ever.
+  const pa = pb.porous?.a, pbq = pb.porous?.b;
+  const porousCells = pa && pbq ? Int32Array.from({ length: nc }, (_, c) => c).filter(c => pa[c] > 0 || pbq[c] > 0) : null;
+  const porous = porousCells?.length ? { cells: porousCells } : null;
+  /** Face weights of the pressure gradients: the geometric ones, D-weighted with porous cells. */
+  const pw = porous ? team.f64of(m.fw) : tm.fw;
+  /** With porous cells: the faces between porous and plain cells (found once D is known) and the pressure gradient before. */
+  const iface: number[] = [], gpPrev = new Float64Array(porous ? 3 * nc : 0);
+  const gain = new Float64Array(porous ? 3 * nc : 0), GAIN_MAX = 0.5;
+  // faces of a porous cell (D-weighted pressures: 1) and, of them, faces where the resistance changes (also harmonic D: 2)
+  const pFace = porous ? team.u8(nf) : tm.fa;
+  if (porous) {
+    const near = (x: number, y: number) => Math.abs(x - y) <= 0.05 * Math.max(x, y);
+    for (let f = 0; f < nf; f++) {
+      const o = m.fo[f], n = m.fn[f];
+      if (!(pa![o] > 0 || pbq![o] > 0 || pa![n] > 0 || pbq![n] > 0)) continue;
+      pFace[f] = 1;
+      if (!near(pa![o], pa![n]) || !near(pbq![o], pbq![n])) { iface.push(f); pFace[f] = 2; }
+    }
+  }
   const sliver = set.sliver ?? 0;
   const hold = set.hold ?? 0.05, smallCells: number[] = [], smallT: number[] = [];
   if (hold || set.inertia) {
@@ -396,7 +425,30 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
         pFix[i] = o.entry ? 0.5 * (pFix[i] + pf) : pf;
       }
     }
-    grad(p, pFix, undefined, gp);
+    grad(p, pFix, undefined, gp, pw);
+    if (porous && it > 0 && !set.porousPlain) {
+      // Where a face's D weights differ from the geometric ones (a porous cell beside a fluid one), each side's
+      // pressure is carried to the face with its own gradient of the iteration before: the D-weighted value alone
+      // put the fluid cell's centre pressure on the face, which halved its gradient and the plain cells beside a
+      // porous slab ran 13 % fast for ever (at any grid size).
+      // A cell carried to several such faces by its own gradient feeds that gradient back into itself; past a gain of ½
+      // along an axis (a partly porous cell between two with other shares, a cut cell) the feedback ran away at
+      // Reynolds numbers of thousands, so each cell's part is cut to that gain.
+      gain.fill(0);
+      for (const f of iface) {
+        const o = m.fo[f], n = m.fn[f], a = m.fa[f], w = m.fw[f], d = m.fd[f], q = pw[f];
+        gain[3 * o + a] += m.fA[f] * q * (1 - w) * d / m.vol[o];
+        gain[3 * n + a] += m.fA[f] * (1 - q) * w * d / m.vol[n];
+      }
+      for (const f of iface) {
+        const o = m.fo[f], n = m.fn[f], a = m.fa[f], w = m.fw[f], d = m.fd[f], q = pw[f];
+        const so = Math.min(1, GAIN_MAX / gain[3 * o + a]), sn = Math.min(1, GAIN_MAX / gain[3 * n + a]);
+        const D = so * q * gpPrev[3 * o + a] * (1 - w) * d - sn * (1 - q) * gpPrev[3 * n + a] * w * d;
+        gp[3 * o + a] += m.fA[f] * D / m.vol[o];
+        gp[3 * n + a] -= m.fA[f] * D / m.vol[n];
+      }
+    }
+    if (porous) gpPrev.set(gp);
     // With turbulence the velocity gradients were made at the end of the iteration before, from these velocities.
     if (!sst || it === 0) for (let q = 0; q < 3; q++) grad(U[q], uConv[q], wallU, gu[q]);
     if (!sst || it === 0) stressSlopes();
@@ -448,6 +500,14 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       aP[c] += T;
       for (let q = 0; q < 3; q++) b[q][c] += T * U[q][c];
     }
+    // porous cells: the Darcy part implicit, the Forchheimer part b|u|u by Newton about the speed before
+    // (2b|u| on the diagonal, b|u|u on the right: the same once settled; Picard's b|u| alone went round a
+    // two-iteration cycle on a plug flow through a slab)
+    if (porous) for (let i = 0; i < porous.cells.length; i++) {
+      const c = porous.cells[i], V = m.vol[c], s = Math.hypot(U[0][c], U[1][c], U[2][c]), B = V * pbq![c] * s;
+      aP[c] += V * pa![c] + 2 * B;
+      for (let q = 0; q < 3; q++) b[q][c] += B * U[q][c];
+    }
     for (let i = 0; (jumps.length || entries) && i < nb; i++) {
       // half the slope of a fan's or a grille's jump (or of an entry's dynamic pressure) as a hold on the cells at its opening (with the same on the right:
       // nothing once settled), so a loss that grows with the flow cannot run ahead of it
@@ -474,9 +534,20 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     }
     // SIMPLEC: D = V / (a_P/α − Σ a_N).
     team.run(DP, nc, [tm.ptr, aN, aP, tm.vol, Dp], [], [alphaU]);
+    if (porous) {
+      // Pressure gradients with porous cells take each face's pressure weighted by its cells' D (the value that
+      // passes the same flow from both sides): with the plain mean a fluid cell beside a porous one felt the
+      // porous cell's pressure, and the first and last porous cells carried half their drop (velocities off by
+      // half there), and the velocity correction kicked the fluid cells beside the slab until the solve ran away.
+      for (let f = 0; f < nf; f++) {
+        if (!pFace[f]) continue;
+        const a = m.fw[f] * Dp[m.fo[f]], c = (1 - m.fw[f]) * Dp[m.fn[f]];
+        pw[f] = a + c > 0 ? a / (a + c) : m.fw[f];
+      }
+    }
     // Rhie-Chow face fluxes: the mean of u + D ∇p less D times the pressure step across the face; with them the
     // pressure correction's coefficients.
-    team.run(RC_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fd, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, Dp, p, gp, ...U, ...gu, flux, pK, PA.val], [], [rho]);
+    team.run(porous && !set.porousPlain ? RC_FACE_POROUS : RC_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fd, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, Dp, p, gp, ...U, ...gu, flux, pK, PA.val, ...(porous && !set.porousPlain ? [pFace] : [])], [], [rho]);
     if (tr) team.run(TIME_FLUX, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fw, Dp, flux, Fn, Fm, ...Un, ...Um], [tr.first ? 1 : 0], [rho, rho / (tr.dt * alphaU)]);
     for (let i = 0; i < nb; i++) {
       if (kind[i] !== 3) continue;
@@ -494,7 +565,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     solveP(!open, set.pTol ?? 0.01, 200);
     team.run(FLUX_FIX, nf, [tm.fo, tm.fn, pK, pc, flux]);
     for (let i = 0; i < nb; i++) if (kind[i] === 3) bflux[i] += rho * m.bA[i] * Dp[m.bcell[i]] / m.bd[i] * pc[m.bcell[i]];
-    grad(pc, pZero, undefined, gp);
+    grad(pc, pZero, undefined, gp, pw);
     team.run(CORRECT, nc, [p, pc, Dp, gp, ...U]);
     if (sst) {
       for (let q = 0; q < 3; q++) grad(U[q], uFix[q], wallU, gu[q]);
