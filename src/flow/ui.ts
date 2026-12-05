@@ -16,7 +16,7 @@ import { FLOW_STOPPED, FlowClient, type RegionResult, type SliceResult, type Str
 import { meshArea, plotTarget, refineMesh, type PlotMesh } from "../sim/plotmesh";
 import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunResult, RunHeat } from "./run";
-import { FANS, FAN_SIZES, fanById, fanFrame } from "./fans";
+import { BLOWER_SIZES, FANS, FAN_SIZES, fanById, fanFrame } from "./fans";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
 import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
@@ -1859,13 +1859,15 @@ export class FlowUi {
     const lib = fanById(d.fan), fits = lid && lidRound(lid) ? this.fitSize(2 * lid.r) : 0;
     const pick = d.type !== "fan" ? "" : `<label class="pm-field pm-col"><span>${esc(t("Model"))}</span><select data-k="ofanmodel"${lib ? ` title="${esc(lib.id)}"` : ""}><option value="">${esc(t("Typed from a data sheet"))}</option>`
       + FAN_SIZES.map(sz => `<optgroup label="${esc(sz === fits ? t("{n} mm frame (fits this hole)", { n: sz }) : t("{n} mm frame", { n: sz }))}">`
-        + FANS.filter(f => f.size === sz).map(f => `<option value="${esc(f.id)}"${f.id === d.fan ? " selected" : ""} translate="no">${esc(`${f.id} (${f.size}×${f.thick}, ${f.volt} V)`)}</option>`).join("") + `</optgroup>`).join("")
+        + FANS.filter(f => f.size === sz && !f.kind).map(f => `<option value="${esc(f.id)}"${f.id === d.fan ? " selected" : ""} translate="no">${esc(`${f.id} (${f.size}×${f.thick}, ${f.volt} V)`)}</option>`).join("") + `</optgroup>`).join("")
+      + BLOWER_SIZES.map(sz => `<optgroup label="${esc(t("Radial blowers, {n} mm", { n: sz }))}">`
+        + FANS.filter(f => f.size === sz && f.kind === "blower").map(f => `<option value="${esc(f.id)}"${f.id === d.fan ? " selected" : ""} translate="no">${esc(`${f.id} (${f.size}×${f.thick}, ${f.volt} V)`)}</option>`).join("") + `</optgroup>`).join("")
       + `</select></label>`
       + (lib ? `<p class="sim-note muted" data-v="ofanmodelnote">${esc(t("Source: {s}. Type a number below to use your own.", { s: t(lib.source) }))}</p>`
         : `<p class="sim-note muted">${esc(t("From the library, or type the two numbers of your data sheet below."))}</p>`);
     const fan = d.type !== "fan" ? "" : `<label class="pm-field"><span>${esc(t("Free flow"))}</span><span class="pm-in"><input type="text" data-k="ofan" value="${esc(shown2)}" title="${esc(range2)}" spellcheck="false" translate="no"${e.bad2 ? ` aria-invalid="true" aria-describedby="sim-ofan-err"` : ""} />${bare2 ? `<span class="muted">${esc(unitOf("flow"))}</span>` : ""}</span></label>`
       + (e.bad2 ? `<p class="sim-prob" id="sim-ofan-err" data-v="ofanbad" role="alert">${esc(e.bad2)}</p>` : `<p class="sim-note muted">${esc(range2)}</p>`)
-      + `<p class="sim-note muted" data-v="ofannote">${esc(lib ? t("Between these two numbers it follows a typical axial curve (makers publish theirs only as a picture). The solve finds where it meets what the model resists with.") : t("Between the two numbers the fan's pressure is taken to fall in a straight line. The flow found is where that line meets what the model resists with."))}</p>`;
+      + `<p class="sim-note muted" data-v="ofannote">${esc(lib ? (lib.kind === "blower" ? t("Between these two numbers it follows a typical radial blower curve (makers publish theirs only as a picture). Put this opening on the blower's outlet. The solve finds where the curve meets what the model resists with.") : t("Between these two numbers it follows a typical axial curve (makers publish theirs only as a picture). The solve finds where it meets what the model resists with.")) : t("Between the two numbers the fan's pressure is taken to fall in a straight line. The flow found is where that line meets what the model resists with."))}</p>`;
     const vent = d.type !== "vent" ? "" : `<p class="sim-note muted" data-v="oventk">${esc(t("Loss coefficient K = {k}: the flow loses K times its dynamic pressure, counted on the whole opening", { k: num(d.value, 3) }))}</p>`;
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Opening"))}</h3><span class="pm-okc"><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="name" value="${esc(d.name)}" spellcheck="false" translate="no" /></label>`

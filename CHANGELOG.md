@@ -5,12 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.837.0] - 2026-12-05
+## [1.838.0] - 2026-12-05
 
 ### Added
 
 - Flow analysis: **radiation between faces with the flow** (FR-FHT-004). Once *Heat through the part…* has made the part's thermal study, a gas flow (air, nitrogen, helium) shows *Radiation between faces…* under the link to that study: it opens the part's study with a *Radiation between faces* item started, so faces that see each other across the air also trade heat by radiation, on the thermal analysis's own view factors. Solve runs the flow and the part in turn as before. Liquids get no such link: they absorb infrared.
 - Flow analysis: **From thermal study** (FR-FHT-005). With a thermal study of the part, the flow bar's *Study* group and the flow start card offer it: a new flow study of air named *Air of …*, heat on, its walls at that thermal study's temperatures, the air starting at its ambient and gravity pulling its way. Pick the openings, or *Air inside* for a closed box; once the region closes, the thermal study gets convection with this flow's film on the faces the air touches (one undo step), and Solve runs the flow and the part in turn. Fan and grille items of the thermal study are not turned into openings: pick those holes on the flow side.
+
+## [1.837.0] - 2026-12-05
+
+### Added
+
+- Toolbox fans for **DIY builds**: 3D printer fans (Sunon 3010 and 4010 at 12 V, NMB 4010 and Sunon 4020 at 24 V), Noctua NF-A4x20 (also the 5 V version for single-board computers), NF-A6x25 FLX, NF-A8 FLX, NF-R8 redux, NF-B9 redux, NF-A14, NF-P14s redux and the 200 mm NF-A20 5V, and Arctic P8 and P14. Frames now go up to 200 mm.
+- Toolbox: **radial blowers 5015** (Delta BFB0512HH and BFB0524HH, Sunon MF50151VX, Mechatronics B5015E24B) with their ratings, as a part with its scroll, inlet and outlet. In a flow study a blower is picked on a fan opening at its outlet; its pressure follows a typical radial blower curve, which holds up longer than an axial fan's.
 
 ## [1.836.0] - 2026-12-05
 
@@ -5780,7 +5787,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.837.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.838.0...HEAD
+[1.838.0]: https://github.com/kothf/step-viewer/compare/v1.837.0...v1.838.0
 [1.837.0]: https://github.com/kothf/step-viewer/compare/v1.836.0...v1.837.0
 [1.836.0]: https://github.com/kothf/step-viewer/compare/v1.835.0...v1.836.0
 [1.835.0]: https://github.com/kothf/step-viewer/compare/v1.834.0...v1.835.0

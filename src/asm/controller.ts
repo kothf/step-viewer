@@ -1272,7 +1272,7 @@ export class AsmController {
     return `<dl class="tb-specs" data-fan="${esc(id)}">`
       + row("Airflow", `${r.flow} m³/h`) + row("Static pressure", `${r.pressure} Pa`) + row("Speed", r.rpm ? `${r.rpm} rpm` : dash)
       + row("Noise", r.noise !== null ? `${r.noise} dB(A)` : dash) + row("Power", `${r.power} W, ${r.volt} V`) + `</dl>`
-      + `<p class="pm-help muted">${esc(t("Source: {s}. In a flow study, pick this fan on a fan opening: its P-Q curve drives the flow.", { s: t(fan.source) }))}</p>`;
+      + `<p class="pm-help muted">${esc((fan.kind === "blower" ? t("Source: {s}. In a flow study, pick this blower on a fan opening at its outlet: its P-Q curve drives the flow.", { s: t(fan.source) }) : t("Source: {s}. In a flow study, pick this fan on a fan opening: its P-Q curve drives the flow.", { s: t(fan.source) })))}</p>`;
   }
 
   /** The cards of the panel's category, or of the search matches. */
