@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Flow analysis: **walls with a heat of their own**. In a flow study with heat, *Wall heat* on the bar (or *Add walls with their own heat…* under *Heat*) opens a panel where you click the faces the fluid touches, then give them a set temperature, a heat in all (shared over those faces by area), a heat per area, or insulation. Each such group is a row under *Heat* that you can open again or delete; the walls condition above it then applies to the *other walls*. Picked faces are shown on the model in orange. A face can belong to one group only, and a click on a picked face takes it out again.
+- Flow analysis: **heat through the part**. Under *Heat* in an internal flow study, *Heat through the part…* makes a thermal study of the part that solves with the flow: its convection takes the flow's film on every face the fluid touches (never the outside or the end faces), and the walls' heat conditions move onto the part (a set temperature holds those faces, a heat goes into them). The flow's walls then take the part's temperatures, and the flow's *Solve* opens the part's study and runs the two in turn until they settle. Add the part's heat sources and its outside cooling in that study (*Open the part's heat sources and cooling*).
+
+### Fixed
+
+- Flow and thermal studies solved together: the film is now read along long faces (a bore's faces run its whole length, and one value per face missed the water warming on its way through), and the rounds go on until the hottest point moves less than 2 % of the part's spread of temperatures (at most 0.5 K). A tube a few kelvin over its water now gives the water 11.4 W of the 10 W it makes, where it gave 14.6 W.
 
 ## [1.833.0] - 2026-12-05
 

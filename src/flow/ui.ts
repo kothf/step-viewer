@@ -10,7 +10,8 @@ import { download } from "../tools/exporters";
 import type { Viewer } from "../viewer/Viewer";
 import type { SimModel } from "../sim/model";
 import type { SimBody } from "../sim/run";
-import type { Study } from "../sim/types";
+import { newStudy, nextId, type Study } from "../sim/types";
+import type { FaceRef, V3 } from "../model/types";
 import { FLOW_STOPPED, FlowClient, type RegionResult, type SliceResult, type StreamResult, type SurfaceResult } from "./client";
 import { meshArea, plotTarget, refineMesh, type PlotMesh } from "../sim/plotmesh";
 import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
@@ -47,6 +48,10 @@ export interface FlowHost {
   progress(text: string, done: number): void;
   /** The surface temperatures (points in mm, °C) thermal study `id` found last; null = none yet (FR-FCPL-002). */
   thermalSurface(id: string): { pos: Float32Array; t: Float32Array } | null;
+  /** Opens thermal study `id` and runs its Solve (solved together with the flow studies it takes films from). */
+  solveWith(id: string): Promise<void>;
+  /** Opens study `id` on the Simulation tab. */
+  openStudy(id: string): void;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -675,7 +680,7 @@ export class FlowUi {
       if (!now || this.check?.key !== key) return;
       const lids: LidLoop[] = [], gone: string[] = [];
       for (const o of now.openings) { const l = this.lidIn(g.soup, o.face, o.at); if (l) lids.push(l); else gone.push(o.id); }
-      if (!lids.length) { this.check = { key, state: "done", r: { volume: 0, lidArea: [], leak: null, pockets: 0, pocketVolume: 0, alone: [], n: 0, h: 0, cells: new Float32Array(0), ms: 0 }, gone }; this.host.render(); this.draw(); return; }
+      if (!lids.length) { this.check = { key, state: "done", r: { volume: 0, lidArea: [], leak: null, pockets: 0, pocketVolume: 0, alone: [], n: 0, h: 0, cells: new Float32Array(0), wet: new Uint8Array(0), ms: 0 }, gone }; this.host.render(); this.draw(); return; }
       const span = Math.max(g.hi[0] - g.lo[0], g.hi[1] - g.lo[1], g.hi[2] - g.lo[2]);
       const h = Math.max(2 * Math.min(...lids.map(l => l.r)) / CHECK_CELLS, span / CHECK_SPAN) * 1e-3;
       const r = await this.client.region({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, h });
@@ -789,7 +794,64 @@ export class FlowUi {
     if (fl.type === "tunnel") { await this.solveTunnel(st.id, fl); return; }
     const why = this.notReady(), g = this.solver;
     if (why || !g) { toast(why || t("The fluid region is still being checked"), "warn"); return; }
+    // FR-FHT-001: with heat through the part, Solve runs this flow and the part's thermal study in turn
+    const part = this.partStudy(st);
+    if (part) { await this.host.solveWith(part.id); return; }
     await this.solveInternal(st, g);
+  }
+
+  /** The thermal study whose temperatures this flow study's walls take and which takes this flow's film (they solve together). */
+  private partStudy(st: Study): Study | null {
+    const h = st.flow?.heat;
+    if (!h?.on || h.walls !== "thermal" || !h.from) return null;
+    const th = (this.host.doc()?.studies ?? []).find(x => x.id === h.from && x.kind === "thermal");
+    const off = new Set(th?.suppressed ?? []);
+    return th && th.supports.some(x => x.type === "conv" && x.flow === st.id && !off.has(x.id)) ? th : null;
+  }
+
+  /**
+   * FR-FHT-001, Heat through the part: makes a thermal study of the part that solves together with this flow study.
+   * Its convection on every face the fluid wets takes this flow's film; the walls' heat conditions move onto the part
+   * (a set temperature holds the faces, heat goes in at the faces); the flow's walls then take the part's temperatures.
+   */
+  private makePartStudy() {
+    const st = this.host.study(), fl = st?.flow, h = fl?.heat, c = this.check, g = this.solver;
+    if (!st || !fl || !h?.on || this.host.busy()) return;
+    if (!c || c.state !== "done" || !g || c.r.wet.length !== g.soup.face.length || !this.closed()) { toast(this.notReady() || t("The fluid region is still being checked"), "warn"); return; }
+    const soup = g.soup, nf = soup.names.length, all = new Float64Array(nf), wet = new Float64Array(nf), hint: (V3 | null)[] = Array(nf).fill(null);
+    for (let i = 0; i < soup.face.length; i++) {
+      const f = soup.face[i];
+      if (f < 0) continue;
+      all[f]++;
+      if (c.r.wet[i]) { wet[f]++; if (!hint[f]) { const T = soup.tris, o = 9 * i; hint[f] = [(T[o] + T[o + 3] + T[o + 6]) / 3, (T[o + 1] + T[o + 4] + T[o + 7]) / 3, (T[o + 2] + T[o + 5] + T[o + 8]) / 3]; } }
+    }
+    const wetted: string[] = [];
+    for (let f = 0; f < nf; f++) if (all[f] > 0 && wet[f] / all[f] > 0.5 && !wetted.includes(soup.names[f])) wetted.push(soup.names[f]);
+    if (!wetted.length) { toast(t("The fluid touches no face of the part."), "warn"); return; }
+    const ref = (name: string): FaceRef => { const f = soup.names.indexOf(name), p = f >= 0 ? hint[f] : null; return p ? { name, hint: p } : { name }; };
+    const list = this.host.doc()?.studies ?? [], th = newStudy(list, "thermal");
+    const names = new Set(list.map(x => x.name));
+    th.name = t("Part of {name}", { name: st.name });
+    for (let k = 2; names.has(th.name); k++) th.name = `${t("Part of {name}", { name: st.name })} (${k})`;
+    th.supports.push({ id: nextId(th, "s"), name: t("Film from {name}", { name: st.name }), type: "conv", faces: wetted.map(ref), flow: st.id });
+    // the walls' own conditions, then the condition of the other walls on what is left of the wetted faces
+    const taken = new Set<string>();
+    const put = (name: string, faces: string[], kind: string, v: number) => {
+      const fs = faces.filter(f => wetted.includes(f) && !taken.has(f));
+      if (!fs.length || kind === "none") return;
+      fs.forEach(f => taken.add(f));
+      if (kind === "temp") th.supports.push({ id: nextId(th, "s"), name, type: "temp", faces: fs.map(ref), temp: v });
+      else th.loads.push({ id: nextId(th, "l"), name, type: kind === "power" ? "heat" : "hflux", faces: fs.map(ref), value: { v } });
+    };
+    for (const w of h.items ?? []) put(w.name, w.faces, w.kind, w.value);
+    if (h.walls !== "thermal") put(t("Walls of {name}", { name: st.name }), wetted, h.walls, h.value);
+    this.host.change(t("Heat through the part"), d => {
+      (d.studies ??= []).push(th);
+      const me = d.studies.find(x => x.id === st.id)?.flow?.heat;
+      if (me) { me.walls = "thermal"; me.from = th.id; me.value = WALL_HEAT_DEFAULT.thermal; delete me.items; }
+    });
+    toast(t("Made “{name}”: add the heat sources and the outside cooling there. Solve runs the flow and the part in turn.", { name: th.name }), "success");
+    this.refocus = `#sim-tree [data-a="fopenpart"]`;
   }
 
   /**
@@ -1402,10 +1464,12 @@ export class FlowUi {
       + `<label class="pm-field" title="${esc(t("Temperature of the fluid at the openings it enters through, and of everything before the flow starts"))}"><span>${esc(t("Comes in at"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fheatin"${this.fv("fheatin", num(h.inlet, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">°C</span></span></label>${this.fm("fheatin")}`
       + `<label class="pm-field"><span>${esc(t(h.items?.length ? "Other walls" : "Walls"))}</span><select data-k="fwalls" aria-describedby="sim-fwalls-help"${busy}>${wopt("none", "Insulated")}${wopt("temp", "Set temperature")}${wopt("power", "Heat, total")}${wopt("flux", "Heat per area")}${thermals.length || h.walls === "thermal" ? wopt("thermal", "From a thermal study") : ""}</select></label>`
       + (h.walls === "thermal" ? `<label class="pm-field"><span>${esc(t("Thermal study"))}</span><select data-k="fwfrom"${busy}>${thermals.map(x => `<option value="${esc(x.id)}"${x.id === h.from ? " selected" : ""} translate="no">${esc(x.name)}</option>`).join("")}${thermals.some(x => x.id === h.from) ? "" : `<option value="" selected>${esc(t("Pick a thermal study"))}</option>`}</select></label>`
-        + `<p class="sim-note muted" id="sim-fwalls-help" data-v="fwfromhelp">${esc(t("Each wall at the temperature that study finds for it. Give its convection the film from this flow study: its Solve then runs both in turn until the temperatures settle."))}</p>`
+        + (this.partStudy(this.host.study()!) ? `<p class="sim-note muted" id="sim-fwalls-help" data-v="fwfromhelp">${esc(t("The walls take the part's temperatures and the part takes this flow's film: Solve runs both in turn until they settle."))}</p><button class="sim-link" data-a="fopenpart">${esc(t("Open the part's heat sources and cooling"))}</button>`
+          : `<p class="sim-note muted" id="sim-fwalls-help" data-v="fwfromhelp">${esc(t("Each wall at the temperature that study finds for it. Give its convection the film from this flow study: its Solve then runs both in turn until the temperatures settle."))}</p>`)
       : h.walls === "none" ? "" : `<label class="pm-field"><span>${esc(t(h.walls === "temp" ? "Temperature" : "Heat"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fwallv"${this.fv("fwallv", num(h.value, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">${unit}</span></span></label>${this.fm("fwallv")}`)
       + (h.walls === "thermal" ? "" : `<p class="sim-note muted" id="sim-fwalls-help">${esc(t(h.items?.length ? "The same on every wall not listed below." : "The same on every wall of the fluid region."))}</p>`)
       + this.wallItemsHtml(h, busy)
+      + (h.walls === "thermal" ? "" : `<button class="sim-link" data-a="fcht" aria-describedby="sim-fcht-help"${busy}>${esc(t("Heat through the part…"))}</button><p class="sim-note muted" id="sim-fcht-help">${esc(t("Counts the heat the part itself conducts: makes a thermal study of it that solves with this flow."))}</p>`)
       + `<label class="pm-field" title="${esc(t("With gravity the warm fluid rises: pick the way things fall"))}"><span>${esc(t("Gravity"))}</span><select data-k="fdown"${busy}><option value=""${down ? "" : " selected"}>${esc(t("Not counted"))}</option>${ALL_DIRS.map(d => `<option value="${dirLabel(d)}"${dirLabel(d) === down ? " selected" : ""}>${esc(t("Pulls along {d}", { d: dirLabel(d) }))}</option>`).join("")}</select></label>`
       + (lib ? `<dl class="sim-kv"><dt>${esc(t("Specific heat"))}</dt><dd data-v="fcp">${num(hp.cp)} J/(kg·K)</dd><dt>${esc(t("Thermal conductivity"))}</dt><dd data-v="fk">${num(hp.k)} W/(m·K)</dd></dl>`
         : prop("fcp", t("Specific heat"), hp.cp, "J/(kg·K)") + prop("fk", t("Thermal conductivity"), hp.k, "W/(m·K)"))
@@ -1548,6 +1612,8 @@ export class FlowUi {
     }
     const w = fl.heat?.items?.find(x => x.id === id);
     if (a === "wadd") { if (!this.host.busy()) this.newWallItem(); return true; }
+    if (a === "fcht") { this.makePartStudy(); return true; }
+    if (a === "fopenpart") { const st = this.host.study(), p = st && this.partStudy(st); if (p) this.host.openStudy(p.id); return true; }
     if (a === "wedit" && w) { if (!this.host.busy()) this.openWallItem(w); return true; }
     if (a === "wdel" && w) {
       if (this.host.busy()) return true;

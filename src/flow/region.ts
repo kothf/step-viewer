@@ -2,7 +2,7 @@
 // openings; the fluid is what the lids reach inside the model (FR-FSTU-010/011), and a region that runs on to the
 // outside is a leak (FR-FSTU-012).
 
-import { buildMesh, type FlowMesh, type Opening } from "./mesh";
+import { buildMesh, cellAt, type FlowMesh, type Opening } from "./mesh";
 import { MeshBody } from "../sim/body";
 import { lidWithin, type LidLoop } from "./lids";
 
@@ -102,4 +102,32 @@ export function modelRegion(tris: Float64Array, lo: readonly number[], hi: reado
     };
   });
   return internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k });
+}
+
+/**
+ * FR-FHT-001: which triangles (mm) the fluid region wets. The middle is moved a tenth of a root cell (`h` m) off the
+ * face, out of the solid; it must lie in a fluid cell whose fluid centre it sees with no solid between (a cut cell
+ * reaching past a thin wall into the air outside does not wet that outside). 1 = wetted, per triangle.
+ */
+export function wetTriangles(m: FlowMesh, tris: Float64Array, h: number): Uint8Array {
+  const body = new MeshBody(tris), n = Math.floor(tris.length / 9), out = new Uint8Array(n), mm = 1e-3, d = 0.1 * h / mm, e = 1e-4 * h / mm;
+  for (let i = 0; i < n; i++) {
+    const o = 9 * i, T = tris;
+    const ux = T[o + 3] - T[o], uy = T[o + 4] - T[o + 1], uz = T[o + 5] - T[o + 2], vx = T[o + 6] - T[o], vy = T[o + 7] - T[o + 1], vz = T[o + 8] - T[o + 2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz);
+    if (!(l > 0)) continue;
+    nx /= l; ny /= l; nz /= l;
+    const cx = (T[o] + T[o + 3] + T[o + 6]) / 3, cy = (T[o + 1] + T[o + 4] + T[o + 7]) / 3, cz = (T[o + 2] + T[o + 5] + T[o + 8]) / 3;
+    if (body.inside(cx + e * nx, cy + e * ny, cz + e * nz)) { nx = -nx; ny = -ny; nz = -nz; }
+    const px = cx + d * nx, py = cy + d * ny, pz = cz + d * nz;
+    if (body.inside(px, py, pz)) continue;
+    const c = cellAt(m, px * mm, py * mm, pz * mm);
+    if (c < 0) continue;
+    const fx = m.fluidC[3 * c] / mm, fy = m.fluidC[3 * c + 1] / mm, fz = m.fluidC[3 * c + 2] / mm;
+    let clear = true;
+    for (let k = 1; k < 8 && clear; k++) { const s = k / 8; if (body.inside(px + s * (fx - px), py + s * (fy - py), pz + s * (fz - pz))) clear = false; }
+    if (clear) out[i] = 1;
+  }
+  return out;
 }

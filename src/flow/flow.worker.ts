@@ -4,7 +4,7 @@ import { startHelpers } from "../sim/helpers";
 import { threadStats } from "../sim/threads";
 import { pipeProblem } from "./cases";
 import { solveFlow } from "./solve";
-import { modelRegion } from "./region";
+import { modelRegion, wetTriangles } from "./region";
 import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
@@ -17,7 +17,7 @@ export interface RegionRequest { id: number; type: "region"; tris: Float64Array;
  * `volume` m³, `lidArea` m² per lid, `leak` = points (mm) from a lid to the outside when the region is not closed,
  * `cells` = 5 numbers per fluid cell (centre mm, size mm, fluid share), for drawing the region.
  */
-export interface RegionReply { id: number; region: { volume: number; lidArea: number[]; leak: Float32Array | null; pockets: number; pocketVolume: number; alone: number[]; n: number; h: number; cells: Float32Array; ms: number } }
+export interface RegionReply { id: number; region: { volume: number; lidArea: number[]; leak: Float32Array | null; pockets: number; pocketVolume: number; alone: number[]; n: number; h: number; cells: Float32Array; wet: Uint8Array; ms: number } }
 
 /** One solve of a study (`runFlow`); progress comes back at most ten times a second. */
 export type SolveRequest = { id: number; type: "solve"; input: FlowRunInput } | { id: number; type: "tunnel"; input: TunnelInput };
@@ -78,7 +78,8 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
       const cells = new Float32Array(m.nc * 5);
       for (let c = 0; c < m.nc; c++) { cells[5 * c] = m.cx[3 * c] * 1e3; cells[5 * c + 1] = m.cx[3 * c + 1] * 1e3; cells[5 * c + 2] = m.cx[3 * c + 2] * 1e3; cells[5 * c + 3] = m.cs[3 * c] * 1e3; cells[5 * c + 4] = m.share[c]; }
       const leak = g.leak ? Float32Array.from(g.leak, v => v * 1e3) : null;
-      (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, region: { volume: g.volume, lidArea: g.lidArea, leak, pockets: g.pockets, pocketVolume: g.pocketVolume, alone: g.alone, n: m.nc, h: r.h, cells, ms: performance.now() - t0 } } satisfies RegionReply, [cells.buffer]);
+      const wet = wetTriangles(m, r.tris, r.h);
+      (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, region: { volume: g.volume, lidArea: g.lidArea, leak, pockets: g.pockets, pocketVolume: g.pocketVolume, alone: g.alone, n: m.nc, h: r.h, cells, wet, ms: performance.now() - t0 } } satisfies RegionReply, [cells.buffer, wet.buffer]);
       return;
     }
     await ready;
