@@ -6,6 +6,7 @@ Exec={{exec}} %F
 StartupWMClass={{exec}}
 Icon={{icon}}
 Name=MöbiusCAD
+MimeType=model/step;model/iges;model/stl;model/x-brep;application/x-mobiuscad-part;application/x-mobiuscad-assembly;application/x-mobiuscad-drawing;
 Keywords=CAD;STEP;IGES;Gerber;PCB;3D;
 Terminal=false
 Type=Application

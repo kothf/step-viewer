@@ -45,8 +45,66 @@
     "linux": {
       "deb": {
         "section": "graphics",
-        "desktopTemplate": "mobiuscad.desktop"
+        "desktopTemplate": "mobiuscad.desktop",
+        "files": {
+          "/usr/share/mime/packages/mobiuscad.xml": "mime/mobiuscad.xml"
+        },
+        "depends": [
+          "shared-mime-info"
+        ]
       }
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "step",
+          "stp"
+        ],
+        "name": "STEP model",
+        "mimeType": "model/step",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "iges",
+          "igs"
+        ],
+        "name": "IGES model",
+        "mimeType": "model/iges",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "brep"
+        ],
+        "name": "BREP model",
+        "mimeType": "model/x-brep",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "mcadprt"
+        ],
+        "name": "MöbiusCAD part",
+        "mimeType": "application/x-mobiuscad-part",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "mcadasm"
+        ],
+        "name": "MöbiusCAD assembly",
+        "mimeType": "application/x-mobiuscad-assembly",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "mcaddrw"
+        ],
+        "name": "MöbiusCAD drawing",
+        "mimeType": "application/x-mobiuscad-drawing",
+        "role": "Editor"
+      }
+    ]
   }
 }

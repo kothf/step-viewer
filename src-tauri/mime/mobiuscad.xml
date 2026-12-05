@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- File types MöbiusCAD opens, so a double-click opens them in it (installed into /usr/share/mime/packages). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="model/step">
+    <comment>STEP 3D model</comment>
+    <comment xml:lang="ru">3D-модель STEP</comment>
+    <magic priority="50"><match type="string" offset="0" value="ISO-10303-21"/></magic>
+    <glob pattern="*.step"/>
+    <glob pattern="*.stp"/>
+    <glob pattern="*.p21"/>
+  </mime-type>
+  <mime-type type="model/x-brep">
+    <comment>OpenCASCADE BREP model</comment>
+    <comment xml:lang="ru">Модель OpenCASCADE BREP</comment>
+    <glob pattern="*.brep"/>
+  </mime-type>
+  <mime-type type="application/x-mobiuscad-part">
+    <comment>MöbiusCAD part</comment>
+    <comment xml:lang="ru">Деталь MöbiusCAD</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.mcadprt"/>
+  </mime-type>
+  <mime-type type="application/x-mobiuscad-assembly">
+    <comment>MöbiusCAD assembly</comment>
+    <comment xml:lang="ru">Сборка MöbiusCAD</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.mcadasm"/>
+  </mime-type>
+  <mime-type type="application/x-mobiuscad-drawing">
+    <comment>MöbiusCAD drawing</comment>
+    <comment xml:lang="ru">Чертёж MöbiusCAD</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.mcaddrw"/>
+  </mime-type>
+</mime-info>

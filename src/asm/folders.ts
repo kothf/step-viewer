@@ -2,6 +2,8 @@
 // file came from, so the folder handle is kept in IndexedDB by the assembly's document id, and opening the assembly
 // again reads its parts from there. The browser asks for access to the folder again once per session.
 
+import { revive } from "../desktop";
+
 type PermHandle = FileSystemDirectoryHandle & {
   queryPermission?(o: { mode: "readwrite" }): Promise<PermissionState>;
   requestPermission?(o: { mode: "readwrite" }): Promise<PermissionState>;
@@ -50,7 +52,7 @@ export async function asmFolder(id: string): Promise<FileSystemDirectoryHandle |
   if (mem) return mem.get(id)?.handle ?? null;
   try {
     const db = await open();
-    try { return ((await req(db.transaction(STORE).objectStore(STORE).get(id))) as Stored | undefined)?.handle ?? null; }
+    try { return revive(((await req(db.transaction(STORE).objectStore(STORE).get(id))) as Stored | undefined)?.handle ?? null); }
     finally { db.close(); }
   } catch { return null; }
 }
