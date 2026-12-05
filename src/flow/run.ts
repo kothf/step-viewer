@@ -52,6 +52,11 @@ export interface FlowRunInput {
   level: number;
   /** Fluid cells at most (the grid is coarsened to fit). */
   maxCells?: number;
+  /**
+   * Porous bodies in the fluid (FR-FBC-007): triangles in mm (not part of `tris`) and the Darcy-Forchheimer
+   * resistance, pressure drop per length = a·u + b·u|u| with a in Pa·s/m² and b in kg/m⁴ (u = the superficial speed).
+   */
+  porous?: readonly { tris: Float64Array; a: number; b: number }[];
   iterations?: number; tol?: number;
   /** Solver settings in place of the study's own (benches). */
   tune?: Partial<FlowSettings>;
@@ -184,15 +189,16 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   let h = Math.max(across / cells, span / 400) * mm;
   const seeds = inp.seeds;
   const cap = inp.maxCells ?? MAX_CELLS;
-  let rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds });
+  const porousTris = inp.porous?.length ? inp.porous.map(p => p.tris) : undefined;
+  let rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris });
   // a wall thinner than the cells of a coarse level lets the fluid through on the grid: smaller cells until it holds
   for (let k = 0; k < 3 && rg.leak; k++) {
     h /= 1.5;
-    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds });
+    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris });
   }
   for (let k = 0; k < 4 && rg.mesh.nc > cap && !rg.leak; k++) {
     h *= Math.cbrt(rg.mesh.nc / cap) * 1.05;
-    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds });
+    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris });
   }
   if (rg.leak) throw new Error("E-FL-LEAK");
   const g = rg.mesh;
@@ -267,7 +273,12 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
       heat.wallT = wT; heat.wallQ = wQ;
     }
   }
-  let s = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat }, {
+  let porous: { a: Float64Array; b: Float64Array } | undefined;
+  if (inp.porous?.length && rg.porous) {
+    porous = { a: new Float64Array(g.nc), b: new Float64Array(g.nc) };
+    inp.porous.forEach((p, i) => { const sh = rg.porous![i]; for (let c = 0; c < g.nc; c++) { porous!.a[c] += sh[c] * p.a; porous!.b[c] += sh[c] * p.b; } });
+  }
+  let s = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous }, {
     // flow driven by buoyancy alone settled only with the velocity relaxed to 0.3 (an enclosure at Ra 1e6 flipped between
     // two states for ever at 0.5 and 0.8, whatever the temperature's relaxation)
     iterations: of, tol, alphaU: natural ? NATURAL_ALPHA_U : 0.8, inertia: INERTIA, probe: false, ...inp.tune,
@@ -304,7 +315,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     const times: number[] = [], qs: number[][] = inp.openings.map(() => []), pr: number[][] = inp.openings.map(() => []);
     let hard = 0, away = false, at = -1, now: number[] = [];
     const inner = TR.inner ?? 20;
-    fin2 = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat }, {
+    fin2 = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous }, {
       alphaU: natural ? NATURAL_ALPHA_U : 0.8, probe: false, ...inp.tune, inertia: 0,
       start: { u: s.u, v: s.v, w: s.w, p: s.p, flux: s.flux, k: s.k, omega: s.omega, mut: s.mut },
       transient: {
