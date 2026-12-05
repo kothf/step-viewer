@@ -22,7 +22,11 @@ export type FlowBc =
   // static pressure given, velocity zero gradient; `jump` = the pressure a fan or a grille in the opening sets
   // against the flow out through it (Pa, at the volume flow out of the region, m³/s, negative = in); `slope` =
   // the least slope of the jump (Pa per m³/s) the solver steadies itself with while the flow is still far off
-  | { kind: "outlet"; p: number; jump?: (q: number) => number; slope?: number }
+  // `entry` = what the fluid coming in through the opening meets: "total" = it starts from rest at p outside, so
+  // each face's pressure is lower by its own dynamic pressure (without it nothing holds a faster column of
+  // inflow back and the solve runs away at Reynolds numbers of thousands); "even" = the same less the patch's
+  // mean dynamic pressure (a fan's discharge: its static pressure is given, its total pressure is even).
+  | { kind: "outlet"; p: number; jump?: (q: number) => number; slope?: number; entry?: "total" | "even" }
   | { kind: "empty" }; // nothing crosses and nothing is felt: a symmetry plane
 
 export interface FlowSettings {
@@ -208,6 +212,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const jumps: number[] = [], jumpA = new Float64Array(bc.length), jumpJ = new Float64Array(bc.length), jumpS = new Float64Array(bc.length);
   for (let i = 0; i < nb; i++) jumpA[m.bpatch[i]] += m.bA[i];
   bc.forEach((c, k) => { if (c.kind === "outlet" && c.jump) jumps.push(k); });
+  const entries = bc.some(c => c.kind === "outlet" && c.entry);
   for (let i = 0; i < nb; i++) {
     const c = bc[m.bpatch[i]];
     kind[i] = c.kind === "wall" ? 1 : c.kind === "inlet" ? 2 : c.kind === "outlet" ? 3 : 0;
@@ -343,7 +348,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   };
   const live = { u: U[0], v: U[1], w: U[2], p, muW };
   for (; it < maxIt; it++) {
-    if (jumps.length) {
+    if (jumps.length || entries) {
       // A fan or a grille: the opening's pressure is the one outside plus the jump at the flow the patch passed in
       // the iteration before.
       const q = new Float64Array(bc.length);
@@ -356,7 +361,20 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
         jumpS[k] = Math.max(o.slope ?? 0, (f(q[k] + dq) - f(q[k] - dq)) / (2 * dq), q[k] ? (J - f(0)) / q[k] : 0);
       }
       jumpStep /= scale;
-      for (let i = 0; i < nb; i++) { const k = m.bpatch[i], o = bc[k] as { p: number; jump?: unknown }; if (kind[i] === 3 && o.jump) pFix[i] = o.p + jumpJ[k]; }
+      // the dynamic pressure fluid coming in loses at its opening is a slope against the flow as well
+      bc.forEach((o, k) => { if (o.kind === "outlet" && o.entry && q[k] < 0) jumpS[k] = Math.max(jumpS[k], rho * -q[k] / (jumpA[k] * jumpA[k])); });
+      for (let i = 0; i < nb; i++) {
+        if (kind[i] !== 3) continue;
+        const k = m.bpatch[i], o = bc[k] as { p: number; jump?: unknown; entry?: "total" | "even" };
+        if (!o.jump && !o.entry) continue;
+        let pf = o.p + jumpJ[k];
+        if (o.entry && bflux[i] < 0) {
+          const vn = bflux[i] / (rho * m.bA[i]), vm = o.entry === "even" && q[k] < 0 ? q[k] / jumpA[k] : 0;
+          pf -= 0.5 * rho * (vn * vn - vm * vm);
+        }
+        // half way from the pressure before: the face's own speed answers the pressure it is given
+        pFix[i] = o.entry ? 0.5 * (pFix[i] + pf) : pf;
+      }
     }
     grad(p, pFix, undefined, gp);
     // With turbulence the velocity gradients were made at the end of the iteration before, from these velocities.
@@ -406,12 +424,12 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       aP[c] += T;
       for (let q = 0; q < 3; q++) b[q][c] += T * U[q][c];
     }
-    for (let i = 0; jumps.length && i < nb; i++) {
-      // the slope of a fan's or a grille's jump as a hold on the cells at its opening (with the same on the right:
+    for (let i = 0; (jumps.length || entries) && i < nb; i++) {
+      // half the slope of a fan's or a grille's jump (or of an entry's dynamic pressure) as a hold on the cells at its opening (with the same on the right:
       // nothing once settled), so a loss that grows with the flow cannot run ahead of it
       const k = m.bpatch[i];
       if (kind[i] !== 3 || !jumpS[k]) continue;
-      const c = m.bcell[i], C = 2 * jumpS[k] * jumpA[k] * m.bA[i];
+      const c = m.bcell[i], C = 0.5 * jumpS[k] * jumpA[k] * m.bA[i];
       aP[c] += C;
       for (let d = 0; d < 3; d++) b[d][c] += C * U[d][c];
     }

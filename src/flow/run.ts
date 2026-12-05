@@ -156,17 +156,17 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   const trim = fixedAll && fout > 0 ? fin / fout : 1;
   inp.openings.forEach((o, i) => {
     const l = inp.lids[i], a = rg.lidArea[i];
-    if (o.type === "pressure") { bc.push({ kind: "outlet", p: o.value }); return; }
+    if (o.type === "pressure") { bc.push({ kind: "outlet", p: o.value, entry: "total" }); return; }
     if (o.type === "fan") {
       // the fan adds its pressure rise to the fluid it moves: blowing in raises the opening's pressure, drawing out lowers it
       const cv = o.curve ?? [], dir = o.out ? 1 : -1;
-      bc.push({ kind: "outlet", p: o.value, jump: q => -dir * fanRise(cv, dir * q) });
+      bc.push({ kind: "outlet", p: o.value, jump: q => -dir * fanRise(cv, dir * q), entry: "even" });
       return;
     }
     if (o.type === "vent") {
       // the loss is taken from the fluid passing either way
       const K = o.loss ?? 0;
-      bc.push({ kind: "outlet", p: o.value, jump: q => K * 0.5 * rho * (q / a) * Math.abs(q / a) });
+      bc.push({ kind: "outlet", p: o.value, jump: q => K * 0.5 * rho * (q / a) * Math.abs(q / a), entry: "total" });
       return;
     }
     if (!(a > 0)) throw new Error("E-FL-NOFLUID");

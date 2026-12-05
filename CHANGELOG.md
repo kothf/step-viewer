@@ -13,7 +13,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
-- Flow analysis: fluid coming **in** through an opening held at a pressure could run away to nonsense when the opening's plane cut the grid cells in half (a study with two pressures, the higher at such an opening). The distance from a cell to its opening is now taken from the middle of the cell's fluid.
+- Flow analysis: fluid coming **in** through an opening held at a pressure (a study driven by pressures, a fan blowing in) could run away to nonsense or never settle. Three causes are fixed: a thin layer of grid cells left under an opening's plane is now joined to the cells behind it, the distance from a cell to its opening is taken from the middle of the cell's fluid, and turbulence coming in through such an opening is that of the surroundings.
+
+### Changed
+
+- Flow analysis: fluid drawn **in** through a pressure opening or a grille now starts from rest at the pressure typed (a total pressure), so it loses its dynamic pressure on the way in, as air drawn from a room does. Flow leaving through such an opening meets the typed pressure as before. Studies driven by pressures alone give a little less flow than before (about a tenth less in a short tube).
 
 ## [1.830.0] - 2026-12-04
 
