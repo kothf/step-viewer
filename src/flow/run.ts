@@ -4,6 +4,8 @@
 // Pure: no DOM, no worker; the worker and the tests call it.
 import type { LidLoop } from "./lids";
 import { modelRegion } from "./region";
+import { PointGrid } from "../thermal/nearest";
+import type { FlowMesh } from "./mesh";
 import type { FlowSolution } from "./plots";
 import type { FlowHeat, HeatBc } from "./energy";
 import { solveFlow, type FlowBc, type FlowResiduals, type FlowSettings } from "./solve";
@@ -54,7 +56,8 @@ export interface FlowRunInput {
 
 export interface RunHeat {
   cp: number; k: number; inlet: number;
-  walls?: { kind: "temp"; T: number } | { kind: "flux"; q: number } | { kind: "power"; P: number };
+  /** `field`: each wall held at the temperature of the nearest point of a thermal result (points in mm, °C): the flow and a thermal study solved together (FR-FCPL-002). */
+  walls?: { kind: "temp"; T: number } | { kind: "flux"; q: number } | { kind: "power"; P: number } | { kind: "field"; pos: Float32Array; t: Float32Array };
   beta?: number; g?: readonly [number, number, number];
 }
 
@@ -191,6 +194,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     const hb: (HeatBc | undefined)[] = bc.map((b, i) => i >= 6 && b.kind === "inlet" && inp.openings[i - 6].out ? { kind: "open" as const } : undefined);
     heat = { cp: x.cp, k: x.k, t0: x.inlet, bc: hb, beta: x.g ? x.beta : undefined, g: x.g };
     if (w?.kind === "temp") heat.wallT = new Float64Array(g.nc).fill(w.T);
+    else if (w?.kind === "field") heat.wallT = fieldWalls(g, w.pos, w.t, h);
     else if (w && wallArea > 0) heat.wallQ = new Float64Array(g.nc).fill(w.kind === "flux" ? w.q : w.P / wallArea);
   }
   const s = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat }, {
@@ -236,4 +240,17 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     openings, drop: qin > 0 && qout > 0 ? pin / qin - pout / qout : null, qin, qout, maxSpeed, re, turbulent,
     cells: g.nc, h, volume: rg.volume, iterations: s.iterations, converged: s.converged, history, ms: performance.now() - t0,
   };
+}
+
+/** Per cell, the temperature of the wall inside it: the nearest point of a thermal result to where the wall is (NaN = no wall). */
+export function fieldWalls(g: FlowMesh, pos: Float32Array, t: Float32Array, h: number): Float64Array {
+  const n = Math.floor(Math.min(pos.length / 3, t.length)), out = new Float64Array(g.nc).fill(NaN);
+  if (!n) return out;
+  const grid = new PointGrid(pos, Uint32Array.from({ length: n }, (_v, i) => i), Math.max(0.5, h * 1e3));
+  for (let c = 0; c < g.nc; c++) {
+    if (!(g.wallA[c] > 0)) continue;
+    const d = g.wallD[c], k = grid.nearest((g.cx[3 * c] + d * g.wallN[3 * c]) * 1e3, (g.cx[3 * c + 1] + d * g.wallN[3 * c + 1]) * 1e3, (g.cx[3 * c + 2] + d * g.wallN[3 * c + 2]) * 1e3);
+    if (k >= 0) out[c] = t[k];
+  }
+  return out;
 }

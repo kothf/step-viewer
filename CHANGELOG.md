@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.833.0] - 2026-12-05
+
+### Added
+
+- Flow and thermal analysis: **solve the two together**. The walls of a flow study with heat can now take their temperatures from a thermal study (*Walls* ▸ *From a thermal study*): each wall sits at the temperature that study found next to it. When that thermal study's convection takes its film from the same flow study, the thermal study's *Solve* runs both in turn: the flow with the part's temperatures, then the part with the flow's films, round after round until the hottest point moves less than 0.5 K (at most five rounds). The status line says which round is running, and the results say how many rounds it took and whether the temperatures settled. A first round with no flow result yet starts from a plain film of 10 W/(m²·K).
+
 ## [1.832.0] - 2026-12-05
 
 ### Added
@@ -5739,7 +5745,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.832.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.833.0...HEAD
+[1.833.0]: https://github.com/kothf/step-viewer/compare/v1.832.0...v1.833.0
 [1.832.0]: https://github.com/kothf/step-viewer/compare/v1.831.0...v1.832.0
 [1.831.0]: https://github.com/kothf/step-viewer/compare/v1.830.0...v1.831.0
 [1.830.0]: https://github.com/kothf/step-viewer/compare/v1.829.0...v1.830.0

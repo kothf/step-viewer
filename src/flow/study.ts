@@ -191,7 +191,8 @@ export interface FlowSetup {
 }
 
 /** What the walls of the model do to the fluid's heat. */
-export type WallHeat = "none" | "temp" | "power" | "flux";
+/** `thermal` = each wall at the temperature thermal study `from` found for it (FR-FCPL-002: solved together). */
+export type WallHeat = "none" | "temp" | "power" | "flux" | "thermal";
 /** Heat in the flow of a study: temperatures in °C. */
 export interface FlowHeatSetup {
   on: boolean;
@@ -199,11 +200,13 @@ export interface FlowHeatSetup {
   inlet: number;
   /** All walls: insulated, held at `value` °C, giving `value` W in all, or `value` W/m². */
   walls: WallHeat; value: number;
+  /** `walls` "thermal": the thermal study's id. */
+  from?: string;
   /** Warm fluid rises: the way gravity pulls. */
   down?: AxisDir;
 }
 export const DEFAULT_HEAT: FlowHeatSetup = { on: true, inlet: 20, walls: "temp", value: 60 };
-export const WALL_HEAT_DEFAULT: Record<WallHeat, number> = { none: 0, temp: 60, power: 10, flux: 500 };
+export const WALL_HEAT_DEFAULT: Record<WallHeat, number> = { none: 0, temp: 60, power: 10, flux: 500, thermal: 0 };
 /** Thermal properties of a fluid: its own, the library's by name, else air's for a gas (or anything lighter than 50 kg/m³) and water's. */
 export function heatProps(f: FluidRef): { cp: number; k: number; beta: number } {
   const lib = FLUIDS.find(x => x.name === f.name), like = lib ?? (f.gas || f.rho < 50 ? FLUIDS[0] : FLUIDS[1]);
