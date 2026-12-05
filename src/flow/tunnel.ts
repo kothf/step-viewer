@@ -379,8 +379,11 @@ export function wallOwners(g: FlowMesh, bodies: { tris: Float64Array }[]): Int32
 
 const worst = (r: FlowResiduals) => Math.max(r.u, r.v, r.w, r.mass);
 
+/** Length of the fine wake, model lengths, in a run in time: shed vortices keep their spacing only on fine cells (cylinder Re 100, 24 cells across: St 0.145 / 0.163 / 0.165 / 0.166 with 2 / 4 / 6 / 8 lengths, 0.165 measured). */
+export const TRANSIENT_WAKE = 4;
+
 /** The tunnel's grid around a model (metres): root cells of `h × 2^splits`, split down to `h` at the model, one size coarser in its wake. */
-export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" | "up" | "ground" | "size" | "grid" | "symmetry" | "angle" | "span">, h: number, splits = inp.grid?.splits ?? TUNNEL_SPLITS): { mesh: FlowMesh; box: { lo: [number, number, number]; hi: [number, number, number] } } {
+export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" | "up" | "ground" | "size" | "grid" | "symmetry" | "angle" | "span" | "transient">, h: number, splits = inp.grid?.splits ?? TUNNEL_SPLITS): { mesh: FlowMesh; box: { lo: [number, number, number]; hi: [number, number, number] } } {
   const mm = 1e-3, G = inp.grid ?? {}, body = new MeshBody(inp.tris), tb = tunnelBox(inp.lo, inp.hi, inp), H = h * (1 << splits);
   const n: [number, number, number] = [0, 0, 0], o: [number, number, number] = [0, 0, 0], top: [number, number, number] = [0, 0, 0];
   for (let a = 0; a < 3; a++) {
@@ -396,7 +399,7 @@ export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" 
   }
   // around the model (three quarters of its length each way: with less the drag of a sphere read 10 % high) and in
   // its wake, two lengths long, cells stay one size above the surface cells
-  const L = tb.length * mm, wlo = [0, 0, 0], whi = [0, 0, 0], wd = windAxes(inp).wind, wake = G.wake ?? 2, near = G.near ?? 0.75;
+  const L = tb.length * mm, wlo = [0, 0, 0], whi = [0, 0, 0], wd = windAxes(inp).wind, wake = G.wake ?? (inp.transient ? TRANSIENT_WAKE : 2), near = G.near ?? 0.75;
   for (let a = 0; a < 3; a++) {
     if (a === inp.span) { wlo[a] = -Infinity; whi[a] = Infinity; continue; }
     wlo[a] = inp.lo[a] * mm - near * L; whi[a] = inp.hi[a] * mm + near * L;
