@@ -1688,6 +1688,9 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .tb-desig { margin: 6px 0 2px; font-size: 12px; display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; }
 .tb-desig > span { color: var(--muted); }
 .tb-desig > b { font-family: var(--mono); }
+.tb-specs { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 6px 0 4px; font-size: 12px; }
+.tb-specs dt { color: var(--muted); }
+.tb-specs dd { margin: 0; font-variant-numeric: tabular-nums; }
 
 .choose-dlg { max-width: 420px; }
 .choose-opts { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }

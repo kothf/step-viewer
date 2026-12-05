@@ -17,7 +17,10 @@ export interface ShapeDim { sym: string; val: number; axis: "h" | "v"; a: number
 /** A split ring seen from above (Z): inside/outside radius, the opening's width on +X, and the shaft or bore radius drawn dashed. */
 export interface RingPlan { ri: number; ro: number; g: number; rd: number }
 
-export interface ToolShape { solids: ShapeSolid[]; dims: ShapeDim[]; plan?: RingPlan }
+/** A fan seen from the front (along Z): square frame side `a`, bore and hub radii, mounting hole pitch and radius, spoke width. */
+export interface FanPlan { a: number; rb: number; rh: number; pitch: number; rm: number; w: number }
+
+export interface ToolShape { solids: ShapeSolid[]; dims: ShapeDim[]; plan?: RingPlan; fan?: FanPlan }
 
 const rect = (r0: number, r1: number, z0: number, z1: number): [number, number][] => [[r0, z0], [r1, z0], [r1, z1], [r0, z1]];
 const ring = (ro: number, ri: number, z0: number, z1: number): RevSolid => ({ t: "rev", pts: rect(ri, ro, z0, z1) });
@@ -27,10 +30,18 @@ export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShap
   const info = fastenerInfo(kind), r = info.table[size];
   kind = shapeKind(kind);
   const s: ShapeSolid[] = [], dims: ShapeDim[] = [];
-  let plan: RingPlan | undefined;
+  let plan: RingPlan | undefined, fan: FanPlan | undefined;
   const hd = (sym: string, val: number, at: number) => dims.push({ sym, val, axis: "h", a: -val / 2, b: val / 2, at });
   const vd = (sym: string, val: number, a: number, b: number, at: number) => dims.push({ sym, val, axis: "v", a, b, at });
   const d = r.d;
+  if (info.group === "Fans") {
+    const a = d, t = r.ft!;
+    s.push({ t: "box", x: a, y: a, z0: 0, z1: t }, { t: "rev", pts: rect(0, r.D! / 2, 0, t), neg: true }, { t: "rev", pts: rect(0, r.dc! / 2, 0, t) });
+    fan = { a, rb: r.D! / 2, rh: r.dc! / 2, pitch: r.fp!, rm: r.fh! / 2, w: Math.max(1, 0.05 * a) };
+    // Seen from the front: frame side across the bottom, hole pitch up the right.
+    dims.push({ sym: "A", val: a, axis: "h", a: -a / 2, b: a / 2, at: -a / 2 }, { sym: "P", val: r.fp!, axis: "v", a: -r.fp! / 2, b: r.fp! / 2, at: a / 2 });
+    return { solids: s, dims, fan };
+  }
   switch (kind) {
     case "iso4762": case "iso4017": case "iso4014": case "iso7380": {
       s.push({ t: "rev", pts: rect(0, d / 2, -L, 0) });
@@ -125,7 +136,7 @@ export function fastenerShape(kind: FastenerKind, size: string, L = 0): ToolShap
       hd("D1", r.dc!, r.c!); hd("d", d, r.c! - r.B!); vd("B", r.B!, r.c! - r.B!, r.c!, r.dc! / 2 * 1.12);
       break;
   }
-  return { solids: s, dims, ...(plan ? { plan } : {}) };
+  return { solids: s, dims, ...(plan ? { plan } : {}), ...(fan ? { fan } : {}) };
 }
 
 /** Volume of the solids in mm³ (sockets taken off). */
@@ -165,7 +176,18 @@ export function shapeSvg(sh: ToolShape, o: { w: number; h: number; dims?: boolea
     solid.push([...arc(ro, ao, 2 * Math.PI - ao), ...arc(ri, 2 * Math.PI - ai, ai)]);
     if (rd) hidden.push(arc(rd, 0, 2 * Math.PI));
   }
-  for (const s of sh.plan ? [] : sh.solids) {
+  if (sh.fan) {
+    const { a, rb, rh, pitch, rm, w } = sh.fan, h = a / 2, n = 72;
+    const circ = (cx: number, cy: number, r: number) => Array.from({ length: n + 1 }, (_, i) => [cx + r * Math.cos((2 * Math.PI * i) / n), cy + r * Math.sin((2 * Math.PI * i) / n)] as [number, number]);
+    solid.push([[-h, -h], [h, -h], [h, h], [-h, h]], circ(0, 0, rb), circ(0, 0, rh));
+    for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) solid.push(circ((x * pitch) / 2, (y * pitch) / 2, rm));
+    // Spokes from the hub to the bore.
+    for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      const ox = -dy * w / 2, oy = dx * w / 2;
+      solid.push([[dx * rh + ox, dy * rh + oy], [dx * rb + ox, dy * rb + oy]], [[dx * rh - ox, dy * rh - oy], [dx * rb - ox, dy * rb - oy]]);
+    }
+  }
+  for (const s of sh.plan || sh.fan ? [] : sh.solids) {
     if (s.t === "rev") {
       const pts = s.pts.filter(p => p[0] > 1e-9);
       const rmin = Math.min(...s.pts.map(p => p[0]));
@@ -199,7 +221,7 @@ export function shapeSvg(sh: ToolShape, o: { w: number; h: number; dims?: boolea
   const X = (x: number) => f(ox + (x - x0) * sc), Y = (z: number) => f(o.h - oz - (z - z0) * sc);
   const path = (p: [number, number][], closed: boolean) => `M${p.map(([x, z]) => `${X(x)} ${Y(z)}`).join("L")}${closed ? "Z" : ""}`;
   let out = `<svg class="${o.cls ?? "tb-svg"}" viewBox="0 0 ${o.w} ${o.h}" width="${o.w}" height="${o.h}" translate="no"${o.label ? ` role="img" aria-label="${o.label}"` : ` aria-hidden="true"`}>`;
-  out += `<path class="tb-fill" d="${solid.filter(p => p.length > 2).map(p => path(p, true)).join("")}"/>`;
+  out += `<path class="tb-fill"${sh.fan ? ` fill-rule="evenodd"` : ""} d="${solid.filter(p => p.length > 2).map(p => path(p, true)).join("")}"/>`;
   out += `<path class="tb-line" d="${solid.map(p => path(p, p.length > 2)).join("")}"/>`;
   if (hidden.length) out += `<path class="tb-hid" d="${hidden.map(p => path(p, p.length > 2)).join("")}"/>`;
   if (o.dims) {

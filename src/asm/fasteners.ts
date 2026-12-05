@@ -9,11 +9,15 @@ import { newPart } from "../model/doc";
 import { activate, captureState } from "../model/configs";
 import { refreshExprs } from "../model/params";
 import type { ExtrudeFeature, Feature, GlobalVar, Num, PartDoc, SketchFeature, SkDim, SkEnt, SkRel } from "../model/types";
+import { FANS, FAN_SIZES, fanById, fanFrame } from "../flow/fans";
+import { findMaterial, toRef } from "../tools/materials";
 
 export type FastenerKind = "iso4762" | "iso4017" | "iso4014" | "iso7380" | "iso10642" | "iso4026"
   | "iso4032" | "iso4035" | "iso7040" | "iso4161" | "iso7089" | "iso7092" | "iso7093"
   | "iso2338" | "iso8752" | "din6885" | "bearing" | "bearingf" | "thrust" | "linear" | "needle" | "standoff" | "standoffm" | "spacer" | "din127" | "din471" | "din472"
-  | "b183" | "b1821" | "b1822" | "b1822m" | "b1822w";
+  | "b183" | "b1821" | "b1822" | "b1822m" | "b1822w"
+  /** Axial fans by frame side (mm): `fan40`, `fan120`, … (rows = models, see flow/fans.ts). */
+  | `fan${number}`;
 
 /**
  * Per size: d nominal (pin Ø, key width, bearing bore), dk head Ø, k head height, s key (hex socket or
@@ -28,6 +32,8 @@ interface Row {
   ls?: number; bd?: number; g?: number;
   /** Inch sizes: thread pitch (mm), from the threads per inch. */
   p?: number;
+  /** Fans (d = frame side, D = bore, dc = hub Ø): frame thickness, mounting hole pitch and Ø. */
+  ft?: number; fp?: number; fh?: number;
 }
 
 /** ISO 261 coarse pitches by nominal Ø (the thread drawn on screws and nuts). */
@@ -210,7 +216,7 @@ const TB1822W = inchRows([["#6-32", 0.138, 0.156, 0.375, 0.049], ["#8-32", 0.164
   ["1/4-20", 0.25, 0.281, 0.625, 0.065], ["5/16-18", 0.3125, 0.344, 0.688, 0.065], ["3/8-16", 0.375, 0.406, 0.812, 0.065], ["7/16-14", 0.4375, 0.469, 0.922, 0.065],
   ["1/2-13", 0.5, 0.531, 1.062, 0.095], ["5/8-11", 0.625, 0.656, 1.312, 0.095], ["3/4-10", 0.75, 0.812, 1.469, 0.134], ["1-8", 1, 1.062, 2, 0.134]], ["d1", "d2", "h"]);
 
-export type ToolboxGroup = "Screws" | "Nuts" | "Washers" | "Spacers" | "Pins" | "Keys" | "Retaining rings" | "Bearings";
+export type ToolboxGroup = "Screws" | "Nuts" | "Washers" | "Spacers" | "Pins" | "Keys" | "Retaining rings" | "Bearings" | "Fans";
 /** How a part sits on a hole: on its z = 0 face facing -Z ("under" the head, a nut or washer), or flush with its top (+Z on z = 0). */
 export type SeatKind = "under" | "flush";
 export interface FastenerInfo {
@@ -264,7 +270,15 @@ export const FASTENERS: FastenerInfo[] = [
   { kind: "needle", label: "Drawn cup needle roller bearing (HK)", name: "Needle roller bearing", group: "Bearings", seat: "flush", screw: false, table: TNEEDLE, fit: "D" },
   { kind: "linear", label: "Linear ball bearing (LM..UU)", name: "Linear bearing", group: "Bearings", seat: "flush", screw: false, table: TLINEAR, fit: "D" },
   { kind: "thrust", label: "Thrust ball bearing (ISO 104)", name: "Thrust ball bearing", group: "Bearings", seat: "flush", screw: false, table: TTHRUST, fit: "D" },
+  // Axial fans: frame on z = 0 to its thickness, axis on Z; the air blows towards +Z.
+  ...FAN_SIZES.map((sz): FastenerInfo => ({ kind: `fan${sz}`, label: `Axial fan, ${sz} mm frame`, name: `Fan ${sz} mm`, group: "Fans", seat: "under", screw: false, table: fanTable(sz) })),
 ];
+
+/** The fans of one frame side as toolbox rows, keyed by maker and model. */
+function fanTable(size: number): Record<string, Row> {
+  const g = fanFrame(size);
+  return Object.fromEntries(FANS.filter(f => f.size === size).map(f => [f.id, { d: size, D: g.bore, dc: g.hub, ft: f.thick, fp: g.pitch, fh: g.hole }]));
+}
 /** Proof stress (0.2 % proof for the stainless classes), MPa, by property class (ISO 898-1, ISO 3506-1). */
 export const PROPERTY_CLASSES: Record<string, number> = { "4.6": 225, "5.8": 380, "8.8": 580, "10.9": 830, "12.9": 970, "A2-70": 450, "A4-80": 600 };
 export const DEFAULT_CLASS = "8.8";
@@ -286,7 +300,7 @@ export function fastenerOfId(id: string | undefined): { kind: FastenerKind; size
   return { kind: info.kind, size, role, d, pitch };
 }
 
-export const TOOLBOX_GROUPS: ToolboxGroup[] = ["Screws", "Nuts", "Washers", "Spacers", "Pins", "Keys", "Retaining rings", "Bearings"];
+export const TOOLBOX_GROUPS: ToolboxGroup[] = ["Screws", "Nuts", "Washers", "Spacers", "Pins", "Keys", "Retaining rings", "Bearings", "Fans"];
 
 const LENGTHS = [3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180, 200, 220, 240, 260, 280, 300];
 /** Inch screw lengths, in inches. */
@@ -338,7 +352,7 @@ export function searchFasteners(q: string, shown: (label: string) => string = x 
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return FASTENERS;
   return FASTENERS.filter(f => {
-    const text = `${f.name} ${f.label} ${shown(f.label)} ${f.group} ${shown(f.group)} ${f.kind}${f.inch ? " inch unc ansi" : " metric"}`.toLowerCase();
+    const text = `${f.name} ${f.label} ${shown(f.label)} ${f.group} ${shown(f.group)} ${f.kind}${f.inch ? " inch unc ansi" : " metric"}${f.group === "Fans" ? ` ${Object.keys(f.table).join(" ")} fan cooler` : ""}`.toLowerCase();
     const sizes = Object.keys(f.table).map(x => x.toLowerCase());
     // A size matches whole, or by its start from three characters with a digit ("lm8" → LM8UU, "hk10" → HK1010).
     const sizeHit = (w: string) => sizes.includes(w) || (w.length >= 3 && /\d/.test(w) && sizes.some(x => x.startsWith(w)));
@@ -349,6 +363,7 @@ export function searchFasteners(q: string, shown: (label: string) => string = x 
 /** The part name, as in other CAD apps Toolbox: "ISO 4762 M6 x 20", "ISO 4032 M6", "Ball bearing 6201". */
 export function fastenerName(kind: FastenerKind, size: string, length?: number) {
   const f = fastenerInfo(kind);
+  if (f.group === "Fans") return size;
   return f.screw ? `${f.name} ${size} x ${lengthText(kind, length ?? defaultLength(kind, size))}` : `${f.name} ${size}`;
 }
 
@@ -441,7 +456,7 @@ export function detailRow(std: FastenerKind, row: Row, L: number): Row {
 
 const VAR_NAMES: Record<keyof Row | "L", string> = {
   ch: "Chamfer", hc: "HeadChamfer", tl: "ThreadL", td: "ThreadDia", si: "ShieldIn", so: "ShieldOut", sd: "ShieldDepth",
-  ls: "StudL", bd: "ThreadDepth", g: "Gap", p: "Pitch",
+  ls: "StudL", bd: "ThreadDepth", g: "Gap", p: "Pitch", ft: "FrameT", fp: "HolePitch", fh: "MountHole",
   d: "Dia", dk: "HeadDia", k: "HeadH", s: "Key", t: "KeyDepth", m: "NutH", d1: "HoleDia", d2: "OuterDia", h: "WasherH", L: "Length",
   dc: "CollarDia", c: "CollarH", b: "KeyW", hk: "KeyH", D: "OutsideDia", B: "Width", lmin: "MinLength", lmax: "MaxLength",
 };
@@ -486,6 +501,29 @@ function rectangle(sk: SketchFeature, vx: string, x: number, vy: string, y: numb
     { id: "dy", name: `D2@${sk.name}`, t: "vdistance", e: ["r1", "r2"], val: { v: y, expr: vy } });
 }
 const num = (v: number, expr: string) => ({ v, expr });
+
+/** Four circles of Ø `hole` on the corners of a square of side `pitch` centred on the origin (fan mounting holes). */
+function holes4(sk: SketchFeature, vp: string, pitch: number, vh: string, hole: number) {
+  const h = pitch / 2;
+  [[-h, -h], [h, -h], [h, h], [-h, h]].forEach(([x, y], i) => {
+    sk.ents.push({ id: `hp${i}`, t: "point", x, y }, { id: `hc${i}`, t: "circle", c: `hp${i}`, r: hole / 2 });
+    if (i) sk.rels.push({ id: `he${i}`, t: "equal", e: ["hc0", `hc${i}`] });
+  });
+  sk.ents.push({ id: "hd", t: "line", a: "hp0", b: "hp2", cons: true }, { id: "hs", t: "line", a: "hp0", b: "hp1", cons: true }, { id: "ht", t: "line", a: "hp1", b: "hp2", cons: true }, { id: "hu", t: "line", a: "hp2", b: "hp3", cons: true }, { id: "hv", t: "line", a: "hp3", b: "hp0", cons: true });
+  sk.rels.push({ id: "hm", t: "midpoint", e: ["o", "hd"] }, { id: "hh", t: "horizontal", e: ["hs"] }, { id: "hw", t: "vertical", e: ["ht"] }, { id: "hh2", t: "horizontal", e: ["hu"] }, { id: "hw2", t: "vertical", e: ["hv"] });
+  sk.dims.push({ id: "dp", name: `D1@${sk.name}`, t: "hdistance", e: ["hp0", "hp1"], val: num(pitch, vp) },
+    { id: "dq", name: `D2@${sk.name}`, t: "vdistance", e: ["hp1", "hp2"], val: num(pitch, vp) },
+    { id: "dh", name: `D3@${sk.name}`, t: "diameter", e: ["hc0"], val: num(hole, vh) });
+}
+
+/** A fan's ratings as custom properties (BOM, Properties): English keys, numbers with their units. */
+export function fanProps(f: { maker: string; model: string; volt: number; rpm: number | null; flow: number; pressure: number; noise: number | null; power: number; size: number; thick: number }): Record<string, string> {
+  const p: Record<string, string> = { Vendor: f.maker, Model: f.model, Frame: `${f.size} x ${f.size} x ${f.thick} mm`, Voltage: `${f.volt} V`,
+    Airflow: `${+f.flow.toFixed(1)} m³/h`, "Static pressure": `${+f.pressure.toFixed(1)} Pa`, Power: `${f.power} W` };
+  if (f.rpm) p.Speed = `${f.rpm} rpm`;
+  if (f.noise !== null) p.Noise = `${f.noise} dB(A)`;
+  return p;
+}
 
 /**
  * The opening of a split ring between Ø `d1` and Ø `d2`: a rectangle `g` wide across the ring on +X, running
@@ -683,6 +721,20 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
       feats.push(s3, ext("e3", "Stud", "s3", "ls", { flip: true }));
       used.push("bd", "ls");
     }
+  } else if (info.group === "Fans") {
+    // Frame, the bore the blades turn in, the hub on four spokes at the outlet side, four mounting holes.
+    const s1 = sketch("s1", "Sketch1"); rectangle(s1, v("d"), row.d, v("d"), row.d);
+    const s2 = sketch("s2", "Sketch2"); circle(s2, v("D"), row.D!);
+    const s3 = sketch("s3", "Sketch3"); circle(s3, v("dc"), row.dc!);
+    const w = +(Math.max(1, 0.05 * row.d)).toFixed(2), sp = +(Math.max(1, 0.15 * row.ft!)).toFixed(2);
+    const s4 = sketch("s4", "Sketch4"); rectangle(s4, v("d"), row.d, `${w}`, w);
+    const s5 = sketch("s5", "Sketch5"); rectangle(s5, `${w}`, w, v("d"), row.d);
+    const s6 = sketch("s6", "Sketch6"); holes4(s6, v("fp"), row.fp!, v("fh"), row.fh!);
+    const T = num(row.ft!, v("ft"));
+    feats.push(s1, ext("e1", "Frame", "s1", "ft"), s2, cut("e2", "Bore", "s2", T, T), s3, ext("e3", "Hub", "s3", "ft"),
+      s4, { ...ext("e4", "Spoke", "s4", "ft"), depth: num(sp, `${sp}`) }, s5, { ...ext("e5", "Spoke", "s5", "ft"), depth: num(sp, `${sp}`) },
+      s6, cut("e6", "Mounting holes", "s6", T, T));
+    used.push("d", "D", "dc", "ft", "fp", "fh");
   } else if (kind === "spacer") {
     const s1 = sketch("s1", "Sketch1"); circle(s1, v("d2"), row.d2!);
     const s2 = sketch("s2", "Sketch2"); circle(s2, v("d1"), row.d1!);
@@ -704,7 +756,8 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
   }
   if (detail) used.push(...detailFeatures(std, row, feats, v, val));
   pd.features = feats;
-  pd.material = { name: "Steel", density: 7.85, E: 210, nu: 0.3, k: 54, cp: 461, alpha: 12 };
+  const plastic = info.group === "Fans" ? findMaterial("Nylon PA66-GF30") : undefined;
+  pd.material = plastic ? toRef(plastic) : { name: "Steel", density: 7.85, E: 210, nu: 0.3, k: 54, cp: 461, alpha: 12 };
   const vars = (r0: Row, len: number): GlobalVar[] => {
     const r = detail ? detailRow(std, r0, len) : r0;
     return used.map(k => ({ name: VAR_NAMES[k], expr: `${+(k === "L" ? len : r[k] ?? 0).toFixed(4)}`, kind: "length" }));
@@ -720,5 +773,7 @@ export function fastenerPart(std: FastenerKind, size: string, length?: number, o
   activate(pd, size);
   refreshExprs(pd);
   pd.props = { ...pd.props, partNumber: fastenerName(std, size, L), description: info.label };
+  const fan = info.group === "Fans" ? fanById(size) : undefined;
+  if (fan) pd.props = { ...pd.props, description: `${info.label}, ${fan.volt} V`, custom: { ...pd.props?.custom, ...fanProps(fan) } };
   return pd;
 }
