@@ -25,6 +25,8 @@ export interface RegionOptions {
   k?: number;
   /** Points (m) in the fluid that start the region beside the lids: the air of a closed enclosure (FR-FHT-003). */
   seeds?: readonly (readonly [number, number, number])[];
+  /** More splitting (cell centre and size in m): the band about a porous body's surface (FR-FBC-007). */
+  refine?: (x: number, y: number, z: number, size: number) => boolean;
 }
 
 export interface FlowRegion {
@@ -37,6 +39,8 @@ export interface FlowRegion {
   pockets: number; pocketVolume: number;
   /** Lids (indices) whose fluid no other lid reaches. */
   alone: number[];
+  /** With porous bodies: each body's share of each cell's fluid (one array per body). */
+  porous?: Float64Array[];
 }
 
 /** The box of root cells around a model: two cells of room on every side, shifted so that planes of the model do not fall on cell faces. */
@@ -70,7 +74,8 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
     return true;
   };
   const openings: Opening[] = lids.map((l, i) => ({ o: l.o, n: l.n, within: on[i] }));
-  const mesh = buildMesh(regionBox(o), { fluid, openings, region: true, wallLevel: o.wallLevel ?? 1, k: o.k, seeds: o.seeds });
+  const mesh = buildMesh(regionBox(o), { fluid, openings, region: true, wallLevel: o.wallLevel ?? 1, k: o.k, seeds: o.seeds,
+    refine: o.refine, maxLevel: o.refine ? Math.max(1, o.wallLevel ?? 1) : undefined });
   const lidArea = lids.map(() => 0), lidCentre = lids.map(() => [0, 0, 0] as [number, number, number]);
   for (let b = 0; b < mesh.nb; b++) {
     const i = mesh.bpatch[b] - 6;
@@ -88,8 +93,9 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
  * The fluid region of a model given as triangles in millimetres (the solver geometry of a part or assembly),
  * closed by lids found on its faces. The grid is in metres. `cells` = root cells across the smallest lid.
  */
-export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[] } = {}): FlowRegion {
+export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[] } = {}): FlowRegion {
   const body = new MeshBody(tris), mm = 1e-3;
+  const pbs = (opt.porous ?? []).map(t => new MeshBody(t));
   let h = opt.h ?? Infinity;
   if (opt.h === undefined) {
     for (const l of lids) h = Math.min(h, 2 * l.r * mm / (opt.cells ?? 4));
@@ -103,7 +109,42 @@ export function modelRegion(tris: Float64Array, lo: readonly number[], hi: reado
       within: (x, y, z) => on(x / mm, y / mm, z / mm), cover: (x, y, z) => plate(x / mm, y / mm, z / mm),
     };
   });
-  return internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
+  // FR-FBC-007: cells within a root cell of a porous body's surface are split, so no change of cell size touches a
+  // cell the surface cuts (a partly porous cell beside smaller ones drove cross-flows of 40 % of the speed)
+  const refine = pbs.length ? (x: number, y: number, z: number, size: number) => {
+    const r = (size / 2 + h) / mm, c = [x / mm, y / mm, z / mm];
+    const a = [c[0] - r, c[1] - r, c[2] - r], b = [c[0] + r, c[1] + r, c[2] + r];
+    return pbs.some(p => p.hint(a, b) !== null);
+  } : undefined;
+  const rg = internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, refine, seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
+  if (pbs.length) rg.porous = porousShares(rg.mesh, pbs, solid, opt.k ?? 8);
+  return rg;
+}
+
+/**
+ * Each porous body's share of each cell's fluid: k³ samples over the cell's box, those not in the solid counted,
+ * and of them the ones inside the body. A cell the body's surface does not reach is wholly in or out of it.
+ */
+export function porousShares(m: FlowMesh, bodies: readonly MeshBody[], solid: (x: number, y: number, z: number) => boolean, k: number): Float64Array[] {
+  const mm = 1e-3;
+  return bodies.map(b => {
+    const out = new Float64Array(m.nc);
+    for (let c = 0; c < m.nc; c++) {
+      const x = m.cx[3 * c], y = m.cx[3 * c + 1], z = m.cx[3 * c + 2];
+      const sx = m.cs[3 * c], sy = m.cs[3 * c + 1], sz = m.cs[3 * c + 2];
+      const lo = [(x - sx / 2) / mm, (y - sy / 2) / mm, (z - sz / 2) / mm], hi = [(x + sx / 2) / mm, (y + sy / 2) / mm, (z + sz / 2) / mm];
+      if (b.hint(lo, hi) === null) { out[c] = b.inside(x / mm, y / mm, z / mm) ? 1 : 0; continue; }
+      let fl = 0, in_ = 0;
+      for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) for (let l = 0; l < k; l++) {
+        const px = x + ((i + 0.5) / k - 0.5) * sx, py = y + ((j + 0.5) / k - 0.5) * sy, pz = z + ((l + 0.5) / k - 0.5) * sz;
+        if (solid(px, py, pz)) continue;
+        fl++;
+        if (b.inside(px / mm, py / mm, pz / mm)) in_++;
+      }
+      out[c] = fl ? in_ / fl : 0;
+    }
+    return out;
+  });
 }
 
 /**

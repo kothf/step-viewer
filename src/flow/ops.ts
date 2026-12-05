@@ -163,6 +163,38 @@ export const RC_FACE = op("frcface", 23, (A, ip, fp, lo, hi) => {
   }
   return 0;
 });
+/**
+ * `RC_FACE` for grids with porous cells (FR-FBC-007): on a face where the resistance steps (`pf` 2) the face's D is
+ * the harmonic mean of its cells' and the pseudo-velocity carried to the face is D_f × the mean of (u / D + ∇p). With
+ * the plain mean a fluid cell's large D tied the pressure of the porous cell beside it to its own. On every other face
+ * (`pf` 0 or 1) `RC_FACE`'s numbers: D differs between cells for other reasons too (sizes, cut cells), and the
+ * harmonic mean on all faces of a porous body ran a flow of Reynolds number 2,000 past it away. Used with the
+ * D-weighted pressure gradients of `solveFlow`. TypeScript only (no Rust twin).
+ */
+export const RC_FACE_POROUS = op("frcfacepor", 24, (A, ip, fp, lo, hi) => {
+  const fo = A[ip[0]], fn = A[ip[1]], fa = A[ip[2]], fA = A[ip[3]], fd = A[ip[4]], fw = A[ip[5]], fro = A[ip[6]], frn = A[ip[7]], fskew = A[ip[8]];
+  const fso = A[ip[9]], fsn = A[ip[10]], Dp = A[ip[11]], p = A[ip[12]], gp = A[ip[13]], flux = A[ip[20]], pK = A[ip[21]], val = A[ip[22]], pf = A[ip[23]], rho = fp[0];
+  for (let f = lo; f < hi; f++) {
+    const o = fo[f], n = fn[f], a = fa[f], w = fw[f], u = A[ip[14 + a]];
+    // faces where the resistance steps: harmonic D (the plain RC_FACE elsewhere)
+    const por = pf[f] === 2;
+    const Df = por ? 1 / (w / Dp[o] + (1 - w) / Dp[n]) : w * Dp[o] + (1 - w) * Dp[n];
+    let dp = p[n] - p[o], um = por ? Df * (w * (u[o] / Dp[o] + gp[3 * o + a]) + (1 - w) * (u[n] / Dp[n] + gp[3 * n + a])) : w * (u[o] + Dp[o] * gp[3 * o + a]) + (1 - w) * (u[n] + Dp[n] * gp[3 * n + a]);
+    if (fskew[f]) {
+      const g = A[ip[17 + a]];
+      const pn = gp[3 * n] * frn[3 * f] + gp[3 * n + 1] * frn[3 * f + 1] + gp[3 * n + 2] * frn[3 * f + 2] - gp[3 * n + a] * frn[3 * f + a];
+      const po = gp[3 * o] * fro[3 * f] + gp[3 * o + 1] * fro[3 * f + 1] + gp[3 * o + 2] * fro[3 * f + 2] - gp[3 * o + a] * fro[3 * f + a];
+      dp += pn - po;
+      const un = g[3 * n] * frn[3 * f] + g[3 * n + 1] * frn[3 * f + 1] + g[3 * n + 2] * frn[3 * f + 2] - g[3 * n + a] * frn[3 * f + a];
+      const uo = g[3 * o] * fro[3 * f] + g[3 * o + 1] * fro[3 * f + 1] + g[3 * o + 2] * fro[3 * f + 2] - g[3 * o + a] * fro[3 * f + a];
+      um += w * uo + (1 - w) * un;
+    }
+    flux[f] = rho * fA[f] * (um - Df * dp / fd[f]);
+    const k = rho * fA[f] * Df / fd[f];
+    pK[f] = k; val[fso[f]] = -k; val[fsn[f]] = -k;
+  }
+  return 0;
+});
 /** The pressure correction's diagonal and right-hand side from a cell's faces. Arrays: cfp, cff, pK, flux, pD, pB. */
 export const P_CELL = op("fpcell", 6, (A, ip, _fp, lo, hi) => {
   const cfp = A[ip[0]], cff = A[ip[1]], pK = A[ip[2]], flux = A[ip[3]], pD = A[ip[4]], pB = A[ip[5]];

@@ -87,6 +87,49 @@ export interface TunnelStudy {
   time?: { end: number; text?: string };
 }
 
+/**
+ * A porous body (FR-FBC-007): a body of the part (Bodies folder key) the fluid flows through with a pressure drop
+ * Δp/L = a·v + b·v² (Darcy-Forchheimer). The user gives one or two measured points of a sample `thick` mm long in the
+ * direction of the flow: speed in front of it (m/s) and its drop (Pa); one point = Darcy only.
+ */
+export interface FlowPorous { id: string; name: string; body: string; thick: number; p1: [number, number]; p2?: [number, number] }
+/** The next free porous body id and its number. */
+export function nextPorous(list: readonly FlowPorous[]): { id: string; n: number } {
+  const ids = new Set(list.map(o => o.id));
+  let n = 1;
+  while (ids.has(`p${n}`)) n++;
+  return { id: `p${n}`, n };
+}
+/** Why the points do not give a resistance (English, for the field), or the fitted a (Pa·s/m²) and b (kg/m⁴). */
+export function fitPorous(thick: number, p1: readonly number[], p2?: readonly number[]): { a: number; b: number } | { error: string; field: "thick" | "p1" | "p2" } {
+  if (!(thick > 0)) return { error: "Give the sample's thickness along the flow.", field: "thick" };
+  const L = thick / 1000, [v1, d1] = p1;
+  if (!(v1 > 0) || !(d1 > 0)) return { error: "Give a speed and a pressure drop above zero.", field: "p1" };
+  if (!p2) return { a: d1 / (v1 * L), b: 0 };
+  const [v2, d2] = p2;
+  if (!(v2 > 0) || !(d2 > 0)) return { error: "Give a speed and a pressure drop above zero.", field: "p2" };
+  if (Math.abs(v2 - v1) <= 1e-9 * Math.max(v1, v2)) return { error: "The two points need different speeds.", field: "p2" };
+  const y1 = d1 / L, y2 = d2 / L, det = v1 * v2 * (v2 - v1);
+  const a = (y1 * v2 * v2 - y2 * v1 * v1) / det, b = (y2 * v1 - y1 * v2) / det;
+  if (b < -1e-12 * Math.abs(a)) return { error: "The drop grows slower than the speed: no resistance fits these points.", field: "p2" };
+  if (a < -1e-12 * Math.abs(b)) return { error: "The drop grows faster than the square of the speed: no resistance fits these points.", field: "p2" };
+  return { a: Math.max(0, a), b: Math.max(0, b) };
+}
+/** A speed as typed: "0.5", "0.5 m/s", "1.8 km/h" → m/s; null = not one. */
+export function parseSpeed(text: string): number | null {
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(m\/s|м\/с|km\/h|км\/ч)?\s*$/i.exec(text);
+  if (!m) return null;
+  const v = Number(m[1].replace(",", "."));
+  return /k/i.test(m[2] ?? "") || /км/i.test(m[2] ?? "") ? v / 3.6 : v;
+}
+/** A pressure drop as typed: "120", "120 Pa", "1.2 kPa", "5 mbar", "0.1 bar" → Pa; null = not one. */
+export function parseDrop(text: string): number | null {
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(pa|па|kpa|кпа|mbar|мбар|bar|бар)?\s*$/i.exec(text);
+  if (!m) return null;
+  const v = Number(m[1].replace(",", ".")), u = (m[2] ?? "").toLowerCase();
+  return u === "kpa" || u === "кпа" ? v * 1000 : u === "mbar" || u === "мбар" ? v * 100 : u === "bar" || u === "бар" ? v * 1e5 : v;
+}
+
 /** Flow time a new time run takes, in model lengths of travel at the wind speed. */
 export const DEFAULT_TIME_LENGTHS = 60;
 /** A flow time typed as "2 s", "500 ms", "0.5 min" or a bare number of seconds; NaN when not one. */
@@ -271,6 +314,8 @@ export interface FlowSetup {
   inside?: { face: string; at: [number, number, number]; n: [number, number, number] };
   /** Internal flow stepped in time (FL4): how long, s, and that as typed; the openings' pulses then drive it. */
   time?: { end: number; text?: string };
+  /** Bodies the fluid passes through (FR-FBC-007): filters, foams, packed beds; internal flow, parts of several bodies. */
+  porous?: FlowPorous[];
 }
 
 /** A first flow time for an internal study: three of its openings' slowest swings, else one second. */

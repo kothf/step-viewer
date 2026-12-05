@@ -22,7 +22,7 @@ import { BLOWER_SIZES, FANS, FAN_SIZES, fanById, fanFrame } from "./fans";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, TRANSIENT_CFL, TRANSIENT_MAX_STEPS, TUNNEL_CELLS, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
 import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, DEFAULT_TIME_LENGTHS, defaultFlowTime, flowTimeCsv, formatTime, parseTime, timeChartSvg, timeCsv, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
-import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, enclosureProblem, parseOpeningValue, setKind, shownOpening, shownFanFlow, drivesIn, DEFAULT_VENT, unitOf, openingCurve, useFan, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind, nextWallItem, wallItems, type FlowWallItem, type WallItemKind } from "./study";
+import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, enclosureProblem, parseOpeningValue, setKind, shownOpening, shownFanFlow, drivesIn, DEFAULT_VENT, unitOf, openingCurve, useFan, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind, nextWallItem, wallItems, type FlowWallItem, type WallItemKind, nextPorous, fitPorous, parseSpeed, parseDrop, type FlowPorous } from "./study";
 
 export interface FlowHost {
   viewer: Viewer;
@@ -70,7 +70,7 @@ const moment = (m: number) => { const a = Math.abs(m); return a === 0 ? "0 N·m"
 const TUNNEL_COLOR = 0x5c7cfa, GROUND_COLOR = 0x868e96, SYMMETRY_COLOR = 0xbe4bdb;
 /** What the plots of a wind tunnel study show of the tunnel, in model lengths around the model: ahead, behind, to the sides. */
 const VIEW_AHEAD = 1, VIEW_BEHIND = 3, VIEW_SIDE = 1;
-const WALL_COLOR = 0xf76707, WALL_HOT = 0xe8590c;
+const WALL_COLOR = 0xf76707, WALL_HOT = 0xe8590c, POROUS_COLOR = 0x12b886, POROUS_HOT = 0x0ca678;
 const IN_COLOR = 0x2f9e44, OUT_COLOR = 0x1c7ed6, HOVER_COLOR = 0x0ca678, LEAK_COLOR = 0xe03131, AIR_COLOR = 0xf08c00, REGION_COLOR = 0x339af0;
 /** The check's grid: root cells across the smallest opening, and the most root cells along the model. */
 const CHECK_CELLS = 3, CHECK_SPAN = 90;
@@ -98,6 +98,8 @@ export class FlowUi {
   private edit: { draft: FlowOpening; isNew: boolean; bad?: string; /** a refused value, as typed */ typed?: string; /** the same for a fan's free flow */ bad2?: string; typed2?: string; /** a refused pulse field: which, why, as typed */ badP?: { k: string; msg: string; text: string } } | null = null;
   /** The wall heat panel (FR-FBC-022): faces picked on the model with their condition. */
   private wedit: { draft: FlowWallItem; isNew: boolean; bad?: string; typed?: string } | null = null;
+  /** The porous body panel (FR-FBC-007): fields as typed (`pthick`, `pv1`, `pd1`, `pv2`, `pd2`), a refused one with its message. */
+  private pedit: { draft: FlowPorous; isNew: boolean; txt: Record<string, string>; bad?: { k: string; msg: string } } | null = null;
   /** The lid under the pointer, with where it was found. */
   private hover: { lid: LidLoop; face: string; at: [number, number, number] } | null = null;
   /** The kind the next clicked opening becomes (a bar command), until it is made or Esc. */
@@ -111,7 +113,7 @@ export class FlowUi {
   private flashUntil = 0;
   private flashTimer = 0;
   private shown: { geo: THREE.BufferGeometry; n: number; soup: Soup } | null = null;
-  private solver: { key: string; soup: Soup; lo: number[]; hi: number[]; bodies?: { name: string; tris: Float64Array }[] } | null = null;
+  private solver: { key: string; soup: Soup; lo: number[]; hi: number[]; bodies?: { name: string; tris: Float64Array }[]; /** each body of a part of several, by Bodies folder key */ regions?: { key: string; tris: Float64Array }[] } | null = null;
   private raf = 0;
   /** The last solve's numbers, with the state they belong to. */
   private result: { key: string; study: string; r: FlowRunResult | null; tun: { r: TunnelResult; setup: TunnelStudy; lo: number[]; hi: number[]; sweep?: { what: SweepWhat; rows: SweepRow[] } } | null; threads: number; lids: LidLoop[]; sol: Solved | null } | null = null;
@@ -149,15 +151,16 @@ export class FlowUi {
   private tunnel(): TunnelStudy | null { const fl = this.setup(); return fl?.type === "tunnel" ? fl.tunnel ?? null : null; }
   /** View clicks can make or move an opening: a flow study is open on the Simulation tab and nothing else runs. */
   private armed(): boolean { return !!this.setup() && !this.tunnel() && cmTab() === "simulation" && this.host.idle() && !this.host.busy(); }
-  get editing() { return !!this.edit || !!this.wedit; }
+  get editing() { return !!this.edit || !!this.wedit || !!this.pedit; }
   /** View clicks and keys come here: a panel is open, or the pointer is on a pipe end that would become an opening. */
-  get active() { return !!this.edit || (!!this.wedit && this.armed()) || (!!this.hover && this.armed()) || ((!!this.want || this.airWant) && this.armed()); }
+  get active() { return !!this.edit || (!!this.pedit && this.armed()) || (!!this.wedit && this.armed()) || (!!this.hover && this.armed()) || ((!!this.want || this.airWant) && this.armed()); }
 
   state() {
     const c = this.check, fl = this.setup();
     return {
       fluid: fl?.fluid ?? null, openings: (fl?.openings ?? []).map(o => ({ ...o })), edit: this.edit ? { ...this.edit.draft, isNew: this.edit.isNew, bad: this.edit.bad ?? null } : null,
       wedit: this.wedit ? { ...this.wedit.draft, faces: [...this.wedit.draft.faces], isNew: this.wedit.isNew, bad: this.wedit.bad ?? null } : null,
+      porous: (fl?.porous ?? []).map(q => ({ ...q, fit: fitPorous(q.thick, q.p1, q.p2) })), pedit: this.pedit ? { ...this.pedit.draft, isNew: this.pedit.isNew, txt: { ...this.pedit.txt }, bad: this.pedit.bad ?? null, fit: this.pfit() } : null,
       hover: this.hover ? { face: this.hover.face, r: this.hover.lid.r, o: this.hover.lid.o } : null, want: this.want, airWant: this.airWant, inside: this.setup()?.inside ?? null, seed: this.check?.state === "done" ? this.check.r.seed ?? null : null, checks: this.checks,
       region: !c ? null : c.state === "done" ? { state: "done", volume: c.r.volume, lidArea: c.r.lidArea, leak: c.r.leak ? Array.from(c.r.leak) : null, alone: this.aloneNames(), pockets: c.r.pockets, pocketVolume: c.r.pocketVolume, cells: c.r.n, gone: c.gone, closed: this.closed() } : { state: c.state },
       showRegion: this.showRegion, flashing: performance.now() < this.flashUntil, marks: this.marks.children.map(o => o.userData.flow as string).filter(Boolean),
@@ -238,7 +241,7 @@ export class FlowUi {
       const names = new Map(this.host.bodies().map(b => [b.key, b.name]));
       const bodies = regions && regions.length > 1 ? regions.map((r, i) => ({ name: names.get(r.key) ?? `${i + 1}`, tris: r.tris })) : undefined;
       const ext = Math.hypot(geo.hi[0] - geo.lo[0], geo.hi[1] - geo.lo[1], geo.hi[2] - geo.lo[2]) || 1;
-      this.solver = { key: gkey, soup: this.soupOf(geo.tris, geo.face, geo.names, ext), lo: geo.lo, hi: geo.hi, bodies };
+      this.solver = { key: gkey, soup: this.soupOf(geo.tris, geo.face, geo.names, ext), lo: geo.lo, hi: geo.hi, bodies, regions: regions && regions.length > 1 ? regions.map(r => ({ key: r.key, tris: r.tris })) : undefined };
     }
     return this.solver;
   }
@@ -367,6 +370,7 @@ export class FlowUi {
 
   click(e: PointerEvent): boolean {
     if (!this.armed()) return false;
+    if (this.pedit) { this.pickPorousBody(e.clientX, e.clientY); return true; }
     if (this.wedit) { this.toggleWallFace(e.clientX, e.clientY); return true; }
     if (this.airWant) { this.pickAir(e.clientX, e.clientY); return true; }
     this.hoverAt(e.clientX, e.clientY);
@@ -434,6 +438,11 @@ export class FlowUi {
   }
 
   key(e: KeyboardEvent): boolean {
+    if (this.pedit) {
+      if (e.key === "Escape") { this.pcancel(); return true; }
+      if (e.key === "Enter") { this.pok(); return true; }
+      return false;
+    }
     if (this.wedit) {
       if (e.key === "Escape") { this.wcancel(); return true; }
       if (e.key === "Enter") { this.wok(); return true; }
@@ -451,6 +460,12 @@ export class FlowUi {
 
   /** Enter or Esc typed in a field of the Opening panel. */
   panelKey(e: KeyboardEvent, el: HTMLInputElement | HTMLSelectElement): boolean {
+    if (this.pedit) {
+      if (e.key === "Escape") { this.pcancel(); return true; }
+      if (el instanceof HTMLInputElement && el.value !== el.defaultValue) this.porousChange(el);
+      this.pok();
+      return true;
+    }
     if (this.wedit) {
       if (e.key === "Escape") { this.wcancel(); return true; }
       if (el instanceof HTMLInputElement && el.value !== el.defaultValue) this.panelChange(el);
@@ -478,9 +493,10 @@ export class FlowUi {
     }
     if (c === "region") { this.setShowRegion(!this.showRegion); return true; }
     if (c === "wallheat") { this.newWallItem(); return true; }
+    if (c === "porous") { this.newPorous(); return true; }
     if (c === "air") {
       if (!this.setup() || this.tunnel()) return true;
-      if (this.edit || this.wedit) { toast(t("Finish the open command first.")); return true; }
+      if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return true; }
       this.want = null;
       this.airWant = !this.airWant;
       this.host.render();
@@ -501,7 +517,7 @@ export class FlowUi {
     if (c === "stop") { if (this.solving) { this.client.cancel(); return true; } return false; }
     if ((OPENING_KINDS as readonly string[]).includes(c)) {
       if (!this.setup() || this.tunnel()) return true;
-      if (this.edit || this.wedit) { toast(t("Finish the open command first.")); return true; }
+      if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return true; }
       this.want = this.want === c ? null : c as OpeningKind;
       this.airWant = false;
       this.host.render();
@@ -541,12 +557,205 @@ export class FlowUi {
     this.focusRow(d.id);
   }
 
+  // ---------- porous bodies (FR-FBC-007) ----------
+
+  /** Why the part takes no porous body: a wind tunnel, or a part of one body; "" when it can. */
+  private porousOff(): string {
+    if (this.tunnel()) return t("Porous bodies are for the flow through the part");
+    return this.host.bodies().length < 2 ? t("Make the porous body a body of its own: the part needs two bodies or more") : "";
+  }
+  /** Why a solve cannot take the porous bodies yet; "" when it can. */
+  private porousWhy(fl: FlowSetup): string {
+    const list = fl.porous ?? [];
+    if (!list.length) return "";
+    const keys = new Set(this.host.bodies().map(b => b.key));
+    for (const q of list) {
+      if (!keys.has(q.body)) return t("{name}: its body is gone from the part. Open it and pick one.", { name: q.name });
+      if ("error" in fitPorous(q.thick, q.p1, q.p2)) return t("{name}: its measured points give no resistance. Open it and check them.", { name: q.name });
+    }
+    if (keys.size <= new Set(list.map(q => q.body)).size) return t("Keep at least one body solid: the walls around the porous bodies");
+    return "";
+  }
+  /** The solid's triangles less the porous bodies' (each body meshed on its own), and the porous bodies with their resistances. */
+  private solidOf(fl: FlowSetup, g: NonNullable<FlowUi["solver"]>): { tris: Float64Array; porous?: { tris: Float64Array; a: number; b: number }[] } {
+    const list = fl.type === "tunnel" ? [] : fl.porous ?? [];
+    if (!list.length || !g.regions) return { tris: g.soup.tris };
+    const by = new Map(list.map(q => [q.body, q])), porous: { tris: Float64Array; a: number; b: number }[] = [], solid: Float64Array[] = [];
+    for (const q of list) if (!g.regions.some(r => r.key === q.body)) throw new Error("E-FL-POROUS");
+    for (const r of g.regions) {
+      const q = by.get(r.key), fit = q ? fitPorous(q.thick, q.p1, q.p2) : null;
+      if (q && fit && !("error" in fit)) porous.push({ tris: r.tris, a: fit.a, b: fit.b }); else solid.push(r.tris);
+    }
+    const tris = new Float64Array(solid.reduce((n, x) => n + x.length, 0));
+    let o = 0;
+    for (const x of solid) { tris.set(x, o); o += x.length; }
+    return porous.length ? { tris, porous } : { tris: g.soup.tris };
+  }
+
+  private bodyName(key: string) { return this.host.bodies().find(b => b.key === key)?.name ?? key; }
+
+  private newPorous() {
+    const fl = this.setup();
+    if (!fl || this.tunnel()) return;
+    const off = this.porousOff();
+    if (off) { toast(off, "warn"); return; }
+    if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return; }
+    const list = fl.porous ?? [], { id, n } = nextPorous(list), taken = new Set(list.map(q => q.body));
+    const body = this.host.bodies().find(b => !taken.has(b.key))?.key ?? this.host.bodies()[0].key;
+    this.want = null; this.airWant = false;
+    this.pedit = { draft: { id, name: `${t("Porous body")} ${n}`, body, thick: 10, p1: [1, 1000] }, isNew: true, txt: {} };
+    this.host.showTab();
+    this.host.render(); this.draw();
+    void this.geometry().then(() => this.draw()).catch(() => {});
+    this.focusValue("pbody");
+  }
+
+  private openPorous(q: FlowPorous) {
+    if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return; }
+    this.pedit = { draft: { ...q, p1: [...q.p1], ...(q.p2 ? { p2: [...q.p2] as [number, number] } : {}) }, isNew: false, txt: {} };
+    this.want = null;
+    this.host.showTab();
+    this.host.render(); this.draw();
+    void this.geometry().then(() => this.draw()).catch(() => {});
+    this.focusValue("pv1");
+  }
+
+  /** A click on the model while the porous panel is open: the body under the pointer becomes the porous one. */
+  private pickPorousBody(x: number, y: number) {
+    const e = this.pedit, hit = this.host.faceAt(x, y), rs = this.solver?.regions;
+    if (!e) return;
+    if (!hit || !rs) { toast(t("Click a body of the part, or pick it in the panel."), "warn"); return; }
+    const [px, py, pz] = hit.point;
+    let best = "", bd = Infinity;
+    for (const r of rs) for (let i = 0; i < r.tris.length; i += 9) {
+      const T = r.tris, cx = (T[i] + T[i + 3] + T[i + 6]) / 3 - px, cy = (T[i + 1] + T[i + 4] + T[i + 7]) / 3 - py, cz = (T[i + 2] + T[i + 5] + T[i + 8]) / 3 - pz, d = cx * cx + cy * cy + cz * cz;
+      if (d < bd) { bd = d; best = r.key; }
+    }
+    if (best) e.draft.body = best;
+    this.host.render(); this.draw();
+  }
+
+  /** The panel's fields as numbers: the typed text where there is some, else the draft's value. */
+  private pvals() {
+    const e = this.pedit!, d = e.draft, num0 = (k: string, v: number | undefined, f: (s: string) => number | null) => k in e.txt ? (e.txt[k].trim() === "" ? undefined : f(e.txt[k]) ?? NaN) : v;
+    return { thick: num0("pthick", d.thick, x => { const v = Number(x.replace(",", ".").replace(/\s*mm$/i, "")); return Number.isFinite(v) ? v : null; }), v1: num0("pv1", d.p1[0], parseSpeed), d1: num0("pd1", d.p1[1], parseDrop), v2: num0("pv2", d.p2?.[0], parseSpeed), d2: num0("pd2", d.p2?.[1], parseDrop) };
+  }
+  /** The resistance the panel's points give, or why none. */
+  private pfit() {
+    if (!this.pedit) return null;
+    const v = this.pvals(), two = v.v2 !== undefined || v.d2 !== undefined;
+    return fitPorous(v.thick ?? NaN, [v.v1 ?? NaN, v.d1 ?? NaN], two ? [v.v2 ?? NaN, v.d2 ?? NaN] : undefined);
+  }
+
+  private pok() {
+    const e = this.pedit, st = this.host.study();
+    if (!e || !st?.flow) return;
+    const v = this.pvals(), fit = this.pfit()!;
+    if ("error" in fit) {
+      const k = fit.field === "thick" ? "pthick" : fit.field === "p1" ? (v.v1 && v.v1 > 0 ? "pd1" : "pv1") : (v.v2 && v.v2 > 0 ? "pd2" : "pv2");
+      e.bad = { k, msg: t(fit.error) };
+      this.host.render(); this.focusValue(k);
+      return;
+    }
+    const d: FlowPorous = { ...e.draft, thick: v.thick!, p1: [v.v1!, v.d1!] };
+    if (v.v2 !== undefined) d.p2 = [v.v2, v.d2!]; else delete d.p2;
+    const sid = st.id, label = e.isNew ? t("Porous body") : t("Edit {name}", { name: d.name });
+    this.pedit = null;
+    this.host.change(label, doc => {
+      const s = doc.studies?.find(x => x.id === sid);
+      if (!s?.flow) return;
+      const list = s.flow.porous ?? (s.flow.porous = []), i = list.findIndex(x => x.id === d.id);
+      if (i >= 0) list[i] = d; else list.push(d);
+    });
+    this.host.render(); this.draw();
+    this.focusRow(d.id);
+  }
+
+  private pcancel() {
+    const e = this.pedit;
+    this.pedit = null; this.host.render(); this.draw();
+    if (e && !e.isNew) this.focusRow(e.draft.id);
+  }
+
+  /** The porous body panel (`#sim-pm`). */
+  private renderPorousPanel(pm: HTMLElement) {
+    const e = this.pedit!, d = e.draft, fit = this.pfit()!, bodies = this.host.bodies();
+    const shown = (k: string, v: number | undefined) => k in e.txt ? e.txt[k] : v === undefined ? "" : num(v, 6);
+    const field = (k: string, label: string, v: number | undefined, unit: string, opt = false) => {
+      const bad = e.bad?.k === k;
+      return `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}" value="${esc(shown(k, v))}" spellcheck="false" translate="no"${opt ? ` placeholder="${esc(t("optional"))}"` : ""}${bad ? ` aria-invalid="true" aria-describedby="sim-${k}-err"` : ""} /><span class="muted" translate="no">${unit}</span></span></label>`
+        + (bad ? `<p class="sim-prob" id="sim-${k}-err" data-v="pbad" role="alert">${esc(e.bad!.msg)}</p>` : "");
+    };
+    const fitText = "error" in fit ? "" : fit.b > 0 ? t("Δp/L = {a}·v + {b}·v²", { a: num(fit.a, 4), b: num(fit.b, 4) }) : t("Δp/L = {a}·v (Darcy)", { a: num(fit.a, 4) });
+    pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Porous body"))}</h3><span class="pm-okc"><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
+      + `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="pname" value="${esc(d.name)}" spellcheck="false" translate="no" /></label>`
+      + `<label class="pm-field"><span>${esc(t("Body"))}</span><select data-k="pbody" aria-describedby="sim-pbody-help">${bodies.map(b => `<option value="${esc(b.key)}"${b.key === d.body ? " selected" : ""} translate="no">${esc(b.name)}</option>`).join("")}</select></label>`
+      + `<p class="sim-note muted" id="sim-pbody-help">${esc(t("Or click the body on the model. The fluid flows through it; the other bodies stay walls."))}</p>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Measured pressure drop"))}</legend>`
+      + field("pthick", t("Sample thickness"), d.thick, "mm")
+      + `<p class="sim-note muted">${esc(t("Along the flow, as in the data sheet or your test: the drops below are across this much of the material."))}</p>`
+      + field("pv1", t("Speed 1"), d.p1[0], "m/s") + field("pd1", t("Drop 1"), d.p1[1], "Pa")
+      + field("pv2", t("Speed 2"), d.p2?.[0], "m/s", true) + field("pd2", t("Drop 2"), d.p2?.[1], "Pa", true)
+      + `<p class="sim-note muted">${esc(t("Speed = the flow's speed in front of the material. One point: the drop grows with the speed (Darcy). Two points: also with its square (Forchheimer)."))}</p>`
+      + (fitText ? `<p class="sim-note" data-v="pfit" translate="no">${esc(fitText)}</p>` : "")
+      + `</fieldset>`;
+  }
+
+  private porousChange(el: HTMLInputElement | HTMLSelectElement) {
+    const e = this.pedit!, d = e.draft, k = el.dataset.k ?? "";
+    if (k === "pname") d.name = el.value.trim() || d.name;
+    else if (k === "pbody") d.body = el.value;
+    else if (["pthick", "pv1", "pd1", "pv2", "pd2"].includes(k)) {
+      const txt = el.value, f = k === "pthick" ? (x: string) => { const v = Number(x.replace(",", ".").replace(/\s*mm$/i, "")); return x.trim() && Number.isFinite(v) ? v : null; } : k[1] === "v" ? parseSpeed : parseDrop;
+      e.txt[k] = txt;
+      const v = txt.trim() === "" ? (k === "pv2" || k === "pd2" ? 0 : null) : f(txt);
+      if (v === null) e.bad = { k, msg: t(k === "pthick" ? "Not a thickness. Type a number in mm, for example 10." : k[1] === "v" ? "Not a speed. Type a number in m/s, for example 0.5." : "Not a pressure drop. Type a number in Pa, for example 120.") };
+      else if (e.bad?.k === k || e.bad) delete e.bad;
+    }
+    this.host.render(); this.draw();
+    if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLElement>(`#sim-pm [data-k="${k}"]`)?.focus();
+  }
+
+  /** The porous bodies drawn see-through over the model (they may sit inside a pipe). */
+  private drawPorous(fl: FlowSetup) {
+    const rs = this.solver?.regions;
+    if (!rs) return;
+    const items = (fl.porous ?? []).filter(q => q.id !== this.pedit?.draft.id).map(q => ({ q, hot: false }));
+    if (this.pedit) items.push({ q: this.pedit.draft, hot: true });
+    for (const { q, hot } of items) {
+      const r = rs.find(x => x.key === q.body);
+      if (!r) continue;
+      const m = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(Float32Array.from(r.tris), 3)), new THREE.MeshBasicMaterial({ color: hot ? POROUS_HOT : POROUS_COLOR, transparent: true, opacity: hot ? 0.45 : 0.28, side: THREE.DoubleSide, depthWrite: false, depthTest: false }));
+      m.renderOrder = 2894; m.userData.flow = `porous:${q.id}`; m.raycast = () => {};
+      this.marks.add(m);
+    }
+  }
+
+  /** The Porous section of the Study tab: rows with add, edit and delete (shown when the part can take one). */
+  private porousHtml(fl: FlowSetup, busy: string): string {
+    const list = fl.porous ?? [];
+    if (!list.length && this.porousOff()) return "";
+    const keys = new Set(this.host.bodies().map(b => b.key));
+    const rows = list.map(q => {
+      const gone = !keys.has(q.body), fit = fitPorous(q.thick, q.p1, q.p2), pts = [q.p1, q.p2].filter((x): x is [number, number] => !!x);
+      const meta = [this.bodyName(q.body), pts.map(p => t("{d} Pa at {v} m/s", { d: num(p[1], 4), v: num(p[0], 4) })).join(", "), t("across {l} mm", { l: num(q.thick, 4) })].join(" · ");
+      return `<li class="sim-row${gone || "error" in fit ? " bad" : ""}${this.pedit?.draft.id === q.id ? " cur" : ""}" data-id="${esc(q.id)}">`
+        + `<button class="sim-name" data-a="pedit" translate="no" title="${esc(t("Edit {name}", { name: q.name }))}" aria-label="${esc(t("Edit {name}", { name: q.name }))}"><i class="sim-dot porous" aria-hidden="true"></i><span>${esc(q.name)}</span></button>`
+        + `<span class="sim-meta" translate="no">${esc(meta)}</span>`
+        + `<button class="sim-ib" data-a="pdel" title="${esc(t("Delete {name}", { name: q.name }))}" aria-label="${esc(t("Delete {name}", { name: q.name }))}"${busy}>×</button>`
+        + (gone ? `<p class="sim-prob">${esc(t("Its body is gone from the part."))} <button class="sim-link" data-a="pedit">${esc(t("Pick again"))}</button></p>` : "")
+        + `</li>`;
+    }).join("");
+    return `<div class="sim-sec sim-porous"><h4>${esc(t("Porous bodies"))}</h4>${rows ? `<ul class="sim-list">${rows}</ul>` : `<p class="sim-none muted">${esc(t("None. A filter, foam or packed bed the fluid flows through: a body of the part."))}</p>`}`
+      + `<button class="sim-link" data-a="padd"${busy}>${esc(t("Add a porous body…"))}</button></div>`;
+  }
+
   // ---------- walls of their own (FR-FBC-022) ----------
 
   private newWallItem() {
     const fl = this.setup();
     if (!fl || this.tunnel()) return;
-    if (this.edit || this.wedit) { toast(t("Finish the open command first.")); return; }
+    if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return; }
     const items = fl.heat?.items ?? [], { id, n } = nextWallItem(items);
     this.want = null;
     this.wedit = { draft: { id, name: `${t("Wall heat")} ${n}`, faces: [], kind: "temp", value: WALL_HEAT_DEFAULT.temp }, isNew: true };
@@ -556,7 +765,7 @@ export class FlowUi {
   }
 
   private openWallItem(w: FlowWallItem) {
-    if (this.edit || this.wedit) { toast(t("Finish the open command first.")); return; }
+    if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return; }
     this.wedit = { draft: { ...w, faces: [...w.faces] }, isNew: false };
     this.want = null;
     this.host.showTab();
@@ -680,6 +889,7 @@ export class FlowUi {
   changed() {
     if (this.edit && !this.setup()) this.edit = null;
     if (this.wedit && (!this.setup() || this.tunnel())) this.wedit = null;
+    if (this.pedit && (!this.setup() || this.tunnel())) this.pedit = null;
     if (!this.setup() || this.tunnel()) { this.want = null; this.airWant = false; this.hover = null; }
     if (!this.tunnel()) this.zoomed = false;
     this.checkSoon();
@@ -691,7 +901,7 @@ export class FlowUi {
 
   /** The model's shape: features, rollback, variables (its materials do not touch the fluid). */
   private shapeKey() { return this.host.stateKey().head.slice(0, 3); }
-  private checkKey(fl: FlowSetup) { return JSON.stringify([this.shapeKey(), fl.openings.map(o => [o.face, o.at]), fl.openings.length ? 0 : fl.inside ?? 0]); }
+  private checkKey(fl: FlowSetup) { return JSON.stringify([this.shapeKey(), fl.openings.map(o => [o.face, o.at]), fl.openings.length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => q.body)]); }
 
   private checkSoon() {
     clearTimeout(this.checkTimer);
@@ -718,7 +928,7 @@ export class FlowUi {
       const span = Math.max(g.hi[0] - g.lo[0], g.hi[1] - g.lo[1], g.hi[2] - g.lo[2]);
       const across = lids.length ? 2 * Math.min(...lids.map(l => l.r)) : Math.min(g.hi[0] - g.lo[0], g.hi[1] - g.lo[1], g.hi[2] - g.lo[2]) / 2;
       const h = Math.max(across / CHECK_CELLS, span / CHECK_SPAN) * 1e-3;
-      const r = await this.client.region({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, h, ...(air ? { click: [...air.at, ...air.n] } : {}) });
+      const r = await this.client.region({ tris: this.solidOf(now, g).tris, lo: g.lo, hi: g.hi, lids, h, ...(air ? { click: [...air.at, ...air.n] } : {}) });
       if (!r || this.check?.key !== key) return;
       const was = this.closed();
       this.check = { key, state: "done", r, gone };
@@ -753,7 +963,7 @@ export class FlowUi {
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
     // the shape only: setting a material for a thermal study keeps the flow's results (and films taken from them) fresh
-    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.time?.end ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? "", fl.time ? o.pulse ?? 0 : 0]), fl.time?.end ?? 0, this.heatInput(fl, true) ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, fl.openings.length ? 0 : fl.inside ?? 0]]);
+    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.time?.end ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? "", fl.time ? o.pulse ?? 0 : 0]), fl.time?.end ?? 0, this.heatInput(fl, true) ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, fl.openings.length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => [q.body, q.thick, q.p1, q.p2 ?? 0])]]);
   }
 
   /** The heat part of a solve: the fluid's thermal properties, what comes in, what the walls do, buoyancy. Undefined = no temperature. */
@@ -791,6 +1001,8 @@ export class FlowUi {
     if (!c || c.state === "checking") return t("The fluid region is still being checked");
     if (fl.time && fl.heat?.on) return t("A run in time has no temperature yet: turn off Heat in the flow, or the Time section");
     if (!this.closed()) return t("The fluid region is not closed yet");
+    const pw = this.porousWhy(fl);
+    if (pw) return pw;
     const p = this.problem(fl);
     return p ? t(p.text, p.params ?? {}) : "";
   }
@@ -822,6 +1034,7 @@ export class FlowUi {
     if (code === "E-FL-ANGLE") return t("The wind's angles do not fit this set-up: up to {n}° each, and no angle of attack over a ground.", { n: ANGLE_LIMIT });
     if (code === "E-FL-SYMMETRY") return t("The symmetry plane does not cut the model: the whole model lies on its other side. Pick another plane, or none.");
     if (code.startsWith("E-FL-NOTHERMAL")) return t("Solve thermal study {name} first: the walls take the temperatures it finds. Its Solve runs both studies in turn.", { name: code.slice(16) });
+    if (code.startsWith("E-FL-POROUS")) return t("A porous body is gone from the part: open it and pick its body again.");
     if (code === "E-FL-DIVERGED") return t("The solve did not settle: the numbers ran away. Try the next grid level, or check the conditions at the openings.");
     return t("The solve failed: {why}", { why: code });
   }
@@ -829,7 +1042,7 @@ export class FlowUi {
   async solve() {
     const st = this.host.study(), fl = st?.flow;
     if (!st || !fl || this.solving || this.host.busy()) return;
-    if (this.edit || this.wedit) { toast(t("Finish the open command first.")); return; }
+    if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return; }
     if (fl.type === "tunnel") { await this.solveTunnel(st.id, fl); return; }
     const why = this.notReady(), g = this.solver;
     if (why || !g) { toast(why || t("The fluid region is still being checked"), "warn"); return; }
@@ -945,7 +1158,7 @@ export class FlowUi {
     this.host.running(true);
     this.host.progress(this.lead + this.progressText(null), 0);
     try {
-      const r = await this.client.solve({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: openingCurve(o) } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value, ...(fl.time && o.pulse ? { pulse: o.pulse } : {}) }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl, false, g.soup), ...(seed ? { seeds: [seed] } : {}), ...(fl.time ? { transient: { end: fl.time.end } } : {}) },
+      const solid = this.solidOf(fl, g), r = await this.client.solve({ tris: solid.tris, ...(solid.porous ? { porous: solid.porous } : {}), lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: openingCurve(o) } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value, ...(fl.time && o.pulse ? { pulse: o.pulse } : {}) }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl, false, g.soup), ...(seed ? { seeds: [seed] } : {}), ...(fl.time ? { transient: { end: fl.time.end } } : {}) },
         p => { this.prog = p; this.host.progress(this.lead + this.progressText(p), p.stage === "solve" || p.stage === "time" ? 0.05 + 0.95 * p.done : 0.02); });
       if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
       this.result = { key, study: st.id, r, tun: null, threads: this.client.threads, lids, sol: this.client.solved };
@@ -1681,6 +1894,7 @@ export class FlowUi {
         + o("fanin", "Fan", "A fan in an opening, by the two numbers of its data sheet: highest pressure and free flow. Then click the hole on the model.")
         + o("vent", "Grille", "A vent or grille open to the air around: the flow through it loses pressure by how much of it is open. Then click the hole on the model.")
         + btn("air", t("Air inside"), t("A closed enclosure with no openings: warm walls alone move its air. Then click a wall of the enclosure."), { dis, why, on: this.airWant }))
+      + sep + group(t("Porous"), btn("porous", t("Porous body"), t("A body of the part the fluid flows through, such as a filter or foam: its pressure drop from one or two measured points"), { dis: dis || !!this.porousOff(), why: why || this.porousOff(), on: !!this.pedit }))
       + sep + group(t("Heat"), btn("wallheat", t("Wall heat"), t("Faces the fluid touches with a heat of their own: a set temperature, a heat or insulation. Then click the faces on the model."), { dis, why, on: !!this.wedit }))
       + sep + group(t("Region"), btn("region", t("Show region"), t("Show the fluid region"), { dis: dis || !this.closed(), why: why || (this.closed() ? "" : t("The fluid region is not closed yet")), on: this.showRegion && this.closed() }))
       + sep + solved;
@@ -1751,7 +1965,7 @@ export class FlowUi {
     const airRow = fl.inside ? `<li class="sim-row${fl.openings.length ? " off" : ""}" data-id="@air"><span class="sim-name"><i class="sim-dot fair" aria-hidden="true"></i><span>${esc(t("Air inside"))}</span></span><span class="sim-meta">${esc(t(fl.openings.length ? "not used: the study has openings" : "closed enclosure"))}</span><button class="sim-ib" data-a="airdel" title="${esc(t("Delete Air inside"))}" aria-label="${esc(t("Delete Air inside"))}"${busy}>×</button></li>` : "";
     const openings = `<div class="sim-sec sim-openings"><h4>${esc(t("Openings"))}</h4><ul class="sim-list">${fl.openings.length || fl.inside ? fl.openings.map(row).join("") + airRow : `<li class="sim-none muted">${esc(t("None yet. Click a hole on the model."))}</li>`}</ul>`
       + (prob ? `<p class="sim-note" data-v="oprob" data-code="${prob.code}">${esc(t(prob.text, prob.params ?? {}))}</p>` : "") + `</div>`;
-    return fluid + this.regionHtml(fl) + openings + this.heatHtml(fl, !!lib, busy) + this.flowTimeHtml(fl, busy) + accuracy + this.resultsHtml(st, fl);
+    return fluid + this.regionHtml(fl) + openings + this.porousHtml(fl, busy) + this.heatHtml(fl, !!lib, busy) + this.flowTimeHtml(fl, busy) + accuracy + this.resultsHtml(st, fl);
   }
 
   /** Internal flow stepped in time (FL4, FR-FBC-007): on or off, and for how long; the openings' own pulses drive it. */
@@ -1941,6 +2155,18 @@ export class FlowUi {
       const i = fl.openings.indexOf(o), near = fl.openings[i + 1] ?? fl.openings[i - 1] ?? null;
       this.host.change(t("Delete {name}", { name: o.name }), d => { const s = d.studies?.find(x => x.id === st.id); if (s?.flow) s.flow.openings = s.flow.openings.filter(x => x.id !== o.id); });
       this.focusRow(near?.id ?? null);
+      return true;
+    }
+    const pq = fl.porous?.find(x => x.id === id);
+    if (a === "padd") { if (!this.host.busy()) this.newPorous(); return true; }
+    if (a === "pedit" && pq) { if (!this.host.busy()) this.openPorous(pq); return true; }
+    if (a === "pdel" && pq) {
+      if (this.host.busy()) return true;
+      if (this.pedit?.draft.id === pq.id) this.pedit = null;
+      const list = fl.porous!, i = list.indexOf(pq), near = list[i + 1] ?? list[i - 1] ?? null;
+      this.host.change(t("Delete {name}", { name: pq.name }), d => { const f = d.studies?.find(x => x.id === st.id)?.flow; if (f?.porous) f.porous = f.porous.filter(x => x.id !== pq.id); });
+      this.refocus = near ? `#sim-tree .sim-row[data-id="${near.id}"] .sim-name` : `#sim-tree [data-a="padd"]`;
+      queueMicrotask(() => this.treeShown());
       return true;
     }
     const w = fl.heat?.items?.find(x => x.id === id);
@@ -2142,6 +2368,7 @@ export class FlowUi {
 
   /** The opening panel (`#sim-pm`). */
   renderPanel(pm: HTMLElement) {
+    if (this.pedit) { this.renderPorousPanel(pm); return; }
     if (this.wedit) { this.renderWallPanel(pm); return; }
     const e = this.edit;
     if (!e) return;
@@ -2200,6 +2427,7 @@ export class FlowUi {
   }
 
   panelClick(k: string | undefined): boolean {
+    if (this.pedit) { if (k === "ok") this.pok(); else if (k === "cancel") this.pcancel(); return true; }
     if (this.wedit) { if (k === "ok") this.wok(); else if (k === "cancel") this.wcancel(); return true; }
     if (!this.edit) return false;
     if (k === "ok") this.ok();
@@ -2208,6 +2436,7 @@ export class FlowUi {
   }
 
   panelChange(el: HTMLInputElement | HTMLSelectElement): boolean {
+    if (this.pedit) { this.porousChange(el); return true; }
     if (this.wedit) { this.wallChange(el); return true; }
     const e = this.edit;
     if (!e) return false;
@@ -2306,7 +2535,7 @@ export class FlowUi {
       arrow.traverse(x => { x.raycast = () => {}; x.renderOrder = 2902; const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } });
       this.marks.add(arrow);
     }
-    if (fl.type !== "tunnel") this.drawWallItems(fl);
+    if (fl.type !== "tunnel") { this.drawWallItems(fl); this.drawPorous(fl); }
     const info = fl.type === "tunnel" && fl.tunnel ? this.tunnelInfo(fl) : null;
     if (info && fl.tunnel) {
       // the tunnel's box, the ground under the model and the wind's arrow ahead of it
