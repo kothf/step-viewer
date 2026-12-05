@@ -16,6 +16,8 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager, State, WebviewWindow, Wry};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
+mod serve;
+
 /// Files named on the command line at start, until the page takes them.
 struct Launch(Mutex<Vec<String>>);
 
@@ -238,6 +240,9 @@ async fn stat(path: String) -> Stat {
 }
 
 fn main() {
+    // SharedArrayBuffer is behind a JavaScriptCore option in WebKitGTK; the web process inherits it.
+    // With the page cross-origin isolated (serve.rs) the analyses and the kernel pool use every core.
+    std::env::set_var("JSC_useSharedArrayBuffer", "1");
     let cwd = std::env::current_dir().unwrap_or_default();
     let args: Vec<String> = std::env::args().collect();
     tauri::Builder::default()
@@ -279,6 +284,27 @@ fn main() {
                     let _ = w.eval("window.__mcDesktopClose ? window.__mcDesktopClose() : window.__TAURI_INTERNALS__.invoke('quit')");
                 }
             }
+        })
+        .setup(|app| {
+            let port = serve::start(app.handle());
+            let home = format!("http://127.0.0.1:{port}/");
+            let url: tauri::Url = home.parse().expect("app url");
+            let own = url.clone();
+            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
+                .title("MöbiusCAD")
+                .inner_size(1440.0, 900.0)
+                .min_inner_size(800.0, 560.0)
+                .disable_drag_drop_handler()
+                // the window shows only the app: any other address opens in the system browser
+                .on_navigation(move |u| {
+                    if u.origin() == own.origin() { return true; }
+                    if matches!(u.scheme(), "http" | "https" | "mailto") {
+                        let _ = std::process::Command::new("xdg-open").arg(u.as_str()).spawn();
+                    }
+                    false
+                })
+                .build()?;
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             launch_files, pick_open, pick_save, pick_folder, read_file, write_file, list_dir, make_dir, remove, stat,

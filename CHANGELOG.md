@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.847.0] - 2026-12-05
+## [1.848.0] - 2026-12-05
 
 ### Changed
 - Sketches keep their shape when a dimension changes or a relation is added. A changed dimension now moves the sketch by the least change of shape, not the least movement of points: an under-defined profile grows or shrinks in proportion, lines keep their direction, arcs keep their sweep, and nothing turns over or crosses itself, even at ×50 or a fiftieth.
@@ -20,6 +20,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Checked
 - A full sketch test: 60 solver cases (shape keeping, sides, every relation and dimension, dragging, definition state) and a hands-on build of a housing plate by real clicks: an outline with a notch, chamfers and fillets, bore, hexagon, slots and holes mirrored about a centerline, symmetric and equal relations, dimensions until fully defined, big changes, extrude, edit, undo and redo, and a bolt circle by circular sketch pattern. List and results in the project's tests folder.
+
+## [1.847.0] - 2026-12-05
+
+### Changed
+- Desktop app: analyses now use every processor core, as in Chrome. Measured in the installed app on 4 cores: a flow iteration of a 548,000-cell pipe takes 0.39 s instead of 0.86 s.
+- Flow: a turbulent study's set-up finds each cell's wall distance much faster. In the desktop app the 548,000-cell pipe's first step took 36 s and now takes 4.5 s (Chrome: 5 s before, 5 s now); results are the same to the last digit.
+- Desktop app: settings, recent documents and the model cache start empty once after this update (the app's files now come from the computer itself, a new place for stored data). Files on disk are not touched.
+
+### Fixed
+- Thermal and structural studies on several threads could stop with "E-SIM-THREADS" in a later pass of a large model (the points a pass no longer needed were missing in the helper threads). Seen in the desktop app; results on one thread and on several are the same.
 
 ## [1.846.0] - 2026-12-05
 
@@ -5861,7 +5871,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.847.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.848.0...HEAD
+[1.848.0]: https://github.com/kothf/step-viewer/compare/v1.847.0...v1.848.0
 [1.847.0]: https://github.com/kothf/step-viewer/compare/v1.846.0...v1.847.0
 [1.846.0]: https://github.com/kothf/step-viewer/compare/v1.845.0...v1.846.0
 [1.845.0]: https://github.com/kothf/step-viewer/compare/v1.844.0...v1.845.0

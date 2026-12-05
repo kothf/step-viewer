@@ -411,7 +411,8 @@ export function refit(g: Grid, q: number, fit: number, degree?: (c: Cell) => num
     if (a) bufs.push(a);
     n = 0;
     g.cells.forEach((c, i) => {
-      if (!c.fine || !c.fine.a.length) return;
+      // a cell whose fine points were let go (its kept moments are complete) has none to hand over
+      if (!c.fine || !c.fine.a.length) { buf[i] = -1; return; }
       const b = c.fine.a.buffer;
       if (b instanceof SharedArrayBuffer) {
         let k = known.get(b);
@@ -493,11 +494,14 @@ function momentsOf(g: Grid, share: boolean) {
 /** Numbers per task of a shared fit: first fine point, their count, fit, first point of the output, lo, hi, first kept moment, the degree they are summed to, the memory the fine points are in, the degree to sum them to. */
 const FIT_TASK = 14;
 interface FitJob extends ParJob { fine: Float64Array[]; task: Float64Array; out: Float64Array; outN: Int32Array; mom: Float64Array }
+const NO_POINTS = new Float64Array(0);
 kernel<FitJob, FitJob>("fit", {
   init: j => j,
   run(j, t) {
     const k = j.task, o = FIT_TASK * t, s = 4 * k[o], n = k[o + 1];
-    const P = fitPoints({ a: j.fine[k[o + 12]].subarray(s, s + 4 * n), n } as Points, [k[o + 4], k[o + 5], k[o + 6]], [k[o + 7], k[o + 8], k[o + 9]], k[o + 2], j.mom.subarray(k[o + 10], k[o + 10] + MOM_SIZE), k[o + 11], k[o + 13]);
+    // (no buffer: the points were let go and the kept moments are complete, so fitPoints reads none of them)
+    const f = k[o + 12] < 0 ? NO_POINTS : j.fine[k[o + 12]].subarray(s, s + 4 * n);
+    const P = fitPoints({ a: f, n } as Points, [k[o + 4], k[o + 5], k[o + 6]], [k[o + 7], k[o + 8], k[o + 9]], k[o + 2], j.mom.subarray(k[o + 10], k[o + 10] + MOM_SIZE), k[o + 11], k[o + 13]);
     j.out.set(P.a.subarray(0, 4 * P.n), 4 * k[o + 3]);
     j.outN[t] = P.n;
   },
