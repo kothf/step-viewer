@@ -124,7 +124,9 @@ export interface FlowRunResult {
 
 export type FlowProgress =
   | { stage: "grid" }
-  | { stage: "solve"; cells: number; turbulent: boolean; iteration: number; of: number; residual: number; /** 0..1 on the way to the tolerance. */ done: number };
+  | { stage: "solve"; cells: number; turbulent: boolean; iteration: number; of: number; residual: number; /** 0..1 on the way to the tolerance. */ done: number }
+  /** Stepping in time (FL4): the time reached and the end, s; `done` 0..1 of the whole run (start included). */
+  | { stage: "time"; cells: number; turbulent: boolean; t: number; end: number; step: number; steps: number; done: number };
 
 const worst = (r: FlowResiduals) => Math.max(r.u, r.v, r.w, r.mass, r.t ?? 0);
 

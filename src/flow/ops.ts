@@ -198,3 +198,35 @@ export const CORRECT = op("fcorrect", 7, (A, ip, _fp, lo, hi) => {
   }
   return 0;
 });
+/**
+ * The time term of a step (FL4): ρV (3U − 4Uⁿ + Uⁿ⁻¹) / 2Δt, or ρV (U − Uⁿ) / Δt on the first step.
+ * Arrays: vol, aP, b0..2, Un0..2, Um0..2. Whole number: first step (1). Real: ρ / Δt.
+ */
+export const TIME_TERM = op("ftime", 11, (A, ip, fp, lo, hi) => {
+  const vol = A[ip[0]], aP = A[ip[1]], first = ip[11] === 1, k = fp[0];
+  const b = [A[ip[2]], A[ip[3]], A[ip[4]]], n = [A[ip[5]], A[ip[6]], A[ip[7]]], m = [A[ip[8]], A[ip[9]], A[ip[10]]];
+  for (let c = lo; c < hi; c++) {
+    const a = k * vol[c];
+    if (first) { aP[c] += a; for (let q = 0; q < 3; q++) b[q][c] += a * n[q][c]; }
+    else { aP[c] += 1.5 * a; for (let q = 0; q < 3; q++) b[q][c] += a * (2 * n[q][c] - 0.5 * m[q][c]); }
+  }
+  return 0;
+});
+/**
+ * Face fluxes keep the time term's share of the cells' diagonal out of their pressure smoothing (FL4): flux +=
+ * f·(Fⁿ⁺ − ρA ūⁿ⁺) with f = the time term over the SIMPLEC denominator at the face and ⁿ⁺ the levels the time term
+ * uses (Fⁿ on the first step, (2Fⁿ − ½Fⁿ⁻¹)/1.5 after), so a settled flow stepped in time is the steady answer.
+ * Arrays: fo, fn, fa, fA, fw, Dp, flux, Fn, Fm, Un0..2, Um0..2. Whole number: first step (1). Reals: ρ, ρ / (Δt α) (α = the momentum relaxation, which SIMPLEC divides the diagonal by).
+ */
+export const TIME_FLUX = op("ftimeflux", 15, (A, ip, fp, lo, hi) => {
+  const fo = A[ip[0]], fn = A[ip[1]], fa = A[ip[2]], fA = A[ip[3]], fw = A[ip[4]], Dp = A[ip[5]], flux = A[ip[6]], Fn = A[ip[7]], Fm = A[ip[8]];
+  const Un = [A[ip[9]], A[ip[10]], A[ip[11]]], Um = [A[ip[12]], A[ip[13]], A[ip[14]]], first = ip[15] === 1, rho = fp[0], k = fp[1] * (first ? 1 : 1.5);
+  for (let f = lo; f < hi; f++) {
+    const o = fo[f], n = fn[f], w = fw[f], a = fa[f];
+    const fr = w * k * Dp[o] + (1 - w) * k * Dp[n];
+    const uo = first ? Un[a][o] : (2 * Un[a][o] - 0.5 * Um[a][o]) / 1.5, un = first ? Un[a][n] : (2 * Un[a][n] - 0.5 * Um[a][n]) / 1.5;
+    const F = first ? Fn[f] : (2 * Fn[f] - 0.5 * Fm[f]) / 1.5;
+    flux[f] += fr * (F - rho * fA[f] * (w * uo + (1 - w) * un));
+  }
+  return 0;
+});

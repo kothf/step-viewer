@@ -6,6 +6,7 @@
 import type { FlowProblem } from "./solve";
 import { op, type Team } from "./team";
 import type { TeamMesh } from "./ops";
+import { timeTerm, type TimeLevels } from "./energy";
 
 /** What the model takes from the solver: the team, the grid on it, the gradient, the cells by colour. */
 export interface SstTeam {
@@ -58,6 +59,8 @@ export function wallYPlus(Re: number): number {
 
 export class Sst {
   readonly k: Float64Array; readonly om: Float64Array; readonly mut: Float64Array;
+  /** Time stepping (FL4): levels of k and of ω. */
+  time: [TimeLevels, TimeLevels] | null = null;
   /** Distance to the nearest wall per cell. */
   readonly y: Float64Array;
   /** Friction velocity per wall element; elements = wall boundary faces, then walls inside cells. */
@@ -265,6 +268,7 @@ export class Sst {
           aP[c] += D + Math.max(F, 0); b[c] += (D + Math.max(-F, 0)) * inlet;
         } else if (kd === 1 && !eq) aP[c] += mu * m.bA[i] / m.bd[i];
       }
+      if (this.time) timeTerm(this.time[eq], c => rho * m.vol[c], nc, aP, b);
       // Sources and relaxation; ω of the wall cells is then held at its wall value.
       if (!eq) team.run(SST_K, nc, [tm.vol, this.wallA, this.wallD, P, mut, S, k, om, aP, b], [], [mu, rho, alpha]);
       else team.run(SST_W, nc, [tm.vol, k, om, y, S, F1, gk, gw, aP, b, omW], [], [rho, nu, alpha]);

@@ -63,6 +63,23 @@ export interface TunnelStudy {
   about?: "origin" | [number, number, number];
   /** Several runs in one solve (FR-FTUN-006): the angle of attack, the side-slip angle (degrees) or the speed (m/s) from–to–step. */
   sweep?: TunnelSweep;
+  /** Stepped in time (FR-FSOL-004, FL4): the flow time to run, s, and the text as typed. Absent = a steady solve. */
+  time?: { end: number; text?: string };
+}
+
+/** Flow time a new time run takes, in model lengths of travel at the wind speed. */
+export const DEFAULT_TIME_LENGTHS = 60;
+/** A flow time typed as "2 s", "500 ms", "0.5 min" or a bare number of seconds; NaN when not one. */
+export function parseTime(text: string): number {
+  const m = text.trim().replace(",", ".").match(/^([0-9]*\.?[0-9]+(?:e[-+]?[0-9]+)?)\s*(ms|s|sec|min|с|мс|мин)?$/i);
+  if (!m) return NaN;
+  const v = Number(m[1]), u = (m[2] ?? "s").toLowerCase();
+  const k = u === "ms" || u === "мс" ? 1e-3 : u === "min" || u === "мин" ? 60 : 1;
+  return v > 0 ? v * k : NaN;
+}
+/** A flow time for the screen: ms under a second, else s with 3 significant digits. */
+export function formatTime(s: number): string {
+  return s < 1 ? `${Number((s * 1e3).toPrecision(3))} ms` : `${Number(s.toPrecision(3))} s`;
 }
 
 export type SweepWhat = "attack" | "slip" | "speed";
@@ -156,6 +173,36 @@ export function sweepChartSvg(xs: number[], lines: { name: string; v: number[]; 
   for (const v of [...new Set([hi, 0, lo])]) s += `<line class="g" x1="${x0}" x2="${x1}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="a" x="${x0 - 4}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end">${f(v)}</text>`;
   s += `<text class="a" x="${x0}" y="${H - 4}" text-anchor="middle">${f(a)}</text><text class="a" x="${x1}" y="${H - 4}" text-anchor="end">${f(b)}</text>`;
   for (const l of lines) s += `<polyline style="stroke:${l.color}" points="${xs.map((x, i) => `${X(x).toFixed(1)},${Y(l.v[i]).toFixed(1)}`).join(" ")}"/>` + xs.map((x, i) => `<circle style="fill:${l.color}" cx="${X(x).toFixed(1)}" cy="${Y(l.v[i]).toFixed(1)}" r="2.2"/>`).join("");
+  return s + `</svg>`;
+}
+
+/** A time run's force history as CSV: time, Cd, Cl, Cs per step (FR-FRES-020). */
+export function timeCsv(times: number[], cd: number[], cl: number[], cs: number[]): string {
+  const f = (x: number) => String(Number(x.toPrecision(6)));
+  return ["time_s,Cd,Cl,Cs", ...times.map((x, i) => [x, cd[i], cl[i], cs[i]].map(f).join(","))].join("\n") + "\n";
+}
+
+/**
+ * A chart of coefficients over flow time (`svg.sim-timechart`): a line per series, at most 400 points each, the
+ * stretch the means are taken over shaded from `from`, and `at` (a shown picture's time) as a mark.
+ */
+export function timeChartSvg(times: number[], lines: { name: string; v: number[]; color: string }[], label: string, from: number, at?: number): string {
+  const n = times.length;
+  if (n < 2 || !lines.length) return "";
+  const W = 320, H = 150, x0 = 38, x1 = W - 10, y0 = 8, y1 = H - 18, a = times[0], b = times[n - 1];
+  let lo = Math.min(0, ...lines.flatMap(l => l.v)), hi = Math.max(0, ...lines.flatMap(l => l.v));
+  if (!(hi > lo)) hi = lo + 1;
+  const X = (x: number) => x0 + ((x1 - x0) * (x - a)) / (b - a || 1), Y = (v: number) => y1 - ((y1 - y0) * (v - lo)) / (hi - lo);
+  const f = (v: number) => String(Number(v.toPrecision(3))), e = (t: string) => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  const every = Math.max(1, Math.ceil(n / 400)), idx: number[] = [];
+  for (let i = 0; i < n; i += every) idx.push(i);
+  if (idx[idx.length - 1] !== n - 1) idx.push(n - 1);
+  let s = `<svg class="sim-conv sim-tchart sim-timechart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${e(label)}">`;
+  s += `<rect class="band" x="${X(from).toFixed(1)}" y="${y0}" width="${Math.max(0, x1 - X(from)).toFixed(1)}" height="${y1 - y0}"/>`;
+  for (const v of [...new Set([hi, 0, lo])]) s += `<line class="g" x1="${x0}" x2="${x1}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/><text class="a" x="${x0 - 4}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end">${f(v)}</text>`;
+  s += `<text class="a" x="${x0}" y="${H - 4}" text-anchor="middle">${f(a)}</text><text class="a" x="${x1}" y="${H - 4}" text-anchor="end">${f(b)} s</text>`;
+  for (const l of lines) s += `<polyline style="stroke:${l.color}" points="${idx.map(i => `${X(times[i]).toFixed(1)},${Y(l.v[i]).toFixed(1)}`).join(" ")}"/>`;
+  if (at !== undefined) s += `<line class="now" x1="${X(at).toFixed(1)}" x2="${X(at).toFixed(1)}" y1="${y0}" y2="${y1}"/>`;
   return s + `</svg>`;
 }
 

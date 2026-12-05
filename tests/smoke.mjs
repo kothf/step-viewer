@@ -21176,6 +21176,12 @@ try {
       const why = await wp.evaluate(() => { const b = document.querySelector('#sim-tools [data-s="solve"]'); return { dis: b.disabled, why: b.dataset.why ?? "", prob: document.querySelector('#sim-tree [data-v="sprob"]')?.textContent ?? "" }; });
       check(why.dis && /25/.test(why.why) && /25/.test(why.prob), `flow 1.824: 101 runs are refused in the Sweep section and on Solve (${JSON.stringify(why)})`);
       await ang("sstep", "2.5");
+      // flow 1.839: a run in time: the switch fills the flow time and the steps; a sweep beside it is refused
+      await wp.locator('#sim-tree [data-k="ttime"]').check();
+      await idleSim();
+      const tt = await flow(), tsteps = await seen("tsteps0"), tsw = await seen("ttsweep");
+      const tWhy = await wp.evaluate(() => document.querySelector('#sim-tools [data-s="solve"]')?.dataset.why ?? "");
+      check(tt.tunnel.time?.end > 0 && /steps/.test(tsteps ?? "") && !!tsw && /sweep/.test(tWhy), `flow 1.839: Step the flow in time fills a flow time and its steps; with a sweep on, the section and Solve say they do not go together (${JSON.stringify({ time: tt.tunnel.time, tsteps, tsw, tWhy })})`);
     }
     // Russian: the study tab has no English left (checked by the language sweep below for static text; here the built strings)
     await wp.click("#lang-btn");

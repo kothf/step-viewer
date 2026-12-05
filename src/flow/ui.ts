@@ -7,6 +7,7 @@ import { cmTab } from "../commandBar";
 import { t, tAs } from "../i18n";
 import { toast } from "../ui";
 import { download } from "../tools/exporters";
+import { encodeGif, gifDelays } from "../motion/gif";
 import type { Viewer } from "../viewer/Viewer";
 import type { SimModel } from "../sim/model";
 import type { SimBody } from "../sim/run";
@@ -18,8 +19,8 @@ import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunResult, RunHeat } from "./run";
 import { BLOWER_SIZES, FANS, FAN_SIZES, fanById, fanFrame } from "./fans";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
-import { BLOCKAGE_LIMIT, MACH_LIMIT, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
-import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
+import { BLOCKAGE_LIMIT, MACH_LIMIT, TRANSIENT_CFL, TRANSIENT_MAX_STEPS, TUNNEL_CELLS, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
+import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, DEFAULT_TIME_LENGTHS, formatTime, parseTime, timeChartSvg, timeCsv, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
 import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, enclosureProblem, parseOpeningValue, setKind, shownOpening, shownFanFlow, drivesIn, DEFAULT_VENT, unitOf, openingCurve, useFan, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind, nextWallItem, wallItems, type FlowWallItem, type WallItemKind } from "./study";
 
 export interface FlowHost {
@@ -161,6 +162,7 @@ export class FlowUi {
       showRegion: this.showRegion, flashing: performance.now() < this.flashUntil, marks: this.marks.children.map(o => o.userData.flow as string).filter(Boolean),
       lids: (fl?.openings ?? []).map(o => { const l = this.lidShown(o); return l ? { id: o.id, o: l.o, n: l.n, r: l.r, area: l.area } : null; }),
       level: fl?.level ?? null, heat: fl?.heat ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
+      time: { playing: this.playing, recording: this.recording, gifs: this.gifs, gif: this.lastGif, frames: this.timed()?.frames.length ?? 0, shownFrame: this.frameNow(), sliceF: this.plots?.sliceF ?? null },
       plot: { ...this.plot, shown: this.plotG.children.map(o => o.userData.flow as string), lost: !!this.plots?.lost, lines: this.plots?.streams?.counts.length ?? 0, surf: this.plots?.surface ? { kind: this.surfKind(), n: this.plots.surface.v.n, points: this.plots.surface.mesh.pos.length / 3, range: this.surfRange() } : null, slice: this.plots?.slice ? { axis: this.plots.slice.axis, at: this.plots.slice.at, n: this.plots.slice.n, vmax: this.plots.slice.vmax, pmin: this.plots.slice.pmin, pmax: this.plots.slice.pmax } : null, range: this.result?.sol?.range ?? null, box: this.result?.sol?.box ?? null },
       result: this.result?.r && this.result.study === this.host.study()?.id ? { ...this.result.r, history: this.result.r.history.length, stale: !fl || this.result.key !== this.runKey(fl), threads: this.result.threads } : null,
       tunnel: fl?.type === "tunnel" && fl.tunnel ? { ...fl.tunnel, info: this.tunnelInfo(fl), zoomed: this.zoomed, result: this.result?.tun && this.result.study === this.host.study()?.id ? { ...this.result.tun.r, history: this.result.tun.r.history.length, sweep: this.result.tun.sweep ?? null, stale: this.result.key !== this.runKey(fl), threads: this.result.threads } : null } : null,
@@ -750,7 +752,7 @@ export class FlowUi {
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
     // the shape only: setting a material for a thermal study keeps the flow's results (and films taken from them) fresh
-    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? ""]), this.heatInput(fl, true) ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, fl.openings.length ? 0 : fl.inside ?? 0]]);
+    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.time?.end ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? ""]), this.heatInput(fl, true) ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, fl.openings.length ? 0 : fl.inside ?? 0]]);
   }
 
   /** The heat part of a solve: the fluid's thermal properties, what comes in, what the walls do, buoyancy. Undefined = no temperature. */
@@ -780,6 +782,7 @@ export class FlowUi {
       if (!(fl.tunnel && fl.tunnel.speed > 0)) return t("Type the wind speed first");
       const sw = this.sweepWhy(fl.tunnel);
       if (sw) return sw;
+      if (fl.tunnel.time && fl.tunnel.sweep) return t("A run in time and a sweep do not go together: turn one of them off");
       const info = this.tunnelInfo(fl);
       return info?.sym && !info.cuts ? t("The symmetry plane does not cut the model") : "";
     }
@@ -807,6 +810,7 @@ export class FlowUi {
 
   private progressText(p: FlowProgress | null): string {
     if (!p || p.stage === "grid") return t("Making the grid…");
+    if (p.stage === "time") return t("Time {t} of {end} s: step {n} of {of}", { t: p.t.toPrecision(3), end: p.end.toPrecision(3), n: p.step, of: p.steps });
     return t("Iteration {n}: {cells} cells, {r} of the way", { n: p.iteration, cells: p.cells.toLocaleString(), r: `${Math.round(100 * p.done)} %` });
   }
 
@@ -975,14 +979,15 @@ export class FlowUi {
         const x = runs[i].tn, lead = runs.length > 1 ? `${t("Run {i} of {n}", { i: i + 1, n: runs.length })}: ` : "";
         sym = symmetryPlane(x, g.lo, g.hi);
         this.host.progress(lead + this.progressText(null), i / runs.length);
-        r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: x.wind, up: x.up, ground: x.ground, size: x.size, symmetry: sym, angle: tunnelAngle(x), speed: x.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: x.area, length: x.length, bodies: g.bodies },
-          p => { this.prog = p; this.host.progress(lead + this.progressText(p), (i + (p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02)) / runs.length); });
+        r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: x.wind, up: x.up, ground: x.ground, size: x.size, symmetry: sym, angle: tunnelAngle(x), speed: x.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: x.area, length: x.length, bodies: g.bodies, ...(x.time && !tn.sweep ? { transient: { end: x.time.end } } : {}) },
+          p => { this.prog = p; this.host.progress(lead + this.progressText(p), (i + (p.stage === "solve" || p.stage === "time" ? 0.05 + 0.95 * p.done : 0.02)) / runs.length); });
         if (![r.drag, r.lift, r.side, r.maxSpeed].every(Number.isFinite)) throw new Error("E-FL-DIVERGED");
         rows.push({ pm: { f: r.force, m: r.moment, s: windAxes({ wind: x.wind, up: x.up, angle: tunnelAngle(x) }).side, at: r.about, k: 1 / (r.q * r.area * r.length || 1) }, v: runs[i].v, cd: r.cd, cl: r.cl, cs: r.cs, cm: r.cm[2], drag: r.drag, lift: r.lift, side: r.side, re: r.re, converged: r.converged });
         last = x;
       }
       this.result = { key, study: sid, r: null, tun: { r, setup: JSON.parse(JSON.stringify(last)) as TunnelStudy, lo: [...g.lo], hi: [...g.hi], ...(tn.sweep ? { sweep: { what: tn.sweep.what, rows } } : {}) }, threads: this.client.threads, lids: [], sol: this.client.solved };
       // beside a symmetry plane the cut shows the flow just off that plane (the middle of the whole model)
+      this.stopPlay(); this.plot.frame = -1;
       this.plots = null; this.plot.on = true; this.plot.axis = -1; this.plot.pos = sym && sym.axis === 3 - tn.wind.axis - tn.up.axis ? 0.01 : 0.5;
       this.solves++;
     } catch (err) {
@@ -1011,10 +1016,19 @@ export class FlowUi {
   // ---------- plots ----------
 
   /** What the view shows of a solved study (view only): a cut plane coloured by speed or pressure, and streamlines. */
-  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p" | "t", streams: true, /** What colours the model itself in a wind tunnel study: its pressure coefficient (auto), the wall shear, or nothing. */ surface: "auto" as "auto" | "" | "cp" | "shear" | "yplus" };
+  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p" | "t", streams: true, /** What colours the model itself in a wind tunnel study: its pressure coefficient (auto), the wall shear, or nothing. */ surface: "auto" as "auto" | "" | "cp" | "shear" | "yplus", /** The picture of a run in time shown (FL4): its index, −1 = the end. */ frame: -1 };
   /** The plots' data from the worker, for the solve `of`; `lost` = the worker no longer holds that solve. */
-  private plots: { of: number; slice: SliceResult | null; streams: StreamResult | null; surface: { mesh: PlotMesh; v: SurfaceResult } | null; lost: boolean } | null = null;
+  private plots: { of: number; slice: SliceResult | null; streams: StreamResult | null; surface: { mesh: PlotMesh; v: SurfaceResult } | null; lost: boolean; /** The picture each was asked for (−1 = the end). */ sliceF: number; streamsF: number; surfF: number } | null = null;
   private surfBusy = false;
+  private surfAgain = false;
+  private streamsBusy = false;
+  private streamsAgain = false;
+  /** Play of a run in time: the timer, and pictures per second. */
+  private playing = false;
+  private playFps = 8;
+  /** GIFs made (tests). */
+  private gifs = 0;
+  private recording = false;
   private plotG = new THREE.Group();
   private sliceBusy = false;
   private sliceAgain = false;
@@ -1070,7 +1084,15 @@ export class FlowUi {
   }
   private plotAt(sol: Solved): number { const a = this.plotAxis(sol), b = this.plotSpan(sol); return b.lo[a] + Math.max(0, Math.min(1, this.plot.pos)) * (b.hi[a] - b.lo[a]); }
   /** The colour scale's ends in SI units. */
-  private plotRange(sol: Solved): [number, number] { const k = this.plotKind(sol); return k === "t" ? [sol.range.tmin!, sol.range.tmax!] : k === "p" ? [sol.range.pmin, sol.range.pmax] : [0, sol.range.v]; }
+  private plotRange(sol: Solved): [number, number] {
+    const k = this.plotKind(sol), r = this.timed() ? sol.range.frames ?? sol.range : sol.range;
+    return k === "t" ? [sol.range.tmin!, sol.range.tmax!] : k === "p" ? [r.pmin, r.pmax] : [0, r.v];
+  }
+  /** The fresh result's run in time, when it has pictures to step through. */
+  private timed() { const tm = this.fresh()?.tun?.r.time; return tm && tm.frames.length > 1 ? tm : null; }
+  /** The picture the plots show, as the worker takes it: undefined = the end. */
+  private frameArg(): number | undefined { const tm = this.timed(); return tm && this.plot.frame >= 0 && this.plot.frame < tm.frames.length - 1 ? this.plot.frame : undefined; }
+  private frameNow(): number { return this.frameArg() ?? -1; }
   /** What the cut plane shows: the picked result, or the speed when the solve has no temperature. */
   private plotKind(sol: Solved): "speed" | "p" | "t" { return this.plot.kind === "t" && sol.range.tmin === undefined ? "speed" : this.plot.kind; }
 
@@ -1080,17 +1102,18 @@ export class FlowUi {
   private plotSoon() {
     const res = this.fresh(), sol = res?.sol;
     if (!res || !sol || !this.plot.on || this.solving) { this.drawPlots(); this.host.legend(); return; }
-    if (!this.plots || this.plots.of !== sol.id) this.plots = { of: sol.id, slice: null, streams: null, surface: null, lost: false };
+    if (!this.plots || this.plots.of !== sol.id) this.plots = { of: sol.id, slice: null, streams: null, surface: null, lost: false, sliceF: -1, streamsF: -1, surfF: -1 };
     if (this.client.solved?.id !== sol.id) this.plots.lost = true;
     if (!this.plots.lost) {
+      const f = this.frameNow();
       if (this.plot.slice && !this.sliceFits(sol)) void this.askSlice();
-      if (this.plot.streams && !this.plots.streams) void this.askStreams();
-      if (this.surfKind() && !this.plots.surface) void this.askSurface();
+      if (this.plot.streams && (!this.plots.streams || this.plots.streamsF !== f)) void this.askStreams();
+      if (this.surfKind() && (!this.plots.surface || this.plots.surfF !== f)) void this.askSurface();
     }
     this.drawPlots(); this.host.legend();
   }
 
-  private sliceFits(sol: Solved): boolean { const s = this.plots?.slice; return !!s && s.axis === this.plotAxis(sol) && Math.abs(s.at - this.plotAt(sol)) < 1e-9; }
+  private sliceFits(sol: Solved): boolean { const s = this.plots?.slice; return !!s && this.plots!.sliceF === this.frameNow() && s.axis === this.plotAxis(sol) && Math.abs(s.at - this.plotAt(sol)) < 1e-9; }
 
   private async askSlice() {
     const P = this.plots, sol = this.fresh()?.sol;
@@ -1098,9 +1121,9 @@ export class FlowUi {
     if (this.sliceBusy) { this.sliceAgain = true; return; }
     this.sliceBusy = true;
     try {
-      const axis = this.plotAxis(sol), b = this.plotSpan(sol), ia = (axis + 1) % 3, ib = (axis + 2) % 3, tun = !!this.fresh()?.tun;
-      const s = await this.client.slice(axis, this.plotAt(sol), tun ? 240 : undefined, tun ? { lo: [b.lo[ia], b.lo[ib]], hi: [b.hi[ia], b.hi[ib]] } : undefined);
-      if (this.plots === P) { P.slice = s; this.drawPlots(); }
+      const axis = this.plotAxis(sol), b = this.plotSpan(sol), ia = (axis + 1) % 3, ib = (axis + 2) % 3, tun = !!this.fresh()?.tun, f = this.frameArg();
+      const s = await this.client.slice(axis, this.plotAt(sol), tun ? 240 : undefined, tun ? { lo: [b.lo[ia], b.lo[ib]], hi: [b.hi[ia], b.hi[ib]] } : undefined, f);
+      if (this.plots === P) { P.slice = s; P.sliceF = f ?? -1; this.drawPlots(); }
     } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
     this.sliceBusy = false;
     if (this.sliceAgain) { this.sliceAgain = false; void this.askSlice(); }
@@ -1119,23 +1142,36 @@ export class FlowUi {
   /** Asks for the wall pressure and shear at the points of the model's display mesh, made finer so the colours have something to stand on. */
   private async askSurface() {
     const P = this.plots, model = this.host.model();
-    if (!P || P.lost || !model || this.surfBusy) return;
+    if (!P || P.lost || !model) return;
+    if (this.surfBusy) { this.surfAgain = true; return; }
     this.surfBusy = true;
     try {
-      const g = model.geometry, p0 = g.getAttribute("position").array as ArrayLike<number>, n0 = (g.getAttribute("normal")?.array ?? null) as ArrayLike<number> | null, idx = g.index ? g.index.array as ArrayLike<number> : null;
-      g.computeBoundingBox();
-      const size = g.boundingBox!.getSize(new THREE.Vector3()).length() || 1;
-      const mesh = refineMesh(p0, n0, idx, plotTarget(meshArea(p0, idx), size / 120, 160000));
-      const v = await this.client.surface(mesh.pos.slice(), mesh.nrm.slice());
-      if (this.plots === P) { P.surface = { mesh, v }; this.drawPlots(); this.host.legend(); }
+      // the display mesh made finer once per solve: the pictures of a run in time share it
+      let mesh = P.surface?.mesh;
+      if (!mesh) {
+        const g = model.geometry, p0 = g.getAttribute("position").array as ArrayLike<number>, n0 = (g.getAttribute("normal")?.array ?? null) as ArrayLike<number> | null, idx = g.index ? g.index.array as ArrayLike<number> : null;
+        g.computeBoundingBox();
+        const size = g.boundingBox!.getSize(new THREE.Vector3()).length() || 1;
+        mesh = refineMesh(p0, n0, idx, plotTarget(meshArea(p0, idx), size / 120, 160000));
+      }
+      const f = this.frameArg(), v = await this.client.surface(mesh.pos.slice(), mesh.nrm.slice(), f);
+      if (this.plots === P) { P.surface = { mesh, v }; P.surfF = f ?? -1; this.drawPlots(); if (!this.playing && !this.recording) this.host.legend(); }
     } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
     this.surfBusy = false;
+    if (this.surfAgain) { this.surfAgain = false; if (this.plots === P && P.surfF !== this.frameNow()) void this.askSurface(); }
   }
 
   private async askStreams() {
     const P = this.plots, res = this.fresh();
     if (!P || P.lost || !res) return;
-    if (res.tun) { await this.askWindStreams(P, res.tun, res.sol); return; }
+    if (res.tun) {
+      if (this.streamsBusy) { this.streamsAgain = true; return; }
+      this.streamsBusy = true;
+      await this.askWindStreams(P, res.tun, res.sol);
+      this.streamsBusy = false;
+      if (this.streamsAgain) { this.streamsAgain = false; if (this.plots === P && P.streamsF !== this.frameNow()) await this.askStreams(); }
+      return;
+    }
     if (!res.r) return;
     const into = res.r.openings.map((o, i) => (o.q > 0 && res.lids[i] ? i : -1)).filter(i => i >= 0);
     const total = into.reduce((a, i) => a + res.lids[i].area, 0), seeds: number[] = [];
@@ -1166,8 +1202,8 @@ export class FlowUi {
       seeds.push(p[0], p[1], p[2]);
     }
     try {
-      const s = await this.client.streams(Float32Array.from(seeds), this.plotSpan(sol));
-      if (this.plots === P) { P.streams = s; this.drawPlots(); }
+      const f = this.frameArg(), s = await this.client.streams(Float32Array.from(seeds), this.plotSpan(sol), f);
+      if (this.plots === P) { P.streams = s; P.streamsF = f ?? -1; this.drawPlots(); }
     } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
   }
 
@@ -1242,9 +1278,15 @@ export class FlowUi {
   }
 
   /** The plots' panel on the view: what is shown, the colour scale, where the cut plane is. Null = no panel. */
+  private shownPlay = "";
+  /** While a run plays or records, the legend stays as it is (seekFrame moves its slider): rebuilt at every picture, its Pause button could not be clicked. */
+  legendSteady(): boolean {
+    return (this.playing || this.recording) && this.shownPlay === `${this.playing}|${this.recording}` && !!document.querySelector('#sim-legend [data-a="fplay"]');
+  }
   legendHtml(): string | null {
     const res = this.fresh(), sol = res?.sol;
     if (!res || !sol || !this.plot.on || this.solving || cmTab() !== "simulation") return null;
+    this.shownPlay = `${this.playing}|${this.recording}`;
     const lost = !!this.plots?.lost, pk = this.plotKind(sol), p = pk === "p", [lo, hi] = this.plotRange(sol), hot = sol.range.tmin !== undefined;
     const kilo = p && Math.max(Math.abs(lo), Math.abs(hi)) >= 1000, f = kilo ? 1e-3 : 1, unit = pk === "t" ? "°C" : p ? (kilo ? "kPa" : "Pa") : "m/s";
     const axis = this.plotAxis(sol), at = this.plotAt(sol), dis = lost ? " disabled" : "";
@@ -1252,12 +1294,128 @@ export class FlowUi {
       + `<button class="sim-ib" data-a="fclose" title="${esc(t("Hide the plot"))}" aria-label="${esc(t("Hide the plot"))}">×</button></div>`
       + `<div class="ana-ramp" style="background:${RAMP_CSS}"></div><div class="ana-scale"><span data-v="min">${num(lo * f, 3)}</span><span>${unit}</span><span data-v="max">${num(hi * f, 3)}</span></div>`
       + (lost ? `<p class="ana-note" data-v="flost">${esc(t("Solve again to see the plots."))}</p>` : "")
+      + this.timeLegend(dis)
       + `<label class="chk"><input type="checkbox" data-k="fslice"${this.plot.slice ? " checked" : ""}${dis} />${esc(t("Cut plane"))}</label>`
       + (this.plot.slice ? `<label class="ana-row"><span>${esc(t("Square to"))}</span><select data-k="faxis"${dis}>${AXES.map((x, i) => `<option value="${i}"${i === axis ? " selected" : ""}>${x}</option>`).join("")}</select></label>`
         + `<label class="ana-row flow-pos"><span>${esc(t("Position"))}</span><input type="range" data-k="fpos" min="0" max="1" step="0.005" value="${this.plot.pos}" aria-valuetext="${num(at, 3)} mm"${dis} /><output data-v="fat">${AXES[axis]} ${num(at, 3)} mm</output></label>` : "")
       + `<label class="chk" title="${esc(t(res.tun ? "Paths the air follows past the model" : "Paths the fluid follows from the openings it enters through"))}"><input type="checkbox" data-k="fstreams"${this.plot.streams ? " checked" : ""}${dis} />${esc(t("Streamlines"))}</label>`
       + (res.tun ? this.surfLegend(dis) : "");
   }
+
+  /** The legend's row for a run in time: which picture (a slider with its time), Play and Save as GIF. */
+  private timeLegend(dis: string): string {
+    const tm = this.timed();
+    if (!tm) return "";
+    const n = tm.frames.length, i = this.frameNow() < 0 ? n - 1 : this.frameNow(), at = formatTime(tm.frames[i]);
+    const play = this.playing ? t("Pause") : t("Play");
+    return `<div class="ana-row flow-pos flow-time"><span>${esc(t("Time"))}</span><input type="range" data-k="fframe" min="0" max="${n - 1}" step="1" value="${i}" aria-label="${esc(t("Time"))}" aria-valuetext="${esc(at)}"${dis} /><output data-v="fframet">${esc(at)}</output></div>`
+      + `<div class="ana-row flow-tbtns"><button class="btn small" data-a="fplay" aria-pressed="${this.playing}"${dis || (this.recording ? " disabled" : "")}>${esc(play)}</button>`
+      + `<button class="btn small" data-a="fgif" title="${esc(t("Every picture of the run in one animated GIF, as the view shows it now"))}"${dis || (this.recording || this.playing ? " disabled" : "")}>${esc(this.recording ? t("Making the GIF…") : t("Save as GIF"))}</button></div>`;
+  }
+
+  /** Shows picture `i` of the run in time (−1 = the end) and asks for what it needs. */
+  private seekFrame(i: number, redraw = true) {
+    const tm = this.timed();
+    if (!tm) return;
+    const n = tm.frames.length;
+    this.plot.frame = i < 0 || i >= n - 1 ? -1 : Math.round(i);
+    const k = this.frameNow() < 0 ? n - 1 : this.frameNow(), at = formatTime(tm.frames[k]);
+    const el = document.querySelector<HTMLInputElement>('#sim-legend [data-k="fframe"]'), out = document.querySelector<HTMLElement>('#sim-legend [data-v="fframet"]');
+    if (el) { el.value = String(k); el.setAttribute("aria-valuetext", at); }
+    if (out) out.textContent = at;
+    // the chart's mark follows the picture shown
+    const now = document.querySelector<SVGLineElement>("#sim-tree svg.sim-timechart line.now");
+    if (now) {
+      const a = tm.times[0], b = tm.times[tm.times.length - 1], x0 = 38, x1 = 310, x = (x0 + ((x1 - x0) * (tm.frames[k] - a)) / (b - a || 1)).toFixed(1);
+      now.setAttribute("x1", x); now.setAttribute("x2", x);
+    }
+    if (redraw) this.plotSoon(); else { this.drawPlots(); }
+  }
+
+  /** Waits for every plot the shown picture needs. */
+  private async loadFrame() {
+    const idle = () => !this.sliceBusy && !this.surfBusy && !this.streamsBusy;
+    for (let k = 0; k < 600 && !idle(); k++) await new Promise(r => setTimeout(r, 20));
+    const sol = this.fresh()?.sol, P = this.plots, f = this.frameNow();
+    if (!sol || !P || P.lost) return;
+    if (this.plot.slice && !this.sliceFits(sol)) await this.askSlice();
+    if (this.plot.streams && (!P.streams || P.streamsF !== f)) await this.askStreams();
+    if (this.surfKind() && (!P.surface || P.surfF !== f)) await this.askSurface();
+  }
+
+  private stopPlay() { if (this.playing) { this.playing = false; this.host.legend(); } }
+
+  /** Steps through the pictures at `playFps`, each shown once its plots are in; stops at the end. */
+  private async play() {
+    const tm = this.timed();
+    if (!tm || this.playing || this.recording) return;
+    const n = tm.frames.length;
+    this.playing = true;
+    if (this.frameNow() < 0) this.plot.frame = 0;
+    this.host.legend();
+    document.querySelector<HTMLElement>('#sim-legend [data-a="fplay"]')?.focus();
+    while (this.playing && this.timed() === tm) {
+      const t0 = performance.now();
+      await this.loadFrame();
+      this.drawPlots(); this.host.render();
+      const left = 1000 / this.playFps - (performance.now() - t0);
+      if (left > 0) await new Promise(r => setTimeout(r, left));
+      if (!this.playing || this.timed() !== tm) break;
+      const next = (this.frameNow() < 0 ? n - 1 : this.frameNow()) + 1;
+      if (next >= n) break;
+      this.seekFrame(next, false);
+    }
+    if (this.playing) { this.playing = false; this.host.legend(); document.querySelector<HTMLElement>('#sim-legend [data-a="fplay"]')?.focus(); }
+  }
+
+  /** Every picture of the run as an animated GIF of the view, with the time, the lift and the colour scale drawn in. */
+  async recordGif(maxW = 640): Promise<Blob | null> {
+    const tm = this.timed(), res = this.fresh(), sol = res?.sol, st = this.host.study(), doc = this.host.doc() as { name?: string } | null;
+    if (!tm || !sol || !st || this.recording) return null;
+    const v = this.host.viewer, src = v.renderer.domElement;
+    if (!src.width || !src.height) return null;
+    this.stopPlay();
+    this.recording = true; this.host.legend();
+    const was = this.plot.frame, n = tm.frames.length, k = Math.min(1, maxW / src.width);
+    const c = document.createElement("canvas");
+    c.width = Math.max(2, Math.round(src.width * k)); c.height = Math.max(2, Math.round(src.height * k));
+    const g = c.getContext("2d", { willReadFrequently: true })!, frames: Uint8ClampedArray[] = [];
+    const [lo, hi] = this.plotRange(sol), pk = this.plotKind(sol), kilo = pk === "p" && Math.max(Math.abs(lo), Math.abs(hi)) >= 1000, f = kilo ? 1e-3 : 1;
+    const unit = pk === "t" ? "°C" : pk === "p" ? (kilo ? "kPa" : "Pa") : "m/s";
+    const clAt = (time: number) => { let j = 0; while (j < tm.times.length - 1 && tm.times[j] < time) j++; return tm.cl[j]; };
+    v.bareKeep = new Set([this.plotG]);
+    try {
+      for (let i = 0; i < n; i++) {
+        this.plot.frame = i === n - 1 ? -1 : i;
+        await this.loadFrame();
+        this.drawPlots(); v.render();
+        g.fillStyle = "#ffffff"; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(src, 0, 0, c.width, c.height);
+        g.fillStyle = "#111827"; g.font = `13px "DejaVu Sans", system-ui, sans-serif`; g.textBaseline = "top"; g.textAlign = "left";
+        g.fillText(`${st.name} · ${formatTime(tm.frames[i])}`, 8, 8);
+        g.fillText(`Cl ${num(clAt(tm.frames[i]), 3)}`, 8, 26);
+        const w = Math.min(160, c.width - 16), h = 10, x = 8, y = c.height - 28, rgb = [0, 0, 0];
+        for (let q = 0; q < w; q++) { rampColor(q / (w - 1), rgb); g.fillStyle = `rgb(${Math.round(rgb[0] * 255)},${Math.round(rgb[1] * 255)},${Math.round(rgb[2] * 255)})`; g.fillRect(x + q, y, 1, h); }
+        g.strokeStyle = "#111827"; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+        g.fillStyle = "#111827"; g.font = `11px "DejaVu Sans", system-ui, sans-serif`;
+        g.textAlign = "left"; g.fillText(num(lo * f, 3), x, y + h + 2);
+        g.textAlign = "right"; g.fillText(`${num(hi * f, 3)} ${unit}`, x + w, y + h + 2);
+        frames.push(g.getImageData(0, 0, c.width, c.height).data);
+      }
+    } finally {
+      v.bareKeep = null;
+      this.recording = false;
+      this.plot.frame = was;
+      this.plotSoon();
+    }
+    const blob = new Blob([encodeGif(frames, c.width, c.height, gifDelays(n, this.playFps))], { type: "image/gif" });
+    this.gifs++;
+    this.lastGif = { bytes: blob.size, frames: n, w: c.width, h: c.height };
+    download(blob, `${`${doc?.name ?? "model"}-${st.name}`.replace(/[\\/:*?"<>|]+/g, "_")}-flow.gif`);
+    document.querySelector<HTMLElement>('#sim-legend [data-a="fgif"]')?.focus();
+    return blob;
+  }
+  private lastGif: { bytes: number; frames: number; w: number; h: number } | null = null;
 
   /** The legend's part for the colours on the model itself: what they show and their own scale. */
   private surfLegend(dis: string): string {
@@ -1272,6 +1430,11 @@ export class FlowUi {
   legendChange(el: HTMLInputElement | HTMLSelectElement, live = false): boolean {
     const k = el.dataset.k, sol = this.fresh()?.sol;
     if (!k || !sol) return false;
+    if (k === "fframe") {
+      this.stopPlay();
+      this.seekFrame(Number(el.value) || 0);
+      return true;
+    }
     if (k === "fpos") {
       this.plot.pos = Math.max(0, Math.min(1, Number(el.value) || 0));
       const at = this.plotAt(sol), out = el.parentElement?.querySelector<HTMLElement>("[data-v=fat]");
@@ -1293,7 +1456,10 @@ export class FlowUi {
   }
 
   legendClick(a: string | undefined): boolean {
+    if (a === "fplay") { if (this.playing) { this.stopPlay(); document.querySelector<HTMLElement>('#sim-legend [data-a="fplay"]')?.focus(); } else void this.play(); return true; }
+    if (a === "fgif") { void this.recordGif(); return true; }
     if (a !== "fclose") return false;
+    this.stopPlay();
     this.setPlots(false);
     document.querySelector<HTMLElement>('#sim-tools [data-s="results"]')?.focus();
     return true;
@@ -1339,6 +1505,29 @@ export class FlowUi {
     if (!tun) return null;
     return tn?.about ? momentCentre(tn, tun.lo, tun.hi) : tun.r.about ?? null;
   }
+  /** What a run in time adds (FR-FRES-020): the swing of the forces, its frequency and a chart over time. */
+  private timeResultsHtml(r: TunnelResult, stale: boolean): string {
+    const tr = r.time!, c = (v: number) => num(v, 3);
+    const span = (a: string, b: string) => a === b ? t("Steady at {v}", { v: a }) : t("{a} to {b}", { a, b });
+    const dd = (k: string, label: string, v: string, title = "") => `<dt>${esc(label)}</dt><dd data-v="${k}"${title ? ` title="${esc(title)}"` : ""}>${esc(v)}</dd>`;
+    const tm = this.timed(), shown = tm ? tm.frames[this.frameNow() < 0 ? tm.frames.length - 1 : this.frameNow()] : undefined;
+    let html = `<p class="sim-note muted" data-v="ttmean">${esc(t("Stepped in time for {end}. The forces below are means over the second half, from {a} to {b}.", { end: formatTime(tr.end), a: formatTime(tr.from), b: formatTime(tr.end) }))}</p>`;
+    html += `<dl class="sim-kv${stale ? " stale" : ""}">`
+      + (tr.st !== null && tr.freq !== null
+        ? dd("tst", t("Strouhal number"), c(tr.st), t("Frequency × reference length / wind speed")) + dd("tfreq", t("Swing frequency"), `${num(tr.freq, 3)} Hz`, t("Of the lift, from its crossings of its mean"))
+        : dd("tst", t("Strouhal number"), t("None: the lift does not swing"), t("A finer grid level or a longer flow time may start it swinging, or the flow settles")))
+      + dd("tcdrange", t("Drag coefficient swings"), span(c(tr.cdMin), c(tr.cdMax)))
+      + dd("tclrange", t("Lift coefficient swings"), span(c(tr.clMin), c(tr.clMax)), t("Root mean square {r}", { r: c(tr.clRms) }))
+      + dd("tsteps", t("Time steps"), t("{n} of {dt}", { n: tr.steps.toLocaleString(), dt: formatTime(tr.dt) }))
+      + `</dl>`;
+    if (tr.hard > 0) html += `<p class="sim-note sim-flowwarn" data-v="thard">${esc(t("{n} steps did not settle within their iterations: the steps may be too long for this flow. A finer grid level makes them shorter.", { n: tr.hard }))}</p>`;
+    const lines = [{ name: "Cd", v: tr.cd, color: "#e03131" }, { name: "Cl", v: tr.cl, color: "#1c64d8" }];
+    if (tr.cs.some(v => Math.abs(v) > 1e-3)) lines.push({ name: "Cs", v: tr.cs, color: "#2f9e44" });
+    html += timeChartSvg(tr.times, lines, t("Force coefficients over flow time"), tr.from, shown)
+      + `<p class="sim-legline" aria-hidden="true">${lines.map(k => `<span><i style="background:${k.color}"></i><span translate="no">${k.name}</span></span>`).join("")}</p>`
+      + `<p><button class="btn small" data-a="ttcsv">${esc(t("Save the forces over time as CSV"))}</button></p>`;
+    return html;
+  }
   /** The forces of a solved wind tunnel study (FR-FRES-006). */
   /** The sweep's curve: a table of the runs, a chart of the coefficients and the CSV. */
   private sweepResultsHtml(sw: { what: SweepWhat; rows: SweepRow[] } | undefined, stale: boolean): string {
@@ -1369,7 +1558,8 @@ export class FlowUi {
     const c = (v: number) => num(v, 3), pm = "±";
     if (r.retried) html += `<p class="sim-note" data-v="tretry">${esc(t("The first run did not hold, so this one was made with more numerical damping: expect the drag a little high. A larger tunnel or the next grid level avoids that."))}</p>`;
     if (r.half) html += `<p class="sim-note muted" data-v="thalf">${esc(t("Half of the model was solved beside the symmetry plane; the forces and moments are for the whole model."))}</p>`;
-    if (!r.converged) html += `<p class="sim-note sim-flowwarn" data-v="tmean">${esc(r.averaged ? t("The flow does not settle (its wake sheds): the forces are means over the last {n} iterations, and the drag coefficient swings {pm}{s} about its mean.", { n: r.averaged, pm, s: c(r.cdSwing) }) : t("Not settled after {n} iterations: take these numbers as rough. Another grid level may settle it.", { n: r.iterations }))}</p>`;
+    if (r.time) html += this.timeResultsHtml(r, stale);
+    else if (!r.converged) html += `<p class="sim-note sim-flowwarn" data-v="tmean">${esc(r.averaged ? t("The flow does not settle (its wake sheds): the forces are means over the last {n} iterations, and the drag coefficient swings {pm}{s} about its mean.", { n: r.averaged, pm, s: c(r.cdSwing) }) : t("Not settled after {n} iterations: take these numbers as rough. Another grid level may settle it.", { n: r.iterations }))}</p>`;
     const row = (k: string, label: string, title: string, f: number, co: string, cv: number) =>
       `<tr data-tf="${k}"><th scope="row" title="${esc(title)}">${esc(label)}</th><td data-v="tforce">${esc(force(f))}</td><td data-v="tcoef"><span translate="no">${co}</span> ${c(cv)}</td></tr>`;
     const mrow = (k: string, label: string, title: string, m: number, cm: number) =>
@@ -1643,6 +1833,18 @@ export class FlowUi {
       + `<label class="pm-field" title="${esc(t("The point the roll, yaw and pitch moments are taken about. Changing it needs no new solve."))}"><span>${esc(t("Moments about"))}</span><select data-k="tabout"${busy}><option value=""${!tn.about ? " selected" : ""}>${esc(t("Middle of the model"))}</option><option value="origin"${tn.about === "origin" ? " selected" : ""}>${esc(t("Origin"))}</option><option value="point"${Array.isArray(tn.about) ? " selected" : ""}>${esc(t("A point…"))}</option></select></label>`
       + (Array.isArray(tn.about) ? `<label class="pm-field" title="${esc(t("X, Y, Z in the model's axes, mm. For a wing: a quarter of the chord behind the leading edge"))}"><span>${esc(t("Point"))}</span><span class="pm-in"><input type="text" data-k="taboutpt"${this.fv("taboutpt", tn.about.map(v => num(v, 6)).join(", "))} spellcheck="false" translate="no"${busy} /><span class="muted" translate="no">mm</span></span></label>${this.fm("taboutpt")}` : "")
       + `</div>`;
+    // a run in time (FL4): the flow is stepped and the forces read over time
+    const Lm = info ? info.L * 1e-3 : 0, tm = tn.time;
+    let time = `<div class="sim-sec sim-ftime"><h4>${esc(t("Time"))}</h4>`
+      + `<label class="chk" title="${esc(t("For a flow that does not settle, such as the swinging wake behind a cylinder: the flow is stepped in time, the forces are read at every step and the plots can be played"))}"><input type="checkbox" data-k="ttime"${tm ? " checked" : ""}${busy} />${esc(t("Step the flow in time"))}</label>`;
+    if (tm) {
+      const h = Lm / TUNNEL_CELLS[Math.max(0, Math.min(6, Math.round(fl.level) - 1))], dt = h > 0 ? TRANSIENT_CFL * h / tn.speed : 0;
+      const steps = dt > 0 ? Math.min(TRANSIENT_MAX_STEPS, Math.ceil(tm.end / dt - 1e-9)) : 0;
+      time += `<label class="pm-field" title="${esc(t("How long the flow runs, in seconds of flow time. With a unit if you like: 2 s, 500 ms"))}"><span>${esc(t("Flow time"))}</span><span class="pm-in"><input type="text" data-k="tend"${this.fv("tend", tm.text ?? formatTime(tm.end))} spellcheck="false" translate="no"${busy} /></span></label>${this.fm("tend")}`
+        + (steps ? `<p class="sim-note muted" data-v="tsteps0">${esc(t("About {n} steps; the wind passes the model {k} times. The forces are averaged over the second half.", { n: steps.toLocaleString(), k: num(tm.end * tn.speed / (Lm || 1), 3) }))}</p>` : "")
+        + (tn.sweep ? `<p class="sim-prob" data-v="ttsweep">${esc(t("A run in time and a sweep do not go together: turn one of them off"))}.</p>` : "");
+    }
+    time += `</div>`;
     const sw = tn.sweep, unit = sw ? this.sweepUnit(sw.what) : "";
     const swIn = (k: "sfrom" | "sto" | "sstep", label: string, v: number) => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}"${this.fv(k, num(v, 4))} spellcheck="false" translate="no"${busy} /><span class="muted" translate="no">${unit}</span></span></label>${this.fm(k)}`;
     let sweep = `<div class="sim-sec sim-sweep"><h4>${esc(tAs("Sweep", "Sweep (runs)"))}</h4>`
@@ -1657,7 +1859,7 @@ export class FlowUi {
           : `<p class="sim-note muted" data-v="sruns">${esc(t("{n} runs: {list} {u}. The value in the Wind section is not used.", { n: vs.length, list: vs.length > 7 ? `${vs.slice(0, 3).map(v => num(v, 4)).join(", ")} … ${num(vs[vs.length - 1], 4)}` : vs.map(v => num(v, 4)).join(", "), u: unit }))}</p>`);
     }
     sweep += `</div>`;
-    return wind + ground + tunnel + ref + sweep;
+    return wind + ground + tunnel + ref + time + sweep;
   }
 
   treeClick(a: string, el: HTMLElement): boolean {
@@ -1708,6 +1910,12 @@ export class FlowUi {
       return true;
     }
     if (a === "fsolve") { void this.solve(); return true; }
+    if (a === "ttcsv") {
+      const tr = this.result?.tun?.r.time;
+      const doc = this.host.doc() as { name?: string } | null;
+      if (tr) download(new Blob([timeCsv(tr.times, tr.cd, tr.cl, tr.cs)], { type: "text/csv" }), `${`${doc?.name ?? "model"}-${st?.name ?? "study"}`.replace(/[\\/:*?"<>|]+/g, "_")}-forces-over-time.csv`);
+      return true;
+    }
     if (a === "sweepcsv") {
       const sw = this.result?.tun?.sweep, doc = this.host.doc() as { name?: string } | null;
       const to = this.aboutOf();
@@ -1748,6 +1956,16 @@ export class FlowUi {
           if (a.attack || a.slip) x.angle = a; else delete x.angle;
           dropSym(x);
         });
+      } else if (k === "ttime") {
+        const on = (el as HTMLInputElement).checked, info = this.tunnelInfo(fl), Lm = info ? info.L * 1e-3 : 0;
+        this.unbad("tend");
+        tun(t("Step the flow in time"), x => { if (on) x.time = { end: Number((DEFAULT_TIME_LENGTHS * (Lm || 0.1) / x.speed).toPrecision(2)) }; else delete x.time; });
+      } else if (k === "tend") {
+        const v = parseTime(el.value);
+        if (!(v > 0) || v > 1e5) return this.refuse(el, "tend", t("Not a time. Type seconds above 0, with a unit if you like: 2 s, 500 ms."));
+        this.unbad("tend");
+        const text = /[a-zA-Zа-яА-Я]/.test(el.value) ? el.value.trim().replace(/\s+/g, " ") : undefined;
+        tun(t("Flow time"), x => { if (x.time) { x.time.end = v; if (text) x.time.text = text; else delete x.time.text; } });
       } else if (k === "swhat") {
         const w = el.value === "attack" || el.value === "slip" || el.value === "speed" ? el.value : null;
         for (const b of ["sfrom", "sto", "sstep"]) this.bads.delete(b);

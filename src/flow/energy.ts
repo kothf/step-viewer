@@ -48,6 +48,8 @@ export class Energy {
   private gT: Float64Array; private fix: Float64Array;
   private aP: Float64Array; private aN: Float64Array; private b: Float64Array;
   private prt: number; private ref = 0;
+  /** Time stepping (FL4): 1 / Δt, the first step, the last two steps' temperatures. */
+  time: TimeLevels | null = null;
 
   constructor(private m: FlowMesh, private h: FlowHeat, private rho: number, private mu: number, private kind: Uint8Array,
     alloc: (n: number) => Float64Array, private grad: Grad) {
@@ -114,6 +116,7 @@ export class Energy {
       if (tw === tw) { const D = this.cond(muW[c]) * m.wallA[c] / m.wallD[c]; aP[c] += D; b[c] += D * tw; }
       else if (wQ) b[c] += wQ[c] * m.wallA[c];
     }
+    if (this.time) timeTerm(this.time, T => this.rho * cp * m.vol[T], nc, aP, b);
     // residual before the sweeps, scaled by the first iterations' largest
     let res = 0;
     for (let c = 0; c < nc; c++) {
@@ -172,3 +175,20 @@ export class Energy {
     return { T: T.slice(), patch, walls, wq, wt };
   }
 }
+
+/** The levels a time-stepped equation keeps (FL4): 1 / Δt, whether this is the first step, the last two steps' values. */
+export interface TimeLevels { inv: number; first: boolean; n: Float64Array; m: Float64Array }
+
+/** Adds the time term c·(3φ − 4φⁿ + φⁿ⁻¹)/2Δt (backward Euler on the first step) to a cell equation, c = `cap(cell)`. */
+export function timeTerm(t: TimeLevels, cap: (c: number) => number, nc: number, aP: Float64Array, b: Float64Array) {
+  for (let c = 0; c < nc; c++) {
+    const a = cap(c) * t.inv;
+    if (t.first) { aP[c] += a; b[c] += a * t.n[c]; } else { aP[c] += 1.5 * a; b[c] += a * (2 * t.n[c] - 0.5 * t.m[c]); }
+  }
+}
+
+/** Levels for a field at the start of time stepping. */
+export function levelsOf(phi: Float64Array, dt: number): TimeLevels { return { inv: 1 / dt, first: true, n: phi.slice(), m: phi.slice() }; }
+
+/** After a step: the levels move on. */
+export function nextLevel(t: TimeLevels, phi: Float64Array) { t.m.set(t.n); t.n.set(phi); t.first = false; }

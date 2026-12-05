@@ -53,8 +53,8 @@ export function sphereProblem(Re: number, per: number, level = 0, side = 4) {
  * (0.2, 0.2), parabolic inlet with 0.3 m/s at the middle. `per` root cells per diameter, `level` splits at the
  * cylinder. `q` turns a force into a coefficient.
  */
-export function cylinderProblem(per: number, level = 0, buffer = 1) {
-  const D = 0.1, h = D / per, H = 0.41, Lx = 2.2, Um = 0.3, nx = Math.round(Lx / h), ny = Math.round(H / h);
+export function cylinderProblem(per: number, level = 0, buffer = 1, Um = 0.3) {
+  const D = 0.1, h = D / per, H = 0.41, Lx = 2.2, nx = Math.round(Lx / h), ny = Math.round(H / h);
   const mesh = buildMesh({ n: [nx, ny, 1], h: [Lx / nx, H / ny, h], o: [0, 0, 0] },
     { fluid: (x, y) => (x - 0.2) ** 2 + (y - 0.2) ** 2 > (D / 2) ** 2, k: 16, wallLevel: level, buffer });
   const pb: FlowProblem = { mesh, rho: 1, mu: 1e-3, bc: [{ kind: "inlet", u: (_x, y) => [4 * Um * y * (H - y) / (H * H), 0, 0] }, { kind: "outlet", p: 0 }, WALL, WALL, EMPTY, EMPTY] };

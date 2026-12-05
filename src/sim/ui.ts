@@ -558,7 +558,7 @@ export class SimController {
       if (!this.plot.on || this.probing || (this.compSel < 0 && this.hotSel < 0 && this.thotSel < 0) || this.plotHit(e.clientX, e.clientY)) return;
       this.showWhole();
     });
-    lg.addEventListener("input", e => { const el = e.target as HTMLInputElement; if (el.dataset.k === "time") { this.stopPlay(); this.seek(Number(el.value), true); } else if (el.dataset.k === "fpos" && this.mode === "flow") this.flow.legendChange(el, true); });
+    lg.addEventListener("input", e => { const el = e.target as HTMLInputElement; if (el.dataset.k === "time") { this.stopPlay(); this.seek(Number(el.value), true); } else if ((el.dataset.k === "fpos" || el.dataset.k === "fframe") && this.mode === "flow") this.flow.legendChange(el, true); });
     lg.addEventListener("click", e => {
       const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
       if (this.mode === "flow" && this.flow.legendClick(a)) return;
@@ -5890,6 +5890,7 @@ export class SimController {
     this.renderSummary();
     const el = $("#sim-legend");
     if (this.mode === "flow") {
+      if (this.flow.legendSteady()) return;
       const h = this.host.asm() ? null : this.flow.legendHtml();
       el.hidden = !h; el.innerHTML = h ?? "";
       $("#viewport").classList.remove("sim-probing"); this.hideHover();
