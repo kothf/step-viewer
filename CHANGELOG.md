@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.848.0] - 2026-12-05
+## [1.849.0] - 2026-12-05
 
 ### Changed
 - Sketches keep their shape when a dimension changes or a relation is added. A changed dimension now moves the sketch by the least change of shape, not the least movement of points: an under-defined profile grows or shrinks in proportion, lines keep their direction, arcs keep their sweep, and nothing turns over or crosses itself, even at ×50 or a fiftieth.
@@ -20,6 +20,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Checked
 - A full sketch test: 60 solver cases (shape keeping, sides, every relation and dimension, dragging, definition state) and a hands-on build of a housing plate by real clicks: an outline with a notch, chamfers and fillets, bore, hexagon, slots and holes mirrored about a centerline, symmetric and equal relations, dimensions until fully defined, big changes, extrude, edit, undo and redo, and a bolt circle by circular sketch pattern. List and results in the project's tests folder.
+
+## [1.848.0] - 2026-12-05
+
+### Changed
+- Structural studies: the error estimate after each pass (strain energy of what the pass changed) is made by the Rust kernel instead of a script loop. Same results to the last digit. Measured on a 5-pass cantilever: desktop app 9.7 s → 4.5 s on one thread, 9.2 s → 3.8 s on three; Chrome 6.9 s → 5.9 s on one thread, 4.4 s → 3.6 s on three. In the desktop app this step took four times as long as in Chrome.
 
 ## [1.847.0] - 2026-12-05
 
@@ -5871,7 +5876,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.848.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.849.0...HEAD
+[1.849.0]: https://github.com/kothf/step-viewer/compare/v1.848.0...v1.849.0
 [1.848.0]: https://github.com/kothf/step-viewer/compare/v1.847.0...v1.848.0
 [1.847.0]: https://github.com/kothf/step-viewer/compare/v1.846.0...v1.847.0
 [1.846.0]: https://github.com/kothf/step-viewer/compare/v1.845.0...v1.846.0

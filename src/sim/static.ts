@@ -15,7 +15,7 @@ import { progress } from "./progress";
 import { printFace, printFaces, printRules, type PrintRules } from "./printRules";
 import type { PrintField } from "./print";
 import { kernel, parallelFor, sharedF64, sharedI32, worthSharing, type ParJob } from "./threads";
-import { faceBlock, measureBlock, volumeBlock } from "./simwasm";
+import { energyBlock, faceBlock, measureBlock, volumeBlock } from "./simwasm";
 import { PointGrid } from "../thermal/nearest";
 
 export interface Material {
@@ -2077,9 +2077,15 @@ export function solveStatic(pb: StaticProblem): StaticResult {
       for (let c = 0; c < 3; c++) for (let j = 0; j < 3; j++) { const e2 = 0.5 * (g[c * 3 + j] + g[j * 3 + c]); s += 2 * mu * e2 * e2; }
       return 0.5 * s;
     };
+    const io = new Float64Array(2), dv = prev ? new Float64Array(m) : null;
     for (let e = 0; e < nel; e++) {
       const E = grid.elems[e];
       setMat(e);
+      // the kernel: the same sums in the same order (strain is passed through it, so it adds in this order too)
+      const own = prev && !rigidE(e) ? dv : null;
+      if (own) for (let i = 0; i < 3 * nb; i++) own[i] = x[e * m + i] - (i < pm ? prev![e * pm + i] : 0);
+      io[0] = strain; io[1] = 0;
+      if (energyBlock(io, E.cells.map(kOf), E.c, E.s, bas.p, nb, lam, mu, x, e * m, own)) { strain = io[0]; eta[e] = io[1]; continue; }
       for (const ci of E.cells) {
         const Q = kOf(ci);
         for (let k = 0; k < Q.n; k++) {

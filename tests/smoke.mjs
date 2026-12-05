@@ -2469,7 +2469,7 @@ try {
       return { offs: offs.filter(r => r.e[0] === "hz").length, linked: offs.filter(r => r.e[0] === "hz" && r.of === lead?.id).length, dim: dm?.val.v, dimId: dm?.id, caps: caps.length, r: caps.map(a => Math.round(Math.hypot(P(a.a).x - P(a.c).x, P(a.a).y - P(a.c).y) * 1000) / 1000) };
     });
     // Change the offset dimension to 5: both copies and the caps follow (the free sketch keeps its shape as a whole,
-    // so the source line may shift a few hundredths: 1.848.0).
+    // so the source line may shift a few hundredths: 1.849.0).
     await mp.evaluate(id => { const ed = window.__sv.model.editor(); ed.sk.dims.find(d => d.id === id).val.v = 5; ed.commit("Offset 5"); }, ob.dimId);
     await mp.waitForTimeout(200);
     const ob5 = await mp.evaluate(() => {
