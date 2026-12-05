@@ -96,5 +96,16 @@ test("the Rust moment sums equal the TypeScript ones, bit for bit, for points in
     const plain = run(false), fast = run(true);
     assert.deepEqual(fast, plain, `q ${q} from ${have}`);
   }
+  // without kept moments (the first fit of a cut cell) the sums go point by point, also in Rust
+  for (const q of [3, 5, 9, 13, 15]) {
+    const run = (on: boolean) => { setSimKernel(on); const r = fitPoints(P as any, [0, 0, 0], [1, 1, 1], q); return Array.from(r.a.subarray(0, 4 * r.n)); };
+    assert.deepEqual(run(true), run(false), `q ${q} without kept moments`);
+  }
+  // points on a face square to each axis (cut faces between cells)
+  const { fitFacePoints } = await import("../../src/sim/quad");
+  for (const axis of [0, 1, 2]) for (const q of [3, 7, 13]) {
+    const run = (on: boolean) => { setSimKernel(on); const r = fitFacePoints(P as any, axis, 0.5, [0, 0, 0], [1, 1, 1], q); return Array.from(r.a.subarray(0, 4 * r.n)); };
+    assert.deepEqual(run(true), run(false), `face along ${axis}, q ${q}`);
+  }
   setSimKernel(true);
 });
