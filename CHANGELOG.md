@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.837.0] - 2026-12-05
+
+### Added
+
+- Toolbox fans for **DIY builds**: 3D printer fans (Sunon 3010 and 4010 at 12 V, NMB 4010 and Sunon 4020 at 24 V), Noctua NF-A4x20 (also the 5 V version for single-board computers), NF-A6x25 FLX, NF-A8 FLX, NF-R8 redux, NF-B9 redux, NF-A14, NF-P14s redux and the 200 mm NF-A20 5V, and Arctic P8 and P14. Frames now go up to 200 mm.
+- Toolbox: **radial blowers 5015** (Delta BFB0512HH and BFB0524HH, Sunon MF50151VX, Mechatronics B5015E24B) with their ratings, as a part with its scroll, inlet and outlet. In a flow study a blower is picked on a fan opening at its outlet; its pressure follows a typical radial blower curve, which holds up longer than an axial fan's.
+
 ## [1.836.0] - 2026-12-05
 
 ### Added
@@ -5773,7 +5780,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.836.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.837.0...HEAD
+[1.837.0]: https://github.com/kothf/step-viewer/compare/v1.836.0...v1.837.0
 [1.836.0]: https://github.com/kothf/step-viewer/compare/v1.835.0...v1.836.0
 [1.835.0]: https://github.com/kothf/step-viewer/compare/v1.834.0...v1.835.0
 [1.834.0]: https://github.com/kothf/step-viewer/compare/v1.833.0...v1.834.0

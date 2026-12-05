@@ -23,8 +23,26 @@ const card = await pg.evaluate(() => ({
   specs: [...document.querySelectorAll("#asm-pm [data-fan] dt")].map((d, i) => `${d.textContent}: ${document.querySelectorAll("#asm-pm [data-fan] dd")[i].textContent}`),
   view: !!document.querySelector("#asm-pm .tb-view svg"),
 }));
-check("FN-1", card.cards.length === 9 && card.cards[0] === "fan20" && card.sizes.length === 7 && card.desig === "Noctua NF-A12x25 PWM" && card.specs.includes("Airflow: 102.1 m³/h") && card.specs.some(s => /^Noise: 22\.6 dB\(A\)/.test(s)) && card.view,
-  "Fans tile: 9 frame sizes from 20 to 140 mm; the 120 mm card has 7 models; the NF-A12x25 PWM shows airflow, pressure, speed, noise and power from Noctua's sheet with a front view", card, await snap(pg, "toolbox-fans"));
+check("FN-1", card.cards.length === 11 && card.cards[0] === "fan20" && card.cards.includes("fan200") && card.cards.at(-1) === "blower51" && card.sizes.length === 7 && card.desig === "Noctua NF-A12x25 PWM" && card.specs.includes("Airflow: 102.1 m³/h") && card.specs.some(s => /^Noise: 22\.6 dB\(A\)/.test(s)) && card.view,
+  "Fans tile: 10 axial frame sizes from 20 to 200 mm and the 51 mm radial blower; the 120 mm card has 7 models; the NF-A12x25 PWM shows airflow, pressure, speed, noise and power from Noctua's sheet with a front view", card, await snap(pg, "toolbox-fans"));
+
+// FN-1b: the 51 mm blower card: its models, ratings from the maker's sheet, a side view; then back to the 120 mm card.
+await pg.click('#asm-pm [data-kind="blower51"]');
+await pg.waitForTimeout(300);
+await pg.getByRole("button", { name: "Delta BFB0512HH-F00", exact: true }).click();
+await pg.waitForTimeout(300);
+const bl = await pg.evaluate(() => ({
+  sizes: [...document.querySelectorAll("#asm-pm [data-size]")].map(b => b.textContent.trim()),
+  desig: document.querySelector("#asm-pm .tb-desig b")?.textContent,
+  specs: [...document.querySelectorAll("#asm-pm [data-fan] dt")].map((d, i) => `${d.textContent}: ${document.querySelectorAll("#asm-pm [data-fan] dd")[i].textContent}`),
+  view: !!document.querySelector("#asm-pm .tb-view svg"),
+}));
+check("FN-1b", bl.sizes.length === 4 && bl.desig === "Delta BFB0512HH-F00" && bl.specs.some(s => /^Airflow: 7\.8 m³\/h/.test(s)) && bl.view,
+  "The 51 mm blower card lists 4 blowers (Delta 12/24 V, Sunon, Mechatronics); the Delta shows its sheet's airflow and pressure with a drawing", bl, await snap(pg, "toolbox-blower"));
+await pg.click('#asm-pm [data-kind="fan120"]');
+await pg.waitForTimeout(300);
+await pg.getByRole("button", { name: "Noctua NF-A12x25 PWM", exact: true }).click();
+await pg.waitForTimeout(300);
 
 // FN-2: inserted without a hole: one part named by the model, its ratings in the part's properties, light plastic.
 await pg.getByRole("button", { name: "Insert without a hole" }).click();
@@ -120,5 +138,18 @@ const x = oF ? 10 * oF.q / Qf : NaN, i = Math.min(9, Math.floor(x)), onCurve = P
 const oV = res?.openings[f5.openings.findIndex(o => o.type === "vent")];
 check("FN-5", !!res && oV && Math.abs(oF.q + oV.q) < 0.01 * oF.q && oF.q > 0.05 * Qf && oF.q < Qf && Math.abs(oF.jump / onCurve - 1) < 0.03,
   "Solved: what goes in comes out, the fan moves less than its free flow, and the pressure it adds is the library curve's at that flow (not the straight line). (Turbulent air in a short tube: the residual levels off near 1e-3 with the flow steady, with a straight-line fan as well.)", { converged: res?.converged, q: oF?.q, ofFree: oF ? oF.q / Qf : null, adds: oF?.jump, onCurve, straight: oF ? P0 * (1 - oF.q / Qf) : null, iterations: res?.iterations, error: f5.error }, await snap(pg, "fan-solved"));
+
+// FN-6: the fan opening offers the radial blowers in their own group; a blower says its curve is a typical radial one.
+await pg.click(`#sim-tree .sim-openings .sim-row [data-a="oedit"]`);
+await pg.waitForSelector('#sim-pm [data-k="ofanmodel"]');
+const groups = await pg.evaluate(() => [...document.querySelectorAll('#sim-pm [data-k="ofanmodel"] optgroup')].map(g => g.label));
+await pg.selectOption('#sim-pm [data-k="ofanmodel"]', "Delta BFB0512HH-F00");
+await pg.waitForTimeout(300);
+const p6 = await pg.evaluate(() => { const p = document.getElementById("sim-pm"); return { val: p.querySelector('[data-k="oval"]').value, q: p.querySelector('[data-k="ofan"]').value, curve: p.querySelector('[data-v="ofannote"]')?.textContent ?? "" }; });
+const img6 = await snap(pg, "blower-panel");
+await pg.click("#sim-pm .pm-cancel");
+await idle(pg);
+check("FN-6", groups.includes("Radial blowers, 51 mm") && p6.val === "215.7 Pa" && /7\.8 m³\/h/.test(p6.q) && /typical radial blower curve/.test(p6.curve),
+  "The fan list has a 'Radial blowers, 51 mm' group; the Delta blower fills 215.7 Pa and 7.8 m³/h and says its curve is a typical radial blower curve", { groups, p6 }, img6);
 
 await finish(browser, pg);
