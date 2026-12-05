@@ -53,6 +53,9 @@ test("the Rust kernel and the TypeScript loops give the same static results, bit
     assert.equal(b.energy, a.energy, `energy of pass ${i + 1}`);
     assert.deepEqual(Array.from(b.vm), Array.from(a.vm), `stresses of pass ${i + 1}`);
     assert.deepEqual(Array.from(b.u), Array.from(a.u), `displacements of pass ${i + 1}`);
+    // the error estimate (strain energy of the change, per element) is made by the kernel too
+    assert.deepEqual(b.errors, a.errors, `error estimate of pass ${i + 1}`);
+    assert.equal(b.raised, a.raised, `elements raised in pass ${i + 1}`);
   }
   assert.ok(plain.some((r: any) => r.raised), "a local pass ran");
 });

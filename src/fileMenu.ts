@@ -105,7 +105,8 @@ export class FileMenu {
     void this.show(btn);
   }
 
-  private items(): (Item | "-")[] {
+  /** The menu's items as shown now (the desktop app's native File menu uses them too). */
+  items(): (Item | "-")[] {
     const h = this.host, k = h.live(), doc = k === "part" || k === "asm" || k === "drawing" || k === "model";
     const none = t("No document is open");
     return [
@@ -231,14 +232,14 @@ export class FileMenu {
       case "export": h.exportDoc(); break;
       case "print": h.print(); break;
       case "props": h.properties(); break;
-      case "vault": if (this.opener) h.vault(this.opener); break;
+      case "vault": { const b = this.opener ?? document.getElementById("vault-btn"); if (b) h.vault(b); break; }
       case "settings": h.settings?.(); break;
       case "recent-clear": await recentClear(); toast(t("Recent documents cleared")); break;
       case "exit": {
         if (!(await h.closeAll())) return;
         window.close();
         // A browser tab that the page did not open stays: say so.
-        setTimeout(() => { if (!window.closed) toast(t("All documents are closed. Close the browser tab to leave MöbiusCAD.")); }, 200);
+        setTimeout(() => { if (!window.closed && !document.documentElement.classList.contains("desktop")) toast(t("All documents are closed. Close the browser tab to leave MöbiusCAD.")); }, 200);
         break;
       }
     }

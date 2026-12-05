@@ -5,11 +5,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.846.0] - 2026-12-05
+## [1.849.0] - 2026-12-05
 
 ### Added
 
 - Flow studies: **Particles** (FL5, FR-FRES-030), a section at the end of the Study tab. Dust, sand, droplets or smoke (or particles of your own diameter and density) are carried by the solved flow: their paths are drawn on the model in dark grey, the ones a wall caught end in a dot, and a table says what share left by each opening (in a wind tunnel: passed the model), stuck to or came to rest on the walls, or was still moving, with the mean time it took. Pick whether particles stick to a wall or bounce off it (with the share of speed kept), how many to follow, and which way gravity pulls (as in the study by default); the section gives the settling speed in still fluid and the Stokes number, which says how closely the particles follow the flow. The legend's Particle paths box hides and shows them. Checked against the exact relaxation of a particle (within 0.002 %) and sand settling in a laminar pipe (within 1.3 % at grid level 2). Limits: particles ride the mean flow; they do not change it, do not meet each other and are not spread by turbulence; spheres only; in a run in time, the flow of the moment shown, held still.
+## [1.848.0] - 2026-12-05
+
+### Changed
+- Structural studies: the error estimate after each pass (strain energy of what the pass changed) is made by the Rust kernel instead of a script loop. Same results to the last digit. Measured on a 5-pass cantilever: desktop app 9.7 s → 4.5 s on one thread, 9.2 s → 3.8 s on three; Chrome 6.9 s → 5.9 s on one thread, 4.4 s → 3.6 s on three. In the desktop app this step took four times as long as in Chrome.
+
+## [1.847.0] - 2026-12-05
+
+### Changed
+- Desktop app: analyses now use every processor core, as in Chrome. Measured in the installed app on 4 cores: a flow iteration of a 548,000-cell pipe takes 0.39 s instead of 0.86 s.
+- Flow: a turbulent study's set-up finds each cell's wall distance much faster. In the desktop app the 548,000-cell pipe's first step took 36 s and now takes 4.5 s (Chrome: 5 s before, 5 s now); results are the same to the last digit.
+- Desktop app: settings, recent documents and the model cache start empty once after this update (the app's files now come from the computer itself, a new place for stored data). Files on disk are not touched.
+
+### Fixed
+- Thermal and structural studies on several threads could stop with "E-SIM-THREADS" in a later pass of a large model (the points a pass no longer needed were missing in the helper threads). Seen in the desktop app; results on one thread and on several are the same.
+
+## [1.846.0] - 2026-12-05
+
+### Added
+- Desktop app: a native menu bar (File, Edit, View, Help), in English or Russian as the app is. File holds the same commands as the File button, recent documents and Exit (Ctrl+Q); View has the standard views, the side panels, the theme, the language and Full screen (F11); Help opens Help, What's new, the website and About. Disabled items follow the open documents.
+- Desktop app: the window opens at the size and place it had when it was closed, and closing it asks about unsaved documents first (Cancel keeps it open).
+- Desktop app: links in Help and About open in the system's web browser.
+
+### Checked
+- The installed desktop app works with no network: a STEP file opens with exact geometry and nothing is fetched from outside. After updating from 1.843.0 to 1.845.0 without a network, the new version runs at once and settings and the model cache are kept.
 
 ## [1.845.0] - 2026-12-05
 
@@ -5841,7 +5865,10 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.846.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.849.0...HEAD
+[1.849.0]: https://github.com/kothf/step-viewer/compare/v1.848.0...v1.849.0
+[1.848.0]: https://github.com/kothf/step-viewer/compare/v1.847.0...v1.848.0
+[1.847.0]: https://github.com/kothf/step-viewer/compare/v1.846.0...v1.847.0
 [1.846.0]: https://github.com/kothf/step-viewer/compare/v1.845.0...v1.846.0
 [1.845.0]: https://github.com/kothf/step-viewer/compare/v1.844.0...v1.845.0
 [1.844.0]: https://github.com/kothf/step-viewer/compare/v1.843.0...v1.844.0

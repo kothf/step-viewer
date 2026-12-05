@@ -1,0 +1,131 @@
+import { lang, onLangChange, t, tAs } from "./i18n";
+import { desktopCall, isDesktop } from "./desktop";
+// The desktop app's menu bar (File, Edit, View, Help) as native menus. The page builds the items in its own
+// language and sends them to the shell (`set_menu`); a click comes back as `__mcDesktopMenu(id)`:
+//   f:<id>    a File menu command (FileMenu.run), so it acts and is turned off exactly as in the page's menu
+//   k:<keys>  the same as pressing those keys where the focus is (Undo, standard views, panels)
+//   c:<css>   a click on that control (Help, theme, Zoom to fit)
+//   x:<cmd>   copy, cut, paste, select all: in a text field the text, else the keys (features, components)
+//   u:<url>   a web page in the system's browser
+//   w:fullscreen is handled by the shell itself.
+// Shortcuts are shown beside an item (`key`) only where the shell may take the key for the menu without
+// changing what it does: never for keys a text field needs (Ctrl+Z, Ctrl+C, ...), which stay with the page.
+
+export interface FileEntry { id: string; label: string; key?: string; on: boolean; hidden?: boolean }
+export interface MenuHost {
+  /** The File menu's items as the page's menu shows them ("-" = separator). */
+  fileItems(): (FileEntry | "-")[];
+  /** Recent document names, newest first. */
+  recent(): Promise<string[]>;
+  runFile(id: string): void;
+}
+
+interface Item { id?: string; label?: string; key?: string; on?: boolean }
+interface Spec { label: string; items: Item[] }
+
+const SITE = "https://aerocat.tech/tools/mobiuscad/";
+const NEWS = "https://github.com/kothf/step-viewer/blob/main/CHANGELOG.md";
+/** File shortcuts the shell may own (none is a text-editing key). */
+const SHELL_KEYS = new Set(["Ctrl+O", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+Alt+S", "Ctrl+P", "Ctrl+Alt+N", "Ctrl+Alt+W", "Ctrl+,"]);
+
+const VIEWS: [string, string][] = [["Front", "1"], ["Back", "2"], ["Left", "3"], ["Right", "4"], ["Top", "5"], ["Bottom", "6"], ["Isometric", "7"], ["Normal to", "8"]];
+
+async function spec(h: MenuHost): Promise<Spec[]> {
+  const file: Item[] = h.fileItems().filter(it => it === "-" || !it.hidden).map(it => (it === "-" ? {} : {
+    id: `f:${it.id}`, label: it.label, on: it.on, key: it.key && SHELL_KEYS.has(it.key) ? it.key : undefined,
+  }));
+  const rec = await h.recent();
+  if (rec.length) file.push({}, ...rec.map((n, i) => ({ id: `f:recent:${i}`, label: `${i + 1}  ${n}` })), { id: "f:recent-clear", label: t("Clear recent documents") });
+  file.push({}, { id: "f:exit", label: t("Exit"), key: "Ctrl+Q" });
+  // drop doubled and edge separators (hidden items leave them)
+  const tidy = (xs: Item[]) => xs.filter((x, i) => x.id || (i > 0 && i < xs.length - 1 && xs[i - 1].id));
+  return [
+    { label: t("File"), items: tidy(file) },
+    { label: tAs("Edit", "Edit menu"), items: [
+      { id: "k:Ctrl+Z", label: t("Undo") }, { id: "k:Ctrl+Y", label: t("Redo") }, {},
+      { id: "x:cut", label: tAs("Cut", "Cut to clipboard") }, { id: "x:copy", label: t("Copy") }, { id: "x:paste", label: t("Paste") },
+      { id: "x:selectall", label: t("Select all") }, {},
+      { id: "f:settings", label: t("Settings…"), key: "Ctrl+," },
+    ] },
+    { label: t("View"), items: [
+      { id: "c:#views [data-view=fit]", label: t("Zoom to fit") }, {},
+      ...VIEWS.map(([n, k]) => ({ id: `k:Ctrl+${k}`, label: t(n), key: `Ctrl+${k}` })), {},
+      { id: "k:Ctrl+[", label: t("Left panel"), key: "Ctrl+[" }, { id: "k:Ctrl+]", label: t("Right panel"), key: "Ctrl+]" },
+      { id: "c:#theme", label: t("Toggle light/dark theme") },
+      { id: "c:#lang-btn", label: lang() === "ru" ? "English" : "Русский" }, {},
+      { id: "w:fullscreen", label: t("Full screen"), key: "F11" },
+    ] },
+    { label: t("Help"), items: [
+      { id: "c:#help-btn", label: t("Help"), key: "F1" }, {},
+      { id: "u:" + NEWS, label: t("What's new") }, { id: "u:" + SITE, label: t("MöbiusCAD website") }, {},
+      { id: "h:about", label: t("About MöbiusCAD") },
+    ] },
+  ];
+}
+
+/** Keys as a keydown on the focused element (or the page), as if pressed. */
+function press(combo: string) {
+  const parts = combo.split("+"), k = parts.pop()!;
+  const code = /^\d$/.test(k) ? `Digit${k}` : k === "[" ? "BracketLeft" : k === "]" ? "BracketRight" : /^[A-Z]$/.test(k) ? `Key${k}` : k;
+  const target = (document.activeElement as HTMLElement | null) ?? document.body;
+  const ev = (type: string) => new KeyboardEvent(type, {
+    key: k.length === 1 ? k.toLowerCase() : k, code, bubbles: true, cancelable: true, composed: true,
+    ctrlKey: parts.includes("Ctrl"), shiftKey: parts.includes("Shift"), altKey: parts.includes("Alt"),
+  });
+  target.dispatchEvent(ev("keydown"));
+  target.dispatchEvent(ev("keyup"));
+}
+
+const editable = (el: Element | null): el is HTMLElement =>
+  !!el && ((el as HTMLElement).isContentEditable || (el.matches("input, textarea") && !(el as HTMLInputElement).readOnly));
+
+async function clip(cmd: string) {
+  const el = document.activeElement;
+  if (!editable(el)) { press({ cut: "Ctrl+X", copy: "Ctrl+C", paste: "Ctrl+V", selectall: "Ctrl+A" }[cmd]!); return; }
+  if (cmd === "selectall") { (el as HTMLInputElement).select?.(); if (el.isContentEditable) document.execCommand("selectAll"); return; }
+  if (cmd === "paste") {
+    // execCommand("paste") is refused to pages; read the clipboard and type it in
+    try { document.execCommand("insertText", false, await navigator.clipboard.readText()); } catch { /* clipboard refused */ }
+    return;
+  }
+  document.execCommand(cmd);
+}
+
+function act(id: string, h: MenuHost) {
+  const [kind, arg] = [id.slice(0, 1), id.slice(2)];
+  // a dialog open in the page keeps the page's commands out, as their keys do
+  if (kind === "f" && document.querySelector("dialog[open]") && !arg.startsWith("recent")) return;
+  if (kind === "f") h.runFile(arg);
+  else if (kind === "k") press(arg);
+  else if (kind === "c") document.querySelector<HTMLElement>(arg)?.click();
+  else if (kind === "x") void clip(arg);
+  else if (kind === "u") void desktopCall("open_url", { url: arg });
+  else if (kind === "h" && arg === "about") {
+    document.querySelector<HTMLElement>("#help-btn")?.click();
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("#ht-about")?.click());
+  }
+}
+
+/** Installs the native menu bar (desktop app only) and keeps its items in step with the page. */
+export function installDesktopMenu(h: MenuHost) {
+  if (!isDesktop()) return;
+  const w = window as unknown as Record<string, unknown>;
+  w.__mcDesktopMenu = (id: string) => act(id, h);
+  // closing the window: close the documents (asking about unsaved ones), then the shell closes it
+  w.__mcDesktopClose = () => h.runFile("exit");
+  let shape = "", state = "";
+  const sync = async () => {
+    const s = await spec(h);
+    const sh = JSON.stringify(s.map(m => [m.label, m.items.map(i => [i.id, i.label, i.key])]));
+    const on: Record<string, boolean> = {};
+    for (const m of s) for (const i of m.items) if (i.id) on[i.id] = i.on ?? true;
+    const st = JSON.stringify(on);
+    if (sh !== shape) { shape = sh; state = st; await desktopCall("set_menu", { menus: s }); }
+    else if (st !== state) { state = st; await desktopCall("menu_state", { on }); }
+  };
+  const again = () => { void sync().catch(() => {}); };
+  again();
+  onLangChange(again);
+  // what is on follows the open documents; cheap to check, sent only when it changes
+  setInterval(again, 800);
+}

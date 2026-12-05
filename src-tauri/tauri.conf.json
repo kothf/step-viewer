@@ -7,22 +7,9 @@
     "frontendDist": "../dist/step-viewer"
   },
   "app": {
-    "windows": [
-      {
-        "title": "MöbiusCAD",
-        "width": 1440,
-        "height": 900,
-        "minWidth": 800,
-        "minHeight": 560,
-        "dragDropEnabled": false
-      }
-    ],
+    "windows": [],
     "security": {
-      "csp": null,
-      "headers": {
-        "Cross-Origin-Opener-Policy": "same-origin",
-        "Cross-Origin-Embedder-Policy": "require-corp"
-      }
+      "csp": null
     }
   },
   "bundle": {
