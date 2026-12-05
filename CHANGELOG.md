@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.841.0] - 2026-12-05
+
+### Added
+
+- Flow studies: an inlet's flow or speed can change over time. In the opening's panel, Over time offers a sine wave (swing in per cent and a period) or an expression of t. A new Time section steps the flow in time for a set flow time (three periods by default). The results then show each opening's mean flow, the range it swings between and its period over the last whole swings, a chart of the flows over time and a CSV of them. The cut plane and streamlines can be played and saved as a GIF, as in the wind tunnel. Checked against Womersley's solution for flow between plates: amplitude within 1 %, phase within 0.3°.
+- A run in time has no temperature yet: with Heat in the flow on, the study says so and Solve waits.
+
 ## [1.840.0] - 2026-12-05
 
 ### Changed
@@ -5800,7 +5807,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.839.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.841.0...HEAD
+[1.841.0]: https://github.com/kothf/step-viewer/compare/v1.840.0...v1.841.0
 [1.840.0]: https://github.com/kothf/step-viewer/compare/v1.839.0...v1.840.0
 [1.839.0]: https://github.com/kothf/step-viewer/compare/v1.838.0...v1.839.0
 [1.838.0]: https://github.com/kothf/step-viewer/compare/v1.837.0...v1.838.0

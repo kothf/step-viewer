@@ -20951,6 +20951,27 @@ try {
     await fp.mouse.move(700, 450);
     for (let k = 0; k < 6 && (await flow()).heat?.on; k++) { await fp.keyboard.press("Control+z"); await fp.waitForTimeout(300); }
     await fp.waitForFunction(() => !window.__sv.sim.state().flow.heat?.on, null, { timeout: 10000 });
+    // flow 1.841: an inlet can swing as a sine over time; the Time section steps the flow in time and names it
+    await fp.evaluate(() => document.querySelector("#sim-tree .sim-openings .sim-row [data-a=oedit]").scrollIntoView({ block: "center" }));
+    await fp.click("#sim-tree .sim-openings .sim-row [data-a=oedit]");
+    await fp.waitForSelector('#sim-pm [data-k="opulse"]');
+    await fp.selectOption('#sim-pm [data-k="opulse"]', "sine");
+    await fp.waitForSelector('#sim-pm [data-k="opamp"]');
+    const pulseNote = await fp.evaluate(() => document.querySelector('#sim-pm [data-v="pulsenote"]')?.textContent ?? "");
+    await fp.click("#sim-pm .pm-ok");
+    await fp.waitForFunction(() => window.__sv.sim.state().flow.openings[0]?.pulse?.kind === "sine", null, { timeout: 10000 });
+    await fp.evaluate(() => document.querySelector('#sim-tree [data-k="ftime"]').scrollIntoView({ block: "center" }));
+    await fp.check('#sim-tree [data-k="ftime"]');
+    await fp.waitForSelector('#sim-tree [data-k="fend"]');
+    const timeUi = await fp.evaluate(() => ({ end: document.querySelector('#sim-tree [data-k="fend"]').value, pulses: document.querySelector('#sim-tree [data-v="fpulses"]')?.textContent ?? "", row: document.querySelector("#sim-tree .sim-openings .sim-row")?.textContent ?? "", stale: window.__sv.sim.state().flow.result?.stale }));
+    check(/steady solve/.test(pulseNote) && timeUi.end === "3 s" && /Changing in time/.test(timeUi.pulses) && /changes in time/.test(timeUi.row) && timeUi.stale,
+      `flow 1.841: Sine wave on an inlet and Step the flow in time (three periods) make the old steady results out of date (${JSON.stringify({ pulseNote, timeUi })})`);
+    await fp.keyboard.press("Escape");
+    await fp.mouse.move(700, 450);
+    await fp.keyboard.press("Control+z");
+    await fp.waitForTimeout(300);
+    await fp.keyboard.press("Control+z");
+    await fp.waitForFunction(() => !window.__sv.sim.state().flow.openings[0]?.pulse, null, { timeout: 10000 });
     await fp.keyboard.press("Control+z");
     await fp.waitForFunction(() => window.__sv.sim.state().flow.openings.length === 1);
     const again = await checked();
