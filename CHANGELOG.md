@@ -5,10 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.834.0] - 2026-12-05
+
 ### Added
 
 - Toolbox: **fans**. A new *Fans* category holds 22 axial fans in frames from 20 to 140 mm: Noctua (NF-A4x10, NF-A6, NF-A8, NF-A9, NF-A12x15, NF-A12x25 and its G2, NF-F12, NF-S12A, NF-P12 redux, NF-A14x25 G2), Sunon Maglev (20, 25, 30 and 40 mm), Delta AFB0412HHA and Arctic P12. Each card lists airflow, static pressure, speed, noise and power from the maker's data, with its source. The part has the real frame, bore, hub and mounting hole pattern (simplified blades), is glass-filled nylon, and carries the ratings in its custom properties; every model of a frame size is a configuration.
 - Flow analysis: a **fan opening can take a fan from the library**. Its highest pressure and free flow are filled in, and its pressure falls along a typical axial fan curve through those two numbers instead of a straight line (makers publish the curve only as a picture). The panel marks the frame size that fits a round hole. Typing a number goes back to your own values.
+
+## [1.833.0] - 2026-12-05
+
+### Added
+
+- Flow and thermal analysis: **solve the two together**. The walls of a flow study with heat can now take their temperatures from a thermal study (*Walls* ▸ *From a thermal study*): each wall sits at the temperature that study found next to it. When that thermal study's convection takes its film from the same flow study, the thermal study's *Solve* runs both in turn: the flow with the part's temperatures, then the part with the flow's films, round after round until the hottest point moves less than 0.5 K (at most five rounds). The status line says which round is running, and the results say how many rounds it took and whether the temperatures settled. A first round with no flow result yet starts from a plain film of 10 W/(m²·K).
 
 ## [1.832.0] - 2026-12-05
 
@@ -5744,7 +5752,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.832.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.834.0...HEAD
+[1.834.0]: https://github.com/kothf/step-viewer/compare/v1.833.0...v1.834.0
+[1.833.0]: https://github.com/kothf/step-viewer/compare/v1.832.0...v1.833.0
 [1.832.0]: https://github.com/kothf/step-viewer/compare/v1.831.0...v1.832.0
 [1.831.0]: https://github.com/kothf/step-viewer/compare/v1.830.0...v1.831.0
 [1.830.0]: https://github.com/kothf/step-viewer/compare/v1.829.0...v1.830.0

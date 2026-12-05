@@ -46,6 +46,8 @@ export interface FlowHost {
   running(on: boolean): void;
   /** The progress line's text and how far the solve is, 0..1. */
   progress(text: string, done: number): void;
+  /** The surface temperatures (points in mm, °C) thermal study `id` found last; null = none yet (FR-FCPL-002). */
+  thermalSurface(id: string): { pos: Float32Array; t: Float32Array } | null;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -577,17 +579,20 @@ export class FlowUi {
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
     // the shape only: setting a material for a thermal study keeps the flow's results (and films taken from them) fresh
-    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? ""]), this.heatInput(fl) ?? 0]]);
+    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? ""]), this.heatInput(fl, true) ?? 0]]);
   }
 
   /** The heat part of a solve: the fluid's thermal properties, what comes in, what the walls do, buoyancy. Undefined = no temperature. */
-  private heatInput(fl: FlowSetup): RunHeat | undefined {
+  private heatInput(fl: FlowSetup, forKey = false): RunHeat | undefined {
     const h = fl.heat;
     if (!h?.on || fl.type === "tunnel") return undefined;
+    // walls from a thermal study: the key names the study (its temperatures change with every round of the two solved together)
+    const field = h.walls !== "thermal" ? null : forKey ? { kind: "thermal", from: h.from ?? "" } : h.from ? this.host.thermalSurface(h.from) : null;
+    if (h.walls === "thermal" && !field) throw new Error(`E-FL-NOTHERMAL: ${this.host.doc()?.studies?.find(x => x.id === h.from)?.name ?? ""}`);
     const hp = heatProps(fl.fluid), g = h.down ? [0, 1, 2].map(a => a === h.down!.axis ? 9.81 * h.down!.sign : 0) as [number, number, number] : undefined;
     return {
       cp: hp.cp, k: hp.k, inlet: h.inlet,
-      ...(h.walls === "temp" ? { walls: { kind: "temp" as const, T: h.value } } : h.walls === "power" ? { walls: { kind: "power" as const, P: h.value } } : h.walls === "flux" ? { walls: { kind: "flux" as const, q: h.value } } : {}),
+      ...(field ? { walls: (forKey ? field : { kind: "field" as const, ...field }) as RunHeat["walls"] } : h.walls === "temp" ? { walls: { kind: "temp" as const, T: h.value } } : h.walls === "power" ? { walls: { kind: "power" as const, P: h.value } } : h.walls === "flux" ? { walls: { kind: "flux" as const, q: h.value } } : {}),
       ...(g ? { beta: hp.beta, g } : {}),
     };
   }
@@ -638,6 +643,7 @@ export class FlowUi {
     if (code === "E-FL-NOFLUID") return this.tunnel() ? t("No room for the air: the tunnel holds nothing but the model. Give it more room around the model.") : t("No fluid region found: the model has no cavity behind these openings.");
     if (code === "E-FL-ANGLE") return t("The wind's angles do not fit this set-up: up to {n}° each, and no angle of attack over a ground.", { n: ANGLE_LIMIT });
     if (code === "E-FL-SYMMETRY") return t("The symmetry plane does not cut the model: the whole model lies on its other side. Pick another plane, or none.");
+    if (code.startsWith("E-FL-NOTHERMAL")) return t("Solve thermal study {name} first: the walls take the temperatures it finds. Its Solve runs both studies in turn.", { name: code.slice(16) });
     if (code === "E-FL-DIVERGED") return t("The solve did not settle: the numbers ran away. Try the next grid level, or check the conditions at the openings.");
     return t("The solve failed: {why}", { why: code });
   }
@@ -649,16 +655,37 @@ export class FlowUi {
     if (fl.type === "tunnel") { await this.solveTunnel(st.id, fl); return; }
     const why = this.notReady(), g = this.solver;
     if (why || !g) { toast(why || t("The fluid region is still being checked"), "warn"); return; }
+    await this.solveInternal(st, g);
+  }
+
+  /**
+   * FR-FCPL-002: solves internal flow study `id` for a thermal study that is solved together with it (the thermal
+   * study's Solve runs both in turn). Returns the error's text, "" when it solved.
+   */
+  async solveFor(id: string, lead: string): Promise<string> {
+    const st = (this.host.doc()?.studies ?? []).find(x => x.id === id), fl = st?.flow;
+    if (!st || !fl || fl.type === "tunnel") return t("The flow study is gone.");
+    const g = await this.geometry();
+    this.lead = lead;
+    try { await this.solveInternal(st, g, false); } finally { this.lead = ""; }
+    const e = this.error;
+    return this.result?.study === id && this.result.key === this.runKey(fl) ? "" : e?.text ?? t("Solve stopped.");
+  }
+  /** Put before the progress line while a thermal study runs this flow study in turn with itself. */
+  private lead = "";
+
+  private async solveInternal(st: Study, g: NonNullable<FlowUi["solver"]>, own = true) {
+    const fl = st.flow!;
     const lids: LidLoop[] = [];
-    for (const o of fl.openings) { const l = this.lidIn(g.soup, o.face, o.at); if (!l) { toast(t("An opening lost its place on the model: open it and click its hole again."), "warn"); return; } lids.push(l); }
+    for (const o of fl.openings) { const l = this.lidIn(g.soup, o.face, o.at); if (!l) { this.error = { key: this.runKey(fl), text: t("An opening lost its place on the model: open it and click its hole again.") }; if (own) toast(this.error.text, "warn"); return; } lids.push(l); }
     const key = this.runKey(fl);
     this.error = null; this.prog = null; this.want = null;
     this.solving = true;
     this.host.running(true);
-    this.host.progress(this.progressText(null), 0);
+    this.host.progress(this.lead + this.progressText(null), 0);
     try {
       const r = await this.client.solve({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: openingCurve(o) } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl) },
-        p => { this.prog = p; this.host.progress(this.progressText(p), p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02); });
+        p => { this.prog = p; this.host.progress(this.lead + this.progressText(p), p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02); });
       if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
       this.result = { key, study: st.id, r, tun: null, threads: this.client.threads, lids, sol: this.client.solved };
       this.plots = null; this.plot.on = true;
@@ -1232,15 +1259,17 @@ export class FlowUi {
   private heatHtml(fl: FlowSetup, lib: boolean, busy: string): string {
     const h = fl.heat, head = `<div class="sim-sec sim-fheat"><h4>${esc(t("Heat"))}</h4><label class="chk" title="${esc(t("The flow carries heat from warm walls to the openings it leaves through"))}"><input type="checkbox" data-k="fheat"${h?.on ? " checked" : ""}${busy} />${esc(t("Solve the temperature too"))}</label>`;
     if (!h?.on) return head + `</div>`;
-    const hp = heatProps(fl.fluid), unit = h.walls === "temp" ? "°C" : h.walls === "power" ? "W" : "W/m²";
+    const hp = heatProps(fl.fluid), unit = h.walls === "temp" ? "°C" : h.walls === "power" ? "W" : "W/m²", thermals = (this.host.doc()?.studies ?? []).filter(x => x.kind === "thermal");
     const wopt = (v: WallHeat, label: string) => `<option value="${v}"${h.walls === v ? " selected" : ""}>${esc(t(label))}</option>`;
     const down = h.down ? dirLabel(h.down) : "";
     const prop = (k: "fcp" | "fk", label: string, v: number, u: string) => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}"${this.fv(k, num(v, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">${u}</span></span></label>${this.fm(k)}`;
     return head
       + `<label class="pm-field" title="${esc(t("Temperature of the fluid at the openings it enters through, and of everything before the flow starts"))}"><span>${esc(t("Comes in at"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fheatin"${this.fv("fheatin", num(h.inlet, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">°C</span></span></label>${this.fm("fheatin")}`
-      + `<label class="pm-field"><span>${esc(t("Walls"))}</span><select data-k="fwalls" aria-describedby="sim-fwalls-help"${busy}>${wopt("none", "Insulated")}${wopt("temp", "Set temperature")}${wopt("power", "Heat, total")}${wopt("flux", "Heat per area")}</select></label>`
-      + (h.walls === "none" ? "" : `<label class="pm-field"><span>${esc(t(h.walls === "temp" ? "Temperature" : "Heat"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fwallv"${this.fv("fwallv", num(h.value, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">${unit}</span></span></label>${this.fm("fwallv")}`)
-      + `<p class="sim-note muted" id="sim-fwalls-help">${esc(t("The same on every wall of the fluid region."))}</p>`
+      + `<label class="pm-field"><span>${esc(t("Walls"))}</span><select data-k="fwalls" aria-describedby="sim-fwalls-help"${busy}>${wopt("none", "Insulated")}${wopt("temp", "Set temperature")}${wopt("power", "Heat, total")}${wopt("flux", "Heat per area")}${thermals.length || h.walls === "thermal" ? wopt("thermal", "From a thermal study") : ""}</select></label>`
+      + (h.walls === "thermal" ? `<label class="pm-field"><span>${esc(t("Thermal study"))}</span><select data-k="fwfrom"${busy}>${thermals.map(x => `<option value="${esc(x.id)}"${x.id === h.from ? " selected" : ""} translate="no">${esc(x.name)}</option>`).join("")}${thermals.some(x => x.id === h.from) ? "" : `<option value="" selected>${esc(t("Pick a thermal study"))}</option>`}</select></label>`
+        + `<p class="sim-note muted" id="sim-fwalls-help" data-v="fwfromhelp">${esc(t("Each wall at the temperature that study finds for it. Give its convection the film from this flow study: its Solve then runs both in turn until the temperatures settle."))}</p>`
+      : h.walls === "none" ? "" : `<label class="pm-field"><span>${esc(t(h.walls === "temp" ? "Temperature" : "Heat"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fwallv"${this.fv("fwallv", num(h.value, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">${unit}</span></span></label>${this.fm("fwallv")}`)
+      + (h.walls === "thermal" ? "" : `<p class="sim-note muted" id="sim-fwalls-help">${esc(t("The same on every wall of the fluid region."))}</p>`)
       + `<label class="pm-field" title="${esc(t("With gravity the warm fluid rises: pick the way things fall"))}"><span>${esc(t("Gravity"))}</span><select data-k="fdown"${busy}><option value=""${down ? "" : " selected"}>${esc(t("Not counted"))}</option>${ALL_DIRS.map(d => `<option value="${dirLabel(d)}"${dirLabel(d) === down ? " selected" : ""}>${esc(t("Pulls along {d}", { d: dirLabel(d) }))}</option>`).join("")}</select></label>`
       + (lib ? `<dl class="sim-kv"><dt>${esc(t("Specific heat"))}</dt><dd data-v="fcp">${num(hp.cp)} J/(kg·K)</dd><dt>${esc(t("Thermal conductivity"))}</dt><dd data-v="fk">${num(hp.k)} W/(m·K)</dd></dl>`
         : prop("fcp", t("Specific heat"), hp.cp, "J/(kg·K)") + prop("fk", t("Thermal conductivity"), hp.k, "W/(m·K)"))
@@ -1465,7 +1494,7 @@ export class FlowUi {
       queueMicrotask(() => this.treeShown());
       return true;
     }
-    if (k === "fheat" || k === "fheatin" || k === "fwalls" || k === "fwallv" || k === "fdown" || k === "fcp" || k === "fk") {
+    if (k === "fheat" || k === "fheatin" || k === "fwalls" || k === "fwfrom" || k === "fwallv" || k === "fdown" || k === "fcp" || k === "fk") {
       const heat = (fn: (h: FlowHeatSetup) => void) => set(t("Heat"), f => { f.heat ??= { ...DEFAULT_HEAT, on: false }; fn(f.heat); });
       const keep = () => { this.unbad(k); this.refocus = `#sim-tree [data-k="${k}"]`; queueMicrotask(() => this.treeShown()); };
       if (k === "fheat") { const on = (el as HTMLInputElement).checked; this.refocus = '#sim-tree [data-k="fheat"]'; heat(h => { h.on = on; }); if (on && this.plot.kind !== "t") this.plot.kind = "t"; }
@@ -1474,9 +1503,13 @@ export class FlowUi {
         if (v === null) return this.refuse(el, k, t("Type a temperature in °C, like 20. With a unit if you like: 68 F, 293 K."));
         keep(); heat(h => { h.inlet = v; });
       } else if (k === "fwalls") {
-        const w: WallHeat = el.value === "temp" || el.value === "power" || el.value === "flux" ? el.value : "none";
+        const w: WallHeat = el.value === "temp" || el.value === "power" || el.value === "flux" || el.value === "thermal" ? el.value : "none";
         this.bads.delete("fwallv"); this.refocus = '#sim-tree [data-k="fwalls"]';
-        heat(h => { if (h.walls !== w) { h.walls = w; h.value = WALL_HEAT_DEFAULT[w]; } });
+        const first = (this.host.doc()?.studies ?? []).find(x => x.kind === "thermal")?.id;
+        heat(h => { if (h.walls !== w) { h.walls = w; h.value = WALL_HEAT_DEFAULT[w]; if (w === "thermal" && first) h.from ??= first; } });
+      } else if (k === "fwfrom") {
+        const id = el.value; this.refocus = '#sim-tree [data-k="fwfrom"]';
+        if (id) heat(h => { h.from = id; });
       } else if (k === "fwallv") {
         const w = fl.heat?.walls ?? "none", v = w === "temp" ? parseTemp(el.value) : parsePower(el.value, w === "flux");
         if (v === null) return this.refuse(el, k, t(w === "temp" ? "Type a temperature in °C, like 60. With a unit if you like: 140 F, 333 K." : w === "power" ? "Type the heat in watts, like 10. Below 0 the walls take heat away." : "Type the heat in W/m², like 500. Below 0 the walls take heat away."));
