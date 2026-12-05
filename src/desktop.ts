@@ -11,6 +11,7 @@ const internals = () => (window as unknown as { __TAURI_INTERNALS__?: { invoke: 
 
 export function isDesktop(): boolean { return typeof window !== "undefined" && !!internals(); }
 
+export const desktopCall = <T>(cmd: string, args?: unknown) => call<T>(cmd, args);
 const call = <T>(cmd: string, args?: unknown, opts?: { headers?: Record<string, string> }) => internals()!.invoke(cmd, args, opts) as Promise<T>;
 
 const dirOf = (p: string) => { const i = p.lastIndexOf("/"); return i > 0 ? p.slice(0, i) : "/"; };
@@ -225,6 +226,21 @@ export function installDesktop(open: (files: File[]) => void) {
     if (this.hasAttribute("download") && /^(blob|data):/.test(this.href)) { void saveDownload(this.href, this.download || "download"); return; }
     click.call(this);
   };
+  // window.close() (File ▸ Exit) closes the app window; links to web pages open in the system's browser
+  w.close = () => { void call("quit"); };
+  const winOpen = window.open.bind(window);
+  w.open = (u?: string | URL, ...rest: string[]) => {
+    const url = String(u ?? "");
+    if (!/^(https?|mailto):/.test(url)) return winOpen(u, ...rest);
+    void call("open_url", { url }).catch(() => toast(tr("Could not open {url}", { url }), true));
+    return null;
+  };
+  document.addEventListener("click", e => {
+    const a = (e.target as HTMLElement).closest?.<HTMLAnchorElement>("a[href]");
+    if (!a || a.hasAttribute("download") || !/^(https?|mailto):/.test(a.href)) return;
+    e.preventDefault();
+    void call("open_url", { url: a.href }).catch(() => toast(tr("Could not open {url}", { url: a.href }), true));
+  });
   // a second launch (double-click on another file) hands its paths here; files of this launch are asked for once
   w.__mcDesktopOpen = (paths: string[]) => { void filesAt(paths).then(fs => { if (fs.length) open(fs); }); };
   void call<string[]>("launch_files").then(paths => { if (paths.length) (w.__mcDesktopOpen as (p: string[]) => void)(paths); }).catch(() => {});

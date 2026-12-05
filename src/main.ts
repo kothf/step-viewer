@@ -93,6 +93,7 @@ import type { AsmDoc } from "./asm/types";
 import { bindValueDrops, dragValue } from "./valueDrop";
 import { bindLongPress } from "./longPress";
 import { handleOf, installDesktop, isDesktop, pickFiles } from "./desktop";
+import { installDesktopMenu } from "./desktopMenu";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const $$ = <T extends HTMLElement = HTMLElement>(sel: string) => [...document.querySelectorAll(sel)] as T[];
@@ -4345,6 +4346,11 @@ const fileMenu = new FileMenu({
     else if (fileMenuLive() === "part") modeller.editProps();
     else showPropsWindow();
   },
+});
+installDesktopMenu({
+  fileItems: () => fileMenu.items(),
+  recent: async () => (await recentList()).map(r => r.name),
+  runFile: id => void fileMenu.run(id),
 });
 $("#file-btn").addEventListener("click", e => fileMenu.toggle(e.currentTarget as HTMLElement));
 
