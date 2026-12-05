@@ -19,7 +19,7 @@ export const FLUIDS: readonly FluidRef[] = [
 ];
 
 /** `flow` = volume flow m³/s, `velocity` = mean speed square to the opening m/s, `pressure` = static gauge pressure Pa. */
-export type OpeningType = "flow" | "velocity" | "pressure";
+export type OpeningType = "flow" | "velocity" | "pressure" | "fan" | "vent";
 
 /**
  * An opening of the fluid region: a flat lid over a hole of the model (FR-FSTU-010) with the flow condition on it.
@@ -29,14 +29,17 @@ export interface FlowOpening {
   id: string;
   name: string;
   type: OpeningType;
-  /** `flow` and `velocity`: the fluid leaves the model here (absent = it enters). */
+  /** `flow`, `velocity` and `fan`: the fluid leaves the model here (absent = it enters). */
   out?: boolean;
   face: string;
   at: [number, number, number];
-  /** In SI units (m³/s, m/s, Pa). */
+  /** In SI units (m³/s, m/s, Pa). A fan: its highest pressure (at no flow), Pa. A vent: its loss coefficient K. */
   value: number;
   /** The value as it was typed ("2 L/min"), shown again in the panel. */
   text?: string;
+  /** A fan: its free flow (at no pressure), m³/s, and that as typed. */
+  flow?: number;
+  flowText?: string;
 }
 
 /** A wind tunnel study's set-up (FL2, FR-FTUN-001..005): the wind, the ground, the room around the model, the reference values. */
@@ -266,28 +269,53 @@ export function formatArea(a: number): string { return a < 1e-4 ? `${round(a * 1
 export function formatLength(l: number): string { return l < 1 ? `${round(l * 1e3, 3)} mm` : `${round(l, 3)} m`; }
 
 /** The panel's kinds of opening: the type with its direction. */
-export type OpeningKind = "inflow" | "invel" | "pressure" | "outflow" | "outvel";
-export const OPENING_KINDS: readonly OpeningKind[] = ["inflow", "invel", "pressure", "outflow", "outvel"];
+export type OpeningKind = "inflow" | "invel" | "pressure" | "outflow" | "outvel" | "fanin" | "fanout" | "vent";
+export const OPENING_KINDS: readonly OpeningKind[] = ["inflow", "invel", "pressure", "outflow", "outvel", "fanin", "fanout", "vent"];
 export const OPENING_LABEL: Record<OpeningKind, string> = {
   inflow: "Inlet flow rate", invel: "Inlet velocity", pressure: "Pressure opening", outflow: "Outlet flow rate", outvel: "Outlet velocity",
+  fanin: "Fan blowing in", fanout: "Fan drawing out", vent: "Vent or grille",
 };
 export const kindOf = (o: Pick<FlowOpening, "type" | "out">): OpeningKind =>
-  o.type === "pressure" ? "pressure" : o.type === "flow" ? (o.out ? "outflow" : "inflow") : o.out ? "outvel" : "invel";
+  o.type === "pressure" ? "pressure" : o.type === "vent" ? "vent" : o.type === "fan" ? (o.out ? "fanout" : "fanin") : o.type === "flow" ? (o.out ? "outflow" : "inflow") : o.out ? "outvel" : "invel";
 export function setKind(o: FlowOpening, k: OpeningKind) {
-  o.type = k === "pressure" ? "pressure" : k === "inflow" || k === "outflow" ? "flow" : "velocity";
-  if (k === "outflow" || k === "outvel") o.out = true; else delete o.out;
+  o.type = k === "pressure" ? "pressure" : k === "vent" ? "vent" : k === "fanin" || k === "fanout" ? "fan" : k === "inflow" || k === "outflow" ? "flow" : "velocity";
+  if (k === "outflow" || k === "outvel" || k === "fanout") o.out = true; else delete o.out;
+  if (o.type !== "fan") { delete o.flow; delete o.flowText; }
+}
+/** The fluid comes in here by the opening's own setting (a flow rate, a velocity, a fan blowing in). */
+export const drivesIn = (o: Pick<FlowOpening, "type" | "out">) => !o.out && (o.type === "flow" || o.type === "velocity" || o.type === "fan");
+/** An opening whose flow the solve finds: a pressure, a fan or a vent. */
+export const pressureLike = (t: OpeningType) => t === "pressure" || t === "fan" || t === "vent";
+
+/**
+ * Loss coefficient of a thin perforated plate or grille on the speed through the whole opening, from the share of
+ * it that is open (Idelchik's thin plate): K = (0.707·√(1 − f) + 1 − f)² / f².
+ */
+export const plateLoss = (free: number) => { const f = Math.max(0.02, Math.min(1, free)); return (0.707 * Math.sqrt(1 - f) + 1 - f) ** 2 / (f * f); };
+/** A vent as typed: the open share in per cent ("50", "50 %") or the loss coefficient itself ("K 4", "K=2.5"). Null when it is neither. */
+export function parseVent(text: string): number | null {
+  const num = "((?:\\d+[.,]?\\d*|[.,]\\d+))";
+  const k = new RegExp(`^\\s*[kKкК]\\s*=?\\s*${num}\\s*$`).exec(text);
+  if (k) { const v = Number(k[1].replace(",", ".")); return Number.isFinite(v) && v >= 0 ? v : null; }
+  const m = new RegExp(`^\\s*${num}\\s*%?\\s*$`).exec(text);
+  if (!m) return null;
+  const f = Number(m[1].replace(",", "."));
+  return f > 0 && f <= 100 ? plateLoss(f / 100) : null;
 }
 
 /** Units a value may be typed in, each as its size in the SI unit; the first is the one shown. */
+const PRESSURE_UNITS: [string, number][] = [["Pa", 1], ["kPa", 1e3], ["MPa", 1e6], ["bar", 1e5], ["mbar", 100], ["psi", 6894.757], ["mmH2O", 9.80665], ["inH2O", 249.0889]];
 const UNITS: Record<OpeningType, [string, number][]> = {
   flow: [["L/min", 1e-3 / 60], ["l/min", 1e-3 / 60], ["L/s", 1e-3], ["l/s", 1e-3], ["m³/h", 1 / 3600], ["m3/h", 1 / 3600], ["m³/s", 1], ["m3/s", 1], ["mL/min", 1e-6 / 60], ["ml/min", 1e-6 / 60], ["CFM", 4.719474e-4], ["cfm", 4.719474e-4], ["GPM", 6.30902e-5], ["gpm", 6.30902e-5]],
   velocity: [["m/s", 1], ["mm/s", 1e-3], ["cm/s", 1e-2], ["km/h", 1 / 3.6], ["ft/s", 0.3048], ["mph", 0.44704]],
   pressure: [["Pa", 1], ["kPa", 1e3], ["MPa", 1e6], ["bar", 1e5], ["mbar", 100], ["psi", 6894.757], ["mmH2O", 9.80665], ["inH2O", 249.0889]],
+  fan: PRESSURE_UNITS, vent: PRESSURE_UNITS,
 };
 export const unitOf = (t: OpeningType) => UNITS[t][0][0];
 
 /** Reads a typed value ("2 L/min", "0,5", "1.2 bar") in SI units; null when it is not a number with a known unit. */
 export function parseOpeningValue(text: string, type: OpeningType): number | null {
+  if (type === "vent") return parseVent(text);
   const m = /^\s*([-+]?(?:\d+[.,]?\d*|[.,]\d+)(?:[eE][-+]?\d+)?)\s*(.*?)\s*$/.exec(text);
   if (!m) return null;
   const v = Number(m[1].replace(",", "."));
@@ -301,17 +329,24 @@ const round = (v: number, digits = 4) => (v === 0 ? "0" : String(Number(v.toPrec
 
 /** A value in the type's first unit, with the unit. */
 export function formatOpeningValue(v: number, type: OpeningType): string {
+  if (type === "vent") return `K ${round(v, 3)}`;
   const [u, k] = UNITS[type][0];
   return `${round(v / k)} ${u}`;
 }
 
 /** What the panel's value field shows: the text as typed, else the value in the first unit. */
-export const shownOpening = (o: FlowOpening) => o.text ?? (o.type !== "pressure" && !(o.value > 0) ? "" : formatOpeningValue(o.value, o.type));
+export const shownOpening = (o: FlowOpening) => o.text ?? (o.type === "vent" ? formatOpeningValue(o.value, "vent") : o.type !== "pressure" && !(o.value > 0) ? "" : formatOpeningValue(o.value, o.type));
+/** A fan's free flow as the panel shows it. */
+export const shownFanFlow = (o: FlowOpening) => o.flowText ?? (o.flow && o.flow > 0 ? formatOpeningValue(o.flow, "flow") : "");
+/** The new vent: half of it open. */
+export const DEFAULT_VENT = { value: plateLoss(0.5), text: "50 %" };
 
 /** The line of an opening in the tree: "in, 2 L/min", "open to atmosphere (0 Pa)". Parts: English keys for `t()` and the value. */
 export function openingSummary(o: FlowOpening): { key: string; value: string } {
   const value = o.text ?? formatOpeningValue(o.value, o.type);
   if (o.type === "pressure") return o.value === 0 ? { key: "open to atmosphere (0 Pa)", value: "" } : { key: "pressure {v}", value };
+  if (o.type === "vent") return { key: o.text && !/^\s*[kKкК]/.test(o.text) ? "vent, {v} open" : "vent, {v}", value };
+  if (o.type === "fan") return { key: o.out ? "fan out, {v}" : "fan in, {v}", value: [value, shownFanFlow(o)].filter(Boolean).join(", ") };
   return { key: o.out ? "out, {v}" : "in, {v}", value };
 }
 
@@ -329,7 +364,7 @@ export function nextOpening(list: readonly FlowOpening[]): { id: string; n: numb
  */
 export function defaultKind(list: readonly FlowOpening[], want?: OpeningKind): OpeningKind {
   if (want) return want;
-  return list.some(o => o.type !== "pressure" && !o.out) ? "pressure" : "inflow";
+  return list.some(drivesIn) ? "pressure" : "inflow";
 }
 
 export interface FlowProblemNote { code: "E-FL-OPENINGS" | "E-FL-BALANCE" | "E-FL-VALUE"; /** English text for `t()`. */ text: string; params?: Record<string, string>; /** The opening it is about. */ id?: string }
@@ -339,12 +374,13 @@ export interface FlowProblemNote { code: "E-FL-OPENINGS" | "E-FL-BALANCE" | "E-F
  * (or flow rates that balance), a size on every inlet. Null when they are fine.
  */
 export function openingsProblem(list: readonly FlowOpening[], areaOf: (o: FlowOpening) => number | null = () => null): FlowProblemNote | null {
-  const fixedIn = list.filter(o => o.type !== "pressure" && !o.out), fixedOut = list.filter(o => o.type !== "pressure" && o.out), press = list.filter(o => o.type === "pressure");
+  const fixedIn = list.filter(o => !pressureLike(o.type) && !o.out), fixedOut = list.filter(o => !pressureLike(o.type) && o.out), press = list.filter(o => pressureLike(o.type));
   for (const o of [...fixedIn, ...fixedOut]) if (!(o.value > 0)) return { code: "E-FL-VALUE", text: "Type the size of the flow at {name}.", params: { name: o.name }, id: o.id };
+  for (const o of list) if (o.type === "fan" && !(o.value > 0 && o.flow && o.flow > 0)) return { code: "E-FL-VALUE", text: "Type the highest pressure and the free flow of the fan at {name}.", params: { name: o.name }, id: o.id };
   if (list.length < 2) return { code: "E-FL-OPENINGS", text: list.length ? "The flow needs a way in and a way out: add a second opening." : "The flow needs a way in and a way out: click the openings on the model." };
   if (!fixedIn.length && !fixedOut.length) {
     // pressure openings only: the flow runs from the higher pressure to the lower
-    if (new Set(press.map(o => o.value)).size < 2) return { code: "E-FL-OPENINGS", text: "Nothing drives the flow: give one opening a flow rate, a velocity or a higher pressure." };
+    if (!press.some(o => o.type === "fan") && new Set(press.map(o => o.type === "vent" ? 0 : o.value)).size < 2) return { code: "E-FL-OPENINGS", text: "Nothing drives the flow: give one opening a flow rate, a velocity, a fan or a higher pressure." };
     return null;
   }
   if (press.length) return null;

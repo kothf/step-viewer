@@ -18,7 +18,7 @@ import type { FlowProgress, FlowRunResult, RunHeat } from "./run";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
 import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
-import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, unitOf, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
+import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, parseOpeningValue, setKind, shownOpening, shownFanFlow, drivesIn, DEFAULT_VENT, unitOf, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind } from "./study";
 
 export interface FlowHost {
   viewer: Viewer;
@@ -82,7 +82,7 @@ type Check =
 export class FlowUi {
   private client = new FlowClient();
   private marks = new THREE.Group();
-  private edit: { draft: FlowOpening; isNew: boolean; bad?: string; /** a refused value, as typed */ typed?: string } | null = null;
+  private edit: { draft: FlowOpening; isNew: boolean; bad?: string; /** a refused value, as typed */ typed?: string; /** the same for a fan's free flow */ bad2?: string; typed2?: string } | null = null;
   /** The lid under the pointer, with where it was found. */
   private hover: { lid: LidLoop; face: string; at: [number, number, number] } | null = null;
   /** The kind the next clicked opening becomes (a bar command), until it is made or Esc. */
@@ -374,6 +374,7 @@ export class FlowUi {
     const { id, n } = nextOpening(fl.openings), kind = defaultKind(fl.openings, this.want ?? undefined);
     const draft: FlowOpening = { id, name: "", type: "flow", face: h.face, at: h.at, value: 0 };
     setKind(draft, kind);
+    if (draft.type === "vent") Object.assign(draft, DEFAULT_VENT);
     draft.name = this.nameFor(draft, n);
     this.want = null;
     this.edit = { draft, isNew: true };
@@ -383,7 +384,7 @@ export class FlowUi {
     return true;
   }
 
-  private nameFor(o: FlowOpening, n: number) { return `${t(o.type === "pressure" ? "Outlet" : o.out ? "Outlet" : "Inlet")} ${n}`; }
+  private nameFor(o: FlowOpening, n: number) { return `${t(o.type === "fan" ? "Fan" : o.type === "vent" ? "Grille" : o.type === "pressure" || o.out ? "Outlet" : "Inlet")} ${n}`; }
 
   private open(o: FlowOpening) {
     this.edit = { draft: { ...o, at: [...o.at] as [number, number, number] }, isNew: false };
@@ -393,8 +394,8 @@ export class FlowUi {
     this.focusValue();
   }
 
-  private focusValue() {
-    const el = document.querySelector<HTMLInputElement>('#sim-pm input[data-k="oval"]');
+  private focusValue(k = "oval") {
+    const el = document.querySelector<HTMLInputElement>(`#sim-pm input[data-k="${k}"]`);
     if (el) { el.focus(); el.select(); }
   }
 
@@ -459,8 +460,12 @@ export class FlowUi {
     const d = e.draft;
     // a refused value is still in the field: it is not passed over for the value before it
     if (e.typed != null) { this.host.render(); this.focusValue(); return; }
+    if (e.typed2 != null) { this.host.render(); this.focusValue("ofan"); return; }
     if (!this.lidShown(d)) { e.bad = t("Click the opening on the model first."); this.host.render(); return; }
-    if (d.type !== "pressure" && !(d.value > 0)) {
+    if (d.type === "fan") {
+      if (!(d.value > 0)) { e.bad = t("Type the fan's highest pressure, above 0: the static pressure at no flow from its data sheet, for example 40 Pa."); this.host.render(); this.focusValue(); return; }
+      if (!(d.flow && d.flow > 0)) { e.bad2 = t("Type the fan's free flow, above 0: the flow at no pressure from its data sheet, for example 60 m³/h."); this.host.render(); this.focusValue("ofan"); return; }
+    } else if (d.type !== "pressure" && d.type !== "vent" && !(d.value > 0)) {
       e.bad = t(d.type === "flow" ? "Type a flow rate above 0, for example 2 L/min." : "Type a velocity above 0, for example 1.5 m/s.");
       this.host.render(); this.focusValue();
       return;
@@ -568,7 +573,7 @@ export class FlowUi {
   /** What a solve depends on: the model, the fluid, the openings with their conditions, the grid level. */
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
-    return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value]), this.heatInput(fl) ?? 0]]);
+    return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0]), this.heatInput(fl) ?? 0]]);
   }
 
   /** The heat part of a solve: the fluid's thermal properties, what comes in, what the walls do, buoyancy. Undefined = no temperature. */
@@ -648,7 +653,7 @@ export class FlowUi {
     this.host.running(true);
     this.host.progress(this.progressText(null), 0);
     try {
-      const r = await this.client.solve({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => ({ type: o.type, out: o.out, value: o.value })), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl) },
+      const r = await this.client.solve({ tris: g.soup.tris, lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: [[0, o.value], [o.flow ?? 0, 0]] as [number, number][] } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl) },
         p => { this.prog = p; this.host.progress(this.progressText(p), p.stage === "solve" ? 0.05 + 0.95 * p.done : 0.02); });
       if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
       this.result = { key, study: st.id, r, tun: null, threads: this.client.threads, lids, sol: this.client.solved };
@@ -1016,7 +1021,7 @@ export class FlowUi {
       + `</dl>`;
     const temp = !!r.heat;
     html += `<table class="sim-flowtable${stale ? " stale" : ""}" aria-label="${esc(t("Flow at the openings"))}"><thead><tr><th>${esc(t("Opening"))}</th><th>${esc(t("Flow rate"))}</th>${temp ? "" : `<th>${esc(t("Speed"))}</th>`}<th>${esc(t("Pressure"))}</th>${temp ? `<th>${esc(t("Temperature"))}</th>` : ""}</tr></thead><tbody>`
-      + fl.openings.map((o, i) => { const x = r.openings[i]; return x ? `<tr data-fo="${o.id}"><th scope="row" translate="no">${esc(o.name)}</th><td data-v="foq"${temp ? ` title="${esc(t("Mean speed {v} m/s", { v: num(x.v, 3) }))}"` : ""}>${esc(t(x.q >= 0 ? "{v} in" : "{v} out", { v: flow(x.q) }))}</td>${temp ? "" : `<td data-v="fov">${num(x.v, 3)} m/s</td>`}<td data-v="fop">${esc(pressure(x.p))}</td>${temp ? `<td data-v="fot">${x.t === undefined ? "" : `${num(x.t, 3)} °C`}</td>` : ""}</tr>` : ""; }).join("")
+      + fl.openings.map((o, i) => { const x = r.openings[i]; return x ? `<tr data-fo="${o.id}"><th scope="row" translate="no">${esc(o.name)}</th><td data-v="foq"${temp ? ` title="${esc(t("Mean speed {v} m/s", { v: num(x.v, 3) }))}"` : ""}>${esc(t(x.q >= 0 ? "{v} in" : "{v} out", { v: flow(x.q) }))}</td>${temp ? "" : `<td data-v="fov">${num(x.v, 3)} m/s</td>`}<td data-v="fop"${x.jump === undefined ? "" : ` title="${esc(t("Mean pressure just inside the opening {p}; outside it 0 Pa", { p: pressure(x.p) }))}"`}>${esc(x.jump === undefined ? pressure(x.p) : t(o.type === "fan" ? "fan adds {p}" : "vent takes {p}", { p: pressure(x.jump) }))}</td>${temp ? `<td data-v="fot">${x.t === undefined ? "" : `${num(x.t, 3)} °C`}</td>` : ""}</tr>` : ""; }).join("")
       + `</tbody></table>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
     return html + again(stale);
@@ -1127,7 +1132,9 @@ export class FlowUi {
     return study
       + sep + group(t("Openings"), o("inflow", "Inlet flow rate", "An opening the fluid enters through, by flow rate (L/min, m³/h). Then click the hole on the model.")
         + o("invel", "Inlet velocity", "An opening the fluid enters through, by mean speed (m/s). Then click the hole on the model.")
-        + o("pressure", "Outlet", "An opening at a pressure: open to the atmosphere by default (0 Pa). Then click the hole on the model."))
+        + o("pressure", "Outlet", "An opening at a pressure: open to the atmosphere by default (0 Pa). Then click the hole on the model.")
+        + o("fanin", "Fan", "A fan in an opening, by the two numbers of its data sheet: highest pressure and free flow. Then click the hole on the model.")
+        + o("vent", "Grille", "A vent or grille open to the air around: the flow through it loses pressure by how much of it is open. Then click the hole on the model."))
       + sep + group(t("Region"), btn("region", t("Show region"), t("Show the fluid region the openings close"), { dis: dis || !this.closed(), why: why || (this.closed() ? "" : t("The fluid region is not closed yet")), on: this.showRegion && this.closed() }))
       + sep + solved;
   }
@@ -1184,7 +1191,7 @@ export class FlowUi {
       const s = openingSummary(o), bad = gone.has(o.id) || !this.lidShown(o), l = this.lidShown(o);
       const meta = [t(s.key, { v: s.value }), l ? (lidRound(l) ? `Ø ${num(2 * l.r, 3)} mm` : `${num(l.area, 3)} mm²`) : ""].filter(Boolean).join(" · ");
       return `<li class="sim-row${bad ? " bad" : ""}${this.edit?.draft.id === o.id ? " cur" : ""}" data-id="${o.id}">`
-        + `<button class="sim-name" data-a="oedit" translate="no" title="${esc(t("Edit {name}", { name: o.name }))}" aria-label="${esc(t("Edit {name}", { name: o.name }))}"><i class="sim-dot ${o.type !== "pressure" && !o.out ? "fin" : "fout"}" aria-hidden="true"></i><span>${esc(o.name)}</span></button>`
+        + `<button class="sim-name" data-a="oedit" translate="no" title="${esc(t("Edit {name}", { name: o.name }))}" aria-label="${esc(t("Edit {name}", { name: o.name }))}"><i class="sim-dot ${drivesIn(o) ? "fin" : "fout"}" aria-hidden="true"></i><span>${esc(o.name)}</span></button>`
         + `<span class="sim-meta">${esc(meta)}</span>`
         + `<button class="sim-ib" data-a="odel" title="${esc(t("Delete {name}", { name: o.name }))}" aria-label="${esc(t("Delete {name}", { name: o.name }))}"${busy}>×</button>`
         + (bad ? `<p class="sim-prob">${esc(t("Its hole is gone from the model."))} <button class="sim-link" data-a="oedit">${esc(t("Pick again"))}</button></p>` : "")
@@ -1477,16 +1484,25 @@ export class FlowUi {
     if (!e) return;
     const d = e.draft, kind = kindOf(d), lid = this.lidShown(d);
     const shown = e.typed ?? shownOpening(d), bare = /^[-+\d.,eE\s]*$/.test(shown);
-    const label = d.type === "flow" ? t("Flow rate") : d.type === "velocity" ? t("Velocity") : t("Pressure");
+    const label = d.type === "flow" ? t("Flow rate") : d.type === "velocity" ? t("Velocity") : d.type === "fan" ? t("Highest pressure") : d.type === "vent" ? t("Open area") : t("Pressure");
     const range = d.type === "flow" ? t("With a unit if you like: 2 L/min, 0.5 m³/h, 10 CFM") : d.type === "velocity" ? t("Liquids usually 0.1 to 20 m/s, air 1 to 60 m/s. With a unit if you like: 30 km/h")
+      : d.type === "fan" ? t("The static pressure at no flow, from the fan's data sheet. With a unit if you like: 40 Pa, 4 mmH2O")
+      : d.type === "vent" ? t("How much of the opening is open, in per cent: a perforated plate 30 to 60, a wire grille about 80. Or the loss coefficient itself: K 4")
       : t("Gauge pressure: 0 = open to the atmosphere. With a unit if you like: 2 kPa, 0.1 bar");
+    const shown2 = e.typed2 ?? shownFanFlow(d), bare2 = /^[-+\d.,eE\s]*$/.test(shown2), range2 = t("The flow at no pressure, from the fan's data sheet. With a unit if you like: 60 m³/h, 35 CFM");
+    const unit = d.type === "vent" ? (/^[\s\d.,]*$/.test(shown) ? "%" : "") : bare ? unitOf(d.type) : "";
+    const fan = d.type !== "fan" ? "" : `<label class="pm-field"><span>${esc(t("Free flow"))}</span><span class="pm-in"><input type="text" data-k="ofan" value="${esc(shown2)}" title="${esc(range2)}" spellcheck="false" translate="no"${e.bad2 ? ` aria-invalid="true" aria-describedby="sim-ofan-err"` : ""} />${bare2 ? `<span class="muted">${esc(unitOf("flow"))}</span>` : ""}</span></label>`
+      + (e.bad2 ? `<p class="sim-prob" id="sim-ofan-err" data-v="ofanbad" role="alert">${esc(e.bad2)}</p>` : `<p class="sim-note muted">${esc(range2)}</p>`)
+      + `<p class="sim-note muted" data-v="ofannote">${esc(t("Between the two numbers the fan's pressure is taken to fall in a straight line. The flow found is where that line meets what the model resists with."))}</p>`;
+    const vent = d.type !== "vent" ? "" : `<p class="sim-note muted" data-v="oventk">${esc(t("Loss coefficient K = {k}: the flow loses K times its dynamic pressure, counted on the whole opening", { k: num(d.value, 3) }))}</p>`;
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Opening"))}</h3><span class="pm-okc"><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="name" value="${esc(d.name)}" spellcheck="false" translate="no" /></label>`
       + `<fieldset class="pm-group"><legend>${esc(t("Where"))}</legend><div class="pm-box focus sim-faces" data-v="olid">${lid ? esc(lidRound(lid) ? t("Round hole Ø {d} mm", { d: num(2 * lid.r, 3) }) : t("Hole of {a} mm²", { a: num(lid.area, 3) })) : esc(t("Click a hole on the model"))}</div><p class="sim-note muted">${esc(t("Click another hole to move it."))}</p></fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(t("Condition"))}</legend>`
       + `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="okind">${OPENING_KINDS.map(k => `<option value="${k}"${k === kind ? " selected" : ""}>${esc(t(k === "pressure" ? "Outlet: open to a pressure" : OPENING_LABEL[k]))}</option>`).join("")}</select></label>`
-      + `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" data-k="oval" value="${esc(shown)}" title="${esc(range)}" spellcheck="false" translate="no"${e.bad ? ` aria-invalid="true" aria-describedby="sim-oval-err"` : ""} />${bare ? `<span class="muted">${esc(unitOf(d.type))}</span>` : ""}</span></label>`
+      + `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" data-k="oval" value="${esc(shown)}" title="${esc(range)}" spellcheck="false" translate="no"${e.bad ? ` aria-invalid="true" aria-describedby="sim-oval-err"` : ""} />${unit ? `<span class="muted">${esc(unit)}</span>` : ""}</span></label>`
       + (e.bad ? `<p class="sim-prob" id="sim-oval-err" data-v="ovalbad" role="alert">${esc(e.bad)}</p>` : `<p class="sim-note muted">${esc(range)}</p>`)
+      + fan + vent
       + `</fieldset>`;
   }
 
@@ -1503,16 +1519,20 @@ export class FlowUi {
     const d = e.draft, k = el.dataset.k;
     if (k === "name") d.name = el.value.trim() || d.name;
     else if (k === "okind") {
-      const was = d.type, auto = /^(Inlet|Outlet|Вход|Выход) \d+$/.test(d.name) ? Number(d.name.split(" ")[1]) : 0;
+      const was = d.type, auto = /^(Inlet|Outlet|Fan|Grille|Вход|Выход|Вентилятор|Решётка) \d+$/.test(d.name) ? Number(d.name.split(" ")[1]) : 0;
       setKind(d, el.value as OpeningKind);
-      if (d.type !== was) { d.value = 0; delete d.text; delete e.typed; }
+      if (d.type !== was) { d.value = 0; delete d.text; delete e.typed; delete e.typed2; if (d.type === "vent") Object.assign(d, DEFAULT_VENT); }
       if (auto) d.name = this.nameFor(d, auto);
-      delete e.bad;
+      delete e.bad; delete e.bad2;
     } else if (k === "oval") {
       const v = parseOpeningValue(el.value, d.type);
-      if (v === null) e.bad = t(d.type === "flow" ? "Not a flow rate. Type a number, with a unit if you like: 2 L/min, 0.5 m³/h." : d.type === "velocity" ? "Not a velocity. Type a number, with a unit if you like: 1.5 m/s, 30 km/h." : "Not a pressure. Type a number, with a unit if you like: 2 kPa, 0.1 bar.");
+      if (v === null) e.bad = t(d.type === "flow" ? "Not a flow rate. Type a number, with a unit if you like: 2 L/min, 0.5 m³/h." : d.type === "velocity" ? "Not a velocity. Type a number, with a unit if you like: 1.5 m/s, 30 km/h." : d.type === "vent" ? "Not an open area. Type the per cent that is open, 1 to 100, or the loss coefficient as K 4." : "Not a pressure. Type a number, with a unit if you like: 2 kPa, 0.1 bar.");
       if (v === null) e.typed = el.value;
-      else { d.value = v; delete e.bad; delete e.typed; if (/[a-zA-Z³/]/.test(el.value)) d.text = el.value.trim().replace(/\s+/g, " "); else delete d.text; }
+      else { d.value = v; delete e.bad; delete e.typed; if (d.type === "vent") d.text = /^\s*[kKкК]/.test(el.value) ? `K ${num(v, 3)}` : `${el.value.replace(/[%\s]/g, "").replace(",", ".")} %`; else if (/[a-zA-Z³/]/.test(el.value)) d.text = el.value.trim().replace(/\s+/g, " "); else delete d.text; }
+    } else if (k === "ofan") {
+      const v = parseOpeningValue(el.value, "flow");
+      if (v === null) { e.bad2 = t("Not a flow rate. Type a number, with a unit if you like: 2 L/min, 0.5 m³/h."); e.typed2 = el.value; }
+      else { d.flow = v; delete e.bad2; delete e.typed2; if (/[a-zA-Z³/]/.test(el.value)) d.flowText = el.value.trim().replace(/\s+/g, " "); else delete d.flowText; }
     }
     this.host.render(); this.draw();
     // the panel was drawn again: the keyboard goes back to the field (Tab from a text field is moved on by the panel itself)
@@ -1560,7 +1580,7 @@ export class FlowUi {
     for (const { o, hot } of list) {
       const l = this.lidShown(o);
       if (!l) continue;
-      const inlet = o.type !== "pressure" && !o.out, color = inlet ? IN_COLOR : OUT_COLOR;
+      const inlet = drivesIn(o), color = inlet ? IN_COLOR : OUT_COLOR;
       this.lidMesh(l, color, hot, o.id);
       // an arrow along the flow: into the model at an inlet, out of it at an outlet (the lid's normal points out)
       const n = new THREE.Vector3(...l.n), at = new THREE.Vector3(...l.o), L = Math.max(len, 2.5 * l.r);

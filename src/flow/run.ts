@@ -7,9 +7,32 @@ import { modelRegion } from "./region";
 import type { FlowSolution } from "./plots";
 import type { FlowHeat, HeatBc } from "./energy";
 import { solveFlow, type FlowBc, type FlowResiduals, type FlowSettings } from "./solve";
-import { reynolds, type OpeningType } from "./study";
+import { reynolds, plateLoss, pressureLike, type OpeningType } from "./study";
 
-export interface RunOpening { type: OpeningType; out?: boolean; /** SI: m³/s, m/s, Pa. */ value: number }
+export interface RunOpening {
+  type: OpeningType; out?: boolean;
+  /** SI: m³/s, m/s, Pa. A fan or a vent: the pressure outside it, Pa. */
+  value: number;
+  /** A fan (blows in, or out with `out`): rows [flow m³/s, pressure rise Pa], flow rising. */
+  curve?: readonly (readonly [number, number])[];
+  /** A vent: loss coefficient on the speed through the whole opening, Δp = K·½ρU². */
+  loss?: number;
+}
+
+/** Pressure rise of a fan at a flow (m³/s): linear between the rows, the first row held below it, falling on past the last. */
+export function fanRise(curve: readonly (readonly [number, number])[], q: number): number {
+  const n = curve.length;
+  if (!n) return 0;
+  if (q <= curve[0][0]) return curve[0][1];
+  for (let i = 1; i < n; i++) if (q <= curve[i][0]) { const [a, pa] = curve[i - 1], [b, pb] = curve[i]; return pa + (pb - pa) * (q - a) / (b - a || 1); }
+  if (n < 2) return curve[0][1];
+  const [a, pa] = curve[n - 2], [b, pb] = curve[n - 1];
+  return pb + (pb - pa) / (b - a || 1) * (q - b);
+}
+
+/** Loss coefficient of a thin perforated plate from its free-area ratio (Idelchik, sharp-edged holes). */
+export { plateLoss };
+
 
 export interface FlowRunInput {
   /** The model: triangles and box in mm. */
@@ -66,6 +89,8 @@ export interface OpeningFlow {
   area: number;
   /** Flow-weighted mean temperature of the fluid passing it, °C (heat in the flow). */
   t?: number;
+  /** A fan: the pressure it adds at this flow, Pa. A vent: the pressure it takes, Pa. */
+  jump?: number;
 }
 
 export interface FlowRunResult {
@@ -124,14 +149,26 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   // conditions: a given flow or velocity is a velocity square to the lid (the lid's normal points out of the model)
   const bc: FlowBc[] = Array.from({ length: 6 }, () => ({ kind: "wall" as const }));
   let re = 0, top = 0, fin = 0, fout = 0;
-  const fixedAll = inp.openings.every(o => o.type !== "pressure");
-  inp.openings.forEach((o, i) => { if (o.type !== "pressure") { const f = openingSpeed(o, rg.lidArea[i]) * rg.lidArea[i]; if (o.out) fout += f; else fin += f; } });
+  const fixedAll = inp.openings.every(o => !pressureLike(o.type));
+  inp.openings.forEach((o, i) => { if (!pressureLike(o.type)) { const f = openingSpeed(o, rg.lidArea[i]) * rg.lidArea[i]; if (o.out) fout += f; else fin += f; } });
   // every opening's flow given: what leaves is made equal to what enters to the last digit (the areas on the grid
   // differ a little from the model's), or the pressure equation has no answer
   const trim = fixedAll && fout > 0 ? fin / fout : 1;
   inp.openings.forEach((o, i) => {
     const l = inp.lids[i], a = rg.lidArea[i];
-    if (o.type === "pressure") { bc.push({ kind: "outlet", p: o.value }); return; }
+    if (o.type === "pressure") { bc.push({ kind: "outlet", p: o.value, entry: "total" }); return; }
+    if (o.type === "fan") {
+      // the fan adds its pressure rise to the fluid it moves: blowing in raises the opening's pressure, drawing out lowers it
+      const cv = o.curve ?? [], dir = o.out ? 1 : -1;
+      bc.push({ kind: "outlet", p: o.value, jump: q => -dir * fanRise(cv, dir * q), entry: "even" });
+      return;
+    }
+    if (o.type === "vent") {
+      // the loss is taken from the fluid passing either way
+      const K = o.loss ?? 0;
+      bc.push({ kind: "outlet", p: o.value, jump: q => K * 0.5 * rho * (q / a) * Math.abs(q / a), entry: "total" });
+      return;
+    }
     if (!(a > 0)) throw new Error("E-FL-NOFLUID");
     const s = openingSpeed(o, a) * (o.out ? trim : 1), sign = o.out ? 1 : -1;
     bc.push({ kind: "inlet", u: [sign * s * l.n[0], sign * s * l.n[1], sign * s * l.n[2]] });
@@ -139,7 +176,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   });
   if (!top) {
     // pressure openings only: the speed the pressure difference can drive (Bernoulli) sets the regime
-    const ps = inp.openings.map(o => o.value), dp = Math.max(...ps) - Math.min(...ps);
+    const ps = inp.openings.map(o => o.value), rise = Math.max(0, ...inp.openings.map(o => o.type === "fan" ? fanRise(o.curve ?? [], 0) : 0)), dp = Math.max(...ps) - Math.min(...ps) + rise;
     top = Math.sqrt(2 * dp / rho);
     re = reynolds({ name: "", rho, mu }, top, Math.min(...rg.lidArea.filter(a => a > 0)));
   }
@@ -179,7 +216,9 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   let qin = 0, qout = 0, pin = 0, pout = 0;
   for (let k = 0; k < no; k++) {
     const o = inp.openings[k], p = o.type === "pressure" ? o.value : ar[k] ? pa[k] / ar[k] : 0;
-    openings.push({ q: q[k], p, v: ar[k] ? Math.abs(q[k]) / ar[k] : 0, area: ar[k], ...(T && fa[k] > 0 ? { t: ft[k] / fa[k] } : {}) });
+    const v = ar[k] ? Math.abs(q[k]) / ar[k] : 0;
+    const jump = o.type === "fan" ? fanRise(o.curve ?? [], o.out ? -q[k] : q[k]) : o.type === "vent" ? (o.loss ?? 0) * 0.5 * rho * (rg.lidArea[k] ? (q[k] / rg.lidArea[k]) ** 2 : 0) : undefined;
+    openings.push({ q: q[k], p, v, area: ar[k], ...(T && fa[k] > 0 ? { t: ft[k] / fa[k] } : {}), ...(jump === undefined ? {} : { jump }) });
     if (q[k] > 0) { qin += q[k]; pin += q[k] * p; } else { qout -= q[k]; pout -= q[k] * p; }
   }
   // thin slivers at an opening's rim hold values several times the flow's: they are no measure of its speed

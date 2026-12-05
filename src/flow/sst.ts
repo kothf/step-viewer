@@ -258,7 +258,8 @@ export class Sst {
       team.run(GATHER1, nc, [tm.cfp, tm.cff, tm.fso, tm.fsn, aN, E, aP, b]);
       for (let i = 0; i < nb; i++) {
         const kd = kind[i], c = m.bcell[i], F = bflux[i];
-        if (kd === 3) aP[c] += Math.max(F, 0);
+        // what comes in through a pressure opening carries the turbulence of the surroundings, as at an inlet
+        if (kd === 3) { aP[c] += Math.max(F, 0); b[c] += Math.max(-F, 0) * inlet; }
         else if (kd === 2) {
           const D = (mu + (F1[c] * s1 + (1 - F1[c]) * s2) * mut[c]) * m.bA[i] / m.bd[i];
           aP[c] += D + Math.max(F, 0); b[c] += (D + Math.max(-F, 0)) * inlet;

@@ -217,7 +217,7 @@ export interface TunnelInput extends TunnelSetup {
   /** The model's bodies (triangles in mm): with two or more the forces are also given for each. */
   bodies?: { name: string; tris: Float64Array }[];
   /** Grid choices in place of the tunnel's own (benches): splits from the root cells to the surface, cells kept at each size beside a wall, the near box's margin and the wake's length in model lengths, samples per cell direction. */
-  grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number; band?: number; link?: number };
+  grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number; band?: number; link?: number; /** Benches: a box [x0, y0, z0, x1, y1, z1] in metres whose cells are split `levels` more times. */ zone?: { box: number[]; levels: number } };
 }
 
 /** Cells at the model's surface across its largest size, per grid level. */
@@ -356,8 +356,8 @@ export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" 
     if (wd[a] > 0) whi[a] = Math.max(whi[a], inp.hi[a] * mm + wake * L * wd[a]); else if (wd[a] < 0) wlo[a] = Math.min(wlo[a], inp.lo[a] * mm + wake * L * wd[a]);
   }
   const mesh = buildMesh({ n, h: [H, H, H], o }, {
-    fluid: (x, y, z) => !body.inside(x / mm, y / mm, z / mm), outside: true, cut: (lo, hi) => body.hint(lo.map(v => v / mm), hi.map(v => v / mm)) !== null, wallLevel: splits + (G.wall ?? 0), maxLevel: splits + (G.wall ?? 0), buffer: G.buffer ?? 2, k: G.k ?? 6,
-    refine: (x, y, z, _s, level) => level < splits - 1 && x > wlo[0] && x < whi[0] && y > wlo[1] && y < whi[1] && z > wlo[2] && z < whi[2],
+    fluid: (x, y, z) => !body.inside(x / mm, y / mm, z / mm), outside: true, cut: (lo, hi) => body.hint(lo.map(v => v / mm), hi.map(v => v / mm)) !== null, wallLevel: splits + (G.wall ?? 0), maxLevel: splits + (G.wall ?? 0) + (G.zone?.levels ?? 0), buffer: G.buffer ?? 2, k: G.k ?? 6,
+    refine: (x, y, z, _s, level) => (level < splits - 1 && x > wlo[0] && x < whi[0] && y > wlo[1] && y < whi[1] && z > wlo[2] && z < whi[2]) || (!!G.zone && x > G.zone.box[0] && y > G.zone.box[1] && z > G.zone.box[2] && x < G.zone.box[3] && y < G.zone.box[4] && z < G.zone.box[5]),
   });
   return { mesh, box: { lo: [o[0] / mm, o[1] / mm, o[2] / mm], hi: [top[0] / mm, top[1] / mm, top[2] / mm] } };
 }

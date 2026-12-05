@@ -12,6 +12,8 @@ export type FluidAt = (x: number, y: number, z: number) => boolean;
 
 /** Cells whose fluid share is below this are blocked (no unknowns). */
 export const MIN_SHARE = 0.02;
+/** A layer of cells an opening's plane leaves thinner than this share of their size is given to the cells behind it. */
+export const THIN_OPEN = 0.3;
 /** The least share of a face that counts as open. */
 export const MIN_OPEN = 0.01;
 
@@ -248,6 +250,30 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
   }
   const blocked = new Uint8Array(N);
   for (let c = 0; c < N; c++) if (share[c] < MIN_SHARE) blocked[c] = 1;
+  // A thin layer of cells under an opening (the opening's plane leaves them less than THIN_OPEN of their size)
+  // has no unknowns either: fluid entering through such a layer never settled. Their pieces of the opening go
+  // to the cells behind, as those of the cells above.
+  if (fluid && opt.openings) for (const op of opt.openings) {
+    const [nx, ny, nz] = op.n;
+    for (let c = 0; c < N; c++) {
+      if (!mixed[c] || blocked[c]) continue;
+      const x0 = X[3 * c], y0 = X[3 * c + 1], z0 = X[3 * c + 2], h0 = S[3 * c], h1 = S[3 * c + 1], h2 = S[3 * c + 2];
+      const dist = (x0 - op.o[0]) * nx + (y0 - op.o[1]) * ny + (z0 - op.o[2]) * nz;
+      const reach = 0.5 * (Math.abs(nx) * h0 + Math.abs(ny) * h1 + Math.abs(nz) * h2);
+      if (Math.abs(dist) > reach || reach - dist >= THIN_OPEN * 2 * reach) continue;
+      // on the opening: fluid just inside the plane somewhere under the cell, none beyond
+      const eps = 1e-3 * Math.min(h0, h1, h2);
+      let on = false;
+      for (let u = -3; u <= 3 && !on; u++) for (let v = -3; v <= 3 && !on; v++) for (let w = -3; w <= 3 && !on; w++) {
+        const qx = x0 + 0.16 * u * h0, qy = y0 + 0.16 * v * h1, qz = z0 + 0.16 * w * h2;
+        const dq = (qx - op.o[0]) * nx + (qy - op.o[1]) * ny + (qz - op.o[2]) * nz;
+        const x = qx - dq * nx, y = qy - dq * ny, z = qz - dq * nz;
+        if (op.within && !op.within(x, y, z)) continue;
+        on = fluid(x - eps * nx, y - eps * ny, z - eps * nz) && !fluid(x + eps * nx, y + eps * ny, z + eps * nz);
+      }
+      if (on) blocked[c] = 1;
+    }
+  }
   // Faces (cells still numbered as leaves).
   const fo: number[] = [], fn: number[] = [], fa: number[] = [], fA: number[] = [];
   const bcell: number[] = [], bpatch: number[] = [], bA: number[] = [];
@@ -513,7 +539,12 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     const t = nbBox + j, c = id[oCell[i]], op = opt.openings![oIdx[i]];
     let hmin = Infinity;
     for (let a = 0; a < 3; a++) if (two[a]) hmin = Math.min(hmin, m.cs[3 * c + a]);
-    m.bcell[t] = c; m.bpatch[t] = 6 + oIdx[i]; m.baxis[t] = 3; m.bA[t] = oA[i]; m.bd[t] = Math.max(oD[i], 0.05 * hmin);
+    m.bcell[t] = c; m.bpatch[t] = 6 + oIdx[i]; m.baxis[t] = 3; m.bA[t] = oA[i];
+    // the distance to the opening is taken from the middle of the cell's fluid: the box's middle of a cell the
+    // opening cuts in half lies on the plane, and a flow coming in there ran away
+    let df = 0;
+    for (let q = 0; q < 3; q++) df += (oX[3 * i + q] - m.fluidC[3 * c + q]) * op.n[q];
+    m.bd[t] = Math.max(oD[i], Math.abs(df), 0.1 * hmin);
     for (let q = 0; q < 3; q++) { m.bx[3 * t + q] = oX[3 * i + q]; m.bn[3 * t + q] = op.n[q]; wall[3 * c + q] -= op.n[q] * oA[i]; openV[3 * c + q] += op.n[q] * oA[i]; }
   });
   for (let c = 0; c < nc; c++) {

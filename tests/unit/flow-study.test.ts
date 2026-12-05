@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FLUIDS, defaultKind, formatOpeningValue, formatVolume, kindOf, newFlowSetup, nextOpening, openingSummary, openingsProblem, parseOpeningValue, reynolds, setKind, shownOpening, type FlowOpening } from "../../src/flow/study";
+import { FLUIDS, defaultKind, formatOpeningValue, formatVolume, kindOf, newFlowSetup, nextOpening, openingSummary, openingsProblem, parseOpeningValue, parseVent, plateLoss, reynolds, setKind, shownOpening, type FlowOpening } from "../../src/flow/study";
 import { newStudy } from "../../src/sim/types";
 
 const op = (id: string, o: Partial<FlowOpening>): FlowOpening => ({ id, name: id, type: "flow", face: "f", at: [0, 0, 0], value: 0, ...o });
@@ -172,4 +172,36 @@ test("moment centre: a moment moves with the point it is taken about, and so doe
   const row = { v: 0, cd: 0, cl: 0, cs: 0, cm: 0, drag: 0, lift: 10, side: 0, re: 1, converged: true, pm: { f: [0, 0, 10], m: [0, 0, 0], s: [0, 1, 0], at: [100, 0, 0], k: 0.5 } };
   assert.ok(Math.abs(sweepAbout([row], [0, 0, 0])[0].cm + 0.5) < 1e-12);
   assert.equal(sweepAbout([{ ...row, pm: undefined }], [0, 0, 0])[0].cm, 0);
+});
+
+test("flow study: fans and vents as openings", () => {
+  const op = (id: string, o: Partial<FlowOpening>): FlowOpening => ({ id, name: id, type: "flow", face: "f", at: [0, 0, 0], value: 0, ...o });
+  const fan = op("o1", { type: "fan", value: 40, flow: 60 / 3600 }), vent = op("o2", { type: "vent", value: plateLoss(0.5), text: "50 %" });
+  assert.equal(kindOf(fan), "fanin");
+  assert.equal(kindOf({ type: "fan", out: true }), "fanout");
+  assert.equal(kindOf(vent), "vent");
+  // a fan drives the flow through a vent or an open outlet; a fan needs both of its numbers
+  assert.equal(openingsProblem([fan, vent]), null);
+  assert.equal(openingsProblem([fan, op("o3", { type: "pressure" })]), null);
+  assert.equal(openingsProblem([op("o1", { type: "fan", value: 40 }), vent])?.code, "E-FL-VALUE");
+  // a vent and an open outlet: nothing drives the flow
+  assert.equal(openingsProblem([vent, op("o3", { type: "pressure" })])?.code, "E-FL-OPENINGS");
+  // the open share in per cent, or the coefficient itself
+  assert.ok(Math.abs(parseVent("50 %")! - plateLoss(0.5)) < 1e-12);
+  assert.ok(Math.abs(parseVent("50")! - plateLoss(0.5)) < 1e-12);
+  assert.equal(parseVent("K 4"), 4);
+  assert.equal(parseVent("k=2,5"), 2.5);
+  assert.equal(parseVent("100"), 0);
+  assert.equal(parseVent("0"), null);
+  assert.equal(parseVent("150"), null);
+  assert.equal(parseVent("half"), null);
+  // half open: about 4 dynamic pressures (Idelchik's thin plate)
+  assert.ok(plateLoss(0.5) > 3.5 && plateLoss(0.5) < 4.5, String(plateLoss(0.5)));
+  assert.deepEqual(openingSummary(vent), { key: "vent, {v} open", value: "50 %" });
+  assert.equal(openingSummary(fan).key, "fan in, {v}");
+  // a new opening after a fan blowing in is an outlet
+  assert.equal(defaultKind([fan]), "pressure");
+  // changing a fan to another kind drops its flow
+  const c = { ...fan }; setKind(c, "pressure");
+  assert.equal(c.flow, undefined);
 });
