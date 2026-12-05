@@ -92,6 +92,7 @@ import { packedName, renameRefs, renames, type PackNames } from "./asm/packNames
 import type { AsmDoc } from "./asm/types";
 import { bindValueDrops, dragValue } from "./valueDrop";
 import { bindLongPress } from "./longPress";
+import { handleOf, installDesktop, isDesktop, pickFiles } from "./desktop";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const $$ = <T extends HTMLElement = HTMLElement>(sel: string) => [...document.querySelectorAll(sel)] as T[];
@@ -540,7 +541,12 @@ const gerber = new GerberView($("#gerber"), {
 const panels = initPanels($("#app"));
 initModals();
 initConfirmCorners();
-const openPicker = () => $<HTMLInputElement>("#file-input").click();
+// the desktop app opens files through a native dialog, so they keep their paths (Save goes back to them)
+const openPicker = () => {
+  if (!isDesktop()) { $<HTMLInputElement>("#file-input").click(); return; }
+  warmKernel();
+  void pickFiles($<HTMLInputElement>("#file-input").accept).then(fs => { if (fs.length) openFiles(fs); });
+};
 $$("[data-open]").forEach(b => b.addEventListener("click", openPicker));
 bindGerberPanel(gerber, {
   copy: text => { navigator.clipboard?.writeText(text).then(() => toast(t("Copied {v}", { v: text }), "success"), () => toast(t("Copy failed"), true)); },
@@ -995,9 +1001,9 @@ async function openFiles(files: File[]) {
   if (drawingFile) return drawing.openFile(drawingFile);
   // an assembly picked with its part files (its whole folder): the assembly opens, the parts are its references
   const asmFile = files.find(f => asm.isAsmName(f.name));
-  if (asmFile) { if (!(await toOpenTab(asmFile, "asm"))) await asm.openFile(asmFile); return; }
+  if (asmFile) { if (!(await toOpenTab(asmFile, "asm"))) await asm.openFile(asmFile, handleOf(asmFile)); return; }
   const partFile = files.find(f => modeller.isPartName(f.name));
-  if (partFile) { if (!(await toOpenTab(partFile, "part"))) await modeller.openFile(partFile); return; }
+  if (partFile) { if (!(await toOpenTab(partFile, "part"))) await modeller.openFile(partFile, handleOf(partFile)); return; }
   const sw = files.filter(f => isSolidWorksName(f.name));
   if (sw.length) return openSolidWorks(sw);
   const model = files.find(f => is3dName(f.name));
@@ -1773,6 +1779,8 @@ vpEl.addEventListener("dragover", e => {
 });
 // The user is about to open a file: start the exact-geometry kernel now (it takes seconds to set up).
 $("#file-input").addEventListener("click", () => warmKernel());
+// the desktop app: native file dialogs, files given at start or by a double-click on a file
+installDesktop(fs => { warmKernel(); void openFiles(fs); });
 window.addEventListener("dragenter", e => { if (e.dataTransfer?.types.includes("Files")) warmKernel(); });
 vpEl.addEventListener("dragleave", () => { vpEl.classList.remove("drag"); asm.toolboxDragLeave(); });
 vpEl.addEventListener("drop", e => {

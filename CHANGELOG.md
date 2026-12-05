@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.845.0] - 2026-12-05
+
+### Added
+
+- **Desktop app: real files.** In the Linux desktop app, Open, Save and Save as use the system's own file dialogs and work on the files themselves: Ctrl+S writes the part, assembly or drawing back to the file it came from with no dialog and no download, and an assembly opened from a folder reads and writes its part files beside it without asking for permission. Every export (STEP, STL, PDF, DXF, pictures, reports, CSV) asks where to save it in a system save dialog. STEP, IGES, BREP and MöbiusCAD part, assembly and drawing files open in MöbiusCAD from the file manager (Open with, or as the default app), and a file opened while the app is already running goes to the open window. Limits: files dropped onto the window still have no place on disk, so their first Save asks where to save; vaults kept inside the browser are not available in the desktop app (vaults in a folder are); analyses still run on one core there.
+
 ## [1.844.0] - 2026-12-05
 
 ### Added
@@ -5829,7 +5835,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.844.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.845.0...HEAD
+[1.845.0]: https://github.com/kothf/step-viewer/compare/v1.844.0...v1.845.0
 [1.844.0]: https://github.com/kothf/step-viewer/compare/v1.843.0...v1.844.0
 [1.843.0]: https://github.com/kothf/step-viewer/compare/v1.842.0...v1.843.0
 [1.842.0]: https://github.com/kothf/step-viewer/compare/v1.841.0...v1.842.0
