@@ -50,6 +50,8 @@ export interface MeshOptions {
    * cavities inside the model are left out and counted as `pockets`.
    */
   outside?: boolean;
+  /** With `region`: points (m) in the fluid that start the region as well as the openings (the air of a closed enclosure, which has none). */
+  seeds?: readonly (readonly [number, number, number])[];
   /** True where a point is fluid; absent = the whole box. */
   fluid?: FluidAt;
   /** Cells the walls pass through, and cells within `buffer` of their own size of a wall, are split to this level. */
@@ -393,6 +395,10 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     const onBox = new Uint8Array(N), from = new Int32Array(N).fill(-2), queue: number[] = [];
     for (const c of bcell) onBox[c] = 1;
     for (const c of opt.outside ? bcell : oCell) if (c >= 0 && !blocked[c] && from[c] === -2) { from[c] = -1; queue.push(c); }
+    if (!opt.outside) for (const p of opt.seeds ?? []) for (let c = 0; c < N; c++) {
+      if (blocked[c] || from[c] !== -2) continue;
+      if (Math.abs(p[0] - X[3 * c]) <= S[3 * c] / 2 && Math.abs(p[1] - X[3 * c + 1]) <= S[3 * c + 1] / 2 && Math.abs(p[2] - X[3 * c + 2]) <= S[3 * c + 2] / 2) { from[c] = -1; queue.push(c); break; }
+    }
     let out = -1;
     for (let q = 0; q < queue.length; q++) {
       const c = queue[q];

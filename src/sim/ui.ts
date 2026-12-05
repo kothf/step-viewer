@@ -190,7 +190,7 @@ const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "
 /** Commands of a bar group that sit in its ▾ menu (FLY_TITLE names the menu). */
 const MORE: Record<"sup" | "load" | "cool", string[]> = { sup: ["dirs", "elastic", "disp"], load: ["torque", "bearing", "remote", "hydro", "centrifugal", "temperature"], cool: ["radx", "chassis", "insul"] };
 const FLY_TITLE: Record<string, string> = { sup: "More supports", load: "More loads", cool: "More cooling conditions" };
-const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
+const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", air: "◌", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
 /** A forced air condition's speed, m/s (from the fan when it has one). */
 const forcedSpeed = (f: ForcedAir) => (f.fan ? fanSpeed(f.fan.q, f.fan.a) : f.speed);
 /** The flow direction's label (+X…−Z), or the nearest. */
@@ -574,6 +574,8 @@ export class SimController {
       // results that came back with the model file: shown the first time the Simulation tab opens
       if (tab === "simulation" && this.showKept && this.res?.fromFile && !this.res.old && !this.stale()) { this.showKept = false; this.plot.on = true; this.showPlot(); const sv = this.files.get(this.host.doc()?.id ?? "")?.get(this.res.study); if (sv) this.opened.delete(sv); }
       this.renderAll(); this.drawMarks();
+      // the model may have changed on another tab: the flow region is checked again
+      if (tab === "simulation") this.flow.changed();
     });
     onLangChange(() => this.renderAll());
     this.renderAll();
