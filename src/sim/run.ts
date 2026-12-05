@@ -536,6 +536,9 @@ export interface ThermalSetup {
   exchanges?: { a: Float64Array; b: Float64Array; ea: number; eb: number }[];
   exchangeIds?: string[];
   problems: { id: string; code: "E-SIM-REF" | "E-SIM-EMPTY" | "E-TH-VALUE" }[];
+  /** Films taken from a flow study (FR-FCPL-001): the sink to fill and the flow study. The caller asks the flow study
+   * for each triangle's coefficient and air temperature and puts them in the sink's `forced` before solving. */
+  flowFilms?: { sink: number; study: string; id: string }[];
   /** Package parts whose heatsink share went into a heatsink body (FR-TBRD-003): part id → the heatsink's component and the share, W. */
   heatsinks?: Record<string, { comp: string; w: number }>;
 }
@@ -744,6 +747,13 @@ export function thermalSetup(st: Study, b: SimBody, regions?: string[], bodies?:
       }
       if (s.natural) {
         out.sinks.push({ tris, natural: { factor, down, ...faceSizes(b, idx, down) }, ambient: s.ambient ?? amb, ...free });
+        out.sinkRow?.push(out.sinkIds.length);
+        out.sinkIds.push(s.id);
+        continue;
+      }
+      if (s.flow) {
+        (out.flowFilms ??= []).push({ sink: out.sinks.length, study: s.flow, id: s.id });
+        out.sinks.push({ tris, forced: { h: new Float64Array(idx.length) }, ambient: s.ambient ?? amb, ...free });
         out.sinkRow?.push(out.sinkIds.length);
         out.sinkIds.push(s.id);
         continue;
@@ -1484,7 +1494,7 @@ export function reuseKey(inp: RunInput, h: number): string {
     hashOf(inp.body.tris), inp.body.lo, inp.body.hi, h, inp.memory ?? null, T.k, T.ks ?? null, T.k3s ?? null, T.k3 ?? null, T.kt ?? null, T.kts ?? null, T.gap ?? null, T.airSpan ?? null, T.links ?? null,
     (T.kmaps ?? []).map(m => (m ? [m.axis, m.ua, m.va, m.u0, m.v0, m.cell, m.nu, m.nv, hashOf(m.along), hashOf(m.through)] : null)),
     (inp.regions ?? []).map(r => hashOf(r.tris)),
-    T.setup.sinks.map(s => [hashOf(s.tris), s.temp !== undefined ? "t" : "f", s.temp !== undefined ? 0 : s.h ?? 0, s.emissivity ?? 0, !!s.free, s.natural ? 1 : 0, s.forced ? hashOf(s.forced.h) : 0]),
+    T.setup.sinks.map(s => [hashOf(s.tris), s.temp !== undefined ? "t" : "f", s.temp !== undefined ? 0 : s.h ?? 0, s.emissivity ?? 0, !!s.free, s.natural ? 1 : 0, s.forced ? hashOf(s.forced.h) : 0, s.forced?.amb ? hashOf(s.forced.amb) : 0]),
     (T.setup.exchanges ?? []).length,
   ]);
 }

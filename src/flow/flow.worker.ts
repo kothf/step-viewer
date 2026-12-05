@@ -9,7 +9,7 @@ import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
 import { runTunnel, type TunnelInput, type TunnelResult } from "./tunnel";
-import { fieldOf, planeSlice, streamlines, surfaceValues, type FlowField, type FlowSolution } from "./plots";
+import { fieldOf, filmValues, planeSlice, streamlines, surfaceValues, type FlowField, type FlowSolution } from "./plots";
 
 /** The fluid region of a model (triangles and box in mm) closed by lids; `h` = root cell size in m. */
 export interface RegionRequest { id: number; type: "region"; tris: Float64Array; lo: number[]; hi: number[]; lids: LidLoop[]; h: number }
@@ -35,6 +35,9 @@ export interface StreamRequest { id: number; type: "streams"; of: number; seeds:
 /** Pressure and wall shear at points of the model's surface (mm, unit normals out of the solid). */
 export interface SurfaceRequest { id: number; type: "surface"; of: number; pos: Float32Array; nrm: Float32Array }
 export interface SurfaceReply { id: number; surface: { p: Float32Array; tau: Float32Array; yp: Float32Array; pmin: number; pmax: number; tmax: number; ypmax: number; n: number } }
+/** Film coefficients (W/(m²·K)) and air temperatures (°C) at points of the model's surface, mm (FR-FCPL-001). */
+export interface FilmsRequest { id: number; type: "films"; of: number; pos: Float32Array; nrm: Float32Array }
+export interface FilmsReply { id: number; films: { h: Float32Array; t: Float32Array; n: number } }
 export interface SliceReply { id: number; slice: { axis: number; at: number; lo: [number, number]; hi: [number, number]; na: number; nb: number; speed: Float32Array; p: Float32Array; va: Float32Array; vb: Float32Array; vmax: number; pmin: number; pmax: number; n: number; t?: Float32Array; tmin?: number; tmax?: number } }
 export interface StreamReply { id: number; streams: { pts: Float32Array; counts: Int32Array; vmax: number } }
 
@@ -44,6 +47,7 @@ export type FlowRequest =
   | SliceRequest
   | StreamRequest
   | SurfaceRequest
+  | FilmsRequest
   | { id: number; type: "threads"; n: number }
   | { id: number; type: "pipe"; re: number; nr: number; len: number; stretch: number; iterations: number; tol: number };
 export type FlowReply =
@@ -51,6 +55,7 @@ export type FlowReply =
   | SliceReply
   | StreamReply
   | SurfaceReply
+  | FilmsReply
   | SolveProgress
   | SolveReply
   | { id: number; grid: { cells: number; faces: number; ms: number } }
@@ -106,6 +111,13 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
       if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
       const s = surfaceValues(kept.field, Float32Array.from(r.pos, v => v / 1e3), r.nrm);
       (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, surface: s } satisfies SurfaceReply, [s.p.buffer, s.tau.buffer, s.yp.buffer]);
+      return;
+    }
+    if (r.type === "films") {
+      if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
+      if (!kept.field.wq) throw new Error("E-FL-NOHEAT");
+      const s = filmValues(kept.field, Float32Array.from(r.pos, v => v / 1e3), r.nrm);
+      (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, films: s } satisfies FilmsReply, [s.h.buffer, s.t.buffer]);
       return;
     }
     const t0 = performance.now();

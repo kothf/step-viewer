@@ -31,6 +31,9 @@ export interface HeatResult {
   T: Float64Array;
   /** Heat into the fluid, W: through each patch (conduction, and what the flow brings measured from `t0`), through the walls inside cells. */
   patch: Float64Array; walls: number;
+  /** Per cell, at the wall inside it: the heat into the fluid, W/m², and the wall's temperature (NaN = no wall or no heat
+   * there). What a film coefficient taken from the flow is made of (FR-FCPL-001). */
+  wq: Float64Array; wt: Float64Array;
 }
 
 /** Cells less full than this take what flows in at its upwind value: second-order face values there sent temperatures past the wall's. */
@@ -159,13 +162,13 @@ export class Energy {
       } else { const q = this.h.bc?.[pa]; if (q?.kind === "flux") patch[pa] += q.q * m.bA[i]; patch[pa] -= F * (T[c] - t0); }
     }
     let walls = 0;
-    const wT = this.h.wallT, wQ = this.h.wallQ;
+    const wT = this.h.wallT, wQ = this.h.wallQ, wq = new Float64Array(m.nc).fill(NaN), wt = new Float64Array(m.nc).fill(NaN);
     if (wT || wQ) for (let c = 0; c < m.nc; c++) {
       if (!m.wallA[c]) continue;
-      const tw = wT ? wT[c] : NaN;
-      if (tw === tw) walls += this.cond(muW[c]) * m.wallA[c] / m.wallD[c] * (tw - T[c]);
-      else if (wQ) walls += wQ[c] * m.wallA[c];
+      const tw = wT ? wT[c] : NaN, kc = this.cond(muW[c]);
+      if (tw === tw) { const q = kc / m.wallD[c] * (tw - T[c]); walls += q * m.wallA[c]; wq[c] = q; wt[c] = tw; }
+      else if (wQ) { walls += wQ[c] * m.wallA[c]; wq[c] = wQ[c]; wt[c] = T[c] + wQ[c] * m.wallD[c] / kc; }
     }
-    return { T: T.slice(), patch, walls };
+    return { T: T.slice(), patch, walls, wq, wt };
   }
 }

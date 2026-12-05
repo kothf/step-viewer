@@ -50,6 +50,8 @@ export interface StudySupport {
   natural?: boolean;
   /** Convection: forced air (FR-TBC-005), the film coefficient worked out per face from the air speed and its length along the flow (`h` unused). */
   forced?: ForcedAir;
+  /** Convection: the film coefficient and air temperature taken from this flow study's solved heat (FR-FCPL-001; `h` and `ambient` unused). */
+  flow?: string;
   /** Convection and radiation: the temperature of the air or the surroundings, °C; absent = the study's ambient. */
   ambient?: number;
   /** Convection: a heatsink on the faces given by its thermal resistance to the air, K/W, instead of `h`. Chassis wall: its resistance to ambient (absent = held at `temp`). */

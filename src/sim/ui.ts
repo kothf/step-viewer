@@ -51,7 +51,7 @@ import { BOARD_MATERIAL, DEFAULT_STACK, boardComponent, boardConductivity, board
 import { boardMap, gerberName, mapPicture, stackK, type CopperMap } from "../thermal/copper";
 import { copperFromGerber } from "../thermal/copperRaster";
 import { overall, type SimProgress, type SimStage } from "./progress";
-import { GLOBAL_PASSES, MAX_PASSES, edgeLines, frameComps, spotPoints, envelope, positiveAxis, sameName, studyProblem, thermalSetup, withoutFaces, type PassResult, type RunInput, type SimBody } from "./run";
+import { GLOBAL_PASSES, MAX_PASSES, edgeLines, frameComps, spotPoints, envelope, positiveAxis, sameName, studyProblem, thermalSetup, withoutFaces, type PassResult, type RunInput, type SimBody, type ThermalSetup } from "./run";
 import { shownValue, typedValue } from "./values";
 import { BOLTED_TCC, DEFAULT_AIR_GAP, PAD_LIBRARY, padEntry, THERMAL_LINK_TYPES, DEFAULT_FORCED, FLOWS, fanSpeed, type ForcedAir, NUT_FACTOR, boltPreload, DEFAULT_PAD, DEFAULT_TCC, linkConductance, DEFAULT_AMBIENT, DOWNS, ENCLOSURES, enclosureFactor, type Enclosure, FILM_PRESETS, THERMAL_LOADS, THERMAL_PASSES, PACKAGE_MIN_POWER, type PackageHeat, THERMAL_SUPPORTS, isThermalType, type StudyBolt, hasSurroundings, addSurroundings, usesAmbient } from "./types";
 import { studyTodo } from "./todo";
@@ -699,6 +699,9 @@ export class SimController {
     if (st.comps && Object.keys(st.comps).length) parts.push(Object.entries(st.comps).sort(([a], [b]) => (a < b ? -1 : 1)));
     const bolts = this.boltSettings(st);
     if (bolts.length) parts.push(bolts);
+    // a film taken from a flow study (FR-FCPL-001): its solve counts, so a new flow result makes these results stale
+    const films = st.kind === "thermal" ? st.supports.filter(x => x.type === "conv" && x.flow && !(st.suppressed ?? []).includes(x.id)).map(x => [x.id, this.flow.filmKey(x.flow!)]) : [];
+    if (films.length) parts.push(["films", films]);
     if (st.kind === "modal") parts.push("modal");
     else if (st.kind === "thermal") parts.push(this.powerCases(st).length ? ["thermal", st.cases!.map(c => [c.id, c.off])] : "thermal");
     else if (st.cases?.length) parts.push(st.cases.map(c => [c.id, c.off]));
@@ -1887,6 +1890,37 @@ export class SimController {
     return { off, geo, bodies, mats, bks, k3s, kOf, nameOf, links, setup, kts: kts.some(Boolean) ? kts : undefined, kmaps: kmaps.some(Boolean) ? kmaps : undefined };
   }
 
+  /**
+   * FR-FCPL-001: fills the films a thermal set-up takes from flow studies. Each triangle asks the flow study for the
+   * film coefficient and air temperature at its middle; triangles no heated wall of the flow is near are left out.
+   * Values are rounded (coefficient to about 2 %, air to 0.1 K) so the solver locates the faces in few groups.
+   */
+  private async flowFilms(su: ThermalSetup) {
+    for (const ff of su.flowFilms ?? []) {
+      const s = su.sinks[ff.sink], n = Math.floor(s.tris.length / 9), T = s.tris;
+      const pos = new Float32Array(3 * n), nrm = new Float32Array(3 * n);
+      for (let i = 0; i < n; i++) {
+        const o = 9 * i, ux = T[o + 3] - T[o], uy = T[o + 4] - T[o + 1], uz = T[o + 5] - T[o + 2], vx = T[o + 6] - T[o], vy = T[o + 7] - T[o + 1], vz = T[o + 8] - T[o + 2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+        pos.set([(T[o] + T[o + 3] + T[o + 6]) / 3, (T[o + 1] + T[o + 4] + T[o + 7]) / 3, (T[o + 2] + T[o + 5] + T[o + 8]) / 3], 3 * i);
+        nrm.set([nx, ny, nz], 3 * i);
+      }
+      const got = await this.flow.films(ff.study, pos, nrm);
+      const keep: number[] = [];
+      for (let i = 0; i < n; i++) if (Number.isFinite(got.h[i]) && Number.isFinite(got.t[i])) keep.push(i);
+      if (!keep.length) { this.problems.set(ff.id, "E-FL-FILMMISS"); throw new Error(`E-FL-FILMMISS: ${ff.id}`); }
+      const tris = new Float64Array(9 * keep.length), h = new Float64Array(keep.length), amb = new Float64Array(keep.length);
+      keep.forEach((i, k) => {
+        for (let j = 0; j < 9; j++) tris[9 * k + j] = T[9 * i + j];
+        const hv = got.h[i];
+        h[k] = (hv > 0 ? Math.exp(Math.round(Math.log(hv) / 0.02) * 0.02) : 0) * 1e-6;
+        amb[k] = Math.round(got.t[i] * 10) / 10;
+      });
+      su.sinks[ff.sink] = { ...s, tris, forced: { h, amb } };
+    }
+  }
+
   /** A thermal study's solve (FRS-thermal TH2): the part's temperatures from its heat sources and cooling. */
   private async solveThermal(doc: SimDoc, st: Study) {
     const asm = this.host.asm();
@@ -1921,6 +1955,8 @@ export class SimController {
         for (const p of r.setup.problems) this.problems.set(p.id, p.code);
         throw new Error(`${r.setup.problems[0].code}: ${r.setup.problems[0].id}`);
       }
+      // films from a flow study (FR-FCPL-001): each triangle's coefficient and air temperature from its solved heat
+      for (const r of runs) await this.flowFilms(r.setup);
       // FR-TBC-012: no way out for the heat stops here, before the worker, naming the bodies that would heat up for ever
       if (runs.some(r => !r.setup.sinks.length)) throw new Error(asm ? `E-TH-NOSINK: ${bodies.map((_b, i) => i).join(",")}` : "E-TH-NOSINK");
       // a transient study needs each body's heat capacity ρ·cp, J/(mm³·K): g/cm³ × 1e-6 × J/(kg·K)
@@ -2716,6 +2752,10 @@ export class SimController {
       case "E-TH-NOSINK": return rest.trim()
         ? t("Nothing takes the heat away from {names}. Add convection, radiation or a fixed temperature: without one they would heat up for ever.", { names: rest.split(",").map(i => this.comps[Number(i)]?.name ?? i).join(", ") })
         : t("Nothing takes the heat away from {name}. Add convection, radiation or a fixed temperature: without one the part would heat up for ever.", { name: this.host.doc()?.name ?? "" });
+      case "E-FL-FILMSTALE": return t("Solve flow study {name} first: the convection takes its film from its result, which is missing or older than the model or the flow.", { name: rest });
+      case "E-FL-FILMHEAT": return t("Flow study {name} has no heat on its walls. Turn on heat there and give the walls a temperature or a power, then solve it.", { name: rest });
+      case "E-FL-FILMNONE": return t("The flow study this convection takes its film from is gone. Pick another one.");
+      case "E-FL-FILMMISS": return t("{name}: none of its faces lie on a heated wall of the flow study. Pick the faces the flow passes over.", { name });
       case "E-TH-NOHEAT": return t("Nothing heats or cools the part. Add a heat source, or surface conditions at different temperatures.");
       case "E-TH-NOK": return t("The material has no thermal conductivity. Pick another material or add the value to it.");
       case "E-TH-NOCP": return rest ? t("Set a material with density and specific heat for {name} (needed for transient studies).", { name: rest }) : t("A transient study needs a material with a density and a specific heat.");
@@ -4689,12 +4729,24 @@ export class SimController {
       + `<label class="pm-field" title="${esc(t("Which way the air moves over the faces"))}"><span>${esc(t("Flow direction"))}</span><select data-k="flow">${FLOWS.map(([l]) => `<option value="${l}"${l === d ? " selected" : ""}>${l}</option>`).join("")}</select></label>`;
   }
 
+  /** FR-FCPL-001: which flow study a convection item takes its film from, and whether that study has a result to give. */
+  private flowFilmHtml(id: string, fls: Study[]): string {
+    const f = fls.find(x => x.id === id), h = f?.flow?.heat;
+    const state = !f ? t("That flow study is gone: pick another.")
+      : !h?.on || h.walls === "none" ? t("Turn on heat in that flow study and give its walls a temperature or a power first.")
+        : this.flow.filmKey(id) ? t("Solved: the film follows its result.") : t("Solve that flow study first: the film comes from its result.");
+    return `<label class="pm-field"><span>${esc(t("Flow study"))}</span><select data-k="fflow">${f ? "" : `<option value="" selected>?</option>`}${fls.map(x => `<option value="${esc(x.id)}"${x.id === id ? " selected" : ""} translate="no">${esc(x.name)}</option>`).join("")}</select></label>`
+      + `<p class="pm-help${f && this.flow.filmKey(id) ? " muted" : " sim-warn"}" data-v="fflowstate">${esc(state)}</p>`
+      + `<p class="pm-help muted">${esc(t("Each face takes the film coefficient and the air temperature next to it from the flow study's solved heat, so the air warms up along the way as it did there. Solve the flow study again after changing the model or the flow."))}</p>`;
+  }
+
   private thermalText(it: StudySupport | StudyLoad, st: Study): string {
     const amb = (s: StudySupport) => `${sig(s.ambient ?? st.settings.ambient ?? DEFAULT_AMBIENT)} °C`;
     if (it.type === "temp") return `${sig(it.temp ?? 0)} °C`;
     if (it.type === "insul") return t("no heat crosses");
     if (it.type === "chassis") return it.rth !== undefined ? `${sig(it.rth)} K/W, ${amb(it)}` : `${sig(it.temp ?? 0)} °C`;
     if (it.type === "conv" && it.rth !== undefined && !it.all) return `${sig(it.rth)} K/W, ${amb(it)}`;
+    if (it.type === "conv" && it.flow) { const f = this.flow.filmStudies().find(x => x.id === it.flow); return `${t("air from flow study")} ${f ? f.name : "?"}`; }
     if (it.type === "conv" && it.natural) return `${t("natural convection")}, ${amb(it)}`;
     if (it.type === "conv" && it.forced) return `${t("forced air")} ${sig(forcedSpeed(it.forced))} m/s ${flowLabel(it.forced.dir)}, ${amb(it)}`;
     if (it.type === "conv") return `${sig(it.h ?? 0)} W/(m²·K), ${amb(it)}`;
@@ -5610,10 +5662,11 @@ export class SimController {
       }
       if (s.type === "conv" || s.type === "rad") body += group(t("Surfaces"), chk("all", s.all, t("All surfaces open to the air"))
         + (s.all ? `<p class="pm-help muted">${esc(t("Every surface of the model, without the areas where components lie on each other."))}</p>` : ""));
-      const nat = !!s.natural, fan = !nat && !!s.forced, sink = s.rth !== undefined && !s.all && !nat && !fan, worked = nat || fan;
+      const fls = this.host.asm() ? [] : this.flow.filmStudies();
+      const fromFlow = !!s.flow, nat = !fromFlow && !!s.natural, fan = !fromFlow && !nat && !!s.forced, sink = s.rth !== undefined && !s.all && !nat && !fan && !fromFlow, worked = nat || fan;
       const fanHtml = fan ? this.forcedHtml(s.forced!, q) : "";
-      if (s.type === "conv") body += group(t("Convection"), `<label class="pm-field"><span>${esc(t("Cooling by"))}</span><select data-k="film"><option value="nat"${nat ? " selected" : ""}>${esc(t("Natural convection (worked out)"))}</option><option value="fan"${fan ? " selected" : ""}>${esc(t("Forced air (worked out)"))}</option>${FILM_PRESETS.map(([l, v]) => `<option value="${v}"${!sink && !worked && s.h === v ? " selected" : ""}>${esc(t(l))}</option>`).join("")}${s.all ? "" : `<option value="rth"${sink ? " selected" : ""}>${esc(t("Heatsink (thermal resistance)"))}</option>`}<option value=""${sink || worked || FILM_PRESETS.some(([, v]) => v === s.h) ? "" : " selected"}>${esc(t("Custom"))}</option></select></label>`
-        + (sink ? q("rth", t("Thermal resistance"), s.rth!, "K/W") : worked ? fanHtml : q("hc", t("Film coefficient"), s.h ?? FILM_PRESETS[0][1], "W/(m²·K)")) + ambient
+      if (s.type === "conv") body += group(t("Convection"), `<label class="pm-field"><span>${esc(t("Cooling by"))}</span><select data-k="film"><option value="nat"${nat ? " selected" : ""}>${esc(t("Natural convection (worked out)"))}</option><option value="fan"${fan ? " selected" : ""}>${esc(t("Forced air (worked out)"))}</option>${fls.length || fromFlow ? `<option value="flow"${fromFlow ? " selected" : ""}>${esc(t("From a flow study"))}</option>` : ""}${FILM_PRESETS.map(([l, v]) => `<option value="${v}"${!sink && !worked && s.h === v ? " selected" : ""}>${esc(t(l))}</option>`).join("")}${s.all ? "" : `<option value="rth"${sink ? " selected" : ""}>${esc(t("Heatsink (thermal resistance)"))}</option>`}<option value=""${sink || worked || fromFlow || FILM_PRESETS.some(([, v]) => v === s.h) ? "" : " selected"}>${esc(t("Custom"))}</option></select></label>`
+        + (fromFlow ? this.flowFilmHtml(s.flow!, fls) : (sink ? q("rth", t("Thermal resistance"), s.rth!, "K/W") : worked ? fanHtml : q("hc", t("Film coefficient"), s.h ?? FILM_PRESETS[0][1], "W/(m²·K)")) + ambient)
         + (fan ? `<p class="pm-help muted">${esc(t("Each face gets its own film coefficient from the air speed and how long it is along the flow (flat plate correlations, laminar and turbulent). Faces facing the flow are taken by their size. The air is taken at the ambient temperature and does not warm up as it passes."))}</p>` : "")
         + (nat ? `<p class="pm-help muted">${esc(t("Each face gets its own film coefficient from how it is tilted, how big it is and how much hotter it is than the air (plate correlations for still air), times the study's enclosure factor."))}</p>` : "")
         + (sink ? `<p class="pm-help muted">${esc(t("A heatsink that is not modelled: the picked faces pass their heat to the air through this thermal resistance, as its data sheet gives it."))}</p>` : "")
@@ -6211,12 +6264,14 @@ export class SimController {
     }
     else if (k === "film") {
       const sp = e.draft as StudySupport;
-      delete sp.forced;
-      if (el.value === "nat") { sp.natural = true; delete sp.rth; }
+      delete sp.forced; delete sp.flow;
+      if (el.value === "flow") { const f = this.flow.filmStudies()[0]; if (f) sp.flow = f.id; delete sp.rth; delete sp.natural; }
+      else if (el.value === "nat") { sp.natural = true; delete sp.rth; }
       else if (el.value === "fan") { sp.forced = { ...DEFAULT_FORCED, dir: [...DEFAULT_FORCED.dir] }; delete sp.rth; delete sp.natural; }
       else if (el.value === "rth") { sp.rth ??= 10; delete sp.natural; }
       else { delete sp.rth; delete sp.natural; if (el.value) sp.h = Number(el.value); }
     }
+    else if (k === "fflow") { const sp = e.draft as StudySupport; if (el.value) sp.flow = el.value; }
     else if (k === "flow") { const f = (e.draft as StudySupport).forced, d = FLOWS.find(x => x[0] === el.value); if (f && d) f.dir = [...d[1]]; }
     else if (k === "fanon") { const f = (e.draft as StudySupport).forced; if (f) { if (el.checked) f.fan = { q: 50, a: Math.round(50 / 3600 / Math.max(0.1, f.speed) * 1e4) }; else { if (f.fan) f.speed = fanSpeed(f.fan.q, f.fan.a) || f.speed; delete f.fan; } } }
     else if (k === "axis") (e.draft as StudyLoad).axis = el.value as "x" | "y" | "z";
