@@ -20918,9 +20918,24 @@ try {
     const hres = await fp.evaluate(() => { const f = window.__sv.sim.state().flow; return { heat: f.result?.heat ?? null, error: f.error, w: document.querySelector('#sim-tree [data-v="fheatw"]')?.textContent ?? "", range: document.querySelector('#sim-tree [data-v="ftrange"]')?.textContent ?? "", kinds: [...(document.querySelector('#sim-legend [data-k="fkind"]')?.options ?? [])].map(o => o.value) }; });
     check(heatSet?.on && heatSet.walls === "temp" && heatSet.value === 60 && !!hres.heat && hres.heat.walls > 0 && Math.abs(hres.heat.walls - hres.heat.carried) < 0.08 * hres.heat.walls && hres.heat.tmin > 19.9 && hres.heat.tmax < 60.1 && /W/.test(hres.w) && /°C/.test(hres.range) && hres.kinds.includes("t"),
       `flow 1.829: with Heat on and the walls at 60 °C the solve gives the heat the walls pass to the water, carried out by the flow, and a Temperature plot (${JSON.stringify({ heatSet, hres })})`);
+    // flow 1.832: a thermal study's convection can take its film from this solved flow study
+    await simCmd(fp, "mode-thermal");
+    await fp.waitForTimeout(300);
+    if ((await fp.evaluate(() => window.__sv.sim.state().kind)) !== "thermal") { await simCmd(fp, "newthermal"); await fp.waitForTimeout(300); }
+    await simCmd(fp, "conv");
+    await fp.waitForSelector("#sim-pm .pm-ok");
+    const filmOpts = await fp.evaluate(() => [...document.querySelectorAll('#sim-pm [data-k="film"] option')].map(o => o.value));
+    if (filmOpts.includes("flow")) await fp.selectOption('#sim-pm [data-k="film"]', "flow");
+    await fp.waitForTimeout(300);
+    const filmUi = await fp.evaluate(() => ({ study: document.querySelector('#sim-pm [data-k="fflow"]')?.selectedOptions[0]?.textContent ?? "", state: document.querySelector('#sim-pm [data-v="fflowstate"]')?.textContent ?? "" }));
+    await fp.click("#sim-pm .pm-cancel");
+    await fp.waitForTimeout(200);
+    await simCmd(fp, "mode-flow");
+    await fp.waitForFunction(() => window.__sv.sim.state().kind === "flow", null, { timeout: 10000 });
+    check(filmOpts.includes("flow") && /Flow/.test(filmUi.study) && /Solved/.test(filmUi.state), `flow 1.832: convection offers From a flow study and names the solved flow study (${JSON.stringify({ filmOpts, filmUi })})`);
     await fp.keyboard.press("Escape");
     await fp.mouse.move(700, 450);
-    for (let k = 0; k < 3 && (await flow()).heat?.on; k++) { await fp.keyboard.press("Control+z"); await fp.waitForTimeout(300); }
+    for (let k = 0; k < 6 && (await flow()).heat?.on; k++) { await fp.keyboard.press("Control+z"); await fp.waitForTimeout(300); }
     await fp.waitForFunction(() => !window.__sv.sim.state().flow.heat?.on, null, { timeout: 10000 });
     await fp.keyboard.press("Control+z");
     await fp.waitForFunction(() => window.__sv.sim.state().flow.openings.length === 1);
