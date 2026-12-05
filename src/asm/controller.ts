@@ -40,6 +40,7 @@ import { SelDrag } from "../selDrag";
 import { toRef, type MatRef } from "../tools/materials";
 import { FASTENERS, TOOLBOX_GROUPS, defaultLength, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, type FastenerKind, type ToolboxGroup } from "./fasteners";
 import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
+import { fanById, fanRatings } from "../flow/fans";
 import { applySolved, autoExplode, expandPatterns, explodeAt, explodeOffsets, flattenSubs, patternSteps, solveView, topOf, type Expanded } from "./patterns";
 import { STOPPED, type AsmFeatureStatus } from "../model/kernelClient";
 import type { AsmComponentStatus, AsmDoc, AsmFeature, CompPattern, Component, ExplodeStep, ExplodeView, Mate, MateRef, MateType, Tf } from "./types";
@@ -1234,7 +1235,7 @@ export class AsmController {
       + (info.screw ? `<label class="pm-field"><span>${esc(t("Length"))}</span><select data-f="length" translate="no">${fastenerLengths(f.kind, f.size).map(x => opt(String(x), lengthLabel(f.kind, x), x === f.length)).join("")}</select></label>` : "")
       + (info.fit ? `<label class="pm-field pm-check"><input type="checkbox" data-a="auto"${f.auto ? " checked" : ""} /> ${esc(t("Size from the hole"))}</label>` : "")
       + `<p class="tb-desig"><span>${esc(t("Designation"))}</span> <b translate="no">${esc(fastenerName(f.kind, f.size, f.length))}</b></p>`
-      + `<p class="pm-help muted">${esc(t("Steel, about {g} g", { g: grams < 10 ? +grams.toFixed(2) : +grams.toFixed(1) }))}</p></fieldset>`
+      + (info.group === "Fans" ? this.fanSpecs(f.size) : `<p class="pm-help muted">${esc(t("Steel, about {g} g", { g: grams < 10 ? +grams.toFixed(2) : +grams.toFixed(1) }))}</p>`) + `</fieldset>`
       + `<p class="pm-help" role="status" data-fstatus></p>`
       + `<button class="btn small" data-a="insert">${esc(t("Insert without a hole"))}</button>`;
     this.fastenStatus();
@@ -1260,6 +1261,18 @@ export class AsmController {
       this.bindCards();
     });
     this.bindCards();
+  }
+
+  /** A fan's published ratings under its picture, and where a flow study uses them. */
+  private fanSpecs(id: string): string {
+    const fan = fanById(id);
+    if (!fan) return "";
+    const r = fanRatings(fan), dash = "—";
+    const row = (k: string, v: string) => `<dt>${esc(t(k))}</dt><dd translate="no">${esc(v)}</dd>`;
+    return `<dl class="tb-specs" data-fan="${esc(id)}">`
+      + row("Airflow", `${r.flow} m³/h`) + row("Static pressure", `${r.pressure} Pa`) + row("Speed", r.rpm ? `${r.rpm} rpm` : dash)
+      + row("Noise", r.noise !== null ? `${r.noise} dB(A)` : dash) + row("Power", `${r.power} W, ${r.volt} V`) + `</dl>`
+      + `<p class="pm-help muted">${esc(t("Source: {s}. In a flow study, pick this fan on a fan opening: its P-Q curve drives the flow.", { s: t(fan.source) }))}</p>`;
   }
 
   /** The cards of the panel's category, or of the search matches. */
@@ -1296,7 +1309,7 @@ export class AsmController {
     if (v.kind) {
       f.kind = v.kind as FastenerKind;
       if (!f.q) f.cat = fastenerInfo(f.kind).group;
-      if (!fastenerSizes(f.kind).includes(f.size)) f.size = fastenerSizes(f.kind).includes("M6") ? "M6" : fastenerSizes(f.kind)[0];
+      if (!fastenerSizes(f.kind).includes(f.size)) f.size = fastenerSizes(f.kind).includes("M6") ? "M6" : fastenerInfo(f.kind).group === "Fans" ? fastenerSizes(f.kind).at(-1)! : fastenerSizes(f.kind)[0];
     }
     if (v.size) f.size = v.size;
     if (v.length) f.length = v.length;
@@ -4060,7 +4073,7 @@ export class AsmController {
     // Assembly tab of the command bar (FR-UI-010): components, mates and moves, patterns and cuts, explode and motion, checks.
     $("#asm-tools").innerHTML = g(t("Components"), b("insert", t("Insert component"), t("Insert component: a part, STEP, IGES or BREP model"))
         + b("newpart", t("New part"), t("Insert part in place: a new part made in the assembly, sketched on a face of another component"), false, !!this.placing)
-        + b("fastener", t("Toolbox"), t("Toolbox: standard screws, nuts, washers, pins, keys and bearings, placed on a hole"), false, !!this.fastening)
+        + b("fastener", t("Toolbox"), t("Toolbox: standard screws, nuts, washers, pins, keys, bearings and fans, placed on a hole"), false, !!this.fastening)
         + b("mcmaster", t("McMaster-Carr"), t("Open the McMaster-Carr catalogue. Download a part's 3-D STEP file there and drop it on the assembly: it comes in with its part number and a link to buy it."))) + sep
       + g(t("Mate"), b("mate", t("Mate"), t("Mate: pick two faces to position components relative to each other"), n0 < 2, !!this.mating)
         + b("move", t("Move component"), t("Move or rotate the selected component (or drag it in the view)"), !sel || !!sel.fixed)

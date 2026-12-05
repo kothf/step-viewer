@@ -9722,12 +9722,21 @@ try {
       out.inch = [document.querySelector("#asm-pm .tb-desig b")?.textContent, len?.selectedOptions[0]?.textContent, document.querySelectorAll('#asm-pm [data-size]').length];
       window.__sv.asm.setFastener({ kind: "iso4762", size: "M64" });
       out.big = document.querySelector("#asm-pm .tb-desig b")?.textContent;
+      // Fans: "nf-a12x25" finds the 120 mm fan; its card lists the data sheet ratings.
+      q.value = "nf-a12x25";
+      q.dispatchEvent(new Event("input"));
+      out.fanFound = [...document.querySelectorAll("#asm-pm [data-kind]")].map(b => b.dataset.kind);
+      q.value = "";
+      q.dispatchEvent(new Event("input"));
+      window.__sv.asm.setFastener({ kind: "fan120", size: "Noctua NF-A12x25 PWM" });
+      out.fan = [document.querySelector("#asm-pm .tb-desig b")?.textContent, [...document.querySelectorAll("#asm-pm [data-fan] dd")].map(x => x.textContent).join("|")];
       return out;
     });
     check(JSON.stringify(sp.found) === '["standoff","standoffm"]' && sp.desig === "DIN 471 20" && JSON.stringify(sp.dims) === '["d3 18.5","d1 20"]'
       && JSON.stringify(sp.lm) === '["linear"]' && JSON.stringify(sp.brg) === '[5,"Flanged ball bearing F608","D1 25,d 8,B 7"]'
-      && JSON.stringify(sp.unc) === '["b183","b1821","b1822","b1822m","b1822w"]' && /^ASME B18\.3 1\/4-20 x [\d/-]+$/.test(sp.inch[0] ?? "") && sp.inch[1] === `${sp.inch[0].split(" x ")[1]} in` && sp.inch[2] === 13 && /^ISO 4762 M64 x \d+$/.test(sp.big ?? ""),
-      `asm toolbox 2: Toolbox standoffs, spacers, retaining rings, bearing series, M1.6 to M64 and ANSI inch (FR-ASM-028) (${JSON.stringify(sp)})`);
+      && JSON.stringify(sp.unc) === '["b183","b1821","b1822","b1822m","b1822w"]' && /^ASME B18\.3 1\/4-20 x [\d/-]+$/.test(sp.inch[0] ?? "") && sp.inch[1] === `${sp.inch[0].split(" x ")[1]} in` && sp.inch[2] === 13 && /^ISO 4762 M64 x \d+$/.test(sp.big ?? "")
+      && JSON.stringify(sp.fanFound) === '["fan120"]' && sp.fan[0] === "Noctua NF-A12x25 PWM" && sp.fan[1] === "102.1 m³/h|22.9 Pa|2000 rpm|22.6 dB(A)|1.68 W, 12 V",
+      `asm toolbox 2: Toolbox standoffs, spacers, retaining rings, bearing series, M1.6 to M64, ANSI inch and fans (FR-ASM-028) (${JSON.stringify(sp)})`);
     await tp.evaluate(() => window.__sv.asm.closeTools());
     // McMaster-Carr: a downloaded STEP named "<part number>_<description>.STEP" keeps its part number and a buy link.
     const cube = [...await readFile(join(fixtures, "cube-10x10mm/Cube 10x10.stp"))];
@@ -9741,7 +9750,7 @@ try {
       document.querySelector("#asm-bom [data-a=close]").click();
       return { pn: pd.props?.partNumber, desc: pd.props?.description, vendor: pd.props?.custom?.Vendor, href: link?.getAttribute("href"), target: link?.getAttribute("target"), row, csv: a.bomCsvText().split("\r\n").slice(0, 1)[0], csvRow: a.bomCsvText().split("\r\n").find(l => l.includes("91290A115")) };
     });
-    check(panel.title === "Toolbox" && panel.groups === 8 && panel.auto
+    check(panel.title === "Toolbox" && panel.groups === 9 && panel.auto
       && /^Ball bearing 6201<1>$/.test(tb.names[1]) && /^ISO 2338 6 x \d+<1>$/.test(tb.names[2])
       && JSON.stringify(tb.mates) === '[["concentric",""],["coincident","aligned"],["concentric",""],["coincident","aligned"]]'
       && JSON.stringify(tb.brg) === "[20,20,10,1]" && JSON.stringify(tb.pin) === "[48,20,10,1]" && JSON.stringify(tb.dof) === "[1,1]"
@@ -20870,13 +20879,18 @@ try {
     await fp.waitForSelector('#sim-pm [data-k="ofan"]');
     await fp.click("#sim-pm .pm-ok");
     const fanBad = await fp.evaluate(() => document.querySelector('#sim-pm [data-v="ovalbad"]')?.textContent ?? "");
+    // fan library: a model fills both numbers; the 20 mm hole is offered the 20 mm frame
+    await fp.selectOption('#sim-pm [data-k="ofanmodel"]', "Noctua NF-A4x10 PWM");
+    await fp.waitForSelector('#sim-pm [data-v="ofanmodelnote"]');
+    const fanLib = await fp.evaluate(() => ({ p: document.querySelector('#sim-pm [data-k="oval"]').value, q: document.querySelector('#sim-pm [data-k="ofan"]').value, fits: [...document.querySelectorAll('#sim-pm [data-k="ofanmodel"] optgroup')].find(g => /fits/.test(g.label))?.label ?? "" }));
     await fp.selectOption('#sim-pm [data-k="okind"]', "vent");
     await fp.waitForFunction(() => document.querySelector('#sim-pm [data-k="oval"]')?.value === "50 %");
     const ventK = await fp.evaluate(() => document.querySelector('#sim-pm [data-v="oventk"]')?.textContent ?? "");
     await fp.selectOption('#sim-pm [data-k="okind"]', "pressure");
     await fp.waitForFunction(() => !document.querySelector('#sim-pm [data-v="oventk"]'));
-    check(["fanin", "fanout", "vent"].every(k => fanUi.kinds.includes(k)) && fanUi.bar.every(Boolean) && /highest pressure/.test(fanBad) && /K = /.test(ventK),
-      `flow 1.831: an opening can be a fan (its two numbers are asked for) or a grille (half open, with its loss coefficient) (${JSON.stringify({ fanUi, fanBad, ventK })})`);
+    check(["fanin", "fanout", "vent"].every(k => fanUi.kinds.includes(k)) && fanUi.bar.every(Boolean) && /highest pressure/.test(fanBad) && /K = /.test(ventK)
+      && fanLib.p === "19.1 Pa" && fanLib.q === "8.9 m³/h" && fanLib.fits === "20 mm frame (fits this hole)",
+      `flow 1.831: an opening can be a fan (its two numbers are asked for, or a library model fills them) or a grille (half open, with its loss coefficient) (${JSON.stringify({ fanUi, fanBad, fanLib, ventK })})`);
     await fp.click("#sim-pm .pm-ok");
     const shut = await checked(), vol = Math.PI * 100 * 80 * 1e-9;
     const ui2 = await fp.evaluate(() => ({ line: document.querySelector('#sim-tree [data-v="region"]')?.dataset.state, rows: [...document.querySelectorAll("#sim-tree .sim-openings .sim-row")].length, solve: document.querySelector('#sim-tools [data-s="solve"]')?.dataset.why ?? "", region: document.querySelector('#sim-tools [data-s="region"]')?.disabled }));

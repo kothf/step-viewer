@@ -5,11 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.835.0] - 2026-12-05
+## [1.836.0] - 2026-12-05
 
 ### Added
 
 - Flow analysis: **closed enclosures**. A flow study with no openings can now be the air sealed inside a box (natural convection, FR-FHT-003). *Air inside* at the end of the *Openings* group on the bar: press it and click the box. A click on its outside finds the air behind that wall; a click on an inside face seen through a section finds the air in front of it. An orange dot marks the air found, the *Region* line says *Closed enclosure* with its volume (or that no closed air is there), and the air shows as a row under *Openings* that its × takes away. Solve then asks for what such a study needs: heat on, with gravity, and at least one wall at a set temperature for the heat to leave by. *Starts at* is the air's temperature before the walls warm it. Checked against the 3D cube of Fusegi et al.: at Ra 1.1 × 10⁴ the Nusselt number is 2.11 (2.18 published) at accuracy level 4; the default level 2 reads the heat through the air 15 to 30 % high, so raise the level for a number to rely on.
+
+### Fixed
+
+- Flow analysis: the fluid region is checked again when the model changed on another tab (it kept the region of the model before the change until a study setting changed).
+
+## [1.835.0] - 2026-12-05
+
+### Added
+
+- Toolbox: **fans**. A new *Fans* category holds 22 axial fans in frames from 20 to 140 mm: Noctua (NF-A4x10, NF-A6, NF-A8, NF-A9, NF-A12x15, NF-A12x25 and its G2, NF-F12, NF-S12A, NF-P12 redux, NF-A14x25 G2), Sunon Maglev (20, 25, 30 and 40 mm), Delta AFB0412HHA and Arctic P12. Each card lists airflow, static pressure, speed, noise and power from the maker's data, with its source. The part has the real frame, bore, hub and mounting hole pattern (simplified blades), is glass-filled nylon, and carries the ratings in its custom properties; every model of a frame size is a configuration.
+- Flow analysis: a **fan opening can take a fan from the library**. Its highest pressure and free flow are filled in, and its pressure falls along a typical axial fan curve through those two numbers instead of a straight line (makers publish the curve only as a picture). The panel marks the frame size that fits a round hole. Typing a number goes back to your own values.
 
 ## [1.834.0] - 2026-12-05
 
@@ -5762,7 +5773,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.834.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.836.0...HEAD
+[1.836.0]: https://github.com/kothf/step-viewer/compare/v1.835.0...v1.836.0
 [1.835.0]: https://github.com/kothf/step-viewer/compare/v1.834.0...v1.835.0
 [1.834.0]: https://github.com/kothf/step-viewer/compare/v1.833.0...v1.834.0
 [1.833.0]: https://github.com/kothf/step-viewer/compare/v1.832.0...v1.833.0
