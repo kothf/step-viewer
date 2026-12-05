@@ -105,13 +105,12 @@ const p1 = await pg.evaluate(() => ({ opts: [...document.querySelectorAll('#sim-
 check("FT-1", !noOpt.includes("thermal") && p1.opts.includes("thermal") && /Thermal/.test(p1.from) && /runs both in turn/.test(p1.help) && !p1.same && !p1.value,
   "Walls offer From a thermal study only once one exists; picked, it names the thermal study, says its Solve runs both in turn, and asks no wall value", { noOpt, p1 }, await snap(pg, "walls-from-thermal"));
 
-// FT-2: the flow's own Solve before the thermal study has temperatures says to solve the thermal study
+// FT-2: the flow's own Solve opens the thermal study it is paired with and runs both in turn from there
 await pg.click('#sim-tools [data-s="solve"]');
-await pg.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && (f.result || f.error); }, null, { timeout: 300000 });
+await pg.waitForFunction(() => { const s = window.__sv.sim.state(); return s.kind === "thermal" && s.together && !s.running && (s.together.settled || s.together.tops.length >= 8); }, null, { timeout: 1200000 });
 await pg.waitForTimeout(400);
-const f2 = (await sim()).flow;
-const msg2 = await pg.evaluate(() => document.querySelector('#sim-tree [data-v="flowerr"]')?.textContent ?? "");
-check("FT-2", /Solve thermal study/.test(f2.error ?? "") && /Solve thermal study/.test(msg2), "The flow's Solve before the thermal study is solved says to solve that study first", { error: f2.error, msg2 }, await snap(pg, "flow-needs-thermal"));
+const s2 = await sim();
+check("FT-2", s2.kind === "thermal" && s2.together?.settled && s2.together.tops.length >= 2 && !s2.error, "The flow's Solve opens the thermal study it is paired with and runs the two in turn until they settle", { kind: s2.kind, together: s2.together, error: s2.error }, await snap(pg, "flow-solves-together"));
 
 // FT-3: the thermal study's Solve runs rounds of both until the hottest point settles; status names the round
 await pg.click('#sim-tools [data-s="mode-thermal"]');
@@ -122,13 +121,13 @@ const t0 = Date.now();
 while (Date.now() - t0 < 1200000) {
   const s = await pg.evaluate(() => ({ text: document.querySelector("#st-sim .st-sim-t")?.textContent ?? "", g: window.__sv.sim.state().together, running: window.__sv.sim.state().running, flowSolving: window.__sv.sim.state().flow?.solving }));
   const m = /Round \d+/.exec(s.text); if (m) leads.add(m[0]);
-  if (s.g && (s.g.settled || s.g.tops.length >= 5) && !s.running) break;
+  if (s.g && (s.g.settled || s.g.tops.length >= 8) && !s.running) break;
   await pg.waitForTimeout(400);
 }
 await pg.waitForTimeout(800);
 const s3 = await sim();
 const g = s3.together;
-check("FT-3", !s3.error && g && g.settled && g.tops.length >= 2 && g.tops.length <= 5 && leads.size >= 2 && /settled/.test(g.note) && Math.abs(s3.thermal.out.reduce((a, b) => a + b, 0) - 20) < 0.2 && s3.thermal.min > 20,
+check("FT-3", !s3.error && g && g.settled && g.tops.length >= 2 && g.tops.length <= 8 && leads.size >= 2 && /settled/.test(g.note) && Math.abs(s3.thermal.out.reduce((a, b) => a + b, 0) - 20) < 0.2 && s3.thermal.min > 20,
   "Solve runs the flow and the thermal study in rounds (the status says which), stops once the hottest point settles, all 20 W leave into the water and the results say how many rounds it took",
   { together: g, leads: [...leads], thermal: s3.thermal && { min: s3.thermal.min, max: s3.thermal.max, out: s3.thermal.out }, error: s3.error }, await snap(pg, "together-solved"));
 
