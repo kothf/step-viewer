@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop app for Linux.** Every release now also carries `mobiuscad_<version>_amd64.deb`: the same app in its own window (Tauri on the system WebKit), with every file inside the package, so it starts and works with no network. It is published in the kothf APT repository (`sudo apt install mobiuscad` once the repository is added, see the README) and installs on Ubuntu 22.04 and later, Debian 12 and Linux Mint 21 and later. Limits of this first version: analyses run on one core in the desktop window (the system WebKit gives the page no shared memory between threads), files open and save through the same dialogs as in the browser, there is no native menu bar yet, and there are no Windows or macOS packages.
+
 ## [1.842.0] - 2026-12-05
 
 ### Added

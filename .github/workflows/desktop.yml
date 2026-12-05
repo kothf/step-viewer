@@ -1,0 +1,79 @@
+name: Desktop
+
+# Builds the Linux desktop app (src-tauri: the packaged web app in a Tauri window) as a .deb,
+# installs it and checks that it starts. The Release workflow calls it and attaches the .deb to
+# the GitHub release, from where kothf/apt publishes it. It also runs on pull requests that touch
+# the desktop shell, and by hand (Actions -> Desktop -> Run workflow).
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Version for the package (package.json's)"
+        required: true
+        type: string
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "src-tauri/**"
+      - ".github/workflows/desktop.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # WebKitGTK 4.1 for Tauri 2. Built on 22.04 so the package installs on Ubuntu 22.04 and later
+      # (and Debian 12, Mint 21) as well: the .deb depends on the libraries the build saw.
+      - name: Libraries for the desktop shell
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev librsvg2-dev xvfb
+
+      # Rust comes with GitHub's Ubuntu images.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - name: Package the web app
+        env:
+          VERSION: ${{ inputs.version }}
+        run: npm run package -- ${VERSION}
+
+      - name: Build the .deb
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          npx -y @tauri-apps/cli@2.13.0 build --bundles deb -c "{\"version\":\"$v\"}"
+          mkdir -p out
+          cp src-tauri/target/release/bundle/deb/*.deb out/
+          ls -l out
+
+      # The app must install with its dependencies and still be running after 20 s (a crash at start,
+      # a missing library or a blank-page panic ends it sooner).
+      - name: Install and start it
+        run: |
+          sudo apt-get install -y -q ./out/*.deb
+          dpkg-deb -f out/*.deb Package Version Depends
+          set +e
+          xvfb-run -a timeout 20 mobiuscad
+          code=$?
+          set -e
+          if [ "$code" != 124 ]; then echo "::error::mobiuscad exited with $code before 20 s"; exit 1; fi
+          echo "mobiuscad still running after 20 s"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: out/*.deb
+          retention-days: 7

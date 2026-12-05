@@ -1,0 +1,22 @@
+[package]
+name = "mobiuscad"
+version = "0.0.0"
+description = "MöbiusCAD desktop: STEP/IGES/BREP viewer, parametric modeller and Gerber PCB viewer"
+authors = ["Andrey Dumchin"]
+license = "MIT"
+repository = "https://github.com/kothf/step-viewer"
+edition = "2021"
+rust-version = "1.77"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
