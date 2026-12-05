@@ -23,7 +23,7 @@ import { BLOWER_SIZES, FANS, FAN_SIZES, fanById, fanFrame } from "./fans";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, TRANSIENT_CFL, TRANSIENT_MAX_STEPS, TUNNEL_CELLS, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
 import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, DEFAULT_TIME_LENGTHS, defaultFlowTime, flowTimeCsv, formatTime, parseTime, timeChartSvg, timeCsv, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
-import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, enclosureProblem, parseOpeningValue, setKind, shownOpening, shownFanFlow, drivesIn, DEFAULT_VENT, unitOf, openingCurve, useFan, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind, nextWallItem, wallItems, type FlowWallItem, type WallItemKind, nextPorous, fitPorous, parseSpeed, parseDrop, type FlowPorous, DEFAULT_PARTICLES, MAX_PARTICLES, PARTICLE_KINDS, particleGravity, parseDiameter, type FlowParticles } from "./study";
+import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, enclosureProblem, parseOpeningValue, setKind, shownOpening, shownFanFlow, drivesIn, DEFAULT_VENT, unitOf, openingCurve, useFan, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind, nextWallItem, wallItems, type FlowWallItem, type WallItemKind, nextPorous, fitPorous, parseSpeed, parseDrop, type FlowPorous, nextRotor, parseRpm, type FlowRotor, DEFAULT_PARTICLES, MAX_PARTICLES, PARTICLE_KINDS, particleGravity, parseDiameter, type FlowParticles } from "./study";
 
 export interface FlowHost {
   viewer: Viewer;
@@ -65,6 +65,12 @@ const num = (v: number, digits = 4) => String(Number(v.toPrecision(digits)));
 /** A speed in m/s, or mm/s when slow. */
 const speedText = (v: number) => (Math.abs(v) < 0.01 ? `${num(v * 1e3, 3)} mm/s` : `${num(v, 3)} m/s`);
 /** A pressure for reading: Pa up to 1 kPa, then kPa, then bar from 100 kPa. */
+/** The box of a triangle soup (9 numbers per triangle). */
+function triBox(T: Float64Array): { lo: number[]; hi: number[] } {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < T.length; i++) { const k = i % 3; if (T[i] < lo[k]) lo[k] = T[i]; if (T[i] > hi[k]) hi[k] = T[i]; }
+  return { lo, hi };
+}
 const watts = (w: number) => { const a = Math.abs(w); return a < 1000 ? `${num(w, 3)} W` : `${num(w / 1e3, 3)} kW`; };
 const pressure = (p: number) => { const a = Math.abs(p); return a < 1000 ? `${num(p, 3)} Pa` : a < 1e5 ? `${num(p / 1e3, 3)} kPa` : `${num(p / 1e5, 3)} bar`; };
 /** A force for reading: mN below 0.01 N, kN from 1000 N. */
@@ -73,7 +79,7 @@ const moment = (m: number) => { const a = Math.abs(m); return a === 0 ? "0 N·m"
 const TUNNEL_COLOR = 0x5c7cfa, GROUND_COLOR = 0x868e96, SYMMETRY_COLOR = 0xbe4bdb;
 /** What the plots of a wind tunnel study show of the tunnel, in model lengths around the model: ahead, behind, to the sides. */
 const VIEW_AHEAD = 1, VIEW_BEHIND = 3, VIEW_SIDE = 1;
-const WALL_COLOR = 0xf76707, WALL_HOT = 0xe8590c, POROUS_COLOR = 0x12b886, POROUS_HOT = 0x0ca678;
+const WALL_COLOR = 0xf76707, WALL_HOT = 0xe8590c, POROUS_COLOR = 0x12b886, POROUS_HOT = 0x0ca678, ROTOR_COLOR = 0x7048e8, ROTOR_HOT = 0x5f3dc4;
 const IN_COLOR = 0x2f9e44, OUT_COLOR = 0x1c7ed6, HOVER_COLOR = 0x0ca678, LEAK_COLOR = 0xe03131, AIR_COLOR = 0xf08c00, REGION_COLOR = 0x339af0;
 /** The check's grid: root cells across the smallest opening, and the most root cells along the model. */
 const CHECK_CELLS = 3, CHECK_SPAN = 90;
@@ -105,6 +111,8 @@ export class FlowUi {
   private wedit: { draft: FlowWallItem; isNew: boolean; bad?: string; typed?: string } | null = null;
   /** The porous body panel (FR-FBC-007): fields as typed (`pthick`, `pv1`, `pd1`, `pv2`, `pd2`), a refused one with its message. */
   private pedit: { draft: FlowPorous; isNew: boolean; txt: Record<string, string>; bad?: { k: string; msg: string } } | null = null;
+  /** The rotating body panel (FR-FBC-020): the speed as typed (`rrpm`), a refused one with its message. */
+  private redit: { draft: FlowRotor; isNew: boolean; txt?: string; bad?: string } | null = null;
   /** The lid under the pointer, with where it was found. */
   private hover: { lid: LidLoop; face: string; at: [number, number, number] } | null = null;
   /** The kind the next clicked opening becomes (a bar command), until it is made or Esc. */
@@ -156,9 +164,9 @@ export class FlowUi {
   private tunnel(): TunnelStudy | null { const fl = this.setup(); return fl?.type === "tunnel" ? fl.tunnel ?? null : null; }
   /** View clicks can make or move an opening: a flow study is open on the Simulation tab and nothing else runs. */
   private armed(): boolean { return !!this.setup() && !this.tunnel() && cmTab() === "simulation" && this.host.idle() && !this.host.busy(); }
-  get editing() { return !!this.edit || !!this.wedit || !!this.pedit; }
+  get editing() { return !!this.edit || !!this.wedit || !!this.pedit || !!this.redit; }
   /** View clicks and keys come here: a panel is open, or the pointer is on a pipe end that would become an opening. */
-  get active() { return !!this.edit || (!!this.pedit && this.armed()) || (!!this.wedit && this.armed()) || (!!this.hover && this.armed()) || ((!!this.want || this.airWant) && this.armed()); }
+  get active() { return !!this.edit || ((!!this.pedit || !!this.redit) && this.armed()) || (!!this.wedit && this.armed()) || (!!this.hover && this.armed()) || ((!!this.want || this.airWant) && this.armed()); }
 
   state() {
     const c = this.check, fl = this.setup();
@@ -166,6 +174,7 @@ export class FlowUi {
       fluid: fl?.fluid ?? null, openings: (fl?.openings ?? []).map(o => ({ ...o })), edit: this.edit ? { ...this.edit.draft, isNew: this.edit.isNew, bad: this.edit.bad ?? null } : null,
       wedit: this.wedit ? { ...this.wedit.draft, faces: [...this.wedit.draft.faces], isNew: this.wedit.isNew, bad: this.wedit.bad ?? null } : null,
       porous: (fl?.porous ?? []).map(q => ({ ...q, fit: fitPorous(q.thick, q.p1, q.p2) })), pedit: this.pedit ? { ...this.pedit.draft, isNew: this.pedit.isNew, txt: { ...this.pedit.txt }, bad: this.pedit.bad ?? null, fit: this.pfit() } : null,
+      rotors: (fl?.rotors ?? []).map(q => ({ ...q })), redit: this.redit ? { ...this.redit.draft, isNew: this.redit.isNew, txt: this.redit.txt ?? null, bad: this.redit.bad ?? null } : null,
       hover: this.hover ? { face: this.hover.face, r: this.hover.lid.r, o: this.hover.lid.o } : null, want: this.want, airWant: this.airWant, inside: this.setup()?.inside ?? null, seed: this.check?.state === "done" ? this.check.r.seed ?? null : null, checks: this.checks,
       region: !c ? null : c.state === "done" ? { state: "done", volume: c.r.volume, lidArea: c.r.lidArea, leak: c.r.leak ? Array.from(c.r.leak) : null, alone: this.aloneNames(), pockets: c.r.pockets, pocketVolume: c.r.pocketVolume, cells: c.r.n, gone: c.gone, closed: this.closed() } : { state: c.state },
       showRegion: this.showRegion, flashing: performance.now() < this.flashUntil, marks: this.marks.children.map(o => o.userData.flow as string).filter(Boolean),
@@ -384,6 +393,7 @@ export class FlowUi {
   click(e: PointerEvent): boolean {
     if (!this.armed()) return false;
     if (this.pedit) { this.pickPorousBody(e.clientX, e.clientY); return true; }
+    if (this.redit) { this.pickRotorBody(e.clientX, e.clientY); return true; }
     if (this.wedit) { this.toggleWallFace(e.clientX, e.clientY); return true; }
     if (this.airWant) { this.pickAir(e.clientX, e.clientY); return true; }
     this.hoverAt(e.clientX, e.clientY);
@@ -451,6 +461,11 @@ export class FlowUi {
   }
 
   key(e: KeyboardEvent): boolean {
+    if (this.redit) {
+      if (e.key === "Escape") { this.rcancel(); return true; }
+      if (e.key === "Enter") { this.rok(); return true; }
+      return false;
+    }
     if (this.pedit) {
       if (e.key === "Escape") { this.pcancel(); return true; }
       if (e.key === "Enter") { this.pok(); return true; }
@@ -473,6 +488,12 @@ export class FlowUi {
 
   /** Enter or Esc typed in a field of the Opening panel. */
   panelKey(e: KeyboardEvent, el: HTMLInputElement | HTMLSelectElement): boolean {
+    if (this.redit) {
+      if (e.key === "Escape") { this.rcancel(); return true; }
+      if (el instanceof HTMLInputElement && el.value !== el.defaultValue) this.rotorChange(el);
+      this.rok();
+      return true;
+    }
     if (this.pedit) {
       if (e.key === "Escape") { this.pcancel(); return true; }
       if (el instanceof HTMLInputElement && el.value !== el.defaultValue) this.porousChange(el);
@@ -507,9 +528,10 @@ export class FlowUi {
     if (c === "region") { this.setShowRegion(!this.showRegion); return true; }
     if (c === "wallheat") { this.newWallItem(); return true; }
     if (c === "porous") { this.newPorous(); return true; }
+    if (c === "rotor") { this.newRotor(); return true; }
     if (c === "air") {
       if (!this.setup() || this.tunnel()) return true;
-      if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return true; }
+      if (this.edit || this.wedit || this.pedit || this.redit) { toast(t("Finish the open command first.")); return true; }
       this.want = null;
       this.airWant = !this.airWant;
       this.host.render();
@@ -530,7 +552,7 @@ export class FlowUi {
     if (c === "stop") { if (this.solving) { this.client.cancel(); return true; } return false; }
     if ((OPENING_KINDS as readonly string[]).includes(c)) {
       if (!this.setup() || this.tunnel()) return true;
-      if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return true; }
+      if (this.edit || this.wedit || this.pedit || this.redit) { toast(t("Finish the open command first.")); return true; }
       this.want = this.want === c ? null : c as OpeningKind;
       this.airWant = false;
       this.host.render();
@@ -612,7 +634,7 @@ export class FlowUi {
     if (!fl || this.tunnel()) return;
     const off = this.porousOff();
     if (off) { toast(off, "warn"); return; }
-    if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return; }
+    if (this.edit || this.wedit || this.pedit || this.redit) { toast(t("Finish the open command first.")); return; }
     const list = fl.porous ?? [], { id, n } = nextPorous(list), taken = new Set(list.map(q => q.body));
     const body = this.host.bodies().find(b => !taken.has(b.key))?.key ?? this.host.bodies()[0].key;
     this.want = null; this.airWant = false;
@@ -624,7 +646,7 @@ export class FlowUi {
   }
 
   private openPorous(q: FlowPorous) {
-    if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return; }
+    if (this.edit || this.wedit || this.pedit || this.redit) { toast(t("Finish the open command first.")); return; }
     this.pedit = { draft: { ...q, p1: [...q.p1], ...(q.p2 ? { p2: [...q.p2] as [number, number] } : {}) }, isNew: false, txt: {} };
     this.want = null;
     this.host.showTab();
@@ -763,12 +785,182 @@ export class FlowUi {
       + `<button class="sim-link" data-a="padd"${busy}>${esc(t("Add a porous body…"))}</button></div>`;
   }
 
+  // ---------- rotating bodies (FR-FBC-020/021) ----------
+
+  /** Why the part takes no rotating body: a wind tunnel, or a part of one body; "" when it can. */
+  private rotorOff(): string {
+    if (this.tunnel()) return t("Rotating bodies are for the flow through the part");
+    return this.host.bodies().length < 2 ? t("Make the turning part a body of its own: the part needs two bodies or more") : "";
+  }
+  /** Why a solve cannot take the rotating bodies yet; "" when it can. */
+  private rotorWhy(fl: FlowSetup): string {
+    const list = fl.rotors ?? [];
+    if (!list.length) return "";
+    const keys = new Set(this.host.bodies().map(b => b.key)), porous = new Set((fl.porous ?? []).map(q => q.body)), seen = new Set<string>();
+    for (const q of list) {
+      if (!keys.has(q.body)) return t("{name}: its body is gone from the part. Open it and pick one.", { name: q.name });
+      if (porous.has(q.body)) return t("{name}: its body is also a porous body. A body either turns or lets the fluid through.", { name: q.name });
+      if (seen.has(q.body)) return t("{name}: another rotating body turns the same body", { name: q.name });
+      seen.add(q.body);
+    }
+    return "";
+  }
+  /** The rotating bodies for the solve: each body's triangles (they stay in the walls too), the axis through the middle of its box. */
+  private rotorsOf(fl: FlowSetup, g: NonNullable<FlowUi["solver"]>) {
+    const list = fl.type === "tunnel" ? [] : fl.rotors ?? [];
+    if (!list.length) return undefined;
+    return list.map(q => {
+      const r = g.regions?.find(x => x.key === q.body);
+      if (!r) throw new Error("E-FL-ROTOR");
+      const { lo, hi } = triBox(r.tris), d: [number, number, number] = [0, 0, 0];
+      d[q.axis] = 1;
+      return { tris: r.tris, o: [0, 1, 2].map(k => (lo[k] + hi[k]) / 2) as [number, number, number], d, rpm: q.rpm };
+    });
+  }
+
+  private newRotor() {
+    const fl = this.setup();
+    if (!fl || this.tunnel()) return;
+    const off = this.rotorOff();
+    if (off) { toast(off, "warn"); return; }
+    if (this.edit || this.wedit || this.pedit || this.redit) { toast(t("Finish the open command first.")); return; }
+    const list = fl.rotors ?? [], { id, n } = nextRotor(list), taken = new Set([...list.map(q => q.body), ...(fl.porous ?? []).map(q => q.body)]);
+    const body = this.host.bodies().find(b => !taken.has(b.key))?.key ?? this.host.bodies()[0].key;
+    this.want = null; this.airWant = false;
+    this.redit = { draft: { id, name: `${t("Rotating body")} ${n}`, body, axis: 2, rpm: 1000 }, isNew: true };
+    this.host.showTab();
+    this.host.render(); this.draw();
+    void this.geometry().then(() => this.draw()).catch(() => {});
+    this.focusValue("rbody");
+  }
+
+  private openRotor(q: FlowRotor) {
+    if (this.edit || this.wedit || this.pedit || this.redit) { toast(t("Finish the open command first.")); return; }
+    this.redit = { draft: { ...q }, isNew: false };
+    this.want = null;
+    this.host.showTab();
+    this.host.render(); this.draw();
+    void this.geometry().then(() => this.draw()).catch(() => {});
+    this.focusValue("rrpm");
+  }
+
+  /** A click on the model while the rotating body panel is open: the body under the pointer turns. */
+  private pickRotorBody(x: number, y: number) {
+    const e = this.redit, hit = this.host.faceAt(x, y), rs = this.solver?.regions;
+    if (!e) return;
+    if (!hit || !rs) { toast(t("Click a body of the part, or pick it in the panel."), "warn"); return; }
+    const [px, py, pz] = hit.point;
+    let best = "", bd = Infinity;
+    for (const r of rs) for (let i = 0; i < r.tris.length; i += 9) {
+      const T = r.tris, cx = (T[i] + T[i + 3] + T[i + 6]) / 3 - px, cy = (T[i + 1] + T[i + 4] + T[i + 7]) / 3 - py, cz = (T[i + 2] + T[i + 5] + T[i + 8]) / 3 - pz, d = cx * cx + cy * cy + cz * cz;
+      if (d < bd) { bd = d; best = r.key; }
+    }
+    if (best) e.draft.body = best;
+    this.host.render(); this.draw();
+  }
+
+  private rok() {
+    const e = this.redit, st = this.host.study();
+    if (!e || !st?.flow) return;
+    if (e.txt !== undefined) {
+      const v = parseRpm(e.txt);
+      if (v === null) { e.bad = t("Not a turning speed. Type a number in rpm other than 0, for example 1500 or −1500."); this.host.render(); this.focusValue("rrpm"); return; }
+      e.draft.rpm = v;
+    }
+    const d: FlowRotor = { ...e.draft }, sid = st.id, label = e.isNew ? t("Rotating body") : t("Edit {name}", { name: d.name });
+    this.redit = null;
+    this.host.change(label, doc => {
+      const s = doc.studies?.find(x => x.id === sid);
+      if (!s?.flow) return;
+      const list = s.flow.rotors ?? (s.flow.rotors = []), i = list.findIndex(x => x.id === d.id);
+      if (i >= 0) list[i] = d; else list.push(d);
+    });
+    this.host.render(); this.draw();
+    this.focusRow(d.id);
+  }
+
+  private rcancel() {
+    const e = this.redit;
+    this.redit = null; this.host.render(); this.draw();
+    if (e && !e.isNew) this.focusRow(e.draft.id);
+  }
+
+  /** The rotating body panel (`#sim-pm`). */
+  private renderRotorPanel(pm: HTMLElement) {
+    const e = this.redit!, d = e.draft, bodies = this.host.bodies(), bad = !!e.bad;
+    pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Rotating body"))}</h3><span class="pm-okc"><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
+      + `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="rname" value="${esc(d.name)}" spellcheck="false" translate="no" /></label>`
+      + `<label class="pm-field"><span>${esc(t("Body"))}</span><select data-k="rbody" aria-describedby="sim-rbody-help">${bodies.map(b => `<option value="${esc(b.key)}"${b.key === d.body ? " selected" : ""} translate="no">${esc(b.name)}</option>`).join("")}</select></label>`
+      + `<p class="sim-note muted" id="sim-rbody-help">${esc(t("Or click the body on the model: the fan wheel, impeller or stirrer. The other bodies stand still."))}</p>`
+      + `<label class="pm-field"><span>${esc(t("Axis"))}</span><select data-k="raxis" aria-describedby="sim-raxis-help">${[0, 1, 2].map(a => `<option value="${a}"${a === d.axis ? " selected" : ""} translate="no">${"XYZ"[a]}</option>`).join("")}</select></label>`
+      + `<p class="sim-note muted" id="sim-raxis-help">${esc(t("Through the middle of the body's box, along the model's X, Y or Z."))}</p>`
+      + `<label class="pm-field"><span>${esc(t("Speed"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="rrpm" value="${esc(e.txt ?? num(d.rpm, 6))}" spellcheck="false" translate="no" aria-describedby="${bad ? "sim-rrpm-err " : ""}sim-rrpm-help"${bad ? ` aria-invalid="true"` : ""} /><span class="muted" translate="no">${esc(t("rpm"))}</span></span></label>`
+      + (bad ? `<p class="sim-prob" id="sim-rrpm-err" data-v="rbad" role="alert">${esc(e.bad!)}</p>` : "")
+      + `<p class="sim-note muted" id="sim-rrpm-help">${esc(t("Turns per minute, anticlockwise seen from the + end of the axis; a minus speed turns it the other way. Also rad/s or Hz."))}</p>`;
+  }
+
+  private rotorChange(el: HTMLInputElement | HTMLSelectElement) {
+    const e = this.redit!, d = e.draft, k = el.dataset.k ?? "";
+    if (k === "rname") d.name = el.value.trim() || d.name;
+    else if (k === "rbody") d.body = el.value;
+    else if (k === "raxis") d.axis = Number(el.value) as 0 | 1 | 2;
+    else if (k === "rrpm") {
+      e.txt = el.value;
+      const v = parseRpm(el.value);
+      if (v === null) e.bad = t("Not a turning speed. Type a number in rpm other than 0, for example 1500 or −1500.");
+      else { delete e.bad; d.rpm = v; }
+    }
+    this.host.render(); this.draw();
+    if (!document.activeElement || document.activeElement === document.body) document.querySelector<HTMLElement>(`#sim-pm [data-k="${k}"]`)?.focus();
+  }
+
+  /** The rotating bodies drawn see-through over the model, each with its axis. */
+  private drawRotors(fl: FlowSetup) {
+    const rs = this.solver?.regions;
+    if (!rs) return;
+    const items = (fl.rotors ?? []).filter(q => q.id !== this.redit?.draft.id).map(q => ({ q, hot: false }));
+    if (this.redit) items.push({ q: this.redit.draft, hot: true });
+    for (const { q, hot } of items) {
+      const r = rs.find(x => x.key === q.body);
+      if (!r) continue;
+      const color = hot ? ROTOR_HOT : ROTOR_COLOR;
+      const m = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(Float32Array.from(r.tris), 3)), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: hot ? 0.45 : 0.28, side: THREE.DoubleSide, depthWrite: false, depthTest: false }));
+      m.renderOrder = 2894; m.userData.flow = `rotor:${q.id}`; m.raycast = () => {};
+      this.marks.add(m);
+      // the axis, a little longer than the body along it
+      const { lo, hi } = triBox(r.tris), c = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2), half = 0.75 * (hi[q.axis] - lo[q.axis]) + 0.1 * Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+      const a = [...c], b = [...c];
+      a[q.axis] -= half; b[q.axis] += half;
+      const line = new THREE.Line(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([...a, ...b], 3)), new THREE.LineDashedMaterial({ color, dashSize: half / 8, gapSize: half / 16, depthTest: false, transparent: true }));
+      line.computeLineDistances(); line.renderOrder = 2903; line.userData.flow = `raxis:${q.id}`; line.raycast = () => {};
+      this.marks.add(line);
+    }
+  }
+
+  /** The Rotating bodies section of the Study tab (shown when the part can take one). */
+  private rotorsHtml(fl: FlowSetup, busy: string): string {
+    const list = fl.rotors ?? [];
+    if (!list.length && this.rotorOff()) return "";
+    const keys = new Set(this.host.bodies().map(b => b.key));
+    const rows = list.map(q => {
+      const gone = !keys.has(q.body), meta = [this.bodyName(q.body), t("{n} rpm about {a}", { n: num(q.rpm, 5), a: "XYZ"[q.axis] })].join(" · ");
+      return `<li class="sim-row${gone ? " bad" : ""}${this.redit?.draft.id === q.id ? " cur" : ""}" data-id="${esc(q.id)}">`
+        + `<button class="sim-name" data-a="redit" translate="no" title="${esc(t("Edit {name}", { name: q.name }))}" aria-label="${esc(t("Edit {name}", { name: q.name }))}"><i class="sim-dot rotor" aria-hidden="true"></i><span>${esc(q.name)}</span></button>`
+        + `<span class="sim-meta" translate="no">${esc(meta)}</span>`
+        + `<button class="sim-ib" data-a="rdel" title="${esc(t("Delete {name}", { name: q.name }))}" aria-label="${esc(t("Delete {name}", { name: q.name }))}"${busy}>×</button>`
+        + (gone ? `<p class="sim-prob">${esc(t("Its body is gone from the part."))} <button class="sim-link" data-a="redit">${esc(t("Pick again"))}</button></p>` : "")
+        + `</li>`;
+    }).join("");
+    return `<div class="sim-sec sim-rotors"><h4>${esc(t("Rotating bodies"))}</h4>${rows ? `<ul class="sim-list">${rows}</ul>` : `<p class="sim-none muted">${esc(t("None. A fan wheel, impeller or stirrer that turns in the fluid: a body of the part."))}</p>`}`
+      + `<button class="sim-link" data-a="radd"${busy}>${esc(t("Add a rotating body…"))}</button></div>`;
+  }
+
   // ---------- walls of their own (FR-FBC-022) ----------
 
   private newWallItem() {
     const fl = this.setup();
     if (!fl || this.tunnel()) return;
-    if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return; }
+    if (this.edit || this.wedit || this.pedit || this.redit) { toast(t("Finish the open command first.")); return; }
     const items = fl.heat?.items ?? [], { id, n } = nextWallItem(items);
     this.want = null;
     this.wedit = { draft: { id, name: `${t("Wall heat")} ${n}`, faces: [], kind: "temp", value: WALL_HEAT_DEFAULT.temp }, isNew: true };
@@ -778,7 +970,7 @@ export class FlowUi {
   }
 
   private openWallItem(w: FlowWallItem) {
-    if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return; }
+    if (this.edit || this.wedit || this.pedit || this.redit) { toast(t("Finish the open command first.")); return; }
     this.wedit = { draft: { ...w, faces: [...w.faces] }, isNew: false };
     this.want = null;
     this.host.showTab();
@@ -903,6 +1095,7 @@ export class FlowUi {
     if (this.edit && !this.setup()) this.edit = null;
     if (this.wedit && (!this.setup() || this.tunnel())) this.wedit = null;
     if (this.pedit && (!this.setup() || this.tunnel())) this.pedit = null;
+    if (this.redit && (!this.setup() || this.tunnel())) this.redit = null;
     if (!this.setup() || this.tunnel()) { this.want = null; this.airWant = false; this.hover = null; }
     if (!this.tunnel()) this.zoomed = false;
     this.checkSoon();
@@ -976,7 +1169,7 @@ export class FlowUi {
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
     // the shape only: setting a material for a thermal study keeps the flow's results (and films taken from them) fresh
-    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.time?.end ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? "", fl.time ? o.pulse ?? 0 : 0]), fl.time?.end ?? 0, this.heatInput(fl, true) ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, fl.openings.length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => [q.body, q.thick, q.p1, q.p2 ?? 0])]]);
+    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.time?.end ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? "", fl.time ? o.pulse ?? 0 : 0]), fl.time?.end ?? 0, this.heatInput(fl, true) ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, fl.openings.length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => [q.body, q.thick, q.p1, q.p2 ?? 0]), (fl.rotors ?? []).map(q => [q.body, q.axis, q.rpm])]]);
   }
 
   /** The heat part of a solve: the fluid's thermal properties, what comes in, what the walls do, buoyancy. Undefined = no temperature. */
@@ -1014,7 +1207,7 @@ export class FlowUi {
     if (!c || c.state === "checking") return t("The fluid region is still being checked");
     if (fl.time && fl.heat?.on) return t("A run in time has no temperature yet: turn off Heat in the flow, or the Time section");
     if (!this.closed()) return t("The fluid region is not closed yet");
-    const pw = this.porousWhy(fl);
+    const pw = this.porousWhy(fl) || this.rotorWhy(fl);
     if (pw) return pw;
     const p = this.problem(fl);
     return p ? t(p.text, p.params ?? {}) : "";
@@ -1047,6 +1240,7 @@ export class FlowUi {
     if (code === "E-FL-ANGLE") return t("The wind's angles do not fit this set-up: up to {n}° each, and no angle of attack over a ground.", { n: ANGLE_LIMIT });
     if (code === "E-FL-SYMMETRY") return t("The symmetry plane does not cut the model: the whole model lies on its other side. Pick another plane, or none.");
     if (code.startsWith("E-FL-NOTHERMAL")) return t("Solve thermal study {name} first: the walls take the temperatures it finds. Its Solve runs both studies in turn.", { name: code.slice(16) });
+    if (code.startsWith("E-FL-ROTOR")) return t("A rotating body is gone from the part: open it and pick its body again.");
     if (code.startsWith("E-FL-POROUS")) return t("A porous body is gone from the part: open it and pick its body again.");
     if (code === "E-FL-DIVERGED") return t("The solve did not settle: the numbers ran away. Try the next grid level, or check the conditions at the openings.");
     return t("The solve failed: {why}", { why: code });
@@ -1055,7 +1249,7 @@ export class FlowUi {
   async solve() {
     const st = this.host.study(), fl = st?.flow;
     if (!st || !fl || this.solving || this.host.busy()) return;
-    if (this.edit || this.wedit || this.pedit) { toast(t("Finish the open command first.")); return; }
+    if (this.edit || this.wedit || this.pedit || this.redit) { toast(t("Finish the open command first.")); return; }
     if (fl.type === "tunnel") { await this.solveTunnel(st.id, fl); return; }
     const why = this.notReady(), g = this.solver;
     if (why || !g) { toast(why || t("The fluid region is still being checked"), "warn"); return; }
@@ -1171,7 +1365,7 @@ export class FlowUi {
     this.host.running(true);
     this.host.progress(this.lead + this.progressText(null), 0);
     try {
-      const solid = this.solidOf(fl, g), r = await this.client.solve({ tris: solid.tris, ...(solid.porous ? { porous: solid.porous } : {}), lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: openingCurve(o) } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value, ...(fl.time && o.pulse ? { pulse: o.pulse } : {}) }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl, false, g.soup), ...(seed ? { seeds: [seed] } : {}), ...(fl.time ? { transient: { end: fl.time.end } } : {}) },
+      const solid = this.solidOf(fl, g), rotors = this.rotorsOf(fl, g), r = await this.client.solve({ tris: solid.tris, ...(solid.porous ? { porous: solid.porous } : {}), ...(rotors ? { rotors } : {}), lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: openingCurve(o) } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value, ...(fl.time && o.pulse ? { pulse: o.pulse } : {}) }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl, false, g.soup), ...(seed ? { seeds: [seed] } : {}), ...(fl.time ? { transient: { end: fl.time.end } } : {}) },
         p => { this.prog = p; this.host.progress(this.lead + this.progressText(p), p.stage === "solve" || p.stage === "time" ? 0.05 + 0.95 * p.done : 0.02); });
       if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
       this.result = { key, study: st.id, r, tun: null, threads: this.client.threads, lids, sol: this.client.solved };
@@ -1811,9 +2005,18 @@ export class FlowUi {
     html += `<table class="sim-flowtable${stale ? " stale" : ""}" aria-label="${esc(t("Flow at the openings"))}"><thead><tr><th>${esc(t("Opening"))}</th><th>${esc(t("Flow rate"))}</th>${temp ? "" : `<th>${esc(t("Speed"))}</th>`}<th>${esc(t("Pressure"))}</th>${temp ? `<th>${esc(t("Temperature"))}</th>` : ""}</tr></thead><tbody>`
       + fl.openings.map((o, i) => { const x = r.openings[i]; return x ? `<tr data-fo="${o.id}"><th scope="row" translate="no">${esc(o.name)}</th><td data-v="foq"${temp ? ` title="${esc(t("Mean speed {v} m/s", { v: num(x.v, 3) }))}"` : ""}>${esc(t(x.q >= 0 ? "{v} in" : "{v} out", { v: flow(x.q) }))}</td>${temp ? "" : `<td data-v="fov">${num(x.v, 3)} m/s</td>`}<td data-v="fop"${x.jump === undefined ? "" : ` title="${esc(t("Mean pressure just inside the opening {p}; outside it 0 Pa", { p: pressure(x.p) }))}"`}>${esc(x.jump === undefined ? pressure(x.p) : t(o.type === "fan" ? "fan adds {p}" : "vent takes {p}", { p: pressure(x.jump) }))}</td>${temp ? `<td data-v="fot">${x.t === undefined ? "" : `${num(x.t, 3)} °C`}</td>` : ""}</tr>` : ""; }).join("")
       + `</tbody></table>`;
+    if (r.rotors?.length) html += this.rotorResultsHtml(r, fl, stale);
     if (r.time) html += this.flowTimeResultsHtml(r, fl, stale);
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
     return html + again(stale);
+  }
+
+  /** Torque and power of each rotating body (FR-FBC-021). */
+  private rotorResultsHtml(r: FlowRunResult, fl: FlowSetup, stale: boolean): string {
+    const list = fl.rotors ?? [];
+    return `<table class="sim-flowtable sim-rotortable${stale ? " stale" : ""}" aria-label="${esc(t("Rotating bodies"))}"><thead><tr><th>${esc(t("Rotating body"))}</th><th>${esc(t("Torque"))}</th><th>${esc(t("Power"))}</th></tr></thead><tbody>`
+      + list.map((q, i) => { const x = r.rotors![i]; return x ? `<tr data-fr="${esc(q.id)}"><th scope="row" translate="no">${esc(q.name)}</th><td data-v="frtorque" title="${esc(t("What the fluid does to the body about its axis; it works against the turning when its sign is opposite to the speed"))}">${num(x.torque, 4)} N·m</td><td data-v="frpower" title="${esc(t("What the body gives the fluid: torque × angular speed"))}">${esc(watts(x.power))}</td></tr>` : ""; }).join("")
+      + `</tbody></table><p class="sim-note muted" data-v="frfrozen">${esc(t("The rotating bodies stand where they are drawn while the fluid around them turns (frozen rotor): turned a little, a wheel with few blades can give a few per cent more or less."))}</p>`;
   }
 
   /** What a run in time adds inside a model (FR-FRES-020): each opening's mean, swing and period, and a chart of the flows. */
@@ -1971,7 +2174,8 @@ export class FlowUi {
         + o("fanin", "Fan", "A fan in an opening, by the two numbers of its data sheet: highest pressure and free flow. Then click the hole on the model.")
         + o("vent", "Grille", "A vent or grille open to the air around: the flow through it loses pressure by how much of it is open. Then click the hole on the model.")
         + btn("air", t("Air inside"), t("A closed enclosure with no openings: warm walls alone move its air. Then click a wall of the enclosure."), { dis, why, on: this.airWant }))
-      + sep + group(t("Porous"), btn("porous", t("Porous body"), t("A body of the part the fluid flows through, such as a filter or foam: its pressure drop from one or two measured points"), { dis: dis || !!this.porousOff(), why: why || this.porousOff(), on: !!this.pedit }))
+      + sep + group(t("Bodies"), btn("porous", t("Porous body"), t("A body of the part the fluid flows through, such as a filter or foam: its pressure drop from one or two measured points"), { dis: dis || !!this.porousOff(), why: why || this.porousOff(), on: !!this.pedit })
+        + btn("rotor", t("Rotating body"), t("A body of the part that turns, such as a fan wheel, an impeller or a stirrer: its turning speed and axis; the results give its torque and power"), { dis: dis || !!this.rotorOff(), why: why || this.rotorOff(), on: !!this.redit }))
       + sep + group(t("Heat"), btn("wallheat", t("Wall heat"), t("Faces the fluid touches with a heat of their own: a set temperature, a heat or insulation. Then click the faces on the model."), { dis, why, on: !!this.wedit }))
       + sep + group(t("Region"), btn("region", t("Show region"), t("Show the fluid region"), { dis: dis || !this.closed(), why: why || (this.closed() ? "" : t("The fluid region is not closed yet")), on: this.showRegion && this.closed() }))
       + sep + solved;
@@ -2042,7 +2246,7 @@ export class FlowUi {
     const airRow = fl.inside ? `<li class="sim-row${fl.openings.length ? " off" : ""}" data-id="@air"><span class="sim-name"><i class="sim-dot fair" aria-hidden="true"></i><span>${esc(t("Air inside"))}</span></span><span class="sim-meta">${esc(t(fl.openings.length ? "not used: the study has openings" : "closed enclosure"))}</span><button class="sim-ib" data-a="airdel" title="${esc(t("Delete Air inside"))}" aria-label="${esc(t("Delete Air inside"))}"${busy}>×</button></li>` : "";
     const openings = `<div class="sim-sec sim-openings"><h4>${esc(t("Openings"))}</h4><ul class="sim-list">${fl.openings.length || fl.inside ? fl.openings.map(row).join("") + airRow : `<li class="sim-none muted">${esc(t("None yet. Click a hole on the model."))}</li>`}</ul>`
       + (prob ? `<p class="sim-note" data-v="oprob" data-code="${prob.code}">${esc(t(prob.text, prob.params ?? {}))}</p>` : "") + `</div>`;
-    return fluid + this.regionHtml(fl) + openings + this.porousHtml(fl, busy) + this.heatHtml(fl, !!lib, busy) + this.flowTimeHtml(fl, busy) + accuracy + this.resultsHtml(st, fl) + this.particlesHtml(fl, busy);
+    return fluid + this.regionHtml(fl) + openings + this.porousHtml(fl, busy) + this.rotorsHtml(fl, busy) + this.heatHtml(fl, !!lib, busy) + this.flowTimeHtml(fl, busy) + accuracy + this.resultsHtml(st, fl) + this.particlesHtml(fl, busy);
   }
 
   /** Internal flow stepped in time (FL4, FR-FBC-007): on or off, and for how long; the openings' own pulses drive it. */
@@ -2276,6 +2480,18 @@ export class FlowUi {
       this.focusRow(near?.id ?? null);
       return true;
     }
+    const rq = fl.rotors?.find(x => x.id === id);
+    if (a === "radd") { if (!this.host.busy()) this.newRotor(); return true; }
+    if (a === "redit" && rq) { if (!this.host.busy()) this.openRotor(rq); return true; }
+    if (a === "rdel" && rq) {
+      if (this.host.busy()) return true;
+      if (this.redit?.draft.id === rq.id) this.redit = null;
+      const list = fl.rotors!, i = list.indexOf(rq), near = list[i + 1] ?? list[i - 1] ?? null;
+      this.host.change(t("Delete {name}", { name: rq.name }), d => { const f = d.studies?.find(x => x.id === st.id)?.flow; if (f?.rotors) f.rotors = f.rotors.filter(x => x.id !== rq.id); });
+      this.refocus = near ? `#sim-tree .sim-row[data-id="${near.id}"] .sim-name` : `#sim-tree [data-a="radd"]`;
+      queueMicrotask(() => this.treeShown());
+      return true;
+    }
     const pq = fl.porous?.find(x => x.id === id);
     if (a === "padd") { if (!this.host.busy()) this.newPorous(); return true; }
     if (a === "pedit" && pq) { if (!this.host.busy()) this.openPorous(pq); return true; }
@@ -2502,6 +2718,7 @@ export class FlowUi {
 
   /** The opening panel (`#sim-pm`). */
   renderPanel(pm: HTMLElement) {
+    if (this.redit) { this.renderRotorPanel(pm); return; }
     if (this.pedit) { this.renderPorousPanel(pm); return; }
     if (this.wedit) { this.renderWallPanel(pm); return; }
     const e = this.edit;
@@ -2561,6 +2778,7 @@ export class FlowUi {
   }
 
   panelClick(k: string | undefined): boolean {
+    if (this.redit) { if (k === "ok") this.rok(); else if (k === "cancel") this.rcancel(); return true; }
     if (this.pedit) { if (k === "ok") this.pok(); else if (k === "cancel") this.pcancel(); return true; }
     if (this.wedit) { if (k === "ok") this.wok(); else if (k === "cancel") this.wcancel(); return true; }
     if (!this.edit) return false;
@@ -2570,6 +2788,7 @@ export class FlowUi {
   }
 
   panelChange(el: HTMLInputElement | HTMLSelectElement): boolean {
+    if (this.redit) { this.rotorChange(el); return true; }
     if (this.pedit) { this.porousChange(el); return true; }
     if (this.wedit) { this.wallChange(el); return true; }
     const e = this.edit;
@@ -2669,7 +2888,7 @@ export class FlowUi {
       arrow.traverse(x => { x.raycast = () => {}; x.renderOrder = 2902; const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } });
       this.marks.add(arrow);
     }
-    if (fl.type !== "tunnel") { this.drawWallItems(fl); this.drawPorous(fl); }
+    if (fl.type !== "tunnel") { this.drawWallItems(fl); this.drawPorous(fl); this.drawRotors(fl); }
     const info = fl.type === "tunnel" && fl.tunnel ? this.tunnelInfo(fl) : null;
     if (info && fl.tunnel) {
       // the tunnel's box, the ground under the model and the wind's arrow ahead of it
