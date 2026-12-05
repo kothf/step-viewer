@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.847.0] - 2026-12-05
+
+### Changed
+- Desktop app: analyses now use every processor core, as in Chrome. Measured in the installed app on 4 cores: a flow iteration of a 548,000-cell pipe takes 0.39 s instead of 0.86 s.
+- Desktop app: settings, recent documents and the model cache start empty once after this update (the app's files now come from the computer itself, a new place for stored data). Files on disk are not touched.
+
 ## [1.846.0] - 2026-12-05
 
 ### Added
@@ -5846,6 +5852,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.846.0...HEAD
+[1.847.0]: https://github.com/kothf/step-viewer/compare/v1.846.0...v1.847.0
 [1.846.0]: https://github.com/kothf/step-viewer/compare/v1.845.0...v1.846.0
 [1.845.0]: https://github.com/kothf/step-viewer/compare/v1.844.0...v1.845.0
 [1.844.0]: https://github.com/kothf/step-viewer/compare/v1.843.0...v1.844.0

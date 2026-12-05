@@ -319,7 +319,8 @@ $("#app-version").textContent = `v${__APP_VERSION__}`;
 // under test automation unless the page asks for it (?sw), so tests see the network as it is.
 {
   const qs = new URLSearchParams(location.search);
-  if (!import.meta.env.DEV && "serviceWorker" in navigator && location.protocol.startsWith("http") && (!navigator.webdriver || qs.has("sw")) && !qs.has("nosw")) {
+  // the desktop app serves its own files (src-tauri/src/serve.rs): no offline copy there
+  if (!import.meta.env.DEV && !("__TAURI_INTERNALS__" in window) && "serviceWorker" in navigator && location.protocol.startsWith("http") && (!navigator.webdriver || qs.has("sw")) && !qs.has("nosw")) {
     addEventListener("load", () => {
       const first = !navigator.serviceWorker.controller;
       // The version in the URL gives every release its own worker URL: a CDN that keeps sw.js for a day
