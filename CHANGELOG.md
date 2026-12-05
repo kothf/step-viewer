@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.849.0] - 2026-12-05
+
+### Changed
+- Sketches keep their shape when a dimension changes or a relation is added. A changed dimension now moves the sketch by the least change of shape, not the least movement of points: an under-defined profile grows or shrinks in proportion, lines keep their direction, arcs keep their sweep, and nothing turns over or crosses itself, even at ×50 or a fiftieth.
+- The sketch's only dimension scales the whole sketch about the origin, circles, holes and points apart from the dimensioned shape too, as in other CAD apps.
+- Dimensions keep the side the geometry is on: a distance, an angle or a tangent circle never jumps to its mirror solution, and an arc never swaps to its long way round. 3D sketch distances and angles to a plane keep their side too.
+- A new relation moves the free item, not the drawn shape: a coincident pulls the loose point onto the rectangle's corner, and the rectangle stays put.
+- Symmetric matches the ends of two lines by place, so lines drawn opposite ways round can be made symmetric about a centerline. A relation the sketch already has is accepted with a note instead of being refused as a conflict.
+- A profile tied to the origin by a coincident still drags: a line or the whole profile moves as far as it can towards the cursor instead of freezing.
+
+### Added
+- Relations on three or more items at once: Horizontal or Vertical on several lines, Parallel, Collinear and Equal on several lines, Equal and Concentric on several circles or arcs, Horizontal, Vertical and Coincident on several points. One undo step; if any of them conflicts, none is added.
+
+### Checked
+- A full sketch test: 60 solver cases (shape keeping, sides, every relation and dimension, dragging, definition state) and a hands-on build of a housing plate by real clicks: an outline with a notch, chamfers and fillets, bore, hexagon, slots and holes mirrored about a centerline, symmetric and equal relations, dimensions until fully defined, big changes, extrude, edit, undo and redo, and a bolt circle by circular sketch pattern. List and results in the project's tests folder.
+
 ## [1.848.0] - 2026-12-05
 
 ### Changed
@@ -5860,7 +5876,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.846.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.849.0...HEAD
+[1.849.0]: https://github.com/kothf/step-viewer/compare/v1.848.0...v1.849.0
 [1.848.0]: https://github.com/kothf/step-viewer/compare/v1.847.0...v1.848.0
 [1.847.0]: https://github.com/kothf/step-viewer/compare/v1.846.0...v1.847.0
 [1.846.0]: https://github.com/kothf/step-viewer/compare/v1.845.0...v1.846.0
