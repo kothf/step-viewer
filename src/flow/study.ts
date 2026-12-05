@@ -1,5 +1,6 @@
 // Flow analysis (docs/FRS-flow.md, FL1): what a flow study holds beside the fields every study has, the fluids it
 // can use, how typed opening values are read, and the checks made before a solve. Pure: no DOM, no solver.
+import { fanById, fanCurve } from "./fans";
 import { ANGLE_LIMIT, windAxes, type AxisDir, type Ground, type TunnelSize } from "./tunnel";
 
 /** A fluid as the solver needs it: density kg/m³ and dynamic viscosity Pa·s, at 20 °C and 101.325 kPa. */
@@ -40,6 +41,8 @@ export interface FlowOpening {
   /** A fan: its free flow (at no pressure), m³/s, and that as typed. */
   flow?: number;
   flowText?: string;
+  /** A fan picked from the library (`fans.ts` id): its ratings fill `value` and `flow`, and its P-Q curve drives the flow. */
+  fan?: string;
 }
 
 /** A wind tunnel study's set-up (FL2, FR-FTUN-001..005): the wind, the ground, the room around the model, the reference values. */
@@ -280,7 +283,7 @@ export const kindOf = (o: Pick<FlowOpening, "type" | "out">): OpeningKind =>
 export function setKind(o: FlowOpening, k: OpeningKind) {
   o.type = k === "pressure" ? "pressure" : k === "vent" ? "vent" : k === "fanin" || k === "fanout" ? "fan" : k === "inflow" || k === "outflow" ? "flow" : "velocity";
   if (k === "outflow" || k === "outvel" || k === "fanout") o.out = true; else delete o.out;
-  if (o.type !== "fan") { delete o.flow; delete o.flowText; }
+  if (o.type !== "fan") { delete o.flow; delete o.flowText; delete o.fan; }
 }
 /** The fluid comes in here by the opening's own setting (a flow rate, a velocity, a fan blowing in). */
 export const drivesIn = (o: Pick<FlowOpening, "type" | "out">) => !o.out && (o.type === "flow" || o.type === "velocity" || o.type === "fan");
@@ -336,6 +339,19 @@ export function formatOpeningValue(v: number, type: OpeningType): string {
 
 /** What the panel's value field shows: the text as typed, else the value in the first unit. */
 export const shownOpening = (o: FlowOpening) => o.text ?? (o.type === "vent" ? formatOpeningValue(o.value, "vent") : o.type !== "pressure" && !(o.value > 0) ? "" : formatOpeningValue(o.value, o.type));
+/** A fan's P-Q curve for the solver ([m³/s, Pa] rows): the library model's when one is picked, else the straight line between the two typed numbers. */
+export function openingCurve(o: FlowOpening): [number, number][] {
+  const f = fanById(o.fan);
+  return f ? fanCurve(f) : [[0, o.value], [o.flow ?? 0, 0]];
+}
+/** Puts a library fan on an opening (null = typed by hand again; the numbers stay). */
+export function useFan(o: FlowOpening, id: string | null) {
+  const f = id ? fanById(id) : undefined;
+  if (!f) { delete o.fan; return; }
+  o.fan = f.id;
+  o.value = f.pressure; o.text = `${+f.pressure.toFixed(1)} Pa`;
+  o.flow = f.flow / 3600; o.flowText = `${+f.flow.toFixed(1)} m³/h`;
+}
 /** A fan's free flow as the panel shows it. */
 export const shownFanFlow = (o: FlowOpening) => o.flowText ?? (o.flow && o.flow > 0 ? formatOpeningValue(o.flow, "flow") : "");
 /** The new vent: half of it open. */
@@ -346,7 +362,7 @@ export function openingSummary(o: FlowOpening): { key: string; value: string } {
   const value = o.text ?? formatOpeningValue(o.value, o.type);
   if (o.type === "pressure") return o.value === 0 ? { key: "open to atmosphere (0 Pa)", value: "" } : { key: "pressure {v}", value };
   if (o.type === "vent") return { key: o.text && !/^\s*[kKкК]/.test(o.text) ? "vent, {v} open" : "vent, {v}", value };
-  if (o.type === "fan") return { key: o.out ? "fan out, {v}" : "fan in, {v}", value: [value, shownFanFlow(o)].filter(Boolean).join(", ") };
+  if (o.type === "fan") return { key: o.out ? "fan out, {v}" : "fan in, {v}", value: fanById(o.fan)?.id ?? [value, shownFanFlow(o)].filter(Boolean).join(", ") };
   return { key: o.out ? "out, {v}" : "in, {v}", value };
 }
 

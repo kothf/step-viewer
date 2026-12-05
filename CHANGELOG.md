@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Toolbox: **fans**. A new *Fans* category holds 22 axial fans in frames from 20 to 140 mm: Noctua (NF-A4x10, NF-A6, NF-A8, NF-A9, NF-A12x15, NF-A12x25 and its G2, NF-F12, NF-S12A, NF-P12 redux, NF-A14x25 G2), Sunon Maglev (20, 25, 30 and 40 mm), Delta AFB0412HHA and Arctic P12. Each card lists airflow, static pressure, speed, noise and power from the maker's data, with its source. The part has the real frame, bore, hub and mounting hole pattern (simplified blades), is glass-filled nylon, and carries the ratings in its custom properties; every model of a frame size is a configuration.
+- Flow analysis: a **fan opening can take a fan from the library**. Its highest pressure and free flow are filled in, and its pressure falls along a typical axial fan curve through those two numbers instead of a straight line (makers publish the curve only as a picture). The panel marks the frame size that fits a round hole. Typing a number goes back to your own values.
+
 ## [1.832.0] - 2026-12-05
 
 ### Added
