@@ -56,7 +56,7 @@ import { shownValue, typedValue } from "./values";
 import { BOLTED_TCC, DEFAULT_AIR_GAP, PAD_LIBRARY, padEntry, THERMAL_LINK_TYPES, DEFAULT_FORCED, FLOWS, fanSpeed, type ForcedAir, NUT_FACTOR, boltPreload, DEFAULT_PAD, DEFAULT_TCC, linkConductance, DEFAULT_AMBIENT, DOWNS, ENCLOSURES, enclosureFactor, type Enclosure, FILM_PRESETS, THERMAL_LOADS, THERMAL_PASSES, PACKAGE_MIN_POWER, type PackageHeat, THERMAL_SUPPORTS, isThermalType, type StudyBolt, hasSurroundings, addSurroundings, usesAmbient } from "./types";
 import { studyTodo } from "./todo";
 import { FlowUi } from "../flow/ui";
-import { newTunnelSetup } from "../flow/study";
+import { newTunnelSetup, FLUIDS, WALL_HEAT_DEFAULT } from "../flow/study";
 import { thermalSummary, type ThermalSummary } from "./summary";
 import { BOARD_RC, SERIES_COLORS, componentSeries, exprIssue, parseProfile, profileText, timeChartSvg, timeText as timeIn, timeToReach, transientCsv, type PowerProfile } from "./transient";
 import { fluxArrows } from "./arrows";
@@ -190,7 +190,7 @@ const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "
 /** Commands of a bar group that sit in its ▾ menu (FLY_TITLE names the menu). */
 const MORE: Record<"sup" | "load" | "cool", string[]> = { sup: ["dirs", "elastic", "disp"], load: ["torque", "bearing", "remote", "hydro", "centrifugal", "temperature"], cool: ["radx", "chassis", "insul"] };
 const FLY_TITLE: Record<string, string> = { sup: "More supports", load: "More loads", cool: "More cooling conditions" };
-const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", air: "◌", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
+const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", fromthermal: "℃", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", air: "◌", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ" };
 /** A forced air condition's speed, m/s (from the fan when it has one). */
 const forcedSpeed = (f: ForcedAir) => (f.fan ? fanSpeed(f.fan.q, f.fan.a) : f.speed);
 /** The flow direction's label (+X…−Z), or the nearest. */
@@ -481,6 +481,7 @@ export class SimController {
       thermalSurface: id => this.thermalSurface(id),
       solveWith: async id => { this.openStudy(id); await this.solve(); },
       openStudy: id => this.openStudy(id),
+      radiate: id => { this.openStudy(id); if (this.study()?.id === id) this.command("radx"); },
     });
     $("#sim-tools").addEventListener("click", e => {
       const f = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-fly]");
@@ -1167,6 +1168,7 @@ export class SimController {
     if (c === "mode-structural" || c === "mode-thermal" || c === "mode-flow") { this.setMode(c === "mode-thermal" ? "thermal" : c === "mode-flow" ? "flow" : "structural"); return; }
     if (c === "newflow") { this.newStudy("flow"); return; }
     if (c === "newtunnel") { this.newStudy("flow", true); return; }
+    if (c === "fromthermal") { this.flowFromThermal(); return; }
     if (this.mode === "flow" && !this.away() && this.flow.command(c)) return;
     if (this.mode === "flow") return;
     if (c === "new") { this.newStudy(); return; }
@@ -1340,6 +1342,37 @@ export class SimController {
     this.host.change(kind === "modal" ? t("New modal study") : kind === "thermal" ? t("New thermal study") : kind === "flow" ? t(tunnel ? "New wind tunnel study" : "New flow study") : t("New study"), d => { (d.studies ??= []).push(st); });
     this.changed();
     hint("study");
+  }
+
+  /**
+   * FR-FHT-005, From thermal study…: a flow study of the air with heat from a thermal study of the part. Its walls take
+   * that study's temperatures, the air starts at its ambient and gravity pulls its way; once the openings or the air
+   * inside are picked and the region closes, the thermal study takes this flow's film on the faces the air touches
+   * (`FlowHeatSetup.link`, done by the flow side), and Solve runs both in turn.
+   */
+  private flowFromThermal() {
+    const doc = this.host.doc();
+    if (!doc || this.host.asm() || this.running) return;
+    const ths = (doc.studies ?? []).filter(s => s.kind === "thermal");
+    const cur = this.study(), th = cur?.kind === "thermal" ? cur : ths.find(s => s.id === this.modeFor) ?? ths[ths.length - 1];
+    if (!th) { toast(t("Make a thermal study of the part first: its heat sources and cooling go with the flow study."), "warn"); return; }
+    const st = newStudy(doc.studies ?? [], "flow"), fl = st.flow!;
+    const names = new Set((doc.studies ?? []).map(s => s.name)), base = t("Air of {name}", { name: th.name });
+    st.name = base;
+    for (let k = 2; names.has(st.name); k++) st.name = `${base} (${k})`;
+    const air = FLUIDS.find(f => f.name === "Air");
+    if (air) fl.fluid = { ...air };
+    const v = th.settings.down ?? [0, 0, -1];
+    let axis = 0;
+    for (let a = 1; a < 3; a++) if (Math.abs(v[a]) > Math.abs(v[axis])) axis = a;
+    fl.heat = { on: true, inlet: th.settings.ambient ?? DEFAULT_AMBIENT, walls: "thermal", from: th.id, value: WALL_HEAT_DEFAULT.thermal, down: { axis, sign: v[axis] < 0 ? -1 : 1 }, link: true };
+    this.setActive(st.id);
+    this.mode = "flow";
+    this.modeFor = st.id;
+    this.edit = null;
+    this.host.change(t("Flow from a thermal study"), d => { (d.studies ??= []).push(st); });
+    this.changed();
+    toast(t("Made “{name}” from “{from}”: pick the openings, or Air inside for a closed box. The thermal study then takes this flow's film where the air touches the part.", { name: st.name, from: th.name }), "success");
   }
 
   /**
@@ -5910,7 +5943,7 @@ export class SimController {
     if (a === "cmpmap") { void this.pickMap(); return; }
     if (a === "mapclear" && st) { this.maps.delete(st.id); this.mapMemo = null; if (this.plot.kind === "dmap") this.plot.kind = "temp"; this.renderTree(); this.showPlot(); this.renderLegend(); return; }
     if (a === "mapplot") { this.plot.on = true; this.plot.kind = "dmap"; this.iso.value = null; this.showPlot(); this.renderLegend(); return; }
-    if (a === "newflow" || a === "newtunnel") { this.command(a); return; }
+    if (a === "newflow" || a === "newtunnel" || a === "fromthermal") { this.command(a); return; }
     if (st?.kind === "flow" && !this.away() && this.flow.treeClick(a, b)) return;
     if (a === "back") { if (st) this.setMode(analysisOf(st.kind)); }
     else if (a === "todo" && st) {
