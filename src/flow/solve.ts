@@ -8,7 +8,7 @@
 import { Multigrid, colours, mgcg, type SparseSym } from "./amg";
 import { Team } from "./team";
 import { ABS_SUM, CORRECT, RC_FACE_POROUS, DP, TIME_FLUX, TIME_TERM, FLUX_FIX, GRAD_CELL, GRAD_SET, MOM_CELL, MOM_FACE, MOM_GS, MOM_SRC, P_CELL, RC_FACE, teamMesh } from "./ops";
-import { cellAt, type FlowMesh } from "./mesh";
+import { cellAt, wallAt, type FlowMesh } from "./mesh";
 import { Sst, type Turbulence } from "./sst";
 import { Energy, levelsOf, nextLevel, type FlowHeat, type HeatResult } from "./energy";
 
@@ -291,10 +291,22 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     }
     for (let c = 0; c < nc; c++) if (fr.cell[c]) zone.push(c);
   }
-  if (vw && ffw && corr) for (let c = 0; c < nc; c++) {
-    if (!m.wallA[c]) continue;
-    ffw[c] = rho * m.wallA[c] * (vw[3 * c] * m.wallN[3 * c] + vw[3 * c + 1] * m.wallN[3 * c + 1] + vw[3 * c + 2] * m.wallN[3 * c + 2]);
-    corr[c] += ffw[c];
+  if (vw && ffw && corr) {
+    // a turning body passes no fluid on the whole (∮(Ω×r)·n dA = 0), but its walls as the cells cut them (faceted,
+    // normals from the open faces) leave a little over, which a closed region cannot get rid of: it is taken back
+    // evenly over the moving walls' area
+    let S = 0, A = 0;
+    for (let c = 0; c < nc; c++) {
+      if (!m.wallA[c]) continue;
+      const d = vw[3 * c] * m.wallN[3 * c] + vw[3 * c + 1] * m.wallN[3 * c + 1] + vw[3 * c + 2] * m.wallN[3 * c + 2];
+      const moving = vw[3 * c] !== 0 || vw[3 * c + 1] !== 0 || vw[3 * c + 2] !== 0;
+      if (!moving) continue;
+      ffw[c] = rho * m.wallA[c] * d; S += ffw[c]; A += m.wallA[c];
+    }
+    for (let c = 0; c < nc; c++) {
+      if (!m.wallA[c] || !(vw[3 * c] !== 0 || vw[3 * c + 1] !== 0 || vw[3 * c + 2] !== 0)) continue;
+      ffw[c] -= m.wallA[c] * S / A; corr[c] += ffw[c];
+    }
   }
   const relative = () => { if (ffz) for (let f = 0; f < nf; f++) cflux[f] = flux[f] - ffz[f]; };
   // The pressure correction's matrix shares the cells' links.
@@ -744,8 +756,7 @@ export function wallLoads(pb: FlowProblem, r: FlowFields & { muW?: Float64Array 
       }
       P[a] += fp; V[a] += fv; f[a] = fp + fv;
       if (part) { part.pressure[a] += fp; part.friction[a] += fv; }
-      // the wall's own point: the cell's centre moved to the wall along its normal
-      x[a] = m.cx[3 * c + a] + d * n[a] - about[a];
+      x[a] = wallAt(m, c, a) - about[a];
     }
     const m0 = x[1] * f[2] - x[2] * f[1], m1 = x[2] * f[0] - x[0] * f[2], m2 = x[0] * f[1] - x[1] * f[0];
     M[0] += m0; M[1] += m1; M[2] += m2;

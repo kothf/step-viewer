@@ -43,3 +43,31 @@ test("solid-body rotation in a turning frame: speeds within 1 % of Ω r and next
   assert.ok(s.err < 0.01, `speed error ${s.err}`);
   assert.ok(Math.abs(s.torque) < 0.01 * Math.abs(couetteProblem({ per: 10 }).torque), `torque ${s.torque}`);
 });
+
+// Through the app's run (`runFlow` with `rotors`): a sphere turning inside a spherical cavity at Re 1, torque
+// against Stokes' exact T = −8πμΩ R1³R2³/(R2³ − R1³). Measured: −5.4 / −4.2 / −3.3 / −2.8 % at levels 2 to 5.
+import { sphereTris, boxTris } from "../../src/flow/cases";
+import { runFlow } from "../../src/flow/run";
+
+function sphereInCavity(level: number, rpm: number) {
+  const R1 = 10, R2 = 20, rho = 1000, mu = rho * 1e-4, B = R2 + 10;
+  const rotor = sphereTris(2 * R1, 5), cav = sphereTris(2 * R2, 5), box = boxTris([-B, -B, -B], [B, B, B]);
+  const tris = new Float64Array(box.length + cav.length + rotor.length);
+  tris.set(box); tris.set(cav, box.length); tris.set(rotor, box.length + cav.length);
+  const w = rpm * Math.PI / 30, exact = -8 * Math.PI * mu * w * 1e-6 * 8e-6 / (8e-6 - 1e-6);
+  const r = runFlow({ tris, lo: [-B, -B, -B], hi: [B, B, B], lids: [], seeds: [[15, 0, 0]], openings: [], rho, mu, level,
+    rotors: [{ tris: rotor, o: [0, 0, 0], d: [0, 0, 1], rpm }], iterations: 1500, tol: 1e-5 });
+  return { r, rot: r.rotors![0], exact, w };
+}
+
+test("rotating body through runFlow: sphere in a cavity against Stokes, power, turning the other way", () => {
+  for (const [level, tol] of [[2, 0.07], [4, 0.045]] as const) {
+    const { r, rot, exact, w } = sphereInCavity(level, 30 / Math.PI);
+    assert.ok(r.converged, `level ${level} converged`);
+    assert.ok(Math.abs(rot.torque / exact - 1) < tol, `level ${level}: torque ${rot.torque} exact ${exact}`);
+    assert.ok(Math.abs(rot.power + rot.torque * w) < 1e-12, "power = −torque × Ω");
+    assert.ok(rot.cells > 0 && rot.walls > 0);
+  }
+  const a = sphereInCavity(2, 30 / Math.PI).rot.torque, b = sphereInCavity(2, -30 / Math.PI).rot.torque;
+  assert.ok(Math.abs(a + b) < 1e-2 * Math.abs(a), `reversed: ${a} ${b}`);
+});

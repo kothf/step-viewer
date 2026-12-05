@@ -1,5 +1,5 @@
 // Flow analysis (FL0): benchmark problems shared by the unit tests and the benches.
-import { buildMesh } from "./mesh";
+import { buildMesh, wallAt } from "./mesh";
 import { sampler, type FlowBc, type FlowProblem, type FlowFields } from "./solve";
 
 const WALL: FlowBc = { kind: "wall" }, EMPTY: FlowBc = { kind: "empty" };
@@ -214,7 +214,7 @@ export function couetteProblem(o: { per?: number; r1?: number; r2?: number; omeg
   const mid = (r1 + r2) / 2, wallVel = new Float64Array(3 * mesh.nc), wallSpin = new Float64Array(3 * mesh.nc);
   for (let c = 0; c < mesh.nc; c++) {
     if (!mesh.wallA[c]) continue;
-    const x = mesh.cx[3 * c] + mesh.wallD[c] * mesh.wallN[3 * c], y = mesh.cx[3 * c + 1] + mesh.wallD[c] * mesh.wallN[3 * c + 1];
+    const x = wallAt(mesh, c, 0), y = wallAt(mesh, c, 1);
     const w = Math.hypot(x, y) < mid ? W : W2;
     wallVel[3 * c] = -w * y; wallVel[3 * c + 1] = w * x; wallSpin[3 * c + 2] = w;
   }
