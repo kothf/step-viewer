@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.853.0] - 2026-12-05
+
+### Changed
+
+- Analyses start solving sooner, in the desktop app and in the browser: cutting the analysis cells by the part's surface (which cells are inside, cut or outside, and the points in each cut cell) now runs in the analysis kernel (Rust, WebAssembly), with the same points as before to the last digit. In the desktop app a thermal study of a small board went from 8.8 to 7.5 s on one thread (6.0 to 4.9 s on three threads) and a structural study of a cantilever from 4.9 to 4.3 s; in Chrome 9.0 to 7.4 s and 5.1 to 4.7 s.
+
 ## [1.852.0] - 2026-12-05
 
 ### Changed
@@ -5899,6 +5905,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.851.0...HEAD
+[1.853.0]: https://github.com/kothf/step-viewer/compare/v1.852.0...v1.853.0
 [1.852.0]: https://github.com/kothf/step-viewer/compare/v1.851.0...v1.852.0
 [1.851.0]: https://github.com/kothf/step-viewer/compare/v1.850.0...v1.851.0
 [1.850.0]: https://github.com/kothf/step-viewer/compare/v1.849.0...v1.850.0

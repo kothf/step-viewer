@@ -30,6 +30,14 @@ pub extern "C" fn room(bytes: usize) -> usize {
     }
 }
 
+/// A new place of `bytes` bytes that stays (bodies laid out for the cell cutting live there): 0 when the memory cannot
+/// grow. Never handed back: simwasm.ts makes a fresh instance once enough has been kept.
+#[unsafe(export_name = "keep")]
+pub extern "C" fn keep(bytes: usize) -> usize {
+    let at = memory_grow(0, (bytes + 65535) / 65536);
+    if at == usize::MAX { 0 } else { at * 65536 }
+}
+
 /// Legendre polynomials and their derivatives as basis.ts `legendre`: out[2k] = P_k, out[2k + 1] = P_k'.
 #[inline(always)]
 fn legendre(n: usize, x: f64, out: &mut [f64; 18]) {
@@ -472,6 +480,366 @@ pub unsafe extern "C" fn ffit(pts: *const f64, n: usize, a1: usize, a2: usize, c
         for i in 0..q { for j in 0..q { s += l[x][i] * l[y][j] * mm[i * q + j]; } }
         o[x * q + y] = gw[x] * gw[y] * s;
     } }
+}
+
+// ---- Cell cutting (src/sim/body.ts MeshBody, quad.ts volumePoints / lineLeaf / exactLeaf): the same tests and the
+// same points as the TypeScript, number for number. A body is laid out by simwasm.ts `bodyDesc` (its buckets made in
+// TypeScript) and described by 64 numbers at `desc`; Gauss rules come from TypeScript (`gauss`) in a table at `g`:
+// rule n at n(n − 1) (x), then its n weights.
+
+#[inline(always)]
+fn floor(x: f64) -> f64 { f64x2_extract_lane::<0>(f64x2_floor(f64x2_splat(x))) }
+#[inline(always)]
+fn min3(a: f64, b: f64, c: f64) -> f64 { let m = if b < a { b } else { a }; if c < m { c } else { m } }
+#[inline(always)]
+fn max3(a: f64, b: f64, c: f64) -> f64 { let m = if b > a { b } else { a }; if c > m { c } else { m } }
+
+#[derive(Clone, Copy)]
+struct Col { a1: usize, a2: usize, n1: f64, n2: f64, o1: f64, o2: f64, s: f64, idx: *const i32, start: *const i32 }
+
+struct MBody {
+    lo: [f64; 3], hi: [f64; 3], jit: f64, ray: usize, t: *const f64, n: *const f64, seen: *mut i32, desc: *mut f64,
+    cols: [Col; 3], gn: [f64; 3], go: [f64; 3], gs: f64, gidx: *const i32, gstart: *const i32, ecos: f64,
+    ub: *mut f64, vb: *mut f64, hs: *mut f64,
+}
+
+unsafe fn mbody(d: *mut f64) -> MBody {
+    unsafe {
+        let r = |i: usize| *d.add(i);
+        let p = |i: usize| r(i) as usize;
+        let mut cols = [Col { a1: 0, a2: 0, n1: 0.0, n2: 0.0, o1: 0.0, o2: 0.0, s: 0.0, idx: 0 as *const i32, start: 0 as *const i32 }; 3];
+        for ax in 0..3 {
+            let b = 16 + 9 * ax;
+            cols[ax] = Col { a1: p(b), a2: p(b + 1), n1: r(b + 2), n2: r(b + 3), o1: r(b + 4), o2: r(b + 5), s: r(b + 6), idx: p(b + 7) as *const i32, start: p(b + 8) as *const i32 };
+        }
+        MBody {
+            lo: [r(0), r(1), r(2)], hi: [r(3), r(4), r(5)], jit: r(6), ray: p(8), t: p(9) as *const f64, n: p(10) as *const f64,
+            seen: p(11) as *mut i32, desc: d, cols, gn: [r(43), r(44), r(45)], go: [r(46), r(47), r(48)], gs: r(49),
+            gidx: p(50) as *const i32, gstart: p(51) as *const i32, ecos: r(52), ub: p(53) as *mut f64, vb: p(54) as *mut f64, hs: p(55) as *mut f64,
+        }
+    }
+}
+
+impl MBody {
+    #[inline(always)]
+    unsafe fn tt(&self, i: usize) -> f64 { unsafe { *self.t.add(i) } }
+    unsafe fn stamp(&self) -> i32 {
+        unsafe { let s = (*self.desc.add(12) as i32).wrapping_add(1); *self.desc.add(12) = s as f64; s }
+    }
+    /// Crossing of the line (u, v) along `axis` with triangle o (in the (a1, a2) projection), if it meets it.
+    #[inline(always)]
+    unsafe fn cross(&self, o: usize, a1: usize, a2: usize, axis: usize, u: f64, v: f64) -> Option<f64> {
+        unsafe {
+            let x0 = self.tt(o + a1); let y0 = self.tt(o + a2); let x1 = self.tt(o + 3 + a1); let y1 = self.tt(o + 3 + a2);
+            let x2 = self.tt(o + 6 + a1); let y2 = self.tt(o + 6 + a2);
+            let d = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+            if d == 0.0 { return None; }
+            let l0 = ((y1 - y2) * (u - x2) + (x2 - x1) * (v - y2)) / d;
+            let l1 = ((y2 - y0) * (u - x2) + (x0 - x2) * (v - y2)) / d;
+            let l2 = 1.0 - l0 - l1;
+            if l0 < 0.0 || l1 < 0.0 || l2 < 0.0 { return None; }
+            Some(l0 * self.tt(o + axis) + l1 * self.tt(o + 3 + axis) + l2 * self.tt(o + 6 + axis))
+        }
+    }
+    /// MeshBody.hits into `out` (sorted), returns the count.
+    unsafe fn hits(&self, axis: usize, p: &[f64; 3], out: *mut f64) -> usize {
+        unsafe {
+            let c = &self.cols[axis];
+            let u = p[c.a1] + self.jit; let v = p[c.a2] + 0.7071 * self.jit;
+            let i = floor((u - c.o1) / c.s); let j = floor((v - c.o2) / c.s);
+            if i < 0.0 || j < 0.0 || i >= c.n1 || j >= c.n2 { return 0; }
+            let b = (i * c.n2 + j) as usize;
+            let mut n = 0;
+            for k in *c.start.add(b)..*c.start.add(b + 1) {
+                let o = 9 * *c.idx.add(k as usize) as usize;
+                if let Some(x) = self.cross(o, c.a1, c.a2, axis, u, v) { *out.add(n) = x; n += 1; }
+            }
+            sort(out, n);
+            n
+        }
+    }
+    /// MeshBody.hitsIn into `out` (sorted), returns the count.
+    unsafe fn hits_in(&self, axis: usize, p: &[f64; 3], a: f64, b: f64, out: *mut f64) -> usize {
+        unsafe {
+            let c = &self.cols[axis]; let (a1, a2) = (c.a1, c.a2);
+            let u = p[a1] + self.jit; let v = p[a2] + 0.7071 * self.jit;
+            let iu = floor((u - self.go[a1]) / self.gs); let iv = floor((v - self.go[a2]) / self.gs);
+            if iu < 0.0 || iv < 0.0 || iu >= self.gn[a1] || iv >= self.gn[a2] || !(b > a) { return 0; }
+            let mut k0 = floor((a - self.go[axis]) / self.gs); if k0 < 0.0 { k0 = 0.0; }
+            let mut k1 = floor((b - self.go[axis]) / self.gs); if k1 > self.gn[axis] - 1.0 { k1 = self.gn[axis] - 1.0; }
+            let stamp = self.stamp();
+            let mut ix = [0usize; 3]; ix[a1] = iu as usize; ix[a2] = iv as usize;
+            let (g0, g1) = (self.gn[0] as usize, self.gn[1] as usize);
+            let mut n = 0;
+            let mut kk = k0;
+            while kk <= k1 {
+                ix[axis] = kk as usize;
+                let cc = (ix[2] * g1 + ix[1]) * g0 + ix[0];
+                for k in *self.gstart.add(cc)..*self.gstart.add(cc + 1) {
+                    let i = *self.gidx.add(k as usize) as usize;
+                    if *self.seen.add(i) == stamp { continue; }
+                    *self.seen.add(i) = stamp;
+                    if let Some(x) = self.cross(9 * i, a1, a2, axis, u, v) { if x > a && x < b { *out.add(n) = x; n += 1; } }
+                }
+                kk += 1.0;
+            }
+            sort(out, n);
+            n
+        }
+    }
+    unsafe fn inside(&self, x: f64, y: f64, z: f64) -> bool {
+        unsafe {
+            let ax = self.ray;
+            let c = &self.cols[ax]; let (a1, a2) = (c.a1, c.a2);
+            let q = [x, y, z];
+            let w = q[ax];
+            if w > self.hi[ax] || w < self.lo[ax] { return false; }
+            let u = q[a1] + self.jit; let v = q[a2] + 0.7071 * self.jit;
+            let i = floor((u - c.o1) / c.s); let j = floor((v - c.o2) / c.s);
+            if i < 0.0 || j < 0.0 || i >= c.n1 || j >= c.n2 { return false; }
+            let b = (i * c.n2 + j) as usize;
+            let mut cnt = 0u32;
+            for k in *c.start.add(b)..*c.start.add(b + 1) {
+                let o = 9 * *c.idx.add(k as usize) as usize;
+                if let Some(t) = self.cross(o, a1, a2, ax, u, v) { if t > w { cnt += 1; } }
+            }
+            cnt & 1 == 1
+        }
+    }
+    /// MeshBody.hint: None, or (axis, edge).
+    unsafe fn hint(&self, lo: &[f64; 3], hi: &[f64; 3]) -> Option<(usize, bool)> {
+        unsafe {
+            let mut r = [[0usize; 2]; 3];
+            for a in 0..3 {
+                let mut l = floor((lo[a] - self.go[a]) / self.gs); if l < 0.0 { l = 0.0; }
+                let mut h = floor((hi[a] - self.go[a]) / self.gs); if h > self.gn[a] - 1.0 { h = self.gn[a] - 1.0; }
+                if h < l { return None; }
+                r[a] = [l as usize, h as usize];
+            }
+            let stamp = self.stamp();
+            let (g0, g1) = (self.gn[0] as usize, self.gn[1] as usize);
+            let mut m = [0.0f64; 3];
+            let mut first = usize::MAX; let mut edge = false; let mut any = false;
+            for x in r[0][0]..=r[0][1] { for y in r[1][0]..=r[1][1] { for z in r[2][0]..=r[2][1] {
+                let b = (z * g1 + y) * g0 + x;
+                for k in *self.gstart.add(b)..*self.gstart.add(b + 1) {
+                    let i = *self.gidx.add(k as usize) as usize;
+                    if *self.seen.add(i) == stamp { continue; }
+                    *self.seen.add(i) = stamp;
+                    if !tri_box(self.t, 9 * i, lo, hi) { continue; }
+                    any = true;
+                    let nx = *self.n.add(3 * i); let ny = *self.n.add(3 * i + 1); let nz = *self.n.add(3 * i + 2);
+                    if first == usize::MAX { first = i; } else if !edge {
+                        let f = 3 * first;
+                        if nx * *self.n.add(f) + ny * *self.n.add(f + 1) + nz * *self.n.add(f + 2) < self.ecos { edge = true; }
+                    }
+                    m[0] += nx; m[1] += ny; m[2] += nz;
+                }
+            } } }
+            if !any { return None; }
+            let d = [fabs(m[0]), fabs(m[1]), fabs(m[2])];
+            Some((if d[0] >= d[1] && d[0] >= d[2] { 0 } else if d[1] >= d[2] { 1 } else { 2 }, edge))
+        }
+    }
+}
+
+/// Ascending insertion sort (the lists are short; equal numbers are equal, so the order is JavaScript's sort's).
+unsafe fn sort(a: *mut f64, n: usize) {
+    unsafe {
+        for i in 1..n {
+            let x = *a.add(i); let mut j = i;
+            while j > 0 && *a.add(j - 1) > x { *a.add(j) = *a.add(j - 1); j -= 1; }
+            *a.add(j) = x;
+        }
+    }
+}
+
+#[inline(always)]
+fn axis_meets(ax0: f64, ax1: f64, ax2: f64, e0: f64, e1: f64, e2: f64, a0: f64, a1: f64, a2: f64, b0: f64, b1: f64, b2: f64, c0: f64, c1: f64, c2: f64) -> bool {
+    let p0 = a0 * ax0 + a1 * ax1 + a2 * ax2; let p1 = b0 * ax0 + b1 * ax1 + b2 * ax2; let p2 = c0 * ax0 + c1 * ax1 + c2 * ax2;
+    let r = e0 * fabs(ax0) + e1 * fabs(ax1) + e2 * fabs(ax2);
+    !(min3(p0, p1, p2) > r || max3(p0, p1, p2) < -r)
+}
+
+/// body.ts triBox.
+unsafe fn tri_box(t: *const f64, o: usize, lo: &[f64; 3], hi: &[f64; 3]) -> bool {
+    unsafe {
+        let g = |i: usize| *t.add(o + i);
+        let cx = (lo[0] + hi[0]) / 2.0; let cy = (lo[1] + hi[1]) / 2.0; let cz = (lo[2] + hi[2]) / 2.0;
+        let e0 = (hi[0] - lo[0]) / 2.0; let e1 = (hi[1] - lo[1]) / 2.0; let e2 = (hi[2] - lo[2]) / 2.0;
+        let a0 = g(0) - cx; let a1 = g(1) - cy; let a2 = g(2) - cz;
+        let b0 = g(3) - cx; let b1 = g(4) - cy; let b2 = g(5) - cz;
+        let c0 = g(6) - cx; let c1 = g(7) - cy; let c2 = g(8) - cz;
+        if min3(a0, b0, c0) > e0 || max3(a0, b0, c0) < -e0 { return false; }
+        if min3(a1, b1, c1) > e1 || max3(a1, b1, c1) < -e1 { return false; }
+        if min3(a2, b2, c2) > e2 || max3(a2, b2, c2) < -e2 { return false; }
+        let f00 = b0 - a0; let f01 = b1 - a1; let f02 = b2 - a2; let f10 = c0 - b0; let f11 = c1 - b1; let f12 = c2 - b2;
+        let f20 = a0 - c0; let f21 = a1 - c1; let f22 = a2 - c2;
+        let m = |x: f64, y: f64, z: f64| axis_meets(x, y, z, e0, e1, e2, a0, a1, a2, b0, b1, b2, c0, c1, c2);
+        if !m(f01 * f12 - f02 * f11, f02 * f10 - f00 * f12, f00 * f11 - f01 * f10) { return false; }
+        if !m(0.0, -f02, f01) { return false; }
+        if !m(0.0, -f12, f11) { return false; }
+        if !m(0.0, -f22, f21) { return false; }
+        if !m(f02, 0.0, -f00) { return false; }
+        if !m(f12, 0.0, -f10) { return false; }
+        if !m(f22, 0.0, -f20) { return false; }
+        if !m(-f01, f00, 0.0) { return false; }
+        if !m(-f11, f10, 0.0) { return false; }
+        if !m(-f21, f20, 0.0) { return false; }
+        true
+    }
+}
+
+struct Out { a: *mut f64, cap: usize, n: usize }
+impl Out {
+    #[inline(always)]
+    unsafe fn push(&mut self, x: f64, y: f64, z: f64, w: f64) {
+        unsafe { if self.n < self.cap { let o = self.a.add(4 * self.n); *o = x; *o.add(1) = y; *o.add(2) = z; *o.add(3) = w; } }
+        self.n += 1;
+    }
+}
+
+#[inline(always)]
+unsafe fn gx(g: *const f64, n: usize, i: usize) -> f64 { unsafe { *g.add(n * (n - 1) + i) } }
+#[inline(always)]
+unsafe fn gw(g: *const f64, n: usize, i: usize) -> f64 { unsafe { *g.add(n * (n - 1) + n + i) } }
+
+/// quad.ts boxState for a mesh body.
+unsafe fn box_state(b: &MBody, lo: &[f64; 3], hi: &[f64; 3]) -> i32 {
+    unsafe {
+        if b.hint(lo, hi).is_some() { return -1; }
+        if b.inside((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0) { 1 } else { 0 }
+    }
+}
+
+/// quad.ts volumePoints (state < −1 = not given).
+unsafe fn vol_points(b: &MBody, g: *const f64, lo: &[f64; 3], hi: &[f64; 3], q0: usize, depth: i32, state: i32, extra: i32, rich: usize, out: &mut Out) {
+    unsafe {
+        let mut q = q0;
+        let st = if state < -1 { box_state(b, lo, hi) } else { state };
+        if st == 0 { return; }
+        let hint = if st == -1 && depth == 0 { b.hint(lo, hi) } else { None };
+        let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+        let child = |o: usize| -> ([f64; 3], [f64; 3]) {
+            ([if o & 1 != 0 { mid[0] } else { lo[0] }, if o & 2 != 0 { mid[1] } else { lo[1] }, if o & 4 != 0 { mid[2] } else { lo[2] }],
+             [if o & 1 != 0 { hi[0] } else { mid[0] }, if o & 2 != 0 { hi[1] } else { mid[1] }, if o & 4 != 0 { hi[2] } else { mid[2] }])
+        };
+        if let Some((_, true)) = hint { if extra > 0 {
+            for o in 0..8 { let (a, c) = child(o); vol_points(b, g, &a, &c, q, 0, -2, extra - 1, q, out); }
+            return;
+        } }
+        if st == -1 && depth > 0 {
+            for o in 0..8 { let (a, c) = child(o); vol_points(b, g, &a, &c, q, depth - 1, -2, 3, rich, out); }
+            return;
+        }
+        if st == -1 { line_leaf(b, g, lo, hi, q, hint.map(|h| h.0), out); return; }
+        if depth > 0 && rich > q { q = rich; }
+        let h = [(hi[0] - lo[0]) / 2.0, (hi[1] - lo[1]) / 2.0, (hi[2] - lo[2]) / 2.0];
+        let c = [(hi[0] + lo[0]) / 2.0, (hi[1] + lo[1]) / 2.0, (hi[2] + lo[2]) / 2.0];
+        let jw = h[0] * h[1] * h[2];
+        for i in 0..q { for j in 0..q { for k in 0..q {
+            let x = c[0] + h[0] * gx(g, q, i); let y = c[1] + h[1] * gx(g, q, j); let z = c[2] + h[2] * gx(g, q, k);
+            if st == 1 || b.inside(x, y, z) { out.push(x, y, z, jw * gw(g, q, i) * gw(g, q, j) * gw(g, q, k)); }
+        } } }
+    }
+}
+
+/// quad.ts lineLeaf for a body with exact cuts (the axis guessed from 4³ samples when not given), then exactLeaf.
+unsafe fn line_leaf(b: &MBody, g: *const f64, lo: &[f64; 3], hi: &[f64; 3], q: usize, axis: Option<usize>, out: &mut Out) {
+    unsafe {
+        let ax = match axis { Some(a) => a, None => {
+            let s = 4usize; let mut m = [0.0f64; 3]; let mut nin = 0;
+            for i in 0..s { for j in 0..s { for k in 0..s {
+                let f = [(i as f64 + 0.5) / s as f64, (j as f64 + 0.5) / s as f64, (k as f64 + 0.5) / s as f64];
+                let p = [lo[0] + f[0] * (hi[0] - lo[0]), lo[1] + f[1] * (hi[1] - lo[1]), lo[2] + f[2] * (hi[2] - lo[2])];
+                if b.inside(p[0], p[1], p[2]) { nin += 1; for a in 0..3 { m[a] += f[a] - 0.5; } }
+            } } }
+            if nin > 0 { let d = [fabs(m[0]), fabs(m[1]), fabs(m[2])]; if d[0] >= d[1] && d[0] >= d[2] { 0 } else if d[1] >= d[2] { 1 } else { 2 } } else { 2 }
+        } };
+        exact_leaf(b, g, lo, hi, q, ax, out);
+    }
+}
+
+/// The pieces between a, the sorted breaks br[0..n] and b, as quad.ts `pieces`: calls f(x0, x1) for each long enough.
+#[inline(always)]
+unsafe fn pieces(a: f64, b: f64, br: *mut f64, n: usize, mut f: impl FnMut(f64, f64)) {
+    unsafe {
+        sort(br, n);
+        let at = |i: usize| if i == 0 { a } else if i == n + 1 { b } else { *br.add(i - 1) };
+        for i in 0..n + 1 { let x0 = at(i); let x1 = at(i + 1); if x1 - x0 > 1e-12 * (b - a) { f(x0, x1); } }
+    }
+}
+
+/// quad.ts exactLeaf.
+unsafe fn exact_leaf(b: &MBody, g: *const f64, lo: &[f64; 3], hi: &[f64; 3], q: usize, ax: usize, out: &mut Out) {
+    unsafe {
+        let a1 = (ax + 1) % 3; let a2 = (ax + 2) % 3;
+        let mut p = [0.0f64; 3];
+        let mut nu = 0;
+        for t in [lo[ax], hi[ax]] { for w in [lo[a2], hi[a2]] {
+            p[ax] = t; p[a2] = w; p[a1] = lo[a1];
+            nu += b.hits_in(a1, &p, lo[a1], hi[a1], b.ub.add(nu));
+        } }
+        pieces(lo[a1], hi[a1], b.ub, nu, |u0, u1| {
+            let hu = (u1 - u0) / 2.0; let cu = (u0 + u1) / 2.0;
+            for i in 0..q {
+                let u = cu + hu * gx(g, q, i);
+                let mut nv = 0;
+                for t in [lo[ax], hi[ax]] { p[ax] = t; p[a1] = u; p[a2] = lo[a2]; nv += b.hits_in(a2, &p, lo[a2], hi[a2], b.vb.add(nv)); }
+                pieces(lo[a2], hi[a2], b.vb, nv, |v0, v1| {
+                    let hv = (v1 - v0) / 2.0; let cv = (v0 + v1) / 2.0;
+                    for j in 0..q {
+                        p[a1] = u; p[a2] = cv + hv * gx(g, q, j);
+                        let wt = hu * gw(g, q, i) * hv * gw(g, q, j);
+                        let nh = b.hits(ax, &p, b.hs);
+                        let hs = b.hs;
+                        let mut k = 0;
+                        while k < nh && *hs.add(k) <= lo[ax] { k += 1; }
+                        let mut inn = ((nh - k) & 1) == 1; let mut s0 = lo[ax];
+                        let mut seg = |a: f64, bb: f64, p: &mut [f64; 3]| {
+                            let hh = (bb - a) / 2.0; let cc = (a + bb) / 2.0;
+                            if !(hh > 0.0) { return; }
+                            for m in 0..q { p[ax] = cc + hh * gx(g, q, m); out.push(p[0], p[1], p[2], wt * hh * gw(g, q, m)); }
+                        };
+                        while k < nh && *hs.add(k) < hi[ax] { let x = *hs.add(k); if inn { seg(s0, x, &mut p); } inn = !inn; s0 = x; k += 1; }
+                        if inn { seg(s0, hi[ax], &mut p); }
+                    }
+                });
+            }
+        });
+    }
+}
+
+/// quad.ts boxState of box [lo, hi] (6 numbers at `bx`) against the body at `desc`.
+#[unsafe(export_name = "bstate")]
+pub unsafe extern "C" fn bstate(desc: *mut f64, bx: *const f64) -> i32 {
+    unsafe {
+        let b = mbody(desc);
+        let lo = [*bx, *bx.add(1), *bx.add(2)]; let hi = [*bx.add(3), *bx.add(4), *bx.add(5)];
+        box_state(&b, &lo, &hi)
+    }
+}
+
+/// quad.ts volumePoints over box [lo, hi] (6 numbers at `bx`): the points into `out` (room for `cap`); returns how
+/// many there are (more than `cap`: none past it written, ask again with more room). state < −1 = not given.
+#[unsafe(export_name = "vpts")]
+pub unsafe extern "C" fn vpts(desc: *mut f64, g: *const f64, bx: *const f64, q: usize, depth: i32, state: i32, extra: i32, rich: usize, out: *mut f64, cap: usize) -> usize {
+    unsafe {
+        let b = mbody(desc);
+        let lo = [*bx, *bx.add(1), *bx.add(2)]; let hi = [*bx.add(3), *bx.add(4), *bx.add(5)];
+        let mut o = Out { a: out, cap, n: 0 };
+        vol_points(&b, g, &lo, &hi, q, depth, state, extra, rich, &mut o);
+        o.n
+    }
+}
+
+/// MeshBody.inside for n points (3 numbers each at `pts`): 1 or 0 into `res` (bytes).
+#[unsafe(export_name = "binside")]
+pub unsafe extern "C" fn binside(desc: *mut f64, pts: *const f64, n: usize, res: *mut u8) {
+    unsafe {
+        let b = mbody(desc);
+        for i in 0..n { *res.add(i) = b.inside(*pts.add(3 * i), *pts.add(3 * i + 1), *pts.add(3 * i + 2)) as u8; }
+    }
 }
 
 /// `row[b] += s·x[b] + t·y[b]` (sub: `−=`) for b < n, two entries per vector.
