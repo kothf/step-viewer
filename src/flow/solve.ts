@@ -115,6 +115,27 @@ export interface FlowProblem {
    * (Pa·s/m²), b = ½ ρ C (kg/m⁴), each already times the share of the cell that is porous. Zero elsewhere.
    */
   porous?: { a: Float64Array; b: Float64Array };
+  /**
+   * Rotating regions (FR-FBC-020, multiple reference frames, steady "frozen rotor"): `cell[c]` = 0 for cells at rest,
+   * k for cells turning with `list[k − 1]` (`omega` rad/s about `origin`, m). The velocity stays the absolute one;
+   * inside a region convection takes the flux relative to the turning frame and the Coriolis force ρ Ω × u acts.
+   */
+  frames?: { cell: Uint8Array; list: readonly RotatingFrame[] };
+  /** Velocity of the walls inside cells, m/s, 3 per cell (absent = at rest): a turning part's walls move at Ω × r. */
+  wallVel?: Float64Array;
+  /**
+   * Turn rate (rad/s, 3 per cell) of the walls inside cells that move as a turning body: the wall's own shear then
+   * counts μ (∇u)ᵀn, which a wall sliding round a curve has (a turning cylinder's torque read 38 % low without it).
+   */
+  wallSpin?: Float64Array;
+}
+
+export interface RotatingFrame { omega: readonly [number, number, number]; origin: readonly [number, number, number] }
+
+/** Ω × (x − o). */
+export function frameVelocity(F: RotatingFrame, x: number, y: number, z: number): [number, number, number] {
+  const [a, b, c] = F.omega, rx = x - F.origin[0], ry = y - F.origin[1], rz = z - F.origin[2];
+  return [b * rz - c * ry, c * rx - a * rz, a * ry - b * rx];
 }
 
 export interface FlowResult extends FlowFields {
@@ -252,6 +273,30 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     else if (kind[i] === 3) { const c = m.bcell[i]; bflux[i] = rho * m.bA[i] * (bn[3 * i] * U[0][c] + bn[3 * i + 1] * U[1][c] + bn[3 * i + 2] * U[2][c]); }
   }
   for (let f = 0; f < nf; f++) flux[f] = rho * fA[f] * (fw[f] * U[fa[f]][fo[f]] + (1 - fw[f]) * U[fa[f]][fn[f]]);
+  // Rotating regions and moving walls. `ffz` = the mass flux the turning frame itself passes through a face inside a
+  // region (convection there takes flux − ffz); `ffw` = what a moving wall inside a cell passes out of it. Momentum
+  // and k, ω take the conservative form, which counts the net flux out of a cell times its own value: `corr` puts back
+  // what these two add to that sum, so the cell's own coefficient follows the absolute flux's continuity.
+  const fr = pb.frames, vw = pb.wallVel;
+  let cflux = flux;
+  const ffz = fr ? new Float64Array(nf) : null, corr = fr || vw ? new Float64Array(nc) : null, ffw = vw ? new Float64Array(nc) : null;
+  const zone: number[] = [];
+  if (fr && ffz && corr) {
+    cflux = team.f64(nf);
+    for (let f = 0; f < nf; f++) {
+      const o = fo[f], n = fn[f], k = fr.cell[o];
+      if (!k || k !== fr.cell[n]) continue;
+      const w = frameVelocity(fr.list[k - 1], m.cx[3 * o] + m.fro[3 * f], m.cx[3 * o + 1] + m.fro[3 * f + 1], m.cx[3 * o + 2] + m.fro[3 * f + 2]);
+      ffz[f] = rho * fA[f] * w[fa[f]]; corr[o] += ffz[f]; corr[n] -= ffz[f];
+    }
+    for (let c = 0; c < nc; c++) if (fr.cell[c]) zone.push(c);
+  }
+  if (vw && ffw && corr) for (let c = 0; c < nc; c++) {
+    if (!m.wallA[c]) continue;
+    ffw[c] = rho * m.wallA[c] * (vw[3 * c] * m.wallN[3 * c] + vw[3 * c + 1] * m.wallN[3 * c + 1] + vw[3 * c + 2] * m.wallN[3 * c + 2]);
+    corr[c] += ffw[c];
+  }
+  const relative = () => { if (ffz) for (let f = 0; f < nf; f++) cflux[f] = flux[f] - ffz[f]; };
   // The pressure correction's matrix shares the cells' links.
   const PA: SparseSym = { n: nc, ptr: tm.ptr, col: tm.adj, val: team.f64(ptr[nc]), diag: pD };
   // Gauss-Seidel takes the cells colour by colour (cells of one colour share no face), forwards and back.
@@ -452,8 +497,15 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     // With turbulence the velocity gradients were made at the end of the iteration before, from these velocities.
     if (!sst || it === 0) for (let q = 0; q < 3; q++) grad(U[q], uConv[q], wallU, gu[q]);
     if (!sst || it === 0) stressSlopes();
-    team.run(MOM_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, fdV, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, flux, muF, aN, ...U, ...gu, ...E, ...gs], [limit ? 1 : 0, sst ? 1 : 0], [blend, mu]);
+    relative();
+    team.run(MOM_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, fdV, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, cflux, muF, aN, ...U, ...gu, ...E, ...gs], [limit ? 1 : 0, sst ? 1 : 0], [blend, mu]);
     team.run(MOM_CELL, nc, [tm.cfp, tm.cff, tm.fso, tm.fsn, aN, ...E, aP, ...b]);
+    if (corr) for (let c = 0; c < nc; c++) aP[c] += corr[c];
+    // the Coriolis force of a turning frame, −ρV Ω × u (explicit)
+    for (const c of zone) {
+      const [ox, oy, oz] = fr!.list[fr!.cell[c] - 1].omega, V = rho * m.vol[c], u = U[0][c], v = U[1][c], w = U[2][c];
+      b[0][c] -= V * (oy * w - oz * v); b[1][c] -= V * (oz * u - ox * w); b[2][c] -= V * (ox * v - oy * u);
+    }
     for (let i = 0; i < nb; i++) {
       const k = kind[i], c = m.bcell[i], F = bflux[i];
       if (!k) continue;
@@ -482,13 +534,18 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       // size): the shear comes from the velocity at a point off the wall in the cell further in. Written as the
       // implicit term plus the difference, which keeps the diagonal.
       const pc = probe && !atOpening[c] ? m.wallP[c] : -1;
-      if (pc < 0) { aP[c] += muW[c] * m.wallA[c] / m.wallD[c]; continue; }
+      if (pc < 0) {
+        const D = muW[c] * m.wallA[c] / m.wallD[c];
+        aP[c] += D;
+        if (vw) for (let q = 0; q < 3; q++) b[q][c] += D * vw[3 * c + q];
+        continue;
+      }
       const D = muW[c] * m.wallA[c] / m.wallH[c];
       aP[c] += D;
       for (let q = 0; q < 3; q++) {
         const g = gu[q];
         const v = U[q][pc] + g[3 * pc] * m.wallR[3 * c] + g[3 * pc + 1] * m.wallR[3 * c + 1] + g[3 * pc + 2] * m.wallR[3 * c + 2];
-        b[q][c] += D * U[q][c] - D * v;
+        b[q][c] += D * U[q][c] - D * v + (vw ? D * vw[3 * c + q] : 0);
       }
     }
     if (tr) {
@@ -561,6 +618,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       pB[c] -= bflux[i];
       if (kind[i] === 3) pD[c] += rho * m.bA[i] * Dp[c] / m.bd[i];
     }
+    if (ffw) for (let c = 0; c < nc; c++) pB[c] -= ffw[c];
     const mass = team.run(ABS_SUM, nc, [pB]);
     solveP(!open, set.pTol ?? 0.01, 200);
     team.run(FLUX_FIX, nf, [tm.fo, tm.fn, pK, pc, flux]);
@@ -569,12 +627,14 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     team.run(CORRECT, nc, [p, pc, Dp, gp, ...U]);
     if (sst) {
       for (let q = 0; q < 3; q++) grad(U[q], uFix[q], wallU, gu[q]);
-      sst.step(U, gu, flux, bflux, muF, muB, muW);
+      relative();
+      sst.step(U, gu, cflux, bflux, muF, muB, muW, corr);
       // the model wants the true slope at a wall; convection of the next iteration the cell's own
       if (freeWalls) for (let q = 0; q < 3; q++) grad(U[q], uFree[q], wallU, gu[q]);
       stressSlopes();
     }
-    const rt = energy ? energy.step(flux, bflux, muF, muB, muW, blend) : 0;
+    relative();
+    const rt = energy ? energy.step(cflux, bflux, muF, muB, muW, blend) : 0;
     // Scaled residuals: by the first five iterations' largest (as other CFD codes do).
     if (it < 5) { refMom = Math.max(refMom, rm[0], rm[1], rm[2]); refMass = Math.max(refMass, mass); }
     const res: FlowResiduals = { u: rm[0] / (refMom || 1), v: rm[1] / (refMom || 1), w: rm[2] / (refMom || 1), mass: mass / (refMass || 1) };
@@ -669,13 +729,19 @@ export function wallLoads(pb: FlowProblem, r: FlowFields & { muW?: Float64Array 
     const pw = r.p[c] + d * (gp[3 * c] * n[0] + gp[3 * c + 1] * n[1] + gp[3 * c + 2] * n[2]);
     const pc = probe ? m.wallP[c] : -1, part = by && by.owner[c] >= 0 ? by.parts[by.owner[c]] : undefined;
     for (let a = 0; a < 3; a++) {
-      let u = U[a][c] / d;
+      const uw = pb.wallVel ? pb.wallVel[3 * c + a] : 0;
+      let u = (U[a][c] - uw) / d;
       if (pc >= 0) {
         const g = gu[a];
         const v = U[a][pc] + g[3 * pc] * m.wallR[3 * c] + g[3 * pc + 1] * m.wallR[3 * c + 1] + g[3 * pc + 2] * m.wallR[3 * c + 2];
-        u = v / m.wallH[c];
+        u = (v - uw) / m.wallH[c];
       }
-      const fp = pw * A * n[a], fv = (r.muW ? r.muW[c] : pb.mu) * A * u;
+      const fp = pw * A * n[a]; let fv = (r.muW ? r.muW[c] : pb.mu) * A * u;
+      if (pb.wallSpin) {
+        // −μ (∇u)ᵀn of the wall's own turning: (∇u)ᵀn = n × Ω for u = Ω × r
+        const S = pb.wallSpin, s0 = S[3 * c], s1 = S[3 * c + 1], s2 = S[3 * c + 2];
+        fv -= pb.mu * A * (a === 0 ? n[1] * s2 - n[2] * s1 : a === 1 ? n[2] * s0 - n[0] * s2 : n[0] * s1 - n[1] * s0);
+      }
       P[a] += fp; V[a] += fv; f[a] = fp + fv;
       if (part) { part.pressure[a] += fp; part.friction[a] += fv; }
       // the wall's own point: the cell's centre moved to the wall along its normal
