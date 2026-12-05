@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.840.0] - 2026-12-05
+
+### Changed
+
+- Wind tunnel in time: the fine cells behind the model now run four model lengths instead of two, so the swing of the wake keeps its real rate. A cylinder at Re 100 now sheds at a Strouhal number of 0.161 to 0.163 (measured 0.165; 0.145 before).
+
 ## [1.839.0] - 2026-12-05
 
 ### Added
@@ -5795,6 +5801,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.839.0...HEAD
+[1.840.0]: https://github.com/kothf/step-viewer/compare/v1.839.0...v1.840.0
 [1.839.0]: https://github.com/kothf/step-viewer/compare/v1.838.0...v1.839.0
 [1.838.0]: https://github.com/kothf/step-viewer/compare/v1.837.0...v1.838.0
 [1.837.0]: https://github.com/kothf/step-viewer/compare/v1.836.0...v1.837.0
