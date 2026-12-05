@@ -188,6 +188,20 @@ export interface FlowSetup {
   tunnel?: TunnelStudy;
   /** Heat in the flow (internal flow). */
   heat?: FlowHeatSetup;
+  /**
+   * The air of a closed enclosure (FR-FHT-003): a point on a face that air touches (`face`, `at` mm) and the way into
+   * that air (`n`, unit). The region is the fluid it reaches; with no openings, only warm walls move it.
+   */
+  inside?: { face: string; at: [number, number, number]; n: [number, number, number] };
+}
+
+/** What stops a closed enclosure's solve (no openings): heat with gravity, and a wall the heat can leave through. */
+export function enclosureProblem(fl: FlowSetup): FlowProblemNote | null {
+  const h = fl.heat;
+  if (!h?.on || !h.down) return { code: "E-FL-ENCLOSED", text: "Only warm walls move the air of a closed enclosure: turn on Heat in the flow and pick the way gravity pulls." };
+  const holds = h.walls === "temp" || h.walls === "thermal" || (h.items ?? []).some(w => w.kind === "temp");
+  if (!holds) return { code: "E-FL-ENCLOSED", text: "The heat has no way out of a closed enclosure: hold a wall at a temperature." };
+  return null;
 }
 
 /** What the walls of the model do to the fluid's heat. */
@@ -383,7 +397,7 @@ export function defaultKind(list: readonly FlowOpening[], want?: OpeningKind): O
   return list.some(drivesIn) ? "pressure" : "inflow";
 }
 
-export interface FlowProblemNote { code: "E-FL-OPENINGS" | "E-FL-BALANCE" | "E-FL-VALUE"; /** English text for `t()`. */ text: string; params?: Record<string, string>; /** The opening it is about. */ id?: string }
+export interface FlowProblemNote { code: "E-FL-OPENINGS" | "E-FL-BALANCE" | "E-FL-VALUE" | "E-FL-ENCLOSED"; /** English text for `t()`. */ text: string; params?: Record<string, string>; /** The opening it is about. */ id?: string }
 
 /**
  * What stops a solve in the openings (FR-FBC-004): a way in and a way out, one pressure opening to set the level

@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.835.0] - 2026-12-05
+
+### Added
+
+- Flow analysis: **closed enclosures**. A flow study with no openings can now be the air sealed inside a box (natural convection, FR-FHT-003). *Air inside* at the end of the *Openings* group on the bar: press it and click the box. A click on its outside finds the air behind that wall; a click on an inside face seen through a section finds the air in front of it. An orange dot marks the air found, the *Region* line says *Closed enclosure* with its volume (or that no closed air is there), and the air shows as a row under *Openings* that its × takes away. Solve then asks for what such a study needs: heat on, with gravity, and at least one wall at a set temperature for the heat to leave by. *Starts at* is the air's temperature before the walls warm it. Checked against the 3D cube of Fusegi et al.: at Ra 1.1 × 10⁴ the Nusselt number is 2.11 (2.18 published) at accuracy level 4; the default level 2 reads the heat through the air 15 to 30 % high, so raise the level for a number to rely on.
+
 ## [1.834.0] - 2026-12-05
 
 ### Added
@@ -5757,6 +5763,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.834.0...HEAD
+[1.835.0]: https://github.com/kothf/step-viewer/compare/v1.834.0...v1.835.0
 [1.834.0]: https://github.com/kothf/step-viewer/compare/v1.833.0...v1.834.0
 [1.833.0]: https://github.com/kothf/step-viewer/compare/v1.832.0...v1.833.0
 [1.832.0]: https://github.com/kothf/step-viewer/compare/v1.831.0...v1.832.0

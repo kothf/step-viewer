@@ -41,6 +41,8 @@ export interface FlowRunInput {
   tris: Float64Array; lo: readonly number[]; hi: readonly number[];
   /** One lid per opening, in the openings' order. */
   lids: readonly LidLoop[];
+  /** Points (mm) in the air of a closed enclosure: the region they reach, with no openings at all (FR-FHT-003). */
+  seeds?: readonly (readonly number[])[];
   openings: readonly RunOpening[];
   rho: number; mu: number;
   /** Grid level 1..7 (FR-FSOL-001). */
@@ -71,9 +73,13 @@ export interface RunHeatResult {
   walls: number; carried: number;
   /** Area of the walls on the grid, m². */
   wallArea: number;
+  /** Heat each wall item gives the fluid, W, in the items' order (FR-FBC-022). */
+  items?: number[];
 }
 
 /** Root cells across the smallest opening per grid level (cells at walls are half that size). */
+/** Velocity relaxation of a flow that warm walls alone drive. */
+export const NATURAL_ALPHA_U = 0.3;
 export const LEVEL_CELLS = [2, 3, 4, 5, 6, 8, 10] as const;
 export const MAX_CELLS = 400000;
 /** Pipe flow turns turbulent about here. */
@@ -133,19 +139,22 @@ export const openingSpeed = (o: RunOpening, area: number) => o.type === "flow" ?
 export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | void = () => {}, keep?: (s: FlowSolution) => void): FlowRunResult {
   const t0 = performance.now(), mm = 1e-3;
   on({ stage: "grid" });
-  const rmin = Math.min(...inp.lids.map(l => l.r)), cells = LEVEL_CELLS[Math.max(0, Math.min(6, Math.round(inp.level) - 1))];
-  const span = Math.max(inp.hi[0] - inp.lo[0], inp.hi[1] - inp.lo[1], inp.hi[2] - inp.lo[2]);
-  let h = Math.max(2 * rmin / cells, span / 400) * mm;
+  const cells = LEVEL_CELLS[Math.max(0, Math.min(6, Math.round(inp.level) - 1))];
+  const ext = [0, 1, 2].map(a => inp.hi[a] - inp.lo[a]), span = Math.max(...ext);
+  // across the smallest opening, or, in a closed enclosure, across its smallest side (twice as many: the air turns over in it)
+  const across = inp.lids.length ? 2 * Math.min(...inp.lids.map(l => l.r)) : Math.min(...ext) / 2;
+  let h = Math.max(across / cells, span / 400) * mm;
+  const seeds = inp.seeds;
   const cap = inp.maxCells ?? MAX_CELLS;
-  let rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6 });
+  let rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds });
   // a wall thinner than the cells of a coarse level lets the fluid through on the grid: smaller cells until it holds
   for (let k = 0; k < 3 && rg.leak; k++) {
     h /= 1.5;
-    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6 });
+    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds });
   }
   for (let k = 0; k < 4 && rg.mesh.nc > cap && !rg.leak; k++) {
     h *= Math.cbrt(rg.mesh.nc / cap) * 1.05;
-    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6 });
+    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds });
   }
   if (rg.leak) throw new Error("E-FL-LEAK");
   const g = rg.mesh;
@@ -179,7 +188,9 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     bc.push({ kind: "inlet", u: [sign * s * l.n[0], sign * s * l.n[1], sign * s * l.n[2]] });
     re = Math.max(re, reynolds({ name: "", rho, mu }, s, a)); top = Math.max(top, s);
   });
-  if (!top) {
+  // no flow given: what moves the fluid is the warm walls (or the pressures alone)
+  const natural = !top && !!inp.heat?.g && !!inp.heat.beta;
+  if (!top && no) {
     // pressure openings only: the speed the pressure difference can drive (Bernoulli) sets the regime
     const ps = inp.openings.map(o => o.value), rise = Math.max(0, ...inp.openings.map(o => o.type === "fan" ? fanRise(o.curve ?? [], 0) : 0)), dp = Math.max(...ps) - Math.min(...ps) + rise;
     top = Math.sqrt(2 * dp / rho);
@@ -188,7 +199,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   const turbulent = re > RE_TURBULENT;
   const tol = inp.tol ?? RUN_TOL, of = inp.iterations ?? RUN_ITERATIONS, history: number[] = [];
   let first = 0;
-  let heat: FlowHeat | undefined, wallArea = 0;
+  let heat: FlowHeat | undefined, wallArea = 0, itemOf: Int32Array | undefined;
   if (inp.heat) {
     const x = inp.heat, w = x.walls;
     for (let c = 0; c < g.nc; c++) wallArea += g.wallA[c];
@@ -200,7 +211,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     else if (w && wallArea > 0) heat.wallQ = new Float64Array(g.nc).fill(w.kind === "flux" ? w.q : w.P / wallArea);
     if (x.items?.conds.length) {
       // walls of their own: the item of the model face nearest each wall cell
-      const of = cellItems(g, inp.tris, x.items.tri, h), conds = x.items.conds;
+      const of = itemOf = cellItems(g, inp.tris, x.items.tri, h), conds = x.items.conds;
       const wT = heat.wallT ?? new Float64Array(g.nc).fill(NaN), wQ = heat.wallQ ?? new Float64Array(g.nc);
       const area = new Float64Array(conds.length);
       for (let c = 0; c < g.nc; c++) if (of[c] >= 0) area[of[c]] += g.wallA[c];
@@ -215,7 +226,9 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     }
   }
   const s = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat }, {
-    iterations: of, tol, alphaU: 0.8, inertia: INERTIA, probe: false, ...inp.tune,
+    // flow driven by buoyancy alone settled only with the velocity relaxed to 0.3 (an enclosure at Ra 1e6 flipped between
+    // two states for ever at 0.5 and 0.8, whatever the temperature's relaxation)
+    iterations: of, tol, alphaU: natural ? NATURAL_ALPHA_U : 0.8, inertia: INERTIA, probe: false, ...inp.tune,
     onIteration: (it, r) => {
       const w = worst(r);
       history.push(w);
@@ -251,6 +264,11 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     for (let c = 0; c < g.nc; c++) { sum += T[c] * g.vol[c]; vol += g.vol[c]; if (g.share[c] >= 0.25) { tmin = Math.min(tmin, T[c]); tmax = Math.max(tmax, T[c]); } }
     for (let k = 6; k < s.heat.patch.length; k++) carried -= s.heat.patch[k];
     hr = { tmin, tmax, tmean: vol ? sum / vol : inp.heat!.inlet, walls: s.heat.walls, carried, wallArea };
+    if (itemOf && inp.heat?.items) {
+      const per = inp.heat.items.conds.map(() => 0);
+      for (let c = 0; c < g.nc; c++) if (itemOf[c] >= 0 && s.heat.wq[c] === s.heat.wq[c]) per[itemOf[c]] += s.heat.wq[c] * g.wallA[c];
+      hr.items = per;
+    }
   }
   return {
     heat: hr,
