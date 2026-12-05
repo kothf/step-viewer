@@ -301,6 +301,20 @@ function relTerms(sys: System, ents: Map<string, SkEnt>, r: SkRel, rels: Map<str
       }
       return out;
     }
+    case "pattern": {
+      const turn = r.ang !== undefined, m = r.move ?? [0, 0];
+      const C = turn ? P(sys, r.e[r.e.length - 1]) : null;
+      const co = Math.cos(r.ang ?? 0), si = Math.sin(r.ang ?? 0);
+      const out: Term[] = [];
+      for (let k = 0; k + 1 < r.e.length - (turn ? 1 : 0); k += 2) {
+        const Q = P(sys, r.e[k]), S = P(sys, r.e[k + 1]);
+        if (C) {
+          const at = (x: Float64Array): V2 => { const c = C(x), s = S(x), dx = s[0] - c[0], dy = s[1] - c[1]; return [c[0] + dx * co - dy * si, c[1] + dx * si + dy * co]; };
+          out.push(term([Q, S, C], x => Q(x)[0] - at(x)[0]), term([Q, S, C], x => Q(x)[1] - at(x)[1]));
+        } else out.push(term([Q, S], x => Q(x)[0] - S(x)[0] - m[0]), term([Q, S], x => Q(x)[1] - S(x)[1] - m[1]));
+      }
+      return out;
+    }
     case "fix": case "pierce": return [];
   }
 }

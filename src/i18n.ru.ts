@@ -1396,6 +1396,7 @@ export const RU: Record<string, string> = {
   "The wall is too thick for this profile.": "Стенка слишком толстая для этого контура.",
   "Linear sketch pattern": "Линейный массив эскиза",
   "Circular sketch pattern": "Круговой массив эскиза",
+  "Pattern copy": "Копия массива",
   "Centre X": "Центр X",
   "Centre Y": "Центр Y",
   "Total angle": "Общий угол",

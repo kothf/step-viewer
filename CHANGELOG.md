@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.850.0] - 2026-12-05
+
+### Changed
+- Copies made by a circular or linear sketch pattern stay tied to the pattern, as in other CAD apps: each copy follows the original through a Pattern copy relation (in the Relations list, with its own icon), so the pattern adds no degrees of freedom and a changed original moves every copy. Delete the relation to free a copy.
+- Fully define sketch places its dimensions close to the sketch: distances from the origin go in short rows just outside the sketch, a distance to the left of the origin and one to the right share a row, the shortest nearest the sketch; no label lies on a line, a circle or another label, hand-placed ones included.
+- Dimension labels added while drawing move off the geometry and off other labels.
+
+### Fixed
+- Fully define sometimes moved an earlier label (a slot's radius) far below the sketch when a point level with the origin got a relation instead of a dimension.
+
 ## [1.849.0] - 2026-12-05
 
 ### Changed
@@ -5876,7 +5886,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.849.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.850.0...HEAD
+[1.850.0]: https://github.com/kothf/step-viewer/compare/v1.849.0...v1.850.0
 [1.849.0]: https://github.com/kothf/step-viewer/compare/v1.848.0...v1.849.0
 [1.848.0]: https://github.com/kothf/step-viewer/compare/v1.847.0...v1.848.0
 [1.847.0]: https://github.com/kothf/step-viewer/compare/v1.846.0...v1.847.0

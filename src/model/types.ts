@@ -67,7 +67,13 @@ export type RelKind =
    */
   | "offset"
   /** Pierce (FR-SK-051): the point sits where the model edge `ext` crosses the sketch plane, e = [point]. */
-  | "pierce";
+  | "pierce"
+  /**
+   * Pattern copy: one instance of a linear or circular sketch pattern, e = (copy point, seed point) pairs, then the
+   * centre point when `ang` is set. Each copy point is its seed point turned by `ang` (rad) about the centre, or moved
+   * by `move` (mm), so the copies follow the seed and keep the pattern.
+   */
+  | "pattern";
 
 export interface SkRel {
   id: string; t: RelKind; e: string[]; /** tangent arc–arc: internal */ inner?: boolean;
@@ -75,6 +81,8 @@ export interface SkRel {
   of?: string;
   /** "On edge" (fix, FR-SK-064): the model edge a converted curve follows on every rebuild; pierce: the edge crossing the plane. */
   ext?: EdgeRef;
+  /** Pattern copy: the turn about the centre (circular), or the move (linear). */
+  ang?: number; move?: V2;
   /** Set by the rebuild when `ext` no longer resolves: the curve keeps its place, shown as dangling. */
   dangling?: boolean;
 }
