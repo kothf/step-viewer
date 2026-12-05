@@ -14,15 +14,16 @@ import type { SimModel } from "../sim/model";
 import type { SimBody } from "../sim/run";
 import { newStudy, nextId, type Study } from "../sim/types";
 import type { FaceRef, V3 } from "../model/types";
-import { FLOW_STOPPED, FlowClient, type RegionResult, type SliceResult, type StreamResult, type SurfaceResult } from "./client";
+import { FLOW_STOPPED, FlowClient, type ParticleResult, type RegionResult, type SliceResult, type StreamResult, type SurfaceResult } from "./client";
 import { meshArea, plotTarget, refineMesh, type PlotMesh } from "../sim/plotmesh";
 import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunResult, RunHeat } from "./run";
+import { particleTally, settling, type ParticleSpec } from "./particles";
 import { BLOWER_SIZES, FANS, FAN_SIZES, fanById, fanFrame } from "./fans";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, TRANSIENT_CFL, TRANSIENT_MAX_STEPS, TUNNEL_CELLS, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
 import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, DEFAULT_TIME_LENGTHS, defaultFlowTime, flowTimeCsv, formatTime, parseTime, timeChartSvg, timeCsv, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
-import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, enclosureProblem, parseOpeningValue, setKind, shownOpening, shownFanFlow, drivesIn, DEFAULT_VENT, unitOf, openingCurve, useFan, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind, nextWallItem, wallItems, type FlowWallItem, type WallItemKind, nextPorous, fitPorous, parseSpeed, parseDrop, type FlowPorous } from "./study";
+import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, enclosureProblem, parseOpeningValue, setKind, shownOpening, shownFanFlow, drivesIn, DEFAULT_VENT, unitOf, openingCurve, useFan, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind, nextWallItem, wallItems, type FlowWallItem, type WallItemKind, nextPorous, fitPorous, parseSpeed, parseDrop, type FlowPorous, DEFAULT_PARTICLES, MAX_PARTICLES, PARTICLE_KINDS, particleGravity, parseDiameter, type FlowParticles } from "./study";
 
 export interface FlowHost {
   viewer: Viewer;
@@ -61,6 +62,8 @@ export interface FlowHost {
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const num = (v: number, digits = 4) => String(Number(v.toPrecision(digits)));
+/** A speed in m/s, or mm/s when slow. */
+const speedText = (v: number) => (Math.abs(v) < 0.01 ? `${num(v * 1e3, 3)} mm/s` : `${num(v, 3)} m/s`);
 /** A pressure for reading: Pa up to 1 kPa, then kPa, then bar from 100 kPa. */
 const watts = (w: number) => { const a = Math.abs(w); return a < 1000 ? `${num(w, 3)} W` : `${num(w / 1e3, 3)} kW`; };
 const pressure = (p: number) => { const a = Math.abs(p); return a < 1000 ? `${num(p, 3)} Pa` : a < 1e5 ? `${num(p / 1e3, 3)} kPa` : `${num(p / 1e5, 3)} bar`; };
@@ -80,6 +83,8 @@ const FLASH_MS = 2000;
 const SHOW_CELLS = 60000;
 /** Streamlines of a study, shared between the openings the fluid enters through by their areas. */
 const STREAMS = 48;
+/** Particle paths (orange, apart from the streamlines) and where a wall caught one (dark red). */
+const PARTICLE_COLOR = 0x343a40, PARTICLE_CAUGHT = 0xa61e4d;
 const RAMP_CSS = `linear-gradient(90deg, ${FLOW_RAMP.map(c => `rgb(${c.map(x => Math.round(x * 255)).join(",")})`).join(", ")})`;
 const AXES = ["X", "Y", "Z"] as const;
 type Solved = NonNullable<FlowClient["solved"]>;
@@ -167,10 +172,18 @@ export class FlowUi {
       lids: (fl?.openings ?? []).map(o => { const l = this.lidShown(o); return l ? { id: o.id, o: l.o, n: l.n, r: l.r, area: l.area } : null; }),
       level: fl?.level ?? null, heat: fl?.heat ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
       time: { playing: this.playing, recording: this.recording, gifs: this.gifs, gif: this.lastGif, frames: this.timed()?.frames.length ?? 0, shownFrame: this.frameNow(), sliceF: this.plots?.sliceF ?? null },
-      plot: { ...this.plot, shown: this.plotG.children.map(o => o.userData.flow as string), lost: !!this.plots?.lost, lines: this.plots?.streams?.counts.length ?? 0, surf: this.plots?.surface ? { kind: this.surfKind(), n: this.plots.surface.v.n, points: this.plots.surface.mesh.pos.length / 3, range: this.surfRange() } : null, slice: this.plots?.slice ? { axis: this.plots.slice.axis, at: this.plots.slice.at, n: this.plots.slice.n, vmax: this.plots.slice.vmax, pmin: this.plots.slice.pmin, pmax: this.plots.slice.pmax } : null, range: this.result?.sol?.range ?? null, box: this.result?.sol?.box ?? null },
+      plot: { ...this.plot, shown: this.plotG.children.map(o => o.userData.flow as string), lost: !!this.plots?.lost, lines: this.plots?.streams?.counts.length ?? 0, parts: this.partsState(), surf: this.plots?.surface ? { kind: this.surfKind(), n: this.plots.surface.v.n, points: this.plots.surface.mesh.pos.length / 3, range: this.surfRange() } : null, slice: this.plots?.slice ? { axis: this.plots.slice.axis, at: this.plots.slice.at, n: this.plots.slice.n, vmax: this.plots.slice.vmax, pmin: this.plots.slice.pmin, pmax: this.plots.slice.pmax } : null, range: this.result?.sol?.range ?? null, box: this.result?.sol?.box ?? null },
       result: this.result?.r && this.result.study === this.host.study()?.id ? { ...this.result.r, history: this.result.r.history.length, stale: !fl || this.result.key !== this.runKey(fl), threads: this.result.threads } : null,
       tunnel: fl?.type === "tunnel" && fl.tunnel ? { ...fl.tunnel, info: this.tunnelInfo(fl), zoomed: this.zoomed, result: this.result?.tun && this.result.study === this.host.study()?.id ? { ...this.result.tun.r, history: this.result.tun.r.history.length, sweep: this.result.tun.sweep ?? null, stale: this.result.key !== this.runKey(fl), threads: this.result.threads } : null } : null,
     };
+  }
+
+  /** The particle paths shown, for tests. */
+  private partsState() {
+    const P = this.plots, Q = P?.parts, fl = this.setup();
+    if (!Q || !fl || P!.partsKey !== this.partsKey()) return null;
+    const tl = particleTally(Q, fl.type === "tunnel" ? 0 : fl.openings.length);
+    return { paths: Q.counts.length, points: Q.pts.length / 4, stokes: Q.stokes, tau: Q.tau, lost: Q.lost, vmax: Q.vmax, bounced: Array.from(Q.bounces).filter(b => b > 0).length, ...tl, end: Array.from(Q.end), fate: Array.from(Q.fate) };
   }
 
   /** The region is closed and holds fluid. */
@@ -1232,9 +1245,9 @@ export class FlowUi {
   // ---------- plots ----------
 
   /** What the view shows of a solved study (view only): a cut plane coloured by speed or pressure, and streamlines. */
-  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p" | "t", streams: true, /** What colours the model itself in a wind tunnel study: its pressure coefficient (auto), the wall shear, or nothing. */ surface: "auto" as "auto" | "" | "cp" | "shear" | "yplus", /** The picture of a run in time shown (FL4): its index, −1 = the end. */ frame: -1 };
+  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p" | "t", streams: true, /** Particle paths shown (when the study follows particles). */ particles: true, /** What colours the model itself in a wind tunnel study: its pressure coefficient (auto), the wall shear, or nothing. */ surface: "auto" as "auto" | "" | "cp" | "shear" | "yplus", /** The picture of a run in time shown (FL4): its index, −1 = the end. */ frame: -1 };
   /** The plots' data from the worker, for the solve `of`; `lost` = the worker no longer holds that solve. */
-  private plots: { of: number; slice: SliceResult | null; streams: StreamResult | null; surface: { mesh: PlotMesh; v: SurfaceResult } | null; lost: boolean; /** The picture each was asked for (−1 = the end). */ sliceF: number; streamsF: number; surfF: number } | null = null;
+  private plots: { of: number; slice: SliceResult | null; streams: StreamResult | null; surface: { mesh: PlotMesh; v: SurfaceResult } | null; lost: boolean; /** The picture each was asked for (−1 = the end). */ sliceF: number; streamsF: number; surfF: number; /** Particle paths and what they were asked with (particles + gravity + picture). */ parts: ParticleResult | null; partsKey: string } | null = null;
   private surfBusy = false;
   private surfAgain = false;
   private streamsBusy = false;
@@ -1338,13 +1351,14 @@ export class FlowUi {
   private plotSoon() {
     const res = this.fresh(), sol = res?.sol;
     if (!res || !sol || !this.plot.on || this.solving) { this.drawPlots(); this.host.legend(); return; }
-    if (!this.plots || this.plots.of !== sol.id) this.plots = { of: sol.id, slice: null, streams: null, surface: null, lost: false, sliceF: -1, streamsF: -1, surfF: -1 };
+    if (!this.plots || this.plots.of !== sol.id) this.plots = { of: sol.id, slice: null, streams: null, surface: null, lost: false, sliceF: -1, streamsF: -1, surfF: -1, parts: null, partsKey: "" };
     if (this.client.solved?.id !== sol.id) this.plots.lost = true;
     if (!this.plots.lost) {
       const f = this.frameNow();
       if (this.plot.slice && !this.sliceFits(sol)) void this.askSlice();
       if (this.plot.streams && (!this.plots.streams || this.plots.streamsF !== f)) void this.askStreams();
       if (this.surfKind() && (!this.plots.surface || this.plots.surfF !== f)) void this.askSurface();
+      if (this.partsOn() && this.plots.partsKey !== this.partsKey()) void this.askParticles();
     }
     this.drawPlots(); this.host.legend();
   }
@@ -1424,8 +1438,17 @@ export class FlowUi {
   /** Streamlines of a wind tunnel study: from a grid of points ahead of the model, as wide as it and a little more. */
   private async askWindStreams(P: NonNullable<FlowUi["plots"]>, tun: NonNullable<NonNullable<FlowUi["result"]>["tun"]>, sol: Solved | null) {
     if (!sol) return;
+    const seeds = this.windSeeds(tun, sol, STREAMS);
+    try {
+      const f = this.frameArg(), s = await this.client.streams(Float32Array.from(seeds), this.plotSpan(sol), f);
+      if (this.plots === P) { P.streams = s; P.streamsF = f ?? -1; this.drawPlots(); }
+    } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
+  }
+
+  /** About `count` points on a grid ahead of a wind tunnel's model, as wide as it and a little more (mm). */
+  private windSeeds(tun: NonNullable<NonNullable<FlowUi["result"]>["tun"]>, sol: Solved, count: number): number[] {
     const w = tun.setup.wind, a = (w.axis + 1) % 3, b = (w.axis + 2) % 3, L = Math.max(tun.hi[0] - tun.lo[0], tun.hi[1] - tun.lo[1], tun.hi[2] - tun.lo[2]);
-    const n = Math.round(Math.sqrt(STREAMS)), seeds: number[] = [], p = [0, 0, 0];
+    const n = Math.max(2, Math.round(Math.sqrt(count))), seeds: number[] = [], p = [0, 0, 0];
     p[w.axis] = w.sign > 0 ? tun.lo[w.axis] - 0.75 * VIEW_AHEAD * L : tun.hi[w.axis] + 0.75 * VIEW_AHEAD * L;
     const wd = windAxes({ wind: w, up: tun.setup.up, angle: tunnelAngle(tun.setup) }).wind, back = (0.5 * (tun.lo[w.axis] + tun.hi[w.axis]) - p[w.axis]) / wd[w.axis];
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
@@ -1437,10 +1460,38 @@ export class FlowUi {
       for (const q of [a, b]) if (p[q] < sol.box.lo[q]) p[q] = 2 * sol.box.lo[q] - p[q];
       seeds.push(p[0], p[1], p[2]);
     }
+    return seeds;
+  }
+
+  /** Particle paths are followed: the study asks for them and the result can carry them (not a sweep's last run alone). */
+  private partsOn(): boolean { return !!this.setup()?.particles?.on; }
+  /** What the particle paths depend on besides the solve: the particles, gravity, the picture shown. */
+  private partsKey(): string { const fl = this.setup(), p = fl?.particles; return p ? JSON.stringify([p.kind, p.d, p.rho, p.walls, p.e, p.count, particleGravity(fl!), this.frameNow()]) : ""; }
+  private partsBusy = false;
+  private partsAgain = false;
+  /** Asks the worker for the particle paths: from the openings the fluid enters through, or ahead of a wind tunnel's model. */
+  private async askParticles() {
+    const P = this.plots, res = this.fresh(), fl = this.setup(), pt = fl?.particles, sol = res?.sol;
+    if (!P || P.lost || !res || !fl || !pt?.on || !sol) return;
+    if (this.partsBusy) { this.partsAgain = true; return; }
+    this.partsBusy = true;
+    const key = this.partsKey(), g = particleGravity(fl), spec: ParticleSpec = { d: pt.d, rho: pt.rho, ...(g ? { g } : {}), ...(pt.walls === "bounce" ? { e: pt.e } : {}) };
+    let seeds: number[] = [], exits: number[] = [], within: { lo: number[]; hi: number[] } | undefined;
+    if (res.tun) {
+      seeds = this.windSeeds(res.tun, sol, pt.count);
+      const u = res.tun.setup.up, ground = res.tun.setup.ground !== "none" ? 2 * u.axis + (u.sign > 0 ? 0 : 1) : -1;
+      exits = [0, 1, 2, 3, 4, 5].filter(f => f !== ground);
+      within = this.plotSpan(sol);
+    } else if (res.r) {
+      const into = res.r.openings.map((o, i) => (o.q > 0 && res.lids[i] ? i : -1)).filter(i => i >= 0), total = into.reduce((a, i) => a + res.lids[i].area, 0);
+      for (const i of into) { const l = res.lids[i]; seeds.push(...lidSeeds(l.o, l.n, l.r, Math.max(1, Math.round(pt.count * l.area / total)), 0.75 * res.r.h * 1e3, lidWithin(l))); }
+    }
     try {
-      const f = this.frameArg(), s = await this.client.streams(Float32Array.from(seeds), this.plotSpan(sol), f);
-      if (this.plots === P) { P.streams = s; P.streamsF = f ?? -1; this.drawPlots(); }
+      const f = this.frameArg(), r = await this.client.particles(Float32Array.from(seeds), spec, { exits, ...(within ? { within } : {}), ...(f !== undefined ? { frame: f } : {}) });
+      if (this.plots === P) { P.parts = r; P.partsKey = key; this.drawPlots(); this.host.render(); }
     } catch { if (this.plots === P) { P.lost = true; this.drawPlots(); this.host.legend(); } }
+    this.partsBusy = false;
+    if (this.partsAgain) { this.partsAgain = false; if (this.plots === P && P.partsKey !== this.partsKey()) await this.askParticles(); }
   }
 
   /** The cut plane and the streamlines on the model, seen through it. */
@@ -1510,6 +1561,30 @@ export class FlowUi {
       lines.renderOrder = 2885; lines.userData.flow = "streams"; lines.userData.lines = L.counts.length; lines.raycast = () => {};
       this.plotG.add(lines);
     }
+    const Q = P.parts;
+    if (this.partsOn() && this.plot.particles && Q && Q.counts.length && P.partsKey === this.partsKey()) {
+      // paths in one colour apart from the streamlines; where a wall caught one, a dot
+      let segs = 0, caught = 0;
+      for (const n of Q.counts) segs += Math.max(0, n - 1);
+      for (const f of Q.fate) if (f === 1) caught++;
+      const pos = new Float32Array(6 * segs);
+      let at = 0, k = 0;
+      for (const n of Q.counts) { for (let i = 0; i < n - 1; i++) for (const j of [at + i, at + i + 1]) { pos[k++] = Q.pts[4 * j]; pos[k++] = Q.pts[4 * j + 1]; pos[k++] = Q.pts[4 * j + 2]; } at += n; }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: PARTICLE_COLOR, transparent: true, opacity: 0.9, depthTest: outside, depthWrite: false }));
+      lines.renderOrder = 2886; lines.userData.flow = "particles"; lines.userData.lines = Q.counts.length; lines.raycast = () => {};
+      this.plotG.add(lines);
+      if (caught) {
+        const ends = new Float32Array(3 * caught);
+        for (let i = 0, c = 0; i < Q.fate.length; i++) if (Q.fate[i] === 1) { ends[c++] = Q.end[3 * i]; ends[c++] = Q.end[3 * i + 1]; ends[c++] = Q.end[3 * i + 2]; }
+        const pg = new THREE.BufferGeometry();
+        pg.setAttribute("position", new THREE.BufferAttribute(ends, 3));
+        const dots = new THREE.Points(pg, new THREE.PointsMaterial({ color: PARTICLE_CAUGHT, size: 6, sizeAttenuation: false, depthTest: outside, depthWrite: false }));
+        dots.renderOrder = 2887; dots.userData.flow = "caught"; dots.userData.n = caught; dots.raycast = () => {};
+        this.plotG.add(dots);
+      }
+    }
     v.invalidate();
   }
 
@@ -1535,6 +1610,7 @@ export class FlowUi {
       + (this.plot.slice ? `<label class="ana-row"><span>${esc(t("Square to"))}</span><select data-k="faxis"${dis}>${AXES.map((x, i) => `<option value="${i}"${i === axis ? " selected" : ""}>${x}</option>`).join("")}</select></label>`
         + `<label class="ana-row flow-pos"><span>${esc(t("Position"))}</span><input type="range" data-k="fpos" min="0" max="1" step="0.005" value="${this.plot.pos}" aria-valuetext="${num(at, 3)} mm"${dis} /><output data-v="fat">${AXES[axis]} ${num(at, 3)} mm</output></label>` : "")
       + `<label class="chk" title="${esc(t(res.tun ? "Paths the air follows past the model" : "Paths the fluid follows from the openings it enters through"))}"><input type="checkbox" data-k="fstreams"${this.plot.streams ? " checked" : ""}${dis} />${esc(t("Streamlines"))}</label>`
+      + (this.partsOn() ? `<label class="chk" title="${esc(t("Where the particles of the study's Particles section go"))}"><input type="checkbox" data-k="fparts"${this.plot.particles ? " checked" : ""}${dis} />${esc(t("Particle paths"))}</label>` : "")
       + (res.tun ? this.surfLegend(dis) : "");
   }
 
@@ -1687,6 +1763,7 @@ export class FlowUi {
     else if (k === "fslice") this.plot.slice = (el as HTMLInputElement).checked;
     else if (k === "faxis") { this.plot.axis = Math.max(0, Math.min(2, Number(el.value) || 0)); this.plot.pos = 0.5; }
     else if (k === "fstreams") this.plot.streams = (el as HTMLInputElement).checked;
+    else if (k === "fparts") this.plot.particles = (el as HTMLInputElement).checked;
     else if (k === "fsurf") this.plot.surface = el.value === "cp" || el.value === "shear" || el.value === "yplus" ? el.value : "";
     else return false;
     this.plotSoon();
@@ -1948,7 +2025,7 @@ export class FlowUi {
           + `<label class="pm-field"><span>${esc(t("Viscosity"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fmu"${this.fv("fmu", num(f.mu * 1e3), "sim-fmu-help")} spellcheck="false"${busy} /><span class="muted">mPa·s</span></span></label>${this.fm("fmu")}<p class="sim-note muted" id="sim-fmu-help">${esc(t("Dynamic viscosity: water 1, air 0.018, light oil 30 to 100 mPa·s"))}</p>`)
       + `</div>`;
     const accuracy = `<div class="sim-sec sim-acc"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field" title="${esc(t(fl.type === "tunnel" ? "Cells along the model, 12 at level 1 to 96 at level 7: more cells follow the flow closer and take longer" : "Cells across the smallest opening: more cells follow the flow closer and take longer"))}"><span>${esc(t("Grid level"))}</span><select data-k="flevel"${busy}>${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}"${n === level ? " selected" : ""}>${n}${n === 1 ? ` (${esc(t("coarse, fast"))})` : n === 7 ? ` (${esc(t("fine, slow"))})` : ""}</option>`).join("")}</select></label></div>`;
-    if (fl.type === "tunnel") return fluid + this.tunnelHtml(fl, busy) + accuracy + this.resultsHtml(st, fl);
+    if (fl.type === "tunnel") return fluid + this.tunnelHtml(fl, busy) + accuracy + this.resultsHtml(st, fl) + this.particlesHtml(fl, busy);
     const gone = new Set(this.check?.state === "done" ? this.check.gone : []);
     const row = (o: FlowOpening) => {
       const s = openingSummary(o), bad = gone.has(o.id) || !this.lidShown(o), l = this.lidShown(o);
@@ -1965,10 +2042,52 @@ export class FlowUi {
     const airRow = fl.inside ? `<li class="sim-row${fl.openings.length ? " off" : ""}" data-id="@air"><span class="sim-name"><i class="sim-dot fair" aria-hidden="true"></i><span>${esc(t("Air inside"))}</span></span><span class="sim-meta">${esc(t(fl.openings.length ? "not used: the study has openings" : "closed enclosure"))}</span><button class="sim-ib" data-a="airdel" title="${esc(t("Delete Air inside"))}" aria-label="${esc(t("Delete Air inside"))}"${busy}>×</button></li>` : "";
     const openings = `<div class="sim-sec sim-openings"><h4>${esc(t("Openings"))}</h4><ul class="sim-list">${fl.openings.length || fl.inside ? fl.openings.map(row).join("") + airRow : `<li class="sim-none muted">${esc(t("None yet. Click a hole on the model."))}</li>`}</ul>`
       + (prob ? `<p class="sim-note" data-v="oprob" data-code="${prob.code}">${esc(t(prob.text, prob.params ?? {}))}</p>` : "") + `</div>`;
-    return fluid + this.regionHtml(fl) + openings + this.porousHtml(fl, busy) + this.heatHtml(fl, !!lib, busy) + this.flowTimeHtml(fl, busy) + accuracy + this.resultsHtml(st, fl);
+    return fluid + this.regionHtml(fl) + openings + this.porousHtml(fl, busy) + this.heatHtml(fl, !!lib, busy) + this.flowTimeHtml(fl, busy) + accuracy + this.resultsHtml(st, fl) + this.particlesHtml(fl, busy);
   }
 
   /** Internal flow stepped in time (FL4, FR-FBC-007): on or off, and for how long; the openings' own pulses drive it. */
+  /** The Particles section (FR-FRES-015): what the flow carries, and once solved, where it went. */
+  private particlesHtml(fl: FlowSetup, busy: string): string {
+    const pt = fl.particles, tunnel = fl.type === "tunnel";
+    let html = `<div class="sim-sec sim-fpart"><h4>${esc(t("Particles"))}</h4>`
+      + `<label class="chk" title="${esc(t("Dust, sand or droplets the solved flow carries: where they go and what catches them"))}"><input type="checkbox" data-k="fpon"${pt?.on ? " checked" : ""}${busy} />${esc(t("Follow particles in the flow"))}</label>`;
+    if (!pt?.on) return html + `</div>`;
+    const kind = PARTICLE_KINDS.find(k => k.id === pt.kind), g = particleGravity({ ...fl, particles: { ...pt, down: undefined } });
+    const autoDir = g ? dirLabel({ axis: g.findIndex(x => x !== 0), sign: g.find(x => x !== 0)! > 0 ? 1 : -1 }) : "";
+    const down = pt.down === undefined ? "auto" : pt.down === null ? "" : dirLabel(pt.down);
+    const field = (k: string, label: string, v: string, unit: string, title = "") => `<label class="pm-field"${title ? ` title="${esc(title)}"` : ""}><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}"${this.fv(k, v)} spellcheck="false"${busy} />${unit ? `<span class="muted" translate="no">${unit}</span>` : ""}</span></label>${this.fm(k)}`;
+    html += `<label class="pm-field"><span>${esc(t("Kind"))}</span><select data-k="fpkind"${busy}>${PARTICLE_KINDS.map(k => `<option value="${k.id}"${k.id === pt.kind ? " selected" : ""}>${esc(t(k.name))}</option>`).join("")}<option value="custom"${kind ? "" : " selected"}>${esc(t("My particles"))}</option></select></label>`
+      + field("fpd", t("Diameter"), num(pt.d * 1e6, 4), "µm", t("A bare number is µm; with mm if you like: 0.2 mm"))
+      + field("fprho", t("Density"), num(pt.rho, 5), "kg/m³")
+      + `<label class="pm-field"><span>${esc(t("At a wall"))}</span><select data-k="fpwall"${busy}><option value="catch"${pt.walls === "catch" ? " selected" : ""}>${esc(t("Sticks"))}</option><option value="bounce"${pt.walls === "bounce" ? " selected" : ""}>${esc(t("Bounces off"))}</option></select></label>`
+      + (pt.walls === "bounce" ? field("fpe", t("Speed kept"), num(pt.e * 100, 3), "%", t("How much of its speed into the wall a particle leaves with: 100 % is a perfect bounce")) : "")
+      + field("fpn", t("How many"), String(pt.count), "", t("From 1 to {n}", { n: MAX_PARTICLES }))
+      + `<label class="pm-field"><span>${esc(t("Gravity"))}</span><select data-k="fpdown"${busy}><option value="auto"${down === "auto" ? " selected" : ""}>${esc(autoDir ? t("As in the study, along {d}", { d: autoDir }) : t("As in the study"))}</option><option value=""${down === "" ? " selected" : ""}>${esc(t("Not counted"))}</option>${ALL_DIRS.map(d => `<option value="${dirLabel(d)}"${dirLabel(d) === down ? " selected" : ""}>${esc(t("Pulls along {d}", { d: dirLabel(d) }))}</option>`).join("")}</select></label>`;
+    const vs = settling(pt.d, pt.rho, fl.fluid.rho, fl.fluid.mu);
+    html += `<p class="sim-note muted" data-v="fpsettle">${esc(vs > 0 ? t("In still {fluid} it falls at {v}.", { fluid: t(fl.fluid.name).toLocaleLowerCase(), v: speedText(vs) }) : t("Lighter than {fluid}: it rises.", { fluid: t(fl.fluid.name).toLocaleLowerCase() }))}</p>`;
+    const res = this.fresh(), P = this.plots, Q = P && P.of === res?.sol?.id && P.partsKey === this.partsKey() ? P.parts : null;
+    if (!res) html += `<p class="sim-note muted" data-v="fpnone">${esc(t("Solve the flow to see where they go."))}</p>`;
+    else if (P?.lost) html += `<p class="sim-note muted" data-v="fpnone">${esc(t("Solve again to see where they go."))}</p>`;
+    else if (!Q) html += `<p class="sim-note muted" data-v="fpwait" role="status">${esc(t("Following the particles…"))}</p>`;
+    else {
+      const names = tunnel ? [] : fl.openings.map(o => o.name), tl = particleTally(Q, names.length), pct = (n: number) => `${Math.round((100 * n) / (tl.n || 1))} %`;
+      const hit = pt.walls === "bounce" ? Array.from(Q.bounces).filter(b => b > 0).length : 0;
+      const row = (k: string, label: string, n: number, time: number, own = false) => `<tr data-fp="${esc(k)}"><th scope="row"${own ? ' translate="no"' : ""}>${esc(label)}</th><td data-v="fpshare">${pct(n)}</td><td data-v="fptime">${time === time ? esc(formatTime(time)) : ""}</td></tr>`;
+      html += `<table class="sim-flowtable sim-fparttable" aria-label="${esc(t("Where the particles went"))}"><thead><tr><th scope="col">${esc(t("Where"))}</th><th scope="col">${esc(t("Share"))}</th><th scope="col" title="${esc(t("Mean time from the start"))}">${esc(t("Time"))}</th></tr></thead><tbody>`
+        + fl.openings.map((o, i) => (tunnel || !tl.openings[i]?.n ? "" : row(o.id, o.name, tl.openings[i].n, tl.openings[i].time, true))).join("")
+        + (tl.away ? row("away", t(tunnel ? "Passed the model" : "Left the model"), tl.away, NaN) : "")
+        + (tl.wall ? row("wall", t(pt.walls === "bounce" ? (tunnel ? "Came to rest on the model" : "Came to rest on the walls") : tunnel ? "Stuck to the model" : "Caught by the walls"), tl.wall, tl.wallTime) : "")
+        + (tl.moving ? row("moving", t("Still moving at the end"), tl.moving, NaN) : "")
+        + `</tbody></table>`;
+      if (hit) html += `<p class="sim-note muted" data-v="fphit">${esc(t("{p} of them hit a wall and bounced off on the way.", { p: pct(hit) }))}</p>`;
+      const st = Q.stokes;
+      html += `<p class="sim-note muted" data-v="fpstokes" title="${esc(t("Their relaxation time {t} against the time the flow takes to cross the model", { t: formatTime(Q.tau) }))}">${esc(t(st < 0.1 ? "Stokes number {s}: they follow the flow closely." : st < 1 ? "Stokes number {s}: they lag the flow at bends." : "Stokes number {s}: they keep their own way and hit what is in front of them.", { s: num(st, 2) }))}</p>`;
+      if (Q.lost) html += `<p class="sim-note muted" data-v="fplost">${esc(t("{n} start points lay outside the fluid and were left out.", { n: Q.lost }))}</p>`;
+    }
+    html += `<p class="sim-note muted" data-v="fplimit">${esc(t("Particles ride the mean flow: they do not change it, do not meet each other and are not spread by turbulence. Spheres only."))}</p>`;
+    return html + `</div>`;
+  }
+
   private flowTimeHtml(fl: FlowSetup, busy: string): string {
     const tm = fl.time, pulsing = fl.openings.filter(o => o.pulse && (o.type === "flow" || o.type === "velocity"));
     let html = `<div class="sim-sec sim-ftime"><h4>${esc(t("Time"))}</h4>`
@@ -2225,6 +2344,21 @@ export class FlowUi {
     if (k === "fluid") {
       const lib = FLUIDS.find(x => x.name === el.value);
       set(tAs("Fluid", "Fluid (flow)"), f => { f.fluid = lib ? { ...lib } : { name: t("My fluid"), rho: f.fluid.rho, mu: f.fluid.mu, custom: true }; });
+      return true;
+    }
+    if (k.startsWith("fp")) {
+      const parts = (label: string, fn: (p: FlowParticles) => void) => set(label, f => { f.particles ??= { ...DEFAULT_PARTICLES, on: false }; fn(f.particles); });
+      const keep = () => { this.unbad(k); this.refocus = `#sim-tree [data-k="${k}"]`; queueMicrotask(() => this.treeShown()); };
+      const number = (txt: string) => Number(txt.replace(",", ".").replace(/\s+/g, ""));
+      if (k === "fpon") { const on = (el as HTMLInputElement).checked; this.refocus = '#sim-tree [data-k="fpon"]'; for (const b of ["fpd", "fprho", "fpe", "fpn"]) this.bads.delete(b); parts(t("Particles"), p => { p.on = on; }); if (on) this.plot.particles = true; }
+      else if (k === "fpkind") { const kd = PARTICLE_KINDS.find(x => x.id === el.value); keep(); parts(t("Particles"), p => { p.kind = kd ? kd.id : "custom"; if (kd) { p.d = kd.d; p.rho = kd.rho; } }); }
+      else if (k === "fpd") { const d = parseDiameter(el.value); if (d === null) return this.refuse(el, k, t("Not a diameter. Type µm above 0, like 50, or mm: 0.2 mm.")); keep(); parts(t("Particle diameter"), p => { p.d = d; p.kind = PARTICLE_KINDS.find(x => x.id === p.kind && x.d === d && x.rho === p.rho) ? p.kind : "custom"; }); }
+      else if (k === "fprho") { const v = number(el.value); if (!(v > 0 && v < 30000)) return this.refuse(el, k, t("Type the density in kg/m³ above 0, like 2650 for sand.")); keep(); parts(t("Particle density"), p => { p.rho = v; p.kind = PARTICLE_KINDS.find(x => x.id === p.kind && x.rho === v && x.d === p.d) ? p.kind : "custom"; }); }
+      else if (k === "fpwall") { const w = el.value === "bounce" ? "bounce" : "catch"; this.bads.delete("fpe"); keep(); parts(t("Particles at a wall"), p => { p.walls = w; }); }
+      else if (k === "fpe") { const v = number(el.value.replace("%", "")); if (!(v >= 0 && v <= 100)) return this.refuse(el, k, t("Type a share from 0 to 100 %.")); keep(); parts(t("Bounce"), p => { p.e = v / 100; }); }
+      else if (k === "fpn") { const v = number(el.value); if (!(Number.isInteger(v) && v >= 1 && v <= MAX_PARTICLES)) return this.refuse(el, k, t("Type a whole number from 1 to {n}.", { n: MAX_PARTICLES })); keep(); parts(t("Number of particles"), p => { p.count = v; }); }
+      else if (k === "fpdown") { const d = el.value === "auto" ? undefined : el.value ? parseDir(el.value) : null; keep(); parts(t("Gravity"), p => { if (d === undefined) delete p.down; else p.down = d; }); }
+      else return false;
       return true;
     }
     if (k === "flevel") { const n = Math.max(1, Math.min(7, Math.round(Number(el.value)) || DEFAULT_LEVEL)); set(t("Grid level"), f => { f.level = n; }); return true; }

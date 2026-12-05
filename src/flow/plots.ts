@@ -65,7 +65,7 @@ function tempAt(f: FlowField, c: number, x: number, y: number, z: number) {
   const v = T[c] + g[3 * c] * (x - m.cx[3 * c]) + g[3 * c + 1] * (y - m.cx[3 * c + 1]) + g[3 * c + 2] * (z - m.cx[3 * c + 2]);
   return v < a ? a : v > b ? b : v;
 }
-function at(f: FlowField, c: number, x: number, y: number, z: number, o: number[] = out4) {
+export function at(f: FlowField, c: number, x: number, y: number, z: number, o: number[] = out4) {
   const m = f.mesh, dx = x - m.cx[3 * c], dy = y - m.cx[3 * c + 1], dz = z - m.cx[3 * c + 2];
   const F = [f.u, f.v, f.w, f.p];
   for (let k = 0; k < 4; k++) {

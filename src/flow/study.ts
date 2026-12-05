@@ -316,6 +316,50 @@ export interface FlowSetup {
   time?: { end: number; text?: string };
   /** Bodies the fluid passes through (FR-FBC-007): filters, foams, packed beds; internal flow, parts of several bodies. */
   porous?: FlowPorous[];
+  /** Particle paths through the solved flow (FR-FRES-015): not part of the solve, so changing them keeps the results. */
+  particles?: FlowParticles;
+}
+
+/** Small spheres the solved flow carries (dust, sand, droplets). SI units. */
+export interface FlowParticles {
+  on: boolean;
+  /** Which kind of particle (`PARTICLE_KINDS` id, or "custom"). */
+  kind: string;
+  /** Diameter, m, and density, kg/m³. */
+  d: number; rho: number;
+  /** A wall catches a particle, or throws it back with `e` of the speed it hit with. */
+  walls: "catch" | "bounce"; e: number;
+  /** How many particles. */
+  count: number;
+  /** The way gravity pulls; null = not counted; absent = the study's own (heat's gravity, a wind tunnel's down, else −Z). */
+  down?: AxisDir | null;
+}
+
+export const PARTICLE_KINDS: readonly { id: string; name: string; d: number; rho: number }[] = [
+  { id: "dust", name: "Fine dust", d: 10e-6, rho: 2500 },
+  { id: "sand", name: "Sand", d: 200e-6, rho: 2650 },
+  { id: "drop", name: "Water droplets", d: 50e-6, rho: 998 },
+  { id: "smoke", name: "Smoke", d: 1e-6, rho: 1200 },
+];
+export const DEFAULT_PARTICLES: FlowParticles = { on: true, kind: "dust", d: 10e-6, rho: 2500, walls: "catch", e: 0.5, count: 100 };
+export const MAX_PARTICLES = 500;
+
+/** The way gravity pulls on the particles, as a unit vector times g (m/s²); null = none. */
+export function particleGravity(fl: FlowSetup): [number, number, number] | null {
+  const p = fl.particles, d = p?.down === null ? null : p?.down ?? fl.heat?.down ?? (fl.tunnel ? { axis: fl.tunnel.up.axis, sign: (-fl.tunnel.up.sign) as 1 | -1 } : { axis: 2, sign: -1 as const });
+  if (!d) return null;
+  const g: [number, number, number] = [0, 0, 0];
+  g[d.axis] = 9.81 * d.sign;
+  return g;
+}
+
+/** A particle diameter as typed: a bare number is µm; mm and µm (um) are taken. Null = not one. */
+export function parseDiameter(s: string): number | null {
+  const m = /^\s*([0-9]+(?:[.,][0-9]*)?(?:e-?[0-9]+)?)\s*(µm|um|мкм|mm|мм)?\s*$/i.exec(s);
+  if (!m) return null;
+  const v = Number(m[1].replace(",", ".")), u = (m[2] ?? "µm").toLowerCase();
+  const d = v * (u === "mm" || u === "мм" ? 1e-3 : 1e-6);
+  return d > 0 && d <= 0.01 ? d : null;
 }
 
 /** A first flow time for an internal study: three of its openings' slowest swings, else one second. */
