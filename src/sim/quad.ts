@@ -2,7 +2,7 @@
 // Gauss-Legendre rules, and volume/face point sets for a box clipped by an inside test: boxes the
 // boundary passes through are split (octree) down to a depth, then their Gauss points are kept when inside.
 
-import { momentsBlock } from "./simwasm";
+import { momentsBlock, rawMomentsBlock, faceFitBlock } from "./simwasm";
 
 const RULES = new Map<number, { x: Float64Array; w: Float64Array }>();
 
@@ -579,7 +579,7 @@ export function fitPoints(src: Points, lo: number[], hi: number[], q: number, mo
   const keep = mom && q <= MOM_CAP ? mom : null;
   // `upto` (≥ q) sums the kept moments further than this fit needs, so the points are not needed again
   if (keep) fitMoments(src, c, h, Math.max(q, Math.min(upto, MOM_CAP)), keep, have);
-  else for (let t = 0; t < src.n; t++) {
+  else if (!rawMomentsBlock(src, c, h, q, M)) for (let t = 0; t < src.n; t++) {
     const o = 4 * t, w = src.a[o + 3];
     leg(deg, (src.a[o] - c[0]) / h[0], lx);
     leg(deg, (src.a[o + 1] - c[1]) / h[1], ly);
@@ -693,6 +693,19 @@ export function fitFacePoints(src: Points, axis: number, at: number, lo: number[
   const h1 = (hi[a1] - lo[a1]) / 2, h2 = (hi[a2] - lo[a2]) / 2;
   const c1 = (hi[a1] + lo[a1]) / 2, c2 = (hi[a2] + lo[a2]) / 2;
   const deg = q - 1;
+  // the same sums in the Rust kernel: only the weights come back
+  const W = new Float64Array(q * q);
+  if (faceFitBlock(src, a1, a2, c1, h1, c2, h2, q, g.x, g.w, W)) {
+    const out = new Points();
+    for (let a = 0; a < q; a++) for (let b = 0; b < q; b++) {
+      const w = W[a * q + b];
+      if (w === 0) continue;
+      const p = [0, 0, 0];
+      p[axis] = at; p[a1] = c1 + h1 * g.x[a]; p[a2] = c2 + h2 * g.x[b];
+      out.push(p[0], p[1], p[2], w);
+    }
+    return out;
+  }
   const leg = (x: number, out: Float64Array) => {
     out[0] = 1; if (deg === 0) return; out[1] = x;
     for (let k = 2; k <= deg; k++) out[k] = ((2 * k - 1) * x * out[k - 1] - (k - 1) * out[k - 2]) / k;
