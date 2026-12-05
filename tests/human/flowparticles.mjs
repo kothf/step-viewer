@@ -128,17 +128,20 @@ check("FPA-6", !off.includes("particles") && on.includes("particles"), "The lege
 // FPA-7: a wind tunnel round the same tube: dust passes the model, the rows add up to the whole
 await pg.click('#sim-tools [data-s="newtunnel"]');
 await idle(pg);
-await pg.check('#sim-tree [data-k="fpon"]');
+if (!process.env.NOPART) await pg.check('#sim-tree [data-k="fpon"]');
 await idle(pg);
 const sb = await pg.evaluate(() => { const b = document.querySelector('#sim-tools [data-s="solve"]'); return { dis: b?.disabled, why: b?.dataset.why, kind: window.__sv.sim.state().flow.type }; });
 console.log("tunnel solve button", JSON.stringify(sb));
 await pg.click('#sim-tools [data-s="solve"]');
 await pg.waitForFunction(() => window.__sv.sim.state().flow.solving, null, { timeout: 30000 }).catch(() => console.log("solve did not start"));
 const t0 = Date.now();
-await pg.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && (f.result || f.error); }, null, { timeout: 900000 });
+const watch = setInterval(async () => { try { const s = await pg.evaluate(() => { const f = window.__sv.sim.state().flow; return { solving: f.solving, progress: f.progress, err: f.error, res: !!f.result, parts: !!f.plot.parts }; }, null); console.log(Math.round((Date.now() - t0) / 1000), JSON.stringify(s)); } catch (e) { console.log("eval", e.message.slice(0, 80)); } }, 30000);
+await pg.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && (f.result || f.tunnel?.result || f.error); }, null, { timeout: 900000 });
+clearInterval(watch);
 console.log("tunnel solve s", (Date.now() - t0) / 1000);
 const f7 = await flow();
 const q7 = await parts();
+f7.plot.shown = (await flow()).plot.shown;
 const t7 = await table();
 const sum7 = t7.reduce((s, x) => s + x.share, 0);
 check("FPA-7", !f7.error && f7.plot.shown.includes("particles") && q7.n > 0 && Math.abs(sum7 - 100) <= 2 && t7.some(x => x.k === "away"),

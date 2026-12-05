@@ -84,7 +84,7 @@ const SHOW_CELLS = 60000;
 /** Streamlines of a study, shared between the openings the fluid enters through by their areas. */
 const STREAMS = 48;
 /** Particle paths (orange, apart from the streamlines) and where a wall caught one (dark red). */
-const PARTICLE_COLOR = 0xe8590c, PARTICLE_CAUGHT = 0xa61e4d;
+const PARTICLE_COLOR = 0x343a40, PARTICLE_CAUGHT = 0xa61e4d;
 const RAMP_CSS = `linear-gradient(90deg, ${FLOW_RAMP.map(c => `rgb(${c.map(x => Math.round(x * 255)).join(",")})`).join(", ")})`;
 const AXES = ["X", "Y", "Z"] as const;
 type Solved = NonNullable<FlowClient["solved"]>;
@@ -2064,7 +2064,7 @@ export class FlowUi {
       + field("fpn", t("How many"), String(pt.count), "", t("From 1 to {n}", { n: MAX_PARTICLES }))
       + `<label class="pm-field"><span>${esc(t("Gravity"))}</span><select data-k="fpdown"${busy}><option value="auto"${down === "auto" ? " selected" : ""}>${esc(autoDir ? t("As in the study, along {d}", { d: autoDir }) : t("As in the study"))}</option><option value=""${down === "" ? " selected" : ""}>${esc(t("Not counted"))}</option>${ALL_DIRS.map(d => `<option value="${dirLabel(d)}"${dirLabel(d) === down ? " selected" : ""}>${esc(t("Pulls along {d}", { d: dirLabel(d) }))}</option>`).join("")}</select></label>`;
     const vs = settling(pt.d, pt.rho, fl.fluid.rho, fl.fluid.mu);
-    html += `<p class="sim-note muted" data-v="fpsettle">${esc(vs > 0 ? t("In still {fluid} it falls at {v}.", { fluid: t(fl.fluid.name), v: speedText(vs) }) : t("Lighter than {fluid}: it rises.", { fluid: t(fl.fluid.name) }))}</p>`;
+    html += `<p class="sim-note muted" data-v="fpsettle">${esc(vs > 0 ? t("In still {fluid} it falls at {v}.", { fluid: t(fl.fluid.name).toLocaleLowerCase(), v: speedText(vs) }) : t("Lighter than {fluid}: it rises.", { fluid: t(fl.fluid.name).toLocaleLowerCase() }))}</p>`;
     const res = this.fresh(), P = this.plots, Q = P && P.of === res?.sol?.id && P.partsKey === this.partsKey() ? P.parts : null;
     if (!res) html += `<p class="sim-note muted" data-v="fpnone">${esc(t("Solve the flow to see where they go."))}</p>`;
     else if (P?.lost) html += `<p class="sim-note muted" data-v="fpnone">${esc(t("Solve again to see where they go."))}</p>`;

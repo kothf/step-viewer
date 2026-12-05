@@ -1844,6 +1844,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .sim-flowtable th, .sim-flowtable td { padding: 3px 2px; text-align: right; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sim-flowtable th { color: var(--muted); font: 500 11px inherit; }
 .sim-flowtable th:first-child { text-align: left; overflow: hidden; text-overflow: ellipsis; max-width: 5.5em; }
+.sim-fparttable th:first-child { max-width: none; white-space: normal; }
 .sim-flowres .stale { opacity: 0.5; }
 .sim-flowwarn { color: var(--warn, #e8590c); }
 .sim-flowwarn::before { content: "⚠ "; }
