@@ -53,6 +53,8 @@ export interface FlowHost {
   solveWith(id: string): Promise<void>;
   /** Opens study `id` on the Simulation tab. */
   openStudy(id: string): void;
+  /** Opens thermal study `id` and starts its Radiation between faces item (FR-FHT-004). */
+  radiate(id: string): void;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -1497,7 +1499,7 @@ export class FlowUi {
       + `<label class="pm-field" title="${esc(t(fl.openings.length ? "Temperature of the fluid at the openings it enters through, and of everything before the flow starts" : "Temperature of the air before the walls warm it"))}"><span>${esc(t(fl.openings.length ? "Comes in at" : "Starts at"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fheatin"${this.fv("fheatin", num(h.inlet, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">°C</span></span></label>${this.fm("fheatin")}`
       + `<label class="pm-field"><span>${esc(t(h.items?.length ? "Other walls" : "Walls"))}</span><select data-k="fwalls" aria-describedby="sim-fwalls-help"${busy}>${wopt("none", "Insulated")}${wopt("temp", "Set temperature")}${wopt("power", "Heat, total")}${wopt("flux", "Heat per area")}${thermals.length || h.walls === "thermal" ? wopt("thermal", "From a thermal study") : ""}</select></label>`
       + (h.walls === "thermal" ? `<label class="pm-field"><span>${esc(t("Thermal study"))}</span><select data-k="fwfrom"${busy}>${thermals.map(x => `<option value="${esc(x.id)}"${x.id === h.from ? " selected" : ""} translate="no">${esc(x.name)}</option>`).join("")}${thermals.some(x => x.id === h.from) ? "" : `<option value="" selected>${esc(t("Pick a thermal study"))}</option>`}</select></label>`
-        + (this.partStudy(this.host.study()!) ? `<p class="sim-note muted" id="sim-fwalls-help" data-v="fwfromhelp">${esc(t("The walls take the part's temperatures and the part takes this flow's film: Solve runs both in turn until they settle."))}</p><button class="sim-link" data-a="fopenpart">${esc(t("Open the part's heat sources and cooling"))}</button>`
+        + (this.partStudy(this.host.study()!) ? `<p class="sim-note muted" id="sim-fwalls-help" data-v="fwfromhelp">${esc(t("The walls take the part's temperatures and the part takes this flow's film: Solve runs both in turn until they settle."))}</p><button class="sim-link" data-a="fopenpart">${esc(t("Open the part's heat sources and cooling"))}</button>${fl.fluid.gas || fl.fluid.rho < 50 ? `<button class="sim-link" data-a="fradx" aria-describedby="sim-fradx-help">${esc(t("Radiation between faces…"))}</button><p class="sim-note muted" id="sim-fradx-help" data-v="fradxhelp">${esc(t("The gas lets heat radiate across: hot faces that see each other trade heat by radiation as well as through the flow."))}</p>` : ""}`
           : `<p class="sim-note muted" id="sim-fwalls-help" data-v="fwfromhelp">${esc(t("Each wall at the temperature that study finds for it. Give its convection the film from this flow study: its Solve then runs both in turn until the temperatures settle."))}</p>`)
       : h.walls === "none" ? "" : `<label class="pm-field"><span>${esc(t(h.walls === "temp" ? "Temperature" : "Heat"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fwallv"${this.fv("fwallv", num(h.value, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">${unit}</span></span></label>${this.fm("fwallv")}`)
       + (h.walls === "thermal" ? "" : `<p class="sim-note muted" id="sim-fwalls-help">${esc(t(h.items?.length ? "The same on every wall not listed below." : "The same on every wall of the fluid region."))}</p>`)
@@ -1652,6 +1654,7 @@ export class FlowUi {
     const w = fl.heat?.items?.find(x => x.id === id);
     if (a === "wadd") { if (!this.host.busy()) this.newWallItem(); return true; }
     if (a === "fcht") { this.makePartStudy(); return true; }
+    if (a === "fradx") { const st = this.host.study(), p = st && this.partStudy(st); if (p) this.host.radiate(p.id); return true; }
     if (a === "fopenpart") { const st = this.host.study(), p = st && this.partStudy(st); if (p) this.host.openStudy(p.id); return true; }
     if (a === "wedit" && w) { if (!this.host.busy()) this.openWallItem(w); return true; }
     if (a === "wdel" && w) {

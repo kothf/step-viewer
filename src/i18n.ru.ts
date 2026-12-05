@@ -7141,6 +7141,8 @@ export const RU: Record<string, string> = {
   "Made “{name}”: add the heat sources and the outside cooling there. Solve runs the flow and the part in turn.": "Создано «{name}»: добавьте там источники тепла и охлаждение снаружи. «Рассчитать» считает поток и деталь по очереди.",
   "The walls take the part's temperatures and the part takes this flow's film: Solve runs both in turn until they settle.": "Стенки берут температуры детали, а деталь — теплоотдачу этого потока: «Рассчитать» считает оба по очереди, пока они не установятся.",
   "Open the part's heat sources and cooling": "Открыть источники тепла и охлаждение детали",
+  "Radiation between faces…": "Излучение между гранями…",
+  "The gas lets heat radiate across: hot faces that see each other trade heat by radiation as well as through the flow.": "Газ пропускает излучение: горячие грани, которые видят друг друга, обмениваются теплом излучением, а не только через поток.",
   "Heat through the part…": "Теплопроводность детали…",
   "Counts the heat the part itself conducts: makes a thermal study of it that solves with this flow.": "Учитывает тепло, которое проводит сама деталь: создаёт её тепловой расчёт, который считается вместе с этим потоком.",
   "Air inside": "Воздух внутри",

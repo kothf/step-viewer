@@ -481,6 +481,7 @@ export class SimController {
       thermalSurface: id => this.thermalSurface(id),
       solveWith: async id => { this.openStudy(id); await this.solve(); },
       openStudy: id => this.openStudy(id),
+      radiate: id => { this.openStudy(id); if (this.study()?.id === id) this.command("radx"); },
     });
     $("#sim-tools").addEventListener("click", e => {
       const f = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-fly]");
