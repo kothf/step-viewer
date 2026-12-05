@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.846.0] - 2026-12-05
+
+### Added
+- Desktop app: a native menu bar (File, Edit, View, Help), in English or Russian as the app is. File holds the same commands as the File button, recent documents and Exit (Ctrl+Q); View has the standard views, the side panels, the theme, the language and Full screen (F11); Help opens Help, What's new, the website and About. Disabled items follow the open documents.
+- Desktop app: the window opens at the size and place it had when it was closed, and closing it asks about unsaved documents first (Cancel keeps it open).
+- Desktop app: links in Help and About open in the system's web browser.
+
+### Checked
+- The installed desktop app works with no network: a STEP file opens with exact geometry and nothing is fetched from outside. After updating from 1.843.0 to 1.845.0 without a network, the new version runs at once and settings and the model cache are kept.
+
 ## [1.845.0] - 2026-12-05
 
 ### Added
@@ -5835,7 +5845,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.845.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.846.0...HEAD
+[1.846.0]: https://github.com/kothf/step-viewer/compare/v1.845.0...v1.846.0
 [1.845.0]: https://github.com/kothf/step-viewer/compare/v1.844.0...v1.845.0
 [1.844.0]: https://github.com/kothf/step-viewer/compare/v1.843.0...v1.844.0
 [1.843.0]: https://github.com/kothf/step-viewer/compare/v1.842.0...v1.843.0

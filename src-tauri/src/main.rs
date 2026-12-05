@@ -2,13 +2,18 @@
 // the browser. The shell adds what a page cannot have: files by path (open/save dialogs, saving back to
 // the file that was opened, an assembly's folder without permission prompts), files given on the command
 // line or by double-clicking (one window: a second launch hands its files to the first).
-// src/desktop.ts is the page side: it turns these commands into File System Access handles.
+// src/desktop.ts is the page side: it turns these commands into File System Access handles. The menu bar
+// is native too: src/desktopMenu.ts sends its items (in the page's language) and gets the clicks back;
+// the window keeps its size and place between runs, and closing it asks about unsaved documents.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
+use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{Manager, State};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{AppHandle, Manager, State, WebviewWindow, Wry};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 /// Files named on the command line at start, until the page takes them.
@@ -53,6 +58,75 @@ struct Stat {
 }
 
 fn err(e: impl std::fmt::Display) -> String { e.to_string() }
+
+/// The menu bar's items by id, so the page can turn them on and off without building the menu again.
+struct MenuItems(Mutex<HashMap<String, MenuItem<Wry>>>);
+/// Set once the page has closed its documents: the next close request goes through.
+struct MayClose(AtomicBool);
+
+#[derive(serde::Deserialize)]
+struct MenuSpec {
+    label: String,
+    items: Vec<ItemSpec>,
+}
+
+/// A menu item; no id = a separator. `key` is shown and works as a shortcut.
+#[derive(serde::Deserialize)]
+struct ItemSpec {
+    id: Option<String>,
+    label: Option<String>,
+    key: Option<String>,
+    on: Option<bool>,
+}
+
+#[tauri::command]
+fn set_menu(app: AppHandle, window: WebviewWindow, items: State<MenuItems>, menus: Vec<MenuSpec>) -> Result<(), String> {
+    let mut by_id = HashMap::new();
+    let bar = Menu::new(&app).map_err(err)?;
+    for m in menus {
+        let sub = Submenu::new(&app, &m.label, true).map_err(err)?;
+        for it in m.items {
+            match it.id {
+                None => sub.append(&PredefinedMenuItem::separator(&app).map_err(err)?).map_err(err)?,
+                Some(id) => {
+                    let item = MenuItem::with_id(&app, id.clone(), it.label.unwrap_or_default(), it.on.unwrap_or(true), it.key.as_deref())
+                        .map_err(err)?;
+                    sub.append(&item).map_err(err)?;
+                    by_id.insert(id, item);
+                }
+            }
+        }
+        bar.append(&sub).map_err(err)?;
+    }
+    window.set_menu(bar).map_err(err)?;
+    *items.0.lock().unwrap() = by_id;
+    Ok(())
+}
+
+/// Turns items on and off (id → on).
+#[tauri::command]
+fn menu_state(items: State<MenuItems>, on: HashMap<String, bool>) {
+    let items = items.0.lock().unwrap();
+    for (id, v) in on {
+        if let Some(it) = items.get(&id) { let _ = it.set_enabled(v); }
+    }
+}
+
+/// The page has closed its documents (or there were none): close the window.
+#[tauri::command]
+fn quit(window: WebviewWindow, may: State<MayClose>) {
+    may.0.store(true, Ordering::SeqCst);
+    let _ = window.close();
+}
+
+/// Opens a web page in the system's browser (links in Help and About).
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")) {
+        return Err("not a web address".into());
+    }
+    std::process::Command::new("xdg-open").arg(&url).spawn().map(|_| ()).map_err(err)
+}
 
 #[tauri::command]
 fn launch_files(launch: State<Launch>) -> Vec<String> {
@@ -180,9 +254,35 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(Launch(Mutex::new(files_in(&args, &cwd))))
+        .manage(MenuItems(Mutex::new(HashMap::new())))
+        .manage(MayClose(AtomicBool::new(false)))
+        .on_menu_event(|app, ev| {
+            let Some(w) = app.get_webview_window("main") else { return };
+            let id = ev.id().0.as_str();
+            if id == "w:fullscreen" {
+                let on = w.is_fullscreen().unwrap_or(false);
+                let _ = w.set_fullscreen(!on);
+                return;
+            }
+            let js = serde_json::to_string(id).unwrap_or_else(|_| "\"\"".into());
+            let _ = w.eval(&format!("window.__mcDesktopMenu && window.__mcDesktopMenu({js})"));
+        })
+        .on_window_event(|window, ev| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
+                // the page asks about unsaved documents first, then calls `quit`; a page that is not
+                // listening (still loading) lets the window close
+                if window.state::<MayClose>().0.load(Ordering::SeqCst) { return; }
+                if let Some(w) = window.app_handle().get_webview_window(window.label()) {
+                    api.prevent_close();
+                    let _ = w.eval("window.__mcDesktopClose ? window.__mcDesktopClose() : window.__TAURI_INTERNALS__.invoke('quit')");
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
-            launch_files, pick_open, pick_save, pick_folder, read_file, write_file, list_dir, make_dir, remove, stat
+            launch_files, pick_open, pick_save, pick_folder, read_file, write_file, list_dir, make_dir, remove, stat,
+            set_menu, menu_state, quit, open_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running MöbiusCAD");
