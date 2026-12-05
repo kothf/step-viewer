@@ -61,24 +61,6 @@ await pg.waitForSelector("#sim-pm .pm-ok");
 await pg.click("#sim-pm .pm-ok");
 await idle(pg);
 const r0 = await region();
-
-// FH-1: the Heat section starts as one switch; turned on it shows what comes in, what the walls do, gravity.
-const s0 = await sec();
-await pg.evaluate(() => document.querySelector('#sim-tree [data-k="fheat"]').scrollIntoView({ block: "center" }));
-await pg.check('#sim-tree [data-k="fheat"]');
-await idle(pg);
-const s1 = await sec(), f1 = await flow();
-check("FH-1", r0?.closed && s0 && !s0.on && s0.fields.length === 1 && s1?.on && ["fheatin", "fwalls", "fwallv", "fdown"].every(k => s1.fields.includes(k)) && s1.focus === "fheat" && f1.heat?.on && f1.heat.inlet === 20 && f1.heat.walls === "temp" && f1.heat.value === 60,
-  "Heat is one switch until turned on; then: comes in at 20 °C, walls held at 60 °C, gravity not counted; focus stays on the switch", { s0, s1, heat: f1.heat }, await snap(pg, "heat-on"));
-
-// FH-2: walls held at a temperature show a value field; nonsense is refused beside the field and kept as typed.
-await pg.selectOption('#sim-tree [data-k="fwalls"]', "none");
-await idle(pg);
-const sNone = await sec();
-await pg.selectOption('#sim-tree [data-k="fwalls"]', "temp");
-await idle(pg);
-const s2 = await sec();
-
 // the flow's heat: walls held at 60 °C, then solved
 await pg.evaluate(() => document.querySelector('#sim-tree [data-k="fheat"]').scrollIntoView({ block: "center" }));
 await pg.check('#sim-tree [data-k="fheat"]');

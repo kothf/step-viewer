@@ -25,7 +25,7 @@ export interface FlowHost {
   doc(): { id: string; studies?: Study[] } | null;
   change(label: string, fn: (d: { studies?: Study[] }) => void): void;
   model(): SimModel | null;
-  stateKey(): unknown;
+  stateKey(): { head: unknown[]; tail: unknown[] };
   faceNames(): string[];
   faceAt(x: number, y: number): { faceId: number; point: [number, number, number] } | null;
   simGeo(lin: number, ang: number): Promise<{ geo: SimBody; regions?: { key: string; tris: Float64Array }[] }>;
@@ -212,7 +212,7 @@ export class FlowUi {
 
   /** The fine triangles the solver works on (a kernel call, kept per state of the model). */
   private async geometry() {
-    const gkey = JSON.stringify(this.host.stateKey());
+    const gkey = JSON.stringify(this.shapeKey());
     if (this.solver?.key !== gkey) {
       const size = this.host.viewer.modelSize;
       const { geo, regions } = await this.host.simGeo(Math.max(0.002, size * 2e-5), 0.2);
@@ -515,7 +515,9 @@ export class FlowUi {
 
   // ---------- region check ----------
 
-  private checkKey(fl: FlowSetup) { return JSON.stringify([this.host.stateKey(), fl.openings.map(o => [o.face, o.at])]); }
+  /** The model's shape: features, rollback, variables (its materials do not touch the fluid). */
+  private shapeKey() { return this.host.stateKey().head.slice(0, 3); }
+  private checkKey(fl: FlowSetup) { return JSON.stringify([this.shapeKey(), fl.openings.map(o => [o.face, o.at])]); }
 
   private checkSoon() {
     clearTimeout(this.checkTimer);
@@ -573,7 +575,8 @@ export class FlowUi {
   /** What a solve depends on: the model, the fluid, the openings with their conditions, the grid level. */
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
-    return JSON.stringify([this.host.stateKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0]), this.heatInput(fl) ?? 0]]);
+    // the shape only: setting a material for a thermal study keeps the flow's results (and films taken from them) fresh
+    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0]), this.heatInput(fl) ?? 0]]);
   }
 
   /** The heat part of a solve: the fluid's thermal properties, what comes in, what the walls do, buoyancy. Undefined = no temperature. */
