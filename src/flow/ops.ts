@@ -164,9 +164,11 @@ export const RC_FACE = op("frcface", 23, (A, ip, fp, lo, hi) => {
   return 0;
 });
 /**
- * `RC_FACE` for grids with porous cells (FR-FBC-007): the face's D is the harmonic mean of its cells', and the
- * pseudo-velocity carried to the face is D_f × the mean of (u / D + ∇p). With the plain mean a fluid cell's large D
- * tied the pressure of the porous cell beside it to its own. Even D gives `RC_FACE`'s numbers. Used with the
+ * `RC_FACE` for grids with porous cells (FR-FBC-007): on a face where the resistance steps (`pf` 2) the face's D is
+ * the harmonic mean of its cells' and the pseudo-velocity carried to the face is D_f × the mean of (u / D + ∇p). With
+ * the plain mean a fluid cell's large D tied the pressure of the porous cell beside it to its own. On every other face
+ * (`pf` 0 or 1) `RC_FACE`'s numbers: D differs between cells for other reasons too (sizes, cut cells), and the
+ * harmonic mean on all faces of a porous body ran a flow of Reynolds number 2,000 past it away. Used with the
  * D-weighted pressure gradients of `solveFlow`. TypeScript only (no Rust twin).
  */
 export const RC_FACE_POROUS = op("frcfacepor", 24, (A, ip, fp, lo, hi) => {
@@ -174,8 +176,8 @@ export const RC_FACE_POROUS = op("frcfacepor", 24, (A, ip, fp, lo, hi) => {
   const fso = A[ip[9]], fsn = A[ip[10]], Dp = A[ip[11]], p = A[ip[12]], gp = A[ip[13]], flux = A[ip[20]], pK = A[ip[21]], val = A[ip[22]], pf = A[ip[23]], rho = fp[0];
   for (let f = lo; f < hi; f++) {
     const o = fo[f], n = fn[f], a = fa[f], w = fw[f], u = A[ip[14 + a]];
-    // faces of a porous cell: harmonic D (the plain RC_FACE elsewhere)
-    const por = pf[f] !== 0;
+    // faces where the resistance steps: harmonic D (the plain RC_FACE elsewhere)
+    const por = pf[f] === 2;
     const Df = por ? 1 / (w / Dp[o] + (1 - w) / Dp[n]) : w * Dp[o] + (1 - w) * Dp[n];
     let dp = p[n] - p[o], um = por ? Df * (w * (u[o] / Dp[o] + gp[3 * o + a]) + (1 - w) * (u[n] / Dp[n] + gp[3 * n + a])) : w * (u[o] + Dp[o] * gp[3 * o + a]) + (1 - w) * (u[n] + Dp[n] * gp[3 * n + a]);
     if (fskew[f]) {

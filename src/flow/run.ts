@@ -100,6 +100,8 @@ export const RUN_TOL = 1e-4, RUN_ITERATIONS = 1500;
  * grids near Reynolds 2,000 idle at a leftover (0.05 settles in 30 to 250 iterations, 0.5 takes three times as long).
  */
 const INERTIA = 0.05;
+/** A porous solve whose residual grows past this many times its start is made again with the plain porous treatment. */
+const POROUS_RUNAWAY = 10;
 
 export interface OpeningFlow {
   /** Volume flow into the model, m³/s (negative = out). */
@@ -278,18 +280,25 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     porous = { a: new Float64Array(g.nc), b: new Float64Array(g.nc) };
     inp.porous.forEach((p, i) => { const sh = rg.porous![i]; for (let c = 0; c < g.nc; c++) { porous!.a[c] += sh[c] * p.a; porous!.b[c] += sh[c] * p.b; } });
   }
-  let s = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous }, {
+  // With porous bodies a run whose residual passes 10 × its start (or is not a number) is stopped and made again with
+  // the plain porous faces (`porousPlain`): the porous treatment that keeps a slab's drop within 1 % ran some flows past
+  // a body with a gap round it away at Reynolds numbers of thousands.
+  let plain = !porous, away = false;
+  const steady = () => solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous }, {
     // flow driven by buoyancy alone settled only with the velocity relaxed to 0.3 (an enclosure at Ra 1e6 flipped between
     // two states for ever at 0.5 and 0.8, whatever the temperature's relaxation)
-    iterations: of, tol, alphaU: natural ? NATURAL_ALPHA_U : 0.8, inertia: INERTIA, probe: false, ...inp.tune,
+    iterations: of, tol, alphaU: natural ? NATURAL_ALPHA_U : 0.8, inertia: INERTIA, probe: false, ...(plain && porous ? { porousPlain: true } : {}), ...inp.tune,
     onIteration: (it, r) => {
       const w = worst(r);
       history.push(w);
       if (it < 3) first = Math.max(first, w);
+      if (!plain && it > 10 && !(w < POROUS_RUNAWAY * first)) { away = true; return false; }
       const done = first > tol && w > 0 ? Math.max(0, Math.min(1, Math.log(first / w) / Math.log(first / tol))) : 0;
       return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done: inp.transient ? done * START_SHARE : done });
     },
   });
+  let s = steady();
+  if (away) { plain = true; history.length = 0; first = 0; s = steady(); }
   let time: FlowTimeResult | undefined, frames: FlowSolution["frames"];
   let fin2 = s;
   const TR = inp.transient;

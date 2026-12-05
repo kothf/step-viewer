@@ -1832,6 +1832,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .sim-dot.fair { background: #f08c00; }
 .sim-row.off > .sim-name { opacity: 0.6; }
 .sim-dot.wall { background: #f76707; }
+.sim-dot.porous { background: #12b886; }
 .sim-faces-list { margin: 4px 0 0; padding-left: 18px; font-size: 12px; max-height: 8em; overflow: auto; }
 .sim-regline { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; border-left: 3px solid var(--border); background: var(--panel-2, rgba(127, 127, 127, 0.08)); font-size: 12px; }
 .sim-regline.ok { border-left-color: #2f9e44; }
