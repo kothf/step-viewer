@@ -50,15 +50,18 @@ function thermalInput(o: SimBenchOptions): RunInput {
 }
 
 /** Solves the case in a fresh analysis worker; resolves with the time of each pass (ms) and the worker's thread counts. */
-export function simBench(o: SimBenchOptions = {}): Promise<{ passes: { ms: number; dofs: number; energy?: number; max?: number }[]; total: number; threads: unknown }> {
+export function simBench(o: SimBenchOptions = {}): Promise<{ passes: { ms: number; dofs: number; energy?: number; max?: number }[]; total: number; threads: unknown; stages?: Record<string, number> }> {
   return new Promise((resolve, reject) => {
     const w = new SimWorker(), kind = o.kind ?? "static", input = kind === "thermal" ? thermalInput(o) : staticInput(o);
     const passes: { ms: number; dofs: number; energy?: number; max?: number }[] = [];
-    let t0 = 0, start = 0;
+    let t0 = 0, start = 0, stage = "", ts = 0;
+    const stages: Record<string, number> = {};
+    const note = (t: number, next: string) => { if (stage) stages[stage] = Math.round((stages[stage] ?? 0) + t - ts); stage = next; ts = t; };
     w.onmessage = (e: MessageEvent<SimReply>) => {
       const d = e.data, t = performance.now();
-      if ("pass" in d) { passes.push({ ms: Math.round(t - t0), dofs: d.pass.dofs, energy: d.pass.energy, max: d.pass.thermal?.max }); t0 = t; }
-      else if ("done" in d) { w.terminate(); resolve({ passes, total: Math.round(t - start), threads: d.threads }); }
+      if ("progress" in d) { if (d.progress.stage !== stage) note(t, d.progress.stage); }
+      else if ("pass" in d) { passes.push({ ms: Math.round(t - t0), dofs: d.pass.dofs, energy: d.pass.energy, max: d.pass.thermal?.max }); t0 = t; }
+      else if ("done" in d) { w.terminate(); note(t, ""); resolve({ passes, total: Math.round(t - start), threads: d.threads, stages }); }
       else if ("error" in d) { w.terminate(); reject(new Error(d.error)); }
     };
     w.onerror = e => { w.terminate(); reject(new Error(e.message)); };
