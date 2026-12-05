@@ -12,6 +12,10 @@ interface SimKernel {
     p: number, na: number, nc: number, lam: number, mu: number, gamma: number, saa: number, sab: number, sbb: number, scratch: number): void;
   measure(sam: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nf: number, lam: number, mu: number, out: number, scratch: number): void;
   moments(pts: number, n: number, cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, q: number, mom: number, have: number): void;
+  madd(pts: number, n: number, cx: number, cy: number, cz: number, inv: number, top: number, m: number, mom: number): void;
+  mkept(vals: number, n: number, rs: number, ws: number, top: number, m: number, mom: number): void;
+  ffit(pts: number, n: number, a1: number, a2: number, c1: number, h1: number, c2: number, h2: number, q: number, gx: number, gw: number, out: number): void;
+  fitm(pts: number, n: number, cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, q: number, m: number): void;
   tface(pts: number, n: number, axis: number, k: number, gamma: number, cax: number, cay: number, caz: number, sa: number, cbx: number, cby: number, cbz: number, sb: number,
     p: number, ma: number, mb: number, out: number): void;
   tmeasure(sam: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nb: number, kx: number, ky: number, kz: number, out: number): void;
@@ -144,6 +148,73 @@ export function momentsBlock(P: Pts, c: ArrayLike<number>, h: ArrayLike<number>,
   mem.set(mom, mp);
   k.moments(at, P.n, c[0], c[1], c[2], h[0], h[1], h[2], q, 8 * mp, have);
   mom.set(new Float64Array(k.memory.buffer, 8 * mp, mom.length));
+  calls++;
+  return true;
+}
+
+/** quad.ts `fitPoints` without kept moments: adds the moments of P into M (q³ numbers). False when there is no kernel here. */
+export function rawMomentsBlock(P: Pts, c: ArrayLike<number>, h: ArrayLike<number>, q: number, M: Float64Array): boolean {
+  if (q > 16) return false;
+  const k = kernel();
+  if (!k) return false;
+  const at = k.room(8 * (4 * P.n + M.length));
+  if (!at) return false;
+  const pp = at / 8, mp = pp + 4 * P.n, mem = new Float64Array(k.memory.buffer);
+  put(mem, pp, P.a, 4 * P.n);
+  mem.set(M, mp);
+  k.fitm(at, P.n, c[0], c[1], c[2], h[0], h[1], h[2], q, 8 * mp);
+  M.set(new Float64Array(k.memory.buffer, 8 * mp, M.length));
+  calls++;
+  return true;
+}
+
+/** moments.ts `momentsAdd`: adds the moments of n points (from `from` of pts) into mom (m³). False when there is no kernel here. */
+export function addMomentsBlock(pts: ArrayLike<number>, from: number, n: number, cx: number, cy: number, cz: number, inv: number, top: number, m: number, mom: Float64Array): boolean {
+  if (top >= 16) return false;
+  const k = kernel();
+  if (!k) return false;
+  const at = k.room(8 * (4 * n + mom.length));
+  if (!at) return false;
+  const pp = at / 8, mp = pp + 4 * n, mem = new Float64Array(k.memory.buffer), f = pts as Float64Array;
+  if (f.subarray) mem.set(f.subarray(from, from + 4 * n), pp);
+  else for (let i = 0; i < 4 * n; i++) mem[pp + i] = pts[from + i];
+  mem.set(mom, mp);
+  k.madd(at, n, cx, cy, cz, inv, top, m, 8 * mp);
+  mom.set(new Float64Array(k.memory.buffer, 8 * mp, mom.length));
+  calls++;
+  return true;
+}
+
+/** moments.ts `momentsKept` for n points whose kept values lie rs apart from `from` of vals, weights ws: adds into mom (m³).
+ * False when there is no kernel here. */
+export function keptMomentsBlock(vals: Float64Array, from: number, n: number, rs: number, ws: Float64Array, top: number, m: number, mom: Float64Array): boolean {
+  if (top >= 16) return false;
+  const k = kernel();
+  if (!k) return false;
+  const len = (n - 1) * rs + 3 * (top + 1), at = k.room(8 * (len + n + mom.length));
+  if (!at) return false;
+  const vp = at / 8, wp = vp + len, mp = wp + n, mem = new Float64Array(k.memory.buffer);
+  mem.set(vals.subarray(from, from + len), vp);
+  mem.set(ws.subarray(0, n), wp);
+  mem.set(mom, mp);
+  k.mkept(at, n, rs, 8 * wp, top, m, 8 * mp);
+  mom.set(new Float64Array(k.memory.buffer, 8 * mp, mom.length));
+  calls++;
+  return true;
+}
+
+/** quad.ts `fitFacePoints`: the weights of the q × q Gauss points into out (q²). False when there is no kernel here. */
+export function faceFitBlock(P: Pts, a1: number, a2: number, c1: number, h1: number, c2: number, h2: number, q: number, gx: Float64Array, gw: Float64Array, out: Float64Array): boolean {
+  if (q > 16) return false;
+  const k = kernel();
+  if (!k) return false;
+  const at = k.room(8 * (4 * P.n + 2 * q + q * q));
+  if (!at) return false;
+  const pp = at / 8, xp = pp + 4 * P.n, wp = xp + q, op = wp + q, mem = new Float64Array(k.memory.buffer);
+  put(mem, pp, P.a, 4 * P.n);
+  mem.set(gx.subarray(0, q), xp); mem.set(gw.subarray(0, q), wp);
+  k.ffit(at, P.n, a1, a2, c1, h1, c2, h2, q, 8 * xp, 8 * wp, 8 * op);
+  out.set(new Float64Array(k.memory.buffer, 8 * op, q * q));
   calls++;
   return true;
 }

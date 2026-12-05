@@ -373,6 +373,107 @@ pub unsafe extern "C" fn moments(pts: *const f64, n: usize, cx: f64, cy: f64, cz
     }
 }
 
+/// quad.ts `fitPoints` without kept moments: adds to M (q × q × q, at (i·q + j)·q + k) the moments
+/// Σ (w L_i L_j) L_k of n points (x, y, z, w) for i + j + k < q, point by point, as the TypeScript loop. q ≤ 16.
+#[unsafe(export_name = "fitm")]
+pub unsafe extern "C" fn fitm(pts: *const f64, n: usize, cx: f64, cy: f64, cz: f64, hx: f64, hy: f64, hz: f64, q: usize, m: *mut f64) {
+    if q == 0 || q > 16 { return; }
+    let a = unsafe { core::slice::from_raw_parts(pts, 4 * n) };
+    let deg = q - 1;
+    let (mut lx, mut ly, mut lz) = ([0.0f64; 16], [0.0f64; 16], [0.0f64; 16]);
+    for t in 0..n {
+        let o = 4 * t; let w = a[o + 3];
+        legendre_values(deg, (a[o] - cx) / hx, &mut lx);
+        legendre_values(deg, (a[o + 1] - cy) / hy, &mut ly);
+        legendre_values(deg, (a[o + 2] - cz) / hz, &mut lz);
+        for i in 0..q {
+            let x = w * lx[i]; let bi = i * q * q;
+            for j in 0..q - i {
+                let xy = x * ly[j]; let b = bi + j * q; let kn = q - i - j;
+                let vxy = f64x2_splat(xy);
+                let mut k = 0;
+                while k + 1 < kn { unsafe { acc(m.add(b + k), f64x2_mul(vxy, ld(lz.as_ptr().add(k)))); } k += 2; }
+                if k < kn { unsafe { *m.add(b + k) += xy * lz[k]; } }
+            }
+        }
+    }
+}
+
+/// moments.ts `momentsAdd`: adds to mom (m³, at (r·m + t)·m + u) Σ (w L_r L_t) L_u of n points for r + t + u ≤ top,
+/// coordinates (x − c)·inv, point by point as the TypeScript loop. top < 16.
+#[unsafe(export_name = "madd")]
+pub unsafe extern "C" fn madd(pts: *const f64, n: usize, cx: f64, cy: f64, cz: f64, inv: f64, top: usize, m: usize, mom: *mut f64) {
+    if top >= 16 { return; }
+    let a = unsafe { core::slice::from_raw_parts(pts, 4 * n) };
+    let (mut lx, mut ly, mut lz) = ([0.0f64; 16], [0.0f64; 16], [0.0f64; 16]);
+    for q in 0..n {
+        let o = 4 * q; let w = a[o + 3];
+        legendre_values(top, (a[o] - cx) * inv, &mut lx);
+        legendre_values(top, (a[o + 1] - cy) * inv, &mut ly);
+        legendre_values(top, (a[o + 2] - cz) * inv, &mut lz);
+        for r in 0..=top {
+            let wr = w * lx[r]; let tm = top - r;
+            for t in 0..=tm {
+                let wrs = wr * ly[t]; let row = (r * m + t) * m; let un = tm - t + 1;
+                let v = f64x2_splat(wrs);
+                let mut u = 0;
+                while u + 1 < un { unsafe { acc(mom.add(row + u), f64x2_mul(v, ld(lz.as_ptr().add(u)))); } u += 2; }
+                if u < un { unsafe { *mom.add(row + u) += wrs * lz[u]; } }
+            }
+        }
+    }
+}
+
+/// moments.ts `momentsKept` for n points one after the other: point q's Legendre values (x, y, z, top + 1 each) at
+/// q·rs of `vals`, its weight ws[q]; adds into mom (m³) in the points' order, as the TypeScript loop. top < 16.
+#[unsafe(export_name = "mkept")]
+pub unsafe extern "C" fn mkept(vals: *const f64, n: usize, rs: usize, ws: *const f64, top: usize, m: usize, mom: *mut f64) {
+    if top >= 16 { return; }
+    let n1 = top + 1;
+    for q in 0..n {
+        let a = unsafe { core::slice::from_raw_parts(vals.add(q * rs), 3 * n1) };
+        let w = unsafe { *ws.add(q) };
+        let (lx, ly, lz) = (&a[0..n1], &a[n1..2 * n1], &a[2 * n1..3 * n1]);
+        for r in 0..=top {
+            let wr = w * lx[r]; let tm = top - r;
+            for t in 0..=tm {
+                let wrs = wr * ly[t]; let row = (r * m + t) * m; let un = tm - t + 1;
+                let v = f64x2_splat(wrs);
+                let mut u = 0;
+                while u + 1 < un { unsafe { acc(mom.add(row + u), f64x2_mul(v, ld(lz.as_ptr().add(u)))); } u += 2; }
+                if u < un { unsafe { *mom.add(row + u) += wrs * lz[u]; } }
+            }
+        }
+    }
+}
+
+/// quad.ts `fitFacePoints`: the moments of n points in the face's axes (a1, a2: centre c, half size h) and the weights
+/// of the q × q Gauss points (gx, gw) that integrate the same, into out (q², a·q + b), as the TypeScript loops. q ≤ 16.
+#[unsafe(export_name = "ffit")]
+pub unsafe extern "C" fn ffit(pts: *const f64, n: usize, a1: usize, a2: usize, c1: f64, h1: f64, c2: f64, h2: f64, q: usize, gx: *const f64, gw: *const f64, out: *mut f64) {
+    if q == 0 || q > 16 { return; }
+    let a = unsafe { core::slice::from_raw_parts(pts, 4 * n) };
+    let (gx, gw) = unsafe { (core::slice::from_raw_parts(gx, q), core::slice::from_raw_parts(gw, q)) };
+    let o = unsafe { core::slice::from_raw_parts_mut(out, q * q) };
+    let deg = q - 1;
+    let mut mm = [0.0f64; 256];
+    let (mut lu, mut lv) = ([0.0f64; 16], [0.0f64; 16]);
+    for t in 0..n {
+        let b = 4 * t; let w = a[b + 3];
+        legendre_values(deg, (a[b + a1] - c1) / h1, &mut lu);
+        legendre_values(deg, (a[b + a2] - c2) / h2, &mut lv);
+        for i in 0..q { for j in 0..q { mm[i * q + j] += w * lu[i] * lv[j]; } }
+    }
+    for i in 0..q { for j in 0..q { mm[i * q + j] *= (((2 * i + 1) * (2 * j + 1)) as f64) / 4.0; } }
+    let mut l = [[0.0f64; 16]; 16];
+    for k in 0..q { legendre_values(deg, gx[k], &mut l[k]); }
+    for x in 0..q { for y in 0..q {
+        let mut s = 0.0;
+        for i in 0..q { for j in 0..q { s += l[x][i] * l[y][j] * mm[i * q + j]; } }
+        o[x * q + y] = gw[x] * gw[y] * s;
+    } }
+}
+
 /// `row[b] += s·x[b] + t·y[b]` (sub: `−=`) for b < n, two entries per vector.
 #[inline(always)]
 unsafe fn axpy2(row: *mut f64, n: usize, s: f64, x: *const f64, t: f64, y: *const f64, sub: bool) {

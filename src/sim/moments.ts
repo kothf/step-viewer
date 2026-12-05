@@ -7,6 +7,7 @@
 // matrix is the same to rounding.
 
 import { monomials } from "./basis";
+import { addMomentsBlock } from "./simwasm";
 
 /** Legendre values P_0..P_n at x. */
 function legendreValues(n: number, x: number, out: Float64Array) {
@@ -148,6 +149,8 @@ export function momentsClear(T: MomentTables) { T.mom.fill(0); }
  */
 export function momentsAdd(T: MomentTables, pts: ArrayLike<number>, from: number, n: number, c: ArrayLike<number>, s: number, top = T.top) {
   const { m, lx, ly, lz, mom } = T, inv = 1 / s, cx = c[0], cy = c[1], cz = c[2];
+  // many points: the same sums in the Rust kernel (copying the moments in and out costs about 8 points' work)
+  if (n >= 8 && addMomentsBlock(pts, from, n, cx, cy, cz, inv, top, m, mom)) return;
   for (let q = 0; q < n; q++) {
     const o = from + 4 * q, w = pts[o + 3];
     legendreValues(top, (pts[o] - cx) * inv, lx);
