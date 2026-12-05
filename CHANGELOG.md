@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.848.0] - 2026-12-05
+
+### Changed
+- Structural studies: the error estimate after each pass (strain energy of what the pass changed) is made by the Rust kernel instead of a script loop. Same results to the last digit. Measured on a 5-pass cantilever: desktop app 9.7 s → 4.5 s on one thread, 9.2 s → 3.8 s on three; Chrome 6.9 s → 5.9 s on one thread, 4.4 s → 3.6 s on three. In the desktop app this step took four times as long as in Chrome.
+
 ## [1.847.0] - 2026-12-05
 
 ### Changed
@@ -5856,6 +5861,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.846.0...HEAD
+[1.848.0]: https://github.com/kothf/step-viewer/compare/v1.847.0...v1.848.0
 [1.847.0]: https://github.com/kothf/step-viewer/compare/v1.846.0...v1.847.0
 [1.846.0]: https://github.com/kothf/step-viewer/compare/v1.845.0...v1.846.0
 [1.845.0]: https://github.com/kothf/step-viewer/compare/v1.844.0...v1.845.0

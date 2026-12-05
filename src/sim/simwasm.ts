@@ -15,6 +15,7 @@ interface SimKernel {
   tface(pts: number, n: number, axis: number, k: number, gamma: number, cax: number, cay: number, caz: number, sa: number, cbx: number, cby: number, cbz: number, sb: number,
     p: number, ma: number, mb: number, out: number): void;
   tmeasure(sam: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nb: number, kx: number, ky: number, kz: number, out: number): void;
+  senergy(pts: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nb: number, lam: number, mu: number, x: number, dv: number, io: number): void;
   volume(pts: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nb: number, lam: number, mu: number, out: number, scratch: number): void;
 }
 
@@ -61,6 +62,30 @@ export function volumeBlock(K: Float64Array, cells: Pts[], c: ArrayLike<number>,
   k.volume(at, n, c[0], c[1], c[2], s, p, nb, lam, mu, 8 * op, 8 * sp);
   const W = new Float64Array(k.memory.buffer, 8 * op, m * m);
   for (let i = 0; i < m * m; i++) K[i] += W[i];
+  calls++;
+  return true;
+}
+
+/**
+ * One element's share of static.ts's error estimate: the strain energy of `x` (3nb numbers from `xo`) over its
+ * cells' points added to io[0], and that of `dv` (the change since the pass before, null = none) to io[1]. False
+ * when there is no kernel here.
+ */
+export function energyBlock(io: Float64Array, cells: Pts[], c: ArrayLike<number>, s: number, p: number, nb: number, lam: number, mu: number, x: Float64Array, xo: number, dv: Float64Array | null): boolean {
+  const k = kernel();
+  if (!k) return false;
+  let n = 0;
+  for (const P of cells) n += P.n;
+  const m = 3 * nb, at = k.room(8 * (4 * n + 2 * m + 2));
+  if (!at) return false;
+  const mem = new Float64Array(k.memory.buffer), pp = at / 8, xp = pp + 4 * n, dp = xp + m, ip = dp + m;
+  let o = pp;
+  for (const P of cells) { put(mem, o, P.a, 4 * P.n); o += 4 * P.n; }
+  mem.set(x.subarray(xo, xo + m), xp);
+  if (dv) mem.set(dv.subarray(0, m), dp);
+  mem[ip] = io[0]; mem[ip + 1] = io[1];
+  k.senergy(at, n, c[0], c[1], c[2], s, p, nb, lam, mu, 8 * xp, dv ? 8 * dp : 0, 8 * ip);
+  io[0] = mem[ip]; io[1] = mem[ip + 1];
   calls++;
   return true;
 }

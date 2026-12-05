@@ -989,3 +989,41 @@ pub unsafe extern "C" fn fmuf(ip: *const i32, fp: *const f64, lo: usize, hi: usi
         0.0
     }
 }
+
+/// static.ts `energy density` ½ (λ tr² + 2μ Σ e²) of a displacement gradient G (row c = component, column j = direction).
+#[inline(always)]
+fn sdens(g: &[f64; 9], lam: f64, mu: f64) -> f64 {
+    let tr = g[0] + g[4] + g[8];
+    let mut s = lam * tr * tr;
+    for c in 0..3 { for j in 0..3 { let e2 = 0.5 * (g[c * 3 + j] + g[j * 3 + c]); s += 2.0 * mu * e2 * e2; } }
+    0.5 * s
+}
+
+/// One element's share of the static error estimate (static.ts, after the solve): over its cells' points in order,
+/// strain energy of x added to io[0] (the running sum over all elements, so the order of additions is the
+/// TypeScript one), and of dv (the change since the pass before; 0 = none) into io[1]. Same numbers, bit for bit.
+#[unsafe(export_name = "senergy")]
+pub unsafe extern "C" fn senergy(pts: *const f64, n: usize, cx: f64, cy: f64, cz: f64, s: f64, p: usize, nb: usize, lam: f64, mu: f64, x: *const f64, dv: *const f64, io: *mut f64) {
+    let mut ex = [[0u8; 3]; MAXN];
+    exponents(p, &mut ex);
+    let mut gx = [0.0; MAXN]; let mut gy = [0.0; MAXN]; let mut gz = [0.0; MAXN];
+    let c = [cx, cy, cz];
+    let (mut strain, mut eta) = unsafe { (*io, *io.add(1)) };
+    let has = !dv.is_null();
+    for k in 0..n {
+        let (px, py, pz, w) = unsafe { (*pts.add(4 * k), *pts.add(4 * k + 1), *pts.add(4 * k + 2), *pts.add(4 * k + 3)) };
+        gradients(p, &ex, nb, px, py, pz, c, s, &mut gx, &mut gy, &mut gz);
+        let mut g = [0.0f64; 9]; let mut h = [0.0f64; 9];
+        for a in 0..nb {
+            let ga = [gx[a], gy[a], gz[a]];
+            for cc in 0..3 {
+                let v = unsafe { *x.add(3 * a + cc) };
+                let d = if has { unsafe { *dv.add(3 * a + cc) } } else { 0.0 };
+                for j in 0..3 { g[cc * 3 + j] += v * ga[j]; h[cc * 3 + j] += d * ga[j]; }
+            }
+        }
+        strain += w * sdens(&g, lam, mu);
+        if has { eta += w * sdens(&h, lam, mu); }
+    }
+    unsafe { *io = strain; *io.add(1) = eta; }
+}
