@@ -31,6 +31,7 @@ const BODY: Record<RelIconKind, string> = {
   curvature: `<path d="M1.5 13C5 13 7 10.5 8 8S11 3 14.5 3"/>` + L(8, 4.5, 8, 11.5, ' stroke-dasharray="1.2 1.2"'),
   pierce: `<path d="M2 11L6 6.5H14L10 11Z"/>` + L(8, 1.5, 8, 6.5) + L(8, 11, 8, 14.5) + dot(8, 8.8, 1.6),
   offset: `<path d="M2 13.5Q8 0.5 14 13.5"/><path d="M5.5 13.5Q8 6.5 10.5 13.5" stroke-dasharray="1.6 1.4"/>`,
+  pattern: `<circle cx="8" cy="8" r="5.5" stroke-dasharray="1.6 1.6"/>` + dot(8, 2.5, 1.8) + dot(12.8, 10.8, 1.8) + dot(3.2, 10.8, 1.8),
   edge: `<rect x="2.5" y="2.5" width="11" height="11" rx="1"/>` + dot(8, 8, 2),
   merge: dot(3.5, 4, 1.8) + dot(3.5, 12, 1.8) + `<path d="M5 5L9 8L5 11M9 8H12"/>` + dot(13, 8, 2),
   alongX: L(2, 8, 11, 8) + `<path d="M8.5 5.5L11 8L8.5 10.5"/>` + axisText("X"),

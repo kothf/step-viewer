@@ -188,6 +188,35 @@ const dimTwo = async (a, b, at, v) => {
 };
 s = await sk();
 const L = (a, b) => lineAt(s, a, b);
+
+// Labels of dimensions `ids` on screen against the sketch's curves on screen and against each other: overlaps and
+// the farthest a label lies outside the curves' screen box (px).
+const labelReport = async (s, ids, others = []) => {
+  const o = await P(0, 0), ex = await P(100, 0), ey = await P(0, 100);
+  const M = q => [o[0] + (ex[0] - o[0]) * q[0] / 100 + (ey[0] - o[0]) * q[1] / 100, o[1] + (ex[1] - o[1]) * q[0] / 100 + (ey[1] - o[1]) * q[1] / 100];
+  const segs = [];
+  for (const e of s.ents) {
+    if (e.t === "line") segs.push([M(e.P.a), M(e.P.b)]);
+    else if (e.t === "circle") for (let i = 0; i < 48; i++) { const a = i / 48 * 2 * Math.PI, b = (i + 1) / 48 * 2 * Math.PI; segs.push([M([e.P.c[0] + e.r * Math.cos(a), e.P.c[1] + e.r * Math.sin(a)]), M([e.P.c[0] + e.r * Math.cos(b), e.P.c[1] + e.r * Math.sin(b)])]); }
+  }
+  const xs = segs.flat().map(q => q[0]), ys = segs.flat().map(q => q[1]);
+  const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  const rectsOf = list => pg.evaluate(ids => ids.map(id => { const el = document.querySelector(`.sk-dim[data-id="${id}"]`); if (!el || el.offsetParent === null) return null; const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }), list);
+  const rects = await rectsOf(ids), held = await rectsOf(others);
+  const meets = (p, q, r) => { let t0 = 0, t1 = 1; const d = [q[0] - p[0], q[1] - p[1]]; for (let k = 0; k < 2; k++) { const lo = r[k] - p[k], hi = r[k + 2] - p[k]; if (Math.abs(d[k]) < 1e-9) { if (lo > 0 || hi < 0) return false; continue; } let a = lo / d[k], b = hi / d[k]; if (a > b) [a, b] = [b, a]; t0 = Math.max(t0, a); t1 = Math.min(t1, b); if (t0 > t1) return false; } return true; };
+  const onCurve = [], onLabel = [];
+  let far = 0, farId = "";
+  rects.forEach((r, i) => {
+    if (!r) return;
+    if (segs.some(([p, q]) => meets(p, q, r))) onCurve.push(ids[i]);
+    const hit = r2 => r2 && r[0] < r2[2] && r2[0] < r[2] && r[1] < r2[3] && r2[1] < r[3];
+    rects.slice(0, i).forEach((r2, j) => { if (hit(r2)) onLabel.push(`${ids[j]}/${ids[i]}`); });
+    held.forEach((r2, j) => { if (hit(r2)) onLabel.push(`${others[j]}/${ids[i]}`); });
+    const f = Math.max(box[0] - r[0], r[2] - box[2], box[1] - r[1], r[3] - box[3]);
+    if (f > far) { far = f; farId = ids[i]; }
+  });
+  return { n: rects.filter(Boolean).length, onCurve, onLabel, far: Math.round(far), farId, boxW: Math.round(box[2] - box[0]) };
+};
 const dimsOk = [];
 dimsOk.push(["bottom 140", await dimLine(byId(s, bottom), [-35, -62], 140)]);
 s = await sk();
@@ -203,11 +232,20 @@ s = await sk();
 s = await sk();
 { const c = s.ents.find(e => e.t === "circle" && !e.cons && e.r < 6 && e.P.c[1] > 0 && e.P.c[0] < 0); const q = rim(c, 3.5); dimsOk.push(["hole Ø8", await dimLine({ P: { a: q, b: q } }, [c.P.c[0] - 12, c.P.c[1] - 10], 8)]); }
 await pg.keyboard.press("Escape");
+const handIds = new Set((await sk()).dims.map(d => d.id));
+if (process.env.DUMP) await import("node:fs").then(async fs => fs.writeFileSync(process.env.DUMP, JSON.stringify(await pg.evaluate(() => { const e = window.__sv.model.editor(); return { sk: e.sk, half: e.labelHalf() }; }))));
 const fd = await pg.$('#mc-pm [data-a="fulldef"]');
 if (fd) { await fd.click(); await pg.waitForTimeout(1200); }
 s = await sk();
 check("G3-defined", dimsOk.every(d => d[1] === true) && s.dof === 0 && /Fully/.test(s.status ?? "") && s.bad === 0,
   "7 dimensions by hand (bottom, side, notch width and depth, top, bore, hole), then Fully define sketch: 0 DOF, \"Fully defined\", nothing red", { dimsOk, dof: s.dof, status: s.status, dims: s.dims.length, bad: s.bad }, await snap(pg, "defined"));
+
+{
+  const lr = await labelReport(s, s.dims.filter(d => !handIds.has(d.id)).map(d => d.id), [...handIds]);
+  check("G3-labels", lr.n > 0 && !lr.onCurve.length && !lr.onLabel.length && lr.far < 0.35 * lr.boxW,
+    "Fully define's labels lie on no line or circle and on no other label (hand-placed ones too), close to the sketch (within a third of its width outside it)", lr);
+}
+if (process.env.STOP === "3") { await finish(browser, pg); process.exit(0); }
 
 // ---------- G4: big changes on the fully defined plate ----------
 const dimByVal = (s, v, kind) => s.dims.find(d => !d.driven && near(d.v, v, 1e-3) && (!kind || d.kind === kind));
@@ -286,6 +324,7 @@ s = await sk();
 let bolt = circleAt(s, [0, 24]); 
 const d8 = bolt ? await dimLine({ P: { a: rim(bolt, 0.4), b: rim(bolt, 0.4) } }, [14, 33], 5) : false;
 s = await sk(); bolt = circleAt(s, [0, 24]);
+const dof8 = s.dof;
 await pick([rim(bolt, -0.6), [0, 0]]);
 await pg.click('#mc-tools [data-c="skcpat"]').catch(() => cmd(pg, "Circular pattern"));
 await pg.waitForTimeout(300);
@@ -298,6 +337,8 @@ s = await sk();
   const angs = c.map(e => Math.atan2(e.P.c[1], e.P.c[0]) * 180 / Math.PI).sort((a, b) => a - b);
   check("G8-pattern", edit8 === true && d8 === true && c.length === 3 && near(angs[1] - angs[0], 120, 0.1) && near(angs[2] - angs[1], 120, 0.1) && s.bad === 0,
     "bolt circle: Ø5 hole on the centerline 24 above the bore, circular sketch pattern ×3 about the bore centre: three holes 120° apart", { n: c.length, angs, bad: s.bad }, await snap(pg, "bolts"));
+  check("G8-tied", s.dof === dof8 && s.rels.filter(r => r.t === "pattern").length === 2,
+    "the copies are tied to the seed (Pattern copy relations): the pattern adds no degrees of freedom", { before: dof8, after: s.dof, rels: s.rels.filter(r => r.t === "pattern").length });
 }
 const before8 = await sk();
 const d8b = await editDim(5, 7, "diameter");
