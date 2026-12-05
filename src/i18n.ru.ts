@@ -5424,6 +5424,7 @@ export const RU: Record<string, string> = {
   "Explorer": "Проводник",
   "File details": "Сведения о файле",
   "Files": "Файлы",
+  "Models, documents and PCB files": "Модели, документы и файлы плат",
   "Filters": "Фильтры",
   "Folder": "Папка",
   "Folder name": "Имя папки",

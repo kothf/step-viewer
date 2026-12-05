@@ -31,6 +31,7 @@ import { dirOf, mateDefaults, typesFor, placeGeo, solve, type Geo, type SolveRes
 import { folderPath, hashBytes, planLinks, type LinkFile } from "./links";
 import { fileIn, fsaDir, hasRefs, resolveRefs, findMoved, writeRefs, type RefBase, type ResolveResult } from "./refs";
 import { asmFolder, folderAccess, foldersOk, pickFolder, rememberAsmFolder } from "./folders";
+import { folderOf } from "../desktop";
 import { resultsName, resultsOf, stableJson, takeResults } from "../sim/resultsFile";
 import { MCMASTER, mcmasterPart, tagVendor, vendorOf } from "./vendor";
 import { pickMaterial } from "../materialPicker";
@@ -421,6 +422,9 @@ export class AsmController {
     this.showPreview(opened.preview);
     // simulation results saved inside the file; results beside it in its folder come in with the folder
     void takeResults(opened.doc.id, opened.results);
+    // the desktop app knows the folder the file came from: its part files are read from there without asking
+    const dir = folderOf(handle);
+    if (dir) await rememberAsmFolder(opened.doc.id, dir);
     await this.attachFolder();
   }
 

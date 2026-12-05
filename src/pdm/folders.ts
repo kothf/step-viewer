@@ -2,6 +2,7 @@
 // again from the Vault menu without the folder picker. The browser asks for access to the folder again once
 // per session; that needs a click, which the menu entry is.
 
+import { revive } from "../desktop";
 export interface VaultFolder {
   /** The folder's name (a page never learns the full path). */
   name: string;
@@ -55,7 +56,7 @@ export async function vaultFolders(): Promise<(VaultFolder & { key: string })[]>
 export async function rememberFolder(handle: FileSystemDirectoryHandle): Promise<void> {
   if (mem) {
     let old: Stored | undefined;
-    for (const x of mem) if (await (x.handle as PermHandle).isSameEntry(handle).catch(() => false)) old = x;
+    for (const x of mem) if (await (revive(x.handle) as PermHandle).isSameEntry(handle).catch(() => false)) old = x;
     mem = [{ key: old?.key ?? newKey(), name: handle.name, at: Date.now(), handle }, ...mem.filter(x => x !== old)].slice(0, FOLDERS_MAX);
     return;
   }
@@ -64,7 +65,7 @@ export async function rememberFolder(handle: FileSystemDirectoryHandle): Promise
     try {
       const list = await all(db);
       let key = "";
-      for (const x of list) if (await (x.handle as PermHandle).isSameEntry(handle).catch(() => false)) { key = x.key; break; }
+      for (const x of list) if (await (revive(x.handle) as PermHandle).isSameEntry(handle).catch(() => false)) { key = x.key; break; }
       const tx = db.transaction(STORE, "readwrite"), st = tx.objectStore(STORE);
       st.put({ key: key || newKey(), name: handle.name, at: Date.now(), handle } satisfies Stored);
       for (const x of list.filter(x => x.key !== key).slice(FOLDERS_MAX - 1)) st.delete(x.key);
@@ -84,7 +85,7 @@ export async function folderHandle(key: string): Promise<FileSystemDirectoryHand
     try { rec = (await req(db.transaction(STORE).objectStore(STORE).get(key))) as Stored | undefined; } finally { db.close(); }
   } catch { return null; }
   if (!rec) return null;
-  const h = rec.handle as PermHandle;
+  const h = revive(rec.handle) as PermHandle;
   try {
     if (h.queryPermission && await h.queryPermission({ mode: "readwrite" }) !== "granted") {
       if (!h.requestPermission || await h.requestPermission({ mode: "readwrite" }) !== "granted") return "denied";
