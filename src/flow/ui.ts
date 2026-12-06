@@ -802,6 +802,24 @@ export class FlowUi {
       if (porous.has(q.body)) return t("{name}: its body is also a porous body. A body either turns or lets the fluid through.", { name: q.name });
       if (seen.has(q.body)) return t("{name}: another rotating body turns the same body", { name: q.name });
       seen.add(q.body);
+      const o = this.openingOn(fl, q.body);
+      if (o) return t("{name}: the opening {opening} is on the turning body. Put openings on bodies that stand still.", { name: q.name, opening: o });
+    }
+    return "";
+  }
+  /** The name of an opening whose lid lies on this body (nearest body to the lid's point), "" when none or not known yet. */
+  private openingOn(fl: FlowSetup, body: string): string {
+    const rs = this.solver?.regions;
+    if (!rs || rs.length < 2) return "";
+    for (const o of fl.openings) {
+      if (!o.at) continue;
+      const [px, py, pz] = o.at;
+      let best = "", bd = Infinity;
+      for (const r of rs) for (let i = 0; i < r.tris.length; i += 9) {
+        const T = r.tris, cx = (T[i] + T[i + 3] + T[i + 6]) / 3 - px, cy = (T[i + 1] + T[i + 4] + T[i + 7]) / 3 - py, cz = (T[i + 2] + T[i + 5] + T[i + 8]) / 3 - pz, d = cx * cx + cy * cy + cz * cz;
+        if (d < bd) { bd = d; best = r.key; }
+      }
+      if (best === body) return o.name;
     }
     return "";
   }
@@ -825,13 +843,30 @@ export class FlowUi {
     if (off) { toast(off, "warn"); return; }
     if (this.edit || this.wedit || this.pedit || this.redit) { toast(t("Finish the open command first.")); return; }
     const list = fl.rotors ?? [], { id, n } = nextRotor(list), taken = new Set([...list.map(q => q.body), ...(fl.porous ?? []).map(q => q.body)]);
-    const body = this.host.bodies().find(b => !taken.has(b.key))?.key ?? this.host.bodies()[0].key;
+    const body = this.smallestBody(taken) ?? this.host.bodies().find(b => !taken.has(b.key))?.key ?? this.host.bodies()[0].key;
     this.want = null; this.airWant = false;
-    this.redit = { draft: { id, name: `${t("Rotating body")} ${n}`, body, axis: 2, rpm: 1000 }, isNew: true };
+    const draft: FlowRotor = { id, name: `${t("Rotating body")} ${n}`, body, axis: 2, rpm: 1000 };
+    this.redit = { draft, isNew: true };
     this.host.showTab();
     this.host.render(); this.draw();
-    void this.geometry().then(() => this.draw()).catch(() => {});
+    // the turning part usually sits inside the others: start on the smallest free body once the bodies are known
+    void this.geometry().then(() => {
+      const small = this.smallestBody(taken);
+      if (this.redit?.draft === draft && draft.body === body && small && small !== body) { draft.body = small; this.host.render(); }
+      this.draw();
+    }).catch(() => {});
     this.focusValue("rbody");
+  }
+
+  /** The free body with the smallest box, from the solver's regions (null before they are known). */
+  private smallestBody(taken: Set<string>): string | null {
+    let best: string | null = null, bv = Infinity;
+    for (const r of this.solver?.regions ?? []) {
+      if (taken.has(r.key) || !r.tris.length) continue;
+      const { lo, hi } = triBox(r.tris), v = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
+      if (v < bv) { bv = v; best = r.key; }
+    }
+    return best;
   }
 
   private openRotor(q: FlowRotor) {
@@ -2007,6 +2042,7 @@ export class FlowUi {
       + `</tbody></table>`;
     if (r.rotors?.length) html += this.rotorResultsHtml(r, fl, stale);
     if (r.time) html += this.flowTimeResultsHtml(r, fl, stale);
+    if (r.retried) html += `<p class="sim-note muted" data-v="fretry">${esc(t(r.retried > 1 ? "The first tries ran away, so this solve took small, careful steps and the plainer upwind convection: a little less sharp. A finer grid level often settles at once." : "The first try ran away, so this solve took smaller, careful steps. The answer is the same kind; it only took longer."))}</p>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
     return html + again(stale);
   }

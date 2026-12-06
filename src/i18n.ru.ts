@@ -7363,4 +7363,7 @@ export const RU: Record<string, string> = {
   "{name}: another rotating body turns the same body": "{name}: это же тело уже вращает другое вращающееся тело",
   "{name}: its body is also a porous body. A body either turns or lets the fluid through.": "{name}: его тело также пористое. Тело либо вращается, либо пропускает среду.",
   "{n} rpm about {a}": "{n} об/мин вокруг {a}",
+  "{name}: the opening {opening} is on the turning body. Put openings on bodies that stand still.": "{name}: отверстие {opening} стоит на вращающемся теле. Ставьте отверстия на неподвижные тела.",
+  "The first tries ran away, so this solve took small, careful steps and the plainer upwind convection: a little less sharp. A finer grid level often settles at once.": "Первые попытки разошлись, поэтому расчёт шёл малыми осторожными шагами и с более простой (противопоточной) конвекцией: результат чуть менее чёткий. На более мелкой сетке расчёт часто сходится сразу.",
+  "The first try ran away, so this solve took smaller, careful steps. The answer is the same kind; it only took longer.": "Первая попытка разошлась, поэтому расчёт шёл меньшими осторожными шагами. Результат того же рода, просто считался дольше.",
 };

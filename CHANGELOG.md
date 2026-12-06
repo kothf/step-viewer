@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.854.0] - 2026-12-05
+
+### Added
+
+- Flow studies: **Rotating body** (FL5, FR-FBC-008), on the bar in the Bodies group beside Porous body. Pick a body of the part that turns (a fan wheel, an impeller, a stirrer) on the model or in the panel, its axis (X, Y or Z through the middle of the body's box) and its speed in rpm (also rad/s or Hz; a minus speed turns it the other way). The fluid in a cylinder around the body is solved in the turning frame and the body's walls move with it; the results give its torque about the axis and the power it gives the fluid. Checked against the exact torque on a sphere turning in a closed cavity: within 3.3 % at grid level 4, 5.4 % at level 2. Limits: steady frozen rotor (a wheel with few blades can read a few per cent more or less as it is turned); internal flow and parts of two bodies or more; the axis along the model's X, Y or Z; turbulent rotors not checked against measured data yet.
+
+### Fixed
+
+- Flow: forces and moments on walls inside cells are taken at the true surface point, so moments about an axis read right (they read about 7 % low on a turning sphere).
+- Flow: an internal flow whose solve runs away is solved again, calmer (less relaxation, then first-order convection with a hold on every cell), instead of failing; the results say so. A shaft standing in a tube ran away before.
+
 ## [1.851.0] - 2026-12-05
 
 ### Added
@@ -5893,6 +5904,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.851.0...HEAD
+[1.854.0]: https://github.com/kothf/step-viewer/compare/v1.853.0...v1.854.0
 [1.851.0]: https://github.com/kothf/step-viewer/compare/v1.850.0...v1.851.0
 [1.850.0]: https://github.com/kothf/step-viewer/compare/v1.849.0...v1.850.0
 [1.849.0]: https://github.com/kothf/step-viewer/compare/v1.848.0...v1.849.0

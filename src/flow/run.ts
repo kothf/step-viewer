@@ -121,6 +121,8 @@ export const RUN_TOL = 1e-4, RUN_ITERATIONS = 1500;
 const INERTIA = 0.05;
 /** A porous solve whose residual grows past this many times its start is made again with the plain porous treatment. */
 const POROUS_RUNAWAY = 10;
+/** The hold on every cell of the calmest retry (`calm` 2). */
+const CALM_INERTIA = 0.2;
 
 export interface OpeningFlow {
   /** Volume flow into the model, m³/s (negative = out). */
@@ -153,6 +155,8 @@ export interface FlowRunResult {
   heat?: RunHeatResult;
   time?: FlowTimeResult;
   rotors?: RotorResult[];
+  /** How much calmer the solve had to be made after running away: 0 none, 1 velocity relaxed, 2 also first-order convection. */
+  retried?: number;
 }
 
 /** A run stepped in time (FL4, FR-FRES-020): the openings after every step. */
@@ -308,22 +312,27 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   // With porous bodies a run whose residual passes 10 × its start (or is not a number) is stopped and made again with
   // the plain porous faces (`porousPlain`): the porous treatment that keeps a slab's drop within 1 % ran some flows past
   // a body with a gap round it away at Reynolds numbers of thousands.
-  let plain = !porous, away = false;
+  // Any run whose residual passes 10 × its start after 20 iterations (or is not a number) is stopped and made again calmer
+  // (`calm` 1: the velocity relaxed to 0.3; 2: also first-order convection and a stronger hold): a shaft floating in a
+  // tube a cell or two thick, or turning at a cell Reynolds number of thousands, ran away at 0.8 and settled at 0.3.
+  let plain = !porous, away = false, calm = 0, wild = false;
   const steady = () => solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous, ...rot?.pb }, {
     // flow driven by buoyancy alone settled only with the velocity relaxed to 0.3 (an enclosure at Ra 1e6 flipped between
     // two states for ever at 0.5 and 0.8, whatever the temperature's relaxation)
-    iterations: of, tol, alphaU: natural ? NATURAL_ALPHA_U : 0.8, inertia: INERTIA, probe: false, ...(plain && porous ? { porousPlain: true } : {}), ...inp.tune,
+    iterations: of, tol, alphaU: natural || calm ? NATURAL_ALPHA_U : 0.8, inertia: calm > 1 ? CALM_INERTIA : INERTIA, probe: false, ...(calm > 1 ? { blend: 0 } : {}), ...(plain && porous ? { porousPlain: true } : {}), ...inp.tune,
     onIteration: (it, r) => {
       const w = worst(r);
       history.push(w);
       if (it < 3) first = Math.max(first, w);
       if (!plain && it > 10 && !(w < POROUS_RUNAWAY * first)) { away = true; return false; }
+      if (calm < 2 && (it > 20 && !(w < POROUS_RUNAWAY * first) || !Number.isFinite(w))) { wild = true; return false; }
       const done = first > tol && w > 0 ? Math.max(0, Math.min(1, Math.log(first / w) / Math.log(first / tol))) : 0;
       return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done: inp.transient ? done * START_SHARE : done });
     },
   });
   let s = steady();
   if (away) { plain = true; history.length = 0; first = 0; s = steady(); }
+  while (wild && calm < 2) { wild = false; calm++; away = false; history.length = 0; first = 0; s = steady(); }
   let time: FlowTimeResult | undefined, frames: FlowSolution["frames"];
   let fin2 = s;
   const TR = inp.transient;
@@ -432,7 +441,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   }
   return {
     heat: hr, ...(time ? { time } : {}), ...(rotors ? { rotors } : {}),
-    openings, drop: qin > 0 && qout > 0 ? pin / qin - pout / qout : null, qin, qout, maxSpeed, re, turbulent,
+    ...(calm ? { retried: calm } : {}), openings, drop: qin > 0 && qout > 0 ? pin / qin - pout / qout : null, qin, qout, maxSpeed, re, turbulent,
     cells: g.nc, h, volume: rg.volume, iterations: s.iterations, converged: s.converged, history, ms: performance.now() - t0,
   };
 }

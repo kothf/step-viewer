@@ -285,6 +285,7 @@ From the UI/UX behaves (loading, empty, ready, error, warning per container):
 - **FR-FBC-005** (FL3, M) **Fan**: on a lid or a face; flow direction; a fan curve (pressure vs flow rate) typed as rows or from a small fan library (40, 60, 80, 92, 120 mm axial fans with curves from public datasheets, with their source); the operating point is part of the results. Replaces the thermal study's fan item (`ForcedAir.fan`) when a flow study drives the thermal one.
 - **FR-FBC-006** (FL3, M) **Vent / grille / perforated plate**: an opening or an internal face with a free-area ratio or a loss coefficient K (Δp = K·½ρU²), from a short table of perforation patterns.
 - **FR-FBC-007** (FL5, S) **Porous region**: a component or body as a porous medium with Darcy-Forchheimer coefficients (filters, heat exchanger cores), fitted from two typed (flow, pressure drop) points.
+- **FR-FBC-008** (FL5, S) **Rotating body** (MRF): a body of the part (fan wheel, impeller, stirrer) turning at a typed speed about an axis along X, Y or Z through its box middle; the fluid in a cylinder around it is solved in the turning frame (frozen rotor, steady), its walls move with it; results give its torque about the axis and the power it gives the fluid. Checked against the exact torque on a sphere turning in a closed spherical cavity (Stokes flow): −3.3 % at grid level 4. Built in 1.854.0.
 
 ### 8.3 Walls
 
