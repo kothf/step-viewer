@@ -4,7 +4,9 @@ import { startHelpers } from "../sim/helpers";
 import { threadStats } from "../sim/threads";
 import { pipeProblem } from "./cases";
 import { solveFlow } from "./solve";
+import { nativeFlows, solveFlowAny } from "./native";
 import { airSeeds, modelRegion, solidOf, wetTriangles } from "./region";
+import { MeshBody } from "../sim/body";
 import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
@@ -54,7 +56,7 @@ export type FlowRequest =
   | SurfaceRequest
   | FilmsRequest
   | { id: number; type: "threads"; n: number }
-  | { id: number; type: "pipe"; re: number; nr: number; len: number; stretch: number; iterations: number; tol: number };
+  | { id: number; type: "pipe"; re: number; nr: number; len: number; stretch: number; iterations: number; tol: number; laminar?: boolean; native?: boolean };
 export type FlowReply =
   | RegionReply
   | SliceReply
@@ -66,7 +68,7 @@ export type FlowReply =
   | SolveReply
   | { id: number; grid: { cells: number; faces: number; ms: number } }
   | { id: number; iteration: number; ms: number; u: number; mass: number }
-  | { id: number; done: true; ms: number; converged: boolean; threads: ReturnType<typeof threadStats>; team: ReturnType<typeof teamStats> }
+  | { id: number; done: true; ms: number; converged: boolean; threads: ReturnType<typeof threadStats>; team: ReturnType<typeof teamStats>; native: number; p0: number }
   | { id: number; error: string };
 
 let ready: Promise<void> = Promise.resolve();
@@ -191,10 +193,11 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     }
     const t0 = performance.now();
     const { pb } = pipeProblem(r.re, r.nr, 0, r.len, r.stretch);
+    if (r.laminar) pb.turbulence = undefined;
     let last = performance.now();
     post({ id: r.id, grid: { cells: pb.mesh.nc, faces: pb.mesh.nf, ms: last - t0 } });
-    const res = solveFlow(pb, { iterations: r.iterations, tol: r.tol, alphaU: 0.8, onIteration: (it, q) => { const n = performance.now(); post({ id: r.id, iteration: it, ms: n - last, u: q.u, mass: q.mass }); last = n; } });
-    post({ id: r.id, done: true, ms: performance.now() - t0, converged: res.converged, threads: threadStats(), team: teamStats() });
+    const res = (r.native === false ? solveFlow : solveFlowAny)(pb, { iterations: r.iterations, tol: r.tol, alphaU: 0.8, onIteration: (it, q) => { const n = performance.now(); post({ id: r.id, iteration: it, ms: n - last, u: q.u, mass: q.mass }); last = n; } });
+    post({ id: r.id, done: true, ms: performance.now() - t0, converged: res.converged, threads: threadStats(), team: teamStats(), native: nativeFlows(), p0: res.p[0] });
   } catch (err) {
     post({ id: r.id, error: err instanceof Error ? err.message : String(err) });
   }

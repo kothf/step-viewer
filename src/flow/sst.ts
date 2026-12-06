@@ -80,7 +80,8 @@ export class Sst {
     const m = pb.mesh, team = tc.team, { nc, nb } = m, nu = pb.mu / pb.rho;
     let speed = t.speed ?? 0;
     if (!speed) for (let i = 0; i < nb; i++) speed = Math.max(speed, Math.hypot(ub[3 * i], ub[3 * i + 1], ub[3 * i + 2]));
-    this.kin = Math.max(1.5 * ((t.intensity ?? 0.05) * (speed || 1)) ** 2, 1e-12);
+    const iu = (t.intensity ?? 0.05) * (speed || 1);
+    this.kin = Math.max(1.5 * (iu * iu), 1e-12);
     this.omin = this.kin / (nu * (t.ratio ?? 10));
     this.alpha = t.alpha ?? 0.7;
     this.k = team.f64(nc).fill(this.kin); this.om = team.f64(nc).fill(this.omin);
@@ -117,7 +118,8 @@ export class Sst {
     let vol = 1;
     for (let a = 0; a < 3; a++) if (m.two[a]) vol *= Math.max(hi[a] - lo[a], smax, 1e-30);
     const dims = +m.two[0] + +m.two[1] + +m.two[2];
-    let bin = Math.max(smax, 2 * Math.pow(vol / Math.max(ne, 1), 1 / Math.max(dims, 1)), 1e-30);
+    // exp(log) rather than pow: the desktop solver has V8's exp and log (fdlibm), not its pow
+    let bin = Math.max(smax, 2 * Math.exp(Math.log(vol / Math.max(ne, 1)) / Math.max(dims, 1)), 1e-30);
     const nbin = [1, 1, 1];
     for (;;) {
       let tot = 1;
@@ -294,8 +296,9 @@ export class Sst {
   }
 }
 
-// The model's loops as ops of team.ts. Those that take a hyperbolic tangent have no Rust twin (a tangent of Rust's
-// would not be the browser's to the last bit): they run in TypeScript on every thread.
+// The model's loops as ops of team.ts, each with its Rust twin in native/sim-kernel/src/flowops.rs. The ones with a
+// hyperbolic tangent use flowops.rs's port of fdlibm's tanh, which is V8's: the same number to the last bit (other
+// engines may round theirs differently, so a turbulent solve in WebKit can differ from the shell's in the last digits).
 
 /** Strain rate from the velocity gradients; production marked as not given by a wall. Arrays: gu0..2, S, P. */
 const SST_STRAIN = op("fsststrain", 5, (A, ip, _fp, lo, hi) => {
@@ -314,7 +317,8 @@ const SST_F1 = op("fsstf1", 6, (A, ip, fp, lo, hi) => {
   for (let c = lo; c < hi; c++) {
     const cd = 2 * rho * SW2 / om[c] * (gk[3 * c] * gw[3 * c] + gk[3 * c + 1] * gw[3 * c + 1] + gk[3 * c + 2] * gw[3 * c + 2]);
     const yy = y[c] * y[c], a = Math.min(Math.max(Math.sqrt(k[c]) / (BSTAR * om[c] * y[c]), 500 * nu / (yy * om[c])), 4 * rho * SW2 * k[c] / (Math.max(cd, 1e-10) * yy));
-    F1[c] = Math.tanh(a ** 4);
+    const a2 = a * a;
+    F1[c] = Math.tanh(a2 * a2);
   }
   return 0;
 });

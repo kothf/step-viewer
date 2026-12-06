@@ -43,12 +43,28 @@ const PMI_ENTITIES = [
   "DATUM", "DATUM_FEATURE", "DRAUGHTING_CALLOUT", "ANNOTATION_OCCURRENCE", "TESSELLATED_ANNOTATION_OCCURRENCE",
 ];
 
+/** Matches of a global regular expression, without making the array of them. */
+function count(text: string, re: RegExp) {
+  let n = 0;
+  while (re.exec(text)) n++;
+  return n;
+}
+
 /** Byte b → U+00b (TextDecoder's "latin1" is really Windows-1252, which would hide 0x80–0x9F from the name repair). */
 function latin1(bytes: Uint8Array) {
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return out;
+  // decoded as Windows-1252 (one character per byte, fast), then its 27 characters for 0x80–0x9F put back:
+  // joining chunks of String.fromCharCode took 12 s on a 228 MB file, this half a second
+  const text = new TextDecoder("windows-1252").decode(bytes);
+  return BACK_TEST.test(text) ? text.replace(BACK_RE, c => BACK[c]) : text;
 }
+/** Windows-1252's characters for the bytes 0x80–0x9F, back to U+0080–U+009F. */
+const BACK: Record<string, string> = {};
+for (let c = 0x80; c < 0xa0; c++) {
+  const s = new TextDecoder("windows-1252").decode(new Uint8Array([c]));
+  if (s.charCodeAt(0) !== c) BACK[s] = String.fromCharCode(c);
+}
+const BACK_TEST = new RegExp(`[${Object.keys(BACK).join("")}]`);
+const BACK_RE = new RegExp(BACK_TEST.source, "g");
 
 export function readStepMeta(bytes: Uint8Array): StepMeta | null {
   const text = latin1(bytes);
@@ -74,11 +90,10 @@ export function readStepMeta(bytes: Uint8Array): StepMeta | null {
     if (p && m[1] && m[1] !== "ANY" && m[1] !== "") p.revision = decodeStepString(m[1]);
   }
   const materials = [...new Set([...text.matchAll(/MATERIAL_DESIGNATION\s*\(\s*'((?:[^']|'')*)'/g)].map(m => decodeStepString(m[1])))];
+  // counted in one pass, without arrays of matches (a 228 MB file has millions of entities)
   const pmi: Record<string, number> = {};
-  for (const e of PMI_ENTITIES) {
-    const n = (text.match(new RegExp(`=\\s*${e}\\s*\\(`, "g")) ?? []).length;
-    if (n) pmi[e] = n;
-  }
+  const pmiRe = new RegExp(`=\\s*(${PMI_ENTITIES.join("|")})\\s*\\(`, "g");
+  for (let m; (m = pmiRe.exec(text)); ) pmi[m[1]] = (pmi[m[1]] ?? 0) + 1;
   // Raw Windows-1251 bytes come through the Latin-1 decode above as mojibake: repair them.
   const products = [...productById.values()];
   const fix = nameFixer([...fnS, ...fd, ...materials, ...products.flatMap(p => [p.id, p.name, p.revision])]);
@@ -90,6 +105,6 @@ export function readStepMeta(bytes: Uint8Array): StepMeta | null {
     description: fix(fd[0] ?? ""),
     products,
     materials: materials.map(fix), pmi,
-    entityCount: (text.match(/^#\d+\s*=/gm) ?? []).length,
+    entityCount: count(text, /^#\d+\s*=/gm),
   };
 }

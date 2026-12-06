@@ -45,23 +45,33 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const pad8 = (n: number) => Math.ceil(n / 8) * 8;
 
 export interface NativeRead {
+  /** The reader's job: its exact values (`nativeExact`) stay until `nativeFree(id)`. */
+  id: number;
   root: { name: string; meshes: number[]; children: unknown[] };
   /** Names only (for the name repair); `mesh(i)` fetches the arrays. */
   meshes: { name: string }[];
   mesh(i: number): Promise<NativeMesh>;
-  /** The reader's files go; call once done. */
+  /** The reader's files go (and a reader still working out exact values stops). */
   free(): void;
 }
 
 /**
- * Reads a file natively. `stage` gets "read" while OpenCASCADE reads and meshes, then "mesh <i>" while
+ * Reads a file natively (from `path` when given and still the same size, else from `bytes`). `stage` gets "read" while OpenCASCADE reads and meshes, then "mesh <i>" while
  * the result is written. Throws `NativeImportError`.
  */
 export async function nativeRead(bytes: Uint8Array, kind: "step" | "iges" | "brep", lin: number, ang: number,
-  stage: (s: string) => void): Promise<NativeRead> {
-  let r: Response;
+  path: string | undefined, stage: (s: string) => void): Promise<NativeRead> {
+  let r: Response | undefined;
+  const url = `/native/import?kind=${kind}&lin=${lin}&ang=${ang}`;
   try {
-    r = await fetch(`/native/import?kind=${kind}&lin=${lin}&ang=${ang}`, { method: "POST", headers: HEAD, body: bytes });
+    // a file with a path is read there (sending a big file from a worker cost the page gigabytes in WebKit);
+    // if the file is gone or changed since, the bytes the page holds are sent as before
+    let again = !path;
+    if (path) {
+      r = await fetch(url, { method: "POST", headers: { ...HEAD, "X-MC-Path": encodeURIComponent(path), "X-MC-Size": String(bytes.byteLength) } });
+      again = !r.ok && (await r.clone().text()).startsWith("E-IMP-PATH");
+    }
+    if (again || !r) r = await fetch(url, { method: "POST", headers: HEAD, body: bytes });
   } catch (e) { throw new NativeImportError(String(e), true); }
   const text = await r.text();
   if (!r.ok) throw new NativeImportError(text, text.startsWith("E-IMP-NOREADER"));
@@ -83,6 +93,7 @@ export async function nativeRead(bytes: Uint8Array, kind: "step" | "iges" | "bre
   const names = (n: HeadNode): HeadNode => ({ name: name(n.name), meshes: n.meshes, children: n.children.map(names) });
   const meshes = head.meshes.map(m => ({ name: name(m.name) }));
   return {
+    id,
     root: names(head.root),
     meshes,
     free,
@@ -104,4 +115,36 @@ export async function nativeRead(bytes: Uint8Array, kind: "step" | "iges" | "bre
       return out;
     },
   };
+}
+
+/**
+ * The exact faces, edges and volumes the reader works out after the meshes (one entry per mesh, as
+ * `src/kernel/nativeExact.ts` reads them), or null: an older reader that makes none, or it failed.
+ */
+export async function nativeExact(id: number, stillWanted: () => boolean = () => true): Promise<unknown[] | null> {
+  const call = (path: string) => fetch(`/native/import/${path}`, { method: "POST", headers: HEAD });
+  let s = "";
+  for (let wait = 30; ; wait = Math.min(250, wait * 1.5)) {
+    s = await (await call(`exact?id=${id}`)).text();
+    if (s !== "run" || !stillWanted()) break;
+    await sleep(wait);
+  }
+  if (!s.startsWith("done ")) return null;
+  const size = Number(s.slice(5));
+  const parts: Uint8Array[] = [];
+  // pieces of at most 64 MB, so neither side holds a second copy of a big file at once
+  for (let at = 0; at < size; at += 1 << 26) {
+    const r = await call(`read?id=${id}&f=exact&at=${at}&len=${Math.min(1 << 26, size - at)}`);
+    if (!r.ok) return null;
+    parts.push(new Uint8Array(await r.arrayBuffer()));
+  }
+  const all = parts.length === 1 ? parts[0] : new Uint8Array(size);
+  if (parts.length > 1) { let o = 0; for (const p of parts) { all.set(p, o); o += p.length; } }
+  const v = JSON.parse(utf8.decode(all)) as unknown;
+  return Array.isArray(v) ? v : null;
+}
+
+/** The reader's files go (and a reader still at work stops). */
+export function nativeFree(id: number) {
+  void fetch(`/native/import/free?id=${id}`, { method: "POST", headers: HEAD }).catch(() => {});
 }

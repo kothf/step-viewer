@@ -5,7 +5,10 @@
 //!   POST /native/import?kind=step|iges|brep&lin=..&ang=..  body = the file, or header X-MC-Path = its
 //!        path (percent-encoded) → job id
 //!   POST /native/import/status?id → "run <stage>", "done <header JSON>" or "error <text>"
-//!   POST /native/import/read?id&at&len → that many bytes of the result's data from `at`
+//!   POST /native/import/read?id&at&len[&f=exact] → that many bytes of the result's data (or of the
+//!        exact values) from `at`
+//!   POST /native/import/exact?id → the exact faces, edges and volumes the reader works out after the
+//!        meshes: "run", "done <bytes>", "none" (a reader that does not make them) or "error <text>"
 //!   POST /native/import/free?id → the job's files go (a running reader is stopped)
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -16,6 +19,7 @@ use std::sync::{Arc, Mutex};
 
 struct Job {
     status: Mutex<String>,
+    exact: Mutex<String>,
     dir: PathBuf,
     child: Mutex<Option<Child>>,
 }
@@ -62,7 +66,7 @@ fn decode(s: &str) -> String {
 }
 
 /// Starts a read; the body (the file) is read here, before the reply.
-pub fn start(body: &mut dyn Read, path: Option<&str>, kind: &str, lin: &str, ang: &str) -> Result<u64, String> {
+pub fn start(body: &mut dyn Read, path: Option<&str>, size: Option<u64>, kind: &str, lin: &str, ang: &str) -> Result<u64, String> {
     let exe = reader().ok_or("E-IMP-NOREADER")?;
     let kind = match kind { "iges" | "brep" => kind, _ => "step" };
     let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).map(|v| v.to_string()).ok_or("E-IMP-ARGS");
@@ -71,7 +75,16 @@ pub fn start(body: &mut dyn Read, path: Option<&str>, kind: &str, lin: &str, ang
     let dir = std::env::temp_dir().join(format!("mobiuscad-import-{}-{id}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let input = match path {
-        Some(p) => PathBuf::from(decode(p)),
+        Some(p) => {
+            // the file the page read: refused (the page sends the bytes) when it is gone or its size changed
+            let f = PathBuf::from(decode(p));
+            let len = std::fs::metadata(&f).ok().filter(|m| m.is_file()).map(|m| m.len());
+            if len.is_none() || (size.is_some() && len != size) {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err("E-IMP-PATH".into());
+            }
+            f
+        }
         None => {
             let f = dir.join(format!("in.{kind}"));
             let mut w = std::fs::File::create(&f).map_err(|e| e.to_string())?;
@@ -89,7 +102,7 @@ pub fn start(body: &mut dyn Read, path: Option<&str>, kind: &str, lin: &str, ang
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let j = Arc::new(Job { status: Mutex::new("run start".into()), dir, child: Mutex::new(Some(child)) });
+    let j = Arc::new(Job { status: Mutex::new("run start".into()), exact: Mutex::new("run".into()), dir, child: Mutex::new(Some(child)) });
     JOBS.lock().unwrap().get_or_insert_with(HashMap::new).insert(id, j.clone());
     std::thread::spawn(move || watch(j, out));
     Ok(id)
@@ -101,14 +114,36 @@ fn watch(j: Arc<Job>, out: PathBuf) {
         let c = c.as_mut().unwrap();
         (c.stdout.take().unwrap(), c.stderr.take())
     };
+    // "meshes" = the meshes are written: the page may read them while the exact values are worked out.
+    let mut meshed = false;
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-        *j.status.lock().unwrap() = format!("run {line}");
+        if line == "meshes" {
+            if let Ok(h) = read_head(&out) {
+                meshed = true;
+                *j.status.lock().unwrap() = format!("done {h}");
+            }
+        } else if !meshed {
+            *j.status.lock().unwrap() = format!("run {line}");
+        }
     }
     let mut err = String::new();
     if let Some(mut e) = stderr {
         let _ = e.read_to_string(&mut err);
     }
     let code = j.child.lock().unwrap().as_mut().and_then(|c| c.wait().ok());
+    let exact = out.with_extension("exact");
+    let x = match code {
+        Some(c) if c.success() => match std::fs::metadata(&exact) {
+            Ok(m) => format!("done {}", m.len()),
+            Err(_) => "none".into(),
+        },
+        _ if !meshed => "none".into(),
+        _ => format!("error E-IMP-EXACT {}", err.trim()),
+    };
+    *j.exact.lock().unwrap() = x;
+    if meshed {
+        return;
+    }
     let s = match code {
         Some(c) if c.success() => match read_head(&out) {
             Ok(h) => format!("done {h}"),
@@ -145,9 +180,16 @@ pub fn status(id: Option<u64>) -> String {
     job(id).map_or("error E-IMP-GONE".into(), |j| j.status.lock().unwrap().clone())
 }
 
-pub fn read(id: Option<u64>, at: u64, len: u64) -> Result<Vec<u8>, String> {
+pub fn exact(id: Option<u64>) -> String {
+    job(id).map_or("error E-IMP-GONE".into(), |j| j.exact.lock().unwrap().clone())
+}
+
+pub fn read(id: Option<u64>, at: u64, len: u64, exact: bool) -> Result<Vec<u8>, String> {
     let j = job(id).ok_or("E-IMP-GONE")?;
-    let mut f = std::fs::File::open(j.dir.join("out.data")).map_err(|e| e.to_string())?;
+    if exact && !j.exact.lock().unwrap().starts_with("done ") {
+        return Err("E-IMP-NOEXACT".into());
+    }
+    let mut f = std::fs::File::open(j.dir.join(if exact { "out.exact" } else { "out.data" })).map_err(|e| e.to_string())?;
     f.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
     let mut v = Vec::new();
     v.try_reserve_exact(len as usize).map_err(|_| "E-IMP-MEMORY".to_string())?;

@@ -4,7 +4,7 @@ import FlowWorker from "./flow.worker?worker";
 import type { FlowReply } from "./flow.worker";
 import { threadsFor } from "../sim/client";
 
-export interface FlowBenchOptions { re?: number; nr?: number; len?: number; stretch?: number; iterations?: number; tol?: number; threads?: number }
+export interface FlowBenchOptions { re?: number; nr?: number; len?: number; stretch?: number; iterations?: number; tol?: number; threads?: number; /** No turbulence model (the desktop app solves it itself). */ laminar?: boolean; /** false = never in the desktop app. */ native?: boolean }
 
 /** Solves the turbulent pipe in a worker; resolves with the worker's messages (grid, every iteration, the end). */
 export function flowBench(o: FlowBenchOptions = {}, onMessage?: (m: FlowReply) => void): Promise<FlowReply[]> {
@@ -18,6 +18,6 @@ export function flowBench(o: FlowBenchOptions = {}, onMessage?: (m: FlowReply) =
     };
     w.onerror = e => { w.terminate(); reject(new Error(e.message)); };
     w.postMessage({ id: 0, type: "threads", n: o.threads ?? threadsFor(navigator.hardwareConcurrency || 1) });
-    w.postMessage({ id: 1, type: "pipe", re: o.re ?? 1e5, nr: o.nr ?? 16, len: o.len ?? 80, stretch: o.stretch ?? 1, iterations: o.iterations ?? 10, tol: o.tol ?? 1e-9 });
+    w.postMessage({ id: 1, type: "pipe", re: o.re ?? 1e5, nr: o.nr ?? 16, len: o.len ?? 80, stretch: o.stretch ?? 1, iterations: o.iterations ?? 10, tol: o.tol ?? 1e-9, laminar: o.laminar, native: o.native });
   });
 }

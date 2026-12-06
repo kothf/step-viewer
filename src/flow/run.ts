@@ -12,6 +12,7 @@ import type { FlowHeat, HeatBc } from "./energy";
 import { solveFlow, wallLoads, type FlowBc, type FlowProblem, type FlowResiduals, type FlowSettings, type RotatingFrame } from "./solve";
 import { reynolds, plateLoss, pressureLike, pulseFactor, pulsePeriod, type FlowPulse, type OpeningType } from "./study";
 import { TRANSIENT_FRAMES, TRANSIENT_FRAME_BYTES, START_SHARE } from "./tunnel";
+import { nativeJump, solveFlowAny } from "./native";
 
 export interface RunOpening {
   type: OpeningType; out?: boolean;
@@ -256,13 +257,13 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
       // the curve's mean slope holds the fan's cells while the flow is far off: past either end of the curve
       // (backflow, or more than the free flow early on) its own slope is flat or wild and the solve ran away
       const n = cv.length, mean = n > 1 ? Math.abs((cv[0][1] - cv[n - 1][1]) / (cv[n - 1][0] - cv[0][0] || 1)) : 0;
-      bc.push({ kind: "outlet", p: o.value - pRef, jump: q => -dir * fanRise(cv, dir * q), slope: mean, entry: "even" });
+      bc.push({ kind: "outlet", p: o.value - pRef, jump: nativeJump(q => -dir * fanRise(cv, dir * q), { fan: cv, dir }), slope: mean, entry: "even" });
       return;
     }
     if (o.type === "vent") {
       // the loss is taken from the fluid passing either way
       const K = o.loss ?? 0;
-      bc.push({ kind: "outlet", p: o.value - pRef, jump: q => K * 0.5 * rho * (q / a) * Math.abs(q / a), entry: "total" });
+      bc.push({ kind: "outlet", p: o.value - pRef, jump: nativeJump(q => K * 0.5 * rho * (q / a) * Math.abs(q / a), { vent: K, rho, a }), entry: "total" });
       return;
     }
     if (!(a > 0)) throw new Error("E-FL-NOFLUID");
@@ -322,7 +323,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   // (`calm` 1: the velocity relaxed to 0.3; 2: also first-order convection and a stronger hold): a shaft floating in a
   // tube a cell or two thick, or turning at a cell Reynolds number of thousands, ran away at 0.8 and settled at 0.3.
   let plain = !porous, away = false, calm = 0, wild = false;
-  const steady = () => solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous, ...rot?.pb }, {
+  const steady = () => solveFlowAny({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous, ...rot?.pb }, {
     // flow driven by buoyancy alone settled only with the velocity relaxed to 0.3 (an enclosure at Ra 1e6 flipped between
     // two states for ever at 0.5 and 0.8, whatever the temperature's relaxation)
     iterations: of, tol, alphaU: natural || calm ? NATURAL_ALPHA_U : 0.8, inertia: calm > 1 ? CALM_INERTIA : INERTIA, probe: false, ...(calm > 1 ? { blend: 0 } : {}), ...(plain && porous ? { porousPlain: true } : {}), ...inp.tune,

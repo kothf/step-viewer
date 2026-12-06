@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.866.0] - 2026-12-06
+
 ### Added
 
 - Flow analysis over assemblies: the air inside a case around a board (internal flow, fans, vents, From a thermal study) now works with an assembly open, each component tested on its own whether a point is inside it.
@@ -16,6 +18,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Thermal: a heatsink with dense fins in still air read about three times too cool. Each fin was cooled as a lone plate in open air, and each fin face radiated as if it saw open surroundings. Natural convection on an upright face now takes the gap across to the face in front of it (parallel-plate channel correlation for air), and radiation counts only the share that leaves the face's own body. A comb of 20 fins 2 mm apart now reads a rise of 47 K, where a hand estimate gives 39 K and the old treatment gave 15 K.
 - Flow: a fan blowing into a model against an outlet at 0 Pa ran away in the first iterations (the solver's hold on every cell took its speed from the openings' pressures, and the fan's rise was not counted, so it held nothing). The fan's rise at standstill now counts, and the fan's cells are held by the curve's mean slope while the flow is far off its operating point.
 - Flow: thin gaps of air (0.4 mm under a part standing on a board) split by the thin-wall cells left rows of cells holding a few per cent of air, and the solve ran away even at a fixed inflow. Such cells finer than the wall level are now left out under a fifth full. A board with a finned heatsink in a case with an 80 mm fan now settles at 25 m³/h and 10.8 Pa.
+
+## [1.865.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: turbulent flows (k-ω SST with its wall treatment), heat carried by the flow (walls at a temperature or giving off heat, wall items, temperatures from a thermal study) and buoyancy (natural convection in closed boxes) are now solved by the flow solver built into the app too, on every core and outside the browser's 4 GB memory. Its steps are the browser's, and against Chrome's solver the numbers agree to the last digit (checked on a turbulent pipe, a large turbulent pipe with the wall layer ties, a heated pipe, an air-filled box heated on one side and a pulsing heated turbulent pipe). In the desktop app's own browser engine the last digits can differ, since its exponential and logarithm round differently. The wind tunnel and flows in time still run in the browser for now.
+
+## [1.864.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: flow studies without a turbulence model or heat (laminar internal flow, with fans, grilles, porous bodies and turning zones) are solved by a flow solver built into the app instead of in WebAssembly, on every core and outside the browser's 4 GB memory. It runs the very same steps as the browser's solver and gives the same numbers to the last digit (checked on the lid-driven cavity at Re 100 and 1000, a pipe, a pulsing pipe, a fan with a grille, a porous plug and a turning zone). Turbulent flows, heat and the wind tunnel still run in the browser for now; they follow in the next releases.
+
+## [1.863.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: the native reader also works out the exact faces, edges, areas, volumes and mass properties of an opened STEP, IGES or BREP file, on every core, right after the meshes, so exact measurements no longer wait for the browser's OpenCASCADE to read the file again (that one now reads it only for exports and drawings). A 228 MB file with 4000 parts has exact values about 10 s after the picture; before, they never arrived. The values match the browser kernel's on the test files.
+- Desktop app: the reader is given the file's place on disk instead of a copy of its bytes, so it starts at once and the app needs several gigabytes less memory while a big file opens (a 228 MB file: about 5 GB at most instead of 7 to 9 GB).
+- Opening a file: its header details (name, author, part counts) are read about seven times faster (a 228 MB file: 13 s → 2 s).
 
 ## [1.862.0] - 2026-12-06
 
@@ -5975,7 +5997,11 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.862.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.866.0...HEAD
+[1.866.0]: https://github.com/kothf/step-viewer/compare/v1.865.0...v1.866.0
+[1.865.0]: https://github.com/kothf/step-viewer/compare/v1.864.0...v1.865.0
+[1.864.0]: https://github.com/kothf/step-viewer/compare/v1.863.0...v1.864.0
+[1.863.0]: https://github.com/kothf/step-viewer/compare/v1.862.0...v1.863.0
 [1.862.0]: https://github.com/kothf/step-viewer/compare/v1.861.0...v1.862.0
 [1.861.0]: https://github.com/kothf/step-viewer/compare/v1.860.0...v1.861.0
 [1.860.0]: https://github.com/kothf/step-viewer/compare/v1.859.0...v1.860.0

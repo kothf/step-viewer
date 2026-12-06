@@ -48,6 +48,8 @@ export interface ImportRequest {
   id?: number;
   /** Desktop app: read with the app's native reader when it answers (src/nativeImport.ts). */
   native?: boolean;
+  /** Desktop app: the file's path, so the native reader reads it there instead of being sent the bytes. */
+  path?: string;
 }
 
 const QUALITY = {
@@ -129,7 +131,7 @@ async function readNatively(r: ImportRequest): Promise<{ parts: PartData[]; tree
   post({ type: "progress", text: "Parsing and tessellating B-rep…", pct: 20 });
   let res: NativeRead;
   try {
-    res = await nativeRead(new Uint8Array(r.buffer), kind, q.linearDeflection, q.angularDeflection, s => {
+    res = await nativeRead(new Uint8Array(r.buffer), kind, q.linearDeflection, q.angularDeflection, r.path, s => {
       const m = /^mesh (\d+)/.exec(s);
       if (m) post({ type: "progress", text: "Parsing and tessellating B-rep…", pct: 30 + Math.min(9, Number(m[1]) / 100) });
     });
@@ -150,9 +152,12 @@ async function readNatively(r: ImportRequest): Promise<{ parts: PartData[]; tree
       parts.push(analyzeMesh(m as unknown as Parameters<typeof analyzeMesh>[0]));
     }
     lap("topology");
+    // the reader goes on with the exact values: the page asks for them by this job, then frees it
+    timing.nativeJob = res.id;
     return { parts, tree: convertTree(res.root as Parameters<typeof convertTree>[0]), timing };
-  } finally {
+  } catch (err) {
     res.free();
+    throw err;
   }
 }
 
