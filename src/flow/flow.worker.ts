@@ -6,7 +6,6 @@ import { pipeProblem } from "./cases";
 import { solveFlow } from "./solve";
 import { nativeFlows, solveFlowAny } from "./native";
 import { airSeeds, modelRegion, solidOf, wetTriangles } from "./region";
-import { MeshBody } from "../sim/body";
 import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
