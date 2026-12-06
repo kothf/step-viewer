@@ -12,6 +12,8 @@ export type FluidAt = (x: number, y: number, z: number) => boolean;
 
 /** Cells whose fluid share is below this are blocked (no unknowns). */
 export const MIN_SHARE = 0.02;
+/** Cells finer than the wall level, made by the thin-wall splitting, need at least this share of fluid. */
+export const THIN_MIN_SHARE = 0.2;
 /** A layer of cells an opening's plane leaves thinner than this share of their size is given to the cells behind it. */
 export const THIN_OPEN = 0.3;
 /** The least share of a face that counts as open. */
@@ -68,6 +70,12 @@ export interface MeshOptions {
   maxLevel?: number;
   /** Samples per direction for volume and face shares; default 8. */
   k?: number;
+  /**
+   * Thin walls: a cut cell whose fluid falls in two pieces or more (a sheet thinner than the cell runs through it)
+   * is split up to this many levels past `wallLevel`, and one still in pieces then has no unknowns, so the fluid of
+   * one side never reaches the other through it (a 2 mm case wall in 11 mm cells let the air out). Default 0 = off.
+   */
+  thin?: number;
 }
 
 export interface FlowMesh {
@@ -126,7 +134,8 @@ const key = (l: number, i: number, j: number, k: number) => (((l + 1) * M + i) *
 const PROBE_NEAR = 0.25, PROBE_OFF = 0.8;
 export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
   const two: [boolean, boolean, boolean] = [box.n[0] > 1, box.n[1] > 1, box.n[2] > 1];
-  const fluid = opt.fluid, kS = opt.k ?? 8, maxLevel = opt.maxLevel ?? opt.wallLevel ?? 0, wallLevel = Math.min(opt.wallLevel ?? 0, maxLevel);
+  const fluid = opt.fluid, kS = opt.k ?? 8, thinLevels = fluid ? opt.thin ?? 0 : 0;
+  const wallLevel0 = opt.wallLevel ?? 0, maxLevel = Math.max(opt.maxLevel ?? wallLevel0, thinLevels ? wallLevel0 + thinLevels : 0), wallLevel = Math.min(wallLevel0, maxLevel);
   const buffer = opt.buffer ?? 1;
   const sizeAt = (l: number, a: number) => two[a] ? box.h[a] / (1 << l) : box.h[a];
   const countAt = (l: number, a: number) => two[a] ? box.n[a] << l : 1;
@@ -158,6 +167,44 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     }
     return false;
   };
+  // Thin walls: is the cell's fluid in pieces? Samples on a 5 × 5 × 5 grid from face to face (a sliver of fluid
+  // along a face is what joins this cell to its neighbour), neighbours joined when the segment between them is
+  // fluid at its quarter points too (so a sheet down to a sixteenth of the cell parts them).
+  const TK = 5, parent = new Int32Array(TK * TK * TK), wet = new Uint8Array(TK * TK * TK);
+  const root = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const inPieces = (l: number, i: number, j: number, k: number) => {
+    centre(l, i, j, k, P);
+    const c0 = P[0], c1 = P[1], c2 = P[2], s0 = sizeAt(l, 0), s1 = sizeAt(l, 1), s2 = sizeAt(l, 2);
+    const n0 = two[0] ? TK : 1, n1 = two[1] ? TK : 1, n2 = two[2] ? TK : 1;
+    const px = (u: number, n: number, c: number, s: number) => n > 1 ? c + (0.001 + 0.998 * u / (n - 1) - 0.5) * s : c;
+    let count = 0;
+    for (let w = 0; w < n2; w++) for (let v = 0; v < n1; v++) for (let u = 0; u < n0; u++) {
+      const id = (w * TK + v) * TK + u;
+      parent[id] = id;
+      wet[id] = fluid!(px(u, n0, c0, s0), px(v, n1, c1, s1), px(w, n2, c2, s2)) ? 1 : 0;
+      count += wet[id];
+    }
+    if (count < 2) return false;
+    let pieces = count;
+    for (let w = 0; w < n2; w++) for (let v = 0; v < n1; v++) for (let u = 0; u < n0; u++) {
+      const id = (w * TK + v) * TK + u;
+      if (!wet[id]) continue;
+      for (let a = 0; a < 3; a++) {
+        const uu = u + (a === 0 ? 1 : 0), vv = v + (a === 1 ? 1 : 0), ww = w + (a === 2 ? 1 : 0);
+        if (uu >= n0 || vv >= n1 || ww >= n2) continue;
+        const jd = (ww * TK + vv) * TK + uu;
+        if (!wet[jd]) continue;
+        const ra = root(id), rb = root(jd);
+        if (ra === rb) continue;
+        const x0 = px(u, n0, c0, s0), y0 = px(v, n1, c1, s1), z0 = px(w, n2, c2, s2);
+        const x1 = px(uu, n0, c0, s0), y1 = px(vv, n1, c1, s1), z1 = px(ww, n2, c2, s2);
+        let open = true;
+        for (let q = 1; q < 4 && open; q++) { const t = q / 4; open = fluid!(x0 + t * (x1 - x0), y0 + t * (y1 - y0), z0 + t * (z1 - z0)); }
+        if (open) { parent[ra] = rb; pieces--; }
+      }
+    }
+    return pieces > 1;
+  };
   const split = (c: number) => {
     const l = L[c], i = I[c], j = J[c], k = K[c];
     tree.set(key(l, i, j, k), -1);
@@ -186,6 +233,7 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
       const l = L[c];
       if (l >= maxLevel) break;
       let want = l < wallLevel && mixedBox(l, I[c], J[c], K[c], buffer);
+      if (!want && thinLevels && l >= wallLevel && mixedBox(l, I[c], J[c], K[c], 0)) want = inPieces(l, I[c], J[c], K[c]);
       if (!want && opt.refine) { centre(l, I[c], J[c], K[c], P); want = opt.refine(P[0], P[1], P[2], sizeAt(l, 0), l); }
       if (!want) break;
       split(c);
@@ -256,7 +304,12 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     if (s) { cen[3 * c + e] = me / s; cen[3 * c + a1] = m1 / s; cen[3 * c + a2] = m2 / s; }
   }
   const blocked = new Uint8Array(N);
-  for (let c = 0; c < N; c++) if (share[c] < MIN_SHARE) blocked[c] = 1;
+  // cells split for a thin wall (finer than the wall level) are left out under THIN_MIN_SHARE: a sheet of fluid much
+  // thinner than them (a gap under a part on a board) made rows of slivers the solve ran away on
+  for (let c = 0; c < N; c++) if (share[c] < MIN_SHARE || (thinLevels && L[c] > wallLevel0 && share[c] < THIN_MIN_SHARE)) blocked[c] = 1;
+  // a cell still holding fluid of both sides of a thin wall at the last level is left out: it would join them
+  let thinCut = 0;
+  if (thinLevels) for (let c = 0; c < N; c++) if (mixed[c] && !blocked[c] && inPieces(L[c], I[c], J[c], K[c])) { blocked[c] = 1; thinCut++; }
   // A thin layer of cells under an opening (the opening's plane leaves them less than THIN_OPEN of their size)
   // has no unknowns either: fluid entering through such a layer never settled. Their pieces of the opening go
   // to the cells behind, as those of the cells above.

@@ -836,7 +836,11 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
         for i in 0..nb { uRef = jmax(uRef, hypot3(s.ub[3 * i], s.ub[3 * i + 1], s.ub[3 * i + 2])); }
         if uRef == 0.0 || uRef.is_nan() {
             let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-            for i in 0..nb { if s.kind[i] == 3 { lo = jmin(lo, s.pFix[i]); hi = jmax(hi, s.pFix[i]); } }
+            // a fan's rise at standstill counts (without it a fan against a 0 Pa outlet got no hold and ran away)
+            for i in 0..nb { if s.kind[i] == 3 {
+                let v = s.pFix[i] + bc[m.bpatch[i] as usize].jump.as_ref().map_or(0.0, |j| j.at(0.0));
+                lo = jmin(lo, v); hi = jmax(hi, v);
+            } }
             if hi > lo { uRef = (2.0 * (hi - lo) / rho).sqrt(); }
         }
         let all = set.inertia;

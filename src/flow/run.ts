@@ -44,6 +44,9 @@ export { plateLoss };
 export interface FlowRunInput {
   /** The model: triangles and box in mm. */
   tris: Float64Array; lo: readonly number[]; hi: readonly number[];
+  /** Each body's own triangles (mm) when the model is several bodies that may touch or overlap (an assembly): a
+   * point is solid when any of them holds it. */
+  parts?: readonly Float64Array[];
   /** One lid per opening, in the openings' order. */
   lids: readonly LidLoop[];
   /** Points (mm) in the air of a closed enclosure: the region they reach, with no openings at all (FR-FHT-003). */
@@ -223,14 +226,15 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   // a rotor counts like an opening of its own diameter: the flow it drives is about its size
   const rotorD = (inp.rotors ?? []).map(r => 2 * rotorReach(r).rmax).filter(x => x > 0);
   const across = Math.min(inp.lids.length ? 2 * Math.min(...inp.lids.map(l => l.r)) : Math.min(...ext) / 2, ...rotorD);
-  // the desktop app holds the grid and the solve outside the page (no rotors: their spin term is not native yet), so
-  // its cap comes from the machine's memory, and the floor on the cell size falls with it
-  const held = !inp.rotors?.length && nativeOn();
+  // the desktop app holds the grid and the solve outside the page (no rotors: their spin term is not native yet; no
+  // assemblies: their thin walls are split in the page's grid builder), so its cap comes from the machine's memory,
+  // and the floor on the cell size falls with it
+  const held = !inp.rotors?.length && (inp.parts?.length ?? 0) <= 1 && nativeOn();
   const cap = inp.maxCells ?? (held ? Math.max(MAX_CELLS, Math.floor(nativeBudget(0) / NATIVE_CELL_BYTES)) : MAX_CELLS);
   let h = Math.max(across / cells, span / (inp.floor ?? 400 * Math.max(1, cap / MAX_CELLS))) * mm;
   const seeds = inp.seeds;
   const porousTris = inp.porous?.length ? inp.porous.map(p => p.tris) : undefined;
-  const region = () => modelRegionAny(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, ...(held ? { lite: inp.liteOver ?? LITE_OVER, keep: true } : {}) });
+  const region = () => modelRegionAny(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts, ...(held ? { lite: inp.liteOver ?? LITE_OVER, keep: true } : {}) });
   let rg = region();
   // a wall thinner than the cells of a coarse level lets the fluid through on the grid: smaller cells until it holds
   for (let k = 0; k < 3 && rg.leak; k++) {
@@ -263,7 +267,10 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     if (o.type === "fan") {
       // the fan adds its pressure rise to the fluid it moves: blowing in raises the opening's pressure, drawing out lowers it
       const cv = o.curve ?? [], dir = o.out ? 1 : -1;
-      bc.push({ kind: "outlet", p: o.value - pRef, jump: nativeJump(q => -dir * fanRise(cv, dir * q), { fan: cv, dir }), entry: "even" });
+      // the curve's mean slope holds the fan's cells while the flow is far off: past either end of the curve
+      // (backflow, or more than the free flow early on) its own slope is flat or wild and the solve ran away
+      const n = cv.length, mean = n > 1 ? Math.abs((cv[0][1] - cv[n - 1][1]) / (cv[n - 1][0] - cv[0][0] || 1)) : 0;
+      bc.push({ kind: "outlet", p: o.value - pRef, jump: nativeJump(q => -dir * fanRise(cv, dir * q), { fan: cv, dir }), slope: mean, entry: "even" });
       return;
     }
     if (o.type === "vent") {
@@ -333,7 +340,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     // flow driven by buoyancy alone settled only with the velocity relaxed to 0.3 (an enclosure at Ra 1e6 flipped between
     // two states for ever at 0.5 and 0.8, whatever the temperature's relaxation)
     iterations: of, tol, alphaU: natural || calm ? NATURAL_ALPHA_U : 0.8, inertia: calm > 1 ? CALM_INERTIA : INERTIA, probe: false, ...(calm > 1 ? { blend: 0 } : {}), ...(plain && porous ? { porousPlain: true } : {}), ...inp.tune,
-    onIteration: (it, r) => {
+    onIteration: (it, r, now) => {
       const w = worst(r);
       history.push(w);
       if (it < 3) first = Math.max(first, w);

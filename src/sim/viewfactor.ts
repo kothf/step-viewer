@@ -28,7 +28,8 @@ function bvhOf(tris: Float64Array): Bvh {
   const nt = tris.length / 9, order = Int32Array.from({ length: nt }, (_, i) => i);
   const cen = new Float64Array(3 * nt);
   for (let t = 0; t < nt; t++) for (let a = 0; a < 3; a++) cen[3 * t + a] = (tris[9 * t + a] + tris[9 * t + 3 + a] + tris[9 * t + 6 + a]) / 3;
-  const cap = Math.max(1, 2 * Math.ceil(nt / LEAF) + 1);
+  // median splits leave leaves of 3 or more down to 2 triangles: up to nt / 2 leaves, nt nodes in all
+  const cap = Math.max(1, 2 * nt + 1);
   const box = new Float64Array(6 * cap), first = new Int32Array(cap), count = new Int32Array(cap);
   let nodes = 0;
   const make = (lo: number, hi: number): number => {
@@ -200,4 +201,67 @@ export function viewFactor(a: ArrayLike<number>, b: ArrayLike<number>, all?: Arr
 export function exchangeResistance(ea: number, eb: number, aa: number, ab: number, fab: number): number {
   if (!(ea > 0) || !(eb > 0) || !(aa > 0) || !(ab > 0) || !(fab > 0)) return Infinity;
   return (1 - ea) / (ea * aa) + 1 / (aa * fab) + (1 - eb) / (eb * ab);
+}
+
+/** What a face sees around it: `gap` = mm across to a face turned towards it straight ahead (0 = none), `sky` = the share of its radiation that does not land on its own body. */
+export interface FaceView { gap: Float64Array; sky: Float64Array }
+
+/**
+ * For each face in `faces` (indices into `faceOf`, one per triangle of `all`): rays from points spread over it by area.
+ * Along the outward normal: the distance to the first face met front on (antiparallel within 45°), the median when at
+ * least half the rays meet one (fins across a narrow gap), else 0. By the cosine law: the share of rays that leave
+ * the model or land on another body (`owner` per triangle): what lands on the face's own body, which is at about its
+ * temperature, carries no heat away. Deterministic.
+ */
+export function faceViews(all: Float64Array, faceOf: ArrayLike<number>, owner: ArrayLike<number>, faces: number[], rays = 192, gapRays = 24): FaceView {
+  const nt = all.length / 9, B = bvhOf(all), sn = triNormals(all), area = triNormals(all, true);
+  const of = new Map<number, number[]>();
+  faces.forEach(f => of.set(f, []));
+  for (let t = 0; t < nt; t++) of.get(faceOf[t])?.push(t);
+  const gap = new Float64Array(faces.length), sky = new Float64Array(faces.length).fill(1);
+  const hit = new Float64Array(1), stack = new Int32Array(128), r = rng(7), size = Math.cbrt(Math.max(1e-9, Math.abs(boxVolume(B)))) || 1, eps = 1e-6 * size;
+  faces.forEach((f, k) => {
+    const ts = of.get(f)!;
+    if (!ts.length) return;
+    const cum = new Float64Array(ts.length);
+    let s = 0;
+    ts.forEach((t, i) => { s += area[t]; cum[i] = s; });
+    if (!(s > 0)) return;
+    const pointOn = () => {
+      const pick = r() * s;
+      let lo = 0, hi = ts.length - 1;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < pick) lo = m + 1; else hi = m; }
+      const t = ts[lo], q = 9 * t;
+      let a = r(), b = r();
+      if (a + b > 1) { a = 1 - a; b = 1 - b; }
+      return [t, all[q] + a * (all[q + 3] - all[q]) + b * (all[q + 6] - all[q]), all[q + 1] + a * (all[q + 4] - all[q + 1]) + b * (all[q + 7] - all[q + 1]),
+        all[q + 2] + a * (all[q + 5] - all[q + 2]) + b * (all[q + 8] - all[q + 2])];
+    };
+    const ds: number[] = [];
+    for (let j = 0; j < gapRays; j++) {
+      const [t, px, py, pz] = pointOn(), nx = sn[3 * t], ny = sn[3 * t + 1], nz = sn[3 * t + 2];
+      const i = nearest(B, px + eps * nx, py + eps * ny, pz + eps * nz, nx, ny, nz, eps, hit, stack);
+      if (i >= 0 && nx * sn[3 * i] + ny * sn[3 * i + 1] + nz * sn[3 * i + 2] < -Math.SQRT1_2) ds.push(hit[0] + eps);
+    }
+    if (ds.length * 2 >= gapRays) { ds.sort((a, b) => a - b); gap[k] = ds[ds.length >> 1]; }
+    let own = 0;
+    for (let j = 0; j < rays; j++) {
+      const [t, px, py, pz] = pointOn(), nx = sn[3 * t], ny = sn[3 * t + 1], nz = sn[3 * t + 2];
+      const ux0 = Math.abs(nx) < 0.9 ? 1 : 0, uy0 = ux0 ? 0 : 1;
+      let ux = -nz * uy0, uy = nz * ux0, uz = nx * uy0 - ny * ux0;
+      const ul = Math.hypot(ux, uy, uz); ux /= ul; uy /= ul; uz /= ul;
+      const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+      const r2 = r(), phi = 2 * Math.PI * r(), sr = Math.sqrt(r2), cz = Math.sqrt(1 - r2), cu = sr * Math.cos(phi), cv = sr * Math.sin(phi);
+      const dx = cu * ux + cv * vx + cz * nx, dy = cu * uy + cv * vy + cz * ny, dz = cu * uz + cv * vz + cz * nz;
+      const i = nearest(B, px + eps * nx, py + eps * ny, pz + eps * nz, dx, dy, dz, eps, hit, stack);
+      if (i >= 0 && owner[i] === owner[t]) own++;
+    }
+    sky[k] = 1 - own / rays;
+  });
+  return { gap, sky };
+}
+
+function boxVolume(B: Bvh): number {
+  if (!B.nodes) return 0;
+  return (B.box[3] - B.box[0]) * (B.box[4] - B.box[1]) * (B.box[5] - B.box[2]);
 }

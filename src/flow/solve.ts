@@ -434,9 +434,13 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     for (let c = 0; c < nc; c++) uRef = Math.max(uRef, Math.hypot(U[0][c], U[1][c], U[2][c]));
     for (let i = 0; i < nb; i++) uRef = Math.max(uRef, Math.hypot(ub[3 * i], ub[3 * i + 1], ub[3 * i + 2]));
     if (!uRef) {
-      // nothing moves yet and no speed is given: the speed the pressure openings' difference can drive
+      // nothing moves yet and no speed is given: the speed the pressure openings' difference can drive, a fan's rise at
+      // standstill counted (without it a fan blowing against a 0 Pa outlet got no hold at all and ran away)
       let lo = Infinity, hi = -Infinity;
-      for (let i = 0; i < nb; i++) if (kind[i] === 3) { lo = Math.min(lo, pFix[i]); hi = Math.max(hi, pFix[i]); }
+      for (let i = 0; i < nb; i++) if (kind[i] === 3) {
+        const o = bc[m.bpatch[i]] as { jump?: (q: number) => number }, v = pFix[i] + (o.jump ? o.jump(0) : 0);
+        lo = Math.min(lo, v); hi = Math.max(hi, v);
+      }
       if (hi > lo) uRef = Math.sqrt(2 * (hi - lo) / rho);
     }
     // `inertia`: every cell gets such a term (a flow driven by pressures alone has nothing else that holds its speed

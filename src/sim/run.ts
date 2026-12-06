@@ -10,7 +10,7 @@ import { gridTrianglePoints } from "./quad";
 import { DEFAULT_AMBIENT, DEFAULT_REF, keepsSplit, enclosureFactor, fanSpeed, GRAVITY, MAX_REFINE, PACKAGE_MIN_POWER, compOf, isThermalType, type Study, type StudyEdge, type StudyPoint } from "./types";
 import { contactPatch, facingPatch, intoPatch, nearPatch } from "../thermal/study";
 import { airMean, forcedH, keepBuild, kmapMean, ktFactor, solveThermal, takeBuild, thermalMemory, transientThermal, type SinkFlow, type ThermalContact, type ThermalLink, type ThermalSink, type ThermalSource, type ThermalExchange, type ExchangeFlow, type KMap } from "./thermal";
-import { viewFactor } from "./viewfactor";
+import { viewFactor, faceViews, type FaceView } from "./viewfactor";
 import { progress, progressPass } from "./progress";
 
 /** The body for the solver: the kernel's triangles with each one's face, and the face names. */
@@ -644,6 +644,25 @@ export function faceSizes(b: SimBody, idx: number[], down: ArrayLike<number>): {
 }
 
 /**
+ * What each face of `b` sees around it (`viewfactor.ts` `faceViews`, one entry per face index of `faceOf`): the gap
+ * across to a face turned towards it and the share of its radiation that leaves its own body. Kept for the last
+ * surface asked (a study solves the same body pass after pass).
+ */
+let viewsKept: { key: number; n: number; v: FaceView } | null = null;
+export function surfaceViews(b: SimBody): FaceView {
+  const key = hashOf(b.tris), n = b.tris.length;
+  if (viewsKept && viewsKept.key === key && viewsKept.n === n) return viewsKept.v;
+  const face = faceOf(b), comps = new Map<string, number>(), own = b.names.map(nm => { const c = compOf(nm); if (!comps.has(c)) comps.set(c, comps.size); return comps.get(c)!; });
+  const owner = Int32Array.from(face, f => own[f] ?? 0);
+  let top = -1;
+  for (const f of face) if (f > top) top = f;
+  const all = b.tris instanceof Float64Array ? b.tris : Float64Array.from(b.tris);
+  const v = faceViews(all, face, owner, Array.from({ length: top + 1 }, (_, i) => i));
+  viewsKept = { key, n, v };
+  return v;
+}
+
+/**
  * Forced air film coefficients per triangle of `idx` (FR-TBC-005), W/(mm²·K): each face's length is its extent along
  * the flow `dir`; a face standing square to the flow (extent under a fifth of √area) takes √area instead.
  */
@@ -758,7 +777,8 @@ export function thermalSetup(st: Study, b: SimBody, regions?: string[], bodies?:
         continue;
       }
       if (s.natural) {
-        out.sinks.push({ tris, natural: { factor, down, ...faceSizes(b, idx, down) }, ambient: s.ambient ?? amb, ...free });
+        const fv = surfaceViews(b), face = faceOf(b);
+        out.sinks.push({ tris, natural: { factor, down, ...faceSizes(b, idx, down), gap: Float64Array.from(idx, t => fv.gap[face[t]]) }, ambient: s.ambient ?? amb, ...free });
         out.sinkRow?.push(out.sinkIds.length);
         out.sinkIds.push(s.id);
         continue;
@@ -785,7 +805,14 @@ export function thermalSetup(st: Study, b: SimBody, regions?: string[], bodies?:
       // all open surfaces: a body whose material has its own emissivity radiates by it, the others by the item's
       if (open && regions && bodies && emisOf === undefined) emisOf = ownEmis(b, regions, bodies);
       const groups = new Map<number, number[]>();
-      if (open && emisOf) for (const t of idx) { const e = Number.isNaN(emisOf[t]) ? s.emis! : emisOf[t]; let g = groups.get(e); if (!g) groups.set(e, g = []); g.push(t); }
+      // what a face sends onto its own body (between fins, into a bore) comes back at about its temperature: only
+      // the share that leaves the body counts (in steps of 0.05, so faces share sinks)
+      const fv = surfaceViews(b), face = faceOf(b);
+      for (const t of idx) {
+        const e0 = open && emisOf && !Number.isNaN(emisOf[t]) ? emisOf[t] : s.emis!, sky = Math.max(0.05, Math.round(fv.sky[face[t]] * 20) / 20);
+        const e = sky >= 1 ? e0 : e0 * sky;
+        let g = groups.get(e); if (!g) groups.set(e, g = []); g.push(t);
+      }
       if (groups.size > 1 || (groups.size === 1 && !groups.has(s.emis!))) {
         out.sinkRow ??= out.sinks.map((_x, i) => i);
         for (const [e, g] of groups) { out.sinks.push({ tris: gather(g), emissivity: e, ambient: s.ambient ?? amb, ...free }); out.sinkRow.push(out.sinkIds.length); }
@@ -1506,7 +1533,7 @@ export function reuseKey(inp: RunInput, h: number): string {
     hashOf(inp.body.tris), inp.body.lo, inp.body.hi, h, inp.memory ?? null, T.k, T.ks ?? null, T.k3s ?? null, T.k3 ?? null, T.kt ?? null, T.kts ?? null, T.gap ?? null, T.airSpan ?? null, T.links ?? null,
     (T.kmaps ?? []).map(m => (m ? [m.axis, m.ua, m.va, m.u0, m.v0, m.cell, m.nu, m.nv, hashOf(m.along), hashOf(m.through)] : null)),
     (inp.regions ?? []).map(r => hashOf(r.tris)),
-    T.setup.sinks.map(s => [hashOf(s.tris), s.temp !== undefined ? "t" : "f", s.temp !== undefined ? 0 : s.h ?? 0, s.emissivity ?? 0, !!s.free, s.natural ? 1 : 0, s.forced ? hashOf(s.forced.h) : 0, s.forced?.amb ? hashOf(s.forced.amb) : 0]),
+    T.setup.sinks.map(s => [hashOf(s.tris), s.temp !== undefined ? "t" : "f", s.temp !== undefined ? 0 : s.h ?? 0, s.emissivity ?? 0, !!s.free, s.natural ? hashOf(s.natural.gap) + 1 : 0, s.forced ? hashOf(s.forced.h) : 0, s.forced?.amb ? hashOf(s.forced.amb) : 0]),
     (T.setup.exchanges ?? []).length,
   ]);
 }
