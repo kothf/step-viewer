@@ -102,6 +102,8 @@ export type { ModelEdge };
 const SNAP_PX = 9;
 /** Pixels within which the cursor lines up with a point's x or y (FR-SK-042). */
 const ALIGN_PX = 6;
+/** A dragged dimension value snaps to its default place by the arrows within this many pixels. */
+const TEXT_SNAP_PX = 10;
 const HV_TOL = (3 * Math.PI) / 180;
 
 type Hit = { id: string; kind: "point" | "line" | "circle" | "arc" | "ellipse" | "spline" | "origin" | "dim" | "rel"; d: number };
@@ -2039,7 +2041,7 @@ export class SketchEditor {
   private placeDimDraft(p: V2) {
     const dim = this.dimDraft.dim!;
     dim.pos = p;
-    if (this.dimDraft.lock) { dim.val.v = measureDim(this.sk, dim); return; }
+    if (this.dimDraft.lock) { dim.pos = this.textSpot(dim, p); dim.val.v = measureDim(this.sk, dim); return; }
     this.diaSide(dim, p);
     const pts = this.dimPoints(dim);
     if ((dim.t === "distance" || dim.t === "hdistance" || dim.t === "vdistance") && pts) {
@@ -2062,6 +2064,8 @@ export class SketchEditor {
         dim.flip = [dot2(w, u) < 0, dot2(w, v) < 0];
       }
     }
+    // The cursor picks the type and how far out the line runs; the value sits by the arrows (centred).
+    dim.pos = this.textSpot(dim, p);
     dim.val.v = measureDim(this.sk, dim);
   }
 
@@ -4834,6 +4838,39 @@ export class SketchEditor {
     return { a, b, dir, fa: [a[0] + nrm[0] * off(a), a[1] + nrm[1] * off(a)], fb: [b[0] + nrm[0] * off(b), b[1] + nrm[1] * off(b)] };
   }
 
+  /**
+   * Half the length of a dimension's value box along the dimension line, in sketch units at p (the box as drawn,
+   * else about 12 × 9 px): how far the text's centre sits past an arrow when it is outside.
+   */
+  private textHalfAlong(dm: SkDim, u: V2, p: V2): number {
+    const el = this.labels.get(dm.id);
+    const w = el?.offsetWidth || 24, h = el?.offsetHeight || 18;
+    const ax = Math.abs(u[0]), ay = Math.abs(u[1]);
+    const half = Math.min(ax > 1e-9 ? w / 2 / ax : Infinity, ay > 1e-9 ? h / 2 / ay : Infinity);
+    return this.px(p) * (isFinite(half) ? half : w / 2);
+  }
+
+  /**
+   * The default place of a linear dimension's value for a cursor at p (a CAD app's): on the dimension line through
+   * p, centred between the extension lines; when the arrows are outside, just past the arrow on the cursor's side.
+   * Other kinds, ordinates and dimensions with no points keep p.
+   */
+  textSpot(dm: SkDim, p: V2): V2 {
+    if (dm.t === "radius" || dm.t === "diameter" || dm.t === "angle" || dm.t === "arclen" || dm.ord) return p;
+    const keep = dm.pos;
+    dm.pos = p;
+    try {
+      const g = this.linearEnds(dm);
+      if (!g) return p;
+      const len = Math.hypot(g.fb[0] - g.fa[0], g.fb[1] - g.fa[1]);
+      const u: V2 = len > 1e-12 ? [(g.fb[0] - g.fa[0]) / len, (g.fb[1] - g.fa[1]) / len] : g.dir;
+      if (this.arrowsOf(dm) === "in") return [(g.fa[0] + g.fb[0]) / 2, (g.fa[1] + g.fb[1]) / 2];
+      const s = dot2(sub2(p, g.fa), u), end = s < len / 2 ? g.fa : g.fb, side = s < len / 2 ? -1 : 1;
+      const k = side * (2.2 * this.arrowLen(end) + this.textHalfAlong(dm, u, end) + this.px(end) * 3);
+      return [end[0] + u[0] * k, end[1] + u[1] * k];
+    } finally { dm.pos = keep; }
+  }
+
   /** Where the arrow flip dot of a selected dimension sits: the first end of a linear one, the far rim of a diameter. */
   private arrowDotAt(dm: SkDim): V2 | null {
     if (dm.t === "diameter") {
@@ -4918,11 +4955,17 @@ export class SketchEditor {
     // Arrowheads at the ends (FR-SK-068): inside pointing out at the extension lines, or outside pointing in with tails.
     const len = Math.hypot(fb[0] - fa[0], fb[1] - fa[1]);
     const u: V2 = len > 1e-12 ? [(fb[0] - fa[0]) / len, (fb[1] - fa[1]) / len] : dir;
-    if (this.arrowsOf(dm) === "in") { arrow(fa, [-u[0], -u[1]]); arrow(fb, u); }
-    else {
+    // The value is beyond an end when s < 0 or s > len: the line runs on from that end to it (under its box).
+    const s = dot2(sub2(pos, fa), u);
+    if (this.arrowsOf(dm) === "in") {
+      arrow(fa, [-u[0], -u[1]]); arrow(fb, u);
+      if (s < 0) line([fa[0] + u[0] * s, fa[1] + u[1] * s], fa);
+      else if (s > len) line(fb, [fa[0] + u[0] * s, fa[1] + u[1] * s]);
+    } else {
       const T = 2.2 * this.arrowLen(fa);
       arrow(fa, u); arrow(fb, [-u[0], -u[1]]);
-      line([fa[0] - u[0] * T, fa[1] - u[1] * T], fa); line(fb, [fb[0] + u[0] * T, fb[1] + u[1] * T]);
+      const ta = Math.max(T, -s), tb = Math.max(T, s - len);
+      line([fa[0] - u[0] * ta, fa[1] - u[1] * ta], fa); line(fb, [fb[0] + u[0] * tb, fb[1] + u[1] * tb]);
     }
   }
 
@@ -5047,7 +5090,11 @@ export class SketchEditor {
       if (!p || !dm) return;
       // Ordinate values stay on their row's line; the row moves sideways.
       if (dm.ord && dm.pos) dm.pos = dm.t === "hdistance" ? [dm.pos[0], p[1]] : [p[0], dm.pos[1]];
-      else dm.pos = p;
+      else {
+        // Free along the line (the line runs on to the text), but it snaps back to its default place when near it.
+        const home = this.textSpot(dm, p);
+        dm.pos = Math.hypot(home[0] - p[0], home[1] - p[1]) < this.px(p) * TEXT_SNAP_PX ? home : p;
+      }
       this.render();
     };
     const up = (ev: PointerEvent) => {
