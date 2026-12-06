@@ -1178,7 +1178,11 @@ export class ModelController {
     if (own) { f.axis = own.id; return; }
     const lone = this.doc.features.slice(0, before).filter((g): g is SketchFeature => g.type === "sketch" && !g.suppressed && g.id !== sk.id && !!loneLine(g)).at(-1);
     if (lone) { f.axisRef = { sk: { sketch: lone.id, ent: loneLine(lone)! } }; return; }
-    f.axis = (lines.find(l => !l.ref) ?? lines[0])?.id ?? "";
+    // Else a line lying on the sketch's own X or Y axis (a half profile drawn on the axis), else the first line.
+    const P = (id: string) => sk.ents.find(e => e.id === id) as { x: number; y: number } | undefined;
+    const tol = 1e-6 * Math.max(1, ...sk.ents.map(e => e.t === "point" ? Math.max(Math.abs(e.x), Math.abs(e.y)) : 0));
+    const onAxis = lines.find(l => { const a = P(l.a), b = P(l.b); return !l.ref && !!a && !!b && ((Math.abs(a.y) < tol && Math.abs(b.y) < tol) || (Math.abs(a.x) < tol && Math.abs(b.x) < tol)); });
+    f.axis = (onAxis ?? lines.find(l => !l.ref) ?? lines[0])?.id ?? "";
   }
 
   /** The Axis list of a revolve: lines of its sketch, lines of the sketches before it, reference and standard axes. */
@@ -11393,7 +11397,8 @@ const sketchOpenOk = (s: SketchFeature) => { const p = sketchPath(s); return !p.
 /** A sketch with no closed region whose curves (less the revolve axis) make one open chain: a thin wall's profile. */
 const openProfile = (s: SketchFeature, axis?: string) => {
   const skip = axis ? new Set([axis]) : undefined;
-  if (!sketchProfile(s, skip).error) return false;
+  // A revolve keeps a line on the axis when the profile only closes with it (kernel axSkip): closed, no thin wall.
+  if (!sketchProfile(s, skip).error || (axis && !sketchProfile(s).error)) return false;
   const own = axis ? { ...s, ents: s.ents.filter(e => e.id !== axis) } : s;
   return sketchOpenOk(own);
 };
