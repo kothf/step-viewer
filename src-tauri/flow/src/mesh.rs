@@ -48,8 +48,9 @@ pub struct MeshOpts<'a> {
     pub refine: Option<&'a (dyn Fn(f64, f64, f64, f64, i64) -> bool + Sync)>,
     pub max_level: i64,
     pub k: usize,
-    /// `fluid` = not inside `solid` (coordinates / 1e-3) and `rest`: lines along the body's ray then count its crossings once.
-    pub solid: Option<&'a Body>,
+    /// `fluid` = not inside `solid` (coordinates / 1e-3) and `rest`: lines along a body's ray then count its crossings
+    /// once. One body per ray axis (`Body::along`), so lines along any axis take that path.
+    pub solid: [Option<&'a Body>; 3],
     pub rest: Option<FluidFn<'a>>,
 }
 
@@ -72,7 +73,7 @@ struct Tree { l: Vec<i64>, i: Vec<i64>, j: Vec<i64>, k: Vec<i64>, map: HashMap<i
 fn line_share(opt: &MeshOpts, at: &[f64; 3], e: usize, lo: f64, len: f64, ks: usize) -> (f64, f64) {
     let fluid = opt.fluid;
     let mut q = *at;
-    let col = match (opt.solid, opt.rest) { (Some(b), Some(_)) if b.ray() == e => Some((b, b.crossings(q[0] / 1e-3, q[1] / 1e-3, q[2] / 1e-3))), _ => None };
+    let col = match (opt.solid[e], opt.rest) { (Some(b), Some(_)) if b.ray() == e => Some((b, b.crossings(q[0] / 1e-3, q[1] / 1e-3, q[2] / 1e-3))), _ => None };
     let mut on = |t: f64| {
         q[e] = lo + t * len;
         match &col {
@@ -724,6 +725,8 @@ pub fn seed_point(body: &Body, p: &[f64], h: f64) -> [f64; 3] {
 pub fn model_region(tris: &[f64], lo: [f64; 3], hi: [f64; 3], lids: &[LidLoop], h: f64, wall_level: i64, k: usize, seeds: &[Vec<f64>], porous: &[Vec<f64>]) -> Region {
     let mm = 1e-3;
     let body = Body::new(tris);
+    // the same body casting along the other axes, for lines of points along them
+    let others: Vec<Option<Body>> = (0..3).map(|a| if a == body.ray() || hi[a] <= lo[a] { None } else { Some(Body::along(tris, a)) }).collect();
     let pbs: Vec<Body> = porous.iter().map(|t| Body::new(t)).collect();
     let solid = |x: f64, y: f64, z: f64| body.inside(x / mm, y / mm, z / mm);
     let on: Vec<LidTest> = lids.iter().map(|l| LidTest::new(l.o, l.n, &l.pts, 1e-6 * l.r)).collect();
@@ -760,7 +763,7 @@ pub fn model_region(tris: &[f64], lo: [f64; 3], hi: [f64; 3], lids: &[LidLoop], 
     let opts = MeshOpts {
         openings, region: true, seeds: seeds_m, fluid: &fluid, wall_level: wl, buffer: 1.0,
         refine: if pbs.is_empty() { None } else { Some(&refine) },
-        max_level: if pbs.is_empty() { wl } else { wl.max(1) }, k, solid: Some(&body), rest: Some(&rest),
+        max_level: if pbs.is_empty() { wl } else { wl.max(1) }, k, solid: [0, 1, 2].map(|a| if a == body.ray() { Some(&body) } else { others[a].as_ref() }), rest: Some(&rest),
     };
     if std::env::var_os("MC_MESH_LOG").is_some() { eprintln!("  body ray along axis {}, {} triangles", body.ray(), tris.len() / 9); }
     let built = build_mesh(MeshBox { n, h: [h, h, h], o: org }, &opts);

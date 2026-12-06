@@ -2,10 +2,10 @@
 // is a grid of speeds and pressures sampled from the cells; a streamline is a path that follows the velocity from a
 // seed point. Pure: the worker calls it on the solution it keeps, the tests on small cases.
 import { cellAt, type FlowMesh } from "./mesh";
-import { gradient } from "./solve";
+import { gradient, type PlotPre } from "./solve";
 
 /** The fields of a finished solve on their grid (SI units). */
-export interface FlowSolution { mesh: FlowMesh; /** Turbulent viscosity and turbulence energy, when the flow is turbulent. */ mut?: Float64Array; k?: Float64Array; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Temperature per cell (heat in the flow). */ t?: Float64Array; /** Per cell, at its wall: heat into the fluid W/m² and the wall's temperature °C (NaN = none), and the inlet temperature: for films (FR-FCPL-001). */ wq?: Float64Array; wt?: Float64Array; t0?: number; /** The model was turned to solve it (a wind tunnel at an angle): solver point = c + r · (model point − c), r row-major 3 × 3, c in m. Every sample here takes and gives model axes. */ turn?: FlowTurn; /** A run stepped in time: the flow at these times, s (Float32 per cell). */ frames?: { t: number[]; u: Float32Array[]; v: Float32Array[]; w: Float32Array[]; p: Float32Array[] } }
+export interface FlowSolution { mesh: FlowMesh; /** Turbulent viscosity and turbulence energy, when the flow is turbulent. */ mut?: Float64Array; k?: Float64Array; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Temperature per cell (heat in the flow). */ t?: Float64Array; /** Per cell, at its wall: heat into the fluid W/m² and the wall's temperature °C (NaN = none), and the inlet temperature: for films (FR-FCPL-001). */ wq?: Float64Array; wt?: Float64Array; t0?: number; /** The model was turned to solve it (a wind tunnel at an angle): solver point = c + r · (model point − c), r row-major 3 × 3, c in m. Every sample here takes and gives model axes. */ turn?: FlowTurn; /** Gradients and limits made by the desktop app (a grid it holds: no faces here). */ plots?: PlotPre; /** A run stepped in time: the flow at these times, s (Float32 per cell). */ frames?: { t: number[]; u: Float32Array[]; v: Float32Array[]; w: Float32Array[]; p: Float32Array[] } }
 
 /** A turn from model axes into the solver's (a rotation about `c`). */
 export interface FlowTurn { r: readonly number[]; c: readonly number[] }
@@ -35,7 +35,8 @@ export function modelBox(f: FlowField): { lo: [number, number, number]; hi: [num
 }
 
 /** A solution with the cell gradients its samples use. */
-export interface FlowField extends FlowSolution { g: [Float64Array, Float64Array, Float64Array, Float64Array]; /** Lowest and highest of each field over a cell and its neighbours (8 per cell): a sample never leaves them. */ lim: Float64Array; top: number; pmin: number; pmax: number; /** With temperatures: their gradient and range. */ gt?: Float64Array; tmin?: number; tmax?: number; box: { lo: [number, number, number]; hi: [number, number, number] } }
+type Nums = Float64Array | Float32Array;
+export interface FlowField extends FlowSolution { g: [Nums, Nums, Nums, Nums]; /** Lowest and highest of each field over a cell and its neighbours (8 per cell): a sample never leaves them. */ lim: Nums; top: number; pmin: number; pmax: number; /** With temperatures: their gradient and range. */ gt?: Nums; tmin?: number; tmax?: number; box: { lo: [number, number, number]; hi: [number, number, number] } }
 
 /** Blue, cyan, green, yellow, red (the colour scale of the other analyses). */
 export const FLOW_RAMP: readonly (readonly [number, number, number])[] = [[0.11, 0.3, 0.85], [0.1, 0.75, 0.85], [0.25, 0.75, 0.3], [0.95, 0.85, 0.2], [0.88, 0.2, 0.15]];
@@ -47,9 +48,16 @@ export function rampColor(x: number, out: Float32Array | Uint8ClampedArray | num
 
 /** Gradients, the highest speed and the pressure range (cells at least a quarter full) and the box of the fluid cells. */
 export function fieldOf(s: FlowSolution): FlowField {
-  const m = s.mesh, g = [0, 1, 2, 3].map(() => new Float64Array(3 * m.nc)) as FlowField["g"];
-  gradient(m, s.u, null, 0, g[0]); gradient(m, s.v, null, 0, g[1]); gradient(m, s.w, null, 0, g[2]);
-  gradient(m, s.p, null, undefined, g[3]);
+  const m = s.mesh, pre = s.plots, faces = m.nf === 0 || m.fo.length > 0;
+  // a grid the desktop app holds has no faces here: its gradients come with the result, else (frames of a run in
+  // time) the cells are drawn flat
+  let g: FlowField["g"];
+  if (pre) g = pre.g;
+  else {
+    const G = [0, 1, 2, 3].map(() => new Float64Array(3 * m.nc));
+    if (faces) { gradient(m, s.u, null, 0, G[0]); gradient(m, s.v, null, 0, G[1]); gradient(m, s.w, null, 0, G[2]); gradient(m, s.p, null, undefined, G[3]); }
+    g = G as FlowField["g"];
+  }
   let top = 0, pmin = Infinity, pmax = -Infinity;
   const lo: [number, number, number] = [Infinity, Infinity, Infinity], hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   for (let c = 0; c < m.nc; c++) {
@@ -57,8 +65,8 @@ export function fieldOf(s: FlowSolution): FlowField {
     for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], m.cx[3 * c + a] - m.cs[3 * c + a] / 2); hi[a] = Math.max(hi[a], m.cx[3 * c + a] + m.cs[3 * c + a] / 2); }
   }
   if (!(pmin <= pmax)) pmin = pmax = 0;
-  const lim = new Float64Array(8 * m.nc), F = [s.u, s.v, s.w, s.p];
-  for (let c = 0; c < m.nc; c++) for (let k = 0; k < 4; k++) {
+  const lim = pre ? pre.lim : new Float64Array(8 * m.nc), F = [s.u, s.v, s.w, s.p];
+  if (!pre) for (let c = 0; c < m.nc; c++) for (let k = 0; k < 4; k++) {
     let a = F[k][c], b = a;
     for (let q = m.ptr[c]; q < m.ptr[c + 1]; q++) { const v = F[k][m.adj[q]]; if (v < a) a = v; if (v > b) b = v; }
     // velocities fall to zero at a wall in the cell
@@ -66,8 +74,8 @@ export function fieldOf(s: FlowSolution): FlowField {
     lim[8 * c + 2 * k] = a; lim[8 * c + 2 * k + 1] = b;
   }
   if (!s.t) return { ...s, g, lim, top, pmin, pmax, box: { lo, hi } };
-  const gt = new Float64Array(3 * m.nc);
-  gradient(m, s.t, null, undefined, gt);
+  let gt: Nums | undefined = pre?.gt;
+  if (!gt) { const G = new Float64Array(3 * m.nc); if (faces) gradient(m, s.t, null, undefined, G); gt = G; }
   let tmin = Infinity, tmax = -Infinity;
   for (let c = 0; c < m.nc; c++) if (m.share[c] >= 0.25) { tmin = Math.min(tmin, s.t[c]); tmax = Math.max(tmax, s.t[c]); }
   if (!(tmin <= tmax)) tmin = tmax = 0;

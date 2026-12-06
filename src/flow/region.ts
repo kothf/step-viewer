@@ -27,6 +27,8 @@ export interface RegionOptions {
   seeds?: readonly (readonly [number, number, number])[];
   /** More splitting (cell centre and size in m): the band about a porous body's surface (FR-FBC-007). */
   refine?: (x: number, y: number, z: number, size: number) => boolean;
+  /** The same solid test casting along each axis (absent = `solid`): lines of points along that axis use it. */
+  along?: readonly (((x: number, y: number, z: number) => boolean) | undefined)[];
 }
 
 export interface FlowRegion {
@@ -65,16 +67,17 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
   const plate = lids.map(l => l.cover ?? (l.within ? l.within : round(l, o.h)));
   // Beyond each lid a slab of no fluid, thicker than a root cell, so that no cell holds both of its sides.
   const thick = 2 * o.h;
-  const fluid = (x: number, y: number, z: number) => {
-    if (solid(x, y, z)) return false;
+  const fluidOf = (s: (x: number, y: number, z: number) => boolean) => (x: number, y: number, z: number) => {
+    if (s(x, y, z)) return false;
     for (let i = 0; i < lids.length; i++) {
       const l = lids[i], d = (x - l.o[0]) * l.n[0] + (y - l.o[1]) * l.n[1] + (z - l.o[2]) * l.n[2];
       if (d > 0 && d < thick && plate[i](x - d * l.n[0], y - d * l.n[1], z - d * l.n[2])) return false;
     }
     return true;
   };
+  const fluid = fluidOf(solid), lines = o.along?.map(s => s ? fluidOf(s) : undefined);
   const openings: Opening[] = lids.map((l, i) => ({ o: l.o, n: l.n, within: on[i] }));
-  const mesh = buildMesh(regionBox(o), { fluid, openings, region: true, wallLevel: o.wallLevel ?? 1, k: o.k, seeds: o.seeds,
+  const mesh = buildMesh(regionBox(o), { fluid, lines, openings, region: true, wallLevel: o.wallLevel ?? 1, k: o.k, seeds: o.seeds,
     refine: o.refine, maxLevel: o.refine ? Math.max(1, o.wallLevel ?? 1) : undefined });
   const lidArea = lids.map(() => 0), lidCentre = lids.map(() => [0, 0, 0] as [number, number, number]);
   for (let b = 0; b < mesh.nb; b++) {
@@ -109,6 +112,12 @@ export function modelRegion(tris: Float64Array, lo: readonly number[], hi: reado
   const pbs = (opt.porous ?? []).map(t => new MeshBody(t));
   const h = regionCell(lo, hi, lids, opt);
   const solid = (x: number, y: number, z: number) => body.inside(x / mm, y / mm, z / mm);
+  // the same body casting along the other axes, for lines of points along them (as the desktop app's grid)
+  const along = [0, 1, 2].map(a => {
+    if (a === body.rayAxis || hi[a] <= lo[a]) return undefined;
+    const b = new MeshBody(tris, a);
+    return (x: number, y: number, z: number) => b.inside(x / mm, y / mm, z / mm);
+  });
   const made: Lid[] = lids.map(l => {
     const on = lidWithin(l, 1e-6 * l.r), plate = lidWithin(l, h / mm);
     return {
@@ -123,7 +132,7 @@ export function modelRegion(tris: Float64Array, lo: readonly number[], hi: reado
     const a = [c[0] - r, c[1] - r, c[2] - r], b = [c[0] + r, c[1] + r, c[2] + r];
     return pbs.some(p => p.hint(a, b) !== null);
   } : undefined;
-  const rg = internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, refine, seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
+  const rg = internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, refine, along, seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
   if (pbs.length) rg.porous = porousShares(rg.mesh, pbs, solid, opt.k ?? 8);
   return rg;
 }

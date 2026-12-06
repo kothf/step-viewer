@@ -40,3 +40,37 @@ export function tunnelBench(o: TunnelBenchOptions = {}): Promise<{ ms: number; r
     w.postMessage({ id: 1, type: "tunnel", input: { tris, lo: [-d / 2, -d / 2, -d / 2], hi: [d / 2, d / 2, d / 2], speed, rho, mu, level: o.level ?? 2, wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: "none", size: { ahead: 3, behind: 8, side: 3, above: 3 }, iterations: o.iterations, ...(o.end ? { transient: { end: o.end } } : {}) } });
   }));
 }
+
+export interface TubeBenchOptions { r?: number; len?: number; level?: number; maxCells?: number; iterations?: number; re?: number; threads?: number; native?: boolean; liteOver?: number; floor?: number }
+
+/** A study's solve (`runFlow`) of water through a long tube, in a worker (debug handle `__sv.tubeBench`): to time and
+ * size big internal flows in the page and the desktop app. */
+export function tubeBench(o: TubeBenchOptions = {}): Promise<{ ms: number; result: unknown; grid: number; slice: number[] }> {
+  return Promise.all([import("./cases"), import("./lids")]).then(([{ tubeTris }, { lidAt }]) => new Promise((resolve, reject) => {
+    const r = o.r ?? 10, L = o.len ?? 400, g = tubeTris(r * 1.25, r, L), size = Math.hypot(2.5 * r, 2.5 * r, L);
+    const top = lidAt(g.tris, g.face, 3, [r * 1.1, 0, L], size)!, bottom = lidAt(g.tris, g.face, 2, [r * 1.1, 0, 0], size)!;
+    const rho = 998, mu = 1e-3, v = (o.re ?? 500) * mu / (rho * 2 * r / 1e3), q = v * Math.PI * (r / 1e3) ** 2;
+    const w = new FlowWorker(), t0 = performance.now();
+    let grid = 0;
+    w.onmessage = (e: MessageEvent<FlowReply>) => {
+      const m = e.data as FlowReply & { result?: unknown; error?: string; progress?: { stage: string } };
+      if ("error" in m) { w.terminate(); reject(new Error(m.error)); }
+      else if (m.progress && m.progress.stage !== "grid" && !grid) grid = performance.now() - t0;
+      else if ("result" in m && m.id === 1) {
+        // a slice across the tube's middle: its sums say the plots read the same field (with the app's gradients for a grid it holds)
+        const ms = performance.now() - t0, result = m.result;
+        w.onmessage = (e2: MessageEvent<FlowReply>) => {
+          const sl = (e2.data as { slice?: { speed: Float32Array; p: Float32Array } }).slice;
+          w.terminate();
+          let a = 0, b = 0;
+          if (sl) for (let i = 0; i < sl.speed.length; i++) { if (sl.speed[i] === sl.speed[i]) a += sl.speed[i] * (1 + i % 7); if (sl.p[i] === sl.p[i]) b += sl.p[i] * (1 + i % 5); }
+          resolve({ ms, result, grid, slice: [a, b] });
+        };
+        w.postMessage({ id: 2, type: "slice", of: 1, axis: 0, at: 0.37 * r, n: 120 });
+      }
+    };
+    w.onerror = e => { w.terminate(); reject(new Error(e.message)); };
+    w.postMessage({ id: 0, type: "threads", n: o.threads ?? threadsFor(navigator.hardwareConcurrency || 1), ...(o.native === false ? { native: false } : {}) });
+    w.postMessage({ id: 1, type: "solve", input: { tris: g.tris, lo: g.lo, hi: g.hi, lids: [bottom, top], openings: [{ type: "flow", value: q }, { type: "pressure", value: 0 }], rho, mu, level: o.level ?? 7, maxCells: o.maxCells, iterations: o.iterations ?? 100, liteOver: o.liteOver, floor: o.floor } });
+  }));
+}

@@ -175,7 +175,13 @@ export function frameVelocity(F: RotatingFrame, x: number, y: number, z: number)
   return [b * rz - c * ry, c * rx - a * rz, a * ry - b * rx];
 }
 
+/** Gradients of u, v, w, p (3 per cell each), each field's lowest and highest over a cell and its neighbours (8 per cell) and T's gradient: plots.ts `fieldOf`'s work. */
+/** Single precision: for drawing only. */
+export interface PlotPre { g: [Float32Array, Float32Array, Float32Array, Float32Array]; lim: Float32Array; gt?: Float32Array }
+
 export interface FlowResult extends FlowFields {
+  /** What plots need, from the desktop app for a grid it holds (`FlowMesh.native`): the page cannot make gradients without the faces. */
+  plots?: PlotPre;
   /** Mass flux (kg/s) through each internal face, owner to neighbour, and out of each boundary face. */
   flux: Float64Array; bflux: Float64Array;
   iterations: number;

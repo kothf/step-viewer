@@ -34,13 +34,16 @@ export class MeshBody implements Body {
 
   /** The triangles the body was made from. */
   get tris(): Float64Array { return this.t; }
+  /** The axis inside tests cast along. */
+  get rayAxis(): number { return this.ray; }
 
   /** What simwasm.ts lays out for the kernel's cell cutting (the same buckets and offsets these tests use). */
   kernelParts() {
     return { t: this.t, n: this.n, nt: this.nt, jit: this.jit, ray: this.ray, cols: this.cols, g3: this.g3, lo: this.lo, hi: this.hi, ecos: EDGE_COS };
   }
 
-  constructor(tris: ArrayLike<number>) {
+  /** `ray` = the axis inside tests cast along (absent = the cheapest, as below). */
+  constructor(tris: ArrayLike<number>, ray?: number) {
     this.nt = tris.length / 9;
     this.t = Float64Array.from(tris);
     this.n = new Float64Array(3 * this.nt);
@@ -96,7 +99,8 @@ export class MeshBody implements Body {
     // asked along its length passes every hole's wall)
     const cost = this.cols.map(C => { let q = 0; for (let b = 0; b + 1 < C.start.length; b++) { const l = C.start[b + 1] - C.start[b]; q += l * l; } return q / Math.max(1, C.idx.length); });
     const best = cost[1] < cost[2] ? 1 : 2;
-    if (cost[best] * 3 < cost[0]) this.ray = best;
+    if (ray !== undefined) this.ray = ray;
+    else if (cost[best] * 3 < cost[0]) this.ray = best;
     const n = [0, 1, 2].map(a => Math.max(1, Math.ceil((this.hi[a] - this.lo[a]) / s) + 1));
     const lists: number[][] = Array.from({ length: n[0] * n[1] * n[2] }, () => []);
     for (let i = 0; i < this.nt; i++) {

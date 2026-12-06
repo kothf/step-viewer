@@ -101,17 +101,29 @@ fn native(mut req: Request, url: &str) {
             Ok(id) => text(&id.to_string(), 200),
             Err(e) => text(&e, 422),
         },
-        "/native/flow/mesh" => match crate::flowjob::mesh(req.as_reader()) {
-            Ok(v) => Response::from_data(v).with_header(header("Content-Type", "application/octet-stream")),
+        "/native/flow/mesh" => match crate::flowjob::mesh(req.as_reader(), arg("lite"), arg("keep") == Some(1)) {
+            Ok(v) => Response::from_data(crate::flowjob::parked(v, arg("pieces") == Some(1))).with_header(header("Content-Type", "application/octet-stream")),
             Err(e) => text(&e, 422),
         },
         "/native/flow/status" => text(&crate::flowjob::status(arg("id"), arg("from").unwrap_or(0) as usize, arg("sfrom").unwrap_or(0) as usize, arg("wait").unwrap_or(0)), 200),
         "/native/flow/result" => match crate::flowjob::result(arg("id")) {
-            Ok(v) => Response::from_data(v).with_header(header("Content-Type", "application/octet-stream")),
+            Ok(v) => Response::from_data(crate::flowjob::parked(v, arg("pieces") == Some(1))).with_header(header("Content-Type", "application/octet-stream")),
             Err(e) => text(&e, 422),
         },
         "/native/flow/stop" => {
             crate::flowjob::stop(arg("id"));
+            text("", 200)
+        }
+        "/native/flow/piece" => match crate::flowjob::piece(arg("id"), arg("at").unwrap_or(0), arg("len").unwrap_or(0)) {
+            Ok(v) => Response::from_data(v).with_header(header("Content-Type", "application/octet-stream")),
+            Err(e) => text(&e, 422),
+        },
+        "/native/flow/piece/free" => {
+            crate::flowjob::free_piece(arg("id"));
+            text("", 200)
+        }
+        "/native/flow/mesh/free" => {
+            crate::flowjob::free_mesh(arg("id"));
             text("", 200)
         }
         "/native/flow/free" => {

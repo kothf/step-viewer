@@ -88,7 +88,10 @@ impl Writer {
 }
 
 /// A solve's result as a block (src/flow/native.ts `readFlowResult`).
-pub fn result_block(r: &crate::solve::FlowResult) -> Vec<u8> {
+pub fn result_block(r: &crate::solve::FlowResult) -> Vec<u8> { result_block_with(r, None) }
+
+/// The result block with what plots need for a grid the page holds without its faces (`plotG0..3`, `plotLim`, `plotGt`).
+pub fn result_block_with(r: &crate::solve::FlowResult, plots: Option<&crate::solve::PlotFields>) -> Vec<u8> {
     let mut wr = Writer::new(json!({ "iterations": r.iterations, "converged": r.converged }));
     for (k, v) in [("u", &r.u), ("v", &r.v), ("w", &r.w), ("p", &r.p), ("flux", &r.flux), ("bflux", &r.bflux), ("muW", &r.muW), ("muB", &r.muB)] { wr.f64s(k, v); }
     let hist: Vec<f64> = r.history.iter().flat_map(|h| [h.u, h.v, h.w, h.mass, h.t]).collect();
@@ -112,6 +115,13 @@ pub fn result_block(r: &crate::solve::FlowResult) -> Vec<u8> {
         wr.f64s("monOpen", &flat(&mo.open));
         wr.f64s("monFT", &mo.ft);
         wr.f32s("monFU", &ff(&mo.fu)); wr.f32s("monFV", &ff(&mo.fv)); wr.f32s("monFW", &ff(&mo.fw)); wr.f32s("monFP", &ff(&mo.fp));
+    }
+    if let Some(pf) = plots {
+        // drawing only: single precision halves what the page reads
+        let f = |v: &Vec<f64>| v.iter().map(|&x| x as f32).collect::<Vec<f32>>();
+        for (k, g) in pf.g.iter().enumerate() { wr.f32s(&format!("plotG{k}"), &f(g)); }
+        wr.f32s("plotLim", &f(&pf.lim));
+        if let Some(gt) = &pf.gt { wr.f32s("plotGt", &f(gt)); }
     }
     wr.finish()
 }
@@ -150,20 +160,27 @@ pub fn region_of(bk: &Block) -> Result<crate::mesh::Region, String> {
 }
 
 /// A region and its grid as a block (src/flow/native.ts `readRegion`).
-pub fn region_block(r: &crate::mesh::Region) -> Vec<u8> {
+pub fn region_block(r: &crate::mesh::Region) -> Vec<u8> { region_block_with(r, None, false) }
+
+/// `region_block`; `lite` leaves out what only the solver reads (faces, their links, multigrid blocks, wall probes,
+/// cell numbers in the tree), for a grid the shell keeps under `keep` (the page sends that id with its problems).
+pub fn region_block_with(r: &crate::mesh::Region, keep: Option<u64>, lite: bool) -> Vec<u8> {
     let b = &r.built; let m = &b.mesh;
+    let full = !lite;
+    let f = |v: &'static str| full || !matches!(v, "fA" | "fd" | "fw" | "fro" | "frn" | "wallR" | "wallH" | "fo" | "fn" | "skew" | "skewAt" | "wallP" | "fso" | "fsn" | "agg" | "ci" | "fa" | "fskew");
     let mut wr = Writer::new(json!({
         "nc": m.nc, "nf": m.nf, "nb": m.nb, "nagg": m.nagg, "two": m.two, "hanging": b.hanging,
         "box": { "n": b.bx.n, "h": [b.bx.h[0], b.bx.h[1], b.bx.h[2]], "o": b.bx.o },
         "pockets": b.pockets, "pocketVolume": b.pocket_volume, "alone": b.alone,
         "volume": r.volume, "lidArea": r.lid_area, "lidCentre": r.lid_centre, "porous": r.porous.len(), "leak": b.leak.is_some(),
+        "lite": lite, "keep": keep,
     }));
     for (k, v) in [("cx", &m.cx), ("cs", &m.cs), ("vol", &m.vol), ("share", &m.share), ("fA", &m.fA), ("fd", &m.fd), ("fw", &m.fw),
         ("fro", &m.fro), ("frn", &m.frn), ("bA", &m.bA), ("bd", &m.bd), ("bx", &m.bx), ("bn", &m.bn), ("wallA", &m.wallA), ("wallN", &m.wallN),
-        ("wallD", &m.wallD), ("wallT", &m.wallT), ("fluidC", &m.fluidC), ("wallR", &m.wallR), ("wallH", &m.wallH)] { wr.f64s(k, v); }
+        ("wallD", &m.wallD), ("wallT", &m.wallT), ("fluidC", &m.fluidC), ("wallR", &m.wallR), ("wallH", &m.wallH)] { if f(k) { wr.f64s(k, v); } }
     for (k, v) in [("fo", &m.fo), ("fn", &m.fnb), ("skew", &m.skew), ("skewAt", &m.skewAt), ("bcell", &m.bcell), ("bpatch", &m.bpatch),
-        ("wallP", &m.wallP), ("ptr", &m.ptr), ("adj", &m.adj), ("fso", &m.fso), ("fsn", &m.fsn), ("agg", &m.agg), ("ci", &b.ci)] { wr.i32s(k, v); }
-    for (k, v) in [("level", &m.level), ("fa", &m.fa), ("fskew", &m.fskew), ("baxis", &m.baxis), ("bopp", &m.bopp)] { wr.u8s(k, v); }
+        ("wallP", &m.wallP), ("ptr", &m.ptr), ("adj", &m.adj), ("fso", &m.fso), ("fsn", &m.fsn), ("agg", &m.agg), ("ci", &b.ci)] { if f(k) { wr.i32s(k, v); } }
+    for (k, v) in [("level", &m.level), ("fa", &m.fa), ("fskew", &m.fskew), ("baxis", &m.baxis), ("bopp", &m.bopp)] { if f(k) { wr.u8s(k, v); } }
     wr.i8s("bsign", &m.bsign);
     let mut ks: Vec<(&i64, &i32)> = b.index.iter().collect();
     ks.sort();

@@ -82,7 +82,7 @@ function fieldAt(frame: number | undefined): FlowField {
   const k = kept!, f = k.sol.frames;
   if (frame === undefined || !f || frame < 0 || frame >= f.t.length) return k.field;
   if (shown && shown.id === k.id && shown.frame === frame) return shown.field;
-  const field = fieldOf({ ...k.sol, u: Float64Array.from(f.u[frame]), v: Float64Array.from(f.v[frame]), w: Float64Array.from(f.w[frame]), p: Float64Array.from(f.p[frame]), frames: undefined });
+  const field = fieldOf({ ...k.sol, u: Float64Array.from(f.u[frame]), v: Float64Array.from(f.v[frame]), w: Float64Array.from(f.w[frame]), p: Float64Array.from(f.p[frame]), frames: undefined, plots: undefined });
   shown = { id: k.id, frame, field };
   return field;
 }
@@ -120,7 +120,7 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
         let first: ReturnType<typeof modelRegionAny> | null = null, firstSeed: number[] | undefined;
         find: for (const s of airSeeds(new MeshBody(r.tris), r.click.slice(0, 3), r.click.slice(3, 6), size)) {
           for (let k = 0, hk = r.h; k < 4; k++, hk /= 1.5) {
-            const gk = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: hk, wallLevel: 1, k: 6, seeds: [s] });
+            const gk = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: hk, wallLevel: 1, k: 6, seeds: [s], lite: 0 });
             if (!first) { first = gk; firstSeed = s; }
             if (!(gk.volume > 0)) break;
             if (!gk.leak) { g = gk; seed = s; h = hk; break find; }
@@ -128,7 +128,7 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
         }
         if (!g) { g = first; seed = firstSeed; }
       }
-      if (!g) g = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6, seeds: r.seeds });
+      if (!g) g = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6, seeds: r.seeds, lite: 0 });
       const m = g.mesh;
       const cells = new Float32Array(m.nc * 5);
       for (let c = 0; c < m.nc; c++) { cells[5 * c] = m.cx[3 * c] * 1e3; cells[5 * c + 1] = m.cx[3 * c + 1] * 1e3; cells[5 * c + 2] = m.cx[3 * c + 2] * 1e3; cells[5 * c + 3] = m.cs[3 * c] * 1e3; cells[5 * c + 4] = m.share[c]; }

@@ -9,7 +9,7 @@ import type { HeatResult } from "./energy";
 import type { LidLoop } from "./lids";
 import type { FlowMesh } from "./mesh";
 import { modelRegion, regionCell, type FlowRegion } from "./region";
-import { solveFlow, type FlowBc, type FlowMonitorResult, type FlowProblem, type FlowResiduals, type FlowResult, type FlowSettings } from "./solve";
+import { solveFlow, type FlowBc, type FlowMonitorResult, type PlotPre, type FlowProblem, type FlowResiduals, type FlowResult, type FlowSettings } from "./solve";
 
 export const FLOW_MAGIC = 0x4c46434d;
 
@@ -53,14 +53,22 @@ export function blockParts(head: Record<string, unknown>, arrays: Record<string,
   return parts;
 }
 
-export function readBlock(bytes: Uint8Array): { head: Record<string, unknown>; arrays: Record<string, Arr> } {
+/** With `views`, arrays are views of `bytes` where they lie on 8-byte bounds (no second copy of a big answer): only
+ * for bytes nothing else holds, and never transfer such an array's buffer. */
+export function readBlock(bytes: Uint8Array, views = false): { head: Record<string, unknown>; arrays: Record<string, Arr> } {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 8 || dv.getUint32(0, true) !== FLOW_MAGIC) throw new Error("E-FL-NATIVE: not a flow block");
   const hl = dv.getUint32(4, true);
   const head = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + hl)));
   const at = Math.ceil((8 + hl) / 8) * 8, arrays: Record<string, Arr> = {};
   for (const e of head.arrays as { n: string; t: string; l: number; o: number }[]) {
-    const src = bytes.slice(at + e.o, at + e.o + e.l * (e.t === "f64" ? 8 : e.t === "i32" || e.t === "f32" ? 4 : 1));
+    const a0 = at + e.o, a1 = a0 + e.l * (e.t === "f64" ? 8 : e.t === "i32" || e.t === "f32" ? 4 : 1);
+    const src = views && (bytes.byteOffset + a0) % 8 === 0 ? bytes.subarray(a0, a1) : bytes.slice(a0, a1);
+    if (src.byteOffset !== 0 || src.byteLength !== src.buffer.byteLength) {
+      const b = src.buffer, o = src.byteOffset;
+      arrays[e.n] = e.t === "f64" ? new Float64Array(b, o, e.l) : e.t === "f32" ? new Float32Array(b, o, e.l) : e.t === "i32" ? new Int32Array(b, o, e.l) : e.t === "i8" ? new Int8Array(b, o, e.l) : new Uint8Array(b, o, e.l);
+      continue;
+    }
     arrays[e.n] = e.t === "f64" ? new Float64Array(src.buffer) : e.t === "f32" ? new Float32Array(src.buffer) : e.t === "i32" ? new Int32Array(src.buffer) : e.t === "i8" ? new Int8Array(src.buffer) : new Uint8Array(src.buffer);
   }
   return { head, arrays };
@@ -79,6 +87,7 @@ export function flowBlock(pb: FlowProblem, set: FlowSettings = {}): Uint8Array {
 function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>, Record<string, Arr | undefined>] {
   const m = pb.mesh;
   if (pb.wallSpin || set.cutLsq) throw new Error("E-FL-NATIVE: not native yet");
+  const held = m.native !== undefined;
   const ub = new Float64Array(3 * m.nb);
   for (let i = 0; i < m.nb; i++) {
     const c = pb.bc[m.bpatch[i]];
@@ -116,7 +125,7 @@ function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>
     } : undefined,
   };
   return [{
-    mesh: { nc: m.nc, nf: m.nf, nb: m.nb, two: m.two, nagg: m.nagg },
+    mesh: { nc: m.nc, nf: m.nf, nb: m.nb, two: m.two, nagg: m.nagg, ...(held ? { id: m.native } : {}) },
     rho: pb.rho, mu: pb.mu, bc, settings,
     frames: pb.frames?.list,
     turbulence: pb.turbulence,
@@ -125,11 +134,14 @@ function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>
       bc: h.bc ? Array.from({ length: pb.bc.length }, (_, k) => h.bc?.[k] ?? null) : undefined,
     } : undefined,
   }, {
-    cx: m.cx, cs: m.cs, level: m.level, vol: m.vol, share: m.share,
-    fo: m.fo, fn: m.fn, fa: m.fa, fA: m.fA, fd: m.fd, fw: m.fw, fro: m.fro, frn: m.frn, fskew: m.fskew, skew: m.skew, skewAt: m.skewAt,
-    bcell: m.bcell, bpatch: m.bpatch, baxis: m.baxis, bsign: m.bsign, bA: m.bA, bd: m.bd, bx: m.bx, bn: m.bn, bopp: m.bopp,
-    wallA: m.wallA, wallN: m.wallN, wallD: m.wallD, wallT: m.wallT, fluidC: m.fluidC, wallP: m.wallP, wallR: m.wallR, wallH: m.wallH,
-    ptr: m.ptr, adj: m.adj, fso: m.fso, fsn: m.fsn, agg: m.agg,
+    // a grid the app holds goes by its id (the head), not by its arrays
+    ...(held ? {} : {
+      cx: m.cx, cs: m.cs, level: m.level, vol: m.vol, share: m.share,
+      fo: m.fo, fn: m.fn, fa: m.fa, fA: m.fA, fd: m.fd, fw: m.fw, fro: m.fro, frn: m.frn, fskew: m.fskew, skew: m.skew, skewAt: m.skewAt,
+      bcell: m.bcell, bpatch: m.bpatch, baxis: m.baxis, bsign: m.bsign, bA: m.bA, bd: m.bd, bx: m.bx, bn: m.bn, bopp: m.bopp,
+      wallA: m.wallA, wallN: m.wallN, wallD: m.wallD, wallT: m.wallT, fluidC: m.fluidC, wallP: m.wallP, wallR: m.wallR, wallH: m.wallH,
+      ptr: m.ptr, adj: m.adj, fso: m.fso, fsn: m.fsn, agg: m.agg,
+    }),
     ub, porousA: pb.porous?.a, porousB: pb.porous?.b, frameCell: pb.frames?.cell, wallVel: pb.wallVel,
     startU: st?.u, startV: st?.v, startW: st?.w, startP: st?.p, startFlux: st?.flux, scale,
     startK: st?.k && st.omega ? st.k : undefined, startOmega: st?.k && st.omega ? st.omega : undefined, startMut: st?.k && st.omega ? st.mut : undefined,
@@ -140,7 +152,7 @@ function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>
 export interface NativeFlowResult {
   u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; flux: Float64Array; bflux: Float64Array;
   muW: Float64Array; muB: Float64Array; iterations: number; converged: boolean; history: FlowResiduals[];
-  k?: Float64Array; omega?: Float64Array; mut?: Float64Array; yPlus?: Float64Array; heat?: HeatResult; monitor?: FlowMonitorResult;
+  k?: Float64Array; omega?: Float64Array; mut?: Float64Array; yPlus?: Float64Array; heat?: HeatResult; monitor?: FlowMonitorResult; plots?: PlotPre;
 }
 
 /**
@@ -148,7 +160,7 @@ export interface NativeFlowResult {
  * the last only read with heat), and with turbulence k, ω, μt and y⁺, with heat the temperature and its flows.
  */
 export function readFlowResult(bytes: Uint8Array): NativeFlowResult {
-  const { head, arrays } = readBlock(bytes);
+  const { head, arrays } = readBlock(bytes, true);
   const h = arrays.hist as Float64Array, history: FlowResiduals[] = [], heat = head.heat as { walls: number } | undefined;
   for (let i = 0; i + 4 < h.length; i += 5) {
     const r: FlowResiduals = { u: h[i], v: h[i + 1], w: h[i + 2], mass: h[i + 3] };
@@ -160,6 +172,8 @@ export function readFlowResult(bytes: Uint8Array): NativeFlowResult {
     iterations: head.iterations as number, converged: head.converged as boolean, history };
   if (arrays.k) { out.k = f("k"); out.omega = f("omega"); out.mut = f("mut"); out.yPlus = f("yPlus"); }
   if (heat) out.heat = { T: f("heatT"), patch: f("heatPatch"), walls: heat.walls, wq: f("heatWq"), wt: f("heatWt") };
+  const f4 = (k: string) => arrays[k] as Float32Array;
+  if (arrays.plotLim) out.plots = { g: [f4("plotG0"), f4("plotG1"), f4("plotG2"), f4("plotG3")], lim: f4("plotLim"), ...(arrays.plotGt ? { gt: f4("plotGt") } : {}) };
   const mh = head.monitor as { stop: number; hard: number; frames: number } | undefined;
   if (mh) {
     const rows = (a: Float64Array, n: number) => { const r: number[][] = []; if (n > 0) for (let i = 0; i + n <= a.length; i += n) r.push(Array.from(a.subarray(i, i + n))); return r; };
@@ -192,6 +206,26 @@ function request(method: string, path: string, binary = false): XMLHttpRequest {
   if (binary) x.responseType = "arraybuffer";
   return x;
 }
+/** The bytes of an answer asked with `pieces=1`: a long one is kept by the app ("MCPK", 0, id, length) and read
+ * piece by piece (WebKit's synchronous requests slow down sharply past a few MB). */
+function bodyOf(x: XMLHttpRequest): Uint8Array {
+  const b = new Uint8Array(x.response as ArrayBuffer);
+  if (b.length !== 24 || b[0] !== 0x4d || b[1] !== 0x43 || b[2] !== 0x50 || b[3] !== 0x4b) return b;
+  const dv = new DataView(b.buffer), id = Number(dv.getBigUint64(8, true)), n = Number(dv.getBigUint64(16, true));
+  const out = new Uint8Array(n);
+  try {
+    for (let at = 0; at < n; at += PIECE) {
+      const r = request("POST", `/native/flow/piece?id=${id}&at=${at}&len=${PIECE}`, true);
+      r.send();
+      if (r.status !== 200) throw failed(r);
+      out.set(new Uint8Array(r.response as ArrayBuffer), at);
+    }
+  } finally {
+    try { const f = request("POST", `/native/flow/piece/free?id=${id}`); f.send(); } catch { /* the app is gone */ }
+  }
+  return out;
+}
+const PIECE = 8 << 20;
 function failed(x: XMLHttpRequest): Error {
   let t = "";
   try { t = x.responseType === "arraybuffer" ? new TextDecoder().decode(x.response as ArrayBuffer) : x.responseText; } catch { /* none */ }
@@ -205,12 +239,15 @@ function failed(x: XMLHttpRequest): Error {
  * its next iteration. Problems the app cannot read are solved here.
  */
 export function solveFlowAny(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
+  const held = pb.mesh.native !== undefined;
+  // a grid the app holds has no faces here: only the app can solve on it
+  if (held && !nativeFits(pb, set)) throw new Error("E-FL-NATIVE: a grid the app holds needs the app's solver");
   if (!nativeFits(pb, set) || !nativeOn()) return solveFlow(pb, set);
   const [h, a] = flowParts(pb, set);
   const x = request("POST", "/native/flow");
   x.send(new Blob(blockParts(h, a) as BlobPart[]));
   if (x.status !== 200) {
-    if (/^E-FL-NATIVE/.test(x.responseText)) { console.warn(x.responseText); return solveFlow(pb, set); }
+    if (/^E-FL-NATIVE/.test(x.responseText) && !held) { console.warn(x.responseText); return solveFlow(pb, set); }
     throw failed(x);
   }
   const id = Number(x.responseText);
@@ -236,10 +273,10 @@ export function solveFlowAny(pb: FlowProblem, set: FlowSettings = {}): FlowResul
       if (st.err) throw new Error(st.err);
       if (st.done) break;
     }
-    const r = request("POST", `/native/flow/result?id=${id}`, true);
+    const r = request("POST", `/native/flow/result?id=${id}&pieces=1`, true);
     r.send();
     if (r.status !== 200) throw failed(r);
-    const res = readFlowResult(new Uint8Array(r.response as ArrayBuffer));
+    const res = readFlowResult(bodyOf(r));
     solved++;
     return { ...res, u: res.u, v: res.v, w: res.w, p: res.p };
   } finally {
@@ -263,9 +300,10 @@ export function regionParts(tris: Float64Array, lo: readonly number[], hi: reado
 
 /** The region block the app answers with, as `modelRegion`'s result. */
 export function readRegion(bytes: Uint8Array): FlowRegion {
-  const { head: hd, arrays: a } = readBlock(bytes);
+  const { head: hd, arrays: a } = readBlock(bytes, true);
   const h = hd as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-  const f = (n: string) => a[n] as Float64Array, i = (n: string) => a[n] as Int32Array, u = (n: string) => a[n] as Uint8Array;
+  // a lite block (a grid the app keeps) leaves the solver's arrays out: empty here
+  const f = (n: string) => (a[n] ?? new Float64Array(0)) as Float64Array, i = (n: string) => (a[n] ?? new Int32Array(0)) as Int32Array, u = (n: string) => (a[n] ?? new Uint8Array(0)) as Uint8Array;
   const index = new Map<number, number>(), ik = f("ikey"), iv = i("ival");
   for (let k = 0; k < ik.length; k++) index.set(ik[k], iv[k]);
   const leak = h.leak ? f("leak") : undefined;
@@ -279,11 +317,22 @@ export function readRegion(bytes: Uint8Array): FlowRegion {
     wallA: f("wallA"), wallN: f("wallN"), wallD: f("wallD"), wallT: f("wallT"), fluidC: f("fluidC"), wallP: i("wallP"), wallR: f("wallR"), wallH: f("wallH"),
     hanging: h.hanging, ptr: i("ptr"), adj: i("adj"), fso: i("fso"), fsn: i("fsn"), agg: i("agg"), nagg: h.nagg, index,
   };
+  if (typeof h.keep === "number") { mesh.native = h.keep; heldGrids.register(mesh, h.keep); }
   const porous = h.porous ? Array.from({ length: h.porous }, (_, k) => f(`porous${k}`)) : undefined;
   return { mesh, volume: h.volume, lidArea: h.lidArea, lidCentre: h.lidCentre, leak, pockets: h.pockets, pocketVolume: h.pocketVolume, alone: h.alone, porous };
 }
 
-export interface RegionAnyOptions { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[] }
+export interface RegionAnyOptions {
+  cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[];
+  /** Desktop app: a grid of more cells than this comes without what only the solver reads (`FlowMesh.native`)… */
+  lite?: number;
+  /** …and the app keeps it for the solves on it (else it is let go: a region check). */
+  keep?: boolean;
+}
+/** Grids the app keeps, let go there when this page drops them. */
+const heldGrids = new FinalizationRegistry<number>(id => {
+  try { const x = request("POST", `/native/flow/mesh/free?id=${id}`); x.send(); } catch { /* the app is gone */ }
+});
 let regions = 0;
 /** Grids made by the desktop app in this thread. */
 export function nativeRegions() { return regions; }
@@ -295,7 +344,8 @@ export function nativeRegions() { return regions; }
 export function modelRegionAny(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: RegionAnyOptions = {}): FlowRegion {
   if (!nativeOn()) return modelRegion(tris, lo, hi, lids, opt);
   const h = regionCell(lo, hi, lids, opt);
-  const x = request("POST", "/native/flow/mesh", true);
+  const q = `?pieces=1${opt.lite !== undefined ? `&lite=${Math.max(0, Math.floor(opt.lite))}${opt.keep ? "&keep=1" : ""}` : ""}`;
+  const x = request("POST", `/native/flow/mesh${q}`, true);
   x.send(new Blob(regionParts(tris, lo, hi, lids, h, opt) as BlobPart[]));
   if (x.status !== 200) {
     const e = failed(x);
@@ -303,5 +353,6 @@ export function modelRegionAny(tris: Float64Array, lo: readonly number[], hi: re
     throw e;
   }
   regions++;
-  return readRegion(new Uint8Array(x.response as ArrayBuffer));
+  const out = readRegion(bodyOf(x));
+  return out;
 }
