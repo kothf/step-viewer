@@ -230,6 +230,8 @@ export const TUNNEL_SPLITS = 4;
 export const TUNNEL_MAX_CELLS = 1200000;
 /** A flow around a body is taken as turbulent above this Reynolds number of its length. */
 export const RE_TUNNEL_TURBULENT = 2000;
+/** Turbulent runs: extra splits of the surface cells beyond the level's own (`grid.wall` overrides). */
+export const TUNNEL_WALL = 1;
 export const TUNNEL_TOL = 1e-4, TUNNEL_ITERATIONS = 1500;
 /** Above this Reynolds number (model length) the wake of a bluff body sheds: no steady answer, forces are means. */
 export const RE_STEADY = 200;
@@ -477,9 +479,16 @@ function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, 
   on({ stage: "grid" });
   const L = modelLength(inp.lo, inp.hi, inp.span) * mm;
   const cap = inp.maxCells ?? TUNNEL_MAX_CELLS;
+  // with a symmetry plane: the shadow of the half that is solved, twice (so a model drawn as its half counts right)
+  const sym = inp.symmetry, shadow = windShadow(sym ? clipTris(inp.tris, sym.axis, sym.at) : inp.tris, inp), frontal = (sym ? 2 : 1) * shadow.area * mm * mm;
+  const length = inp.length ?? shadow.length * mm;
+  const re = inp.rho * inp.speed * length / inp.mu, turbulent = re > RE_TUNNEL_TURBULENT;
+  // turbulent runs: the surface cells split once more than the level's own (a thin boundary layer; cheaper and
+  // closer than the next level for streamlined bodies)
+  const gin: TunnelInput = turbulent && inp.grid?.wall === undefined ? { ...inp, grid: { ...inp.grid, wall: TUNNEL_WALL } } : inp;
   let h = L / (inp.grid?.cells ?? TUNNEL_CELLS[Math.max(0, Math.min(6, Math.round(inp.level) - 1))]);
-  let made = tunnelMesh(inp, h);
-  for (let k = 0; k < 4 && made.mesh.nc > cap; k++) { h *= Math.cbrt(made.mesh.nc / cap) * 1.05; made = tunnelMesh(inp, h); }
+  let made = tunnelMesh(gin, h);
+  for (let k = 0; k < 4 && made.mesh.nc > cap; k++) { h *= Math.cbrt(made.mesh.nc / cap) * 1.05; made = tunnelMesh(gin, h); }
   const g = made.mesh;
   if (!g.nc) throw new Error("E-FL-NOFLUID");
   const { rho, mu, speed } = inp, axes = windAxes(inp), wind = axes.wind, up = axes.lift, side = axes.side;
@@ -496,11 +505,7 @@ function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, 
     else if (out > 1e-9) bc.push({ kind: "outlet", p: 0 });
     else bc.push({ kind: "empty" });
   }
-  // with a symmetry plane: the shadow of the half that is solved, twice (so a model drawn as its half counts right)
-  const sym = inp.symmetry, shadow = windShadow(sym ? clipTris(inp.tris, sym.axis, sym.at) : inp.tris, inp), frontal = (sym ? 2 : 1) * shadow.area * mm * mm;
-  const length = inp.length ?? shadow.length * mm;
   const area = inp.area ?? (inp.span === undefined ? frontal : length * (made.box.hi[inp.span] - made.box.lo[inp.span]) * mm);
-  const re = rho * speed * length / mu, turbulent = re > RE_TUNNEL_TURBULENT;
   const tol = inp.tol ?? TUNNEL_TOL, of = inp.iterations ?? TUNNEL_ITERATIONS, history: number[] = [];
   let first = 0;
   const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO, band: inp.grid?.band ?? TUNNEL_BAND, link: inp.grid?.link ?? TUNNEL_LINK } : undefined };
