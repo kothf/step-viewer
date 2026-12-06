@@ -6,6 +6,8 @@ use crate::amg::{colours, Multigrid, SparseSym};
 use crate::io::Block;
 use crate::ops::*;
 use crate::team::Team;
+use crate::energy::{Energy, FlowHeat, HeatBc, HeatResult};
+use crate::sst::{Sst, TimeLevels, Turbulence};
 use crate::{hypot3, jmax, jmin};
 
 /// solve.ts `SLIVER`.
@@ -57,9 +59,11 @@ pub struct Problem {
     pub porous: Option<(Vec<f64>, Vec<f64>)>,
     pub frames: Option<(Vec<u8>, Vec<Frame>)>,
     pub wallVel: Option<Vec<f64>>,
+    pub turbulence: Option<Turbulence>,
+    pub heat: Option<FlowHeat>,
 }
 
-pub struct Start { pub u: Vec<f64>, pub v: Vec<f64>, pub w: Vec<f64>, pub p: Vec<f64>, pub flux: Option<Vec<f64>> }
+pub struct Start { pub u: Vec<f64>, pub v: Vec<f64>, pub w: Vec<f64>, pub p: Vec<f64>, pub flux: Option<Vec<f64>>, pub k: Option<Vec<f64>>, pub omega: Option<Vec<f64>>, pub mut_: Option<Vec<f64>> }
 pub struct Transient { pub dt: f64, pub steps: usize, pub inner: usize, pub inner_drop: f64, /// Inlet factor per step and patch (steps × patches).
     pub scale: Option<Vec<f64>> }
 
@@ -76,11 +80,12 @@ impl Default for Settings {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Residuals { pub u: f64, pub v: f64, pub w: f64, pub mass: f64 }
+pub struct Residuals { pub u: f64, pub v: f64, pub w: f64, pub mass: f64, /** Temperature (0 without heat). */ pub t: f64 }
 
 pub struct FlowResult {
     pub u: Vec<f64>, pub v: Vec<f64>, pub w: Vec<f64>, pub p: Vec<f64>, pub flux: Vec<f64>, pub bflux: Vec<f64>,
     pub iterations: usize, pub converged: bool, pub history: Vec<Residuals>, pub muW: Vec<f64>, pub muB: Vec<f64>,
+    pub k: Option<Vec<f64>>, pub omega: Option<Vec<f64>>, pub mut_: Option<Vec<f64>>, pub yPlus: Option<Vec<f64>>, pub heat: Option<HeatResult>,
 }
 
 /// What the caller hears: after each outer iteration (false = stop) and after each time step (false = stop).
@@ -263,6 +268,7 @@ struct S<'a> {
     smallCells: Vec<usize>, smallT: Vec<f64>, fdV: Vec<f64>, freeWalls: bool,
     Un: [Vec<f64>; 3], Um: [Vec<f64>; 3], Fn: Vec<f64>, Fm: Vec<f64>, tr: Option<(f64, bool)>,
     it: usize, refMom: f64, refMass: f64, jumpStep: f64,
+    sst: Option<Sst>, energy: Option<Energy>,
 }
 
 impl<'a> S<'a> {
@@ -290,6 +296,81 @@ impl<'a> S<'a> {
         if let (Some(ffz), Some(cf)) = (self.ffz.as_ref(), self.cflux.as_mut()) { for f in 0..self.m.nf { cf[f] = self.flux[f] - ffz[f]; } }
     }
     fn cflux_at(&mut self) -> Ip { match self.cflux.as_mut() { Some(c) => w(c), None => w(&mut self.flux) } }
+
+    /// The velocity gradients: walls' velocity along them kept (`free`) or fixed.
+    fn vel_grads(&mut self, free: bool) {
+        let fwv = a(&self.m.fw);
+        let wallU = if self.set.wallGradient { Some(0.0) } else { None };
+        for q in 0..3 {
+            let u = std::mem::take(&mut self.U[q]);
+            let mut g = std::mem::take(&mut self.gu[q]);
+            let fix = if free { std::mem::take(&mut self.uFree[q]) } else { std::mem::take(&mut self.uFix[q]) };
+            self.grad(a(&u), &u, Some(&fix), wallU, &mut g, fwv);
+            if free { self.uFree[q] = fix; } else { self.uFix[q] = fix; }
+            self.U[q] = u; self.gu[q] = g;
+        }
+    }
+
+    /// sst.ts `Sst.step`: one iteration of k and ω; updates the viscosities at faces and walls.
+    fn sst_step(&mut self) {
+        let mut t = self.sst.take().unwrap();
+        let m = self.m;
+        let pb = self.pb;
+        let (nc, nf, nb) = (m.nc, m.nf, m.nb);
+        let (rho, mu) = (pb.rho, pb.mu);
+        let nu = mu / rho;
+        let ncl = self.cp.len() - 1;
+        let fwv = a(&m.fw);
+        self.team.run(fsststrain, nc, &[a(&self.gu[0]), a(&self.gu[1]), a(&self.gu[2]), w(&mut t.S), w(&mut t.P)], &[], &[]);
+        t.walls(pb, &self.U, &self.ub, &mut self.muB, &mut self.muW);
+        {
+            let k = std::mem::take(&mut t.k);
+            let mut gk = std::mem::take(&mut t.gk);
+            self.grad(a(&k), &k, Some(&t.kFix), Some(0.0), &mut gk, fwv);
+            t.k = k; t.gk = gk;
+            let om = std::mem::take(&mut t.om);
+            let mut gw = std::mem::take(&mut t.gw);
+            self.grad(a(&om), &om, Some(&t.wFix), None, &mut gw, fwv);
+            t.om = om; t.gw = gw;
+        }
+        self.team.run(fsstf1, nc, &[a(&t.k), a(&t.om), a(&t.y), a(&t.gk), a(&t.gw), w(&mut t.F1)], &[], &[rho, nu]);
+        let flux = self.cflux_at();
+        for eq in 0..2usize {
+            let (s1, s2) = if eq == 1 { (crate::sst::SW1, crate::sst::SW2) } else { (crate::sst::SK1, crate::sst::SK2) };
+            let inlet = if eq == 1 { t.omin } else { t.kin };
+            let g = if eq == 1 { a(&t.gw) } else { a(&t.gk) };
+            self.team.run(fsstface, nf, &[a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), a(&m.fd), a(&m.fw), a(&m.fro), a(&m.frn), a(&m.fskew), a(&m.fso), a(&m.fsn), flux, a(&t.F1), a(&t.mut_), g, w(&mut t.aN), w(&mut t.E)], &[], &[mu, s1, s2]);
+            self.team.run(fgather1, nc, &[a(&self.cfp), a(&self.cff), a(&m.fso), a(&m.fsn), a(&t.aN), a(&t.E), w(&mut t.aP), w(&mut t.b)], &[], &[]);
+            if let Some(corr) = self.corr.as_ref() { for c in 0..nc { t.aP[c] += corr[c]; } }
+            for i in 0..nb {
+                let kd = self.kind[i];
+                let c = m.bcell[i] as usize;
+                let F = self.bflux[i];
+                if kd == 3 { t.aP[c] += jmax(F, 0.0); t.b[c] += jmax(-F, 0.0) * inlet; }
+                else if kd == 2 {
+                    let D = (mu + (t.F1[c] * s1 + (1.0 - t.F1[c]) * s2) * t.mut_[c]) * m.bA[i] / m.bd[i];
+                    t.aP[c] += D + jmax(F, 0.0); t.b[c] += (D + jmax(-F, 0.0)) * inlet;
+                } else if kd == 1 && eq == 0 { t.aP[c] += mu * m.bA[i] / m.bd[i]; }
+            }
+            if let Some(tl) = t.time.as_ref() { tl[eq].term(|c| rho * m.vol[c], nc, &mut t.aP, &mut t.b); }
+            if eq == 0 {
+                self.team.run(fsstk, nc, &[a(&m.vol), a(&m.wallA), a(&m.wallD), a(&t.P), a(&t.mut_), a(&t.S), a(&t.k), a(&t.om), w(&mut t.aP), w(&mut t.b)], &[], &[mu, rho, t.alpha]);
+            } else {
+                self.team.run(fsstw, nc, &[a(&m.vol), a(&t.k), a(&t.om), a(&t.y), a(&t.S), a(&t.F1), a(&t.gk), a(&t.gw), w(&mut t.aP), w(&mut t.b), a(&t.omW)], &[], &[rho, nu, t.alpha]);
+            }
+            let phi = if eq == 1 { w(&mut t.om) } else { w(&mut t.k) };
+            let gs = [a(&m.ptr), a(&m.adj), a(&t.aN), a(&t.aP), phi, a(&t.b), a(&self.ord), a(&t.omW)];
+            let fl = if eq == 1 { 1e-8 } else { 1e-16 };
+            for _ in 0..3 {
+                for c in 0..ncl { self.team.run(fsstgs, self.cp[c + 1] - self.cp[c], &gs, &[self.cp[c] as isize, eq as isize], &[t.alpha, fl]); }
+                for c in (0..ncl).rev() { self.team.run(fsstgs, self.cp[c + 1] - self.cp[c], &gs, &[self.cp[c] as isize, eq as isize], &[t.alpha, fl]); }
+            }
+        }
+        self.team.run(fsstmut, nc, &[a(&t.k), a(&t.om), a(&t.y), a(&t.S), w(&mut t.mut_)], &[], &[rho, nu, mu]);
+        self.team.run(fmuf, nf, &[a(&m.fo), a(&m.fnb), a(&m.fw), a(&t.mut_), w(&mut self.muF)], &[], &[mu]);
+        for i in 0..nb { if self.kind[i] == 2 { self.muB[i] = mu + t.mut_[m.bcell[i] as usize]; } }
+        self.sst = Some(t);
+    }
 
     fn iterate(&mut self) -> Residuals {
         let m = self.m;
@@ -365,7 +446,7 @@ impl<'a> S<'a> {
             }
             self.gpPrev.copy_from_slice(&self.gp);
         }
-        if self.it == 0 || true {
+        if self.sst.is_none() || self.it == 0 {
             let fwv = a(&m.fw);
             let wallU = if set.wallGradient { Some(0.0) } else { None };
             for q in 0..3 {
@@ -386,7 +467,7 @@ impl<'a> S<'a> {
             let (g0, g1, g2) = { let [x, y, z] = gu; (w(x), w(y), w(z)) };
             let E = &mut self.E;
             let (e0, e1, e2) = { let [x, y, z] = E; (w(x), w(y), w(z)) };
-            self.team.run(fmomface, nf, &[a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), a(&self.fdV), a(&m.fw), a(&m.fro), a(&m.frn), a(&m.fskew), a(&m.fso), a(&m.fsn), cf, a(&self.muF), w(&mut self.aN), u0, u1, u2, g0, g1, g2, e0, e1, e2, g0, g1, g2], &[if set.limit { 1 } else { 0 }, 0], &[set.blend, mu]);
+            self.team.run(fmomface, nf, &[a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), a(&self.fdV), a(&m.fw), a(&m.fro), a(&m.frn), a(&m.fskew), a(&m.fso), a(&m.fsn), cf, a(&self.muF), w(&mut self.aN), u0, u1, u2, g0, g1, g2, e0, e1, e2, g0, g1, g2], &[if set.limit { 1 } else { 0 }, if self.sst.is_some() { 1 } else { 0 }], &[set.blend, mu]);
             let (b0, b1, b2) = { let [x, y, z] = &mut self.b; (w(x), w(y), w(z)) };
             self.team.run(fmomcell, nc, &[a(&self.cfp), a(&self.cff), a(&m.fso), a(&m.fsn), a(&self.aN), e0, e1, e2, w(&mut self.aP), b0, b1, b2], &[], &[]);
         }
@@ -470,6 +551,14 @@ impl<'a> S<'a> {
                 for d in 0..3 { self.b[d][c] += C * self.U[d][c]; }
             }
         }
+        if let Some(t) = self.sst.as_ref() {
+            for i in 0..t.linkS.len() {
+                let (c, x) = (t.linkS[i] as usize, t.linkM[i] as usize);
+                let G = 10.0 * self.aP[c];
+                self.aP[c] += G; self.aN[t.linkKs[i] as usize] += G; self.aP[x] += G; self.aN[t.linkKm[i] as usize] += G;
+            }
+        }
+        if let Some(e) = self.energy.as_ref() { e.buoyancy(m, &mut self.b); }
         let mut rm = [0.0f64; 3];
         for q in 0..3 {
             let uq = w(&mut self.U[q]);
@@ -531,11 +620,28 @@ impl<'a> S<'a> {
             let (u0, u1, u2) = { let [x, y, z] = &mut self.U; (w(x), w(y), w(z)) };
             self.team.run(fcorrect, nc, &[w(&mut self.p), a(&self.pc), a(&self.Dp), a(&self.gp), u0, u1, u2], &[], &[]);
         }
+        if self.sst.is_some() {
+            self.vel_grads(false);
+            self.relative();
+            self.sst_step();
+            if self.freeWalls { self.vel_grads(true); }
+        }
         self.relative();
+        let rt = if let Some(mut e) = self.energy.take() {
+            let T = std::mem::take(&mut e.T);
+            let fix = std::mem::take(&mut e.fix);
+            let mut gT = std::mem::take(&mut e.gT);
+            self.grad(a(&T), &T, Some(&fix), None, &mut gT, a(&m.fw));
+            e.T = T; e.fix = fix; e.gT = gT;
+            let fl = self.cflux.as_deref().unwrap_or(&self.flux);
+            let r = e.step(m, &self.kind, fl, &self.bflux, &self.muF, &self.muB, &self.muW, set.blend);
+            self.energy = Some(e);
+            r
+        } else { 0.0 };
         if self.it < 5 { self.refMom = jmax(jmax(jmax(self.refMom, rm[0]), rm[1]), rm[2]); self.refMass = jmax(self.refMass, mass); }
         let rmm = if self.refMom != 0.0 && !self.refMom.is_nan() { self.refMom } else { 1.0 };
         let rms = if self.refMass != 0.0 && !self.refMass.is_nan() { self.refMass } else { 1.0 };
-        Residuals { u: rm[0] / rmm, v: rm[1] / rmm, w: rm[2] / rmm, mass: mass / rms }
+        Residuals { u: rm[0] / rmm, v: rm[1] / rmm, w: rm[2] / rmm, mass: mass / rms, t: rt }
     }
 }
 
@@ -562,7 +668,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
     let mut flux = vec![0.0; nf];
     let mut bflux = vec![0.0; nb];
     if let Some(f) = set.start.as_ref().and_then(|s| s.flux.as_ref()) { flux.copy_from_slice(f); }
-    let freeWalls = set.freeWalls.unwrap_or(false);
+    let freeWalls = set.freeWalls.unwrap_or(pb.turbulence.is_some());
     let mut kind = vec![0u8; nb];
     let ub = pb.ub.clone();
     let mut pFix = vec![f64::NAN; nb];
@@ -630,7 +736,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
     let mut stretch = 1.0f64;
     for ax in 0..3 { for q in 0..3 { if m.two[ax] && m.two[q] { stretch = jmax(stretch, m.cs[ax] / m.cs[q]); } } }
     let blocks = !(stretch > 1.5);
-    let probe = set.probe;
+    let probe = pb.turbulence.is_none() && set.probe;
     let mut atOpening = vec![0u8; nc];
     for i in 0..nb { if m.bpatch[i] >= 6 { atOpening[m.bcell[i] as usize] = 1; } }
     let mut s = S {
@@ -644,8 +750,18 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
         porous: None, pw: m.fw.clone(), iface: Vec::new(), gpPrev: Vec::new(), gain: Vec::new(), pFace: Vec::new(),
         smallCells: Vec::new(), smallT: Vec::new(), fdV: m.fd.clone(), freeWalls,
         Un: [vec![0.0; nc], vec![0.0; nc], vec![0.0; nc]], Um: [vec![0.0; nc], vec![0.0; nc], vec![0.0; nc]], Fn: vec![0.0; nf], Fm: vec![0.0; nf], tr: None,
-        it: 0, refMom: 0.0, refMass: 0.0, jumpStep: 0.0,
+        it: 0, refMom: 0.0, refMass: 0.0, jumpStep: 0.0, sst: None, energy: None,
     };
+    if let Some(t) = pb.turbulence.as_ref() {
+        let mut sst = Sst::new(pb, t, &s.kind, &s.ub);
+        if let Some(st) = set.start.as_ref() {
+            if let (Some(k), Some(om)) = (st.k.as_ref(), st.omega.as_ref()) {
+                sst.k.copy_from_slice(k); sst.om.copy_from_slice(om);
+                if let Some(mt) = st.mut_.as_ref() { sst.mut_.copy_from_slice(mt); }
+            }
+        }
+        s.sst = Some(sst);
+    }
     if set.start.is_none() && s.open {
         // the potential flow of the inlets
         s.pD.fill(0.0); s.pB.fill(0.0);
@@ -671,6 +787,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
             s.pc.fill(0.0);
         }
     }
+    if let Some(h) = pb.heat.as_ref() { s.energy = Some(Energy::new(m, h.clone(), rho, mu, &s.kind)); }
     // porous cells
     if let Some((pa, pbq)) = pb.porous.as_ref() {
         let cells: Vec<usize> = (0..nc).filter(|&c| pa[c] > 0.0 || pbq[c] > 0.0).collect();
@@ -720,7 +837,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
                 let res = s.iterate();
                 history.push(res);
                 if !watch.iteration(s.it, &res) { s.it += 1; break; }
-                if s.it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol && 0.0 < tol && s.jumpStep < 10.0 * tol { converged = true; s.it += 1; break; }
+                if s.it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol && res.t < tol && s.jumpStep < 10.0 * tol { converged = true; s.it += 1; break; }
                 s.it += 1;
             }
         }
@@ -728,6 +845,8 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
             s.tr = Some((T.dt, true));
             for q in 0..3 { s.Un[q].copy_from_slice(&s.U[q]); s.Um[q].copy_from_slice(&s.U[q]); }
             s.Fn.copy_from_slice(&s.flux); s.Fm.copy_from_slice(&s.flux);
+            if let Some(e) = s.energy.as_mut() { e.time = Some(TimeLevels::of(&e.T, T.dt)); }
+            if let Some(t) = s.sst.as_mut() { t.time = Some([TimeLevels::of(&t.k, T.dt), TimeLevels::of(&t.om, T.dt)]); }
             converged = true;
             let ub0 = T.scale.as_ref().map(|_| s.ub.clone());
             let np = bc.len();
@@ -758,13 +877,22 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
                 for q in 0..3 { let un = s.Un[q].clone(); s.Um[q].copy_from_slice(&un); s.Un[q].copy_from_slice(&s.U[q]); }
                 let fnn = s.Fn.clone(); s.Fm.copy_from_slice(&fnn); s.Fn.copy_from_slice(&s.flux);
                 s.tr = Some((T.dt, false));
+                if let Some(e) = s.energy.as_mut() { if let Some(tl) = e.time.as_mut() { tl.next(&e.T); } }
+                if let Some(t) = s.sst.as_mut() { if let Some(tl) = t.time.as_mut() { tl[0].next(&t.k); tl[1].next(&t.om); } }
                 if done || !watch.step(st + 1, (st + 1) as f64 * T.dt, n) { break; }
             }
         }
     }
+    let heat = s.energy.as_ref().map(|e| e.result(m, &s.kind, &s.bflux, &s.muB, &s.muW, bc.len()));
+    let (mut k, mut omega, mut mut_, mut yPlus) = (None, None, None, None);
+    if let Some(t) = s.sst.take() {
+        let mut yp = vec![0.0; nc];
+        for e in 0..t.wcell.len() { let c = t.wcell[e] as usize; yp[c] = jmax(yp[c], t.utau[e] * t.wy[e] * rho / mu); }
+        k = Some(t.k); omega = Some(t.om); mut_ = Some(t.mut_); yPlus = Some(yp);
+    }
     let S { U, p, flux, bflux, muW, muB, it, .. } = s;
     let [u, v, ww] = U;
-    FlowResult { u, v, w: ww, p, flux, bflux, iterations: it, converged, history, muW, muB }
+    FlowResult { u, v, w: ww, p, flux, bflux, iterations: it, converged, history, muW, muB, k, omega, mut_, yPlus, heat }
 }
 
 fn f3(v: &serde_json::Value) -> [f64; 3] { [v[0].as_f64().unwrap_or(0.0), v[1].as_f64().unwrap_or(0.0), v[2].as_f64().unwrap_or(0.0)] }
@@ -816,13 +944,34 @@ pub fn read_problem(bk: &Block) -> Result<(Problem, Settings), String> {
     let wallVel = if bk.has("wallVel") { Some(bk.f64s("wallVel")?) } else { None };
     let ub = bk.f64s("ub")?;
     chk(ub.len() == 3 * nb, "ub")?;
-    if h["turbulence"].is_object() || h["heat"].is_object() { return Err("E-FL-NATIVE: turbulence and heat are not native yet".into()); }
-    let pbm = Problem { mesh, rho: h["rho"].as_f64().unwrap_or(1.0), mu: h["mu"].as_f64().unwrap_or(1.0), bc, ub, porous, frames, wallVel };
+    let turbulence = if h["turbulence"].is_object() {
+        let t = &h["turbulence"];
+        Some(Turbulence { intensity: t["intensity"].as_f64(), ratio: t["ratio"].as_f64(), speed: t["speed"].as_f64(), alpha: t["alpha"].as_f64(), band: t["band"].as_f64(), link: t["link"].as_f64() })
+    } else { None };
+    let heat = if h["heat"].is_object() {
+        let e = &h["heat"];
+        let hb = match e["bc"].as_array() {
+            Some(l) => l.iter().map(|c| match c["kind"].as_str().unwrap_or("") {
+                "temp" => HeatBc::Temp(c["T"].as_f64().unwrap_or(0.0)), "flux" => HeatBc::Flux(c["q"].as_f64().unwrap_or(0.0)), "open" => HeatBc::Open, _ => HeatBc::None,
+            }).collect(),
+            None => vec![HeatBc::None; bc.len()],
+        };
+        chk(hb.len() == bc.len(), "heat bc")?;
+        let wallT = if bk.has("heatWallT") { Some(bk.f64s("heatWallT")?) } else { None };
+        let wallQ = if bk.has("heatWallQ") { Some(bk.f64s("heatWallQ")?) } else { None };
+        chk(wallT.as_ref().map_or(true, |v| v.len() == nc) && wallQ.as_ref().map_or(true, |v| v.len() == nc), "heat walls")?;
+        let g = e["g"].as_array().map(|_| f3(&e["g"]));
+        Some(FlowHeat { cp: e["cp"].as_f64().unwrap_or(1.0), k: e["k"].as_f64().unwrap_or(0.0), prt: e["prt"].as_f64(), t0: e["t0"].as_f64().unwrap_or(0.0),
+            beta: e["beta"].as_f64(), g, bc: hb, wallT, wallQ, alpha: e["alpha"].as_f64(), sweeps: e["sweeps"].as_u64().map(|x| x as usize) })
+    } else { None };
+    let pbm = Problem { mesh, rho: h["rho"].as_f64().unwrap_or(1.0), mu: h["mu"].as_f64().unwrap_or(1.0), bc, ub, porous, frames, wallVel, turbulence, heat };
     let st = &h["settings"];
     let d = Settings::default();
     let fv = |k: &str, x: f64| st[k].as_f64().unwrap_or(x);
     let bv = |k: &str, x: bool| st[k].as_bool().unwrap_or(x);
-    let start = if bk.has("startU") { Some(Start { u: bk.f64s("startU")?, v: bk.f64s("startV")?, w: bk.f64s("startW")?, p: bk.f64s("startP")?, flux: if bk.has("startFlux") { Some(bk.f64s("startFlux")?) } else { None } }) } else { None };
+    let start = if bk.has("startU") { Some(Start { u: bk.f64s("startU")?, v: bk.f64s("startV")?, w: bk.f64s("startW")?, p: bk.f64s("startP")?, flux: if bk.has("startFlux") { Some(bk.f64s("startFlux")?) } else { None },
+        k: if bk.has("startK") { Some(bk.f64s("startK")?) } else { None }, omega: if bk.has("startOmega") { Some(bk.f64s("startOmega")?) } else { None },
+        mut_: if bk.has("startMut") { Some(bk.f64s("startMut")?) } else { None } }) } else { None };
     let transient = if st["transient"].is_object() {
         let t = &st["transient"];
         Some(Transient { dt: t["dt"].as_f64().unwrap_or(0.0), steps: t["steps"].as_u64().unwrap_or(0) as usize, inner: t["inner"].as_u64().unwrap_or(20) as usize, inner_drop: t["innerDrop"].as_f64().unwrap_or(1e-3),

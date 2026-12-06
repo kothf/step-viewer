@@ -558,3 +558,306 @@ pub unsafe extern "C" fn fmuf(ip: *const Ip, fp: *const f64, lo: usize, hi: usiz
         0.0
     }
 }
+
+// ---- fdlibm's exp, expm1, log and tanh as V8 has them (src/base/ieee754.cc), so a tangent here is the browser's
+// Math.tanh to the last bit; with JavaScript's Math.max / Math.min (NaN wins).
+
+#[inline(always)]
+fn hiw(x: f64) -> i32 { (x.to_bits() >> 32) as i32 }
+#[inline(always)]
+fn low(x: f64) -> u32 { x.to_bits() as u32 }
+#[inline(always)]
+fn words(h: i32, l: u32) -> f64 { f64::from_bits(((h as u32 as u64) << 32) | l as u64) }
+#[inline(always)]
+fn set_hi(x: f64, h: i32) -> f64 { words(h, low(x)) }
+/// JavaScript's Math.max of two.
+#[inline(always)]
+pub fn jsmax(a: f64, b: f64) -> f64 { if a != a || b != b { f64::NAN } else if a > b { a } else if b > a { b } else if a == 0.0 && b == 0.0 { if a.to_bits() >> 63 != 0 { b } else { a } } else { a } }
+/// JavaScript's Math.min of two.
+#[inline(always)]
+pub fn jsmin(a: f64, b: f64) -> f64 { if a != a || b != b { f64::NAN } else if a < b { a } else if b < a { b } else if a == 0.0 && b == 0.0 { if a.to_bits() >> 63 != 0 { a } else { b } } else { a } }
+
+const LN2_HI: f64 = 6.93147180369123816490e-01;
+const LN2_LO: f64 = 1.90821492927058770002e-10;
+const INVLN2: f64 = 1.44269504088896338700e+00;
+const HUGE: f64 = 1.0e+300;
+
+/// fdlibm exp.
+pub fn fd_exp(x0: f64) -> f64 {
+    const O_THRESHOLD: f64 = 7.09782712893383973096e+02;
+    const U_THRESHOLD: f64 = -7.45133219101941108420e+02;
+    const TWOM1000: f64 = 9.33263618503218878990e-302;
+    const TWO1023: f64 = 8.988465674311579539e307;
+    const P1: f64 = 1.66666666666666019037e-01;
+    const P2: f64 = -2.77777777770155933842e-03;
+    const P3: f64 = 6.61375632143793436117e-05;
+    const P4: f64 = -1.65339022054652515390e-06;
+    const P5: f64 = 4.13813679705723846039e-08;
+    const E: f64 = 2.718281828459045;
+    let mut x = x0;
+    let (mut hi, mut lo) = (0.0f64, 0.0f64);
+    let mut k: i32 = 0;
+    let mut hx = hiw(x);
+    let xsb = ((hx >> 31) & 1) as usize;
+    hx &= 0x7fffffff;
+    if hx >= 0x40862E42 {
+        if hx >= 0x7ff00000 {
+            if ((hx & 0xfffff) as u32 | low(x)) != 0 { return x + x; }
+            return if xsb == 0 { x } else { 0.0 };
+        }
+        if x > O_THRESHOLD { return HUGE * HUGE; }
+        if x < U_THRESHOLD { return TWOM1000 * TWOM1000; }
+    }
+    if hx > 0x3FD62E42 {
+        if hx < 0x3FF0A2B2 {
+            if x == 1.0 { return E; }
+            hi = x - if xsb == 0 { LN2_HI } else { -LN2_HI };
+            lo = if xsb == 0 { LN2_LO } else { -LN2_LO };
+            k = 1 - xsb as i32 - xsb as i32;
+        } else {
+            k = (INVLN2 * x + if xsb == 0 { 0.5 } else { -0.5 }) as i32;
+            let t = k as f64;
+            hi = x - t * LN2_HI;
+            lo = t * LN2_LO;
+        }
+        x = hi - lo;
+    } else if hx < 0x3e300000 {
+        if HUGE + x > 1.0 { return 1.0 + x; }
+    } else {
+        k = 0;
+    }
+    let t = x * x;
+    let twopk = if k >= -1021 { words(0x3ff00000 + (k << 20), 0) } else { words(0x3ff00000 + ((k + 1000) << 20), 0) };
+    let c = x - t * (P1 + t * (P2 + t * (P3 + t * (P4 + t * P5))));
+    if k == 0 { return 1.0 - ((x * c) / (c - 2.0) - x); }
+    let y = 1.0 - ((lo - (x * c) / (2.0 - c)) - hi);
+    if k >= -1021 {
+        if k == 1024 { return y * 2.0 * TWO1023; }
+        y * twopk
+    } else {
+        y * twopk * TWOM1000
+    }
+}
+
+/// fdlibm expm1.
+pub fn fd_expm1(x0: f64) -> f64 {
+    const O_THRESHOLD: f64 = 7.09782712893383973096e+02;
+    const TINY: f64 = 1.0e-300;
+    const Q1: f64 = -3.33333333333331316428e-02;
+    const Q2: f64 = 1.58730158725481460165e-03;
+    const Q3: f64 = -7.93650757867487942473e-05;
+    const Q4: f64 = 4.00821782732936239552e-06;
+    const Q5: f64 = -2.01099218183624371326e-07;
+    let mut x = x0;
+    let mut hx = hiw(x);
+    let xsb = (hx as u32) & 0x80000000;
+    hx &= 0x7fffffff;
+    let k: i32;
+    let mut c = 0.0f64;
+    if hx >= 0x4043687A {
+        if hx >= 0x40862E42 {
+            if hx >= 0x7ff00000 {
+                if ((hx & 0xfffff) as u32 | low(x)) != 0 { return x + x; }
+                return if xsb == 0 { x } else { -1.0 };
+            }
+            if x > O_THRESHOLD { return HUGE * HUGE; }
+        }
+        if xsb != 0 && x + TINY < 0.0 { return TINY - 1.0; }
+    }
+    if hx > 0x3fd62e42 {
+        let (hi, lo);
+        if hx < 0x3FF0A2B2 {
+            if xsb == 0 { hi = x - LN2_HI; lo = LN2_LO; k = 1; } else { hi = x + LN2_HI; lo = -LN2_LO; k = -1; }
+        } else {
+            k = (INVLN2 * x + if xsb == 0 { 0.5 } else { -0.5 }) as i32;
+            let t = k as f64;
+            hi = x - t * LN2_HI;
+            lo = t * LN2_LO;
+        }
+        x = hi - lo;
+        c = (hi - x) - lo;
+    } else if hx < 0x3c900000 {
+        let t = HUGE + x;
+        return x - (t - (HUGE + x));
+    } else {
+        k = 0;
+    }
+    let hfx = 0.5 * x;
+    let hxs = x * hfx;
+    let r1 = 1.0 + hxs * (Q1 + hxs * (Q2 + hxs * (Q3 + hxs * (Q4 + hxs * Q5))));
+    let mut t = 3.0 - r1 * hfx;
+    let mut e = hxs * ((r1 - t) / (6.0 - x * t));
+    if k == 0 { return x - (x * e - hxs); }
+    let twopk = words(0x3ff00000 + (k << 20), 0);
+    e = x * (e - c) - c;
+    e -= hxs;
+    if k == -1 { return 0.5 * (x - e) - 0.5; }
+    if k == 1 {
+        return if x < -0.25 { -2.0 * (e - (x + 0.5)) } else { 1.0 + 2.0 * (x - e) };
+    }
+    if k <= -2 || k > 56 {
+        let mut y = 1.0 - (e - x);
+        if k == 1024 { y = y * 2.0 * 8.98846567431158e+307; } else { y = y * twopk; }
+        return y - 1.0;
+    }
+    let mut y;
+    if k < 20 {
+        t = set_hi(1.0, 0x3ff00000 - (0x200000 >> k));
+        y = t - (e - x);
+        y = y * twopk;
+    } else {
+        t = set_hi(1.0, (0x3ff - k) << 20);
+        y = x - (e + t);
+        y += 1.0;
+        y = y * twopk;
+    }
+    y
+}
+
+/// fdlibm log.
+pub fn fd_log(x0: f64) -> f64 {
+    const TWO54: f64 = 1.80143985094819840000e+16;
+    const LG1: f64 = 6.666666666666735130e-01;
+    const LG2: f64 = 3.999999999940941908e-01;
+    const LG3: f64 = 2.857142874366239149e-01;
+    const LG4: f64 = 2.222219843214978396e-01;
+    const LG5: f64 = 1.818357216161805012e-01;
+    const LG6: f64 = 1.531383769920937332e-01;
+    const LG7: f64 = 1.479819860511658591e-01;
+    let mut x = x0;
+    let mut hx = hiw(x);
+    let lx = low(x);
+    let mut k: i32 = 0;
+    if hx < 0x00100000 {
+        if ((hx & 0x7fffffff) as u32 | lx) == 0 { return f64::NEG_INFINITY; }
+        if hx < 0 { return f64::NAN; }
+        k -= 54;
+        x *= TWO54;
+        hx = hiw(x);
+    }
+    if hx >= 0x7ff00000 { return x + x; }
+    k += (hx >> 20) - 1023;
+    hx &= 0x000fffff;
+    let i = (hx + 0x95f64) & 0x100000;
+    x = set_hi(x, hx | (i ^ 0x3ff00000));
+    k += i >> 20;
+    let f = x - 1.0;
+    if (0x000fffff & (2 + hx)) < 3 {
+        if f == 0.0 {
+            if k == 0 { return 0.0; }
+            let dk = k as f64;
+            return dk * LN2_HI + dk * LN2_LO;
+        }
+        let r = f * f * (0.5 - 0.33333333333333333 * f);
+        if k == 0 { return f - r; }
+        let dk = k as f64;
+        return dk * LN2_HI - ((r - dk * LN2_LO) - f);
+    }
+    let s = f / (2.0 + f);
+    let dk = k as f64;
+    let z = s * s;
+    let mut i = hx - 0x6147a;
+    let w = z * z;
+    let j = 0x6b851 - hx;
+    let t1 = w * (LG2 + w * (LG4 + w * LG6));
+    let t2 = z * (LG1 + w * (LG3 + w * (LG5 + w * LG7)));
+    i |= j;
+    let r = t2 + t1;
+    if i > 0 {
+        let hfsq = 0.5 * f * f;
+        if k == 0 { f - (hfsq - s * (hfsq + r)) } else { dk * LN2_HI - ((hfsq - (s * (hfsq + r) + dk * LN2_LO)) - f) }
+    } else if k == 0 { f - s * (f - r) } else { dk * LN2_HI - ((s * (f - r) - dk * LN2_LO) - f) }
+}
+
+/// fdlibm tanh.
+pub fn fd_tanh(x: f64) -> f64 {
+    const TINY: f64 = 1.0e-300;
+    let jx = hiw(x);
+    let ix = jx & 0x7fffffff;
+    if ix >= 0x7ff00000 { return if jx >= 0 { 1.0 / x + 1.0 } else { 1.0 / x - 1.0 }; }
+    let z;
+    if ix < 0x40360000 {
+        if ix < 0x3e300000 && HUGE + x > 1.0 { return x; }
+        if ix >= 0x3ff00000 {
+            let t = fd_expm1(2.0 * fabs(x));
+            z = 1.0 - 2.0 / (t + 2.0);
+        } else {
+            let t = fd_expm1(-2.0 * fabs(x));
+            z = -t / (t + 2.0);
+        }
+    } else {
+        z = 1.0 - TINY;
+    }
+    if jx >= 0 { z } else { -z }
+}
+
+const SST_BSTAR: f64 = 0.09;
+const SST_A1: f64 = 0.31;
+const SST_SW2: f64 = 0.856;
+
+/// sst.ts SST_F1.
+#[cfg_attr(target_arch = "wasm32", unsafe(export_name = "fsstf1"))]
+pub unsafe extern "C" fn fsstf1(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
+    unsafe {
+        let (k, om, y, gk, gw, f1) = (pf(ip, 0), pf(ip, 1), pf(ip, 2), pf(ip, 3), pf(ip, 4), pf(ip, 5));
+        let (rho, nu) = (*fp, *fp.add(1));
+        for c in lo..hi {
+            let (kc, oc, ycc) = (*k.add(c), *om.add(c), *y.add(c));
+            let dot = *gk.add(3 * c) * *gw.add(3 * c) + *gk.add(3 * c + 1) * *gw.add(3 * c + 1) + *gk.add(3 * c + 2) * *gw.add(3 * c + 2);
+            let cd = 2.0 * rho * SST_SW2 / oc * dot;
+            let yy = ycc * ycc;
+            let a = jsmin(jsmax(sqrt(kc) / (SST_BSTAR * oc * ycc), 500.0 * nu / (yy * oc)), 4.0 * rho * SST_SW2 * kc / (jsmax(cd, 1e-10) * yy));
+            let a2 = a * a;
+            *f1.add(c) = fd_tanh(a2 * a2);
+        }
+        0.0
+    }
+}
+
+/// sst.ts SST_W.
+#[cfg_attr(target_arch = "wasm32", unsafe(export_name = "fsstw"))]
+pub unsafe extern "C" fn fsstw(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
+    unsafe {
+        let (vol, k, om, y, s_, f1a, gk, gw, a_p, b, om_w) = (pf(ip, 0), pf(ip, 1), pf(ip, 2), pf(ip, 3), pf(ip, 4), pf(ip, 5), pf(ip, 6), pf(ip, 7), pf(ip, 8), pf(ip, 9), pf(ip, 10));
+        let (rho, nu, alpha) = (*fp, *fp.add(1), *fp.add(2));
+        const G1: f64 = 5.0 / 9.0;
+        const G2: f64 = 0.44;
+        const B1: f64 = 0.075;
+        const B2: f64 = 0.0828;
+        for c in lo..hi {
+            let v = *vol.add(c);
+            let f1 = *f1a.add(c);
+            let gam = f1 * G1 + (1.0 - f1) * G2;
+            let beta = f1 * B1 + (1.0 - f1) * B2;
+            let (kc, oc, ycc, sc) = (*k.add(c), *om.add(c), *y.add(c), *s_.add(c));
+            let ar = jsmax(2.0 * sqrt(kc) / (SST_BSTAR * oc * ycc), 500.0 * nu / (ycc * ycc * oc));
+            let f2 = fd_tanh(ar * ar);
+            *b.add(c) += gam * rho * jsmin(sc * sc, 10.0 * SST_BSTAR * oc * jsmax(SST_A1 * oc, sc * f2) / SST_A1) * v;
+            *a_p.add(c) += beta * rho * oc * v;
+            let dot = *gk.add(3 * c) * *gw.add(3 * c) + *gk.add(3 * c + 1) * *gw.add(3 * c + 1) + *gk.add(3 * c + 2) * *gw.add(3 * c + 2);
+            let cd = 2.0 * rho * SST_SW2 / oc * dot;
+            let x = (1.0 - f1) * cd * v;
+            if x > 0.0 { *b.add(c) += x; } else { *a_p.add(c) -= x / oc; }
+            *b.add(c) += (1.0 - alpha) / alpha * *a_p.add(c) * oc;
+            let w = *om_w.add(c);
+            if w != 0.0 && w == w { *om.add(c) = w; }
+        }
+        0.0
+    }
+}
+
+/// sst.ts SST_MUT.
+#[cfg_attr(target_arch = "wasm32", unsafe(export_name = "fsstmut"))]
+pub unsafe extern "C" fn fsstmut(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
+    unsafe {
+        let (k, om, y, s_, mut_) = (pf(ip, 0), pf(ip, 1), pf(ip, 2), pf(ip, 3), pf(ip, 4));
+        let (rho, nu, mu) = (*fp, *fp.add(1), *fp.add(2));
+        for c in lo..hi {
+            let (kc, oc, ycc, sc) = (*k.add(c), *om.add(c), *y.add(c), *s_.add(c));
+            let ar = jsmax(2.0 * sqrt(kc) / (SST_BSTAR * oc * ycc), 500.0 * nu / (ycc * ycc * oc));
+            let f2 = fd_tanh(ar * ar);
+            *mut_.add(c) = jsmin(rho * SST_A1 * kc / jsmax(SST_A1 * oc, sc * f2), 1e5 * mu);
+        }
+        0.0
+    }
+}
