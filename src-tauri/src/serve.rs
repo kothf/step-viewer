@@ -72,7 +72,7 @@ fn native(mut req: Request, url: &str) {
     let resp = match path {
         "/native/info" => text(
             &format!(
-                "{{\"threads\":{},\"mem\":{},\"import\":{}}}",
+                "{{\"threads\":{},\"mem\":{},\"import\":{},\"flow\":1}}",
                 std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
                 total_memory(),
                 crate::import::reader().is_some()
@@ -95,6 +95,23 @@ fn native(mut req: Request, url: &str) {
         "/native/import/exact" => text(&crate::import::exact(arg("id")), 200),
         "/native/import/free" => {
             crate::import::free(arg("id"));
+            text("", 200)
+        }
+        "/native/flow" => match crate::flowjob::start(req.as_reader()) {
+            Ok(id) => text(&id.to_string(), 200),
+            Err(e) => text(&e, 422),
+        },
+        "/native/flow/status" => text(&crate::flowjob::status(arg("id"), arg("from").unwrap_or(0) as usize, arg("wait").unwrap_or(0)), 200),
+        "/native/flow/result" => match crate::flowjob::result(arg("id")) {
+            Ok(v) => Response::from_data(v).with_header(header("Content-Type", "application/octet-stream")),
+            Err(e) => text(&e, 422),
+        },
+        "/native/flow/stop" => {
+            crate::flowjob::stop(arg("id"));
+            text("", 200)
+        }
+        "/native/flow/free" => {
+            crate::flowjob::free(arg("id"));
             text("", 200)
         }
         "/native/factor" => match mc_chol::read_request(req.as_reader()).and_then(|mut f| {

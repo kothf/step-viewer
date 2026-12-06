@@ -1,0 +1,91 @@
+// The desktop shell's flow solver (src-tauri/flow) against the page's on the same problems: every field and the
+// residual history must agree bit for bit. node bench/run.mjs bench/flownative.bench.ts
+// (NATIVE_RUN = the mc-flow-run binary, default src-tauri/flow/target/release/mc-flow-run; ONLY = case names;
+// NATIVE_THREADS 0 = one thread in the shell)
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildMesh } from "../src/flow/mesh";
+import { flowBlock, nativeJump, readFlowResult } from "../src/flow/native";
+import { fanRise } from "../src/flow/run";
+import { solveFlow, type FlowProblem, type FlowSettings } from "../src/flow/solve";
+
+const bin = process.env.NATIVE_RUN ?? "src-tauri/flow/target/release/mc-flow-run";
+const dir = mkdtempSync(join(tmpdir(), "mcfl-"));
+const WALL = { kind: "wall" } as const, EMPTY = { kind: "empty" } as const;
+
+function cavity(n: number, Re: number, level = 0): [FlowProblem, FlowSettings] {
+  const box = { n: [n, n, 1] as [number, number, number], h: [1 / n, 1 / n, 1 / n] as [number, number, number], o: [0, 0, 0] as [number, number, number] };
+  const mesh = level ? buildMesh(box, { maxLevel: level, refine: (x, y, _z, s) => Math.min(x, 1 - x, y, 1 - y) < 4 * s }) : buildMesh(box);
+  return [{ mesh, rho: 1, mu: 1 / Re, bc: [WALL, WALL, WALL, { kind: "wall", u: [1, 0, 0] }, EMPTY, EMPTY] }, { iterations: 3000, tol: 1e-6 }];
+}
+function pipe(nr: number, Re: number, L: number): [FlowProblem, FlowSettings] {
+  const h = 0.5 / nr, nx = Math.round(L / (2 * h));
+  const mesh = buildMesh({ n: [nx, nr + 1, nr + 1], h: [L / nx, h, h], o: [0, 0, 0] }, { fluid: (_x, y, z) => y * y + z * z < 0.25 });
+  return [{ mesh, rho: 1, mu: 1 / Re, bc: [{ kind: "inlet", u: [1, 0, 0] }, { kind: "outlet", p: 0 }, EMPTY, EMPTY, EMPTY, EMPTY] }, { iterations: 1500, tol: 1e-6 }];
+}
+const CASES: Record<string, () => [FlowProblem, FlowSettings]> = {
+  cavity32: () => cavity(32, 100),
+  cavity16l1: () => cavity(16, 100, 1),
+  cavity64: () => cavity(64, 1000),
+  pipe: () => pipe(6, 100, 6),
+  pipeTime: () => {
+    const [pb] = pipe(6, 100, 6);
+    return [pb, { transient: { dt: 0.05, steps: 30, inner: 15, scale: (k, t) => k === 0 ? 1 + 0.3 * Math.sin(2 * Math.PI * t) : 1 } }];
+  },
+  pipeFan: () => {
+    const [pb, set] = pipe(6, 100, 6), curve: [number, number][] = [[0, 0.4], [0.6, 0]], dir = -1;
+    pb.bc = [{ kind: "outlet", p: 0, jump: nativeJump(q => -dir * fanRise(curve, dir * q), { fan: curve, dir }), entry: "even", slope: 0.5 },
+      { kind: "outlet", p: 0, jump: nativeJump(q => 4 * 0.5 * (q / 0.8) * Math.abs(q / 0.8), { vent: 4, rho: 1, a: 0.8 }), entry: "total" }, EMPTY, EMPTY, EMPTY, EMPTY];
+    return [pb, { ...set, inertia: 0.05, probe: false }];
+  },
+  porous: () => {
+    const [pb, set] = pipe(6, 100, 6), m = pb.mesh, a = new Float64Array(m.nc), b = new Float64Array(m.nc);
+    for (let c = 0; c < m.nc; c++) if (Math.abs(m.cx[3 * c] - 3) < 0.5) { a[c] = 200 * m.share[c]; b[c] = 50 * m.share[c]; }
+    pb.porous = { a, b };
+    return [pb, set];
+  },
+  turning: () => {
+    const [pb, set] = cavity(24, 100), m = pb.mesh, cell = new Uint8Array(m.nc), wv = new Float64Array(3 * m.nc);
+    for (let c = 0; c < m.nc; c++) if (Math.hypot(m.cx[3 * c] - 0.5, m.cx[3 * c + 1] - 0.5) < 0.25) cell[c] = 1;
+    pb.frames = { cell, list: [{ omega: [0, 0, 2], origin: [0.5, 0.5, 0] }] };
+    pb.wallVel = wv;
+    return [pb, set];
+  },
+  pipeBig: () => pipe(Number(process.env.BIG_NR ?? 16), 200, Number(process.env.BIG_L ?? 12)),
+};
+
+const only = process.env.ONLY?.split(",");
+let bad = 0;
+for (const [name, make] of Object.entries(CASES)) {
+  if (only && !only.includes(name)) continue;
+  const [pb, set] = make();
+  let t = performance.now();
+  const ts = solveFlow(pb, set);
+  const tsMs = performance.now() - t;
+  const pf = join(dir, name + ".mcfl"), rf = join(dir, name + ".res");
+  writeFileSync(pf, flowBlock(pb, set));
+  t = performance.now();
+  execFileSync(bin, [pf, rf, process.env.NATIVE_THREADS ?? "1"], { stdio: ["ignore", "ignore", "inherit"] });
+  const natMs = performance.now() - t;
+  const nr = readFlowResult(new Uint8Array(readFileSync(rf)));
+  const diffs: string[] = [];
+  for (const k of ["u", "v", "w", "p", "flux", "bflux", "muW", "muB"] as const) {
+    const a = ts[k], b = nr[k];
+    if (a.length !== b.length) { diffs.push(`${k} length ${a.length}/${b.length}`); continue; }
+    let n = 0, worst = 0;
+    for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) { n++; worst = Math.max(worst, Math.abs(a[i] - b[i])); }
+    if (n) diffs.push(`${k} ${n} differ (worst ${worst.toExponential(2)})`);
+  }
+  let hd = -1;
+  for (let i = 0; i < Math.min(ts.history.length, nr.history.length); i++) {
+    const x = ts.history[i], y = nr.history[i];
+    if (!(Object.is(x.u, y.u) && Object.is(x.v, y.v) && Object.is(x.w, y.w) && Object.is(x.mass, y.mass))) { hd = i; break; }
+  }
+  if (hd >= 0) diffs.push(`history differs from iteration ${hd}: ${JSON.stringify(ts.history[hd])} / ${JSON.stringify(nr.history[hd])}`);
+  if (ts.iterations !== nr.iterations || ts.converged !== nr.converged) diffs.push(`iterations ${ts.iterations}/${nr.iterations} converged ${ts.converged}/${nr.converged}`);
+  if (diffs.length) bad++;
+  console.log(`${name}: ${pb.mesh.nc} cells, ${ts.iterations} iterations, page ${(tsMs / 1000).toFixed(2)} s, shell ${(natMs / 1000).toFixed(2)} s: ${diffs.length ? "DIFFER\n  " + diffs.join("\n  ") : "equal bit for bit"}`);
+}
+if (bad) process.exitCode = 1;
