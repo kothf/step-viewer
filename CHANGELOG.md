@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.861.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: STEP, IGES and BREP files are read by a native program that comes with the app (the same OpenCASCADE reader as in the browser, built for Linux instead of WebAssembly), so a file is no longer limited by the browser's memory. The parts, names, colours and faces are the same as in the browser. A 100-part STEP opened in 6 to 8 s instead of 15 s, and files with thousands of parts no longer slow down part by part: a 228 MB file with 4000 parts opens in about 4 minutes (the browser's reader needs about 20). The desktop app reads such a file whole instead of cutting it into pieces first. The browser version is unchanged.
+
 ## [1.860.0] - 2026-12-06
 
 ### Changed
@@ -5951,7 +5957,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.860.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.861.0...HEAD
+[1.861.0]: https://github.com/kothf/step-viewer/compare/v1.860.0...v1.861.0
 [1.860.0]: https://github.com/kothf/step-viewer/compare/v1.859.0...v1.860.0
 [1.859.0]: https://github.com/kothf/step-viewer/compare/v1.858.0...v1.859.0
 [1.858.0]: https://github.com/kothf/step-viewer/compare/v1.857.0...v1.858.0

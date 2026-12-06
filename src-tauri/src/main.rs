@@ -16,6 +16,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager, State, WebviewWindow, Wry};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
+mod import;
 mod serve;
 
 /// Files named on the command line at start, until the page takes them.

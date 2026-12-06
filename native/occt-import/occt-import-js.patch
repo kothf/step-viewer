@@ -1,0 +1,65 @@
+diff --git a/occt-import-js/src/importer-utils.cpp b/occt-import-js/src/importer-utils.cpp
+index a1a7c77..8f70556 100644
+--- a/occt-import-js/src/importer-utils.cpp
++++ b/occt-import-js/src/importer-utils.cpp
+@@ -141,6 +141,6 @@ bool TriangulateShape (TopoDS_Shape& shape, const ImportParams& params)
+         }
+     }
+ 
+-    BRepMesh_IncrementalMesh mesh (shape, linDeflection, Standard_False, angDeflection);
++    BRepMesh_IncrementalMesh mesh (shape, linDeflection, Standard_False, angDeflection, Standard_True);
+     return true;
+ }
+diff --git a/occt-import-js/src/importer-xcaf.cpp b/occt-import-js/src/importer-xcaf.cpp
+index 820f3a7..5384917 100644
+--- a/occt-import-js/src/importer-xcaf.cpp
++++ b/occt-import-js/src/importer-xcaf.cpp
+@@ -10,6 +10,30 @@
+ #include <Quantity_Color.hxx>
+ #include <BRep_Tool.hxx>
+ #include <XCAFDoc_DocumentTool.hxx>
++#include <unordered_set>
++
++// MobiusCAD native reader: XCAFDoc_ShapeTool::Search walks every shape of the document, once per face, so a file
++// of thousands of parts took minutes. A label's shape always has the TShape of the shape Search returns it for,
++// so a shape whose TShape no label holds is not found: skip Search for it. Same answers, linear time.
++static bool FastSearch (const TopoDS_Shape& shape, const Handle (XCAFDoc_ShapeTool)& shapeTool, TDF_Label& shapeLabel)
++{
++    static const XCAFDoc_ShapeTool* known = nullptr;
++    static std::unordered_set<const void*> held;
++    if (known != shapeTool.get ()) {
++        known = shapeTool.get ();
++        held.clear ();
++        for (TDF_ChildIterator it (shapeTool->Label (), Standard_True); it.More (); it.Next ()) {
++            TopoDS_Shape s;
++            if (XCAFDoc_ShapeTool::GetShape (it.Value (), s) && !s.IsNull ()) {
++                held.insert (s.TShape ().get ());
++            }
++        }
++    }
++    if (held.find (shape.TShape ().get ()) == held.end ()) {
++        return false;
++    }
++    return shapeTool->Search (shape, shapeLabel);
++}
+ 
+ static std::string GetLabelNameNoRef (const TDF_Label& label)
+ {
+@@ -39,7 +63,7 @@ static std::string GetLabelName (const TDF_Label& label, const Handle (XCAFDoc_S
+ static std::string GetShapeName (const TopoDS_Shape& shape, const Handle (XCAFDoc_ShapeTool)& shapeTool)
+ {
+     TDF_Label shapeLabel;
+-    if (!shapeTool->Search (shape, shapeLabel)) {
++    if (!FastSearch (shape, shapeTool, shapeLabel)) {
+         return std::string ();
+     }
+     return GetLabelName (shapeLabel, shapeTool);
+@@ -82,7 +106,7 @@ static bool GetLabelColor (const TDF_Label& label, const Handle (XCAFDoc_ShapeTo
+ static bool GetShapeColor (const TopoDS_Shape& shape, const Handle (XCAFDoc_ShapeTool)& shapeTool, const Handle (XCAFDoc_ColorTool)& colorTool, Color& color)
+ {
+     TDF_Label shapeLabel;
+-    if (!shapeTool->Search (shape, shapeLabel)) {
++    if (!FastSearch (shape, shapeTool, shapeLabel)) {
+         return false;
+     }
+     return GetLabelColor (shapeLabel, shapeTool, colorTool, color);

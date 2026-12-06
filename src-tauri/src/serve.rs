@@ -67,9 +67,34 @@ fn native(mut req: Request, url: &str) {
     }
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
     let arg = |k: &str| query.split('&').find_map(|p| p.strip_prefix(k).and_then(|v| v.strip_prefix('='))).and_then(|v| v.parse::<u64>().ok());
+    let raw = |k: &str| query.split('&').find_map(|p| p.strip_prefix(k).and_then(|v| v.strip_prefix('='))).unwrap_or("").to_string();
     let get = |id: Option<u64>| id.and_then(|id| FACTORS.lock().unwrap().as_ref().and_then(|m| m.get(&id).cloned()));
     let resp = match path {
-        "/native/info" => text(&format!("{{\"threads\":{},\"mem\":{}}}", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1), total_memory()), 200),
+        "/native/info" => text(
+            &format!(
+                "{{\"threads\":{},\"mem\":{},\"import\":{}}}",
+                std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+                total_memory(),
+                crate::import::reader().is_some()
+            ),
+            200,
+        ),
+        "/native/import" => {
+            let path = req.headers().iter().find(|h| h.field.equiv("X-MC-Path")).map(|h| h.value.as_str().to_string());
+            match crate::import::start(req.as_reader(), path.as_deref(), &raw("kind"), &raw("lin"), &raw("ang")) {
+                Ok(id) => text(&id.to_string(), 200),
+                Err(e) => text(&e, 422),
+            }
+        }
+        "/native/import/status" => text(&crate::import::status(arg("id")), 200),
+        "/native/import/read" => match crate::import::read(arg("id"), arg("at").unwrap_or(0), arg("len").unwrap_or(0)) {
+            Ok(v) => Response::from_data(v).with_header(header("Content-Type", "application/octet-stream")),
+            Err(e) => text(&e, 422),
+        },
+        "/native/import/free" => {
+            crate::import::free(arg("id"));
+            text("", 200)
+        }
         "/native/factor" => match mc_chol::read_request(req.as_reader()).and_then(|mut f| {
             let t = std::time::Instant::now();
             let r = f.factor(&|_, _| {});
