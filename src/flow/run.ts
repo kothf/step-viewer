@@ -253,7 +253,10 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     if (o.type === "fan") {
       // the fan adds its pressure rise to the fluid it moves: blowing in raises the opening's pressure, drawing out lowers it
       const cv = o.curve ?? [], dir = o.out ? 1 : -1;
-      bc.push({ kind: "outlet", p: o.value - pRef, jump: q => -dir * fanRise(cv, dir * q), entry: "even" });
+      // the curve's mean slope holds the fan's cells while the flow is far off: past either end of the curve
+      // (backflow, or more than the free flow early on) its own slope is flat or wild and the solve ran away
+      const n = cv.length, mean = n > 1 ? Math.abs((cv[0][1] - cv[n - 1][1]) / (cv[n - 1][0] - cv[0][0] || 1)) : 0;
+      bc.push({ kind: "outlet", p: o.value - pRef, jump: q => -dir * fanRise(cv, dir * q), slope: mean, entry: "even" });
       return;
     }
     if (o.type === "vent") {
@@ -323,7 +326,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     // flow driven by buoyancy alone settled only with the velocity relaxed to 0.3 (an enclosure at Ra 1e6 flipped between
     // two states for ever at 0.5 and 0.8, whatever the temperature's relaxation)
     iterations: of, tol, alphaU: natural || calm ? NATURAL_ALPHA_U : 0.8, inertia: calm > 1 ? CALM_INERTIA : INERTIA, probe: false, ...(calm > 1 ? { blend: 0 } : {}), ...(plain && porous ? { porousPlain: true } : {}), ...inp.tune,
-    onIteration: (it, r) => {
+    onIteration: (it, r, now) => {
       const w = worst(r);
       history.push(w);
       if (it < 3) first = Math.max(first, w);

@@ -157,11 +157,25 @@ await pg.waitForFunction(() => !window.__sv.asm.building, null, { timeout: 30000
 await idle(pg);
 await pg.click("#cm-t-simulation");
 await pg.waitForTimeout(600);
+// A closed case: the board's own air is trapped, which the study's Enclosure setting says (natural convection × 0.55);
+// the room stays at 30 °C, so the ambient is typed back after the preset.
+async function enclosure(v) {
+  await pg.click("#t-sim");
+  await pg.waitForTimeout(400);
+  await pg.selectOption('#sim-tree select[data-k="enclosure"]', v);
+  await pg.waitForTimeout(500);
+  await pg.fill('#sim-tree input[data-k="ambient"]', "30");
+  await pg.press('#sim-tree input[data-k="ambient"]', "Enter");
+  await pg.waitForTimeout(500);
+}
+await enclosure("closed");
 const cls = await solveThermal();
+const encl = await pg.evaluate(() => ({ enclosure: document.querySelector('#sim-tree select[data-k="enclosure"]')?.value ?? null, ambient: document.querySelector('#sim-tree input[data-k="ambient"]')?.value ?? null }));
+await enclosure("open");
 const hsC = sink(cls);
 check("FS-3", !cls.error && Math.abs(cls.out / cls.applied - 1) < 0.05 && hsC && hsC.max > hs.max,
-  "Closed case, natural convection and radiation from its outside: heat balances and the heatsink runs hotter than in open air",
-  { ...cls, hs: hsC, junctions: junctions(cls) }, await snap(pg, "thermal-closed"));
+  "Closed case (Enclosure: closed, room 30 °C): heat balances and the heatsink runs hotter than in open air",
+  { ...cls, encl, hs: hsC, junctions: junctions(cls) }, await snap(pg, "thermal-closed"));
 if (STOP === "thermal") { await finish(browser, pg); process.exit(0); }
 
 // Flow: From thermal study; the fan in the lid's hole from the Toolbox's fans, the front slot open to the room.
@@ -215,6 +229,10 @@ await pg.waitForTimeout(1500);
 const f5 = await fs(), r5 = f5.result ?? {};
 const qIn = (r5.openings ?? []).find(o => o.q > 0)?.q ?? null;
 const hs5 = sink(s5);
+if (f5.error && process.env.DUMP) {
+  const j = await pg.evaluate(() => JSON.stringify(window.__sv.sim.flow.lastInput, (k, v) => ArrayBuffer.isView(v) ? { __t: v.constructor.name, a: Array.from(v) } : v));
+  (await import("node:fs")).writeFileSync(process.env.DUMP, j);
+}
 check("FS-5", !s5.error && !f5.error && qIn && Math.abs(s5.out / s5.applied - 1) < 0.05 && hs5 && hs5.max < hs.max,
   "Solve together: the fan's operating point against the dense fins, heat balance, the heatsink and junctions cooler than in open still air",
   { s: (Date.now() - t5) / 1000, qIn, qm3h: qIn ? qIn * 3600 : null, openings: r5.openings, heat: r5.heat, drop: r5.drop, hs: hs5, rise: hs5 ? hs5.max - amb : null, junctions: junctions(s5), thermal: s5, flowError: f5.error }, await snap(pg, "flow-solved"));

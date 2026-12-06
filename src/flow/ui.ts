@@ -17,7 +17,7 @@ import type { FaceRef, V3 } from "../model/types";
 import { FLOW_STOPPED, FlowClient, type ParticleResult, type RegionResult, type SliceResult, type StreamResult, type SurfaceResult } from "./client";
 import { meshArea, plotTarget, refineMesh, type PlotMesh } from "../sim/plotmesh";
 import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
-import type { FlowProgress, FlowRunResult, RunHeat } from "./run";
+import type { FlowProgress, FlowRunInput, FlowRunResult, RunHeat } from "./run";
 import { particleTally, settling, type ParticleSpec } from "./particles";
 import { BLOWER_SIZES, FANS, FAN_SIZES, fanById, fanFrame } from "./fans";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
@@ -138,6 +138,8 @@ export class FlowUi {
   private axesOpen = false;
   /** A solve is under way (set before the host redraws, so the bar and the tab show Stop from the first frame). */
   private solving = false;
+  /** The last internal-flow solve input, for benches (`__sv.sim` debug only). */
+  lastInput: unknown = null;
   private prog: FlowProgress | null = null;
 
   constructor(private host: FlowHost) {
@@ -1402,7 +1404,9 @@ export class FlowUi {
     this.host.running(true);
     this.host.progress(this.lead + this.progressText(null), 0);
     try {
-      const solid = this.solidOf(fl, g), rotors = this.rotorsOf(fl, g), r = await this.client.solve({ tris: solid.tris, ...(solid.parts ? { parts: solid.parts } : {}), ...(solid.porous ? { porous: solid.porous } : {}), ...(rotors ? { rotors } : {}), lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: openingCurve(o) } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value, ...(fl.time && o.pulse ? { pulse: o.pulse } : {}) }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl, false, g.soup), ...(seed ? { seeds: [seed] } : {}), ...(fl.time ? { transient: { end: fl.time.end } } : {}) },
+      const solid = this.solidOf(fl, g), rotors = this.rotorsOf(fl, g), input: FlowRunInput = { tris: solid.tris, ...(solid.parts ? { parts: solid.parts } : {}), ...(solid.porous ? { porous: solid.porous } : {}), ...(rotors ? { rotors } : {}), lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: openingCurve(o) } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value, ...(fl.time && o.pulse ? { pulse: o.pulse } : {}) }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl, false, g.soup), ...(seed ? { seeds: [seed] } : {}), ...(fl.time ? { transient: { end: fl.time.end } } : {}) };
+      this.lastInput = input;
+      const r = await this.client.solve(input,
         p => { this.prog = p; this.host.progress(this.lead + this.progressText(p), p.stage === "solve" || p.stage === "time" ? 0.05 + 0.95 * p.done : 0.02); });
       if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
       this.result = { key, study: st.id, r, tun: null, threads: this.client.threads, lids, sol: this.client.solved };

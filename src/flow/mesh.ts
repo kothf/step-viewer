@@ -12,6 +12,8 @@ export type FluidAt = (x: number, y: number, z: number) => boolean;
 
 /** Cells whose fluid share is below this are blocked (no unknowns). */
 export const MIN_SHARE = 0.02;
+/** Cells finer than the wall level, made by the thin-wall splitting, need at least this share of fluid. */
+export const THIN_MIN_SHARE = 0.2;
 /** A layer of cells an opening's plane leaves thinner than this share of their size is given to the cells behind it. */
 export const THIN_OPEN = 0.3;
 /** The least share of a face that counts as open. */
@@ -297,7 +299,9 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     if (s) { cen[3 * c + e] = me / s; cen[3 * c + a1] = m1 / s; cen[3 * c + a2] = m2 / s; }
   }
   const blocked = new Uint8Array(N);
-  for (let c = 0; c < N; c++) if (share[c] < MIN_SHARE) blocked[c] = 1;
+  // cells split for a thin wall (finer than the wall level) are left out under THIN_MIN_SHARE: a sheet of fluid much
+  // thinner than them (a gap under a part on a board) made rows of slivers the solve ran away on
+  for (let c = 0; c < N; c++) if (share[c] < MIN_SHARE || (thinLevels && L[c] > wallLevel0 && share[c] < THIN_MIN_SHARE)) blocked[c] = 1;
   // a cell still holding fluid of both sides of a thin wall at the last level is left out: it would join them
   let thinCut = 0;
   if (thinLevels) for (let c = 0; c < N; c++) if (mixed[c] && !blocked[c] && inPieces(L[c], I[c], J[c], K[c])) { blocked[c] = 1; thinCut++; }
