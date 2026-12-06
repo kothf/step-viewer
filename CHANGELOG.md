@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.855.0] - 2026-12-06
+
+### Changed
+
+- Analyses start solving sooner, in the desktop app and in the browser: cutting the analysis cells by the part's surface (which cells are inside, cut or outside, and the points in each cut cell) now runs in the analysis kernel (Rust, WebAssembly), with the same points as before to the last digit. In the desktop app a thermal study of a small board went from 8.8 to 7.5 s on one thread (6.0 to 4.9 s on three threads) and a structural study of a cantilever from 4.9 to 4.3 s; in Chrome 9.0 to 7.4 s and 5.1 to 4.7 s.
+
 ## [1.854.0] - 2026-12-05
 
 ### Added
@@ -15,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Flow: forces and moments on walls inside cells are taken at the true surface point, so moments about an axis read right (they read about 7 % low on a turning sphere).
 - Flow: an internal flow whose solve runs away is solved again, calmer (less relaxation, then first-order convection with a hold on every cell), instead of failing; the results say so. A shaft standing in a tube ran away before.
+
 ## [1.853.0] - 2026-12-05
 
 ### Fixed
@@ -5913,7 +5920,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.854.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.855.0...HEAD
+[1.855.0]: https://github.com/kothf/step-viewer/compare/v1.854.0...v1.855.0
 [1.854.0]: https://github.com/kothf/step-viewer/compare/v1.853.0...v1.854.0
 [1.853.0]: https://github.com/kothf/step-viewer/compare/v1.852.0...v1.853.0
 [1.852.0]: https://github.com/kothf/step-viewer/compare/v1.851.0...v1.852.0
