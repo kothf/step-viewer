@@ -130,7 +130,9 @@ export function modelRegion(tris: Float64Array, lo: readonly number[], hi: reado
     const a = [c[0] - r, c[1] - r, c[2] - r], b = [c[0] + r, c[1] + r, c[2] + r];
     return pbs.some(p => p.hint(a, b) !== null);
   } : undefined;
-  const rg = internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, refine, thin: opt.thin ?? ((opt.parts?.length ?? 0) > 1 ? THIN_LEVELS : 0), cut: (a, b) => body.hint(a.map(v => v / mm), b.map(v => v / mm)) !== null,  seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
+  // thin walls (assemblies: a case round a board): split past the wall level, and ask the body before the corner samples
+  const thin = opt.thin ?? ((opt.parts?.length ?? 0) > 1 ? THIN_LEVELS : 0);
+  const rg = internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, refine, thin, cut: thin ? (a, b) => body.hint(a.map(v => v / mm), b.map(v => v / mm)) !== null : undefined,  seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
   if (pbs.length) rg.porous = porousShares(rg.mesh, pbs, solid, opt.k ?? 8);
   return rg;
 }

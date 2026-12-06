@@ -1,7 +1,7 @@
 /**
  * Flow problems for the desktop shell's own solver (src-tauri/flow) and its results, as one binary block:
  * "MCFL", u32 header length, the header as JSON, padding to 8, then the arrays the header lists
- * (`arrays`: n = name, t = f64 | i32 | u8 | i8, l = length, o = byte offset in the data, each at a multiple of 8).
+ * (`arrays`: n = name, t = f64 | f32 | i32 | u8 | i8, l = length, o = byte offset in the data, each at a multiple of 8).
  * src-tauri/flow/src/io.rs reads and writes the same. Little endian.
  */
 import { nativeOn } from "../sim/nativechol";
@@ -9,12 +9,12 @@ import type { HeatResult } from "./energy";
 import type { LidLoop } from "./lids";
 import type { FlowMesh } from "./mesh";
 import { modelRegion, regionCell, type FlowRegion } from "./region";
-import { solveFlow, type FlowBc, type FlowProblem, type FlowResiduals, type FlowResult, type FlowSettings } from "./solve";
+import { solveFlow, type FlowBc, type FlowMonitorResult, type FlowProblem, type FlowResiduals, type FlowResult, type FlowSettings } from "./solve";
 
 export const FLOW_MAGIC = 0x4c46434d;
 
-type Arr = Float64Array | Int32Array | Uint8Array | Int8Array;
-const typeOf = (a: Arr) => a instanceof Float64Array ? "f64" : a instanceof Int32Array ? "i32" : a instanceof Int8Array ? "i8" : "u8";
+type Arr = Float64Array | Float32Array | Int32Array | Uint8Array | Int8Array;
+const typeOf = (a: Arr) => a instanceof Float64Array ? "f64" : a instanceof Float32Array ? "f32" : a instanceof Int32Array ? "i32" : a instanceof Int8Array ? "i8" : "u8";
 
 /** What the shell needs to make a jump (fan or vent) the page wrote as a function. */
 export interface NativeJump { fan?: readonly (readonly [number, number])[]; dir?: number; vent?: number; rho?: number; a?: number }
@@ -60,8 +60,8 @@ export function readBlock(bytes: Uint8Array): { head: Record<string, unknown>; a
   const head = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + hl)));
   const at = Math.ceil((8 + hl) / 8) * 8, arrays: Record<string, Arr> = {};
   for (const e of head.arrays as { n: string; t: string; l: number; o: number }[]) {
-    const src = bytes.slice(at + e.o, at + e.o + e.l * (e.t === "f64" ? 8 : e.t === "i32" ? 4 : 1));
-    arrays[e.n] = e.t === "f64" ? new Float64Array(src.buffer) : e.t === "i32" ? new Int32Array(src.buffer) : e.t === "i8" ? new Int8Array(src.buffer) : new Uint8Array(src.buffer);
+    const src = bytes.slice(at + e.o, at + e.o + e.l * (e.t === "f64" ? 8 : e.t === "i32" || e.t === "f32" ? 4 : 1));
+    arrays[e.n] = e.t === "f64" ? new Float64Array(src.buffer) : e.t === "f32" ? new Float32Array(src.buffer) : e.t === "i32" ? new Int32Array(src.buffer) : e.t === "i8" ? new Int8Array(src.buffer) : new Uint8Array(src.buffer);
   }
   return { head, arrays };
 }
@@ -102,12 +102,18 @@ function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>
     scale = new Float64Array(T.steps * pb.bc.length);
     for (let s = 0; s < T.steps; s++) for (let k = 0; k < pb.bc.length; k++) scale[s * pb.bc.length + k] = T.scale(k, (s + 1) * T.dt);
   }
-  const st = set.start, h = pb.heat;
+  const st = set.start, h = pb.heat, mo = set.monitor;
+  // the monitor's numbers in an array (JSON loses −0 and may round)
+  const monReal = mo ? new Float64Array([...(mo.loads?.about ?? [0, 0, 0]), mo.openings?.pRef ?? 0, mo.runaway?.factor ?? 0, mo.steady?.tol ?? 0, mo.steady?.rel ?? 0, mo.steady?.relMean ?? 0]) : undefined;
   const settings = {
     alphaU: set.alphaU, iterations: set.iterations, tol: set.tol, blend: set.blend, sweeps: set.sweeps, limit: set.limit,
     pTol: set.pTol, wallGradient: set.wallGradient, freeWalls: set.freeWalls, hold: set.hold, sliver: set.sliver,
     nearSlivers: set.nearSlivers, porousPlain: set.porousPlain, inertia: set.inertia, probe: set.probe,
     transient: T ? { dt: T.dt, steps: T.steps, inner: T.inner, innerDrop: T.innerDrop } : undefined,
+    monitor: mo ? {
+      loads: mo.loads ? { every: mo.loads.every, keep: mo.loads.keep, probe: mo.loads.probe, parts: mo.loads.parts, sym: mo.loads.sym ?? -1 } : undefined,
+      runAfter: mo.runaway?.after, steady: !!mo.steady, openings: mo.openings?.count, frames: mo.frames ?? 0,
+    } : undefined,
   };
   return [{
     mesh: { nc: m.nc, nf: m.nf, nb: m.nb, two: m.two, nagg: m.nagg },
@@ -127,14 +133,14 @@ function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>
     ub, porousA: pb.porous?.a, porousB: pb.porous?.b, frameCell: pb.frames?.cell, wallVel: pb.wallVel,
     startU: st?.u, startV: st?.v, startW: st?.w, startP: st?.p, startFlux: st?.flux, scale,
     startK: st?.k && st.omega ? st.k : undefined, startOmega: st?.k && st.omega ? st.omega : undefined, startMut: st?.k && st.omega ? st.mut : undefined,
-    heatWallT: h?.wallT, heatWallQ: h?.wallQ,
+    heatWallT: h?.wallT, heatWallQ: h?.wallQ, monReal, monOwner: mo?.loads?.owner,
   }];
 }
 
 export interface NativeFlowResult {
   u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; flux: Float64Array; bflux: Float64Array;
   muW: Float64Array; muB: Float64Array; iterations: number; converged: boolean; history: FlowResiduals[];
-  k?: Float64Array; omega?: Float64Array; mut?: Float64Array; yPlus?: Float64Array; heat?: HeatResult;
+  k?: Float64Array; omega?: Float64Array; mut?: Float64Array; yPlus?: Float64Array; heat?: HeatResult; monitor?: FlowMonitorResult;
 }
 
 /**
@@ -154,10 +160,22 @@ export function readFlowResult(bytes: Uint8Array): NativeFlowResult {
     iterations: head.iterations as number, converged: head.converged as boolean, history };
   if (arrays.k) { out.k = f("k"); out.omega = f("omega"); out.mut = f("mut"); out.yPlus = f("yPlus"); }
   if (heat) out.heat = { T: f("heatT"), patch: f("heatPatch"), walls: heat.walls, wq: f("heatWq"), wt: f("heatWt") };
+  const mh = head.monitor as { stop: number; hard: number; frames: number } | undefined;
+  if (mh) {
+    const rows = (a: Float64Array, n: number) => { const r: number[][] = []; if (n > 0) for (let i = 0; i + n <= a.length; i += n) r.push(Array.from(a.subarray(i, i + n))); return r; };
+    const at = Array.from(f("monAt")), times = Array.from(f("monTimes")), L = f("monLoads"), SL = f("monStepLoads"), O = f("monOpen");
+    const per = at.length ? L.length / at.length : times.length ? SL.length / times.length : 0;
+    const ft = Array.from(f("monFT")), nc = out.u.length, cut = (k: string) => { const a = arrays[k] as Float32Array; return ft.map((_, i) => a.slice(i * nc, (i + 1) * nc)); };
+    out.monitor = {
+      at, loads: rows(L, per), stop: mh.stop === 1 ? "away" : mh.stop === 2 ? "steady" : "", worst: f("monWorst")[0], hard: mh.hard,
+      times, stepLoads: rows(SL, per), open: rows(O, times.length ? O.length / times.length : 0),
+      frames: { t: ft, u: cut("monFU"), v: cut("monFV"), w: cut("monFW"), p: cut("monFP") },
+    };
+  }
   return out;
 }
 
-/** Can the desktop app's solver take this problem (no turning walls' spin term or least-squares slopes; steady, or in time with no step reports)? */
+/** Can the desktop app's solver take this problem (no turning walls' spin term or least-squares slopes; steady, or in time with no step fields: `onTick` and the monitor are fine)? */
 export function nativeFits(pb: FlowProblem, set: FlowSettings): boolean {
   if (pb.wallSpin || set.cutLsq || set.transient?.onStep) return false;
   return pb.bc.every(c => c.kind !== "outlet" || !c.jump || !!(c.jump as { native?: NativeJump }).native);
@@ -197,21 +215,23 @@ export function solveFlowAny(pb: FlowProblem, set: FlowSettings = {}): FlowResul
   }
   const id = Number(x.responseText);
   try {
-    let n = 0, stopped = false;
+    let n = 0, ns = 0, stopped = false;
     const none = {} as FlowResult;
+    const stop = () => { if (stopped) return; stopped = true; const s = request("POST", `/native/flow/stop?id=${id}`); s.send(); };
     for (;;) {
-      const q = request("POST", `/native/flow/status?id=${id}&from=${n}&wait=200`);
+      const q = request("POST", `/native/flow/status?id=${id}&from=${n}&sfrom=${ns}&wait=200`);
       q.send();
       if (q.status !== 200) throw failed(q);
-      const st = JSON.parse(q.responseText) as { done: boolean; err: string | null; hist: (number | null)[][] };
+      const st = JSON.parse(q.responseText) as { done: boolean; err: string | null; hist: (number | null)[][]; steps?: (number | null)[][] };
       for (const r of st.hist) {
         const res: FlowResiduals = { u: r[0] ?? NaN, v: r[1] ?? NaN, w: r[2] ?? NaN, mass: r[3] ?? NaN };
         if (pb.heat) res.t = r[4] ?? NaN;
-        if (!stopped && set.onIteration?.(n, res, none) === false) {
-          stopped = true;
-          const s = request("POST", `/native/flow/stop?id=${id}`); s.send();
-        }
+        if (!stopped && set.onIteration?.(n, res, none) === false) stop();
         n++;
+      }
+      for (const k of st.steps ?? []) {
+        if (!stopped && set.transient?.onTick?.(k[0] ?? 0, k[1] ?? NaN, k[2] ?? 0) === false) stop();
+        ns++;
       }
       if (st.err) throw new Error(st.err);
       if (st.done) break;

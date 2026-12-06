@@ -86,12 +86,49 @@ export interface FlowSettings {
    * they stand (read, do not keep); return false to stop. Without it the solve is steady.
    */
   transient?: FlowTransient;
+  /** What the solver itself reads and decides as it goes (wind tunnel, flows in time): kept as data, so the desktop app's solver does the same. */
+  monitor?: FlowMonitor;
+}
+
+/**
+ * Readings the solver takes and stops it makes by itself. `loads` = `wallLoads` every `every` iterations of a steady
+ * run (the last `keep` kept) and after every time step, about `about`, with `owner` → per body, and `sym` = the axis of a
+ * symmetry plane (forces in the plane doubled, none across it; of the moments only the one about its normal, doubled).
+ * `runaway`: a steady run stops when its worst residual (u, v, w, mass) is not finite or passes `factor` × its largest of
+ * the first three iterations after `after` iterations. `steady`: a steady run stops when the kept readings' force settles
+ * (`forcesSteady` with `rel` while the worst residual is under `tol`, else `relMean`). Time runs: `openings` = per opening
+ * (patch 6 + i) the volume flow out, Σ (p + pRef)·A and Σ A after each step; `frames` = the fields (Float32) every so many
+ * steps and after the last. A step whose first velocity or pressure is not finite stops the run (`stop` "away").
+ */
+export interface FlowMonitor {
+  loads?: { every: number; keep: number; about: readonly number[]; probe: boolean; owner?: Int32Array; parts: number; sym?: number };
+  runaway?: { after: number; factor: number };
+  steady?: { tol: number; rel: number; relMean: number };
+  openings?: { count: number; pRef: number };
+  frames?: number;
+}
+/** What `FlowMonitor` gathered. `loads`/`stepLoads`: per reading 9 numbers (pressure, friction, moment) for the whole model, then 9 per body. */
+export interface FlowMonitorResult {
+  at: number[]; loads: number[][]; stop: "" | "away" | "steady"; worst: number; hard: number;
+  times: number[]; stepLoads: number[][]; open: number[][];
+  frames: { t: number[]; u: Float32Array[]; v: Float32Array[]; w: Float32Array[]; p: Float32Array[] };
+}
+
+/** Whether the force of the kept readings (9 numbers each, `FlowMonitorResult.loads`) has stopped moving: the means of their two halves within `rel` of its size. */
+export function readingsSteady(seen: readonly number[][], keep: number, rel: number): boolean {
+  if (seen.length < keep) return false;
+  const h = seen.length >> 1, a = [0, 0, 0], b = [0, 0, 0];
+  seen.forEach((x, i) => { const t = i < h ? a : b, n = i < h ? h : seen.length - h; for (let q = 0; q < 3; q++) t[q] += (x[q] + x[3 + q]) / n; });
+  const size = Math.hypot(...b), d = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  return size > 0 && d <= rel * size;
 }
 
 export interface FlowTransient {
   dt: number; steps: number; inner?: number; innerDrop?: number;
   /** Inlet speeds of patch `patch` times this at time t (end of the step), for inlets that change in time (default 1). */
   scale?: (patch: number, t: number) => number;
+  /** Called after each step with no fields (progress); return false to stop. */
+  onTick?: (step: number, t: number, iterations: number) => boolean | void;
   onStep?: (step: number, t: number, now: FlowFields & { muW: Float64Array; flux: Float64Array; /** Boundary face mass fluxes, kg/s, positive out. */ bflux: Float64Array }, iterations: number) => boolean | void;
 }
 
@@ -150,6 +187,8 @@ export interface FlowResult extends FlowFields {
   k?: Float64Array; omega?: Float64Array; mut?: Float64Array; yPlus?: Float64Array;
   /** With heat in the flow: temperatures and heat flows. */
   heat?: HeatResult;
+  /** With `FlowSettings.monitor`. */
+  monitor?: FlowMonitorResult;
 }
 
 /**
@@ -453,6 +492,54 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     }
   };
   const live = { u: U[0], v: U[1], w: U[2], p, muW };
+  const mon = set.monitor;
+  const mo: FlowMonitorResult | undefined = mon ? { at: [], loads: [], stop: "", worst: 0, hard: 0, times: [], stepLoads: [], open: [], frames: { t: [], u: [], v: [], w: [], p: [] } } : undefined;
+  let monFirst = 0;
+  const readLoads = (): number[] => {
+    const L = mon!.loads!, sym = L.sym ?? -1;
+    const parts: WallLoads[] = Array.from({ length: L.parts }, () => ({ pressure: [0, 0, 0], friction: [0, 0, 0], moment: [0, 0, 0] }));
+    const all = wallLoads(pb, live, L.about, undefined, L.probe, L.owner && L.parts ? { owner: L.owner, parts } : undefined);
+    const out: number[] = [];
+    for (const l of [all, ...parts]) {
+      for (const v of [l.pressure, l.friction]) for (let a = 0; a < 3; a++) out.push(sym < 0 ? v[a] : a === sym ? 0 : 2 * v[a]);
+      for (let a = 0; a < 3; a++) out.push(sym < 0 ? l.moment[a] : a === sym ? 2 * l.moment[a] : 0);
+    }
+    return out;
+  };
+  /** The monitor after a steady iteration: false = stop. */
+  const watchIteration = (it: number, res: FlowResiduals): boolean => {
+    if (!mon || !mo) return true;
+    const w = Math.max(res.u, res.v, res.w, res.mass);
+    if (it < 3) monFirst = Math.max(monFirst, w);
+    if (mon.runaway && (!Number.isFinite(w) || (it >= mon.runaway.after && w > mon.runaway.factor * monFirst))) { mo.stop = "away"; mo.worst = w; return false; }
+    const L = mon.loads;
+    if (L && it % L.every === L.every - 1) {
+      mo.loads.push(readLoads()); mo.at.push(it + 1);
+      if (mo.loads.length > L.keep) { mo.loads.shift(); mo.at.shift(); }
+      if (mon.steady && readingsSteady(mo.loads, L.keep, w < mon.steady.tol ? mon.steady.rel : mon.steady.relMean)) { mo.stop = "steady"; mo.worst = w; return false; }
+    }
+    return true;
+  };
+  /** The monitor after a time step: false = stop. */
+  const watchStep = (k: number, t: number, n: number, inner: number, steps: number): boolean => {
+    if (!mon || !mo) return true;
+    if (!Number.isFinite(U[0][0]) || !Number.isFinite(p[0])) { mo.stop = "away"; return false; }
+    if (n >= inner) mo.hard++;
+    mo.times.push(t);
+    if (mon.loads) mo.stepLoads.push(readLoads());
+    if (mon.openings) {
+      const no = mon.openings.count, pRef = mon.openings.pRef, q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no);
+      for (let b = 0; b < nb; b++) { const i = m.bpatch[b] - 6; if (i < 0 || i >= no) continue; q[i] -= bflux[b] / rho; pa[i] += (p[m.bcell[b]] + pRef) * m.bA[b]; ar[i] += m.bA[b]; }
+      const row: number[] = [];
+      for (let i = 0; i < no; i++) row.push(q[i], pa[i], ar[i]);
+      mo.open.push(row);
+    }
+    if (mon.frames && (k % mon.frames === 0 || k === steps)) {
+      const F = mo.frames;
+      F.t.push(t); F.u.push(Float32Array.from(U[0])); F.v.push(Float32Array.from(U[1])); F.w.push(Float32Array.from(U[2])); F.p.push(Float32Array.from(p));
+    }
+    return true;
+  };
   // Time stepping: the velocities of the last two steps.
   const Un = [team.f64(nc), team.f64(nc), team.f64(nc)], Um = [team.f64(nc), team.f64(nc), team.f64(nc)], Fn = team.f64(nf), Fm = team.f64(nf);
   let tr: { dt: number; first: boolean } | null = null;
@@ -661,6 +748,7 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     for (; it < maxIt; it++) {
       const res = iterate(), rt = res.t ?? 0;
       history.push(res);
+      if (!watchIteration(it, res)) { it++; break; }
       if (set.onIteration?.(it, res, live) === false) { it++; break; }
       if (it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol && rt < tol && jumpStep < 10 * tol) { converged = true; it++; break; }
     }
@@ -695,11 +783,11 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
       tr.first = false;
       if (energy?.time) nextLevel(energy.time, energy.T);
       if (sst?.time) { nextLevel(sst.time[0], sst.k); nextLevel(sst.time[1], sst.om); }
-      if (done || T.onStep?.(s + 1, (s + 1) * T.dt, { ...live, flux, bflux }, n) === false) break;
+      if (done || !watchStep(s + 1, (s + 1) * T.dt, n, inner, T.steps) || T.onStep?.(s + 1, (s + 1) * T.dt, { ...live, flux, bflux }, n) === false || T.onTick?.(s + 1, (s + 1) * T.dt, n) === false) break;
     }
   }
   // The team's memory goes to the next solve: the result takes copies.
-  const out: FlowResult = { u: U[0].slice(), v: U[1].slice(), w: U[2].slice(), p: p.slice(), flux: flux.slice(), bflux, iterations: it, converged, history, muW, muB };
+  const out: FlowResult = { u: U[0].slice(), v: U[1].slice(), w: U[2].slice(), p: p.slice(), flux: flux.slice(), bflux, iterations: it, converged, history, muW, muB, ...(mo ? { monitor: mo } : {}) };
   if (sst) {
     const yp = new Float64Array(nc);
     for (let e = 0; e < sst.wcell.length; e++) yp[sst.wcell[e]] = Math.max(yp[sst.wcell[e]], sst.utau[e] * sst.wallY(e) * rho / mu);

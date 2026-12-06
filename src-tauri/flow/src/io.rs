@@ -25,7 +25,7 @@ impl Block {
                 let t = a["t"].as_str().unwrap_or("").to_string();
                 let len = a["l"].as_u64().unwrap_or(0) as usize;
                 let off = a["o"].as_u64().unwrap_or(0) as usize;
-                let size = match t.as_str() { "f64" => 8, "i32" => 4, "u8" | "i8" => 1, _ => return Err(err("array type")) };
+                let size = match t.as_str() { "f64" => 8, "i32" | "f32" => 4, "u8" | "i8" => 1, _ => return Err(err("array type")) };
                 let end = len.checked_mul(size).and_then(|b| b.checked_add(at + off)).ok_or_else(|| err("array size"))?;
                 if end > bytes.len() { return Err(err(&format!("array {name} past the end"))); }
                 arrays.insert(name, (t, len, off));
@@ -69,6 +69,7 @@ impl Writer {
         self.list.push(json!({ "n": name, "t": t, "l": len, "o": self.data.len() }));
         self.data.extend(bytes);
     }
+    pub fn f32s(&mut self, name: &str, v: &[f32]) { self.raw(name, "f32", v.len(), v.iter().flat_map(|x| x.to_le_bytes())); }
     pub fn i32s(&mut self, name: &str, v: &[i32]) { self.raw(name, "i32", v.len(), v.iter().flat_map(|x| x.to_le_bytes())); }
     pub fn u8s(&mut self, name: &str, v: &[u8]) { self.raw(name, "u8", v.len(), v.iter().copied()); }
     pub fn i8s(&mut self, name: &str, v: &[i8]) { self.raw(name, "i8", v.len(), v.iter().map(|&x| x as u8)); }
@@ -98,6 +99,19 @@ pub fn result_block(r: &crate::solve::FlowResult) -> Vec<u8> {
     if let Some(h) = &r.heat {
         wr.f64s("heatT", &h.T); wr.f64s("heatPatch", &h.patch); wr.f64s("heatWq", &h.wq); wr.f64s("heatWt", &h.wt);
         wr.head["heat"] = json!({ "walls": h.walls });
+    }
+    if let Some(mo) = &r.monitor {
+        let flat = |v: &Vec<Vec<f64>>| v.iter().flatten().copied().collect::<Vec<f64>>();
+        let ff = |v: &Vec<Vec<f32>>| v.iter().flatten().copied().collect::<Vec<f32>>();
+        wr.head["monitor"] = json!({ "stop": mo.stop, "hard": mo.hard, "frames": mo.ft.len() });
+        wr.f64s("monAt", &mo.at.iter().map(|&x| x as f64).collect::<Vec<_>>());
+        wr.f64s("monLoads", &flat(&mo.loads));
+        wr.f64s("monWorst", &[mo.worst]);
+        wr.f64s("monTimes", &mo.times);
+        wr.f64s("monStepLoads", &flat(&mo.step_loads));
+        wr.f64s("monOpen", &flat(&mo.open));
+        wr.f64s("monFT", &mo.ft);
+        wr.f32s("monFU", &ff(&mo.fu)); wr.f32s("monFV", &ff(&mo.fv)); wr.f32s("monFW", &ff(&mo.fw)); wr.f32s("monFP", &ff(&mo.fp));
     }
     wr.finish()
 }

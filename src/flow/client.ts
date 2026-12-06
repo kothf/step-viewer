@@ -69,7 +69,7 @@ export class FlowClient {
     if (!w) {
       w = this.solver = new FlowWorker();
       const asked = Number(new URLSearchParams(location.search).get("simthreads"));
-      w.postMessage({ id: 0, type: "threads", n: asked > 0 ? asked : threadsFor(navigator.hardwareConcurrency || 1) });
+      w.postMessage({ id: 0, type: "threads", n: asked > 0 ? asked : threadsFor(navigator.hardwareConcurrency || 1), ...(new URLSearchParams(location.search).has("nonative") ? { native: false } : {}) });
     }
     const id = ++this.seq, worker = w;
     this.solved = null;

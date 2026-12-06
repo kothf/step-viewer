@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.868.0] - 2026-12-06
+## [1.869.0] - 2026-12-06
 
 ### Added
 
@@ -18,6 +18,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Thermal: a heatsink with dense fins in still air read about three times too cool. Each fin was cooled as a lone plate in open air, and each fin face radiated as if it saw open surroundings. Natural convection on an upright face now takes the gap across to the face in front of it (parallel-plate channel correlation for air), and radiation counts only the share that leaves the face's own body. A comb of 20 fins 2 mm apart now reads a rise of 47 K, where a hand estimate gives 39 K and the old treatment gave 15 K.
 - Flow: a fan blowing into a model against an outlet at 0 Pa ran away in the first iterations (the solver's hold on every cell took its speed from the openings' pressures, and the fan's rise was not counted, so it held nothing). The fan's rise at standstill now counts, and the fan's cells are held by the curve's mean slope while the flow is far off its operating point.
 - Flow: thin gaps of air (0.4 mm under a part standing on a board) split by the thin-wall cells left rows of cells holding a few per cent of air, and the solve ran away even at a fixed inflow. Such cells finer than the wall level are now left out under a fifth full. A board with a finned heatsink in a case with an 80 mm fan now settles at 25 m³/h and 10.8 Pa.
+
+## [1.868.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: the wind tunnel and flows in time (pulsing inlets, a wake shedding behind a body) are now solved by the flow solver built into the app too, on every core and outside the browser. The tunnel's forces read every few iterations, the stop when the forces settle or the flow runs away, the forces at every time step, the flow through each opening and the pictures kept for playback are all made in the app, the same way the browser makes them (checked bit for bit against Chrome's solver on steady, half-model, runaway and pulsing cases). In the desktop app a sphere in the tunnel took 151 s instead of 201 s at 133,000 cells, and a run in time 171 s instead of 225 s at 80,000 cells. A tunnel with a turning body still runs in the browser.
 
 ## [1.867.0] - 2026-12-06
 
@@ -6009,7 +6015,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.868.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.869.0...HEAD
+[1.869.0]: https://github.com/kothf/step-viewer/compare/v1.868.0...v1.869.0
 [1.868.0]: https://github.com/kothf/step-viewer/compare/v1.867.0...v1.868.0
 [1.867.0]: https://github.com/kothf/step-viewer/compare/v1.866.0...v1.867.0
 [1.866.0]: https://github.com/kothf/step-viewer/compare/v1.865.0...v1.866.0

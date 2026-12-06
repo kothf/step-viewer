@@ -5,7 +5,8 @@ import { MeshBody } from "../sim/body";
 import { buildMesh, type FlowMesh } from "./mesh";
 import type { FlowSolution } from "./plots";
 import type { FlowProgress } from "./run";
-import { solveFlow, wallLoads, type WallLoads, type FlowBc, type FlowResiduals, type FlowSettings } from "./solve";
+import { wallLoads, type FlowResult, type WallLoads, type FlowBc, type FlowResiduals, type FlowSettings } from "./solve";
+import { solveFlowAny } from "./native";
 
 /** A direction along a model axis: axis 0..2 and sign. */
 export interface AxisDir { axis: number; sign: 1 | -1 }
@@ -523,11 +524,18 @@ function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, 
   const seen: WallLoads[] = [], seenAt: number[] = [], seenParts: WallLoads[][] = [];
   const nb = inp.bodies && inp.bodies.length > 1 ? inp.bodies.length : 0, owner = nb ? wallOwners(g, inp.bodies!) : undefined;
   const zero = (): WallLoads => ({ pressure: [0, 0, 0], friction: [0, 0, 0], moment: [0, 0, 0] });
+  // the solver reads the loads itself (both halves together with a symmetry plane), so the desktop app's does the same
+  const loads = { every: FORCE_EVERY, keep: FORCE_KEEP, about, probe, parts: nb, ...(owner ? { owner } : {}), ...(sym ? { sym: sym.axis } : {}) };
   /** The loads on the whole model and, with several bodies, on each. */
   const read = (f: Parameters<typeof wallLoads>[1]) => {
     const parts = owner ? Array.from({ length: nb }, zero) : [];
     const all = whole(wallLoads(pb, f, about, undefined, probe, owner ? { owner, parts } : undefined));
     return { all, parts: parts.map(whole) };
+  };
+  /** One reading of the monitor: the whole model, then each body. */
+  const unpack = (x: number[]) => {
+    const at = (k: number): WallLoads => ({ pressure: [x[9 * k], x[9 * k + 1], x[9 * k + 2]], friction: [x[9 * k + 3], x[9 * k + 4], x[9 * k + 5]], moment: [x[9 * k + 6], x[9 * k + 7], x[9 * k + 8]] });
+    return { all: at(0), parts: Array.from({ length: nb }, (_, b) => at(b + 1)) };
   };
   // a tight tunnel or a coarse grid can run away with the usual damping: the residual climbs instead of falling.
   // Such a run is stopped early and made again with half of the convection first-order (more numerical diffusion,
@@ -535,37 +543,36 @@ function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, 
   let steady = false;
   const attempt = (inertia: number, blend: number | undefined, last: boolean) => {
     steady = false; history.length = 0; seen.length = 0; seenAt.length = 0; seenParts.length = 0; first = 0;
-    let away = false;
-    const r = solveFlow(pb, {
+    const r = solveFlowAny(pb, {
       iterations: startOf, tol: turbulent ? 0 : tol, probe, inertia, ...(turbulent ? { alphaU: TUNNEL_ALPHA_U, sliver: TUNNEL_SLIVER } : {}), ...(blend === undefined ? {} : { blend }), ...inp.tune,
-      onIteration: (it, r, now) => {
+      monitor: {
+        loads, ...(last ? {} : { runaway: { after: RUNAWAY_AFTER, factor: RUNAWAY_FACTOR } }),
+        ...(turbulent ? { steady: { tol, rel: FORCE_STEADY, relMean: FORCE_STEADY_MEAN } } : {}),
+      },
+      onIteration: (it, r) => {
         const w = worst(r);
-        history.push(w);
         if (it < 3) first = Math.max(first, w);
-        if (!last && (!Number.isFinite(w) || (it >= RUNAWAY_AFTER && w > RUNAWAY_FACTOR * first))) { away = true; return false; }
-        if (it % FORCE_EVERY === FORCE_EVERY - 1) { const x = read(now); seen.push(x.all); seenParts.push(x.parts); seenAt.push(it + 1); if (seen.length > FORCE_KEEP) { seen.shift(); seenAt.shift(); seenParts.shift(); } }
-        if (turbulent && it % FORCE_EVERY === FORCE_EVERY - 1 && forcesSteady(seen, w < tol ? FORCE_STEADY : FORCE_STEADY_MEAN)) { steady = w < tol; return false; }
         const done = first > tol && w > 0 ? Math.max(0, Math.min(1, Math.log(first / w) / Math.log(first / tol))) : 0;
         return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of: startOf, residual: w, done: T ? Math.max(done, (it + 1) / startOf) * START_SHARE : done });
       },
     });
-    return { r, away: away || ![r.u[0], r.p[0]].every(Number.isFinite) };
+    const mo = r.monitor!;
+    for (const x of r.history) history.push(worst(x));
+    mo.loads.forEach((x, i) => { const u = unpack(x); seen.push(u.all); seenParts.push(u.parts); seenAt.push(mo.at[i]); });
+    if (mo.stop === "steady") steady = mo.worst < tol;
+    return { r, away: mo.stop === "away" || ![r.u[0], r.p[0]].every(Number.isFinite) };
   };
   const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const sum3 = (a: readonly number[], b: readonly number[]): [number, number, number] => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
   /** Steps the flow in time from the steady start `r0`, reading the loads after every step (FR-FSOL-004, FR-FRES-020). */
-  const stepTunnel = (tr: TunnelTransient, r0: ReturnType<typeof solveFlow>) => {
+  const stepTunnel = (tr: TunnelTransient, r0: FlowResult) => {
     const qa = 0.5 * rho * speed * speed * area || 1;
     const dt0 = tr.dt ?? TRANSIENT_CFL * h / speed;
     const steps = Math.max(1, Math.min(TRANSIENT_MAX_STEPS, Math.ceil(tr.end / dt0 - 1e-9))), dt = tr.end / steps;
     // pictures: evenly in time, as many as asked within the budget
     const most = Math.max(2, Math.min(TRANSIENT_FRAMES, Math.floor(TRANSIENT_FRAME_BYTES / (16 * g.nc))));
     const every = Math.max(1, Math.ceil(Math.max(steps / (most - 1), (tr.out ?? tr.end / 60) / dt - 1e-9)));
-    const frames = { t: [] as number[], u: [] as Float32Array[], v: [] as Float32Array[], w: [] as Float32Array[], p: [] as Float32Array[] };
-    const shot = (t: number, f: { u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array }) => {
-      frames.t.push(t); frames.u.push(Float32Array.from(f.u)); frames.v.push(Float32Array.from(f.v)); frames.w.push(Float32Array.from(f.w)); frames.p.push(Float32Array.from(f.p));
-    };
-    shot(0, r0);
+    const frames = { t: [0] as number[], u: [Float32Array.from(r0.u)], v: [Float32Array.from(r0.v)], w: [Float32Array.from(r0.w)], p: [Float32Array.from(r0.p)] };
     // a push across the wake, so a flow that sheds starts doing it (a flow that does not settles again)
     const ku = Float64Array.from(r0.u), kv = Float64Array.from(r0.v), kw = Float64Array.from(r0.w), kick = [ku, kv, kw];
     const kd = sym && Math.abs(up[sym.axis]) > 0.5 ? side : up, mlo = inp.lo.map(x => x * mm), mhi = inp.hi.map(x => x * mm);
@@ -577,23 +584,22 @@ function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, 
       }
       if (inWake) for (let a = 0; a < 3; a++) kick[a][c] += TRANSIENT_KICK * speed * kd[a];
     }
-    const times: number[] = [], cd: number[] = [], cl: number[] = [], cs: number[] = [], all: WallLoads[] = [], parts: WallLoads[][] = [];
-    let hard = 0, away = false;
-    const r = solveFlow(pb, {
+    const r = solveFlowAny(pb, {
       probe, ...(turbulent ? { alphaU: TUNNEL_ALPHA_U, sliver: TUNNEL_SLIVER } : {}), ...inp.tune, inertia: 0,
       start: { u: ku, v: kv, w: kw, p: r0.p, flux: r0.flux, k: r0.k, omega: r0.omega, mut: r0.mut },
+      monitor: { loads, frames: every },
       transient: {
         dt, steps, inner: tr.inner,
-        onStep: (k, t, now, n) => {
-          if (!Number.isFinite(now.u[0]) || !Number.isFinite(now.p[0])) { away = true; return false; }
-          if (n >= (tr.inner ?? 20)) hard++;
-          const x = read(now), f = sum3(x.all.pressure, x.all.friction);
-          times.push(t); cd.push(dot(f, wind) / qa); cl.push(dot(f, up) / qa); cs.push(dot(f, side) / qa); all.push(x.all); parts.push(x.parts);
-          if (k % every === 0 || k === steps) shot(t, now);
-          return on({ stage: "time", cells: g.nc, turbulent, t, end: tr.end, step: k, steps, done: START_SHARE + (1 - START_SHARE) * k / steps });
-        },
+        onTick: (k, t) => on({ stage: "time", cells: g.nc, turbulent, t, end: tr.end, step: k, steps, done: START_SHARE + (1 - START_SHARE) * k / steps }),
       },
     });
+    const mo = r.monitor!, away = mo.stop === "away", hard = mo.hard, times = mo.times;
+    const cd: number[] = [], cl: number[] = [], cs: number[] = [], all: WallLoads[] = [], parts: WallLoads[][] = [];
+    for (const x of mo.stepLoads) {
+      const u = unpack(x), f = sum3(u.all.pressure, u.all.friction);
+      cd.push(dot(f, wind) / qa); cl.push(dot(f, up) / qa); cs.push(dot(f, side) / qa); all.push(u.all); parts.push(u.parts);
+    }
+    for (let i = 0; i < mo.frames.t.length; i++) { frames.t.push(mo.frames.t[i]); frames.u.push(mo.frames.u[i]); frames.v.push(mo.frames.v[i]); frames.w.push(mo.frames.w[i]); frames.p.push(mo.frames.p[i]); }
     if (away || !times.length) throw new Error("E-FL-DIVERGED");
     // the means over the second half: the first carries the start's leftovers
     const from = times[times.length - 1] / 2;

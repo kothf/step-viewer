@@ -71,11 +71,12 @@ pub struct Settings {
     pub alphaU: f64, pub iterations: usize, pub tol: f64, pub blend: f64, pub sweeps: usize, pub limit: bool,
     pub start: Option<Start>, pub pTol: f64, pub wallGradient: bool, pub freeWalls: Option<bool>, pub hold: f64, pub sliver: f64,
     pub nearSlivers: bool, pub porousPlain: bool, pub inertia: f64, pub probe: bool, pub transient: Option<Transient>,
+    pub monitor: Option<crate::monitor::Monitor>,
 }
 impl Default for Settings {
     fn default() -> Self {
         Settings { alphaU: 0.9, iterations: 2000, tol: 1e-6, blend: 1.0, sweeps: 2, limit: true, start: None, pTol: 0.01, wallGradient: false, freeWalls: None,
-            hold: 0.05, sliver: 0.0, nearSlivers: false, porousPlain: false, inertia: 0.0, probe: true, transient: None }
+            hold: 0.05, sliver: 0.0, nearSlivers: false, porousPlain: false, inertia: 0.0, probe: true, transient: None, monitor: None }
     }
 }
 
@@ -86,6 +87,7 @@ pub struct FlowResult {
     pub u: Vec<f64>, pub v: Vec<f64>, pub w: Vec<f64>, pub p: Vec<f64>, pub flux: Vec<f64>, pub bflux: Vec<f64>,
     pub iterations: usize, pub converged: bool, pub history: Vec<Residuals>, pub muW: Vec<f64>, pub muB: Vec<f64>,
     pub k: Option<Vec<f64>>, pub omega: Option<Vec<f64>>, pub mut_: Option<Vec<f64>>, pub yPlus: Option<Vec<f64>>, pub heat: Option<HeatResult>,
+    pub monitor: Option<crate::monitor::MonResult>,
 }
 
 /// What the caller hears: after each outer iteration (false = stop) and after each time step (false = stop).
@@ -833,6 +835,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
         }
     }
     let tol = set.tol;
+    let mut mon = set.monitor.as_ref().map(crate::monitor::Mon::new);
     let mut history = Vec::new();
     let mut converged = false;
     match set.transient.as_ref() {
@@ -840,6 +843,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
             while s.it < set.iterations {
                 let res = s.iterate();
                 history.push(res);
+                if let Some(mo) = mon.as_mut() { if !mo.iteration(pb, [&s.U[0], &s.U[1], &s.U[2]], &s.p, &s.muW, s.it, &res) { s.it += 1; break; } }
                 if !watch.iteration(s.it, &res) { s.it += 1; break; }
                 if s.it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol && res.t < tol && s.jumpStep < 10.0 * tol { converged = true; s.it += 1; break; }
                 s.it += 1;
@@ -883,7 +887,9 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
                 s.tr = Some((T.dt, false));
                 if let Some(e) = s.energy.as_mut() { if let Some(tl) = e.time.as_mut() { tl.next(&e.T); } }
                 if let Some(t) = s.sst.as_mut() { if let Some(tl) = t.time.as_mut() { tl[0].next(&t.k); tl[1].next(&t.om); } }
-                if done || !watch.step(st + 1, (st + 1) as f64 * T.dt, n) { break; }
+                if done { break; }
+                if let Some(mo) = mon.as_mut() { if !mo.step(pb, [&s.U[0], &s.U[1], &s.U[2]], &s.p, &s.muW, &s.bflux, st + 1, (st + 1) as f64 * T.dt, n, T.inner, T.steps) { break; } }
+                if !watch.step(st + 1, (st + 1) as f64 * T.dt, n) { break; }
             }
         }
     }
@@ -896,7 +902,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
     }
     let S { U, p, flux, bflux, muW, muB, it, .. } = s;
     let [u, v, ww] = U;
-    FlowResult { u, v, w: ww, p, flux, bflux, iterations: it, converged, history, muW, muB, k, omega, mut_, yPlus, heat }
+    FlowResult { u, v, w: ww, p, flux, bflux, iterations: it, converged, history, muW, muB, k, omega, mut_, yPlus, heat, monitor: mon.map(|m| m.res) }
 }
 
 fn f3(v: &serde_json::Value) -> [f64; 3] { [v[0].as_f64().unwrap_or(0.0), v[1].as_f64().unwrap_or(0.0), v[2].as_f64().unwrap_or(0.0)] }
@@ -988,6 +994,9 @@ pub fn read_problem(bk: &Block) -> Result<(Problem, Settings), String> {
         sweeps: st["sweeps"].as_u64().map_or(d.sweeps, |x| x as usize), limit: bv("limit", true), start, pTol: fv("pTol", d.pTol), wallGradient: bv("wallGradient", false),
         freeWalls: st["freeWalls"].as_bool(), hold: fv("hold", d.hold), sliver: fv("sliver", 0.0), nearSlivers: bv("nearSlivers", false), porousPlain: bv("porousPlain", false),
         inertia: fv("inertia", 0.0), probe: bv("probe", true), transient,
+        monitor: if st["monitor"].is_object() {
+            Some(crate::monitor::read_monitor(&st["monitor"], &bk.f64s("monReal")?, if bk.has("monOwner") { Some(bk.i32s("monOwner")?) } else { None }, pbm.mesh.nc)?)
+        } else { None },
     };
     Ok((pbm, set))
 }

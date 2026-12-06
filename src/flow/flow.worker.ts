@@ -2,6 +2,7 @@
 // spike's benchmark cases (docs/FRS-flow.md, AT-FL0-3) so they can be timed in the browser.
 import { startHelpers } from "../sim/helpers";
 import { threadStats } from "../sim/threads";
+import { setNative } from "../sim/nativechol";
 import { pipeProblem } from "./cases";
 import { solveFlow } from "./solve";
 import { modelRegionAny, nativeFlows, solveFlowAny } from "./native";
@@ -54,7 +55,7 @@ export type FlowRequest =
   | ParticleRequest
   | SurfaceRequest
   | FilmsRequest
-  | { id: number; type: "threads"; n: number }
+  | { id: number; type: "threads"; n: number; /** false = never the desktop app's native solver (`?nonative`). */ native?: boolean }
   | { id: number; type: "pipe"; re: number; nr: number; len: number; stretch: number; iterations: number; tol: number; laminar?: boolean; native?: boolean };
 export type FlowReply =
   | RegionReply
@@ -106,7 +107,7 @@ const post = (m: FlowReply) => (self as DedicatedWorkerGlobalScope).postMessage(
 self.onmessage = async (e: MessageEvent<FlowRequest>) => {
   const r = e.data;
   try {
-    if (r.type === "threads") { ready = startHelpers(r.n); return; }
+    if (r.type === "threads") { if (r.native === false) setNative(false); ready = startHelpers(r.n); return; }
     if (r.type === "region") {
       const t0 = performance.now();
       let g: ReturnType<typeof modelRegionAny> | null = null, seed: number[] | undefined;
