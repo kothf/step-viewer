@@ -15,6 +15,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Flow: forces and moments on walls inside cells are taken at the true surface point, so moments about an axis read right (they read about 7 % low on a turning sphere).
 - Flow: an internal flow whose solve runs away is solved again, calmer (less relaxation, then first-order convection with a hold on every cell), instead of failing; the results say so. A shaft standing in a tube ran away before.
+## [1.853.0] - 2026-12-05
+
+### Fixed
+- A new sketch on a standard plane turns the view to the plane at once, even right after the app starts; before, the turn waited several seconds for the geometry kernel to start. Drawing works straight away.
+
+## [1.852.0] - 2026-12-05
+
+### Changed
+
+- Analyses run faster, most of all in the desktop app: four more inner loops now run in the analysis kernel (Rust, WebAssembly) with the same numbers as before, to the last digit: the first fit of the cells a part's surface cuts, the moments of each element, the surface film and radiation terms of thermal studies, and the fit of points on faces between cells. In the desktop app, a structural study of a cantilever went from 5.4 to 4.0 s on one thread, a thermal study of a small board from 9.5 to 8.0 s (6.3 to 5.5 s on three threads); in Chrome 6.4 to 5.6 s and 8.7 to 8.3 s (6.6 to 5.3 s on three threads).
 
 ## [1.851.0] - 2026-12-05
 
@@ -5903,8 +5913,10 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.851.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.854.0...HEAD
 [1.854.0]: https://github.com/kothf/step-viewer/compare/v1.853.0...v1.854.0
+[1.853.0]: https://github.com/kothf/step-viewer/compare/v1.852.0...v1.853.0
+[1.852.0]: https://github.com/kothf/step-viewer/compare/v1.851.0...v1.852.0
 [1.851.0]: https://github.com/kothf/step-viewer/compare/v1.850.0...v1.851.0
 [1.850.0]: https://github.com/kothf/step-viewer/compare/v1.849.0...v1.850.0
 [1.849.0]: https://github.com/kothf/step-viewer/compare/v1.848.0...v1.849.0

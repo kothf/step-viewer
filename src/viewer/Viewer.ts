@@ -664,6 +664,10 @@ export class Viewer {
   }
   /** A camera move is still running. */
   get animating() { return !!this.anim; }
+  /** Unit direction the camera looks in once the running move ends. */
+  viewDir() { const v = this.viewEnd(); return v.t.sub(v.p).normalize(); }
+  /** The camera's end place as text: equal keys = nobody moved the view in between. */
+  viewKey() { const v = this.viewEnd(); return [...v.t.toArray(), ...v.p.toArray(), v.h].map(x => x.toFixed(6)).join(","); }
   get canGoBack() { return this.views.length > 0; }
   /** Previous view: back to the camera before the last view change. */
   previousView() {

@@ -320,6 +320,12 @@ export interface PartTab { store: DocStore; fileName: string; handle: FileSystem
  * of the other two axes (a face square to Y shows X and Z), so a typed value means what the drawing says
  * whatever way the face's own sketch axes point; on any other face, the face's sketch X/Y.
  */
+/** Two sketch frames with the same plane and axes (a view turned for one needs no second turn). */
+function sameFrame(a: Frame, b: Frame) {
+  const near = (u: number[], v: number[]) => Math.abs(u[0] - v[0]) + Math.abs(u[1] - v[1]) + Math.abs(u[2] - v[2]) < 1e-6;
+  return near(a.n, b.n) && near(a.x, b.x) && Math.abs((a.o[0] - b.o[0]) * a.n[0] + (a.o[1] - b.o[1]) * a.n[1] + (a.o[2] - b.o[2]) * a.n[2]) < 1e-6;
+}
+
 function holeAxes(fr: Frame | undefined): { names: string[]; show: (p: [number, number]) => [number, number]; store: (q: [number, number]) => [number, number] } {
   const plain = { names: ["X", "Y"], show: (p: [number, number]) => [p[0], p[1]] as [number, number], store: (q: [number, number]) => [q[0], q[1]] as [number, number] };
   if (!fr) return plain;
@@ -1492,14 +1498,23 @@ export class ModelController {
     document.getElementById("app")!.classList.add("sketching");
     this.renderAll();
     editor.statusHint();
+    // Normal to the sketch, framing the model and the whole sketch, which may reach past the body (exam #96).
+    const face = (f: Frame) => { if (turn && getPref("rotateToSketch")) this.host.viewer.viewFrom(new THREE.Vector3(...f.n), true, editor.sketchBox()); };
+    // A frame known before the rebuild (standard plane, a sketch already built) turns the view at once: right
+    // after start-up the rebuild waits seconds for the kernel to start, and drawing needs only the frame.
+    const known = "std" in sk.plane ? STD_FRAMES[sk.plane.std] : this.last?.frames[sk.id];
+    if (known) face(known);
+    const viewSet = this.host.viewer.viewKey();
     await this.rebuild();
     const m = this.mode as Mode;
     if (m.kind === "sketch" && m.id === id) {
       const f = this.frameOf(sk);
       m.editor.setSketch(this.store!.feature(id) as SketchFeature, f);
       if (project?.length) m.editor.projectEdges(project);
-      // Normal to the sketch, framing the model and the whole sketch, which may reach past the body (exam #96).
-      if (turn && getPref("rotateToSketch")) this.host.viewer.viewFrom(new THREE.Vector3(...f.n), true, m.editor.sketchBox());
+      // Frame again with what the rebuild drew (the shown sketches count), unless the view was moved meanwhile;
+      // the first rebuild of an opened part fits the view to the model, so turn back to the sketch then too.
+      const v = this.host.viewer, away = v.viewDir().dot(new THREE.Vector3(...f.n)) > -0.9999;
+      if (!known || !sameFrame(known, f) || away || v.viewKey() === viewSet) face(f);
     }
   }
 

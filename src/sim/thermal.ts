@@ -17,7 +17,7 @@ import { DIRECT_LIMIT, MEMORY_LIMIT, directFits, memoryMb, topEigen, triArea, tr
 import { exchangeResistance } from "./viewfactor";
 import { holdStage, progress } from "./progress";
 import { helperCount, kernel, parallelFor, sharedF64, sharedI32, worthSharing, type ParJob } from "./threads";
-import { thermalFaceBlock, thermalMeasureBlock } from "./simwasm";
+import { thermalFaceBlock, thermalMeasureBlock, keptMomentsBlock } from "./simwasm";
 
 /** Stefan–Boltzmann constant, W/(mm²·K⁴). */
 export const SIGMA = 5.670374419e-14;
@@ -1293,6 +1293,9 @@ function naturalTerms(c: Ctx, A: BlockMatrix, f: Float64Array, L: Float64Array, 
  * then its nb load values) over the points `order[from..end)` of `L`. `par` = kind (0 film or radiation, 2 natural),
  * film coefficient, ambient, emissivity, whether `x` holds temperatures, natural factor, down (3).
  */
+let filmWs = new Float64Array(256);
+/** A scratch for the points' weights of one element in `filmCell` (one per thread). */
+const filmWeights = (n: number) => (filmWs.length >= n ? filmWs : (filmWs = new Float64Array(2 * n)));
 function filmCell(S: Float64Array, nb: number, mat: boolean, L: ArrayLike<number>, order: ArrayLike<number>, from: number, end: number, bas: Basis,
   cc: ArrayLike<number>, sz: number, par: ArrayLike<number>, per: ArrayLike<number> | null, stride: number, x: ArrayLike<number> | null, fo: number,
   vals: Float64Array | null, task: Float64Array, slot: number) {
@@ -1318,6 +1321,7 @@ function filmCell(S: Float64Array, nb: number, mat: boolean, L: ArrayLike<number
   // the matrix Σ w h N_a N_b comes from the points' moments weighted by w h (`moments.ts`)
   const T = mat ? momentTables(bas.p) : null, top = mat ? 2 * degreeOf(nb) : 0;
   S.fill(0, 0, f0 + nb);
+  const ws = T && vals && end - from >= 8 ? filmWeights(end - from) : null;
   for (let q = from; q < end; q++) {
     const i = order[q], o = 8 * i, w = L[o + 4], vo = vals ? vb + (q - from) * rs : 0;
     if (!vals) bas.values(L[o + 1], L[o + 2], L[o + 3], cc, sz, nb);
@@ -1344,8 +1348,14 @@ function filmCell(S: Float64Array, nb: number, mat: boolean, L: ArrayLike<number
     }
     const wr = w * rhs;
     for (let a = 0; a < nb; a++) S[f0 + a] += wr * v[vo + a];
-    if (T) { if (vals) momentsKept(T, vals, vo + nb, w * hh, top); else momentsPoint(T, L[o + 1], L[o + 2], L[o + 3], w * hh, cc, sz, top); }
+    if (T) {
+      if (ws) ws[q - from] = w * hh;
+      else if (vals) momentsKept(T, vals, vo + nb, w * hh, top); else momentsPoint(T, L[o + 1], L[o + 2], L[o + 3], w * hh, cc, sz, top);
+    }
   }
+  // the moments of the kept values in the Rust kernel: the same sums in the points' order
+  if (ws && !keptMomentsBlock(vals!, vb + nb, end - from, rs, ws, top, T!.m, T!.mom))
+    for (let q = from; q < end; q++) momentsKept(T!, vals!, vb + (q - from) * rs + nb, ws[q - from], top);
   if (T) { massFromMoments(T, S, nb); momentsClear(T); }
 }
 
