@@ -2,6 +2,7 @@
 // is a grid of speeds and pressures sampled from the cells; a streamline is a path that follows the velocity from a
 // seed point. Pure: the worker calls it on the solution it keeps, the tests on small cases.
 import { cellAt, type FlowMesh } from "./mesh";
+import { PointGrid } from "../thermal/nearest";
 import { gradient, type PlotPre } from "./solve";
 
 /** The fields of a finished solve on their grid (SI units). */
@@ -309,7 +310,7 @@ const FILM_MIN_DT = 0.2;
  * so the thermal study takes the same heat where its wall is as warm as the flow's and more or less as it is warmer or
  * cooler; points take the walls near them blended by distance, as the surface plots do. Units SI, temperatures °C.
  */
-export function filmValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLike<number>): FilmValues {
+export function filmValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLike<number>, area?: ArrayLike<number>, tw?: ArrayLike<number>): FilmValues {
   const m = f.mesh, n = Math.floor(pos.length / 3), H = new Float32Array(n).fill(NaN), TA = new Float32Array(n).fill(NaN);
   const T = f.t, wq = f.wq, wtt = f.wt;
   if (!T || !wq || !wtt) return { h: H, t: TA, n: 0 };
@@ -336,7 +337,10 @@ export function filmValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLike<
     fh[j] = Math.max(0, q / dt); fa[j] = tw - dt;
   };
   let got = 0;
+  // with areas: the cells each point leans on and how much (keepCellHeat)
+  const at = area ? new Int32Array(n + 1) : null, lc: number[] = [], lw: number[] = [];
   for (let i = 0; i < n; i++) {
+    if (at) at[i] = lc.length;
     for (let a = 0; a < 3; a++) {
       x[a] = pos[3 * i + a]; nn[a] = nrm[3 * i + a];
       if (x[a] < f.box.lo[a] - 1e-9) { x[a] = 2 * f.box.lo[a] - x[a]; nn[a] = -nn[a]; }
@@ -351,11 +355,86 @@ export function filmValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLike<
       if (!(fh[j] === fh[j])) return;
       const dx = wx[3 * j] - x[0], dy = wx[3 * j + 1] - x[1], dz = wx[3 * j + 2] - x[2], e = 0.35 * m.cs[3 * j], w = 1 / (dx * dx + dy * dy + dz * dz + e * e);
       sw += w; sh += w * fh[j]; sa += w * fa[j];
+      if (at) { lc.push(j); lw.push(w); }
     };
     add(c);
     for (let q = m.ptr[c]; q < m.ptr[c + 1]; q++) add(m.adj[q]);
     if (!(sw > 0)) continue;
     H[i] = sh / sw; TA[i] = sa / sw; got++;
   }
+  if (at) at[n] = lc.length;
+  if (area) {
+    // every heated wall cell counts, also those no point stepped near
+    for (let c = 0; c < m.nc; c++) if (m.wallA[c] > 0) ensure(c);
+    keepCellHeat(m, H, TA, area, tw, pos, { wx, fh, fa, wt: wtt, done }, { at: at!, c: Int32Array.from(lc), w: Float64Array.from(lw) });
+  }
   return { h: H, t: TA, n: got };
+}
+
+/** The share of a wall cell's area a film may stretch over at most, or shrink to at least (a model face the grid barely sees). */
+const FILM_SHARE_MAX = 20, FILM_SHARE_MIN = 0.05;
+/**
+ * Films that keep the flow's heat. Each point stands for an area and leans on the wall cells near it with its blending
+ * weights; a cell's film is scaled so the model area leaning on it takes the heat the cell gives the fluid: by its area on
+ * the grid over that model area, or, with the thermal study's wall temperature at each point (`tw`), by its area × its
+ * Tw − Ta over Σ area × (Tw − Ta) of the points. Fins in gaps the cells do not resolve (the grid sees their envelope,
+ * at the tips' temperature) take the envelope's heat spread over their whole area and their hotter roots, not the
+ * envelope's film on every fin face (that read a finned heatsink at twice the flow's heat). A heated cell no point leans
+ * on hands its heat to the cell its nearest point leans on most.
+ */
+function keepCellHeat(m: FlowMesh, H: Float32Array, TA: Float32Array, area: ArrayLike<number>, tw: ArrayLike<number> | undefined, pos: ArrayLike<number>, c0: { wx: Float64Array; fh: Float64Array; fa: Float64Array; wt: Float64Array; done: Uint8Array }, lean: { at: Int32Array; c: Int32Array; w: Float64Array }) {
+  const { wx, fh, fa, wt, done } = c0, n = H.length;
+  const byArea = new Float64Array(m.nc), byHeat = new Float64Array(m.nc), top = new Int32Array(n).fill(-1);
+  const ids: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (!(H[i] === H[i]) || !(area[i] > 0)) continue;
+    let W = 0, best = 0;
+    for (let q = lean.at[i]; q < lean.at[i + 1]; q++) { W += lean.w[q]; if (lean.w[q] > best) { best = lean.w[q]; top[i] = lean.c[q]; } }
+    const d = tw && tw[i] === tw[i] ? tw[i] - TA[i] : NaN;
+    for (let q = lean.at[i]; q < lean.at[i + 1]; q++) {
+      const s = area[i] * lean.w[q] / W;
+      byArea[lean.c[q]] += s; byHeat[lean.c[q]] += s * d;
+    }
+    ids.push(i);
+  }
+  if (!ids.length) return;
+  // what each cell must hand out: its area, and its area × its own Tw − Ta (orphans' added in heat-equal amounts)
+  const wallA = new Float64Array(m.nc), wallH = new Float64Array(m.nc);
+  let grid: PointGrid | null = null;
+  for (let c = 0; c < m.nc; c++) {
+    if (!done[c] || !(m.wallA[c] > 0) || !(fh[c] === fh[c])) continue;
+    const dt = wt[c] - fa[c];
+    if (byArea[c] > 0) { wallA[c] += m.wallA[c]; wallH[c] += m.wallA[c] * dt; continue; }
+    if (!(fh[c] > 0)) continue;
+    if (!grid) {
+      let mean = 0;
+      for (const i of ids) mean += Math.sqrt(area[i]);
+      grid = new PointGrid(Float64Array.from(pos, v => v * 1e3), Uint32Array.from(ids), Math.max(0.5, 2e3 * mean / ids.length));
+    }
+    const k = grid.nearest(wx[3 * c] * 1e3, wx[3 * c + 1] * 1e3, wx[3 * c + 2] * 1e3), j = k >= 0 ? top[k] : -1;
+    if (j >= 0 && fh[j] > 0) { wallA[j] += m.wallA[c] * fh[c] / fh[j]; wallH[j] += m.wallA[c] * dt * fh[c] / fh[j]; }
+  }
+  const share = (c: number) => {
+    if (!(byArea[c] > 0)) return 1;
+    const h = wallH[c], b = byHeat[c];
+    // by heat where the point temperatures say the same way round as the cell's and are not far off it; where they say
+    // the other way round no film can carry the cell's heat, so the least one (it would only add heat the cell does not
+    // give); with no temperatures, or the points' about level with the air, by area
+    if (h * b < 0) return FILM_SHARE_MIN;
+    const f = h * b > 0 && Math.abs(b) >= 0.1 * Math.abs(h) * byArea[c] / Math.max(wallA[c], 1e-30) ? h / b : wallA[c] / byArea[c];
+    return Math.min(FILM_SHARE_MAX, Math.max(FILM_SHARE_MIN, f));
+  };
+  const f = new Float64Array(m.nc).fill(NaN);
+  const films = () => {
+    for (const i of ids) {
+      let W = 0, s = 0;
+      for (let q = lean.at[i]; q < lean.at[i + 1]; q++) {
+        const c = lean.c[q];
+        if (!(f[c] === f[c])) f[c] = share(c);
+        W += lean.w[q]; s += lean.w[q] * fh[c] * f[c];
+      }
+      H[i] = s / W;
+    }
+  };
+  films();
 }

@@ -18,6 +18,7 @@ import { zip } from "../model/zip";
 import { packageFiles, partBoxes, type ExportPart } from "../thermal/export";
 import type { ThermalMesh } from "../thermal/vtu";
 import { balanceCsv } from "../thermal/csv";
+import { PointGrid } from "../thermal/nearest";
 import { DEFAULT_LIMITS, nearHot, type ThermalPackage } from "../thermal/package";
 import { compareStudyMap, fitShift, type StudyMapCompare } from "../thermal/studyMap";
 import { deltaRange } from "../thermal/compare";
@@ -2000,7 +2001,7 @@ export class SimController {
    * film coefficient and air temperature at its middle; triangles no heated wall of the flow is near are left out.
    * Values are rounded (coefficient to about 2 %, air to 0.1 K) so the solver locates the faces in few groups.
    */
-  private async flowFilms(su: ThermalSetup) {
+  private async flowFilms(su: ThermalSetup, study: string) {
     for (const ff of su.flowFilms ?? []) {
       const s = su.sinks[ff.sink];
       if (this.guessFilms) {
@@ -2013,15 +2014,23 @@ export class SimController {
       // one film per triangle: long ones (a bore's strips run its whole length) are cut first, so the air
       // warming along the flow and the entry's higher coefficient are followed
       const T = filmPieces(s.tris), n = Math.floor(T.length / 9);
-      const pos = new Float32Array(3 * n), nrm = new Float32Array(3 * n);
+      const pos = new Float32Array(3 * n), nrm = new Float32Array(3 * n), area = new Float32Array(n);
       for (let i = 0; i < n; i++) {
         const o = 9 * i, ux = T[o + 3] - T[o], uy = T[o + 4] - T[o + 1], uz = T[o + 5] - T[o + 2], vx = T[o + 6] - T[o], vy = T[o + 7] - T[o + 1], vz = T[o + 8] - T[o + 2];
         let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-        const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+        const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; area[i] = l / 2;
         pos.set([(T[o] + T[o + 3] + T[o + 6]) / 3, (T[o + 1] + T[o + 4] + T[o + 7]) / 3, (T[o + 2] + T[o + 5] + T[o + 8]) / 3], 3 * i);
         nrm.set([nx, ny, nz], 3 * i);
       }
-      const got = await this.flow.films(ff.study, pos, nrm);
+      // this study's last wall temperatures (the ones the flow's walls took when solved together)
+      const surf = this.thermalSurface(study);
+      let tw: Float32Array | undefined;
+      if (surf?.t.length) {
+        const near = new PointGrid(surf.pos, Uint32Array.from({ length: Math.min(surf.t.length, Math.floor(surf.pos.length / 3)) }, (_v, i) => i), Math.max(0.5, this.host.viewer.modelSize / 200));
+        tw = new Float32Array(n);
+        for (let i = 0; i < n; i++) { const k = near.nearest(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]); tw[i] = k >= 0 ? surf.t[k] : NaN; }
+      }
+      const got = await this.flow.films(ff.study, pos, nrm, area, tw);
       const keep: number[] = [];
       for (let i = 0; i < n; i++) if (Number.isFinite(got.h[i]) && Number.isFinite(got.t[i])) keep.push(i);
       if (!keep.length) { this.problems.set(ff.id, "E-FL-FILMMISS"); throw new Error(`E-FL-FILMMISS: ${ff.id}`); }
@@ -2111,7 +2120,7 @@ export class SimController {
         throw new Error(`${r.setup.problems[0].code}: ${r.setup.problems[0].id}`);
       }
       // films from a flow study (FR-FCPL-001): each triangle's coefficient and air temperature from its solved heat
-      for (const r of runs) await this.flowFilms(r.setup);
+      for (const r of runs) await this.flowFilms(r.setup, st.id);
       // FR-TBC-012: no way out for the heat stops here, before the worker, naming the bodies that would heat up for ever
       if (runs.some(r => !r.setup.sinks.length)) throw new Error(asm ? `E-TH-NOSINK: ${bodies.map((_b, i) => i).join(",")}` : "E-TH-NOSINK");
       // a transient study needs each body's heat capacity ρ·cp, J/(mm³·K): g/cm³ × 1e-6 × J/(kg·K)

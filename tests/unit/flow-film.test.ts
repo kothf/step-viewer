@@ -53,6 +53,25 @@ test("film from flow: walls held warm give coefficients whose heat is the flow's
   assert.ok(Math.abs(wall / res.heat.walls - 1) < 0.15, `${wall} vs ${res.heat.walls}`);
   // the water comes in at the top (z = L) and warms on its way down, so the coefficient's air does too
   assert.ok(fv.t[0] > fv.t[fv.n - 1], `air ${fv.t[0]} at the bottom, ${fv.t[fv.n - 1]} at the top`);
+  // with the area each point stands for, the films keep each wall cell's heat: the sum is the flow's
+  const each = 2 * Math.PI * r * L * 1e-6 / fv.n, kept = filmValues(f, pos, nrm, new Float64Array(fv.n).fill(each));
+  let held = 0;
+  for (let i = 0; i < kept.n; i++) held += kept.h[i] * (60 - kept.t[i]) * each;
+  console.log(`films keeping the cells' heat: ${held.toFixed(3)} W`);
+  assert.ok(Math.abs(held / res.heat.walls - 1) < 0.02, `${held} vs ${res.heat.walls}`);
+  // a model surface the grid sees only in part (fins in gaps no cell resolves): the same points standing for 3 × the
+  // area still give the flow's heat, at a third of the film
+  const fins = filmValues(f, pos, nrm, new Float64Array(fv.n).fill(3 * each));
+  let finHeat = 0;
+  for (let i = 0; i < fins.n; i++) finHeat += fins.h[i] * (60 - fins.t[i]) * 3 * each;
+  assert.ok(Math.abs(finHeat / res.heat.walls - 1) < 0.02, `${finHeat} vs ${res.heat.walls}`);
+  // with the wall temperature at each point: fin roots hotter than the tips the grid sees (here every point 20 K warmer
+  // than the flow's walls) still give the flow's heat
+  const hot = filmValues(f, pos, nrm, new Float64Array(fv.n).fill(each), new Float64Array(fv.n).fill(80));
+  let hotHeat = 0;
+  for (let i = 0; i < hot.n; i++) hotHeat += hot.h[i] * (80 - hot.t[i]) * each;
+  console.log(`films with hotter walls: ${hotHeat.toFixed(3)} W`);
+  assert.ok(Math.abs(hotHeat / res.heat.walls - 1) < 0.02, `${hotHeat} vs ${res.heat.walls}`);
 });
 
 test("film from flow: a flow without heat gives no film", () => {

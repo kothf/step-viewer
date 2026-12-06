@@ -1507,14 +1507,19 @@ export class FlowUi {
     if (!st?.flow || !r?.r || r.study !== id || r.key !== this.runKey(st.flow) || !r.sol || this.client.solved?.id !== r.sol.id) return "";
     return `${r.key}|${r.sol.id}`;
   }
-  /** Film coefficients W/(m²·K) and air temperatures °C at surface points (mm, outward normals) from flow study `id`; throws a coded error naming it when it has no fresh heat result. */
-  async films(id: string, pos: Float32Array, nrm: Float32Array) {
+  /**
+   * Film coefficients W/(m²·K) and air temperatures °C at surface points (mm, outward normals) from flow study `id`; with
+   * `area` (mm² per point) the films keep the heat each wall cell gives the fluid, the more closely with `tw` (the thermal
+   * study's wall temperatures there, °C). Throws a coded error naming the study
+   * when it has no fresh heat result.
+   */
+  async films(id: string, pos: Float32Array, nrm: Float32Array, area?: Float32Array, tw?: Float32Array) {
     const st = this.filmStudies().find(s => s.id === id);
     if (!st?.flow) throw new Error(`E-FL-FILMNONE: ${id}`);
     const h = st.flow.heat;
     if (!h?.on || h.walls === "none") throw new Error(`E-FL-FILMHEAT: ${st.name}`);
     if (!this.filmKey(id)) throw new Error(`E-FL-FILMSTALE: ${st.name}`);
-    try { return await this.client.films(pos, nrm); } catch { throw new Error(`E-FL-FILMSTALE: ${st.name}`); }
+    try { return await this.client.films(pos, nrm, area, tw); } catch { throw new Error(`E-FL-FILMSTALE: ${st.name}`); }
   }
 
   /**
