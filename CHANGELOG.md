@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.864.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: flow studies without a turbulence model or heat (laminar internal flow, with fans, grilles, porous bodies and turning zones) are solved by a flow solver built into the app instead of in WebAssembly, on every core and outside the browser's 4 GB memory. It runs the very same steps as the browser's solver and gives the same numbers to the last digit (checked on the lid-driven cavity at Re 100 and 1000, a pipe, a pulsing pipe, a fan with a grille, a porous plug and a turning zone). Turbulent flows, heat and the wind tunnel still run in the browser for now; they follow in the next releases.
+
 ## [1.863.0] - 2026-12-06
 
 ### Changed
@@ -5971,7 +5977,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.863.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.864.0...HEAD
+[1.864.0]: https://github.com/kothf/step-viewer/compare/v1.863.0...v1.864.0
 [1.863.0]: https://github.com/kothf/step-viewer/compare/v1.862.0...v1.863.0
 [1.862.0]: https://github.com/kothf/step-viewer/compare/v1.861.0...v1.862.0
 [1.861.0]: https://github.com/kothf/step-viewer/compare/v1.860.0...v1.861.0

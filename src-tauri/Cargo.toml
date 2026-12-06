@@ -20,9 +20,13 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
 tiny_http = "0.12"
 mc-chol = { path = "chol" }
+mc-flow = { path = "flow" }
 
 # the factorisation is numbers all the way down: full optimisation there, the rest stays small
 [profile.release.package.mc-chol]
+opt-level = 3
+
+[profile.release.package.mc-flow]
 opt-level = 3
 
 [profile.release]
