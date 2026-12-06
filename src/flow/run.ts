@@ -4,11 +4,12 @@
 // Pure: no DOM, no worker; the worker and the tests call it.
 import type { LidLoop } from "./lids";
 import { modelRegion } from "./region";
+import { MeshBody } from "../sim/body";
 import { PointGrid } from "../thermal/nearest";
-import type { FlowMesh } from "./mesh";
+import { wallAt, type FlowMesh } from "./mesh";
 import type { FlowSolution } from "./plots";
 import type { FlowHeat, HeatBc } from "./energy";
-import { solveFlow, type FlowBc, type FlowResiduals, type FlowSettings } from "./solve";
+import { solveFlow, wallLoads, type FlowBc, type FlowProblem, type FlowResiduals, type FlowSettings, type RotatingFrame } from "./solve";
 import { reynolds, plateLoss, pressureLike, pulseFactor, pulsePeriod, type FlowPulse, type OpeningType } from "./study";
 import { TRANSIENT_FRAMES, TRANSIENT_FRAME_BYTES, START_SHARE } from "./tunnel";
 
@@ -62,9 +63,27 @@ export interface FlowRunInput {
   tune?: Partial<FlowSettings>;
   /** Heat in the flow: fluid properties (SI), the temperature of what comes in (°C), what all walls do, gravity (m/s²) for buoyancy. */
   heat?: RunHeat;
+  /**
+   * Rotating parts (FL5, FR-FBC-020/021): each rotor's triangles (mm, also in `tris`), a point on its axis (mm), the
+   * axis (unit) and its speed (rev/min, turning right-handed about the axis). Its walls move with it and the fluid in a
+   * cylinder round it (`zone`: radius and axial span from `o` along `d`, mm; default a tenth wider than the rotor) is
+   * solved in a frame turning with it (steady "frozen rotor").
+   */
+  rotors?: readonly RunRotor[];
   /** Step the flow in time from the steady start (FL4): to `end` s, steps of `dt` (default a fortieth of the shortest pulse, else a hundredth of the run), `inner` iterations a step at most. */
   transient?: { end: number; dt?: number; inner?: number };
 }
+
+export interface RunRotor {
+  tris: Float64Array; o: readonly [number, number, number]; d: readonly [number, number, number]; rpm: number;
+  zone?: { r: number; a0: number; a1: number };
+}
+
+/** What the fluid does to a rotor: torque about its axis, N·m (positive = turning it on), and the power the shaft gives the fluid, W. */
+export interface RotorResult { torque: number; power: number; zone: { r: number; a0: number; a1: number }; cells: number; walls: number }
+
+/** A rotor's own Reynolds number (ρ Ω R² / μ) past which the turbulence model runs: a free disk turns turbulent about here. */
+export const RE_ROTOR_TURBULENT = 3e5;
 
 export interface RunHeat {
   cp: number; k: number; inlet: number;
@@ -102,6 +121,8 @@ export const RUN_TOL = 1e-4, RUN_ITERATIONS = 1500;
 const INERTIA = 0.05;
 /** A porous solve whose residual grows past this many times its start is made again with the plain porous treatment. */
 const POROUS_RUNAWAY = 10;
+/** The hold on every cell of the calmest retry (`calm` 2). */
+const CALM_INERTIA = 0.2;
 
 export interface OpeningFlow {
   /** Volume flow into the model, m³/s (negative = out). */
@@ -133,6 +154,9 @@ export interface FlowRunResult {
   ms: number;
   heat?: RunHeatResult;
   time?: FlowTimeResult;
+  rotors?: RotorResult[];
+  /** How much calmer the solve had to be made after running away: 0 none, 1 velocity relaxed, 2 also first-order convection. */
+  retried?: number;
 }
 
 /** A run stepped in time (FL4, FR-FRES-020): the openings after every step. */
@@ -187,7 +211,9 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   const cells = LEVEL_CELLS[Math.max(0, Math.min(6, Math.round(inp.level) - 1))];
   const ext = [0, 1, 2].map(a => inp.hi[a] - inp.lo[a]), span = Math.max(...ext);
   // across the smallest opening, or, in a closed enclosure, across its smallest side (twice as many: the air turns over in it)
-  const across = inp.lids.length ? 2 * Math.min(...inp.lids.map(l => l.r)) : Math.min(...ext) / 2;
+  // a rotor counts like an opening of its own diameter: the flow it drives is about its size
+  const rotorD = (inp.rotors ?? []).map(r => 2 * rotorReach(r).rmax).filter(x => x > 0);
+  const across = Math.min(inp.lids.length ? 2 * Math.min(...inp.lids.map(l => l.r)) : Math.min(...ext) / 2, ...rotorD);
   let h = Math.max(across / cells, span / 400) * mm;
   const seeds = inp.seeds;
   const cap = inp.maxCells ?? MAX_CELLS;
@@ -246,7 +272,10 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     top = Math.sqrt(2 * dp / rho);
     re = reynolds({ name: "", rho, mu }, top, Math.min(...rg.lidArea.filter(a => a > 0)));
   }
-  const turbulent = re > RE_TURBULENT;
+  const rot = inp.rotors?.length ? rotorSetup(g, inp.rotors, h, rho, mu) : null;
+  // a rotor's tip speed is a speed of the flow; it turns turbulent by its own Reynolds number
+  if (rot) for (const r of rot.info) top = Math.max(top, r.tip);
+  const turbulent = re > RE_TURBULENT || !!rot?.info.some(r => r.re > RE_ROTOR_TURBULENT);
   const tol = inp.tol ?? RUN_TOL, of = inp.iterations ?? RUN_ITERATIONS, history: number[] = [];
   let first = 0;
   let heat: FlowHeat | undefined, wallArea = 0, itemOf: Int32Array | undefined;
@@ -283,22 +312,27 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   // With porous bodies a run whose residual passes 10 × its start (or is not a number) is stopped and made again with
   // the plain porous faces (`porousPlain`): the porous treatment that keeps a slab's drop within 1 % ran some flows past
   // a body with a gap round it away at Reynolds numbers of thousands.
-  let plain = !porous, away = false;
-  const steady = () => solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous }, {
+  // Any run whose residual passes 10 × its start after 20 iterations (or is not a number) is stopped and made again calmer
+  // (`calm` 1: the velocity relaxed to 0.3; 2: also first-order convection and a stronger hold): a shaft floating in a
+  // tube a cell or two thick, or turning at a cell Reynolds number of thousands, ran away at 0.8 and settled at 0.3.
+  let plain = !porous, away = false, calm = 0, wild = false;
+  const steady = () => solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous, ...rot?.pb }, {
     // flow driven by buoyancy alone settled only with the velocity relaxed to 0.3 (an enclosure at Ra 1e6 flipped between
     // two states for ever at 0.5 and 0.8, whatever the temperature's relaxation)
-    iterations: of, tol, alphaU: natural ? NATURAL_ALPHA_U : 0.8, inertia: INERTIA, probe: false, ...(plain && porous ? { porousPlain: true } : {}), ...inp.tune,
+    iterations: of, tol, alphaU: natural || calm ? NATURAL_ALPHA_U : 0.8, inertia: calm > 1 ? CALM_INERTIA : INERTIA, probe: false, ...(calm > 1 ? { blend: 0 } : {}), ...(plain && porous ? { porousPlain: true } : {}), ...inp.tune,
     onIteration: (it, r) => {
       const w = worst(r);
       history.push(w);
       if (it < 3) first = Math.max(first, w);
       if (!plain && it > 10 && !(w < POROUS_RUNAWAY * first)) { away = true; return false; }
+      if (calm < 2 && (it > 20 && !(w < POROUS_RUNAWAY * first) || !Number.isFinite(w))) { wild = true; return false; }
       const done = first > tol && w > 0 ? Math.max(0, Math.min(1, Math.log(first / w) / Math.log(first / tol))) : 0;
       return on({ stage: "solve", cells: g.nc, turbulent, iteration: it + 1, of, residual: w, done: inp.transient ? done * START_SHARE : done });
     },
   });
   let s = steady();
   if (away) { plain = true; history.length = 0; first = 0; s = steady(); }
+  while (wild && calm < 2) { wild = false; calm++; away = false; history.length = 0; first = 0; s = steady(); }
   let time: FlowTimeResult | undefined, frames: FlowSolution["frames"];
   let fin2 = s;
   const TR = inp.transient;
@@ -324,7 +358,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     const times: number[] = [], qs: number[][] = inp.openings.map(() => []), pr: number[][] = inp.openings.map(() => []);
     let hard = 0, away = false, at = -1, now: number[] = [];
     const inner = TR.inner ?? 20;
-    fin2 = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous }, {
+    fin2 = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous, ...rot?.pb }, {
       alphaU: natural ? NATURAL_ALPHA_U : 0.8, probe: false, ...inp.tune, inertia: 0,
       start: { u: s.u, v: s.v, w: s.w, p: s.p, flux: s.flux, k: s.k, omega: s.omega, mut: s.mut },
       transient: {
@@ -396,11 +430,74 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
       hr.items = per;
     }
   }
+  let rotors: RotorResult[] | undefined;
+  if (rot) {
+    const pb: FlowProblem = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, ...rot.pb };
+    rotors = rot.info.map((r, i) => {
+      const M = wallLoads(pb, s, r.o, c => rot.owner[c] === i, false).moment, d = inp.rotors![i].d;
+      const torque = M[0] * d[0] + M[1] * d[1] + M[2] * d[2];
+      return { torque, power: -torque * r.omega, zone: r.zone, cells: r.cells, walls: r.walls };
+    });
+  }
   return {
-    heat: hr, ...(time ? { time } : {}),
-    openings, drop: qin > 0 && qout > 0 ? pin / qin - pout / qout : null, qin, qout, maxSpeed, re, turbulent,
+    heat: hr, ...(time ? { time } : {}), ...(rotors ? { rotors } : {}),
+    ...(calm ? { retried: calm } : {}), openings, drop: qin > 0 && qout > 0 ? pin / qin - pout / qout : null, qin, qout, maxSpeed, re, turbulent,
     cells: g.nc, h, volume: rg.volume, iterations: s.iterations, converged: s.converged, history, ms: performance.now() - t0,
   };
+}
+
+/** A rotor's reach from its axis and its span along it, and its box (mm). */
+export function rotorReach(r: RunRotor) {
+  const o = r.o, d = r.d, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  let rmax = 0, amin = Infinity, amax = -Infinity;
+  for (let i = 0; i < r.tris.length; i += 3) {
+    const x = r.tris[i] - o[0], y = r.tris[i + 1] - o[1], z = r.tris[i + 2] - o[2], a = x * d[0] + y * d[1] + z * d[2];
+    rmax = Math.max(rmax, Math.hypot(x - a * d[0], y - a * d[1], z - a * d[2])); amin = Math.min(amin, a); amax = Math.max(amax, a);
+    for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], r.tris[i + k]); hi[k] = Math.max(hi[k], r.tris[i + k]); }
+  }
+  return { rmax, amin, amax, lo, hi };
+}
+
+/**
+ * The grid's part of the rotors: which rotor owns each wall cell (a point a quarter, then three quarters of a cell into
+ * the solid lies in it), the wall speed and spin there, and the cells of each rotor's turning zone.
+ */
+export function rotorSetup(g: FlowMesh, rotors: readonly RunRotor[], h: number, rho = 1, mu = 1) {
+  const mm = 1e-3, nc = g.nc, owner = new Int32Array(nc).fill(-1), wallVel = new Float64Array(3 * nc), wallSpin = new Float64Array(3 * nc);
+  const cell = new Uint8Array(nc), list: RotatingFrame[] = [];
+  const info = rotors.map(r => {
+    const omega = r.rpm * Math.PI / 30, d = r.d, o = r.o;
+    const { rmax, amin, amax, lo, hi } = rotorReach(r);
+    const hm = h / mm, pad = Math.max(0.1 * rmax, hm);
+    const zone = r.zone ?? { r: rmax + pad, a0: amin - pad, a1: amax + pad };
+    list.push({ omega: [omega * d[0], omega * d[1], omega * d[2]], origin: [o[0] * mm, o[1] * mm, o[2] * mm] });
+    return { body: new MeshBody(r.tris), lo, hi, omega, o: [o[0] * mm, o[1] * mm, o[2] * mm] as [number, number, number], zone, rmax, tip: Math.abs(omega) * rmax * mm, re: rho * Math.abs(omega) * (rmax * mm) ** 2 / mu, cells: 0, walls: 0 };
+  });
+  for (let c = 0; c < nc; c++) {
+    // zone cells: the first rotor whose cylinder holds the cell's centre
+    for (let i = 0; i < rotors.length; i++) {
+      const R = rotors[i], z = info[i].zone, x = g.cx[3 * c] / mm - R.o[0], y = g.cx[3 * c + 1] / mm - R.o[1], w = g.cx[3 * c + 2] / mm - R.o[2];
+      const a = x * R.d[0] + y * R.d[1] + w * R.d[2];
+      if (a >= z.a0 && a <= z.a1 && Math.hypot(x - a * R.d[0], y - a * R.d[1], w - a * R.d[2]) <= z.r) { cell[c] = i + 1; info[i].cells++; break; }
+    }
+    if (!g.wallA[c]) continue;
+    const n = [g.wallN[3 * c], g.wallN[3 * c + 1], g.wallN[3 * c + 2]], s = g.cs[3 * c];
+    let own = -1;
+    for (const step of [0.25, 0.75]) {
+      const p = [0, 1, 2].map(k => (wallAt(g, c, k) + step * s * n[k]) / mm);
+      for (let i = 0; i < info.length && own < 0; i++) {
+        const b = info[i];
+        if (p.every((v, k) => v >= b.lo[k] && v <= b.hi[k]) && b.body.inside(p[0], p[1], p[2])) own = i;
+      }
+      if (own >= 0) break;
+    }
+    if (own < 0) continue;
+    owner[c] = own; info[own].walls++;
+    const W = list[own].omega, O = list[own].origin, x = wallAt(g, c, 0) - O[0], y = wallAt(g, c, 1) - O[1], z = wallAt(g, c, 2) - O[2];
+    wallVel[3 * c] = W[1] * z - W[2] * y; wallVel[3 * c + 1] = W[2] * x - W[0] * z; wallVel[3 * c + 2] = W[0] * y - W[1] * x;
+    wallSpin[3 * c] = W[0]; wallSpin[3 * c + 1] = W[1]; wallSpin[3 * c + 2] = W[2];
+  }
+  return { owner, info, pb: { frames: { cell, list }, wallVel, wallSpin } };
 }
 
 /** Per cell, the temperature of the wall inside it: the nearest point of a thermal result to where the wall is (NaN = no wall). */

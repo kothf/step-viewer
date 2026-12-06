@@ -618,6 +618,12 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
 }
 
 /** The fluid cell holding a point; −1 = none (outside the box or in a solid). */
+/** Coordinate a of the wall inside cell c: the fluid's centroid moved along the wall normal by `wallT` (from the
+ *  box centre with `wallD` the point lies inside the true surface when the centre is behind the wall). */
+export function wallAt(m: FlowMesh, c: number, a: number): number {
+  return m.fluidC[3 * c + a] + m.wallT[c] * m.wallN[3 * c + a];
+}
+
 export function cellAt(m: FlowMesh, x: number, y: number, z: number): number {
   const b = m.box, P = [x, y, z], q = [0, 0, 0];
   for (let a = 0; a < 3; a++) {
