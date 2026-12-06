@@ -2,9 +2,11 @@
 //! cross-origin isolated (SharedArrayBuffer between workers, so analyses use every core) only for
 //! http(s) origins; localhost counts as secure. The port is fixed so the page keeps one origin, and
 //! with it its settings and stored data, from run to run; a busy port moves to the next.
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Runtime};
-use tiny_http::{Header, Response, Server};
+use tiny_http::{Header, Method, Request, Response, Server};
 
 pub const PORT: u16 = 48613;
 
@@ -24,6 +26,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> u16 {
         std::thread::spawn(move || {
             for req in server.incoming_requests() {
                 let url = req.url().to_string();
+                if url.starts_with("/native/") {
+                    native(req, &url);
+                    continue;
+                }
                 let path = url.split(['?', '#']).next().unwrap_or("/").to_string();
                 let resp = match assets.get(path) {
                     Some(a) => Response::from_data(a.bytes)
@@ -40,4 +46,77 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> u16 {
         });
     }
     port
+}
+
+/// Factors the page's analyses keep here (chol crate), by id.
+static FACTORS: Mutex<Option<HashMap<u64, Arc<mc_chol::Factor>>>> = Mutex::new(None);
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+fn text(s: &str, code: u16) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_data(s.as_bytes().to_vec()).with_status_code(code).with_header(header("Content-Type", "text/plain; charset=utf-8"))
+}
+
+/// The native solver (nativechol.ts): /native/info, /native/factor (body = plan + blocks → id),
+/// /native/solve?id&q (body = right-hand sides → answers), /native/free?id. Only requests carrying
+/// X-MC-Native: a page of another origin cannot send that header without a preflight, which is never allowed.
+fn native(mut req: Request, url: &str) {
+    let ok = req.headers().iter().any(|h| h.field.equiv("X-MC-Native")) && (*req.method() == Method::Post || url == "/native/info");
+    if !ok {
+        let _ = req.respond(text("forbidden", 403));
+        return;
+    }
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    let arg = |k: &str| query.split('&').find_map(|p| p.strip_prefix(k).and_then(|v| v.strip_prefix('='))).and_then(|v| v.parse::<u64>().ok());
+    let get = |id: Option<u64>| id.and_then(|id| FACTORS.lock().unwrap().as_ref().and_then(|m| m.get(&id).cloned()));
+    let resp = match path {
+        "/native/info" => text(&format!("{{\"threads\":{},\"mem\":{}}}", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1), total_memory()), 200),
+        "/native/factor" => match mc_chol::read_request(req.as_reader()).and_then(|mut f| {
+            let t = std::time::Instant::now();
+            let r = f.factor(&|_, _| {});
+            if std::env::var_os("MC_CHOL_LOG").is_some() {
+                eprintln!("native factor: {} values, {:.3e} flops, {:.2} s", f.plan.size, f.plan.flops(), t.elapsed().as_secs_f64());
+            }
+            r.map(|_| f)
+        }) {
+            Ok(f) => {
+                let id = NEXT.fetch_add(1, Ordering::Relaxed);
+                FACTORS.lock().unwrap().get_or_insert_with(HashMap::new).insert(id, Arc::new(f));
+                text(&id.to_string(), 200)
+            }
+            Err(e) => text(&e, 422),
+        },
+        "/native/solve" => match get(arg("id")) {
+            Some(f) => {
+                let n = f.plan.n();
+                let q = arg("q").unwrap_or(1) as usize;
+                let mut ys = vec![0.0; n * q];
+                match mc_chol::read_f64s(req.as_reader(), &mut ys) {
+                    Ok(()) => {
+                        f.solve_all(&mut ys);
+                        Response::from_data(mc_chol::f64_bytes(&ys).to_vec()).with_header(header("Content-Type", "application/octet-stream"))
+                    }
+                    Err(e) => text(&format!("E-SIM-NATIVE: {e}"), 422),
+                }
+            }
+            None => text("E-SIM-RELEASED", 410),
+        },
+        "/native/free" => {
+            if let Some(id) = arg("id") {
+                if let Some(m) = FACTORS.lock().unwrap().as_mut() {
+                    m.remove(&id);
+                }
+            }
+            text("", 200)
+        }
+        _ => text("not found", 404),
+    };
+    let _ = req.respond(resp);
+}
+
+/// The machine's memory in bytes (Linux /proc/meminfo; 0 when unknown).
+fn total_memory() -> u64 {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("MemTotal:").map(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())).flatten())
+        .map_or(0, |kb| kb * 1024)
 }

@@ -13,7 +13,7 @@ import { pcgSolver } from "./pcg";
 import { makeGrid, refit, memoryBytes, elementReach, threadBodies, type Grid } from "./grid";
 import { type MomentTables, conductFromMoments, degreeOf, massFromMoments, momentTables, momentsAdd, momentsClear, momentsKept, momentsPoint, legendrePoint } from "./moments";
 import { facePoints, fitFacePoints, fitPlanePoints, gridTrianglePoints, smallTriangleDegrees, type Inside, type Points } from "./quad";
-import { DIRECT_LIMIT, MEMORY_LIMIT, directFits, memoryMb, topEigen, triArea, triBox, triNormals } from "./static";
+import { DIRECT_LIMIT, memoryBudget, directFits, memoryMb, topEigen, triArea, triBox, triNormals } from "./static";
 import { exchangeResistance } from "./viewfactor";
 import { holdStage, progress } from "./progress";
 import { helperCount, kernel, parallelFor, sharedF64, sharedI32, worthSharing, type ParJob } from "./threads";
@@ -1878,7 +1878,7 @@ function build(pb: ThermalProblem, scaleBy?: Float64Array | ((dom: Uint16Array) 
   const nbs = Int32Array.from({ length: nel }, (_, e) => basisSize(degOf(e))), off = new Int32Array(nel + 1);
   for (let e = 0; e < nel; e++) off[e + 1] = off[e] + nbs[e];
   const memory = thermalMemory(grid, p, deg0);
-  if (memory > (pb.memory ?? MEMORY_LIMIT)) throw new Error(`E-SIM-MEMORY: ${memoryMb(memory)}`);
+  if (memory > (pb.memory ?? memoryBudget())) throw new Error(`E-SIM-MEMORY: ${memoryMb(memory)}`);
   const g1 = grid, dom = Uint16Array.from(grid.elems, E => (doms ? g1.cells[E.cells[0]].dom : 0));
   const k3 = new Float64Array(3 * nel), ke = new Float64Array(nel);
   const scale = typeof scaleBy === "function" ? scaleBy(dom) : scaleBy;

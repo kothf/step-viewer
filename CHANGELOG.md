@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.859.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: large structural and thermal studies factorise their equations in native code on every core (Rust, outside the browser engine) instead of in WebAssembly. Results are the same bit for bit. The 4 GB limit of WebAssembly no longer caps the factor: the app may use up to 40 % of the computer's memory for a study, so models that had to fall back to the slower iterative solver are now solved directly. A cantilever with 135,000 unknowns went from 162 to 69 s in the desktop app. The browser version is unchanged.
+
 ## [1.858.0] - 2026-12-06
 
 ### Added
@@ -5939,7 +5945,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.857.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.859.0...HEAD
+[1.859.0]: https://github.com/kothf/step-viewer/compare/v1.858.0...v1.859.0
 [1.858.0]: https://github.com/kothf/step-viewer/compare/v1.857.0...v1.858.0
 [1.857.0]: https://github.com/kothf/step-viewer/compare/v1.856.0...v1.857.0
 [1.856.0]: https://github.com/kothf/step-viewer/compare/v1.855.0...v1.856.0

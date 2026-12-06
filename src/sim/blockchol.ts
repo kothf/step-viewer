@@ -9,6 +9,7 @@ import type { BlockMatrix } from "./sparse";
 import { progress } from "./progress";
 import { kernelOf, scratchOf, type CholKernel } from "./cholwasm";
 import { factor, factorBuffer, releaseFactor, parallelFor, sharedF64, sharedSolvePlan, worthSharing } from "./threads";
+import { nativeFactor, nativeFree, nativeGone, nativeSolve, wantNative } from "./nativechol";
 
 /** The factor's layout: element order, each column's lower blocks and where every block lives in `data`. */
 export interface CholPlan {
@@ -262,14 +263,23 @@ export class BlockCholesky {
   constructor(A: BlockMatrix, opts: { order?: Int32Array; plan?: CholPlan; data?: Float64Array; factored?: boolean } = {}) {
     this.n = A.size;
     const P = (this.plan = opts.plan ?? cholPlan(A, opts.order));
-    if (P.size > 2 ** 28) throw new Error(`E-SIM-MEMORY: factor of ${P.size} values`);
-    this.data = opts.data ?? factorBuffer(P.size, this.n);
-    if (!opts.factored) { scatter(A, P, this.data); factor(P, this.data); }
+    if (!opts.data && !opts.factored && wantNative(P.size)) {
+      // the desktop app factors it natively and keeps it (no 4 GB cap)
+      this.native = nativeFactor(A, P);
+      nativeGone?.register(this, this.native, this);
+      this.data = new Float64Array(0);
+    } else {
+      if (P.size > 2 ** 28) throw new Error(`E-SIM-MEMORY: factor of ${P.size} values`);
+      this.data = opts.data ?? factorBuffer(P.size, this.n);
+      if (!opts.factored) { scatter(A, P, this.data); factor(P, this.data); }
+    }
     this.off = A.off;
     this.poff = new Int32Array(P.nel + 1);
     for (let k = 0; k < P.nel; k++) this.poff[k + 1] = this.poff[k] + P.ms[k];
   }
-  get values() { return this.data.length; }
+  get values() { return this.native >= 0 ? this.plan.size : this.data.length; }
+  /** The desktop app's id of a factor it keeps, else −1. */
+  private native = -1;
   /**
    * Gives the factor's memory back for the next factor to use (`releaseBuffer`): for a caller that made this
    * factor, is done with it and knows nothing else holds it. `solve` throws afterwards.
@@ -278,11 +288,13 @@ export class BlockCholesky {
     if (this.gone) return;
     this.gone = true;
     this.scratch = null;
+    if (this.native >= 0) { nativeGone?.unregister(this); nativeFree(this.native); return; }
     releaseFactor(this.data);
   }
   private gone = false;
   solve(b: Float64Array): Float64Array {
     if (this.gone) throw new Error("E-SIM-RELEASED");
+    if (this.native >= 0) return this.nativeAll([b])[0];
     const x = new Float64Array(this.n), K = kernelOf(this.data), y = K && (this.scratch ??= scratchOf(this.data, this.n));
     if (K && y) kernelSolve(K, this.solvePlan(), this.data, b, y, x);
     else cholSolve(this.solvePlan(), this.data, b, new Float64Array(this.n), x);
@@ -292,12 +304,24 @@ export class BlockCholesky {
   solveAll(bs: Float64Array[]): Float64Array[] {
     const n = this.n, q = bs.length;
     if (this.gone) throw new Error("E-SIM-RELEASED");
+    if (this.native >= 0) return this.nativeAll(bs);
     if (q < 2 || typeof SharedArrayBuffer === "undefined" || !(this.data.buffer instanceof SharedArrayBuffer) || !worthSharing(4 * q * this.data.length)) return bs.map(b => this.solve(b));
     const P = (this.sharedPlan ??= sharedSolvePlan(this.solvePlan()));
     const B = sharedF64(n * q), X = sharedF64(n * q);
     for (let j = 0; j < q; j++) B.set(bs[j], n * j);
     parallelFor({ kind: "cholsolve", n: q, size: n, ...P, data: this.data, B, X });
     return bs.map((_, j) => X.slice(n * j, n * j + n));
+  }
+  /** Solves by the app: right-hand sides into step order, answers back into the matrix's order. */
+  private nativeAll(bs: Float64Array[]): Float64Array[] {
+    const P = this.plan, n = this.n, q = bs.length, off = this.off, poff = this.poff, Y = new Float64Array(n * q);
+    for (let j = 0; j < q; j++) for (let k = 0; k < P.nel; k++) { const e = P.perm[k]; Y.set(bs[j].subarray(off[e], off[e] + P.ms[k]), n * j + poff[k]); }
+    const X = nativeSolve(this.native, Y, q);
+    return bs.map((_, j) => {
+      const x = new Float64Array(n);
+      for (let k = 0; k < P.nel; k++) { const e = P.perm[k]; x.set(X.subarray(n * j + poff[k], n * j + poff[k] + P.ms[k]), off[e]); }
+      return x;
+    });
   }
   private sharedPlan?: SolvePlan;
   private scratch?: Float64Array | null;

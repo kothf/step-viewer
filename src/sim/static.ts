@@ -9,6 +9,7 @@ import { gauss, gridTrianglePoints, facePoints, fitFacePoints, fitPlanePoints, s
 import { makeGrid, memoryBytes, refit, type Grid } from "./grid";
 import { BlockMatrix, matrixKey } from "./sparse";
 import { BlockCholesky, cholPlan, type CholPlan } from "./blockchol";
+import { nativeBudget } from "./nativechol";
 import { pcgSolver, cholesky } from "./pcg";
 import { subspace } from "./eigen";
 import { progress } from "./progress";
@@ -354,6 +355,8 @@ export const DIRECT_LIMIT = 6000;
 let smallJoins = true;
 export function setSmallJoins(on: boolean) { smallJoins = on; }
 export const MEMORY_LIMIT = 1.5 * 2 ** 30;
+/** `MEMORY_LIMIT`, or more in the desktop app (its native factorisation has no 4 GB cap). */
+export function memoryBudget(): number { return nativeBudget(MEMORY_LIMIT); }
 /** What the stiffness matrix of a pass takes, bytes (FR-SOL-020): degree `p`, or each element's own up to `p`. */
 export function staticMemory(grid: Grid, p: number, degrees?: ArrayLike<number> | null): number {
   return memoryBytes(grid, e => 3 * basisSize(degrees ? Math.min(p, Math.max(1, degrees[e])) : p));
@@ -369,10 +372,15 @@ export const MODAL_DIRECT = 9000;
  */
 export const DIRECT_FLOPS = 4e10, MODAL_FLOPS = 2e11, DIRECT_VALUES = 5e7;
 /** Whether the direct solver is the one to use for A (and the element order it found, to factor with). */
+/** How many times more work a direct factorisation may take in the desktop app (native, every core). */
+export let NATIVE_FLOPS = 25;
+export function setNativeFlops(f: number) { NATIVE_FLOPS = f; }
 export function directFits(A: BlockMatrix, limit: number, flops: number, values = DIRECT_VALUES): { direct: boolean; plan?: CholPlan } {
   const plan = cholPlan(A);
   if (A.size <= limit) return { direct: true, plan };
-  return { direct: plan.flops <= flops && plan.size <= values, plan };
+  // in the desktop app a factor may take what the solve may take (it lives outside WebAssembly) and is made natively
+  const native = nativeBudget(0) > 0;
+  return { direct: plan.flops <= (native ? flops * NATIVE_FLOPS : flops) && plan.size <= Math.max(values, nativeBudget(0) / 16), plan };
 }
 
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -978,7 +986,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   const nbs = new Int32Array(nel).fill(nb);
   if (deg) for (let e = 0; e < nel; e++) nbs[e] = basisSize(Math.min(p, Math.max(1, deg[e])));
   const memory = memoryBytes(grid, e => 3 * nbs[e]);
-  if (memory > (pb.memory ?? MEMORY_LIMIT)) throw new Error(`E-SIM-MEMORY: ${memoryMb(memory)}`);
+  if (memory > (pb.memory ?? memoryBudget())) throw new Error(`E-SIM-MEMORY: ${memoryMb(memory)}`);
   const A = new BlockMatrix(nel, Array.from(nbs, v => 3 * v));
   const off = A.off;
   const f = new Float64Array(A.size);

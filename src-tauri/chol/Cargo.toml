@@ -1,0 +1,10 @@
+[package]
+name = "mc-chol"
+version = "0.0.0"
+description = "MöbiusCAD desktop: the block Cholesky factorisation of analyses, native, on all cores, with no 4 GB cap"
+authors = ["Andrey Dumchin"]
+license = "MIT"
+edition = "2021"
+
+[dependencies]
+rayon = "1"
