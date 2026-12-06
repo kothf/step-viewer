@@ -8,6 +8,7 @@ import { SIM_KERNEL } from "./simKernel.wasm";
 interface SimKernel {
   memory: WebAssembly.Memory;
   room(bytes: number): number;
+  mhash(p: number, len: number, io: number): void;
   face(pts: number, n: number, axis: number, cax: number, cay: number, caz: number, sa: number, cbx: number, cby: number, cbz: number, sb: number,
     p: number, na: number, nc: number, lam: number, mu: number, gamma: number, saa: number, sab: number, sbb: number, scratch: number): void;
   measure(sam: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nf: number, lam: number, mu: number, out: number, scratch: number): void;
@@ -97,6 +98,42 @@ export function energyBlock(io: Float64Array, cells: Pts[], c: ArrayLike<number>
   calls++;
   return true;
 }
+
+/**
+ * sparse.ts matrixKey's two hashes over the blocks, in the kernel (the same numbers as the script loop, which
+ * JavaScriptCore runs several times slower): [h1, h2] as unsigned numbers, or null when there is no kernel here.
+ */
+export function blockHashes(blocks: Iterable<[number, Float64Array]>, h1: number, h2: number): [number, number] | null {
+  const k = kernel();
+  if (!k) return null;
+  // in pieces of about HASH_WORDS words, so the kernel's memory does not grow to the matrix's size
+  const io = [h1, h2];
+  let list: [number, Float64Array][] = [], words = 0;
+  const flush = (): boolean => {
+    if (!list.length) return true;
+    const len = words + 2 * list.length, at = k.room(4 * len + 16);
+    if (!at) return false;
+    const U = new Uint32Array(k.memory.buffer, at, len + 2);
+    let o = 0;
+    for (const [key, B] of list) {
+      U[o] = key; U[o + 1] = 2 * B.length;
+      U.set(new Uint32Array(B.buffer, B.byteOffset, 2 * B.length), o + 2);
+      o += 2 + 2 * B.length;
+    }
+    U[len] = io[0]; U[len + 1] = io[1];
+    k.mhash(at, len, at + 4 * len);
+    io[0] = U[len]; io[1] = U[len + 1];
+    calls++;
+    list = []; words = 0;
+    return true;
+  };
+  for (const e of blocks) {
+    list.push(e); words += 2 * e[1].length;
+    if (words >= HASH_WORDS && !flush()) return null;
+  }
+  return flush() ? [io[0], io[1]] : null;
+}
+const HASH_WORDS = 1 << 20;
 
 /** Copies n doubles from `a` into the kernel's memory at `o` (in doubles). */
 function put(mem: Float64Array, o: number, a: ArrayLike<number>, n: number) {

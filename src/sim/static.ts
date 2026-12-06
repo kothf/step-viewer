@@ -736,6 +736,71 @@ kernel<VolumeJob, { j: VolumeJob; bas: Basis }>("volume", {
   },
 });
 
+/**
+ * The error estimate's sums per element: the strain energy of `x` (returned, one per element) and of the change
+ * since the pass before (`prev`, into `eta`; rigid elements none), each summed from zero over the element's points.
+ * On all threads when worth it (loop `senergy`), else here; the same function either way.
+ */
+function elementEnergies(grid: Grid, kOf: (ci: number) => { a: Float64Array; n: number }, bas: Basis, nb: number, m: number, x: Float64Array,
+  prev: Float64Array | null, pm: number, lameOf: (e: number) => { lam: number; mu: number }, rigidE: (e: number) => boolean, eta: Float64Array): Float64Array {
+  const nel = grid.elems.length;
+  let npt = 0;
+  for (let e = 0; e < nel; e++) for (const ci of grid.elems[e].cells) npt += kOf(ci).n;
+  const share = worthSharing(npt * nb * 12);
+  const pts = share ? sharedF64(4 * npt) : new Float64Array(4 * npt), at = share ? sharedF64(ENERGY_TASK * nel) : new Float64Array(ENERGY_TASK * nel);
+  const xs = share ? sharedF64(nel * m) : x.subarray(0, nel * m) as Float64Array, ds = prev ? (share ? sharedF64(nel * m) : new Float64Array(nel * m)) : null;
+  if (share) xs.set(x.subarray(0, nel * m));
+  let n = 0;
+  for (let e = 0; e < nel; e++) {
+    const E = grid.elems[e], o = ENERGY_TASK * e, L = lameOf(e);
+    at[o] = n;
+    for (const ci of E.cells) { const P = kOf(ci); pts.set(P.a.subarray(0, 4 * P.n), 4 * n); n += P.n; }
+    at[o + 1] = n; at[o + 2] = E.c[0]; at[o + 3] = E.c[1]; at[o + 4] = E.c[2]; at[o + 5] = E.s; at[o + 6] = L.lam; at[o + 7] = L.mu;
+    at[o + 8] = ds && !rigidE(e) ? 1 : 0;
+    if (ds && at[o + 8]) for (let i = 0; i < m; i++) ds[e * m + i] = x[e * m + i] - (i < pm ? prev![e * pm + i] : 0);
+  }
+  const out = share ? sharedF64(2 * nel) : new Float64Array(2 * nel);
+  const job = { kind: "senergy", n: nel, p: bas.p, nb, m, pts, at, x: xs, d: ds, out };
+  if (share) parallelFor(job);
+  else for (let e = 0; e < nel; e++) energyCell(job, bas, e);
+  const es = new Float64Array(nel);
+  for (let e = 0; e < nel; e++) { es[e] = out[2 * e]; eta[e] = out[2 * e + 1]; }
+  return es;
+}
+const ENERGY_TASK = 9;
+interface EnergyJob { p: number; nb: number; m: number; pts: Float64Array; at: Float64Array; x: Float64Array; d: Float64Array | null; out: Float64Array }
+/** One element's two energies (elementEnergies) into out[2e], out[2e + 1]. */
+function energyCell(j: EnergyJob, bas: Basis, e: number) {
+  const a = j.at, o = ENERGY_TASK * e, nb = j.nb, m = j.m, lam = a[o + 6], mu = a[o + 7], has = a[o + 8] === 1 && j.d !== null;
+  const P = { a: j.pts.subarray(4 * a[o], 4 * a[o + 1]), n: a[o + 1] - a[o] }, c = [a[o + 2], a[o + 3], a[o + 4]], s = a[o + 5];
+  const io = new Float64Array(2), dv = has ? j.d!.subarray(e * m, e * m + m) : null;
+  if (energyBlock(io, [P], c, s, bas.p, nb, lam, mu, j.x, e * m, dv)) { j.out[2 * e] = io[0]; j.out[2 * e + 1] = io[1]; return; }
+  const G = new Float64Array(9), H = new Float64Array(9);
+  const dens = (g: Float64Array) => {
+    const tr = g[0] + g[4] + g[8];
+    let v = lam * tr * tr;
+    for (let q = 0; q < 3; q++) for (let r = 0; r < 3; r++) { const e2 = 0.5 * (g[q * 3 + r] + g[r * 3 + q]); v += 2 * mu * e2 * e2; }
+    return 0.5 * v;
+  };
+  let strain = 0, eta = 0;
+  for (let k = 0; k < P.n; k++) {
+    const q = 4 * k, w = P.a[q + 3];
+    bas.eval(P.a[q], P.a[q + 1], P.a[q + 2], c, s);
+    G.fill(0); H.fill(0);
+    for (let b = 0; b < nb; b++) for (let cc = 0; cc < 3; cc++) {
+      const v = j.x[e * m + 3 * b + cc], d = dv ? dv[3 * b + cc] : 0;
+      for (let r = 0; r < 3; r++) { G[cc * 3 + r] += v * bas.g[3 * b + r]; H[cc * 3 + r] += d * bas.g[3 * b + r]; }
+    }
+    strain += w * dens(G);
+    if (dv) eta += w * dens(H);
+  }
+  j.out[2 * e] = strain; j.out[2 * e + 1] = eta;
+}
+kernel<EnergyJob & ParJob, { j: EnergyJob; bas: Basis }>("senergy", {
+  init: j => ({ j, bas: new Basis(j.p) }),
+  run({ j, bas }, e) { energyCell(j, bas, e); },
+});
+
 /** The mass of one cell's quadrature points into its element's mass matrix M and sums S; returns the cell's mass. */
 function massCell(M: Float64Array, S: Float64Array, Q: { a: ArrayLike<number>; n: number }, bas: Basis, c: number[], sz: number, ne: number, rho: number): number {
   const v = bas.v;
@@ -2070,38 +2135,9 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   const eta = new Float64Array(nel), prev = pb.prev && pb.prev.length % (3 * nel) === 0 ? pb.prev : null, pm = prev ? prev.length / nel : 0;
   let strain = 0;
   {
-    const G = new Float64Array(9), H = new Float64Array(9);
-    const dens = (g: Float64Array) => {
-      const tr = g[0] + g[4] + g[8];
-      let s = lam * tr * tr;
-      for (let c = 0; c < 3; c++) for (let j = 0; j < 3; j++) { const e2 = 0.5 * (g[c * 3 + j] + g[j * 3 + c]); s += 2 * mu * e2 * e2; }
-      return 0.5 * s;
-    };
-    const io = new Float64Array(2), dv = prev ? new Float64Array(m) : null;
-    for (let e = 0; e < nel; e++) {
-      const E = grid.elems[e];
-      setMat(e);
-      // the kernel: the same sums in the same order (strain is passed through it, so it adds in this order too)
-      const own = prev && !rigidE(e) ? dv : null;
-      if (own) for (let i = 0; i < 3 * nb; i++) own[i] = x[e * m + i] - (i < pm ? prev![e * pm + i] : 0);
-      io[0] = strain; io[1] = 0;
-      if (energyBlock(io, E.cells.map(kOf), E.c, E.s, bas.p, nb, lam, mu, x, e * m, own)) { strain = io[0]; eta[e] = io[1]; continue; }
-      for (const ci of E.cells) {
-        const Q = kOf(ci);
-        for (let k = 0; k < Q.n; k++) {
-          const o = 4 * k, w = Q.a[o + 3];
-          bas.eval(Q.a[o], Q.a[o + 1], Q.a[o + 2], E.c, E.s);
-          G.fill(0); H.fill(0);
-          for (let a = 0; a < nb; a++) for (let c = 0; c < 3; c++) {
-            const v = x[e * m + 3 * a + c];
-            const dv = prev ? v - (3 * a + c < pm ? prev[e * pm + 3 * a + c] : 0) : 0;
-            for (let j = 0; j < 3; j++) { G[c * 3 + j] += v * bas.g[3 * a + j]; H[c * 3 + j] += dv * bas.g[3 * a + j]; }
-          }
-          strain += w * dens(G);
-          if (prev && !rigidE(e)) eta[e] += w * dens(H);
-        }
-      }
-    }
+    // per element from zero, then added in the elements' order: the same numbers on any number of threads
+    const es = elementEnergies(grid, kOf, bas, nb, m, x, prev, pm, e => lames[domE[e]], rigidE, eta);
+    for (let e = 0; e < nel; e++) strain += es[e];
   }
   // with an enforced displacement f·x / 2 is not the strain energy: the integral is
   if (pb.fixed.some(q => q.value) || boltSet.some(b => b.g)) energy = strain;

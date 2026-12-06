@@ -1,3 +1,4 @@
+import { blockHashes } from "./simwasm";
 // Structural analysis (FR-SOL-003): element-block sparse matrix and a direct envelope solver.
 // Element e carries ms[e] unknowns (the same for all, or more where the degree was raised), so the matrix
 // is a set of dense ms[a]×ms[b] blocks, one per pair of elements that share a face. The direct solver orders elements by reverse Cuthill–McKee, then runs
@@ -53,6 +54,10 @@ export class BlockMatrix {
  */
 export function matrixKey(A: BlockMatrix): string {
   let h1 = 0x811c9dc5 | 0, h2 = 0x9e3779b9 | 0, words = 0;
+  for (const B of A.blocks.values()) words += 2 * B.length;
+  const kh = blockHashes(A.blocks, h1 >>> 0, h2 >>> 0);
+  if (kh) return `${A.nel}:${A.size}:${A.blocks.size}:${words}:${kh[0].toString(16)}:${kh[1].toString(16)}`;
+  words = 0;
   for (const [k, B] of A.blocks) {
     h1 = Math.imul(h1 ^ k, 0x01000193); h2 = Math.imul((h2 << 5) | (h2 >>> 27), 0x85ebca6b) ^ k;
     const W = new Uint32Array(B.buffer, B.byteOffset, 2 * B.length), n = W.length;

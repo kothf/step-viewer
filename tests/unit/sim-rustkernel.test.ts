@@ -143,3 +143,20 @@ test("cells are cut the same in the Rust kernel as in TypeScript, bit for bit", 
     for (let i = 0; i < a.length; i++) assert.deepEqual(a[i], b[i], `entry ${i}`);
   }
 });
+
+test("the matrix key hashed in the Rust kernel equals the TypeScript one", async () => {
+  const { BlockMatrix, matrixKey } = await import("../../src/sim/sparse");
+  // big enough to go through the kernel in several pieces
+  const A = new BlockMatrix(60, 24);
+  let r = 7;
+  for (let a = 0; a < 60; a++) for (let b = 0; b < 60; b += 1 + (a % 3)) {
+    const B = A.block(a, b);
+    for (let i = 0; i < B.length; i++) { r = (r * 1103515245 + 12345) % 2147483648; B[i] = (r / 2147483648 - 0.5) * 1e3; }
+  }
+  setSimKernel(true);
+  const on = matrixKey(A);
+  setSimKernel(false);
+  const off = matrixKey(A);
+  setSimKernel(true);
+  assert.equal(on, off);
+});
