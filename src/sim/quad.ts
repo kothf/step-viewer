@@ -2,7 +2,7 @@
 // Gauss-Legendre rules, and volume/face point sets for a box clipped by an inside test: boxes the
 // boundary passes through are split (octree) down to a depth, then their Gauss points are kept when inside.
 
-import { momentsBlock, rawMomentsBlock, faceFitBlock } from "./simwasm";
+import { momentsBlock, rawMomentsBlock, faceFitBlock, cellPoints, cellState } from "./simwasm";
 
 const RULES = new Map<number, { x: Float64Array; w: Float64Array }>();
 
@@ -38,6 +38,8 @@ export type Inside = ((x: number, y: number, z: number) => boolean) & {
   hint?(lo: ArrayLike<number>, hi: ArrayLike<number>): { axis: number; edge: boolean } | null;
   /** A mesh body's triangles (9 numbers each): another thread can make the same body from them. */
   tris?: Float64Array;
+  /** The mesh body itself: its cells are cut in the WebAssembly kernel (simwasm.ts `cellPoints`). */
+  body?: import("./body").MeshBody;
 };
 
 /** Points (x, y, z, w) in a growable buffer. */
@@ -54,6 +56,7 @@ export class Points {
 
 /** How a box lies against the body, by a 3×3×3 sample: 1 inside, 0 outside, −1 cut. */
 export function boxState(lo: ArrayLike<number>, hi: ArrayLike<number>, inside: Inside): number {
+  if (inside.body) { const s = cellState(inside.body, lo, hi); if (s !== null) return s; }
   if (inside.hint) {
     // exact: no boundary triangle meets the box, so one point tells
     if (inside.hint(lo, hi)) return -1;
@@ -74,6 +77,13 @@ export function boxState(lo: ArrayLike<number>, hi: ArrayLike<number>, inside: I
  * field has strain modes the points do not see, and the cell's stiffness loses them.
  */
 export function volumePoints(lo: number[], hi: number[], q: number, inside: Inside, depth: number, out = new Points(), state?: number, extra = 3, rich = q): Points {
+  if (inside.body) {
+    const r = cellPoints(inside.body, lo, hi, q, depth, state ?? -2, extra, rich, gauss);
+    if (r) {
+      if (!out.n) { out.a = r.a; out.n = r.n; } else for (let i = 0; i < r.n; i++) out.push(r.a[4 * i], r.a[4 * i + 1], r.a[4 * i + 2], r.a[4 * i + 3]);
+      return out;
+    }
+  }
   const st = state ?? boxState(lo, hi, inside);
   if (st === 0) return out;
   // a leaf holding an edge or corner of the body is split further, since its lines can follow only
