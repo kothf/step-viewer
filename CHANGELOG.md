@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.863.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: the native reader also works out the exact faces, edges, areas, volumes and mass properties of an opened STEP, IGES or BREP file, on every core, right after the meshes, so exact measurements no longer wait for the browser's OpenCASCADE to read the file again (that one now reads it only for exports and drawings). A 228 MB file with 4000 parts has exact values about 10 s after the picture; before, they never arrived. The values match the browser kernel's on the test files.
+- Desktop app: the reader is given the file's place on disk instead of a copy of its bytes, so it starts at once and the app needs several gigabytes less memory while a big file opens (a 228 MB file: about 5 GB at most instead of 7 to 9 GB).
+- Opening a file: its header details (name, author, part counts) are read about seven times faster (a 228 MB file: 13 s → 2 s).
+
 ## [1.862.0] - 2026-12-06
 
 ### Fixed
@@ -5963,7 +5971,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.862.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.863.0...HEAD
+[1.863.0]: https://github.com/kothf/step-viewer/compare/v1.862.0...v1.863.0
 [1.862.0]: https://github.com/kothf/step-viewer/compare/v1.861.0...v1.862.0
 [1.861.0]: https://github.com/kothf/step-viewer/compare/v1.860.0...v1.861.0
 [1.860.0]: https://github.com/kothf/step-viewer/compare/v1.859.0...v1.860.0
