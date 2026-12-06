@@ -1,7 +1,7 @@
 // A static study of a part file, solved in node (to time the static solver on real parts):
 //   node bench/run.mjs bench/simstatic.bench.ts <file.mcadprt>
 // Held: the flat face lowest along the longest axis; loaded: 1 kN across on the highest flat face there.
-// SIMSTATIC_PASSES (4), SIMTHREADS (1), PROF=1 for a CPU profile, SIMSTATIC_AGAIN=1 solves once more with another load. Prints each pass's time and energy, so runs can be compared for speed and sameness.
+// SIMSTATIC_PASSES (4), SIMTHREADS (1), STAGES=1 for seconds per stage, PROF=1 for a CPU profile, SIMSTATIC_AGAIN=1 solves once more with another load. Prints each pass's time and energy, so runs can be compared for speed and sameness.
 import { readFileSync } from "node:fs";
 import { Modeller } from "../src/kernel/model";
 import { simGeometry } from "../src/kernel/simgeo";
@@ -12,6 +12,7 @@ import * as factors from "../src/sim/static";
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import { serve, setHelpers, threadStats } from "../src/sim/threads";
+import { progressTo } from "../src/sim/progress";
 // @ts-expect-error no types
 import init from "opencascade.js/dist/node.js";
 
@@ -52,6 +53,9 @@ const mat = pm?.E ? { name: pm.name, E: pm.E * (pm.E < 1000 ? 1000 : 1), nu: pm.
 const problem = studyProblem(st, geo);
 if (problem.problems.length) throw new Error(JSON.stringify(problem.problems));
 console.log(`held F${lo}, loaded F${hi}, ${geo.face.length} triangles`);
+// STAGES=1: seconds per progress stage over the run (where the time goes, to compare thread counts)
+const stageMs = new Map<string, number>();
+if (process.env.STAGES) { let at = performance.now(), cur = ""; progressTo(p => { const t = performance.now(); if (cur) stageMs.set(cur, (stageMs.get(cur) ?? 0) + t - at); at = t; cur = p.stage; }); }
 let session: any = null;
 if (process.env.PROF) { const { Session } = await import("node:inspector"); session = new Session(); session.connect(); session.post("Profiler.enable"); session.post("Profiler.start"); }
 let t0 = performance.now(), all = 0;
@@ -62,6 +66,7 @@ for (const p of runStatic({ body: geo, mat, problem, passes: Number(process.env.
   t0 = t;
 }
 console.log(`total ${(all / 1000).toFixed(2)} s ${JSON.stringify(threadStats())}`);
+if (stageMs.size) console.log("stages", [...stageMs].map(([k, v]) => `${k} ${(v / 1000).toFixed(2)}`).join(", "));
 // SIMSTATIC_AGAIN=1: the same study once more with another load (a second load case): its kept factorisations are used
 if (process.env.SIMSTATIC_AGAIN) {
   const r0 = factors.reusedFactors;

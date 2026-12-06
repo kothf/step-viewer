@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.857.0] - 2026-12-06
+
+### Changed
+
+- Structural studies make better use of several threads: the error estimate after each pass now runs on all threads, the check whether the matrix is the same as last time runs in the analysis kernel (Rust, WebAssembly), and the factorisation is set up without a slow copy loop. Results are the same to the digits shown. In the desktop app a cantilever study on three threads went from 2.8 to 2.7 s (the solve stage 215 to 150 ms); on four threads in Chrome a bracket's solve stage went from 0.4 to 0.2 s.
+
 ## [1.856.0] - 2026-12-06
 
 ### Fixed
@@ -5926,7 +5932,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.856.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.857.0...HEAD
+[1.857.0]: https://github.com/kothf/step-viewer/compare/v1.856.0...v1.857.0
 [1.856.0]: https://github.com/kothf/step-viewer/compare/v1.855.0...v1.856.0
 [1.855.0]: https://github.com/kothf/step-viewer/compare/v1.854.0...v1.855.0
 [1.854.0]: https://github.com/kothf/step-viewer/compare/v1.853.0...v1.854.0

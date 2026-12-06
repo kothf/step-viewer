@@ -125,8 +125,9 @@ export function scatter(A: BlockMatrix, P: CholPlan, data: Float64Array) {
     if (i === k) { data.set(B, P.diagAt[k]); continue; }
     const o = find(i, k);
     if (o < 0) throw new Error("E-SIM-SINGULAR: factor structure");
-    // B is rows of a (step i) × columns of b (step k), as the factor wants
-    for (let x = 0; x < mi * mk; x++) data[o + x] += B[x];
+    // B is rows of a (step i) × columns of b (step k), as the factor wants; the factor starts zeroed and each block
+    // has one place, so a copy (native, where the script loop was slow in JavaScriptCore)
+    data.set(B.length === mi * mk ? B : B.subarray(0, mi * mk), o);
   }
 }
 
