@@ -11,7 +11,7 @@ import { c172Doc } from "./c172";
 import init from "opencascade.js/dist/node.js";
 
 const oc = await init();
-const doc = c172Doc({ eqn: !!process.env.PL_EQN });
+const doc = c172Doc({ eqn: !!process.env.PL_EQN, parts: process.env.PL_PARTS?.split(","), z0: process.env.PL_Z0 ? +process.env.PL_Z0 : undefined });
 const m = new Modeller(oc);
 let t = performance.now();
 const r = m.evaluate(doc);
@@ -21,13 +21,19 @@ const props = m.props(r.body);
 console.log("props", JSON.stringify(props)?.slice(0, 300));
 if (process.env.PL_SAVE) writeFileSync(process.env.PL_SAVE, await packPart(doc, "bench"));
 const geo = simGeometry(oc, r.body.shape, r.body.faces, 5, 0.2);
+if (process.env.PL_ROT) {
+  // the model turned nose up by PL_ROT degrees about y through (2050, 0, 600), instead of tilting the wind
+  const th = (+process.env.PL_ROT * Math.PI) / 180, co = Math.cos(th), si = Math.sin(th), T = geo.tris as Float64Array;
+  for (let i = 0; i < T.length; i += 3) { const x = T[i] - 2050, z = T[i + 2] - 600; T[i] = 2050 + x * co + z * si; T[i + 2] = 600 - x * si + z * co; }
+  for (let a = 0; a < 3; a++) { let lo = Infinity, hi = -Infinity; for (let i = a; i < T.length; i += 3) { lo = Math.min(lo, T[i]); hi = Math.max(hi, T[i]); } geo.lo[a] = lo; geo.hi[a] = hi; }
+}
 console.log(`triangles ${geo.face.length}, box ${geo.lo.map((v: number) => v.toFixed(0))} .. ${geo.hi.map((v: number) => v.toFixed(0))}`);
 if (process.env.PL_GEO) process.exit(0);
 const S = 16.2, c = 1.49, V = Number(process.env.PL_V ?? 50), rho = 1.225, mu = 1.81e-5;
 for (const a of (process.env.PL_A ?? "0,4").split(",").map(Number)) {
   t = performance.now();
   const res = runTunnel({
-    tris: geo.tris, lo: geo.lo, hi: geo.hi, wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: "none", size: TUNNEL_SIZE,
+    tris: geo.tris, lo: geo.lo, hi: geo.hi, wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: "none", size: process.env.PL_SIZE ? { ahead: 3 * +process.env.PL_SIZE, behind: 8 * +process.env.PL_SIZE, side: 3 * +process.env.PL_SIZE, above: 3 * +process.env.PL_SIZE } : TUNNEL_SIZE,
     symmetry: { axis: 1, at: 0 }, angle: a ? { attack: a, slip: 0 } : undefined, speed: V, rho, mu,
     level: Number(process.env.PL_LEVEL ?? 6), grid: { ...(process.env.PL_WALL ? { wall: Number(process.env.PL_WALL) } : {}), ...(process.env.PL_CELLS ? { cells: Number(process.env.PL_CELLS) } : {}) }, iterations: Number(process.env.PL_IT ?? 1500), area: S, length: c, about: [2050, 0, 600],
   }, p => { if (process.env.PL_LOG && p.stage === "solve" && p.iteration % 100 === 0) console.log(`  ${p.iteration} ${p.residual?.toExponential(2)} cells ${p.cells}`); });

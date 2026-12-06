@@ -5,7 +5,34 @@ import { cellAt, type FlowMesh } from "./mesh";
 import { gradient } from "./solve";
 
 /** The fields of a finished solve on their grid (SI units). */
-export interface FlowSolution { mesh: FlowMesh; /** Turbulent viscosity and turbulence energy, when the flow is turbulent. */ mut?: Float64Array; k?: Float64Array; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Temperature per cell (heat in the flow). */ t?: Float64Array; /** Per cell, at its wall: heat into the fluid W/m² and the wall's temperature °C (NaN = none), and the inlet temperature: for films (FR-FCPL-001). */ wq?: Float64Array; wt?: Float64Array; t0?: number; /** A run stepped in time: the flow at these times, s (Float32 per cell). */ frames?: { t: number[]; u: Float32Array[]; v: Float32Array[]; w: Float32Array[]; p: Float32Array[] } }
+export interface FlowSolution { mesh: FlowMesh; /** Turbulent viscosity and turbulence energy, when the flow is turbulent. */ mut?: Float64Array; k?: Float64Array; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Temperature per cell (heat in the flow). */ t?: Float64Array; /** Per cell, at its wall: heat into the fluid W/m² and the wall's temperature °C (NaN = none), and the inlet temperature: for films (FR-FCPL-001). */ wq?: Float64Array; wt?: Float64Array; t0?: number; /** The model was turned to solve it (a wind tunnel at an angle): solver point = c + r · (model point − c), r row-major 3 × 3, c in m. Every sample here takes and gives model axes. */ turn?: FlowTurn; /** A run stepped in time: the flow at these times, s (Float32 per cell). */ frames?: { t: number[]; u: Float32Array[]; v: Float32Array[]; w: Float32Array[]; p: Float32Array[] } }
+
+/** A turn from model axes into the solver's (a rotation about `c`). */
+export interface FlowTurn { r: readonly number[]; c: readonly number[] }
+/** A model point into the solver's axes, into o (o may be the input). */
+export function turnIn(t: FlowTurn | undefined, x: number, y: number, z: number, o: number[]) {
+  if (!t) { o[0] = x; o[1] = y; o[2] = z; return o; }
+  const r = t.r, c = t.c, dx = x - c[0], dy = y - c[1], dz = z - c[2];
+  o[0] = c[0] + r[0] * dx + r[1] * dy + r[2] * dz; o[1] = c[1] + r[3] * dx + r[4] * dy + r[5] * dz; o[2] = c[2] + r[6] * dx + r[7] * dy + r[8] * dz;
+  return o;
+}
+/** A solver vector (point = false) or point back into model axes, in place at v[i..i+2]. */
+export function turnOut(t: FlowTurn | undefined, v: { [k: number]: number }, i = 0, point = false) {
+  if (!t) return;
+  const r = t.r, c = t.c, x = v[i] - (point ? c[0] : 0), y = v[i + 1] - (point ? c[1] : 0), z = v[i + 2] - (point ? c[2] : 0);
+  v[i] = (point ? c[0] : 0) + r[0] * x + r[3] * y + r[6] * z; v[i + 1] = (point ? c[1] : 0) + r[1] * x + r[4] * y + r[7] * z; v[i + 2] = (point ? c[2] : 0) + r[2] * x + r[5] * y + r[8] * z;
+}
+/** The fluid's box in model axes (the box of the solver's box turned back). */
+export function modelBox(f: FlowField): { lo: [number, number, number]; hi: [number, number, number] } {
+  if (!f.turn) return f.box;
+  const lo: [number, number, number] = [Infinity, Infinity, Infinity], hi: [number, number, number] = [-Infinity, -Infinity, -Infinity], q = [0, 0, 0];
+  for (let k = 0; k < 8; k++) {
+    q[0] = k & 1 ? f.box.hi[0] : f.box.lo[0]; q[1] = k & 2 ? f.box.hi[1] : f.box.lo[1]; q[2] = k & 4 ? f.box.hi[2] : f.box.lo[2];
+    turnOut(f.turn, q, 0, true);
+    for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], q[a]); hi[a] = Math.max(hi[a], q[a]); }
+  }
+  return { lo, hi };
+}
 
 /** A solution with the cell gradients its samples use. */
 export interface FlowField extends FlowSolution { g: [Float64Array, Float64Array, Float64Array, Float64Array]; /** Lowest and highest of each field over a cell and its neighbours (8 per cell): a sample never leaves them. */ lim: Float64Array; top: number; pmin: number; pmax: number; /** With temperatures: their gradient and range. */ gt?: Float64Array; tmin?: number; tmax?: number; box: { lo: [number, number, number]; hi: [number, number, number] } }
@@ -92,8 +119,8 @@ export interface PlaneSlice {
 
 /** Samples the solution on a plane square to an axis; `n` = points along the longer side; `win` = only this stretch along the two other axes (a wind tunnel is far larger than what is worth seeing). */
 export function planeSlice(f: FlowField, axis: number, at0: number, n = 160, win?: { lo: readonly number[]; hi: readonly number[] }): PlaneSlice {
-  const a = (axis + 1) % 3, b = (axis + 2) % 3, lo = [...f.box.lo], hi = [...f.box.hi];
-  if (win) { lo[a] = Math.max(lo[a], win.lo[0]); hi[a] = Math.min(hi[a], win.hi[0]); lo[b] = Math.max(lo[b], win.lo[1]); hi[b] = Math.min(hi[b], win.hi[1]); if (!(hi[a] > lo[a])) { lo[a] = f.box.lo[a]; hi[a] = f.box.hi[a]; } if (!(hi[b] > lo[b])) { lo[b] = f.box.lo[b]; hi[b] = f.box.hi[b]; } }
+  const fb = modelBox(f), a = (axis + 1) % 3, b = (axis + 2) % 3, lo = [...fb.lo], hi = [...fb.hi], T = f.turn, Q = [0, 0, 0];
+  if (win) { lo[a] = Math.max(lo[a], win.lo[0]); hi[a] = Math.min(hi[a], win.hi[0]); lo[b] = Math.max(lo[b], win.lo[1]); hi[b] = Math.min(hi[b], win.hi[1]); if (!(hi[a] > lo[a])) { lo[a] = fb.lo[a]; hi[a] = fb.hi[a]; } if (!(hi[b] > lo[b])) { lo[b] = fb.lo[b]; hi[b] = fb.hi[b]; } }
   const la = hi[a] - lo[a], lb = hi[b] - lo[b], step = Math.max(la, lb) / Math.max(2, n - 1);
   const na = Math.max(2, Math.round(la / step) + 1), nb = Math.max(2, Math.round(lb / step) + 1);
   const speed = new Float32Array(na * nb), p = new Float32Array(na * nb), va = new Float32Array(na * nb), vb = new Float32Array(na * nb);
@@ -104,10 +131,12 @@ export function planeSlice(f: FlowField, axis: number, at0: number, n = 160, win
   for (let j = 0; j < nb; j++) for (let i = 0; i < na; i++) {
     const k = j * na + i;
     P[a] = lo[a] + la * i / (na - 1); P[b] = lo[b] + lb * j / (nb - 1);
-    const c = fluidCell(f.mesh, P[0], P[1], P[2]);
+    turnIn(T, P[0], P[1], P[2], Q);
+    const c = fluidCell(f.mesh, Q[0], Q[1], Q[2]);
     if (c < 0) { speed[k] = p[k] = va[k] = vb[k] = NaN; if (tt) tt[k] = NaN; continue; }
-    if (tt) { tt[k] = tempAt(f, c, P[0], P[1], P[2]); tmin = Math.min(tmin, tt[k]); tmax = Math.max(tmax, tt[k]); }
-    const o = at(f, c, P[0], P[1], P[2]);
+    if (tt) { tt[k] = tempAt(f, c, Q[0], Q[1], Q[2]); tmin = Math.min(tmin, tt[k]); tmax = Math.max(tmax, tt[k]); }
+    const o = at(f, c, Q[0], Q[1], Q[2]);
+    turnOut(T, o);
     speed[k] = Math.hypot(o[0], o[1], o[2]); p[k] = o[3]; va[k] = o[a]; vb[k] = o[b];
     vmax = Math.max(vmax, speed[k]); pmin = Math.min(pmin, p[k]); pmax = Math.max(pmax, p[k]); cnt++;
   }
@@ -148,12 +177,18 @@ export interface Streamlines {
  * until the path leaves the fluid (or the box `within`), stalls, or has `maxSteps` points. A seed outside the fluid gives no line.
  */
 export function streamlines(f: FlowField, seeds: ArrayLike<number>, opt: { cfl?: number; maxSteps?: number; back?: boolean; within?: { lo: readonly number[]; hi: readonly number[] } } = {}): Streamlines {
-  const W = opt.within, out = (x: number, y: number, z: number) => !!W && (x < W.lo[0] || x > W.hi[0] || y < W.lo[1] || y > W.hi[1] || z < W.lo[2] || z > W.hi[2]);
+  // the lines are followed in the solver's axes; seeds, the box `within` and the points given back are in model axes
+  const T = f.turn, Q = [0, 0, 0], W = opt.within, out = (x: number, y: number, z: number) => {
+    if (!W) return false;
+    Q[0] = x; Q[1] = y; Q[2] = z; turnOut(T, Q, 0, true);
+    return Q[0] < W.lo[0] || Q[0] > W.hi[0] || Q[1] < W.lo[1] || Q[1] > W.hi[1] || Q[2] < W.lo[2] || Q[2] > W.hi[2];
+  };
   const m = f.mesh, cfl = opt.cfl ?? 0.35, max = opt.maxSteps ?? 3000, dir = opt.back ? -1 : 1, slow = 1e-4 * f.top;
   const pts: number[] = [], counts: number[] = [], o = [0, 0, 0, 0];
   let vmax = 0;
   for (let s = 0; s + 2 < seeds.length; s += 3) {
-    let x = seeds[s], y = seeds[s + 1], z = seeds[s + 2], c = fluidCell(m, x, y, z), n = 0;
+    turnIn(T, seeds[s], seeds[s + 1], seeds[s + 2], Q);
+    let x = Q[0], y = Q[1], z = Q[2], c = fluidCell(m, x, y, z), n = 0;
     const start = pts.length;
     while (c >= 0 && n < max) {
       at(f, c, x, y, z, o);
@@ -173,6 +208,7 @@ export function streamlines(f: FlowField, seeds: ArrayLike<number>, opt: { cfl?:
     }
     if (n >= 2) counts.push(n); else pts.length = start;
   }
+  if (T) for (let i = 0; i < pts.length; i += 4) turnOut(T, pts, i, true);
   return { pts: Float32Array.from(pts), counts: Int32Array.from(counts), vmax };
 }
 
@@ -207,8 +243,10 @@ export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLi
   };
   let pmin = Infinity, pmax = -Infinity, tmax = 0, ypmax = 0, got = 0;
   for (let i = 0; i < n; i++) {
+    turnIn(f.turn, pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], x);
+    nn[0] = nrm[3 * i]; nn[1] = nrm[3 * i + 1]; nn[2] = nrm[3 * i + 2];
+    if (f.turn) { const r = f.turn.r, a0 = nn[0], a1 = nn[1], a2 = nn[2]; nn[0] = r[0] * a0 + r[1] * a1 + r[2] * a2; nn[1] = r[3] * a0 + r[4] * a1 + r[5] * a2; nn[2] = r[6] * a0 + r[7] * a1 + r[8] * a2; }
     for (let a = 0; a < 3; a++) {
-      x[a] = pos[3 * i + a]; nn[a] = nrm[3 * i + a];
       if (mirror && x[a] < f.box.lo[a] - 1e-9) { x[a] = 2 * f.box.lo[a] - x[a]; nn[a] = -nn[a]; }
     }
     let c = -1;
