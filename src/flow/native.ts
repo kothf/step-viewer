@@ -6,6 +6,9 @@
  */
 import { nativeOn } from "../sim/nativechol";
 import type { HeatResult } from "./energy";
+import type { LidLoop } from "./lids";
+import type { FlowMesh } from "./mesh";
+import { modelRegion, regionCell, type FlowRegion } from "./region";
 import { solveFlow, type FlowBc, type FlowProblem, type FlowResiduals, type FlowResult, type FlowSettings } from "./solve";
 
 export const FLOW_MAGIC = 0x4c46434d;
@@ -223,4 +226,62 @@ export function solveFlowAny(pb: FlowProblem, set: FlowSettings = {}): FlowResul
     const f = request("POST", `/native/flow/free?id=${id}`);
     try { f.send(); } catch { /* the app is gone */ }
   }
+}
+
+/** What `modelRegion` takes, as a request block for the desktop app's grid builder (src-tauri/flow `io::region_of`). */
+export function regionParts(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], h: number, opt: RegionAnyOptions = {}): ArrayBufferView[] {
+  const arrays: Record<string, Arr | undefined> = { tris };
+  lids.forEach((l, i) => { arrays[`lid${i}`] = l.pts; });
+  (opt.porous ?? []).forEach((p, i) => { arrays[`porous${i}`] = p; });
+  // numbers in an array, not the JSON head: JSON loses −0 and the app's JSON reader may round the last digit
+  const vec = [...lo, ...hi, h], seeds = opt.seeds ?? [];
+  for (const l of lids) vec.push(...l.o, ...l.n, l.r);
+  for (const s of seeds) vec.push(...s);
+  arrays.vec = new Float64Array(vec);
+  return blockParts({ wallLevel: opt.wallLevel ?? 1, k: opt.k ?? 8, lids: lids.length, seeds: seeds.map(s => s.length), porous: opt.porous?.length ?? 0 }, arrays);
+}
+
+/** The region block the app answers with, as `modelRegion`'s result. */
+export function readRegion(bytes: Uint8Array): FlowRegion {
+  const { head: hd, arrays: a } = readBlock(bytes);
+  const h = hd as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const f = (n: string) => a[n] as Float64Array, i = (n: string) => a[n] as Int32Array, u = (n: string) => a[n] as Uint8Array;
+  const index = new Map<number, number>(), ik = f("ikey"), iv = i("ival");
+  for (let k = 0; k < ik.length; k++) index.set(ik[k], iv[k]);
+  const leak = h.leak ? f("leak") : undefined;
+  const mesh: FlowMesh = {
+    box: { n: h.box.n, h: h.box.h, o: h.box.o }, two: h.two, nc: h.nc,
+    cx: f("cx"), cs: f("cs"), level: u("level"), ci: i("ci"), vol: f("vol"), share: f("share"),
+    nf: h.nf, fo: i("fo"), fn: i("fn"), fa: u("fa"), fA: f("fA"), fd: f("fd"), fw: f("fw"), fro: f("fro"), frn: f("frn"), fskew: u("fskew"),
+    skew: i("skew"), skewAt: i("skewAt"),
+    nb: h.nb, bcell: i("bcell"), bpatch: i("bpatch"), baxis: u("baxis"), bsign: a.bsign as Int8Array, bA: f("bA"), bd: f("bd"), bx: f("bx"), bn: f("bn"),
+    leak, pockets: h.pockets, pocketVolume: h.pocketVolume, alone: h.alone, bopp: u("bopp"),
+    wallA: f("wallA"), wallN: f("wallN"), wallD: f("wallD"), wallT: f("wallT"), fluidC: f("fluidC"), wallP: i("wallP"), wallR: f("wallR"), wallH: f("wallH"),
+    hanging: h.hanging, ptr: i("ptr"), adj: i("adj"), fso: i("fso"), fsn: i("fsn"), agg: i("agg"), nagg: h.nagg, index,
+  };
+  const porous = h.porous ? Array.from({ length: h.porous }, (_, k) => f(`porous${k}`)) : undefined;
+  return { mesh, volume: h.volume, lidArea: h.lidArea, lidCentre: h.lidCentre, leak, pockets: h.pockets, pocketVolume: h.pocketVolume, alone: h.alone, porous };
+}
+
+export interface RegionAnyOptions { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[] }
+let regions = 0;
+/** Grids made by the desktop app in this thread. */
+export function nativeRegions() { return regions; }
+
+/**
+ * `modelRegion` in the desktop app when it runs (every core, no 4 GB cap), else here: the same grid either way
+ * (src-tauri/flow/src/mesh.rs is the same steps in the same order). A refusal the app names E-FL-NATIVE is made here.
+ */
+export function modelRegionAny(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: RegionAnyOptions = {}): FlowRegion {
+  if (!nativeOn()) return modelRegion(tris, lo, hi, lids, opt);
+  const h = regionCell(lo, hi, lids, opt);
+  const x = request("POST", "/native/flow/mesh", true);
+  x.send(new Blob(regionParts(tris, lo, hi, lids, h, opt) as BlobPart[]));
+  if (x.status !== 200) {
+    const e = failed(x);
+    if (/^E-FL-NATIVE/.test(e.message)) { console.warn(e.message); return modelRegion(tris, lo, hi, lids, opt); }
+    throw e;
+  }
+  regions++;
+  return readRegion(new Uint8Array(x.response as ArrayBuffer));
 }

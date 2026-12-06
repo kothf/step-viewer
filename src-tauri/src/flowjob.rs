@@ -66,6 +66,20 @@ pub fn start(body: &mut dyn Read) -> Result<u64, String> {
     Ok(id)
 }
 
+/// Builds a flow region's grid (src/flow/native.ts `modelRegionAny`) and answers it as a region block.
+pub fn mesh(body: &mut dyn Read) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    body.read_to_end(&mut bytes).map_err(|e| format!("E-FL-NATIVE: {e}"))?;
+    let bk = io::Block::read(bytes)?;
+    let t = Instant::now();
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| io::region_of(&bk))).map_err(|_| "E-FL-NATIVE: the grid builder failed".to_string())??;
+    drop(bk);
+    if std::env::var_os("MC_FLOW_LOG").is_some() {
+        eprintln!("native flow grid: {} cells, {:.2} s", r.built.mesh.nc, t.elapsed().as_secs_f64());
+    }
+    Ok(io::region_block(&r))
+}
+
 /// The residuals from iteration `from` on, waiting up to `wait` ms for new ones: {"done", "err", "step", "t", "hist": [[u, v, w, mass], …]}.
 pub fn status(id: Option<u64>, from: usize, wait: u64) -> String {
     let Some(j) = job(id) else { return "{\"err\":\"E-FL-STOPPED\",\"done\":true,\"hist\":[]}".into() };

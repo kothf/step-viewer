@@ -93,14 +93,21 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
  * The fluid region of a model given as triangles in millimetres (the solver geometry of a part or assembly),
  * closed by lids found on its faces. The grid is in metres. `cells` = root cells across the smallest lid.
  */
-export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[] } = {}): FlowRegion {
-  const body = new MeshBody(tris), mm = 1e-3;
-  const pbs = (opt.porous ?? []).map(t => new MeshBody(t));
+/** The root cell (m) `modelRegion` uses: `opt.h`, else the smallest lid's diameter / `cells` (4), else the box / 16. */
+export function regionCell(lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; h?: number } = {}): number {
+  const mm = 1e-3;
   let h = opt.h ?? Infinity;
   if (opt.h === undefined) {
     for (const l of lids) h = Math.min(h, 2 * l.r * mm / (opt.cells ?? 4));
     if (!(h < Infinity)) h = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * mm / 16;
   }
+  return h;
+}
+
+export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[] } = {}): FlowRegion {
+  const body = new MeshBody(tris), mm = 1e-3;
+  const pbs = (opt.porous ?? []).map(t => new MeshBody(t));
+  const h = regionCell(lo, hi, lids, opt);
   const solid = (x: number, y: number, z: number) => body.inside(x / mm, y / mm, z / mm);
   const made: Lid[] = lids.map(l => {
     const on = lidWithin(l, 1e-6 * l.r), plate = lidWithin(l, h / mm);
