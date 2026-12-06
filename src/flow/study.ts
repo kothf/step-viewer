@@ -100,6 +100,26 @@ export function nextPorous(list: readonly FlowPorous[]): { id: string; n: number
   while (ids.has(`p${n}`)) n++;
   return { id: `p${n}`, n };
 }
+/**
+ * A body of the part that turns (FR-FBC-020, rotating region): `axis` 0/1/2 = X/Y/Z through the middle of the body's
+ * box, `rpm` turns per minute, anticlockwise seen from the + end of the axis (a minus speed turns it the other way).
+ */
+export interface FlowRotor { id: string; name: string; body: string; axis: 0 | 1 | 2; rpm: number }
+/** The next free rotating body id and its number. */
+export function nextRotor(list: readonly FlowRotor[]): { id: string; n: number } {
+  const ids = new Set(list.map(o => o.id));
+  let n = 1;
+  while (ids.has(`r${n}`)) n++;
+  return { id: `r${n}`, n };
+}
+/** A turning speed as typed: "1500", "1500 rpm", "−300 об/мин", "157 rad/s", "25 Hz" / "25 1/s" → rpm; null = not one or 0. */
+export function parseRpm(text: string): number | null {
+  const m = /^\s*([-−–]?\s*\d+(?:[.,]\d+)?)\s*(rpm|об\/мин|rad\/s|рад\/с|hz|гц|1\/s|1\/с)?\s*$/i.exec(text);
+  if (!m) return null;
+  const v = Number(m[1].replace(/[−–]/, "-").replace(/\s/g, "").replace(",", ".")), u = (m[2] ?? "").toLowerCase();
+  const rpm = /rad|рад/.test(u) ? v * 30 / Math.PI : /hz|гц|1\//.test(u) ? v * 60 : v;
+  return Number.isFinite(rpm) && rpm !== 0 ? rpm : null;
+}
 /** Why the points do not give a resistance (English, for the field), or the fitted a (Pa·s/m²) and b (kg/m⁴). */
 export function fitPorous(thick: number, p1: readonly number[], p2?: readonly number[]): { a: number; b: number } | { error: string; field: "thick" | "p1" | "p2" } {
   if (!(thick > 0)) return { error: "Give the sample's thickness along the flow.", field: "thick" };
@@ -316,6 +336,8 @@ export interface FlowSetup {
   time?: { end: number; text?: string };
   /** Bodies the fluid passes through (FR-FBC-007): filters, foams, packed beds; internal flow, parts of several bodies. */
   porous?: FlowPorous[];
+  /** Bodies that turn (FR-FBC-020): fans, impellers, stirrers; internal flow, parts of several bodies. */
+  rotors?: FlowRotor[];
   /** Particle paths through the solved flow (FR-FRES-015): not part of the solve, so changing them keeps the results. */
   particles?: FlowParticles;
 }
@@ -371,6 +393,8 @@ export function defaultFlowTime(fl: FlowSetup): number {
 /** What stops a closed enclosure's solve (no openings): heat with gravity, and a wall the heat can leave through. */
 export function enclosureProblem(fl: FlowSetup): FlowProblemNote | null {
   const h = fl.heat;
+  // a turning body stirs the air itself; heat then needs a way out only when it is on
+  if (fl.rotors?.length && !h?.on) return null;
   if (!h?.on || !h.down) return { code: "E-FL-ENCLOSED", text: "Only warm walls move the air of a closed enclosure: turn on Heat in the flow and pick the way gravity pulls." };
   const holds = h.walls === "temp" || h.walls === "thermal" || (h.items ?? []).some(w => w.kind === "temp");
   if (!holds) return { code: "E-FL-ENCLOSED", text: "The heat has no way out of a closed enclosure: hold a wall at a temperature." };
