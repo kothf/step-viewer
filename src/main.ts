@@ -1,7 +1,7 @@
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
 import { showSelStatus } from "./selStatus";
-import { nativeImportOn } from "./nativeImport";
+import { nativeFree, nativeImportOn } from "./nativeImport";
 import "./style.css";
 import { cacheClear, cacheGet, cacheKey, cachePut, cacheSize, cacheStats } from "./buildCache";
 import { joinTrees } from "./stepSplit";
@@ -1167,6 +1167,9 @@ void renderStartRecent();
 
 async function openFile(file: File) {
   const buffer = await file.arrayBuffer();
+  // desktop app: the native reader reads the file from its path, so the page never sends the bytes over
+  const path = (handleOf(file) as { path?: string } | null)?.path;
+  if (path) bufferPaths.set(buffer, path);
   await openBuffer(buffer, file.name);
 }
 
@@ -1223,10 +1226,14 @@ let lastSplit: { pieces: number; reason?: string; ms: number } | null = null;
  * and their meshes and trees are joined into what one read gives (same order, so exact values still match);
  * anything else, or a file that does not split well, goes to the one import worker as before.
  */
+/** Desktop app: the path each opened file's bytes were read from (the native reader reads it there). */
+const bufferPaths = new WeakMap<ArrayBuffer, string>();
+
 async function importModel(name: string, buffer: ArrayBuffer, occtBase: string, quality: string, key: string | null): Promise<Imported | null> {
   // desktop app: its native reader when it answers (the worker asks; `?nonative` = WebAssembly only)
   const native = !new URLSearchParams(location.search).has("nonative");
-  const whole = (b: ArrayBuffer) => runImport(name, { buffer: b, name, occtBase, quality, cacheKey: key, native }, [b]);
+  const path = bufferPaths.get(buffer);
+  const whole = (b: ArrayBuffer) => runImport(name, { buffer: b, name, occtBase, quality, cacheKey: key, native, path }, [b]);
   // the native reader takes the file whole (it meshes on every core and has no heap limit); cutting a big file
   // into pieces in the page first only costs memory there (a 228 MB file ran the desktop page out of it)
   const k = native && await nativeImportOn() ? 0 : splitPieces(name, buffer.byteLength);
@@ -1528,7 +1535,7 @@ async function openBuffer(buffer: ArrayBuffer, name: string) {
   // Its exact values are most likely on disk too: no need to let the first frames draw before reading them.
   const parts = startKernel(src.slice(0), name, token, t0, quality, !!cached);
   const result = cached ?? (token === loadToken ? await importModel(name, buffer, occtBase, quality, key) : null);
-  parts(result?.parts ?? null);
+  parts(result?.parts ?? null, result?.timing?.nativeJob ?? null);
   if (!result || token !== loadToken) return;
   Object.assign(timings, result.timing, { worker: performance.now() - t0 });
 
@@ -1556,21 +1563,27 @@ function warmKernel() { if (!kernelOff && kernelAlongside) kernel.warm(); }
  */
 const kernelAlongside = (navigator.hardwareConcurrency || 2) >= 4;
 /** Starts the exact-geometry read of a file; call the result with the imported parts (null: the import failed). */
-function startKernel(bytes: ArrayBuffer, name: string, token: number, t0: number, quality: string, cached = false): (parts: PartData[] | null) => void {
-  if (kernelOff) return () => {};
+function startKernel(bytes: ArrayBuffer, name: string, token: number, t0: number, quality: string, cached = false): (parts: PartData[] | null, job?: number | null) => void {
+  if (kernelOff) return (_p, job) => { if (job != null) nativeFree(job); };
   let give!: (parts: PartData[] | null) => void;
+  let giveJob!: (job: number | null) => void;
   const parts = new Promise<PartData[] | null>(r => (give = r));
+  const job = new Promise<number | null>(r => (giveJob = r));
   const current = () => token === loadToken;
   const start = kernelAlongside || cached ? Promise.resolve()
     // Let the first frames draw before the kernel starts.
     : parts.then(() => new Promise<void>(r => setTimeout(r, 300)));
-  kernelJob = start.then(() => (current() ? kernel.open(bytes, name, parts, current, quality) : 0));
+  // desktop app: the native reader works out the exact values too, so wait for its job instead of reading here
+  const native = !cached && !new URLSearchParams(location.search).has("nonative") ? nativeImportOn() : Promise.resolve(false);
+  kernelJob = Promise.all([start, native]).then(([, nat]) => (current() ? kernel.open(bytes, name, parts, current, quality, nat ? job : undefined) : 0));
+  // the reader's files go once the kernel has what it needs (or the page moved on)
+  void Promise.all([kernelJob.catch(() => 0), job]).then(([, j]) => { if (j != null) nativeFree(j); });
   kernelJob.then(n => {
     if (!n || !current()) return;
     timings.exact = performance.now() - t0;
     exactReady();
   });
-  return give;
+  return (ps, j) => { give(ps); giveJob(j ?? null); };
 }
 /** The parts now carry exact values: show them wherever a number is on screen. */
 function exactReady() {

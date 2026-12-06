@@ -81,16 +81,18 @@ fn native(mut req: Request, url: &str) {
         ),
         "/native/import" => {
             let path = req.headers().iter().find(|h| h.field.equiv("X-MC-Path")).map(|h| h.value.as_str().to_string());
-            match crate::import::start(req.as_reader(), path.as_deref(), &raw("kind"), &raw("lin"), &raw("ang")) {
+            let size = req.headers().iter().find(|h| h.field.equiv("X-MC-Size")).and_then(|h| h.value.as_str().parse::<u64>().ok());
+            match crate::import::start(req.as_reader(), path.as_deref(), size, &raw("kind"), &raw("lin"), &raw("ang")) {
                 Ok(id) => text(&id.to_string(), 200),
                 Err(e) => text(&e, 422),
             }
         }
         "/native/import/status" => text(&crate::import::status(arg("id")), 200),
-        "/native/import/read" => match crate::import::read(arg("id"), arg("at").unwrap_or(0), arg("len").unwrap_or(0)) {
+        "/native/import/read" => match crate::import::read(arg("id"), arg("at").unwrap_or(0), arg("len").unwrap_or(0), raw("f") == "exact") {
             Ok(v) => Response::from_data(v).with_header(header("Content-Type", "application/octet-stream")),
             Err(e) => text(&e, 422),
         },
+        "/native/import/exact" => text(&crate::import::exact(arg("id")), 200),
         "/native/import/free" => {
             crate::import::free(arg("id"));
             text("", 200)
