@@ -5,6 +5,7 @@
 // The document (DocStore) is the source of truth; every rebuild sends it to the
 // kernel worker and shows the returned body with the viewer's own pipeline, so
 // the measuring tools work on modelled parts unchanged.
+import { tApp } from "../desktop";
 import { commandFor, comboOf, loadShortcuts } from "../shortcuts";
 import { showSelStatus } from "../selStatus";
 import type { ExportMesh } from "../kernel/occ";
@@ -3013,7 +3014,7 @@ export class ModelController {
     const dlg = d;
     const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
     dlg.innerHTML = `<h3 id="mc-snaps-title">${esc(t("Snapshots"))}</h3>`
-      + `<p class="muted">${esc(t("Every save keeps a snapshot of the part in this browser (the last {n}).", { n: SNAPSHOT_KEEP }))}</p>`
+      + `<p class="muted">${esc(tApp("Every save keeps a snapshot of the part in this browser (the last {n}).", "Every save keeps a snapshot of the part in the app (the last {n}).", { n: SNAPSHOT_KEEP }))}</p>`
       + (list.length ? `<div class="v-scroll"><table class="v-table"><thead><tr><th>${esc(t("Saved"))}</th><th>${esc(t("Size"))}</th><th></th></tr></thead><tbody>${list.map((x, i) => `<tr><td>${esc(x.at.toLocaleString())}</td><td>${kb(x.size)}</td><td class="v-acts"><button class="btn small" data-snap-restore="${i}">${esc(t("Restore"))}</button><button class="btn small" data-snap-copy="${i}">${esc(t("Open as copy"))}</button></td></tr>`).join("")}</tbody></table></div>`
         : `<p>${esc(t("No snapshots yet: they are kept each time you save the part."))}</p>`)
       + `<div class="row end"><button class="btn" data-a="close">${esc(t("Close"))}</button></div>`;

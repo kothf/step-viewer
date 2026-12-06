@@ -10,6 +10,8 @@ type Invoke = (cmd: string, args?: unknown, opts?: { headers?: Record<string, st
 const internals = () => (window as unknown as { __TAURI_INTERNALS__?: { invoke: Invoke } }).__TAURI_INTERNALS__;
 
 export function isDesktop(): boolean { return typeof window !== "undefined" && !!internals(); }
+/** A text that names the browser's own storage, said as the app's in the desktop app. */
+export const tApp = (browser: string, app: string, params?: Record<string, string | number>) => tr(isDesktop() ? app : browser, params);
 
 export const desktopCall = <T>(cmd: string, args?: unknown) => call<T>(cmd, args);
 const call = <T>(cmd: string, args?: unknown, opts?: { headers?: Record<string, string> }) => internals()!.invoke(cmd, args, opts) as Promise<T>;
@@ -212,6 +214,64 @@ async function saveDownload(href: string, name: string) {
   }
 }
 
+// Files dragged in from the file manager. WebKitGTK gives a page no files for such a drop, so the shell takes
+// it (its drag-drop handler, which leaves drags inside the page alone) and reports enter / over / drop / leave
+// with the paths here; the page then gets ordinary drag events carrying File objects tied to their paths, so
+// every drop target works as in a browser and a dropped assembly finds its parts, a dropped file saves back.
+interface DragMsg { k: "enter" | "over" | "drop" | "leave"; paths?: string[]; x?: number; y?: number }
+const DROP_MAX = 2000, DROP_DEPTH = 8;
+
+/** Files at the dropped paths, folders walked (up to 2000 files, 8 levels, as a browser drop reads a folder). */
+export async function droppedFiles(paths: string[]): Promise<File[]> {
+  const out: string[] = [];
+  const walk = async (p: string, depth: number) => {
+    if (out.length >= DROP_MAX) return;
+    const st = await stat(p).catch(() => null);
+    if (!st?.exists) return;
+    if (!st.dir) { out.push(p); return; }
+    if (depth >= DROP_DEPTH) return;
+    const list = await call<{ name: string; dir: boolean }[]>("list_dir", { path: p }).catch(() => []);
+    for (const e of list.sort((a, b) => a.name.localeCompare(b.name))) await walk(join(p, e.name), depth + 1);
+  };
+  for (const p of paths) await walk(p, 0);
+  return filesAt(out);
+}
+
+function dragHandler() {
+  let names: string[] = [], over: Element | null = null, n = 0;
+  const box = (files: File[]) => { const dt = new DataTransfer(); for (const f of files) dt.items.add(f); return dt; };
+  const fire = (el: EventTarget, type: string, dt: DataTransfer, x: number, y: number, rel: Element | null = null) => {
+    const e = new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: dt, relatedTarget: rel });
+    el.dispatchEvent(e);
+    return e;
+  };
+  // while dragging, empty stand-ins with the files' names (reading the files waits for the drop)
+  const stand = () => box(names.map(nm => new File([], nm)));
+  const at = (x: number, y: number) => document.elementFromPoint(x, y) ?? document.body;
+  const move = (x: number, y: number) => {
+    const el = at(x, y), dt = stand();
+    if (el !== over) {
+      if (over) fire(over, "dragleave", dt, x, y, el);
+      fire(el, "dragenter", dt, x, y, over);
+      over = el;
+    }
+    fire(el, "dragover", dt, x, y);
+  };
+  return (m: DragMsg) => {
+    const x = m.x ?? 0, y = m.y ?? 0;
+    if (m.k === "enter") { names = (m.paths ?? []).map(baseOf); over = null; move(x, y); return; }
+    if (m.k === "over") { if (names.length) move(x, y); return; }
+    if (m.k === "leave") { if (over) fire(over, "dragleave", stand(), x, y); over = null; names = []; return; }
+    const paths = m.paths ?? [], el = at(x, y), last = over, id = ++n;
+    over = null; names = [];
+    void droppedFiles(paths).then(files => {
+      if (id !== n) return;
+      if (!files.length) { if (last) fire(last, "dragleave", box([]), x, y); toast(tr("Could not read the dropped files"), true); return; }
+      fire(el, "drop", box(files), x, y);
+    });
+  };
+}
+
 /** Puts the desktop pickers in place and hands files opened from outside to `open`. */
 export function installDesktop(open: (files: File[]) => void) {
   if (!isDesktop()) return;
@@ -241,6 +301,15 @@ export function installDesktop(open: (files: File[]) => void) {
     e.preventDefault();
     void call("open_url", { url: a.href }).catch(() => toast(tr("Could not open {url}", { url: a.href }), true));
   });
+  w.__mcDesktopDrag = dragHandler();
+  // WebKitGTK has no private file system (and may have no navigator.storage at all): the app's own folder stands
+  // in for it (browser vaults, snapshots); nothing clears it, so the storage counts as persistent
+  let root: Promise<DesktopDir> | null = null;
+  const getDirectory = () => (root ??= call<string>("app_dir").then(p => new DesktopDir(p)));
+  const nav = navigator as unknown as { storage?: Record<string, unknown> };
+  if (!nav.storage) {
+    Object.defineProperty(navigator, "storage", { configurable: true, value: { getDirectory, persist: async () => true, persisted: async () => true, estimate: async () => ({}) } });
+  } else if (!nav.storage.getDirectory) nav.storage.getDirectory = getDirectory;
   // a second launch (double-click on another file) hands its paths here; files of this launch are asked for once
   w.__mcDesktopOpen = (paths: string[]) => { void filesAt(paths).then(fs => { if (fs.length) open(fs); }); };
   void call<string[]>("launch_files").then(paths => { if (paths.length) (w.__mcDesktopOpen as (p: string[]) => void)(paths); }).catch(() => {});
