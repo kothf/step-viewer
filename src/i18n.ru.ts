@@ -352,6 +352,7 @@ export const RU: Record<string, string> = {
   "Parsing and tessellating B-rep…": "Разбор и триангуляция B-rep…",
   "Rebuilding topology {i}/{n}…": "Восстановление топологии {i}/{n}…",
   "OpenCASCADE could not read this file.": "OpenCASCADE не смог прочитать этот файл.",
+  "The reader stopped before it finished: the computer may not have enough memory for this model.": "Чтение прервалось, не закончившись: возможно, компьютеру не хватает памяти для этой модели.",
   "Could not open {name}: {err}": "Не удалось открыть {name}: {err}",
   "Could not open {url}": "Не удалось открыть {url}",
   "Edit menu": "Правка",
