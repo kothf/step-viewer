@@ -268,7 +268,10 @@ check("AC-5", !s5.error && !f5.error && qIn && Math.abs(s5.out / s5.applied - 1)
 
 // pictures of the air: speed on a cut with streamlines, then the air's temperature
 if (await pg.isEnabled('#sim-tools [data-s="results"]').catch(() => false)) {
-  await simCmd(pg, "results");
+  // Results toggles the plots: they are on after a solve, so press it only when they are off
+  if (!(await pg.evaluate(() => window.__sv.sim.state().flow.plot.on))) await simCmd(pg, "results");
+  await pg.mouse.move(700, 450);
+  await pg.keyboard.press("Control+7");
   await pg.waitForTimeout(3000);
   const streams = pg.locator('#sim-legend input[data-k="fstreams"]');
   if (await streams.count() && !(await streams.isChecked())) await streams.check();

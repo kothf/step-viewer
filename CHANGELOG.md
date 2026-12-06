@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Flow: a wall thinner than the grid's cells (a 2 mm sheet-metal case checked with 36 mm cells) let the air through, so the region inside a case was never closed and Solve stayed off. Cells holding such a wall are now split further, and a cell that still holds air of both sides is left out. The inside of a 264 × 184 × 149 mm case with 2 mm walls now reads 6.79 L of 6.79 L at every cell size tried.
+- Thermal: a heatsink with dense fins in still air read about three times too cool. Each fin was cooled as a lone plate in open air, and each fin face radiated as if it saw open surroundings. Natural convection on an upright face now takes the gap across to the face in front of it (parallel-plate channel correlation for air), and radiation counts only the share that leaves the face's own body. A comb of 20 fins 2 mm apart now reads a rise of 47 K, where a hand estimate gives 39 K and the old treatment gave 15 K.
 
 ## [1.862.0] - 2026-12-06
 
