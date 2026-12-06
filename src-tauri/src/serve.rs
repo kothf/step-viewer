@@ -101,6 +101,10 @@ fn native(mut req: Request, url: &str) {
             Ok(id) => text(&id.to_string(), 200),
             Err(e) => text(&e, 422),
         },
+        "/native/flow/mesh" => match crate::flowjob::mesh(req.as_reader()) {
+            Ok(v) => Response::from_data(v).with_header(header("Content-Type", "application/octet-stream")),
+            Err(e) => text(&e, 422),
+        },
         "/native/flow/status" => text(&crate::flowjob::status(arg("id"), arg("from").unwrap_or(0) as usize, arg("wait").unwrap_or(0)), 200),
         "/native/flow/result" => match crate::flowjob::result(arg("id")) {
             Ok(v) => Response::from_data(v).with_header(header("Content-Type", "application/octet-stream")),

@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.866.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: the cells of a flow study (the fluid region inside the part, its cut cells at the walls, the openings, porous shares and air pockets) are now built by the app on every core instead of in the browser. The cells come out exactly as the browser makes them, bit for bit (checked on straight, fine and tilted pipes, a leaking part, a finer level, a porous plug and closed boxes), and much faster: 247,000 cells in 5 s instead of 4 minutes, 1.24 million cells in 25 s. The cells still travel to the page afterwards, so studies of more than about 1.5 million cells wait for a later release that keeps them in the app.
+
 ## [1.865.0] - 2026-12-06
 
 ### Changed
@@ -5983,7 +5989,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.865.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.866.0...HEAD
+[1.866.0]: https://github.com/kothf/step-viewer/compare/v1.865.0...v1.866.0
 [1.865.0]: https://github.com/kothf/step-viewer/compare/v1.864.0...v1.865.0
 [1.864.0]: https://github.com/kothf/step-viewer/compare/v1.863.0...v1.864.0
 [1.863.0]: https://github.com/kothf/step-viewer/compare/v1.862.0...v1.863.0

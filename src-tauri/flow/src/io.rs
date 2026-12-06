@@ -64,6 +64,14 @@ impl Writer {
         self.data.reserve(8 * v.len());
         for x in v { self.data.extend_from_slice(&x.to_le_bytes()); }
     }
+    fn raw(&mut self, name: &str, t: &str, len: usize, bytes: impl Iterator<Item = u8>) {
+        self.pad();
+        self.list.push(json!({ "n": name, "t": t, "l": len, "o": self.data.len() }));
+        self.data.extend(bytes);
+    }
+    pub fn i32s(&mut self, name: &str, v: &[i32]) { self.raw(name, "i32", v.len(), v.iter().flat_map(|x| x.to_le_bytes())); }
+    pub fn u8s(&mut self, name: &str, v: &[u8]) { self.raw(name, "u8", v.len(), v.iter().copied()); }
+    pub fn i8s(&mut self, name: &str, v: &[i8]) { self.raw(name, "i8", v.len(), v.iter().map(|&x| x as u8)); }
     pub fn finish(mut self) -> Vec<u8> {
         self.pad();
         self.head["arrays"] = Value::Array(self.list);
@@ -91,5 +99,63 @@ pub fn result_block(r: &crate::solve::FlowResult) -> Vec<u8> {
         wr.f64s("heatT", &h.T); wr.f64s("heatPatch", &h.patch); wr.f64s("heatWq", &h.wq); wr.f64s("heatWt", &h.wt);
         wr.head["heat"] = json!({ "walls": h.walls });
     }
+    wr.finish()
+}
+
+/// A mesh request (src/flow/native.ts `regionParts`): head {wallLevel, k, lids (count), seeds (each one's length),
+/// porous (count)}, arrays `vec` = lo, hi (mm), h (m), then o, n, r per lid, then the seeds; `tris` (mm), `lid<i>`
+/// (loop points, mm), `porous<i>` (mm).
+pub fn region_of(bk: &Block) -> Result<crate::mesh::Region, String> {
+    let h = &bk.head;
+    let vec = bk.f64s("vec")?;
+    let nl = h["lids"].as_u64().unwrap_or(0) as usize;
+    let sl: Vec<usize> = h["seeds"].as_array().cloned().unwrap_or_default().iter().map(|s| s.as_u64().unwrap_or(0) as usize).collect();
+    if vec.len() != 7 + 7 * nl + sl.iter().sum::<usize>() || sl.iter().any(|&n| n != 3 && n != 6) { return Err(err("region numbers")); }
+    let v3 = |i: usize| [vec[i], vec[i + 1], vec[i + 2]];
+    let tris = bk.f64s("tris")?;
+    if tris.len() % 9 != 0 { return Err(err("triangles")); }
+    let mut lids = Vec::new();
+    for i in 0..nl {
+        let at = 7 + 7 * i;
+        lids.push(crate::mesh::LidLoop { o: v3(at), n: v3(at + 3), r: vec[at + 6], pts: bk.f64s(&format!("lid{i}"))? });
+    }
+    let mut seeds = Vec::new();
+    let mut at = 7 + 7 * nl;
+    for &n in &sl { seeds.push(vec[at..at + n].to_vec()); at += n; }
+    let np = h["porous"].as_u64().unwrap_or(0) as usize;
+    let mut porous = Vec::new();
+    for i in 0..np { porous.push(bk.f64s(&format!("porous{i}"))?); }
+    let hh = vec[6];
+    if !(hh > 0.0 && hh.is_finite()) { return Err(err("cell size")); }
+    let wl = h["wallLevel"].as_i64().unwrap_or(1);
+    let k = h["k"].as_u64().unwrap_or(8) as usize;
+    let (lo, hi) = (v3(0), v3(3));
+    let span = (0..3).map(|a| ((hi[a] - lo[a]) * 1e-3 / hh).ceil()).fold(0.0f64, f64::max);
+    if !(span < 16384.0) || !(0..=12).contains(&wl) || !(1..=32).contains(&k) { return Err(err("grid too large")); }
+    Ok(crate::mesh::model_region(&tris, lo, hi, &lids, hh, wl, k, &seeds, &porous))
+}
+
+/// A region and its grid as a block (src/flow/native.ts `readRegion`).
+pub fn region_block(r: &crate::mesh::Region) -> Vec<u8> {
+    let b = &r.built; let m = &b.mesh;
+    let mut wr = Writer::new(json!({
+        "nc": m.nc, "nf": m.nf, "nb": m.nb, "nagg": m.nagg, "two": m.two, "hanging": b.hanging,
+        "box": { "n": b.bx.n, "h": [b.bx.h[0], b.bx.h[1], b.bx.h[2]], "o": b.bx.o },
+        "pockets": b.pockets, "pocketVolume": b.pocket_volume, "alone": b.alone,
+        "volume": r.volume, "lidArea": r.lid_area, "lidCentre": r.lid_centre, "porous": r.porous.len(), "leak": b.leak.is_some(),
+    }));
+    for (k, v) in [("cx", &m.cx), ("cs", &m.cs), ("vol", &m.vol), ("share", &m.share), ("fA", &m.fA), ("fd", &m.fd), ("fw", &m.fw),
+        ("fro", &m.fro), ("frn", &m.frn), ("bA", &m.bA), ("bd", &m.bd), ("bx", &m.bx), ("bn", &m.bn), ("wallA", &m.wallA), ("wallN", &m.wallN),
+        ("wallD", &m.wallD), ("wallT", &m.wallT), ("fluidC", &m.fluidC), ("wallR", &m.wallR), ("wallH", &m.wallH)] { wr.f64s(k, v); }
+    for (k, v) in [("fo", &m.fo), ("fn", &m.fnb), ("skew", &m.skew), ("skewAt", &m.skewAt), ("bcell", &m.bcell), ("bpatch", &m.bpatch),
+        ("wallP", &m.wallP), ("ptr", &m.ptr), ("adj", &m.adj), ("fso", &m.fso), ("fsn", &m.fsn), ("agg", &m.agg), ("ci", &b.ci)] { wr.i32s(k, v); }
+    for (k, v) in [("level", &m.level), ("fa", &m.fa), ("fskew", &m.fskew), ("baxis", &m.baxis), ("bopp", &m.bopp)] { wr.u8s(k, v); }
+    wr.i8s("bsign", &m.bsign);
+    let mut ks: Vec<(&i64, &i32)> = b.index.iter().collect();
+    ks.sort();
+    wr.f64s("ikey", &ks.iter().map(|(k, _)| **k as f64).collect::<Vec<_>>());
+    wr.i32s("ival", &ks.iter().map(|(_, v)| **v).collect::<Vec<_>>());
+    if let Some(l) = &b.leak { wr.f64s("leak", l); }
+    for (i, p) in r.porous.iter().enumerate() { wr.f64s(&format!("porous{i}"), p); }
     wr.finish()
 }
