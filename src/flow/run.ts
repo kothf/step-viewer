@@ -8,7 +8,7 @@ import { PointGrid } from "../thermal/nearest";
 import { wallAt, type FlowMesh } from "./mesh";
 import type { FlowSolution } from "./plots";
 import type { FlowHeat, HeatBc } from "./energy";
-import { solveFlow, wallLoads, type FlowBc, type FlowProblem, type FlowResiduals, type FlowSettings, type RotatingFrame } from "./solve";
+import { wallLoads, type FlowBc, type FlowProblem, type FlowResiduals, type FlowSettings, type RotatingFrame } from "./solve";
 import { reynolds, plateLoss, pressureLike, pulseFactor, pulsePeriod, type FlowPulse, type OpeningType } from "./study";
 import { TRANSIENT_FRAMES, TRANSIENT_FRAME_BYTES, START_SHARE } from "./tunnel";
 import { modelRegionAny, nativeJump, solveFlowAny } from "./native";
@@ -350,32 +350,28 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
     const steps = Math.max(1, Math.min(FLOW_MAX_STEPS, Math.ceil(TR.end / dt0 - 1e-9))), dt = TR.end / steps;
     const most = Math.max(2, Math.min(TRANSIENT_FRAMES, Math.floor(TRANSIENT_FRAME_BYTES / (16 * g.nc))));
     const every = Math.max(1, Math.ceil(steps / (most - 1)));
-    const fr = { t: [] as number[], u: [] as Float32Array[], v: [] as Float32Array[], w: [] as Float32Array[], p: [] as Float32Array[] };
-    const shot = (t: number, f: { u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array }) => {
-      fr.t.push(t); fr.u.push(Float32Array.from(f.u)); fr.v.push(Float32Array.from(f.v)); fr.w.push(Float32Array.from(f.w)); fr.p.push(Float32Array.from(f.p));
-    };
-    shot(0, s);
-    const times: number[] = [], qs: number[][] = inp.openings.map(() => []), pr: number[][] = inp.openings.map(() => []);
-    let hard = 0, away = false, at = -1, now: number[] = [];
+    const fr = { t: [0], u: [Float32Array.from(s.u)], v: [Float32Array.from(s.v)], w: [Float32Array.from(s.w)], p: [Float32Array.from(s.p)] };
     const inner = TR.inner ?? 20;
-    fin2 = solveFlow({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous, ...rot?.pb }, {
+    let at = -1, now: number[] = [];
+    fin2 = solveFlowAny({ mesh: g, rho, mu, bc, turbulence: turbulent ? { speed: top } : undefined, heat, porous, ...rot?.pb }, {
       alphaU: natural ? NATURAL_ALPHA_U : 0.8, probe: false, ...inp.tune, inertia: 0,
       start: { u: s.u, v: s.v, w: s.w, p: s.p, flux: s.flux, k: s.k, omega: s.omega, mut: s.mut },
+      monitor: { openings: { count: no, pRef }, frames: every },
       transient: {
         dt, steps, inner,
         scale: (patch, t) => { if (t !== at) { at = t; now = share(t); } return patch >= 6 ? now[patch - 6] : 1; },
-        onStep: (k, t, f, n) => {
-          if (!Number.isFinite(f.u[0]) || !Number.isFinite(f.p[0])) { away = true; return false; }
-          if (n >= inner) hard++;
-          const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no);
-          for (let b = 0; b < g.nb; b++) { const i = g.bpatch[b] - 6; if (i < 0) continue; q[i] -= f.bflux[b] / rho; pa[i] += (f.p[g.bcell[b]] + pRef) * g.bA[b]; ar[i] += g.bA[b]; }
-          times.push(t);
-          for (let i = 0; i < no; i++) { qs[i].push(q[i]); pr[i].push(inp.openings[i].type === "pressure" ? inp.openings[i].value : ar[i] ? pa[i] / ar[i] : 0); }
-          if (k % every === 0 || k === steps) shot(t, f);
-          return on({ stage: "time", cells: g.nc, turbulent, t, end: TR.end, step: k, steps, done: START_SHARE + (1 - START_SHARE) * k / steps });
-        },
+        onTick: (k, t) => on({ stage: "time", cells: g.nc, turbulent, t, end: TR.end, step: k, steps, done: START_SHARE + (1 - START_SHARE) * k / steps }),
       },
     });
+    const mo = fin2.monitor!;
+    const away = mo.stop === "away", hard = mo.hard, times = mo.times;
+    const qs: number[][] = inp.openings.map(() => []), pr: number[][] = inp.openings.map(() => []);
+    for (const row of mo.open) for (let i = 0; i < no; i++) {
+      qs[i].push(row[3 * i]);
+      pr[i].push(inp.openings[i].type === "pressure" ? inp.openings[i].value : row[3 * i + 2] ? row[3 * i + 1] / row[3 * i + 2] : 0);
+    }
+    const F = mo.frames;
+    fr.t.push(...F.t); fr.u.push(...F.u); fr.v.push(...F.v); fr.w.push(...F.w); fr.p.push(...F.p);
     if (away || !times.length) throw new Error("E-FL-DIVERGED");
     const mean = (y: number[]) => y.reduce((a, b) => a + b, 0) / (y.length || 1);
     // the period of each opening's swing over the whole run (a swing smaller than a thousandth of the flow is rounding)

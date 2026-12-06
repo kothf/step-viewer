@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.867.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: the wind tunnel and flows in time (pulsing inlets, a wake shedding behind a body) are now solved by the flow solver built into the app too, on every core and outside the browser. The tunnel's forces read every few iterations, the stop when the forces settle or the flow runs away, the forces at every time step, the flow through each opening and the pictures kept for playback are all made in the app, the same way the browser makes them (checked bit for bit against Chrome's solver on steady, half-model, runaway and pulsing cases). In the desktop app a sphere in the tunnel took 151 s instead of 201 s at 133,000 cells, and a run in time 171 s instead of 225 s at 80,000 cells. A tunnel with a turning body still runs in the browser.
+
 ## [1.866.0] - 2026-12-06
 
 ### Changed
@@ -5989,7 +5995,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.866.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.867.0...HEAD
+[1.867.0]: https://github.com/kothf/step-viewer/compare/v1.866.0...v1.867.0
 [1.866.0]: https://github.com/kothf/step-viewer/compare/v1.865.0...v1.866.0
 [1.865.0]: https://github.com/kothf/step-viewer/compare/v1.864.0...v1.865.0
 [1.864.0]: https://github.com/kothf/step-viewer/compare/v1.863.0...v1.864.0
