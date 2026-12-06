@@ -1,6 +1,7 @@
 // The Vault menu (FR-PDM-002/080): the header's Vault button. With no vault open it creates or opens one, in
 // a folder on disk or in the browser; with a vault open it has the commands for the document on screen
 // (Save to vault, Check out, Check in, History…) and the vault itself. The Vault tab stays the file list.
+import { tApp } from "../desktop";
 import { t } from "../i18n";
 import { vaultFolders } from "./folders";
 import type { VaultPanel } from "./panel";
@@ -64,10 +65,10 @@ export class VaultMenu {
         { id: "open-dir", label: t("Open vault folder…"), on: fsa, title: why },
         ...folders.map((f): Item => ({ id: `folder:${f.key}`, label: f.name, name: true, title: t("Open the vault in this folder") })),
         "-",
-        { head: t("In this browser") },
+        { head: tApp("In this browser", "In the app") },
         ...names.map((n): Item => ({ id: `ws:${n}`, label: n, name: true })),
-        { id: "new-ws", label: t("New browser vault…"), title: t("Kept in this browser's own storage; Export ZIP makes a backup") },
-        { id: "import", label: t("Import vault ZIP…"), title: t("A vault backup (Export ZIP) becomes a vault in this browser") },
+        { id: "new-ws", label: tApp("New browser vault…", "New vault in the app…"), title: tApp("Kept in this browser's own storage; Export ZIP makes a backup", "Kept in the app's own folder on this computer; Export ZIP makes a backup") },
+        { id: "import", label: t("Import vault ZIP…"), title: tApp("A vault backup (Export ZIP) becomes a vault in this browser", "A vault backup (Export ZIP) becomes a vault in the app") },
         "-",
         { id: "panel", label: t("Vault panel") },
         { id: "explorer", label: t("Vault explorer"), title: t("The vault as a file manager in a tab of its own: folders, columns, preview, history") },
@@ -77,7 +78,7 @@ export class VaultMenu {
     // Switch to another vault (one vault per project folder) without closing this one first.
     const others: Item[] = [
       ...(p.foldersOk ? await vaultFolders() : []).filter(f => !(p.where === "folder" && f.name === v.root.name)).map((f): Item => ({ id: `folder:${f.key}`, label: f.name, name: true, title: t("Open the vault in this folder") })),
-      ...(await p.browserVaults()).filter(n => !(p.where === "browser" && n === v.root.name)).map((n): Item => ({ id: `ws:${n}`, label: n, name: true, note: t("in this browser"), title: t("A vault in this browser") })),
+      ...(await p.browserVaults()).filter(n => !(p.where === "browser" && n === v.root.name)).map((n): Item => ({ id: `ws:${n}`, label: n, name: true, note: tApp("in this browser", "in the app"), title: tApp("A vault in this browser", "A vault in the app") })),
     ];
     return [
       { head: t("Vault"), name: v.info.name },

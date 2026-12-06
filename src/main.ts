@@ -92,7 +92,7 @@ import { packedName, renameRefs, renames, type PackNames } from "./asm/packNames
 import type { AsmDoc } from "./asm/types";
 import { bindValueDrops, dragValue } from "./valueDrop";
 import { bindLongPress } from "./longPress";
-import { handleOf, installDesktop, isDesktop, pickFiles } from "./desktop";
+import { handleOf, installDesktop, isDesktop, pickFiles, tApp } from "./desktop";
 import { installDesktopMenu } from "./desktopMenu";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -3175,7 +3175,7 @@ const vaultMenu = new VaultMenu({ panel: vaultPanel, showPanel: showVault, showE
 function syncVaultButton() {
   const b = $("#vault-btn"), v = vaultPanel.vault;
   b.classList.toggle("on", !!v);
-  b.title = v ? t("Vault {name}: check out, check in, history, versions", { name: v.info.name }) : t("Vault: keep every version of your files, in a folder or in the browser");
+  b.title = v ? t("Vault {name}: check out, check in, history, versions", { name: v.info.name }) : tApp("Vault: keep every version of your files, in a folder or in the browser", "Vault: keep every version of your files, in a folder or in the app");
   b.setAttribute("aria-label", b.title);
 }
 vaultPanel.onChange = syncVaultButton;

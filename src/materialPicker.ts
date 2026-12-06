@@ -1,6 +1,7 @@
 // Material library dialog (FR-MAT-001): categories on the left, a searchable list, the picked
 // material's properties on the right. Resolves with the chosen material (null = no material) or
 // undefined when cancelled. The user's own materials are kept in this browser (materials.ts).
+import { tApp } from "./desktop";
 import { t } from "./i18n";
 import { confirmModal, toast, trapFocus } from "./ui";
 import { CATEGORIES, MAT_NUMS, SOURCES, allMaterials, customFile, customMaterials, mergeCustom, removeCustom, resolveRef, saveCustom, searchMaterials, setCustom, type MatCat, type MatNum, type MatRef, type Material } from "./tools/materials";
@@ -116,7 +117,7 @@ export function pickMaterial(o: PickOptions = {}): Promise<Picked | undefined> {
       + inp("name", "Name", f.name, "") + inp("eq", "Other designations", f.eq, "") + inp("density", "Density", f.density, "g/cm³")
       + MAT_PROPS.map(([k, l, u]) => inp(k, l, f[k], u)).join("")
       + inp("color", "Colour", f.color ?? "#9aa0a6", "", "color")
-      + `<p class="muted mat-src">${esc(t("Only the name and density are needed. My materials are kept in this browser; a part keeps its material's values in its file."))}</p>`
+      + `<p class="muted mat-src">${esc(tApp("Only the name and density are needed. My materials are kept in this browser; a part keeps its material's values in its file.", "Only the name and density are needed. My materials are kept by the app; a part keeps its material's values in its file."))}</p>`
       + `<div class="row wrap"><button class="btn small primary" data-a="save">${esc(t("Save"))}</button><button class="btn small" data-a="back">${esc(t("Back"))}</button></div>`;
     props.querySelector<HTMLInputElement>("[data-f=name]")?.focus();
   };

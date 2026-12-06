@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.858.0] - 2026-12-06
+
+### Added
+
+- Desktop app: files and folders dragged in from the file manager open as in the browser, and they keep their place on disk, so Ctrl+S saves back to the same file. A dropped folder opens the models in it (subfolders too, up to 2000 files).
+- Desktop app: vaults and part snapshots that the browser keeps in its own storage are kept in the app's own folder on this computer (~/.local/share/tech.aerocat.mobiuscad/files). The Vault menu says "New vault in the app…".
+
 ## [1.857.0] - 2026-12-06
 
 ### Changed
@@ -5933,6 +5940,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.857.0...HEAD
+[1.858.0]: https://github.com/kothf/step-viewer/compare/v1.857.0...v1.858.0
 [1.857.0]: https://github.com/kothf/step-viewer/compare/v1.856.0...v1.857.0
 [1.856.0]: https://github.com/kothf/step-viewer/compare/v1.855.0...v1.856.0
 [1.855.0]: https://github.com/kothf/step-viewer/compare/v1.854.0...v1.855.0

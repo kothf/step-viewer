@@ -130,6 +130,14 @@ fn open_url(url: String) -> Result<(), String> {
     std::process::Command::new("xdg-open").arg(&url).spawn().map(|_| ()).map_err(err)
 }
 
+/// The app's own storage folder (what a browser's private file system is to the page), made when missing.
+#[tauri::command]
+fn app_dir(app: tauri::AppHandle) -> Result<String, String> {
+    let d = app.path().app_data_dir().map_err(|e| e.to_string())?.join("files");
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    Ok(d.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn launch_files(launch: State<Launch>) -> Vec<String> {
     std::mem::take(&mut *launch.0.lock().unwrap())
@@ -275,6 +283,19 @@ fn main() {
             let _ = w.eval(&format!("window.__mcDesktopMenu && window.__mcDesktopMenu({js})"));
         })
         .on_window_event(|window, ev| {
+            if let tauri::WindowEvent::DragDrop(d) = ev {
+                // files from the file manager: the page gets them as ordinary drag events (desktop.ts)
+                let msg = match d {
+                    tauri::DragDropEvent::Enter { paths, position } => serde_json::json!({ "k": "enter", "paths": paths, "x": position.x, "y": position.y }),
+                    tauri::DragDropEvent::Over { position } => serde_json::json!({ "k": "over", "x": position.x, "y": position.y }),
+                    tauri::DragDropEvent::Drop { paths, position } => serde_json::json!({ "k": "drop", "paths": paths, "x": position.x, "y": position.y }),
+                    _ => serde_json::json!({ "k": "leave" }),
+                };
+                if let Some(w) = window.app_handle().get_webview_window(window.label()) {
+                    let _ = w.eval(&format!("window.__mcDesktopDrag && window.__mcDesktopDrag({msg})"));
+                }
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
                 // the page asks about unsaved documents first, then calls `quit`; a page that is not
                 // listening (still loading) lets the window close
@@ -294,7 +315,6 @@ fn main() {
                 .title("MöbiusCAD")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(800.0, 560.0)
-                .disable_drag_drop_handler()
                 // the window shows only the app: any other address opens in the system browser
                 .on_navigation(move |u| {
                     if u.origin() == own.origin() { return true; }
@@ -308,7 +328,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             launch_files, pick_open, pick_save, pick_folder, read_file, write_file, list_dir, make_dir, remove, stat,
-            set_menu, menu_state, quit, open_url
+            set_menu, menu_state, quit, open_url, app_dir
         ])
         .run(tauri::generate_context!())
         .expect("error while running MöbiusCAD");
