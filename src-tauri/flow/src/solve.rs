@@ -53,7 +53,7 @@ pub struct Bc { pub kind: u8, pub p: f64, pub jump: Option<Jump>, pub slope: Opt
 pub struct Frame { pub omega: [f64; 3], pub origin: [f64; 3] }
 
 pub struct Problem {
-    pub mesh: Mesh, pub rho: f64, pub mu: f64, pub bc: Vec<Bc>,
+    pub mesh: std::sync::Arc<Mesh>, pub rho: f64, pub mu: f64, pub bc: Vec<Bc>,
     /// Given velocity of each boundary face (3 per face; walls and inlets).
     pub ub: Vec<f64>,
     pub porous: Option<(Vec<f64>, Vec<f64>)>,
@@ -234,6 +234,31 @@ fn gradient_skew(m: &Mesh, den: &[f64], acc: &mut [f64], out: &mut [f64]) {
             grad_set(m, den, acc, out, c);
         }
     }
+}
+
+/// What plots.ts `fieldOf` works out from a solution, for a grid the page holds without its faces (kept in the shell):
+/// the gradients of u, v, w (wall value 0) and p, each cell's lowest and highest value among itself and its
+/// neighbours (8 per cell: u, v, w, p; velocities reach 0 at a wall in the cell) and, with heat, T's gradient.
+pub struct PlotFields { pub g: [Vec<f64>; 4], pub lim: Vec<f64>, pub gt: Option<Vec<f64>> }
+
+pub fn plot_fields(m: &Mesh, r: &FlowResult) -> PlotFields {
+    let nc = m.nc;
+    let grad = |phi: &[f64], wall: Option<f64>| { let mut o = vec![0.0; 3 * nc]; gradient(m, phi, None, wall, &mut o); o };
+    let g = [grad(&r.u, Some(0.0)), grad(&r.v, Some(0.0)), grad(&r.w, Some(0.0)), grad(&r.p, None)];
+    let mut lim = vec![0.0; 8 * nc];
+    let f = [&r.u, &r.v, &r.w, &r.p];
+    for c in 0..nc {
+        for k in 0..4 {
+            let mut a = f[k][c];
+            let mut b = a;
+            for q in m.ptr[c] as usize..m.ptr[c + 1] as usize { let v = f[k][m.adj[q] as usize]; if v < a { a = v; } if v > b { b = v; } }
+            if k < 3 && m.wallA[c] > 0.0 { if a > 0.0 { a = 0.0; } if b < 0.0 { b = 0.0; } }
+            lim[8 * c + 2 * k] = a;
+            lim[8 * c + 2 * k + 1] = b;
+        }
+    }
+    let gt = r.heat.as_ref().map(|h| grad(&h.T, None));
+    PlotFields { g, lim, gt }
 }
 
 /// solve.ts `gradient` (serial, the geometric weights).
@@ -908,9 +933,8 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
 fn f3(v: &serde_json::Value) -> [f64; 3] { [v[0].as_f64().unwrap_or(0.0), v[1].as_f64().unwrap_or(0.0), v[2].as_f64().unwrap_or(0.0)] }
 
 /// A problem and its settings from the page's block (src/flow/native.ts `flowBlock`).
-pub fn read_problem(bk: &Block) -> Result<(Problem, Settings), String> {
-    let h = &bk.head;
-    let hm = &h["mesh"];
+fn block_mesh(bk: &Block) -> Result<Mesh, String> {
+    let hm = &bk.head["mesh"];
     let n = |k: &str| hm[k].as_u64().unwrap_or(0) as usize;
     let mesh = Mesh {
         nc: n("nc"), nf: n("nf"), nb: n("nb"), nagg: n("nagg"),
@@ -933,6 +957,17 @@ pub fn read_problem(bk: &Block) -> Result<(Problem, Settings), String> {
     chk(mesh.skew.iter().all(|&f| f >= 0 && (f as usize) < nf) && mesh.skewAt.iter().all(|&k| k >= 0 && (k as usize) <= mesh.skew.len()), "skew faces")?;
     chk(mesh.fa.iter().all(|&x| x < 3) && mesh.baxis.iter().all(|&x| x < 4), "axes")?;
     chk(mesh.agg.iter().all(|&g| g >= -1 && g < mesh.nagg as i32), "blocks")?;
+    Ok(mesh)
+}
+
+pub fn read_problem(bk: &Block) -> Result<(Problem, Settings), String> { read_problem_with(bk, None) }
+
+/// `read_problem` with the grid kept in the shell (`stored`, the page sent only its id) instead of the block's arrays.
+pub fn read_problem_with(bk: &Block, stored: Option<std::sync::Arc<Mesh>>) -> Result<(Problem, Settings), String> {
+    let h = &bk.head;
+    let chk = |ok: bool, what: &str| if ok { Ok(()) } else { Err(format!("E-FL-NATIVE: {what}")) };
+    let mesh = match stored { Some(m) => m, None => std::sync::Arc::new(block_mesh(bk)?) };
+    let (nc, nb) = (mesh.nc, mesh.nb);
     let mut bc = Vec::new();
     for c in h["bc"].as_array().ok_or("E-FL-NATIVE: bc")? {
         let kind = match c["kind"].as_str().unwrap_or("") { "wall" => 1, "inlet" => 2, "outlet" => 3, _ => 0 };

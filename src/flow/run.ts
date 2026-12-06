@@ -12,6 +12,7 @@ import { wallLoads, type FlowBc, type FlowProblem, type FlowResiduals, type Flow
 import { reynolds, plateLoss, pressureLike, pulseFactor, pulsePeriod, type FlowPulse, type OpeningType } from "./study";
 import { TRANSIENT_FRAMES, TRANSIENT_FRAME_BYTES, START_SHARE } from "./tunnel";
 import { modelRegionAny, nativeJump, solveFlowAny } from "./native";
+import { nativeBudget, nativeOn } from "../sim/nativechol";
 
 export interface RunOpening {
   type: OpeningType; out?: boolean;
@@ -73,6 +74,10 @@ export interface FlowRunInput {
    * solved in a frame turning with it (steady "frozen rotor").
    */
   rotors?: readonly RunRotor[];
+  /** Benches: `LITE_OVER` instead. */
+  liteOver?: number;
+  /** Benches: the cell size's floor = the model's span / this (default 400, more with a larger cap). */
+  floor?: number;
   /** Step the flow in time from the steady start (FL4): to `end` s, steps of `dt` (default a fortieth of the shortest pulse, else a hundredth of the run), `inner` iterations a step at most. */
   transient?: { end: number; dt?: number; inner?: number };
 }
@@ -114,6 +119,10 @@ export interface RunHeatResult {
 export const NATURAL_ALPHA_U = 0.3;
 export const LEVEL_CELLS = [2, 3, 4, 5, 6, 8, 10] as const;
 export const MAX_CELLS = 400000;
+/** Desktop app: memory per cell of a grid and its solve in the app (measured, turbulent with heat), for its cell cap = 40 % of the machine's memory / this. */
+export const NATIVE_CELL_BYTES = 3000;
+/** Desktop app: grids of more cells than this stay in the app (the page holds them without their faces). */
+export const LITE_OVER = 200000;
 /** Pipe flow turns turbulent about here. */
 export const RE_TURBULENT = 2300;
 export const RUN_TOL = 1e-4, RUN_ITERATIONS = 1500;
@@ -217,19 +226,24 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   // a rotor counts like an opening of its own diameter: the flow it drives is about its size
   const rotorD = (inp.rotors ?? []).map(r => 2 * rotorReach(r).rmax).filter(x => x > 0);
   const across = Math.min(inp.lids.length ? 2 * Math.min(...inp.lids.map(l => l.r)) : Math.min(...ext) / 2, ...rotorD);
-  let h = Math.max(across / cells, span / 400) * mm;
+  // the desktop app holds the grid and the solve outside the page (no rotors: their spin term is not native yet; no
+  // assemblies: their thin walls are split in the page's grid builder), so its cap comes from the machine's memory,
+  // and the floor on the cell size falls with it
+  const held = !inp.rotors?.length && (inp.parts?.length ?? 0) <= 1 && nativeOn();
+  const cap = inp.maxCells ?? (held ? Math.max(MAX_CELLS, Math.floor(nativeBudget(0) / NATIVE_CELL_BYTES)) : MAX_CELLS);
+  let h = Math.max(across / cells, span / (inp.floor ?? 400 * Math.max(1, cap / MAX_CELLS))) * mm;
   const seeds = inp.seeds;
-  const cap = inp.maxCells ?? MAX_CELLS;
   const porousTris = inp.porous?.length ? inp.porous.map(p => p.tris) : undefined;
-  let rg = modelRegionAny(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
+  const region = () => modelRegionAny(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts, ...(held ? { lite: inp.liteOver ?? LITE_OVER, keep: true } : {}) });
+  let rg = region();
   // a wall thinner than the cells of a coarse level lets the fluid through on the grid: smaller cells until it holds
   for (let k = 0; k < 3 && rg.leak; k++) {
     h /= 1.5;
-    rg = modelRegionAny(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
+    rg = region();
   }
   for (let k = 0; k < 4 && rg.mesh.nc > cap && !rg.leak; k++) {
     h *= Math.cbrt(rg.mesh.nc / cap) * 1.05;
-    rg = modelRegionAny(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
+    rg = region();
   }
   if (rg.leak) throw new Error("E-FL-LEAK");
   const g = rg.mesh;
@@ -399,7 +413,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   }
   if (TR) s = fin2;
   if (pRef) { for (let c = 0; c < s.p.length; c++) s.p[c] += pRef; if (frames) for (const fp of frames.p) for (let c = 0; c < fp.length; c++) fp[c] += pRef; }
-  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, rho: inp.rho, muW: s.muW, t: s.heat?.T, ...(s.heat && inp.heat ? { wq: s.heat.wq, wt: s.heat.wt, t0: inp.heat.inlet } : {}), ...(frames ? { frames } : {}) });
+  keep?.({ mesh: g, u: s.u, v: s.v, w: s.w, p: s.p, mu: inp.mu, rho: inp.rho, muW: s.muW, t: s.heat?.T, plots: s.plots, ...(s.heat && inp.heat ? { wq: s.heat.wq, wt: s.heat.wt, t0: inp.heat.inlet } : {}), ...(frames ? { frames } : {}) });
   // numbers at the openings
   const q = new Float64Array(no), pa = new Float64Array(no), ar = new Float64Array(no), ft = new Float64Array(no), fa = new Float64Array(no), T = s.heat?.T;
   for (let b = 0; b < g.nb; b++) {

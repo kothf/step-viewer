@@ -56,6 +56,8 @@ export interface MeshOptions {
   seeds?: readonly (readonly [number, number, number])[];
   /** True where a point is fluid; absent = the whole box. */
   fluid?: FluidAt;
+  /** The same fluid test for lines of points along each axis (absent = `fluid`; one casting along that axis is quicker). */
+  lines?: readonly (FluidAt | undefined)[];
   /** Cells the walls pass through, and cells within `buffer` of their own size of a wall, are split to this level. */
   wallLevel?: number;
   /** See `wallLevel`; default 1. */
@@ -78,6 +80,8 @@ export interface MeshOptions {
 
 export interface FlowMesh {
   box: MeshBox;
+  /** Held by the desktop app under this id, here without what only the solver reads (faces, links, blocks: those arrays are empty): problems on it go to the app with the id. */
+  native?: number;
   /** Directions with more than one root cell. */
   two: readonly [boolean, boolean, boolean];
   /** Fluid cells. */
@@ -257,7 +261,8 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
   const Q = [0, 0, 0];
   const lineShare = (at: number[], e: number, lo: number, len: number) => {
     Q[0] = at[0]; Q[1] = at[1]; Q[2] = at[2];
-    const on = (t: number) => { Q[e] = lo + t * len; return fluid!(Q[0], Q[1], Q[2]); };
+    const f = opt.lines?.[e] ?? fluid!;
+    const on = (t: number) => { Q[e] = lo + t * len; return f(Q[0], Q[1], Q[2]); };
     // samples at both ends too: a sliver thinner than half a step at an end of the line was lost without them
     // (and a row of such cells left a step in a wall that runs along the grid)
     const at_ = (i: number) => i <= 0 ? 0 : i > kS ? 1 : (i - 0.5) / kS;

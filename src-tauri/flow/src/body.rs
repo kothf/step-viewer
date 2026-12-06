@@ -73,7 +73,13 @@ impl Body {
         Col { a1, a2, n1, n2, o1, o2, s, idx, start }
     }
 
-    pub fn new(tris: &[f64]) -> Body {
+    pub fn new(tris: &[f64]) -> Body { Body::make(tris, None) }
+
+    /// The same body casting its rays along `ray` (lines of points along that axis then cut it once: mesh.rs
+    /// `line_share`). Answers equal `new`'s but where a point lies on the surface to rounding.
+    pub fn along(tris: &[f64], ray: usize) -> Body { Body::make(tris, Some(ray)) }
+
+    fn make(tris: &[f64], force: Option<usize>) -> Body {
         let nt = tris.len() / 9;
         let t = tris[..9 * nt].to_vec();
         let mut n = vec![0.0; 3 * nt];
@@ -100,7 +106,7 @@ impl Body {
             q / jmax(1.0, c.idx.len() as f64)
         }).collect();
         let best = if cost[1] < cost[2] { 1 } else { 2 };
-        let ray = if cost[best] * 3.0 < cost[0] { best } else { 0 };
+        let ray = force.unwrap_or(if cost[best] * 3.0 < cost[0] { best } else { 0 });
         // A finer grid of the same conservative columns lists every triangle a ray can cross just as well, so
         // `inside` counts the same crossings (only the ray's choice above must stay the page's): fewer triangles
         // to test per ray where long triangles crowd the coarse columns.
