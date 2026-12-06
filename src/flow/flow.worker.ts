@@ -39,7 +39,7 @@ export interface StreamRequest { id: number; type: "streams"; of: number; frame?
 export interface SurfaceRequest { id: number; type: "surface"; of: number; frame?: number; pos: Float32Array; nrm: Float32Array; /** false: no mirror image below the fluid box, and a point takes only a cell whose fluid lies in front of it (loads, internal flow). */ mirror?: boolean }
 export interface SurfaceReply { id: number; surface: { p: Float32Array; tau: Float32Array; yp: Float32Array; pmin: number; pmax: number; tmax: number; ypmax: number; n: number } }
 /** Film coefficients (W/(m²·K)) and air temperatures (°C) at points of the model's surface, mm (FR-FCPL-001). */
-export interface FilmsRequest { id: number; type: "films"; of: number; pos: Float32Array; nrm: Float32Array }
+export interface FilmsRequest { id: number; type: "films"; of: number; pos: Float32Array; nrm: Float32Array; /** Area each point stands for, mm², and the thermal study's wall temperature there, °C: the films keep each wall cell's heat. */ area?: Float32Array; tw?: Float32Array }
 export interface FilmsReply { id: number; films: { h: Float32Array; t: Float32Array; n: number } }
 export interface SliceReply { id: number; slice: { axis: number; at: number; lo: [number, number]; hi: [number, number]; na: number; nb: number; speed: Float32Array; p: Float32Array; va: Float32Array; vb: Float32Array; vmax: number; pmin: number; pmax: number; n: number; t?: Float32Array; tmin?: number; tmax?: number } }
 /** Particle paths (FR-FRES-015): seeds mm, spec SI; `exits` = box faces (patch 0..5) particles leave through, the rest are walls. */
@@ -187,7 +187,7 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     if (r.type === "films") {
       if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
       if (!kept.field.wq) throw new Error("E-FL-NOHEAT");
-      const s = filmValues(kept.field, Float32Array.from(r.pos, v => v / 1e3), r.nrm);
+      const s = filmValues(kept.field, Float32Array.from(r.pos, v => v / 1e3), r.nrm, r.area && Float64Array.from(r.area, v => v / 1e6), r.tw);
       (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, films: s } satisfies FilmsReply, [s.h.buffer, s.t.buffer]);
       return;
     }

@@ -99,7 +99,7 @@ export class FlowClient {
   solved: { id: number; box: { lo: number[]; hi: number[] }; range: SolveReply["range"] } | null = null;
   private plots = new Map<number, { resolve: (m: FlowReply) => void; reject: (e: Error) => void }>();
   private dropPlots() { for (const p of this.plots.values()) p.reject(new Error(FLOW_NO_SOLUTION)); this.plots.clear(); }
-  private plot(q: ({ type: "slice"; axis: number; at: number; n?: number; win?: { lo: [number, number]; hi: [number, number] } } | { type: "streams"; seeds: Float32Array; within?: { lo: number[]; hi: number[] } } | { type: "surface" | "films"; pos: Float32Array; nrm: Float32Array } | { type: "particles"; seeds: Float32Array; spec: ParticleSpec; exits?: number[]; within?: { lo: number[]; hi: number[] }; start?: "fluid" | "rest" }) & { frame?: number }): Promise<FlowReply> {
+  private plot(q: ({ type: "slice"; axis: number; at: number; n?: number; win?: { lo: [number, number]; hi: [number, number] } } | { type: "streams"; seeds: Float32Array; within?: { lo: number[]; hi: number[] } } | { type: "surface" | "films"; pos: Float32Array; nrm: Float32Array; area?: Float32Array; tw?: Float32Array } | { type: "particles"; seeds: Float32Array; spec: ParticleSpec; exits?: number[]; within?: { lo: number[]; hi: number[] }; start?: "fluid" | "rest" }) & { frame?: number }): Promise<FlowReply> {
     const w = this.solver, of = this.solved?.id;
     if (!w || of === undefined || this.job) return Promise.reject(new Error(FLOW_NO_SOLUTION));
     const id = ++this.seq;
@@ -135,8 +135,8 @@ export class FlowClient {
   }
 
   /** Film coefficients (W/(m²·K)) and air temperatures (°C) of the solved heat at points of the model's surface (mm). */
-  async films(pos: Float32Array, nrm: Float32Array): Promise<FilmsResult> {
-    const m = await this.plot({ type: "films", pos, nrm });
+  async films(pos: Float32Array, nrm: Float32Array, area?: Float32Array, tw?: Float32Array): Promise<FilmsResult> {
+    const m = await this.plot({ type: "films", pos, nrm, area, tw });
     if (!("films" in m)) throw new Error(FLOW_NO_SOLUTION);
     return m.films;
   }

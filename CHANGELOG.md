@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.871.0] - 2026-12-06
+
+### Fixed
+
+- Solve together (a thermal study cooled by a flow study): films read from the flow did not keep the flow's heat. A finned heatsink's fins in 2 mm gaps that the flow's cells do not resolve each took the film of the whole fin block's outline, over their full area and at their hotter roots, so the thermal study shed about twice the heat the flow carried away (a board making 28 W read 48 W off the flow's walls). Each wall cell's heat is now shared out over the model faces that lean on it, by area and by each face's own temperature above the air. A heated tube keeps the flow's heat within 0.3 %; on the finned board the films read back 75 W where the flow's walls give 89 W at the same temperatures (171 W before).
+
 ## [1.870.0] - 2026-12-06
 
 ### Added
@@ -6026,7 +6032,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.870.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.871.0...HEAD
+[1.871.0]: https://github.com/kothf/step-viewer/compare/v1.870.0...v1.871.0
 [1.870.0]: https://github.com/kothf/step-viewer/compare/v1.869.0...v1.870.0
 [1.869.0]: https://github.com/kothf/step-viewer/compare/v1.868.0...v1.869.0
 [1.868.0]: https://github.com/kothf/step-viewer/compare/v1.867.0...v1.868.0
