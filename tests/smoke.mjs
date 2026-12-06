@@ -20820,6 +20820,22 @@ try {
     check(open2.sketch === "s" && open2.ref?.sk?.sketch === "ax" && !open2.prof.includes("ax"),
       `model 1.807: with the axis sketch picked, Revolve keeps Sketch1 as the profile and Sketch2 as the axis (${JSON.stringify(open2)})`);
     await rp.click("#mc-cancel");
+    // model 1.856: a half profile closed by a line on the sketch's X axis revolves solid about that line (no thin wall),
+    // even with an upright line drawn first.
+    await rp.evaluate(() => window.__sv.model.store.change("Half", doc => {
+      const pt = (id, x, y) => ({ id, t: "point", x, y }), ln = (id, a, b) => ({ id, t: "line", a, b });
+      doc.features = [{ id: "h", type: "sketch", name: "Sketch1", plane: { std: "XZ" }, rels: [], dims: [], ents: [pt("a", 5, 0), pt("b", 5, 10), pt("c", 55, 10), pt("d", 55, 0), ln("u", "a", "b"), ln("t", "b", "c"), ln("w", "c", "d"), ln("x", "d", "a")] }];
+    }));
+    await settle();
+    await rp.click('#mc-tree .ft-row[data-id="h"]');
+    await rp.click('#mc-tools [data-c="revolve"]');
+    await rp.waitForTimeout(500);
+    const half = await rp.evaluate(() => { const d = window.__sv.model.mode().draft; return { axis: d?.axis, thin: !!d?.thin }; });
+    await rp.click("#mc-ok");
+    await settle();
+    const hv = await rp.evaluate(() => window.__sv.model.last().props?.volume);
+    check(half.axis === "x" && !half.thin && Math.abs(hv - Math.PI * 100 * 50) < 1,
+      `model 1.856: a half profile revolves solid about its line on the X axis (${JSON.stringify({ half, hv })})`);
     await ctx.close();
   }
   if (inShard(2)) {
