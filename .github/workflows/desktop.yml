@@ -17,6 +17,14 @@ on:
       - "src-tauri/**"
       - "native/occt-import/**"
       - "scripts/build-occt-import.sh"
+      - "native/sim-kernel/src/flowops.rs"
+      - "src/flow/solve.ts"
+      - "src/flow/native.ts"
+      - "bench/flownative.bench.ts"
+      - "bench/flowmesh.bench.ts"
+      - "src/flow/mesh.ts"
+      - "src/flow/region.ts"
+      - "src/sim/body.ts"
       - ".github/workflows/desktop.yml"
   # the native reader's OpenCASCADE library is cached from main (a pull request may read main's cache)
   push:
@@ -121,6 +129,13 @@ jobs:
           if [ "$code" != 124 ]; then echo "::error::mobiuscad exited with $code before 20 s"; exit 1; fi
           echo "mobiuscad still running after 20 s"
           test -x /usr/lib/mobiuscad/mobiuscad-import
+
+      # the shell's flow solver and grid builder must give the page's numbers bit for bit (src-tauri/flow against src/flow/solve.ts)
+      - name: Flow solver against the page's
+        run: |
+          cargo build --release --manifest-path src-tauri/flow/Cargo.toml
+          NATIVE_RUN=src-tauri/flow/target/release/mc-flow-run ONLY=cavity32,cavity16l1,pipe,pipeTime,pipeFan,porous,turning node bench/run.mjs bench/flownative.bench.ts
+          NATIVE_MESH=src-tauri/flow/target/release/mc-flow-mesh node bench/run.mjs bench/flowmesh.bench.ts
 
       - uses: actions/upload-artifact@v4
         with:

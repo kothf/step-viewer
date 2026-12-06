@@ -72,7 +72,7 @@ fn native(mut req: Request, url: &str) {
     let resp = match path {
         "/native/info" => text(
             &format!(
-                "{{\"threads\":{},\"mem\":{},\"import\":{}}}",
+                "{{\"threads\":{},\"mem\":{},\"import\":{},\"flow\":1}}",
                 std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
                 total_memory(),
                 crate::import::reader().is_some()
@@ -81,18 +81,41 @@ fn native(mut req: Request, url: &str) {
         ),
         "/native/import" => {
             let path = req.headers().iter().find(|h| h.field.equiv("X-MC-Path")).map(|h| h.value.as_str().to_string());
-            match crate::import::start(req.as_reader(), path.as_deref(), &raw("kind"), &raw("lin"), &raw("ang")) {
+            let size = req.headers().iter().find(|h| h.field.equiv("X-MC-Size")).and_then(|h| h.value.as_str().parse::<u64>().ok());
+            match crate::import::start(req.as_reader(), path.as_deref(), size, &raw("kind"), &raw("lin"), &raw("ang")) {
                 Ok(id) => text(&id.to_string(), 200),
                 Err(e) => text(&e, 422),
             }
         }
         "/native/import/status" => text(&crate::import::status(arg("id")), 200),
-        "/native/import/read" => match crate::import::read(arg("id"), arg("at").unwrap_or(0), arg("len").unwrap_or(0)) {
+        "/native/import/read" => match crate::import::read(arg("id"), arg("at").unwrap_or(0), arg("len").unwrap_or(0), raw("f") == "exact") {
             Ok(v) => Response::from_data(v).with_header(header("Content-Type", "application/octet-stream")),
             Err(e) => text(&e, 422),
         },
+        "/native/import/exact" => text(&crate::import::exact(arg("id")), 200),
         "/native/import/free" => {
             crate::import::free(arg("id"));
+            text("", 200)
+        }
+        "/native/flow" => match crate::flowjob::start(req.as_reader()) {
+            Ok(id) => text(&id.to_string(), 200),
+            Err(e) => text(&e, 422),
+        },
+        "/native/flow/mesh" => match crate::flowjob::mesh(req.as_reader()) {
+            Ok(v) => Response::from_data(v).with_header(header("Content-Type", "application/octet-stream")),
+            Err(e) => text(&e, 422),
+        },
+        "/native/flow/status" => text(&crate::flowjob::status(arg("id"), arg("from").unwrap_or(0) as usize, arg("wait").unwrap_or(0)), 200),
+        "/native/flow/result" => match crate::flowjob::result(arg("id")) {
+            Ok(v) => Response::from_data(v).with_header(header("Content-Type", "application/octet-stream")),
+            Err(e) => text(&e, 422),
+        },
+        "/native/flow/stop" => {
+            crate::flowjob::stop(arg("id"));
+            text("", 200)
+        }
+        "/native/flow/free" => {
+            crate::flowjob::free(arg("id"));
             text("", 200)
         }
         "/native/factor" => match mc_chol::read_request(req.as_reader()).and_then(|mut f| {

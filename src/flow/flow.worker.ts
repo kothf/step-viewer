@@ -4,7 +4,8 @@ import { startHelpers } from "../sim/helpers";
 import { threadStats } from "../sim/threads";
 import { pipeProblem } from "./cases";
 import { solveFlow } from "./solve";
-import { airSeeds, modelRegion, wetTriangles } from "./region";
+import { modelRegionAny, nativeFlows, solveFlowAny } from "./native";
+import { airSeeds, wetTriangles } from "./region";
 import { MeshBody } from "../sim/body";
 import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
@@ -55,7 +56,7 @@ export type FlowRequest =
   | SurfaceRequest
   | FilmsRequest
   | { id: number; type: "threads"; n: number }
-  | { id: number; type: "pipe"; re: number; nr: number; len: number; stretch: number; iterations: number; tol: number };
+  | { id: number; type: "pipe"; re: number; nr: number; len: number; stretch: number; iterations: number; tol: number; laminar?: boolean; native?: boolean };
 export type FlowReply =
   | RegionReply
   | SliceReply
@@ -67,7 +68,7 @@ export type FlowReply =
   | SolveReply
   | { id: number; grid: { cells: number; faces: number; ms: number } }
   | { id: number; iteration: number; ms: number; u: number; mass: number }
-  | { id: number; done: true; ms: number; converged: boolean; threads: ReturnType<typeof threadStats>; team: ReturnType<typeof teamStats> }
+  | { id: number; done: true; ms: number; converged: boolean; threads: ReturnType<typeof threadStats>; team: ReturnType<typeof teamStats>; native: number; p0: number }
   | { id: number; error: string };
 
 let ready: Promise<void> = Promise.resolve();
@@ -109,16 +110,16 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     if (r.type === "threads") { ready = startHelpers(r.n); return; }
     if (r.type === "region") {
       const t0 = performance.now();
-      let g: ReturnType<typeof modelRegion> | null = null, seed: number[] | undefined;
+      let g: ReturnType<typeof modelRegionAny> | null = null, seed: number[] | undefined;
       let h = r.h;
       if (r.click) {
         // the air behind the clicked wall, else in front of it: the first whose region is closed; cells made
         // smaller (1.5 times, up to 3 times) while the air leaks, since a wall thinner than a cell lets it through
         const size = Math.hypot(r.hi[0] - r.lo[0], r.hi[1] - r.lo[1], r.hi[2] - r.lo[2]);
-        let first: ReturnType<typeof modelRegion> | null = null, firstSeed: number[] | undefined;
+        let first: ReturnType<typeof modelRegionAny> | null = null, firstSeed: number[] | undefined;
         find: for (const s of airSeeds(new MeshBody(r.tris), r.click.slice(0, 3), r.click.slice(3, 6), size)) {
           for (let k = 0, hk = r.h; k < 4; k++, hk /= 1.5) {
-            const gk = modelRegion(r.tris, r.lo, r.hi, r.lids, { h: hk, wallLevel: 1, k: 6, seeds: [s] });
+            const gk = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: hk, wallLevel: 1, k: 6, seeds: [s] });
             if (!first) { first = gk; firstSeed = s; }
             if (!(gk.volume > 0)) break;
             if (!gk.leak) { g = gk; seed = s; h = hk; break find; }
@@ -126,7 +127,7 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
         }
         if (!g) { g = first; seed = firstSeed; }
       }
-      if (!g) g = modelRegion(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6, seeds: r.seeds });
+      if (!g) g = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6, seeds: r.seeds });
       const m = g.mesh;
       const cells = new Float32Array(m.nc * 5);
       for (let c = 0; c < m.nc; c++) { cells[5 * c] = m.cx[3 * c] * 1e3; cells[5 * c + 1] = m.cx[3 * c + 1] * 1e3; cells[5 * c + 2] = m.cx[3 * c + 2] * 1e3; cells[5 * c + 3] = m.cs[3 * c] * 1e3; cells[5 * c + 4] = m.share[c]; }
@@ -192,10 +193,11 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     }
     const t0 = performance.now();
     const { pb } = pipeProblem(r.re, r.nr, 0, r.len, r.stretch);
+    if (r.laminar) pb.turbulence = undefined;
     let last = performance.now();
     post({ id: r.id, grid: { cells: pb.mesh.nc, faces: pb.mesh.nf, ms: last - t0 } });
-    const res = solveFlow(pb, { iterations: r.iterations, tol: r.tol, alphaU: 0.8, onIteration: (it, q) => { const n = performance.now(); post({ id: r.id, iteration: it, ms: n - last, u: q.u, mass: q.mass }); last = n; } });
-    post({ id: r.id, done: true, ms: performance.now() - t0, converged: res.converged, threads: threadStats(), team: teamStats() });
+    const res = (r.native === false ? solveFlow : solveFlowAny)(pb, { iterations: r.iterations, tol: r.tol, alphaU: 0.8, onIteration: (it, q) => { const n = performance.now(); post({ id: r.id, iteration: it, ms: n - last, u: q.u, mass: q.mass }); last = n; } });
+    post({ id: r.id, done: true, ms: performance.now() - t0, converged: res.converged, threads: threadStats(), team: teamStats(), native: nativeFlows(), p0: res.p[0] });
   } catch (err) {
     post({ id: r.id, error: err instanceof Error ? err.message : String(err) });
   }

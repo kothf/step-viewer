@@ -5,6 +5,8 @@
 import type { PartData, V3 } from "../topology";
 import type { ExportMesh, PartPatch } from "./occ";
 import { applyPatch, probe } from "./patch";
+import { nativePatch, type NativeExact } from "./nativeExact";
+import { nativeExact } from "../nativeImport";
 import type { SwReport } from "./solidworks";
 import { takeWorker } from "./spare";
 import { cacheGet, cacheKey, cachePut } from "../buildCache";
@@ -119,9 +121,12 @@ export class KernelClient {
   /**
    * Reads `bytes` in the worker and makes the parts exact. The read starts at once,
    * alongside the import; `parts` resolves once the import is done (null: it failed).
-   * Resolves with how many parts matched.
+   * Resolves with how many parts matched. `native` = the desktop app's native reader job of this file
+   * (null: the file was not read natively): its exact values stand in for the read here, and this worker
+   * reads the file only when its B-rep is needed (export, drawings), as after a disk cache hit.
    */
-  async open(bytes: ArrayBuffer, name: string, parts: Promise<PartData[] | null>, stillCurrent: () => boolean, quality = "") {
+  async open(bytes: ArrayBuffer, name: string, parts: Promise<PartData[] | null>, stillCurrent: () => boolean, quality = "",
+    native?: Promise<number | null>) {
     this.set("loading");
     let t = performance.now();
     this.timing = {};
@@ -147,6 +152,31 @@ export class KernelClient {
           this.set(n === ps.length ? "ready" : n ? "partial" : "error");
           return n;
         }
+      }
+      const job = native ? await native : null;
+      if (native && job == null) {
+        // the import failed (or was not native): nothing to make exact unless parts came
+        const ps = await parts;
+        if (!stillCurrent()) return 0;
+        if (!ps) { this.set("off"); return 0; }
+      }
+      if (job != null) {
+        const xs = await nativeExact(job, stillCurrent).catch(() => null);
+        const ps = await parts;
+        if (!stillCurrent()) return 0;
+        if (!ps) { this.set("off"); return 0; }
+        if (xs && xs.length === ps.length) {
+          const patches = ps.map((d, i) => nativePatch(xs[i] as NativeExact | null, probe(d)));
+          lap("nexact");
+          if (patches.some(p => p.ok)) void cachePut(key, patches);
+          let n = 0;
+          patches.forEach((p, i) => { if (p.ok && applyPatch(ps[i], p)) n++; });
+          this.file = name;
+          this.lazy = { bytes, name };
+          this.set(n === ps.length ? "ready" : n ? "partial" : "error");
+          return n;
+        }
+        // no exact values from the reader (an older one, or it failed): this worker reads the file
       }
       await this.take();
       lap("init");

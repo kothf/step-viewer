@@ -5,6 +5,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.866.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: the cells of a flow study (the fluid region inside the part, its cut cells at the walls, the openings, porous shares and air pockets) are now built by the app on every core instead of in the browser. The cells come out exactly as the browser makes them, bit for bit (checked on straight, fine and tilted pipes, a leaking part, a finer level, a porous plug and closed boxes), and much faster: 247,000 cells in 5 s instead of 4 minutes, 1.24 million cells in 25 s. The cells still travel to the page afterwards, so studies of more than about 1.5 million cells wait for a later release that keeps them in the app.
+
+## [1.865.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: turbulent flows (k-ω SST with its wall treatment), heat carried by the flow (walls at a temperature or giving off heat, wall items, temperatures from a thermal study) and buoyancy (natural convection in closed boxes) are now solved by the flow solver built into the app too, on every core and outside the browser's 4 GB memory. Its steps are the browser's, and against Chrome's solver the numbers agree to the last digit (checked on a turbulent pipe, a large turbulent pipe with the wall layer ties, a heated pipe, an air-filled box heated on one side and a pulsing heated turbulent pipe). In the desktop app's own browser engine the last digits can differ, since its exponential and logarithm round differently. The wind tunnel and flows in time still run in the browser for now.
+
+## [1.864.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: flow studies without a turbulence model or heat (laminar internal flow, with fans, grilles, porous bodies and turning zones) are solved by a flow solver built into the app instead of in WebAssembly, on every core and outside the browser's 4 GB memory. It runs the very same steps as the browser's solver and gives the same numbers to the last digit (checked on the lid-driven cavity at Re 100 and 1000, a pipe, a pulsing pipe, a fan with a grille, a porous plug and a turning zone). Turbulent flows, heat and the wind tunnel still run in the browser for now; they follow in the next releases.
+
+## [1.863.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: the native reader also works out the exact faces, edges, areas, volumes and mass properties of an opened STEP, IGES or BREP file, on every core, right after the meshes, so exact measurements no longer wait for the browser's OpenCASCADE to read the file again (that one now reads it only for exports and drawings). A 228 MB file with 4000 parts has exact values about 10 s after the picture; before, they never arrived. The values match the browser kernel's on the test files.
+- Desktop app: the reader is given the file's place on disk instead of a copy of its bytes, so it starts at once and the app needs several gigabytes less memory while a big file opens (a 228 MB file: about 5 GB at most instead of 7 to 9 GB).
+- Opening a file: its header details (name, author, part counts) are read about seven times faster (a 228 MB file: 13 s → 2 s).
+
 ## [1.862.0] - 2026-12-06
 
 ### Fixed
@@ -5963,7 +5989,11 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.862.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.866.0...HEAD
+[1.866.0]: https://github.com/kothf/step-viewer/compare/v1.865.0...v1.866.0
+[1.865.0]: https://github.com/kothf/step-viewer/compare/v1.864.0...v1.865.0
+[1.864.0]: https://github.com/kothf/step-viewer/compare/v1.863.0...v1.864.0
+[1.863.0]: https://github.com/kothf/step-viewer/compare/v1.862.0...v1.863.0
 [1.862.0]: https://github.com/kothf/step-viewer/compare/v1.861.0...v1.862.0
 [1.861.0]: https://github.com/kothf/step-viewer/compare/v1.860.0...v1.861.0
 [1.860.0]: https://github.com/kothf/step-viewer/compare/v1.859.0...v1.860.0
