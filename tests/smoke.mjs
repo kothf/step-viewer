@@ -20963,6 +20963,9 @@ try {
     // flow 1.844: Porous body is on the bar; on a part of one body it is off and says the part needs two bodies
     const porBtn = await fp.evaluate(() => { const b = document.querySelector('#sim-tools [data-s="porous"]'); return b ? { dis: b.disabled, why: b.getAttribute("data-why") ?? "" } : null; });
     check(!!porBtn && porBtn.dis && /two bodies/.test(porBtn.why), `flow 1.844: Porous body is off on a one-body part and says why (${JSON.stringify(porBtn)})`);
+    // flow 1.852: Rotating body is on the bar; on a part of one body it is off and says why
+    const rotBtn = await fp.evaluate(() => { const b = document.querySelector('#sim-tools [data-s="rotor"]'); return b ? { dis: b.disabled, why: b.getAttribute("data-why") ?? "" } : null; });
+    check(!!rotBtn && rotBtn.dis && /two bodies/.test(rotBtn.why), `flow 1.852: Rotating body is off on a one-body part and says why (${JSON.stringify(rotBtn)})`);
     // flow 1.851: particles in the solved flow: paths on the model, every particle in a row of the table
     await fp.evaluate(() => document.querySelector('#sim-tree [data-k="fpon"]').scrollIntoView({ block: "center" }));
     await fp.check('#sim-tree [data-k="fpon"]');

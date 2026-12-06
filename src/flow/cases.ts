@@ -1,5 +1,5 @@
 // Flow analysis (FL0): benchmark problems shared by the unit tests and the benches.
-import { buildMesh } from "./mesh";
+import { buildMesh, wallAt } from "./mesh";
 import { sampler, type FlowBc, type FlowProblem, type FlowFields } from "./solve";
 
 const WALL: FlowBc = { kind: "wall" }, EMPTY: FlowBc = { kind: "empty" };
@@ -200,3 +200,32 @@ export function womersley(alpha: number, s: number, h = 1): C {
   return div(top, bot);
 }
 
+
+/**
+ * Flow between two cylinders about z (r1 < r < r2), one layer of cells: the inner one turns at Ω (rad/s), the outer
+ * one at `outer` × Ω. `zone` = cells within this radius turn with the frame (MRF) at `frame` × Ω (0 = no zone).
+ * Exact laminar answer (Taylor-Couette): u_θ = A r + B / r, torque per length on the inner cylinder 4πμ(Ω1 − Ω2) r1² r2² / (r2² − r1²).
+ */
+export function couetteProblem(o: { per?: number; r1?: number; r2?: number; omega?: number; outer?: number; zone?: number; frame?: number; Re?: number; level?: number; shift?: number } = {}) {
+  const r1 = o.r1 ?? 0.5, r2 = o.r2 ?? 1, W = o.omega ?? 1, W2 = (o.outer ?? 0) * W, per = o.per ?? 10, h = (r2 - r1) / per;
+  const nu = W * r1 * (r2 - r1) / (o.Re ?? 10), n = Math.ceil(2.2 * r2 / h), s = (o.shift ?? 0.37) * h;
+  const mesh = buildMesh({ n: [n, n, 1], h: [h, h, h], o: [-n * h / 2 + s, -n * h / 2 + 0.6 * s, 0] },
+    { fluid: (x, y) => { const r = Math.hypot(x, y); return r > r1 && r < r2; }, wallLevel: o.level ?? 0, k: 16 });
+  const mid = (r1 + r2) / 2, wallVel = new Float64Array(3 * mesh.nc), wallSpin = new Float64Array(3 * mesh.nc);
+  for (let c = 0; c < mesh.nc; c++) {
+    if (!mesh.wallA[c]) continue;
+    const x = wallAt(mesh, c, 0), y = wallAt(mesh, c, 1);
+    const w = Math.hypot(x, y) < mid ? W : W2;
+    wallVel[3 * c] = -w * y; wallVel[3 * c + 1] = w * x; wallSpin[3 * c + 2] = w;
+  }
+  const pb: FlowProblem = { mesh, rho: 1, mu: nu, bc: [WALL, WALL, WALL, WALL, EMPTY, EMPTY], wallVel, wallSpin };
+  if (o.zone) {
+    const cell = new Uint8Array(mesh.nc);
+    for (let c = 0; c < mesh.nc; c++) if (Math.hypot(mesh.cx[3 * c], mesh.cx[3 * c + 1]) < o.zone) cell[c] = 1;
+    pb.frames = { cell, list: [{ omega: [0, 0, (o.frame ?? 1) * W], origin: [0, 0, 0] }] };
+  }
+  const k = r1 * r1 * r2 * r2 / (r2 * r2 - r1 * r1), A = (W2 * r2 * r2 - W * r1 * r1) / (r2 * r2 - r1 * r1), B = (W - W2) * k;
+  /** Exact torque per length on the inner cylinder (N·m/m, the fluid's on it). */
+  const torque = -4 * Math.PI * nu * (W - W2) * k;
+  return { pb, h, mid, torque, speed: (r: number) => A * r + B / r };
+}

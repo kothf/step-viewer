@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FLUIDS, defaultKind, formatOpeningValue, formatVolume, kindOf, newFlowSetup, nextOpening, openingSummary, openingsProblem, parseOpeningValue, parseVent, plateLoss, reynolds, setKind, shownOpening, nextWallItem, wallItems, type FlowOpening } from "../../src/flow/study";
+import { FLUIDS, defaultKind, formatOpeningValue, formatVolume, kindOf, newFlowSetup, nextOpening, openingSummary, openingsProblem, parseOpeningValue, parseVent, plateLoss, reynolds, setKind, shownOpening, nextWallItem, wallItems, parseRpm, nextRotor, type FlowOpening } from "../../src/flow/study";
 import { newStudy } from "../../src/sim/types";
 
 const op = (id: string, o: Partial<FlowOpening>): FlowOpening => ({ id, name: id, type: "flow", face: "f", at: [0, 0, 0], value: 0, ...o });
@@ -215,4 +215,16 @@ test("flow study: wall items name each solver triangle by its face, the first it
   assert.deepEqual(Array.from(r.tri), [0, 1, 0, -1, -1]);
   assert.deepEqual(r.conds, [{ kind: "temp", value: 80 }, { kind: "power", value: 5 }]);
   assert.deepEqual(nextWallItem(items), { id: "w3", n: 3 });
+});
+
+test("flow study: rotating body speeds in rpm, rad/s or Hz, ids that follow", () => {
+  assert.equal(parseRpm("1500"), 1500);
+  assert.equal(parseRpm("-1500 rpm"), -1500);
+  assert.equal(parseRpm("3000 об/мин"), 3000);
+  assert.ok(Math.abs(parseRpm("10 Hz")! - 600) < 1e-9);
+  assert.ok(Math.abs(parseRpm("6.283185307 rad/s")! - 60) < 1e-6);
+  assert.equal(parseRpm("0"), null);
+  assert.equal(parseRpm("fast"), null);
+  const a = nextRotor([]), b = nextRotor([{ id: a.id, name: "x", body: "k", axis: 2, rpm: 1 }]);
+  assert.equal(a.id, "r1"); assert.equal(b.id, "r2");
 });

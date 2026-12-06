@@ -233,6 +233,7 @@ export class Sst {
       const c = wcell[e], i = wface[e], y = wy[e];
       let u0 = U[0][c], u1 = U[1][c], u2 = U[2][c];
       if (i >= 0) { u0 -= ub[3 * i]; u1 -= ub[3 * i + 1]; u2 -= ub[3 * i + 2]; }
+      else if (pb.wallVel) { u0 -= pb.wallVel[3 * c]; u1 -= pb.wallVel[3 * c + 1]; u2 -= pb.wallVel[3 * c + 2]; }
       const un = u0 * wn[3 * e] + u1 * wn[3 * e + 1] + u2 * wn[3 * e + 2];
       const ut = Math.hypot(u0 - un * wn[3 * e], u1 - un * wn[3 * e + 1], u2 - un * wn[3 * e + 2]);
       const yp = wallYPlus(ut * y / nu), [f, fp] = reichardt(yp), ut0 = yp * nu / y;
@@ -254,7 +255,7 @@ export class Sst {
   }
 
   /** One iteration of k and ω for the present velocities and fluxes; updates the viscosities at faces and walls. */
-  step(U: Float64Array[], gu: Float64Array[], flux: Float64Array, bflux: Float64Array, muF: Float64Array, muB: Float64Array, muW: Float64Array) {
+  step(U: Float64Array[], gu: Float64Array[], flux: Float64Array, bflux: Float64Array, muF: Float64Array, muB: Float64Array, muW: Float64Array, corr?: Float64Array | null) {
     const { pb, k, om, mut, y, S, F1, P, omW, gk, gw, kind, aP, aN, b, E, alpha } = this, m = pb.mesh, { team, tm, ord, cp } = this.tc;
     const { nc, nf, nb } = m, { rho, mu } = pb, nu = mu / rho, ncl = cp.length - 1;
     team.run(SST_STRAIN, nc, [...gu, S, P]);
@@ -266,6 +267,8 @@ export class Sst {
       const phi = eq ? om : k, g = eq ? gw : gk, s1 = eq ? SW1 : SK1, s2 = eq ? SW2 : SK2, inlet = eq ? this.omin : this.kin;
       team.run(SST_FACE, nf, [tm.fo, tm.fn, tm.fa, tm.fA, tm.fd, tm.fw, tm.fro, tm.frn, tm.fskew, tm.fso, tm.fsn, flux, F1, mut, g, aN, E], [], [mu, s1, s2]);
       team.run(GATHER1, nc, [tm.cfp, tm.cff, tm.fso, tm.fsn, aN, E, aP, b]);
+      // a turning frame's or a moving wall's share of the net flux out (see solveFlow)
+      if (corr) for (let c = 0; c < nc; c++) aP[c] += corr[c];
       for (let i = 0; i < nb; i++) {
         const kd = kind[i], c = m.bcell[i], F = bflux[i];
         // what comes in through a pressure opening carries the turbulence of the surroundings, as at an inlet

@@ -11,6 +11,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Analyses start solving sooner, in the desktop app and in the browser: cutting the analysis cells by the part's surface (which cells are inside, cut or outside, and the points in each cut cell) now runs in the analysis kernel (Rust, WebAssembly), with the same points as before to the last digit. In the desktop app a thermal study of a small board went from 8.8 to 7.5 s on one thread (6.0 to 4.9 s on three threads) and a structural study of a cantilever from 4.9 to 4.3 s; in Chrome 9.0 to 7.4 s and 5.1 to 4.7 s.
 
+## [1.854.0] - 2026-12-05
+
+### Added
+
+- Flow studies: **Rotating body** (FL5, FR-FBC-008), on the bar in the Bodies group beside Porous body. Pick a body of the part that turns (a fan wheel, an impeller, a stirrer) on the model or in the panel, its axis (X, Y or Z through the middle of the body's box) and its speed in rpm (also rad/s or Hz; a minus speed turns it the other way). The fluid in a cylinder around the body is solved in the turning frame and the body's walls move with it; the results give its torque about the axis and the power it gives the fluid. Checked against the exact torque on a sphere turning in a closed cavity: within 3.3 % at grid level 4, 5.4 % at level 2. Limits: steady frozen rotor (a wheel with few blades can read a few per cent more or less as it is turned); internal flow and parts of two bodies or more; the axis along the model's X, Y or Z; turbulent rotors not checked against measured data yet.
+
+### Fixed
+
+- Flow: forces and moments on walls inside cells are taken at the true surface point, so moments about an axis read right (they read about 7 % low on a turning sphere).
+- Flow: an internal flow whose solve runs away is solved again, calmer (less relaxation, then first-order convection with a hold on every cell), instead of failing; the results say so. A shaft standing in a tube ran away before.
+
 ## [1.853.0] - 2026-12-05
 
 ### Fixed
@@ -5911,6 +5922,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.855.0...HEAD
 [1.855.0]: https://github.com/kothf/step-viewer/compare/v1.854.0...v1.855.0
+[1.854.0]: https://github.com/kothf/step-viewer/compare/v1.853.0...v1.854.0
 [1.853.0]: https://github.com/kothf/step-viewer/compare/v1.852.0...v1.853.0
 [1.852.0]: https://github.com/kothf/step-viewer/compare/v1.851.0...v1.852.0
 [1.851.0]: https://github.com/kothf/step-viewer/compare/v1.850.0...v1.851.0
