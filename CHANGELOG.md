@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.854.0] - 2026-12-05
+## [1.855.0] - 2026-12-06
 
 ### Changed
 
@@ -5909,8 +5909,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.854.0...HEAD
-[1.854.0]: https://github.com/kothf/step-viewer/compare/v1.853.0...v1.854.0
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.855.0...HEAD
+[1.855.0]: https://github.com/kothf/step-viewer/compare/v1.854.0...v1.855.0
 [1.853.0]: https://github.com/kothf/step-viewer/compare/v1.852.0...v1.853.0
 [1.852.0]: https://github.com/kothf/step-viewer/compare/v1.851.0...v1.852.0
 [1.851.0]: https://github.com/kothf/step-viewer/compare/v1.850.0...v1.851.0
