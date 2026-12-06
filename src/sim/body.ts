@@ -35,6 +35,11 @@ export class MeshBody implements Body {
   /** The triangles the body was made from. */
   get tris(): Float64Array { return this.t; }
 
+  /** What simwasm.ts lays out for the kernel's cell cutting (the same buckets and offsets these tests use). */
+  kernelParts() {
+    return { t: this.t, n: this.n, nt: this.nt, jit: this.jit, ray: this.ray, cols: this.cols, g3: this.g3, lo: this.lo, hi: this.hi, ecos: EDGE_COS };
+  }
+
   constructor(tris: ArrayLike<number>) {
     this.nt = tris.length / 9;
     this.t = Float64Array.from(tris);
@@ -295,6 +300,6 @@ export function insideOf(b: Body): import("./quad").Inside {
   if (b.hits) f.hits = (a, p) => b.hits!(a, p);
   if (b.hitsIn) f.hitsIn = (a, p, x0, x1) => b.hitsIn!(a, p, x0, x1);
   if (b.hint) f.hint = (l, h) => b.hint!(l, h);
-  if (b instanceof MeshBody) f.tris = b.tris;
+  if (b instanceof MeshBody) { f.tris = b.tris; f.body = b; }
   return f;
 }

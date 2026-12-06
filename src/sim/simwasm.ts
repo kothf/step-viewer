@@ -20,10 +20,14 @@ interface SimKernel {
     p: number, ma: number, mb: number, out: number): void;
   tmeasure(sam: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nb: number, kx: number, ky: number, kz: number, out: number): void;
   senergy(pts: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nb: number, lam: number, mu: number, x: number, dv: number, io: number): void;
+  keep(bytes: number): number;
+  bstate(desc: number, bx: number): number;
+  vpts(desc: number, g: number, bx: number, q: number, depth: number, state: number, extra: number, rich: number, out: number, cap: number): number;
+  binside(desc: number, pts: number, n: number, res: number): void;
   volume(pts: number, n: number, cx: number, cy: number, cz: number, s: number, p: number, nb: number, lam: number, mu: number, out: number, scratch: number): void;
 }
 
-let inst: SimKernel | null | undefined, off = false, calls = 0;
+let inst: SimKernel | null | undefined, off = false, calls = 0, gen = 0;
 
 /** Turns the kernel off or on (tests compare it with the TypeScript loops). */
 export function setSimKernel(on: boolean) { off = !on; }
@@ -248,5 +252,141 @@ export function thermalMeasureBlock(T: Float64Array, sam: ArrayLike<number>, fro
   k.tmeasure(at, n, c[0], c[1], c[2], s, p, nb, kx, ky, kz, 8 * op);
   T.set(new Float64Array(k.memory.buffer, 8 * op, nb * nb));
   calls++;
+  return true;
+}
+
+// ---- Cell cutting: a mesh body laid out once per instance in memory that stays (`keep`), then each cell cut there.
+
+/** Bodies laid out in this instance: by the body, with the instance's number (a fresh instance lays them out again). */
+const laid = new WeakMap<object, { gen: number; desc: number }>();
+/** The stretch of kept memory being filled, and all kept so far; past `KEEP_LIMIT` the next body starts a fresh instance. */
+let kept = { at: 0, cap: 0, used: 0, total: 0 }, gaussAt = 0, gaussGen = -1, outCap = 4096;
+const KEEP_LIMIT = 384 * 1024 * 1024, GAUSS_MAX = 24;
+
+function keepRoom(k: SimKernel, bytes: number): number {
+  bytes = Math.ceil(bytes / 8) * 8;
+  if (kept.used + bytes > kept.cap) {
+    const size = Math.max(bytes, 2 * kept.cap, 1 << 20);
+    const at = k.keep(size);
+    if (!at) return 0;
+    kept = { at, cap: size, used: 0, total: kept.total + size };
+  }
+  const at = kept.at + kept.used;
+  kept.used += bytes;
+  return at;
+}
+
+/** A fresh instance: everything kept by the old one goes with it. */
+function freshKernel(): SimKernel | null {
+  inst = undefined; gen++;
+  kept = { at: 0, cap: 0, used: 0, total: 0 };
+  return kernel();
+}
+
+type Rule = (n: number) => { x: Float64Array; w: Float64Array };
+
+function gaussTable(k: SimKernel, rule: Rule): number {
+  if (gaussGen === gen) return gaussAt;
+  const at = keepRoom(k, 8 * GAUSS_MAX * (GAUSS_MAX + 1));
+  if (!at) return 0;
+  const mem = new Float64Array(k.memory.buffer);
+  for (let n = 1; n <= GAUSS_MAX; n++) { const r = rule(n), o = at / 8 + n * (n - 1); mem.set(r.x, o); mem.set(r.w, o + n); }
+  gaussAt = at; gaussGen = gen;
+  return at;
+}
+
+/** The body's description in this instance (laid out now when it is not): 0 when there is no room. */
+function bodyDesc(k: SimKernel, b: import("./body").MeshBody): number {
+  const had = laid.get(b);
+  if (had && had.gen === gen) return had.desc;
+  const P = b.kernelParts(), nt = P.nt;
+  let ints = nt;
+  for (const C of P.cols) ints += C.idx.length + C.start.length;
+  ints += P.g3.idx.length + P.g3.start.length;
+  const f64s = 64 + 9 * nt + 3 * nt + (7 * nt + 24);
+  const bytes = 8 * f64s + 4 * ints + 64;
+  if (kept.total + bytes > KEEP_LIMIT && kept.total > 0) { const f = freshKernel(); if (!f) return 0; k = f; }
+  const at = keepRoom(k, bytes);
+  if (!at) return 0;
+  const F = new Float64Array(k.memory.buffer), I = new Int32Array(k.memory.buffer), d = at / 8;
+  let fo = d + 64;
+  const put = (a: Float64Array, len: number) => { const p = 8 * fo; if (a.length) F.set(a, fo); fo += len; return p; };
+  const desc = F.subarray(d, d + 64);
+  desc.fill(0);
+  desc.set(P.lo, 0); desc.set(P.hi, 3);
+  desc[6] = P.jit; desc[7] = nt; desc[8] = P.ray;
+  desc[9] = put(P.t, 9 * nt); desc[10] = put(P.n, 3 * nt);
+  desc[53] = 8 * fo; fo += 4 * nt + 8;
+  desc[54] = 8 * fo; fo += 2 * nt + 8;
+  desc[55] = 8 * fo; fo += nt + 8;
+  let io = (8 * fo) / 4;
+  const puti = (a: Int32Array) => { const p = 4 * io; I.set(a, io); io += a.length; return p; };
+  desc[11] = 4 * io; io += nt;
+  P.cols.forEach((C, ax) => {
+    const o = 16 + 9 * ax;
+    desc[o] = C.a1; desc[o + 1] = C.a2; desc[o + 2] = C.n1; desc[o + 3] = C.n2; desc[o + 4] = C.o1; desc[o + 5] = C.o2; desc[o + 6] = C.s;
+    desc[o + 7] = puti(C.idx); desc[o + 8] = puti(C.start);
+  });
+  desc.set(P.g3.n, 43); desc.set(P.g3.o, 46); desc[49] = P.g3.s;
+  desc[50] = puti(P.g3.idx); desc[51] = puti(P.g3.start); desc[52] = P.ecos;
+  laid.set(b, { gen, desc: at });
+  return at;
+}
+
+/** quad.ts boxState of [lo, hi] against a mesh body; null when there is no kernel here. */
+export function cellState(b: import("./body").MeshBody, lo: ArrayLike<number>, hi: ArrayLike<number>): number | null {
+  let k = kernel();
+  if (!k) return null;
+  const desc = bodyDesc(k, b);
+  if (!desc) return null;
+  k = inst!;
+  const at = k.room(64);
+  if (!at) return null;
+  const F = new Float64Array(k.memory.buffer, at, 6);
+  F[0] = lo[0]; F[1] = lo[1]; F[2] = lo[2]; F[3] = hi[0]; F[4] = hi[1]; F[5] = hi[2];
+  return k.bstate(desc, at);
+}
+
+/**
+ * quad.ts volumePoints of [lo, hi] for a mesh body (state −2 = not given): the points (x, y, z, w) as a fresh array,
+ * or null when there is no kernel here (the caller runs its own).
+ */
+export function cellPoints(b: import("./body").MeshBody, lo: ArrayLike<number>, hi: ArrayLike<number>, q: number, depth: number, state: number, extra: number, rich: number, rule: Rule): { a: Float64Array; n: number } | null {
+  if (q > GAUSS_MAX || rich > GAUSS_MAX) return null;
+  let k = kernel();
+  if (!k) return null;
+  let desc = 0, g = 0;
+  for (let tries = 0; tries < 2 && !(desc && g && gaussGen === gen && laid.get(b)?.gen === gen); tries++) {
+    g = gaussTable(k, rule);
+    desc = bodyDesc(k, b);
+    k = inst!;
+  }
+  if (!desc || !g || gaussGen !== gen) return null;
+  for (;;) {
+    const at = k.room(64 + 32 * outCap);
+    if (!at) return null;
+    const F = new Float64Array(k.memory.buffer);
+    const o = at / 8;
+    F[o] = lo[0]; F[o + 1] = lo[1]; F[o + 2] = lo[2]; F[o + 3] = hi[0]; F[o + 4] = hi[1]; F[o + 5] = hi[2];
+    const n = k.vpts(desc, g, at, q, depth, state, extra, rich, at + 64, outCap);
+    if (n > outCap) { outCap = Math.max(2 * outCap, n); continue; }
+    calls++;
+    return { a: new Float64Array(k.memory.buffer, at + 64, 4 * n).slice(), n };
+  }
+}
+
+/** MeshBody.inside for n points (x, y, z from `pts`): into `res` (1 inside). False when there is no kernel here. */
+export function insideBlock(b: import("./body").MeshBody, pts: ArrayLike<number>, n: number, res: Uint8Array): boolean {
+  let k = kernel();
+  if (!k) return false;
+  const desc = bodyDesc(k, b);
+  if (!desc) return false;
+  k = inst!;
+  const at = k.room(24 * n + n + 8);
+  if (!at) return false;
+  const F = new Float64Array(k.memory.buffer, at, 3 * n);
+  for (let i = 0; i < 3 * n; i++) F[i] = pts[i];
+  k.binside(desc, at, n, at + 24 * n);
+  res.set(new Uint8Array(k.memory.buffer, at + 24 * n, n));
   return true;
 }

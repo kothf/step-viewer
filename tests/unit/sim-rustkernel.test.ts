@@ -109,3 +109,37 @@ test("the Rust moment sums equal the TypeScript ones, bit for bit, for points in
   }
   setSimKernel(true);
 });
+
+test("cells are cut the same in the Rust kernel as in TypeScript, bit for bit", async () => {
+  const { MeshBody, insideOf } = await import("../../src/sim/body");
+  const { volumePoints, boxState, Points } = await import("../../src/sim/quad");
+  const { sphereTris, boxTris } = await import("../../src/flow/cases");
+  // a sphere (curved, many triangles) and a long thin plate (its inside test runs across the thickness)
+  const shapes = [sphereTris(10, 5), boxTris([0, 0, 0], [80, 30, 1.5])];
+  for (const T of shapes) {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < T.length; i++) { lo[i % 3] = Math.min(lo[i % 3], T[i]); hi[i % 3] = Math.max(hi[i % 3], T[i]); }
+    const cut = (on: boolean) => {
+      setSimKernel(on);
+      const ins = insideOf(new MeshBody(T)), res: number[][] = [];
+      const n = 5, h = [0, 1, 2].map(a => (hi[a] - lo[a]) / n * 1.02);
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) {
+        const clo = [lo[0] - 0.01 + i * h[0], lo[1] - 0.01 + j * h[1], lo[2] - 0.01 + k * h[2]], chi = clo.map((v, a) => v + h[a]);
+        const s = boxState(clo, chi, ins);
+        res.push([s]);
+        if (s === 0) continue;
+        for (const [q, depth] of [[3, 2], [5, 0], [4, 3]]) {
+          const P = volumePoints(clo, chi, q, ins, s === -1 ? depth : 0, new Points(), s, 3, 5);
+          res.push(Array.from(P.a.subarray(0, 4 * P.n)));
+        }
+      }
+      setSimKernel(true);
+      return res;
+    };
+    const before = simKernelCalls(), a = cut(true);
+    assert.ok(simKernelCalls() > before, "the kernel cut the cells");
+    const b = cut(false);
+    assert.equal(a.length, b.length);
+    for (let i = 0; i < a.length; i++) assert.deepEqual(a[i], b[i], `entry ${i}`);
+  }
+});
