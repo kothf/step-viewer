@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.860.0] - 2026-12-06
+
+### Changed
+
+- Sketch dimensions: a new dimension's value sits centred on its dimension line between the arrows, wherever the cursor is along the line when you place it (the cursor still sets which side and how far out the line runs). When the arrows are outside a short dimension, the value sits just past the arrow on the cursor's side. A value you drag along the line stays where you drop it, and the dimension line now runs on to it, so a value outside the extension lines no longer floats away from its arrows; dragged back near its place it snaps to the middle again.
+
 ## [1.859.0] - 2026-12-06
 
 ### Changed
@@ -5945,7 +5951,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.859.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.860.0...HEAD
+[1.860.0]: https://github.com/kothf/step-viewer/compare/v1.859.0...v1.860.0
 [1.859.0]: https://github.com/kothf/step-viewer/compare/v1.858.0...v1.859.0
 [1.858.0]: https://github.com/kothf/step-viewer/compare/v1.857.0...v1.858.0
 [1.857.0]: https://github.com/kothf/step-viewer/compare/v1.856.0...v1.857.0
