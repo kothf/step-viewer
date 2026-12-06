@@ -6,8 +6,7 @@ import { setNative } from "../sim/nativechol";
 import { pipeProblem } from "./cases";
 import { solveFlow } from "./solve";
 import { modelRegionAny, nativeFlows, solveFlowAny } from "./native";
-import { airSeeds, wetTriangles } from "./region";
-import { MeshBody } from "../sim/body";
+import { airSeeds, solidOf, wetTriangles } from "./region";
 import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
@@ -16,7 +15,7 @@ import { runTunnel, type TunnelInput, type TunnelResult } from "./tunnel";
 import { fieldOf, filmValues, modelBox, planeSlice, streamlines, surfaceValues, turnIn, turnOut, type FlowField, type FlowSolution } from "./plots";
 
 /** The fluid region of a model (triangles and box in mm) closed by lids; `h` = root cell size in m. */
-export interface RegionRequest { id: number; type: "region"; tris: Float64Array; lo: number[]; hi: number[]; lids: LidLoop[]; h: number; /** Points in the air of a closed enclosure (mm; with the way into the air: 6 numbers). */ seeds?: number[][]; /** A click in a closed enclosure (mm: the point, then the view direction): the worker finds the air it means (`airSeeds`). */ click?: number[] }
+export interface RegionRequest { id: number; type: "region"; tris: Float64Array; lo: number[]; hi: number[]; lids: LidLoop[]; h: number; /** Each body's own triangles when there are several (an assembly): solid = inside any. */ parts?: Float64Array[]; /** Points in the air of a closed enclosure (mm; with the way into the air: 6 numbers). */ seeds?: number[][]; /** A click in a closed enclosure (mm: the point, then the view direction): the worker finds the air it means (`airSeeds`). */ click?: number[] }
 /**
  * `volume` m³, `lidArea` m² per lid, `leak` = points (mm) from a lid to the outside when the region is not closed,
  * `cells` = 5 numbers per fluid cell (centre mm, size mm, fluid share), for drawing the region.
@@ -118,9 +117,9 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
         // smaller (1.5 times, up to 3 times) while the air leaks, since a wall thinner than a cell lets it through
         const size = Math.hypot(r.hi[0] - r.lo[0], r.hi[1] - r.lo[1], r.hi[2] - r.lo[2]);
         let first: ReturnType<typeof modelRegionAny> | null = null, firstSeed: number[] | undefined;
-        find: for (const s of airSeeds(new MeshBody(r.tris), r.click.slice(0, 3), r.click.slice(3, 6), size)) {
+        find: for (const s of airSeeds(solidOf(r.tris, r.parts), r.click.slice(0, 3), r.click.slice(3, 6), size)) {
           for (let k = 0, hk = r.h; k < 4; k++, hk /= 1.5) {
-            const gk = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: hk, wallLevel: 1, k: 6, seeds: [s] });
+            const gk = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: hk, wallLevel: 1, k: 6, seeds: [s], parts: r.parts });
             if (!first) { first = gk; firstSeed = s; }
             if (!(gk.volume > 0)) break;
             if (!gk.leak) { g = gk; seed = s; h = hk; break find; }
@@ -128,12 +127,12 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
         }
         if (!g) { g = first; seed = firstSeed; }
       }
-      if (!g) g = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6, seeds: r.seeds });
+      if (!g) g = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6, seeds: r.seeds, parts: r.parts });
       const m = g.mesh;
       const cells = new Float32Array(m.nc * 5);
       for (let c = 0; c < m.nc; c++) { cells[5 * c] = m.cx[3 * c] * 1e3; cells[5 * c + 1] = m.cx[3 * c + 1] * 1e3; cells[5 * c + 2] = m.cx[3 * c + 2] * 1e3; cells[5 * c + 3] = m.cs[3 * c] * 1e3; cells[5 * c + 4] = m.share[c]; }
       const leak = g.leak ? Float32Array.from(g.leak, v => v * 1e3) : null;
-      const wet = wetTriangles(m, r.tris, h);
+      const wet = wetTriangles(m, r.tris, h, r.parts);
       (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, region: { volume: g.volume, lidArea: g.lidArea, leak, pockets: g.pockets, pocketVolume: g.pocketVolume, alone: g.alone, n: m.nc, h, cells, wet, ms: performance.now() - t0, ...(seed ? { seed } : {}) } } satisfies RegionReply, [cells.buffer, wet.buffer]);
       return;
     }

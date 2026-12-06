@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.869.0] - 2026-12-06
+
+### Added
+
+- Flow analysis over assemblies: the air inside a case around a board (internal flow, fans, vents, From a thermal study) now works with an assembly open, each component tested on its own whether a point is inside it. In the desktop app the cells of an assembly's flow are still built in the page (the native grid builder takes single parts).
+- Thermal results: the summary card names a component that makes no heat and touches no other part (a case around a board stays at the surroundings' temperature) and says how to see inside it; the legend says when the hottest point lies inside a part, above the top of the colour scale, which shows the surface.
+
+### Fixed
+
+- Flow: a wall thinner than the grid's cells (a 2 mm sheet-metal case checked with 36 mm cells) let the air through, so the region inside a case was never closed and Solve stayed off. Cells holding such a wall are now split further, and a cell that still holds air of both sides is left out. The inside of a 264 × 184 × 149 mm case with 2 mm walls now reads 6.79 L of 6.79 L at every cell size tried.
+- Thermal: a heatsink with dense fins in still air read about three times too cool. Each fin was cooled as a lone plate in open air, and each fin face radiated as if it saw open surroundings. Natural convection on an upright face now takes the gap across to the face in front of it (parallel-plate channel correlation for air), and radiation counts only the share that leaves the face's own body. A comb of 20 fins 2 mm apart now reads a rise of 47 K, where a hand estimate gives 39 K and the old treatment gave 15 K.
+- Flow: a fan blowing into a model against an outlet at 0 Pa ran away in the first iterations (the solver's hold on every cell took its speed from the openings' pressures, and the fan's rise was not counted, so it held nothing). The fan's rise at standstill now counts, and the fan's cells are held by the curve's mean slope while the flow is far off its operating point.
+- Flow: thin gaps of air (0.4 mm under a part standing on a board) split by the thin-wall cells left rows of cells holding a few per cent of air, and the solve ran away even at a fixed inflow. Such cells finer than the wall level are now left out under a fifth full. A board with a finned heatsink in a case with an 80 mm fan now settles at 25 m³/h and 10.8 Pa.
+
 ## [1.868.0] - 2026-12-06
 
 ### Changed
@@ -6001,7 +6015,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.868.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.869.0...HEAD
+[1.869.0]: https://github.com/kothf/step-viewer/compare/v1.868.0...v1.869.0
 [1.868.0]: https://github.com/kothf/step-viewer/compare/v1.867.0...v1.868.0
 [1.867.0]: https://github.com/kothf/step-viewer/compare/v1.866.0...v1.867.0
 [1.866.0]: https://github.com/kothf/step-viewer/compare/v1.865.0...v1.866.0

@@ -41,7 +41,7 @@ export interface ThermalSink {
    * (the enclosure). `down` = gravity's direction (unit); `lv`/`lh` = per triangle of `tris`, the face's height
    * along gravity and its area / perimeter, mm.
    */
-  natural?: { factor: number; down: ArrayLike<number>; lv: ArrayLike<number>; lh: ArrayLike<number> };
+  natural?: { factor: number; down: ArrayLike<number>; lv: ArrayLike<number>; lh: ArrayLike<number>; gap?: ArrayLike<number> };
   /** Forced air (FR-TBC-005): the film coefficient of each triangle of `tris`, W/(mm²·K) (`forcedH` of its face);
    * `amb` = the air temperature at each triangle, °C, in place of `ambient` (a film taken from a flow study, FR-FCPL-001). */
   forced?: { h: ArrayLike<number>; amb?: ArrayLike<number> };
@@ -69,12 +69,21 @@ export function forcedH(speed: number, len: number): number {
  * perimeter) and with the hot side down (0.59). `up` = the normal's part along up (against gravity); a face cooler
  * than the air behaves like a hot one turned over.
  */
-export function naturalH(up: number, dt: number, lv: number, lh: number): number {
+export function naturalH(up: number, dt: number, lv: number, lh: number, gap = 0): number {
   const d = Math.max(Math.abs(dt), 0.05), u = dt >= 0 ? up : -up;
   // (no array here: this runs for every surface point of every step)
-  const C = u > Math.SQRT1_2 ? 1.32 : u < -Math.SQRT1_2 ? 0.59 : 1.42, L = u > Math.SQRT1_2 || u < -Math.SQRT1_2 ? lh : lv;
-  return 1e-6 * C * Math.sqrt(Math.sqrt(d / (Math.max(L, 1) * 1e-3)));
+  const side = u <= Math.SQRT1_2 && u >= -Math.SQRT1_2;
+  const C = u > Math.SQRT1_2 ? 1.32 : u < -Math.SQRT1_2 ? 0.59 : 1.42, L = side ? lv : lh;
+  const h = 1e-6 * C * Math.sqrt(Math.sqrt(d / (Math.max(L, 1) * 1e-3)));
+  if (!(side && gap > 0)) return h;
+  // an upright face across a narrow gap from another (fins): the air between rises slower (Bar-Cohen & Rohsenow,
+  // parallel plates): Nu_s = (576/El² + 2.873/√El)^−½, El = gβΔT s⁴/(ναL); relative to the lone plate that is
+  // (1 + 200.5 El^−1.5)^−½, which goes to 1 for a wide gap
+  const s2 = gap * gap, el = CHANNEL_EL * d * (s2 * s2) / Math.max(L, 1);
+  return h / Math.sqrt(1 + 200.5 / (el * Math.sqrt(el)));
 }
+/** gβ/(να) of air at about 300 K, per K, with lengths in mm (s⁴ / L): 9.81 / 300 / (1.6e-5 · 2.25e-5) × 1e-9. */
+const CHANNEL_EL = 9.81 / 300 / (1.6e-5 * 2.25e-5) * 1e-9;
 
 export interface ThermalSource {
   /** Faces the heat enters through; none = spread over the whole body's volume. */
@@ -1285,7 +1294,7 @@ function filmTerms(c: Ctx, A: BlockMatrix | null, f: Float64Array, L: Float64Arr
  */
 function naturalTerms(c: Ctx, A: BlockMatrix, f: Float64Array, L: Float64Array, s: ThermalSink, lens: Float64Array, x: Float64Array | null) {
   const nat = s.natural!;
-  surfaceTerms(c, A, f, L, lens, 2, [2, 0, s.ambient ?? 0, 0, x ? 1 : 0, nat.factor, nat.down[0], nat.down[1], nat.down[2]], x);
+  surfaceTerms(c, A, f, L, lens, 3, [2, 0, s.ambient ?? 0, 0, x ? 1 : 0, nat.factor, nat.down[0], nat.down[1], nat.down[2]], x);
 }
 
 /**
@@ -1330,7 +1339,7 @@ function filmCell(S: Float64Array, nb: number, mat: boolean, L: ArrayLike<number
       let t0 = amb + 10;
       if (hasX) { t0 = 0; for (let a = 0; a < nb; a++) t0 += v[vo + a] * x![fo + a]; }
       const up = -(L[o + 5] * par[6] + L[o + 6] * par[7] + L[o + 7] * par[8]);
-      const h = par[5] * naturalH(up, t0 - amb, per![2 * i], per![2 * i + 1]);
+      const h = par[5] * naturalH(up, t0 - amb, per![3 * i], per![3 * i + 1], per![3 * i + 2]);
       hh = hasX ? 1.25 * h : h;
       rhs = hasX ? hh * t0 - h * (t0 - amb) : h * amb;
     } else {
@@ -1447,9 +1456,10 @@ function filmValues(c: Ctx, L: Float64Array): { vals: Float64Array; where: Int32
   return { vals: P.vals, where: P.where };
 }
 
-/** The points of a natural convection sink, located face by face so each keeps its face's sizes (2 numbers per point). */
+/** The points of a natural convection sink, located face by face so each keeps its face's sizes and gap (3 numbers per point). */
 function naturalPoints(c: Ctx, s: ThermalSink, q: number): { L: Float64Array; lens: Float64Array } {
-  return groupedPoints(c, s, q, [s.natural!.lv, s.natural!.lh]);
+  const nat = s.natural!;
+  return groupedPoints(c, s, q, [nat.lv, nat.lh, nat.gap ?? new Float64Array(nat.lv.length)]);
 }
 
 /** The points of `s`, located in groups of triangles sharing the values `per` gives them, which each point keeps (one number per array). */
@@ -1657,7 +1667,7 @@ function flowCell(S: Float64Array, so: number, L: ArrayLike<number>, order: Arra
     if (emis) { const T2 = (t + KELVIN) * (t + KELVIN); rad += w * emis * SIGMA * (T2 * T2 - amb4); }
     if (kind === 2) {
       const up = -(L[o + 5] * par[5] + L[o + 6] * par[6] + L[o + 7] * par[7]);
-      const h = par[4] * naturalH(up, t - amb, per![2 * i], per![2 * i + 1]);
+      const h = par[4] * naturalH(up, t - amb, per![3 * i], per![3 * i + 1], per![3 * i + 2]);
       hs += w * h;
       conv += w * h * (t - amb);
     } else if (kind === 1) { const h = per![i]; hs += w * h; conv += w * h * (t - amb); }
@@ -1685,7 +1695,7 @@ function planFlow(c: Ctx, s: ThermalSink, L: Float64Array, x: Float64Array, lens
   if (!P || !P.vals || P.c.grid !== c.grid || P.c.off !== c.off) return null;
   const kind = nat && lens ? 2 : forced ? (s.forced!.amb ? 3 : 1) : 0;
   // the plan holds the per-point numbers of the terms it was made for: the same ones here, or none are needed
-  if (kind && (!P.per || P.per.length !== (kind === 1 ? 1 : 2) * (L.length / 8))) return null;
+  if (kind && (!P.per || P.per.length !== (kind === 1 ? 1 : kind === 2 ? 3 : 2) * (L.length / 8))) return null;
   const { task, out } = P;
   for (let t = 0; t < P.n; t++) if (task[TFILM * t + 10] < 0) return null;
   const par = Float64Array.of(s.ambient ?? 0, s.emissivity ?? 0, s.h ?? 0, kind, nat?.factor ?? 0, nat?.down[0] ?? 0, nat?.down[1] ?? 0, nat?.down[2] ?? 0);
@@ -1739,8 +1749,8 @@ function flowOf(c: Ctx, s: ThermalSink, L: Float64Array, x: Float64Array, lens?:
     if (s.temp !== undefined) out += w * (-dn + 2 * gam[e] * (t - s.temp));
     if (s.temp === undefined && s.emissivity) { const T2 = (t + KELVIN) * (t + KELVIN); rad = w * s.emissivity * SIGMA * (T2 * T2 - amb4); out += rad; }
     if (s.temp === undefined && nat && lens) {
-      const o2 = o / 4, up = -(L[o + 5] * nat.down[0] + L[o + 6] * nat.down[1] + L[o + 7] * nat.down[2]);
-      const h = nat.factor * naturalH(up, t - amb, lens[o2], lens[o2 + 1]);
+      const o3 = 3 * (o / 8), up = -(L[o + 5] * nat.down[0] + L[o + 6] * nat.down[1] + L[o + 7] * nat.down[2]);
+      const h = nat.factor * naturalH(up, t - amb, lens[o3], lens[o3 + 1], lens[o3 + 2]);
       hs += w * h;
       out += w * h * (t - amb);
     } else if (forced) { const i = o / 8, h = forced[fs * i]; hs += w * h; out += w * h * (t - (fs === 2 ? forced[2 * i + 1] : amb)); }

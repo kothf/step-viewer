@@ -94,6 +94,30 @@ const DESIGNS: Design[] = [
     ],
     extra: [{ name: "HS1", box: [12, 51.3, 1.6, 38, 63, 40], fins: { n: 6, t: 1.6, base: 3 } }],
   },
+  {
+    // Three TO-220 on one dense-fin heatsink (34 fins 1 mm thick, 2 mm gaps) beyond the board's back edge, fins standing up:
+    // the B+ regulator, the heater regulator and a bias MOSFET of a tube amp's supply (tests/human/finsink.mjs).
+    key: "reg-fins", title: "Tube amp supply: three TO-220 on a dense-fin heatsink", board: [0, 0, 0, 120, 71.3, 1.6], ambient: 30, enclosure: "open", orientation: "horizontal-up",
+    stack: { layers: 2, copper_um: 35, coverage: 0.5, emissivity: 0.9 },
+    materials: {
+      si: { name: "Silicon", k_WmK: 148, cp_JkgK: 700, density_kgm3: 2330, emissivity: 0.7 },
+      cu: { name: "Copper, tinned", k_WmK: 390, cp_JkgK: 385, density_kgm3: 8900, emissivity: 0.1 },
+      al: { name: "Aluminium, black anodised", k_WmK: 200, cp_JkgK: 900, density_kgm3: 2700, emissivity: 0.85 },
+    },
+    parts: [
+      ...([["U1", "LM317HV", 20, 8, 1.2], ["U2", "LM1084-ADJ", 50, 6, 1.5], ["Q1", "IRF840", 80, 10, 1]] as [string, string, number, number, number][]).map(([des, part, x, p, rjc], i) => P(i + 1, des, part, [
+        { name: `${des} tab`, box: [x, 70, 4, x + 10, 71.3, 19] },
+        { name: `${des} case`, box: [x, 66.5, 4, x + 10, 70, 13], pocket: [x + 3.5, 69.6, 7, x + 6.5, 70, 10] },
+        { name: `${des} die`, box: [x + 3.5, 69.6, 7, x + 6.5, 70, 10] },
+      ] as Body[], { p, pb: 0.3, ps: +(p * 0.9).toFixed(2), path: "heatsink", t: 95, kind: "junction", limit: 125, mount: "ra-on-heatsink", rjc, material: "Nylon PA66-GF30", bodyMats: { [`${des} die`]: "si", [`${des} tab`]: "cu" }, heat: [`${des} die`] })),
+      P(4, "D1", "UF5408", box("D1", 20, 25, 9.5, 5.3, 5.3, 2), { p: 0.9, pb: 0.5, t: 90, kind: "junction", limit: 150, mount: "lying", rjc: 15 }),
+      P(5, "D2", "UF5408", box("D2", 20, 35, 9.5, 5.3, 5.3, 2), { p: 0.9, pb: 0.5, t: 90, kind: "junction", limit: 150, mount: "lying", rjc: 15 }),
+      P(6, "C1", "220u 450V", can("C1", 60, 30, 30, 45), { p: 0.4, t: 55, limit: 105, life: 8000 }),
+      P(7, "C2", "4700u 25V", can("C2", 100, 30, 18, 36), { p: 0.5, t: 55, limit: 105, life: 6000 }),
+      P(8, "R1", "1k 3W", box("R1", 85, 55, 16, 5, 5, 2), { p: 1.2, pb: 0.6, t: 110, kind: "body", limit: 155, mount: "lying" }),
+    ],
+    extra: [{ name: "HS1", box: [10, 71.3, 0, 110, 100, 40], fins: { n: 34, t: 1, base: 4 } }],
+  },
 ];
 
 const oc = await occ();
@@ -175,7 +199,8 @@ const csvOf = (d: Design) => [HEAD, ...[...d.parts].sort((a, b) => b.p - a.p).ma
 })].join("\n") + "\n";
 const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), c => c.charCodeAt(0));
 
-for (const d of DESIGNS) {
+const only = process.env.ONLY?.split(",");
+for (const d of DESIGNS.filter(d => !only || only.includes(d.key))) {
   const k = new Kernel(oc), bodies: { name: string; body: Body }[] = [{ name: "Board", body: { name: "Board", box: d.board } }];
   for (const p of d.parts) for (const b of p.bodies) bodies.push({ name: b.name, body: b });
   for (const b of d.extra ?? []) bodies.push({ name: b.name, body: b });

@@ -21,6 +21,8 @@ export interface SummaryInput {
   limited?: number;
   /** Electrolytic lives (h) of a board's parts. */
   lives?: { name: string; h: number }[];
+  /** Components that make no heat and touch no other: they stay at the surroundings' temperature (a case around a board). */
+  apart?: string[];
 }
 
 export interface ThermalSummary {
@@ -33,13 +35,16 @@ export interface ThermalSummary {
   over: number | null;
   /** The shortest electrolytic life, when a board's package gives lives. */
   life: { name: string; h: number } | null;
+  /** Components that take no heat (see `SummaryInput.apart`); left out of the coolest. */
+  apart: string[];
 }
 
 export function thermalSummary(s: SummaryInput): ThermalSummary {
   const comps = s.comps && s.comps.length > 1 ? s.comps : null;
   let hot = { name: s.part, t: s.max }, cold = { name: s.part, t: s.min };
   if (comps) {
-    const h = comps.reduce((a, c) => (c.max > a.max ? c : a)), c = comps.reduce((a, x) => (x.min < a.min ? x : a));
+    const joined = comps.filter(x => !s.apart?.includes(x.name)), pool = joined.length ? joined : comps;
+    const h = comps.reduce((a, c) => (c.max > a.max ? c : a)), c = pool.reduce((a, x) => (x.min < a.min ? x : a));
     hot = { name: h.name, t: h.max };
     cold = { name: c.name, t: c.min };
   }
@@ -51,5 +56,5 @@ export function thermalSummary(s: SummaryInput): ThermalSummary {
   const errs = s.errors ?? [], last = errs.at(-1), before = errs.length > 1 ? errs[errs.length - 2] : null;
   const error = last != null ? { v: last, bound: false } : before != null ? { v: before, bound: true } : null;
   const life = s.lives?.length ? s.lives.reduce((a, x) => (x.h < a.h ? x : a)) : null;
-  return { hot, cold, balance, error, over: s.limited ? s.over ?? 0 : null, life };
+  return { hot, cold, balance, error, over: s.limited ? s.over ?? 0 : null, life, apart: comps ? s.apart ?? [] : [] };
 }

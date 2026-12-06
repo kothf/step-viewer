@@ -283,7 +283,7 @@ export function readRegion(bytes: Uint8Array): FlowRegion {
   return { mesh, volume: h.volume, lidArea: h.lidArea, lidCentre: h.lidCentre, leak, pockets: h.pockets, pocketVolume: h.pocketVolume, alone: h.alone, porous };
 }
 
-export interface RegionAnyOptions { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[] }
+export interface RegionAnyOptions { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[]; /** Each body's triangles (an assembly): built in the page, which splits cells for thin walls. */ parts?: readonly Float64Array[]; thin?: number }
 let regions = 0;
 /** Grids made by the desktop app in this thread. */
 export function nativeRegions() { return regions; }
@@ -293,7 +293,8 @@ export function nativeRegions() { return regions; }
  * (src-tauri/flow/src/mesh.rs is the same steps in the same order). A refusal the app names E-FL-NATIVE is made here.
  */
 export function modelRegionAny(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: RegionAnyOptions = {}): FlowRegion {
-  if (!nativeOn()) return modelRegion(tris, lo, hi, lids, opt);
+  // assemblies (thin case walls, bodies that touch) and thin-wall splitting are not in the desktop grid builder yet
+  if (!nativeOn() || (opt.parts?.length ?? 0) > 1 || opt.thin) return modelRegion(tris, lo, hi, lids, opt);
   const h = regionCell(lo, hi, lids, opt);
   const x = request("POST", "/native/flow/mesh", true);
   x.send(new Blob(regionParts(tris, lo, hi, lids, h, opt) as BlobPart[]));
