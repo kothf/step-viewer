@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.870.0] - 2026-12-06
+
+### Added
+
+- Desktop app: big flow models. The grid of an internal flow is now made and kept by the desktop app, and the page gets only what it draws and plots from (cell centres, sizes and shares; the faces stay in the app). Results come back in 8 MB pieces with the plot gradients as 32-bit numbers, so a 1 million cell result reaches the page in about 4 s instead of 88 s. The cell limit follows the machine's memory (40 % of it at about 3 KB per cell: about 2 million cells on a 16 GB machine; the browser keeps 400,000). Measured in the desktop app on 4 cores, laminar pipe, 100 iterations: 0.5 million cells 64 s, 1.4 million 3.2 min (app 2.6 GB, page 2.9 GB), 4 million 12 min (app 6.7 GB, page 4.9 GB).
+- Flow grids: lines of sample points along each axis are tested against the model with a body that casts along that axis, so cut cells take one sorted list of crossings per line. A 4 million cell grid takes 55 s instead of 91 s in the desktop app; the page's grid builder does the same, and both still give the same grid bit for bit.
+
+### Limits
+
+- The desktop app holds the grid only for single parts without rotating bodies; assemblies (thin case walls are split in the page) and rotors keep their grid in the page, as do wind tunnel runs. The page itself still holds the cell centres, so past about 5 million cells the page's memory is the limit.
+
 ## [1.869.0] - 2026-12-06
 
 ### Added
@@ -6015,7 +6026,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.869.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.870.0...HEAD
+[1.870.0]: https://github.com/kothf/step-viewer/compare/v1.869.0...v1.870.0
 [1.869.0]: https://github.com/kothf/step-viewer/compare/v1.868.0...v1.869.0
 [1.868.0]: https://github.com/kothf/step-viewer/compare/v1.867.0...v1.868.0
 [1.867.0]: https://github.com/kothf/step-viewer/compare/v1.866.0...v1.867.0
