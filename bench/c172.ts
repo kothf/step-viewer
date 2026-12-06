@@ -56,7 +56,8 @@ export function sectionEqEnts(code: string, c: number, x0: number, y0: number, i
 const sketch = (id: string, name: string, plane: SketchFeature["plane"], ents: SkEnt[]): SketchFeature => ({ id, type: "sketch", name, plane, rels: [], dims: [], ents });
 const plane = (id: string, base: "XY" | "XZ", off: number): Feature => ({ id, type: "plane", name: id, base: { std: base }, mode: "offset", offset: { v: off } });
 
-export function c172Doc(o: { tailInc?: number; eqn?: boolean } = {}): PartDoc {
+export function c172Doc(o: { tailInc?: number; eqn?: boolean; parts?: string[]; z0?: number } = {}): PartDoc {
+  const has = (k: string) => !o.parts || o.parts.includes(k);
   const sec = o.eqn ? (code: string, c: number, x: number, y: number, i: number) => sectionEqEnts(code, c, x, y, i) : (code: string, c: number, x: number, y: number, i: number) => sectionEnts(code, c, x, y, i);
   const f: Feature[] = [];
   // fuselage: radius along X (XZ sketch: x = X, y = Z), revolved about the X axis
@@ -65,7 +66,7 @@ export function c172Doc(o: { tailInc?: number; eqn?: boolean } = {}): PartDoc {
   fe.push({ id: "qe", t: "point", x: 7900, y: 0 }, { id: "body", t: "spline", pts: prof.map((_, i) => `q${i}`) }, { id: "end", t: "line", a: `q${prof.length - 1}`, b: "qe" }, { id: "ax", t: "line", a: "qe", b: "q0" });
   f.push(sketch("sf", "Fuselage", { std: "XZ" }, fe), { id: "fus", type: "revolve", name: "Fuselage", sketch: "sf", op: "boss", axis: "ax", angle: { v: 360 } } as Feature);
   // wing: sections at the tips (y ±5500) and where the taper starts (y ±2500); XZ-offset planes have y = −offset
-  const dih = Math.tan(R(1.73)), z0 = 560, x0 = 1650;
+  const dih = Math.tan(R(1.73)), z0 = o.z0 ?? 285, x0 = 1650;
   const st = [[5500, 1130, x0 + 250, -1.5], [2500, 1630, x0, 1.5], [-2500, 1630, x0, 1.5], [-5500, 1130, x0 + 250, -1.5]] as const;
   const wp: string[] = [];
   st.forEach(([off, c, x, inc], i) => {
@@ -87,5 +88,10 @@ export function c172Doc(o: { tailInc?: number; eqn?: boolean } = {}): PartDoc {
     fp.push(`vs${i}`);
   });
   f.push({ id: "fin", type: "loft", name: "Fin", op: "boss", profiles: fp, ruled: true } as Feature);
-  return { schema: 1, kind: "part", id: "c172", name: "Cessna 172", units: { length: "mm", decimals: 1 }, props: {}, features: f, rollback: null } as PartDoc;
+  const keep = new Set<string>();
+  if (has("fus")) ["sf", "fus"].forEach(k => keep.add(k));
+  if (has("wing")) f.filter(x => /^w(pl|s)\d|^wing$/.test(x.id)).forEach(x => keep.add(x.id));
+  if (has("tail")) f.filter(x => /^(h|v)(pl|s)\d|^htail$|^fin$/.test(x.id)).forEach(x => keep.add(x.id));
+  const ff = f.filter(x => keep.has(x.id));
+  return { schema: 1, kind: "part", id: "c172", name: "Cessna 172", units: { length: "mm", decimals: 1 }, props: {}, features: ff, rollback: null } as PartDoc;
 }

@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.862.0] - 2026-12-06
+
+### Fixed
+
+- Wind tunnel: a wind at an angle of attack or side-slip is now solved by turning the model in a tunnel whose wind runs along its axis, instead of tilting the wind across the tunnel's faces. The tilted wind settled about ten times slower, and after the usual iterations a wing's lift read about a quarter low: a wing at 4° gave CL 0.42 where it settles at 0.62. Forces, moments, forces per body, cuts, streamlines, particle paths and colours on the model are all still given in the model's own axes. A simplified Cessna 172 (half model, grid level 6 with finer cells at the surface) now gives a lift slope of 5.2 per radian against the published 4.6 to 5.1.
+
 ## [1.861.0] - 2026-12-06
 
 ### Changed
@@ -5957,7 +5963,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.861.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.862.0...HEAD
+[1.862.0]: https://github.com/kothf/step-viewer/compare/v1.861.0...v1.862.0
 [1.861.0]: https://github.com/kothf/step-viewer/compare/v1.860.0...v1.861.0
 [1.860.0]: https://github.com/kothf/step-viewer/compare/v1.859.0...v1.860.0
 [1.859.0]: https://github.com/kothf/step-viewer/compare/v1.858.0...v1.859.0

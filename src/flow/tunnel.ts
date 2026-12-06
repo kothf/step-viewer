@@ -417,9 +417,62 @@ export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" 
  * Blows the wind over the model. `on` is called at each stage and iteration (false stops the solve), `keep` gets
  * the fields for the plots. Throws `E-FL-NOFLUID` when no air is left around the model, `E-FL-SYMMETRY` for a symmetry plane that does not fit the set-up.
  */
+/**
+ * Rotation (row-major, model → solver axes) that turns the model so the wind's own axes land on the unturned wind,
+ * up and up × wind, and the point it turns about (mm): the middle of the model's box, on the symmetry plane.
+ */
+export function windTurn(inp: TunnelInput): { r: number[]; c: [number, number, number] } {
+  const { wind, lift, side } = windAxes(inp), w0 = unitOf(inp.wind), u0 = unitOf(inp.up), s0 = cross(u0, w0), r: number[] = [];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r.push(w0[i] * wind[j] + u0[i] * lift[j] + s0[i] * side[j]);
+  const c = [0, 1, 2].map(a => 0.5 * (inp.lo[a] + inp.hi[a])) as [number, number, number];
+  if (inp.symmetry) c[inp.symmetry.axis] = inp.symmetry.at;
+  return { r, c };
+}
+
+/**
+ * The air on the model in a tunnel. A wind at an angle is solved by turning the model the other way in a tunnel
+ * whose wind runs along its axis (one inlet, one outlet): with the wind tilted across the box's faces the flow
+ * settled about ten times slower and a wing's lift read a quarter low after the usual iterations. Forces, moments
+ * and every plot come back in model axes.
+ */
 export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void = () => {}, keep?: (s: FlowSolution) => void): TunnelResult {
-  const t0 = performance.now(), mm = 1e-3;
   if (angleProblem(inp)) throw new Error("E-FL-ANGLE");
+  const { attack, slip } = anglesOf(inp);
+  if (!attack && !slip) return solveTunnel(inp, on, keep);
+  if (symmetryProblem(inp, inp.lo, inp.hi)) throw new Error("E-FL-SYMMETRY");
+  const { r, c } = windTurn(inp);
+  const fwd = (v: readonly number[]): [number, number, number] => [0, 1, 2].map(i => r[3 * i] * v[0] + r[3 * i + 1] * v[1] + r[3 * i + 2] * v[2]) as [number, number, number];
+  const back = (v: readonly number[]): [number, number, number] => [0, 1, 2].map(j => r[j] * v[0] + r[3 + j] * v[1] + r[6 + j] * v[2]) as [number, number, number];
+  const turn = (t: Float64Array): Float64Array => {
+    const o = new Float64Array(t.length);
+    for (let i = 0; i < t.length; i += 3) { const q = fwd([t[i] - c[0], t[i + 1] - c[1], t[i + 2] - c[2]]); o[i] = c[0] + q[0]; o[i + 1] = c[1] + q[1]; o[i + 2] = c[2] + q[2]; }
+    return o;
+  };
+  const tris = turn(inp.tris), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < tris.length; i += 3) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], tris[i + a]); hi[a] = Math.max(hi[a], tris[i + a]); }
+  const about = inp.about ? [...inp.about] : [0, 1, 2].map(a => 0.5 * (inp.lo[a] + inp.hi[a]));
+  if (!inp.about && inp.symmetry) about[inp.symmetry.axis] = inp.symmetry.at;
+  const a2 = fwd([about[0] - c[0], about[1] - c[1], about[2] - c[2]]).map((x, a) => c[a] + x);
+  const cm = [c[0] * 1e-3, c[1] * 1e-3, c[2] * 1e-3];
+  const res = solveTunnel({ ...inp, angle: undefined, tris, lo, hi, about: a2, bodies: inp.bodies?.map(b => ({ name: b.name, tris: turn(b.tris) })) }, on, keep ? s => keep({ ...s, turn: { r, c: cm } }) : undefined);
+  return {
+    ...res, force: back(res.force), pressure: back(res.pressure), friction: back(res.friction), moment: back(res.moment),
+    box: turnedBox(res.box, back, c), about: about as [number, number, number], bodies: res.bodies?.map(b => ({ ...b, force: back(b.force) })),
+  };
+}
+
+/** The box (in model axes) that holds a box of the solver's axes turned back about c. */
+function turnedBox(b: { lo: number[]; hi: number[] }, back: (v: readonly number[]) => number[], c: readonly number[]): TunnelResult["box"] {
+  const lo: [number, number, number] = [Infinity, Infinity, Infinity], hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (let k = 0; k < 8; k++) {
+    const p = back([0, 1, 2].map(a => ((k >> a) & 1 ? b.hi[a] : b.lo[a]) - c[a]));
+    for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], c[a] + p[a]); hi[a] = Math.max(hi[a], c[a] + p[a]); }
+  }
+  return { lo, hi };
+}
+
+function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, keep?: (s: FlowSolution) => void): TunnelResult {
+  const t0 = performance.now(), mm = 1e-3;
   if (symmetryProblem(inp, inp.lo, inp.hi)) throw new Error("E-FL-SYMMETRY");
   on({ stage: "grid" });
   const L = modelLength(inp.lo, inp.hi, inp.span) * mm;

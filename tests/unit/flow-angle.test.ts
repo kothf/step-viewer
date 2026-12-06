@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { boxTris, sphereTris } from "../../src/flow/cases";
+import { fieldOf, modelBox, planeSlice, streamlines, surfaceValues, type FlowSolution } from "../../src/flow/plots";
 import { parseAngle, symmetryFits, tunnelAngle } from "../../src/flow/study";
 import { TUNNEL_SIZE, angleProblem, runTunnel, symmetryProblem, tunnelBox, windAxes, windShadow, type TunnelSetup } from "../../src/flow/tunnel";
 
@@ -68,7 +69,7 @@ test("a sphere in a wind at 20° of side-slip and 15° of attack: the drag of th
   assert.ok(Math.abs(b.frontal / a.frontal - 1) < 5e-3 && Math.abs(b.length / a.length - 1) < 5e-3);
 });
 
-test("a box in a 20° crosswind reads as the same box turned 20° in a straight wind: drag within 6 %, side force within 10 %", () => {
+test("a box in a 20° crosswind is solved as the same box turned 20° in a straight wind: the same forces", () => {
   const lo = [-50, -20, -20], hi = [50, 20, 20], beta = 20 * Math.PI / 180, speed = 1, rho = 1, mu = rho * speed * 0.1 / 100;
   const tris = boxTris(lo, hi), turned = new Float64Array(tris.length), c = Math.cos(beta), s = Math.sin(beta);
   // turned by −β about up: the straight wind then meets it as the crosswind meets the first
@@ -80,8 +81,34 @@ test("a box in a 20° crosswind reads as the same box turned 20° in a straight 
   const base = { ...setup, speed, rho, mu, level: Number(process.env.ANG_LEVEL ?? 1), area: 0.04 * 0.04, length: 0.1 };
   const a = runTunnel({ ...base, tris, lo, hi, angle: { attack: 0, slip: 20 } }), b = runTunnel({ ...base, tris: turned, lo: tlo, hi: thi });
   console.log(`box at 20°: crosswind Cd ${a.cd.toFixed(4)} Cs ${a.cs.toFixed(4)} (${a.cells} cells); turned Cd ${b.cd.toFixed(4)} Cs ${b.cs.toFixed(4)} (${b.cells} cells)`);
-  assert.ok(Math.abs(a.cd / b.cd - 1) < 0.06, `Cd ${a.cd} against ${b.cd}`);
-  // the side force differs by 8 % at level 1, 6 % at level 2, 3 % at level 3 (ANG_LEVEL): the grid, not the wind
-  assert.ok(Math.abs(b.cs) > 0.2 && Math.abs(a.cs / b.cs - 1) < 0.1, `Cs ${a.cs} against ${b.cs}`);
+  // since 1.857.0 a wind at an angle turns the model, so both runs solve the same grid
+  assert.ok(Math.abs(a.cd / b.cd - 1) < 1e-6, `Cd ${a.cd} against ${b.cd}`);
+  assert.ok(Math.abs(b.cs) > 0.2 && Math.abs(a.cs / b.cs - 1) < 1e-6, `Cs ${a.cs} against ${b.cs}`);
   assert.ok(Math.abs(a.frontal / b.frontal - 1) < 0.01);
+});
+
+test("a plate at 10° of attack: forces come back in model axes, plots are taken and given in model axes", () => {
+  const lo = [-50, -40, -4], hi = [50, 40, 4], speed = 1, rho = 1, mu = rho * speed * 0.1 / 100;
+  let sol: FlowSolution | undefined;
+  const r = runTunnel({ ...setup, tris: boxTris(lo, hi), lo, hi, speed, rho, mu, level: 1, angle: { attack: 10, slip: 0 } }, () => {}, s => { sol = s; });
+  const ax = windAxes({ ...setup, angle: { attack: 10, slip: 0 } });
+  assert.ok(r.lift > 0 && r.cl > 0.1, `lift ${r.lift}`);
+  assert.ok(near(dot(r.force, ax.wind), r.drag, 1e-9 * Math.abs(r.drag) + 1e-15) && near(dot(r.force, ax.lift), r.lift, 1e-9 * Math.abs(r.lift) + 1e-15));
+  assert.deepEqual(r.about, [0, 0, 0]);
+  // the tunnel's box holds the model in model axes
+  for (let a = 0; a < 3; a++) assert.ok(r.box.lo[a] < lo[a] && r.box.hi[a] > hi[a]);
+  assert.ok(sol?.turn, "the solution says how the model was turned");
+  const f = fieldOf(sol!), mb = modelBox(f);
+  assert.ok(Math.abs(mb.lo[0] * 1e3 - r.box.lo[0]) < 1e-6 && Math.abs(mb.hi[2] * 1e3 - r.box.hi[2]) < 1e-6);
+  // a slice across the span: far ahead of the plate the air runs along the tilted wind
+  const sl = planeSlice(f, 1, 0, 80, { lo: [-0.3, -0.1, -0.2], hi: [0.3, 0.1, 0.2] });
+  const i = Math.floor(sl.nb / 2) * sl.na + 2, ang = Math.atan2(sl.va[i], sl.vb[i]) * 180 / Math.PI; // across y: a = z, b = x
+  assert.ok(Math.abs(ang - 10) < 2, `air ahead runs at ${ang}°`);
+  // a streamline started ahead and below goes up along the wind, in model axes
+  const st = streamlines(f, Float32Array.from([-0.2, 0.02, -0.06]), {});
+  const n = st.counts[0], z0 = st.pts[2], x1 = st.pts[4 * (n - 1)], z1 = st.pts[4 * (n - 1) + 2];
+  assert.ok(n > 5 && x1 > -0.1 && z1 > z0, `streamline ${n} points to ${x1}, ${z1}`);
+  // pressure on the plate's faces in model axes: higher on the lower face (the one the wind meets)
+  const sv = surfaceValues(f, Float32Array.from([0, 0, 0.004, 0, 0, -0.004]), Float32Array.from([0, 0, 1, 0, 0, -1]));
+  assert.ok(Number.isFinite(sv.p[0]) && sv.p[1] > sv.p[0], `top ${sv.p[0]} bottom ${sv.p[1]}`);
 });

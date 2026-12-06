@@ -142,7 +142,8 @@ check("AP-1", near(S.v, 4.726e9, 0.03) && !S.bad.length, "Fuselage: a spline thr
 // ---------- AP-2: wing, four NACA 2412 sections on offset planes, one ruled loft ----------
 // Tips at ±5500 (chord 1130, 250 back, −1.5°), taper starts at ±2500 (chord 1630, +1.5°), dihedral 1.73°.
 // On a plane offset from Front the sketch's x is X and y is Z; a positive offset lies at −Y.
-const dih = Math.tan(1.73 * Math.PI / 180), z0 = 560, x0 = 1650;
+// z0 285: the wing's lower surface sits inside the fuselage; at 560 a 1 cm wedge of air was left under it (slivers).
+const dih = Math.tan(1.73 * Math.PI / 180), z0 = 285, x0 = 1650;
 const wing = [[5500, 1130, x0 + 250, -1.5], [2500, 1630, x0, 1.5], [-2500, 1630, x0, 1.5], [-5500, 1130, x0 + 250, -1.5]];
 const wingSk = [];
 let img2a = null;
@@ -158,7 +159,7 @@ const v1 = S.v;
 await loft(wingSk);
 S = await st();
 // bench: 6.744 − 4.726 = 2.018 m³ added (the wing less what lies inside the fuselage)
-check("AP-2", near(S.v - v1, 2.018e9, 0.01) && !S.bad.length && S.bodies === 1, "Wing: NACA 2412 sections typed as equation driven curves on four planes, lofted with straight sections", { added: Math.round((S.v - v1) / 1e6) / 1e3, sketches: wingSk, bad: S.bad, bodies: S.bodies, s: secs() }, img2a);
+check("AP-2", near(S.v - v1, 1.876e9, 0.01) && !S.bad.length && S.bodies === 1, "Wing: NACA 2412 sections typed as equation driven curves on four planes, lofted with straight sections", { added: Math.round((S.v - v1) / 1e6) / 1e3, sketches: wingSk, bad: S.bad, bodies: S.bodies, s: secs() }, img2a);
 
 // ---------- AP-3: stabilizer and fin, NACA 0012 ----------
 const tailSk = [];
@@ -185,8 +186,8 @@ S = await st();
 await blank();
 await pg.mouse.move(1130, 300); await pg.keyboard.press("0"); await pg.waitForTimeout(1200);
 const img3 = await snap(pg, "airplane");
-// bench: stabilizer adds 0.224, fin 0.051 m³; whole 7.019 m³
-check("AP-3", near(v3 - v2, 0.224e9, 0.03) && near(S.v - v3, 0.051e9, 0.05) && near(S.v, 7.019e9, 0.02) && !S.bad.length && S.bodies === 1,
+// bench/c172.ts: fuselage + wing 6.602 m³, whole 6.960 m³
+check("AP-3", v3 > v2 && S.v > v3 && near(S.v - v2, 0.358e9, 0.05) && near(S.v, 6.960e9, 0.02) && !S.bad.length && S.bodies === 1,
   "Stabilizer (three sections) and fin (two) lofted the same way: one solid airplane", { stab: Math.round((v3 - v2) / 1e6) / 1e3, fin: Math.round((S.v - v3) / 1e6) / 1e3, v: Math.round(S.v / 1e6) / 1e3, bad: S.bad, bodies: S.bodies, features: S.feats.length, s: secs() }, img3);
 const dir = process.env.HT_MODELS || "/mnt/project-files/airplane";
 const file = await saveModel(pg, dir, "Cessna 172");

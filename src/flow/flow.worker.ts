@@ -11,7 +11,7 @@ import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } fro
 import { teamStats } from "./team";
 import { particlePaths, type ParticleSpec } from "./particles";
 import { runTunnel, type TunnelInput, type TunnelResult } from "./tunnel";
-import { fieldOf, filmValues, planeSlice, streamlines, surfaceValues, type FlowField, type FlowSolution } from "./plots";
+import { fieldOf, filmValues, modelBox, planeSlice, streamlines, surfaceValues, turnIn, turnOut, type FlowField, type FlowSolution } from "./plots";
 
 /** The fluid region of a model (triangles and box in mm) closed by lids; `h` = root cell size in m. */
 export interface RegionRequest { id: number; type: "region"; tris: Float64Array; lo: number[]; hi: number[]; lids: LidLoop[]; h: number; /** Points in the air of a closed enclosure (mm; with the way into the air: 6 numbers). */ seeds?: number[][]; /** A click in a closed enclosure (mm: the point, then the view direction): the worker finds the air it means (`airSeeds`). */ click?: number[] }
@@ -145,7 +145,7 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
       }, keep = (sol: FlowSolution) => { kept = { id: r.id, field: fieldOf(sol), sol }; };
       const result = r.type === "tunnel" ? runTunnel(r.input, on, keep) : runFlow(r.input, on, keep);
       const kb = kept as { id: number; field: FlowField; sol: FlowSolution } | null, mm = 1e3, fr = kb ? framesRange(kb.sol) : undefined;
-      post({ id: r.id, result, threads: threadStats().helpers + 1, box: kb && kb.id === r.id ? { lo: kb.field.box.lo.map(v => v * mm), hi: kb.field.box.hi.map(v => v * mm) } : { lo: [0, 0, 0], hi: [0, 0, 0] }, range: kb ? { v: kb.field.top, pmin: kb.field.pmin, pmax: kb.field.pmax, tmin: kb.field.tmin, tmax: kb.field.tmax, ...(fr ? { frames: fr } : {}) } : { v: 0, pmin: 0, pmax: 0 } });
+      post({ id: r.id, result, threads: threadStats().helpers + 1, box: kb && kb.id === r.id ? { lo: modelBox(kb.field).lo.map(v => v * mm), hi: modelBox(kb.field).hi.map(v => v * mm) } : { lo: [0, 0, 0], hi: [0, 0, 0] }, range: kb ? { v: kb.field.top, pmin: kb.field.pmin, pmax: kb.field.pmax, tmin: kb.field.tmin, tmax: kb.field.tmax, ...(fr ? { frames: fr } : {}) } : { v: 0, pmin: 0, pmax: 0 } });
       return;
     }
     if (r.type === "slice" || r.type === "streams") {
@@ -164,7 +164,14 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     if (r.type === "particles") {
       if (!kept || kept.id !== r.of) throw new Error("E-FL-NOSOLUTION");
       const mm = 1e3, ex = new Set(r.exits ?? []);
-      const s = particlePaths(fieldAt(r.frame), Float64Array.from(r.seeds, v => v / mm), r.spec, { exits: q => ex.has(q), start: r.start, ...(r.within ? { within: { lo: r.within.lo.map(v => v / mm), hi: r.within.hi.map(v => v / mm) } } : {}) });
+      // a turned model (wind at an angle): paths are traced in the solver's axes and turned back
+      const fa = fieldAt(r.frame), T = fa.turn, q = [0, 0, 0], seeds = Float64Array.from(r.seeds, v => v / mm);
+      if (T) for (let i = 0; i < seeds.length; i += 3) { turnIn(T, seeds[i], seeds[i + 1], seeds[i + 2], q); seeds[i] = q[0]; seeds[i + 1] = q[1]; seeds[i + 2] = q[2]; }
+      const spec = T && r.spec.g ? { ...r.spec, g: [0, 1, 2].map(a => T.r[3 * a] * r.spec.g![0] + T.r[3 * a + 1] * r.spec.g![1] + T.r[3 * a + 2] * r.spec.g![2]) } : r.spec;
+      let within = r.within ? { lo: r.within.lo.map(v => v / mm), hi: r.within.hi.map(v => v / mm) } : undefined;
+      if (T && within) { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let k = 0; k < 8; k++) { turnIn(T, k & 1 ? within.hi[0] : within.lo[0], k & 2 ? within.hi[1] : within.lo[1], k & 4 ? within.hi[2] : within.lo[2], q); for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], q[a]); hi[a] = Math.max(hi[a], q[a]); } } within = { lo, hi }; }
+      const s = particlePaths(fa, seeds, spec, { exits: x => ex.has(x), start: r.start, ...(within ? { within } : {}) });
+      if (T) { for (let i = 0; i < s.pts.length; i += 4) turnOut(T, s.pts, i, true); for (let i = 0; i < s.end.length; i += 3) turnOut(T, s.end, i, true); }
       for (let i = 0; i < s.pts.length; i += 4) { s.pts[i] *= mm; s.pts[i + 1] *= mm; s.pts[i + 2] *= mm; }
       for (let i = 0; i < s.end.length; i++) s.end[i] *= mm;
       (self as DedicatedWorkerGlobalScope).postMessage({ id: r.id, particles: s } satisfies ParticleReply, [s.pts.buffer, s.t.buffer, s.counts.buffer, s.fate.buffer, s.exit.buffer, s.time.buffer, s.bounces.buffer, s.end.buffer]);
