@@ -183,7 +183,7 @@ for (const [off, c, x] of [[100, 1040, 6600], [1160, 670, 7300]]) {
 await loft(finSk);
 S = await st();
 await blank();
-await pg.mouse.move(700, 450); await pg.keyboard.press("0"); await pg.waitForTimeout(1200);
+await pg.mouse.move(1130, 300); await pg.keyboard.press("0"); await pg.waitForTimeout(1200);
 const img3 = await snap(pg, "airplane");
 // bench: stabilizer adds 0.224, fin 0.051 m³; whole 7.019 m³
 check("AP-3", near(v3 - v2, 0.224e9, 0.03) && near(S.v - v3, 0.051e9, 0.05) && near(S.v, 7.019e9, 0.02) && !S.bad.length && S.bodies === 1,
@@ -242,9 +242,32 @@ if (!process.env.NOSOLVE) {
   if (st5 && !(await st5.isChecked())) await st5.click();
   await pg.waitForFunction(() => { const p = window.__sv.sim.state().flow.plot; return p?.surf?.n > 0 && p?.lines > 0; }, null, { timeout: 300000 }).catch(() => {});
   await pg.waitForTimeout(1500);
-  await pg.mouse.move(700, 450); await pg.keyboard.press("0"); await pg.waitForTimeout(1500);
+  // A clear view: planes hidden (heads-up bar ▸ Hide/Show items), no cut plane, the model fitted, from the isometric corner.
+  await pg.click('#hud [data-hud="items"]').catch(() => {});
+  const pl = await pg.$('.hud-items input[data-vi="planes"]');
+  if (pl && (await pl.isChecked())) await pl.click();
+  await pg.keyboard.press("Escape");
+  // The legend is drawn again on every change: look the box up each time.
+  const slice = async (on) => { const el = await pg.$('#sim-legend [data-k="fslice"]'); if (el && (await el.isChecked()) !== on) await el.click(); };
+  await slice(false);
+  await pg.waitForTimeout(800);
+  await pg.mouse.move(1130, 300); await pg.keyboard.press("0"); await pg.waitForTimeout(1200); await pg.keyboard.press("f"); await pg.waitForTimeout(1500);
   const img5 = await snap(pg, "tunnel-cp");
-  check("AP-5", true, "Pressure on the skin and stream lines past the wing at the last angle", { plot: (await flow()).plot?.surf ?? null }, img5);
+  // Speed on a cut through the wing, seen from the side.
+  await slice(true).catch(e => console.log("slice", e.message));
+  await pg.selectOption('#sim-legend [data-k="fsurf"]', "").catch(() => {});
+  // A cut at about 2 m from the symmetry plane (mid span of the wing): the slider runs from the plane outwards.
+  const setPos = (v) => pg.evaluate((v) => { const r = document.querySelector('#sim-legend [data-k="fpos"]'); if (r) { r.value = String(v); r.dispatchEvent(new Event("input", { bubbles: true })); r.dispatchEvent(new Event("change", { bubbles: true })); } }, v);
+  await setPos(0.3); await pg.waitForTimeout(1500);
+  const y3 = Number(((await pg.textContent('#sim-legend [data-v="fat"]').catch(() => "")) || "").replace(/[^0-9.\-]/g, ""));
+  if (y3 > 0) { await setPos(Math.round(0.3 * 2000 / y3 * 1000) / 1000); }
+  await pg.waitForTimeout(4000);
+  // The keys must reach the view, not the slider.
+  await pg.evaluate(() => document.activeElement?.blur?.());
+  await pg.mouse.move(1130, 300); await pg.keyboard.press("Control+1"); await pg.waitForTimeout(1200); await pg.keyboard.press("f"); await pg.waitForTimeout(1500);
+  const img6 = await snap(pg, "tunnel-slice");
+  check("AP-5", true, "Pressure on the skin and stream lines past the wing, then the speed on a cut through the wing, at the last angle", { plot: (await flow()).plot?.surf ?? null, at: await pg.textContent('#sim-legend [data-v="fat"]').catch(() => null) }, img5);
+  void img6;
   void img4a;
 }
 await finish(browser, pg);
