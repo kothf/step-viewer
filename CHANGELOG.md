@@ -5,11 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.866.0] - 2026-12-06
+## [1.868.0] - 2026-12-06
 
 ### Added
 
-- Flow analysis over assemblies: the air inside a case around a board (internal flow, fans, vents, From a thermal study) now works with an assembly open, each component tested on its own whether a point is inside it.
+- Flow analysis over assemblies: the air inside a case around a board (internal flow, fans, vents, From a thermal study) now works with an assembly open, each component tested on its own whether a point is inside it. In the desktop app the cells of an assembly's flow are still built in the page (the native grid builder takes single parts).
 - Thermal results: the summary card names a component that makes no heat and touches no other part (a case around a board stays at the surroundings' temperature) and says how to see inside it; the legend says when the hottest point lies inside a part, above the top of the colour scale, which shows the surface.
 
 ### Fixed
@@ -18,6 +18,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Thermal: a heatsink with dense fins in still air read about three times too cool. Each fin was cooled as a lone plate in open air, and each fin face radiated as if it saw open surroundings. Natural convection on an upright face now takes the gap across to the face in front of it (parallel-plate channel correlation for air), and radiation counts only the share that leaves the face's own body. A comb of 20 fins 2 mm apart now reads a rise of 47 K, where a hand estimate gives 39 K and the old treatment gave 15 K.
 - Flow: a fan blowing into a model against an outlet at 0 Pa ran away in the first iterations (the solver's hold on every cell took its speed from the openings' pressures, and the fan's rise was not counted, so it held nothing). The fan's rise at standstill now counts, and the fan's cells are held by the curve's mean slope while the flow is far off its operating point.
 - Flow: thin gaps of air (0.4 mm under a part standing on a board) split by the thin-wall cells left rows of cells holding a few per cent of air, and the solve ran away even at a fixed inflow. Such cells finer than the wall level are now left out under a fifth full. A board with a finned heatsink in a case with an 80 mm fan now settles at 25 m³/h and 10.8 Pa.
+
+## [1.867.0] - 2026-12-06
+
+### Changed
+
+- Wind tunnel: a turbulent run (Reynolds number above 2,000) now makes the cells at the model's surface twice as fine as its grid level's own, for a thinner boundary layer. A wing's drag at the usual levels was 1.5 to 3 times the reference and is now 10 to 40 % above it, and its lift comes closer too: NACA 4415 at 48 cells per chord gives Cl 0.48 / 0.85 / 1.29 at 0 / 4 / 8° against 0.43 / 0.85 / 1.20 (before 0.37 / 0.79 / 1.20), Cd 0.016 / 0.019 / 0.025 against 0.013 / 0.014 / 0.018 (before 0.024 / 0.031 / 0.041). A run takes 2 to 2.5 times the cells and 3 to 4 times as long at the same level, but a level lower now gives better numbers than the level above did: a simplified Cessna 172 at level 6 (305,000 cells, about 10 minutes per angle) gives CL 0.17 / 0.50 and CD 0.048 / 0.075 at 0 / 4°, where level 7 (760,000 cells, 25 minutes) gave 0.12 / 0.42 and 0.062 / 0.082. Slow (laminar) runs are unchanged.
+
+## [1.866.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: the cells of a flow study (the fluid region inside the part, its cut cells at the walls, the openings, porous shares and air pockets) are now built by the app on every core instead of in the browser. The cells come out exactly as the browser makes them, bit for bit (checked on straight, fine and tilted pipes, a leaking part, a finer level, a porous plug and closed boxes), and much faster: 247,000 cells in 5 s instead of 4 minutes, 1.24 million cells in 25 s. The cells still travel to the page afterwards, so studies of more than about 1.5 million cells wait for a later release that keeps them in the app.
 
 ## [1.865.0] - 2026-12-06
 
@@ -5997,7 +6009,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.866.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.868.0...HEAD
+[1.868.0]: https://github.com/kothf/step-viewer/compare/v1.867.0...v1.868.0
+[1.867.0]: https://github.com/kothf/step-viewer/compare/v1.866.0...v1.867.0
 [1.866.0]: https://github.com/kothf/step-viewer/compare/v1.865.0...v1.866.0
 [1.865.0]: https://github.com/kothf/step-viewer/compare/v1.864.0...v1.865.0
 [1.864.0]: https://github.com/kothf/step-viewer/compare/v1.863.0...v1.864.0

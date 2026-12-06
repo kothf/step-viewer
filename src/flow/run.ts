@@ -3,7 +3,6 @@
 // reads the numbers a study shows: flow rate, mean pressure and speed at every opening, the pressure drop.
 // Pure: no DOM, no worker; the worker and the tests call it.
 import type { LidLoop } from "./lids";
-import { modelRegion } from "./region";
 import { MeshBody } from "../sim/body";
 import { PointGrid } from "../thermal/nearest";
 import { wallAt, type FlowMesh } from "./mesh";
@@ -12,7 +11,7 @@ import type { FlowHeat, HeatBc } from "./energy";
 import { solveFlow, wallLoads, type FlowBc, type FlowProblem, type FlowResiduals, type FlowSettings, type RotatingFrame } from "./solve";
 import { reynolds, plateLoss, pressureLike, pulseFactor, pulsePeriod, type FlowPulse, type OpeningType } from "./study";
 import { TRANSIENT_FRAMES, TRANSIENT_FRAME_BYTES, START_SHARE } from "./tunnel";
-import { nativeJump, solveFlowAny } from "./native";
+import { modelRegionAny, nativeJump, solveFlowAny } from "./native";
 
 export interface RunOpening {
   type: OpeningType; out?: boolean;
@@ -222,15 +221,15 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   const seeds = inp.seeds;
   const cap = inp.maxCells ?? MAX_CELLS;
   const porousTris = inp.porous?.length ? inp.porous.map(p => p.tris) : undefined;
-  let rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
+  let rg = modelRegionAny(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
   // a wall thinner than the cells of a coarse level lets the fluid through on the grid: smaller cells until it holds
   for (let k = 0; k < 3 && rg.leak; k++) {
     h /= 1.5;
-    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
+    rg = modelRegionAny(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
   }
   for (let k = 0; k < 4 && rg.mesh.nc > cap && !rg.leak; k++) {
     h *= Math.cbrt(rg.mesh.nc / cap) * 1.05;
-    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
+    rg = modelRegionAny(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
   }
   if (rg.leak) throw new Error("E-FL-LEAK");
   const g = rg.mesh;

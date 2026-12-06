@@ -97,17 +97,24 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
  * The fluid region of a model given as triangles in millimetres (the solver geometry of a part or assembly),
  * closed by lids found on its faces. The grid is in metres. `cells` = root cells across the smallest lid.
  */
-/** Levels a cut cell holding a thin wall (fluid on both sides) may be split past the wall level before it is closed. */
+/** Levels a cut cell holding a thin wall (fluid on both sides) may be split past the wall level before it is closed (default for assemblies). */
 export const THIN_LEVELS = 3;
 
-export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[]; parts?: readonly Float64Array[]; thin?: number } = {}): FlowRegion {
-  const body = solidOf(tris, opt.parts), mm = 1e-3;
-  const pbs = (opt.porous ?? []).map(t => new MeshBody(t));
+/** The root cell (m) `modelRegion` uses: `opt.h`, else the smallest lid's diameter / `cells` (4), else the box / 16. */
+export function regionCell(lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; h?: number } = {}): number {
+  const mm = 1e-3;
   let h = opt.h ?? Infinity;
   if (opt.h === undefined) {
     for (const l of lids) h = Math.min(h, 2 * l.r * mm / (opt.cells ?? 4));
     if (!(h < Infinity)) h = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * mm / 16;
   }
+  return h;
+}
+
+export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[]; parts?: readonly Float64Array[]; thin?: number } = {}): FlowRegion {
+  const body = solidOf(tris, opt.parts), mm = 1e-3;
+  const pbs = (opt.porous ?? []).map(t => new MeshBody(t));
+  const h = regionCell(lo, hi, lids, opt);
   const solid = (x: number, y: number, z: number) => body.inside(x / mm, y / mm, z / mm);
   const made: Lid[] = lids.map(l => {
     const on = lidWithin(l, 1e-6 * l.r), plate = lidWithin(l, h / mm);
@@ -123,7 +130,7 @@ export function modelRegion(tris: Float64Array, lo: readonly number[], hi: reado
     const a = [c[0] - r, c[1] - r, c[2] - r], b = [c[0] + r, c[1] + r, c[2] + r];
     return pbs.some(p => p.hint(a, b) !== null);
   } : undefined;
-  const rg = internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, refine, thin: opt.thin ?? THIN_LEVELS, cut: (a, b) => body.hint(a.map(v => v / mm), b.map(v => v / mm)) !== null,  seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
+  const rg = internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, refine, thin: opt.thin ?? ((opt.parts?.length ?? 0) > 1 ? THIN_LEVELS : 0), cut: (a, b) => body.hint(a.map(v => v / mm), b.map(v => v / mm)) !== null,  seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
   if (pbs.length) rg.porous = porousShares(rg.mesh, pbs, solid, opt.k ?? 8);
   return rg;
 }

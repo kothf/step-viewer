@@ -4,8 +4,8 @@ import { startHelpers } from "../sim/helpers";
 import { threadStats } from "../sim/threads";
 import { pipeProblem } from "./cases";
 import { solveFlow } from "./solve";
-import { nativeFlows, solveFlowAny } from "./native";
-import { airSeeds, modelRegion, solidOf, wetTriangles } from "./region";
+import { modelRegionAny, nativeFlows, solveFlowAny } from "./native";
+import { airSeeds, solidOf, wetTriangles } from "./region";
 import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
 import { teamStats } from "./team";
@@ -109,16 +109,16 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     if (r.type === "threads") { ready = startHelpers(r.n); return; }
     if (r.type === "region") {
       const t0 = performance.now();
-      let g: ReturnType<typeof modelRegion> | null = null, seed: number[] | undefined;
+      let g: ReturnType<typeof modelRegionAny> | null = null, seed: number[] | undefined;
       let h = r.h;
       if (r.click) {
         // the air behind the clicked wall, else in front of it: the first whose region is closed; cells made
         // smaller (1.5 times, up to 3 times) while the air leaks, since a wall thinner than a cell lets it through
         const size = Math.hypot(r.hi[0] - r.lo[0], r.hi[1] - r.lo[1], r.hi[2] - r.lo[2]);
-        let first: ReturnType<typeof modelRegion> | null = null, firstSeed: number[] | undefined;
+        let first: ReturnType<typeof modelRegionAny> | null = null, firstSeed: number[] | undefined;
         find: for (const s of airSeeds(solidOf(r.tris, r.parts), r.click.slice(0, 3), r.click.slice(3, 6), size)) {
           for (let k = 0, hk = r.h; k < 4; k++, hk /= 1.5) {
-            const gk = modelRegion(r.tris, r.lo, r.hi, r.lids, { h: hk, wallLevel: 1, k: 6, seeds: [s], parts: r.parts });
+            const gk = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: hk, wallLevel: 1, k: 6, seeds: [s], parts: r.parts });
             if (!first) { first = gk; firstSeed = s; }
             if (!(gk.volume > 0)) break;
             if (!gk.leak) { g = gk; seed = s; h = hk; break find; }
@@ -126,7 +126,7 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
         }
         if (!g) { g = first; seed = firstSeed; }
       }
-      if (!g) g = modelRegion(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6, seeds: r.seeds, parts: r.parts });
+      if (!g) g = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6, seeds: r.seeds, parts: r.parts });
       const m = g.mesh;
       const cells = new Float32Array(m.nc * 5);
       for (let c = 0; c < m.nc; c++) { cells[5 * c] = m.cx[3 * c] * 1e3; cells[5 * c + 1] = m.cx[3 * c + 1] * 1e3; cells[5 * c + 2] = m.cx[3 * c + 2] * 1e3; cells[5 * c + 3] = m.cs[3 * c] * 1e3; cells[5 * c + 4] = m.share[c]; }
