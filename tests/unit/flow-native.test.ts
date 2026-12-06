@@ -29,7 +29,9 @@ test("a flow problem block keeps its arrays and makes velocity functions and jum
 test("only what the shell can solve goes there; elsewhere the page solves", () => {
   const pb = problem();
   assert.ok(nativeFits(pb, {}));
-  assert.ok(!nativeFits({ ...pb, turbulence: {} }, {}));
+  assert.ok(nativeFits({ ...pb, turbulence: {}, heat: { cp: 1000, k: 0.03, t0: 20 } }, {}));
+  assert.ok(!nativeFits({ ...pb, wallSpin: new Float64Array(3) }, {}));
+  assert.ok(!nativeFits(pb, { cutLsq: true }));
   assert.ok(!nativeFits({ ...pb, bc: [...pb.bc.slice(0, 1), { kind: "outlet", p: 0, jump: q => q }, ...pb.bc.slice(2)] }, {}));
   // no desktop app here: the page's own solve, the same answer
   const a = solveFlowAny(pb, { iterations: 30 }), b = solveFlow(problem(), { iterations: 30 });

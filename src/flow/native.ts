@@ -5,6 +5,7 @@
  * src-tauri/flow/src/io.rs reads and writes the same. Little endian.
  */
 import { nativeOn } from "../sim/nativechol";
+import type { HeatResult } from "./energy";
 import { solveFlow, type FlowBc, type FlowProblem, type FlowResiduals, type FlowResult, type FlowSettings } from "./solve";
 
 export const FLOW_MAGIC = 0x4c46434d;
@@ -74,7 +75,7 @@ export function flowBlock(pb: FlowProblem, set: FlowSettings = {}): Uint8Array {
 
 function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>, Record<string, Arr | undefined>] {
   const m = pb.mesh;
-  if (pb.turbulence || pb.heat || pb.wallSpin || set.cutLsq) throw new Error("E-FL-NATIVE: not native yet");
+  if (pb.wallSpin || set.cutLsq) throw new Error("E-FL-NATIVE: not native yet");
   const ub = new Float64Array(3 * m.nb);
   for (let i = 0; i < m.nb; i++) {
     const c = pb.bc[m.bpatch[i]];
@@ -98,7 +99,7 @@ function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>
     scale = new Float64Array(T.steps * pb.bc.length);
     for (let s = 0; s < T.steps; s++) for (let k = 0; k < pb.bc.length; k++) scale[s * pb.bc.length + k] = T.scale(k, (s + 1) * T.dt);
   }
-  const st = set.start;
+  const st = set.start, h = pb.heat;
   const settings = {
     alphaU: set.alphaU, iterations: set.iterations, tol: set.tol, blend: set.blend, sweeps: set.sweeps, limit: set.limit,
     pTol: set.pTol, wallGradient: set.wallGradient, freeWalls: set.freeWalls, hold: set.hold, sliver: set.sliver,
@@ -109,6 +110,11 @@ function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>
     mesh: { nc: m.nc, nf: m.nf, nb: m.nb, two: m.two, nagg: m.nagg },
     rho: pb.rho, mu: pb.mu, bc, settings,
     frames: pb.frames?.list,
+    turbulence: pb.turbulence,
+    heat: h ? {
+      cp: h.cp, k: h.k, prt: h.prt, t0: h.t0, beta: h.beta, g: h.g, alpha: h.alpha, sweeps: h.sweeps,
+      bc: h.bc ? Array.from({ length: pb.bc.length }, (_, k) => h.bc?.[k] ?? null) : undefined,
+    } : undefined,
   }, {
     cx: m.cx, cs: m.cs, level: m.level, vol: m.vol, share: m.share,
     fo: m.fo, fn: m.fn, fa: m.fa, fA: m.fA, fd: m.fd, fw: m.fw, fro: m.fro, frn: m.frn, fskew: m.fskew, skew: m.skew, skewAt: m.skewAt,
@@ -117,27 +123,40 @@ function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>
     ptr: m.ptr, adj: m.adj, fso: m.fso, fsn: m.fsn, agg: m.agg,
     ub, porousA: pb.porous?.a, porousB: pb.porous?.b, frameCell: pb.frames?.cell, wallVel: pb.wallVel,
     startU: st?.u, startV: st?.v, startW: st?.w, startP: st?.p, startFlux: st?.flux, scale,
+    startK: st?.k && st.omega ? st.k : undefined, startOmega: st?.k && st.omega ? st.omega : undefined, startMut: st?.k && st.omega ? st.mut : undefined,
+    heatWallT: h?.wallT, heatWallQ: h?.wallQ,
   }];
 }
 
 export interface NativeFlowResult {
   u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; flux: Float64Array; bflux: Float64Array;
   muW: Float64Array; muB: Float64Array; iterations: number; converged: boolean; history: FlowResiduals[];
+  k?: Float64Array; omega?: Float64Array; mut?: Float64Array; yPlus?: Float64Array; heat?: HeatResult;
 }
 
-/** The shell's result block (fields, fluxes, residual history `hist` = 4 per iteration: u, v, w, mass). */
+/**
+ * The shell's result block: fields, fluxes, residual history `hist` = 5 per iteration (u, v, w, mass, temperature;
+ * the last only read with heat), and with turbulence k, ω, μt and y⁺, with heat the temperature and its flows.
+ */
 export function readFlowResult(bytes: Uint8Array): NativeFlowResult {
   const { head, arrays } = readBlock(bytes);
-  const h = arrays.hist as Float64Array, history: FlowResiduals[] = [];
-  for (let i = 0; i + 3 < h.length; i += 4) history.push({ u: h[i], v: h[i + 1], w: h[i + 2], mass: h[i + 3] });
+  const h = arrays.hist as Float64Array, history: FlowResiduals[] = [], heat = head.heat as { walls: number } | undefined;
+  for (let i = 0; i + 4 < h.length; i += 5) {
+    const r: FlowResiduals = { u: h[i], v: h[i + 1], w: h[i + 2], mass: h[i + 3] };
+    if (heat) r.t = h[i + 4];
+    history.push(r);
+  }
   const f = (k: string) => arrays[k] as Float64Array;
-  return { u: f("u"), v: f("v"), w: f("w"), p: f("p"), flux: f("flux"), bflux: f("bflux"), muW: f("muW"), muB: f("muB"),
+  const out: NativeFlowResult = { u: f("u"), v: f("v"), w: f("w"), p: f("p"), flux: f("flux"), bflux: f("bflux"), muW: f("muW"), muB: f("muB"),
     iterations: head.iterations as number, converged: head.converged as boolean, history };
+  if (arrays.k) { out.k = f("k"); out.omega = f("omega"); out.mut = f("mut"); out.yPlus = f("yPlus"); }
+  if (heat) out.heat = { T: f("heatT"), patch: f("heatPatch"), walls: heat.walls, wq: f("heatWq"), wt: f("heatWt") };
+  return out;
 }
 
-/** Can the desktop app's solver take this problem (laminar, no heat; steady, or in time with no step reports)? */
+/** Can the desktop app's solver take this problem (no turning walls' spin term or least-squares slopes; steady, or in time with no step reports)? */
 export function nativeFits(pb: FlowProblem, set: FlowSettings): boolean {
-  if (pb.turbulence || pb.heat || pb.wallSpin || set.cutLsq || set.transient?.onStep) return false;
+  if (pb.wallSpin || set.cutLsq || set.transient?.onStep) return false;
   return pb.bc.every(c => c.kind !== "outlet" || !c.jump || !!(c.jump as { native?: NativeJump }).native);
 }
 
@@ -183,7 +202,8 @@ export function solveFlowAny(pb: FlowProblem, set: FlowSettings = {}): FlowResul
       if (q.status !== 200) throw failed(q);
       const st = JSON.parse(q.responseText) as { done: boolean; err: string | null; hist: (number | null)[][] };
       for (const r of st.hist) {
-        const res = { u: r[0] ?? NaN, v: r[1] ?? NaN, w: r[2] ?? NaN, mass: r[3] ?? NaN };
+        const res: FlowResiduals = { u: r[0] ?? NaN, v: r[1] ?? NaN, w: r[2] ?? NaN, mass: r[3] ?? NaN };
+        if (pb.heat) res.t = r[4] ?? NaN;
         if (!stopped && set.onIteration?.(n, res, none) === false) {
           stopped = true;
           const s = request("POST", `/native/flow/stop?id=${id}`); s.send();

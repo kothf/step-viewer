@@ -82,7 +82,14 @@ impl Writer {
 pub fn result_block(r: &crate::solve::FlowResult) -> Vec<u8> {
     let mut wr = Writer::new(json!({ "iterations": r.iterations, "converged": r.converged }));
     for (k, v) in [("u", &r.u), ("v", &r.v), ("w", &r.w), ("p", &r.p), ("flux", &r.flux), ("bflux", &r.bflux), ("muW", &r.muW), ("muB", &r.muB)] { wr.f64s(k, v); }
-    let hist: Vec<f64> = r.history.iter().flat_map(|h| [h.u, h.v, h.w, h.mass]).collect();
+    let hist: Vec<f64> = r.history.iter().flat_map(|h| [h.u, h.v, h.w, h.mass, h.t]).collect();
     wr.f64s("hist", &hist);
+    if let (Some(k), Some(om), Some(mt), Some(yp)) = (&r.k, &r.omega, &r.mut_, &r.yPlus) {
+        wr.f64s("k", k); wr.f64s("omega", om); wr.f64s("mut", mt); wr.f64s("yPlus", yp);
+    }
+    if let Some(h) = &r.heat {
+        wr.f64s("heatT", &h.T); wr.f64s("heatPatch", &h.patch); wr.f64s("heatWq", &h.wq); wr.f64s("heatWt", &h.wt);
+        wr.head["heat"] = json!({ "walls": h.walls });
+    }
     wr.finish()
 }

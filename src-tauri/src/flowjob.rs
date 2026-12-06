@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 const ORPHAN: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
-struct State { hist: Vec<[f64; 4]>, step: usize, t: f64, done: bool, err: Option<String>, result: Option<Vec<u8>>, stop: bool, polled: Option<Instant> }
+struct State { hist: Vec<[f64; 5]>, step: usize, t: f64, done: bool, err: Option<String>, result: Option<Vec<u8>>, stop: bool, polled: Option<Instant> }
 struct Job { s: Mutex<State>, cv: Condvar }
 
 static JOBS: Mutex<Option<HashMap<u64, Arc<Job>>>> = Mutex::new(None);
@@ -26,7 +26,7 @@ impl Watcher {
 impl solve::Watch for Watcher {
     fn iteration(&mut self, _it: usize, r: &solve::Residuals) -> bool {
         let mut s = self.0.s.lock().unwrap();
-        s.hist.push([r.u, r.v, r.w, r.mass]);
+        s.hist.push([r.u, r.v, r.w, r.mass, r.t]);
         self.0.cv.notify_all();
         self.go_on(&s)
     }
@@ -78,7 +78,7 @@ pub fn status(id: Option<u64>, from: usize, wait: u64) -> String {
     }
     s.polled = Some(Instant::now());
     let num = |x: f64| if x.is_finite() { format!("{x:e}") } else { "null".into() };
-    let hist: Vec<String> = s.hist.iter().skip(from).map(|h| format!("[{},{},{},{}]", num(h[0]), num(h[1]), num(h[2]), num(h[3]))).collect();
+    let hist: Vec<String> = s.hist.iter().skip(from).map(|h| format!("[{},{},{},{},{}]", num(h[0]), num(h[1]), num(h[2]), num(h[3]), num(h[4]))).collect();
     format!(
         "{{\"done\":{},\"err\":{},\"step\":{},\"t\":{},\"hist\":[{}]}}",
         s.done,

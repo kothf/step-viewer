@@ -53,6 +53,36 @@ const CASES: Record<string, () => [FlowProblem, FlowSettings]> = {
     pb.wallVel = wv;
     return [pb, set];
   },
+  turbPipe: () => {
+    const [pb, set] = pipe(6, 2e4, 6);
+    pb.turbulence = { intensity: 0.05, ratio: 10 };
+    return [pb, { ...set, iterations: 400, probe: false }];
+  },
+  heatPipe: () => {
+    const [pb, set] = pipe(6, 100, 6), m = pb.mesh, wallT = new Float64Array(m.nc).fill(NaN);
+    for (let c = 0; c < m.nc; c++) if (m.wallA[3 * c] || m.wallA[3 * c + 1] || m.wallA[3 * c + 2]) wallT[c] = 60;
+    pb.heat = { cp: 1000, k: 0.026, t0: 20, bc: [{ kind: "temp", T: 20 }, { kind: "open" }], wallT };
+    return [pb, set];
+  },
+  buoyant: () => {
+    const [pb, set] = cavity(24, 1000);
+    pb.bc = [WALL, WALL, WALL, WALL, EMPTY, EMPTY];
+    pb.rho = 1.2; pb.mu = 1.8e-5;
+    pb.heat = { cp: 1006, k: 0.026, t0: 20, beta: 1 / 293, g: [0, -9.81, 0], bc: [{ kind: "temp", T: 25 }, { kind: "temp", T: 15 }] };
+    return [pb, { ...set, iterations: 600, alphaU: 0.3, inertia: 0.05 }];
+  },
+  turbHeatTime: () => {
+    const [pb] = pipe(6, 2e4, 6), m = pb.mesh, wallQ = new Float64Array(m.nc);
+    for (let c = 0; c < m.nc; c++) if (m.wallA[3 * c] || m.wallA[3 * c + 1] || m.wallA[3 * c + 2]) wallQ[c] = 500;
+    pb.turbulence = { intensity: 0.05, ratio: 10 };
+    pb.heat = { cp: 1000, k: 0.026, t0: 20, bc: [{ kind: "temp", T: 20 }, { kind: "open" }], wallQ };
+    return [pb, { probe: false, transient: { dt: 0.05, steps: 10, inner: 10 } }];
+  },
+  turbBig: () => {
+    const [pb, set] = pipe(14, 5e4, 10);
+    pb.turbulence = { intensity: 0.05, ratio: 10, band: 2.5, link: 0.5 };
+    return [pb, { ...set, iterations: 150, probe: false }];
+  },
   pipeBig: () => pipe(Number(process.env.BIG_NR ?? 16), 200, Number(process.env.BIG_L ?? 12)),
 };
 
@@ -78,10 +108,20 @@ for (const [name, make] of Object.entries(CASES)) {
     for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) { n++; worst = Math.max(worst, Math.abs(a[i] - b[i])); }
     if (n) diffs.push(`${k} ${n} differ (worst ${worst.toExponential(2)})`);
   }
+  const cmp = (k: string, a?: Float64Array, b?: Float64Array) => {
+    if (!a && !b) return;
+    if (!a || !b || a.length !== b.length) { diffs.push(`${k} missing or length ${a?.length}/${b?.length}`); return; }
+    let n = 0, worst = 0;
+    for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) { n++; worst = Math.max(worst, Math.abs(a[i] - b[i])); }
+    if (n) diffs.push(`${k} ${n} differ (worst ${worst.toExponential(2)})`);
+  };
+  cmp("k", ts.k, nr.k); cmp("omega", ts.omega, nr.omega); cmp("mut", ts.mut, nr.mut); cmp("yPlus", ts.yPlus, nr.yPlus);
+  cmp("heat.T", ts.heat?.T, nr.heat?.T); cmp("heat.patch", ts.heat?.patch, nr.heat?.patch); cmp("heat.wq", ts.heat?.wq, nr.heat?.wq); cmp("heat.wt", ts.heat?.wt, nr.heat?.wt);
+  if (ts.heat && !Object.is(ts.heat.walls, nr.heat?.walls)) diffs.push(`heat.walls ${ts.heat.walls}/${nr.heat?.walls}`);
   let hd = -1;
   for (let i = 0; i < Math.min(ts.history.length, nr.history.length); i++) {
     const x = ts.history[i], y = nr.history[i];
-    if (!(Object.is(x.u, y.u) && Object.is(x.v, y.v) && Object.is(x.w, y.w) && Object.is(x.mass, y.mass))) { hd = i; break; }
+    if (!(Object.is(x.u, y.u) && Object.is(x.v, y.v) && Object.is(x.w, y.w) && Object.is(x.mass, y.mass) && Object.is(x.t, y.t))) { hd = i; break; }
   }
   if (hd >= 0) diffs.push(`history differs from iteration ${hd}: ${JSON.stringify(ts.history[hd])} / ${JSON.stringify(nr.history[hd])}`);
   if (ts.iterations !== nr.iterations || ts.converged !== nr.converged) diffs.push(`iterations ${ts.iterations}/${nr.iterations} converged ${ts.converged}/${nr.converged}`);
