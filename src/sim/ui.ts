@@ -170,7 +170,7 @@ const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "
 /** Commands of a bar group that sit in its ▾ menu (FLY_TITLE names the menu). */
 const MORE: Record<"sup" | "load" | "cool", string[]> = { sup: ["dirs", "elastic", "disp"], load: ["torque", "bearing", "remote", "hydro", "centrifugal", "temperature", "flowp"], cool: ["radx", "chassis", "insul"] };
 const FLY_TITLE: Record<string, string> = { sup: "More supports", load: "More loads", cool: "More cooling conditions" };
-const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", fromthermal: "℃", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", air: "◌", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ", flowp: "⤋", porous: "⁘" };
+const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", fromthermal: "℃", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", air: "◌", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ", flowp: "⤋", porous: "⁘", rotor: "⟲" };
 /** A forced air condition's speed, m/s (from the fan when it has one). */
 const forcedSpeed = (f: ForcedAir) => (f.fan ? fanSpeed(f.fan.q, f.fan.a) : f.speed);
 /** The flow direction's label (+X…−Z), or the nearest. */
@@ -455,7 +455,7 @@ export class SimController {
     this.flow = new FlowUi({
       viewer: host.viewer, doc: () => this.host.doc(), change: (label, fn) => this.host.change(label, fn as (d: SimDoc) => void), model: () => this.host.model(), stateKey: () => this.host.stateKey(),
       faceNames: () => this.host.faceNames(), faceAt: (x, y) => this.host.faceAt(x, y), simGeo: (lin, ang) => this.host.simGeo(lin, ang), bodies: () => this.host.asm() ? [] : this.host.bodies(), idle: () => this.host.idle() && !this.edit, showTab: () => this.host.showTab(),
-      study: () => { const st = this.study(); return st?.kind === "flow" && this.mode === "flow" && !this.host.asm() ? st : null; },
+      study: () => { const st = this.study(); return st?.kind === "flow" && this.mode === "flow" ? st : null; },
       busy: () => this.running, render: () => this.renderAll(), legend: () => this.renderLegend(),
       running: on => { this.running = on; this.flowProg = on ? { text: "", done: 0 } : null; if (on) this.startStatus(); this.renderAll(); this.renderStatus(); },
       progress: (text, done) => { if (this.flowProg) { this.flowProg = { text, done }; this.renderStatus(); } },
@@ -1342,7 +1342,7 @@ export class SimController {
    */
   private flowFromThermal() {
     const doc = this.host.doc();
-    if (!doc || this.host.asm() || this.running) return;
+    if (!doc || this.running) return;
     const ths = (doc.studies ?? []).filter(s => s.kind === "thermal");
     const cur = this.study(), th = cur?.kind === "thermal" ? cur : ths.find(s => s.id === this.modeFor) ?? ths[ths.length - 1];
     if (!th) { toast(t("Make a thermal study of the part first: its heat sources and cooling go with the flow study."), "warn"); return; }
@@ -5097,7 +5097,7 @@ export class SimController {
     const pick = `<div class="mc-g sim-mode" role="radiogroup" aria-label="${esc(t("Analysis"))}">`
       + mode("mode-structural", t("Structural"), t("Structural analysis: stress, displacement and natural frequencies"), this.mode === "structural")
       + mode("mode-thermal", t("Thermal"), t("Thermal analysis: temperatures and heat flow"), thermal)
-      + mode("mode-flow", t("Flow"), t("Flow analysis: a liquid or gas through the model"), this.mode === "flow", asm ? t("Flow analysis works on parts for now: open the part") : "") + `</div>`;
+      + mode("mode-flow", t("Flow"), t("Flow analysis: a liquid or gas through the model"), this.mode === "flow") + `</div>`;
     if (this.mode === "flow") {
       el.innerHTML = pick + sep + this.flow.barHtml(btn, group, sep, busy, away || !st);
       return;
@@ -5601,7 +5601,26 @@ export class SimController {
       comps: r.comps && rows ? rows.map((x, d) => ({ name: r.comps![d]?.name ?? "", min: x.min, max: x.max })) : undefined,
       over, limited,
       lives: pts.filter(x => x.life !== undefined).map(x => ({ name: x.name, h: x.life! })),
+      apart: this.apartComps(r, T),
     });
+  }
+
+  /** A temperature plot colours the surface: say so when the hottest point lies inside a body, above the scale's top. */
+  private deepNote(r: PassResult, k: string): string {
+    const T = r.thermal, deep = T?.comps?.filter(c => c.deep) ?? [];
+    if (!T || (k !== "temp" && k !== "rise") || !deep.length) return "";
+    const top = Math.max(...deep.map(c => c.max));
+    if (!(top > T.max + 0.05)) return "";
+    return `<p class="ana-note" data-v="deepnote">${esc(t("The colours show the surface. The hottest point, {t} °C, is inside a part.", { t: sig(top) }))}</p>`;
+  }
+
+  /** Components with no heat of their own that touch no other component (by the solve's contacts). */
+  private apartComps(r: Results, T: NonNullable<PassResult["thermal"]>): string[] {
+    if (!r.comps || !T.comps || r.comps.length < 2) return [];
+    const touched = new Set<number>();
+    for (const c of T.contacts ?? []) { touched.add(c.a); touched.add(c.b); }
+    for (const x of T.exchanges ?? []) { if (x.da !== undefined) touched.add(x.da); if (x.db !== undefined) touched.add(x.db); }
+    return T.comps.flatMap((x, d) => (!touched.has(d) && Math.abs(x.power) < 1e-9 ? [r.comps![d]?.name ?? ""] : []));
   }
 
   /** The summary card over the view (FR-TRES-002): hottest and coolest, parts over their limits, shortest life, heat balance, error. */
@@ -5620,6 +5639,7 @@ export class SimController {
       lines += `<li data-go="hot" tabindex="0" data-v="shot">${one ? esc(t("Show where it is")) : `${esc(t("Hottest point"))} ${sig(sm.hot.t)} °C`}</li>`;
       lines += one ? `<li data-go="cold" tabindex="0" data-v="scold">${esc(t("Coolest point"))} ${sig(sm.cold.t)} °C</li>`
         : `<li data-go="cold" tabindex="0" data-v="scold">${esc(t("Coolest"))} <span translate="no">${esc(sm.cold.name)}</span> ${sig(sm.cold.t)} °C</li>`;
+      for (const n of sm.apart) lines += `<li class="warn" data-v="sapart">${esc(t("{name} takes no heat: it touches no other part. To see inside it, show only values above the surroundings.", { name: n }))}</li>`;
       if (sm.over !== null) lines += `<li data-go="over" tabindex="0" data-v="sover" class="${sm.over ? "bad" : ""}">${esc(sm.over ? t("{n} part over its limit|{n} parts over their limits", { n: sm.over }) : t("No part is over its limit."))}</li>`;
       if (sm.life) lines += `<li data-go="over" tabindex="0" data-v="slife" class="${sm.life.h < DEFAULT_LIMITS.life ? "warn" : ""}">${esc(t("Shortest life: {name} {h} h", { name: sm.life.name, h: hours(sm.life.h) }))}</li>`;
       if (sm.balance) lines += `<li data-go="balance" tabindex="0" data-v="sbalance" class="${sm.balance.off > 1 ? "warn" : ""}">${esc(t("Heat in {w} W, out of balance {p} %", { w: sig(sm.balance.put), p: pct(sm.balance.off) }))}</li>`;
@@ -5833,7 +5853,7 @@ export class SimController {
       }
       if (s.type === "conv" || s.type === "rad") body += group(t("Surfaces"), chk("all", s.all, t("All surfaces open to the air"))
         + (s.all ? `<p class="pm-help muted">${esc(t("Every surface of the model, without the areas where components lie on each other."))}</p>` : ""));
-      const fls = this.host.asm() ? [] : this.flow.filmStudies();
+      const fls = this.flow.filmStudies();
       const fromFlow = !!s.flow, nat = !fromFlow && !!s.natural, fan = !fromFlow && !nat && !!s.forced, sink = s.rth !== undefined && !s.all && !nat && !fan && !fromFlow, worked = nat || fan;
       const fanHtml = fan ? this.forcedHtml(s.forced!, q) : "";
       if (s.type === "conv") body += group(t("Convection"), `<label class="pm-field"><span>${esc(t("Cooling by"))}</span><select data-k="film"><option value="nat"${nat ? " selected" : ""}>${esc(t("Natural convection (worked out)"))}</option><option value="fan"${fan ? " selected" : ""}>${esc(t("Forced air (worked out)"))}</option>${fls.length || fromFlow ? `<option value="flow"${fromFlow ? " selected" : ""}>${esc(t("From a flow study"))}</option>` : ""}${FILM_PRESETS.map(([l, v]) => `<option value="${v}"${!sink && !worked && s.h === v ? " selected" : ""}>${esc(t(l))}</option>`).join("")}${s.all ? "" : `<option value="rth"${sink ? " selected" : ""}>${esc(t("Heatsink (thermal resistance)"))}</option>`}<option value=""${sink || worked || fromFlow || FILM_PRESETS.some(([, v]) => v === s.h) ? "" : " selected"}>${esc(t("Custom"))}</option></select></label>`
@@ -5923,7 +5943,7 @@ export class SimController {
     const el = $("#sim-legend");
     if (this.mode === "flow") {
       if (this.flow.legendSteady()) return;
-      const h = this.host.asm() ? null : this.flow.legendHtml();
+      const h = this.flow.legendHtml();
       el.hidden = !h; el.innerHTML = h ?? "";
       $("#viewport").classList.remove("sim-probing"); this.hideHover();
       return;
@@ -5945,6 +5965,7 @@ export class SimController {
       + `<div class="ana-ramp" style="background:${k === "dmap" ? paletteCss("diverging") : RAMP_CSS}${sf ? ";transform:scaleX(-1)" : ""}"></div><div class="ana-scale"><span data-v="min">${sig(this.range[0] * f)}</span><span>${esc(unit)}</span><span data-v="max">${top}</span></div>`
       + (sf ? `<p class="ana-note">${esc(t("Yield strength divided by the von Mises stress; below 1 the material yields."))}</p>` : "")
       + (this.capNote ? `<p class="ana-note" data-v="capnote">${esc(t("Solve again to see the results on the section planes."))}</p>` : "")
+      + this.deepNote(r!, k)
       + (k === "err" ? `<p class="ana-note">${esc(t("Where the last pass still changed the solution: the places that would gain most from more accuracy."))}</p>` : "")
       + (thermal ? "" : `<label class="chk"><input type="checkbox" data-k="deformed"${this.plot.deformed ? " checked" : ""} />${esc(t("Deformed shape"))}</label>`)
       + (this.plot.deformed && !thermal ? `<label class="ana-row"><span>${esc(t("Scale"))}</span><input type="text" inputmode="decimal" data-k="scale" value="${this.plot.scale > 0 ? trim(this.plot.scale) : ""}" placeholder="${esc(t("auto"))} ×${sig(this.usedScale)}" aria-label="${esc(t("Deformation scale"))}" /></label>` : "")

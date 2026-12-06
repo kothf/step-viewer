@@ -89,3 +89,22 @@ test("a missing lid is a leak; a closed bubble in the wall is a pocket", () => {
   assert.equal(rg.pockets, 1);
   assert.ok(Math.abs(rg.pocketVolume / (4 / 3 * Math.PI * 0.13 ** 3) - 1) < 0.15, `pocket ${rg.pocketVolume}`);
 });
+
+test("internal region behind a wall thinner than the cells: closes with thin-wall splitting, leaks without", () => {
+  // a tube of wall t = h/20 (a 2 mm sheet in a 40 mm cell): a cell holding the sheet has fluid of both sides
+  const R = 0.5, t = 0.0125, L = 4, ax: [number, number, number] = [1, 0, 0];
+  const o = { ...boxOf(R, t, L, ax), h: 0.25, wallLevel: 1 };
+  const open = internalRegion(tube(R, t, L, ax), lidsOf(R, L, ax), o);
+  assert.ok(open.leak, "the plain grid joins the two sides of the sheet");
+  // the walls' box test (a mesh body's `hint` in the app): does the box meet the shell R..R+t?
+  const cut = (lo: number[], hi: number[]) => {
+    if (hi[0] < 0 || lo[0] > L) return false;
+    const near = Math.hypot(Math.max(lo[1], 0, -hi[1]), Math.max(lo[2], 0, -hi[2]));
+    const far = Math.hypot(Math.max(Math.abs(lo[1]), Math.abs(hi[1])), Math.max(Math.abs(lo[2]), Math.abs(hi[2])));
+    return near <= R + t && far >= R;
+  };
+  const rg = internalRegion(tube(R, t, L, ax), lidsOf(R, L, ax), { ...o, thin: 3, cut });
+  assert.equal(rg.leak, undefined);
+  const V = Math.PI * R * R * L;
+  assert.ok(Math.abs(rg.volume / V - 1) < 0.03, `volume ${rg.volume} of ${V}`);
+});

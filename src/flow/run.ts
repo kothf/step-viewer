@@ -43,6 +43,9 @@ export { plateLoss };
 export interface FlowRunInput {
   /** The model: triangles and box in mm. */
   tris: Float64Array; lo: readonly number[]; hi: readonly number[];
+  /** Each body's own triangles (mm) when the model is several bodies that may touch or overlap (an assembly): a
+   * point is solid when any of them holds it. */
+  parts?: readonly Float64Array[];
   /** One lid per opening, in the openings' order. */
   lids: readonly LidLoop[];
   /** Points (mm) in the air of a closed enclosure: the region they reach, with no openings at all (FR-FHT-003). */
@@ -218,15 +221,15 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   const seeds = inp.seeds;
   const cap = inp.maxCells ?? MAX_CELLS;
   const porousTris = inp.porous?.length ? inp.porous.map(p => p.tris) : undefined;
-  let rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris });
+  let rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
   // a wall thinner than the cells of a coarse level lets the fluid through on the grid: smaller cells until it holds
   for (let k = 0; k < 3 && rg.leak; k++) {
     h /= 1.5;
-    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris });
+    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
   }
   for (let k = 0; k < 4 && rg.mesh.nc > cap && !rg.leak; k++) {
     h *= Math.cbrt(rg.mesh.nc / cap) * 1.05;
-    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris });
+    rg = modelRegion(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts });
   }
   if (rg.leak) throw new Error("E-FL-LEAK");
   const g = rg.mesh;

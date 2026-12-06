@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Flow analysis over assemblies: the air inside a case around a board (internal flow, fans, vents, From a thermal study) now works with an assembly open, each component tested on its own whether a point is inside it.
+- Thermal results: the summary card names a component that makes no heat and touches no other part (a case around a board stays at the surroundings' temperature) and says how to see inside it; the legend says when the hottest point lies inside a part, above the top of the colour scale, which shows the surface.
+
+### Fixed
+
+- Flow: a wall thinner than the grid's cells (a 2 mm sheet-metal case checked with 36 mm cells) let the air through, so the region inside a case was never closed and Solve stayed off. Cells holding such a wall are now split further, and a cell that still holds air of both sides is left out. The inside of a 264 × 184 × 149 mm case with 2 mm walls now reads 6.79 L of 6.79 L at every cell size tried.
+
 ## [1.862.0] - 2026-12-06
 
 ### Fixed

@@ -27,6 +27,10 @@ export interface RegionOptions {
   seeds?: readonly (readonly [number, number, number])[];
   /** More splitting (cell centre and size in m): the band about a porous body's surface (FR-FBC-007). */
   refine?: (x: number, y: number, z: number, size: number) => boolean;
+  /** Levels past `wallLevel` a cut cell whose fluid lies in pieces (a wall thinner than the cell) may be split; 0 = none. */
+  thin?: number;
+  /** Does a wall pass through this box (m)? Asked before the corner samples, which miss a wall thinner than a cell. */
+  cut?: (lo: number[], hi: number[]) => boolean;
 }
 
 export interface FlowRegion {
@@ -75,7 +79,7 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
   };
   const openings: Opening[] = lids.map((l, i) => ({ o: l.o, n: l.n, within: on[i] }));
   const mesh = buildMesh(regionBox(o), { fluid, openings, region: true, wallLevel: o.wallLevel ?? 1, k: o.k, seeds: o.seeds,
-    refine: o.refine, maxLevel: o.refine ? Math.max(1, o.wallLevel ?? 1) : undefined });
+    refine: o.refine, maxLevel: o.refine ? Math.max(1, o.wallLevel ?? 1) : undefined, thin: o.thin, cut: o.cut });
   const lidArea = lids.map(() => 0), lidCentre = lids.map(() => [0, 0, 0] as [number, number, number]);
   for (let b = 0; b < mesh.nb; b++) {
     const i = mesh.bpatch[b] - 6;
@@ -93,8 +97,11 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
  * The fluid region of a model given as triangles in millimetres (the solver geometry of a part or assembly),
  * closed by lids found on its faces. The grid is in metres. `cells` = root cells across the smallest lid.
  */
-export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[] } = {}): FlowRegion {
-  const body = new MeshBody(tris), mm = 1e-3;
+/** Levels a cut cell holding a thin wall (fluid on both sides) may be split past the wall level before it is closed. */
+export const THIN_LEVELS = 3;
+
+export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[]; parts?: readonly Float64Array[]; thin?: number } = {}): FlowRegion {
+  const body = solidOf(tris, opt.parts), mm = 1e-3;
   const pbs = (opt.porous ?? []).map(t => new MeshBody(t));
   let h = opt.h ?? Infinity;
   if (opt.h === undefined) {
@@ -116,9 +123,26 @@ export function modelRegion(tris: Float64Array, lo: readonly number[], hi: reado
     const a = [c[0] - r, c[1] - r, c[2] - r], b = [c[0] + r, c[1] + r, c[2] + r];
     return pbs.some(p => p.hint(a, b) !== null);
   } : undefined;
-  const rg = internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, refine, seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
+  const rg = internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, refine, thin: opt.thin ?? THIN_LEVELS, cut: (a, b) => body.hint(a.map(v => v / mm), b.map(v => v / mm)) !== null,  seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
   if (pbs.length) rg.porous = porousShares(rg.mesh, pbs, solid, opt.k ?? 8);
   return rg;
+}
+
+/** What a point-in-solid test needs. */
+export interface Solid { inside(x: number, y: number, z: number): boolean; hint(lo: ArrayLike<number>, hi: ArrayLike<number>): unknown }
+
+/**
+ * The solid of a triangle soup (mm). With `parts` (each body's own closed triangles, as an assembly's components
+ * come) a point is solid when any body holds it: one count of crossings over bodies that touch or overlap reads a
+ * point inside two of them as air.
+ */
+export function solidOf(tris: Float64Array, parts?: readonly Float64Array[]): Solid {
+  if (!parts || parts.length < 2) return new MeshBody(tris);
+  const bodies = parts.map(t => new MeshBody(t));
+  return {
+    inside: (x, y, z) => { for (const b of bodies) if (b.inside(x, y, z)) return true; return false; },
+    hint: (lo, hi) => { for (const b of bodies) { const h = b.hint(lo, hi); if (h) return h; } return null; },
+  };
 }
 
 /**
@@ -151,7 +175,7 @@ export function porousShares(m: FlowMesh, bodies: readonly MeshBody[], solid: (x
  * A seed as a point (mm), or as a point on a face and the way into the air off it (6 numbers): then the point
  * three quarters of a root cell `h` (mm) off the face, or less when solid comes first, so it lies in a kept cell.
  */
-export function seedPoint(body: MeshBody, p: readonly number[], h: number): [number, number, number] {
+export function seedPoint(body: Solid, p: readonly number[], h: number): [number, number, number] {
   if (p.length < 6) return [p[0], p[1], p[2]];
   let t = 0;
   for (let k = 1; k <= 6; k++) {
@@ -171,7 +195,7 @@ export function seedPoint(body: MeshBody, p: readonly number[], h: number): [num
  * most a fifth of the model's size `size` (mm) in, so it stays in the air on any grid. A candidate with no air before
  * the model's end is left out of the first kind.
  */
-export function airSeeds(body: MeshBody, p: readonly number[], d: readonly number[], size: number): [number, number, number][] {
+export function airSeeds(body: Solid, p: readonly number[], d: readonly number[], size: number): [number, number, number][] {
   const step = size / 2000, n = 4000, at = (t: number) => [p[0] + t * d[0], p[1] + t * d[1], p[2] + t * d[2]] as [number, number, number];
   const solid = (t: number) => { const q = at(t); return body.inside(q[0], q[1], q[2]); };
   const out: [number, number, number][] = [];
@@ -196,8 +220,8 @@ export function airSeeds(body: MeshBody, p: readonly number[], d: readonly numbe
  * face, out of the solid; it must lie in a fluid cell whose fluid centre it sees with no solid between (a cut cell
  * reaching past a thin wall into the air outside does not wet that outside). 1 = wetted, per triangle.
  */
-export function wetTriangles(m: FlowMesh, tris: Float64Array, h: number): Uint8Array {
-  const body = new MeshBody(tris), n = Math.floor(tris.length / 9), out = new Uint8Array(n), mm = 1e-3, d = 0.1 * h / mm, e = 1e-4 * h / mm;
+export function wetTriangles(m: FlowMesh, tris: Float64Array, h: number, parts?: readonly Float64Array[]): Uint8Array {
+  const body = solidOf(tris, parts), n = Math.floor(tris.length / 9), out = new Uint8Array(n), mm = 1e-3, d = 0.1 * h / mm, e = 1e-4 * h / mm;
   for (let i = 0; i < n; i++) {
     const o = 9 * i, T = tris;
     const ux = T[o + 3] - T[o], uy = T[o + 4] - T[o + 1], uz = T[o + 5] - T[o + 2], vx = T[o + 6] - T[o], vy = T[o + 7] - T[o + 1], vz = T[o + 8] - T[o + 2];

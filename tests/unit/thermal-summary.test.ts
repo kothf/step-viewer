@@ -42,3 +42,14 @@ test("power typed in BTU/h", () => {
   assert.ok(Math.abs(loadValue("3.412 Btu/h", "pkgheat") - 0.99995849) < 1e-6);
   assert.equal(loadValue("2 W + 500 mW", "heat"), 2.5);
 });
+
+test("a case that touches nothing is not the coolest part, and is listed apart", () => {
+  const s = thermalSummary({
+    part: "Amp", min: 35, max: 146,
+    comps: [{ name: "PCB", min: 52, max: 96 }, { name: "V3", min: 80, max: 146 }, { name: "Case", min: 35, max: 35 }],
+    apart: ["Case"],
+  });
+  assert.deepEqual(s.cold, { name: "PCB", t: 52 });
+  assert.deepEqual(s.apart, ["Case"]);
+  assert.deepEqual(thermalSummary({ part: "Bar", min: 1, max: 2, apart: ["x"] }).apart, [], "one part: nothing apart");
+});

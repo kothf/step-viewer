@@ -612,9 +612,11 @@ export class FlowUi {
     return "";
   }
   /** The solid's triangles less the porous bodies' (each body meshed on its own), and the porous bodies with their resistances. */
-  private solidOf(fl: FlowSetup, g: NonNullable<FlowUi["solver"]>): { tris: Float64Array; porous?: { tris: Float64Array; a: number; b: number }[] } {
+  private solidOf(fl: FlowSetup, g: NonNullable<FlowUi["solver"]>): { tris: Float64Array; parts?: Float64Array[]; porous?: { tris: Float64Array; a: number; b: number }[] } {
     const list = fl.type === "tunnel" ? [] : fl.porous ?? [];
-    if (!list.length || !g.regions) return { tris: g.soup.tris };
+    // several bodies (an assembly's components, a part's bodies): each is asked on its own whether it holds a point
+    const parts = g.regions && g.regions.length > 1 ? g.regions.map(r => r.tris) : undefined;
+    if (!list.length || !g.regions) return { tris: g.soup.tris, ...(parts ? { parts } : {}) };
     const by = new Map(list.map(q => [q.body, q])), porous: { tris: Float64Array; a: number; b: number }[] = [], solid: Float64Array[] = [];
     for (const q of list) if (!g.regions.some(r => r.key === q.body)) throw new Error("E-FL-POROUS");
     for (const r of g.regions) {
@@ -624,7 +626,7 @@ export class FlowUi {
     const tris = new Float64Array(solid.reduce((n, x) => n + x.length, 0));
     let o = 0;
     for (const x of solid) { tris.set(x, o); o += x.length; }
-    return porous.length ? { tris, porous } : { tris: g.soup.tris };
+    return porous.length ? { tris, porous, ...(solid.length > 1 ? { parts: solid } : {}) } : { tris: g.soup.tris, ...(parts ? { parts } : {}) };
   }
 
   private bodyName(key: string) { return this.host.bodies().find(b => b.key === key)?.name ?? key; }
@@ -1169,7 +1171,7 @@ export class FlowUi {
       const span = Math.max(g.hi[0] - g.lo[0], g.hi[1] - g.lo[1], g.hi[2] - g.lo[2]);
       const across = lids.length ? 2 * Math.min(...lids.map(l => l.r)) : Math.min(g.hi[0] - g.lo[0], g.hi[1] - g.lo[1], g.hi[2] - g.lo[2]) / 2;
       const h = Math.max(across / CHECK_CELLS, span / CHECK_SPAN) * 1e-3;
-      const r = await this.client.region({ tris: this.solidOf(now, g).tris, lo: g.lo, hi: g.hi, lids, h, ...(air ? { click: [...air.at, ...air.n] } : {}) });
+      const sd = this.solidOf(now, g), r = await this.client.region({ tris: sd.tris, ...(sd.parts ? { parts: sd.parts } : {}), lo: g.lo, hi: g.hi, lids, h, ...(air ? { click: [...air.at, ...air.n] } : {}) });
       if (!r || this.check?.key !== key) return;
       const was = this.closed();
       this.check = { key, state: "done", r, gone };
@@ -1400,7 +1402,7 @@ export class FlowUi {
     this.host.running(true);
     this.host.progress(this.lead + this.progressText(null), 0);
     try {
-      const solid = this.solidOf(fl, g), rotors = this.rotorsOf(fl, g), r = await this.client.solve({ tris: solid.tris, ...(solid.porous ? { porous: solid.porous } : {}), ...(rotors ? { rotors } : {}), lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: openingCurve(o) } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value, ...(fl.time && o.pulse ? { pulse: o.pulse } : {}) }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl, false, g.soup), ...(seed ? { seeds: [seed] } : {}), ...(fl.time ? { transient: { end: fl.time.end } } : {}) },
+      const solid = this.solidOf(fl, g), rotors = this.rotorsOf(fl, g), r = await this.client.solve({ tris: solid.tris, ...(solid.parts ? { parts: solid.parts } : {}), ...(solid.porous ? { porous: solid.porous } : {}), ...(rotors ? { rotors } : {}), lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: openingCurve(o) } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value, ...(fl.time && o.pulse ? { pulse: o.pulse } : {}) }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl, false, g.soup), ...(seed ? { seeds: [seed] } : {}), ...(fl.time ? { transient: { end: fl.time.end } } : {}) },
         p => { this.prog = p; this.host.progress(this.lead + this.progressText(p), p.stage === "solve" || p.stage === "time" ? 0.05 + 0.95 * p.done : 0.02); });
       if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
       this.result = { key, study: st.id, r, tun: null, threads: this.client.threads, lids, sol: this.client.solved };
