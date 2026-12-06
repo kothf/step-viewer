@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 const ORPHAN: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
-struct State { hist: Vec<[f64; 5]>, step: usize, t: f64, done: bool, err: Option<String>, result: Option<Vec<u8>>, stop: bool, polled: Option<Instant> }
+struct State { hist: Vec<[f64; 5]>, steps: Vec<(usize, f64, usize)>, step: usize, t: f64, done: bool, err: Option<String>, result: Option<Vec<u8>>, stop: bool, polled: Option<Instant> }
 struct Job { s: Mutex<State>, cv: Condvar }
 
 static JOBS: Mutex<Option<HashMap<u64, Arc<Job>>>> = Mutex::new(None);
@@ -30,10 +30,12 @@ impl solve::Watch for Watcher {
         self.0.cv.notify_all();
         self.go_on(&s)
     }
-    fn step(&mut self, st: usize, t: f64, _n: usize) -> bool {
+    fn step(&mut self, st: usize, t: f64, n: usize) -> bool {
         let mut s = self.0.s.lock().unwrap();
         s.step = st;
         s.t = t;
+        s.steps.push((st, t, n));
+        self.0.cv.notify_all();
         self.go_on(&s)
     }
 }
@@ -80,12 +82,13 @@ pub fn mesh(body: &mut dyn Read) -> Result<Vec<u8>, String> {
     Ok(io::region_block(&r))
 }
 
-/// The residuals from iteration `from` on, waiting up to `wait` ms for new ones: {"done", "err", "step", "t", "hist": [[u, v, w, mass], …]}.
-pub fn status(id: Option<u64>, from: usize, wait: u64) -> String {
+/// The residuals from iteration `from` on and the time steps from step `sfrom` on, waiting up to `wait` ms for new
+/// ones: {"done", "err", "step", "t", "hist": [[u, v, w, mass, t], …], "steps": [[step, time, iterations], …]}.
+pub fn status(id: Option<u64>, from: usize, sfrom: usize, wait: u64) -> String {
     let Some(j) = job(id) else { return "{\"err\":\"E-FL-STOPPED\",\"done\":true,\"hist\":[]}".into() };
     let mut s = j.s.lock().unwrap();
     let until = Instant::now() + Duration::from_millis(wait.min(1000));
-    while !s.done && s.hist.len() <= from {
+    while !s.done && s.hist.len() <= from && s.steps.len() <= sfrom {
         let now = Instant::now();
         if now >= until { break; }
         s = j.cv.wait_timeout(s, until - now).unwrap().0;
@@ -93,13 +96,15 @@ pub fn status(id: Option<u64>, from: usize, wait: u64) -> String {
     s.polled = Some(Instant::now());
     let num = |x: f64| if x.is_finite() { format!("{x:e}") } else { "null".into() };
     let hist: Vec<String> = s.hist.iter().skip(from).map(|h| format!("[{},{},{},{},{}]", num(h[0]), num(h[1]), num(h[2]), num(h[3]), num(h[4]))).collect();
+    let steps: Vec<String> = s.steps.iter().skip(sfrom).map(|&(k, t, n)| format!("[{k},{},{n}]", num(t))).collect();
     format!(
-        "{{\"done\":{},\"err\":{},\"step\":{},\"t\":{},\"hist\":[{}]}}",
+        "{{\"done\":{},\"err\":{},\"step\":{},\"t\":{},\"hist\":[{}],\"steps\":[{}]}}",
         s.done,
         s.err.as_ref().map_or("null".into(), |e| serde_json::to_string(e).unwrap()),
         s.step,
         num(s.t),
-        hist.join(",")
+        hist.join(","),
+        steps.join(",")
     )
 }
 

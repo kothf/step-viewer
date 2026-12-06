@@ -83,6 +83,30 @@ const CASES: Record<string, () => [FlowProblem, FlowSettings]> = {
     pb.turbulence = { intensity: 0.05, ratio: 10, band: 2.5, link: 0.5 };
     return [pb, { ...set, iterations: 150, probe: false }];
   },
+  // the monitor (tunnel and runs in time): wall loads every 5 iterations, steady and runaway stops, per body, half model
+  monSteady: () => {
+    const [pb, set] = pipe(6, 100, 6), m = pb.mesh, owner = new Int32Array(m.nc).fill(-1);
+    for (let c = 0; c < m.nc; c++) if (m.wallA[c]) owner[c] = m.cx[3 * c] < 3 ? 0 : 1;
+    return [pb, { ...set, monitor: { loads: { every: 5, keep: 8, about: [3, -0, 0.1], probe: true, owner, parts: 2 }, runaway: { after: 20, factor: 10 }, steady: { tol: 1e-4, rel: 2e-3, relMean: 5e-4 } } }];
+  },
+  monSym: () => {
+    const [pb, set] = pipe(6, 2e4, 6);
+    pb.turbulence = { intensity: 0.05, ratio: 10 };
+    return [pb, { ...set, iterations: 200, probe: false, monitor: { loads: { every: 5, keep: 40, about: [0, 0, 0], probe: false, parts: 1, sym: 1 }, steady: { tol: 1e-3, rel: 2e-3, relMean: 5e-4 } } }];
+  },
+  monAway: () => {
+    const [pb, set] = cavity(16, 1e5);
+    return [pb, { ...set, alphaU: 1.4, monitor: { runaway: { after: 5, factor: 1.0001 } } }];
+  },
+  monTime: () => {
+    const h = 0.5 / 6, L = 6, nx = Math.round(L / (2 * h)), within = (_x: number, y: number, z: number) => y * y + z * z < 0.25;
+    const mesh = buildMesh({ n: [nx, 7, 7], h: [L / nx, h, h], o: [0, 0, 0] }, { fluid: within, openings: [{ o: [0.31, 0, 0], n: [-1, 0, 0], within }, { o: [5.69, 0, 0], n: [1, 0, 0], within }] });
+    const owner = new Int32Array(mesh.nc).fill(-1);
+    for (let c = 0; c < mesh.nc; c++) if (mesh.wallA[c]) owner[c] = 0;
+    const pb: FlowProblem = { mesh, rho: 1, mu: 0.01, bc: [WALL, WALL, EMPTY, EMPTY, EMPTY, EMPTY, { kind: "inlet", u: [1, 0, 0] }, { kind: "outlet", p: 0 }] };
+    return [pb, { probe: false, monitor: { loads: { every: 1, keep: 1, about: [1, 2, 3], probe: false, owner, parts: 1 }, openings: { count: 2, pRef: 101325 }, frames: 4 },
+      transient: { dt: 0.05, steps: 13, inner: 8, scale: (k, t) => k === 6 ? 1 + 0.3 * Math.sin(2 * Math.PI * t) : 1, onTick: () => true } }];
+  },
   pipeBig: () => pipe(Number(process.env.BIG_NR ?? 16), 200, Number(process.env.BIG_L ?? 12)),
 };
 
@@ -124,6 +148,23 @@ for (const [name, make] of Object.entries(CASES)) {
     if (!(Object.is(x.u, y.u) && Object.is(x.v, y.v) && Object.is(x.w, y.w) && Object.is(x.mass, y.mass) && Object.is(x.t, y.t))) { hd = i; break; }
   }
   if (hd >= 0) diffs.push(`history differs from iteration ${hd}: ${JSON.stringify(ts.history[hd])} / ${JSON.stringify(nr.history[hd])}`);
+  const ma = ts.monitor, mb = nr.monitor;
+  if (!!ma !== !!mb) diffs.push(`monitor ${!!ma}/${!!mb}`);
+  else if (ma && mb) {
+    const same = (x: unknown, y: unknown): boolean => {
+      if (typeof x === "number" && typeof y === "number") return Object.is(x, y);
+      if ((Array.isArray(x) || ArrayBuffer.isView(x)) && (Array.isArray(y) || ArrayBuffer.isView(y))) {
+        const a = x as ArrayLike<unknown>, b = y as ArrayLike<unknown>;
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (!same(a[i], b[i])) return false;
+        return true;
+      }
+      return x === y;
+    };
+    for (const k of ["at", "loads", "stop", "worst", "hard", "times", "stepLoads", "open"] as const) if (!same(ma[k], mb[k])) diffs.push(`monitor.${k} differs: ${JSON.stringify(ma[k]).slice(0, 200)} / ${JSON.stringify(mb[k]).slice(0, 200)}`);
+    for (const k of ["t", "u", "v", "w", "p"] as const) if (!same(ma.frames[k], mb.frames[k])) diffs.push(`monitor.frames.${k} differs`);
+    console.log(`  monitor: ${ma.loads.length} readings, stop "${ma.stop}", ${ma.times.length} steps, ${ma.frames.t.length} frames`);
+  }
   if (ts.iterations !== nr.iterations || ts.converged !== nr.converged) diffs.push(`iterations ${ts.iterations}/${nr.iterations} converged ${ts.converged}/${nr.converged}`);
   if (diffs.length) bad++;
   console.log(`${name}: ${pb.mesh.nc} cells, ${ts.iterations} iterations, page ${(tsMs / 1000).toFixed(2)} s, shell ${(natMs / 1000).toFixed(2)} s: ${diffs.length ? "DIFFER\n  " + diffs.join("\n  ") : "equal bit for bit"}`);
