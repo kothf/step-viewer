@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.867.0] - 2026-12-06
+
+### Changed
+
+- Wind tunnel: a turbulent run (Reynolds number above 2,000) now makes the cells at the model's surface twice as fine as its grid level's own, for a thinner boundary layer. A wing's drag at the usual levels was 1.5 to 3 times the reference and is now 10 to 40 % above it, and its lift comes closer too: NACA 4415 at 48 cells per chord gives Cl 0.48 / 0.85 / 1.29 at 0 / 4 / 8° against 0.43 / 0.85 / 1.20 (before 0.37 / 0.79 / 1.20), Cd 0.016 / 0.019 / 0.025 against 0.013 / 0.014 / 0.018 (before 0.024 / 0.031 / 0.041). A run takes 2 to 2.5 times the cells and 3 to 4 times as long at the same level, but a level lower now gives better numbers than the level above did: a simplified Cessna 172 at level 6 (305,000 cells, about 10 minutes per angle) gives CL 0.17 / 0.50 and CD 0.048 / 0.075 at 0 / 4°, where level 7 (760,000 cells, 25 minutes) gave 0.12 / 0.42 and 0.062 / 0.082. Slow (laminar) runs are unchanged.
+
 ## [1.866.0] - 2026-12-06
 
 ### Changed
@@ -5990,6 +5996,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.866.0...HEAD
+[1.867.0]: https://github.com/kothf/step-viewer/compare/v1.866.0...v1.867.0
 [1.866.0]: https://github.com/kothf/step-viewer/compare/v1.865.0...v1.866.0
 [1.865.0]: https://github.com/kothf/step-viewer/compare/v1.864.0...v1.865.0
 [1.864.0]: https://github.com/kothf/step-viewer/compare/v1.863.0...v1.864.0
