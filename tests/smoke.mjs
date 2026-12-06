@@ -3132,7 +3132,7 @@ try {
     // relation forbids is refused and changes nothing), closed regions shaded and open ends marked.
     await tool("select");
     await mp.keyboard.press("Escape");
-    await click([122, 60]);
+    await click([116, 60]); // left of the length value, which sits centred over the line;
     await mp.waitForTimeout(100);
     const ep0 = await mp.evaluate(() => ({ keys: [...document.querySelectorAll("#mc-pm [data-ep]")].map(i => i.dataset.ep), len: window.__sv.model.editor().entityProps()?.v.len }));
     await mp.fill('#mc-pm [data-ep="x1"]', "100");

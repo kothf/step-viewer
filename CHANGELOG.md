@@ -5,6 +5,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.861.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: STEP, IGES and BREP files are read by a native program that comes with the app (the same OpenCASCADE reader as in the browser, built for Linux instead of WebAssembly), so a file is no longer limited by the browser's memory. The parts, names, colours and faces are the same as in the browser. A 100-part STEP opened in 6 to 8 s instead of 15 s, and files with thousands of parts no longer slow down part by part: a 228 MB file with 4000 parts opens in about 4 minutes (the browser's reader needs about 20). The desktop app reads such a file whole instead of cutting it into pieces first. The browser version is unchanged.
+
+## [1.860.0] - 2026-12-06
+
+### Changed
+
+- Sketch dimensions: a new dimension's value sits centred on its dimension line between the arrows, wherever the cursor is along the line when you place it (the cursor still sets which side and how far out the line runs). When the arrows are outside a short dimension, the value sits just past the arrow on the cursor's side. A value you drag along the line stays where you drop it, and the dimension line now runs on to it, so a value outside the extension lines no longer floats away from its arrows; dragged back near its place it snaps to the middle again.
+
+## [1.859.0] - 2026-12-06
+
+### Changed
+
+- Desktop app: large structural and thermal studies factorise their equations in native code on every core (Rust, outside the browser engine) instead of in WebAssembly. Results are the same bit for bit. The 4 GB limit of WebAssembly no longer caps the factor: the app may use up to 40 % of the computer's memory for a study, so models that had to fall back to the slower iterative solver are now solved directly. A cantilever with 135,000 unknowns went from 162 to 69 s in the desktop app. The browser version is unchanged.
+
+## [1.858.0] - 2026-12-06
+
+### Added
+
+- Desktop app: files and folders dragged in from the file manager open as in the browser, and they keep their place on disk, so Ctrl+S saves back to the same file. A dropped folder opens the models in it (subfolders too, up to 2000 files).
+- Desktop app: vaults and part snapshots that the browser keeps in its own storage are kept in the app's own folder on this computer (~/.local/share/tech.aerocat.mobiuscad/files). The Vault menu says "New vault in the app…".
+
+## [1.857.0] - 2026-12-06
+
+### Changed
+
+- Structural studies make better use of several threads: the error estimate after each pass now runs on all threads, the check whether the matrix is the same as last time runs in the analysis kernel (Rust, WebAssembly), and the factorisation is set up without a slow copy loop. Results are the same to the digits shown. In the desktop app a cantilever study on three threads went from 2.8 to 2.7 s (the solve stage 215 to 150 ms); on four threads in Chrome a bracket's solve stage went from 0.4 to 0.2 s.
+
 ## [1.856.0] - 2026-12-06
 
 ### Fixed
@@ -5926,7 +5957,12 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.856.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.861.0...HEAD
+[1.861.0]: https://github.com/kothf/step-viewer/compare/v1.860.0...v1.861.0
+[1.860.0]: https://github.com/kothf/step-viewer/compare/v1.859.0...v1.860.0
+[1.859.0]: https://github.com/kothf/step-viewer/compare/v1.858.0...v1.859.0
+[1.858.0]: https://github.com/kothf/step-viewer/compare/v1.857.0...v1.858.0
+[1.857.0]: https://github.com/kothf/step-viewer/compare/v1.856.0...v1.857.0
 [1.856.0]: https://github.com/kothf/step-viewer/compare/v1.855.0...v1.856.0
 [1.855.0]: https://github.com/kothf/step-viewer/compare/v1.854.0...v1.855.0
 [1.854.0]: https://github.com/kothf/step-viewer/compare/v1.853.0...v1.854.0

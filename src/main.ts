@@ -1,6 +1,7 @@
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
 import { showSelStatus } from "./selStatus";
+import { nativeImportOn } from "./nativeImport";
 import "./style.css";
 import { cacheClear, cacheGet, cacheKey, cachePut, cacheSize, cacheStats } from "./buildCache";
 import { joinTrees } from "./stepSplit";
@@ -92,7 +93,7 @@ import { packedName, renameRefs, renames, type PackNames } from "./asm/packNames
 import type { AsmDoc } from "./asm/types";
 import { bindValueDrops, dragValue } from "./valueDrop";
 import { bindLongPress } from "./longPress";
-import { handleOf, installDesktop, isDesktop, pickFiles } from "./desktop";
+import { handleOf, installDesktop, isDesktop, pickFiles, tApp } from "./desktop";
 import { installDesktopMenu } from "./desktopMenu";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -1223,8 +1224,12 @@ let lastSplit: { pieces: number; reason?: string; ms: number } | null = null;
  * anything else, or a file that does not split well, goes to the one import worker as before.
  */
 async function importModel(name: string, buffer: ArrayBuffer, occtBase: string, quality: string, key: string | null): Promise<Imported | null> {
-  const k = splitPieces(name, buffer.byteLength);
-  const whole = (b: ArrayBuffer) => runImport(name, { buffer: b, name, occtBase, quality, cacheKey: key }, [b]);
+  // desktop app: its native reader when it answers (the worker asks; `?nonative` = WebAssembly only)
+  const native = !new URLSearchParams(location.search).has("nonative");
+  const whole = (b: ArrayBuffer) => runImport(name, { buffer: b, name, occtBase, quality, cacheKey: key, native }, [b]);
+  // the native reader takes the file whole (it meshes on every core and has no heap limit); cutting a big file
+  // into pieces in the page first only costs memory there (a 228 MB file ran the desktop page out of it)
+  const k = native && await nativeImportOn() ? 0 : splitPieces(name, buffer.byteLength);
   if (k < 2) return whole(buffer);
   const seq = ++importSeq;
   setLoading(true, t("Cutting {name} into {n} parts to read at once…", { name, n: k }), 3);
@@ -1241,7 +1246,7 @@ async function importModel(name: string, buffer: ArrayBuffer, occtBase: string, 
   const shown = () => setLoading(true, t("Reading {name} on {n} cores…", { name, n: workers.length }), 5 + 0.9 * pct.reduce((a, b) => a + b, 0) / pct.length);
   shown();
   try {
-    const res = await Promise.all(sp.pieces.map((b, i) => importOn(workers[i], { buffer: b, name, occtBase, quality, cacheKey: null, id: seq }, [b], p => { pct[i] = p; shown(); })));
+    const res = await Promise.all(sp.pieces.map((b, i) => importOn(workers[i], { buffer: b, name, occtBase, quality, cacheKey: null, id: seq, native }, [b], p => { pct[i] = p; shown(); })));
     type Raw = { name: string; meshes: number[]; children: Raw[] };
     const raw = (n: TreeNode): Raw => ({ name: n.name, meshes: n.parts, children: n.children.map(raw) });
     const back = (n: Raw): TreeNode => ({ name: n.name, parts: n.meshes, children: n.children.map(back) });
@@ -3175,7 +3180,7 @@ const vaultMenu = new VaultMenu({ panel: vaultPanel, showPanel: showVault, showE
 function syncVaultButton() {
   const b = $("#vault-btn"), v = vaultPanel.vault;
   b.classList.toggle("on", !!v);
-  b.title = v ? t("Vault {name}: check out, check in, history, versions", { name: v.info.name }) : t("Vault: keep every version of your files, in a folder or in the browser");
+  b.title = v ? t("Vault {name}: check out, check in, history, versions", { name: v.info.name }) : tApp("Vault: keep every version of your files, in a folder or in the browser", "Vault: keep every version of your files, in a folder or in the app");
   b.setAttribute("aria-label", b.title);
 }
 vaultPanel.onChange = syncVaultButton;

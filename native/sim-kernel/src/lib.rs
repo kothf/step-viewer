@@ -842,6 +842,28 @@ pub unsafe extern "C" fn binside(desc: *mut f64, pts: *const f64, n: usize, res:
     }
 }
 
+/// sparse.ts matrixKey's two hashes over a stream of blocks: per block [k, n] then its n 32-bit words. io = [h1, h2]
+/// in and out. The same operations as the TypeScript (Math.imul = wrapping multiply on the 32-bit pattern).
+#[unsafe(export_name = "mhash")]
+pub unsafe extern "C" fn mhash(p: *const u32, len: usize, io: *mut u32) {
+    unsafe {
+        let (mut h1, mut h2) = (*io, *io.add(1));
+        let mut i = 0;
+        while i + 1 < len {
+            let k = *p.add(i); let n = *p.add(i + 1) as usize;
+            i += 2;
+            h1 = (h1 ^ k).wrapping_mul(0x01000193); h2 = h2.rotate_left(5).wrapping_mul(0x85ebca6b) ^ k;
+            for j in 0..n {
+                let w = *p.add(i + j);
+                h1 = (h1 ^ w).wrapping_mul(0x01000193);
+                h2 = (h2.rotate_left(5) ^ w).wrapping_mul(0x85ebca6b);
+            }
+            i += n;
+        }
+        *io = h1; *io.add(1) = h2;
+    }
+}
+
 /// `row[b] += s·x[b] + t·y[b]` (sub: `−=`) for b < n, two entries per vector.
 #[inline(always)]
 unsafe fn axpy2(row: *mut f64, n: usize, s: f64, x: *const f64, t: f64, y: *const f64, sub: bool) {

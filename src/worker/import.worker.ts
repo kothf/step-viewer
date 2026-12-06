@@ -6,6 +6,7 @@ import { facetFaces } from "../meshFaces";
 import { fixResultNames } from "../names";
 import { cacheEnable, cacheOpen, cachePut } from "../buildCache";
 import { splitStep } from "../stepSplit";
+import { nativeImportOn, nativeRead, NativeImportError, type NativeRead } from "../nativeImport";
 // A 16×10×4 mm block with a hole (written by the app's own STEP export), read once while idle.
 import warmupStep from "./warmup.step?raw";
 
@@ -45,6 +46,8 @@ export interface ImportRequest {
   cacheKey?: string | null;
   /** The page's number for this request, sent back with `idle`. */
   id?: number;
+  /** Desktop app: read with the app's native reader when it answers (src/nativeImport.ts). */
+  native?: boolean;
 }
 
 const QUALITY = {
@@ -112,6 +115,54 @@ async function warm(occtBase: string) {
   for (let i = 0; i < 2; i++) occt.ReadStepFile(bytes, { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", ...QUALITY.fine });
 }
 
+/**
+ * The desktop app's native reader: no WebAssembly heap, so no 2 GB limit. Null when the reader is not
+ * there (the WebAssembly reader runs as before); other failures are thrown.
+ */
+async function readNatively(r: ImportRequest): Promise<{ parts: PartData[]; tree: TreeNode; timing: Record<string, number> } | null> {
+  let t = performance.now();
+  const timing: Record<string, number> = { native: 1 };
+  const lap = (k: string) => { const n = performance.now(); timing[k] = n - t; t = n; };
+  const ext = r.name.split(".").pop()?.toLowerCase() ?? "";
+  const kind = ext === "igs" || ext === "iges" ? "iges" : ext === "brep" ? "brep" : "step";
+  const q = QUALITY[r.quality];
+  post({ type: "progress", text: "Parsing and tessellating B-rep…", pct: 20 });
+  let res: NativeRead;
+  try {
+    res = await nativeRead(new Uint8Array(r.buffer), kind, q.linearDeflection, q.angularDeflection, s => {
+      const m = /^mesh (\d+)/.exec(s);
+      if (m) post({ type: "progress", text: "Parsing and tessellating B-rep…", pct: 30 + Math.min(9, Number(m[1]) / 100) });
+    });
+  } catch (err) {
+    if (err instanceof NativeImportError && err.fallback) return null;
+    throw new Error(nativeMessage(err instanceof Error ? err.message : String(err)));
+  }
+  try {
+    // same name repair as the WebAssembly result (the names are the raw bytes decoded as UTF-8 both ways)
+    fixResultNames(res);
+    lap("read");
+    const parts: PartData[] = [];
+    const n = res.meshes.length;
+    for (let i = 0; i < n; i++) {
+      if (i % 4 === 0) post({ type: "progress", text: "Rebuilding topology {i}/{n}…", params: { i: i + 1, n }, pct: 40 + (55 * i) / n });
+      const m = await res.mesh(i);
+      m.name = res.meshes[i].name;
+      parts.push(analyzeMesh(m as unknown as Parameters<typeof analyzeMesh>[0]));
+    }
+    lap("topology");
+    return { parts, tree: convertTree(res.root as Parameters<typeof convertTree>[0]), timing };
+  } finally {
+    res.free();
+  }
+}
+
+/** The native reader's error codes in words. */
+function nativeMessage(e: string) {
+  if (e.startsWith("E-IMP-ENDED")) return "The reader stopped before it finished: the computer may not have enough memory for this model.";
+  if (e.startsWith("E-IMP-FAILED")) return "OpenCASCADE could not read this file.";
+  return e;
+}
+
 self.onmessage = async (e: MessageEvent<ImportRequest | MeshRequest | WarmRequest | SplitRequest>) => {
   if (e.data.kind === "split") {
     // The pieces, or none (the file does not split well): either way the file comes back for a whole read.
@@ -136,6 +187,14 @@ self.onmessage = async (e: MessageEvent<ImportRequest | MeshRequest | WarmReques
   const { buffer, name, occtBase, quality, cacheKey } = e.data;
   try {
     const cache = prepareCache(cacheKey);
+    if (e.data.native && await nativeImportOn()) {
+      const done = await readNatively(e.data);
+      if (done) {
+        await cache;
+        finish(done.parts, done.tree, done.timing, cacheKey, e.data.id);
+        return;
+      }
+    }
     post({ type: "progress", text: "Loading geometry kernel…", pct: 5 });
     let t = performance.now();
     const timing: Record<string, number> = {};

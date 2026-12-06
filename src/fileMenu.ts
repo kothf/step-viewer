@@ -1,6 +1,7 @@
 // File menu (FR-UI-010, a CAD app's File menu): New, Open, Close, Save / Save as / Save all, Pack and Go,
 // Export, Print, Properties, the recent documents and Exit, with their shortcuts. The header's File button
 // and the drawing workspace's File button open the same menu; main.ts supplies the actions (`FileHost`).
+import { tApp } from "./desktop";
 import { t } from "./i18n";
 import { toast, trapFocus } from "./ui";
 import { zip } from "./model/zip";
@@ -131,7 +132,7 @@ export class FileMenu {
       "-",
       { id: "props", label: t("Properties…"), on: doc, title: t("Title, part number, material and other properties of the document"), why: none },
       "-",
-      { id: "vault", label: t("Vault…"), on: true, title: t("Vault: keep every version of your files, in a folder or in the browser") },
+      { id: "vault", label: t("Vault…"), on: true, title: tApp("Vault: keep every version of your files, in a folder or in the browser", "Vault: keep every version of your files, in a folder or in the app") },
       { id: "settings", label: t("Settings…"), key: "Ctrl+,", on: true, hidden: !h.settings, title: t("Units, language, mouse, sketch and other settings") },
     ];
   }

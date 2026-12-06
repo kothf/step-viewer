@@ -44,7 +44,7 @@ import { nearExcitation, parseExcitation } from "./excite";
 import { compareRows, noteSummary, parseSummaries, type CompareRow, type Summary, type SummaryStore } from "./compare";
 import { pathChart, pathChartSvg, pathCsv, pathLength, pathPoints, pathRows, type PathRow } from "./path";
 import { chartSvg, reportHtml, reportPdf, type ReportBlock, type SimReport } from "./report";
-import { MEMORY_LIMIT } from "./static";
+import { memoryBudget } from "./static";
 import { LAYER, infillCover, layerOf, infillSpacing, printAxes, wallDistance } from "./infillPattern";
 import { PATTERNS, PRINT_DEFAULTS, bedFace, bondStrength, cleanPrint, coreDensity, coreStiffness, coreStrength, printCheck, printField, wallThickness, type PrintCheck, type PrintField, type PrintSettings } from "./print";
 import { BOARD_MATERIAL, DEFAULT_STACK, boardComponent, boardConductivity, boardK, partTemps, plateAxis, type BoardStack, type PartTemp } from "../thermal/study";
@@ -2931,8 +2931,8 @@ export class SimController {
       case "E-SIM-BODYMAT": return t("The material {name} of a body has no elastic modulus or Poisson's ratio.", { name: msg.split(": ")[1] ?? "" });
       case "E-SIM-DENSITY": return t("The material has no density: a modal study needs one.");
       case "E-SIM-MEMORY": return this.host.asm()
-        ? t("The study needs about {n} MB of memory, more than a solve may take ({m} MB). Leave components out of the study or make some rigid.", { n: rest.trim(), m: Math.round((memLimit() || MEMORY_LIMIT) / 2 ** 20) })
-        : t("The study needs about {n} MB of memory, more than a solve may take ({m} MB). Remove local accuracy settings or simplify the part.", { n: rest.trim(), m: Math.round((memLimit() || MEMORY_LIMIT) / 2 ** 20) });
+        ? t("The study needs about {n} MB of memory, more than a solve may take ({m} MB). Leave components out of the study or make some rigid.", { n: rest.trim(), m: Math.round((memLimit() || memoryBudget()) / 2 ** 20) })
+        : t("The study needs about {n} MB of memory, more than a solve may take ({m} MB). Remove local accuracy settings or simplify the part.", { n: rest.trim(), m: Math.round((memLimit() || memoryBudget()) / 2 ** 20) });
       case "E-SIM-CONNECTOR": return t("The connector {name} cannot be placed on its faces. Pick faces with some area on each side.", { name: this.nameOf(this.connIds[Number(msg.split(": ")[1])] ?? "") });
       case "E-SIM-MASS": return t("A mass has no faces left to sit on.");
       case "E-SIM-ADHESIVE": return t("An adhesive connection needs a thickness and an elastic modulus above zero.");
@@ -5430,7 +5430,7 @@ export class SimController {
 
   /** The passes ended early: the next one would not fit in memory (FR-SOL-020). */
   private cappedNote(last: PassResult): string {
-    return last.capped ? `<p class="sim-note sim-capped" data-v="capped">${esc(t("The passes ended here: the next one would need about {n} MB of memory, more than a solve may take ({m} MB).", { n: last.capped, m: Math.round((memLimit() || MEMORY_LIMIT) / 2 ** 20) }))}</p>` : "";
+    return last.capped ? `<p class="sim-note sim-capped" data-v="capped">${esc(t("The passes ended here: the next one would need about {n} MB of memory, more than a solve may take ({m} MB).", { n: last.capped, m: Math.round((memLimit() || memoryBudget()) / 2 ** 20) }))}</p>` : "";
   }
 
   /** Where results that came back are from: the disk cache, or the results kept with the model file and when solved. */

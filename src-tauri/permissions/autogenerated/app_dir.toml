@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-app-dir"
+description = "Enables the app_dir command without any pre-configured scope."
+commands.allow = ["app_dir"]
+
+[[permission]]
+identifier = "deny-app-dir"
+description = "Denies the app_dir command without any pre-configured scope."
+commands.deny = ["app_dir"]

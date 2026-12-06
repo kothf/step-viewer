@@ -23,10 +23,14 @@ export class SimClient {
   /** How the last finished solve was shared between threads (debug, tests). */
   threads: { jobs: number; parallelSteps: number; joined: number; helpers: number } | null = null;
 
-  /** The solver's worker, told how many threads it may use: all the cores, or `?simthreads=<n>` (1 = one thread). */
+  /**
+   * The solver's worker, told how many threads it may use: all the cores, or `?simthreads=<n>` (1 = one thread);
+   * `?nonative` keeps the desktop app's native factorisation off, `?native` uses it for every factor (tests).
+   */
   private start(): Worker {
-    const w = new SimWorker(), asked = Number(new URLSearchParams(location.search).get("simthreads"));
-    w.postMessage({ id: 0, type: "threads", n: asked > 0 ? asked : threadsFor(navigator.hardwareConcurrency || 1) });
+    const q = new URLSearchParams(location.search), w = new SimWorker(), asked = Number(q.get("simthreads"));
+    const native = q.has("nonative") ? false : q.has("native") ? true : null;
+    w.postMessage({ id: 0, type: "threads", n: asked > 0 ? asked : threadsFor(navigator.hardwareConcurrency || 1), native });
     return w;
   }
 

@@ -8,7 +8,7 @@ import { threadsFor } from "./client";
 import { studyProblem, type RunInput, type ThermalSetup } from "./run";
 import { newStudy } from "./types";
 
-export interface SimBenchOptions { kind?: "static" | "thermal"; passes?: number; threads?: number; cells?: number }
+export interface SimBenchOptions { kind?: "static" | "thermal"; passes?: number; threads?: number; cells?: number; native?: boolean | null }
 
 type Box = [number, number, number, number, number, number];
 function boxTris([x, y, z, dx, dy, dz]: Box): number[] {
@@ -65,7 +65,7 @@ export function simBench(o: SimBenchOptions = {}): Promise<{ passes: { ms: numbe
       else if ("error" in d) { w.terminate(); reject(new Error(d.error)); }
     };
     w.onerror = e => { w.terminate(); reject(new Error(e.message)); };
-    w.postMessage({ id: 0, type: "threads", n: o.threads ?? threadsFor(navigator.hardwareConcurrency || 1) });
+    w.postMessage({ id: 0, type: "threads", n: o.threads ?? threadsFor(navigator.hardwareConcurrency || 1), native: o.native });
     t0 = start = performance.now();
     w.postMessage({ id: 1, type: kind, input });
   });

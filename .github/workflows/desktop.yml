@@ -15,13 +15,55 @@ on:
   pull_request:
     paths:
       - "src-tauri/**"
+      - "native/occt-import/**"
+      - "scripts/build-occt-import.sh"
       - ".github/workflows/desktop.yml"
+  # the native reader's OpenCASCADE library is cached from main (a pull request may read main's cache)
+  push:
+    branches: [main]
+    paths:
+      - "native/occt-import/**"
+      - "scripts/build-occt-import.sh"
 
 permissions:
   contents: read
 
 jobs:
+  # The native STEP/IGES/BREP reader (scripts/build-occt-import.sh). OpenCASCADE takes about 1.5 hours
+  # the first time; after that the cached library is reused and only the reader's main.cpp is compiled.
+  reader:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ninja-build cmake
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/mobiuscad-occt-import
+          key: occt-import-${{ hashFiles('scripts/build-occt-import.sh', 'native/occt-import/occt-import-js.patch') }}
+
+      - name: Build the reader
+        run: scripts/build-occt-import.sh
+
+      # a model with a hole read by the new reader (it prints "done" and writes its result)
+      - name: Check the reader
+        run: |
+          src-tauri/native/mobiuscad-import step src/worker/warmup.step /tmp/out 0.001 0.5
+          test -s /tmp/out && test -s /tmp/out.data
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reader
+          path: src-tauri/native/
+          retention-days: 3
+
   deb:
+    needs: reader
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -45,6 +87,13 @@ jobs:
           workspaces: src-tauri
 
       - run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: reader
+          path: src-tauri/native/
+
+      - run: chmod +x src-tauri/native/mobiuscad-import
 
       - name: Package the web app
         env:
@@ -71,6 +120,7 @@ jobs:
           set -e
           if [ "$code" != 124 ]; then echo "::error::mobiuscad exited with $code before 20 s"; exit 1; fi
           echo "mobiuscad still running after 20 s"
+          test -x /usr/lib/mobiuscad/mobiuscad-import
 
       - uses: actions/upload-artifact@v4
         with:
