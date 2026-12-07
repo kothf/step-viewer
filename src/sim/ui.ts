@@ -62,6 +62,7 @@ import { thermalSummary, type ThermalSummary } from "./summary";
 import { BOARD_RC, SERIES_COLORS, componentSeries, exprIssue, parseProfile, profileText, timeChartSvg, timeText as timeIn, timeToReach, transientCsv, type PowerProfile } from "./transient";
 import { fluxArrows } from "./arrows";
 import { parseKTable, kTableText, ktFactors, type KTable } from "./ktable";
+import { naturalH } from "./thermal";
 import { filmPieces, pieceSamples, pressureField } from "./flowLoad";
 import { keepsSplit, DEFAULT_CHASSIS_RTH, DEFAULT_GAP, DEFAULT_AIR_SPAN, DEFAULT_MODES, DEFAULT_REF, GRAVITY, LOAD_LABEL, MAX_MODES, MAX_REFINE, MODAL_PASSES, ON_TYPES, REFINE_LABEL, SUPPORT_LABEL, WELD_LABEL, SPOT_LABEL, DEFAULT_SPOT, DEFAULT_GLUE, glueStiffness, DEFAULT_THROAT, CONNECTOR_LABEL, MASS_LABEL, DEFAULT_SPRING, extrasOf, type StudyWeld, type StudyConnector, type StudyMass, type StudyExtra, caseStudy, compOf, offComps, itemName, newCase, newStudy, nextId, pickCount, type LoadType, type PlotKind, type Study, type StudyKind, type StudyComp, type StudyLoad, type StudyRefine, type StudySupport, type SupportType } from "./types";
 
@@ -86,7 +87,7 @@ export interface SimHost {
   /** The model is an assembly: every component is solved as its own body, joined to the others where they touch. */
   asm(): boolean;
   /** An assembly's shown components with their parts' material names ("" = none). */
-  comps(): { id: string; name: string; material: string; /** Its material's thermal conductivity, W/(m·K), when it has one. */ k?: number | null; fastener?: { role: "screw" | "nut" | "washer"; d: number; pitch: number; o: number[]; z: number[] } }[];
+  comps(): { id: string; name: string; material: string; /** Its material's thermal conductivity, W/(m·K), when it has one. */ k?: number | null; fastener?: { role: "screw" | "nut" | "washer"; d: number; pitch: number; o: number[]; z: number[] }; /** A toolbox axial fan: its library model, frame origin (mm), the way it blows, frame side and thickness (mm). */ fan?: { model: string; o: number[]; z: number[]; size: number; thick: number }; /** A toolbox radial blower (not taken as a flow's fan by itself). */ blower?: boolean }[];
   /** An assembly's hinge and concentric mates, by component id (FR-CON-008). */
   mates(): { a: string; b: string; type: string; name: string }[];
   /** A part's solid bodies, by Bodies folder key (none for an assembly). */
@@ -307,6 +308,8 @@ export class SimController {
   private together = new Map<string, { flows: string[]; tops: number[]; settled: boolean; tol: number }>();
   /** The first round of solving together, before any flow result: films are a plain guess (10 W/(m²·K), air at the flow's inlet). */
   private guessFilms = false;
+  /** Films last read from a flow study, per component: area mm², share with no film from the flow, mean flow film, mean film used, W/(m²·K), mean air °C. */
+  private filmStats: { comp: string; area: number; bare: number; hf: number; h: number; air: number }[] = [];
   /** Put before the thermal solve's progress line ("Round 2 of up to 5: "). */
   private lead = "";
   /** Item id → problem text, from the last Solve. */
@@ -458,12 +461,13 @@ export class SimController {
     this.marks.name = "sim-marks";
     this.flow = new FlowUi({
       viewer: host.viewer, doc: () => this.host.doc(), change: (label, fn) => this.host.change(label, fn as (d: SimDoc) => void), model: () => this.host.model(), stateKey: () => this.host.stateKey(),
-      faceNames: () => this.host.faceNames(), faceAt: (x, y) => this.host.faceAt(x, y), simGeo: (lin, ang) => this.host.simGeo(lin, ang), bodies: () => this.host.asm() ? [] : this.host.bodies(), idle: () => this.host.idle() && !this.edit, showTab: () => this.host.showTab(),
+      faceNames: () => this.host.faceNames(), faceAt: (x, y) => this.host.faceAt(x, y), simGeo: (lin, ang) => this.host.simGeo(lin, ang), bodies: () => this.host.asm() ? [] : this.host.bodies(), fans: () => this.host.asm() ? this.host.comps().flatMap(c => (c.fan ? [{ comp: c.id, name: c.name, ...c.fan }] : [])) : [], blowers: () => this.host.asm() ? this.host.comps().filter(c => c.blower).map(c => c.name) : [], idle: () => this.host.idle() && !this.edit, showTab: () => this.host.showTab(),
       study: () => { const st = this.study(); return st?.kind === "flow" && this.mode === "flow" ? st : null; },
       busy: () => this.running, render: () => this.renderAll(), legend: () => this.renderLegend(),
       running: on => { this.running = on; this.flowProg = on ? { text: "", done: 0 } : null; if (on) this.startStatus(); this.renderAll(); this.renderStatus(); },
       progress: (text, done) => { if (this.flowProg) { this.flowProg = { text, done }; this.renderStatus(); } },
       thermalSurface: id => this.thermalSurface(id),
+      heated: id => this.heatedComps(id),
       solveWith: async id => { this.openStudy(id); await this.solve(); },
       openStudy: id => this.openStudy(id),
       radiate: id => { this.openStudy(id); if (this.study()?.id === id) this.command("radx"); },
@@ -870,7 +874,7 @@ export class SimController {
     const last = this.res?.passes.at(-1);
     return {
       studyName: this.study()?.name ?? null, items: [...(this.study()?.supports ?? []), ...(this.study()?.loads ?? [])].map(i => ({ type: i.type, name: i.name ?? "", faces: i.faces.map(f => f.name), at: i.faces.map(f => f.hint ?? null), flow: (i as { flow?: string }).flow ?? null, temp: (i as { temp?: number }).temp ?? null, value: (i as { value?: { v: number } }).value?.v ?? null })),
-      print: this.printState(), together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
+      print: this.printState(), filmStats: this.filmStats, together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
       passes: this.res?.passes.map(p => ({ p: p.p, raised: p.raised ?? null, cells: p.cells, dofs: p.dofs, energy: p.energy, change: p.change, ms: p.ms, memory: p.memory ?? null })) ?? [], errors: last?.errors ?? [], capped: last?.capped ?? null, auto: !!this.study()?.auto, autoRuns: this.autoRuns,
       maxU: last?.maxU ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running, flowp: this.flowpInfo,
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
@@ -2018,7 +2022,8 @@ export class SimController {
       }
       // one film per triangle: long ones (a bore's strips run its whole length) are cut first, so the air
       // warming along the flow and the entry's higher coefficient are followed
-      const T = filmPieces(s.tris), n = Math.floor(T.length / 9);
+      const from: number[] = [];
+      const T = filmPieces(s.tris, from), n = Math.floor(T.length / 9);
       const pos = new Float32Array(3 * n), nrm = new Float32Array(3 * n), area = new Float32Array(n);
       for (let i = 0; i < n; i++) {
         const o = 9 * i, ux = T[o + 3] - T[o], uy = T[o + 4] - T[o + 1], uz = T[o + 5] - T[o + 2], vx = T[o + 6] - T[o], vy = T[o + 7] - T[o + 1], vz = T[o + 8] - T[o + 2];
@@ -2036,21 +2041,60 @@ export class SimController {
         for (let i = 0; i < n; i++) { const k = near.nearest(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]); tw[i] = k >= 0 ? surf.t[k] : NaN; }
       }
       const got = await this.flow.films(ff.study, pos, nrm, area, tw);
-      const keep: number[] = [];
-      for (let i = 0; i < n; i++) if (Number.isFinite(got.h[i]) && Number.isFinite(got.t[i])) keep.push(i);
-      if (!keep.length) { this.problems.set(ff.id, "E-FL-FILMMISS"); throw new Error(`E-FL-FILMMISS: ${ff.id}`); }
-      const tris = new Float64Array(9 * keep.length), h = new Float64Array(keep.length), amb = new Float64Array(keep.length);
-      keep.forEach((i, k) => {
-        for (let j = 0; j < 9; j++) tris[9 * k + j] = T[9 * i + j];
-        const hv = got.h[i];
-        h[k] = (hv > 0 ? Math.exp(Math.round(Math.log(hv) / 0.02) * 0.02) : 0) * 1e-6;
-        amb[k] = Math.round(got.t[i] * 10) / 10;
-      });
+      // The flow's film alone left small parts hotter with a fan than in a closed case: pieces the flow gives no
+      // film (no heated wall cell near: slivers under and between parts) had no cooling at all, and slow corners
+      // read films below still air's. Every piece keeps at least the natural convection of still air at the flow's
+      // air temperature, joined with the flow's film as mixed convection, h³ = h_flow³ + h_still³.
+      let fa = 0, ft = 0, any = false;
+      for (let i = 0; i < n; i++) if (Number.isFinite(got.h[i]) && Number.isFinite(got.t[i])) { any = true; fa += area[i]; ft += area[i] * got.t[i]; }
+      if (!any) { this.problems.set(ff.id, "E-FL-FILMMISS"); throw new Error(`E-FL-FILMMISS: ${ff.id}`); }
+      const mean = fa > 0 ? ft / fa : DEFAULT_AMBIENT, nat = ff.nat;
+      const h = new Float64Array(n), amb = new Float64Array(n);
+      const stats = new Map<string, { area: number; bare: number; hf: number; h: number; air: number }>();
+      for (let i = 0; i < n; i++) {
+        const ok = Number.isFinite(got.h[i]) && Number.isFinite(got.t[i]);
+        const hf = ok ? Math.max(0, got.h[i]) : 0, ta = ok ? got.t[i] : mean;
+        let hn = 0;
+        if (nat) {
+          const k = from[i], up = -(nrm[3 * i] * nat.down[0] + nrm[3 * i + 1] * nat.down[1] + nrm[3 * i + 2] * nat.down[2]);
+          const twi = tw && Number.isFinite(tw[i]) ? tw[i] : ta + 10;
+          hn = naturalH(up, twi - ta, nat.lv[k], nat.lh[k]) * 1e6;
+        }
+        const hv = Math.cbrt(hf * hf * hf + hn * hn * hn);
+        h[i] = (hv > 0 ? Math.exp(Math.round(Math.log(hv) / 0.02) * 0.02) : 0) * 1e-6;
+        amb[i] = Math.round(ta * 10) / 10;
+        const key = ff.comps?.[from[i]] ?? "";
+        let st = stats.get(key);
+        if (!st) stats.set(key, st = { area: 0, bare: 0, hf: 0, h: 0, air: 0 });
+        st.area += area[i]; if (!ok) st.bare += area[i]; st.hf += area[i] * hf; st.h += area[i] * hv; st.air += area[i] * ta;
+      }
+      this.filmStats = [...stats].map(([comp, v]) => ({ comp, area: v.area, bare: v.bare / v.area, hf: v.hf / v.area, h: v.h / v.area, air: v.air / v.area }));
+      const tris = T;
       su.sinks[ff.sink] = { ...s, tris, forced: { h, amb } };
     }
   }
 
   /** FR-FCPL-002: the surface temperatures thermal study `id` found last (the shown result, else the last one solved here). */
+  /**
+   * Components that make heat in the thermal studies tied to a flow study (its walls come from the study, or the
+   * study takes its film from the flow): package parts that are on, and heat loads on a component's faces.
+   */
+  private heatedComps(flow: string): string[] {
+    const all = this.host.doc()?.studies ?? [], fl = all.find(s => s.id === flow)?.flow, out = new Set<string>();
+    if (!fl || !this.host.asm()) return [];
+    for (const st of all) {
+      if (st.kind !== "thermal") continue;
+      const off = new Set(st.suppressed ?? []);
+      if (!(fl.heat?.on && fl.heat.walls === "thermal" && fl.heat.from === st.id) && !st.supports.some(s => s.flow === flow && !off.has(s.id))) continue;
+      for (const l of st.loads) {
+        if (off.has(l.id)) continue;
+        if (l.type === "pkgheat") for (const p of l.parts ?? []) { if (!p.off && p.p >= PACKAGE_MIN_POWER) for (const c of p.hot?.length ? p.hot : p.comps) out.add(c); }
+        else if (l.type === "heat" || l.type === "vheat" || l.type === "hflux") for (const f of l.faces) if (f.name.includes("@")) out.add(compOf(f.name));
+      }
+    }
+    return [...out].sort();
+  }
+
   thermalSurface(id: string): { pos: Float32Array; t: Float32Array } | null {
     const r = this.res, lp = r?.passes.at(-1);
     if (r && r.study === id && lp?.thermal && lp.vm?.length && !r.cases) return { pos: r.mesh.pos, t: Float32Array.from(lp.vm) };

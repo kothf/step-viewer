@@ -109,6 +109,7 @@ await saveModel(pg, OUT, "Case").catch(e => console.log("save", String(e)));
 if (STOP === "case") { await finish(browser, pg); process.exit(0); }
 
 // B-7 (done here, while the case is the live part): modal study of the case held on its floor's underside
+if (!process.env.SKIPMODAL) {
 await pg.click("#cm-t-simulation");
 await pg.waitForTimeout(400);
 await simCmd(pg, "newmodal");
@@ -131,6 +132,7 @@ check("B-7", !r7.error && el.length === (r7.modes ?? []).length && f1 >= 600 && 
   "Modal study of the case held on its floor: no free (rigid) modes, the first a panel mode of the lid, between a 136 × 106 × 2 mm aluminium plate simply supported (695 Hz) and clamped (≈ 1300 Hz); 1.872 read 1690 Hz after degree 4 (still falling 44 %). If the last pass still moves it by > 10 %, the results warn",
   { ...r7, f1 }, await snap(pg, "case-modal"));
 if (STOP === "modal") { await finish(browser, pg); process.exit(0); }
+}
 
 // The board with its thermal package, Simulate: an assembly of its bodies and a thermal study with the package's heat.
 const t0 = Date.now();
@@ -148,7 +150,8 @@ await pg.click("#cm-t-assembly").catch(() => {});
 await pg.click('#asm-tools [data-ac="insert"]');
 await pg.waitForSelector("#asm-menu");
 const items = await pg.$$eval("#asm-menu button", b => b.map(x => x.textContent));
-await pg.locator("#asm-menu button", { hasText: "Part1" }).first().click();
+console.log("insert items", JSON.stringify(items));
+await pg.locator("#asm-menu button", { hasText: /Open document: (Case|Part1)/ }).first().click();
 await pg.waitForFunction(() => (n0) => window.__sv.asm.doc?.components.length === n0 + 1 && !window.__sv.asm.building, n0, { timeout: 300000 });
 await idle(pg);
 await pg.click('#asm-tools [data-ac="move"]');
@@ -165,7 +168,7 @@ await pg.mouse.move(700, 450);
 await pg.keyboard.press("Control+7");
 await pg.waitForTimeout(1200);
 const a2 = await pg.evaluate(() => { const d = window.__sv.asm.doc, c = d.components.at(-1); return { n: d.components.length, name: c.name, tf: c.tf }; });
-check("B-3", a2.n === n0 + 1 && /Part1/.test(a2.name) && Math.abs(a2.tf[3] - AT[0]) < 1e-6 && Math.abs(a2.tf[7] - AT[1]) < 1e-6 && Math.abs(a2.tf[11] - AT[2]) < 1e-6,
+check("B-3", a2.n === n0 + 1 && /^Case/.test(a2.name) && Math.abs(a2.tf[3] - AT[0]) < 1e-6 && Math.abs(a2.tf[7] - AT[1]) < 1e-6 && Math.abs(a2.tf[11] - AT[2]) < 1e-6,
   "The board's package simulated into an assembly of its bodies; Insert component offers the case open in its tab, and Move component puts it round the board by typed X, Y, Z",
   { ...a2, n0, items, thName, s: (Date.now() - t0) / 1000 }, await snap(pg, "assembly"));
 if (STOP === "asm") { await finish(browser, pg); process.exit(0); }
@@ -221,7 +224,7 @@ check("B-4b", !fan.error && Math.abs(fan.out / fan.applied - 1) < 0.05 && est < 
   await pg.fill('#sim-legend input[data-k="isoval"]', "40");
   await pg.press('#sim-legend input[data-k="isoval"]', "Enter");
   await pg.waitForTimeout(1200);
-  check("B-4c", /Part1<1>/.test(sum),
+  check("B-4c", /Case<1>/.test(sum),
     "The summary says the case takes no heat; values above 40 °C show the board inside the case",
     { sum, deep }, await snap(pg, "thermal-fan-inside"));
   await pg.uncheck('#sim-legend input[data-k="iso"]');
@@ -232,6 +235,44 @@ if (STOP === "thermal") { await finish(browser, pg); process.exit(0); }
 // Flow: From thermal study (the air of the case, walls at the board's temperatures), the fan in the round hole from the
 // Toolbox's fans, the slot open to the room. World axes: the case spans X −22..242, Y −17..167, Z −12..137.
 const C = { x0: AT[0] - W / 2, x1: AT[0] + W / 2, y: AT[1], z: AT[2] };
+const MANUAL = !!process.env.MANUAL; // the old way: a fan opening clicked on the hole and its model picked by hand
+let fanComp = null;
+if (!MANUAL) {
+  // the fan from the Toolbox's Fans: an 80 mm Noctua inserted, then moved onto the Ø76 hole from outside, turned to blow in (+X)
+  await pg.click("#cm-t-assembly").catch(() => {});
+  const nA = await pg.evaluate(() => window.__sv.asm.doc.components.length);
+  await pg.click('#asm-tools [data-ac="fastener"]');
+  await pg.waitForSelector('#asm-pm [data-cat="Fans"]');
+  await pg.click('#asm-pm [data-cat="Fans"]');
+  await pg.waitForTimeout(300);
+  await pg.click('#asm-pm [data-kind="fan80"]');
+  await pg.waitForTimeout(300);
+  await pg.getByRole("button", { name: `Noctua ${FAN} PWM`, exact: true }).click();
+  await pg.waitForTimeout(300);
+  await pg.getByRole("button", { name: "Insert without a hole" }).click();
+  await pg.waitForFunction(n => window.__sv.asm.doc.components.length === n + 1 && !window.__sv.asm.building, nA, { timeout: 300000 });
+  await pg.click("#asm-pm .pm-ok").catch(() => {});
+  await idle(pg);
+  fanComp = await pg.evaluate(() => window.__sv.asm.doc.components.at(-1).id);
+  // select it in the tree, then Move component with the place and the turn typed
+  await pg.click(`#asm-tree [data-id="${fanComp}"]`).catch(() => {});
+  await pg.click('#asm-tools [data-ac="move"]');
+  await pg.waitForSelector("#asm-pm input[data-pose]");
+  for (const [k, v] of [["x", C.x0 - 25], ["y", C.y], ["z", C.z + FAN_Z], ["ry", 90]]) {
+    await pg.fill(`#asm-pm input[data-pose="${k}"]`, String(v));
+    await pg.press(`#asm-pm input[data-pose="${k}"]`, "Enter");
+    await pg.waitForTimeout(300);
+  }
+  await pg.click('#asm-pm [data-a="ok"]').catch(() => {});
+  await pg.waitForFunction(() => !window.__sv.asm.building, null, { timeout: 300000 });
+  await idle(pg);
+  const fc = await pg.evaluate(id => { const c = window.__sv.asm.doc.components.find(x => x.id === id); return { name: c.name, tf: c.tf }; }, fanComp);
+  check("B-5a", /NF-A8/.test(fc.name) && Math.abs(fc.tf[3] - (C.x0 - 25)) < 1e-6 && Math.abs(fc.tf[2] - 1) < 1e-6,
+    "The Toolbox fan (Noctua 80 mm) inserted into the assembly and moved onto the Ø76 hole from outside, turned to blow into the case",
+    fc, await snap(pg, "fan-placed"));
+  await pg.click("#cm-t-simulation");
+  await pg.waitForTimeout(600);
+}
 await pg.click('#sim-tools [data-s="mode-flow"]');
 await pg.waitForTimeout(600);
 await pg.click('#sim-tools [data-s="fromthermal"]');
@@ -252,12 +293,15 @@ async function opening(kind, view, at) {
   return hover;
 }
 // the fan: a click on the outside wall just past the rim of the Ø110 hole
-const hFan = await opening("fanin", "Control+3", [C.x0, C.y, C.z + FAN_Z + FAN_R + 4]);
-await pg.waitForSelector('#sim-pm select[data-k="ofanmodel"]', { timeout: 10000 });
-await pg.selectOption('#sim-pm select[data-k="ofanmodel"]', `Noctua ${FAN} PWM`);
-await pg.waitForTimeout(400);
-await pg.click("#sim-pm .pm-ok");
-await pg.waitForTimeout(800);
+let hFan = null;
+if (MANUAL) {
+  hFan = await opening("fanin", "Control+3", [C.x0, C.y, C.z + FAN_Z + FAN_R + 4]);
+  await pg.waitForSelector('#sim-pm select[data-k="ofanmodel"]', { timeout: 10000 });
+  await pg.selectOption('#sim-pm select[data-k="ofanmodel"]', `Noctua ${FAN} PWM`);
+  await pg.waitForTimeout(400);
+  await pg.click("#sim-pm .pm-ok");
+  await pg.waitForTimeout(800);
+}
 // the outlet: a click on the outside wall just above the slot
 const hOut = await opening("pressure", "Control+4", [C.x1, C.y, C.z + SLOT.z1 + 4]);
 if (await pg.isVisible("#sim-pm .pm-ok")) await pg.click("#sim-pm .pm-ok");
@@ -265,9 +309,11 @@ await pg.waitForFunction(() => { const r = window.__sv.sim.state().flow.region; 
 await pg.waitForTimeout(1500);
 const f4 = await fs();
 const th4 = await pg.evaluate(() => window.__sv.__simDocStudies?.() ?? null);
-check("B-5", f4.openings.length === 2 && f4.openings.some(o => o.type === "fan" && o.fan) && f4.openings.some(o => o.type === "pressure") && f4.region?.closed,
-  "Flow from the thermal study: the fan opening takes the Noctua model from the library on the round hole, the slot is an outlet, the air region inside the case closes",
-  { openings: f4.openings.map(o => ({ type: o.type, fan: o.fan ?? null, value: o.value, name: o.name })), region: f4.region, hFan, hOut, heat: f4.heat, ready: f4.ready, th4 }, await snap(pg, "flow-setup"));
+const fanRow = await pg.evaluate(() => document.querySelector("#sim-tree .sim-fanrow")?.textContent ?? "");
+check("B-5", f4.openings.length === 2 && f4.openings.some(o => o.type === "fan" && o.fan === `Noctua ${FAN} PWM` && !o.out && (MANUAL || o.comp === fanComp)) && (MANUAL || /blows in/.test(fanRow)) && f4.openings.some(o => o.type === "pressure") && f4.region?.closed,
+  MANUAL ? "Flow from the thermal study: the fan opening takes the Noctua model from the library on the round hole, the slot is an outlet, the air region inside the case closes"
+    : "Flow from the thermal study: the Toolbox fan on the round hole is the flow's fan by itself (its model, blowing in), only the slot is clicked as an outlet, the air region inside the case closes",
+  { fanRow, openings: f4.openings.map(o => ({ type: o.type, fan: o.fan ?? null, out: !!o.out, comp: o.comp ?? null, value: o.value, name: o.name })), region: f4.region, hFan, hOut, heat: f4.heat, ready: f4.ready, th4 }, await snap(pg, "flow-setup"));
 if (STOP === "setup") { await finish(browser, pg); process.exit(0); }
 
 // Solve: flow and the board's heat in rounds until the hottest point settles
@@ -277,6 +323,7 @@ await pg.waitForTimeout(2000);
 await pg.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && !s.flow.solving; }, null, { timeout: 3600000, polling: 2000 });
 await pg.waitForTimeout(1500);
 const s5pre = await pg.evaluate(() => window.__sv.sim.state().study);
+console.log("FILM", JSON.stringify(await pg.evaluate(() => window.__sv.sim.state().filmStats ?? null)));
 const s5 = await pg.evaluate(() => { const s = window.__sv.sim.state(), th = s.thermal; return { name: s.studyName, together: s.together, error: s.error, max: th?.max, applied: th?.applied, out: th?.out?.reduce((a, b) => a + b, 0), comps: th?.comps.map(c => ({ name: c.name, max: c.max, power: c.power })), parts: th?.parts }; });
 // the flow's numbers live on the flow study: open it from the Study tab's list, as a person would
 await pg.click("#t-sim").catch(() => {});
@@ -287,6 +334,8 @@ await pg.selectOption('#sim-tree select[data-k="study"]', { label: "Air of Therm
 await pg.waitForTimeout(1500);
 const f5 = await fs();
 const r5 = f5.result ?? {};
+console.log("FINE", JSON.stringify(r5.fine ?? null), "GRID", JSON.stringify({ cells: r5.cells, h: r5.h, it: r5.iterations, conv: r5.converged }));
+console.log("PARTS", JSON.stringify(s5.parts), JSON.stringify(s5.comps));
 const qIn = (r5.openings ?? []).find(o => o.q > 0)?.q ?? null; // m³/s into the model
 const tubes5 = tube(s5);
 const hot5 = tubes5.length ? Math.max(...tubes5.map(c => c.max)) : null;

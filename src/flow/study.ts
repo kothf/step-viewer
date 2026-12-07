@@ -35,6 +35,8 @@ export interface FlowOpening {
   out?: boolean;
   face: string;
   at: [number, number, number];
+  /** Made from a Toolbox fan component of the assembly (its id): never stored, not edited. */
+  comp?: string;
   /** In SI units (m³/s, m/s, Pa). A fan: its highest pressure (at no flow), Pa. A vent: its loss coefficient K. */
   value: number;
   /** The value as it was typed ("2 L/min"), shown again in the panel. */

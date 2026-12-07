@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.876.0] - 2026-12-07
+
+### Added
+
+- Flow studies of assemblies: a fan from the Toolbox placed over a round hole (its frame within 15 mm of the wall) is the study's fan by itself. Its model, pressure and flow come from the library, the way it blows from how it faces, and its body is left out of the air region, so only the other openings need a click. The Openings section lists it as "Toolbox fan, blows in" or "blows out"; a fan on no hole and a radial blower (which still needs its hole clicked) are named there. All 38 axial models of the library were checked this way.
+- Flow solved with heat: the grid gets smaller cells round small parts that make heat (down to a quarter of the part's size, and twice that size out to two part sizes for the air between neighbours), within a quarter of the cell limit. The results say how small the cells went and warn when a part still has under two cells across.
+
+### Fixed
+
+- The film a thermal study takes from a flow read too low on parts smaller than a flow cell: a 5 mm diode on a board with a fan came out 18 K hotter than in still air. The film is now never below natural convection for the face (h³ = h_flow³ + h_natural³), and with the smaller cells the diodes of the test board read 78 to 95 °C in place of 112 °C.
+- A flow region with a 2 mm wall in a one-part model was reported open when the cells were larger than the wall ("the air escapes"), in the check and in the solve. Cells holding such a wall are now left out, in the check, the solve and after the grid is coarsened to the cell limit.
+- An opening on a long slot let air round its long sides: the plate behind the opening is now the outline grown all round, not scaled from its middle.
+- The note about a radial blower in the assembly was never shown.
+- Flow results read "out of date" right after Solve together, so their pictures could not be opened.
+
 ## [1.875.0] - 2026-12-07
 
 ### Fixed
@@ -6056,7 +6071,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.875.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.876.0...HEAD
+[1.876.0]: https://github.com/kothf/step-viewer/compare/v1.875.0...v1.876.0
 [1.875.0]: https://github.com/kothf/step-viewer/compare/v1.874.0...v1.875.0
 [1.874.0]: https://github.com/kothf/step-viewer/compare/v1.873.0...v1.874.0
 [1.873.0]: https://github.com/kothf/step-viewer/compare/v1.872.0...v1.873.0

@@ -8,7 +8,7 @@ import { nativeOn } from "../sim/nativechol";
 import type { HeatResult } from "./energy";
 import type { LidLoop } from "./lids";
 import type { FlowMesh } from "./mesh";
-import { modelRegion, regionCell, type FlowRegion } from "./region";
+import { modelRegion, regionCell, type FineBox, type FlowRegion } from "./region";
 import { solveFlow, type FlowBc, type FlowMonitorResult, type PlotPre, type FlowProblem, type FlowResiduals, type FlowResult, type FlowSettings } from "./solve";
 
 export const FLOW_MAGIC = 0x4c46434d;
@@ -325,7 +325,9 @@ export function readRegion(bytes: Uint8Array): FlowRegion {
 export interface RegionAnyOptions {
   cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[];
   /** Each body's triangles (an assembly): built in the page, which splits cells for thin walls. */
-  parts?: readonly Float64Array[]; thin?: number;
+  parts?: readonly Float64Array[]; thin?: number; close?: boolean;
+  /** Smaller cells about small bodies: built in the page too. */
+  fine?: readonly FineBox[];
   /** Desktop app: a grid of more cells than this comes without what only the solver reads (`FlowMesh.native`)… */
   lite?: number;
   /** …and the app keeps it for the solves on it (else it is let go: a region check). */
@@ -345,7 +347,7 @@ export function nativeRegions() { return regions; }
  */
 export function modelRegionAny(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: RegionAnyOptions = {}): FlowRegion {
   // assemblies (thin case walls, bodies that touch) and thin-wall splitting are not in the desktop grid builder yet
-  if (!nativeOn() || (opt.parts?.length ?? 0) > 1 || opt.thin) return modelRegion(tris, lo, hi, lids, opt);
+  if (!nativeOn() || (opt.parts?.length ?? 0) > 1 || opt.thin || opt.close || opt.fine?.length) return modelRegion(tris, lo, hi, lids, opt);
   const h = regionCell(lo, hi, lids, opt);
   const q = `?pieces=1${opt.lite !== undefined ? `&lite=${Math.max(0, Math.floor(opt.lite))}${opt.keep ? "&keep=1" : ""}` : ""}`;
   const x = request("POST", `/native/flow/mesh${q}`, true);

@@ -12,7 +12,7 @@ import { encodeGif, gifDelays } from "../motion/gif";
 import type { Viewer } from "../viewer/Viewer";
 import type { SimModel } from "../sim/model";
 import type { SimBody } from "../sim/run";
-import { newStudy, nextId, type Study } from "../sim/types";
+import { compOf, newStudy, nextId, type Study } from "../sim/types";
 import type { FaceRef, V3 } from "../model/types";
 import { FLOW_STOPPED, FlowClient, type ParticleResult, type RegionResult, type SliceResult, type StreamResult, type SurfaceResult } from "./client";
 import { meshArea, plotTarget, refineMesh, type PlotMesh } from "../sim/plotmesh";
@@ -20,6 +20,7 @@ import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunInput, FlowRunResult, RunHeat } from "./run";
 import { particleTally, settling, type ParticleSpec } from "./particles";
 import { BLOWER_SIZES, FANS, FAN_SIZES, fanById, fanFrame } from "./fans";
+import { fanHole, withoutFans, type FanComp } from "./fanComps";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, TRANSIENT_CFL, TRANSIENT_MAX_STEPS, TUNNEL_CELLS, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
 import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, DEFAULT_TIME_LENGTHS, defaultFlowTime, flowTimeCsv, formatTime, parseTime, timeChartSvg, timeCsv, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
@@ -36,6 +37,12 @@ export interface FlowHost {
   simGeo(lin: number, ang: number): Promise<{ geo: SimBody; regions?: { key: string; tris: Float64Array }[] }>;
   /** The part's bodies as the Bodies folder names them. */
   bodies(): { key: string; name: string }[];
+  /** The assembly's toolbox axial fans: each blows through the hole it sits on (none in a part). */
+  fans?(): FanComp[];
+  /** Components (ids) that make heat in the thermal studies tied to this flow study: the grid gets smaller cells about the small ones. */
+  heated?(flow: string): string[];
+  /** Names of the toolbox radial blowers of the assembly: they are not made openings by themselves. */
+  blowers?(): string[];
   idle(): boolean;
   showTab(): void;
   /** The open study when it is a flow study and the bar shows the flow commands. */
@@ -97,6 +104,8 @@ type Solved = NonNullable<FlowClient["solved"]>;
 
 /** Triangles with a face index each, faces of one name counted as one (a bore cut in two is one pick). */
 interface Soup { tris: Float64Array; face: Int32Array; names: string[]; size: number }
+/** The openings the flow uses with the toolbox fans' own (see `FlowUi.fanOpenings`). */
+interface FanOpenings { list: FlowOpening[]; covered: Map<string, string>; lost: FanComp[] }
 
 type Check =
   | { key: string; state: "checking" }
@@ -125,7 +134,7 @@ export class FlowUi {
   private showRegion = false;
   private flashUntil = 0;
   private flashTimer = 0;
-  private shown: { geo: THREE.BufferGeometry; n: number; soup: Soup } | null = null;
+  private shown: { geo: THREE.BufferGeometry; n: number; fans: string; soup: Soup } | null = null;
   private solver: { key: string; soup: Soup; lo: number[]; hi: number[]; bodies?: { name: string; tris: Float64Array }[]; /** each body of a part of several, by Bodies folder key */ regions?: { key: string; tris: Float64Array }[] } | null = null;
   private raf = 0;
   /** The last solve's numbers, with the state they belong to. */
@@ -173,14 +182,14 @@ export class FlowUi {
   state() {
     const c = this.check, fl = this.setup();
     return {
-      fluid: fl?.fluid ?? null, openings: (fl?.openings ?? []).map(o => ({ ...o })), edit: this.edit ? { ...this.edit.draft, isNew: this.edit.isNew, bad: this.edit.bad ?? null } : null,
+      fluid: fl?.fluid ?? null, openings: (fl ? this.opens(fl) : []).map(o => ({ ...o })), fans: fl ? { covered: [...this.fanOpenings(fl).covered.keys()], lost: this.fanOpenings(fl).lost.map(f => f.name) } : null, edit: this.edit ? { ...this.edit.draft, isNew: this.edit.isNew, bad: this.edit.bad ?? null } : null,
       wedit: this.wedit ? { ...this.wedit.draft, faces: [...this.wedit.draft.faces], isNew: this.wedit.isNew, bad: this.wedit.bad ?? null } : null,
       porous: (fl?.porous ?? []).map(q => ({ ...q, fit: fitPorous(q.thick, q.p1, q.p2) })), pedit: this.pedit ? { ...this.pedit.draft, isNew: this.pedit.isNew, txt: { ...this.pedit.txt }, bad: this.pedit.bad ?? null, fit: this.pfit() } : null,
       rotors: (fl?.rotors ?? []).map(q => ({ ...q })), redit: this.redit ? { ...this.redit.draft, isNew: this.redit.isNew, txt: this.redit.txt ?? null, bad: this.redit.bad ?? null } : null,
       hover: this.hover ? { face: this.hover.face, r: this.hover.lid.r, o: this.hover.lid.o } : null, want: this.want, airWant: this.airWant, inside: this.setup()?.inside ?? null, seed: this.check?.state === "done" ? this.check.r.seed ?? null : null, checks: this.checks,
       region: !c ? null : c.state === "done" ? { state: "done", volume: c.r.volume, lidArea: c.r.lidArea, leak: c.r.leak ? Array.from(c.r.leak) : null, alone: this.aloneNames(), pockets: c.r.pockets, pocketVolume: c.r.pocketVolume, cells: c.r.n, gone: c.gone, closed: this.closed() } : { state: c.state },
       showRegion: this.showRegion, flashing: performance.now() < this.flashUntil, marks: this.marks.children.map(o => o.userData.flow as string).filter(Boolean),
-      lids: (fl?.openings ?? []).map(o => { const l = this.lidShown(o); return l ? { id: o.id, o: l.o, n: l.n, r: l.r, area: l.area } : null; }),
+      lids: (fl ? this.opens(fl) : []).map(o => { const l = this.lidShown(o); return l ? { id: o.id, o: l.o, n: l.n, r: l.r, area: l.area } : null; }),
       level: fl?.level ?? null, heat: fl?.heat ?? null, solving: this.solving, progress: this.prog, solves: this.solves, error: this.error?.text ?? null, ready: this.notReady() === "",
       time: { playing: this.playing, recording: this.recording, gifs: this.gifs, gif: this.lastGif, frames: this.timed()?.frames.length ?? 0, shownFrame: this.frameNow(), sliceF: this.plots?.sliceF ?? null },
       plot: { ...this.plot, shown: this.plotG.children.map(o => o.userData.flow as string), lost: !!this.plots?.lost, lines: this.plots?.streams?.counts.length ?? 0, parts: this.partsState(), surf: this.plots?.surface ? { kind: this.surfKind(), n: this.plots.surface.v.n, points: this.plots.surface.mesh.pos.length / 3, range: this.surfRange() } : null, slice: this.plots?.slice ? { axis: this.plots.slice.axis, at: this.plots.slice.at, n: this.plots.slice.n, vmax: this.plots.slice.vmax, pmin: this.plots.slice.pmin, pmax: this.plots.slice.pmax } : null, range: this.result?.sol?.range ?? null, box: this.result?.sol?.box ?? null },
@@ -193,7 +202,7 @@ export class FlowUi {
   private partsState() {
     const P = this.plots, Q = P?.parts, fl = this.setup();
     if (!Q || !fl || P!.partsKey !== this.partsKey()) return null;
-    const tl = particleTally(Q, fl.type === "tunnel" ? 0 : fl.openings.length);
+    const tl = particleTally(Q, fl.type === "tunnel" ? 0 : this.opens(fl).length);
     return { paths: Q.counts.length, points: Q.pts.length / 4, stokes: Q.stokes, tau: Q.tau, lost: Q.lost, vmax: Q.vmax, bounced: Array.from(Q.bounces).filter(b => b > 0).length, ...tl, end: Array.from(Q.end), fate: Array.from(Q.fate) };
   }
 
@@ -203,7 +212,7 @@ export class FlowUi {
   private aloneNames(): string[] {
     const c = this.check, fl = this.setup();
     if (!c || c.state !== "done" || !fl || c.r.leak || c.r.lidArea.length < 2) return [];
-    const kept = fl.openings.filter(o => !c.gone.includes(o.id));
+    const kept = this.opens(fl).filter(o => !c.gone.includes(o.id));
     return c.r.alone.map(i => kept[i]?.name).filter((x): x is string => !!x);
   }
 
@@ -219,14 +228,17 @@ export class FlowUi {
     const m = this.host.model();
     if (!m) return null;
     const g = m.geometry;
-    if (this.shown && this.shown.geo === g && this.shown.n === m.faces.length) return this.shown.soup;
+    const fans = this.host.fans?.() ?? [], fk = JSON.stringify(fans);
+    if (this.shown && this.shown.geo === g && this.shown.n === m.faces.length && this.shown.fans === fk) return this.shown.soup;
     const pos = g.getAttribute("position"), idx = g.getIndex(), nt = (idx ? idx.count : pos.count) / 3;
     const tris = new Float64Array(nt * 9), face = new Int32Array(nt).fill(-1);
     for (let k = 0; k < nt * 3; k++) { const v = idx ? idx.getX(k) : k; tris[3 * k] = pos.getX(v); tris[3 * k + 1] = pos.getY(v); tris[3 * k + 2] = pos.getZ(v); }
     m.faces.forEach((f, i) => { for (let q = f.triStart; q < f.triStart + f.triCount; q++) face[q] = i; });
     g.computeBoundingBox();
-    const soup = this.soupOf(tris, face, this.host.faceNames(), g.boundingBox!.getSize(new THREE.Vector3()).length() || 1);
-    this.shown = { geo: g, n: m.faces.length, soup };
+    // a toolbox fan is the opening it blows through, not a wall: its own faces are left out
+    const names = this.host.faceNames(), own = withoutFans(tris, face, names, fans);
+    const soup = this.soupOf(own.tris, own.face, names, g.boundingBox!.getSize(new THREE.Vector3()).length() || 1);
+    this.shown = { geo: g, n: m.faces.length, fans: fk, soup };
     return soup;
   }
 
@@ -243,6 +255,35 @@ export class FlowUi {
   }
   private lidShown(o: Pick<FlowOpening, "face" | "at">): LidLoop | null { const s = this.display(); return s ? this.lidIn(s, o.face, o.at) : null; }
 
+  private fanMemo: { soup: Soup | null; key: string; v: FanOpenings } | null = null;
+  /**
+   * The openings the flow uses: the clicked ones, less any a toolbox fan of the assembly sits on, then one fan opening
+   * per toolbox fan on a round hole (its library model, blowing in or out as it faces). `covered` = clicked opening id
+   * → the fan that took its hole; `lost` = fans on no hole. A tunnel has no openings.
+   */
+  private fanOpenings(fl: FlowSetup): FanOpenings {
+    const fans = fl.type === "tunnel" ? [] : this.host.fans?.() ?? [];
+    if (!fans.length) return { list: fl.openings, covered: new Map(), lost: [] };
+    const s = this.display(), key = JSON.stringify([fans, fl.openings.map(o => [o.id, o.face, o.at, o.type, o.out, o.value, o.flow, o.fan, o.name, o.pulse])]);
+    if (this.fanMemo && this.fanMemo.soup === s && this.fanMemo.key === key) return this.fanMemo.v;
+    const made: FlowOpening[] = [], lost: FanComp[] = [], covered = new Map<string, string>();
+    for (const f of fans) {
+      const h = s ? fanHole(s.tris, s.face, s.names, f, s.size) : null;
+      if (!h) { lost.push(f); continue; }
+      const o: FlowOpening = { id: `fan:${f.comp}`, name: f.name, type: "fan", face: h.face, at: h.at, value: 0, comp: f.comp, ...(h.out ? { out: true } : {}) };
+      useFan(o, f.model);
+      made.push(o);
+      for (const x of fl.openings) {
+        const l = this.lidShown(x);
+        if (l && Math.hypot(l.o[0] - h.lid.o[0], l.o[1] - h.lid.o[1], l.o[2] - h.lid.o[2]) < 0.5 * h.lid.r) covered.set(x.id, f.name);
+      }
+    }
+    const v = { list: [...fl.openings.filter(x => !covered.has(x.id)), ...made], covered, lost };
+    this.fanMemo = { soup: s, key, v };
+    return v;
+  }
+  private opens(fl: FlowSetup): FlowOpening[] { return this.fanOpenings(fl).list; }
+
   /** The model's box in the display mesh, mm. */
   private boxes = new WeakMap<Soup, { lo: [number, number, number]; hi: [number, number, number]; frontal: number[] }>();
   private halfShadow: { s: Soup; key: string; a: number; l?: number } | null = null;
@@ -258,10 +299,14 @@ export class FlowUi {
 
   /** The fine triangles the solver works on (a kernel call, kept per state of the model). */
   private async geometry() {
-    const gkey = JSON.stringify(this.shapeKey());
+    const fans = this.host.fans?.() ?? [], gkey = JSON.stringify([this.shapeKey(), fans]);
     if (this.solver?.key !== gkey) {
       const size = this.host.viewer.modelSize;
-      const { geo, regions } = await this.host.simGeo(Math.max(0.002, size * 2e-5), 0.2);
+      const got = await this.host.simGeo(Math.max(0.002, size * 2e-5), 0.2);
+      // the toolbox fans are openings, not walls: their triangles and bodies are left out
+      const own = withoutFans(got.geo.tris, got.geo.face, got.geo.names, fans);
+      const geo = own.tris === got.geo.tris ? got.geo : { ...got.geo, ...own, ...triBox(own.tris) };
+      const regions = got.regions?.filter(r => !fans.some(f => r.key === f.comp || r.key.startsWith(`${f.comp}#`)));
       const names = new Map(this.host.bodies().map(b => [b.key, b.name]));
       const bodies = regions && regions.length > 1 ? regions.map((r, i) => ({ name: names.get(r.key) ?? `${i + 1}`, tris: r.tris })) : undefined;
       const ext = Math.hypot(geo.hi[0] - geo.lo[0], geo.hi[1] - geo.lo[1], geo.hi[2] - geo.lo[2]) || 1;
@@ -385,7 +430,8 @@ export class FlowUi {
 
   /** The opening a lid already stands for: the same loop (centres within a hundredth of its size). */
   private openingAt(l: LidLoop): FlowOpening | null {
-    for (const o of this.setup()?.openings ?? []) {
+    const fl = this.setup();
+    for (const o of fl ? this.opens(fl) : []) {
       const q = this.lidShown(o);
       if (q && Math.hypot(q.o[0] - l.o[0], q.o[1] - l.o[1], q.o[2] - l.o[2]) < 0.01 * Math.max(l.r, q.r)) return o;
     }
@@ -420,6 +466,7 @@ export class FlowUi {
       this.focusValue();
       return true;
     }
+    if (there?.comp) { toast(t("This hole is the fan {name}'s: its model and the way it blows come from the fan in the assembly.", { name: there.name })); return true; }
     if (there) { this.open(there); return true; }
     const { id, n } = nextOpening(fl.openings), kind = defaultKind(fl.openings, this.want ?? undefined);
     const draft: FlowOpening = { id, name: "", type: "flow", face: h.face, at: h.at, value: 0 };
@@ -631,6 +678,22 @@ export class FlowUi {
     return porous.length ? { tris, porous, ...(solid.length > 1 ? { parts: solid } : {}) } : { tris: g.soup.tris, ...(parts ? { parts } : {}) };
   }
 
+  /** Boxes (mm) of the components that make heat in the thermal studies tied to this flow (`FlowRunInput.heated`). */
+  private heatedBoxes(id: string, g: NonNullable<FlowUi["solver"]>) {
+    const ids = new Set(this.host.heated?.(id) ?? []), out: { lo: number[]; hi: number[] }[] = [];
+    if (!ids.size || !g.regions) return out;
+    const by = new Map<string, { lo: number[]; hi: number[] }>();
+    for (const r of g.regions) {
+      const c = compOf(r.key);
+      if (!ids.has(c) && !ids.has(r.key)) continue;
+      let b = by.get(c);
+      if (!b) by.set(c, b = { lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity] });
+      for (let i = 0; i < r.tris.length; i++) { const a = i % 3, v = r.tris[i]; if (v < b.lo[a]) b.lo[a] = v; if (v > b.hi[a]) b.hi[a] = v; }
+    }
+    for (const b of by.values()) if (b.hi[0] >= b.lo[0]) out.push(b);
+    return out;
+  }
+
   private bodyName(key: string) { return this.host.bodies().find(b => b.key === key)?.name ?? key; }
 
   private newPorous() {
@@ -815,7 +878,7 @@ export class FlowUi {
   private openingOn(fl: FlowSetup, body: string): string {
     const rs = this.solver?.regions;
     if (!rs || rs.length < 2) return "";
-    for (const o of fl.openings) {
+    for (const o of this.opens(fl)) {
       if (!o.at) continue;
       const [px, py, pz] = o.at;
       let best = "", bd = Infinity;
@@ -1146,13 +1209,13 @@ export class FlowUi {
 
   /** The model's shape: features, rollback, variables (its materials do not touch the fluid). */
   private shapeKey() { return this.host.stateKey().head.slice(0, 3); }
-  private checkKey(fl: FlowSetup) { return JSON.stringify([this.shapeKey(), fl.openings.map(o => [o.face, o.at]), fl.openings.length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => q.body)]); }
+  private checkKey(fl: FlowSetup) { const ops = this.opens(fl); return JSON.stringify([this.shapeKey(), this.host.fans?.() ?? [], ops.map(o => [o.face, o.at]), ops.length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => q.body)]); }
 
   private checkSoon() {
     clearTimeout(this.checkTimer);
     const fl = this.setup();
     if (!fl || cmTab() !== "simulation") return;
-    if (!fl.openings.length && !fl.inside) { if (this.check) { this.check = null; this.client.stop(); } return; }
+    if (!this.opens(fl).length && !fl.inside) { if (this.check) { this.check = null; this.client.stop(); } return; }
     const key = this.checkKey(fl);
     if (this.check?.key === key) return;
     this.check = { key, state: "checking" };
@@ -1167,8 +1230,9 @@ export class FlowUi {
       const now = this.setup();
       if (!now || this.check?.key !== key) return;
       const lids: LidLoop[] = [], gone: string[] = [];
-      for (const o of now.openings) { const l = this.lidIn(g.soup, o.face, o.at); if (l) lids.push(l); else gone.push(o.id); }
-      const air = !now.openings.length ? now.inside : undefined;
+      const ops = this.opens(now);
+      for (const o of ops) { const l = this.lidIn(g.soup, o.face, o.at); if (l) lids.push(l); else gone.push(o.id); }
+      const air = !ops.length ? now.inside : undefined;
       if (!lids.length && !air) { this.check = { key, state: "done", r: { volume: 0, lidArea: [], leak: null, pockets: 0, pocketVolume: 0, alone: [], n: 0, h: 0, cells: new Float32Array(0), wet: new Uint8Array(0), ms: 0 }, gone }; this.host.render(); this.draw(); return; }
       const span = Math.max(g.hi[0] - g.lo[0], g.hi[1] - g.lo[1], g.hi[2] - g.lo[2]);
       const across = lids.length ? 2 * Math.min(...lids.map(l => l.r)) : Math.min(g.hi[0] - g.lo[0], g.hi[1] - g.lo[1], g.hi[2] - g.lo[2]) / 2;
@@ -1208,7 +1272,7 @@ export class FlowUi {
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
     // the shape only: setting a material for a thermal study keeps the flow's results (and films taken from them) fresh
-    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.time?.end ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [fl.openings.map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? "", fl.time ? o.pulse ?? 0 : 0]), fl.time?.end ?? 0, this.heatInput(fl, true) ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, fl.openings.length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => [q.body, q.thick, q.p1, q.p2 ?? 0]), (fl.rotors ?? []).map(q => [q.body, q.axis, q.rpm])]]);
+    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.time?.end ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [this.opens(fl).map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? "", fl.time ? o.pulse ?? 0 : 0]), this.host.fans?.() ?? [], fl.time?.end ?? 0, this.heatInput(fl, true) ?? 0, this.host.heated?.(this.host.doc()?.studies?.find(x => x.flow === fl)?.id ?? this.host.study()?.id ?? "") ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, this.opens(fl).length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => [q.body, q.thick, q.p1, q.p2 ?? 0]), (fl.rotors ?? []).map(q => [q.body, q.axis, q.rpm])]]);
   }
 
   /** The heat part of a solve: the fluid's thermal properties, what comes in, what the walls do, buoyancy. Undefined = no temperature. */
@@ -1227,7 +1291,7 @@ export class FlowUi {
     };
   }
 
-  private problem(fl: FlowSetup) { return !fl.openings.length && fl.inside ? enclosureProblem(fl) : openingsProblem(fl.openings, o => { const l = this.lidShown(o); return l ? l.area * 1e-6 : null; }); }
+  private problem(fl: FlowSetup) { return !this.opens(fl).length && fl.inside ? enclosureProblem(fl) : openingsProblem(this.opens(fl), o => { const l = this.lidShown(o); return l ? l.area * 1e-6 : null; }); }
 
   /** Why the study cannot be solved yet, in words; "" when it can. */
   private notReady(): string {
@@ -1242,7 +1306,7 @@ export class FlowUi {
       const info = this.tunnelInfo(fl);
       return info?.sym && !info.cuts ? t("The symmetry plane does not cut the model") : "";
     }
-    if (!fl.openings.length && !fl.inside) return t("Click the openings on the model first, or Air inside for a closed enclosure");
+    if (!this.opens(fl).length && !fl.inside) return t("Click the openings on the model first, or Air inside for a closed enclosure");
     if (!c || c.state === "checking") return t("The fluid region is still being checked");
     if (fl.time && fl.heat?.on) return t("A run in time has no temperature yet: turn off Heat in the flow, or the Time section");
     if (!this.closed()) return t("The fluid region is not closed yet");
@@ -1397,14 +1461,15 @@ export class FlowUi {
   private async solveInternal(st: Study, g: NonNullable<FlowUi["solver"]>, own = true) {
     const fl = st.flow!;
     const lids: LidLoop[] = [];
-    for (const o of fl.openings) { const l = this.lidIn(g.soup, o.face, o.at); if (!l) { this.error = { key: this.runKey(fl), text: t("An opening lost its place on the model: open it and click its hole again.") }; if (own) toast(this.error.text, "warn"); return; } lids.push(l); }
-    const key = this.runKey(fl), c = this.check, seed = !fl.openings.length && c?.state === "done" ? c.r.seed : undefined;
+    const ops = this.opens(fl);
+    for (const o of ops) { const l = this.lidIn(g.soup, o.face, o.at); if (!l) { this.error = { key: this.runKey(fl), text: t("An opening lost its place on the model: open it and click its hole again.") }; if (own) toast(this.error.text, "warn"); return; } lids.push(l); }
+    const key = this.runKey(fl), c = this.check, seed = !ops.length && c?.state === "done" ? c.r.seed : undefined;
     this.error = null; this.prog = null; this.want = null; this.airWant = false;
     this.solving = true;
     this.host.running(true);
     this.host.progress(this.lead + this.progressText(null), 0);
     try {
-      const solid = this.solidOf(fl, g), rotors = this.rotorsOf(fl, g), input: FlowRunInput = { tris: solid.tris, ...(solid.parts ? { parts: solid.parts } : {}), ...(solid.porous ? { porous: solid.porous } : {}), ...(rotors ? { rotors } : {}), lo: g.lo, hi: g.hi, lids, openings: fl.openings.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: openingCurve(o) } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value, ...(fl.time && o.pulse ? { pulse: o.pulse } : {}) }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl, false, g.soup), ...(seed ? { seeds: [seed] } : {}), ...(fl.time ? { transient: { end: fl.time.end } } : {}) };
+      const solid = this.solidOf(fl, g), rotors = this.rotorsOf(fl, g), heated = this.heatedBoxes(st.id, g), input: FlowRunInput = { tris: solid.tris, ...(solid.parts ? { parts: solid.parts } : {}), ...(solid.porous ? { porous: solid.porous } : {}), ...(rotors ? { rotors } : {}), lo: g.lo, hi: g.hi, lids, openings: ops.map(o => o.type === "fan" ? { type: o.type, out: o.out, value: 0, curve: openingCurve(o) } : o.type === "vent" ? { type: o.type, value: 0, loss: o.value } : { type: o.type, out: o.out, value: o.value, ...(fl.time && o.pulse ? { pulse: o.pulse } : {}) }), rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, heat: this.heatInput(fl, false, g.soup), ...(heated.length ? { heated } : {}), ...(seed ? { seeds: [seed] } : {}), ...(fl.time ? { transient: { end: fl.time.end } } : {}) };
       this.lastInput = input;
       const r = await this.client.solve(input,
         p => { this.prog = p; this.host.progress(this.lead + this.progressText(p), p.stage === "solve" || p.stage === "time" ? 0.05 + 0.95 * p.done : 0.02); });
@@ -1935,7 +2000,7 @@ export class FlowUi {
     const [lo, hi] = this.plotRange(sol), pk = this.plotKind(sol), kilo = pk === "p" && Math.max(Math.abs(lo), Math.abs(hi)) >= 1000, f = kilo ? 1e-3 : 1;
     const unit = pk === "t" ? "°C" : pk === "p" ? (kilo ? "kPa" : "Pa") : "m/s";
     // the second line: the lift in a tunnel, the flow of the first opening inside a model
-    const fl0 = this.setup(), first = fl0?.openings[0];
+    const fl0 = this.setup(), first = fl0 ? this.opens(fl0)[0] : undefined;
     const at = (time: number) => { let j = 0; while (j < tm.times.length - 1 && tm.times[j] < time) j++; return j; };
     const line2 = (time: number) => "cl" in tm ? `Cl ${num(tm.cl[at(time)], 3)}` : first && tm.q[0] ? `${first.name} ${formatOpeningValue(Math.abs(tm.q[0][at(time)]), "flow")}` : "";
     v.bareKeep = new Set([this.plotG]);
@@ -2049,10 +2114,12 @@ export class FlowUi {
       + `</dl>`;
     const temp = !!r.heat;
     html += `<table class="sim-flowtable${stale ? " stale" : ""}" aria-label="${esc(t("Flow at the openings"))}"><thead><tr><th>${esc(t("Opening"))}</th><th>${esc(t("Flow rate"))}</th>${temp ? "" : `<th>${esc(t("Speed"))}</th>`}<th>${esc(t("Pressure"))}</th>${temp ? `<th>${esc(t("Temperature"))}</th>` : ""}</tr></thead><tbody>`
-      + fl.openings.map((o, i) => { const x = r.openings[i]; return x ? `<tr data-fo="${o.id}"><th scope="row" translate="no">${esc(o.name)}</th><td data-v="foq"${temp ? ` title="${esc(t("Mean speed {v} m/s", { v: num(x.v, 3) }))}"` : ""}>${esc(t(x.q >= 0 ? "{v} in" : "{v} out", { v: flow(x.q) }))}</td>${temp ? "" : `<td data-v="fov">${num(x.v, 3)} m/s</td>`}<td data-v="fop"${x.jump === undefined ? "" : ` title="${esc(t("Mean pressure just inside the opening {p}; outside it 0 Pa", { p: pressure(x.p) }))}"`}>${esc(x.jump === undefined ? pressure(x.p) : t(o.type === "fan" ? "fan adds {p}" : "vent takes {p}", { p: pressure(x.jump) }))}</td>${temp ? `<td data-v="fot">${x.t === undefined ? "" : `${num(x.t, 3)} °C`}</td>` : ""}</tr>` : ""; }).join("")
+      + this.opens(fl).map((o, i) => { const x = r.openings[i]; return x ? `<tr data-fo="${o.id}"><th scope="row" translate="no">${esc(o.name)}</th><td data-v="foq"${temp ? ` title="${esc(t("Mean speed {v} m/s", { v: num(x.v, 3) }))}"` : ""}>${esc(t(x.q >= 0 ? "{v} in" : "{v} out", { v: flow(x.q) }))}</td>${temp ? "" : `<td data-v="fov">${num(x.v, 3)} m/s</td>`}<td data-v="fop"${x.jump === undefined ? "" : ` title="${esc(t("Mean pressure just inside the opening {p}; outside it 0 Pa", { p: pressure(x.p) }))}"`}>${esc(x.jump === undefined ? pressure(x.p) : t(o.type === "fan" ? "fan adds {p}" : "vent takes {p}", { p: pressure(x.jump) }))}</td>${temp ? `<td data-v="fot">${x.t === undefined ? "" : `${num(x.t, 3)} °C`}</td>` : ""}</tr>` : ""; }).join("")
       + `</tbody></table>`;
     if (r.rotors?.length) html += this.rotorResultsHtml(r, fl, stale);
     if (r.time) html += this.flowTimeResultsHtml(r, fl, stale);
+    if (r.fine?.parts) html += `<p class="sim-note muted" data-v="ffine">${esc(t("Cells of {s} mm around {n} small part that makes heat|Cells down to {s} mm around {n} small parts that make heat", { n: r.fine.parts, s: num(r.fine.size * 1e3, 2) }))}</p>`;
+    if (r.fine?.short) html += `<p class="sim-note sim-flowwarn" data-v="ffineshort">${esc(t("{n} part that makes heat is under two cells across, so how the air cools it is less sure. A higher grid level gives it smaller cells.|{n} parts that make heat are under two cells across, so how the air cools them is less sure. A higher grid level gives them smaller cells.", { n: r.fine.short }))}</p>`;
     if (r.retried) html += `<p class="sim-note muted" data-v="fretry">${esc(t(r.retried > 1 ? "The first tries ran away, so this solve took small, careful steps and the plainer upwind convection: a little less sharp. A finer grid level often settles at once." : "The first try ran away, so this solve took smaller, careful steps. The answer is the same kind; it only took longer."))}</p>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
     return html + again(stale);
@@ -2072,7 +2139,7 @@ export class FlowUi {
     const tm = this.timed(), shown = tm ? tm.frames[this.frameNow() < 0 ? tm.frames.length - 1 : this.frameNow()] : undefined;
     let html = `<p class="sim-note muted" data-v="ftmean">${esc(t("Stepped in time for {end}. The table is over the last whole swings, from {a} to {b}; the numbers above are at the end.", { end: formatTime(tr.end), a: formatTime(tr.from), b: formatTime(tr.end) }))}</p>`;
     html += `<table class="sim-flowtable sim-ftimetable${stale ? " stale" : ""}" aria-label="${esc(t("Flow at the openings over time"))}"><thead><tr><th>${esc(t("Opening"))}</th><th>${esc(t("Mean flow"))}</th><th>${esc(t("Swings between"))}</th><th>${esc(t("Period"))}</th></tr></thead><tbody>`
-      + fl.openings.map((o, i) => {
+      + this.opens(fl).map((o, i) => {
         if (tr.qMean[i] === undefined) return "";
         const a = Math.abs(tr.qMin[i]), b = Math.abs(tr.qMax[i]), lo = Math.min(a, b), hi = Math.max(a, b), still = hi - lo <= 1e-3 * Math.max(hi, 1e-12);
         return `<tr data-ft="${o.id}"><th scope="row" translate="no">${esc(o.name)}</th><td data-v="ftq">${esc(t(tr.qMean[i] >= 0 ? "{v} in" : "{v} out", { v: flow(tr.qMean[i]) }))}</td><td data-v="ftswing">${esc(still ? t("Steady") : t("{a} to {b}", { a: flow(lo), b: flow(hi) }))}</td><td data-v="ftper">${esc(tr.period[i] == null ? "–" : formatTime(tr.period[i]!))}</td></tr>`;
@@ -2080,7 +2147,7 @@ export class FlowUi {
     html += `<dl class="sim-kv${stale ? " stale" : ""}"><dt>${esc(t("Time steps"))}</dt><dd data-v="ftsteps">${esc(t("{n} of {dt}", { n: tr.steps.toLocaleString(), dt: formatTime(tr.dt) }))}</dd></dl>`;
     if (tr.hard > 0) html += `<p class="sim-note sim-flowwarn" data-v="fthard">${esc(t("{n} steps did not settle within their iterations: the steps may be too long for this flow. A finer grid level makes them shorter.", { n: tr.hard }))}</p>`;
     const colors = ["#1c64d8", "#e03131", "#2f9e44", "#f08c00", "#7048e8", "#0c8599"];
-    const lines = fl.openings.slice(0, colors.length).map((o, i) => ({ name: o.name, v: (tr.q[i] ?? []).map(q => q * 6e4), color: colors[i] })).filter(l => l.v.length);
+    const lines = this.opens(fl).slice(0, colors.length).map((o, i) => ({ name: o.name, v: (tr.q[i] ?? []).map(q => q * 6e4), color: colors[i] })).filter(l => l.v.length);
     html += timeChartSvg(tr.times, lines, t("Flow at the openings over flow time, L/min (out below zero)"), tr.from, shown)
       + `<p class="sim-legline" aria-hidden="true">${lines.map(k => `<span><i style="background:${k.color}"></i><span translate="no">${esc(k.name)}</span></span>`).join("")}<span class="muted" translate="no">L/min</span></p>`
       + `<p><button class="btn small" data-a="fqcsv">${esc(t("Save the flows over time as CSV"))}</button></p>`;
@@ -2237,7 +2304,7 @@ export class FlowUi {
   }
 
   private regionHtml(fl: FlowSetup): string {
-    const c = this.check, n = fl.openings.length, air = !n && !!fl.inside;
+    const c = this.check, n = this.opens(fl).length, air = !n && !!fl.inside;
     let cls = "", text = "", extra = "";
     if (!n && !air) text = t("Click the openings on the model: the holes the fluid goes in and out through. A closed enclosure: Air inside.");
     else if (!c || c.state === "checking") { cls = "busy"; text = t("Checking the fluid region…"); }
@@ -2278,7 +2345,16 @@ export class FlowUi {
     const accuracy = `<div class="sim-sec sim-acc"><h4>${esc(t("Accuracy"))}</h4><label class="pm-field" title="${esc(t(fl.type === "tunnel" ? "Cells along the model, 12 at level 1 to 96 at level 7: more cells follow the flow closer and take longer" : "Cells across the smallest opening: more cells follow the flow closer and take longer"))}"><span>${esc(t("Grid level"))}</span><select data-k="flevel"${busy}>${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}"${n === level ? " selected" : ""}>${n}${n === 1 ? ` (${esc(t("coarse, fast"))})` : n === 7 ? ` (${esc(t("fine, slow"))})` : ""}</option>`).join("")}</select></label></div>`;
     if (fl.type === "tunnel") return fluid + this.tunnelHtml(fl, busy) + accuracy + this.resultsHtml(st, fl) + this.particlesHtml(fl, busy);
     const gone = new Set(this.check?.state === "done" ? this.check.gone : []);
+    const fo = this.fanOpenings(fl);
+    const fanRow = (o: FlowOpening) => {
+      const l = this.lidShown(o), dir = drivesIn(o) ? t("Toolbox fan, blows in") : t("Toolbox fan, blows out");
+      const meta = [dir, l ? `Ø ${num(2 * l.r, 3)} mm` : ""].filter(Boolean).join(" · ");
+      return `<li class="sim-row sim-fanrow" data-id="${esc(o.id)}" title="${esc(t("Set by the fan in the assembly: move, turn or replace it there"))}"><span class="sim-name" translate="no"><i class="sim-dot ${drivesIn(o) ? "fin" : "fout"}" aria-hidden="true"></i><span>${esc(o.name)}</span></span><span class="sim-meta" data-v="fanmeta">${esc(meta)}</span></li>`;
+    };
     const row = (o: FlowOpening) => {
+      if (o.comp) return fanRow(o);
+      const by = fo.covered.get(o.id);
+      if (by) return `<li class="sim-row off" data-id="${o.id}"><button class="sim-name" data-a="oedit" translate="no" title="${esc(t("Edit {name}", { name: o.name }))}" aria-label="${esc(t("Edit {name}", { name: o.name }))}"><i class="sim-dot" aria-hidden="true"></i><span>${esc(o.name)}</span></button><span class="sim-meta" data-v="fancovered">${esc(t("not used: the fan {name} sits on this hole", { name: by }))}</span><button class="sim-ib" data-a="odel" title="${esc(t("Delete {name}", { name: o.name }))}" aria-label="${esc(t("Delete {name}", { name: o.name }))}"${busy}>×</button></li>`;
       const s = openingSummary(o), bad = gone.has(o.id) || !this.lidShown(o), l = this.lidShown(o);
       const meta = [t(s.key, { v: s.value }), fl.time && o.pulse && (o.type === "flow" || o.type === "velocity") ? t("changes in time") : "", l ? (lidRound(l) ? `Ø ${num(2 * l.r, 3)} mm` : `${num(l.area, 3)} mm²`) : ""].filter(Boolean).join(" · ");
       return `<li class="sim-row${bad ? " bad" : ""}${this.edit?.draft.id === o.id ? " cur" : ""}" data-id="${o.id}">`
@@ -2289,10 +2365,13 @@ export class FlowUi {
         + `</li>`;
     };
     const leaking = this.check?.state === "done" && !!this.check.r.leak;
-    const prob = fl.openings.length && !(leaking && fl.openings.length < 2) ? this.problem(fl) : null;
-    const airRow = fl.inside ? `<li class="sim-row${fl.openings.length ? " off" : ""}" data-id="@air"><span class="sim-name"><i class="sim-dot fair" aria-hidden="true"></i><span>${esc(t("Air inside"))}</span></span><span class="sim-meta">${esc(t(fl.openings.length ? "not used: the study has openings" : "closed enclosure"))}</span><button class="sim-ib" data-a="airdel" title="${esc(t("Delete Air inside"))}" aria-label="${esc(t("Delete Air inside"))}"${busy}>×</button></li>` : "";
-    const openings = `<div class="sim-sec sim-openings"><h4>${esc(t("Openings"))}</h4><ul class="sim-list">${fl.openings.length || fl.inside ? fl.openings.map(row).join("") + airRow : `<li class="sim-none muted">${esc(t("None yet. Click a hole on the model."))}</li>`}</ul>`
-      + (prob ? `<p class="sim-note" data-v="oprob" data-code="${prob.code}">${esc(t(prob.text, prob.params ?? {}))}</p>` : "") + `</div>`;
+    const all = fo.list, used = all.length;
+    const prob = used && !(leaking && used < 2) ? this.problem(fl) : null;
+    const lost = fo.lost.map(f => `<p class="sim-prob" data-v="fanlost" translate="no">${esc(t("{name} is on no round hole: put it over a hole in a wall, within 15 mm", { name: f.name }))}</p>`).join("")
+      + (this.host.blowers?.() ?? []).map(n => `<p class="sim-note" data-v="fanblower" translate="no">${esc(t("{name} is a radial blower: click the hole it blows through and choose it as the fan there", { name: n }))}</p>`).join("");
+    const airRow = fl.inside ? `<li class="sim-row${used ? " off" : ""}" data-id="@air"><span class="sim-name"><i class="sim-dot fair" aria-hidden="true"></i><span>${esc(t("Air inside"))}</span></span><span class="sim-meta">${esc(t(used ? "not used: the study has openings" : "closed enclosure"))}</span><button class="sim-ib" data-a="airdel" title="${esc(t("Delete Air inside"))}" aria-label="${esc(t("Delete Air inside"))}"${busy}>×</button></li>` : "";
+    const openings = `<div class="sim-sec sim-openings"><h4>${esc(t("Openings"))}</h4><ul class="sim-list">${fl.openings.length || used || fl.inside ? [...fl.openings.filter(o => fo.covered.has(o.id)), ...all].map(row).join("") + airRow : `<li class="sim-none muted">${esc(t("None yet. Click a hole on the model."))}</li>`}</ul>`
+      + lost + (prob ? `<p class="sim-note" data-v="oprob" data-code="${prob.code}">${esc(t(prob.text, prob.params ?? {}))}</p>` : "") + `</div>`;
     return fluid + this.regionHtml(fl) + openings + this.porousHtml(fl, busy) + this.rotorsHtml(fl, busy) + this.heatHtml(fl, !!lib, busy) + this.flowTimeHtml(fl, busy) + accuracy + this.resultsHtml(st, fl) + this.particlesHtml(fl, busy);
   }
 
@@ -2321,11 +2400,11 @@ export class FlowUi {
     else if (P?.lost) html += `<p class="sim-note muted" data-v="fpnone">${esc(t("Solve again to see where they go."))}</p>`;
     else if (!Q) html += `<p class="sim-note muted" data-v="fpwait" role="status">${esc(t("Following the particles…"))}</p>`;
     else {
-      const names = tunnel ? [] : fl.openings.map(o => o.name), tl = particleTally(Q, names.length), pct = (n: number) => `${Math.round((100 * n) / (tl.n || 1))} %`;
+      const names = tunnel ? [] : this.opens(fl).map(o => o.name), tl = particleTally(Q, names.length), pct = (n: number) => `${Math.round((100 * n) / (tl.n || 1))} %`;
       const hit = pt.walls === "bounce" ? Array.from(Q.bounces).filter(b => b > 0).length : 0;
       const row = (k: string, label: string, n: number, time: number, own = false) => `<tr data-fp="${esc(k)}"><th scope="row"${own ? ' translate="no"' : ""}>${esc(label)}</th><td data-v="fpshare">${pct(n)}</td><td data-v="fptime">${time === time ? esc(formatTime(time)) : ""}</td></tr>`;
       html += `<table class="sim-flowtable sim-fparttable" aria-label="${esc(t("Where the particles went"))}"><thead><tr><th scope="col">${esc(t("Where"))}</th><th scope="col">${esc(t("Share"))}</th><th scope="col" title="${esc(t("Mean time from the start"))}">${esc(t("Time"))}</th></tr></thead><tbody>`
-        + fl.openings.map((o, i) => (tunnel || !tl.openings[i]?.n ? "" : row(o.id, o.name, tl.openings[i].n, tl.openings[i].time, true))).join("")
+        + this.opens(fl).map((o, i) => (tunnel || !tl.openings[i]?.n ? "" : row(o.id, o.name, tl.openings[i].n, tl.openings[i].time, true))).join("")
         + (tl.away ? row("away", t(tunnel ? "Passed the model" : "Left the model"), tl.away, NaN) : "")
         + (tl.wall ? row("wall", t(pt.walls === "bounce" ? (tunnel ? "Came to rest on the model" : "Came to rest on the walls") : tunnel ? "Stuck to the model" : "Caught by the walls"), tl.wall, tl.wallTime) : "")
         + (tl.moving ? row("moving", t("Still moving at the end"), tl.moving, NaN) : "")
@@ -2340,7 +2419,7 @@ export class FlowUi {
   }
 
   private flowTimeHtml(fl: FlowSetup, busy: string): string {
-    const tm = fl.time, pulsing = fl.openings.filter(o => o.pulse && (o.type === "flow" || o.type === "velocity"));
+    const tm = fl.time, pulsing = this.opens(fl).filter(o => o.pulse && (o.type === "flow" || o.type === "velocity"));
     let html = `<div class="sim-sec sim-ftime"><h4>${esc(t("Time"))}</h4>`
       + `<label class="chk" title="${esc(t("For a flow that changes, such as a pulsing pump: the flow is stepped in time, the openings are read at every step and the plots can be played"))}"><input type="checkbox" data-k="ftime"${tm ? " checked" : ""}${busy} />${esc(t("Step the flow in time"))}</label>`;
     if (tm) {
@@ -2360,7 +2439,7 @@ export class FlowUi {
     const down = h.down ? dirLabel(h.down) : "";
     const prop = (k: "fcp" | "fk", label: string, v: number, u: string) => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}"${this.fv(k, num(v, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">${u}</span></span></label>${this.fm(k)}`;
     return head
-      + `<label class="pm-field" title="${esc(t(fl.openings.length ? "Temperature of the fluid at the openings it enters through, and of everything before the flow starts" : "Temperature of the air before the walls warm it"))}"><span>${esc(t(fl.openings.length ? "Comes in at" : "Starts at"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fheatin"${this.fv("fheatin", num(h.inlet, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">°C</span></span></label>${this.fm("fheatin")}`
+      + `<label class="pm-field" title="${esc(t(this.opens(fl).length ? "Temperature of the fluid at the openings it enters through, and of everything before the flow starts" : "Temperature of the air before the walls warm it"))}"><span>${esc(t(this.opens(fl).length ? "Comes in at" : "Starts at"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="fheatin"${this.fv("fheatin", num(h.inlet, 5))} spellcheck="false"${busy} /><span class="muted" translate="no">°C</span></span></label>${this.fm("fheatin")}`
       + `<label class="pm-field"><span>${esc(t(h.items?.length ? "Other walls" : "Walls"))}</span><select data-k="fwalls" aria-describedby="sim-fwalls-help"${busy}>${wopt("none", "Insulated")}${wopt("temp", "Set temperature")}${wopt("power", "Heat, total")}${wopt("flux", "Heat per area")}${thermals.length || h.walls === "thermal" ? wopt("thermal", "From a thermal study") : ""}</select></label>`
       + (h.walls === "thermal" ? `<label class="pm-field"><span>${esc(t("Thermal study"))}</span><select data-k="fwfrom"${busy}>${thermals.map(x => `<option value="${esc(x.id)}"${x.id === h.from ? " selected" : ""} translate="no">${esc(x.name)}</option>`).join("")}${thermals.some(x => x.id === h.from) ? "" : `<option value="" selected>${esc(t("Pick a thermal study"))}</option>`}</select></label>`
         + (this.partStudy(this.host.study()!) ? `<p class="sim-note muted" id="sim-fwalls-help" data-v="fwfromhelp">${esc(t("The walls take the part's temperatures and the part takes this flow's film: Solve runs both in turn until they settle."))}</p><button class="sim-link" data-a="fopenpart">${esc(t("Open the part's heat sources and cooling"))}</button>${fl.fluid.gas || fl.fluid.rho < 50 ? `<button class="sim-link" data-a="fradx" aria-describedby="sim-fradx-help">${esc(t("Radiation between faces…"))}</button><p class="sim-note muted" id="sim-fradx-help" data-v="fradxhelp">${esc(t("The gas lets heat radiate across: hot faces that see each other trade heat by radiation as well as through the flow."))}</p>` : ""}`
@@ -2587,7 +2666,7 @@ export class FlowUi {
     }
     if (a === "fqcsv") {
       const tr = this.result?.r?.time, fl = this.setup(), doc = this.host.doc() as { name?: string } | null;
-      if (tr && fl) download(new Blob([flowTimeCsv(tr.times, fl.openings.map(o => o.name), tr.q, tr.p)], { type: "text/csv" }), `${`${doc?.name ?? "model"}-${st?.name ?? "study"}`.replace(/[\\/:*?"<>|]+/g, "_")}-flow-over-time.csv`);
+      if (tr && fl) download(new Blob([flowTimeCsv(tr.times, this.opens(fl).map(o => o.name), tr.q, tr.p)], { type: "text/csv" }), `${`${doc?.name ?? "model"}-${st?.name ?? "study"}`.replace(/[\\/:*?"<>|]+/g, "_")}-flow-over-time.csv`);
       return true;
     }
     if (a === "sweepcsv") {
@@ -2921,7 +3000,7 @@ export class FlowUi {
     if (!model || !fl || cmTab() !== "simulation") { if (this.plotG.parent) { this.drawPlots(); this.host.legend(); } v.invalidate(); return; }
     model.frame.add(this.marks);
     const len = v.modelSize * 0.1;
-    const list = fl.openings.filter(o => o.id !== this.edit?.draft.id).map(o => ({ o, hot: false }));
+    const list = this.opens(fl).filter(o => o.id !== this.edit?.draft.id).map(o => ({ o, hot: false }));
     if (this.edit) list.push({ o: this.edit.draft, hot: true });
     for (const { o, hot } of list) {
       const l = this.lidShown(o);
@@ -2984,7 +3063,7 @@ export class FlowUi {
       tip.traverse(x => { x.raycast = () => {}; x.renderOrder = 2903; const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } });
       this.marks.add(line, tip);
     }
-    if (c && c.state === "done" && c.r.seed && !fl.openings.length && fl.inside) {
+    if (c && c.state === "done" && c.r.seed && !this.opens(fl).length && fl.inside) {
       // the air the click found: an orange dot seen through the model
       const dot = new THREE.Mesh(new THREE.SphereGeometry(len * 0.08, 16, 12), new THREE.MeshBasicMaterial({ color: AIR_COLOR, depthTest: false, transparent: true }));
       dot.position.set(c.r.seed[0], c.r.seed[1], c.r.seed[2]);

@@ -60,6 +60,11 @@ const CASES: Record<string, () => Case> = {
   leak: () => { const g = tube(6, 10, 60); return { ...g, lids: [g.top], opt: { cells: 4, ...run } }; },
   level2: () => { const g = tube(6, 10, 40); return { ...g, lids: [g.bottom, g.top], opt: { cells: 4, wallLevel: 2, k: 8 } }; },
   porous: () => { const g = tube(6, 10, 80); return { ...g, lids: [g.bottom, g.top], opt: { cells: 4, ...run, porous: [cyl(7, 30, 50)] } }; },
+  // a rectangular lid (6.5 × 8 half sides over the round bore): its plate is the outline grown all round
+  rect: () => {
+    const g = tube(6, 10, 80), pts = new Float64Array([-6.5, -8, 80, 6.5, -8, 80, 6.5, 8, 80, -6.5, 8, 80]);
+    return { ...g, lids: [g.bottom, { o: [0, 0, 80], n: [0, 0, 1], r: Math.hypot(6.5, 8), area: 208, pts }], opt: { h: 3e-3, ...run } };
+  },
   enclosure: () => { const b = hollow(40); return { ...b, lids: [], opt: { h: 4e-3, ...run, seeds: [[20, 20, 20]] } }; },
   seedFace: () => { const b = hollow(40); return { ...b, lids: [], opt: { h: 4e-3, ...run, seeds: [[20, 20, 0, 0, 0, 1]] } }; },
 };

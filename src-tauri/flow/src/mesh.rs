@@ -661,7 +661,7 @@ pub fn cell_at(b: &MeshBox, two: [bool; 3], index: &HashMap<i64, i32>, x: f64, y
 }
 
 /// lids.ts `lidWithin`: the test of the points of a lid's plane (mm) inside its outline grown by `grow` (mm).
-pub struct LidTest { o: [f64; 3], t1: [f64; 3], t2: [f64; 3], u: Vec<f64>, v: Vec<f64> }
+pub struct LidTest { o: [f64; 3], t1: [f64; 3], t2: [f64; 3], u: Vec<f64>, v: Vec<f64>, u0: Vec<f64>, v0: Vec<f64>, grow: f64, reach2: f64 }
 impl LidTest {
     pub fn new(o: [f64; 3], n: [f64; 3], pts: &[f64], grow: f64) -> LidTest {
         let [nx, ny, nz] = n;
@@ -671,13 +671,18 @@ impl LidTest {
         let t2 = [ny * t1[2] - nz * t1[1], nz * t1[0] - nx * t1[2], nx * t1[1] - ny * t1[0]];
         let m = pts.len() / 3;
         let (mut uu, mut vv) = (vec![0.0; m], vec![0.0; m]);
+        let (mut u0, mut v0) = (vec![0.0; m], vec![0.0; m]);
+        let mut far = 0.0;
         for i in 0..m {
             let (dx, dy, dz) = (pts[3 * i] - o[0], pts[3 * i + 1] - o[1], pts[3 * i + 2] - o[2]);
             let u = dx * t1[0] + dy * t1[1] + dz * t1[2]; let v = dx * t2[0] + dy * t2[1] + dz * t2[2];
             let r0 = hypot2(u, v); let r = if r0 == 0.0 || r0.is_nan() { 1.0 } else { r0 };
             uu[i] = u * (1.0 + grow / r); vv[i] = v * (1.0 + grow / r);
+            u0[i] = u; v0[i] = v;
+            if r > far { far = r; }
         }
-        LidTest { o, t1, t2, u: uu, v: vv }
+        let reach = (far + grow) * 1.001;
+        LidTest { o, t1, t2, u: uu, v: vv, u0, v0, grow, reach2: reach * reach }
     }
     pub fn test(&self, x: f64, y: f64, z: f64) -> bool {
         let (dx, dy, dz) = (x - self.o[0], y - self.o[1], z - self.o[2]);
@@ -692,7 +697,22 @@ impl LidTest {
             if (vv[i] > v) != (vv[j] > v) && u < (uu[j] - uu[i]) * (v - vv[i]) / (vv[j] - vv[i]) + uu[i] { inside = !inside; }
             j = i;
         }
-        inside
+        if inside || !(self.grow > 0.0) || u * u + v * v > self.reach2 { return inside; }
+        // within `grow` of the outline itself (lids.ts)
+        let g2 = self.grow * self.grow;
+        let (u0, v0) = (&self.u0, &self.v0);
+        let mut j = m - 1;
+        for i in 0..m {
+            let (ax, ay) = (u0[j], v0[j]);
+            let (bx, by, px, py) = (u0[i] - ax, v0[i] - ay, u - ax, v - ay);
+            let l = bx * bx + by * by;
+            let mut t = if l > 0.0 { (px * bx + py * by) / l } else { 0.0 };
+            t = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t };
+            let (ex, ey) = (px - t * bx, py - t * by);
+            if ex * ex + ey * ey <= g2 { return true; }
+            j = i;
+        }
+        false
     }
 }
 
