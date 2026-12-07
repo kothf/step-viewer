@@ -279,6 +279,9 @@ const ASSUMPTIONS = "Linear elastic analysis with small displacements. Results a
 /** Bar commands that keep their label when the bar is too narrow for all labels: starting a study and solving it. */
 const KEEP_LABEL = new Set(["new", "newmodal", "newthermal", "newflow", "newtunnel", "solve", "stop"]);
 
+/** A modal pass that still moves a frequency by more than this, %, is shown as a warning. */
+const MODAL_UNSETTLED = 10;
+
 export class SimController {
   /** The study shown (view-only; the first one when unset or gone). */
   private activeId: string | null = null;
@@ -4835,7 +4838,7 @@ export class SimController {
     blocks.push({ kind: "h", text: t("Convergence") });
     blocks.push({ kind: "table", widths: [1, 2, 2, 2], rows: [[t("Pass"), t("Unknowns"), t("Frequency change"), t("Time")],
       ...res.passes.map(p => [String(p.pass), p.dofs.toLocaleString("en-US").replace(/,/g, " "), p.change == null ? "–" : `${sig(p.change)} %`, `${(p.ms / 1000).toFixed(1)} s`])] });
-    blocks.push({ kind: "p", muted: true, text: this.modalNote(st, last) });
+    blocks.push({ kind: "p", muted: !this.modalUnsettled(last), text: this.modalNote(st, last) });
     this.compareBlocks(blocks);
     blocks.push({ kind: "h", text: t("Assumptions") });
     blocks.push({ kind: "p", text: t(ASSUMPTIONS) });
@@ -5029,8 +5032,12 @@ export class SimController {
   private modalNote(st: Study, last: PassResult): string {
     return last.converged ? t("Converged: the last pass changed the frequencies by at most {n} %.", { n: sig(last.change ?? 0) })
       : last.change != null ? t("Not converged to {tol} % yet (last change {n} %).", { tol: sig(st.settings.energyTol), n: sig(last.change) })
+        + (this.modalUnsettled(last) ? " " + (last.pass < MODAL_PASSES ? t("The frequencies are still falling: set more passes.") : t("The frequencies are still falling: the true ones are likely lower.")) : "")
       : t("One pass only: no convergence check.");
   }
+
+  /** A modal result whose last pass still moved a frequency by more than `MODAL_UNSETTLED` %: shown as a warning. */
+  private modalUnsettled(last: PassResult): boolean { return !last.converged && (last.change ?? 0) > MODAL_UNSETTLED; }
 
   /** Report: asks for the format, then saves the file. `as` skips the question. */
   async report(as?: "pdf" | "html") {
@@ -5784,7 +5791,7 @@ export class SimController {
     if (!this.running) {
       const st = this.study();
       if (r.cached) html += this.keptNote(r);
-      if (st) html += `<p class="sim-note muted">${esc(this.modalNote(st, last))}</p>`;
+      if (st) html += `<p class="sim-note ${this.modalUnsettled(last) ? "sim-warn" : "muted"}" data-v="modalconv">${esc(this.modalNote(st, last))}</p>`;
       if (r.parts) html += `<p class="sim-note muted sim-bonded">${esc(t("The part's {n} bodies are analysed bonded: joined wherever they touch.", { n: r.parts }))}${r.bodyMats ? ` ${esc(t("Each body has its own material."))}` : ""}</p>`;
       html += `<p class="sim-note muted sim-assume">${esc(t(ASSUMPTIONS))}</p>`;
       if (!this.stale()) html += `<button class="btn small" data-a="report">${esc(t("Report…"))}</button> <button class="btn small" data-a="stl" title="${esc(t("Save the deformed shape, at the scale shown, as an STL file"))}">${esc(t("Export deformed shape"))} (<span translate="no">STL</span>)</button>`;

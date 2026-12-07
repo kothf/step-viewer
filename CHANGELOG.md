@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.874.0] - 2026-12-07
+
+### Fixed
+
+- Modal studies of thin-walled parts read their frequencies far too high and showed them as the answer. An aluminium case 140 × 110 × 90 mm with 2 mm walls gave 1690 Hz for its lid after the three passes a modal study ran (degree 2 to 4); the frequencies were still falling by 44 % between passes. A modal study now runs up to five passes (degree 2 to 6) and stops as soon as the frequencies settle, so solid parts take no longer: the case gives 1043 Hz. When the last pass still moves a frequency by more than 10 %, the results and the report say so as a warning (set more passes, or the true frequencies are likely lower). Known limit: walls much thinner than the analysis cells (cells about five times the wall here) can still read high at degree 6. Older studies keep the passes they were saved with.
+
 ## [1.873.0] - 2026-12-07
 
 ### Fixed
@@ -6044,7 +6050,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.873.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.874.0...HEAD
+[1.874.0]: https://github.com/kothf/step-viewer/compare/v1.873.0...v1.874.0
 [1.873.0]: https://github.com/kothf/step-viewer/compare/v1.872.0...v1.873.0
 [1.872.0]: https://github.com/kothf/step-viewer/compare/v1.871.0...v1.872.0
 [1.871.0]: https://github.com/kothf/step-viewer/compare/v1.870.0...v1.871.0

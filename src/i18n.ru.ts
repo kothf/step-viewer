@@ -5851,6 +5851,8 @@ export const RU: Record<string, string> = {
   "Sum": "Сумма",
   "Frequency change": "Изменение частоты",
   "Converged: the last pass changed the frequencies by at most {n} %.": "Сошлось: последний проход изменил частоты не более чем на {n} %.",
+  "The frequencies are still falling: set more passes.": "Частоты ещё падают: задайте больше проходов.",
+  "The frequencies are still falling: the true ones are likely lower.": "Частоты ещё падают: настоящие, скорее всего, ниже.",
   "Not converged to {tol} % yet (last change {n} %).": "До {tol} % пока не сошлось (последнее изменение {n} %).",
   "Modal study": "Модальное исследование",
   "New modal study: the natural frequencies and mode shapes of this part": "Новое модальное исследование: собственные частоты и формы колебаний этой детали",
