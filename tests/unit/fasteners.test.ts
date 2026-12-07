@@ -26,6 +26,10 @@ test("FR-ASM-028: sizes, lengths and names", () => {
 test("FR-ASM-028: the size follows the clicked hole", () => {
   assert.equal(sizeForHole("iso4762", 6.4), "M6");
   assert.equal(sizeForHole("iso4762", 9), "M8");
+  // a Ø10 hole clears an M8 (fine clearance 8.4), not an M10 (needs 10.5); a hole at a screw's own size with nothing smaller fitting keeps it
+  assert.equal(sizeForHole("iso4762", 10), "M8");
+  assert.equal(sizeForHole("iso4762", 8.4), "M8");
+  assert.equal(sizeForHole("iso4762", 3), "M2.5");
   assert.equal(sizeForHole("iso4032", 10.5), "M10");
   assert.equal(sizeForHole("iso4762", 40), "M36");
   assert.equal(sizeForHole("iso4762", 100), null);

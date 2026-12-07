@@ -384,12 +384,25 @@ export function fastenerName(kind: FastenerKind, size: string, length?: number) 
  * a bearing's outside Ø (else its bore) within 2 %. Among equal fits the `current` size, then its series
  * (the same first two characters, as 62xx bearings), wins.
  */
+/** ISO 273 fine series clearance hole of a screw of nominal diameter d (mm); between rows (and for inch sizes) about d + 6 %. */
+const FINE_CLEARANCE: [number, number][] = [[1.6, 1.7], [2, 2.2], [2.5, 2.7], [3, 3.2], [3.5, 3.7], [4, 4.3], [5, 5.3], [6, 6.4], [8, 8.4], [10, 10.5], [12, 13], [14, 15], [16, 17], [18, 19], [20, 21], [22, 23], [24, 25], [27, 28], [30, 31], [33, 34], [36, 37], [39, 40], [42, 43], [45, 46], [48, 50], [52, 54], [56, 58], [60, 62], [64, 66]];
+export function clearance(d: number): number {
+  for (const [n, c] of FINE_CLEARANCE) if (Math.abs(n - d) < 1e-6) return c;
+  return d + Math.max(0.1, 0.06 * d);
+}
+
 export function sizeForHole(kind: FastenerKind, dia: number, current?: string): string | null {
   const info = fastenerInfo(kind), rows = Object.entries(info.table);
   if (info.fit === "clear") {
-    let best: [string, number] | null = null;
-    for (const [n, r] of rows) if (r.d <= dia + 0.01 && r.d >= 0.7 * dia && (!best || r.d > best[1])) best = [n, r.d];
-    return best?.[0] ?? null;
+    // The largest screw the hole clears: its ISO 273 fine clearance hole fits in the hole (a Ø10 hole takes an M8, not an M10,
+    // since an M10 needs Ø10.5). A hole drawn at a screw's own size still takes that screw when no smaller one fits.
+    let best: [string, number] | null = null, own: string | null = null;
+    for (const [n, r] of rows) {
+      if (r.d < 0.7 * dia) continue;
+      if (clearance(r.d) <= dia + 0.01 && (!best || r.d > best[1])) best = [n, r.d];
+      if (Math.abs(r.d - dia) <= 0.01) own = n;
+    }
+    return best?.[0] ?? own;
   }
   const rank = (n: string) => (n === current ? 0 : current && n.slice(0, 2) === current.slice(0, 2) ? 1 : 2);
   const near = (val: (r: Row) => number | undefined, tol: number) => {
