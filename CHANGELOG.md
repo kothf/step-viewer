@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.875.0] - 2026-12-07
+
+### Fixed
+
+- Mass properties of parts with spline faces were off: a NACA 0012 wing (chord 100 mm, span 300 mm) read 0.4 % light and its centre of mass 0.2 mm aft, because the quick integration takes a fixed number of points per face, which is exact only on planes, cylinders, cones, spheres and tori. A shape with any other face is now also integrated span by span, and that answer is used when the two volumes differ by more than 0.01 % (the wing then lands within 0.03 % of its section's area × span; its ruled loft had read 1.3 % light). Parts made of planes and round faces are measured as before.
+
 ## [1.874.0] - 2026-12-07
 
 ### Fixed
@@ -6050,7 +6056,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.874.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.875.0...HEAD
+[1.875.0]: https://github.com/kothf/step-viewer/compare/v1.874.0...v1.875.0
 [1.874.0]: https://github.com/kothf/step-viewer/compare/v1.873.0...v1.874.0
 [1.873.0]: https://github.com/kothf/step-viewer/compare/v1.872.0...v1.873.0
 [1.872.0]: https://github.com/kothf/step-viewer/compare/v1.871.0...v1.872.0
