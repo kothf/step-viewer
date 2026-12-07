@@ -190,6 +190,7 @@ if (!process.env.NOCHANNEL) {
     if (value) { await pg.fill('#sim-pm [data-k="oval"]', value); await pg.press('#sim-pm [data-k="oval"]', "Tab"); }
     await pg.click("#sim-pm .pm-ok"); await idle(pg);
   };
+  await pg.selectOption('#sim-tree [data-k="fluid"]', "Air"); await idle(pg);
   await lid(L, "1 L/s");
   await pg.mouse.move(700, 450);
   await pg.keyboard.press("Shift+ArrowUp"); await pg.waitForTimeout(700);
