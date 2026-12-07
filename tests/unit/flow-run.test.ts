@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lidAt } from "../../src/flow/lids";
-import { fanRise, plateLoss, runFlow, type RunOpening } from "../../src/flow/run";
+import { fanRise, fineBoxes, plateLoss, runFlow, type RunOpening } from "../../src/flow/run";
 
 /** A tube along z: outer radius R, bore r, length L (mm); faces 0 = bore, 1 = outside, 2 = bottom ring, 3 = top ring. */
 function tube(R: number, r: number, L: number, n = 48) {
@@ -43,6 +43,29 @@ test("flow rate in, open outlet: flow leaves through the outlet, the drop is Poi
   assert.ok(res.drop! > 0.9 * exact && res.drop! < 2.2 * exact, `drop ${res.drop} against ${exact}`);
   assert.ok(res.maxSpeed > 1.5 * U && res.maxSpeed < 2.2 * U);
   assert.ok(Math.abs(res.re - 50) < 3);
+});
+
+test("smaller cells about a small heat-making body: sizes, the cell budget, bodies left under two cells", () => {
+  const diode = { lo: [0, 0, 0], hi: [2.7, 2.7, 5] }, tab = { lo: [0, 0, 0], hi: [10, 1.3, 15] }, big = { lo: [0, 0, 0], hi: [60, 50, 40] };
+  // wall cells of 7.5 mm: the transformer has 4 across already, the tab (10 mm wide) and the diode get smaller ones
+  const f = fineBoxes([diode, tab, big], 15, 1e5);
+  // each small part: its own box, then one of cells twice the size reaching further (the air between neighbours)
+  assert.equal(f.boxes.length, 4);
+  assert.equal(f.parts, 2);
+  assert.ok(Math.abs(f.boxes[0].size - 15 / 32) < 1e-9 && Math.abs(f.boxes[1].size - 15 / 16) < 1e-9 && f.boxes[1].pad > f.boxes[0].pad && Math.abs(f.boxes[2].size - 15 / 8) < 1e-9 && Math.abs(f.boxes[3].size - 15 / 4) < 1e-9, JSON.stringify(f.boxes));
+  assert.equal(f.short, 0);
+  assert.ok(Math.abs(f.size - 15 / 32) < 1e-9);
+  // a budget of a few cells: sizes grow, and the diode is then under two cells across
+  const tight = fineBoxes([diode, tab], 15, 40);
+  assert.ok(tight.boxes.every(b => b.size > 15 / 32) && tight.short >= 1, JSON.stringify(tight));
+  // in a solve: more cells, the same flow
+  const ops: RunOpening[] = [{ type: "flow", value: Q }, { type: "pressure", value: 0 }];
+  const plain = runFlow({ ...base, openings: ops }), fine = runFlow({ ...base, openings: ops, heated: [{ lo: [4.5, -0.5, 38], hi: [6.5, 0.5, 42] }] });
+  console.log(`fine cells: ${plain.cells} -> ${fine.cells} cells, smallest ${fine.fine?.size}, drop ${plain.drop} -> ${fine.drop}`);
+  assert.equal(plain.fine, undefined);
+  assert.ok(fine.fine && fine.fine.parts === 1 && fine.fine.short === 0 && Math.abs(fine.fine.size / (fine.h / 8) - 1) < 1e-9, JSON.stringify(fine.fine));
+  assert.ok(fine.cells > plain.cells + 50 && fine.cells < plain.cells * 4);
+  assert.ok(fine.converged && Math.abs(fine.drop! / plain.drop! - 1) < 0.05, `${fine.drop} ${plain.drop}`);
 });
 
 test("two pressures: the flow runs from the higher to the lower", () => {

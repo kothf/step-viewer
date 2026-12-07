@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Modeller } from "../../src/kernel/model";
 import { simGeometry } from "../../src/kernel/simgeo";
-import { faceLids, lidAt, lidRound, lidThrough, type LidLoop } from "../../src/flow/lids";
+import { faceLids, lidAt, lidRound, lidThrough, lidWithin, type LidLoop } from "../../src/flow/lids";
 import type { Feature, PartDoc, SketchEnt, SketchFeature } from "../../src/model/types";
 import { occ } from "./occ";
 
@@ -69,4 +69,14 @@ test("cross hole in a round shaft: its saddle mouths are counted as curved, none
   assert.equal(all.length, 0, all.map(a => `${names[a.f]} r ${a.l.r.toFixed(2)}`).join("; "));
   const curved = names.map((_, f) => faceLids(geo.tris, geo.face, f, size).curved.length).reduce((a, b) => a + b, 0);
   assert.equal(curved, 4, "two on the bore, the same two seen from the shaft's outside");
+});
+
+test("a lid grown by a margin covers that margin all round, a long slot's long sides too", () => {
+  // a 340 × 120 slot on the plane x = 280 (the fan test chamber's outlet): its plate reaches 3 mm past every side
+  const pts = new Float64Array([280, -170, 20, 280, 170, 20, 280, 170, 140, 280, -170, 140]);
+  const l = { o: [280, 0, 80] as [number, number, number], n: [1, 0, 0] as [number, number, number], r: Math.hypot(170, 60), area: 340 * 120, pts };
+  const on = lidWithin(l), plate = lidWithin(l, 3);
+  assert.ok(on(280, 0, 80) && on(280, 169, 139) && !on(280, 0, 141) && !on(280, 171, 80));
+  for (const [y, z] of [[0, 142.5], [0, 17.5], [-166, 142.5], [172.5, 80], [-172.5, 30], [172, 142], [-172, 18]]) assert.ok(plate(280, y, z), `covered at ${y}, ${z}`);
+  for (const [y, z] of [[0, 143.5], [0, 16.5], [173.5, 80], [-173.5, 80], [172.5, 142.5]]) assert.ok(!plate(280, y, z), `open at ${y}, ${z}`);
 });

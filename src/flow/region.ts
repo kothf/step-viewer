@@ -33,6 +33,12 @@ export interface RegionOptions {
   thin?: number;
   /** Does a wall pass through this box (m)? Asked before the corner samples, which miss a wall thinner than a cell. */
   cut?: (lo: number[], hi: number[]) => boolean;
+  /** See `MeshOptions.thinClose`. */
+  thinClose?: boolean;
+  /** Levels `refine` may split to (default the wall level). */
+  maxLevel?: number;
+  /** Wall crossings of a line along an axis (m), for the thin-wall test: see `MeshOptions.crossings`. */
+  crossings?: (axis: number, p: readonly number[], a: number, b: number) => number;
 }
 
 export interface FlowRegion {
@@ -82,7 +88,7 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
   const fluid = fluidOf(solid), lines = o.along?.map(s => s ? fluidOf(s) : undefined);
   const openings: Opening[] = lids.map((l, i) => ({ o: l.o, n: l.n, within: on[i] }));
   const mesh = buildMesh(regionBox(o), { fluid, lines, openings, region: true, wallLevel: o.wallLevel ?? 1, k: o.k, seeds: o.seeds,
-    refine: o.refine, maxLevel: o.refine ? Math.max(1, o.wallLevel ?? 1) : undefined, thin: o.thin, cut: o.cut });
+    refine: o.refine, maxLevel: o.refine ? Math.max(1, o.wallLevel ?? 1, o.maxLevel ?? 0) : undefined, thin: o.thin, thinClose: o.thinClose, cut: o.cut, crossings: o.crossings });
   const lidArea = lids.map(() => 0), lidCentre = lids.map(() => [0, 0, 0] as [number, number, number]);
   for (let b = 0; b < mesh.nb; b++) {
     const i = mesh.bpatch[b] - 6;
@@ -100,6 +106,14 @@ export function internalRegion(solid: (x: number, y: number, z: number) => boole
  * The fluid region of a model given as triangles in millimetres (the solver geometry of a part or assembly),
  * closed by lids found on its faces. The grid is in metres. `cells` = root cells across the smallest lid.
  */
+/**
+ * Smaller cells about a small body (mm): cells that meet the box grown by `pad` are split until they are no larger
+ * than `size`. A heat-making part smaller than a wall cell has no flow of its own on the grid otherwise.
+ */
+export interface FineBox { lo: readonly number[]; hi: readonly number[]; size: number; pad: number }
+/** Levels below the root cells that fine boxes may ask for. */
+export const FINE_LEVELS = 6;
+
 /** Levels a cut cell holding a thin wall (fluid on both sides) may be split past the wall level before it is closed (default for assemblies). */
 export const THIN_LEVELS = 3;
 
@@ -114,7 +128,7 @@ export function regionCell(lo: readonly number[], hi: readonly number[], lids: r
   return h;
 }
 
-export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[]; parts?: readonly Float64Array[]; thin?: number } = {}): FlowRegion {
+export function modelRegion(tris: Float64Array, lo: readonly number[], hi: readonly number[], lids: readonly LidLoop[], opt: { cells?: number; wallLevel?: number; h?: number; k?: number; seeds?: readonly (readonly number[])[]; porous?: readonly Float64Array[]; parts?: readonly Float64Array[]; thin?: number; /** Cells holding a wall thinner than themselves are left out, not split: the quick region check. */ close?: boolean; fine?: readonly FineBox[] } = {}): FlowRegion {
   const body = solidOf(tris, opt.parts), mm = 1e-3;
   const pbs = (opt.porous ?? []).map(t => new MeshBody(t));
   const h = regionCell(lo, hi, lids, opt);
@@ -134,20 +148,30 @@ export function modelRegion(tris: Float64Array, lo: readonly number[], hi: reado
   });
   // FR-FBC-007: cells within a root cell of a porous body's surface are split, so no change of cell size touches a
   // cell the surface cuts (a partly porous cell beside smaller ones drove cross-flows of 40 % of the speed)
-  const refine = pbs.length ? (x: number, y: number, z: number, size: number) => {
-    const r = (size / 2 + h) / mm, c = [x / mm, y / mm, z / mm];
-    const a = [c[0] - r, c[1] - r, c[2] - r], b = [c[0] + r, c[1] + r, c[2] + r];
-    return pbs.some(p => p.hint(a, b) !== null);
+  const fine = opt.fine ?? [], hm = h / mm;
+  const fineLevel = fine.length ? Math.min(FINE_LEVELS, Math.max(0, ...fine.map(f => Math.ceil(Math.log2(hm / f.size) - 1e-9)))) : 0;
+  const refine = pbs.length || fineLevel > 0 ? (x: number, y: number, z: number, size: number) => {
+    const s = size / mm, c = [x / mm, y / mm, z / mm];
+    if (pbs.length && s > hm / 2 * 1.0001) {
+      const r = s / 2 + hm, a = [c[0] - r, c[1] - r, c[2] - r], b = [c[0] + r, c[1] + r, c[2] + r];
+      if (pbs.some(p => p.hint(a, b) !== null)) return true;
+    }
+    for (const f of fine) {
+      if (s <= f.size * 1.0001) continue;
+      const r = s / 2 + f.pad;
+      if (c[0] + r > f.lo[0] && c[0] - r < f.hi[0] && c[1] + r > f.lo[1] && c[1] - r < f.hi[1] && c[2] + r > f.lo[2] && c[2] - r < f.hi[2]) return true;
+    }
+    return false;
   } : undefined;
   // thin walls (assemblies: a case round a board): split past the wall level, and ask the body before the corner samples
   const thin = opt.thin ?? ((opt.parts?.length ?? 0) > 1 ? THIN_LEVELS : 0);
-  const rg = internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, refine, along, thin, cut: thin ? (a, b) => body.hint(a.map(v => v / mm), b.map(v => v / mm)) !== null : undefined,  seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
+  const rg = internalRegion(solid, made, { lo: [lo[0] * mm, lo[1] * mm, lo[2] * mm], hi: [hi[0] * mm, hi[1] * mm, hi[2] * mm], h, wallLevel: opt.wallLevel ?? 1, k: opt.k, refine, maxLevel: fineLevel || undefined, along, thin, thinClose: opt.close, cut: thin || opt.close ? (a, b) => body.hint(a.map(v => v / mm), b.map(v => v / mm)) !== null : undefined, crossings: thin || opt.close ? (axis, p, a, b) => body.crossings(axis, [p[0] / mm, p[1] / mm, p[2] / mm], a / mm, b / mm) : undefined, seeds: opt.seeds?.map(p => seedPoint(body, p, h / mm).map(v => v * mm) as [number, number, number]) });
   if (pbs.length) rg.porous = porousShares(rg.mesh, pbs, solid, opt.k ?? 8);
   return rg;
 }
 
 /** What a point-in-solid test needs. */
-export interface Solid { inside(x: number, y: number, z: number): boolean; hint(lo: ArrayLike<number>, hi: ArrayLike<number>): unknown }
+export interface Solid { inside(x: number, y: number, z: number): boolean; hint(lo: ArrayLike<number>, hi: ArrayLike<number>): unknown; /** Surface crossings of the line along `axis` through p strictly between a and b. */ crossings(axis: number, p: ArrayLike<number>, a: number, b: number): number }
 
 /**
  * The solid of a triangle soup (mm). With `parts` (each body's own closed triangles, as an assembly's components
@@ -155,11 +179,12 @@ export interface Solid { inside(x: number, y: number, z: number): boolean; hint(
  * point inside two of them as air.
  */
 export function solidOf(tris: Float64Array, parts?: readonly Float64Array[]): Solid {
-  if (!parts || parts.length < 2) return new MeshBody(tris);
+  if (!parts || parts.length < 2) { const b = new MeshBody(tris); return Object.assign(b, { crossings: (axis: number, p: ArrayLike<number>, lo: number, hi: number) => b.hitsIn(axis, p, lo, hi).length }); }
   const bodies = parts.map(t => new MeshBody(t));
   return {
     inside: (x, y, z) => { for (const b of bodies) if (b.inside(x, y, z)) return true; return false; },
     hint: (lo, hi) => { for (const b of bodies) { const h = b.hint(lo, hi); if (h) return h; } return null; },
+    crossings: (axis, p, lo, hi) => { let n = 0; for (const b of bodies) n += b.hitsIn(axis, p, lo, hi).length; return n; },
   };
 }
 

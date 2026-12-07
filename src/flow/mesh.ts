@@ -76,6 +76,12 @@ export interface MeshOptions {
    * one side never reaches the other through it (a 2 mm case wall in 11 mm cells let the air out). Default 0 = off.
    */
   thin?: number;
+  /** No splitting, but a cut cell whose fluid lies in pieces is left out all the same: a quick check that a region
+   * closes on cells coarser than its walls (the fluid beside such walls is lost with them). */
+  thinClose?: boolean;
+  /** With `thin`: how many times the walls cross the line along `axis` through p between a and b. A cell no line
+   * through which meets the walls twice holds one sheet of surface at most, and is not looked at sample by sample. */
+  crossings?: (axis: number, p: readonly number[], a: number, b: number) => number;
 }
 
 export interface FlowMesh {
@@ -177,6 +183,27 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
     const c0 = P[0], c1 = P[1], c2 = P[2], s0 = sizeAt(l, 0), s1 = sizeAt(l, 1), s2 = sizeAt(l, 2);
     const n0 = two[0] ? TK : 1, n1 = two[1] ? TK : 1, n2 = two[2] ? TK : 1;
     const px = (u: number, n: number, c: number, s: number) => n > 1 ? c + (0.001 + 0.998 * u / (n - 1) - 0.5) * s : c;
+    if (opt.crossings) {
+      // the lines of the sample grid along each axis: a wall thinner than the cell crosses one of them twice; one
+      // that every line along an axis crosses twice between fluid ends runs right across the cell and parts it
+      const C = [c0, c1, c2], S = [s0, s1, s2], n = [n0, n1, n2], q = [0, 0, 0];
+      let twice = false;
+      for (let a = 0; a < 3; a++) {
+        if (n[a] < 2) continue;
+        const b = (a + 1) % 3, e = (a + 2) % 3, lo = C[a] - 0.5 * S[a], hi = C[a] + 0.5 * S[a];
+        let across = true;
+        for (let u = 0; u < n[b]; u++) for (let v = 0; v < n[e]; v++) {
+          q[b] = px(u, n[b], C[b], S[b]); q[e] = px(v, n[e], C[e], S[e]); q[a] = C[a];
+          if (opt.crossings(a, q, lo, hi) > 1) {
+            twice = true;
+            if (across) { q[a] = px(0, n[a], C[a], S[a]); across = fluid!(q[0], q[1], q[2]); }
+            if (across) { q[a] = px(n[a] - 1, n[a], C[a], S[a]); across = fluid!(q[0], q[1], q[2]); }
+          } else across = false;
+        }
+        if (across) return true;
+      }
+      if (!twice) return false;
+    }
     let count = 0;
     for (let w = 0; w < n2; w++) for (let v = 0; v < n1; v++) for (let u = 0; u < n0; u++) {
       const id = (w * TK + v) * TK + u;
@@ -309,7 +336,7 @@ export function buildMesh(box: MeshBox, opt: MeshOptions = {}): FlowMesh {
   for (let c = 0; c < N; c++) if (share[c] < MIN_SHARE || (thinLevels && L[c] > wallLevel0 && share[c] < THIN_MIN_SHARE)) blocked[c] = 1;
   // a cell still holding fluid of both sides of a thin wall at the last level is left out: it would join them
   let thinCut = 0;
-  if (thinLevels) for (let c = 0; c < N; c++) if (mixed[c] && !blocked[c] && inPieces(L[c], I[c], J[c], K[c])) { blocked[c] = 1; thinCut++; }
+  if (thinLevels || opt.thinClose) for (let c = 0; c < N; c++) if (mixed[c] && !blocked[c] && inPieces(L[c], I[c], J[c], K[c])) { blocked[c] = 1; thinCut++; }
   // A thin layer of cells under an opening (the opening's plane leaves them less than THIN_OPEN of their size)
   // has no unknowns either: fluid entering through such a layer never settled. Their pieces of the opening go
   // to the cells behind, as those of the cells above.

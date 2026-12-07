@@ -550,7 +550,11 @@ export interface ThermalSetup {
   problems: { id: string; code: "E-SIM-REF" | "E-SIM-EMPTY" | "E-TH-VALUE" }[];
   /** Films taken from a flow study (FR-FCPL-001): the sink to fill and the flow study. The caller asks the flow study
    * for each triangle's coefficient and air temperature and puts them in the sink's `forced` before solving. */
-  flowFilms?: { sink: number; study: string; id: string }[];
+  /**
+   * Convection items whose film comes from a flow study; `nat` = what still air alone would take per triangle of the
+   * sink (gravity, each face's height and area / perimeter, mm), `comps` = each triangle's component.
+   */
+  flowFilms?: { sink: number; study: string; id: string; nat?: { down: number[]; lv: Float64Array; lh: Float64Array }; comps?: string[] }[];
   /** Package parts whose heatsink share went into a heatsink body (FR-TBRD-003): part id → the heatsink's component and the share, W. */
   heatsinks?: Record<string, { comp: string; w: number }>;
 }
@@ -784,7 +788,8 @@ export function thermalSetup(st: Study, b: SimBody, regions?: string[], bodies?:
         continue;
       }
       if (s.flow) {
-        (out.flowFilms ??= []).push({ sink: out.sinks.length, study: s.flow, id: s.id });
+        const face = faceOf(b);
+        (out.flowFilms ??= []).push({ sink: out.sinks.length, study: s.flow, id: s.id, nat: { down: Array.from(down), ...faceSizes(b, idx, down) }, comps: idx.map(t => compOf(b.names[face[t]] ?? "")) });
         out.sinks.push({ tris, forced: { h: new Float64Array(idx.length) }, ambient: s.ambient ?? amb, ...free });
         out.sinkRow?.push(out.sinkIds.length);
         out.sinkIds.push(s.id);

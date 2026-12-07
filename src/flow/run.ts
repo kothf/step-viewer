@@ -12,6 +12,7 @@ import { wallLoads, type FlowBc, type FlowProblem, type FlowResiduals, type Flow
 import { reynolds, plateLoss, pressureLike, pulseFactor, pulsePeriod, type FlowPulse, type OpeningType } from "./study";
 import { TRANSIENT_FRAMES, TRANSIENT_FRAME_BYTES, START_SHARE } from "./tunnel";
 import { modelRegionAny, nativeJump, solveFlowAny } from "./native";
+import { FINE_LEVELS, type FineBox } from "./region";
 import { nativeBudget, nativeOn } from "../sim/nativechol";
 
 export interface RunOpening {
@@ -57,6 +58,11 @@ export interface FlowRunInput {
   level: number;
   /** Fluid cells at most (the grid is coarsened to fit). */
   maxCells?: number;
+  /**
+   * Boxes (mm) of the bodies that make heat: about one smaller than the grid's wall cells the cells are split until
+   * `FINE_ACROSS` lie across it (`fineBoxes`), within a share of the cell cap.
+   */
+  heated?: readonly { lo: readonly number[]; hi: readonly number[] }[];
   /**
    * Porous bodies in the fluid (FR-FBC-007): triangles in mm (not part of `tris`) and the Darcy-Forchheimer
    * resistance, pressure drop per length = a·u + b·u|u| with a in Pa·s/m² and b in kg/m⁴ (u = the superficial speed).
@@ -160,6 +166,8 @@ export interface FlowRunResult {
   /** Reynolds number of the fastest opening and whether the turbulence model ran. */
   re: number; turbulent: boolean;
   cells: number; h: number; volume: number;
+  /** Smaller cells about heat-making bodies: how many bodies got them, their smallest cell (m), and how many bodies still have under `FINE_SHORT` cells across. */
+  fine?: { parts: number; size: number; short: number };
   iterations: number; converged: boolean;
   /** Largest scaled residual after each iteration. */
   history: number[];
@@ -212,6 +220,48 @@ const worst = (r: FlowResiduals) => Math.max(r.u, r.v, r.w, r.mass, r.t ?? 0);
 /** The speed a flow or velocity opening sets, from its value and its area (m²). */
 export const openingSpeed = (o: RunOpening, area: number) => o.type === "flow" ? o.value / area : o.type === "velocity" ? o.value : 0;
 
+/** Cells wanted across a heat-making body (across its middle extent: a flat tab counts by its width, a rod by its diameter). */
+export const FINE_ACROSS = 4;
+/** Under this many cells across, a heat-making body counts as not resolved (`FlowRunResult.fine.short`). */
+export const FINE_SHORT = 2;
+/** Share of the cell cap the smaller cells about heat-making bodies may take. */
+export const FINE_SHARE = 0.25;
+/** How far (in the part's middle extent) the one-size-coarser cells reach round a small heat-making part. */
+export const FINE_FAR = 2;
+
+/**
+ * Where the grid gets smaller cells for heat-making bodies: `h` = root cell (mm), wall cells are h/2. A body with
+ * `FINE_ACROSS` wall cells across needs none. `budget` = cells these boxes may add: past it every size grows alike.
+ */
+export function fineBoxes(heated: readonly { lo: readonly number[]; hi: readonly number[] }[], h: number, budget: number): { boxes: FineBox[]; short: number; size: number; parts: number } {
+  const want: { lo: readonly number[]; hi: readonly number[]; mid: number; size: number }[] = [];
+  let short = 0;
+  for (const b of heated) {
+    const e = [0, 1, 2].map(a => b.hi[a] - b.lo[a]).sort((x, y) => x - y), mid = e[1];
+    if (!(mid > 0)) continue;
+    if (mid / FINE_ACROSS >= h / 2) continue;
+    want.push({ lo: b.lo, hi: b.hi, mid, size: Math.max(mid / FINE_ACROSS, h / 2 ** FINE_LEVELS) });
+  }
+  const cells = (k: number) => want.reduce((n, w) => {
+    const s = Math.min(h / 2, w.size * k), pad = w.mid / 2, far = w.mid * FINE_FAR;
+    const vol = (p: number) => [0, 1, 2].reduce((v, a) => v * (w.hi[a] - w.lo[a] + 2 * p), 1);
+    return n + vol(pad) / s ** 3 + (2 * s < h / 2 ? (vol(far) - vol(pad)) / (2 * s) ** 3 : 0);
+  }, 0);
+  let k = 1;
+  for (let i = 0; i < 20 && cells(k) > budget; i++) k *= 1.26;
+  const boxes: FineBox[] = [];
+  let size = Infinity, parts = 0;
+  for (const w of want) {
+    // sizes are h / 2^n on the grid
+    const s = h / 2 ** Math.ceil(Math.log2(h / Math.min(h / 2, w.size * k)) - 1e-9);
+    if (w.mid / s < FINE_SHORT) short++;
+    if (s < h / 2 * 0.999) { boxes.push({ lo: w.lo, hi: w.hi, size: s, pad: w.mid / 2 }); size = Math.min(size, s); parts++; }
+    // the air between neighbouring small parts (their wakes) one size coarser, out to FINE_FAR of the part's size
+    if (2 * s < h / 2 * 0.999) boxes.push({ lo: w.lo, hi: w.hi, size: 2 * s, pad: w.mid * FINE_FAR });
+  }
+  return { boxes, short, size: boxes.length ? size : 0, parts };
+}
+
 /**
  * Solves the study. `on` is called at each stage and iteration; returning false stops the solve (the result then
  * holds what was reached, `converged` false); `keep` gets the fields for the plots. Throws `E-FL-LEAK` when the lids do not close the region and
@@ -229,13 +279,24 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   // the desktop app holds the grid and the solve outside the page (no rotors: their spin term is not native yet; no
   // assemblies: their thin walls are split in the page's grid builder), so its cap comes from the machine's memory,
   // and the floor on the cell size falls with it
-  const held = !inp.rotors?.length && (inp.parts?.length ?? 0) <= 1 && nativeOn();
+  const held = !inp.rotors?.length && (inp.parts?.length ?? 0) <= 1 && !inp.heated?.length && nativeOn();
   const cap = inp.maxCells ?? (held ? Math.max(MAX_CELLS, Math.floor(nativeBudget(0) / NATIVE_CELL_BYTES)) : MAX_CELLS);
   let h = Math.max(across / cells, span / (inp.floor ?? 400 * Math.max(1, cap / MAX_CELLS))) * mm;
   const seeds = inp.seeds;
   const porousTris = inp.porous?.length ? inp.porous.map(p => p.tris) : undefined;
-  const region = () => modelRegionAny(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts, ...(held ? { lite: inp.liteOver ?? LITE_OVER, keep: true } : {}) });
+  let fine: ReturnType<typeof fineBoxes> | null = null;
+  const region = (close = false) => {
+    fine = inp.heated?.length ? fineBoxes(inp.heated, h / mm, FINE_SHARE * cap) : null;
+    return modelRegionAny(inp.tris, inp.lo, inp.hi, inp.lids, { h, wallLevel: 1, k: 6, seeds, porous: porousTris, parts: inp.parts, close, fine: fine?.boxes, ...(held && !close ? { lite: inp.liteOver ?? LITE_OVER, keep: true } : {}) });
+  };
   let rg = region();
+  // a wall thinner than the cells lets the fluid through on the grid: first the same cells with those that hold
+  // such a wall left out (a one-part model has no thin splitting; smaller cells cost 3 to 11 times the cells)
+  let closing = false;
+  if (rg.leak) {
+    const closed = region(true);
+    if (!closed.leak && closed.volume > 0) { rg = closed; closing = true; }
+  }
   // a wall thinner than the cells of a coarse level lets the fluid through on the grid: smaller cells until it holds
   for (let k = 0; k < 3 && rg.leak; k++) {
     h /= 1.5;
@@ -243,10 +304,15 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   }
   for (let k = 0; k < 4 && rg.mesh.nc > cap && !rg.leak; k++) {
     h *= Math.cbrt(rg.mesh.nc / cap) * 1.05;
-    rg = region();
+    rg = region(closing);
+    // larger cells may be wider than a wall the finer ones held
+    if (rg.leak && !closing) {
+      const closed = region(true);
+      if (!closed.leak && closed.volume > 0) { rg = closed; closing = true; }
+    }
   }
   if (rg.leak) throw new Error("E-FL-LEAK");
-  const g = rg.mesh;
+  const g = rg.mesh, fineUsed = fine as ReturnType<typeof fineBoxes> | null;
   if (!g.nc || !(rg.volume > 0)) throw new Error("E-FL-NOFLUID");
   const { rho, mu } = inp, no = inp.openings.length;
   // conditions: a given flow or velocity is a velocity square to the lid (the lid's normal points out of the model)
@@ -458,7 +524,7 @@ export function runFlow(inp: FlowRunInput, on: (p: FlowProgress) => boolean | vo
   return {
     heat: hr, ...(time ? { time } : {}), ...(rotors ? { rotors } : {}),
     ...(calm ? { retried: calm } : {}), openings, drop: qin > 0 && qout > 0 ? pin / qin - pout / qout : null, qin, qout, maxSpeed, re, turbulent,
-    cells: g.nc, h, volume: rg.volume, iterations: s.iterations, converged: s.converged, history, ms: performance.now() - t0,
+    cells: g.nc, h, volume: rg.volume, ...(fineUsed && (fineUsed.boxes.length || fineUsed.short) ? { fine: { parts: fineUsed.parts, size: fineUsed.size * mm, short: fineUsed.short } } : {}), iterations: s.iterations, converged: s.converged, history, ms: performance.now() - t0,
   };
 }
 

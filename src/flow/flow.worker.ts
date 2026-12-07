@@ -128,6 +128,9 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
         if (!g) { g = first; seed = firstSeed; }
       }
       if (!g) g = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6, seeds: r.seeds, parts: r.parts, lite: 0 });
+      // a wall thinner than the check's cells lets the air through on the grid though the model is closed: the cells
+      // holding such a wall are left out, and only a region that leaks then is reported as leaking
+      if (g.leak && !r.click) { const g2 = modelRegionAny(r.tris, r.lo, r.hi, r.lids, { h: r.h, wallLevel: 1, k: 6, seeds: r.seeds, parts: r.parts, lite: 0, close: true }); if (g2.volume > 0) g = g2; }
       const m = g.mesh;
       const cells = new Float32Array(m.nc * 5);
       for (let c = 0; c < m.nc; c++) { cells[5 * c] = m.cx[3 * c] * 1e3; cells[5 * c + 1] = m.cx[3 * c + 1] * 1e3; cells[5 * c + 2] = m.cx[3 * c + 2] * 1e3; cells[5 * c + 3] = m.cs[3 * c] * 1e3; cells[5 * c + 4] = m.share[c]; }

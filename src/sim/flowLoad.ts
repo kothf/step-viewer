@@ -2,23 +2,23 @@
 
 /** Triangles a film is read on: cut along their longest side until no side is over 1/`FILM_PIECES` of the set's box (at most `FILM_PIECES_MAX` triangles). */
 const FILM_PIECES = 50, FILM_PIECES_MAX = 120_000;
-export function filmPieces(t: ArrayLike<number>): Float64Array {
+export function filmPieces(t: ArrayLike<number>, from?: number[]): Float64Array {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < t.length; i++) { const a = i % 3; if (t[i] < lo[a]) lo[a] = t[i]; if (t[i] > hi[a]) hi[a] = t[i]; }
   const lim = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / FILM_PIECES, l2 = lim * lim;
-  const out: number[] = [], todo: number[][] = [];
-  for (let i = 0; i + 9 <= t.length; i += 9) todo.push(Array.from({ length: 9 }, (_, j) => t[i + j]));
+  const out: number[] = [], todo: number[][] = [], src: number[] = [];
+  for (let i = 0; i + 9 <= t.length; i += 9) { todo.push(Array.from({ length: 9 }, (_, j) => t[i + j])); src.push(i / 9); }
   // breadth first, so when the cap is reached every face has been cut about as finely
   let count = todo.length;
   for (let at = 0; at < todo.length; at++) {
     const q = todo[at];
     const d = (a: number, b: number) => (q[3 * a] - q[3 * b]) ** 2 + (q[3 * a + 1] - q[3 * b + 1]) ** 2 + (q[3 * a + 2] - q[3 * b + 2]) ** 2;
     const e = [d(0, 1), d(1, 2), d(2, 0)], k = e[0] >= e[1] && e[0] >= e[2] ? 0 : e[1] >= e[2] ? 1 : 2;
-    if (e[k] <= l2 || count >= FILM_PIECES_MAX) { out.push(...q); continue; }
+    if (e[k] <= l2 || count >= FILM_PIECES_MAX) { out.push(...q); from?.push(src[at]); continue; }
     const a = k, b = (k + 1) % 3, c = (k + 2) % 3, m = [0, 1, 2].map(j => (q[3 * a + j] + q[3 * b + j]) / 2), P = (v: number) => q.slice(3 * v, 3 * v + 3);
     // both halves keep the winding: (a, m, c) and (m, b, c)
     const h1 = [...P(a), ...m, ...P(c)], h2 = [...m, ...P(b), ...P(c)];
-    todo.push(h1, h2); count++;
+    todo.push(h1, h2); src.push(src[at], src[at]); count++;
   }
   return Float64Array.from(out);
 }

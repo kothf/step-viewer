@@ -289,7 +289,10 @@ export class AsmController {
           const c = ex?.components.find(x => x.id === id), pd = c && ex?.parts[c.part]?.doc, f = fastenerOfId(pd?.id);
           // a toolbox screw, nut or washer: its axis, for the bolts of a study (FR-CON-020)
           const fastener = c && f?.role ? { role: f.role, d: f.d, pitch: f.pitch, o: applyPoint(c.tf, [0, 0, 0]), z: applyDir(c.tf, [0, 0, 1]) } : undefined;
-          return { id, name: c?.name ?? id, material: (pd && pd.material?.name) || "", k: (pd && pd.material?.k) ?? null, ...(fastener ? { fastener } : {}) };
+          // a toolbox axial fan: where it sits and which way it blows (its frame on z = 0 to its thickness, air towards +Z)
+          const model = c && f && /^(fan|blower)\d+$/.test(f.kind) ? fanById(pd?.config ?? f.size) : undefined;
+          const fan = c && model && !model.kind ? { model: model.id, o: applyPoint(c.tf, [0, 0, 0]), z: applyDir(c.tf, [0, 0, 1]), size: model.size, thick: model.thick } : undefined;
+          return { id, name: c?.name ?? id, material: (pd && pd.material?.name) || "", k: (pd && pd.material?.k) ?? null, ...(fastener ? { fastener } : {}), ...(fan ? { fan } : {}), ...(model?.kind === "blower" ? { blower: true } : {}) };
         });
       },
       /** A fingerprint of everything but the studies and the view's own data. */

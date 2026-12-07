@@ -187,24 +187,44 @@ export function lidThrough(lids: readonly LidLoop[], o: readonly number[], d: re
   return best;
 }
 
-/** A test of the points of a lid's plane: inside its loop grown by `grow` (even-odd rule in the plane). */
+/**
+ * A test of the points of a lid's plane: inside its loop grown by `grow` (even-odd rule in the plane), or within
+ * `grow` of its outline. The outline's points alone, moved away from the centre, grow a long rectangle's long
+ * sides by far less than `grow` (a 340 × 120 slot: a third), and the plate over such a lid left its rim open.
+ */
 export function lidWithin(l: LidLoop, grow = 0) {
   const [nx, ny, nz] = l.n, t1: V3 = Math.abs(nx) < 0.9 ? [0, -nz, ny] : [-nz, 0, nx];
   const s = Math.hypot(t1[0], t1[1], t1[2]);
   t1[0] /= s; t1[1] /= s; t1[2] /= s;
   const t2: V3 = [ny * t1[2] - nz * t1[1], nz * t1[0] - nx * t1[2], nx * t1[1] - ny * t1[0]];
-  const m = l.pts.length / 3, U = new Float64Array(m), V = new Float64Array(m);
+  const m = l.pts.length / 3, U = new Float64Array(m), V = new Float64Array(m), U0 = new Float64Array(m), V0 = new Float64Array(m);
+  const g2 = grow * grow;
+  let far = 0;
   for (let i = 0; i < m; i++) {
     const dx = l.pts[3 * i] - l.o[0], dy = l.pts[3 * i + 1] - l.o[1], dz = l.pts[3 * i + 2] - l.o[2];
     let u = dx * t1[0] + dy * t1[1] + dz * t1[2], v = dx * t2[0] + dy * t2[1] + dz * t2[2];
     // Grown away from the centre.
     const r = Math.hypot(u, v) || 1;
     U[i] = u * (1 + grow / r); V[i] = v * (1 + grow / r);
+    U0[i] = u; V0[i] = v;
+    if (r > far) far = r;
   }
+  // no point farther from the centre than this is within `grow` of the outline
+  const reach = (far + grow) * 1.001, reach2 = reach * reach;
   return (x: number, y: number, z: number) => {
     const dx = x - l.o[0], dy = y - l.o[1], dz = z - l.o[2], u = dx * t1[0] + dy * t1[1] + dz * t1[2], v = dx * t2[0] + dy * t2[1] + dz * t2[2];
+    // (first: a region asks every lid about every point near its plane, and an outline has hundreds of points)
+    if (u * u + v * v > reach2) return false;
     let inside = false;
     for (let i = 0, j = m - 1; i < m; j = i++) if ((V[i] > v) !== (V[j] > v) && u < (U[j] - U[i]) * (v - V[i]) / (V[j] - V[i]) + U[i]) inside = !inside;
-    return inside;
+    if (inside || !(grow > 0)) return inside;
+    for (let i = 0, j = m - 1; i < m; j = i++) {
+      const ax = U0[j], ay = V0[j], bx = U0[i] - ax, by = V0[i] - ay, px = u - ax, py = v - ay, L = bx * bx + by * by;
+      let t = L > 0 ? (px * bx + py * by) / L : 0;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const ex = px - t * bx, ey = py - t * by;
+      if (ex * ex + ey * ey <= g2) return true;
+    }
+    return false;
   };
 }

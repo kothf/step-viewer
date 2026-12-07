@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { internalRegion, type Lid } from "../../src/flow/region";
+import { lidWithin } from "../../src/flow/lids";
 import { solveFlow, type FlowBc } from "../../src/flow/solve";
 
 /** A tube of inner radius R, wall t, length L from the origin along the unit axis `ax`, with an optional hole in the wall and a closed bubble in it. */
@@ -107,4 +108,31 @@ test("internal region behind a wall thinner than the cells: closes with thin-wal
   assert.equal(rg.leak, undefined);
   const V = Math.PI * R * R * L;
   assert.ok(Math.abs(rg.volume / V - 1) < 0.03, `volume ${rg.volume} of ${V}`);
+  // the quick region check: cells holding the sheet are left out, none is split
+  const quick = internalRegion(tube(R, t, L, ax), lidsOf(R, L, ax), { ...o, thinClose: true, cut });
+  assert.equal(quick.leak, undefined);
+  assert.ok(quick.mesh.vol.length <= open.mesh.vol.length, `cells ${quick.mesh.vol.length} of ${open.mesh.vol.length}`);
+  assert.ok(quick.volume < V && quick.volume > 0.5 * V, `volume ${quick.volume} of ${V}`);
+});
+
+test("thin-walled box with a small round hole and a long slot: the region closes (the slot's plate covers its long sides)", () => {
+  // The fan test chamber in small: cells are sized by the round hole, so the slot is many cells long and its
+  // plate, grown by a cell, must reach a cell past its long sides as well.
+  const W = 20, H = 14, D = 6, t = 0.2, R = 0.9, sy = 6, sz = 0.93;
+  const solid = (x: number, y: number, z: number) => {
+    if (Math.abs(x) > W / 2 || Math.abs(y) > H / 2 || z < 0 || z > D) return false;
+    if (Math.abs(x) < W / 2 - t && Math.abs(y) < H / 2 - t && z > t && z < D - t) return false;
+    if (z > D - t && Math.hypot(x + 6, y) < R) return false;
+    if (x > W / 2 - t && Math.abs(y) < sy && Math.abs(z - D / 2) < sz) return false;
+    return true;
+  };
+  const pts = new Float64Array([W / 2, -sy, D / 2 - sz, W / 2, sy, D / 2 - sz, W / 2, sy, D / 2 + sz, W / 2, -sy, D / 2 + sz]);
+  const slot = { o: [W / 2, 0, D / 2] as [number, number, number], n: [1, 0, 0] as [number, number, number], r: Math.hypot(sy, sz), area: 4 * sy * sz, pts };
+  const h = 2 * R / 6, on = lidWithin(slot, 1e-6), plate = lidWithin(slot, h);
+  const lids: Lid[] = [{ o: [-6, 0, D], n: [0, 0, 1], r: R + 1e-6 }, { o: slot.o, n: slot.n, within: on, cover: plate }];
+  const rg = internalRegion(solid, lids, { lo: [-W / 2, -H / 2, 0], hi: [W / 2, H / 2, D], h, wallLevel: 1 });
+  assert.equal(rg.leak, undefined, rg.leak && Array.from(rg.leak, v => v.toFixed(2)).join(" "));
+  const V = (W - 2 * t) * (H - 2 * t) * (D - 2 * t);
+  assert.ok(Math.abs(rg.volume / V - 1) < 0.02, `volume ${rg.volume} of ${V}`);
+  assert.ok(Math.abs(rg.lidArea[1] / (4 * sy * sz) - 1) < 0.03, `slot ${rg.lidArea[1]}`);
 });
