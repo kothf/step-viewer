@@ -28,3 +28,14 @@ test("a NACA 0012 wing weighs and balances as its section says", async () => {
   const p2 = m.props(r2.body!);
   assert.ok(Math.abs(p2.volume / (AREA * 300) - 1) < 3e-4, `loft volume ${p2.volume}`);
 });
+
+test("a rod swept along a spline is weighed at once", async () => {
+  // The span-wise integration with centre and inertia took a minute on this one-span tube (smoke "model 1.82").
+  const m = new Modeller(await occ());
+  const xyz = { id: "c1", type: "curve", name: "Curve1", kind: "xyz", pts: [[50, 0, 0], [50, 0, 10], [50, 0, 20], [50, 0, 30]] } as unknown as Feature;
+  const sw = { id: "w1", type: "sweep", name: "Sweep1", op: "boss", circular: { v: 4 }, path: { curve: "c1" } } as unknown as Feature;
+  const t = Date.now();
+  const p = m.props(m.evaluate(doc([xyz, sw])).body!);
+  assert.ok(Math.abs(p.volume / (Math.PI * 4 * 30) - 1) < 1e-6, `volume ${p.volume}`);
+  assert.ok(Date.now() - t < 10000, `took ${Date.now() - t} ms`);
+});

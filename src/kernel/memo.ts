@@ -66,12 +66,24 @@ export interface Mass { volume: number; com: V3; inertia: number[][] }
 /** `BRepGProp::VolumeProperties` (closed shells only), once per shape. */
 export function massOf(oc: any, shape: any): Mass {
   return memoOf(oc).get("mass", shape, () => {
-    const vp = new oc.GProp_GProps_1();
+    let vp = new oc.GProp_GProps_1();
     // OCCT's quick integration takes a fixed number of Gauss points per face, which is exact on planes, cylinders,
-    // cones, spheres and tori but not on multi-span spline faces: a NACA 0012 wing read 0.4 % light and its
-    // centroid 0.2 mm off (big test 2026-12-07). Such shapes go through Gauss-Kronrod per knot span.
-    if (curvedFaces(oc, shape)) oc.BRepGProp.VolumePropertiesGK_1(shape, vp, GK_EPS, true, true, true, true, false);
-    else oc.BRepGProp.VolumeProperties_1(shape, vp, true, false, false);
+    // cones, spheres and tori but not on every spline face: a NACA 0012 wing read 0.4 % light and its centroid
+    // 0.2 mm off, its ruled loft 1.3 % light (big test 2026-12-07). The span-wise Gauss-Kronrod integration is
+    // right there, but with the centre and inertia it took a minute on a one-span B-spline tube the quick one
+    // already had right. So its volume alone (milliseconds) decides: the quick answer stays when the two agree.
+    oc.BRepGProp.VolumeProperties_1(shape, vp, true, false, false);
+    if (curvedFaces(oc, shape)) {
+      const gk = new oc.GProp_GProps_1();
+      oc.BRepGProp.VolumePropertiesGK_1(shape, gk, GK_AGREE, true, true, false, false, false);
+      const off = Math.abs(gk.Mass() - vp.Mass()) > GK_AGREE * Math.abs(gk.Mass());
+      gk.delete();
+      if (off) {
+        vp.delete();
+        vp = new oc.GProp_GProps_1();
+        oc.BRepGProp.VolumePropertiesGK_1(shape, vp, GK_EPS, true, true, true, true, false);
+      }
+    }
     const c = vp.CentreOfMass(), m = vp.MatrixOfInertia();
     const out: Mass = { volume: vp.Mass(), com: [c.X(), c.Y(), c.Z()], inertia: [0, 1, 2].map(r => [0, 1, 2].map(k => m.Value(r + 1, k + 1))) };
     m.delete(); c.delete(); vp.delete();
@@ -79,8 +91,10 @@ export function massOf(oc: any, shape: any): Mass {
   }, true);
 }
 
-/** Relative accuracy of the span-wise Gauss-Kronrod mass properties (volume within about 2e-4 at it). */
+/** Relative accuracy asked of the span-wise Gauss-Kronrod mass properties (the wing's volume lands within 2e-4). */
 export const GK_EPS = 1e-4;
+/** The quick volume is kept when it is within this share of the span-wise one. */
+export const GK_AGREE = 1e-4;
 
 /** True when a face of the shape is not a plane, cylinder, cone, sphere or torus. */
 export function curvedFaces(oc: any, shape: any): boolean {
