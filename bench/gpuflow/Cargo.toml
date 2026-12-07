@@ -1,0 +1,15 @@
+[package]
+name = "mc-gpuflow"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Stand-alone: GPU vs CPU timing of the flow solver's memory-bound loops (not part of the app)
+[dependencies]
+wgpu = "24"
+pollster = "0.4"
+rayon = "1"
+bytemuck = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = 3
