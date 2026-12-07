@@ -7,6 +7,8 @@ export interface PlotMesh {
   pos: Float32Array;
   nrm: Float32Array;
   index: Uint32Array;
+  /** Per point, 1 where a stress singularity can arise (`hotspots.ts` `singularPlaces`); absent = anywhere. */
+  sing?: Uint8Array;
 }
 
 /** Edge length that keeps the refined mesh under `maxTris` triangles (about), starting from `want`. */

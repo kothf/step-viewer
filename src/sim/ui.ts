@@ -39,7 +39,7 @@ import { hotCsv, loadBalance, stlBytes, thermalHotCsv } from "./exports";
 import { aloneIndex, isoIndex, componentRows, moveWithParts, vertexParts, withoutParts, partGroups, partContacts, type CompRow } from "./comps";
 import { meshArea, plotTarget, refineMesh, type PlotMesh } from "./plotmesh";
 import { locate, probeCsv, valueAt, type Located } from "./probes";
-import { hotSpots, thermalHotSpots, type HotSpot, type ThermalHot } from "./hotspots";
+import { hotSpots, thermalHotSpots, singularPlaces, outlinePoints, segmentPoints, type HotSpot, type ThermalHot } from "./hotspots";
 import type { SectionManager } from "../viewer/Section";
 import { nearExcitation, parseExcitation } from "./excite";
 import { compareRows, noteSummary, parseSummaries, type CompareRow, type Summary, type SummaryStore } from "./compare";
@@ -52,7 +52,7 @@ import { BOARD_MATERIAL, DEFAULT_STACK, boardComponent, boardConductivity, board
 import { boardMap, gerberName, mapPicture, stackK, type CopperMap } from "../thermal/copper";
 import { copperFromGerber } from "../thermal/copperRaster";
 import { overall, type SimProgress, type SimStage } from "./progress";
-import { GLOBAL_PASSES, MAX_PASSES, edgeLines, frameComps, spotPoints, envelope, positiveAxis, sameName, studyProblem, thermalSetup, withoutFaces, type PassResult, type RunInput, type SimBody, type ThermalSetup } from "./run";
+import { GLOBAL_PASSES, MAX_PASSES, edgeLines, frameComps, spotPoints, envelope, positiveAxis, sameName, studyProblem, thermalSetup, withoutFaces, type PassResult, type RunInput, type SimBody, type StudyProblem, type ThermalSetup } from "./run";
 import { shownValue, typedValue } from "./values";
 import { BOLTED_TCC, DEFAULT_AIR_GAP, PAD_LIBRARY, padEntry, THERMAL_LINK_TYPES, DEFAULT_FORCED, FLOWS, fanSpeed, type ForcedAir, NUT_FACTOR, boltPreload, DEFAULT_PAD, DEFAULT_TCC, linkConductance, DEFAULT_AMBIENT, DOWNS, ENCLOSURES, enclosureFactor, type Enclosure, FILM_PRESETS, THERMAL_LOADS, THERMAL_PASSES, PACKAGE_MIN_POWER, type PackageHeat, THERMAL_SUPPORTS, isThermalType, type StudyBolt, hasSurroundings, addSurroundings, usesAmbient } from "./types";
 import { studyTodo } from "./todo";
@@ -1822,6 +1822,8 @@ export class SimController {
       }
       const mesh = refineMesh(p0, n0, idx, plotTarget(meshArea(p0, idx), size / 70));
       const pos = mesh.pos, nrm = mesh.nrm;
+      // one body of one material: stresses can only be singular at inside edges and where supports and loads end
+      if (!asm && !regions && !modal) mesh.sing = singularPlaces(pos, nrm, mesh.index, singularMarks(runs.map(r => r.problem), size / 60), size / 60);
       const total = Math.max(1, Math.min(modal ? MODAL_PASSES : MAX_PASSES, Math.round(st.settings.passes)));
       if (modal) problem.loads = [];
       this.connIds = problem.connectorIds ?? [];
@@ -3823,7 +3825,7 @@ export class SimController {
   private hotList(): HotSpot[] {
     const r = this.res;
     if (!r || !r.passes.length || r.passes[0].modes || r.passes[0].thermal) return [];
-    if (this.hot?.res !== r || this.hot.n !== r.passes.length) this.hot = { res: r, n: r.passes.length, list: hotSpots(r.mesh.pos, r.mesh.index, r.passes, this.host.viewer.modelSize / 12) };
+    if (this.hot?.res !== r || this.hot.n !== r.passes.length) this.hot = { res: r, n: r.passes.length, list: hotSpots(r.mesh.pos, r.mesh.index, r.passes, this.host.viewer.modelSize / 12, 5, Infinity, r.mesh.sing) };
     return this.hot.list;
   }
 
@@ -6595,4 +6597,18 @@ export class SimController {
 
   /** Opens the Simulation tab (menus, tests). */
   open() { selectCmTab("simulation"); this.host.showTab(); }
+}
+
+/** Points where supports, loads, connectors and masses of the studies end (their outlines, edges and points), every `step`. */
+function singularMarks(problems: StudyProblem[], step: number): number[] {
+  const out: number[] = [];
+  const lines = (l: ArrayLike<number> | undefined) => { if (l) for (let o = 0; o + 8 < l.length; o += 9) segmentPoints(l, o, o + 3, step, out); };
+  const points = (p: ArrayLike<number> | undefined, stride: number) => { if (p) for (let o = 0; o + 2 < p.length; o += stride) out.push(p[o], p[o + 1], p[o + 2]); };
+  for (const pb of problems) {
+    for (const s of pb.fixed) { if (s.spring) continue; outlinePoints(s.tris, step, out); lines(s.lines); points(s.points, 6); }
+    for (const l of pb.loads) { outlinePoints(l.tris, step, out); lines(l.lines); points(l.points, 6); }
+    for (const c of pb.connectors ?? []) { outlinePoints(c.a, step, out); outlinePoints(c.b, step, out); }
+    for (const m of pb.masses ?? []) outlinePoints(m.tris, step, out);
+  }
+  return out;
 }
