@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.873.0] - 2026-12-07
+
+### Fixed
+
+- Toolbox: a screw dropped on a hole took the largest size no thicker than the hole, so a Ø10 hole got an M10, which does not pass through it. The size is now the largest screw whose ISO 273 fine clearance hole fits (Ø10 → M8, Ø6.6 → M6, Ø10.5 → M10); a hole drawn at a screw's own size keeps that screw only when no smaller one fits. Nuts and washers follow the same rule.
+
 ## [1.872.0] - 2026-12-07
 
 ### Fixed
@@ -6038,7 +6044,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.872.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.873.0...HEAD
+[1.873.0]: https://github.com/kothf/step-viewer/compare/v1.872.0...v1.873.0
 [1.872.0]: https://github.com/kothf/step-viewer/compare/v1.871.0...v1.872.0
 [1.871.0]: https://github.com/kothf/step-viewer/compare/v1.870.0...v1.871.0
 [1.870.0]: https://github.com/kothf/step-viewer/compare/v1.869.0...v1.870.0
