@@ -5,6 +5,7 @@
 //!   dot     = a dot product (conjugate gradients).
 //! Cells are a box grid stored as an unstructured neighbour list, as mc-flow's octree mesh.
 //! CPU = rayon on all threads, f64 (what the solver uses) and f32; GPU = wgpu compute, f32.
+//! It also probes what one kernel launch costs and how much card memory a solve could use (`probes`).
 //! Usage: mc-gpuflow [cells_millions ...]   (default 1 4)
 use rayon::prelude::*;
 use std::time::Instant;
@@ -117,6 +118,11 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>) {
   for (var k = cfp[c]; k < cfp[c + 1u]; k++) { let e = cf[k]; let v = ff[e & 0x7fffffffu]; if ((e >> 31u) == 0u) { s += v; } else { s -= v; } }
   g[c] = s;
 }
+@compute @workgroup_size(256)
+fn tiny(@builtin(global_invocation_id) id: vec3<u32>) {
+  // one dispatch over 256 items: measures what a dispatch itself costs (colour-wise Gauss-Seidel needs millions)
+  if (id.x == 0u) { y[0] = y[0] + 1.0; }
+}
 var<workgroup> sh: array<f32, 256>;
 @compute @workgroup_size(256)
 fn dot(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wg: vec3<u32>) {
@@ -205,10 +211,68 @@ fn gpu(m: &Mesh, reps: usize) -> Option<(String, [f64; 4], f64)> {
     Some((format!("{} ({:?}, {})", info.name, info.backend, info.driver_info), out, upload))
 }
 
+/// What one kernel launch costs, and how much of the card's memory a solve could use.
+/// The pressure smoother sweeps colour by colour: a 90,000-cell laminar run makes 2.7 million such
+/// launches, so the cost of a launch alone decides whether that stage can go to the card at all.
+fn probes() {
+    let inst = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN | wgpu::Backends::METAL | wgpu::Backends::DX12, ..Default::default() });
+    let Some(ad) = pollster::block_on(inst.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })) else { return };
+    let info = ad.get_info();
+    if info.device_type == wgpu::DeviceType::Cpu && std::env::var("MC_ALLOW_CPU").is_err() { return; }
+    let lim = ad.limits();
+    let Ok((dev, q)) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor { label: None, required_features: wgpu::Features::empty(), required_limits: lim.clone(), memory_hints: Default::default() }, None)) else { return };
+
+    // launch cost: the same one-workgroup kernel over and over, in one pass, in passes of its own, and
+    // one submit each with a wait (what it costs when the processor must look at the answer between sweeps)
+    let sm = dev.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(WGSL.into()) });
+    let p = dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &sm, entry_point: Some("tiny"), compilation_options: Default::default(), cache: None });
+    let by = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&[0f32; 256]), usage: wgpu::BufferUsages::STORAGE });
+    let g = dev.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &p.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 5, resource: by.as_entire_binding() }] });
+    let one_pass = |count: usize, passes: bool| {
+        let mut enc = dev.create_command_encoder(&Default::default());
+        if passes {
+            for _ in 0..count { let mut cp = enc.begin_compute_pass(&Default::default()); cp.set_pipeline(&p); cp.set_bind_group(0, &g, &[]); cp.dispatch_workgroups(1, 1, 1); }
+        } else {
+            let mut cp = enc.begin_compute_pass(&Default::default()); cp.set_pipeline(&p); cp.set_bind_group(0, &g, &[]);
+            for _ in 0..count { cp.dispatch_workgroups(1, 1, 1); }
+        }
+        q.submit([enc.finish()]);
+        dev.poll(wgpu::Maintain::Wait);
+    };
+    one_pass(100, false);
+    let n = 20_000;
+    let t = Instant::now(); one_pass(n, false); let inpass = t.elapsed().as_secs_f64() * 1e6 / n as f64;
+    let t = Instant::now(); one_pass(n / 4, true); let perpass = t.elapsed().as_secs_f64() * 1e6 / (n / 4) as f64;
+    let t = Instant::now(); for _ in 0..200 { one_pass(1, false); } let persubmit = t.elapsed().as_secs_f64() * 1e6 / 200.0;
+    println!("launch: {inpass:.2} us in one pass, {perpass:.2} us per pass, {persubmit:.1} us per submit and wait");
+    println!("  2.7M smoothing sweeps would cost {:.1} s in one pass ({:.0} s one submit each); processor does them in 0.97 s",
+             2.73e6 * inpass * 1e-6, 2.73e6 * persubmit * 1e-6);
+
+    // memory: what the card lets one buffer be, and how much it hands out in 64 MB blocks before refusing
+    let block = 64u64 << 20;
+    let mut held: Vec<wgpu::Buffer> = vec![];
+    let mut mb = 0u64;
+    while mb < 8192 {
+        dev.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let b = dev.create_buffer(&wgpu::BufferDescriptor { label: None, size: block, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+        q.submit([]);
+        dev.poll(wgpu::Maintain::Wait);
+        if pollster::block_on(dev.pop_error_scope()).is_some() { break; }
+        held.push(b); mb += 64;
+    }
+    println!("memory: {} MB handed out in 64 MB blocks, one buffer at most {} MB ({} MB bound per binding)",
+             mb, lim.max_buffer_size >> 20, lim.max_storage_buffer_binding_size >> 20);
+    // a figure far above the card's own memory means the driver handed out system memory instead
+    let cells = |per: f64| (mb as f64) * 1048576.0 / per / 1e6;
+    println!("  at the solver's 3 kB a cell that is {:.2}M cells, at half that (32-bit fields) {:.2}M", cells(3072.0), cells(1536.0));
+    drop(held);
+}
+
 fn main() {
     let sizes: Vec<f64> = std::env::args().skip(1).filter_map(|s| s.parse().ok()).collect();
     let sizes = if sizes.is_empty() { vec![1.0, 4.0] } else { sizes };
     println!("threads {}", rayon::current_num_threads());
+    probes();
     for mil in sizes {
         let side = ((mil * 1e6).cbrt()).round() as usize;
         let m = mesh(side);
