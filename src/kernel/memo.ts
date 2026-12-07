@@ -67,12 +67,33 @@ export interface Mass { volume: number; com: V3; inertia: number[][] }
 export function massOf(oc: any, shape: any): Mass {
   return memoOf(oc).get("mass", shape, () => {
     const vp = new oc.GProp_GProps_1();
-    oc.BRepGProp.VolumeProperties_1(shape, vp, true, false, false);
+    // OCCT's quick integration takes a fixed number of Gauss points per face, which is exact on planes, cylinders,
+    // cones, spheres and tori but not on multi-span spline faces: a NACA 0012 wing read 0.4 % light and its
+    // centroid 0.2 mm off (big test 2026-12-07). Such shapes go through Gauss-Kronrod per knot span.
+    if (curvedFaces(oc, shape)) oc.BRepGProp.VolumePropertiesGK_1(shape, vp, GK_EPS, true, true, true, true, false);
+    else oc.BRepGProp.VolumeProperties_1(shape, vp, true, false, false);
     const c = vp.CentreOfMass(), m = vp.MatrixOfInertia();
     const out: Mass = { volume: vp.Mass(), com: [c.X(), c.Y(), c.Z()], inertia: [0, 1, 2].map(r => [0, 1, 2].map(k => m.Value(r + 1, k + 1))) };
     m.delete(); c.delete(); vp.delete();
     return out;
   }, true);
+}
+
+/** Relative accuracy of the span-wise Gauss-Kronrod mass properties (volume within about 2e-4 at it). */
+export const GK_EPS = 1e-4;
+
+/** True when a face of the shape is not a plane, cylinder, cone, sphere or torus. */
+export function curvedFaces(oc: any, shape: any): boolean {
+  const ex = new oc.TopExp_Explorer_2(shape, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  let found = false;
+  for (; ex.More() && !found; ex.Next()) {
+    const s = new oc.BRepAdaptor_Surface_2(oc.TopoDS.Face_1(ex.Current()), false);
+    const t = s.GetType();
+    found = (t?.value ?? t) > 4;
+    s.delete();
+  }
+  ex.delete();
+  return found;
 }
 
 /** `BRepGProp::SurfaceProperties` area, once per shape. */
