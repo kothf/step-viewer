@@ -32,7 +32,7 @@ export const SETTLED = 2;
  * The `count` highest real peaks of the last pass, highest first, with the likely singularities above them kept
  * in the list and flagged. Peaks nearer than `radius` to a higher one are one spot.
  */
-export function hotSpots(pos: ArrayLike<number>, index: ArrayLike<number>, passes: HotPass[], radius: number, count = 5, two = Infinity): HotSpot[] {
+export function hotSpots(pos: ArrayLike<number>, index: ArrayLike<number>, passes: HotPass[], radius: number, count = 5, two = Infinity, may?: ArrayLike<number>): HotSpot[] {
   const last = passes.at(-1);
   if (!last) return [];
   const n = pos.length / 3, vm = last.vm;
@@ -80,10 +80,126 @@ export function hotSpots(pos: ArrayLike<number>, index: ArrayLike<number>, passe
     const peakOf = (p: HotPass) => { let m = 0; for (const i of near) if (p.vm[i] > m) m = p.vm[i]; return m; };
     const pk = passes.slice(-3).map(peakOf), k = pk.length;
     const growth = k >= 2 && pk[k - 2] > 0 ? pk[k - 1] / pk[k - 2] : null;
-    const singular = settled && (k === 3 ? pk[0] > 0 && pk[1] / pk[0] > SINGULAR_STEP && pk[2] / pk[1] > SINGULAR_STEP && pk[2] / pk[0] > SINGULAR_GROWTH : k === 2 && growth !== null && growth > two);
+    // only where the geometry or the set-up can make one (`may`): a peak elsewhere is real, however it moves
+    const singular = settled && (!may || near.some(i => may[i])) && (k === 3 ? pk[0] > 0 && pk[1] / pk[0] > SINGULAR_STEP && pk[2] / pk[1] > SINGULAR_STEP && pk[2] / pk[0] > SINGULAR_GROWTH : k === 2 && growth !== null && growth > two);
     out.push({ v, at: [pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]], vm: vm[v], growth, singular });
     if (!singular) real++;
   }
+  return out;
+}
+
+/**
+ * Plot points where linear elasticity can give a stress singularity (1 = can), for `hotSpots`' `may`: along inside
+ * (re-entrant) edges, where two faces meet at an angle of more than `EDGE_ANGLE` with each reaching above the
+ * other's outward side, and within `tol` of the `marks` (3 numbers per point: the outlines of supports and loads,
+ * edge and point items). Outside edges (a hole's rim, a block's corner) and smooth faces give finite stresses.
+ * `pos`/`nrm` are the plot mesh, whose faces do not share vertices.
+ */
+export function singularPlaces(pos: ArrayLike<number>, nrm: ArrayLike<number>, index: ArrayLike<number>, marks: ArrayLike<number>, tol: number): Uint8Array {
+  const n = pos.length / 3, out = new Uint8Array(n);
+  // the middle of the triangles around each vertex: a point of its own face just off the edge
+  const mid = new Float64Array(3 * n), cnt = new Uint32Array(n), fn = new Float64Array(3 * n);
+  for (let k = 0; k + 2 < index.length; k += 3) {
+    const a = index[k], b = index[k + 1], c = index[k + 2];
+    const ux = pos[3 * b] - pos[3 * a], uy = pos[3 * b + 1] - pos[3 * a + 1], uz = pos[3 * b + 2] - pos[3 * a + 2];
+    const wx = pos[3 * c] - pos[3 * a], wy = pos[3 * c + 1] - pos[3 * a + 1], wz = pos[3 * c + 2] - pos[3 * a + 2];
+    const cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx;
+    for (const v of [a, b, c]) {
+      for (let q = 0; q < 3; q++) mid[3 * v + q] += (pos[3 * a + q] + pos[3 * b + q] + pos[3 * c + q]) / 3;
+      fn[3 * v] += cx; fn[3 * v + 1] += cy; fn[3 * v + 2] += cz;
+      cnt[v]++;
+    }
+  }
+  const normal = (v: number): [number, number, number] => {
+    let x = nrm[3 * v], y = nrm[3 * v + 1], z = nrm[3 * v + 2];
+    if (!(x * x + y * y + z * z > 1e-12)) { x = fn[3 * v]; y = fn[3 * v + 1]; z = fn[3 * v + 2]; }
+    const l = Math.hypot(x, y, z) || 1;
+    return [x / l, y / l, z / l];
+  };
+  let size = 0;
+  for (let k = 0; k < 3; k++) {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < n; i++) { const x = pos[3 * i + k]; if (x < lo) lo = x; if (x > hi) hi = x; }
+    size = Math.max(size, hi - lo);
+  }
+  const q = 1 / Math.max(1e-9, size * 1e-6), groups = new Map<string, number[]>();
+  for (let i = 0; i < n; i++) {
+    if (!cnt[i]) continue;
+    const key = `${Math.round(pos[3 * i] * q)},${Math.round(pos[3 * i + 1] * q)},${Math.round(pos[3 * i + 2] * q)}`;
+    const g = groups.get(key);
+    if (g) g.push(i); else groups.set(key, [i]);
+  }
+  const cosEdge = Math.cos(EDGE_ANGLE);
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    let inside = false;
+    for (const a of g) {
+      const na = normal(a);
+      for (const b of g) {
+        if (a === b) continue;
+        const nb = normal(b);
+        if (na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2] > cosEdge) continue;
+        // face b's own side of the edge, seen from face a: above its outward side = an inside edge
+        const dx = mid[3 * b] / cnt[b] - pos[3 * b], dy = mid[3 * b + 1] / cnt[b] - pos[3 * b + 1], dz = mid[3 * b + 2] / cnt[b] - pos[3 * b + 2];
+        const l = Math.hypot(dx, dy, dz);
+        if (l > 0 && dx * na[0] + dy * na[1] + dz * na[2] > 0.1 * l) { inside = true; break; }
+      }
+      if (inside) break;
+    }
+    if (inside) for (const v of g) out[v] = 1;
+  }
+  // within `tol` of a mark: a hash of the marks by cells of `tol`
+  if (marks.length && tol > 0) {
+    const cell = new Map<string, number[]>(), at = (x: number) => Math.floor(x / tol);
+    for (let m = 0; m + 2 < marks.length; m += 3) {
+      const key = `${at(marks[m])},${at(marks[m + 1])},${at(marks[m + 2])}`;
+      const c = cell.get(key);
+      if (c) c.push(m); else cell.set(key, [m]);
+    }
+    const t2 = tol * tol;
+    for (let i = 0; i < n; i++) {
+      if (out[i]) continue;
+      const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2], cx = at(x), cy = at(y), cz = at(z);
+      search: for (let ix = -1; ix <= 1; ix++) for (let iy = -1; iy <= 1; iy++) for (let iz = -1; iz <= 1; iz++) {
+        const c = cell.get(`${cx + ix},${cy + iy},${cz + iz}`);
+        if (c) for (const m of c) if ((marks[m] - x) ** 2 + (marks[m + 1] - y) ** 2 + (marks[m + 2] - z) ** 2 <= t2) { out[i] = 1; break search; }
+      }
+    }
+  }
+  return out;
+}
+
+/** Faces meeting at more than this, rad, make an edge for `singularPlaces` (a faceted round face does not). */
+export const EDGE_ANGLE = (25 * Math.PI) / 180;
+
+/**
+ * Points every `step` or closer along the outline of a set of triangles (9 numbers each): the edges only one of
+ * them has. Lines (9 numbers each: two ends and a direction) and points (`stride` numbers each) go in too.
+ */
+export function outlinePoints(tris: ArrayLike<number>, step: number, out: number[] = []): number[] {
+  const nt = Math.floor(tris.length / 9);
+  if (!nt) return out;
+  let size = 0;
+  for (let k = 0; k < 3; k++) {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = k; i < tris.length; i += 3) { const x = tris[i]; if (x < lo) lo = x; if (x > hi) hi = x; }
+    size = Math.max(size, hi - lo);
+  }
+  const q = 1 / Math.max(1e-9, size * 1e-6), key = (o: number) => `${Math.round(tris[o] * q)},${Math.round(tris[o + 1] * q)},${Math.round(tris[o + 2] * q)}`;
+  const edges = new Map<string, { n: number; a: number; b: number }>();
+  for (let t = 0; t < nt; t++) for (let j = 0; j < 3; j++) {
+    const a = 9 * t + 3 * j, b = 9 * t + 3 * ((j + 1) % 3), ka = key(a), kb = key(b), k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+    const e = edges.get(k);
+    if (e) e.n++; else edges.set(k, { n: 1, a, b });
+  }
+  for (const e of edges.values()) if (e.n === 1) segmentPoints(tris, e.a, e.b, step, out);
+  return out;
+}
+
+/** Points every `step` or closer from point `a` to point `b` of `p` (offsets of 3 numbers), ends included. */
+export function segmentPoints(p: ArrayLike<number>, a: number, b: number, step: number, out: number[]): number[] {
+  const l = Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]), k = Math.max(1, Math.ceil(l / Math.max(1e-9, step)));
+  for (let i = 0; i <= k; i++) { const s = i / k; out.push(p[a] + s * (p[b] - p[a]), p[a + 1] + s * (p[b + 1] - p[a + 1]), p[a + 2] + s * (p[b + 2] - p[a + 2])); }
   return out;
 }
 

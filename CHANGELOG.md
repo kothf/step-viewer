@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.872.0] - 2026-12-07
+
+### Fixed
+
+- Structural results: a hot spot on the rim of a hole was flagged as a stress singularity ("value depends on refinement") when its peak still rose between the first passes, so the study's safety factor was read from a lower peak. Stresses in one body of one material can only grow without bound at inside (re-entrant) edges and where supports, loads, connectors or masses end; the flag is now given only to peaks near such places. An L bracket's Ø20 bore under 1000 N: 82.9 MPa, a real peak (flagged before); its sharp inside corner stays flagged. Assemblies and parts with body materials keep the old check (joints between bodies can be singular too).
+
 ## [1.871.0] - 2026-12-06
 
 ### Fixed
@@ -6032,7 +6038,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.871.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.872.0...HEAD
+[1.872.0]: https://github.com/kothf/step-viewer/compare/v1.871.0...v1.872.0
 [1.871.0]: https://github.com/kothf/step-viewer/compare/v1.870.0...v1.871.0
 [1.870.0]: https://github.com/kothf/step-viewer/compare/v1.869.0...v1.870.0
 [1.869.0]: https://github.com/kothf/step-viewer/compare/v1.868.0...v1.869.0
