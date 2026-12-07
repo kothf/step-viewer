@@ -1975,6 +1975,7 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .sim-hot tbody tr.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .sim-warn { color: var(--warn, #b3460a); cursor: help; }
 :root[data-theme="dark"] .sim-warn { color: var(--warn, #ff9a5c); }
+.sim-note.sim-warn { cursor: auto; }
 .sim-near { margin: 4px 0; padding-left: 18px; }
 .sim-sing { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .sim-run .spin { animation: none; } }

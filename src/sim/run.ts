@@ -7,7 +7,7 @@ import { solveStatic, staticMemory, memoryBudget, momentField, triArea, triNorma
 import { printField, type PrintField, type PrintSettings } from "./print";
 import { makeGrid, type Grid } from "./grid";
 import { gridTrianglePoints } from "./quad";
-import { DEFAULT_AMBIENT, DEFAULT_REF, keepsSplit, enclosureFactor, fanSpeed, GRAVITY, MAX_REFINE, PACKAGE_MIN_POWER, compOf, isThermalType, type Study, type StudyEdge, type StudyPoint } from "./types";
+import { DEFAULT_AMBIENT, DEFAULT_REF, MODAL_PASSES, keepsSplit, enclosureFactor, fanSpeed, GRAVITY, MAX_REFINE, PACKAGE_MIN_POWER, compOf, isThermalType, type Study, type StudyEdge, type StudyPoint } from "./types";
 import { contactPatch, facingPatch, intoPatch, nearPatch } from "../thermal/study";
 import { airMean, forcedH, keepBuild, kmapMean, ktFactor, solveThermal, takeBuild, thermalMemory, transientThermal, type SinkFlow, type ThermalContact, type ThermalLink, type ThermalSink, type ThermalSource, type ThermalExchange, type ExchangeFlow, type KMap } from "./thermal";
 import { viewFactor, faceViews, type FaceView } from "./viewfactor";
@@ -1439,7 +1439,7 @@ export function* runModal(inp: RunInput): Generator<PassResult> {
   const body = new MeshBody(inp.body.tris);
   const inside = insideOf(body);
   const h = cellSize(inp.body, inp.cells);
-  const passes = Math.max(1, Math.min(GLOBAL_PASSES, Math.round(inp.passes)));
+  const passes = Math.max(1, Math.min(MODAL_PASSES, Math.round(inp.passes)));
   const pfield = printOf(inp, domains);
   let count = Math.max(1, Math.round(inp.modal?.count ?? 6));
   const range = inp.modal?.range, most = Math.max(count, Math.round(inp.modal?.max ?? count));

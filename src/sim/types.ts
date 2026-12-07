@@ -290,7 +290,8 @@ export const FILM_PRESETS: [string, number][] = [["Still air (natural convection
 export type StudyKind = "static" | "modal" | "thermal" | "flow";
 export const DEFAULT_MODES = 6, MAX_MODES = 50;
 /** Passes of a modal study: degree 2, 3, 4 over the whole body. */
-export const MODAL_PASSES = 3;
+/** Passes of a modal study: degree 2 to 6 over the whole body (thin walls in cells larger than their thickness need the high degrees). */
+export const MODAL_PASSES = 5;
 
 export interface Study {
   id: string;
@@ -457,7 +458,7 @@ export function newStudy(existing: Study[], kind: StudyKind = "static"): Study {
   const label = kind === "modal" ? "Modal" : kind === "thermal" ? "Thermal" : kind === "flow" ? "Flow" : "Static";
   while (ids.has(`st${n}`)) n++;
   while (names.has(`${label} ${k}`)) k++;
-  return { id: `st${n}`, name: `${label} ${k}`, kind, supports: [], loads: [], settings: kind === "modal" ? { ...DEFAULT_SETTINGS, modes: DEFAULT_MODES } : kind === "thermal" ? { ...DEFAULT_SETTINGS, energyTol: 1, ambient: DEFAULT_AMBIENT } : { ...DEFAULT_SETTINGS }, ...(kind === "flow" ? { flow: newFlowSetup() } : {}) };
+  return { id: `st${n}`, name: `${label} ${k}`, kind, supports: [], loads: [], settings: kind === "modal" ? { ...DEFAULT_SETTINGS, passes: MODAL_PASSES, modes: DEFAULT_MODES } : kind === "thermal" ? { ...DEFAULT_SETTINGS, energyTol: 1, ambient: DEFAULT_AMBIENT } : { ...DEFAULT_SETTINGS }, ...(kind === "flow" ? { flow: newFlowSetup() } : {}) };
 }
 
 /** The next free id with a prefix among a study's supports and loads. */
