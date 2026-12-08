@@ -18,6 +18,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - A part pressed on a part that bends under the side load no longer stops the solve: slip now spreads from the most loaded places step by step.
 
+## [1.894.0] - 2026-12-08
+
+### Added
+
+- Dynamic motion studies (FRS-mechanisms DY1): a motion study's Type can now be Dynamics. Components then move by their masses, gravity, springs, dampers, forces and torques, with motors driving as before, and Calculate simulates the whole study. Springs take two clicks on the model (stiffness, damping, free length, preload), a force one click (size, direction, turning with the component or not) and a torque one component; they are drawn on the model. Masses come from the parts' materials and can be typed per component; a component without either is named before the run starts.
+- The results of a dynamic study: motor torque and power, spring and load forces, spring lengths, mate reaction forces and moments, and kinetic, potential, spring and total energy, plotted against time and saved as CSV. A line says how closely the mates were kept and how much the total energy drifted.
+- Changing anything the run depends on marks the results as old until Calculate is pressed again; Stop simulation keeps what was calculated so far.
+
+## [1.893.0] - 2026-12-08
+
+### Added
+
+- Help: the eight drawing pages show pictures and a demo: the drawing window with its tabs, view palette and tree, a section view made in three clicks, dimensions on the views, a tolerance frame, and an assembly drawing with balloons and a bill of materials. Their Try it buttons start the drawing command itself (Standard 3 views, Section, Detail, Dimension, Model items, Note, Tolerance, Hole callout, Centre marks, Auto balloon, BOM). Over a model, or on an empty sheet, the button says what to do first.
+- Help: F1 in a drawing opens the page for the tool in use (views, dimensions, notes and symbols, hole callouts and centre marks, or assembly drawings).
+- Help: a new Materials page (the library, your own materials and libraries, a material per body or component, the material of new parts) with a picture of the material picker; it opens Settings ▸ Materials or the Mass page.
+- Help: the vault pages are rewritten with steps and pictures (a part saved to a vault, the vault explorer); Try it opens the Vault menu.
+- Drawings: a Help button (?) in the drawing window's top bar.
+
+### Fixed
+
+- Help pages that read as one long paragraph (Weldments, Structural analysis, Motion, Sketches and 60 more items) are split into headed sections and short points, in English and Russian.
+- Drawings: F1 did nothing while a drawing was open. It now opens Help.
+
 ## [1.892.0] - 2026-12-08
 
 ### Added
@@ -6226,7 +6249,10 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.892.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.895.0...HEAD
+[1.895.0]: https://github.com/kothf/step-viewer/compare/v1.894.0...v1.895.0
+[1.894.0]: https://github.com/kothf/step-viewer/compare/v1.893.0...v1.894.0
+[1.893.0]: https://github.com/kothf/step-viewer/compare/v1.892.0...v1.893.0
 [1.892.0]: https://github.com/kothf/step-viewer/compare/v1.891.0...v1.892.0
 [1.891.0]: https://github.com/kothf/step-viewer/compare/v1.890.0...v1.891.0
 [1.890.0]: https://github.com/kothf/step-viewer/compare/v1.889.0...v1.890.0

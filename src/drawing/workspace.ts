@@ -59,6 +59,8 @@ export interface DrawingHost {
   intoVault?(name: string, bytes: Uint8Array, source: DrawingDoc["source"]): Promise<VaultTie | null>;
   /** The File menu under the drawing's File button. */
   fileMenu?(btn: HTMLElement): void;
+  /** Opens Help at the page for what the drawing window is doing (F1). */
+  help?(): void;
   occtBase: string;
   /** The model open now (a part, or the STEP of the open file), or null. */
   currentModel(): Promise<DrawingModel | null>;
@@ -354,6 +356,29 @@ export class DrawingWorkspace {
   get current(): { id: string; name: string; source: DrawingDoc["source"] } | null { return this.store ? { id: this.doc.id, name: this.title, source: this.doc.source } : null; }
   private get doc() { return this.store!.doc; }
   private get sheet() { return this.doc.sheets[Math.min(this.sheetIdx, this.doc.sheets.length - 1)]; }
+  /** What the drawing window is doing now, for F1 in Help: the mode's kind ("none" when idle), or null with no drawing. */
+  get toolKind(): string | null { return this.store ? this.mode.kind : null; }
+  /** Why a Help "Try it" drawing command can't run now, or null (`helpCommand`). */
+  helpCommandWhy(k: string): string | null {
+    if (!this.store) return t("Start a drawing first: File ▸ New drawing");
+    if (k === "std3") return null;
+    if (!this.sheet.views.length) return t("Place a view on the sheet first");
+    if ((k === "bom" || k === "auto") && this.doc.source?.kind !== "asm") return t("Make a drawing of an assembly first");
+    return null;
+  }
+  /** Starts a drawing command from Help, on its command bar tab: std3, section, detail, dim, or an annotation tool's `data-an`. */
+  helpCommand(k: string) {
+    if (this.helpCommandWhy(k)) return;
+    this.cancelMode(); this.closeMenus();
+    const b = this.el.querySelector<HTMLElement>(`.drw-cmds [data-a="${k}"], .drw-cmds [data-an="${k}"]`);
+    const pane = b?.closest<HTMLElement>("[data-cpane]")?.dataset.cpane;
+    if (pane) this.showCmdTab(pane, true);
+    if (k === "std3") this.standard3();
+    else if (k === "section") this.startKind("section", "h");
+    else if (k === "detail") this.startKind("detail");
+    else if (k === "dim") this.startAnnot("dim");
+    else b?.click();
+  }
 
   // ---------- opening ----------
 
@@ -602,6 +627,7 @@ export class DrawingWorkspace {
               <button role="menuitem" data-x="png">${esc(t("PNG 300 dpi (this sheet)"))}</button>
               <button role="menuitem" data-x="print">${esc(t("Print… (Ctrl+P)"))}</button>
             </div></div>
+          ${this.host.help ? `<button class="icon" data-a="help" aria-haspopup="dialog" aria-label="${esc(t("Help: features, measuring and shortcuts (F1)"))}" title="${esc(t("Help: features, measuring and shortcuts (F1)"))}">?</button>` : ""}
         </div>
       </div>
       <div class="drw-cmds" role="toolbar" aria-label="${esc(t("Drawing commands"))}">
@@ -3794,6 +3820,7 @@ export class DrawingWorkspace {
     switch (a) {
       case "back": void this.backToModel(); break;
       case "file": this.cancelMode(); this.closeMenus(); this.host.fileMenu?.(b); break;
+      case "help": this.closeMenus(); this.host.help?.(); break;
       case "std3": this.cancelMode(); this.standard3(); break;
       case "model": case "export": case "section": case "dims": case "tables": case "detail": {
         const menu = b.nextElementSibling as HTMLElement, open = menu.hidden;
