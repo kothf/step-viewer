@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.878.0] - 2026-12-08
+
+### Changed
+
+- Help, the changelog, the documents and the code no longer use another CAD app's name or its own names for parts of its interface; they say "other CAD apps", "property panel", "feature tree", "command bar", "Hole" and so on. File formats keep their names (SLDPRT, SLDASM, X_T). The X_T reader inside is renamed `xt-core` / `xt-wasm`; it is still parasolid-kit's parser, credited under that name.
+- Help ▸ About, the README and the LICENSE file say plainly that names of other products and companies belong to their owners, are used only to say which files MöbiusCAD reads, and that MöbiusCAD is independent and not affiliated with them.
+
+### Fixed
+
+- The licence notes said OpenCASCADE is shipped unmodified. They now say what is changed: the WebAssembly is unmodified, the JavaScript glue gets one change at build time, and the desktop app's file reader is built from modified occt-import-js and OpenCASCADE, with its source and changes in this repository.
+- The desktop package now carries the notice for its file reader (`README.mobiuscad-import.txt`) and the licences of every Rust crate in the program (`THIRD-PARTY-RUST.txt`) in `/usr/share/doc/mobiuscad`.
+
 ## [1.877.0] - 2026-12-08
 
 ### Added
@@ -6077,7 +6089,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.877.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.878.0...HEAD
+[1.878.0]: https://github.com/kothf/step-viewer/compare/v1.877.0...v1.878.0
 [1.877.0]: https://github.com/kothf/step-viewer/compare/v1.876.0...v1.877.0
 [1.876.0]: https://github.com/kothf/step-viewer/compare/v1.875.0...v1.876.0
 [1.875.0]: https://github.com/kothf/step-viewer/compare/v1.874.0...v1.875.0
