@@ -5,12 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.877.0] - 2026-12-08
+## [1.878.0] - 2026-12-08
 
 ### Fixed
 
 - Thermal studies of a board in a closed case: with radiation on all open surfaces, the faces shut inside the case radiated straight to the room, as if the case were not there. Half of the test board's 10 W left that way, so the case stayed at room temperature and the parts read 10 K too cool. Faces that cannot see out now exchange with the case's inner walls, and only the outside radiates to the room: the case of the test board reads 34 °C in place of 30 °C, its diodes 104 °C in place of 94 °C. The results name the exchange "Inside the case: the parts to its walls".
 - Air inside a closed case solved together with the thermal study: a wall cooler than the air next to it (the case, which the air warms) took almost no heat from the air, so the heat the parts gave the air never reached the case. Such a wall now takes the film from its own temperature difference.
+
+## [1.877.0] - 2026-12-08
+
+### Added
+
+- A full test list for building assemblies (`docs/assembly-tests.md`): 182 tests from a new assembly to its drawing, each with steps, the expected result and pass numbers, and what already checks it. It takes in the earlier lists for part files, mates and motion.
 
 ## [1.876.0] - 2026-12-07
 
@@ -6078,7 +6084,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.877.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.878.0...HEAD
+[1.878.0]: https://github.com/kothf/step-viewer/compare/v1.877.0...v1.878.0
 [1.877.0]: https://github.com/kothf/step-viewer/compare/v1.876.0...v1.877.0
 [1.876.0]: https://github.com/kothf/step-viewer/compare/v1.875.0...v1.876.0
 [1.875.0]: https://github.com/kothf/step-viewer/compare/v1.874.0...v1.875.0
