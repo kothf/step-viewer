@@ -3493,7 +3493,7 @@ export class DrawingWorkspace {
       return s;
     };
     // Rebuilding the rows drops the focus a row click gave the tree; keep it there, on the selected row, so Delete
-    // (and the arrow keys) still reach the tree, as after a click in a CAD app's FeatureManager.
+    // (and the arrow keys) still reach the tree, as after a click in a CAD app's feature tree.
     const hadFocus = host.contains(document.activeElement);
     const top = !this.sel && !this.selA;
     host.innerHTML = `<div role="treeitem" tabindex="${top ? 0 : -1}" aria-selected="${top}" class="drw-ti sheet${top ? " on" : ""}" data-sel="">${ICON.hlr}<span>${esc(sheetName(sh))}</span><small>${esc(sh.size === "custom" ? t("Custom") : sh.size)} · ${scaleText(sh.scale)}</small></div>`
@@ -3615,7 +3615,7 @@ export class DrawingWorkspace {
     try { localStorage.setItem("mc:drwFolds", JSON.stringify([...folded])); } catch { /* storage off */ }
   }
 
-  /** What the properties show, as a PropertyManager title: icon, name and kind, and the key its folds are kept under. */
+  /** What the properties show, as a property panel title: icon, name and kind, and the key its folds are kept under. */
   private pmTitle(): { icon: string; name: string; kind: string; key: string; own: boolean } {
     const sa = this.selA ? this.annot(this.selA) : undefined;
     if (sa) {
@@ -3630,7 +3630,7 @@ export class DrawingWorkspace {
     return { icon: ICON.hlr, name: sheetName(this.sheet), kind: t("Sheet"), key: "s", own: true };
   }
 
-  /** PropertyManager look: a title row (✕ goes back to the sheet) and groups that fold on their title, remembered per kind. */
+  /** Property panel look: a title row (✕ goes back to the sheet) and groups that fold on their title, remembered per kind. */
   private dressProps() {
     const host = this.el.querySelector<HTMLElement>(".drw-props")!;
     const h = this.pmTitle(), selected = !!(this.selA || this.sel);
@@ -3648,7 +3648,7 @@ export class DrawingWorkspace {
       lg.innerHTML = `<button type="button" class="drw-fold" data-fold="${key}" aria-expanded="${!fold}">${lg.innerHTML}</button>`;
       lg.parentElement!.classList.toggle("folded", fold);
     });
-    // A new selection brings its properties into sight, as a CAD app swaps in the PropertyManager.
+    // A new selection brings its properties into sight, as a CAD app swaps in the property panel.
     const at = `${h.key}|${this.selA ?? this.sel ?? ""}`;
     if (at !== this.pmAt) {
       this.pmAt = at;

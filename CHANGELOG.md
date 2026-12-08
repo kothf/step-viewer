@@ -5,12 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.879.0] - 2026-12-08
+## [1.880.0] - 2026-12-08
 
 ### Fixed
 
 - Thermal studies of a board in a closed case: with radiation on all open surfaces, the faces shut inside the case radiated straight to the room, as if the case were not there. Half of the test board's 10 W left that way, so the case stayed at room temperature and the parts read 10 K too cool. Faces that cannot see out now exchange with the case's inner walls, and only the outside radiates to the room: the case of the test board reads 34 °C in place of 30 °C, its diodes 104 °C in place of 94 °C. The results name the exchange "Inside the case: the parts to its walls".
 - Air inside a closed case solved together with the thermal study: a wall cooler than the air next to it (the case, which the air warms) took almost no heat from the air, so the heat the parts gave the air never reached the case. Such a wall now takes the film from its own temperature difference.
+
+## [1.879.0] - 2026-12-08
+
+### Changed
+
+- Help, the changelog, the documents and the code no longer use another CAD app's name or its own names for parts of its interface; they say "other CAD apps", "property panel", "feature tree", "command bar", "Hole" and so on. File formats keep their names (SLDPRT, SLDASM, X_T). The X_T reader inside is renamed `xt-core` / `xt-wasm`; it is still parasolid-kit's parser, credited under that name.
+- Help ▸ About, the README and the LICENSE file say plainly that names of other products and companies belong to their owners, are used only to say which files MöbiusCAD reads, and that MöbiusCAD is independent and not affiliated with them.
+
+### Fixed
+
+- The licence notes said OpenCASCADE is shipped unmodified. They now say what is changed: the WebAssembly is unmodified, the JavaScript glue gets one change at build time, and the desktop app's file reader is built from modified occt-import-js and OpenCASCADE, with its source and changes in this repository.
+- The desktop package now carries the notice for its file reader (`README.mobiuscad-import.txt`) and the licences of every Rust crate in the program (`THIRD-PARTY-RUST.txt`) in `/usr/share/doc/mobiuscad`.
 
 ## [1.878.0] - 2026-12-08
 
@@ -1947,7 +1959,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- Hole: **positions from sketch points**, as in other CAD apps' Hole Wizard (FR-FT-052). A click on the face (or **Place and dimension positions** on the Positions tab) opens the hole's own position sketch on that face with the Point tool, with a point where you clicked. Place more points, dimension them to edges, the origin or each other, add relations, and the holes preview live as you go; ✓ goes back to the hole panel. The hole and its sketch are one undo step, and ✕ on the hole takes the sketch away again.
+- Hole: **positions from sketch points**, as in other CAD apps' Hole command (FR-FT-052). A click on the face (or **Place and dimension positions** on the Positions tab) opens the hole's own position sketch on that face with the Point tool, with a point where you clicked. Place more points, dimension them to edges, the origin or each other, add relations, and the holes preview live as you go; ✓ goes back to the hole panel. The hole and its sketch are one undo step, and ✕ on the hole takes the sketch away again.
 - Holes can also use the points of an **existing sketch**: select it before Hole, or pick it in the tree while the hole panel is open. Free points and the ends of lines and arcs that are not construction get a hole.
 - The position sketch sits under the hole in the tree. **Edit position sketch** (right-click the hole) or a second double-click on the hole changes the positions later, and the holes follow. Copy and paste of a hole takes its sketch along.
 - Older holes with typed positions keep them; their first click on the face turns those positions into a position sketch.
@@ -2644,7 +2656,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Changed
 
-- Help (English and Russian) brought up to date: a new Sheet Metal entry (every tool on the Sheet Metal tab, the flat pattern and its drawing view), the Hole Wizard as it is now (standards and sizes, screw types, options, thread class and display, tapered tap, slot types, captive screw, advanced hole, holes on other faces), the Toolbox design library (search, categories, hover preview, drag onto a hole, the new sizes, bearings, spacers and retaining rings) and Recent commands. Fixed stale text: files open from the File menu, new drawings start with an empty sheet and the View palette (Standard 3 views on the View Layout tab), section views follow the sheet's projection angle, and the sheet sketch tools are on the drawing's Sketch tab.
+- Help (English and Russian) brought up to date: a new Sheet Metal entry (every tool on the Sheet Metal tab, the flat pattern and its drawing view), the Hole command as it is now (standards and sizes, screw types, options, thread class and display, tapered tap, slot types, captive screw, advanced hole, holes on other faces), the Toolbox design library (search, categories, hover preview, drag onto a hole, the new sizes, bearings, spacers and retaining rings) and Recent commands. Fixed stale text: files open from the File menu, new drawings start with an empty sheet and the View palette (Standard 3 views on the View Layout tab), section views follow the sheet's projection angle, and the sheet sketch tools are on the drawing's Sketch tab.
 
 ## [1.555.0] - 2026-11-11
 
@@ -2687,7 +2699,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Fixed
 
-- Hole Wizard, tapped and tapered tap holes: the blind drill now always goes deeper than the thread, as a CAD app's automatically calculated depth does. A tapped hole made through and then set to Blind kept the through hole's 10 mm depth, equal to the M5 thread depth, which cannot be made (the tap needs room for its lead). The drill depth is now the thread depth plus half the thread diameter (M5: thread 10, drill 12.5; M6: 12 and 15), it follows the thread depth and size while it is at that value, and a typed drill depth shorter than the thread plus two pitches shows a warning under the thread depth. Saved parts keep their values.
+- Hole command, tapped and tapered tap holes: the blind drill now always goes deeper than the thread, as a CAD app's automatically calculated depth does. A tapped hole made through and then set to Blind kept the through hole's 10 mm depth, equal to the M5 thread depth, which cannot be made (the tap needs room for its lead). The drill depth is now the thread depth plus half the thread diameter (M5: thread 10, drill 12.5; M6: 12 and 15), it follows the thread depth and size while it is at that value, and a typed drill depth shorter than the thread plus two pitches shows a warning under the thread depth. Saved parts keep their values.
 
 ## [1.549.0] - 2026-11-11
 
@@ -2761,7 +2773,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ## [1.538.0] - 2026-11-11
 ### Added
-- Hole Wizard: holes on other faces. With the hole open, a click on another face of the part, flat or curved, adds a hole square to that face at the click; the positions list shows them and a × removes one. Threads, callout counts and the Positions box include them.
+- Hole command: holes on other faces. With the hole open, a click on another face of the part, flat or curved, adds a hole square to that face at the click; the positions list shows them and a × removes one. Threads, callout counts and the Positions box include them.
 
 ## [1.537.0] - 2026-11-11
 
@@ -2772,7 +2784,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 ## [1.536.0] - 2026-11-11
 
 ### Added
-- Hole Wizard **Captive screw**: a hole for a screw that stays in its cover. Held by a thread in the cover (the screw is turned through it) or by a retaining ring under the cover (a recess is cut for the ring). **Retracted screw** leaves room for the screw's thread inside the cover, so with the screw pulled up the cover sits flat on the box: a short retaining thread over a clearance bore, or a deeper ring recess; the panel shows the cover thickness this needs, and a cover that is too thin gets a warning saying by how much. Optional head counterbore; sizes from the ISO table.
+- Hole command **Captive screw**: a hole for a screw that stays in its cover. Held by a thread in the cover (the screw is turned through it) or by a retaining ring under the cover (a recess is cut for the ring). **Retracted screw** leaves room for the screw's thread inside the cover, so with the screw pulled up the cover sits flat on the box: a short retaining thread over a clearance bore, or a deeper ring recess; the panel shows the cover thickness this needs, and a cover that is too thin gets a warning saying by how much. Optional head counterbore; sizes from the ISO table.
 
 ## [1.535.0] - 2026-11-11
 
@@ -2783,7 +2795,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 ## [1.534.0] - 2026-11-11
 
 ### Added
-- Hole Wizard **Advanced hole**: build a hole from elements stacked from the face down (counterbore, countersink, straight, tapped) and, for holes that come out of the part, from the far face in. Each element takes a size from the ISO table or custom values, can be moved up or down, removed or added; the last near side element is the main hole and runs to the end condition. The callout lists every element (far side ones marked FAR SIDE), the panel picture shows the whole stack, and tapped elements get cosmetic threads.
+- Hole command **Advanced hole**: build a hole from elements stacked from the face down (counterbore, countersink, straight, tapped) and, for holes that come out of the part, from the far face in. Each element takes a size from the ISO table or custom values, can be moved up or down, removed or added; the last near side element is the main hole and runs to the end condition. The callout lists every element (far side ones marked FAR SIDE), the panel picture shows the whole stack, and tapped elements get cosmetic threads.
 
 ## [1.533.0] - 2026-11-11
 
@@ -2794,12 +2806,12 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 ## [1.532.0] - 2026-11-11
 
 ### Added
-- Hole Wizard **Slot type**: a slot can now be Straight, Counterbored or Countersunk. The counterbore or countersink for the chosen screw is swept along the slot like the slot itself, with the same sizes as a round counterbored or countersunk hole; the callout and the panel section show the head pocket.
+- Hole command **Slot type**: a slot can now be Straight, Counterbored or Countersunk. The counterbore or countersink for the chosen screw is swept along the slot like the slot itself, with the same sizes as a round counterbored or countersunk hole; the callout and the panel section show the head pocket.
 
 ## [1.531.0] - 2026-11-11
 
 ### Added
-- Hole Wizard **Tapered tap**: pipe threads ANSI NPT (1/16 to 2) and ISO 7 Rc / BSPT (1/16 to 2). The hole is cut as a 1:16 cone from the thread's diameter at the face over the thread length, never narrower than the tap drill; Remove thread cuts the cone at the major diameter. The callout reads e.g. "1/4-18 NPT ↧10.21", and the panel picture shows the tapered thread.
+- Hole command **Tapered tap**: pipe threads ANSI NPT (1/16 to 2) and ISO 7 Rc / BSPT (1/16 to 2). The hole is cut as a 1:16 cone from the thread's diameter at the face over the thread length, never narrower than the tap drill; Remove thread cuts the cone at the major diameter. The callout reads e.g. "1/4-18 NPT ↧10.21", and the panel picture shows the tapered thread.
 
 
 ## [1.530.0] - 2026-11-11
@@ -2817,7 +2829,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 ## [1.528.0] - 2026-11-11
 
 ### Added
-- Hole Wizard screw types: counterbores and counterdrills can be sized for ISO 4762 socket head, DIN 7984 low head, ISO 7380 button head or ISO 1207 cheese head screws, and countersinks for ISO 10642 socket or ISO 2009 / 7046 slotted and cross countersunk screws (each metric size offers the types that have a head of that size).
+- Hole command screw types: counterbores and counterdrills can be sized for ISO 4762 socket head, DIN 7984 low head, ISO 7380 button head or ISO 1207 cheese head screws, and countersinks for ISO 10642 socket or ISO 2009 / 7046 slotted and cross countersunk screws (each metric size offers the types that have a head of that size).
 - Tapped holes: Thread class (6H, 4H, 5H, 7H, 6G; 2B, 1B, 3B for inch) goes into the callout, and Thread display can be Remove thread (the threaded length is cut to the major diameter) or no cosmetic thread.
 
 ## [1.527.0] - 2026-11-11
@@ -2841,7 +2853,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 ## [1.524.0] - 2026-11-11
 
 ### Added
-- Hole Wizard panel: a picture of the hole cut in a plate (half section with the counterbore, countersinks, drill point and thread drawn to scale) and the callout it will get on a drawing, both updating as you change the values; the hole types are picture buttons; the panel has Type and Positions tabs as in other CAD apps (clicks in the view place holes from either tab), and Favourites fold away.
+- Hole command panel: a picture of the hole cut in a plate (half section with the counterbore, countersinks, drill point and thread drawn to scale) and the callout it will get on a drawing, both updating as you change the values; the hole types are picture buttons; the panel has Type and Positions tabs as in other CAD apps (clicks in the view place holes from either tab), and Favourites fold away.
 
 
 
@@ -2864,13 +2876,13 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Changed
 
-- Drawings: the side panel reads like a CAD app's PropertyManager. A title row with the item's icon, name and kind (Model view, Section view, Note…) stays at the top while the panel scrolls, with ✕ (Esc) to go back to the sheet. Every group (Scale, Display style, Text…) folds by its heading, and the panel remembers which ones you folded for each kind of item. The view palette folds away with the arrow beside its tabs, and its tiles are smaller, so a view's properties start higher.
+- Drawings: the side panel reads like a CAD app's property panel. A title row with the item's icon, name and kind (Model view, Section view, Note…) stays at the top while the panel scrolls, with ✕ (Esc) to go back to the sheet. Every group (Scale, Display style, Text…) folds by its heading, and the panel remembers which ones you folded for each kind of item. The view palette folds away with the arrow beside its tabs, and its tiles are smaller, so a view's properties start higher.
 
 ## [1.520.0] - 2026-11-11
 
 ### Added
-- Hole Wizard sizes and standards: a Standard box (ISO metric, ISO metric fine, ANSI inch UNC, ANSI inch UNF) above Size. ISO metric now runs from M1.6 to M64 (clearance holes to ISO 273, counterbores for ISO 4762 cap screws, countersinks for ISO 10642 / DIN 7991), ISO fine has 20 common fine pitches (M8x1 to M64x4), and the inch tables have #2 to 1" with 75 % tap drills, close/free/loose clearance, socket head counterbores and 82° flat-head countersinks. Switching the standard keeps the nearest size. Drawing callouts give inch threads the class 2B ("1/4-20 UNC-2B").
-- Hole Wizard Options box, as in other CAD apps: Head clearance (deepens a counterbore, or puts a cylinder of the countersink's width above the cone), Near side countersink (at the top of the hole or its counterbore), Under head countersink (from the counterbore's floor into the hole) and Far side countersink (where a hole that is not blind leaves the material). Each countersink has its own diameter and angle; drawing callouts list them ("⌵Ø9 × 90° FAR SIDE").
+- Hole command sizes and standards: a Standard box (ISO metric, ISO metric fine, ANSI inch UNC, ANSI inch UNF) above Size. ISO metric now runs from M1.6 to M64 (clearance holes to ISO 273, counterbores for ISO 4762 cap screws, countersinks for ISO 10642 / DIN 7991), ISO fine has 20 common fine pitches (M8x1 to M64x4), and the inch tables have #2 to 1" with 75 % tap drills, close/free/loose clearance, socket head counterbores and 82° flat-head countersinks. Switching the standard keeps the nearest size. Drawing callouts give inch threads the class 2B ("1/4-20 UNC-2B").
+- Hole command Options box, as in other CAD apps: Head clearance (deepens a counterbore, or puts a cylinder of the countersink's width above the cone), Near side countersink (at the top of the hole or its counterbore), Under head countersink (from the counterbore's floor into the hole) and Far side countersink (where a hole that is not blind leaves the material). Each countersink has its own diameter and angle; drawing callouts list them ("⌵Ø9 × 90° FAR SIDE").
 - Hole end conditions Up to vertex (pick a model corner or a sketch point; the hole stops at its depth) and Offset from surface (a face or plane plus a distance, with Reverse offset), and a Drill angle for blind holes with a drill point (118° by default, any angle up to 180°).
 
 ## [1.519.0] - 2026-11-11
@@ -2894,12 +2906,12 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Changed
 
-- Drawings: the commands above the sheet are a command bar like the 3D one and a CAD app's CommandManager: icon-over-label buttons in a Views group (Standard 3 views, Model view, Projected, Section, Detail, Auxiliary) and an Annotation group (Smart dimension, Model items, Note, Balloon, Hole callout, Surface finish, Geometric tolerance, Datum, Centerline, Center mark, and Annotate ▾ for the rest), all in one row; the running tool shows pressed, and each button has the rich tooltip. Undo, Redo, Fit, Save and Export moved up to the file name's row. Under 1280 px only the icons show.
+- Drawings: the commands above the sheet are a command bar like the 3D one and a CAD app's command bar: icon-over-label buttons in a Views group (Standard 3 views, Model view, Projected, Section, Detail, Auxiliary) and an Annotation group (Smart dimension, Model items, Note, Balloon, Hole callout, Surface finish, Geometric tolerance, Datum, Centerline, Center mark, and Annotate ▾ for the rest), all in one row; the running tool shows pressed, and each button has the rich tooltip. Undo, Redo, Fit, Save and Export moved up to the file name's row. Under 1280 px only the icons show.
 
 ## [1.516.0] - 2026-11-11
 
 ### Added
-- Hole: a tapped hole that is not blind (Through all, Up to next, Up to face or plane) has a Thread end choice, Blind or Through all, as in a CAD app's Hole Wizard. Through all runs the cosmetic thread the whole length of the drill in the 3D view and in drawings, and the drawing callout reads "M6-6H THRU" (or no depth for an up-to hole) instead of a thread depth. The Thread rows now sit under End condition.
+- Hole: a tapped hole that is not blind (Through all, Up to next, Up to face or plane) has a Thread end choice, Blind or Through all, as in a CAD app's hole command. Through all runs the cosmetic thread the whole length of the drill in the 3D view and in drawings, and the drawing callout reads "M6-6H THRU" (or no depth for an up-to hole) instead of a thread depth. The Thread rows now sit under End condition.
 
 ## [1.515.0] - 2026-11-11
 
@@ -2956,7 +2968,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 ## [1.508.0] - 2026-11-11
 
 ### Fixed
-- Drawings: a tapped Hole Wizard hole shows its cosmetic thread in the views (thin ¾ circle end-on, dashed major-diameter lines from the side, solid in a section), and its callout reads THRU when the thread is as deep as a through hole.
+- Drawings: a tapped Hole feature shows its cosmetic thread in the views (thin ¾ circle end-on, dashed major-diameter lines from the side, solid in a section), and its callout reads THRU when the thread is as deep as a through hole.
 - Drawings: a plain section view no longer draws the cosmetic threads of material its cut took away.
 - Drawings: Line (Annotation tab) chains on from each end and Rectangle and Circle stay on for the next shape, until Esc; a double-click also ends a chain of lines.
 - Drawings: switching a sheet between first and third angle keeps the views on the sheet: the swapped layout moves back inside the frame, still lined up.
@@ -2971,7 +2983,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Added
 
-- Feature scope (FR-FT-007) on swept and lofted cuts and bosses and on Hole Wizard holes, as on extrudes and revolves.
+- Feature scope (FR-FT-007) on swept and lofted cuts and bosses and on Hole features, as on extrudes and revolves.
 - Recent commands (FR-UI-113): a right-click on empty space in the view with no command running lists the last five commands, newest first, above Zoom to fit, Isometric and Normal to.
 
 ## [1.505.0] - 2026-11-11
@@ -3119,7 +3131,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Added
 
-- Recognize Holes and Recognize Features bring back cross holes at an angle (FR-FT-102): a hole right through a shaft or a blind one whose axis is tilted in a standard plane (for example at 45° round the shaft, or at 30° to its end) comes back on a reference Plane at an angle about the standard axis square to it, then a sketch with an Extruded Cut Through All - Both, or an offset Plane through the rim and a Hole Wizard hole. Before, only cross holes along X, Y or Z were recognised. Holes tilted in two directions at once are still left.
+- Recognize Holes and Recognize Features bring back cross holes at an angle (FR-FT-102): a hole right through a shaft or a blind one whose axis is tilted in a standard plane (for example at 45° round the shaft, or at 30° to its end) comes back on a reference Plane at an angle about the standard axis square to it, then a sketch with an Extruded Cut Through All - Both, or an offset Plane through the rim and a Hole feature. Before, only cross holes along X, Y or Z were recognised. Holes tilted in two directions at once are still left.
 - Plane at angle turns about a standard axis (X, Y or Z through the origin) or a reference axis too, not only a straight model edge (FR-REF-002): pick it in the new **Axis** list of the Plane panel.
 
 ## [1.485.0] - 2026-11-10
@@ -3132,9 +3144,9 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Added
 
-- Recognize Holes and Recognize Features bring back blind cross holes in shafts and round bars (FR-FT-102): a hole that comes out on a curved face at one end and stops at a flat bottom or a drill point at the other becomes a reference Plane through the farthest point of its rim (the plane tangent to the shaft) and a Hole Wizard hole on it, with its diameter, depth and bottom, when the hole runs along X, Y or Z. Before, such holes stayed part of the imported body.
+- Recognize Holes and Recognize Features bring back blind cross holes in shafts and round bars (FR-FT-102): a hole that comes out on a curved face at one end and stops at a flat bottom or a drill point at the other becomes a reference Plane through the farthest point of its rim (the plane tangent to the shaft) and a Hole feature on it, with its diameter, depth and bottom, when the hole runs along X, Y or Z. Before, such holes stayed part of the imported body.
 - Recognize Extrudes and Recognize Features bring back keyways and other closed pockets sunk into a shaft (FR-FT-102): a flat floor whose outline walls rise into curved faces only (no flat face to sketch on) becomes a reference Plane tangent to the shaft, the floor's outline sketched on it and a blind Extruded Cut down to the floor, when the floor faces X, Y or Z. Before, a keyway also stopped the shaft itself from being recognised as a base.
-- Hole Wizard: **Reverse direction** under End condition, for holes placed on a reference plane outside the body (on a face the holes still go into the material). The ⇄ button on the depth callout flips it too.
+- Hole command: **Reverse direction** under End condition, for holes placed on a reference plane outside the body (on a face the holes still go into the material). The ⇄ button on the depth callout flips it too.
 
 ## [1.483.0] - 2026-11-10
 
@@ -3213,7 +3225,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Added
 
-- **Recognize Holes and Recognize Features find counterbored and countersunk holes (FR-FT-102)**: a counterbored or countersunk hole in an imported body comes back as one Hole of that kind, with its counterbore diameter and depth or its countersink diameter and angle, blind (flat or drilled bottom) or through, as FeatureWorks does. Recognize Features no longer takes a countersink for a chamfer on the hole's edge.
+- **Recognize Holes and Recognize Features find counterbored and countersunk holes (FR-FT-102)**: a counterbored or countersunk hole in an imported body comes back as one Hole of that kind, with its counterbore diameter and depth or its countersink diameter and angle, blind (flat or drilled bottom) or through, as other CAD apps' feature recognition does. Recognize Features no longer takes a countersink for a chamfer on the hole's edge.
 
 ### Fixed
 
@@ -3230,7 +3242,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Changed
 
-- **Recognised sketches dimensioned the way FeatureWorks does (FR-FT-102)**: the sketches that Recognize Features and Recognize Extrudes make now get the lengths of their horizontal and vertical edges first, longest first, and only then the distances from the origin that are still needed. A rectangle gets its width and height and one corner's place, instead of four distances from the origin. Fully Define Sketch in the sketcher keeps dimensioning from the origin, as a CAD app does by default.
+- **Recognised sketches dimensioned the way other CAD apps' feature recognition does (FR-FT-102)**: the sketches that Recognize Features and Recognize Extrudes make now get the lengths of their horizontal and vertical edges first, longest first, and only then the distances from the origin that are still needed. A rectangle gets its width and height and one corner's place, instead of four distances from the origin. Fully Define Sketch in the sketcher keeps dimensioning from the origin, as a CAD app does by default.
 
 ## [1.471.0] - 2026-11-10
 
@@ -3280,7 +3292,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Added
 
-- **Recognised sketches are fully defined (FR-FT-102, FR-SK-045)**: Recognize Features and Recognize Extrudes now run Fully define sketch on every sketch they make, as FeatureWorks gives its sketches dimensions. Lines along the axes get horizontal and vertical relations, circles and arcs their diameters and radii, and the points dimensions from the sketch origin, so the base, pocket and revolve sketches can be edited by their dimensions at once. Nothing moves and the body stays the same.
+- **Recognised sketches are fully defined (FR-FT-102, FR-SK-045)**: Recognize Features and Recognize Extrudes now run Fully define sketch on every sketch they make, as other CAD apps' feature recognition dimensions its sketches. Lines along the axes get horizontal and vertical relations, circles and arcs their diameters and radii, and the points dimensions from the sketch origin, so the base, pocket and revolve sketches can be edited by their dimensions at once. Nothing moves and the body stays the same.
 
 ## [1.466.0] - 2026-11-10
 
@@ -3291,7 +3303,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Added
 
-- **Recognize Features (FR-FT-102)**: one command in the Direct menu runs all the recognitions at once, like FeatureWorks' automatic mode. Fillets and chamfers, holes, then pockets, bosses and the base are found, each on the body with the earlier finds taken off, and the tree comes back in modelling order: the base sketch with its Extrude or Revolve, the cuts and bosses, the Hole features, then the Fillets and Chamfers, whose faces and edges are found again on the new body. When the base is found no Delete Face is left in the tree, and chamfers along two directions no longer stop the base from being found. A body the combined way cannot rebuild exactly gets the finds one after another, as the single commands give them.
+- **Recognize Features (FR-FT-102)**: one command in the Direct menu runs all the recognitions at once, like the automatic feature recognition of other CAD apps. Fillets and chamfers, holes, then pockets, bosses and the base are found, each on the body with the earlier finds taken off, and the tree comes back in modelling order: the base sketch with its Extrude or Revolve, the cuts and bosses, the Hole features, then the Fillets and Chamfers, whose faces and edges are found again on the new body. When the base is found no Delete Face is left in the tree, and chamfers along two directions no longer stop the base from being found. A body the combined way cannot rebuild exactly gets the finds one after another, as the single commands give them.
 
 ## [1.464.0] - 2026-11-10
 
@@ -3824,7 +3836,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Added
 
-- **Selection box colours in more panels (FR-SEL-011)**: Extrude's Start at, Up to and Body boxes, Revolve's Up to, the Hole Wizard's Face and Up to, Mirror's Plane, the faces to mirror or pattern and Split's plane now have their own colours too. The picked face is drawn in its box's colour with a small tag naming the box, so you see which pick went where.
+- **Selection box colours in more panels (FR-SEL-011)**: Extrude's Start at, Up to and Body boxes, Revolve's Up to, the Hole command's Face and Up to, Mirror's Plane, the faces to mirror or pattern and Split's plane now have their own colours too. The picked face is drawn in its box's colour with a small tag naming the box, so you see which pick went where.
 
 ## [1.386.0] - 2026-11-10
 
@@ -3974,7 +3986,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 ## [1.355.0] - 2026-11-09
 
 ### Added
-- Thread callouts from geometry (FR-DRW-022): a hole read from the shape with a cosmetic thread on it now adds the thread line ("M6-6H ↧10", or the drill depth or THRU when the thread runs the full length), so a tapped hole cut without the Hole wizard reads like one made with it, and equal tapped holes are counted together.
+- Thread callouts from geometry (FR-DRW-022): a hole read from the shape with a cosmetic thread on it now adds the thread line ("M6-6H ↧10", or the drill depth or THRU when the thread runs the full length), so a tapped hole cut without the hole command reads like one made with it, and equal tapped holes are counted together.
 - Default decimals in the drafting style (FR-DRW-025): with nothing selected, the sheet panel's Linear decimals and Angle decimals set the precision of every dimension that has none of its own; Auto keeps the old behaviour (up to two, trailing zeros dropped).
 
 ## [1.354.0] - 2026-11-09
@@ -4125,7 +4137,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Added
 
-- **Fly-out feature tree (FR-UI-003)**: while a feature, sketch or plane command is open its panel fills the Features tab (as a CAD app's PropertyManager replaces the FeatureManager), and the feature tree flies out at the top left of the view, so planes, sketches and features can still be picked from it. As in CAD apps it shows folded to the part name: click the name to open it (remembered). It is see-through until the pointer is over it, and has no suppress or delete buttons, so a click in the view can't remove a feature. Starting a command brings the Features tab forward. On phones the tree stays under the panel.
+- **Fly-out feature tree (FR-UI-003)**: while a feature, sketch or plane command is open its panel fills the Features tab (as a CAD app's property panel replaces the feature tree), and the feature tree flies out at the top left of the view, so planes, sketches and features can still be picked from it. As in CAD apps it shows folded to the part name: click the name to open it (remembered). It is see-through until the pointer is over it, and has no suppress or delete buttons, so a click in the view can't remove a feature. Starting a command brings the Features tab forward. On phones the tree stays under the panel.
 
 ## [1.334.0] - 2026-11-09
 
@@ -4395,7 +4407,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Added
 
-- **Instant 2D (FR-SK-067)**: a selected driving dimension in a sketch shows a round handle at its moving end. Dragging it changes the value in steps that suit the zoom (Shift: ten times finer), with a ruler of snap ticks along the drag, and the sketch follows as it solves. Releasing is one undo step; Esc during the drag puts the value back. Dimensions given by an equation have no handle.
+- **Dragging a dimension (FR-SK-067)**: a selected driving dimension in a sketch shows a round handle at its moving end. Dragging it changes the value in steps that suit the zoom (Shift: ten times finer), with a ruler of snap ticks along the drag, and the sketch follows as it solves. Releasing is one undo step; Esc during the drag puts the value back. Dimensions given by an equation have no handle.
 - **Dimension placement lock (FR-SK-068)**: while placing a dimension, a right-click locks the type it shows (horizontal, vertical or aligned), so the text can be placed anywhere; the preview label turns solid with a lock, and another right-click frees it. Esc still cancels only the placement.
 
 ## [1.279.0] - 2026-11-09
@@ -4580,7 +4592,7 @@ Fixes from a test of motion studies on a real 57-part steam engine assembly:
 
 ### Changed
 
-- **✓ and ✕ are always in reach.** The title row of every PropertyManager panel (features, sheet metal, weldments, surfaces, assembly commands) stays pinned at the top while the panel scrolls, so accepting no longer needs a scroll back up. The sketch panel, sketch pattern/move/rotate/scale, Sketch plane and Part properties moved their OK/Cancel (and Exit sketch) from the bottom into that row.
+- **✓ and ✕ are always in reach.** The title row of every property panel (features, sheet metal, weldments, surfaces, assembly commands) stays pinned at the top while the panel scrolls, so accepting no longer needs a scroll back up. The sketch panel, sketch pattern/move/rotate/scale, Sketch plane and Part properties moved their OK/Cancel (and Exit sketch) from the bottom into that row.
 - Confirmation corner (FR-UI-021): the ✓/✕ in the view now sit at the top right, beside the view cube, as in other CAD apps, and assembly commands (Mate, Explode, patterns, Toolbox, Interference, assembly features) get one too. In a sketch pattern the corner applies the pattern instead of leaving the sketch.
 
 ## [1.215.0] - 2026-11-08
@@ -4989,7 +5001,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 
 ### Added
 
-- **Command bar** (FRS 13.2, FR-UI-010 to FR-UI-013, FR-UI-117 to FR-UI-119): one tabbed bar under the header holds every 3D command, as in a CAD app's CommandManager.
+- **Command bar** (FRS 13.2, FR-UI-010 to FR-UI-013, FR-UI-117 to FR-UI-119): one tabbed bar under the header holds every 3D command, as in a CAD app's command bar.
   - A part shows the tabs **Features**, **Sketch**, **Surfaces**, **Weldments** and **Evaluate**. An assembly shows **Assembly** and **Evaluate**. A plain model shows **Evaluate**.
   - The measuring tools, which had their own row in the header, are now on the **Evaluate** tab.
   - Undo ▾, Redo, Save ▾ and STEP sit at the right end of the tab strip.
@@ -5177,7 +5189,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 
 ### Added
 
-- **Motion studies** (FR-FT-122, FRS P6): **Motion study** on the assembly bar opens a timeline under the view, as a CAD app's MotionManager does.
+- **Motion studies** (FR-FT-122, FRS P6): **Motion study** on the assembly bar opens a timeline under the view, as other CAD apps' motion timelines do.
   - Key tracks on distance and angle mates; select a key to type its time, value and interpolation (linear or ease in/out), drag keys along the timeline, double-click a track to add one.
   - Motors on mates: rotary (rpm) or linear (mm/s), constant speed or oscillating, from a start to an end time, on distance, angle, concentric, hinge and screw mates. The other components follow through the mate solver, frame by frame from the one before, so linkages keep their branch; frames that cannot be solved are reported.
   - Exploded view and camera tracks, and the animation wizard: Explode, Collapse and Rotate model fill a track over the study.
@@ -5600,7 +5612,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 
 ### Added
 - More sketch relations (FR-SK-051). **Intersection** keeps a point where two curves cross: select the point and two lines, circles, arcs or ellipses. **Merge points** appears when two points are selected and joins them into one. The second point is replaced by the first in every curve, relation and dimension, and a curve left with no length goes. The "along X/Y of another point" relation is the existing Horizontal / Vertical on two points.
-- **Heat-set insert** holes in the hole wizard, for brass threaded inserts melted into 3D-printed plastic. Sizes M2 to M8 fill a straight, flat-bottomed hole at the insert makers' usual diameter (M3: Ø4.0 mm), 1 mm deeper than the insert. The panel shows the insert length and the least wall to leave around the hole.
+- **Heat-set insert** holes in the hole command, for brass threaded inserts melted into 3D-printed plastic. Sizes M2 to M8 fill a straight, flat-bottomed hole at the insert makers' usual diameter (M3: Ø4.0 mm), 1 mm deeper than the insert. The panel shows the insert length and the least wall to leave around the hole.
 
 ## [1.49.0] - 2026-11-07
 
@@ -5684,7 +5696,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - **Pinned measurements follow the model.** In a part you are modelling, a pinned measurement remembers the faces and edges it was taken on, by their persistent names, and measures them again after every rebuild, like a CAD app's reference dimension. Widen the block, and the pinned edge length changes with it. If the geometry is gone, the measurement keeps its old value and is marked "out of date".
 
 ### Fixed
-- **Hole wizard snapping.** A hole clicked near the origin now lands exactly on it (the origin projected onto the hole's face), and clicks also snap to model vertices, arc centres, midpoints and quadrant points lying on the face. Before, the point was rounded from wherever the cursor hit, so it was a little off.
+- **Hole command snapping.** A hole clicked near the origin now lands exactly on it (the origin projected onto the hole's face), and clicks also snap to model vertices, arc centres, midpoints and quadrant points lying on the face. Before, the point was rounded from wherever the cursor hit, so it was a little off.
 
 ## [1.36.0] - 2026-11-07
 
@@ -5729,7 +5741,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 ## [1.29.0] - 2026-11-07
 
 ### Added
-- **Linear and circular sketch patterns** (FR-SK-038): select sketch entities and click Linear pattern or Circular pattern in the sketch toolbar. A PropertyManager sets spacing, instances and angle for one or two directions, or the centre, instances and total angle (equal spacing or a fixed step); the green preview updates as you type. Each copy keeps an equal relation to its seed (lines in a linear pattern also stay parallel). A lone point selected with the entities is taken as the circular pattern's centre.
+- **Linear and circular sketch patterns** (FR-SK-038): select sketch entities and click Linear pattern or Circular pattern in the sketch toolbar. A property panel sets spacing, instances and angle for one or two directions, or the centre, instances and total angle (equal spacing or a fixed step); the green preview updates as you type. Each copy keeps an equal relation to its seed (lines in a linear pattern also stay parallel). A lone point selected with the entities is taken as the circular pattern's centre.
 - **Move, copy, rotate and scale sketch entities** (FR-SK-039): Move (delta X/Y), Rotate (centre and angle) and Scale (centre and factor) with the same live preview. Copy adds transformed copies; in place, Keep relations decides whether relations and dimensions to the rest of the sketch stay (and pull back) or are removed. Dimensions inside a scaled selection scale with it.
 - **Revolve options** (FR-FT-022): Revolve type Blind, Mid plane or **Up to face or plane** (a flat face or plane through the axis; the revolve stops where the profile first meets it), **Direction 2** with its own angle, and **Thin feature** (a wall inside, outside or centred on the profile).
 
@@ -5765,13 +5777,13 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Expressions are kept with each value and re-evaluated whenever a variable or a referenced dimension changes; sketches whose dimensions change are solved again. Circular references and unknown names are shown as errors next to the variable.
 
 ### Fixed
-- Hole wizard: clicks made before the face's frame is ready are no longer lost (only one of two quick clicks became a hole).
+- Hole command: clicks made before the face's frame is ready are no longer lost (only one of two quick clicks became a hole).
 - Input errors such as an unknown name are translated in the Russian interface.
 
 ## [1.24.0] - 2026-11-07
 
 ### Added
-- **Hole wizard** (FR-FT-050..053): simple, counterbore, countersink and tapped holes, blind (with a 118° drill point or a flat bottom) or through all. Click a flat face, then click where each hole goes; click a hole again to remove it.
+- **Hole command** (FR-FT-050..053): simple, counterbore, countersink and tapped holes, blind (with a 118° drill point or a flat bottom) or through all. Click a flat face, then click where each hole goes; click a hole again to remove it.
 - ISO metric sizes M2–M24 (FR-FT-051) fill the sizes: ISO 273 clearance holes (close, normal or loose), counterbores for ISO 4762 cap screws, 90° countersinks for ISO 10642, and tap drills. Typing a size makes the hole custom.
 - Tapped holes show a dashed **cosmetic thread** at the major diameter and keep the thread size, pitch and depth.
 - Holes can be patterned and mirrored like other cuts.
@@ -5829,7 +5841,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 ## [1.19.3] - 2026-11-07
 
 ### Changed
-- Feature panels are laid out like a CAD app's PropertyManager: ✓/✕ at the top, then titled groups (Extrude: From, Direction 1, Direction 2; Revolve: Axis of revolution, Direction 1, Profile; Fillet and Chamfer: Items, Parameters, Options; Plane: First reference, Placement).
+- Feature panels are laid out like a CAD app's property panel: ✓/✕ at the top, then titled groups (Extrude: From, Direction 1, Direction 2; Revolve: Axis of revolution, Direction 1, Profile; Fillet and Chamfer: Items, Parameters, Options; Plane: First reference, Placement).
 - Fillet and Chamfer list the picked edges ("Edge 1", "Edge 2"…) with a remove button on each, and show the whole new rounded or bevelled face as a see-through yellow ghost over the body.
 - An extrude or revolve being edited shows its new faces tinted yellow, as a preview.
 - While drawing in a sketch, a label at the cursor gives the live size (length and angle, radius, width × height).
@@ -5879,7 +5891,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Help has a Modelling page, and the new interface is in Russian too.
 
 ### Changed
-- The Parasolid parser from parasolid-kit is now kept in this repository (`native/parasolid-core`) instead of being fetched from GitHub at build time, so it can be fixed here. It reads all test files exactly as before.
+- The X_T parser from parasolid-kit is now kept in this repository (`native/xt-core`) instead of being fetched from GitHub at build time, so it can be fixed here. It reads all test files exactly as before.
 
 ## [1.17.0] - 2026-11-06
 
@@ -5889,10 +5901,10 @@ Found while modelling the Leuenberger steam engine through the UI only:
 ## [1.16.0] - 2026-11-06
 
 ### Added
-- SLDPRT parts (.sldprt) and assemblies (.sldasm) open directly, with no other CAD app needed. MöbiusCAD reads the Parasolid model stored inside each part and rebuilds it as exact geometry (planes, cylinders, cones, spheres, tori, fillets, B-splines and intersection curves), so measurements, sections, mass properties and STEP export all work as on a STEP file. Parts made from imported STEP bodies and files from before 2015 open too.
+- SLDPRT parts (.sldprt) and assemblies (.sldasm) open directly, with no other CAD app needed. MöbiusCAD reads the X_T model stored inside each part and rebuilds it as exact geometry (planes, cylinders, cones, spheres, tori, fillets, B-splines and intersection curves), so measurements, sections, mass properties and STEP export all work as on a STEP file. Parts made from imported STEP bodies and files from before 2015 open too.
 - Assemblies are put together from their component list with each part's placement, sub-assemblies included, and keep their tree and part names. Drop the assembly with its part files, or drag the whole folder onto the window; parts that are missing are named in a notice and left out.
 - When a file has no geometry that can be read, the file's own preview picture is shown instead.
-- The Parasolid reader is parasolid-kit (MIT / Apache-2.0), compiled to WebAssembly (about 190 KB compressed) and loaded only when an SLDPRT/SLDASM file is opened.
+- The X_T reader is parasolid-kit (MIT / Apache-2.0), compiled to WebAssembly (about 190 KB compressed) and loaded only when an SLDPRT/SLDASM file is opened.
 
 ## [1.15.0] - 2026-11-06
 
@@ -6094,7 +6106,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.879.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.880.0...HEAD
+[1.880.0]: https://github.com/kothf/step-viewer/compare/v1.879.0...v1.880.0
 [1.879.0]: https://github.com/kothf/step-viewer/compare/v1.878.0...v1.879.0
 [1.878.0]: https://github.com/kothf/step-viewer/compare/v1.877.0...v1.878.0
 [1.877.0]: https://github.com/kothf/step-viewer/compare/v1.876.0...v1.877.0

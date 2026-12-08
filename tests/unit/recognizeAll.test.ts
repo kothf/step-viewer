@@ -89,7 +89,7 @@ test("recognize features: a shaft with a bore in its end comes back as a revolve
   close(vol(m, doc([...imp.features, ...def])), vol(m, imp));
 });
 
-test("recognize features: counterbored and countersunk holes come back as Hole Wizard holes, not a hole and a chamfer (FR-FT-102)", async () => {
+test("recognize features: counterbored and countersunk holes come back as Hole features, not a hole and a chamfer (FR-FT-102)", async () => {
   const m = new Modeller(await occ());
   const H = (id: string, pts: [number, number][], o: object) => ({ id, type: "hole", name: id, plane: { face: { name: "e:end" } }, pts, diameter: { v: 4 }, end: "blind", depth: { v: 12 }, ...o }) as Feature;
   const imp = imported(m, [...base(),
@@ -142,7 +142,7 @@ test("recognize features: a cross hole through a shaft comes back as a Through A
   assert.ok(vol(m, doc([...imp.features, ...big])) < v0 - 100);
 });
 
-test("recognize features: blind cross holes in a shaft come back as Hole Wizard holes on a plane tangent to it (FR-FT-102)", async () => {
+test("recognize features: blind cross holes in a shaft come back as Hole features on a plane tangent to it (FR-FT-102)", async () => {
   const m = new Modeller(await occ());
   const xy: [number, number][] = [[0, 0], [10, 0], [10, 20], [6, 26], [6, 40], [0, 40]];
   const ents: SkEnt[] = xy.map(([x, y], i) => ({ id: `rp${i}`, t: "point", x, y }) as SkEnt);

@@ -421,7 +421,7 @@ export function initPanels(app: HTMLElement) {
 export type Panels = ReturnType<typeof initPanels>;
 
 /**
- * PropertyManager reach (FR-UI-117): a scrolled panel shows a line under its pinned title row, and a
+ * Property panel reach (FR-UI-117): a scrolled panel shows a line under its pinned title row, and a
  * viewport confirmation corner mirrors the ✓/✕ of a panel that has them (the assembly panels; the part
  * modeller drives its own `#mc-confirm`).
  */
