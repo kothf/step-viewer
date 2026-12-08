@@ -2,6 +2,7 @@
 // the page shows progress and keeps what was computed when Stop ends the worker.
 import { simulate, type DynFrame, type DynResult } from "./dynamics";
 import { dynInput, type DynJob } from "./dynStudy";
+import { ContactWorld } from "./contactWorld";
 
 export interface DynRequest { id: number; job: DynJob }
 export type DynReply =
@@ -21,7 +22,7 @@ self.onmessage = (e: MessageEvent<DynRequest>) => {
       // The simulator pushes each frame to `frames` before calling back.
       if (performance.now() - last > 120) flush(frames);
       return false;
-    });
+    }, cp => new ContactWorld(job.meshes ?? {}, cp.pairs, cp.sets));
     // The simulator keeps its frames in its result; give it an array we can see while it runs.
     const res = simulate({ ...inp, sink: frames });
     flush(res.frames);
