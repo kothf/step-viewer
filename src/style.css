@@ -1887,6 +1887,8 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .sim-ib:hover { background: var(--panel-2); color: var(--text); }
 .sim-none { padding: 2px 6px; }
 .sim-note { margin: 4px 0 0; font-size: 11px; }
+.sim-helplink { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.sim-helplink:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sim-prob { grid-column: 1 / -1; margin: 4px 0 0; color: var(--danger); font-size: 12px; }
 .sim-warn { border-color: var(--danger); }
 .sim-run { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-variant-numeric: tabular-nums; }

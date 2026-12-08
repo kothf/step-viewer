@@ -3567,6 +3567,11 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
   },
 });
 $("#help-btn").addEventListener("click", () => help.open());
+// Links to a Help topic from notes in panels (`data-help-topic`).
+document.addEventListener("click", e => {
+  const a = (e.target as HTMLElement).closest<HTMLElement>("[data-help-topic]");
+  if (a) { e.preventDefault(); help.open(a.dataset.helpTopic); }
+});
 
 // ---------- interface language ----------
 function showLang() {

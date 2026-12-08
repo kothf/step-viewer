@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.887.0] - 2026-12-08
+
+### Added
+
+- Help ▸ Analysis ▸ **Accuracy and verification**: how close each analysis comes to answers known to be right (closed forms, CalculiX, OpenFOAM, measurements, XFOIL), what is not modelled yet (separating contact, laminar to turbulent transition), and a link to the verification manual. The wind tunnel's note on the drag of streamlined shapes links to it ("How this was checked").
+- `docs/verification-manual.md`: every check of the structural, thermal and flow solvers in one place, with the reference, the margin and how to run it again; `docs/FRS-verification.md`: requirements and acceptance tests for the verification manual, separating contact with friction and a transition model in the wind tunnel.
+
 ## [1.886.0] - 2026-12-08
 
 ### Added
@@ -6162,7 +6169,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.886.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.887.0...HEAD
+[1.887.0]: https://github.com/kothf/step-viewer/compare/v1.886.0...v1.887.0
 [1.886.0]: https://github.com/kothf/step-viewer/compare/v1.885.0...v1.886.0
 [1.885.0]: https://github.com/kothf/step-viewer/compare/v1.884.0...v1.885.0
 [1.884.0]: https://github.com/kothf/step-viewer/compare/v1.883.0...v1.884.0
