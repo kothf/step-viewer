@@ -1271,20 +1271,22 @@ try {
     const leftPcb = await untranslated();
     check(/Шаг|Зазор/.test(card[1]) && card[0] && !/[A-Za-z]{3}/.test(card[0]), `i18n: PCB result card and list in Russian (${JSON.stringify(card)})`);
     check(leftPcb.length === 0, `i18n: no English left in the PCB view${leftPcb.length ? ": " + leftPcb.slice(0, 6).join(" | ") : ""}`);
-    // Help: tabs in Russian, with the shortcuts table.
+    // Help (1.878): topic tree in Russian, the shortcuts page, search across all topics.
     await pg.click("#help-btn");
-    const help = await pg.evaluate(() => ({ title: document.querySelector("#help-title").textContent, tabs: [...document.querySelectorAll("#help .help-tabs [role=tab]")].map(b => b.textContent), kbd: document.querySelectorAll("#help kbd").length }));
-    await pg.click("#help [data-tab=keys]");
-    const keysShown = await pg.evaluate(() => !document.querySelector("#hp-keys").hidden && document.querySelector("#hp-keys").textContent.includes("Ctrl+["));
+    await pg.waitForSelector("#help #help-q", { timeout: 10000 });
+    const help = await pg.evaluate(() => ({ title: document.querySelector("#help-title").textContent, groups: [...document.querySelectorAll("#help .hp-nav .hp-g > :first-child")].map(b => b.textContent.trim()) }));
+    await pg.click('#help a[data-topic="keys"]');
+    const keysShown = await pg.evaluate(() => ({ ok: !!document.querySelector("#hp-keys")?.textContent.includes("Ctrl+["), kbd: document.querySelectorAll("#hp-keys kbd").length }));
     const leftHelp = await untranslated();
-    // Help search (app UX list ST4): a word finds lines across the tabs; a result opens its tab.
+    // Help search (app UX list ST4): a word finds topics in every group; a result opens its topic.
     await pg.fill("#help-q", "Ctrl");
-    const hs = await pg.evaluate(() => ({ n: document.querySelectorAll("#help-found [data-go]").length, tabsHidden: document.querySelector("#help .help-tabs").hidden, said: document.querySelector("#help-n").textContent }));
+    await pg.waitForTimeout(300);
+    const hs = await pg.evaluate(() => ({ n: document.querySelectorAll("#help-found [data-go]").length, said: document.querySelector("#help-n").textContent }));
     await pg.click("#help-found [data-go]");
-    const hsGo = await pg.evaluate(() => ({ q: document.querySelector("#help-q").value, open: [...document.querySelectorAll("#help .help-page:not(.help-found)")].filter(p => !p.hidden).length, found: !document.querySelector("#help-found").hidden }));
-    check(hs.n > 0 && hs.tabsHidden && /\d/.test(hs.said) && hsGo.q === "" && hsGo.open === 1 && !hsGo.found, `help: search finds lines across the tabs and a result opens its tab (${JSON.stringify([hs, hsGo])})`);
+    const hsGo = await pg.evaluate(() => ({ q: document.querySelector("#help-q").value, page: document.querySelectorAll("#help article.hp-page").length, found: !!document.querySelector("#help-found") }));
+    check(hs.n > 1 && /\d/.test(hs.said) && hsGo.q === "" && hsGo.page === 1 && !hsGo.found, `help: search finds topics across the groups and a result opens its topic (${JSON.stringify([hs, hsGo])})`);
     // About / Credits: the open-source list comes from the build's credits.json, licence texts ship alongside.
-    await pg.click("#help [data-tab=about]");
+    await pg.click('#help a[data-topic="about"]');
     await pg.waitForFunction(() => document.querySelectorAll("#hp-about [data-credits-table] tr").length > 1, null, { timeout: 5000 }).catch(() => {});
     await pg.click("#hp-about .credits-all summary");
     const about = await pg.evaluate(async () => {
@@ -1303,7 +1305,7 @@ try {
       `about: credits list from the build (${about.n} packages, ${about.rows} rows), main libraries, licence texts, logo and version (${JSON.stringify({ main: about.main, version: about.version })})`);
     check(leftAbout.length === 0, `i18n: no English left in About${leftAbout.length ? ": " + leftAbout.slice(0, 6).join(" | ") : ""}`);
     await pg.keyboard.press("Escape");
-    check(help.title === "Справка" && help.tabs.length === 8 && help.tabs.includes("Моделирование") && help.tabs.includes("Расчёт") && help.tabs.includes("Клавиши") && help.kbd > 10 && keysShown, `i18n: Help in Russian with sections and shortcuts (${JSON.stringify(help)})`);
+    check(help.title === "Справка" && help.groups.length >= 15 && help.groups.includes("Моделирование деталей") && help.groups.includes("Анализ") && help.groups.includes("Клавиатура и мышь") && keysShown.ok && keysShown.kbd > 10, `i18n: Help in Russian with its topic groups and shortcuts (${JSON.stringify([help, keysShown])})`);
     check(leftHelp.length === 0, `i18n: no English left in Help${leftHelp.length ? ": " + leftHelp.slice(0, 6).join(" | ") : ""}`);
     // axe in Russian too.
     await pg.addScriptTag({ content: await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8") });

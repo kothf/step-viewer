@@ -62,10 +62,10 @@ import { gerberName } from "./thermal/copper";
 import { findMaterial, toRef, type MatRef } from "./tools/materials";
 import { BOARD_MATERIAL, DEFAULT_STACK, boardConductivity, boardPlan } from "./thermal/study";
 import { unzipLimited, zip as zipFiles } from "./model/zip";
-import { bindModal, bindTabs, busy, fitTabStrip, confirmModal, emptyState, initConfirmCorners, initModals, initPanels, storage, toast, trapFocus } from "./ui";
+import { bindTabs, busy, fitTabStrip, confirmModal, emptyState, initConfirmCorners, initModals, initPanels, storage, toast, trapFocus } from "./ui";
 import { lang, onLangChange, setLang, startI18n, t, withLang } from "./i18n";
-import { bindCommandBar, onCmTab, relabelCmTabs, selectCmTab, setCmTabs, type CmTabId } from "./commandBar";
-import { renderHelp } from "./help";
+import { bindCommandBar, cmTab, onCmTab, relabelCmTabs, selectCmTab, setCmTabs, type CmTabId } from "./commandBar";
+import { initHelp } from "./help";
 import { hint, relocalizeHint, setTips, tipsOn } from "./hints";
 import { initTutorial } from "./tutorialUi";
 import { sparesOn, warmSpare } from "./kernel/spare";
@@ -3512,9 +3512,48 @@ function setTheme(next: "light" | "dark") {
   applyThemeToViewer();
 }
 $("#theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
-const help = bindModal($<HTMLDialogElement>("#help"));
+// Help (src/help.ts): its pages load the first time it opens. Try it buttons run app actions; F1 opens the page for what you are doing.
+/** Why a Help "Try it" action can't run now, or null. */
+function helpWhy(a: string): string | null {
+  const [k, v] = [a.split(":")[0], a.slice(a.indexOf(":") + 1)];
+  if (k === "file") {
+    const it = fileMenu.items().find(x => x !== "-" && x.id === v) as { on: boolean; why?: string; hidden?: boolean } | undefined;
+    if (!it || it.hidden) return t("Not available in this window");
+    return it.on ? null : it.why ?? t("Not available now");
+  }
+  if (k === "page") {
+    if (isPcbMode() || $("#app").classList.contains("drawing")) return t("Go back to a 3D model first");
+    if (!viewer.parts.length) return t("Open a model first");
+    return null;
+  }
+  if (k === "tutorial" || k === "settings") return null;
+  return t("Not available now");
+}
+const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
+  why: helpWhy,
+  run(a) {
+    const why = helpWhy(a);
+    if (why) return why;
+    const [k, v] = [a.split(":")[0], a.slice(a.indexOf(":") + 1)];
+    $<HTMLDialogElement>("#help").close();
+    if (k === "file") void fileMenu.run(v);
+    else if (k === "page") { panels.show("right"); $(`#rt-${v}`).click(); }
+    else if (k === "tutorial") tutorial.start();
+    else if (k === "settings") openSettings(v && v !== "settings" ? (v as SettingsPage) : undefined);
+  },
+  context() {
+    const app = $("#app").classList;
+    if (isPcbMode()) return "pcb";
+    if (app.contains("drawing")) return "drawings";
+    if (app.contains("sketching")) return "sketch-basics";
+    if (cmTab() === "simulation") return "analysis";
+    if (cmTab() === "thermal") return "thermal-maps";
+    if (app.contains("model")) return "part-start";
+    if (app.contains("asm")) return "asm-start";
+    return viewer.parts.length ? "navigate" : "welcome";
+  },
+});
 $("#help-btn").addEventListener("click", () => help.open());
-renderHelp($("#help-body"));
 
 // ---------- interface language ----------
 function showLang() {
@@ -3529,7 +3568,7 @@ showLang();
 setDoc("", "idle");
 onLangChange(() => {
   showLang();
-  renderHelp($("#help-body"));
+  help.relang();
   relocalizeHint();
   setDoc(...docState);
   if (isPcbMode()) pcbStats(); else if (viewer.parts.length) showModelStats();
@@ -4370,6 +4409,7 @@ installDesktopMenu({
   fileItems: () => fileMenu.items(),
   recent: async () => (await recentList()).map(r => r.name),
   runFile: id => void fileMenu.run(id),
+  help: topic => help.open(topic),
 });
 $("#file-btn").addEventListener("click", e => fileMenu.toggle(e.currentTarget as HTMLElement));
 
