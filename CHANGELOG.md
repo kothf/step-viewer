@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.887.0] - 2026-12-08
+
+### Added
+
+- Cam follower mate (FRS-mechanisms MM2): pick the cam (a cylinder, or the side of an extruded outline of lines, arcs and splines) and a follower: a vertex or the tip of a knife edge, a roller's axis, or a flat face. The follower stays on the cam's outline as the cam turns, so a slot or guide gives its lift. A flat follower can sit on the other side with Follower on the other side. When the follower cannot reach the cam within its thickness, the Mate panel says so.
+- Profile centre mate: puts the centre of one outline on the centre of another (circles, rectangles and regular polygons, as faces or circular edges), with an offset along the face normal, Flip offset and Lock rotation, which lines up their edges.
+- Motion studies plot a cam follower's distance from the cam axis.
+
 ## [1.885.0] - 2026-12-08
 
 ### Added
@@ -6149,7 +6157,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.885.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.887.0...HEAD
+[1.887.0]: https://github.com/kothf/step-viewer/compare/v1.885.0...v1.887.0
 [1.885.0]: https://github.com/kothf/step-viewer/compare/v1.884.0...v1.885.0
 [1.884.0]: https://github.com/kothf/step-viewer/compare/v1.883.0...v1.884.0
 [1.883.0]: https://github.com/kothf/step-viewer/compare/v1.882.0...v1.883.0
