@@ -6,7 +6,8 @@
 // HL-13 a command page has its demo; its Try it with nothing open starts a part and opens the command;
 // HL-14 assembly Try it: says to start an assembly over a part, to insert components first, and opens the Toolbox;
 // HL-15 drawing Try it: says to start a drawing, to place a view first, places Standard 3 views; F1 with a drawing tool
-// running opens that tool's page; HL-16 the vault and materials pages have their pictures and the vault's Try it opens the Vault menu.
+// running opens that tool's page; HL-16 the vault and materials pages have their pictures and the vault's Try it opens the Vault menu;
+// HL-17 analysis pages have pictures, See also stays in Help, the flow page's Try it starts a flow study.
 import { open, snap, check, finish, openFiles, idle } from "./lib.mjs";
 import { axeOf, stutterOf } from "./appuxlib.mjs";
 import { resolve } from "node:path";
@@ -189,6 +190,32 @@ await pg.click('#help .hp-try[data-try="file:vault"]');
 await pg.waitForTimeout(500);
 const vm = await pg.evaluate(() => ({ help: document.querySelector("#help").open, menu: !!document.querySelector("#vault-menu")?.getClientRects().length }));
 check("HL-16", mf > 0 && vf > 0 && !vm.help && vm.menu, "the materials and vault pages have pictures; the vault's Try it closes Help and opens the Vault menu", { mf, vf, vm }, await snap(pg, "tryvault"));
+await pg.keyboard.press("Escape");
+await pg.waitForTimeout(300);
+
+// HL-17: analysis pages: pictures, See also links stay in Help, Try it starts a flow study.
+await pg.keyboard.press("F1"); await ready();
+const af = {};
+for (const id of ["structural", "thermal", "flow", "tunnel", "thermal-maps"]) { await topic(id); af[id] = await pg.evaluate(() => document.querySelectorAll("#help .hf").length); }
+await topic("flow");
+await pg.click('#help article.hp-page .hp-also a[data-topic="tunnel"], #help article.hp-page a[data-topic="tunnel"]');
+await pg.waitForTimeout(300);
+const linked = await page();
+await topic("flow");
+const f0 = await tryState("sim:newflow");
+let ft = f0;
+if (f0?.off) {
+  // nothing 3D is live after the drawing: the button says so; a new part makes it work
+  await pg.keyboard.press("Escape"); await pg.waitForTimeout(200);
+  await pg.click("#file-btn"); await pg.click('#file-menu [data-f="new-part"]'); await pg.waitForTimeout(1500);
+  await pg.keyboard.press("F1"); await ready(); await topic("flow");
+  ft = await tryState("sim:newflow");
+}
+await pg.click('#help .hp-try[data-try="sim:newflow"]');
+await pg.waitForFunction(() => window.__sv.sim.state()?.kind === "flow", null, { timeout: 15000 }).catch(() => {});
+const fs = await pg.evaluate(() => ({ help: document.querySelector("#help").open, kind: window.__sv.sim.state()?.kind, mode: window.__sv.sim.state()?.barMode }));
+check("HL-17", Object.values(af).every(n => n > 0) && linked.id === "hp-tunnel" && ft && !ft.off && !fs.help && fs.kind === "flow",
+  "the analysis pages have pictures; a See also link opens its topic in Help; the flow page's Try it starts a flow study", { af, linked, f0, ft, fs }, await snap(pg, "tryflow"));
 await pg.keyboard.press("Escape");
 await pg.waitForTimeout(300);
 

@@ -5,11 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.897.0] - 2026-12-08
+## [1.898.0] - 2026-12-08
 
 ### Added
 
 - Run a macro on many files: in the Macros window, Run on files… and Run on a folder… run the selected macro on each part and assembly file in turn. A file the macro changes is saved in place (where the browser cannot write it back, the changed copy is downloaded), a file it leaves alone is not written, and the console names every file the macro failed on, with its error and line. Stop leaves the files after the one being run as they were.
+
+## [1.897.0] - 2026-12-08
+
+### Changed
+
+- Help: the analysis pages (structural, thermal, flow, wind tunnel, board thermal maps) are rewritten as short points under section headings, with pictures of a stress plot, a mode shape, a heat map, a flow through a tube and a block in the wind tunnel, and a set-up demo. The flow page now covers fans, grilles, air inside a closed case, porous and rotating bodies, heat, flow in time and particles.
+- Help: Try it on an analysis page starts a new study of that kind (structural, natural frequencies, thermal, flow, wind tunnel), the analysis switched first; with no part or assembly open it says to open one.
+
+### Fixed
+
+- Desktop app: links inside the app, such as Help's topic links and See also, opened the system browser at the app's own address instead of the Help topic.
 
 ## [1.896.0] - 2026-12-08
 
@@ -6272,7 +6283,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.897.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.898.0...HEAD
+[1.898.0]: https://github.com/kothf/step-viewer/compare/v1.897.0...v1.898.0
 [1.897.0]: https://github.com/kothf/step-viewer/compare/v1.896.0...v1.897.0
 [1.896.0]: https://github.com/kothf/step-viewer/compare/v1.895.0...v1.896.0
 [1.895.0]: https://github.com/kothf/step-viewer/compare/v1.894.0...v1.895.0
