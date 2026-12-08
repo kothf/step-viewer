@@ -201,6 +201,8 @@ Each slice is one release. The order is the order of value: mates first (smalles
 | FR-DWG-005 | P1 | The writer is written from the published format specification under the app's licence; no third-party DWG library is shipped (D-M4). |
 | FR-DWG-006 | P2 | Header variables: units mm (INSUNITS 4), limits = the sheet, drawing extents set, created/updated date, the file's title (document name) in the drawing properties. |
 | FR-DWG-010 | P1 | The vault's release outputs (`src/pdm/outputs.ts`) can produce a DWG of a drawing beside its PDF (setting, off by default). |
+
+Built as (DW1, 1.899.0): `src/drawing/dwg.ts` writes R2000 (AC1015) from the published format description. Coordinates are kept as full doubles, so they are finer than the DXF's three decimals (AT-DW1-2 compares within the DXF's rounding). Not written: the second header and the preview picture (readers accept a file without them), and the document title (R2000 has no drawing properties section; FR-DWG-006 otherwise done). A failed export shows the usual "Export failed" message. Limits until DW2: one sheet per file, dimensions as lines and text, images and shaded faces skipped. Checked offline with LibreDWG (`bench/dwgcheck.py`) and a second reader (LibreCAD); neither is shipped.
 | FR-DWG-011 | P2 | DWG wherever DXF is offered: sketch ▸ Export, section profile export, sheet metal flat pattern. |
 | FR-DWG-012 | P2 | **All sheets** in one DWG, one paper space layout per sheet, named as the sheets. |
 | FR-DWG-013 | P3 | Dimensions as DWG dimension entities (associative to nothing, but editable as dimensions in other CAD apps) instead of exploded lines and text. |

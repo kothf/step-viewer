@@ -6594,6 +6594,12 @@ try {
     const dxf2 = (await readFile(await dl2.path())).toString();
     check(/\nAC1015\n/.test(dxf2) && /\nLWPOLYLINE\n/.test(dxf2) && /\nHATCH\n/.test(dxf2) && /\*Model_Space/.test(dxf2) && !/[^\x00-\x7f]/.test(dxf2),
       `drawing: DXF 2000 export (AC1015, LWPOLYLINE, HATCH layer, ASCII only; ${dxf2.length} bytes)`);
+    // DWG (FRS-mechanisms DW1, FR-DWG-001): a binary AC1015 file, named like the sheet.
+    await dp.click('#drw [data-a="export"]');
+    const [dl3] = await Promise.all([dp.waitForEvent("download"), dp.click('#drw [data-x="dwg"]')]);
+    const dwgB = await readFile(await dl3.path());
+    check(dwgB.subarray(0, 6).toString("latin1") === "AC1015" && dwgB.length > 4000 && /\.dwg$/.test(dl3.suggestedFilename()),
+      `drawing: DWG export (AC1015, ${dwgB.length} bytes, ${dl3.suggestedFilename()})`);
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const ru = await dp.evaluate(() => ({ t: window.__sv.drw.prims().filter(x => x.t === "t").map(x => x.s), tb: document.querySelector('#drw [data-a="section"]').textContent }));

@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.899.0] - 2026-12-08
+
+### Added
+
+- Drawings: Export ▸ DWG (this sheet) writes the sheet as a DWG file (2000 format) with the same lines, arcs, circles, polylines, text, layers, colours and line types as the DXF 2000 export, in millimetres. Text in any language is kept, Russian title blocks included. Limits for now: one sheet per file, dimensions arrive as lines and text, pictures and shaded faces are left out.
+- Vault settings: "On release, also store a DWG of each drawing sheet" (off by default) keeps a DWG beside the PDF when a drawing is released.
+
 ## [1.898.0] - 2026-12-08
 
 ### Added
@@ -6285,7 +6292,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.898.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.899.0...HEAD
+[1.899.0]: https://github.com/kothf/step-viewer/compare/v1.898.0...v1.899.0
 [1.898.0]: https://github.com/kothf/step-viewer/compare/v1.897.0...v1.898.0
 [1.897.0]: https://github.com/kothf/step-viewer/compare/v1.896.0...v1.897.0
 [1.896.0]: https://github.com/kothf/step-viewer/compare/v1.895.0...v1.896.0
