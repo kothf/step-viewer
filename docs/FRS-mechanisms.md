@@ -207,6 +207,8 @@ Built as (DW1, 1.901.0): `src/drawing/dwg.ts` writes R2000 (AC1015) from the pub
 | FR-DWG-012 | P2 | **All sheets** in one DWG, one paper space layout per sheet, named as the sheets. |
 | FR-DWG-013 | P3 | Dimensions as DWG dimension entities (associative to nothing, but editable as dimensions in other CAD apps) instead of exploded lines and text. |
 
+Built as (DW2, 1.902.0): FR-DWG-011 for the section's cut profile (Section ▸ Cut profile ▸ DWG) and the sheet metal flat pattern (Flat pattern DWG, Export DWG in the Flat-Pattern panel): `entitiesDwg` writes the same lines, arcs, circles and polylines on the same layers as the DXF. Sketches have no DXF export (only import), so there is no sketch DWG either. FR-DWG-012: Export ▸ DWG (all sheets), `sheetsDwg`: a paper space layout per sheet in sheet order, names made valid and different (`layoutNames`); model space also holds the sheet that was open, and stays the active tab, since some readers show only it. No viewports are written. Vault release outputs stay one DWG per sheet. **Not built: FR-DWG-013** (P3): sheet primitives carry no dimension meaning by the time they are exported, and each DWG dimension needs its own anonymous block; dimensions stay lines and text.
+
 ---
 
 ## 8. Functional requirements: routing
@@ -401,6 +403,10 @@ Built as in 1.898.0. Not built: joint friction (FR-DYN-024). The material pairs 
 | AT-DW1-3 | Russian title block | the strings read back by `dwgread` equal the sheet's (after `\U+` decoding) |
 | AT-DW1-4 | Empty sheet (frame and title block only) and a sheet with 20,000 primitives | both read back; the large one written in under 1 s |
 | AT-DW1-5 | File ▸ Export ▸ DWG in the app (hands-on) | a `.dwg` file is downloaded; the export dialog names DWG; Russian UI has no English left |
+| AT-DW2-1 | Three sheets (one with a Russian name, one empty) written as one file | a layout per sheet; each layout's entities equal that sheet's DXF 2000 export; model space holds the sheet that was open |
+| AT-DW2-2 | Sheet names that repeat, are empty, hold characters a layout may not, or are "Model" | layout names valid, different from each other and from Model |
+| AT-DW2-3 | A flat drawing with lines, arcs (one given with a negative angle, one a full turn), a circle and a polyline on two layers | read back with those entities on those layers; an arc stays an arc; angles within one turn |
+| AT-DW2-4 | In the app (hands-on): DWG (all sheets) of a two-sheet drawing, Flat pattern DWG of a bent part, Cut profile ▸ DWG | files read by `dwgread` with no error; two layouts under the sheets' names; outline and bend line on their layers; the cut curves |
 
 **RT1, routing**
 
@@ -430,6 +436,7 @@ Built as in 1.898.0. Not built: joint friction (FR-DYN-024). The material pairs 
 | DY1 | `tests/human/dynamics.mjs` | Pendulum, spring-mass, slider-crank studies; Calculate; plots and CSV |
 | DY2 | `tests/human/dyncontact.mjs` | Two blocks by the UI, one dropped onto the other through a Contact item: friction refused above static, material pairs, rest, contact force, bounce with impacts counted, Russian |
 | DW1 | `tests/human/dwg.mjs` | Drawing of a part, Export ▸ DWG, checks the file with `dwgread` when present |
+| DW2 | `tests/human/dwg.mjs` (DW-4), `dwg2.mjs` | A second sheet, DWG (all sheets); a bent sheet metal part: Flat pattern DWG, Export DWG in the panel, Cut profile ▸ DWG |
 | RT1 | `tests/human/route.mjs` | Two plates with holes, Start route, path, bends, elbows, BOM |
 | RT2 | `tests/human/cable.mjs` | Cable with clips and a bundle |
 

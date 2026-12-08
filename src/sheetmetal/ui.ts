@@ -10,7 +10,7 @@ import { loopPolygon } from "../sketch/profile";
 import { bendTableText, defaultTable, dinTable, parseBendTable } from "./bendTable";
 import { GAUGE_TABLES, gaugeRow, type SheetFeature, type SmLoftFeature, type SmBaseFeature, type SmClosedFeature, type SmCornerFeature, type SmReliefFeature, type SmGussetFeature, type SmCrossFeature, type SmVentFeature, type SmCutFeature, type SmConvertFeature, type SmInsertFeature, type SmFormFeature, type SmUnfoldFeature, type FormTool, type SmFlangeFeature, type SmHemFeature, type SmJogFeature, type SmMiterFeature, type SmSketchBendFeature, type SmTabFeature, type SmTabSlotFeature, type SmRipFeature } from "./types";
 
-export type SmTool = "smrip" | "smtabslot" | "smbase" | "smloft" | "smflange" | "smhem" | "smbend" | "smjog" | "smcorner" | "smclosed" | "smrelief" | "smgusset" | "smcross" | "smvent" | "smcut" | "smconvert" | "sminsert" | "smform" | "smunfold" | "smfold" | "smmiter" | "smswept" | "smflat" | "smdxf" | "smprops";
+export type SmTool = "smrip" | "smtabslot" | "smbase" | "smloft" | "smflange" | "smhem" | "smbend" | "smjog" | "smcorner" | "smclosed" | "smrelief" | "smgusset" | "smcross" | "smvent" | "smcut" | "smconvert" | "sminsert" | "smform" | "smunfold" | "smfold" | "smmiter" | "smswept" | "smflat" | "smdxf" | "smdwg" | "smprops";
 
 
 /** The Sheet metal flyout's commands. */
@@ -39,6 +39,7 @@ export const SM_TOOLS = (): [SmTool, string, string][] => [
   ["smfold", t("Fold"), t("Fold: bend unfolded bends back; cuts made across them wrap onto the bends")],
   ["smflat", t("Flatten"), t("Flatten: show the flat pattern, or fold it back")],
   ["smdxf", t("Flat pattern DXF"), t("Export the flat pattern with its bend lines as DXF")],
+  ["smdwg", t("Flat pattern DWG"), t("Export the flat pattern with its bend lines as DWG")],
   ["smprops", t("Sheet Metal Properties"), t("Sheet metal properties: the cut-list values of the flat pattern (bounding box, thickness, cutting lengths, cut outs, bends, mass)")],
 ];
 
@@ -72,6 +73,7 @@ export const SM_ICONS: Record<string, string> = {
   smrip: S('<path d="M2 13V3h5"/><path d="M9 3h5v10"/><path d="M2 13h12"/><path d="M7 3l1 4M9 3L8 7" stroke-dasharray="1.6 1.4"/>'),
   smtabslot: S('<path d="M1.5 9h4V6h3v3h6"/><path d="M1.5 11h13"/><path d="M5 3.5h4" stroke-dasharray="1.6 1.4"/>'),
   smprops: S('<path d="M2.5 2.5h11v11h-11z"/><path d="M5 6h6M5 8.5h6M5 11h4"/>'),
+  smdwg: S('<path d="M3 2h7l3 3v9H3z"/><path d="M5 12l1.5-5 1.5 3.5L9.5 7 11 12" />'),
   smdxf: S('<path d="M3 2h7l3 3v9H3z"/><path d="M5 9h6M8 6v6" stroke-dasharray="1.6 1.4"/>'),
 };
 
@@ -605,18 +607,18 @@ export function smPanel(f: SheetFeature, k: PanelKit): { title: string; body: st
   return {
     title: t("Flat pattern"),
     body: group(t("Flat pattern"), sz ? `<p class="pm-count" data-sm-size>${esc(t("Size {w} × {h} {unit}, {n} bends", { w: (sz.w * k.f).toFixed(2), h: (sz.h * k.f).toFixed(2), unit: k.unit, n: st!.bends.length }))}</p>` : "")
-      + `<button class="btn small" data-sm="dxf">${esc(t("Export DXF"))}</button>`
+      + `<div class="pm-row"><button class="btn small" data-sm="dxf">${esc(t("Export DXF"))}</button> <button class="btn small" data-sm="dwg">${esc(t("Export DWG"))}</button></div>`
       + help(t("Suppress the flat pattern (or click Flatten again) to fold the part back.")),
   };
 }
 
 /** Wires the `data-sm` controls; `upd` changes the draft and rebuilds (structural: the panel is drawn again). */
-export function bindSmPanel(pm: HTMLElement, f: SheetFeature, upd: (fn: () => void, structural?: boolean) => void, dxf: () => void, toastBad: (msg: string) => void, unitF = 1, T = 1) {
+export function bindSmPanel(pm: HTMLElement, f: SheetFeature, upd: (fn: () => void, structural?: boolean) => void, dxf: (kind: "dxf" | "dwg") => void, toastBad: (msg: string) => void, unitF = 1, T = 1) {
   pm.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement>("[data-sm]").forEach(el => {
     const key = el.dataset.sm!;
     if (el instanceof HTMLButtonElement) {
       el.addEventListener("click", () => {
-        if (key === "dxf") dxf();
+        if (key === "dxf" || key === "dwg") dxf(key);
         if (key === "tdin" && f.type === "smbase") upd(() => { f.table = dinTable(f.thickness.v); }, true);
         if (key === "clear" && f.type === "smconvert") upd(() => { f.edges = []; }, true);
         if (key === "clear" && (f.type === "smflange" || f.type === "smhem" || f.type === "smcorner" || f.type === "smrip" || f.type === "smmiter" || f.type === "smswept")) upd(() => { f.edges = []; }, true);

@@ -100,7 +100,7 @@ if (on("part") || on("flyouts") || on("sim")) {
   await scan(pg, "part");
   await snap(pg, "part-ru");
   if (on("part") || on("flyouts")) {
-    for (const tab of ["features", "surfaces", "sheetmetal", "weldments", "evaluate"]) await sweepTab(pg, tab, ["import", "smdxf"]);
+    for (const tab of ["features", "surfaces", "sheetmetal", "weldments", "evaluate"]) await sweepTab(pg, tab, ["import", "smdxf", "smdwg"]);
     // sketch: open one and sweep the sketch tab
     await pg.click("#cm-t-sketch"); await pg.click('#cm-body [data-c="sketch"]'); await pg.waitForTimeout(400);
     const top = pg.locator("#mc-pm button", { hasText: /XY/ }).first();
