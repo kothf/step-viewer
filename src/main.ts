@@ -4324,8 +4324,18 @@ function fileMenuLive(): LiveKind {
 /** What macros reach of the app (FR-SC-010, FR-SC-064). */
 const macroHost: import("./script/ui").MacroHost = {
   doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
-  blocked: () => (drawing.open ? "Close the drawing first: macros change parts" : asm.active ? "Open a part: macros change parts, not assemblies" : modeller.macroBlocked()),
+  blocked: () => (drawing.open ? "Close the drawing first: macros change parts and assemblies" : asm.active ? asm.macroBlocked() : modeller.macroBlocked()),
+  asmDoc: () => (asm.active ? asm.doc ?? null : null),
+  applyAsm: (d, isNew) => asm.applyMacro(d, isNew),
   apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
+  makeDrawing: async req => {
+    // The part or assembly the run left on screen (FR-SC-086): a new drawing of it, as File ▸ New drawing.
+    if (req.of === "asm" ? !asm.active : !modeller.active) throw new Error(req.of === "asm" ? "The assembly is not on screen" : "The part is not on screen");
+    drawing.modelKey = req.of === "asm" ? `asm:${asm.doc?.id}` : `part:${modeller.store?.doc.id}`;
+    const props: import("./drawing/types").DrawingProps = {};
+    for (const k of ["title", "number", "material", "author"] as const) if (req[k]) props[k] = req[k];
+    return drawing.fromMacro({ size: req.size, format: req.format, projection: req.projection, views: req.views, name: req.name, props, exports: req.exports });
+  },
   version: __APP_VERSION__,
   kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
   selection: () => modeller.macroSelection(),
