@@ -71,7 +71,7 @@ import { initTutorial } from "./tutorialUi";
 import { sparesOn, warmSpare } from "./kernel/spare";
 import { KernelClient, type KernelStatus } from "./kernel/client";
 import { isMeshName, parseMesh } from "./meshLoad";
-import { isSolidWorksName } from "./sw/container";
+import { isSldName } from "./sld/container";
 import { ModelController } from "./model/controller";
 import { SimController } from "./sim/ui";
 import { asmModel, partModel, type AsmModel } from "./sim/model";
@@ -1007,8 +1007,8 @@ async function openFiles(files: File[]) {
   if (asmFile) { if (!(await toOpenTab(asmFile, "asm"))) await asm.openFile(asmFile, handleOf(asmFile)); return; }
   const partFile = files.find(f => modeller.isPartName(f.name));
   if (partFile) { if (!(await toOpenTab(partFile, "part"))) await modeller.openFile(partFile, handleOf(partFile)); return; }
-  const sw = files.filter(f => isSolidWorksName(f.name));
-  if (sw.length) return openSolidWorks(sw);
+  const sw = files.filter(f => isSldName(f.name));
+  if (sw.length) return openSldFiles(sw);
   const model = files.find(f => is3dName(f.name));
   if (model && files.length === 1) return openFile(model);
   const pcb = await pcbFilesOf(files);
@@ -1053,11 +1053,11 @@ let loadToken = 0;
 }
 
 /**
- * SLDPRT / SLDASM: the kernel worker reads the Parasolid model inside each part,
+ * SLDPRT / SLDASM: the kernel worker reads the X_T model inside each part,
  * places an assembly's parts and hands back STEP, which then opens as usual.
  * An assembly needs its part files dropped with it (or its whole folder).
  */
-async function openSolidWorks(files: File[]) {
+async function openSldFiles(files: File[]) {
   const asm = files.filter(f => /\.sldasm$/i.test(f.name)).sort((a, b) => b.size - a.size);
   const main = asm[0] ?? files[0];
   const name = main.name;
@@ -1069,9 +1069,9 @@ async function openSolidWorks(files: File[]) {
   setLoading(true, t("Reading the SLDPRT/SLDASM model in {name}…", { name }), 5);
   const parts = asm.length ? files : [main];
   if (!asm.length && files.length > 1) toast(t("Opening {name}. Open one part at a time, or drop the assembly with its parts.", { name }));
-  let res: Awaited<ReturnType<typeof kernel.solidworks>>;
+  let res: Awaited<ReturnType<typeof kernel.sldToStep>>;
   try {
-    res = await kernel.solidworks(await Promise.all(parts.map(async f => ({ name: f.name, buffer: await f.arrayBuffer() }))), name);
+    res = await kernel.sldToStep(await Promise.all(parts.map(async f => ({ name: f.name, buffer: await f.arrayBuffer() }))), name);
   } catch (err) {
     if (token !== loadToken) return;
     setLoading(false);
@@ -2250,7 +2250,7 @@ new ResizeObserver(() => fitToolbar()).observe($(".topbar"));
 new MutationObserver(() => fitToolbar()).observe($("#app"), { attributes: true, attributeFilter: ["class"] });
 onLangChange(() => requestAnimationFrame(fitToolbar));
 
-// ---------- command bar (FRS 13.2, FR-UI-010): tabs follow what is open ----------
+// ---------- Command bar (FRS 13.2, FR-UI-010): tabs follow what is open ----------
 bindCommandBar();
 function syncCmTabs() {
   const app = $("#app");

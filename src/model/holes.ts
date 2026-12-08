@@ -1,4 +1,4 @@
-// Hole wizard data (FR-FT-051): ISO metric coarse and fine threads, ISO 273 clearance holes,
+// Hole command data (FR-FT-051): ISO metric coarse and fine threads, ISO 273 clearance holes,
 // counterbores for ISO 4762 socket head cap screws (DIN 974-1) and 90° countersinks for ISO 10642 (DIN 7991
 // above M20), plus ANSI inch UNC/UNF sizes. Sizes in millimetres.
 
@@ -135,7 +135,7 @@ export function recognizedHoleFeatures(holes: import("./types").RecognizedHole[]
     const g = groups.get(k);
     if (g) g.pts.push(h.pt); else groups.set(k, { h, pts: [h.pt] });
   }
-  // Counterbored and countersunk holes come back as Hole Wizard holes of that kind (FeatureWorks does the same).
+  // Counterbored and countersunk holes come back as Hole features of that kind (Feature recognition in other CAD apps does the same).
   return [...groups.values()].map(({ h, pts }) => ({ id: id(), type: "hole", name: "", plane: h.plane, pts,
     kind: h.cb ? "cbore" : h.cs ? "csink" : "simple", diameter: { v: h.diameter }, end: h.end, depth: { v: h.end === "blind" ? h.depth : 10 },
     ...(h.flat && h.end === "blind" ? { flat: true } : {}),

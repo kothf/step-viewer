@@ -183,7 +183,7 @@ export class SketchEditor {
     arc?: boolean; prev?: string; back?: 0 | 1 | 2 } = { pts: [], ids: [], cursor: null, snap: null };
   /** `side`: where a circle/arc was Shift+clicked, so the distance takes its near or far side (FR-SK-060). */
   private dimDraft: { picks: Hit[]; dim: SkDim | null; lock?: boolean; side?: Map<string, V2> } = { picks: [], dim: null };
-  /** Instant 2D (FR-SK-067): the round handle on a selected driving dimension and its drag. */
+  /** Dimension drag (FR-SK-067): the round handle on a selected driving dimension and its drag. */
   private grip: HTMLButtonElement | null = null;
   /** The arrow flip dot of the selected dimension (FR-SK-068). */
   private adot: HTMLButtonElement | null = null;
@@ -1486,7 +1486,7 @@ export class SketchEditor {
     return { c, r: Math.abs(k), ccw, a0, sweep: ccw ? sweep : -sweep };
   }
 
-  /** Moving back onto the chain's end point and away again switches the line tool to a tangent arc (SW habit). */
+  /** Moving back onto the chain's end point and away again switches the line tool to a tangent arc (common CAD habit). */
   private trackBack(p: V2) {
     const d = this.draft, last = d.pts.at(-1);
     if (!last || !this.chainTangent()) return;
@@ -4709,7 +4709,7 @@ export class SketchEditor {
       tm.userData.skArrows = true;
       this.group.add(tm);
     }
-    // Instant 2D ruler: ticks every snap step along the drag, a longer one every fifth (FR-SK-067).
+    // Dimension drag ruler: ticks every snap step along the drag, a longer one every fifth (FR-SK-067).
     const gd = this.gripDrag;
     if (gd) {
       const nrm: V2 = [-gd.dir[1], gd.dir[0]], h = this.px(gd.p0) * 4;
@@ -5121,7 +5121,7 @@ export class SketchEditor {
   }
 
   /**
-   * Instant 2D (FR-SK-067): where a driving dimension's handle sits and which way dragging it changes the
+   * Dimension drag (FR-SK-067): where a driving dimension's handle sits and which way dragging it changes the
    * value (k = value change per unit of pointer travel: 2 for diameters).
    */
   private gripGeo(d: SkDim): { at: V2; dir: V2; k: number } | null {

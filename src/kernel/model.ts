@@ -3165,7 +3165,7 @@ export class Modeller {
   }
 
   /**
-   * Hole wizard (FR-FT-050): each hole is a profile in (radius, depth) revolved about its axis,
+   * Hole command (FR-FT-050): each hole is a profile in (radius, depth) revolved about its axis,
    * pointing into the material (against the face normal); all holes are cut in one go.
    */
   private hole(f: HoleFeature, prev: Named | null, frames: Record<string, Frame>): { body: Named; frame: Frame } {
@@ -4760,7 +4760,7 @@ export class Modeller {
     const upto = doc.features.slice(0, doc.rollback ?? doc.features.length);
     const ref = (i: number): FaceRef => ({ name: body.names[i], hint: this.centroid(body.faces[i]) });
     // Cross holes come back as a circle on the standard plane square to the hole, cut Through All both
-    // ways (FeatureWorks makes them cut-extrudes too); one is kept only when it gives the same volume.
+    // ways (other CAD apps' recognition makes them cut-extrudes too); one is kept only when it gives the same volume.
     const v0 = crossH.length || crossB.length ? this.volume(body.shape) : 0;
     const cuts: Feature[] = [], crossFaces: FaceRef[] = [];
     const tryPair = (pair: Feature[], fs: FaceRef[]) => {
@@ -4777,7 +4777,7 @@ export class Modeller {
     const frames: Record<string, Frame> = {};
     const squareTo = (d: V3) => this.squarePlane(d, body, frames);
     // Blind cross holes: a reference plane offset from the plane square to the hole, through the rim's
-    // farthest point, and a Hole Wizard hole on it (reversed when it runs along the plane's normal).
+    // farthest point, and a Hole feature on it (reversed when it runs along the plane's normal).
     for (const c of crossB) {
       const sq = squareTo(c.d);
       if (!sq) continue;
@@ -4924,7 +4924,7 @@ export class Modeller {
   /**
    * Keyways and other closed pockets in a curved face (FR-FT-102): a flat floor with one outline whose every
    * edge is under a wall square to it (planes, cylinders along its normal) rising into curved faces only, so
-   * there is no flat face to sketch on. Like FeatureWorks it comes back as a reference plane square to the
+   * there is no flat face to sketch on. As in other CAD apps it comes back as a reference plane square to the
    * floor through the walls' farthest point (tangent to a shaft) with the floor's outline sketched on it and a
    * blind cut down to the floor. The floor must face a standard axis. A keyway may run out through the shaft's
    * end: outline lines on a flat face square to the floor that goes on below it and faces away from the floor
@@ -5025,7 +5025,7 @@ export class Modeller {
   }
 
   /**
-   * Recognize Features (FR-FT-102), FeatureWorks' automatic mode in one go: fillets and chamfers, holes,
+   * Recognize Features (FR-FT-102), automatic feature recognition in one go: fillets and chamfers, holes,
    * then pockets, bosses and the base, each found on the body with the earlier finds taken off. The tree
    * comes back in modelling order: the base and extrudes, then the holes, then the fillets and chamfers,
    * their faces and edges found again by place on the body the extrudes make. When the base is found the
@@ -5350,7 +5350,7 @@ export class Modeller {
   /**
    * The base of a bent tube or rod (FR-FT-102): two flat end faces bounded by circles (one, or two concentric for
    * a tube) and between them only cylinders and tori of those radii, whose circle edges' centres chain from one
-   * end to the other along straight runs and bends, all in one plane. Like FeatureWorks it comes back as a
+   * end to the other along straight runs and bends, all in one plane. As in other CAD apps it comes back as a
    * path sketch (lines and arcs) on the standard plane holding it (or an offset plane), a profile sketch on the
    * first end face, a Sweep making a new body and a Delete Body of the import. Kept only at the same volume.
    */
@@ -7187,7 +7187,7 @@ export class Modeller {
           else if (f.type === "thicken") ({ body, sheets } = this.thicken(f, body, sheets));
           else if (f.type === "draft") body = this.draft(f, body, frames);
           else if (f.type === "hole") {
-            // Positions from a sketch (Hole Wizard Positions): its points as they are now (On edge relations may have moved them), in its frame.
+            // Positions from a sketch (Hole command Positions): its points as they are now (On edge relations may have moved them), in its frame.
             let hf = f;
             if (f.sketch) {
               const sk = doc.features.find(x => x.id === f.sketch);

@@ -68,7 +68,7 @@ test("FR-ASM-028: every fastener builds; volumes match the ISO sizes; sizes swit
   activate(cap, "M10");
   refreshExprs(cap);
   close(vol(cap), Math.PI * 25 * 30 + Math.PI * 64 * 10 - hex(8) * 5);
-  // M1.6 to M64 (the Hole Wizard's ISO sizes): the large ones build too.
+  // M1.6 to M64 (the Hole command's ISO sizes): the large ones build too.
   close(vol(fastenerPart("iso4762", "M48", 200, PLAIN)), Math.PI * 576 * 200 + Math.PI * 36 * 36 * 48 - hex(36) * 28);
   close(vol(fastenerPart("iso4032", "M64", undefined, PLAIN)), (hex(95) - Math.PI * 32 * 32) * 51);
   close(vol(fastenerPart("iso4017", "M1.6", 5, PLAIN)), Math.PI * 0.64 * 5 + hex(3.2) * 1.1);
@@ -234,7 +234,7 @@ test("FR-ASM-028: ANSI inch screws, nuts and washers", async () => {
   // 1/4-20 x 3/4 cap screw: head 0.375 x 0.25, 3/16 hex key 0.12 deep.
   close(vol(fastenerPart("b183", "1/4-20", 0.75 * I, PLAIN)), Math.PI * (0.125 * I) ** 2 * 0.75 * I + Math.PI * (0.1875 * I) ** 2 * 0.25 * I - hex(0.1875 * I) * 0.12 * I);
   close(vol(fastenerPart("b1822", "3/8-16", undefined, PLAIN)), (hex(0.5625 * I) - Math.PI * (0.1875 * I) ** 2) * 0.3281 * I);
-  // Detailed: the cosmetic thread is written the Hole Wizard's way, with the UNC pitch.
+  // Detailed: the cosmetic thread is written the Hole command's way, with the UNC pitch.
   const pd = fastenerPart("b183", "1/4-20", 1.5 * I);
   vol(pd);
   const th = pd.features.find(f => f.type === "thread") as { size: string; pitch: number; length: { v: number } };

@@ -1028,7 +1028,7 @@ export const RU: Record<string, string> = {
   "Shortcut bar": "Панель быстрого доступа",
   "Context toolbar": "Контекстная панель",
   "Hole": "Отверстие",
-  "Hole wizard: simple, counterbore, countersink and tapped holes at points on a face": "Мастер отверстий: простые, с цековкой, с зенковкой и резьбовые отверстия в точках на грани",
+  "Hole: simple, counterbore, countersink and tapped holes at points on a face": "Отверстие: простые, с цековкой, с зенковкой и резьбовые отверстия в точках на грани",
   "Hole type": "Тип отверстия",
   "Simple hole": "Простое отверстие",
   "Counterbore": "Цековка",

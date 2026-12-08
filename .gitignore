@@ -5,3 +5,4 @@ public/samples/
 *.tsbuildinfo
 native/*/target/
 tests/.tmp/
+src-tauri/notices/

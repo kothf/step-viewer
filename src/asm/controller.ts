@@ -3842,7 +3842,7 @@ export class AsmController {
           return;
         }
       }
-      // F2 renames the item selected in the tree, as in the part tree and a CAD app's FeatureManager.
+      // F2 renames the item selected in the tree, as in the part tree and a CAD app's feature tree.
       if (this.doc && e.key === "F2" && !e.ctrlKey && !e.metaKey && !e.altKey && !this.picking && this.selected) {
         const tg = e.target as HTMLElement;
         if (!tg.closest("input, textarea, select, [contenteditable=true], dialog[open]") && (tg === document.body || tg.closest("#asm-tree") || tg === this.host.viewer.renderer.domElement)) {
@@ -4511,7 +4511,7 @@ export class AsmController {
     }
   }
 
-  /** The Mate PropertyManager: selections, standard mates, alignment and value, with a live preview. */
+  /** The Mate property panel: selections, standard mates, alignment and value, with a live preview. */
   private renderMatePanel() {
     const pm = $("#asm-pm"), m = this.mating!;
     pm.hidden = false;

@@ -1,0 +1,23 @@
+[package]
+name = "xt-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "X_B reader for MöbiusCAD: xt-core compiled to WebAssembly, B-rep out as JSON"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Pinned: rebuild with `npm run build:xt` after changing it.
+xt-core = { path = "../xt-core" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

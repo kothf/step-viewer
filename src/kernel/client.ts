@@ -7,7 +7,7 @@ import type { ExportMesh, PartPatch } from "./occ";
 import { applyPatch, probe } from "./patch";
 import { nativePatch, type NativeExact } from "./nativeExact";
 import { nativeExact } from "../nativeImport";
-import type { SwReport } from "./solidworks";
+import type { SwReport } from "./sldFiles";
 import { takeWorker } from "./spare";
 import { cacheGet, cacheKey, cachePut } from "../buildCache";
 
@@ -245,12 +245,12 @@ export class KernelClient {
    * STEP in the worker. Resolves with the STEP (null when no geometry could be
    * read) and what happened.
    */
-  async solidworks(files: { name: string; buffer: ArrayBuffer }[], main: string) {
+  async sldToStep(files: { name: string; buffer: ArrayBuffer }[], main: string) {
     if (this.pending.size) this.stop();
     this.file = null;
     this.lazy = null;
     await this.take();
-    return this.call<{ bytes: Uint8Array | null; report: SwReport }>({ type: "solidworks", files, main }, files.map(f => f.buffer));
+    return this.call<{ bytes: Uint8Array | null; report: SwReport }>({ type: "sld", files, main }, files.map(f => f.buffer));
   }
 
   /** STEP of a PCB board body. Uses the current worker, or starts one. */
