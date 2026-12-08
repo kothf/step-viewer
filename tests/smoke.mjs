@@ -13546,8 +13546,13 @@ try {
     await vp.click("#t-vault");
     await vp.waitForSelector("#v-name");
     await vp.fill("#v-name", "Geometry test");
-    await vp.click('#vault-panel [data-a="new-ws"]');
-    await vp.waitForSelector('#vault-panel [data-a="more"]');
+    // The panel may draw again just as the button is clicked (CI): click again until the vault is open.
+    for (let i = 0; ; i++) {
+      await vp.click('#vault-panel [data-a="new-ws"]').catch(() => {});
+      if (await vp.waitForSelector('#vault-panel [data-a="more"]', { timeout: 8000 }).then(() => true, () => false)) break;
+      const said = await vp.evaluate(() => [document.querySelector("#v-name-err")?.textContent, [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | ")]);
+      if (i === 2) throw new Error(`vault geometry: the new vault did not open (${JSON.stringify(said)})`);
+    }
     // The plate 10 mm thick, then 15 mm: 80 × 50 × 5 mm more material.
     const ids = await vp.evaluate(async ([a, b, asm]) => {
       const p = window.__sv.vault, v = p.vault;
