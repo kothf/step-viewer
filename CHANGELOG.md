@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.880.0] - 2026-12-08
+
+### Fixed
+
+- Thermal studies of a board in a closed case: with radiation on all open surfaces, the faces shut inside the case radiated straight to the room, as if the case were not there. Half of the test board's 10 W left that way, so the case stayed at room temperature and the parts read 10 K too cool. Faces that cannot see out now exchange with the case's inner walls, and only the outside radiates to the room: the case of the test board reads 34 °C in place of 30 °C, its diodes 104 °C in place of 94 °C. The results name the exchange "Inside the case: the parts to its walls".
+- Air inside a closed case solved together with the thermal study: a wall cooler than the air next to it (the case, which the air warms) took almost no heat from the air, so the heat the parts gave the air never reached the case. Such a wall now takes the film from its own temperature difference.
+
 ## [1.879.0] - 2026-12-08
 
 ### Changed
@@ -6099,7 +6106,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.879.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.880.0...HEAD
+[1.880.0]: https://github.com/kothf/step-viewer/compare/v1.879.0...v1.880.0
 [1.879.0]: https://github.com/kothf/step-viewer/compare/v1.878.0...v1.879.0
 [1.878.0]: https://github.com/kothf/step-viewer/compare/v1.877.0...v1.878.0
 [1.877.0]: https://github.com/kothf/step-viewer/compare/v1.876.0...v1.877.0
