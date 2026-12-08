@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.904.0] - 2026-12-08
+
+### Fixed
+
+- Modelled (helical) thread on a long shaft: a thread running up to the end of the cylinder on a shaft with a shoulder showed "Kernel error" with a number and cut nothing; threads longer than about 65 turns cut a wrong groove or emptied the body. The thread now builds along the whole shaft, from the free end or from the shoulder, and stops at the shoulder. A 100 mm M10 thread takes about 20 s to build.
+- A thread started at an edge with a shoulder beside it now runs along the cylinder, away from the shoulder.
+- Springs and other sweeps along a helix of many turns: a 60-turn spring came out with about half its volume and 150 turns failed; a cut sweep along a 60-turn helix took a fraction of its groove. They are now right, and faster (60 turns in about a second).
+
+### Changed
+
+- A feature the geometry kernel fails on no longer shows a number. It says "The geometry kernel could not build this feature. Change its values or the faces and edges it uses, or suppress it."; a thread that cannot be cut says to try a shorter thread or a cosmetic one. Assembly, export, recognition and drawing messages say what failed in words too. The kernel's own text goes to the browser console.
+
 ## [1.903.0] - 2026-12-08
 
 ### Added
@@ -6328,7 +6340,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.903.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.904.0...HEAD
+[1.904.0]: https://github.com/kothf/step-viewer/compare/v1.903.0...v1.904.0
 [1.903.0]: https://github.com/kothf/step-viewer/compare/v1.902.0...v1.903.0
 [1.902.0]: https://github.com/kothf/step-viewer/compare/v1.901.0...v1.902.0
 [1.901.0]: https://github.com/kothf/step-viewer/compare/v1.900.0...v1.901.0
