@@ -840,7 +840,7 @@ export interface RouteEnd {
   local?: { at: V3; dir: V3 };
 }
 /**
- * Route (FRS-mechanisms RT1): a pipe or tube along a 3D sketch path. The path's corners carry sketch fillets with the
+ * Route (FRS-mechanisms RT1, RT2): a pipe, tube or cable along a 3D sketch path. The path's corners carry sketch fillets with the
  * route's bend radius; the body is the hollow section swept along it, one body when bent, straight pieces and elbows
  * as bodies of their own with elbows.
  */

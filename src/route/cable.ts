@@ -73,24 +73,60 @@ export const cableMinBend = (f: Pick<RouteFeature, "size" | "minBend">) => f.min
 /** A clip the cable runs through: the middle of its opening and its axis. */
 export interface Via { at: V3; dir: V3 }
 
+const bez = (p0: V3, p1: V3, p2: V3, p3: V3, u: number): V3 => { const v = 1 - u; return [0, 1, 2].map(j => v * v * v * p0[j] + 3 * v * v * u * p1[j] + 3 * v * u * u * p2[j] + u * u * u * p3[j]) as V3; };
+
+/** The tightest radius of curvature of a cubic piece, sampled. */
+function pieceMinR(p0: V3, p1: V3, p2: V3, p3: V3): number {
+  let r = Infinity;
+  for (let n = 0; n <= 128; n++) {
+    const u = n / 128, v = 1 - u;
+    const d1 = [0, 1, 2].map(j => 3 * (v * v * (p1[j] - p0[j]) + 2 * v * u * (p2[j] - p1[j]) + u * u * (p3[j] - p2[j]))) as V3;
+    const d2 = [0, 1, 2].map(j => 6 * (v * (p2[j] - 2 * p1[j] + p0[j]) + u * (p3[j] - 2 * p2[j] + p1[j]))) as V3;
+    const c = len(cross(d1, d2)), k = len(d1);
+    if (c > 1e-12) r = Math.min(r, (k * k * k) / c);
+  }
+  return r;
+}
+
+/** Lengths tried for a piece's two tangent handles, as shares of its chord. */
+const HANDLES = [0.15, 0.25, 0.35, 0.5, 0.7, 1, 1.4];
+/** Points kept per piece between two of the cable's fixed points. */
+export const CABLE_PIECE = 8;
+
 /**
- * The points the cable's spline runs through: each end, a point straight out of it (when it has a way out), and for
- * every clip a point before, at and after its middle along its axis, turned the way the cable travels.
+ * The points the cable's spline runs through. Between each pair of fixed points (an end, each clip's middle, the other
+ * end) lies one smooth piece that leaves along the first one's direction and arrives along the second one's: straight
+ * out of an end, along a clip's axis turned the way the cable travels. Of the handle lengths tried, the pair with
+ * the gentlest bend wins (longer handles would bend less still, in loops several times the distance). Each piece gives `CABLE_PIECE` points; the fixed points are among them.
  */
-export function cablePoints(a: RouteEnd | Via, b: RouteEnd | Via, vias: Via[], od: number): V3[] {
-  const s = Math.max(3 * od, 3);
-  const pts: V3[] = [a.at];
-  if (len(a.dir) > 1e-9) pts.push(add(a.at, mul(unit(a.dir), s)));
-  vias.forEach((v, i) => {
-    const prev = i ? vias[i - 1].at : a.at, next = i + 1 < vias.length ? vias[i + 1].at : b.at;
-    const z = unit(v.dir), k = dot(z, sub(next, prev)) < 0 ? -s : s;
-    pts.push(add(v.at, mul(z, -k)), v.at, add(v.at, mul(z, k)));
+export function cablePoints(a: RouteEnd | Via, b: RouteEnd | Via, vias: Via[]): V3[] {
+  const keys: V3[] = [a.at];
+  const dirs: V3[] = [a.dir];
+  for (const v of vias) if (len(sub(v.at, keys[keys.length - 1])) > 1e-6) { keys.push(v.at); dirs.push(v.dir); }
+  if (len(sub(b.at, keys[keys.length - 1])) > 1e-6) { keys.push(b.at); dirs.push(b.dir); } else dirs[dirs.length - 1] = b.dir;
+  const last = keys.length - 1;
+  if (last < 1) return keys;
+  const tan = keys.map((_p, i): V3 => {
+    const chord = unit(sub(keys[Math.min(last, i + 1)], keys[Math.max(0, i - 1)]));
+    if (len(dirs[i]) < 1e-9) return chord;
+    const z = unit(dirs[i]);
+    if (i === 0) return z;
+    if (i === last) return mul(z, -1);
+    return dot(z, chord) < 0 ? mul(z, -1) : z;
   });
-  if (len(b.dir) > 1e-9) pts.push(add(b.at, mul(unit(b.dir), s)));
-  pts.push(b.at);
-  const q: V3[] = [];
-  for (const p of pts) if (!q.length || len(sub(p, q[q.length - 1])) > 1e-6) q.push(p);
-  return q;
+  if (last === 1 && len(a.dir) < 1e-9 && len(b.dir) < 1e-9) return keys;
+  const out: V3[] = [keys[0]];
+  for (let i = 0; i < last; i++) {
+    const p0 = keys[i], p3 = keys[i + 1], c = len(sub(p3, p0));
+    let best: [V3, V3] = [p0, p3], r = -1;
+    for (const h1 of HANDLES) for (const h2 of HANDLES) {
+      const p1 = add(p0, mul(tan[i], h1 * c)), p2 = sub(p3, mul(tan[i + 1], h2 * c)), q = pieceMinR(p0, p1, p2, p3);
+      if (q > r + 1e-9) { r = q; best = [p1, p2]; }
+    }
+    for (let n = 1; n < CABLE_PIECE; n++) out.push(bez(p0, best[0], best[1], p3, n / CABLE_PIECE));
+    out.push(p3);
+  }
+  return out;
 }
 
 /** The path sketch: one spline through `pts`, every point fixed (two points = a line). */
@@ -191,7 +227,7 @@ export function cablePart(name: string, f: Omit<RouteFeature, "id" | "type" | "n
 }
 
 /** The path points of a cable route feature as it stands (ends and clips). */
-export const routePoints = (f: RouteFeature): V3[] => cablePoints(f.ends[0], f.ends[1], (f.via ?? []).map(v => ({ at: v.at, dir: v.dir })), f.size.od);
+export const routePoints = (f: RouteFeature): V3[] => cablePoints(f.ends[0], f.ends[1], (f.via ?? []).map(v => ({ at: v.at, dir: v.dir })));
 
 // ---------- clips (FR-RTE-021) ----------
 

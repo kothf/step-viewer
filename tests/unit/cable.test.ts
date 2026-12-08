@@ -36,20 +36,21 @@ test("cables of several diameters give an estimate no smaller than the two thick
 });
 
 test("AT-RT2-1: a cable through two clips passes their centres along their axes", () => {
-  const pts = cablePoints(A, B, [V1, V2], 4), m = cableMetrics(cableSketch("path", "Path1", pts));
+  const pts = cablePoints(A, B, [V1, V2]), m = cableMetrics(cableSketch("path", "Path1", pts));
   assert.equal(m.error, undefined);
   for (const v of [V1, V2]) {
     const k = m.knots.findIndex(p => dist(p, v.at) < 1e-9);
     assert.ok(k > 0, "the clip centre is a point of the spline");
-    // the points before and after it lie on the clip's axis, the cable going on towards the end
-    assert.ok(Math.abs(m.knots[k - 1][1] - v.at[1]) < 1e-9 && Math.abs(m.knots[k + 1][2] - v.at[2]) < 1e-9);
+    // the cable passes it along the clip's axis, going on towards the end
+    const along = [0, 1, 2].map(j => m.knots[k + 1][j] - m.knots[k - 1][j]), l = Math.hypot(...along), ax = Math.hypot(...v.dir);
+    assert.ok(Math.abs(along[0] * v.dir[0] + along[1] * v.dir[1] + along[2] * v.dir[2]) / (l * ax) > 0.9);
     assert.ok(m.knots[k + 1][0] > m.knots[k - 1][0]);
     assert.ok(Math.min(...m.pts.map(p => dist(p, v.at))) < 1e-3);
   }
   assert.ok(dist(m.pts[0], A.at) < 1e-9 && dist(m.pts[m.pts.length - 1], B.at) < 1e-9);
   assert.ok(m.length > dist(A.at, V1.at) + dist(V1.at, V2.at) + dist(V2.at, B.at));
   // a clip met from the other side is passed the other way round
-  const back = cablePoints(B, A, [V2, V1], 4), kb = back.findIndex(p => dist(p, V1.at) < 1e-9);
+  const back = cablePoints(B, A, [V2, V1]), kb = back.findIndex(p => dist(p, V1.at) < 1e-9);
   assert.ok(back[kb + 1][0] < back[kb - 1][0]);
 });
 
