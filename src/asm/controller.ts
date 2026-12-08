@@ -701,7 +701,7 @@ export class AsmController {
           this.drawPicked();
         } catch (err) {
           if (gen !== this.gen || (err as Error).message === STOPPED) return;
-          toast(t("The assembly could not be rebuilt: {err}", { err: (err as Error).message }), true);
+          toast(t("The assembly could not be rebuilt: {err}", { err: t(String((err as Error)?.message ?? err)) }), true);
         }
       } while (this.again);
       $("#asm-busy").hidden = true;
@@ -757,7 +757,7 @@ export class AsmController {
       this.drawOverlay();
     } catch (err) {
       // The panel was closed while the clearance rows were still being worked out (opening a part stops the kernel): nothing failed for the user (exam #95).
-      if (this.interfere === it) toast(t("Interference detection failed: {err}", { err: (err as Error).message }), true);
+      if (this.interfere === it) toast(t("Interference detection failed: {err}", { err: t(String((err as Error)?.message ?? err)) }), true);
     }
     finally { $("#asm-busy").hidden = true; }
     this.renderPanel();
@@ -969,7 +969,7 @@ export class AsmController {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       toast(t("Saved as STEP"), "success");
-    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
+    } catch (err) { toast(t("Export failed: {err}", { err: t(String((err as Error)?.message ?? err)) }), true); }
     finally { $("#asm-busy").hidden = true; }
   }
 
