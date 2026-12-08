@@ -10,6 +10,7 @@
 //
 // Works on a raw emscripten instance (`oc: any`), like occ.ts.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { FEATURE_KERNEL_FAILED, occtText } from "./kernelError";
 import { areaOf, massOf, optimalBox, stateAt } from "./memo";
 import type { V2, SkEnt } from "../model/types";
 import type { FlexFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
@@ -103,6 +104,11 @@ function frameFrom(o: V3, x: V3, n: V3): Frame {
 
 /** Bodies of a part this near to each other are analysed as touching, mm. */
 export const BOND_GAP = 1e-3;
+/** Turns of a modelled thread swept as one piece (a whole thread as one sweep breaks past a few dozen turns). */
+const THREAD_PIECE = 8;
+/** A helix of more turns than HELIX_WHOLE is a wire of edges HELIX_PIECE turns long (up to it: one edge, as files made before 1.904 have it). */
+const HELIX_WHOLE = 32, HELIX_PIECE = 8;
+const THREAD_FAIL = "The thread groove could not be cut into the body. Try a shorter thread, or turn off Modelled (helical) thread to keep a cosmetic one.";
 
 export class Modeller {
   private cache: CacheEntry[] = [];
@@ -3417,57 +3423,119 @@ export class Modeller {
     const c = this.xyz(circ.Location()), a = unit(this.xyz(circ.Axis().Direction())), r = circ.Radius();
     const P = f.pitch ?? 0;
     if (!(P > 1e-6)) throw new FeatureError("E-THR-PITCH", "A modelled thread needs a pitch: pick a standard size.");
-    // Which way the cylinder runs from the edge, and whether it is a hole: probe just inside the material.
+    // Which way the cylinder runs from the edge, and whether it is a hole: probe just inside the material
+    // and just outside it. A shaft has material under its surface and none over it; a hole the other way
+    // round. At a shoulder both sides of the edge hold material under the surface, and only the shaft's
+    // side has none over it.
     const xd = unit(cross(a, Math.abs(a[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
     const inside = (q: V3) => stateAt(oc, prev.shape, q, 1e-7) === "in";
     const probe = (d: V3, rr: number, s: number) => inside(add(add(c, mul(d, s)), mul(xd, rr)));
     const eps = Math.min(P * 0.25, r * 0.05);
     let dir: V3 | null = null, internal = false;
     for (const d of [a, mul(a, -1)] as V3[]) {
-      if (probe(d, r + eps, eps)) { dir = d; internal = true; break; }
-      if (probe(d, r - eps, eps)) { dir = d; internal = false; break; }
+      if (probe(d, r + eps, eps) && !probe(d, r - eps, eps)) { dir = d; internal = true; break; }
+      if (probe(d, r - eps, eps) && !probe(d, r + eps, eps)) { dir = d; internal = false; break; }
     }
     if (!dir) throw new FeatureError("E-THR-EDGE", "A thread needs a round edge of a cylinder.");
     // Length: as set, or as far as the cylinder runs (probed at a quarter pitch).
     const size = this.size(prev.shape);
     let L = f.upToEnd ? 0 : f.length.v;
+    const rr = internal ? r + eps : r - eps, rf = internal ? r - eps : r + eps;
+    // Material in the way at an end (a shoulder, the floor of a blind hole): the groove stops short of it.
+    let farWall = false;
     if (f.upToEnd) {
-      const rr = internal ? r + eps : r - eps;
-      for (let s = eps; s < size * 2; s += P / 4) { if (!probe(dir, rr, s)) break; L = s; }
+      for (let s = eps; s < size * 2; s += P / 4) {
+        if (probe(dir, rf, s)) { farWall = true; break; }
+        if (!probe(dir, rr, s)) break;
+        L = s;
+      }
     }
+    const nearWall = probe(dir, rf, -eps) && probe(dir, rr, -eps);
     if (!(L > P * 0.5)) throw new FeatureError("E-FT-ZERO", "The thread length must be more than half a pitch.");
     // Groove depth: to the other diameter of the thread, else ISO's 0.5413 P (internal) / 0.6134 P (external).
     const other = f.diameter.v / 2;
     const h = internal ? (other > r + 1e-6 && other - r < P ? other - r : 0.5413 * P) : (other < r - 1e-6 && r - other < P ? r - other : 0.6134 * P);
     const over = P * 0.1, t30 = Math.tan(Math.PI / 6);
     const half = Math.min((h + over) * t30, P * 0.45);
-    // Helix on a cylinder of radius r, from one pitch before the end face to the far end.
-    const s0 = -P, turns = (L - s0) / P;
-    const ax3 = new oc.gp_Ax3_3(this.P(add(c, mul(dir, s0))), this.D(dir), this.D(xd));
+    // The helix runs from one pitch before the end face (so the groove runs out cleanly) to the far end; next
+    // to a shoulder it starts or stops half a groove short. One sweep along all of it breaks past a few dozen
+    // turns (OCCT throws, or the cut comes back empty or with a broken groove), so the groove's side faces are
+    // swept along a few turns and copied along the axis: the helix is a straight line on the cylinder, so
+    // each copy starts exactly where the one before ends. A last piece takes what is left, and all are sewn
+    // into one solid with the two end faces.
+    const s0 = nearWall ? half : -P, s1 = farWall ? L - half : L, turns = (s1 - s0) / P;
+    if (!(turns > 0.25)) throw new FeatureError("E-FT-ZERO", "The thread length must be more than half a pitch.");
+    const start = add(c, mul(dir, s0));
+    const ax3 = new oc.gp_Ax3_3(this.P(start), this.D(dir), this.D(xd));
     const surf = new oc.Handle_Geom_Surface_2(new oc.Geom_CylindricalSurface_1(ax3, r));
     const line = new oc.Handle_Geom2d_Curve_2(new oc.Geom2d_Line_3(new oc.gp_Pnt2d_3(0, 0), new oc.gp_Dir2d_4(2 * Math.PI, P)));
-    const len = turns * Math.hypot(2 * Math.PI, P);
-    const helix = new oc.BRepBuilderAPI_MakeEdge_31(line, surf, 0, len).Edge();
-    oc.BRepLib.BuildCurves3d_2(helix);
-    const spine = new oc.BRepBuilderAPI_MakeWire_2(helix).Wire();
-    // The V profile in the plane through the axis at the helix start: wide end beyond the surface, tip at depth h.
-    const o0 = add(add(c, mul(dir, s0)), mul(xd, r));
+    // The V profile in a plane through the axis, `q` turns along the helix: wide end beyond the surface, tip at depth h.
+    const yd = cross(dir, xd);
     const out = internal ? -1 : 1;
-    const pt = (rad: number, ax: number) => this.P(add(add(o0, mul(xd, rad)), mul(dir, ax)));
-    const poly = new oc.BRepBuilderAPI_MakePolygon_1();
-    poly.Add_1(pt(out * over, -half)); poly.Add_1(pt(out * over, half)); poly.Add_1(pt(-out * h, 0));
-    poly.Close();
-    const sweep = new oc.BRepOffsetAPI_MakePipeShell(spine);
-    sweep.SetMode_1(true);
-    sweep.Add_1(poly.Wire(), false, false);
-    sweep.Build(new oc.Message_ProgressRange_1());
-    if (!sweep.IsDone()) throw new FeatureError("E-FT-FAIL", "The thread could not be made.");
-    sweep.MakeSolid();
-    const shape = sweep.Shape();
-    const faces = this.sub(shape, "FACE");
-    const tool: Named = { shape, faces, names: faces.map((_x, k) => `${f.id}:t${k}`) };
-    this.tools.set(f.id, [{ shape, op: "cut" }]);
-    return this.bool("cut", prev, tool, f.id);
+    const profile = (q: number): any => {
+      const an = 2 * Math.PI * q, rd = add(mul(xd, Math.cos(an)), mul(yd, Math.sin(an)));
+      const o = add(add(start, mul(dir, q * P)), mul(rd, r));
+      const pt = (rad: number, ax: number) => this.P(add(add(o, mul(rd, rad)), mul(dir, ax)));
+      const poly = new oc.BRepBuilderAPI_MakePolygon_1();
+      poly.Add_1(pt(out * over, -half)); poly.Add_1(pt(out * over, half)); poly.Add_1(pt(-out * h, 0));
+      poly.Close();
+      return poly.Wire();
+    };
+    /** The groove's three side faces along `k` turns from the helix start (no ends). */
+    const piece = (k: number): any[] => {
+      const helix = new oc.BRepBuilderAPI_MakeEdge_31(line, surf, 0, k * Math.hypot(2 * Math.PI, P)).Edge();
+      oc.BRepLib.BuildCurves3d_2(helix);
+      const sweep = new oc.BRepOffsetAPI_MakePipeShell(new oc.BRepBuilderAPI_MakeWire_2(helix).Wire());
+      sweep.SetMode_1(true);
+      sweep.Add_1(profile(0), false, false);
+      sweep.Build(new oc.Message_ProgressRange_1());
+      if (!sweep.IsDone()) throw new FeatureError("E-THR-FAIL", THREAD_FAIL);
+      return this.sub(sweep.Shape(), "FACE");
+    };
+    const at = (sh: any, j: number) => {
+      if (!j) return sh;
+      const tr = new oc.gp_Trsf_1();
+      tr.SetTranslation_1(new oc.gp_Vec_4(dir[0] * P * j, dir[1] * P * j, dir[2] * P * j));
+      return sh.Moved(new oc.TopLoc_Location_2(tr), false);
+    };
+    // The groove's section in the material (a V of depth h), turned round its centroid, along the length
+    // it runs in the material: a broken cut takes far less (or everything), so it is caught here.
+    const w = 2 * half * (h / (h + over));
+    const turn = 0.5 * w * h * 2 * Math.PI * (internal ? r + h / 3 : r - h / 3);
+    const expect = turn * ((s1 - Math.max(s0, 0)) / P);
+    const before = this.volume(prev.shape);
+    /** The body less the groove made of pieces `K` turns long, sewn into one solid with the two end faces. */
+    const cutWith = (K: number): Named => {
+      const whole = Math.floor(turns / K + 1e-9), rest = turns - whole * K;
+      const one = whole > 0 ? piece(K) : [];
+      const sew = new oc.BRepBuilderAPI_Sewing(1e-4, true, true, true, false);
+      for (let j = 0; j < whole; j++) for (const face of one) sew.Add(at(face, j * K));
+      if (rest > 1e-6) for (const face of piece(rest)) sew.Add(at(face, whole * K));
+      for (const q of [0, turns]) sew.Add(new oc.BRepBuilderAPI_MakeFace_15(profile(q), true).Face());
+      sew.Perform(new oc.Message_ProgressRange_1());
+      const ms = new oc.BRepBuilderAPI_MakeSolid_1();
+      let shells = 0;
+      const SE = oc.TopAbs_ShapeEnum;
+      for (const ex = new oc.TopExp_Explorer_2(sew.SewedShape(), SE.TopAbs_SHELL, SE.TopAbs_SHAPE); ex.More(); ex.Next()) { ms.Add(oc.TopoDS.Shell_1(ex.Current())); shells++; }
+      if (shells !== 1) throw new FeatureError("E-THR-FAIL", THREAD_FAIL);
+      const fx = new oc.ShapeFix_Solid_1();
+      fx.Init(ms.Solid());
+      fx.Perform(new oc.Message_ProgressRange_1());
+      let shape = fx.Solid();
+      if (this.volume(shape) < 0) shape = shape.Reversed();
+      const faces = this.sub(shape, "FACE");
+      const tool: Named = { shape, faces, names: faces.map((_x, k) => `${f.id}:t${k}`) };
+      const res = this.bool("cut", prev, tool, f.id);
+      const removed = before - this.volume(res.shape);
+      if (!(removed > (expect - turn) * 0.8 && removed < expect * 1.3 + turn)) throw new FeatureError("E-THR-FAIL", THREAD_FAIL);
+      this.tools.set(f.id, [{ shape, op: "cut" }]);
+      return res;
+    };
+    // Pieces of 8 turns cut fastest; one turn each is the surest, so it is the second try.
+    try { return cutWith(THREAD_PIECE); } catch (err) {
+      if (turns <= 1) throw err instanceof FeatureError ? err : new FeatureError("E-THR-FAIL", THREAD_FAIL);
+    }
+    try { return cutWith(1); } catch (err) { throw err instanceof FeatureError ? err : new FeatureError("E-THR-FAIL", THREAD_FAIL); }
   }
 
   // ---------- P3: helix, sweep, loft (FRS 9.9) ----------
@@ -3514,9 +3582,17 @@ export class Modeller {
     // Along a cone's generator the parameter is the slant length: z = v·cos(taper).
     const dv = cone ? P / Math.cos(ta) : P;
     const line = new oc.Handle_Geom2d_Curve_2(new oc.Geom2d_Line_3(new oc.gp_Pnt2d_3(0, 0), new oc.gp_Dir2d_4(sg * 2 * Math.PI, dv)));
-    const edge = new oc.BRepBuilderAPI_MakeEdge_31(line, surf, 0, N * Math.hypot(2 * Math.PI, dv)).Edge();
-    oc.BRepLib.BuildCurves3d_2(edge);
-    const wire = new oc.BRepBuilderAPI_MakeWire_2(edge).Wire();
+    // A long helix is several edges: the 3D curve of one long edge is too rough for sweeps (a 60-turn spring
+    // came out with half its volume, 150 turns failed).
+    const per = Math.hypot(2 * Math.PI, dv), nEdges = N > HELIX_WHOLE ? Math.ceil(N / HELIX_PIECE - 1e-9) : 1;
+    const mw = new oc.BRepBuilderAPI_MakeWire_1();
+    for (let k = 0; k < nEdges; k++) {
+      const edge = new oc.BRepBuilderAPI_MakeEdge_31(line, surf, (k * N * per) / nEdges, ((k + 1) * N * per) / nEdges).Edge();
+      oc.BRepLib.BuildCurves3d_2(edge);
+      mw.Add_1(edge);
+    }
+    if (!mw.IsDone()) throw new FeatureError("E-HLX-VALUES", "The helix could not be made with these values.");
+    const wire = mw.Wire();
     const pts: V3[] = [];
     const n = Math.max(16, Math.min(8000, Math.ceil(N * 72)));
     for (let k = 0; k <= n; k++) {
@@ -7236,7 +7312,8 @@ export class Modeller {
         } catch (err) {
           const e = err as Error;
           const coded = e instanceof FeatureError || e instanceof SheetError;
-          status = { id: f.id, ok: false, code: coded ? (e as FeatureError).code : "E-KRN", message: coded ? e.message : `Kernel error: ${e.message ?? e}` };
+          if (!coded) console.warn(`${f.name}: ${typeof err === "number" ? `OpenCASCADE exception ${err} ${occtText(this.oc, err)}` : e?.message ?? err}`);
+          status = { id: f.id, ok: false, code: coded ? (e as FeatureError).code : "E-KRN", message: coded ? e.message : FEATURE_KERNEL_FAILED };
           failed.add(f.id);
           this.fixes = [];
         }
