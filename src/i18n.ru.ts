@@ -4416,6 +4416,7 @@ export const RU: Record<string, string> = {
   "Type a command (Ctrl+K)": "Введите команду (Ctrl+K)",
   "No command matches.": "Нет такой команды.",
   "Finish the current command first.": "Сначала завершите текущую команду.",
+  "Start a part first: File ▸ New part": "Сначала начните деталь: Файл ▸ Новая деталь",
   "Export STEP": "Экспорт STEP",
   // Check sketch for feature (FR-SK-073)
   "Check sketch for feature": "Проверка эскиза для элемента",

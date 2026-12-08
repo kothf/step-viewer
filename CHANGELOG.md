@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.881.0] - 2026-12-08
+## [1.883.0] - 2026-12-08
 
 ### Changed
 
@@ -16,6 +16,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Empty lists in the panel and the explorer say why they are empty: no files yet, no file matching the search (with Clear search) or the filters, or none in this view.
 - History and notifications read as sentences ("Checked in as version 2"), in Russian too. The Workflow dialog shows state names in the UI language and its lists are wide enough for whole names.
 - Row menus measure themselves before they are placed, so a menu opened at the right edge stays on screen.
+
+## [1.881.0] - 2026-12-08
+
+### Added
+
+- Help: the modelling and sketch pages show pictures and short moving demos of the command at work (sketching a rectangle, dragging an extrude, picking fillet edges, placing a hole), and their Try it buttons start the command itself: with nothing open, a new part starts first.
+- Help: sheet metal, weldments and surfaces pages with pictures (base flange with an edge flange and its flat pattern, a frame of structural members and its cut list, a thickened surface) and Try it buttons that start the sketch they need.
+
 ## [1.880.0] - 2026-12-08
 
 ### Fixed
@@ -6117,7 +6125,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.881.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.883.0...HEAD
+[1.883.0]: https://github.com/kothf/step-viewer/compare/v1.881.0...v1.883.0
 [1.881.0]: https://github.com/kothf/step-viewer/compare/v1.880.0...v1.881.0
 [1.880.0]: https://github.com/kothf/step-viewer/compare/v1.879.0...v1.880.0
 [1.879.0]: https://github.com/kothf/step-viewer/compare/v1.878.0...v1.879.0
