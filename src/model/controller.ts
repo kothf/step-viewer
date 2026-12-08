@@ -844,6 +844,8 @@ export class ModelController {
   get dirty() { return !!this.store?.dirty; }
 
   private load(doc: PartDoc, fileName: string, handle: FileSystemFileHandle | null, keep?: DocStore) {
+    // The same part coming in again (saved to the vault, checked in) keeps the side panel tab the user is on.
+    const again = !keep && !!this.store && this.store.doc.id === doc.id && !document.getElementById("t-features")!.hidden;
     this.host.leaveOthers?.();
     this.exitMode(false);
     this.vault = null;
@@ -884,7 +886,7 @@ export class ModelController {
     $("#empty").hidden = true;
     this.host.viewer.emptySize = 50;
     $("#t-features").hidden = false;
-    this.host.selectLeftTab("features");
+    if (!again) this.host.selectLeftTab("features");
     this.host.setMaterial?.(doc.material);
     // The part's units are the display units while it is open (FR-UI-116).
     if (doc.units.length !== units.current) this.host.setUnits?.(doc.units.length);
