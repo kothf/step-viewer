@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.891.0] - 2026-12-08
+## [1.892.0] - 2026-12-08
 
 ### Added
 
@@ -13,6 +13,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Plugin commands can ask values (numbers, lengths, angles, a choice or a tick box) in a small window with ✓ and ✕ before they run. A value outside its limits is refused under its field; the values you used last are offered next time. Scripts read them as `mc.params`.
 - File ▸ Plugins…: turn a plugin off or on, remove it (with Undo in the window) or install another. A newer release of a plugin replaces the older one; an older release asks first.
 - Export as plugin… in the Macros window saves a macro as a one-command plugin file to give to others.
+
+## [1.891.0] - 2026-12-08
+
+### Added
+
+- Static studies of assemblies: a new connection type **Contact** in the Study tab's Connections table. The two components press on each other but do not stick: where the loads pull them apart they open, and a gap up to the gap tolerance closes before they press. After a solve the row says how much of the face touches, with the largest opening and the highest pressure. Checked against CalculiX: a pressed stack within 0.3 %, a 0.05 mm gap within 0.1 %, a bar lifting off a plate within 7 % at the bar's end and 0.3 % on the plate's reaction (verification manual VM-S30 to VM-S33). No friction yet; a modal study takes such a pair as sliding, and a temperature load cannot be used with contact.
 
 ## [1.890.0] - 2026-12-08
 
@@ -6207,7 +6213,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.891.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.892.0...HEAD
+[1.892.0]: https://github.com/kothf/step-viewer/compare/v1.891.0...v1.892.0
 [1.891.0]: https://github.com/kothf/step-viewer/compare/v1.890.0...v1.891.0
 [1.890.0]: https://github.com/kothf/step-viewer/compare/v1.889.0...v1.890.0
 [1.889.0]: https://github.com/kothf/step-viewer/compare/v1.888.0...v1.889.0

@@ -5633,6 +5633,7 @@ export const RU: Record<string, string> = {
   "finding the modes": "поиск форм колебаний",
   "stepping in time": "шаги по времени",
   "reading the results": "чтение результатов",
+  "finding where the parts touch": "поиск мест касания деталей",
   "Add a load first.": "Сначала добавьте нагрузку.",
   "Add a support first, or turn on Inertia relief for a part that nothing holds.": "Сначала добавьте закрепление или включите инерционную разгрузку, если деталь ничем не удерживается.",
   "The supports leave the part free to move ({n} free motions). Add or change the supports.": "Закрепления не удерживают деталь (свободных движений: {n}). Добавьте или измените закрепления.",
@@ -7642,4 +7643,10 @@ export const RU: Record<string, string> = {
   "Saved {file}. Whoever installs it gets a {name} button on the Macros tab.": "Сохранён {file}. У того, кто его установит, появится кнопка {name} на вкладке «Макросы».",
   "Install, turn off or remove plugins: shared commands for the Macros tab": "Установка, отключение и удаление плагинов: общие команды для вкладки «Макросы»",
   "Plugin commands": "Команды плагинов",
+  "{n} touching": "{n} в касании",
+  "Largest opening {o} {u}; highest pressure {p} MPa": "Наибольший зазор {o} {u}; наибольшее давление {p} МПа",
+  "Contact: the two components press on each other but do not stick. Where the loads pull them apart they open; a gap up to the gap tolerance closes before they press. No friction yet, and a modal study takes them as sliding.": "Контакт: два компонента давят друг на друга, но не склеены. Где нагрузки их растягивают, они расходятся; зазор не больше допуска закрывается, прежде чем они начнут давить. Трения пока нет, а модальное исследование считает их скользящими.",
+  "The contact did not settle: some places kept opening and closing. The result is the last try; read it with care.": "Контакт не установился: некоторые места то открывались, то закрывались. Показан последний расчёт; читайте его осторожно.",
+  "Under these loads the components with a Contact connection come apart, and nothing else holds them. Add a support, or set the connection to Bonded.": "Под этими нагрузками компоненты с соединением «Контакт» расходятся, и больше их ничто не держит. Добавьте закрепление или поставьте соединение «Жёсткое».",
+  "A temperature load cannot be used with a Contact connection yet. Set the connection to Bonded or Sliding, or leave the temperature load out.": "Температурную нагрузку пока нельзя совмещать с соединением «Контакт». Поставьте соединение «Жёсткое» или «Скольжение» либо уберите температурную нагрузку.",
 };
