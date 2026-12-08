@@ -1551,6 +1551,8 @@ async function openBuffer(buffer: ArrayBuffer, name: string) {
   const parts = startKernel(src.slice(0), name, token, t0, quality, !!cached);
   const result = cached ?? (token === loadToken ? await importModel(name, buffer, occtBase, quality, key) : null);
   parts(result?.parts ?? null, result?.timing?.nativeJob ?? null);
+  // the desktop self-test (ST-10) asks which reader read the file
+  (window as { __mcLastImport?: object }).__mcLastImport = { name, cached: !!cached, native: typeof result?.timing?.nativeJob === "number" };
   if (!result || token !== loadToken) return;
   Object.assign(timings, result.timing, { worker: performance.now() - t0 });
 

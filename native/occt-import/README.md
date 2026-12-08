@@ -1,7 +1,9 @@
 # mobiuscad-import
 
 `mobiuscad-import` is the file reader of the MöbiusCAD desktop app
-(installed as `/usr/lib/mobiuscad/mobiuscad-import`). It reads STEP, IGES and
+(installed as `/usr/lib/mobiuscad/mobiuscad-import` on Linux, as
+`mobiuscad-import.exe` beside `mobiuscad.exe` on Windows and in
+`MobiusCAD.app/Contents/MacOS` on macOS). It reads STEP, IGES and
 BREP files and writes their meshes and exact face data for the app.
 
 It is a modified version of two LGPL-2.1 libraries, linked statically:

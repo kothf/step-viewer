@@ -45,7 +45,7 @@ A free option that may come later: the SignPath Foundation signs open-source Win
 | Phase | Content | Release |
 | --- | --- | --- |
 | **W1 Builds** | Windows installer and macOS disk image from the Release workflow, attached to the GitHub release beside the `.deb`. The shell made portable: paths, opening links, machine memory, the macOS application and Edit menus, files opened by Finder. Native factorisation and native flow solver and grid in both (pure Rust). A self-test of the installed app on all three systems in CI. The STEP reader stays WebAssembly there for now (the app already falls back when the native reader is missing). | one release |
-| **W2 Native reader** | `mobiuscad-import` (OCCT 7.6.1 + occt-import-js 0.0.23 with our patch) built with MSVC on Windows and for both macOS CPUs, cached between runs like Linux, shipped inside the installer and the app bundle. | one release |
+| **W2 Native reader** | `mobiuscad-import` (OCCT 7.6.1 + occt-import-js 0.0.23 with our patch) cross-built for Windows on Linux with MinGW-w64 and linked statically (no runtime DLLs), built on macOS for both CPUs in one file and signed ad hoc, cached between runs like Linux, shipped inside the installer and the app bundle as a Tauri sidecar (`bundle.externalBin`). | one release |
 | **W3 Getting it** | A "Desktop app" page in Help with the three downloads, what each system shows (section 2) and how to update. The app checks the latest release once a day when online and offers the download in the status bar (never downloads by itself; nothing when offline). | one release |
 | **W4 Fit** | Shortcut labels as each system writes them (⌘ on macOS), files associated per system (Windows registry entries from the installer, macOS document types), open recent in the dock / jump list if cheap. | one release |
 
@@ -114,19 +114,20 @@ The shell takes `--self-test <out.json> [file]`. It opens the window as usual; t
 | ST-7 flow | `flowBench` laminar pipe, 60 iterations, native and page | both finish; last residuals equal bit for bit |
 | ST-8 file | the file named on the command line opens | the shown document's name equals the file's |
 | ST-9 time | from launch to ST-1 | ≤ 10 s |
+| ST-10 reader (W2) | the file of ST-8 was read by the app's own reader (`/native/info` says `import`, the import worker's result carries the reader's job) | read natively, or answered from the disk cache |
 
 ## 8. Acceptance tests
 
 | ID | Test | Pass |
 | --- | --- | --- |
 | AT-DWM-1 | Release run on main | `.exe`, `.dmg` and `.deb` attached to the release; sizes within NFR-DWM-001 |
-| AT-DWM-2 | Windows job: install silently, self-test with the warm-up STEP file `src/worker/warmup.step` | ST-1…ST-9 pass |
-| AT-DWM-3 | macOS job: mount, copy the app, self-test on Apple silicon | ST-1…ST-9 pass |
+| AT-DWM-2 | Windows job: install silently, self-test with the warm-up STEP file `src/worker/warmup.step` | ST-1…ST-10 pass |
+| AT-DWM-3 | macOS job: mount, copy the app, self-test on Apple silicon | ST-1…ST-10 pass |
 | AT-DWM-4 | macOS: the same self-test run on the x86_64 half (`arch -x86_64`, Rosetta on the runner) | ST-1…ST-8 pass |
-| AT-DWM-5 | Linux job runs the same self-test on the installed `.deb` | ST-1…ST-9 pass |
+| AT-DWM-5 | Linux job runs the same self-test on the installed `.deb` | ST-1…ST-10 pass |
 | AT-DWM-6 | `cargo test` of `src-tauri/chol` on all three systems | passes |
 | AT-DWM-7 | `bench/flownative.bench.ts` and `bench/flowmesh.bench.ts` against the native binaries on Windows and macOS | bit for bit, as on Linux |
-| AT-DWM-8 (W2) | native reader on Windows/macOS reads `src/worker/warmup.step`; self-test opens a STEP with it | reader prints done; ST-8 with `reader: native` |
+| AT-DWM-8 (W2) | native reader on Windows/macOS reads `src/worker/warmup.step`; self-test opens a STEP with it | reader writes its result; ST-10 passes (the launch file was read by the app's own reader) |
 | AT-DWM-9 (W3) | Help topic in EN/RU; version notice with a release newer than the app (test hook) | notice shown with the link; nothing offline |
 | Hands-on | On a real Windows 11 and macOS machine when one is at hand: install from the release page, first-open steps of section 2, open a STEP by double-click, save a part, run a thermal study | works as on Linux |
 
@@ -145,6 +146,6 @@ CI runners cannot show what a person sees on first open of a downloaded unsigned
 | Risk | What we do |
 | --- | --- |
 | WKWebView or WebView2 does not give `SharedArrayBuffer` on a `127.0.0.1` origin | ST-2 fails in CI before release; analyses then run on one thread there (the page already handles that) and we say so. |
-| OCCT does not build with MSVC with the Linux flags (W2) | W2 builds it with the flags each compiler needs; if it fails, W1 stays (WebAssembly reader). |
+| OCCT does not build with MinGW or Apple clang with the Linux flags (W2) | W2 builds it with the flags each compiler needs; if it fails, W1 stays (WebAssembly reader). |
 | macOS runner minutes or cache size | Public repository: hosted runners are free; caches are kept per OCCT version and evicted ones rebuild. |
 | A user cannot get past the unsigned-app warning | Section 2's steps in Help and on the release; D-2. |
