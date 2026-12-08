@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A part file that could not be inserted said only "could not be read"; the message now names the file.
 - Deleting a component with mates did not say its mates go too; the question now does.
 - The Undo tip said "Change Part1<1>" for fixing, hiding, suppressing, colouring, renaming and the like; it now names the change ("Fix Part1<1>", "Rename Part1<1> to Shaft pin").
+- A click on a round edge of a component (the rim of a pin) in the Mate panel picked the cylinder face when it landed on the circle's seam point; a whole circle is now always taken as the edge.
 - A mate that repeated one already holding the component (a second coincident of the same two faces) was added silently. It is now refused with a message that names the component.
 
 ## [1.877.0] - 2026-12-08

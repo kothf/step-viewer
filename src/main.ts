@@ -295,7 +295,8 @@ const asm = new AsmController({
     const e = s.edge, part = s.part;
     const px = (p: [number, number, number]) => { const w = viewer.toWorld(part, p).project(viewer.camera); return Math.hypot(r.left + ((w.x + 1) / 2) * r.width - x, r.top + ((1 - w.y) / 2) * r.height - y); };
     const d0 = px(e.start), d1 = e.closed ? Infinity : px(e.end);
-    if (s.kind === "vertex" || Math.min(d0, d1) <= 7) return { idx, edge, end: d0 <= d1 ? 0 : 1 };
+    // A closed edge (a whole circle) has only its seam point there, which no mate can use: the edge is meant.
+    if (!e.closed && (s.kind === "vertex" || Math.min(d0, d1) <= 7)) return { idx, edge, end: d0 <= d1 ? 0 : 1 };
     return { idx, edge };
   },
   facesAt: (x, y) => {
