@@ -6,7 +6,7 @@ import { PointGrid } from "../thermal/nearest";
 import { gradient, type PlotPre } from "./solve";
 
 /** The fields of a finished solve on their grid (SI units). */
-export interface FlowSolution { mesh: FlowMesh; /** Turbulent viscosity and turbulence energy, when the flow is turbulent. */ mut?: Float64Array; k?: Float64Array; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Temperature per cell (heat in the flow). */ t?: Float64Array; /** Per cell, at its wall: heat into the fluid W/m² and the wall's temperature °C (NaN = none), and the inlet temperature: for films (FR-FCPL-001). */ wq?: Float64Array; wt?: Float64Array; t0?: number; /** The model was turned to solve it (a wind tunnel at an angle): solver point = c + r · (model point − c), r row-major 3 × 3, c in m. Every sample here takes and gives model axes. */ turn?: FlowTurn; /** Gradients and limits made by the desktop app (a grid it holds: no faces here). */ plots?: PlotPre; /** A run stepped in time: the flow at these times, s (Float32 per cell). */ frames?: { t: number[]; u: Float32Array[]; v: Float32Array[]; w: Float32Array[]; p: Float32Array[] } }
+export interface FlowSolution { mesh: FlowMesh; /** Turbulent viscosity and turbulence energy, when the flow is turbulent. */ mut?: Float64Array; k?: Float64Array; u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; /** Viscosity, Pa·s, and the viscosity that gives each cut cell's wall its shear (turbulent flow): for the wall shear plot. */ mu?: number; muW?: Float64Array; /** Density, kg/m³: for y⁺. */ rho?: number; /** Per cell, the boundary layer at its wall under free transition (transition.ts `BL_…`: 0 turbulent, 1 laminar, 2 separated laminar, 3 where it turns). */ bl?: Uint8Array; /** Temperature per cell (heat in the flow). */ t?: Float64Array; /** Per cell, at its wall: heat into the fluid W/m² and the wall's temperature °C (NaN = none), and the inlet temperature: for films (FR-FCPL-001). */ wq?: Float64Array; wt?: Float64Array; t0?: number; /** The model was turned to solve it (a wind tunnel at an angle): solver point = c + r · (model point − c), r row-major 3 × 3, c in m. Every sample here takes and gives model axes. */ turn?: FlowTurn; /** Gradients and limits made by the desktop app (a grid it holds: no faces here). */ plots?: PlotPre; /** A run stepped in time: the flow at these times, s (Float32 per cell). */ frames?: { t: number[]; u: Float32Array[]; v: Float32Array[]; w: Float32Array[]; p: Float32Array[] } }
 
 /** A turn from model axes into the solver's (a rotation about `c`). */
 export interface FlowTurn { r: readonly number[]; c: readonly number[] }
@@ -222,7 +222,7 @@ export function streamlines(f: FlowField, seeds: ArrayLike<number>, opt: { cfl?:
 }
 
 /** Pressure and wall shear on a model's surface (FR-FRES-012). */
-export interface SurfaceValues { /** Pa per point; NaN where no fluid lies off the point. */ p: Float32Array; /** Wall shear stress, Pa. */ tau: Float32Array; pmin: number; pmax: number; tmax: number; /** y⁺ of the wall cell at each point (its distance from the wall in wall units), and the highest. */ yp: Float32Array; ypmax: number; /** Points that got a value. */ n: number }
+export interface SurfaceValues { /** Pa per point; NaN where no fluid lies off the point. */ p: Float32Array; /** Wall shear stress, Pa. */ tau: Float32Array; pmin: number; pmax: number; tmax: number; /** y⁺ of the wall cell at each point (its distance from the wall in wall units), and the highest. */ yp: Float32Array; /** Laminar share of the boundary layer at each point, 0 to 1 (free transition; absent otherwise). */ bl?: Float32Array; ypmax: number; /** Points that got a value. */ n: number }
 
 /**
  * Samples the wall pressure and the wall shear at points of the model's surface (`pos`, metres; `nrm` = unit normals
@@ -232,7 +232,7 @@ export interface SurfaceValues { /** Pa per point; NaN where no fluid lies off t
  * reads its mirror image; without it (internal flow, loads on the part) such a point gets no value.
  */
 export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLike<number>, mirror = true): SurfaceValues {
-  const m = f.mesh, n = Math.floor(pos.length / 3), p = new Float32Array(n).fill(NaN), tau = new Float32Array(n).fill(NaN), yp = new Float32Array(n).fill(NaN), mu = f.mu ?? 0, rho = f.rho ?? 0;
+  const m = f.mesh, n = Math.floor(pos.length / 3), p = new Float32Array(n).fill(NaN), tau = new Float32Array(n).fill(NaN), yp = new Float32Array(n).fill(NaN), mu = f.mu ?? 0, rho = f.rho ?? 0, bl = f.bl ? new Float32Array(n).fill(NaN) : undefined, lamAt = (j: number) => (f.bl![j] === 1 || f.bl![j] === 2 ? 1 : 0);
   let hmin = Infinity;
   for (let i = 0; i < 3 * m.nc; i++) if (m.cs[i] < hmin) hmin = m.cs[i];
   const steps = [0.05, 0.35, 0.8, 1.5, 2.5, 4], x = [0, 0, 0], nn = [0, 0, 0], o = [0, 0, 0, 0];
@@ -267,16 +267,16 @@ export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLi
     let pv: number, t: number, y: number;
     if (m.wallA[c] > 0) {
       // a cell with a wall: its wall's values blended with the neighbouring walls' by distance, so the colours do not step from cell to cell
-      let sw = 0, sp = 0, st = 0, sy = 0;
+      let sw = 0, sp = 0, st = 0, sy = 0, sb = 0;
       const add = (j: number) => {
         if (!(m.wallA[j] > 0)) return;
         ensure(j);
         const dx = wx[3 * j] - x[0], dy = wx[3 * j + 1] - x[1], dz = wx[3 * j + 2] - x[2], e = 0.35 * m.cs[3 * j], wgt = 1 / (dx * dx + dy * dy + dz * dz + e * e);
-        sw += wgt; sp += wgt * wp[j]; st += wgt * wt[j]; sy += wgt * wy[j];
+        sw += wgt; sp += wgt * wp[j]; st += wgt * wt[j]; sy += wgt * wy[j]; if (bl) sb += wgt * lamAt(j);
       };
       add(c);
       for (let q = m.ptr[c]; q < m.ptr[c + 1]; q++) add(m.adj[q]);
-      pv = sp / sw; t = st / sw; y = sy / sw;
+      pv = sp / sw; t = st / sw; y = sy / sw; if (bl) bl[i] = sb / sw;
     } else {
       at(f, c, x[0], x[1], x[2], o);
       pv = o[3];
@@ -293,7 +293,7 @@ export function surfaceValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLi
     if (t > tmax) tmax = t;
   }
   if (!(pmin <= pmax)) pmin = pmax = 0;
-  return { p, tau, yp, pmin, pmax, tmax, ypmax, n: got };
+  return { p, tau, yp, ...(bl ? { bl } : {}), pmin, pmax, tmax, ypmax, n: got };
 }
 
 /** Film coefficients and air temperatures at points of a model's surface (`filmValues`). */
