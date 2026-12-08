@@ -3855,7 +3855,7 @@ function renderSections() {
       <div class="ctl angles"><span class="lbl">Az</span><input type="number" data-k="az" step="1" value="${ang.az.toFixed(2)}" title="Normal azimuth from +X about Z (°)">
       <span class="lbl">El</span><input type="number" data-k="el" step="1" value="${ang.el.toFixed(2)}" title="Normal elevation from the XY plane (°)"></div>
       <div class="stat" data-k="stat"></div>
-      <div class="ctl"><span class="lbl">${t("Cut profile")}</span><button class="btn tiny" data-a="dxf" title="${t("Save the cut curves as a 2D DXF drawing (mm) for CAD, laser or waterjet")}">DXF</button><button class="btn tiny" data-a="svg" title="${t("Save the cut curves as SVG at 1:1 (mm)")}">SVG</button></div>`;
+      <div class="ctl"><span class="lbl">${t("Cut profile")}</span><button class="btn tiny" data-a="dxf" title="${t("Save the cut curves as a 2D DXF drawing (mm) for CAD, laser or waterjet")}">DXF</button><button class="btn tiny" data-a="dwg" title="${t("Save the cut curves as a 2D DWG drawing (mm) for CAD")}">DWG</button><button class="btn tiny" data-a="svg" title="${t("Save the cut curves as SVG at 1:1 (mm)")}">SVG</button></div>`;
     const q = <T extends HTMLElement>(sel: string) => el.querySelector(sel) as T;
     const chk = q<HTMLInputElement>('input[type="checkbox"]'), range = q<HTMLInputElement>('[data-k="range"]'), num = q<HTMLInputElement>('[data-k="off"]');
     const step = q<HTMLInputElement>('[data-k="step"]'), az = q<HTMLInputElement>('[data-k="az"]'), elv = q<HTMLInputElement>('[data-k="el"]');
@@ -3876,8 +3876,9 @@ function renderSections() {
     q('[data-a="rot"]').addEventListener("click", () => { section.setGizmo(sp, "rotate"); renderSections(); });
     q('[data-a="flip"]').addEventListener("click", () => section.flip(sp));
     q('[data-a="del"]').addEventListener("click", () => { section.remove(sp); renderSections(); });
-    q('[data-a="dxf"]').addEventListener("click", () => saveProfile(sp, "dxf"));
-    q('[data-a="svg"]').addEventListener("click", () => saveProfile(sp, "svg"));
+    q('[data-a="dxf"]').addEventListener("click", () => void saveProfile(sp, "dxf"));
+    q('[data-a="dwg"]').addEventListener("click", () => void saveProfile(sp, "dwg"));
+    q('[data-a="svg"]').addEventListener("click", () => void saveProfile(sp, "svg"));
     host.appendChild(el);
   }
   updateSectionReadouts();
@@ -3885,13 +3886,18 @@ function renderSections() {
 }
 
 /** The plane's cut curves as a 2D drawing file. */
-function saveProfile(sp: SectionPlane, kind: "dxf" | "svg") {
+async function saveProfile(sp: SectionPlane, kind: "dxf" | "dwg" | "svg") {
   if (sp.result === null) section.updateProfiles();
   const d = sp.enabled ? profileDrawing(viewer, sp) : null;
   if (!d) { toast(t("This plane does not cut the model"), true); return; }
   const title = `${state.fileName} · ${sp.label} @ ${sp.offset.toFixed(3)} mm`;
   const name = `${baseName()}-section-${sp.label.toLowerCase()}`;
-  if (kind === "dxf") download(new Blob([toDxf(d, title)], { type: "image/vnd.dxf" }), `${name}.dxf`);
+  if (kind === "dwg") {
+    try {
+      const { entitiesDwg } = await import("./drawing/dwg");
+      download(new Blob([entitiesDwg(d.entities, d.min, d.max) as BlobPart], { type: "application/acad" }), `${name}.dwg`);
+    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return; }
+  } else if (kind === "dxf") download(new Blob([toDxf(d, title)], { type: "image/vnd.dxf" }), `${name}.dxf`);
   else download(new Blob([toSvg(d, title)], { type: "image/svg+xml" }), `${name}.svg`);
   toast(t("Saved {n} curves", { n: d.entities.length }));
 }

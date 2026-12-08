@@ -1484,6 +1484,9 @@ try {
     const [svg] = await Promise.all([page.waitForEvent("download"), page.$eval('#sec-list [data-a="svg"]', el => el.click())]);
     const sv = await readFile(await svg.path(), "utf8");
     check(/<svg[^>]+width="10\.\d+mm"/.test(sv) && (sv.match(/<line /g) || []).length === 4, "section SVG: 4 lines at 1:1 in millimetres");
+    const [sdw] = await Promise.all([page.waitForEvent("download"), page.$eval('#sec-list [data-a="dwg"]', el => el.click())]);
+    const sdb = await readFile(await sdw.path());
+    check(/\.dwg$/.test(sdw.suggestedFilename()) && sdb.subarray(0, 6).toString("latin1") === "AC1015" && sdb.length > 3000, `section DWG: an AC1015 file (${sdw.suggestedFilename()}, ${sdb.length} bytes)`);
     await open("cax-if/as1-oc-214.stp");
     const circ = await page.evaluate(async () => {
       const { section, viewer } = window.__sv;
@@ -6612,6 +6615,12 @@ try {
     const dwgB = await readFile(await dl3.path());
     check(dwgB.subarray(0, 6).toString("latin1") === "AC1015" && dwgB.length > 4000 && /\.dwg$/.test(dl3.suggestedFilename()),
       `drawing: DWG export (AC1015, ${dwgB.length} bytes, ${dl3.suggestedFilename()})`);
+    // DWG of every sheet (DW2, FR-DWG-012): one file with a layout per sheet, so larger than the one sheet's.
+    await dp.click('#drw [data-a="export"]');
+    const [dl4] = await Promise.all([dp.waitForEvent("download"), dp.click('#drw [data-x="dwgall"]')]);
+    const dwgA = await readFile(await dl4.path());
+    check(dwgA.subarray(0, 6).toString("latin1") === "AC1015" && dwgA.length > dwgB.length && /\.dwg$/.test(dl4.suggestedFilename()) && dl4.suggestedFilename() !== dl3.suggestedFilename(),
+      `drawing: DWG of all sheets (AC1015, ${dwgA.length} bytes, ${dl4.suggestedFilename()})`);
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const ru = await dp.evaluate(() => ({ t: window.__sv.drw.prims().filter(x => x.t === "t").map(x => x.s), tb: document.querySelector('#drw [data-a="section"]').textContent }));
@@ -14685,6 +14694,12 @@ try {
     check(/Flat-Pattern1$/.test(flat.names) && Math.abs(flat.bb[0] - T) < 1e-3 && Math.abs(flat.bb[1] - flatLen) < 1e-3 && Math.abs(flat.v - T * 100 * flatLen) / (T * 100 * flatLen) < 1e-6
       && dl.suggestedFilename().endsWith("-flat.dxf") && /AC1009/.test(dxf) && (dxf.match(/\nLINE\n/g) ?? []).length === 5 && /BEND_UP/.test(dxf),
       `sheet metal: Flatten shows the flat pattern (K-factor bend allowance) and exports it as DXF with the bend line (${JSON.stringify({ flat, flatLen, file: dl.suggestedFilename(), lines: (dxf.match(/\nLINE\n/g) ?? []).length })})`);
+    {
+      const [dw] = await Promise.all([mp.waitForEvent("download"), smMenu("Flat pattern DWG")]);
+      const b = (await import("node:fs")).readFileSync(await dw.path());
+      check(dw.suggestedFilename().endsWith("-flat.dwg") && b.subarray(0, 6).toString("latin1") === "AC1015" && b.length > 3000,
+        `sheet metal: the flat pattern as DWG (${dw.suggestedFilename()}, ${b.length} bytes)`);
+    }
     // Fold back, and the Base Flange panel in Russian.
     await smMenu("Flatten");
     const folded = await mp.evaluate(() => window.__sv.model.last().props?.volume ?? 0);

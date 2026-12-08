@@ -69,4 +69,40 @@ if os.path.exists(dxf):
     errs = b.audit().errors
     print("audit of the DXF made from the DWG:", len(errs), "errors")
     bad += len(errs) > 0
+
+# DW2: every sheet as a layout (multi.dwg against multi.<n>.dxf), and a flat drawing on its own layers (flat.dwg).
+multi = os.path.join(folder, "multi.dwg")
+if os.path.exists(multi):
+    back = os.path.join(folder, "multi.back.dxf")
+    subprocess.run([tool("dwg2dxf"), "-y", "-o", back, multi], capture_output=True)
+    b = load(back)
+    lays = sorted((l for l in b.layouts if l.name != "Model"), key=lambda l: l.dxf.taborder)
+    print("layouts:", ", ".join(dec(l.name) for l in lays))
+    k = 1
+    while os.path.exists(os.path.join(folder, f"multi.{k}.dxf")):
+        A = sorted(repr(key(e)) for e in load(os.path.join(folder, f"multi.{k}.dxf")).modelspace())
+        B = sorted(repr(key(e)) for e in lays[k - 1]) if k <= len(lays) else []
+        print(f"  layout {k} ({dec(lays[k - 1].name) if k <= len(lays) else 'missing'}): {len(A)} in the DXF, {len(B)} in the layout, {'equal' if A == B else 'DIFFERENT'}")
+        bad += A != B
+        k += 1
+    names = [dec(l.name) for l in lays]
+    uniq = len(set(n.lower() for n in names)) == len(names) and "model" not in [n.lower() for n in names]
+    print("layout names differ from each other and from Model:", "yes" if uniq else "NO")
+    bad += not uniq
+    errs = b.audit().errors
+    print("audit:", len(errs), "errors")
+    bad += len(errs) > 0
+flat = os.path.join(folder, "flat.dwg")
+if os.path.exists(flat):
+    back = os.path.join(folder, "flat.back.dxf")
+    subprocess.run([tool("dwg2dxf"), "-y", "-o", back, flat], capture_output=True)
+    b = load(back)
+    kinds = {}
+    for e in b.modelspace():
+        kinds[(e.dxftype(), e.dxf.layer)] = kinds.get((e.dxftype(), e.dxf.layer), 0) + 1
+    print("flat drawing:", ", ".join(f"{n} {t} on {l}" for (t, l), n in sorted(kinds.items())))
+    arcs = [e for e in b.modelspace() if e.dxftype() == "ARC"]
+    ok = len(arcs) >= 1 and all(0 <= e.dxf.start_angle < 360 and 0 <= e.dxf.end_angle < 360 for e in arcs) and len(b.audit().errors) == 0
+    print("arcs within one turn, audit clean:", "yes" if ok else "NO")
+    bad += not ok
 sys.exit(1 if bad else 0)
