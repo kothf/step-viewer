@@ -3,7 +3,7 @@
 // the DXF 2000 export through an independent reader is the offline check bench/dwgcheck.py.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dwgCrc, sheetDwg } from "../../src/drawing/dwg";
+import { dwgCrc, entitiesDwg, layoutNames, sheetDwg, sheetsDwg } from "../../src/drawing/dwg";
 import { samplePrims } from "./dwgLib";
 
 const DATE = new Date(2026, 11, 8, 12, 0, 0);
@@ -150,4 +150,64 @@ test("the same sheet and date give the same bytes; images and shaded fills are l
   assert.deepEqual(a, b);
   const more = [...P, { t: "i", x: 0, y: 0, w: 10, h: 10, src: "data:image/png;base64,AA==", layer: "FORMAT" } as const, { t: "p", p: [0, 0, 5, 0, 0, 5], pen: "thin", layer: "SHADE", closed: true, fill: true, gray: 0.5 } as const];
   assert.equal(read(sheetDwg(more, 420, 297, { date: DATE })).objs.length, read(a).objs.length);
+});
+
+test("AT-DW2-1 three sheets in one file: a layout per sheet, each sheet's entities in its own paper space", () => {
+  const P = samplePrims(), Q = samplePrims(5).slice(3);
+  const one = read(sheetDwg(P, 420, 297, { date: DATE })).objs;
+  const f = sheetsDwg([{ name: "Sheet1", prims: P, W: 420, H: 297 }, { name: "Лист 2", prims: Q, W: 297, H: 210 }, { name: "Empty", prims: [], W: 210, H: 297 }], 1, { date: DATE });
+  const { objs } = read(f);
+  assert.equal(count(objs, 502), 4, "model and three sheet layouts");
+  assert.equal(count(objs, 49), count(one, 49) + 2, "two more paper space blocks than one sheet has");
+  assert.equal(count(objs, 4), count(objs, 49));
+  assert.equal(count(objs, 5), count(objs, 49));
+  const recs = new Set(objs.filter(o => o.type === 49).map(o => o.handle));
+  const lines = objs.filter(o => o.type === 19).map(o => {
+    const e = entityHead(o), r = o.r;
+    r.bit();
+    const x1 = r.rd(), x2 = r.dd(x1), y1 = r.rd(), y2 = r.dd(y1);
+    r.bit(); r.bit();
+    const owner = e.mode === 0 ? r.h() : null;
+    return { mode: e.mode, owner, p: [x1, y1, x2, y2] };
+  });
+  const coords = (ps: typeof P) => ps.filter(p => p.t === "l").map(p => (p as { p: number[] }).p);
+  const of = (mode: number) => lines.filter(l => l.mode === mode).map(l => l.p);
+  assert.deepEqual(of(2), coords(Q), "model space holds the sheet that was on screen");
+  assert.deepEqual(of(1), coords(P), "the first sheet in the first paper space");
+  assert.deepEqual(of(0), coords(Q), "the second sheet in a paper space of its own");
+  const owners = new Set(lines.filter(l => l.mode === 0).map(l => l.owner!.v));
+  assert.equal(owners.size, 1);
+  for (const l of lines.filter(x => x.mode === 0)) assert.equal(l.owner!.code, 4, "a soft pointer to the block that owns it");
+  assert.ok(recs.has([...owners][0]), "the owner is a block of the file");
+  assert.deepEqual(sheetsDwg([{ name: "A", prims: P, W: 420, H: 297 }], 0, { date: DATE }).length > 0, true);
+});
+
+test("AT-DW2-2 layout names: valid, different from each other and from Model", () => {
+  assert.deepEqual(layoutNames(["Sheet1", "Sheet1", "Model", "a/b:c", "", "sheet1"]), ["Sheet1", "Sheet1 (2)", "Model (2)", "a_b_c", "Sheet", "sheet1 (3)"]);
+  assert.deepEqual(layoutNames(["Лист 2"]), ["\\U+041B\\U+0438\\U+0441\\U+0442 2"]);
+});
+
+test("AT-DW2-3 a flat drawing: its own layers, arcs stay arcs, the same bytes for the same input", () => {
+  const ents = [
+    { kind: "line" as const, a: [0, 0] as [number, number], b: [40, 0] as [number, number], layer: "OUTLINE" },
+    { kind: "arc" as const, c: [40, 10] as [number, number], r: 10, a0: -Math.PI / 2, a1: Math.PI / 2, layer: "OUTLINE" },
+    { kind: "arc" as const, c: [0, 0] as [number, number], r: 3, a0: 0, a1: 2 * Math.PI, layer: "OUTLINE" },
+    { kind: "circle" as const, c: [10, 10] as [number, number], r: 4, layer: "OUTLINE" },
+    { kind: "poly" as const, pts: [[0, 0], [0, 20], [40, 20]] as [number, number][], closed: false, layer: "BEND_UP" },
+  ];
+  const f = entitiesDwg(ents, [0, 0], [50, 20], { date: DATE });
+  const { objs } = read(f);
+  assert.equal(count(objs, 51), 3, "layer 0 and the drawing's two");
+  assert.equal(count(objs, 19), 1);
+  assert.equal(count(objs, 17), 2, "an arc given as an arc is never turned into a circle");
+  assert.equal(count(objs, 18), 1);
+  assert.equal(count(objs, 77), 1);
+  const arc = objs.filter(o => o.type === 17)[0];
+  entityHead(arc);
+  const r = arc.r, bd3 = () => [r.bd(), r.bd(), r.bd()];
+  bd3(); r.bd(); r.bit(); r.bit();
+  const a0 = r.bd();
+  assert.ok(Math.abs(a0 - 1.5 * Math.PI) < 1e-12, "angles are stored within one turn from 0");
+  assert.deepEqual(entitiesDwg(ents, [0, 0], [50, 20], { date: DATE }), f);
+  assert.ok(read(entitiesDwg([], [0, 0], [0, 0], { date: DATE })).objs.length > 30, "an empty drawing is still a file");
 });

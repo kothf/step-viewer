@@ -1,6 +1,7 @@
 // Assemblies in the kernel worker (FRS 10, FR-ARC-016): each distinct part is evaluated once by its
 // own Modeller (which keeps its feature cache) and meshed once; components place it by a location
 // (shared geometry, no copy) and the mesh by transforming its vertices.
+import { errorText } from "./kernelError";
 import { Modeller, type ModelMesh, type Named } from "./model";
 import type { AsmComponentStatus, AsmDoc, AsmFeature, Tf } from "../asm/types";
 import type { BodyProps, V3 } from "../model/types";
@@ -29,7 +30,7 @@ export class Assembler {
       const bad = r.statuses.find(x => !x.ok && x.code !== "suppressed");
       s.body = r.body;
       if (!r.body) s.error = bad?.message ?? "The part has no body.";
-    } catch (err) { s.error = (err as Error).message; }
+    } catch (err) { s.error = errorText(this.oc, err); }
     this.sources.set(key, s);
     return s;
   }
@@ -169,7 +170,7 @@ export class Assembler {
           p.body = body;
           st.cut.push(p.id);
           cutIds.add(p.id);
-        } catch (err) { st.ok = false; st.message = (err as Error).message; }
+        } catch (err) { st.ok = false; st.message = errorText(this.oc, err); }
       }
       if (st.ok && !st.cut.length) { st.ok = false; st.message = "The feature does not cut any component."; }
     }

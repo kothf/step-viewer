@@ -5,18 +5,84 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.902.0] - 2026-12-08
+## [1.908.0] - 2026-12-08
 
 ### Added
 
 - Help for macros: in the Macros window, typing a dot after `part`, `mc`, a sketch or any other macro value lists what can follow it (Ctrl+Space lists it anywhere), with a line under the editor that shows what the command takes and which value you are typing. Arrow keys move in the list, Enter or Tab puts the command in, Esc closes the list.
 - Nine more examples in the Macros window (16 in all): a bracket with fillets and chamfers, a washer and a V-belt pulley from revolves, a hex nut, slots and an open-profile tab, a standoff on an offset plane, editing an existing part (change a dimension, suppress, roll back, remove), working from the selection, and a shaft from macro values. Each example says in the console what it made.
-- Help topic Macros and scripting (the How macros work link in the Macros window opens it): writing, running and recording macros, buttons, plugins, running on many files, and what a macro cannot do.
+- The Macros help page says how to get suggestions while typing, and the How macros work link in the Macros window opens it.
 - The macro API reference (docs/scripting-api.md) lists every command with an example, and Download type declarations in the Macros window saves `mc.d.ts` for completion in other code editors. A test checks that the reference names exactly the commands the app has and that every example in it runs.
 
 ### Changed
 
 - Macros: `part.cut(sketch, options)` without a depth or an end cuts through all, as `part.cut(sketch)` does.
+
+## [1.907.0] - 2026-12-08
+
+### Added
+
+- Assemblies: click a distance or angle mate in the tree and its value shows on the model, between the two faces it holds. Double-click the value (or press Enter on it) to change it in the Modify box; the assembly moves when you take the value, in one undo step. A value the other mates cannot reach is refused and nothing moves.
+- A hands-on test of building assemblies (`tests/human/asmbuild.mjs`, 25 checks) for 22 rows of the assembly test list that nothing checked by clicks before: hide, suppress, colour, transparency, material, rename, delete, Ctrl+click selection, repeated and edited mates, patterns, configurations, display states, undo and redo, inserting.
+
+### Fixed
+
+- Two new assemblies made in a row were both named Assembly1; each now takes the next free name.
+- A part file that could not be inserted said only "could not be read"; the message now names the file.
+- Deleting a component with mates did not say its mates go too; the question now does.
+- The Undo tip said "Change Part1<1>" for fixing, hiding, suppressing, colouring, renaming and the like; it now names the change ("Fix Part1<1>", "Rename Part1<1> to Shaft pin").
+- A click on a round edge of a component (the rim of a pin) in the Mate panel picked the cylinder face when it landed on the circle's seam point; a whole circle is now always taken as the edge.
+- A mate that repeated one already holding the component (a second coincident of the same two faces) was added silently. It is now refused with a message that names the component.
+
+## [1.906.0] - 2026-12-08
+
+### Added
+
+- Help: a Macros and plugins group with three pages. Macros covers writing, running, recording and pinning macros; Macro reference lists the whole macro API (start, part, sketch, assembly, drawing) in tables; Plugins covers installing, updating, turning off and making plugins. F1 in the Macros or Plugins window opens its page, and the Macros page has a picture of the window and a Try it button.
+
+### Fixed
+
+- Help: points no longer repeat their bold name right after it ("New drawing: New drawing…", Broken-out section, Dimension, Dual dimensions, Hole table), in English and Russian.
+
+## [1.905.0] - 2026-12-08
+
+### Added
+
+- Drawings: Export ▸ DWG (all sheets) writes every sheet into one DWG file, each as a layout tab named as the sheet (names in any language are kept; a sheet called "Model" becomes "Model (2)", since that name belongs to the model tab). The model tab holds the sheet you are on, so a program that shows only the model still shows a sheet. Dimensions are still lines and text, not dimension objects.
+- Sheet metal: Flat pattern DWG on the Sheet Metal tab, and Export DWG beside Export DXF in the Flat-Pattern panel, save the flat pattern with its outline and bend lines on the same layers as the DXF.
+- Section: the Cut profile row has a DWG button beside DXF and SVG; it saves the cut curves as a 2D DWG drawing in millimetres.
+
+## [1.904.0] - 2026-12-08
+
+### Fixed
+
+- Modelled (helical) thread on a long shaft: a thread running up to the end of the cylinder on a shaft with a shoulder showed "Kernel error" with a number and cut nothing; threads longer than about 65 turns cut a wrong groove or emptied the body. The thread now builds along the whole shaft, from the free end or from the shoulder, and stops at the shoulder. A 100 mm M10 thread takes about 20 s to build.
+- A thread started at an edge with a shoulder beside it now runs along the cylinder, away from the shoulder.
+- Springs and other sweeps along a helix of many turns: a 60-turn spring came out with about half its volume and 150 turns failed; a cut sweep along a 60-turn helix took a fraction of its groove. They are now right, and faster (60 turns in about a second).
+
+### Changed
+
+- A feature the geometry kernel fails on no longer shows a number. It says "The geometry kernel could not build this feature. Change its values or the faces and edges it uses, or suppress it."; a thread that cannot be cut says to try a shorter thread or a cosmetic one. Assembly, export, recognition and drawing messages say what failed in words too. The kernel's own text goes to the browser console.
+
+## [1.903.0] - 2026-12-08
+
+### Added
+
+- Wind tunnel: **Boundary layer** in the Wind section. Fully turbulent (the default, as before) treats the layer as turbulent from the nose on. Free transition lets it start laminar and turn turbulent where the flow makes it, as on a smooth clean surface; it takes the **Air turbulence** of the oncoming air in per cent (0.02 to 10, a wind tunnel 0.05 to 0.3 %, outdoors 0.5 to 2 %) and needs grid level 7.
+- Results with free transition: the laminar share of the surface, also per body, and **On the model ▸ Boundary layer**, which colours the laminar and the turbulent surface.
+- Verification manual: wing sections with free transition against XFOIL (VM-F34, VM-F35), the sphere at Re 100,000 (VM-F36) and the Cessna 172 with free transition (VM-F37).
+
+### Changed
+
+- The drag statement under wind tunnel results now depends on the boundary layer setting and the grid level. Checked on 24 NACA profiles at grid level 7: drag of streamlined shapes reads about twice that of a smooth wing in clean air when fully turbulent and about 1.5 times with free transition; below level 7 it is 2 to 4 times with either setting. The words "Blunt shapes are closer" are gone: round bodies below Re 300,000 read far too low drag, and a free transition result at such a Reynolds number says so.
+- Known limit: free transition does not reach the drag margin set for it (median within 20 %): the rest is pressure drag of the grid around the profile, which only cells that follow the surface would remove. A sharp nose at an angle may be taken as turbulent from the front. Not used in runs in time. Solved in the page, also in the desktop app.
+
+## [1.902.0] - 2026-12-08
+
+### Fixed
+
+- Desktop app: hovering a command button showed two tooltips on top of each other, the app's own and the system's (taken from the button's hint text). The hint is now taken off as soon as the pointer reaches the button and put back when it leaves, so only the app's tooltip shows; the drawing command bar gets the same fix.
+- A tooltip whose description started with the command's own name ("Shell" over "Shell: hollow the body…") no longer says it twice.
 
 ## [1.901.0] - 2026-12-08
 
@@ -6321,7 +6387,13 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.902.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.908.0...HEAD
+[1.908.0]: https://github.com/kothf/step-viewer/compare/v1.907.0...v1.908.0
+[1.907.0]: https://github.com/kothf/step-viewer/compare/v1.906.0...v1.907.0
+[1.906.0]: https://github.com/kothf/step-viewer/compare/v1.905.0...v1.906.0
+[1.905.0]: https://github.com/kothf/step-viewer/compare/v1.904.0...v1.905.0
+[1.904.0]: https://github.com/kothf/step-viewer/compare/v1.903.0...v1.904.0
+[1.903.0]: https://github.com/kothf/step-viewer/compare/v1.902.0...v1.903.0
 [1.902.0]: https://github.com/kothf/step-viewer/compare/v1.901.0...v1.902.0
 [1.901.0]: https://github.com/kothf/step-viewer/compare/v1.900.0...v1.901.0
 [1.900.0]: https://github.com/kothf/step-viewer/compare/v1.899.0...v1.900.0

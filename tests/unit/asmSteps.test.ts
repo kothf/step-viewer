@@ -25,6 +25,11 @@ test("undo steps are named by what changed", () => {
   const ed = base(); ed.mates![0].flip = true;
   assert.deepEqual(stepName(a, ed), { key: "Edit {name}", params: { name: "Concentric1" } });
   const hid = base(); hid.components[1].hidden = true;
-  assert.deepEqual(stepName(a, hid), { key: "Change {name}", params: { name: "pin<1>" } });
+  assert.deepEqual(stepName(a, hid), { key: "Hide {name}", params: { name: "pin<1>" } });
+  assert.deepEqual(stepName(hid, a), { key: "Show {name}", params: { name: "pin<1>" } });
+  const fx = base(); fx.components[1].fixed = true;
+  assert.deepEqual(stepName(a, fx), { key: "Fix {name}", params: { name: "pin<1>" } });
+  const rn = base(); rn.components[1].name = "shaft";
+  assert.deepEqual(stepName(a, rn), { key: "Rename {old} to {name}", params: { old: "pin<1>", name: "shaft" } });
   assert.deepEqual(stepName(a, base()), { key: "Change the assembly" });
 });

@@ -1484,6 +1484,9 @@ try {
     const [svg] = await Promise.all([page.waitForEvent("download"), page.$eval('#sec-list [data-a="svg"]', el => el.click())]);
     const sv = await readFile(await svg.path(), "utf8");
     check(/<svg[^>]+width="10\.\d+mm"/.test(sv) && (sv.match(/<line /g) || []).length === 4, "section SVG: 4 lines at 1:1 in millimetres");
+    const [sdw] = await Promise.all([page.waitForEvent("download"), page.$eval('#sec-list [data-a="dwg"]', el => el.click())]);
+    const sdb = await readFile(await sdw.path());
+    check(/\.dwg$/.test(sdw.suggestedFilename()) && sdb.subarray(0, 6).toString("latin1") === "AC1015" && sdb.length > 3000, `section DWG: an AC1015 file (${sdw.suggestedFilename()}, ${sdb.length} bytes)`);
     await open("cax-if/as1-oc-214.stp");
     const circ = await page.evaluate(async () => {
       const { section, viewer } = window.__sv;
@@ -3407,6 +3410,8 @@ try {
     // FR-UI-112: command tooltips: label, shortcut key and description; a disabled button says why.
     await mp.click("#cm-t-features");
     await mp.hover('#mc-tools [data-c="fillet"]');
+    // The title goes at once, not when our tooltip shows: WebKitGTK's own title tooltip came up beside it.
+    const ttEarly = await mp.evaluate(() => ({ tip: !!document.querySelector("#cm-tip"), title: document.querySelector('#mc-tools [data-c="fillet"]').getAttribute("title") }));
     await mp.waitForSelector("#cm-tip", { timeout: 3000 }).catch(() => {});
     const ttFillet = await mp.evaluate(() => ({ h: document.querySelector("#cm-tip .cm-tip-h")?.textContent, d: document.querySelector("#cm-tip .cm-tip-d")?.textContent, title: document.querySelector('#mc-tools [data-c="fillet"]').getAttribute("title") }));
     await mp.mouse.move(5, 5);
@@ -3425,8 +3430,8 @@ try {
     await mp.evaluate(() => window.__sv.modeller.ok());
     await idle();
     const ttGone = await mp.evaluate(() => ({ tip: !!document.querySelector("#cm-tip"), title: document.querySelector('#mc-tools [data-c="fillet"]')?.getAttribute("title") }));
-    check(ttFillet.h === "Fillet" && ttFillet.d === "Round edges" && ttFillet.title === null && ttKey === "F5" && ttWhy.dis && ttWhy.w === "Unavailable: Nothing to undo in this command." && !ttGone.tip && ttGone.title === "Round edges",
-      `model 1.351: command tooltips show the label, the description and the shortcut key, and a disabled Undo in a command says why (${JSON.stringify([ttFillet, ttKey, ttWhy, ttGone])})`);
+    check(!ttEarly.tip && ttEarly.title === null && ttFillet.h === "Fillet" && ttFillet.d === "Round edges" && ttFillet.title === null && ttKey === "F5" && ttWhy.dis && ttWhy.w === "Unavailable: Nothing to undo in this command." && !ttGone.tip && ttGone.title === "Round edges",
+      `model 1.351: command tooltips show the label, the description and the shortcut key, and a disabled Undo in a command says why (${JSON.stringify([ttEarly, ttFillet, ttKey, ttWhy, ttGone])})`);
     // FR-UI-116: units in the status bar: inches for the part as one undo step, Ctrl+Z goes back to mm.
     await mp.click("#st-units");
     const unMenu = await mp.evaluate(() => [...document.querySelectorAll("#st-units-menu [data-u]")].map(b => b.dataset.u).join());
@@ -5535,6 +5540,16 @@ try {
     const r = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), shade: window.__sv.modeller.decor.children.filter(o => o.userData.threadShade || o.userData.thread).length }; });
     const removed = v0 - r.v;
     check(help && r.st.ok && removed > 40 && removed < 54 && r.shade === 0, `model 1.38: a modelled M6 thread cuts its helical groove (${help}, ${removed.toFixed(2)} mm³, ${JSON.stringify(r.st)}, ${r.shade})`);
+    // 1.904: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
+    await mp.evaluate(() => { const circle = (id, r, plane) => ({ id, type: "sketch", name: id, plane, rels: [], dims: [], ents: [{ id: id + "c", t: "point", x: 0, y: 0 }, { id: id + "k", t: "circle", c: id + "c", r }] }); window.__sv.model.store.change("Shaft", d => { d.features = [circle("s1", 5, { std: "XY" }), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 40 } }, circle("s2", 7, { face: { name: "f1:end" } }), { id: "f2", type: "extrude", name: "Extrude2", sketch: "s2", op: "boss", end: "blind", depth: { v: 3 } }]; }); });
+    await idle();
+    await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 4 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
+    const sv0 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.evaluate(() => window.__sv.model.store.change("Thread", d => { d.features.push({ id: "t2", type: "thread", name: "Thread1", edge: { faces: ["f1:start", "f1:side:s1k"] }, size: "M10", pitch: 1.5, diameter: { v: 8.376 }, length: { v: 10 }, upToEnd: true, internal: false, modelled: true }); }));
+    await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 5 && document.querySelector("#mc-busy").hidden, null, { timeout: 180000 });
+    const sh = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), text: document.querySelector("#tab-features").textContent }; });
+    const cutOff = sv0 - sh.v;
+    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.904: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
     await ctx.close();
   }
 
@@ -6600,6 +6615,12 @@ try {
     const dwgB = await readFile(await dl3.path());
     check(dwgB.subarray(0, 6).toString("latin1") === "AC1015" && dwgB.length > 4000 && /\.dwg$/.test(dl3.suggestedFilename()),
       `drawing: DWG export (AC1015, ${dwgB.length} bytes, ${dl3.suggestedFilename()})`);
+    // DWG of every sheet (DW2, FR-DWG-012): one file with a layout per sheet, so larger than the one sheet's.
+    await dp.click('#drw [data-a="export"]');
+    const [dl4] = await Promise.all([dp.waitForEvent("download"), dp.click('#drw [data-x="dwgall"]')]);
+    const dwgA = await readFile(await dl4.path());
+    check(dwgA.subarray(0, 6).toString("latin1") === "AC1015" && dwgA.length > dwgB.length && /\.dwg$/.test(dl4.suggestedFilename()) && dl4.suggestedFilename() !== dl3.suggestedFilename(),
+      `drawing: DWG of all sheets (AC1015, ${dwgA.length} bytes, ${dl4.suggestedFilename()})`);
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const ru = await dp.evaluate(() => ({ t: window.__sv.drw.prims().filter(x => x.t === "t").map(x => x.s), tb: document.querySelector('#drw [data-a="section"]').textContent }));
@@ -14673,6 +14694,12 @@ try {
     check(/Flat-Pattern1$/.test(flat.names) && Math.abs(flat.bb[0] - T) < 1e-3 && Math.abs(flat.bb[1] - flatLen) < 1e-3 && Math.abs(flat.v - T * 100 * flatLen) / (T * 100 * flatLen) < 1e-6
       && dl.suggestedFilename().endsWith("-flat.dxf") && /AC1009/.test(dxf) && (dxf.match(/\nLINE\n/g) ?? []).length === 5 && /BEND_UP/.test(dxf),
       `sheet metal: Flatten shows the flat pattern (K-factor bend allowance) and exports it as DXF with the bend line (${JSON.stringify({ flat, flatLen, file: dl.suggestedFilename(), lines: (dxf.match(/\nLINE\n/g) ?? []).length })})`);
+    {
+      const [dw] = await Promise.all([mp.waitForEvent("download"), smMenu("Flat pattern DWG")]);
+      const b = (await import("node:fs")).readFileSync(await dw.path());
+      check(dw.suggestedFilename().endsWith("-flat.dwg") && b.subarray(0, 6).toString("latin1") === "AC1015" && b.length > 3000,
+        `sheet metal: the flat pattern as DWG (${dw.suggestedFilename()}, ${b.length} bytes)`);
+    }
     // Fold back, and the Base Flange panel in Russian.
     await smMenu("Flatten");
     const folded = await mp.evaluate(() => window.__sv.model.last().props?.volume ?? 0);
@@ -21590,6 +21617,22 @@ return JSON.stringify({ out, ev, tm });`);
     await wp.keyboard.press("Control+z");
     await idleSim();
     check((await flow()).tunnel.ground === "none", "flow 1.819: Ctrl+Z takes the ground away again");
+    // flow 1.903: the boundary layer setting: fully turbulent unless Free transition is picked, then an air turbulence level
+    {
+      const l0 = (await flow()).tunnel.layer ?? null;
+      await wp.selectOption('#sim-tree select[data-k="tlayer"]', "free");
+      await idleSim();
+      const tu0 = await wp.locator('#sim-tree input[data-k="ttu"]').inputValue();
+      await wp.fill('#sim-tree input[data-k="ttu"]', "0,5");
+      await wp.keyboard.press("Enter");
+      await idleSim();
+      const l1 = (await flow()).tunnel.layer ?? null;
+      await wp.selectOption('#sim-tree select[data-k="tlayer"]', "");
+      await idleSim();
+      const l2 = (await flow()).tunnel.layer ?? null;
+      check(l0 === null && /^0[.,]1/.test(tu0) && l1?.tu === 0.5 && l2 === null && await wp.locator('#sim-tree input[data-k="ttu"]').count() === 0,
+        `flow 1.903: the boundary layer is fully turbulent by default; Free transition takes an air turbulence level and can be switched off again (${JSON.stringify({ l0, tu0, l1, l2 })})`);
+    }
     // a tight tunnel warns; Make the tunnel larger cures it
     for (const k of ["side", "above"]) { const el = wp.locator(`#sim-tree [data-k="tsize"][data-s="${k}"]`); await el.fill("0.5"); await el.press("Tab"); await idleSim(); }
     const tight = (await flow()).tunnel.info.blockage, warned = !!await seen("tblockwarn");

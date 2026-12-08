@@ -89,3 +89,7 @@ dialog.help:not([open]) { display: none; }
 .hp-body ul.hp-pts > li { margin: 7px 0; }
 .hp-body ul.hp-sub { margin: 4px 0 6px; padding-left: 18px; list-style: circle; }
 .hp-body ul.hp-sub > li { margin: 3px 0; }
+.hp-body table.hp-api { border-collapse: collapse; width: 100%; margin: 6px 0 12px; font-size: 13px; }
+.hp-body table.hp-api td { border-top: 1px solid var(--line, #8884); padding: 5px 8px; vertical-align: top; }
+.hp-body table.hp-api td:first-child { white-space: nowrap; width: 1%; }
+.hp-body table.hp-api code { font-size: 12.5px; }

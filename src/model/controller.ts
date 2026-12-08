@@ -95,7 +95,7 @@ import { showSheetProps } from "../sheetmetal/propsUi";
 import { bindSmPanel, smCheck, smDraft, smPanel, SM_BASES, SM_ICONS, SM_TOOLS, SM_TREE_ICONS } from "../sheetmetal/ui";
 import { isSheet, isSheetBase, type SmBaseFeature, type SmHemFeature, type SmFlangeFeature, type SmFormFeature, type SmUnfoldFeature, type SmReliefFeature, type SmGussetFeature, type SmConvertFeature, type SmInsertFeature, type SmTabSlotFeature } from "../sheetmetal/types";
 import { apply as smApply, applyDir as smApplyDir, bendOfFace, flatPatternDoc, type SheetState, reliefCorners, crossBreakLines, flatBendLines, flatFormLines, flatPointOn, panelOfFace, placedState, unfoldBendLines } from "../sheetmetal/sheet";
-import { flatDxf } from "../sheetmetal/flat";
+import { flatDrawing, flatDxf } from "../sheetmetal/flat";
 import { modelItems, type ModelItem } from "../drawing/items";
 import { ModifyBox } from "../modifyBox";
 import { checkSketch, SKETCH_USES, type CheckResult, type SketchUse } from "../sketch/check";
@@ -2697,7 +2697,7 @@ export class ModelController {
     this.setBusy(1);
     let rec: { faces: FaceRef[]; holes: RecognizedHole[]; cuts?: Feature[] };
     try { rec = await this.kernel.recognizeHoles(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const cuts = rec.cuts ?? [], n = rec.holes.length + cuts.filter(f => f.type === "hole" || f.type === "extrude").length;
     if (!n) { toast(t("No holes were found to recognise.")); return; }
@@ -2724,7 +2724,7 @@ export class ModelController {
     this.setBusy(1);
     let feats: Feature[];
     try { feats = await this.kernel.recognizeBlends(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const made = feats.filter(f => f.type === "fillet" || f.type === "chamfer");
     if (!made.length) { toast(t("No fillets or chamfers were found to recognise.")); return; }
@@ -2751,7 +2751,7 @@ export class ModelController {
     this.setBusy(1);
     let feats: Feature[];
     try { feats = await this.kernel.recognizeExtrudes(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const rev = feats.some(f => f.type === "revolve");
     const n = feats.filter(f => f.type === "extrude" || f.type === "revolve").length;
@@ -2779,7 +2779,7 @@ export class ModelController {
     this.setBusy(1);
     let feats: Feature[];
     try { feats = await this.kernel.recognizeFeatures(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const n = feats.filter(f => f.type !== "sketch" && f.type !== "delface" && f.type !== "delbody" && f.type !== "plane" && f.type !== "axis").length;
     if (!n) { toast(t("No features were found to recognise.")); return; }
@@ -3104,7 +3104,7 @@ export class ModelController {
       const bytes = await this.kernel.step(this.doc.name, this.doc.color ?? DEFAULT_COLOR);
       downloadBlob(new Blob([bytes as BlobPart], { type: "model/step" }), `${this.doc.name}.step`);
       toast(t("Saved as STEP"), "success");
-    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
+    } catch (err) { toast(t("Export failed: {err}", { err: t(String((err as Error)?.message ?? err)) }), true); }
   }
 
   /** Unsaved parts from an earlier session (FR-STO-003): offered on the start screen. */
@@ -3976,9 +3976,18 @@ export class ModelController {
   }
 
   /** The flat pattern with its bend lines as DXF (R12, mm). */
-  private async exportFlatDxf() {
+  private async exportFlatDxf(kind: "dxf" | "dwg" = "dxf") {
     const st = await this.flatSheet();
     if (!st) { toast(t("Make a base flange first."), true); return; }
+    if (kind === "dwg") {
+      try {
+        const { entitiesDwg } = await import("../drawing/dwg");
+        const d = flatDrawing(st);
+        downloadBlob(new Blob([entitiesDwg(d.entities, d.min, d.max) as BlobPart], { type: "application/acad" }), `${this.doc.name}-flat.dwg`);
+        toast(t("Flat pattern saved as DWG."));
+      } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
+      return;
+    }
     downloadBlob(new Blob([flatDxf(st, this.doc.name)], { type: "image/vnd.dxf" }), `${this.doc.name}-flat.dxf`);
     toast(t("Flat pattern saved as DXF."));
   }
@@ -7843,6 +7852,7 @@ export class ModelController {
       case "smbase": case "smloft": case "smflange": case "smhem": case "smbend": case "smjog": case "smcorner": case "smclosed": case "smrelief": case "smgusset": case "smcross": case "smvent": case "smcut": case "smconvert": case "sminsert": case "smform": case "smunfold": case "smfold": case "smmiter": case "smswept": case "smtabslot": case "smrip": this.startFeature(c); break;
       case "smflat": if (m.kind === "sketch") this.ok(); this.toggleFlat(); break;
       case "smdxf": if (m.kind === "sketch") this.ok(); void this.exportFlatDxf(); break;
+      case "smdwg": if (m.kind === "sketch") this.ok(); void this.exportFlatDxf("dwg"); break;
       case "smprops": if (m.kind === "sketch") this.ok(); void this.sheetProps(); break;
       case "recognize": if (m.kind === "sketch") this.ok(); void this.recognizeHoles(); break;
       case "recblend": if (m.kind === "sketch") this.ok(); void this.recognizeBlends(); break;
@@ -9466,7 +9476,7 @@ export class ModelController {
         }, k === "end" || k === "op" || k === "sketch" || k === "modelled" || k === "axes" || (k === "cut" && f.type === "indent"));
       });
     });
-    if (isSheet(f)) bindSmPanel(pm, f, upd, () => void this.exportFlatDxf(), msg => toast(msg, true), UNITS[units.current].f, this.last?.sheet?.T ?? 1);
+    if (isSheet(f)) bindSmPanel(pm, f, upd, kind => void this.exportFlatDxf(kind), msg => toast(msg, true), UNITS[units.current].f, this.last?.sheet?.T ?? 1);
     pm.querySelectorAll<HTMLInputElement>("input[data-er2]").forEach(inp => {
       const apply = () => {
         if (f.type !== "fillet") return;
@@ -11493,7 +11503,7 @@ function setAxisValue(f: { axis: string; axisRef?: LineRef }, v: string) {
 /** The sweep flyout's commands (FRS 9.9). */
 /** Flyout buttons of the Features tab (FR-UI-011): related commands share one button that shows the last one used. */
 /** Commands Ctrl+K leaves out while a sketch is open (the rest exit the sketch and start on it). */
-const FROM_SKETCH_SKIP = new Set(["sketch", "import", "save", "step", "filter", "undo", "redo", "smflat", "smdxf", "smprops"]);
+const FROM_SKETCH_SKIP = new Set(["sketch", "import", "save", "step", "filter", "undo", "redo", "smflat", "smdxf", "smdwg", "smprops"]);
 
 const CM_FLY: Record<string, string[]> = {
   sweep: ["sweep", "loft", "boundary"],
