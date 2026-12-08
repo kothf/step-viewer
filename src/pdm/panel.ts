@@ -2199,9 +2199,10 @@ export class VaultPanel {
       const ws = await workspace();
       // A re-render (the tab was shown again) keeps a name being typed.
       const names = ws ? (await ws.list()).filter(e => e.kind === "dir").map(e => e.name).sort() : [];
-      const typed = h.querySelector<HTMLInputElement>("#v-name")?.value ?? "";
       const fsa = this.foldersOk;
       const folders = fsa ? await vaultFolders() : [];
+      // Read after the last await: a name typed while the folders were read is kept.
+      const typed = h.querySelector<HTMLInputElement>("#v-name")?.value ?? "";
       h.innerHTML = `<div class="pad v-start">
         <p class="muted">${esc(t("A vault keeps every version of your files, with check-out, check-in, history and an audit trail."))}</p>
         ${user}

@@ -1,7 +1,8 @@
 // Runs one macro's text against a fresh `mc` (FR-SC-001, FR-SC-043). Pure: the sandbox worker and the
 // unit tests both call `runMacro`; the worker adds the locked-down globals and the time limit.
-import { makeMc, ScriptError, show, changeSummary, type ScriptHost, type Selection } from "./api";
+import { makeMc, ScriptError, show, changeSummary, asmSummary, type DrawingRequest, type ScriptHost, type Selection } from "./api";
 import type { PartDoc } from "../model/types";
+import type { AsmDoc } from "../asm/types";
 
 const SOURCE = "macro.js";
 const AsyncFunction = Object.getPrototypeOf(async function () { /* probe */ }).constructor as new (...a: string[]) => (...v: unknown[]) => Promise<unknown>;
@@ -29,6 +30,13 @@ export interface RunResult {
   doc?: PartDoc;
   isNew?: boolean;
   summary?: { added: number; changed: number; removed: number };
+  /** The assembly working copy (FR-SC-080), when the run ended well and there is one. */
+  asm?: AsmDoc;
+  asmNew?: boolean;
+  /** Components added, changed and removed. */
+  asmSummary?: { added: number; changed: number; removed: number };
+  /** The drawing the run asked for (FR-SC-086): the page makes it after applying the part or assembly. */
+  drawing?: DrawingRequest;
   error?: string;
   /** 1-based line of the macro the error came from, where the engine says. */
   line?: number | null;
@@ -40,9 +48,9 @@ export interface RunResult {
  * Runs `code` on a copy of `start`. Nothing reaches the app here: the caller applies `doc` only when
  * `ok` (FR-SC-044).
  */
-export async function runMacro(code: string, start: PartDoc | null, host: ScriptHost, log: (kind: "log" | "warn" | "error", text: string) => void, version = "dev", selection?: Selection, params?: Record<string, number | string | boolean>): Promise<RunResult> {
+export async function runMacro(code: string, start: PartDoc | AsmDoc | null, host: ScriptHost, log: (kind: "log" | "warn" | "error", text: string) => void, version = "dev", selection?: Selection, params?: Record<string, number | string | boolean>): Promise<RunResult> {
   const off = await probe();
-  const { mc, finish } = makeMc(start, host, { version, log, selection, params });
+  const { mc, finish, finishAsm, drawingRequest } = makeMc(start, host, { version, log, selection, params });
   // Modules would load code from anywhere (FR-SC-041): the word is refused before anything runs.
   const imp = /\bimport\b/.exec(code);
   if (imp) return { ok: false, error: "A macro cannot import code: write it into the macro", line: code.slice(0, imp.index).split("\n").length };
@@ -52,9 +60,13 @@ export async function runMacro(code: string, start: PartDoc | null, host: Script
   try {
     const ret = await fn(mc, mc.part, mc.log);
     const out = finish();
+    const a = finishAsm();
+    const startPart = start && start.kind !== "assembly" ? start : null, startAsm = start && start.kind === "assembly" ? start : null;
     return {
       ok: true,
-      ...(out ? { doc: out.doc, isNew: out.isNew, summary: changeSummary(out.isNew ? null : start, out.doc) } : {}),
+      ...(out ? { doc: out.doc, isNew: out.isNew, summary: changeSummary(out.isNew ? null : startPart, out.doc) } : {}),
+      ...(a ? { asm: a.doc, asmNew: a.isNew, asmSummary: asmSummary(a.isNew ? null : startAsm, a.doc) } : {}),
+      ...(drawingRequest() ? { drawing: drawingRequest()! } : {}),
       ...(ret !== undefined ? { value: show(ret) } : {}),
     };
   } catch (e) {
