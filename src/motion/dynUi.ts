@@ -2,7 +2,10 @@
 // the run in a worker with progress and Stop, and the results (motor torque and power, spring and joint forces,
 // energies) as plots and CSV. The manager owns the pane and playback; it asks this panel for the frames to show.
 import * as THREE from "three";
-import { t } from "../i18n";
+import { t, tAs } from "../i18n";
+
+/** A result unit as shown (Russian has its own letters; "W" alone is a width elsewhere, hence the keys). */
+const unitText = (u: string) => tAs(u, `unit:${u}`);
 import { toast } from "../ui";
 import { uid } from "../model/doc";
 import { applyPoint, invert } from "../asm/math";
@@ -11,19 +14,19 @@ import type { AsmController } from "../asm/controller";
 import type { Tf } from "../asm/types";
 import type { V3 } from "../model/types";
 import { TRACE_COLORS, plotSvg } from "./trace";
-import { AXIS_DIRS, axisVec, dynAccuracy, dynCsv, dynSeries, dynStudyKey, setupOf, type DynSeries } from "./dynStudy";
+import { AXIS_DIRS, CONTACT_MATERIALS, DEFAULT_CONTACT, axisVec, contactPairs, dynAccuracy, dynCsv, dynSeries, dynStudyKey, setupOf, type DynJob, type DynSeries } from "./dynStudy";
 import type { DynFrame, DynResult } from "./dynamics";
 import type { DynReply, DynRequest } from "./dyn.worker";
 import DynWorker from "./dyn.worker?worker";
-import type { AxisDir, DynItem, DynRef, DynSetup, MotionStudy } from "./types";
+import type { AxisDir, DynContact, DynItem, DynRef, DynSetup, MotionStudy } from "./types";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const fmt = (v: number, d = 2) => String(Math.round(v * 10 ** d) / 10 ** d);
 const num = (s: string) => Number(s.trim().replace(",", "."));
 /** Three significant digits, for results whose size is not known beforehand. */
 const sig = (v: number) => (v === 0 || !Number.isFinite(v) ? String(v) : String(Number(v.toPrecision(3))));
-const ICON: Record<DynItem["kind"], string> = { spring: "⌇", force: "➔", torque: "⟲" };
-const KIND: Record<DynItem["kind"], string> = { spring: "Spring", force: "Force", torque: "Torque" };
+const ICON: Record<DynItem["kind"], string> = { spring: "⌇", force: "➔", torque: "⟲", contact: "◫" };
+const KIND: Record<DynItem["kind"], string> = { spring: "Spring", force: "Force", torque: "Torque", contact: "Contact" };
 
 /** What the panel needs from the motion study manager. */
 export interface DynHost {
@@ -71,7 +74,7 @@ export class DynPanel {
   private waiters: ((ok: boolean) => void)[] = [];
   /** Bumped when the assembly is rebuilt (materials and shapes change masses). */
   private gen = 0;
-  private massMemo: { key: string; kg: Record<string, number | null> } | null = null;
+  private massMemo: { key: string; kg: Record<string, number | null>; job: Omit<DynJob, "study"> | null; free: string[] } | null = null;
   private seriesMemo: { run: Run; n: number; list: DynSeries[] } | null = null;
 
   constructor(private host: DynHost, private asm: AsmController) {}
@@ -113,6 +116,15 @@ export class DynPanel {
     if (!this.on) return;
     const items = this.setup.items.filter(i => !i.off);
     if (!items.length) return;
+    // Where components touch at the frame shown (contact sets, DY2).
+    const fr = this.frames(), f = fr.length ? fr[Math.min(fr.length - 1, Math.max(0, Math.round(this.host.time() * this.host.study.fps)))] : undefined;
+    if (f?.touch?.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(f.touch, 3));
+      const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe8590c, size: 7, sizeAttenuation: false, depthTest: false, transparent: true }));
+      pts.renderOrder = 3101; pts.userData.dynTouch = f.touch.length / 3;
+      this.marks.add(pts);
+    }
     const L = Math.max(1, this.host.size()) * 0.12;
     const world = (r: DynRef): THREE.Vector3 => { const tf = tfs[r.comp]; const p = tf ? applyPoint(tf, r.p) : r.p; return new THREE.Vector3(p[0], p[1], p[2]); };
     const line = (pts: THREE.Vector3[], color: number) => {
@@ -120,6 +132,7 @@ export class DynPanel {
       l.renderOrder = 3100; this.marks.add(l);
     };
     for (const it of items) {
+      if (it.kind === "contact") continue;
       const color = it.id === this.sel ? 0xe8590c : it.kind === "spring" ? 0x2f9e44 : 0x1971c2;
       if (it.kind === "spring") {
         const a = world(it.a), b = world(it.b), d = b.clone().sub(a), len = d.length();
@@ -138,7 +151,7 @@ export class DynPanel {
         const arrow = new THREE.ArrowHelper(dir, p.clone().addScaledVector(dir, -L), L, color, L * 0.25, L * 0.12);
         arrow.traverse(o => { o.renderOrder = 3100; const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } });
         this.marks.add(arrow);
-      } else {
+      } else if (it.kind === "torque") {
         const tf = tfs[it.comp];
         if (!tf) continue;
         const v = axisVec(it.dir), ax = new THREE.Vector3(v[0], v[1], v[2]).normalize();
@@ -169,7 +182,7 @@ export class DynPanel {
   /** Starts the worker; false (with the reason on the panel) when the study cannot run. */
   start(): boolean {
     this.stop();
-    const st = this.setup, job = this.asm.motionDyn(st.masses ?? {});
+    const st = this.setup, job = this.asm.motionDyn(st.masses ?? {}, st.items.some(i => i.kind === "contact" && !i.off));
     const key = this.key();
     if (!job) return false;
     if (job.noMass.length) {
@@ -299,10 +312,11 @@ export class DynPanel {
       + `<span class="mo-dyn-state${this.run?.state === "error" && this.fresh() ? " bad" : ""}" data-dyn="state" role="status">${esc(this.stateText(this.run))}</span>`
       + `<label class="mo-f"><input type="checkbox" data-dyn="gon"${g?.off ? "" : " checked"} /><span>${esc(t("Gravity"))}</span></label>`
       + `<label class="mo-f"><select data-dyn="gdir" aria-label="${esc(t("Gravity direction"))}" title="${esc(t("Gravity direction"))}"${g?.off ? " disabled" : ""}>${dirOpts(g?.dir ?? "-Z")}</select></label>`
-      + `<label class="mo-f"><input type="text" inputmode="decimal" class="mo-n" data-dyn="g" value="${esc(fmt(g?.g ?? 9.80665, 5))}" aria-label="${esc(t("Gravity, m/s²"))}"${g?.off ? " disabled" : ""} /><span class="muted">m/s²</span></label>`
+      + `<label class="mo-f"><input type="text" inputmode="decimal" class="mo-n" data-dyn="g" value="${esc(fmt(g?.g ?? 9.80665, 5))}" aria-label="${esc(t("Gravity, m/s²"))}"${g?.off ? " disabled" : ""} /><span class="muted">${esc(unitText("m/s²"))}</span></label>`
       + `<button class="btn small" data-dyn="add:spring" title="${esc(t("Add a spring or damper between two points"))}">${esc(t("Spring"))}</button>`
       + `<button class="btn small" data-dyn="add:force" title="${esc(t("Add a force at a point"))}">${esc(t("Force"))}</button>`
       + `<button class="btn small" data-dyn="add:torque" title="${esc(t("Add a torque on a component"))}">${esc(t("Torque"))}</button>`
+      + `<button class="btn small" data-dyn="add:contact" title="${esc(t("Keep components from passing into each other, with bounce and friction"))}">${esc(t("Contact"))}</button>`
       + `<button class="btn small" data-dyn="summary"${this.sel ? "" : " aria-pressed=\"true\""}>${esc(t("Results"))}</button>`
       + `</div>`;
   }
@@ -335,7 +349,51 @@ export class DynPanel {
         + `<span class="muted mo-hint">${esc(t("Damping alone (stiffness 0) makes a damper."))}</span>`;
     }
     if (it.kind === "force") return name + f(t("Force"), "f", fmt(it.f, 4), "N") + dir(it.dir, it.moving) + `<span class="mo-f"><span>${esc(t("On"))}</span>${on(it.at)}</span>`;
-    return name + f(t("Torque"), "m", fmt(it.m, 4), "N·mm") + dir(it.dir, it.moving) + `<span class="mo-f"><span>${esc(t("On"))}</span><span class="muted" translate="no">${esc(this.host.compName(it.comp))}</span></span>`;
+    if (it.kind === "torque") return name + f(t("Torque"), "m", fmt(it.m, 4), "N·mm") + dir(it.dir, it.moving) + `<span class="mo-f"><span>${esc(t("On"))}</span><span class="muted" translate="no">${esc(this.host.compName(it.comp))}</span></span>`;
+    return name + this.contactHtml(it, f);
+  }
+
+  /** A contact set: material pair (or typed values) and the components it covers. */
+  private contactHtml(it: DynContact, f: (label: string, key: string, v: string, unitTxt?: string) => string): string {
+    const mats = CONTACT_MATERIALS.map(m => `<option value="${m.id}"${it.mat === m.id ? " selected" : ""}>${esc(t(m.name))}</option>`).join("")
+      + `<option value=""${it.mat && CONTACT_MATERIALS.some(m => m.id === it.mat) ? "" : " selected"}>${esc(t("Typed values"))}</option>`;
+    const ids = this.componentIds(), all = !it.comps.length;
+    const boxes = ids.map(id => `<label class="mo-f mo-dc"><input type="checkbox" data-dc="${esc(id)}"${all || it.comps.includes(id) ? " checked" : ""}${all ? " disabled" : ""} /><span translate="no">${esc(this.host.compName(id))}</span></label>`).join("");
+    const n = this.pairCount(it);
+    const pairs = n > 0 ? `<span class="muted mo-hint" data-dyn="pairs">${esc(t("Pairs of components checked: {n}.", { n }))}</span>`
+      : `<span class="mo-hint mo-warn" data-dyn="pairs">${esc(t("No pair to check: pick two or more components, at least one of them free to move."))}</span>`;
+    return `<label class="mo-f"><span>${esc(t("Materials"))}</span><select data-di="mat">${mats}</select></label>`
+      + f(t("Restitution"), "e", fmt(it.e, 3)) + f(t("Static friction"), "mus", fmt(it.mus, 3)) + f(t("Kinetic friction"), "muk", fmt(it.muk, 3))
+      + `<fieldset class="mo-dyn-comps"><legend>${esc(t("Components"))}</legend><label class="mo-f"><input type="checkbox" data-di="all"${all ? " checked" : ""} /><span>${esc(t("All components"))}</span></label>${boxes}</fieldset>`
+      + pairs + `<span class="muted mo-hint">${esc(t("Mated components are left out: they touch by design."))}</span>`
+      + `<span class="muted mo-hint">${esc(t("Restitution 0 stops dead, 1 bounces back at full speed. The material values are typical; type your own when you know them."))}</span>`;
+  }
+
+  /** The solver's components that are not suppressed (contact sets pick from them). */
+  private componentIds(): string[] {
+    this.computedMasses();
+    return (this.massMemo?.job?.doc.components ?? []).filter(c => !c.suppressed).map(c => c.id);
+  }
+
+  /** How many pairs a contact item makes as the assembly is now (the run takes them the same way). */
+  private pairCount(it: DynContact): number {
+    this.computedMasses();
+    const job = this.massMemo?.job;
+    if (!job) return 0;
+    const meshes = Object.fromEntries(job.doc.components.map(c => [c.id, { pos: [], index: [] }]));
+    const study: MotionStudy = { ...this.host.study, dyn: { ...this.setup, items: [{ ...it, off: false }] } };
+    // A free component still waiting for its mass moves all the same once it has one.
+    const bodies = { ...job.bodies };
+    for (const id of this.massMemo?.free ?? []) bodies[id] ??= { mass: 1 } as (typeof bodies)[string];
+    return contactPairs({ ...job, study, meshes, bodies }).pairs.length;
+  }
+
+  private addContact() {
+    const items = this.setup.items, id = uid("dy_"), m = DEFAULT_CONTACT;
+    const item: DynContact = { id, kind: "contact", name: t("Contact {n}", { n: items.filter(i => i.kind === "contact").length + 1 }), comps: [], e: m.e, mus: m.mus, muk: m.muk, mat: m.id };
+    this.host.clearOtherSel();
+    this.sel = id;
+    this.editSetup(st => st.items.push(item));
   }
 
   /** Mass of each moving component from its material (kg), null when it has none; memoised per assembly state. */
@@ -345,7 +403,7 @@ export class DynPanel {
     const job = this.asm.motionDyn({});
     const kg: Record<string, number | null> = {};
     if (job) { for (const [id, b] of Object.entries(job.bodies)) kg[id] = b.mass; for (const id of job.noMass) kg[id] = null; }
-    this.massMemo = { key, kg };
+    this.massMemo = { key, kg, job: job ? (({ noMass: _n, ...rest }) => rest)(job) : null, free: job?.noMass ?? [] };
     return kg;
   }
 
@@ -369,11 +427,14 @@ export class DynPanel {
       + `<td><input type="text" inputmode="decimal" class="mo-n" data-dyn="mass" data-c="${esc(id)}" value="${typed[id] ? esc(sig(typed[id])) : ""}" placeholder="${esc(kg[id] == null ? t("none") : sig(kg[id]!))}" aria-label="${esc(t("Mass of {name}, kg", { name: this.host.compName(id) }))}" /> <span class="muted">kg</span></td>`
       + `<td class="muted">${esc(typed[id] ? t("typed") : kg[id] == null ? t("no material") : t("from material"))}</td></tr>`).join("");
     const masses = rows ? `<details class="mo-dyn-mass"${Object.values(kg).some(v => v == null) ? " open" : ""}><summary>${esc(t("Masses"))}</summary><table><thead><tr><th>${esc(t("Component"))}</th><th>${esc(t("Mass"))}</th><th>${esc(t("Source"))}</th></tr></thead><tbody>${rows}</tbody></table></details>` : "";
+    const limits = (this.asm.doc?.mates ?? []).some(m => !m.suppressed && (m.type === "limitdist" || m.type === "limitangle"));
+    const stop = limits ? `<label class="mo-f"><span>${esc(t("Limit stops bounce"))}</span><input type="text" inputmode="decimal" class="mo-n" data-dyn="stope" value="${esc(fmt(st.stopE ?? 0, 3))}" aria-describedby="mo-stope-h" /><span class="muted" id="mo-stope-h">${esc(t("restitution at a limit mate's ends: 0 stops dead, 1 bounces back"))}</span></label>` : "";
     const r = this.fresh() ? this.run! : null;
-    let res = "";
+    let res = stop;
     if (r?.meta) {
       const a = dynAccuracy(r.meta, r.size);
       res += `<span class="mo-f${a.warn ? " mo-warn" : ""}" data-dyn="accuracy">${esc(t("Joints kept within {e} mm", { e: sig(a.mate) }))}${a.drift != null ? esc("; " + t("energy drift {d} %", { d: sig(a.drift) })) : ""}${a.warn ? esc(" — " + t("results may be off: lower the tolerance or shorten the study")) : ""}</span>`;
+      if (r.meta.impacts || r.meta.pen > 0) res += `<span class="mo-f${r.meta.pen > 1e-3 * Math.max(1, r.size) ? " mo-warn" : ""}" data-dyn="contacts">${esc(t("Impacts: {n}; deepest overlap {p} mm", { n: r.meta.impacts, p: sig(r.meta.pen) }))}</span>`;
       if (r.meta.missing.length) res += `<span class="mo-f mo-warn">${esc(t("Left out of the simulation: {names}", { names: r.meta.missing.join(", ") }))}</span>`;
     }
     const list = this.seriesList();
@@ -386,11 +447,11 @@ export class DynPanel {
     return masses + res;
   }
 
-  private seriesLabel(x: DynSeries) { const w = t(x.what); return `${x.name ? `${x.name}: ${w}` : w}, ${x.unit}`; }
+  private seriesLabel(x: DynSeries) { const w = t(x.what); return `${x.name ? `${x.name}: ${w}` : w}, ${unitText(x.unit)}`; }
 
   private plotHtml(): string {
     const x = this.seriesList().find(k => k.key === this.series);
-    return x ? plotSvg(x.values, this.host.study.fps, this.host.time(), x.unit, TRACE_COLORS[2], esc(this.seriesLabel(x))) : "";
+    return x ? plotSvg(x.values, this.host.study.fps, this.host.time(), unitText(x.unit), TRACE_COLORS[2], esc(this.seriesLabel(x))) : "";
   }
 
   /** Moves the plot's playhead. */
@@ -411,6 +472,7 @@ export class DynPanel {
       const a = el.dataset.dyn!;
       if (a === "calc") void this.calculate();
       else if (a === "stop") this.stop();
+      else if (a === "add:contact") this.addContact();
       else if (a.startsWith("add:")) this.startPick(a.slice(4) as DynItem["kind"]);
       else if (a === "summary") { this.sel = null; this.host.render(); this.draw(this.host.tfsNow()); }
       else if (a === "csv") { const r = this.run; if (r) download(new Blob([dynCsv(r.frames, this.seriesList())], { type: "text/csv" }), `${this.host.fileBase()}-dynamics.csv`); }
@@ -425,6 +487,17 @@ export class DynPanel {
       if (!Number.isFinite(v) || v < 0 || v > 1000) { this.bad(el, t("Type gravity between 0 and 1000 m/s².")); return; }
       this.editSetup(st => { (st.gravity ??= {}).g = v; });
     });
+    on("input[data-dc]", "change", (_e, el) => {
+      const id = this.sel, c = el.dataset.dc!, v = (el as HTMLInputElement).checked;
+      if (!id) return;
+      this.editSetup(st => { const it = st.items.find(i => i.id === id); if (it?.kind !== "contact") return; const s = new Set(it.comps); if (v) s.add(c); else s.delete(c); it.comps = [...s]; });
+      this.host.render();
+    });
+    on("[data-dyn=stope]", "change", (_e, el) => {
+      const v = num((el as HTMLInputElement).value);
+      if (!Number.isFinite(v) || v < 0 || v > 1) { this.bad(el, t("Type a restitution from 0 to 1.")); return; }
+      this.editSetup(st => { if (v) st.stopE = v; else delete st.stopE; });
+    });
     on("[data-dyn=series]", "change", (_e, el) => { this.series = (el as HTMLSelectElement).value; this.updatePlot(); });
     on("[data-dyn=mass]", "change", (_e, el) => {
       const id = el.dataset.c!, raw = (el as HTMLInputElement).value.trim(), v = num(raw);
@@ -436,8 +509,29 @@ export class DynPanel {
       if (!id) return;
       const inp = el as HTMLInputElement, raw = inp.value.trim();
       if (k === "name") { if (raw) this.editSetup(st => { const it = st.items.find(i => i.id === id); if (it) it.name = raw; }); return; }
-      if (k === "dir") { this.editSetup(st => { const it = st.items.find(i => i.id === id); if (it && it.kind !== "spring") it.dir = inp.value as AxisDir; }); return; }
-      if (k === "moving") { this.editSetup(st => { const it = st.items.find(i => i.id === id); if (it && it.kind !== "spring") { if (inp.checked) it.moving = true; else delete it.moving; } }); return; }
+      if (k === "dir") { this.editSetup(st => { const it = st.items.find(i => i.id === id); if (it && (it.kind === "force" || it.kind === "torque")) it.dir = inp.value as AxisDir; }); return; }
+      if (k === "moving") { this.editSetup(st => { const it = st.items.find(i => i.id === id); if (it && (it.kind === "force" || it.kind === "torque")) { if (inp.checked) it.moving = true; else delete it.moving; } }); return; }
+      if (k === "mat") {
+        const m = CONTACT_MATERIALS.find(x => x.id === inp.value);
+        this.editSetup(st => { const it = st.items.find(i => i.id === id); if (it?.kind !== "contact") return; if (m) { it.mat = m.id; it.e = m.e; it.mus = m.mus; it.muk = m.muk; } else delete it.mat; });
+        this.host.render();
+        return;
+      }
+      if (k === "all") {
+        const ids = this.componentIds();
+        this.editSetup(st => { const it = st.items.find(i => i.id === id); if (it?.kind === "contact") it.comps = inp.checked ? [] : ids; });
+        this.host.render();
+        return;
+      }
+      if (k === "e" || k === "mus" || k === "muk") {
+        const v = num(raw), it = this.setup.items.find(i => i.id === id);
+        if (it?.kind !== "contact") return;
+        if (!Number.isFinite(v) || v < 0 || (k === "e" && v > 1)) { this.bad(el, k === "e" ? t("Type a restitution from 0 to 1.") : t("Type a friction coefficient of 0 or more.")); return; }
+        if ((k === "muk" && v > it.mus) || (k === "mus" && v < it.muk)) { this.bad(el, t("Kinetic friction cannot be above static friction.")); return; }
+        this.editSetup(st => { const c = st.items.find(i => i.id === id); if (c?.kind === "contact") { c[k] = v; delete c.mat; } });
+        this.host.render();
+        return;
+      }
       const v = num(raw);
       if (k === "free" && !raw) { this.editSetup(st => { const it = st.items.find(i => i.id === id); if (it?.kind === "spring") delete it.free; }); return; }
       const ok = Number.isFinite(v) && (k === "f" || k === "m" || k === "preload" ? true : k === "free" ? v > 0 : v >= 0);
