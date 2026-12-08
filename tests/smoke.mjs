@@ -9011,7 +9011,7 @@ try {
     // 1.782: mate references beside faces: the learnt references of a part hold its edges, vertices and origin.
     const refs = await mp.evaluate(() => { const a = window.__sv.asm, c = a.doc.components[1], m = a.geo.get(c.part), keys = [...m.keys()]; return { edges: keys.filter(k => k.startsWith("@e:")).length, verts: keys.filter(k => k.startsWith("@v:")).length, xy: a.localGeo({ comp: c.id, face: "@o:XY" })?.k, o: a.localGeo({ comp: c.id, face: "@o:O" })?.k }; });
     check(refs.edges > 0 && refs.xy === "plane" && refs.o === "point", `asm 1.783: a component's edges and origin are mate references (${JSON.stringify(refs)})`);
-    // 1.881: mechanical mates: rack and pinion for a cylinder and a straight edge (ratio = the radius), universal
+    // 1.883: mechanical mates: rack and pinion for a cylinder and a straight edge (ratio = the radius), universal
     // joint and linear coupler for two cylinders, path only for a curve (FR-MMT-001…004).
     const mech = await mp.evaluate(() => {
       const a = window.__sv.asm, [c0, c1] = a.doc.components, g0 = a.geo.get(c0.part), g1 = a.geo.get(c1.part);
