@@ -35,6 +35,8 @@ build="build-$OIJ_TAG"
 if [ "$target" = windows ]; then
   # M_PI and friends come from <cmath> only with _USE_MATH_DEFINES on Windows (OCCT's own CMake sets it)
   FLAGS="$FLAGS -D_USE_MATH_DEFINES"
+  # WNT_Window uses the touch API, which MinGW's headers show only from Windows 7 on (the app needs Windows 10)
+  FLAGS="$FLAGS -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00"
   CXX_TOOL=x86_64-w64-mingw32-g++-posix
   STRIP=x86_64-w64-mingw32-strip
   LIBS=(-static -static-libgcc -static-libstdc++ -lws2_32 -luser32 -lgdi32 -ladvapi32 -lpsapi -lshell32 -lole32 -loleaut32 -lwinspool -lcomdlg32)
