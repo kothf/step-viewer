@@ -203,6 +203,7 @@ applyThemeToViewer();
 let docs: DocTabs | undefined;
 const modeller = new ModelController({
   openSettings: page => openSettings(page),
+  runMacro: id => void import("./script/ui").then(m => m.runPinned(macroHost, id)),
   viewer,
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
   vp: vpEl,
@@ -3535,6 +3536,12 @@ function helpWhy(a: string): string | null {
     // with nothing open, Try it starts a part; over another document it says how to get one
     return viewer.parts.length ? t("Start a part first: File ▸ New part") : null;
   }
+  if (k === "asm") {
+    if (!$("#app").classList.contains("asm")) return t("Start an assembly first: File ▸ New assembly");
+    const b = document.querySelector<HTMLButtonElement>(`#asm-tools [data-ac="${CSS.escape(v)}"]`);
+    if (!b) return t("Not available now");
+    return b.disabled ? (v === "mate" || v === "interfere" ? t("Insert at least two components first") : t("Insert a component first")) : null;
+  }
   return t("Not available now");
 }
 const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
@@ -3548,6 +3555,7 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
     else if (k === "page") { panels.show("right"); $(`#rt-${v}`).click(); }
     else if (k === "tutorial") tutorial.start();
     else if (k === "settings") openSettings(v && v !== "settings" ? (v as SettingsPage) : undefined);
+    else if (k === "asm") document.querySelector<HTMLButtonElement>(`#asm-tools [data-ac="${CSS.escape(v)}"]`)?.click();
     else if (k === "cmd") {
       if (!modeller.active) modeller.newPart(undefined, true);
       // the new part's planes are drawn after its first (quiet) rebuild; the command waits a frame for the view
@@ -4289,6 +4297,15 @@ function fileMenuLive(): LiveKind {
   if (k && k !== "drawing") return k;
   return modeller.active ? "part" : asm.active ? "asm" : viewer.parts.length ? "model" : null;
 }
+/** What macros reach of the app (FR-SC-010, FR-SC-064). */
+const macroHost: import("./script/ui").MacroHost = {
+  doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
+  blocked: () => (drawing.open ? "Close the drawing first: macros change parts" : asm.active ? "Open a part: macros change parts, not assemblies" : modeller.macroBlocked()),
+  apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
+  version: __APP_VERSION__,
+  kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
+  selection: () => modeller.macroSelection(),
+};
 const fileMenu = new FileMenu({
   live: fileMenuLive,
   docCount: () => docs?.tabs.length ?? 0,
@@ -4417,13 +4434,7 @@ const fileMenu = new FileMenu({
   },
   vault: btn => vaultMenu.toggle(btn),
   settings: () => openSettings(),
-  macros: () => void import("./script/ui").then(m => m.openMacros({
-    doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
-    blocked: () => (drawing.open ? "Close the drawing first: macros change parts" : asm.active ? "Open a part: macros change parts, not assemblies" : modeller.macroBlocked()),
-    apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
-    version: __APP_VERSION__,
-    kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
-  })),
+  macros: () => void import("./script/ui").then(m => m.openMacros(macroHost)),
   properties() {
     if (drawing.open) drawing.sheetProperties();
     else if (fileMenuLive() === "part") modeller.editProps();

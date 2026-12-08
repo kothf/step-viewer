@@ -5,9 +5,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.891.0] - 2026-12-08
+
 ### Added
 
 - Static studies of assemblies: a new connection type **Contact** in the Study tab's Connections table. The two components press on each other but do not stick: where the loads pull them apart they open, and a gap up to the gap tolerance closes before they press. After a solve the row says how much of the face touches, with the largest opening and the highest pressure. Checked against CalculiX: a pressed stack within 0.3 %, a 0.05 mm gap within 0.1 %, a bar lifting off a plate within 7 % at the bar's end and 0.3 % on the plate's reaction (verification manual VM-S30 to VM-S33). No friction yet; a modal study takes such a pair as sliding, and a temperature load cannot be used with contact.
+
+## [1.890.0] - 2026-12-08
+
+### Added
+
+- Cam follower mate (FRS-mechanisms MM2): pick the cam (a cylinder, or the side of an extruded outline of lines, arcs and splines) and a follower: a vertex or the tip of a knife edge, a roller's axis, or a flat face. The follower stays on the cam's outline as the cam turns, so a slot or guide gives its lift. A flat follower can sit on the other side with Follower on the other side. When the follower cannot reach the cam within its thickness, the Mate panel says so.
+- Profile centre mate: puts the centre of one outline on the centre of another (circles, rectangles and regular polygons, as faces or circular edges), with an offset along the face normal, Flip offset and Lock rotation, which lines up their edges.
+- Motion studies plot a cam follower's distance from the cam axis.
+
+## [1.889.0] - 2026-12-08
+
+### Added
+
+- Help: the assembly pages show pictures and a short demo (the assembly window, a concentric mate made in three clicks, an exploded view, a motion study, the Toolbox and its fans), and their Try it buttons start the assembly command itself: Insert component, Mate, Explode, Interference, Motion study and Toolbox. Over a part, or in an assembly with too few components, the button says what to do first.
+- Help: the Toolbox page now describes the fans (20 to 200 mm axial fans and 51 mm blowers with published ratings) and how a fan on a hole becomes the fan of a flow study.
+
+### Fixed
+
+- Help: from the second time the window was opened, every click in it counted twice. Try it could open a panel and close it again at once (the Toolbox stayed shut), and a group of topics in the tree could not be opened by a click.
+- Help in Russian: on several modelling pages some points were shown under the wrong topic (the sheet metal and weldments points sat under other pages) and two points had no Russian text.
+
+## [1.888.0] - 2026-12-08
+
+### Added
+
+- Record a macro: Record… in the Macros window, then work on the part as usual. The status bar says "Recording macro" and has Stop recording. Stop saves what you changed as a new macro "Recording n" and opens it: new features come back whole (so their faces keep their names), changed values as edits, suppressed and deleted features, variables and the roll back position as their own lines. Run it on another part, or on a new one when none is open. A recording with nothing done saves nothing and says so; part settings a macro cannot set yet (material, appearances) are named as not recorded.
+- Macros on the quick bar: tick "On the quick bar" in the Macros window and the macro gets a button there. It runs without the window; a message says what it did, what it returned or logged, and an error has Show, which opens the macro.
+- `mc.selection()` gives the faces and edges picked in the view (by click, Ctrl+click or a box) when the macro starts, so a macro can work on what you picked.
+- Macro API: `part.add` keeps a feature's id and name when they are free (else new ones, and later lines follow) and takes `{ before }`; `part.edit` deletes a value given as null; `part.removeVar`.
 
 ## [1.887.0] - 2026-12-08
 
@@ -6173,7 +6204,11 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.887.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.891.0...HEAD
+[1.891.0]: https://github.com/kothf/step-viewer/compare/v1.890.0...v1.891.0
+[1.890.0]: https://github.com/kothf/step-viewer/compare/v1.889.0...v1.890.0
+[1.889.0]: https://github.com/kothf/step-viewer/compare/v1.888.0...v1.889.0
+[1.888.0]: https://github.com/kothf/step-viewer/compare/v1.887.0...v1.888.0
 [1.887.0]: https://github.com/kothf/step-viewer/compare/v1.886.0...v1.887.0
 [1.886.0]: https://github.com/kothf/step-viewer/compare/v1.885.0...v1.886.0
 [1.885.0]: https://github.com/kothf/step-viewer/compare/v1.884.0...v1.885.0

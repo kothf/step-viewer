@@ -169,7 +169,7 @@ Hottest body, difference of its rise above ambient. Default = 3 passes.
   measured).
 - **Turbulent first wall cells in the buffer layer** (y⁺ 5 to 30): friction up to 8 % high. The y⁺ plot and the
   results note show where.
-- **Contact**: separating contact (no friction) is in static studies of assemblies since 1.883.0: parts press on
+- **Contact**: separating contact (no friction) is in static studies of assemblies since 1.891.0: parts press on
   each other and open where pulled apart. A modal study takes such a pair as sliding. Friction is not modelled yet
   (V3), and a temperature load cannot be used with contact. Where a bar bends away from a support the opening edge is
   found per cell, so a thin part bearing on a small area reads up to 10 % soft at the default passes.

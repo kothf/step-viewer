@@ -1,6 +1,6 @@
 // Runs one macro's text against a fresh `mc` (FR-SC-001, FR-SC-043). Pure: the sandbox worker and the
 // unit tests both call `runMacro`; the worker adds the locked-down globals and the time limit.
-import { makeMc, ScriptError, show, changeSummary, type ScriptHost } from "./api";
+import { makeMc, ScriptError, show, changeSummary, type ScriptHost, type Selection } from "./api";
 import type { PartDoc } from "../model/types";
 
 const SOURCE = "macro.js";
@@ -40,9 +40,9 @@ export interface RunResult {
  * Runs `code` on a copy of `start`. Nothing reaches the app here: the caller applies `doc` only when
  * `ok` (FR-SC-044).
  */
-export async function runMacro(code: string, start: PartDoc | null, host: ScriptHost, log: (kind: "log" | "warn" | "error", text: string) => void, version = "dev"): Promise<RunResult> {
+export async function runMacro(code: string, start: PartDoc | null, host: ScriptHost, log: (kind: "log" | "warn" | "error", text: string) => void, version = "dev", selection?: Selection): Promise<RunResult> {
   const off = await probe();
-  const { mc, finish } = makeMc(start, host, { version, log });
+  const { mc, finish } = makeMc(start, host, { version, log, selection });
   // Modules would load code from anywhere (FR-SC-041): the word is refused before anything runs.
   const imp = /\bimport\b/.exec(code);
   if (imp) return { ok: false, error: "A macro cannot import code: write it into the macro", line: code.slice(0, imp.index).split("\n").length };

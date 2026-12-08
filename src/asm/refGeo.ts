@@ -24,8 +24,8 @@ export function originGeo(k: OriginRef): Geo {
   }
 }
 
-export type RefKind = "face" | "edge" | "vertex" | "origin" | "path";
-export const refKind = (face: string): RefKind => (face.startsWith("@p:") ? "path" : face.startsWith("@e:") ? "edge" : face.startsWith("@v:") ? "vertex" : face.startsWith("@o:") ? "origin" : "face");
+export type RefKind = "face" | "edge" | "vertex" | "origin" | "path" | "cam";
+export const refKind = (face: string): RefKind => (face.startsWith("@c:") ? "cam" : face.startsWith("@p:") ? "path" : face.startsWith("@e:") ? "edge" : face.startsWith("@v:") ? "vertex" : face.startsWith("@o:") ? "origin" : "face");
 export const originOf = (face: string): OriginRef | null => (face.startsWith("@o:") && (ORIGIN_REFS as readonly string[]).includes(face.slice(3)) ? (face.slice(3) as OriginRef) : null);
 export const edgeRef = (a: string, b: string) => `@e:${[a, b].sort().join("|")}`;
 export const vertexRef = (faces: Iterable<string>) => `@v:${[...new Set(faces)].sort().join("|")}`;
@@ -43,7 +43,7 @@ export function partRefs(d: PartData, names: string[], pt: (p: V3) => V3, dir: (
   d.faces.forEach((f, j) => {
     const name = names[j];
     if (!name || m.has(name)) return;
-    if (f.type === "plane" && f.normal) m.set(name, { k: "plane", p: pt(f.centroid), n: unit(dir(f.normal)) });
+    if (f.type === "plane" && f.normal) m.set(name, { k: "plane", p: pt(f.centroid), n: unit(dir(f.normal)), ...outlineOf(d, f, pt, dir) });
     else if (f.type === "cylinder" && f.axis) m.set(name, { k: "axis", p: pt(f.center), d: unit(dir(f.axis)), r: f.radius ?? 0 });
     else if (f.cone) m.set(name, { k: "axis", p: pt(f.cone.o), d: unit(dir(f.cone.a)), r: f.cone.r });
     else if (f.type === "sphere" && f.radius) m.set(name, { k: "point", p: pt(f.center), r: f.radius });
@@ -142,4 +142,56 @@ export function pathGeo(d: PartData, names: string[], key: string, pt: (p: V3) =
   if (!ch || ch.pts.length < 2) return null;
   const path = makePath(ch.pts, ch.closed);
   return { k: "curve", path, p: [path.pts[0], path.pts[1], path.pts[2]] };
+}
+
+// Outlines for the profile centre mate (FR-MMT-006): a flat face's outer loop when it is a circle (one closed edge,
+// or arcs of one circle), a rectangle or a regular polygon. Inner loops (holes) do not count.
+
+/** The centre of a flat face's outline, one edge's direction and the turn after which its edges line up again. */
+export function outlineOf(d: PartData, f: PartData["faces"][number], pt: (p: V3) => V3, dir: (v: V3) => V3): { pc?: V3; pe?: V3; pp?: number } {
+  const es = f.edges.map(i => d.edges[i]).filter(Boolean);
+  if (!es.length || es.length > 64) return {};
+  const size = Math.hypot(d.bboxMax[0] - d.bboxMin[0], d.bboxMax[1] - d.bboxMin[1], d.bboxMax[2] - d.bboxMin[2]) || 1, tol = size * 1e-5;
+  const near = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= tol;
+  // Loops: closed edges alone, the rest joined end to end.
+  const loops: (typeof es)[] = [], left = es.filter(e => !e.closed);
+  for (const e of es) if (e.closed) loops.push([e]);
+  while (left.length) {
+    const loop = [left.shift()!];
+    let a = loop[0].start, b = loop[0].end;
+    for (let grew = true; grew && !near(a, b);) {
+      grew = false;
+      for (let i = 0; i < left.length; i++) {
+        const e = left[i];
+        if (near(e.start, b) || near(e.end, b)) { b = near(e.start, b) ? e.end : e.start; loop.push(e); left.splice(i, 1); grew = true; break; }
+      }
+    }
+    loops.push(loop);
+  }
+  // The outer loop: the one reaching farthest.
+  const reach = (l: typeof es) => { let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (const e of l) for (let i = 0; i + 2 < e.pts.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], e.pts[i + k]); hi[k] = Math.max(hi[k], e.pts[i + k]); } return Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]); };
+  const outer = loops.reduce((x, y) => (reach(y) > reach(x) ? y : x));
+  const round = outer.every(e => (e.type === "circle" || e.type === "arc") && e.center && e.radius);
+  if (round) {
+    const c = outer[0].center!, r = outer[0].radius!;
+    const sweep = outer.reduce((s, e) => s + (e.type === "circle" ? 2 * Math.PI : e.sweep ?? 0), 0);
+    if (outer.every(e => near(e.center!, c) && Math.abs(e.radius! - r) <= tol) && Math.abs(sweep - 2 * Math.PI) < 1e-3) return { pc: pt(c) };
+    return {};
+  }
+  if (!outer.every(e => e.type === "line") || outer.length < 3) return {};
+  // Corners in order round the loop.
+  const corners: V3[] = [];
+  let at = near(outer[0].end, outer[1].start) || near(outer[0].end, outer[1].end) ? outer[0].start : outer[0].end;
+  for (const e of outer) { corners.push(at); at = near(e.start, at) ? e.end : e.start; }
+  const n = corners.length, side = (i: number): V3 => { const a = corners[i], b = corners[(i + 1) % n]; return [b[0] - a[0], b[1] - a[1], b[2] - a[2]]; };
+  const lens = corners.map((_, i) => Math.hypot(...(side(i) as [number, number, number])));
+  const cosAt = (i: number) => { const a = side((i + n - 1) % n), b = side(i); return (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (lens[(i + n - 1) % n] * lens[i]); };
+  const mid: V3 = [0, 0, 0];
+  for (const c of corners) for (let k = 0; k < 3; k++) mid[k] += c[k] / n;
+  const e0 = side(0), pe = unit(dir([e0[0] / lens[0], e0[1] / lens[0], e0[2] / lens[0]]));
+  const regular = lens.every(l => Math.abs(l - lens[0]) <= tol * 10) && corners.every((_, i) => Math.abs(cosAt(i) - cosAt(0)) < 1e-6);
+  if (regular) return { pc: pt(mid), pe, pp: n % 2 ? Math.PI / n : (2 * Math.PI) / n };
+  const rect = n === 4 && corners.every((_, i) => Math.abs(cosAt(i)) < 1e-6);
+  if (rect) return { pc: pt(mid), pe, pp: Math.PI / 2 };
+  return {};
 }

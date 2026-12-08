@@ -1,7 +1,11 @@
 // Saved macros (FR-SC-051) and the examples the Macros window starts from (FR-SC-055). Pure apart from
 // localStorage, which every call guards.
 
-export interface Macro { id: string; name: string; code: string; at: number }
+export interface Macro {
+  id: string; name: string; code: string; at: number;
+  /** Shown as a button on the part's quick bar (FR-SC-065). */
+  pinned?: boolean;
+}
 
 const KEY = "mc:macros";
 const SEL = "mc:macroSel";
@@ -13,7 +17,10 @@ export function loadMacros(): Macro[] {
   } catch { return []; }
 }
 export function saveMacros(list: Macro[]) {
-  try { localStorage.setItem(KEY, JSON.stringify(list)); return true; } catch { return false; }
+  try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { return false; }
+  // The quick bar redraws its macro buttons.
+  try { window.dispatchEvent(new Event("mc-macros")); } catch { /* no window (tests) */ }
+  return true;
 }
 export function lastMacro(): string | null { try { return localStorage.getItem(SEL); } catch { return null; } }
 export function rememberMacro(id: string) { try { localStorage.setItem(SEL, id); } catch { /* private mode */ } }
@@ -25,6 +32,12 @@ export function freeName(list: Macro[], base: string) {
   const used = new Set(list.map(m => m.name));
   if (!used.has(base)) return base;
   for (let k = 2; ; k++) if (!used.has(`${base} (${k})`)) return `${base} (${k})`;
+}
+
+/** "Recording 1", "Recording 2"… the first number not taken (FR-SC-062). */
+export function recordingName(list: Macro[], base: string) {
+  const used = new Set(list.map(m => m.name));
+  for (let k = 1; ; k++) if (!used.has(`${base} ${k}`)) return `${base} ${k}`;
 }
 
 /** A file name for a macro: its name with characters files cannot hold taken out. */
