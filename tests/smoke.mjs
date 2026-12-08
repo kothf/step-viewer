@@ -9911,6 +9911,27 @@ try {
     check(/No mass for/.test(noMass) && Math.abs(fall - want) < 0.002 * Math.abs(want) && spring.st.series.includes("load:sp") && spring.st.meta.drift < 0.1
       && spring.opts.some(o => o === "Spring 1: spring force, N") && /energy drift/.test(spring.acc) && spring.lines,
       `motion 1.894: dynamic study: no-mass message, free fall z(1 s) = ${want.toFixed(1)} mm, spring series, energy drift, spring drawn (${JSON.stringify({ noMass, fall, spring })})`);
+    // DY2: no mate, no spring; a Contact item added from the bar (e typed 0): pin 2 falls 20 mm onto pin 1 and rests on it,
+    // carrying its weight (0.5 kg × g) as the contact force; the touching points are drawn.
+    await mp.evaluate(() => { window.__sv.asm.change(d => { d.mates = []; }); });
+    await shown(2);
+    await mp.evaluate(() => { const m = window.__sv.motion; m.edit(s => { s.dyn.items = []; }); m.seek(0); m.render(); });
+    await mp.click('#motion [data-dyn="add:contact"]');
+    const pairs = await mp.$eval('#motion [data-dyn="pairs"]', e => e.textContent);
+    await mp.fill('#motion input[data-di="e"]', "0");
+    await mp.press('#motion input[data-di="e"]', "Enter");
+    const bad = await mp.evaluate(() => { const i = document.querySelector('#motion input[data-di="muk"]'); i.value = "5"; i.dispatchEvent(new Event("change", { bubbles: true })); return i.getAttribute("aria-invalid"); });
+    await run();
+    const contact = await mp.evaluate(() => {
+      const m = window.__sv.motion, st = m.dyn.state(), f = m.dyn.values(st.series.find(k => k.startsWith("contact:")) ?? "");
+      m.seek(1); const g = window.__sv.viewer.parts[1].group; g.updateMatrixWorld(true);
+      const touch = window.__sv.viewer.scene.children.some(x => x.isGroup && x.children.some(o => o.userData.dynTouch > 0));
+      const item = m.study.dyn.items[0];
+      return { z: g.matrixWorld.elements[14], f: f[f.length - 1], touch, item: { e: item.e, muk: item.muk, mat: item.mat ?? null }, state: st.state };
+    });
+    check(/: 1\./.test(pairs ?? "") && bad === "true" && contact.item.e === 0 && contact.item.muk === 0.57 && contact.item.mat === null
+      && Math.abs(contact.z + 20) < 0.1 && Math.abs(contact.f / (0.5 * 9.80665) - 1) < 0.02 && contact.touch,
+      `motion DY2: contact item: one pair, friction above static refused, pin lands on pin (moved −20 mm), contact force = weight, touch points drawn (${JSON.stringify({ pairs, bad, contact })})`);
     await ctx.close();
   }
   if (inShard(4)) {

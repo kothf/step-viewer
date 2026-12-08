@@ -5,6 +5,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.898.0] - 2026-12-08
+
+### Added
+
+- Dynamic motion studies (FRS-mechanisms DY2): Contact items. Components in a contact set can no longer pass into each other: they hit, bounce with the set's restitution and rub with its static and kinetic friction. A set takes all components or the ones ticked; mated pairs and pairs of fixed components are left out, and the panel says how many pairs it checks. Material pairs (steel, aluminium, copper, oiled steel, PTFE, rubber) fill typical values; typed values are kept as typed.
+- Limit distance and limit angle mates are stops in a dynamic study: free inside their range, the component stops at the end and bounces with Limit stops bounce (0 = stops dead).
+- Results: the contact force of each set against time (plot and CSV), the touching points drawn on the model at the playhead, and a line with the number of impacts and the deepest overlap.
+
+## [1.897.0] - 2026-12-08
+
+### Changed
+
+- Help: the analysis pages (structural, thermal, flow, wind tunnel, board thermal maps) are rewritten as short points under section headings, with pictures of a stress plot, a mode shape, a heat map, a flow through a tube and a block in the wind tunnel, and a set-up demo. The flow page now covers fans, grilles, air inside a closed case, porous and rotating bodies, heat, flow in time and particles.
+- Help: Try it on an analysis page starts a new study of that kind (structural, natural frequencies, thermal, flow, wind tunnel), the analysis switched first; with no part or assembly open it says to open one.
+
+### Fixed
+
+- Desktop app: links inside the app, such as Help's topic links and See also, opened the system browser at the app's own address instead of the Help topic.
+
 ## [1.896.0] - 2026-12-08
 
 ### Added
@@ -6266,7 +6285,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.896.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.898.0...HEAD
+[1.898.0]: https://github.com/kothf/step-viewer/compare/v1.897.0...v1.898.0
+[1.897.0]: https://github.com/kothf/step-viewer/compare/v1.896.0...v1.897.0
 [1.896.0]: https://github.com/kothf/step-viewer/compare/v1.895.0...v1.896.0
 [1.895.0]: https://github.com/kothf/step-viewer/compare/v1.894.0...v1.895.0
 [1.894.0]: https://github.com/kothf/step-viewer/compare/v1.893.0...v1.894.0

@@ -33,6 +33,13 @@ export interface Turbulence {
    * wall and the flow.
    */
   link?: number;
+  /**
+   * Laminar region (transition spike, bench only for now): `wall` gives a wall element's laminar shear stress (Pa)
+   * from a boundary-layer march, NaN where the layer is turbulent (c = its cell, i = its boundary face or −1, ut =
+   * the cell's speed along the wall, y = its distance from the wall); `cells` = 1 where the turbulence model makes
+   * no eddy viscosity (inside the laminar layer).
+   */
+  laminar?: { wall(c: number, i: number, ut: number, y: number): number; cells?: Uint8Array };
 }
 
 const KAPPA = 0.41, BSTAR = 0.09, A1 = 0.31;
@@ -66,7 +73,7 @@ export class Sst {
   /** Friction velocity per wall element; elements = wall boundary faces, then walls inside cells. */
   readonly utau: Float64Array; readonly wcell: Int32Array; readonly wface: Int32Array;
   private wy: Float64Array; private wn: Float64Array; private prim: Uint8Array;
-  private kin: number; private omin: number; private alpha: number;
+  private kin: number; private omin: number; private alpha: number; private lam?: Turbulence["laminar"];
   private kFix: Float64Array; private wFix: Float64Array;
   private gk: Float64Array; private gw: Float64Array;
   private S: Float64Array; private F1: Float64Array; private P: Float64Array; private omW: Float64Array;
@@ -84,6 +91,7 @@ export class Sst {
     this.kin = Math.max(1.5 * (iu * iu), 1e-12);
     this.omin = this.kin / (nu * (t.ratio ?? 10));
     this.alpha = t.alpha ?? 0.7;
+    this.lam = t.laminar;
     this.k = team.f64(nc).fill(this.kin); this.om = team.f64(nc).fill(this.omin);
     this.mut = team.f64(nc).fill(pb.rho * this.kin / this.omin);
     // Wall elements.
@@ -238,6 +246,15 @@ export class Sst {
       else if (pb.wallVel) { u0 -= pb.wallVel[3 * c]; u1 -= pb.wallVel[3 * c + 1]; u2 -= pb.wallVel[3 * c + 2]; }
       const un = u0 * wn[3 * e] + u1 * wn[3 * e + 1] + u2 * wn[3 * e + 2];
       const ut = Math.hypot(u0 - un * wn[3 * e], u1 - un * wn[3 * e + 1], u2 - un * wn[3 * e + 2]);
+      const tl = this.lam ? this.lam.wall(c, i, ut, y) : NaN;
+      if (tl === tl) {
+        // laminar: the shear of the boundary-layer march, no production; ω at its sublayer value
+        const muw = ut > 1e-12 ? tl * y / ut : mu;
+        this.utau[e] = Math.sqrt(Math.max(tl, 0) / pb.rho);
+        if (i >= 0) muB[i] = muw; else muW[c] = muw * m.wallD[c] / y;
+        if (this.prim[e]) { this.omW[c] = 6 * nu / (B1 * y * y); this.P[c] = 0; this.S[c] = Math.abs(tl) / mu; }
+        continue;
+      }
       const yp = wallYPlus(ut * y / nu), [f, fp] = reichardt(yp), ut0 = yp * nu / y;
       const muw = yp > 1e-6 ? mu * yp / f : mu;
       this.utau[e] = ut0;
@@ -291,6 +308,8 @@ export class Sst {
       }
     }
     team.run(SST_MUT, nc, [k, om, y, S, mut], [], [rho, nu, mu]);
+    const lc = this.lam?.cells;
+    if (lc) for (let c = 0; c < nc; c++) if (lc[c]) mut[c] = 0;
     team.run(MUF, nf, [tm.fo, tm.fn, tm.fw, mut, muF], [], [mu]);
     for (let i = 0; i < nb; i++) if (kind[i] === 2) muB[i] = mu + mut[m.bcell[i]];
   }

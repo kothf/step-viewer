@@ -6,7 +6,7 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { deflateRawSync, crc32 } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { openApp, openFiles, still, anim, badge, unbadge, rect, idle, screenOf } from "./media.mjs";
-import { cmd, skTool, clickAt } from "../human/lib.mjs";
+import { cmd, skTool, clickAt, makeBlock, simCmd } from "../human/lib.mjs";
 import { plateAndPin, faceSpot, CYL, TOP } from "../human/mates.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -190,6 +190,27 @@ async function vaultOpen(pg, name) {
   await pg.waitForFunction(() => document.querySelector("#vault-btn").classList.contains("on"));
   await pg.waitForTimeout(500);
 }
+
+// ---- analysis helpers ----
+const FX_TH = join(ROOT, "tests/fixtures/thermal");
+/** A 100 × 20 × 20 bar, seen from the isometric corner, on the Simulation tab. */
+async function bar(pg) {
+  await makeBlock(pg, 100, 20, 20);
+  await pg.keyboard.press("Escape");
+  await pg.mouse.move(700, 450); await pg.keyboard.press("0"); await pg.waitForTimeout(900);
+  await pg.click("#cm-t-simulation"); await pg.waitForTimeout(300);
+}
+/** Picks a library material by name in the open picker. */
+async function pickMat(pg, q) {
+  await pg.waitForSelector("#mat-dlg[open]");
+  await pg.fill("#mat-q", q); await pg.waitForTimeout(300);
+  await pg.click("#mat-dlg .mat-list li"); await pg.click('#mat-dlg [data-a="ok"]');
+  await idle(pg);
+}
+const simDone = pg => pg.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && (s.done || s.error); }, null, { timeout: 600000 }).then(() => pg.waitForTimeout(800));
+const flowDone = pg => pg.waitForFunction(() => { const f = window.__sv.sim.state().flow; return !f.solving && (f.result || f.tunnel?.result || f.error); }, null, { timeout: 900000 }).then(() => pg.waitForTimeout(800));
+const plotsShown = pg => pg.waitForFunction(() => { const p = window.__sv.sim.state().flow.plot; return p.shown.includes("slice") && p.shown.includes("streams"); }, null, { timeout: 120000 }).catch(() => {});
+const noToast = pg => pg.evaluate(() => document.querySelectorAll(".toast").forEach(t => t.remove()));
 
 export const SCENES = {
 
@@ -620,6 +641,134 @@ export const SCENES = {
       await drwCmd(pg, "bom"); await drwReady(pg); await pg.waitForTimeout(1200);
       await pg.keyboard.press("Escape");
       await still(pg, "drw-bom", await rect(pg, "#drw .drw-svg"), 960);
+    });
+  },
+
+  async simsetup() {
+    // A bar clamped at one end with a force on top: Fixed support, Force, Solve, then the stress plot
+    await withApp(async pg => {
+      await bar(pg);
+      await pg.click('#sim-tools [data-s="mat"]'); await pickMat(pg, "S235");
+      await pg.click('#sim-tools [data-s="new"]'); await idle(pg);
+      const end = await screenOf(pg, [50, 0, 10]), top = await screenOf(pg, [-20, 0, 20]);
+      await anim(pg, "sim-setup", undefined, async rec => {
+        await rec.frame(3);
+        await rec.click(...await centreOf(pg, '#sim-tools [data-s="fixed"]'), 3);
+        await rec.click(end[0], end[1], 4);
+        await rec.click(...await centreOf(pg, "#sim-pm .pm-ok"), 4);
+        await idle(pg);
+        await rec.click(...await centreOf(pg, '#sim-tools [data-s="force"]'), 3);
+        await rec.click(top[0], top[1], 3);
+        await pg.click('#sim-pm [data-n="value"]', { clickCount: 3 });
+        await typeIn(pg, rec, "1000");
+        await pg.keyboard.press("Tab"); await rec.frame(3);
+        await rec.click(...await centreOf(pg, "#sim-pm .pm-ok"), 4);
+        await idle(pg);
+        await rec.click(...await centreOf(pg, '#sim-tools [data-s="solve"]'), 2);
+        await simDone(pg); await noToast(pg);
+        await rec.frame(14);
+      }, { w: 960, fps: 6 });
+      await still(pg, "sim-stress", undefined, 960);
+    });
+  },
+
+  async simmodal() {
+    // A modal study of the same bar: the first bending mode
+    await withApp(async pg => {
+      await bar(pg);
+      await pg.click('#sim-tools [data-s="mat"]'); await pickMat(pg, "S235");
+      await pg.click('#sim-tools [data-s="newmodal"]'); await idle(pg);
+      await pg.click('#sim-tools [data-s="fixed"]');
+      await clickAt(pg, await screenOf(pg, [50, 0, 10])); await pg.waitForTimeout(250);
+      await pg.click("#sim-pm .pm-ok"); await idle(pg);
+      await pg.click('#sim-tools [data-s="solve"]'); await simDone(pg); await noToast(pg);
+      await pg.locator('#sim-legend [data-k="animate"]').uncheck({ timeout: 3000 }).catch(() => {});
+      await pg.waitForTimeout(500);
+      await still(pg, "sim-modal", undefined, 960);
+    });
+  },
+
+  async thermal() {
+    // A bar heated throughout, its top face held at 40 °C: the temperature plot
+    await withApp(async pg => {
+      await bar(pg);
+      await pg.click('#sim-tools [data-s="mode-thermal"]'); await pg.waitForTimeout(200);
+      await pg.click('#sim-tools [data-s="mat"]'); await pickMat(pg, "S235");
+      await pg.click('#sim-tools [data-s="heat"]'); await pg.waitForSelector("#sim-pm .pm-ok");
+      await pg.check('#sim-pm [data-k="body"]');
+      await pg.fill('#sim-pm [data-n="value"]', "10 W"); await pg.press('#sim-pm [data-n="value"]', "Tab");
+      await pg.click("#sim-pm .pm-ok"); await idle(pg);
+      await pg.click('#sim-tools [data-s="conv"]');
+      await clickAt(pg, await screenOf(pg, [-30, 0, 20])); await pg.waitForTimeout(250);
+      await pg.click("#sim-pm .pm-ok"); await idle(pg);
+      await pg.click('#sim-tools [data-s="temp"]');
+      await clickAt(pg, await screenOf(pg, [50, 0, 10])); await pg.waitForTimeout(250);
+      await pg.fill('#sim-pm [data-q="temp"]', "40"); await pg.press('#sim-pm [data-q="temp"]', "Tab");
+      await pg.click("#sim-pm .pm-ok"); await idle(pg);
+      await pg.click('#sim-tools [data-s="solve"]'); await simDone(pg); await noToast(pg);
+      await still(pg, "thermal-plot", undefined, 960);
+    });
+  },
+
+  async flow() {
+    // Water through a tube: openings clicked on the pipe ends, solved, a cut plane by speed and streamlines
+    await withApp(async pg => {
+      const R = 15, r = 10, L = 80;
+      await newPart(pg); await sketchTop(pg);
+      for (const q of [R, r]) {
+        await pg.click('#mc-tools [data-c="sk:circle"]');
+        await clickAt(pg, await screenOf(pg, [0, 0, 0])); await clickAt(pg, await screenOf(pg, [q, 0, 0]));
+        await pg.keyboard.press("Escape");
+      }
+      await extrude(pg, L);
+      await pg.keyboard.press("Escape");
+      await pg.mouse.move(700, 450); await pg.keyboard.press("0"); await pg.waitForTimeout(900);
+      await pg.click("#cm-t-simulation");
+      await pg.click('#sim-tools [data-s="mode-flow"]'); await pg.waitForTimeout(200);
+      await pg.click('#sim-tree [data-a="newflow"]'); await idle(pg);
+      await clickAt(pg, await screenOf(pg, [(R + r) / 2, 0, L])); await pg.waitForSelector("#sim-pm .pm-ok");
+      await pg.fill('#sim-pm [data-k="oval"]', "2 L/min"); await pg.press('#sim-pm [data-k="oval"]', "Tab");
+      await pg.click("#sim-pm .pm-ok"); await idle(pg);
+      await pg.mouse.move(700, 450);
+      await pg.keyboard.press("Shift+ArrowUp"); await pg.waitForTimeout(700);
+      await pg.keyboard.press("Shift+ArrowUp"); await pg.waitForTimeout(900);
+      await clickAt(pg, await screenOf(pg, [(R + r) / 2, 0, 0])); await pg.waitForSelector("#sim-pm .pm-ok");
+      await pg.click("#sim-pm .pm-ok"); await idle(pg);
+      await pg.keyboard.press("Shift+ArrowDown"); await pg.waitForTimeout(700);
+      await pg.keyboard.press("Shift+ArrowDown"); await pg.waitForTimeout(900);
+      await pg.click('#sim-tools [data-s="solve"]'); await flowDone(pg); await plotsShown(pg); await noToast(pg);
+      await pg.mouse.move(600, 300); await pg.keyboard.press("0"); await pg.waitForTimeout(1200);
+      await still(pg, "flow-plots", undefined, 960);
+    });
+  },
+
+  async tunnel() {
+    // A block in the wind tunnel: forces in the Study tab, a cut plane and streamlines around it
+    await withApp(async pg => {
+      await makeBlock(pg, 100, 60, 20);
+      await pg.keyboard.press("Escape");
+      await pg.mouse.move(700, 450); await pg.keyboard.press("0"); await pg.waitForTimeout(900);
+      await pg.click("#cm-t-simulation");
+      await pg.click('#sim-tools [data-s="mode-flow"]'); await pg.waitForTimeout(200);
+      await pg.click('#sim-tree [data-a="newtunnel"]'); await idle(pg);
+      // a slow wind keeps the flow laminar and the solve short
+      await pg.fill('#sim-tree [data-k="tspeed"]', "0.2 m/s"); await pg.press('#sim-tree [data-k="tspeed"]', "Tab"); await idle(pg);
+      await pg.selectOption('#sim-tree [data-k="flevel"]', "2").catch(() => {}); await idle(pg);
+      await pg.click('#sim-tools [data-s="solve"]');
+      await flowDone(pg);
+      await plotsShown(pg); await noToast(pg);
+      await pg.waitForTimeout(800);
+      await still(pg, "tunnel-plot", undefined, 960);
+    });
+  },
+
+  async thermalmap() {
+    // A board's STEP and its thermal package opened together: the map, the parts list and the hottest part
+    await withApp(async pg => {
+      await openFiles(pg, [join(FX_TH, "amp.step"), join(FX_TH, "amp-thermal.zip")]);
+      await pg.waitForFunction(() => window.__sv.thermal.state()?.drawn, null, { timeout: 60000 });
+      await idle(pg); await pg.waitForTimeout(1200); await noToast(pg);
+      await still(pg, "thermal-map", undefined, 960);
     });
   },
 };
