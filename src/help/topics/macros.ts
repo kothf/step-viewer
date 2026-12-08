@@ -13,7 +13,7 @@ export const TOPICS: Topic[] = [
 ${fig("macros-window", "The Macros window: the list on the left, the code with line numbers, and what the run wrote below")}
 ${tryIt("file:macros", "Open Macros")}
 <h3>Write and run a macro</h3>
-${steps(["Open <b>File ▸ Macros…</b>.", "Click <b>New</b> for an empty macro, or <b>Example</b> to start from a working one.", "Write the code. Top-level <code translate=\"no\">await</code> is allowed.", "Click <b>Run</b> (or press "+kbd("Ctrl Enter")+"). What the macro writes with <code translate=\"no\">log()</code> and the value it returns appear under the code."])}
+${steps(["Open <b>File ▸ Macros…</b>.", "Click <b>New</b> for an empty macro, or <b>Example</b> to start from a working one.", "Write the code. Top-level <code translate=\"no\">await</code> is allowed. Type a dot after <code translate=\"no\">part</code> or <code translate=\"no\">mc</code> (or press "+kbd("Ctrl Space")+") to see what can follow; the line under the code shows what the command takes.", "Click <b>Run</b> (or press "+kbd("Ctrl Enter")+"). What the macro writes with <code translate=\"no\">log()</code> and the value it returns appear under the code."])}
 <ul class="hp-pts">
 <li><b>One undo step.</b> A run changes the document only when it ends without an error, as one step named "Macro: name". Press <b>Undo</b> in the window or "+kbd("Ctrl Z")+" in the model to take it back.</li>
 <li><b>Errors</b> name the line: click the line number in the message to jump to it. An error, <b>Stop</b> ("+kbd("Esc")+") or the time limit (60 s) changes nothing.</li>
@@ -40,7 +40,7 @@ ${also("See also", [["macro-api", "Macro reference"], ["plugins", "Plugins"], ["
 ${fig("macros-window", "Окно «Макросы»: список слева, код с номерами строк и вывод запуска внизу")}
 ${tryIt("file:macros", "Открыть макросы")}
 <h3>Написать и запустить макрос</h3>
-${steps(["Откройте <b>Файл ▸ Макросы…</b>.", "Нажмите <b>Новый</b> для пустого макроса или <b>Пример</b>, чтобы начать с работающего.", "Напишите код. <code translate=\"no\">await</code> на верхнем уровне разрешён.", "Нажмите <b>Запустить</b> (или "+kbd("Ctrl Enter")+"). То, что макрос пишет через <code translate=\"no\">log()</code>, и возвращаемое значение появляются под кодом."])}
+${steps(["Откройте <b>Файл ▸ Макросы…</b>.", "Нажмите <b>Новый</b> для пустого макроса или <b>Пример</b>, чтобы начать с работающего.", "Напишите код. <code translate=\"no\">await</code> на верхнем уровне разрешён. Поставьте точку после <code translate=\"no\">part</code> или <code translate=\"no\">mc</code> (или нажмите "+kbd("Ctrl Space")+"), чтобы увидеть, что может идти дальше; строка под кодом показывает, что принимает команда.", "Нажмите <b>Запустить</b> (или "+kbd("Ctrl Enter")+"). То, что макрос пишет через <code translate=\"no\">log()</code>, и возвращаемое значение появляются под кодом."])}
 <ul class="hp-pts">
 <li><b>Один шаг отмены.</b> Запуск меняет документ, только если закончился без ошибки, одним шагом «Макрос: имя». <b>Отменить</b> в окне или "+kbd("Ctrl Z")+" в модели возвращает всё назад.</li>
 <li><b>Ошибки</b> называют строку: щёлкните номер строки в сообщении, чтобы перейти к ней. Ошибка, <b>Стоп</b> ("+kbd("Esc")+") или предел времени (60 с) ничего не меняют.</li>

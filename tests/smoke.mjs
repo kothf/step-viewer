@@ -20999,11 +20999,11 @@ return JSON.stringify({ out, ev, tm });`);
       const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let n = w.nextNode(); n; n = w.nextNode()) {
         if (n.parentElement.closest('[translate="no"], script, style, .mac-out, .mac-gut') || !n.parentElement.getClientRects().length) continue;
-        const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+Enter/g, "");
+        const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+\S+|\bAPI\b|mc\.d\.ts/g, "");
         if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
       }
       for (const el of root.querySelectorAll("[aria-label], [title], option")) {
-        const t = (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent).replace(/Ctrl\+Enter/g, "");
+        const t = (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent).replace(/Ctrl\+\S+|\bAPI\b|mc\.d\.ts/g, "");
         if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
       }
       return out;
@@ -21362,6 +21362,42 @@ return JSON.stringify({ out, ev, tm });`);
       && /Done: 1 changed, 0 unchanged, 1 failed/.test(got.out) && /Broken\.mcadprt/.test(got.out),
       `macros SC4c: Run on files… saves the changed file in place and names the one it failed on (${JSON.stringify(got)})`);
     await mp.click("#mac-dlg [data-a=close]");
+    await ctx.close();
+  }
+  if (inShard(2)) {
+    // macros SC5: typing "part." lists the part commands with extrude, Enter puts "extrude(" in and the line under the editor
+    // shows what it takes; Esc closes the list but not the window; the type declarations download; How macros work opens Help.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.click("#mac-dlg [data-a=new]");
+    await mp.fill("#mac-code", "");
+    await mp.focus("#mac-code");
+    await mp.keyboard.type("const s = part.sketch(\"XY\");\npart.");
+    await mp.waitForSelector("#mac-comp:not([hidden])", { timeout: 5000 }).catch(() => {});
+    const comp = await mp.evaluate(async () => { const c = (await window.__sv.macros()).completion(); return { ...c, items: c?.items.slice(0, 40), active: document.querySelector("#mac-code").getAttribute("aria-activedescendant") }; });
+    await mp.keyboard.type("extr");
+    await mp.keyboard.press("Enter");
+    const after = await mp.evaluate(async () => ({ code: document.querySelector("#mac-code").value, sig: (await window.__sv.macros()).completion()?.sig }));
+    await mp.keyboard.press("Control+Space");
+    await mp.keyboard.press("Escape");
+    const esc = await mp.evaluate(async () => ({ list: (await window.__sv.macros()).completion()?.open, dlg: document.querySelector("#mac-dlg").open }));
+    check(comp.open && comp.items.includes("extrude") && !!comp.active && /part\.extrude\($/.test(after.code) && /extrude/.test(after.sig ?? "") && !esc.list && esc.dlg,
+      `macros SC5: part. offers extrude, Enter writes it with the help line, Esc closes only the list (${JSON.stringify({ comp: { ...comp, items: comp.items?.length }, after, esc })})`);
+    const [dl] = await Promise.all([mp.waitForEvent("download", { timeout: 10000 }).catch(() => null), mp.click("#mac-dlg [data-a=dts]")]);
+    const dts = dl ? await (async () => { const f = await dl.path(); return { name: dl.suggestedFilename(), text: (await import("node:fs")).readFileSync(f, "utf8") }; })() : null;
+    await mp.click("#mac-dlg .mac-helplink");
+    const help = await mp.waitForSelector("#hp-macros", { timeout: 10000 }).then(() => true).catch(() => false);
+    check(dts?.name === "mc.d.ts" && /extrude\(/.test(dts.text) && /declare const part/.test(dts.text) && help,
+      `macros SC5: Download type declarations saves mc.d.ts and How macros work opens the Help topic (${JSON.stringify({ name: dts?.name, len: dts?.text.length, help })})`);
     await ctx.close();
   }
   if (inShard(2)) {
