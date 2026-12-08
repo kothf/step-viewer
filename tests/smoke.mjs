@@ -9016,8 +9016,12 @@ try {
       const on = () => [...document.querySelectorAll("#asm-pm [data-mt]")].filter(b => !b.disabled).map(b => b.dataset.mt);
       a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: line(g0, c0) }); a.renderPanel(); const rackFits = on(); a.setMateType("rack"); const ratio = a.mating.ratio; a.cancelMate();
       a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: cyl(g0, c0) }); a.renderPanel(); const two = on(); a.cancelMate();
-      return { rackFits, ratio, two };
+      // 1.887: Cam follower on the same two cylinders keeps the first as a cam profile (`@c:`), named in the panel.
+      a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: cyl(g0, c0) }); a.renderPanel(); a.setMateType("cam");
+      const cam = { a: a.mating.a?.face ?? "", text: document.querySelector("#asm-pm")?.textContent ?? "", problem: a.mating.problem ?? null }; a.cancelMate();
+      return { rackFits, ratio, two, cam };
     });
+    check(mech.two.includes("cam") && mech.cam.a.startsWith("@c:") && /Cam profile/.test(mech.cam.text) && !/thickness/.test(mech.cam.problem ?? ""), `asm 1.890: Cam follower takes a cylinder as a cam profile; held by a concentric mate it is a conflict, not "off the cam" (${JSON.stringify(mech.cam)})`);
     check(mech.rackFits.includes("rack") && !mech.rackFits.includes("path") && mech.ratio > 0 && ["ujoint", "coupler", "gear"].every(k => mech.two.includes(k)) && !mech.two.includes("rack"), `asm 1.885: mechanical mates offered by reference kinds (${JSON.stringify(mech)})`);
     // Delete the coincident mate from the tree: the pin can slide along the axis again.
     await mp.hover("#asm-tree .ft-mate >> nth=1");

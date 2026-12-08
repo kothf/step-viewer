@@ -166,8 +166,23 @@ export function mateMeasures(frames: Record<string, Tf>[], a: string, b: string,
  * path = distance along the path (mm). Null for other mates.
  */
 function mechMeasures(frames: Record<string, Tf>[], a: string, b: string, ga: Geo, gb: Geo, type?: MateType): { dist: number[]; angle: number[] } | null {
-  if (type !== "rack" && type !== "coupler" && type !== "ujoint" && type !== "path") return null;
+  if (type !== "rack" && type !== "coupler" && type !== "ujoint" && type !== "path" && type !== "cam") return null;
   const dist: number[] = [], angle: number[] = [];
+  // Cam: the follower's lift = its distance from the cam's turning axis (FR-MMT-005).
+  if (type === "cam") {
+    const camA = ga.k === "cam" || (ga.k === "axis" && gb.k !== "cam"), gc = camA ? ga : gb, gf = camA ? gb : ga, ca = camA ? a : b, cf = camA ? b : a;
+    let last = 0;
+    for (const f of frames) {
+      const tc = f[ca], tf = f[cf];
+      if (tc && tf) {
+        const C = placeGeo(gc, tc), F = placeGeo(gf, tf), d = dirOf(C), w = vsub(F.p, C.p);
+        last = vlen(vcross(w, d));
+      }
+      dist.push(last);
+      angle.push(0);
+    }
+    return { dist, angle };
+  }
   if (type === "path") {
     const curveA = ga.k === "curve", gc = curveA ? ga : gb, gp = curveA ? gb : ga, ca = curveA ? a : b, cp = curveA ? b : a;
     if (gc.k !== "curve") return { dist, angle };
