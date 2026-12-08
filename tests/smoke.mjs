@@ -1271,7 +1271,7 @@ try {
     const leftPcb = await untranslated();
     check(/Шаг|Зазор/.test(card[1]) && card[0] && !/[A-Za-z]{3}/.test(card[0]), `i18n: PCB result card and list in Russian (${JSON.stringify(card)})`);
     check(leftPcb.length === 0, `i18n: no English left in the PCB view${leftPcb.length ? ": " + leftPcb.slice(0, 6).join(" | ") : ""}`);
-    // Help (1.877): topic tree in Russian, the shortcuts page, search across all topics.
+    // Help (1.878): topic tree in Russian, the shortcuts page, search across all topics.
     await pg.click("#help-btn");
     await pg.waitForSelector("#help #help-q", { timeout: 10000 });
     const help = await pg.evaluate(() => ({ title: document.querySelector("#help-title").textContent, groups: [...document.querySelectorAll("#help .hp-nav .hp-g > :first-child")].map(b => b.textContent.trim()) }));

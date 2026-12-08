@@ -1,4 +1,4 @@
-// Help window (1.877.0). Real clicks and keys on the packaged app; the Help DOM is only read.
+// Help window (1.878.0). Real clicks and keys on the packaged app; the Help DOM is only read.
 // HL-1 F1 on the start screen opens Welcome; HL-2 topic tree by keyboard; HL-3 search, a result opens its topic,
 // Esc in the box clears it; HL-4 Back; HL-5 a picture and a moving demo load and play/pause; HL-6 zoom;
 // HL-7 Try it opens Settings at its page; HL-8 F1 with a model open opens Moving the view, again = where it was left;
