@@ -21063,6 +21063,7 @@ return JSON.stringify({ out, ev, tm });`);
       }
       return null;
     }, i);
+    const mmOf = t => Number(String(t ?? "").replace(/[^\d.]/g, ""));
     const panel = () => rp.evaluate(() => {
       const pm = document.querySelector("#asm-pm"), v = k => pm.querySelector(`[data-v=${k}]`)?.textContent ?? null;
       return { title: pm.querySelector("h3")?.textContent, size: pm.querySelector("[data-r=size]")?.value, ends: [...pm.querySelectorAll("[data-re]")].map(b => b.textContent.trim()), len: v("rlen"), bends: v("rbends"), err: v("rerr"), wait: v("rwait") };
@@ -21097,6 +21098,47 @@ return JSON.stringify({ out, ev, tm });`);
     await rp.waitForTimeout(800);
     const moved = await rp.evaluate(() => { const a = window.__sv.asm, d = a.doc, pd = d.parts[d.components[2].part].doc, f = pd.features.find(x => x.type === "route"), sk = pd.features.find(x => x.type === "sketch3d"); return { z: [f.ends[0].at[2], f.ends[1].at[2]], last: sk.pts.at(-1).p[2], lost: f.ends.some(e => e.lost) }; });
     check(Math.abs(moved.z[1] - moved.z[0] - 40) < 1e-6 && Math.abs(moved.last - moved.z[1]) < 1e-6 && !moved.lost, `routing RT1: the route's end follows its component (${JSON.stringify(moved)})`);
+    // routing RT2: Route ▸ Cable between the same rims: seven cables of Ø4 make a Ø12 bundle, ✓ adds Cable1, the BOM lists the cable
+    // by diameter and length, and the panel has no English left in Russian.
+    await rp.click('#asm-tools [data-ac="route"]');
+    await rp.waitForTimeout(300);
+    await rp.getByText("Cable", { exact: true }).last().click();
+    await rp.waitForTimeout(400);
+    await rp.fill('#asm-pm input[data-c="od"]', "4");
+    await rp.press('#asm-pm input[data-c="od"]', "Tab");
+    await rp.waitForTimeout(300);
+    await rp.fill('#asm-pm input[data-c="qty"]', "7");
+    await rp.press('#asm-pm input[data-c="qty"]', "Tab");
+    await rp.waitForTimeout(300);
+    const ca = await rim(0), cb = await rim(1);
+    await rp.click('#asm-pm [data-re="0"]');
+    await rp.mouse.click(ca[0], ca[1]);
+    await rp.waitForTimeout(400);
+    await rp.mouse.click(cb[0], cb[1]);
+    await rp.waitForTimeout(600);
+    const cp = await rp.evaluate(() => { const pm = document.querySelector("#asm-pm"), v = k => pm.querySelector(`[data-v=${k}]`)?.textContent ?? null; return { title: pm.querySelector("h3")?.textContent, bundle: v("cbundle"), len: v("rlen"), cut: v("rcutlen"), err: v("rerr") }; });
+    await rp.click("#lang-btn");
+    await rp.waitForTimeout(400);
+    const cleft = await rp.evaluate(() => {
+      const out = [], w = document.createTreeWalker(document.querySelector("#asm-pm"), NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (n.parentElement.closest('[translate="no"], script, style') || !n.parentElement.getClientRects().length) continue;
+        const t = n.textContent.trim();
+        if (/[A-Za-z]{3,}/.test(t.replace(/\bmm\b/g, ""))) out.push(t.slice(0, 40));
+      }
+      return out;
+    });
+    await rp.click("#lang-btn");
+    await rp.waitForTimeout(300);
+    await rp.click('#asm-pm [data-a="ok"]');
+    await built(4);
+    const cmade = await rp.evaluate(() => {
+      const a = window.__sv.asm, d = a.doc, c = d.components[3], pd = c && d.parts[c.part].doc, f = pd?.features.find(x => x.type === "route");
+      return { name: c?.name, fixed: c?.fixed, kind: f?.kind, od: f?.size.od, qty: f?.cables?.[0]?.qty, bad: (a.statuses ?? []).filter(s => !s.ok).length, bom: a.bom().filter(r => /^Cable/.test(r.part)).map(r => [r.part, r.qty]) };
+    });
+    check(cp.title === "Cable route" && /12/.test(cp.bundle ?? "") && mmOf(cp.len) > 100 && mmOf(cp.cut) >= mmOf(cp.len) && !cp.err && cleft.length === 0
+      && cmade.name === "Cable1<1>" && cmade.fixed && cmade.kind === "cable" && Math.abs(cmade.od - 12) < 1e-9 && cmade.qty === 7 && cmade.bad === 0 && cmade.bom.length === 1 && /Ø 4/.test(cmade.bom[0][0]),
+      `routing RT2: seven Ø4 cables between two holes make a Ø12 bundle with a path and a cut length, ✓ adds Cable1 and the BOM lists the cable; no English left in Russian (${JSON.stringify({ cp, cleft, cmade })})`);
     // Edit route: a bend radius under the minimum is refused at the field, in Russian without English left
     await rp.evaluate(() => { const a = window.__sv.asm; a.editRoute(a.doc.components[2].id); });
     await rp.waitForTimeout(400);

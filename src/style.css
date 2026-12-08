@@ -2202,3 +2202,14 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 dl.pm-kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 8px; font-size: 13px; }
 dl.pm-kv dt { color: var(--muted); }
 dl.pm-kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+/* cable routes (RT2): cable rows and the clips the cable passes */
+.rte-cables, .rte-clips { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.rte-cable { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px 6px; align-items: center; }
+.rte-cable > input[data-c=name] { grid-column: 1 / -1; }
+.rte-cable input { min-width: 0; width: 100%; }
+.rte-cable .pm-in { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.rte-clips { counter-reset: clip; }
+.rte-clips li { counter-increment: clip; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.rte-clips li > span:first-child::before { content: counter(clip) ". "; color: var(--muted); }
+.rte-clips li.bad > span:first-child { color: var(--danger, #e03131); }
+.rte-clips .row { margin: 0; flex: none; gap: 4px; }

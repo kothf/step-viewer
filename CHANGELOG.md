@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.910.0] - 2026-12-08
+
+### Added
+
+- Assemblies: Route ▸ Cable lays a cable or a bundle of cables between two connection points as a smooth curve. Type each cable's name, diameter and count; the panel shows the bundle's diameter (seven cables of 4 mm make 12 mm; a bundle of mixed diameters is an estimate, marked ≈).
+- Clips: with Add clips on, click flat faces in the order the cable passes them. Each click puts a clip sized for the bundle, and the cable goes through its opening; Turn turns a clip a quarter turn. A cable can also pass a clip that is already there. The cable follows its clips and its ends when components move.
+- Smallest bend radius (6 × the diameter, or typed): a tighter bend is marked red in the view and named in the panel, and the cable can still be added.
+- Cable lengths with a service allowance (per cent, or mm per end), a cut list with a row per cable and CSV, and BOM rows for cable by diameter with the total length, and for clips.
+- Help ▸ Assemblies ▸ Pipes, tubes and cables.
+
+Not in this release: branches (a cable route has one start and one end), clips that follow the face they sit on, a cable library, cable colours, and a cable table on drawings. The curve leaves each end along its hole and passes each clip along its opening; it is not adjusted further for the bend radius, so a low clip close to a hole can give a tight bend.
+
 ## [1.909.0] - 2026-12-08
 
 ### Added
@@ -6399,7 +6411,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.909.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.910.0...HEAD
+[1.910.0]: https://github.com/kothf/step-viewer/compare/v1.909.0...v1.910.0
 [1.909.0]: https://github.com/kothf/step-viewer/compare/v1.908.0...v1.909.0
 [1.908.0]: https://github.com/kothf/step-viewer/compare/v1.907.0...v1.908.0
 [1.907.0]: https://github.com/kothf/step-viewer/compare/v1.906.0...v1.907.0
