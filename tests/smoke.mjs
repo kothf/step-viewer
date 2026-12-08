@@ -21006,6 +21006,49 @@ return JSON.stringify({ out, ev, tm });`);
       `macros SC3: Plugins… turns a plugin off, removes it and Undo brings it back (${JSON.stringify({ offTab, removed, back })})`);
     await ctx.close();
   }
+  if (inShard(3)) {
+    // macros SC4: the Pin joint example makes a new assembly whose pin the mates put in the plate's first hole (AT-SC4-1/2);
+    // a second macro moves and removes in the open assembly as one undo step (AT-SC4-3).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    const runs = async () => (await mp.evaluate(async () => (await window.__sv.macros()).runs));
+    const built = n => mp.waitForFunction(k => window.__sv.asm.doc?.components.length === k && !window.__sv.asm.building && document.querySelector("#asm-busy").hidden && window.__sv.viewer.parts.length >= k, n, { timeout: 180000 });
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "pinjoint");
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await runs()) < 1; i++) await mp.waitForTimeout(100);
+    await built(2);
+    await mp.waitForFunction(() => { const c = window.__sv.asm.doc.components[1]; return Math.hypot(c.tf[3] + 30, c.tf[7], c.tf[11] - 20) < 1e-3; }, null, { timeout: 60000 }).catch(() => {});
+    const made = await mp.evaluate(() => {
+      const d = window.__sv.asm.doc, c = d.components[1];
+      return { asm: document.querySelector("#app").classList.contains("asm"), names: d.components.map(x => x.name), mates: d.mates.length, patterns: d.patterns?.length ?? 0, at: [c.tf[3], c.tf[7], c.tf[11]].map(v => Math.round(v * 1e4) / 1e4), out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    check(made.asm && made.names.join() === "Plate<1>,Pin<1>" && made.mates === 2 && made.patterns === 1 && Math.hypot(made.at[0] + 30, made.at[1], made.at[2] - 20) < 1e-3
+      && /New assembly Pin joint with 2 components/.test(made.out) && /"qty":3/.test(made.out),
+      `macros SC4: the Pin joint example opens a new assembly with the pin mated into the first hole at (-30, 0, 20) and three pins in the BOM (${JSON.stringify(made)})`);
+    await mp.evaluate(() => { document.querySelector("#mac-dlg [data-a=new]").click(); });
+    await mp.fill("#mac-code", `const a = mc.asm;\na.remove("Pin<1>");\na.move("Plate<1>", { at: [0, 0, 5] });`);
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await runs()) < 2; i++) await mp.waitForTimeout(100);
+    await built(1);
+    const edited = await mp.evaluate(() => ({ n: window.__sv.asm.doc.components.length, mates: window.__sv.asm.doc.mates.length, out: document.querySelector("#mac-dlg .mac-out").textContent }));
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    await mp.keyboard.press("Control+z");
+    await built(2);
+    const undone = await mp.evaluate(() => ({ n: window.__sv.asm.doc.components.length, mates: window.__sv.asm.doc.mates.length }));
+    check(edited.n === 1 && edited.mates === 0 && /0 components added, 1 changed, 1 removed/.test(edited.out) && undone.n === 2 && undone.mates === 2,
+      `macros SC4: remove and move in the open assembly is one undo step (${JSON.stringify({ edited, undone })})`);
+    await ctx.close();
+  }
   if (inShard(2)) {
     // model 1.805: Revolve about a line drawn alone in another sketch; both sketches stay drawn; Extrude takes a sketch clicked in the view.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

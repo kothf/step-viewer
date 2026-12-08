@@ -62,7 +62,9 @@ Out of scope: scripts that click the user interface (UI automation), scripts tha
 | SC1 | Part API (read, variables, sketches, extrude, cut, revolve, fillet, chamfer, plane, generic add/edit/remove/suppress, build and measure), sandbox, Macros window with editor, console, examples, import/export | AT-SC1-1..12 pass |
 | SC2 | Macro recording, `mc.selection()`, Run on the selection, macro buttons on the quick bar | AT-SC2-1..6 pass |
 | SC3 | Plugins: file format, install with a trust prompt, commands on a Macros tab of the command bar, parameter dialogs, enable/disable/uninstall | AT-SC3-1..7 pass (done in 1.892.0) |
-| SC4 | Assemblies (insert, place, mate, pattern, BOM), drawings (new drawing, standard views, export), run a macro on many files (desktop app: a folder) | AT-SC4-1..6 pass |
+| SC4a | Assemblies: `mc.asm`, `mc.newAsm`, parts made inside the assembly, insert, move, fix, mate, pattern, remove, suppress, BOM | AT-SC4-1..4 pass (done in 1.893.0) |
+| SC4b | Drawings: `mc.drawing()` with standard views and a sheet format, export PDF/DXF | AT-SC4-5..6 pass |
+| SC4c | Run a macro on many files (desktop app: a folder) with a summary | AT-SC4-7..8 pass |
 | SC5 | API reference in Help, TypeScript declarations and completion in the editor, examples library of 12+ scripts | AT-SC5-1..4 pass |
 
 Limits named up front:
@@ -170,11 +172,20 @@ Limits named up front:
 
 | ID | Requirement |
 | --- | --- |
-| FR-SC-080 | `mc.asm`: components, `insert(partFileOrOpenDoc, placement)`, `move`, `mate(type, refA, refB, value?)`, `pattern`, `bom()`. |
-| FR-SC-081 | `mc.drawing(part)`: new drawing, standard three views, a sheet format, export PDF/DXF. |
-| FR-SC-082 | Run a macro on many files: pick files (desktop: a folder), each is opened, the macro runs, the file is saved; a summary lists failures. |
+| FR-SC-080 | `mc.asm` is the working copy of the open assembly (null when a part or nothing is open); `mc.newAsm(name?)` starts one (opened in a new tab when the run ends). With an assembly open, `mc.part` is null and `mc.newPart` refuses: parts are made inside it. |
+| FR-SC-081 | Parts of an assembly: `asm.parts()` = `{ key, name, uses }`; `asm.newPart(name)` adds an empty embedded part and returns the same part handle as `mc.part` (sketch, extrude, …, `build()`); `asm.part(nameOrKey)` = the handle of a part already in the assembly (a change reaches every instance). |
+| FR-SC-082 | `asm.components()` = `{ id, name, part, fixed, suppressed, at: [x, y, z] mm }`; `asm.insert(part, { at, rotate: [rx, ry, rz] deg about X, then Y, then Z, fixed, name })` → a component handle; the first component is fixed, as in the app. `asm.move(comp, { at, rotate })`, `asm.fix(comp, on)`, `asm.suppress(comp, on)`, `asm.remove(comp)` (its mates and pattern seeds go too). |
+| FR-SC-083 | `asm.mate(type, a, b, value | { value, flip, align, name })`: `a`, `b` = `comp.ref(face)` where `face` is a face handle (`ex.face("top")`) or a face name; types coincident, parallel, perpendicular, tangent, concentric, distance (mm), angle (deg), lock. Mates are solved when the assembly is shown after the run, as when they are added by hand. |
+| FR-SC-084 | `asm.pattern(seeds, { kind: "linear" \| "circular", dir: comp.ref(face), count, spacing (mm, or deg for circular), equal, flip })`. |
+| FR-SC-085 | `asm.bom()` = `{ item, name, qty }` rows, one per part, in the order the parts are first used, counting pattern instances, without suppressed components. |
+| FR-SC-086 | `mc.drawing(source?)` (SC4b): a new drawing of the open part or assembly, or of one made in the run, with the standard three views on a sheet format; `exportPdf(name?)` / `exportDxf(name?)` save it. |
+| FR-SC-087 | Run on many files (SC4c): pick files (desktop: a folder); each part or assembly is opened, the macro runs, the file is saved; a summary lists the files that failed and why. |
 
----
+Limits of SC4a, named up front:
+
+- A script cannot read where the solver put components: mates are solved after the run, when the assembly shows. `asm.components()` gives the positions as written.
+- Mate references are faces only (no edges, vertices or origin); advanced and mechanical mates go through `asm.json()` and the Mate panel.
+- Parts made in an assembly are embedded; inserting files from the disk is not possible from the sandbox (no file access).
 
 ## 10. Documentation (SC5)
 
@@ -229,7 +240,12 @@ Reference cases and pass numbers are set before coding. Volumes are compared wit
 | AT-SC2-5 | Pin a macro, click its quick bar button | it runs |
 | AT-SC2-6 | Recording with nothing done | no macro is saved; the status says so |
 | AT-SC3-1..7 | Install, trust prompt, Macros tab, params panel, off/on, update, remove | each as written in section 8 |
-| AT-SC4-1..6 | Insert two parts and mate them; BOM; drawing with three views to PDF; batch on 3 files with one failing | numbers and files as written in section 9 |
+| AT-SC4-1 | `mc.newAsm("Pin joint")`; part Plate = rect 100 × 60 extruded 20 with a Ø8 hole at the middle cut through; part Pin = circle r 4 extruded 30; insert Plate (fixed) and Pin at (200, 0, 0); concentric pin side ↔ hole side, coincident pin bottom ↔ plate top | after the run the assembly shows; the Pin's origin at (0, 0, 20) ± 1e-3 mm; no mate reported off |
+| AT-SC4-2 | AT-SC4-1 plus a linear pattern of the Pin, 3 instances, 30 mm along the Plate's side face normal | `asm.bom()` = [{1, Plate, 1}, {2, Pin, 3}]; 4 components shown |
+| AT-SC4-3 | On an open assembly: `asm.move` a free component by (10, 0, 0); `asm.remove` one with a mate | one undo step; the mate is gone |
+| AT-SC4-4 | `mc.newPart` with an assembly open; a mate to a face name that the part does not have; an unknown mate type | errors naming what to use; the assembly is unchanged |
+| AT-SC4-5..6 | Drawing with three views of the AT-SC1-1 plate, exported to PDF and DXF | 3 views; the PDF opens with one page, the DXF passes ezdxf's audit |
+| AT-SC4-7..8 | Batch on 3 part files, one of which makes the macro throw | 2 saved with the change; the summary names the third and its error |
 | AT-SC5-1..4 | Every documented example runs and its stated result is met; completion offers `part.extrude` | as written |
 
 Hands-on tests: tests/human/macros.mjs (SC1), macros2.mjs (SC2), plugins.mjs (SC3), every action a real click or key on the packaged app.

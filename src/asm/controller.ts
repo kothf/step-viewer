@@ -369,6 +369,27 @@ export class AsmController {
     toast(t("New assembly: insert a part or a STEP model as the first component; it is fixed at the origin."));
   }
 
+  /** Why a macro cannot change the assembly now (FR-SC-080), or null. */
+  macroBlocked(): string | null {
+    return this.doc && (this.picking || this.moving) ? "Close the open panel first" : null;
+  }
+
+  /**
+   * Puts a macro's assembly in place as one undo step (FR-SC-080), or opens it as a new assembly. Its mates are
+   * solved as usual: now with the faces known, and again after the build for parts made in the run.
+   */
+  applyMacro(doc: AsmDoc, isNew: boolean): boolean {
+    if (isNew || !this.doc) { this.load(JSON.parse(JSON.stringify(doc)) as AsmDoc, "", null); this.savedAt = ""; this.renderAll(); return true; }
+    if (this.picking || this.moving) return false;
+    const before = JSON.stringify(this.doc);
+    this.change(d => {
+      const id = d.id;
+      for (const k of Object.keys(d)) delete (d as unknown as Record<string, unknown>)[k];
+      Object.assign(d, JSON.parse(JSON.stringify(doc)), { id });
+    });
+    return JSON.stringify(this.doc) !== before;
+  }
+
   /** Make assembly from part (CAD app File → Make Assembly from Part): a new assembly with the open part fixed at the origin. */
   fromPart() {
     const open = this.host.openPart?.();

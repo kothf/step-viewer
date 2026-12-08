@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.893.0] - 2026-12-08
+
+### Added
+
+- Macros for assemblies: with an assembly open, `mc.asm` lists and changes it, and `mc.newAsm(name)` makes a new one. A macro can make parts inside the assembly (`asm.newPart`), insert components at a place and turn, move, fix, suppress and remove them, add coincident, parallel, perpendicular, tangent, concentric, distance, angle and lock mates between faces (`comp.ref(face)`), make linear and circular component patterns, and read the bill of materials. The whole run is one undo step; the mates are solved when the assembly rebuilds.
+- A new example in the Macros window, Pin joint assembly: a plate with three holes, a pin mated into the first and a row of three pins.
+
+### Changed
+
+- A macro that stops or fails now says whether the part or the assembly is unchanged.
+
 ## [1.892.0] - 2026-12-08
 
 ### Added
@@ -6213,7 +6224,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.892.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.893.0...HEAD
+[1.893.0]: https://github.com/kothf/step-viewer/compare/v1.892.0...v1.893.0
 [1.892.0]: https://github.com/kothf/step-viewer/compare/v1.891.0...v1.892.0
 [1.891.0]: https://github.com/kothf/step-viewer/compare/v1.890.0...v1.891.0
 [1.890.0]: https://github.com/kothf/step-viewer/compare/v1.889.0...v1.890.0
