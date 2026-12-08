@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.899.0] - 2026-12-08
+
+### Added
+
+- Help: a Macros and plugins group with three pages. Macros covers writing, running, recording and pinning macros; Macro reference lists the whole macro API (start, part, sketch, assembly, drawing) in tables; Plugins covers installing, updating, turning off and making plugins. F1 in the Macros or Plugins window opens its page, and the Macros page has a picture of the window and a Try it button.
+
+### Fixed
+
+- Help: points no longer repeat their bold name right after it ("New drawing: New drawing…", Broken-out section, Dimension, Dual dimensions, Hole table), in English and Russian.
+
 ## [1.898.0] - 2026-12-08
 
 ### Added
@@ -6285,7 +6295,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.898.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.899.0...HEAD
+[1.899.0]: https://github.com/kothf/step-viewer/compare/v1.898.0...v1.899.0
 [1.898.0]: https://github.com/kothf/step-viewer/compare/v1.897.0...v1.898.0
 [1.897.0]: https://github.com/kothf/step-viewer/compare/v1.896.0...v1.897.0
 [1.896.0]: https://github.com/kothf/step-viewer/compare/v1.895.0...v1.896.0
