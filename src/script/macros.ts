@@ -1,0 +1,98 @@
+// Saved macros (FR-SC-051) and the examples the Macros window starts from (FR-SC-055). Pure apart from
+// localStorage, which every call guards.
+
+export interface Macro { id: string; name: string; code: string; at: number }
+
+const KEY = "mc:macros";
+const SEL = "mc:macroSel";
+
+export function loadMacros(): Macro[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((m): m is Macro => m && typeof m.id === "string" && typeof m.name === "string" && typeof m.code === "string") : [];
+  } catch { return []; }
+}
+export function saveMacros(list: Macro[]) {
+  try { localStorage.setItem(KEY, JSON.stringify(list)); return true; } catch { return false; }
+}
+export function lastMacro(): string | null { try { return localStorage.getItem(SEL); } catch { return null; } }
+export function rememberMacro(id: string) { try { localStorage.setItem(SEL, id); } catch { /* private mode */ } }
+
+export const macroId = () => `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** A name not used yet: "Macro 2", "Plate (2)". */
+export function freeName(list: Macro[], base: string) {
+  const used = new Set(list.map(m => m.name));
+  if (!used.has(base)) return base;
+  for (let k = 2; ; k++) if (!used.has(`${base} (${k})`)) return `${base} (${k})`;
+}
+
+/** A file name for a macro: its name with characters files cannot hold taken out. */
+export function macroFileName(name: string) {
+  return `${name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "macro"}.js`;
+}
+
+/** The macro's name from a file name: "Plate.js" → "Plate". */
+export function nameOfFile(file: string) { return file.replace(/\.(m?js|txt)$/i, "") || "Macro"; }
+
+/** Examples: English names (translated when shown), code that runs on a new part. */
+export const EXAMPLES: { id: string; name: string; code: string }[] = [
+  {
+    id: "plate", name: "Plate with four holes", code: `// A 100 × 60 × 20 plate with a Ø8 hole near each corner.
+const p = mc.part ?? mc.newPart("Plate");
+const s = p.sketch("XY");
+s.rect(0, 0, 100, 60);
+const plate = p.extrude(s, 20);
+
+const holes = p.sketch(plate.face("top"));
+for (const [x, y] of [[40, 20], [-40, 20], [40, -20], [-40, -20]]) holes.circle(x, y, 4);
+p.cut(holes);
+
+const b = await p.build();
+log("Volume, mm³:", b.volume);
+`,
+  },
+  {
+    id: "flange", name: "Flange from variables", code: `// A round flange whose sizes are variables: change them in the Equations later.
+const p = mc.part ?? mc.newPart("Flange");
+p.setVar("D", "120 mm");
+p.setVar("T", "12 mm");
+const s = p.sketch("XY");
+s.circle(0, 0, "D / 2");
+s.circle(0, 0, "D / 4");
+p.extrude(s, "T");
+log("Volume, mm³:", (await p.build()).volume);
+`,
+  },
+  {
+    id: "fillet", name: "Box with rounded vertical edges", code: `// A 50 mm cube with its four vertical edges rounded, radius 5.
+const p = mc.part ?? mc.newPart("Box");
+const s = p.sketch("XY");
+s.rect(0, 0, 50, 50);
+const box = p.extrude(s, 50);
+p.fillet(box.edges("sides"), 5);
+log("Volume, mm³:", (await p.build()).volume);
+`,
+  },
+  {
+    id: "table", name: "Size table", code: `// Builds the part at several widths and lists the volumes. The part keeps the last width.
+const p = mc.newPart("Size table");
+p.setVar("W", "40");
+const s = p.sketch("XY");
+s.rect(0, 0, "W", 60);
+p.extrude(s, 20);
+for (let w = 40; w <= 100; w += 20) {
+  p.setVar("W", String(w));
+  log("W =", w, "mm, volume =", (await p.build()).volume, "mm³");
+}
+`,
+  },
+  {
+    id: "list", name: "List the features", code: `// Writes every feature of the open part, and the variables.
+const p = mc.part;
+if (!p) throw new Error("Open a part first");
+for (const f of p.features()) log(f.name, "·", f.type, f.suppressed ? "(suppressed)" : "");
+for (const v of p.vars()) log(v.name, "=", v.expr, "→", v.value);
+`,
+  },
+];

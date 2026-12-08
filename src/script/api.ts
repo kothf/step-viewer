@@ -1,0 +1,452 @@
+// Scripting API over the part document (FRS-scripting section 4). Pure: no DOM, no kernel. A script
+// changes a working copy through builders that write the same JSON the commands write; the copy
+// replaces the document only when the script ends without an error (one undo step).
+// Plain numbers are millimetres and degrees; a string may carry a unit ("2 in", "30 deg") or name
+// global variables ("W / 2"), and then stays an expression in the document.
+import { uid, nextName, FEATURE_TYPES, setSuppressed, dependants, newPart } from "../model/doc";
+import { evaluate, type Quantity } from "../model/expr";
+import { evalVars, refreshExprs, validVarName } from "../model/params";
+import { nextDimName } from "../sketch/define";
+import { solve } from "../sketch/solver";
+import type { Feature, FeatureType, GlobalVar, Num, PartDoc, PlaneRef, SketchFeature, SkDim, SkEnt, SkRel, V3, EdgeRef, FaceRef } from "../model/types";
+
+export const API_VERSION = 1;
+const DEG = Math.PI / 180;
+
+/** What `part.build()` gives (FR-SC-030): mm, mm², mm³, kg. */
+export interface BuildInfo {
+  ok: boolean;
+  errors: { feature: string; message: string }[];
+  volume: number; area: number; mass: number | null;
+  com: V3 | null;
+  box: { min: V3; max: V3 } | null;
+  bodies: number;
+  faces: { name: string; kind: string; area: number; normal?: V3; radius?: number }[];
+  edges: { faces: [string, string]; kind: string; length: number; radius?: number }[];
+}
+
+/** Builds a working copy in the geometry kernel. */
+export interface ScriptHost { build(doc: PartDoc): Promise<BuildInfo> }
+
+/** A script error the console shows as is (no stack). */
+export class ScriptError extends Error { constructor(msg: string) { super(msg); this.name = "ScriptError"; } }
+
+/** Plain JSON copy. */
+const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+type NumIn = number | string;
+type Plane = "XY" | "XZ" | "YZ" | FaceHandle | FeatureHandle;
+interface FaceHandle { face: string }
+export interface FeatureHandle { id: string; name: string; type: string }
+
+export interface McOptions {
+  version: string;
+  log(kind: "log" | "warn" | "error", text: string): void;
+}
+
+/**
+ * Makes the `mc` object of one run. `start` is the open part (copied) or null. `finish()` gives the
+ * working copy after the script ended, or null when there is no part.
+ */
+export function makeMc(start: PartDoc | null, host: ScriptHost, o: McOptions) {
+  let doc: PartDoc | null = start ? copy(start) : null;
+  let isNew = false;
+  let lastBuild: { key: string; info: BuildInfo } | null = null;
+
+  const D = () => { if (!doc) throw new ScriptError("No part is open: call mc.newPart() first."); return doc; };
+  const unit = () => "mm";
+  const vals = () => evalVars(D(), unit()).values;
+
+  /** A number for the document: plain = mm or degrees (angles), a string = an expression kept as typed. */
+  const num = (x: NumIn, q: Quantity = "length", what = "value"): Num => {
+    if (typeof x === "number") {
+      if (!Number.isFinite(x)) throw new ScriptError(`${what} is not a number`);
+      return { v: q === "angle" ? x * DEG : x };
+    }
+    if (typeof x !== "string") throw new ScriptError(`${what} must be a number or a text like "20 mm"`);
+    let v: number;
+    try { v = evaluate(x, q, q === "angle" ? "deg" : unit(), vals()); }
+    catch (e) { throw new ScriptError(`${what} "${x}": ${(e as Error).message}`); }
+    return /^\s*-?\d+(\.\d+)?\s*$/.test(x) ? { v } : { v, expr: x.trim() };
+  };
+  const value = (x: NumIn, q: Quantity = "length", what = "value") => num(x, q, what).v;
+
+  const findF = (key: string | FeatureHandle): Feature => {
+    const k = typeof key === "string" ? key : key?.id;
+    const f = D().features.find(g => g.id === k || g.name === k);
+    if (!f) throw new ScriptError(`There is no feature "${typeof key === "string" ? key : key?.name}"`);
+    return f;
+  };
+
+  const planeOf = (p: Plane): PlaneRef => {
+    if (p === "XY" || p === "XZ" || p === "YZ") return { std: p };
+    if (p && typeof p === "object" && "face" in p && typeof p.face === "string") return { face: { name: p.face }, ax: 1 };
+    if (p && typeof p === "object" && "id" in p) {
+      const f = findF(p as FeatureHandle);
+      if (f.type !== "plane") throw new ScriptError(`${f.name} is not a plane`);
+      return { plane: f.id };
+    }
+    throw new ScriptError(`A sketch plane is "XY", "XZ", "YZ", a face (feature.face("top")) or a plane feature`);
+  };
+
+  const add = <F extends Feature>(f: Omit<F, "id" | "name"> & { name?: string }, cut = false): F => {
+    const d = D();
+    const g = { ...f, id: uid("f"), name: f.name ?? nextName(d, f.type as FeatureType, cut) } as unknown as F;
+    // A new feature goes before a rolled-back bar like the commands put it.
+    if (d.rollback != null) { d.features.splice(d.rollback, 0, g); d.rollback++; } else d.features.push(g);
+    return g;
+  };
+
+  // ---------- handles ----------
+
+  const sketchOf = (s: unknown): SketchFeature => {
+    const f = findF(s as FeatureHandle);
+    if (f.type !== "sketch") throw new ScriptError(`${f.name} is not a sketch`);
+    return f;
+  };
+  /** Profile curves of a sketch (not construction, not points). */
+  const curves = (sk: SketchFeature) => sk.ents.filter(e => e.t !== "point" && !e.cons);
+
+  const featureHandle = (f: Feature) => {
+    const h = {
+      id: f.id, name: f.name, type: f.type,
+      /** A face the feature made: "top" (far end), "bottom" (start), or the side of a sketch entity. */
+      face(which: string | { id: string } = "top"): FaceHandle {
+        const k = typeof which === "string" ? which : which?.id;
+        if (k === "top" || k === "end") return { face: `${f.id}:end` };
+        if (k === "bottom" || k === "start") return { face: `${f.id}:start` };
+        if (f.type === "extrude" || f.type === "revolve") {
+          const sk = sketchOf(f.sketch);
+          if (sk.ents.some(e => e.id === k && e.t !== "point")) return { face: `${f.id}:side:${k}` };
+        }
+        throw new ScriptError(`${f.name} has no face "${k}": use "top", "bottom" or a sketch entity`);
+      },
+      /** Edges: "sides" = between neighbouring side faces, "top"/"bottom" = round the end faces. */
+      edges(which: "sides" | "top" | "bottom" = "sides"): EdgeRef[] {
+        if (f.type !== "extrude") throw new ScriptError(`edges() works on extrudes and cuts; use part.edge(faceA, faceB) for ${f.name}`);
+        const sk = sketchOf(f.sketch);
+        const cs = curves(sk);
+        if (which === "top" || which === "bottom") {
+          const cap = `${f.id}:${which === "top" ? "end" : "start"}`;
+          return cs.map(c => ({ faces: [cap, `${f.id}:side:${c.id}`] as [string, string] }));
+        }
+        if (which !== "sides") throw new ScriptError(`edges("${which}"): use "sides", "top" or "bottom"`);
+        // Lines that share an end point meet along a side edge (round joins are tangent: no edge to round).
+        const lines = cs.filter((c): c is SkEnt & { t: "line" } => c.t === "line");
+        const out: EdgeRef[] = [];
+        for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+          const a = lines[i], b = lines[j];
+          if (a.a === b.a || a.a === b.b || a.b === b.a || a.b === b.b) out.push({ faces: [`${f.id}:side:${a.id}`, `${f.id}:side:${b.id}`] });
+        }
+        return out;
+      },
+      toString() { return f.name; },
+    };
+    return h;
+  };
+  type Handle = ReturnType<typeof featureHandle>;
+
+  const sketchHandle = (sk: SketchFeature) => {
+    let n = sk.ents.length;
+    const id = (p: string) => { let k: string; do k = `${p}${++n}`; while (sk.ents.some(e => e.id === k)); return k; };
+    const pt = (x: NumIn, y: NumIn): string => {
+      const k = id("p");
+      sk.ents.push({ id: k, t: "point", x: value(x, "length", "x"), y: value(y, "length", "y") });
+      return k;
+    };
+    const ent = (e: SkEnt) => { sk.ents.push(e); return e.id; };
+    const rel = (t: SkRel["t"], e: string[]) => { sk.rels.push({ id: id("r"), t, e }); };
+    const expr = (x: NumIn) => typeof x === "string" && !!num(x).expr;
+    const dim = (t: SkDim["t"], e: string[], x: NumIn) => {
+      // Only values typed as expressions get a dimension: they must follow the variables (sketches stay under defined otherwise).
+      if (!expr(x)) return;
+      sk.dims.push({ id: id("d"), name: nextDimName(sk), t, e, val: num(x, "length", t) });
+    };
+    const lineOf = (a: string, b: string, cons = false) => ent({ id: id("l"), t: "line", a, b, ...(cons ? { cons } : {}) });
+    const h = {
+      ...featureHandle(sk),
+      point(x: NumIn, y: NumIn) { return pt(x, y); },
+      line(x1: NumIn, y1: NumIn, x2: NumIn, y2: NumIn) { return lineOf(pt(x1, y1), pt(x2, y2)); },
+      centerline(x1: NumIn, y1: NumIn, x2: NumIn, y2: NumIn) { return lineOf(pt(x1, y1), pt(x2, y2), true); },
+      polyline(points: [NumIn, NumIn][], closed = true) {
+        if (!Array.isArray(points) || points.length < 2) throw new ScriptError("polyline needs at least two points");
+        const ps = points.map(p => pt(p[0], p[1]));
+        const ls: string[] = [];
+        for (let i = 0; i + 1 < ps.length; i++) ls.push(lineOf(ps[i], ps[i + 1]));
+        if (closed && ps.length > 2) ls.push(lineOf(ps[ps.length - 1], ps[0]));
+        return ls;
+      },
+      rect(cx: NumIn, cy: NumIn, w: NumIn, ht: NumIn) {
+        const X = value(cx, "length", "cx"), Y = value(cy, "length", "cy"), W = value(w, "length", "width"), H = value(ht, "length", "height");
+        if (!(W > 0 && H > 0)) throw new ScriptError("rect: width and height must be above 0");
+        const ps = [pt(X - W / 2, Y - H / 2), pt(X + W / 2, Y - H / 2), pt(X + W / 2, Y + H / 2), pt(X - W / 2, Y + H / 2)];
+        const ls = [0, 1, 2, 3].map(i => lineOf(ps[i], ps[(i + 1) % 4]));
+        rel("horizontal", [ls[0]]); rel("horizontal", [ls[2]]); rel("vertical", [ls[1]]); rel("vertical", [ls[3]]);
+        if (expr(w) || expr(ht)) {
+          // Driven by variables: both sizes dimensioned and the centre held, so a new width grows both ways and keeps the height.
+          sk.dims.push({ id: id("d"), name: nextDimName(sk), t: "hdistance", e: [ps[0], ps[1]], val: num(w, "length", "width") });
+          sk.dims.push({ id: id("d"), name: nextDimName(sk), t: "vdistance", e: [ps[1], ps[2]], val: num(ht, "length", "height") });
+          const c = pt(X, Y), diag = lineOf(ps[0], ps[2], true);
+          rel("fix", [c]); rel("midpoint", [c, diag]);
+        }
+        return ls;
+      },
+      circle(cx: NumIn, cy: NumIn, r: NumIn) {
+        const R = value(r, "length", "radius");
+        if (!(R > 0)) throw new ScriptError("circle: the radius must be above 0");
+        const c = pt(cx, cy);
+        const k = ent({ id: id("c"), t: "circle", c, r: R });
+        // A radius that follows a variable keeps its centre where it was put.
+        if (expr(r)) { dim("radius", [k], r); rel("fix", [c]); }
+        return k;
+      },
+      arc(cx: NumIn, cy: NumIn, r: NumIn, from: NumIn, to: NumIn) {
+        const X = value(cx), Y = value(cy), R = value(r, "length", "radius"), a0 = value(from, "angle", "from"), a1 = value(to, "angle", "to");
+        if (!(R > 0)) throw new ScriptError("arc: the radius must be above 0");
+        const c = pt(X, Y);
+        const a = pt(X + R * Math.cos(a0), Y + R * Math.sin(a0)), b = pt(X + R * Math.cos(a1), Y + R * Math.sin(a1));
+        return ent({ id: id("a"), t: "arc", c, a, b });
+      },
+      polygon(cx: NumIn, cy: NumIn, r: NumIn, sides: number, rotation: NumIn = 0) {
+        const n = Math.round(sides);
+        if (!(n >= 3 && n <= 200)) throw new ScriptError("polygon: 3 to 200 sides");
+        const X = value(cx), Y = value(cy), R = value(r, "length", "radius"), a = value(rotation, "angle", "rotation");
+        return h.polyline(Array.from({ length: n }, (_, i) => [X + R * Math.cos(a + (2 * Math.PI * i) / n), Y + R * Math.sin(a + (2 * Math.PI * i) / n)] as [number, number]));
+      },
+      slot(x1: NumIn, y1: NumIn, x2: NumIn, y2: NumIn, width: NumIn) {
+        const A = [value(x1), value(y1)], B = [value(x2), value(y2)], R = value(width, "length", "width") / 2;
+        const L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+        if (!(L > 0 && R > 0)) throw new ScriptError("slot: the ends must differ and the width be above 0");
+        const nx = -(B[1] - A[1]) / L * R, ny = (B[0] - A[0]) / L * R;
+        const a1 = pt(A[0] + nx, A[1] + ny), b1 = pt(B[0] + nx, B[1] + ny), b2 = pt(B[0] - nx, B[1] - ny), a2 = pt(A[0] - nx, A[1] - ny);
+        const ca = pt(A[0], A[1]), cb = pt(B[0], B[1]);
+        return [lineOf(a1, b1), ent({ id: id("a"), t: "arc", c: cb, a: b2, b: b1 }), lineOf(b2, a2), ent({ id: id("a"), t: "arc", c: ca, a: a1, b: a2 })];
+      },
+    };
+    return h;
+  };
+  type SketchHandle = ReturnType<typeof sketchHandle>;
+
+  // ---------- extrude options ----------
+
+  interface ExtrudeOpts { depth?: NumIn; end?: "blind" | "through" | "mid"; flip?: boolean; merge?: boolean; name?: string }
+  const extrudeOf = (s: SketchHandle | FeatureHandle | string, o: NumIn | ExtrudeOpts | undefined, op: "boss" | "cut") => {
+    const sk = sketchOf(s);
+    if (!curves(sk).length) throw new ScriptError(`${sk.name} has nothing to ${op === "cut" ? "cut" : "extrude"}`);
+    const opt: ExtrudeOpts = typeof o === "object" && o ? o : { depth: o ?? 10 };
+    const end = opt.end ?? "blind";
+    if (!["blind", "through", "mid"].includes(end)) throw new ScriptError(`end "${end}": use "blind", "through" or "mid"`);
+    if (end !== "through" && opt.depth == null) throw new ScriptError("Give a depth");
+    const depth = end === "through" ? { v: 0 } : num(opt.depth!, "length", "depth");
+    if (end !== "through" && !(depth.v > 0)) throw new ScriptError("The depth must be above 0");
+    const f = add({ type: "extrude", sketch: sk.id, op, end, depth, ...(opt.flip ? { flip: true } : {}), ...(op === "boss" && opt.merge === false ? { merge: false } : {}), ...(opt.name ? { name: opt.name } : {}) } as never, op === "cut");
+    return featureHandle(f);
+  };
+
+  // ---------- the part ----------
+
+  const part = {
+    get name() { return D().name; },
+    set name(v: string) { D().name = String(v); },
+    features() { return D().features.map(f => ({ id: f.id, name: f.name, type: f.type, suppressed: !!f.suppressed })); },
+    feature(key: string): Handle | SketchHandle {
+      const f = findF(key);
+      return f.type === "sketch" ? sketchHandle(f) : featureHandle(f);
+    },
+    vars() {
+      const d = D(), v = evalVars(d, unit()).values;
+      return (d.vars ?? []).map(g => {
+        const x = v[g.name];
+        const n = typeof x === "number" ? x : x?.v ?? NaN;
+        return { name: g.name, expr: g.expr, value: g.kind === "angle" ? n / DEG : n };
+      });
+    },
+    setVar(name: string, expr: NumIn, kind?: GlobalVar["kind"]) {
+      const d = D();
+      if (!validVarName(name)) throw new ScriptError(`"${name}" cannot be a variable name`);
+      const text = String(expr);
+      const k = kind ?? (/\b(deg|rad)\b|°/.test(text) ? "angle" : "length");
+      // check it before it is stored
+      try { evaluate(text, k, k === "angle" ? "deg" : unit(), vals()); } catch (e) { throw new ScriptError(`${name} = ${text}: ${(e as Error).message}`); }
+      d.vars ??= [];
+      const old = d.vars.find(g => g.name === name);
+      if (old) { old.expr = text; old.kind = kind ?? old.kind; } else d.vars.push({ name, expr: text, kind: k });
+      refreshExprs(d, unit());
+    },
+    dim(name: string) {
+      const v = vals()[name];
+      if (v == null) throw new ScriptError(`There is no dimension or variable "${name}"`);
+      return typeof v === "number" ? v : v.v;
+    },
+    setDim(name: string, x: NumIn) {
+      const [dn, skn] = name.split("@");
+      const sk = D().features.find((f): f is SketchFeature => f.type === "sketch" && (f.name === skn || f.id === skn));
+      const dm = sk?.dims.find(d => d.name === dn);
+      if (!sk || !dm) throw new ScriptError(`There is no dimension "${name}" (write it as D1@Sketch1)`);
+      dm.val = num(x, dm.t === "angle" ? "angle" : "length", name);
+      const r = solve(sk);
+      if (r.status !== "ok") throw new ScriptError(`${name} = ${x}: the sketch cannot take that value`);
+      refreshExprs(D(), unit());
+    },
+    json() { return copy(D()); },
+
+    sketch(plane: Plane = "XY", name?: string): SketchHandle {
+      const f = add<SketchFeature>({ type: "sketch", plane: planeOf(plane), ents: [], rels: [], dims: [], ...(name ? { name } : {}) });
+      return sketchHandle(f);
+    },
+    extrude(s: SketchHandle | FeatureHandle | string, o?: NumIn | ExtrudeOpts) { return extrudeOf(s, o, "boss"); },
+    cut(s: SketchHandle | FeatureHandle | string, o?: NumIn | ExtrudeOpts) { return extrudeOf(s, o ?? { end: "through" }, "cut"); },
+    revolve(s: SketchHandle | FeatureHandle | string, o: { axis?: "X" | "Y" | "Z" | string; angle?: NumIn; cut?: boolean; name?: string } = {}) {
+      const sk = sketchOf(s);
+      const ax = o.axis ?? "Y";
+      const angle = num(o.angle ?? 360, "angle", "angle");
+      const std = ax === "X" || ax === "Y" || ax === "Z";
+      if (!std && !sk.ents.some(e => e.id === ax && e.t === "line")) throw new ScriptError(`axis "${ax}": use "X", "Y", "Z" or a line of ${sk.name}`);
+      const f = add({ type: "revolve", sketch: sk.id, op: o.cut ? "cut" : "boss", axis: std ? "" : ax, ...(std ? { axisRef: { std: ax } } : {}), angle, ...(o.name ? { name: o.name } : {}) } as never, !!o.cut);
+      return featureHandle(f);
+    },
+    fillet(edges: EdgeRef | EdgeRef[], r: NumIn, name?: string) {
+      const es = edgesOf(edges);
+      const f = add({ type: "fillet", radius: num(r, "length", "radius"), edges: es, ...(name ? { name } : {}) } as never);
+      return featureHandle(f);
+    },
+    chamfer(edges: EdgeRef | EdgeRef[], d: NumIn, name?: string) {
+      const es = edgesOf(edges);
+      const f = add({ type: "chamfer", distance: num(d, "length", "distance"), edges: es, ...(name ? { name } : {}) } as never);
+      return featureHandle(f);
+    },
+    plane(o: { base?: Plane; offset?: NumIn; name?: string } = {}) {
+      const f = add({ type: "plane", base: planeOf(o.base ?? "XY"), mode: "offset", offset: num(o.offset ?? 10, "length", "offset"), ...(o.name ? { name: o.name } : {}) } as never);
+      return featureHandle(f);
+    },
+    edge(a: FaceHandle | string, b: FaceHandle | string): EdgeRef {
+      const n = (x: FaceHandle | string) => (typeof x === "string" ? x : x?.face);
+      if (!n(a) || !n(b)) throw new ScriptError("edge(faceA, faceB) takes two faces");
+      return { faces: [n(a), n(b)] };
+    },
+    add(json: Record<string, unknown>) {
+      if (!json || typeof json !== "object") throw new ScriptError("add() takes a feature object");
+      const type = String(json.type);
+      if (!FEATURE_TYPES.includes(type)) throw new ScriptError(`Unknown feature type "${type}"`);
+      const { id: _id, ...rest } = copy(json);
+      const f = add(rest as never);
+      return f.type === "sketch" ? sketchHandle(f as SketchFeature) : featureHandle(f);
+    },
+    edit(key: string | FeatureHandle, patch: Record<string, unknown>) {
+      const f = findF(key);
+      if (!patch || typeof patch !== "object") throw new ScriptError("edit() takes an object of values");
+      merge(f as unknown as Record<string, unknown>, patch, f.name);
+      refreshExprs(D(), unit());
+      return featureHandle(f);
+    },
+    remove(key: string | FeatureHandle, o: { withChildren?: boolean } = {}) {
+      const d = D(), f = findF(key);
+      const kids = dependants(d, f.id);
+      if (kids.length && !o.withChildren) throw new ScriptError(`${f.name} is used by ${kids.map(k => k.name).join(", ")}: remove(name, { withChildren: true }) removes them too`);
+      const gone = new Set([f.id, ...kids.map(k => k.id)]);
+      const at = d.features.findIndex(g => g.id === f.id);
+      d.features = d.features.filter(g => !gone.has(g.id));
+      if (d.rollback != null && at < d.rollback) d.rollback = Math.max(0, d.rollback - [...gone].length);
+    },
+    suppress(key: string | FeatureHandle, on = true) { setSuppressed(D(), findF(key).id, on); },
+    rollTo(key: string | FeatureHandle | null) {
+      const d = D();
+      if (key == null) { d.rollback = null; return; }
+      const i = d.features.indexOf(findF(key));
+      d.rollback = i + 1 >= d.features.length ? null : i + 1;
+    },
+    async build(): Promise<BuildInfo> {
+      const d = D();
+      refreshExprs(d, unit());
+      const key = JSON.stringify(d);
+      if (lastBuild?.key === key) return copy(lastBuild.info);
+      const info = await host.build(copy(d));
+      lastBuild = { key, info };
+      return copy(info);
+    },
+  };
+
+  /** Numbers in a patch replace a `Num`'s value (degrees for angle keys); strings with units become expressions. */
+  const merge = (into: Record<string, unknown>, patch: Record<string, unknown>, path: string) => {
+    for (const [k, v] of Object.entries(patch)) {
+      if (k === "id" || k === "type") throw new ScriptError(`${path}: ${k} cannot be changed`);
+      const cur = into[k];
+      const isNum = cur && typeof cur === "object" && "v" in (cur as object) && typeof (cur as Num).v === "number";
+      if (isNum && (typeof v === "number" || typeof v === "string")) into[k] = num(v, /angle/i.test(k) ? "angle" : "length", `${path}.${k}`);
+      else if (cur && v && typeof cur === "object" && typeof v === "object" && !Array.isArray(v) && !Array.isArray(cur)) merge(cur as Record<string, unknown>, v as Record<string, unknown>, `${path}.${k}`);
+      else into[k] = copy(v);
+    }
+  };
+  const edgesOf = (e: EdgeRef | EdgeRef[]): EdgeRef[] => {
+    const es = (Array.isArray(e) ? e : [e]).flat() as EdgeRef[];
+    if (!es.length) throw new ScriptError("No edges given");
+    for (const x of es) if (!x || !Array.isArray(x.faces) || x.faces.length !== 2) throw new ScriptError("An edge is part.edge(faceA, faceB) or one of feature.edges()");
+    return copy(es);
+  };
+
+  const mc = {
+    apiVersion: API_VERSION,
+    version: o.version,
+    get units() { return doc?.units.length ?? "mm"; },
+    get part() { return doc ? part : null; },
+    newPart(name = "Part1") {
+      doc = newPart(String(name));
+      isNew = true;
+      return part;
+    },
+    log: (...a: unknown[]) => o.log("log", a.map(show).join(" ")),
+  };
+
+  return {
+    mc,
+    /** The working copy, checked (FR-SC-045), or null when there is none. */
+    finish(): { doc: PartDoc; isNew: boolean } | null {
+      if (!doc) return null;
+      refreshExprs(doc, unit());
+      check(doc);
+      return { doc, isNew };
+    },
+  };
+}
+
+/** How the console writes a value. */
+export function show(v: unknown): string {
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(+v.toPrecision(10));
+  if (typeof v === "string") return v;
+  if (v === undefined) return "undefined";
+  if (v instanceof Error) return v.message;
+  try {
+    const s = JSON.stringify(v, (_k, x) => (typeof x === "number" && !Number.isInteger(x) ? +x.toPrecision(10) : x));
+    return s === undefined ? String(v) : s.length > 4000 ? s.slice(0, 4000) + "…" : s;
+  } catch { return String(v); }
+}
+
+/** FR-SC-045: a document the app can take. */
+export function check(doc: PartDoc) {
+  const ids = new Set<string>();
+  for (const f of doc.features) {
+    if (!FEATURE_TYPES.includes(f.type)) throw new ScriptError(`Unknown feature type "${f.type}"`);
+    if (ids.has(f.id)) throw new ScriptError(`Two features have the id "${f.id}"`);
+    ids.add(f.id);
+  }
+  for (const f of doc.features) {
+    const s = (f as { sketch?: unknown }).sketch;
+    if (typeof s === "string" && f.type !== "sketch" && !ids.has(s)) throw new ScriptError(`${f.name} uses a sketch that is not in the part`);
+  }
+  if (doc.rollback != null && (doc.rollback < 0 || doc.rollback > doc.features.length)) doc.rollback = null;
+}
+
+/** A short line on what a run changed: "2 features added, 1 changed". */
+export function changeSummary(before: PartDoc | null, after: PartDoc): { added: number; changed: number; removed: number } {
+  const old = new Map((before?.features ?? []).map(f => [f.id, JSON.stringify(f)]));
+  let added = 0, changed = 0;
+  for (const f of after.features) {
+    const o = old.get(f.id);
+    if (o == null) added++;
+    else if (o !== JSON.stringify(f)) changed++;
+    old.delete(f.id);
+  }
+  return { added, changed, removed: old.size };
+}
+
+export type { FaceRef };

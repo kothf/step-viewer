@@ -59,6 +59,8 @@ export interface FileHost {
   vault(opener: HTMLElement): void;
   /** Opens Settings. */
   settings?(): void;
+  /** Opens the Macros window (FR-SC-050). */
+  macros?(): void;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -133,6 +135,7 @@ export class FileMenu {
       { id: "props", label: t("Properties…"), on: doc, title: t("Title, part number, material and other properties of the document"), why: none },
       "-",
       { id: "vault", label: t("Vault…"), on: true, title: tApp("Vault: keep every version of your files, in a folder or in the browser", "Vault: keep every version of your files, in a folder or in the app") },
+      { id: "macros", label: t("Macros…"), on: true, hidden: !h.macros, title: t("Write and run scripts that build and change parts") },
       { id: "settings", label: t("Settings…"), key: "Ctrl+,", on: true, hidden: !h.settings, title: t("Units, language, mouse, sketch and other settings") },
     ];
   }
@@ -235,6 +238,7 @@ export class FileMenu {
       case "props": h.properties(); break;
       case "vault": { const b = this.opener ?? document.getElementById("vault-btn"); if (b) h.vault(b); break; }
       case "settings": h.settings?.(); break;
+      case "macros": h.macros?.(); break;
       case "recent-clear": await recentClear(); toast(t("Recent documents cleared")); break;
       case "exit": {
         if (!(await h.closeAll())) return;
