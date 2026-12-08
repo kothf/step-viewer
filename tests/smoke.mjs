@@ -5535,7 +5535,7 @@ try {
     const r = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), shade: window.__sv.modeller.decor.children.filter(o => o.userData.threadShade || o.userData.thread).length }; });
     const removed = v0 - r.v;
     check(help && r.st.ok && removed > 40 && removed < 54 && r.shade === 0, `model 1.38: a modelled M6 thread cuts its helical groove (${help}, ${removed.toFixed(2)} mm³, ${JSON.stringify(r.st)}, ${r.shade})`);
-    // 1.900: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
+    // 1.901: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
     await mp.evaluate(() => { const circle = (id, r, plane) => ({ id, type: "sketch", name: id, plane, rels: [], dims: [], ents: [{ id: id + "c", t: "point", x: 0, y: 0 }, { id: id + "k", t: "circle", c: id + "c", r }] }); window.__sv.model.store.change("Shaft", d => { d.features = [circle("s1", 5, { std: "XY" }), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 40 } }, circle("s2", 7, { face: { name: "f1:end" } }), { id: "f2", type: "extrude", name: "Extrude2", sketch: "s2", op: "boss", end: "blind", depth: { v: 3 } }]; }); });
     await idle();
     await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 4 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
@@ -5544,7 +5544,7 @@ try {
     await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 5 && document.querySelector("#mc-busy").hidden, null, { timeout: 180000 });
     const sh = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), text: document.querySelector("#tab-features").textContent }; });
     const cutOff = sv0 - sh.v;
-    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.900: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
+    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.901: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
     await ctx.close();
   }
 
@@ -21179,6 +21179,49 @@ return JSON.stringify({ out, ev, tm });`);
     check(got.open && got.size === "A3" && got.views === 3 && got.title === "Plate" && got.number === "PL-100" && /saved as plate-100\.pdf, plate-100\.dxf/.test(got.out)
       && pdf.startsWith("%PDF") && pages === 1 && /AC1015/.test(dxf) && /\bLINE\b|\bLWPOLYLINE\b|\bARC\b/.test(dxf),
       `macros SC4b: the drawing example makes three views on A3 and saves a one-page PDF and a DXF (${JSON.stringify({ ...got, files: Object.keys(files), pages, dxf: dxf.length })})`);
+    await mp.click("#mac-dlg [data-a=close]");
+    await ctx.close();
+  }
+  if (inShard(6)) {
+    // macros SC4c: Run on files… runs the macro on each picked file in turn; a changed file is written back in place,
+    // a file the macro fails on is named with its error and left as it was (AT-SC4-7/8).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "plate");
+    await mp.click("#mac-dlg [data-a=run]");
+    const macPoll = async (ok, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await mp.evaluate(ok)) return; await mp.waitForTimeout(300); } };
+    await macPoll(async () => { const s = await window.__sv.macros(); return s.runs > 0 && !s.running; }, 120000);
+    await mp.waitForFunction(() => window.__sv.model?.store?.doc.features.length > 0, null, { timeout: 60000 }).catch(() => {});
+    await mp.evaluate(async () => {
+      const good = await window.__sv.modeller.partBytes(false);
+      window.__written = {};
+      const handle = (name, bytes) => ({
+        kind: "file", name,
+        getFile: async () => new File([bytes], name),
+        requestPermission: async () => "granted",
+        createWritable: async () => { const parts = []; return { write: async b => { parts.push(b); }, close: async () => { window.__written[name] = (await new Blob(parts).arrayBuffer()).byteLength; } }; },
+      });
+      window.showOpenFilePicker = async () => [handle("Good.mcadprt", good), handle("Broken.mcadprt", new TextEncoder().encode("not a part"))];
+    });
+    await mp.fill("#mac-code", `const e = part.features().find(f => f.type === "extrude");\npart.edit(part.feature(e.id), { depth: 33 });`);
+    await mp.click("#mac-dlg [data-a=batch]");
+    await macPoll(async () => (await window.__sv.macros()).batches > 0, 180000);
+    const got = await mp.evaluate(async () => {
+      const s = await window.__sv.macros();
+      return { items: s.lastBatch?.items.map(i => `${i.name}:${i.outcome}`), written: window.__written, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    check(JSON.stringify(got.items) === JSON.stringify(["Good.mcadprt:saved", "Broken.mcadprt:failed"]) && got.written["Good.mcadprt"] > 0 && !("Broken.mcadprt" in got.written)
+      && /Done: 1 changed, 0 unchanged, 1 failed/.test(got.out) && /Broken\.mcadprt/.test(got.out),
+      `macros SC4c: Run on files… saves the changed file in place and names the one it failed on (${JSON.stringify(got)})`);
     await mp.click("#mac-dlg [data-a=close]");
     await ctx.close();
   }

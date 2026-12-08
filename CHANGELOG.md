@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.900.0] - 2026-12-08
+## [1.901.0] - 2026-12-08
 
 ### Fixed
 
@@ -16,6 +16,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - A feature the geometry kernel fails on no longer shows a number. It says "The geometry kernel could not build this feature. Change its values or the faces and edges it uses, or suppress it."; a thread that cannot be cut says to try a shorter thread or a cosmetic one. Assembly, export, recognition and drawing messages say what failed in words too. The kernel's own text goes to the browser console.
+
+## [1.900.0] - 2026-12-08
+
+### Added
+
+- Run a macro on many files: in the Macros window, Run on files… and Run on a folder… run the selected macro on each part and assembly file in turn. A file the macro changes is saved in place (where the browser cannot write it back, the changed copy is downloaded), a file it leaves alone is not written, and the console names every file the macro failed on, with its error and line. Stop leaves the files after the one being run as they were.
 
 ## [1.899.0] - 2026-12-08
 
@@ -6308,6 +6314,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.900.0...HEAD
+[1.901.0]: https://github.com/kothf/step-viewer/compare/v1.900.0...v1.901.0
 [1.900.0]: https://github.com/kothf/step-viewer/compare/v1.899.0...v1.900.0
 [1.899.0]: https://github.com/kothf/step-viewer/compare/v1.898.0...v1.899.0
 [1.898.0]: https://github.com/kothf/step-viewer/compare/v1.897.0...v1.898.0
