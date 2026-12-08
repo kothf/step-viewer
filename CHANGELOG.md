@@ -5,12 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.910.0] - 2026-12-08
+## [1.911.0] - 2026-12-08
 
 ### Changed
 
-- Wind tunnel: the grid is one step finer where the surface curves sharply against its cells, such as the nose of a wing. Drag of wing sections comes out closer: NACA 0012 at 48 cells per chord read 45 % and 40 % above a body-fitted reference at 0° and 4°, now 30 % and 13 %; at 24 cells per chord 94 % became 59 %. Lift hardly changes. Runs take about 10 % more cells. Drag of streamlined bodies is still too high at these grids, and the note in the results stays.
+- Wind tunnel: the grid is one step finer along the noses of wings and tail surfaces, where the surface curves sharply against its cells. Drag of wing sections comes out closer: NACA 0012 at 48 cells per chord read 45 % and 40 % above a body-fitted reference at 0° and 4°, now 29 % and 13 %; at 24 cells per chord 94 % became 59 %. The simple airplane check reads lift coefficient 0.184 and 0.529 at 0° and 4° (before 0.174 and 0.495) and drag coefficient 0.045 and 0.062 (before 0.048 and 0.075). Round bodies such as a sphere or a fuselage keep their grid. Drag of streamlined bodies is still too high at these grids, and the note in the results stays.
 - Verification manual: rows VM-F38 to VM-F40 (wing sections against OpenFOAM at the app's grids, a wall friction rule that was tried and left out, the airplane again).
+
+## [1.910.0] - 2026-12-08
+
+### Added
+
+- Assemblies: Route ▸ Cable lays a cable or a bundle of cables between two connection points as a smooth curve. Type each cable's name, diameter and count; the panel shows the bundle's diameter (seven cables of 4 mm make 12 mm; a bundle of mixed diameters is an estimate, marked ≈).
+- Clips: with Add clips on, click flat faces in the order the cable passes them. Each click puts a clip sized for the bundle, and the cable goes through its opening; Turn turns a clip a quarter turn. A cable can also pass a clip that is already there. The cable follows its clips and its ends when components move.
+- Smallest bend radius (6 × the diameter, or typed): a tighter bend is marked red in the view and named in the panel, and the cable can still be added.
+- Cable lengths with a service allowance (per cent, or mm per end), a cut list with a row per cable and CSV, and BOM rows for cable by diameter with the total length, and for clips.
+- Help ▸ Assemblies ▸ Pipes, tubes and cables.
+
+Not in this release: branches (a cable route has one start and one end), clips that follow the face they sit on, a cable library, cable colours, and a cable table on drawings. The curve leaves each end along its hole and passes each clip along its opening; it is not adjusted further for the bend radius, so a low clip close to a hole can give a tight bend.
 
 ## [1.909.0] - 2026-12-08
 
@@ -6406,7 +6418,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.910.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.911.0...HEAD
+[1.911.0]: https://github.com/kothf/step-viewer/compare/v1.910.0...v1.911.0
 [1.910.0]: https://github.com/kothf/step-viewer/compare/v1.909.0...v1.910.0
 [1.909.0]: https://github.com/kothf/step-viewer/compare/v1.908.0...v1.909.0
 [1.908.0]: https://github.com/kothf/step-viewer/compare/v1.907.0...v1.908.0

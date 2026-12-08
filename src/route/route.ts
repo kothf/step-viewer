@@ -15,7 +15,7 @@ const len = (a: V3) => Math.hypot(a[0], a[1], a[2]);
 const unit = (a: V3): V3 => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 /** Default bend radius as a multiple of the outer diameter: 3 for pipe, 2 for tube. */
-export const bendFactor = (kind: "pipe" | "tube") => (kind === "pipe" ? 3 : 2);
+export const bendFactor = (kind: "pipe" | "tube" | "cable") => (kind === "pipe" ? 3 : kind === "tube" ? 2 : 6);
 
 /** The route's bend radius (centreline, mm): the size's elbow radius with elbows (1.5 × OD for a typed size), else the typed radius or factor × OD. */
 export function bendRadius(f: Pick<RouteFeature, "kind" | "size" | "bend">): number {

@@ -42,8 +42,8 @@ export const ROUTE_SOURCES = {
   tube: "EN 1057 copper tube (engineeringtoolbox.com/en-1075-copper-tubes-d_2115.html; 12 × 1 is the standard's own designation example)",
 } as const;
 
-export const sizesOf = (kind: "pipe" | "tube"): readonly PipeSize[] => (kind === "pipe" ? PIPE_SIZES : TUBE_SIZES);
-export const sizeRow = (kind: "pipe" | "tube", dn: string | undefined): PipeSize | undefined => (dn ? sizesOf(kind).find(s => s.dn === dn) : undefined);
+export const sizesOf = (kind: "pipe" | "tube" | "cable"): readonly PipeSize[] => (kind === "pipe" ? PIPE_SIZES : kind === "tube" ? TUBE_SIZES : []);
+export const sizeRow = (kind: "pipe" | "tube" | "cable", dn: string | undefined): PipeSize | undefined => (dn ? sizesOf(kind).find(s => s.dn === dn) : undefined);
 
 /** The table size whose outer diameter fits a hole of diameter `d` (within 5 %, nearest), or the largest that goes through it. */
 export function sizeForHole(kind: "pipe" | "tube", d: number): PipeSize | null {

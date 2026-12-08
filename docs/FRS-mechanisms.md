@@ -246,6 +246,8 @@ Built as (RT1, 1.909.0): a route is a part document (3D sketch `Path1` with corn
 | FR-RTE-024 | P2 | Cable data (name, colour, conductors, from/to) typed in a table; the colour shows on the cable. |
 | FR-RTE-030 | P2 | Route BOM in drawings: a table annotation of route lengths and fittings (as the cut list table). |
 
+Built as (RT2, 1.910.0): a cable route is the same kind of part as a pipe (`route` feature with `kind` "cable", `cables` rows, `minBend`, `allow`, `via` = the clips it passes); the path is one 3D sketch spline. `src/route/cable.ts` holds the bundle packing, the path rule, lengths and the cut list, `asmCable.ts` the panel's draft, `cablePanel.ts` the panel. Path rule: between each pair of fixed points (end, clip middles, end) one cubic piece that leaves along the first's direction and arrives along the second's; of a fixed set of handle lengths the pair with the largest smallest radius is taken. A clip is a generated block part with an opening for the bundle, placed as a fixed component. Limits: one start and one end per route (no branches); clips do not follow the face they were put on; a bundle of mixed diameters is an estimate (marked ≈); the path is not optimised for bend radius beyond the rule above; a bend under the typed or default (6 × diameter) radius warns and is marked, a bend tighter than the cable's own radius is refused. Not built: FR-RTE-024 (cable data and colours), FR-RTE-030 (route table on drawings), a cable library, connector ports.
+
 ---
 
 ## 9. Non-functional requirements

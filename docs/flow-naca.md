@@ -183,7 +183,7 @@ Pressure drag by chord strip (`NACA_PW=1`) and three grid trials on 2412 at 8° 
 
 So the excess does not come from the leading edge or from the coarser cells just outside the surface layer. Friction is 10 to 20 % high as well. The loss is spread along the surface: the wall law in an adverse pressure gradient and the cut cells' own dissipation. A layer of thin cells that follow the surface is the remedy that remains.
 
-## Nose cells and wall friction at the app's grids (1.910.0)
+## Nose cells and wall friction at the app's grids (1.911.0)
 
 Against OpenFOAM v1912 with the same model on a body-fitted grid (NACA 0012, Re 1e6, fully turbulent: Cd 0.01074 at
 0°, of it pressure 0.00208 and friction 0.00866; 0.01225 at 4°; `bench/flowlayer.py`, `bench/flowlayer-openfoam.sh`)
@@ -191,19 +191,29 @@ the section above holds at 96 cells per chord, but not at the grids the app uses
 level the pressure drag was 0.0059, almost three times the reference, and it comes from the nose: cells of 1/96 chord
 are as large as a third of the nose radius.
 
-From 1.910.0 the tunnel grid splits surface cells once more where the surface turns sharply against its cells
-(`src/flow/curved.ts`, `TUNNEL_CURVE` 1). Cd at 0° / 4°, 48 cells per chord + 1 wall level:
+From 1.911.0 the tunnel grid splits surface cells once more along noses, where the surface curves sharply against its
+cells (`src/flow/curved.ts`, `TUNNEL_CURVE` 1). Cd at 0° / 4°, 48 cells per chord + 1 wall level:
 
 | Profile | before | now | Cl now |
 |---|---|---|---|
-| 0012 | 0.01557 / 0.01717 (+45 % / +40 %) | 0.01391 / 0.01390 (+30 % / +13 %) | −0.009 / 0.425 |
-| 2412 | | 0.01384 / 0.01526 | 0.207 / 0.644 |
-| 4415 | | 0.01450 / 0.01326 (4° does not settle) | 0.473 / 0.893 |
+| 0012 | 0.01557 / 0.01717 (+45 % / +40 %) | 0.01390 / 0.01379 (+29 % / +13 %) | 0.00 / 0.419 |
+| 2412 | | 0.01386 / 0.01511 | 0.207 / 0.644 |
+| 4415 | | 0.01450 / 0.01778 | 0.473 / 0.855 |
 | 0018 | | 0.01536 / 0.01890 | 0.036 / 0.396 |
 
-At 24 cells per chord NACA 0012 reads 0.01711 / 0.01906 (+59 % / +56 %; before +94 %). At 96 cells + 2 wall levels
-nothing changes (the nose is resolved already). Two levels at the nose brought 4° to +12 % on the section but left a
-runaway spot at the swept nose of the airplane's fin, so the app takes one.
+At 24 cells per chord NACA 0012 reads 0.01712 / 0.01913 (+59 % / +56 %; before +94 %). At 96 cells + 2 wall levels
+nothing changes (the nose is resolved already).
+
+How the place is found: a smooth surface is fitted through the corners of the facets around each facet, within one
+cell; where it bends in one direction with a radius of a few cells and hardly in the other (a ridge, not a dome),
+the facet asks for finer cells. Joined facets make a patch, and a patch counts only when it is a ridge as a whole,
+open to one side (a tube bent all the way round, such as a fuselage's tail cone, is not a nose) and at least eight
+cells long. The first rule, the turn between neighbouring facets, took the long thin facets of a revolved fuselage
+for sharp curves: scattered fine spots over the barrel doubled the fuselage's drag and the airplane at 0° read worse
+than before (CD 0.056 against 0.048). With the rules above the fuselage alone reads the same with and without them
+(CD 0.0060), a sphere keeps its grid, and the airplane (half model, level 6 + wall 1) reads CL 0.184 / 0.529 and
+CD 0.045 / 0.062 at 0 / 4° (before 0.174 / 0.495 and 0.048 / 0.075), both settled in under 400 iterations.
+`PL_CURVED=<cell mm>` in `bench/flowplane.bench.ts` prints where the rule refines.
 
 What is left at 48 cells is friction 0.0100 against 0.0087 (+16 %) and pressure 0.0039 against 0.0021. A friction rule
 that also reads the wall law with the wall cell's own turbulence (`Turbulence.kwall`, Launder & Spalding) brought the

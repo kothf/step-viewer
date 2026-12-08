@@ -5,6 +5,7 @@
 import type { PartDoc, RouteEnd, RouteFeature, Sketch3dFeature, V3 } from "../model/types";
 import { autoPath, bendFactor, bendRadius, followEnds, pathSketch, PATH_ID, pipeLength, routeItems, routeMetrics, routeOf, routeProblem, withRadius, withRoute, type RouteMetrics, type RouteProblem } from "./route";
 import { sizeRow } from "./sizes";
+import { cableItems, cableMetrics, cableSketch, routePoints } from "./cable";
 
 export interface RouteDraft {
   kind: "pipe" | "tube";
@@ -95,7 +96,7 @@ export function syncRoute(pd: PartDoc, where: (e: RouteEnd) => Where): { doc: Pa
   const r = routeOf(pd);
   if (!r) return null;
   let turned = false;
-  const ends = r.f.ends.map(e => {
+  const follow = (e: RouteEnd): RouteEnd => {
     if (!e.comp || !e.ref) return e;
     const w = where(e);
     if (w === "lost") return e.lost ? e : { ...e, lost: true };
@@ -105,7 +106,14 @@ export function syncRoute(pd: PartDoc, where: (e: RouteEnd) => Where): { doc: Pa
     if (!moved && !swung && !e.lost) return e;
     const { lost: _gone, ...rest } = e;
     return { ...rest, at: w.at, dir: w.dir };
-  }) as [RouteEnd, RouteEnd];
+  };
+  const ends = r.f.ends.map(follow) as [RouteEnd, RouteEnd];
+  if (r.f.kind === "cable") {
+    // a cable's path is laid through its ends and clips, so it is laid again wherever they are now
+    const f: RouteFeature = { ...r.f, ends, ...(r.f.via ? { via: r.f.via.map(follow) } : {}) };
+    const doc = withRoute(pd, f, cableSketch(r.sk.id, r.sk.name, routePoints(f)));
+    return JSON.stringify(doc) === JSON.stringify(pd) ? null : { doc, relaid: false };
+  }
   const f: RouteFeature = { ...r.f, ends };
   const rad = bendRadius(f);
   let sk = withRadius(r.sk, rad), relaid = false;
@@ -116,7 +124,7 @@ export function syncRoute(pd: PartDoc, where: (e: RouteEnd) => Where): { doc: Pa
   return JSON.stringify(doc) === JSON.stringify(pd) ? null : { doc, relaid };
 }
 
-export interface RouteBomRow { part: string; kind: "pipe" | "elbow"; route: "pipe" | "tube"; od: number; wall: number; length?: number; angle?: number; qty: number; mass: number | null; material: string }
+export interface RouteBomRow { part: string; kind: "pipe" | "elbow" | "cable"; route: "pipe" | "tube" | "cable"; od: number; wall: number; length?: number; angle?: number; qty: number; mass: number | null; material: string; /** Cable rows: the cable's name. */ name?: string }
 
 /** Mass of a hollow run of centreline length `l` mm, kg. */
 export const runMass = (od: number, wall: number, l: number, density: number) => ((Math.PI / 4) * (od * od - (od - 2 * wall) ** 2) * l * density) / 1e6;
@@ -132,12 +140,22 @@ export function routeBom(docs: PartDoc[]): RouteBomRow[] {
   for (const d of docs) {
     const r = routeOf(d);
     if (!r) continue;
+    if (r.f.kind === "cable") {
+      // cables by name and diameter with their total cut length (one item each)
+      for (const it of cableItems(r.f, cableMetrics(r.sk).length)) {
+        let row = rows.find(x => x.kind === "cable" && x.name === it.name && Math.abs(x.od - it.od) < 1e-6);
+        if (!row) rows.push(row = { part: "", name: it.name, kind: "cable", route: "cable", od: it.od, wall: 0, length: 0, qty: 1, mass: null, material: "" });
+        row.length! += it.length * it.qty;
+      }
+      continue;
+    }
+    const kind = r.f.kind;
     const m = routeMetrics(r.sk), mat = d.material, { od, wall } = r.f.size;
-    const same = (x: RouteBomRow, kind: "pipe" | "elbow", angle?: number) => x.kind === kind && x.route === r.f.kind && Math.abs(x.od - od) < 1e-6 && Math.abs(x.wall - wall) < 1e-6 && x.material === (mat?.name ?? "") && (angle === undefined || Math.abs((x.angle ?? 0) - angle) < 0.05);
+    const same = (x: RouteBomRow, k: "pipe" | "elbow", angle?: number) => x.kind === k && x.route === kind && Math.abs(x.od - od) < 1e-6 && Math.abs(x.wall - wall) < 1e-6 && x.material === (mat?.name ?? "") && (angle === undefined || Math.abs((x.angle ?? 0) - angle) < 0.05);
     const l = pipeLength(r.f, m);
     if (l > 1e-6) {
       let row = rows.find(x => same(x, "pipe"));
-      if (!row) rows.push(row = { part: "", kind: "pipe", route: r.f.kind, od, wall, length: 0, qty: 1, mass: mat ? 0 : null, material: mat?.name ?? "" });
+      if (!row) rows.push(row = { part: "", kind: "pipe", route: kind, od, wall, length: 0, qty: 1, mass: mat ? 0 : null, material: mat?.name ?? "" });
       row.length! += l;
       if (row.mass !== null && mat) row.mass += runMass(od, wall, l, mat.density);
     }
@@ -145,10 +163,10 @@ export function routeBom(docs: PartDoc[]): RouteBomRow[] {
       if (it.kind !== "elbow") continue;
       let row = rows.find(x => same(x, "elbow", it.angle));
       const bend = m.bends.find(b => Math.abs((b.angle * 180) / Math.PI - it.angle!) < 0.05);
-      if (!row) rows.push(row = { part: "", kind: "elbow", route: r.f.kind, od, wall, angle: it.angle, qty: 0, mass: mat && bend ? runMass(od, wall, bend.len, mat.density) : null, material: mat?.name ?? "" });
+      if (!row) rows.push(row = { part: "", kind: "elbow", route: kind, od, wall, angle: it.angle, qty: 0, mass: mat && bend ? runMass(od, wall, bend.len, mat.density) : null, material: mat?.name ?? "" });
       row.qty += it.qty;
     }
   }
-  for (const x of rows) x.part = x.kind === "pipe" ? `${x.route === "pipe" ? "Pipe" : "Tube"} ${round(x.od, 2)} × ${round(x.wall, 2)}, ${Math.round(x.length!)} mm` : `Elbow ${round(x.od, 2)} × ${round(x.wall, 2)}, ${round(x.angle!)}°`;
+  for (const x of rows) x.part = x.kind === "cable" ? `${x.name}, Ø ${round(x.od, 2)}, ${Math.round(x.length!)} mm` : x.kind === "pipe" ? `${x.route === "pipe" ? "Pipe" : "Tube"} ${round(x.od, 2)} × ${round(x.wall, 2)}, ${Math.round(x.length!)} mm` : `Elbow ${round(x.od, 2)} × ${round(x.wall, 2)}, ${round(x.angle!)}°`;
   return rows;
 }
