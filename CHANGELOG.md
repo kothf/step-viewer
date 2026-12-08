@@ -5,12 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.885.0] - 2026-12-08
+## [1.886.0] - 2026-12-08
 
 ### Added
 
 - Help ▸ Analysis ▸ **Accuracy and verification**: how close each analysis comes to answers known to be right (closed forms, CalculiX, OpenFOAM, measurements, XFOIL), what is not modelled yet (separating contact, laminar to turbulent transition), and a link to the verification manual. The wind tunnel's note on the drag of streamlined shapes links to it ("How this was checked").
 - `docs/verification-manual.md`: every check of the structural, thermal and flow solvers in one place, with the reference, the margin and how to run it again; `docs/FRS-verification.md`: requirements and acceptance tests for the verification manual, separating contact with friction and a transition model in the wind tunnel.
+
+## [1.885.0] - 2026-12-08
+
+### Added
+
+- Mechanical mates in assemblies (FRS-mechanisms MM1): **Rack and pinion** (a pinion's cylinder and a straight edge or axis of the rack; the rack moves 2π × the pitch radius per turn, the radius taken from the cylinder to start with), **Linear coupler** (one part moves along its axis or face normal by a ratio of another's travel), **Universal joint** (an output shaft turns with an input shaft at an angle, faster and slower within a turn as a real cross joint does) and **Path** (a vertex, a round edge's centre or an origin point runs along a curved edge or a chain of tangent edges; Free, a distance or a percent along it, from either end, and Follow path turns a picked axis of the part with the path). Motion studies drive a path mate's distance or percent with a motor or keys and plot the travel of rack, coupler, universal joint and path mates.
+
+### Fixed
+
+- A click near the seam of a round edge in the Mate panel picked the face under it instead of the edge.
 
 ## [1.884.0] - 2026-12-08
 
@@ -6146,7 +6156,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.885.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.886.0...HEAD
+[1.886.0]: https://github.com/kothf/step-viewer/compare/v1.885.0...v1.886.0
 [1.885.0]: https://github.com/kothf/step-viewer/compare/v1.884.0...v1.885.0
 [1.884.0]: https://github.com/kothf/step-viewer/compare/v1.883.0...v1.884.0
 [1.883.0]: https://github.com/kothf/step-viewer/compare/v1.882.0...v1.883.0

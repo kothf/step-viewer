@@ -2,7 +2,8 @@
 // followed through the solved frames; its path is drawn in the view and its position, distance from the start,
 // speed, acceleration and the component's angle and angular speed are plotted under the timeline and saved as CSV. Pure functions: the manager supplies the frames.
 import { applyPoint, compose, invert } from "../asm/math";
-import type { Tf } from "../asm/types";
+import type { MateType, Tf } from "../asm/types";
+import { pathNearestWorld } from "../asm/pathCurve";
 import { dirOf, placeGeo, type Geo } from "../asm/solver";
 import type { V3 } from "../model/types";
 
@@ -121,7 +122,9 @@ const vlen = (a: V3) => Math.hypot(a[0], a[1], a[2]);
  * point's signed height over the plane. Angle: between the two directions, signed about the axis they turn most about
  * and unwrapped, so a crank keeps counting past 180°. A frame without either component repeats the last values.
  */
-export function mateMeasures(frames: Record<string, Tf>[], a: string, b: string, ga: Geo, gb: Geo): { dist: number[]; angle: number[] } {
+export function mateMeasures(frames: Record<string, Tf>[], a: string, b: string, ga: Geo, gb: Geo, type?: MateType): { dist: number[]; angle: number[] } {
+  const mech = mechMeasures(frames, a, b, ga, gb, type);
+  if (mech) return mech;
   const raw: { d: number; u: V3; v: V3 }[] = [];
   for (const f of frames) {
     const ta = f[a], tb = f[b];
@@ -154,6 +157,69 @@ export function mateMeasures(frames: Record<string, Tf>[], a: string, b: string,
     last = x;
   }
   return { dist: raw.map(r => r.d), angle };
+}
+
+/**
+ * The new mechanical mates' own values (FR-MMT-014): rack and pinion = rack travel (mm) and pinion turn (°); linear
+ * coupler = travel of each reference along its direction since the first frame (b's as distance, a's in the angle
+ * column is meaningless, so b's travel only); universal joint = output turn and the input turn's difference (°);
+ * path = distance along the path (mm). Null for other mates.
+ */
+function mechMeasures(frames: Record<string, Tf>[], a: string, b: string, ga: Geo, gb: Geo, type?: MateType): { dist: number[]; angle: number[] } | null {
+  if (type !== "rack" && type !== "coupler" && type !== "ujoint" && type !== "path") return null;
+  const dist: number[] = [], angle: number[] = [];
+  if (type === "path") {
+    const curveA = ga.k === "curve", gc = curveA ? ga : gb, gp = curveA ? gb : ga, ca = curveA ? a : b, cp = curveA ? b : a;
+    if (gc.k !== "curve") return { dist, angle };
+    let last = 0;
+    for (const f of frames) {
+      const tc = f[ca], tp = f[cp];
+      if (tc && tp) { const C = placeGeo(gc, tc), P = placeGeo(gp, tp); if (C.k === "curve") last = pathNearestWorld(C.path, C.t ?? tc, P.p).s; }
+      dist.push(last);
+      angle.push(0);
+    }
+    return { dist, angle };
+  }
+  // Travel of a reference along its own direction since the first frame.
+  const travel = (id: string, g: Geo) => {
+    const out: number[] = [];
+    let p0: V3 | null = null, last = 0;
+    for (const f of frames) {
+      const tf = f[id];
+      if (tf) { const G = placeGeo(g, tf); p0 ??= G.p; last = vdot(vsub(G.p, p0), dirOf(G)); }
+      out.push(last);
+    }
+    return out;
+  };
+  if (type === "coupler") return { dist: travel(b, gb), angle: travel(a, ga).map(() => 0) };
+  const round = (g: Geo) => g.k === "axis" && (g.r > 0 || !!g.c);
+  if (type === "rack") {
+    const pinA = round(ga) || !round(gb), [pi, gpi, ri, gri] = pinA ? [a, ga, b, gb] : [b, gb, a, ga];
+    return { dist: travel(ri, gri), angle: ownTurn(frames, pi, dirOf(gpi)) };
+  }
+  return { dist: frames.map(() => 0), angle: ownTurn(frames, b, dirOf(gb)) };
+}
+
+/** Unwrapped turn (degrees, 0 at the first frame) of a component about its own axis `d` (component coordinates), seen from the world. */
+function ownTurn(frames: Record<string, Tf>[], id: string, d: V3): number[] {
+  const rot = (t: Tf, v: V3): V3 => [t[0] * v[0] + t[1] * v[1] + t[2] * v[2], t[4] * v[0] + t[5] * v[1] + t[6] * v[2], t[8] * v[0] + t[9] * v[1] + t[10] * v[2]];
+  const unit = (v: V3): V3 => { const l = vlen(v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  const n0 = unit(d), w = unit(vcross(n0, Math.abs(n0[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]));
+  const out: number[] = [];
+  let first: V3 | null = null, last = 0;
+  for (const f of frames) {
+    const tf = f[id];
+    if (!tf) { out.push(last); continue; }
+    const n = unit(rot(tf, n0)), q = rot(tf, w);
+    first ??= q;
+    // The first direction carried square to the axis as it stands now.
+    const f0 = unit(vsub(first, n.map(x => x * vdot(first!, n)) as V3));
+    let x = Math.atan2(vdot(vcross(f0, q), n), vdot(f0, q)) * 180 / Math.PI;
+    if (out.length) x += 360 * Math.round((last - x) / 360);
+    out.push(x);
+    last = x;
+  }
+  return out;
 }
 
 /** Unwrapped turn (degrees, 0 at the first frame) of component b about axis `da` of component a (directions in their own coordinates). */

@@ -5,6 +5,7 @@
 import type { PartData } from "../topology";
 import type { Geo } from "./solver";
 import type { V3 } from "../model/types";
+import { chainPolylines, makePath } from "./pathCurve";
 
 export const ORIGIN_REFS = ["XY", "YZ", "ZX", "X", "Y", "Z", "O"] as const;
 export type OriginRef = (typeof ORIGIN_REFS)[number];
@@ -23,8 +24,8 @@ export function originGeo(k: OriginRef): Geo {
   }
 }
 
-export type RefKind = "face" | "edge" | "vertex" | "origin";
-export const refKind = (face: string): RefKind => (face.startsWith("@e:") ? "edge" : face.startsWith("@v:") ? "vertex" : face.startsWith("@o:") ? "origin" : "face");
+export type RefKind = "face" | "edge" | "vertex" | "origin" | "path";
+export const refKind = (face: string): RefKind => (face.startsWith("@p:") ? "path" : face.startsWith("@e:") ? "edge" : face.startsWith("@v:") ? "vertex" : face.startsWith("@o:") ? "origin" : "face");
 export const originOf = (face: string): OriginRef | null => (face.startsWith("@o:") && (ORIGIN_REFS as readonly string[]).includes(face.slice(3)) ? (face.slice(3) as OriginRef) : null);
 export const edgeRef = (a: string, b: string) => `@e:${[a, b].sort().join("|")}`;
 export const vertexRef = (faces: Iterable<string>) => `@v:${[...new Set(faces)].sort().join("|")}`;
@@ -77,4 +78,68 @@ export function partRefs(d: PartData, names: string[], pt: (p: V3) => V3, dir: (
   }
   for (const k of ORIGIN_REFS) m.set(`@o:${k}`, originGeo(k));
   return m;
+}
+
+// Paths for the path mate (FR-MMT-004): `@p:<edge key>;<edge key>…` = model edges chained end to end, each named
+// as an edge reference by the faces it joins. Picking one edge takes the edges that run on from it smoothly.
+
+const PATH_TURN = Math.cos((10 * Math.PI) / 180);
+const ptsOf = (e: PartData["edges"][number]): V3[] => { const q: V3[] = []; for (let i = 0; i + 2 < e.pts.length; i += 3) q.push([e.pts[i], e.pts[i + 1], e.pts[i + 2]]); return q; };
+const dirAt = (q: V3[], end: boolean): V3 => {
+  const a = end ? q[q.length - 2] : q[1], b = end ? q[q.length - 1] : q[0];
+  return unit(end ? [b[0] - a[0], b[1] - a[1], b[2] - a[2]] : [a[0] - b[0], a[1] - b[1], a[2] - b[2]]);
+};
+
+/** The path reference of edge `i` with the edges that carry on from it tangentially (at most 64), or null. */
+export function pathRefOf(d: PartData, names: string[], i: number): string | null {
+  const keyOf = (j: number) => { const e = d.edges[j], a = names[e.faces[0]], b = names[e.faces[1]]; return a && b && a !== b ? edgeRef(a, b) : null; };
+  if (!d.edges[i] || !keyOf(i)) return null;
+  const size = Math.hypot(d.bboxMax[0] - d.bboxMin[0], d.bboxMax[1] - d.bboxMin[1], d.bboxMax[2] - d.bboxMin[2]) || 1, tol = size * 1e-5;
+  const near = (p: V3, q: V3) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) <= tol;
+  const chain = [i], used = new Set([i]);
+  // Walks one way from the chain's end (or start): the one edge leaving that point smoothly.
+  const grow = (atEnd: boolean) => {
+    for (let n = 0; n < 64; n++) {
+      const j0 = atEnd ? chain[chain.length - 1] : chain[0], e0 = d.edges[j0];
+      if (e0.closed) return;
+      const q0 = ptsOf(e0);
+      if (q0.length < 2) return;
+      // The free end of the chain's last edge: the one not shared with its neighbour.
+      const nb = chain.length > 1 ? d.edges[atEnd ? chain[chain.length - 2] : chain[1]] : null;
+      const tail = nb ? (near(e0.end, nb.start) || near(e0.end, nb.end) ? e0.start : e0.end) : atEnd ? e0.end : e0.start;
+      const out = near(tail, e0.end) ? dirAt(q0, true) : scaleNeg(dirAt(q0, false));
+      const next: number[] = [];
+      d.edges.forEach((e, j) => {
+        if (used.has(j) || e.closed || !keyOf(j)) return;
+        const q = ptsOf(e);
+        if (q.length < 2) return;
+        const v = near(e.start, tail) ? dirAt(q, false) : near(e.end, tail) ? scaleNeg(dirAt(q, true)) : null;
+        if (v && v[0] * out[0] + v[1] * out[1] + v[2] * out[2] >= PATH_TURN) next.push(j);
+      });
+      if (next.length !== 1) return;
+      used.add(next[0]);
+      if (atEnd) chain.push(next[0]); else chain.unshift(next[0]);
+    }
+  };
+  grow(true); grow(false);
+  return `@p:${chain.map(keyOf).join(";")}`;
+}
+const scaleNeg = (v: V3): V3 => [-v[0], -v[1], -v[2]];
+
+/** A path reference's curve in part coordinates (`pt` maps the shown mesh), or null when its edges are gone. */
+export function pathGeo(d: PartData, names: string[], key: string, pt: (p: V3) => V3): Geo | null {
+  if (!key.startsWith("@p:")) return null;
+  const lines: V3[][] = [];
+  for (const k of key.slice(3).split(";")) {
+    const e = d.edges.find(x => { const a = names[x.faces[0]], b = names[x.faces[1]]; return a && b && edgeRef(a, b) === k; });
+    if (!e) return null;
+    const q = ptsOf(e).map(pt);
+    if (e.closed && q.length > 2) q.push(q[0]);
+    lines.push(q);
+  }
+  const size = Math.hypot(d.bboxMax[0] - d.bboxMin[0], d.bboxMax[1] - d.bboxMin[1], d.bboxMax[2] - d.bboxMin[2]) || 1;
+  const ch = chainPolylines(lines, size * 1e-4);
+  if (!ch || ch.pts.length < 2) return null;
+  const path = makePath(ch.pts, ch.closed);
+  return { k: "curve", path, p: [path.pts[0], path.pts[1], path.pts[2]] };
 }
