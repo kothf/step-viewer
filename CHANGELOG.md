@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.877.0] - 2026-12-08
+
+### Changed
+
+- Help is rewritten as a large window with a topic tree, like the help of other CAD apps. Fifteen groups (getting started, viewing, measuring, sketches, part modelling, sheet metal, weldments, assemblies, drawings, vault, analysis, circuit boards, the desktop app, keyboard and mouse, about) hold 59 topics in English and Russian, with steps, tips and links between topics.
+- F1 and the ? button open the topic for what is on screen (the start screen, a model, a part, a sketch, an assembly, a drawing, the analysis or thermal tabs, the circuit board view); opened again over the same thing, Help keeps the page you left.
+- Pages show pictures of the app and short moving demos (moving the view, display modes, section, Smart measure). A demo plays while it is in sight and can be paused; pictures open large with a click. Nothing of Help is in the app's first download: it loads the first time Help opens, and each picture the first time it shows (then it works offline).
+- Search looks through every topic, marks the words found and opens a topic at them. Back (Alt+←) returns to the page before; Previous and Next walk through the topics in order.
+- "Try it" buttons on a page open what it describes: open a file, the tutorial, Settings at the right page, Section, Explode, Mass properties, Export. When one cannot work now, it says why.
+
 ## [1.876.0] - 2026-12-07
 
 ### Added
@@ -6071,7 +6081,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.876.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.877.0...HEAD
+[1.877.0]: https://github.com/kothf/step-viewer/compare/v1.876.0...v1.877.0
 [1.876.0]: https://github.com/kothf/step-viewer/compare/v1.875.0...v1.876.0
 [1.875.0]: https://github.com/kothf/step-viewer/compare/v1.874.0...v1.875.0
 [1.874.0]: https://github.com/kothf/step-viewer/compare/v1.873.0...v1.874.0
