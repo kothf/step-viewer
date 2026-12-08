@@ -1,5 +1,5 @@
 // Writes src-tauri/notices/THIRD-PARTY-RUST.txt: every crate compiled into the desktop
-// shell (Linux x86_64), its version, licence and licence texts, for the .deb's
+// shell (Linux x86_64, or the target in RUST_TARGET), its version, licence and licence texts, for the .deb's
 // /usr/share/doc/mobiuscad. Run after `cargo fetch` (the texts come from the crates' sources).
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 
 const root = join(dirname(new URL(import.meta.url).pathname), "..");
 const meta = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--locked",
-  "--manifest-path", join(root, "src-tauri/Cargo.toml"), "--filter-platform", "x86_64-unknown-linux-gnu"],
+  "--manifest-path", join(root, "src-tauri/Cargo.toml"), "--filter-platform", process.env.RUST_TARGET || "x86_64-unknown-linux-gnu"],
   { maxBuffer: 1 << 28 }).toString());
 const used = new Set(meta.resolve.nodes.map(n => n.id));
 const pkgs = meta.packages.filter(p => p.source && used.has(p.id)).sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));

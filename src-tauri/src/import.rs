@@ -35,8 +35,10 @@ pub fn reader() -> Option<PathBuf> {
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(d) = exe.parent() {
-            c.push(d.join("mobiuscad-import"));
-            c.push(d.join("../lib/mobiuscad/mobiuscad-import"));
+            let name = format!("mobiuscad-import{}", std::env::consts::EXE_SUFFIX);
+            c.push(d.join(&name));
+            c.push(d.join("../lib/mobiuscad").join(&name));
+            c.push(d.join("../Resources/native").join(&name));
         }
     }
     c.push("/usr/lib/mobiuscad/mobiuscad-import".into());
