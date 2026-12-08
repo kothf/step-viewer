@@ -20362,6 +20362,19 @@ try {
       && a1.maxU > 0.2 && a1.maxU < 0.6 && asRu.length === 0
       && a2.stale && a2.links.length === 1 && /E-SIM-LOOSE/.test(a3.error ?? "") && /Nothing holds/.test(asSaid) && a4.links.length === 0,
       `sim 1.630: an assembly's study joins two bars across a 0.05 mm gap and lists the connection; not joined, the loose bar is named; translated (${JSON.stringify({ asTab, asPick, asSet, error: a1.error, contacts: a1.contacts, comps: a1.comps, maxU: a1.maxU, asTree, asRu, stale: a2.stale, links: [a2.links, a4.links], loose: a3.error, asSaid })})`);
+    // 1.891: Contact is offered for a pair; picked, the study says what it does (solves in tests/unit/sim-contact.test.ts)
+    {
+      const opts = await mp.$$eval('#sim-tree select[data-k="link"] option', os => os.map(o => o.value));
+      await mp.selectOption('#sim-tree select[data-k="link"]', "contact");
+      await mp.waitForTimeout(400);
+      const k1 = await sim();
+      const note = await mp.evaluate(() => document.querySelector("#sim-tree [data-v=contactnote]")?.textContent ?? "");
+      await mp.evaluate(() => window.__sv.asm.undo());
+      await mp.waitForTimeout(500);
+      const k2 = await sim();
+      check(opts.includes("contact") && k1.links.length === 1 && k1.links[0].type === "contact" && k1.stale && /do not stick/.test(note) && k2.links.length === 0,
+        `sim 1.891: the Connections table offers Contact, with a note on what it does (${JSON.stringify({ opts, links: [k1.links, k2.links], note })})`);
+    }
     // 1.633: a component gets another material for the study (the outer bar in aluminium bends more), or is left out
     const c0 = await sim();
     await mp.click('#sim-tree .sim-complist li[data-comp="c2"] [data-a="compmat"]');
@@ -20998,6 +21011,62 @@ return JSON.stringify({ out, ev, tm });`);
     const none = await mp.evaluate(async () => ({ text: document.querySelector("#st-macro").textContent, n: JSON.parse(localStorage.getItem("mc:macros") ?? "[]").length, dlg: !!document.querySelector("#mac-dlg[open]") }));
     check(/did not change\. Nothing was saved/.test(none.text) && none.n === saved && !none.dlg && (await st()).recorded === 1,
       `macros SC2: a recording with nothing done saves no macro and says so (${JSON.stringify({ ...none, saved })})`);
+    await ctx.close();
+  }
+  if (inShard(3)) {
+    // macros SC3: a .mcadplugin opened through the file input asks to be trusted, adds the Macros tab with its command, asks the command's
+    // values (a bad one is refused under its field), runs in one undo step, and can be turned off and removed (with Undo) in File ▸ Plugins…
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:plugins"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store);
+    const plugin = {
+      format: "mobiuscad-plugin", version: 1, name: "Smoke plates", release: "1.0", author: "Smoke",
+      commands: [{ id: "plate", label: "Plate", icon: "P", params: [{ id: "w", label: "Width", kind: "length", default: 40, min: 1 }],
+        script: "const p = part; const s = p.sketch('XY'); s.rect(0, 0, mc.params.w, 20); p.extrude(s, 10);" }],
+    };
+    const tabBefore = await mp.evaluate(() => !!document.querySelector('#cm-tabs [data-cm="macros"]'));
+    await mp.setInputFiles("#file-input", { name: "smoke.mcadplugin", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(plugin)) });
+    await mp.waitForSelector("#plg-trust[open]");
+    const trust = await mp.evaluate(() => { const d = document.querySelector("#plg-trust"); return { text: d.textContent, focus: document.activeElement?.dataset.a, sandbox: !!d.querySelector("[data-v=sandbox]") }; });
+    await mp.click("#plg-trust [data-a=ok]");
+    await mp.waitForFunction(() => document.querySelector('#cm-tabs [data-cm="macros"]'));
+    await mp.click('#cm-tabs [data-cm="macros"]');
+    const btn = await mp.evaluate(() => { const b = document.querySelector("#mac-tools .plg-b"); return b ? { text: b.textContent, off: b.disabled } : null; });
+    await mp.click("#mac-tools .plg-b");
+    await mp.waitForSelector("#plg-params[open]");
+    await mp.fill('#plg-params [data-p="w"]', "-5");
+    await mp.click("#plg-params .row.end [data-a=ok]");
+    const bad = await mp.evaluate(() => ({ open: !!document.querySelector("#plg-params[open]"), msg: document.querySelector('#plg-params .plg-bad[data-for="w"]')?.textContent, inv: document.querySelector('#plg-params [data-p="w"]').getAttribute("aria-invalid") }));
+    await mp.fill('#plg-params [data-p="w"]', "5 cm");
+    await mp.keyboard.press("Enter");
+    const plg = () => mp.evaluate(async () => { const s = await window.__sv.plugins(); return { runs: s.runs, installs: s.installs, params: s.lastParams }; });
+    for (let i = 0; i < 300 && (await plg()).runs < 1; i++) await mp.waitForTimeout(100);
+    await mp.waitForFunction(() => window.__sv.model.last()?.props?.volume > 0 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
+    const ran = { ...(await mp.evaluate(() => ({ v: window.__sv.model.last().props.volume, label: window.__sv.model.store.undoLabel }))), params: (await plg()).params };
+    check(!tabBefore && /Smoke plates/.test(trust.text) && /Plate/.test(trust.text) && trust.focus === "cancel" && trust.sandbox && btn && /Plate/.test(btn.text) && !btn.off
+      && bad.open && /At least/.test(bad.msg ?? "") && bad.inv === "true" && Math.abs(ran.v - 50 * 20 * 10) < 1e-3 && ran.label === "Macro: Plate" && ran.params?.w === 50,
+      `macros SC3: an installed plugin adds the Macros tab and its command runs with the typed values in one undo step (${JSON.stringify({ tabBefore, trust: { ...trust, text: trust.text.slice(0, 120) }, btn, bad, ran })})`);
+    // File ▸ Plugins…: turn it off (tab goes), on again, remove, Undo brings it back
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="plugins"]');
+    await mp.waitForSelector("#plg-dlg[open]");
+    await mp.uncheck("#plg-dlg [data-a=toggle]");
+    const offTab = await mp.evaluate(() => !!document.querySelector('#cm-tabs [data-cm="macros"]') && !!document.querySelector("#mac-tools .plg-b"));
+    await mp.check("#plg-dlg [data-a=toggle]");
+    await mp.click("#plg-dlg [data-a=remove]");
+    const removed = await mp.evaluate(() => ({ n: JSON.parse(localStorage.getItem("mc:plugins") ?? "[]").length, empty: !!document.querySelector("#plg-dlg .plg-none") }));
+    await mp.click("#plg-dlg .plg-undo [data-a=undo]");
+    const back = await mp.evaluate(() => JSON.parse(localStorage.getItem("mc:plugins") ?? "[]").length);
+    await mp.click("#plg-dlg [data-a=close]");
+    check(!offTab && removed.n === 0 && removed.empty && back === 1,
+      `macros SC3: Plugins… turns a plugin off, removes it and Undo brings it back (${JSON.stringify({ offTab, removed, back })})`);
     await ctx.close();
   }
   if (inShard(2)) {

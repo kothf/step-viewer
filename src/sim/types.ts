@@ -381,7 +381,7 @@ export const offComps = (st: Study | null | undefined) => new Set(Object.entries
  * Bolted joints (FR-TCON-003): a pair a toolbox bolt clamps passes heat by the contact conductance `h` of a
  * bolted joint unless another type is typed; `bolted` keeps that with a typed `h`, `perfect` turns it off.
  */
-export interface StudyLink { a: string; b: string; type: "sliding" | "none" | "adhesive" | "resist" | "pad" | "bolted" | "perfect" | "air"; t?: number; E?: number; h?: number; k?: number }
+export interface StudyLink { a: string; b: string; type: "sliding" | "none" | "adhesive" | "contact" | "resist" | "pad" | "bolted" | "perfect" | "air"; t?: number; E?: number; h?: number; k?: number }
 /** Link types only thermal studies use (a structural solve leaves them out). */
 export const THERMAL_LINK_TYPES: ReadonlySet<string> = new Set(["resist", "pad", "bolted", "perfect", "air"]);
 /** A dry metal-to-metal contact under light pressure, W/(m²·K), and a silicone pad. */
