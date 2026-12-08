@@ -283,14 +283,18 @@ ${tryIt("cmd:sketch3d", "Начать 3D-эскиз")}
   {
     id: "surfaces", group: "part", title: ["Surfaces", "Поверхности"],
     en: `
+${fig("surface-thicken", "Extruded Surface from an open spline, then Thicken makes it a solid")}
 <ul>
 <li><b>Surfaces</b> (Surface ▾): <b>Extruded Surface</b> sweeps every curve of a sketch, open or closed, into open surfaces; <b>Revolved Surface</b> turns sketch curves about a line; <b>Lofted Surface</b> runs an open surface through profile sketches (open or closed chains); <b>Planar Surface</b> fills a closed sketch; <b>Trim Surface</b> cuts a surface with a plane, a flat face or another surface and keeps the piece you click; <b>Filled Surface</b> patches the opening of a surface next to where you click, sewn to it unless <b>Merge result</b> is off; <b>Extend Surface</b> grows a one-face surface past all its edges; <b>Untrim Surface</b> takes a one-face surface back to the bounds of its underlying surface, or only fills its holes; <b>Offset Surface</b> copies faces of solids or surfaces at a distance (0 copies them in place). Surface bodies have no volume and do not count in mass properties. <b>Knit Surface</b> sews surface bodies along their shared edges; tick <b>Create solid</b> to turn surfaces that close a volume into a solid body. <b>Thicken</b> grows a surface into a solid to side 1, side 2 or both, merged with the body unless <b>Merge result</b> is off. <b>Replace Face</b> swaps flat faces of a solid for a surface body: the faces around them grow or shrink to meet it.</li>
 </ul>
+${tryIt("cmd:sketch", "Start a sketch")}
 `,
     ru: `
+${fig("surface-thicken", "«Вытянутая поверхность» из открытого сплайна, затем «Придать толщину» делает из неё тело")}
 <ul>
 <li><b>Поверхности</b> (Surface ▾): <b>Вытянутая поверхность</b> вытягивает каждую кривую эскиза, открытую или замкнутую, в открытые поверхности; <b>Поверхность вращения</b> поворачивает кривые эскиза вокруг линии; <b>Поверхность по сечениям</b> проводит открытую поверхность через эскизы профилей (открытые или замкнутые цепочки); <b>Плоская поверхность</b> заполняет замкнутый эскиз; <b>Отсечь поверхность</b> режет поверхность плоскостью, плоской гранью или другой поверхностью и сохраняет часть, по которой вы щёлкнули; <b>Заполненная поверхность</b> закрывает заплаткой отверстие поверхности рядом с местом щелчка и сшивается с ней, если не снят флажок <b>Объединить результат</b>; <b>Удлинить поверхность</b> продлевает поверхность из одной грани за все её кромки; <b>Восстановить поверхность</b> возвращает поверхность из одной грани к границам исходной поверхности или только заполняет её отверстия; <b>Смещённая поверхность</b> копирует грани твёрдых тел или поверхностей на расстоянии (при 0 — на месте). Поверхностные тела не имеют объёма и не входят в массовые характеристики. <b>Сшить поверхность</b> соединяет поверхностные тела по общим кромкам; флажок <b>Создать твёрдое тело</b> превращает поверхности, замыкающие объём, в твёрдое тело. <b>Придать толщину</b> делает из поверхности твёрдое тело в сторону 1, 2 или в обе, объединённое с телом, если не снят флажок <b>Объединить результат</b>. <b>Заменить грань</b> заменяет плоские грани тела поверхностным телом: соседние грани продлеваются или укорачиваются до него.</li>
 </ul>
+${tryIt("cmd:sketch", "Начать эскиз")}
 `,
   },
   {

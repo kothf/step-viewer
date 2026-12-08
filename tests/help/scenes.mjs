@@ -4,7 +4,7 @@
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openApp, openFiles, still, anim, badge, unbadge, rect, idle, screenOf } from "./media.mjs";
-import { cmd } from "../human/lib.mjs";
+import { cmd, skTool } from "../human/lib.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const OCCT = join(ROOT, "node_modules/occt-import-js/test/testfiles");
@@ -75,6 +75,29 @@ const arrowAt = (pg, key, at = 0.8) => pg.evaluate(([k, at]) => {
 /** Types `text` into the focused field a few characters per frame. */
 async function typeIn(pg, rec, text) { for (const ch of text) { await pg.keyboard.type(ch); await pg.waitForTimeout(40); await rec.frame(); } }
 const centreOf = async (pg, sel) => { const r = await rect(pg, sel); return [r.x + r.width / 2, r.y + r.height / 2]; };
+
+/** Clicks the command `c` on the command bar tab `tab`, through `rec` when given. */
+async function barCmd(pg, tab, c, rec) {
+  await pg.click(`#cm-t-${tab}`); await pg.waitForTimeout(200);
+  const sel = `#mc-tools [data-c="${c}"]`;
+  if (rec) await rec.click(...(await centreOf(pg, sel)), 3); else await pg.click(sel);
+  await pg.waitForTimeout(600); await idle(pg);
+}
+const okFeat = async (pg, rec) => { await idle(pg); if (await pg.isVisible("#mc-ok")) { if (rec) await rec.click(...(await centreOf(pg, "#mc-ok")), 1); else await pg.click("#mc-ok"); } await idle(pg); };
+const setNum = async (pg, key, v, rec) => {
+  const e = await pg.$(`#mc-pm input[data-num="${key}"], #mc-pm input[data-sm="${key}"]`);
+  if (!e) return;
+  if (rec) { await e.click(); await e.fill(""); await typeIn(pg, rec, String(v)); } else await e.fill(String(v));
+  await e.press("Tab"); await idle(pg); if (rec) await rec.frame(3);
+};
+/** A 2 mm sheet, 120 × 80, seen from the isometric corner. */
+async function sheet(pg) {
+  await newPart(pg); await sketchTop(pg); await rectangle(pg, 120, 80);
+  await barCmd(pg, "sheetmetal", "smbase");
+  await setNum(pg, "thickness", 2); await setNum(pg, "radius", 2);
+  await okFeat(pg);
+  await pg.keyboard.press("Control+7"); await pg.waitForTimeout(1200);
+}
 
 export const SCENES = {
   async start() {
@@ -236,8 +259,8 @@ export const SCENES = {
       await anim(pg, "hole-place", PART_VIEW, async rec => {
         await rec.frame(2);
         await rec.click(...(await centreOf(pg, '#mc-tools [data-c="hole"]')), 3);
-        const f = await P(pg, 20, 10, 20); await rec.click(f[0], f[1], 4); await idle(pg);
-        for (const p of [[-30, 0, 20], [30, 0, 20]]) { const s = await P(pg, ...p); await rec.click(s[0], s[1], 3); }
+        const f = await P(pg, 30, 0, 20); await rec.click(f[0], f[1], 4); await idle(pg); // the face click is the first centre
+        const s2 = await P(pg, -30, 0, 20); await rec.click(s2[0], s2[1], 3);
         await idle(pg); await rec.frame(3);
         if (await pg.isVisible("#mc-ok")) { await rec.click(...(await centreOf(pg, "#mc-ok")), 3); await idle(pg); }
         if (await pg.isVisible("#mc-ok")) { await rec.click(...(await centreOf(pg, "#mc-ok")), 1); await idle(pg); }
@@ -268,6 +291,64 @@ export const SCENES = {
       await pg.keyboard.press("F1");
       await pg.waitForTimeout(1200);
       await still(pg, "help-window", undefined, 900);
+    });
+  },
+
+  async sheetmetal() {
+    // Edge flange: click an edge of the sheet, drag the length arrow, ✓; then Flatten shows the flat pattern
+    await withApp(async pg => {
+      await sheet(pg);
+      await anim(pg, "sheet-flange", PART_VIEW, async rec => {
+        await rec.frame(2);
+        await barCmd(pg, "sheetmetal", "smflange", rec);
+        for (const p of [[0, -40, 2], [-60, 0, 2]]) { const e = await P(pg, ...p); await rec.click(e[0], e[1], 3); await idle(pg); }
+        await setNum(pg, "length", 25, rec);
+        await okFeat(pg, rec); await rec.frame(6);
+      }, { w: 800 });
+      await barCmd(pg, "sheetmetal", "smflat");
+      await pg.waitForTimeout(800); await idle(pg);
+      await pg.keyboard.press("Control+5").catch(() => {}); await pg.waitForTimeout(1200);
+      await still(pg, "sheet-flat", PART_VIEW);
+    });
+  },
+
+  async weldments() {
+    // Structural member on a frame sketch, then the cut list
+    await withApp(async pg => {
+      await newPart(pg); await sketchTop(pg);
+      await rectangle(pg, 160, 100);
+      await pg.click("#mc-ok"); await idle(pg);
+      await pg.keyboard.press("Control+7"); await pg.waitForTimeout(1200);
+      await anim(pg, "weld-member", PART_VIEW, async rec => {
+        await rec.frame(2);
+        await barCmd(pg, "weldments", "member", rec);
+        await rec.frame(4);
+        await okFeat(pg, rec); await rec.frame(8);
+      }, { w: 800 });
+      await barCmd(pg, "weldments", "cutlist"); await pg.waitForTimeout(800);
+      if (await pg.isVisible("#wld-cut")) await still(pg, "weld-cutlist", await rect(pg, "#wld-cut"));
+    });
+  },
+
+  async surfaces() {
+    // Extruded surface from an open line, then Thicken
+    await withApp(async pg => {
+      await newPart(pg); await sketchTop(pg);
+      await skTool(pg, "spline");
+      for (const p of [[-50, 0], [-20, 25], [20, -25], [50, 0]]) { const s2 = await P(pg, ...p); await pg.mouse.click(s2[0], s2[1]); await pg.waitForTimeout(120); }
+      await pg.mouse.dblclick(...(await P(pg, 50, 0))); await pg.waitForTimeout(200);
+      await pg.keyboard.press("Escape");
+      await pg.keyboard.press("Control+7"); await pg.waitForTimeout(800);
+      await anim(pg, "surface-thicken", PART_VIEW, async rec => {
+        await rec.frame(2);
+        await barCmd(pg, "surfaces", "extsurf", rec);
+        await setNum(pg, "depth", 40, rec);
+        await okFeat(pg, rec); await rec.frame(3);
+        await barCmd(pg, "surfaces", "thicken", rec);
+        const f = await P(pg, 0, 0, 20); await rec.click(f[0], f[1], 3); await idle(pg);
+        await setNum(pg, "thickness", 4, rec);
+        await okFeat(pg, rec); await rec.frame(8);
+      }, { w: 800 });
     });
   },
 };
