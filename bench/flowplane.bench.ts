@@ -35,7 +35,7 @@ for (const a of (process.env.PL_A ?? "0,4").split(",").map(Number)) {
   const res = runTunnel({
     tris: geo.tris, lo: geo.lo, hi: geo.hi, wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: "none", size: process.env.PL_SIZE ? { ahead: 3 * +process.env.PL_SIZE, behind: 8 * +process.env.PL_SIZE, side: 3 * +process.env.PL_SIZE, above: 3 * +process.env.PL_SIZE } : TUNNEL_SIZE,
     symmetry: { axis: 1, at: 0 }, angle: a ? { attack: a, slip: 0 } : undefined, speed: V, rho, mu,
-    level: Number(process.env.PL_LEVEL ?? 6), grid: { ...(process.env.PL_WALL ? { wall: Number(process.env.PL_WALL) } : {}), ...(process.env.PL_CELLS ? { cells: Number(process.env.PL_CELLS) } : {}) }, iterations: Number(process.env.PL_IT ?? 1500), area: S, length: c, about: [2050, 0, 600],
+    level: Number(process.env.PL_LEVEL ?? 6), grid: { ...(process.env.PL_WALL ? { wall: Number(process.env.PL_WALL) } : {}), ...(process.env.PL_CELLS ? { cells: Number(process.env.PL_CELLS) } : {}) }, iterations: Number(process.env.PL_IT ?? 1500), area: S, length: c, about: [2050, 0, 600], transition: process.env.PL_TU ? { tu: +process.env.PL_TU } : undefined,
   }, p => { if (process.env.PL_LOG && p.stage === "solve" && p.iteration % 100 === 0) console.log(`  ${p.iteration} ${p.residual?.toExponential(2)} cells ${p.cells}`); });
   console.log(`α ${a}: CL ${res.cl.toFixed(3)} CD ${res.cd.toFixed(4)} (p ${res.cdPressure.toFixed(4)} f ${res.cdFriction.toFixed(4)}) Cm ${res.cm?.toFixed?.(3)} cells ${res.cells} it ${res.iterations} conv ${res.converged} retried ${res.retried} y+ ${res.yplus ? res.yplus.max.toFixed(0) + " " + (res.yplus.between * 100).toFixed(0) + "%" : "-"} ${((performance.now() - t) / 1000).toFixed(0)} s`);
 }
