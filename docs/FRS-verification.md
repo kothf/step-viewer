@@ -7,7 +7,7 @@
 | Date | 2026-12-08 |
 | Owner | Andrey Dumchin |
 | Product baseline | MöbiusCAD 1.880.0 (structural SA0–SA4 + 3D printed parts, thermal TH0–TH5, flow FL0–FL5, airplane and big end-to-end tests) |
-| Status | V1 to V5 released (1.887.0, 1.891.0, 1.897.0, bench-only V4, 1.902.0). V5 missed its drag and transition-point margins (9.5): V6 waits for Andrey's decision. |
+| Status | V1 to V5 released (1.887.0, 1.891.0, 1.897.0, bench-only V4, 1.903.0). V5 missed its drag and transition-point margins (9.5): V6 waits for Andrey's decision. |
 
 ---
 
@@ -307,7 +307,7 @@ length + 1 wall level (the tunnel's level 3 with its turbulent wall level) and 4
 | AT-TR-8 | Sphere Re 10⁵ (subcritical, Cd ≈ 0.47 measured) with free transition | within 15 %, where fully turbulent SST reads low |
 | AT-TR-9 | Cessna: CD0 against the published 0.031 less gear and struts (estimate stated in the report) | reported, not gated |
 
-Results (1.902.0; 47 points of the set at 0 and 4°, air turbulence 0.07 %, 96 cells per chord + 2 wall levels; table in
+Results (1.903.0; 47 points of the set at 0 and 4°, air turbulence 0.07 %, 96 cells per chord + 2 wall levels; table in
 `docs/flow-naca.md`):
 
 | Test | Result | Verdict |
@@ -321,7 +321,7 @@ Results (1.902.0; 47 points of the set at 0 and 4°, air turbulence 0.07 %, 96 c
 
 - At the grids below level 7 (24 and 48 cells per chord) the march finds little or no laminar run and drag stays 1.6 to
   4 times XFOIL's with either setting.
-- Consequences taken in 1.902.0: Fully turbulent stays the default (FR-TRN-001); Free transition is an option whose
+- Consequences taken in 1.903.0: Fully turbulent stays the default (FR-TRN-001); Free transition is an option whose
   results state these margins, ask for grid level 7 and warn on a long separation bubble (low Reynolds number). A fully
   laminar setting was not built.
 - What is left of the drag error is the grid's pressure drag around the section, as section 6 expected: V6 (thin cells

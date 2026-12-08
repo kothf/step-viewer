@@ -7,25 +7,41 @@ import { tipParts } from "./tipText";
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 /**
- * Rich tooltips for the command buttons under `root` (the command bar). The native title is taken off while the
- * tooltip shows (and put back), so the browser's own tooltip doesn't show twice. Disabled buttons get no pointer
- * events, so the button is found from the pointer position.
+ * Rich tooltips for the command buttons under `root` (the command bar). The native title is taken off as soon as
+ * the pointer reaches a button (or it gets focus) and put back once the pointer leaves it, so the browser's own
+ * tooltip never shows beside ours: WebKitGTK (the desktop app) shows a title tooltip about as fast as ours and
+ * keeps the one it computed on the last pointer move, so taking the title off only when ours showed left both on
+ * screen. Disabled buttons get no pointer events, so the button is found from the pointer position.
  */
 export function bindCommandTips(root: HTMLElement, selector = ".mc-b, .mc-caret") {
-  let tip: HTMLElement | null = null, cur: HTMLElement | null = null, timer = 0;
+  let tip: HTMLElement | null = null, cur: HTMLElement | null = null, held: HTMLElement | null = null, timer = 0;
+  /** Takes the title off `b` (kept in `data-tip-title`), putting back the one taken off another button. */
+  const hold = (b: HTMLElement | null) => {
+    if (held === b) {
+      // A redraw may have set a new title on the button the pointer is on.
+      if (b && b.hasAttribute("title")) { b.dataset.tipTitle = b.title; b.removeAttribute("title"); }
+      return;
+    }
+    if (held && held.dataset.tipTitle != null) {
+      if (held.dataset.tipTitle) held.title = held.dataset.tipTitle;
+      delete held.dataset.tipTitle;
+    }
+    held = b;
+    if (b && b.dataset.tipTitle == null) { b.dataset.tipTitle = b.title; b.removeAttribute("title"); }
+  };
   const hide = () => {
     clearTimeout(timer);
-    if (cur && cur.dataset.tipTitle != null) { cur.title = cur.dataset.tipTitle; delete cur.dataset.tipTitle; cur.removeAttribute("aria-describedby"); }
+    cur?.removeAttribute("aria-describedby");
     cur = null;
     tip?.remove();
     tip = null;
   };
   const show = (b: HTMLElement) => {
-    const title = b.dataset.tipTitle ?? b.title;
+    hold(b);
+    const title = b.dataset.tipTitle ?? "";
     if (!title && !b.dataset.why) return;
     const label = (b.querySelector(".mc-l")?.textContent ?? b.getAttribute("aria-label") ?? "").replace(/\s*▾\s*$/, "").trim();
     const p = tipParts(label, title, (b as HTMLButtonElement).disabled ? b.dataset.why ?? null : null);
-    if (b.dataset.tipTitle == null) { b.dataset.tipTitle = title; b.removeAttribute("title"); }
     tip = document.createElement("div");
     tip.id = "cm-tip";
     tip.className = "cm-tip";
@@ -39,19 +55,29 @@ export function bindCommandTips(root: HTMLElement, selector = ".mc-b, .mc-caret"
     tip.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
     tip.style.top = `${r.bottom + 6}px`;
   };
-  root.addEventListener("pointermove", e => {
+  /** The button under the pointer, if it is one of ours. */
+  const under = (e: PointerEvent) => {
     const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
     const b = el?.closest<HTMLElement>(selector) ?? null;
-    if (b === cur || (b && !root.contains(b))) return;
+    return b && root.contains(b) ? b : null;
+  };
+  // pointerover runs before the engine works out its own tooltip for this move, so the title is already gone then.
+  const enter = (e: PointerEvent) => {
+    const b = under(e);
+    hold(b);
+    if (b === cur || (!b && !cur)) return;
     hide();
     if (!b) return;
     cur = b;
     timer = window.setTimeout(() => { if (cur === b && b.isConnected) show(b); }, 450);
-  });
-  root.addEventListener("pointerleave", hide);
-  root.addEventListener("pointerdown", hide, true);
+  };
+  root.addEventListener("pointerover", enter);
+  root.addEventListener("pointermove", enter);
+  root.addEventListener("pointerleave", () => { hide(); hold(null); });
+  // A click hides ours but keeps the title off while the pointer stays, else the engine's own would come up.
+  root.addEventListener("pointerdown", () => { const b = cur; hide(); cur = b; }, true);
   // Keyboard users get it too: focus shows it at once, blur and Esc hide it.
   root.addEventListener("focusin", e => { const b = (e.target as HTMLElement).closest<HTMLElement>(selector); if (b && b.matches(":focus-visible")) { hide(); cur = b; show(b); } });
-  root.addEventListener("focusout", hide);
+  root.addEventListener("focusout", e => { hide(); if (held && held === e.target && !held.matches(":hover")) hold(null); });
   window.addEventListener("keydown", e => { if (e.key === "Escape" && tip) hide(); }, true);
 }

@@ -97,7 +97,7 @@ What is left. The drag excess is pressure drag from the grid around the profile,
 
 67 points with a reference. Lift: mean |ΔCl| 0.033, worst 0.085. Drag: mean |Δ| 26.2 %, median 25.6 %, worst 50.2 %.
 
-## Free transition (1.902.0)
+## Free transition (1.903.0)
 
 The same 24 profiles at 0° and 4°, Re 1e6, 96 cells per chord and two more levels at the surface, with the wind tunnel's
 **Free transition** setting at air turbulence 0.07 % (`NACA_TU=0.07`), against XFOIL with free transition (Ncrit 9; polars

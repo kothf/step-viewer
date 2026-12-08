@@ -3407,6 +3407,8 @@ try {
     // FR-UI-112: command tooltips: label, shortcut key and description; a disabled button says why.
     await mp.click("#cm-t-features");
     await mp.hover('#mc-tools [data-c="fillet"]');
+    // The title goes at once, not when our tooltip shows: WebKitGTK's own title tooltip came up beside it.
+    const ttEarly = await mp.evaluate(() => ({ tip: !!document.querySelector("#cm-tip"), title: document.querySelector('#mc-tools [data-c="fillet"]').getAttribute("title") }));
     await mp.waitForSelector("#cm-tip", { timeout: 3000 }).catch(() => {});
     const ttFillet = await mp.evaluate(() => ({ h: document.querySelector("#cm-tip .cm-tip-h")?.textContent, d: document.querySelector("#cm-tip .cm-tip-d")?.textContent, title: document.querySelector('#mc-tools [data-c="fillet"]').getAttribute("title") }));
     await mp.mouse.move(5, 5);
@@ -3425,8 +3427,8 @@ try {
     await mp.evaluate(() => window.__sv.modeller.ok());
     await idle();
     const ttGone = await mp.evaluate(() => ({ tip: !!document.querySelector("#cm-tip"), title: document.querySelector('#mc-tools [data-c="fillet"]')?.getAttribute("title") }));
-    check(ttFillet.h === "Fillet" && ttFillet.d === "Round edges" && ttFillet.title === null && ttKey === "F5" && ttWhy.dis && ttWhy.w === "Unavailable: Nothing to undo in this command." && !ttGone.tip && ttGone.title === "Round edges",
-      `model 1.351: command tooltips show the label, the description and the shortcut key, and a disabled Undo in a command says why (${JSON.stringify([ttFillet, ttKey, ttWhy, ttGone])})`);
+    check(!ttEarly.tip && ttEarly.title === null && ttFillet.h === "Fillet" && ttFillet.d === "Round edges" && ttFillet.title === null && ttKey === "F5" && ttWhy.dis && ttWhy.w === "Unavailable: Nothing to undo in this command." && !ttGone.tip && ttGone.title === "Round edges",
+      `model 1.351: command tooltips show the label, the description and the shortcut key, and a disabled Undo in a command says why (${JSON.stringify([ttEarly, ttFillet, ttKey, ttWhy, ttGone])})`);
     // FR-UI-116: units in the status bar: inches for the part as one undo step, Ctrl+Z goes back to mm.
     await mp.click("#st-units");
     const unMenu = await mp.evaluate(() => [...document.querySelectorAll("#st-units-menu [data-u]")].map(b => b.dataset.u).join());
@@ -21554,7 +21556,7 @@ return JSON.stringify({ out, ev, tm });`);
     await wp.keyboard.press("Control+z");
     await idleSim();
     check((await flow()).tunnel.ground === "none", "flow 1.819: Ctrl+Z takes the ground away again");
-    // flow 1.902: the boundary layer setting: fully turbulent unless Free transition is picked, then an air turbulence level
+    // flow 1.903: the boundary layer setting: fully turbulent unless Free transition is picked, then an air turbulence level
     {
       const l0 = (await flow()).tunnel.layer ?? null;
       await wp.selectOption('#sim-tree select[data-k="tlayer"]', "free");
@@ -21568,7 +21570,7 @@ return JSON.stringify({ out, ev, tm });`);
       await idleSim();
       const l2 = (await flow()).tunnel.layer ?? null;
       check(l0 === null && /^0[.,]1/.test(tu0) && l1?.tu === 0.5 && l2 === null && await wp.locator('#sim-tree input[data-k="ttu"]').count() === 0,
-        `flow 1.902: the boundary layer is fully turbulent by default; Free transition takes an air turbulence level and can be switched off again (${JSON.stringify({ l0, tu0, l1, l2 })})`);
+        `flow 1.903: the boundary layer is fully turbulent by default; Free transition takes an air turbulence level and can be switched off again (${JSON.stringify({ l0, tu0, l1, l2 })})`);
     }
     // a tight tunnel warns; Make the tunnel larger cures it
     for (const k of ["side", "above"]) { const el = wp.locator(`#sim-tree [data-k="tsize"][data-s="${k}"]`); await el.fill("0.5"); await el.press("Tab"); await idleSim(); }

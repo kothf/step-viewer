@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.902.0] - 2026-12-08
+## [1.903.0] - 2026-12-08
 
 ### Added
 
@@ -17,6 +17,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - The drag statement under wind tunnel results now depends on the boundary layer setting and the grid level. Checked on 24 NACA profiles at grid level 7: drag of streamlined shapes reads about twice that of a smooth wing in clean air when fully turbulent and about 1.5 times with free transition; below level 7 it is 2 to 4 times with either setting. The words "Blunt shapes are closer" are gone: round bodies below Re 300,000 read far too low drag, and a free transition result at such a Reynolds number says so.
 - Known limit: free transition does not reach the drag margin set for it (median within 20 %): the rest is pressure drag of the grid around the profile, which only cells that follow the surface would remove. A sharp nose at an angle may be taken as turbulent from the front. Not used in runs in time. Solved in the page, also in the desktop app.
+
+## [1.902.0] - 2026-12-08
+
+### Fixed
+
+- Desktop app: hovering a command button showed two tooltips on top of each other, the app's own and the system's (taken from the button's hint text). The hint is now taken off as soon as the pointer reaches the button and put back when it leaves, so only the app's tooltip shows; the drawing command bar gets the same fix.
+- A tooltip whose description started with the command's own name ("Shell" over "Shell: hollow the body…") no longer says it twice.
 
 ## [1.901.0] - 2026-12-08
 
@@ -6321,7 +6328,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.902.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.903.0...HEAD
+[1.903.0]: https://github.com/kothf/step-viewer/compare/v1.902.0...v1.903.0
 [1.902.0]: https://github.com/kothf/step-viewer/compare/v1.901.0...v1.902.0
 [1.901.0]: https://github.com/kothf/step-viewer/compare/v1.900.0...v1.901.0
 [1.900.0]: https://github.com/kothf/step-viewer/compare/v1.899.0...v1.900.0
