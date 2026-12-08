@@ -1633,6 +1633,7 @@ export class AsmController {
     if (!c || !r) return;
     this.closeTools();
     const f = r.f;
+    if (f.kind === "cable") return;
     this.routing = { kind: f.kind, edit: id, dn: sizeRow(f.kind, f.size.dn) ? f.size.dn! : "", od: f.size.od, wall: f.size.wall, mode: f.bend.mode, r: f.bend.mode === "bent" && f.bend.r != null ? f.bend.r : null, ends: [{ ...f.ends[0] }, { ...f.ends[1] }], focus: 0, sized: true, keep: r.sk };
     this.selected = id;
     this.renderAll();

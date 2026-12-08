@@ -846,7 +846,7 @@ export interface RouteEnd {
  */
 export interface RouteFeature {
   id: string; type: "route"; name: string; suppressed?: boolean;
-  kind: "pipe" | "tube";
+  kind: "pipe" | "tube" | "cable";
   /** The route part's 3D sketch. */
   path: string;
   /** Outer diameter and wall in mm; `dn` = the size table's row when picked from it. */
@@ -854,7 +854,17 @@ export interface RouteFeature {
   /** Elbows of the size's standard radius, or bent with `r` mm (absent: `factor` × outer diameter). */
   bend: { mode: "elbow" | "bent"; r?: number; factor?: number };
   ends: [RouteEnd, RouteEnd];
+  /** Cable (RT2): the clips the path runs through in order, each the middle of its opening and its axis. */
+  via?: RouteEnd[];
+  /** Cable: the cables of the bundle; `size.od` is the bundle's diameter and `size.wall` 0. */
+  cables?: CableRow[];
+  /** Cable: smallest bend radius in mm (absent: 6 × the bundle's diameter). */
+  minBend?: number;
+  /** Cable: added to the path's length for the cut length, as a share (%) or in mm at each end. */
+  allow?: { mode: "pct" | "mm"; v: number };
 }
+/** One kind of cable in a cable route's bundle: its name, outer diameter in mm and how many (1 when absent). */
+export interface CableRow { name: string; od: number; qty?: number }
 
 /** Swept surface (FR-FT-100): a sketch's chain of curves, open or closed, moved along a path into an open surface. */
 export interface SweepSurfFeature {

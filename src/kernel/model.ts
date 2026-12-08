@@ -33,6 +33,7 @@ import { evalSheet } from "../sheetmetal/kernel";
 import { SheetError, type SheetState } from "../sheetmetal/sheet";
 import { isSheet } from "../sheetmetal/types";
 import { routeProblem } from "../route/route";
+import { cableMetrics, cableProblem } from "../route/cable";
 import { evalWeld, isWeld, weldMemoClear, type WeldHost } from "../weldments/kernel";
 import { covOfTensor, eigenSym3, type Sym } from "../tools/inertia";
 
@@ -3852,6 +3853,7 @@ export class Modeller {
    */
   private route(f: RouteFeature, prev: Named | null): Named {
     const oc = this.oc;
+    if (f.kind === "cable") return this.cable(f, prev);
     const bad = routeProblem(f);
     if (bad) throw new FeatureError(bad.code, bad.text.replace(/\{(\w+)\}/g, (_m, k) => String(bad.params?.[k] ?? "")));
     const wire = this.curves.get(f.path)?.wire;
@@ -3893,7 +3895,23 @@ export class Modeller {
     return this.compoundOf([...(prev ? this.bodyList(prev) : []), ...mine]);
   }
 
-  /** A bent route as one sweep of the hollow section along the whole wire (no Booleans); null when the sweep fails. */
+  /**
+   * Cable (FRS-mechanisms RT2, FR-RTE-020): the bundle's round section swept along the path's spline, one solid body.
+   * Faces `<id>:s1:side:outer`, `:s1:start`, `:s1:end`.
+   */
+  private cable(f: RouteFeature, prev: Named | null): Named {
+    const sk = this.evalDoc?.features.find(x => x.id === f.path);
+    const m = sk?.type === "sketch3d" ? cableMetrics(sk) : null;
+    const bad = cableProblem(f, m);
+    if (bad) throw new FeatureError(bad.code, bad.text.replace(/\{(\w+)\}/g, (_m, k) => String(bad.params?.[k] ?? "")));
+    const wire = this.curves.get(f.path)?.wire;
+    if (!wire || !m) throw new FeatureError("E-RTE-PATH", "The cable's path must be one spline or one line.");
+    const one = this.routePipe(f, wire, f.size.od / 2, 0);
+    if (!one) throw new FeatureError("E-RTE-BUILD", "The cable could not be built along its path. Move a clip or an end so that it bends less sharply.");
+    return this.compoundOf([...(prev ? this.bodyList(prev) : []), one]);
+  }
+
+  /** A bent route as one sweep of the section (solid when `ri` is 0) along the whole wire (no Booleans); null when the sweep fails. */
   private routePipe(f: RouteFeature, wire: any, ro: number, ri: number): Named | null {
     const oc = this.oc;
     try {
@@ -3902,9 +3920,9 @@ export class Modeller {
       ad.D1(ad.FirstParameter(), p0, v0);
       const ax = new oc.gp_Ax2_3(p0, this.D(unit(this.xyz(v0))));
       const eo = new oc.BRepBuilderAPI_MakeEdge_8(new oc.gp_Circ_2(ax, ro)).Edge();
-      const ei = new oc.BRepBuilderAPI_MakeEdge_8(new oc.gp_Circ_2(ax, ri)).Edge();
+      const ei = ri > 0 ? new oc.BRepBuilderAPI_MakeEdge_8(new oc.gp_Circ_2(ax, ri)).Edge() : null;
       const mf = new oc.BRepBuilderAPI_MakeFace_15(new oc.BRepBuilderAPI_MakeWire_2(eo).Wire(), true);
-      mf.Add(oc.TopoDS.Wire_1(new oc.BRepBuilderAPI_MakeWire_2(ei).Wire().Reversed()));
+      if (ei) mf.Add(oc.TopoDS.Wire_1(new oc.BRepBuilderAPI_MakeWire_2(ei).Wire().Reversed()));
       const mk = new oc.BRepOffsetAPI_MakePipe_1(wire, mf.Face());
       if (!mk.IsDone()) return null;
       let shape = mk.Shape();
@@ -3914,7 +3932,7 @@ export class Modeller {
       let k = 0;
       for (const ex = new oc.BRepTools_WireExplorer_2(wire); ex.More(); ex.Next()) {
         k++;
-        for (const [e, tag] of [[eo, "outer"], [ei, "inner"]] as [any, string][]) {
+        for (const [e, tag] of (ei ? [[eo, "outer"], [ei, "inner"]] : [[eo, "outer"]]) as [any, string][]) {
           const g = mk.Generated_2(ex.Current(), e);
           const i = g.IsNull() ? -1 : faces.findIndex(x => x.IsSame(g));
           if (i >= 0) names[i] = `${f.id}:s${k}:side:${tag}`;
