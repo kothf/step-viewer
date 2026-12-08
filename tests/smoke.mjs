@@ -9007,6 +9007,18 @@ try {
     // 1.782: mate references beside faces: the learnt references of a part hold its edges, vertices and origin.
     const refs = await mp.evaluate(() => { const a = window.__sv.asm, c = a.doc.components[1], m = a.geo.get(c.part), keys = [...m.keys()]; return { edges: keys.filter(k => k.startsWith("@e:")).length, verts: keys.filter(k => k.startsWith("@v:")).length, xy: a.localGeo({ comp: c.id, face: "@o:XY" })?.k, o: a.localGeo({ comp: c.id, face: "@o:O" })?.k }; });
     check(refs.edges > 0 && refs.xy === "plane" && refs.o === "point", `asm 1.783: a component's edges and origin are mate references (${JSON.stringify(refs)})`);
+    // 1.883: mechanical mates: rack and pinion for a cylinder and a straight edge (ratio = the radius), universal
+    // joint and linear coupler for two cylinders, path only for a curve (FR-MMT-001…004).
+    const mech = await mp.evaluate(() => {
+      const a = window.__sv.asm, [c0, c1] = a.doc.components, g0 = a.geo.get(c0.part), g1 = a.geo.get(c1.part);
+      const cyl = (g, c) => { for (const [k, v] of g) if (v.k === "axis" && v.r > 0 && !k.startsWith("@")) return { comp: c.id, face: k }; return null; };
+      const line = (g, c) => { for (const [k, v] of g) if (k.startsWith("@e:") && v.k === "axis" && !v.r && !v.c) return { comp: c.id, face: k }; return null; };
+      const on = () => [...document.querySelectorAll("#asm-pm [data-mt]")].filter(b => !b.disabled).map(b => b.dataset.mt);
+      a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: line(g0, c0) }); a.renderPanel(); const rackFits = on(); a.setMateType("rack"); const ratio = a.mating.ratio; a.cancelMate();
+      a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: cyl(g0, c0) }); a.renderPanel(); const two = on(); a.cancelMate();
+      return { rackFits, ratio, two };
+    });
+    check(mech.rackFits.includes("rack") && !mech.rackFits.includes("path") && mech.ratio > 0 && ["ujoint", "coupler", "gear"].every(k => mech.two.includes(k)) && !mech.two.includes("rack"), `asm 1.885: mechanical mates offered by reference kinds (${JSON.stringify(mech)})`);
     // Delete the coincident mate from the tree: the pin can slide along the axis again.
     await mp.hover("#asm-tree .ft-mate >> nth=1");
     await mp.click('#asm-tree .ft-mate >> nth=1 >> [data-a="del"]');
@@ -21345,7 +21357,7 @@ return JSON.stringify({ out, ev, tm });`);
     await wp.click("#lang-btn");
     await ctx.close();
   }
-  // 1.885: Settings ▸ Materials: a library of one's own from a file, the material of new parts from it, a new part starts with it.
+  // 1.886: Settings ▸ Materials: a library of one's own from a file, the material of new parts from it, a new part starts with it.
   if (inShard(4)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const mp = await ctx.newPage();
@@ -21380,7 +21392,7 @@ return JSON.stringify({ out, ev, tm });`);
     await mp.waitForFunction(() => window.__sv.model?.store);
     const mat = await mp.evaluate(() => window.__sv.model.store.doc.material);
     check(tabs.length === 1 && /Shop stock/.test(tabs[0]) && /Shop stock/.test(listed) && /Stock S355/.test(shown) && mat?.name === "Stock S355" && mat?.density === 7.85 && mat?.E === 210,
-      `settings 1.885: a library file is read as its own library, listed in Settings ▸ Materials, and its material starts every new part (${JSON.stringify({ tabs, listed, shown, mat })})`);
+      `settings 1.886: a library file is read as its own library, listed in Settings ▸ Materials, and its material starts every new part (${JSON.stringify({ tabs, listed, shown, mat })})`);
     await ctx.close();
   }
 } catch (err) {
