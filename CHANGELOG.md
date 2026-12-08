@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.908.0] - 2026-12-08
+
+### Added
+
+- Help for macros: in the Macros window, typing a dot after `part`, `mc`, a sketch or any other macro value lists what can follow it (Ctrl+Space lists it anywhere), with a line under the editor that shows what the command takes and which value you are typing. Arrow keys move in the list, Enter or Tab puts the command in, Esc closes the list.
+- Nine more examples in the Macros window (16 in all): a bracket with fillets and chamfers, a washer and a V-belt pulley from revolves, a hex nut, slots and an open-profile tab, a standoff on an offset plane, editing an existing part (change a dimension, suppress, roll back, remove), working from the selection, and a shaft from macro values. Each example says in the console what it made.
+- The Macros help page says how to get suggestions while typing, and the How macros work link in the Macros window opens it.
+- The macro API reference (docs/scripting-api.md) lists every command with an example, and Download type declarations in the Macros window saves `mc.d.ts` for completion in other code editors. A test checks that the reference names exactly the commands the app has and that every example in it runs.
+
+### Changed
+
+- Macros: `part.cut(sketch, options)` without a depth or an end cuts through all, as `part.cut(sketch)` does.
+
 ## [1.907.0] - 2026-12-08
 
 ### Added
@@ -6374,7 +6387,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.907.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.908.0...HEAD
+[1.908.0]: https://github.com/kothf/step-viewer/compare/v1.907.0...v1.908.0
 [1.907.0]: https://github.com/kothf/step-viewer/compare/v1.906.0...v1.907.0
 [1.906.0]: https://github.com/kothf/step-viewer/compare/v1.905.0...v1.906.0
 [1.905.0]: https://github.com/kothf/step-viewer/compare/v1.904.0...v1.905.0

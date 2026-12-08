@@ -156,6 +156,12 @@ test("every example runs", async () => {
     assert.ok(r.ok, `${ex.name}: ${r.error}`);
     if (r.doc) last = r.doc;
     assert.ok(r.logs.length > 0, ex.name);
+    // What the examples say they make (FR-SC-092): the last number of the first line logged.
+    const want: Record<string, [number, number]> = {
+      washer: [900 * Math.PI, 3e-4], pulley: [2 * Math.PI * (52 / 3) * 270, 1e-4], nut: [574, 2e-3],
+      slots: [32000 - (320 + 16 * Math.PI) * 10 + (1200 + 200 * Math.PI) * 10, 1e-4], standoff: [36000 + 1080 * Math.PI, 1e-4],
+    };
+    if (want[ex.id]) close(+r.logs[0].replace(/^log: /, "").split(" ")[2], ...want[ex.id]);
   }
   const f = await run(EXAMPLES.find(e => e.id === "flange")!.code, null);
   close(+f.logs[0].split(" ").at(-1)!, Math.PI * (60 ** 2 - 30 ** 2) * 12, 1e-5);
