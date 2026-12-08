@@ -35,7 +35,18 @@ export function contactBoxes(list: Box[]) {
   return { body: { tris: Float64Array.from(tris), face: Int32Array.from(face), names, lo, hi }, parts };
 }
 
-export const CONTACT_CASES: Record<string, { boxes: Box[]; study: (st: Study) => void; at: number[] }> = {
+const shear = (dx: number) => ({
+  boxes: [{ id: "a", lo: [0, 0, 0], hi: [40, 40, 20], mat: STEEL }, { id: "b", lo: [0, 0, 20], hi: [40, 40, 40], mat: STEEL }], mu: 0.2,
+  study: (st: Study) => {
+    st.supports.push({ id: "s1", type: "fixed", faces: [{ name: "a@z0" }] }, { id: "s3", type: "dirs", faces: [{ name: "b@y0" }], dirs: [false, true, false] },
+      { id: "s4", type: "disp", faces: [{ name: "b@x0" }], dirs: [true, false, false], disp: [dx, 0, 0] });
+    st.loads.push({ id: "l1", type: "force", faces: [{ name: "b@z1" }], comp: [{ v: 0 }, { v: 0 }, { v: -10000 }] });
+  },
+  at: [40, 20, 30],
+});
+export const CONTACT_CASES: Record<string, { boxes: Box[]; study: (st: Study) => void; at: number[]; mu?: number }> = {
+  // AT-FC-3: the stack pressed by 10 kN, the upper block's side pushed along +X, friction 0.2
+  "shear-stick": shear(0.0005), "shear-mid": shear(0.0015), "shear-slip": shear(0.02),
   "stack-press": {
     boxes: [{ id: "a", lo: [0, 0, 0], hi: [40, 40, 20], mat: STEEL }, { id: "b", lo: [0, 0, 20], hi: [40, 40, 40], mat: STEEL }],
     study: st => {
@@ -69,7 +80,7 @@ export function contactRun(name: string, passes = 3, type: "contact" | "bonded" 
   cs.study(st);
   const inp: RunInput = {
     body: m.body, mat: cs.boxes[0].mat, regions: m.parts.map((tris, i) => ({ tris, mat: cs.boxes[i].mat })),
-    asm: { gap: 0.1, links: type === "contact" ? [{ a: 0, b: 1, type: "contact" }] : [] }, problem: studyProblem(st, m.body), passes, energyTol: 0,
+    asm: { gap: 0.1, links: type === "contact" ? [{ a: 0, b: 1, type: "contact", ...(cs.mu ? { mu: cs.mu } : {}) }] : [] }, problem: studyProblem(st, m.body), passes, energyTol: 0,
     pos: Float32Array.from(cs.at), nrm: Float32Array.from([0, 0, 1]),
   };
   const t0 = Date.now();
@@ -86,7 +97,7 @@ if (work) for (const name of Object.keys(CONTACT_CASES)) {
     const { r, ms } = contactRun(name, Number(passArg) || 3, type);
     const c = r.contacts?.[0];
     console.log(`${name} ${type}: u ${Array.from(r.u).map(v => v.toPrecision(5)).join(", ")} reactions ${r.reactions.map(q => q.force.map(v => v.toFixed(1)).join("/")).join("  ")} ` +
-      `closed ${c?.closed?.toFixed(1)} of ${c?.area.toFixed(1)} mm², p ${c?.pressure?.toFixed(2)} MPa, open ${c?.opening?.toExponential(2)} mm, gap0 ${c?.gap0?.toFixed(4)}, steps ${r.contactSteps} ${r.contactSettled}, ${ms} ms`);
+      `closed ${c?.closed?.toFixed(1)} of ${c?.area.toFixed(1)} mm², p ${c?.pressure?.toFixed(2)} MPa, open ${c?.opening?.toExponential(2)} mm, gap0 ${c?.gap0?.toFixed(4)}, stick ${c?.stick?.toFixed(1)} slip ${c?.slip?.toFixed(1)} force ${c?.force?.map(v => v.toFixed(1)).join("/")}, steps ${r.contactSteps} ${r.contactSettled}, ${ms} ms`);
   }
   if (ref) {
     const P = ref.pos as number[], U = ref.u as number[], B = ref.body as number[];

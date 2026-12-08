@@ -24,6 +24,15 @@ CASES = {
   # AT-NC-3: as stack-press with the upper block 0.05 mm up, pushed down by an enforced 0.1 mm on its top
   "stack-gap": {"boxes": [([0, 0, 0], [40, 40, 20], STEEL), ([0, 0, 20.05], [40, 40, 40.05], STEEL)],
     "fixed": [(0, "z0", [1, 2, 3]), (1, "x0", [1]), (1, "y0", [2])], "disp": [(1, "z1", 3, -0.1)], "loads": [], "pairs": [(1, "z0", 0, "z1")]},
+  # AT-FC-3 (V3): friction. The stack pressed by 10 kN, then the upper block's side pushed along +X by an enforced
+  # displacement; Coulomb friction mu 0.2. Small push: sticks (reaction from the blocks' shear); large push: slips
+  # (reaction mu N = 2 kN). shear-mid is in between: part of the face slips.
+  "shear-stick": {"boxes": [([0, 0, 0], [40, 40, 20], STEEL), ([0, 0, 20], [40, 40, 40], STEEL)], "mu": 0.2,
+    "fixed": [(0, "z0", [1, 2, 3]), (1, "y0", [2])], "disp": [(1, "x0", 1, 0.0005)], "loads": [(1, "z1", [0, 0, -10000])], "pairs": [(1, "z0", 0, "z1")]},
+  "shear-mid": {"boxes": [([0, 0, 0], [40, 40, 20], STEEL), ([0, 0, 20], [40, 40, 40], STEEL)], "mu": 0.2,
+    "fixed": [(0, "z0", [1, 2, 3]), (1, "y0", [2])], "disp": [(1, "x0", 1, 0.0015)], "loads": [(1, "z1", [0, 0, -10000])], "pairs": [(1, "z0", 0, "z1")]},
+  "shear-slip": {"boxes": [([0, 0, 0], [40, 40, 20], STEEL), ([0, 0, 20], [40, 40, 40], STEEL)], "mu": 0.2,
+    "fixed": [(0, "z0", [1, 2, 3]), (1, "y0", [2])], "disp": [(1, "x0", 1, 0.02)], "loads": [(1, "z1", [0, 0, -10000])], "pairs": [(1, "z0", 0, "z1")]},
 }
 
 work = sys.argv[1]; only = sys.argv[2] if len(sys.argv) > 2 else None
@@ -98,13 +107,13 @@ for name, cs in CASES.items():
             f.write(f"*SURFACE, NAME=S{k}\n" + "".join(f"{e + 1}, S{q}\n" for e, q in sl))
             f.write(f"*SURFACE, NAME=M{k}\n" + "".join(f"{e + 1}, S{q}\n" for e, q in ma))
             f.write(f"*CONTACT PAIR, INTERACTION=SI, TYPE=SURFACE TO SURFACE\nS{k}, M{k}\n")
-        f.write(f"*SURFACE INTERACTION, NAME=SI\n*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR\n{K:.6g}, 0.0, {size / 1000:.6g}\n")
+        f.write(f"*SURFACE INTERACTION, NAME=SI\n*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR\n{K:.6g}, 0.0, {size / 1000:.6g}\n" + (f"*FRICTION\n{cs['mu']}, {K / 10:.6g}\n" if cs.get("mu") else ""))
         f.write("*BOUNDARY\n" + "".join(f"F{k}, {d}, {d}\n" for k, (_, ds) in enumerate(fixsets) for d in ds))
         f.write("*STEP, INC=200\n*STATIC\n0.1, 1.0, 1e-5, 0.25\n")
         if dispsets: f.write("*BOUNDARY\n" + "".join(f"D{k}, {d}, {d}, {v}\n" for k, (_, d, v) in enumerate(dispsets)))
         rows = np.nonzero(np.abs(load).sum(axis=1))[0]
         if len(rows): f.write("*CLOAD\n" + "".join(f"{i + 1}, {k + 1}, {load[i, k]:.12g}\n" for i in rows for k in range(3) if load[i, k]))
-        f.write("*NODE PRINT, NSET=NALL\nU\n" + "".join(f"*NODE PRINT, NSET=F{k}, TOTALS=ONLY\nRF\n" for k in range(len(fixsets))))
+        f.write("*NODE PRINT, NSET=NALL\nU\n" + "".join(f"*NODE PRINT, NSET=F{k}, TOTALS=ONLY\nRF\n" for k in range(len(fixsets))) + "".join(f"*NODE PRINT, NSET=D{k}, TOTALS=ONLY\nRF\n" for k in range(len(dispsets))))
         f.write("*CONTACT PRINT\nCSTR\n*END STEP\n")
     env = dict(os.environ, OMP_NUM_THREADS=str(os.cpu_count() or 2))
     r = subprocess.run(["ccx", name], cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -117,14 +126,14 @@ for name, cs in CASES.items():
         if not s: continue
         if s[0] == "displacements": mode = "u"; U[:] = 0; continue
         if s[0] == "total" and s[1] == "force": mode = "rf"; continue
-        if s[0] == "contact": mode = "c"; CS = [] if not RF or len(RF) >= len(fixsets) else CS; continue
-        if line.startswith(" forces"): RF = [] if len(RF) >= len(fixsets) else RF; continue
+        if s[0] == "contact": mode = "c"; CS = [] if not RF or len(RF) >= len(fixsets) + len(dispsets) else CS; continue
+        if line.startswith(" forces"): RF = [] if len(RF) >= len(fixsets) + len(dispsets) else RF; continue
         try: v = [float(x) for x in s]
         except ValueError: mode = None; continue
         if mode == "u" and len(v) == 4: U[int(v[0]) - 1] = v[1:]
         elif mode == "rf" and len(v) == 3: RF.append(v)
         elif mode == "c" and len(v) >= 4: CS.append(v)
-    RF = RF[-len(fixsets):]
+    RF = RF[-(len(fixsets) + len(dispsets)):]
     corner = sorted(set(tets[:, :4].ravel().tolist()))
     nb = np.zeros(len(xyz), dtype=int)
     for e in range(len(tets)): nb[tets[e, :4]] = tb[e]
