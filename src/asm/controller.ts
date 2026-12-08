@@ -16,6 +16,7 @@ import { PART_EXT, toJson, unpackPart } from "../model/file";
 import { t, onLangChange } from "../i18n";
 import { featureLabel } from "../model/controller";
 import { askFileName, confirmModal, toast, untoast } from "../ui";
+import { ModifyBox } from "../modifyBox";
 import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
 import { encodeAsmPreview, placedPreview, readAsmPreview } from "./preview";
 import { asmCtxMark, BAD_FILE_CHARS, hasContent, nextPartName } from "./inPlace";
@@ -58,6 +59,8 @@ import type { Viewer } from "../viewer/Viewer";
 
 export interface AsmHost {
   viewer: Viewer;
+  /** Names of the open documents (tab labels less the extension), so a new assembly takes a free name. */
+  openNames?(): string[];
   /** An assembly was saved to a file (File ▸ recent documents). */
   saved?(name: string, bytes: Uint8Array): void;
   /** The assembly wrote these part files: open tabs of the same parts save to them from now on. */
@@ -109,6 +112,8 @@ interface MateDraft { edit?: string; a?: MateRef; b?: MateRef; c?: MateRef; d?: 
 
 /** An assembly kept in a document tab while another document is shown. */
 /** The Mate panel's message when a mate cannot be solved even from turned starts. */
+/** Mates that only bound a motion: they take away no freedom, so they are never refused as repeats. */
+const LIMIT_TYPES = new Set(["limitdist", "limitangle"]);
 /** E-MMT-CAMOFF: a cam mate whose follower cannot stay within the cam's height. */
 const CAM_OFF = "The follower cannot reach the cam within its thickness. Move it level with the cam, or pick a follower that lies across it.";
 const MATE_FAILS = "This mate cannot be solved with the others: the assembly would be over-defined, or the components stand too far from where the mate puts them. Move them closer and try again.";
@@ -228,6 +233,7 @@ export class AsmController {
     host.viewer.scene.add(this.overlay);
     host.viewer.scene.add(this.toolGhost);
     host.viewer.scene.add(this.explodeLines);
+    host.viewer.onRender(() => this.placeMateValue());
     this.bindTabHide();
     // Box selection of components (FR-SEL-008).
     // A part file saved in another program or tab comes in when the window gets the focus back.
@@ -370,8 +376,16 @@ export class AsmController {
 
   // ---------- open, new, close ----------
 
+  /** Assembly1, Assembly2, …: the first name no open document has, as new parts do. */
+  private freeAsmName() {
+    const used = new Set(this.host.openNames?.() ?? []);
+    let n = 1;
+    while (used.has(`Assembly${n}`)) n++;
+    return `Assembly${n}`;
+  }
+
   newAssembly() {
-    this.load({ schema: 1, kind: "assembly", id: uid("a_"), name: "Assembly1", units: { length: "mm", decimals: 2 }, components: [], parts: {} }, "", null);
+    this.load({ schema: 1, kind: "assembly", id: uid("a_"), name: this.freeAsmName(), units: { length: "mm", decimals: 2 }, components: [], parts: {} }, "", null);
     toast(t("New assembly: insert a part or a STEP model as the first component; it is fixed at the origin."));
   }
 
@@ -402,7 +416,7 @@ export class AsmController {
     if (!open) return;
     const pd = JSON.parse(JSON.stringify(open.doc)) as PartDoc;
     const file = open.fileName || `${pd.name}.mcadprt`;
-    this.load({ schema: 1, kind: "assembly", id: uid("a_"), name: "Assembly1", units: { length: "mm", decimals: 2 }, components: [], parts: {} }, "", null);
+    this.load({ schema: 1, kind: "assembly", id: uid("a_"), name: this.freeAsmName(), units: { length: "mm", decimals: 2 }, components: [], parts: {} }, "", null);
     this.insertPart(pd, file);
     this.undoStack = [];
     toast(t("New assembly with {name} fixed at the origin. Insert more components from the Assembly tab.", { name: file }));
@@ -488,6 +502,7 @@ export class AsmController {
 
   /** Document tabs (FR-DOC-003): the open assembly with its undo history, kept while another document is shown. */
   park(): AsmTab | null {
+    this.mateLabel?.remove(); this.mateLabel = null;
     if (!this.doc) return null;
     this.closeTools();
     this.hideCrumbs();
@@ -573,6 +588,7 @@ export class AsmController {
   }
 
   close() {
+    this.mateLabel?.remove(); this.mateLabel = null;
     if (!this.doc) return;
     this.hideCrumbs();
     this.isolated = null;
@@ -2300,6 +2316,82 @@ export class AsmController {
     v.invalidate();
   }
 
+  /** The distance or angle mate whose value shows in the view: the selected mate row, while no tool is open (FR-MATE). */
+  private valueMate(): Mate | null {
+    const m = this.selected ? this.doc?.mates?.find(x => x.id === this.selected) : undefined;
+    if (!m || m.suppressed || this.mating || (m.type !== "distance" && m.type !== "angle")) return null;
+    return m;
+  }
+
+  private mateLabel: HTMLButtonElement | null = null;
+
+  /** Puts the selected distance/angle mate's value on the model; a double-click on it edits the value in place. */
+  private syncMateValue() {
+    const m = this.valueMate();
+    if (!m) { this.mateLabel?.remove(); this.mateLabel = null; return; }
+    let el = this.mateLabel;
+    if (!el) {
+      el = document.createElement("button");
+      el.type = "button";
+      el.className = "mc-fdim asm-mval";
+      el.addEventListener("dblclick", e => { e.stopPropagation(); this.editMateValue(); });
+      el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === "F2") { e.preventDefault(); this.editMateValue(); } });
+      this.host.vp.appendChild(el);
+      this.mateLabel = el;
+    }
+    const deg = m.type === "angle", v = this.mateShown(m);
+    el.dataset.mate = m.id;
+    el.textContent = `${v}${deg ? "°" : " mm"}`;
+    el.title = t("{name}: double-click to change the value", { name: m.name });
+    el.setAttribute("aria-label", el.title);
+    this.placeMateValue();
+  }
+
+  /** The mate's value as shown: mm, or degrees for an angle. */
+  private mateShown(m: Mate): number {
+    const deg = m.type === "angle";
+    return Math.round((deg ? ((m.value ?? 0) * 180) / Math.PI : m.value ?? 0) * 1e6) / 1e6;
+  }
+
+  /** Places the value label between the mate's two references, on screen. */
+  private placeMateValue() {
+    const el = this.mateLabel, m = el && this.valueMate();
+    if (!el || !m) return;
+    const pts = [m.a, m.b].map(r => this.worldGeo(r)).filter((g): g is Geo => !!g).map(g => g.p);
+    if (!pts.length) { el.hidden = true; return; }
+    const v = this.host.viewer, cr = v.renderer.domElement.getBoundingClientRect(), vr = this.host.vp.getBoundingClientRect();
+    const q = new THREE.Vector3(0, 0, 0);
+    for (const p of pts) q.add(new THREE.Vector3(...p));
+    q.multiplyScalar(1 / pts.length).project(v.camera);
+    el.hidden = q.z < -1 || q.z > 1;
+    el.style.left = `${cr.left - vr.left + ((q.x + 1) / 2) * cr.width}px`;
+    el.style.top = `${cr.top - vr.top + ((1 - q.y) / 2) * cr.height}px`;
+  }
+
+  /** Modify box on the mate's value: the assembly moves with ✓ as one undo step; a value the mates cannot reach is refused. */
+  private editMateValue() {
+    const m = this.valueMate(), el = this.mateLabel;
+    if (!m || !el || !this.doc) return;
+    const deg = m.type === "angle", r = el.getBoundingClientRect();
+    new ModifyBox({
+      at: { x: r.right, y: r.top + r.height / 2 },
+      title: m.name,
+      value: String(this.mateShown(m)),
+      incKey: deg ? "mate-angle" : "mate-dist",
+      accept: text => {
+        const n = Number(text.trim().replace(",", ".").replace(/\s*(mm|°|deg)$/i, ""));
+        if (!Number.isFinite(n) || (!deg && n < 0)) { toast(t(deg ? "Type an angle in degrees." : "Type a distance of 0 mm or more."), "warn"); return false; }
+        const value = deg ? (n * Math.PI) / 180 : n, doc = this.doc!;
+        const others = { ...doc, mates: (doc.mates ?? []).filter(x => x.id !== m.id) };
+        const res = this.solveMate(others, { ...m, value });
+        if (!res.ok) { toast(t("The mates cannot reach {value}: nothing moved.", { value: `${n}${deg ? "°" : " mm"}` }), "warn"); return false; }
+        this.change(d => { const x = d.mates?.find(y => y.id === m.id); if (x) x.value = value; applySolved(d, res.tfs); });
+        return true;
+      },
+      cancel: () => {},
+    });
+  }
+
   private worldGeo(ref: MateRef): Geo | null {
     const c = this.anyComp(ref.comp), g = c && this.geo.get(c.part)?.get(ref.face);
     return c && g ? placeGeo(g, c.tf) : null;
@@ -2489,6 +2581,15 @@ export class AsmController {
     if (!mate) { toast(t("Pick two faces on different components, and a mate type that fits them."), true); return; }
     const r = this.solveMate(this.withoutEdited(), mate);
     if (!r.ok) { m.problem = t(this.camOffNow(mate) ? CAM_OFF : MATE_FAILS); this.renderPanel(); toast(m.problem, true); return; }
+    // A new mate that takes away no freedom repeats what the others already hold (a second coincident of the
+    // same faces): other CAD apps mark the assembly over defined, so it is refused here with the reason.
+    if (!m.edit && !LIMIT_TYPES.has(mate.type) && !mate.suppressed) {
+      const before = this.solveDoc(this.withoutEdited());
+      if (before.ok && r.free === before.free) {
+        m.problem = t("This mate adds nothing: the other mates already hold {name} that way. Edit or delete one of them instead.", { name: this.comp(mate.b.comp)?.name ?? this.comp(mate.a.comp)?.name ?? "" });
+        this.renderPanel(); toast(m.problem, true); return;
+      }
+    }
     untoast([t(MATE_FAILS), t(CAM_OFF), t("This mate cannot be solved with the others: the assembly would be over-defined.")]);
     const edit = m.edit;
     // Autokey (FR-FT-122): only the value of a distance or angle mate changed while a motion study is open and
@@ -2937,7 +3038,7 @@ export class AsmController {
       }
       toast(t("Insert a MöbiusCAD part or assembly, or a STEP, IGES or BREP model."), true);
       return null;
-    } catch (err) { toast(t("The file could not be read: {msg}", { msg: (err as Error).message }), true); return null; }
+    } catch (err) { toast(t("{name} could not be read: {msg}", { name: f.name, msg: t((err as Error).message) }), true); return null; }
     finally { $("#asm-busy").hidden = true; }
   }
 
@@ -3836,7 +3937,9 @@ export class AsmController {
 
   async deleteComponent(id: string) {
     const c = this.comp(id);
-    if (!c || !(await confirmModal(t("Delete {name} from the assembly?", { name: c.name })))) return;
+    const mates = this.doc?.mates?.filter(m => m.a.comp === id || m.b.comp === id).length ?? 0;
+    const ask = mates ? t("Delete {name} from the assembly? Its {n} mate goes too.|Delete {name} from the assembly? Its {n} mates go too.", { name: c?.name ?? "", n: mates }) : t("Delete {name} from the assembly?", { name: c?.name ?? "" });
+    if (!c || !(await confirmModal(ask))) return;
     this.change(d => {
       d.components = d.components.filter(x => x.id !== id);
       if (d.mates) { d.mates = d.mates.filter(m => m.a.comp !== id && m.b.comp !== id); if (!d.mates.length) delete d.mates; }
@@ -4526,6 +4629,11 @@ export class AsmController {
   }
 
   private renderTree() {
+    this.renderTree0();
+    this.syncMateValue();
+  }
+
+  private renderTree0() {
     const box = $("#asm-tree");
     if (!this.doc) { box.innerHTML = ""; return; }
     const st = new Map(this.statuses.map(s => [s.id, s]));

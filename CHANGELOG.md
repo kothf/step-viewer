@@ -16,6 +16,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Help ▸ Assemblies ▸ Pipes and tubes.
 
 Not in this release: flanges, fittings and tees at route ends, sloped runs, hoses, a clearance check of the route, and route drawings. A route's path runs along X, Y and Z. A drawing's BOM table lists a route as a plain part. Versions before this one cannot build a part that holds a route.
+## [1.907.0] - 2026-12-08
+
+### Added
+
+- Assemblies: click a distance or angle mate in the tree and its value shows on the model, between the two faces it holds. Double-click the value (or press Enter on it) to change it in the Modify box; the assembly moves when you take the value, in one undo step. A value the other mates cannot reach is refused and nothing moves.
+- A hands-on test of building assemblies (`tests/human/asmbuild.mjs`, 25 checks) for 22 rows of the assembly test list that nothing checked by clicks before: hide, suppress, colour, transparency, material, rename, delete, Ctrl+click selection, repeated and edited mates, patterns, configurations, display states, undo and redo, inserting.
+
+### Fixed
+
+- Two new assemblies made in a row were both named Assembly1; each now takes the next free name.
+- A part file that could not be inserted said only "could not be read"; the message now names the file.
+- Deleting a component with mates did not say its mates go too; the question now does.
+- The Undo tip said "Change Part1<1>" for fixing, hiding, suppressing, colouring, renaming and the like; it now names the change ("Fix Part1<1>", "Rename Part1<1> to Shaft pin").
+- A click on a round edge of a component (the rim of a pin) in the Mate panel picked the cylinder face when it landed on the circle's seam point; a whole circle is now always taken as the edge.
+- A mate that repeated one already holding the component (a second coincident of the same two faces) was added silently. It is now refused with a message that names the component.
+
+## [1.906.0] - 2026-12-08
+
+### Added
+
+- Help: a Macros and plugins group with three pages. Macros covers writing, running, recording and pinning macros; Macro reference lists the whole macro API (start, part, sketch, assembly, drawing) in tables; Plugins covers installing, updating, turning off and making plugins. F1 in the Macros or Plugins window opens its page, and the Macros page has a picture of the window and a Try it button.
+
+### Fixed
+
+- Help: points no longer repeat their bold name right after it ("New drawing: New drawing…", Broken-out section, Dimension, Dual dimensions, Hole table), in English and Russian.
 
 ## [1.905.0] - 2026-12-08
 
@@ -6360,8 +6385,10 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.905.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.908.0...HEAD
 [1.908.0]: https://github.com/kothf/step-viewer/compare/v1.907.0...v1.908.0
+[1.907.0]: https://github.com/kothf/step-viewer/compare/v1.906.0...v1.907.0
+[1.906.0]: https://github.com/kothf/step-viewer/compare/v1.905.0...v1.906.0
 [1.905.0]: https://github.com/kothf/step-viewer/compare/v1.904.0...v1.905.0
 [1.904.0]: https://github.com/kothf/step-viewer/compare/v1.903.0...v1.904.0
 [1.903.0]: https://github.com/kothf/step-viewer/compare/v1.902.0...v1.903.0

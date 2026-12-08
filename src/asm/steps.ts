@@ -23,6 +23,17 @@ export function stepName(before: AsmDoc, after: AsmDoc): StepName {
   const moved = changed.filter(c => { const o = c0.get(c.id)!; return same({ ...c, tf: 0 }, { ...o, tf: 0 }); });
   if (changed.length && moved.length === changed.length) return moved.length === 1 ? { key: "Move {name}", params: { name: moved[0].name } } : { key: "Move {n} components", params: { n: moved.length } };
   const other = changed.find(c => !moved.includes(c));
-  if (other) return { key: "Change {name}", params: { name: other.name } };
+  if (other) {
+    // One property of one component: named as the command that made it (exam: "Change Pin<1>" told nothing).
+    const o = c0.get(other.id)!, name = other.name, diff = (k: keyof typeof other) => !same(other[k], o[k]);
+    if (diff("name")) return { key: "Rename {old} to {name}", params: { old: o.name, name } };
+    if (diff("suppressed")) return { key: other.suppressed ? "Suppress {name}" : "Unsuppress {name}", params: { name } };
+    if (diff("hidden")) return { key: other.hidden ? "Hide {name}" : "Show {name}", params: { name } };
+    if (diff("fixed")) return { key: other.fixed ? "Fix {name}" : "Float {name}", params: { name } };
+    if (diff("color")) return { key: other.color ? "Colour {name}" : "Reset the colour of {name}", params: { name } };
+    if (diff("opacity")) return { key: other.opacity !== undefined && other.opacity < 1 ? "Make {name} transparent" : "Make {name} opaque", params: { name } };
+    if (diff("flexible")) return { key: other.flexible ? "Make {name} flexible" : "Make {name} rigid", params: { name } };
+    return { key: "Change {name}", params: { name } };
+  }
   return { key: "Change the assembly" };
 }
