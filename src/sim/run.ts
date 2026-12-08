@@ -468,6 +468,8 @@ export interface PassResult {
   energy: number;
   /** An assembly: the pairs of components found joined (by region index), with the area they share, mm². */
   contacts?: Contact[];
+  /** active-set steps of a pass with separating contact, and whether it settled (FR-CON-010) */
+  contactSteps?: number; contactSettled?: boolean;
   /** Per bolt of the input, in its order. */
   bolts?: BoltResult[];
   welds?: WeldResult[];
@@ -1019,7 +1021,7 @@ export interface RunInput {
    * An assembly: `regions` are its components, each solved as its own body whatever its material and joined to
    * the others where they touch or come within `gap` mm (bonded unless `links` says otherwise, by region index).
    */
-  asm?: { gap: number; links?: { a: number; b: number; type: "sliding" | "none" | "adhesive"; kn?: number; kt?: number }[] };
+  asm?: { gap: number; links?: { a: number; b: number; type: "sliding" | "none" | "adhesive" | "contact"; kn?: number; kt?: number; reach?: number }[] };
   /** Bolts between the regions (FR-CON-020): beams between two patches of their surfaces. */
   bolts?: Bolt[];
   /** Welds along edges where two components meet (FR-CON-022). */
@@ -1436,7 +1438,7 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
       }
       if (need > (inp.memory ?? memoryBudget())) capped = Math.ceil(need / 2 ** 20);
     }
-    yield { ...(print ? { print } : {}), pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
+    yield { ...(print ? { print } : {}), pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.contactSteps !== undefined ? { contactSteps: r.contactSteps, contactSettled: r.contactSettled } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
     if (converged || capped) return;
   }
 }

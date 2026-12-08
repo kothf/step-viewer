@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.890.0] - 2026-12-08
+## [1.892.0] - 2026-12-08
 
 ### Added
 
@@ -19,6 +19,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Help pages that read as one long paragraph (Weldments, Structural analysis, Motion, Sketches and 60 more items) are split into headed sections and short points, in English and Russian.
 - Drawings: F1 did nothing while a drawing was open. It now opens Help.
+
+## [1.891.0] - 2026-12-08
+
+### Added
+
+- Static studies of assemblies: a new connection type **Contact** in the Study tab's Connections table. The two components press on each other but do not stick: where the loads pull them apart they open, and a gap up to the gap tolerance closes before they press. After a solve the row says how much of the face touches, with the largest opening and the highest pressure. Checked against CalculiX: a pressed stack within 0.3 %, a 0.05 mm gap within 0.1 %, a bar lifting off a plate within 7 % at the bar's end and 0.3 % on the plate's reaction (verification manual VM-S30 to VM-S33). No friction yet; a modal study takes such a pair as sliding, and a temperature load cannot be used with contact.
+
+## [1.890.0] - 2026-12-08
+
+### Added
+
+- Cam follower mate (FRS-mechanisms MM2): pick the cam (a cylinder, or the side of an extruded outline of lines, arcs and splines) and a follower: a vertex or the tip of a knife edge, a roller's axis, or a flat face. The follower stays on the cam's outline as the cam turns, so a slot or guide gives its lift. A flat follower can sit on the other side with Follower on the other side. When the follower cannot reach the cam within its thickness, the Mate panel says so.
+- Profile centre mate: puts the centre of one outline on the centre of another (circles, rectangles and regular polygons, as faces or circular edges), with an offset along the face normal, Flip offset and Lock rotation, which lines up their edges.
+- Motion studies plot a cam follower's distance from the cam axis.
 
 ## [1.889.0] - 2026-12-08
 
@@ -6205,7 +6219,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.890.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.892.0...HEAD
+[1.892.0]: https://github.com/kothf/step-viewer/compare/v1.891.0...v1.892.0
+[1.891.0]: https://github.com/kothf/step-viewer/compare/v1.890.0...v1.891.0
 [1.890.0]: https://github.com/kothf/step-viewer/compare/v1.889.0...v1.890.0
 [1.889.0]: https://github.com/kothf/step-viewer/compare/v1.888.0...v1.889.0
 [1.888.0]: https://github.com/kothf/step-viewer/compare/v1.887.0...v1.888.0

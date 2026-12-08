@@ -81,7 +81,9 @@ ${fig("mate-concentric", "Mate: click the pin, then the hole; the bar offers Con
 <li><b>Open part</b> edits a component's part in the modeller.</li>
 <li><b>Return to assembly</b> brings the change back.</li>
 </ul></li>
-<li><b>Mechanical mates</b> (Mate panel):<ul class="hp-sub">
+</ul>
+<p><b>Mechanical mates</b> (Mate panel).</p>
+<ul class="hp-pts">
 <li><b>Hinge</b> = concentric plus coincident in one mate (click the two cylinders, then a flat face on each part).</li>
 <li><b>Slot</b> keeps a pin centred between the two side faces of a slot so it slides along.</li>
 <li><b>Gear</b> couples the turns of two cylinders by a ratio (the radius ratio to start with; Reverse for internal gears).</li>
@@ -89,8 +91,11 @@ ${fig("mate-concentric", "Mate: click the pin, then the hole; the bar offers Con
 <li><b>Rack and pinion</b>: click the pinion's cylinder and a straight edge (or axis) of the rack; the rack moves by the ratio (the pinion radius to start with) per radian the pinion turns.</li>
 <li><b>Linear coupler</b> moves one part along its axis or face normal by a ratio of another's travel.</li>
 <li><b>Universal joint</b> turns an output shaft with an input shaft at an angle, as a real cross joint does (faster and slower within a turn).</li>
-<li><b>Path</b>: click a curved edge (a chain of tangent edges is taken whole) and a vertex, a round edge or an origin point of the moving part; Position Free lets it slide, Distance or Percent holds it at a place along the path, and Follow path turns a picked axis of the part with the path. Motion studies drive a path mate by its value and plot its travel. Drag a part and the coupled one follows.</li>
-</ul></li>
+<li><b>Path</b>: click a curved edge (a chain of tangent edges is taken whole) and a vertex, a round edge or an origin point of the moving part; Position Free lets it slide, Distance or Percent holds it at a place along the path, and Follow path turns a picked axis of the part with the path.</li>
+<li><b>Cam follower</b>: click a cam's side face (a cylinder, or the curved faces of an extruded profile, taken together) and the follower: a vertex or ball rides on the profile, a cylinder rolls on it as a roller, a flat face touches it; the follower must stay within the cam's thickness. Turn the cam with a hinge or a motor and the follower rises and falls; motion studies plot its lift.</li>
+<li><b>Profile centre</b> puts the centre of one outline on another's: flat faces bounded by a circle, a rectangle or a regular polygon, or circular edges, with an offset along the first face's normal; Lock rotation lines up their edges. Motion studies drive a path mate by its value and plot its travel. Drag a part and the coupled one follows.</li>
+</ul>
+<ul>
 <li><b>Mate references</b> (component menu → Mate references…): name up to three faces of a part. Inserting a part with a reference of the same name mates it to the component that has one (the selected one first): flat faces coincident, cylinders concentric.</li>
 <li><b>Collision detection</b> (Move component panel): a dragged component stops where it touches another. Hold <b>Alt</b> while dragging a component by a face and drop it on a face of another component: a cylinder on a cylinder makes a concentric mate, a flat face on a flat face a coincident one.</li>
 </ul>
@@ -118,7 +123,9 @@ ${fig("mate-concentric", "Сопряжение: щёлкните штифт, з�
 <li><b>Рейка и шестерня</b>: щёлкните цилиндр шестерни и прямое ребро (или ось) рейки; рейка сдвигается на передаточное число (сначала — радиус шестерни) за каждый радиан поворота шестерни.</li>
 <li><b>Линейная связь</b> сдвигает одну деталь вдоль её оси или нормали грани на заданную долю перемещения другой.</li>
 <li><b>Карданный шарнир</b> вращает выходной вал вслед за входным под углом, как настоящая крестовина (в пределах оборота то быстрее, то медленнее).</li>
-<li><b>Путь</b>: щёлкните криволинейное ребро (цепочка касательных рёбер берётся целиком) и вершину, круглое ребро или точку начала координат движущейся детали; положение «Свободно» даёт ей скользить, «Расстояние» или «Процент» держат её в месте пути, а «Следовать траектории» поворачивает выбранную ось детали по пути. Исследования движения ведут сопряжение пути по его значению и строят график перемещения. Потяните деталь — связанная последует за ней.</li>
+<li><b>Путь</b>: щёлкните криволинейное ребро (цепочка касательных рёбер берётся целиком) и вершину, круглое ребро или точку начала координат движущейся детали; положение «Свободно» даёт ей скользить, «Расстояние» или «Процент» держат её в месте пути, а «Следовать траектории» поворачивает выбранную ось детали по пути.</li>
+<li><b>Кулачок и толкатель</b>: щёлкните боковую грань кулачка (цилиндр или криволинейные грани вытянутого профиля, они берутся вместе) и толкатель: вершина или шар скользят по профилю, цилиндр катится по нему как ролик, плоская грань касается его; толкатель должен оставаться в пределах толщины кулачка. Поворачивайте кулачок шарниром или двигателем — толкатель поднимается и опускается; исследования движения строят график подъёма.</li>
+<li><b>Центр профиля</b> ставит центр одного контура в центр другого: плоские грани с контуром-окружностью, прямоугольником или правильным многоугольником, либо круговые рёбра, со смещением вдоль нормали первой грани; «Заблокировать вращение» выравнивает их рёбра. Исследования движения ведут сопряжение пути по его значению и строят график перемещения. Потяните деталь — связанная последует за ней.</li>
 </ul>
 <ul>
 <li><b>Ссылки сопряжения</b> (меню компонента → Ссылки сопряжения…): задайте имя для трёх граней детали. Деталь со ссылкой того же имени при вставке сопрягается с компонентом, у которого она есть (сначала с выбранным): плоские грани совпадают, цилиндры концентричны.</li>

@@ -82,8 +82,11 @@ export type MateType = "coincident" | "parallel" | "perpendicular" | "tangent" |
   | "hinge" | "slot" | "gear" | "screw"
   /** Mechanical (FR-MMT-001…004): rack = a pinion's turn moves the rack along its edge by `ratio` (pitch radius) per
    * radian; coupler = b's travel along its direction is `ratio` × a's; ujoint = a Cardan joint between shafts a and b;
-   * path = a point stays on a path (a chain of model edges, `@p:` reference). */
-  | "rack" | "coupler" | "ujoint" | "path";
+   * path = a point stays on a path (a chain of model edges, `@p:` reference).
+   * Mechanical (FR-MMT-005/006): cam = a follower (point, roller, straight edge or flat face) stays on the cam (a
+   * cylinder, or an extruded profile, `@c:` reference); pcentre = b's outline centre on a's (flat faces with a circle,
+   * rectangle or regular polygon outline, or circular edges), at `value` mm along a's normal; `lockRot` lines up their edges. */
+  | "rack" | "coupler" | "ujoint" | "path" | "cam" | "pcentre";
 
 export interface Mate {
   id: string;
