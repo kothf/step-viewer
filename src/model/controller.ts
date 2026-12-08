@@ -2697,7 +2697,7 @@ export class ModelController {
     this.setBusy(1);
     let rec: { faces: FaceRef[]; holes: RecognizedHole[]; cuts?: Feature[] };
     try { rec = await this.kernel.recognizeHoles(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const cuts = rec.cuts ?? [], n = rec.holes.length + cuts.filter(f => f.type === "hole" || f.type === "extrude").length;
     if (!n) { toast(t("No holes were found to recognise.")); return; }
@@ -2724,7 +2724,7 @@ export class ModelController {
     this.setBusy(1);
     let feats: Feature[];
     try { feats = await this.kernel.recognizeBlends(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const made = feats.filter(f => f.type === "fillet" || f.type === "chamfer");
     if (!made.length) { toast(t("No fillets or chamfers were found to recognise.")); return; }
@@ -2751,7 +2751,7 @@ export class ModelController {
     this.setBusy(1);
     let feats: Feature[];
     try { feats = await this.kernel.recognizeExtrudes(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const rev = feats.some(f => f.type === "revolve");
     const n = feats.filter(f => f.type === "extrude" || f.type === "revolve").length;
@@ -2779,7 +2779,7 @@ export class ModelController {
     this.setBusy(1);
     let feats: Feature[];
     try { feats = await this.kernel.recognizeFeatures(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const n = feats.filter(f => f.type !== "sketch" && f.type !== "delface" && f.type !== "delbody" && f.type !== "plane" && f.type !== "axis").length;
     if (!n) { toast(t("No features were found to recognise.")); return; }
@@ -3104,7 +3104,7 @@ export class ModelController {
       const bytes = await this.kernel.step(this.doc.name, this.doc.color ?? DEFAULT_COLOR);
       downloadBlob(new Blob([bytes as BlobPart], { type: "model/step" }), `${this.doc.name}.step`);
       toast(t("Saved as STEP"), "success");
-    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
+    } catch (err) { toast(t("Export failed: {err}", { err: t(String((err as Error)?.message ?? err)) }), true); }
   }
 
   /** Unsaved parts from an earlier session (FR-STO-003): offered on the start screen. */
