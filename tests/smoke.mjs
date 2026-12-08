@@ -20972,11 +20972,11 @@ return JSON.stringify({ out, ev, tm });`);
       const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let n = w.nextNode(); n; n = w.nextNode()) {
         if (n.parentElement.closest('[translate="no"], script, style, .mac-out, .mac-gut') || !n.parentElement.getClientRects().length) continue;
-        const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+Enter/g, "");
+        const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+\S+|\bAPI\b|mc\.d\.ts/g, "");
         if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
       }
       for (const el of root.querySelectorAll("[aria-label], [title], option")) {
-        const t = (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent).replace(/Ctrl\+Enter/g, "");
+        const t = (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent).replace(/Ctrl\+\S+|\bAPI\b|mc\.d\.ts/g, "");
         if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
       }
       return out;
