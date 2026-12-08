@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Help pages that read as one long paragraph (Weldments, Structural analysis, Motion, Sketches and 60 more items) are split into headed sections and short points, in English and Russian.
 - Drawings: F1 did nothing while a drawing was open. It now opens Help.
 
 ## [1.889.0] - 2026-12-08

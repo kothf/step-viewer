@@ -140,7 +140,16 @@ ${also("Дальше",[["sketch-basics","Основы эскиза"],["extrude",
     keys: "preferences options units theme dark russian english параметры единицы тема",
     en: `
 <ul>
-<li><b>Settings</b> (the ⚙ button in the header, File ▸ Settings… or Ctrl+,; in a sketch also ⚙ Settings on the quick bar): every lasting choice in one window. Pick a category on the left or type in <b>Search settings</b> to see the matching ones from all categories, with a count beside each. <b>General</b>: language, theme, first-use tips and how often unsaved work is kept for recovery. <b>Units</b>: units, decimals and the ↑/↓ and spin arrow steps. <b>View and performance</b>: the on-screen image quality of parts (Coarse rebuilds faster, the exact geometry stays the same) and the mesh of opened STEP, IGES and BREP files. <b>Mouse</b>: the middle button (pan, or rotate as in other CAD apps), the wheel zoom direction and mouse gestures. <b>Modelling</b>: <b>Verification on rebuild</b> (each feature's body is checked and a warning names a feature that leaves it invalid). <b>Sketch</b>: rotate to the sketch plane, relation glyphs, shaded regions, automatic relations, model snapping, dimensions on new curves and slots, which snaps are on, the grid, and a legend of the sketch colours. <b>Reset page</b> and <b>Reset all</b> fill in the defaults; OK stores, Cancel or Esc leaves everything as it was. The sketch quick bar keeps Grid, Snap to grid, Inferences, Add dimensions and Shade as one-click toggles.</li>
+<li><b>Settings</b> (the ⚙ button in the header, File ▸ Settings… or Ctrl+,; in a sketch also ⚙ Settings on the quick bar): every lasting choice in one window. Pick a category on the left or type in <b>Search settings</b> to see the matching ones from all categories, with a count beside each.<ul class="hp-sub">
+<li><b>General</b>: language, theme, first-use tips and how often unsaved work is kept for recovery.</li>
+<li><b>Units</b>: units, decimals and the ↑/↓ and spin arrow steps.</li>
+<li><b>View and performance</b>: the on-screen image quality of parts (Coarse rebuilds faster, the exact geometry stays the same) and the mesh of opened STEP, IGES and BREP files.</li>
+<li><b>Mouse</b>: the middle button (pan, or rotate as in other CAD apps), the wheel zoom direction and mouse gestures.</li>
+<li><b>Modelling</b>:</li>
+<li><b>Verification on rebuild</b> (each feature's body is checked and a warning names a feature that leaves it invalid).</li>
+<li><b>Sketch</b>: rotate to the sketch plane, relation glyphs, shaded regions, automatic relations, model snapping, dimensions on new curves and slots, which snaps are on, the grid, and a legend of the sketch colours.</li>
+<li><b>Reset page</b> and <b>Reset all</b> fill in the defaults; OK stores, Cancel or Esc leaves everything as it was. The sketch quick bar keeps Grid, Snap to grid, Inferences, Add dimensions and Shade as one-click toggles.</li>
+</ul></li>
 </ul>
 ${tryIt("settings","Open Settings")}
 <h3>Language</h3>
@@ -150,8 +159,16 @@ ${tryIt("settings","Open Settings")}
 ${also("See also",[["keys","Keyboard and mouse"]])}
 `,
     ru: `
-<ul>
-<li><b>Параметры</b> (кнопка ⚙ в заголовке, Файл ▸ Параметры… или Ctrl+,; в эскизе также ⚙ «Параметры» на панели быстрого доступа): все постоянные параметры в одном окне. Выберите раздел слева или введите текст в <b>Поиск параметров</b>, чтобы увидеть подходящие параметры из всех разделов, с их числом у каждого. <b>Общие</b>: язык, тема, подсказки и частота сохранения несохранённой работы для восстановления. <b>Единицы</b>: единицы, знаки после запятой и шаг ↑/↓ и стрелок полей. <b>Вид и быстродействие</b>: качество изображения деталей на экране (грубое перестраивается быстрее, точная геометрия не меняется) и сетка открываемых файлов STEP, IGES и BREP. <b>Мышь</b>: средняя кнопка (сдвиг или поворот, как в CAD-программах), направление масштаба колесом и жесты мыши. <b>Моделирование</b>: <b>Проверка при перестроении</b> (тело проверяется после каждого элемента, и предупреждение называет элемент, после которого оно некорректно). <b>Эскиз</b>: поворот к плоскости эскиза, значки взаимосвязей, заливка областей, автоматические взаимосвязи, привязка к модели, размеры новых кривых и пазов, включённые привязки, сетка и легенда цветов эскиза. <b>Сбросить страницу</b> и <b>Сбросить всё</b> подставляют значения по умолчанию; OK сохраняет, «Отмена» или Esc оставляют всё как было. Панель быстрого доступа эскиза сохраняет переключатели «Сетка», «Привязка к сетке», «Автосвязи», «Добавить размеры» и «Заливка».</li>
+<p><b>Параметры</b> (кнопка ⚙ в заголовке, Файл ▸ Параметры… или Ctrl+,; в эскизе также ⚙ «Параметры» на панели быстрого доступа): все постоянные параметры в одном окне. Выберите раздел слева или введите текст в <b>Поиск параметров</b>, чтобы увидеть подходящие параметры из всех разделов, с их числом у каждого.</p>
+<ul class="hp-pts">
+<li><b>Общие</b>: язык, тема, подсказки и частота сохранения несохранённой работы для восстановления.</li>
+<li><b>Единицы</b>: единицы, знаки после запятой и шаг ↑/↓ и стрелок полей.</li>
+<li><b>Вид и быстродействие</b>: качество изображения деталей на экране (грубое перестраивается быстрее, точная геометрия не меняется) и сетка открываемых файлов STEP, IGES и BREP.</li>
+<li><b>Мышь</b>: средняя кнопка (сдвиг или поворот, как в CAD-программах), направление масштаба колесом и жесты мыши.</li>
+<li><b>Моделирование</b>:</li>
+<li><b>Проверка при перестроении</b> (тело проверяется после каждого элемента, и предупреждение называет элемент, после которого оно некорректно).</li>
+<li><b>Эскиз</b>: поворот к плоскости эскиза, значки взаимосвязей, заливка областей, автоматические взаимосвязи, привязка к модели, размеры новых кривых и пазов, включённые привязки, сетка и легенда цветов эскиза.</li>
+<li><b>Сбросить страницу</b> и <b>Сбросить всё</b> подставляют значения по умолчанию; OK сохраняет, «Отмена» или Esc оставляют всё как было. Панель быстрого доступа эскиза сохраняет переключатели «Сетка», «Привязка к сетке», «Автосвязи», «Добавить размеры» и «Заливка».</li>
 </ul>
 ${tryIt("settings","Открыть настройки")}
 <h3>Язык</h3>
