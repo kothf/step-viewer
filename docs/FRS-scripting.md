@@ -61,7 +61,7 @@ Out of scope: scripts that click the user interface (UI automation), scripts tha
 | --- | --- | --- |
 | SC1 | Part API (read, variables, sketches, extrude, cut, revolve, fillet, chamfer, plane, generic add/edit/remove/suppress, build and measure), sandbox, Macros window with editor, console, examples, import/export | AT-SC1-1..12 pass |
 | SC2 | Macro recording, `mc.selection()`, Run on the selection, macro buttons on the quick bar | AT-SC2-1..6 pass |
-| SC3 | Plugins: file format, install with a trust prompt, commands on a Macros tab of the command bar, parameter dialogs, enable/disable/uninstall | AT-SC3-1..7 pass (done) |
+| SC3 | Plugins: file format, install with a trust prompt, commands on a Macros tab of the command bar, parameter dialogs, enable/disable/uninstall | AT-SC3-1..7 pass (done in 1.891.0) |
 | SC4 | Assemblies (insert, place, mate, pattern, BOM), drawings (new drawing, standard views, export), run a macro on many files (desktop app: a folder) | AT-SC4-1..6 pass |
 | SC5 | API reference in Help, TypeScript declarations and completion in the editor, examples library of 12+ scripts | AT-SC5-1..4 pass |
 
