@@ -836,6 +836,8 @@ export interface RouteEnd {
   comp?: string; ref?: string;
   /** The reference is gone: the end stays where it was (E-RTE-LOST). */
   lost?: boolean;
+  /** The end in the coordinates of component `comp` when it was picked: it follows that component (FR-RTE-007). */
+  local?: { at: V3; dir: V3 };
 }
 /**
  * Route (FRS-mechanisms RT1): a pipe or tube along a 3D sketch path. The path's corners carry sketch fillets with the

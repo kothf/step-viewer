@@ -233,6 +233,8 @@ Built as (DW2, 1.905.0): FR-DWG-011 for the section's cut profile (Section ▸ C
 | FR-RTE-014 | P3 | Spool drawings: a drawing of a route with its cut list and bend table. |
 | FR-RTE-015 | P1 | Route parts save with the assembly as other parts do (embedded, or as files beside a referenced assembly) and open in older versions as plain parts (their 3D sketch and sweep features). |
 
+Built as (RT1, 1.908.0): a route is a part document (3D sketch `Path1` with corner fillets + a `route` feature) placed fixed at the assembly's origin; `src/route/` holds the size tables with their sources (`sizes.ts`), the pure path, length and cut list code (`route.ts`, `asmRoute.ts`) and the panel (`panel.ts`). The path is laid automatically between the two ends (out of each end along its axis, then along X, Y, Z) and can be edited as a 3D sketch (Edit path). Differences from the rows above: FR-RTE-001 picks both ends before the part is made; FR-RTE-004 elbows are bodies of the route part, not library parts, and the minimum radius of a tube or a typed size is one outer diameter (an app rule, not a standard's); FR-RTE-015 older versions do not know the `route` feature and cannot build such a part. Not built: FR-RTE-006 flanges, fittings and tees (ends are open), FR-RTE-010 clearance check, FR-RTE-011 slope, FR-RTE-013 hose, FR-RTE-014 spool drawings; motion study frames do not move routes; a drawing's BOM table lists a route as a plain part.
+
 ### 8.2 Cables and harnesses (RT2)
 
 | Id | Priority | Requirement |

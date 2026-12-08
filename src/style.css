@@ -2199,3 +2199,6 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .sim-ckey { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
 .sim-ckey li { display: flex; align-items: center; gap: 5px; }
 .sim-ckey i { width: 10px; height: 10px; border-radius: 2px; border: 1px solid var(--line); display: inline-block; }
+dl.pm-kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 8px; font-size: 13px; }
+dl.pm-kv dt { color: var(--muted); }
+dl.pm-kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }

@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.908.0] - 2026-12-08
+
+### Added
+
+- Assemblies: Route ▸ Pipe or Tube (Assembly tab) lays a pipe or a tube between two connection points. Click the wall of a hole or boss, a round edge or a vertex on each side; the path is drawn at once, with its centreline length, cut length and bends in the panel. ✓ adds the route as a part of the assembly (steel pipe, copper tube).
+- Sizes: steel pipes DN15 to DN100 (EN 10255 medium series), copper tubes 6 × 0.8 to 54 × 2 (EN 1057), or a typed outer diameter and wall. The first hole clicked picks the size that fits it. Pipes get EN 10253-2 type 3D elbows as separate bodies, or are bent; tubes are bent with a typed radius (at least one outer diameter).
+- A route's ends follow the components they start on: move or mate a component and the route is laid again. An end whose hole or edge is gone keeps its place and the route shows ⚠ in the tree.
+- Right-click a route: Edit route… (size, bends, ends), Edit path (its 3D sketch) and Cut list… (straight pieces or the developed length, elbows, bends, CSV). The assembly BOM lists pipe and tube by size with the total length, and elbows by size and angle.
+- Help ▸ Assemblies ▸ Pipes and tubes.
+
+Not in this release: flanges, fittings and tees at route ends, sloped runs, hoses, a clearance check of the route, and route drawings. A route's path runs along X, Y and Z. A drawing's BOM table lists a route as a plain part. Versions before this one cannot build a part that holds a route.
+
 ## [1.905.0] - 2026-12-08
 
 ### Added
@@ -6349,6 +6361,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.905.0...HEAD
+[1.908.0]: https://github.com/kothf/step-viewer/compare/v1.907.0...v1.908.0
 [1.905.0]: https://github.com/kothf/step-viewer/compare/v1.904.0...v1.905.0
 [1.904.0]: https://github.com/kothf/step-viewer/compare/v1.903.0...v1.904.0
 [1.903.0]: https://github.com/kothf/step-viewer/compare/v1.902.0...v1.903.0
