@@ -8,6 +8,7 @@ import type { PartDoc } from "../model/types";
 import type { ModelKernel } from "../model/kernelClient";
 import { EXAMPLES, freeName, lastMacro, loadMacros, macroFileName, macroId, nameOfFile, recordingName, rememberMacro, saveMacros, type Macro } from "./macros";
 import { recordChange } from "./record";
+import { macroPlugin, pluginFileName } from "./plugins";
 import type { Selection } from "./api";
 import { runInSandbox, DEFAULT_LIMIT_S, type Running } from "./runner";
 import type { RunResult } from "./run";
@@ -42,12 +43,12 @@ type Kind = "log" | "warn" | "error" | "done" | "info";
  * Runs a saved macro on the open part and applies what it made (FR-SC-044). `line` writes the console; the
  * result is the text of the last line, with its kind.
  */
-async function runOne(host: MacroHost, m: Macro, line: (kind: Kind, text: string, at?: number | null) => void, onStart?: (r: Running) => void): Promise<RunResult & { stopped?: string }> {
+async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (kind: Kind, text: string, at?: number | null) => void, onStart?: (r: Running) => void, params?: Record<string, number | string | boolean>): Promise<RunResult & { stopped?: string }> {
   const doc = host.doc();
   line("info", t("Running {name}…", { name: m.name }));
   let kernel: ModelKernel | null = null;
   const r = runInSandbox({
-    code: m.code, doc, version: host.version, limit: limit(), selection: host.selection?.(),
+    code: m.code, doc, version: host.version, limit: limit(), selection: host.selection?.(), params,
     log: (k, text) => line(k, text),
     kernel: async () => (kernel ??= await host.kernel()),
   });
@@ -81,13 +82,27 @@ export async function runPinned(host: MacroHost, id: string) {
   if (running) { toast(t("A macro is running already"), "warn"); return; }
   const block = host.blocked();
   if (block) { toast(t(block), "warn"); return; }
+  await runQuick(host, m, undefined, () => { rememberMacro(m.id); openMacros(host); });
+}
+
+/**
+ * Runs a macro or a plugin command without the Macros window (FR-SC-065, FR-SC-072): the outcome is a toast.
+ * `show` gives an error toast a Show button.
+ */
+export async function runQuick(host: MacroHost, m: Pick<Macro, "name" | "code">, params?: Record<string, number | string | boolean>, show?: () => void) {
+  if (running) { toast(t("A macro is running already"), "warn"); return null; }
+  const block = host.blocked();
+  if (block) { toast(t(block), "warn"); return null; }
   let last: { kind: Kind; text: string } = { kind: "info", text: "" }, said = "";
-  const show = () => { rememberMacro(m.id); openMacros(host); };
-  await runOne(host, m, (kind, text) => { if (kind === "log") said = text; else if (kind !== "info") last = { kind, text }; });
+  const res = await runOne(host, m, (kind, text) => { if (kind === "log") said = text; else if (kind !== "info") last = { kind, text }; }, undefined, params);
   // What the macro logged or returned last comes first: a macro run from the quick bar has no window to show it in.
   const clip = said.length > 120 ? `${said.slice(0, 119)}…` : said;
-  toast(`${m.name}: ${clip ? `${clip} · ` : ""}${last.text}`, last.kind === "error" ? "error" : last.kind === "warn" ? "warn" : "success", last.kind === "error" || said.length > 120 ? { label: t("Show"), run: show } : undefined);
+  toast(`${m.name}: ${clip ? `${clip} · ` : ""}${last.text}`, last.kind === "error" ? "error" : last.kind === "warn" ? "warn" : "success", show && (last.kind === "error" || said.length > 120) ? { label: t("Show"), run: show } : undefined);
+  return res;
 }
+
+/** True while a macro or plugin command runs. */
+export const macroRunning = () => !!running;
 
 /** Starts recording the open part (FR-SC-060): the status bar says so and holds Stop. */
 export function startRecording(host: MacroHost) {
@@ -171,7 +186,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     + `<button class="btn small" data-a="clear">${esc(t("Clear console"))}</button></div>`
     + `<div class="mac-out" role="log" aria-live="polite" aria-label="${esc(t("Console"))}" tabindex="0"></div>`
     + `</div></div>`
-    + `<div class="row end mac-foot"><button class="btn" data-a="import">${esc(t("Import…"))}</button><button class="btn" data-a="export">${esc(t("Export…"))}</button>`
+    + `<div class="row end mac-foot"><button class="btn" data-a="import">${esc(t("Import…"))}</button><button class="btn" data-a="export">${esc(t("Export…"))}</button><button class="btn" data-a="plugin" title="${esc(t("Save the macro as a plugin file others can install"))}">${esc(t("Export as plugin…"))}</button>`
     + `<button class="btn" data-a="del">${esc(t("Delete macro"))}</button><span class="mac-gap"></span><button class="btn" data-a="close">${esc(t("Close"))}</button></div>`
     + `<input type="file" accept=".js,.mjs,.txt,text/javascript,text/plain" data-a="file" hidden />`;
   document.body.appendChild(dlg);
@@ -181,7 +196,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
   const nameIn = $<HTMLInputElement>("[data-a=name]"), out = $<HTMLDivElement>(".mac-out"), undoLine = $<HTMLParagraphElement>(".mac-undo");
   const runBtn = $<HTMLButtonElement>("[data-a=run]"), stopBtn = $<HTMLButtonElement>("[data-a=stop]"), why = $<HTMLElement>("[data-v=why]");
   const recBtn = $<HTMLButtonElement>("[data-a=record]"), pin = $<HTMLInputElement>("[data-a=pin]");
-  const exBtn = $<HTMLButtonElement>("[data-a=export]"), delBtn = $<HTMLButtonElement>("[data-a=del]"), file = $<HTMLInputElement>("[data-a=file]");
+  const plgBtn = $<HTMLButtonElement>("[data-a=plugin]"), exBtn = $<HTMLButtonElement>("[data-a=export]"), delBtn = $<HTMLButtonElement>("[data-a=del]"), file = $<HTMLInputElement>("[data-a=file]");
 
   let macros = loadMacros();
   let sel: Macro | null = macros.find(m => m.id === lastMacro()) ?? macros[0] ?? null;
@@ -201,8 +216,8 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
       : `<li class="mac-none muted" role="presentation">${esc(t("No macros yet. Make a new one or start from an example."))}</li>`;
     const i = sel ? macros.indexOf(sel) : -1;
     if (i >= 0) list.setAttribute("aria-activedescendant", `mac-o${i}`); else list.removeAttribute("aria-activedescendant");
-    exBtn.disabled = delBtn.disabled = !sel;
-    for (const b of [exBtn, delBtn]) b.title = sel ? "" : t("Make or pick a macro first");
+    exBtn.disabled = delBtn.disabled = plgBtn.disabled = !sel;
+    for (const b of [exBtn, delBtn, plgBtn]) b.title = sel ? "" : t("Make or pick a macro first");
   };
   const renderGutter = () => {
     const n = code.value.split("\n").length;
@@ -274,6 +289,13 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
       case "clear": out.innerHTML = ""; break;
       case "export": if (sel) download(new Blob([sel.code], { type: "text/javascript" }), macroFileName(sel.name)); break;
       case "import": file.click(); break;
+      case "plugin":
+        if (sel) {
+          if (!sel.code.trim()) { line("error", t("The macro is empty")); break; }
+          download(new Blob([JSON.stringify(macroPlugin(sel), null, 2)], { type: "application/json" }), pluginFileName(sel.name));
+          line("info", t("Saved {file}. Whoever installs it gets a {name} button on the Macros tab.", { file: pluginFileName(sel.name), name: sel.name }));
+        }
+        break;
       case "del": {
         if (!sel) break;
         const i = macros.indexOf(sel);

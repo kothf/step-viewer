@@ -66,6 +66,8 @@ import { BOARD_MATERIAL, DEFAULT_STACK, boardConductivity, boardPlan } from "./t
 import { unzipLimited, zip as zipFiles } from "./model/zip";
 import { bindTabs, busy, fitTabStrip, confirmModal, emptyState, initConfirmCorners, initModals, initPanels, storage, toast, trapFocus } from "./ui";
 import { lang, onLangChange, setLang, startI18n, t, withLang } from "./i18n";
+import { bindPluginBar, hasPlugins } from "./script/pluginBar";
+import { isPluginFile } from "./script/plugins";
 import { bindCommandBar, cmTab, onCmTab, relabelCmTabs, selectCmTab, setCmTabs, type CmTabId } from "./commandBar";
 import { initHelp } from "./help";
 import { hint, relocalizeHint, setTips, tipsOn } from "./hints";
@@ -973,6 +975,15 @@ const is3dName = (n: string) => /\.(step|stp|p21|iges|igs|brep|stl|obj|3mf|sldpr
 /** Opens dropped or chosen files: one 3D model, an SLDASM assembly with its parts, or any number of PCB layers / zips. */
 async function openFiles(files: File[]) {
   if (!files.length) return;
+  // plugins (FR-SC-071): each asks before it is installed; the rest opens as usual
+  {
+    const plg = files.filter(f => isPluginFile(f.name));
+    if (plg.length) {
+      await (await import("./script/pluginUi")).installPluginFiles(plg);
+      files = files.filter(f => !plg.includes(f));
+      if (!files.length) return;
+    }
+  }
   // simulation results (.mcadres): the model opened with them first, then they go onto it
   {
     const res = files.filter(f => f.name.toLowerCase().endsWith(RESULTS_EXT));
@@ -2259,7 +2270,7 @@ bindCommandBar();
 function syncCmTabs() {
   const app = $("#app");
   const list: CmTabId[] = app.classList.contains("gerber") ? []
-    : app.classList.contains("model") ? ["features", "sketch", "surfaces", "sheetmetal", "weldments", "simulation", "evaluate"]
+    : app.classList.contains("model") ? ["features", "sketch", "surfaces", "sheetmetal", "weldments", "simulation", "evaluate", ...(hasPlugins() ? ["macros" as const] : [])]
     : app.classList.contains("asm") ? ["assembly", "simulation", "evaluate"]
     : $("#empty").hidden ? (thermal.has() ? ["thermal", "evaluate"] : ["evaluate"]) : [];
   setCmTabs(list);
@@ -4319,6 +4330,12 @@ const macroHost: import("./script/ui").MacroHost = {
   kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
   selection: () => modeller.macroSelection(),
 };
+bindPluginBar({
+  blocked: () => macroHost.blocked(),
+  run: (plugin, cmd) => void import("./script/pluginUi").then(m => m.runPluginCommand(macroHost, plugin, cmd)),
+  manage: () => void import("./script/pluginUi").then(m => m.openPlugins()),
+  plugins: () => syncCmTabs(),
+});
 const fileMenu = new FileMenu({
   live: fileMenuLive,
   docCount: () => docs?.tabs.length ?? 0,
@@ -4448,6 +4465,7 @@ const fileMenu = new FileMenu({
   vault: btn => vaultMenu.toggle(btn),
   settings: () => openSettings(),
   macros: () => void import("./script/ui").then(m => m.openMacros(macroHost)),
+  plugins: () => void import("./script/pluginUi").then(m => m.openPlugins()),
   properties() {
     if (drawing.open) drawing.sheetProperties();
     else if (fileMenuLive() === "part") modeller.editProps();
@@ -4535,5 +4553,5 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
   tunnelBench: async (o?: unknown) => (await import("./flow/bench")).tunnelBench(o as never), tubeBench: async (o?: unknown) => (await import("./flow/bench")).tubeBench(o as never), simBench: async (o?: unknown) => (await import("./sim/bench")).simBench(o as never) } });

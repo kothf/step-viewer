@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.892.0] - 2026-12-08
+## [1.893.0] - 2026-12-08
 
 ### Added
 
@@ -19,6 +19,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Help pages that read as one long paragraph (Weldments, Structural analysis, Motion, Sketches and 60 more items) are split into headed sections and short points, in English and Russian.
 - Drawings: F1 did nothing while a drawing was open. It now opens Help.
+
+## [1.892.0] - 2026-12-08
+
+### Added
+
+- Plugins: a `.mcadplugin` file holds one or more macro commands to share. Open it (File ▸ Open, a drop on the window, or File ▸ Plugins… ▸ Install plugin…) and a window shows its name, author, release and commands and says that it runs in the macro sandbox; nothing is installed until you choose Install plugin. Its commands then sit on the new Macros tab of the command bar, each with its own button, and each run is one undo step.
+- Plugin commands can ask values (numbers, lengths, angles, a choice or a tick box) in a small window with ✓ and ✕ before they run. A value outside its limits is refused under its field; the values you used last are offered next time. Scripts read them as `mc.params`.
+- File ▸ Plugins…: turn a plugin off or on, remove it (with Undo in the window) or install another. A newer release of a plugin replaces the older one; an older release asks first.
+- Export as plugin… in the Macros window saves a macro as a one-command plugin file to give to others.
 
 ## [1.891.0] - 2026-12-08
 
@@ -6219,7 +6228,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.892.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.893.0...HEAD
+[1.893.0]: https://github.com/kothf/step-viewer/compare/v1.892.0...v1.893.0
 [1.892.0]: https://github.com/kothf/step-viewer/compare/v1.891.0...v1.892.0
 [1.891.0]: https://github.com/kothf/step-viewer/compare/v1.890.0...v1.891.0
 [1.890.0]: https://github.com/kothf/step-viewer/compare/v1.889.0...v1.890.0
