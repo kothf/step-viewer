@@ -3407,6 +3407,8 @@ try {
     // FR-UI-112: command tooltips: label, shortcut key and description; a disabled button says why.
     await mp.click("#cm-t-features");
     await mp.hover('#mc-tools [data-c="fillet"]');
+    // The title goes at once, not when our tooltip shows: WebKitGTK's own title tooltip came up beside it.
+    const ttEarly = await mp.evaluate(() => ({ tip: !!document.querySelector("#cm-tip"), title: document.querySelector('#mc-tools [data-c="fillet"]').getAttribute("title") }));
     await mp.waitForSelector("#cm-tip", { timeout: 3000 }).catch(() => {});
     const ttFillet = await mp.evaluate(() => ({ h: document.querySelector("#cm-tip .cm-tip-h")?.textContent, d: document.querySelector("#cm-tip .cm-tip-d")?.textContent, title: document.querySelector('#mc-tools [data-c="fillet"]').getAttribute("title") }));
     await mp.mouse.move(5, 5);
@@ -3425,8 +3427,8 @@ try {
     await mp.evaluate(() => window.__sv.modeller.ok());
     await idle();
     const ttGone = await mp.evaluate(() => ({ tip: !!document.querySelector("#cm-tip"), title: document.querySelector('#mc-tools [data-c="fillet"]')?.getAttribute("title") }));
-    check(ttFillet.h === "Fillet" && ttFillet.d === "Round edges" && ttFillet.title === null && ttKey === "F5" && ttWhy.dis && ttWhy.w === "Unavailable: Nothing to undo in this command." && !ttGone.tip && ttGone.title === "Round edges",
-      `model 1.351: command tooltips show the label, the description and the shortcut key, and a disabled Undo in a command says why (${JSON.stringify([ttFillet, ttKey, ttWhy, ttGone])})`);
+    check(!ttEarly.tip && ttEarly.title === null && ttFillet.h === "Fillet" && ttFillet.d === "Round edges" && ttFillet.title === null && ttKey === "F5" && ttWhy.dis && ttWhy.w === "Unavailable: Nothing to undo in this command." && !ttGone.tip && ttGone.title === "Round edges",
+      `model 1.351: command tooltips show the label, the description and the shortcut key, and a disabled Undo in a command says why (${JSON.stringify([ttEarly, ttFillet, ttKey, ttWhy, ttGone])})`);
     // FR-UI-116: units in the status bar: inches for the part as one undo step, Ctrl+Z goes back to mm.
     await mp.click("#st-units");
     const unMenu = await mp.evaluate(() => [...document.querySelectorAll("#st-units-menu [data-u]")].map(b => b.dataset.u).join());
@@ -5535,7 +5537,7 @@ try {
     const r = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), shade: window.__sv.modeller.decor.children.filter(o => o.userData.threadShade || o.userData.thread).length }; });
     const removed = v0 - r.v;
     check(help && r.st.ok && removed > 40 && removed < 54 && r.shade === 0, `model 1.38: a modelled M6 thread cuts its helical groove (${help}, ${removed.toFixed(2)} mm³, ${JSON.stringify(r.st)}, ${r.shade})`);
-    // 1.902: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
+    // 1.903: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
     await mp.evaluate(() => { const circle = (id, r, plane) => ({ id, type: "sketch", name: id, plane, rels: [], dims: [], ents: [{ id: id + "c", t: "point", x: 0, y: 0 }, { id: id + "k", t: "circle", c: id + "c", r }] }); window.__sv.model.store.change("Shaft", d => { d.features = [circle("s1", 5, { std: "XY" }), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 40 } }, circle("s2", 7, { face: { name: "f1:end" } }), { id: "f2", type: "extrude", name: "Extrude2", sketch: "s2", op: "boss", end: "blind", depth: { v: 3 } }]; }); });
     await idle();
     await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 4 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
@@ -5544,7 +5546,7 @@ try {
     await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 5 && document.querySelector("#mc-busy").hidden, null, { timeout: 180000 });
     const sh = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), text: document.querySelector("#tab-features").textContent }; });
     const cutOff = sv0 - sh.v;
-    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.902: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
+    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.903: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
     await ctx.close();
   }
 
