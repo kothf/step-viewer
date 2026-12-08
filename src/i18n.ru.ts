@@ -7812,7 +7812,7 @@ export const RU: Record<string, string> = {
   "Laminar share": "Ламинарная доля",
   "A run in time is fully turbulent": "Расчёт во времени полностью турбулентный",
   "Free transition is not used in a run in time: the layer is turbulent from the nose on.": "В расчёте во времени свободный переход не используется: слой турбулентный от самого носка.",
-  "Free transition needs grid level 7 (Accuracy, below): coarser cells cannot follow the laminar layer.": "Свободному переходу нужен уровень сетки 7 (Точность, ниже): более крупные ячейки не прослеживают ламинарный слой.",
+  "Needs grid level 7 (Accuracy, below): coarser cells cannot follow the laminar layer.": "Нужен уровень сетки 7 (Точность, ниже): более крупные ячейки не прослеживают ламинарный слой.",
   "Fully turbulent: turbulent from the nose on, as on a rough or dirty surface. Free transition: it starts laminar and turns turbulent where the flow makes it, as on a smooth clean surface": "Полностью турбулентный: турбулентный от самого носка, как на шероховатой или грязной поверхности. Свободный переход: слой начинается ламинарным и становится турбулентным там, где это вызывает поток, как на гладкой чистой поверхности",
   "How unsteady the oncoming air is: a wind tunnel 0.05 to 0.3 %, outdoors 0.5 to 2 %, behind a fan about 5 %. The calmer the air, the later the layer turns turbulent": "Насколько неспокоен набегающий воздух: аэродинамическая труба 0,05–0,3 %, на улице 0,5–2 %, за вентилятором около 5 %. Чем спокойнее воздух, тем позже слой становится турбулентным",
   "Not a turbulence level. Type per cent from {a} to {b}, for example 0.1.": "Это не уровень турбулентности. Введите проценты от {a} до {b}, например 0,1.",
