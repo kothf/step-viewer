@@ -39,7 +39,7 @@ if [ "$target" = windows ]; then
   FLAGS="$FLAGS -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00"
   CXX_TOOL=x86_64-w64-mingw32-g++-posix
   STRIP=x86_64-w64-mingw32-strip
-  LIBS=(-static -static-libgcc -static-libstdc++ -lws2_32 -luser32 -lgdi32 -ladvapi32 -lpsapi -lshell32 -lole32 -loleaut32 -lwinspool -lcomdlg32)
+  LIBS=(-static -static-libgcc -static-libstdc++ -lws2_32 -luser32 -lgdi32 -ladvapi32 -lpsapi -lshell32 -lole32 -loleaut32 -lwinspool -lcomdlg32 -lwindowscodecs -luuid)
   OUT_NAME=mobiuscad-import.exe
   build="build-$OIJ_TAG-windows"
   cmake_extra=(-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix
@@ -59,6 +59,10 @@ if [ ! -d "$src/occt/src" ]; then
   rm -rf "$src/occt"
   git clone -q --depth 1 --branch "$OCCT_TAG" https://github.com/Open-Cascade-SAS/OCCT.git "$src/occt"
   git -C "$src" apply "$here/native/occt-import/occt-import-js.patch"
+fi
+# a build made with other compile flags is not reused (CI restores the last build of a changed script)
+if [ "$target" != linux ]; then
+  build="$build-$(printf '%s' "$FLAGS ${cmake_extra[*]}" | cksum | cut -d' ' -f1)"
 fi
 lib="$dir/$build/libocct-import-js.a"
 if [ ! -f "$lib" ]; then
