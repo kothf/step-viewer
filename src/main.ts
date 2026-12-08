@@ -578,6 +578,7 @@ const drawing = new DrawingWorkspace({
     return id ? vaultPanel.addBeside(id, name, bytes) : null;
   },
   fileMenu: btn => fileMenu.toggle(btn),
+  help: () => help.open(),
   occtBase: new URL("occt/", document.baseURI).href,
   async currentModel() {
     const live = modeller.store?.doc;
@@ -3516,6 +3517,16 @@ function setTheme(next: "light" | "dark") {
 }
 $("#theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
 // Help (src/help.ts): its pages load the first time it opens. Try it buttons run app actions; F1 opens the page for what you are doing.
+/** The Help page for what the drawing window is doing (F1). */
+function drawingTopic(k: string | null): string {
+  if (k === "section" || k === "detail" || k === "aux" || k === "crop" || k === "break" || k === "brokenout" || k === "altpos" || k === "projected") return "drawing-views";
+  if (k === "dim" || k === "dimset") return "drawing-dims";
+  if (k === "note" || k === "gtol" || k === "datum" || k === "dtarget" || k === "surf" || k === "weld" || k === "cloud") return "drawing-annot";
+  if (k === "hole" || k === "cline" || k === "htable") return "drawing-marks";
+  if (k === "balloon" || k === "btable" || k === "wtable" || k === "ctable") return "drawing-asm";
+  if (k === "sk") return "drawing-annot";
+  return "drawings";
+}
 /** Why a Help "Try it" action can't run now, or null. */
 function helpWhy(a: string): string | null {
   const [k, v] = [a.split(":")[0], a.slice(a.indexOf(":") + 1)];
@@ -3542,6 +3553,7 @@ function helpWhy(a: string): string | null {
     if (!b) return t("Not available now");
     return b.disabled ? (v === "mate" || v === "interfere" ? t("Insert at least two components first") : t("Insert a component first")) : null;
   }
+  if (k === "drw") return $("#app").classList.contains("drawing") ? drawing.helpCommandWhy(v) : t("Start a drawing first: File ▸ New drawing");
   return t("Not available now");
 }
 const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
@@ -3556,6 +3568,7 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
     else if (k === "tutorial") tutorial.start();
     else if (k === "settings") openSettings(v && v !== "settings" ? (v as SettingsPage) : undefined);
     else if (k === "asm") document.querySelector<HTMLButtonElement>(`#asm-tools [data-ac="${CSS.escape(v)}"]`)?.click();
+    else if (k === "drw") drawing.helpCommand(v);
     else if (k === "cmd") {
       if (!modeller.active) modeller.newPart(undefined, true);
       // the new part's planes are drawn after its first (quiet) rebuild; the command waits a frame for the view
@@ -3565,7 +3578,7 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
   context() {
     const app = $("#app").classList;
     if (isPcbMode()) return "pcb";
-    if (app.contains("drawing")) return "drawings";
+    if (app.contains("drawing")) return drawingTopic(drawing.toolKind);
     if (app.contains("sketching")) return "sketch-basics";
     if (cmTab() === "simulation") return "analysis";
     if (cmTab() === "thermal") return "thermal-maps";
@@ -4451,7 +4464,11 @@ $("#file-btn").addEventListener("click", e => fileMenu.toggle(e.currentTarget as
 
 // ---------- keyboard ----------
 window.addEventListener("keydown", e => {
-  if (drawing.open) return;
+  if (drawing.open) {
+    // F1 opens Help over a drawing too, at the page for the tool in use.
+    if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("dialog")) { e.preventDefault(); help.open(); }
+    return;
+  }
   const t = e.target as HTMLElement;
   if (t.matches("input, select, textarea")) return;
   // Keyboard users: let Enter / Space press the focused control, and keep keys inside dialogs and sheets.

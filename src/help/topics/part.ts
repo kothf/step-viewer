@@ -1,6 +1,6 @@
 // Carried over from the old Help pages; rewritten topic by topic with pictures.
 import type { Topic } from "../types";
-import { fig, tryIt } from "../h";
+import { fig, tryIt, steps, also } from "../h";
 
 export const TOPICS: Topic[] = [
   {
@@ -391,6 +391,38 @@ ${tryIt("cmd:sketch", "Начать эскиз")}
 <li><b>Снимки</b>: каждое сохранение оставляет снимок детали в этом браузере (последние 20). Откройте их через ▾ рядом с «Сохранить», чтобы восстановить снимок или открыть его как копию.</li>
 <li>Все инструменты измерений, сечений, массы и экспорта работают с деталью так же, как с открытой моделью.</li>
 </ul>
+`,
+  },
+  {
+    id: "materials", group: "part", title: ["Materials", "Материалы"],
+    keys: "material library density steel aluminium plastic my materials custom body material default material import export материал библиотека плотность сталь алюминий пластик мои материалы тело по умолчанию импорт экспорт",
+    en: `
+${fig("mat-dialog", "The material library: categories on the left, the search box, the list and the picked material's properties with their source")}
+${steps(["Double-click the part's name at the top of the tree and click <b>Material</b> (or <b>Material</b> on the Mass page).", "Pick a category, or type a name, grade or designation in the search box.", "Select a material to see its properties; Enter or a double-click applies it.", "The part's mass, the mass properties, cut lists, BOMs and analyses now use it."])}
+<ul>
+<li><b>The library</b>: 170 materials: steels, stainless steels, cast irons, aluminium, copper, titanium and nickel alloys, other metals, plastics, rubbers, composites, glass and ceramics, woods. A name, a grade or another standard's designation (1.4301, AISI 316L, Д16Т) all find the material. The right side shows its density, elastic modulus, Poisson's ratio, yield and tensile strength, thermal conductivity, specific heat and thermal expansion, with the source; strengths from product standards are the minimum values, the others typical, and a dash means the source gives none. <b>Checked against:</b> links to the public page a material's values were compared with; a material that has not been compared yet says so. Use the supplier's certificate for design.</li>
+<li><b>Colour</b>: <b>Use the material's colour</b> colours the part too. The colour can still be changed in the part's properties.</li>
+<li><b>Your own materials</b>: <b>New material…</b> adds one to My materials (only a name and a density are needed; add the other values for analyses), <b>Add to my materials</b> copies a library material so you can change it. <b>New library…</b> groups your materials, for example by supplier or project. <b>Export…</b> saves the shown library to a file and <b>Import…</b> reads one back, on another computer too. Your materials are kept in this browser (in the desktop app, in its settings folder); a part keeps its material's values in its file, so it opens the same anywhere.</li>
+<li><b>A material per body</b>: in a part with several bodies, right-click a body in the Bodies folder (or several, with Ctrl) and pick <b>Material…</b>. Bodies without one use the part's. Mass properties weigh each body by its own density, and the drawing title block and BOM list every material used.</li>
+<li><b>In an assembly</b>: right-click a component and pick <b>Material…</b>: the part's material changes for every copy of it in the assembly.</li>
+<li><b>Material of new parts</b>: <b>Settings ▸ Materials</b> picks the material every new part starts with; parts you already have keep theirs. The same page lists your libraries.</li>
+</ul>
+<p>${tryIt("settings:materials", "Open Materials settings")} ${tryIt("page:mass", "Open Mass")}</p>
+${also("See also", [["explode-mass", "Exploded view, mass and export"], ["bodies", "Multibody parts"], ["part-start", "Start a part"]])}
+`,
+    ru: `
+${fig("mat-dialog", "Библиотека материалов: категории слева, поиск, список и свойства выбранного материала с источником")}
+${steps(["Дважды щёлкните название детали в начале дерева и нажмите <b>Материал</b> (или <b>Материал</b> на странице массы).", "Выберите категорию или введите в поиск название, марку или обозначение.", "Выделите материал, чтобы увидеть его свойства; Enter или двойной щелчок применяет его.", "Теперь масса детали, массовые характеристики, списки вырезов, спецификации и анализ используют этот материал."])}
+<ul>
+<li><b>Библиотека</b>: 170 материалов: стали, нержавеющие стали, чугуны, алюминиевые, медные, титановые и никелевые сплавы, другие металлы, пластики, резины, композиты, стекло и керамика, древесина. Материал находится по названию, марке или обозначению по другому стандарту (1.4301, AISI 316L, Д16Т). Справа показаны плотность, модуль упругости, коэффициент Пуассона, пределы текучести и прочности, теплопроводность, теплоёмкость и тепловое расширение с указанием источника; прочность по стандартам на продукцию дана минимальная, остальные значения типовые, прочерк означает, что в источнике значения нет. <b>Сверено с:</b> ведёт на открытую страницу, с которой сверены значения; если материал ещё не сверен, это указано. Для расчёта конструкции берите сертификат поставщика.</li>
+<li><b>Цвет</b>: <b>Взять цвет материала</b> заодно окрашивает деталь. Цвет можно поменять в свойствах детали.</li>
+<li><b>Свои материалы</b>: <b>Новый материал…</b> добавляет материал в «Мои материалы» (нужны только название и плотность; для анализа добавьте остальные значения), <b>Добавить в мои материалы</b> копирует материал библиотеки, чтобы его можно было изменить. <b>Новая библиотека…</b> собирает ваши материалы, например по поставщику или проекту. <b>Экспорт…</b> сохраняет показанную библиотеку в файл, а <b>Импорт…</b> читает его обратно, в том числе на другом компьютере. Ваши материалы хранятся в этом браузере (в настольном приложении — в папке его настроек); деталь хранит значения своего материала в файле и открывается одинаково везде.</li>
+<li><b>Материал тела</b>: в детали из нескольких тел щёлкните правой кнопкой тело в папке «Тела» (или несколько, с Ctrl) и выберите <b>Материал…</b>. Тела без своего материала берут материал детали. Массовые характеристики учитывают плотность каждого тела, а основная надпись чертежа и спецификация перечисляют все материалы.</li>
+<li><b>В сборке</b>: щёлкните компонент правой кнопкой и выберите <b>Материал…</b>: материал детали меняется у всех её экземпляров в сборке.</li>
+<li><b>Материал новых деталей</b>: <b>Настройки ▸ Материалы</b> задаёт материал, с которым начинается каждая новая деталь; уже созданные детали сохраняют свой. На той же странице перечислены ваши библиотеки.</li>
+</ul>
+<p>${tryIt("settings:materials", "Открыть настройки материалов")} ${tryIt("page:mass", "Открыть массу")}</p>
+${also("См. также", [["explode-mass", "Разнесённый вид, масса и экспорт"], ["bodies", "Многотельные детали"], ["part-start", "Начало работы с деталью"]])}
 `,
   },
 ];
