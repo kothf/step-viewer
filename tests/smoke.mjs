@@ -9022,7 +9022,7 @@ try {
       a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: cyl(g0, c0) }); a.renderPanel(); const two = on(); a.cancelMate();
       return { rackFits, ratio, two };
     });
-    check(mech.rackFits.includes("rack") && !mech.rackFits.includes("path") && mech.ratio > 0 && ["ujoint", "coupler", "gear"].every(k => mech.two.includes(k)) && !mech.two.includes("rack"), `asm 1.881: mechanical mates offered by reference kinds (${JSON.stringify(mech)})`);
+    check(mech.rackFits.includes("rack") && !mech.rackFits.includes("path") && mech.ratio > 0 && ["ujoint", "coupler", "gear"].every(k => mech.two.includes(k)) && !mech.two.includes("rack"), `asm 1.883: mechanical mates offered by reference kinds (${JSON.stringify(mech)})`);
     // Delete the coincident mate from the tree: the pin can slide along the axis again.
     await mp.hover("#asm-tree .ft-mate >> nth=1");
     await mp.click('#asm-tree .ft-mate >> nth=1 >> [data-a="del"]');

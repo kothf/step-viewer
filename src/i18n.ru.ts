@@ -4416,6 +4416,7 @@ export const RU: Record<string, string> = {
   "Type a command (Ctrl+K)": "Введите команду (Ctrl+K)",
   "No command matches.": "Нет такой команды.",
   "Finish the current command first.": "Сначала завершите текущую команду.",
+  "Start a part first: File ▸ New part": "Сначала начните деталь: Файл ▸ Новая деталь",
   "Export STEP": "Экспорт STEP",
   // Check sketch for feature (FR-SK-073)
   "Check sketch for feature": "Проверка эскиза для элемента",
@@ -7155,6 +7156,10 @@ export const RU: Record<string, string> = {
   "Each wall at the temperature that study finds for it. Give its convection the film from this flow study: its Solve then runs both in turn until the temperatures settle.": "Каждая стенка с температурой, которую для неё находит этот расчёт. Задайте его конвекции коэффициент из этого расчёта потока: тогда его «Рассчитать» решает оба по очереди, пока температуры не устоятся.",
   "Solve thermal study {name} first: the walls take the temperatures it finds. Its Solve runs both studies in turn.": "Сначала рассчитайте тепловой расчёт {name}: стенки берут найденные им температуры. Его «Рассчитать» решает оба расчёта по очереди.",
   "Round {i} of up to {n}": "Круг {i} из не более {n}",
+  "Heat passed to the flow: the faces give {given} W and take {back} W back.": "Тепло, переданное потоку: грани отдают {given} Вт и забирают обратно {back} Вт.",
+  "Heat passed to the flow: the faces give {given} W.": "Тепло, переданное потоку: грани отдают {given} Вт.",
+  "Kept by it: {net} W by the faces' count, {flow} W by the flow study's.": "Остаётся в нём: {net} Вт по граням, {flow} Вт по расчёту течения.",
+  "The two studies disagree about this heat: the faces count {net} W kept by the flow, {name} counts {flow} W. Temperatures near these faces may be off. Solve again, or with finer cells.": "Два расчёта расходятся в этом тепле: по граням в потоке остаётся {net} Вт, по расчёту «{name}» {flow} Вт. Температуры у этих граней могут быть неточны. Решите ещё раз или на более мелкой сетке.",
   "Solved together with {flows} in {n} rounds: the hottest point settled.": "Рассчитано вместе с {flows}, кругов: {n}. Самая горячая точка устоялась.",
   "Solved together with {flows} in {n} rounds: the hottest point still moved more than {tol} K. Solve again to go on.": "Рассчитано вместе с {flows}, кругов: {n}. Самая горячая точка ещё сдвигалась больше чем на {tol} K. Рассчитайте снова, чтобы продолжить.",
   "Hottest point after each round": "Самая горячая точка после каждого круга",
