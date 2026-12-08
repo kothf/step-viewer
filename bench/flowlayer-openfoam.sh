@@ -65,6 +65,7 @@ def scalars(path):
 # the wall pressure is the wall cell's (zero gradient)
 U, pc, nut = inner(f"{t}/U"), scalars(f"{t}/p"), patch(f"{t}/nut")
 fp, fv, yp = [0, 0], [0, 0], []
+bins = [[0, 0] for _ in range(20)]; ca0, sa0 = math.cos(a), math.sin(a)
 for k in range(nf):
     f = F[start + k]; c = centre(f); S = [0, 0, 0]
     for q in range(len(f)):
@@ -77,10 +78,14 @@ for k in range(nf):
     ut = [U[cell][d] - un * S[d] / area for d in range(2)]
     tau = [(nu + nut[k]) * x / dist for x in ut]
     for d in range(2): fp[d] += pc[cell] * S[d]; fv[d] += tau[d] * area
+    bins[min(19, max(0, int(c[0] * 20)))][0] += (tau[0] * ca0 + tau[1] * sa0) * area / 0.5; bins[min(19, max(0, int(c[0] * 20)))][1] += area
     yp.append(dist * math.sqrt(math.hypot(*tau)) / nu)
 ca, sa = math.cos(a), math.sin(a)
 dp, df = (fp[0] * ca + fp[1] * sa) / 0.5, (fv[0] * ca + fv[1] * sa) / 0.5
 cl = ((fp[1] + fv[1]) * ca - (fp[0] + fv[0]) * sa) / 0.5
+import os
+if os.environ.get('CFDUMP'):
+    for b in range(20): print(f'  cf x {b / 20:.2f} friction {bins[b][0] :.6f} area {bins[b][1] :.4f}')
 yp.sort()
 print(f"iterations {t} cells {nc} cl {cl:.4f} cd {dp + df:.5f} pressure {dp:.5f} friction {df:.5f} y+ median {yp[len(yp) // 2]:.1f} max {yp[-1]:.0f}")
 E2

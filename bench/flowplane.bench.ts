@@ -34,8 +34,12 @@ for (const a of (process.env.PL_A ?? "0,4").split(",").map(Number)) {
   t = performance.now();
   const res = runTunnel({
     tris: geo.tris, lo: geo.lo, hi: geo.hi, wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: "none", size: process.env.PL_SIZE ? { ahead: 3 * +process.env.PL_SIZE, behind: 8 * +process.env.PL_SIZE, side: 3 * +process.env.PL_SIZE, above: 3 * +process.env.PL_SIZE } : TUNNEL_SIZE,
-    symmetry: { axis: 1, at: 0 }, angle: a ? { attack: a, slip: 0 } : undefined, speed: V, rho, mu,
-    level: Number(process.env.PL_LEVEL ?? 6), grid: { ...(process.env.PL_WALL ? { wall: Number(process.env.PL_WALL) } : {}), ...(process.env.PL_CELLS ? { cells: Number(process.env.PL_CELLS) } : {}) }, iterations: Number(process.env.PL_IT ?? 1500), area: S, length: c, about: [2050, 0, 600], transition: process.env.PL_TU ? { tu: +process.env.PL_TU } : undefined,
-  }, p => { if (process.env.PL_LOG && p.stage === "solve" && p.iteration % 100 === 0) console.log(`  ${p.iteration} ${p.residual?.toExponential(2)} cells ${p.cells}`); });
+    symmetry: process.env.PL_NOSYM ? undefined : { axis: 1, at: 0 }, angle: a ? { attack: a, slip: 0 } : undefined, speed: V, rho, mu,
+    level: Number(process.env.PL_LEVEL ?? 6), grid: { ...(process.env.PL_GRID ? JSON.parse(process.env.PL_GRID) : {}), ...(process.env.PL_WALL ? { wall: Number(process.env.PL_WALL) } : {}), ...(process.env.PL_CELLS ? { cells: Number(process.env.PL_CELLS) } : {}) }, iterations: Number(process.env.PL_IT ?? 1500), area: S, length: c, about: [2050, 0, 600], transition: process.env.PL_TU ? { tu: +process.env.PL_TU } : undefined,
+  }, p => { if (process.env.PL_LOG && p.stage === "solve" && p.iteration % 100 === 0) console.log(`  ${p.iteration} ${p.residual?.toExponential(2)} cells ${p.cells}`); }, process.env.PL_DBG ? s => {
+    // PL_DBG n: the n fastest cells (where a run that blows up starts): place mm, level, share of the cell that is fluid
+    const g = s.mesh, sp = Array.from({ length: g.nc }, (_, c) => Math.hypot(s.u[c], s.v[c], s.w[c])), ix = sp.map((_, c) => c).sort((p, q) => (sp[q] || 1e99) - (sp[p] || 1e99)).slice(0, +process.env.PL_DBG!);
+    for (const c of ix) console.log(`  fast ${sp[c].toExponential(2)} at ${[0, 1, 2].map(a => (g.cx[3 * c + a] * 1e3).toFixed(0))} level ${g.level[c]} share ${g.share[c].toFixed(3)} wallD ${(g.wallD[c] * 1e3).toFixed(2)}`);
+  } : undefined);
   console.log(`α ${a}: CL ${res.cl.toFixed(3)} CD ${res.cd.toFixed(4)} (p ${res.cdPressure.toFixed(4)} f ${res.cdFriction.toFixed(4)}) Cm ${res.cm?.toFixed?.(3)} cells ${res.cells} it ${res.iterations} conv ${res.converged} retried ${res.retried} y+ ${res.yplus ? res.yplus.max.toFixed(0) + " " + (res.yplus.between * 100).toFixed(0) + "%" : "-"} ${((performance.now() - t) / 1000).toFixed(0)} s`);
 }

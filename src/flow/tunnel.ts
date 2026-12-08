@@ -7,6 +7,7 @@ import type { FlowSolution } from "./plots";
 import type { FlowProgress } from "./run";
 import { wallLoads, type FlowResult, type WallLoads, type FlowBc, type FlowResiduals, type FlowSettings } from "./solve";
 import { solveFlowAny } from "./native";
+import { curvedSurface } from "./curved";
 import { SurfaceLayer, bubbleRe, type TransitionResult } from "./transition";
 
 /** A direction along a model axis: axis 0..2 and sign. */
@@ -228,7 +229,7 @@ export interface TunnelInput extends TunnelSetup {
    * cells' Courant number), `out` s between kept pictures of the flow (absent = `end` / 60). */
   transient?: TunnelTransient;
   /** Grid choices in place of the tunnel's own (benches): splits from the root cells to the surface, cells kept at each size beside a wall, the near box's margin and the wake's length in model lengths, samples per cell direction. */
-  grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number; band?: number; link?: number; /** Benches: a box [x0, y0, z0, x1, y1, z1] in metres whose cells are split `levels` more times. */ zone?: { box: number[]; levels: number } };
+  grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number; band?: number; link?: number; /** false = wall friction from the cell's speed alone (`Turbulence.kwall` off). */ kwall?: boolean; /** Benches: a box [x0, y0, z0, x1, y1, z1] in metres whose cells are split `levels` more times. */ zone?: { box: number[]; levels: number }; /** Most extra split levels where the surface curves sharply against its cells (`curvedSurface`); 0 = none. */ curve?: number };
 }
 
 /** Cells at the model's surface across its largest size, per grid level. */
@@ -255,6 +256,13 @@ const TRANSITION_EVERY = 10, TRANSITION_FROM = 30;
 export const TUNNEL_ALPHA_U = 0.5, TUNNEL_SLIVER = 0.5;
 /** Turbulent tunnel runs: ω held at the wall law within this many cells of the surface, and cut cells less full than the second tied to their neighbour (friction then does not depend on how the surface crosses the cells). */
 export const TUNNEL_BAND = 2.5, TUNNEL_LINK = 0.5;
+/**
+ * Turbulent runs: up to this many more split levels where the surface curves sharply against its cells (a wing's
+ * nose: about 1 % more cells, pressure drag of a 12 % section at 48 cells per chord 0.0059 → 0.0037). One level
+ * only: with two or more a swept, tapering nose in 3D (an airplane's fin) kept a spot of runaway speed in its
+ * finest sliver cells.
+ */
+export const TUNNEL_CURVE = 1;
 export const RETRY_BLEND = 0.5, TUNNEL_INERTIA_STRONG = 0.2, RUNAWAY_FACTOR = 10, RUNAWAY_AFTER = 20;
 /** Forces are read every so many iterations; the last `FORCE_KEEP` readings make the mean of a flow that does not settle. */
 export const FORCE_EVERY = 5, FORCE_KEEP = 40;
@@ -396,6 +404,8 @@ const worst = (r: FlowResiduals) => Math.max(r.u, r.v, r.w, r.mass);
 /** Length of the fine wake, model lengths, in a run in time: shed vortices keep their spacing only on fine cells (cylinder Re 100, 24 cells across: St 0.145 / 0.163 / 0.165 / 0.166 with 2 / 4 / 6 / 8 lengths, 0.165 measured). */
 export const TRANSIENT_WAKE = 4;
 
+const curveWants = (levels: number, past: number): boolean => levels > 0 && past < levels;
+
 /** The tunnel's grid around a model (metres): root cells of `h × 2^splits`, split down to `h` at the model, one size coarser in its wake. */
 export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" | "up" | "ground" | "size" | "grid" | "symmetry" | "angle" | "span" | "transient">, h: number, splits = inp.grid?.splits ?? TUNNEL_SPLITS): { mesh: FlowMesh; box: { lo: [number, number, number]; hi: [number, number, number] } } {
   const mm = 1e-3, G = inp.grid ?? {}, body = new MeshBody(inp.tris), tb = tunnelBox(inp.lo, inp.hi, inp), H = h * (1 << splits);
@@ -420,9 +430,11 @@ export function tunnelMesh(inp: Pick<TunnelInput, "tris" | "lo" | "hi" | "wind" 
     // the wake runs with the wind, also sideways when the wind blows at an angle
     if (wd[a] > 0) whi[a] = Math.max(whi[a], inp.hi[a] * mm + wake * L * wd[a]); else if (wd[a] < 0) wlo[a] = Math.min(wlo[a], inp.lo[a] * mm + wake * L * wd[a]);
   }
+  // a wing's nose, a rounded edge: cells finer than the rest of the surface's where it turns within a few of them
+  const wallLevel = splits + (G.wall ?? 0), curved = G.curve ? curvedSurface(inp.tris, h / (1 << (G.wall ?? 0)) / mm, G.curve) : null, bent = curved?.levels.length ? curved : null;
   const mesh = buildMesh({ n, h: [H, H, H], o }, {
-    fluid: (x, y, z) => !body.inside(x / mm, y / mm, z / mm), outside: true, cut: (lo, hi) => body.hint(lo.map(v => v / mm), hi.map(v => v / mm)) !== null, wallLevel: splits + (G.wall ?? 0), maxLevel: splits + (G.wall ?? 0) + (G.zone?.levels ?? 0), buffer: G.buffer ?? 2, k: G.k ?? 6,
-    refine: (x, y, z, _s, level) => (level < splits - 1 && x > wlo[0] && x < whi[0] && y > wlo[1] && y < whi[1] && z > wlo[2] && z < whi[2]) || (!!G.zone && x > G.zone.box[0] && y > G.zone.box[1] && z > G.zone.box[2] && x < G.zone.box[3] && y < G.zone.box[4] && z < G.zone.box[5]),
+    fluid: (x, y, z) => !body.inside(x / mm, y / mm, z / mm), outside: true, cut: (lo, hi) => body.hint(lo.map(v => v / mm), hi.map(v => v / mm)) !== null, wallLevel, maxLevel: wallLevel + Math.max(G.zone?.levels ?? 0, bent ? G.curve! : 0), buffer: G.buffer ?? 2, k: G.k ?? 6,
+    refine: (x, y, z, s, level) => (!!bent && level >= splits - 1 && curveWants(bent.at(x / mm, y / mm, z / mm, s / mm), level - wallLevel)) || (level < splits - 1 && x > wlo[0] && x < whi[0] && y > wlo[1] && y < whi[1] && z > wlo[2] && z < whi[2]) || (!!G.zone && x > G.zone.box[0] && y > G.zone.box[1] && z > G.zone.box[2] && x < G.zone.box[3] && y < G.zone.box[4] && z < G.zone.box[5]),
   });
   return { mesh, box: { lo: [o[0] / mm, o[1] / mm, o[2] / mm], hi: [top[0] / mm, top[1] / mm, top[2] / mm] } };
 }
@@ -504,7 +516,7 @@ function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, 
   const re = inp.rho * inp.speed * length / inp.mu, turbulent = re > RE_TUNNEL_TURBULENT;
   // turbulent runs: the surface cells split once more than the level's own (a thin boundary layer; cheaper and
   // closer than the next level for streamlined bodies)
-  const gin: TunnelInput = turbulent && inp.grid?.wall === undefined ? { ...inp, grid: { ...inp.grid, wall: TUNNEL_WALL } } : inp;
+  const gin: TunnelInput = turbulent ? { ...inp, grid: { ...inp.grid, wall: inp.grid?.wall ?? TUNNEL_WALL, curve: inp.grid?.curve ?? TUNNEL_CURVE } } : inp;
   let h = L / (inp.grid?.cells ?? TUNNEL_CELLS[Math.max(0, Math.min(6, Math.round(inp.level) - 1))]);
   let made = tunnelMesh(gin, h);
   for (let k = 0; k < 4 && made.mesh.nc > cap; k++) { h *= Math.cbrt(made.mesh.nc / cap) * 1.05; made = tunnelMesh(gin, h); }
@@ -531,7 +543,7 @@ function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, 
   const layer = turbulent && inp.transition
     ? new SurfaceLayer(g, rho, mu, inp.transition.tu, wind, inp.span)
     : undefined;
-  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO, band: inp.grid?.band ?? TUNNEL_BAND, link: inp.grid?.link ?? TUNNEL_LINK, ...(layer ? { laminar: layer.laminar } : {}) } : undefined };
+  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO, band: inp.grid?.band ?? TUNNEL_BAND, link: inp.grid?.link ?? TUNNEL_LINK, kwall: inp.grid?.kwall ?? true, ...(layer ? { laminar: layer.laminar } : {}) } : undefined };
   // above this Reynolds number a wake sheds and nothing is steady: the probe wall shear (more accurate in creeping
   // and slow flow) would run away there, and the forces are read as a mean over the last iterations
   const probe = !turbulent && re < RE_STEADY;

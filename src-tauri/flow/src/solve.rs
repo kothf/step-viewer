@@ -991,7 +991,7 @@ pub fn read_problem_with(bk: &Block, stored: Option<std::sync::Arc<Mesh>>) -> Re
     chk(ub.len() == 3 * nb, "ub")?;
     let turbulence = if h["turbulence"].is_object() {
         let t = &h["turbulence"];
-        Some(Turbulence { intensity: t["intensity"].as_f64(), ratio: t["ratio"].as_f64(), speed: t["speed"].as_f64(), alpha: t["alpha"].as_f64(), band: t["band"].as_f64(), link: t["link"].as_f64() })
+        Some(Turbulence { intensity: t["intensity"].as_f64(), ratio: t["ratio"].as_f64(), speed: t["speed"].as_f64(), alpha: t["alpha"].as_f64(), band: t["band"].as_f64(), link: t["link"].as_f64(), kwall: t["kwall"].as_bool().unwrap_or(false) })
     } else { None };
     let heat = if h["heat"].is_object() {
         let e = &h["heat"];

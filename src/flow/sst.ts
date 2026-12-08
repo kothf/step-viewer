@@ -34,6 +34,12 @@ export interface Turbulence {
    */
   link?: number;
   /**
+   * Wall friction is the lower of the wall law read from the cell's speed and the law read with the friction speed
+   * of the cell's own turbulence, √(√β* k) (Launder & Spalding): on a thin boundary layer a wall cell reaches
+   * beyond the log layer, where the speed alone reads the friction 25 to 30 % high.
+   */
+  kwall?: boolean;
+  /**
    * Laminar region (transition spike, bench only for now): `wall` gives a wall element's laminar shear stress (Pa)
    * from a boundary-layer march, NaN where the layer is turbulent (c = its cell, i = its boundary face or −1, ut =
    * the cell's speed along the wall, y = its distance from the wall); `cells` = 1 where the turbulence model makes
@@ -46,6 +52,8 @@ const KAPPA = 0.41, BSTAR = 0.09, A1 = 0.31;
 const SK1 = 0.85, SK2 = 1, SW1 = 0.5, SW2 = 0.856, B1 = 0.075, B2 = 0.0828, G1 = 5 / 9, G2 = 0.44;
 /** Laminar wall cells (free transition): the wall viscosity that gives the march's shear is held to this many times μ. */
 const LAMINAR_MU_CAP = 10;
+/** `Turbulence.kwall` reads the law with the cell's own k only above this y⁺ (below it the sublayer rules). */
+const KWALL_MIN = 11;
 
 /** Reichardt's law of the wall u+ = f(y+) and its slope. */
 export function reichardt(yp: number): [number, number] {
@@ -75,7 +83,7 @@ export class Sst {
   /** Friction velocity per wall element; elements = wall boundary faces, then walls inside cells. */
   readonly utau: Float64Array; readonly wcell: Int32Array; readonly wface: Int32Array;
   private wy: Float64Array; private wn: Float64Array; private prim: Uint8Array;
-  private kin: number; private omin: number; private alpha: number; private lam?: Turbulence["laminar"];
+  private kin: number; private omin: number; private alpha: number; private lam?: Turbulence["laminar"]; private kwall = false;
   private kFix: Float64Array; private wFix: Float64Array;
   private gk: Float64Array; private gw: Float64Array;
   private S: Float64Array; private F1: Float64Array; private P: Float64Array; private omW: Float64Array;
@@ -93,7 +101,7 @@ export class Sst {
     this.kin = Math.max(1.5 * (iu * iu), 1e-12);
     this.omin = this.kin / (nu * (t.ratio ?? 10));
     this.alpha = t.alpha ?? 0.7;
-    this.lam = t.laminar;
+    this.lam = t.laminar; this.kwall = !!t.kwall;
     this.k = team.f64(nc).fill(this.kin); this.om = team.f64(nc).fill(this.omin);
     this.mut = team.f64(nc).fill(pb.rho * this.kin / this.omin);
     // Wall elements.
@@ -259,7 +267,13 @@ export class Sst {
         continue;
       }
       const yp = wallYPlus(ut * y / nu), [f, fp] = reichardt(yp), ut0 = yp * nu / y;
-      const muw = yp > 1e-6 ? mu * yp / f : mu;
+      let muw = yp > 1e-6 ? mu * yp / f : mu;
+      if (this.kwall) {
+        // the law read with the friction speed of the cell's own turbulence (Launder & Spalding), where that gives
+        // less: a wall cell reaching beyond the log layer over-reads the law from its speed alone
+        const uk = Math.sqrt(Math.sqrt(BSTAR) * Math.max(this.k[c], 0)), ys = uk * y / nu;
+        if (ys > KWALL_MIN) { const mk = mu * ys / reichardt(ys)[0]; if (mk < muw) muw = mk; }
+      }
       this.utau[e] = ut0;
       // the solver takes a cell wall's shear as muW × speed / wallD: the law was read at wallT
       if (i >= 0) muB[i] = muw; else muW[c] = muw * m.wallD[c] / y;
