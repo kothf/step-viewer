@@ -12,6 +12,7 @@ import { mateSystem, solve, type Geo, type LiveMate } from "../asm/solver";
 import { compose, rotation, translation, applyPoint } from "../asm/math";
 import type { AsmDoc, Mate, Tf } from "../asm/types";
 import type { V3 } from "../model/types";
+import { frameTimes } from "./frames";
 
 /** Standard gravity, mm/s². */
 export const G0 = 9806.65;
@@ -47,6 +48,8 @@ export interface DynInput {
   loads?: DynLoad[];
   /** Extra mates at time t (motors as locks that move with time). */
   extra?: (t: number) => Mate[];
+  /** Mate values at time t (motors and keys on distance or angle mates), by mate id. */
+  values?: (t: number) => Record<string, number>;
   drives?: DynDrive[];
   duration: number;
   fps: number;
@@ -54,6 +57,8 @@ export interface DynInput {
   tol?: number;
   /** Starting velocities by component (mm/s, rad/s, world). */
   init?: Record<string, { v?: V3; w?: V3 }>;
+  /** The array frames are pushed to (so a caller can read them while the run goes on). */
+  sink?: DynFrame[];
   /** Called after each frame; return true to stop (the frames so far are kept). */
   onFrame?: (i: number, t: number) => boolean | void;
 }
@@ -165,7 +170,14 @@ const DP_E = [71 / 57600, 0, -71 / 16695, 71 / 1920, -17253 / 339200, 22 / 525, 
 
 /** Runs a dynamic study from the components' current places to `duration`, a frame every 1/fps. */
 export function simulate(inp: DynInput): DynResult {
-  const { doc } = inp;
+  const doc0 = inp.doc;
+  /** The document with the mate values of time t. */
+  const docAt = (t: number): AsmDoc => {
+    const v = inp.values?.(t);
+    if (!v || !Object.keys(v).length) return doc0;
+    return { ...doc0, mates: (doc0.mates ?? []).map(m => (m.id in v ? { ...m, value: v[m.id] } : m)) };
+  };
+  const doc = doc0;
   const L = Math.max(1, inp.size);
   const tol = inp.tol ?? 1e-6;
   const comps = doc.components.filter(c => !c.suppressed);
@@ -182,7 +194,7 @@ export function simulate(inp: DynInput): DynResult {
   const sysAt = (t: number) => {
     let s = sysCache.get(t);
     if (!s) {
-      s = mateSystem({ doc, geo: inp.geo, faces: inp.faces, size: L, extra: inp.extra?.(t) });
+      s = mateSystem({ doc: docAt(t), geo: inp.geo, faces: inp.faces, size: L, extra: inp.extra?.(t) });
       if (sysCache.size > 24) sysCache.delete(sysCache.keys().next().value!);
       sysCache.set(t, s);
     }
@@ -345,7 +357,7 @@ export function simulate(inp: DynInput): DynResult {
     const br = sys.branches(tfs);
     const r = sys.rows(tfs, br);
     if (r.every(v => Math.abs(v) < 1e-9 * L)) return true;
-    const res = solve({ doc, geo: inp.geo, faces: inp.faces, size: L, extra: inp.extra?.(t), start: tfs, dof: false, centre: part => {
+    const res = solve({ doc: docAt(t), geo: inp.geo, faces: inp.faces, size: L, extra: inp.extra?.(t), start: tfs, dof: false, centre: part => {
       const c = comps.find(cc => cc.part === part && col.has(cc.id));
       return c ? inp.bodies[c.id].com : [0, 0, 0];
     } });
@@ -419,10 +431,11 @@ export function simulate(inp: DynInput): DynResult {
     return { t, tfs: { ...tfs }, react, drive, load: res.loadOut, ...e };
   };
 
-  const out: DynResult = { frames: [], steps: 0, hMin: Infinity, hMean: 0, rejected: 0, mateErr: 0, drift: null, stopped: false, missing };
-  const conservative = !drives.length && loads.every(l => l.kind === "spring" && l.c === 0) && !inp.extra;
-  const frames = Math.max(1, Math.round(inp.duration * inp.fps));
-  const dtFrame = inp.duration / frames;
+  const out: DynResult = { frames: inp.sink ?? [], steps: 0, hMin: Infinity, hMean: 0, rejected: 0, mateErr: 0, drift: null, stopped: false, missing };
+  const conservative = !drives.length && loads.every(l => l.kind === "spring" && l.c === 0) && !inp.extra && !inp.values;
+  // The motion study's own frame times (frames.ts): every 1/fps, the last at the study's end.
+  const times = frameTimes(inp.duration, inp.fps), frames = times.length - 1;
+  const dtFrame = Math.min(inp.duration, 1 / inp.fps);
   if (!projectPos(0)) { out.error = { code: "E-DYN-LOCK", t: 0 }; return out; }
   projectVel(0);
   out.frames.push(frameOf(0));
@@ -464,7 +477,7 @@ export function simulate(inp: DynInput): DynResult {
   keMax = Math.max(keMax, e0.ke);
   let worst = 0;
   for (let f = 1; f <= frames; f++) {
-    const tEnd = Math.min(inp.duration, f * dtFrame);
+    const tEnd = times[f];
     while (t < tEnd - 1e-12) {
       const hh = Math.min(h, tEnd - t);
       const coms = vars.map((_, i) => comOf(tfs, i));
