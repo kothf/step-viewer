@@ -7,6 +7,7 @@ import type { FlowSolution } from "./plots";
 import type { FlowProgress } from "./run";
 import { wallLoads, type FlowResult, type WallLoads, type FlowBc, type FlowResiduals, type FlowSettings } from "./solve";
 import { solveFlowAny } from "./native";
+import { SectionLayer, sectionLoops, type TransitionResult } from "./transition";
 
 /** A direction along a model axis: axis 0..2 and sign. */
 export interface AxisDir { axis: number; sign: 1 | -1 }
@@ -46,6 +47,12 @@ export interface TunnelSetup {
    * enters and leaves through its side faces. No angle of attack over a ground.
    */
   angle?: { attack: number; slip: number };
+  /**
+   * Free transition on a wing section (phase V5, docs/FRS-verification.md §6): the laminar boundary layer is marched
+   * from the stagnation point and turns turbulent where the onset criterion for `tu` (free-stream turbulence, %) says
+   * or where it separates. Only with `span`; without it the boundary layer is turbulent from the leading edge.
+   */
+  transition?: { tu: number };
 }
 
 /** The largest angle of attack or side-slip, degrees: beyond it the wake leaves through the tunnel's side too near the model. */
@@ -243,6 +250,8 @@ export const TUNNEL_INERTIA = 0.05;
 /** The oncoming air of a tunnel: turbulence intensity and eddy viscosity over the air's own. A pipe's defaults (5 %,
  * 10) made the air around a wing ten to twenty times as viscous as it is, and its boundary layer several times too thick. */
 export const TUNNEL_INTENSITY = 0.01, TUNNEL_RATIO = 1;
+/** Free transition: the laminar layer is marched again every this many iterations, from this one on (the flow round the section must have formed first). */
+const TRANSITION_EVERY = 10, TRANSITION_FROM = 30;
 export const TUNNEL_ALPHA_U = 0.5, TUNNEL_SLIVER = 0.5;
 /** Turbulent tunnel runs: ω held at the wall law within this many cells of the surface, and cut cells less full than the second tied to their neighbour (friction then does not depend on how the surface crosses the cells). */
 export const TUNNEL_BAND = 2.5, TUNNEL_LINK = 0.5;
@@ -264,6 +273,8 @@ export function forcesSteady(seen: readonly WallLoads[], rel: number): boolean {
 }
 
 export interface TunnelResult {
+  /** Free transition (`TunnelInput.transition`): where each side of the section turned turbulent. */
+  transition?: TransitionResult;
   /** Force of the air on the model in model axes (N), its pressure and friction parts, the moment about `about` (N·m). */
   force: [number, number, number]; pressure: [number, number, number]; friction: [number, number, number]; moment: [number, number, number];
   /** Along the wind, along up, and along up × wind (N). */
@@ -461,7 +472,14 @@ export function runTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | v
   return {
     ...res, force: back(res.force), pressure: back(res.pressure), friction: back(res.friction), moment: back(res.moment),
     box: turnedBox(res.box, back, c), about: about as [number, number, number], bodies: res.bodies?.map(b => ({ ...b, force: back(b.force) })),
+    ...(res.transition ? { transition: turnedLayer(res.transition, back, cm) } : {}),
   };
+}
+
+/** Transition points and normals (m) turned back about c (m) into model axes. */
+function turnedLayer(t: TransitionResult, back: (v: readonly number[]) => [number, number, number], c: readonly number[]): TransitionResult {
+  const pt = (p: readonly number[]) => back([p[0] - c[0], p[1] - c[1], p[2] - c[2]]).map((x, a) => x + c[a]) as [number, number, number];
+  return { ...t, stagnation: t.stagnation && pt(t.stagnation), sides: t.sides.map(s => ({ ...s, at: s.at && pt(s.at), normal: back(s.normal) })) };
 }
 
 /** The box (in model axes) that holds a box of the solver's axes turned back about c. */
@@ -509,7 +527,11 @@ function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, 
   const area = inp.area ?? (inp.span === undefined ? frontal : length * (made.box.hi[inp.span] - made.box.lo[inp.span]) * mm);
   const tol = inp.tol ?? TUNNEL_TOL, of = inp.iterations ?? TUNNEL_ITERATIONS, history: number[] = [];
   let first = 0;
-  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO, band: inp.grid?.band ?? TUNNEL_BAND, link: inp.grid?.link ?? TUNNEL_LINK } : undefined };
+  // free transition on a wing section: the march of the laminar layer, at the middle of the span
+  const layer = turbulent && inp.transition && inp.span !== undefined
+    ? new SectionLayer(g, sectionLoops(inp.tris, inp.span, 0.5 * (made.box.lo[inp.span] + made.box.hi[inp.span]) * mm), inp.span, rho, mu, inp.transition.tu, wind)
+    : undefined;
+  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO, band: inp.grid?.band ?? TUNNEL_BAND, link: inp.grid?.link ?? TUNNEL_LINK, ...(layer ? { laminar: layer.laminar } : {}) } : undefined };
   // above this Reynolds number a wake sheds and nothing is steady: the probe wall shear (more accurate in creeping
   // and slow flow) would run away there, and the forces are read as a mean over the last iterations
   const probe = !turbulent && re < RE_STEADY;
@@ -549,7 +571,8 @@ function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, 
         loads, ...(last ? {} : { runaway: { after: RUNAWAY_AFTER, factor: RUNAWAY_FACTOR } }),
         ...(turbulent ? { steady: { tol, rel: FORCE_STEADY, relMean: FORCE_STEADY_MEAN } } : {}),
       },
-      onIteration: (it, r) => {
+      onIteration: (it, r, now) => {
+        if (layer && it % TRANSITION_EVERY === 0 && it >= TRANSITION_FROM) layer.update(now.u, now.v, now.w, speed);
         const w = worst(r);
         if (it < 3) first = Math.max(first, w);
         const done = first > tol && w > 0 ? Math.max(0, Math.min(1, Math.log(first / w) / Math.log(first / tol))) : 0;
@@ -686,6 +709,6 @@ function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, 
     cd: drag / qa, cl: lift / qa, cs: sideF / qa, cm: [dot(l.moment, wind) / (qa * length), dot(l.moment, up) / (qa * length), dot(l.moment, side) / (qa * length)],
     cdPressure: dot(l.pressure, wind) / qa, cdFriction: dot(l.friction, wind) / qa,
     area, length, frontal, q, re, turbulent, blockage: section > 0 ? frontal / (sym ? 2 : 1) / section : 0, half: !!sym, box: made.box, pockets: g.pockets ?? 0,
-    ...(bodies ? { bodies } : {}), ...(time ? { time } : {}), maxSpeed, cells: g.nc, h, iterations: s.iterations, converged: steady, averaged, cdSwing: swing / qa, retried, history, ms: performance.now() - t0,
+    ...(bodies ? { bodies } : {}), ...(time ? { time } : {}), ...(layer ? { transition: layer.result() } : {}), maxSpeed, cells: g.nc, h, iterations: s.iterations, converged: steady, averaged, cdSwing: swing / qa, retried, history, ms: performance.now() - t0,
   };
 }
