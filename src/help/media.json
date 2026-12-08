@@ -9,6 +9,7 @@
 "fillet-edges":[800,500,1],
 "flow-plots":[960,600],
 "hole-place":[800,500,1],
+"macros-window":[900,528],
 "mass-properties":[960,600],
 "mat-dialog":[900,556],
 "mate-concentric":[800,500,1],
