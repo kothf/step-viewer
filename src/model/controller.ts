@@ -844,6 +844,8 @@ export class ModelController {
   get dirty() { return !!this.store?.dirty; }
 
   private load(doc: PartDoc, fileName: string, handle: FileSystemFileHandle | null, keep?: DocStore) {
+    // The same part coming in again from the vault (saved, checked in) keeps the user on the Vault tab.
+    const again = !keep && !!this.store && this.store.doc.id === doc.id && !!document.getElementById("tab-vault")?.classList.contains("on");
     this.host.leaveOthers?.();
     this.exitMode(false);
     this.vault = null;
@@ -884,7 +886,7 @@ export class ModelController {
     $("#empty").hidden = true;
     this.host.viewer.emptySize = 50;
     $("#t-features").hidden = false;
-    this.host.selectLeftTab("features");
+    if (!again) this.host.selectLeftTab("features");
     this.host.setMaterial?.(doc.material);
     // The part's units are the display units while it is open (FR-UI-116).
     if (doc.units.length !== units.current) this.host.setUnits?.(doc.units.length);

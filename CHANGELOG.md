@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.883.0] - 2026-12-08
+
+### Changed
+
+- Vault: deleting files no longer asks first. They go to the recycle bin at once, and the message names them and has Undo for 10 seconds (also after deleting several, from the panel or the vault explorer). Focus moves to the neighbouring file.
+- Vault menu: every item that is off says why (Check out, Undo check-out, Get latest). Save to vault and Check in… keep the vault on screen instead of going back to Features.
+- New browser vault: an empty name is refused at the field with what to type, and a name already taken says so there; nothing is made until the name is good. The message reads "Vault Shop is open".
+- Vault dialogs put the first focus on the first field (Workflow no longer starts on a Delete state button) and give focus back to what opened them, or to the Vault button, after they close.
+- Empty lists in the panel and the explorer say why they are empty: no files yet, no file matching the search (with Clear search) or the filters, or none in this view.
+- History and notifications read as sentences ("Checked in as version 2"), in Russian too. The Workflow dialog shows state names in the UI language and its lists are wide enough for whole names.
+- Row menus measure themselves before they are placed, so a menu opened at the right edge stays on screen.
+
 ## [1.882.0] - 2026-12-08
 
 ### Added
@@ -6119,7 +6131,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.882.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.883.0...HEAD
+[1.883.0]: https://github.com/kothf/step-viewer/compare/v1.882.0...v1.883.0
 [1.882.0]: https://github.com/kothf/step-viewer/compare/v1.881.0...v1.882.0
 [1.881.0]: https://github.com/kothf/step-viewer/compare/v1.880.0...v1.881.0
 [1.880.0]: https://github.com/kothf/step-viewer/compare/v1.879.0...v1.880.0
