@@ -189,6 +189,7 @@ await pg.waitForTimeout(2000);
 await pg.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && !s.flow.solving; }, null, { timeout: 7200000, polling: 2000 });
 await pg.waitForTimeout(1500);
 console.log("FILM", JSON.stringify(await pg.evaluate(() => window.__sv.sim.state().filmStats ?? null)));
+console.log("AIRHEAT", JSON.stringify(await pg.evaluate(() => ({ rows: window.__sv.sim.state().airHeat, text: [...document.querySelectorAll("#sim-tree [data-v=airheat], #sim-tree [data-v=airheatoff]")].map(e => e.textContent) }))));
 const s5 = await pg.evaluate(() => { const s = window.__sv.sim.state(), th = s.thermal; return { name: s.studyName, together: s.together, error: s.error, max: th?.max, min: th?.min, applied: th?.applied, out: th?.out?.reduce((a, b) => a + b, 0), flows: th?.flows, comps: th?.comps.map(c => ({ name: c.name, max: c.max, min: c.min, mean: c.mean, power: c.power, conv: c.conv, rad: c.rad })), parts: th?.parts, items: s.items }; });
 console.log("THERMAL", JSON.stringify(s5));
 await snap(pg, "together-thermal");

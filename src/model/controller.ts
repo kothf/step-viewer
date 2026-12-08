@@ -772,7 +772,7 @@ export class ModelController {
   // ---------- opening and closing ----------
 
   /** Starts a new, empty part. */
-  newPart(base?: string) {
+  newPart(base?: string, quiet = false) {
     let n = 1;
     const used = new Set([...journalList().map(j => j.doc.name), ...(this.host.openNames?.() ?? [])]);
     const name = (k: number) => (base ? (k === 1 ? base : `${base} ${k}`) : `Part${k}`);
@@ -780,8 +780,8 @@ export class ModelController {
     const doc = newPart(name(n));
     this.load(doc, "", null);
     this.warm();
-    // The tutorial (FR-HLP-003) names its part and gives the directions itself.
-    if (!base) toast(t("New part: click Sketch, pick a plane and draw a closed profile, then Extrude."));
+    // The tutorial (FR-HLP-003) names its part and gives the directions itself; a Help Try it (quiet) opens its command at once.
+    if (!base && !quiet) toast(t("New part: click Sketch, pick a plane and draw a closed profile, then Extrude."));
     return doc.id;
   }
 
@@ -844,6 +844,8 @@ export class ModelController {
   get dirty() { return !!this.store?.dirty; }
 
   private load(doc: PartDoc, fileName: string, handle: FileSystemFileHandle | null, keep?: DocStore) {
+    // The same part coming in again from the vault (saved, checked in) keeps the user on the Vault tab.
+    const again = !keep && !!this.store && this.store.doc.id === doc.id && !!document.getElementById("tab-vault")?.classList.contains("on");
     this.host.leaveOthers?.();
     this.exitMode(false);
     this.vault = null;
@@ -884,7 +886,7 @@ export class ModelController {
     $("#empty").hidden = true;
     this.host.viewer.emptySize = 50;
     $("#t-features").hidden = false;
-    this.host.selectLeftTab("features");
+    if (!again) this.host.selectLeftTab("features");
     this.host.setMaterial?.(doc.material);
     // The part's units are the display units while it is open (FR-UI-116).
     if (doc.units.length !== units.current) this.host.setUnits?.(doc.units.length);
@@ -4009,6 +4011,14 @@ export class ModelController {
     const loc = new Map([...P3_TOOLS(), ...SURF_TOOLS(), ...SM_TOOLS()].map(x => [x[0] as string, x[1]]));
     return [...fixed.map(([id, l]) => [id, t(l), l] as [string, string, string]), ...en.map(([id, l]) => [id, loc.get(id) ?? l, l] as [string, string, string])];
   }
+
+  /** Help "Try it" (1.879.0): why the part command `id` can't start now, or null. With no part open, the caller starts one first. */
+  helpCommandWhy(id: string): string | null {
+    if (this.store && this.mode.kind !== "none" && this.mode.kind !== "sketch") return t("Finish the current command first.");
+    return this.searchable("none").some(([c]) => c === id) ? null : t("Not available now");
+  }
+  /** Runs a part command for Help "Try it", as its command bar button does. */
+  helpCommand(id: string) { if (id === "import") this.importBodyFile(); else this.command(id); }
 
   /** Commands a custom keyboard shortcut can run (Settings ▸ Keyboard, gap list U1). */
   commandList(): [string, string, string][] { return this.searchable("none").filter(([id]) => id !== "undo" && id !== "redo" && id !== "save"); }
