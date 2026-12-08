@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Help ▸ Assemblies ▸ Pipes and tubes.
 
 Not in this release: flanges, fittings and tees at route ends, sloped runs, hoses, a clearance check of the route, and route drawings. A route's path runs along X, Y and Z. A drawing's BOM table lists a route as a plain part. Versions before this one cannot build a part that holds a route.
+
 ## [1.907.0] - 2026-12-08
 
 ### Added
