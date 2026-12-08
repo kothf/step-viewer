@@ -2261,7 +2261,7 @@ export class FlowUi {
         ? t("Friction is less sure here: on {b} % of the surface the cells at the wall sit between the two layers of the boundary layer (y⁺ 5 to 30){o}. The next grid level brings them closer; the y⁺ colours on the model show where.", { b: Math.round(100 * y.between), o: y.over > 0.005 ? t(" and on {o} % beyond it (above 300)", { o: Math.round(100 * y.over) }) : "" })
         : t("Wall cells reach y⁺ {m}.", { m: num(y.max, 3) }))}</p>`;
     }
-    if (r.turbulent) html += `<p class="sim-note muted" data-v="tslim">${esc(t("Streamlined shapes at this grid: lift reads a few per cent low and drag 15 to 50 % high (checked on 24 NACA profiles). Blunt shapes are closer."))}</p>`;
+    if (r.turbulent) html += `<p class="sim-note muted" data-v="tslim">${esc(t("Streamlined shapes at this grid: lift reads a few per cent low and drag 15 to 50 % high (checked on 24 NACA profiles). Blunt shapes are closer."))} <button type="button" class="sim-helplink" data-help-topic="accuracy">${esc(t("How this was checked"))}</button></p>`;
     if (r.pockets) html += `<p class="sim-note muted" data-v="tpockets">${esc(t("{n} closed cavity inside the model holds no air|{n} closed cavities inside the model hold no air", { n: r.pockets }))}</p>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
     return html;
