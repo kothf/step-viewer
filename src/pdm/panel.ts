@@ -3,7 +3,7 @@
 // Add files, Save the open part to the vault, the audit trail and the integrity check.
 import { tApp } from "../desktop";
 import { onLangChange, t, tAs } from "../i18n";
-import { confirmModal, storage, toast } from "../ui";
+import { confirmModal, storage, toast, trapFocus } from "../ui";
 import { unzipLimited, zip } from "../model/zip";
 import { packPart } from "../model/file";
 import type { PartDoc } from "../model/types";
@@ -70,6 +70,20 @@ const fmtDate = (iso: string) => new Date(iso).toLocaleString(undefined, { dateS
 const tm = (m: Msg) => t(m.key, m.p);
 /** State, transition and role names: the default workflow's are translated, a user's own are shown as typed (FR-PDM-083). */
 const tn = (s: string) => (s === WIP ? tAs("Draft", "Draft (lifecycle state)") : t(s));
+// History and notification lines in words (the log keeps its short action names; the audit table and CSV show those).
+const EVENT_WORDS: Record<string, [string, string]> = {
+  "add": ["Added as version {v}", "Added"], "check in": ["Checked in as version {v}", "Checked in"],
+  "check out": ["Checked out version {v}", "Checked out"], "undo check out": ["Check-out undone", "Check-out undone"],
+  "get latest": ["Got version {v}", "Got the latest version"], "roll back": ["Rolled back to version {v}", "Rolled back"],
+  "transition": ["State changed (version {v})", "State changed"], "delete": ["Moved to the recycle bin", "Moved to the recycle bin"],
+  "restore": ["Restored from the recycle bin", "Restored from the recycle bin"],
+};
+const eventText = (action: string, v?: number): string => {
+  const w = EVENT_WORDS[action];
+  if (w) return v ? t(w[0], { v }) : t(w[1]);
+  const s = t(action);
+  return (s.charAt(0).toUpperCase() + s.slice(1)) + (v ? ` v${v}` : "");
+};
 const errText = (e: unknown) => (e instanceof VaultError ? t(e.key, e.params) : t("Vault error: {err}", { err: (e as Error).message }));
 const download = (name: string, data: BlobPart, type: string) => {
   const a = document.createElement("a");
@@ -95,6 +109,11 @@ async function workspace(): Promise<VDir | null> {
   if (!nav?.getDirectory) return null;
   try { return await fsaDir(await nav.getDirectory()).dir("mcad-vaults", true); } catch { return null; }
 }
+
+// When a Vault menu item was last used: a dialog that opens after an await no longer sees the item as its opener.
+let menuUsed = -1e9;
+if (typeof document !== "undefined") document.addEventListener("pointerdown", e => { if ((e.target as Element | null)?.closest?.("#vault-menu")) menuUsed = performance.now(); }, true);
+if (typeof document !== "undefined") document.addEventListener("keydown", e => { if ((e.target as Element | null)?.closest?.("#vault-menu")) menuUsed = performance.now(); }, true);
 
 export class VaultPanel {
   vault: Vault | null = null;
@@ -302,6 +321,20 @@ export class VaultPanel {
 
   // ---------- opening ----------
 
+  /** New vault from the start form: the name is checked at its field (an empty or taken name makes nothing). */
+  private async newBrowserVault() {
+    const inp = this.host.querySelector<HTMLInputElement>("#v-name"), err = this.host.querySelector<HTMLElement>("#v-name-err");
+    if (!inp) return;
+    const name = inp.value.trim(), safe = name.replace(/[\\/:*?"<>|]/g, "_");
+    const ws = await workspace();
+    const taken = !!name && !!ws && (await ws.list()).some(e => e.kind === "dir" && e.name.toLowerCase() === safe.toLowerCase());
+    const msg = !name ? t("Type a name for the vault, for example the project's name") : taken ? t("A vault called {name} is here already: open it from the list above, or choose another name", { name: safe }) : "";
+    if (err) { err.textContent = msg; err.hidden = !msg; }
+    if (msg) inp.setAttribute("aria-invalid", "true"); else inp.removeAttribute("aria-invalid");
+    if (msg) { inp.focus(); return; }
+    await this.createInBrowser(name).catch(e => toast(t((e as Error).message), true));
+  }
+
   async createInBrowser(name: string) {
     const ws = await workspace();
     if (!ws) { toast(t("This browser has no private file system; pick a folder instead."), true); return; }
@@ -380,7 +413,10 @@ export class VaultPanel {
     storage.set("mc:lastVault", v.root.name);
     storage.set("mc:lastVaultWhere", where);
     await this.refresh();
-    toast(t("Vault {name} open", { name: v.info.name }), "success");
+    toast(t("Vault {name} is open", { name: v.info.name }), "success");
+    // The start form that had the focus is gone: the first thing to do in the new vault takes it.
+    const a = document.activeElement;
+    if (!a || a === document.body || !a.isConnected || this.host.contains(a)) this.host.querySelector<HTMLElement>('[data-a="add"]')?.focus();
     if (where === "browser") void this.keepStorage(false);
   }
 
@@ -863,7 +899,7 @@ export class VaultPanel {
     const f = await v.file(id);
     const log = await v.auditTrail(id);
     const rows = [...f.versions].reverse().map(x => `<tr><td>v${x.n}</td><td>${esc(fmtDate(x.at))}</td><td translate="no">${esc(x.user)}</td><td translate="no">${esc(x.comment)}</td><td>${fmtSize(x.size)}</td><td translate="no">${esc(x.rev ?? "")}</td><td>${esc(tn(x.state))}</td><td class="v-acts">${x.purged ? `<span class="muted">${esc(t("purged"))}</span>` : `<button class="btn small" data-open="${x.n}">${esc(t("Open"))}</button>${x.n !== v.latest(f).n ? `<button class="btn small" data-rb="${x.n}">${esc(t("Roll back"))}</button>` : ""}`}</td></tr>`).join("");
-    const events = log.map(e => `<li>${esc(fmtDate(e.at))} · <span translate="no">${esc(e.user)}</span> · ${esc(t(e.action))}${e.version ? ` v${e.version}` : ""}${e.action === "transition" && e.details ? ` · <span translate="no">${esc(e.details)}</span>` : ""}</li>`).join("");
+    const events = log.map(e => `<li>${esc(fmtDate(e.at))} · <span translate="no">${esc(e.user)}</span> · ${esc(eventText(e.action, e.version))}${e.action === "transition" && e.details ? ` · <span translate="no">${esc(e.details)}</span>` : ""}</li>`).join("");
     const vs = f.versions.filter(x => !x.purged).map(x => `<option value="${x.n}">v${x.n}${x.rev ? ` (${esc(x.rev)})` : ""}</option>`).join("");
     const cmp = f.versions.filter(x => !x.purged).length > 1 ? `<div class="row v-cmp"><span>${esc(t("Compare"))}</span><select name="ca" aria-label="${esc(t("First version"))}">${vs}</select><select name="cb" aria-label="${esc(t("Second version"))}">${vs.replace(`value="${v.latest(f).n}"`, `value="${v.latest(f).n}" selected`)}</select><button class="btn small" data-cmp>${esc(t("Compare"))}</button></div>` : "";
     const d = this.dialog(t("History of {name}", { name: f.path }), `${cmp}<div class="v-scroll"><table class="v-table"><thead><tr><th>${esc(t("Version"))}</th><th>${esc(t("Date"))}</th><th>${esc(t("User"))}</th><th>${esc(t("Comment"))}</th><th>${esc(t("Size"))}</th><th>${esc(t("Revision"))}</th><th>${esc(t("State"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><h4>${esc(t("Events"))}</h4><ul class="v-log">${events}</ul>`, [[t("Close"), "cancel"]]);
@@ -1299,11 +1335,38 @@ export class VaultPanel {
       this.dialog(t("Cannot delete {name}", { name: f.path }), `<p>${esc(t("These files use it:"))}</p><ul class="v-log">${users.map(u => `<li translate="no">${esc(u.path)}</li>`).join("")}</ul>`, [[t("Close"), "cancel"]]);
       return;
     }
-    if (!await confirmModal(t("Move {name} to the recycle bin?", { name: f.path }), t("Delete"))) return;
-    await this.run(async () => { await v.remove(id); toast(t("{name} is in the recycle bin", { name: f.path }), "success"); });
-    if (this.sel === id) this.sel = null;
+    // Deleting goes to the recycle bin, so it needs no question: the message has Undo.
+    const next = this.neighbour([id]);
+    await this.run(async () => { await v.remove(id); toast(t("{name} is in the recycle bin", { name: f.path }), "success", { label: t("Undo"), run: () => void this.undoDelete([id]) }); });
+    if (this.sel === id) this.sel = next;
     if (this.openId === id) this.app.doc()?.setVault(null);
     await this.render();
+    this.focusRow(next);
+  }
+
+  /** The file after (else before) the ones going, to take the selection and focus. */
+  private neighbour(ids: string[]) {
+    const order = this.files.map(f => f.id), gone = new Set(ids);
+    const at = Math.max(...ids.map(id => order.indexOf(id)));
+    return order.slice(at + 1).find(x => !gone.has(x)) ?? order.slice(0, Math.max(0, Math.min(...ids.map(id => order.indexOf(id))))).reverse().find(x => !gone.has(x)) ?? null;
+  }
+  private focusRow(id: string | null) {
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected && !this.host.contains(a)) return;
+    (id ? this.host.querySelector<HTMLElement>(`.v-row[data-id="${CSS.escape(id)}"]`) : null)?.focus() ?? this.host.querySelector<HTMLElement>(".v-files")?.focus();
+  }
+  /** Undo of a delete: the files come back from the recycle bin where they were. */
+  async undoDelete(ids: string[]) {
+    const v = this.vault;
+    if (!v) return;
+    await this.run(async () => {
+      for (const id of [...ids].reverse()) await v.restore(id);
+      toast(ids.length === 1 ? t("{name} restored", { name: (await v.file(ids[0])).path }) : t("{n} files restored", { n: ids.length }), "success");
+    });
+    this.sel = ids[0];
+    this.picked = new Set(ids.length > 1 ? ids : []);
+    await this.render();
+    this.focusRow(ids[0]);
   }
 
   // ---------- several files at once (FR-PDM-080) ----------
@@ -1402,7 +1465,7 @@ export class VaultPanel {
       this.dialog(t("Cannot delete these files"), `<p>${esc(t("Other files use them:"))}</p><ul class="v-log" translate="no">${blocked.map(b => `<li>${esc(b)}</li>`).join("")}</ul>`, [[t("Close"), "cancel"]]);
       return;
     }
-    if (!await confirmModal(t("Move {n} files to the recycle bin?", { n: ids.length }), t("Delete"))) return;
+    const next = this.neighbour(ids);
     await this.run(async () => {
       const left = [...ids];
       while (left.length) {
@@ -1412,12 +1475,13 @@ export class VaultPanel {
         const id = left.splice(k < left.length ? k : 0, 1)[0];
         await v.remove(id);
       }
-      toast(t("{n} files are in the recycle bin", { n: ids.length }), "success");
+      toast(t("{n} files are in the recycle bin", { n: ids.length }), "success", { label: t("Undo"), run: () => void this.undoDelete(ids) });
     });
     if (this.openId && set.has(this.openId)) this.app.doc()?.setVault(null);
     this.picked = new Set();
-    if (this.sel && set.has(this.sel)) this.sel = null;
+    if (this.sel && set.has(this.sel)) this.sel = next;
     await this.render();
+    this.focusRow(next);
   }
 
   // ---------- what's behind (FR-PDM-022) ----------
@@ -1557,7 +1621,10 @@ export class VaultPanel {
     const list = items.filter((it, k, a) => it || (k > 0 && k < a.length - 1 && a[k - 1] && a.slice(k + 1).some(Boolean)));
     menu.innerHTML = list.map((it, k) => (it ? `<button role="menuitem" tabindex="-1" data-k="${k}"${it[3] ? ` data-v="${it[3]}"` : ""}${it[2] ? ' class="v-menu-main"' : ""}>${esc(it[0])}</button>` : `<hr role="separator" />`)).join("");
     menu.hidden = false;
+    // Measured at the corner, so the last place does not squeeze it; a window resize closes it.
+    menu.style.left = menu.style.top = "0px";
     const r = menu.getBoundingClientRect();
+    addEventListener("resize", () => this.closeMenu(), { once: true });
     menu.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 8))}px`;
     menu.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 8))}px`;
     const btns = [...menu.querySelectorAll<HTMLButtonElement>("button")];
@@ -1911,7 +1978,7 @@ export class VaultPanel {
     storage.set(this.seenKey, new Date().toISOString());
     this.unseen = 0;
     await this.render();
-    this.dialog(t("Notifications"), list.length ? `<ul class="v-log">${list.map(e => `<li>${esc(fmtDate(e.at))} · <span translate="no">${esc(e.user)}</span> · ${esc(t(e.action))}${e.path ? ` · <span translate="no">${esc(e.path)}</span>` : ""}${e.version ? ` v${e.version}` : ""}${e.details ? ` · <span translate="no">${esc(e.details)}</span>` : ""}${e.to ? ` → <b translate="no">${esc(ROLES.includes(e.to as Role) ? tn(e.to) : e.to)}</b>` : ""}</li>`).join("")}</ul>` : `<p class="muted">${esc(t("Nothing new since your last visit."))}</p>`, [[t("Close"), "cancel"]]);
+    this.dialog(t("Notifications"), list.length ? `<ul class="v-log">${list.map(e => `<li>${esc(fmtDate(e.at))} · <span translate="no">${esc(e.user)}</span> · ${esc(eventText(e.action, e.version))}${e.path ? ` · <span translate="no">${esc(e.path)}</span>` : ""}${e.details ? ` · <span translate="no">${esc(e.details)}</span>` : ""}${e.to ? ` → <b translate="no">${esc(ROLES.includes(e.to as Role) ? tn(e.to) : e.to)}</b>` : ""}</li>`).join("")}</ul>` : `<p class="muted">${esc(t("Nothing new since your last visit."))}</p>`, [[t("Close"), "cancel"]]);
   }
 
   async breakLock(id: string) {
@@ -1988,8 +2055,9 @@ export class VaultPanel {
     if (!v) return;
     const w: Workflow = wf ?? structuredClone(v.workflow);
     const admin = v.has("Admin"), dis = admin ? "" : " disabled";
-    const opts = (sel: string) => w.states.map(s => `<option${s.name === sel ? " selected" : ""}>${esc(s.name)}</option>`).join("");
-    const states = w.states.map((s, i) => `<tr data-s="${i}"><td><input name="name" value="${esc(s.name)}" maxlength="40" aria-label="${esc(t("State"))}" translate="no"${dis} /></td><td><input type="color" name="color" value="${esc(s.color)}" aria-label="${esc(t("Colour"))}"${dis} /></td><td><input type="checkbox" name="checkout"${s.checkout ? " checked" : ""} aria-label="${esc(t("Can be checked out"))}"${dis} /></td><td><input type="checkbox" name="released"${s.released ? " checked" : ""} aria-label="${esc(t("Released"))}"${dis} /></td><td><input type="checkbox" name="obsolete"${s.obsolete ? " checked" : ""} aria-label="${esc(t("Obsolete"))}"${dis} /></td><td>${admin ? `<button class="btn small" data-del-s="${i}" aria-label="${esc(t("Delete"))}">✕</button>` : ""}</td></tr>`).join("");
+    // The default first state is stored as "Work in progress" and shown as "Draft" (tn): a name left as shown keeps the stored one.
+    const opts = (sel: string) => w.states.map(s => `<option value="${esc(s.name)}"${s.name === sel ? " selected" : ""}>${esc(tn(s.name))}</option>`).join("");
+    const states = w.states.map((s, i) => `<tr data-s="${i}"><td><input name="name" value="${esc(tn(s.name))}" maxlength="40" aria-label="${esc(t("State"))}" translate="no"${dis} /></td><td><input type="color" name="color" value="${esc(s.color)}" aria-label="${esc(t("Colour"))}"${dis} /></td><td><input type="checkbox" name="checkout"${s.checkout ? " checked" : ""} aria-label="${esc(t("Can be checked out"))}"${dis} /></td><td><input type="checkbox" name="released"${s.released ? " checked" : ""} aria-label="${esc(t("Released"))}"${dis} /></td><td><input type="checkbox" name="obsolete"${s.obsolete ? " checked" : ""} aria-label="${esc(t("Obsolete"))}"${dis} /></td><td>${admin ? `<button class="btn small" data-del-s="${i}" aria-label="${esc(t("Delete"))}">✕</button>` : ""}</td></tr>`).join("");
     const trs = w.transitions.map((x, i) => `<tr data-t="${i}"><td><input name="name" value="${esc(x.name)}" maxlength="40" aria-label="${esc(t("Transition"))}" translate="no"${dis} /></td><td><select name="from" aria-label="${esc(t("From"))}" translate="no"${dis}>${opts(x.from)}</select></td><td><select name="to" aria-label="${esc(t("To"))}" translate="no"${dis}>${opts(x.to)}</select></td>
       <td><select name="revision" aria-label="${esc(t("Revision"))}"${dis}><option value=""></option><option value="release"${x.revision === "release" ? " selected" : ""}>${esc(t("Next revision"))}</option><option value="pre"${x.revision === "pre" ? " selected" : ""}>${esc(t("Pre-release"))}</option></select></td>
       <td><select name="role" aria-label="${esc(t("Role"))}"${dis}><option value=""></option>${ROLES.map(r => `<option value="${r}"${x.role === r ? " selected" : ""}>${esc(tn(r))}</option>`).join("")}</select></td>
@@ -2008,7 +2076,7 @@ export class VaultPanel {
       const names = new Map<string, string>();
       const st = [...d.el.querySelectorAll<HTMLElement>("[data-s]")].map(r => {
         const old = w.states[+r.dataset.s!], q = (n: string) => r.querySelector<HTMLInputElement>(`[name="${n}"]`)!;
-        const name = q("name").value.trim() || old.name;
+        const typed = q("name").value.trim(), name = !typed || typed === tn(old.name) ? old.name : typed;
         names.set(old.name, name);
         return { name, color: q("color").value, checkout: q("checkout").checked, ...(q("released").checked ? { released: true } : {}), ...(q("obsolete").checked ? { obsolete: true } : {}) };
       });
@@ -2061,11 +2129,27 @@ export class VaultPanel {
     document.body.appendChild(d);
     d.innerHTML = `<form method="dialog"><h3 id="vault-dlg-title" translate="no">${esc(title)}</h3><div class="v-body">${html}</div><div class="row end">${buttons.map(([l, v], i) => `<button class="btn${i === buttons.length - 1 && buttons.length > 1 ? " primary" : ""}" value="${v}"${v === "cancel" ? " formnovalidate" : ""}>${esc(l)}</button>`).join("")}</div></form>`;
     d.returnValue = "";
-    const opener = document.activeElement as HTMLElement | null;
+    // The page itself is no opener: a command that awaited before asking (Check in reads the references first) finds
+    // the menu item already gone and focus on the body.
+    const was = document.activeElement as HTMLElement | null, opener = was && was !== document.body && was !== document.documentElement ? was : null;
+    const fromMenu = !!opener?.closest("#vault-menu") || !opener && performance.now() - menuUsed < 3000;
     d.showModal();
-    (d.querySelector<HTMLElement>("[autofocus]") ?? d.querySelector<HTMLElement>("button"))?.focus();
+    // First focus: a marked field, else the first field that takes input, else the first footer button (the safe one),
+    // never a button in the body (the Workflow dialog's first one deleted a state).
+    (d.querySelector<HTMLElement>("[autofocus]") ?? d.querySelector<HTMLElement>(".v-body :is(input:not([type=hidden]):not([type=file]), select, textarea):not(:disabled)") ?? d.querySelector<HTMLElement>(":scope > form > .row.end button"))?.focus();
     const el = d;
-    const done = new Promise<string>(res => el.addEventListener("close", () => { opener?.focus?.(); res(el.returnValue); }, { once: true }));
+    trapFocus(d, () => d.open);
+    // Back to what opened it; a Vault menu item or a row menu is gone by then, so the Vault button (or the panel) takes it.
+    const back = () => {
+      const seen = (e: HTMLElement | null) => !!e && e.isConnected && e.getClientRects().length > 0;
+      const btn = document.getElementById("vault-btn"), row = [document.querySelector<HTMLElement>("#vault-ex:not([hidden]) .vx-row.sel"), this.host.querySelector<HTMLElement>(".v-row.sel")].find(seen) ?? null;
+      const to = seen(opener) ? opener : (fromMenu ? [btn, row] : [row, btn]).find(seen);
+      to?.focus?.();
+    };
+    // What the dialog did often redraws the panel or loads a document afterwards, which drops focus again: look
+    // a few times while that settles and put it back when it fell to the page.
+    const keep = () => { back(); for (const ms of [0, 250, 800, 1800]) setTimeout(() => { const a = document.activeElement; if (!document.querySelector("dialog[open]") && (!a || a === document.body || !a.isConnected)) back(); }, ms); };
+    const done = new Promise<string>(res => el.addEventListener("close", () => { keep(); res(el.returnValue); }, { once: true }));
     return { el, done };
   }
 
@@ -2122,7 +2206,7 @@ export class VaultPanel {
         <p class="muted">${esc(t("A vault keeps every version of your files, with check-out, check-in, history and an audit trail."))}</p>
         ${user}
         ${names.length ? `<p class="v-h">${esc(tApp("Vaults in this browser", "Vaults in the app"))}</p><div class="v-list">${names.map(n => `<button class="btn small" data-openws="${esc(n)}" translate="no">${esc(n)}</button>`).join("")}</div>` : ""}
-        <div class="row"><input id="v-name" value="${esc(typed)}" placeholder="${esc(t("Vault name"))}" aria-label="${esc(t("Vault name"))}" maxlength="60" /><button class="btn small primary" data-a="new-ws"${ws ? "" : " disabled"}>${esc(t("New vault"))}</button></div>
+        <label class="v-lbl" for="v-name">${esc(t("Vault name"))}</label><div class="row"><input id="v-name" value="${esc(typed)}" maxlength="60" aria-describedby="v-name-err" /><button class="btn small primary" data-a="new-ws"${ws ? "" : " disabled"}>${esc(t("New vault"))}</button></div><p class="field-err v-ferr" id="v-name-err" hidden></p>
         <div class="row"><button class="btn small" data-a="import"${ws ? "" : " disabled"}>${esc(t("Import vault ZIP…"))}</button><input type="file" id="v-zip" accept=".zip" hidden /></div>
         <p class="v-h">${esc(t("Vault in a folder on this computer"))}</p>
         ${fsa ? `<p class="muted">${esc(t("Pick any folder, also on a network drive or a synced one: the vault's files and all their versions are kept there."))}</p>
@@ -2219,7 +2303,7 @@ export class VaultPanel {
         <input type="file" id="v-files" multiple hidden /></div>
         ${this.found ? `<p class="muted pad v-found">${esc(t("{n} file found|{n} files found", { n: shown.length }))}</p>` : ""}
         ${chips}
-        <div class="v-files" role="list" aria-label="${esc(t("Vault files"))}">${shown.length ? list : `<p class="muted pad">${esc(this.found || this.filter !== "all" ? t("Nothing found.") : t("No files yet: add files or save the open part to the vault."))}</p>`}</div>
+        <div class="v-files" role="group" tabindex="-1" aria-label="${esc(t("Vault files"))}">${shown.length ? list : this.found ? `<p class="muted pad v-none">${esc(t("No file matches “{q}”", { q: this.found.label }))} <button class="btn small" data-a="clearq">${esc(t("Clear search"))}</button></p>` : this.filter !== "all" ? `<p class="muted pad v-none">${esc(t("No file in this view"))} <button class="btn small" data-chip="all">${esc(t("Show all files"))}</button></p>` : `<p class="muted pad v-none">${esc(t("No files yet: add files or save the open part to the vault."))}</p>`}</div>
         ${multi || acts}`;
     }
     this.wire();
@@ -2311,7 +2395,7 @@ export class VaultPanel {
     h.querySelectorAll<HTMLElement>("[data-a]").forEach(b => b.addEventListener("click", () => {
       const id = this.sel;
       switch (b.dataset.a) {
-        case "new-ws": void this.createInBrowser(h.querySelector<HTMLInputElement>("#v-name")!.value).catch(e => toast(t((e as Error).message), true)); break;
+        case "new-ws": void this.newBrowserVault(); break;
         case "new-dir": void this.pickFolder(true); break;
         case "open-dir": void this.pickFolder(false); break;
         case "close": void this.closeVault(); break;
@@ -2365,6 +2449,7 @@ export class VaultPanel {
     q?.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); void this.find(q.value.trim() ? { text: q.value } : null, q.value.trim()); } });
     q?.addEventListener("search", () => { if (!q.value.trim()) void this.find(null, ""); });
     // Enter in the vault name box makes the vault, like its New vault button.
+    h.querySelector<HTMLInputElement>("#v-name")?.addEventListener("input", e => { const i = e.target as HTMLInputElement; if (i.hasAttribute("aria-invalid")) { i.removeAttribute("aria-invalid"); const er = h.querySelector<HTMLElement>("#v-name-err"); if (er) er.hidden = true; } });
     h.querySelector<HTMLInputElement>("#v-name")?.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); h.querySelector<HTMLButtonElement>('[data-a="new-ws"]:not([disabled])')?.click(); } });
   }
 }

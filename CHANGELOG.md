@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.883.0] - 2026-12-08
+## [1.887.0] - 2026-12-08
 
 ### Added
 
@@ -14,6 +14,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - On macOS the app menu holds About, Settings and Quit, Window ▸ Minimize is there, ⌘C/⌘V/⌘X/⌘A work in text fields through the system's own Edit items, files opened from Finder open in the app, and ⌘Q asks about unsaved documents like closing the window.
 - `mobiuscad --self-test <answers.json> [file]` checks an installed app and ends: it is served by itself and cross-origin isolated, finds its cores, WebGL 2 and its own solvers, solves a small structural case and a small flow with its solvers and in the page and compares the numbers bit for bit, opens the file given and times the start. Every release runs it on Linux, Windows and macOS (Intel too, under Rosetta) before attaching the packages.
 - Not there yet on Windows and macOS: the native STEP reader (it is in the Linux package): big STEP files open with the reader inside the page, as in a browser. Files dropped on the window on Windows open, but Save then asks where to save (the drop gives no path).
+
+## [1.885.0] - 2026-12-08
+
+### Added
+
+- Mechanical mates in assemblies (FRS-mechanisms MM1): **Rack and pinion** (a pinion's cylinder and a straight edge or axis of the rack; the rack moves 2π × the pitch radius per turn, the radius taken from the cylinder to start with), **Linear coupler** (one part moves along its axis or face normal by a ratio of another's travel), **Universal joint** (an output shaft turns with an input shaft at an angle, faster and slower within a turn as a real cross joint does) and **Path** (a vertex, a round edge's centre or an origin point runs along a curved edge or a chain of tangent edges; Free, a distance or a percent along it, from either end, and Follow path turns a picked axis of the part with the path). Motion studies drive a path mate's distance or percent with a motor or keys and plot the travel of rack, coupler, universal joint and path mates.
+
+### Fixed
+
+- A click near the seam of a round edge in the Mate panel picked the face under it instead of the edge.
+
+## [1.884.0] - 2026-12-08
+
+### Added
+
+- Macros (File ▸ Macros…): write a short JavaScript macro that builds or changes the open part, or makes a new one, and run it with Run macro or Ctrl+Enter. A macro reads the part's features and variables, sets variables and dimensions, draws sketches (lines, rectangles, circles, arcs, polygons, slots), extrudes, cuts, revolves, fillets, chamfers, adds planes, suppresses and removes features, and can build the part to read its volume, mass, faces and errors. What it changes goes in as one undo step "Macro: <name>"; a macro that fails, or is stopped, leaves the part as it was and says which line failed.
+- Macros run on their own, cut off from the page: no network, no browser storage, no access to the app's window, and code made from text is refused. A macro is stopped after 60 seconds of its own time, with Stop, or with Esc.
+- The Macros window keeps your macros in this browser, starts from five examples (a plate with holes, a flange from variables, rounded edges, a size table, a list of the features), and imports and exports them as .js files. The functional requirements for the scripting work are in docs/FRS-scripting.md.
+
+## [1.883.0] - 2026-12-08
+
+### Changed
+
+- Vault: deleting files no longer asks first. They go to the recycle bin at once, and the message names them and has Undo for 10 seconds (also after deleting several, from the panel or the vault explorer). Focus moves to the neighbouring file.
+- Vault menu: every item that is off says why (Check out, Undo check-out, Get latest). Save to vault and Check in… keep the vault on screen instead of going back to Features.
+- New browser vault: an empty name is refused at the field with what to type, and a name already taken says so there; nothing is made until the name is good. The message reads "Vault Shop is open".
+- Vault dialogs put the first focus on the first field (Workflow no longer starts on a Delete state button) and give focus back to what opened them, or to the Vault button, after they close.
+- Empty lists in the panel and the explorer say why they are empty: no files yet, no file matching the search (with Clear search) or the filters, or none in this view.
+- History and notifications read as sentences ("Checked in as version 2"), in Russian too. The Workflow dialog shows state names in the UI language and its lists are wide enough for whole names.
+- Row menus measure themselves before they are placed, so a menu opened at the right edge stays on screen.
 
 ## [1.882.0] - 2026-12-08
 
@@ -6129,7 +6159,10 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.883.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.887.0...HEAD
+[1.887.0]: https://github.com/kothf/step-viewer/compare/v1.885.0...v1.887.0
+[1.885.0]: https://github.com/kothf/step-viewer/compare/v1.884.0...v1.885.0
+[1.884.0]: https://github.com/kothf/step-viewer/compare/v1.883.0...v1.884.0
 [1.883.0]: https://github.com/kothf/step-viewer/compare/v1.882.0...v1.883.0
 [1.882.0]: https://github.com/kothf/step-viewer/compare/v1.881.0...v1.882.0
 [1.881.0]: https://github.com/kothf/step-viewer/compare/v1.880.0...v1.881.0

@@ -5804,7 +5804,6 @@ try {
     await mp.waitForFunction(() => !document.querySelector("#vault-panel .v-lock"));
     // Delete and restore say what happened.
     await mp.click('#vault-panel [data-a="del"]');
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => /recycle bin/.test(document.querySelector("#toasts")?.textContent ?? ""));
     const deleted = await toastText();
     await vaultMore(mp, "bin");
@@ -5895,12 +5894,11 @@ try {
     const oneMenu = await menuText();
     const oneSel = await selNames();
     await mp.keyboard.press("Escape");
-    // Ctrl+A in the list, then Delete: all four to the recycle bin after one question.
+    // Ctrl+A in the list, then Delete: all four to the recycle bin at once, with Undo in the message.
     await rows.nth(0).focus();
     await mp.keyboard.press("Control+a");
     const allSel = await selNames();
     await mp.keyboard.press("Delete");
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => window.__sv.vault.files.length === 0);
     // What's behind: the part moves on, its drawing still keeps v1's copy; Update puts v2's document in (FR-PDM-022).
     const pmf = { format: "mobiuscad", schema: 1, kind: "part" }, wmf = { format: "mobiuscad", schema: 1, kind: "drawing" };
@@ -7802,8 +7800,6 @@ try {
     // Delete the spare file to the recycle bin and restore it.
     await mp.click('#vault-panel .v-row:has-text("spare.txt")');
     await mp.click('#vault-panel [data-a="del"]');
-    await mp.waitForSelector("#confirm[open]");
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => document.querySelectorAll("#vault-panel .v-row").length === 1);
     await vaultMore(mp, "bin");
     await mp.waitForSelector("#vault-dlg [data-restore]");
@@ -9011,6 +9007,18 @@ try {
     // 1.782: mate references beside faces: the learnt references of a part hold its edges, vertices and origin.
     const refs = await mp.evaluate(() => { const a = window.__sv.asm, c = a.doc.components[1], m = a.geo.get(c.part), keys = [...m.keys()]; return { edges: keys.filter(k => k.startsWith("@e:")).length, verts: keys.filter(k => k.startsWith("@v:")).length, xy: a.localGeo({ comp: c.id, face: "@o:XY" })?.k, o: a.localGeo({ comp: c.id, face: "@o:O" })?.k }; });
     check(refs.edges > 0 && refs.xy === "plane" && refs.o === "point", `asm 1.783: a component's edges and origin are mate references (${JSON.stringify(refs)})`);
+    // 1.883: mechanical mates: rack and pinion for a cylinder and a straight edge (ratio = the radius), universal
+    // joint and linear coupler for two cylinders, path only for a curve (FR-MMT-001…004).
+    const mech = await mp.evaluate(() => {
+      const a = window.__sv.asm, [c0, c1] = a.doc.components, g0 = a.geo.get(c0.part), g1 = a.geo.get(c1.part);
+      const cyl = (g, c) => { for (const [k, v] of g) if (v.k === "axis" && v.r > 0 && !k.startsWith("@")) return { comp: c.id, face: k }; return null; };
+      const line = (g, c) => { for (const [k, v] of g) if (k.startsWith("@e:") && v.k === "axis" && !v.r && !v.c) return { comp: c.id, face: k }; return null; };
+      const on = () => [...document.querySelectorAll("#asm-pm [data-mt]")].filter(b => !b.disabled).map(b => b.dataset.mt);
+      a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: line(g0, c0) }); a.renderPanel(); const rackFits = on(); a.setMateType("rack"); const ratio = a.mating.ratio; a.cancelMate();
+      a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: cyl(g0, c0) }); a.renderPanel(); const two = on(); a.cancelMate();
+      return { rackFits, ratio, two };
+    });
+    check(mech.rackFits.includes("rack") && !mech.rackFits.includes("path") && mech.ratio > 0 && ["ujoint", "coupler", "gear"].every(k => mech.two.includes(k)) && !mech.two.includes("rack"), `asm 1.885: mechanical mates offered by reference kinds (${JSON.stringify(mech)})`);
     // Delete the coincident mate from the tree: the pin can slide along the axis again.
     await mp.hover("#asm-tree .ft-mate >> nth=1");
     await mp.click('#asm-tree .ft-mate >> nth=1 >> [data-a="del"]');
@@ -20775,6 +20783,92 @@ try {
     await cp.click("#mc-cancel").catch(() => {});
     check(wall.ok && Math.abs(wall.v - (120000 + 600)) < 0.5 && auto.sketch === "o" && auto.thin?.t?.v === 2,
       `model 1.785: a thin extrude of an open line is a 30 × 2 × 10 wall, and Extrude on an open chain starts with Thin on (${JSON.stringify({ wall, auto })})`);
+    await ctx.close();
+  }
+  if (inShard(4)) {
+    // macros SC1: File ▸ Macros runs the plate example into a new part as one undo step; the sandbox has no network or storage;
+    // an endless loop stops at the time limit; an error names its line and changes nothing; the Russian window has no English left.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug&macrolimit=2`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug&macrolimit=2`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const empty = await mp.evaluate(() => ({ none: !!document.querySelector("#mac-dlg .mac-none"), run: document.querySelector("#mac-dlg [data-a=run]").disabled }));
+    await mp.selectOption("#mac-dlg [data-a=example]", "plate");
+    const st = async () => JSON.parse(await mp.evaluate(async () => { const s = await window.__sv.macros(); return JSON.stringify({ runs: s.runs, running: s.running, last: s.lastResult }); }));
+    const ran = async n => { for (let i = 0; i < 1200; i++) { const s = await st(); if (s.runs >= n && !s.running) return s; await mp.waitForTimeout(100); } return st(); };
+    await mp.click("#mac-dlg [data-a=run]");
+    const r1 = await ran(1);
+    await mp.waitForFunction(() => window.__sv.model?.store && document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    const plate = await mp.evaluate(() => ({ v: window.__sv.model.last().props.volume, label: window.__sv.model.store.undoLabel, n: window.__sv.model.store.doc.features.length,
+      out: document.querySelector("#mac-dlg .mac-out").textContent }));
+    check(empty.none && empty.run && r1.last?.ok && Math.abs(plate.v / (120000 - 4 * Math.PI * 16 * 20) - 1) < 5e-4 && /Volume/.test(plate.out) && /Done\. New part Plate/.test(plate.out),
+      `macros SC1: the plate example builds a 100 × 60 × 20 plate with four Ø8 holes in a new part (${JSON.stringify({ empty, ok: r1.last?.ok, plate })})`);
+    // Sandbox: no network, storage, document or messages to the page; code made from text is refused.
+    await mp.click("#mac-dlg [data-a=new]");
+    await mp.fill("#mac-code", `const has = k => { try { return typeof globalThis[k] !== "undefined"; } catch { return "throws"; } };
+const out = {}; for (const k of ["fetch", "XMLHttpRequest", "importScripts", "indexedDB", "localStorage", "document", "postMessage", "WebSocket", "caches", "Worker"]) out[k] = has(k);
+let ev = "ok"; try { (0, Object.getPrototypeOf(function () {}).constructor)("return 1")(); ev = "ran"; } catch { ev = "refused"; }
+let tm = "ok"; try { setTimeout("1"); tm = "ran"; } catch { tm = "refused"; }
+return JSON.stringify({ out, ev, tm });`);
+    await mp.click("#mac-dlg [data-a=run]");
+    const r2 = await ran(2);
+    const box = JSON.parse(r2.last?.value?.replace(/^"|"$/g, "").replace(/\\"/g, '"') ?? "{}");
+    check(r2.last?.ok && box.out && Object.values(box.out).every(v => v === false) && box.ev === "refused" && box.tm === "refused" && plate.n === await mp.evaluate(() => window.__sv.model.store.doc.features.length),
+      `macros SC1: the sandbox has no fetch, XMLHttpRequest, importScripts, indexedDB, localStorage, document or postMessage, and refuses code made from text (${JSON.stringify({ ok: r2.last?.ok, value: r2.last?.value })})`);
+    // An endless loop stops at the 2 s limit; the page stays responsive and the part is unchanged.
+    const before = await mp.evaluate(() => JSON.stringify(window.__sv.model.store.doc));
+    await mp.fill("#mac-code", "while (true) {}");
+    const t0 = Date.now();
+    await mp.click("#mac-dlg [data-a=run]");
+    const tick = await mp.evaluate(() => new Promise(r => { const a = performance.now(); setTimeout(() => r(performance.now() - a), 50); }));
+    const r3 = await ran(3);
+    const dt = Date.now() - t0;
+    const same3 = before === await mp.evaluate(() => JSON.stringify(window.__sv.model.store.doc));
+    check(!r3.last?.ok && r3.last?.stopped === "time" && dt < 4000 && tick < 500 && same3,
+      `macros SC1: an endless loop is stopped by the time limit, the page stays responsive and the part is unchanged (${JSON.stringify({ stopped: r3.last?.stopped, dt, tick, same3 })})`);
+    // An error on line 3 after adding a feature: the line is named, nothing changes, no undo step.
+    const label = await mp.evaluate(() => window.__sv.model.store.undoLabel);
+    await mp.fill("#mac-code", `const s = part.sketch("XY");\ns.circle(0, 0, 5);\nthrow new Error("Stop here");`);
+    await mp.click("#mac-dlg [data-a=run]");
+    const r4 = await ran(4);
+    const err = await mp.evaluate(() => ({ at: document.querySelector("#mac-dlg .mac-at")?.dataset.line, bad: document.querySelector("#mac-dlg .mac-gut b")?.textContent,
+      same: true, label: window.__sv.model.store.undoLabel }));
+    const same4 = before === await mp.evaluate(() => JSON.stringify(window.__sv.model.store.doc));
+    check(!r4.last?.ok && r4.last?.line === 3 && err.at === "3" && err.bad === "3" && same4 && err.label === label,
+      `macros SC1: an error on line 3 names line 3, leaves the part as it was and adds no undo step (${JSON.stringify({ line: r4.last?.line, err, same4 })})`);
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    // Russian: nothing in the window stays in English (code, macro names and API words aside).
+    await mp.click("#lang-btn");
+    await mp.waitForTimeout(300);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.waitForTimeout(200);
+    const left = await mp.evaluate(() => {
+      const out = [], root = document.querySelector("#mac-dlg");
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (n.parentElement.closest('[translate="no"], script, style, .mac-out, .mac-gut') || !n.parentElement.getClientRects().length) continue;
+        const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+Enter/g, "");
+        if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
+      }
+      for (const el of root.querySelectorAll("[aria-label], [title], option")) {
+        const t = (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent).replace(/Ctrl\+Enter/g, "");
+        if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
+      }
+      return out;
+    });
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.click("#lang-btn");
+    check(left.length === 0, `macros SC1: no English left in the Russian Macros window${left.length ? ": " + left.slice(0, 8).join(" | ") : ""}`);
     await ctx.close();
   }
   if (inShard(2)) {

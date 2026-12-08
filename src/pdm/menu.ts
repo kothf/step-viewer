@@ -83,10 +83,10 @@ export class VaultMenu {
     return [
       { head: t("Vault"), name: v.info.name },
       { id: "save", label: t("Save to vault"), on: !!doc && !st, title: t("The open part, assembly or drawing becomes a vault file, checked out to you") },
-      { id: "co", label: t("Check out"), on: !!st?.canCheckOut, title: st ? undefined : t("For the open document, once it is in the vault") },
+      { id: "co", label: t("Check out"), on: !!st?.canCheckOut, title: !st ? t("For the open document, once it is in the vault") : st.mine ? t("It is checked out to you already") : st.canCheckOut ? undefined : t("Someone else has it checked out, or its state does not allow changes") },
       { id: "ci", label: t("Check in…"), on: !!st?.mine, title: t("Stores the open document as the next version, with a comment") },
-      { id: "undo", label: t("Undo check-out"), on: !!st?.mine },
-      { id: "latest", label: t("Get latest"), on: !!st },
+      { id: "undo", label: t("Undo check-out"), on: !!st?.mine, title: st?.mine ? t("Throws away the changes since the check-out") : t("For the open document, once it is checked out to you") },
+      { id: "latest", label: t("Get latest"), on: !!st, title: st ? t("Replaces the open document with the newest version in the vault") : t("For the open document, once it is in the vault") },
       { id: "hist", label: t("History…"), on: !!st, title: t("Every version: open an older one, compare or roll back") },
       "-",
       { id: "add", label: t("Add files…") },
@@ -109,7 +109,7 @@ export class VaultMenu {
     this.el.innerHTML = items.map(it => {
       if (it === "-") return "<hr />";
       if ("head" in it) return `<div class="vm-h">${esc(it.head)}${it.name ? `: <b translate="no">${esc(it.name)}</b>` : ""}</div>`;
-      return `<button role="menuitem" data-v="${esc(it.id)}"${it.on === false ? " disabled" : ""}${it.title ? ` title="${esc(it.title)}"` : ""}><span class="fm-l"${it.name ? ' translate="no"' : ""}>${esc(it.label)}</span>${it.note ? `<span class="fm-k">${esc(it.note)}</span>` : ""}</button>`;
+      return `<button role="menuitem" data-v="${esc(it.id)}"${it.on === false ? " disabled" : ""}${it.title ? ` title="${esc(it.title)}"` : ""}${it.title && it.on === false ? ` aria-description="${esc(it.title)}"` : ""}><span class="fm-l"${it.name ? ' translate="no"' : ""}>${esc(it.label)}</span>${it.note ? `<span class="fm-k">${esc(it.note)}</span>` : ""}</button>`;
     }).join("");
     this.el.hidden = false;
     btn.setAttribute("aria-expanded", "true");

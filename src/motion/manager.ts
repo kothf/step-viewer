@@ -14,7 +14,7 @@ import type { AsmController } from "../asm/controller";
 import type { Mate, Tf } from "../asm/types";
 import type { V3 } from "../model/types";
 import type { Viewer } from "../viewer/Viewer";
-import { AXIS_MATES, VALUE_MATES, axisLock, cameraAt, colorAt, explodeKeys, fadeKeys, frameAt, poseAt, posed, frameCount, frameTime, motorAmount, orbitKeys, exprValue, motorPlotUnit, motorSeries, type MotorPlot, parsePoints, parseSegments, playTime, type PointsFit, sortKeys, valueAt } from "./evaluate";
+import { AXIS_MATES, valueMate, axisLock, cameraAt, colorAt, explodeKeys, fadeKeys, frameAt, poseAt, posed, frameCount, frameTime, motorAmount, orbitKeys, exprValue, motorPlotUnit, motorSeries, type MotorPlot, parsePoints, parseSegments, playTime, type PointsFit, sortKeys, valueAt } from "./evaluate";
 import { encodeGif, gifDelays } from "./gif";
 import { frameName, frameTimes } from "./frames";
 import { zip } from "../model/zip";
@@ -213,7 +213,7 @@ export class MotionManager {
   /** Mates a key track or a motor can drive. */
   private drivable() {
     const mates = (this.asm.doc?.mates ?? []).filter(m => !m.suppressed);
-    return { value: mates.filter(m => VALUE_MATES.has(m.type)), axis: mates.filter(m => AXIS_MATES.has(m.type)) };
+    return { value: mates.filter(valueMate), axis: mates.filter(m => AXIS_MATES.has(m.type)) };
   }
 
   /** Components a placement track can move: top-level ones that no mate holds (the mates would fight it). */
@@ -237,7 +237,7 @@ export class MotionManager {
     const s = this.study, mate = (this.asm.doc?.mates ?? []).find(m => m.id === ref);
     const tr: Track | null =
       kind === "mate" && mate ? { id: uid("mt_"), kind: "mate", mate: ref, keys: [{ t: 0, v: mate.value ?? 0 }, { t: s.duration, v: mate.value ?? 0 }] }
-      : kind === "motor" && mate ? { id: uid("mt_"), kind: "motor", mate: ref, motion: mate.type === "distance" ? "linear" : "rotary", profile: "constant", speed: 10, amp: mate.type === "distance" ? 10 : 30 * DEG, freq: 0.5, start: 0, end: s.duration }
+      : kind === "motor" && mate ? { id: uid("mt_"), kind: "motor", mate: ref, motion: mate.type === "distance" || mate.type === "path" ? "linear" : "rotary", profile: "constant", speed: 10, amp: mate.type === "distance" || mate.type === "path" ? 10 : 30 * DEG, freq: 0.5, start: 0, end: s.duration }
       : kind === "explode" && ref ? { id: uid("mt_"), kind: "explode", view: ref, keys: explodeKeys(s.duration) }
       : kind === "pose" && this.movable().some(c => c.id === ref) ? { id: uid("mt_"), kind: "pose", comp: ref, keys: [{ t: 0, d: [0, 0, 0], r: [0, 0, 0] }, { t: s.duration, d: [0, 0, 0], r: [0, 0, 0] }] }
       : kind === "look" && this.asm.doc?.components.some(c => c.id === ref) ? { id: uid("mt_"), kind: "look", comp: ref, keys: fadeKeys(0, s.duration, false, this.compOpacity(ref)) }
@@ -620,7 +620,7 @@ export class MotionManager {
     const m = (this.asm.doc?.mates ?? []).find(k => k.id === mate);
     if (!m) return;
     const id = uid("tr_"), color = TRACE_COLORS[this.traces.length % TRACE_COLORS.length];
-    const angular = m.type === "angle" || m.type === "limitangle" || m.type === "gear" || m.type === "hinge" || m.type === "concentric";
+    const angular = m.type === "angle" || m.type === "limitangle" || m.type === "gear" || m.type === "hinge" || m.type === "concentric" || m.type === "ujoint";
     this.edit(st => { (st.traces ??= []).push({ id, comp: "", mate, p: [0, 0, 0], color, plot: angular ? "angle" : "dist" }); });
     this.sel = null;
     this.selTrace = id;
@@ -716,7 +716,7 @@ export class MotionManager {
         }
         if (x.mate) {
           const m = mates.get(x.mate), ga = m && this.asm.localGeo(m.a), gb = m && this.asm.localGeo(m.b);
-          this.mateVals.set(x.id, m && ga && gb ? mateMeasures(all, m.a.comp, m.b.comp, ga, gb) : { dist: [], angle: [] });
+          this.mateVals.set(x.id, m && ga && gb ? mateMeasures(all, m.a.comp, m.b.comp, ga, gb, m.type) : { dist: [], angle: [] });
           continue;
         }
         // Relative to a component: the path is kept in its coordinates and drawn in a group that moves with it.
