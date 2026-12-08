@@ -1,0 +1,195 @@
+# MöbiusCAD Verification Manual
+
+How far the numbers of MöbiusCAD's structural, thermal and flow analyses can be trusted: every check the solvers are
+held to, its reference, the settings used, the result, the margin and how to run it again.
+
+| | |
+| --- | --- |
+| Describes | MöbiusCAD 1.887 and later (until a solver changes; each such release updates this manual) |
+| Requirements | [FRS-verification.md](FRS-verification.md) (FR-VER-001..006) |
+| Detail reports | [structural-validation.md](structural-validation.md), [thermal-validation.md](thermal-validation.md), [flow-spike.md](flow-spike.md), [flow-naca.md](flow-naca.md) |
+
+## How to read it
+
+- **Reference**: *closed form* (an exact or textbook formula), *CalculiX* (CalculiX 2.21 on a second-order tetrahedral
+  Gmsh mesh of the same geometry), *OpenFOAM* (v1912, same turbulence model), *XFOIL* (panel method with boundary
+  layer), *benchmark* (published numerical benchmark), *measured* (experiment).
+- **Run**: **CI** means a unit test in `tests/unit/` that runs on every commit of `main`
+  (`npm run test:unit`). A bench (`node bench/run.mjs bench/<name>.bench.ts …`) or a hands-on script
+  (`node tests/human/<name>.mjs`, real clicks in the packaged app) names the release it was last run on.
+- **Verdict**: **pass** = within the margin; **limit** = a known shortfall, stated with its numbers in
+  [Known limits](#known-limits).
+- Reference solvers run offline for comparison only; nothing of them is shipped with the app.
+
+## Summary
+
+| Analysis | What is checked | Typical agreement | Weakest point |
+| --- | --- | --- | --- |
+| Structural, parts | 3 engine parts against CalculiX; beams, plates, Lamé, thermal stress in closed form | displacement within 1.8 %, peak stress within 1.5 % | stress at sharp inside corners grows with every pass (true singularity) |
+| Structural, assemblies | bonded lap, post, pin, heated lap against CalculiX; bolts, welds, connectors in closed form | within 1.4 % (static and modes) | contact is linear: parts cannot separate or slide with friction |
+| Modal | cantilever, free plate benchmark, assemblies against CalculiX | frequencies within 1.4 % | — |
+| Thermal, steady | fins, cylinders, slabs in closed form; heatsink and boards against CalculiX | 0.01 to 0.1 % in closed form; hottest body within 4 % (3 passes), 3 % (6 passes) | thin boards at default passes run a few per cent cool |
+| Thermal, transient | lumped bodies, Fourier slabs | within 2 % of the rise | — |
+| Flow, laminar | cavity, channel, pipe, cylinder, sphere, step, heated cavity | within 1 to 5 % | — |
+| Flow, turbulent internal | channel, pipe, steps against measurements and OpenFOAM | friction within 2 to 8 %, reattachment within 10 % of OpenFOAM | first wall cells in the buffer layer (y⁺ 5 to 30) |
+| Wind tunnel | sphere, NACA set of 24 profiles against XFOIL, a Cessna 172 | lift within 0.03 (mean), sphere drag within 3 % at Re 100 | **drag of streamlined shapes 15 to 50 % high**; fully turbulent only |
+
+## Structural
+
+### Closed forms and benchmarks (CI)
+
+| ID | Case | Reference | Margin | Run |
+| --- | --- | --- | --- | --- |
+| VM-S01 | Bar in tension, ν = 0, on cut cells (patch test) | closed form | exact to rounding | CI `sim.test.ts` |
+| VM-S02 | Cantilever tip deflection, degrees 2 to 4; round bar on cut cells | Euler-Bernoulli / Timoshenko beam | within the test's margin per degree | CI `sim.test.ts` |
+| VM-S03 | Pure bending by a moment load: stress M c / I, end slope M L / E I | closed form | as above | CI `sim.test.ts` |
+| VM-S04 | Lamé thick cylinder under pressure, sliding supports, curved cut cells | closed form | as above | CI `sim.test.ts` |
+| VM-S05 | Reactions balance the loads; gravity gives the weight | equilibrium | 1e-6 | CI `sim.test.ts` |
+| VM-S06 | Strain energy grows with the degree; the error estimate falls and peaks at the clamp | convergence from below | monotone | CI `sim.test.ts` |
+| VM-S07 | Enforced displacement E A δ / L, elastic support F / (k A), centrifugal ρ ω² A L² / 2, torque, bearing load, hydrostatic pressure, remote load | closed forms | as in the tests | CI `sim-loads2.test.ts` |
+| VM-S08 | Inertia relief: free bar pulled and pushed sideways | beam theory | as in the tests | CI `sim-relief.test.ts` |
+| VM-S09 | Rigid block on a cantilever | beam theory | as in the tests | CI `sim-rigid.test.ts` |
+| VM-S10 | Bolts: beam stiffness, tension, shear, preload | closed forms | as in the tests | CI `sim-bolts.test.ts` |
+| VM-S11 | Welds, spot welds, adhesive layer, rigid and spring connectors, point masses | closed forms | as in the tests | CI `sim-welds`, `sim-spots`, `sim-connectors.test.ts` |
+| VM-S12 | Thermal stress: free bar grows by α ΔT L unstressed, held bar pushed by E α ΔT, bimetal strip (Timoshenko) | closed forms | as in the tests | CI `sim-thermostress.test.ts`, `sim-thermostress-asm.test.ts` |
+| VM-S13 | Pressure from flow on a thick cylinder (Lamé), varying pressure, tube under a flow | closed form | 3 % | CI `sim-flowp.test.ts` |
+| VM-S14 | 3D printed cantilever (transformed section), 100 % infill = solid | closed form | as in the tests | CI `sim-print.test.ts` |
+| VM-S15 | Cantilever bending frequencies; free beam's six rigid modes | beam theory | as in the tests | CI `sim-modal.test.ts` |
+| VM-S16 | Free thin square plate, first five elastic frequencies | benchmark (AT-SA2-3) | as in the test | CI `sim-plate.test.ts` |
+| VM-S17 | Two bonded plates vibrate like one plate; tip mass lowers the first frequency | beam formula | as in the tests | CI `sim-asm-modal.test.ts` |
+| VM-S18 | Assembly: two plates 0.05 mm apart carry tension as touching ones; sliding block passes only the normal load; connection forces | closed forms | as in the tests | CI `sim-asm.test.ts` |
+
+### Against CalculiX
+
+| ID | Case | App settings | Largest displacement | Peak von Mises | Verdict | Run |
+| --- | --- | --- | --- | --- | --- | --- |
+| VM-S20 | Fork link, steel, end held, 40 N on pin holes | 6 passes, ~150 cells | −0.76 % | +0.18 % | pass (3 % / 5 %) | `simval.bench.ts`, 1.648.0 |
+| VM-S21 | Connecting rod, two bodies | same | −1.41 % | −1.21 % | pass | same |
+| VM-S22 | Bracket | same | −1.75 % | +1.50 % | pass | same |
+| VM-S23 | Bracket with only 3 passes | 3 passes | −5.3 % (app reports energy change 4.2 %) | — | limit (stated by the app) | same |
+| VM-S24 | Bonded lap joint, steel + aluminium | 6 passes | −0.07 % | −0.09 % / +1.39 % | pass | `simvalasm.bench.ts`, 1.798.0 |
+| VM-S25 | Aluminium post on a steel plate | same | −0.25 % | +1.41 % | pass | same |
+| VM-S26 | Steel pin bonded in an aluminium lug | same | −0.22 % | −0.08 % / −0.52 % | pass | same |
+| VM-S27 | Heated lap joint (bimetal bending) | same | +0.73 % | +0.38 % / −0.90 % | pass | same |
+| VM-S28 | Lap, post, pin: first six modes | 3 passes | frequencies within 1.4 % | | pass | same |
+| VM-S29 | Printed beam (gyroid 15 %) and plate (grid 30 %), skin/core model | 6 passes, 600 cells | +0.69 % / −0.34 % | skin +6.1 % at a singular corner / +0.66 % | pass (beam peak: limit) | same, 1.801.0 |
+| VM-S30 | Contact: two steel blocks stacked, the upper pressed by 10 kN | CalculiX, penalty contact | top −0.24 % (−0.0011438 vs −0.0011465 mm); whole face closed | | pass (1 %) | CI `sim-contact.test.ts`, `contactcheck.bench.ts`, 1.883.0 |
+| VM-S31 | Contact: the same stack pulled apart, upper block held by springs | force through the contact = 0 | < 1 N of 1 kN; opening reported | | pass | CI `sim-contact.test.ts` |
+| VM-S32 | Contact: 0.05 mm gap, upper block pushed down 0.1 mm | CalculiX | reaction −0.07 % (431,981 vs 432,271 N); no force at 0.03 mm | | pass (1 %) | same |
+| VM-S33 | Lift-off: aluminium bar held at one end, lying on a steel plate, end pushed down by 2 kN | CalculiX | end 7 % softer (−0.00375 vs −0.00351 mm); plate reaction −0.3 %, clamp reaction 33 vs 40 N | | pass (reactions 2 %, end 10 %) | `contactcheck.bench.ts`, 3 passes |
+
+Reactions balance the applied loads to 1e-7 % in every CalculiX case.
+
+## Thermal
+
+### Closed forms (CI)
+
+| ID | Case | Reference | Required | Result | Run |
+| --- | --- | --- | --- | --- | --- |
+| VM-T01 | Slab: fixed temperature + heat power; flux in, convection out; volume heat both ends held | linear, parabola | 0.5 % | < 1e-6 K | CI `thermal.test.ts` |
+| VM-T02 | Tube wall, heat through it | logarithm | 1 % | < 2 % at p = 4 (curved faces faceted) | CI `thermal.test.ts` |
+| VM-T03 | Pin fin 4 × 4 × 100 mm, aluminium | cosh | 2 % | 0.012 % of the rise | CI `thermal-analytic.test.ts` |
+| VM-T04 | Annular fin r 10 to 40 mm | Bessel I₀, I₁, K₀, K₁ | 2 % | 0.012 % | CI `thermal-analytic.test.ts` |
+| VM-T05 | Solid cylinder, internal heat | parabola in r | 1 % | 0.011 % | CI `thermal-analytic.test.ts` |
+| VM-T06 | Heat balance of each case | heat made = heat leaving | 0.5 % | < 1e-6 | CI |
+| VM-T07 | Conductivity rising with temperature | Kirchhoff transform | as in the test | | CI `thermal-kt.test.ts` |
+| VM-T08 | View factor of parallel squares; radiation across a gap | closed form; grey-body law | 1 % | | CI `viewfactor.test.ts`, `thermal-radx.test.ts` |
+| VM-T09 | Forced air flat plate correlations, per-face film | laminar and turbulent plate correlations | as in the tests | | CI `thermal-forced.test.ts` |
+| VM-T10 | Natural convection: plate correlations by tilt; fin channels against Bar-Cohen & Rohsenow | correlations | as in the tests | | CI `thermal.test.ts`, `thermal-fins.test.ts` |
+| VM-T11 | Transient: lumped cooling, ramp, energy balance, steady end | exponential, ramp | 2 % of the rise | | CI `thermal-transient-accuracy.test.ts` |
+| VM-T12 | Transient: slab with a face suddenly held; film with Bi = 1 | Fourier series | 2 % | | CI `thermal-transient-accuracy.test.ts` |
+
+### Against CalculiX
+
+Hottest body, difference of its rise above ambient. Default = 3 passes.
+
+| ID | Case | Default | 6 passes | Verdict | Run |
+| --- | --- | --- | --- | --- | --- |
+| VM-T20 | Aluminium heatsink on a 15 W heater | −0.08 % | −0.04 % | pass (3 %) | `thval.bench.ts`, 1.695.0 |
+| VM-T21 | Board 100 × 80 × 1.6 mm, five parts, 6 W | U1 −1.95 %, Q1 −3.2 % | −0.76 %, −1.55 % | pass at 6 passes; limit at default (within 4 %) | same |
+| VM-T22 | Board on standoffs over a cooled plate | A −4.0 % | −2.4 % | same | same |
+| VM-T23 | Board with copper pads, heat through the pads | within 0.35 % | | pass | same, 1.715.0 |
+
+## Flow
+
+### Laminar and turbulent benchmarks
+
+| ID | Case | Reference | Margin | Result | Run |
+| --- | --- | --- | --- | --- | --- |
+| VM-F01 | Lid-driven cavity Re 100 / 1000 | benchmark (Ghia et al.) | 1 % / 2 % of lid speed | pass | CI `flow-solve.test.ts` |
+| VM-F02 | Plane channel, also through smaller cells | closed form | 1 % | pass, second order | CI `flow-solve.test.ts` |
+| VM-F03 | Laminar pipe cut out of the grid, Re 100 | 64 / Re | 1 % | −0.6 % at 8 cells per radius, −0.13 % at 16 | CI `flow-solve.test.ts` |
+| VM-F04 | Cylinder in a channel, Re 20 | benchmark (Schäfer & Turek 2D-1) | drag 2 %, recirculation 5 % | drag −0.2 % | CI `flow-solve.test.ts` |
+| VM-F05 | Backward-facing step, Re 389 | measured (Armaly et al.) | 5 % | pass | CI `flow-solve.test.ts` |
+| VM-F06 | Sphere, Re 100, in a channel and in the wind tunnel | Schiller-Naumann | 3 % | pass; tunnel symmetry half within 1 % of whole | CI `flow-solve.test.ts`, `flow-tunnel.test.ts` |
+| VM-F07 | Turbulent channel, Re 50,000 | DNS | 4 % | −2 % at y⁺ 60, +1 % at y⁺ 30, +7 % at y⁺ 15 | CI `flow-solve.test.ts`, `flowchannel.bench.ts` |
+| VM-F08 | Turbulent channel turned 0 to 45° through the cells | Dean | 20 % | −14, −13, −10, −15 % at 0, 10, 27, 45° | CI `flow-tilt.test.ts` |
+| VM-F09 | Turbulent pipe, Re 100,000 | correlation | — | −1.2 % at 8 cells per radius; +8 % at 12 (buffer layer) | `flowpipe.bench.ts` (limit) |
+| VM-F10 | Turbulent step, Re 5,100 / 36,000 | OpenFOAM, same model; measured | 10 % of OpenFOAM | 7.1 to 7.2 vs 7.38 (measured 6.0); 6.2 vs 6.48 (measured 6.26) | `flowstep.bench.ts`, `flowstep-openfoam.sh` |
+| VM-F11 | Vortex shedding behind a cylinder, Re 100 | benchmark (Schäfer & Turek 2D-2) | Strouhal 3 % | pass; tunnel in time St 0.163 vs 0.165 | CI `flow-transient.test.ts` |
+| VM-F12 | Sine inflow between plates | Womersley | amplitude 2 %, phase 2° | pass | CI `flow-transient.test.ts` |
+| VM-F13 | d'Alembert: potential pressure on cylinder and sphere sums to no force | closed form | |C| ≤ 0.01 | pass; Euler drag shrinks with the grid | CI `flow-inviscid.test.ts` |
+| VM-F14 | Taylor-Couette, solid-body rotation, sphere turning in a cavity | closed form, Stokes | 3 % / 1 % | pass (sphere −3.3 % at level 4) | CI `flow-mrf.test.ts` |
+| VM-F15 | Porous slab and plug | Darcy, Forchheimer, Darcy-Brinkman | 1 % / 3 % | pass at levels 1 to 3 | CI `flow-porous.test.ts` |
+| VM-F16 | Particles: Stokes relaxation, settling, restitution, sand in a pipe | closed forms | as in the tests | pass (−1.3 % / +0.1 % at levels 2 / 3) | CI `flow-particles.test.ts` |
+| VM-F17 | Heated cavity Ra 1e4, 1e5, 1e6 | benchmark (de Vahl Davis) | 3 % | pass | CI `flow-heat.test.ts` |
+| VM-F18 | Closed cube Ra 1.1e4; conduction only | benchmark (Fusegi); Nu 1 | 10 % / 3 % | Nu 2.11 vs 2.18 at level 4 | CI `flow-enclosure.test.ts` |
+| VM-F19 | Fan on its curve, vent loss, heated channel balance | closed forms | 1 % | pass | CI `flow-run.test.ts` |
+
+### Wind tunnel on streamlined shapes
+
+| ID | Case | Reference | Result | Verdict | Run |
+| --- | --- | --- | --- | --- | --- |
+| VM-F30 | 24 NACA four-digit profiles at 0, 4, 8°, Re 1e6, 96 cells per chord + 2 wall levels | XFOIL fully turbulent | lift mean \|ΔCl\| 0.033, worst 0.085; **drag +15 to +50 %** (median +26 %) | lift pass; drag **limit** | `flownaca.bench.ts`, 1.830.0; table in [flow-naca.md](flow-naca.md) |
+| VM-F31 | NACA 2412 at 4° | same | lift within 6 %, drag 10 to 35 % high | regression guard | CI `flow-naca.test.ts` |
+| VM-F32 | Cessna 172, half model, level 6 + wall 2 | published linear model (CL0 0.31, CLα 4.6 to 5.1 /rad, CD0 0.031 with gear and struts) | CL 0.214 / 0.582 / 0.944 at 0 / 4 / 8°, CLα 5.2; CD 0.043 / 0.056 / 0.097 | CLα pass; CL0 limit (model's own ideal 0.20 to 0.22); CD limit | `flowplane.bench.ts`, `tests/human/airplane.mjs`, 1.862.0 |
+| VM-F33 | NACA 0012 wing (AR 3) in the app at level 3, 20 m/s | finite-wing theory | lift slope 0.049 /° vs 0.059 (−16 %); drag several times high | limit (level 3) | `tests/human/big-aero.mjs`, 1.876.0 |
+
+## Coupled and end to end
+
+| ID | Case | Reference | Result | Run |
+| --- | --- | --- | --- | --- |
+| VM-C01 | Film from flow: walls held warm return the flow's wall heat | energy balance | within the test's margin | CI `flow-film.test.ts` |
+| VM-C02 | Solve together (flow + thermal) on a heated tube | balance | flow wall heat ~14 % above the part's at a 3 K spread | `tests/human/flowcht.mjs` (limit) |
+| VM-E01 | Bracket by clicks: volume, static, modal, drawing, assembly, motion | hand formulas | volume to 1e-6; deflection 0.274 mm (beam 0.20 to 0.32); first mode 786 Hz vs beam 835 Hz | `tests/human/big-mech.mjs`, 1.876.0 |
+| VM-E02 | Power board in a case with a catalogue fan, flow + thermal | heat balance, fan curve | balance 10.22 of 10.22 W; fan at 22.3 m³/h, 11.5 Pa on its curve | `tests/human/big-box.mjs`, 1.876.0 |
+| VM-E03 | Air in a Ø 20 mm channel, 1 l/s | Darcy, mass balance | mass to 2e-7; drop 3.6 Pa vs 2.4 Pa developed flow (short channel, entry) | `tests/human/big-aero.mjs`, 1.876.0 |
+
+## Known limits
+
+- **Drag of streamlined shapes** (wings, fairings, bodies with attached flow): 15 to 50 % high against fully
+  turbulent references at 96 cells per chord, more at coarser levels (a level-3 wing read drag several times high).
+  The excess is pressure drag from the grid around the surface. Real wings at Reynolds numbers under about 10⁷ also
+  run laminar over part of the chord, which the fully turbulent model does not represent, so the gap to a real wing is
+  larger still. Use drag of streamlined shapes for comparing variants on the same level, not as an absolute number.
+  Lift and its slope are within a few per cent. Work under way: transition model and wall layer
+  ([FRS-verification.md](FRS-verification.md), V4 to V6).
+- **Blunt shapes** (spheres, cubes, blocks on the ground): drag within 3 % at low Reynolds numbers; at high Reynolds
+  numbers the fully turbulent model separates late on round bodies (sphere at Re 1e4 reads 0.16 to 0.24 against 0.40
+  measured).
+- **Turbulent first wall cells in the buffer layer** (y⁺ 5 to 30): friction up to 8 % high. The y⁺ plot and the
+  results note show where.
+- **Contact**: separating contact (no friction) is in static studies of assemblies since 1.891.0: parts press on
+  each other and open where pulled apart. A modal study takes such a pair as sliding. Friction is not modelled yet
+  (V3), and a temperature load cannot be used with contact. Where a bar bends away from a support the opening edge is
+  found per cell, so a thin part bearing on a small area reads up to 10 % soft at the default passes.
+- **Stress at sharp inside corners** grows with every pass; it is a true singularity. The app marks such peaks and
+  bases the safety factor on the highest real peak.
+- **Thin boards at the default 3 passes** run up to 4 % cool on the hottest part; 6 passes bring it within 3 %.
+- **Three passes on stiff, complex parts** can leave displacement 5 % low; the app reports the energy change and says
+  when it is above 2 %.
+- **Solve together** (flow + thermal): the flow's wall heat is about 14 % above the part's at convergence on small
+  temperature spreads.
+
+## Running the checks
+
+```bash
+npm run test:unit                                   # every CI case
+apt install calculix-ccx gmsh && pip install gmsh   # reference solvers, offline
+node bench/run.mjs bench/simval.bench.ts <parts folder> <work folder>
+node bench/run.mjs bench/simvalasm.bench.ts <work folder> [case]
+node bench/run.mjs bench/thval.bench.ts <work folder> [case]
+node bench/run.mjs bench/flownaca.bench.ts           # NACA=2412 NACA_A=0,4,8
+node bench/run.mjs bench/flowplane.bench.ts          # Cessna 172, PL_A, PL_LEVEL
+bench/flowstep-openfoam.sh <work>                    # apt install openfoam
+```

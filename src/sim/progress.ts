@@ -3,7 +3,7 @@
 // a report costs one comparison.
 
 /** The stages of a pass, in the order they run. */
-export type SimStage = "geometry" | "cells" | "assemble" | "factor" | "solve" | "modes" | "time" | "results";
+export type SimStage = "geometry" | "cells" | "assemble" | "factor" | "solve" | "contact" | "modes" | "time" | "results";
 export interface SimProgress {
   stage: SimStage;
   /** How far the stage is, 0..1 (−1 = not known). */
@@ -37,7 +37,7 @@ export function progress(stage: SimStage, done = -1, total = 1) {
 
 /** The share of a pass each stage usually takes: for one bar over the whole pass. */
 const SHARE: Record<SimStage, [number, number]> = {
-  geometry: [0, 0.02], cells: [0.02, 0.3], assemble: [0.3, 0.45], factor: [0.45, 0.9], solve: [0.9, 0.93], modes: [0.45, 0.95], time: [0.3, 0.97], results: [0.95, 1],
+  geometry: [0, 0.02], cells: [0.02, 0.3], assemble: [0.3, 0.45], factor: [0.45, 0.9], solve: [0.9, 0.93], contact: [0.45, 0.93], modes: [0.45, 0.95], time: [0.3, 0.97], results: [0.95, 1],
 };
 /** One number 0..1 for a whole run from a report (passes weigh more as the degree grows). */
 export function overall(p: SimProgress): number {

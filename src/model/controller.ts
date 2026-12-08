@@ -104,7 +104,8 @@ import { gestureSlot, loadGestures, GESTURE_SHOW, type GestureMode } from "../ge
 import { isLongPress } from "../longPress";
 import { gestureGuide } from "../gestureUi";
 import { onViewItems, viewItemShown } from "../viewItems";
-import { autosaveDelay, getPref, loadPrefs, onPrefs, qualityFactor, stepFor, type Prefs } from "../prefs";
+import { loadMacros } from "../script/macros";
+import { autosaveDelay, getPref, loadPrefs, newPartMaterial, onPrefs, qualityFactor, stepFor, type Prefs } from "../prefs";
 
 /** A drag handle in the view: an arrow, or the revolve angle grip (`ang`: centre on the axis, unit axis, radius vector at 0°). */
 type DragArrow = { obj: THREE.Group; pick: THREE.Mesh; base: THREE.Vector3; dir: THREE.Vector3; scale: number; mid: boolean; key: string; label?: HTMLElement; ang?: { c: THREE.Vector3; u: THREE.Vector3; r: THREE.Vector3; arc: THREE.Line; head: THREE.Group } };
@@ -112,6 +113,8 @@ type DragArrow = { obj: THREE.Group; pick: THREE.Mesh; base: THREE.Vector3; dir:
 export interface ModelHost {
   /** Opens Settings at a page (FR-UI-080). */
   openSettings?(page: "general" | "units" | "view" | "mouse" | "modelling" | "sketch"): void;
+  /** Runs a saved macro from its quick bar button (FR-SC-065). */
+  runMacro?(id: string): void;
   viewer: Viewer;
   /** A part was saved to a file (File ▸ recent documents). */
   saved?(name: string, bytes: Uint8Array): void;
@@ -683,6 +686,8 @@ export class ModelController {
     host.viewer.scene.add(this.decor);
     // Hide/Show item types from the heads-up bar (gap list M4): redraw the planes, axes, sketches… at once.
     onViewItems(() => { if (this.store) this.drawDecor(); });
+    // Pinned macros show on the quick bar (FR-SC-065): the Macros window says when the list changes.
+    window.addEventListener("mc-macros", () => this.renderQuick());
     // Shown sketches and curves count in Zoom to fit and the view's clip range, so a big frame sketch
     // with no body yet fits the view and does not vanish when panned (weldments exam #1).
     host.viewer.extraBounds = () => {
@@ -774,6 +779,20 @@ export class ModelController {
     return this.store && this.mode.kind !== "none" ? "Close the open command or sketch first" : null;
   }
 
+  /** Faces and edges picked in the view, by name, for `mc.selection()` (FR-SC-064). */
+  macroSelection(): { faces: string[]; edges: [string, string][] } {
+    const names = this.last?.faceNames ?? [];
+    if (!this.store || this.mode.kind !== "none") return { faces: [], edges: [] };
+    const f = this.pickedFace(), se = this.host.selectedEdge?.() ?? null;
+    const faces = [...new Set([...(f != null ? [f] : []), ...(this.multi?.faces ?? [])])].map(i => names[i]).filter((n): n is string => !!n);
+    const edges: [string, string][] = [];
+    for (const ed of [...(se ? [se] : []), ...(this.multi?.edges ?? [])]) {
+      const r = this.refOfEdge(ed);
+      if (r && !edges.some(e => e[0] === r.faces[0] && e[1] === r.faces[1])) edges.push([r.faces[0], r.faces[1]]);
+    }
+    return { faces: [...new Set(faces)], edges };
+  }
+
   /** Puts a macro's working copy in place as one undo step (FR-SC-044), or opens it as a new part. */
   applyMacro(doc: PartDoc, isNew: boolean, label: string): boolean {
     if (isNew || !this.store) { this.load(doc, "", null); this.warm(); return true; }
@@ -796,6 +815,9 @@ export class ModelController {
     const name = (k: number) => (base ? (k === 1 ? base : `${base} ${k}`) : `Part${k}`);
     while (used.has(name(n))) n++;
     const doc = newPart(name(n));
+    // Settings ▸ Materials: new parts start with the chosen material
+    const mat = newPartMaterial();
+    if (mat) doc.material = mat;
     this.load(doc, "", null);
     this.warm();
     // The tutorial (FR-HLP-003) names its part and gives the directions itself; a Help Try it (quiet) opens its command at once.
@@ -7071,6 +7093,8 @@ export class ModelController {
 
   /** Quick commands at the right of the tab strip (a CAD app keeps them in the menu bar): filter, undo, save. */
   private renderQuick() {
+    // the Macros tab's plugin commands go on and off with the mode, as the quick bar's macro buttons do
+    queueMicrotask(() => window.dispatchEvent(new Event("mc-quick")));
     const q = $("#mc-quick");
     if (!this.store) { q.hidden = true; q.innerHTML = ""; return; }
     q.hidden = false;
@@ -7086,10 +7110,12 @@ export class ModelController {
       + `<span class="mc-fly">${btn("undo", t("Undo"), inCmd ? t("Undo in this command (Ctrl+Z)") : this.undoTip(), false, !canUndo, whyNot(false))}${sk ? "" : `<button class="mc-caret" data-fly="undo" aria-haspopup="menu" title="${esc(t("Undo list"))}" aria-label="${esc(t("Undo list"))}"${busy || !(this.store.canUndo || this.store.canRedo) ? " disabled" : ""}>▾</button>`}</span>`
       + btn("redo", t("Redo"), inCmd ? t("Redo in this command (Ctrl+Y)") : this.undoTip(true), false, !canRedo, whyNot(true))
       + (sk && m.kind === "sketch" ? this.quickSnapButton(m.editor) + this.sketchToggles(m.editor) : "")
-      + (sk ? "" : `<div class="mc-sep"></div><span class="mc-fly">${btn("save", t("Save"), t("Save the part as .mcadprt (Ctrl+S)"))}<button class="mc-caret" data-fly="save" aria-haspopup="menu" title="${esc(t("More save options"))}" aria-label="${esc(t("More save options"))}">▾</button></span>` + btn("step", t("STEP"), t("Export the body as STEP")));
+      + (sk ? "" : `<div class="mc-sep"></div><span class="mc-fly">${btn("save", t("Save"), t("Save the part as .mcadprt (Ctrl+S)"))}<button class="mc-caret" data-fly="save" aria-haspopup="menu" title="${esc(t("More save options"))}" aria-label="${esc(t("More save options"))}">▾</button></span>` + btn("step", t("STEP"), t("Export the body as STEP")))
+      + (sk ? "" : this.macroButtons(busy));
     q.querySelectorAll<HTMLButtonElement>("[data-c]").forEach(b => b.addEventListener("click", () => this.command(b.dataset.c!)));
     q.querySelector<HTMLElement>('[data-fly="undo"]')?.addEventListener("click", e => this.historyMenu(e.currentTarget as HTMLElement));
     q.querySelectorAll<HTMLButtonElement>("[data-qt]").forEach(b => b.addEventListener("click", () => this.sketchToggle(b.dataset.qt as "grid" | "gridsnap" | "autorels" | "adddims" | "shade" | "showdims")));
+    q.querySelectorAll<HTMLButtonElement>("[data-macro]").forEach(b => b.addEventListener("click", () => this.host.runMacro?.(b.dataset.macro!)));
     q.querySelector<HTMLElement>("[data-qset]")?.addEventListener("click", () => this.host.openSettings?.("sketch"));
     q.querySelector<HTMLElement>('[data-fly="qsnap"]')?.addEventListener("click", e => {
       const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -7100,6 +7126,14 @@ export class ModelController {
       this.showMenu([[t("Save as…"), () => void this.save(true)], [t("Snapshots…"), () => void this.showSnapshots()]], r.left - 40, r.bottom + 4,
         () => $("#mc-quick").querySelector<HTMLElement>('[data-fly="save"]')?.focus());
     });
+  }
+
+  /** Buttons of the macros pinned to the quick bar (FR-SC-065). */
+  private macroButtons(busy: boolean): string {
+    const pinned = loadMacros().filter(m => m.pinned);
+    if (!pinned.length) return "";
+    const why = t("Finish or cancel the command first.");
+    return `<div class="mc-sep"></div>` + pinned.map(m => `<button class="mc-b mc-macro" data-macro="${esc(m.id)}" title="${esc(t("Run macro {name}", { name: m.name }))}"${busy ? ` disabled data-why="${esc(why)}"` : ""}><span class="mc-i" aria-hidden="true">▶</span><span class="mc-l" translate="no">${esc(m.name)}</span></button>`).join("");
   }
 
   /** The quick snap button in the quick access bar while sketching (FR-SK-046); shows the active snap. */

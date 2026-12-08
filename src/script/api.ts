@@ -8,6 +8,9 @@ import { evaluate, type Quantity } from "../model/expr";
 import { evalVars, refreshExprs, validVarName } from "../model/params";
 import { nextDimName } from "../sketch/define";
 import { solve } from "../sketch/solver";
+import type { AsmDoc, Component, CompPattern, Mate, MateRef, MateType, Tf } from "../asm/types";
+import { compose, fromPose, invert, poseAngles } from "../asm/math";
+import { mateName } from "../asm/mateName";
 import type { Feature, FeatureType, GlobalVar, Num, PartDoc, PlaneRef, SketchFeature, SkDim, SkEnt, SkRel, V3, EdgeRef, FaceRef } from "../model/types";
 
 export const API_VERSION = 1;
@@ -31,6 +34,26 @@ export interface ScriptHost { build(doc: PartDoc): Promise<BuildInfo> }
 /** A script error the console shows as is (no stack). */
 export class ScriptError extends Error { constructor(msg: string) { super(msg); this.name = "ScriptError"; } }
 
+/** The part document a part handle works on, and its last build. */
+interface Box { doc: PartDoc | null; lastBuild: { key: string; info: BuildInfo } | null }
+
+/** Sheet sizes a macro may ask for (no custom size). */
+export const SHEET_SIZES = ["A4", "A3", "A2", "A1", "A0", "ANSI A", "ANSI B", "ANSI C", "ANSI D", "ANSI E"] as const;
+/** A drawing a macro asks the page to make after the run (FR-SC-086). */
+export interface DrawingRequest {
+  of: "part" | "asm";
+  size: (typeof SHEET_SIZES)[number];
+  format: "iso" | "ansi" | "gost";
+  projection: "first" | "third";
+  /** "standard" = front, top and side lined up, at a scale that fits; "none" = an empty sheet. */
+  views: "standard" | "none";
+  name?: string; title?: string; number?: string; material?: string; author?: string;
+  exports: { kind: "pdf" | "dxf"; name?: string }[];
+}
+
+/** Mate types a script may add with `asm.mate` (FR-SC-083). */
+export const SCRIPT_MATES: readonly MateType[] = ["coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle", "lock"];
+
 /** Plain JSON copy. */
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
@@ -39,372 +62,653 @@ type Plane = "XY" | "XZ" | "YZ" | FaceHandle | FeatureHandle;
 interface FaceHandle { face: string }
 export interface FeatureHandle { id: string; name: string; type: string }
 
+/** Faces and edges picked in the view when a run started (FR-SC-064), by name. */
+export interface Selection { faces: string[]; edges: [string, string][] }
+
 export interface McOptions {
   version: string;
   log(kind: "log" | "warn" | "error", text: string): void;
+  selection?: Selection;
+  /** Values of a plugin command's parameters (FR-SC-073). */
+  params?: Record<string, number | string | boolean>;
 }
 
 /**
  * Makes the `mc` object of one run. `start` is the open part (copied) or null. `finish()` gives the
  * working copy after the script ended, or null when there is no part.
  */
-export function makeMc(start: PartDoc | null, host: ScriptHost, o: McOptions) {
-  let doc: PartDoc | null = start ? copy(start) : null;
+export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOptions) {
+  /** The part a run works on: the open one, or one made by `mc.newPart`. */
+  const main: Box = { doc: start && start.kind !== "assembly" ? copy(start) : null, lastBuild: null };
   let isNew = false;
-  let lastBuild: { key: string; info: BuildInfo } | null = null;
-
-  const D = () => { if (!doc) throw new ScriptError("No part is open: call mc.newPart() first."); return doc; };
-  const unit = () => "mm";
-  const vals = () => evalVars(D(), unit()).values;
-
-  /** A number for the document: plain = mm or degrees (angles), a string = an expression kept as typed. */
-  const num = (x: NumIn, q: Quantity = "length", what = "value"): Num => {
-    if (typeof x === "number") {
-      if (!Number.isFinite(x)) throw new ScriptError(`${what} is not a number`);
-      return { v: q === "angle" ? x * DEG : x };
-    }
-    if (typeof x !== "string") throw new ScriptError(`${what} must be a number or a text like "20 mm"`);
-    let v: number;
-    try { v = evaluate(x, q, q === "angle" ? "deg" : unit(), vals()); }
-    catch (e) { throw new ScriptError(`${what} "${x}": ${(e as Error).message}`); }
-    return /^\s*-?\d+(\.\d+)?\s*$/.test(x) ? { v } : { v, expr: x.trim() };
-  };
-  const value = (x: NumIn, q: Quantity = "length", what = "value") => num(x, q, what).v;
-
-  const findF = (key: string | FeatureHandle): Feature => {
-    const k = typeof key === "string" ? key : key?.id;
-    const f = D().features.find(g => g.id === k || g.name === k);
-    if (!f) throw new ScriptError(`There is no feature "${typeof key === "string" ? key : key?.name}"`);
-    return f;
+  /** The assembly a run works on (FR-SC-080): the open one, or one made by `mc.newAsm`. */
+  let asmDoc: AsmDoc | null = start && start.kind === "assembly" ? copy(start) : null;
+  let asmNew = false;
+  /** Ids a recording names that were taken here: old → new, so the lines after it follow (FR-SC-063). */
+  const idMap = new Map<string, string>();
+  const remap = <T>(v: T): T => {
+    if (!idMap.size) return v;
+    const one = (x: string) => {
+      const i = x.indexOf(":"), head = i < 0 ? x : x.slice(0, i);
+      const to = idMap.get(head);
+      return to ? to + (i < 0 ? "" : x.slice(i)) : x;
+    };
+    const walk = (x: unknown): unknown => typeof x === "string" ? one(x) : Array.isArray(x) ? x.map(walk)
+      : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, walk(y)])) : x;
+    return walk(v) as T;
   };
 
-  const planeOf = (p: Plane): PlaneRef => {
-    if (p === "XY" || p === "XZ" || p === "YZ") return { std: p };
-    if (p && typeof p === "object" && "face" in p && typeof p.face === "string") return { face: { name: p.face }, ax: 1 };
-    if (p && typeof p === "object" && "id" in p) {
-      const f = findF(p as FeatureHandle);
-      if (f.type !== "plane") throw new ScriptError(`${f.name} is not a plane`);
-      return { plane: f.id };
-    }
-    throw new ScriptError(`A sketch plane is "XY", "XZ", "YZ", a face (feature.face("top")) or a plane feature`);
-  };
+  /** The part API over one part document (FR-SC-010..030); assemblies give one per embedded part (FR-SC-081). */
+  const partScope = (box: Box) => {
+    const D = () => { if (!box.doc) throw new ScriptError(asmDoc ? "An assembly is open: make parts with mc.asm.newPart()" : "No part is open: call mc.newPart() first."); return box.doc; };
+    const unit = () => "mm";
+    const vals = () => evalVars(D(), unit()).values;
 
-  const add = <F extends Feature>(f: Omit<F, "id" | "name"> & { name?: string }, cut = false): F => {
-    const d = D();
-    const g = { ...f, id: uid("f"), name: f.name ?? nextName(d, f.type as FeatureType, cut) } as unknown as F;
-    // A new feature goes before a rolled-back bar like the commands put it.
-    if (d.rollback != null) { d.features.splice(d.rollback, 0, g); d.rollback++; } else d.features.push(g);
-    return g;
-  };
+    /** A number for the document: plain = mm or degrees (angles), a string = an expression kept as typed. */
+    const num = (x: NumIn, q: Quantity = "length", what = "value"): Num => {
+      if (typeof x === "number") {
+        if (!Number.isFinite(x)) throw new ScriptError(`${what} is not a number`);
+        return { v: q === "angle" ? x * DEG : x };
+      }
+      if (typeof x !== "string") throw new ScriptError(`${what} must be a number or a text like "20 mm"`);
+      let v: number;
+      try { v = evaluate(x, q, q === "angle" ? "deg" : unit(), vals()); }
+      catch (e) { throw new ScriptError(`${what} "${x}": ${(e as Error).message}`); }
+      return /^\s*-?\d+(\.\d+)?\s*$/.test(x) ? { v } : { v, expr: x.trim() };
+    };
+    const value = (x: NumIn, q: Quantity = "length", what = "value") => num(x, q, what).v;
 
-  // ---------- handles ----------
+    const findF = (key: string | FeatureHandle): Feature => {
+      const k = typeof key === "string" ? key : key?.id;
+      const f = D().features.find(g => g.id === k || g.name === k);
+      if (!f) throw new ScriptError(`There is no feature "${typeof key === "string" ? key : key?.name}"`);
+      return f;
+    };
 
-  const sketchOf = (s: unknown): SketchFeature => {
-    const f = findF(s as FeatureHandle);
-    if (f.type !== "sketch") throw new ScriptError(`${f.name} is not a sketch`);
-    return f;
-  };
-  /** Profile curves of a sketch (not construction, not points). */
-  const curves = (sk: SketchFeature) => sk.ents.filter(e => e.t !== "point" && !e.cons);
+    const planeOf = (p: Plane): PlaneRef => {
+      if (p === "XY" || p === "XZ" || p === "YZ") return { std: p };
+      if (p && typeof p === "object" && "face" in p && typeof p.face === "string") return { face: { name: p.face }, ax: 1 };
+      if (p && typeof p === "object" && "id" in p) {
+        const f = findF(p as FeatureHandle);
+        if (f.type !== "plane") throw new ScriptError(`${f.name} is not a plane`);
+        return { plane: f.id };
+      }
+      throw new ScriptError(`A sketch plane is "XY", "XZ", "YZ", a face (feature.face("top")) or a plane feature`);
+    };
 
-  const featureHandle = (f: Feature) => {
-    const h = {
-      id: f.id, name: f.name, type: f.type,
-      /** A face the feature made: "top" (far end), "bottom" (start), or the side of a sketch entity. */
-      face(which: string | { id: string } = "top"): FaceHandle {
-        const k = typeof which === "string" ? which : which?.id;
-        if (k === "top" || k === "end") return { face: `${f.id}:end` };
-        if (k === "bottom" || k === "start") return { face: `${f.id}:start` };
-        if (f.type === "extrude" || f.type === "revolve") {
+    const add = <F extends Feature>(f: Omit<F, "id" | "name"> & { name?: string; id?: string }, cut = false, before?: string | FeatureHandle): F => {
+      const d = D();
+      // A given id is kept while it is free (recordings name faces by their features' ids), else a new one is mapped to it.
+      const free = (k: unknown) => typeof k === "string" && /^[\w-]+$/.test(k) && !d.features.some(g => g.id === k);
+      const id = free(f.id) ? f.id! : uid("f");
+      if (f.id && id !== f.id) idMap.set(f.id, id);
+      const name = f.name && !d.features.some(g => g.name === f.name) ? f.name : nextName(d, f.type as FeatureType, cut);
+      const g = { ...f, id, name } as unknown as F;
+      if (before != null) {
+        const at = d.features.indexOf(findF(before));
+        d.features.splice(at, 0, g);
+        if (d.rollback != null && at < d.rollback) d.rollback++;
+      } else if (d.rollback != null) { d.features.splice(d.rollback, 0, g); d.rollback++; } // before a rolled-back bar, like the commands
+      else d.features.push(g);
+      return g;
+    };
+
+    // ---------- handles ----------
+
+    const sketchOf = (s: unknown): SketchFeature => {
+      const f = findF(s as FeatureHandle);
+      if (f.type !== "sketch") throw new ScriptError(`${f.name} is not a sketch`);
+      return f;
+    };
+    /** Profile curves of a sketch (not construction, not points). */
+    const curves = (sk: SketchFeature) => sk.ents.filter(e => e.t !== "point" && !e.cons);
+
+    const featureHandle = (f: Feature) => {
+      const h = {
+        id: f.id, name: f.name, type: f.type,
+        /** A face the feature made: "top" (far end), "bottom" (start), or the side of a sketch entity. */
+        face(which: string | { id: string } = "top"): FaceHandle {
+          const k = typeof which === "string" ? which : which?.id;
+          if (k === "top" || k === "end") return { face: `${f.id}:end` };
+          if (k === "bottom" || k === "start") return { face: `${f.id}:start` };
+          if (f.type === "extrude" || f.type === "revolve") {
+            const sk = sketchOf(f.sketch);
+            if (sk.ents.some(e => e.id === k && e.t !== "point")) return { face: `${f.id}:side:${k}` };
+          }
+          throw new ScriptError(`${f.name} has no face "${k}": use "top", "bottom" or a sketch entity`);
+        },
+        /** Edges: "sides" = between neighbouring side faces, "top"/"bottom" = round the end faces. */
+        edges(which: "sides" | "top" | "bottom" = "sides"): EdgeRef[] {
+          if (f.type !== "extrude") throw new ScriptError(`edges() works on extrudes and cuts; use part.edge(faceA, faceB) for ${f.name}`);
           const sk = sketchOf(f.sketch);
-          if (sk.ents.some(e => e.id === k && e.t !== "point")) return { face: `${f.id}:side:${k}` };
-        }
-        throw new ScriptError(`${f.name} has no face "${k}": use "top", "bottom" or a sketch entity`);
-      },
-      /** Edges: "sides" = between neighbouring side faces, "top"/"bottom" = round the end faces. */
-      edges(which: "sides" | "top" | "bottom" = "sides"): EdgeRef[] {
-        if (f.type !== "extrude") throw new ScriptError(`edges() works on extrudes and cuts; use part.edge(faceA, faceB) for ${f.name}`);
-        const sk = sketchOf(f.sketch);
-        const cs = curves(sk);
-        if (which === "top" || which === "bottom") {
-          const cap = `${f.id}:${which === "top" ? "end" : "start"}`;
-          return cs.map(c => ({ faces: [cap, `${f.id}:side:${c.id}`] as [string, string] }));
-        }
-        if (which !== "sides") throw new ScriptError(`edges("${which}"): use "sides", "top" or "bottom"`);
-        // Lines that share an end point meet along a side edge (round joins are tangent: no edge to round).
-        const lines = cs.filter((c): c is SkEnt & { t: "line" } => c.t === "line");
-        const out: EdgeRef[] = [];
-        for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
-          const a = lines[i], b = lines[j];
-          if (a.a === b.a || a.a === b.b || a.b === b.a || a.b === b.b) out.push({ faces: [`${f.id}:side:${a.id}`, `${f.id}:side:${b.id}`] });
-        }
-        return out;
-      },
-      toString() { return f.name; },
+          const cs = curves(sk);
+          if (which === "top" || which === "bottom") {
+            const cap = `${f.id}:${which === "top" ? "end" : "start"}`;
+            return cs.map(c => ({ faces: [cap, `${f.id}:side:${c.id}`] as [string, string] }));
+          }
+          if (which !== "sides") throw new ScriptError(`edges("${which}"): use "sides", "top" or "bottom"`);
+          // Lines that share an end point meet along a side edge (round joins are tangent: no edge to round).
+          const lines = cs.filter((c): c is SkEnt & { t: "line" } => c.t === "line");
+          const out: EdgeRef[] = [];
+          for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+            const a = lines[i], b = lines[j];
+            if (a.a === b.a || a.a === b.b || a.b === b.a || a.b === b.b) out.push({ faces: [`${f.id}:side:${a.id}`, `${f.id}:side:${b.id}`] });
+          }
+          return out;
+        },
+        toString() { return f.name; },
+      };
+      return h;
     };
-    return h;
-  };
-  type Handle = ReturnType<typeof featureHandle>;
+    type Handle = ReturnType<typeof featureHandle>;
 
-  const sketchHandle = (sk: SketchFeature) => {
-    let n = sk.ents.length;
-    const id = (p: string) => { let k: string; do k = `${p}${++n}`; while (sk.ents.some(e => e.id === k)); return k; };
-    const pt = (x: NumIn, y: NumIn): string => {
-      const k = id("p");
-      sk.ents.push({ id: k, t: "point", x: value(x, "length", "x"), y: value(y, "length", "y") });
-      return k;
-    };
-    const ent = (e: SkEnt) => { sk.ents.push(e); return e.id; };
-    const rel = (t: SkRel["t"], e: string[]) => { sk.rels.push({ id: id("r"), t, e }); };
-    const expr = (x: NumIn) => typeof x === "string" && !!num(x).expr;
-    const dim = (t: SkDim["t"], e: string[], x: NumIn) => {
-      // Only values typed as expressions get a dimension: they must follow the variables (sketches stay under defined otherwise).
-      if (!expr(x)) return;
-      sk.dims.push({ id: id("d"), name: nextDimName(sk), t, e, val: num(x, "length", t) });
-    };
-    const lineOf = (a: string, b: string, cons = false) => ent({ id: id("l"), t: "line", a, b, ...(cons ? { cons } : {}) });
-    const h = {
-      ...featureHandle(sk),
-      point(x: NumIn, y: NumIn) { return pt(x, y); },
-      line(x1: NumIn, y1: NumIn, x2: NumIn, y2: NumIn) { return lineOf(pt(x1, y1), pt(x2, y2)); },
-      centerline(x1: NumIn, y1: NumIn, x2: NumIn, y2: NumIn) { return lineOf(pt(x1, y1), pt(x2, y2), true); },
-      polyline(points: [NumIn, NumIn][], closed = true) {
-        if (!Array.isArray(points) || points.length < 2) throw new ScriptError("polyline needs at least two points");
-        const ps = points.map(p => pt(p[0], p[1]));
-        const ls: string[] = [];
-        for (let i = 0; i + 1 < ps.length; i++) ls.push(lineOf(ps[i], ps[i + 1]));
-        if (closed && ps.length > 2) ls.push(lineOf(ps[ps.length - 1], ps[0]));
-        return ls;
-      },
-      rect(cx: NumIn, cy: NumIn, w: NumIn, ht: NumIn) {
-        const X = value(cx, "length", "cx"), Y = value(cy, "length", "cy"), W = value(w, "length", "width"), H = value(ht, "length", "height");
-        if (!(W > 0 && H > 0)) throw new ScriptError("rect: width and height must be above 0");
-        const ps = [pt(X - W / 2, Y - H / 2), pt(X + W / 2, Y - H / 2), pt(X + W / 2, Y + H / 2), pt(X - W / 2, Y + H / 2)];
-        const ls = [0, 1, 2, 3].map(i => lineOf(ps[i], ps[(i + 1) % 4]));
-        rel("horizontal", [ls[0]]); rel("horizontal", [ls[2]]); rel("vertical", [ls[1]]); rel("vertical", [ls[3]]);
-        if (expr(w) || expr(ht)) {
-          // Driven by variables: both sizes dimensioned and the centre held, so a new width grows both ways and keeps the height.
-          sk.dims.push({ id: id("d"), name: nextDimName(sk), t: "hdistance", e: [ps[0], ps[1]], val: num(w, "length", "width") });
-          sk.dims.push({ id: id("d"), name: nextDimName(sk), t: "vdistance", e: [ps[1], ps[2]], val: num(ht, "length", "height") });
-          const c = pt(X, Y), diag = lineOf(ps[0], ps[2], true);
-          rel("fix", [c]); rel("midpoint", [c, diag]);
-        }
-        return ls;
-      },
-      circle(cx: NumIn, cy: NumIn, r: NumIn) {
-        const R = value(r, "length", "radius");
-        if (!(R > 0)) throw new ScriptError("circle: the radius must be above 0");
-        const c = pt(cx, cy);
-        const k = ent({ id: id("c"), t: "circle", c, r: R });
-        // A radius that follows a variable keeps its centre where it was put.
-        if (expr(r)) { dim("radius", [k], r); rel("fix", [c]); }
+    const sketchHandle = (sk: SketchFeature) => {
+      let n = sk.ents.length;
+      const id = (p: string) => { let k: string; do k = `${p}${++n}`; while (sk.ents.some(e => e.id === k)); return k; };
+      const pt = (x: NumIn, y: NumIn): string => {
+        const k = id("p");
+        sk.ents.push({ id: k, t: "point", x: value(x, "length", "x"), y: value(y, "length", "y") });
         return k;
+      };
+      const ent = (e: SkEnt) => { sk.ents.push(e); return e.id; };
+      const rel = (t: SkRel["t"], e: string[]) => { sk.rels.push({ id: id("r"), t, e }); };
+      const expr = (x: NumIn) => typeof x === "string" && !!num(x).expr;
+      const dim = (t: SkDim["t"], e: string[], x: NumIn) => {
+        // Only values typed as expressions get a dimension: they must follow the variables (sketches stay under defined otherwise).
+        if (!expr(x)) return;
+        sk.dims.push({ id: id("d"), name: nextDimName(sk), t, e, val: num(x, "length", t) });
+      };
+      const lineOf = (a: string, b: string, cons = false) => ent({ id: id("l"), t: "line", a, b, ...(cons ? { cons } : {}) });
+      const h = {
+        ...featureHandle(sk),
+        point(x: NumIn, y: NumIn) { return pt(x, y); },
+        line(x1: NumIn, y1: NumIn, x2: NumIn, y2: NumIn) { return lineOf(pt(x1, y1), pt(x2, y2)); },
+        centerline(x1: NumIn, y1: NumIn, x2: NumIn, y2: NumIn) { return lineOf(pt(x1, y1), pt(x2, y2), true); },
+        polyline(points: [NumIn, NumIn][], closed = true) {
+          if (!Array.isArray(points) || points.length < 2) throw new ScriptError("polyline needs at least two points");
+          const ps = points.map(p => pt(p[0], p[1]));
+          const ls: string[] = [];
+          for (let i = 0; i + 1 < ps.length; i++) ls.push(lineOf(ps[i], ps[i + 1]));
+          if (closed && ps.length > 2) ls.push(lineOf(ps[ps.length - 1], ps[0]));
+          return ls;
+        },
+        rect(cx: NumIn, cy: NumIn, w: NumIn, ht: NumIn) {
+          const X = value(cx, "length", "cx"), Y = value(cy, "length", "cy"), W = value(w, "length", "width"), H = value(ht, "length", "height");
+          if (!(W > 0 && H > 0)) throw new ScriptError("rect: width and height must be above 0");
+          const ps = [pt(X - W / 2, Y - H / 2), pt(X + W / 2, Y - H / 2), pt(X + W / 2, Y + H / 2), pt(X - W / 2, Y + H / 2)];
+          const ls = [0, 1, 2, 3].map(i => lineOf(ps[i], ps[(i + 1) % 4]));
+          rel("horizontal", [ls[0]]); rel("horizontal", [ls[2]]); rel("vertical", [ls[1]]); rel("vertical", [ls[3]]);
+          if (expr(w) || expr(ht)) {
+            // Driven by variables: both sizes dimensioned and the centre held, so a new width grows both ways and keeps the height.
+            sk.dims.push({ id: id("d"), name: nextDimName(sk), t: "hdistance", e: [ps[0], ps[1]], val: num(w, "length", "width") });
+            sk.dims.push({ id: id("d"), name: nextDimName(sk), t: "vdistance", e: [ps[1], ps[2]], val: num(ht, "length", "height") });
+            const c = pt(X, Y), diag = lineOf(ps[0], ps[2], true);
+            rel("fix", [c]); rel("midpoint", [c, diag]);
+          }
+          return ls;
+        },
+        circle(cx: NumIn, cy: NumIn, r: NumIn) {
+          const R = value(r, "length", "radius");
+          if (!(R > 0)) throw new ScriptError("circle: the radius must be above 0");
+          const c = pt(cx, cy);
+          const k = ent({ id: id("c"), t: "circle", c, r: R });
+          // A radius that follows a variable keeps its centre where it was put.
+          if (expr(r)) { dim("radius", [k], r); rel("fix", [c]); }
+          return k;
+        },
+        arc(cx: NumIn, cy: NumIn, r: NumIn, from: NumIn, to: NumIn) {
+          const X = value(cx), Y = value(cy), R = value(r, "length", "radius"), a0 = value(from, "angle", "from"), a1 = value(to, "angle", "to");
+          if (!(R > 0)) throw new ScriptError("arc: the radius must be above 0");
+          const c = pt(X, Y);
+          const a = pt(X + R * Math.cos(a0), Y + R * Math.sin(a0)), b = pt(X + R * Math.cos(a1), Y + R * Math.sin(a1));
+          return ent({ id: id("a"), t: "arc", c, a, b });
+        },
+        polygon(cx: NumIn, cy: NumIn, r: NumIn, sides: number, rotation: NumIn = 0) {
+          const n = Math.round(sides);
+          if (!(n >= 3 && n <= 200)) throw new ScriptError("polygon: 3 to 200 sides");
+          const X = value(cx), Y = value(cy), R = value(r, "length", "radius"), a = value(rotation, "angle", "rotation");
+          return h.polyline(Array.from({ length: n }, (_, i) => [X + R * Math.cos(a + (2 * Math.PI * i) / n), Y + R * Math.sin(a + (2 * Math.PI * i) / n)] as [number, number]));
+        },
+        slot(x1: NumIn, y1: NumIn, x2: NumIn, y2: NumIn, width: NumIn) {
+          const A = [value(x1), value(y1)], B = [value(x2), value(y2)], R = value(width, "length", "width") / 2;
+          const L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+          if (!(L > 0 && R > 0)) throw new ScriptError("slot: the ends must differ and the width be above 0");
+          const nx = -(B[1] - A[1]) / L * R, ny = (B[0] - A[0]) / L * R;
+          const a1 = pt(A[0] + nx, A[1] + ny), b1 = pt(B[0] + nx, B[1] + ny), b2 = pt(B[0] - nx, B[1] - ny), a2 = pt(A[0] - nx, A[1] - ny);
+          const ca = pt(A[0], A[1]), cb = pt(B[0], B[1]);
+          return [lineOf(a1, b1), ent({ id: id("a"), t: "arc", c: cb, a: b2, b: b1 }), lineOf(b2, a2), ent({ id: id("a"), t: "arc", c: ca, a: a1, b: a2 })];
+        },
+      };
+      return h;
+    };
+    type SketchHandle = ReturnType<typeof sketchHandle>;
+
+    // ---------- extrude options ----------
+
+    interface ExtrudeOpts { depth?: NumIn; end?: "blind" | "through" | "mid"; flip?: boolean; merge?: boolean; name?: string }
+    const extrudeOf = (s: SketchHandle | FeatureHandle | string, o: NumIn | ExtrudeOpts | undefined, op: "boss" | "cut") => {
+      const sk = sketchOf(s);
+      if (!curves(sk).length) throw new ScriptError(`${sk.name} has nothing to ${op === "cut" ? "cut" : "extrude"}`);
+      const opt: ExtrudeOpts = typeof o === "object" && o ? o : { depth: o ?? 10 };
+      const end = opt.end ?? "blind";
+      if (!["blind", "through", "mid"].includes(end)) throw new ScriptError(`end "${end}": use "blind", "through" or "mid"`);
+      if (end !== "through" && opt.depth == null) throw new ScriptError("Give a depth");
+      const depth = end === "through" ? { v: 0 } : num(opt.depth!, "length", "depth");
+      if (end !== "through" && !(depth.v > 0)) throw new ScriptError("The depth must be above 0");
+      const f = add({ type: "extrude", sketch: sk.id, op, end, depth, ...(opt.flip ? { flip: true } : {}), ...(op === "boss" && opt.merge === false ? { merge: false } : {}), ...(opt.name ? { name: opt.name } : {}) } as never, op === "cut");
+      return featureHandle(f);
+    };
+
+    // ---------- the part ----------
+
+    const part = {
+      get name() { return D().name; },
+      set name(v: string) { D().name = String(v); },
+      features() { return D().features.map(f => ({ id: f.id, name: f.name, type: f.type, suppressed: !!f.suppressed })); },
+      feature(key: string): Handle | SketchHandle {
+        const f = findF(key);
+        return f.type === "sketch" ? sketchHandle(f) : featureHandle(f);
       },
-      arc(cx: NumIn, cy: NumIn, r: NumIn, from: NumIn, to: NumIn) {
-        const X = value(cx), Y = value(cy), R = value(r, "length", "radius"), a0 = value(from, "angle", "from"), a1 = value(to, "angle", "to");
-        if (!(R > 0)) throw new ScriptError("arc: the radius must be above 0");
-        const c = pt(X, Y);
-        const a = pt(X + R * Math.cos(a0), Y + R * Math.sin(a0)), b = pt(X + R * Math.cos(a1), Y + R * Math.sin(a1));
-        return ent({ id: id("a"), t: "arc", c, a, b });
+      vars() {
+        const d = D(), v = evalVars(d, unit()).values;
+        return (d.vars ?? []).map(g => {
+          const x = v[g.name];
+          const n = typeof x === "number" ? x : x?.v ?? NaN;
+          return { name: g.name, expr: g.expr, value: g.kind === "angle" ? n / DEG : n };
+        });
       },
-      polygon(cx: NumIn, cy: NumIn, r: NumIn, sides: number, rotation: NumIn = 0) {
-        const n = Math.round(sides);
-        if (!(n >= 3 && n <= 200)) throw new ScriptError("polygon: 3 to 200 sides");
-        const X = value(cx), Y = value(cy), R = value(r, "length", "radius"), a = value(rotation, "angle", "rotation");
-        return h.polyline(Array.from({ length: n }, (_, i) => [X + R * Math.cos(a + (2 * Math.PI * i) / n), Y + R * Math.sin(a + (2 * Math.PI * i) / n)] as [number, number]));
+      setVar(name: string, expr: NumIn, kind?: GlobalVar["kind"]) {
+        const d = D();
+        if (!validVarName(name)) throw new ScriptError(`"${name}" cannot be a variable name`);
+        const text = String(expr);
+        const k = kind ?? (/\b(deg|rad)\b|°/.test(text) ? "angle" : "length");
+        // check it before it is stored
+        try { evaluate(text, k, k === "angle" ? "deg" : unit(), vals()); } catch (e) { throw new ScriptError(`${name} = ${text}: ${(e as Error).message}`); }
+        d.vars ??= [];
+        const old = d.vars.find(g => g.name === name);
+        if (old) { old.expr = text; old.kind = kind ?? old.kind; } else d.vars.push({ name, expr: text, kind: k });
+        refreshExprs(d, unit());
       },
-      slot(x1: NumIn, y1: NumIn, x2: NumIn, y2: NumIn, width: NumIn) {
-        const A = [value(x1), value(y1)], B = [value(x2), value(y2)], R = value(width, "length", "width") / 2;
-        const L = Math.hypot(B[0] - A[0], B[1] - A[1]);
-        if (!(L > 0 && R > 0)) throw new ScriptError("slot: the ends must differ and the width be above 0");
-        const nx = -(B[1] - A[1]) / L * R, ny = (B[0] - A[0]) / L * R;
-        const a1 = pt(A[0] + nx, A[1] + ny), b1 = pt(B[0] + nx, B[1] + ny), b2 = pt(B[0] - nx, B[1] - ny), a2 = pt(A[0] - nx, A[1] - ny);
-        const ca = pt(A[0], A[1]), cb = pt(B[0], B[1]);
-        return [lineOf(a1, b1), ent({ id: id("a"), t: "arc", c: cb, a: b2, b: b1 }), lineOf(b2, a2), ent({ id: id("a"), t: "arc", c: ca, a: a1, b: a2 })];
+      removeVar(name: string) {
+        const d = D(), n = (d.vars ?? []).length;
+        d.vars = (d.vars ?? []).filter(g => g.name !== name);
+        if (d.vars.length === n) throw new ScriptError(`There is no variable "${name}"`);
+        refreshExprs(d, unit());
+      },
+      dim(name: string) {
+        const v = vals()[name];
+        if (v == null) throw new ScriptError(`There is no dimension or variable "${name}"`);
+        return typeof v === "number" ? v : v.v;
+      },
+      setDim(name: string, x: NumIn) {
+        const [dn, skn] = name.split("@");
+        const sk = D().features.find((f): f is SketchFeature => f.type === "sketch" && (f.name === skn || f.id === skn));
+        const dm = sk?.dims.find(d => d.name === dn);
+        if (!sk || !dm) throw new ScriptError(`There is no dimension "${name}" (write it as D1@Sketch1)`);
+        dm.val = num(x, dm.t === "angle" ? "angle" : "length", name);
+        const r = solve(sk);
+        if (r.status !== "ok") throw new ScriptError(`${name} = ${x}: the sketch cannot take that value`);
+        refreshExprs(D(), unit());
+      },
+      json() { return copy(D()); },
+
+      sketch(plane: Plane = "XY", name?: string): SketchHandle {
+        const f = add<SketchFeature>({ type: "sketch", plane: planeOf(plane), ents: [], rels: [], dims: [], ...(name ? { name } : {}) });
+        return sketchHandle(f);
+      },
+      extrude(s: SketchHandle | FeatureHandle | string, o?: NumIn | ExtrudeOpts) { return extrudeOf(s, o, "boss"); },
+      cut(s: SketchHandle | FeatureHandle | string, o?: NumIn | ExtrudeOpts) { return extrudeOf(s, o ?? { end: "through" }, "cut"); },
+      revolve(s: SketchHandle | FeatureHandle | string, o: { axis?: "X" | "Y" | "Z" | string; angle?: NumIn; cut?: boolean; name?: string } = {}) {
+        const sk = sketchOf(s);
+        const ax = o.axis ?? "Y";
+        const angle = num(o.angle ?? 360, "angle", "angle");
+        const std = ax === "X" || ax === "Y" || ax === "Z";
+        if (!std && !sk.ents.some(e => e.id === ax && e.t === "line")) throw new ScriptError(`axis "${ax}": use "X", "Y", "Z" or a line of ${sk.name}`);
+        const f = add({ type: "revolve", sketch: sk.id, op: o.cut ? "cut" : "boss", axis: std ? "" : ax, ...(std ? { axisRef: { std: ax } } : {}), angle, ...(o.name ? { name: o.name } : {}) } as never, !!o.cut);
+        return featureHandle(f);
+      },
+      fillet(edges: EdgeRef | EdgeRef[], r: NumIn, name?: string) {
+        const es = edgesOf(edges);
+        const f = add({ type: "fillet", radius: num(r, "length", "radius"), edges: es, ...(name ? { name } : {}) } as never);
+        return featureHandle(f);
+      },
+      chamfer(edges: EdgeRef | EdgeRef[], d: NumIn, name?: string) {
+        const es = edgesOf(edges);
+        const f = add({ type: "chamfer", distance: num(d, "length", "distance"), edges: es, ...(name ? { name } : {}) } as never);
+        return featureHandle(f);
+      },
+      plane(o: { base?: Plane; offset?: NumIn; name?: string } = {}) {
+        const f = add({ type: "plane", base: planeOf(o.base ?? "XY"), mode: "offset", offset: num(o.offset ?? 10, "length", "offset"), ...(o.name ? { name: o.name } : {}) } as never);
+        return featureHandle(f);
+      },
+      edge(a: FaceHandle | string, b: FaceHandle | string): EdgeRef {
+        const n = (x: FaceHandle | string) => (typeof x === "string" ? x : x?.face);
+        if (!n(a) || !n(b)) throw new ScriptError("edge(faceA, faceB) takes two faces");
+        return { faces: [n(a), n(b)] };
+      },
+      add(json: Record<string, unknown>, o: { before?: string | FeatureHandle } = {}) {
+        if (!json || typeof json !== "object") throw new ScriptError("add() takes a feature object");
+        const type = String(json.type);
+        if (!FEATURE_TYPES.includes(type)) throw new ScriptError(`Unknown feature type "${type}"`);
+        const { id, ...rest } = remap(copy(json));
+        const f = add({ ...rest, ...(typeof id === "string" ? { id } : {}) } as never, false, o.before);
+        return f.type === "sketch" ? sketchHandle(f as SketchFeature) : featureHandle(f);
+      },
+      edit(key: string | FeatureHandle, patch: Record<string, unknown>) {
+        const f = findF(key);
+        if (!patch || typeof patch !== "object") throw new ScriptError("edit() takes an object of values");
+        merge(f as unknown as Record<string, unknown>, remap(patch), f.name);
+        refreshExprs(D(), unit());
+        return featureHandle(f);
+      },
+      remove(key: string | FeatureHandle, o: { withChildren?: boolean } = {}) {
+        const d = D(), f = findF(key);
+        const kids = dependants(d, f.id);
+        if (kids.length && !o.withChildren) throw new ScriptError(`${f.name} is used by ${kids.map(k => k.name).join(", ")}: remove(name, { withChildren: true }) removes them too`);
+        const gone = new Set([f.id, ...kids.map(k => k.id)]);
+        const at = d.features.findIndex(g => g.id === f.id);
+        d.features = d.features.filter(g => !gone.has(g.id));
+        if (d.rollback != null && at < d.rollback) d.rollback = Math.max(0, d.rollback - [...gone].length);
+      },
+      suppress(key: string | FeatureHandle, on = true) { setSuppressed(D(), findF(key).id, on); },
+      rollTo(key: string | FeatureHandle | null) {
+        const d = D();
+        if (key == null) { d.rollback = null; return; }
+        const i = d.features.indexOf(findF(key));
+        d.rollback = i + 1 >= d.features.length ? null : i + 1;
+      },
+      async build(): Promise<BuildInfo> {
+        const d = D();
+        refreshExprs(d, unit());
+        const key = JSON.stringify(d);
+        if (box.lastBuild?.key === key) return copy(box.lastBuild.info);
+        const info = await host.build(copy(d));
+        box.lastBuild = { key, info };
+        return copy(info);
       },
     };
-    return h;
+
+    /** Numbers in a patch replace a `Num`'s value (degrees for angle keys); strings with units become expressions. */
+    const merge = (into: Record<string, unknown>, patch: Record<string, unknown>, path: string) => {
+      for (const [k, v] of Object.entries(patch)) {
+        if (k === "id" || k === "type") throw new ScriptError(`${path}: ${k} cannot be changed`);
+        const cur = into[k];
+        if (v === null) { delete into[k]; continue; } // null takes a value out
+        const isNum = cur && typeof cur === "object" && "v" in (cur as object) && typeof (cur as Num).v === "number";
+        if (isNum && (typeof v === "number" || typeof v === "string")) into[k] = num(v, /angle/i.test(k) ? "angle" : "length", `${path}.${k}`);
+        else if (cur && v && typeof cur === "object" && typeof v === "object" && !Array.isArray(v) && !Array.isArray(cur) && !isNumObj(v)) merge(cur as Record<string, unknown>, v as Record<string, unknown>, `${path}.${k}`);
+        else into[k] = copy(v);
+      }
+    };
+    /** A `Num` written out ({ v, expr? }) replaces the old one whole: merging would keep an old expression. */
+    const isNumObj = (v: object) => typeof (v as Num).v === "number" && Object.keys(v).every(k => k === "v" || k === "expr");
+    const edgesOf = (e: EdgeRef | EdgeRef[]): EdgeRef[] => {
+      const es = (Array.isArray(e) ? e : [e]).flat() as EdgeRef[];
+      if (!es.length) throw new ScriptError("No edges given");
+      for (const x of es) if (!x || !Array.isArray(x.faces) || x.faces.length !== 2) throw new ScriptError("An edge is part.edge(faceA, faceB) or one of feature.edges()");
+      return copy(es);
+    };
+
+    return part;
   };
-  type SketchHandle = ReturnType<typeof sketchHandle>;
-
-  // ---------- extrude options ----------
-
-  interface ExtrudeOpts { depth?: NumIn; end?: "blind" | "through" | "mid"; flip?: boolean; merge?: boolean; name?: string }
-  const extrudeOf = (s: SketchHandle | FeatureHandle | string, o: NumIn | ExtrudeOpts | undefined, op: "boss" | "cut") => {
-    const sk = sketchOf(s);
-    if (!curves(sk).length) throw new ScriptError(`${sk.name} has nothing to ${op === "cut" ? "cut" : "extrude"}`);
-    const opt: ExtrudeOpts = typeof o === "object" && o ? o : { depth: o ?? 10 };
-    const end = opt.end ?? "blind";
-    if (!["blind", "through", "mid"].includes(end)) throw new ScriptError(`end "${end}": use "blind", "through" or "mid"`);
-    if (end !== "through" && opt.depth == null) throw new ScriptError("Give a depth");
-    const depth = end === "through" ? { v: 0 } : num(opt.depth!, "length", "depth");
-    if (end !== "through" && !(depth.v > 0)) throw new ScriptError("The depth must be above 0");
-    const f = add({ type: "extrude", sketch: sk.id, op, end, depth, ...(opt.flip ? { flip: true } : {}), ...(op === "boss" && opt.merge === false ? { merge: false } : {}), ...(opt.name ? { name: opt.name } : {}) } as never, op === "cut");
-    return featureHandle(f);
-  };
-
-  // ---------- the part ----------
-
-  const part = {
-    get name() { return D().name; },
-    set name(v: string) { D().name = String(v); },
-    features() { return D().features.map(f => ({ id: f.id, name: f.name, type: f.type, suppressed: !!f.suppressed })); },
-    feature(key: string): Handle | SketchHandle {
-      const f = findF(key);
-      return f.type === "sketch" ? sketchHandle(f) : featureHandle(f);
-    },
-    vars() {
-      const d = D(), v = evalVars(d, unit()).values;
-      return (d.vars ?? []).map(g => {
-        const x = v[g.name];
-        const n = typeof x === "number" ? x : x?.v ?? NaN;
-        return { name: g.name, expr: g.expr, value: g.kind === "angle" ? n / DEG : n };
-      });
-    },
-    setVar(name: string, expr: NumIn, kind?: GlobalVar["kind"]) {
-      const d = D();
-      if (!validVarName(name)) throw new ScriptError(`"${name}" cannot be a variable name`);
-      const text = String(expr);
-      const k = kind ?? (/\b(deg|rad)\b|°/.test(text) ? "angle" : "length");
-      // check it before it is stored
-      try { evaluate(text, k, k === "angle" ? "deg" : unit(), vals()); } catch (e) { throw new ScriptError(`${name} = ${text}: ${(e as Error).message}`); }
-      d.vars ??= [];
-      const old = d.vars.find(g => g.name === name);
-      if (old) { old.expr = text; old.kind = kind ?? old.kind; } else d.vars.push({ name, expr: text, kind: k });
-      refreshExprs(d, unit());
-    },
-    dim(name: string) {
-      const v = vals()[name];
-      if (v == null) throw new ScriptError(`There is no dimension or variable "${name}"`);
-      return typeof v === "number" ? v : v.v;
-    },
-    setDim(name: string, x: NumIn) {
-      const [dn, skn] = name.split("@");
-      const sk = D().features.find((f): f is SketchFeature => f.type === "sketch" && (f.name === skn || f.id === skn));
-      const dm = sk?.dims.find(d => d.name === dn);
-      if (!sk || !dm) throw new ScriptError(`There is no dimension "${name}" (write it as D1@Sketch1)`);
-      dm.val = num(x, dm.t === "angle" ? "angle" : "length", name);
-      const r = solve(sk);
-      if (r.status !== "ok") throw new ScriptError(`${name} = ${x}: the sketch cannot take that value`);
-      refreshExprs(D(), unit());
-    },
-    json() { return copy(D()); },
-
-    sketch(plane: Plane = "XY", name?: string): SketchHandle {
-      const f = add<SketchFeature>({ type: "sketch", plane: planeOf(plane), ents: [], rels: [], dims: [], ...(name ? { name } : {}) });
-      return sketchHandle(f);
-    },
-    extrude(s: SketchHandle | FeatureHandle | string, o?: NumIn | ExtrudeOpts) { return extrudeOf(s, o, "boss"); },
-    cut(s: SketchHandle | FeatureHandle | string, o?: NumIn | ExtrudeOpts) { return extrudeOf(s, o ?? { end: "through" }, "cut"); },
-    revolve(s: SketchHandle | FeatureHandle | string, o: { axis?: "X" | "Y" | "Z" | string; angle?: NumIn; cut?: boolean; name?: string } = {}) {
-      const sk = sketchOf(s);
-      const ax = o.axis ?? "Y";
-      const angle = num(o.angle ?? 360, "angle", "angle");
-      const std = ax === "X" || ax === "Y" || ax === "Z";
-      if (!std && !sk.ents.some(e => e.id === ax && e.t === "line")) throw new ScriptError(`axis "${ax}": use "X", "Y", "Z" or a line of ${sk.name}`);
-      const f = add({ type: "revolve", sketch: sk.id, op: o.cut ? "cut" : "boss", axis: std ? "" : ax, ...(std ? { axisRef: { std: ax } } : {}), angle, ...(o.name ? { name: o.name } : {}) } as never, !!o.cut);
-      return featureHandle(f);
-    },
-    fillet(edges: EdgeRef | EdgeRef[], r: NumIn, name?: string) {
-      const es = edgesOf(edges);
-      const f = add({ type: "fillet", radius: num(r, "length", "radius"), edges: es, ...(name ? { name } : {}) } as never);
-      return featureHandle(f);
-    },
-    chamfer(edges: EdgeRef | EdgeRef[], d: NumIn, name?: string) {
-      const es = edgesOf(edges);
-      const f = add({ type: "chamfer", distance: num(d, "length", "distance"), edges: es, ...(name ? { name } : {}) } as never);
-      return featureHandle(f);
-    },
-    plane(o: { base?: Plane; offset?: NumIn; name?: string } = {}) {
-      const f = add({ type: "plane", base: planeOf(o.base ?? "XY"), mode: "offset", offset: num(o.offset ?? 10, "length", "offset"), ...(o.name ? { name: o.name } : {}) } as never);
-      return featureHandle(f);
-    },
-    edge(a: FaceHandle | string, b: FaceHandle | string): EdgeRef {
-      const n = (x: FaceHandle | string) => (typeof x === "string" ? x : x?.face);
-      if (!n(a) || !n(b)) throw new ScriptError("edge(faceA, faceB) takes two faces");
-      return { faces: [n(a), n(b)] };
-    },
-    add(json: Record<string, unknown>) {
-      if (!json || typeof json !== "object") throw new ScriptError("add() takes a feature object");
-      const type = String(json.type);
-      if (!FEATURE_TYPES.includes(type)) throw new ScriptError(`Unknown feature type "${type}"`);
-      const { id: _id, ...rest } = copy(json);
-      const f = add(rest as never);
-      return f.type === "sketch" ? sketchHandle(f as SketchFeature) : featureHandle(f);
-    },
-    edit(key: string | FeatureHandle, patch: Record<string, unknown>) {
-      const f = findF(key);
-      if (!patch || typeof patch !== "object") throw new ScriptError("edit() takes an object of values");
-      merge(f as unknown as Record<string, unknown>, patch, f.name);
-      refreshExprs(D(), unit());
-      return featureHandle(f);
-    },
-    remove(key: string | FeatureHandle, o: { withChildren?: boolean } = {}) {
-      const d = D(), f = findF(key);
-      const kids = dependants(d, f.id);
-      if (kids.length && !o.withChildren) throw new ScriptError(`${f.name} is used by ${kids.map(k => k.name).join(", ")}: remove(name, { withChildren: true }) removes them too`);
-      const gone = new Set([f.id, ...kids.map(k => k.id)]);
-      const at = d.features.findIndex(g => g.id === f.id);
-      d.features = d.features.filter(g => !gone.has(g.id));
-      if (d.rollback != null && at < d.rollback) d.rollback = Math.max(0, d.rollback - [...gone].length);
-    },
-    suppress(key: string | FeatureHandle, on = true) { setSuppressed(D(), findF(key).id, on); },
-    rollTo(key: string | FeatureHandle | null) {
-      const d = D();
-      if (key == null) { d.rollback = null; return; }
-      const i = d.features.indexOf(findF(key));
-      d.rollback = i + 1 >= d.features.length ? null : i + 1;
-    },
-    async build(): Promise<BuildInfo> {
-      const d = D();
-      refreshExprs(d, unit());
-      const key = JSON.stringify(d);
-      if (lastBuild?.key === key) return copy(lastBuild.info);
-      const info = await host.build(copy(d));
-      lastBuild = { key, info };
-      return copy(info);
-    },
+  const part = partScope(main);
+  const partApis = new WeakMap<PartDoc, ReturnType<typeof partScope>>();
+  /** One handle per embedded part document, so `asm.part(x) === asm.part(x)`. */
+  const partFor = (d: PartDoc) => {
+    let p = partApis.get(d);
+    if (!p) { p = partScope({ doc: d, lastBuild: null }); partApis.set(d, p); }
+    return p;
   };
 
-  /** Numbers in a patch replace a `Num`'s value (degrees for angle keys); strings with units become expressions. */
-  const merge = (into: Record<string, unknown>, patch: Record<string, unknown>, path: string) => {
-    for (const [k, v] of Object.entries(patch)) {
-      if (k === "id" || k === "type") throw new ScriptError(`${path}: ${k} cannot be changed`);
-      const cur = into[k];
-      const isNum = cur && typeof cur === "object" && "v" in (cur as object) && typeof (cur as Num).v === "number";
-      if (isNum && (typeof v === "number" || typeof v === "string")) into[k] = num(v, /angle/i.test(k) ? "angle" : "length", `${path}.${k}`);
-      else if (cur && v && typeof cur === "object" && typeof v === "object" && !Array.isArray(v) && !Array.isArray(cur)) merge(cur as Record<string, unknown>, v as Record<string, unknown>, `${path}.${k}`);
-      else into[k] = copy(v);
+  // ---------- the assembly (FR-SC-080..085) ----------
+
+  const A = () => { if (!asmDoc) throw new ScriptError("No assembly is open: call mc.newAsm() first."); return asmDoc; };
+  /** A plain number: mm, or degrees for angles. */
+  const plain = (x: unknown, what: string): number => {
+    if (typeof x !== "number" || !Number.isFinite(x)) throw new ScriptError(`${what} must be a number`);
+    return x;
+  };
+  const v3 = (x: unknown, what: string): V3 => {
+    if (!Array.isArray(x) || x.length !== 3) throw new ScriptError(`${what} is [x, y, z]`);
+    return [plain(x[0], `${what}[0]`), plain(x[1], `${what}[1]`), plain(x[2], `${what}[2]`)];
+  };
+  interface CompHandle { id: string; name: string; part: string; ref(face: FaceHandle | string): MateRef; toString(): string }
+  const compOf = (c: unknown): Component => {
+    const k = typeof c === "string" ? c : (c as CompHandle)?.id;
+    const x = A().components.find(y => y.id === k || y.name === k);
+    if (!x) throw new ScriptError(`There is no component "${typeof c === "string" ? c : (c as CompHandle)?.name ?? c}"`);
+    return x;
+  };
+  const compHandle = (c: Component): CompHandle => ({
+    id: c.id, name: c.name, part: A().parts[c.part]?.name ?? c.part,
+    /** A face of this component for a mate or a pattern direction. */
+    ref(face: FaceHandle | string): MateRef {
+      const name = typeof face === "string" ? face : face?.face;
+      if (typeof name !== "string" || !name) throw new ScriptError(`${c.name}.ref(face): give a face, e.g. extrude.face("top")`);
+      const entry = A().parts[c.part];
+      const head = name.split(":")[0];
+      if (entry && !entry.asm && !entry.doc.features.some(f => f.id === head)) throw new ScriptError(`${c.name} has no face "${name}": its part ${entry.name} has no feature "${head}"`);
+      return { comp: c.id, face: name };
+    },
+    toString() { return c.name; },
+  });
+  const refOf = (r: unknown, what: string): MateRef => {
+    const m = r as MateRef;
+    if (!m || typeof m.comp !== "string" || typeof m.face !== "string") throw new ScriptError(`${what} is comp.ref(face)`);
+    compOf(m.comp);
+    return { comp: m.comp, face: m.face };
+  };
+  /** The embedded part a part handle stands for. */
+  const keyOf = (p: unknown): string => {
+    const d = A();
+    if (typeof p === "string") {
+      const k = d.parts[p] ? p : Object.keys(d.parts).find(x => d.parts[x].name === p);
+      if (!k) throw new ScriptError(`The assembly has no part "${p}": make one with asm.newPart("${p}")`);
+      return k;
     }
+    const k = Object.keys(d.parts).find(x => partApis.get(d.parts[x].doc) === p);
+    if (!k) throw new ScriptError("insert() takes a part of this assembly: asm.newPart(name) or asm.part(name)");
+    return k;
   };
-  const edgesOf = (e: EdgeRef | EdgeRef[]): EdgeRef[] => {
-    const es = (Array.isArray(e) ? e : [e]).flat() as EdgeRef[];
-    if (!es.length) throw new ScriptError("No edges given");
-    for (const x of es) if (!x || !Array.isArray(x.faces) || x.faces.length !== 2) throw new ScriptError("An edge is part.edge(faceA, faceB) or one of feature.edges()");
-    return copy(es);
+  const tfOf = (o: { at?: unknown; rotate?: unknown }, old: Tf | null): Tf => {
+    const at = o.at != null ? v3(o.at, "at") : old ? [old[3], old[7], old[11]] as V3 : [0, 0, 0] as V3;
+    const rot = o.rotate != null ? v3(o.rotate, "rotate") : old ? poseAngles(old) : [0, 0, 0] as V3;
+    return fromPose(at, rot);
+  };
+  /** Components a pattern adds (one per seed and instance past the first), for the BOM. */
+  const instances = (d: AsmDoc) => {
+    const out: string[] = [];
+    for (const pt of d.patterns ?? []) {
+      if (pt.suppressed) continue;
+      for (const s of pt.seeds) {
+        const c = d.components.find(x => x.id === s);
+        if (c && !c.suppressed) for (let i = 1; i < pt.count; i++) out.push(c.part);
+      }
+    }
+    return out;
+  };
+
+  const asm = {
+    get name() { return A().name; },
+    set name(v: string) { A().name = String(v); },
+    parts() {
+      const d = A();
+      return Object.entries(d.parts).map(([key, e]) => ({ key, name: e.name, uses: d.components.filter(c => c.part === key).length }));
+    },
+    newPart(name = "Part1") {
+      const d = A();
+      const pd = newPart(String(name));
+      const key = uid("p_");
+      d.parts[key] = { name: pd.name, file: `${pd.name}.mcadprt`, doc: pd };
+      return partFor(pd);
+    },
+    part(key: string) {
+      const e = A().parts[keyOf(key)];
+      if (e.asm) throw new ScriptError(`${e.name} is a sub-assembly: it cannot be changed as a part`);
+      return partFor(e.doc);
+    },
+    components() {
+      return A().components.map(c => ({ id: c.id, name: c.name, part: A().parts[c.part]?.name ?? c.part, fixed: !!c.fixed, suppressed: !!c.suppressed, at: [c.tf[3], c.tf[7], c.tf[11]] as V3 }));
+    },
+    component(key: string) { return compHandle(compOf(key)); },
+    insert(p: unknown, o: { at?: V3; rotate?: V3; fixed?: boolean; name?: string } = {}) {
+      const d = A(), key = keyOf(p), base = d.parts[key].name;
+      const n = d.components.filter(c => c.name.startsWith(`${base}<`)).length + 1;
+      const first = !d.components.length;
+      const name = o.name != null ? String(o.name) : `${base}<${n}>`;
+      if (d.components.some(c => c.name === name)) throw new ScriptError(`There is already a component "${name}"`);
+      const c: Component = { id: uid("c_"), name, part: key, tf: tfOf(o, null), ...(o.fixed ?? first ? { fixed: true } : {}) };
+      d.components.push(c);
+      return compHandle(c);
+    },
+    move(comp: unknown, o: { at?: V3; rotate?: V3 }) {
+      const c = compOf(comp);
+      if (!o || (o.at == null && o.rotate == null)) throw new ScriptError("move(comp, { at, rotate })");
+      c.tf = tfOf(o, c.tf);
+    },
+    fix(comp: unknown, on = true) { const c = compOf(comp); if (on) c.fixed = true; else delete c.fixed; },
+    suppress(comp: unknown, on = true) { const c = compOf(comp); if (on) c.suppressed = true; else delete c.suppressed; },
+    remove(comp: unknown) {
+      const d = A(), c = compOf(comp);
+      d.components = d.components.filter(x => x.id !== c.id);
+      const uses = (r?: MateRef) => r?.comp === c.id;
+      if (d.mates) d.mates = d.mates.filter(m => !uses(m.a) && !uses(m.b) && !uses(m.c) && !uses(m.d));
+      if (d.patterns) d.patterns = d.patterns.map(pt => ({ ...pt, seeds: pt.seeds.filter(s => s !== c.id) })).filter(pt => pt.seeds.length && !uses(pt.dir ?? undefined));
+      if (!d.components.some(x => x.part === c.part)) delete d.parts[c.part];
+    },
+    mate(type: MateType, a: unknown, b: unknown, o?: number | { value?: number; flip?: boolean; align?: "aligned" | "anti"; name?: string }) {
+      const d = A();
+      if (!SCRIPT_MATES.includes(type)) throw new ScriptError(`Mate type "${type}": use ${SCRIPT_MATES.join(", ")}`);
+      const ra = refOf(a, "The first face"), rb = refOf(b, "The second face");
+      if (ra.comp === rb.comp) throw new ScriptError("A mate joins two different components");
+      const opt = typeof o === "number" ? { value: o } : o ?? {};
+      if (opt.align != null && opt.align !== "aligned" && opt.align !== "anti") throw new ScriptError(`align "${opt.align}": use "aligned" or "anti"`);
+      d.mates ??= [];
+      const name = opt.name != null ? String(opt.name) : mateName(d.mates, type);
+      if (d.mates.some(m => m.name === name)) throw new ScriptError(`There is already a mate "${name}"`);
+      const m: Mate = { id: uid("m_"), name, type, a: ra, b: rb, ...(opt.align ? { align: opt.align } : {}) };
+      if (type === "distance" || type === "angle") {
+        if (opt.value == null) throw new ScriptError(`A ${type} mate needs a value (${type === "angle" ? "degrees" : "mm"})`);
+        const v = plain(opt.value, "value");
+        m.value = type === "angle" ? v * DEG : v;
+        if (opt.flip) m.flip = true;
+      }
+      if (type === "lock") m.rel = compose(invert(compOf(ra.comp).tf), compOf(rb.comp).tf);
+      d.mates.push(m);
+      return { id: m.id, name: m.name, type: m.type };
+    },
+    pattern(seeds: unknown, o: { kind?: "linear" | "circular"; dir?: MateRef; count?: number; spacing?: number; equal?: boolean; flip?: boolean; name?: string } = {}) {
+      const d = A();
+      const ss = (Array.isArray(seeds) ? seeds : [seeds]).map(x => compOf(x).id);
+      if (!ss.length) throw new ScriptError("pattern() needs a component to repeat");
+      const kind = o.kind ?? "linear";
+      if (kind !== "linear" && kind !== "circular") throw new ScriptError(`kind "${kind}": use "linear" or "circular"`);
+      const count = Math.round(plain(o.count ?? 2, "count"));
+      if (!(count >= 2 && count <= 1000)) throw new ScriptError("count: 2 to 1000 instances, the seed included");
+      if (o.dir == null) throw new ScriptError(`pattern(): give dir, a face of a component (${kind === "linear" ? "its normal" : "a round face's axis"})`);
+      const dir = refOf(o.dir, "dir");
+      const sp = plain(o.spacing ?? (kind === "circular" ? 360 / count : 10), "spacing");
+      const n = (d.patterns ?? []).filter(x => x.kind === kind).length + 1;
+      const pt: CompPattern = { id: uid("cp_"), name: o.name != null ? String(o.name) : kind === "circular" ? `CircPattern${n}` : `LinearPattern${n}`, kind, seeds: ss, dir, count, spacing: kind === "circular" ? sp * DEG : sp, ...(o.equal ? { equal: true } : {}), ...(o.flip ? { flip: true } : {}) };
+      (d.patterns ??= []).push(pt);
+      return { id: pt.id, name: pt.name, type: "pattern" };
+    },
+    mates() { return (A().mates ?? []).map(m => ({ id: m.id, name: m.name, type: m.type, a: { ...m.a }, b: { ...m.b }, suppressed: !!m.suppressed })); },
+    removeMate(key: string) {
+      const d = A(), n = (d.mates ?? []).length;
+      d.mates = (d.mates ?? []).filter(m => m.id !== key && m.name !== key);
+      if (d.mates.length === n) throw new ScriptError(`There is no mate "${key}"`);
+    },
+    bom() {
+      const d = A(), qty = new Map<string, number>();
+      const used = [...d.components.filter(c => !c.suppressed).map(c => c.part), ...instances(d)];
+      for (const k of used) qty.set(k, (qty.get(k) ?? 0) + 1);
+      return [...qty].map(([k, q], i) => ({ item: i + 1, name: d.parts[k]?.name ?? k, qty: q }));
+    },
+    json() { return copy(A()); },
+  };
+
+  // ---------- a drawing (FR-SC-086, SC4b) ----------
+  // The sandbox has no drawing kernel: the run records what to make, and the page makes the drawing after it.
+  let drawingReq: DrawingRequest | null = null;
+  const drawing = (opts: Partial<Omit<DrawingRequest, "exports">> = {}) => {
+    if (drawingReq) throw new ScriptError("A macro makes one drawing per run");
+    const of = opts.of ?? (asmDoc ? "asm" : "part");
+    if (of !== "part" && of !== "asm") throw new ScriptError(`of "${of}": use "part" or "asm"`);
+    if (of === "asm" ? !asmDoc : !main.doc) throw new ScriptError(of === "asm" ? "There is no assembly to draw: open one or call mc.newAsm() first" : "There is no part to draw: open one or call mc.newPart() first");
+    const size = opts.size ?? "A3";
+    if (!SHEET_SIZES.includes(size)) throw new ScriptError(`size "${size}": use ${SHEET_SIZES.join(", ")}`);
+    const format = opts.format ?? (size.startsWith("ANSI") ? "ansi" : "iso");
+    if (format !== "iso" && format !== "ansi" && format !== "gost") throw new ScriptError(`format "${format}": use "iso", "ansi" or "gost"`);
+    const projection = opts.projection ?? (format === "ansi" ? "third" : "first");
+    if (projection !== "first" && projection !== "third") throw new ScriptError(`projection "${projection}": use "first" or "third"`);
+    const views = opts.views ?? "standard";
+    if (views !== "standard" && views !== "none") throw new ScriptError(`views "${views}": use "standard" or "none"`);
+    const text = (x: unknown, what: string) => { if (x != null && typeof x !== "string") throw new ScriptError(`${what} must be text`); return x as string | undefined; };
+    const req: DrawingRequest = { of, size, format, projection, views, exports: [] };
+    for (const k of ["name", "title", "number", "material", "author"] as const) { const v = text(opts[k], k); if (v) req[k] = v; }
+    drawingReq = req;
+    const fileName = (n: unknown, ext: string) => {
+      if (n == null) return undefined;
+      if (typeof n !== "string" || !n.trim() || /[\\/:*?"<>|]/.test(n)) throw new ScriptError(`A file name is text without \\ / : * ? " < > |`);
+      return n.trim().toLowerCase().endsWith(ext) ? n.trim() : `${n.trim()}${ext}`;
+    };
+    return {
+      get of() { return req.of; },
+      /** Saves the drawing as PDF once its views are made (all sheets). */
+      exportPdf(name?: string) { req.exports.push({ kind: "pdf", name: fileName(name, ".pdf") }); return this; },
+      /** Saves the sheet as DXF (AutoCAD 2000) once its views are made. */
+      exportDxf(name?: string) { req.exports.push({ kind: "dxf", name: fileName(name, ".dxf") }); return this; },
+      json() { return copy(req); },
+    };
   };
 
   const mc = {
     apiVersion: API_VERSION,
+    drawing,
     version: o.version,
-    get units() { return doc?.units.length ?? "mm"; },
-    get part() { return doc ? part : null; },
+    get units() { return main.doc?.units.length ?? asmDoc?.units.length ?? "mm"; },
+    get part() { return main.doc ? part : null; },
+    get asm() { return asmDoc ? asm : null; },
     newPart(name = "Part1") {
-      doc = newPart(String(name));
+      if (asmDoc) throw new ScriptError("An assembly is open: make parts with mc.asm.newPart(name)");
+      main.doc = newPart(String(name));
+      main.lastBuild = null;
       isNew = true;
       return part;
     },
+    newAsm(name = "Assembly1") {
+      asmDoc = { schema: 1, kind: "assembly", id: uid("a_"), name: String(name), units: { length: "mm", decimals: 2 }, components: [], parts: {} };
+      asmNew = true;
+      return asm;
+    },
     log: (...a: unknown[]) => o.log("log", a.map(show).join(" ")),
+    /** A plugin command's parameter values by id (FR-SC-073); empty for a macro. Lengths are mm, angles degrees. */
+    params: Object.freeze({ ...(o.params ?? {}) }) as Readonly<Record<string, number | string | boolean>>,
+    /** What was picked in the view when the run started (FR-SC-064): faces by name, edges as edge references. */
+    selection() {
+      const s = o.selection ?? { faces: [], edges: [] };
+      return { faces: s.faces.map(face => ({ face })), edges: s.edges.map(e => ({ faces: [e[0], e[1]] as [string, string] })) };
+    },
   };
 
   return {
     mc,
+    /** The drawing the run asked for (FR-SC-086), or null. */
+    drawingRequest: () => drawingReq,
     /** The working copy, checked (FR-SC-045), or null when there is none. */
     finish(): { doc: PartDoc; isNew: boolean } | null {
-      if (!doc) return null;
-      refreshExprs(doc, unit());
-      check(doc);
-      return { doc, isNew };
+      const d = main.doc;
+      if (!d) return null;
+      refreshExprs(d, "mm");
+      check(d);
+      return { doc: d, isNew };
+    },
+    /** The assembly working copy, its parts checked, or null when there is none. */
+    finishAsm(): { doc: AsmDoc; isNew: boolean } | null {
+      if (!asmDoc) return null;
+      for (const e of Object.values(asmDoc.parts)) if (!e.asm) { refreshExprs(e.doc, "mm"); check(e.doc); e.name = e.doc.name; }
+      return { doc: asmDoc, isNew: asmNew };
     },
   };
 }
@@ -434,6 +738,34 @@ export function check(doc: PartDoc) {
     if (typeof s === "string" && f.type !== "sketch" && !ids.has(s)) throw new ScriptError(`${f.name} uses a sketch that is not in the part`);
   }
   if (doc.rollback != null && (doc.rollback < 0 || doc.rollback > doc.features.length)) doc.rollback = null;
+}
+
+/** FR-SC-045 for assemblies: every component names a part, mates and patterns name components, parts are checked. */
+export function checkAsm(d: AsmDoc) {
+  if (!d || d.kind !== "assembly" || !Array.isArray(d.components) || !d.parts || typeof d.parts !== "object") throw new ScriptError("The assembly is not one the app can open");
+  const ids = new Set<string>();
+  for (const c of d.components) {
+    if (ids.has(c.id)) throw new ScriptError(`Two components have the id "${c.id}"`);
+    ids.add(c.id);
+    if (!d.parts[c.part]) throw new ScriptError(`${c.name} uses a part that is not in the assembly`);
+    if (!Array.isArray(c.tf) || c.tf.length !== 12 || !c.tf.every(Number.isFinite)) throw new ScriptError(`${c.name} has no valid placement`);
+  }
+  for (const m of d.mates ?? []) for (const r of [m.a, m.b]) if (!ids.has(r.comp) && !r.comp.includes("~") && !r.comp.includes("/")) throw new ScriptError(`${m.name} names a component that is not in the assembly`);
+  for (const e of Object.values(d.parts)) if (!e.asm) check(e.doc);
+}
+
+/** What a run changed in an assembly: components added, changed and removed (mates and patterns count as changes). */
+export function asmSummary(before: AsmDoc | null, after: AsmDoc): { added: number; changed: number; removed: number } {
+  const old = new Map((before?.components ?? []).map(c => [c.id, JSON.stringify(c)]));
+  let added = 0, changed = 0;
+  for (const c of after.components) {
+    const o = old.get(c.id);
+    if (o == null) added++; else if (o !== JSON.stringify(c)) changed++;
+    old.delete(c.id);
+  }
+  const rest = (d: AsmDoc | null) => JSON.stringify([d?.mates ?? [], d?.patterns ?? [], Object.values(d?.parts ?? {}).map(e => e.doc)]);
+  if (!added && !changed && !old.size && rest(before) !== rest(after)) changed = 1;
+  return { added, changed, removed: old.size };
 }
 
 /** A short line on what a run changed: "2 features added, 1 changed". */

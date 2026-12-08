@@ -9016,8 +9016,12 @@ try {
       const on = () => [...document.querySelectorAll("#asm-pm [data-mt]")].filter(b => !b.disabled).map(b => b.dataset.mt);
       a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: line(g0, c0) }); a.renderPanel(); const rackFits = on(); a.setMateType("rack"); const ratio = a.mating.ratio; a.cancelMate();
       a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: cyl(g0, c0) }); a.renderPanel(); const two = on(); a.cancelMate();
-      return { rackFits, ratio, two };
+      // 1.887: Cam follower on the same two cylinders keeps the first as a cam profile (`@c:`), named in the panel.
+      a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: cyl(g0, c0) }); a.renderPanel(); a.setMateType("cam");
+      const cam = { a: a.mating.a?.face ?? "", text: document.querySelector("#asm-pm")?.textContent ?? "", problem: a.mating.problem ?? null }; a.cancelMate();
+      return { rackFits, ratio, two, cam };
     });
+    check(mech.two.includes("cam") && mech.cam.a.startsWith("@c:") && /Cam profile/.test(mech.cam.text) && !/thickness/.test(mech.cam.problem ?? ""), `asm 1.890: Cam follower takes a cylinder as a cam profile; held by a concentric mate it is a conflict, not "off the cam" (${JSON.stringify(mech.cam)})`);
     check(mech.rackFits.includes("rack") && !mech.rackFits.includes("path") && mech.ratio > 0 && ["ujoint", "coupler", "gear"].every(k => mech.two.includes(k)) && !mech.two.includes("rack"), `asm 1.885: mechanical mates offered by reference kinds (${JSON.stringify(mech)})`);
     // Delete the coincident mate from the tree: the pin can slide along the axis again.
     await mp.hover("#asm-tree .ft-mate >> nth=1");
@@ -9836,6 +9840,69 @@ try {
   }
 
   // --- motion study (FR-FT-122): mate keys, motors, explode and camera animation, GIF and WebM ---
+  // DY1 (1.894): a dynamic motion study: a pin on a concentric mate falls under gravity (free fall z = −g t²/2),
+  // the missing mass is named, a typed mass is used, a spring makes series and the energy stays put.
+  if (inShard(3)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    await mp.evaluate(() => window.__sv.model.store.change("Pin", d => {
+      d.features.push({ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [{ id: "o", t: "point", x: 0, y: 0 }, { id: "c", t: "circle", c: "o", r: 3 }] },
+        { id: "x", type: "extrude", name: "Extrude1", sketch: "s", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await mp.waitForTimeout(150);
+    await mp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    const pin = [...await mp.evaluate(async () => [...await window.__sv.modeller.partBytes()])];
+    const shown = n => mp.waitForFunction(k => !window.__sv.asm.building && document.querySelector("#asm-busy").hidden && window.__sv.viewer.parts.length === k, n, { timeout: 120000 });
+    await mp.click("#new-more");
+    await mp.click("#new-asm");
+    await mp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.doc.components.length);
+    for (let k = 0; k < 2; k++) { await mp.evaluate(b => window.__sv.asm.insertComponent(new File([new Uint8Array(b)], "pin.mcadprt")), pin); await shown(k + 1); }
+    await mp.evaluate(() => {
+      const a = window.__sv.asm, k = a.doc.components[0].part, g = [...a.geo.get(k).entries()], c = a.doc.components;
+      const side = g.find(([, x]) => x.k === "axis")[0];
+      a.change(d => { d.components[1].tf = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 40]; d.mates = [{ id: "mc", name: "Concentric1", type: "concentric", a: { comp: c[0].id, face: side }, b: { comp: c[1].id, face: side } }]; });
+    });
+    await shown(2);
+    await mp.click('#asm-tools [data-ac="motion"]');
+    await mp.waitForFunction(() => !document.querySelector("#motion").hidden);
+    await mp.selectOption('#motion select[data-mo="type"]', "dynamics");
+    await mp.fill('#motion input[data-mo="duration"]', "1");
+    await mp.press('#motion input[data-mo="duration"]', "Enter");
+    await mp.click('#motion [data-dyn="calc"]');
+    const noMass = await mp.$eval('#motion [data-dyn="state"]', e => e.textContent);
+    await mp.evaluate(() => { const d = document.querySelector("#motion details.mo-dyn-mass"); if (d) d.open = true; });
+    const cid = await mp.evaluate(() => window.__sv.asm.doc.components[1].id);
+    await mp.fill(`#motion input[data-dyn="mass"][data-c="${cid}"]`, "0.5");
+    await mp.press(`#motion input[data-dyn="mass"][data-c="${cid}"]`, "Enter");
+    const run = () => mp.evaluate(() => window.__sv.motion.dyn.calculate()).then(() => mp.waitForFunction(() => window.__sv.motion.dyn.state().state === "done", null, { timeout: 60000 }));
+    await mp.click('#motion [data-dyn="calc"]');
+    await mp.waitForFunction(() => window.__sv.motion.dyn.state().state === "done", null, { timeout: 60000 });
+    const zAt = tq => mp.evaluate(tq => { window.__sv.motion.seek(tq); const g = window.__sv.viewer.parts[1].group; g.updateMatrixWorld(true); return g.matrixWorld.elements[14]; }, tq);
+    const fall = (await zAt(1)) - (await zAt(0));
+    // A spring from the top of the falling pin to the top of the fixed one: series, accuracy and the drawn spring.
+    await mp.evaluate(() => {
+      const m = window.__sv.motion, c = window.__sv.asm.doc.components;
+      m.edit(s => { s.dyn.items.push({ id: "sp", kind: "spring", name: "Spring 1", a: { comp: c[1].id, p: [0, 0, 20] }, b: { comp: c[0].id, p: [0, 0, 20] }, k: 1, c: 0 }); });
+      m.seek(0);
+    });
+    await run();
+    const spring = await mp.evaluate(() => ({ st: window.__sv.motion.dyn.state(), acc: document.querySelector('#motion [data-dyn="accuracy"]')?.textContent ?? "",
+      opts: [...document.querySelectorAll('#motion select[data-dyn="series"] option')].map(o => o.textContent),
+      lines: window.__sv.viewer.scene.children.some(g => g.isGroup && g.children.some(l => l.isLine)) }));
+    const want = -0.5 * 9806.65;
+    check(/No mass for/.test(noMass) && Math.abs(fall - want) < 0.002 * Math.abs(want) && spring.st.series.includes("load:sp") && spring.st.meta.drift < 0.1
+      && spring.opts.some(o => o === "Spring 1: spring force, N") && /energy drift/.test(spring.acc) && spring.lines,
+      `motion 1.894: dynamic study: no-mass message, free fall z(1 s) = ${want.toFixed(1)} mm, spring series, energy drift, spring drawn (${JSON.stringify({ noMass, fall, spring })})`);
+    await ctx.close();
+  }
   if (inShard(4)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
     const mp = await ctx.newPage();
@@ -20295,6 +20362,19 @@ try {
       && a1.maxU > 0.2 && a1.maxU < 0.6 && asRu.length === 0
       && a2.stale && a2.links.length === 1 && /E-SIM-LOOSE/.test(a3.error ?? "") && /Nothing holds/.test(asSaid) && a4.links.length === 0,
       `sim 1.630: an assembly's study joins two bars across a 0.05 mm gap and lists the connection; not joined, the loose bar is named; translated (${JSON.stringify({ asTab, asPick, asSet, error: a1.error, contacts: a1.contacts, comps: a1.comps, maxU: a1.maxU, asTree, asRu, stale: a2.stale, links: [a2.links, a4.links], loose: a3.error, asSaid })})`);
+    // 1.891: Contact is offered for a pair; picked, the study says what it does (solves in tests/unit/sim-contact.test.ts)
+    {
+      const opts = await mp.$$eval('#sim-tree select[data-k="link"] option', os => os.map(o => o.value));
+      await mp.selectOption('#sim-tree select[data-k="link"]', "contact");
+      await mp.waitForTimeout(400);
+      const k1 = await sim();
+      const note = await mp.evaluate(() => document.querySelector("#sim-tree [data-v=contactnote]")?.textContent ?? "");
+      await mp.evaluate(() => window.__sv.asm.undo());
+      await mp.waitForTimeout(500);
+      const k2 = await sim();
+      check(opts.includes("contact") && k1.links.length === 1 && k1.links[0].type === "contact" && k1.stale && /do not stick/.test(note) && k2.links.length === 0,
+        `sim 1.891: the Connections table offers Contact, with a note on what it does (${JSON.stringify({ opts, links: [k1.links, k2.links], note })})`);
+    }
     // 1.633: a component gets another material for the study (the outer bar in aluminium bends more), or is left out
     const c0 = await sim();
     await mp.click('#sim-tree .sim-complist li[data-comp="c2"] [data-a="compmat"]');
@@ -20871,6 +20951,199 @@ return JSON.stringify({ out, ev, tm });`);
     check(left.length === 0, `macros SC1: no English left in the Russian Macros window${left.length ? ": " + left.slice(0, 8).join(" | ") : ""}`);
     await ctx.close();
   }
+  if (inShard(5)) {
+    // macros SC2: Record writes a depth change as one edit line; Stop saves "Recording 1" and opens it; a pinned macro runs from the quick bar
+    // and changes the open part in one undo step; a recording with nothing done saves nothing and says so.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    const st = async () => JSON.parse(await mp.evaluate(async () => { const s = await window.__sv.macros(); return JSON.stringify({ runs: s.runs, running: s.running, ok: s.lastResult?.ok, recording: s.recording, recorded: s.recorded, code: s.lastRecording }); }));
+    const settled = () => mp.waitForFunction(() => window.__sv.model?.store && document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const recOff = await mp.evaluate(() => { const b = document.querySelector("#mac-dlg [data-a=record]"); return { off: b.disabled, why: b.getAttribute("aria-description") }; });
+    await mp.selectOption("#mac-dlg [data-a=example]", "plate");
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await st()).runs < 1; i++) await mp.waitForTimeout(100);
+    await settled();
+    const v20 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.click("#mac-dlg [data-a=record]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    const bar = await mp.evaluate(() => { const el = document.querySelector("#st-macro"); return { shown: !el.hidden, text: el.textContent, stop: !!el.querySelector("[data-a=recstop]") }; });
+    await mp.evaluate(() => window.__sv.model.store.change("Depth", d => { d.features.find(f => f.type === "extrude").depth = { v: 30 }; }));
+    await settled();
+    const v30 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.click("#st-macro [data-a=recstop]");
+    await mp.waitForSelector("#mac-dlg[open]");
+    const rec = await st();
+    const after = await mp.evaluate(() => ({ name: document.querySelector("#mac-dlg [data-a=name]")?.value, out: document.querySelector("#mac-dlg .mac-out").textContent, bar: document.querySelector("#st-macro").hidden }));
+    check(recOff.off && /Open a part/.test(recOff.why ?? "") && bar.shown && bar.stop && /Recording macro/.test(bar.text) && rec.recorded === 1 && after.name === "Recording 1"
+      && /p\.edit\("Extrude1", \{"depth":\{"v":30\}\}\);/.test(rec.code) && rec.code.split("\n").filter(l => /^p\./.test(l)).length === 1 && /Recorded 1 step as/.test(after.out) && after.bar,
+      `macros SC2: Record and Stop write a depth change as one edit line in "Recording 1" (${JSON.stringify({ recOff, bar, rec, after })})`);
+    // Pin it, undo the change, and run it from the quick bar: depth 30 again, one undo step "Macro: Recording 1".
+    await mp.check("#mac-dlg [data-a=pin]");
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    await mp.evaluate(() => window.__sv.model.store.undo());
+    await settled();
+    await mp.waitForFunction(v => Math.abs(window.__sv.model.last().props.volume / v - 1) < 1e-9, v20, { timeout: 60000 });
+    const btn = await mp.evaluate(() => { const b = document.querySelector("#mc-quick .mc-macro"); return b ? { text: b.textContent, title: b.title } : null; });
+    await mp.click("#mc-quick .mc-macro");
+    for (let i = 0; i < 1200 && (await st()).runs < 2; i++) await mp.waitForTimeout(100);
+    await mp.waitForFunction(v => Math.abs(window.__sv.model.last()?.props?.volume / v - 1) < 1e-9 && document.querySelector("#mc-busy").hidden, v30, { timeout: 60000 }).catch(() => {});
+    const pinned = await mp.evaluate(() => ({ v: window.__sv.model.last().props.volume, label: window.__sv.model.store.undoLabel, toast: [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | ") }));
+    check(btn && /Recording 1/.test(btn.text) && Math.abs(v30 / v20 - 1.5) < 1e-6 && Math.abs(pinned.v / v30 - 1) < 1e-9 && pinned.label === "Macro: Recording 1" && /Recording 1/.test(pinned.toast),
+      `macros SC2: the pinned recording runs from the quick bar and brings the depth back to 30 in one undo step (${JSON.stringify({ btn, v20, v30, pinned })})`);
+    // Nothing done between Record and Stop: no macro is saved, the status bar says so.
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const saved = await mp.evaluate(() => JSON.parse(localStorage.getItem("mc:macros") ?? "[]").length);
+    await mp.click("#mac-dlg [data-a=record]");
+    await mp.waitForSelector("#st-macro [data-a=recstop]");
+    await mp.click("#st-macro [data-a=recstop]");
+    const none = await mp.evaluate(async () => ({ text: document.querySelector("#st-macro").textContent, n: JSON.parse(localStorage.getItem("mc:macros") ?? "[]").length, dlg: !!document.querySelector("#mac-dlg[open]") }));
+    check(/did not change\. Nothing was saved/.test(none.text) && none.n === saved && !none.dlg && (await st()).recorded === 1,
+      `macros SC2: a recording with nothing done saves no macro and says so (${JSON.stringify({ ...none, saved })})`);
+    await ctx.close();
+  }
+  if (inShard(3)) {
+    // macros SC3: a .mcadplugin opened through the file input asks to be trusted, adds the Macros tab with its command, asks the command's
+    // values (a bad one is refused under its field), runs in one undo step, and can be turned off and removed (with Undo) in File ▸ Plugins…
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:plugins"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store);
+    const plugin = {
+      format: "mobiuscad-plugin", version: 1, name: "Smoke plates", release: "1.0", author: "Smoke",
+      commands: [{ id: "plate", label: "Plate", icon: "P", params: [{ id: "w", label: "Width", kind: "length", default: 40, min: 1 }],
+        script: "const p = part; const s = p.sketch('XY'); s.rect(0, 0, mc.params.w, 20); p.extrude(s, 10);" }],
+    };
+    const tabBefore = await mp.evaluate(() => !!document.querySelector('#cm-tabs [data-cm="macros"]'));
+    await mp.setInputFiles("#file-input", { name: "smoke.mcadplugin", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(plugin)) });
+    await mp.waitForSelector("#plg-trust[open]");
+    const trust = await mp.evaluate(() => { const d = document.querySelector("#plg-trust"); return { text: d.textContent, focus: document.activeElement?.dataset.a, sandbox: !!d.querySelector("[data-v=sandbox]") }; });
+    await mp.click("#plg-trust [data-a=ok]");
+    await mp.waitForFunction(() => document.querySelector('#cm-tabs [data-cm="macros"]'));
+    await mp.click('#cm-tabs [data-cm="macros"]');
+    const btn = await mp.evaluate(() => { const b = document.querySelector("#mac-tools .plg-b"); return b ? { text: b.textContent, off: b.disabled } : null; });
+    await mp.click("#mac-tools .plg-b");
+    await mp.waitForSelector("#plg-params[open]");
+    await mp.fill('#plg-params [data-p="w"]', "-5");
+    await mp.click("#plg-params .row.end [data-a=ok]");
+    const bad = await mp.evaluate(() => ({ open: !!document.querySelector("#plg-params[open]"), msg: document.querySelector('#plg-params .plg-bad[data-for="w"]')?.textContent, inv: document.querySelector('#plg-params [data-p="w"]').getAttribute("aria-invalid") }));
+    await mp.fill('#plg-params [data-p="w"]', "5 cm");
+    await mp.keyboard.press("Enter");
+    const plg = () => mp.evaluate(async () => { const s = await window.__sv.plugins(); return { runs: s.runs, installs: s.installs, params: s.lastParams }; });
+    for (let i = 0; i < 300 && (await plg()).runs < 1; i++) await mp.waitForTimeout(100);
+    await mp.waitForFunction(() => window.__sv.model.last()?.props?.volume > 0 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
+    const ran = { ...(await mp.evaluate(() => ({ v: window.__sv.model.last().props.volume, label: window.__sv.model.store.undoLabel }))), params: (await plg()).params };
+    check(!tabBefore && /Smoke plates/.test(trust.text) && /Plate/.test(trust.text) && trust.focus === "cancel" && trust.sandbox && btn && /Plate/.test(btn.text) && !btn.off
+      && bad.open && /At least/.test(bad.msg ?? "") && bad.inv === "true" && Math.abs(ran.v - 50 * 20 * 10) < 1e-3 && ran.label === "Macro: Plate" && ran.params?.w === 50,
+      `macros SC3: an installed plugin adds the Macros tab and its command runs with the typed values in one undo step (${JSON.stringify({ tabBefore, trust: { ...trust, text: trust.text.slice(0, 120) }, btn, bad, ran })})`);
+    // File ▸ Plugins…: turn it off (tab goes), on again, remove, Undo brings it back
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="plugins"]');
+    await mp.waitForSelector("#plg-dlg[open]");
+    await mp.uncheck("#plg-dlg [data-a=toggle]");
+    const offTab = await mp.evaluate(() => !!document.querySelector('#cm-tabs [data-cm="macros"]') && !!document.querySelector("#mac-tools .plg-b"));
+    await mp.check("#plg-dlg [data-a=toggle]");
+    await mp.click("#plg-dlg [data-a=remove]");
+    const removed = await mp.evaluate(() => ({ n: JSON.parse(localStorage.getItem("mc:plugins") ?? "[]").length, empty: !!document.querySelector("#plg-dlg .plg-none") }));
+    await mp.click("#plg-dlg .plg-undo [data-a=undo]");
+    const back = await mp.evaluate(() => JSON.parse(localStorage.getItem("mc:plugins") ?? "[]").length);
+    await mp.click("#plg-dlg [data-a=close]");
+    check(!offTab && removed.n === 0 && removed.empty && back === 1,
+      `macros SC3: Plugins… turns a plugin off, removes it and Undo brings it back (${JSON.stringify({ offTab, removed, back })})`);
+    await ctx.close();
+  }
+  if (inShard(3)) {
+    // macros SC4: the Pin joint example makes a new assembly whose pin the mates put in the plate's first hole (AT-SC4-1/2);
+    // a second macro moves and removes in the open assembly as one undo step (AT-SC4-3).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    const runs = async () => (await mp.evaluate(async () => (await window.__sv.macros()).runs));
+    const built = n => mp.waitForFunction(k => window.__sv.asm.doc?.components.length === k && !window.__sv.asm.building && document.querySelector("#asm-busy").hidden && window.__sv.viewer.parts.length >= k, n, { timeout: 180000 });
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "pinjoint");
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await runs()) < 1; i++) await mp.waitForTimeout(100);
+    await built(2);
+    await mp.waitForFunction(() => { const c = window.__sv.asm.doc.components[1]; return Math.hypot(c.tf[3] + 30, c.tf[7], c.tf[11] - 20) < 1e-3; }, null, { timeout: 60000 }).catch(() => {});
+    const made = await mp.evaluate(() => {
+      const d = window.__sv.asm.doc, c = d.components[1];
+      return { asm: document.querySelector("#app").classList.contains("asm"), names: d.components.map(x => x.name), mates: d.mates.length, patterns: d.patterns?.length ?? 0, at: [c.tf[3], c.tf[7], c.tf[11]].map(v => Math.round(v * 1e4) / 1e4), out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    check(made.asm && made.names.join() === "Plate<1>,Pin<1>" && made.mates === 2 && made.patterns === 1 && Math.hypot(made.at[0] + 30, made.at[1], made.at[2] - 20) < 1e-3
+      && /New assembly Pin joint with 2 components/.test(made.out) && /"qty":3/.test(made.out),
+      `macros SC4: the Pin joint example opens a new assembly with the pin mated into the first hole at (-30, 0, 20) and three pins in the BOM (${JSON.stringify(made)})`);
+    await mp.evaluate(() => { document.querySelector("#mac-dlg [data-a=new]").click(); });
+    await mp.fill("#mac-code", `const a = mc.asm;\na.remove("Pin<1>");\na.move("Plate<1>", { at: [0, 0, 5] });`);
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await runs()) < 2; i++) await mp.waitForTimeout(100);
+    await built(1);
+    const edited = await mp.evaluate(() => ({ n: window.__sv.asm.doc.components.length, mates: window.__sv.asm.doc.mates.length, out: document.querySelector("#mac-dlg .mac-out").textContent }));
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    await mp.keyboard.press("Control+z");
+    await built(2);
+    const undone = await mp.evaluate(() => ({ n: window.__sv.asm.doc.components.length, mates: window.__sv.asm.doc.mates.length }));
+    check(edited.n === 1 && edited.mates === 0 && /0 components added, 1 changed, 1 removed/.test(edited.out) && undone.n === 2 && undone.mates === 2,
+      `macros SC4: remove and move in the open assembly is one undo step (${JSON.stringify({ edited, undone })})`);
+    await ctx.close();
+  }
+  if (inShard(6)) {
+    // macros SC4b: the "Plate with a drawing" example makes the plate, then its drawing with three views on an A3 sheet,
+    // and saves it as PDF (one page) and DXF (AutoCAD 2000) under the names the macro gave (AT-SC4-5/6).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    const files = {};
+    mp.on("download", async d => { const p = await d.path().catch(() => null); if (p) files[d.suggestedFilename()] = await readFile(p); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "drawing");
+    await mp.click("#mac-dlg [data-a=run]");
+    await mp.waitForFunction(() => /Drawing made|could not be made|failed|Stopped/.test(document.querySelector("#mac-dlg .mac-out")?.textContent ?? ""), null, { timeout: 300000 }).catch(() => {});
+    for (let i = 0; i < 50 && Object.keys(files).length < 2; i++) await mp.waitForTimeout(100);
+    const got = await mp.evaluate(() => {
+      const d = window.__sv.drw.doc();
+      return { open: document.querySelector("#app").classList.contains("drawing"), name: d?.name, size: d?.sheets[0].size, views: d?.sheets[0].views.length ?? 0, title: d?.props.title, number: d?.props.number, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    const pdf = files["plate-100.pdf"]?.toString("latin1") ?? "", dxf = files["plate-100.dxf"]?.toString("latin1") ?? "";
+    const pages = (pdf.match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+    check(got.open && got.size === "A3" && got.views === 3 && got.title === "Plate" && got.number === "PL-100" && /saved as plate-100\.pdf, plate-100\.dxf/.test(got.out)
+      && pdf.startsWith("%PDF") && pages === 1 && /AC1015/.test(dxf) && /\bLINE\b|\bLWPOLYLINE\b|\bARC\b/.test(dxf),
+      `macros SC4b: the drawing example makes three views on A3 and saves a one-page PDF and a DXF (${JSON.stringify({ ...got, files: Object.keys(files), pages, dxf: dxf.length })})`);
+    await mp.click("#mac-dlg [data-a=close]");
+    await ctx.close();
+  }
   if (inShard(2)) {
     // model 1.805: Revolve about a line drawn alone in another sketch; both sketches stay drawn; Extrude takes a sketch clicked in the view.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -21355,6 +21628,44 @@ return JSON.stringify({ out, ev, tm });`);
     }));
     check(left.length === 0, `flow 1.819: the wind tunnel study in Russian shows no English words (${JSON.stringify(left.slice(0, 12))})`);
     await wp.click("#lang-btn");
+    await ctx.close();
+  }
+  // 1.886: Settings ▸ Materials: a library of one's own from a file, the material of new parts from it, a new part starts with it.
+  if (inShard(4)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.keyboard.press("Control+,");
+    await mp.waitForSelector("#prefs-dlg[open]");
+    await mp.click("#pt-materials");
+    await mp.click('#prefs-dlg [data-a="matlibs"]');
+    await mp.waitForSelector("#mat-dlg[open]");
+    const file = { format: "mobiuscad-materials", version: 2, library: "Shop stock", materials: [{ name: "Stock S355", density: 7.85, E: 210 }] };
+    await mp.setInputFiles('#mat-dlg input[data-a="file"]', { name: "shop.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
+    await mp.waitForFunction(() => JSON.parse(localStorage.getItem("mc:matLibs") ?? "[]").length === 1);
+    const tabs = await mp.evaluate(() => [...document.querySelectorAll('#mat-dlg .mat-cat[data-cat^="lib:"]')].map(b => b.textContent.replace(/\s+/g, " ").trim()));
+    await mp.click('#mat-dlg [data-a="cancel"]');
+    await mp.waitForSelector("#mat-dlg", { state: "detached" });
+    await mp.waitForTimeout(300);
+    const listed = await mp.$eval('#prefs-dlg [data-v="libs"]', e => e.textContent);
+    await mp.click('#prefs-dlg [data-a="matpick"]');
+    await mp.waitForSelector("#mat-dlg[open]");
+    await mp.fill("#mat-q", "Stock S355");
+    await mp.waitForTimeout(250);
+    await mp.keyboard.press("Enter");
+    await mp.waitForSelector("#mat-dlg", { state: "detached" });
+    const shown = await mp.$eval('#prefs-dlg [data-v="newmat"]', e => e.textContent);
+    await mp.click('#prefs-dlg [data-a="ok"]');
+    await mp.waitForSelector("#prefs-dlg[open]", { state: "detached" });
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store);
+    const mat = await mp.evaluate(() => window.__sv.model.store.doc.material);
+    check(tabs.length === 1 && /Shop stock/.test(tabs[0]) && /Shop stock/.test(listed) && /Stock S355/.test(shown) && mat?.name === "Stock S355" && mat?.density === 7.85 && mat?.E === 210,
+      `settings 1.886: a library file is read as its own library, listed in Settings ▸ Materials, and its material starts every new part (${JSON.stringify({ tabs, listed, shown, mat })})`);
     await ctx.close();
   }
 } catch (err) {

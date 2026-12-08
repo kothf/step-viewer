@@ -2,9 +2,12 @@
 // moving pictures through media.mjs. Only public models are used (occt test files, our PCB fixtures, parts the
 // scene models itself), since the pictures are committed.
 import { join, dirname } from "node:path";
+import { writeFileSync, mkdirSync } from "node:fs";
+import { deflateRawSync, crc32 } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { openApp, openFiles, still, anim, badge, unbadge, rect, idle, screenOf } from "./media.mjs";
-import { cmd, skTool } from "../human/lib.mjs";
+import { cmd, skTool, clickAt } from "../human/lib.mjs";
+import { plateAndPin, faceSpot, CYL, TOP } from "../human/mates.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const OCCT = join(ROOT, "node_modules/occt-import-js/test/testfiles");
@@ -99,7 +102,131 @@ async function sheet(pg) {
   await pg.keyboard.press("Control+7"); await pg.waitForTimeout(1200);
 }
 
+// ---- drawings: a block with a through hole as a part file (as the smoke test makes it), then its drawing ----
+/** A zip (deflate) of [name, Buffer] pairs. */
+function zipOf(files) {
+  const locals = [], central = [];
+  let off = 0;
+  for (const [name, data] of files) {
+    const nm = Buffer.from(name), comp = deflateRawSync(data), crc = crc32(data);
+    const h = Buffer.alloc(30);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(8, 8);
+    h.writeUInt32LE(crc, 14); h.writeUInt32LE(comp.length, 18); h.writeUInt32LE(data.length, 22); h.writeUInt16LE(nm.length, 26);
+    locals.push(h, nm, comp);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(8, 10);
+    c.writeUInt32LE(crc, 16); c.writeUInt32LE(comp.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(nm.length, 28); c.writeUInt32LE(off, 42);
+    central.push(c, nm);
+    off += 30 + nm.length + comp.length;
+  }
+  const cd = Buffer.concat(central), e = Buffer.alloc(22);
+  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10);
+  e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+  return Buffer.concat([...locals, cd, e]);
+}
+/** Writes Bracket.mcadprt (100 × 60 × 20 with a Ø16 through hole; its sketches carry 100, 60 and Ø16) and returns its path. */
+function bracketFile() {
+  const P = (id, x, y) => ({ id, t: "point", x, y });
+  const part = { schema: 1, kind: "part", id: "d_helpdrw", name: "Bracket", units: { length: "mm", decimals: 2 }, props: {}, rollback: null, material: undefined, features: [
+    { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], ents: [P("p1", -50, -30), P("p2", 50, -30), P("p3", 50, 30), P("p4", -50, 30),
+      { id: "l1", t: "line", a: "p1", b: "p2" }, { id: "l2", t: "line", a: "p2", b: "p3" }, { id: "l3", t: "line", a: "p3", b: "p4" }, { id: "l4", t: "line", a: "p4", b: "p1" }],
+      dims: [{ id: "d1", name: "D1", t: "hdistance", e: ["p1", "p2"], val: { v: 100 } }, { id: "d2", name: "D2", t: "vdistance", e: ["p2", "p3"], val: { v: 60 } }] },
+    { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } },
+    { id: "s2", type: "sketch", name: "Sketch2", plane: { face: { name: "f1:end" } }, rels: [], dims: [{ id: "d3", name: "D3", t: "diameter", e: ["c1"], val: { v: 16 } }], ents: [P("c0", 10, 0), { id: "c1", t: "circle", c: "c0", r: 8 }] },
+    { id: "f2", type: "extrude", name: "Cut1", sketch: "s2", op: "cut", end: "through", depth: { v: 0 } },
+  ] };
+  const manifest = { format: "mobiuscad", schema: 1, kind: "part", app: "help", modified: "2026-12-08T00:00:00Z", units: "mm" };
+  const dir = "/tmp/help-media/models"; mkdirSync(dir, { recursive: true });
+  const f = join(dir, "Bracket.mcadprt");
+  writeFileSync(f, zipOf([["manifest.json", Buffer.from(JSON.stringify(manifest))], ["document.json", Buffer.from(JSON.stringify(part))]]));
+  return f;
+}
+const drwReady = pg => pg.waitForFunction(() => window.__sv.drw.ready() && !document.querySelector(".drw.stale"), null, { timeout: 120000 });
+/** File ▸ New drawing of the open model, then Standard 3 views. */
+async function newDrawing(pg, std3 = true) {
+  await pg.click("#file-btn");
+  await pg.click('#file-menu [data-f="new-drawing"]');
+  await pg.waitForFunction(() => window.__sv.drw.loaded(), null, { timeout: 120000 });
+  await pg.waitForTimeout(800);
+  if (std3) {
+    await drwCmd(pg, "std3");
+    await pg.waitForFunction(() => window.__sv.drw.doc()?.sheets[0].views.length >= 3, null, { timeout: 120000 });
+    await drwReady(pg); await pg.waitForTimeout(1200);
+  }
+}
+async function drwCmd(pg, a) {
+  const tab = await pg.evaluate(a => document.querySelector(`#drw .drw-cmds [data-a="${a}"], #drw .drw-cmds [data-an="${a}"]`)?.closest("[data-cpane]")?.dataset.cpane ?? null, a);
+  if (tab) await pg.click(`#drw [data-ctab="${tab}"]`);
+  const menu = await pg.evaluate(a => { const b = document.querySelector(`#drw .drw-cmds [data-an="${a}"]`); return b?.closest(".drw-menu") ? b.closest(".drw-dd").querySelector("button").dataset.a : null; }, a);
+  if (menu) await pg.click(`#drw .drw-cmds [data-a="${menu}"]`);
+  await pg.click(`#drw .drw-cmds [data-a="${a}"], #drw .drw-cmds [data-an="${a}"]`);
+  await pg.waitForTimeout(300);
+}
+/** Screen point of model point (u, w) of a view. */
+const viewAt = (pg, id, u, w) => pg.evaluate(([i, a, b]) => { const p = window.__sv.drw.placement(i); return window.__sv.drw.sheetPt(p.x + (a - p.uc) * p.s, p.y + (b - p.vc) * p.s); }, [id, u, w]);
+const sheetAt = (pg, x, y) => pg.evaluate(([a, b]) => window.__sv.drw.sheetPt(a, b), [x, y]);
+/** Screen box around every view on the sheet, `pad` px wider, for a close picture. */
+const viewsClip = async (pg, pad = 80) => {
+  const pts = await pg.evaluate(() => window.__sv.drw.doc().sheets[0].views.flatMap(v => { const p = window.__sv.drw.placement(v.id), b = p?.box; if (!b) return []; const at = (u, w) => window.__sv.drw.sheetPt(p.x + (u - p.uc) * p.s, p.y + (w - p.vc) * p.s); return [at(b[0], b[1]), at(b[2], b[3])]; }));
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x = Math.max(0, Math.round(Math.min(...xs) - pad)), y = Math.max(0, Math.round(Math.min(...ys) - pad));
+  return { x, y, width: Math.round(Math.max(...xs) + pad) - x, height: Math.round(Math.max(...ys) + pad) - y };
+};
+const drwViews = pg => pg.evaluate(() => window.__sv.drw.doc().sheets[0].views.map(v => ({ id: v.id, x: v.x, y: v.y, kind: v.kind })));
+
+const noToasts = pg => pg.evaluate(() => document.querySelectorAll("#toasts .toast").forEach(t => t.remove()));
+/** Runs one item of the Vault menu. */
+async function vaultCmd(pg, id) {
+  await pg.click("#vault-btn");
+  await pg.waitForSelector(`#vault-menu [data-v="${id}"]`);
+  await pg.click(`#vault-menu [data-v="${id}"]`);
+  await pg.waitForTimeout(600);
+}
+/** Makes a browser vault and opens it. */
+async function vaultOpen(pg, name) {
+  await vaultCmd(pg, "new-ws");
+  await pg.fill("#v-name", name);
+  await pg.click('#vault-panel [data-a="new-ws"]');
+  await pg.waitForFunction(() => document.querySelector("#vault-btn").classList.contains("on"));
+  await pg.waitForTimeout(500);
+}
+
 export const SCENES = {
+
+  async matdialog() {
+    await withApp(async pg => {
+      await as1(pg);
+      await pg.click("#rt-mass");
+      await pg.click("#material");
+      await pg.waitForSelector("#mat-dlg[open]");
+      await pg.fill("#mat-q", "6061"); await pg.waitForTimeout(400);
+      await pg.click("#mat-dlg .mat-list li[data-i]"); await pg.waitForTimeout(400);
+      await still(pg, "mat-dialog", await rect(pg, "#mat-dlg"), 900);
+    });
+  },
+
+  async vaultpanel() {
+    await withApp(async pg => {
+      await block(pg);
+      await vaultOpen(pg, "Shop");
+      await vaultCmd(pg, "save"); await pg.waitForTimeout(1500);
+      await vaultCmd(pg, "panel"); await noToasts(pg);
+      await badge(pg, [["#vault-btn", 1], ["#vault-panel .v-row", 2, "c"], ["#doc-vault", 3]]);
+      await still(pg, "vault-panel", undefined, 1000);
+      await unbadge(pg);
+    });
+  },
+
+  async vaultexplorer() {
+    await withApp(async pg => {
+      await block(pg);
+      await vaultOpen(pg, "Shop");
+      await vaultCmd(pg, "save"); await pg.waitForTimeout(1500);
+      await vaultCmd(pg, "explorer"); await pg.waitForSelector("#vault-ex .vx-row");
+      await pg.click("#vault-ex .vx-row"); await pg.waitForTimeout(600); await noToasts(pg);
+      await still(pg, "vault-explorer", await rect(pg, "#vault-ex"), 1000);
+    });
+  },
   async start() {
     await withApp(async pg => { await pg.waitForTimeout(800); await still(pg, "start-screen"); });
   },
@@ -349,6 +476,150 @@ export const SCENES = {
         await setNum(pg, "thickness", 4, rec);
         await okFeat(pg, rec); await rec.frame(8);
       }, { w: 800 });
+    });
+  },
+
+  async assembly() {
+    // A plate and a pin in an assembly: the screen, then a concentric mate by two clicks and the mate bar's ✓
+    await withApp(async pg => {
+      await plateAndPin(pg);
+      await badge(pg, [["#asm-tools", 1, "l"], ["#asm-tree", 2, "c"], ["#viewport", 3, "c"], ["#asm-status", 4, "r"]]);
+      await still(pg, "asm-screen", undefined, 960);
+      await unbadge(pg);
+      await anim(pg, "mate-concentric", PART_VIEW, async rec => {
+        await rec.frame(2);
+        await rec.click(...(await centreOf(pg, '#asm-tools [data-ac="mate"]')), 3);
+        const a = await faceSpot(pg, 1, CYL); await rec.click(a[0], a[1], 3);
+        const b = await faceSpot(pg, 0, CYL); await rec.click(b[0], b[1], 6);
+        await rec.click(...(await centreOf(pg, '#asm-matebar [data-mb="ok"]')), 2);
+        await idle(pg); await rec.frame(8);
+      }, { w: 800 });
+      await pg.click('#asm-pm [data-a="ok"]').catch(() => {});
+      await pg.waitForTimeout(500);
+      // Motion study: a motor on the concentric mate
+      await pg.click('#asm-tools [data-ac="motion"]'); await pg.waitForTimeout(800);
+      const conc = await pg.evaluate(() => window.__sv.asm.doc.mates.find(m => m.type === "concentric")?.id);
+      if (conc) { await pg.selectOption('#motion select[data-mo="add"]', `motor:${conc}`); await pg.waitForTimeout(600); }
+      const vc = await centreOf(pg, "#viewport"); await pg.mouse.move(vc[0], vc[1] - 120); await pg.keyboard.press("f"); await pg.waitForTimeout(1000);
+      // the pane covers the lower half of the view: zoom out and move the model up, as a person would
+      for (let i = 0; i < 3; i++) { await pg.mouse.wheel(0, 120); await pg.waitForTimeout(80); }
+      await pg.mouse.move(vc[0], vc[1]); await pg.mouse.down({ button: "right" }); await pg.mouse.move(vc[0], vc[1] - 150, { steps: 8 }); await pg.mouse.up({ button: "right" });
+      await pg.waitForTimeout(600);
+      await still(pg, "motion-study", undefined, 960);
+      await pg.click('#motion [data-mo="close"]').catch(() => {});
+      await pg.waitForTimeout(500);
+      // Explode: Auto explode, then the saved view
+      await pg.click('#asm-tools [data-ac="explode"]'); await pg.waitForTimeout(600);
+      await pg.click('#asm-pm [data-a="auto"]').catch(() => {}); await pg.waitForTimeout(1500);
+      await still(pg, "asm-explode", PART_VIEW, 800);
+      await pg.keyboard.press("Escape"); await pg.waitForTimeout(400);
+    });
+  },
+
+  async toolbox() {
+    // The Toolbox panel: screws, then the fans category
+    await withApp(async pg => {
+      await plateAndPin(pg);
+      await pg.click('#asm-tools [data-ac="fastener"]'); await pg.waitForTimeout(1000);
+      await still(pg, "toolbox-panel", PART_VIEW, 960);
+      const fans = await pg.$('#asm-pm [data-cat="Fans"]');
+      if (fans) { await fans.click(); await pg.waitForTimeout(800); await still(pg, "toolbox-fans", await rect(pg, "#asm-pm"), 420); }
+    });
+  },
+
+  async drwsheet() {
+    // A drawing with its three views and the part's own dimensions, the window's parts numbered
+    await withApp(async pg => {
+      await openFiles(pg, [bracketFile()]); await idle(pg);
+      await newDrawing(pg);
+      await drwCmd(pg, "items"); await drwReady(pg); await pg.waitForTimeout(800);
+      await pg.click('#drw [data-ctab="layout"]'); await pg.waitForTimeout(300);
+      const tabs = await rect(pg, '#drw [data-ctab="sketch"]');
+      await badge(pg, [[[tabs.x + tabs.width + 22, tabs.y + tabs.height / 2], 1, "c"], ["#drw .drw-pal", 2, "c"], ["#drw .drw-svg", 3, "c"], ["#drw .drw-tree", 4, "c"]]);
+      await still(pg, "drw-sheet", undefined, 1000);
+      await unbadge(pg);
+    });
+  },
+
+  async drwsection() {
+    // Section ▾ Vertical cutting line through the hole, then the section placed beside the front view
+    await withApp(async pg => {
+      await openFiles(pg, [bracketFile()]); await idle(pg);
+      await newDrawing(pg);
+      const [front] = await drwViews(pg);
+      await pg.click('#drw [data-ctab="layout"]');
+      const box = await rect(pg, "#drw .drw-svg");
+      await anim(pg, "drw-section", box, async rec => {
+        await rec.frame(3);
+        await rec.click(...(await (async () => { const r = await rect(pg, '#drw .drw-cmds [data-a="section"]'); return [r.x + r.width / 2, r.y + r.height / 2]; })()), 3);
+        const it = await rect(pg, '#drw [data-cut="v"]');
+        await rec.click(it.x + it.width / 2, it.y + it.height / 2, 3);
+        const [x, y] = await viewAt(pg, front.id, 10, 5);
+        await rec.move(x - 40, y, 6); await rec.move(x, y, 4);
+        await rec.click(x, y, 3);
+        const [sx, sy] = await sheetAt(pg, front.x - 110, front.y + 25);
+        await rec.move(sx + 40, sy, 3); await rec.move(sx, sy, 6);
+        await pg.waitForFunction(() => document.querySelectorAll("#drw .drw-preview line, #drw .drw-preview path").length > 4, null, { timeout: 60000 }).catch(() => {});
+        await rec.frame(4);
+        await rec.click(sx, sy, 2);
+        await drwReady(pg); await pg.waitForTimeout(600);
+        await rec.frame(10);
+      }, { w: 760 });
+    });
+  },
+
+  async drwdims() {
+    // Model items, then a hand dimension on the front view's top edge
+    await withApp(async pg => {
+      await openFiles(pg, [bracketFile()]); await idle(pg);
+      await newDrawing(pg);
+      await drwCmd(pg, "items"); await drwReady(pg); await pg.waitForTimeout(600);
+      const [front] = await drwViews(pg);
+      await drwCmd(pg, "dim");
+      // the front view's top edge, placed above it, is the length 100
+      let [x, y] = await viewAt(pg, front.id, -20, 20);
+      await pg.mouse.move(x, y + 3); await pg.mouse.move(x, y); await pg.mouse.click(x, y);
+      [x, y] = await viewAt(pg, front.id, 0, 38);
+      await pg.mouse.move(x + 3, y); await pg.mouse.move(x, y); await pg.waitForTimeout(300);
+      await pg.mouse.click(x, y); await pg.waitForTimeout(500);
+      await pg.keyboard.press("Escape"); await pg.waitForTimeout(500);
+      // the sheet without the selection outline, zoomed onto the views
+      await pg.mouse.click(...(await sheetAt(pg, 30, 30))); await pg.waitForTimeout(300);
+      await still(pg, "drw-dims", await viewsClip(pg), 760);
+    });
+  },
+
+  async drwgtol() {
+    // Geometric tolerance on the front view's top edge: the dialog with its symbol palette
+    await withApp(async pg => {
+      await openFiles(pg, [bracketFile()]); await idle(pg);
+      await newDrawing(pg);
+      const [front] = await drwViews(pg);
+      await drwCmd(pg, "gtol");
+      const [x, y] = await viewAt(pg, front.id, -25, 10);
+      await pg.mouse.move(x, y + 2); await pg.mouse.move(x, y); await pg.mouse.click(x, y); await pg.waitForTimeout(300);
+      await pg.mouse.move(x + 20, y - 40); await pg.mouse.move(x + 30, y - 50); await pg.mouse.click(x + 30, y - 50);
+      await pg.waitForSelector("#drw-gtol-dlg[open]", { timeout: 15000 });
+      await pg.waitForTimeout(600);
+      const sym = await pg.$("#drw-gtol-dlg [data-sym]");
+      if (sym) { await sym.click(); await pg.waitForTimeout(400); const pick = await pg.$$("#drw-gtol-dlg .gt-pal [data-pick]"); if (pick[6]) await pick[6].click(); await pg.waitForTimeout(300); }
+      const tol = await pg.$('#drw-gtol-dlg [data-g="0:tol"]'); if (tol) await tol.fill("0.05");
+      const d0 = await pg.$('#drw-gtol-dlg [data-g="0:d0"]'); if (d0) await d0.fill("A");
+      await pg.waitForTimeout(500);
+      await still(pg, "drw-gtol", await rect(pg, "#drw-gtol-dlg"), 720);
+      await pg.click("#drw-gtol-dlg button[value=ok]").catch(() => {});
+    });
+  },
+
+  async drwbom() {
+    // An assembly drawing: views, balloons and the bill of materials
+    await withApp(async pg => {
+      await plateAndPin(pg);
+      await newDrawing(pg);
+      await drwCmd(pg, "auto"); await drwReady(pg); await pg.waitForTimeout(1500);
+      await drwCmd(pg, "bom"); await drwReady(pg); await pg.waitForTimeout(1200);
+      await pg.keyboard.press("Escape");
+      await still(pg, "drw-bom", await rect(pg, "#drw .drw-svg"), 960);
     });
   },
 };
