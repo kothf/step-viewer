@@ -13,6 +13,7 @@ import { macroPlugin, pluginFileName } from "./plugins";
 import type { DrawingRequest, Selection } from "./api";
 import { runInSandbox, DEFAULT_LIMIT_S, type Running } from "./runner";
 import type { RunResult } from "./run";
+import { runBatch, kindOf, type BatchFile, type BatchItem } from "./batch";
 
 export interface MacroHost {
   /** The part a macro works on (null = none open: the macro may make one). */
@@ -37,10 +38,32 @@ const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;
 /** Seconds before a run is stopped: `?macrolimit=<s>` for tests. */
 const limit = () => { const v = +(new URLSearchParams(location.search).get("macrolimit") ?? ""); return v > 0 ? v : DEFAULT_LIMIT_S; };
 
+/** The folder picker, where there is one (Chromium browsers and the desktop app). */
+const folderPick = () => (window as unknown as { showDirectoryPicker?: (o: unknown) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
+/**
+ * A picked file, written back in place once the macro changed it. Write permission is asked for when the files are
+ * picked (a browser asks only right after a click); a file it was refused for is downloaded instead.
+ */
+async function handleFiles(hs: FileSystemFileHandle[]): Promise<BatchFile[]> {
+  const out: BatchFile[] = [];
+  for (const h of hs) {
+    const p = h as unknown as { requestPermission?(o: unknown): Promise<PermissionState> };
+    const ok = !p.requestPermission || (await p.requestPermission({ mode: "readwrite" }).catch(() => "denied")) === "granted";
+    out.push({
+      name: h.name,
+      read: async () => (await h.getFile()).arrayBuffer(),
+      write: ok ? async bytes => { const w = await h.createWritable(); await w.write(bytes as BlobPart); await w.close(); } : undefined,
+    });
+  }
+  return out;
+}
+
 let open: HTMLDialogElement | null = null;
+/** Stops a run on files: the file being run and the ones after it. */
+let stopBatch: (() => void) | null = null;
 let running: Running | null = null;
 /** State the tests read (`__sv.macros()`). */
-export const macroState = { runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
+export const macroState = { batches: 0, lastBatch: null as import("./batch").BatchSummary | null, runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
 
 /** A recording in progress (FR-SC-060): the part as it was when Record was pressed. */
 let recording: { start: PartDoc; host: MacroHost } | null = null;
@@ -215,6 +238,8 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     + `<p id="mac-help" class="muted mac-help">${esc(t("JavaScript. part is the open part, mc.newPart(name) makes one, log(…) writes here. Plain numbers are mm and degrees."))}</p>`
     + `<div class="row mac-run"><button class="btn primary" data-a="run" aria-keyshortcuts="Control+Enter" title="${esc(t("Run the macro (Ctrl+Enter)"))}">${esc(t("Run macro"))}</button>`
     + `<button class="btn" data-a="stop" hidden>${esc(t("Stop"))}</button>`
+    + `<button class="btn" data-a="batch" title="${esc(t("Run the macro on part and assembly files and save each one it changes"))}">${esc(t("Run on files…"))}</button>`
+    + (folderPick() ? `<button class="btn" data-a="bfolder" title="${esc(t("Run the macro on every part and assembly file in a folder"))}">${esc(t("Run on a folder…"))}</button>` : "")
     + `<button class="btn" data-a="record" title="${esc(t("Write what you do in the part as a new macro"))}">${esc(t("Record…"))}</button>`
     + `<span class="mac-why muted" data-v="why"></span><span class="mac-gap"></span>`
     + `<label class="chk mac-pin"><input type="checkbox" data-a="pin" /> ${esc(t("On the quick bar"))}</label>`
@@ -223,7 +248,8 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     + `</div></div>`
     + `<div class="row end mac-foot"><button class="btn" data-a="import">${esc(t("Import…"))}</button><button class="btn" data-a="export">${esc(t("Export…"))}</button><button class="btn" data-a="plugin" title="${esc(t("Save the macro as a plugin file others can install"))}">${esc(t("Export as plugin…"))}</button>`
     + `<button class="btn" data-a="del">${esc(t("Delete macro"))}</button><span class="mac-gap"></span><button class="btn" data-a="close">${esc(t("Close"))}</button></div>`
-    + `<input type="file" accept=".js,.mjs,.txt,text/javascript,text/plain" data-a="file" hidden />`;
+    + `<input type="file" accept=".js,.mjs,.txt,text/javascript,text/plain" data-a="file" hidden />`
+    + `<input type="file" accept=".mcadprt,.mcadasm" multiple data-a="bfiles" hidden />`;
   document.body.appendChild(dlg);
   trapFocus(dlg, () => dlg.open);
   const $ = <T extends HTMLElement>(s: string) => dlg.querySelector<T>(s)!;
@@ -231,6 +257,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
   const nameIn = $<HTMLInputElement>("[data-a=name]"), out = $<HTMLDivElement>(".mac-out"), undoLine = $<HTMLParagraphElement>(".mac-undo");
   const runBtn = $<HTMLButtonElement>("[data-a=run]"), stopBtn = $<HTMLButtonElement>("[data-a=stop]"), why = $<HTMLElement>("[data-v=why]");
   const recBtn = $<HTMLButtonElement>("[data-a=record]"), pin = $<HTMLInputElement>("[data-a=pin]");
+  const batchBtn = $<HTMLButtonElement>("[data-a=batch]"), folderBtn = dlg.querySelector<HTMLButtonElement>("[data-a=bfolder]"), bfiles = $<HTMLInputElement>("[data-a=bfiles]");
   const plgBtn = $<HTMLButtonElement>("[data-a=plugin]"), exBtn = $<HTMLButtonElement>("[data-a=export]"), delBtn = $<HTMLButtonElement>("[data-a=del]"), file = $<HTMLInputElement>("[data-a=file]");
 
   let macros = loadMacros();
@@ -266,6 +293,9 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     runBtn.disabled = !!block;
     why.textContent = busy ? t("Running…") : block;
     runBtn.setAttribute("aria-description", block);
+    // A run on files never touches the open document, so only the macro itself can stop it.
+    const bWhy = busy ? t("Wait for the macro to end") : !sel ? t("Make or pick a macro first") : !sel.code.trim() ? t("The macro is empty") : "";
+    for (const b of [batchBtn, folderBtn]) if (b) { b.disabled = !!bWhy; b.setAttribute("aria-description", bWhy); }
     nameIn.disabled = code.disabled = !sel || busy;
     const recWhy = busy ? t("Wait for the macro to end") : recording ? t("A recording is running already") : !host.doc() ? t("Open a part first") : host.blocked() ? t(host.blocked()!) : "";
     recBtn.disabled = !!recWhy;
@@ -310,6 +340,64 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     if (!res.ok && res.line) { badLine = res.line; renderGutter(); }
   };
 
+  const runFiles = async (files: BatchFile[]) => {
+    if (!sel || running) return;
+    const m = sel;
+    if (!files.length) { line("warn", t("No part or assembly files were picked.")); return; }
+    let stop = false;
+    stopBatch = () => { stop = true; running?.stop(); };
+    line("info", t("Running {name} on {n} file…|Running {name} on {n} files…", { name: m.name, n: files.length }));
+    const say = (it: BatchItem) => {
+      if (it.outcome === "saved") line("done", t("{file}: changed and saved.", { file: it.name }));
+      else if (it.outcome === "downloaded") line("done", t("{file}: changed; this browser cannot write the file back, so the changed copy was downloaded.", { file: it.name }));
+      else if (it.outcome === "unchanged") line("done", t("{file}: unchanged.", { file: it.name }));
+      else if (it.outcome === "stopped") line("warn", t("{file}: left as it was.", { file: it.name }));
+      else line("error", `${it.name}: ${t(it.error ?? "The macro failed")}${it.detail ? ` (${it.detail})` : ""}`, it.line);
+      if (it.note) line("warn", `${it.name}: ${t(it.note)}`);
+    };
+    const sum = await runBatch(files, {
+      app: `MöbiusCAD ${host.version}`,
+      run: async doc => {
+        let kernel: ModelKernel | null = null;
+        const r = runInSandbox({ code: m.code, doc, version: host.version, limit: limit(), log: (k, text) => line(k, text), kernel: async () => (kernel ??= await host.kernel()) });
+        running = r; macroState.running = true; renderRun();
+        const res = await r.done;
+        running = null; macroState.running = false;
+        (kernel as ModelKernel | null)?.stop();
+        return res;
+      },
+      download: (b, n) => download(new Blob([b as BlobPart], { type: "application/octet-stream" }), n),
+      onStart: (i, n) => line("info", t("File {i} of {n}: {file}", { i: i + 1, n: files.length, file: n })),
+      onDone: say,
+      stopped: () => stop,
+    });
+    stopBatch = null;
+    macroState.batches++; macroState.lastBatch = sum;
+    const failed = sum.items.filter(x => x.outcome === "failed" || x.outcome === "skipped").map(x => x.name);
+    line(sum.failed ? "error" : "done", `${sum.stopped ? `${t("Stopped.")} ` : ""}${t("Done: {s} changed, {u} unchanged, {f} failed.", { s: sum.saved, u: sum.unchanged, f: sum.failed })}${failed.length ? ` ${t("Failed: {list}", { list: failed.join(", ") })}` : ""}`);
+    if (dlg.open) { renderRun(); if (!dlg.contains(document.activeElement)) batchBtn.focus(); }
+  };
+  const pickFiles = async () => {
+    const pick = (window as unknown as { showOpenFilePicker?: (o: unknown) => Promise<FileSystemFileHandle[]> }).showOpenFilePicker;
+    if (!pick) { bfiles.click(); return; }
+    let hs: FileSystemFileHandle[];
+    try { hs = await pick({ multiple: true, types: [{ description: t("Parts and assemblies"), accept: { "application/octet-stream": [".mcadprt", ".mcadasm"] } }] }); }
+    catch { return; }
+    await runFiles(await handleFiles(hs));
+  };
+  const pickFolder = async () => {
+    const pick = folderPick();
+    if (!pick) return;
+    let dir: FileSystemDirectoryHandle;
+    try { dir = await pick({ mode: "readwrite" }); } catch { return; }
+    const hs: FileSystemFileHandle[] = [];
+    for await (const h of (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) if (h.kind === "file" && kindOf(h.name)) hs.push(h as FileSystemFileHandle);
+    hs.sort((a, b) => a.name.localeCompare(b.name));
+    const files = await handleFiles(hs);
+    if (!files.length) { line("warn", t("{folder} has no part or assembly files.", { folder: dir.name })); return; }
+    await runFiles(files);
+  };
+
   dlg.addEventListener("click", e => {
     const el = (e.target as HTMLElement).closest<HTMLElement>("[data-a], [data-id], .mac-at");
     if (!el) return;
@@ -319,7 +407,9 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
       case "close": dlg.close(); break;
       case "new": add(t("Macro"), ""); code.focus(); break;
       case "run": void run(); break;
-      case "stop": running?.stop(); break;
+      case "stop": if (stopBatch) stopBatch(); else running?.stop(); break;
+      case "batch": void pickFiles(); break;
+      case "bfolder": void pickFolder(); break;
       case "record": if (startRecording(host)) dlg.close(); break;
       case "clear": out.innerHTML = ""; break;
       case "export": if (sel) download(new Blob([sel.code], { type: "text/javascript" }), macroFileName(sel.name)); break;
@@ -363,6 +453,11 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     add(nameOfFile(f.name), (await f.text()).replace(/\r\n?/g, "\n"));
     line("info", t("Imported {name}.", { name: f.name }));
   });
+  bfiles.addEventListener("change", () => {
+    const fs = [...(bfiles.files ?? [])];
+    bfiles.value = "";
+    void runFiles(fs.map(f => ({ name: f.name, read: () => f.arrayBuffer() })));
+  });
   pin.addEventListener("change", () => {
     if (!sel) return;
     if (pin.checked) sel.pinned = true; else delete sel.pinned;
@@ -384,7 +479,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
   dlg.addEventListener("keydown", e => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!runBtn.disabled && !runBtn.hidden) void run(); }
     // Stop first: Esc while running stops the macro, the next one closes.
-    else if (e.key === "Escape" && running) { e.preventDefault(); running.stop(); }
+    else if (e.key === "Escape" && running) { e.preventDefault(); if (stopBatch) stopBatch(); else running.stop(); }
   });
   list.addEventListener("keydown", e => {
     if (!macros.length || (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End")) return;
@@ -394,7 +489,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     select(macros[j]);
     list.focus();
   });
-  dlg.addEventListener("close", () => { running?.stop(); opener?.focus?.(); });
+  dlg.addEventListener("close", () => { if (stopBatch) stopBatch(); else running?.stop(); opener?.focus?.(); });
 
   renderList(); renderEditor();
   for (const n of notes) line("info", n);
