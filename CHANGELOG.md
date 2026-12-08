@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.895.0] - 2026-12-08
+## [1.896.0] - 2026-12-08
 
 ### Added
 
@@ -17,6 +17,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - A part pressed on a part that bends under the side load no longer stops the solve: slip now spreads from the most loaded places step by step.
+
+## [1.895.0] - 2026-12-08
+
+### Added
+
+- Macros for assemblies: with an assembly open, `mc.asm` lists and changes it, and `mc.newAsm(name)` makes a new one. A macro can make parts inside the assembly (`asm.newPart`), insert components at a place and turn, move, fix, suppress and remove them, add coincident, parallel, perpendicular, tangent, concentric, distance, angle and lock mates between faces (`comp.ref(face)`), make linear and circular component patterns, and read the bill of materials. The whole run is one undo step; the mates are solved when the assembly rebuilds.
+- A new example in the Macros window, Pin joint assembly: a plate with three holes, a pin mated into the first and a row of three pins.
+- Macros make drawings: `mc.drawing()` opens a new drawing of the part or assembly the macro left on screen, with the front, top and side views lined up on the sheet, and `exportPdf("name")` / `exportDxf("name")` save it once the views are made. Options set the sheet size (A4 to A0, ANSI A to E), the format (ISO, ANSI, GOST), first or third angle projection, an empty sheet (`views: "none"`) and the title block's title, number, material and author. One drawing per run.
+- A new example in the Macros window, Plate with a drawing: a plate with four holes, its drawing on A3, saved as PDF and DXF.
+
+### Changed
+
+- A macro that stops or fails now says whether the part or the assembly is unchanged.
+
+### Fixed
+
+- A vault name typed on the Vault tab just as the tab was shown is no longer wiped, so New vault no longer asks for a name that was typed.
 
 ## [1.894.0] - 2026-12-08
 
@@ -6249,7 +6266,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.895.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.896.0...HEAD
+[1.896.0]: https://github.com/kothf/step-viewer/compare/v1.895.0...v1.896.0
 [1.895.0]: https://github.com/kothf/step-viewer/compare/v1.894.0...v1.895.0
 [1.894.0]: https://github.com/kothf/step-viewer/compare/v1.893.0...v1.894.0
 [1.893.0]: https://github.com/kothf/step-viewer/compare/v1.892.0...v1.893.0

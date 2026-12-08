@@ -386,18 +386,34 @@ export class DrawingWorkspace {
    * A new drawing of the model open now: an empty sheet beside the view palette, as in other CAD apps; views are
    * dragged from the palette, or placed with Standard 3 views.
    */
-  async newFromModel() {
+  /**
+   * A new drawing of the model on screen (File ▸ New drawing). `o` (macros, FR-SC-086) sets the sheet, the title block
+   * fields and the name. False when there is no model or it did not load.
+   */
+  async newFromModel(o: { sheet?: Partial<Sheet>; props?: DrawingProps; name?: string } = {}): Promise<boolean> {
     const m = await this.host.currentModel();
-    if (!m) { toast(t("Open a part, an assembly or a STEP, IGES or BREP model first."), true); return; }
+    if (!m) { toast(t("Open a part, an assembly or a STEP, IGES or BREP model first."), true); return false; }
     const today = new Date().toISOString().slice(0, 10);
     const doc: DrawingDoc = {
-      schema: 1, kind: "drawing", id: uid("dr_"), name: m.name.replace(/\.[^.]+$/, ""),
-      sheets: [newSheet(1)], props: { date: today },
+      schema: 1, kind: "drawing", id: uid("dr_"), name: o.name ?? m.name.replace(/\.[^.]+$/, ""),
+      sheets: [newSheet(1, o.sheet)], props: { date: today, ...o.props },
       source: m.part ? { kind: "part", doc: m.part, name: m.name } : m.asm ? { kind: "asm", doc: m.asm.doc, flat: m.asm.flat, name: m.name } : { kind: "file", name: m.file!.name },
     };
     this.info = m.info;
     this.load(doc, m.file?.bytes, "");
-    await this.loadModel();
+    return !!(await this.loadModel());
+  }
+
+  /**
+   * A drawing a macro asked for (FR-SC-086): a new drawing of the model on screen with that sheet, the standard three
+   * views unless `views` is "none", then each export once the views are made. Returns the files saved.
+   */
+  async fromMacro(req: { size: Sheet["size"]; format: Sheet["format"]; projection: Sheet["projection"]; views: "standard" | "none"; name?: string; props: DrawingProps; exports: { kind: "pdf" | "dxf"; name?: string }[] }): Promise<string[]> {
+    if (!(await this.newFromModel({ sheet: { size: req.size, format: req.format, projection: req.projection }, props: req.props, name: req.name }))) throw new Error("The drawing's model could not be loaded");
+    if (req.views === "standard") this.standard3(true);
+    const saved: string[] = [];
+    for (const x of req.exports) { const n = await this.exportAs(x.kind === "pdf" ? "pdf" : "dxf2000", x.name); if (!n) throw new Error(x.kind === "pdf" ? "The PDF export failed" : "The DXF export failed"); saved.push(n); }
+    return saved;
   }
 
   /** Sets the drawing kernel up ahead of the first drawing (main.ts calls it once a model is shown). */
@@ -4218,18 +4234,19 @@ export class DrawingWorkspace {
     return composeSheet(sh, this.fields(sh), this.kernel.cache, this.facts?.box ?? null, (s, p) => t(s, p), this.ctx(sh));
   }
 
-  async exportAs(kind: "pdf" | "pdf1" | "svg" | "dxf" | "dxf2000" | "png" | "print") {
-    if (!this.store) return;
+  /** Saves the drawing (`file` = the file name, else from the drawing and sheet); returns the name saved, or "" when it failed. */
+  async exportAs(kind: "pdf" | "pdf1" | "svg" | "dxf" | "dxf2000" | "png" | "print", file?: string): Promise<string> {
+    if (!this.store) return "";
     const sheets = kind === "pdf" || kind === "print" ? this.doc.sheets : [this.sheet];
     try {
       if (this.loading) toast(t("Waiting for the views…"));
       await this.allProjected(sheets);
-    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return; }
+    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return ""; }
     const base = this.doc.name || "drawing";
     const out = sheets.map(sh => { const [W, H] = sheetSize(sh); return { prims: this.composed(sh).prims, W, H }; });
     const one = `${base}-${this.sheet.name}`;
     let name = "";
-    const save = (b: Blob, n: string) => { name = n; this.host.download(b, n); };
+    const save = (b: Blob, n: string) => { name = file ?? n; this.host.download(b, name); };
     try {
       if (kind === "svg") save(new Blob([sheetSvg(out[0].prims, out[0].W, out[0].H)], { type: "image/svg+xml" }), `${one}.svg`);
       else if (kind === "dxf2000") save(new Blob([sheetDxf2000(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${one}.dxf`);
@@ -4242,9 +4259,10 @@ export class DrawingWorkspace {
       } else if (kind === "pdf" || kind === "pdf1") {
         const font = await (await fetch(fontUrl)).arrayBuffer();
         save(await sheetsPdf(out, font, this.fields().title), kind === "pdf1" ? `${one}.pdf` : `${base}.pdf`);
-      } else { printSheets(out, base); return; }
+      } else { printSheets(out, base); return "print"; }
       toast(t("Saved {name}", { name }), "success");
-    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
+      return name;
+    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return ""; }
   }
 
   /** For tests: the composed primitives of the current sheet. */

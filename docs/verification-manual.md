@@ -175,7 +175,7 @@ Hottest body, difference of its rise above ambient. Default = 3 passes.
 - **Turbulent first wall cells in the buffer layer** (y⁺ 5 to 30): friction up to 8 % high. The y⁺ plot and the
   results note show where.
 - **Contact**: separating contact is in static studies of assemblies since 1.891.0 and Coulomb friction since
-  1.895.0: parts press on each other, open where pulled apart and slip past μ times the pressure. Stick and slip are
+  1.896.0: parts press on each other, open where pulled apart and slip past μ times the pressure. Stick and slip are
   decided per pair of cells, so the border between a stuck and a slipping zone is as coarse as the cells. A modal
   study takes such a pair as sliding, and a temperature load cannot be used with contact. Where a bar bends away from a support the opening edge is
   found per cell, so a thin part bearing on a small area reads up to 10 % soft at the default passes.

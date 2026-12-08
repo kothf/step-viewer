@@ -229,7 +229,7 @@ Gmsh mesh of the same STEP, run by `bench/simvalasm.bench.ts`; and closed forms)
 | AT-FC-3 | Press fit: steel pin with 0.01 mm interference in an aluminium ring, pulled along the axis | CalculiX with friction | stick/slip split along the pin within 10 %; pull-out force within 5 % |
 | AT-FC-4 | μ = 0 gives the frictionless (V2) answers | V2 | equal to 1e-9 |
 
-Done in 1.895.0. AT-FC-1, 2 and 4 run in CI (`tests/unit/sim-friction.test.ts`). AT-FC-3 is replaced by the stacked
+Done in 1.896.0. AT-FC-1, 2 and 4 run in CI (`tests/unit/sim-friction.test.ts`). AT-FC-3 is replaced by the stacked
 blocks pressed by 10 kN and pushed sideways by an enforced displacement (0.0005, 0.0015 and 0.02 mm) against CalculiX
 with `*FRICTION` (`bench/contactref.py`, `bench/contactcheck.bench.ts` cases `shear-*`, verification manual VM-S34 to
 S36): side reaction within 0.5 % in partial slip and 0.01 % in full slip. A press fit needs interference (a negative
