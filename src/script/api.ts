@@ -46,6 +46,8 @@ export interface McOptions {
   version: string;
   log(kind: "log" | "warn" | "error", text: string): void;
   selection?: Selection;
+  /** Values of a plugin command's parameters (FR-SC-073). */
+  params?: Record<string, number | string | boolean>;
 }
 
 /**
@@ -430,6 +432,8 @@ export function makeMc(start: PartDoc | null, host: ScriptHost, o: McOptions) {
       return part;
     },
     log: (...a: unknown[]) => o.log("log", a.map(show).join(" ")),
+    /** A plugin command's parameter values by id (FR-SC-073); empty for a macro. Lengths are mm, angles degrees. */
+    params: Object.freeze({ ...(o.params ?? {}) }) as Readonly<Record<string, number | string | boolean>>,
     /** What was picked in the view when the run started (FR-SC-064): faces by name, edges as edge references. */
     selection() {
       const s = o.selection ?? { faces: [], edges: [] };

@@ -7093,6 +7093,8 @@ export class ModelController {
 
   /** Quick commands at the right of the tab strip (a CAD app keeps them in the menu bar): filter, undo, save. */
   private renderQuick() {
+    // the Macros tab's plugin commands go on and off with the mode, as the quick bar's macro buttons do
+    queueMicrotask(() => window.dispatchEvent(new Event("mc-quick")));
     const q = $("#mc-quick");
     if (!this.store) { q.hidden = true; q.innerHTML = ""; return; }
     q.hidden = false;
