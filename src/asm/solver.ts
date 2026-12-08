@@ -302,7 +302,8 @@ function mechResiduals(m: Mate, ga: Geo, gb: Geo, L: number, tfa?: Tf, tfb?: Tf,
       const pair = camOf(ga, gb);
       if (!pair) return out;
       const [cg, f] = pair, q = camQuery(cg);
-      // Off the cam (E-MMT-CAMOFF): zero while the follower is within the cam's height, like a limit.
+      // Off the cam (E-MMT-CAMOFF): zero while a point follower is within the cam's height, like a limit. A roller's
+      // axis and a flat face run along the cam's axis (their own terms hold them so), so they always meet its height.
       const off = (h: number) => out.push(h < q.cam.h0 ? h - q.cam.h0 : h > q.cam.h1 ? h - q.cam.h1 : 0);
       if (f.k === "point") {
         const l = q.at(f.p);
@@ -312,12 +313,10 @@ function mechResiduals(m: Mate, ga: Geo, gb: Geo, L: number, tfa?: Tf, tfb?: Tf,
         // A roller (or a knife edge along the cam's axis): parallel to it, its axis the roller's radius outside the profile.
         const w = q.dir(f.d), l = q.at(f.p);
         out.push(w[0] * L, w[1] * L, camDistance(q.cam, l.x, l.y).sd - f.r);
-        off(l.h);
       } else if (f.k === "plane") {
         // A flat face touching the profile: its normal square to the cam's axis, the profile all on the side it faces.
         const w = q.dir(scale(f.n, s2)), l = q.at(f.p), k = Math.hypot(w[0], w[1]) || 1e-12;
         out.push(w[2] * L, camLow(q.cam, w[0], w[1]) - (w[0] * l.x + w[1] * l.y) / k);
-        off(l.h);
       }
       return out;
     }
