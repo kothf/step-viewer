@@ -140,6 +140,8 @@ export class MotionManager {
       compName: id => self.compName(id),
       clearOtherSel: () => { self.sel = null; self.selTrace = null; self.clashOpen = false; },
       pane: this.pane,
+      scene: viewer.scene,
+      size: () => viewer.modelSize,
     }, asm);
     asm.motion = { open: () => this.show(), rebuilt: () => this.rebuilt(), close: () => this.hide(), dragFrom: id => this.dragFrom(id), holdsDrag: id => this.open && !this.movable().some(c => c.id === id), dragged: (id, tf) => this.keyPose(id, tf), canKeyMate: id => this.canKeyMate(id), mateKey: (id, v) => this.keyMate(id, v) };
     // Picking a trace point: the click on the view goes to the study, not to the assembly's tools or the orbit controls.
@@ -526,6 +528,7 @@ export class MotionManager {
     const f = frameAt(s, tq, new Map((this.asm.doc.mates ?? []).map(m => [m.id, m])));
     const tfs = this.tfsAt(i, tq);
     this.asm.motionShow(tfs, f.explode);
+    this.dyn.draw(tfs);
     this.syncTraces(i);
     this.asm.motionLook(f.look, f.tint);
     if (f.camera) this.setCamera(f.camera);

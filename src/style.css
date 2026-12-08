@@ -1419,6 +1419,9 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .motion .mo-dyn-mass table { border-collapse: collapse; margin-top: 4px; }
 .motion .mo-dyn-mass td, .motion .mo-dyn-mass th { padding: 2px 8px 2px 0; text-align: left; font-weight: normal; }
 .motion .mo-dyn-mass th { color: var(--muted); }
+.motion .mo-dyn-mass input.mo-n { width: 6em; }
+.motion .mo-f input.mo-n[data-dyn=g] { width: 5.5em; }
+.motion .mo-f input.mo-n[data-di=free] { width: 6.5em; }
 .motion .mo-dyn-plot { width: 100%; }
 .motion [aria-invalid=true] { border-color: var(--warn-text); }
 .motion .mo-cspan { position: absolute; bottom: 0; height: 4px; min-width: 2px; background: var(--danger); pointer-events: none; }

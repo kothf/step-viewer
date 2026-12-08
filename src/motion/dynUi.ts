@@ -1,6 +1,7 @@
 // The dynamics side of a motion study (FRS-mechanisms DY1): set-up rows (gravity, springs, forces, torques, masses),
 // the run in a worker with progress and Stop, and the results (motor torque and power, spring and joint forces,
 // energies) as plots and CSV. The manager owns the pane and playback; it asks this panel for the frames to show.
+import * as THREE from "three";
 import { t } from "../i18n";
 import { toast } from "../ui";
 import { uid } from "../model/doc";
@@ -10,7 +11,7 @@ import type { AsmController } from "../asm/controller";
 import type { Tf } from "../asm/types";
 import type { V3 } from "../model/types";
 import { TRACE_COLORS, plotSvg } from "./trace";
-import { AXIS_DIRS, dynAccuracy, dynCsv, dynSeries, dynStudyKey, setupOf, type DynSeries } from "./dynStudy";
+import { AXIS_DIRS, axisVec, dynAccuracy, dynCsv, dynSeries, dynStudyKey, setupOf, type DynSeries } from "./dynStudy";
 import type { DynFrame, DynResult } from "./dynamics";
 import type { DynReply, DynRequest } from "./dyn.worker";
 import DynWorker from "./dyn.worker?worker";
@@ -41,6 +42,9 @@ export interface DynHost {
   /** Selecting a set-up item clears the key and trace selection. */
   clearOtherSel(): void;
   pane: HTMLElement;
+  /** The scene the set-up items are drawn in, and the assembly's size (mm) to scale arrows by. */
+  scene: THREE.Object3D;
+  size(): number;
 }
 
 interface Run {
@@ -89,7 +93,67 @@ export class DynPanel {
   rebuilt() { this.gen++; this.massMemo = null; }
 
   /** Stops a run when the study closes or another one is shown. */
-  close() { this.stop(); this.cancelPick(); }
+  close() { this.stop(); this.cancelPick(); this.clearMarks(); }
+
+  // ---------- marks in the view ----------
+
+  private marks = new THREE.Group();
+
+  private clearMarks() {
+    for (const c of [...this.marks.children]) {
+      c.removeFromParent();
+      c.traverse(o => { const m = o as THREE.Line; m.geometry?.dispose(); (m.material as THREE.Material | undefined)?.dispose(); });
+    }
+    this.marks.removeFromParent();
+  }
+
+  /** Springs as zigzags, forces as arrows and torques as rings with an arrow, where the components are at `tfs`. */
+  draw(tfs: Record<string, Tf>) {
+    this.clearMarks();
+    if (!this.on) return;
+    const items = this.setup.items.filter(i => !i.off);
+    if (!items.length) return;
+    const L = Math.max(1, this.host.size()) * 0.12;
+    const world = (r: DynRef): THREE.Vector3 => { const tf = tfs[r.comp]; const p = tf ? applyPoint(tf, r.p) : r.p; return new THREE.Vector3(p[0], p[1], p[2]); };
+    const line = (pts: THREE.Vector3[], color: number) => {
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }));
+      l.renderOrder = 3100; this.marks.add(l);
+    };
+    for (const it of items) {
+      const color = it.id === this.sel ? 0xe8590c : it.kind === "spring" ? 0x2f9e44 : 0x1971c2;
+      if (it.kind === "spring") {
+        const a = world(it.a), b = world(it.b), d = b.clone().sub(a), len = d.length();
+        if (len < 1e-9) continue;
+        const u = d.clone().normalize(), side = new THREE.Vector3(1, 0, 0).cross(u);
+        if (side.lengthSq() < 1e-6) side.set(0, 1, 0).cross(u);
+        side.normalize().multiplyScalar(Math.min(L * 0.15, len * 0.12));
+        const pts = [a.clone(), a.clone().addScaledVector(u, len * 0.15)], n = 10;
+        for (let k = 0; k < n; k++) pts.push(a.clone().addScaledVector(u, len * (0.15 + (0.7 * (k + 0.5)) / n)).addScaledVector(side, k % 2 ? -1 : 1));
+        pts.push(a.clone().addScaledVector(u, len * 0.85), b.clone());
+        line(pts, color);
+      } else if (it.kind === "force") {
+        const p = world(it.at), tf = tfs[it.at.comp], v = axisVec(it.dir);
+        const dv = it.moving && tf ? [tf[0] * v[0] + tf[1] * v[1] + tf[2] * v[2], tf[4] * v[0] + tf[5] * v[1] + tf[6] * v[2], tf[8] * v[0] + tf[9] * v[1] + tf[10] * v[2]] : v;
+        const dir = new THREE.Vector3(dv[0], dv[1], dv[2]).normalize();
+        const arrow = new THREE.ArrowHelper(dir, p.clone().addScaledVector(dir, -L), L, color, L * 0.25, L * 0.12);
+        arrow.traverse(o => { o.renderOrder = 3100; const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } });
+        this.marks.add(arrow);
+      } else {
+        const tf = tfs[it.comp];
+        if (!tf) continue;
+        const v = axisVec(it.dir), ax = new THREE.Vector3(v[0], v[1], v[2]).normalize();
+        const c = new THREE.Vector3(tf[3], tf[7], tf[11]);
+        const e1 = new THREE.Vector3(1, 0, 0).cross(ax); if (e1.lengthSq() < 1e-6) e1.set(0, 1, 0).cross(ax);
+        e1.normalize(); const e2 = ax.clone().cross(e1), r = L * 0.5, pts: THREE.Vector3[] = [];
+        for (let k = 0; k <= 30; k++) { const a = (k / 30) * Math.PI * 1.6; pts.push(c.clone().addScaledVector(e1, r * Math.cos(a)).addScaledVector(e2, r * Math.sin(a))); }
+        const end = pts[pts.length - 1], tan = e2.clone().multiplyScalar(Math.cos(Math.PI * 1.6)).addScaledVector(e1, -Math.sin(Math.PI * 1.6));
+        const back = tan.clone().multiplyScalar(-r * 0.3), out = end.clone().sub(c).normalize().multiplyScalar(r * 0.15);
+        pts.push(end.clone().add(back).add(out), end.clone(), end.clone().add(back).sub(out));
+        line(pts, color);
+      }
+    }
+    this.host.scene.add(this.marks);
+  }
 
   // ---------- run ----------
 
@@ -174,11 +238,13 @@ export class DynPanel {
 
   private editSetup(fn: (st: DynSetup) => void) {
     this.host.edit(s => { const st = (s.dyn ??= { items: [] }); fn(st); });
+    this.draw(this.host.tfsNow());
   }
 
   setType(dyn: boolean) {
     this.host.edit(s => { if (dyn) { s.type = "dynamics"; s.dyn ??= { items: [] }; } else delete s.type; });
     if (!dyn) { this.stop(); this.sel = null; }
+    this.draw(this.host.tfsNow());
   }
 
   /** Waits for clicks on the model for a new spring (two points), force (one point) or torque (one component). */
@@ -243,7 +309,7 @@ export class DynPanel {
 
   /** Rows of the set-up items in the names column. */
   namesHtml(): string {
-    return this.setup.items.map(it => `<div class="mo-name mo-dynitem${this.sel === it.id ? " sel" : ""}${it.off ? " off" : ""}" data-dyn-item="${esc(it.id)}"><span class="mo-ico" aria-hidden="true">${ICON[it.kind]}</span><span class="mo-kind">${esc(t(KIND[it.kind]))}</span><span class="mo-tn" translate="no">${esc(it.name)}</span>`
+    return this.setup.items.map(it => `<div class="mo-name mo-dynitem${this.sel === it.id ? " sel" : ""}${it.off ? " off" : ""}" data-dyn-item="${esc(it.id)}"><span class="mo-ico" aria-hidden="true">${ICON[it.kind]}</span>${it.name.toLowerCase().startsWith(t(KIND[it.kind]).toLowerCase()) ? "" : `<span class="mo-kind">${esc(t(KIND[it.kind]))}</span>`}<span class="mo-tn" translate="no">${esc(it.name)}</span>`
       + `<span class="mo-acts"><input type="checkbox" data-dyn-on="${esc(it.id)}"${it.off ? "" : " checked"} title="${esc(t("Item on"))}" aria-label="${esc(t("Item on"))}" /><button class="icon mo-ib" data-dyn="del:${esc(it.id)}" title="${esc(t("Delete item"))}" aria-label="${esc(t("Delete item"))}">✕</button></span></div>`).join("");
   }
 
@@ -346,11 +412,11 @@ export class DynPanel {
       if (a === "calc") void this.calculate();
       else if (a === "stop") this.stop();
       else if (a.startsWith("add:")) this.startPick(a.slice(4) as DynItem["kind"]);
-      else if (a === "summary") { this.sel = null; this.host.render(); }
+      else if (a === "summary") { this.sel = null; this.host.render(); this.draw(this.host.tfsNow()); }
       else if (a === "csv") { const r = this.run; if (r) download(new Blob([dynCsv(r.frames, this.seriesList())], { type: "text/csv" }), `${this.host.fileBase()}-dynamics.csv`); }
       else if (a.startsWith("del:")) { const id = a.slice(4); if (this.sel === id) this.sel = null; this.editSetup(st => { st.items = st.items.filter(i => i.id !== id); }); }
     });
-    on(".mo-name[data-dyn-item]", "click", (e, el) => { if ((e.target as HTMLElement).closest("input, button")) return; this.host.clearOtherSel(); this.sel = el.dataset.dynItem!; this.host.render(); });
+    on(".mo-name[data-dyn-item]", "click", (e, el) => { if ((e.target as HTMLElement).closest("input, button")) return; this.host.clearOtherSel(); this.sel = el.dataset.dynItem!; this.host.render(); this.draw(this.host.tfsNow()); });
     on("input[data-dyn-on]", "change", (_e, el) => { const id = el.dataset.dynOn!, v = (el as HTMLInputElement).checked; this.editSetup(st => { const it = st.items.find(i => i.id === id); if (it) { if (v) delete it.off; else it.off = true; } }); });
     on("[data-dyn=gon]", "change", (_e, el) => { const v = (el as HTMLInputElement).checked; this.editSetup(st => { st.gravity ??= {}; if (v) delete st.gravity.off; else st.gravity.off = true; }); });
     on("[data-dyn=gdir]", "change", (_e, el) => { const v = (el as HTMLSelectElement).value as AxisDir; this.editSetup(st => { (st.gravity ??= {}).dir = v; }); });

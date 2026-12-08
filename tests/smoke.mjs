@@ -9840,6 +9840,69 @@ try {
   }
 
   // --- motion study (FR-FT-122): mate keys, motors, explode and camera animation, GIF and WebM ---
+  // DY1 (1.891): a dynamic motion study: a pin on a concentric mate falls under gravity (free fall z = −g t²/2),
+  // the missing mass is named, a typed mass is used, a spring makes series and the energy stays put.
+  if (inShard(3)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    await mp.evaluate(() => window.__sv.model.store.change("Pin", d => {
+      d.features.push({ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [{ id: "o", t: "point", x: 0, y: 0 }, { id: "c", t: "circle", c: "o", r: 3 }] },
+        { id: "x", type: "extrude", name: "Extrude1", sketch: "s", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await mp.waitForTimeout(150);
+    await mp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    const pin = [...await mp.evaluate(async () => [...await window.__sv.modeller.partBytes()])];
+    const shown = n => mp.waitForFunction(k => !window.__sv.asm.building && document.querySelector("#asm-busy").hidden && window.__sv.viewer.parts.length === k, n, { timeout: 120000 });
+    await mp.click("#new-more");
+    await mp.click("#new-asm");
+    await mp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.doc.components.length);
+    for (let k = 0; k < 2; k++) { await mp.evaluate(b => window.__sv.asm.insertComponent(new File([new Uint8Array(b)], "pin.mcadprt")), pin); await shown(k + 1); }
+    await mp.evaluate(() => {
+      const a = window.__sv.asm, k = a.doc.components[0].part, g = [...a.geo.get(k).entries()], c = a.doc.components;
+      const side = g.find(([, x]) => x.k === "axis")[0];
+      a.change(d => { d.components[1].tf = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 40]; d.mates = [{ id: "mc", name: "Concentric1", type: "concentric", a: { comp: c[0].id, face: side }, b: { comp: c[1].id, face: side } }]; });
+    });
+    await shown(2);
+    await mp.click('#asm-tools [data-ac="motion"]');
+    await mp.waitForFunction(() => !document.querySelector("#motion").hidden);
+    await mp.selectOption('#motion select[data-mo="type"]', "dynamics");
+    await mp.fill('#motion input[data-mo="duration"]', "1");
+    await mp.press('#motion input[data-mo="duration"]', "Enter");
+    await mp.click('#motion [data-dyn="calc"]');
+    const noMass = await mp.$eval('#motion [data-dyn="state"]', e => e.textContent);
+    await mp.evaluate(() => { const d = document.querySelector("#motion details.mo-dyn-mass"); if (d) d.open = true; });
+    const cid = await mp.evaluate(() => window.__sv.asm.doc.components[1].id);
+    await mp.fill(`#motion input[data-dyn="mass"][data-c="${cid}"]`, "0.5");
+    await mp.press(`#motion input[data-dyn="mass"][data-c="${cid}"]`, "Enter");
+    const run = () => mp.evaluate(() => window.__sv.motion.dyn.calculate()).then(() => mp.waitForFunction(() => window.__sv.motion.dyn.state().state === "done", null, { timeout: 60000 }));
+    await mp.click('#motion [data-dyn="calc"]');
+    await mp.waitForFunction(() => window.__sv.motion.dyn.state().state === "done", null, { timeout: 60000 });
+    const zAt = tq => mp.evaluate(tq => { window.__sv.motion.seek(tq); const g = window.__sv.viewer.parts[1].group; g.updateMatrixWorld(true); return g.matrixWorld.elements[14]; }, tq);
+    const fall = (await zAt(1)) - (await zAt(0));
+    // A spring from the top of the falling pin to the top of the fixed one: series, accuracy and the drawn spring.
+    await mp.evaluate(() => {
+      const m = window.__sv.motion, c = window.__sv.asm.doc.components;
+      m.edit(s => { s.dyn.items.push({ id: "sp", kind: "spring", name: "Spring 1", a: { comp: c[1].id, p: [0, 0, 20] }, b: { comp: c[0].id, p: [0, 0, 20] }, k: 1, c: 0 }); });
+      m.seek(0);
+    });
+    await run();
+    const spring = await mp.evaluate(() => ({ st: window.__sv.motion.dyn.state(), acc: document.querySelector('#motion [data-dyn="accuracy"]')?.textContent ?? "",
+      opts: [...document.querySelectorAll('#motion select[data-dyn="series"] option')].map(o => o.textContent),
+      lines: window.__sv.viewer.scene.children.some(g => g.isGroup && g.children.some(l => l.isLine)) }));
+    const want = -0.5 * 9806.65;
+    check(/No mass for/.test(noMass) && Math.abs(fall - want) < 0.002 * Math.abs(want) && spring.st.series.includes("load:sp") && spring.st.meta.drift < 0.1
+      && spring.opts.some(o => o === "Spring 1: spring force, N") && /energy drift/.test(spring.acc) && spring.lines,
+      `motion 1.891: dynamic study: no-mass message, free fall z(1 s) = ${want.toFixed(1)} mm, spring series, energy drift, spring drawn (${JSON.stringify({ noMass, fall, spring })})`);
+    await ctx.close();
+  }
   if (inShard(4)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
     const mp = await ctx.newPage();
