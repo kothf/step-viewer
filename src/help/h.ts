@@ -8,7 +8,7 @@ export const fig = (name: string, caption: string) => `<figure class="hf" data-f
 
 /**
  * A button that does the thing the page describes. Actions: `file:<File menu id>`, `page:<props|section|explode|mass|export>`,
- * `tutorial`, `settings` or `settings:<page>`, `cmd:<command label>` (part commands); main.ts runs them and says why one can't run.
+ * `tutorial`, `settings` or `settings:<page>`, `cmd:<command id>` (part commands); main.ts runs them and says why one can't run.
  */
 export const tryIt = (action: string, label: string) => `<button type="button" class="hp-try" data-try="${action}"><span aria-hidden="true">▶</span> ${label}</button>`;
 
