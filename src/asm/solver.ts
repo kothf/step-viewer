@@ -755,7 +755,7 @@ export function mateDefaults(type: MateType, ga: Geo, gb: Geo): Partial<Mate> {
   const out: Partial<Mate> = {};
   if (ga.k === "curve" || gb.k === "curve") return out;
   // Rack and pinion: the pinion's radius; coupler: 1.
-  if (type === "rack") { const p = pinionFirst(ga, gb) ? ga : gb; out.ratio = p.k === "axis" && p.r > 0 ? Math.round(p.r * 1e6) / 1e6 : 10; return out; }
+  if (type === "rack") { const p = pinionFirst(ga, gb) ? ga : gb; out.ratio = p.k === "axis" && p.r > 0 ? Math.round(p.r * 1e4) / 1e4 : 10; return out; }
   if (type === "coupler") { out.ratio = 1; return out; }
   if (ga.k === "point" || gb.k === "point") {
     const pt = (ga.k === "point" ? ga : gb) as Geo & { k: "point" }, o = ga.k === "point" ? gb : ga;

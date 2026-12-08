@@ -2261,7 +2261,7 @@ export class AsmController {
     // An edge or a vertex close to the pointer comes before the face under it (FR-MATE-001).
     const eh = other ? null : this.host.edgeAt?.(x, y) ?? null;
     // A curved edge (no straight or round reference) is a path for the path mate (FR-MMT-004).
-    const edgeName = eh ? this.edgeRefName(eh) ?? (eh.end === undefined ? this.pathRefAt(eh.idx, eh.edge) : null) : null;
+    const edgeName = eh ? this.edgeRefName(eh) ?? this.pathRefAt(eh.idx, eh.edge) : null;
     if (!hit && !edgeName) return;
     m.added = undefined;
     this.mateAt = [x, y];
@@ -2366,7 +2366,8 @@ export class AsmController {
       const q = applyPoint(tf, g.p), dd = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
       if (dd < far) { far = dd; best = k; }
     }
-    return best && far <= 1e-3 * this.size() ? best : null;
+    // A closed edge's seam end is no vertex of the part (two faces only): the click is on the edge.
+    return best && far <= 1e-3 * this.size() ? best : this.edgeRefName({ idx: h.idx, edge: h.edge });
   }
 
   /** The path reference running on from edge `edge` of shown part `idx`, its curve learnt; null when it has none. */
@@ -2395,11 +2396,16 @@ export class AsmController {
     return key ? { comp: ref.comp, face: key } : null;
   }
 
+  /** A round edge (circle or arc): the follower of a path rather than the path. */
+  private roundRef(r: MateRef | undefined): boolean { const g = r && this.worldGeo(r); return !!g && g.k === "axis" && !!g.c; }
+
   private setMateType(type: MateType) {
     const m = this.mating;
     if (!m) return;
     // Path: an edge picked as selection 2 (or 1) becomes the path running on from it.
-    if (type === "path") for (const k of ["a", "b"] as const) { const r = m[k]; if (r && refKind(r.face) === "edge") { const p = this.pathFromEdgeRef(r); if (p) m[k] = p; } }
+    // Only one of the two becomes a path: the other is the follower (a vertex, a round edge or an origin).
+    if (type === "path" && ![m.a, m.b].some(r => r && refKind(r.face) === "path"))
+      for (const k of (this.roundRef(m.b) ? ["a", "b"] : ["b", "a"]) as ("a" | "b")[]) { const r = m[k]; if (r && refKind(r.face) === "edge") { const p = this.pathFromEdgeRef(r); if (p) { m[k] = p; break; } } }
     m.type = type;
     m.typeSet = true;
     m.alignSet = undefined;
@@ -4569,12 +4575,12 @@ export class AsmController {
   /** The path mate's fields: where along the path, from which end, and the axis kept along it (FR-MMT-004). */
   private pathFields(m: MateDraft): string {
     const unit = m.pathMode === "pct" ? "%" : "mm";
-    return `<label class="pm-field"><span>${esc(t("Position"))}</span><select data-a="pmode"><option value=""${m.pathMode ? "" : " selected"}>${esc(t("Free"))}</option><option value="dist"${m.pathMode === "dist" ? " selected" : ""}>${esc(t("Distance along path"))}</option><option value="pct"${m.pathMode === "pct" ? " selected" : ""}>${esc(t("Percent along path"))}</option></select></label>`
-      + (m.pathMode ? `<label class="pm-field"><span>${esc(t(m.pathMode === "pct" ? "Percent" : "Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-a="pval" value="${esc(String(Math.round((m.value ?? 0) * 1e6) / 1e6))}" spellcheck="false" /><span class="muted">${unit}</span></span></label>`
+    return `<label class="pm-field"><span>${esc(t("Position"))}</span><select data-a="pmode"><option value=""${m.pathMode ? "" : " selected"}>${esc(t("Free"))}</option><option value="dist"${m.pathMode === "dist" ? " selected" : ""}>${esc(t("Distance"))}</option><option value="pct"${m.pathMode === "pct" ? " selected" : ""}>${esc(t("Percent"))}</option></select></label>`
+      + (m.pathMode ? `<label class="pm-field"><span>${esc(t("Along path"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-a="pval" value="${esc(String(Math.round((m.value ?? 0) * 1e6) / 1e6))}" spellcheck="false" /><span class="muted">${unit}</span></span></label>`
         + `<label class="pm-field pm-check"><input type="checkbox" data-a="flip"${m.flip ? " checked" : ""} /> ${esc(t("From the other end"))}</label>` : "")
-      + `<div class="pm-field"><span>${esc(t("Keep along path"))}</span><button class="pm-box${m.follow ? " focus" : ""}" data-a="pfollow" aria-pressed="${!!m.follow}" translate="no">${esc(m.c ? this.refText(m.c) : t("None"))}</button></div>`
+      + `<div class="pm-field"><span id="pm-pfollow">${esc(t("Follow path"))}</span><button class="pm-box${m.follow ? " focus" : ""}" data-a="pfollow" aria-pressed="${!!m.follow}" aria-labelledby="pm-pfollow pm-pfollow-v" translate="no"><span id="pm-pfollow-v">${esc(m.c ? this.refText(m.c) : t("None"))}</span></button></div>`
       + (m.c ? `<button class="btn small" data-a="pnofollow">${esc(t("Let it turn freely"))}</button>` : "")
-      + `<p class="pm-help muted">${esc(t("The point or circle centre runs along the path. Free leaves it to slide; a distance or percent holds it there, and a motor or key moves it. Keep along path turns the picked axis with the path's direction."))}</p>`;
+      + `<p class="pm-help muted">${esc(t("The point or circle centre runs along the path. Free leaves it to slide; a distance or percent holds it there, and a motor or key moves it. Follow path turns the picked axis with the path's direction."))}</p>`;
   }
 
   private bindPathFields(pm: HTMLElement, m: MateDraft) {
@@ -4646,7 +4652,7 @@ export class AsmController {
               : m.type === "coupler" ? ratioIn("Ratio", "") + `<p class="pm-help muted">${esc(t("Selection 2 moves along its direction by the ratio times the travel of selection 1 along its own."))}</p>`
                 : m.type === "ujoint" ? `<label class="pm-field pm-check"><input type="checkbox" data-a="flip"${m.flip ? " checked" : ""} /> ${esc(t("Reverse"))}</label><p class="pm-help muted">${esc(t("The shafts turn together through a cross joint where their axes meet. At an angle the output runs faster and slower twice a turn."))}</p>`
                   : m.type === "path" ? this.pathFields(m) : "";
-    const typeBtn = (k: MateType) => `<button class="btn small${m.type === k ? " on" : ""}" data-mt="${k}" aria-pressed="${m.type === k}"${fits.has(k) ? "" : " disabled"}><span aria-hidden="true">${MATE_ICON[k]}</span> ${esc(t(MATE_LABEL[k]))}</button>`;
+    const typeBtn = (k: MateType) => `<button class="btn small${m.type === k ? " on" : ""}" data-mt="${k}" aria-pressed="${m.type === k}"${fits.has(k) ? "" : ` disabled title="${esc(t("Does not fit the two picked references"))}"`}><span aria-hidden="true">${MATE_ICON[k]}</span> ${esc(t(MATE_LABEL[k]))}</button>`;
     const val = m.type === "distance" ? `<label class="pm-field"><span>${esc(t("Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-mv value="${esc(String(Math.round((m.value ?? 0) * 1e6) / 1e6))}" spellcheck="false" /><span class="muted">mm</span></span></label>`
       : m.type === "angle" ? `<label class="pm-field"><span>${esc(t("Angle"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-mv value="${esc(String(Math.round(((m.value ?? 0) * 180) / Math.PI * 1e6) / 1e6))}" spellcheck="false" /><span class="muted">°</span></span></label>` : "";
     const canAlign = !pointy && (m.type === "coincident" || m.type === "parallel" || m.type === "distance" || m.type === "limitdist" || (m.type === "hinge" && !!m.d));
