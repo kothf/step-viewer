@@ -468,6 +468,10 @@ export interface PassResult {
   energy: number;
   /** An assembly: the pairs of components found joined (by region index), with the area they share, mm². */
   contacts?: Contact[];
+  /** active-set steps of a pass with separating contact, and whether it settled (FR-CON-010) */
+  contactSteps?: number; contactSettled?: boolean;
+  /** Contact state at each plot point (FR-FC-002): 0 open, 1 stuck (or closed without friction), 2 slipping, NaN = on no contact face. */
+  cstate?: Float32Array;
   /** Per bolt of the input, in its order. */
   bolts?: BoltResult[];
   welds?: WeldResult[];
@@ -652,8 +656,8 @@ export function faceSizes(b: SimBody, idx: number[], down: ArrayLike<number>): {
  * across to a face turned towards it and the share of its radiation that leaves its own body. Kept for the last
  * surface asked (a study solves the same body pass after pass).
  */
-let viewsKept: { key: number; n: number; v: FaceView } | null = null;
-export function surfaceViews(b: SimBody): FaceView {
+let viewsKept: { key: number; n: number; v: FaceView & { owner: number[] } } | null = null;
+export function surfaceViews(b: SimBody): FaceView & { /** Per face index: its component, as an index. */ owner: number[] } {
   const key = hashOf(b.tris), n = b.tris.length;
   if (viewsKept && viewsKept.key === key && viewsKept.n === n) return viewsKept.v;
   const face = faceOf(b), comps = new Map<string, number>(), own = b.names.map(nm => { const c = compOf(nm); if (!comps.has(c)) comps.set(c, comps.size); return comps.get(c)!; });
@@ -661,7 +665,7 @@ export function surfaceViews(b: SimBody): FaceView {
   let top = -1;
   for (const f of face) if (f > top) top = f;
   const all = b.tris instanceof Float64Array ? b.tris : Float64Array.from(b.tris);
-  const v = faceViews(all, face, owner, Array.from({ length: top + 1 }, (_, i) => i));
+  const v = { ...faceViews(all, face, owner, Array.from({ length: top + 1 }, (_, i) => i)), owner: own };
   viewsKept = { key, n, v };
   return v;
 }
@@ -684,6 +688,44 @@ export function flowFilm(b: SimBody, idx: number[], dir: ArrayLike<number>, spee
   const hOf = new Map<number, number>();
   for (const [f, z] of by) { const ext = z[1] - z[0], root = Math.sqrt(z[2]); hOf.set(f, forcedH(speed, ext < 0.2 * root ? root : ext)); }
   return Float64Array.from(idx, t => hOf.get(face[t])!);
+}
+
+/** A face is shut in when under this share of its radiation reaches the room. */
+export const ENCLOSED_ESCAPE = 0.05;
+/**
+ * Radiation inside a closed case (FR-TBC-007): of the triangles `idx`, those whose faces send (almost) nothing to the
+ * room. The case is the component with such faces and the largest box: `b` = its shut-in faces that see another
+ * component, `a` = the shut-in faces that see it on components its box holds whole, `inside` = every shut-in triangle
+ * of the case and of those components (none of them radiates to the room), `ea`/`eb` = the sets' emissivities by
+ * area. Faces lying on another body see nothing. Null when nothing is shut in.
+ */
+export function enclosedSets(b: SimBody, fv: FaceView & { owner: number[] }, idx: number[], emis: (t: number) => number): { a: number[]; b: number[]; inside: Set<number>; ea: number; eb: number } | null {
+  const face = faceOf(b), T = b.tris;
+  const areaOf = (t: number) => { const o = 9 * t, ux = T[o + 3] - T[o], uy = T[o + 4] - T[o + 1], uz = T[o + 5] - T[o + 2], vx = T[o + 6] - T[o], vy = T[o + 7] - T[o + 1], vz = T[o + 8] - T[o + 2]; return 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx); };
+  const shut = idx.filter(t => fv.esc[face[t]] < ENCLOSED_ESCAPE);
+  if (!shut.length) return null;
+  // the case: of the components with shut-in faces, the one with the largest box (what two bodies send each other is
+  // equal by reciprocity, so the heat received cannot tell them apart)
+  const boxes = new Map<number, number[]>();
+  for (let t = 0; t < face.length; t++) {
+    const o = fv.owner[face[t]];
+    let bx = boxes.get(o); if (!bx) boxes.set(o, bx = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    for (let k = 0; k < 9; k++) { const v = T[9 * t + k], a = k % 3; if (v < bx[a]) bx[a] = v; if (v > bx[a + 3]) bx[a + 3] = v; }
+  }
+  let E = -1, top = 0;
+  for (const o of new Set(shut.map(t => fv.owner[face[t]]))) { const x = boxes.get(o)!, v = (x[3] - x[0]) * (x[4] - x[1]) * (x[5] - x[2]); if (v > top) { top = v; E = o; } }
+  if (E < 0) return null;
+  const lo = boxes.get(E)!.slice(0, 3), hi = boxes.get(E)!.slice(3);
+  const tol = 1e-6 * Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const within = (x: number[]) => x[0] >= lo[0] - tol && x[1] >= lo[1] - tol && x[2] >= lo[2] - tol && x[3] <= hi[0] + tol && x[4] <= hi[1] + tol && x[5] <= hi[2] + tol;
+  // the components the case holds whole: their shut-in faces that see it exchange with its shut-in faces
+  const A = shut.filter(t => { const o = fv.owner[face[t]]; return o !== E && within(boxes.get(o)!) && (fv.seen[face[t]].get(E) ?? 0) >= ENCLOSED_ESCAPE; });
+  const B = shut.filter(t => fv.owner[face[t]] === E && fv.seen[face[t]].size > 0);
+  if (!A.length || !B.length) return null;
+  const mean = (ts: number[]) => { let sa = 0, se = 0; for (const t of ts) { const a = areaOf(t); sa += a; se += a * emis(t); } return sa > 0 ? se / sa : 0; };
+  // no shut-in face of the case or of a component it holds radiates to the room
+  const inside = new Set<number>(shut.filter(t => within(boxes.get(fv.owner[face[t]])!)));
+  return { a: A, b: B, inside, ea: mean(A), eb: mean(B) };
 }
 
 /** The surface conditions and heat sources of a thermal study (FR-TLOAD, FR-TBC): W/m² and W/(m²·K) become per mm². */
@@ -813,12 +855,20 @@ export function thermalSetup(st: Study, b: SimBody, regions?: string[], bodies?:
       // what a face sends onto its own body (between fins, into a bore) comes back at about its temperature: only
       // the share that leaves the body counts (in steps of 0.05, so faces share sinks)
       const fv = surfaceViews(b), face = faceOf(b);
+      // inside a closed case nothing radiates to the room: those faces exchange with the case's inside instead
+      const enc = open && regions ? enclosedSets(b, fv, idx, t => (emisOf && !Number.isNaN(emisOf[t]) ? emisOf[t] : s.emis!)) : null;
+      if (enc) {
+        (out.exchanges ??= []).push({ a: gather(enc.a), b: gather(enc.b), ea: enc.ea, eb: enc.eb });
+        (out.exchangeIds ??= []).push(s.id);
+      }
       for (const t of idx) {
+        if (enc?.inside.has(t)) continue;
         const e0 = open && emisOf && !Number.isNaN(emisOf[t]) ? emisOf[t] : s.emis!, sky = Math.max(0.05, Math.round(fv.sky[face[t]] * 20) / 20);
         const e = sky >= 1 ? e0 : e0 * sky;
         let g = groups.get(e); if (!g) groups.set(e, g = []); g.push(t);
       }
-      if (groups.size > 1 || (groups.size === 1 && !groups.has(s.emis!))) {
+      if (enc && !groups.size) { out.sinkRow?.push(out.sinkIds.length); out.sinkIds.push(s.id); out.sinks.push({ tris: new Float64Array(0), emissivity: s.emis, ambient: s.ambient ?? amb, ...free }); continue; }
+      if (enc || groups.size > 1 || (groups.size === 1 && !groups.has(s.emis!))) {
         out.sinkRow ??= out.sinks.map((_x, i) => i);
         for (const [e, g] of groups) { out.sinks.push({ tris: gather(g), emissivity: e, ambient: s.ambient ?? amb, ...free }); out.sinkRow.push(out.sinkIds.length); }
         out.sinkIds.push(s.id);
@@ -973,7 +1023,7 @@ export interface RunInput {
    * An assembly: `regions` are its components, each solved as its own body whatever its material and joined to
    * the others where they touch or come within `gap` mm (bonded unless `links` says otherwise, by region index).
    */
-  asm?: { gap: number; links?: { a: number; b: number; type: "sliding" | "none" | "adhesive"; kn?: number; kt?: number }[] };
+  asm?: { gap: number; links?: { a: number; b: number; type: "sliding" | "none" | "adhesive" | "contact"; kn?: number; kt?: number; reach?: number; mu?: number }[] };
   /** Bolts between the regions (FR-CON-020): beams between two patches of their surfaces. */
   bolts?: Bolt[];
   /** Welds along edges where two components meet (FR-CON-022). */
@@ -1390,7 +1440,7 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
       }
       if (need > (inp.memory ?? memoryBudget())) capped = Math.ceil(need / 2 ** 20);
     }
-    yield { ...(print ? { print } : {}), pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
+    yield { ...(print ? { print } : {}), pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.contactSteps !== undefined ? { contactSteps: r.contactSteps, contactSettled: r.contactSettled, ...(r.contactPts ? { cstate: contactState(r.contactPts, inp.pos, inp.nrm, r.grid.h, inp.asm?.gap ?? 0) } : {}) } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
     if (converged || capped) return;
   }
 }
@@ -1768,4 +1818,30 @@ export function* runTransient(inp: RunInput): Generator<PassResult> {
     thermal: { min: min[min.length - 1], max: max[max.length - 1], applied: put[put.length - 1], flows, solves: r.solves, ...(domains && cstats.length ? { comps: frameComps(cstats[cstats.length - 1], powers) } : {}) },
     transient: { times, frames, min, max, put, out, ...(domains ? { comps, cstats } : {}), steps: r.steps, rejected: r.rejected, dt: r.dt, capacity: r.capacity, t0: Tr.t0, steady },
   };
+}
+
+/**
+ * The contact state at each plot point (FR-FC-002): the state of the nearest contact point within half a cell (plus the
+ * gap, so the other part's face takes it too) whose normal lies along the point's own (side faces at a contact's rim
+ * stay out); NaN where none is.
+ */
+export function contactState(cp: Float32Array, pos: Float32Array, nrm: Float32Array, h: number, gap: number): Float32Array {
+  const n = pos.length / 3, out = new Float32Array(n).fill(NaN), m = cp.length / 7;
+  if (!m) return out;
+  const cell = 0.5 * h + gap, reach2 = cell * cell, bins = new Map<string, number[]>();
+  const key = (x: number, y: number, z: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
+  for (let k = 0; k < m; k++) { const kk = key(cp[7 * k], cp[7 * k + 1], cp[7 * k + 2]); const b = bins.get(kk); if (b) b.push(k); else bins.set(kk, [k]); }
+  for (let i = 0; i < n; i++) {
+    const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2], ix = Math.floor(x / cell), iy = Math.floor(y / cell), iz = Math.floor(z / cell);
+    let best = reach2, got = NaN;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+      const list = bins.get(`${ix + a},${iy + b},${iz + c}`);
+      if (list) for (const k of list) {
+        const o = 7 * k, d2 = (cp[o] - x) ** 2 + (cp[o + 1] - y) ** 2 + (cp[o + 2] - z) ** 2;
+        if (d2 < best && Math.abs(cp[o + 3] * nrm[3 * i] + cp[o + 4] * nrm[3 * i + 1] + cp[o + 5] * nrm[3 * i + 2]) > 0.9) { best = d2; got = cp[o + 6]; }
+      }
+    }
+    out[i] = got;
+  }
+  return out;
 }

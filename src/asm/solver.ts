@@ -6,13 +6,21 @@
 import { compose, invert, rotation, translation, applyPoint, applyDir } from "./math";
 import type { AsmDoc, Mate, MateRef, MateType, Tf } from "./types";
 import type { V3 } from "../model/types";
+import { pathAtWorld, pathNearestWorld, pathTarget, type PathCurve } from "./pathCurve";
+import { camDistance, camLocal, camLow, planeAxes, type CamProfile } from "./camProfile";
 
 /**
  * Mate geometry of a reference in its part's coordinates: a plane (point, outward normal), an axis (point, direction,
  * radius; a straight edge has radius 0, a circular edge sets `c` and its point is the centre) or a point (a vertex, or
  * a sphere's centre with its radius).
  */
-export type Geo = { k: "plane"; p: V3; n: V3 } | { k: "axis"; p: V3; d: V3; r: number; c?: boolean } | { k: "point"; p: V3; r: number };
+export type Geo = { k: "plane"; p: V3; n: V3; pc?: V3; pe?: V3; pp?: number } | { k: "axis"; p: V3; d: V3; r: number; c?: boolean } | { k: "point"; p: V3; r: number }
+  /** A path (FR-MMT-004): the curve in part coordinates and where it is placed (`t`, absent = as it is). */
+  | { k: "curve"; path: PathCurve; t?: Tf; p: V3 }
+  /** A cam (FR-MMT-005): its profile in part coordinates and where it is placed. */
+  | { k: "cam"; cam: CamProfile; t?: Tf; p: V3 };
+// A flat face's outline (FR-MMT-006): `pc` its centre when it is a circle, a rectangle or a regular polygon, `pe` the
+// direction of one of its edges and `pp` the turn (rad) after which the edges line up again (none for a circle).
 
 export interface SolveResult {
   /** Every component's transform after the solve (unchanged when it failed). */
@@ -37,14 +45,16 @@ const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 
 /** The geometry moved by a transform. */
 export function placeGeo(g: Geo, t: Tf): Geo {
-  if (g.k === "plane") return { k: "plane", p: applyPoint(t, g.p), n: applyDir(t, g.n) };
+  if (g.k === "plane") return { k: "plane", p: applyPoint(t, g.p), n: applyDir(t, g.n), ...(g.pc ? { pc: applyPoint(t, g.pc) } : {}), ...(g.pe ? { pe: applyDir(t, g.pe), pp: g.pp } : {}) };
+  if (g.k === "cam") return { k: "cam", cam: g.cam, t: g.t ? compose(t, g.t) : t, p: applyPoint(t, g.p) };
   if (g.k === "point") return { k: "point", p: applyPoint(t, g.p), r: g.r };
+  if (g.k === "curve") return { k: "curve", path: g.path, t: g.t ? compose(t, g.t) : t, p: applyPoint(t, g.p) };
   return { k: "axis", p: applyPoint(t, g.p), d: applyDir(t, g.d), r: g.r, ...(g.c ? { c: true } : {}) };
 }
 
 const Z: V3 = [0, 0, 1];
 /** A reference's direction (a point has none: the Z axis stands in, and no mate with a point uses it). */
-export const dirOf = (g: Geo): V3 => (g.k === "plane" ? g.n : g.k === "axis" ? g.d : Z);
+export const dirOf = (g: Geo): V3 => (g.k === "plane" ? g.n : g.k === "axis" ? g.d : g.k === "cam" ? applyDir(g.t ?? I3x4, g.cam.d) : Z);
 
 /** The mate types that fit two references, the likely one first (quick mate, FR-MATE-006). */
 export function mateTypes(a: Geo["k"], b: Geo["k"], ra = 0, rb = 0): MateType[] {
@@ -64,11 +74,53 @@ export function mateTypes(a: Geo["k"], b: Geo["k"], ra = 0, rb = 0): MateType[] 
  * a circle that lies in its plane) against a plane takes Coincident first, since it has no surface to be tangent with.
  */
 export function typesFor(ga: Geo, gb: Geo): MateType[] {
+  if (ga.k === "curve" || gb.k === "curve") return pathFits(ga, gb) ? ["path"] : [];
+  if (ga.k === "cam" || gb.k === "cam") return camFits(ga, gb) ? ["cam"] : [];
   const list = mateTypes(ga.k, gb.k, ga.k === "point" ? ga.r : 0, gb.k === "point" ? gb.r : 0);
   const edge = (g: Geo) => g.k === "axis" && (g.r === 0 || !!g.c);
   if ((ga.k === "plane" && edge(gb)) || (gb.k === "plane" && edge(ga))) return ["coincident", ...list.filter(k => k !== "coincident" && k !== "tangent")];
   return list;
 }
+
+/** A path mate fits a point (vertex, sphere centre) or a circular edge's centre against a path. */
+const pathFits = (ga: Geo, gb: Geo) => { const o = ga.k === "curve" ? gb : ga; return (ga.k === "curve") !== (gb.k === "curve") && (o.k === "point" || (o.k === "axis" && !!o.c)); };
+
+/** The mechanical mate types that fit two references (FR-MATE-004, FR-MMT-001…004). */
+export function mechFits(ga: Geo, gb: Geo): MateType[] {
+  if (ga.k === "curve" || gb.k === "curve") return pathFits(ga, gb) ? ["path"] : [];
+  if (ga.k === "cam" || gb.k === "cam") return camFits(ga, gb) ? ["cam"] : [];
+  if (ga.k === "point" || gb.k === "point") return camFits(ga, gb) ? ["cam"] : [];
+  const round = (g: Geo) => g.k === "axis" && (g.r > 0 || !!g.c), straight = (g: Geo) => g.k === "axis" && !round(g);
+  const out: MateType[] = [];
+  if (ga.k === "axis" && gb.k === "axis") out.push("hinge", "gear", "screw");
+  if (ga.k === "plane" && gb.k === "axis") out.push("slot");
+  if ((round(ga) && straight(gb)) || (round(gb) && straight(ga))) out.push("rack");
+  out.push("coupler");
+  if (ga.k === "axis" && gb.k === "axis") out.push("ujoint");
+  if (camFits(ga, gb)) out.push("cam");
+  if (profiled(ga) && profiled(gb)) out.push("pcentre");
+  return out;
+}
+
+/** A cylinder (or a cam reference) as the cam, and a point, a roller, a straight edge or a flat face as the follower. */
+/** E-MMT-CAMOFF: a point follower lies beyond the cam's height (the other ways a cam mate fails are ordinary conflicts). */
+export function camOff(ga: Geo, gb: Geo): boolean {
+  const pair = camOf(ga, gb);
+  if (!pair || pair[1].k !== "point") return false;
+  const q = camQuery(pair[0]), h = q.at(pair[1].p).h, tol = 1e-6 * Math.max(1, Math.abs(q.cam.h1 - q.cam.h0) || 1);
+  return h < q.cam.h0 - tol || h > q.cam.h1 + tol;
+}
+
+export const camOf = (ga: Geo, gb: Geo): [Geo, Geo] | null => {
+  const cam = (g: Geo) => g.k === "cam" || (g.k === "axis" && g.r > 0 && !g.c);
+  const follower = (g: Geo) => g.k === "point" || g.k === "axis" || g.k === "plane";
+  if (cam(ga) && follower(gb)) return [ga, gb];
+  if (cam(gb) && follower(ga)) return [gb, ga];
+  return null;
+};
+const camFits = (ga: Geo, gb: Geo) => !!camOf(ga, gb);
+/** A flat face or a circular edge: what a profile centre mate takes. */
+const profiled = (g: Geo) => g.k === "plane" || (g.k === "axis" && !!g.c);
 
 /** Angle (rad) by which the rotation part of `t` · `t0`⁻¹ turns about the unit direction d. */
 function turnAbout(t: Tf, t0: Tf, d: V3): number {
@@ -112,7 +164,7 @@ function pointResiduals(m: Mate, ga: Geo, gb: Geo, L: number, tfa?: Tf, tfb?: Tf
       else offs(sub(pt.p, o.p));
       break;
     case "tangent": {
-      const r = pt.r + (o.k === "plane" ? 0 : o.r);
+      const r = pt.r + (o.k === "axis" || o.k === "point" ? o.r : 0);
       out.push(o.k === "plane" ? Math.abs(gap()) - r : gap() - r);
       break;
     }
@@ -140,6 +192,162 @@ function screwMotion(m: Mate, ga: Geo, tfa: Tf, tfb: Tf): { turn: number; travel
   return { turn: turnAbout(delta, I3x4, dA), travel: dot(sub(applyPoint(delta, pA), pA), dA) };
 }
 
+/** A reference's travel along its own direction since `t0` (its transform when the mate was made). */
+function travelOf(g: Geo, tf: Tf, t0: Tf): number {
+  const p0 = applyPoint(t0, applyPoint(invert(tf), g.p));
+  return dot(sub(g.p, p0), dirOf(g));
+}
+
+/** Which reference of a rack and pinion is the pinion: the round one (a cylinder or a circle edge), a first. */
+function pinionFirst(ga: Geo, gb: Geo): boolean {
+  const round = (g: Geo) => g.k === "axis" && (g.r > 0 || !!g.c);
+  return round(ga) || !round(gb);
+}
+
+/** A rack and pinion's pinion turn (rad, in (−π, π]) and rack travel (mm) since the mate was made; null without both. */
+export function rackMotion(m: Mate, ga: Geo, gb: Geo, tfa: Tf, tfb: Tf): { turn: number; travel: number } | null {
+  if (!m.t0) return null;
+  const first = pinionFirst(ga, gb);
+  const gp = first ? ga : gb, gr = first ? gb : ga;
+  if (gp.k !== "axis") return null;
+  const [tp, tr] = first ? [tfa, tfb] : [tfb, tfa], [t0p, t0r] = first ? m.t0 : [m.t0[1], m.t0[0]];
+  return { turn: turnAbout(tp, t0p, gp.d), travel: travelOf(gr, tr, t0r) };
+}
+
+/** A universal joint's input turn, output turn and the output turn the input asks for (rad, wrapped). */
+export function ujointTurns(m: Mate, ga: Geo, gb: Geo, tfa: Tf, tfb: Tf): { a: number; b: number; want: number } | null {
+  if (!m.t0 || ga.k !== "axis" || gb.k !== "axis") return null;
+  const la = applyDir(invert(tfa), ga.d), lb = applyDir(invert(tfb), gb.d);
+  const sb = dot(applyDir(m.t0[0], la), applyDir(m.t0[1], lb)) >= 0 ? 1 : -1;
+  const db = scale(gb.d, sb), cb = Math.min(1, Math.abs(dot(ga.d, gb.d)));
+  const a = turnAbout(tfa, m.t0[0], ga.d), b = turnAbout(tfb, m.t0[1], db);
+  // tan θb = tan θa / cos β, on the branch that turns with the input.
+  const want = (m.flip ? -1 : 1) * Math.atan2(Math.sin(a), Math.cos(a) * cb);
+  return { a, b, want };
+}
+
+/** The joint centre of a universal joint on each shaft, in world: the axes' closest points when the mate was made. */
+function ujointCentres(m: Mate, ga: Geo & { k: "axis" }, gb: Geo & { k: "axis" }, tfa: Tf, tfb: Tf): [V3, V3] {
+  const ia = invert(tfa), ib = invert(tfb);
+  // Both axes where they were when the mate was made.
+  const pa = applyPoint(m.t0![0], applyPoint(ia, ga.p)), da = applyDir(m.t0![0], applyDir(ia, ga.d));
+  const pb = applyPoint(m.t0![1], applyPoint(ib, gb.p)), db = applyDir(m.t0![1], applyDir(ib, gb.d));
+  const w = sub(pa, pb), b = dot(da, db), d = dot(da, w), e = dot(db, w), den = 1 - b * b;
+  let s = 0, t = e;
+  if (den > 1e-9) { s = (b * e - d) / den; t = (e - b * d) / den; }
+  const ca = add(pa, scale(da, s)), cb = add(pb, scale(db, t));
+  // Back into each part, then to where each part is now.
+  return [applyPoint(tfa, applyPoint(invert(m.t0![0]), ca)), applyPoint(tfb, applyPoint(invert(m.t0![1]), cb))];
+}
+
+/** A cam geometry's profile with world → cam maps: a cam reference through its placement, a cylinder as its circle. */
+function camQuery(g: Geo): { cam: CamProfile; at: (q: V3) => { x: number; y: number; h: number }; dir: (v: V3) => V3 } {
+  if (g.k === "cam") {
+    const it = invert(g.t ?? I3x4), c = g.cam;
+    return { cam: c, at: q => camLocal(c, applyPoint(it, q)), dir: v => { const w = applyDir(it, v); return [dot(w, c.u), dot(w, c.v), dot(w, c.d)]; } };
+  }
+  const a = g as Geo & { k: "axis" }, [u, v] = planeAxes(a.d);
+  const c: CamProfile = { o: a.p, d: a.d, u, v, h0: -Infinity, h1: Infinity, circle: { x: 0, y: 0, r: a.r } };
+  return { cam: c, at: q => camLocal(c, q), dir: w => [dot(w, u), dot(w, v), dot(w, a.d)] };
+}
+
+/** The middle of a cam's profile (u, v). */
+function camMiddle(c: CamProfile): [number, number] {
+  if (c.circle) return [c.circle.x, c.circle.y];
+  const P = c.poly!; let x = 0, y = 0;
+  for (let i = 0; i < P.length; i += 2) { x += P[i]; y += P[i + 1]; }
+  return [(2 * x) / P.length, (2 * y) / P.length];
+}
+
+/** One side of a profile centre mate: centre, normal, an edge direction and the turn after which edges line up again. */
+function profileSide(g: Geo): { c: V3; n: V3; e?: V3; p?: number; face: boolean } | null {
+  if (g.k === "plane") return g.pc ? { c: g.pc, n: g.n, e: g.pe, p: g.pp, face: true } : null;
+  if (g.k === "axis" && g.c) return { c: g.p, n: g.d, face: false };
+  return null;
+}
+
+/** The new mechanical mates (FR-MMT-001…004); null for other types. */
+function mechResiduals(m: Mate, ga: Geo, gb: Geo, L: number, tfa?: Tf, tfb?: Tf, gc?: Geo, branch?: { u: number }): number[] | null {
+  const out: number[] = [];
+  const offs = (v: V3) => out.push(v[0], v[1], v[2]);
+  const dirs = (v: V3) => out.push(v[0] * L, v[1] * L, v[2] * L);
+  const s2 = m.flip ? -1 : 1;
+  switch (m.type) {
+    case "rack": {
+      if (!tfa || !tfb) return out;
+      const mo = rackMotion(m, ga, gb, tfa, tfb), r = m.ratio ?? 1;
+      if (!mo || Math.abs(r) < 1e-12) return out;
+      // travel = −r·θ (Reverse: +r·θ); the turn count is the one the solver last accepted, as for a screw.
+      const k = s2 * r;
+      if (branch) out.push(mo.travel + k * (branch.u + wrap(mo.turn - branch.u)));
+      else { const e = mo.travel + k * mo.turn, per = 2 * Math.PI * Math.abs(k); out.push(e - per * Math.round(e / per)); }
+      return out;
+    }
+    case "coupler": {
+      if (!tfa || !tfb || !m.t0 || ga.k === "curve" || gb.k === "curve") return out;
+      out.push(travelOf(gb, tfb, m.t0[1]) - s2 * (m.ratio ?? 1) * travelOf(ga, tfa, m.t0[0]));
+      return out;
+    }
+    case "ujoint": {
+      if (!tfa || !tfb || !m.t0 || ga.k !== "axis" || gb.k !== "axis") return out;
+      const [ca, cb] = ujointCentres(m, ga, gb, tfa, tfb);
+      offs(sub(ca, cb));
+      const u = ujointTurns(m, ga, gb, tfa, tfb)!;
+      out.push(wrap(u.b - u.want) * L);
+      return out;
+    }
+    case "path": {
+      const cv = ga.k === "curve" ? ga : gb.k === "curve" ? gb : null, pt = cv === ga ? gb : ga;
+      if (!cv || cv.k !== "curve" || !(pt.k === "point" || (pt.k === "axis" && pt.c))) return out;
+      const t = cv.t ?? I3x4;
+      const at = m.pathMode ? pathAtWorld(cv.path, t, pathTarget(cv.path, m.pathMode, m.value ?? 0, m.flip)) : pathNearestWorld(cv.path, t, pt.p);
+      offs(sub(pt.p, at.p));
+      // Follow path: the picked axis of the point's component along the tangent.
+      if (gc && gc.k === "axis") { const c = cross(gc.d, at.t); out.push(c[0] * L, c[1] * L, c[2] * L); }
+      return out;
+    }
+    case "cam": {
+      const pair = camOf(ga, gb);
+      if (!pair) return out;
+      const [cg, f] = pair, q = camQuery(cg);
+      // Off the cam (E-MMT-CAMOFF): zero while a point follower is within the cam's height, like a limit. A roller's
+      // axis and a flat face run along the cam's axis (their own terms hold them so), so they always meet its height.
+      const off = (h: number) => out.push(h < q.cam.h0 ? h - q.cam.h0 : h > q.cam.h1 ? h - q.cam.h1 : 0);
+      if (f.k === "point") {
+        const l = q.at(f.p);
+        out.push(camDistance(q.cam, l.x, l.y).sd - f.r);
+        off(l.h);
+      } else if (f.k === "axis") {
+        // A roller (or a knife edge along the cam's axis): parallel to it, its axis the roller's radius outside the profile.
+        const w = q.dir(f.d), l = q.at(f.p);
+        out.push(w[0] * L, w[1] * L, camDistance(q.cam, l.x, l.y).sd - f.r);
+      } else if (f.k === "plane") {
+        // A flat face touching the profile: its normal square to the cam's axis, the profile all on the side it faces.
+        const w = q.dir(scale(f.n, s2)), l = q.at(f.p), k = Math.hypot(w[0], w[1]) || 1e-12;
+        out.push(w[2] * L, camLow(q.cam, w[0], w[1]) - (w[0] * l.x + w[1] * l.y) / k);
+      }
+      return out;
+    }
+    case "pcentre": {
+      const A = profileSide(ga), B = profileSide(gb);
+      if (!A || !B) return out;
+      const sa = m.align === "aligned" ? 1 : -1;
+      // Faces face each other (or the same way); a circular edge's axis only lies along the other's.
+      if (A.face && B.face) dirs(sub(A.n, scale(B.n, sa))); else dirs(cross(A.n, B.n));
+      offs(cross(sub(B.c, A.c), A.n));
+      out.push(dot(A.n, sub(B.c, A.c)) - s2 * (m.value ?? 0));
+      if (m.lockRot) {
+        if (A.e && B.e && A.p && B.p) {
+          const th = Math.atan2(dot(cross(A.e, B.e), A.n), dot(A.e, B.e)), per = Math.min(A.p, B.p);
+          out.push((th - per * Math.round(th / per)) * L);
+        } else if (tfa && tfb && m.t0) out.push(wrap(relTurn(m.t0, tfa, tfb, A.n)) * L);
+      }
+      return out;
+    }
+  }
+  return null;
+}
+
 /**
  * Residuals of one mate. `branch` holds a screw's turn with its turn count (unwrapped, rad) as the solver last
  * accepted it, so the residual is smooth within a step; without it the nearest turn count is taken, which jumps every
@@ -156,6 +364,10 @@ export function residuals(m: Mate, ga: Geo, gb: Geo, L: number, tfa?: Tf, tfb?: 
   // and the solver's damping, set from the steepest row, then swamped gentle motions such as a screw's turn (exam #75).
   const offs = (v: V3) => out.push(v[0], v[1], v[2]);
   const axisOff = (a: Geo & { k: "axis" }, p: V3) => len(cross(sub(p, a.p), a.d));
+  const mech = mechResiduals(m, ga, gb, L, tfa, tfb, gc, branch);
+  if (mech) return mech;
+  // Only the path mate takes a curve.
+  if (ga.k === "curve" || gb.k === "curve") return out;
   if (ga.k === "point" || gb.k === "point") return pointResiduals(m, ga, gb, L, tfa, tfb);
   // A circular edge against a plane: the circle lies in the plane (its axis along the normal, its centre on it).
   const circ = (pl: Geo & { k: "plane" }, ax: Geo & { k: "axis" }) => { const c = cross(pl.n, ax.d); out.push(c[0] * L, c[1] * L, c[2] * L); };
@@ -322,24 +534,35 @@ export interface SolveInput {
   dof?: boolean;
 }
 
-/** Solves the mates; on failure no transform changes. */
-export function solve(inp: SolveInput): SolveResult {
+/** A mate as the residuals see it: its geometry in part coordinates and the components holding each reference. */
+export interface LiveMate { m: Mate; ga: Geo; gb: Geo; ca: string; cb: string; gc?: Geo; cc?: string; gd?: Geo; cd?: string; ends?: [V3, V3] }
+
+/**
+ * The mates of a document (plus `inp.extra`) as residual rows of the component transforms: what the solver and the
+ * dynamics (src/motion/dynamics.ts) both differentiate. `branches` picks a screw's or rack's turn count nearest
+ * where the components are; keep one pick across the evaluations of a derivative so the residuals have no jump.
+ */
+export function mateSystem(inp: SolveInput): {
+  live: LiveMate[]; missing: string[]; L: number;
+  branches: (tfs: Record<string, Tf>) => Map<LiveMate, { u: number }>;
+  resOf: (l: LiveMate, t: Record<string, Tf>, br: Map<LiveMate, { u: number }>) => number[];
+  rows: (t: Record<string, Tf>, br: Map<LiveMate, { u: number }>) => number[];
+} {
   const { doc } = inp;
   const comps = doc.components.filter(c => !c.suppressed);
   const byId = new Map(comps.map(c => [c.id, c]));
   const L = Math.max(1, inp.size ?? 100);
   const all = [...(doc.mates ?? []), ...(inp.extra ?? [])].filter(m => !m.suppressed);
   const missing: string[] = [];
-  type Live = { m: Mate; ga: Geo; gb: Geo; ca: string; cb: string; gc?: Geo; cc?: string; gd?: Geo; cd?: string; ends?: [V3, V3] };
-  const live: Live[] = [];
+  const live: LiveMate[] = [];
   for (const m of all) {
     const ca = byId.get(m.a.comp), cb = byId.get(m.b.comp);
     const ga = ca && (m.type === "lock" ? ({ k: "plane", p: [0, 0, 0], n: [0, 0, 1] } as Geo) : inp.geo(ca.part, m.a.face));
     const gb = cb && (m.type === "lock" ? ({ k: "plane", p: [0, 0, 0], n: [0, 0, 1] } as Geo) : inp.geo(cb.part, m.b.face));
     if (!ca || !cb || !ga || !gb || (ca.id === cb.id && m.type !== "symmetric")) { missing.push(m.id); continue; }
-    const l: Live = { m, ga, gb, ca: ca.id, cb: cb.id };
+    const l: LiveMate = { m, ga, gb, ca: ca.id, cb: cb.id };
     // The third and fourth references (symmetry plane, width faces).
-    const need = m.type === "symmetric" || m.type === "width" || m.type === "slot" || m.type === "hinge";
+    const need = m.type === "symmetric" || m.type === "width" || m.type === "slot" || m.type === "hinge" || (m.type === "path" && !!m.c);
     if (need) {
       const cc = m.c && byId.get(m.c.comp), gc = cc && inp.geo(cc.part, m.c!.face);
       if (!cc || !gc) { missing.push(m.id); continue; }
@@ -354,6 +577,38 @@ export function solve(inp: SolveInput): SolveResult {
     }
     live.push(l);
   }
+  const branches = (tfs: Record<string, Tf>) => {
+    const out = new Map<LiveMate, { u: number }>();
+    for (const l of live) {
+      const m = l.m;
+      if (m.type === "rack") {
+        const mo = rackMotion(m, placeGeo(l.ga, tfs[l.ca]), placeGeo(l.gb, tfs[l.cb]), tfs[l.ca], tfs[l.cb]), k = (m.flip ? -1 : 1) * (m.ratio ?? 1);
+        if (mo && Math.abs(k) > 1e-12) out.set(l, { u: mo.turn + 2 * Math.PI * Math.round((-mo.travel / k - mo.turn) / (2 * Math.PI)) });
+        continue;
+      }
+      if (m.type !== "screw" || !m.t0 || l.ga.k !== "axis" || Math.abs(m.ratio ?? 1) < 1e-12) continue;
+      const { turn, travel } = screwMotion(m, placeGeo(l.ga, tfs[l.ca]), tfs[l.ca], tfs[l.cb]);
+      const sp = (m.flip ? -1 : 1) * (m.ratio ?? 1);
+      out.set(l, { u: turn + 2 * Math.PI * Math.round(((2 * Math.PI * travel) / sp - turn) / (2 * Math.PI)) });
+    }
+    return out;
+  };
+  const resOf = (l: LiveMate, t: Record<string, Tf>, br: Map<LiveMate, { u: number }>) => residuals(l.m, placeGeo(l.ga, t[l.ca]), placeGeo(l.gb, t[l.cb]), L, t[l.ca], t[l.cb], l.gc && placeGeo(l.gc, t[l.cc!]), l.gd && placeGeo(l.gd, t[l.cd!]), br.get(l), l.ends && [applyPoint(t[l.ca], l.ends[0]), applyPoint(t[l.ca], l.ends[1])]);
+  const rows = (t: Record<string, Tf>, br: Map<LiveMate, { u: number }>) => {
+    const r: number[] = [];
+    for (const l of live) r.push(...resOf(l, t, br));
+    return r;
+  };
+  return { live, missing, L, branches, resOf, rows };
+}
+
+/** Solves the mates; on failure no transform changes. */
+export function solve(inp: SolveInput): SolveResult {
+  const { doc } = inp;
+  const comps = doc.components.filter(c => !c.suppressed);
+  const byId = new Map(comps.map(c => [c.id, c]));
+  const sys = mateSystem(inp);
+  const { live, missing, L } = sys;
   const tf0: Record<string, Tf> = {};
   for (const c of doc.components) tf0[c.id] = (inp.start?.[c.id] ?? c.tf).slice();
   // Unknowns: floating components that some mate touches.
@@ -365,25 +620,10 @@ export function solve(inp: SolveInput): SolveResult {
   for (const id of Object.keys(tf0)) tfs[id] = tf0[id].slice();
   const centreOf = (id: string): V3 => applyPoint(tfs[id], inp.centre?.(byId.get(id)!.part) ?? [0, 0, 0]);
 
-  // A screw's turn count is picked (nearest) where the solve starts and after each accepted step, never inside a step,
-  // so the residual has no jump while a step and its line search are measured (exam #75).
-  const branches = new Map<Live, { u: number }>();
-  const pickBranches = () => {
-    for (const l of live) {
-      const m = l.m;
-      if (m.type !== "screw" || !m.t0 || l.ga.k !== "axis" || Math.abs(m.ratio ?? 1) < 1e-12) continue;
-      const { turn, travel } = screwMotion(m, placeGeo(l.ga, tfs[l.ca]), tfs[l.ca], tfs[l.cb]);
-      const sp = (m.flip ? -1 : 1) * (m.ratio ?? 1);
-      branches.set(l, { u: turn + 2 * Math.PI * Math.round(((2 * Math.PI * travel) / sp - turn) / (2 * Math.PI)) });
-    }
-  };
-  pickBranches();
-  const resOf = (l: Live, t: Record<string, Tf>) => residuals(l.m, placeGeo(l.ga, t[l.ca]), placeGeo(l.gb, t[l.cb]), L, t[l.ca], t[l.cb], l.gc && placeGeo(l.gc, t[l.cc!]), l.gd && placeGeo(l.gd, t[l.cd!]), branches.get(l), l.ends && [applyPoint(t[l.ca], l.ends[0]), applyPoint(t[l.ca], l.ends[1])]);
-  const R = (t: Record<string, Tf>) => {
-    const r: number[] = [];
-    for (const l of live) r.push(...resOf(l, t));
-    return r;
-  };
+  let branches = sys.branches(tfs);
+  const pickBranches = () => { branches = sys.branches(tfs); };
+  const resOf = (l: LiveMate, t: Record<string, Tf>) => sys.resOf(l, t, branches);
+  const R = (t: Record<string, Tf>) => sys.rows(t, branches);
   /** The transforms moved by a step x (translation, rotation vector × L about each centre). */
   const moved = (x: number[], base: Record<string, Tf>) => {
     const t: Record<string, Tf> = { ...base };
@@ -631,6 +871,18 @@ function rank(vs: number[][]): number {
 export function mateDefaults(type: MateType, ga: Geo, gb: Geo): Partial<Mate> {
   const da = dirOf(ga), db = dirOf(gb);
   const out: Partial<Mate> = {};
+  if (ga.k === "curve" || gb.k === "curve") return out;
+  if (type === "cam") {
+    // A flat follower faces the cam: flipped when its outward normal points away from it.
+    const pair = camOf(ga, gb);
+    if (pair && pair[1].k === "plane") { const c = camQuery(pair[0]), l = c.at(pair[1].p), w = c.dir(pair[1].n), m0 = camMiddle(c.cam); out.flip = w[0] * (m0[0] - l.x) + w[1] * (m0[1] - l.y) < 0 || undefined; }
+    return out;
+  }
+  if (type === "pcentre") { if (ga.k === "plane" && gb.k === "plane") out.align = "anti"; out.value = 0; return out; }
+  if (ga.k === "cam" || gb.k === "cam") return out;
+  // Rack and pinion: the pinion's radius; coupler: 1.
+  if (type === "rack") { const p = pinionFirst(ga, gb) ? ga : gb; out.ratio = p.k === "axis" && p.r > 0 ? Math.round(p.r * 1e4) / 1e4 : 10; return out; }
+  if (type === "coupler") { out.ratio = 1; return out; }
   if (ga.k === "point" || gb.k === "point") {
     const pt = (ga.k === "point" ? ga : gb) as Geo & { k: "point" }, o = ga.k === "point" ? gb : ga;
     if (type === "distance") {

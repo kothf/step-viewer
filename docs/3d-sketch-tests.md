@@ -28,7 +28,7 @@ Status: **1.762.0** = before this round, **now** = after it. ✓ works, ✗ miss
 | B7 | Spline: clicks add points to one spline, previewed through the pointer | same | ✓ / ✗ no preview | ✓ |
 | B8 | A line drawn close to X, Y or Z snaps onto it and gets Along X/Y/Z, with the axis shown by the pointer; Ctrl draws it as it is | yes (cursor shows X/Y/Z) | ✗ | ✓ |
 | B9 | A point on a 2D sketch point follows that sketch | same | ✓ | ✓ |
-| B10 | Coordinates typed in the point table move the point | yes (PropertyManager) | ✓ | ✓ |
+| B10 | Coordinates typed in the point table move the point | yes (Property panel) | ✓ | ✓ |
 | B11 | Dragging a point in the view moves it, the relations hold | yes | ✗ | ✓ |
 | B12 | Sketch fillet: a corner of two lines rounded with a radius (asked at once, R shown on the arc; the lines keep the sharp corner for dimensions); a sweep follows the arc | yes | ✗ | ✓ (1.764.0) |
 | B13 | Arc through 3 points: start, end, then a point it passes through (previewed through the pointer); the chain goes on from its end | yes (3 Point Arc) | ✗ | ✓ (1.776.0) |

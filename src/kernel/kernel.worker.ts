@@ -7,8 +7,8 @@
 import { cutList, isWeld, type WeldHost } from "../weldments/kernel";
 import { Kernel, exportTriangles, type ExportMesh, type PartProbe } from "./occ";
 import { memoOf } from "./memo";
-import { solidworksToStep } from "./solidworks";
-import { ParasolidReader } from "../sw/parasolid";
+import { sldToStep } from "./sldFiles";
+import { XtReader } from "../sld/xtReader";
 import { Modeller, type ModelMesh, type Named } from "./model";
 import { Assembler } from "./assembly";
 import { shapeBin } from "./drawing";
@@ -21,7 +21,7 @@ import { moveBodies } from "../tools/inertia";
 import { simGeometry, asmSimGeometry } from "./simgeo";
 import type { PartData } from "../topology";
 import type { PartDoc } from "../model/types";
-import parasolidWasm from "../sw/parasolid.wasm?url";
+import xtWasm from "../sld/xt.wasm?url";
 
 /** A part another worker evaluated for a parallel assembly build: BREP + face order + analysed mesh, or why it has no body. */
 export interface Prebuilt { brep?: string; order?: number[]; names?: string[]; data?: PartData; error?: string }
@@ -32,7 +32,7 @@ export type KernelRequest =
   | { id: number; type: "exact"; probes: (PartProbe | null)[] }
   | { id: number; type: "step"; which: number[] | null; names: string[]; colors: ([number, number, number] | null)[] }
   | { id: number; type: "board"; loops: number[][]; holes: [number, number, number][]; z0: number; thickness: number; name: string }
-  | { id: number; type: "solidworks"; files: { name: string; buffer: ArrayBuffer }[]; main: string }
+  | { id: number; type: "sld"; files: { name: string; buffer: ArrayBuffer }[]; main: string }
   /** Modelling: evaluate a part document and return its body (FRS 6.3). */
   | { id: number; type: "partBody"; doc: PartDoc }
   /** Sheet metal (FR-FT-120): the part's flat pattern state with the outline of every cut (`flatEdges`). */
@@ -69,12 +69,12 @@ export type KernelRequest =
    */
   | { id: number; type: "exportMesh"; of: "part" | "file" | "asm"; lin: number; ang: number; which?: number[]; doc?: AsmDoc };
 
-let parasolid: Promise<ParasolidReader> | null = null;
-/** The Parasolid reader (600 kB of WASM), loaded at the first SLDPRT/SLDASM file. */
-function parasolidReader() {
-  parasolid ??= fetch(parasolidWasm).then(r => r.arrayBuffer()).then(b => ParasolidReader.create(b));
-  parasolid.catch(() => { parasolid = null; });
-  return parasolid;
+let xt: Promise<XtReader> | null = null;
+/** The X_T reader (600 kB of WASM), loaded at the first SLDPRT/SLDASM file. */
+function xtReader() {
+  xt ??= fetch(xtWasm).then(r => r.arrayBuffer()).then(b => XtReader.create(b));
+  xt.catch(() => { xt = null; });
+  return xt;
 }
 
 let kernel: Kernel | null = null;
@@ -137,10 +137,10 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
       const bytes = kernel.writeStep(r.which, r.names, r.colors);
       const copy = bytes.slice();
       post({ id: r.id, ok: true, bytes: copy }, [copy.buffer]);
-    } else if (r.type === "solidworks") {
-      const reader = await parasolidReader();
+    } else if (r.type === "sld") {
+      const reader = await xtReader();
       const k = kernel;
-      const { bytes, report } = await solidworksToStep(k.module, reader, r.files.map(f => ({ name: f.name, bytes: new Uint8Array(f.buffer) })), r.main, doc => k.stepOfDoc(doc));
+      const { bytes, report } = await sldToStep(k.module, reader, r.files.map(f => ({ name: f.name, bytes: new Uint8Array(f.buffer) })), r.main, doc => k.stepOfDoc(doc));
       const preview = report.preview?.slice() ?? null;
       const transfer: Transferable[] = [];
       if (bytes) transfer.push(bytes.buffer);

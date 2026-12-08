@@ -79,7 +79,14 @@ export type MateType = "coincident" | "parallel" | "perpendicular" | "tangent" |
   | "limitdist" | "limitangle" | "symmetric" | "width"
   /** Mechanical (FR-MATE-005): hinge = concentric a/b + coincident c/d; slot = pin axis b centred between slot faces a and c;
    * gear = rotations about axes a and b coupled by `ratio`; screw = concentric a/b and `ratio` mm of travel per turn. */
-  | "hinge" | "slot" | "gear" | "screw";
+  | "hinge" | "slot" | "gear" | "screw"
+  /** Mechanical (FR-MMT-001…004): rack = a pinion's turn moves the rack along its edge by `ratio` (pitch radius) per
+   * radian; coupler = b's travel along its direction is `ratio` × a's; ujoint = a Cardan joint between shafts a and b;
+   * path = a point stays on a path (a chain of model edges, `@p:` reference).
+   * Mechanical (FR-MMT-005/006): cam = a follower (point, roller, straight edge or flat face) stays on the cam (a
+   * cylinder, or an extruded profile, `@c:` reference); pcentre = b's outline centre on a's (flat faces with a circle,
+   * rectangle or regular polygon outline, or circular edges), at `value` mm along a's normal; `lockRot` lines up their edges. */
+  | "rack" | "coupler" | "ujoint" | "path" | "cam" | "pcentre";
 
 export interface Mate {
   id: string;
@@ -96,14 +103,16 @@ export interface Mate {
   suppressed?: boolean;
   /** Lock: b's transform relative to a's when the mate was made. */
   rel?: Tf;
-  /** Symmetric: the symmetry plane; width: the second width face. */
+  /** Symmetric: the symmetry plane; width: the second width face; path: an axis of the point's component kept along the path (Follow path). */
   c?: MateRef;
   /** Width: the second tab face (none when the tab is a cylinder). */
   d?: MateRef;
   /** Limit distance (mm) or angle (rad) range. */
   min?: number;
   max?: number;
-  /** Gear: turns of b per turn of a; screw: travel per turn (mm). */
+  /** Path: where the point sits, Distance (`value` mm) or Percent (`value` 0..100) along the path; absent = free. */
+  pathMode?: "dist" | "pct";
+  /** Gear: turns of b per turn of a; screw: travel per turn (mm); rack: pitch radius (mm); coupler: b's travel per mm of a's. */
   ratio?: number;
   /** Gear, screw and a concentric with `lockRot`: a's and b's transforms when the mate was made (their motion is measured from there). */
   t0?: [Tf, Tf];

@@ -9,7 +9,7 @@ test("a title's trailing key in brackets becomes the shortcut", () => {
   assert.deepEqual(splitTip("Undo: Add Extrude1 (Ctrl+Z)"), { text: "Undo: Add Extrude1", key: "Ctrl+Z" });
   assert.deepEqual(splitTip("Select and drag (Esc)"), { text: "Select and drag", key: "Esc" });
   // Brackets that are not a key stay in the text.
-  assert.deepEqual(splitTip("Hole wizard (ISO sizes)"), { text: "Hole wizard (ISO sizes)", key: null });
+  assert.deepEqual(splitTip("hole command (ISO sizes)"), { text: "hole command (ISO sizes)", key: null });
 });
 
 test("the description is left out when it only repeats the label", () => {

@@ -1,0 +1,274 @@
+# MöbiusCAD Scripting: Functional Requirements Specification
+
+| | |
+| --- | --- |
+| Document | FRS-MCAD-SCRIPT, Functional Requirements Specification for the JavaScript scripting API, macros and plugins |
+| Version | 0.1 |
+| Date | 2026-12-08 |
+| Owner | Andrey Dumchin |
+| Product baseline | MöbiusCAD 1.880.0 (parametric parts, assemblies, drawings, PCB view, structural, thermal and flow analysis, desktop app) |
+| Status | SC1 in work. Later phases are built slice by slice, one release each. |
+
+---
+
+## 1. Introduction
+
+### 1.1 Purpose
+
+Engineers repeat work: the same flange in ten sizes, a plate with a hole pattern read from a table, a check that every fillet is at least 1 mm. Every serious CAD app answers that with a macro language or a feature scripting language, and a community of shared scripts grows around it. This document specifies MöbiusCAD's answer: a small JavaScript API over the part document, a place in the app to write, run, record and keep scripts, and a plugin format to share them.
+
+### 1.2 Scope
+
+In scope: the API (parts first, then assemblies and drawings), the sandbox scripts run in, the Macros window, macro recording, plugins (commands on the command bar), documentation and examples.
+
+Out of scope: scripts that click the user interface (UI automation), scripts that reach the network or the user's files without a file picker, native code plugins, and a store or marketplace for plugins (plugins are files people share as they like).
+
+### 1.3 Terms
+
+| Term | Meaning |
+| --- | --- |
+| Script | JavaScript code run against the API. Top-level `await` is allowed. |
+| Macro | A script saved in the app under a name (Macros window). |
+| Recording | A macro written by the app from what the user does in the part. |
+| Plugin | A file holding one or more scripts, each shown as a command with its own button, label and parameters. |
+| Working copy | The copy of the document a script changes. It replaces the document only when the script ends without an error. |
+
+### 1.4 Design rules
+
+1. **The document is the API.** A part is plain JSON (src/model/types.ts); scripts change it through builders that write exactly what the UI writes. Anything a script makes, the user can open, edit, roll back and save like hand-made work.
+2. **One script run is one undo step**, named "Macro: <name>". An error, a stop or a time-out changes nothing.
+3. **Safe by default.** Scripts run in their own worker with no page, no network and no storage. A script reaches the outside only through the API.
+4. **Same names as the UI.** Methods are named after the commands (sketch, extrude, cut, revolve, fillet, chamfer, plane); values are in the document's units of millimetres and degrees (the document stores radians; the API turns degrees for the user).
+5. **Readable references.** Faces and edges are named by what made them (the top of Extrude1, the side made by line L3), never by index, so a script keeps working when sizes change.
+
+---
+
+## 2. Baseline
+
+| What exists | Where | What scripting uses it for |
+| --- | --- | --- |
+| Part document, JSON, undo by snapshots | src/model/types.ts, src/model/doc.ts `DocStore.change` | The working copy, one undo step |
+| Persistent face names `<feature>:end`, `:start`, `:side:<sketch entity>` | src/kernel/model.ts | Faces and edges by name |
+| Global variables and expressions | src/model/params.ts `evalVars`, `refreshExprs` | `setVar`, values typed as expressions |
+| Kernel worker rebuild | src/model/kernelClient.ts `ModelKernel.rebuild` | `build()`: volume, faces, edges, feature errors |
+| Command bar, File menu, Settings | src/commandBar.ts, src/fileMenu.ts | Where macros and plugin commands live |
+
+---
+
+## 3. Phases and release plan
+
+| Phase | Content | Done when |
+| --- | --- | --- |
+| SC1 | Part API (read, variables, sketches, extrude, cut, revolve, fillet, chamfer, plane, generic add/edit/remove/suppress, build and measure), sandbox, Macros window with editor, console, examples, import/export | AT-SC1-1..12 pass |
+| SC2 | Macro recording, `mc.selection()`, Run on the selection, macro buttons on the quick bar | AT-SC2-1..6 pass |
+| SC3 | Plugins: file format, install with a trust prompt, commands on a Macros tab of the command bar, parameter dialogs, enable/disable/uninstall | AT-SC3-1..7 pass (done in 1.892.0) |
+| SC4a | Assemblies: `mc.asm`, `mc.newAsm`, parts made inside the assembly, insert, move, fix, mate, pattern, remove, suppress, BOM | AT-SC4-1..4 pass (done in 1.895.0) |
+| SC4b | Drawings: `mc.drawing()` with standard views and a sheet format, export PDF/DXF | AT-SC4-5..6 pass (done in 1.895.0) |
+| SC4c | Run a macro on many files (desktop app: a folder) with a summary | AT-SC4-7..8 pass (done in 1.900.0) |
+| SC5 | API reference in Help, TypeScript declarations and completion in the editor, examples library of 12+ scripts | AT-SC5-1..4 pass |
+
+Limits named up front:
+
+- Scripts see names and measures of the geometry (faces, edges, volume, area, mass, box), not the kernel's B-rep objects.
+- A script runs against one document at a time in SC1 to SC3.
+- The editor is a plain code field with line numbers in SC1; completion comes in SC5.
+- Time limit 60 s per run by default (Settings can raise it to 10 min); memory is the browser's own limit for a worker.
+
+---
+
+## 4. Functional requirements: the API (SC1)
+
+### 4.1 Entry points
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-001 | A script sees one global `mc`. `mc.part` is the working copy of the open part. With no part open, `mc.part` is null and `mc.newPart(name?)` starts one (opened in a new tab when the script ends). |
+| FR-SC-002 | `mc.log(...values)` and `console.log/warn/error` write to the Macros console, numbers rounded to the document's decimals plus 3. At most 2,000 lines per run are kept; more are counted. |
+| FR-SC-003 | `mc.version` is the app version; `mc.units` is the part's length unit. |
+
+### 4.2 Reading the part
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-010 | `part.name`, `part.features()` = `{ id, name, type, suppressed }` in tree order, `part.feature(nameOrId)` = a handle or an error naming the feature that was not found. |
+| FR-SC-011 | `part.vars()` = global variables `{ name, expr, value }`; `part.setVar(name, expr)` adds or changes one ("20 mm", "W / 2", "30 deg"); `part.dim("D1@Sketch1")` reads a sketch dimension and `part.setDim(name, value)` changes it. |
+| FR-SC-012 | `part.json()` returns a deep copy of the document, for scripts that read anything the API does not wrap. |
+
+### 4.3 Making features
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-020 | `part.sketch(plane, name?)` → a sketch handle. `plane` = "XY" / "XZ" / "YZ", a face handle (`ex.face("top")`), or a plane feature. |
+| FR-SC-021 | Sketch builders: `point(x, y)`, `line(x1, y1, x2, y2)`, `polyline(points, closed?)`, `rect(cx, cy, w, h)`, `circle(cx, cy, r)`, `arc(cx, cy, r, from°, to°)`, `polygon(cx, cy, r, sides, rotation°?)`, `slot(x1, y1, x2, y2, width)`. Each returns the made entity ids, so later features can name faces by them. Lines share their end points, so closed shapes are profiles. |
+| FR-SC-022 | Feature builders write the same JSON as the commands: `extrude(sketch, depth | { depth, end: "blind" \| "through" \| "mid", flip, merge })`, `cut(sketch, depth | { … })`, `revolve(sketch, { axis: "X" \| "Y" \| line, angle° })`, `fillet(edges, r)`, `chamfer(edges, d)`, `plane({ base, offset })`. A number may be a string with a unit or an expression of variables. |
+| FR-SC-023 | References: `ex.face("top" \| "bottom" \| entity)` names a face; `ex.edges("sides" \| "top" \| "bottom")` = the edges between neighbouring side faces, or between the side faces and the end face; `part.edge(faceA, faceB)` = one edge. |
+| FR-SC-024 | `part.add(featureJson, { before })` adds any feature type the app knows (checked against `FEATURE_TYPES`); it keeps the feature's id and name when they are free in the part, else gives new ones and rewrites later references to the old id in `add` and `edit` calls of the same run; `before` = the feature to put it in front of. `part.edit(name, patch)` merges values (numbers in a patch may be plain: `{ depth: 30 }`; `null` deletes a key; a value object replaces the old one whole); `part.remove(name)`, `part.suppress(name, on)`, `part.rollTo(name \| null)`, `part.setVar(name, value)`, `part.removeVar(name)`. |
+| FR-SC-025 | Every builder returns a handle `{ id, name, type }`; names follow the UI (Extrude1, Sketch2). |
+
+### 4.4 Building and measuring
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-030 | `await part.build()` builds the working copy in the geometry kernel and returns `{ ok, errors: [{ feature, message }], volume, area, mass, com, box, bodies, faces: [{ name, kind, area, normal?, radius? }], edges: [{ faces, kind, length, radius? }] }`, mm and kg. |
+| FR-SC-031 | `part.build()` of an unchanged working copy returns the last result without asking the kernel again. |
+| FR-SC-032 | When the script ends, the part is rebuilt as usual; a feature that fails shows in the tree as if made by hand. The run's console says how many features failed. |
+
+---
+
+## 5. Functional requirements: sandbox and safety (SC1)
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-040 | A script runs in a dedicated Web Worker started for the run and ended after it. |
+| FR-SC-041 | Before the script runs, the worker removes `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `importScripts`, `indexedDB`, `caches`, `BroadcastChannel`, `Worker`, `SharedWorker`, `navigator.storage`, `navigator.sendBeacon` and its own `postMessage`/`onmessage`; they are undefined in a macro. Code made from text (`eval`, `Function`, string timers) is refused, and so is the word `import` (a macro cannot load other code: whatever it needs goes into the macro). |
+| FR-SC-042 | A run stops after its time limit (60 s of the macro's own time; the clock stops while the kernel builds for it), on Stop, or on Esc in the Macros window: the worker is ended and the document is unchanged. |
+| FR-SC-043 | An error shows its message and the line in the script, and the line is marked in the editor. |
+| FR-SC-044 | The working copy replaces the document only after the script ends without an error, as one undo step "Macro: <name>". A script that changes nothing adds no step. |
+| FR-SC-045 | The document is checked before it is taken: every feature type known, ids unique, sketches referenced by features exist. A check that fails is reported like an error and nothing changes. |
+
+---
+
+## 6. Functional requirements: the Macros window (SC1)
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-050 | File ▸ Macros… opens the Macros window (also from the desktop app's File menu). It is a dialog with a list of saved macros on the left and the editor on the right. |
+| FR-SC-051 | The list: name; a click opens the macro; New, Duplicate, Delete (undo by a toast for 10 s), Import… (.js), Export. Macros are kept in the app (localStorage `mc:macros`), across sessions. |
+| FR-SC-052 | The editor: name field, code field with line numbers, monospace, Tab inserts two spaces, Ctrl+Enter runs. Changes are kept as typed. |
+| FR-SC-053 | Run (Ctrl+Enter) and Stop; while running the status says "Running… n s" and the console fills; at the end the console says what changed ("3 features added") or the error. |
+| FR-SC-054 | Examples ▾ inserts a ready example as a new macro: plate with holes, flange from variables, fillet all vertical edges, size table (volume for several widths), list features. |
+| FR-SC-055 | Run is disabled with a reason when no part is open and the macro does not call `mc.newPart`. |
+| FR-SC-056 | Every string is in English and Russian; keyboard: Tab order, Esc closes (stops a run first), focus returns to the File button. |
+
+---
+
+## 7. Functional requirements: recording (SC2)
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-060 | Record in the Macros window starts recording the open part; the status bar shows "Recording macro" with a Stop button. |
+| FR-SC-061 | Stop compares the part with the part as it was at Record and writes the difference as API lines: variables as `setVar`/`removeVar`; removed features as `remove` (last first); changed values as `edit(name, patch)`; suppression of a feature (not one suppressed because its parent is) as `suppress`; new features whole as `add(json, { before })`, so their ids, and the face names that use them, stay the same on replay; the roll back position as `rollTo`. Other changes of the document (material, appearances) are listed as not recorded. The macro runs on the open part, or makes a new one when none is open. |
+| FR-SC-062 | Stop saves the recording as a new macro "Recording n" and opens it. |
+| FR-SC-063 | A recorded macro run on an empty part gives the same features and the same volume as the recording. |
+| FR-SC-064 | `mc.selection()` gives `{ faces: [{ face }], edges: [{ faces: [a, b] }] }`: the faces and edges picked in the view (persistent names) at the moment the run started; empty when nothing is picked or a command is open. |
+| FR-SC-065 | A macro can be pinned to the quick bar ("On the quick bar" in the Macros window); its button runs it without the window, and the outcome is a toast (an error toast has Show, which opens the macro). The buttons are off while a command is open. |
+
+---
+
+## 8. Functional requirements: plugins (SC3)
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-070 | A plugin is a `.mcadplugin` file: JSON `{ format: "mobiuscad-plugin", version: 1, name, release?, author?, description?, commands: [{ id, label, icon?, params?, script }] }`, at most 2 MB, 40 commands and 20 params per command; unknown keys are dropped. |
+| FR-SC-071 | Installing (File ▸ Plugins… ▸ Install plugin…, opening the file, or dropping it on the window) shows what it is and its commands, and that it runs in the macro sandbox. Nothing is installed until the user agrees. |
+| FR-SC-072 | Installed plugins add a Macros tab on the command bar (parts) with one button per command and a Plugins… button; the buttons are off with the reason while the open document cannot take a macro. |
+| FR-SC-073 | `params`: number / length / angle / choice / check fields; a command with params opens a small panel with ✓/✕ before it runs; values reach the script as `mc.params` (frozen; lengths in mm, angles in degrees). A value outside min/max is refused under its field; the last values are offered next time. |
+| FR-SC-074 | Plugins can be turned off, updated (same name, newer `release`; an older one asks before replacing) and removed, with Undo in the Plugins window. |
+| FR-SC-075 | A macro can be exported as a one-command plugin. |
+
+---
+
+## 9. Functional requirements: assemblies, drawings, batch (SC4)
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-080 | `mc.asm` is the working copy of the open assembly (null when a part or nothing is open); `mc.newAsm(name?)` starts one (opened in a new tab when the run ends). With an assembly open, `mc.part` is null and `mc.newPart` refuses: parts are made inside it. |
+| FR-SC-081 | Parts of an assembly: `asm.parts()` = `{ key, name, uses }`; `asm.newPart(name)` adds an empty embedded part and returns the same part handle as `mc.part` (sketch, extrude, …, `build()`); `asm.part(nameOrKey)` = the handle of a part already in the assembly (a change reaches every instance). |
+| FR-SC-082 | `asm.components()` = `{ id, name, part, fixed, suppressed, at: [x, y, z] mm }`; `asm.insert(part, { at, rotate: [rx, ry, rz] deg about X, then Y, then Z, fixed, name })` → a component handle; the first component is fixed, as in the app. `asm.move(comp, { at, rotate })`, `asm.fix(comp, on)`, `asm.suppress(comp, on)`, `asm.remove(comp)` (its mates and pattern seeds go too). |
+| FR-SC-083 | `asm.mate(type, a, b, value | { value, flip, align, name })`: `a`, `b` = `comp.ref(face)` where `face` is a face handle (`ex.face("top")`) or a face name; types coincident, parallel, perpendicular, tangent, concentric, distance (mm), angle (deg), lock. Mates are solved when the assembly is shown after the run, as when they are added by hand. |
+| FR-SC-084 | `asm.pattern(seeds, { kind: "linear" \| "circular", dir: comp.ref(face), count, spacing (mm, or deg for circular), equal, flip })`. |
+| FR-SC-085 | `asm.bom()` = `{ item, name, qty }` rows, one per part, in the order the parts are first used, counting pattern instances, without suppressed components. |
+| FR-SC-086 | `mc.drawing(options?)` (SC4b): a new drawing of the open part or assembly, or of one made in the run, with the standard three views on a sheet format; `exportPdf(name?)` / `exportDxf(name?)` save it. Options: `of` part/asm, `size` A4…A0 / ANSI A…E, `format` iso/ansi/gost, `projection` first/third, `views` standard/none, title block text `title`, `number`, `material`, `author`, and the drawing's `name`. One drawing per run; the sandbox records the request and the page makes the drawing after applying the run, so a drawing cannot be undone with the part. A run with a drawing open is refused (the drawing must be closed first). |
+| FR-SC-087 | Run on many files (SC4c): pick files (desktop: a folder); each part or assembly is opened, the macro runs, the file is saved; a summary lists the files that failed and why. |
+
+Limits of SC4a, named up front:
+
+- A script cannot read where the solver put components: mates are solved after the run, when the assembly shows. `asm.components()` gives the positions as written.
+- Mate references are faces only (no edges, vertices or origin); advanced and mechanical mates go through `asm.json()` and the Mate panel.
+- Parts made in an assembly are embedded; inserting files from the disk is not possible from the sandbox (no file access).
+
+## 10. Documentation (SC5)
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-090 | docs/scripting-api.md: every method with an example; a Help topic "Macros and scripting". |
+| FR-SC-091 | A TypeScript declaration file of the API drives completion and hover help in the editor. |
+| FR-SC-092 | At least 12 examples covering every builder. |
+
+---
+
+## 11. Non-functional requirements
+
+| ID | Requirement |
+| --- | --- |
+| NFR-SC-001 | Starting a run takes under 300 ms before the first line of the script runs. |
+| NFR-SC-002 | The API code without the kernel loads only when the Macros window opens (its own chunk). |
+| NFR-SC-003 | Documents made by scripts are ordinary documents: they open in older versions that know the feature types used. |
+| NFR-SC-004 | The API is versioned (`mc.apiVersion`, 1); later versions keep version 1 scripts working. |
+
+---
+
+## 12. Verification and acceptance
+
+Reference cases and pass numbers are set before coding. Volumes are compared with the kernel's to 1e-6 relative.
+
+### 12.1 SC1
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC1-1 | Plate: sketch XY rect 100 × 60, extrude 20, sketch on its top with four Ø8 circles at (±40, ±20), cut through | `build().volume` = 120,000 − 4·π·16·20 = 115,978.76 mm³; 4 features |
+| AT-SC1-2 | Box 50 × 50 × 50, fillet the four vertical edges r 5 | volume = 125,000 − 4·(25 − 25π/4)·50 = 123,926.99 mm³ |
+| AT-SC1-3 | `setVar("W", "80 mm")`, rect width `"W"`; then `setVar("W", "120")` and build | volumes 80·60·20 = 96,000 and 144,000 mm³ |
+| AT-SC1-4 | Revolve a 10 × 40 rectangle at x 20..30 about Y by 360° | volume = π·(30² − 20²)·40 = 62,831.85 mm³ |
+| AT-SC1-5 | Size table: loop W = 40..100 step 20, build each, log the volumes | four lines, each W·60·20 |
+| AT-SC1-6 | Sandbox: `fetch`, `XMLHttpRequest`, `importScripts`, `indexedDB`, `localStorage`, `document`, `postMessage` | each throws or is undefined; document unchanged |
+| AT-SC1-7 | `while (true) {}` | stopped by the time limit (set to 2 s in the test) within 2.5 s; document unchanged; app responsive |
+| AT-SC1-8 | `throw` on line 3 after adding a feature | console shows the message and "line 3"; document unchanged; no undo step |
+| AT-SC1-9 | Successful run | exactly one undo step "Macro: <name>"; Undo restores the document |
+| AT-SC1-10 | `part.add({ type: "nosuch" })`, `part.edit("Nope", {})` | clear errors naming the type / feature |
+| AT-SC1-11 | Macros window: new, rename, run, delete and undo, export and import the same macro, reopen the app | macro kept; text identical after export and import |
+| AT-SC1-12 | Russian UI: the window has no English left; axe-core finds no serious issue | 0 English strings, 0 serious/critical |
+
+### 12.2 SC2 to SC5
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC2-1 | Record: sketch rect, extrude, fillet by hand; run the recording on a new part | same feature types and volume to 1e-6 |
+| AT-SC2-2 | Record an edit of a depth | one `part.edit` line |
+| AT-SC2-3 | Record a suppress and a delete | `suppress` and `remove` lines |
+| AT-SC2-4 | `mc.selection()` with two faces picked | their names |
+| AT-SC2-5 | Pin a macro, click its quick bar button | it runs |
+| AT-SC2-6 | Recording with nothing done | no macro is saved; the status says so |
+| AT-SC3-1..7 | Install, trust prompt, Macros tab, params panel, off/on, update, remove | each as written in section 8 |
+| AT-SC4-1 | `mc.newAsm("Pin joint")`; part Plate = rect 100 × 60 extruded 20 with a Ø8 hole at the middle cut through; part Pin = circle r 4 extruded 30; insert Plate (fixed) and Pin at (200, 0, 0); concentric pin side ↔ hole side, coincident pin bottom ↔ plate top | after the run the assembly shows; the Pin's origin at (0, 0, 20) ± 1e-3 mm; no mate reported off |
+| AT-SC4-2 | AT-SC4-1 plus a linear pattern of the Pin, 3 instances, 30 mm along the Plate's side face normal | `asm.bom()` = [{1, Plate, 1}, {2, Pin, 3}]; 4 components shown |
+| AT-SC4-3 | On an open assembly: `asm.move` a free component by (10, 0, 0); `asm.remove` one with a mate | one undo step; the mate is gone |
+| AT-SC4-4 | `mc.newPart` with an assembly open; a mate to a face name that the part does not have; an unknown mate type | errors naming what to use; the assembly is unchanged |
+| AT-SC4-5..6 | Drawing with three views of the AT-SC1-1 plate, exported to PDF and DXF | 3 views; the PDF opens with one page, the DXF passes ezdxf's audit |
+| AT-SC4-7..8 | Batch on 3 part files, one of which makes the macro throw | 2 saved with the change; the summary names the third and its error |
+| AT-SC5-1..4 | Every documented example runs and its stated result is met; completion offers `part.extrude` | as written |
+
+Hands-on tests: tests/human/macros.mjs (SC1), macros2.mjs (SC2), plugins.mjs (SC3), every action a real click or key on the packaged app.
+
+---
+
+## 13. Data model
+
+```ts
+interface Macro { id: string; name: string; code: string; at: number }   // localStorage mc:macros
+interface PluginFile { format: "mobiuscad-plugin"; version: 1; name: string; release?: string; author?: string; description?: string;
+  commands: { id: string; label: string; icon?: string; params?: PluginParam[]; script: string }[] }
+interface PluginParam { id: string; label: string; kind: "number" | "length" | "angle" | "choice" | "check";
+  default?: number | string | boolean; min?: number; max?: number; options?: string[] }
+// localStorage mc:plugins = { file: PluginFile; off?: true; at: number }[]; mc:plgParams:<plugin>/<command> = last values
+```
+
+Nothing is added to the part document: scripts write ordinary features.
+
+## 14. Risks
+
+| Risk | Answer |
+| --- | --- |
+| A plugin from a stranger does harm | Sandbox with no network and no storage; it can only change the open document, and that is one undo step. |
+| API changes break shared scripts | `apiVersion`; builders write the documented JSON; tests run every example. |
+| Face names change between versions | They are already part of the file contract (CLAUDE.md conventions): scripts use the same names features use. |

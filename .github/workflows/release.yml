@@ -6,8 +6,9 @@ name: Release
 #   - a GitHub release with step-viewer-<version>.tar.gz + .sha256
 #     (consumed by aerocat.tech, pinned by version and checksum)
 #   - the same build to GitHub Pages
-#   - the Linux desktop app as mobiuscad_<version>_amd64.deb on the same release (desktop.yml),
-#     which kothf/apt picks up from the latest release and publishes in its APT repository
+#   - the desktop app on the same release (desktop.yml): mobiuscad_<version>_amd64.deb, which kothf/apt
+#     picks up from the latest release and publishes in its APT repository,
+#     MobiusCAD_<version>_x64-setup.exe (Windows) and MobiusCAD_<version>_universal.dmg (macOS)
 on:
   push:
     tags: ['v*.*.*']
@@ -210,26 +211,30 @@ jobs:
     with:
       version: ${{ needs.check.outputs.tag }}
 
-  # A failed desktop build leaves the release without its .deb (the web release is already out);
-  # kothf/apt then keeps the previous package.
+  # Attaches every desktop package that built (.deb, Windows installer, macOS disk image); one that
+  # failed is left out (the web release is already out) and kothf/apt keeps the previous .deb.
   desktop-upload:
     needs: [check, release, desktop]
-    if: ${{ !cancelled() && needs.release.result == 'success' && needs.desktop.result == 'success' }}
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: deb
+          pattern: desktop-*
+          merge-multiple: true
           path: out
 
-      - name: Attach the .deb to the release
+      - name: Attach the packages to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
         run: |
           ls -l out
-          gh release upload "$TAG" out/*.deb --repo "$GITHUB_REPOSITORY" --clobber
+          shopt -s nullglob
+          files=(out/*.deb out/*.exe out/*.dmg)
+          if [ ${#files[@]} = 0 ]; then echo "::error::no desktop package built"; exit 1; fi
+          gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
   pages:
     needs: release

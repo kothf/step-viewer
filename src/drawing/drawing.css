@@ -132,7 +132,7 @@ circle.drw-edge { fill: none; }
 .drw-fs { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px 6px; margin: 8px 0 0; }
 .drw-fs legend { font-size: 12px; padding: 0 4px; }
 .drw-exlist { max-height: 160px; overflow-y: auto; }
-/* Side panel (FeatureManager + PropertyManager): the palette folds away; the properties get a title row and fold by group. */
+/* Side panel (Feature tree + property panel): the palette folds away; the properties get a title row and fold by group. */
 .drw-ptabs-row { display: flex; align-items: flex-end; border-bottom: 1px solid var(--line); }
 .drw-palfold { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: 0 6px 3px 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .drw-palfold:hover { background: var(--panel-2); color: var(--text); }

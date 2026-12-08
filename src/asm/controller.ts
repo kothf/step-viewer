@@ -27,8 +27,10 @@ import { activateConfig, addConfig, deleteConfig, partUsed } from "./configs";
 import { activate as activatePartConfig } from "../model/configs";
 import { refreshExprs } from "../model/params";
 import { ctxEdgeRefs, ctxRefs, findCtxEdge, moveEdgeGeo, syncCtx, type CtxComp, type CtxEdgeSeen, type PartContext } from "../model/context";
-import { partRefs, refKind, edgeRef, vertexRef, originOf, ORIGIN_REFS, type OriginRef } from "./refGeo";
-import { dirOf, mateDefaults, typesFor, placeGeo, solve, type Geo, type SolveResult } from "./solver";
+import { partRefs, refKind, edgeRef, vertexRef, originOf, pathGeo, pathRefOf, ORIGIN_REFS, type OriginRef } from "./refGeo";
+import { camOff, dirOf, mateDefaults, mechFits, typesFor, placeGeo, solve, type Geo, type SolveResult } from "./solver";
+import { pathNearestWorld } from "./pathCurve";
+import { camLoop, camRefOf, camGeoOf } from "./camProfile";
 import { folderPath, hashBytes, planLinks, type LinkFile } from "./links";
 import { fileIn, fsaDir, hasRefs, resolveRefs, findMoved, writeRefs, type RefBase, type ResolveResult } from "./refs";
 import { asmFolder, folderAccess, foldersOk, pickFolder, rememberAsmFolder } from "./folders";
@@ -47,7 +49,7 @@ import { applySolved, autoExplode, expandPatterns, explodeAt, explodeOffsets, fl
 import { STOPPED, type AsmFeatureStatus } from "../model/kernelClient";
 import type { AsmComponentStatus, AsmDoc, AsmFeature, CompPattern, Component, ExplodeStep, ExplodeView, Mate, MateRef, MateType, Tf } from "./types";
 import type { BodyProps, PartDoc, PlaneRef, V3 } from "../model/types";
-import { bodyMasses, type MassBody, type OwnBody } from "../tools/inertia";
+import { bodyMasses, combine, rotateSym, type MassBody, type OwnBody } from "../tools/inertia";
 import type { PartData, TreeNode } from "../topology";
 import type { Viewer } from "../viewer/Viewer";
 
@@ -94,22 +96,22 @@ const FOREIGN = /\.(step|stp|iges|igs|brep)$/i;
 const MATE_TYPES: MateType[] = ["coincident", "parallel", "perpendicular", "tangent", "concentric", "lock", "distance", "angle"];
 const STD_PLANE_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
 const ADV_TYPES: MateType[] = ["symmetric", "width", "limitdist", "limitangle"];
-const MECH_TYPES: MateType[] = ["hinge", "slot", "gear", "screw"];
-const MATE_ICON: Record<MateType, string> = { coincident: "⊼", parallel: "∥", perpendicular: "⊥", tangent: "◠", concentric: "◎", lock: "🔒", distance: "↔", angle: "∠", symmetric: "⧓", width: "⇹", limitdist: "⟷", limitangle: "⦣", hinge: "⌒", slot: "⊂", gear: "⚙", screw: "⫰" };
-/** The advanced mate types that fit two references (FR-MATE-004). */
-const mechFits = (a: Geo["k"], b: Geo["k"]): MateType[] => (a === "point" || b === "point" ? [] : a === "axis" && b === "axis" ? ["hinge", "gear", "screw"] : a === "plane" && b === "axis" ? ["slot"] : []);
+const MECH_TYPES: MateType[] = ["hinge", "slot", "gear", "screw", "rack", "coupler", "ujoint", "path", "cam", "pcentre"];
+const MATE_ICON: Record<MateType, string> = { coincident: "⊼", parallel: "∥", perpendicular: "⊥", tangent: "◠", concentric: "◎", lock: "🔒", distance: "↔", angle: "∠", symmetric: "⧓", width: "⇹", limitdist: "⟷", limitangle: "⦣", hinge: "⌒", slot: "⊂", gear: "⚙", screw: "⫰", rack: "⚟", coupler: "⇉", ujoint: "✣", path: "⤳", cam: "◔", pcentre: "⊡" };
 /** Mates that take a third (and fourth) reference after the first two. */
 /** Names of a component's origin references in the mate panel. */
 const ORIGIN_LABEL: Record<OriginRef, string> = { XY: "Origin plane XY", YZ: "Origin plane YZ", ZX: "Origin plane ZX", X: "Origin axis X", Y: "Origin axis Y", Z: "Origin axis Z", O: "Origin point" };
 const MORE_REFS: ReadonlySet<MateType> = new Set(["symmetric", "width", "hinge", "slot"]);
 const advFits = (a: Geo["k"], b: Geo["k"]): MateType[] => a === "point" || b === "point" ? [] : [...(a === b ? ["symmetric" as const] : []), ...(a === "plane" ? ["width" as const] : []), "limitdist", ...(a === b ? ["limitangle" as const] : [])];
 /** The mate being made or edited in the Mate panel. */
-interface MateDraft { edit?: string; a?: MateRef; b?: MateRef; c?: MateRef; d?: MateRef; type?: MateType; align?: "aligned" | "anti"; alignSet?: boolean; typeSet?: boolean; value?: number; flip?: boolean; min?: number; max?: number; ratio?: number; lockRot?: boolean; problem?: string; added?: string; same?: string }
+interface MateDraft { edit?: string; a?: MateRef; b?: MateRef; c?: MateRef; d?: MateRef; type?: MateType; align?: "aligned" | "anti"; alignSet?: boolean; typeSet?: boolean; value?: number; flip?: boolean; min?: number; max?: number; ratio?: number; pathMode?: "dist" | "pct"; follow?: boolean; lockRot?: boolean; problem?: string; added?: string; same?: string }
 
 /** An assembly kept in a document tab while another document is shown. */
 /** The Mate panel's message when a mate cannot be solved even from turned starts. */
 /** Mates that only bound a motion: they take away no freedom, so they are never refused as repeats. */
 const LIMIT_TYPES = new Set(["limitdist", "limitangle"]);
+/** E-MMT-CAMOFF: a cam mate whose follower cannot stay within the cam's height. */
+const CAM_OFF = "The follower cannot reach the cam within its thickness. Move it level with the cam, or pick a follower that lies across it.";
 const MATE_FAILS = "This mate cannot be solved with the others: the assembly would be over-defined, or the components stand too far from where the mate puts them. Move them closer and try again.";
 
 /** The components Ctrl+C copied, with their part entries (a clipboard across assemblies). */
@@ -379,6 +381,27 @@ export class AsmController {
   newAssembly() {
     this.load({ schema: 1, kind: "assembly", id: uid("a_"), name: this.freeAsmName(), units: { length: "mm", decimals: 2 }, components: [], parts: {} }, "", null);
     toast(t("New assembly: insert a part or a STEP model as the first component; it is fixed at the origin."));
+  }
+
+  /** Why a macro cannot change the assembly now (FR-SC-080), or null. */
+  macroBlocked(): string | null {
+    return this.doc && (this.picking || this.moving) ? "Close the open panel first" : null;
+  }
+
+  /**
+   * Puts a macro's assembly in place as one undo step (FR-SC-080), or opens it as a new assembly. Its mates are
+   * solved as usual: now with the faces known, and again after the build for parts made in the run.
+   */
+  applyMacro(doc: AsmDoc, isNew: boolean): boolean {
+    if (isNew || !this.doc) { this.load(JSON.parse(JSON.stringify(doc)) as AsmDoc, "", null); this.savedAt = ""; this.renderAll(); return true; }
+    if (this.picking || this.moving) return false;
+    const before = JSON.stringify(this.doc);
+    this.change(d => {
+      const id = d.id;
+      for (const k of Object.keys(d)) delete (d as unknown as Record<string, unknown>)[k];
+      Object.assign(d, JSON.parse(JSON.stringify(doc)), { id });
+    });
+    return JSON.stringify(this.doc) !== before;
   }
 
   /** Make assembly from part (CAD app File → Make Assembly from Part): a new assembly with the open part fixed at the origin. */
@@ -1875,6 +1898,18 @@ export class AsmController {
       const inv = invert(c.tf), m = again ? this.geo.get(c.part) ?? new Map<string, Geo>() : new Map<string, Geo>();
       // Faces, edges, vertices and the part's origin (FR-MATE-001), in part coordinates.
       for (const [name, g] of partRefs(p.data, p.faces, q => applyPoint(inv, q), q => applyDir(inv, q))) if (!(again && m.has(name))) m.set(name, g);
+      // Paths (FR-MMT-004) only for the mates that use them: built from the edges each time.
+      for (const r of [...(doc.mates ?? []).flatMap(x => [x.a, x.b]), this.mating?.a, this.mating?.b]) {
+        if (!r || refKind(r.face) !== "path" || m.has(r.face) || this.anyCompIn(doc, r.comp)?.part !== c.part) continue;
+        const g = pathGeo(p.data, p.faces, r.face, q => applyPoint(inv, q));
+        if (g) m.set(r.face, g);
+      }
+      // Cam profiles (FR-MMT-005) the same way: the side faces read again on each build.
+      for (const r of [...(doc.mates ?? []).flatMap(x => [x.a, x.b]), this.mating?.a, this.mating?.b]) {
+        if (!r || refKind(r.face) !== "cam" || m.has(r.face) || this.anyCompIn(doc, r.comp)?.part !== c.part) continue;
+        const cam = camGeoOf(p.data, p.faces, r.face, q => applyPoint(inv, q));
+        if (cam) m.set(r.face, { k: "cam", cam, p: cam.o });
+      }
       if (!again && edgeParts.has(c.part)) {
         const list: CtxEdgeSeen[] = [];
         for (const e of p.data.edges) {
@@ -2240,15 +2275,23 @@ export class AsmController {
       mate.c = m.c;
       if ((m.type === "width" || m.type === "hinge") && m.d) mate.d = m.d;
     }
-    if (m.type === "concentric" && m.lockRot) {
+    if (m.type === "pcentre") { mate.value = m.value ?? 0; if (m.flip) mate.flip = true; }
+    if (m.type === "cam" && m.flip) mate.flip = true;
+    if ((m.type === "concentric" || m.type === "pcentre") && m.lockRot) {
       mate.lockRot = true;
       const a = this.anyComp(m.a.comp), b = this.anyComp(m.b.comp);
       const keep = old?.type === m.type && old.lockRot ? old.t0 : undefined;
       if (keep) mate.t0 = keep; else if (a && b) mate.t0 = [a.tf.slice(), b.tf.slice()];
     }
-    if (m.type === "gear" || m.type === "screw") {
+    if (m.type === "path") {
+      if (m.pathMode) { mate.pathMode = m.pathMode; mate.value = m.value ?? 0; }
+      if (m.flip && m.pathMode) mate.flip = true;
+      if (m.c) mate.c = m.c;
+    }
+    if (m.type === "ujoint" && m.flip) mate.flip = true;
+    if (m.type === "gear" || m.type === "screw" || m.type === "rack" || m.type === "coupler" || m.type === "ujoint") {
       const a = this.anyComp(m.a.comp), b = this.anyComp(m.b.comp);
-      mate.ratio = m.ratio ?? 1;
+      if (m.type !== "ujoint") mate.ratio = m.ratio ?? 1;
       if (m.flip) mate.flip = true;
       // Motion is measured from where the parts are when the mate is made (an edited mate keeps its start).
       const keep = old?.type === m.type ? old.t0 : undefined;
@@ -2284,7 +2327,7 @@ export class AsmController {
       if (r3.ok) { m.type = "parallel"; m.align = undefined; r = r3; }
     }
     if (r.ok) this.previewTfs(r.tfs);
-    else { this.previewTfs(this.shownTf); m.problem = r.bad.includes(mate.id) || r.missing.includes(mate.id) ? t(MATE_FAILS) : t("The assembly mates cannot all be solved."); }
+    else { this.previewTfs(this.shownTf); m.problem = r.bad.includes(mate.id) || r.missing.includes(mate.id) ? t(this.camOffNow(mate) ? CAM_OFF : MATE_FAILS) : t("The assembly mates cannot all be solved."); }
     this.renderPanel();
   }
 
@@ -2296,7 +2339,7 @@ export class AsmController {
     const mate = this.draftMate();
     if (!mate) { toast(t("Pick two faces on different components, and a mate type that fits them."), true); return; }
     const r = this.solveMate(this.withoutEdited(), mate);
-    if (!r.ok) { m.problem = t(MATE_FAILS); this.renderPanel(); toast(m.problem, true); return; }
+    if (!r.ok) { m.problem = t(this.camOffNow(mate) ? CAM_OFF : MATE_FAILS); this.renderPanel(); toast(m.problem, true); return; }
     // A new mate that takes away no freedom repeats what the others already hold (a second coincident of the
     // same faces): other CAD apps mark the assembly over defined, so it is refused here with the reason.
     if (!m.edit && !LIMIT_TYPES.has(mate.type) && !mate.suppressed) {
@@ -2306,7 +2349,7 @@ export class AsmController {
         this.renderPanel(); toast(m.problem, true); return;
       }
     }
-    untoast([t(MATE_FAILS), t("This mate cannot be solved with the others: the assembly would be over-defined.")]);
+    untoast([t(MATE_FAILS), t(CAM_OFF), t("This mate cannot be solved with the others: the assembly would be over-defined.")]);
     const edit = m.edit;
     // Autokey (FR-FT-122): only the value of a distance or angle mate changed while a motion study is open and
     // keying: the mate keeps its value and the new one becomes a key at the playhead.
@@ -2350,18 +2393,33 @@ export class AsmController {
     } else this.mateOther = null;
     // An edge or a vertex close to the pointer comes before the face under it (FR-MATE-001).
     const eh = other ? null : this.host.edgeAt?.(x, y) ?? null;
-    const edgeName = eh ? this.edgeRefName(eh) : null;
+    // A curved edge (no straight or round reference) is a path for the path mate (FR-MMT-004).
+    const edgeName = eh ? this.edgeRefName(eh) ?? this.pathRefAt(eh.idx, eh.edge) : null;
     if (!hit && !edgeName) return;
     m.added = undefined;
     this.mateAt = [x, y];
     const idx = edgeName ? eh!.idx : hit!.idx;
-    const id = this.shownIds[idx], face = edgeName ?? this.faceNames[idx]?.[hit!.face];
+    const id = this.shownIds[idx];
+    let face = edgeName ?? this.faceNames[idx]?.[hit!.face];
     // A flexible sub-assembly's own components can be mated (FR-ASM-006); a rigid one cannot.
     const c = this.comp(id) ?? (this.flexChild(id) ? this.anyComp(id) : null);
     if (!c && this.comp(topOf(id))) { toast(t("Mate to faces of part components, or make the sub-assembly flexible."), true); return; }
     if (!c || !face) return;
+    // A face with no plane, axis or point (a cam's curved side) is a cam profile when it bounds one (FR-MMT-005).
+    const cam = !edgeName && !this.geo.get(c.part)?.get(face) ? this.camRefAt(idx, hit!.face) : null;
+    if (cam) face = cam;
     if (!this.geo.get(c.part)?.get(face)) { toast(t("Pick a flat, cylindrical, conical or spherical face, a straight or round edge, or a vertex."), true); return; }
     const ref = { comp: id, face };
+    // Follow path: the axis of the moving component to keep along the path's tangent.
+    if (m.a && m.b && m.type === "path" && m.follow) {
+      const g = this.worldGeo(ref)!, mover = this.worldGeo(m.a)?.k === "curve" ? m.b : m.a;
+      if (id !== mover.comp || g.k !== "axis") { toast(t("Pick a straight edge, an axis or a cylinder on the component that runs along the path."), true); return; }
+      m.c = ref;
+      m.follow = undefined;
+      this.drawPicks();
+      this.previewMate();
+      return;
+    }
     // Symmetric and width take more references after the first two.
     if (m.a && m.b && m.type && MORE_REFS.has(m.type)) {
       const g = this.worldGeo(ref)!;
@@ -2383,6 +2441,7 @@ export class AsmController {
       return;
     }
     m.c = m.d = undefined;
+    m.follow = m.pathMode = undefined;
     m.same = undefined;
     if (m.a && !m.b && m.a.comp !== id) m.b = ref;
     // Both faces on one component (tests list A10): the new face takes the first one's place and the panel says why.
@@ -2444,12 +2503,71 @@ export class AsmController {
       const q = applyPoint(tf, g.p), dd = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
       if (dd < far) { far = dd; best = k; }
     }
-    return best && far <= 1e-3 * this.size() ? best : null;
+    // A closed edge's seam end is no vertex of the part (two faces only): the click is on the edge.
+    return best && far <= 1e-3 * this.size() ? best : this.edgeRefName({ idx: h.idx, edge: h.edge });
   }
+
+  /** The path reference running on from edge `edge` of shown part `idx`, its curve learnt; null when it has none. */
+  private pathRefAt(idx: number, edge: number): string | null {
+    const id = this.shownIds[idx], names = this.faceNames[idx], data = this.host.viewer.parts[idx]?.data;
+    const c = id ? this.comp(id) ?? this.anyComp(id) : null;
+    if (!c || !names || !data) return null;
+    const key = pathRefOf(data, names, edge);
+    if (!key) return null;
+    const geo = this.geo.get(c.part);
+    if (!geo) return null;
+    if (!geo.has(key)) {
+      const inv = invert(this.shownTf[id] ?? c.tf), g = pathGeo(data, names, key, q => applyPoint(inv, q));
+      if (!g) return null;
+      geo.set(key, g);
+    }
+    return key;
+  }
+
+  /** The cam reference of face `face` of shown part `idx`, its profile learnt; null when the face bounds no profile. */
+  private camRefAt(idx: number, face: number): string | null {
+    const id = this.shownIds[idx], names = this.faceNames[idx], data = this.host.viewer.parts[idx]?.data;
+    const c = id ? this.comp(id) ?? this.anyComp(id) : null, geo = c && this.geo.get(c.part);
+    if (!c || !names || !data || !geo) return null;
+    const key = camRefOf(data, names, face);
+    if (!key) return null;
+    if (!geo.has(key)) {
+      const inv = invert(this.shownTf[id] ?? c.tf), cam = camGeoOf(data, names, key, q => applyPoint(inv, q));
+      if (!cam) return null;
+      geo.set(key, { k: "cam", cam, p: cam.o });
+    }
+    return key;
+  }
+
+  /** A cylinder face reference turned into the cam profile it bounds (so the follower stays on the cam's height). */
+  private camFromFaceRef(ref: MateRef): MateRef | null {
+    const idx = this.shownIds.indexOf(ref.comp), j = this.faceNames[idx]?.indexOf(ref.face) ?? -1;
+    const key = j >= 0 ? this.camRefAt(idx, j) : null;
+    return key ? { comp: ref.comp, face: key } : null;
+  }
+
+  /** A straight or round edge reference turned into the path that runs on from it. */
+  private pathFromEdgeRef(ref: MateRef): MateRef | null {
+    const idx = this.shownIds.indexOf(ref.comp), names = this.faceNames[idx], data = this.host.viewer.parts[idx]?.data;
+    if (idx < 0 || !names || !data) return null;
+    const j = data.edges.findIndex(e => { const a = names[e.faces[0]], b = names[e.faces[1]]; return a && b && a !== b && edgeRef(a, b) === ref.face; });
+    const key = j >= 0 ? this.pathRefAt(idx, j) : null;
+    return key ? { comp: ref.comp, face: key } : null;
+  }
+
+  /** A round edge (circle or arc): the follower of a path rather than the path. */
+  private roundRef(r: MateRef | undefined): boolean { const g = r && this.worldGeo(r); return !!g && g.k === "axis" && !!g.c; }
 
   private setMateType(type: MateType) {
     const m = this.mating;
     if (!m) return;
+    // Path: an edge picked as selection 2 (or 1) becomes the path running on from it.
+    // Only one of the two becomes a path: the other is the follower (a vertex, a round edge or an origin).
+    if (type === "path" && ![m.a, m.b].some(r => r && refKind(r.face) === "path"))
+      for (const k of (this.roundRef(m.b) ? ["a", "b"] : ["b", "a"]) as ("a" | "b")[]) { const r = m[k]; if (r && refKind(r.face) === "edge") { const p = this.pathFromEdgeRef(r); if (p) { m[k] = p; break; } } }
+    // Cam: a cylinder face picked as the cam becomes the profile it bounds (its height limits the follower).
+    if (type === "cam" && ![m.a, m.b].some(r => r && refKind(r.face) === "cam"))
+      for (const k of ["a", "b"] as const) { const r = m[k], g = r && refKind(r.face) === "face" ? this.worldGeo(r) : null; if (r && g?.k === "axis" && g.r > 0 && !g.c) { const c = this.camFromFaceRef(r); if (c) { m[k] = c; break; } } }
     m.type = type;
     m.typeSet = true;
     m.alignSet = undefined;
@@ -2457,11 +2575,14 @@ export class AsmController {
     if (ga && gb) {
       const d = mateDefaults(type, ga, gb);
       m.align = d.align ?? (type === "coincident" && ga.k === "plane" && gb.k === "plane" ? "anti" : undefined);
-      if (type === "distance" || type === "angle") { m.value = d.value; m.flip = d.flip; } else { m.value = undefined; m.flip = undefined; }
+      if (type === "distance" || type === "angle" || type === "pcentre" || type === "cam") { m.value = d.value; m.flip = d.flip; } else { m.value = undefined; m.flip = undefined; }
+      if (type !== "pcentre" && type !== "concentric") m.lockRot = undefined;
       // Limits start from 0 up to where the references are now.
       if (type === "limitdist" || type === "limitangle") { const now = mateDefaults(type === "limitdist" ? "distance" : "angle", ga, gb); m.min = 0; m.max = now.value ?? 0; m.flip = now.flip; if (type === "limitdist") m.align = now.align; }
       if (!MORE_REFS.has(type)) m.c = m.d = undefined;
-      if (type === "gear" || type === "screw") { m.ratio = d.ratio; m.flip = undefined; } else m.ratio = undefined;
+      if (type === "gear" || type === "screw" || type === "rack" || type === "coupler") { m.ratio = d.ratio; m.flip = undefined; } else m.ratio = undefined;
+      if (type === "ujoint") m.flip = undefined;
+      if (type !== "path") m.pathMode = undefined;
       if (type === "coincident" && ga.k === "plane" && gb.k === "plane") m.align = "anti";
     }
     this.previewMate();
@@ -2521,6 +2642,12 @@ export class AsmController {
       return;
     }
     if (g.k === "point") { dot(at(g.p)); return; }
+    if (g.k === "cam") {
+      const c = g.cam, L = camLoop(c);
+      for (const h of [c.h0, c.h1]) { const pts: number[] = []; for (let k = 0; k < L.length; k += 2) pts.push(...at([c.o[0] + c.u[0] * L[k] + c.v[0] * L[k + 1] + c.d[0] * h, c.o[1] + c.u[1] * L[k] + c.v[1] * L[k + 1] + c.d[1] * h, c.o[2] + c.u[2] * L[k] + c.v[2] * L[k + 1] + c.d[2] * h])); line(pts, true); }
+      return;
+    }
+    if (g.k === "curve") { const P = g.path.pts, q: number[] = []; for (let k = 0; k < P.length; k += 3) q.push(...at([P[k], P[k + 1], P[k + 2]])); line(q, g.path.closed); return; }
     // Origin planes and axes: sized by the part.
     const d = part.data, size = 0.35 * Math.max(1, Math.hypot(d.bboxMax[0] - d.bboxMin[0], d.bboxMax[1] - d.bboxMin[1], d.bboxMax[2] - d.bboxMin[2]));
     const o = at(g.p);
@@ -3945,7 +4072,7 @@ export class AsmController {
           return;
         }
       }
-      // F2 renames the item selected in the tree, as in the part tree and a CAD app's FeatureManager.
+      // F2 renames the item selected in the tree, as in the part tree and a CAD app's feature tree.
       if (this.doc && e.key === "F2" && !e.ctrlKey && !e.metaKey && !e.altKey && !this.picking && this.selected) {
         const tg = e.target as HTMLElement;
         if (!tg.closest("input, textarea, select, [contenteditable=true], dialog[open]") && (tg === document.body || tg.closest("#asm-tree") || tg === this.host.viewer.renderer.domElement)) {
@@ -4568,6 +4695,8 @@ export class AsmController {
     const kind = refKind(ref.face), o = originOf(ref.face);
     const what = o ? t(ORIGIN_LABEL[o])
       : kind === "vertex" ? t("Vertex")
+        : kind === "cam" ? (g?.k === "cam" ? t("Cam profile, {n} mm high", { n: String(Math.round((g.cam.h1 - g.cam.h0) * 100) / 100) }) : t("Cam profile"))
+        : kind === "path" ? (g?.k === "curve" ? t("Path, {n} mm", { n: String(Math.round(g.path.length * 100) / 100) }) : t("Path"))
         : kind === "edge" ? (g?.k === "axis" && g.c ? t("Circular edge") : t("Straight edge"))
           : g?.k === "point" ? t("Spherical face") : g?.k === "axis" ? (g.r > 0 && this.isCone(c!.part, ref.face) ? t("Conical face") : t("Cylindrical face")) : t("Flat face");
     return `${c?.name ?? "?"}: ${what}`;
@@ -4588,7 +4717,7 @@ export class AsmController {
     let bar = document.getElementById("asm-matebar");
     const keep = bar?.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.mb : undefined;
     if (!bar) { bar = document.createElement("div"); bar.id = "asm-matebar"; bar.className = "asm-matebar"; bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", t("Mate")); vp.appendChild(bar); }
-    const types = MATE_TYPES.filter(k => fits.has(k));
+    const types = [...MATE_TYPES, "path" as const].filter(k => fits.has(k));
     const pointy = [m.a, m.b].some(r => this.worldGeo(r!)?.k === "point");
     const canAlign = !pointy && (m.type === "coincident" || m.type === "parallel" || m.type === "distance" || m.type === "limitdist" || (m.type === "hinge" && !!m.d));
     const deg = m.type === "angle";
@@ -4610,7 +4739,7 @@ export class AsmController {
       const take = () => {
         const v = Number(vi.value.replace(",", "."));
         if (!Number.isFinite(v)) { vi.setAttribute("aria-invalid", "true"); return false; }
-        if (m.type === "distance" && v < 0) { m.flip = !m.flip; m.value = -v; } else m.value = deg ? (v * Math.PI) / 180 : v;
+        if ((m.type === "distance" || m.type === "pcentre") && v < 0) { m.flip = !m.flip; m.value = -v; } else m.value = deg ? (v * Math.PI) / 180 : v;
         return true;
       };
       vi.addEventListener("change", () => { if (take()) this.previewMate(); });
@@ -4619,13 +4748,83 @@ export class AsmController {
     }
   }
 
-  /** The Mate PropertyManager: selections, standard mates, alignment and value, with a live preview. */
+  /** The path mate's fields: where along the path, from which end, and the axis kept along it (FR-MMT-004). */
+  private pathFields(m: MateDraft): string {
+    const unit = m.pathMode === "pct" ? "%" : "mm";
+    return `<label class="pm-field"><span>${esc(t("Position"))}</span><select data-a="pmode"><option value=""${m.pathMode ? "" : " selected"}>${esc(t("Free"))}</option><option value="dist"${m.pathMode === "dist" ? " selected" : ""}>${esc(t("Distance"))}</option><option value="pct"${m.pathMode === "pct" ? " selected" : ""}>${esc(t("Percent"))}</option></select></label>`
+      + (m.pathMode ? `<label class="pm-field"><span>${esc(t("Along path"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-a="pval" value="${esc(String(Math.round((m.value ?? 0) * 1e6) / 1e6))}" spellcheck="false" /><span class="muted">${unit}</span></span></label>`
+        + `<label class="pm-field pm-check"><input type="checkbox" data-a="flip"${m.flip ? " checked" : ""} /> ${esc(t("From the other end"))}</label>` : "")
+      + `<div class="pm-field"><span id="pm-pfollow">${esc(t("Follow path"))}</span><button class="pm-box${m.follow ? " focus" : ""}" data-a="pfollow" aria-pressed="${!!m.follow}" aria-labelledby="pm-pfollow pm-pfollow-v" translate="no"><span id="pm-pfollow-v">${esc(m.c ? this.refText(m.c) : t("None"))}</span></button></div>`
+      + (m.c ? `<button class="btn small" data-a="pnofollow">${esc(t("Let it turn freely"))}</button>` : "")
+      + `<p class="pm-help muted">${esc(t("The point or circle centre runs along the path. Free leaves it to slide; a distance or percent holds it there, and a motor or key moves it. Follow path turns the picked axis with the path's direction."))}</p>`;
+  }
+
+  private bindPathFields(pm: HTMLElement, m: MateDraft) {
+    const sel = pm.querySelector<HTMLSelectElement>("[data-a=pmode]");
+    sel?.addEventListener("change", () => {
+      const mode = (sel.value || undefined) as MateDraft["pathMode"];
+      // Start where the point is now on the path, so choosing a mode does not move it.
+      const at = this.pathPlace();
+      m.pathMode = mode;
+      m.value = mode && at ? Math.round((mode === "pct" ? (100 * at.s) / at.len : at.s) * 1e3) / 1e3 : undefined;
+      m.flip = undefined;
+      this.previewMate();
+      pm.querySelector<HTMLSelectElement>("[data-a=pmode]")?.focus();
+    });
+    const vi = pm.querySelector<HTMLInputElement>("[data-a=pval]");
+    vi?.addEventListener("change", () => {
+      const v = Number(vi.value.replace(",", "."));
+      const max = m.pathMode === "pct" ? 100 : (this.pathPlace()?.len ?? Infinity);
+      if (!Number.isFinite(v) || v < 0 || v > max + 1e-9) { vi.setAttribute("aria-invalid", "true"); toast(m.pathMode === "pct" ? t("Type a percent from 0 to 100.") : t("Type a distance from 0 to the path's length, {n} mm.", { n: String(Math.round(max * 100) / 100) }), true); return; }
+      m.value = v;
+      this.previewMate();
+    });
+    vi?.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); vi.dispatchEvent(new Event("change")); if (vi.getAttribute("aria-invalid") !== "true") this.okMate(); } });
+    pm.querySelector("[data-a=pfollow]")?.addEventListener("click", () => { m.follow = !m.follow || undefined; this.renderPanel(); });
+    pm.querySelector("[data-a=pnofollow]")?.addEventListener("click", () => { m.c = undefined; m.follow = undefined; this.drawPicks(); this.previewMate(); });
+  }
+
+  /** The cam mate's fields: which side a flat follower rides on (FR-MMT-005). */
+  /** The cam mate fails because its point follower is above or below the cam (not because of other mates). */
+  private camOffNow(mate: Mate): boolean {
+    if (mate.type !== "cam") return false;
+    const ga = this.worldGeo(mate.a), gb = this.worldGeo(mate.b);
+    return !!ga && !!gb && camOff(ga, gb);
+  }
+
+  private camFields(m: MateDraft, ga?: Geo | null, gb?: Geo | null): string {
+    const flat = ga?.k === "plane" || gb?.k === "plane";
+    return (flat ? `<label class="pm-field pm-check"><input type="checkbox" data-a="flip"${m.flip ? " checked" : ""} /> ${esc(t("Follower on the other side"))}</label>` : "")
+      + `<p class="pm-help muted">${esc(t("The follower stays on the cam's side faces as the cam turns: a vertex or ball on the profile, a roller (cylinder) rolling on it, or a flat face touching it. Turn the cam with a hinge or a motor."))}</p>`;
+  }
+
+  /** The profile centre mate's fields: offset along the first face's normal, side and rotation lock (FR-MMT-006). */
+  private centreFields(m: MateDraft, ga?: Geo | null, gb?: Geo | null): string {
+    const lockable = !!ga && !!gb;
+    return `<label class="pm-field"><span>${esc(t("Offset"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-mv value="${esc(String(Math.round((m.value ?? 0) * 1e6) / 1e6))}" spellcheck="false" /><span class="muted">mm</span></span></label>`
+      + `<label class="pm-field pm-check"><input type="checkbox" data-a="flip"${m.flip ? " checked" : ""} /> ${esc(t("Flip offset"))}</label>`
+      + (lockable ? `<label class="pm-field pm-check"><input type="checkbox" data-a="lockrot"${m.lockRot ? " checked" : ""} /> ${esc(t("Lock rotation"))}</label>` : "")
+      + `<p class="pm-help muted">${esc(t("Puts the centre of the second outline on the centre of the first: circles, rectangles and regular polygons, as faces or circular edges. Lock rotation lines up their edges."))}</p>`;
+  }
+
+  /** Where the picked point lies on the picked path now: arc length and the path's length (mm). */
+  private pathPlace(): { s: number; len: number } | null {
+    const m = this.mating;
+    if (!m?.a || !m.b) return null;
+    const ga = this.worldGeo(m.a), gb = this.worldGeo(m.b);
+    const cv = ga?.k === "curve" ? ga : gb?.k === "curve" ? gb : null, pt = cv === ga ? gb : ga;
+    if (!cv || cv.k !== "curve" || !pt) return null;
+    const r = pathNearestWorld(cv.path, cv.t ?? IDENTITY, pt.p);
+    return { s: r.s, len: cv.path.length };
+  }
+
+  /** The Mate property panel: selections, standard mates, alignment and value, with a live preview. */
   private renderMatePanel() {
     const pm = $("#asm-pm"), m = this.mating!;
     pm.hidden = false;
     pm.dataset.id = "mate";
     const ga = m.a && this.worldGeo(m.a), gb = m.b && this.worldGeo(m.b);
-    const fits = ga && gb ? new Set([...typesFor(ga, gb), ...advFits(ga.k, gb.k), ...mechFits(ga.k, gb.k)]) : new Set<MateType>();
+    const fits = ga && gb ? new Set(ga.k === "curve" || gb.k === "curve" ? mechFits(ga, gb) : [...typesFor(ga, gb), ...advFits(ga.k, gb.k), ...mechFits(ga, gb)]) : new Set<MateType>();
     const pointy = ga?.k === "point" || gb?.k === "point";
     const lim = m.type === "limitdist" || m.type === "limitangle", deg = m.type === "limitangle";
     const limIn = (k: "min" | "max", label: string) => `<label class="pm-field"><span>${esc(t(label))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-lim="${k}" value="${esc(String(Math.round(((m[k] ?? 0) * (deg ? 180 / Math.PI : 1)) * 1e6) / 1e6))}" spellcheck="false" /><span class="muted">${deg ? "°" : "mm"}</span></span></label>`;
@@ -4647,8 +4846,14 @@ export class AsmController {
         ? `<div class="pm-field"><span>${esc(t("Slot face 2"))}</span><button class="pm-box${m.a && m.b && !m.c ? " focus" : ""}" data-a="sc" translate="no">${esc(this.refText(m.c))}</button></div>`
           + `<p class="pm-help muted">${esc(t("Selection 1 and slot face 2 are the sides of the slot; the pin (selection 2) stays centred between them and slides along, up to the slot's rounded ends."))}</p>`
         : m.type === "gear" ? ratioIn("Ratio", "") + `<p class="pm-help muted">${esc(t("Turns of selection 2 per turn of selection 1 (the radius ratio to start with). External gears turn opposite ways; Reverse makes them turn the same way."))}</p>`
-          : m.type === "screw" ? ratioIn("Distance per revolution", "mm") + `<p class="pm-help muted">${esc(t("The two cylinders share an axis; turning one moves it along by this distance per turn."))}</p>` : "";
-    const typeBtn = (k: MateType) => `<button class="btn small${m.type === k ? " on" : ""}" data-mt="${k}" aria-pressed="${m.type === k}"${fits.has(k) ? "" : " disabled"}><span aria-hidden="true">${MATE_ICON[k]}</span> ${esc(t(MATE_LABEL[k]))}</button>`;
+          : m.type === "screw" ? ratioIn("Distance per revolution", "mm") + `<p class="pm-help muted">${esc(t("The two cylinders share an axis; turning one moves it along by this distance per turn."))}</p>`
+            : m.type === "rack" ? ratioIn("Pitch radius", "mm") + `<p class="pm-help muted">${esc(t("The rack moves along its edge by 2π × the pitch radius per turn of the pinion. Place the two parts with other mates: this one only ties their motion."))}</p>`
+              : m.type === "coupler" ? ratioIn("Ratio", "") + `<p class="pm-help muted">${esc(t("Selection 2 moves along its direction by the ratio times the travel of selection 1 along its own."))}</p>`
+                : m.type === "ujoint" ? `<label class="pm-field pm-check"><input type="checkbox" data-a="flip"${m.flip ? " checked" : ""} /> ${esc(t("Reverse"))}</label><p class="pm-help muted">${esc(t("The shafts turn together through a cross joint where their axes meet. At an angle the output runs faster and slower twice a turn."))}</p>`
+                  : m.type === "path" ? this.pathFields(m)
+                    : m.type === "cam" ? this.camFields(m, ga, gb)
+                      : m.type === "pcentre" ? this.centreFields(m, ga, gb) : "";
+    const typeBtn = (k: MateType) => `<button class="btn small${m.type === k ? " on" : ""}" data-mt="${k}" aria-pressed="${m.type === k}"${fits.has(k) ? "" : ` disabled title="${esc(t("Does not fit the two picked references"))}"`}><span aria-hidden="true">${MATE_ICON[k]}</span> ${esc(t(MATE_LABEL[k]))}</button>`;
     const val = m.type === "distance" ? `<label class="pm-field"><span>${esc(t("Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-mv value="${esc(String(Math.round((m.value ?? 0) * 1e6) / 1e6))}" spellcheck="false" /><span class="muted">mm</span></span></label>`
       : m.type === "angle" ? `<label class="pm-field"><span>${esc(t("Angle"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-mv value="${esc(String(Math.round(((m.value ?? 0) * 180) / Math.PI * 1e6) / 1e6))}" spellcheck="false" /><span class="muted">°</span></span></label>` : "";
     const canAlign = !pointy && (m.type === "coincident" || m.type === "parallel" || m.type === "distance" || m.type === "limitdist" || (m.type === "hinge" && !!m.d));
@@ -4671,7 +4876,7 @@ export class AsmController {
       + `</fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(t("Mechanical mates"))}</legend><div class="pm-mates">${MECH_TYPES.map(typeBtn).join("")}</div>${mech}</fieldset>`
       + (canAlign && m.type ? `<fieldset class="pm-group"><legend>${esc(t("Mate alignment"))}</legend><div class="pm-mates"><button class="btn small${m.align === "aligned" ? " on" : ""}" data-al="aligned" aria-pressed="${m.align === "aligned"}">${esc(t("Aligned"))}</button><button class="btn small${m.align !== "aligned" ? " on" : ""}" data-al="anti" aria-pressed="${m.align !== "aligned"}">${esc(t("Anti-aligned"))}</button></div></fieldset>` : "")
-      + `<p class="${m.problem ? "pm-err" : "pm-help muted"}" role="status" data-mstatus>${esc(m.problem ?? (m.type === "symmetric" && !m.c ? t("Click the symmetry plane.") : m.type === "hinge" && (!m.c || !m.d) ? t("Click a flat face on each component to touch.") : m.type === "slot" && !m.c ? t("Click the other side face of the slot.") : m.type === "width" && (!m.c || (tabPlane && !m.d)) ? t("Click the second width face, then the second tab face.") : m.a && m.b && m.type ? t("Previewed in the view. ✓ adds the mate; the panel stays open for the next one.") : m.a && !m.b ? (m.same ? t("Both faces are on {name}: the new face replaces the first. Click a face on another component.", { name: m.same }) : t("Click a face on another component.")) : m.added ? t("{name} added. Click two faces for the next mate, or ✓ to close the panel.", { name: m.added }) : t("✓ with nothing picked closes the panel.")))}</p>`;
+      + `<p class="${m.problem ? "pm-err" : "pm-help muted"}" role="status" data-mstatus>${esc(m.problem ?? (m.type === "symmetric" && !m.c ? t("Click the symmetry plane.") : m.type === "hinge" && (!m.c || !m.d) ? t("Click a flat face on each component to touch.") : m.type === "slot" && !m.c ? t("Click the other side face of the slot.") : m.type === "path" && m.follow ? t("Click a straight edge, an axis or a cylinder of the component that runs along the path.") : m.type === "width" && (!m.c || (tabPlane && !m.d)) ? t("Click the second width face, then the second tab face.") : m.a && m.b && m.type ? t("Previewed in the view. ✓ adds the mate; the panel stays open for the next one.") : m.a && !m.b ? (m.same ? t("Both faces are on {name}: the new face replaces the first. Click a face on another component.", { name: m.same }) : t("Click a face on another component.")) : m.added ? t("{name} added. Click two faces for the next mate, or ✓ to close the panel.", { name: m.added }) : t("✓ with nothing picked closes the panel.")))}</p>`;
     this.renderMateBar(fits);
     pm.querySelector("[data-a=ok]")!.addEventListener("click", () => this.okMate());
     pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => this.cancelMate());
@@ -4689,6 +4894,7 @@ export class AsmController {
     pm.querySelectorAll<HTMLButtonElement>("[data-morg]").forEach(b => b.addEventListener("click", () => this.pickOrigin(b.dataset.morg as OriginRef)));
     pm.querySelectorAll<HTMLButtonElement>("[data-al]").forEach(b => b.addEventListener("click", () => { m.align = b.dataset.al as "aligned" | "anti"; m.alignSet = true; this.previewMate(); }));
     pm.querySelector<HTMLInputElement>("[data-a=flip]")?.addEventListener("change", e => { m.flip = (e.target as HTMLInputElement).checked; this.previewMate(); });
+    this.bindPathFields(pm, m);
     pm.querySelector<HTMLInputElement>("[data-a=lockrot]")?.addEventListener("change", e => { m.lockRot = (e.target as HTMLInputElement).checked || undefined; this.previewMate(); });
     const ri = pm.querySelector<HTMLInputElement>("[data-ratio]");
     ri?.addEventListener("change", () => {
@@ -4701,7 +4907,7 @@ export class AsmController {
     const vi = pm.querySelector<HTMLInputElement>("[data-mv]");
     vi?.addEventListener("change", () => {
       const v = Number(vi.value.replace(",", "."));
-      if (!Number.isFinite(v) || (v < 0 && m.type !== "distance" && m.type !== "angle")) { vi.setAttribute("aria-invalid", "true"); return; }
+      if (!Number.isFinite(v) || (v < 0 && m.type !== "distance" && m.type !== "angle" && m.type !== "pcentre")) { vi.setAttribute("aria-invalid", "true"); return; }
       // A negative distance measures to the other side, as Flip dimension does (exam #64); an angle is signed (exam #72).
       if (m.type === "distance" && v < 0) { m.flip = !m.flip; m.value = -v; vi.value = String(-v); this.previewMate(); return; }
       m.value = m.type === "angle" ? (v * Math.PI) / 180 : v;
@@ -4753,6 +4959,72 @@ export class AsmController {
     const d: AsmDoc = { ...doc, mates: (doc.mates ?? []).map(m => (m.id in values ? { ...m, value: values[m.id] } : m)) };
     const r = this.solveDoc(d, extra, start, false);
     return { ok: r.ok, tfs: r.ok ? r.tfs : { ...(start ?? this.restTfs()) }, bad: [...r.bad, ...r.missing] };
+  }
+
+  /**
+   * What a dynamic motion study needs from the assembly (FRS-mechanisms DY1): the solver's view of the document, the
+   * mates' geometry, rest places and the mass properties of every component that can move, in its own coordinates.
+   * `masses` = typed kg by component; `noMass` lists the moving components with neither a material nor a typed mass.
+   */
+  motionDyn(masses: Record<string, number> = {}, withMeshes = false): { doc: AsmDoc; geo: Record<string, Record<string, Geo>>; faces: Record<string, Geo[]>; rest: Record<string, Tf>; size: number; bodies: Record<string, { mass: number; com: V3; inertia: [number, number, number, number, number, number] }>; noMass: string[]; meshes?: Record<string, { pos: Float32Array; index: Uint32Array }> } | null {
+    if (!this.doc) return null;
+    const doc = solveView(this.doc), ids = new Set(doc.components.map(c => c.id));
+    const geo: Record<string, Record<string, Geo>> = {}, faces: Record<string, Geo[]> = {};
+    for (const [part, m] of this.geo) {
+      geo[part] = Object.fromEntries(m);
+      faces[part] = [...m].filter(([k]) => refKind(k) === "face").map(([, g]) => g);
+    }
+    // Shown parts grouped by the solver component they move with (a rigid sub-assembly's parts with it).
+    const groups = new Map<string, { bodies: MassBody[]; known: boolean }>();
+    const v = this.host.viewer;
+    // Contact sets (DY2) need every shown component's mesh, fixed ones too, in its solver component's coordinates.
+    const parts = new Map<string, { pos: Float32Array; index: Uint32Array }[]>();
+    v.parts.forEach((p, i) => {
+      let id = this.shownIds[i];
+      while (id && !ids.has(id)) id = id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : "";
+      if (!id) return;
+      const c = doc.components.find(x => x.id === id);
+      if (!c || c.suppressed) return;
+      if (withMeshes && p.data.positions?.length) {
+        const inv = invert(this.builtTf[id] ?? this.shownTf[id] ?? c.tf), src = p.data.positions, pos = new Float32Array(src.length);
+        for (let k = 0; k < src.length; k += 3) { const q = applyPoint(inv, [src[k], src[k + 1], src[k + 2]]); pos[k] = q[0]; pos[k + 1] = q[1]; pos[k + 2] = q[2]; }
+        const list = parts.get(id) ?? [];
+        list.push({ pos, index: p.data.index });
+        parts.set(id, list);
+      }
+      if (c.fixed) return;
+      const g = groups.get(id) ?? { bodies: [], known: true };
+      groups.set(id, g);
+      const d = p.data, rho = this.partDensity(i);
+      const own = rho != null ? this.partMasses(i, rho) : null;
+      if (own) for (const b of own) g.bodies.push(b);
+      else { if (rho == null) g.known = false; g.bodies.push({ volume: d.volume, area: d.area, com: d.com, cov: d.inertia, density: rho ?? 1 }); }
+    });
+    const bodies: Record<string, { mass: number; com: V3; inertia: [number, number, number, number, number, number] }> = {};
+    const noMass: string[] = [];
+    for (const [id, g] of groups) {
+      const r = combine(g.bodies), typed = masses[id];
+      if (!(typed > 0) && (!g.known || !(r.mass > 0))) { noMass.push(id); continue; }
+      const k = typed > 0 && r.mass > 0 ? (typed * 1000) / r.mass : 1, kg = typed > 0 ? typed : r.mass / 1000;
+      // The meshes are where the last build put them: back to the component's own coordinates.
+      const T = this.builtTf[id] ?? this.shownTf[id] ?? doc.components.find(x => x.id === id)!.tf, inv = invert(T);
+      const Rt = [[inv[0], inv[1], inv[2]], [inv[4], inv[5], inv[6]], [inv[8], inv[9], inv[10]]];
+      const C = rotateSym(r.cov, Rt).map(x => (x * k) / 1000);
+      bodies[id] = { mass: kg, com: applyPoint(inv, r.com), inertia: [C[1] + C[2], C[0] + C[2], C[0] + C[1], -C[3], -C[4], -C[5]] };
+    }
+    let meshes: Record<string, { pos: Float32Array; index: Uint32Array }> | undefined;
+    if (withMeshes) {
+      meshes = {};
+      for (const [id, list] of parts) {
+        if (list.length === 1) { meshes[id] = { pos: list[0].pos, index: Uint32Array.from(list[0].index) }; continue; }
+        const nv = list.reduce((a, m) => a + m.pos.length, 0), ni = list.reduce((a, m) => a + m.index.length, 0);
+        const pos = new Float32Array(nv), index = new Uint32Array(ni);
+        let o = 0, oi = 0;
+        for (const m of list) { pos.set(m.pos, o); for (let k = 0; k < m.index.length; k++) index[oi + k] = m.index[k] + o / 3; o += m.pos.length; oi += m.index.length; }
+        meshes[id] = { pos, index };
+      }
+    }
+    return { doc, geo, faces, rest: this.restTfs(), size: this.size(), bodies, noMass, ...(meshes ? { meshes } : {}) };
   }
 
   /** Shows the components at solved transforms, with exploded views applied at their progress (0..1). */

@@ -59,6 +59,8 @@ export interface DrawingHost {
   intoVault?(name: string, bytes: Uint8Array, source: DrawingDoc["source"]): Promise<VaultTie | null>;
   /** The File menu under the drawing's File button. */
   fileMenu?(btn: HTMLElement): void;
+  /** Opens Help at the page for what the drawing window is doing (F1). */
+  help?(): void;
   occtBase: string;
   /** The model open now (a part, or the STEP of the open file), or null. */
   currentModel(): Promise<DrawingModel | null>;
@@ -354,6 +356,29 @@ export class DrawingWorkspace {
   get current(): { id: string; name: string; source: DrawingDoc["source"] } | null { return this.store ? { id: this.doc.id, name: this.title, source: this.doc.source } : null; }
   private get doc() { return this.store!.doc; }
   private get sheet() { return this.doc.sheets[Math.min(this.sheetIdx, this.doc.sheets.length - 1)]; }
+  /** What the drawing window is doing now, for F1 in Help: the mode's kind ("none" when idle), or null with no drawing. */
+  get toolKind(): string | null { return this.store ? this.mode.kind : null; }
+  /** Why a Help "Try it" drawing command can't run now, or null (`helpCommand`). */
+  helpCommandWhy(k: string): string | null {
+    if (!this.store) return t("Start a drawing first: File ▸ New drawing");
+    if (k === "std3") return null;
+    if (!this.sheet.views.length) return t("Place a view on the sheet first");
+    if ((k === "bom" || k === "auto") && this.doc.source?.kind !== "asm") return t("Make a drawing of an assembly first");
+    return null;
+  }
+  /** Starts a drawing command from Help, on its command bar tab: std3, section, detail, dim, or an annotation tool's `data-an`. */
+  helpCommand(k: string) {
+    if (this.helpCommandWhy(k)) return;
+    this.cancelMode(); this.closeMenus();
+    const b = this.el.querySelector<HTMLElement>(`.drw-cmds [data-a="${k}"], .drw-cmds [data-an="${k}"]`);
+    const pane = b?.closest<HTMLElement>("[data-cpane]")?.dataset.cpane;
+    if (pane) this.showCmdTab(pane, true);
+    if (k === "std3") this.standard3();
+    else if (k === "section") this.startKind("section", "h");
+    else if (k === "detail") this.startKind("detail");
+    else if (k === "dim") this.startAnnot("dim");
+    else b?.click();
+  }
 
   // ---------- opening ----------
 
@@ -361,18 +386,34 @@ export class DrawingWorkspace {
    * A new drawing of the model open now: an empty sheet beside the view palette, as in other CAD apps; views are
    * dragged from the palette, or placed with Standard 3 views.
    */
-  async newFromModel() {
+  /**
+   * A new drawing of the model on screen (File ▸ New drawing). `o` (macros, FR-SC-086) sets the sheet, the title block
+   * fields and the name. False when there is no model or it did not load.
+   */
+  async newFromModel(o: { sheet?: Partial<Sheet>; props?: DrawingProps; name?: string } = {}): Promise<boolean> {
     const m = await this.host.currentModel();
-    if (!m) { toast(t("Open a part, an assembly or a STEP, IGES or BREP model first."), true); return; }
+    if (!m) { toast(t("Open a part, an assembly or a STEP, IGES or BREP model first."), true); return false; }
     const today = new Date().toISOString().slice(0, 10);
     const doc: DrawingDoc = {
-      schema: 1, kind: "drawing", id: uid("dr_"), name: m.name.replace(/\.[^.]+$/, ""),
-      sheets: [newSheet(1)], props: { date: today },
+      schema: 1, kind: "drawing", id: uid("dr_"), name: o.name ?? m.name.replace(/\.[^.]+$/, ""),
+      sheets: [newSheet(1, o.sheet)], props: { date: today, ...o.props },
       source: m.part ? { kind: "part", doc: m.part, name: m.name } : m.asm ? { kind: "asm", doc: m.asm.doc, flat: m.asm.flat, name: m.name } : { kind: "file", name: m.file!.name },
     };
     this.info = m.info;
     this.load(doc, m.file?.bytes, "");
-    await this.loadModel();
+    return !!(await this.loadModel());
+  }
+
+  /**
+   * A drawing a macro asked for (FR-SC-086): a new drawing of the model on screen with that sheet, the standard three
+   * views unless `views` is "none", then each export once the views are made. Returns the files saved.
+   */
+  async fromMacro(req: { size: Sheet["size"]; format: Sheet["format"]; projection: Sheet["projection"]; views: "standard" | "none"; name?: string; props: DrawingProps; exports: { kind: "pdf" | "dxf"; name?: string }[] }): Promise<string[]> {
+    if (!(await this.newFromModel({ sheet: { size: req.size, format: req.format, projection: req.projection }, props: req.props, name: req.name }))) throw new Error("The drawing's model could not be loaded");
+    if (req.views === "standard") this.standard3(true);
+    const saved: string[] = [];
+    for (const x of req.exports) { const n = await this.exportAs(x.kind === "pdf" ? "pdf" : "dxf2000", x.name); if (!n) throw new Error(x.kind === "pdf" ? "The PDF export failed" : "The DXF export failed"); saved.push(n); }
+    return saved;
   }
 
   /** Sets the drawing kernel up ahead of the first drawing (main.ts calls it once a model is shown). */
@@ -602,6 +643,7 @@ export class DrawingWorkspace {
               <button role="menuitem" data-x="png">${esc(t("PNG 300 dpi (this sheet)"))}</button>
               <button role="menuitem" data-x="print">${esc(t("Print… (Ctrl+P)"))}</button>
             </div></div>
+          ${this.host.help ? `<button class="icon" data-a="help" aria-haspopup="dialog" aria-label="${esc(t("Help: features, measuring and shortcuts (F1)"))}" title="${esc(t("Help: features, measuring and shortcuts (F1)"))}">?</button>` : ""}
         </div>
       </div>
       <div class="drw-cmds" role="toolbar" aria-label="${esc(t("Drawing commands"))}">
@@ -3493,7 +3535,7 @@ export class DrawingWorkspace {
       return s;
     };
     // Rebuilding the rows drops the focus a row click gave the tree; keep it there, on the selected row, so Delete
-    // (and the arrow keys) still reach the tree, as after a click in a CAD app's FeatureManager.
+    // (and the arrow keys) still reach the tree, as after a click in a CAD app's feature tree.
     const hadFocus = host.contains(document.activeElement);
     const top = !this.sel && !this.selA;
     host.innerHTML = `<div role="treeitem" tabindex="${top ? 0 : -1}" aria-selected="${top}" class="drw-ti sheet${top ? " on" : ""}" data-sel="">${ICON.hlr}<span>${esc(sheetName(sh))}</span><small>${esc(sh.size === "custom" ? t("Custom") : sh.size)} · ${scaleText(sh.scale)}</small></div>`
@@ -3615,7 +3657,7 @@ export class DrawingWorkspace {
     try { localStorage.setItem("mc:drwFolds", JSON.stringify([...folded])); } catch { /* storage off */ }
   }
 
-  /** What the properties show, as a PropertyManager title: icon, name and kind, and the key its folds are kept under. */
+  /** What the properties show, as a property panel title: icon, name and kind, and the key its folds are kept under. */
   private pmTitle(): { icon: string; name: string; kind: string; key: string; own: boolean } {
     const sa = this.selA ? this.annot(this.selA) : undefined;
     if (sa) {
@@ -3630,7 +3672,7 @@ export class DrawingWorkspace {
     return { icon: ICON.hlr, name: sheetName(this.sheet), kind: t("Sheet"), key: "s", own: true };
   }
 
-  /** PropertyManager look: a title row (✕ goes back to the sheet) and groups that fold on their title, remembered per kind. */
+  /** Property panel look: a title row (✕ goes back to the sheet) and groups that fold on their title, remembered per kind. */
   private dressProps() {
     const host = this.el.querySelector<HTMLElement>(".drw-props")!;
     const h = this.pmTitle(), selected = !!(this.selA || this.sel);
@@ -3648,7 +3690,7 @@ export class DrawingWorkspace {
       lg.innerHTML = `<button type="button" class="drw-fold" data-fold="${key}" aria-expanded="${!fold}">${lg.innerHTML}</button>`;
       lg.parentElement!.classList.toggle("folded", fold);
     });
-    // A new selection brings its properties into sight, as a CAD app swaps in the PropertyManager.
+    // A new selection brings its properties into sight, as a CAD app swaps in the property panel.
     const at = `${h.key}|${this.selA ?? this.sel ?? ""}`;
     if (at !== this.pmAt) {
       this.pmAt = at;
@@ -3794,6 +3836,7 @@ export class DrawingWorkspace {
     switch (a) {
       case "back": void this.backToModel(); break;
       case "file": this.cancelMode(); this.closeMenus(); this.host.fileMenu?.(b); break;
+      case "help": this.closeMenus(); this.host.help?.(); break;
       case "std3": this.cancelMode(); this.standard3(); break;
       case "model": case "export": case "section": case "dims": case "tables": case "detail": {
         const menu = b.nextElementSibling as HTMLElement, open = menu.hidden;
@@ -4191,18 +4234,19 @@ export class DrawingWorkspace {
     return composeSheet(sh, this.fields(sh), this.kernel.cache, this.facts?.box ?? null, (s, p) => t(s, p), this.ctx(sh));
   }
 
-  async exportAs(kind: "pdf" | "pdf1" | "svg" | "dxf" | "dxf2000" | "png" | "print") {
-    if (!this.store) return;
+  /** Saves the drawing (`file` = the file name, else from the drawing and sheet); returns the name saved, or "" when it failed. */
+  async exportAs(kind: "pdf" | "pdf1" | "svg" | "dxf" | "dxf2000" | "png" | "print", file?: string): Promise<string> {
+    if (!this.store) return "";
     const sheets = kind === "pdf" || kind === "print" ? this.doc.sheets : [this.sheet];
     try {
       if (this.loading) toast(t("Waiting for the views…"));
       await this.allProjected(sheets);
-    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return; }
+    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return ""; }
     const base = this.doc.name || "drawing";
     const out = sheets.map(sh => { const [W, H] = sheetSize(sh); return { prims: this.composed(sh).prims, W, H }; });
     const one = `${base}-${this.sheet.name}`;
     let name = "";
-    const save = (b: Blob, n: string) => { name = n; this.host.download(b, n); };
+    const save = (b: Blob, n: string) => { name = file ?? n; this.host.download(b, name); };
     try {
       if (kind === "svg") save(new Blob([sheetSvg(out[0].prims, out[0].W, out[0].H)], { type: "image/svg+xml" }), `${one}.svg`);
       else if (kind === "dxf2000") save(new Blob([sheetDxf2000(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${one}.dxf`);
@@ -4215,9 +4259,10 @@ export class DrawingWorkspace {
       } else if (kind === "pdf" || kind === "pdf1") {
         const font = await (await fetch(fontUrl)).arrayBuffer();
         save(await sheetsPdf(out, font, this.fields().title), kind === "pdf1" ? `${one}.pdf` : `${base}.pdf`);
-      } else { printSheets(out, base); return; }
+      } else { printSheets(out, base); return "print"; }
       toast(t("Saved {name}", { name }), "success");
-    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
+      return name;
+    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return ""; }
   }
 
   /** For tests: the composed primitives of the current sheet. */

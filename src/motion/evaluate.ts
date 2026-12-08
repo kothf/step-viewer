@@ -10,6 +10,8 @@ import type { CamKey, Interp, Key, MotionStudy, MotorSeg, MotorTrack, PoseKey, S
 /** Mates whose value a key track or a motor changes. */
 export const VALUE_MATES: ReadonlySet<MateType> = new Set(["distance", "angle"]);
 /** Mates whose axis a motor turns or slides the second component about. */
+/** Mates whose value a key track or a motor drives: distance, angle and a path mate held at a distance or percent (FR-MMT-012). */
+export const valueMate = (m: Mate) => VALUE_MATES.has(m.type) || (m.type === "path" && !!m.pathMode);
 export const AXIS_MATES: ReadonlySet<MateType> = new Set(["concentric", "hinge", "screw"]);
 
 /** The eased fraction of a segment ending at a key with interpolation `k`. */
@@ -324,7 +326,7 @@ export function frameAt(study: MotionStudy, t: number, mates: Map<string, Mate>)
     const m = mates.get(k.mate);
     if (!m) continue;
     const a = motorAmount(k, t);
-    if (VALUE_MATES.has(m.type)) f.values[m.id] = (f.values[m.id] ?? m.value ?? 0) + a;
+    if (valueMate(m)) f.values[m.id] = (f.values[m.id] ?? m.value ?? 0) + a;
     else if (AXIS_MATES.has(m.type)) f.axis.push({ mate: m.id, motion: k.motion, amount: a });
   }
   return f;

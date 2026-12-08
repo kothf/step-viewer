@@ -97,6 +97,11 @@ fn native(mut req: Request, url: &str) {
             crate::import::free(arg("id"));
             text("", 200)
         }
+        "/native/config" => text(&crate::config::load(), 200),
+        "/native/config/save" => match crate::config::save(req.as_reader()) {
+            Ok(()) => text("", 200),
+            Err(e) => text(&e, 500),
+        },
         "/native/flow" => match crate::flowjob::start(req.as_reader()) {
             Ok(id) => text(&id.to_string(), 200),
             Err(e) => text(&e, 422),
@@ -175,8 +180,47 @@ fn native(mut req: Request, url: &str) {
 
 /// The machine's memory in bytes (Linux /proc/meminfo; 0 when unknown).
 fn total_memory() -> u64 {
-    std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("MemTotal:").map(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())).flatten())
-        .map_or(0, |kb| kb * 1024)
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|t| t.lines().find_map(|l| l.strip_prefix("MemTotal:").map(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())).flatten())
+            .map_or(0, |kb| kb * 1024)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|t| t.trim().parse::<u64>().ok())
+            .unwrap_or(0)
+    }
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct MemoryStatusEx {
+            length: u32,
+            load: u32,
+            total_phys: u64,
+            avail_phys: u64,
+            total_page: u64,
+            avail_page: u64,
+            total_virtual: u64,
+            avail_virtual: u64,
+            avail_ext: u64,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32;
+        }
+        let mut m = MemoryStatusEx { length: std::mem::size_of::<MemoryStatusEx>() as u32, load: 0, total_phys: 0, avail_phys: 0, total_page: 0, avail_page: 0, total_virtual: 0, avail_virtual: 0, avail_ext: 0 };
+        // SAFETY: the struct is laid out as MEMORYSTATUSEX and its length is set
+        if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 { m.total_phys } else { 0 }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        0
+    }
 }

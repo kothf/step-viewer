@@ -1,3 +1,5 @@
+// Desktop app: the config folder fills localStorage before any other module reads it (userConfig.ts).
+import "./userConfig";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
 import { showSelStatus } from "./selStatus";
@@ -62,16 +64,18 @@ import { gerberName } from "./thermal/copper";
 import { findMaterial, toRef, type MatRef } from "./tools/materials";
 import { BOARD_MATERIAL, DEFAULT_STACK, boardConductivity, boardPlan } from "./thermal/study";
 import { unzipLimited, zip as zipFiles } from "./model/zip";
-import { bindModal, bindTabs, busy, fitTabStrip, confirmModal, emptyState, initConfirmCorners, initModals, initPanels, storage, toast, trapFocus } from "./ui";
+import { bindTabs, busy, fitTabStrip, confirmModal, emptyState, initConfirmCorners, initModals, initPanels, storage, toast, trapFocus } from "./ui";
 import { lang, onLangChange, setLang, startI18n, t, withLang } from "./i18n";
-import { bindCommandBar, onCmTab, relabelCmTabs, selectCmTab, setCmTabs, type CmTabId } from "./commandBar";
-import { renderHelp } from "./help";
+import { bindPluginBar, hasPlugins } from "./script/pluginBar";
+import { isPluginFile } from "./script/plugins";
+import { bindCommandBar, cmTab, onCmTab, relabelCmTabs, selectCmTab, setCmTabs, type CmTabId } from "./commandBar";
+import { initHelp } from "./help";
 import { hint, relocalizeHint, setTips, tipsOn } from "./hints";
 import { initTutorial } from "./tutorialUi";
 import { sparesOn, warmSpare } from "./kernel/spare";
 import { KernelClient, type KernelStatus } from "./kernel/client";
 import { isMeshName, parseMesh } from "./meshLoad";
-import { isSolidWorksName } from "./sw/container";
+import { isSldName } from "./sld/container";
 import { ModelController } from "./model/controller";
 import { SimController } from "./sim/ui";
 import { asmModel, partModel, type AsmModel } from "./sim/model";
@@ -201,6 +205,7 @@ applyThemeToViewer();
 let docs: DocTabs | undefined;
 const modeller = new ModelController({
   openSettings: page => openSettings(page),
+  runMacro: id => void import("./script/ui").then(m => m.runPinned(macroHost, id)),
   viewer,
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
   vp: vpEl,
@@ -577,6 +582,7 @@ const drawing = new DrawingWorkspace({
     return id ? vaultPanel.addBeside(id, name, bytes) : null;
   },
   fileMenu: btn => fileMenu.toggle(btn),
+  help: () => help.open(),
   occtBase: new URL("occt/", document.baseURI).href,
   async currentModel() {
     const live = modeller.store?.doc;
@@ -971,6 +977,15 @@ const is3dName = (n: string) => /\.(step|stp|p21|iges|igs|brep|stl|obj|3mf|sldpr
 /** Opens dropped or chosen files: one 3D model, an SLDASM assembly with its parts, or any number of PCB layers / zips. */
 async function openFiles(files: File[]) {
   if (!files.length) return;
+  // plugins (FR-SC-071): each asks before it is installed; the rest opens as usual
+  {
+    const plg = files.filter(f => isPluginFile(f.name));
+    if (plg.length) {
+      await (await import("./script/pluginUi")).installPluginFiles(plg);
+      files = files.filter(f => !plg.includes(f));
+      if (!files.length) return;
+    }
+  }
   // simulation results (.mcadres): the model opened with them first, then they go onto it
   {
     const res = files.filter(f => f.name.toLowerCase().endsWith(RESULTS_EXT));
@@ -1009,8 +1024,8 @@ async function openFiles(files: File[]) {
   if (asmFile) { if (!(await toOpenTab(asmFile, "asm"))) await asm.openFile(asmFile, handleOf(asmFile)); return; }
   const partFile = files.find(f => modeller.isPartName(f.name));
   if (partFile) { if (!(await toOpenTab(partFile, "part"))) await modeller.openFile(partFile, handleOf(partFile)); return; }
-  const sw = files.filter(f => isSolidWorksName(f.name));
-  if (sw.length) return openSolidWorks(sw);
+  const sw = files.filter(f => isSldName(f.name));
+  if (sw.length) return openSldFiles(sw);
   const model = files.find(f => is3dName(f.name));
   if (model && files.length === 1) return openFile(model);
   const pcb = await pcbFilesOf(files);
@@ -1055,11 +1070,11 @@ let loadToken = 0;
 }
 
 /**
- * SLDPRT / SLDASM: the kernel worker reads the Parasolid model inside each part,
+ * SLDPRT / SLDASM: the kernel worker reads the X_T model inside each part,
  * places an assembly's parts and hands back STEP, which then opens as usual.
  * An assembly needs its part files dropped with it (or its whole folder).
  */
-async function openSolidWorks(files: File[]) {
+async function openSldFiles(files: File[]) {
   const asm = files.filter(f => /\.sldasm$/i.test(f.name)).sort((a, b) => b.size - a.size);
   const main = asm[0] ?? files[0];
   const name = main.name;
@@ -1071,9 +1086,9 @@ async function openSolidWorks(files: File[]) {
   setLoading(true, t("Reading the SLDPRT/SLDASM model in {name}…", { name }), 5);
   const parts = asm.length ? files : [main];
   if (!asm.length && files.length > 1) toast(t("Opening {name}. Open one part at a time, or drop the assembly with its parts.", { name }));
-  let res: Awaited<ReturnType<typeof kernel.solidworks>>;
+  let res: Awaited<ReturnType<typeof kernel.sldToStep>>;
   try {
-    res = await kernel.solidworks(await Promise.all(parts.map(async f => ({ name: f.name, buffer: await f.arrayBuffer() }))), name);
+    res = await kernel.sldToStep(await Promise.all(parts.map(async f => ({ name: f.name, buffer: await f.arrayBuffer() }))), name);
   } catch (err) {
     if (token !== loadToken) return;
     setLoading(false);
@@ -2252,12 +2267,12 @@ new ResizeObserver(() => fitToolbar()).observe($(".topbar"));
 new MutationObserver(() => fitToolbar()).observe($("#app"), { attributes: true, attributeFilter: ["class"] });
 onLangChange(() => requestAnimationFrame(fitToolbar));
 
-// ---------- command bar (FRS 13.2, FR-UI-010): tabs follow what is open ----------
+// ---------- Command bar (FRS 13.2, FR-UI-010): tabs follow what is open ----------
 bindCommandBar();
 function syncCmTabs() {
   const app = $("#app");
   const list: CmTabId[] = app.classList.contains("gerber") ? []
-    : app.classList.contains("model") ? ["features", "sketch", "surfaces", "sheetmetal", "weldments", "simulation", "evaluate"]
+    : app.classList.contains("model") ? ["features", "sketch", "surfaces", "sheetmetal", "weldments", "simulation", "evaluate", ...(hasPlugins() ? ["macros" as const] : [])]
     : app.classList.contains("asm") ? ["assembly", "simulation", "evaluate"]
     : $("#empty").hidden ? (thermal.has() ? ["thermal", "evaluate"] : ["evaluate"]) : [];
   setCmTabs(list);
@@ -3493,7 +3508,7 @@ function openSettings(page?: SettingsPage) {
 }
 $("#settings-btn").addEventListener("click", () => openSettings());
 window.addEventListener("keydown", e => {
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ",") { e.preventDefault(); if (!document.getElementById("prefs-dlg")) openSettings(); }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ",") { e.preventDefault(); if (!document.querySelector("#prefs-dlg[open]")) openSettings(); }
 });
 $<HTMLInputElement>("#tangent-edges").checked = viewer.tangentEdges;
 $<HTMLInputElement>("#tangent-edges").addEventListener("change", e => viewer.setTangentEdges((e.target as HTMLInputElement).checked));
@@ -3514,9 +3529,92 @@ function setTheme(next: "light" | "dark") {
   applyThemeToViewer();
 }
 $("#theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
-const help = bindModal($<HTMLDialogElement>("#help"));
+// Help (src/help.ts): its pages load the first time it opens. Try it buttons run app actions; F1 opens the page for what you are doing.
+/** The Help page for what the drawing window is doing (F1). */
+function drawingTopic(k: string | null): string {
+  if (k === "section" || k === "detail" || k === "aux" || k === "crop" || k === "break" || k === "brokenout" || k === "altpos" || k === "projected") return "drawing-views";
+  if (k === "dim" || k === "dimset") return "drawing-dims";
+  if (k === "note" || k === "gtol" || k === "datum" || k === "dtarget" || k === "surf" || k === "weld" || k === "cloud") return "drawing-annot";
+  if (k === "hole" || k === "cline" || k === "htable") return "drawing-marks";
+  if (k === "balloon" || k === "btable" || k === "wtable" || k === "ctable") return "drawing-asm";
+  if (k === "sk") return "drawing-annot";
+  return "drawings";
+}
+/** Why a Help "Try it" action can't run now, or null. */
+function helpWhy(a: string): string | null {
+  const [k, v] = [a.split(":")[0], a.slice(a.indexOf(":") + 1)];
+  if (k === "file") {
+    const it = fileMenu.items().find(x => x !== "-" && x.id === v) as { on: boolean; why?: string; hidden?: boolean } | undefined;
+    if (!it || it.hidden) return t("Not available in this window");
+    return it.on ? null : it.why ?? t("Not available now");
+  }
+  if (k === "page") {
+    if (isPcbMode() || $("#app").classList.contains("drawing")) return t("Go back to a 3D model first");
+    if (!viewer.parts.length) return t("Open a model first");
+    return null;
+  }
+  if (k === "tutorial" || k === "settings") return null;
+  if (k === "cmd") {
+    if (isPcbMode() || $("#app").classList.contains("drawing")) return t("Go back to a 3D model first");
+    if (modeller.active) return modeller.helpCommandWhy(v);
+    // with nothing open, Try it starts a part; over another document it says how to get one
+    return viewer.parts.length ? t("Start a part first: File ▸ New part") : null;
+  }
+  if (k === "asm") {
+    if (!$("#app").classList.contains("asm")) return t("Start an assembly first: File ▸ New assembly");
+    const b = document.querySelector<HTMLButtonElement>(`#asm-tools [data-ac="${CSS.escape(v)}"]`);
+    if (!b) return t("Not available now");
+    return b.disabled ? (v === "mate" || v === "interfere" ? t("Insert at least two components first") : t("Insert a component first")) : null;
+  }
+  if (k === "drw") return $("#app").classList.contains("drawing") ? drawing.helpCommandWhy(v) : t("Start a drawing first: File ▸ New drawing");
+  if (k === "sim") {
+    if (isPcbMode() || $("#app").classList.contains("drawing")) return t("Go back to a 3D model first");
+    if (!modeller.active && !asm.active) return t("Open a part or an assembly first");
+    return null;
+  }
+  return t("Not available now");
+}
+const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
+  why: helpWhy,
+  run(a) {
+    const why = helpWhy(a);
+    if (why) return why;
+    const [k, v] = [a.split(":")[0], a.slice(a.indexOf(":") + 1)];
+    $<HTMLDialogElement>("#help").close();
+    if (k === "file") void fileMenu.run(v);
+    else if (k === "page") { panels.show("right"); $(`#rt-${v}`).click(); }
+    else if (k === "tutorial") tutorial.start();
+    else if (k === "settings") openSettings(v && v !== "settings" ? (v as SettingsPage) : undefined);
+    else if (k === "asm") document.querySelector<HTMLButtonElement>(`#asm-tools [data-ac="${CSS.escape(v)}"]`)?.click();
+    else if (k === "drw") drawing.helpCommand(v);
+    else if (k === "sim") {
+      selectCmTab("simulation");
+      sim.helpRun(v);
+    }
+    else if (k === "cmd") {
+      if (!modeller.active) modeller.newPart(undefined, true);
+      // the new part's planes are drawn after its first (quiet) rebuild; the command waits a frame for the view
+      requestAnimationFrame(() => modeller.helpCommand(v));
+    }
+  },
+  context() {
+    const app = $("#app").classList;
+    if (isPcbMode()) return "pcb";
+    if (app.contains("drawing")) return drawingTopic(drawing.toolKind);
+    if (app.contains("sketching")) return "sketch-basics";
+    if (cmTab() === "simulation") return "analysis";
+    if (cmTab() === "thermal") return "thermal-maps";
+    if (app.contains("model")) return "part-start";
+    if (app.contains("asm")) return "asm-start";
+    return viewer.parts.length ? "navigate" : "welcome";
+  },
+});
 $("#help-btn").addEventListener("click", () => help.open());
-renderHelp($("#help-body"));
+// Links to a Help topic from notes in panels (`data-help-topic`).
+document.addEventListener("click", e => {
+  const a = (e.target as HTMLElement).closest<HTMLElement>("[data-help-topic]");
+  if (a) { e.preventDefault(); help.open(a.dataset.helpTopic); }
+});
 
 // ---------- interface language ----------
 function showLang() {
@@ -3531,7 +3629,7 @@ showLang();
 setDoc("", "idle");
 onLangChange(() => {
   showLang();
-  renderHelp($("#help-body"));
+  help.relang();
   relocalizeHint();
   setDoc(...docState);
   if (isPcbMode()) pcbStats(); else if (viewer.parts.length) showModelStats();
@@ -4234,6 +4332,31 @@ function fileMenuLive(): LiveKind {
   if (k && k !== "drawing") return k;
   return modeller.active ? "part" : asm.active ? "asm" : viewer.parts.length ? "model" : null;
 }
+/** What macros reach of the app (FR-SC-010, FR-SC-064). */
+const macroHost: import("./script/ui").MacroHost = {
+  doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
+  blocked: () => (drawing.open ? "Close the drawing first: macros change parts and assemblies" : asm.active ? asm.macroBlocked() : modeller.macroBlocked()),
+  asmDoc: () => (asm.active ? asm.doc ?? null : null),
+  applyAsm: (d, isNew) => asm.applyMacro(d, isNew),
+  apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
+  makeDrawing: async req => {
+    // The part or assembly the run left on screen (FR-SC-086): a new drawing of it, as File ▸ New drawing.
+    if (req.of === "asm" ? !asm.active : !modeller.active) throw new Error(req.of === "asm" ? "The assembly is not on screen" : "The part is not on screen");
+    drawing.modelKey = req.of === "asm" ? `asm:${asm.doc?.id}` : `part:${modeller.store?.doc.id}`;
+    const props: import("./drawing/types").DrawingProps = {};
+    for (const k of ["title", "number", "material", "author"] as const) if (req[k]) props[k] = req[k];
+    return drawing.fromMacro({ size: req.size, format: req.format, projection: req.projection, views: req.views, name: req.name, props, exports: req.exports });
+  },
+  version: __APP_VERSION__,
+  kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
+  selection: () => modeller.macroSelection(),
+};
+bindPluginBar({
+  blocked: () => macroHost.blocked(),
+  run: (plugin, cmd) => void import("./script/pluginUi").then(m => m.runPluginCommand(macroHost, plugin, cmd)),
+  manage: () => void import("./script/pluginUi").then(m => m.openPlugins()),
+  plugins: () => syncCmTabs(),
+});
 const fileMenu = new FileMenu({
   live: fileMenuLive,
   docCount: () => docs?.tabs.length ?? 0,
@@ -4362,6 +4485,8 @@ const fileMenu = new FileMenu({
   },
   vault: btn => vaultMenu.toggle(btn),
   settings: () => openSettings(),
+  macros: () => void import("./script/ui").then(m => m.openMacros(macroHost)),
+  plugins: () => void import("./script/pluginUi").then(m => m.openPlugins()),
   properties() {
     if (drawing.open) drawing.sheetProperties();
     else if (fileMenuLive() === "part") modeller.editProps();
@@ -4372,12 +4497,17 @@ installDesktopMenu({
   fileItems: () => fileMenu.items(),
   recent: async () => (await recentList()).map(r => r.name),
   runFile: id => void fileMenu.run(id),
+  help: topic => help.open(topic),
 });
 $("#file-btn").addEventListener("click", e => fileMenu.toggle(e.currentTarget as HTMLElement));
 
 // ---------- keyboard ----------
 window.addEventListener("keydown", e => {
-  if (drawing.open) return;
+  if (drawing.open) {
+    // F1 opens Help over a drawing too, at the page for the tool in use.
+    if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("dialog")) { e.preventDefault(); help.open(); }
+    return;
+  }
   const t = e.target as HTMLElement;
   if (t.matches("input, select, textarea")) return;
   // Keyboard users: let Enter / Space press the focused control, and keep keys inside dialogs and sheets.
@@ -4444,5 +4574,5 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
   tunnelBench: async (o?: unknown) => (await import("./flow/bench")).tunnelBench(o as never), tubeBench: async (o?: unknown) => (await import("./flow/bench")).tubeBench(o as never), simBench: async (o?: unknown) => (await import("./sim/bench")).simBench(o as never) } });

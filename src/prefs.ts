@@ -2,11 +2,12 @@
 // localStorage, so the controller, the sketch editor and the dialog (prefsUi.ts) read the same values.
 // The sketch keys predate the dialog (the sketch quick bar writes them too) and keep their names.
 import { DEFAULT_SNAPS, SNAP_KINDS, parseSnaps } from "./sketch/snaps";
+import { toRef, validMaterial, type MatRef } from "./tools/materials";
 
 export type PrefKey =
   | "rotateToSketch" | "quality" | "verify" | "autosave" | "lenStep" | "angStep" | "middle" | "wheel"
   | "autoRels" | "showRels" | "modelSnap" | "slotDims" | "addDims" | "grid" | "gridSnap" | "gridStep"
-  | "shade" | "snaps" | "importQuality" | "projectFace";
+  | "shade" | "snaps" | "importQuality" | "projectFace" | "newMaterial";
 
 export interface Prefs {
   /** Turn the view normal to the sketch plane when a sketch opens. */
@@ -42,6 +43,8 @@ export interface Prefs {
   snaps: string;
   /** Mesh of STEP/IGES/BREP files when they are opened (the exact geometry is unchanged). */
   importQuality: "draft" | "normal" | "fine";
+  /** Material of new parts as stored `MatRef` JSON ("" = none); read with `newPartMaterial`. */
+  newMaterial: string;
 }
 
 /** The canonical stored text of a set of snaps (menu order), so equal sets compare equal. */
@@ -56,7 +59,7 @@ export const DEFAULT_PREFS: Prefs = {
   // Off: new curves stay under defined (blue) until the user dimensions them; Add dimensions turns it on.
   slotDims: false, addDims: false,
   grid: false, gridSnap: false, gridStep: 0,
-  shade: true, snaps: snapsText(DEFAULT_SNAPS), importQuality: "normal",
+  shade: true, snaps: snapsText(DEFAULT_SNAPS), importQuality: "normal", newMaterial: "",
 };
 
 /** localStorage key of each preference. Booleans that default to on are stored "0" when off, the others "1" when on. */
@@ -65,7 +68,7 @@ export const PREF_STORE: Record<PrefKey, string> = {
   lenStep: "mc:lenStep", angStep: "mc:angStep", middle: "mc:middle", wheel: "mc:wheel",
   autoRels: "mc:autoRels", showRels: "mc:skRels", modelSnap: "mc:modelSnap", slotDims: "mc:slotDims", addDims: "mc:skAutoDims",
   grid: "mc:skGrid", gridSnap: "mc:skGridSnap", gridStep: "mc:skGridStep",
-  shade: "mc:skShade", snaps: "mc:skSnaps", importQuality: "mc:importQuality",
+  shade: "mc:skShade", snaps: "mc:skSnaps", importQuality: "mc:importQuality", newMaterial: "mc:newMaterial",
 };
 
 /** Seconds offered for the recovery journal (0 = off). */
@@ -89,6 +92,7 @@ export function parsePref<K extends PrefKey>(k: K, raw: string | null): Prefs[K]
   if (k === "middle") return (raw === "rotate" || raw === "pan" ? raw : def) as Prefs[K];
   if (k === "importQuality") return (["draft", "normal", "fine"].includes(raw) ? raw : def) as Prefs[K];
   if (k === "snaps") return snapsText(parseSnaps(raw)) as Prefs[K];
+  if (k === "newMaterial") { const m = materialText(raw); return (m === null ? def : m) as Prefs[K]; }
   if (k === "wheel") return (raw === "reverse" || raw === "normal" ? raw : def) as Prefs[K];
   return def;
 }
@@ -150,4 +154,21 @@ export function settingMatches(query: string, texts: string[]) {
   if (!words.length) return true;
   const hay = texts.join(" ").toLowerCase();
   return words.every(w => hay.includes(w));
+}
+
+/** The stored text of a material for `newMaterial`: its `MatRef` JSON, "" for none, null when unusable. */
+export function materialText(raw: string): string | null {
+  if (!raw) return "";
+  try {
+    const o = JSON.parse(raw) as MatRef;
+    const m = validMaterial(o);
+    if (!m) return null;
+    return JSON.stringify({ ...toRef(m), ...(typeof o.cat === "string" && o.cat !== "custom" ? { cat: o.cat } : {}) });
+  } catch { return null; }
+}
+
+/** The material new parts get (Settings ▸ Materials), or null. */
+export function newPartMaterial(): MatRef | null {
+  const s = getPref("newMaterial");
+  try { return s ? JSON.parse(s) as MatRef : null; } catch { return null; }
 }

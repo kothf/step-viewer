@@ -2,6 +2,7 @@
 // support and load panels with face picking), Solve with progress, and the result plot on the model.
 // The study lives in `PartDoc.studies` (undo steps like any edit); results are view-only and go out of
 // date when the model, the material or the study changes.
+import { airBalance, type AirBalance } from "./airBalance";
 import * as THREE from "three";
 import { cmTab, onCmTab, selectCmTab } from "../commandBar";
 import fontUrl from "dejavu-fonts-ttf/ttf/DejaVuSans.ttf?url";
@@ -138,7 +139,7 @@ const BOLT_NOTE = "Tension, shear and bending of each bolt as a beam. The safety
 /** The solver's stages as the status bar names them. */
 const STAGE_TEXT: Record<SimStage, string> = {
   geometry: "reading the geometry", cells: "cutting the cells", assemble: "building the equations", factor: "factorising the matrix",
-  solve: "solving", modes: "finding the modes", time: "stepping in time", results: "reading the results",
+  solve: "solving", contact: "finding where the parts touch", modes: "finding the modes", time: "stepping in time", results: "reading the results",
 };
 /** Angle between neighbouring facets of a thermal study's geometry, rad: the chord deviation decides above a radius of 0.4 mm, and temperatures do not need rounder small holes (a board with 300 holes read in 25 s at 0.05). */
 const THERMAL_ANG = 0.2;
@@ -217,7 +218,10 @@ const TIP: Record<string, string> = {
 /** What a thermal study plots. */
 const THERMAL_PLOTS: PlotKind[] = ["temp", "rise", "flux", "err", "dmap"];
 const THERMAL_ASSUMPTIONS = "Steady heat conduction with constant material properties. Results are estimates for design and depend on the heat sources and the cooling chosen: film coefficients above all are rough figures. They do not replace a validated analysis where one is required.";
-const PLOTS: [PlotKind, string][] = [["vm", "von Mises stress"], ["u", "Displacement"], ["ux", "Displacement X"], ["uy", "Displacement Y"], ["uz", "Displacement Z"], ["sf", "Safety factor"], ["temp", "Temperature"], ["rise", "Temperature rise"], ["flux", "Heat flux"], ["err", "Error estimate"], ["dmap", "Difference from the map"]];
+const PLOTS: [PlotKind, string][] = [["vm", "von Mises stress"], ["u", "Displacement"], ["ux", "Displacement X"], ["uy", "Displacement Y"], ["uz", "Displacement Z"], ["sf", "Safety factor"], ["temp", "Temperature"], ["rise", "Temperature rise"], ["flux", "Heat flux"], ["err", "Error estimate"], ["dmap", "Difference from the map"], ["cstate", "Contact state"]];
+/** Colours of the contact state plot (FR-FC-002): open, stuck (or closed without friction), slipping; grey = no contact face */
+const CSTATE_RGB = [[0.55, 0.75, 0.95], [0.2, 0.62, 0.35], [0.93, 0.47, 0.1]];
+const CSTATE_TEXT = ["Apart", "Stuck", "Slipping"];
 /** Safety factors above this are drawn as this (lightly loaded regions would hide the rest of the scale). */
 const SF_TOP = 10;
 /** What a mode shape can be coloured by. */
@@ -236,6 +240,9 @@ const WELD_NOTE = "A weld joins two components along the picked edges. Set their
 const CONNECTOR_NOTE = "A connector ties the faces of its two sides together, each side moving as a whole: rigidly, or through a spring.";
 const MASS_NOTE = "A mass is spread over its faces: it weighs under gravity and spinning, and lowers the natural frequencies.";
 const SPOT_RESULT_NOTE = "Spot weld stress: the largest force of one spot over its area. Compare it with the allowable shear stress of the weld.";
+const CONTACT_NOTE = "Contact: the two components press on each other but are not glued. Where the loads pull them apart they open; a gap up to the gap tolerance closes before they press. Along the faces friction holds them until it gives, then they slip (μ in the row, 0 = no friction). A modal study takes them as sliding.";
+/** Coulomb friction a newly chosen Contact gets (FR-FC-001); a contact saved without μ stays frictionless */
+const DEFAULT_MU = 0.2;
 const GLUE_NOTE = "Adhesive: the two components are joined through an elastic layer of this thickness and modulus. Set the gap tolerance to at least the layer's thickness when they are modelled apart.";
 const WELD_RESULT_NOTE = "Weld stress: the largest force per length over the throat. Compare it with the allowable stress of the weld metal.";
 const BOLT_COLOR = 0x7048e8;
@@ -874,7 +881,7 @@ export class SimController {
     const last = this.res?.passes.at(-1);
     return {
       studyName: this.study()?.name ?? null, items: [...(this.study()?.supports ?? []), ...(this.study()?.loads ?? [])].map(i => ({ type: i.type, name: i.name ?? "", faces: i.faces.map(f => f.name), at: i.faces.map(f => f.hint ?? null), flow: (i as { flow?: string }).flow ?? null, temp: (i as { temp?: number }).temp ?? null, value: (i as { value?: { v: number } }).value?.v ?? null })),
-      print: this.printState(), filmStats: this.filmStats, together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
+      print: this.printState(), filmStats: this.filmStats, together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), airHeat: this.res && !this.stale() ? this.airBalances(this.res).map(x => ({ id: x.id, ...x.b })) : [], waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
       passes: this.res?.passes.map(p => ({ p: p.p, raised: p.raised ?? null, cells: p.cells, dofs: p.dofs, energy: p.energy, change: p.change, ms: p.ms, memory: p.memory ?? null })) ?? [], errors: last?.errors ?? [], capped: last?.capped ?? null, auto: !!this.study()?.auto, autoRuns: this.autoRuns,
       maxU: last?.maxU ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running, flowp: this.flowpInfo,
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
@@ -884,7 +891,7 @@ export class SimController {
       animating: !!this.anim, frames: this.anim?.frames ?? 0, gifs: this.gifs, gif: this.lastGif, near: this.nearModes(this.res?.passes.at(-1)), bodies: this.res?.parts ?? 1, bodyMats: this.res?.bodyMats?.map(b => b.name) ?? null, speed: this.speed, cumul: this.cumul, more: !!this.res?.passes.at(-1)?.more, range: this.study()?.settings.range ?? null,
       caps: { n: this.caps.length, ...this.capInfo },
       compRows: this.compRows().map(x => ({ name: this.res!.comps![x.d].name, vm: x.maxVm, u: x.maxU, sf: x.sf })), compSel: this.aloneDom(), drawn: this.overlay ? this.drawnTris() : 0, pose: { moved: this.pose.moved, off: this.pose.off.filter(Boolean).length }, plotBox: this.plotBox(),
-      asm: this.host.asm(), comps: this.res?.comps?.map(c => c.name) ?? null, contacts: (last?.contacts ?? []).map(c => ({ a: this.res?.comps?.[c.a]?.name ?? "", b: this.res?.comps?.[c.b]?.name ?? "", area: c.area, type: c.type, force: c.force ?? null, moment: c.moment ?? null, at: c.at ?? null })), links: this.study()?.links ?? [],
+      asm: this.host.asm(), comps: this.res?.comps?.map(c => c.name) ?? null, contacts: (last?.contacts ?? []).map(c => ({ a: this.res?.comps?.[c.a]?.name ?? "", b: this.res?.comps?.[c.b]?.name ?? "", area: c.area, type: c.type, force: c.force ?? null, moment: c.moment ?? null, at: c.at ?? null, ...(c.type === "contact" ? { closed: c.closed ?? 0, opening: c.opening ?? 0, pressure: c.pressure ?? 0, gap0: c.gap0 ?? 0, mu: c.mu ?? 0, stick: c.stick ?? 0, slip: c.slip ?? 0 } : {}) })), contactSteps: last?.contactSteps ?? null, contactSettled: last?.contactSettled ?? null, links: this.study()?.links ?? [],
       compList: this.host.asm() ? this.host.comps().map(c => { const o = this.study()?.comps?.[c.id]; return { id: c.id, name: c.name, off: !!o?.off, rigid: !!o?.rigid, board: o?.board ?? null, material: o?.material?.name ?? c.material, own: !!o?.material }; }) : null, excluded: this.res?.off ?? [],
       found: this.freshFound(this.study())?.list.map(c => ({ a: this.found!.comps[c.a]?.name ?? "", b: this.found!.comps[c.b]?.name ?? "", area: c.area, gap: c.gap, at: c.at })) ?? null, finding: this.finding, linkSel: this.linkSel,
       patches: this.marks.children.filter(o => o.userData.simPatch).map(o => ({ side: o.userData.simPatch as string, tris: ((o as THREE.Mesh).geometry.getAttribute("position")?.count ?? 0) / 3 })),
@@ -1098,6 +1105,12 @@ export class SimController {
   }
 
   // ---------- commands ----------
+
+  /** Help's Try it: a new study of the kind the page is about, the analysis switched first. */
+  helpRun(c: string) {
+    this.command(c === "newthermal" ? "mode-thermal" : c === "newflow" || c === "newtunnel" ? "mode-flow" : "mode-structural");
+    this.command(c);
+  }
 
   private command(c: string) {
     const before = this.edit;
@@ -1767,7 +1780,7 @@ export class SimController {
       // each region's thermal expansion, 1e-6/K (a temperature load): null = its material gives none
       let alphas: { name: string; a: number | null }[] = [];
       // an assembly: every component is its own body with its part's material, joined to the others where they touch
-      let joined: { gap: number; links: { a: number; b: number; type: "sliding" | "none" | "adhesive"; kn?: number; kt?: number }[] } | undefined;
+      let joined: { gap: number; links: { a: number; b: number; type: "sliding" | "none" | "adhesive" | "contact"; kn?: number; kt?: number; mu?: number }[] } | undefined;
       if (asm) {
         if (!bodies?.length) throw new Error("E-SIM-NOBODY");
         const steelParts = new Set(this.host.comps().filter(c => c.fastener).map(c => c.id));
@@ -1787,7 +1800,7 @@ export class SimController {
         const at = new Map(bodies.map((b, i) => [b.key, i]));
         // the pairs with their gaps and patches are found beside the solve, for the Connections table
         if (!this.freshFound(st)) void this.findFrom(bodies, st.settings.gap ?? DEFAULT_GAP, this.foundKey(st)).then(() => { this.renderAll(); this.drawMarks(); }).catch(() => {});
-        joined = { gap: st.settings.gap ?? DEFAULT_GAP, links: (st.links ?? []).flatMap(l => (l.type !== "resist" && l.type !== "pad" && l.type !== "bolted" && l.type !== "perfect" && l.type !== "air" && at.has(l.a) && at.has(l.b) ? [{ a: at.get(l.a)!, b: at.get(l.b)!, type: l.type, ...(l.type === "adhesive" ? { kn: glueStiffness(l)[0], kt: glueStiffness(l)[1] } : {}) }] : [])) };
+        joined = { gap: st.settings.gap ?? DEFAULT_GAP, links: (st.links ?? []).flatMap(l => (l.type !== "resist" && l.type !== "pad" && l.type !== "bolted" && l.type !== "perfect" && l.type !== "air" && at.has(l.a) && at.has(l.b) ? [{ a: at.get(l.a)!, b: at.get(l.b)!, type: l.type, ...(l.type === "adhesive" ? { kn: glueStiffness(l)[0], kt: glueStiffness(l)[1] } : {}), ...(l.type === "contact" && l.mu ? { mu: l.mu } : {}) }] : [])) };
       } else if (m && bodies && bodies.length > 1 && bodies.some(b => this.bodyMatOf(doc, b.key))) {
         regions = bodies.map(b => {
           const q = this.bodyMatOf(doc, b.key) ?? m;
@@ -2619,8 +2632,9 @@ export class SimController {
     const key = pairKey;
     const typed = new Map((st.links ?? []).filter(l => !THERMAL_LINK_TYPES.has(l.type)).map(l => [key(l.a, l.b), l.type]));
     const glue = new Map((st.links ?? []).filter(l => l.type === "adhesive").map(l => [key(l.a, l.b), l]));
+    const fric = new Map((st.links ?? []).filter(l => l.type === "contact").map(l => [key(l.a, l.b), l.mu ?? 0]));
     const names = new Map([...(pre?.comps ?? []), ...comps].map(c => [c.key, c.name]));
-    type Row = { a: string; b: string; area: number | null; gap?: number; force?: number[]; moment?: number[] };
+    type Row = { a: string; b: string; area: number | null; gap?: number; force?: number[]; moment?: number[]; closed?: number; opening?: number; pressure?: number; mu?: number; stick?: number; slip?: number };
     // what was found before the solve (with its gaps), then what the solve joined, then pairs only typed
     const rows: Row[] = (pre?.list ?? []).map(c => ({ a: pre!.comps[c.a]?.key ?? "", b: pre!.comps[c.b]?.key ?? "", area: c.area, gap: c.gap })).filter(r => r.a && r.b);
     const at = new Map(rows.map(r => [key(r.a, r.b), r]));
@@ -2629,8 +2643,9 @@ export class SimController {
       if (!a || !b) continue;
       const r = at.get(key(a, b));
       // the solver's own row: its components in its order, since the force is what its first passes to its second
-      if (r) { r.a = a; r.b = b; r.area = c.area; r.force = c.force; r.moment = c.moment; }
-      else { const n: Row = { a, b, area: c.area, force: c.force, moment: c.moment }; rows.push(n); at.set(key(a, b), n); }
+      const got = c.type === "contact" ? { closed: c.closed ?? 0, opening: c.opening ?? 0, pressure: c.pressure ?? 0, ...(c.mu ? { mu: c.mu, stick: c.stick ?? 0, slip: c.slip ?? 0 } : {}) } : {};
+      if (r) { r.a = a; r.b = b; r.area = c.area; r.force = c.force; r.moment = c.moment; Object.assign(r, got); }
+      else { const n: Row = { a, b, area: c.area, force: c.force, moment: c.moment, ...got }; rows.push(n); at.set(key(a, b), n); }
     }
     const mag = (v: number[]) => Math.hypot(v[0], v[1], v[2]), forces = rows.some(r => r.force), gaps = rows.some(r => r.gap != null);
     for (const l of st.links ?? []) if (!THERMAL_LINK_TYPES.has(l.type) && !at.has(key(l.a, l.b))) rows.push({ a: l.a, b: l.b, area: null });
@@ -2645,20 +2660,25 @@ export class SimController {
       + `<label class="sim-kv2">${esc(t("Gap tolerance"))} <input type="number" data-k="gap" min="0" step="0.05" value="${sig((st.settings.gap ?? DEFAULT_GAP) * f)}" aria-label="${esc(t("Gap tolerance"))}" /> ${esc(units.current)}</label>`
       + `<button class="btn small sim-find" data-a="findlinks"${this.finding || this.running ? " disabled" : ""}>${esc(this.finding ? t("Finding the connections…") : t("Find connections"))}</button>`;
     if (all >= 4) html += `<div class="sim-lfilter"><select data-k="cfilter" aria-label="${esc(t("Component"))}"><option value="">${esc(t("All components"))}</option>${used.map(k => `<option value="${esc(k)}"${k === fl.comp ? " selected" : ""} translate="no">${esc(names.get(k) ?? k)}</option>`).join("")}</select>`
-      + `<select data-k="tfilter" aria-label="${esc(t("Type"))}">${opt("", "All types", fl.type)}${opt("bonded", "Bonded", fl.type)}${opt("sliding", "Sliding", fl.type)}${opt("adhesive", "Adhesive", fl.type)}${opt("none", "Not joined", fl.type)}</select></div>`;
+      + `<select data-k="tfilter" aria-label="${esc(t("Type"))}">${opt("", "All types", fl.type)}${opt("bonded", "Bonded", fl.type)}${opt("sliding", "Sliding", fl.type)}${opt("contact", "Contact", fl.type)}${opt("adhesive", "Adhesive", fl.type)}${opt("none", "Not joined", fl.type)}</select></div>`;
     if (all) {
       const rows = shown;
       html += `<table class="sim-contacts"><thead><tr><th>${esc(t("Components"))}</th><th>${esc(t("Area"))}, ${esc(units.current)}²${gaps ? `<br />${esc(t("Gap"))}, ${esc(units.current)}` : ""}</th>${forces ? `<th>${esc(t("Force"))}, N<br />${esc(t("Moment"))}, N·m</th>` : ""}<th>${esc(t("Type"))}</th></tr></thead><tbody>`
         + rows.map(r => {
           const cur = typed.get(key(r.a, r.b)) ?? "bonded";
           const k = key(r.a, r.b), patch = !!pre?.list.some(c => key(pre.comps[c.a]?.key ?? "", pre.comps[c.b]?.key ?? "") === k);
-          return `<tr data-link="${esc(k)}"${patch ? ` data-a="link" tabindex="0"` : ""} class="${k === this.linkSel ? "sel" : ""}"><td translate="no">${esc(names.get(r.a) ?? r.a)} – ${esc(names.get(r.b) ?? r.b)}</td><td>${r.area == null ? "" : sig(r.area * f * f)}${gaps ? `<br /><span data-v="cgap">${r.gap == null ? "" : String(Number((r.gap * f).toPrecision(2)))}</span>` : ""}</td>`
+          return `<tr data-link="${esc(k)}"${patch ? ` data-a="link" tabindex="0"` : ""} class="${k === this.linkSel ? "sel" : ""}"><td translate="no">${esc(names.get(r.a) ?? r.a)} – ${esc(names.get(r.b) ?? r.b)}</td><td>${r.area == null ? "" : sig(r.area * f * f)}${gaps ? `<br /><span data-v="cgap">${r.gap == null ? "" : String(Number((r.gap * f).toPrecision(2)))}</span>` : ""}${r.closed != null ? `<br /><span data-v="cclosed" title="${esc(t("Largest opening {o} {u}; highest pressure {p} MPa", { o: sig(r.opening! * f), u: units.current, p: sig(r.pressure!) }))}">${esc(t("{n} touching", { n: `${Math.round(100 * r.closed / (r.area || 1))} %` }))}</span>` : ""}</td>`
             + (forces ? `<td><span data-v="cforce" title="${r.force ? `${r.force.map(x => sig(x)).join(", ")} N` : ""}">${r.force ? sig(mag(r.force)) : ""}</span><br /><span data-v="cmoment" title="${r.moment ? `${r.moment.map(x => sig(x * 1e-3)).join(", ")} N·m` : ""}">${r.moment ? sig(mag(r.moment) * 1e-3) : ""}</span></td>` : "")
-            + `<td><select data-k="link" data-a="${esc(r.a)}" data-b="${esc(r.b)}" aria-label="${esc(t("Type"))}">${opt("bonded", "Bonded", cur)}${opt("sliding", "Sliding", cur)}${opt("adhesive", "Adhesive", cur)}${opt("none", "Not joined", cur)}</select></td></tr>`
-            + (cur === "adhesive" ? `<tr class="sim-glue" data-glue="${esc(k)}"><td colspan="${forces ? 4 : 3}"><label title="${esc(t("Thickness of the adhesive layer"))}">${esc(t("Thickness"))} <input type="number" data-k="gluet" data-a="${esc(r.a)}" data-b="${esc(r.b)}" min="0" step="0.05" value="${trim(glue.get(k)?.t ?? DEFAULT_GLUE.t)}" /> mm</label> <label title="${esc(t("Elastic modulus of the adhesive"))}">E <input type="number" data-k="gluee" data-a="${esc(r.a)}" data-b="${esc(r.b)}" min="0" step="100" value="${trim(glue.get(k)?.E ?? DEFAULT_GLUE.E)}" /> MPa</label></td></tr>` : "");
-        }).join("") + `</tbody></table>`;
-      if (shown.length >= 2) html += `<label class="sim-kv2">${esc(t("All shown:"))} <select data-k="linkall" aria-label="${esc(t("All shown:"))}"><option value="">${esc(t("Set type…"))}</option>${opt("bonded", "Bonded", "-")}${opt("sliding", "Sliding", "-")}${opt("adhesive", "Adhesive", "-")}${opt("none", "Not joined", "-")}</select></label>`;
+            + `<td><select data-k="link" data-a="${esc(r.a)}" data-b="${esc(r.b)}" aria-label="${esc(t("Type"))}">${opt("bonded", "Bonded", cur)}${opt("sliding", "Sliding", cur)}${opt("contact", "Contact", cur)}${opt("adhesive", "Adhesive", cur)}${opt("none", "Not joined", cur)}</select></td></tr>`
+            + (cur === "adhesive" ? `<tr class="sim-glue" data-glue="${esc(k)}"><td colspan="${forces ? 4 : 3}"><label title="${esc(t("Thickness of the adhesive layer"))}">${esc(t("Thickness"))} <input type="number" data-k="gluet" data-a="${esc(r.a)}" data-b="${esc(r.b)}" min="0" step="0.05" value="${trim(glue.get(k)?.t ?? DEFAULT_GLUE.t)}" /> mm</label> <label title="${esc(t("Elastic modulus of the adhesive"))}">E <input type="number" data-k="gluee" data-a="${esc(r.a)}" data-b="${esc(r.b)}" min="0" step="100" value="${trim(glue.get(k)?.E ?? DEFAULT_GLUE.E)}" /> MPa</label></td></tr>` : "")
+            + (cur === "contact" ? `<tr class="sim-fric" data-fric="${esc(k)}"><td colspan="${forces ? 4 : 3}"><label title="${esc(t("Coulomb friction between the faces: 0 = they slide freely"))}">${esc(t("Friction μ"))} <input type="number" data-k="cmu" data-a="${esc(r.a)}" data-b="${esc(r.b)}" min="0" max="9.99" step="0.05" value="${trim(fric.get(k) ?? 0)}" list="sim-mu-presets" aria-describedby="sim-cmu-${esc(k)}" /></label> <span class="muted" id="sim-cmu-${esc(k)}" data-v="cmunote">${esc(t("Steel on steel: 0.15 dry, 0.08 oiled; rubber 0.6; 0 = no friction"))}</span></td></tr>` : "");
+        }).join("") + `</tbody></table>`
+        + (rows.some(r => (typed.get(key(r.a, r.b)) ?? "") === "contact") ? `<datalist id="sim-mu-presets"><option value="0.08"></option><option value="0.15"></option><option value="0.2"></option><option value="0.6"></option></datalist>` : "");
+      if (shown.length >= 2) html += `<label class="sim-kv2">${esc(t("All shown:"))} <select data-k="linkall" aria-label="${esc(t("All shown:"))}"><option value="">${esc(t("Set type…"))}</option>${opt("bonded", "Bonded", "-")}${opt("sliding", "Sliding", "-")}${opt("contact", "Contact", "-")}${opt("adhesive", "Adhesive", "-")}${opt("none", "Not joined", "-")}</select></label>`;
       if (glue.size) html += `<p class="sim-note muted" data-v="gluenote">${esc(t(GLUE_NOTE))}</p>`;
+      if ([...typed.values()].includes("contact")) html += `<p class="sim-note muted" data-v="contactnote">${esc(t(CONTACT_NOTE))} <a href="#" class="sim-helplink" data-help-topic="accuracy">${esc(t("How this was checked"))}</a></p>`;
+      for (const r of rows) if (r.closed != null) html += `<p class="sim-note" data-v="contactres"><span translate="no">${esc(names.get(r.a) ?? r.a)} – ${esc(names.get(r.b) ?? r.b)}</span>: ${esc(t("{n} touching", { n: `${Math.round(100 * r.closed / (r.area || 1))} %` }))}. ${esc(t("Largest opening {o} {u}; highest pressure {p} MPa", { o: sig(r.opening! * f), u: units.current, p: sig(r.pressure!) }))}${r.mu ? ` <span data-v="cslip">${esc(t("Of the touching area {s} % stuck, {p} % slipping.", { s: Math.round(100 * (r.stick ?? 0) / ((r.stick ?? 0) + (r.slip ?? 0) || 1)), p: Math.round(100 * (r.slip ?? 0) / ((r.stick ?? 0) + (r.slip ?? 0) || 1)) }))}</span>` : ""}</p>`;
+      if (res?.passes.at(-1)?.contactSettled === false) html += `<p class="sim-note sim-warn" data-v="contactunsettled">${esc(t("The contact did not settle: some places kept opening and closing. The result is the last try; read it with care."))}</p>`;
       // mates guide the defaults (FR-CON-008): a pair turning on a hinge or concentric mate is proposed as sliding
       const mates = this.host.mates(), of = (k: string) => compOf(k).split("/")[0];
       for (const r of rows) {
@@ -2993,6 +3013,10 @@ export class SimController {
         : t("The study needs about {n} MB of memory, more than a solve may take ({m} MB). Remove local accuracy settings or simplify the part.", { n: rest.trim(), m: Math.round((memLimit() || memoryBudget()) / 2 ** 20) });
       case "E-SIM-CONNECTOR": return t("The connector {name} cannot be placed on its faces. Pick faces with some area on each side.", { name: this.nameOf(this.connIds[Number(msg.split(": ")[1])] ?? "") });
       case "E-SIM-MASS": return t("A mass has no faces left to sit on.");
+      case "E-SIM-APART": return t("Under these loads the components with a Contact connection come apart, and nothing else holds them. Add a support, or set the connection to Bonded.");
+      case "E-SIM-SLIDING": return t("Under these loads the components with a Contact connection slide over each other: friction cannot hold them, and nothing else does. Add a support, raise the friction, or set the connection to Bonded.");
+      case "E-SIM-FRICTION": return t("The friction of a Contact connection must be at least 0 and below 10.");
+      case "E-SIM-CONTACTTEMP": return t("A temperature load cannot be used with a Contact connection yet. Set the connection to Bonded or Sliding, or leave the temperature load out.");
       case "E-SIM-ADHESIVE": return t("An adhesive connection needs a thickness and an elastic modulus above zero.");
       case "E-SIM-WELD": if (this.study()?.welds?.find(w => w.id === this.weldIds[Number(msg.split(": ")[1])])?.on === "points") return t("The spot weld {name} reaches no other component: click points on a face that has another component behind it.", { name: this.nameOf(this.weldIds[Number(msg.split(": ")[1])] ?? "") });
         return t("The weld {name} lies beside no other component: click edges of one component that lie on another.", { name: this.nameOf(this.weldIds[Number(msg.split(": ")[1])] ?? "") });
@@ -3519,6 +3543,7 @@ export class SimController {
   private values(r: PassResult, kind: PlotKind): Float32Array {
     if (kind === "vm" || kind === "temp") return r.vm;
     if (kind === "err") return r.err;
+    if (kind === "cstate") return r.cstate ?? new Float32Array(r.vm.length).fill(NaN);
     if (kind === "rise") { const amb = this.ambient(); return Float32Array.from(r.vm, v => v - amb); }
     if (kind === "dmap") { const m = this.mapCompare(); return m && m.c.delta.length === r.vm.length ? m.c.delta : new Float32Array(r.vm.length).fill(NaN); }
     if (kind === "sf") {
@@ -3585,7 +3610,8 @@ export class SimController {
       this.hoverFrame = 0;
       const at = this.hoverAt, hit = at && this.probing ? this.plotHit(at.x, at.y) : null, a = this.vals;
       if (!at || !hit || !a) { this.hideHover(); return; }
-      const v = valueAt(a, { i: hit.i, w: hit.w, d: 0 });
+      // the contact state is a category: the nearest corner's, never a blend
+      const cs = this.plot.kind === "cstate", v = cs ? a[hit.i[hit.w.indexOf(Math.max(...hit.w))]] : valueAt(a, { i: hit.i, w: hit.w, d: 0 });
       if (!Number.isFinite(v)) { this.hideHover(); return; }
       const [unit, f] = this.plotUnit();
       if (!this.hoverEl) {
@@ -3594,7 +3620,7 @@ export class SimController {
         $("#viewport").appendChild(el);
       }
       const vp = $("#viewport").getBoundingClientRect();
-      this.hoverEl.innerHTML = `<i></i><span translate="no">${sig(v * f)}${unit ? ` ${esc(unit)}` : ""}</span>`;
+      this.hoverEl.innerHTML = cs ? `<i></i><span>${esc(t(CSTATE_TEXT[v] ?? ""))}</span>` : `<i></i><span translate="no">${sig(v * f)}${unit ? ` ${esc(unit)}` : ""}</span>`;
       this.hoverEl.style.left = `${at.x - vp.left}px`;
       this.hoverEl.style.top = `${at.y - vp.top}px`;
       this.hoverEl.hidden = false;
@@ -3887,7 +3913,7 @@ export class SimController {
   /** Labels of the highest and lowest values, and of the hot spots on a stress plot. */
   private peakLabels(): { v: number; html: string }[] {
     const a = this.vals;
-    if (!a || !this.plot.marks || this.res?.passes.at(-1)?.modes) return [];
+    if (!a || !this.plot.marks || this.res?.passes.at(-1)?.modes || this.plot.kind === "cstate") return [];
     const [unit, f] = this.plotUnit(), val = (x: number) => `${sig(x * f)}${unit ? ` ${esc(unit)}` : ""}`;
     const out: { v: number; html: string }[] = [];
     const sing = esc(t("Stress singularity: value depends on refinement"));
@@ -4267,6 +4293,7 @@ export class SimController {
     if (this.plot.kind === "sf" && !this.hasYield()) this.plot.kind = "vm";
     // the error estimate compares two passes
     if (this.plot.kind === "err" && r.pass < 2) this.plot.kind = "vm";
+    if (this.plot.kind === "cstate" && !r0.cstate) this.plot.kind = "vm";
     const val = this.values(r, this.plot.kind), sf = this.plot.kind === "sf";
     // one component alone: only its points are drawn, and the colour scale is its own
     const alone = this.aloneDom(), dom = r0.dom;
@@ -4282,12 +4309,15 @@ export class SimController {
     // a difference: symmetric about 0, warmer than the map red, cooler blue
     const dmap = this.plot.kind === "dmap";
     if (dmap) [lo, hi] = deltaRange(mask ? val.filter((_v, i) => mask[i]) : val);
+    const cst = this.plot.kind === "cstate";
+    if (cst) { lo = 0; hi = 2; }
     this.range = [lo, hi];
     this.vals = val;
     const colors = new Float32Array(3 * n), span = hi - lo || 1;
     // a low safety factor is the red end
     for (let i = 0; i < n; i++) {
       if (dmap) { if (Number.isFinite(val[i])) paletteColor("diverging", (val[i] - lo) / span, colors, 3 * i); else colors.fill(0.6, 3 * i, 3 * i + 3); }
+      else if (cst) { const c = CSTATE_RGB[val[i]]; if (c) colors.set(c, 3 * i); else colors.fill(0.7, 3 * i, 3 * i + 3); }
       else ramp(sf ? 1 - (val[i] - lo) / span : (val[i] - lo) / span, colors, 3 * i);
     }
     const colorMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, roughness: 0.75, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
@@ -4710,7 +4740,7 @@ export class SimController {
       if (cs.length) {
         blocks.push({ kind: "h", text: t("Connections") });
         const v3 = (v: number[] | undefined, k: number) => (v ? `${sig(Math.hypot(v[0], v[1], v[2]) * k)} (${v.map(x => sig(x * k)).join(", ")})` : "–");
-        blocks.push({ kind: "table", widths: [4, 1.5, 3, 3, 1.5], rows: [[t("Components"), `${t("Area")}, mm²`, `${t("Force")}, N`, `${t("Moment")}, N·m`, t("Type")], ...cs.map(c => [`${pname(c.a)} – ${pname(c.b)}`, sig(c.area), v3(c.force, 1), v3(c.moment, 1e-3), t(c.type === "sliding" ? "Sliding" : c.type === "adhesive" ? "Adhesive" : "Bonded")])] });
+        blocks.push({ kind: "table", widths: [4, 1.5, 3, 3, 1.5], rows: [[t("Components"), `${t("Area")}, mm²`, `${t("Force")}, N`, `${t("Moment")}, N·m`, t("Type")], ...cs.map(c => [`${pname(c.a)} – ${pname(c.b)}`, sig(c.area), v3(c.force, 1), v3(c.moment, 1e-3), t(c.type === "sliding" ? "Sliding" : c.type === "contact" ? "Contact" : c.type === "adhesive" ? "Adhesive" : "Bonded") + (c.mu ? `, μ ${trim(c.mu)}` : "")])] });
         blocks.push({ kind: "p", text: t("Force: what the first component passes to the second. Moment: about the centre of the contact.") });
       }
       if (cr.length > 1 && parts.length > 1) {
@@ -5642,7 +5672,36 @@ export class SimController {
     const text = rec.settled
       ? t("Solved together with {flows} in {n} rounds: the hottest point settled.", { flows: names, n: rec.tops.length })
       : t("Solved together with {flows} in {n} rounds: the hottest point still moved more than {tol} K. Solve again to go on.", { flows: names, n: rec.tops.length, tol: sig(rec.tol) });
-    return `<p class="${rec.settled ? "sim-note muted" : "sim-warn"}" data-v="together" title="${esc(t("Hottest point after each round"))}: ${esc(tops)}">${esc(text)}</p>`;
+    return `<p class="${rec.settled ? "sim-note muted" : "sim-warn"}" data-v="together" title="${esc(t("Hottest point after each round"))}: ${esc(tops)}">${esc(text)}</p>` + this.airBalanceHtml(r);
+  }
+
+  /**
+   * Solve together: the heat that crosses each film, counted from both sides. The thermal study's own balance cannot
+   * show heat lost between the two studies, so the faces' count and the flow study's count are put side by side.
+   */
+  private airBalances(r: Results): { id: string; flow: string; b: AirBalance }[] {
+    const st = this.host.doc()?.studies?.find(x => x.id === r.study), T = r.passes.at(-1)?.thermal;
+    if (!st || !T || this.enveloped || r.tr) return [];
+    const rows: { id: string; flow: string; b: AirBalance }[] = [];
+    for (const x of st.supports) {
+      if (x.type !== "conv" || !x.flow) continue;
+      const i = r.ids.indexOf(x.id), f = i >= 0 ? T.flows[i] : undefined;
+      if (!f) continue;
+      rows.push({ id: x.id, flow: x.flow, b: airBalance(f.out, f.doms, this.flow.wallHeat(x.flow)) });
+    }
+    return rows;
+  }
+  private airBalanceHtml(r: Results): string {
+    return this.airBalances(r).map(({ id, flow, b }) => {
+      const name = this.host.doc()?.studies?.find(x => x.id === flow)?.name ?? "";
+      let html = `<p class="sim-note muted" data-v="airheat" data-for="${esc(id)}">${esc(b.back > 0.005
+        ? t("Heat passed to the flow: the faces give {given} W and take {back} W back.", { given: sig(b.given), back: sig(b.back) })
+        : t("Heat passed to the flow: the faces give {given} W.", { given: sig(b.given) }))}`;
+      if (b.flow != null && !b.warn) html += ` ${esc(t("Kept by it: {net} W by the faces' count, {flow} W by the flow study's.", { flow: sig(b.flow), net: sig(b.net) }))}`;
+      html += `</p>`;
+      if (b.warn) html += `<p class="sim-warn" data-v="airheatoff" data-for="${esc(id)}">${esc(t("The two studies disagree about this heat: the faces count {net} W kept by the flow, {name} counts {flow} W. Temperatures near these faces may be off. Solve again, or with finer cells.", { net: sig(b.net), flow: sig(b.flow!), name }))}</p>`;
+      return html;
+    }).join("");
   }
 
   /** Whether the study summary card is folded to one line (kept in localStorage). */
@@ -5776,9 +5835,13 @@ export class SimController {
   private exchangeHtml(r: Results, last: PassResult): string {
     const X = last.thermal?.exchanges;
     if (!X?.length) return "";
+    // an exchange made from "Radiation, all open surfaces": the faces a closed case shuts in
+    const sups = this.study()?.supports ?? [], own = (i: number) => sups.find(x => x.id === r.xids?.[i])?.type === "rad";
+    const roomAir = X.some((_x, i) => own(i)) && !sups.some(x => x.type === "conv" && x.flow);
     return `<table class="sim-comptable sim-xtable"><thead><tr><th>${esc(t("Radiation between faces"))}</th><th title="${esc(t("The share of the radiation leaving the first faces that reaches the second"))}">${esc(t("View factor"))}</th><th>${esc(t("Heat"))}, W</th><th title="${esc(t("Mean temperatures of the first and the second faces"))}">°C</th></tr></thead><tbody>`
-      + X.map((x, i) => `<tr data-x="${esc(r.xids?.[i] ?? "")}"><td translate="no">${esc(this.nameOf(r.xids?.[i] ?? ""))}</td><td data-v="xf">${sig(x.f)}</td><td data-v="xheat">${sig(x.heat)}</td><td data-v="xt">${Number.isFinite(x.ta) ? `${sig(x.ta)} → ${sig(x.tb)}` : "–"}</td></tr>`).join("")
+      + X.map((x, i) => `<tr data-x="${esc(r.xids?.[i] ?? "")}">${own(i) ? `<td data-v="xcase">${esc(t("Inside the case: the parts to its walls"))}</td>` : `<td translate="no">${esc(this.nameOf(r.xids?.[i] ?? ""))}</td>`}<td data-v="xf">${sig(x.f)}</td><td data-v="xheat">${sig(x.heat)}</td><td data-v="xt">${Number.isFinite(x.ta) ? `${sig(x.ta)} → ${sig(x.tb)}` : "–"}</td></tr>`).join("")
       + `</tbody></table><p class="sim-note muted" data-v="xnote">${esc(t("Heat from the first faces to the second; negative = the second faces are hotter and warm the first."))}</p>`
+      + (X.some((_x, i) => own(i)) ? `<p class="sim-note muted" data-v="xcasenote">${esc(t("Faces that cannot see out radiate to the case's walls, not to the room.") + (roomAir ? " " + t("The air in the case is still taken at the room's temperature: to solve that air too, make a flow study from this one (From thermal study, then Air inside).") : ""))}</p>` : "")
       + (X.some(x => !(x.f > 0)) ? `<p class="sim-prob" data-v="xnone">${esc(t("Some of these face sets do not see each other (view factor 0): they exchange nothing. Check that the faces face each other."))}</p>` : "");
   }
 
@@ -6018,13 +6081,14 @@ export class SimController {
     const [unit, f] = this.plotUnit();
     const modes = r!.modes, mi = this.modeIndex(r);
     const thermal = !!r!.thermal;
-    const plots = PLOTS.filter(([id]) => thermal ? THERMAL_PLOTS.includes(id) && (id !== "err" || r!.pass > 1) && (id !== "dmap" || !!this.mapCompare()) : modes ? MODE_PLOTS.includes(id) : !THERMAL_PLOTS.includes(id) || id === "err" ? (id !== "sf" || this.hasYield()) && (id !== "err" || r!.pass > 1) : false);
+    const plots = PLOTS.filter(([id]) => thermal ? THERMAL_PLOTS.includes(id) && (id !== "err" || r!.pass > 1) && (id !== "dmap" || !!this.mapCompare()) : modes ? MODE_PLOTS.includes(id) : !THERMAL_PLOTS.includes(id) || id === "err" ? (id !== "sf" || this.hasYield()) && (id !== "err" || r!.pass > 1) && (id !== "cstate" || !!r!.cstate) : false);
     const top = sf && this.range[1] >= SF_TOP ? `${SF_TOP}+` : sig(this.range[1] * f);
     const modeSel = modes ? `<label class="ana-row"><span>${esc(t("Mode shape"))}</span><select data-k="mode" aria-label="${esc(t("Mode shape"))}">${modes.map((m, i) => `<option value="${i}"${i === mi ? " selected" : ""}>${i + 1}: ${m.rigid ? esc(t("rigid body")) : `${sig(m.hz)} Hz`}</option>`).join("")}</select></label>` : "";
     el.innerHTML = modeSel + `<div class="ana-head"><select data-k="kind" aria-label="${esc(t("Result"))}">${plots.map(([id, l]) => `<option value="${id}"${id === k ? " selected" : ""}>${esc(t(l))}</option>`).join("")}</select>`
       + `<button class="sim-ib" data-a="close" title="${esc(t("Hide the plot"))}" aria-label="${esc(t("Hide the plot"))}">×</button></div>`
       + this.legendTimeHtml()
-      + `<div class="ana-ramp" style="background:${k === "dmap" ? paletteCss("diverging") : RAMP_CSS}${sf ? ";transform:scaleX(-1)" : ""}"></div><div class="ana-scale"><span data-v="min">${sig(this.range[0] * f)}</span><span>${esc(unit)}</span><span data-v="max">${top}</span></div>`
+      + (k === "cstate" ? `<ul class="sim-ckey" data-v="ckey">${CSTATE_TEXT.map((x, i) => `<li><i style="background:rgb(${CSTATE_RGB[i].map(c => Math.round(255 * c)).join(",")})"></i>${esc(t(x))}</li>`).join("")}<li><i style="background:rgb(179,179,179)"></i>${esc(t("Not in contact"))}</li></ul><p class="sim-note" data-v="cinside">${esc(t("The touching faces lie between the parts: hide one part or cut a section to see them."))}</p>`
+        : `<div class="ana-ramp" style="background:${k === "dmap" ? paletteCss("diverging") : RAMP_CSS}${sf ? ";transform:scaleX(-1)" : ""}"></div><div class="ana-scale"><span data-v="min">${sig(this.range[0] * f)}</span><span>${esc(unit)}</span><span data-v="max">${top}</span></div>`)
       + (sf ? `<p class="ana-note">${esc(t("Yield strength divided by the von Mises stress; below 1 the material yields."))}</p>` : "")
       + (this.capNote ? `<p class="ana-note" data-v="capnote">${esc(t("Solve again to see the results on the section planes."))}</p>` : "")
       + this.deepNote(r!, k)
@@ -6352,6 +6416,7 @@ export class SimController {
         if (!s2) return;
         const rest = (s2.links ?? []).filter(l => !pairs.some(([a, b]) => (l.a === a && l.b === b) || (l.a === b && l.b === a)));
         if (v === "sliding" || v === "none") for (const [a, b] of pairs) rest.push({ a, b, type: v });
+        else if (v === "contact") for (const [a, b] of pairs) rest.push({ a, b, type: v, mu: DEFAULT_MU });
         else if (v === "adhesive") for (const [a, b] of pairs) rest.push((s2.links ?? []).find(l => l.type === "adhesive" && ((l.a === a && l.b === b) || (l.a === b && l.b === a))) ?? { a, b, type: v, ...DEFAULT_GLUE });
         if (rest.length) s2.links = rest; else delete s2.links;
       });
@@ -6362,8 +6427,18 @@ export class SimController {
         if (!s2) return;
         const rest = (s2.links ?? []).filter(l => !((l.a === a && l.b === b) || (l.a === b && l.b === a)));
         if (v === "sliding" || v === "none") rest.push({ a, b, type: v });
+        else if (v === "contact") rest.push({ a, b, type: v, mu: DEFAULT_MU });
         else if (v === "adhesive") rest.push({ a, b, type: v, ...DEFAULT_GLUE });
         if (rest.length) s2.links = rest; else delete s2.links;
+      });
+    } else if (el.dataset.k === "cmu") {
+      const a = el.dataset.a!, b = el.dataset.b!, v = Number(el.value);
+      const ok = el.value.trim() !== "" && v >= 0 && v < 10;
+      el.setAttribute("aria-invalid", String(!ok));
+      if (!ok) { const n = el.closest("td")?.querySelector<HTMLElement>("[data-v=cmunote]"); if (n) n.textContent = t("Type a friction from 0 to below 10."); return; }
+      this.host.change(t("Friction"), d => {
+        const l = d.studies?.find(x => x.id === st.id)?.links?.find(l => l.type === "contact" && ((l.a === a && l.b === b) || (l.a === b && l.b === a)));
+        if (l) { if (v > 0) l.mu = v; else delete l.mu; }
       });
     } else if (el.dataset.k === "tlink") {
       const a = el.dataset.a!, b = el.dataset.b!, v = el.value;

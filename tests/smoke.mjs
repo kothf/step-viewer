@@ -252,7 +252,7 @@ try {
   check(brand.title === "Cube 10x10.stp · MöbiusCAD" && brand.txt === "MöbiusCAD", `app is named MöbiusCAD (${brand.title} / ${brand.txt})`);
   check(brand.logo && brand.icons && brand.man === "MöbiusCAD" && brand.manIcons, "header logo, favicons and manifest icons load");
 
-  // --- command bar (FR-UI-010): the Evaluate tab holds every measuring tool on one row under a one-row header;
+  // --- Command bar (FR-UI-010): the Evaluate tab holds every measuring tool on one row under a one-row header;
   //     the right panel's pages are tabs at its top. Phones may scroll the command row sideways. ---
   for (const [w, h] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 720], [1024, 768], [390, 844]]) {
     await page.setViewportSize({ width: w, height: h });
@@ -1227,7 +1227,7 @@ try {
     const waitModel = () => pg.waitForFunction(() => window.__sv?.viewer.parts.length > 0 && document.querySelector("#loading").hidden, null, { timeout: 60000 });
     // Visible text and labels with English words left in Russian mode (file names, formats and units excepted).
     const untranslated = () => pg.evaluate(() => {
-      const OK = /^(MöbiusCAD|STEP|DXF|IGES|BREP|SLDPRT|SLDASM|CAD|Parasolid|sldprt|sldasm|Gerber|Excellon|PCB|PNG|SVG|CSV|JSON|PDF|STL|OBJ|MF|DXF|opencascade|glTF|GLB|HLR|AO|EN|RU|mm|cm|in|ft|mil|fps|PTH|NPTH|ANSI31|XY|YZ|XZ|Ctrl|Alt|Esc|Shift|Enter|Tab|Del|Backspace|macOS|OpenCASCADE|occt|import|js|WebAssembly|RS|X2|AP\d+|rep|B|size|vol|zip|F1|SMD|PMI|GD|T|ComponentPad|SMDPad|ViaPad|GND|ambient|occlusion|Delrin|ABS|PLA|PEEK|POM|PA6|Ti|Al|V|D\d+|J\d+)$/;
+      const OK = /^(MöbiusCAD|STEP|DXF|IGES|BREP|SLDPRT|SLDASM|CAD|X_T|sldprt|sldasm|Gerber|Excellon|PCB|PNG|SVG|CSV|JSON|PDF|STL|OBJ|MF|DXF|opencascade|glTF|GLB|HLR|AO|EN|RU|mm|cm|in|ft|mil|fps|PTH|NPTH|ANSI31|XY|YZ|XZ|Ctrl|Alt|Esc|Shift|Enter|Tab|Del|Backspace|macOS|OpenCASCADE|occt|import|js|WebAssembly|RS|X2|AP\d+|rep|B|size|vol|zip|F1|SMD|PMI|GD|T|ComponentPad|SMDPad|ViaPad|GND|ambient|occlusion|Delrin|ABS|PLA|PEEK|POM|PA6|Ti|Al|V|D\d+|J\d+)$/;
       const skip = e => !e || e.closest('[translate="no"], script, style, [hidden]') || getComputedStyle(e).display === "none";
       const bad = new Set();
       const test = (s, where) => { if (s.split(/[^A-Za-zö0-9]+/).map(w => w.replace(/^\d+/, "")).some(w => /[A-Za-z]{2,}/.test(w) && !OK.test(w))) bad.add(`${where}: ${s.trim().slice(0, 60)}`); };
@@ -1271,20 +1271,22 @@ try {
     const leftPcb = await untranslated();
     check(/Шаг|Зазор/.test(card[1]) && card[0] && !/[A-Za-z]{3}/.test(card[0]), `i18n: PCB result card and list in Russian (${JSON.stringify(card)})`);
     check(leftPcb.length === 0, `i18n: no English left in the PCB view${leftPcb.length ? ": " + leftPcb.slice(0, 6).join(" | ") : ""}`);
-    // Help: tabs in Russian, with the shortcuts table.
+    // Help (1.878): topic tree in Russian, the shortcuts page, search across all topics.
     await pg.click("#help-btn");
-    const help = await pg.evaluate(() => ({ title: document.querySelector("#help-title").textContent, tabs: [...document.querySelectorAll("#help .help-tabs [role=tab]")].map(b => b.textContent), kbd: document.querySelectorAll("#help kbd").length }));
-    await pg.click("#help [data-tab=keys]");
-    const keysShown = await pg.evaluate(() => !document.querySelector("#hp-keys").hidden && document.querySelector("#hp-keys").textContent.includes("Ctrl+["));
+    await pg.waitForSelector("#help #help-q", { timeout: 10000 });
+    const help = await pg.evaluate(() => ({ title: document.querySelector("#help-title").textContent, groups: [...document.querySelectorAll("#help .hp-nav .hp-g > :first-child")].map(b => b.textContent.trim()) }));
+    await pg.click('#help a[data-topic="keys"]');
+    const keysShown = await pg.evaluate(() => ({ ok: !!document.querySelector("#hp-keys")?.textContent.includes("Ctrl+["), kbd: document.querySelectorAll("#hp-keys kbd").length }));
     const leftHelp = await untranslated();
-    // Help search (app UX list ST4): a word finds lines across the tabs; a result opens its tab.
+    // Help search (app UX list ST4): a word finds topics in every group; a result opens its topic.
     await pg.fill("#help-q", "Ctrl");
-    const hs = await pg.evaluate(() => ({ n: document.querySelectorAll("#help-found [data-go]").length, tabsHidden: document.querySelector("#help .help-tabs").hidden, said: document.querySelector("#help-n").textContent }));
+    await pg.waitForTimeout(300);
+    const hs = await pg.evaluate(() => ({ n: document.querySelectorAll("#help-found [data-go]").length, said: document.querySelector("#help-n").textContent }));
     await pg.click("#help-found [data-go]");
-    const hsGo = await pg.evaluate(() => ({ q: document.querySelector("#help-q").value, open: [...document.querySelectorAll("#help .help-page:not(.help-found)")].filter(p => !p.hidden).length, found: !document.querySelector("#help-found").hidden }));
-    check(hs.n > 0 && hs.tabsHidden && /\d/.test(hs.said) && hsGo.q === "" && hsGo.open === 1 && !hsGo.found, `help: search finds lines across the tabs and a result opens its tab (${JSON.stringify([hs, hsGo])})`);
+    const hsGo = await pg.evaluate(() => ({ q: document.querySelector("#help-q").value, page: document.querySelectorAll("#help article.hp-page").length, found: !!document.querySelector("#help-found") }));
+    check(hs.n > 1 && /\d/.test(hs.said) && hsGo.q === "" && hsGo.page === 1 && !hsGo.found, `help: search finds topics across the groups and a result opens its topic (${JSON.stringify([hs, hsGo])})`);
     // About / Credits: the open-source list comes from the build's credits.json, licence texts ship alongside.
-    await pg.click("#help [data-tab=about]");
+    await pg.click('#help a[data-topic="about"]');
     await pg.waitForFunction(() => document.querySelectorAll("#hp-about [data-credits-table] tr").length > 1, null, { timeout: 5000 }).catch(() => {});
     await pg.click("#hp-about .credits-all summary");
     const about = await pg.evaluate(async () => {
@@ -1303,7 +1305,7 @@ try {
       `about: credits list from the build (${about.n} packages, ${about.rows} rows), main libraries, licence texts, logo and version (${JSON.stringify({ main: about.main, version: about.version })})`);
     check(leftAbout.length === 0, `i18n: no English left in About${leftAbout.length ? ": " + leftAbout.slice(0, 6).join(" | ") : ""}`);
     await pg.keyboard.press("Escape");
-    check(help.title === "Справка" && help.tabs.length === 8 && help.tabs.includes("Моделирование") && help.tabs.includes("Расчёт") && help.tabs.includes("Клавиши") && help.kbd > 10 && keysShown, `i18n: Help in Russian with sections and shortcuts (${JSON.stringify(help)})`);
+    check(help.title === "Справка" && help.groups.length >= 15 && help.groups.includes("Моделирование деталей") && help.groups.includes("Анализ") && help.groups.includes("Клавиатура и мышь") && keysShown.ok && keysShown.kbd > 10, `i18n: Help in Russian with its topic groups and shortcuts (${JSON.stringify([help, keysShown])})`);
     check(leftHelp.length === 0, `i18n: no English left in Help${leftHelp.length ? ": " + leftHelp.slice(0, 6).join(" | ") : ""}`);
     // axe in Russian too.
     await pg.addScriptTag({ content: await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8") });
@@ -1417,9 +1419,9 @@ try {
     check(/-parts\.step$/.test(dl.suggestedFilename()) && back.ok && back.meshes === 3, `STEP export: only the 3 visible parts (${dl.suggestedFilename()}, ${back.meshes} read back)`);
   }
 
-  // --- a CAD app: a generated block part (Parasolid X_T inside) and an assembly placing it twice ---
+  // --- a CAD app: a generated block part (X_T inside) and an assembly placing it twice ---
   {
-    const sw = resolve("tests/fixtures/sw");
+    const sw = resolve("tests/fixtures/sld");
     const swLoad = async (files, title) => {
       await page.goto(`${origin}/index.html?debug`);
       await page.waitForFunction(() => window.__sv);
@@ -2851,7 +2853,7 @@ try {
     check(ended.tool === "line" && ended.pts === 0 && !ended.menu && (await lineIds()).length === linesBefore + 1
       && ["Select chain", "Construction geometry", "Horizontal", "Delete", "Exit sketch", "Discard"].every(l => menuItems.some(m => m.endsWith(l))) && ctxAfter.sel.includes(added) && ctxAfter.cons,
       `model 1.275: right-click ends a line chain, and the sketch menu sets construction on the line under the cursor (${JSON.stringify(ended)}, ${JSON.stringify(menuItems)}, ${JSON.stringify(ctxAfter)})`);
-    // Instant 2D (FR-SK-067/068): a right-click while placing locks the dimension horizontal; dragging the selected
+    // Dimension drag (FR-SK-067/068): a right-click while placing locks the dimension horizontal; dragging the selected
     // dimension's handle by 10 mm changes 30 to 40, and one Ctrl+Z puts it back.
     await tool("line");
     await click([20, -25]);
@@ -3480,7 +3482,7 @@ try {
     await idle();
     check(bx.plane && bx.faces && bx.plane !== bx.faces && bx.mesh && bx.tag === "Faces to draft" && bx.tagC === bx.faces,
       `model 1.351: Draft's selection boxes have their own colours and the picked face is drawn in the faces box's colour with a "Faces to draft" tag (${JSON.stringify(bx)})`);
-    // 1.387 (FR-SEL-011, AT-UX-6): the other panels' boxes: the Hole Wizard's face is drawn in the Face box's colour with its tag, and an extrude's Start at / Up to faces get one box each.
+    // 1.387 (FR-SEL-011, AT-UX-6): the other panels' boxes: the Hole command's face is drawn in the Face box's colour with its tag, and an extrude's Start at / Up to faces get one box each.
     await mp.evaluate(() => window.__sv.modeller.command("hole"));
     await mp.waitForSelector('#mc-pm .pm-box[data-focus="hplane"]', { state: "attached" });
     await mp.evaluate(() => {
@@ -3498,7 +3500,7 @@ try {
     await mp.evaluate(() => window.__sv.modeller.exitMode(false));
     await idle();
     check(bx2.c && bx2.mesh && bx2.tag === "Face" && bx2.tagC === bx2.c && bx2.ex === "start:Start at:1,upto:Up to:1",
-      `model 1.387: the Hole Wizard's face is drawn in the Face box's colour with a "Face" tag, and an extrude's Start at and Up to faces have their own boxes (${JSON.stringify(bx2)})`);
+      `model 1.387: the Hole command's face is drawn in the Face box's colour with a "Face" tag, and an extrude's Start at and Up to faces have their own boxes (${JSON.stringify(bx2)})`);
     // 1.354 (FR-UI-109): selection box flow: a one-item box that has just been filled hands focus to the next empty required box, also an earlier one; a panel opens on its first empty box.
     await mp.evaluate(() => window.__sv.modeller.command("lpattern"));
     await mp.waitForSelector('#mc-pm .pm-box[data-focus="dir"]');
@@ -4040,7 +4042,7 @@ try {
     await idle();
     const vSh = await vol(), stSh = await lastSt();
     check(shellFaces === "1 face" && stSh === "shell:ok" && vSh > 15000 && vSh < 30000, `model 1.23: shell 2 mm with the top face open (${shellFaces}, ${Math.round(vSh)}, ${stSh})`);
-    // 1.24: hole wizard: two tapped M6 holes placed by clicking the top face (the shell suppressed first).
+    // 1.24: hole command: two tapped M6 holes placed by clicking the top face (the shell suppressed first).
     await mp.evaluate(() => window.__sv.model.store.change("Suppress", d => { d.features.at(-1).suppressed = true; }));
     await idle();
     const vNoShell = await vol();
@@ -4096,7 +4098,7 @@ try {
     await mp.selectOption('#mc-pm select[data-k="threadMode"]', "");
     await mp.selectOption('#mc-pm select[data-k="tclass"]', "6H");
     await idle();
-    check(tcl.tc === "6G" && tcl.tm === "remove" && tcl.callout.includes("M6-6G") && tcl.ok && !tcl.shade, `model 1.528: Hole Wizard thread class and Remove thread (${JSON.stringify(tcl)})`);
+    check(tcl.tc === "6G" && tcl.tm === "remove" && tcl.callout.includes("M6-6G") && tcl.ok && !tcl.shade, `model 1.528: Hole command thread class and Remove thread (${JSON.stringify(tcl)})`);
     // 1.531 (FR-FT-051): Tapered tap: 1/4-18 NPT from the table (tap drill 7/16", cone Ø at the face, thread length L2),
     // callout without a class; Rc (BSPT) takes the nearest size; back to a tapped M6 with its thread through all.
     await mp.selectOption('#mc-pm select[data-k="kind"]', "ptap");
@@ -4114,7 +4116,7 @@ try {
     const back = await mp.evaluate(() => { const d = window.__sv.model.mode().draft; return { k: d.kind, s: d.size, d: d.diameter.v, std: d.standard ?? null, td: d.taperDia ?? null }; });
     check(npt.k === "ptap" && npt.s === "1/4-18 NPT" && Math.abs(npt.d - 11.1125) < 2e-3 && Math.abs(npt.td - 11.635) < 0.01 && Math.abs(npt.len - 10.206) < 0.01 && npt.box && !npt.cls && npt.callout.includes("1/4-18 NPT") && npt.ok
       && rc.s === "Rc 1/4" && rc.d === 11.2 && rc.ok && back.k === "tapped" && back.s === "M6" && back.d === 5 && back.std === null && back.td === null,
-      `model 1.531: Hole Wizard tapered tap NPT and Rc (${JSON.stringify({ npt, rc, back })})`);
+      `model 1.531: Hole command tapered tap NPT and Rc (${JSON.stringify({ npt, rc, back })})`);
     // 1.532 (FR-FT-051): Counterbored slot: the M6 socket head counterbore swept along the slot; back to tapped M6.
     await mp.selectOption('#mc-pm select[data-k="kind"]', "slot");
     await idle();
@@ -4129,7 +4131,7 @@ try {
     await idle();
     const cback = await mp.evaluate(() => { const d = window.__sv.model.mode().draft; return { k: d.kind, h: d.slotHead ?? null, s: d.size }; });
     check(cslot.h === "cbore" && cslot.cb === 11 && cslot.cd === 6.4 && cslot.box && cslot.callout.includes("⌴Ø11") && cslot.ok && cback.k === "tapped" && cback.h === null && cback.s === "M6",
-      `model 1.532: Hole Wizard counterbored slot (${JSON.stringify({ cslot, cback })})`);
+      `model 1.532: Hole command counterbored slot (${JSON.stringify({ cslot, cback })})`);
     // 1.534 (FR-FT-051): Advanced Hole: M6 counterbore over the clearance hole, a far side countersink added, then
     // the counterbore turned into a countersink; back to tapped M6.
     await mp.selectOption('#mc-pm select[data-k="kind"]', "adv");
@@ -4151,7 +4153,7 @@ try {
     const aback = await mp.evaluate(() => { const d = window.__sv.model.mode().draft; return { k: d.kind, near: d.near ?? null, s: d.size }; });
     check(adv.near === "cbore:M6:11,straight:M6:6.6" && adv.far === "csink:13.44" && adv.d === 6.6 && adv.rows === 3 && adv.callout.includes("⌴Ø11") && adv.callout.includes("FAR SIDE") && adv.ok && !adv.warn
       && adv2.near === "csink:13.44,straight:6.6" && adv2.callout.includes("⌵Ø13.44 × 90°") && adv2.ok && aback.k === "tapped" && aback.near === null && aback.s === "M6",
-      `model 1.534: Hole Wizard advanced hole (${JSON.stringify({ adv, adv2, aback })})`);
+      `model 1.534: Hole command advanced hole (${JSON.stringify({ adv, adv2, aback })})`);
     // 1.536 (FR-FT-051): Captive screw: the M6 kept, its thread through the cover, then Retracted screw (short retaining thread over
     // the clearance bore, cover thickness shown) and a head counterbore; back to tapped M6.
     await mp.selectOption('#mc-pm select[data-k="kind"]', "captive");
@@ -4172,7 +4174,7 @@ try {
     check(cap1.k === "captive" && cap1.s === "M6" && cap1.d === 6.6 && cap1.end === "through" && cap1.callout.includes("M6-6H") && cap1.ok
       && cap2.r === true && cap2.hold === 4.8 && cap2.lt === 12 && cap2.cb === 11 && cap2.need && cap2.box && cap2.callout.includes("⌴Ø11") && cap2.callout.includes("M6-6H ↧4.8") && cap2.ok
       && cback2.k === "tapped" && cback2.r === null && cback2.s === "M6",
-      `model 1.536: Hole Wizard captive screw (${JSON.stringify({ cap1, cap2, cback2 })})`);
+      `model 1.536: Hole command captive screw (${JSON.stringify({ cap1, cap2, cback2 })})`);
     // 1.538 (FR-FT-052): a click on another face of the plate (a side face we can see) adds a hole square to it there.
     {
       let side = null;
@@ -4185,7 +4187,7 @@ try {
       const sp = await mp.evaluate(() => { const d = window.__sv.model.mode().draft, l = window.__sv.model.last(), fr = l.frames[d.id]; return { n: d.spots?.length ?? 0, face: d.spots?.[0]?.face.name ?? null, sp: fr?.sp?.length ?? 0, box: document.querySelector('#mc-pm [data-focus="pts"]')?.textContent ?? "", ok: l.statuses.every(s => s.ok) }; });
       if (side) { await mp.evaluate(() => document.querySelector('#mc-pm [data-rms="0"]')?.click()); await idle(); }
       const sp2 = await mp.evaluate(() => window.__sv.model.mode().draft.spots?.length ?? 0);
-      check(side && sp.n === 1 && sp.face === side.name && sp.sp === 1 && sp.box === "3 holes" && sp.ok && sp2 === 0, `model 1.538: Hole Wizard hole on another face (${JSON.stringify({ side, sp, sp2 })})`);
+      check(side && sp.n === 1 && sp.face === side.name && sp.sp === 1 && sp.box === "3 holes" && sp.ok && sp2 === 0, `model 1.538: Hole feature on another face (${JSON.stringify({ side, sp, sp2 })})`);
     }
     // Options: Near side countersink defaults to the hole + 1 mm at 90°; unticking takes it away.
     await mp.check('#mc-pm input[data-k="optNear"]').catch(() => {});
@@ -4485,7 +4487,7 @@ try {
     await idle();
     check(hux.svg && hux.callout.includes("⌴Ø15") && hux.icons === 11 && hux.on === "cbore" && hux.tabs === "type:true,pos:false" && hux.favOpen === false
       && huxK.kind === "csink" && huxK.callout.includes("⌵Ø") && huxP.pos && !huxP.type && huxP.face,
-      `model 1.524: Hole Wizard panel preview, type pictograms and Type/Positions tabs (${JSON.stringify({ hux, huxK, huxP })})`);
+      `model 1.524: Hole command panel preview, type pictograms and Type/Positions tabs (${JSON.stringify({ hux, huxK, huxP })})`);
     // 1.528 (FR-FT-051): the counterbore follows the screw type: DIN 7984 low head M8 = Ø15 × 5.6 (ISO 4762's Ø15 × 8.6 with a 3 mm lower head).
     await mp.selectOption('#mc-pm select[data-k="screw"]', "din7984");
     await idle();
@@ -4494,7 +4496,7 @@ try {
     await idle();
     const scr0 = await mp.evaluate(() => { const d = window.__sv.model.mode().draft; return { screw: d.screw ?? null, cb: [d.cbDia?.v, d.cbDepth?.v] }; });
     check(scr.screw === "din7984" && scr.cb[0] === 15 && scr.cb[1] === 5.6 && scr.types === "iso4762,din7984,iso7380,iso1207" && scr0.screw === null && scr0.cb[1] === 8.6,
-      `model 1.528: Hole Wizard screw types size the counterbore (${JSON.stringify({ scr, scr0 })})`);
+      `model 1.528: Hole command screw types size the counterbore (${JSON.stringify({ scr, scr0 })})`);
     await mp.click('#mc-pm [data-ui="favs"] > summary');
     await mp.fill('#mc-pm input[data-ui="favName"]', "M8 cbore");
     await mp.click('#mc-pm [data-ui="favSave"]');
@@ -5462,7 +5464,7 @@ try {
     const atC = await mp.evaluate(() => { const s = window.__sv.state.lastSnap; return s ? { kind: s.kind, p: s.point.toArray().map(x => +x.toFixed(4)) } : null; });
     await hover([-12, -15, 20]);
     const hM = await hintOf();
-    // Hole wizard: a click a fraction of a millimetre off the origin's projection on the top face lands exactly on it.
+    // Hole command: a click a fraction of a millimetre off the origin's projection on the top face lands exactly on it.
     await mp.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(1, -1, 0.8), false); v.fit(false); });
     await settle();
     await mp.keyboard.press("Escape");
@@ -5802,7 +5804,6 @@ try {
     await mp.waitForFunction(() => !document.querySelector("#vault-panel .v-lock"));
     // Delete and restore say what happened.
     await mp.click('#vault-panel [data-a="del"]');
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => /recycle bin/.test(document.querySelector("#toasts")?.textContent ?? ""));
     const deleted = await toastText();
     await vaultMore(mp, "bin");
@@ -5893,12 +5894,11 @@ try {
     const oneMenu = await menuText();
     const oneSel = await selNames();
     await mp.keyboard.press("Escape");
-    // Ctrl+A in the list, then Delete: all four to the recycle bin after one question.
+    // Ctrl+A in the list, then Delete: all four to the recycle bin at once, with Undo in the message.
     await rows.nth(0).focus();
     await mp.keyboard.press("Control+a");
     const allSel = await selNames();
     await mp.keyboard.press("Delete");
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => window.__sv.vault.files.length === 0);
     // What's behind: the part moves on, its drawing still keeps v1's copy; Update puts v2's document in (FR-PDM-022).
     const pmf = { format: "mobiuscad", schema: 1, kind: "part" }, wmf = { format: "mobiuscad", schema: 1, kind: "drawing" };
@@ -7800,8 +7800,6 @@ try {
     // Delete the spare file to the recycle bin and restore it.
     await mp.click('#vault-panel .v-row:has-text("spare.txt")');
     await mp.click('#vault-panel [data-a="del"]');
-    await mp.waitForSelector("#confirm[open]");
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => document.querySelectorAll("#vault-panel .v-row").length === 1);
     await vaultMore(mp, "bin");
     await mp.waitForSelector("#vault-dlg [data-restore]");
@@ -9009,6 +9007,22 @@ try {
     // 1.782: mate references beside faces: the learnt references of a part hold its edges, vertices and origin.
     const refs = await mp.evaluate(() => { const a = window.__sv.asm, c = a.doc.components[1], m = a.geo.get(c.part), keys = [...m.keys()]; return { edges: keys.filter(k => k.startsWith("@e:")).length, verts: keys.filter(k => k.startsWith("@v:")).length, xy: a.localGeo({ comp: c.id, face: "@o:XY" })?.k, o: a.localGeo({ comp: c.id, face: "@o:O" })?.k }; });
     check(refs.edges > 0 && refs.xy === "plane" && refs.o === "point", `asm 1.783: a component's edges and origin are mate references (${JSON.stringify(refs)})`);
+    // 1.883: mechanical mates: rack and pinion for a cylinder and a straight edge (ratio = the radius), universal
+    // joint and linear coupler for two cylinders, path only for a curve (FR-MMT-001…004).
+    const mech = await mp.evaluate(() => {
+      const a = window.__sv.asm, [c0, c1] = a.doc.components, g0 = a.geo.get(c0.part), g1 = a.geo.get(c1.part);
+      const cyl = (g, c) => { for (const [k, v] of g) if (v.k === "axis" && v.r > 0 && !k.startsWith("@")) return { comp: c.id, face: k }; return null; };
+      const line = (g, c) => { for (const [k, v] of g) if (k.startsWith("@e:") && v.k === "axis" && !v.r && !v.c) return { comp: c.id, face: k }; return null; };
+      const on = () => [...document.querySelectorAll("#asm-pm [data-mt]")].filter(b => !b.disabled).map(b => b.dataset.mt);
+      a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: line(g0, c0) }); a.renderPanel(); const rackFits = on(); a.setMateType("rack"); const ratio = a.mating.ratio; a.cancelMate();
+      a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: cyl(g0, c0) }); a.renderPanel(); const two = on(); a.cancelMate();
+      // 1.887: Cam follower on the same two cylinders keeps the first as a cam profile (`@c:`), named in the panel.
+      a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: cyl(g0, c0) }); a.renderPanel(); a.setMateType("cam");
+      const cam = { a: a.mating.a?.face ?? "", text: document.querySelector("#asm-pm")?.textContent ?? "", problem: a.mating.problem ?? null }; a.cancelMate();
+      return { rackFits, ratio, two, cam };
+    });
+    check(mech.two.includes("cam") && mech.cam.a.startsWith("@c:") && /Cam profile/.test(mech.cam.text) && !/thickness/.test(mech.cam.problem ?? ""), `asm 1.890: Cam follower takes a cylinder as a cam profile; held by a concentric mate it is a conflict, not "off the cam" (${JSON.stringify(mech.cam)})`);
+    check(mech.rackFits.includes("rack") && !mech.rackFits.includes("path") && mech.ratio > 0 && ["ujoint", "coupler", "gear"].every(k => mech.two.includes(k)) && !mech.two.includes("rack"), `asm 1.885: mechanical mates offered by reference kinds (${JSON.stringify(mech)})`);
     // Delete the coincident mate from the tree: the pin can slide along the axis again.
     await mp.hover("#asm-tree .ft-mate >> nth=1");
     await mp.click('#asm-tree .ft-mate >> nth=1 >> [data-a="del"]');
@@ -9826,6 +9840,90 @@ try {
   }
 
   // --- motion study (FR-FT-122): mate keys, motors, explode and camera animation, GIF and WebM ---
+  // DY1 (1.894): a dynamic motion study: a pin on a concentric mate falls under gravity (free fall z = −g t²/2),
+  // the missing mass is named, a typed mass is used, a spring makes series and the energy stays put.
+  if (inShard(3)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    await mp.evaluate(() => window.__sv.model.store.change("Pin", d => {
+      d.features.push({ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [{ id: "o", t: "point", x: 0, y: 0 }, { id: "c", t: "circle", c: "o", r: 3 }] },
+        { id: "x", type: "extrude", name: "Extrude1", sketch: "s", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await mp.waitForTimeout(150);
+    await mp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    const pin = [...await mp.evaluate(async () => [...await window.__sv.modeller.partBytes()])];
+    const shown = n => mp.waitForFunction(k => !window.__sv.asm.building && document.querySelector("#asm-busy").hidden && window.__sv.viewer.parts.length === k, n, { timeout: 120000 });
+    await mp.click("#new-more");
+    await mp.click("#new-asm");
+    await mp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.doc.components.length);
+    for (let k = 0; k < 2; k++) { await mp.evaluate(b => window.__sv.asm.insertComponent(new File([new Uint8Array(b)], "pin.mcadprt")), pin); await shown(k + 1); }
+    await mp.evaluate(() => {
+      const a = window.__sv.asm, k = a.doc.components[0].part, g = [...a.geo.get(k).entries()], c = a.doc.components;
+      const side = g.find(([, x]) => x.k === "axis")[0];
+      a.change(d => { d.components[1].tf = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 40]; d.mates = [{ id: "mc", name: "Concentric1", type: "concentric", a: { comp: c[0].id, face: side }, b: { comp: c[1].id, face: side } }]; });
+    });
+    await shown(2);
+    await mp.click('#asm-tools [data-ac="motion"]');
+    await mp.waitForFunction(() => !document.querySelector("#motion").hidden);
+    await mp.selectOption('#motion select[data-mo="type"]', "dynamics");
+    await mp.fill('#motion input[data-mo="duration"]', "1");
+    await mp.press('#motion input[data-mo="duration"]', "Enter");
+    await mp.click('#motion [data-dyn="calc"]');
+    const noMass = await mp.$eval('#motion [data-dyn="state"]', e => e.textContent);
+    await mp.evaluate(() => { const d = document.querySelector("#motion details.mo-dyn-mass"); if (d) d.open = true; });
+    const cid = await mp.evaluate(() => window.__sv.asm.doc.components[1].id);
+    await mp.fill(`#motion input[data-dyn="mass"][data-c="${cid}"]`, "0.5");
+    await mp.press(`#motion input[data-dyn="mass"][data-c="${cid}"]`, "Enter");
+    const run = () => mp.evaluate(() => window.__sv.motion.dyn.calculate()).then(() => mp.waitForFunction(() => window.__sv.motion.dyn.state().state === "done", null, { timeout: 60000 }));
+    await mp.click('#motion [data-dyn="calc"]');
+    await mp.waitForFunction(() => window.__sv.motion.dyn.state().state === "done", null, { timeout: 60000 });
+    const zAt = tq => mp.evaluate(tq => { window.__sv.motion.seek(tq); const g = window.__sv.viewer.parts[1].group; g.updateMatrixWorld(true); return g.matrixWorld.elements[14]; }, tq);
+    const fall = (await zAt(1)) - (await zAt(0));
+    // A spring from the top of the falling pin to the top of the fixed one: series, accuracy and the drawn spring.
+    await mp.evaluate(() => {
+      const m = window.__sv.motion, c = window.__sv.asm.doc.components;
+      m.edit(s => { s.dyn.items.push({ id: "sp", kind: "spring", name: "Spring 1", a: { comp: c[1].id, p: [0, 0, 20] }, b: { comp: c[0].id, p: [0, 0, 20] }, k: 1, c: 0 }); });
+      m.seek(0);
+    });
+    await run();
+    const spring = await mp.evaluate(() => ({ st: window.__sv.motion.dyn.state(), acc: document.querySelector('#motion [data-dyn="accuracy"]')?.textContent ?? "",
+      opts: [...document.querySelectorAll('#motion select[data-dyn="series"] option')].map(o => o.textContent),
+      lines: window.__sv.viewer.scene.children.some(g => g.isGroup && g.children.some(l => l.isLine)) }));
+    const want = -0.5 * 9806.65;
+    check(/No mass for/.test(noMass) && Math.abs(fall - want) < 0.002 * Math.abs(want) && spring.st.series.includes("load:sp") && spring.st.meta.drift < 0.1
+      && spring.opts.some(o => o === "Spring 1: spring force, N") && /energy drift/.test(spring.acc) && spring.lines,
+      `motion 1.894: dynamic study: no-mass message, free fall z(1 s) = ${want.toFixed(1)} mm, spring series, energy drift, spring drawn (${JSON.stringify({ noMass, fall, spring })})`);
+    // DY2: no mate, no spring; a Contact item added from the bar (e typed 0): pin 2 falls 20 mm onto pin 1 and rests on it,
+    // carrying its weight (0.5 kg × g) as the contact force; the touching points are drawn.
+    await mp.evaluate(() => { window.__sv.asm.change(d => { d.mates = []; }); });
+    await shown(2);
+    await mp.evaluate(() => { const m = window.__sv.motion; m.edit(s => { s.dyn.items = []; }); m.seek(0); m.render(); });
+    await mp.click('#motion [data-dyn="add:contact"]');
+    const pairs = await mp.$eval('#motion [data-dyn="pairs"]', e => e.textContent);
+    await mp.fill('#motion input[data-di="e"]', "0");
+    await mp.press('#motion input[data-di="e"]', "Enter");
+    const bad = await mp.evaluate(() => { const i = document.querySelector('#motion input[data-di="muk"]'); i.value = "5"; i.dispatchEvent(new Event("change", { bubbles: true })); return i.getAttribute("aria-invalid"); });
+    await run();
+    const contact = await mp.evaluate(() => {
+      const m = window.__sv.motion, st = m.dyn.state(), f = m.dyn.values(st.series.find(k => k.startsWith("contact:")) ?? "");
+      m.seek(1); const g = window.__sv.viewer.parts[1].group; g.updateMatrixWorld(true);
+      const touch = window.__sv.viewer.scene.children.some(x => x.isGroup && x.children.some(o => o.userData.dynTouch > 0));
+      const item = m.study.dyn.items[0];
+      return { z: g.matrixWorld.elements[14], f: f[f.length - 1], touch, item: { e: item.e, muk: item.muk, mat: item.mat ?? null }, state: st.state };
+    });
+    check(/: 1\./.test(pairs ?? "") && bad === "true" && contact.item.e === 0 && contact.item.muk === 0.57 && contact.item.mat === null
+      && Math.abs(contact.z + 20) < 0.1 && Math.abs(contact.f / (0.5 * 9.80665) - 1) < 0.02 && contact.touch,
+      `motion DY2: contact item: one pair, friction above static refused, pin lands on pin (moved −20 mm), contact force = weight, touch points drawn (${JSON.stringify({ pairs, bad, contact })})`);
+    await ctx.close();
+  }
   if (inShard(4)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
     const mp = await ctx.newPage();
@@ -12131,10 +12229,10 @@ try {
     const rdef = await mp.evaluate(() => window.__sv.model.store.doc.features.filter(f => f.type === "sketch").map(f => ({ dims: f.dims.length, hv: f.rels.filter(r => r.t === "horizontal" || r.t === "vertical").length, names: f.dims.map(d => d.name).join() })));
     check(rdef.length === 2 && rdef.every(r => r.dims >= 4 && r.hv >= 4) && rdef[0].names.startsWith("D1,D2"),
       `model 1.467: recognised sketches are fully defined with dimensions (FR-FT-102, FR-SK-045) (${JSON.stringify(rdef)})`);
-    // 1.472: as FeatureWorks dimensions them: the base sketch (a rectangle) gets its width and height as line lengths.
+    // 1.472: as other CAD apps' feature recognition dimensions them: the base sketch (a rectangle) gets its width and height as line lengths.
     const lens = await mp.evaluate(() => window.__sv.model.store.doc.features.filter(f => f.type === "sketch").map(f => f.dims.filter(d => d.t === "distance" && d.e.length === 1).length));
     check(lens.length === 2 && lens[0] >= 2 && lens[1] >= 2, `model 1.472: recognised sketches carry the lengths of their straight edges (${JSON.stringify(lens)})`);
-    // 1.474: counterbored and countersunk holes come back as Hole Wizard holes of their kind (not a hole plus a chamfer).
+    // 1.474: counterbored and countersunk holes come back as Hole features of their kind (not a hole plus a chamfer).
     await mp.evaluate(() => window.__sv.model.store.change("Sunk", d => {
       const P = (id, x, y) => ({ id, t: "point", x, y }), Ln = (id, a, b) => ({ id, t: "line", a, b });
       const H = (id, x, o) => ({ id, type: "hole", name: id, plane: { face: { name: "e:end" } }, pts: [[x, 0]], diameter: { v: 4 }, end: "through", depth: { v: 10 }, ...o });
@@ -12153,7 +12251,7 @@ try {
     const sk1 = await state();
     const sunk = await mp.evaluate(() => window.__sv.model.store.doc.features.filter(f => f.type === "hole").map(f => f.kind).sort().join());
     check(!sk0.bad && Math.abs(sk1.v - sk0.v) < 0.05 && !sk1.bad && sk1.types === "import,sketch,extrude,delbody,hole,hole" && sunk === "cbore,csink",
-      `model 1.474: Recognize Features makes counterbored and countersunk holes again as Hole Wizard holes (FR-FT-102) (${JSON.stringify({ sk0, sk1, sunk })})`);
+      `model 1.474: Recognize Features makes counterbored and countersunk holes again as Hole features (FR-FT-102) (${JSON.stringify({ sk0, sk1, sunk })})`);
     // 1.477: a cross hole through a round bar comes back as a sketch and a Through All cut on a standard plane (the bar itself as an extrude).
     await mp.evaluate(() => window.__sv.model.store.change("Cross", d => {
       const xy = [[0, 0], [10, 0], [10, 30], [0, 30]];
@@ -12176,7 +12274,7 @@ try {
     const cx1 = await state();
     check(!cx0.bad && cx0.v > 9000 && Math.abs(cx1.v - cx0.v) < 0.1 && !cx1.bad && cx1.types === "import,sketch,extrude,delbody,sketch,extrude",
       `model 1.477: Recognize Features makes a cross hole through an imported shaft again as a Through All cut (FR-FT-102) (${JSON.stringify({ cx0, cx1 })})`);
-    // 1.484.0: a blind cross hole (drilled from a plane tangent to the bar, reversed) comes back as a plane and a Hole Wizard hole.
+    // 1.484.0: a blind cross hole (drilled from a plane tangent to the bar, reversed) comes back as a plane and a Hole feature.
     await mp.evaluate(() => window.__sv.model.store.change("Blind cross", d => {
       const xy = [[0, 0], [10, 0], [10, 30], [0, 30]];
       const ents = xy.map(([x, y], i) => ({ id: "rp" + i, t: "point", x, y }));
@@ -13324,7 +13422,7 @@ try {
     check(bar.n === 16 && bar.fits && bar.rows === 1 && bar.on === "balloon" && bar.mode === "balloon" && bar.labels && bar.file && narrow.labels === 0 && narrow.rows === 1 && narrow.fits,
       `drawing: the Annotation tab shows its 16 icon commands in one row without scrolling, the running tool pressed; icons only under 1280 px (${JSON.stringify([bar, narrow])})`);
     await ap.click('#drw [data-ctab="layout"]');
-    // Side panel as FeatureManager + PropertyManager: the palette folds away; a selected view's properties get a title
+    // Side panel as feature tree + property panel: the palette folds away; a selected view's properties get a title
     // row (icon, name, kind, ✕ back to the sheet) and their groups fold on the title, remembered.
     await ap.click('.drw-tree [data-sel]:not([data-sel=""])');
     await ap.click(".drw-palfold");
@@ -13469,8 +13567,13 @@ try {
     await vp.click("#t-vault");
     await vp.waitForSelector("#v-name");
     await vp.fill("#v-name", "Geometry test");
-    await vp.click('#vault-panel [data-a="new-ws"]');
-    await vp.waitForSelector('#vault-panel [data-a="more"]');
+    // The panel may draw again just as the button is clicked (CI): click again until the vault is open.
+    for (let i = 0; ; i++) {
+      await vp.click('#vault-panel [data-a="new-ws"]').catch(() => {});
+      if (await vp.waitForSelector('#vault-panel [data-a="more"]', { timeout: 8000 }).then(() => true, () => false)) break;
+      const said = await vp.evaluate(() => [document.querySelector("#v-name-err")?.textContent, [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | ")]);
+      if (i === 2) throw new Error(`vault geometry: the new vault did not open (${JSON.stringify(said)})`);
+    }
     // The plate 10 mm thick, then 15 mm: 80 × 50 × 5 mm more material.
     const ids = await vp.evaluate(async ([a, b, asm]) => {
       const p = window.__sv.vault, v = p.vault;
@@ -20285,6 +20388,21 @@ try {
       && a1.maxU > 0.2 && a1.maxU < 0.6 && asRu.length === 0
       && a2.stale && a2.links.length === 1 && /E-SIM-LOOSE/.test(a3.error ?? "") && /Nothing holds/.test(asSaid) && a4.links.length === 0,
       `sim 1.630: an assembly's study joins two bars across a 0.05 mm gap and lists the connection; not joined, the loose bar is named; translated (${JSON.stringify({ asTab, asPick, asSet, error: a1.error, contacts: a1.contacts, comps: a1.comps, maxU: a1.maxU, asTree, asRu, stale: a2.stale, links: [a2.links, a4.links], loose: a3.error, asSaid })})`);
+    // 1.891: Contact is offered for a pair; picked, the study says what it does (solves in tests/unit/sim-contact.test.ts)
+    {
+      const opts = await mp.$$eval('#sim-tree select[data-k="link"] option', os => os.map(o => o.value));
+      await mp.selectOption('#sim-tree select[data-k="link"]', "contact");
+      await mp.waitForTimeout(400);
+      const k1 = await sim();
+      const note = await mp.evaluate(() => document.querySelector("#sim-tree [data-v=contactnote]")?.textContent ?? "");
+      // 1.895: a new Contact gets μ 0.2 (FR-FC-001), shown in the row
+      const mu = await mp.evaluate(() => document.querySelector('#sim-tree input[data-k="cmu"]')?.value ?? "");
+      await mp.evaluate(() => window.__sv.asm.undo());
+      await mp.waitForTimeout(500);
+      const k2 = await sim();
+      check(opts.includes("contact") && k1.links.length === 1 && k1.links[0].type === "contact" && k1.links[0].mu === 0.2 && mu === "0.2" && k1.stale && /not glued/.test(note) && /friction/.test(note) && k2.links.length === 0,
+        `sim 1.891/1.895: the Connections table offers Contact with friction μ 0.2, and a note on what it does (${JSON.stringify({ opts, links: [k1.links, k2.links], note, mu })})`);
+    }
     // 1.633: a component gets another material for the study (the outer bar in aluminium bends more), or is left out
     const c0 = await sim();
     await mp.click('#sim-tree .sim-complist li[data-comp="c2"] [data-a="compmat"]');
@@ -20775,6 +20893,328 @@ try {
       `model 1.785: a thin extrude of an open line is a 30 × 2 × 10 wall, and Extrude on an open chain starts with Thin on (${JSON.stringify({ wall, auto })})`);
     await ctx.close();
   }
+  if (inShard(4)) {
+    // macros SC1: File ▸ Macros runs the plate example into a new part as one undo step; the sandbox has no network or storage;
+    // an endless loop stops at the time limit; an error names its line and changes nothing; the Russian window has no English left.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug&macrolimit=2`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug&macrolimit=2`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const empty = await mp.evaluate(() => ({ none: !!document.querySelector("#mac-dlg .mac-none"), run: document.querySelector("#mac-dlg [data-a=run]").disabled }));
+    await mp.selectOption("#mac-dlg [data-a=example]", "plate");
+    const st = async () => JSON.parse(await mp.evaluate(async () => { const s = await window.__sv.macros(); return JSON.stringify({ runs: s.runs, running: s.running, last: s.lastResult }); }));
+    const ran = async n => { for (let i = 0; i < 1200; i++) { const s = await st(); if (s.runs >= n && !s.running) return s; await mp.waitForTimeout(100); } return st(); };
+    await mp.click("#mac-dlg [data-a=run]");
+    const r1 = await ran(1);
+    await mp.waitForFunction(() => window.__sv.model?.store && document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    const plate = await mp.evaluate(() => ({ v: window.__sv.model.last().props.volume, label: window.__sv.model.store.undoLabel, n: window.__sv.model.store.doc.features.length,
+      out: document.querySelector("#mac-dlg .mac-out").textContent }));
+    check(empty.none && empty.run && r1.last?.ok && Math.abs(plate.v / (120000 - 4 * Math.PI * 16 * 20) - 1) < 5e-4 && /Volume/.test(plate.out) && /Done\. New part Plate/.test(plate.out),
+      `macros SC1: the plate example builds a 100 × 60 × 20 plate with four Ø8 holes in a new part (${JSON.stringify({ empty, ok: r1.last?.ok, plate })})`);
+    // Sandbox: no network, storage, document or messages to the page; code made from text is refused.
+    await mp.click("#mac-dlg [data-a=new]");
+    await mp.fill("#mac-code", `const has = k => { try { return typeof globalThis[k] !== "undefined"; } catch { return "throws"; } };
+const out = {}; for (const k of ["fetch", "XMLHttpRequest", "importScripts", "indexedDB", "localStorage", "document", "postMessage", "WebSocket", "caches", "Worker"]) out[k] = has(k);
+let ev = "ok"; try { (0, Object.getPrototypeOf(function () {}).constructor)("return 1")(); ev = "ran"; } catch { ev = "refused"; }
+let tm = "ok"; try { setTimeout("1"); tm = "ran"; } catch { tm = "refused"; }
+return JSON.stringify({ out, ev, tm });`);
+    await mp.click("#mac-dlg [data-a=run]");
+    const r2 = await ran(2);
+    const box = JSON.parse(r2.last?.value?.replace(/^"|"$/g, "").replace(/\\"/g, '"') ?? "{}");
+    check(r2.last?.ok && box.out && Object.values(box.out).every(v => v === false) && box.ev === "refused" && box.tm === "refused" && plate.n === await mp.evaluate(() => window.__sv.model.store.doc.features.length),
+      `macros SC1: the sandbox has no fetch, XMLHttpRequest, importScripts, indexedDB, localStorage, document or postMessage, and refuses code made from text (${JSON.stringify({ ok: r2.last?.ok, value: r2.last?.value })})`);
+    // An endless loop stops at the 2 s limit; the page stays responsive and the part is unchanged.
+    const before = await mp.evaluate(() => JSON.stringify(window.__sv.model.store.doc));
+    await mp.fill("#mac-code", "while (true) {}");
+    const t0 = Date.now();
+    await mp.click("#mac-dlg [data-a=run]");
+    const tick = await mp.evaluate(() => new Promise(r => { const a = performance.now(); setTimeout(() => r(performance.now() - a), 50); }));
+    const r3 = await ran(3);
+    const dt = Date.now() - t0;
+    const same3 = before === await mp.evaluate(() => JSON.stringify(window.__sv.model.store.doc));
+    check(!r3.last?.ok && r3.last?.stopped === "time" && dt < 4000 && tick < 500 && same3,
+      `macros SC1: an endless loop is stopped by the time limit, the page stays responsive and the part is unchanged (${JSON.stringify({ stopped: r3.last?.stopped, dt, tick, same3 })})`);
+    // An error on line 3 after adding a feature: the line is named, nothing changes, no undo step.
+    const label = await mp.evaluate(() => window.__sv.model.store.undoLabel);
+    await mp.fill("#mac-code", `const s = part.sketch("XY");\ns.circle(0, 0, 5);\nthrow new Error("Stop here");`);
+    await mp.click("#mac-dlg [data-a=run]");
+    const r4 = await ran(4);
+    const err = await mp.evaluate(() => ({ at: document.querySelector("#mac-dlg .mac-at")?.dataset.line, bad: document.querySelector("#mac-dlg .mac-gut b")?.textContent,
+      same: true, label: window.__sv.model.store.undoLabel }));
+    const same4 = before === await mp.evaluate(() => JSON.stringify(window.__sv.model.store.doc));
+    check(!r4.last?.ok && r4.last?.line === 3 && err.at === "3" && err.bad === "3" && same4 && err.label === label,
+      `macros SC1: an error on line 3 names line 3, leaves the part as it was and adds no undo step (${JSON.stringify({ line: r4.last?.line, err, same4 })})`);
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    // Russian: nothing in the window stays in English (code, macro names and API words aside).
+    await mp.click("#lang-btn");
+    await mp.waitForTimeout(300);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.waitForTimeout(200);
+    const left = await mp.evaluate(() => {
+      const out = [], root = document.querySelector("#mac-dlg");
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (n.parentElement.closest('[translate="no"], script, style, .mac-out, .mac-gut') || !n.parentElement.getClientRects().length) continue;
+        const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+Enter/g, "");
+        if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
+      }
+      for (const el of root.querySelectorAll("[aria-label], [title], option")) {
+        const t = (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent).replace(/Ctrl\+Enter/g, "");
+        if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
+      }
+      return out;
+    });
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.click("#lang-btn");
+    check(left.length === 0, `macros SC1: no English left in the Russian Macros window${left.length ? ": " + left.slice(0, 8).join(" | ") : ""}`);
+    await ctx.close();
+  }
+  if (inShard(5)) {
+    // macros SC2: Record writes a depth change as one edit line; Stop saves "Recording 1" and opens it; a pinned macro runs from the quick bar
+    // and changes the open part in one undo step; a recording with nothing done saves nothing and says so.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    const st = async () => JSON.parse(await mp.evaluate(async () => { const s = await window.__sv.macros(); return JSON.stringify({ runs: s.runs, running: s.running, ok: s.lastResult?.ok, recording: s.recording, recorded: s.recorded, code: s.lastRecording }); }));
+    const settled = () => mp.waitForFunction(() => window.__sv.model?.store && document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const recOff = await mp.evaluate(() => { const b = document.querySelector("#mac-dlg [data-a=record]"); return { off: b.disabled, why: b.getAttribute("aria-description") }; });
+    await mp.selectOption("#mac-dlg [data-a=example]", "plate");
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await st()).runs < 1; i++) await mp.waitForTimeout(100);
+    await settled();
+    const v20 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.click("#mac-dlg [data-a=record]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    const bar = await mp.evaluate(() => { const el = document.querySelector("#st-macro"); return { shown: !el.hidden, text: el.textContent, stop: !!el.querySelector("[data-a=recstop]") }; });
+    await mp.evaluate(() => window.__sv.model.store.change("Depth", d => { d.features.find(f => f.type === "extrude").depth = { v: 30 }; }));
+    await settled();
+    const v30 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.click("#st-macro [data-a=recstop]");
+    await mp.waitForSelector("#mac-dlg[open]");
+    const rec = await st();
+    const after = await mp.evaluate(() => ({ name: document.querySelector("#mac-dlg [data-a=name]")?.value, out: document.querySelector("#mac-dlg .mac-out").textContent, bar: document.querySelector("#st-macro").hidden }));
+    check(recOff.off && /Open a part/.test(recOff.why ?? "") && bar.shown && bar.stop && /Recording macro/.test(bar.text) && rec.recorded === 1 && after.name === "Recording 1"
+      && /p\.edit\("Extrude1", \{"depth":\{"v":30\}\}\);/.test(rec.code) && rec.code.split("\n").filter(l => /^p\./.test(l)).length === 1 && /Recorded 1 step as/.test(after.out) && after.bar,
+      `macros SC2: Record and Stop write a depth change as one edit line in "Recording 1" (${JSON.stringify({ recOff, bar, rec, after })})`);
+    // Pin it, undo the change, and run it from the quick bar: depth 30 again, one undo step "Macro: Recording 1".
+    await mp.check("#mac-dlg [data-a=pin]");
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    await mp.evaluate(() => window.__sv.model.store.undo());
+    await settled();
+    await mp.waitForFunction(v => Math.abs(window.__sv.model.last().props.volume / v - 1) < 1e-9, v20, { timeout: 60000 });
+    const btn = await mp.evaluate(() => { const b = document.querySelector("#mc-quick .mc-macro"); return b ? { text: b.textContent, title: b.title } : null; });
+    await mp.click("#mc-quick .mc-macro");
+    for (let i = 0; i < 1200 && (await st()).runs < 2; i++) await mp.waitForTimeout(100);
+    await mp.waitForFunction(v => Math.abs(window.__sv.model.last()?.props?.volume / v - 1) < 1e-9 && document.querySelector("#mc-busy").hidden, v30, { timeout: 60000 }).catch(() => {});
+    const pinned = await mp.evaluate(() => ({ v: window.__sv.model.last().props.volume, label: window.__sv.model.store.undoLabel, toast: [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | ") }));
+    check(btn && /Recording 1/.test(btn.text) && Math.abs(v30 / v20 - 1.5) < 1e-6 && Math.abs(pinned.v / v30 - 1) < 1e-9 && pinned.label === "Macro: Recording 1" && /Recording 1/.test(pinned.toast),
+      `macros SC2: the pinned recording runs from the quick bar and brings the depth back to 30 in one undo step (${JSON.stringify({ btn, v20, v30, pinned })})`);
+    // Nothing done between Record and Stop: no macro is saved, the status bar says so.
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const saved = await mp.evaluate(() => JSON.parse(localStorage.getItem("mc:macros") ?? "[]").length);
+    await mp.click("#mac-dlg [data-a=record]");
+    await mp.waitForSelector("#st-macro [data-a=recstop]");
+    await mp.click("#st-macro [data-a=recstop]");
+    const none = await mp.evaluate(async () => ({ text: document.querySelector("#st-macro").textContent, n: JSON.parse(localStorage.getItem("mc:macros") ?? "[]").length, dlg: !!document.querySelector("#mac-dlg[open]") }));
+    check(/did not change\. Nothing was saved/.test(none.text) && none.n === saved && !none.dlg && (await st()).recorded === 1,
+      `macros SC2: a recording with nothing done saves no macro and says so (${JSON.stringify({ ...none, saved })})`);
+    await ctx.close();
+  }
+  if (inShard(3)) {
+    // macros SC3: a .mcadplugin opened through the file input asks to be trusted, adds the Macros tab with its command, asks the command's
+    // values (a bad one is refused under its field), runs in one undo step, and can be turned off and removed (with Undo) in File ▸ Plugins…
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:plugins"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store);
+    const plugin = {
+      format: "mobiuscad-plugin", version: 1, name: "Smoke plates", release: "1.0", author: "Smoke",
+      commands: [{ id: "plate", label: "Plate", icon: "P", params: [{ id: "w", label: "Width", kind: "length", default: 40, min: 1 }],
+        script: "const p = part; const s = p.sketch('XY'); s.rect(0, 0, mc.params.w, 20); p.extrude(s, 10);" }],
+    };
+    const tabBefore = await mp.evaluate(() => !!document.querySelector('#cm-tabs [data-cm="macros"]'));
+    await mp.setInputFiles("#file-input", { name: "smoke.mcadplugin", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(plugin)) });
+    await mp.waitForSelector("#plg-trust[open]");
+    const trust = await mp.evaluate(() => { const d = document.querySelector("#plg-trust"); return { text: d.textContent, focus: document.activeElement?.dataset.a, sandbox: !!d.querySelector("[data-v=sandbox]") }; });
+    await mp.click("#plg-trust [data-a=ok]");
+    await mp.waitForFunction(() => document.querySelector('#cm-tabs [data-cm="macros"]'));
+    await mp.click('#cm-tabs [data-cm="macros"]');
+    const btn = await mp.evaluate(() => { const b = document.querySelector("#mac-tools .plg-b"); return b ? { text: b.textContent, off: b.disabled } : null; });
+    await mp.click("#mac-tools .plg-b");
+    await mp.waitForSelector("#plg-params[open]");
+    await mp.fill('#plg-params [data-p="w"]', "-5");
+    await mp.click("#plg-params .row.end [data-a=ok]");
+    const bad = await mp.evaluate(() => ({ open: !!document.querySelector("#plg-params[open]"), msg: document.querySelector('#plg-params .plg-bad[data-for="w"]')?.textContent, inv: document.querySelector('#plg-params [data-p="w"]').getAttribute("aria-invalid") }));
+    await mp.fill('#plg-params [data-p="w"]', "5 cm");
+    await mp.keyboard.press("Enter");
+    const plg = () => mp.evaluate(async () => { const s = await window.__sv.plugins(); return { runs: s.runs, installs: s.installs, params: s.lastParams }; });
+    for (let i = 0; i < 300 && (await plg()).runs < 1; i++) await mp.waitForTimeout(100);
+    await mp.waitForFunction(() => window.__sv.model.last()?.props?.volume > 0 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
+    const ran = { ...(await mp.evaluate(() => ({ v: window.__sv.model.last().props.volume, label: window.__sv.model.store.undoLabel }))), params: (await plg()).params };
+    check(!tabBefore && /Smoke plates/.test(trust.text) && /Plate/.test(trust.text) && trust.focus === "cancel" && trust.sandbox && btn && /Plate/.test(btn.text) && !btn.off
+      && bad.open && /At least/.test(bad.msg ?? "") && bad.inv === "true" && Math.abs(ran.v - 50 * 20 * 10) < 1e-3 && ran.label === "Macro: Plate" && ran.params?.w === 50,
+      `macros SC3: an installed plugin adds the Macros tab and its command runs with the typed values in one undo step (${JSON.stringify({ tabBefore, trust: { ...trust, text: trust.text.slice(0, 120) }, btn, bad, ran })})`);
+    // File ▸ Plugins…: turn it off (tab goes), on again, remove, Undo brings it back
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="plugins"]');
+    await mp.waitForSelector("#plg-dlg[open]");
+    await mp.uncheck("#plg-dlg [data-a=toggle]");
+    const offTab = await mp.evaluate(() => !!document.querySelector('#cm-tabs [data-cm="macros"]') && !!document.querySelector("#mac-tools .plg-b"));
+    await mp.check("#plg-dlg [data-a=toggle]");
+    await mp.click("#plg-dlg [data-a=remove]");
+    const removed = await mp.evaluate(() => ({ n: JSON.parse(localStorage.getItem("mc:plugins") ?? "[]").length, empty: !!document.querySelector("#plg-dlg .plg-none") }));
+    await mp.click("#plg-dlg .plg-undo [data-a=undo]");
+    const back = await mp.evaluate(() => JSON.parse(localStorage.getItem("mc:plugins") ?? "[]").length);
+    await mp.click("#plg-dlg [data-a=close]");
+    check(!offTab && removed.n === 0 && removed.empty && back === 1,
+      `macros SC3: Plugins… turns a plugin off, removes it and Undo brings it back (${JSON.stringify({ offTab, removed, back })})`);
+    await ctx.close();
+  }
+  if (inShard(3)) {
+    // macros SC4: the Pin joint example makes a new assembly whose pin the mates put in the plate's first hole (AT-SC4-1/2);
+    // a second macro moves and removes in the open assembly as one undo step (AT-SC4-3).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    const runs = async () => (await mp.evaluate(async () => (await window.__sv.macros()).runs));
+    const built = n => mp.waitForFunction(k => window.__sv.asm.doc?.components.length === k && !window.__sv.asm.building && document.querySelector("#asm-busy").hidden && window.__sv.viewer.parts.length >= k, n, { timeout: 180000 });
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "pinjoint");
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await runs()) < 1; i++) await mp.waitForTimeout(100);
+    await built(2);
+    await mp.waitForFunction(() => { const c = window.__sv.asm.doc.components[1]; return Math.hypot(c.tf[3] + 30, c.tf[7], c.tf[11] - 20) < 1e-3; }, null, { timeout: 60000 }).catch(() => {});
+    const made = await mp.evaluate(() => {
+      const d = window.__sv.asm.doc, c = d.components[1];
+      return { asm: document.querySelector("#app").classList.contains("asm"), names: d.components.map(x => x.name), mates: d.mates.length, patterns: d.patterns?.length ?? 0, at: [c.tf[3], c.tf[7], c.tf[11]].map(v => Math.round(v * 1e4) / 1e4), out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    check(made.asm && made.names.join() === "Plate<1>,Pin<1>" && made.mates === 2 && made.patterns === 1 && Math.hypot(made.at[0] + 30, made.at[1], made.at[2] - 20) < 1e-3
+      && /New assembly Pin joint with 2 components/.test(made.out) && /"qty":3/.test(made.out),
+      `macros SC4: the Pin joint example opens a new assembly with the pin mated into the first hole at (-30, 0, 20) and three pins in the BOM (${JSON.stringify(made)})`);
+    await mp.evaluate(() => { document.querySelector("#mac-dlg [data-a=new]").click(); });
+    await mp.fill("#mac-code", `const a = mc.asm;\na.remove("Pin<1>");\na.move("Plate<1>", { at: [0, 0, 5] });`);
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await runs()) < 2; i++) await mp.waitForTimeout(100);
+    await built(1);
+    const edited = await mp.evaluate(() => ({ n: window.__sv.asm.doc.components.length, mates: window.__sv.asm.doc.mates.length, out: document.querySelector("#mac-dlg .mac-out").textContent }));
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    await mp.keyboard.press("Control+z");
+    await built(2);
+    const undone = await mp.evaluate(() => ({ n: window.__sv.asm.doc.components.length, mates: window.__sv.asm.doc.mates.length }));
+    check(edited.n === 1 && edited.mates === 0 && /0 components added, 1 changed, 1 removed/.test(edited.out) && undone.n === 2 && undone.mates === 2,
+      `macros SC4: remove and move in the open assembly is one undo step (${JSON.stringify({ edited, undone })})`);
+    await ctx.close();
+  }
+  if (inShard(6)) {
+    // macros SC4b: the "Plate with a drawing" example makes the plate, then its drawing with three views on an A3 sheet,
+    // and saves it as PDF (one page) and DXF (AutoCAD 2000) under the names the macro gave (AT-SC4-5/6).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    const files = {};
+    mp.on("download", async d => { const p = await d.path().catch(() => null); if (p) files[d.suggestedFilename()] = await readFile(p); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "drawing");
+    await mp.click("#mac-dlg [data-a=run]");
+    await mp.waitForFunction(() => /Drawing made|could not be made|failed|Stopped/.test(document.querySelector("#mac-dlg .mac-out")?.textContent ?? ""), null, { timeout: 300000 }).catch(() => {});
+    for (let i = 0; i < 50 && Object.keys(files).length < 2; i++) await mp.waitForTimeout(100);
+    const got = await mp.evaluate(() => {
+      const d = window.__sv.drw.doc();
+      return { open: document.querySelector("#app").classList.contains("drawing"), name: d?.name, size: d?.sheets[0].size, views: d?.sheets[0].views.length ?? 0, title: d?.props.title, number: d?.props.number, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    const pdf = files["plate-100.pdf"]?.toString("latin1") ?? "", dxf = files["plate-100.dxf"]?.toString("latin1") ?? "";
+    const pages = (pdf.match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+    check(got.open && got.size === "A3" && got.views === 3 && got.title === "Plate" && got.number === "PL-100" && /saved as plate-100\.pdf, plate-100\.dxf/.test(got.out)
+      && pdf.startsWith("%PDF") && pages === 1 && /AC1015/.test(dxf) && /\bLINE\b|\bLWPOLYLINE\b|\bARC\b/.test(dxf),
+      `macros SC4b: the drawing example makes three views on A3 and saves a one-page PDF and a DXF (${JSON.stringify({ ...got, files: Object.keys(files), pages, dxf: dxf.length })})`);
+    await mp.click("#mac-dlg [data-a=close]");
+    await ctx.close();
+  }
+  if (inShard(6)) {
+    // macros SC4c: Run on files… runs the macro on each picked file in turn; a changed file is written back in place,
+    // a file the macro fails on is named with its error and left as it was (AT-SC4-7/8).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "plate");
+    await mp.click("#mac-dlg [data-a=run]");
+    const macPoll = async (ok, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await mp.evaluate(ok)) return; await mp.waitForTimeout(300); } };
+    await macPoll(async () => { const s = await window.__sv.macros(); return s.runs > 0 && !s.running; }, 120000);
+    await mp.waitForFunction(() => window.__sv.model?.store?.doc.features.length > 0, null, { timeout: 60000 }).catch(() => {});
+    await mp.evaluate(async () => {
+      const good = await window.__sv.modeller.partBytes(false);
+      window.__written = {};
+      const handle = (name, bytes) => ({
+        kind: "file", name,
+        getFile: async () => new File([bytes], name),
+        requestPermission: async () => "granted",
+        createWritable: async () => { const parts = []; return { write: async b => { parts.push(b); }, close: async () => { window.__written[name] = (await new Blob(parts).arrayBuffer()).byteLength; } }; },
+      });
+      window.showOpenFilePicker = async () => [handle("Good.mcadprt", good), handle("Broken.mcadprt", new TextEncoder().encode("not a part"))];
+    });
+    await mp.fill("#mac-code", `const e = part.features().find(f => f.type === "extrude");\npart.edit(part.feature(e.id), { depth: 33 });`);
+    await mp.click("#mac-dlg [data-a=batch]");
+    await macPoll(async () => (await window.__sv.macros()).batches > 0, 180000);
+    const got = await mp.evaluate(async () => {
+      const s = await window.__sv.macros();
+      return { items: s.lastBatch?.items.map(i => `${i.name}:${i.outcome}`), written: window.__written, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    check(JSON.stringify(got.items) === JSON.stringify(["Good.mcadprt:saved", "Broken.mcadprt:failed"]) && got.written["Good.mcadprt"] > 0 && !("Broken.mcadprt" in got.written)
+      && /Done: 1 changed, 0 unchanged, 1 failed/.test(got.out) && /Broken\.mcadprt/.test(got.out),
+      `macros SC4c: Run on files… saves the changed file in place and names the one it failed on (${JSON.stringify(got)})`);
+    await mp.click("#mac-dlg [data-a=close]");
+    await ctx.close();
+  }
   if (inShard(2)) {
     // model 1.805: Revolve about a line drawn alone in another sketch; both sketches stay drawn; Extrude takes a sketch clicked in the view.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -21259,6 +21699,44 @@ try {
     }));
     check(left.length === 0, `flow 1.819: the wind tunnel study in Russian shows no English words (${JSON.stringify(left.slice(0, 12))})`);
     await wp.click("#lang-btn");
+    await ctx.close();
+  }
+  // 1.886: Settings ▸ Materials: a library of one's own from a file, the material of new parts from it, a new part starts with it.
+  if (inShard(4)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.keyboard.press("Control+,");
+    await mp.waitForSelector("#prefs-dlg[open]");
+    await mp.click("#pt-materials");
+    await mp.click('#prefs-dlg [data-a="matlibs"]');
+    await mp.waitForSelector("#mat-dlg[open]");
+    const file = { format: "mobiuscad-materials", version: 2, library: "Shop stock", materials: [{ name: "Stock S355", density: 7.85, E: 210 }] };
+    await mp.setInputFiles('#mat-dlg input[data-a="file"]', { name: "shop.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
+    await mp.waitForFunction(() => JSON.parse(localStorage.getItem("mc:matLibs") ?? "[]").length === 1);
+    const tabs = await mp.evaluate(() => [...document.querySelectorAll('#mat-dlg .mat-cat[data-cat^="lib:"]')].map(b => b.textContent.replace(/\s+/g, " ").trim()));
+    await mp.click('#mat-dlg [data-a="cancel"]');
+    await mp.waitForSelector("#mat-dlg", { state: "detached" });
+    await mp.waitForTimeout(300);
+    const listed = await mp.$eval('#prefs-dlg [data-v="libs"]', e => e.textContent);
+    await mp.click('#prefs-dlg [data-a="matpick"]');
+    await mp.waitForSelector("#mat-dlg[open]");
+    await mp.fill("#mat-q", "Stock S355");
+    await mp.waitForTimeout(250);
+    await mp.keyboard.press("Enter");
+    await mp.waitForSelector("#mat-dlg", { state: "detached" });
+    const shown = await mp.$eval('#prefs-dlg [data-v="newmat"]', e => e.textContent);
+    await mp.click('#prefs-dlg [data-a="ok"]');
+    await mp.waitForSelector("#prefs-dlg[open]", { state: "detached" });
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store);
+    const mat = await mp.evaluate(() => window.__sv.model.store.doc.material);
+    check(tabs.length === 1 && /Shop stock/.test(tabs[0]) && /Shop stock/.test(listed) && /Stock S355/.test(shown) && mat?.name === "Stock S355" && mat?.density === 7.85 && mat?.E === 210,
+      `settings 1.886: a library file is read as its own library, listed in Settings ▸ Materials, and its material starts every new part (${JSON.stringify({ tabs, listed, shown, mat })})`);
     await ctx.close();
   }
 } catch (err) {

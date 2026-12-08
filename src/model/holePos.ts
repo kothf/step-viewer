@@ -1,11 +1,11 @@
-// Hole positions from a sketch (FR-FT-050, as a CAD app's Hole Wizard Positions tab): a hole with `sketch` takes
+// Hole positions from a sketch (FR-FT-050, as a CAD app's hole command Positions tab): a hole with `sketch` takes
 // its centres from that sketch's points, so they can be dimensioned and constrained like any sketch geometry.
 // Pure: used by the document normalizer, the kernel and the panel.
 import type { Feature, HoleFeature, PartDoc, SketchFeature } from "./types";
 
 /**
  * The points of a sketch that get a hole: Point entities that are not construction and that no curve uses (as in
- * other CAD apps' Hole Wizard: the ends of lines, arcs and other curves never become hole centres). Sketch order.
+ * other CAD apps' Hole command: the ends of lines, arcs and other curves never become hole centres). Sketch order.
  */
 export function holeSketchPoints(sk: Feature | undefined): { id: string; x: number; y: number }[] {
   if (!sk || sk.type !== "sketch") return [];
