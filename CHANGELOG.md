@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.902.0] - 2026-12-08
+## [1.903.0] - 2026-12-08
 
 ### Added
 
@@ -20,6 +20,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The Undo tip said "Change Part1<1>" for fixing, hiding, suppressing, colouring, renaming and the like; it now names the change ("Fix Part1<1>", "Rename Part1<1> to Shaft pin").
 - A click on a round edge of a component (the rim of a pin) in the Mate panel picked the cylinder face when it landed on the circle's seam point; a whole circle is now always taken as the edge.
 - A mate that repeated one already holding the component (a second coincident of the same two faces) was added silently. It is now refused with a message that names the component.
+
+## [1.902.0] - 2026-12-08
+
+### Fixed
+
+- Desktop app: hovering a command button showed two tooltips on top of each other, the app's own and the system's (taken from the button's hint text). The hint is now taken off as soon as the pointer reaches the button and put back when it leaves, so only the app's tooltip shows; the drawing command bar gets the same fix.
+- A tooltip whose description started with the command's own name ("Shell" over "Shell: hollow the body…") no longer says it twice.
 
 ## [1.901.0] - 2026-12-08
 
@@ -6324,7 +6331,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.902.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.903.0...HEAD
+[1.903.0]: https://github.com/kothf/step-viewer/compare/v1.902.0...v1.903.0
 [1.902.0]: https://github.com/kothf/step-viewer/compare/v1.901.0...v1.902.0
 [1.901.0]: https://github.com/kothf/step-viewer/compare/v1.900.0...v1.901.0
 [1.900.0]: https://github.com/kothf/step-viewer/compare/v1.899.0...v1.900.0
