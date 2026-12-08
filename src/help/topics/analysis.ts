@@ -1,5 +1,6 @@
 // Carried over from the old Help pages; rewritten topic by topic with pictures.
 import type { Topic } from "../types";
+import { ext, also } from "../h";
 
 export const TOPICS: Topic[] = [
   {
@@ -110,6 +111,44 @@ export const TOPICS: Topic[] = [
 <li>Наибольшая температура компонента берётся и <b>внутри тела</b>, а не только на гранях: сердечник конденсатора в корпусе или кристалл в корпусе микросхемы горячее всего в середине. Таблица компонентов сообщает об этом при наведении на значение; температуры деталей, переходы по названным телам, пределы и срок службы конденсаторов используют это значение. Если нажать <b>Расчёт</b>, пока сборка ещё строится, расчёт дождётся её (<i>Построение сборки…</i> в строке состояния) и начнётся сам.</li>
 <li>Деталь пакета, для которой <b>названы тела, где выделяется тепло</b>, при сохранённом распределении выделяет в них всю мощность. Доля, уходящая в плату (или радиатор), снимается с поверхности детали там, где она касается платы, так что вся мощность проходит от кристалла к корпусу и температура перехода не занижается.</li>
 </ul>
+`,
+  },
+  {
+    id: "accuracy", group: "analysis", title: ["Accuracy and verification", "Точность и проверка"],
+    keys: "verification validation CalculiX OpenFOAM XFOIL NACA error accurate trust benchmark проверка верификация валидация погрешность точность",
+    en: `
+<p>Every solver in the Simulation tab is checked against answers known to be right: closed-form solutions run by the automatic tests of every release, and larger cases run offline against CalculiX (structural and thermal), OpenFOAM and published measurements (flow) and XFOIL (wing sections). The ${ext("https://github.com/kothf/step-viewer/blob/main/docs/verification-manual.md", "verification manual")} lists each case, the reference, the margin it must stay within and how to run it again.</p>
+<h3>How close the results are</h3>
+<ul>
+<li><b>Structural</b>: displacement within 1.8 % and peak stress within 1.5 % of CalculiX on real parts; bonded assemblies and modal frequencies within 1.4 %. Stress at a sharp inside corner or a point load has no true value: it rises with every pass, and Hot spots marks it ⚠.</li>
+<li><b>Thermal</b>: 0.01 to 0.1 % of closed-form answers; the hottest body of a board within about 4 % of CalculiX at the default passes, a few per cent cool on thin boards.</li>
+<li><b>Flow inside parts</b>: laminar benchmarks within 1 to 5 %; turbulent friction within 2 to 8 % when the y⁺ colours show no wall cells in the buffer layer.</li>
+<li><b>Wind tunnel</b>: lift within a few per cent; drag of blunt bodies within a few per cent at low speeds. <b>Drag of streamlined shapes</b> (wings, fairings) reads 15 to 50 % high and more on coarse levels; the study treats the boundary layer as turbulent from the nose, so a real wing's laminar run is not modelled. Compare such drag between variants on the same level, not as an absolute number.</li>
+</ul>
+<h3>What is not modelled yet</h3>
+<ul>
+<li>Parts in an assembly cannot separate or slide with friction: touching parts are bonded, sliding or not joined.</li>
+<li>Laminar to turbulent transition in the wind tunnel.</li>
+</ul>
+<p>Each results panel names its own limits in grey notes under the values.</p>
+${also("See also", [["structural", "Structural analysis"], ["thermal", "Thermal analysis"], ["tunnel", "Wind tunnel"]])}
+`,
+    ru: `
+<p>Каждый решатель вкладки «Расчёт» проверяется по заведомо верным ответам: аналитическим решениям, которые автоматические тесты прогоняют в каждом выпуске, и более крупным задачам, которые отдельно сравниваются с CalculiX (прочность и теплопередача), OpenFOAM и опубликованными измерениями (течение) и XFOIL (профили крыла). В ${ext("https://github.com/kothf/step-viewer/blob/main/docs/verification-manual.md", "руководстве по проверке")} перечислены все задачи, эталон, допустимое расхождение и как повторить проверку.</p>
+<h3>Насколько близки результаты</h3>
+<ul>
+<li><b>Прочность</b>: перемещения в пределах 1,8 % и пиковые напряжения в пределах 1,5 % от CalculiX на реальных деталях; связанные сборки и собственные частоты в пределах 1,4 %. У напряжения в остром внутреннем углу или под точечной нагрузкой нет истинного значения: оно растёт с каждым проходом, и «Опасные места» отмечают его ⚠.</li>
+<li><b>Теплопередача</b>: 0,01–0,1 % от аналитических ответов; самое горячее тело платы в пределах примерно 4 % от CalculiX при проходах по умолчанию, на тонких платах на несколько процентов холоднее.</li>
+<li><b>Течение внутри деталей</b>: ламинарные эталоны в пределах 1–5 %; турбулентное трение в пределах 2–8 %, если цвета y⁺ не показывают пристенных ячеек в буферном слое.</li>
+<li><b>Аэродинамическая труба</b>: подъёмная сила в пределах нескольких процентов; сопротивление плохообтекаемых тел при малых скоростях тоже. <b>Сопротивление обтекаемых форм</b> (крылья, обтекатели) завышено на 15–50 %, на грубых уровнях больше; пограничный слой считается турбулентным от самого носка, поэтому ламинарный участок настоящего крыла не моделируется. Сравнивайте такое сопротивление между вариантами на одном уровне, а не как абсолютное число.</li>
+</ul>
+<h3>Что пока не моделируется</h3>
+<ul>
+<li>Детали сборки не могут расходиться или скользить с трением: касающиеся детали связаны, скользят или не соединены.</li>
+<li>Переход от ламинарного течения к турбулентному в аэродинамической трубе.</li>
+</ul>
+<p>Каждая панель результатов называет свои ограничения серыми примечаниями под значениями.</p>
+${also("См. также", [["structural", "Прочностной расчёт"], ["thermal", "Тепловой расчёт"], ["tunnel", "Аэродинамическая труба"]])}
 `,
   },
 ];

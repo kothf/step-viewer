@@ -7,6 +7,13 @@ import { trapFocus } from "./ui";
 import { AUTOSAVE_CHOICES, DEFAULT_PREFS, loadPrefs, setPrefs, settingMatches, type PrefKey, type Prefs } from "./prefs";
 import { SNAP_KINDS, parseSnaps } from "./sketch/snaps";
 import { RESERVED, assign, comboOf, loadShortcuts, saveShortcuts, type Shortcuts } from "./shortcuts";
+import { MINE, MINE_NAME, userLibraries, type MatRef } from "./tools/materials";
+import { pickMaterial } from "./materialPicker";
+import { fileHostValues, filePrefs, readSettingsFile, restoreStored, settingsFileText, storedPrefs, storedSettings, storeFileRest } from "./settingsFile";
+import { userConfig } from "./userConfig";
+import { download } from "./tools/exporters";
+import { toast } from "./ui";
+import { tApp } from "./desktop";
 
 export interface PrefsHost {
   units(): string;
@@ -25,7 +32,7 @@ export interface PrefsHost {
   commands?(): [string, string, string][];
 }
 
-export type SettingsPage = "general" | "units" | "view" | "mouse" | "keys" | "modelling" | "sketch";
+export type SettingsPage = "general" | "units" | "view" | "mouse" | "keys" | "modelling" | "sketch" | "materials";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const UNITS = ["mm", "cm", "m", "in", "ft"];
@@ -54,9 +61,13 @@ const PAGES: [SettingsPage, string, string][] = [
   ["keys", "Keyboard", "M1.5 4.5h13v7h-13zM4 7h.01M6.5 7h.01M9 7h.01M11.5 7h.01M5 9.5h6"],
   ["modelling", "Modelling", "M3 5.5 8 3l5 2.5v5L8 13l-5-2.5zM3 5.5 8 8l5-2.5M8 8v5"],
   ["sketch", "Sketch", "M2.5 13.5 12 4l1.5 1.5L4 15H2.5zM10.5 5.5l1.5 1.5"],
+  ["materials", "Materials", "M3 3.5h10v9H3zM3 6.5h10M3 9.5h10M6.5 3.5v9"],
 ];
 
-export function openPrefs(host: PrefsHost, page?: SettingsPage | "modelling" | "sketch" | "mouse") {
+/** Puts back what the last Import settings… changed (this session), or null. */
+let undoImport: (() => void) | null = null;
+
+export function openPrefs(host: PrefsHost, page?: SettingsPage) {
   document.getElementById("prefs-dlg")?.remove();
   const p = loadPrefs();
   let start = page;
@@ -94,7 +105,11 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage | "modelling" | "
       + row("Theme", "", sel(`data-h="theme"`, opt("light", "Light", host.theme()) + opt("dark", "Dark", host.theme())))
       + chk("tips", "Show tips", "Short tips the first time you open a model or board, measure or add a section.", host.tips()))
       + group("Recovery",
-        row("Autosave", "Unsaved work is kept in the browser, so it comes back after a crash.", sel(`data-p="autosave"`, autosave))),
+        row("Autosave", "Unsaved work is kept in the browser, so it comes back after a crash.", sel(`data-p="autosave"`, autosave)))
+      + group("Settings file",
+        `<div class="set-row" data-find="${find("Settings file", "Export settings…", "Import settings…", "Move your settings and material libraries to another browser or computer.")}"><span class="set-l"><span class="set-t">${esc(t("Move to another computer"))}</span>${help("Move your settings and material libraries to another browser or computer.")}</span>`
+        + `<span class="set-c"><button type="button" class="btn" data-a="setexport">${esc(t("Export settings…"))}</button><button type="button" class="btn" data-a="setimport">${esc(t("Import settings…"))}</button><button type="button" class="btn" data-a="setundo"${undoImport ? "" : " hidden"}>${esc(t("Undo import"))}</button><input type="file" accept=".json,application/json" data-a="setfile" hidden /></span></div>`
+        + `<p class="set-err" data-v="seterr" role="alert" hidden></p>`),
     units: group("Units",
       row("Length unit", "Lengths in measurements, panels and new parts. A part keeps its own unit; the status bar changes it too.", sel(`data-h="units"`, UNITS.map(u => opt(u, u, host.units(), true)).join("")))
       + row("Decimals", "Digits after the point in shown values; Auto picks them by size.", sel(`data-h="decimals"`, opt("", "Auto", host.decimals()) + [0, 1, 2, 3, 4, 5, 6].map(d => opt(String(d), String(d), host.decimals(), true)).join(""))))
@@ -136,6 +151,13 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage | "modelling" | "
         + chk("gridSnap", "Snap to grid", "Points that snap to nothing else go to the nearest grid point; hold Ctrl to place freely.")
         + row("Grid spacing", "Millimetres between grid lines; empty follows the zoom.", num("gridStep", "mm", "0", "Automatic")))
       + `<details class="set-group set-legend" data-find="${find("Sketch colours", ...SK_COLOURS.flatMap(c => [c[1], c[2]]))}"><summary class="set-gh">${esc(t("Sketch colours"))}</summary><ul class="prefs-legend">${SK_COLOURS.map(([c, l, d]) => `<li><span class="prefs-sw" style="background:${c}" aria-hidden="true"></span><b>${esc(t(l))}</b> <span class="muted">${esc(t(d))}</span></li>`).join("")}</ul></details>`,
+    materials: group("New parts",
+      row("Material of new parts", "New parts start with this material; parts you already have keep theirs. Change a part's material in its properties.", id =>
+        `<input type="hidden" data-p="newMaterial" value="${esc(p.newMaterial)}" /><span class="set-mat" data-v="newmat" translate="no"></span>`
+        + `<button type="button" class="btn" id="${id}" data-a="matpick">${esc(t("Choose…"))}</button><button type="button" class="btn" data-a="matnone" title="${esc(t("New parts start with no material"))}">${esc(t("Clear"))}</button>`))
+      + group("My libraries",
+        `<div class="set-row" data-find="${find("My libraries", "Material libraries", "Libraries of your own materials")}"><span class="set-l"><span class="set-t">${esc(t("Libraries of your own materials"))}</span><span class="set-help" data-v="libwhere"></span></span>`
+        + `<span class="set-c"><button type="button" class="btn" data-a="matlibs">${esc(t("Open material libraries…"))}</button></span></div><ul class="set-libs" data-v="libs"></ul>`),
   };
 
   const GEAR = `<svg viewBox="3 3 18 18" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M17.25 10.74L19.14 11.04L19.14 12.96L17.25 13.26L16.60 14.82L17.72 16.37L16.37 17.72L14.82 16.60L13.26 17.25L12.96 19.14L11.04 19.14L10.74 17.25L9.18 16.60L7.63 17.72L6.28 16.37L7.40 14.82L6.75 13.26L4.86 12.96L4.86 11.04L6.75 10.74L7.40 9.18L6.28 7.63L7.63 6.28L9.18 7.40L10.74 6.75L11.04 4.86L12.96 4.86L13.26 6.75L14.82 7.40L16.37 6.28L17.72 7.63L16.60 9.18Z"/><circle cx="12" cy="12" r="2.6"/></svg>`;
@@ -219,6 +241,87 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage | "modelling" | "
   dlg.querySelectorAll('[data-a="cancel"]').forEach(b => b.addEventListener("click", close));
   dlg.querySelector('[data-a="gestures"]')!.addEventListener("click", () => host.gestures());
 
+  // Materials page: the material of new parts (kept in a hidden field until OK) and the libraries.
+  const matField = dlg.querySelector<HTMLInputElement>('[data-p="newMaterial"]')!;
+  const matName = () => { try { return matField.value ? (JSON.parse(matField.value) as MatRef).name : ""; } catch { return ""; } };
+  const showMat = () => {
+    const n = matName();
+    const el = dlg.querySelector<HTMLElement>('[data-v="newmat"]')!;
+    el.textContent = n ? t(n) : t("None");
+    el.classList.toggle("muted", !n);
+    dlg.querySelector<HTMLButtonElement>('[data-a="matnone"]')!.hidden = !n;
+  };
+  const showLibs = () => {
+    const libs = userLibraries();
+    dlg.querySelector<HTMLElement>('[data-v="libs"]')!.innerHTML = libs.map(l =>
+      `<li><span${l.id === MINE ? "" : ' translate="no"'}>${esc(l.id === MINE ? t(MINE_NAME) : l.name)}</span> <span class="muted">${esc(t("{n} material|{n} materials", { n: l.materials.length }))}</span></li>`).join("");
+    const cfg = userConfig();
+    const where = dlg.querySelector<HTMLElement>('[data-v="libwhere"]')!;
+    where.textContent = cfg.on
+      ? t("Kept as files in {dir}; a materials file put in its materials folder shows up as a library the next time the app starts.", { dir: `${cfg.dir}/materials` })
+      : tApp("Kept in this browser. Export a library in the material dialog to keep a copy or share it.", "Kept in the app's settings folder.");
+  };
+  showMat(); showLibs();
+  dlg.querySelector('[data-a="matpick"]')!.addEventListener("click", () => {
+    let cur: MatRef | null = null;
+    try { cur = matField.value ? JSON.parse(matField.value) as MatRef : null; } catch { /* none */ }
+    void pickMaterial({ current: cur, allowNone: true }).then(r => {
+      showLibs();
+      if (!r) return;
+      matField.value = r.material ? JSON.stringify({ ...r.material, lib: undefined }) : "";
+      showMat();
+    });
+  });
+  dlg.querySelector('[data-a="matnone"]')!.addEventListener("click", () => { matField.value = ""; showMat(); dlg.querySelector<HTMLButtonElement>('[data-a="matpick"]')!.focus(); });
+  dlg.querySelector('[data-a="matlibs"]')!.addEventListener("click", () => { void pickMaterial({}).then(() => showLibs()); });
+
+  // Settings file: export what is stored now; import applies at once and closes the dialog.
+  dlg.querySelector('[data-a="setexport"]')!.addEventListener("click", () => {
+    download(new Blob([settingsFileText()], { type: "application/json" }), "mobiuscad-settings.json");
+  });
+  const fileIn = dlg.querySelector<HTMLInputElement>('[data-a="setfile"]')!;
+  const errEl = dlg.querySelector<HTMLElement>('[data-v="seterr"]')!;
+  const setErr = (text: string) => { errEl.textContent = text; errEl.hidden = !text; };
+  dlg.querySelector('[data-a="setimport"]')!.addEventListener("click", () => { setErr(""); fileIn.click(); });
+  dlg.querySelector('[data-a="setexport"]')!.addEventListener("click", () => setErr(""));
+  dlg.querySelector('[data-a="setundo"]')!.addEventListener("click", () => {
+    const undo = undoImport;
+    undoImport = null;
+    if (!undo) return;
+    close();
+    undo();
+    toast(t("Settings are back as they were before the import."));
+  });
+  fileIn.addEventListener("change", async () => {
+    const f = fileIn.files?.[0];
+    fileIn.value = "";
+    if (!f) return;
+    let d;
+    try { d = readSettingsFile(await f.text()); } catch { setErr(t("This is not a MöbiusCAD settings file. Choose a file made by Export settings…")); return; }
+    setErr("");
+    // Kept for Undo import (this session): every value the import may change, and the host's own.
+    const before = storedSettings(), was = { tips: host.tips(), theme: host.theme(), units: host.units(), decimals: host.decimals(), lang: host.lang() };
+    undoImport = () => {
+      restoreStored(before);
+      setPrefs(storedPrefs(before));
+      if (was.tips !== host.tips()) host.setTips(was.tips);
+      if (was.theme !== host.theme()) host.setTheme(was.theme);
+      if (was.units !== host.units()) host.setUnits(was.units);
+      if (was.decimals !== host.decimals()) host.setDecimals(was.decimals);
+      if (was.lang !== host.lang()) host.setLang(was.lang);
+    };
+    const hv = fileHostValues(d);
+    setPrefs(filePrefs(d));
+    const rest = storeFileRest(d);
+    if (hv.tips !== undefined && (hv.tips !== "off") !== host.tips()) host.setTips(hv.tips !== "off");
+    if (hv.theme && hv.theme !== host.theme()) host.setTheme(hv.theme);
+    if (hv.units && hv.units !== host.units()) host.setUnits(hv.units);
+    if (hv.decimals !== undefined && hv.decimals !== host.decimals()) host.setDecimals(hv.decimals);
+    close();
+    if (hv.lang && hv.lang !== host.lang()) host.setLang(hv.lang);
+    toast(t("Settings read from {file}. Materials added or updated: {n}. To go back, use Undo import in Settings ▸ General.", { file: f.name, n: rest.materials }));
+  });
+
   // Shortcut boxes: the keys pressed in one become its combination; the command that had it loses it.
   const keyBox = (id: string) => dlg.querySelector<HTMLInputElement>(`[data-sc="${CSS.escape(id)}"]`);
   const setKey = (id: string, combo: string) => {
@@ -251,6 +354,7 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage | "modelling" | "
     });
     const def = parseSnaps(DEFAULT_PREFS.snaps);
     root.querySelectorAll<HTMLInputElement>("[data-sksnap]").forEach(el => (el.checked = def.has(el.dataset.sksnap as never)));
+    showMat();
   };
   const flash = (text: string) => {
     const none = dlg.querySelector<HTMLElement>(".set-none")!;

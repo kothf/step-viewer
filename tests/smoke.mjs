@@ -21419,6 +21419,44 @@ return JSON.stringify({ out, ev, tm });`);
     await wp.click("#lang-btn");
     await ctx.close();
   }
+  // 1.886: Settings ▸ Materials: a library of one's own from a file, the material of new parts from it, a new part starts with it.
+  if (inShard(4)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.keyboard.press("Control+,");
+    await mp.waitForSelector("#prefs-dlg[open]");
+    await mp.click("#pt-materials");
+    await mp.click('#prefs-dlg [data-a="matlibs"]');
+    await mp.waitForSelector("#mat-dlg[open]");
+    const file = { format: "mobiuscad-materials", version: 2, library: "Shop stock", materials: [{ name: "Stock S355", density: 7.85, E: 210 }] };
+    await mp.setInputFiles('#mat-dlg input[data-a="file"]', { name: "shop.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
+    await mp.waitForFunction(() => JSON.parse(localStorage.getItem("mc:matLibs") ?? "[]").length === 1);
+    const tabs = await mp.evaluate(() => [...document.querySelectorAll('#mat-dlg .mat-cat[data-cat^="lib:"]')].map(b => b.textContent.replace(/\s+/g, " ").trim()));
+    await mp.click('#mat-dlg [data-a="cancel"]');
+    await mp.waitForSelector("#mat-dlg", { state: "detached" });
+    await mp.waitForTimeout(300);
+    const listed = await mp.$eval('#prefs-dlg [data-v="libs"]', e => e.textContent);
+    await mp.click('#prefs-dlg [data-a="matpick"]');
+    await mp.waitForSelector("#mat-dlg[open]");
+    await mp.fill("#mat-q", "Stock S355");
+    await mp.waitForTimeout(250);
+    await mp.keyboard.press("Enter");
+    await mp.waitForSelector("#mat-dlg", { state: "detached" });
+    const shown = await mp.$eval('#prefs-dlg [data-v="newmat"]', e => e.textContent);
+    await mp.click('#prefs-dlg [data-a="ok"]');
+    await mp.waitForSelector("#prefs-dlg[open]", { state: "detached" });
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store);
+    const mat = await mp.evaluate(() => window.__sv.model.store.doc.material);
+    check(tabs.length === 1 && /Shop stock/.test(tabs[0]) && /Shop stock/.test(listed) && /Stock S355/.test(shown) && mat?.name === "Stock S355" && mat?.density === 7.85 && mat?.E === 210,
+      `settings 1.886: a library file is read as its own library, listed in Settings ▸ Materials, and its material starts every new part (${JSON.stringify({ tabs, listed, shown, mat })})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;
