@@ -113,6 +113,8 @@ fn system_item(app: &AppHandle, id: &str) -> Option<tauri::Result<PredefinedMenu
         "p:hideothers" => PredefinedMenuItem::hide_others(app, None),
         "p:showall" => PredefinedMenuItem::show_all(app, None),
         "p:minimize" => PredefinedMenuItem::minimize(app, None),
+        "p:maximize" => PredefinedMenuItem::maximize(app, None),
+        "p:fullscreen" => PredefinedMenuItem::fullscreen(app, None),
         "x:cut" => PredefinedMenuItem::cut(app, None),
         "x:copy" => PredefinedMenuItem::copy(app, None),
         "x:paste" => PredefinedMenuItem::paste(app, None),

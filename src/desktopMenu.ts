@@ -30,7 +30,7 @@ const NEWS = "https://github.com/kothf/step-viewer/blob/main/CHANGELOG.md";
 /** File shortcuts the shell may own (none is a text-editing key). */
 const SHELL_KEYS = new Set(["Ctrl+O", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+Alt+S", "Ctrl+P", "Ctrl+Alt+N", "Ctrl+Alt+W", "Ctrl+,"]);
 
-/** macOS: the application menu holds About, Settings and Quit, and a Window menu Minimize (FR-DWM-016). */
+/** macOS: the application menu holds About, Settings and Quit, and a Window menu Minimize and Zoom, and View has the system Enter Full Screen (FR-DWM-014). */
 const MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform || navigator.userAgent);
 
 const VIEWS: [string, string][] = [["Front", "1"], ["Back", "2"], ["Left", "3"], ["Right", "4"], ["Top", "5"], ["Bottom", "6"], ["Isometric", "7"], ["Normal to", "8"]];
@@ -64,7 +64,8 @@ async function spec(h: MenuHost): Promise<Spec[]> {
       { id: "k:Ctrl+[", label: t("Left panel"), key: "Ctrl+[" }, { id: "k:Ctrl+]", label: t("Right panel"), key: "Ctrl+]" },
       { id: "c:#theme", label: t("Toggle light/dark theme") },
       { id: "c:#lang-btn", label: lang() === "ru" ? "English" : "Русский" }, {},
-      { id: "w:fullscreen", label: t("Full screen"), key: "F11" },
+      // macOS takes F11 for Show Desktop: its own Enter Full Screen item (⌃⌘F) there
+      MAC ? { id: "p:fullscreen" } : { id: "w:fullscreen", label: t("Full screen"), key: "F11" },
     ] },
     { label: t("Help"), items: [
       { id: "c:#help-btn", label: t("Help"), key: "F1" }, {},
@@ -72,7 +73,7 @@ async function spec(h: MenuHost): Promise<Spec[]> {
       ...(MAC ? [] : [{}, { id: "h:about", label: t("About MöbiusCAD") }]),
     ] },
   ];
-  if (MAC) specs.splice(specs.length - 1, 0, { label: t("Window"), items: [{ id: "p:minimize" }] });
+  if (MAC) specs.splice(specs.length - 1, 0, { label: t("Window"), items: [{ id: "p:minimize" }, { id: "p:maximize" }] });
   return specs;
 }
 
