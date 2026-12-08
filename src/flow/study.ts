@@ -81,6 +81,11 @@ export interface TunnelStudy {
   symmetry?: { axis: number; at: number; mid?: boolean };
   /** The wind turned off its axis, degrees (FR-FTUN-001): `attack` towards up, `slip` towards up × wind. */
   angle?: { attack: number; slip: number };
+  /**
+   * Free transition (FR-TRN-001): the boundary layer starts laminar and turns turbulent where the march in
+   * transition.ts says, for the oncoming air's turbulence `tu` (%). Absent = fully turbulent.
+   */
+  layer?: { tu: number };
   /** The point moments are taken about (FR-FTUN-005): absent = the middle of the model's box, "origin", or a point in mm. Not part of the solve. */
   about?: "origin" | [number, number, number];
   /** Several runs in one solve (FR-FTUN-006): the angle of attack, the side-slip angle (degrees) or the speed (m/s) from–to–step. */
@@ -308,6 +313,16 @@ export function parseAngle(text: string): number | null {
   if (!m) return null;
   const v = Number(m[1].replace("−", "-").replace(",", "."));
   return Number.isFinite(v) ? v : null;
+}
+
+/** Turbulence of the oncoming air for free transition, %: the default (a good wind tunnel, still air) and the range taken. */
+export const DEFAULT_TU = 0.1, TU_MIN = 0.02, TU_MAX = 10;
+/** "0.1", "0,5 %" → per cent; null when it is no number or outside TU_MIN..TU_MAX. */
+export function parseTu(text: string): number | null {
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*%?\s*$/.exec(text);
+  if (!m) return null;
+  const v = Number(m[1].replace(",", "."));
+  return Number.isFinite(v) && v >= TU_MIN && v <= TU_MAX ? v : null;
 }
 
 /** Whether a symmetry plane square to `axis` can be used: it holds the wind, and is not the ground's own plane. */

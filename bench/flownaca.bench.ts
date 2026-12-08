@@ -30,7 +30,7 @@ export function nacaRun(code: string, attack: number, o: { re?: number; cells?: 
   let sol: FlowSolution | null = null;
   const r = runTunnel({
     tris, lo, hi, wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: "none", span: 1, size: { ahead: side, behind: 1.5 * side, side, above: side },
-    angle: attack ? { attack, slip: 0 } : undefined, speed, rho, mu, level: 7, length: 1, iterations: o.iterations ?? 1500, maxCells: 2e6, about: [250, 0, 0],
+    angle: attack ? { attack, slip: 0 } : undefined, ...(process.env.NACA_TU ? { transition: { tu: +process.env.NACA_TU } } : {}), speed, rho, mu, level: 7, length: 1, iterations: o.iterations ?? 1500, maxCells: 2e6, about: [250, 0, 0],
     grid: { cells: o.cells ?? 96, wall: +(process.env.NACA_WALL ?? 2), splits: +(process.env.NACA_SPLITS ?? 6), zone: process.env.NACA_ZONE ? { box: process.env.NACA_ZONE.split(",").slice(0, 6).map(Number), levels: +process.env.NACA_ZONE.split(",")[6] } : undefined, band: process.env.NACA_BAND ? +process.env.NACA_BAND : undefined, link: process.env.NACA_LINK ? +process.env.NACA_LINK : undefined, k: process.env.NACA_K ? +process.env.NACA_K : undefined }, tune: o.tune,
   }, p => { if (o.log && p.stage === "solve" && p.iteration % 50 === 0) console.log(`  ${p.iteration} ${p.residual.toExponential(2)} cells ${p.cells}`); }, s => { sol = s; });
   if (process.env.NACA_SAVE && sol) {
@@ -86,7 +86,10 @@ export function nacaRun(code: string, attack: number, o: { re?: number; cells?: 
     for (let j = 0; j < W; j++) for (let i = 0; i < H; i++) { const v = s.speed[j * s.na + i], pp = s.p[j * s.na + i], k = 4 * (i * W + j); if (v === v) rampColor(Math.max(0, Math.min(1, (1 - (pp + 0.5 * rho * v * v) / q0) / 0.5)), px, k, 255); else px[k] = px[k + 1] = px[k + 2] = 245; px[k + 3] = 255; }
     writeFileSync(o.out.replace(".png", "-loss.png"), png(W, H, px));
   }
-  return { code, attack, cl: r.cl, cd: r.cd, cm: r.cm, cdp: r.cdPressure, cdf: r.cdFriction, converged: r.converged, iterations: r.iterations, cells: r.cells, ms: r.ms, yplus: r.yplus, retried: r.retried, averaged: r.averaged };
+  // transition x/c of the upper and lower sides (chord along x from 0)
+  const xtr = (up: boolean) => { const at = (r.transition?.sides ?? []).filter(x => (x.normal[2] > 0) === up && x.at).map(x => x.at![0] / (chord * 1e-3)); return at.length ? +Math.min(...at).toFixed(3) : 1; };
+  const trans = r.transition ? { top: xtr(true), bot: xtr(false), sep: r.transition.sides.filter(x => x.separated).length, lam: +r.transition.laminar.toFixed(3) } : undefined;
+  return { code, attack, ...(trans ? { trans } : {}), cl: r.cl, cd: r.cd, cm: r.cm, cdp: r.cdPressure, cdf: r.cdFriction, converged: r.converged, iterations: r.iterations, cells: r.cells, ms: r.ms, yplus: r.yplus, retried: r.retried, averaged: r.averaged };
 }
 
 if (process.argv[1]?.includes("flownaca")) {
