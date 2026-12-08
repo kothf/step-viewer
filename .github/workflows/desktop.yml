@@ -277,7 +277,8 @@ jobs:
       - name: Install it from the disk image
         run: |
           hdiutil attach -nobrowse -mountpoint /tmp/mc out/*.dmg
-          cp -R /tmp/mc/MobiusCAD.app "$HOME/Applications/" 2>/dev/null || { mkdir -p "$HOME/Applications"; cp -R /tmp/mc/MobiusCAD.app "$HOME/Applications/"; }
+          mkdir -p "$HOME/Applications"
+          ditto /tmp/mc/MobiusCAD.app "$HOME/Applications/MobiusCAD.app"
           hdiutil detach /tmp/mc
           ls -la "$HOME/Applications/MobiusCAD.app/Contents/MacOS"
           exe="$(find "$HOME/Applications/MobiusCAD.app/Contents/MacOS" -maxdepth 1 -type f -perm -u+x | head -1)"
