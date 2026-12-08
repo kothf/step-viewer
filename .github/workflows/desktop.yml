@@ -245,7 +245,7 @@ jobs:
   # macOS 12+, one app for Apple silicon and Intel (universal), signed ad hoc (not by a developer ID).
   macos:
     needs: web
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7

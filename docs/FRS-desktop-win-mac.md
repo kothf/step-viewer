@@ -38,7 +38,7 @@ A free option that may come later: the SignPath Foundation signs open-source Win
 | CPU | x86-64 | Apple silicon and Intel: one universal app |
 | Web view | WebView2 (Chromium; in Windows 11 and in current Windows 10; the installer fetches it when missing) | WKWebView (Safari's engine) |
 | Package | `MobiusCAD_<v>_x64-setup.exe` (NSIS installer, per user, no administrator rights) | `MobiusCAD_<v>_universal.dmg` (drag to Applications) |
-| Built on | `windows-2022` hosted runner | `macos-14` hosted runner (Apple silicon), Intel half cross-compiled |
+| Built on | `windows-2022` hosted runner | `macos-latest` hosted runner (Apple silicon), Intel half cross-compiled |
 
 ## 4. Phases
 
