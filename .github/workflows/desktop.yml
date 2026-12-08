@@ -288,12 +288,12 @@ jobs:
           codesign -dv "$HOME/Applications/MobiusCAD.app" 2>&1 | head -5
       - name: Self-test (Apple silicon)
         run: |
-          timeout 900 "$MC_EXE" --self-test "$RUNNER_TEMP/self-test.json" "$PWD/src/worker/warmup.step" || true
+          perl -e 'alarm 900; exec @ARGV' "$MC_EXE" --self-test "$RUNNER_TEMP/self-test.json" "$PWD/src/worker/warmup.step" || true
           node scripts/self-test-check.mjs "$RUNNER_TEMP/self-test.json" "ST-9"
       - name: Self-test (Intel, under Rosetta)
         continue-on-error: true
         run: |
-          timeout 900 arch -x86_64 "$MC_EXE" --self-test "$RUNNER_TEMP/self-test-x64.json" "$PWD/src/worker/warmup.step" || true
+          perl -e 'alarm 900; exec @ARGV' arch -x86_64 "$MC_EXE" --self-test "$RUNNER_TEMP/self-test-x64.json" "$PWD/src/worker/warmup.step" || true
           node scripts/self-test-check.mjs "$RUNNER_TEMP/self-test-x64.json" "ST-4,ST-9"
       - uses: actions/upload-artifact@v4
         with:
