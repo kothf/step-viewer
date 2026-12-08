@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.898.0] - 2026-12-08
+## [1.899.0] - 2026-12-08
 
 ### Added
 
@@ -14,6 +14,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - On macOS the app menu holds About, Settings and Quit, Window has Minimize and Zoom, View ▸ Enter Full Screen is the system one (⌃⌘F; F11 is Show Desktop there), ⌘C/⌘V/⌘X/⌘A work in text fields through the system's own Edit items, files opened from Finder open in the app, and ⌘Q asks about unsaved documents like closing the window.
 - `mobiuscad --self-test <answers.json> [file]` checks an installed app and ends: it is served by itself and cross-origin isolated, finds its cores, WebGL 2 and its own solvers, solves a small structural case and a small flow with its solvers and in the page and compares the numbers bit for bit, opens the file given and times the start. Every release runs it on Linux, Windows and macOS (Intel too, under Rosetta) before attaching the packages.
 - Not there yet on Windows and macOS: the native STEP reader (it is in the Linux package): big STEP files open with the reader inside the page, as in a browser. Files dropped on the window on Windows open, but Save then asks where to save (the drop gives no path).
+
+## [1.898.0] - 2026-12-08
+
+### Added
+
+- Dynamic motion studies (FRS-mechanisms DY2): Contact items. Components in a contact set can no longer pass into each other: they hit, bounce with the set's restitution and rub with its static and kinetic friction. A set takes all components or the ones ticked; mated pairs and pairs of fixed components are left out, and the panel says how many pairs it checks. Material pairs (steel, aluminium, copper, oiled steel, PTFE, rubber) fill typical values; typed values are kept as typed.
+- Limit distance and limit angle mates are stops in a dynamic study: free inside their range, the component stops at the end and bounces with Limit stops bounce (0 = stops dead).
+- Results: the contact force of each set against time (plot and CSV), the touching points drawn on the model at the playhead, and a line with the number of impacts and the deepest overlap.
 
 ## [1.897.0] - 2026-12-08
 
@@ -6287,7 +6295,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.898.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.899.0...HEAD
+[1.899.0]: https://github.com/kothf/step-viewer/compare/v1.898.0...v1.899.0
 [1.898.0]: https://github.com/kothf/step-viewer/compare/v1.897.0...v1.898.0
 [1.897.0]: https://github.com/kothf/step-viewer/compare/v1.896.0...v1.897.0
 [1.896.0]: https://github.com/kothf/step-viewer/compare/v1.895.0...v1.896.0
