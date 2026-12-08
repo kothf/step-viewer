@@ -1,46 +1,139 @@
-// Carried over from the old Help pages; rewritten topic by topic with pictures.
+// The vault: keeping versions, the lifecycle, teamwork and the explorer.
 import type { Topic } from "../types";
+import { fig, tryIt, steps, tip, also } from "../h";
 
 export const TOPICS: Topic[] = [
   {
-    id: "vault", group: "vault", title: ["Vault basics", "Работа с хранилищем"],
+    id: "vault", group: "vault", title: ["Vault basics", "Работа с хранилищем"], keys: "pdm version check in check out backup версия извлечь зарегистрировать архив",
     en: `
+<p>Every version of your parts, assemblies and drawings is kept here, so you can go back to any of them. Everything starts from the button in the header (also in the File menu).</p>
+${fig("vault-panel", "A part saved to a vault: (1) the Vault button, (2) the file in the Vault tab with its actions below, (3) the version and state beside the document name")}
+${steps([
+  "Click the <b>Vault</b> button and choose <b>New vault in a folder…</b> (a folder on your disk, in Chrome and Edge on a computer; the folder is remembered in the menu) or <b>New browser vault…</b> (kept by the browser).",
+  "Open or make a part, then choose <b>Save to vault</b>. The file appears in the <b>Vault</b> tab, checked out to you.",
+  "Work on it and save as usual (<kbd>Ctrl</kbd> + <kbd>S</kbd> saves into your working copy).",
+  "Choose <b>Check in…</b> and write what changed. That makes the next version, and the file is read-only until you <b>Check out</b> again.",
+])}
+${tryIt("file:vault", "Show the menu")}
+<h3>Everyday commands</h3>
 <ul>
-<li><b>Vault</b>: the Vault button in the header (also File ▸ Vault…) keeps every version of your files. New vault in a folder… puts the vault into a folder you pick on disk (Chrome and Edge on a computer; the folder is remembered in the menu), New browser vault… keeps it in the browser. Then Save to vault (the open part, assembly or drawing) or Add files; the Vault tab lists the files. A vaulted file is read-only until you Check out; Check in with a comment makes the next version. History opens old versions and rolls back (as a new version); the Audit trail lists every action, and the Integrity check verifies the stored versions. Export ZIP backs the vault up (Import vault ZIP restores it, in any browser); Storage shows the space used and purges old versions.</li>
+<li><b>Add files…</b> brings in files from your computer; <b>Add files in this folder…</b> puts them in the selected folder.</li>
+<li><b>Get latest</b> loads the newest version into your copy; <b>Undo check-out</b> drops your changes and frees the file.</li>
+<li><b>History…</b> opens old versions and rolls back to one (as a new version).</li>
+<li>The <b>⋯</b> menu holds the rest: <b>Export ZIP</b> backs the vault up (Import vault ZIP restores it, in any browser), <b>Storage</b> shows the space used and purges old versions, the <b>Audit trail</b> lists every action and the <b>Integrity check</b> verifies the stored versions.</li>
 </ul>
+${tip("A browser vault lives in the browser's storage, which the browser may clear when the disk runs short. Export a ZIP now and then, or use a folder on disk.")}
+${also("See also", [["vault-life", "Lifecycle and teamwork"], ["vault-explorer", "Vault explorer"], ["files", "Opening files"]])}
 `,
     ru: `
+<p>Здесь хранятся все версии деталей, сборок и чертежей, и к любой из них можно вернуться. Всё начинается с кнопки в шапке (она есть и в меню «Файл»).</p>
+${fig("vault-panel", "Деталь, сохранённая в хранилище: (1) кнопка «Хранилище», (2) файл на вкладке «Хранилище» с командами под ним, (3) версия и состояние рядом с именем документа")}
+${steps([
+  "Нажмите кнопку <b>Хранилище</b> и выберите <b>Новое хранилище в папке…</b> (папка на диске, в Chrome и Edge на компьютере; папка запоминается в меню) или <b>Новое хранилище в браузере…</b> (хранится браузером).",
+  "Откройте или создайте деталь и выберите <b>Сохранить в хранилище</b>. Файл появится на вкладке <b>Хранилище</b>, извлечённый вами.",
+  "Работайте с ним и сохраняйте как обычно (<kbd>Ctrl</kbd> + <kbd>S</kbd> сохраняет в рабочую копию).",
+  "Выберите <b>Зарегистрировать…</b> и напишите, что изменилось. Так создаётся следующая версия, и файл доступен только для чтения, пока вы снова его не <b>извлечёте</b>.",
+])}
+${tryIt("file:vault", "Показать меню")}
+<h3>Повседневные команды</h3>
 <ul>
-<li><b>Хранилище</b>: кнопка «Хранилище» в шапке (также Файл ▸ Хранилище…) сохраняет все версии файлов. «Новое хранилище в папке…» создаёт хранилище в выбранной папке на диске (Chrome и Edge на компьютере; папка запоминается в меню), «Новое хранилище в браузере…» держит его в браузере. Затем «Сохранить в хранилище» (открытая деталь, сборка или чертёж) или «Добавить файлы»; вкладка «Хранилище» показывает список файлов. Файл в хранилище доступен только для чтения, пока вы его не извлечёте; «Зарегистрировать» с комментарием создаёт следующую версию. «История» открывает старые версии и откатывает к ним (новой версией); журнал аудита показывает все действия, а проверка целостности проверяет сохранённые версии. «Экспорт архива» делает резервную копию («Импорт хранилища из архива» восстанавливает её в любом браузере); «Место» показывает занятый объём и очищает старые версии.</li>
+<li><b>Добавить файлы…</b> добавляет файлы с компьютера; <b>Добавить файлы в эту папку…</b> кладёт их в выбранную папку.</li>
+<li><b>Получить последнюю</b> загружает новейшую версию в вашу копию; <b>Отменить извлечение</b> отбрасывает изменения и освобождает файл.</li>
+<li><b>История…</b> открывает старые версии и откатывает к одной из них (новой версией).</li>
+<li>В меню <b>⋯</b> остальное: <b>Экспорт архива</b> делает резервную копию («Импорт хранилища из архива» восстанавливает её в любом браузере), <b>Место</b> показывает занятый объём и очищает старые версии, <b>журнал аудита</b> показывает все действия, а <b>проверка целостности</b> проверяет сохранённые версии.</li>
 </ul>
+${tip("Хранилище в браузере лежит в хранилище браузера, которое браузер может очистить, когда кончается место на диске. Время от времени делайте экспорт архива или держите хранилище в папке на диске.")}
+${also("См. также", [["vault-life", "Жизненный цикл и совместная работа"], ["vault-explorer", "Проводник хранилища"], ["files", "Открытие файлов"]])}
 `,
   },
   {
-    id: "vault-life", group: "vault", title: ["Lifecycle and teamwork", "Жизненный цикл и совместная работа"],
+    id: "vault-life", group: "vault", title: ["Lifecycle and teamwork", "Жизненный цикл и совместная работа"], keys: "revision release eco change order workflow редакция выпуск извещение",
     en: `
+<p>Every vault file has a state: <b>Draft</b>, <b>In review</b>, <b>Released</b>, <b>Change pending</b> or <b>Obsolete</b>. Only files in Draft or Change pending can be checked out.</p>
+<h3>Release a file</h3>
+${steps([
+  "Select the file in the Vault tab and choose <b>Change state</b> ▸ <b>Submit for review</b>.",
+  "A reviewer chooses <b>Approve</b>. The file gets the next revision (A, B, C …), written into the part's properties.",
+  "To change a released file, choose <b>Change</b>: it goes to Change pending for the next revision.",
+])}
+<p>Releasing a drawing stores its PDF beside it, and releasing a part or assembly stores its STEP with the revision inside (Vault settings can turn this off). <b>PDF</b> on a drawing makes one, marked NOT RELEASED until it is released.</p>
+<h3>Data and links</h3>
 <ul>
-<li><b>Vault lifecycle</b>: every vault file has a state (Draft, In review, Released, Change pending, Obsolete). Change state moves it: Submit for review, then Approve gives the next revision (A, B, C …) and writes it into the part's properties; Change reopens a released file for the next revision. Only files in Draft or Change pending can be checked out. Data card edits the part number, description, material and other fields (New number takes the next one from the numbering scheme). Contains and Where used show which files use which, with a bill of materials; History compares two versions (data card, features, parameters). Rename / move updates the files that use it, Copy tree copies an assembly with chosen parts under new names, Delete goes to the Recycle bin. Search finds files by name, any field, state or revision, and saves searches. Vault settings set the revision scheme, numbering, data card fields and user roles. Adding an assembly offers to add its parts as files of their own; opening it then asks whether its parts come as checked in, latest or latest released. Comparing two versions of a drawing overlays their sheets: lines only in the older version red, only in the newer one green. Comparing two versions of a part or assembly builds both: a table of volume, mass, area, size and centre of mass, and a 3D view of the material only in the older version (red) or the newer one (green). Checking in an assembly offers to check in the parts it uses that you have checked out (changed ones ticked). Releasing a drawing stores its PDF beside it, and releasing a part or assembly stores its STEP with the revision inside (Vault settings can turn this off). PDF on a drawing makes one, marked NOT RELEASED until it is released. Advanced search can look for text inside files. An assembly's linked components are tied to the exact vault version they were read from: Contains marks them ⛓ and shows when the vault has a newer one, and Update links (on the checked-out assembly) brings them up to date.</li>
-<li><b>Vault teamwork</b>: Request change… on a file starts a change request (ECO) with a reason and the affected files. Change orders lists them: Approve moves released files to Change pending, and Close and release takes them through review to a new revision together, records the order's number and keeps a release package. Release packages export the released versions as a ZIP with a list. Notifications show what others did since your last visit and what was addressed to you. Workflow edits the states and transitions (revision, role, comment, required fields), and exports or imports them as JSON. In a shared vault on a synced folder, the earliest check-out wins, a check-in over a newer version is refused (save your work as a new file or discard it), and an Admin can break a stale lock.</li>
+<li><b>Data card</b> edits the part number, description, material and other fields (<b>New number</b> takes the next one from the numbering scheme).</li>
+<li><b>Contains</b> and <b>Where used</b> show which files use which, with a bill of materials.</li>
+<li><b>History</b> compares two versions: data card, features and parameters. Two versions of a drawing are overlaid (lines only in the older one red, only in the newer one green); two versions of a part or assembly are built, with a table of volume, mass, area, size and centre of mass and a 3D view of the material that differs.</li>
+<li><b>Rename / move</b> updates the files that use it, <b>Copy tree</b> copies an assembly with chosen parts under new names, <b>Delete</b> goes to the Recycle bin.</li>
+<li>Adding an assembly offers to add its parts as files of their own; opening it then asks whether its parts come as checked in, latest or latest released. Checking it in offers to check in the parts you have checked out (changed ones ticked).</li>
+<li>Linked components are tied to the exact version they were read from: <b>Contains</b> marks them ⛓ and shows when the vault has a newer one, and <b>Update links</b> (on the checked-out assembly) brings them up to date.</li>
+<li><b>Search</b> finds files by name, any field, state or revision (Advanced search also looks inside files) and saves searches.</li>
 </ul>
+<h3>Teamwork</h3>
+<ul>
+<li><b>Request change…</b> on a file starts a change request with a reason and the affected files. <b>Change orders</b> lists them: Approve moves released files to Change pending, and <b>Close and release</b> takes them through review to a new revision together and keeps a release package.</li>
+<li><b>Release packages</b> export the released versions as a ZIP with a list.</li>
+<li><b>Notifications</b> show what others did since your last visit and what was addressed to you.</li>
+<li><b>Workflow</b> edits the states and transitions (revision, role, comment, required fields), and exports or imports them as JSON. <b>Vault settings</b> set the revision scheme, numbering, data card fields and roles.</li>
+<li>In a shared vault on a synced folder, the earliest check-out wins, a check-in over a newer version is refused (save your work as a new file or discard it), and an Admin can break a stale lock.</li>
+</ul>
+${also("See also", [["vault", "Vault basics"], ["vault-explorer", "Vault explorer"]])}
 `,
     ru: `
+<p>У каждого файла в хранилище есть состояние: <b>Черновик</b>, <b>На проверке</b>, <b>Выпущен</b>, <b>Изменяется</b> или <b>Аннулирован</b>. Извлечь можно только файлы в состояниях «Черновик» и «Изменяется».</p>
+<h3>Выпуск файла</h3>
+${steps([
+  "Выберите файл на вкладке «Хранилище» и выберите <b>Сменить состояние</b> ▸ <b>На проверку</b>.",
+  "Проверяющий выбирает <b>Утвердить</b>. Файл получает следующую редакцию (A, B, C …), она записывается в свойства детали.",
+  "Чтобы изменить выпущенный файл, выберите <b>Изменить</b>: он перейдёт в «Изменяется» для следующей редакции.",
+])}
+<p>При выпуске чертежа рядом сохраняется его PDF, при выпуске детали или сборки — STEP с редакцией внутри (отключается в настройках хранилища). Кнопка <b>PDF</b> у чертежа делает PDF, на невыпущенном — с отметкой «НЕ ВЫПУЩЕНО».</p>
+<h3>Данные и связи</h3>
 <ul>
-<li><b>Жизненный цикл в хранилище</b>: у каждого файла есть состояние («Черновик», «На проверке», «Выпущен», «Изменяется», «Аннулирован»). «Сменить состояние» переводит его: «На проверку», затем «Утвердить» даёт следующую редакцию (A, B, C …) и записывает её в свойства детали; «Изменить» открывает выпущенный файл для следующей редакции. Извлечь можно только файлы «Черновик» и «Изменяется». «Карточка» правит обозначение, наименование, материал и другие поля («Новый номер» берёт следующий по схеме нумерации). «Состав» и «Где используется» показывают, какие файлы где применены, со спецификацией; «История» сравнивает две версии (карточка, элементы, параметры). «Переименовать / переместить» обновляет ссылающиеся файлы, «Копировать дерево» копирует сборку с выбранными деталями под новыми именами, удалённое попадает в «Корзину». «Поиск» находит файлы по имени, любому полю, состоянию или редакции и сохраняет поиски. В «Настройках хранилища» задаются схема редакций, нумерация, поля карточки и роли пользователей. При добавлении сборки хранилище предлагает добавить её детали отдельными файлами; потом при открытии сборки можно выбрать детали как при регистрации, последние или последние выпущенные. Сравнение двух версий чертежа накладывает их листы: линии только старой версии красные, только новой — зелёные. Сравнение двух версий детали или сборки строит обе: таблица объёма, массы, площади, размеров и центра масс и 3D-вид материала, который есть только в старой версии (красный) или только в новой (зелёный). При регистрации сборки предлагается зарегистрировать и взятые вами детали, которые она использует (изменённые отмечены). При выпуске чертежа рядом сохраняется его PDF, при выпуске детали или сборки — STEP с редакцией внутри (отключается в настройках хранилища). Кнопка PDF у чертежа делает PDF, на невыпущенном — с отметкой «НЕ ВЫПУЩЕНО». Расширенный поиск умеет искать текст внутри файлов. Связанные компоненты сборки привязаны к той версии в хранилище, из которой они прочитаны: «Состав» отмечает их ⛓ и показывает, если в хранилище есть более новая, а «Обновить связи» (у извлечённой сборки) обновляет их.</li>
-<li><b>Совместная работа в хранилище</b>: «Запросить изменение…» на файле создаёт запрос на изменение с причиной и затрагиваемыми файлами. «Извещения об изменении» показывают их: «Утвердить» переводит выпущенные файлы в «Изменяется», а «Закрыть и выпустить» проводит их через проверку к новой редакции вместе, записывает номер извещения и сохраняет комплект выпуска. «Комплекты выпуска» выгружают выпущенные версии архивом со списком. «Уведомления» показывают, что сделали другие с вашего прошлого визита и что адресовано вам. «Процесс» редактирует состояния и переходы (редакция, роль, комментарий, обязательные поля) и сохраняет или загружает их в JSON. В общем хранилище в синхронизируемой папке побеждает тот, кто извлёк раньше; регистрация поверх более новой версии отклоняется (сохраните работу как новый файл или отбросьте её), а администратор может снять устаревшую блокировку.</li>
+<li><b>Карточка</b> правит обозначение, наименование, материал и другие поля (<b>Новый номер</b> берёт следующий по схеме нумерации).</li>
+<li><b>Состав</b> и <b>Где используется</b> показывают, какие файлы где применены, со спецификацией.</li>
+<li><b>История</b> сравнивает две версии: карточку, элементы и параметры. Две версии чертежа накладываются (линии только старой версии красные, только новой — зелёные); две версии детали или сборки строятся, с таблицей объёма, массы, площади, размеров и центра масс и 3D-видом отличающегося материала.</li>
+<li><b>Переименовать / переместить</b> обновляет ссылающиеся файлы, <b>Копировать дерево</b> копирует сборку с выбранными деталями под новыми именами, удалённое попадает в <b>Корзину</b>.</li>
+<li>При добавлении сборки хранилище предлагает добавить её детали отдельными файлами; потом при открытии можно выбрать детали как при регистрации, последние или последние выпущенные. При регистрации сборки предлагается зарегистрировать и извлечённые вами детали (изменённые отмечены).</li>
+<li>Связанные компоненты привязаны к той версии, из которой они прочитаны: <b>Состав</b> отмечает их ⛓ и показывает, если в хранилище есть более новая, а <b>Обновить связи</b> (у извлечённой сборки) обновляет их.</li>
+<li><b>Поиск</b> находит файлы по имени, любому полю, состоянию или редакции (расширенный поиск ищет и внутри файлов) и сохраняет поиски.</li>
 </ul>
+<h3>Совместная работа</h3>
+<ul>
+<li><b>Запросить изменение…</b> на файле создаёт запрос с причиной и затрагиваемыми файлами. <b>Извещения об изменении</b> показывают их: «Утвердить» переводит выпущенные файлы в «Изменяется», а <b>Закрыть и выпустить</b> проводит их через проверку к новой редакции вместе и сохраняет комплект выпуска.</li>
+<li><b>Комплекты выпуска</b> выгружают выпущенные версии архивом со списком.</li>
+<li><b>Уведомления</b> показывают, что сделали другие с вашего прошлого визита и что адресовано вам.</li>
+<li><b>Процесс</b> редактирует состояния и переходы (редакция, роль, комментарий, обязательные поля) и сохраняет или загружает их в JSON. В <b>настройках хранилища</b> задаются схема редакций, нумерация, поля карточки и роли.</li>
+<li>В общем хранилище в синхронизируемой папке побеждает тот, кто извлёк раньше; регистрация поверх более новой версии отклоняется (сохраните работу как новый файл или отбросьте её), а администратор может снять устаревшую блокировку.</li>
+</ul>
+${also("См. также", [["vault", "Работа с хранилищем"], ["vault-explorer", "Проводник хранилища"]])}
 `,
   },
   {
-    id: "vault-explorer", group: "vault", title: ["Vault explorer", "Проводник хранилища"],
+    id: "vault-explorer", group: "vault", title: ["Vault explorer", "Проводник хранилища"], keys: "file manager folders users password log in папки пользователи пароль",
     en: `
+<p>The vault explorer is a file manager for the vault in a tab of its own. Open it with <b>Vault ▸ Vault explorer</b> or <b>Explorer</b> in the Vault tab.</p>
+${fig("vault-explorer", "The explorer: folders on the left, files in sortable columns, the data card and versions below, a preview of the selected file on the right")}
 <ul>
-<li><b>Vault explorer</b> (Vault ▸ Vault explorer, or Explorer in the vault panel): a file manager for the vault in a tab of its own: a folder tree, sortable columns, search and filters, thumbnails, and a detail pane with the data card, versions, contents, where used and the bill of materials. Pick several with Ctrl or Shift, right-click for check out, check in, get latest and the rest, drag files onto a folder to move them, or drop files from your computer to add them. <b>Users…</b> turns log ins on: an Admin sets their own password, then adds users with a starting password they change at their first log in; such a vault opens only after <b>Log in</b>.</li>
+<li>Pick several files with <kbd>Ctrl</kbd> or <kbd>Shift</kbd>; right-click (or <kbd>Shift</kbd> + <kbd>F10</kbd>) for check out, check in, get latest and the rest.</li>
+<li>Drag files onto a folder to move them, or drop files from your computer to add them.</li>
+<li>Search and the filter button narrow the list; <b>Columns</b> hides the ones you do not need.</li>
+<li>The tabs under the list show the data card, versions, contents, where used and the bill of materials.</li>
 </ul>
+<h3>Log ins</h3>
+<p><b>Users…</b> (in the ⋯ menu) turns log ins on: an Admin sets their own password, then adds users with a starting password they change at their first log in. Such a vault opens only after <b>Log in</b>.</p>
+${also("See also", [["vault", "Vault basics"], ["vault-life", "Lifecycle and teamwork"]])}
 `,
     ru: `
+<p>Проводник хранилища — файловый менеджер хранилища в отдельной вкладке. Откройте его через <b>Хранилище ▸ Проводник хранилища</b> или кнопкой <b>Проводник</b> на вкладке «Хранилище».</p>
+${fig("vault-explorer", "Проводник: папки слева, файлы в сортируемых столбцах, карточка и версии внизу, справа просмотр выбранного файла")}
 <ul>
-<li><b>Проводник хранилища</b> («Хранилище ▸ Проводник хранилища» или «Проводник» на панели хранилища): файловый менеджер хранилища в отдельной вкладке: дерево папок, сортируемые столбцы, поиск и фильтры, миниатюры и панель сведений с карточкой данных, версиями, составом, применяемостью и спецификацией. Выбирайте несколько файлов с Ctrl или Shift, правый щелчок — взятие на изменение, возврат, получение последней версии и остальное; перетащите файлы на папку, чтобы переместить их, или бросьте файлы с компьютера, чтобы добавить. <b>Пользователи…</b> включают вход по паролю: администратор задаёт свой пароль, затем добавляет пользователей с начальным паролем, который они меняют при первом входе; такое хранилище открывается только после команды <b>Войти</b>.</li>
+<li>Выбирайте несколько файлов с <kbd>Ctrl</kbd> или <kbd>Shift</kbd>; правый щелчок (или <kbd>Shift</kbd> + <kbd>F10</kbd>) — извлечение, регистрация, получение последней версии и остальное.</li>
+<li>Перетащите файлы на папку, чтобы переместить их, или бросьте файлы с компьютера, чтобы добавить.</li>
+<li>Поиск и кнопка фильтра сужают список; <b>Столбцы</b> скрывают ненужные.</li>
+<li>Вкладки под списком показывают карточку, версии, состав, применяемость и спецификацию.</li>
 </ul>
+<h3>Вход по паролю</h3>
+<p><b>Пользователи…</b> (в меню ⋯) включают вход по паролю: администратор задаёт свой пароль, затем добавляет пользователей с начальным паролем, который они меняют при первом входе. Такое хранилище открывается только после команды <b>Войти</b>.</p>
+${also("См. также", [["vault", "Работа с хранилищем"], ["vault-life", "Жизненный цикл и совместная работа"]])}
 `,
   },
 ];
