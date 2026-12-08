@@ -21504,6 +21504,22 @@ return JSON.stringify({ out, ev, tm });`);
     await wp.keyboard.press("Control+z");
     await idleSim();
     check((await flow()).tunnel.ground === "none", "flow 1.819: Ctrl+Z takes the ground away again");
+    // flow 1.902: the boundary layer setting: fully turbulent unless Free transition is picked, then an air turbulence level
+    {
+      const l0 = (await flow()).tunnel.layer ?? null;
+      await wp.selectOption('#sim-tree select[data-k="tlayer"]', "free");
+      await idleSim();
+      const tu0 = await wp.locator('#sim-tree input[data-k="ttu"]').inputValue();
+      await wp.fill('#sim-tree input[data-k="ttu"]', "0,5");
+      await wp.keyboard.press("Enter");
+      await idleSim();
+      const l1 = (await flow()).tunnel.layer ?? null;
+      await wp.selectOption('#sim-tree select[data-k="tlayer"]', "");
+      await idleSim();
+      const l2 = (await flow()).tunnel.layer ?? null;
+      check(l0 === null && /^0[.,]1/.test(tu0) && l1?.tu === 0.5 && l2 === null && await wp.locator('#sim-tree input[data-k="ttu"]').count() === 0,
+        `flow 1.902: the boundary layer is fully turbulent by default; Free transition takes an air turbulence level and can be switched off again (${JSON.stringify({ l0, tu0, l1, l2 })})`);
+    }
     // a tight tunnel warns; Make the tunnel larger cures it
     for (const k of ["side", "above"]) { const el = wp.locator(`#sim-tree [data-k="tsize"][data-s="${k}"]`); await el.fill("0.5"); await el.press("Tab"); await idleSim(); }
     const tight = (await flow()).tunnel.info.blockage, warned = !!await seen("tblockwarn");

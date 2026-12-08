@@ -87,8 +87,8 @@ export function nacaRun(code: string, attack: number, o: { re?: number; cells?: 
     writeFileSync(o.out.replace(".png", "-loss.png"), png(W, H, px));
   }
   // transition x/c of the upper and lower sides (chord along x from 0)
-  const xtr = (up: boolean) => { const sd = r.transition?.sides.find(x => (x.normal[2] > 0) === up); return sd ? (sd.at ? +(sd.at[0] / (chord * 1e-3)).toFixed(3) : 1) : null; };
-  const trans = r.transition ? { top: xtr(true), bot: xtr(false), sep: r.transition.sides.map(x => x.separated), lam: +r.transition.laminar.toFixed(3) } : undefined;
+  const xtr = (up: boolean) => { const at = (r.transition?.sides ?? []).filter(x => (x.normal[2] > 0) === up && x.at).map(x => x.at![0] / (chord * 1e-3)); return at.length ? +Math.min(...at).toFixed(3) : 1; };
+  const trans = r.transition ? { top: xtr(true), bot: xtr(false), sep: r.transition.sides.filter(x => x.separated).length, lam: +r.transition.laminar.toFixed(3) } : undefined;
   return { code, attack, ...(trans ? { trans } : {}), cl: r.cl, cd: r.cd, cm: r.cm, cdp: r.cdPressure, cdf: r.cdFriction, converged: r.converged, iterations: r.iterations, cells: r.cells, ms: r.ms, yplus: r.yplus, retried: r.retried, averaged: r.averaged };
 }
 

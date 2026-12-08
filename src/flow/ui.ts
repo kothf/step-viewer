@@ -23,7 +23,7 @@ import { BLOWER_SIZES, FANS, FAN_SIZES, fanById, fanFrame } from "./fans";
 import { fanHole, withoutFans, type FanComp } from "./fanComps";
 import { lidAt, lidWithin, lidRound, faceLids, lidThrough, type LidLoop } from "./lids";
 import { BLOCKAGE_LIMIT, MACH_LIMIT, TRANSIENT_CFL, TRANSIENT_MAX_STEPS, TUNNEL_CELLS, RE_TUNNEL_TURBULENT, ANGLE_LIMIT, clipTris, defaultUp, frontalArea, tunnelBox, windAxes, windShadow, type TunnelResult } from "./tunnel";
-import { ALL_DIRS, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, DEFAULT_TIME_LENGTHS, defaultFlowTime, flowTimeCsv, formatTime, parseTime, timeChartSvg, timeCsv, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
+import { ALL_DIRS, DEFAULT_TU, TU_MAX, TU_MIN, parseTu, dirLabel, formatArea, formatLength, parseAngle, parseArea, parseDir, parseLength, parsePoint, momentAt, momentCentre, sweepAbout, soundSpeed, symmetryFits, symmetryPlane, tunnelAngle, DEFAULT_SWEEPS, MAX_SWEEP, sweepChartSvg, sweepCsv, sweepProblem, sweepStudy, sweepValues, DEFAULT_TIME_LENGTHS, defaultFlowTime, flowTimeCsv, formatTime, parseTime, timeChartSvg, timeCsv, type SweepRow, type SweepWhat, type TunnelStudy } from "./study";
 import { DEFAULT_LEVEL, FLUIDS, formatOpeningValue, OPENING_KINDS, OPENING_LABEL, defaultKind, formatVolume, kindOf, nextOpening, openingSummary, openingsProblem, enclosureProblem, parseOpeningValue, setKind, shownOpening, shownFanFlow, drivesIn, DEFAULT_VENT, unitOf, openingCurve, useFan, DEFAULT_HEAT, WALL_HEAT_DEFAULT, heatProps, parsePower, parseTemp, type FlowHeatSetup, type WallHeat, type FlowOpening, type FlowSetup, type FluidRef, type OpeningKind, nextWallItem, wallItems, type FlowWallItem, type WallItemKind, nextPorous, fitPorous, parseSpeed, parseDrop, type FlowPorous, nextRotor, parseRpm, type FlowRotor, DEFAULT_PARTICLES, MAX_PARTICLES, PARTICLE_KINDS, particleGravity, parseDiameter, type FlowParticles } from "./study";
 
 export interface FlowHost {
@@ -98,6 +98,8 @@ const SHOW_CELLS = 60000;
 const STREAMS = 48;
 /** Particle paths (orange, apart from the streamlines) and where a wall caught one (dark red). */
 const PARTICLE_COLOR = 0x343a40, PARTICLE_CAUGHT = 0xa61e4d;
+/** Boundary layer colours on the model: laminar, turbulent. */
+const BL_RGB = [[0.2, 0.47, 0.78], [0.91, 0.5, 0.12]] as const;
 const RAMP_CSS = `linear-gradient(90deg, ${FLOW_RAMP.map(c => `rgb(${c.map(x => Math.round(x * 255)).join(",")})`).join(", ")})`;
 const AXES = ["X", "Y", "Z"] as const;
 type Solved = NonNullable<FlowClient["solved"]>;
@@ -1272,8 +1274,11 @@ export class FlowUi {
   private runKey(fl: FlowSetup) {
     const tn = fl.type === "tunnel" ? fl.tunnel : null;
     // the shape only: setting a material for a thermal study keeps the flow's results (and films taken from them) fresh
-    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.time?.end ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [this.opens(fl).map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? "", fl.time ? o.pulse ?? 0 : 0]), this.host.fans?.() ?? [], fl.time?.end ?? 0, this.heatInput(fl, true) ?? 0, this.host.heated?.(this.host.doc()?.studies?.find(x => x.flow === fl)?.id ?? this.host.study()?.id ?? "") ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, this.opens(fl).length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => [q.body, q.thick, q.p1, q.p2 ?? 0]), (fl.rotors ?? []).map(q => [q.body, q.axis, q.rpm])]]);
+    return JSON.stringify([this.shapeKey(), fl.fluid.rho, fl.fluid.mu, fl.level, tn ? [tn.wind, tn.up, tn.ground, tn.size, tn.speed, tn.area ?? 0, tn.length ?? 0, tunnelAngle(tn) ?? 0, tn.sweep ?? 0, tn.time?.end ?? 0, this.layerOf(tn) ?? 0, tn.symmetry && symmetryFits(tn, tn.symmetry.axis) ? tn.symmetry : 0] : [this.opens(fl).map(o => [o.face, o.at, o.type, !!o.out, o.value, o.flow ?? 0, o.fan ?? "", fl.time ? o.pulse ?? 0 : 0]), this.host.fans?.() ?? [], fl.time?.end ?? 0, this.heatInput(fl, true) ?? 0, this.host.heated?.(this.host.doc()?.studies?.find(x => x.flow === fl)?.id ?? this.host.study()?.id ?? "") ?? 0, fl.heat?.on ? (fl.heat.items ?? []).map(w => [w.faces, w.kind, w.value]) : 0, this.opens(fl).length ? 0 : fl.inside ?? 0, (fl.porous ?? []).map(q => [q.body, q.thick, q.p1, q.p2 ?? 0]), (fl.rotors ?? []).map(q => [q.body, q.axis, q.rpm])]]);
   }
+
+  /** Free transition as the solve takes it: not in a run in time (the march belongs to a steady flow). */
+  private layerOf(tn: TunnelStudy): { tu: number } | undefined { return tn.layer && !tn.time ? { tu: tn.layer.tu } : undefined; }
 
   /** The heat part of a solve: the fluid's thermal properties, what comes in, what the walls do, buoyancy. Undefined = no temperature. */
   private heatInput(fl: FlowSetup, forKey = false, soup?: Soup): RunHeat | undefined {
@@ -1508,7 +1513,7 @@ export class FlowUi {
         const x = runs[i].tn, lead = runs.length > 1 ? `${t("Run {i} of {n}", { i: i + 1, n: runs.length })}: ` : "";
         sym = symmetryPlane(x, g.lo, g.hi);
         this.host.progress(lead + this.progressText(null), i / runs.length);
-        r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: x.wind, up: x.up, ground: x.ground, size: x.size, symmetry: sym, angle: tunnelAngle(x), speed: x.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: x.area, length: x.length, bodies: g.bodies, ...(x.time && !tn.sweep ? { transient: { end: x.time.end } } : {}) },
+        r = await this.client.tunnel({ tris: g.soup.tris, lo: g.lo, hi: g.hi, wind: x.wind, up: x.up, ground: x.ground, size: x.size, symmetry: sym, angle: tunnelAngle(x), speed: x.speed, rho: fl.fluid.rho, mu: fl.fluid.mu, level: fl.level ?? DEFAULT_LEVEL, area: x.area, length: x.length, bodies: g.bodies, ...(x.time && !tn.sweep ? { transient: { end: x.time.end } } : {}), ...(this.layerOf(tn) ? { transition: this.layerOf(tn) } : {}) },
           p => { this.prog = p; this.host.progress(lead + this.progressText(p), (i + (p.stage === "solve" || p.stage === "time" ? 0.05 + 0.95 * p.done : 0.02)) / runs.length); });
         if (![r.drag, r.lift, r.side, r.maxSpeed].every(Number.isFinite)) throw new Error("E-FL-DIVERGED");
         rows.push({ pm: { f: r.force, m: r.moment, s: windAxes({ wind: x.wind, up: x.up, angle: tunnelAngle(x) }).side, at: r.about, k: 1 / (r.q * r.area * r.length || 1) }, v: runs[i].v, cd: r.cd, cl: r.cl, cs: r.cs, cm: r.cm[2], drag: r.drag, lift: r.lift, side: r.side, re: r.re, converged: r.converged });
@@ -1545,7 +1550,7 @@ export class FlowUi {
   // ---------- plots ----------
 
   /** What the view shows of a solved study (view only): a cut plane coloured by speed or pressure, and streamlines. */
-  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p" | "t", streams: true, /** Particle paths shown (when the study follows particles). */ particles: true, /** What colours the model itself in a wind tunnel study: its pressure coefficient (auto), the wall shear, or nothing. */ surface: "auto" as "auto" | "" | "cp" | "shear" | "yplus", /** The picture of a run in time shown (FL4): its index, −1 = the end. */ frame: -1 };
+  private plot = { on: true, slice: true, axis: -1, pos: 0.5, kind: "speed" as "speed" | "p" | "t", streams: true, /** Particle paths shown (when the study follows particles). */ particles: true, /** What colours the model itself in a wind tunnel study: its pressure coefficient (auto), the wall shear, or nothing. */ surface: "auto" as "auto" | "" | "cp" | "shear" | "yplus" | "layer", /** The picture of a run in time shown (FL4): its index, −1 = the end. */ frame: -1 };
   /** The plots' data from the worker, for the solve `of`; `lost` = the worker no longer holds that solve. */
   private plots: { of: number; slice: SliceResult | null; streams: StreamResult | null; surface: { mesh: PlotMesh; v: SurfaceResult } | null; lost: boolean; /** The picture each was asked for (−1 = the end). */ sliceF: number; streamsF: number; surfF: number; /** Particle paths and what they were asked with (particles + gravity + picture). */ parts: ParticleResult | null; partsKey: string } | null = null;
   private surfBusy = false;
@@ -1691,13 +1696,13 @@ export class FlowUi {
   }
 
   /** What the model's surface is coloured by: only around a model (a wind tunnel study). */
-  private surfKind(): "" | "cp" | "shear" | "yplus" { const s = this.plot.surface; const tun = this.fresh()?.tun; return tun ? (s === "auto" || (s === "yplus" && !tun.r.turbulent) ? "cp" : s) : ""; }
+  private surfKind(): "" | "cp" | "shear" | "yplus" | "layer" { const s = this.plot.surface; const tun = this.fresh()?.tun; return tun ? (s === "auto" || (s === "yplus" && !tun.r.turbulent) || (s === "layer" && !tun.r.transition) ? "cp" : s) : ""; }
   /** The scale's ends of the surface plot: Cp (no unit) or the wall shear in Pa. */
   private surfRange(): [number, number] {
     const v = this.plots?.surface?.v, q = this.fresh()?.tun?.r.q || 1;
     if (!v) return [0, 0];
     const k = this.surfKind();
-    return k === "shear" ? [0, v.tmax] : k === "yplus" ? [0, v.ypmax] : [v.pmin / q, v.pmax / q];
+    return k === "layer" ? [0, 1] : k === "shear" ? [0, v.tmax] : k === "yplus" ? [0, v.ypmax] : [v.pmin / q, v.pmax / q];
   }
 
   /** Asks for the wall pressure and shear at the points of the model's display mesh, made finer so the colours have something to stand on. */
@@ -1841,10 +1846,12 @@ export class FlowUi {
     }
     const S = P.surface, sk = this.surfKind();
     if (sk && S && S.v.n > 0) {
-      const [a, b] = this.surfRange(), q = res.tun?.r.q || 1, val = sk === "shear" ? S.v.tau : sk === "yplus" ? S.v.yp : S.v.p, k = sk === "cp" ? 1 / q : 1, w = b - a || 1;
+      const [a, b] = this.surfRange(), q = res.tun?.r.q || 1, val = sk === "layer" ? S.v.bl ?? S.v.p : sk === "shear" ? S.v.tau : sk === "yplus" ? S.v.yp : S.v.p, k = sk === "cp" ? 1 / q : 1, w = b - a || 1;
       const nv = S.mesh.pos.length / 3, col = new Float32Array(3 * nv), c = new THREE.Color(), rgb = [0, 0, 0];
       for (let i = 0; i < nv; i++) {
-        if (val[i] === val[i]) { rampColor((val[i] * k - a) / w, rgb); c.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace); } else c.setRGB(0.6, 0.62, 0.65, THREE.SRGBColorSpace);
+        if (val[i] !== val[i]) c.setRGB(0.6, 0.62, 0.65, THREE.SRGBColorSpace);
+        else if (sk === "layer") { const x = val[i]; c.setRGB(BL_RGB[1][0] + x * (BL_RGB[0][0] - BL_RGB[1][0]), BL_RGB[1][1] + x * (BL_RGB[0][1] - BL_RGB[1][1]), BL_RGB[1][2] + x * (BL_RGB[0][2] - BL_RGB[1][2]), THREE.SRGBColorSpace); }
+        else { rampColor((val[i] * k - a) / w, rgb); c.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace); }
         col[3 * i] = c.r; col[3 * i + 1] = c.g; col[3 * i + 2] = c.b;
       }
       const geo = new THREE.BufferGeometry();
@@ -2047,8 +2054,9 @@ export class FlowUi {
   private surfLegend(dis: string): string {
     const sk = this.surfKind(), S = this.plots?.surface, [a, b] = this.surfRange();
     const opt = (v: string, label: string) => `<option value="${v}"${v === sk ? " selected" : ""}>${esc(t(label))}</option>`;
-    return `<label class="ana-row flow-surf" title="${esc(t("What the colours on the model's own faces show"))}"><span>${esc(t("On the model"))}</span><select data-k="fsurf"${dis}>${opt("", "Nothing")}${opt("cp", "Pressure coefficient")}${opt("shear", "Wall shear")}${this.fresh()?.tun?.r.turbulent ? opt("yplus", "y⁺ of the wall cells") : ""}</select></label>`
-      + (sk && S ? `<div class="ana-ramp" style="background:${RAMP_CSS}"></div><div class="ana-scale"><span data-v="smin">${num(a, 3)}</span><span translate="no">${sk === "shear" ? "Pa" : sk === "yplus" ? "y⁺" : "Cp"}</span><span data-v="smax">${num(b, 3)}</span></div>`
+    return `<label class="ana-row flow-surf" title="${esc(t("What the colours on the model's own faces show"))}"><span>${esc(t("On the model"))}</span><select data-k="fsurf"${dis}>${opt("", "Nothing")}${opt("cp", "Pressure coefficient")}${opt("shear", "Wall shear")}${this.fresh()?.tun?.r.turbulent ? opt("yplus", "y⁺ of the wall cells") : ""}${this.fresh()?.tun?.r.transition ? opt("layer", "Boundary layer") : ""}</select></label>`
+      + (sk === "layer" && S ? `<ul class="sim-ckey" data-v="blkey">${["Laminar", "Turbulent"].map((x, i) => `<li><i style="background:rgb(${BL_RGB[i].map(v => Math.round(255 * v)).join(",")})"></i>${esc(t(x))}</li>`).join("")}</ul>`
+        : sk && S ? `<div class="ana-ramp" style="background:${RAMP_CSS}"></div><div class="ana-scale"><span data-v="smin">${num(a, 3)}</span><span translate="no">${sk === "shear" ? "Pa" : sk === "yplus" ? "y⁺" : "Cp"}</span><span data-v="smax">${num(b, 3)}</span></div>`
         : sk && !this.plots?.lost ? `<p class="ana-note" role="status" data-v="swait">${esc(t("Reading the surface…"))}</p>` : "");
   }
 
@@ -2075,7 +2083,7 @@ export class FlowUi {
     else if (k === "faxis") { this.plot.axis = Math.max(0, Math.min(2, Number(el.value) || 0)); this.plot.pos = 0.5; }
     else if (k === "fstreams") this.plot.streams = (el as HTMLInputElement).checked;
     else if (k === "fparts") this.plot.particles = (el as HTMLInputElement).checked;
-    else if (k === "fsurf") this.plot.surface = el.value === "cp" || el.value === "shear" || el.value === "yplus" ? el.value : "";
+    else if (k === "fsurf") this.plot.surface = el.value === "cp" || el.value === "shear" || el.value === "yplus" || el.value === "layer" ? el.value : "";
     else return false;
     this.plotSoon();
     document.querySelector<HTMLElement>(`#sim-legend [data-k="${k}"]`)?.focus();
@@ -2245,8 +2253,8 @@ export class FlowUi {
       + `</tbody></table></details>`;
     if (r.bodies && r.bodies.length > 1) {
       const co = (b: { cd: number; cl: number; cs: number }) => `Cd ${c(b.cd)}, Cl ${c(b.cl)}, Cs ${c(b.cs)}`;
-      html += `<h5 class="sim-sub">${esc(t("By body"))}</h5><table class="sim-flowtable sim-bodytable${stale ? " stale" : ""}" aria-label="${esc(t("Forces on each body"))}"><thead><tr><th scope="col">${esc(t("Body"))}</th><th scope="col">${esc(t("Drag"))}</th><th scope="col">${esc(t("Lift"))}</th><th scope="col">${esc(t("Side force"))}</th></tr></thead><tbody>`
-        + r.bodies.map((b, i) => `<tr data-tb="${i}" title="${esc(co(b))}"><th scope="row" translate="no">${esc(b.name)}</th><td data-v="tbdrag">${esc(force(b.drag))}</td><td data-v="tblift">${esc(force(b.lift))}</td><td data-v="tbside">${esc(force(b.side))}</td></tr>`).join("")
+      html += `<h5 class="sim-sub">${esc(t("By body"))}</h5><table class="sim-flowtable sim-bodytable${stale ? " stale" : ""}" aria-label="${esc(t("Forces on each body"))}"><thead><tr><th scope="col">${esc(t("Body"))}</th><th scope="col">${esc(t("Drag"))}</th><th scope="col">${esc(t("Lift"))}</th><th scope="col">${esc(t("Side force"))}</th>${r.transition ? `<th scope="col" title="${esc(t("Share of the body's surface under a laminar boundary layer"))}">${esc(t("Laminar share"))}</th>` : ""}</tr></thead><tbody>`
+        + r.bodies.map((b, i) => `<tr data-tb="${i}" title="${esc(co(b))}"><th scope="row" translate="no">${esc(b.name)}</th><td data-v="tbdrag">${esc(force(b.drag))}</td><td data-v="tblift">${esc(force(b.lift))}</td><td data-v="tbside">${esc(force(b.side))}</td>${r.transition ? `<td data-v="tblam">${Math.round(100 * (b.laminar ?? 0))} %</td>` : ""}</tr>`).join("")
         + `</tbody></table><p class="sim-note muted" data-v="tbnote">${esc(t("The coefficients of each body (in the rows' tips) use the study's reference area."))}</p>`;
     }
     const share = r.cd ? Math.round(100 * r.cdPressure / r.cd) : 0;
@@ -2256,6 +2264,7 @@ export class FlowUi {
       + dd("tref", t("Reference area"), formatArea(r.area), tn.area ? t("Typed; the frontal area is {a}", { a: formatArea(r.frontal) }) : t("The frontal area: the model's shadow along the wind"))
       + dd("treflen", t("Reference length"), formatLength(r.length), t("For the Reynolds number and the moment coefficients"))
       + dd("fregime", t("Regime"), `${t(r.turbulent ? "Turbulent" : "Laminar")}, Re ${Math.round(Number(r.re.toPrecision(3))).toLocaleString()}`, t("Reynolds number of the reference length; above 2,000 the turbulence model (k-ω SST) runs"))
+      + (r.transition ? dd("tlam", t("Laminar surface"), `${Math.round(100 * r.transition.laminar)} %`, t("Share of the model's surface under a laminar boundary layer, at air turbulence {tu} %; the Boundary layer colours on the model show where", { tu: num(tn.layer?.tu ?? DEFAULT_TU, 3) })) : "")
       + dd("fmaxv", t("Highest speed"), `${num(r.maxSpeed, 3)} m/s`)
       + dd("tblockr", t("Blockage"), `${num(100 * r.blockage, 2)} %`, t("Frontal area over the tunnel's cross-section; under 3 % the tunnel's walls do not squeeze the flow"))
       + `</dl>`;
@@ -2267,7 +2276,18 @@ export class FlowUi {
         ? t("Friction is less sure here: on {b} % of the surface the cells at the wall sit between the two layers of the boundary layer (y⁺ 5 to 30){o}. The next grid level brings them closer; the y⁺ colours on the model show where.", { b: Math.round(100 * y.between), o: y.over > 0.005 ? t(" and on {o} % beyond it (above 300)", { o: Math.round(100 * y.over) }) : "" })
         : t("Wall cells reach y⁺ {m}.", { m: num(y.max, 3) }))}</p>`;
     }
-    if (r.turbulent) html += `<p class="sim-note muted" data-v="tslim">${esc(t("Streamlined shapes at this grid: lift reads a few per cent low and drag 15 to 50 % high (checked on 24 NACA profiles). Blunt shapes are closer."))} <button type="button" class="sim-helplink" data-help-topic="accuracy">${esc(t("How this was checked"))}</button></p>`;
+    if (r.turbulent) {
+      const fine = (fl.level ?? DEFAULT_LEVEL) >= 7, tr = r.transition;
+      const text = tr
+        ? (fine
+          ? t("Free transition, streamlined shapes: drag reads about 1.5 times that of a smooth wing in clean air, lift a few per cent low, and the transition point lands within a tenth of the chord on half of the sides (checked on 24 NACA profiles). A sharp nose at an angle may be taken as turbulent from the front.")
+          : t("Free transition needs grid level 7: at this level the cells are too coarse to follow the laminar layer, and drag of streamlined shapes reads 2 to 3 times that of a smooth wing in clean air."))
+        : (fine
+          ? t("Streamlined shapes: lift reads a few per cent low and drag about twice that of a smooth wing in clean air, or 15 to 50 % above a fully turbulent one (checked on 24 NACA profiles). Free transition in the Wind section brings drag closer.")
+          : t("Streamlined shapes at this grid level: drag reads 2 to 4 times that of a smooth wing in clean air and lift up to 15 % low. Grid level 7 halves the drag error."));
+      html += `<p class="sim-note muted" data-v="tslim">${esc(text)} <button type="button" class="sim-helplink" data-help-topic="accuracy">${esc(t("How this was checked"))}</button></p>`;
+      if (tr && (tr.bubble ?? 0) > 0.1) html += `<p class="sim-note sim-flowwarn" data-v="tbluff">${esc(t("Low Reynolds number for free transition: a laminar layer that leaves the surface here stays off it for more than a tenth of the model's length. The grid cannot hold such a wake open, so drag of round shapes reads far too low (a sphere at Re 100,000: 0.06 against 0.47 measured)."))}</p>`;
+    }
     if (r.pockets) html += `<p class="sim-note muted" data-v="tpockets">${esc(t("{n} closed cavity inside the model holds no air|{n} closed cavities inside the model hold no air", { n: r.pockets }))}</p>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
     return html;
@@ -2525,6 +2545,11 @@ export class FlowUi {
     const angIn = (k: "tattack" | "tslip", label: string, title: string, v: number, off: boolean) => `<label class="pm-field" title="${esc(title)}"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}"${this.fv(k, off ? "0" : num(v, 3))} spellcheck="false" translate="no"${off ? ` disabled aria-description="${esc(t("Over a ground the wind stays level"))}"` : busy} /><span class="muted">°</span></span></label>${this.fm(k)}`;
     wind += angIn("tattack", t("Angle of attack"), t("Tilts the wind towards up: with a positive angle it meets the model from below. −{n}° to {n}°. Not over a ground", { n: ANGLE_LIMIT }), tn.angle?.attack ?? 0, overGround)
       + angIn("tslip", t("Side-slip angle"), t("Turns the wind sideways, as a crosswind does. −{n}° to {n}°", { n: ANGLE_LIMIT }), tn.angle?.slip ?? 0, false);
+    const noLayer = !!tn.time;
+    wind += `<label class="pm-field" title="${esc(t("Fully turbulent: turbulent from the nose on, as on a rough or dirty surface. Free transition: it starts laminar and turns turbulent where the flow makes it, as on a smooth clean surface"))}"><span>${esc(t("Boundary layer"))}</span><select data-k="tlayer"${noLayer ? ` disabled aria-description="${esc(t("A run in time is fully turbulent"))}"` : busy}><option value=""${tn.layer && !noLayer ? "" : " selected"}>${esc(t("Fully turbulent"))}</option><option value="free"${tn.layer && !noLayer ? " selected" : ""}>${esc(t("Free transition"))}</option></select></label>`;
+    if (tn.layer && !noLayer) wind += `<label class="pm-field" title="${esc(t("How unsteady the oncoming air is: a wind tunnel 0.05 to 0.3 %, outdoors 0.5 to 2 %, behind a fan about 5 %. The calmer the air, the later the layer turns turbulent"))}"><span>${esc(t("Air turbulence"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="ttu"${this.fv("ttu", num(tn.layer.tu, 3))} spellcheck="false" translate="no"${busy} /><span class="muted">%</span></span></label>${this.fm("ttu")}`;
+    if (tn.layer && !noLayer && (fl.level ?? DEFAULT_LEVEL) < 7) wind += `<p class="sim-note muted" data-v="tlayergrid">${esc(t("Free transition needs grid level 7 (Accuracy, below): coarser cells cannot follow the laminar layer."))}</p>`;
+    if (tn.layer && noLayer) wind += `<p class="sim-note muted" data-v="tlayertime">${esc(t("Free transition is not used in a run in time: the layer is turbulent from the nose on."))}</p>`;
     if (overGround && tn.angle?.attack) wind += `<p class="sim-note muted" data-v="tattackoff">${esc(t("The angle of attack of {a}° is not used over a ground: the wind stays level there.", { a: num(tn.angle.attack, 3) }))}</p>`;
     if (info && tn.speed > 0) {
       const turb = info.re > RE_TUNNEL_TURBULENT;
@@ -2744,6 +2769,14 @@ export class FlowUi {
           if (a.attack || a.slip) x.angle = a; else delete x.angle;
           dropSym(x);
         });
+      } else if (k === "tlayer") {
+        this.unbad("ttu");
+        tun(t("Boundary layer"), x => { if (el.value === "free") x.layer = { tu: x.layer?.tu ?? DEFAULT_TU }; else delete x.layer; });
+      } else if (k === "ttu") {
+        const v = parseTu(el.value);
+        if (v === null) return this.refuse(el, "ttu", t("Not a turbulence level. Type per cent from {a} to {b}, for example 0.1.", { a: TU_MIN, b: TU_MAX }));
+        this.unbad("ttu");
+        tun(t("Air turbulence"), x => { if (x.layer) x.layer.tu = v; });
       } else if (k === "ttime") {
         const on = (el as HTMLInputElement).checked, info = this.tunnelInfo(fl), Lm = info ? info.L * 1e-3 : 0;
         this.unbad("tend");

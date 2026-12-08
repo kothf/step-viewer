@@ -1,10 +1,11 @@
-// Laminar-turbulent transition in the wind tunnel (docs/FRS-verification.md §6, method M-B, phase V5). On a wing section
-// (`TunnelInput.span`) the laminar boundary layer is marched along the surface from the stagnation point on each side
-// by Thwaites' method, with the edge speed the solver gives; transition is placed where the momentum-thickness
-// Reynolds number reaches Abu-Ghannam & Shaw's onset for the free-stream turbulence, or where the laminar layer
-// separates (Thwaites' λ below −0.09). Upstream of it the wall cells take the march's laminar shear and the turbulence
-// model makes no eddy viscosity in the boundary layer (`Turbulence.laminar` in sst.ts). Checked on the flat plate in
-// bench/flowplate.bench.ts (V4).
+// Laminar-turbulent transition in the wind tunnel (docs/FRS-verification.md §6, method M-B, phase V5). The laminar
+// boundary layer is marched over the body's wall cells from the stagnation points along the edge velocity the solver
+// gives, by Thwaites' method; it turns turbulent where the amplification reaches Mack's N for the free-stream
+// turbulence (envelope e^N, below 1 %), where the momentum-thickness Reynolds number reaches Abu-Ghannam & Shaw's
+// onset (above it), or a bubble length after the laminar layer separates (Thwaites' λ below −0.09). Upstream of it
+// the wall cells take the march's laminar shear and the turbulence model makes no eddy viscosity in the boundary
+// layer (`Turbulence.laminar` in sst.ts). Checked on the flat plate in bench/flowplate.bench.ts (V4) and on NACA
+// sections against XFOIL in bench/flownaca.bench.ts (NACA_TU).
 import { cellAt, wallAt, type FlowMesh } from "./mesh";
 import type { Turbulence } from "./sst";
 
@@ -44,11 +45,6 @@ const DELTA_THETA = 7.5;
 /** Wall cells sample the edge speed this many of their sizes off the wall (the largest tangential speed counts). */
 const EDGE_SAMPLES = [1, 2, 3, 4];
 /**
- * The edge speed is smoothed, and its slope taken, over this share of the outline's length either way (and at least
- * two cell sizes): read cell by cell it is rough enough to set off separation early, on one side and not the other.
- */
-const SMOOTH = 0.0125;
-/**
  * A laminar layer that separates turns turbulent in the bubble, this Reynolds number (by the length from separation
  * and the edge speed there) downstream: Horton's short bubble, 4·10⁴.
  */
@@ -70,223 +66,282 @@ export interface TransitionResult {
   sides: TransitionSide[];
   /** Laminar share of the wall area. */
   laminar: number;
+  /** Share of the transition points that came by laminar separation (the rest by the onset criterion). */
+  separated: number;
+  /**
+   * Length of the bubble behind a laminar separation over the model's length (`BUBBLE_RE` / Re). Where most of the
+   * layer separates and this is large the flow of a blunt body does not close again in reality: its drag reads low.
+   */
+  bubble?: number;
   /** Stagnation point (m). */
   stagnation: [number, number, number] | null;
 }
 
-interface Loop { /** 2D points of the closed outline in the section plane (m) and arc length at each. */ p: number[]; s: number[]; total: number }
+/**
+ * Smoothing of the edge speed over the wall cells, in wall cell sizes: the standard deviation of the repeated
+ * neighbour averaging. Read cell by cell the edge speed is rough enough to set off separation early; with 3 the
+ * NACA sections' transition came 0.1 chord early, with 9 the cambered ones' lower side came late.
+ */
+const SMOOTH_CELLS = 5.5;
+/** A stagnation point: the edge speed under this share of the wind's, lowest among its neighbours, facing the wind. */
+const ROOT_SPEED = 0.3;
+/** Wall cells this many of their sizes apart are neighbours (when their normals are less than 90° apart). */
+const NEIGHBOUR = 1.6;
+/** A wall cell lies downstream of a neighbour when the line from it is within 60° of their mean edge velocity. */
+const DOWNSTREAM = 0.5;
 
-/** The outline of a wing section: the model's triangles cut by the plane across `span` at `at` (m), chained into loops. */
-export function sectionLoops(tris: ArrayLike<number>, span: number, at: number, scale = 1e-3): Loop[] {
-  const a0 = span === 0 ? 1 : 0, a1 = span === 2 ? 1 : 2;
-  const segs: number[] = [];
-  for (let t = 0; t < tris.length; t += 9) {
-    const q: number[] = [];
-    for (let k = 0; k < 3; k++) {
-      const i = t + 3 * k, j = t + 3 * ((k + 1) % 3);
-      const di = tris[i + span] * scale - at, dj = tris[j + span] * scale - at;
-      if ((di < 0) !== (dj < 0)) {
-        const f = di / (di - dj);
-        q.push((tris[i + a0] + f * (tris[j + a0] - tris[i + a0])) * scale, (tris[i + a1] + f * (tris[j + a1] - tris[i + a1])) * scale);
-      }
-    }
-    if (q.length === 4) segs.push(...q);
-  }
-  // chain by rounded end points
-  const key = (x: number, y: number) => `${Math.round(x * 1e8)},${Math.round(y * 1e8)}`;
-  const ends = new Map<string, number[]>();
-  const n = segs.length / 4;
-  for (let k = 0; k < n; k++) for (const e of [0, 1]) {
-    const kk = key(segs[4 * k + 2 * e], segs[4 * k + 2 * e + 1]);
-    (ends.get(kk) ?? ends.set(kk, []).get(kk)!).push(2 * k + e);
-  }
-  const used = new Uint8Array(n), loops: Loop[] = [];
-  for (let k0 = 0; k0 < n; k0++) {
-    if (used[k0]) continue;
-    const p: number[] = [segs[4 * k0], segs[4 * k0 + 1]];
-    let k = k0, e = 1;
-    used[k0] = 1;
-    for (;;) {
-      const x = segs[4 * k + 2 * e], y = segs[4 * k + 2 * e + 1];
-      const next = (ends.get(key(x, y)) ?? []).find(v => !used[v >> 1]);
-      p.push(x, y);
-      if (next === undefined) break;
-      k = next >> 1; e = 1 - (next & 1); used[k] = 1;
-    }
-    if (p.length < 8) continue;
-    const s = [0];
-    for (let i = 2; i < p.length; i += 2) s.push(s[s.length - 1] + Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]));
-    loops.push({ p, s, total: s[s.length - 1] });
-  }
-  return loops;
-}
+/** State of a wall cell in `SurfaceLayer.state`. */
+export const BL_TURBULENT = 0, BL_LAMINAR = 1, BL_BUBBLE = 2, BL_FRONT = 3;
 
 /**
- * The boundary layer of a wing section. Built once per grid; `update` marches it again from the solver's velocity,
- * `laminar` is what the turbulence model asks.
+ * The boundary layer on any body in the tunnel: the laminar layer is marched along the surface streamlines from each
+ * stagnation point (Thwaites on each line as if it were two-dimensional: no spreading of the stream lines), on the
+ * cut cells' walls. A wall cell's upstream neighbour is the one its edge velocity comes from; the march runs over that
+ * tree in order of the run from the stagnation point (Dijkstra). Wall cells no stagnation point reaches are turbulent.
  */
-export class SectionLayer {
+export class SurfaceLayer {
   readonly laminar: NonNullable<Turbulence["laminar"]>;
-  private readonly cells: Int32Array; private readonly sOf: Float64Array;
-  private readonly tan: Float64Array; private readonly order: Int32Array[];
+  /** Per cell: `BL_…` of its wall (0 for cells without one). */
+  readonly state: Uint8Array;
+  private readonly cells: Int32Array; private readonly P: Float64Array; private readonly h: Float64Array;
+  private readonly nbPtr: Int32Array; private readonly nb: Int32Array;
   private readonly tau: Float64Array; private readonly band: Uint8Array;
   private readonly near: Int32Array; private readonly nearD: Float64Array;
   private readonly theta: Float64Array; private readonly lamEl: Uint8Array;
-  private last: TransitionResult = { sides: [], laminar: 0, stagnation: null };
+  private readonly passes: number;
+  private last: TransitionResult = { sides: [], laminar: 0, separated: 0, stagnation: null };
   updates = 0;
 
-  constructor(private readonly m: FlowMesh, private readonly loops: Loop[], private readonly span: number,
-    private readonly rho: number, private readonly mu: number, private readonly tu: number, private readonly wind: readonly number[]) {
-    const a0 = span === 0 ? 1 : 0, a1 = span === 2 ? 1 : 2;
-    const cells: number[] = [], lo: number[] = [], so: number[] = [], tn: number[] = [];
-    for (let c = 0; c < m.nc; c++) {
-      if (!(m.wallA[c] > 0)) continue;
-      const x = wallAt(m, c, a0), y = wallAt(m, c, a1);
-      // nearest point of an outline: its loop, arc length and the outline's direction there
-      let best = Infinity, bl = -1, bs = 0, tx = 0, ty = 0;
-      loops.forEach((L, li) => {
-        for (let i = 0; i + 3 < L.p.length; i += 2) {
-          const ax = L.p[i], ay = L.p[i + 1], dx = L.p[i + 2] - ax, dy = L.p[i + 3] - ay, ll = dx * dx + dy * dy || 1e-30;
-          const f = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / ll)), ex = ax + f * dx - x, ey = ay + f * dy - y, d = ex * ex + ey * ey;
-          if (d < best) { best = d; bl = li; bs = L.s[i >> 1] + f * Math.sqrt(ll); const r = 1 / Math.sqrt(ll); tx = dx * r; ty = dy * r; }
-        }
-      });
-      if (bl < 0) continue;
-      cells.push(c); lo.push(bl); so.push(bs);
-      const t3 = [0, 0, 0]; t3[a0] = tx; t3[a1] = ty; tn.push(...t3);
-    }
-    this.cells = Int32Array.from(cells); this.sOf = Float64Array.from(so); this.tan = Float64Array.from(tn);
-    this.order = loops.map((_, li) => Int32Array.from(cells.map((_, e) => e).filter(e => lo[e] === li).sort((a, b) => so[a] - so[b])));
-    this.tau = new Float64Array(m.nc).fill(NaN); this.band = new Uint8Array(m.nc);
-    this.theta = new Float64Array(cells.length); this.lamEl = new Uint8Array(cells.length);
-    // the nearest wall cell of every cell near the section (a hash of the wall points by the smallest wall cell size)
-    this.near = new Int32Array(m.nc).fill(-1); this.nearD = new Float64Array(m.nc).fill(Infinity);
-    let hmin = Infinity;
-    for (const c of cells) hmin = Math.min(hmin, m.cs[3 * c + a0]);
-    const H = 2 * hmin, grid = new Map<string, number[]>(), P: number[] = [];
+  constructor(private readonly m: FlowMesh, private readonly rho: number, private readonly mu: number,
+    private readonly tu: number, private readonly wind: readonly number[], span?: number) {
+    const cells: number[] = [];
+    for (let c = 0; c < m.nc; c++) if (m.wallA[c] > 0) cells.push(c);
+    const E = cells.length, P = new Float64Array(3 * E), h = new Float64Array(E);
+    let hmax = 0;
     cells.forEach((c, e) => {
-      const x = wallAt(m, c, a0), y = wallAt(m, c, a1); P.push(x, y);
-      const k = `${Math.floor(x / H)},${Math.floor(y / H)}`;
-      (grid.get(k) ?? grid.set(k, []).get(k)!).push(e);
+      for (let a = 0; a < 3; a++) P[3 * e + a] = a === span ? m.cx[3 * c + a] : wallAt(m, c, a);
+      let s = Infinity;
+      for (let a = 0; a < 3; a++) if (a !== span) s = Math.min(s, m.cs[3 * c + a]);
+      h[e] = s; hmax = Math.max(hmax, s);
     });
-    const R = 6;
-    for (let c = 0; c < m.nc; c++) {
-      const x = m.cx[3 * c + a0], y = m.cx[3 * c + a1], gx = Math.floor(x / H), gy = Math.floor(y / H);
-      let best = Infinity, be = -1;
-      for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) {
-        const list = grid.get(`${gx + i},${gy + j}`);
-        if (list) for (const e of list) { const d = (P[2 * e] - x) ** 2 + (P[2 * e + 1] - y) ** 2; if (d < best) { best = d; be = e; } }
+    // neighbours: wall points within NEIGHBOUR cell sizes whose normals are less than 90° apart (not the other side of a thin edge)
+    const H = NEIGHBOUR * hmax || 1, grid = new Map<string, number[]>();
+    const keyOf = (e: number) => `${Math.floor(P[3 * e] / H)},${Math.floor(P[3 * e + 1] / H)},${Math.floor(P[3 * e + 2] / H)}`;
+    for (let e = 0; e < E; e++) { const k = keyOf(e); (grid.get(k) ?? grid.set(k, []).get(k)!).push(e); }
+    const lists: number[][] = [];
+    let total = 0;
+    for (let e = 0; e < E; e++) {
+      const gx = Math.floor(P[3 * e] / H), gy = Math.floor(P[3 * e + 1] / H), gz = Math.floor(P[3 * e + 2] / H), list: number[] = [], ce = cells[e];
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+        for (const n of grid.get(`${gx + i},${gy + j},${gz + k}`) ?? []) {
+          if (n === e) continue;
+          const cn = cells[n], r = NEIGHBOUR * Math.max(h[e], h[n]);
+          const d2 = (P[3 * n] - P[3 * e]) ** 2 + (P[3 * n + 1] - P[3 * e + 1]) ** 2 + (P[3 * n + 2] - P[3 * e + 2]) ** 2;
+          if (d2 > r * r) continue;
+          if (m.wallN[3 * ce] * m.wallN[3 * cn] + m.wallN[3 * ce + 1] * m.wallN[3 * cn + 1] + m.wallN[3 * ce + 2] * m.wallN[3 * cn + 2] <= 0) continue;
+          list.push(n);
+        }
       }
-      if (be >= 0) { this.near[c] = be; this.nearD[c] = Math.sqrt(best); }
+      lists.push(list); total += list.length;
+    }
+    this.nbPtr = new Int32Array(E + 1); this.nb = new Int32Array(total);
+    for (let e = 0, k = 0; e < E; e++) { this.nbPtr[e] = k; for (const n of lists[e]) this.nb[k++] = n; this.nbPtr[e + 1] = k; }
+    // how many averaging passes make the smoothing SMOOTH_CELLS wide: each pass spreads by the mean squared step
+    let v = 0, vn = 0;
+    for (let e = 0; e < E; e++) {
+      let s = 0;
+      for (let k = this.nbPtr[e]; k < this.nbPtr[e + 1]; k++) { const n = this.nb[k]; s += ((P[3 * n] - P[3 * e]) ** 2 + (P[3 * n + 1] - P[3 * e + 1]) ** 2 + (P[3 * n + 2] - P[3 * e + 2]) ** 2) / (h[e] * h[e]); }
+      v += s / (this.nbPtr[e + 1] - this.nbPtr[e] + 1); vn++;
+    }
+    this.passes = Math.max(1, Math.min(200, Math.ceil(SMOOTH_CELLS * SMOOTH_CELLS / Math.max(v / Math.max(vn, 1), 0.05))));
+    this.cells = Int32Array.from(cells); this.P = P; this.h = h;
+    this.tau = new Float64Array(m.nc).fill(NaN); this.band = new Uint8Array(m.nc); this.state = new Uint8Array(m.nc);
+    this.theta = new Float64Array(E); this.lamEl = new Uint8Array(E);
+    // the nearest wall point of every cell within 12 wall cell sizes of one: spread from the wall cells over the cell links
+    this.near = new Int32Array(m.nc).fill(-1); this.nearD = new Float64Array(m.nc).fill(Infinity);
+    let queue: number[] = [];
+    cells.forEach((c, e) => { this.near[c] = e; this.nearD[c] = 0; queue.push(c); });
+    while (queue.length) {
+      const next: number[] = [];
+      for (const c of queue) {
+        const e = this.near[c];
+        for (let k = m.ptr[c]; k < m.ptr[c + 1]; k++) {
+          const q = m.adj[k];
+          const d = Math.hypot(m.cx[3 * q] - P[3 * e], m.cx[3 * q + 1] - P[3 * e + 1], m.cx[3 * q + 2] - P[3 * e + 2]);
+          if (d < this.nearD[q] && d < 12 * h[e]) { this.nearD[q] = d; this.near[q] = e; next.push(q); }
+        }
+      }
+      queue = next;
     }
     this.laminar = { wall: (c, i) => i >= 0 ? NaN : this.tau[c], cells: this.band };
   }
 
-  /** The tangential speed outside the boundary layer at each wall cell, signed along the outline's direction. */
+  /** The velocity outside the boundary layer at each wall point, along the wall (m/s, 3 numbers each). */
   private edge(u: ArrayLike<number>, v: ArrayLike<number>, w: ArrayLike<number>): Float64Array {
-    const { m, cells, tan } = this, out = new Float64Array(cells.length), U = [u, v, w];
+    const { m, cells, P, h } = this, out = new Float64Array(3 * cells.length), U = [u, v, w];
     for (let e = 0; e < cells.length; e++) {
-      const c = cells[e], h = m.cs[3 * c + (this.span === 0 ? 1 : 0)];
-      let best = 0;
+      const c = cells[e], n0 = m.wallN[3 * c], n1 = m.wallN[3 * c + 1], n2 = m.wallN[3 * c + 2];
+      let best = -1;
       for (const k of EDGE_SAMPLES) {
-        const P = [0, 1, 2].map(a => wallAt(m, c, a) - k * h * m.wallN[3 * c + a]);
-        if (this.span !== undefined) P[this.span] = m.cx[3 * c + this.span];
-        const q = cellAt(m, P[0], P[1], P[2]);
+        const x = P[3 * e] - k * h[e] * n0, y = P[3 * e + 1] - k * h[e] * n1, z = P[3 * e + 2] - k * h[e] * n2;
+        const q = cellAt(m, x, y, z);
         if (q < 0) continue;
-        const ut = U[0][q] * tan[3 * e] + U[1][q] * tan[3 * e + 1] + U[2][q] * tan[3 * e + 2];
-        if (Math.abs(ut) > Math.abs(best)) best = ut;
+        const a = U[0][q], b = U[1][q], d = U[2][q], un = a * n0 + b * n1 + d * n2;
+        const t0 = a - un * n0, t1 = b - un * n1, t2 = d - un * n2, s = t0 * t0 + t1 * t1 + t2 * t2;
+        if (s > best) { best = s; out[3 * e] = t0; out[3 * e + 1] = t1; out[3 * e + 2] = t2; }
       }
-      out[e] = best;
     }
     return out;
   }
 
   /** Marches the layer again from the current velocity. */
   update(u: ArrayLike<number>, v: ArrayLike<number>, w: ArrayLike<number>, speed: number): TransitionResult {
-    const { m, cells, loops, order, sOf, rho, mu } = this, nu = mu / rho;
-    const ut = this.edge(u, v, w);
-    this.tau.fill(NaN); this.lamEl.fill(0);
-    const sides: TransitionSide[] = [];
-    let stag: [number, number, number] | null = null;
-    loops.forEach((L, li) => {
-      const ord = order[li], n = ord.length;
-      if (n < 4) return;
-      // stagnation: where the tangential speed turns from backward to forward along the outline; of several, the most upwind
-      let s0 = -1, bestUp = Infinity, k0 = 0;
-      for (let k = 0; k < n; k++) {
-        const a = ord[(k - 1 + n) % n], b = ord[k];
-        if (ut[a] < 0 && ut[b] >= 0) {
-          const c = cells[b], up = [0, 1, 2].reduce((t, q) => t + wallAt(m, c, q) * this.wind[q], 0);
-          if (up < bestUp) { bestUp = up; k0 = k; const f = ut[a] / (ut[a] - ut[b]); s0 = sOf[a] + f * (((sOf[b] - sOf[a]) % L.total + L.total) % L.total); }
+    const { m, cells, P, h, nbPtr, nb, rho, mu } = this, nu = mu / rho, E = cells.length;
+    const ue = this.edge(u, v, w), U = new Float64Array(E);
+    for (let e = 0; e < E; e++) U[e] = Math.hypot(ue[3 * e], ue[3 * e + 1], ue[3 * e + 2]);
+    // two neighbours share a side when their edge velocities do not oppose
+    const same = (e: number, n: number) => ue[3 * e] * ue[3 * n] + ue[3 * e + 1] * ue[3 * n + 1] + ue[3 * e + 2] * ue[3 * n + 2] > 0;
+    // the edge speed smoothed by repeated averaging with the neighbours on its side
+    let Us = Float64Array.from(U), tmp = new Float64Array(E);
+    for (let p = 0; p < this.passes; p++) {
+      for (let e = 0; e < E; e++) {
+        let s = Us[e], k = 1;
+        for (let j = nbPtr[e]; j < nbPtr[e + 1]; j++) { const n = nb[j]; if (same(e, n)) { s += Us[n]; k++; } }
+        tmp[e] = s / k;
+      }
+      [Us, tmp] = [tmp, Us];
+    }
+    // its slope along the flow: least squares over the neighbours on the side
+    const dir = new Float64Array(3 * E), slope = new Float64Array(E);
+    for (let e = 0; e < E; e++) {
+      const r = U[e] > 1e-12 ? 1 / U[e] : 0;
+      for (let a = 0; a < 3; a++) dir[3 * e + a] = ue[3 * e + a] * r;
+    }
+    for (let e = 0; e < E; e++) {
+      let a = 0, b = 0;
+      for (let j = nbPtr[e]; j < nbPtr[e + 1]; j++) {
+        const n = nb[j];
+        if (!same(e, n)) continue;
+        const s = (P[3 * n] - P[3 * e]) * dir[3 * e] + (P[3 * n + 1] - P[3 * e + 1]) * dir[3 * e + 1] + (P[3 * n + 2] - P[3 * e + 2]) * dir[3 * e + 2];
+        a += (Us[n] - Us[e]) * s; b += s * s;
+      }
+      slope[e] = b > 0 ? a / b : 0;
+    }
+    // stagnation points: facing the wind, slow, every neighbour's edge velocity running away from them
+    const W = this.wind, s = new Float64Array(E).fill(Infinity), parent = new Int32Array(E).fill(-1), heap: number[] = [];
+    const push = (e: number) => {
+      heap.push(e);
+      for (let i = heap.length - 1; i > 0;) { const p = (i - 1) >> 1; if (s[heap[p]] <= s[heap[i]]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; }
+    };
+    const pop = () => {
+      const top = heap[0], last = heap.pop()!;
+      if (heap.length) {
+        heap[0] = last;
+        for (let i = 0; ;) {
+          const l = 2 * i + 1, r = l + 1;
+          let k = i;
+          if (l < heap.length && s[heap[l]] < s[heap[k]]) k = l;
+          if (r < heap.length && s[heap[r]] < s[heap[k]]) k = r;
+          if (k === i) break;
+          [heap[k], heap[i]] = [heap[i], heap[k]]; i = k;
         }
       }
-      if (s0 < 0) return;
-      const sc = cells[ord[k0]];
-      stag = [0, 1, 2].map(q => wallAt(m, sc, q)) as [number, number, number];
-      for (const dir of [1, -1]) {
-        // the wall cells from the stagnation point while the flow still runs away from it
-        const es: number[] = [], xs: number[] = [], us: number[] = [];
-        for (let j = 0; j < n; j++) {
-          const e = ord[((dir > 0 ? k0 + j : k0 - 1 - j) % n + n) % n], U = dir * ut[e];
-          if (U < 0 && j > 2) break;
-          es.push(e); xs.push(((dir * (sOf[e] - s0)) % L.total + L.total) % L.total); us.push(Math.max(U, 1e-3 * speed));
-        }
-        // the edge speed read cell by cell is rough (cut cells, the sampling): smoothed before its slope is taken
-        const hs = es.map(e => Math.max(SMOOTH * L.total, 2 * m.cs[3 * cells[e] + (this.span === 0 ? 1 : 0)])), ue = us.map((_, j) => {
-          let a = 0, b = 0;
-          for (let k = j; k >= 0 && xs[j] - xs[k] <= hs[j]; k--) { a += us[k]; b++; }
-          for (let k = j + 1; k < us.length && xs[k] - xs[j] <= hs[j]; k++) { a += us[k]; b++; }
-          return a / b;
-        });
-        const slope = (j: number) => {
-          let lo = j, hi = j;
-          while (lo > 0 && xs[j] - xs[lo] < hs[j]) lo--;
-          while (hi < xs.length - 1 && xs[hi] - xs[j] < hs[j]) hi++;
-          return xs[hi] > xs[lo] + 1e-12 ? (ue[hi] - ue[lo]) / (xs[hi] - xs[lo]) : 0;
-        };
-        let N = 0;
-        const nCrit = ncrit(this.tu), byN = this.tu < ENVELOPE_TU;
-        let I = 0, xp = 0, Up = 0, on = false, sep = false, bubble = Infinity, at: [number, number, number] | null = null, run = 0, len = 0;
-        const nrm = [0, 0, 0];
-        for (let j = 0; j < es.length; j++) {
-          const e = es[j], x = xs[j], Ue = ue[j];
-          I += 0.5 * (Ue ** 5 + (j ? Up ** 5 : 0)) * (x - xp);
-          const t2 = 0.45 * nu * Math.max(I, 1e-30) / Ue ** 6, th = Math.sqrt(t2);
-          const lam = t2 * slope(j) / nu;
-          len = x;
-          if (!on) {
-            // separated: no shear in the bubble's laminar part, turbulent at its end
-            if (sep) on = x >= bubble;
-            else if (lam < LAMINAR_SEPARATION && j > 2) { sep = true; bubble = x + BUBBLE_RE * nu / Ue; }
-            else if (byN) { N += envelope(thwaitesH(lam), Ue * th / nu, th) * (x - xp); on = N >= nCrit; }
-            else if (Ue * th / nu >= onsetReTheta(this.tu, lam)) on = true;
-            if (on) { const c = cells[e]; at = [0, 1, 2].map(q => wallAt(m, c, q)) as [number, number, number]; run = x; }
-          }
-          if (!on) {
-            const c = cells[e], ell = sep ? 0 : Math.pow(Math.max(lam + 0.09, 1e-4), 0.62);
-            this.tau[c] = rho * nu * Ue * ell / th; this.theta[e] = th; this.lamEl[e] = 1;
-            for (let q = 0; q < 3; q++) nrm[q] -= m.wallN[3 * c + q] * m.wallA[c];
-          }
-          xp = x; Up = Ue;
-        }
-        if (!on) run = len;
-        const nn = Math.hypot(nrm[0], nrm[1], nrm[2]) || 1;
-        sides.push({ at, separated: sep, normal: nrm.map(x => x / nn) as [number, number, number], run, length: len });
+      return top;
+    };
+    let stag: [number, number, number] | null = null, stagUp = Infinity;
+    for (let e = 0; e < E; e++) {
+      const c = cells[e];
+      if (U[e] >= ROOT_SPEED * speed || m.wallN[3 * c] * W[0] + m.wallN[3 * c + 1] * W[1] + m.wallN[3 * c + 2] * W[2] <= 0) continue;
+      let low = nbPtr[e + 1] > nbPtr[e];
+      for (let j = nbPtr[e]; j < nbPtr[e + 1] && low; j++) {
+        const n = nb[j];
+        if (ue[3 * n] * (P[3 * n] - P[3 * e]) + ue[3 * n + 1] * (P[3 * n + 1] - P[3 * e + 1]) + ue[3 * n + 2] * (P[3 * n + 2] - P[3 * e + 2]) <= 0) low = false;
       }
-    });
-    // cells in the laminar layer: nearest wall cell laminar and within twice its δ (and the wall cell row itself)
+      if (!low) continue;
+      s[e] = 0; push(e);
+      const up = P[3 * e] * W[0] + P[3 * e + 1] * W[1] + P[3 * e + 2] * W[2];
+      if (up < stagUp) { stagUp = up; stag = [P[3 * e], P[3 * e + 1], P[3 * e + 2]]; }
+    }
+    // the run from the stagnation points along the edge velocity (Dijkstra over the downstream links)
+    const order: number[] = [], done = new Uint8Array(E);
+    while (heap.length) {
+      const e = pop();
+      if (done[e]) continue;
+      done[e] = 1; order.push(e);
+      for (let j = nbPtr[e]; j < nbPtr[e + 1]; j++) {
+        const n = nb[j];
+        if (done[n] || !same(e, n)) continue;
+        const dx = P[3 * n] - P[3 * e], dy = P[3 * n + 1] - P[3 * e + 1], dz = P[3 * n + 2] - P[3 * e + 2], d = Math.hypot(dx, dy, dz);
+        const vx = ue[3 * e] + ue[3 * n], vy = ue[3 * e + 1] + ue[3 * n + 1], vz = ue[3 * e + 2] + ue[3 * n + 2];
+        if (dx * vx + dy * vy + dz * vz <= DOWNSTREAM * d * Math.hypot(vx, vy, vz)) continue;
+        if (s[e] + d < s[n]) { s[n] = s[e] + d; parent[n] = e; push(n); }
+      }
+    }
+    // Thwaites along the tree
+    this.tau.fill(NaN); this.lamEl.fill(0); this.state.fill(0);
+    const I = new Float64Array(E), N = new Float64Array(E), depth = new Int32Array(E), bubble = new Float64Array(E).fill(Infinity);
+    const flag = new Uint8Array(E); // 1 laminar, 2 separated (in the bubble), 3 turbulent
+    const nCrit = ncrit(this.tu), byN = this.tu < ENVELOPE_TU, fronts: TransitionSide[] = [];
+    for (const e of order) {
+      const p = parent[e], c = cells[e], Ue = Math.max(Us[e], 1e-3 * speed);
+      let lamV: number, t2: number;
+      if (p < 0) {
+        // a stagnation point (Thwaites at x → 0 with Ue = a x: θ² = 0.075 ν / a)
+        const a = Math.max(slope[e], Ue / h[e], 1e-9);
+        t2 = 0.075 * nu / a; lamV = 0.075; flag[e] = 1;
+      } else {
+        const Up = Math.max(Us[p], 1e-3 * speed), ds = s[e] - s[p];
+        I[e] = I[p] + 0.5 * (Up ** 5 + Ue ** 5) * ds; N[e] = N[p]; depth[e] = depth[p] + 1; bubble[e] = bubble[p];
+        t2 = 0.45 * nu * Math.max(I[e], 1e-300) / Ue ** 6;
+        lamV = t2 * slope[e] / nu;
+        const th = Math.sqrt(t2);
+        let f = flag[p];
+        if (f === 1 || f === 2) {
+          let on = false;
+          if (f === 2) on = s[e] >= bubble[e];
+          else if (lamV < LAMINAR_SEPARATION && depth[e] > 2) { f = 2; bubble[e] = s[e] + BUBBLE_RE * nu / Ue; }
+          else if (byN) { N[e] += envelope(thwaitesH(lamV), Ue * th / nu, th) * ds; on = N[e] >= nCrit; }
+          else if (Ue * th / nu >= onsetReTheta(this.tu, lamV)) on = true;
+          if (on) {
+            this.state[c] = BL_FRONT;
+            fronts.push({ at: [P[3 * e], P[3 * e + 1], P[3 * e + 2]], separated: flag[p] === 2 || f === 2, normal: [-m.wallN[3 * c], -m.wallN[3 * c + 1], -m.wallN[3 * c + 2]], run: s[e], length: s[e] });
+            f = 3;
+          }
+        }
+        flag[e] = f;
+      }
+      if (flag[e] === 1 || flag[e] === 2) {
+        const th = Math.sqrt(t2), ell = flag[e] === 2 ? 0 : Math.pow(Math.max(lamV + 0.09, 1e-4), 0.62);
+        this.tau[c] = rho * nu * Ue * ell / th; this.theta[e] = th; this.lamEl[e] = 1;
+        this.state[c] = flag[e] === 2 ? BL_BUBBLE : BL_LAMINAR;
+      }
+    }
     this.band.fill(0);
     let la = 0, wa = 0;
-    for (let e = 0; e < cells.length; e++) { wa += m.wallA[cells[e]]; if (this.lamEl[e]) la += m.wallA[cells[e]]; }
+    for (let e = 0; e < E; e++) { wa += m.wallA[cells[e]]; if (this.lamEl[e]) la += m.wallA[cells[e]]; }
     for (let c = 0; c < m.nc; c++) {
       const e = this.near[c];
       if (e < 0 || !this.lamEl[e]) continue;
-      if (this.nearD[c] < 2 * DELTA_THETA * this.theta[e] + m.cs[3 * c + (this.span === 0 ? 1 : 0)]) this.band[c] = 1;
+      if (this.nearD[c] < 2 * DELTA_THETA * this.theta[e] + h[e]) this.band[c] = 1;
     }
     this.updates++;
-    this.last = { sides, laminar: wa ? la / wa : 0, stagnation: stag };
+    this.last = { sides: fronts, laminar: wa ? la / wa : 0, separated: fronts.length ? fronts.filter(f => f.separated).length / fronts.length : 0, stagnation: stag };
     return this.last;
   }
 
   result(): TransitionResult { return this.last; }
+
+  /** Laminar share of each body's wall area (`owner` per cell as `wallOwners` gives it, −1 = none). */
+  shares(owner: ArrayLike<number>, n: number): number[] {
+    const la = new Float64Array(n), wa = new Float64Array(n), m = this.m;
+    for (let e = 0; e < this.cells.length; e++) {
+      const c = this.cells[e], o = owner[c];
+      if (o < 0) continue;
+      wa[o] += m.wallA[c]; if (this.lamEl[e]) la[o] += m.wallA[c];
+    }
+    return Array.from(la, (x, i) => (wa[i] ? x / wa[i] : 0));
+  }
 }
+
+/** The bubble length's Reynolds number (for `TransitionResult.bubble`). */
+export const bubbleRe = () => BUBBLE_RE;

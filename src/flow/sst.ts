@@ -44,6 +44,8 @@ export interface Turbulence {
 
 const KAPPA = 0.41, BSTAR = 0.09, A1 = 0.31;
 const SK1 = 0.85, SK2 = 1, SW1 = 0.5, SW2 = 0.856, B1 = 0.075, B2 = 0.0828, G1 = 5 / 9, G2 = 0.44;
+/** Laminar wall cells (free transition): the wall viscosity that gives the march's shear is held to this many times μ. */
+const LAMINAR_MU_CAP = 10;
 
 /** Reichardt's law of the wall u+ = f(y+) and its slope. */
 export function reichardt(yp: number): [number, number] {
@@ -249,7 +251,8 @@ export class Sst {
       const tl = this.lam ? this.lam.wall(c, i, ut, y) : NaN;
       if (tl === tl) {
         // laminar: the shear of the boundary-layer march, no production; ω at its sublayer value
-        const muw = ut > 1e-12 ? tl * y / ut : mu;
+        // (at most LAMINAR_MU_CAP × μ: a wall cell nearly at rest under a laminar shear made it stiff enough to run away)
+        const muw = Math.min(ut > 1e-12 ? tl * y / ut : mu, LAMINAR_MU_CAP * mu);
         this.utau[e] = Math.sqrt(Math.max(tl, 0) / pb.rho);
         if (i >= 0) muB[i] = muw; else muW[c] = muw * m.wallD[c] / y;
         if (this.prim[e]) { this.omW[c] = 6 * nu / (B1 * y * y); this.P[c] = 0; this.S[c] = Math.abs(tl) / mu; }
