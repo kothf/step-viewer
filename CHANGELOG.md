@@ -18,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - A macro that stops or fails now says whether the part or the assembly is unchanged.
 
+### Fixed
+
+- A vault name typed on the Vault tab just as the tab was shown is no longer wiped, so New vault no longer asks for a name that was typed.
+
 ## [1.894.0] - 2026-12-08
 
 ### Added
