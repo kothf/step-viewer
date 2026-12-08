@@ -21160,7 +21160,8 @@ return JSON.stringify({ out, ev, tm });`);
     await mp.waitForSelector("#mac-dlg[open]");
     await mp.selectOption("#mac-dlg [data-a=example]", "plate");
     await mp.click("#mac-dlg [data-a=run]");
-    await mp.waitForFunction(async () => { const s = await window.__sv.macros(); return s.runs > 0 && !s.running; }, null, { timeout: 120000 }).catch(() => {});
+    const macPoll = async (ok, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await mp.evaluate(ok)) return; await mp.waitForTimeout(300); } };
+    await macPoll(async () => { const s = await window.__sv.macros(); return s.runs > 0 && !s.running; }, 120000);
     await mp.waitForFunction(() => window.__sv.model?.store?.doc.features.length > 0, null, { timeout: 60000 }).catch(() => {});
     await mp.evaluate(async () => {
       const good = await window.__sv.modeller.partBytes(false);
@@ -21175,7 +21176,7 @@ return JSON.stringify({ out, ev, tm });`);
     });
     await mp.fill("#mac-code", `const e = part.features().find(f => f.type === "extrude");\npart.edit(part.feature(e.id), { depth: 33 });`);
     await mp.click("#mac-dlg [data-a=batch]");
-    await mp.waitForFunction(async () => (await window.__sv.macros()).batches > 0, null, { timeout: 180000 }).catch(() => {});
+    await macPoll(async () => (await window.__sv.macros()).batches > 0, 180000);
     const got = await mp.evaluate(async () => {
       const s = await window.__sv.macros();
       return { items: s.lastBatch?.items.map(i => `${i.name}:${i.outcome}`), written: window.__written, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
