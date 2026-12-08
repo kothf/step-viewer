@@ -5537,7 +5537,7 @@ try {
     const r = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), shade: window.__sv.modeller.decor.children.filter(o => o.userData.threadShade || o.userData.thread).length }; });
     const removed = v0 - r.v;
     check(help && r.st.ok && removed > 40 && removed < 54 && r.shade === 0, `model 1.38: a modelled M6 thread cuts its helical groove (${help}, ${removed.toFixed(2)} mm³, ${JSON.stringify(r.st)}, ${r.shade})`);
-    // 1.903: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
+    // 1.904: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
     await mp.evaluate(() => { const circle = (id, r, plane) => ({ id, type: "sketch", name: id, plane, rels: [], dims: [], ents: [{ id: id + "c", t: "point", x: 0, y: 0 }, { id: id + "k", t: "circle", c: id + "c", r }] }); window.__sv.model.store.change("Shaft", d => { d.features = [circle("s1", 5, { std: "XY" }), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 40 } }, circle("s2", 7, { face: { name: "f1:end" } }), { id: "f2", type: "extrude", name: "Extrude2", sketch: "s2", op: "boss", end: "blind", depth: { v: 3 } }]; }); });
     await idle();
     await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 4 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
@@ -5546,7 +5546,7 @@ try {
     await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 5 && document.querySelector("#mc-busy").hidden, null, { timeout: 180000 });
     const sh = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), text: document.querySelector("#tab-features").textContent }; });
     const cutOff = sv0 - sh.v;
-    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.903: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
+    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.904: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
     await ctx.close();
   }
 
@@ -21566,6 +21566,22 @@ return JSON.stringify({ out, ev, tm });`);
     await wp.keyboard.press("Control+z");
     await idleSim();
     check((await flow()).tunnel.ground === "none", "flow 1.819: Ctrl+Z takes the ground away again");
+    // flow 1.903: the boundary layer setting: fully turbulent unless Free transition is picked, then an air turbulence level
+    {
+      const l0 = (await flow()).tunnel.layer ?? null;
+      await wp.selectOption('#sim-tree select[data-k="tlayer"]', "free");
+      await idleSim();
+      const tu0 = await wp.locator('#sim-tree input[data-k="ttu"]').inputValue();
+      await wp.fill('#sim-tree input[data-k="ttu"]', "0,5");
+      await wp.keyboard.press("Enter");
+      await idleSim();
+      const l1 = (await flow()).tunnel.layer ?? null;
+      await wp.selectOption('#sim-tree select[data-k="tlayer"]', "");
+      await idleSim();
+      const l2 = (await flow()).tunnel.layer ?? null;
+      check(l0 === null && /^0[.,]1/.test(tu0) && l1?.tu === 0.5 && l2 === null && await wp.locator('#sim-tree input[data-k="ttu"]').count() === 0,
+        `flow 1.903: the boundary layer is fully turbulent by default; Free transition takes an air turbulence level and can be switched off again (${JSON.stringify({ l0, tu0, l1, l2 })})`);
+    }
     // a tight tunnel warns; Make the tunnel larger cures it
     for (const k of ["side", "above"]) { const el = wp.locator(`#sim-tree [data-k="tsize"][data-s="${k}"]`); await el.fill("0.5"); await el.press("Tab"); await idleSim(); }
     const tight = (await flow()).tunnel.info.blockage, warned = !!await seen("tblockwarn");

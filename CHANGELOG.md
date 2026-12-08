@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.903.0] - 2026-12-08
+## [1.904.0] - 2026-12-08
 
 ### Fixed
 
@@ -16,6 +16,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - A feature the geometry kernel fails on no longer shows a number. It says "The geometry kernel could not build this feature. Change its values or the faces and edges it uses, or suppress it."; a thread that cannot be cut says to try a shorter thread or a cosmetic one. Assembly, export, recognition and drawing messages say what failed in words too. The kernel's own text goes to the browser console.
+
+## [1.903.0] - 2026-12-08
+
+### Added
+
+- Wind tunnel: **Boundary layer** in the Wind section. Fully turbulent (the default, as before) treats the layer as turbulent from the nose on. Free transition lets it start laminar and turn turbulent where the flow makes it, as on a smooth clean surface; it takes the **Air turbulence** of the oncoming air in per cent (0.02 to 10, a wind tunnel 0.05 to 0.3 %, outdoors 0.5 to 2 %) and needs grid level 7.
+- Results with free transition: the laminar share of the surface, also per body, and **On the model ▸ Boundary layer**, which colours the laminar and the turbulent surface.
+- Verification manual: wing sections with free transition against XFOIL (VM-F34, VM-F35), the sphere at Re 100,000 (VM-F36) and the Cessna 172 with free transition (VM-F37).
+
+### Changed
+
+- The drag statement under wind tunnel results now depends on the boundary layer setting and the grid level. Checked on 24 NACA profiles at grid level 7: drag of streamlined shapes reads about twice that of a smooth wing in clean air when fully turbulent and about 1.5 times with free transition; below level 7 it is 2 to 4 times with either setting. The words "Blunt shapes are closer" are gone: round bodies below Re 300,000 read far too low drag, and a free transition result at such a Reynolds number says so.
+- Known limit: free transition does not reach the drag margin set for it (median within 20 %): the rest is pressure drag of the grid around the profile, which only cells that follow the surface would remove. A sharp nose at an angle may be taken as turbulent from the front. Not used in runs in time. Solved in the page, also in the desktop app.
 
 ## [1.902.0] - 2026-12-08
 
@@ -6327,7 +6340,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.903.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.904.0...HEAD
+[1.904.0]: https://github.com/kothf/step-viewer/compare/v1.903.0...v1.904.0
 [1.903.0]: https://github.com/kothf/step-viewer/compare/v1.902.0...v1.903.0
 [1.902.0]: https://github.com/kothf/step-viewer/compare/v1.901.0...v1.902.0
 [1.901.0]: https://github.com/kothf/step-viewer/compare/v1.900.0...v1.901.0

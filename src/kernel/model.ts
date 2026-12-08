@@ -106,7 +106,7 @@ function frameFrom(o: V3, x: V3, n: V3): Frame {
 export const BOND_GAP = 1e-3;
 /** Turns of a modelled thread swept as one piece (a whole thread as one sweep breaks past a few dozen turns). */
 const THREAD_PIECE = 8;
-/** A helix of more turns than HELIX_WHOLE is a wire of edges HELIX_PIECE turns long (up to it: one edge, as files made before 1.903 have it). */
+/** A helix of more turns than HELIX_WHOLE is a wire of edges HELIX_PIECE turns long (up to it: one edge, as files made before 1.904 have it). */
 const HELIX_WHOLE = 32, HELIX_PIECE = 8;
 const THREAD_FAIL = "The thread groove could not be cut into the body. Try a shorter thread, or turn off Modelled (helical) thread to keep a cosmetic one.";
 
