@@ -4,7 +4,9 @@
 // HL-7 Try it opens Settings at its page; HL-8 F1 with a model open opens Moving the view, again = where it was left;
 // HL-9 Russian; HL-10 axe on the window; HL-11 narrow window: topics behind the ☰ button;
 // HL-13 a command page has its demo; its Try it with nothing open starts a part and opens the command;
-// HL-14 assembly Try it: says to start an assembly over a part, to insert components first, and opens the Toolbox.
+// HL-14 assembly Try it: says to start an assembly over a part, to insert components first, and opens the Toolbox;
+// HL-15 drawing Try it: says to start a drawing, to place a view first, places Standard 3 views; F1 with a drawing tool
+// running opens that tool's page; HL-16 the vault and materials pages have their pictures and the vault's Try it opens the Vault menu.
 import { open, snap, check, finish, openFiles, idle } from "./lib.mjs";
 import { axeOf, stutterOf } from "./appuxlib.mjs";
 import { resolve } from "node:path";
@@ -144,6 +146,52 @@ const c2 = await page();
 const tryOk = await pg.evaluate(() => [...document.querySelectorAll("#help .hp-try")].map(b => [b.dataset.try, b.getAttribute("aria-disabled")]));
 check("HL-8", c1.id === "hp-navigate" && c2.id !== "hp-navigate", "F1 with a model opens Moving the view; opened again in the same place it keeps the page left", { c1, c2, tryOk });
 await pg.keyboard.press("Escape");
+
+// HL-15: drawing pages' Try it buttons and F1 inside a drawing.
+await pg.keyboard.press("F1"); await ready();
+await topic("drawing-views");
+const d0 = await tryState("drw:section");
+await pg.keyboard.press("Escape");
+await pg.click("#file-btn"); await pg.click('#file-menu [data-f="new-drawing"]');
+await pg.waitForFunction(() => window.__sv.drw.loaded(), null, { timeout: 120000 });
+await pg.waitForTimeout(800);
+await pg.keyboard.press("F1"); await ready();
+const d1p = await page();
+await topic("drawing-views");
+const d1 = await tryState("drw:section");
+await topic("drawings");
+const d2 = await tryState("drw:std3");
+await pg.click('#help .hp-try[data-try="drw:std3"]');
+await pg.waitForFunction(() => window.__sv.drw.doc()?.sheets[0].views.length >= 3, null, { timeout: 120000 });
+await pg.waitForTimeout(800);
+await pg.keyboard.press("F1"); await ready();
+await topic("drawing-dims");
+await pg.click('#help .hp-try[data-try="drw:dim"]');
+await pg.waitForTimeout(500);
+await pg.keyboard.press("F1"); await ready(); await pg.waitForTimeout(200);
+const d3 = await page();
+check("HL-15", d0?.off && /drawing/i.test(d0.why) && d1p.id === "hp-drawings" && d1?.off && /view/i.test(d1.why) && d2 && !d2.off && d3.id === "hp-drawing-dims",
+  "over a model, a drawing Try it says to start a drawing; in an empty drawing Help opens on Drawings and Section says to place a view; Standard 3 views places them; F1 with Dimension running opens Dimensions", { d0, d1p, d1, d2, d3 }, await snap(pg, "trydrw"));
+await pg.keyboard.press("Escape");
+await pg.keyboard.press("Escape");
+await pg.waitForTimeout(300);
+await pg.click('#drw [data-a="back"]');
+await pg.waitForFunction(() => !document.querySelector("#app").classList.contains("drawing"));
+await pg.waitForTimeout(500);
+
+// HL-16: vault and materials pages.
+await pg.keyboard.press("F1"); await ready();
+await topic("materials");
+const mf = await pg.evaluate(() => document.querySelectorAll("#help .hf").length);
+await topic("vault");
+const vf = await pg.evaluate(() => document.querySelectorAll("#help .hf").length);
+await pg.click('#help .hp-try[data-try="file:vault"]');
+await pg.waitForTimeout(500);
+const vm = await pg.evaluate(() => ({ help: document.querySelector("#help").open, menu: !!document.querySelector("#vault-menu")?.getClientRects().length }));
+check("HL-16", mf > 0 && vf > 0 && !vm.help && vm.menu, "the materials and vault pages have pictures; the vault's Try it closes Help and opens the Vault menu", { mf, vf, vm }, await snap(pg, "tryvault"));
+await pg.keyboard.press("Escape");
+await pg.waitForTimeout(300);
+
 
 // HL-10: axe.
 await pg.click("#help-btn");
