@@ -534,22 +534,33 @@ export interface SolveInput {
   dof?: boolean;
 }
 
-/** Solves the mates; on failure no transform changes. */
-export function solve(inp: SolveInput): SolveResult {
+/** A mate as the residuals see it: its geometry in part coordinates and the components holding each reference. */
+export interface LiveMate { m: Mate; ga: Geo; gb: Geo; ca: string; cb: string; gc?: Geo; cc?: string; gd?: Geo; cd?: string; ends?: [V3, V3] }
+
+/**
+ * The mates of a document (plus `inp.extra`) as residual rows of the component transforms: what the solver and the
+ * dynamics (src/motion/dynamics.ts) both differentiate. `branches` picks a screw's or rack's turn count nearest
+ * where the components are; keep one pick across the evaluations of a derivative so the residuals have no jump.
+ */
+export function mateSystem(inp: SolveInput): {
+  live: LiveMate[]; missing: string[]; L: number;
+  branches: (tfs: Record<string, Tf>) => Map<LiveMate, { u: number }>;
+  resOf: (l: LiveMate, t: Record<string, Tf>, br: Map<LiveMate, { u: number }>) => number[];
+  rows: (t: Record<string, Tf>, br: Map<LiveMate, { u: number }>) => number[];
+} {
   const { doc } = inp;
   const comps = doc.components.filter(c => !c.suppressed);
   const byId = new Map(comps.map(c => [c.id, c]));
   const L = Math.max(1, inp.size ?? 100);
   const all = [...(doc.mates ?? []), ...(inp.extra ?? [])].filter(m => !m.suppressed);
   const missing: string[] = [];
-  type Live = { m: Mate; ga: Geo; gb: Geo; ca: string; cb: string; gc?: Geo; cc?: string; gd?: Geo; cd?: string; ends?: [V3, V3] };
-  const live: Live[] = [];
+  const live: LiveMate[] = [];
   for (const m of all) {
     const ca = byId.get(m.a.comp), cb = byId.get(m.b.comp);
     const ga = ca && (m.type === "lock" ? ({ k: "plane", p: [0, 0, 0], n: [0, 0, 1] } as Geo) : inp.geo(ca.part, m.a.face));
     const gb = cb && (m.type === "lock" ? ({ k: "plane", p: [0, 0, 0], n: [0, 0, 1] } as Geo) : inp.geo(cb.part, m.b.face));
     if (!ca || !cb || !ga || !gb || (ca.id === cb.id && m.type !== "symmetric")) { missing.push(m.id); continue; }
-    const l: Live = { m, ga, gb, ca: ca.id, cb: cb.id };
+    const l: LiveMate = { m, ga, gb, ca: ca.id, cb: cb.id };
     // The third and fourth references (symmetry plane, width faces).
     const need = m.type === "symmetric" || m.type === "width" || m.type === "slot" || m.type === "hinge" || (m.type === "path" && !!m.c);
     if (need) {
@@ -566,6 +577,38 @@ export function solve(inp: SolveInput): SolveResult {
     }
     live.push(l);
   }
+  const branches = (tfs: Record<string, Tf>) => {
+    const out = new Map<LiveMate, { u: number }>();
+    for (const l of live) {
+      const m = l.m;
+      if (m.type === "rack") {
+        const mo = rackMotion(m, placeGeo(l.ga, tfs[l.ca]), placeGeo(l.gb, tfs[l.cb]), tfs[l.ca], tfs[l.cb]), k = (m.flip ? -1 : 1) * (m.ratio ?? 1);
+        if (mo && Math.abs(k) > 1e-12) out.set(l, { u: mo.turn + 2 * Math.PI * Math.round((-mo.travel / k - mo.turn) / (2 * Math.PI)) });
+        continue;
+      }
+      if (m.type !== "screw" || !m.t0 || l.ga.k !== "axis" || Math.abs(m.ratio ?? 1) < 1e-12) continue;
+      const { turn, travel } = screwMotion(m, placeGeo(l.ga, tfs[l.ca]), tfs[l.ca], tfs[l.cb]);
+      const sp = (m.flip ? -1 : 1) * (m.ratio ?? 1);
+      out.set(l, { u: turn + 2 * Math.PI * Math.round(((2 * Math.PI * travel) / sp - turn) / (2 * Math.PI)) });
+    }
+    return out;
+  };
+  const resOf = (l: LiveMate, t: Record<string, Tf>, br: Map<LiveMate, { u: number }>) => residuals(l.m, placeGeo(l.ga, t[l.ca]), placeGeo(l.gb, t[l.cb]), L, t[l.ca], t[l.cb], l.gc && placeGeo(l.gc, t[l.cc!]), l.gd && placeGeo(l.gd, t[l.cd!]), br.get(l), l.ends && [applyPoint(t[l.ca], l.ends[0]), applyPoint(t[l.ca], l.ends[1])]);
+  const rows = (t: Record<string, Tf>, br: Map<LiveMate, { u: number }>) => {
+    const r: number[] = [];
+    for (const l of live) r.push(...resOf(l, t, br));
+    return r;
+  };
+  return { live, missing, L, branches, resOf, rows };
+}
+
+/** Solves the mates; on failure no transform changes. */
+export function solve(inp: SolveInput): SolveResult {
+  const { doc } = inp;
+  const comps = doc.components.filter(c => !c.suppressed);
+  const byId = new Map(comps.map(c => [c.id, c]));
+  const sys = mateSystem(inp);
+  const { live, missing, L } = sys;
   const tf0: Record<string, Tf> = {};
   for (const c of doc.components) tf0[c.id] = (inp.start?.[c.id] ?? c.tf).slice();
   // Unknowns: floating components that some mate touches.
@@ -577,30 +620,10 @@ export function solve(inp: SolveInput): SolveResult {
   for (const id of Object.keys(tf0)) tfs[id] = tf0[id].slice();
   const centreOf = (id: string): V3 => applyPoint(tfs[id], inp.centre?.(byId.get(id)!.part) ?? [0, 0, 0]);
 
-  // A screw's turn count is picked (nearest) where the solve starts and after each accepted step, never inside a step,
-  // so the residual has no jump while a step and its line search are measured (exam #75).
-  const branches = new Map<Live, { u: number }>();
-  const pickBranches = () => {
-    for (const l of live) {
-      const m = l.m;
-      if (m.type === "rack") {
-        const mo = rackMotion(m, placeGeo(l.ga, tfs[l.ca]), placeGeo(l.gb, tfs[l.cb]), tfs[l.ca], tfs[l.cb]), k = (m.flip ? -1 : 1) * (m.ratio ?? 1);
-        if (mo && Math.abs(k) > 1e-12) branches.set(l, { u: mo.turn + 2 * Math.PI * Math.round((-mo.travel / k - mo.turn) / (2 * Math.PI)) });
-        continue;
-      }
-      if (m.type !== "screw" || !m.t0 || l.ga.k !== "axis" || Math.abs(m.ratio ?? 1) < 1e-12) continue;
-      const { turn, travel } = screwMotion(m, placeGeo(l.ga, tfs[l.ca]), tfs[l.ca], tfs[l.cb]);
-      const sp = (m.flip ? -1 : 1) * (m.ratio ?? 1);
-      branches.set(l, { u: turn + 2 * Math.PI * Math.round(((2 * Math.PI * travel) / sp - turn) / (2 * Math.PI)) });
-    }
-  };
-  pickBranches();
-  const resOf = (l: Live, t: Record<string, Tf>) => residuals(l.m, placeGeo(l.ga, t[l.ca]), placeGeo(l.gb, t[l.cb]), L, t[l.ca], t[l.cb], l.gc && placeGeo(l.gc, t[l.cc!]), l.gd && placeGeo(l.gd, t[l.cd!]), branches.get(l), l.ends && [applyPoint(t[l.ca], l.ends[0]), applyPoint(t[l.ca], l.ends[1])]);
-  const R = (t: Record<string, Tf>) => {
-    const r: number[] = [];
-    for (const l of live) r.push(...resOf(l, t));
-    return r;
-  };
+  let branches = sys.branches(tfs);
+  const pickBranches = () => { branches = sys.branches(tfs); };
+  const resOf = (l: LiveMate, t: Record<string, Tf>) => sys.resOf(l, t, branches);
+  const R = (t: Record<string, Tf>) => sys.rows(t, branches);
   /** The transforms moved by a step x (translation, rotation vector × L about each centre). */
   const moved = (x: number[], base: Record<string, Tf>) => {
     const t: Record<string, Tf> = { ...base };

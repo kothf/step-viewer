@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.894.0] - 2026-12-08
+
+### Added
+
+- Dynamic motion studies (FRS-mechanisms DY1): a motion study's Type can now be Dynamics. Components then move by their masses, gravity, springs, dampers, forces and torques, with motors driving as before, and Calculate simulates the whole study. Springs take two clicks on the model (stiffness, damping, free length, preload), a force one click (size, direction, turning with the component or not) and a torque one component; they are drawn on the model. Masses come from the parts' materials and can be typed per component; a component without either is named before the run starts.
+- The results of a dynamic study: motor torque and power, spring and load forces, spring lengths, mate reaction forces and moments, and kinetic, potential, spring and total energy, plotted against time and saved as CSV. A line says how closely the mates were kept and how much the total energy drifted.
+- Changing anything the run depends on marks the results as old until Calculate is pressed again; Stop simulation keeps what was calculated so far.
+
 ## [1.893.0] - 2026-12-08
 
 ### Added
@@ -6228,7 +6236,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.893.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.894.0...HEAD
+[1.894.0]: https://github.com/kothf/step-viewer/compare/v1.893.0...v1.894.0
 [1.893.0]: https://github.com/kothf/step-viewer/compare/v1.892.0...v1.893.0
 [1.892.0]: https://github.com/kothf/step-viewer/compare/v1.891.0...v1.892.0
 [1.891.0]: https://github.com/kothf/step-viewer/compare/v1.890.0...v1.891.0
