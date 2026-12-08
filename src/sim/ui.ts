@@ -5776,9 +5776,13 @@ export class SimController {
   private exchangeHtml(r: Results, last: PassResult): string {
     const X = last.thermal?.exchanges;
     if (!X?.length) return "";
+    // an exchange made from "Radiation, all open surfaces": the faces a closed case shuts in
+    const sups = this.study()?.supports ?? [], own = (i: number) => sups.find(x => x.id === r.xids?.[i])?.type === "rad";
+    const roomAir = X.some((_x, i) => own(i)) && !sups.some(x => x.type === "conv" && x.flow);
     return `<table class="sim-comptable sim-xtable"><thead><tr><th>${esc(t("Radiation between faces"))}</th><th title="${esc(t("The share of the radiation leaving the first faces that reaches the second"))}">${esc(t("View factor"))}</th><th>${esc(t("Heat"))}, W</th><th title="${esc(t("Mean temperatures of the first and the second faces"))}">°C</th></tr></thead><tbody>`
-      + X.map((x, i) => `<tr data-x="${esc(r.xids?.[i] ?? "")}"><td translate="no">${esc(this.nameOf(r.xids?.[i] ?? ""))}</td><td data-v="xf">${sig(x.f)}</td><td data-v="xheat">${sig(x.heat)}</td><td data-v="xt">${Number.isFinite(x.ta) ? `${sig(x.ta)} → ${sig(x.tb)}` : "–"}</td></tr>`).join("")
+      + X.map((x, i) => `<tr data-x="${esc(r.xids?.[i] ?? "")}">${own(i) ? `<td data-v="xcase">${esc(t("Inside the case: the parts to its walls"))}</td>` : `<td translate="no">${esc(this.nameOf(r.xids?.[i] ?? ""))}</td>`}<td data-v="xf">${sig(x.f)}</td><td data-v="xheat">${sig(x.heat)}</td><td data-v="xt">${Number.isFinite(x.ta) ? `${sig(x.ta)} → ${sig(x.tb)}` : "–"}</td></tr>`).join("")
       + `</tbody></table><p class="sim-note muted" data-v="xnote">${esc(t("Heat from the first faces to the second; negative = the second faces are hotter and warm the first."))}</p>`
+      + (X.some((_x, i) => own(i)) ? `<p class="sim-note muted" data-v="xcasenote">${esc(t("Faces that cannot see out radiate to the case's walls, not to the room.") + (roomAir ? " " + t("The air in the case is still taken at the room's temperature: to solve that air too, make a flow study from this one (From thermal study, then Air inside).") : ""))}</p>` : "")
       + (X.some(x => !(x.f > 0)) ? `<p class="sim-prob" data-v="xnone">${esc(t("Some of these face sets do not see each other (view factor 0): they exchange nothing. Check that the faces face each other."))}</p>` : "");
   }
 

@@ -22,5 +22,16 @@ SOFTWARE.
 
 ---------------------------------------------------------------------------
 Third-party: the shipped occt/ folder contains occt-import-js and Open CASCADE
-Technology (LGPL-2.1 with the Open CASCADE exception), unmodified, loaded at
-runtime as a separate WebAssembly module. Their licenses are in occt/.
+Technology (LGPL-2.1 with the Open CASCADE exception), loaded at runtime as a
+separate WebAssembly module. The WebAssembly files are unmodified; the
+JavaScript glue opencascade.full.js is changed at build time by
+scripts/occt-patch.mjs (method wrappers are made on first use). Their licenses
+are in occt/. The desktop package's /usr/lib/mobiuscad/mobiuscad-import is
+built from occt-import-js 0.0.23 and OCCT V7_6_1 with the changes in
+native/occt-import/ (see native/occt-import/README.md); it is covered by
+LGPL-2.1 and its source is in this repository. native/xt-core is a renamed
+copy of parasolid-kit's parser (MIT and Apache-2.0, licenses kept beside it).
+
+Trademarks: names of other products, companies and file formats belong to
+their owners and are used only to describe which files this program reads.
+This program is independent and not affiliated with or endorsed by them.

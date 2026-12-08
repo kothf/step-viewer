@@ -37,7 +37,9 @@
           "/usr/share/mime/packages/mobiuscad.xml": "mime/mobiuscad.xml",
           "/usr/lib/mobiuscad/mobiuscad-import": "native/mobiuscad-import",
           "/usr/share/doc/mobiuscad/LICENSE.occt.txt": "native/LICENSE.occt.txt",
-          "/usr/share/doc/mobiuscad/LICENSE.occt-import-js.txt": "native/LICENSE.occt-import-js.txt"
+          "/usr/share/doc/mobiuscad/LICENSE.occt-import-js.txt": "native/LICENSE.occt-import-js.txt",
+          "/usr/share/doc/mobiuscad/README.mobiuscad-import.txt": "notices/README.mobiuscad-import.txt",
+          "/usr/share/doc/mobiuscad/THIRD-PARTY-RUST.txt": "notices/THIRD-PARTY-RUST.txt"
         },
         "depends": [
           "shared-mime-info"

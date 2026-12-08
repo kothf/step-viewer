@@ -108,6 +108,13 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: npm run package -- ${VERSION}
 
+      # licence texts for the package: the crates in the shell and the reader's source note
+      - name: Notices
+        run: |
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+          node scripts/rust-licenses.mjs
+          cp native/occt-import/README.md src-tauri/notices/README.mobiuscad-import.txt
+
       - name: Build the .deb
         run: |
           v="$(node -p "require('./package.json').version")"
@@ -129,6 +136,7 @@ jobs:
           if [ "$code" != 124 ]; then echo "::error::mobiuscad exited with $code before 20 s"; exit 1; fi
           echo "mobiuscad still running after 20 s"
           test -x /usr/lib/mobiuscad/mobiuscad-import
+          test -s /usr/share/doc/mobiuscad/THIRD-PARTY-RUST.txt && test -s /usr/share/doc/mobiuscad/README.mobiuscad-import.txt
 
       # the shell's flow solver and grid builder must give the page's numbers bit for bit (src-tauri/flow against src/flow/solve.ts)
       - name: Flow solver against the page's

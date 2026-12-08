@@ -18,7 +18,7 @@ const MAIN_WHAT: Record<string, [string, string]> = {
   "opencascade.js": ["exact geometry and STEP export (full OpenCASCADE, WebAssembly)", "точная геометрия и экспорт в STEP (полное ядро OpenCASCADE, WebAssembly)"],
   "Open CASCADE Technology": ["CAD geometry kernel inside occt-import-js and opencascade.js", "геометрическое ядро САПР внутри occt-import-js и opencascade.js"],
   "three-mesh-bvh": ["fast picking and snapping", "быстрый выбор и привязки"],
-  "parasolid-kit (parasolid-core)": ["reading the Parasolid geometry inside SLDPRT/SLDASM files (WebAssembly)", "чтение геометрии Parasolid внутри файлов SLDPRT/SLDASM (WebAssembly)"],
+  "parasolid-kit (parasolid-core)": ["reading the X_T geometry inside SLDPRT/SLDASM files (WebAssembly)", "чтение геометрии X_T внутри файлов SLDPRT/SLDASM (WebAssembly)"],
   "jspdf": ["PDF reports", "PDF-отчёты"],
   "fflate": ["reading .zip PCB sets", "чтение .zip с платами"],
 };
@@ -44,13 +44,17 @@ ${ru
   <summary>${ru ? "Все открытые библиотеки и лицензии" : "All open-source libraries and licences"}&nbsp;<span data-credits-count></span></summary>
   <table class="credits-table" data-credits-table translate="no"></table>
   <p>${ru ? "Полные тексты лицензий" : "Full licence texts"}: ${ext("THIRD-PARTY-LICENSES.txt", "<span translate=\"no\">THIRD-PARTY-LICENSES.txt</span>")}. ${ru
-    ? "<span translate=\"no\">OpenCASCADE</span> распространяется по <span translate=\"no\">LGPL-2.1</span> без изменений, в папке <code translate=\"no\">occt/</code>, его можно заменить своей сборкой."
-    : "OpenCASCADE is shipped unmodified under the LGPL-2.1 in the <code translate=\"no\">occt/</code> folder and can be replaced with your own build."}</p>
+    ? "<span translate=\"no\">OpenCASCADE</span> и <span translate=\"no\">occt-import-js</span> распространяются по <span translate=\"no\">LGPL-2.1</span> в папке <code translate=\"no\">occt/</code>: модули <span translate=\"no\">WebAssembly</span> не изменены, в связующем коде <span translate=\"no\">JavaScript</span> при сборке меняется одно место (<code translate=\"no\">scripts/occt-patch.mjs</code>). Их можно заменить своей сборкой. Программа чтения файлов в настольной версии (<code translate=\"no\">mobiuscad-import</code>) собрана из изменённых <span translate=\"no\">occt-import-js</span> и <span translate=\"no\">OpenCASCADE</span>; исходный код и изменения лежат в репозитории (<code translate=\"no\">native/occt-import/</code>)."
+    : "OpenCASCADE and occt-import-js are shipped under the LGPL-2.1 in the <code translate=\"no\">occt/</code> folder: the WebAssembly modules are unmodified, and one place in the JavaScript glue is changed at build time (<code translate=\"no\">scripts/occt-patch.mjs</code>). You can replace them with your own build. The desktop app's file reader (<code translate=\"no\">mobiuscad-import</code>) is built from modified occt-import-js and OpenCASCADE; its source and the changes are in the repository (<code translate=\"no\">native/occt-import/</code>)."}</p>
 </details>
 <h3>${ru ? "Шрифты и значки" : "Fonts and icons"}</h3>
 <p>${ru
     ? "Используются системные шрифты устройства; значки на кнопках — символы Юникода. Логотип MöbiusCAD нарисовал автор."
     : "The interface uses your device's system fonts, and the button icons are Unicode symbols. The MöbiusCAD logo was drawn by the author."}</p>
+<h3>${ru ? "Товарные знаки" : "Trademarks"}</h3>
+<p>${ru
+    ? "Названия других программ, компаний и форматов файлов принадлежат их владельцам и упоминаются только чтобы сказать, какие файлы MöbiusCAD открывает. MöbiusCAD — независимая бесплатная программа, она не связана с этими компаниями и не одобрена ими."
+    : "Names of other products, companies and file formats belong to their owners and are used only to say which files MöbiusCAD opens. MöbiusCAD is an independent, free program, not affiliated with or endorsed by those companies."}</p>
 <h3>${ru ? "Лицензия и отказ от гарантий" : "Licence and disclaimer"}</h3>
 <p>${ru
     ? `MöbiusCAD распространяется по лицензии ${ext(`${REPO}/blob/main/LICENSE`, "<span translate=\"no\">MIT</span>")} «как есть», без каких-либо гарантий. Размеры считаются по триангулированной модели, поэтому критичные размеры проверяйте по исходной модели или чертежу, прежде чем заказывать детали или платы.`
