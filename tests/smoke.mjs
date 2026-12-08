@@ -21174,6 +21174,49 @@ return JSON.stringify({ out, ev, tm });`);
     await mp.click("#mac-dlg [data-a=close]");
     await ctx.close();
   }
+  if (inShard(6)) {
+    // macros SC4c: Run on files… runs the macro on each picked file in turn; a changed file is written back in place,
+    // a file the macro fails on is named with its error and left as it was (AT-SC4-7/8).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "plate");
+    await mp.click("#mac-dlg [data-a=run]");
+    const macPoll = async (ok, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await mp.evaluate(ok)) return; await mp.waitForTimeout(300); } };
+    await macPoll(async () => { const s = await window.__sv.macros(); return s.runs > 0 && !s.running; }, 120000);
+    await mp.waitForFunction(() => window.__sv.model?.store?.doc.features.length > 0, null, { timeout: 60000 }).catch(() => {});
+    await mp.evaluate(async () => {
+      const good = await window.__sv.modeller.partBytes(false);
+      window.__written = {};
+      const handle = (name, bytes) => ({
+        kind: "file", name,
+        getFile: async () => new File([bytes], name),
+        requestPermission: async () => "granted",
+        createWritable: async () => { const parts = []; return { write: async b => { parts.push(b); }, close: async () => { window.__written[name] = (await new Blob(parts).arrayBuffer()).byteLength; } }; },
+      });
+      window.showOpenFilePicker = async () => [handle("Good.mcadprt", good), handle("Broken.mcadprt", new TextEncoder().encode("not a part"))];
+    });
+    await mp.fill("#mac-code", `const e = part.features().find(f => f.type === "extrude");\npart.edit(part.feature(e.id), { depth: 33 });`);
+    await mp.click("#mac-dlg [data-a=batch]");
+    await macPoll(async () => (await window.__sv.macros()).batches > 0, 180000);
+    const got = await mp.evaluate(async () => {
+      const s = await window.__sv.macros();
+      return { items: s.lastBatch?.items.map(i => `${i.name}:${i.outcome}`), written: window.__written, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    check(JSON.stringify(got.items) === JSON.stringify(["Good.mcadprt:saved", "Broken.mcadprt:failed"]) && got.written["Good.mcadprt"] > 0 && !("Broken.mcadprt" in got.written)
+      && /Done: 1 changed, 0 unchanged, 1 failed/.test(got.out) && /Broken\.mcadprt/.test(got.out),
+      `macros SC4c: Run on files… saves the changed file in place and names the one it failed on (${JSON.stringify(got)})`);
+    await mp.click("#mac-dlg [data-a=close]");
+    await ctx.close();
+  }
   if (inShard(2)) {
     // model 1.805: Revolve about a line drawn alone in another sketch; both sketches stay drawn; Extrude takes a sketch clicked in the view.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
