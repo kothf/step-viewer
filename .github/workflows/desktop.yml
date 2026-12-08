@@ -1,9 +1,12 @@
 name: Desktop
 
-# Builds the Linux desktop app (src-tauri: the packaged web app in a Tauri window) as a .deb,
-# installs it and checks that it starts. The Release workflow calls it and attaches the .deb to
-# the GitHub release, from where kothf/apt publishes it. It also runs on pull requests that touch
-# the desktop shell, and by hand (Actions -> Desktop -> Run workflow).
+# Builds the desktop app (src-tauri: the packaged web app in a Tauri window) for Linux (.deb),
+# Windows (NSIS installer, x64) and macOS (universal .dmg, Apple silicon and Intel), installs each
+# and runs its self-test (`mobiuscad --self-test`, src/selfTest.ts: the app's own solvers answer and
+# give the page's numbers bit for bit, a file on the command line opens). The Release workflow calls
+# it and attaches the packages to the GitHub release; kothf/apt publishes the .deb from there. It
+# also runs on pull requests that touch the desktop shell, and by hand (Actions -> Desktop -> Run
+# workflow). Windows and macOS packages are not signed (docs/FRS-desktop-win-mac.md).
 on:
   workflow_call:
     inputs:
@@ -25,6 +28,10 @@ on:
       - "src/flow/mesh.ts"
       - "src/flow/region.ts"
       - "src/sim/body.ts"
+      - "src/desktop.ts"
+      - "src/desktopMenu.ts"
+      - "src/selfTest.ts"
+      - "scripts/rust-licenses.mjs"
       - ".github/workflows/desktop.yml"
   # the native reader's OpenCASCADE library is cached from main (a pull request may read main's cache)
   push:
@@ -138,6 +145,12 @@ jobs:
           test -x /usr/lib/mobiuscad/mobiuscad-import
           test -s /usr/share/doc/mobiuscad/THIRD-PARTY-RUST.txt && test -s /usr/share/doc/mobiuscad/README.mobiuscad-import.txt
 
+      # ST-1..ST-9 in the installed app (WebGL and the start time are only reported: the runner has no GPU)
+      - name: Self-test
+        run: |
+          timeout 900 dbus-run-session -- xvfb-run -a mobiuscad --self-test /tmp/self-test.json src/worker/warmup.step || true
+          node scripts/self-test-check.mjs /tmp/self-test.json "ST-4,ST-9"
+
       # the shell's flow solver and grid builder must give the page's numbers bit for bit (src-tauri/flow against src/flow/solve.ts)
       - name: Flow solver against the page's
         run: |
@@ -147,6 +160,143 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: deb
+          name: desktop-deb
           path: out/*.deb
+          retention-days: 7
+
+  # The packaged web app and the crates' licence texts for Windows and macOS, made once on Linux.
+  web:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Package the web app
+        env:
+          VERSION: ${{ inputs.version }}
+        run: npm run package -- ${VERSION}
+      - name: Notices
+        run: |
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+          mkdir -p notices/windows notices/macos
+          RUST_TARGET=x86_64-pc-windows-msvc node scripts/rust-licenses.mjs && cp src-tauri/notices/THIRD-PARTY-RUST.txt notices/windows/
+          RUST_TARGET=aarch64-apple-darwin node scripts/rust-licenses.mjs && cp src-tauri/notices/THIRD-PARTY-RUST.txt notices/macos/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: |
+            dist/step-viewer/
+            notices/
+          retention-days: 3
+
+  # Windows 10 1809+ / 11, x64: per-user NSIS installer (no administrator rights), WebView2.
+  windows:
+    needs: web
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: web
+      - name: Put the web app and notices in place
+        run: |
+          mkdir -p dist src-tauri/notices
+          cp -r web/dist/step-viewer dist/
+          cp web/notices/windows/THIRD-PARTY-RUST.txt src-tauri/notices/
+      - name: The app's own solvers (cargo test)
+        run: cargo test --release --manifest-path src-tauri/chol/Cargo.toml
+      - name: Build the installer
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          npx -y @tauri-apps/cli@2.13.0 build --bundles nsis -c "{\"version\":\"$v\"}"
+          mkdir -p out
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe out/
+          ls -l out
+      - name: Install it (silently, for this user)
+        run: |
+          ./out/*-setup.exe //S
+          for i in $(seq 1 60); do test -f "$LOCALAPPDATA/MobiusCAD/mobiuscad.exe" && break; sleep 2; done
+          ls -l "$LOCALAPPDATA/MobiusCAD"
+      - name: Self-test
+        run: |
+          timeout 900 "$LOCALAPPDATA/MobiusCAD/mobiuscad.exe" --self-test "$RUNNER_TEMP/self-test.json" src/worker/warmup.step || true
+          node scripts/self-test-check.mjs "$RUNNER_TEMP/self-test.json" "ST-9"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: out/*-setup.exe
+          retention-days: 7
+
+  # macOS 12+, one app for Apple silicon and Intel (universal), signed ad hoc (not by a developer ID).
+  macos:
+    needs: web
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: web
+      - name: Put the web app and notices in place
+        run: |
+          mkdir -p dist src-tauri/notices
+          cp -r web/dist/step-viewer dist/
+          cp web/notices/macos/THIRD-PARTY-RUST.txt src-tauri/notices/
+      - name: The app's own solvers (cargo test)
+        run: cargo test --release --manifest-path src-tauri/chol/Cargo.toml
+      - name: Build the disk image
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          npx -y @tauri-apps/cli@2.13.0 build --target universal-apple-darwin --bundles dmg -c "{\"version\":\"$v\"}"
+          mkdir -p out
+          cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg out/
+          ls -l out
+      - name: Install it from the disk image
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/mc out/*.dmg
+          mkdir -p "$HOME/Applications"
+          ditto /tmp/mc/MobiusCAD.app "$HOME/Applications/MobiusCAD.app"
+          hdiutil detach /tmp/mc
+          ls -la "$HOME/Applications/MobiusCAD.app/Contents/MacOS"
+          exe="$(find "$HOME/Applications/MobiusCAD.app/Contents/MacOS" -maxdepth 1 -type f -perm -u+x | head -1)"
+          test -n "$exe"
+          echo "MC_EXE=$exe" >> "$GITHUB_ENV"
+          lipo -archs "$exe"
+          codesign -dv "$HOME/Applications/MobiusCAD.app" 2>&1 | head -5
+      - name: Self-test (Apple silicon)
+        run: |
+          perl -e 'alarm 900; exec @ARGV' "$MC_EXE" --self-test "$RUNNER_TEMP/self-test.json" "$PWD/src/worker/warmup.step" || true
+          node scripts/self-test-check.mjs "$RUNNER_TEMP/self-test.json" "ST-9"
+      - name: Self-test (Intel, under Rosetta)
+        continue-on-error: true
+        run: |
+          perl -e 'alarm 900; exec @ARGV' arch -x86_64 "$MC_EXE" --self-test "$RUNNER_TEMP/self-test-x64.json" "$PWD/src/worker/warmup.step" || true
+          node scripts/self-test-check.mjs "$RUNNER_TEMP/self-test-x64.json" "ST-4,ST-9"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos
+          path: out/*.dmg
           retention-days: 7
