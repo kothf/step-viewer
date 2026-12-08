@@ -103,6 +103,14 @@ export function mechFits(ga: Geo, gb: Geo): MateType[] {
 }
 
 /** A cylinder (or a cam reference) as the cam, and a point, a roller, a straight edge or a flat face as the follower. */
+/** E-MMT-CAMOFF: a point follower lies beyond the cam's height (the other ways a cam mate fails are ordinary conflicts). */
+export function camOff(ga: Geo, gb: Geo): boolean {
+  const pair = camOf(ga, gb);
+  if (!pair || pair[1].k !== "point") return false;
+  const q = camQuery(pair[0]), h = q.at(pair[1].p).h, tol = 1e-6 * Math.max(1, Math.abs(q.cam.h1 - q.cam.h0) || 1);
+  return h < q.cam.h0 - tol || h > q.cam.h1 + tol;
+}
+
 export const camOf = (ga: Geo, gb: Geo): [Geo, Geo] | null => {
   const cam = (g: Geo) => g.k === "cam" || (g.k === "axis" && g.r > 0 && !g.c);
   const follower = (g: Geo) => g.k === "point" || g.k === "axis" || g.k === "plane";

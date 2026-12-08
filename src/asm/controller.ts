@@ -27,7 +27,7 @@ import { activate as activatePartConfig } from "../model/configs";
 import { refreshExprs } from "../model/params";
 import { ctxEdgeRefs, ctxRefs, findCtxEdge, moveEdgeGeo, syncCtx, type CtxComp, type CtxEdgeSeen, type PartContext } from "../model/context";
 import { partRefs, refKind, edgeRef, vertexRef, originOf, pathGeo, pathRefOf, ORIGIN_REFS, type OriginRef } from "./refGeo";
-import { dirOf, mateDefaults, mechFits, typesFor, placeGeo, solve, type Geo, type SolveResult } from "./solver";
+import { camOff, dirOf, mateDefaults, mechFits, typesFor, placeGeo, solve, type Geo, type SolveResult } from "./solver";
 import { pathNearestWorld } from "./pathCurve";
 import { camLoop, camRefOf, camGeoOf } from "./camProfile";
 import { folderPath, hashBytes, planLinks, type LinkFile } from "./links";
@@ -2214,7 +2214,7 @@ export class AsmController {
       if (r3.ok) { m.type = "parallel"; m.align = undefined; r = r3; }
     }
     if (r.ok) this.previewTfs(r.tfs);
-    else { this.previewTfs(this.shownTf); m.problem = r.bad.includes(mate.id) || r.missing.includes(mate.id) ? t(mate.type === "cam" ? CAM_OFF : MATE_FAILS) : t("The assembly mates cannot all be solved."); }
+    else { this.previewTfs(this.shownTf); m.problem = r.bad.includes(mate.id) || r.missing.includes(mate.id) ? t(this.camOffNow(mate) ? CAM_OFF : MATE_FAILS) : t("The assembly mates cannot all be solved."); }
     this.renderPanel();
   }
 
@@ -2226,7 +2226,7 @@ export class AsmController {
     const mate = this.draftMate();
     if (!mate) { toast(t("Pick two faces on different components, and a mate type that fits them."), true); return; }
     const r = this.solveMate(this.withoutEdited(), mate);
-    if (!r.ok) { m.problem = t(mate.type === "cam" ? CAM_OFF : MATE_FAILS); this.renderPanel(); toast(m.problem, true); return; }
+    if (!r.ok) { m.problem = t(this.camOffNow(mate) ? CAM_OFF : MATE_FAILS); this.renderPanel(); toast(m.problem, true); return; }
     untoast([t(MATE_FAILS), t(CAM_OFF), t("This mate cannot be solved with the others: the assembly would be over-defined.")]);
     const edit = m.edit;
     // Autokey (FR-FT-122): only the value of a distance or angle mate changed while a motion study is open and
@@ -4656,6 +4656,13 @@ export class AsmController {
   }
 
   /** The cam mate's fields: which side a flat follower rides on (FR-MMT-005). */
+  /** The cam mate fails because its point follower is above or below the cam (not because of other mates). */
+  private camOffNow(mate: Mate): boolean {
+    if (mate.type !== "cam") return false;
+    const ga = this.worldGeo(mate.a), gb = this.worldGeo(mate.b);
+    return !!ga && !!gb && camOff(ga, gb);
+  }
+
   private camFields(m: MateDraft, ga?: Geo | null, gb?: Geo | null): string {
     const flat = ga?.k === "plane" || gb?.k === "plane";
     return (flat ? `<label class="pm-field pm-check"><input type="checkbox" data-a="flip"${m.flip ? " checked" : ""} /> ${esc(t("Follower on the other side"))}</label>` : "")

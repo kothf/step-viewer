@@ -1,7 +1,7 @@
 // Cam follower and profile centre mates of FRS-mechanisms MM2 (AT-MM2-1…5).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { solve, mateDefaults, placeGeo, type Geo } from "../../src/asm/solver";
+import { camOff, solve, mateDefaults, placeGeo, type Geo } from "../../src/asm/solver";
 import { IDENTITY, applyPoint, applyDir, translation, rotation, compose } from "../../src/asm/math";
 import { camFromLoop, planeAxes, type CamProfile } from "../../src/asm/camProfile";
 import type { AsmDoc, Mate, Tf } from "../../src/asm/types";
@@ -127,4 +127,12 @@ test("AT-MM2-5: profile centre of rectangles, then of circle edges", () => {
   assert.ok(r3.ok);
   const c3 = applyPoint(r3.tfs.k, [0, 0, 0]);
   assert.ok(Math.hypot(c3[0] + 20, c3[1] - 8, c3[2]) < 1e-3, String(c3));
+});
+
+test("camOff names only a point follower beyond the cam's height", () => {
+  const high: Geo = { k: "point", p: [40, 0, 20], r: 0 }, level: Geo = { k: "point", p: [40, 0, 0], r: 0 };
+  const roller: Geo = { k: "axis", p: [48, 0, 50], d: [0, 0, 1], r: 8 };
+  assert.equal(camOff(discGeo, high), true);
+  assert.equal(camOff(discGeo, level), false);
+  assert.equal(camOff(discGeo, roller), false);
 });
