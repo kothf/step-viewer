@@ -84,4 +84,49 @@ if (dwg && dxfName) {
 check("DW-3", !!dxfName && (cmp.skipped ? true : cmp.status === 0 && cmp.note && cmp.russianTitle),
   cmp.skipped ? `the DXF 2000 of the sheet is saved beside the DWG (comparison skipped: ${cmp.skipped})` : "an independent reader reads the DWG with no error; its entities, layers, colours and line types equal the DXF 2000 export's; the Russian note and title block read back",
   { prims, cmp });
+
+// DW-4 (DW2, FR-DWG-012): a second sheet with a Russian name, then DWG (all sheets) from the first sheet: one file,
+// a layout per sheet under the sheets' names, the first sheet's entities in its layout and in model space.
+await pg.click('#drw .drw-addsheet');
+await pg.waitForTimeout(600);
+await pg.click('#drw [data-ptab="props"]').catch(() => {});
+const nameBox = await pg.$('#drw .drw-props input[data-s="name"]');
+if (nameBox) { await nameBox.fill("Развёртка"); await nameBox.press("Enter"); await pg.waitForTimeout(400); }
+await pg.click('#drw .drw-tablist [data-sheet="0"]');
+await pg.waitForTimeout(600);
+const tabs = await pg.$$eval('#drw .drw-tablist [role=tab]', els => els.map(e => e.textContent.trim()));
+await pg.click('#drw [data-a="export"]');
+await pg.waitForTimeout(200);
+const items2 = await pg.$$eval('#drw .drw-menu:not([hidden]) [data-x]', els => els.map(e => ({ x: e.dataset.x, text: e.textContent.trim() })));
+const img4 = await snap(pg, "export-menu-all");
+const before = new Set(Object.keys(files));
+await pg.click('#drw .drw-menu:not([hidden]) [data-x="dwgall"]');
+await pg.waitForFunction(() => [...document.querySelectorAll(".toast")].filter(e => /\.dwg/.test(e.textContent)).length > 0, null, { timeout: 30000 }).catch(() => {});
+await pg.waitForTimeout(800);
+const allName = Object.keys(files).find(n => n.endsWith(".dwg") && !before.has(n));
+const all = allName ? files[allName] : null;
+let lay = { skipped: "set DWGTOOLS to read the layouts back" };
+if (all) {
+  writeFileSync(`${dir}/all.dwg`, all);
+  const tools = process.env.DWGTOOLS;
+  if (tools && existsSync(`${tools}/dwg2dxf`)) {
+    spawnSync(`${tools}/dwg2dxf`, ["-y", "-o", `${dir}/all.back.dxf`, `${dir}/all.dwg`], { encoding: "utf8" });
+    const py = `import ezdxf,re,json,sys
+from ezdxf import recover
+p=sys.argv[1]
+try: d=ezdxf.readfile(p)
+except Exception: d=recover.readfile(p)[0]
+dec=lambda s: re.sub(r"\\\\U\\+([0-9A-Fa-f]{4})", lambda m: chr(int(m.group(1),16)), s)
+ls=sorted((l for l in d.layouts if l.name!="Model"), key=lambda l: l.dxf.taborder)
+print(json.dumps({"names":[dec(l.name) for l in ls],"counts":[len(list(l)) for l in ls],"model":len(list(d.modelspace())),"audit":len(d.audit().errors)}))`;
+    const r = spawnSync("python3", ["-I", "-c", py, `${dir}/all.back.dxf`], { encoding: "utf8" });
+    try { lay = JSON.parse(r.stdout); } catch { lay = { error: (r.stdout + r.stderr).slice(0, 400) }; }
+  }
+}
+const allItem = items2.find(i => i.x === "dwgall");
+check("DW-4", !!all && Buffer.from(all.subarray(0, 6)).toString() === "AC1015" && allName !== dwgName && !!allItem && /^DWG \(.*лист.*\)$/.test(allItem.text) && allItem.text !== dwgItem?.text
+  && items2.findIndex(i => i.x === "dwgall") === items2.findIndex(i => i.x === "dwg") + 1 && tabs.length === 2 && tabs[1] === "Развёртка"
+  && (lay.skipped ? true : lay.names?.length === 2 && lay.names[0] === tabs[0] && lay.names[1] === "Развёртка" && lay.counts[0] > 20 && lay.counts[0] === lay.model && lay.counts[1] > 0 && lay.audit === 0),
+  lay.skipped ? `DWG (all sheets) saves one file for both sheets (layouts not read back: ${lay.skipped})` : "DWG (all sheets) saves one file: a layout per sheet under the sheets' names (the Russian one too), the first sheet's entities in its layout and in model space, the second sheet's frame in its own",
+  { tabs, allName, bytes: all?.length, item: allItem, lay }, img4);
 await finish(browser, pg);

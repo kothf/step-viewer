@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.905.0] - 2026-12-08
+
+### Added
+
+- Drawings: Export ▸ DWG (all sheets) writes every sheet into one DWG file, each as a layout tab named as the sheet (names in any language are kept; a sheet called "Model" becomes "Model (2)", since that name belongs to the model tab). The model tab holds the sheet you are on, so a program that shows only the model still shows a sheet. Dimensions are still lines and text, not dimension objects.
+- Sheet metal: Flat pattern DWG on the Sheet Metal tab, and Export DWG beside Export DXF in the Flat-Pattern panel, save the flat pattern with its outline and bend lines on the same layers as the DXF.
+- Section: the Cut profile row has a DWG button beside DXF and SVG; it saves the cut curves as a 2D DWG drawing in millimetres.
+
 ## [1.904.0] - 2026-12-08
 
 ### Fixed
@@ -6340,7 +6348,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.904.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.905.0...HEAD
+[1.905.0]: https://github.com/kothf/step-viewer/compare/v1.904.0...v1.905.0
 [1.904.0]: https://github.com/kothf/step-viewer/compare/v1.903.0...v1.904.0
 [1.903.0]: https://github.com/kothf/step-viewer/compare/v1.902.0...v1.903.0
 [1.902.0]: https://github.com/kothf/step-viewer/compare/v1.901.0...v1.902.0
