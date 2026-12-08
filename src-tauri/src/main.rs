@@ -13,20 +13,34 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Manager, State, WebviewWindow, Wry};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, Wry};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 mod flowjob;
 mod import;
 mod serve;
 
-/// Files named on the command line at start, until the page takes them.
-struct Launch(Mutex<Vec<String>>);
+/// Files named on the command line at start (or opened from Finder before the page was up), until the page
+/// takes them; `ready` once it has asked, so later files go straight to it.
+struct Launch(Mutex<Vec<String>>, AtomicBool);
+
+/// `--self-test <out.json>`: the page checks itself (src/selfTest.ts), writes the answers there and the app ends.
+struct SelfTest {
+    out: Option<PathBuf>,
+    start: std::time::Instant,
+}
+
+fn self_test_arg(args: &[String]) -> Option<PathBuf> {
+    args.iter().position(|a| a == "--self-test").and_then(|i| args.get(i + 1)).map(PathBuf::from)
+}
 
 fn files_in(args: &[String], cwd: &Path) -> Vec<String> {
+    let skip = args.iter().position(|a| a == "--self-test").map(|i| i + 1);
     args.iter()
+        .enumerate()
         .skip(1)
-        .filter(|a| !a.starts_with('-'))
+        .filter(|(i, a)| Some(*i) != skip && !a.starts_with('-'))
+        .map(|(_, a)| a)
         .map(|a| {
             let a = a.strip_prefix("file://").unwrap_or(a);
             let p = PathBuf::from(a);
@@ -83,6 +97,29 @@ struct ItemSpec {
     on: Option<bool>,
 }
 
+/// A shortcut as the page writes it ("Ctrl+S") for the menu: ⌘ on macOS, Ctrl elsewhere.
+fn accel(k: &str) -> String {
+    k.split('+').map(|p| if p == "Ctrl" { "CmdOrCtrl" } else { p }).collect::<Vec<_>>().join("+")
+}
+
+/// Items the system makes itself (macOS: the application menu's Services/Hide…, and the text commands, so ⌘C and
+/// ⌘V reach text fields). Elsewhere none: the page's own items stay.
+fn system_item(app: &AppHandle, id: &str) -> Option<tauri::Result<PredefinedMenuItem<Wry>>> {
+    if !cfg!(target_os = "macos") { return None; }
+    Some(match id {
+        "p:services" => PredefinedMenuItem::services(app, None),
+        "p:hide" => PredefinedMenuItem::hide(app, None),
+        "p:hideothers" => PredefinedMenuItem::hide_others(app, None),
+        "p:showall" => PredefinedMenuItem::show_all(app, None),
+        "p:minimize" => PredefinedMenuItem::minimize(app, None),
+        "x:cut" => PredefinedMenuItem::cut(app, None),
+        "x:copy" => PredefinedMenuItem::copy(app, None),
+        "x:paste" => PredefinedMenuItem::paste(app, None),
+        "x:selectall" => PredefinedMenuItem::select_all(app, None),
+        _ => return None,
+    })
+}
+
 #[tauri::command]
 fn set_menu(app: AppHandle, window: WebviewWindow, items: State<MenuItems>, menus: Vec<MenuSpec>) -> Result<(), String> {
     let mut by_id = HashMap::new();
@@ -93,7 +130,14 @@ fn set_menu(app: AppHandle, window: WebviewWindow, items: State<MenuItems>, menu
             match it.id {
                 None => sub.append(&PredefinedMenuItem::separator(&app).map_err(err)?).map_err(err)?,
                 Some(id) => {
-                    let item = MenuItem::with_id(&app, id.clone(), it.label.unwrap_or_default(), it.on.unwrap_or(true), it.key.as_deref())
+                    if let Some(p) = system_item(&app, &id) {
+                        sub.append(&p.map_err(err)?).map_err(err)?;
+                        continue;
+                    }
+                    // system items the page asks for on macOS only
+                    if id.starts_with("p:") { continue; }
+                    let key = it.key.as_deref().map(accel);
+                    let item = MenuItem::with_id(&app, id.clone(), it.label.unwrap_or_default(), it.on.unwrap_or(true), key.as_deref())
                         .map_err(err)?;
                     sub.append(&item).map_err(err)?;
                     by_id.insert(id, item);
@@ -102,7 +146,12 @@ fn set_menu(app: AppHandle, window: WebviewWindow, items: State<MenuItems>, menu
         }
         bar.append(&sub).map_err(err)?;
     }
-    window.set_menu(bar).map_err(err)?;
+    // macOS has one menu bar for the app (no window menus); elsewhere the bar is the window's
+    if cfg!(target_os = "macos") {
+        app.set_menu(bar).map_err(err)?;
+    } else {
+        window.set_menu(bar).map_err(err)?;
+    }
     *items.0.lock().unwrap() = by_id;
     Ok(())
 }
@@ -129,7 +178,32 @@ fn open_url(url: String) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")) {
         return Err("not a web address".into());
     }
-    std::process::Command::new("xdg-open").arg(&url).spawn().map(|_| ()).map_err(err)
+    browse(&url).map_err(err)
+}
+
+/// A web address in the system's browser.
+fn browse(url: &str) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    let mut c = {
+        use std::os::windows::process::CommandExt;
+        let mut c = std::process::Command::new("rundll32");
+        // no console window flashing up
+        c.arg("url.dll,FileProtocolHandler").arg(url).creation_flags(0x0800_0000);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut c = {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut c = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    c.spawn().map(|_| ())
 }
 
 /// The app's own storage folder (what a browser's private file system is to the page), made when missing.
@@ -142,7 +216,49 @@ fn app_dir(app: tauri::AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 fn launch_files(launch: State<Launch>) -> Vec<String> {
+    launch.1.store(true, Ordering::SeqCst);
     std::mem::take(&mut *launch.0.lock().unwrap())
+}
+
+/// Files opened from outside after start: straight to the page once it has asked, else kept for it.
+fn open_files(app: &AppHandle, files: Vec<String>) {
+    if files.is_empty() { return; }
+    let launch = app.state::<Launch>();
+    if !launch.1.load(Ordering::SeqCst) {
+        launch.0.lock().unwrap().extend(files);
+        return;
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        let js = serde_json::to_string(&files).unwrap_or_else(|_| "[]".into());
+        let _ = w.eval(&format!("window.__mcDesktopOpen && window.__mcDesktopOpen({js})"));
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SelfTestInfo {
+    /// ms from the start of the program to the page asking
+    ms: f64,
+    os: &'static str,
+    arch: &'static str,
+}
+
+/// The self-test's settings when the app was started with `--self-test`, else null.
+#[tauri::command]
+fn self_test(st: State<SelfTest>) -> Option<SelfTestInfo> {
+    st.out.as_ref()?;
+    Some(SelfTestInfo { ms: st.start.elapsed().as_secs_f64() * 1000.0, os: std::env::consts::OS, arch: std::env::consts::ARCH })
+}
+
+/// The page's answers: written to the self-test's file, then the app ends.
+#[tauri::command]
+fn self_test_done(app: AppHandle, st: State<SelfTest>, may: State<MayClose>, json: String) -> Result<(), String> {
+    let out = st.out.as_ref().ok_or("no self-test")?;
+    std::fs::write(out, json).map_err(err)?;
+    may.0.store(true, Ordering::SeqCst);
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -252,25 +368,35 @@ async fn stat(path: String) -> Stat {
 fn main() {
     // SharedArrayBuffer is behind a JavaScriptCore option in WebKitGTK; the web process inherits it.
     // With the page cross-origin isolated (serve.rs) the analyses and the kernel pool use every core.
+    // (WebView2 and WKWebView give it to an isolated page as they are.)
+    #[cfg(target_os = "linux")]
     std::env::set_var("JSC_useSharedArrayBuffer", "1");
+    let start = std::time::Instant::now();
     let cwd = std::env::current_dir().unwrap_or_default();
     let args: Vec<String> = std::env::args().collect();
-    tauri::Builder::default()
+    let test_out = self_test_arg(&args);
+    if let Some(out) = test_out.clone() {
+        // a self-test that never finishes still ends, saying so
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(600));
+            let _ = std::fs::write(&out, "{\"error\":\"timeout: the page did not finish its checks in 600 s\"}");
+            std::process::exit(3);
+        });
+    }
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             // a second launch (double-click on another file): its files open in this window
             let files = files_in(&argv, Path::new(&cwd));
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
-                if !files.is_empty() {
-                    let js = serde_json::to_string(&files).unwrap_or_else(|_| "[]".into());
-                    let _ = w.eval(&format!("window.__mcDesktopOpen && window.__mcDesktopOpen({js})"));
-                }
             }
+            open_files(app, files);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
-        .manage(Launch(Mutex::new(files_in(&args, &cwd))))
+        .manage(Launch(Mutex::new(files_in(&args, &cwd)), AtomicBool::new(false)))
+        .manage(SelfTest { out: test_out, start })
         .manage(MenuItems(Mutex::new(HashMap::new())))
         .manage(MayClose(AtomicBool::new(false)))
         .on_menu_event(|app, ev| {
@@ -313,15 +439,19 @@ fn main() {
             let home = format!("http://127.0.0.1:{port}/");
             let url: tauri::Url = home.parse().expect("app url");
             let own = url.clone();
-            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
-                .title("MöbiusCAD")
+            let b = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url));
+            // WebView2 loses the page's own drag and drop (feature tree, view palette, toolbox) while the
+            // shell takes drops; Chromium hands a page dropped files by itself, so Windows leaves drops to it
+            #[cfg(target_os = "windows")]
+            let b = b.disable_drag_drop_handler();
+            b.title("MöbiusCAD")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(800.0, 560.0)
                 // the window shows only the app: any other address opens in the system browser
                 .on_navigation(move |u| {
                     if u.origin() == own.origin() { return true; }
                     if matches!(u.scheme(), "http" | "https" | "mailto") {
-                        let _ = std::process::Command::new("xdg-open").arg(u.as_str()).spawn();
+                        let _ = browse(u.as_str());
                     }
                     false
                 })
@@ -330,8 +460,25 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             launch_files, pick_open, pick_save, pick_folder, read_file, write_file, list_dir, make_dir, remove, stat,
-            set_menu, menu_state, quit, open_url, app_dir
+            set_menu, menu_state, quit, open_url, app_dir, self_test, self_test_done
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running MöbiusCAD");
+        .build(tauri::generate_context!())
+        .expect("error while starting MöbiusCAD");
+    app.run(|app, ev| match ev {
+        // macOS: files from Finder (double-click, Open With, dropped on the Dock icon), also the one that started the app
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            let files = urls.iter().filter_map(|u| u.to_file_path().ok()).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned()).collect();
+            open_files(app, files);
+        }
+        // ⌘Q or Quit in the Dock (macOS): ask about unsaved documents first, as closing the window does
+        RunEvent::ExitRequested { code: None, api, .. } => {
+            if app.state::<MayClose>().0.load(Ordering::SeqCst) { return; }
+            if let Some(w) = app.get_webview_window("main") {
+                api.prevent_exit();
+                let _ = w.eval("window.__mcDesktopClose ? window.__mcDesktopClose() : window.__TAURI_INTERNALS__.invoke('quit')");
+            }
+        }
+        _ => {}
+    });
 }

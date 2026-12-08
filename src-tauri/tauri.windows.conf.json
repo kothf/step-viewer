@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MobiusCAD",
+  "bundle": {
+    "targets": ["nsis"],
+    "resources": {
+      "notices/THIRD-PARTY-RUST.txt": "notices/THIRD-PARTY-RUST.txt"
+    },
+    "icon": ["icons/icon.ico", "icons/128x128.png", "icons/icon.png"],
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "languages": ["English", "Russian"]
+      }
+    }
+  }
+}

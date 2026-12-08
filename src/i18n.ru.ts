@@ -4876,6 +4876,8 @@ export const RU: Record<string, string> = {
   "Close every document; an installed app window closes too": "Закрыть все документы; окно установленного приложения тоже закроется",
   "Documents": "Документы",
   "Exit": "Выход",
+  "Quit MöbiusCAD": "Завершить MöbiusCAD",
+  "Window": "Окно",
   "Export…": "Экспорт…",
   "File: new, open, save, Pack and Go, export, print, recent documents": "Файл: создать, открыть, сохранить, упаковать, экспорт, печать, последние документы",
   "Nothing to print yet.": "Пока нечего печатать.",

@@ -30,6 +30,9 @@ const NEWS = "https://github.com/kothf/step-viewer/blob/main/CHANGELOG.md";
 /** File shortcuts the shell may own (none is a text-editing key). */
 const SHELL_KEYS = new Set(["Ctrl+O", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+Alt+S", "Ctrl+P", "Ctrl+Alt+N", "Ctrl+Alt+W", "Ctrl+,"]);
 
+/** macOS: the application menu holds About, Settings and Quit, and a Window menu Minimize (FR-DWM-016). */
+const MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform || navigator.userAgent);
+
 const VIEWS: [string, string][] = [["Front", "1"], ["Back", "2"], ["Left", "3"], ["Right", "4"], ["Top", "5"], ["Bottom", "6"], ["Isometric", "7"], ["Normal to", "8"]];
 
 async function spec(h: MenuHost): Promise<Spec[]> {
@@ -38,16 +41,22 @@ async function spec(h: MenuHost): Promise<Spec[]> {
   }));
   const rec = await h.recent();
   if (rec.length) file.push({}, ...rec.map((n, i) => ({ id: `f:recent:${i}`, label: `${i + 1}  ${n}` })), { id: "f:recent-clear", label: t("Clear recent documents") });
-  file.push({}, { id: "f:exit", label: t("Exit"), key: "Ctrl+Q" });
+  if (!MAC) file.push({}, { id: "f:exit", label: t("Exit"), key: "Ctrl+Q" });
   // drop doubled and edge separators (hidden items leave them)
   const tidy = (xs: Item[]) => xs.filter((x, i) => x.id || (i > 0 && i < xs.length - 1 && xs[i - 1].id));
-  return [
+  const app: Spec[] = MAC ? [{ label: "MöbiusCAD", items: [
+    { id: "h:about", label: t("About MöbiusCAD") }, {}, { id: "f:settings", label: t("Settings…"), key: "Ctrl+," }, {},
+    { id: "p:services" }, {}, { id: "p:hide" }, { id: "p:hideothers" }, { id: "p:showall" }, {},
+    { id: "f:exit", label: t("Quit MöbiusCAD"), key: "Ctrl+Q" },
+  ] }] : [];
+  const specs: Spec[] = [
+    ...app,
     { label: t("File"), items: tidy(file) },
     { label: tAs("Edit", "Edit menu"), items: [
       { id: "k:Ctrl+Z", label: t("Undo") }, { id: "k:Ctrl+Y", label: t("Redo") }, {},
       { id: "x:cut", label: tAs("Cut", "Cut to clipboard") }, { id: "x:copy", label: t("Copy") }, { id: "x:paste", label: t("Paste") },
-      { id: "x:selectall", label: t("Select all") }, {},
-      { id: "f:settings", label: t("Settings…"), key: "Ctrl+," },
+      { id: "x:selectall", label: t("Select all") },
+      ...(MAC ? [] : [{}, { id: "f:settings", label: t("Settings…"), key: "Ctrl+," }]),
     ] },
     { label: t("View"), items: [
       { id: "c:#views [data-view=fit]", label: t("Zoom to fit") }, {},
@@ -59,10 +68,12 @@ async function spec(h: MenuHost): Promise<Spec[]> {
     ] },
     { label: t("Help"), items: [
       { id: "c:#help-btn", label: t("Help"), key: "F1" }, {},
-      { id: "u:" + NEWS, label: t("What's new") }, { id: "u:" + SITE, label: t("MöbiusCAD website") }, {},
-      { id: "h:about", label: t("About MöbiusCAD") },
+      { id: "u:" + NEWS, label: t("What's new") }, { id: "u:" + SITE, label: t("MöbiusCAD website") },
+      ...(MAC ? [] : [{}, { id: "h:about", label: t("About MöbiusCAD") }]),
     ] },
   ];
+  if (MAC) specs.splice(specs.length - 1, 0, { label: t("Window"), items: [{ id: "p:minimize" }] });
+  return specs;
 }
 
 /** Keys as a keydown on the focused element (or the page), as if pressed. */
