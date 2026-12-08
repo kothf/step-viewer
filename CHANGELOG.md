@@ -5,13 +5,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.895.0] - 2026-12-08
+## [1.897.0] - 2026-12-08
 
 ### Added
 
 - Dynamic motion studies (FRS-mechanisms DY2): Contact items. Components in a contact set can no longer pass into each other: they hit, bounce with the set's restitution and rub with its static and kinetic friction. A set takes all components or the ones ticked; mated pairs and pairs of fixed components are left out, and the panel says how many pairs it checks. Material pairs (steel, aluminium, copper, oiled steel, PTFE, rubber) fill typical values; typed values are kept as typed.
 - Limit distance and limit angle mates are stops in a dynamic study: free inside their range, the component stops at the end and bounces with Limit stops bounce (0 = stops dead).
 - Results: the contact force of each set against time (plot and CSV), the touching points drawn on the model at the playhead, and a line with the number of impacts and the deepest overlap.
+
+## [1.896.0] - 2026-12-08
+
+### Added
+
+- Friction on Contact connections: a Friction μ field in the Connections row (0.2 for a new contact, with the usual values beside it; 0 = no friction). Where the faces press, friction holds them until the side load passes μ times the pressure, then they slip. The row says how much of the touching area is stuck and how much slips.
+- Contact state plot in the legend: apart, stuck, slipping and not in contact, each in its own colour.
+- When friction cannot hold the parts and nothing else does, the study says so and what to do (add a support, raise the friction or make the connection Bonded).
+- Verification manual: three friction cases against CalculiX (all slipping, partly stuck, mostly stuck), within 1.7 %.
+
+### Fixed
+
+- A part pressed on a part that bends under the side load no longer stops the solve: slip now spreads from the most loaded places step by step.
+
+## [1.895.0] - 2026-12-08
+
+### Added
+
+- Macros for assemblies: with an assembly open, `mc.asm` lists and changes it, and `mc.newAsm(name)` makes a new one. A macro can make parts inside the assembly (`asm.newPart`), insert components at a place and turn, move, fix, suppress and remove them, add coincident, parallel, perpendicular, tangent, concentric, distance, angle and lock mates between faces (`comp.ref(face)`), make linear and circular component patterns, and read the bill of materials. The whole run is one undo step; the mates are solved when the assembly rebuilds.
+- A new example in the Macros window, Pin joint assembly: a plate with three holes, a pin mated into the first and a row of three pins.
+- Macros make drawings: `mc.drawing()` opens a new drawing of the part or assembly the macro left on screen, with the front, top and side views lined up on the sheet, and `exportPdf("name")` / `exportDxf("name")` save it once the views are made. Options set the sheet size (A4 to A0, ANSI A to E), the format (ISO, ANSI, GOST), first or third angle projection, an empty sheet (`views: "none"`) and the title block's title, number, material and author. One drawing per run.
+- A new example in the Macros window, Plate with a drawing: a plate with four holes, its drawing on A3, saved as PDF and DXF.
+
+### Changed
+
+- A macro that stops or fails now says whether the part or the assembly is unchanged.
+
+### Fixed
+
+- A vault name typed on the Vault tab just as the tab was shown is no longer wiped, so New vault no longer asks for a name that was typed.
 
 ## [1.894.0] - 2026-12-08
 
@@ -6244,7 +6274,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.895.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.897.0...HEAD
+[1.897.0]: https://github.com/kothf/step-viewer/compare/v1.896.0...v1.897.0
+[1.896.0]: https://github.com/kothf/step-viewer/compare/v1.895.0...v1.896.0
 [1.895.0]: https://github.com/kothf/step-viewer/compare/v1.894.0...v1.895.0
 [1.894.0]: https://github.com/kothf/step-viewer/compare/v1.893.0...v1.894.0
 [1.893.0]: https://github.com/kothf/step-viewer/compare/v1.892.0...v1.893.0

@@ -88,6 +88,49 @@ log("Volume, mm³:", (await p.build()).volume);
 `,
   },
   {
+    id: "pinjoint", name: "Pin joint assembly", code: `// A new assembly: a plate with three holes, a pin mated into the first, then a row of three pins.
+const a = mc.newAsm("Pin joint");
+const plate = a.newPart("Plate");
+let s = plate.sketch("XY");
+const sides = s.rect(0, 0, 100, 60);
+const base = plate.extrude(s, 20);
+const hs = plate.sketch(base.face("top"));
+const hole = hs.circle(-30, 0, 4);
+hs.circle(0, 0, 4);
+hs.circle(30, 0, 4);
+const cut = plate.cut(hs);
+
+const pin = a.newPart("Pin");
+s = pin.sketch("XY");
+const rim = s.circle(0, 0, 4);
+const body = pin.extrude(s, 30);
+
+const P = a.insert(plate);
+const Q = a.insert(pin, { at: [200, 0, 0] });
+a.mate("concentric", P.ref(cut.face(hole)), Q.ref(body.face(rim)));
+a.mate("coincident", P.ref(base.face("top")), Q.ref(body.face("bottom")));
+// Along the plate's right side face (its normal is +X).
+a.pattern(Q, { dir: P.ref(base.face(sides[1])), count: 3, spacing: 30 });
+log("Bill of materials:", a.bom());
+`,
+  },
+  {
+    id: "drawing", name: "Plate with a drawing", code: `// A new plate with four holes, then its drawing: front, top and side on an A3 sheet, saved as PDF and DXF.
+const p = mc.newPart("Plate 100x60");
+const s = p.sketch("XY");
+s.rect(0, 0, 100, 60);
+const plate = p.extrude(s, 20);
+const holes = p.sketch(plate.face("top"));
+for (const [x, y] of [[40, 20], [-40, 20], [40, -20], [-40, -20]]) holes.circle(x, y, 4);
+p.cut(holes);
+
+mc.drawing({ size: "A3", title: "Plate", number: "PL-100", material: "Steel" })
+  .exportPdf("plate-100")
+  .exportDxf("plate-100");
+log("The drawing is made when the macro ends.");
+`,
+  },
+  {
     id: "table", name: "Size table", code: `// Builds the part at several widths and lists the volumes. The part keeps the last width.
 const p = mc.newPart("Size table");
 p.setVar("W", "40");

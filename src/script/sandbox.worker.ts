@@ -6,7 +6,7 @@ import type { BuildInfo } from "./api";
 import type { PartDoc } from "../model/types";
 
 export type ToSandbox =
-  | { type: "run"; code: string; doc: PartDoc | null; version: string; selection?: import("./api").Selection; params?: Record<string, number | string | boolean> }
+  | { type: "run"; code: string; doc: PartDoc | import("../asm/types").AsmDoc | null; version: string; selection?: import("./api").Selection; params?: Record<string, number | string | boolean> }
   | { type: "built"; id: number; info?: BuildInfo; error?: string };
 export type FromSandbox =
   | { type: "log"; kind: "log" | "warn" | "error"; text: string }
