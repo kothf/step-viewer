@@ -252,7 +252,7 @@ try {
   check(brand.title === "Cube 10x10.stp · MöbiusCAD" && brand.txt === "MöbiusCAD", `app is named MöbiusCAD (${brand.title} / ${brand.txt})`);
   check(brand.logo && brand.icons && brand.man === "MöbiusCAD" && brand.manIcons, "header logo, favicons and manifest icons load");
 
-  // --- command bar (FR-UI-010): the Evaluate tab holds every measuring tool on one row under a one-row header;
+  // --- Command bar (FR-UI-010): the Evaluate tab holds every measuring tool on one row under a one-row header;
   //     the right panel's pages are tabs at its top. Phones may scroll the command row sideways. ---
   for (const [w, h] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 720], [1024, 768], [390, 844]]) {
     await page.setViewportSize({ width: w, height: h });
@@ -1227,7 +1227,7 @@ try {
     const waitModel = () => pg.waitForFunction(() => window.__sv?.viewer.parts.length > 0 && document.querySelector("#loading").hidden, null, { timeout: 60000 });
     // Visible text and labels with English words left in Russian mode (file names, formats and units excepted).
     const untranslated = () => pg.evaluate(() => {
-      const OK = /^(MöbiusCAD|STEP|DXF|IGES|BREP|SLDPRT|SLDASM|CAD|Parasolid|sldprt|sldasm|Gerber|Excellon|PCB|PNG|SVG|CSV|JSON|PDF|STL|OBJ|MF|DXF|opencascade|glTF|GLB|HLR|AO|EN|RU|mm|cm|in|ft|mil|fps|PTH|NPTH|ANSI31|XY|YZ|XZ|Ctrl|Alt|Esc|Shift|Enter|Tab|Del|Backspace|macOS|OpenCASCADE|occt|import|js|WebAssembly|RS|X2|AP\d+|rep|B|size|vol|zip|F1|SMD|PMI|GD|T|ComponentPad|SMDPad|ViaPad|GND|ambient|occlusion|Delrin|ABS|PLA|PEEK|POM|PA6|Ti|Al|V|D\d+|J\d+)$/;
+      const OK = /^(MöbiusCAD|STEP|DXF|IGES|BREP|SLDPRT|SLDASM|CAD|X_T|sldprt|sldasm|Gerber|Excellon|PCB|PNG|SVG|CSV|JSON|PDF|STL|OBJ|MF|DXF|opencascade|glTF|GLB|HLR|AO|EN|RU|mm|cm|in|ft|mil|fps|PTH|NPTH|ANSI31|XY|YZ|XZ|Ctrl|Alt|Esc|Shift|Enter|Tab|Del|Backspace|macOS|OpenCASCADE|occt|import|js|WebAssembly|RS|X2|AP\d+|rep|B|size|vol|zip|F1|SMD|PMI|GD|T|ComponentPad|SMDPad|ViaPad|GND|ambient|occlusion|Delrin|ABS|PLA|PEEK|POM|PA6|Ti|Al|V|D\d+|J\d+)$/;
       const skip = e => !e || e.closest('[translate="no"], script, style, [hidden]') || getComputedStyle(e).display === "none";
       const bad = new Set();
       const test = (s, where) => { if (s.split(/[^A-Za-zö0-9]+/).map(w => w.replace(/^\d+/, "")).some(w => /[A-Za-z]{2,}/.test(w) && !OK.test(w))) bad.add(`${where}: ${s.trim().slice(0, 60)}`); };
@@ -1271,20 +1271,22 @@ try {
     const leftPcb = await untranslated();
     check(/Шаг|Зазор/.test(card[1]) && card[0] && !/[A-Za-z]{3}/.test(card[0]), `i18n: PCB result card and list in Russian (${JSON.stringify(card)})`);
     check(leftPcb.length === 0, `i18n: no English left in the PCB view${leftPcb.length ? ": " + leftPcb.slice(0, 6).join(" | ") : ""}`);
-    // Help: tabs in Russian, with the shortcuts table.
+    // Help (1.878): topic tree in Russian, the shortcuts page, search across all topics.
     await pg.click("#help-btn");
-    const help = await pg.evaluate(() => ({ title: document.querySelector("#help-title").textContent, tabs: [...document.querySelectorAll("#help .help-tabs [role=tab]")].map(b => b.textContent), kbd: document.querySelectorAll("#help kbd").length }));
-    await pg.click("#help [data-tab=keys]");
-    const keysShown = await pg.evaluate(() => !document.querySelector("#hp-keys").hidden && document.querySelector("#hp-keys").textContent.includes("Ctrl+["));
+    await pg.waitForSelector("#help #help-q", { timeout: 10000 });
+    const help = await pg.evaluate(() => ({ title: document.querySelector("#help-title").textContent, groups: [...document.querySelectorAll("#help .hp-nav .hp-g > :first-child")].map(b => b.textContent.trim()) }));
+    await pg.click('#help a[data-topic="keys"]');
+    const keysShown = await pg.evaluate(() => ({ ok: !!document.querySelector("#hp-keys")?.textContent.includes("Ctrl+["), kbd: document.querySelectorAll("#hp-keys kbd").length }));
     const leftHelp = await untranslated();
-    // Help search (app UX list ST4): a word finds lines across the tabs; a result opens its tab.
+    // Help search (app UX list ST4): a word finds topics in every group; a result opens its topic.
     await pg.fill("#help-q", "Ctrl");
-    const hs = await pg.evaluate(() => ({ n: document.querySelectorAll("#help-found [data-go]").length, tabsHidden: document.querySelector("#help .help-tabs").hidden, said: document.querySelector("#help-n").textContent }));
+    await pg.waitForTimeout(300);
+    const hs = await pg.evaluate(() => ({ n: document.querySelectorAll("#help-found [data-go]").length, said: document.querySelector("#help-n").textContent }));
     await pg.click("#help-found [data-go]");
-    const hsGo = await pg.evaluate(() => ({ q: document.querySelector("#help-q").value, open: [...document.querySelectorAll("#help .help-page:not(.help-found)")].filter(p => !p.hidden).length, found: !document.querySelector("#help-found").hidden }));
-    check(hs.n > 0 && hs.tabsHidden && /\d/.test(hs.said) && hsGo.q === "" && hsGo.open === 1 && !hsGo.found, `help: search finds lines across the tabs and a result opens its tab (${JSON.stringify([hs, hsGo])})`);
+    const hsGo = await pg.evaluate(() => ({ q: document.querySelector("#help-q").value, page: document.querySelectorAll("#help article.hp-page").length, found: !!document.querySelector("#help-found") }));
+    check(hs.n > 1 && /\d/.test(hs.said) && hsGo.q === "" && hsGo.page === 1 && !hsGo.found, `help: search finds topics across the groups and a result opens its topic (${JSON.stringify([hs, hsGo])})`);
     // About / Credits: the open-source list comes from the build's credits.json, licence texts ship alongside.
-    await pg.click("#help [data-tab=about]");
+    await pg.click('#help a[data-topic="about"]');
     await pg.waitForFunction(() => document.querySelectorAll("#hp-about [data-credits-table] tr").length > 1, null, { timeout: 5000 }).catch(() => {});
     await pg.click("#hp-about .credits-all summary");
     const about = await pg.evaluate(async () => {
@@ -1303,7 +1305,7 @@ try {
       `about: credits list from the build (${about.n} packages, ${about.rows} rows), main libraries, licence texts, logo and version (${JSON.stringify({ main: about.main, version: about.version })})`);
     check(leftAbout.length === 0, `i18n: no English left in About${leftAbout.length ? ": " + leftAbout.slice(0, 6).join(" | ") : ""}`);
     await pg.keyboard.press("Escape");
-    check(help.title === "Справка" && help.tabs.length === 8 && help.tabs.includes("Моделирование") && help.tabs.includes("Расчёт") && help.tabs.includes("Клавиши") && help.kbd > 10 && keysShown, `i18n: Help in Russian with sections and shortcuts (${JSON.stringify(help)})`);
+    check(help.title === "Справка" && help.groups.length >= 15 && help.groups.includes("Моделирование деталей") && help.groups.includes("Анализ") && help.groups.includes("Клавиатура и мышь") && keysShown.ok && keysShown.kbd > 10, `i18n: Help in Russian with its topic groups and shortcuts (${JSON.stringify([help, keysShown])})`);
     check(leftHelp.length === 0, `i18n: no English left in Help${leftHelp.length ? ": " + leftHelp.slice(0, 6).join(" | ") : ""}`);
     // axe in Russian too.
     await pg.addScriptTag({ content: await readFile(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8") });
@@ -1417,9 +1419,9 @@ try {
     check(/-parts\.step$/.test(dl.suggestedFilename()) && back.ok && back.meshes === 3, `STEP export: only the 3 visible parts (${dl.suggestedFilename()}, ${back.meshes} read back)`);
   }
 
-  // --- a CAD app: a generated block part (Parasolid X_T inside) and an assembly placing it twice ---
+  // --- a CAD app: a generated block part (X_T inside) and an assembly placing it twice ---
   {
-    const sw = resolve("tests/fixtures/sw");
+    const sw = resolve("tests/fixtures/sld");
     const swLoad = async (files, title) => {
       await page.goto(`${origin}/index.html?debug`);
       await page.waitForFunction(() => window.__sv);
@@ -2851,7 +2853,7 @@ try {
     check(ended.tool === "line" && ended.pts === 0 && !ended.menu && (await lineIds()).length === linesBefore + 1
       && ["Select chain", "Construction geometry", "Horizontal", "Delete", "Exit sketch", "Discard"].every(l => menuItems.some(m => m.endsWith(l))) && ctxAfter.sel.includes(added) && ctxAfter.cons,
       `model 1.275: right-click ends a line chain, and the sketch menu sets construction on the line under the cursor (${JSON.stringify(ended)}, ${JSON.stringify(menuItems)}, ${JSON.stringify(ctxAfter)})`);
-    // Instant 2D (FR-SK-067/068): a right-click while placing locks the dimension horizontal; dragging the selected
+    // Dimension drag (FR-SK-067/068): a right-click while placing locks the dimension horizontal; dragging the selected
     // dimension's handle by 10 mm changes 30 to 40, and one Ctrl+Z puts it back.
     await tool("line");
     await click([20, -25]);
@@ -3480,7 +3482,7 @@ try {
     await idle();
     check(bx.plane && bx.faces && bx.plane !== bx.faces && bx.mesh && bx.tag === "Faces to draft" && bx.tagC === bx.faces,
       `model 1.351: Draft's selection boxes have their own colours and the picked face is drawn in the faces box's colour with a "Faces to draft" tag (${JSON.stringify(bx)})`);
-    // 1.387 (FR-SEL-011, AT-UX-6): the other panels' boxes: the Hole Wizard's face is drawn in the Face box's colour with its tag, and an extrude's Start at / Up to faces get one box each.
+    // 1.387 (FR-SEL-011, AT-UX-6): the other panels' boxes: the Hole command's face is drawn in the Face box's colour with its tag, and an extrude's Start at / Up to faces get one box each.
     await mp.evaluate(() => window.__sv.modeller.command("hole"));
     await mp.waitForSelector('#mc-pm .pm-box[data-focus="hplane"]', { state: "attached" });
     await mp.evaluate(() => {
@@ -3498,7 +3500,7 @@ try {
     await mp.evaluate(() => window.__sv.modeller.exitMode(false));
     await idle();
     check(bx2.c && bx2.mesh && bx2.tag === "Face" && bx2.tagC === bx2.c && bx2.ex === "start:Start at:1,upto:Up to:1",
-      `model 1.387: the Hole Wizard's face is drawn in the Face box's colour with a "Face" tag, and an extrude's Start at and Up to faces have their own boxes (${JSON.stringify(bx2)})`);
+      `model 1.387: the Hole command's face is drawn in the Face box's colour with a "Face" tag, and an extrude's Start at and Up to faces have their own boxes (${JSON.stringify(bx2)})`);
     // 1.354 (FR-UI-109): selection box flow: a one-item box that has just been filled hands focus to the next empty required box, also an earlier one; a panel opens on its first empty box.
     await mp.evaluate(() => window.__sv.modeller.command("lpattern"));
     await mp.waitForSelector('#mc-pm .pm-box[data-focus="dir"]');
@@ -4040,7 +4042,7 @@ try {
     await idle();
     const vSh = await vol(), stSh = await lastSt();
     check(shellFaces === "1 face" && stSh === "shell:ok" && vSh > 15000 && vSh < 30000, `model 1.23: shell 2 mm with the top face open (${shellFaces}, ${Math.round(vSh)}, ${stSh})`);
-    // 1.24: hole wizard: two tapped M6 holes placed by clicking the top face (the shell suppressed first).
+    // 1.24: hole command: two tapped M6 holes placed by clicking the top face (the shell suppressed first).
     await mp.evaluate(() => window.__sv.model.store.change("Suppress", d => { d.features.at(-1).suppressed = true; }));
     await idle();
     const vNoShell = await vol();
@@ -4096,7 +4098,7 @@ try {
     await mp.selectOption('#mc-pm select[data-k="threadMode"]', "");
     await mp.selectOption('#mc-pm select[data-k="tclass"]', "6H");
     await idle();
-    check(tcl.tc === "6G" && tcl.tm === "remove" && tcl.callout.includes("M6-6G") && tcl.ok && !tcl.shade, `model 1.528: Hole Wizard thread class and Remove thread (${JSON.stringify(tcl)})`);
+    check(tcl.tc === "6G" && tcl.tm === "remove" && tcl.callout.includes("M6-6G") && tcl.ok && !tcl.shade, `model 1.528: Hole command thread class and Remove thread (${JSON.stringify(tcl)})`);
     // 1.531 (FR-FT-051): Tapered tap: 1/4-18 NPT from the table (tap drill 7/16", cone Ø at the face, thread length L2),
     // callout without a class; Rc (BSPT) takes the nearest size; back to a tapped M6 with its thread through all.
     await mp.selectOption('#mc-pm select[data-k="kind"]', "ptap");
@@ -4114,7 +4116,7 @@ try {
     const back = await mp.evaluate(() => { const d = window.__sv.model.mode().draft; return { k: d.kind, s: d.size, d: d.diameter.v, std: d.standard ?? null, td: d.taperDia ?? null }; });
     check(npt.k === "ptap" && npt.s === "1/4-18 NPT" && Math.abs(npt.d - 11.1125) < 2e-3 && Math.abs(npt.td - 11.635) < 0.01 && Math.abs(npt.len - 10.206) < 0.01 && npt.box && !npt.cls && npt.callout.includes("1/4-18 NPT") && npt.ok
       && rc.s === "Rc 1/4" && rc.d === 11.2 && rc.ok && back.k === "tapped" && back.s === "M6" && back.d === 5 && back.std === null && back.td === null,
-      `model 1.531: Hole Wizard tapered tap NPT and Rc (${JSON.stringify({ npt, rc, back })})`);
+      `model 1.531: Hole command tapered tap NPT and Rc (${JSON.stringify({ npt, rc, back })})`);
     // 1.532 (FR-FT-051): Counterbored slot: the M6 socket head counterbore swept along the slot; back to tapped M6.
     await mp.selectOption('#mc-pm select[data-k="kind"]', "slot");
     await idle();
@@ -4129,7 +4131,7 @@ try {
     await idle();
     const cback = await mp.evaluate(() => { const d = window.__sv.model.mode().draft; return { k: d.kind, h: d.slotHead ?? null, s: d.size }; });
     check(cslot.h === "cbore" && cslot.cb === 11 && cslot.cd === 6.4 && cslot.box && cslot.callout.includes("⌴Ø11") && cslot.ok && cback.k === "tapped" && cback.h === null && cback.s === "M6",
-      `model 1.532: Hole Wizard counterbored slot (${JSON.stringify({ cslot, cback })})`);
+      `model 1.532: Hole command counterbored slot (${JSON.stringify({ cslot, cback })})`);
     // 1.534 (FR-FT-051): Advanced Hole: M6 counterbore over the clearance hole, a far side countersink added, then
     // the counterbore turned into a countersink; back to tapped M6.
     await mp.selectOption('#mc-pm select[data-k="kind"]', "adv");
@@ -4151,7 +4153,7 @@ try {
     const aback = await mp.evaluate(() => { const d = window.__sv.model.mode().draft; return { k: d.kind, near: d.near ?? null, s: d.size }; });
     check(adv.near === "cbore:M6:11,straight:M6:6.6" && adv.far === "csink:13.44" && adv.d === 6.6 && adv.rows === 3 && adv.callout.includes("⌴Ø11") && adv.callout.includes("FAR SIDE") && adv.ok && !adv.warn
       && adv2.near === "csink:13.44,straight:6.6" && adv2.callout.includes("⌵Ø13.44 × 90°") && adv2.ok && aback.k === "tapped" && aback.near === null && aback.s === "M6",
-      `model 1.534: Hole Wizard advanced hole (${JSON.stringify({ adv, adv2, aback })})`);
+      `model 1.534: Hole command advanced hole (${JSON.stringify({ adv, adv2, aback })})`);
     // 1.536 (FR-FT-051): Captive screw: the M6 kept, its thread through the cover, then Retracted screw (short retaining thread over
     // the clearance bore, cover thickness shown) and a head counterbore; back to tapped M6.
     await mp.selectOption('#mc-pm select[data-k="kind"]', "captive");
@@ -4172,7 +4174,7 @@ try {
     check(cap1.k === "captive" && cap1.s === "M6" && cap1.d === 6.6 && cap1.end === "through" && cap1.callout.includes("M6-6H") && cap1.ok
       && cap2.r === true && cap2.hold === 4.8 && cap2.lt === 12 && cap2.cb === 11 && cap2.need && cap2.box && cap2.callout.includes("⌴Ø11") && cap2.callout.includes("M6-6H ↧4.8") && cap2.ok
       && cback2.k === "tapped" && cback2.r === null && cback2.s === "M6",
-      `model 1.536: Hole Wizard captive screw (${JSON.stringify({ cap1, cap2, cback2 })})`);
+      `model 1.536: Hole command captive screw (${JSON.stringify({ cap1, cap2, cback2 })})`);
     // 1.538 (FR-FT-052): a click on another face of the plate (a side face we can see) adds a hole square to it there.
     {
       let side = null;
@@ -4185,7 +4187,7 @@ try {
       const sp = await mp.evaluate(() => { const d = window.__sv.model.mode().draft, l = window.__sv.model.last(), fr = l.frames[d.id]; return { n: d.spots?.length ?? 0, face: d.spots?.[0]?.face.name ?? null, sp: fr?.sp?.length ?? 0, box: document.querySelector('#mc-pm [data-focus="pts"]')?.textContent ?? "", ok: l.statuses.every(s => s.ok) }; });
       if (side) { await mp.evaluate(() => document.querySelector('#mc-pm [data-rms="0"]')?.click()); await idle(); }
       const sp2 = await mp.evaluate(() => window.__sv.model.mode().draft.spots?.length ?? 0);
-      check(side && sp.n === 1 && sp.face === side.name && sp.sp === 1 && sp.box === "3 holes" && sp.ok && sp2 === 0, `model 1.538: Hole Wizard hole on another face (${JSON.stringify({ side, sp, sp2 })})`);
+      check(side && sp.n === 1 && sp.face === side.name && sp.sp === 1 && sp.box === "3 holes" && sp.ok && sp2 === 0, `model 1.538: Hole feature on another face (${JSON.stringify({ side, sp, sp2 })})`);
     }
     // Options: Near side countersink defaults to the hole + 1 mm at 90°; unticking takes it away.
     await mp.check('#mc-pm input[data-k="optNear"]').catch(() => {});
@@ -4485,7 +4487,7 @@ try {
     await idle();
     check(hux.svg && hux.callout.includes("⌴Ø15") && hux.icons === 11 && hux.on === "cbore" && hux.tabs === "type:true,pos:false" && hux.favOpen === false
       && huxK.kind === "csink" && huxK.callout.includes("⌵Ø") && huxP.pos && !huxP.type && huxP.face,
-      `model 1.524: Hole Wizard panel preview, type pictograms and Type/Positions tabs (${JSON.stringify({ hux, huxK, huxP })})`);
+      `model 1.524: Hole command panel preview, type pictograms and Type/Positions tabs (${JSON.stringify({ hux, huxK, huxP })})`);
     // 1.528 (FR-FT-051): the counterbore follows the screw type: DIN 7984 low head M8 = Ø15 × 5.6 (ISO 4762's Ø15 × 8.6 with a 3 mm lower head).
     await mp.selectOption('#mc-pm select[data-k="screw"]', "din7984");
     await idle();
@@ -4494,7 +4496,7 @@ try {
     await idle();
     const scr0 = await mp.evaluate(() => { const d = window.__sv.model.mode().draft; return { screw: d.screw ?? null, cb: [d.cbDia?.v, d.cbDepth?.v] }; });
     check(scr.screw === "din7984" && scr.cb[0] === 15 && scr.cb[1] === 5.6 && scr.types === "iso4762,din7984,iso7380,iso1207" && scr0.screw === null && scr0.cb[1] === 8.6,
-      `model 1.528: Hole Wizard screw types size the counterbore (${JSON.stringify({ scr, scr0 })})`);
+      `model 1.528: Hole command screw types size the counterbore (${JSON.stringify({ scr, scr0 })})`);
     await mp.click('#mc-pm [data-ui="favs"] > summary');
     await mp.fill('#mc-pm input[data-ui="favName"]', "M8 cbore");
     await mp.click('#mc-pm [data-ui="favSave"]');
@@ -5462,7 +5464,7 @@ try {
     const atC = await mp.evaluate(() => { const s = window.__sv.state.lastSnap; return s ? { kind: s.kind, p: s.point.toArray().map(x => +x.toFixed(4)) } : null; });
     await hover([-12, -15, 20]);
     const hM = await hintOf();
-    // Hole wizard: a click a fraction of a millimetre off the origin's projection on the top face lands exactly on it.
+    // Hole command: a click a fraction of a millimetre off the origin's projection on the top face lands exactly on it.
     await mp.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(1, -1, 0.8), false); v.fit(false); });
     await settle();
     await mp.keyboard.press("Escape");
@@ -5802,7 +5804,6 @@ try {
     await mp.waitForFunction(() => !document.querySelector("#vault-panel .v-lock"));
     // Delete and restore say what happened.
     await mp.click('#vault-panel [data-a="del"]');
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => /recycle bin/.test(document.querySelector("#toasts")?.textContent ?? ""));
     const deleted = await toastText();
     await vaultMore(mp, "bin");
@@ -5893,12 +5894,11 @@ try {
     const oneMenu = await menuText();
     const oneSel = await selNames();
     await mp.keyboard.press("Escape");
-    // Ctrl+A in the list, then Delete: all four to the recycle bin after one question.
+    // Ctrl+A in the list, then Delete: all four to the recycle bin at once, with Undo in the message.
     await rows.nth(0).focus();
     await mp.keyboard.press("Control+a");
     const allSel = await selNames();
     await mp.keyboard.press("Delete");
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => window.__sv.vault.files.length === 0);
     // What's behind: the part moves on, its drawing still keeps v1's copy; Update puts v2's document in (FR-PDM-022).
     const pmf = { format: "mobiuscad", schema: 1, kind: "part" }, wmf = { format: "mobiuscad", schema: 1, kind: "drawing" };
@@ -7800,8 +7800,6 @@ try {
     // Delete the spare file to the recycle bin and restore it.
     await mp.click('#vault-panel .v-row:has-text("spare.txt")');
     await mp.click('#vault-panel [data-a="del"]');
-    await mp.waitForSelector("#confirm[open]");
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => document.querySelectorAll("#vault-panel .v-row").length === 1);
     await vaultMore(mp, "bin");
     await mp.waitForSelector("#vault-dlg [data-restore]");
@@ -12131,10 +12129,10 @@ try {
     const rdef = await mp.evaluate(() => window.__sv.model.store.doc.features.filter(f => f.type === "sketch").map(f => ({ dims: f.dims.length, hv: f.rels.filter(r => r.t === "horizontal" || r.t === "vertical").length, names: f.dims.map(d => d.name).join() })));
     check(rdef.length === 2 && rdef.every(r => r.dims >= 4 && r.hv >= 4) && rdef[0].names.startsWith("D1,D2"),
       `model 1.467: recognised sketches are fully defined with dimensions (FR-FT-102, FR-SK-045) (${JSON.stringify(rdef)})`);
-    // 1.472: as FeatureWorks dimensions them: the base sketch (a rectangle) gets its width and height as line lengths.
+    // 1.472: as other CAD apps' feature recognition dimensions them: the base sketch (a rectangle) gets its width and height as line lengths.
     const lens = await mp.evaluate(() => window.__sv.model.store.doc.features.filter(f => f.type === "sketch").map(f => f.dims.filter(d => d.t === "distance" && d.e.length === 1).length));
     check(lens.length === 2 && lens[0] >= 2 && lens[1] >= 2, `model 1.472: recognised sketches carry the lengths of their straight edges (${JSON.stringify(lens)})`);
-    // 1.474: counterbored and countersunk holes come back as Hole Wizard holes of their kind (not a hole plus a chamfer).
+    // 1.474: counterbored and countersunk holes come back as Hole features of their kind (not a hole plus a chamfer).
     await mp.evaluate(() => window.__sv.model.store.change("Sunk", d => {
       const P = (id, x, y) => ({ id, t: "point", x, y }), Ln = (id, a, b) => ({ id, t: "line", a, b });
       const H = (id, x, o) => ({ id, type: "hole", name: id, plane: { face: { name: "e:end" } }, pts: [[x, 0]], diameter: { v: 4 }, end: "through", depth: { v: 10 }, ...o });
@@ -12153,7 +12151,7 @@ try {
     const sk1 = await state();
     const sunk = await mp.evaluate(() => window.__sv.model.store.doc.features.filter(f => f.type === "hole").map(f => f.kind).sort().join());
     check(!sk0.bad && Math.abs(sk1.v - sk0.v) < 0.05 && !sk1.bad && sk1.types === "import,sketch,extrude,delbody,hole,hole" && sunk === "cbore,csink",
-      `model 1.474: Recognize Features makes counterbored and countersunk holes again as Hole Wizard holes (FR-FT-102) (${JSON.stringify({ sk0, sk1, sunk })})`);
+      `model 1.474: Recognize Features makes counterbored and countersunk holes again as Hole features (FR-FT-102) (${JSON.stringify({ sk0, sk1, sunk })})`);
     // 1.477: a cross hole through a round bar comes back as a sketch and a Through All cut on a standard plane (the bar itself as an extrude).
     await mp.evaluate(() => window.__sv.model.store.change("Cross", d => {
       const xy = [[0, 0], [10, 0], [10, 30], [0, 30]];
@@ -12176,7 +12174,7 @@ try {
     const cx1 = await state();
     check(!cx0.bad && cx0.v > 9000 && Math.abs(cx1.v - cx0.v) < 0.1 && !cx1.bad && cx1.types === "import,sketch,extrude,delbody,sketch,extrude",
       `model 1.477: Recognize Features makes a cross hole through an imported shaft again as a Through All cut (FR-FT-102) (${JSON.stringify({ cx0, cx1 })})`);
-    // 1.484.0: a blind cross hole (drilled from a plane tangent to the bar, reversed) comes back as a plane and a Hole Wizard hole.
+    // 1.484.0: a blind cross hole (drilled from a plane tangent to the bar, reversed) comes back as a plane and a Hole feature.
     await mp.evaluate(() => window.__sv.model.store.change("Blind cross", d => {
       const xy = [[0, 0], [10, 0], [10, 30], [0, 30]];
       const ents = xy.map(([x, y], i) => ({ id: "rp" + i, t: "point", x, y }));
@@ -13324,7 +13322,7 @@ try {
     check(bar.n === 16 && bar.fits && bar.rows === 1 && bar.on === "balloon" && bar.mode === "balloon" && bar.labels && bar.file && narrow.labels === 0 && narrow.rows === 1 && narrow.fits,
       `drawing: the Annotation tab shows its 16 icon commands in one row without scrolling, the running tool pressed; icons only under 1280 px (${JSON.stringify([bar, narrow])})`);
     await ap.click('#drw [data-ctab="layout"]');
-    // Side panel as FeatureManager + PropertyManager: the palette folds away; a selected view's properties get a title
+    // Side panel as feature tree + property panel: the palette folds away; a selected view's properties get a title
     // row (icon, name, kind, ✕ back to the sheet) and their groups fold on the title, remembered.
     await ap.click('.drw-tree [data-sel]:not([data-sel=""])');
     await ap.click(".drw-palfold");
@@ -21261,7 +21259,7 @@ try {
     await wp.click("#lang-btn");
     await ctx.close();
   }
-  // 1.879: Settings ▸ Materials: a library of one's own from a file, the material of new parts from it, a new part starts with it.
+  // 1.884: Settings ▸ Materials: a library of one's own from a file, the material of new parts from it, a new part starts with it.
   if (inShard(4)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const mp = await ctx.newPage();
@@ -21296,7 +21294,7 @@ try {
     await mp.waitForFunction(() => window.__sv.model?.store);
     const mat = await mp.evaluate(() => window.__sv.model.store.doc.material);
     check(tabs.length === 1 && /Shop stock/.test(tabs[0]) && /Shop stock/.test(listed) && /Stock S355/.test(shown) && mat?.name === "Stock S355" && mat?.density === 7.85 && mat?.E === 210,
-      `settings 1.879: a library file is read as its own library, listed in Settings ▸ Materials, and its material starts every new part (${JSON.stringify({ tabs, listed, shown, mat })})`);
+      `settings 1.884: a library file is read as its own library, listed in Settings ▸ Materials, and its material starts every new part (${JSON.stringify({ tabs, listed, shown, mat })})`);
     await ctx.close();
   }
 } catch (err) {

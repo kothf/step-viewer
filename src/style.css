@@ -426,6 +426,9 @@ details > :last-child { margin-bottom: 12px; }
 .toast .x { flex: none; border: 0; background: none; color: #fff; cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 4px; }
 .toast .x:hover { background: rgba(255, 255, 255, 0.15); }
 .toast .x:focus-visible { outline-color: #fff; }
+.toast .toast-act { flex: none; border: 1px solid rgba(255, 255, 255, 0.6); background: none; color: #fff; cursor: pointer; font: inherit; font-weight: 600; padding: 2px 10px; border-radius: 4px; min-height: 24px; }
+.toast .toast-act:hover { background: rgba(255, 255, 255, 0.15); }
+.toast .toast-act:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 /* ---------- status bar ---------- */
@@ -641,39 +644,20 @@ input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px 
 
 /* ---------- language, help, tips ---------- */
 .lang-btn { width: auto; min-width: 30px; padding: 0 5px; font-size: 12px; font-weight: 650; letter-spacing: 0.02em; }
-dialog.help { width: min(720px, calc(100vw - 32px)); max-width: min(720px, calc(100vw - 32px)); }
-.help-search { margin: 2px 0 6px; }
-.help-search input { width: 100%; box-sizing: border-box; }
-.help-found .linkish { all: unset; cursor: pointer; display: block; border-radius: 4px; padding: 2px 4px; }
-.help-found .linkish:hover { background: rgba(127, 127, 127, 0.12); }
-.help-found .linkish:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.help-hit { background: color-mix(in srgb, var(--accent) 22%, transparent); transition: background 0.6s; }
-.help-tabs { margin: 4px 0 10px; flex-wrap: wrap; }
-.help-tabs button { flex: 1 1 auto; white-space: nowrap; }
-.help-page { line-height: 1.5; max-height: min(60vh, 560px); overflow: auto; padding-right: 4px; }
-.help-page h4 { margin: 14px 0 6px; font-size: 13px; }
-.help-page h4:first-child { margin-top: 2px; }
-.help-page ul { margin: 0 0 8px; padding-left: 20px; }
-.help-page li { margin: 3px 0; }
-.help-page p { margin: 0 0 8px; }
-.help-page code { font-family: var(--mono); font-size: 12px; background: var(--bg, rgba(127, 127, 127, 0.12)); padding: 0 4px; border-radius: 4px; }
 kbd { font-family: var(--mono); font-size: 11.5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--panel); color: var(--text); white-space: nowrap; }
 dialog table.keys { border-collapse: collapse; width: 100%; }
 dialog table.keys td { padding: 4px 12px 4px 0; border-top: 1px solid var(--line); }
 dialog table.keys td:first-child { font-family: inherit; font-size: inherit; white-space: normal; width: 40%; }
-.help-foot { align-items: center; margin-top: 10px; }
-.help-page a { color: var(--accent); }
 .about-head { display: flex; gap: 14px; align-items: center; margin: 2px 0 12px; }
 .about-head img { flex: none; border-radius: 12px; }
 .about-name { font-size: var(--fs-subtitle); font-weight: 700; }
 .about-name span { font: 500 12px var(--mono); color: var(--muted); }
 .about-by, .about-links { margin-top: 2px; }
 .credits-main { list-style: none; padding-left: 0 !important; }
-.help-page .credits-all { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0 4px; }
+.hp-body .credits-all { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0 4px; }
 .credits-table { width: 100%; border-collapse: collapse; margin: 0 0 8px; font-size: 12px; }
 .credits-table th { text-align: left; font-weight: 650; color: var(--muted); padding: 3px 12px 3px 0; }
 .credits-table td:first-child { font-family: inherit; white-space: normal; }
-.help-foot .spacer { flex: 1; }
 .hint {
   position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 20;
   display: flex; align-items: flex-start; gap: 10px; width: max-content; max-width: min(560px, calc(100% - 32px));
@@ -1010,7 +994,7 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .pm-pts .pm-n { width: 100%; min-width: 44px; }
 .pm-pts tr.on th, .pm-dims .link.on { color: #b45309; font-weight: 600; }
 :root:not([data-theme="dark"]) .ft-row.sel.bad .ft-name { color: #a61b1b; }
-/* PropertyManager-style feature panel (1.19.3) */
+/* Property panel-style feature panel (1.19.3) */
 .pm-top { display: flex; align-items: center; gap: 8px; }
 .pm-top h3 { flex: 1; }
 .pm-okc { display: flex; gap: 4px; }
@@ -1357,7 +1341,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .mc-cmdk li[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-text); }
 .mc-cmdk li .mc-i { width: 18px; }
 
-/* ---------- command bar (FRS 13.2, FR-UI-010..013): the buttons of the selected tab, the tabs below them ---------- */
+/* ---------- Command bar (FRS 13.2, FR-UI-010..013): the buttons of the selected tab, the tabs below them ---------- */
 .cm { grid-area: cm; position: relative; display: flex; flex-direction: column; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
 .cm[hidden] { display: none; }
 .cm-body { display: flex; align-items: stretch; min-height: 48px; /* one height for every tab set, so the view does not jump between a part and its sketch */ padding: 3px 8px 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
@@ -1645,7 +1629,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .vault-win-b { overflow-y: auto; min-height: 0; }
 .v-nofsa { margin-top: 6px; }
 
-/* Hole Wizard panel (FR-FT-051 UX): Type/Positions tabs, type pictograms, section diagram and callout preview. */
+/* Hole command panel (FR-FT-051 UX): Type/Positions tabs, type pictograms, section diagram and callout preview. */
 .pm-htabs { margin: 0 0 4px; }
 .pm-hpreview { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 8px 0; background: var(--panel-2); }
 .pm-hpreview .pm-help { align-self: stretch; margin: 0; }
@@ -2186,3 +2170,10 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .no-webgl { position: fixed; inset: 0; z-index: 5000; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; padding: 24px 16px; background: var(--bg); color: var(--text); text-align: center; }
 .no-webgl h2 { margin: 0; font-size: 20px; }
 .no-webgl p { margin: 0; max-width: 560px; font-size: 14px; color: var(--muted); line-height: 1.5; }
+.v-ferr { margin: 4px 0 0; }
+#v-name[aria-invalid=true] { border-color: var(--danger); }
+/* Workflow: the transition table needs room for whole state and role names (no cut text in the selects). */
+.v-dlg:has(.v-wf) { max-width: min(1180px, 96vw); }
+.v-wf select { min-width: 112px; }
+.v-wf [data-t] input[name="name"] { min-width: 150px; }
+.v-wf [data-t] input[name="fields"] { min-width: 110px; }

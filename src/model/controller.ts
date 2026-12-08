@@ -1,5 +1,5 @@
 // Part modelling UI (FRS phases P0/P1): the command bar over the view, the
-// Features tab (feature tree and the property panel of the open command), the
+// Features tab (Feature tree and the property panel of the open command), the
 // ✓/✕ confirm corner, sketch editing, picking faces and edges, and part files.
 //
 // The document (DocStore) is the source of truth; every rebuild sends it to the
@@ -344,7 +344,7 @@ function holeAxes(fr: Frame | undefined): { names: string[]; show: (p: [number, 
   };
 }
 
-/** PropertyManager header: title with ✓ and ✕ on the right. The panel pins it (sticky), so they never scroll away. */
+/** Property panel header: title with ✓ and ✕ on the right. The panel pins it (sticky), so they never scroll away. */
 function okHead(title: string, o: { ok?: string; okKey?: string; cancelKey?: string; noTranslate?: boolean } = {}) {
   const ok = o.ok ?? t("OK (Enter)"), cancel = t("Cancel (Esc)");
   return `<div class="pm-head pm-top"><h3${o.noTranslate ? ' translate="no"' : ""}>${esc(title)}</h3><span class="pm-okc">`
@@ -353,7 +353,7 @@ function okHead(title: string, o: { ok?: string; okKey?: string; cancelKey?: str
 }
 
 /**
- * Recognised sketches come back dimensioned, as FeatureWorks gives them (FR-FT-102): Fully define sketch
+ * Recognised sketches come back dimensioned, as feature recognition in other CAD apps gives them (FR-FT-102): Fully define sketch
  * (FR-SK-045) adds horizontal/vertical relations, diameters/radii and dimensions from the sketch origin.
  */
 function defineRecognised(feats: Feature[]) {
@@ -772,7 +772,7 @@ export class ModelController {
   // ---------- opening and closing ----------
 
   /** Starts a new, empty part. */
-  newPart(base?: string) {
+  newPart(base?: string, quiet = false) {
     let n = 1;
     const used = new Set([...journalList().map(j => j.doc.name), ...(this.host.openNames?.() ?? [])]);
     const name = (k: number) => (base ? (k === 1 ? base : `${base} ${k}`) : `Part${k}`);
@@ -783,8 +783,8 @@ export class ModelController {
     if (mat) doc.material = mat;
     this.load(doc, "", null);
     this.warm();
-    // The tutorial (FR-HLP-003) names its part and gives the directions itself.
-    if (!base) toast(t("New part: click Sketch, pick a plane and draw a closed profile, then Extrude."));
+    // The tutorial (FR-HLP-003) names its part and gives the directions itself; a Help Try it (quiet) opens its command at once.
+    if (!base && !quiet) toast(t("New part: click Sketch, pick a plane and draw a closed profile, then Extrude."));
     return doc.id;
   }
 
@@ -847,6 +847,8 @@ export class ModelController {
   get dirty() { return !!this.store?.dirty; }
 
   private load(doc: PartDoc, fileName: string, handle: FileSystemFileHandle | null, keep?: DocStore) {
+    // The same part coming in again from the vault (saved, checked in) keeps the user on the Vault tab.
+    const again = !keep && !!this.store && this.store.doc.id === doc.id && !!document.getElementById("tab-vault")?.classList.contains("on");
     this.host.leaveOthers?.();
     this.exitMode(false);
     this.vault = null;
@@ -887,7 +889,7 @@ export class ModelController {
     $("#empty").hidden = true;
     this.host.viewer.emptySize = 50;
     $("#t-features").hidden = false;
-    this.host.selectLeftTab("features");
+    if (!again) this.host.selectLeftTab("features");
     this.host.setMaterial?.(doc.material);
     // The part's units are the display units while it is open (FR-UI-116).
     if (doc.units.length !== units.current) this.host.setUnits?.(doc.units.length);
@@ -1690,7 +1692,7 @@ export class ModelController {
       const fid = shellFace;
       const face = fid != null ? this.host.viewer.parts[0]?.data.faces[fid] : undefined;
       if (fid != null && face?.type === "plane") { const pr = this.planeOfFace(fid); if (pr) h.plane = pr; }
-      // A sketch with points selected first places the holes (Hole Wizard on existing sketch points).
+      // A sketch with points selected first places the holes (Hole command on existing sketch points).
       const psk = this.selected ? this.store!.feature(this.selected) : undefined;
       if (psk?.type === "sketch" && hasHolePoints(psk)) { h.sketch = psk.id; syncHole(d, h); }
       draft = h;
@@ -2262,7 +2264,7 @@ export class ModelController {
   private holeTab: "type" | "pos" = "type";
   private holeTabOf?: HoleFeature;
   /**
-   * A hole command waiting while its position sketch is edited (Hole Wizard Positions): the draft, where it goes,
+   * A hole command waiting while its position sketch is edited (Hole command Positions): the draft, where it goes,
    * the sketch it waits on, and what it used before (so ✕ on the sketch puts it back).
    */
   private holeParked: { draft: HoleFeature; isNew: boolean; index: number; base: number; sketch: string; prev?: string } | null = null;
@@ -2648,7 +2650,7 @@ export class ModelController {
   }
 
   /**
-   * Feature recognition (FR-FT-102), like FeatureWorks: round holes in the body (an imported one above
+   * Feature recognition (FR-FT-102), like feature recognition in other CAD apps: round holes in the body (an imported one above
    * all) are filled with a Delete Face and made again as Hole features, so their sizes can be edited.
    */
   async recognizeHoles() {
@@ -2730,7 +2732,7 @@ export class ModelController {
   }
 
   /**
-   * Recognize Features (FR-FT-102), like FeatureWorks' automatic mode: the base, pockets and bosses, holes,
+   * Recognize Features (FR-FT-102), like the automatic feature recognition of other CAD apps: the base, pockets and bosses, holes,
    * fillets and chamfers all at once, added as one undo step in modelling order.
    */
   async recognizeFeatures() {
@@ -4013,6 +4015,14 @@ export class ModelController {
     return [...fixed.map(([id, l]) => [id, t(l), l] as [string, string, string]), ...en.map(([id, l]) => [id, loc.get(id) ?? l, l] as [string, string, string])];
   }
 
+  /** Help "Try it" (1.879.0): why the part command `id` can't start now, or null. With no part open, the caller starts one first. */
+  helpCommandWhy(id: string): string | null {
+    if (this.store && this.mode.kind !== "none" && this.mode.kind !== "sketch") return t("Finish the current command first.");
+    return this.searchable("none").some(([c]) => c === id) ? null : t("Not available now");
+  }
+  /** Runs a part command for Help "Try it", as its command bar button does. */
+  helpCommand(id: string) { if (id === "import") this.importBodyFile(); else this.command(id); }
+
   /** Commands a custom keyboard shortcut can run (Settings ▸ Keyboard, gap list U1). */
   commandList(): [string, string, string][] { return this.searchable("none").filter(([id]) => id !== "undo" && id !== "redo" && id !== "save"); }
 
@@ -4852,7 +4862,7 @@ export class ModelController {
     return { id, type, name: nm, surface: onSheet ?? undefined, thickness: { v: 2 }, side: "one" } satisfies ThickenFeature;
   }
 
-  /** PropertyManager groups for the surface features (FRS 9.11). */
+  /** Property panel groups for the surface features (FRS 9.11). */
   private surfPanel(f: PlaneSurfFeature | ExtrudeSurfFeature | OffsetSurfFeature | KnitFeature | ThickenFeature | ReplaceFaceFeature | RevolveSurfFeature | LoftSurfFeature | TrimSurfFeature | FillSurfFeature | ExtendSurfFeature | UntrimSurfFeature, sketches: SketchFeature[], group: (legend: string, inner: string) => string,
     numField: (key: string, label: string, n: Num, q: "length" | "angle") => string, chk: (k: string, on: boolean | undefined, label: string) => string): { title: string; body: string } {
     const opt = (v: string, l: string, cur: string) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`;
@@ -5007,7 +5017,7 @@ export class ModelController {
       f.pts = [];
       m.focus = "pts";
       // The first click on a face opens the hole's position sketch there with a point where it was clicked
-      // (a CAD app's Hole Wizard Positions), so the holes can be dimensioned.
+      // (a CAD app's hole command Positions), so the holes can be dimensioned.
       const hit = this.host.faceAt(e.clientX, e.clientY);
       // Snapped as later clicks are (origin, vertices, centres on the face): the face's plane stands in for the sketch frame.
       const fc = hit ? this.host.viewer.parts[0]?.data.faces[hit.faceId] : undefined;
@@ -5104,7 +5114,7 @@ export class ModelController {
   }
 
   /**
-   * Hole Wizard Positions (FR-FT-050): the hole waits while its position sketch is open with the Point tool (made on
+   * Hole command Positions (FR-FT-050): the hole waits while its position sketch is open with the Point tool (made on
    * the hole's face when it has none, holding the positions it had as points), so hole centres are placed,
    * dimensioned and constrained like any sketch points; ✓ on the sketch comes back to the hole. `at` = a point
    * clicked on the face: the first new point.
@@ -6533,7 +6543,7 @@ export class ModelController {
     const f = this.arrowFeature();
     if (!f || !this.arrow) return;
     const key = this.arrow.key;
-    // Selected in the tree (no command open): dragging edits the feature and applies on release (Instant3D).
+    // Selected in the tree (no command open): dragging edits the feature and applies on release (Drag handles).
     if (this.mode.kind === "none") {
       const i = this.doc.features.findIndex(x => x.id === f.id);
       this.mode = { kind: "feature", draft: structuredClone(f), index: i, isNew: false, instant: true };
@@ -7012,7 +7022,7 @@ export class ModelController {
       revolve: [t("Revolve"), t("Revolve a sketch around a line")],
       fillet: [t("Fillet"), t("Round edges")],
       chamfer: [t("Chamfer"), t("Bevel edges")],
-      hole: [t("Hole"), t("Hole wizard: simple, counterbore, countersink and tapped holes at points on a face")],
+      hole: [t("Hole"), t("Hole: simple, counterbore, countersink and tapped holes at points on a face")],
       thread: [t("Cosmetic thread"), t("Cosmetic thread: thread data on a round edge of a cylinder, drawn as dashed circles")],
       shell: [t("Shell"), t("Shell: hollow the body, leaving picked faces open")],
       draft: [t("Draft"), t("Draft: taper faces by an angle about a neutral plane")],
@@ -7131,7 +7141,7 @@ export class ModelController {
   private flyClosed = (() => { try { return localStorage.getItem("mc:flyTree") !== "1"; } catch { return true; } })();
 
   /**
-   * Fly-out tree (FR-UI-003, a CAD app's fly-out FeatureManager): while a panel is open it fills the Features tab,
+   * Fly-out tree (FR-UI-003, a CAD app's fly-out feature tree): while a panel is open it fills the Features tab,
    * and the tree itself moves to the top left of the view, so planes and features can still be picked from it.
    * The same `#mc-tree` element moves, so its rows, listeners and selectors stay as they are. Phones keep it in the panel.
    */
@@ -8039,7 +8049,7 @@ export class ModelController {
         }
         if (mm.kind === "feature" && asRef && mm.draft.type === "revolve" && mm.draft.end === "upto") { mm.draft.upTo = asRef; this.draftChanged(); return; }
         if (mm.kind === "feature" && asRef && mm.draft.type === "axis" && mm.draft.mode === "planes") { mm.draft.planes = [...(mm.draft.planes ?? []), asRef].slice(-2); this.draftChanged(); return; }
-        // Hole positions from the points of an existing sketch before it (Hole Wizard: pick a sketch of points).
+        // Hole positions from the points of an existing sketch before it (Hole command: pick a sketch of points).
         if (mm.kind === "feature" && mm.draft.type === "hole" && this.store!.feature(id)?.type === "sketch" && mm.focus !== "hupto") {
           const si = this.doc.features.findIndex(x => x.id === id);
           if (si >= mm.index) { toast(t("Pick a sketch made before the hole."), true); return; }
@@ -8449,7 +8459,7 @@ export class ModelController {
     inp.addEventListener("blur", () => finish(true));
   }
 
-  // ---------- property panel ----------
+  // ---------- Property panel ----------
 
   /** The command whose first-use coach mark shows in the panel (gap list U5), until Got it or the panel closes. */
   private coachKey: string | null = null;
@@ -8560,7 +8570,7 @@ export class ModelController {
     const err = status && !status.ok ? `<p class="pm-err" role="alert">⚠ ${esc(statusText(status))}</p>` : "";
     let body = "";
     let title = "";
-    // PropertyManager-style group boxes (FR-UI-040).
+    // Property panel-style group boxes (FR-UI-040).
     const group = (legend: string, inner: string, extra = "") => `<fieldset class="pm-group"${extra}><legend>${esc(legend)}</legend>${inner}</fieldset>`;
     const chk = (k: string, on: boolean | undefined, label: string) => `<label class="chk pm-chk"><input type="checkbox" data-k="${k}"${on ? " checked" : ""} />${esc(label)}</label>`;
     const opSel = (op: string) => `<label class="pm-field"><span>${esc(t("Operation"))}</span><select data-k="op"><option value="boss"${op === "boss" ? " selected" : ""}>${esc(t("Add material"))}</option><option value="cut"${op === "cut" ? " selected" : ""}>${esc(t("Remove material"))}</option></select></label>`;
@@ -8749,7 +8759,7 @@ export class ModelController {
           + (holeExits(f) && f.kind !== "slot" ? chk("optFar", !!f.farCs, t("Far side countersink")) + (f.farCs ? numField("farCs.dia", t("Diameter"), f.farCs.dia, "length") + numField("farCs.angle", t("Angle"), f.farCs.angle, "angle") : "") : "")));
       const psk = f.sketch ? this.store!.feature(f.sketch) : undefined;
       const ha = holeAxes(this.last?.frames[f.id]);
-      // Positions from a sketch (Hole Wizard Positions): the points' coordinates show; they change in the sketch.
+      // Positions from a sketch (Hole command Positions): the points' coordinates show; they change in the sketch.
       const skList = psk && f.pts.length ? `<ul class="pm-items pm-hpts pm-hskpts" aria-label="${esc(t("Hole positions"))}">${f.pts.map((p, i) => `<li><span>${i + 1}</span>${ha.names.map((ax, j) => `<span class="pm-in"><span class="muted">${ax}</span><span data-hpv="${i}:${j}" translate="no">${esc(trimNum(ha.show(p)[j] * UNITS[unit].f, 4))}</span></span>`).join("")}</li>`).join("")}</ul>` : "";
       const posTab = group(t("Positions"), (psk ? hbox("hsketch", t("Position sketch"), featureLabel(psk.name)) : hbox("hplane", t("Face"), this.refLabel(f.plane))) + hbox("pts", t("Hole positions"), t("{n} hole|{n} holes", { n: holeCount(f) }))
           + (f.plane || psk ? `<button class="btn small pm-hpos" data-k="hpos">${esc(psk ? t("Edit positions in the sketch") : t("Place and dimension positions"))}</button>` : "")
@@ -10212,7 +10222,7 @@ export class ModelController {
       + `</div>`;
   }
 
-  /** Sketch pattern PropertyManager (FR-SK-038): values preview live, ✓ adds the instances. */
+  /** Sketch pattern property panel (FR-SK-038): values preview live, ✓ adds the instances. */
   private renderPatternPanel(pm: HTMLElement, ed: SketchEditor) {
     const p = ed.pattern!;
     const f = UNITS[units.current].f, u = units.current;
@@ -10287,7 +10297,7 @@ export class ModelController {
   }
 
   /** All relations of the sketch with their state (FR-SK-055): select or delete each. */
-  /** PropertyManager groups for helix, sweep and loft (FRS 9.9). */
+  /** Property panel groups for helix, sweep and loft (FRS 9.9). */
   private p3Panel(f: HelixFeature | SweepFeature | LoftFeature | RibFeature | SplitFeature | CurveFeature | SweepSurfFeature, sketches: SketchFeature[], group: (legend: string, inner: string) => string,
     numField: (key: string, label: string, n: Num, q: "length" | "angle") => string, chk: (k: string, on: boolean | undefined, label: string) => string): { title: string; body: string } {
     const opt = (v: string, l: string, cur: string) => `<option value="${esc(v)}"${v === cur ? " selected" : ""} translate="no">${esc(l)}</option>`;
@@ -10945,7 +10955,7 @@ export class ModelController {
     });
   }
 
-  /** PropertyManager for the 3D sketch: tools and plane, points, segments, relations and dimensions (FR-SK-080). */
+  /** Property panel for the 3D sketch: tools and plane, points, segments, relations and dimensions (FR-SK-080). */
   private sk3Panel(f: Sketch3dFeature, group: (legend: string, inner: string) => string): { title: string; body: string } {
     const s3 = this.s3(f), u = UNITS[units.current].f, sel = new Set(s3.sel);
     const pIdx = (id: string) => f.pts.findIndex(p => p.id === id) + 1;
@@ -11086,7 +11096,7 @@ export class ModelController {
     });
   }
 
-  /** PropertyManager for 3D curves (FR-FT-085): a point table with CSV import, picked edges, or a sketch projected onto faces. */
+  /** Property panel for 3D curves (FR-FT-085): a point table with CSV import, picked edges, or a sketch projected onto faces. */
   private curvePanel(f: CurveFeature, sketches: SketchFeature[], group: (legend: string, inner: string) => string, chk: (k: string, on: boolean | undefined, label: string) => string,
     sel: (k: string, label: string, inner: string) => string, skOpts: (list: SketchFeature[], cur: string, none?: string) => string): { title: string; body: string } {
     if (f.kind === "xyz") {
@@ -11146,7 +11156,7 @@ export class ModelController {
     }));
   }
 
-  /** PropertyManager for Combine, Split body, Delete/Keep body and Move/Copy body (FRS 9.10). */
+  /** Property panel for Combine, Split body, Delete/Keep body and Move/Copy body (FRS 9.10). */
   private bodyPanel(f: BodyFeature, focus: Focus | undefined, group: (legend: string, inner: string) => string,
     numField: (key: string, label: string, n: Num, q: "length" | "angle") => string, chk: (k: string, on: boolean | undefined, label: string) => string): { title: string; body: string } {
     const box = (fc: Focus, label: string, value: string) => `<div class="pm-field"><span>${esc(label)}</span><button class="pm-box${focus === fc ? " focus" : ""}" data-focus="${fc}" translate="no">${esc(value)}</button></div>`;
@@ -11208,7 +11218,7 @@ export class ModelController {
     return (["x", "y", "z"] as const)[d.indexOf(Math.max(...d))];
   }
 
-  /** Flex (FR-FT-105) PropertyManager. */
+  /** Flex (FR-FT-105) property panel. */
   private flexPanel(f: FlexFeature, box: (fc: Focus, label: string, value: string) => string, clear: string, group: (legend: string, inner: string) => string,
     numField: (key: string, label: string, n: Num, q: "length" | "angle") => string, chk: (k: string, on: boolean | undefined, label: string) => string, help: string, status: string) {
     const o = (v: string, l: string, cur: string) => `<option value="${v}"${cur === v ? " selected" : ""}>${esc(l)}</option>`;

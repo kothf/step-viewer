@@ -5,7 +5,7 @@ import { buildIds, moduleGraph, KINDS } from "../../scripts/build-ids.mjs";
 
 test("build ids: the kernel's module graph holds the modeller and not the UI or the analysis", () => {
   const g = moduleGraph(KINDS.part);
-  for (const f of ["src/kernel/kernel.worker.ts", "src/kernel/model.ts", "src/kernel/occ.ts", "src/sketch/profile.ts", "src/weldments/kernel.ts", "src/sheetmetal/kernel.ts", "src/sw/parasolid.wasm"])
+  for (const f of ["src/kernel/kernel.worker.ts", "src/kernel/model.ts", "src/kernel/occ.ts", "src/sketch/profile.ts", "src/weldments/kernel.ts", "src/sheetmetal/kernel.ts", "src/sld/xt.wasm"])
     assert.ok(g.includes(f), f);
   for (const f of ["src/main.ts", "src/model/controller.ts", "src/sim/ui.ts", "src/sim/static.ts", "src/i18n.ru.ts", "src/thermal/ui.ts"])
     assert.ok(!g.includes(f), f);

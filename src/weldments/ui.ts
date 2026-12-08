@@ -1,4 +1,4 @@
-// Weldments in the part modeller (FR-FT-121): the Weldments ▾ commands, their PropertyManager panels,
+// Weldments in the part modeller (FR-FT-121): the Weldments ▾ commands, their property panels,
 // picking in the view, and the cut list dialog. The controller calls these through a small context.
 import type { FaceRef, Feature, Num, PartDoc, SketchFeature, Sketch3dFeature, V3 } from "../model/types";
 import type { Rebuild } from "../model/kernelClient";
@@ -225,7 +225,7 @@ type Field = (key: string, label: string, n: Num, q: "length" | "angle") => stri
 type Chk = (k: string, on: boolean | undefined, label: string) => string;
 type Group = (legend: string, inner: string) => string;
 
-/** The PropertyManager of a weldment feature. */
+/** The property panel of a weldment feature. */
 export function weldPanel(f: WeldFeature, ctx: WeldCtx, focus: string | undefined, group: Group, numField: Field, chk: Chk): { title: string; body: string } {
   const sel = (k: string, label: string, opts: [string, string][], cur: string) => `<label class="pm-field"><span>${esc(label)}</span><select data-k="${k}">${opts.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
   const box = (fo: string, label: string, value: string) => `<div class="pm-field"><span>${esc(label)}</span><button class="pm-box${focus === fo ? " focus" : ""}" data-focus="${fo}" translate="no">${esc(value)}</button></div>`;

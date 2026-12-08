@@ -2,6 +2,7 @@
 // support and load panels with face picking), Solve with progress, and the result plot on the model.
 // The study lives in `PartDoc.studies` (undo steps like any edit); results are view-only and go out of
 // date when the model, the material or the study changes.
+import { airBalance, type AirBalance } from "./airBalance";
 import * as THREE from "three";
 import { cmTab, onCmTab, selectCmTab } from "../commandBar";
 import fontUrl from "dejavu-fonts-ttf/ttf/DejaVuSans.ttf?url";
@@ -874,7 +875,7 @@ export class SimController {
     const last = this.res?.passes.at(-1);
     return {
       studyName: this.study()?.name ?? null, items: [...(this.study()?.supports ?? []), ...(this.study()?.loads ?? [])].map(i => ({ type: i.type, name: i.name ?? "", faces: i.faces.map(f => f.name), at: i.faces.map(f => f.hint ?? null), flow: (i as { flow?: string }).flow ?? null, temp: (i as { temp?: number }).temp ?? null, value: (i as { value?: { v: number } }).value?.v ?? null })),
-      print: this.printState(), filmStats: this.filmStats, together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
+      print: this.printState(), filmStats: this.filmStats, together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), airHeat: this.res && !this.stale() ? this.airBalances(this.res).map(x => ({ id: x.id, ...x.b })) : [], waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
       passes: this.res?.passes.map(p => ({ p: p.p, raised: p.raised ?? null, cells: p.cells, dofs: p.dofs, energy: p.energy, change: p.change, ms: p.ms, memory: p.memory ?? null })) ?? [], errors: last?.errors ?? [], capped: last?.capped ?? null, auto: !!this.study()?.auto, autoRuns: this.autoRuns,
       maxU: last?.maxU ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running, flowp: this.flowpInfo,
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
@@ -5642,7 +5643,36 @@ export class SimController {
     const text = rec.settled
       ? t("Solved together with {flows} in {n} rounds: the hottest point settled.", { flows: names, n: rec.tops.length })
       : t("Solved together with {flows} in {n} rounds: the hottest point still moved more than {tol} K. Solve again to go on.", { flows: names, n: rec.tops.length, tol: sig(rec.tol) });
-    return `<p class="${rec.settled ? "sim-note muted" : "sim-warn"}" data-v="together" title="${esc(t("Hottest point after each round"))}: ${esc(tops)}">${esc(text)}</p>`;
+    return `<p class="${rec.settled ? "sim-note muted" : "sim-warn"}" data-v="together" title="${esc(t("Hottest point after each round"))}: ${esc(tops)}">${esc(text)}</p>` + this.airBalanceHtml(r);
+  }
+
+  /**
+   * Solve together: the heat that crosses each film, counted from both sides. The thermal study's own balance cannot
+   * show heat lost between the two studies, so the faces' count and the flow study's count are put side by side.
+   */
+  private airBalances(r: Results): { id: string; flow: string; b: AirBalance }[] {
+    const st = this.host.doc()?.studies?.find(x => x.id === r.study), T = r.passes.at(-1)?.thermal;
+    if (!st || !T || this.enveloped || r.tr) return [];
+    const rows: { id: string; flow: string; b: AirBalance }[] = [];
+    for (const x of st.supports) {
+      if (x.type !== "conv" || !x.flow) continue;
+      const i = r.ids.indexOf(x.id), f = i >= 0 ? T.flows[i] : undefined;
+      if (!f) continue;
+      rows.push({ id: x.id, flow: x.flow, b: airBalance(f.out, f.doms, this.flow.wallHeat(x.flow)) });
+    }
+    return rows;
+  }
+  private airBalanceHtml(r: Results): string {
+    return this.airBalances(r).map(({ id, flow, b }) => {
+      const name = this.host.doc()?.studies?.find(x => x.id === flow)?.name ?? "";
+      let html = `<p class="sim-note muted" data-v="airheat" data-for="${esc(id)}">${esc(b.back > 0.005
+        ? t("Heat passed to the flow: the faces give {given} W and take {back} W back.", { given: sig(b.given), back: sig(b.back) })
+        : t("Heat passed to the flow: the faces give {given} W.", { given: sig(b.given) }))}`;
+      if (b.flow != null && !b.warn) html += ` ${esc(t("Kept by it: {net} W by the faces' count, {flow} W by the flow study's.", { flow: sig(b.flow), net: sig(b.net) }))}`;
+      html += `</p>`;
+      if (b.warn) html += `<p class="sim-warn" data-v="airheatoff" data-for="${esc(id)}">${esc(t("The two studies disagree about this heat: the faces count {net} W kept by the flow, {name} counts {flow} W. Temperatures near these faces may be off. Solve again, or with finer cells.", { net: sig(b.net), flow: sig(b.flow!), name }))}</p>`;
+      return html;
+    }).join("");
   }
 
   /** Whether the study summary card is folded to one line (kept in localStorage). */
@@ -5776,9 +5806,13 @@ export class SimController {
   private exchangeHtml(r: Results, last: PassResult): string {
     const X = last.thermal?.exchanges;
     if (!X?.length) return "";
+    // an exchange made from "Radiation, all open surfaces": the faces a closed case shuts in
+    const sups = this.study()?.supports ?? [], own = (i: number) => sups.find(x => x.id === r.xids?.[i])?.type === "rad";
+    const roomAir = X.some((_x, i) => own(i)) && !sups.some(x => x.type === "conv" && x.flow);
     return `<table class="sim-comptable sim-xtable"><thead><tr><th>${esc(t("Radiation between faces"))}</th><th title="${esc(t("The share of the radiation leaving the first faces that reaches the second"))}">${esc(t("View factor"))}</th><th>${esc(t("Heat"))}, W</th><th title="${esc(t("Mean temperatures of the first and the second faces"))}">°C</th></tr></thead><tbody>`
-      + X.map((x, i) => `<tr data-x="${esc(r.xids?.[i] ?? "")}"><td translate="no">${esc(this.nameOf(r.xids?.[i] ?? ""))}</td><td data-v="xf">${sig(x.f)}</td><td data-v="xheat">${sig(x.heat)}</td><td data-v="xt">${Number.isFinite(x.ta) ? `${sig(x.ta)} → ${sig(x.tb)}` : "–"}</td></tr>`).join("")
+      + X.map((x, i) => `<tr data-x="${esc(r.xids?.[i] ?? "")}">${own(i) ? `<td data-v="xcase">${esc(t("Inside the case: the parts to its walls"))}</td>` : `<td translate="no">${esc(this.nameOf(r.xids?.[i] ?? ""))}</td>`}<td data-v="xf">${sig(x.f)}</td><td data-v="xheat">${sig(x.heat)}</td><td data-v="xt">${Number.isFinite(x.ta) ? `${sig(x.ta)} → ${sig(x.tb)}` : "–"}</td></tr>`).join("")
       + `</tbody></table><p class="sim-note muted" data-v="xnote">${esc(t("Heat from the first faces to the second; negative = the second faces are hotter and warm the first."))}</p>`
+      + (X.some((_x, i) => own(i)) ? `<p class="sim-note muted" data-v="xcasenote">${esc(t("Faces that cannot see out radiate to the case's walls, not to the room.") + (roomAir ? " " + t("The air in the case is still taken at the room's temperature: to solve that air too, make a flow study from this one (From thermal study, then Air inside).") : ""))}</p>` : "")
       + (X.some(x => !(x.f > 0)) ? `<p class="sim-prob" data-v="xnone">${esc(t("Some of these face sets do not see each other (view factor 0): they exchange nothing. Check that the faces face each other."))}</p>` : "");
   }
 

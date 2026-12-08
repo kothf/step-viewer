@@ -1,4 +1,4 @@
-// Hole positions from sketch points (FR-FT-050, a CAD app's Hole Wizard Positions): a hole with `sketch` drills at
+// Hole positions from sketch points (FR-FT-050, a CAD app's hole command Positions): a hole with `sketch` drills at
 // that sketch's points, follows them when the sketch changes, and the document keeps `plane`/`pts` in step.
 import { test } from "node:test";
 import assert from "node:assert/strict";

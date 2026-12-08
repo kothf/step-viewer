@@ -583,7 +583,7 @@ type Key = keyof Row | "L";
  */
 function detailFeatures(std: FastenerKind, row: Row, feats: Feature[], v: (k: Key) => string, val: (k: Key) => number): Key[] {
   const kind = shapeKind(std), info = fastenerInfo(kind), P = row.p ?? COARSE_PITCH[row.d] ?? 0.15 * row.d;
-  // The thread's size as the Hole Wizard writes it: "M6", "1/4-20 UNC".
+  // The thread's size as the Hole command writes it: "M6", "1/4-20 UNC".
   const own = fastenerInfo(std), tsize = own.inch ? `${Object.keys(own.table).find(k => Math.abs(own.table[k].d - row.d) < 1e-6)} UNC` : `M${row.d}`;
   const chamfer = (id: string, name: string, edges: [string, string][], k: Key): Feature =>
     ({ id, type: "chamfer", name, distance: num(val(k), v(k)), edges: edges.map(faces => ({ faces })) });

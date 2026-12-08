@@ -1,4 +1,4 @@
-// Recognised sketches come back fully defined (FR-FT-102 with FR-SK-045's Fully define sketch), as FeatureWorks gives them.
+// Recognised sketches come back fully defined (FR-FT-102 with FR-SK-045's Fully define sketch), as feature recognition in other CAD apps gives them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Modeller } from "../../src/kernel/model";
@@ -34,7 +34,7 @@ test("fully define: a free rectangle gets H/V relations and dimensions, and noth
   }
 });
 
-test("fully define with sizes: a rectangle gets its width and height and one corner's place (FeatureWorks style)", () => {
+test("fully define with sizes: a rectangle gets its width and height and one corner's place (Feature recognition in other CAD apps style)", () => {
   const sk = { ...rect("r", 60, 40), ents: rect("r", 60, 40).ents.map(e => e.t === "point" ? { ...e, x: e.x + 37, y: e.y + 23 } : e) };
   const { sketch } = fullyDefineSketch(sk, { sizes: true });
   assert.equal(solve(sketch).dof, 0);
