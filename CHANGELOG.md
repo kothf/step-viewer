@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.884.0] - 2026-12-08
+## [1.885.0] - 2026-12-08
 
 ### Added
 
@@ -17,6 +17,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Ctrl+, right after closing Settings with OK did not open it again.
+
+## [1.884.0] - 2026-12-08
+
+### Added
+
+- Macros (File ▸ Macros…): write a short JavaScript macro that builds or changes the open part, or makes a new one, and run it with Run macro or Ctrl+Enter. A macro reads the part's features and variables, sets variables and dimensions, draws sketches (lines, rectangles, circles, arcs, polygons, slots), extrudes, cuts, revolves, fillets, chamfers, adds planes, suppresses and removes features, and can build the part to read its volume, mass, faces and errors. What it changes goes in as one undo step "Macro: <name>"; a macro that fails, or is stopped, leaves the part as it was and says which line failed.
+- Macros run on their own, cut off from the page: no network, no browser storage, no access to the app's window, and code made from text is refused. A macro is stopped after 60 seconds of its own time, with Stop, or with Esc.
+- The Macros window keeps your macros in this browser, starts from five examples (a plate with holes, a flange from variables, rounded edges, a size table, a list of the features), and imports and exports them as .js files. The functional requirements for the scripting work are in docs/FRS-scripting.md.
+
 ## [1.883.0] - 2026-12-08
 
 ### Changed
@@ -6143,7 +6152,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.884.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.885.0...HEAD
+[1.885.0]: https://github.com/kothf/step-viewer/compare/v1.884.0...v1.885.0
 [1.884.0]: https://github.com/kothf/step-viewer/compare/v1.883.0...v1.884.0
 [1.883.0]: https://github.com/kothf/step-viewer/compare/v1.882.0...v1.883.0
 [1.882.0]: https://github.com/kothf/step-viewer/compare/v1.881.0...v1.882.0

@@ -769,6 +769,24 @@ export class ModelController {
   /** The open part and its file name (null when no part is open). */
   openPart() { return this.store ? { doc: this.store.doc, fileName: this.fileName } : null; }
 
+  /** Why a macro cannot change the open part now (FR-SC-044), or null. */
+  macroBlocked(): string | null {
+    return this.store && this.mode.kind !== "none" ? "Close the open command or sketch first" : null;
+  }
+
+  /** Puts a macro's working copy in place as one undo step (FR-SC-044), or opens it as a new part. */
+  applyMacro(doc: PartDoc, isNew: boolean, label: string): boolean {
+    if (isNew || !this.store) { this.load(doc, "", null); this.warm(); return true; }
+    if (this.mode.kind !== "none") return false;
+    const ok = this.store.change(label, d => {
+      const id = d.id;
+      for (const k of Object.keys(d)) delete (d as unknown as Record<string, unknown>)[k];
+      Object.assign(d, JSON.parse(JSON.stringify(doc)), { id });
+    });
+    this.renderTree();
+    return ok;
+  }
+
   // ---------- opening and closing ----------
 
   /** Starts a new, empty part. */
