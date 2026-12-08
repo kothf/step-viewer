@@ -38,6 +38,8 @@ export interface Material {
   color?: string;
   /** Key of `SOURCES`. */
   src?: string;
+  /** The user library holding it (`MaterialLibrary.id`; absent = My materials). Only for the user's own materials. */
+  lib?: string;
   /** Public page the density, modulus and strengths were checked against (no scheme), see `CHECKED`. */
   ref?: string;
 }
@@ -583,17 +585,166 @@ export function mergeCustom(current: Material[], text: string): MaterialImport {
 
 /** Stores the whole list of the user's materials (an import). */
 export function setCustom(list: Material[]): boolean {
-  try { localStorage.setItem(STORE, JSON.stringify(list)); return true; } catch { return false; }
+  try { localStorage.setItem(STORE, JSON.stringify(list.map(stripLib))); return true; } catch { return false; }
 }
 
-/** Built-in materials, then the user's own. */
-export function allMaterials(): Material[] { return [...LIBRARY, ...customMaterials()]; }
+// ---------- the user's libraries (My materials + any number of named ones) ----------
+/** A user library: My materials (id `MINE`, kept under `mc:materials`) or a named one (under `mc:matLibs`). */
+export interface MaterialLibrary { id: string; name: string; materials: Material[] }
+export const MINE = "mine";
+export const MINE_NAME = "My materials";
+const LIBS = "mc:matLibs";
+const stripLib = (m: Material): Material => { const { lib: _l, ...r } = m; return r; };
+
+/** Named libraries from their stored text (bad entries dropped, ids and names unique). */
+export function parseLibraries(text: string | null): MaterialLibrary[] {
+  let a: unknown;
+  try { a = JSON.parse(text ?? "[]"); } catch { return []; }
+  if (!Array.isArray(a)) return [];
+  const ids = new Set<string>([MINE]), names = new Set<string>([MINE_NAME.toLowerCase()]);
+  const out: MaterialLibrary[] = [];
+  for (const x of a) {
+    if (!x || typeof x !== "object") continue;
+    const o = x as Record<string, unknown>;
+    const id = typeof o.id === "string" && /^[a-z0-9-]{1,40}$/.test(o.id) ? o.id : "";
+    const name = libraryName(o.name);
+    if (!id || !name || ids.has(id) || names.has(name.toLowerCase())) continue;
+    ids.add(id); names.add(name.toLowerCase());
+    out.push({ id, name, materials: parseCustom(JSON.stringify(Array.isArray(o.materials) ? o.materials : [])).map(m => ({ ...m, lib: id })) });
+  }
+  return out;
+}
+
+/** A library name as typed: trimmed, one line, at most 60 characters; "" = unusable. */
+export function libraryName(x: unknown): string {
+  return typeof x === "string" ? x.replace(/[\u0000-\u001f/\\]+/g, " ").trim().slice(0, 60) : "";
+}
+
+function storedLibraries(): MaterialLibrary[] {
+  try { return typeof localStorage === "undefined" ? [] : parseLibraries(localStorage.getItem(LIBS)); } catch { return []; }
+}
+function storeLibraries(list: MaterialLibrary[]): boolean {
+  try { localStorage.setItem(LIBS, JSON.stringify(list.map(l => ({ id: l.id, name: l.name, materials: l.materials.map(stripLib) })))); return true; } catch { return false; }
+}
+
+/** Every user library, My materials first. */
+export function userLibraries(): MaterialLibrary[] {
+  return [{ id: MINE, name: MINE_NAME, materials: customMaterials() }, ...storedLibraries()];
+}
+
+/** The library with this id, or undefined. */
+export function libraryOf(id: string | undefined): MaterialLibrary | undefined {
+  return userLibraries().find(l => l.id === (id ?? MINE));
+}
+
+/** An id for a new library made from its name. */
+export function libraryId(name: string, taken: Iterable<string>): string {
+  const have = new Set(taken);
+  const base = (name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30)) || "lib";
+  let id = base === MINE ? "lib" : base, k = 2;
+  while (have.has(id) || id === MINE) id = `${base}-${k++}`;
+  return id;
+}
+
+/** Why a library name cannot be used ("" = it can), as an English key for `t()`. */
+export function libraryNameProblem(name: string, except?: string): string {
+  if (!name) return "Give the library a name.";
+  if (userLibraries().some(l => l.id !== except && l.name.toLowerCase() === name.toLowerCase())) return "A library with this name is already there. Choose another name.";
+  return "";
+}
+
+/** Makes an empty library; returns it, or null when the name is taken or empty. */
+export function addLibrary(name: string): MaterialLibrary | null {
+  const n = libraryName(name);
+  if (libraryNameProblem(n)) return null;
+  const list = storedLibraries();
+  const lib: MaterialLibrary = { id: libraryId(n, list.map(l => l.id)), name: n, materials: [] };
+  list.push(lib);
+  return storeLibraries(list) ? lib : null;
+}
+
+/** Renames a named library (My materials keeps its name); false when the name cannot be used. */
+export function renameLibrary(id: string, name: string): boolean {
+  const n = libraryName(name);
+  if (id === MINE || libraryNameProblem(n, id)) return false;
+  const list = storedLibraries(), lib = list.find(l => l.id === id);
+  if (!lib) return false;
+  lib.name = n;
+  return storeLibraries(list);
+}
+
+/** Deletes a named library with its materials (My materials can only be emptied). */
+export function removeLibrary(id: string): boolean {
+  if (id === MINE) return setCustom([]);
+  return storeLibraries(storedLibraries().filter(l => l.id !== id));
+}
+
+/** Replaces the materials of a library. */
+export function setLibrary(id: string, list: Material[]): boolean {
+  if (id === MINE) return setCustom(list);
+  const libs = storedLibraries(), lib = libs.find(l => l.id === id);
+  if (!lib) return false;
+  lib.materials = list.map(m => ({ ...m, lib: id }));
+  return storeLibraries(libs);
+}
+
+/** Adds or replaces (by name) a material in a library; false when the name is a built-in one or the library is gone. */
+export function saveToLibrary(id: string, m: Material): boolean {
+  const v = validMaterial(m);
+  if (!v || LIBRARY.some(x => x.name.toLowerCase() === v.name.toLowerCase())) return false;
+  const lib = libraryOf(id);
+  if (!lib) return false;
+  return setLibrary(lib.id, [...lib.materials.filter(x => x.name !== v.name), v]);
+}
+
+export function removeFromLibrary(id: string, name: string): boolean {
+  const lib = libraryOf(id);
+  return !!lib && setLibrary(lib.id, lib.materials.filter(x => x.name !== name));
+}
+
+/** The file of one library: like `customFile`, with the library's name (version 2). */
+export function libraryFile(lib: { name: string; materials: Material[] }): string {
+  const o = JSON.parse(customFile(lib.materials));
+  return JSON.stringify({ format: MATERIALS_FORMAT, version: 2, library: lib.name, materials: o.materials }, null, 2) + "\n";
+}
+
+/** The library name a materials file carries (version 2), or "" (version 1 and bare lists: My materials). */
+export function fileLibraryName(text: string): string {
+  try { const d = JSON.parse(text); return d && typeof d === "object" && !Array.isArray(d) ? libraryName(d.library) : ""; } catch { return ""; }
+}
+
+export interface LibraryImport extends MaterialImport { lib: MaterialLibrary; made: boolean }
+
+/**
+ * Reads a materials file into the library it names (made when no library has that name); files without a
+ * library name (My materials exports of earlier versions) go into `into` (default My materials). Throws NOT_MATERIALS.
+ */
+export function importLibrary(text: string, into = MINE): LibraryImport {
+  const name = fileLibraryName(text);
+  let lib = name ? userLibraries().find(l => l.name.toLowerCase() === name.toLowerCase()) : libraryOf(into) ?? libraryOf(MINE)!;
+  const r = mergeCustom(lib?.materials ?? [], text);
+  let made = false;
+  if (!lib) {
+    if (!r.added.length && !r.replaced.length) throw new Error("NOT_MATERIALS");
+    lib = addLibrary(name)!;
+    if (!lib) throw new Error("NOT_STORED");
+    made = true;
+  }
+  if ((r.added.length || r.replaced.length) && !setLibrary(lib.id, r.list)) throw new Error("NOT_STORED");
+  return { ...r, lib: libraryOf(lib.id)!, made };
+}
+
+/** Built-in materials, then the user's own (every library). */
+export function allMaterials(): Material[] { return [...LIBRARY, ...userMaterials()]; }
+
+/** The user's own materials of every library (`lib` set on those of named libraries). */
+export function userMaterials(): Material[] { return userLibraries().flatMap(l => l.materials); }
 
 /** A material by its name (case-insensitive), the user's own included. */
 export function findMaterial(name: string | null | undefined): Material | undefined {
   if (!name) return undefined;
   const n = name.toLowerCase();
-  return LIBRARY.find(m => m.name.toLowerCase() === n) ?? customMaterials().find(m => m.name.toLowerCase() === n);
+  return LIBRARY.find(m => m.name.toLowerCase() === n) ?? userMaterials().find(m => m.name.toLowerCase() === n);
 }
 
 /** What a document stores for a material: every known property, so the file stands alone. */
