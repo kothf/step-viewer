@@ -36,6 +36,8 @@ export interface VaultInfo {
   searches?: SavedSearch[];
   /** FR-PDM-036: a release stores the PDF of drawings and the STEP of parts and assemblies beside them (absent: on). */
   outputs?: boolean;
+  /** Releasing a drawing also stores a DWG of each sheet (off unless true). */
+  outputDwg?: boolean;
   /** User accounts with hashed passwords (FR-PDM-037): when there is one, the vault asks who is working before anything. */
   accounts?: Account[];
 }
@@ -882,7 +884,7 @@ export class Vault {
   has(role: Role) { return this.rolesOf().includes(role); }
 
   /** Changes vault settings (Admin); logged as a settings change (FR-PDM-060). */
-  async saveSettings(patch: Partial<Pick<VaultInfo, "revScheme" | "workflow" | "cards" | "numbering" | "roles" | "shared" | "commentRequired" | "searches" | "name" | "outputs">>, what = "settings") {
+  async saveSettings(patch: Partial<Pick<VaultInfo, "revScheme" | "workflow" | "cards" | "numbering" | "roles" | "shared" | "commentRequired" | "searches" | "name" | "outputs" | "outputDwg">>, what = "settings") {
     if (what !== "saved search" && !this.has("Admin")) throw new VaultError("Only an Admin can change the vault settings.");
     if (patch.workflow) {
       const w = patch.workflow, names = new Set(w.states.map(s => s.name));
