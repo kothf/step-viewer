@@ -279,7 +279,9 @@ jobs:
           hdiutil attach -nobrowse -mountpoint /tmp/mc out/*.dmg
           cp -R /tmp/mc/MobiusCAD.app "$HOME/Applications/" 2>/dev/null || { mkdir -p "$HOME/Applications"; cp -R /tmp/mc/MobiusCAD.app "$HOME/Applications/"; }
           hdiutil detach /tmp/mc
-          exe="$HOME/Applications/MobiusCAD.app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$HOME/Applications/MobiusCAD.app/Contents/Info.plist")"
+          ls -la "$HOME/Applications/MobiusCAD.app/Contents/MacOS"
+          exe="$(find "$HOME/Applications/MobiusCAD.app/Contents/MacOS" -maxdepth 1 -type f -perm -u+x | head -1)"
+          test -n "$exe"
           echo "MC_EXE=$exe" >> "$GITHUB_ENV"
           lipo -archs "$exe"
           codesign -dv "$HOME/Applications/MobiusCAD.app" 2>&1 | head -5
