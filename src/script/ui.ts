@@ -10,7 +10,7 @@ import type { ModelKernel } from "../model/kernelClient";
 import { EXAMPLES, freeName, lastMacro, loadMacros, macroFileName, macroId, nameOfFile, recordingName, rememberMacro, saveMacros, type Macro } from "./macros";
 import { recordChange } from "./record";
 import { macroPlugin, pluginFileName } from "./plugins";
-import type { Selection } from "./api";
+import type { DrawingRequest, Selection } from "./api";
 import { runInSandbox, DEFAULT_LIMIT_S, type Running } from "./runner";
 import type { RunResult } from "./run";
 
@@ -29,6 +29,8 @@ export interface MacroHost {
   kernel(): Promise<ModelKernel>;
   /** Faces and edges picked in the view (FR-SC-064). */
   selection?(): Selection;
+  /** Makes the drawing a run asked for (FR-SC-086) of the part or assembly now on screen; the files saved. */
+  makeDrawing?(req: DrawingRequest): Promise<string[]>;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -72,10 +74,10 @@ async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (k
     return res;
   }
   if (res.value !== undefined) line("log", res.value);
-  if (!res.doc && !res.asm) { line("done", t("Done. Nothing to change.")); return res; }
+  if (!res.doc && !res.asm && !res.drawing) { line("done", t("Done. Nothing to change.")); return res; }
   if (host.blocked() && !(res.doc ? res.isNew : res.asmNew)) { line("error", t(host.blocked()!)); return { ...res, ok: false }; }
-  // A macro that only made an assembly leaves the open part alone and says nothing about it.
-  const partSame = !!res.asm && !!res.doc && !res.isNew && JSON.stringify(res.doc) === JSON.stringify(host.doc());
+  // A macro that only made an assembly or a drawing leaves the open part alone and says nothing about it.
+  const partSame = (!!res.asm || !!res.drawing) && !!res.doc && !res.isNew && JSON.stringify(res.doc) === JSON.stringify(host.doc());
   if (res.doc && !partSame) applyPart(host, m.name, res, line);
   if (res.asm && host.applyAsm) {
     const a = res.asm, s = res.asmSummary ?? { added: 0, changed: 0, removed: 0 };
@@ -83,6 +85,17 @@ async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (k
     if (res.asmNew) line("done", t("Done. New assembly {name} with {n} components.", { name: a.name, n: a.components.length }));
     else if (!changed) line("done", t("Done. The assembly did not change."));
     else line("done", t("Done: {a} components added, {c} changed, {r} removed. Undo takes it back in one step.", { a: s.added, c: s.changed, r: s.removed }));
+  }
+  if (res.drawing) {
+    if (!host.makeDrawing) { line("error", t("Drawings cannot be made here")); return { ...res, ok: false }; }
+    line("info", t("Making the drawing…"));
+    try {
+      const saved = await host.makeDrawing(res.drawing);
+      line("done", saved.length ? t("Drawing made and saved as {files}.", { files: saved.join(", ") }) : t("Drawing made. Close this window to see it."));
+    } catch (e) {
+      line("error", t("The drawing could not be made: {err}", { err: t((e as Error).message) }));
+      return { ...res, ok: false };
+    }
   }
   return res;
 }

@@ -115,6 +115,22 @@ log("Bill of materials:", a.bom());
 `,
   },
   {
+    id: "drawing", name: "Plate with a drawing", code: `// A new plate with four holes, then its drawing: front, top and side on an A3 sheet, saved as PDF and DXF.
+const p = mc.newPart("Plate 100x60");
+const s = p.sketch("XY");
+s.rect(0, 0, 100, 60);
+const plate = p.extrude(s, 20);
+const holes = p.sketch(plate.face("top"));
+for (const [x, y] of [[40, 20], [-40, 20], [40, -20], [-40, -20]]) holes.circle(x, y, 4);
+p.cut(holes);
+
+mc.drawing({ size: "A3", title: "Plate", number: "PL-100", material: "Steel" })
+  .exportPdf("plate-100")
+  .exportDxf("plate-100");
+log("The drawing is made when the macro ends.");
+`,
+  },
+  {
     id: "table", name: "Size table", code: `// Builds the part at several widths and lists the volumes. The part keeps the last width.
 const p = mc.newPart("Size table");
 p.setVar("W", "40");

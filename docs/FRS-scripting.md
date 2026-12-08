@@ -62,8 +62,8 @@ Out of scope: scripts that click the user interface (UI automation), scripts tha
 | SC1 | Part API (read, variables, sketches, extrude, cut, revolve, fillet, chamfer, plane, generic add/edit/remove/suppress, build and measure), sandbox, Macros window with editor, console, examples, import/export | AT-SC1-1..12 pass |
 | SC2 | Macro recording, `mc.selection()`, Run on the selection, macro buttons on the quick bar | AT-SC2-1..6 pass |
 | SC3 | Plugins: file format, install with a trust prompt, commands on a Macros tab of the command bar, parameter dialogs, enable/disable/uninstall | AT-SC3-1..7 pass (done in 1.892.0) |
-| SC4a | Assemblies: `mc.asm`, `mc.newAsm`, parts made inside the assembly, insert, move, fix, mate, pattern, remove, suppress, BOM | AT-SC4-1..4 pass (done in 1.894.0) |
-| SC4b | Drawings: `mc.drawing()` with standard views and a sheet format, export PDF/DXF | AT-SC4-5..6 pass |
+| SC4a | Assemblies: `mc.asm`, `mc.newAsm`, parts made inside the assembly, insert, move, fix, mate, pattern, remove, suppress, BOM | AT-SC4-1..4 pass (done in 1.895.0) |
+| SC4b | Drawings: `mc.drawing()` with standard views and a sheet format, export PDF/DXF | AT-SC4-5..6 pass (done in 1.895.0) |
 | SC4c | Run a macro on many files (desktop app: a folder) with a summary | AT-SC4-7..8 pass |
 | SC5 | API reference in Help, TypeScript declarations and completion in the editor, examples library of 12+ scripts | AT-SC5-1..4 pass |
 
@@ -178,7 +178,7 @@ Limits named up front:
 | FR-SC-083 | `asm.mate(type, a, b, value | { value, flip, align, name })`: `a`, `b` = `comp.ref(face)` where `face` is a face handle (`ex.face("top")`) or a face name; types coincident, parallel, perpendicular, tangent, concentric, distance (mm), angle (deg), lock. Mates are solved when the assembly is shown after the run, as when they are added by hand. |
 | FR-SC-084 | `asm.pattern(seeds, { kind: "linear" \| "circular", dir: comp.ref(face), count, spacing (mm, or deg for circular), equal, flip })`. |
 | FR-SC-085 | `asm.bom()` = `{ item, name, qty }` rows, one per part, in the order the parts are first used, counting pattern instances, without suppressed components. |
-| FR-SC-086 | `mc.drawing(source?)` (SC4b): a new drawing of the open part or assembly, or of one made in the run, with the standard three views on a sheet format; `exportPdf(name?)` / `exportDxf(name?)` save it. |
+| FR-SC-086 | `mc.drawing(options?)` (SC4b): a new drawing of the open part or assembly, or of one made in the run, with the standard three views on a sheet format; `exportPdf(name?)` / `exportDxf(name?)` save it. Options: `of` part/asm, `size` A4…A0 / ANSI A…E, `format` iso/ansi/gost, `projection` first/third, `views` standard/none, title block text `title`, `number`, `material`, `author`, and the drawing's `name`. One drawing per run; the sandbox records the request and the page makes the drawing after applying the run, so a drawing cannot be undone with the part. A run with a drawing open is refused (the drawing must be closed first). |
 | FR-SC-087 | Run on many files (SC4c): pick files (desktop: a folder); each part or assembly is opened, the macro runs, the file is saved; a summary lists the files that failed and why. |
 
 Limits of SC4a, named up front:

@@ -21112,6 +21112,38 @@ return JSON.stringify({ out, ev, tm });`);
       `macros SC4: remove and move in the open assembly is one undo step (${JSON.stringify({ edited, undone })})`);
     await ctx.close();
   }
+  if (inShard(6)) {
+    // macros SC4b: the "Plate with a drawing" example makes the plate, then its drawing with three views on an A3 sheet,
+    // and saves it as PDF (one page) and DXF (AutoCAD 2000) under the names the macro gave (AT-SC4-5/6).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    const files = {};
+    mp.on("download", async d => { const p = await d.path().catch(() => null); if (p) files[d.suggestedFilename()] = await readFile(p); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "drawing");
+    await mp.click("#mac-dlg [data-a=run]");
+    await mp.waitForFunction(() => /Drawing made|could not be made|failed|Stopped/.test(document.querySelector("#mac-dlg .mac-out")?.textContent ?? ""), null, { timeout: 300000 }).catch(() => {});
+    for (let i = 0; i < 50 && Object.keys(files).length < 2; i++) await mp.waitForTimeout(100);
+    const got = await mp.evaluate(() => {
+      const d = window.__sv.drw.doc();
+      return { open: document.querySelector("#app").classList.contains("drawing"), name: d?.name, size: d?.sheets[0].size, views: d?.sheets[0].views.length ?? 0, title: d?.props.title, number: d?.props.number, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    const pdf = files["plate-100.pdf"]?.toString("latin1") ?? "", dxf = files["plate-100.dxf"]?.toString("latin1") ?? "";
+    const pages = (pdf.match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+    check(got.open && got.size === "A3" && got.views === 3 && got.title === "Plate" && got.number === "PL-100" && /saved as plate-100\.pdf, plate-100\.dxf/.test(got.out)
+      && pdf.startsWith("%PDF") && pages === 1 && /AC1015/.test(dxf) && /\bLINE\b|\bLWPOLYLINE\b|\bARC\b/.test(dxf),
+      `macros SC4b: the drawing example makes three views on A3 and saves a one-page PDF and a DXF (${JSON.stringify({ ...got, files: Object.keys(files), pages, dxf: dxf.length })})`);
+    await mp.click("#mac-dlg [data-a=close]");
+    await ctx.close();
+  }
   if (inShard(2)) {
     // model 1.805: Revolve about a line drawn alone in another sketch; both sketches stay drawn; Extrude takes a sketch clicked in the view.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

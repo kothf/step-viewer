@@ -37,6 +37,20 @@ export class ScriptError extends Error { constructor(msg: string) { super(msg); 
 /** The part document a part handle works on, and its last build. */
 interface Box { doc: PartDoc | null; lastBuild: { key: string; info: BuildInfo } | null }
 
+/** Sheet sizes a macro may ask for (no custom size). */
+export const SHEET_SIZES = ["A4", "A3", "A2", "A1", "A0", "ANSI A", "ANSI B", "ANSI C", "ANSI D", "ANSI E"] as const;
+/** A drawing a macro asks the page to make after the run (FR-SC-086). */
+export interface DrawingRequest {
+  of: "part" | "asm";
+  size: (typeof SHEET_SIZES)[number];
+  format: "iso" | "ansi" | "gost";
+  projection: "first" | "third";
+  /** "standard" = front, top and side lined up, at a scale that fits; "none" = an empty sheet. */
+  views: "standard" | "none";
+  name?: string; title?: string; number?: string; material?: string; author?: string;
+  exports: { kind: "pdf" | "dxf"; name?: string }[];
+}
+
 /** Mate types a script may add with `asm.mate` (FR-SC-083). */
 export const SCRIPT_MATES: readonly MateType[] = ["coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle", "lock"];
 
@@ -614,8 +628,44 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     json() { return copy(A()); },
   };
 
+  // ---------- a drawing (FR-SC-086, SC4b) ----------
+  // The sandbox has no drawing kernel: the run records what to make, and the page makes the drawing after it.
+  let drawingReq: DrawingRequest | null = null;
+  const drawing = (opts: Partial<Omit<DrawingRequest, "exports">> = {}) => {
+    if (drawingReq) throw new ScriptError("A macro makes one drawing per run");
+    const of = opts.of ?? (asmDoc ? "asm" : "part");
+    if (of !== "part" && of !== "asm") throw new ScriptError(`of "${of}": use "part" or "asm"`);
+    if (of === "asm" ? !asmDoc : !main.doc) throw new ScriptError(of === "asm" ? "There is no assembly to draw: open one or call mc.newAsm() first" : "There is no part to draw: open one or call mc.newPart() first");
+    const size = opts.size ?? "A3";
+    if (!SHEET_SIZES.includes(size)) throw new ScriptError(`size "${size}": use ${SHEET_SIZES.join(", ")}`);
+    const format = opts.format ?? (size.startsWith("ANSI") ? "ansi" : "iso");
+    if (format !== "iso" && format !== "ansi" && format !== "gost") throw new ScriptError(`format "${format}": use "iso", "ansi" or "gost"`);
+    const projection = opts.projection ?? (format === "ansi" ? "third" : "first");
+    if (projection !== "first" && projection !== "third") throw new ScriptError(`projection "${projection}": use "first" or "third"`);
+    const views = opts.views ?? "standard";
+    if (views !== "standard" && views !== "none") throw new ScriptError(`views "${views}": use "standard" or "none"`);
+    const text = (x: unknown, what: string) => { if (x != null && typeof x !== "string") throw new ScriptError(`${what} must be text`); return x as string | undefined; };
+    const req: DrawingRequest = { of, size, format, projection, views, exports: [] };
+    for (const k of ["name", "title", "number", "material", "author"] as const) { const v = text(opts[k], k); if (v) req[k] = v; }
+    drawingReq = req;
+    const fileName = (n: unknown, ext: string) => {
+      if (n == null) return undefined;
+      if (typeof n !== "string" || !n.trim() || /[\\/:*?"<>|]/.test(n)) throw new ScriptError(`A file name is text without \\ / : * ? " < > |`);
+      return n.trim().toLowerCase().endsWith(ext) ? n.trim() : `${n.trim()}${ext}`;
+    };
+    return {
+      get of() { return req.of; },
+      /** Saves the drawing as PDF once its views are made (all sheets). */
+      exportPdf(name?: string) { req.exports.push({ kind: "pdf", name: fileName(name, ".pdf") }); return this; },
+      /** Saves the sheet as DXF (AutoCAD 2000) once its views are made. */
+      exportDxf(name?: string) { req.exports.push({ kind: "dxf", name: fileName(name, ".dxf") }); return this; },
+      json() { return copy(req); },
+    };
+  };
+
   const mc = {
     apiVersion: API_VERSION,
+    drawing,
     version: o.version,
     get units() { return main.doc?.units.length ?? asmDoc?.units.length ?? "mm"; },
     get part() { return main.doc ? part : null; },
@@ -644,6 +694,8 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
 
   return {
     mc,
+    /** The drawing the run asked for (FR-SC-086), or null. */
+    drawingRequest: () => drawingReq,
     /** The working copy, checked (FR-SC-045), or null when there is none. */
     finish(): { doc: PartDoc; isNew: boolean } | null {
       const d = main.doc;

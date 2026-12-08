@@ -1,6 +1,6 @@
 // Runs one macro's text against a fresh `mc` (FR-SC-001, FR-SC-043). Pure: the sandbox worker and the
 // unit tests both call `runMacro`; the worker adds the locked-down globals and the time limit.
-import { makeMc, ScriptError, show, changeSummary, asmSummary, type ScriptHost, type Selection } from "./api";
+import { makeMc, ScriptError, show, changeSummary, asmSummary, type DrawingRequest, type ScriptHost, type Selection } from "./api";
 import type { PartDoc } from "../model/types";
 import type { AsmDoc } from "../asm/types";
 
@@ -35,6 +35,8 @@ export interface RunResult {
   asmNew?: boolean;
   /** Components added, changed and removed. */
   asmSummary?: { added: number; changed: number; removed: number };
+  /** The drawing the run asked for (FR-SC-086): the page makes it after applying the part or assembly. */
+  drawing?: DrawingRequest;
   error?: string;
   /** 1-based line of the macro the error came from, where the engine says. */
   line?: number | null;
@@ -48,7 +50,7 @@ export interface RunResult {
  */
 export async function runMacro(code: string, start: PartDoc | AsmDoc | null, host: ScriptHost, log: (kind: "log" | "warn" | "error", text: string) => void, version = "dev", selection?: Selection, params?: Record<string, number | string | boolean>): Promise<RunResult> {
   const off = await probe();
-  const { mc, finish, finishAsm } = makeMc(start, host, { version, log, selection, params });
+  const { mc, finish, finishAsm, drawingRequest } = makeMc(start, host, { version, log, selection, params });
   // Modules would load code from anywhere (FR-SC-041): the word is refused before anything runs.
   const imp = /\bimport\b/.exec(code);
   if (imp) return { ok: false, error: "A macro cannot import code: write it into the macro", line: code.slice(0, imp.index).split("\n").length };
@@ -64,6 +66,7 @@ export async function runMacro(code: string, start: PartDoc | AsmDoc | null, hos
       ok: true,
       ...(out ? { doc: out.doc, isNew: out.isNew, summary: changeSummary(out.isNew ? null : startPart, out.doc) } : {}),
       ...(a ? { asm: a.doc, asmNew: a.isNew, asmSummary: asmSummary(a.isNew ? null : startAsm, a.doc) } : {}),
+      ...(drawingRequest() ? { drawing: drawingRequest()! } : {}),
       ...(ret !== undefined ? { value: show(ret) } : {}),
     };
   } catch (e) {
