@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.888.0] - 2026-12-08
+
+### Added
+
+- Settings ▸ View and selection (was View and performance): Projection (orthographic or perspective), Show tangent edges, Show the view cube, Smooth camera moves, Select with a lasso and Pick distance (5 to 40 px, how close the pointer must come to a point or an edge to snap to it). The view's own switches (P and O keys, Display ▸ Tangent edges, the lasso button) keep the same settings, so Settings always shows what the view does; all of them go into the settings file and the desktop app's config folder.
+
 ## [1.887.0] - 2026-12-08
 
 ### Added
@@ -6169,7 +6175,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.887.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.888.0...HEAD
+[1.888.0]: https://github.com/kothf/step-viewer/compare/v1.887.0...v1.888.0
 [1.887.0]: https://github.com/kothf/step-viewer/compare/v1.886.0...v1.887.0
 [1.886.0]: https://github.com/kothf/step-viewer/compare/v1.885.0...v1.886.0
 [1.885.0]: https://github.com/kothf/step-viewer/compare/v1.884.0...v1.885.0

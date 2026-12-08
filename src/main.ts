@@ -3497,6 +3497,21 @@ window.addEventListener("keydown", e => {
 });
 $<HTMLInputElement>("#tangent-edges").checked = viewer.tangentEdges;
 $<HTMLInputElement>("#tangent-edges").addEventListener("change", e => viewer.setTangentEdges((e.target as HTMLInputElement).checked));
+// Settings ▸ View and selection: the view's own toggles (toolbar, Display menu, heads-up bar) write the same keys.
+const applyViewPrefs = (_p?: unknown, changed?: string[]) => {
+  const has = (k: string) => !changed || changed.includes(k);
+  if (has("tangentEdges") && getPref("tangentEdges") !== viewer.tangentEdges) viewer.setTangentEdges(getPref("tangentEdges"));
+  $<HTMLInputElement>("#tangent-edges").checked = viewer.tangentEdges;
+  $("#navcube").hidden = !getPref("navCube");
+  viewer.animateViews = getPref("animateView");
+  snapper.radiusPx = getPref("pickRadius");
+  const lasso = getPref("lasso");
+  if (lasso !== lassoMode()) setLassoMode(lasso);
+  document.querySelectorAll<HTMLElement>('#hud [data-hud="lasso"]').forEach(b => { b.setAttribute("aria-pressed", String(lasso)); b.classList.toggle("on", lasso); });
+  if (changed?.includes("projection")) setProjection(getPref("projection"));
+};
+applyViewPrefs();
+onPrefs(applyViewPrefs);
 $<HTMLInputElement>("#ao").addEventListener("change", e => { viewer.aoEnabled = (e.target as HTMLInputElement).checked; viewer.invalidate(); });
 // Surface analyses (FR-MEA-005): picked in the Display menu, set up and explained in a panel in the view.
 const surfAna = new SurfaceAnalysis(viewer, {

@@ -4,7 +4,7 @@
 // (localStorage) or, for language, theme, tips, units and decimals, behind the host.
 import { t } from "./i18n";
 import { trapFocus } from "./ui";
-import { AUTOSAVE_CHOICES, DEFAULT_PREFS, loadPrefs, setPrefs, settingMatches, type PrefKey, type Prefs } from "./prefs";
+import { AUTOSAVE_CHOICES, DEFAULT_PREFS, PICK_RADIUS, loadPrefs, setPrefs, settingMatches, type PrefKey, type Prefs } from "./prefs";
 import { SNAP_KINDS, parseSnaps } from "./sketch/snaps";
 import { RESERVED, assign, comboOf, loadShortcuts, saveShortcuts, type Shortcuts } from "./shortcuts";
 import { MINE, MINE_NAME, userLibraries, type MatRef } from "./tools/materials";
@@ -56,7 +56,7 @@ const HOST_DEFAULTS: Record<HostKey, string> = { lang: "en", theme: "light", tip
 const PAGES: [SettingsPage, string, string][] = [
   ["general", "General", ""],
   ["units", "Units", "M2 11h12M4 11V8M6 11V9M8 11V7M10 11V9M12 11V8"],
-  ["view", "View and performance", "M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"],
+  ["view", "View and selection", "M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"],
   ["mouse", "Mouse", "M5 2.5h6v6a3 3 0 0 1-6 0zM8 2.5v3"],
   ["keys", "Keyboard", "M1.5 4.5h13v7h-13zM4 7h.01M6.5 7h.01M9 7h.01M11.5 7h.01M5 9.5h6"],
   ["modelling", "Modelling", "M3 5.5 8 3l5 2.5v5L8 13l-5-2.5zM3 5.5 8 8l5-2.5M8 8v5"],
@@ -91,8 +91,8 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
   };
   const opt = (v: string, label: string, cur: string, raw = false) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(raw ? label : t(label))}</option>`;
   const sel = (attr: string, opts: string) => (id: string) => `<select id="${id}" ${attr}>${opts}</select>`;
-  const num = (k: PrefKey, unit: string, min: string, placeholder = "") => (id: string) =>
-    `<input id="${id}" type="number" min="${min}" step="any" data-p="${k}" value="${p[k] || ""}"${placeholder ? ` placeholder="${esc(t(placeholder))}"` : ""} /> <span class="muted">${esc(t(unit))}</span>`;
+  const num = (k: PrefKey, unit: string, min: string, placeholder = "", max = "") => (id: string) =>
+    `<input id="${id}" type="number" min="${min}"${max ? ` max="${max}"` : ""} step="${max ? "1" : "any"}" data-p="${k}" value="${p[k] || ""}"${placeholder ? ` placeholder="${esc(t(placeholder))}"` : ""} /> <span class="muted">${esc(t(unit))}</span>`;
   const group = (title: string, body: string) => `<section class="set-group"><h4 class="set-gh">${esc(t(title))}</h4>${body}</section>`;
   const autosave = AUTOSAVE_CHOICES.map(s => `<option value="${s}"${s === p.autosave ? " selected" : ""}>${esc(s === 0 ? t("Off") : s === 1 ? t("After each change") : s < 60 ? t("{n} s", { n: s }) : t("{n} min", { n: s / 60 }))}</option>`).join("");
   const snapsOn = parseSnaps(p.snaps);
@@ -118,7 +118,15 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         + row("Angle step", "How much ↑/↓ and the spin arrows change an angle (Shift: ×10).", num("angStep", "°", "0.000001"))),
     view: group("Image quality",
       row("Parts", "How finely parts you model are drawn on screen. Coarse rebuilds faster; it does not change the exact geometry.", sel(`data-p="quality"`, opt("coarse", "Coarse", p.quality) + opt("normal", "Normal", p.quality) + opt("fine", "Fine", p.quality)))
-      + row("Opened files", "Mesh of STEP, IGES and BREP files when they are opened. Fine is smoother and slower; measurements use the exact geometry either way.", sel(`data-p="importQuality"`, opt("draft", "Draft mesh", p.importQuality) + opt("normal", "Normal mesh", p.importQuality) + opt("fine", "Fine mesh", p.importQuality)))),
+      + row("Opened files", "Mesh of STEP, IGES and BREP files when they are opened. Fine is smoother and slower; measurements use the exact geometry either way.", sel(`data-p="importQuality"`, opt("draft", "Draft mesh", p.importQuality) + opt("normal", "Normal mesh", p.importQuality) + opt("fine", "Fine mesh", p.importQuality))))
+      + group("Display",
+        row("Projection", "How depth is shown. The P and O keys and the bar above the model switch it too.", sel(`data-p="projection"`, opt("orthographic", "Orthographic", p.projection) + opt("perspective", "Perspective", p.projection)))
+        + chk("tangentEdges", "Show tangent edges", "Lines where faces meet smoothly, such as the edges of fillets.")
+        + chk("navCube", "Show the view cube", "The cube in the top right corner; click a face, edge or corner to look from there.")
+        + chk("animateView", "Smooth camera moves", "The camera glides to its new place. Off, it jumps at once; with reduced motion turned on in the system it always jumps."))
+      + group("Selection",
+        chk("lasso", "Select with a lasso", "Dragging from empty space draws a free shape instead of a box. The lasso button above the model switches it too.")
+        + row("Pick distance", "How close the pointer must come to a point or an edge to snap to it.", num("pickRadius", "px", String(PICK_RADIUS[0]), "", String(PICK_RADIUS[1])))),
     mouse: group("Buttons and wheel",
       `<ul class="set-note">${["Left drag: rotate the view (in a sketch: draw or select).", "Right drag: pan, or a mouse gesture when gestures are on.", "Wheel: zoom about the pointer."].map(s => `<li>${esc(t(s))}</li>`).join("")}</ul>`
       + row("Middle drag", "In a sketch the middle button always rotates, since the left one draws.", sel(`data-p="middle"`, opt("pan", "Pan", p.middle) + opt("rotate", "Rotate (CAD app style)", p.middle)))

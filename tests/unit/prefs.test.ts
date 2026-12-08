@@ -76,3 +76,22 @@ test("settings moved out of panels: shade, snaps and the opened-file mesh are pr
   assert.ok(!settingMatches("wheel", ["Middle drag Pan"]));
   assert.ok(settingMatches("СЕТК", ["Show grid Показать сетку"]));
 });
+
+test("view and selection settings keep the keys the view's own toggles write", () => {
+  // The Display menu, the view toolbar and the heads-up bar wrote these keys before Settings had them.
+  mem.set("mc:tangentEdges", "0"); mem.set("sv:proj", "perspective"); mem.set("mc:lasso", "1");
+  assert.equal(getPref("tangentEdges"), false);
+  assert.equal(getPref("projection"), "perspective");
+  assert.equal(getPref("lasso"), true);
+  mem.delete("mc:lasso");
+  assert.equal(getPref("lasso"), false);
+  assert.equal(parsePref("projection", "fisheye"), "orthographic");
+  assert.equal(parsePref("pickRadius", null), 15);
+  assert.equal(parsePref("pickRadius", "2"), 5);
+  assert.equal(parsePref("pickRadius", "99"), 40);
+  assert.equal(parsePref("pickRadius", "12.4"), 12);
+  assert.equal(DEFAULT_PREFS.animateView && DEFAULT_PREFS.navCube, true);
+  setPrefs({ projection: "orthographic", navCube: false });
+  assert.equal(mem.get("sv:proj"), "orthographic");
+  assert.equal(mem.get("mc:navCube"), "0");
+});
