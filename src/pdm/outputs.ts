@@ -1,5 +1,5 @@
 // Transition actions (FR-PDM-036): releasing a drawing stores its PDF beside it, releasing a part or an assembly
-// its STEP, named `<part number or name>_rev<revision>`; PDFs of versions that are not released carry a
+// its STEP (and, with the vault's DWG setting, a DWG per drawing sheet), named `<part number or name>_rev<revision>`; PDFs of versions that are not released carry a
 // "Not released" watermark. STEP files carry the revision and part number (FR-PDM-034).
 import fontUrl from "dejavu-fonts-ttf/ttf/DejaVuSans.ttf?url";
 import { stampStepBytes } from "./stepStamp";
@@ -17,6 +17,17 @@ export async function drawingPdf(bytes: Uint8Array, title: string, watermark?: s
   const sheets = await renderDrawing(bytes, occtBase());
   const font = await (await fetch(fontUrl)).arrayBuffer();
   return new Uint8Array(await (await sheetsPdf(sheets, font, title, watermark)).arrayBuffer());
+}
+
+/** A drawing file's release files from one rendering: the PDF of all sheets and, when asked, a DWG per sheet (FR-DWG-010). */
+export async function drawingOutputs(bytes: Uint8Array, title: string, dwg: boolean): Promise<{ pdf: Uint8Array; dwgs: { sheet: string; bytes: Uint8Array }[] }> {
+  const [{ renderDrawing }, { sheetsPdf }] = await Promise.all([import("../drawing/render"), import("../drawing/output")]);
+  const sheets = await renderDrawing(bytes, occtBase());
+  const font = await (await fetch(fontUrl)).arrayBuffer();
+  const pdf = new Uint8Array(await (await sheetsPdf(sheets, font, title)).arrayBuffer());
+  if (!dwg) return { pdf, dwgs: [] };
+  const { sheetDwg } = await import("../drawing/dwg");
+  return { pdf, dwgs: sheets.map(sh => ({ sheet: sh.name, bytes: sheetDwg(sh.prims, sh.W, sh.H) })) };
 }
 
 /** A part's or an assembly's STEP, made in a geometry kernel of its own, stamped with the revision. */
@@ -62,10 +73,18 @@ export async function releaseOutputs(v: Vault, ids: string[]): Promise<{ made: s
     try {
       const bytes = await v.versionBytes(f.id, latest.n);
       const number = f.card?.[PART_NUMBER] || "";
-      const name = `${safe(number || base(f.path))}${f.revision ? `_rev${safe(f.revision)}` : ""}.${kind}`;
-      const out = kind === "pdf" ? await drawingPdf(bytes, number || base(f.path)) : await documentStep(f.path, bytes, { revision: f.revision, number: number || undefined, description: f.card?.Description || undefined });
-      const path = folderOf(f.path) + name;
-      await v.putOutput(path, out, f, `Made on release of ${f.path}${f.revision ? ` (revision ${f.revision})` : ""}`);
+      const stem = `${safe(number || base(f.path))}${f.revision ? `_rev${safe(f.revision)}` : ""}`;
+      const why = `Made on release of ${f.path}${f.revision ? ` (revision ${f.revision})` : ""}`;
+      const path = `${folderOf(f.path)}${stem}.${kind}`;
+      if (kind === "pdf") {
+        const r = await drawingOutputs(bytes, number || base(f.path), v.info.outputDwg === true);
+        await v.putOutput(path, r.pdf, f, why);
+        for (const d of r.dwgs) {
+          const dp = `${folderOf(f.path)}${stem}${r.dwgs.length > 1 ? `_${safe(d.sheet)}` : ""}.dwg`;
+          await v.putOutput(dp, d.bytes, f, why);
+          made.push(dp);
+        }
+      } else await v.putOutput(path, await documentStep(f.path, bytes, { revision: f.revision, number: number || undefined, description: f.card?.Description || undefined }), f, why);
       made.push(path);
     } catch (e) {
       failed.push({ path: f.path, error: (e as Error).message });

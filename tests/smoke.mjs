@@ -6289,7 +6289,7 @@ try {
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const left = await dp.evaluate(() => {
-      const OK = /^(MöbiusCAD|ISO|ANSI|Y14|PDF|SVG|DXF|PNG|dpi|GOST|Ctrl|Esc|Delete|mcaddrw|mm|kg|F|A\d|B|C|D|E|S|Z|Y|P)$/;
+      const OK = /^(MöbiusCAD|ISO|ANSI|Y14|PDF|SVG|DXF|DWG|PNG|dpi|GOST|Ctrl|Esc|Delete|mcaddrw|mm|kg|F|A\d|B|C|D|E|S|Z|Y|P)$/;
       const skip = e => !e || e.closest('[translate="no"], script, style, [hidden]') || getComputedStyle(e).display === "none";
       const bad = new Set();
       const test = (s, where) => { if (s.split(/[^A-Za-zö0-9]+/).map(w => w.replace(/^\d+/, "")).some(w => /[A-Za-z]{2,}/.test(w) && !OK.test(w))) bad.add(`${where}: ${s.trim().slice(0, 60)}`); };
@@ -6596,6 +6596,12 @@ try {
     const dxf2 = (await readFile(await dl2.path())).toString();
     check(/\nAC1015\n/.test(dxf2) && /\nLWPOLYLINE\n/.test(dxf2) && /\nHATCH\n/.test(dxf2) && /\*Model_Space/.test(dxf2) && !/[^\x00-\x7f]/.test(dxf2),
       `drawing: DXF 2000 export (AC1015, LWPOLYLINE, HATCH layer, ASCII only; ${dxf2.length} bytes)`);
+    // DWG (FRS-mechanisms DW1, FR-DWG-001): a binary AC1015 file, named like the sheet.
+    await dp.click('#drw [data-a="export"]');
+    const [dl3] = await Promise.all([dp.waitForEvent("download"), dp.click('#drw [data-x="dwg"]')]);
+    const dwgB = await readFile(await dl3.path());
+    check(dwgB.subarray(0, 6).toString("latin1") === "AC1015" && dwgB.length > 4000 && /\.dwg$/.test(dl3.suggestedFilename()),
+      `drawing: DWG export (AC1015, ${dwgB.length} bytes, ${dl3.suggestedFilename()})`);
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const ru = await dp.evaluate(() => ({ t: window.__sv.drw.prims().filter(x => x.t === "t").map(x => x.s), tb: document.querySelector('#drw [data-a="section"]').textContent }));
@@ -13573,8 +13579,9 @@ try {
     for (let i = 0; ; i++) {
       await vp.click('#vault-panel [data-a="new-ws"]').catch(() => {});
       if (await vp.waitForSelector('#vault-panel [data-a="more"]', { timeout: 8000 }).then(() => true, () => false)) break;
-      const said = await vp.evaluate(() => [document.querySelector("#v-name-err")?.textContent, [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | ")]);
-      if (i === 2) throw new Error(`vault geometry: the new vault did not open (${JSON.stringify(said)})`);
+      const said = await vp.evaluate(() => [document.querySelector("#v-name-err")?.textContent, [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | "), document.querySelector("#v-name")?.value ?? null]);
+      (vp.__said ??= []).push(said);
+      if (i === 2) throw new Error(`vault geometry: the new vault did not open (${JSON.stringify(vp.__said)}, errors ${JSON.stringify(errors.slice(-3))})`);
     }
     // The plate 10 mm thick, then 15 mm: 80 × 50 × 5 mm more material.
     const ids = await vp.evaluate(async ([a, b, asm]) => {
