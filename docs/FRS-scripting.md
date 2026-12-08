@@ -100,7 +100,7 @@ Limits named up front:
 | FR-SC-021 | Sketch builders: `point(x, y)`, `line(x1, y1, x2, y2)`, `polyline(points, closed?)`, `rect(cx, cy, w, h)`, `circle(cx, cy, r)`, `arc(cx, cy, r, from°, to°)`, `polygon(cx, cy, r, sides, rotation°?)`, `slot(x1, y1, x2, y2, width)`. Each returns the made entity ids, so later features can name faces by them. Lines share their end points, so closed shapes are profiles. |
 | FR-SC-022 | Feature builders write the same JSON as the commands: `extrude(sketch, depth | { depth, end: "blind" \| "through" \| "mid", flip, merge })`, `cut(sketch, depth | { … })`, `revolve(sketch, { axis: "X" \| "Y" \| line, angle° })`, `fillet(edges, r)`, `chamfer(edges, d)`, `plane({ base, offset })`. A number may be a string with a unit or an expression of variables. |
 | FR-SC-023 | References: `ex.face("top" \| "bottom" \| entity)` names a face; `ex.edges("sides" \| "top" \| "bottom")` = the edges between neighbouring side faces, or between the side faces and the end face; `part.edge(faceA, faceB)` = one edge. |
-| FR-SC-024 | `part.add(featureJson)` adds any feature type the app knows (checked against `FEATURE_TYPES`), with a new id and a free name; `part.edit(name, patch)` merges values (numbers in a patch may be plain: `{ depth: 30 }`); `part.remove(name)`, `part.suppress(name, on)`, `part.rollTo(name | null)`. |
+| FR-SC-024 | `part.add(featureJson, { before })` adds any feature type the app knows (checked against `FEATURE_TYPES`); it keeps the feature's id and name when they are free in the part, else gives new ones and rewrites later references to the old id in `add` and `edit` calls of the same run; `before` = the feature to put it in front of. `part.edit(name, patch)` merges values (numbers in a patch may be plain: `{ depth: 30 }`; `null` deletes a key; a value object replaces the old one whole); `part.remove(name)`, `part.suppress(name, on)`, `part.rollTo(name \| null)`, `part.setVar(name, value)`, `part.removeVar(name)`. |
 | FR-SC-025 | Every builder returns a handle `{ id, name, type }`; names follow the UI (Extrude1, Sketch2). |
 
 ### 4.4 Building and measuring
@@ -145,11 +145,11 @@ Limits named up front:
 | ID | Requirement |
 | --- | --- |
 | FR-SC-060 | Record in the Macros window starts recording the open part; the status bar shows "Recording macro" with a Stop button. |
-| FR-SC-061 | Each undo step of the part is written as API lines from the change of the document: a new sketch as `sketch()` with its entities; new features as their builder when one fits, else `part.add({...})`; changed values as `part.edit(name, {...})`; removed as `part.remove`; suppression as `part.suppress`. |
+| FR-SC-061 | Stop compares the part with the part as it was at Record and writes the difference as API lines: variables as `setVar`/`removeVar`; removed features as `remove` (last first); changed values as `edit(name, patch)`; suppression of a feature (not one suppressed because its parent is) as `suppress`; new features whole as `add(json, { before })`, so their ids, and the face names that use them, stay the same on replay; the roll back position as `rollTo`. Other changes of the document (material, appearances) are listed as not recorded. The macro runs on the open part, or makes a new one when none is open. |
 | FR-SC-062 | Stop saves the recording as a new macro "Recording n" and opens it. |
 | FR-SC-063 | A recorded macro run on an empty part gives the same features and the same volume as the recording. |
-| FR-SC-064 | `mc.selection()` gives the faces and edges picked in the view (names) at the moment the run started. |
-| FR-SC-065 | A macro can be pinned to the quick bar; its button runs it. |
+| FR-SC-064 | `mc.selection()` gives `{ faces: [{ face }], edges: [{ faces: [a, b] }] }`: the faces and edges picked in the view (persistent names) at the moment the run started; empty when nothing is picked or a command is open. |
+| FR-SC-065 | A macro can be pinned to the quick bar ("On the quick bar" in the Macros window); its button runs it without the window, and the outcome is a toast (an error toast has Show, which opens the macro). The buttons are off while a command is open. |
 
 ---
 

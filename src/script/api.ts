@@ -39,9 +39,13 @@ type Plane = "XY" | "XZ" | "YZ" | FaceHandle | FeatureHandle;
 interface FaceHandle { face: string }
 export interface FeatureHandle { id: string; name: string; type: string }
 
+/** Faces and edges picked in the view when a run started (FR-SC-064), by name. */
+export interface Selection { faces: string[]; edges: [string, string][] }
+
 export interface McOptions {
   version: string;
   log(kind: "log" | "warn" | "error", text: string): void;
+  selection?: Selection;
 }
 
 /**
@@ -52,6 +56,19 @@ export function makeMc(start: PartDoc | null, host: ScriptHost, o: McOptions) {
   let doc: PartDoc | null = start ? copy(start) : null;
   let isNew = false;
   let lastBuild: { key: string; info: BuildInfo } | null = null;
+  /** Ids a recording names that were taken here: old → new, so the lines after it follow (FR-SC-063). */
+  const idMap = new Map<string, string>();
+  const remap = <T>(v: T): T => {
+    if (!idMap.size) return v;
+    const one = (x: string) => {
+      const i = x.indexOf(":"), head = i < 0 ? x : x.slice(0, i);
+      const to = idMap.get(head);
+      return to ? to + (i < 0 ? "" : x.slice(i)) : x;
+    };
+    const walk = (x: unknown): unknown => typeof x === "string" ? one(x) : Array.isArray(x) ? x.map(walk)
+      : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, walk(y)])) : x;
+    return walk(v) as T;
+  };
 
   const D = () => { if (!doc) throw new ScriptError("No part is open: call mc.newPart() first."); return doc; };
   const unit = () => "mm";
@@ -89,11 +106,20 @@ export function makeMc(start: PartDoc | null, host: ScriptHost, o: McOptions) {
     throw new ScriptError(`A sketch plane is "XY", "XZ", "YZ", a face (feature.face("top")) or a plane feature`);
   };
 
-  const add = <F extends Feature>(f: Omit<F, "id" | "name"> & { name?: string }, cut = false): F => {
+  const add = <F extends Feature>(f: Omit<F, "id" | "name"> & { name?: string; id?: string }, cut = false, before?: string | FeatureHandle): F => {
     const d = D();
-    const g = { ...f, id: uid("f"), name: f.name ?? nextName(d, f.type as FeatureType, cut) } as unknown as F;
-    // A new feature goes before a rolled-back bar like the commands put it.
-    if (d.rollback != null) { d.features.splice(d.rollback, 0, g); d.rollback++; } else d.features.push(g);
+    // A given id is kept while it is free (recordings name faces by their features' ids), else a new one is mapped to it.
+    const free = (k: unknown) => typeof k === "string" && /^[\w-]+$/.test(k) && !d.features.some(g => g.id === k);
+    const id = free(f.id) ? f.id! : uid("f");
+    if (f.id && id !== f.id) idMap.set(f.id, id);
+    const name = f.name && !d.features.some(g => g.name === f.name) ? f.name : nextName(d, f.type as FeatureType, cut);
+    const g = { ...f, id, name } as unknown as F;
+    if (before != null) {
+      const at = d.features.indexOf(findF(before));
+      d.features.splice(at, 0, g);
+      if (d.rollback != null && at < d.rollback) d.rollback++;
+    } else if (d.rollback != null) { d.features.splice(d.rollback, 0, g); d.rollback++; } // before a rolled-back bar, like the commands
+    else d.features.push(g);
     return g;
   };
 
@@ -273,6 +299,12 @@ export function makeMc(start: PartDoc | null, host: ScriptHost, o: McOptions) {
       if (old) { old.expr = text; old.kind = kind ?? old.kind; } else d.vars.push({ name, expr: text, kind: k });
       refreshExprs(d, unit());
     },
+    removeVar(name: string) {
+      const d = D(), n = (d.vars ?? []).length;
+      d.vars = (d.vars ?? []).filter(g => g.name !== name);
+      if (d.vars.length === n) throw new ScriptError(`There is no variable "${name}"`);
+      refreshExprs(d, unit());
+    },
     dim(name: string) {
       const v = vals()[name];
       if (v == null) throw new ScriptError(`There is no dimension or variable "${name}"`);
@@ -324,18 +356,18 @@ export function makeMc(start: PartDoc | null, host: ScriptHost, o: McOptions) {
       if (!n(a) || !n(b)) throw new ScriptError("edge(faceA, faceB) takes two faces");
       return { faces: [n(a), n(b)] };
     },
-    add(json: Record<string, unknown>) {
+    add(json: Record<string, unknown>, o: { before?: string | FeatureHandle } = {}) {
       if (!json || typeof json !== "object") throw new ScriptError("add() takes a feature object");
       const type = String(json.type);
       if (!FEATURE_TYPES.includes(type)) throw new ScriptError(`Unknown feature type "${type}"`);
-      const { id: _id, ...rest } = copy(json);
-      const f = add(rest as never);
+      const { id, ...rest } = remap(copy(json));
+      const f = add({ ...rest, ...(typeof id === "string" ? { id } : {}) } as never, false, o.before);
       return f.type === "sketch" ? sketchHandle(f as SketchFeature) : featureHandle(f);
     },
     edit(key: string | FeatureHandle, patch: Record<string, unknown>) {
       const f = findF(key);
       if (!patch || typeof patch !== "object") throw new ScriptError("edit() takes an object of values");
-      merge(f as unknown as Record<string, unknown>, patch, f.name);
+      merge(f as unknown as Record<string, unknown>, remap(patch), f.name);
       refreshExprs(D(), unit());
       return featureHandle(f);
     },
@@ -371,12 +403,15 @@ export function makeMc(start: PartDoc | null, host: ScriptHost, o: McOptions) {
     for (const [k, v] of Object.entries(patch)) {
       if (k === "id" || k === "type") throw new ScriptError(`${path}: ${k} cannot be changed`);
       const cur = into[k];
+      if (v === null) { delete into[k]; continue; } // null takes a value out
       const isNum = cur && typeof cur === "object" && "v" in (cur as object) && typeof (cur as Num).v === "number";
       if (isNum && (typeof v === "number" || typeof v === "string")) into[k] = num(v, /angle/i.test(k) ? "angle" : "length", `${path}.${k}`);
-      else if (cur && v && typeof cur === "object" && typeof v === "object" && !Array.isArray(v) && !Array.isArray(cur)) merge(cur as Record<string, unknown>, v as Record<string, unknown>, `${path}.${k}`);
+      else if (cur && v && typeof cur === "object" && typeof v === "object" && !Array.isArray(v) && !Array.isArray(cur) && !isNumObj(v)) merge(cur as Record<string, unknown>, v as Record<string, unknown>, `${path}.${k}`);
       else into[k] = copy(v);
     }
   };
+  /** A `Num` written out ({ v, expr? }) replaces the old one whole: merging would keep an old expression. */
+  const isNumObj = (v: object) => typeof (v as Num).v === "number" && Object.keys(v).every(k => k === "v" || k === "expr");
   const edgesOf = (e: EdgeRef | EdgeRef[]): EdgeRef[] => {
     const es = (Array.isArray(e) ? e : [e]).flat() as EdgeRef[];
     if (!es.length) throw new ScriptError("No edges given");
@@ -395,6 +430,11 @@ export function makeMc(start: PartDoc | null, host: ScriptHost, o: McOptions) {
       return part;
     },
     log: (...a: unknown[]) => o.log("log", a.map(show).join(" ")),
+    /** What was picked in the view when the run started (FR-SC-064): faces by name, edges as edge references. */
+    selection() {
+      const s = o.selection ?? { faces: [], edges: [] };
+      return { faces: s.faces.map(face => ({ face })), edges: s.edges.map(e => ({ faces: [e[0], e[1]] as [string, string] })) };
+    },
   };
 
   return {

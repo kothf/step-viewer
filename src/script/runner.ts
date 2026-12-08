@@ -14,6 +14,8 @@ export interface RunOptions {
   code: string;
   doc: PartDoc | null;
   version: string;
+  /** Picked faces and edges for `mc.selection()`. */
+  selection?: import("./api").Selection;
   /** Seconds before the run is stopped. */
   limit?: number;
   log(kind: "log" | "warn" | "error", text: string): void;
@@ -70,6 +72,6 @@ export function runInSandbox(o: RunOptions): Running {
     }
   };
   w.onerror = e => { e.preventDefault(); finish({ ok: false, error: e.message || "The macro stopped", line: null }); };
-  send({ type: "run", code: o.code, doc: o.doc, version: o.version });
+  send({ type: "run", code: o.code, doc: o.doc, version: o.version, selection: o.selection });
   return { done, stop: () => finish({ ok: false, error: "Stopped", line: null, stopped: "user" }) };
 }

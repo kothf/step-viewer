@@ -203,6 +203,7 @@ applyThemeToViewer();
 let docs: DocTabs | undefined;
 const modeller = new ModelController({
   openSettings: page => openSettings(page),
+  runMacro: id => void import("./script/ui").then(m => m.runPinned(macroHost, id)),
   viewer,
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
   vp: vpEl,
@@ -4296,6 +4297,15 @@ function fileMenuLive(): LiveKind {
   if (k && k !== "drawing") return k;
   return modeller.active ? "part" : asm.active ? "asm" : viewer.parts.length ? "model" : null;
 }
+/** What macros reach of the app (FR-SC-010, FR-SC-064). */
+const macroHost: import("./script/ui").MacroHost = {
+  doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
+  blocked: () => (drawing.open ? "Close the drawing first: macros change parts" : asm.active ? "Open a part: macros change parts, not assemblies" : modeller.macroBlocked()),
+  apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
+  version: __APP_VERSION__,
+  kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
+  selection: () => modeller.macroSelection(),
+};
 const fileMenu = new FileMenu({
   live: fileMenuLive,
   docCount: () => docs?.tabs.length ?? 0,
@@ -4424,13 +4434,7 @@ const fileMenu = new FileMenu({
   },
   vault: btn => vaultMenu.toggle(btn),
   settings: () => openSettings(),
-  macros: () => void import("./script/ui").then(m => m.openMacros({
-    doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
-    blocked: () => (drawing.open ? "Close the drawing first: macros change parts" : asm.active ? "Open a part: macros change parts, not assemblies" : modeller.macroBlocked()),
-    apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
-    version: __APP_VERSION__,
-    kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
-  })),
+  macros: () => void import("./script/ui").then(m => m.openMacros(macroHost)),
   properties() {
     if (drawing.open) drawing.sheetProperties();
     else if (fileMenuLive() === "part") modeller.editProps();
