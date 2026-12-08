@@ -2196,3 +2196,6 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .v-wf select { min-width: 112px; }
 .v-wf [data-t] input[name="name"] { min-width: 150px; }
 .v-wf [data-t] input[name="fields"] { min-width: 110px; }
+.sim-ckey { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+.sim-ckey li { display: flex; align-items: center; gap: 5px; }
+.sim-ckey i { width: 10px; height: 10px; border-radius: 2px; border: 1px solid var(--line); display: inline-block; }
