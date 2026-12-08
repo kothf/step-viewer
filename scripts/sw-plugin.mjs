@@ -84,8 +84,9 @@ self.addEventListener("fetch", e => {
     e.respondWith(caches.match(key).then(hit => hit ? isolated(hit) : fetch(req)));
     return;
   }
-  // App files and the OpenCASCADE builds: cache first. Anything else (opened models) goes to the network.
-  if (!own.has(key) && !key.startsWith(at("occt/"))) return;
+  // App files, the OpenCASCADE builds and Help's pictures (cached as they are first looked at): cache first.
+  // Anything else (opened models) goes to the network.
+  if (!own.has(key) && !key.startsWith(at("occt/")) && !key.startsWith(at("help/"))) return;
   e.respondWith(mine(key).then(hit => hit || fetch(req).then(r => {
     if (r.ok && r.status === 200) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(key, copy)); }
     return r;
@@ -100,8 +101,10 @@ export default function sw({ version }) {
     apply: "build",
     configResolved(c) { outDir = resolve(c.root, c.build.outDir); },
     closeBundle() {
-      const files = walk(outDir, outDir, []).sort((a, b) => (a[0] < b[0] ? -1 : 1));
-      const hash = createHash("sha256").update(JSON.stringify(files)).digest("hex").slice(0, 10);
+      const all = walk(outDir, outDir, []).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+      const hash = createHash("sha256").update(JSON.stringify(all)).digest("hex").slice(0, 10);
+      // Help's pictures and moving demos (a few MB) are not in the install list: each is cached the first time it shows.
+      const files = all.filter(f => !f[0].startsWith("help/"));
       writeFileSync(join(outDir, "sw.js"), worker(`mobiuscad-${version}-${hash}`, files.map(f => f[0])));
     },
   };

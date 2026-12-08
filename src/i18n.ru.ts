@@ -7394,4 +7394,8 @@ export const RU: Record<string, string> = {
   "not used: the fan {name} sits on this hole": "не используется: на этом отверстии стоит вентилятор {name}",
   "{name} is a radial blower: click the hole it blows through and choose it as the fan there": "{name}: радиальный вентилятор. Щёлкните отверстие, через которое он дует, и выберите его там как вентилятор",
   "{name} is on no round hole: put it over a hole in a wall, within 15 mm": "{name} не стоит на круглом отверстии: поставьте его на отверстие в стенке, не дальше 15 мм",
+  "Not available in this window": "В этом окне недоступно",
+  "Not available now": "Сейчас недоступно",
+  "Go back to a 3D model first": "Сначала вернитесь к 3D-модели",
+  "Open a model first": "Сначала откройте модель",
 };

@@ -13,6 +13,8 @@ import { desktopCall, isDesktop } from "./desktop";
 
 export interface FileEntry { id: string; label: string; key?: string; on: boolean; hidden?: boolean }
 export interface MenuHost {
+  /** Opens Help at a topic. */
+  help?(topic: string): void;
   /** The File menu's items as the page's menu shows them ("-" = separator). */
   fileItems(): (FileEntry | "-")[];
   /** Recent document names, newest first. */
@@ -100,10 +102,7 @@ function act(id: string, h: MenuHost) {
   else if (kind === "c") document.querySelector<HTMLElement>(arg)?.click();
   else if (kind === "x") void clip(arg);
   else if (kind === "u") void desktopCall("open_url", { url: arg });
-  else if (kind === "h" && arg === "about") {
-    document.querySelector<HTMLElement>("#help-btn")?.click();
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("#ht-about")?.click());
-  }
+  else if (kind === "h" && arg === "about") h.help?.("about");
 }
 
 /** Installs the native menu bar (desktop app only) and keeps its items in step with the page. */
