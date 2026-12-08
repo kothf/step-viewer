@@ -10,7 +10,11 @@ export function splitTip(title: string): { text: string; key: string | null } {
 
 /** The tooltip's parts for a button: label, key, description (left out when it only repeats the label), why disabled. */
 export function tipParts(label: string, title: string, why: string | null): { label: string; key: string | null; text: string; why: string | null } {
-  const { text, key } = splitTip(title);
+  const split = splitTip(title);
+  const key = split.key;
+  // "Shell: hollow the body" under the label "Shell" says the name twice: keep what follows the colon.
+  const lead = label && split.text.toLowerCase().startsWith(label.toLowerCase() + ":") ? split.text.slice(label.length + 1).trim() : "";
+  const text = lead ? lead[0].toUpperCase() + lead.slice(1) : split.text;
   const same = !text || text.toLowerCase() === label.toLowerCase();
   return { label, key, text: same ? "" : text, why };
 }
