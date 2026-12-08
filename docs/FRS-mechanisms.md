@@ -7,7 +7,7 @@
 | Date | 2026-12-08 |
 | Owner | Andrey Dumchin |
 | Product baseline | MöbiusCAD 1.880.0 (parametric parts, assemblies with mates and motion studies, drawings with DXF R12/2000, PDF, SVG and PNG export, structural, thermal and flow analysis) |
-| Status | MM1 built in 1.885.0, MM2 in 1.887.0. Open decisions in section 10. |
+| Status | MM1 built in 1.885.0, MM2 in 1.890.0. Open decisions in section 10. |
 
 ---
 

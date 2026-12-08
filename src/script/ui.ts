@@ -6,7 +6,9 @@ import { toast, trapFocus } from "../ui";
 import { download } from "../tools/exporters";
 import type { PartDoc } from "../model/types";
 import type { ModelKernel } from "../model/kernelClient";
-import { EXAMPLES, freeName, lastMacro, loadMacros, macroFileName, macroId, nameOfFile, rememberMacro, saveMacros, type Macro } from "./macros";
+import { EXAMPLES, freeName, lastMacro, loadMacros, macroFileName, macroId, nameOfFile, recordingName, rememberMacro, saveMacros, type Macro } from "./macros";
+import { recordChange } from "./record";
+import type { Selection } from "./api";
 import { runInSandbox, DEFAULT_LIMIT_S, type Running } from "./runner";
 import type { RunResult } from "./run";
 
@@ -19,6 +21,8 @@ export interface MacroHost {
   apply(doc: PartDoc, isNew: boolean, label: string): boolean;
   version: string;
   kernel(): Promise<ModelKernel>;
+  /** Faces and edges picked in the view (FR-SC-064). */
+  selection?(): Selection;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -28,9 +32,119 @@ const limit = () => { const v = +(new URLSearchParams(location.search).get("macr
 let open: HTMLDialogElement | null = null;
 let running: Running | null = null;
 /** State the tests read (`__sv.macros()`). */
-export const macroState = { runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false };
+export const macroState = { runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
 
-export function openMacros(host: MacroHost) {
+/** A recording in progress (FR-SC-060): the part as it was when Record was pressed. */
+let recording: { start: PartDoc; host: MacroHost } | null = null;
+
+type Kind = "log" | "warn" | "error" | "done" | "info";
+/**
+ * Runs a saved macro on the open part and applies what it made (FR-SC-044). `line` writes the console; the
+ * result is the text of the last line, with its kind.
+ */
+async function runOne(host: MacroHost, m: Macro, line: (kind: Kind, text: string, at?: number | null) => void, onStart?: (r: Running) => void): Promise<RunResult & { stopped?: string }> {
+  const doc = host.doc();
+  line("info", t("Running {name}…", { name: m.name }));
+  let kernel: ModelKernel | null = null;
+  const r = runInSandbox({
+    code: m.code, doc, version: host.version, limit: limit(), selection: host.selection?.(),
+    log: (k, text) => line(k, text),
+    kernel: async () => (kernel ??= await host.kernel()),
+  });
+  running = r; macroState.running = true;
+  onStart?.(r);
+  const res = await r.done;
+  running = null; macroState.running = false; macroState.runs++; macroState.lastResult = res;
+  (kernel as ModelKernel | null)?.stop();
+  if (!res.ok) {
+    const msg = res.stopped === "time" ? t("Stopped after {s} s: the time limit. The part is unchanged.", { s: limit() })
+      : res.stopped === "user" ? t("Stopped. The part is unchanged.")
+      : `${t(res.error ?? "The macro failed")} · ${t("The part is unchanged.")}`;
+    line("error", msg, res.line);
+    return res;
+  }
+  if (res.value !== undefined) line("log", res.value);
+  if (!res.doc) { line("done", t("Done. Nothing to change.")); return res; }
+  if (host.blocked() && !res.isNew) { line("error", t(host.blocked()!)); return { ...res, ok: false }; }
+  const s = res.summary ?? { added: 0, changed: 0, removed: 0 };
+  const changed = host.apply(res.doc, !!res.isNew, `Macro: ${m.name}`);
+  if (res.isNew) line("done", t("Done. New part {name} with {n} features.", { name: res.doc.name, n: res.doc.features.length }));
+  else if (!changed) line("done", t("Done. The part did not change."));
+  else line("done", t("Done: {a} added, {c} changed, {r} removed. Undo takes it back in one step.", { a: s.added, c: s.changed, r: s.removed }));
+  return res;
+}
+
+/** The quick bar's macro button (FR-SC-065): runs without the window; the outcome is a toast. */
+export async function runPinned(host: MacroHost, id: string) {
+  const m = loadMacros().find(x => x.id === id);
+  if (!m) { toast(t("That macro is no longer saved"), "warn"); return; }
+  if (running) { toast(t("A macro is running already"), "warn"); return; }
+  const block = host.blocked();
+  if (block) { toast(t(block), "warn"); return; }
+  let last: { kind: Kind; text: string } = { kind: "info", text: "" }, said = "";
+  const show = () => { rememberMacro(m.id); openMacros(host); };
+  await runOne(host, m, (kind, text) => { if (kind === "log") said = text; else if (kind !== "info") last = { kind, text }; });
+  // What the macro logged or returned last comes first: a macro run from the quick bar has no window to show it in.
+  const clip = said.length > 120 ? `${said.slice(0, 119)}…` : said;
+  toast(`${m.name}: ${clip ? `${clip} · ` : ""}${last.text}`, last.kind === "error" ? "error" : last.kind === "warn" ? "warn" : "success", last.kind === "error" || said.length > 120 ? { label: t("Show"), run: show } : undefined);
+}
+
+/** Starts recording the open part (FR-SC-060): the status bar says so and holds Stop. */
+export function startRecording(host: MacroHost) {
+  const doc = host.doc();
+  if (!doc || recording) return false;
+  recording = { start: JSON.parse(JSON.stringify(doc)) as PartDoc, host };
+  macroState.recording = true;
+  const el = document.getElementById("st-macro");
+  if (el) {
+    el.innerHTML = `<span class="st-rec" aria-hidden="true"></span><span>${esc(t("Recording macro"))}</span> <button type="button" class="st-link" data-a="recstop">${esc(t("Stop recording"))}</button>`;
+    el.title = t("Everything you change in the part is written as a macro until you stop.");
+    el.hidden = false;
+    if (!el.dataset.bound) {
+      el.dataset.bound = "1";
+      el.addEventListener("click", e => {
+        const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
+        if (a === "recstop") stopRecording();
+        else if (a === "recx") { el.hidden = true; el.innerHTML = ""; }
+      });
+    }
+  }
+  return true;
+}
+
+/** Stops recording (FR-SC-062): saves the change as "Recording n" and opens it, or says nothing changed. */
+export function stopRecording() {
+  if (!recording) return;
+  const { start, host } = recording;
+  const block = host.blocked();
+  if (block && host.doc()?.id === start.id) { toast(t("Finish the open command or sketch first, then stop recording"), "warn"); return; }
+  recording = null;
+  macroState.recording = false;
+  const el = document.getElementById("st-macro");
+  const say = (text: string) => {
+    if (!el) return;
+    el.innerHTML = `<span>${esc(text)}</span><button type="button" class="st-x" data-a="recx" aria-label="${esc(t("Close"))}" title="${esc(t("Close"))}">×</button>`;
+    el.title = "";
+    el.hidden = false;
+  };
+  const now = host.doc();
+  if (!now || now.id !== start.id) { say(t("Recording stopped: the part was closed. Nothing was saved.")); return; }
+  const rec = recordChange(start, now);
+  if (!rec.code) { say(t("Recording stopped: the part did not change. Nothing was saved.")); macroState.lastRecording = ""; return; }
+  const list = loadMacros();
+  const m: Macro = { id: macroId(), name: recordingName(list, t("Recording")), code: rec.code, at: Date.now() };
+  list.push(m);
+  saveMacros(list);
+  rememberMacro(m.id);
+  macroState.recorded++; macroState.lastRecording = m.code;
+  if (el) { el.hidden = true; el.innerHTML = ""; }
+  openMacros(host, [
+    t("Recorded {n} step as {name}. Run it on another part, or change it here.|Recorded {n} steps as {name}. Run it on another part, or change it here.", { n: rec.steps, name: m.name }),
+    ...(rec.skipped.length ? [t("Not recorded, a macro cannot set them yet: {list}", { list: rec.skipped.join(", ") })] : []),
+  ]);
+}
+
+export function openMacros(host: MacroHost, notes: string[] = []) {
   if (open?.open) { open.querySelector<HTMLElement>("#mac-code")?.focus(); return; }
   open?.remove();
   const opener = document.activeElement as HTMLElement | null;
@@ -50,7 +164,10 @@ export function openMacros(host: MacroHost) {
     + `<div class="mac-ed"><pre class="mac-gut" aria-hidden="true"></pre><textarea id="mac-code" data-a="code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="${esc(t("Macro text"))}" aria-describedby="mac-help"></textarea></div>`
     + `<p id="mac-help" class="muted mac-help">${esc(t("JavaScript. part is the open part, mc.newPart(name) makes one, log(…) writes here. Plain numbers are mm and degrees."))}</p>`
     + `<div class="row mac-run"><button class="btn primary" data-a="run" aria-keyshortcuts="Control+Enter" title="${esc(t("Run the macro (Ctrl+Enter)"))}">${esc(t("Run macro"))}</button>`
-    + `<button class="btn" data-a="stop" hidden>${esc(t("Stop"))}</button><span class="mac-why muted" data-v="why"></span><span class="mac-gap"></span>`
+    + `<button class="btn" data-a="stop" hidden>${esc(t("Stop"))}</button>`
+    + `<button class="btn" data-a="record" title="${esc(t("Write what you do in the part as a new macro"))}">${esc(t("Record…"))}</button>`
+    + `<span class="mac-why muted" data-v="why"></span><span class="mac-gap"></span>`
+    + `<label class="chk mac-pin"><input type="checkbox" data-a="pin" /> ${esc(t("On the quick bar"))}</label>`
     + `<button class="btn small" data-a="clear">${esc(t("Clear console"))}</button></div>`
     + `<div class="mac-out" role="log" aria-live="polite" aria-label="${esc(t("Console"))}" tabindex="0"></div>`
     + `</div></div>`
@@ -63,6 +180,7 @@ export function openMacros(host: MacroHost) {
   const list = $<HTMLUListElement>(".mac-list"), code = $<HTMLTextAreaElement>("#mac-code"), gut = $<HTMLPreElement>(".mac-gut");
   const nameIn = $<HTMLInputElement>("[data-a=name]"), out = $<HTMLDivElement>(".mac-out"), undoLine = $<HTMLParagraphElement>(".mac-undo");
   const runBtn = $<HTMLButtonElement>("[data-a=run]"), stopBtn = $<HTMLButtonElement>("[data-a=stop]"), why = $<HTMLElement>("[data-v=why]");
+  const recBtn = $<HTMLButtonElement>("[data-a=record]"), pin = $<HTMLInputElement>("[data-a=pin]");
   const exBtn = $<HTMLButtonElement>("[data-a=export]"), delBtn = $<HTMLButtonElement>("[data-a=del]"), file = $<HTMLInputElement>("[data-a=file]");
 
   let macros = loadMacros();
@@ -99,6 +217,12 @@ export function openMacros(host: MacroHost) {
     why.textContent = busy ? t("Running…") : block;
     runBtn.setAttribute("aria-description", block);
     nameIn.disabled = code.disabled = !sel || busy;
+    const recWhy = busy ? t("Wait for the macro to end") : recording ? t("A recording is running already") : !host.doc() ? t("Open a part first") : host.blocked() ? t(host.blocked()!) : "";
+    recBtn.disabled = !!recWhy;
+    recBtn.setAttribute("aria-description", recWhy);
+    if (recWhy) recBtn.dataset.why = recWhy; else delete recBtn.dataset.why;
+    pin.disabled = !sel;
+    pin.checked = !!sel?.pinned;
   };
   const renderEditor = () => {
     nameIn.value = sel?.name ?? "";
@@ -130,37 +254,10 @@ export function openMacros(host: MacroHost) {
     if (!sel || running) return;
     const block = host.blocked();
     if (block) { line("error", t(block)); return; }
-    const m = sel, doc = host.doc();
     badLine = null; renderGutter();
-    line("info", t("Running {name}…", { name: m.name }));
-    let kernel: ModelKernel | null = null;
-    const r = runInSandbox({
-      code: m.code, doc, version: host.version, limit: limit(),
-      log: (k, text) => line(k, text),
-      kernel: async () => (kernel ??= await host.kernel()),
-    });
-    running = r; macroState.running = true; renderRun();
-    stopBtn.focus();
-    const res = await r.done;
-    running = null; macroState.running = false; macroState.runs++; macroState.lastResult = res;
-    (kernel as ModelKernel | null)?.stop();
+    const res = await runOne(host, sel, line, () => { renderRun(); stopBtn.focus(); });
     if (dlg.open) { renderRun(); if (document.activeElement === stopBtn || !dlg.contains(document.activeElement)) runBtn.focus(); }
-    if (!res.ok) {
-      const msg = res.stopped === "time" ? t("Stopped after {s} s: the time limit. The part is unchanged.", { s: limit() })
-        : res.stopped === "user" ? t("Stopped. The part is unchanged.")
-        : `${t(res.error ?? "The macro failed")} · ${t("The part is unchanged.")}`;
-      line("error", msg, res.line);
-      if (res.line) { badLine = res.line; renderGutter(); }
-      return;
-    }
-    if (res.value !== undefined) line("log", res.value);
-    if (!res.doc) { line("done", t("Done. Nothing to change.")); return; }
-    if (host.blocked() && !res.isNew) { line("error", t(host.blocked()!)); return; }
-    const s = res.summary ?? { added: 0, changed: 0, removed: 0 };
-    const changed = host.apply(res.doc, !!res.isNew, `Macro: ${m.name}`);
-    if (res.isNew) line("done", t("Done. New part {name} with {n} features.", { name: res.doc.name, n: res.doc.features.length }));
-    else if (!changed) line("done", t("Done. The part did not change."));
-    else line("done", t("Done: {a} added, {c} changed, {r} removed. Undo takes it back in one step.", { a: s.added, c: s.changed, r: s.removed }));
+    if (!res.ok && res.line) { badLine = res.line; renderGutter(); }
   };
 
   dlg.addEventListener("click", e => {
@@ -173,6 +270,7 @@ export function openMacros(host: MacroHost) {
       case "new": add(t("Macro"), ""); code.focus(); break;
       case "run": void run(); break;
       case "stop": running?.stop(); break;
+      case "record": if (startRecording(host)) dlg.close(); break;
       case "clear": out.innerHTML = ""; break;
       case "export": if (sel) download(new Blob([sel.code], { type: "text/javascript" }), macroFileName(sel.name)); break;
       case "import": file.click(); break;
@@ -208,6 +306,11 @@ export function openMacros(host: MacroHost) {
     add(nameOfFile(f.name), (await f.text()).replace(/\r\n?/g, "\n"));
     line("info", t("Imported {name}.", { name: f.name }));
   });
+  pin.addEventListener("change", () => {
+    if (!sel) return;
+    if (pin.checked) sel.pinned = true; else delete sel.pinned;
+    store();
+  });
   nameIn.addEventListener("input", () => {
     if (!sel) return;
     sel.name = nameIn.value.trim() || t("Macro"); sel.at = Date.now(); store();
@@ -237,6 +340,7 @@ export function openMacros(host: MacroHost) {
   dlg.addEventListener("close", () => { running?.stop(); opener?.focus?.(); });
 
   renderList(); renderEditor();
+  for (const n of notes) line("info", n);
   dlg.showModal();
   (sel ? code : dlg.querySelector<HTMLElement>("[data-a=new]")!).focus();
 }

@@ -22,6 +22,7 @@
 #mac-code { flex: 1; min-width: 0; resize: none; border: 0; outline: none; padding: 6px 8px; background: transparent; color: var(--text); tab-size: 2; white-space: pre; overflow: auto; }
 .mac-help { margin: 0; font-size: var(--fs-caption); }
 .mac-run { gap: 8px; align-items: center; flex-wrap: wrap; }
+.mac-pin { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; min-height: 24px; }
 .mac-why { margin: 0; font-size: var(--fs-caption); }
 .mac-out { flex: 1; min-height: 70px; overflow: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font-family: var(--mono); font-size: 12px; line-height: 17px; }
 .mac-l { white-space: pre-wrap; overflow-wrap: anywhere; }

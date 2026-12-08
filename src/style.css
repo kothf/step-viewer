@@ -468,6 +468,9 @@ details > :last-child { margin-bottom: 12px; }
 .st-thermal .st-link { background: none; border: 0; padding: 0 2px; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .st-thermal .st-x { background: none; border: 0; padding: 0 4px; color: var(--muted); font: inherit; cursor: pointer; line-height: 1; }
 .st-thermal .st-x:hover { color: var(--text); }
+.st-macro .st-rec { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); margin-right: 6px; vertical-align: middle; animation: st-rec 1.2s ease-in-out infinite; }
+@keyframes st-rec { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .st-macro .st-rec { animation: none; } }
 #app.model .st-thermal:not(.st-update), #app.asm .st-thermal:not(.st-update), #app.gerber .st-thermal:not(.st-update) { display: none; }
 .st-units { border: 1px solid transparent; background: none; color: var(--text); font: inherit; padding: 1px 6px; border-radius: 4px; cursor: pointer; min-height: 20px; }
 .st-units:hover, .st-units[aria-expanded="true"] { border-color: var(--line); background: var(--panel-2); }
@@ -1887,6 +1890,8 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .sim-ib:hover { background: var(--panel-2); color: var(--text); }
 .sim-none { padding: 2px 6px; }
 .sim-note { margin: 4px 0 0; font-size: 11px; }
+.sim-helplink { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.sim-helplink:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sim-prob { grid-column: 1 / -1; margin: 4px 0 0; color: var(--danger); font-size: 12px; }
 .sim-warn { border-color: var(--danger); }
 .sim-run { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-variant-numeric: tabular-nums; }
