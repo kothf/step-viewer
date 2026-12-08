@@ -6,6 +6,7 @@ import { airSeeds } from "../../src/flow/region";
 import { runFlow } from "../../src/flow/run";
 import { enclosureProblem, type FlowSetup } from "../../src/flow/study";
 import { MeshBody } from "../../src/sim/body";
+import { fieldOf, filmValues, type FlowSolution } from "../../src/flow/plots";
 
 /** A hollow cube (mm): cavity 0..S, walls W thick; triangle tags 0 = the cavity's x = 0 side, 1 = its x = S side. */
 function hollow(S: number, W = 10) {
@@ -20,10 +21,10 @@ function hollow(S: number, W = 10) {
 
 const AIR = { rho: 1.204, mu: 1.81e-5, cp: 1005, k: 0.0257 };
 
-function nusselt(S: number, beta: number, level = 4) {
+function nusselt(S: number, beta: number, level = 4, keep?: (s: FlowSolution) => void) {
   const b = hollow(S), dT = 20;
   const r = runFlow({ tris: b.tris, lo: b.lo, hi: b.hi, lids: [], seeds: [[S / 2, S / 2, S / 2]], openings: [], rho: AIR.rho, mu: AIR.mu, level,
-    heat: { cp: AIR.cp, k: AIR.k, inlet: 20, beta, g: [0, 0, -9.81], items: { tri: b.tag, conds: [{ kind: "temp", value: 30 }, { kind: "temp", value: 10 }] } } }, () => {});
+    heat: { cp: AIR.cp, k: AIR.k, inlet: 20, beta, g: [0, 0, -9.81], items: { tri: b.tag, conds: [{ kind: "temp", value: 30 }, { kind: "temp", value: 10 }] } } }, () => {}, keep);
   const L = S * 1e-3, hot = r.heat!.items![0], cold = r.heat!.items![1];
   return { Nu: hot * L / (AIR.k * dT * L * L), hot, cold, r };
 }
@@ -59,4 +60,21 @@ test("a closed enclosure's study needs heat with gravity and a wall at a set tem
   assert.match(enclosureProblem(fl)!.text, /no way out/);
   fl.heat!.walls = "temp";
   assert.equal(enclosureProblem(fl), null);
+});
+
+test("films of a closed enclosure: the wall the air warms takes the heat the warm wall gives", () => {
+  // the start temperature (20) lies between the walls: the cool wall is below it and still takes its heat
+  const S = 17.5;
+  let sol: FlowSolution | undefined;
+  const { hot, cold } = nusselt(S, 1 / 293, 4, s => { sol = s; });
+  const f = fieldOf(sol!), n = 12, each = (S * 1e-3 / n) ** 2, pos: number[] = [], nrm: number[] = [], tw: number[] = [];
+  // both walls at once, as a thermal study asks: every face the air touches
+  for (const [x, nx, t] of [[0, 1, 30], [S, -1, 10]]) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { pos.push(x * 1e-3, (i + 0.5) * S * 1e-3 / n, (j + 0.5) * S * 1e-3 / n); nrm.push(nx, 0, 0); tw.push(t); }
+  const fv = filmValues(f, Float64Array.from(pos), Float64Array.from(nrm), new Float64Array(2 * n * n).fill(each), Float64Array.from(tw));
+  let qh = 0, qc = 0;
+  for (let i = 0; i < 2 * n * n; i++) { const q = fv.h[i] * (tw[i] - fv.t[i]) * each; if (i < n * n) qh += q; else qc += q; }
+  console.log(`enclosure films: warm wall ${qh.toFixed(4)} W (flow ${hot.toFixed(4)}), cool wall ${qc.toFixed(4)} W (flow ${cold.toFixed(4)})`);
+  // (edge cells no point leans on keep about 5 % back)
+  assert.ok(Math.abs(qh / hot - 1) < 0.06, `${qh} vs ${hot}`);
+  assert.ok(Math.abs(qc / cold - 1) < 0.06, `${qc} vs ${cold}`);
 });

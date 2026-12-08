@@ -332,7 +332,9 @@ export function filmValues(f: FlowField, pos: ArrayLike<number>, nrm: ArrayLike<
     const ta = k >= 0 ? T[k] : T[j];
     let dt = tw - ta;
     const d0 = tw - t0;
-    if (Math.abs(d0) > 1e-9 && (dt * d0 <= 0 || Math.abs(dt) < FILM_MIN_DT * Math.abs(d0))) dt = FILM_MIN_DT * d0;
+    // a wall the air warms (a closed case's wall: cooler than the air beside it, heat out of the fluid) keeps its own
+    // difference; only a difference that says the other way round from the heat falls back to the start's
+    if (Math.abs(d0) > 1e-9 && ((dt * d0 <= 0 && dt * q <= 0) || Math.abs(dt) < FILM_MIN_DT * Math.abs(d0))) dt = FILM_MIN_DT * d0;
     if (!(Math.abs(dt) > 1e-9)) { fh[j] = NaN; return; }
     fh[j] = Math.max(0, q / dt); fa[j] = tw - dt;
   };

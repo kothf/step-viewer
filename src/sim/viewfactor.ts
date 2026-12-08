@@ -204,7 +204,7 @@ export function exchangeResistance(ea: number, eb: number, aa: number, ab: numbe
 }
 
 /** What a face sees around it: `gap` = mm across to a face turned towards it straight ahead (0 = none), `sky` = the share of its radiation that does not land on its own body. */
-export interface FaceView { gap: Float64Array; sky: Float64Array }
+export interface FaceView { gap: Float64Array; sky: Float64Array; /** The share of a face's radiation that meets no body at all (it reaches the room). */ esc: Float64Array; /** Per face: the share of its radiation landing on each other owner (by owner index). */ seen: Map<number, number>[] }
 
 /**
  * For each face in `faces` (indices into `faceOf`, one per triangle of `all`): rays from points spread over it by area.
@@ -218,7 +218,7 @@ export function faceViews(all: Float64Array, faceOf: ArrayLike<number>, owner: A
   const of = new Map<number, number[]>();
   faces.forEach(f => of.set(f, []));
   for (let t = 0; t < nt; t++) of.get(faceOf[t])?.push(t);
-  const gap = new Float64Array(faces.length), sky = new Float64Array(faces.length).fill(1);
+  const gap = new Float64Array(faces.length), sky = new Float64Array(faces.length).fill(1), esc = new Float64Array(faces.length).fill(1), seen: Map<number, number>[] = faces.map(() => new Map());
   const hit = new Float64Array(1), stack = new Int32Array(128), r = rng(7), size = Math.cbrt(Math.max(1e-9, Math.abs(boxVolume(B)))) || 1, eps = 1e-6 * size;
   faces.forEach((f, k) => {
     const ts = of.get(f)!;
@@ -244,7 +244,7 @@ export function faceViews(all: Float64Array, faceOf: ArrayLike<number>, owner: A
       if (i >= 0 && nx * sn[3 * i] + ny * sn[3 * i + 1] + nz * sn[3 * i + 2] < -Math.SQRT1_2) ds.push(hit[0] + eps);
     }
     if (ds.length * 2 >= gapRays) { ds.sort((a, b) => a - b); gap[k] = ds[ds.length >> 1]; }
-    let own = 0;
+    let own = 0, out = 0;
     for (let j = 0; j < rays; j++) {
       const [t, px, py, pz] = pointOn(), nx = sn[3 * t], ny = sn[3 * t + 1], nz = sn[3 * t + 2];
       const ux0 = Math.abs(nx) < 0.9 ? 1 : 0, uy0 = ux0 ? 0 : 1;
@@ -254,11 +254,15 @@ export function faceViews(all: Float64Array, faceOf: ArrayLike<number>, owner: A
       const r2 = r(), phi = 2 * Math.PI * r(), sr = Math.sqrt(r2), cz = Math.sqrt(1 - r2), cu = sr * Math.cos(phi), cv = sr * Math.sin(phi);
       const dx = cu * ux + cv * vx + cz * nx, dy = cu * uy + cv * vy + cz * ny, dz = cu * uz + cv * vz + cz * nz;
       const i = nearest(B, px + eps * nx, py + eps * ny, pz + eps * nz, dx, dy, dz, eps, hit, stack);
-      if (i >= 0 && owner[i] === owner[t]) own++;
+      if (i < 0) { out++; continue; }
+      if (owner[i] === owner[t]) own++;
+      // met from behind: the ray began inside that body, so the face lies on it (a contact, nothing radiates across)
+      else if (dx * sn[3 * i] + dy * sn[3 * i + 1] + dz * sn[3 * i + 2] < 0) seen[k].set(owner[i], (seen[k].get(owner[i]) ?? 0) + 1 / rays);
     }
     sky[k] = 1 - own / rays;
+    esc[k] = out / rays;
   });
-  return { gap, sky };
+  return { gap, sky, esc, seen };
 }
 
 function boxVolume(B: Bvh): number {
