@@ -1,10 +1,12 @@
 // Carried over from the old Help pages; rewritten topic by topic with pictures.
 import type { Topic } from "../types";
+import { fig, tryIt } from "../h";
 
 export const TOPICS: Topic[] = [
   {
     id: "sketch-basics", group: "sketch", title: ["Sketch basics", "Основы эскиза"],
     en: `
+${fig("sketch-rect", "Sketch on the Top plane: a rectangle, then a typed size")}
 <h3>Sketch</h3>
 <ul>
 <li><b>Sketch</b>, then pick <b>Top (XY)</b>, <b>Front (XZ)</b>, <b>Right (YZ)</b> or a flat face of the part (a face picked with Smart measure is used at once). The view turns to face the sketch.</li>
@@ -17,8 +19,10 @@ export const TOPICS: Topic[] = [
 <li>When a sketch is over-defined, the <b>Sketch assistant</b> in the panel lists the relations and dimensions whose deletion makes it solve again. <b>Show</b> highlights them in the sketch, and <b>Delete</b> removes them.</li>
 <li>✓ or <kbd>Enter</kbd> leaves the sketch; ✕ asks before discarding its changes.</li>
 </ul>
+${tryIt("cmd:sketch", "Start a sketch")}
 `,
     ru: `
+${fig("sketch-rect", "Эскиз на плоскости «Сверху»: прямоугольник, затем введённый размер")}
 <h3>Эскиз</h3>
 <ul>
 <li><b>Эскиз</b>, затем выберите <b>Сверху (XY)</b>, <b>Спереди (XZ)</b>, <b>Справа (YZ)</b> или плоскую грань детали (грань, выбранная умным измерением, берётся сразу). Вид поворачивается к эскизу.</li>
@@ -31,6 +35,7 @@ export const TOPICS: Topic[] = [
 <li>Если эскиз переопределён, <b>Помощник эскиза</b> на панели перечисляет взаимосвязи и размеры, удаление которых снова делает его решаемым. <b>Показать</b> выделяет их в эскизе, <b>Удалить</b> убирает их.</li>
 <li>✓ или <kbd>Enter</kbd> выходит из эскиза; ✕ спрашивает, прежде чем отменить изменения.</li>
 </ul>
+${tryIt("cmd:sketch", "Начать эскиз")}
 `,
   },
   {

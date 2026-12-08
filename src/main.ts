@@ -3527,6 +3527,12 @@ function helpWhy(a: string): string | null {
     return null;
   }
   if (k === "tutorial" || k === "settings") return null;
+  if (k === "cmd") {
+    if (isPcbMode() || $("#app").classList.contains("drawing")) return t("Go back to a 3D model first");
+    if (modeller.active) return modeller.helpCommandWhy(v);
+    // with nothing open, Try it starts a part; over another document it says how to get one
+    return viewer.parts.length ? t("Start a part first: File ▸ New part") : null;
+  }
   return t("Not available now");
 }
 const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
@@ -3540,6 +3546,11 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
     else if (k === "page") { panels.show("right"); $(`#rt-${v}`).click(); }
     else if (k === "tutorial") tutorial.start();
     else if (k === "settings") openSettings(v && v !== "settings" ? (v as SettingsPage) : undefined);
+    else if (k === "cmd") {
+      if (!modeller.active) modeller.newPart(undefined, true);
+      // the new part's planes are drawn after its first (quiet) rebuild; the command waits a frame for the view
+      requestAnimationFrame(() => modeller.helpCommand(v));
+    }
   },
   context() {
     const app = $("#app").classList;
