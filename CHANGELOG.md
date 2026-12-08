@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.881.0] - 2026-12-08
+## [1.883.0] - 2026-12-08
 
 ### Added
 
@@ -14,6 +14,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - On macOS the app menu holds About, Settings and Quit, Window ▸ Minimize is there, ⌘C/⌘V/⌘X/⌘A work in text fields through the system's own Edit items, files opened from Finder open in the app, and ⌘Q asks about unsaved documents like closing the window.
 - `mobiuscad --self-test <answers.json> [file]` checks an installed app and ends: it is served by itself and cross-origin isolated, finds its cores, WebGL 2 and its own solvers, solves a small structural case and a small flow with its solvers and in the page and compares the numbers bit for bit, opens the file given and times the start. Every release runs it on Linux, Windows and macOS (Intel too, under Rosetta) before attaching the packages.
 - Not there yet on Windows and macOS: the native STEP reader (it is in the Linux package): big STEP files open with the reader inside the page, as in a browser. Files dropped on the window on Windows open, but Save then asks where to save (the drop gives no path).
+
+## [1.882.0] - 2026-12-08
+
+### Added
+
+- Thermal study solved together with a flow study: the results now say how much heat the faces pass to the flow and how much of it the flow study itself counts. When the two numbers differ by more than 5 %, a warning says so, since the thermal study's own heat balance cannot show heat lost between the two studies.
+
+## [1.881.0] - 2026-12-08
+
+### Added
+
+- Help: the modelling and sketch pages show pictures and short moving demos of the command at work (sketching a rectangle, dragging an extrude, picking fillet edges, placing a hole), and their Try it buttons start the command itself: with nothing open, a new part starts first.
+- Help: sheet metal, weldments and surfaces pages with pictures (base flange with an edge flange and its flat pattern, a frame of structural members and its cut list, a thickened surface) and Try it buttons that start the sketch they need.
 
 ## [1.880.0] - 2026-12-08
 
@@ -6116,7 +6129,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.881.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.883.0...HEAD
+[1.883.0]: https://github.com/kothf/step-viewer/compare/v1.882.0...v1.883.0
+[1.882.0]: https://github.com/kothf/step-viewer/compare/v1.881.0...v1.882.0
 [1.881.0]: https://github.com/kothf/step-viewer/compare/v1.880.0...v1.881.0
 [1.880.0]: https://github.com/kothf/step-viewer/compare/v1.879.0...v1.880.0
 [1.879.0]: https://github.com/kothf/step-viewer/compare/v1.878.0...v1.879.0

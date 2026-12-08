@@ -3,7 +3,8 @@
 // scene models itself), since the pictures are committed.
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { openApp, openFiles, still, anim, badge, unbadge, rect } from "./media.mjs";
+import { openApp, openFiles, still, anim, badge, unbadge, rect, idle, screenOf } from "./media.mjs";
+import { cmd, skTool } from "../human/lib.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const OCCT = join(ROOT, "node_modules/occt-import-js/test/testfiles");
@@ -17,6 +18,86 @@ async function withApp(fn, query = "", lang = "en") {
   try { await fn(pg); } finally { await pg.browser_.close(); }
 }
 const as1 = async pg => { await openFiles(pg, [AS1]); await pg.waitForTimeout(1500); };
+
+
+// ---- part modelling helpers: real clicks, as in tests/human ----
+const PART_VIEW = { x: 0, y: 0, width: 1280, height: 800 };
+/** File ▸ New part. */
+async function newPart(pg) {
+  await pg.click("#file-btn");
+  await pg.click('#file-menu [data-f="new-part"]');
+  await idle(pg); await pg.waitForTimeout(600);
+}
+/** Sketch on Top, through `rec` when given (so the clicks are in the picture). */
+async function sketchTop(pg, rec) {
+  const click = async sel => { if (rec) { const r = await rect(pg, sel); await rec.click(r.x + r.width / 2, r.y + r.height / 2, 4); } else await pg.click(sel); };
+  await pg.click("#cm-t-features").catch(() => {});
+  await click('#mc-tools [data-c="sketch"]');
+  await pg.waitForTimeout(400);
+  const top = pg.getByRole("button", { name: "Top (XY)" }).last();
+  if (rec) { const b = await top.boundingBox(); await rec.click(b.x + b.width / 2, b.y + b.height / 2, 3); } else await top.click();
+  await pg.waitForTimeout(1300);
+  if (rec) await rec.frame(3);
+}
+const P = (pg, x, y, z = 0) => screenOf(pg, [x, y, z]);
+/** A w × h rectangle centred on the origin, by its two corners. */
+async function rectangle(pg, w, h, rec) {
+  await pg.click('#mc-tools [data-c="sk:rect"]');
+  const a = await P(pg, -w / 2, -h / 2), b = await P(pg, w / 2, h / 2);
+  if (rec) { await rec.click(a[0], a[1], 2); await rec.click(b[0], b[1], 4); }
+  else { await pg.mouse.click(a[0], a[1]); await pg.waitForTimeout(120); await pg.mouse.click(b[0], b[1]); await pg.waitForTimeout(120); }
+  await pg.keyboard.press("Escape");
+}
+/** Extrudes the open sketch by `depth` typed in the panel, then ✓. */
+async function extrude(pg, depth) {
+  await pg.click('#mc-tools [data-c="extrude"]');
+  await pg.waitForTimeout(800);
+  const dp = await pg.$('#mc-pm input[data-num="depth"]');
+  await dp.fill(String(depth)); await dp.press("Enter");
+  await idle(pg);
+  if (await pg.isVisible("#mc-ok")) await pg.click("#mc-ok");
+  await idle(pg);
+}
+/** A plate 100 × 60 × 20 seen from the isometric corner. */
+async function block(pg) {
+  await newPart(pg); await sketchTop(pg); await rectangle(pg, 100, 60); await extrude(pg, 20);
+  await pg.keyboard.press("Control+7"); await pg.waitForTimeout(1200);
+}
+/** Where the drag arrow `key` of the open feature is on screen (`at` = how far along it). */
+const arrowAt = (pg, key, at = 0.8) => pg.evaluate(([k, at]) => {
+  const sv = window.__sv, a = sv.modeller.arrows.find(x => x.key === k);
+  if (!a) return null;
+  a.obj.updateMatrixWorld(true);
+  const p = a.obj.position.clone().addScaledVector(a.dir, a.scale * at).project(sv.viewer.camera);
+  const r = sv.viewer.renderer.domElement.getBoundingClientRect();
+  return [r.left + ((p.x + 1) / 2) * r.width, r.top + ((1 - p.y) / 2) * r.height];
+}, [key, at]);
+/** Types `text` into the focused field a few characters per frame. */
+async function typeIn(pg, rec, text) { for (const ch of text) { await pg.keyboard.type(ch); await pg.waitForTimeout(40); await rec.frame(); } }
+const centreOf = async (pg, sel) => { const r = await rect(pg, sel); return [r.x + r.width / 2, r.y + r.height / 2]; };
+
+/** Clicks the command `c` on the command bar tab `tab`, through `rec` when given. */
+async function barCmd(pg, tab, c, rec) {
+  await pg.click(`#cm-t-${tab}`); await pg.waitForTimeout(200);
+  const sel = `#mc-tools [data-c="${c}"]`;
+  if (rec) await rec.click(...(await centreOf(pg, sel)), 3); else await pg.click(sel);
+  await pg.waitForTimeout(600); await idle(pg);
+}
+const okFeat = async (pg, rec) => { await idle(pg); if (await pg.isVisible("#mc-ok")) { if (rec) await rec.click(...(await centreOf(pg, "#mc-ok")), 1); else await pg.click("#mc-ok"); } await idle(pg); };
+const setNum = async (pg, key, v, rec) => {
+  const e = await pg.$(`#mc-pm input[data-num="${key}"], #mc-pm input[data-sm="${key}"]`);
+  if (!e) return;
+  if (rec) { await e.click(); await e.fill(""); await typeIn(pg, rec, String(v)); } else await e.fill(String(v));
+  await e.press("Tab"); await idle(pg); if (rec) await rec.frame(3);
+};
+/** A 2 mm sheet, 120 × 80, seen from the isometric corner. */
+async function sheet(pg) {
+  await newPart(pg); await sketchTop(pg); await rectangle(pg, 120, 80);
+  await barCmd(pg, "sheetmetal", "smbase");
+  await setNum(pg, "thickness", 2); await setNum(pg, "radius", 2);
+  await okFeat(pg);
+  await pg.keyboard.press("Control+7"); await pg.waitForTimeout(1200);
+}
 
 export const SCENES = {
   async start() {
@@ -117,12 +198,157 @@ export const SCENES = {
     });
   },
 
+  async sketch() {
+    // New part ▸ Sketch on Top ▸ rectangle ▸ Smart dimension typed: the first steps of every part
+    await withApp(async pg => {
+      await newPart(pg);
+      await anim(pg, "sketch-rect", PART_VIEW, async rec => {
+        await rec.frame(3);
+        await sketchTop(pg, rec);
+        const r = await centreOf(pg, '#mc-tools [data-c="sk:rect"]');
+        await rec.click(r[0], r[1], 2);
+        const a = await P(pg, -50, -30), b = await P(pg, 50, 30);
+        await rec.click(a[0], a[1], 2); await rec.click(b[0], b[1], 5);
+        await rec.key("Escape", 2);
+        const d = await centreOf(pg, '#mc-tools [data-c="sk:dim"]');
+        await rec.click(d[0], d[1], 2);
+        const top = await P(pg, 0, 30), at = await P(pg, 0, 48);
+        await rec.click(top[0], top[1], 2); await rec.click(at[0], at[1], 3);
+        if (await pg.$(".mod-in")) { await pg.fill(".mod-in", ""); await typeIn(pg, rec, "80"); await rec.key("Enter", 8); }
+      }, { w: 800, poster: -1 });
+    });
+  },
+
+  async extrude() {
+    // Extrude: the preview follows the orange arrow as it is dragged, ✓ keeps it
+    await withApp(async pg => {
+      await newPart(pg); await sketchTop(pg); await rectangle(pg, 100, 60);
+      await pg.click('#mc-tools [data-c="extrude"]');
+      await idle(pg);
+      await pg.keyboard.press("Control+7"); await pg.waitForTimeout(1300);
+      await anim(pg, "extrude-drag", PART_VIEW, async rec => {
+        await rec.frame(3);
+        const a = await arrowAt(pg, "depth"), tip = await arrowAt(pg, "depth", 2.0);
+        if (a && tip) { await rec.move(a[0], a[1], 6); await rec.drag(tip[0], tip[1], 16); await idle(pg); await rec.frame(4); }
+        await rec.click(...(await centreOf(pg, "#mc-ok")), 1);
+        await idle(pg); await rec.frame(8);
+      }, { w: 800 });
+    });
+  },
+
+  async fillet() {
+    // Fillet: click edges, type the radius, the preview rounds them
+    await withApp(async pg => {
+      await block(pg);
+      await anim(pg, "fillet-edges", PART_VIEW, async rec => {
+        await rec.frame(2);
+        await rec.click(...(await centreOf(pg, '#mc-tools [data-c="fillet"]')), 3);
+        for (const p of [[50, 0, 20], [0, 30, 20], [-50, 0, 20]]) { const s = await P(pg, ...p); await rec.click(s[0], s[1], 3); await idle(pg); }
+        const r = await pg.$('#mc-pm input[data-num="radius"]');
+        if (r) { await r.click(); await r.fill(""); await typeIn(pg, rec, "8"); await r.press("Enter"); await idle(pg); await rec.frame(5); }
+        await rec.click(...(await centreOf(pg, "#mc-ok")), 1);
+        await idle(pg); await rec.frame(8);
+      }, { w: 800 });
+    });
+  },
+
+  async hole() {
+    // Hole: pick the face, place the centres as sketch points, then ✓
+    await withApp(async pg => {
+      await block(pg);
+      await anim(pg, "hole-place", PART_VIEW, async rec => {
+        await rec.frame(2);
+        await rec.click(...(await centreOf(pg, '#mc-tools [data-c="hole"]')), 3);
+        const f = await P(pg, 30, 0, 20); await rec.click(f[0], f[1], 4); await idle(pg); // the face click is the first centre
+        const s2 = await P(pg, -30, 0, 20); await rec.click(s2[0], s2[1], 3);
+        await idle(pg); await rec.frame(3);
+        if (await pg.isVisible("#mc-ok")) { await rec.click(...(await centreOf(pg, "#mc-ok")), 3); await idle(pg); }
+        if (await pg.isVisible("#mc-ok")) { await rec.click(...(await centreOf(pg, "#mc-ok")), 1); await idle(pg); }
+        await pg.keyboard.press("Control+7"); await pg.waitForTimeout(1200);
+        await rec.frame(8);
+      }, { w: 800 });
+    });
+  },
+
+  async tree() {
+    // the Features tree of a part with a few features
+    await withApp(async pg => {
+      await block(pg);
+      await cmd(pg, "Fillet");
+      await pg.waitForTimeout(500);
+      for (const p of [[50, 0, 20], [-50, 0, 20]]) { const s = await P(pg, ...p); await pg.mouse.click(s[0], s[1]); await idle(pg); }
+      if (await pg.isVisible("#mc-ok")) await pg.click("#mc-ok");
+      await idle(pg);
+      await badge(pg, [["#mc-tree", 1, "c"], ["#mc-tools", 2, "l"], ["#viewport", 3, "c"]]);
+      await still(pg, "part-screen", undefined, 960);
+      await unbadge(pg);
+    });
+  },
+
   async help() {
     // the Help window itself, opened on Getting started (made after the new Help is built)
     await withApp(async pg => {
       await pg.keyboard.press("F1");
       await pg.waitForTimeout(1200);
       await still(pg, "help-window", undefined, 900);
+    });
+  },
+
+  async sheetmetal() {
+    // Edge flange: click an edge of the sheet, drag the length arrow, ✓; then Flatten shows the flat pattern
+    await withApp(async pg => {
+      await sheet(pg);
+      await anim(pg, "sheet-flange", PART_VIEW, async rec => {
+        await rec.frame(2);
+        await barCmd(pg, "sheetmetal", "smflange", rec);
+        for (const p of [[0, -40, 2], [-60, 0, 2]]) { const e = await P(pg, ...p); await rec.click(e[0], e[1], 3); await idle(pg); }
+        await setNum(pg, "length", 25, rec);
+        await okFeat(pg, rec); await rec.frame(6);
+      }, { w: 800 });
+      await barCmd(pg, "sheetmetal", "smflat");
+      await pg.waitForTimeout(800); await idle(pg);
+      await pg.keyboard.press("Control+5").catch(() => {}); await pg.waitForTimeout(1200);
+      await still(pg, "sheet-flat", PART_VIEW);
+    });
+  },
+
+  async weldments() {
+    // Structural member on a frame sketch, then the cut list
+    await withApp(async pg => {
+      await newPart(pg); await sketchTop(pg);
+      await rectangle(pg, 160, 100);
+      await pg.click("#mc-ok"); await idle(pg);
+      await pg.keyboard.press("Control+7"); await pg.waitForTimeout(1200);
+      await anim(pg, "weld-member", PART_VIEW, async rec => {
+        await rec.frame(2);
+        await barCmd(pg, "weldments", "member", rec);
+        await rec.frame(4);
+        await okFeat(pg, rec); await rec.frame(8);
+      }, { w: 800 });
+      await barCmd(pg, "weldments", "cutlist"); await pg.waitForTimeout(800);
+      if (await pg.isVisible("#wld-cut")) await still(pg, "weld-cutlist", await rect(pg, "#wld-cut"));
+    });
+  },
+
+  async surfaces() {
+    // Extruded surface from an open line, then Thicken
+    await withApp(async pg => {
+      await newPart(pg); await sketchTop(pg);
+      await skTool(pg, "spline");
+      for (const p of [[-50, 0], [-20, 25], [20, -25], [50, 0]]) { const s2 = await P(pg, ...p); await pg.mouse.click(s2[0], s2[1]); await pg.waitForTimeout(120); }
+      await pg.mouse.dblclick(...(await P(pg, 50, 0))); await pg.waitForTimeout(200);
+      await pg.keyboard.press("Escape");
+      await pg.keyboard.press("Control+7"); await pg.waitForTimeout(800);
+      await anim(pg, "surface-thicken", PART_VIEW, async rec => {
+        await rec.frame(2);
+        await barCmd(pg, "surfaces", "extsurf", rec);
+        await setNum(pg, "depth", 40, rec);
+        await okFeat(pg, rec); await rec.frame(3);
+        await barCmd(pg, "surfaces", "thicken", rec);
+        const f = await P(pg, 0, 0, 20); await rec.click(f[0], f[1], 3); await idle(pg);
+        await setNum(pg, "thickness", 4, rec);
+        await okFeat(pg, rec); await rec.frame(8);
+      }, { w: 800 });
     });
   },
 };
