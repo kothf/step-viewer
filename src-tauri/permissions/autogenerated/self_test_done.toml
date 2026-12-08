@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-self-test-done"
+description = "Enables the self_test_done command without any pre-configured scope."
+commands.allow = ["self_test_done"]
+
+[[permission]]
+identifier = "deny-self-test-done"
+description = "Denies the self_test_done command without any pre-configured scope."
+commands.deny = ["self_test_done"]

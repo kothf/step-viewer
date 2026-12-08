@@ -7,6 +7,6 @@
   "permissions": [
     "allow-launch-files", "allow-pick-open", "allow-pick-save", "allow-pick-folder", "allow-read-file",
     "allow-write-file", "allow-list-dir", "allow-make-dir", "allow-remove", "allow-stat", "allow-set-menu",
-    "allow-menu-state", "allow-quit", "allow-open-url", "allow-app-dir"
+    "allow-menu-state", "allow-quit", "allow-open-url", "allow-app-dir", "allow-self-test", "allow-self-test-done"
   ]
 }
