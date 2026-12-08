@@ -844,8 +844,8 @@ export class ModelController {
   get dirty() { return !!this.store?.dirty; }
 
   private load(doc: PartDoc, fileName: string, handle: FileSystemFileHandle | null, keep?: DocStore) {
-    // The same part coming in again (saved to the vault, checked in) keeps the side panel tab the user is on.
-    const again = !keep && !!this.store && this.store.doc.id === doc.id && !document.getElementById("t-features")!.hidden;
+    // The same part coming in again from the vault (saved, checked in) keeps the user on the Vault tab.
+    const again = !keep && !!this.store && this.store.doc.id === doc.id && !!document.getElementById("tab-vault")?.classList.contains("on");
     this.host.leaveOthers?.();
     this.exitMode(false);
     this.vault = null;
