@@ -633,13 +633,14 @@ export class DrawingWorkspace {
           <button class="icon" data-a="fit" aria-label="${esc(t("Fit the sheet (F)"))}" title="${esc(t("Fit the sheet (F)"))}">${ICON.fit}</button>
           <span class="drw-sep"></span>
           <button class="btn small" data-a="save" title="${esc(t("Save the drawing (Ctrl+S)"))}">${ICON.save}<span>${esc(t("Save"))}</span></button>
-          <div class="drw-dd"><button class="btn small" data-a="export" aria-haspopup="menu" aria-expanded="false" title="${esc(t("PDF, SVG, DXF, PNG or print"))}">${ICON.exp}<span>${esc(t("Export"))}</span> ▾</button>
+          <div class="drw-dd"><button class="btn small" data-a="export" aria-haspopup="menu" aria-expanded="false" title="${esc(t("PDF, SVG, DXF, DWG, PNG or print"))}">${ICON.exp}<span>${esc(t("Export"))}</span> ▾</button>
             <div class="drw-menu right" role="menu" hidden>
               <button role="menuitem" data-x="pdf">${esc(t("PDF (all sheets)"))}</button>
               <button role="menuitem" data-x="pdf1">${esc(t("PDF (this sheet)"))}</button>
               <button role="menuitem" data-x="svg">${esc(t("SVG (this sheet)"))}</button>
               <button role="menuitem" data-x="dxf">${esc(t("DXF (this sheet)"))}</button>
               <button role="menuitem" data-x="dxf2000">${esc(t("DXF 2000 (this sheet)"))}</button>
+              <button role="menuitem" data-x="dwg">${esc(t("DWG (this sheet)"))}</button>
               <button role="menuitem" data-x="png">${esc(t("PNG 300 dpi (this sheet)"))}</button>
               <button role="menuitem" data-x="print">${esc(t("Print… (Ctrl+P)"))}</button>
             </div></div>
@@ -4235,7 +4236,7 @@ export class DrawingWorkspace {
   }
 
   /** Saves the drawing (`file` = the file name, else from the drawing and sheet); returns the name saved, or "" when it failed. */
-  async exportAs(kind: "pdf" | "pdf1" | "svg" | "dxf" | "dxf2000" | "png" | "print", file?: string): Promise<string> {
+  async exportAs(kind: "pdf" | "pdf1" | "svg" | "dxf" | "dxf2000" | "dwg" | "png" | "print", file?: string): Promise<string> {
     if (!this.store) return "";
     const sheets = kind === "pdf" || kind === "print" ? this.doc.sheets : [this.sheet];
     try {
@@ -4250,7 +4251,10 @@ export class DrawingWorkspace {
     try {
       if (kind === "svg") save(new Blob([sheetSvg(out[0].prims, out[0].W, out[0].H)], { type: "image/svg+xml" }), `${one}.svg`);
       else if (kind === "dxf2000") save(new Blob([sheetDxf2000(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${one}.dxf`);
-      else if (kind === "dxf") save(new Blob([sheetDxf(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${one}.dxf`);
+      else if (kind === "dwg") {
+        const { sheetDwg } = await import("./dwg");
+        save(new Blob([sheetDwg(out[0].prims, out[0].W, out[0].H)], { type: "application/acad" }), `${one}.dwg`);
+      } else if (kind === "dxf") save(new Blob([sheetDxf(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${one}.dxf`);
       else if (kind === "png") {
         const font = await (await fetch(fontUrl)).arrayBuffer();
         const r = await sheetPng(out[0].prims, out[0].W, out[0].H, font, 300);

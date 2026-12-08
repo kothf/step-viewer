@@ -5535,7 +5535,7 @@ try {
     const r = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), shade: window.__sv.modeller.decor.children.filter(o => o.userData.threadShade || o.userData.thread).length }; });
     const removed = v0 - r.v;
     check(help && r.st.ok && removed > 40 && removed < 54 && r.shade === 0, `model 1.38: a modelled M6 thread cuts its helical groove (${help}, ${removed.toFixed(2)} mm³, ${JSON.stringify(r.st)}, ${r.shade})`);
-    // 1.901: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
+    // 1.902: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
     await mp.evaluate(() => { const circle = (id, r, plane) => ({ id, type: "sketch", name: id, plane, rels: [], dims: [], ents: [{ id: id + "c", t: "point", x: 0, y: 0 }, { id: id + "k", t: "circle", c: id + "c", r }] }); window.__sv.model.store.change("Shaft", d => { d.features = [circle("s1", 5, { std: "XY" }), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 40 } }, circle("s2", 7, { face: { name: "f1:end" } }), { id: "f2", type: "extrude", name: "Extrude2", sketch: "s2", op: "boss", end: "blind", depth: { v: 3 } }]; }); });
     await idle();
     await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 4 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
@@ -5544,7 +5544,7 @@ try {
     await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 5 && document.querySelector("#mc-busy").hidden, null, { timeout: 180000 });
     const sh = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), text: document.querySelector("#tab-features").textContent }; });
     const cutOff = sv0 - sh.v;
-    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.901: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
+    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.902: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
     await ctx.close();
   }
 
@@ -6297,7 +6297,7 @@ try {
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const left = await dp.evaluate(() => {
-      const OK = /^(MöbiusCAD|ISO|ANSI|Y14|PDF|SVG|DXF|PNG|dpi|GOST|Ctrl|Esc|Delete|mcaddrw|mm|kg|F|A\d|B|C|D|E|S|Z|Y|P)$/;
+      const OK = /^(MöbiusCAD|ISO|ANSI|Y14|PDF|SVG|DXF|DWG|PNG|dpi|GOST|Ctrl|Esc|Delete|mcaddrw|mm|kg|F|A\d|B|C|D|E|S|Z|Y|P)$/;
       const skip = e => !e || e.closest('[translate="no"], script, style, [hidden]') || getComputedStyle(e).display === "none";
       const bad = new Set();
       const test = (s, where) => { if (s.split(/[^A-Za-zö0-9]+/).map(w => w.replace(/^\d+/, "")).some(w => /[A-Za-z]{2,}/.test(w) && !OK.test(w))) bad.add(`${where}: ${s.trim().slice(0, 60)}`); };
@@ -6604,6 +6604,12 @@ try {
     const dxf2 = (await readFile(await dl2.path())).toString();
     check(/\nAC1015\n/.test(dxf2) && /\nLWPOLYLINE\n/.test(dxf2) && /\nHATCH\n/.test(dxf2) && /\*Model_Space/.test(dxf2) && !/[^\x00-\x7f]/.test(dxf2),
       `drawing: DXF 2000 export (AC1015, LWPOLYLINE, HATCH layer, ASCII only; ${dxf2.length} bytes)`);
+    // DWG (FRS-mechanisms DW1, FR-DWG-001): a binary AC1015 file, named like the sheet.
+    await dp.click('#drw [data-a="export"]');
+    const [dl3] = await Promise.all([dp.waitForEvent("download"), dp.click('#drw [data-x="dwg"]')]);
+    const dwgB = await readFile(await dl3.path());
+    check(dwgB.subarray(0, 6).toString("latin1") === "AC1015" && dwgB.length > 4000 && /\.dwg$/.test(dl3.suggestedFilename()),
+      `drawing: DWG export (AC1015, ${dwgB.length} bytes, ${dl3.suggestedFilename()})`);
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const ru = await dp.evaluate(() => ({ t: window.__sv.drw.prims().filter(x => x.t === "t").map(x => x.s), tb: document.querySelector('#drw [data-a="section"]').textContent }));
@@ -13581,8 +13587,9 @@ try {
     for (let i = 0; ; i++) {
       await vp.click('#vault-panel [data-a="new-ws"]').catch(() => {});
       if (await vp.waitForSelector('#vault-panel [data-a="more"]', { timeout: 8000 }).then(() => true, () => false)) break;
-      const said = await vp.evaluate(() => [document.querySelector("#v-name-err")?.textContent, [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | ")]);
-      if (i === 2) throw new Error(`vault geometry: the new vault did not open (${JSON.stringify(said)})`);
+      const said = await vp.evaluate(() => [document.querySelector("#v-name-err")?.textContent, [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | "), document.querySelector("#v-name")?.value ?? null]);
+      (vp.__said ??= []).push(said);
+      if (i === 2) throw new Error(`vault geometry: the new vault did not open (${JSON.stringify(vp.__said)}, errors ${JSON.stringify(errors.slice(-3))})`);
     }
     // The plate 10 mm thick, then 15 mm: 80 × 50 × 5 mm more material.
     const ids = await vp.evaluate(async ([a, b, asm]) => {
