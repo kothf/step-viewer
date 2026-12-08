@@ -131,6 +131,12 @@ check("FT-3", !s3.error && g && g.settled && g.tops.length >= 2 && g.tops.length
   "Solve runs the flow and the thermal study in rounds (the status says which), stops once the hottest point settles, all 20 W leave into the water and the results say how many rounds it took",
   { together: g, leads: [...leads], thermal: s3.thermal && { min: s3.thermal.min, max: s3.thermal.max, out: s3.thermal.out }, error: s3.error }, await snap(pg, "together-solved"));
 
+// FT-3b: the heat through the film, counted by the faces and by the flow study, is shown in the results
+await pg.evaluate(() => document.querySelector('#sim-tree [data-v="airheat"]')?.scrollIntoView({ block: "center" }));
+const air = await pg.evaluate(() => ({ rows: window.__sv.sim.state().airHeat, text: document.querySelector('#sim-tree [data-v="airheat"]')?.textContent ?? "", warn: document.querySelector('#sim-tree [data-v="airheatoff"]')?.textContent ?? "" }));
+check("FT-3b", air.rows.length === 1 && Math.abs(air.rows[0].given - 20) < 0.2 && air.rows[0].flow != null && /20/.test(air.text) && (air.rows[0].warn ? air.warn.length > 0 : air.warn === ""),
+  "The results say how much heat the faces give the fluid and what the flow study counts; a gap past 5 % is a warning", air, await snap(pg, "together-air-heat"));
+
 // FT-4: the flow study is fresh after it and its walls are near the tube's temperatures
 await pg.click('#sim-tools [data-s="mode-flow"]');
 await idle(pg);
