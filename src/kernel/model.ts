@@ -13,7 +13,7 @@
 import { FEATURE_KERNEL_FAILED, occtText } from "./kernelError";
 import { areaOf, massOf, optimalBox, stateAt } from "./memo";
 import type { V2, SkEnt } from "../model/types";
-import type { FlexFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
+import type { RouteFeature, FlexFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
 import { dir2Apart, dir2Feature, threadThrough, holeExits, headKind } from "../model/types";
 import { featureRefs } from "../model/doc";
 import { applyRefFixes, type RefFix } from "../model/refFix";
@@ -32,6 +32,7 @@ import { solve } from "../sketch/solver";
 import { evalSheet } from "../sheetmetal/kernel";
 import { SheetError, type SheetState } from "../sheetmetal/sheet";
 import { isSheet } from "../sheetmetal/types";
+import { routeProblem } from "../route/route";
 import { evalWeld, isWeld, weldMemoClear, type WeldHost } from "../weldments/kernel";
 import { covOfTensor, eigenSym3, type Sym } from "../tools/inertia";
 
@@ -3844,6 +3845,92 @@ export class Modeller {
     return { wire: mk.Wire(), pts: [] };
   }
 
+  /**
+   * Route (FRS-mechanisms RT1, FR-RTE-003/005): the hollow round section along the path's wire, piece by piece: a prism
+   * per line and a revolve per arc, so the faces are exact cylinders and tori. Bent = the pieces joined into one body;
+   * elbows = each piece its own body. Faces `<id>:s<k>:side:outer|inner`, `:start`, `:end` (k = piece along the path).
+   */
+  private route(f: RouteFeature, prev: Named | null): Named {
+    const oc = this.oc;
+    const bad = routeProblem(f);
+    if (bad) throw new FeatureError(bad.code, bad.text.replace(/\{(\w+)\}/g, (_m, k) => String(bad.params?.[k] ?? "")));
+    const wire = this.curves.get(f.path)?.wire;
+    if (!wire) throw new FeatureError("E-RTE-PATH", "The route's path must be one chain of lines with rounded corners.");
+    const ro = f.size.od / 2, ri = ro - f.size.wall;
+    const pieces: Named[] = [];
+    let k = 0;
+    for (const ex = new oc.BRepTools_WireExplorer_2(wire); ex.More(); ex.Next()) {
+      const e = ex.Current(), ad = new oc.BRepAdaptor_Curve_2(e);
+      const rev = e.Orientation_1() === oc.TopAbs_Orientation.TopAbs_REVERSED;
+      const t0 = ad.FirstParameter(), t1 = ad.LastParameter();
+      const p = new oc.gp_Pnt_1(), v = new oc.gp_Vec_1();
+      ad.D1(rev ? t1 : t0, p, v);
+      const start = this.xyz(p), dir = mul(unit(this.xyz(v)), rev ? -1 : 1);
+      const ax = new oc.gp_Ax2_3(this.P(start), this.D(dir));
+      const eo = new oc.BRepBuilderAPI_MakeEdge_8(new oc.gp_Circ_2(ax, ro)).Edge();
+      const ei = new oc.BRepBuilderAPI_MakeEdge_8(new oc.gp_Circ_2(ax, ri)).Edge();
+      const mf = new oc.BRepBuilderAPI_MakeFace_15(new oc.BRepBuilderAPI_MakeWire_2(eo).Wire(), true);
+      mf.Add(oc.TopoDS.Wire_1(new oc.BRepBuilderAPI_MakeWire_2(ei).Wire().Reversed()));
+      const face = mf.Face();
+      const ty = ad.GetType();
+      let mk: any;
+      if (ty === oc.GeomAbs_CurveType.GeomAbs_Line) {
+        ad.D0(rev ? t0 : t1, p);
+        mk = new oc.BRepPrimAPI_MakePrism_1(face, this.V(sub3(this.xyz(p), start)), false, true);
+      } else if (ty === oc.GeomAbs_CurveType.GeomAbs_Circle) {
+        const c = ad.Circle(), n = this.xyz(c.Axis().Direction());
+        if (c.Radius() < ro - 1e-7) throw new FeatureError("E-RTE-RADIUS", "A bend of the path is tighter than the pipe's own radius.");
+        mk = new oc.BRepPrimAPI_MakeRevol_1(face, new oc.gp_Ax1_2(c.Location(), this.D(mul(n, rev ? -1 : 1))), t1 - t0, false);
+      } else throw new FeatureError("E-RTE-PATH", "The route's path must be one chain of lines with rounded corners.");
+      if (!mk.IsDone()) throw new FeatureError("E-RTE-BUILD", "The route could not be built along its path.");
+      let shape = mk.Shape();
+      if (this.volume(shape) < 0) shape = shape.Reversed();
+      pieces.push(this.nameSweep(mk, `${f.id}:s${++k}`, [[eo, "outer"], [ei, "inner"]], shape));
+    }
+    if (!pieces.length) throw new FeatureError("E-RTE-PATH", "The route's path must be one chain of lines with rounded corners.");
+    let mine: Named[] = pieces;
+    if (f.bend.mode === "bent" && pieces.length > 1) mine = [this.routePipe(f, wire, ro, ri) ?? this.fuseAll(pieces, f.id)];
+    return this.compoundOf([...(prev ? this.bodyList(prev) : []), ...mine]);
+  }
+
+  /** A bent route as one sweep of the hollow section along the whole wire (no Booleans); null when the sweep fails. */
+  private routePipe(f: RouteFeature, wire: any, ro: number, ri: number): Named | null {
+    const oc = this.oc;
+    try {
+      const ad = new oc.BRepAdaptor_CompCurve_2(wire, false);
+      const p0 = new oc.gp_Pnt_1(), v0 = new oc.gp_Vec_1();
+      ad.D1(ad.FirstParameter(), p0, v0);
+      const ax = new oc.gp_Ax2_3(p0, this.D(unit(this.xyz(v0))));
+      const eo = new oc.BRepBuilderAPI_MakeEdge_8(new oc.gp_Circ_2(ax, ro)).Edge();
+      const ei = new oc.BRepBuilderAPI_MakeEdge_8(new oc.gp_Circ_2(ax, ri)).Edge();
+      const mf = new oc.BRepBuilderAPI_MakeFace_15(new oc.BRepBuilderAPI_MakeWire_2(eo).Wire(), true);
+      mf.Add(oc.TopoDS.Wire_1(new oc.BRepBuilderAPI_MakeWire_2(ei).Wire().Reversed()));
+      const mk = new oc.BRepOffsetAPI_MakePipe_1(wire, mf.Face());
+      if (!mk.IsDone()) return null;
+      let shape = mk.Shape();
+      if (this.solids(shape) !== 1) return null;
+      if (this.volume(shape) < 0) shape = shape.Reversed();
+      const faces = this.sub(shape, "FACE"), names: (string | null)[] = faces.map(() => null);
+      let k = 0;
+      for (const ex = new oc.BRepTools_WireExplorer_2(wire); ex.More(); ex.Next()) {
+        k++;
+        for (const [e, tag] of [[eo, "outer"], [ei, "inner"]] as [any, string][]) {
+          const g = mk.Generated_2(ex.Current(), e);
+          const i = g.IsNull() ? -1 : faces.findIndex(x => x.IsSame(g));
+          if (i >= 0) names[i] = `${f.id}:s${k}:side:${tag}`;
+        }
+      }
+      const first = this.sub(mk.FirstShape(), "FACE"), last = this.sub(mk.LastShape(), "FACE");
+      faces.forEach((x, i) => {
+        if (names[i]) return;
+        if (first.some(g => g.IsSame(x))) names[i] = `${f.id}:s1:start`;
+        else if (last.some(g => g.IsSame(x))) names[i] = `${f.id}:s${k}:end`;
+      });
+      if (names.some(n => !n)) return null;
+      return { shape, faces, names: names as string[] };
+    } catch { return null; }
+  }
+
   /** Points along a wire, in order, for drawing it. */
   private wirePts(wire: any): V3[] {
     const oc = this.oc;
@@ -7282,6 +7369,7 @@ export class Modeller {
           }
           else if (f.type === "curve") this.curves.set(f.id, this.curve(f, doc, body, sheets, frames));
           else if (f.type === "sweepsurf") sheets = this.sweepSurf(f, doc, body, sheets, frames);
+          else if (f.type === "route") body = this.route(f, body);
           else if (f.type === "sweep") body = this.sweepAlong(f, doc, body, frames);
           else if (f.type === "loft") body = this.loft(f, doc, body, frames);
           else if (f.type === "rib") body = this.rib(f, doc, body, frames);
