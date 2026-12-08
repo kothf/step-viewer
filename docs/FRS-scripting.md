@@ -61,7 +61,7 @@ Out of scope: scripts that click the user interface (UI automation), scripts tha
 | --- | --- | --- |
 | SC1 | Part API (read, variables, sketches, extrude, cut, revolve, fillet, chamfer, plane, generic add/edit/remove/suppress, build and measure), sandbox, Macros window with editor, console, examples, import/export | AT-SC1-1..12 pass |
 | SC2 | Macro recording, `mc.selection()`, Run on the selection, macro buttons on the quick bar | AT-SC2-1..6 pass |
-| SC3 | Plugins: file format, install with a trust prompt, commands on a Macros tab of the command bar, parameter dialogs, enable/disable/uninstall | AT-SC3-1..7 pass |
+| SC3 | Plugins: file format, install with a trust prompt, commands on a Macros tab of the command bar, parameter dialogs, enable/disable/uninstall | AT-SC3-1..7 pass (done) |
 | SC4 | Assemblies (insert, place, mate, pattern, BOM), drawings (new drawing, standard views, export), run a macro on many files (desktop app: a folder) | AT-SC4-1..6 pass |
 | SC5 | API reference in Help, TypeScript declarations and completion in the editor, examples library of 12+ scripts | AT-SC5-1..4 pass |
 
@@ -157,11 +157,11 @@ Limits named up front:
 
 | ID | Requirement |
 | --- | --- |
-| FR-SC-070 | A plugin is a `.mcadplugin` file: JSON `{ format: "mobiuscad-plugin", version: 1, name, author, description, commands: [{ id, label, icon?, params?, script }] }`. |
-| FR-SC-071 | Installing (File ▸ Macros ▸ Install plugin…, or dropping the file) shows what it is and its commands, and that it runs in the macro sandbox. Nothing is installed until the user agrees. |
-| FR-SC-072 | Installed plugins add a Macros tab on the command bar with one button per command. |
-| FR-SC-073 | `params`: number / length / angle / choice / check fields; a command with params opens a small panel with ✓/✕ before it runs; values reach the script as `mc.params`. |
-| FR-SC-074 | Plugins can be turned off, updated (same name, newer version) and removed. |
+| FR-SC-070 | A plugin is a `.mcadplugin` file: JSON `{ format: "mobiuscad-plugin", version: 1, name, release?, author?, description?, commands: [{ id, label, icon?, params?, script }] }`, at most 2 MB, 40 commands and 20 params per command; unknown keys are dropped. |
+| FR-SC-071 | Installing (File ▸ Plugins… ▸ Install plugin…, opening the file, or dropping it on the window) shows what it is and its commands, and that it runs in the macro sandbox. Nothing is installed until the user agrees. |
+| FR-SC-072 | Installed plugins add a Macros tab on the command bar (parts) with one button per command and a Plugins… button; the buttons are off with the reason while the open document cannot take a macro. |
+| FR-SC-073 | `params`: number / length / angle / choice / check fields; a command with params opens a small panel with ✓/✕ before it runs; values reach the script as `mc.params` (frozen; lengths in mm, angles in degrees). A value outside min/max is refused under its field; the last values are offered next time. |
+| FR-SC-074 | Plugins can be turned off, updated (same name, newer `release`; an older one asks before replacing) and removed, with Undo in the Plugins window. |
 | FR-SC-075 | A macro can be exported as a one-command plugin. |
 
 ---
@@ -232,7 +232,7 @@ Reference cases and pass numbers are set before coding. Volumes are compared wit
 | AT-SC4-1..6 | Insert two parts and mate them; BOM; drawing with three views to PDF; batch on 3 files with one failing | numbers and files as written in section 9 |
 | AT-SC5-1..4 | Every documented example runs and its stated result is met; completion offers `part.extrude` | as written |
 
-Hands-on tests: tests/human/macros.mjs (SC1 onwards), every action a real click or key on the packaged app.
+Hands-on tests: tests/human/macros.mjs (SC1), macros2.mjs (SC2), plugins.mjs (SC3), every action a real click or key on the packaged app.
 
 ---
 
@@ -240,8 +240,11 @@ Hands-on tests: tests/human/macros.mjs (SC1 onwards), every action a real click 
 
 ```ts
 interface Macro { id: string; name: string; code: string; at: number }   // localStorage mc:macros
-interface PluginFile { format: "mobiuscad-plugin"; version: 1; name: string; author?: string; description?: string;
+interface PluginFile { format: "mobiuscad-plugin"; version: 1; name: string; release?: string; author?: string; description?: string;
   commands: { id: string; label: string; icon?: string; params?: PluginParam[]; script: string }[] }
+interface PluginParam { id: string; label: string; kind: "number" | "length" | "angle" | "choice" | "check";
+  default?: number | string | boolean; min?: number; max?: number; options?: string[] }
+// localStorage mc:plugins = { file: PluginFile; off?: true; at: number }[]; mc:plgParams:<plugin>/<command> = last values
 ```
 
 Nothing is added to the part document: scripts write ordinary features.

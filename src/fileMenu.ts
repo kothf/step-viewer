@@ -61,6 +61,8 @@ export interface FileHost {
   settings?(): void;
   /** Opens the Macros window (FR-SC-050). */
   macros?(): void;
+  /** Opens the Plugins window (FR-SC-074). */
+  plugins?(): void;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -136,6 +138,7 @@ export class FileMenu {
       "-",
       { id: "vault", label: t("Vault…"), on: true, title: tApp("Vault: keep every version of your files, in a folder or in the browser", "Vault: keep every version of your files, in a folder or in the app") },
       { id: "macros", label: t("Macros…"), on: true, hidden: !h.macros, title: t("Write and run scripts that build and change parts") },
+      { id: "plugins", label: t("Plugins…"), on: true, hidden: !h.plugins, title: t("Install, turn off or remove plugins: shared commands for the Macros tab") },
       { id: "settings", label: t("Settings…"), key: "Ctrl+,", on: true, hidden: !h.settings, title: t("Units, language, mouse, sketch and other settings") },
     ];
   }
@@ -239,6 +242,7 @@ export class FileMenu {
       case "vault": { const b = this.opener ?? document.getElementById("vault-btn"); if (b) h.vault(b); break; }
       case "settings": h.settings?.(); break;
       case "macros": h.macros?.(); break;
+      case "plugins": h.plugins?.(); break;
       case "recent-clear": await recentClear(); toast(t("Recent documents cleared")); break;
       case "exit": {
         if (!(await h.closeAll())) return;
