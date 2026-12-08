@@ -9840,7 +9840,7 @@ try {
   }
 
   // --- motion study (FR-FT-122): mate keys, motors, explode and camera animation, GIF and WebM ---
-  // DY1 (1.891): a dynamic motion study: a pin on a concentric mate falls under gravity (free fall z = −g t²/2),
+  // DY1 (1.893): a dynamic motion study: a pin on a concentric mate falls under gravity (free fall z = −g t²/2),
   // the missing mass is named, a typed mass is used, a spring makes series and the energy stays put.
   if (inShard(3)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
@@ -9900,7 +9900,7 @@ try {
     const want = -0.5 * 9806.65;
     check(/No mass for/.test(noMass) && Math.abs(fall - want) < 0.002 * Math.abs(want) && spring.st.series.includes("load:sp") && spring.st.meta.drift < 0.1
       && spring.opts.some(o => o === "Spring 1: spring force, N") && /energy drift/.test(spring.acc) && spring.lines,
-      `motion 1.891: dynamic study: no-mass message, free fall z(1 s) = ${want.toFixed(1)} mm, spring series, energy drift, spring drawn (${JSON.stringify({ noMass, fall, spring })})`);
+      `motion 1.893: dynamic study: no-mass message, free fall z(1 s) = ${want.toFixed(1)} mm, spring series, energy drift, spring drawn (${JSON.stringify({ noMass, fall, spring })})`);
     await ctx.close();
   }
   if (inShard(4)) {
