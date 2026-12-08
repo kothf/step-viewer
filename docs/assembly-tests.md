@@ -47,11 +47,11 @@ volumes and masses ± 0.1 % (exact kernel), counts exact. A row passes only when
 
 | Id | Steps | Expected / pass | Covered |
 |---|---|---|---|
-| A1 | Start card ▸ New assembly | An empty assembly tab opens; Assembly tab of the command bar shown; tree has an empty Components list and the empty-state line "Insert a part or a STEP model to start."; Mate, Pattern, Interference disabled with a reason on hover | S "1.62: assemblies" |
+| A1 | Start card ▸ New assembly | An empty assembly tab opens; Assembly tab of the command bar shown; tree has an empty Components list and the empty-state line "Insert a part or a STEP model to start."; Mate, Pattern, Interference disabled with a reason on hover | S "1.62: assemblies" ; H `asmbuild.mjs` A1 |
 | A2 | New ▾ ▸ New assembly while a part is open | The part tab stays (parked), a new assembly tab opens next to it; both tabs reachable; the part keeps its undo history | S "Document tabs" |
 | A3 | With Plate open: File ▸ Make assembly from part | The assembly's first component is Plate<1>, fixed at the origin (tf = identity), marked (f) in the tree | S "1.62: assemblies"; H `mates.mjs` setup |
 | A4 | New assembly, then Save without inserting anything | Asks for a folder; writes `Assembly1.mcadasm`; reopening gives the empty assembly with the same name | — |
-| A5 | Two new assemblies in a row | Named Assembly1, Assembly2; each its own tab | — |
+| A5 | Two new assemblies in a row | Named Assembly1, Assembly2; each its own tab | H `asmbuild.mjs` A5 |
 
 ## B. Inserting components
 
@@ -66,11 +66,11 @@ volumes and masses ± 0.1 % (exact kernel), counts exact. A row passes only when
 | B7 | Insert an SLDPRT (`tests/fixtures/sw` block) | Rigid component, 24,000 mm³, 40 × 30 × 20 | — (open alone: H `exchange.mjs` X6) |
 | B8 | Insert an `.mcadasm` (sub-assembly) | Row with ▸, children listed read-only, rigid; its own mates kept inside | S "1.65: sub-assemblies" |
 | B9 | Drag a `.mcadprt` file from the file manager onto the viewport of an open assembly | Inserted where dropped; one undo step | S "1.158: toolbox" (McMaster drop) ; — (part file drop) |
-| B10 | Insert component ▸ the picker cancelled | Nothing changes, no undo step, no message | — |
-| B11 | Insert a damaged `.mcadprt` (truncated zip) | Message "could not be read" naming the file; assembly unchanged | — |
-| B12 | Insert a drawing `.mcaddrw` through the picker | The picker does not offer drawings, or a clear refusal | — |
+| B10 | Insert component ▸ the picker cancelled | Nothing changes, no undo step, no message | H `asmbuild.mjs` B10 |
+| B11 | Insert a damaged `.mcadprt` (truncated zip) | Message "could not be read" naming the file; assembly unchanged | H `asmbuild.mjs` B11 |
+| B12 | Insert a drawing `.mcaddrw` through the picker | The picker does not offer drawings, or a clear refusal | H `asmbuild.mjs` B12 |
 | B13 | Insert a part whose name equals an existing component's part name but another document | Component named `Name<1>` of its own part entry, not mixed with the first; Save writes "Name (2)" | H `refs.mjs` R14 |
-| B14 | Esc while the inserted component follows the pointer | Insert cancelled, nothing added | — |
+| B14 | Esc while the inserted component follows the pointer | Other CAD apps let the new component follow the pointer until a click; here it is placed at once at the insert point and Ctrl+Z takes it out | **✗** |
 | B15 | Insert with a part that has several configurations | Component uses the part's active configuration; component menu ▸ Configuration… lists them | S "1.81: assembly configurations" |
 | B16 | Insert a part with mate references (part saved with Mate references…) onto a hole | Mates added from the references automatically | S "1.79: fastener library, mate references" |
 
@@ -136,17 +136,17 @@ the assembly), R9, R10, R11, F4, F5, F6 (Pack and Go). Covered by `refs.mjs` and
 
 | Id | Steps | Expected / pass | Covered |
 |---|---|---|---|
-| G1 | Hide component, Show component (menu and Tab key under the cursor) | Gone from the view, still in the tree greyed and in mass properties; Ctrl+Shift+Tab shows hidden ones as ghosts | S "1.62"; `sweep-asm.mjs` |
-| G2 | Suppress / Unsuppress | Leaves view, BOM, mass and interference; mates to it greyed; back as before | S "1.65: sub-assemblies, suppress" |
-| G3 | Component colour…, Reset colour | Colour shown; reset gives the part's own colour | S "1.65" |
-| G4 | Change transparency / Make opaque | Opacity 0.35, then 1 | S "1.65: advanced mates, display states, transparency" |
-| G5 | Material… on Pin<2> | All Pin instances take it (part material); mass updates; undo restores | S "1.63: … BOM" (Material…) |
-| G6 | Rename Pin<2> (menu and F2) | New name in tree, BOM, drawing balloons; undo restores | S "1.601" (renameState) ; — |
-| G7 | Delete a component with mates | Its mates go too, asked or toasted; one undo brings both back | — |
+| G1 | Hide component, Show component (menu and Tab key under the cursor) | Gone from the view, still in the tree greyed and in mass properties; Ctrl+Shift+Tab shows hidden ones as ghosts | S "1.62"; `sweep-asm.mjs` ; H `asmbuild.mjs` G1 |
+| G2 | Suppress / Unsuppress | Leaves view, BOM, mass and interference; mates to it greyed; back as before | S "1.65: sub-assemblies, suppress" ; H `asmbuild.mjs` G2 |
+| G3 | Component colour…, Reset colour | Colour shown; reset gives the part's own colour | S "1.65" ; H `asmbuild.mjs` G3 |
+| G4 | Change transparency / Make opaque | Opacity 0.35, then 1 | S "1.65: advanced mates, display states, transparency" ; H `asmbuild.mjs` G4 |
+| G5 | Material… on Pin<2> | All Pin instances take it (part material); mass updates; undo restores | S "1.63: … BOM" (Material…) ; H `asmbuild.mjs` G5 |
+| G6 | Rename Pin<2> (menu and F2) | New name in the tree (the BOM lists parts by part name, as other CAD apps do); undo restores | S "1.601" (renameState) ; H `asmbuild.mjs` G6 |
+| G7 | Delete a component with mates | Its mates go too, asked or toasted; one undo brings both back | H `asmbuild.mjs` G7 |
 | G8 | Replace component… with Block | Block in Pin's place; mates whose faces match by name kept, the rest listed red with the reason | S "1.65: sub-assemblies, replace" |
 | G9 | Isolate / Make others transparent / Exit Isolate (button and Esc) | Others hidden or at 0.15 opacity; Esc exits | H `asm.mjs` A1, A2 |
 | G10 | Every item of the component menu, from the tree row and from the view | Each does something visible; none throws | H `sweep-asm.mjs` |
-| G11 | Ctrl+click two components, then the multi menu ▸ Hide | Both hidden in one undo step; status "Selected: 2" | S "1.541" ; — |
+| G11 | Ctrl+click two components, then the multi menu ▸ Hide | Both hidden in one undo step; status "Selected: 2" | S "1.541" ; H `asmbuild.mjs` G11 |
 | G12 | Box select left to right (window) and right to left (crossing); lasso | Window takes only wholly inside components, crossing any touched | U `boxSelect.test.ts` ; — |
 | G13 | Click a face: breadcrumbs face › feature › component › assembly; Shift+D puts them at the pointer | Crumbs right; a click on the component crumb selects its row | S "1.371: breadcrumbs" |
 | G14 | Buy at … (vendor part) | Opens the vendor page in a new tab | S "1.158" |
@@ -162,12 +162,12 @@ Added:
 | Id | Steps | Expected / pass | Covered |
 |---|---|---|---|
 | H1 | Pin fully mated (concentric, coincident, angle to a plate side) | Row shows no sign (fully defined); dragging moves nothing | — |
-| H2 | Add a fourth mate that repeats one already holding (a second coincident of the same faces) | Over-defined: the new mate is red with (+), named in the message; nothing moves; Ctrl+Z clears it | — |
+| H2 | Add a fourth mate that repeats one already holding (a second coincident of the same faces) | Refused when it adds nothing: the message names the component and says to edit or delete one of the mates; nothing moves | H `asmbuild.mjs` H2 |
 | H3 | Distance mate whose value cannot be met with the others (pin 10 mm above the plate while coincident) | Refused, nothing moves, message names both mates | H mates C5; S "AT-P4-3" |
 | H4 | Mate to a sub-assembly's child face | Mate holds; the sub-assembly moves as one | — |
 | H5 | Mate between two parts of a flexible sub-assembly from the top | Solved inside the parent; Make rigid puts the children back where the sub-assembly has them | S "1.74: flexible sub-assemblies" |
 | H6 | Mate on a cone (countersink) and on a sphere | Concentric on the cone's axis; coincident point on the sphere centre | U `mateRefs.test.ts` ; — |
-| H7 | Edit a distance mate's value from the Modify box (double-click the value in the view) | Assembly moves; one undo step | — |
+| H7 | Edit a distance mate's value from the Modify box (click the mate row: its value shows on the model; double-click it) | Assembly moves; one undo step | H `asmbuild.mjs` H7 |
 | H8 | Mate errors after the referenced face is deleted in the part (Open part, delete the hole, Return) | Mate red, message names the component and the missing face; no crash | H mates4 C8 (renamed); — (deleted) |
 | H9 | Rack and pinion | ✗ not built (other CAD apps: yes) | ✗ (B9) |
 | H10 | Path mate | ✗ (B10) | ✗ |
@@ -181,10 +181,10 @@ Added:
 
 | Id | Steps | Expected / pass | Covered |
 |---|---|---|---|
-| I1 | Pattern ▸ linear: Pin, direction = Plate's long edge, 4 copies 20 mm apart | Pins at x = 25, 45, 65, 85 ± 0.01; instance rows `Pin~…` under the pattern; BOM quantity 4 | S "1.63: component patterns" |
+| I1 | Pattern ▸ linear: Pin, direction = Plate's long edge, 4 copies 20 mm apart | Pins at x = 25, 45, 65, 85 ± 0.01; instance rows `Pin~…` under the pattern; BOM quantity 4 | S "1.63: component patterns" ; H `asmbuild.mjs` I1 |
 | I2 | Second direction, 2 × 3 grid | 6 instances on the grid | — |
 | I3 | Circular: 6 copies about a cylinder's axis, equal spacing | 60° apart, same radius ± 0.01 | S "1.63: component patterns" |
-| I4 | Edit the pattern (count 4 → 5), then delete it | Instances follow; delete leaves the seed | S |
+| I4 | Edit the pattern (count 4 → 5), then delete it | Instances follow; delete leaves the seed | S ; H `asmbuild.mjs` I4 |
 | I5 | A pattern direction picked on a face that is then deleted | Pattern red "The pattern direction is missing or does not fit." | — |
 | I6 | Mates on a pattern instance | Instances are driven: mating one is refused, or the message explains | — |
 | I7 | Pattern driven by a part's hole pattern | ✗ not built (other CAD apps: pattern driven by a part feature pattern) | ✗ |
@@ -210,8 +210,8 @@ Added:
 | K1 | Configurations folder ▸ Add configuration, suppress Pin in it, switch back | Pin back in Default; each configuration keeps its own suppression | S "1.81: assembly configurations" |
 | K2 | Different mate value per configuration | Distance 10 in Default, 25 in Config 2; switching moves the pin | S "1.81" |
 | K3 | Component configuration (a part with configurations) per assembly configuration | Each assembly configuration shows its own part configuration | S "1.81" |
-| K4 | Delete the last configuration | Refused: "An assembly keeps at least one configuration." | — |
-| K5 | Display states: add one, hide Pin and colour Plate red in it, switch | Looks follow the state; geometry and BOM do not change | S "1.65: display states" |
+| K4 | Delete the last configuration | Refused: "An assembly keeps at least one configuration." | H `asmbuild.mjs` K4 |
+| K5 | Display states: add one, hide Pin and colour Plate red in it, switch | Looks follow the state; geometry and BOM do not change | S "1.65: display states" ; H `asmbuild.mjs` K5 |
 | K6 | Configurations and states saved and reopened | Same names, active one kept | — |
 | K7 | Drawing view of another assembly configuration | View shows that configuration | — |
 
@@ -316,11 +316,11 @@ and the 60 rpm shaft of `big-mech.mjs` M-5. Not built: E9 physics (gravity, spri
 
 | Id | Steps | Expected / pass | Covered |
 |---|---|---|---|
-| T1 | One of each: insert, move, mate, edit mate, pattern, explode step, colour, suppress, rename, delete; then Ctrl+Z ten times | Each undone in reverse order, one step each, Undo tip names the step; the assembly equals the start (tf ± 1e-9) | — (single kinds: S, H mates C4/D7) |
-| T2 | Ctrl+Y ten times | Back to the end state exactly | — |
+| T1 | One of each: insert, move, mate, edit mate, pattern, explode step, colour, suppress, rename, delete; then Ctrl+Z ten times | Each undone in reverse order, one step each, Undo tip names the step; the assembly equals the start (tf ± 1e-9) | S, H mates C4/D7 (single kinds) ; H `asmbuild.mjs` T1 (four kinds) |
+| T2 | Ctrl+Y ten times | Back to the end state exactly | H `asmbuild.mjs` T2 |
 | T3 | Undo after Return to assembly from Open part | Takes the part edit back in one step | H refs D3 (smoke) |
 | T4 | Undo ▾ history list, pick the 5th step | Goes back five steps at once | — |
-| T5 | Undo is per tab | Undo in the assembly does not touch an open part tab | — |
+| T5 | Undo is per tab | Undo in the assembly does not touch an open part tab | H `asmbuild.mjs` T5 |
 
 ## U. Large assemblies and speed
 
@@ -371,17 +371,17 @@ Sections E, H and P also take in 78 rows of the earlier lists, all passing with 
 
 | Section | Rows | Hands-on | Smoke/unit only | None | Not built |
 |---|---|---|---|---|---|
-| A Starting an assembly | 5 | 1 | 2 | 2 | 0 |
-| B Inserting components | 16 | 3 | 7 | 6 | 0 |
+| A Starting an assembly | 5 | 3 | 1 | 1 | 0 |
+| B Inserting components | 16 | 6 | 7 | 2 | 1 |
 | C Insert part in place | 7 | 6 | 1 | 0 | 0 |
 | D Toolbox and vendor parts | 9 | 2 | 6 | 1 | 0 |
 | E Part files | 6 | 1 | 3 | 2 | 0 |
 | F Moving and placing | 10 | 6 | 4 | 0 | 0 |
-| G Component properties and menus | 14 | 2 | 11 | 1 | 0 |
-| H Mates | 15 | 2 | 2 | 5 | 6 |
-| I Patterns and mirror | 8 | 0 | 3 | 3 | 2 |
+| G Component properties and menus | 14 | 10 | 4 | 0 | 0 |
+| H Mates | 15 | 4 | 2 | 3 | 6 |
+| I Patterns and mirror | 8 | 2 | 1 | 3 | 2 |
 | J Sub-assemblies | 8 | 0 | 4 | 3 | 1 |
-| K Configurations and display states | 7 | 0 | 4 | 3 | 0 |
+| K Configurations and display states | 7 | 2 | 3 | 2 | 0 |
 | L Edit in context | 6 | 0 | 4 | 2 | 0 |
 | M Assembly features | 5 | 0 | 2 | 3 | 0 |
 | N Checks | 6 | 0 | 4 | 2 | 0 |
@@ -390,11 +390,11 @@ Sections E, H and P also take in 78 rows of the earlier lists, all passing with 
 | Q Bill of materials | 7 | 0 | 6 | 0 | 1 |
 | R Assembly drawing | 8 | 1 | 6 | 1 | 0 |
 | S Save, reopen, exchange | 12 | 2 | 6 | 4 | 0 |
-| T Undo and redo | 5 | 2 | 0 | 3 | 0 |
+| T Undo and redo | 5 | 4 | 0 | 1 | 0 |
 | U Large assemblies and speed | 9 | 4 | 1 | 3 | 1 |
 | V UI, keyboard and language | 7 | 1 | 1 | 5 | 0 |
 | W Analyses on assemblies | 2 | 1 | 0 | 1 | 0 |
-| **All** | **182** | **37** | **79** | **54** | **12** |
+| **All** | **182** | **58** | **68** | **43** | **13** |
 
-The rows marked **—** and the smoke-only rows are what a new hands-on script `tests/human/asmbuild.mjs` should cover,
+`tests/human/asmbuild.mjs` (1.878.0) covers 22 of them. The rows still marked **—** and the smoke-only rows are what it should cover next,
 section by section, with the test parts above. Rows marked **✗** are features to build, not tests to run.

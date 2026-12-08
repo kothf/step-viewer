@@ -273,6 +273,7 @@ const modeller = new ModelController({
 // Assemblies (FRS 10): components placed by the kernel, shown as one viewer part each.
 const asm = new AsmController({
   viewer,
+  openNames: () => (docs?.tabs ?? []).map(x => x.label.replace(/\s*•$/, "").replace(/\.[^.]+$/, "")),
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
   partFiles: files => tiePartTabs(files),
   vp: vpEl,
