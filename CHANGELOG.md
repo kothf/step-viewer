@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.886.0] - 2026-12-08
+
+### Added
+
+- Material libraries of your own. The material dialog lists My materials and any number of named libraries under the categories: make a new library, rename or delete it, add, edit or copy materials into it, and export it to a file or read one back. A library file keeps its name, so a file from a colleague becomes a library of its own; an older My materials file still goes into My materials.
+- Settings ▸ Materials: the material new parts start with (chosen from the whole list, your own libraries included), the libraries you have with how many materials each, and a button that opens them.
+- Settings ▸ General ▸ Settings file: Export settings… writes every setting and every material library into one file, and Import settings… reads it in another browser or on another computer. After an import, Undo import puts back the settings and libraries you had; a file that is not a settings file says so under the row.
+- Desktop app: settings and material libraries are kept as files in the user's config folder (`~/.config/tech.aerocat.mobiuscad`: `settings.json` and `materials/<library>.json`), so they survive a cleared web cache and can be backed up or shared. A materials file put into that folder is a library the next time the app starts.
+
+### Fixed
+
+- Ctrl+, right after closing Settings with OK did not open it again.
+
 ## [1.885.0] - 2026-12-08
 
 ### Added
@@ -6149,7 +6162,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.885.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.886.0...HEAD
+[1.886.0]: https://github.com/kothf/step-viewer/compare/v1.885.0...v1.886.0
 [1.885.0]: https://github.com/kothf/step-viewer/compare/v1.884.0...v1.885.0
 [1.884.0]: https://github.com/kothf/step-viewer/compare/v1.883.0...v1.884.0
 [1.883.0]: https://github.com/kothf/step-viewer/compare/v1.882.0...v1.883.0

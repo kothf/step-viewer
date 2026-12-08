@@ -97,6 +97,11 @@ fn native(mut req: Request, url: &str) {
             crate::import::free(arg("id"));
             text("", 200)
         }
+        "/native/config" => text(&crate::config::load(), 200),
+        "/native/config/save" => match crate::config::save(req.as_reader()) {
+            Ok(()) => text("", 200),
+            Err(e) => text(&e, 500),
+        },
         "/native/flow" => match crate::flowjob::start(req.as_reader()) {
             Ok(id) => text(&id.to_string(), 200),
             Err(e) => text(&e, 422),
