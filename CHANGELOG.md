@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.897.0] - 2026-12-08
+## [1.898.0] - 2026-12-08
 
 ### Added
 
@@ -14,6 +14,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - On macOS the app menu holds About, Settings and Quit, Window ▸ Minimize is there, ⌘C/⌘V/⌘X/⌘A work in text fields through the system's own Edit items, files opened from Finder open in the app, and ⌘Q asks about unsaved documents like closing the window.
 - `mobiuscad --self-test <answers.json> [file]` checks an installed app and ends: it is served by itself and cross-origin isolated, finds its cores, WebGL 2 and its own solvers, solves a small structural case and a small flow with its solvers and in the page and compares the numbers bit for bit, opens the file given and times the start. Every release runs it on Linux, Windows and macOS (Intel too, under Rosetta) before attaching the packages.
 - Not there yet on Windows and macOS: the native STEP reader (it is in the Linux package): big STEP files open with the reader inside the page, as in a browser. Files dropped on the window on Windows open, but Save then asks where to save (the drop gives no path).
+
+## [1.897.0] - 2026-12-08
+
+### Changed
+
+- Help: the analysis pages (structural, thermal, flow, wind tunnel, board thermal maps) are rewritten as short points under section headings, with pictures of a stress plot, a mode shape, a heat map, a flow through a tube and a block in the wind tunnel, and a set-up demo. The flow page now covers fans, grilles, air inside a closed case, porous and rotating bodies, heat, flow in time and particles.
+- Help: Try it on an analysis page starts a new study of that kind (structural, natural frequencies, thermal, flow, wind tunnel), the analysis switched first; with no part or assembly open it says to open one.
+
+### Fixed
+
+- Desktop app: links inside the app, such as Help's topic links and See also, opened the system browser at the app's own address instead of the Help topic.
 
 ## [1.896.0] - 2026-12-08
 
@@ -6276,7 +6287,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.897.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.898.0...HEAD
+[1.898.0]: https://github.com/kothf/step-viewer/compare/v1.897.0...v1.898.0
 [1.897.0]: https://github.com/kothf/step-viewer/compare/v1.896.0...v1.897.0
 [1.896.0]: https://github.com/kothf/step-viewer/compare/v1.895.0...v1.896.0
 [1.895.0]: https://github.com/kothf/step-viewer/compare/v1.894.0...v1.895.0

@@ -290,15 +290,17 @@ export function installDesktop(open: (files: File[]) => void) {
   // window.close() (File ▸ Exit) closes the app window; links to web pages open in the system's browser
   w.close = () => { flushUserConfig(true); void call("quit"); };
   const winOpen = window.open.bind(window);
+  const sameOrigin = (url: string) => { try { return new URL(url, location.href).origin === location.origin; } catch { return false; } };
   w.open = (u?: string | URL, ...rest: string[]) => {
     const url = String(u ?? "");
-    if (!/^(https?|mailto):/.test(url)) return winOpen(u, ...rest);
+    if (!/^(https?|mailto):/.test(url) || sameOrigin(url)) return winOpen(u, ...rest);
     void call("open_url", { url }).catch(() => toast(tr("Could not open {url}", { url }), true));
     return null;
   };
   document.addEventListener("click", e => {
     const a = (e.target as HTMLElement).closest?.<HTMLAnchorElement>("a[href]");
-    if (!a || a.hasAttribute("download") || !/^(https?|mailto):/.test(a.href)) return;
+    // links inside the app (Help's topic links are "#topic", which the page serves itself) stay in the window
+    if (!a || a.hasAttribute("download") || !/^(https?|mailto):/.test(a.href) || sameOrigin(a.href)) return;
     e.preventDefault();
     void call("open_url", { url: a.href }).catch(() => toast(tr("Could not open {url}", { url: a.href }), true));
   });
