@@ -141,6 +141,8 @@ Hottest body, difference of its rise above ambient. Default = 3 passes.
 | VM-F18 | Closed cube Ra 1.1e4; conduction only | benchmark (Fusegi); Nu 1 | 10 % / 3 % | Nu 2.11 vs 2.18 at level 4 | CI `flow-enclosure.test.ts` |
 | VM-F19 | Fan on its curve, vent loss, heated channel balance | closed forms | 1 % | pass | CI `flow-run.test.ts` |
 
+| VM-F20 | Flat plate with transition (method M-B, bench only until V5), Tu 0.1 to 6.4 %, 24 + 1 and 48 + 2 cells per length | Blasius; Abu-Ghannam & Shaw and Mayle onset correlations (not measured T3A/T3B data); turbulent correlation from a virtual origin | laminar 10 %, onset in the correlations' band ± 25 %, turbulent 10 % | laminar within 2.5 % (5.9 % at Tu 6.4 % fine), onset pass at every Tu; turbulent 3.5 % at 48 + 2, 10 to 11 % at 24 + 1 (wall treatment, same without transition) | `flowplate.bench.ts`, FRS-verification §9.4 |
+
 ### Wind tunnel on streamlined shapes
 
 | ID | Case | Reference | Result | Verdict | Run |
