@@ -1456,6 +1456,9 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 #prefs-dlg .set-help { color: var(--muted); font-size: var(--fs-caption); line-height: 1.4; }
 #prefs-dlg .set-gnote { margin: 0 0 4px; }
 #prefs-dlg .set-c { flex: none; display: flex; align-items: center; gap: 6px; }
+#prefs-dlg .set-mat { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#prefs-dlg .set-libs { list-style: none; margin: 0 0 6px; padding: 0 12px; display: grid; gap: 2px; font-size: var(--fs-caption); }
+#prefs-dlg .set-libs li { overflow-wrap: anywhere; }
 #prefs-dlg .set-c select { min-width: 150px; }
 #prefs-dlg .set-c input[type=number] { width: 8em; }
 #prefs-dlg .set-chk { align-items: flex-start; gap: 10px; cursor: pointer; }
@@ -1465,6 +1468,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 #prefs-dlg .set-note { margin: 4px 0 6px; padding-left: 18px; color: var(--muted); font-size: var(--fs-caption); line-height: 1.6; }
 #prefs-dlg .set-legend summary { cursor: pointer; padding: 4px 0; }
 #prefs-dlg .set-none { margin: 16px 0 0; }
+#prefs-dlg .set-err { margin: 4px 0 0; color: var(--danger, #c92a2a); font-size: 13px; }
 #prefs-dlg .set-foot { margin: 0; padding: 10px 14px; border-top: 1px solid var(--line); align-items: center; }
 #prefs-dlg .prefs-legend { margin: 0; padding: 0 0 0 4px; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 #prefs-dlg .prefs-sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--line); }
@@ -1501,11 +1505,21 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .mat-grid { display: grid; grid-template-columns: 190px minmax(0, 1fr) minmax(0, 1fr); gap: 10px; height: min(52vh, 440px); }
 .mat-cats, .mat-list, .mat-props { overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .mat-cats { display: flex; flex-direction: column; padding: 4px; gap: 1px; }
+.mat-tabs { display: flex; flex-direction: column; gap: 1px; }
 .mat-cat { display: flex; justify-content: space-between; gap: 8px; text-align: left; border: 0; background: none; color: var(--text); font: inherit; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
 .mat-cat:hover:not([disabled]) { background: var(--accent-soft); }
 .mat-cat.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
 .mat-cat.on .muted { color: inherit; }
 .mat-cat[disabled] { color: var(--muted); cursor: default; }
+.mat-mid { display: flex; flex-direction: column; min-height: 0; gap: 6px; }
+.mat-mid .mat-list { flex: 1; min-height: 0; }
+.mat-libbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: var(--fs-caption); }
+.mat-libbar .mat-libname { font-weight: 600; font-size: var(--fs-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.mat-libh { margin: 10px 8px 2px; font-size: var(--fs-caption); color: var(--muted); font-weight: 600; }
+.mat-newlib { margin: 4px 8px 6px; align-self: flex-start; }
+.mat-cn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mat-f.mat-flib { grid-template-columns: minmax(0, 1fr) 158px; }
+.mat-f select { width: 100%; min-width: 0; }
 .mat-list { list-style: none; margin: 0; padding: 4px; }
 .mat-list li { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
 .mat-list li:hover { background: var(--accent-soft); }
@@ -1535,7 +1549,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .pm-mat { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 767px) {
   .mat-grid { grid-template-columns: minmax(0, 1fr); height: auto; }
-  .mat-cats { flex-direction: row; flex-wrap: wrap; }
+  .mat-cats, .mat-tabs { flex-direction: row; flex-wrap: wrap; }
   .mat-list { max-height: 32vh; }
 }
 /* Sub-weldment folders in the cut list (tree) and their heading rows in the Cut list dialog. */
@@ -1873,6 +1887,8 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .sim-ib:hover { background: var(--panel-2); color: var(--text); }
 .sim-none { padding: 2px 6px; }
 .sim-note { margin: 4px 0 0; font-size: 11px; }
+.sim-helplink { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.sim-helplink:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sim-prob { grid-column: 1 / -1; margin: 4px 0 0; color: var(--danger); font-size: 12px; }
 .sim-warn { border-color: var(--danger); }
 .sim-run { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-variant-numeric: tabular-nums; }

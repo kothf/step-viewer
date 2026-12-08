@@ -1,3 +1,5 @@
+// Desktop app: the config folder fills localStorage before any other module reads it (userConfig.ts).
+import "./userConfig";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
 import { showSelStatus } from "./selStatus";
@@ -3491,7 +3493,7 @@ function openSettings(page?: SettingsPage) {
 }
 $("#settings-btn").addEventListener("click", () => openSettings());
 window.addEventListener("keydown", e => {
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ",") { e.preventDefault(); if (!document.getElementById("prefs-dlg")) openSettings(); }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ",") { e.preventDefault(); if (!document.querySelector("#prefs-dlg[open]")) openSettings(); }
 });
 $<HTMLInputElement>("#tangent-edges").checked = viewer.tangentEdges;
 $<HTMLInputElement>("#tangent-edges").addEventListener("change", e => viewer.setTangentEdges((e.target as HTMLInputElement).checked));
@@ -3572,6 +3574,11 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
   },
 });
 $("#help-btn").addEventListener("click", () => help.open());
+// Links to a Help topic from notes in panels (`data-help-topic`).
+document.addEventListener("click", e => {
+  const a = (e.target as HTMLElement).closest<HTMLElement>("[data-help-topic]");
+  if (a) { e.preventDefault(); help.open(a.dataset.helpTopic); }
+});
 
 // ---------- interface language ----------
 function showLang() {

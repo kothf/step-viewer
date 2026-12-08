@@ -1,5 +1,6 @@
 import { t as tr } from "./i18n";
 import { toast } from "./ui";
+import { flushUserConfig } from "./userConfig";
 // The desktop app (src-tauri): files by path. The page keeps using the File System Access API it uses in
 // Chrome; here showOpenFilePicker / showSaveFilePicker / showDirectoryPicker are native dialogs and the
 // handles read and write through the shell's commands, so saving goes back to the opened file and an
@@ -287,7 +288,7 @@ export function installDesktop(open: (files: File[]) => void) {
     click.call(this);
   };
   // window.close() (File ▸ Exit) closes the app window; links to web pages open in the system's browser
-  w.close = () => { void call("quit"); };
+  w.close = () => { flushUserConfig(true); void call("quit"); };
   const winOpen = window.open.bind(window);
   w.open = (u?: string | URL, ...rest: string[]) => {
     const url = String(u ?? "");

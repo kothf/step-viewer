@@ -104,7 +104,7 @@ import { gestureSlot, loadGestures, GESTURE_SHOW, type GestureMode } from "../ge
 import { isLongPress } from "../longPress";
 import { gestureGuide } from "../gestureUi";
 import { onViewItems, viewItemShown } from "../viewItems";
-import { autosaveDelay, getPref, loadPrefs, onPrefs, qualityFactor, stepFor, type Prefs } from "../prefs";
+import { autosaveDelay, getPref, loadPrefs, newPartMaterial, onPrefs, qualityFactor, stepFor, type Prefs } from "../prefs";
 
 /** A drag handle in the view: an arrow, or the revolve angle grip (`ang`: centre on the axis, unit axis, radius vector at 0°). */
 type DragArrow = { obj: THREE.Group; pick: THREE.Mesh; base: THREE.Vector3; dir: THREE.Vector3; scale: number; mid: boolean; key: string; label?: HTMLElement; ang?: { c: THREE.Vector3; u: THREE.Vector3; r: THREE.Vector3; arc: THREE.Line; head: THREE.Group } };
@@ -796,6 +796,9 @@ export class ModelController {
     const name = (k: number) => (base ? (k === 1 ? base : `${base} ${k}`) : `Part${k}`);
     while (used.has(name(n))) n++;
     const doc = newPart(name(n));
+    // Settings ▸ Materials: new parts start with the chosen material
+    const mat = newPartMaterial();
+    if (mat) doc.material = mat;
     this.load(doc, "", null);
     this.warm();
     // The tutorial (FR-HLP-003) names its part and gives the directions itself; a Help Try it (quiet) opens its command at once.

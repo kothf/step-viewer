@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.886.0] - 2026-12-08
+## [1.888.0] - 2026-12-08
 
 ### Added
 
@@ -16,6 +16,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Help: from the second time the window was opened, every click in it counted twice. Try it could open a panel and close it again at once (the Toolbox stayed shut), and a group of topics in the tree could not be opened by a click.
 - Help in Russian: on several modelling pages some points were shown under the wrong topic (the sheet metal and weldments points sat under other pages) and two points had no Russian text.
+
+## [1.887.0] - 2026-12-08
+
+### Added
+
+- Help ▸ Analysis ▸ **Accuracy and verification**: how close each analysis comes to answers known to be right (closed forms, CalculiX, OpenFOAM, measurements, XFOIL), what is not modelled yet (separating contact, laminar to turbulent transition), and a link to the verification manual. The wind tunnel's note on the drag of streamlined shapes links to it ("How this was checked").
+- `docs/verification-manual.md`: every check of the structural, thermal and flow solvers in one place, with the reference, the margin and how to run it again; `docs/FRS-verification.md`: requirements and acceptance tests for the verification manual, separating contact with friction and a transition model in the wind tunnel.
+
+## [1.886.0] - 2026-12-08
+
+### Added
+
+- Material libraries of your own. The material dialog lists My materials and any number of named libraries under the categories: make a new library, rename or delete it, add, edit or copy materials into it, and export it to a file or read one back. A library file keeps its name, so a file from a colleague becomes a library of its own; an older My materials file still goes into My materials.
+- Settings ▸ Materials: the material new parts start with (chosen from the whole list, your own libraries included), the libraries you have with how many materials each, and a button that opens them.
+- Settings ▸ General ▸ Settings file: Export settings… writes every setting and every material library into one file, and Import settings… reads it in another browser or on another computer. After an import, Undo import puts back the settings and libraries you had; a file that is not a settings file says so under the row.
+- Desktop app: settings and material libraries are kept as files in the user's config folder (`~/.config/tech.aerocat.mobiuscad`: `settings.json` and `materials/<library>.json`), so they survive a cleared web cache and can be backed up or shared. A materials file put into that folder is a library the next time the app starts.
+
+### Fixed
+
+- Ctrl+, right after closing Settings with OK did not open it again.
 
 ## [1.885.0] - 2026-12-08
 
@@ -6161,7 +6181,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.886.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.888.0...HEAD
+[1.888.0]: https://github.com/kothf/step-viewer/compare/v1.887.0...v1.888.0
+[1.887.0]: https://github.com/kothf/step-viewer/compare/v1.886.0...v1.887.0
 [1.886.0]: https://github.com/kothf/step-viewer/compare/v1.885.0...v1.886.0
 [1.885.0]: https://github.com/kothf/step-viewer/compare/v1.884.0...v1.885.0
 [1.884.0]: https://github.com/kothf/step-viewer/compare/v1.883.0...v1.884.0
