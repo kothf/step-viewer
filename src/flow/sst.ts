@@ -36,7 +36,9 @@ export interface Turbulence {
   /**
    * Wall friction is the lower of the wall law read from the cell's speed and the law read with the friction speed
    * of the cell's own turbulence, √(√β* k) (Launder & Spalding): on a thin boundary layer a wall cell reaches
-   * beyond the log layer, where the speed alone reads the friction 25 to 30 % high.
+   * beyond the log layer, where the speed alone reads the friction high. Off in the app: where the boundary layer is
+   * thinner than the wall cell (coarse grids, long bodies) the cell's k is far too low and the friction reads 7 to
+   * 27 % low on a flat plate (docs/verification-manual.md VM-F39). Benches only.
    */
   kwall?: boolean;
   /**

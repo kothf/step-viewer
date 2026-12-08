@@ -47,8 +47,41 @@ test("a sphere of 40 cells across and a box ask for nothing", () => {
   assert.equal(curvedSurface(boxTris([0, 0, 0], [100, 50, 20]), 5).levels.length, 0);
 });
 
-test("a sphere of 4 cells across asks for finer cells all over", () => {
-  const s = curvedSurface(sphereTris(1000, 5), 250);
-  assert.ok(s.levels.length > 0);
-  assert.ok(s.at(500, 0, 0, 250) >= 1 && s.at(0, 0, -500, 250) >= 1);
+test("a sphere of 4 cells across asks for nothing: a dome is not a nose", () => {
+  assert.equal(curvedSurface(sphereTris(1000, 5), 250).levels.length, 0);
+});
+
+// a tube along x, or (half) only its side facing −y
+const tube = (R: number, n: number, len: number, half = false): Float64Array => {
+  const T: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (2 * Math.PI * i) / n, b = (2 * Math.PI * (i + 1)) / n;
+    if (half && Math.sin((a + b) / 2) > 0) continue;
+    const p = [0, R * Math.sin(a), R * Math.cos(a)], q = [0, R * Math.sin(b), R * Math.cos(b)], p2 = [len, p[1], p[2]], q2 = [len, q[1], q[2]];
+    T.push(...p, ...p2, ...q2, ...p, ...q2, ...q);
+  }
+  return Float64Array.from(T);
+};
+
+test("a round nose two cells in radius asks for finer cells; the same tube all the way round does not", () => {
+  // half a tube = a rounded edge facing one way (a wing's nose); the whole tube = a thin body, the grid level's business
+  const nose = curvedSurface(tube(100, 64, 3000, true), 50);
+  assert.ok(nose.levels.length > 0);
+  assert.ok(nose.at(1500, -100, 0, 50) >= 1);
+  assert.equal(curvedSurface(tube(100, 64, 3000), 50).levels.length, 0);
+});
+
+test("a rounded spot shorter than eight cells asks for nothing", () => {
+  assert.equal(curvedSurface(tube(100, 64, 300, true), 50).levels.length, 0);
+});
+
+test("a round tube of coarse facets (0.2 rad each) and 10 cells per radius asks for nothing", () => {
+  // the app's tessellation: 32 flat strips round a tube of radius 600, cells of 60
+  const R = 600, n = 32, len = 3000, T: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (2 * Math.PI * i) / n, b = (2 * Math.PI * (i + 1)) / n;
+    const p = [0, R * Math.cos(a), R * Math.sin(a)], q = [0, R * Math.cos(b), R * Math.sin(b)], p2 = [len, p[1], p[2]], q2 = [len, q[1], q[2]];
+    T.push(...p, ...q, ...q2, ...p, ...q2, ...p2);
+  }
+  assert.equal(curvedSurface(Float64Array.from(T), 60).levels.length, 0);
 });

@@ -182,3 +182,34 @@ Pressure drag by chord strip (`NACA_PW=1`) and three grid trials on 2412 at 8° 
 | Surface-size cells in a box around the whole profile and the start of the wake (`NACA_ZONE=…,0`, twice the cells) | 0.0109 | 0.0023 |
 
 So the excess does not come from the leading edge or from the coarser cells just outside the surface layer. Friction is 10 to 20 % high as well. The loss is spread along the surface: the wall law in an adverse pressure gradient and the cut cells' own dissipation. A layer of thin cells that follow the surface is the remedy that remains.
+
+## Nose cells and wall friction at the app's grids (1.910.0)
+
+Against OpenFOAM v1912 with the same model on a body-fitted grid (NACA 0012, Re 1e6, fully turbulent: Cd 0.01074 at
+0°, of it pressure 0.00208 and friction 0.00866; 0.01225 at 4°; `bench/flowlayer.py`, `bench/flowlayer-openfoam.sh`)
+the section above holds at 96 cells per chord, but not at the grids the app uses. At 48 cells per chord with one wall
+level the pressure drag was 0.0059, almost three times the reference, and it comes from the nose: cells of 1/96 chord
+are as large as a third of the nose radius.
+
+From 1.910.0 the tunnel grid splits surface cells once more where the surface turns sharply against its cells
+(`src/flow/curved.ts`, `TUNNEL_CURVE` 1). Cd at 0° / 4°, 48 cells per chord + 1 wall level:
+
+| Profile | before | now | Cl now |
+|---|---|---|---|
+| 0012 | 0.01557 / 0.01717 (+45 % / +40 %) | 0.01391 / 0.01390 (+30 % / +13 %) | −0.009 / 0.425 |
+| 2412 | | 0.01384 / 0.01526 | 0.207 / 0.644 |
+| 4415 | | 0.01450 / 0.01326 (4° does not settle) | 0.473 / 0.893 |
+| 0018 | | 0.01536 / 0.01890 | 0.036 / 0.396 |
+
+At 24 cells per chord NACA 0012 reads 0.01711 / 0.01906 (+59 % / +56 %; before +94 %). At 96 cells + 2 wall levels
+nothing changes (the nose is resolved already). Two levels at the nose brought 4° to +12 % on the section but left a
+runaway spot at the swept nose of the airplane's fin, so the app takes one.
+
+What is left at 48 cells is friction 0.0100 against 0.0087 (+16 %) and pressure 0.0039 against 0.0021. A friction rule
+that also reads the wall law with the wall cell's own turbulence (`Turbulence.kwall`, Launder & Spalding) brought the
+section to +9 % / −9 % and the channel turned 27° through the grid from +6.4 % to −5.6 %, but on a flat plate at
+Re 5e6 it reads −27 / −7 / +5 / +5 % at 12 / 24 / 48 / 96 cells per length (without it −5 / +3 / +7 / +5 %) and it cut
+the airplane's friction by a third: where the boundary layer is thinner than the wall cell the cell's k is far too
+low. The gain on the section was two errors cancelling, so the rule is off in the app. A cap on the reduction lost
+the gain on the turned channel. Open: a rule that checks at each wall cell whether the layer is resolved (the
+neighbour away from the wall), or body-fitted layer cells.

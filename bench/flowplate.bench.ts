@@ -5,7 +5,7 @@
 // model makes no eddy viscosity in the layer. Friction along the plate against Blasius and the turbulent correlation.
 //   node bench/run.mjs bench/flowplate.bench.ts
 //   PL_RE (1.5e6), PL_TU % (3.3), PL_PER root cells per length (24), PL_WALL wall splits (1), PL_IT (1500),
-//   PL_MODE free | turb | lam (free), PL_CSV = file for x, Cf, Rex
+//   PL_MODE free | turb | lam (free), PL_CSV = file for x, Cf, Rex, PL_KWALL=1 (`Turbulence.kwall`)
 import { writeFileSync } from "node:fs";
 import { buildMesh } from "../src/flow/mesh";
 import { solveFlow, type FlowProblem, type FlowBc } from "../src/flow/solve";
@@ -69,7 +69,7 @@ function march(u: Float64Array) {
 const pb: FlowProblem = {
   mesh, rho: 1, mu: nu,
   bc: [{ kind: "inlet", u: [1, 0, 0] }, { kind: "outlet", p: 0 }, WALL, EMPTY, EMPTY, EMPTY],
-  turbulence: { intensity: tu / 100, laminar: mode === "turb" ? undefined : { wall: (_c, i) => i >= 0 ? tauLam[i] : NaN, cells: lamCells } },
+  turbulence: { intensity: tu / 100, kwall: process.env.PL_KWALL === "1", laminar: mode === "turb" ? undefined : { wall: (_c, i) => i >= 0 ? tauLam[i] : NaN, cells: lamCells } },
 };
 const t0 = Date.now();
 let u0: Float64Array | null = null;

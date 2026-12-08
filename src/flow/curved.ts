@@ -10,7 +10,31 @@ export const CURVE_MIN = 0.25;
 /** Neighbouring facets at more than this angle (rad) meet in an edge, not a curve (the app tessellates within 0.2 rad). */
 export const CREASE = 0.5;
 /** Facets looked at around each one. */
-const PATCH = 48;
+const PATCH = 96;
+/** Corners up to this many cells from a facet are read for its curvature (those within one cell when there are enough). */
+const REACH = 3;
+/** A curve whose second curvature is this share of its first or more is a dome, not a ridge. */
+export const DOME = 0.35;
+
+/** Distance from a point to triangle `o` of a soup. */
+function triDist(T: ArrayLike<number>, o: number, x: number, y: number, z: number): number {
+  const ax = T[o], ay = T[o + 1], az = T[o + 2], abx = T[o + 3] - ax, aby = T[o + 4] - ay, abz = T[o + 5] - az, acx = T[o + 6] - ax, acy = T[o + 7] - ay, acz = T[o + 8] - az;
+  const apx = x - ax, apy = y - ay, apz = z - az, d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+  let u = 0, v = 0;
+  if (d1 <= 0 && d2 <= 0) { u = 0; v = 0; }
+  else {
+    const bpx = apx - abx, bpy = apy - aby, bpz = apz - abz, d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+    const cpx = apx - acx, cpy = apy - acy, cpz = apz - acz, d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+    const vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+    if (d3 >= 0 && d4 <= d3) { u = 1; v = 0; }
+    else if (vc <= 0 && d1 >= 0 && d3 <= 0) { u = d1 / (d1 - d3); v = 0; }
+    else if (d6 >= 0 && d5 <= d6) { u = 0; v = 1; }
+    else if (vb <= 0 && d2 >= 0 && d6 <= 0) { u = 0; v = d2 / (d2 - d6); }
+    else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { v = (d4 - d3) / (d4 - d3 + d5 - d6); u = 1 - v; }
+    else { const den = 1 / (va + vb + vc); u = vb * den; v = vc * den; }
+  }
+  return Math.hypot(apx - u * abx - v * acx, apy - u * aby - v * acy, apz - u * abz - v * acz);
+}
 
 export interface CurvedSurface {
   /** Sample points on the sharply curved convex parts (same units as the triangles), three numbers each. */
@@ -29,10 +53,40 @@ export function curveLevels(r: number, h: number, max = CURVE_LEVELS): number {
   return Math.min(max, Math.max(1, Math.ceil(Math.log2(CURVE_CELLS * h / r) - 1e-9)));
 }
 
+/** Normals of a dome leave this share or more of their spread out of the best plane through them; a ridge's leave almost none. */
+export const RIDGE_FLAT = 0.03;
+
+/** A patch shorter than this many cells is a spot, not a nose. */
+export const SPOT = 8;
+
+/** A nose faces one way on the whole: the length of its mean normal (by area) is this or more. */
+export const OPEN = 0.3;
+
+/** Do the facets' normals lie in one plane (a surface curved one way only) and face one way on the whole? The smallest eigenvalue of Σ area · n nᵀ against its trace. */
+function ridge(facets: number[], nrm: Float64Array, area: Float64Array): boolean {
+  let xx = 0, yy = 0, zz = 0, xy = 0, yz = 0, zx = 0, sx = 0, sy = 0, sz = 0, all = 0;
+  for (const f of facets) {
+    const w = area[f], x = nrm[3 * f], y = nrm[3 * f + 1], z = nrm[3 * f + 2];
+    sx += w * x; sy += w * y; sz += w * z; all += w;
+    xx += w * x * x; yy += w * y * y; zz += w * z * z; xy += w * x * y; yz += w * y * z; zx += w * z * x;
+  }
+  const tr = xx + yy + zz; if (!(tr > 0)) return false;
+  // a patch that goes all the way round (a thin tube, a fuselage's tail cone) faces every way: no nose, a body thin
+  // against its cells all over, which the grid level is for (finer cells on a tail cone made a run blow up)
+  if (Math.hypot(sx, sy, sz) < OPEN * all) return false;
+  // smallest eigenvalue of a symmetric 3 × 3 matrix (closed form)
+  const q = tr / 3, p1 = xy * xy + yz * yz + zx * zx, p2 = (xx - q) * (xx - q) + (yy - q) * (yy - q) + (zz - q) * (zz - q) + 2 * p1, p = Math.sqrt(p2 / 6);
+  if (!(p > 0)) return false;
+  const bxx = (xx - q) / p, byy = (yy - q) / p, bzz = (zz - q) / p, bxy = xy / p, byz = yz / p, bzx = zx / p;
+  const det = bxx * (byy * bzz - byz * byz) - bxy * (bxy * bzz - byz * bzx) + bzx * (bxy * byz - byy * bzx);
+  const phi = Math.acos(Math.max(-1, Math.min(1, det / 2))) / 3, least = q + 2 * p * Math.cos(phi + 2 * Math.PI / 3);
+  return least < RIDGE_FLAT * tr;
+}
+
 /**
  * The convex, sharply curved parts of a triangle soup (9 numbers per triangle, wound one way round) for surface
- * cells of size `h`: each facet's radius is read from how far the normal turns across the facets joined to it through
- * edges that are not creases, about `h` away along the turn.
+ * cells of size `h`: each facet's radius is read from a surface fitted to the corners of the facets joined to it through
+ * edges that are not creases, about `h` around it; only ridges count (`DOME`).
  */
 export function curvedSurface(tris: ArrayLike<number>, h: number, maxLevels = CURVE_LEVELS): CurvedSurface {
   const nt = Math.floor(tris.length / 9), nrm = new Float64Array(3 * nt), cen = new Float64Array(3 * nt), ok = new Uint8Array(nt), area = new Float64Array(nt);
@@ -71,32 +125,77 @@ export function curvedSurface(tris: ArrayLike<number>, h: number, maxLevels = CU
       }
     }
   }
-  // radius by facet: the convex turn of the normal seen from half a cell away or more (nearer when the patch ends sooner)
-  const rad = new Float64Array(nt).fill(Infinity), seen = new Int32Array(nt).fill(-1), queue = new Int32Array(PATCH), ks: number[] = [];
+  // radius by facet: a paraboloid fitted to the corners of the facets joined to it within about a cell (corners lie on
+  // the true surface; the facets' normals do not follow it where the triangles are long and thin, and spots of a
+  // fuselage's barrel read as sharp curves). The sharper of its two curvatures counts, and only where the other is
+  // small: a ridge (a wing's nose). A dome (a blunt nose curved both ways) is left as it is: finer cells there left a
+  // ring of slivers where the cell sizes meet and doubled its drag
+  const rad = new Float64Array(nt).fill(Infinity), seen = new Int32Array(nt).fill(-1), queue = new Int32Array(PATCH), got = new Int32Array(nv).fill(-1);
+  const px: number[] = [], py: number[] = [], pz: number[] = [], pd: number[] = [], M = new Float64Array(42), col = new Float64Array(6), row = new Float64Array(6);
   for (let t = 0; t < nt; t++) {
     if (!ok[t]) continue;
-    let head = 0, tail = 0, far = 0, farK = 0; ks.length = 0;
+    const o = 9 * t, nx = nrm[3 * t], ny = nrm[3 * t + 1], nz = nrm[3 * t + 2], cx = cen[3 * t], cy = cen[3 * t + 1], cz = cen[3 * t + 2];
+    // in-plane axes
+    let ax = Math.abs(nx) < 0.9 ? 1 : 0, ay = ax ? 0 : 1, az = 0;
+    { const d = ax * nx + ay * ny; ax -= d * nx; ay -= d * ny; az -= d * nz; const l = Math.hypot(ax, ay, az); ax /= l; ay /= l; az /= l; }
+    const bx = ny * az - nz * ay, by = nz * ax - nx * az, bz = nx * ay - ny * ax;
+    let head = 0, tail = 0; px.length = py.length = pz.length = pd.length = 0;
     queue[tail++] = t; seen[t] = t;
     while (head < tail) {
       const u = queue[head++];
-      if (u !== t) {
-        const dx = cen[3 * u] - cen[3 * t], dy = cen[3 * u + 1] - cen[3 * t + 1], dz = cen[3 * u + 2] - cen[3 * t + 2];
-        const ex = nrm[3 * u] - nrm[3 * t], ey = nrm[3 * u + 1] - nrm[3 * t + 1], ez = nrm[3 * u + 2] - nrm[3 * t + 2], turn = Math.hypot(ex, ey, ez);
-        // the way along the turn of the normal (facets of a wing run the whole span: their middles are far apart along it);
-        // convex where the normals spread apart along that way
-        const d = turn > 1e-9 ? (ex * dx + ey * dy + ez * dz) / turn : 0;
-        if (Math.abs(d) > h) continue;
-        if (d > 0) {
-          const k = 2 * Math.asin(Math.min(1, turn / 2)) / d;
-          if (d >= h / 2) ks.push(k); else if (d > far) { far = d; farK = k; }
-        }
+      let near = u === t;
+      for (let q = 0; q < 3; q++) {
+        const x = tris[9 * u + 3 * q], y = tris[9 * u + 3 * q + 1], z = tris[9 * u + 3 * q + 2], d = u === t ? 0 : triDist(tris, o, x, y, z);
+        if (d <= REACH * h) near = true;
+        const id = vid[3 * u + q]; if (got[id] === t) continue;
+        got[id] = t;
+        px.push((x - cx) * ax + (y - cy) * ay + (z - cz) * az); py.push((x - cx) * bx + (y - cy) * by + (z - cz) * bz); pz.push((x - cx) * nx + (y - cy) * ny + (z - cz) * nz); pd.push(d);
       }
-      for (let e = 0; e < 3 && tail < PATCH; e++) { const v = adj[3 * u + e]; if (v >= 0 && seen[v] !== t) { seen[v] = t; queue[tail++] = v; } }
+      if (!near) continue;
+      for (let e = 0; e < 3 && tail < PATCH; e++) {
+        const v = adj[3 * u + e];
+        if (v >= 0 && seen[v] !== t && nrm[3 * v] * nx + nrm[3 * v + 1] * ny + nrm[3 * v + 2] * nz > 0.3) { seen[v] = t; queue[tail++] = v; }
+      }
     }
-    // the middle one of the turns seen: the sharpest alone follows the facets' noise, and single facets then ask for
-    // finer cells in spots (cells of two sizes mixed along a wall: a run on an airplane's cowl blew up)
-    const k = ks.length ? ks.sort((p, q) => p - q)[ks.length >> 1] : farK;
-    if (k > 0) rad[t] = 1 / k;
+    // corners within a cell; farther when the facets are wider than that
+    let rho = h, n = 0;
+    for (;;) { n = 0; for (const d of pd) if (d <= rho) n++; if (n >= 8 || rho >= REACH * h) break; rho = Math.min(REACH * h, rho * 1.5); }
+    if (n < 6) continue;
+    // least squares z = a x² + b xy + c y² + d x + e y + f, columns scaled to one size, the curvatures held near zero
+    // where the corners do not say (strips that run a whole span have corners at two places along it only)
+    M.fill(0); col.fill(0);
+    for (let i = 0; i < pd.length; i++) {
+      if (pd[i] > rho) continue;
+      const x = px[i] / rho, y = py[i] / rho;
+      row[0] = x * x; row[1] = x * y; row[2] = y * y; row[3] = x; row[4] = y; row[5] = 1;
+      for (let j = 0; j < 6; j++) col[j] += row[j] * row[j];
+    }
+    for (let j = 0; j < 6; j++) col[j] = col[j] > 0 ? Math.sqrt(col[j] / n) : 1;
+    for (let i = 0; i < pd.length; i++) {
+      if (pd[i] > rho) continue;
+      const x = px[i] / rho, y = py[i] / rho, z = pz[i] / rho;
+      row[0] = x * x / col[0]; row[1] = x * y / col[1]; row[2] = y * y / col[2]; row[3] = x / col[3]; row[4] = y / col[4]; row[5] = 1 / col[5];
+      for (let j = 0; j < 6; j++) { for (let k = 0; k < 6; k++) M[7 * j + k] += row[j] * row[k]; M[7 * j + 6] += row[j] * z; }
+    }
+    for (let j = 0; j < 3; j++) M[7 * j + j] += 1e-6 * n;
+    for (let j = 3; j < 6; j++) M[7 * j + j] += 1e-12 * n;
+    let fine = true;
+    for (let j = 0; j < 6 && fine; j++) {
+      let best = j;
+      for (let k = j + 1; k < 6; k++) if (Math.abs(M[7 * k + j]) > Math.abs(M[7 * best + j])) best = k;
+      if (!(Math.abs(M[7 * best + j]) > 1e-300)) { fine = false; break; }
+      if (best !== j) for (let k = 0; k < 7; k++) { const s = M[7 * j + k]; M[7 * j + k] = M[7 * best + k]; M[7 * best + k] = s; }
+      for (let k = 0; k < 6; k++) {
+        if (k === j) continue;
+        const f = M[7 * k + j] / M[7 * j + j]; if (!f) continue;
+        for (let q = j; q < 7; q++) M[7 * k + q] -= f * M[7 * j + q];
+      }
+    }
+    if (!fine) continue;
+    const a = M[6] / M[0] / col[0], b = M[13] / M[8] / col[1], c = M[20] / M[16] / col[2], dx = M[27] / M[24] / col[3], dy = M[34] / M[32] / col[4];
+    // curvatures of the fitted surface (the facet's own tilt against it taken out to first order)
+    const w = 1 + dx * dx + dy * dy, half = Math.hypot(a - c, b), k1 = -(a + c - half) / rho / w, k2 = -(a + c + half) / rho / w;
+    if (k1 > 0 && k2 < DOME * k1) rad[t] = 1 / k1;
   }
   // sample points on the facets that ask for finer cells, no farther apart than a surface cell
   const P: number[] = [], Lv: number[] = [];
@@ -123,6 +222,16 @@ export function curvedSurface(tris: ArrayLike<number>, h: number, maxLevels = CU
     }
     let lv = 1;
     for (let sum = 0; lv < maxLevels; lv++) { sum += by[lv]; if (sum >= 0.75 * all) break; }
+    // only a ridge (a wing's nose: the normals of the patch lie in one plane) gets finer cells. A dome (a fuselage's
+    // blunt nose, curved both ways) is left as it is: finer cells there left a ring of slivers where the sizes meet,
+    // and its drag doubled
+    if (!ridge(mine, nrm, area)) lv = 0;
+    // nor a spot a few cells long (a rounded tip, a stray facet): cells of two sizes mixed in spots along a wall upset a run
+    if (lv) {
+      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (const u of mine) for (let i = 0; i < 9; i++) { const v = tris[9 * u + i]; if (v < lo[i % 3]) lo[i % 3] = v; if (v > hi[i % 3]) hi[i % 3] = v; }
+      if (Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) < SPOT * h) lv = 0;
+    }
     for (const u of mine) want[u] = lv;
   }
   for (let t = 0; t < nt; t++) {
