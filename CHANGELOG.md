@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.906.0] - 2026-12-08
+## [1.907.0] - 2026-12-08
 
 ### Added
 
@@ -20,6 +20,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The Undo tip said "Change Part1<1>" for fixing, hiding, suppressing, colouring, renaming and the like; it now names the change ("Fix Part1<1>", "Rename Part1<1> to Shaft pin").
 - A click on a round edge of a component (the rim of a pin) in the Mate panel picked the cylinder face when it landed on the circle's seam point; a whole circle is now always taken as the edge.
 - A mate that repeated one already holding the component (a second coincident of the same two faces) was added silently. It is now refused with a message that names the component.
+
+## [1.906.0] - 2026-12-08
+
+### Added
+
+- Help: a Macros and plugins group with three pages. Macros covers writing, running, recording and pinning macros; Macro reference lists the whole macro API (start, part, sketch, assembly, drawing) in tables; Plugins covers installing, updating, turning off and making plugins. F1 in the Macros or Plugins window opens its page, and the Macros page has a picture of the window and a Try it button.
+
+### Fixed
+
+- Help: points no longer repeat their bold name right after it ("New drawing: New drawing…", Broken-out section, Dimension, Dual dimensions, Hole table), in English and Russian.
 
 ## [1.905.0] - 2026-12-08
 
@@ -6364,7 +6374,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.906.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.907.0...HEAD
+[1.907.0]: https://github.com/kothf/step-viewer/compare/v1.906.0...v1.907.0
 [1.906.0]: https://github.com/kothf/step-viewer/compare/v1.905.0...v1.906.0
 [1.905.0]: https://github.com/kothf/step-viewer/compare/v1.904.0...v1.905.0
 [1.904.0]: https://github.com/kothf/step-viewer/compare/v1.903.0...v1.904.0

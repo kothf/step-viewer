@@ -214,6 +214,24 @@ const noToast = pg => pg.evaluate(() => document.querySelectorAll(".toast").forE
 
 export const SCENES = {
 
+  async macros() {
+    await withApp(async pg => {
+      await newPart(pg);
+      await pg.click("#file-btn");
+      await pg.click('#file-menu button[data-f="macros"]');
+      await pg.waitForSelector("#mac-dlg[open]");
+      const ex = await pg.$$eval("#mac-dlg [data-a=example] option", os => os.map(o => o.value).filter(Boolean));
+      if (ex.length) await pg.selectOption("#mac-dlg [data-a=example]", ex[0]);
+      await pg.waitForTimeout(300);
+      await pg.click("#mac-dlg [data-a=run]");
+      await pg.waitForTimeout(500);
+      for (let i = 0; i < 600 && (await pg.evaluate(() => !document.querySelector("#mac-dlg [data-a=stop]")?.hidden)); i++) await pg.waitForTimeout(100);
+      await pg.evaluate(() => { const c = document.querySelector("#mac-code"); if (c) c.scrollTop = 0; document.activeElement?.blur(); });
+      await pg.waitForTimeout(800);
+      await still(pg, "macros-window", await rect(pg, "#mac-dlg"), 900);
+    });
+  },
+
   async matdialog() {
     await withApp(async pg => {
       await as1(pg);

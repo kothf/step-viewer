@@ -3600,6 +3600,8 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
   context() {
     const app = $("#app").classList;
     if (isPcbMode()) return "pcb";
+    if (document.querySelector<HTMLDialogElement>("#plg-dlg")?.open || cmTab() === "macros") return "plugins";
+    if (document.querySelector<HTMLDialogElement>("#mac-dlg")?.open) return "macros";
     if (app.contains("drawing")) return drawingTopic(drawing.toolKind);
     if (app.contains("sketching")) return "sketch-basics";
     if (cmTab() === "simulation") return "analysis";
@@ -4509,6 +4511,8 @@ $("#file-btn").addEventListener("click", e => fileMenu.toggle(e.currentTarget as
 
 // ---------- keyboard ----------
 window.addEventListener("keydown", e => {
+  // F1 in the Macros or Plugins window opens their page (other dialogs keep their keys).
+  if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey && (e.target as HTMLElement).closest?.("#mac-dlg, #plg-dlg")) { e.preventDefault(); help.open(); return; }
   if (drawing.open) {
     // F1 opens Help over a drawing too, at the page for the tool in use.
     if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("dialog")) { e.preventDefault(); help.open(); }
