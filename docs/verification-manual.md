@@ -73,6 +73,10 @@ held to, its reference, the settings used, the result, the margin and how to run
 | VM-S27 | Heated lap joint (bimetal bending) | same | +0.73 % | +0.38 % / −0.90 % | pass | same |
 | VM-S28 | Lap, post, pin: first six modes | 3 passes | frequencies within 1.4 % | | pass | same |
 | VM-S29 | Printed beam (gyroid 15 %) and plate (grid 30 %), skin/core model | 6 passes, 600 cells | +0.69 % / −0.34 % | skin +6.1 % at a singular corner / +0.66 % | pass (beam peak: limit) | same, 1.801.0 |
+| VM-S30 | Contact: two steel blocks stacked, the upper pressed by 10 kN | CalculiX, penalty contact | top −0.24 % (−0.0011438 vs −0.0011465 mm); whole face closed | | pass (1 %) | CI `sim-contact.test.ts`, `contactcheck.bench.ts`, 1.883.0 |
+| VM-S31 | Contact: the same stack pulled apart, upper block held by springs | force through the contact = 0 | < 1 N of 1 kN; opening reported | | pass | CI `sim-contact.test.ts` |
+| VM-S32 | Contact: 0.05 mm gap, upper block pushed down 0.1 mm | CalculiX | reaction −0.07 % (431,981 vs 432,271 N); no force at 0.03 mm | | pass (1 %) | same |
+| VM-S33 | Lift-off: aluminium bar held at one end, lying on a steel plate, end pushed down by 2 kN | CalculiX | end 7 % softer (−0.00375 vs −0.00351 mm); plate reaction −0.3 %, clamp reaction 33 vs 40 N | | pass (reactions 2 %, end 10 %) | `contactcheck.bench.ts`, 3 passes |
 
 Reactions balance the applied loads to 1e-7 % in every CalculiX case.
 
@@ -165,8 +169,10 @@ Hottest body, difference of its rise above ambient. Default = 3 passes.
   measured).
 - **Turbulent first wall cells in the buffer layer** (y⁺ 5 to 30): friction up to 8 % high. The y⁺ plot and the
   results note show where.
-- **Contact** is linear: bonded, sliding (normal only), adhesive or none. Parts cannot separate, and there is no
-  friction. Assemblies that would open under load read stiffer than they are. Work under way (V2, V3).
+- **Contact**: separating contact (no friction) is in static studies of assemblies since 1.891.0: parts press on
+  each other and open where pulled apart. A modal study takes such a pair as sliding. Friction is not modelled yet
+  (V3), and a temperature load cannot be used with contact. Where a bar bends away from a support the opening edge is
+  found per cell, so a thin part bearing on a small area reads up to 10 % soft at the default passes.
 - **Stress at sharp inside corners** grows with every pass; it is a true singularity. The app marks such peaks and
   bases the safety factor on the highest real peak.
 - **Thin boards at the default 3 passes** run up to 4 % cool on the hottest part; 6 passes bring it within 3 %.

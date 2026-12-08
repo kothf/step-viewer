@@ -217,8 +217,9 @@ export interface StaticProblem {
    */
   gap?: number;
   /** How pairs of domains are joined where they touch, when not bonded: sliding (only the motion across the
-   * surface is shared) or not at all. */
-  links?: { a: number; b: number; type: "sliding" | "none" | "adhesive"; kn?: number; kt?: number }[];
+   * surface is shared), not at all, or contact (FR-NLC: pressed together they slide without friction, pulled
+   * apart they open; `reach` = how far apart, mm, two faces may start and still be found, default `gap`). */
+  links?: { a: number; b: number; type: "sliding" | "none" | "adhesive" | "contact"; kn?: number; kt?: number; reach?: number }[];
   fixed: Support[];
   loads: Load[];
   bolts?: Bolt[];
@@ -292,8 +293,11 @@ export interface Mode {
  * `moment` = its moment about the patch's centre `at`, N·mm (FR-RES-008).
  */
 export interface Contact {
-  a: number; b: number; area: number; type: "bonded" | "sliding" | "adhesive";
+  a: number; b: number; area: number; type: "bonded" | "sliding" | "adhesive" | "contact";
   force?: [number, number, number]; moment?: [number, number, number]; at?: [number, number, number];
+  /** Contact (static): the area pressed together at the end (mm²), the highest pressure (MPa), the widest
+   * opening between the faces (mm) and the starting gap's widest (mm). */
+  closed?: number; pressure?: number; opening?: number; gap0?: number;
 }
 
 export interface StaticResult {
@@ -317,6 +321,8 @@ export interface StaticResult {
   applied: Reaction;
   /** With `domains`: the pairs found touching, the area they share (mm²) and how they are joined. */
   contacts?: Contact[];
+  /** With contact pairs (static): solves the active set took, and whether it settled within `CONTACT_STEPS`. */
+  contactSteps?: number; contactSettled?: boolean;
   /** Per bolt, in the order given (static solves). */
   bolts?: BoltResult[];
   welds?: WeldResult[];
@@ -350,6 +356,10 @@ export interface StaticResult {
 
 /** Unknowns up to which the direct solver is used. */
 export const DIRECT_LIMIT = 6000;
+/** Numbers per contact point (see `cpts` in solveStatic). */
+const CPT = 12;
+/** Most solves the contact active set may take (FR-NLC-003). */
+export const CONTACT_STEPS = 30;
 /** The memory budget of a solve (NFR-SIM-005), bytes. */
 /** Joins between bodies: triangles far smaller than a cell take a lower rule (off = the full rule everywhere, tests). */
 let smallJoins = true;
@@ -1122,6 +1132,76 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   // domains are joined where one's surface lies on another's: the same terms as between elements, each side
   // with its own material. A point of A's surface is on B when a step along the normal ends inside B.
   const contacts: Contact[] = [];
+  // contact points (FR-NLC): contact, elements a and b, x, y, z, w, normal, γ, starting gap
+  const cpts: number[] = [];
+  /**
+   * The normal-only joining terms of contact point k (as a sliding joint's, with the gap: [u]·n = g0) added to
+   * the matrix with weight sign·w, or with `rhs` the gap's share of the load: −{σ(v) n}·n g0 + γ g0 n·[v].
+   */
+  const contactTerms = (k: number, sign: number, rhs: Float64Array | null) => {
+    const o = CPT * k, ea = cpts[o + 1], eb = cpts[o + 2], x = cpts[o + 3], y = cpts[o + 4], z = cpts[o + 5], w = cpts[o + 6];
+    const nrm = [cpts[o + 7], cpts[o + 8], cpts[o + 9]], g0 = cpts[o + 11];
+    const a = domE[ea], b = domE[eb], EA = grid.elems[ea], EB = grid.elems[eb];
+    if (rhs && !(g0 > 0)) return;
+    bas.eval(x, y, z, EA.c, EA.s);
+    bas2.eval(x, y, z, EB.c, EB.s);
+    setMat(ea);
+    for (let q2 = 0; q2 < nb; q2++) traction(bas.g, 3 * q2, nrm, lam, mu, MA, 9 * q2);
+    setMat(eb);
+    for (let q2 = 0; q2 < nb; q2++) traction(bas2.g, 3 * q2, nrm, lam, mu, MB, 9 * q2);
+    for (const M of [MA, MB]) for (let q2 = 0; q2 < nb; q2++) for (let d = 0; d < 3; d++) {
+      const r = 9 * q2 + d, sN = nrm[0] * M[r] + nrm[1] * M[r + 3] + nrm[2] * M[r + 6];
+      M[r] = nrm[0] * sN; M[r + 3] = nrm[1] * sN; M[r + 6] = nrm[2] * sN;
+    }
+    gamma = cpts[o + 10];
+    if (rigidD[a] !== rigidD[b]) {
+      const [Z, D] = rigidD[a] ? [MA, MB] : [MB, MA];
+      Z.fill(0);
+      for (let q2 = 0; q2 < D.length; q2++) D[q2] *= 2;
+      gamma = gam[rigidD[a] ? eb : ea];
+    }
+    const na = nbs[ea], nc = nbs[eb];
+    if (rhs) {
+      for (const [e, N, M, s, n] of [[ea, bas.v, MA, 1, na], [eb, bas2.v, MB, -1, nc]] as [number, Float64Array, Float64Array, number, number][]) {
+        const q = off[e];
+        for (let a2 = 0; a2 < n; a2++) for (let c = 0; c < 3; c++) {
+          let sn = 0;
+          for (let d = 0; d < 3; d++) sn += M[9 * a2 + d * 3 + c] * nrm[d];
+          rhs[q + 3 * a2 + c] += w * g0 * (-0.5 * sn + gamma * s * N[a2] * nrm[c]);
+        }
+      }
+      return;
+    }
+    slideN = nrm;
+    pairSym(A.block(ea, ea), bas.v, MA, 1, na, sign * w);
+    pairBoth(A.block(ea, eb), A.block(eb, ea), bas.v, MA, 1, na, bas2.v, MB, -1, nc, sign * w);
+    pairSym(A.block(eb, eb), bas2.v, MB, -1, nc, sign * w);
+    slideN = null;
+  };
+  /** The normal traction b presses on a with at contact point k, Nitsche's {σnn} − γ([u]·n − g0) (< 0 = pressed), and [u]·n − g0. */
+  const contactPress = (k: number, xs: Float64Array): [number, number] => {
+    const o = CPT * k, ea = cpts[o + 1], eb = cpts[o + 2], x = cpts[o + 3], y = cpts[o + 4], z = cpts[o + 5];
+    const nrm = [cpts[o + 7], cpts[o + 8], cpts[o + 9]], g0 = cpts[o + 11];
+    const oneRigid = rigidD[domE[ea]] !== rigidD[domE[eb]];
+    let tn = 0, un = 0;
+    for (const [e, sg] of [[ea, 1], [eb, -1]]) {
+      const E = grid.elems[e], q = off[e];
+      bas.eval(x, y, z, E.c, E.s);
+      setMat(e);
+      const half = oneRigid ? (rigidD[domE[e]] ? 0 : 1) : 0.5;
+      for (let b = 0; b < nbs[e]; b++) {
+        traction(bas.g, 3 * b, nrm, lam, mu, MA, 0);
+        for (let d = 0; d < 3; d++) {
+          const v = xs[q + 3 * b + d];
+          un += sg * bas.v[b] * v * nrm[d];
+          tn += half * v * (nrm[0] * MA[d] + nrm[1] * MA[3 + d] + nrm[2] * MA[6 + d]);
+        }
+      }
+    }
+    let g = cpts[o + 10];
+    if (oneRigid) g = gam[rigidD[domE[ea]] ? eb : ea];
+    return [tn - g * (un - g0), un - g0];
+  };
   // the joining points, kept for the connection forces: contact, elements a and b, x, y, z, w, normal, γ
   const joins: number[] = [];
   // adhesive layers (FR-CON-025): stiffness per area across and along the layer, by pair and then by contact
@@ -1130,11 +1210,17 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   const rc = [(pb.lo[0] + pb.hi[0]) / 2, (pb.lo[1] + pb.hi[1]) / 2, (pb.lo[2] + pb.hi[2]) / 2];
   const rL = Math.hypot(pb.hi[0] - pb.lo[0], pb.hi[1] - pb.lo[1], pb.hi[2] - pb.lo[2]) / 2 || 1;
   if (doms) {
-    const eps = 2e-3 * grid.h, gap = Math.max(0, pb.gap ?? 0), far = gap + eps, nd = doms.length;
-    const how = new Map<number, "sliding" | "none" | "adhesive">();
+    const eps = 2e-3 * grid.h, gap = Math.max(0, pb.gap ?? 0), nd = doms.length;
+    const how = new Map<number, "sliding" | "none" | "adhesive" | "contact">();
+    // contact pairs search as far as their reach
+    const reach = new Map<number, number>();
     for (const l of pb.links ?? []) {
       const key = Math.min(l.a, l.b) * nd + Math.max(l.a, l.b);
       how.set(key, l.type);
+      if (l.type === "contact") {
+        if (pb.thermo) throw new Error("E-SIM-CONTACTTEMP");
+        reach.set(key, Math.max(gap, l.reach ?? 0));
+      }
       if (l.type === "adhesive") {
         if (!(l.kn! > 0) || !(l.kt! > 0)) throw new Error("E-SIM-ADHESIVE");
         glues.set(key, [l.kn!, l.kt!]);
@@ -1143,11 +1229,13 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     const boxes = doms.map(d => triBox(d.tris));
     const found = new Map<number, { c: Contact; set: RigidSet }>();
     const PJ = new Float64Array(9);
+    const farOf = (a: number, d: number) => (reach.get(a * nd + d) ?? gap) + eps;
     for (let a = 0; a + 1 < nd; a++) {
       // only the domains whose boxes come within the gap of this one's can touch it
       const near: number[] = [];
       for (let d = a + 1; d < nd; d++) {
         if (how.get(a * nd + d) === "none") continue;
+        const far = farOf(a, d);
         let apart = false;
         for (let k = 0; k < 3; k++) if (boxes[a][k] > boxes[d][3 + k] + far || boxes[d][k] > boxes[a][3 + k] + far) apart = true;
         if (!apart) near.push(d);
@@ -1160,27 +1248,42 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         const o = 4 * k, t = tri[k], w = pts.a[o + 3];
         const nrm = [nrms[3 * t], nrms[3 * t + 1], nrms[3 * t + 2]];
         const x = pts.a[o], y = pts.a[o + 1], z = pts.a[o + 2];
-        let b = -1, bx = 0, by = 0, bz = 0;
+        let b = -1, bx = 0, by = 0, bz = 0, g0 = 0;
         for (const d of near) {
-          const B = boxes[d];
+          const B = boxes[d], far = farOf(a, d);
           if (x < B[0] - far || y < B[1] - far || z < B[2] - far || x > B[3] + far || y > B[4] + far || z > B[5] + far) continue;
-          for (const st of gap > 0 ? [eps, far] : [eps]) {
+          for (const st of far > eps ? [eps, far] : [eps]) {
             bx = x + st * nrm[0]; by = y + st * nrm[1]; bz = z + st * nrm[2];
-            if (doms[d].inside(bx, by, bz)) { b = d; break; }
+            if (doms[d].inside(bx, by, bz)) { b = d; g0 = st; break; }
           }
           if (b >= 0) break;
         }
         if (b < 0) continue;
+        const cont = how.get(a * nd + b) === "contact";
+        if (cont) {
+          // the starting gap along the normal: halved down to where b begins (0 when touching)
+          if (g0 > eps) {
+            let lo = eps, hi = g0;
+            for (let it = 0; it < 12; it++) { const mid = (lo + hi) / 2; if (doms[b].inside(x + mid * nrm[0], y + mid * nrm[1], z + mid * nrm[2])) hi = mid; else lo = mid; }
+            g0 = (lo + hi) / 2;
+          } else g0 = 0;
+        }
         const ca = grid.cellOf(x - eps * nrm[0], y - eps * nrm[1], z - eps * nrm[2], a), cb = grid.cellOf(bx, by, bz, b);
         if (ca < 0 || cb < 0) continue;
-        const slide = how.get(a * nd + b) === "sliding";
+        const slide = how.get(a * nd + b) === "sliding" || cont;
         let f = found.get(a * nd + b);
         const glue = glues.get(a * nd + b);
-        if (!f) { f = { c: { a, b, area: 0, type: glue ? "adhesive" : slide ? "sliding" : "bonded" }, set: new RigidSet(a, b, rc, rL) }; found.set(a * nd + b, f); contacts.push(f.c); sets.push(f.set); glueOf.push(glue); }
+        if (!f) { f = { c: { a, b, area: 0, type: glue ? "adhesive" : cont ? "contact" : slide ? "sliding" : "bonded" }, set: new RigidSet(a, b, rc, rL) }; found.set(a * nd + b, f); contacts.push(f.c); sets.push(f.set); glueOf.push(glue); }
         f.c.area += w;
         for (let c = 0; c < 3; c++) for (let d = 0; d < 3; d++) PJ[3 * c + d] = slide ? nrm[c] * nrm[d] : c === d ? 1 : 0;
         f.set.add(PJ, x, y, z, w);
         const ea = grid.cells[ca].el, eb = grid.cells[cb].el, EA = grid.elems[ea], EB = grid.elems[eb];
+        if (cont) {
+          // contact points start closed; the active set below opens the ones pulled apart
+          cpts.push(contacts.indexOf(f.c), ea, eb, x, y, z, w, nrm[0], nrm[1], nrm[2], Math.max(gam[ea], gam[eb]), g0);
+          contactTerms(cpts.length / CPT - 1, 1, null);
+          continue;
+        }
         bas.eval(x, y, z, EA.c, EA.s);
         bas2.eval(x, y, z, EB.c, EB.s);
         if (glue) {
@@ -1914,7 +2017,10 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     };
   }
   const t2 = now();
-  let xs: Float64Array, t3: number, iterations = 0;
+  let xs!: Float64Array, t3: number, iterations = 0;
+  let contactSteps = 0, contactSettled = true;
+  // the starting gap of each contact point in `joins`, by its place there
+  const joinG0 = new Map<number, number>();
   // tightening: the pair of forces on each preloaded bolt that leaves its preload in it once the joint has
   // given way under all of them (one solve per bolt, then a small system), added to the loads
   const tighten = (solve: (b: Float64Array) => Float64Array) => {
@@ -1947,26 +2053,71 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   if (modalRun) {
     t3 = t2;
     xs = modalRun();
-  } else if (useCg) {
-    const S = pcgSolver(A, { coarse: 3 * basisSize(1), tol: pb.tol ?? 1e-8 });
-    tighten(b => { const r = S.solve(b); iterations += r.iterations; return r.x; });
-    const r = S.solve(f);
-    xs = r.x; iterations += r.iterations;
-    t3 = t2 + S.setup;
-    if (reliefM) {
-      const y = new Float64Array(f.length);
-      reliefM(xs, y);
-      for (let i = 0; i < y.length; i++) y[i] += f[i];
-      const r2 = S.solve(y, xs);
-      xs = r2.x; iterations += r2.iterations;
-    }
   } else {
-    const L = factorOf(A, fitsS?.plan);
-    t3 = now();
-    progress("solve", 0, 1);
-    tighten(b => L.solve(b));
-    xs = L.solve(f);
-    if (reliefM) { const y = new Float64Array(f.length); reliefM(xs, y); for (let i = 0; i < y.length; i++) y[i] += f[i]; xs = L.solve(y); }
+    // contact (FR-NLC): solve with the points closed, open those pulled apart and close those pushed in, again
+    // until no point changes (a semi-smooth Newton method on the Nitsche contact law)
+    const nc = cpts.length / CPT, closed = new Uint8Array(nc).fill(1), f0 = nc ? f.slice() : f;
+    t3 = t2;
+    for (let step = 1; ; step++) {
+      if (nc) {
+        f.set(f0);
+        for (let k = 0; k < nc; k++) if (closed[k]) contactTerms(k, 1, f);
+      }
+      const ts = now();
+      if (useCg) {
+        const S = pcgSolver(A, { coarse: 3 * basisSize(1), tol: pb.tol ?? 1e-8 });
+        tighten(b => { const r = S.solve(b); iterations += r.iterations; return r.x; });
+        const r = S.solve(f);
+        xs = r.x; iterations += r.iterations;
+        t3 += S.setup;
+        if (reliefM) {
+          const y = new Float64Array(f.length);
+          reliefM(xs, y);
+          for (let i = 0; i < y.length; i++) y[i] += f[i];
+          const r2 = S.solve(y, xs);
+          xs = r2.x; iterations += r2.iterations;
+        }
+      } else {
+        let L: BlockCholesky;
+        try { L = factorOf(A, fitsS?.plan); }
+        catch (e) {
+          // with points opened the parts may be held by nothing but each other: the loads pull them apart
+          if (step > 1 && String((e as Error).message).startsWith("E-SIM-SINGULAR")) throw new Error("E-SIM-APART");
+          throw e;
+        }
+        t3 += now() - ts;
+        progress("solve", 0, 1);
+        tighten(b => L.solve(b));
+        xs = L.solve(f);
+        if (reliefM) { const y = new Float64Array(f.length); reliefM(xs, y); for (let i = 0; i < y.length; i++) y[i] += f[i]; xs = L.solve(y); }
+      }
+      if (!nc) break;
+      // a point is pressed when Nitsche's normal traction pushes the faces together
+      let changed = 0;
+      // decided per pair of elements by the traction summed over its points: point by point the traction of a
+      // high-degree basis swings about zero where the faces barely touch, and the active set never settled
+      const want = new Uint8Array(nc), sum = new Map<number, number>(), keyOf = (k: number) => cpts[CPT * k + 1] * nel + cpts[CPT * k + 2];
+      for (let k = 0; k < nc; k++) { const key = keyOf(k); sum.set(key, (sum.get(key) ?? 0) + cpts[CPT * k + 6] * contactPress(k, xs)[0]); }
+      for (let k = 0; k < nc; k++) { want[k] = sum.get(keyOf(k))! < 0 ? 1 : 0; if (want[k] !== closed[k]) changed++; }
+      contactSteps = step;
+      if (!changed) { contactSettled = true; break; }
+      // all of a pair open: nothing holds the parts against each other any more (the loads part them)
+      if (step >= CONTACT_STEPS) { contactSettled = false; break; }
+      for (let k = 0; k < nc; k++) if (want[k] !== closed[k]) { contactTerms(k, want[k] ? 1 : -1, null); closed[k] = want[k]; }
+      progress("contact", step, CONTACT_STEPS);
+    }
+    // the closed points join the connection forces; every point gives the pair's pressure and opening
+    for (let k = 0; k < nc; k++) {
+      const o = CPT * k, c = contacts[cpts[o]], [tn, pen] = contactPress(k, xs);
+      c.gap0 = Math.max(c.gap0 ?? 0, cpts[o + 11]);
+      c.closed ??= 0; c.pressure ??= 0; c.opening ??= 0;
+      if (closed[k]) {
+        c.closed += cpts[o + 6];
+        c.pressure = Math.max(c.pressure, -tn);
+        joinG0.set(joins.length, cpts[o + 11]);
+        joins.push(cpts[o], cpts[o + 1], cpts[o + 2], cpts[o + 3], cpts[o + 4], cpts[o + 5], cpts[o + 6], cpts[o + 7], cpts[o + 8], cpts[o + 9], cpts[o + 10]);
+      } else c.opening = Math.max(c.opening, -pen);
+    }
   }
 
   const t4 = now();
@@ -2119,8 +2270,8 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         const un = ua[0] * nrm[0] + ua[1] * nrm[1] + ua[2] * nrm[2];
         for (let c = 0; c < 3; c++) ta[c] = -(gl[1] * ua[c] + (gl[0] - gl[1]) * un * nrm[c]);
       }
-      if (contacts[ci].type === "sliding") {
-        const tn = ta[0] * nrm[0] + ta[1] * nrm[1] + ta[2] * nrm[2];
+      if (contacts[ci].type === "sliding" || contacts[ci].type === "contact") {
+        const tn = ta[0] * nrm[0] + ta[1] * nrm[1] + ta[2] * nrm[2] + g * (joinG0.get(o) ?? 0);
         for (let c = 0; c < 3; c++) ta[c] = tn * nrm[c];
       }
       // a passes to b the opposite
@@ -2169,6 +2320,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     ms: { grid: t1 - t0, assemble: t2 - t1, factor: t3 - t2, solve: t4 - t3 },
     reactions, applied, eta, prevError, accel,
     ...(doms ? { contacts } : {}),
+    ...(cpts.length ? { contactSteps, contactSettled } : {}),
     ...(bolts ? { bolts } : {}),
     ...(welds ? { welds } : {}),
     ...(connectors ? { connectors } : {}),

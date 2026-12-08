@@ -20299,6 +20299,19 @@ try {
       && a1.maxU > 0.2 && a1.maxU < 0.6 && asRu.length === 0
       && a2.stale && a2.links.length === 1 && /E-SIM-LOOSE/.test(a3.error ?? "") && /Nothing holds/.test(asSaid) && a4.links.length === 0,
       `sim 1.630: an assembly's study joins two bars across a 0.05 mm gap and lists the connection; not joined, the loose bar is named; translated (${JSON.stringify({ asTab, asPick, asSet, error: a1.error, contacts: a1.contacts, comps: a1.comps, maxU: a1.maxU, asTree, asRu, stale: a2.stale, links: [a2.links, a4.links], loose: a3.error, asSaid })})`);
+    // 1.891: Contact is offered for a pair; picked, the study says what it does (solves in tests/unit/sim-contact.test.ts)
+    {
+      const opts = await mp.$$eval('#sim-tree select[data-k="link"] option', os => os.map(o => o.value));
+      await mp.selectOption('#sim-tree select[data-k="link"]', "contact");
+      await mp.waitForTimeout(400);
+      const k1 = await sim();
+      const note = await mp.evaluate(() => document.querySelector("#sim-tree [data-v=contactnote]")?.textContent ?? "");
+      await mp.evaluate(() => window.__sv.asm.undo());
+      await mp.waitForTimeout(500);
+      const k2 = await sim();
+      check(opts.includes("contact") && k1.links.length === 1 && k1.links[0].type === "contact" && k1.stale && /do not stick/.test(note) && k2.links.length === 0,
+        `sim 1.891: the Connections table offers Contact, with a note on what it does (${JSON.stringify({ opts, links: [k1.links, k2.links], note })})`);
+    }
     // 1.633: a component gets another material for the study (the outer bar in aluminium bends more), or is left out
     const c0 = await sim();
     await mp.click('#sim-tree .sim-complist li[data-comp="c2"] [data-a="compmat"]');
