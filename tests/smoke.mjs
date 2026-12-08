@@ -6287,7 +6287,7 @@ try {
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const left = await dp.evaluate(() => {
-      const OK = /^(MöbiusCAD|ISO|ANSI|Y14|PDF|SVG|DXF|PNG|dpi|GOST|Ctrl|Esc|Delete|mcaddrw|mm|kg|F|A\d|B|C|D|E|S|Z|Y|P)$/;
+      const OK = /^(MöbiusCAD|ISO|ANSI|Y14|PDF|SVG|DXF|DWG|PNG|dpi|GOST|Ctrl|Esc|Delete|mcaddrw|mm|kg|F|A\d|B|C|D|E|S|Z|Y|P)$/;
       const skip = e => !e || e.closest('[translate="no"], script, style, [hidden]') || getComputedStyle(e).display === "none";
       const bad = new Set();
       const test = (s, where) => { if (s.split(/[^A-Za-zö0-9]+/).map(w => w.replace(/^\d+/, "")).some(w => /[A-Za-z]{2,}/.test(w) && !OK.test(w))) bad.add(`${where}: ${s.trim().slice(0, 60)}`); };
@@ -6594,6 +6594,12 @@ try {
     const dxf2 = (await readFile(await dl2.path())).toString();
     check(/\nAC1015\n/.test(dxf2) && /\nLWPOLYLINE\n/.test(dxf2) && /\nHATCH\n/.test(dxf2) && /\*Model_Space/.test(dxf2) && !/[^\x00-\x7f]/.test(dxf2),
       `drawing: DXF 2000 export (AC1015, LWPOLYLINE, HATCH layer, ASCII only; ${dxf2.length} bytes)`);
+    // DWG (FRS-mechanisms DW1, FR-DWG-001): a binary AC1015 file, named like the sheet.
+    await dp.click('#drw [data-a="export"]');
+    const [dl3] = await Promise.all([dp.waitForEvent("download"), dp.click('#drw [data-x="dwg"]')]);
+    const dwgB = await readFile(await dl3.path());
+    check(dwgB.subarray(0, 6).toString("latin1") === "AC1015" && dwgB.length > 4000 && /\.dwg$/.test(dl3.suggestedFilename()),
+      `drawing: DWG export (AC1015, ${dwgB.length} bytes, ${dl3.suggestedFilename()})`);
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const ru = await dp.evaluate(() => ({ t: window.__sv.drw.prims().filter(x => x.t === "t").map(x => x.s), tb: document.querySelector('#drw [data-a="section"]').textContent }));
@@ -13571,8 +13577,9 @@ try {
     for (let i = 0; ; i++) {
       await vp.click('#vault-panel [data-a="new-ws"]').catch(() => {});
       if (await vp.waitForSelector('#vault-panel [data-a="more"]', { timeout: 8000 }).then(() => true, () => false)) break;
-      const said = await vp.evaluate(() => [document.querySelector("#v-name-err")?.textContent, [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | ")]);
-      if (i === 2) throw new Error(`vault geometry: the new vault did not open (${JSON.stringify(said)})`);
+      const said = await vp.evaluate(() => [document.querySelector("#v-name-err")?.textContent, [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | "), document.querySelector("#v-name")?.value ?? null]);
+      (vp.__said ??= []).push(said);
+      if (i === 2) throw new Error(`vault geometry: the new vault did not open (${JSON.stringify(vp.__said)}, errors ${JSON.stringify(errors.slice(-3))})`);
     }
     // The plate 10 mm thick, then 15 mm: 80 × 50 × 5 mm more material.
     const ids = await vp.evaluate(async ([a, b, asm]) => {
@@ -21169,6 +21176,49 @@ return JSON.stringify({ out, ev, tm });`);
     check(got.open && got.size === "A3" && got.views === 3 && got.title === "Plate" && got.number === "PL-100" && /saved as plate-100\.pdf, plate-100\.dxf/.test(got.out)
       && pdf.startsWith("%PDF") && pages === 1 && /AC1015/.test(dxf) && /\bLINE\b|\bLWPOLYLINE\b|\bARC\b/.test(dxf),
       `macros SC4b: the drawing example makes three views on A3 and saves a one-page PDF and a DXF (${JSON.stringify({ ...got, files: Object.keys(files), pages, dxf: dxf.length })})`);
+    await mp.click("#mac-dlg [data-a=close]");
+    await ctx.close();
+  }
+  if (inShard(6)) {
+    // macros SC4c: Run on files… runs the macro on each picked file in turn; a changed file is written back in place,
+    // a file the macro fails on is named with its error and left as it was (AT-SC4-7/8).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "plate");
+    await mp.click("#mac-dlg [data-a=run]");
+    const macPoll = async (ok, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await mp.evaluate(ok)) return; await mp.waitForTimeout(300); } };
+    await macPoll(async () => { const s = await window.__sv.macros(); return s.runs > 0 && !s.running; }, 120000);
+    await mp.waitForFunction(() => window.__sv.model?.store?.doc.features.length > 0, null, { timeout: 60000 }).catch(() => {});
+    await mp.evaluate(async () => {
+      const good = await window.__sv.modeller.partBytes(false);
+      window.__written = {};
+      const handle = (name, bytes) => ({
+        kind: "file", name,
+        getFile: async () => new File([bytes], name),
+        requestPermission: async () => "granted",
+        createWritable: async () => { const parts = []; return { write: async b => { parts.push(b); }, close: async () => { window.__written[name] = (await new Blob(parts).arrayBuffer()).byteLength; } }; },
+      });
+      window.showOpenFilePicker = async () => [handle("Good.mcadprt", good), handle("Broken.mcadprt", new TextEncoder().encode("not a part"))];
+    });
+    await mp.fill("#mac-code", `const e = part.features().find(f => f.type === "extrude");\npart.edit(part.feature(e.id), { depth: 33 });`);
+    await mp.click("#mac-dlg [data-a=batch]");
+    await macPoll(async () => (await window.__sv.macros()).batches > 0, 180000);
+    const got = await mp.evaluate(async () => {
+      const s = await window.__sv.macros();
+      return { items: s.lastBatch?.items.map(i => `${i.name}:${i.outcome}`), written: window.__written, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    check(JSON.stringify(got.items) === JSON.stringify(["Good.mcadprt:saved", "Broken.mcadprt:failed"]) && got.written["Good.mcadprt"] > 0 && !("Broken.mcadprt" in got.written)
+      && /Done: 1 changed, 0 unchanged, 1 failed/.test(got.out) && /Broken\.mcadprt/.test(got.out),
+      `macros SC4c: Run on files… saves the changed file in place and names the one it failed on (${JSON.stringify(got)})`);
     await mp.click("#mac-dlg [data-a=close]");
     await ctx.close();
   }
