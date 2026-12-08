@@ -162,6 +162,30 @@ ${tryIt("asm:interfere", "Проверить пересечения")}
 `,
   },
   {
+    id: "routes", group: "asm", title: ["Pipes and tubes", "Трубы и трубки"],
+    en: `
+<ul>
+<li><b>Route</b> (Assembly tab) ▸ <b>Pipe</b> or <b>Tube</b> lays a pipe or tube between two connection points. Click the first point, then the second: the wall of a hole or boss (the route starts on its axis and leaves along it), a round edge, or a vertex. The path is drawn over the model at once, with its length and bends in the panel.</li>
+<li><b>Size</b>: steel pipes by nominal size (DN, outer diameter and wall per EN 10255, medium series), copper tubes by outer diameter × wall (EN 1057), or <b>Custom</b> with a typed outer diameter and wall. The first hole you click picks the largest size that fits it; choose another at any time.</li>
+<li><b>Bends</b>: a tube is bent, with the radius you type (at least the outer diameter; left empty it is twice that). A pipe gets <b>Elbows</b> (EN 10253-2 type 3D elbows, as separate bodies) or is a <b>Bent pipe</b>. A radius the path's legs have no room for is refused in the panel, with the reason beside the field.</li>
+<li>✓ adds the route as a part of the assembly (Pipe1, Tube1, steel or copper). Its ends follow the components they start on: move a plate and the route is laid again. If the hole or edge an end was on is gone, the route keeps its place and shows ⚠ in the tree.</li>
+<li>Right-click the route ▸ <b>Edit route…</b> changes its size, bends or ends; <b>Edit path</b> opens its 3D sketch, where you can move points and add legs; <b>Cut list…</b> shows the straight pieces (or the developed length of a bent tube), elbows and bends, with CSV. The assembly's <b>BOM</b> lists pipe and tube by size with the total length, and elbows by size and angle.</li>
+<li>Not there yet: flanges, fittings and tees at the ends, sloped runs, hoses, and a clearance check of the route against other components. A route goes along the X, Y and Z directions, so two holes side by side may need more room, a smaller radius, or an edited path.</li>
+</ul>
+`,
+    ru: `
+<ul>
+<li><b>Трасса</b> (вкладка «Сборка») ▸ <b>Труба</b> или <b>Трубка</b> прокладывает трубу или трубку между двумя точками подключения. Щёлкните первую точку, затем вторую: стенку отверстия или бобышки (трасса начинается на оси и выходит вдоль неё), круглую кромку или вершину. Путь сразу рисуется поверх модели, а длина и сгибы видны на панели.</li>
+<li><b>Размер</b>: стальные трубы по условному проходу (DN, наружный диаметр и стенка по EN 10255, средняя серия), медные трубки по наружному диаметру × стенке (EN 1057) или <b>Свой размер</b> с введёнными диаметром и стенкой. По первому отверстию выбирается наибольший подходящий размер; его можно сменить в любой момент.</li>
+<li><b>Сгибы</b>: трубка гнётся с заданным радиусом (не меньше наружного диаметра; пустое поле означает два диаметра). Труба получает <b>отводы</b> (EN 10253-2, тип 3D, отдельными телами) или <b>гнётся</b>. Радиус, для которого на участках пути нет места, не принимается, причина показана рядом с полем.</li>
+<li>✓ добавляет трассу как деталь сборки (Pipe1, Tube1, сталь или медь). Её концы следуют за компонентами, на которых начинаются: сдвиньте пластину, и трасса проложится заново. Если отверстия или кромки, на которой был конец, больше нет, трасса остаётся на месте и получает ⚠ в дереве.</li>
+<li>Правый щелчок по трассе ▸ <b>Изменить трассу…</b> меняет размер, сгибы или концы; <b>Изменить путь</b> открывает её трёхмерный эскиз, где можно двигать точки и добавлять участки; <b>Список вырезов…</b> показывает прямые отрезки (или развёрнутую длину гнутой трубки), отводы и сгибы, с CSV. <b>Спецификация</b> сборки показывает трубы и трубки по размеру с общей длиной, а отводы по размеру и углу.</li>
+<li>Пока нет: фланцев, фитингов и тройников на концах, уклонов, шлангов и проверки зазора трассы с другими компонентами. Трасса идёт вдоль направлений X, Y и Z, поэтому двум отверстиям рядом может понадобиться больше места, меньший радиус или правка пути.</li>
+</ul>
+`,
+    keys: "route routing pipe tube elbow bend cut list трасса труба трубка отвод сгиб",
+  },
+  {
     id: "in-context", group: "asm", title: ["Edit in context", "Редактирование в контексте"],
     en: `
 <ul>
