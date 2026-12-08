@@ -14,6 +14,7 @@ import { TOPICS as vault } from "./topics/vault";
 import { TOPICS as analysis } from "./topics/analysis";
 import { TOPICS as pcb } from "./topics/pcb";
 import { TOPICS as desktop } from "./topics/desktop";
+import { TOPICS as macros } from "./topics/macros";
 import { TOPICS as keys } from "./topics/keys";
 
 export const GROUPS: Group[] = [
@@ -29,6 +30,7 @@ export const GROUPS: Group[] = [
   { id: "vault", title: ["Vault", "Хранилище"] },
   { id: "analysis", title: ["Analysis", "Анализ"] },
   { id: "pcb", title: ["Circuit boards", "Печатные платы"] },
+  { id: "macros", title: ["Macros and scripting", "Макросы и скрипты"] },
   { id: "desktop", title: ["Desktop app", "Настольное приложение"] },
   { id: "keys", title: ["Keyboard and mouse", "Клавиатура и мышь"] },
   { id: "about", title: ["About", "О программе"] },
@@ -36,4 +38,4 @@ export const GROUPS: Group[] = [
 
 const about: Topic = { id: "about", group: "about", title: ["About", "О программе"], keys: "version licence credits версия лицензия", en: aboutHtml("en"), ru: aboutHtml("ru") };
 
-export const TOPICS: Topic[] = [...start, ...view, ...measure, ...sketch, ...part, ...sheetmetal, ...weldments, ...asm, ...drawings, ...vault, ...analysis, ...pcb, ...desktop, ...keys, about];
+export const TOPICS: Topic[] = [...start, ...view, ...measure, ...sketch, ...part, ...sheetmetal, ...weldments, ...asm, ...drawings, ...vault, ...analysis, ...pcb, ...macros, ...desktop, ...keys, about];

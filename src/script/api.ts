@@ -357,7 +357,11 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         return sketchHandle(f);
       },
       extrude(s: SketchHandle | FeatureHandle | string, o?: NumIn | ExtrudeOpts) { return extrudeOf(s, o, "boss"); },
-      cut(s: SketchHandle | FeatureHandle | string, o?: NumIn | ExtrudeOpts) { return extrudeOf(s, o ?? { end: "through" }, "cut"); },
+      cut(s: SketchHandle | FeatureHandle | string, o?: NumIn | ExtrudeOpts) {
+        // Through all unless a depth or an end is given, also with options such as a name.
+        const opt = o == null ? { end: "through" as const } : typeof o === "object" && o.depth == null && !o.end ? { ...o, end: "through" as const } : o;
+        return extrudeOf(s, opt, "cut");
+      },
       revolve(s: SketchHandle | FeatureHandle | string, o: { axis?: "X" | "Y" | "Z" | string; angle?: NumIn; cut?: boolean; name?: string } = {}) {
         const sk = sketchOf(s);
         const ax = o.axis ?? "Y";
