@@ -1,0 +1,139 @@
+// Help window (1.878.0). Real clicks and keys on the packaged app; the Help DOM is only read.
+// HL-1 F1 on the start screen opens Welcome; HL-2 topic tree by keyboard; HL-3 search, a result opens its topic,
+// Esc in the box clears it; HL-4 Back; HL-5 a picture and a moving demo load and play/pause; HL-6 zoom;
+// HL-7 Try it opens Settings at its page; HL-8 F1 with a model open opens Moving the view, again = where it was left;
+// HL-9 Russian; HL-10 axe on the window; HL-11 narrow window: topics behind the ☰ button.
+import { open, snap, check, finish, openFiles, idle } from "./lib.mjs";
+import { axeOf, stutterOf } from "./appuxlib.mjs";
+import { resolve } from "node:path";
+
+const { browser, pg } = await open("help");
+const page = () => pg.evaluate(() => ({ id: document.querySelector("#help article.hp-page")?.id ?? null, title: document.querySelector("#help article.hp-page h2")?.textContent ?? null, focus: document.activeElement?.id || document.activeElement?.tagName }));
+/** Opens a topic from the tree, opening its group first when it is folded. */
+const topic = async id => {
+  const hidden = await pg.evaluate(id => !!document.querySelector(`#help .hp-nav a[data-topic="${id}"]`)?.closest("ul[hidden]"), id);
+  if (hidden) await pg.evaluate(id => document.querySelector(`#help .hp-nav a[data-topic="${id}"]`).closest("ul").previousElementSibling.click(), id);
+  await pg.click(`#help .hp-nav a[data-topic="${id}"]`);
+  await pg.waitForTimeout(150);
+};
+const ready = () => pg.waitForSelector("#help #help-q", { timeout: 15000 });
+
+await pg.keyboard.press("F1");
+await ready();
+const p1 = await page();
+check("HL-1", p1.id === "hp-welcome" && p1.focus === "help-q", "F1 on the start screen opens Welcome with the cursor in the search box", p1, await snap(pg, "welcome"));
+
+// HL-2: Tab to the tree, open a group with Enter, go to a topic.
+await pg.focus('#help .hp-gh[aria-controls="hpg-view"]');
+const exp0 = await pg.getAttribute('#help .hp-gh[aria-controls="hpg-view"]', "aria-expanded");
+await pg.keyboard.press("Enter");
+const exp1 = await pg.getAttribute('#help .hp-gh[aria-controls="hpg-view"]', "aria-expanded");
+await pg.keyboard.press("Tab");
+await pg.keyboard.press("Enter");
+await pg.waitForTimeout(200);
+const p2 = await page();
+check("HL-2", exp0 !== exp1 && p2.id === "hp-navigate", "a group opens with Enter and its first topic opens from the keyboard", { exp0, exp1, p2 });
+
+// HL-3: search.
+await pg.fill("#help-q", "hatch");
+await pg.waitForTimeout(300);
+const s = await pg.evaluate(() => ({ n: document.querySelectorAll("#help-found [data-go]").length, said: document.querySelector("#help-n").textContent, marks: document.querySelectorAll("#help-found mark").length }));
+await snap(pg, "search");
+await pg.click("#help-found [data-go]");
+await pg.waitForTimeout(300);
+const p3 = await page();
+const marked = await pg.evaluate(() => document.querySelectorAll("#help article.hp-page mark").length);
+await pg.fill("#help-q", "zzqx");
+await pg.waitForTimeout(200);
+const none = await pg.evaluate(() => document.querySelector("#help-found")?.textContent ?? "");
+await pg.focus("#help-q");
+await pg.keyboard.press("Escape");
+const esc = await pg.evaluate(() => ({ q: document.querySelector("#help-q").value, open: document.querySelector("#help").open }));
+check("HL-3", s.n > 0 && /\d/.test(s.said) && s.marks > 0 && p3.id && marked > 0 && /nothing|no topic/i.test(none) && esc.q === "" && esc.open, "search finds and marks the words, a result opens its topic, no match says so, Esc in the box only clears it", { s, p3, marked, none: none.slice(0, 80), esc });
+
+// HL-4: Back.
+await topic("smart-measure");
+const before = (await page()).id;
+await pg.click("#help .hp-next");
+await pg.waitForTimeout(150);
+await pg.keyboard.press("Alt+ArrowLeft");
+await pg.waitForTimeout(150);
+const p4 = await page();
+check("HL-4", before === "hp-smart-measure" && p4.id === "hp-smart-measure", "Next then Alt+← comes back to the page before", { before, p4 });
+
+// HL-5: pictures load; the moving demo plays and can be paused.
+await pg.waitForFunction(() => [...document.querySelectorAll("#help .hf img")].some(i => i.complete && i.naturalWidth > 0), null, { timeout: 10000 }).catch(() => {});
+const f = await pg.evaluate(() => {
+  const imgs = [...document.querySelectorAll("#help .hf img")];
+  return { n: imgs.length, loaded: imgs.filter(i => i.complete && i.naturalWidth > 0).length, anim: imgs.some(i => /\.anim\.webp/.test(i.currentSrc || i.src)), alt: imgs.every(i => i.alt !== undefined), play: document.querySelector("#help .hf-play")?.textContent };
+});
+await pg.click("#help .hf-play").catch(() => {});
+const paused = await pg.evaluate(() => ({ still: [...document.querySelectorAll("#help .hf img")].some(i => !/\.anim\.webp/.test(i.currentSrc || i.src)), btn: document.querySelector("#help .hf-play")?.textContent }));
+check("HL-5", f.n > 0 && f.loaded === f.n && f.anim && paused.still, "the page's pictures load, the demo plays when shown and Pause stops it", { f, paused }, await snap(pg, "figure"));
+
+// HL-6: zoom.
+await pg.click("#help .hf-zoom").catch(() => {});
+await pg.waitForTimeout(200);
+const z1 = await pg.evaluate(() => !document.querySelector("#help .hp-zoom").hidden);
+await snap(pg, "zoom");
+await pg.keyboard.press("Escape");
+const z2 = await pg.evaluate(() => ({ zoom: !document.querySelector("#help .hp-zoom").hidden, open: document.querySelector("#help").open, focus: document.activeElement?.className }));
+check("HL-6", z1 && !z2.zoom && z2.open && /hf-zoom/.test(z2.focus), "a picture opens large, Esc closes it (Help stays open) and focus goes back to it", { z1, z2 });
+
+// HL-7: Try it.
+await topic("measure-results");
+await pg.click('#help .hp-try[data-try="settings:units"]');
+await pg.waitForTimeout(400);
+const t = await pg.evaluate(() => ({ help: document.querySelector("#help").open, prefs: document.querySelector("#prefs-dlg")?.open, page: document.querySelector('#prefs-dlg [role=tab][aria-selected="true"]')?.id }));
+check("HL-7", !t.help && t.prefs && t.page === "pt-units", "Try it closes Help and opens Settings at Units", t, await snap(pg, "tryit"));
+await pg.keyboard.press("Escape");
+
+// HL-8: context with a model open.
+await openFiles(pg, [resolve("node_modules/occt-import-js/test/testfiles/cax-if/as1-tu-203.stp")]);
+await idle(pg);
+await pg.keyboard.press("F1");
+await ready();
+await pg.waitForTimeout(200);
+const c1 = await page();
+await pg.click("#help .hp-next");
+await pg.keyboard.press("Escape");
+await pg.click("#help-btn");
+await pg.waitForTimeout(200);
+const c2 = await page();
+const tryOk = await pg.evaluate(() => [...document.querySelectorAll("#help .hp-try")].map(b => [b.dataset.try, b.getAttribute("aria-disabled")]));
+check("HL-8", c1.id === "hp-navigate" && c2.id !== "hp-navigate", "F1 with a model opens Moving the view; opened again in the same place it keeps the page left", { c1, c2, tryOk });
+await pg.keyboard.press("Escape");
+
+// HL-10: axe.
+await pg.click("#help-btn");
+await ready();
+const ax = await axeOf(pg, "#help");
+check("HL-10", ax.length === 0, "Help window: no serious or critical axe finding", ax.length ? ax : undefined);
+// HL-12: no stutter in the window chrome and the page shown.
+const st = await stutterOf(pg, "#help");
+check("HL-12", st.length === 0, "Help window: no word repeated in elements close together", st.length ? st.slice(0, 4).map(x => `${x.w}: ${x.lines.join(" | ").slice(0, 160)}`) : undefined);
+await pg.keyboard.press("Escape");
+
+// HL-9: Russian.
+await pg.evaluate(() => document.querySelector('[data-lang="ru"], #lang-btn')?.click());
+await pg.waitForTimeout(300);
+const ruLang = await pg.evaluate(() => document.documentElement.lang);
+if (ruLang !== "ru") { await pg.goto(pg.url().replace(/index\.html.*$/, "index.html?debug&lang=ru")); await pg.waitForFunction(() => window.__sv); }
+await pg.keyboard.press("F1");
+await ready();
+const ru = await pg.evaluate(() => ({ title: document.querySelector("#help-title").textContent, h: document.querySelector("#help article.hp-page h2")?.textContent, ph: document.querySelector("#help-q").placeholder, groups: [...document.querySelectorAll("#help .hp-nav .hp-g > :first-child")].map(e => e.textContent.trim()) }));
+check("HL-9", ru.title === "Справка" && /[А-я]/.test(ru.h ?? "") && /[А-я]/.test(ru.ph) && ru.groups.every(g => /[А-я]/.test(g)), "Help in Russian: title, page, search box and the topic tree", ru, await snap(pg, "ru"));
+await pg.keyboard.press("Escape");
+
+// HL-11: narrow.
+await pg.setViewportSize({ width: 600, height: 800 });
+await pg.keyboard.press("F1");
+await ready();
+const n0 = await pg.evaluate(() => ({ nav: getComputedStyle(document.querySelector("#help .hp-nav")).display !== "none" && document.querySelector("#help .hp-nav").getBoundingClientRect().width > 50, btn: !!document.querySelector("#help .hp-navbtn")?.offsetParent, hs: document.querySelector("#help").scrollWidth > document.querySelector("#help").clientWidth + 2 }));
+await pg.click("#help .hp-navbtn");
+await pg.waitForTimeout(200);
+const n1 = await pg.evaluate(() => ({ open: document.querySelector("#help .hp-navbtn").getAttribute("aria-expanded") }));
+await snap(pg, "narrow");
+check("HL-11", !n0.nav && n0.btn && !n0.hs && n1.open === "true", "on a narrow window the topics hide behind ☰ and open from it, no sideways scroll", { n0, n1 });
+
+await finish(browser, pg);
