@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Static studies of assemblies: a new connection type **Contact** in the Study tab's Connections table. The two components press on each other but do not stick: where the loads pull them apart they open, and a gap up to the gap tolerance closes before they press. After a solve the row says how much of the face touches, with the largest opening and the highest pressure. Checked against CalculiX: a pressed stack within 0.3 %, a 0.05 mm gap within 0.1 %, a bar lifting off a plate within 7 % at the bar's end and 0.3 % on the plate's reaction (verification manual VM-S30 to VM-S33). No friction yet; a modal study takes such a pair as sliding, and a temperature load cannot be used with contact.
+
 ## [1.887.0] - 2026-12-08
 
 ### Added
