@@ -388,7 +388,7 @@ Migration: all new fields are optional; a file without them behaves as today. An
 | AT-DY2-6 | Hinged arm swinging into a block through contact, e = 0.5 | bounces back; hinge error under 1e-3 mm |
 | AT-DY2-7 | Flat block 100 × 20 × 20 dropped 40 mm flush onto a like block (edges lined up), e = 0 and 0.6 | rests flat at the top face, carries its weight, rebound 14.4 mm, under 5 s |
 
-Built as in 1.897.0. Not built: joint friction (FR-DYN-024). The material pairs of FR-DYN-022 (steel, aluminium, copper, oiled steel, PTFE, rubber) are typical textbook values, not measured ones; the panel says so and takes typed values.
+Built as in 1.898.0. Not built: joint friction (FR-DYN-024). The material pairs of FR-DYN-022 (steel, aluminium, copper, oiled steel, PTFE, rubber) are typical textbook values, not measured ones; the panel says so and takes typed values.
 
 **DW1, DWG**
 
