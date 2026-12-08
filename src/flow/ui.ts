@@ -1572,6 +1572,12 @@ export class FlowUi {
     if (!st?.flow || !r?.r || r.study !== id || r.key !== this.runKey(st.flow) || !r.sol || this.client.solved?.id !== r.sol.id) return "";
     return `${r.key}|${r.sol.id}`;
   }
+  /** Net heat the walls of flow study `id` put into its fluid, W, from its fresh result (null = none fresh, or no heat). */
+  wallHeat(id: string): number | null {
+    if (!this.filmKey(id)) return null;
+    const w = this.result?.r?.heat?.walls;
+    return typeof w === "number" && Number.isFinite(w) ? w : null;
+  }
   /**
    * Film coefficients W/(m²·K) and air temperatures °C at surface points (mm, outward normals) from flow study `id`; with
    * `area` (mm² per point) the films keep the heat each wall cell gives the fluid, the more closely with `tw` (the thermal

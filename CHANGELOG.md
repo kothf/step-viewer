@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.882.0] - 2026-12-08
+
+### Added
+
+- Thermal study solved together with a flow study: the results now say how much heat the faces pass to the flow and how much of it the flow study itself counts. When the two numbers differ by more than 5 %, a warning says so, since the thermal study's own heat balance cannot show heat lost between the two studies.
+
 ## [1.881.0] - 2026-12-08
 
 ### Added
@@ -6113,7 +6119,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.881.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.882.0...HEAD
+[1.882.0]: https://github.com/kothf/step-viewer/compare/v1.881.0...v1.882.0
 [1.881.0]: https://github.com/kothf/step-viewer/compare/v1.880.0...v1.881.0
 [1.880.0]: https://github.com/kothf/step-viewer/compare/v1.879.0...v1.880.0
 [1.879.0]: https://github.com/kothf/step-viewer/compare/v1.878.0...v1.879.0
