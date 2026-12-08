@@ -1484,6 +1484,9 @@ try {
     const [svg] = await Promise.all([page.waitForEvent("download"), page.$eval('#sec-list [data-a="svg"]', el => el.click())]);
     const sv = await readFile(await svg.path(), "utf8");
     check(/<svg[^>]+width="10\.\d+mm"/.test(sv) && (sv.match(/<line /g) || []).length === 4, "section SVG: 4 lines at 1:1 in millimetres");
+    const [sdw] = await Promise.all([page.waitForEvent("download"), page.$eval('#sec-list [data-a="dwg"]', el => el.click())]);
+    const sdb = await readFile(await sdw.path());
+    check(/\.dwg$/.test(sdw.suggestedFilename()) && sdb.subarray(0, 6).toString("latin1") === "AC1015" && sdb.length > 3000, `section DWG: an AC1015 file (${sdw.suggestedFilename()}, ${sdb.length} bytes)`);
     await open("cax-if/as1-oc-214.stp");
     const circ = await page.evaluate(async () => {
       const { section, viewer } = window.__sv;
@@ -5537,6 +5540,16 @@ try {
     const r = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), shade: window.__sv.modeller.decor.children.filter(o => o.userData.threadShade || o.userData.thread).length }; });
     const removed = v0 - r.v;
     check(help && r.st.ok && removed > 40 && removed < 54 && r.shade === 0, `model 1.38: a modelled M6 thread cuts its helical groove (${help}, ${removed.toFixed(2)} mm³, ${JSON.stringify(r.st)}, ${r.shade})`);
+    // 1.904: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
+    await mp.evaluate(() => { const circle = (id, r, plane) => ({ id, type: "sketch", name: id, plane, rels: [], dims: [], ents: [{ id: id + "c", t: "point", x: 0, y: 0 }, { id: id + "k", t: "circle", c: id + "c", r }] }); window.__sv.model.store.change("Shaft", d => { d.features = [circle("s1", 5, { std: "XY" }), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 40 } }, circle("s2", 7, { face: { name: "f1:end" } }), { id: "f2", type: "extrude", name: "Extrude2", sketch: "s2", op: "boss", end: "blind", depth: { v: 3 } }]; }); });
+    await idle();
+    await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 4 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
+    const sv0 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.evaluate(() => window.__sv.model.store.change("Thread", d => { d.features.push({ id: "t2", type: "thread", name: "Thread1", edge: { faces: ["f1:start", "f1:side:s1k"] }, size: "M10", pitch: 1.5, diameter: { v: 8.376 }, length: { v: 10 }, upToEnd: true, internal: false, modelled: true }); }));
+    await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 5 && document.querySelector("#mc-busy").hidden, null, { timeout: 180000 });
+    const sh = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), text: document.querySelector("#tab-features").textContent }; });
+    const cutOff = sv0 - sh.v;
+    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.904: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
     await ctx.close();
   }
 
@@ -6602,6 +6615,12 @@ try {
     const dwgB = await readFile(await dl3.path());
     check(dwgB.subarray(0, 6).toString("latin1") === "AC1015" && dwgB.length > 4000 && /\.dwg$/.test(dl3.suggestedFilename()),
       `drawing: DWG export (AC1015, ${dwgB.length} bytes, ${dl3.suggestedFilename()})`);
+    // DWG of every sheet (DW2, FR-DWG-012): one file with a layout per sheet, so larger than the one sheet's.
+    await dp.click('#drw [data-a="export"]');
+    const [dl4] = await Promise.all([dp.waitForEvent("download"), dp.click('#drw [data-x="dwgall"]')]);
+    const dwgA = await readFile(await dl4.path());
+    check(dwgA.subarray(0, 6).toString("latin1") === "AC1015" && dwgA.length > dwgB.length && /\.dwg$/.test(dl4.suggestedFilename()) && dl4.suggestedFilename() !== dl3.suggestedFilename(),
+      `drawing: DWG of all sheets (AC1015, ${dwgA.length} bytes, ${dl4.suggestedFilename()})`);
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const ru = await dp.evaluate(() => ({ t: window.__sv.drw.prims().filter(x => x.t === "t").map(x => x.s), tb: document.querySelector('#drw [data-a="section"]').textContent }));
@@ -14675,6 +14694,12 @@ try {
     check(/Flat-Pattern1$/.test(flat.names) && Math.abs(flat.bb[0] - T) < 1e-3 && Math.abs(flat.bb[1] - flatLen) < 1e-3 && Math.abs(flat.v - T * 100 * flatLen) / (T * 100 * flatLen) < 1e-6
       && dl.suggestedFilename().endsWith("-flat.dxf") && /AC1009/.test(dxf) && (dxf.match(/\nLINE\n/g) ?? []).length === 5 && /BEND_UP/.test(dxf),
       `sheet metal: Flatten shows the flat pattern (K-factor bend allowance) and exports it as DXF with the bend line (${JSON.stringify({ flat, flatLen, file: dl.suggestedFilename(), lines: (dxf.match(/\nLINE\n/g) ?? []).length })})`);
+    {
+      const [dw] = await Promise.all([mp.waitForEvent("download"), smMenu("Flat pattern DWG")]);
+      const b = (await import("node:fs")).readFileSync(await dw.path());
+      check(dw.suggestedFilename().endsWith("-flat.dwg") && b.subarray(0, 6).toString("latin1") === "AC1015" && b.length > 3000,
+        `sheet metal: the flat pattern as DWG (${dw.suggestedFilename()}, ${b.length} bytes)`);
+    }
     // Fold back, and the Base Flange panel in Russian.
     await smMenu("Flatten");
     const folded = await mp.evaluate(() => window.__sv.model.last().props?.volume ?? 0);
