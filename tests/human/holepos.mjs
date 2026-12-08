@@ -1,4 +1,4 @@
-// Hole positions from sketch points (as a CAD app's Hole Wizard Positions), by hand: a click on the face opens
+// Hole positions from sketch points (as a CAD app's hole command Positions), by hand: a click on the face opens
 // the hole's position sketch with the Point tool, the holes preview as points are placed, a dimension between
 // them moves a hole, ✓ goes back to the hole, the hole and its sketch are one undo step, editing the sketch later
 // moves the holes, and ✕ on the hole takes its sketch away.

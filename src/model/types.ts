@@ -630,7 +630,7 @@ export interface ThreadFeature {
   modelled?: boolean;
 }
 
-/** Hole wizard (FR-FT-050..053): holes of one kind at points on a flat face or plane. */
+/** Hole command (FR-FT-050..053): holes of one kind at points on a flat face or plane. */
 /** Fillets and chamfers found on a body (FR-FT-102): the faces to delete and the edges to treat again after that. */
 export interface RecognizedBlends { faces: FaceRef[]; fillets: { radius: number; variable?: boolean; edges: (EdgeRef & { r?: number; r2?: number; at?: V3 })[] }[]; chamfers: { distance: number; distance2?: number; edges: EdgeRef[]; first?: [number, number, number][] }[] }
 
@@ -644,7 +644,7 @@ export interface HoleFeature {
   scope?: FaceRef[];
   plane?: PlaneRef;
   /**
-   * Position sketch (a CAD app's Hole Wizard Positions): the hole centres are this sketch's points
+   * Position sketch (a CAD app's hole command Positions): the hole centres are this sketch's points
    * (`holePos.ts` `holeSketchPoints`), so they can be dimensioned and constrained; `plane` and `pts` then mirror
    * the sketch (kept in step on every change). Absent in older files: `pts` alone.
    */
@@ -700,13 +700,13 @@ export interface HoleFeature {
   slotHead?: "cbore" | "csink";
   /** Flat bottom instead of a 118° drill point. */
   flat?: boolean;
-  /** Reverse direction: the holes run along the plane's normal (Hole Wizard on a plane in the air, e.g. a plane tangent to a shaft). */
+  /** Reverse direction: the holes run along the plane's normal (Hole command on a plane in the air, e.g. a plane tangent to a shaft). */
   flip?: boolean;
   cbDia?: Num;
   cbDepth?: Num;
   csDia?: Num;
   csAngle?: Num;
-  /** Options (FR-FT-051, as in a CAD app's Hole Wizard): a countersink on the near side (at the top of the hole or
+  /** Options (FR-FT-051, as in a CAD app's hole command): a countersink on the near side (at the top of the hole or
    *  its counterbore), under the counterbore's head, and on the far side where a hole that is not blind leaves the
    *  material; head clearance deepens a counterbore or puts a cylinder of the countersink's width above the cone. */
   nearCs?: HoleSink;

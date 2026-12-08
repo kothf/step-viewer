@@ -1,6 +1,6 @@
 /**
  * Fully define sketch (FR-SK-045, a CAD app's Fully Define Sketch) as a pure function, shared by the sketch editor
- * and by feature recognition (FR-FT-102), which gives the sketches it makes dimensions the way FeatureWorks does.
+ * and by feature recognition (FR-FT-102), which gives the sketches it makes dimensions the way other CAD apps' feature recognition does.
  */
 import type { SkDim, SkEnt, SketchFeature, SkRel, V2 } from "../model/types";
 import { ORIGIN, measureDim, solve, tryAdd } from "./solver";
@@ -30,7 +30,7 @@ export function nextDimName(sk: SketchFeature): string {
  * Adds horizontal/vertical relations to lines within 1° of the axes, diameters of circles and radii of arcs, then
  * horizontal and vertical dimensions from the origin to each point (centres first, then curve points, then free
  * points; nearest the origin first in each), keeping only items that remove freedom, until nothing is free.
- * With `sizes` (feature recognition, as FeatureWorks dimensions a sketch) the lengths of horizontal and vertical
+ * With `sizes` (feature recognition, as feature recognition in other CAD apps dimensions a sketch) the lengths of horizontal and vertical
  * lines come before the origin dimensions, longest first, so a rectangle gets its width and height and one corner's
  * place instead of four distances from the origin.
  * Labels go close to the geometry and off it: origin distances in short rows just outside the sketch's box, on the

@@ -60,7 +60,7 @@ Out of scope for this FRS (may get their own documents later): simulation/FEA (n
 
 MöbiusCAD uses the workflow that mechanical engineers already know from history-based CAD apps (Onshape, Inventor, FreeCAD and others): sketch, feature, history tree, mates, drawings. A leading CAD app is the functional benchmark used to judge completeness (section 2).
 
-For the user interface Andrey chose (2026-11-06) to **combine** a CAD app's interaction model with MöbiusCAD's existing interface: a CAD app user should find the same layout and habits (feature tree on the left, a feature editing panel that takes the tree's place, tabbed command bar, OK/Cancel in the corner of the view, S-key shortcut bar, right-drag mouse gestures, heads-up view toolbar, drag handles on the model, Enter/Esc behaviour), while the look stays MöbiusCAD's own: header, colour tokens, light/dark themes, icons, panels, toasts, dialogs, EN/RU text and accessibility rules from the 1.8.0 UI/UX standards. Section 13 specifies this.
+For the user interface Andrey chose (2026-11-06) to **combine** a CAD app's interaction model with MöbiusCAD's existing interface: a CAD app user should find the same layout and habits (Feature tree on the left, a feature editing panel that takes the tree's place, tabbed command bar, OK/Cancel in the corner of the view, S-key shortcut bar, right-drag mouse gestures, heads-up view toolbar, drag handles on the model, Enter/Esc behaviour), while the look stays MöbiusCAD's own: header, colour tokens, light/dark themes, icons, panels, toasts, dialogs, EN/RU text and accessibility rules from the 1.8.0 UI/UX standards. Section 13 specifies this.
 
 MöbiusCAD is an **original product**: its own name, icons, artwork, wording and file format. Layout conventions and interaction patterns shared across CAD tools are adopted; a CAD app's icons, bitmaps, help text, templates and file formats are not reproduced. Reading SLDPRT/SLDASM as geometry (shipped in 1.16.0) is interoperability, not imitation.
 
@@ -104,7 +104,7 @@ Each requirement has an identifier, a priority and a phase:
 - `CLAUDE.md` (code map and conventions), `README.md`, `CHANGELOG.md`.
 - UI/UX standards (1.8.0): contrast, focus, breakpoints 1280/768, toasts, dialogs. Enforced by axe-core in `tests/smoke.mjs`.
 - Exact geometry kernel (1.13.0): `src/kernel/occ.ts`, `client.ts`, `kernel.worker.ts`.
-- SLDPRT/SLDASM import (1.16.0): `src/sw/`, `src/kernel/parasolid.ts`, `src/kernel/solidworks.ts`.
+- SLDPRT/SLDASM import (1.16.0): `src/sld/`, `src/kernel/xtBuild.ts`, `src/kernel/sldFiles.ts`.
 
 ---
 
@@ -116,7 +116,7 @@ The reference CAD app is the most used mechanical CAD in small and medium engine
 
 ### 2.1 Workflow model
 
-A CAD app is history-based and parametric: a **part** is a sequence of features in the FeatureManager design tree, each feature driven by sketches and dimensions; changing a dimension rebuilds the part. Parts are inserted into **assemblies** and positioned by mates; **drawings** are 2D views projected from the 3D models and stay associative (a model change updates the drawing). Three document types (`.sldprt`, `.sldasm`, `.slddrw`) reference each other by file path. UI elements: CommandManager (tabbed ribbon), FeatureManager tree, PropertyManager (left panel to edit a feature), Heads-up View toolbar, shortcut bar (S key), mouse gestures, confirmation corner (OK/Cancel in the graphics area), Instant3D (drag arrows to change sizes), rollback bar.
+A CAD app is history-based and parametric: a **part** is a sequence of features in the feature tree, each feature driven by sketches and dimensions; changing a dimension rebuilds the part. Parts are inserted into **assemblies** and positioned by mates; **drawings** are 2D views projected from the 3D models and stay associative (a model change updates the drawing). Three document types (`.sldprt`, `.sldasm`, `.slddrw`) reference each other by file path. UI elements: tabbed command bar, feature tree, property panel (left panel to edit a feature), Heads-up View toolbar, shortcut bar (S key), mouse gestures, confirmation corner (OK/Cancel in the graphics area), drag handles (drag arrows to change sizes), rollback bar.
 
 MöbiusCAD keeps the same workflow model (history-based parts, mated assemblies, associative drawings) and the same interaction habits, mapped onto its existing interface (section 13), with one native container format with an extension per document kind (section 12).
 
@@ -158,7 +158,7 @@ MöbiusCAD keeps the same workflow model (history-based parts, mated assemblies,
 | Boundary Boss/Cut | Profiles in Direction 1, curves in Direction 2 | P5 (1.557.0: Coons patches between neighbouring curves) |
 | Fillet | Constant, variable, face fillet, full round, setback, FilletXpert | P1 (constant edge), P3 (face, full round, variable) |
 | Chamfer | Distance-distance, angle-distance, vertex, offset face | P1 (equal distance, distance-angle), P3 (others) |
-| Hole Wizard | Counterbore, countersink, hole, tapped, pipe tap, legacy, slot; standards ISO/ANSI; position by sketch points | P2 |
+| Hole command | Counterbore, countersink, hole, tapped, pipe tap, legacy, slot; standards ISO/ANSI; position by sketch points | P2 |
 | Advanced Hole, thread feature, cosmetic thread | | P2 (cosmetic thread), P5 (modelled thread) |
 | Shell | Remove faces, multi-thickness | P2 |
 | Draft | Neutral plane, parting line, step | P2 (neutral plane) |
@@ -169,7 +169,7 @@ MöbiusCAD keeps the same workflow model (history-based parts, mated assemblies,
 | Curves: split line, projected, composite, helix/spiral, curve through points | | P3 (helix, split line), P5 (others) |
 | Multibody: combine, intersect, split, delete/keep body, move/copy body, insert part | | P3 |
 | Surfaces: extrude/revolve/sweep/loft surface, offset, knit, fill, trim, extend, thicken, delete face, replace face | | P5 |
-| Direct editing: move face, delete face (on imported bodies) | FeatureWorks recognises imported features | P5 |
+| Direct editing: move face, delete face (on imported bodies) | Feature recognition on imported bodies | P5 |
 | Sheet metal: base flange, edge flange, miter flange, hem, jog, sketched bend, flatten, forming tools | | P6 |
 | Weldments: structural members from profiles, trim/extend, gussets, cut list | | P6 (basic) |
 | Mold tools | | — |
@@ -178,7 +178,7 @@ MöbiusCAD keeps the same workflow model (history-based parts, mated assemblies,
 | Materials, mass properties, appearances, decals | | P1 (material, mass, colour), P5 (decals) |
 | Measure, section view, interference, draft analysis, thickness analysis, curvature, zebra | | already in viewer (measure, section, mass), P3 (interference), P5 (draft, zebra, thickness) |
 | Feature freeze, suppress/unsuppress, rollback, reorder, parent/child, What's Wrong dialog | | P1 (rollback, suppress, errors), P2 (reorder, parent/child) |
-| Instant3D (drag handles), Heads-up dimensions | | P1 (drag handles on extrude), P2 (more) |
+| Drag handles, heads-up dimensions | | P1 (Drag handles on extrude), P2 (more) |
 
 ### 2.4 Assemblies
 
@@ -210,7 +210,7 @@ MöbiusCAD keeps the same workflow model (history-based parts, mated assemblies,
 | Annotations: notes, balloons, auto balloons, surface finish, weld symbols, GD&T, datums, centre marks, centerlines, cosmetic threads | | P5 (notes, balloons, centre marks, centerlines, GD&T frames, datums, surface finish), — (weld symbols) |
 | BOM table, hole table, revision table, general tables | | P5 (BOM, revision), P6 (hole table) |
 | Layers, line styles, hidden lines, tangent edges display | | P5 |
-| Export PDF, DXF/DWG, eDrawings | | P5 (PDF, DXF, SVG), — (DWG, eDrawings) |
+| Export PDF, DXF/DWG, 3D viewer files | | P5 (PDF, DXF, SVG), — (DWG, 3D viewer files) |
 | Detached drawings, auto-generate drawings | | — |
 
 ### 2.6 Files, data and other
@@ -218,8 +218,8 @@ MöbiusCAD keeps the same workflow model (history-based parts, mated assemblies,
 | CAD app capability | MöbiusCAD |
 | --- | --- |
 | Native files referencing each other by path; Pack and Go | P0 (one container, `.mcadprt`/`.mcadasm`/`.mcaddrw`, embedded or linked parts), P4 (pack) |
-| Import STEP, IGES, Parasolid, ACIS, DXF/DWG, STL, 3MF; Import Diagnostics | already (STEP, IGES, BREP, SLDPRT, STL, OBJ, 3MF), P2 (DXF to sketch), P3 (heal imported bodies) |
-| Export STEP AP203/AP214/AP242, IGES, Parasolid, STL, 3MF, glTF, PDF 3D | already (STEP, STL, OBJ, glTF), P1 (STEP of modelled parts), P3 (3MF) |
+| Import STEP, IGES, X_T, ACIS, DXF/DWG, STL, 3MF; Import Diagnostics | already (STEP, IGES, BREP, SLDPRT, STL, OBJ, 3MF), P2 (DXF to sketch), P3 (heal imported bodies) |
+| Export STEP AP203/AP214/AP242, IGES, X_T, STL, 3MF, glTF, PDF 3D | already (STEP, STL, OBJ, glTF), P1 (STEP of modelled parts), P3 (3MF) |
 | Custom properties (part number, description, material, revision) | P1 |
 | Design Library, Toolbox | P5 |
 | Simulation, Flow, Plastics, CAM, Electrical, PDM | — |
@@ -260,7 +260,7 @@ The modeller builds on version 1.17.0. Reusing these parts is a requirement (NFR
 | UI kit | `src/ui.ts` (toasts, dialogs with focus trap, tabs, panels, sheets, busy buttons, empty states), `style.css` tokens | All new panels and dialogs. |
 | i18n | `src/i18n.ts`, `src/i18n.ru.ts`, DOM translation by MutationObserver | Every new string, EN and RU. |
 | Help and tips | `src/help.ts`, `src/hints.ts` | New Help sections for modelling, first-use tips for sketcher and features. |
-| SLDPRT/SLDASM import | `src/sw/*`, `parasolid.ts`, `solidworks.ts` | SLDPRT/SLDASM open as dumb solids that can be used as base bodies or assembly components. |
+| SLDPRT/SLDASM import | `src/sld/*`, `xtBuild.ts`, `sldFiles.ts` | SLDPRT/SLDASM open as dumb solids that can be used as base bodies or assembly components. |
 | Tests | `tests/smoke.mjs` (packaged build, headless Chromium, axe-core, layout checks) | Extended with modelling checks; a unit test runner is added for the solver and data model (NFR-QA-001). |
 
 Gaps the modeller must fill: no editable document model, no undo/redo, no persistence except measurements in localStorage, no sketch solver, no feature evaluation, no persistent kernel session, no topological naming, no drawing generator.
@@ -311,7 +311,7 @@ Each phase ships as one or more minor versions through the normal release flow. 
 | --- | --- | --- | --- |
 | **P0** | Foundations | Kernel spike, document model, persistent kernel session, command/undo framework, native file save/open, "Model" mode switch, unit test runner | AT-P0-1..4 |
 | **P1** | MVP part modelling | Sketcher with core entities, relations, dimensions and solver; extrude/revolve (boss and cut); fillet; chamfer; reference planes/axes/points; feature tree with edit, rollback, suppress, delete; topological naming v1; material and mass; STEP/STL export of the part | AT-P1-1..8 (the "bracket" scenario) |
-| **P2** | Productive parts | Hole wizard, cosmetic thread, shell, draft, linear/circular/mirror patterns, more sketch tools (slots, ellipse, spline, sketch patterns/mirror, DXF import), more end conditions, thin features, parameters/equations, configurations, reorder, parent/child, editing imported bodies as base; **local vault** with check-out/check-in, versions, history, roll back, audit trail | AT-P2-1..6, AT-PDM-1..2 |
+| **P2** | Productive parts | Hole command, cosmetic thread, shell, draft, linear/circular/mirror patterns, more sketch tools (slots, ellipse, spline, sketch patterns/mirror, DXF import), more end conditions, thin features, parameters/equations, configurations, reorder, parent/child, editing imported bodies as base; **local vault** with check-out/check-in, versions, history, roll back, audit trail | AT-P2-1..6, AT-PDM-1..2 |
 | **P3** | Advanced parts | Sweep, loft, rib, helix, split line, multibody (combine, split, move/copy, delete body), variable/face fillets, 3MF export, imported body healing | AT-P3-1..4 |
 | **P4** | Assemblies | Components (native, STEP, SLDPRT), sub-assemblies, standard mates + limit/width/symmetric, mate solver with drag, interference, component patterns, BOM, stored exploded views, assembly STEP export with structure; **revisions and default lifecycle workflow**, where-used/contains, version-aware references and BOMs, copy tree, rename with reference update, data cards, numbering, search, version compare | AT-P4-1..6, AT-PDM-3..6 |
 | **P5** | Drawings and extras | Drawing documents: sheets, templates, title block, standard/projected/section/detail/auxiliary views, dimensions and annotations, BOM and revision tables, PDF/DXF/SVG export; mechanical mates (hinge, slot, gear, screw); fastener library; in-context references; surfaces; direct edit; 3D sketch; **workflow editor, change orders (ECO), release packages, shared-folder vault** | AT-P5-1..6, AT-PDM-7..8 |
@@ -817,7 +817,7 @@ Indicative effort for one developer with AI assistance: P0 3–4 weeks, P1 8–1
 | STEP AP203/AP214/AP242 | yes (viewer, imported body, component) | part, body, assembly with structure, names, colours | P1 part export (M); P4 assembly structure (M); P5 AP242 tessellated + validation properties (C) |
 | IGES 5.3 | yes | bodies/surfaces | P3 export (S) |
 | BREP (OCCT) | yes | bodies | P1 (S) |
-| Parasolid X_T, SLDPRT/SLDASM | yes (dumb geometry) | — | existing |
+| X_T, SLDPRT/SLDASM | yes (dumb geometry) | — | existing |
 | STL, OBJ, 3MF, glTF | yes as meshes (view/measure, not modelling) | yes | existing; 3MF with units and colours P3 (M) |
 | DXF | into sketch (P2), cut profiles (existing) | sketch, flat pattern (P6), drawing (P5) | |
 | SVG | — | sketch (P2), drawing (P5) | |
@@ -935,7 +935,7 @@ Reference: the PDM systems that come with commercial CAD apps. They keep CAD fil
 
 ## 13. Functional requirements: user interface
 
-The modelling UI combines a CAD app's interaction model with MöbiusCAD's existing interface (section 1.3). Each requirement below names the habit it keeps ("SW habit") and where it lives in MöbiusCAD.
+The modelling UI combines a CAD app's interaction model with MöbiusCAD's existing interface (section 1.3). Each requirement below names the habit it keeps ("common CAD habit") and where it lives in MöbiusCAD.
 
 ### 13.1 Layout
 
@@ -960,14 +960,14 @@ The modelling UI combines a CAD app's interaction model with MöbiusCAD's existi
 ```
 
 - **FR-UI-001** (P0, M) The modelling layout reuses the existing header, panels, right-panel pages, NavCube, status bar, toasts and dialogs from `ui.ts`. Viewer-only users see no change until they create or edit a model.
-- **FR-UI-002** (P1, M) **Left panel** (SW habit: FeatureManager on the left) with tabs: **Tree** (feature or assembly tree), **Feature** (the feature panel while a command runs), **Parameters** (P2), **Vault** (P2, FR-PDM-002), **Display** (P4 display states). Collapsible with Ctrl+[ like today; width resizable and remembered.
-- **FR-UI-003** (P1, M) While a feature or sketch command runs, the left panel switches to the **Feature** tab (SW habit: PropertyManager replaces the tree) and a **mini tree** (fly-out, semi-transparent) is shown at the top left of the graphics area so planes and features can still be picked from the tree. **Done (1.335.0).**
+- **FR-UI-002** (P1, M) **Left panel** (common CAD habit: feature tree on the left) with tabs: **Tree** (feature or assembly tree), **Feature** (the feature panel while a command runs), **Parameters** (P2), **Vault** (P2, FR-PDM-002), **Display** (P4 display states). Collapsible with Ctrl+[ like today; width resizable and remembered.
+- **FR-UI-003** (P1, M) While a feature or sketch command runs, the left panel switches to the **Feature** tab (common CAD habit: property panel replaces the tree) and a **mini tree** (fly-out, semi-transparent) is shown at the top left of the graphics area so planes and features can still be picked from the tree. **Done (1.335.0).**
 - **FR-UI-004** (P1, M) The **right panel** keeps MöbiusCAD's pages (properties, section, explode, mass, export, measurement list); its Properties page shows the selected entity's data (face type, area, radius, owning feature).
 - **FR-UI-005** (P1, M) Breakpoints from the UI standards: ≥1366 px full layout on one command row; 1280–1365 labels fold to icons (existing `fitToolbar` logic); 768–1279 left and right panels are overlays; <768 view-only (FR-UI-090).
 
 ### 13.2 Command bar
 
-- **FR-UI-010** (P1, M) A tabbed command bar below the header (SW habit: CommandManager) with tabs **Features**, **Sketch**, **Evaluate** (measure, mass properties, section, interference P4, analyses), **View** (display modes, projection, standard views, hide/show), and in later phases **Vault** (P2, FR-PDM-080), **Assembly** (P4), **Drawing** tabs in drawing documents (P5), **Sheet metal** (P6).
+- **FR-UI-010** (P1, M) A tabbed command bar below the header (common CAD habit) with tabs **Features**, **Sketch**, **Evaluate** (measure, mass properties, section, interference P4, analyses), **View** (display modes, projection, standard views, hide/show), and in later phases **Vault** (P2, FR-PDM-080), **Assembly** (P4), **Drawing** tabs in drawing documents (P5), **Sheet metal** (P6).
 - **FR-UI-011** (P1, M) Buttons show icon + label (labels fold to icons with tooltips under 1366 px), grouped by function with separators; split buttons hold variants (Rectangle ▾ corner/centre/3-point).
 - **FR-UI-012** (P1, M) Disabled commands explain why in the tooltip ("Select a closed sketch or a plane first").
 - **FR-UI-013** (P1, M) Context tabs: entering a sketch selects the Sketch tab; finishing returns to Features.
@@ -977,22 +977,22 @@ The modelling UI combines a CAD app's interaction model with MöbiusCAD's existi
 ### 13.3 Graphics area interaction
 
 - **FR-UI-020** (P0, M) Mouse: existing orbit (left drag in view mode), pan, zoom to cursor; in modelling the CAD app mapping is available as a preference and default for new users of modelling: **middle drag rotates, Ctrl+middle pans, wheel zooms to cursor, Shift+middle zooms, Alt+middle rolls**, left button selects and drags handles. Preference "Mouse: MöbiusCAD (left-drag orbit) / Middle-drag orbit (as in most mechanical CAD)" in Display ▾; the UI does not name other products.
-- **FR-UI-021** (P1, M) **Confirmation corner** (SW habit): ✓ and ✕ buttons in the top-right of the graphics area while a command or sketch is active, mirroring the panel's OK/Cancel; in a sketch it shows "exit sketch" and "discard".
-- **FR-UI-022** (P1, M) **Heads-up view bar** (SW habit), floating top centre: zoom to fit, zoom to area, previous view, section view toggle, view orientation ▾ (standard views + normal to), display style ▾, hide/show items ▾ (planes, axes, origins, sketches, sketch relations, dimensions), appearance, perspective toggle. It reuses existing view commands; in the viewer-only mode the same functions stay in the header as today.
-- **FR-UI-023** (P1, M) **Shortcut bar** (SW habit: S key): pressing S shows a small floating toolbar at the cursor with the commands relevant to the current mode (sketch: line, rectangle, circle, arc, trim, dimension, relation; part: sketch, extrude, revolve, fillet, chamfer, hole, plane; assembly: insert, mate, move). Customisable in Preferences (P2).
-- **FR-UI-024** (P2, S) **Mouse gestures** (SW habit): right-drag in a direction runs one of 4 or 8 commands per mode, with a radial guide; configurable; off for users who choose the MöbiusCAD mouse mapping. *Done in 1.316.0: an opt-in preference (Display ▾ → Mouse gestures…), part and sketch modes, 4 or 8 directions, every direction configurable.*
+- **FR-UI-021** (P1, M) **Confirmation corner** (common CAD habit): ✓ and ✕ buttons in the top-right of the graphics area while a command or sketch is active, mirroring the panel's OK/Cancel; in a sketch it shows "exit sketch" and "discard".
+- **FR-UI-022** (P1, M) **Heads-up view bar** (common CAD habit), floating top centre: zoom to fit, zoom to area, previous view, section view toggle, view orientation ▾ (standard views + normal to), display style ▾, hide/show items ▾ (planes, axes, origins, sketches, sketch relations, dimensions), appearance, perspective toggle. It reuses existing view commands; in the viewer-only mode the same functions stay in the header as today.
+- **FR-UI-023** (P1, M) **Shortcut bar** (common CAD habit: S key): pressing S shows a small floating toolbar at the cursor with the commands relevant to the current mode (sketch: line, rectangle, circle, arc, trim, dimension, relation; part: sketch, extrude, revolve, fillet, chamfer, hole, plane; assembly: insert, mate, move). Customisable in Preferences (P2).
+- **FR-UI-024** (P2, S) **Mouse gestures** (common CAD habit): right-drag in a direction runs one of 4 or 8 commands per mode, with a radial guide; configurable; off for users who choose the MöbiusCAD mouse mapping. *Done in 1.316.0: an opt-in preference (Display ▾ → Mouse gestures…), part and sketch modes, 4 or 8 directions, every direction configurable.*
 - **FR-UI-025** (P1, M) **Context menu** (right-click) on geometry: a row of icon actions for the selection (Sketch, Extrude, Fillet, Hide, Measure, Select other, Zoom to selection, Normal to) plus a text menu (feature actions from FR-HIS-004, Properties).
-- **FR-UI-026** (P1, M) **Context toolbar** on selection (SW habit): a small icon bar near the cursor after selecting a face/edge, fading with distance; shows Edit sketch, Edit feature, Sketch on face, Normal to, Hide, Appearance.
-- **FR-UI-027** (P1, M) **Drag handles** (SW habit: Instant3D) on the selected feature's faces: arrows for extrude depth, rings for revolve angle, radius handles for fillets; dragging shows a ruler with snap ticks and the live value; snapping to vertices and faces uses the Snapper.
+- **FR-UI-026** (P1, M) **Context toolbar** on selection (common CAD habit): a small icon bar near the cursor after selecting a face/edge, fading with distance; shows Edit sketch, Edit feature, Sketch on face, Normal to, Hide, Appearance.
+- **FR-UI-027** (P1, M) **Drag handles** (common CAD habit) on the selected feature's faces: arrows for extrude depth, rings for revolve angle, radius handles for fillets; dragging shows a ruler with snap ticks and the live value; snapping to vertices and faces uses the Snapper.
 - **FR-UI-028** (P1, M) **Dimension editing on the model**: double-click a feature to show its dimensions; double-click a dimension to open the value box with a rebuild button and spin control; Enter rebuilds.
 - **FR-UI-029** (P1, M) Hover highlight (preselection) in a theme colour; selection in another; colours meet 3:1 contrast against the model and background in both themes.
 - **FR-UI-030** (P1, M) **Normal to** (Ctrl+8, and N when no sketch tool is active) on a face or plane; pressing it twice flips to the other side.
-- **FR-UI-031** (P1, M) Standard views on keys **Ctrl+1 Front, Ctrl+2 Back, Ctrl+3 Left, Ctrl+4 Right, Ctrl+5 Top, Ctrl+6 Bottom, Ctrl+7 Isometric**, Spacebar opens a view-orientation picker (SW habits); the existing digits 1–5 for display modes and the NavCube stay.
+- **FR-UI-031** (P1, M) Standard views on keys **Ctrl+1 Front, Ctrl+2 Back, Ctrl+3 Left, Ctrl+4 Right, Ctrl+5 Top, Ctrl+6 Bottom, Ctrl+7 Isometric**, Spacebar opens a view-orientation picker (common CAD habits); the existing digits 1–5 for display modes and the NavCube stay.
 - **FR-UI-032** (P1, M) Selection highlight lists entity type and owning feature in the status bar ("Face of Extrude2, plane, 1 240 mm²").
 
 ### 13.4 Feature panel
 
-- **FR-UI-040** (P1, M) Layout top to bottom: title with icon; OK ✓, Cancel ✕, Preview 👁 (toggle), Help ?; a short message box (yellow hint / red error); then group boxes ("Direction 1", "Direction 2", "Thin feature", "Selected contours", "Feature scope") that collapse; optional groups have a checkbox in their header (SW habit).
+- **FR-UI-040** (P1, M) Layout top to bottom: title with icon; OK ✓, Cancel ✕, Preview 👁 (toggle), Help ?; a short message box (yellow hint / red error); then group boxes ("Direction 1", "Direction 2", "Thin feature", "Selected contours", "Feature scope") that collapse; optional groups have a checkbox in their header (common CAD habit).
 - **FR-UI-041** (P1, M) Selection boxes are focused in turn (the active one has a coloured border); picking in the view fills the focused box; Tab/Shift+Tab moves between inputs; boxes show the count and list of picked items.
 - **FR-UI-042** (P1, M) Inputs with units show the document unit; spin buttons step by a preference step (1 mm, 1°); mouse wheel over a spin input changes the value only when focused.
 - **FR-UI-043** (P1, M) The panel remembers the last used options per feature type (end condition, merge, tangent propagation).
@@ -1004,7 +1004,7 @@ The modelling UI combines a CAD app's interaction model with MöbiusCAD's existi
 - **FR-UI-050** (P1, M) Sketch status in the status bar and a badge in the graphics area: "Under defined (3 DOF) / Fully defined / Over defined"; colours per FR-SLV-002 with a legend in Help.
 - **FR-UI-051** (P1, M) Cursor feedback: the tool icon next to the cursor, inference glyphs (coincident, horizontal, tangent ...), the live length/angle/radius beside the cursor, dotted inference lines.
 - **FR-UI-052** (P1, M) Typing a number while drawing an entity opens the value box for its next size (length, then angle), so lines can be drawn fully by keyboard. Add dimensions on creation (1.527.0): new lines, rectangles, parallelograms, polygons, circles and arcs get their sizes as dimensions and the Modify box opens on each, as a CAD app with Add dimensions on (quick bar, sketch panel and Preferences switch).
-- **FR-UI-053** (P1, M) Dimension value boxes appear at the dimension (SW habit: Modify box) with ✓, ✕, rebuild and spin; Esc keeps the previous value.
+- **FR-UI-053** (P1, M) Dimension value boxes appear at the dimension (common CAD habit: Modify box) with ✓, ✕, rebuild and spin; Esc keeps the previous value.
 - **FR-UI-054** (P1, M) Sketch keyboard: L line, R rectangle, C circle, A arc (tangent arc while drawing), P point, G polygon, T trim, E extend, F sketch fillet, O offset, W slot, D dimension, K add relation, Q construction toggle (letters as built in 1.85.0, plus K), Esc ends the current tool then exits selection, Ctrl+Enter exits the sketch; letters are rebindable (P2) and do not collide with viewer letters while the sketch is active (viewer measure letters move under the Evaluate tab in modelling).
 - **FR-UI-055** (P1, S) Grid and inference toggles in the heads-up bar while sketching. *Done in 1.310.0 (quick access bar: Grid, Snap to grid, Inferences).*
 
@@ -1017,14 +1017,14 @@ The modelling UI combines a CAD app's interaction model with MöbiusCAD's existi
 
 ### 13.7 Assembly and drawing UI (P4/P5)
 
-- **FR-UI-070** (P4, M) Mate panel: two selection boxes (Entities to mate), quick-mate toolbar at the cursor after the second pick, mate type groups (Standard / Advanced / Mechanical), alignment buttons, value input with flip, list of mates added in this session; the panel stays open for the next mate until ✕ (SW habit).
+- **FR-UI-070** (P4, M) Mate panel: two selection boxes (Entities to mate), quick-mate toolbar at the cursor after the second pick, mate type groups (Standard / Advanced / Mechanical), alignment buttons, value input with flip, list of mates added in this session; the panel stays open for the next mate until ✕ (common CAD habit).
 - **FR-UI-071** (P4, M) Component context bar: Open part, Edit in place, Hide, Isolate, Change transparency, Fix/Float, Replace, Mates of this component.
 - **FR-UI-072** (P5, M) Drawing UI: sheet tabs at the bottom, view palette (drag a model's standard views onto the sheet), annotation tab with dimension/annotation tools, property panel per view/annotation, snapping to view geometry and inference lines between views.
 
 ### 13.8 Preferences
 
 - **FR-UI-080** (P1, M) Preferences dialog (existing modal) gains a **Modelling** page: mouse mapping, default units/template, sketch colours legend, automatic relations on/off, auto rotate to sketch plane on/off, spin step sizes, preview quality, rebuild verification on/off, autosave interval. *Done in 1.329.0 (Display ▾ → Preferences…: Modelling, Sketch and Mouse pages; document templates are left out).*
-- **FR-UI-081** (P2, S) Keyboard shortcut editor with conflict detection; import/export as JSON; a "Classic CAD" preset (the habits marked "SW habit" in this section) and the default MöbiusCAD preset.
+- **FR-UI-081** (P2, S) Keyboard shortcut editor with conflict detection; import/export as JSON; a "Classic CAD" preset (the habits marked "common CAD habit" in this section) and the default MöbiusCAD preset.
 
 ### 13.9 Small screens and touch
 
@@ -1061,7 +1061,7 @@ An audit of a CAD app's basic, everyday behaviours against this FRS and MöbiusC
 
 **Mouse and view**
 
-- **FR-UI-100** (P1, M) **Rotation centre** (SW habit): a middle click without a drag on a vertex, edge or face sets the pivot for the following rotations: a vertex rotates about that point, an edge about the edge's line, a face about the picked point. A small marker shows the pivot; a middle click on empty space returns to rotating about the view centre. In the MöbiusCAD left-drag mapping the same pick is made with Alt+left click.
+- **FR-UI-100** (P1, M) **Rotation centre** (common CAD habit): a middle click without a drag on a vertex, edge or face sets the pivot for the following rotations: a vertex rotates about that point, an edge about the edge's line, a face about the picked point. A small marker shows the pivot; a middle click on empty space returns to rotating about the view centre. In the MöbiusCAD left-drag mapping the same pick is made with Alt+left click.
 - **FR-UI-101** (P1, M) Mouse details: double middle click = zoom to fit; Shift+middle drag zooms (up = in); Ctrl+middle drag pans; wheel zooms about the cursor. Preferences: reverse wheel direction, zoom to cursor on/off, rotation speed. The same mapping works in the sketcher, the assembly and drawings (drawings: pan and zoom only).
 - **FR-UI-102** (P1, M) Keyboard view navigation when focus is in the graphics area (or on the page with nothing focused): arrows rotate the view 15° (preference) about the screen axes, Shift+arrows 90°, Alt+←/→ roll 15°, Ctrl+arrows pan 10 % of the view; **Z** zooms out and **Shift+Z** zooms in by 20 % about the view centre. When the tree has focus the arrows keep moving in the tree and the rollback bar (FR-UI-060).
 - **FR-UI-103** (P1, M) **Zoom to selection** (heads-up bar, context menu) frames the selected entities; **Zoom to area** draws a box and frames it; **Previous view** (heads-up bar, Alt+Z; Ctrl+Shift+Z stays redo) steps back through at least the last 10 camera positions of the document. Camera moves from these commands, standard views and Normal to are animated in at most 300 ms, and instant when `prefers-reduced-motion` is set.
@@ -1086,7 +1086,7 @@ An audit of a CAD app's basic, everyday behaviours against this FRS and MöbiusC
 - **FR-UI-107** (P1, M) **Right-click while a command runs**: the context menu starts with OK, Cancel, Clear selections (of the focused box) and, over a picked item, Remove from selection; command-specific helpers follow (for fillet and chamfer: the edge helpers of 1.36.0). A right-drag still pans; the menu opens only on a release without movement.
 - **FR-UI-108** (P1, M) **Undo inside a command**: Ctrl+Z / Ctrl+Y while a panel is open undo and redo the panel's own changes (a pick, a value, an option) without leaving it; the document stack is not touched until OK.
 - **FR-UI-109** (P1, M) **Selection box flow** (completes FR-UI-041): when a panel opens, the first empty required box is focused; when a box has all it needs (e.g. one face for "From"), focus moves to the next required box by itself; a box keeps focus while it takes many items (edges for a fillet).
-- **FR-UI-110** (P1, M) **Value callouts** (SW habit) for every feature's main values (depth, angle, radius, distance, count, thickness), attached to the model next to the drag handle: clicking one opens its value box, changes go both ways with the panel, and the flip arrow in the view reverses the direction like the panel button.
+- **FR-UI-110** (P1, M) **Value callouts** (common CAD habit) for every feature's main values (depth, angle, radius, distance, count, thickness), attached to the model next to the drag handle: clicking one opens its value box, changes go both ways with the panel, and the flip arrow in the view reverses the direction like the panel button.
 - **FR-UI-111** (P1, M) **Repeat last command**: Enter with no command running and focus in the graphics area repeats the last feature command (pre-selection rules apply); the status bar shows "Enter: repeat Fillet". In a sketch, Enter with the select tool active repeats the last sketch tool and **Ctrl+Enter** or the confirmation corner exits the sketch (FR-SK-003). (1.85.0 exits the sketch on a plain Enter; this changes it.)
 - **FR-UI-112** (P1, M) Tooltips on every command button show the label, the shortcut key and a one-line description; a disabled button says why (FR-UI-012).
 - **FR-UI-113** (P2, C) Right-click on empty graphics area lists the last 5 commands ("Recent commands") above the usual items.
@@ -1094,8 +1094,8 @@ An audit of a CAD app's basic, everyday behaviours against this FRS and MöbiusC
 **Dimensions on the model and in sketches**
 
 - **FR-UI-114** (P1, M) **Modify box** (completes FR-UI-053 and FR-UI-028): the box shows the dimension's name as its title (editable, FR-SK-065), the value with units, ✓, ✕, **Rebuild** (applies and keeps the box open), **Reverse direction** for linear dimensions, an increment field with spin buttons, and the mouse wheel over the box steps the value by the increment (Shift ×10, Alt ×0.1) with a live rebuild/solve; typing `=` starts an expression with variable and dimension name completion (FR-PAR-002). Enter = ✓, Esc = ✕ keeping the old value.
-- **FR-UI-115** (P1, M) **Feature dimensions on the model** (completes FR-HIS-010): a single click on a feature in the tree, or on one of its faces with Instant3D on, shows its driving dimensions (its sketch's and the feature's own) on the model in blue; a double click on a shown dimension opens the Modify box; a change rebuilds as one undo step. Double-clicking a feature row shows its dimensions (SW habit) and Edit feature stays in the context bar, the menu and Enter on the row. (1.85.0 opens Edit feature on a double click and shows no feature dimensions on the model.)
-- **FR-SK-067** (P1, M) **Instant 2D**: in a sketch, a selected driving dimension shows a round handle at its moving end; dragging it changes the value with a ruler and snap ticks, as model handles do (FR-UI-027), and is one undo step. *Done in 1.282.0.*
+- **FR-UI-115** (P1, M) **Feature dimensions on the model** (completes FR-HIS-010): a single click on a feature in the tree, or on one of its faces with drag handles on, shows its driving dimensions (its sketch's and the feature's own) on the model in blue; a double click on a shown dimension opens the Modify box; a change rebuilds as one undo step. Double-clicking a feature row shows its dimensions (common CAD habit) and Edit feature stays in the context bar, the menu and Enter on the row. (1.85.0 opens Edit feature on a double click and shows no feature dimensions on the model.)
+- **FR-SK-067** (P1, M) **Dimension drag**: in a sketch, a selected driving dimension shows a round handle at its moving end; dragging it changes the value with a ruler and snap ticks, as model handles do (FR-UI-027), and is one undo step. *Done in 1.282.0.*
 - **FR-SK-068** (P1, M) Dimension placement feedback: while placing, the preview follows the cursor and shows the type it will be (horizontal, vertical, aligned, the angle quadrant, radius/diameter); a right-click locks the current orientation so the text can be moved freely; Esc cancels placement only. Clicking a placed dimension's arrow dots flips its arrows inside/outside. *Right-click lock done in 1.282.0 (the preview already showed the type and Esc cancels only the placement). Arrow flip done in 1.540.0: sketch dimensions draw arrowheads (outside by themselves when short), and the dot on the selected dimension or Flip arrows in the right-click menu flips them.*
 
 **Sketch interaction**
@@ -1477,32 +1477,32 @@ Each test is scripted in the smoke test where it can be (synthetic pointer and k
 
 | Key | Action | Note |
 | --- | --- | --- |
-| S | Shortcut bar at the cursor | SW habit |
+| S | Shortcut bar at the cursor | Common CAD habit |
 | Ctrl+Z / Ctrl+Y | Undo / redo | |
-| Ctrl+B / Ctrl+Q | Rebuild / force rebuild all | SW habit |
+| Ctrl+B / Ctrl+Q | Rebuild / force rebuild all | Common CAD habit |
 | Ctrl+S / Ctrl+Shift+S | Save / Save as | |
 | Ctrl+N / Ctrl+O | New / Open | |
-| Ctrl+1 … Ctrl+7 | Front, Back, Left, Right, Top, Bottom, Isometric | SW habit |
-| Ctrl+8 | Normal to selection | SW habit |
-| Space | View orientation picker | SW habit |
+| Ctrl+1 … Ctrl+7 | Front, Back, Left, Right, Top, Bottom, Isometric | Common CAD habit |
+| Ctrl+8 | Normal to selection | Common CAD habit |
+| Space | View orientation picker | Common CAD habit |
 | F | Zoom to fit | existing |
-| Shift+arrows / arrows | Rotate view 90° / by 15° (FR-UI-102) | SW habit |
-| Alt+←/→, Ctrl+arrows | Roll 15°, pan | SW habit |
-| Z / Shift+Z | Zoom out / in | SW habit |
+| Shift+arrows / arrows | Rotate view 90° / by 15° (FR-UI-102) | Common CAD habit |
+| Alt+←/→, Ctrl+arrows | Roll 15°, pan | Common CAD habit |
+| Z / Shift+Z | Zoom out / in | Common CAD habit |
 | Alt+Z | Previous view (Ctrl+Shift+Z stays redo) | MöbiusCAD |
-| Middle click, double middle click | Rotation centre, zoom to fit (FR-UI-100/101) | SW habit |
-| Tab / Shift+Tab / Ctrl+Shift+Tab | Hide / show under the cursor, show hidden see-through (FR-UI-105) | SW habit |
-| G | Magnifying glass (FR-SEL-010) | SW habit |
+| Middle click, double middle click | Rotation centre, zoom to fit (FR-UI-100/101) | Common CAD habit |
+| Tab / Shift+Tab / Ctrl+Shift+Tab | Hide / show under the cursor, show hidden see-through (FR-UI-105) | Common CAD habit |
+| G | Magnifying glass (FR-SEL-010) | Common CAD habit |
 | Shift+D | Breadcrumbs and confirmation corner to the cursor (FR-SEL-009; D is the distance tool) | MöbiusCAD |
-| Shift+C | Collapse the tree | SW habit |
-| Ctrl+C / Ctrl+V | Copy / paste a feature or sketch (FR-HIS-014) | SW habit |
-| Enter / Esc | OK / Cancel command, end chain; Enter with no command repeats the last one (FR-UI-111) | SW habit |
+| Shift+C | Collapse the tree | Common CAD habit |
+| Ctrl+C / Ctrl+V | Copy / paste a feature or sketch (FR-HIS-014) | Common CAD habit |
+| Enter / Esc | OK / Cancel command, end chain; Enter with no command repeats the last one (FR-UI-111) | Common CAD habit |
 | Ctrl+Enter | Exit sketch | |
 | L, R, C, A, P, G, T, E, F, O, W, D, K, Q | Line, rectangle, circle, arc, point, polygon, trim, extend, fillet, offset, slot, dimension, relation, construction (in a sketch) | |
 | E | Extrude (part, no sketch active) | MöbiusCAD |
 | Alt+click | Select other | |
 | F2 | Rename in tree | |
-| F5 | Selection filter | SW habit |
+| F5 | Selection filter | Common CAD habit |
 | Ctrl+K | Command search | MöbiusCAD |
 | F1, ? | Help | existing |
 | Viewer letters (D, M, R, C, L, A, N, B, I, H, U) | Measure and visibility tools | existing; active when no sketch tool is |
@@ -1671,7 +1671,7 @@ Every requirement of phases P1–P5 was compared with the code: the feature sche
 | FR-FT-010 | Extrude/revolve from **selected regions** of a sketch | 1.421.0: Selected Contours (regions of crossing or branching curves, picked in the view; `src/sketch/regions.ts`, kernel `contourFaces`); 1.428.0: hover pre-highlight, Planar Surface; 1.463.0: cut regions in the cut preview colour | Done |
 | FR-FT-011 | Extrude **Direction 2** with any end condition (a CAD app offers all but mid plane) | 1.456.0: `end2` Blind / Through all / Up to next / Up to vertex / Up to face / Offset from surface / Up to body with any Direction 1 but Mid plane; its own drag arrow when blind | Done |
 | FR-FT-014 | Extrude **draft per direction** | 1.460.0: `draft2` (Direction 2 blind) with its own angle and outward; each direction tapers from the sketch plane, Direction 2 side faces `fid:side2:<ent>`; older two-way drafts keep their shape | Done |
-| FR-FT-007 | Feature scope for cuts and bosses in multibody parts | 1.505.0: extrude and revolve (cut, or boss with Merge result): All bodies or the bodies picked in the view; 1.506.0: sweep, loft and Hole Wizard too | Done |
+| FR-FT-007 | Feature scope for cuts and bosses in multibody parts | 1.505.0: extrude and revolve (cut, or boss with Merge result): All bodies or the bodies picked in the view; 1.506.0: sweep, loft and Hole command too | Done |
 | FR-FT-012 | Extrude end condition **Up to body** | 1.100.0: Up to body | Done |
 | FR-FT-033 | Setback fillets (P3, S) | Yes | Built in 1.134.0: setback vertices with a distance each; fillets cut square to the edges, corner filled with a G1 patch |
 | FR-FT-041 | Vertex chamfer (three distances) and offset-face chamfer | 1.100.0: offset-face and vertex chamfers | Done |
@@ -1693,7 +1693,7 @@ Every requirement of phases P1–P5 was compared with the code: the feature sche
 | FR-FT-082 | Loft start/end constraints, connectors, guide curves | Built: ruled, close, centreline, start/end normal, guide curves (1.119.0) and connectors (1.131.0) | Built |
 | FRS 2.3 | Boundary Boss/Cut: Direction 1 profiles, Direction 2 curves | 1.557.0: `LoftFeature.boundary`, each cell between two curves filled by a Coons patch | Done |
 | FR-BODY-007 | Intersect (S) and Indent (P5) | 1.88.0: Intersect; 1.108.0: Indent | Done |
-| FR-FT-102 | Feature recognition on imported bodies (P5, C) | 1.116.0: Recognize Holes on imported bodies. 1.390.0: Recognize Fillets (fillets on straight and round edges, corner patches, equal-distance chamfers on straight edges; layered fillets in rounds). 1.398.0: chamfers on round edges (cones) and two-distance chamfers. 1.402.0: Recognize Extrudes (prismatic pockets, through cuts and bosses on a flat face become sketch + extrude). 1.406.0: nested pockets and bosses, in rounds. 1.408.0: blind cuts open to the side (steps, slots across a face, notches). 1.411.0: notches, cut corners and half-round cut-outs right through at an edge (through cuts; of two readings the larger sketch face wins). 1.414.0: the base of a prismatic imported body (sketch + extrude as a new body, the import deleted, finds put on it). 1.415.0: the base of a body of revolution (half section sketch with a centreline + revolve as a new body; axis in or parallel to a standard plane). 1.465.0: Recognize Features runs them all in one go (blends, holes, extrudes and the base, each on the body with the earlier finds off) and gives the tree in modelling order: base, extrudes, holes, fillets/chamfers, faces found again by place, no Delete Face when the base is found. Other bases (lofted, swept) are not recognised | Partly 1.467.0: recognised sketches come back fully defined (relations and dimensions). 1.472.0: edge lengths first (width and height), as FeatureWorks dimensions them. 1.474.0: counterbored and countersunk holes come back as Hole Wizard holes of their kind. 1.477.0: cross holes through shafts come back as Through All cuts. 1.484.0: blind cross holes come back as a tangent reference plane + Hole (Hole Wizard Reverse direction, `HoleFeature.flip`); keyways in shafts come back as a tangent plane + sketch + blind cut; 1.485.0: also keyways running out through the shaft end. 1.486.0: cross holes tilted in a standard plane come back on a Plane at an angle about the std axis. 1.488.0: compound-angle cross holes (plane about Z, axis, plane about the axis) and turned bases with a skew axis (plane about Z + offset plane). 1.489.0: variable radius fillets (B-spline blend face, radius at each end = chord / (2·sin(φ/2))). 1.493.0: swept bases of bent round rods and tubes (path of lines and arcs in one plane + profile on the end face + Sweep). 1.496.0: bent bars of any line/arc profile the same way. 1.498.0: lofted bases (two flat ends, every other face reaching from one to the other) as two end sketches + a new-body Loft. 1.499.0: coil springs (helical sweep paths, axis along a standard axis) as circle sketch + Helix + circular Sweep. 1.500.0: springs on skew axes (reference planes square to the axis, as for cross holes at an angle). 1.546.0: round rods and tubes along any 3D curve (3D sketch spline through the centreline + circular Sweep, volume to 1e-3). Left: non-round profiles along free 3D curves. |
+| FR-FT-102 | Feature recognition on imported bodies (P5, C) | 1.116.0: Recognize Holes on imported bodies. 1.390.0: Recognize Fillets (fillets on straight and round edges, corner patches, equal-distance chamfers on straight edges; layered fillets in rounds). 1.398.0: chamfers on round edges (cones) and two-distance chamfers. 1.402.0: Recognize Extrudes (prismatic pockets, through cuts and bosses on a flat face become sketch + extrude). 1.406.0: nested pockets and bosses, in rounds. 1.408.0: blind cuts open to the side (steps, slots across a face, notches). 1.411.0: notches, cut corners and half-round cut-outs right through at an edge (through cuts; of two readings the larger sketch face wins). 1.414.0: the base of a prismatic imported body (sketch + extrude as a new body, the import deleted, finds put on it). 1.415.0: the base of a body of revolution (half section sketch with a centreline + revolve as a new body; axis in or parallel to a standard plane). 1.465.0: Recognize Features runs them all in one go (blends, holes, extrudes and the base, each on the body with the earlier finds off) and gives the tree in modelling order: base, extrudes, holes, fillets/chamfers, faces found again by place, no Delete Face when the base is found. Other bases (lofted, swept) are not recognised | Partly 1.467.0: recognised sketches come back fully defined (relations and dimensions). 1.472.0: edge lengths first (width and height), as other CAD apps' feature recognition dimensions them. 1.474.0: counterbored and countersunk holes come back as Hole features of their kind. 1.477.0: cross holes through shafts come back as Through All cuts. 1.484.0: blind cross holes come back as a tangent reference plane + Hole (Hole command Reverse direction, `HoleFeature.flip`); keyways in shafts come back as a tangent plane + sketch + blind cut; 1.485.0: also keyways running out through the shaft end. 1.486.0: cross holes tilted in a standard plane come back on a Plane at an angle about the std axis. 1.488.0: compound-angle cross holes (plane about Z, axis, plane about the axis) and turned bases with a skew axis (plane about Z + offset plane). 1.489.0: variable radius fillets (B-spline blend face, radius at each end = chord / (2·sin(φ/2))). 1.493.0: swept bases of bent round rods and tubes (path of lines and arcs in one plane + profile on the end face + Sweep). 1.496.0: bent bars of any line/arc profile the same way. 1.498.0: lofted bases (two flat ends, every other face reaching from one to the other) as two end sketches + a new-body Loft. 1.499.0: coil springs (helical sweep paths, axis along a standard axis) as circle sketch + Helix + circular Sweep. 1.500.0: springs on skew axes (reference planes square to the axis, as for cross holes at an angle). 1.546.0: round rods and tubes along any 3D curve (3D sketch spline through the centreline + circular Sweep, volume to 1e-3). Left: non-round profiles along free 3D curves. |
 | FR-FT-131 | Check and heal as a feature with a before/after report (S) | Built in 1.126.0 (Check-Heal feature; Insert body also heals) | Built |
 
 **Assemblies (section 10)**

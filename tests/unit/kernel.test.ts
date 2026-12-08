@@ -393,7 +393,7 @@ test("shell, mirror, linear and circular patterns (FR-FT-060, 070-072, 075)", as
   close(r.props!.volume, 900 * Math.PI * 10 - 6 * 9 * Math.PI * 10, 1e-6);
 });
 
-test("hole wizard: simple, counterbore, countersink, tapped; patterned (FR-FT-050..052)", async () => {
+test("hole command: simple, counterbore, countersink, tapped; patterned (FR-FT-050..052)", async () => {
   const m = new Modeller(await occ());
   const s1 = rect("s1", 0, 0, 100, 60);
   const ex: Feature = { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } };

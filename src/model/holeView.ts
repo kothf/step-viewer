@@ -1,4 +1,4 @@
-// Hole Wizard panel pictures (FR-FT-051 UX): the callout a hole gets on drawings and a half-section diagram of
+// Hole command panel pictures (FR-FT-051 UX): the callout a hole gets on drawings and a half-section diagram of
 // the hole in a plate. Pure: no DOM and no kernel, so the drawing callout and the panel share one wording.
 
 import { headKind, holeExits, threadThrough, type HoleFeature, type HoleSink } from "./types";
