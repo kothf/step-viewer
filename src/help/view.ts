@@ -132,28 +132,9 @@ export class HelpView {
   }
 
   private bind() {
-    const { nav, main, search, backBtn, navBtn, zoom } = this.els;
-    this.host.addEventListener("click", e => {
-      const el = e.target as HTMLElement;
-      const a = el.closest<HTMLElement>("[data-topic]");
-      if (a) {
-        e.preventDefault();
-        const words = a.closest("#help-found") ? this.q.toLowerCase().split(/\s+/).filter(Boolean) : [];
-        if (words.length) { this.q = ""; search.value = ""; this.els.count.textContent = ""; }
-        this.go(a.dataset.topic!, words);
-        if (a.closest(".hp-nav") && matchMedia("(max-width: 720px)").matches) this.toggleNav(false);
-        return;
-      }
-      const gh = el.closest<HTMLElement>(".hp-gh");
-      if (gh) { const open = gh.getAttribute("aria-expanded") !== "true"; gh.setAttribute("aria-expanded", String(open)); gh.nextElementSibling!.toggleAttribute("hidden", !open); return; }
-      const tr = el.closest<HTMLButtonElement>("[data-try]");
-      if (tr) { this.tryIt(tr); return; }
-      const z = el.closest<HTMLElement>(".hf-zoom");
-      if (z) { this.zoomIn(z.querySelector("img")!); return; }
-      const p = el.closest<HTMLButtonElement>(".hf-play");
-      if (p) { this.play(p.closest(".hf")!, !/\.anim\.webp/.test(p.closest(".hf")!.querySelector("img")!.src), true); return; }
-      if (el.closest(".hp-zoomx") || el === zoom) { this.zoomOut(); return; }
-    });
+    const { nav, main, search, backBtn, navBtn } = this.els;
+    // render() runs on every open; the host stays, so its own listeners are added once and read the current elements
+    if (!this.hostBound) { this.hostBound = true; this.bindHost(); }
     backBtn.addEventListener("click", () => this.goBack());
     navBtn.addEventListener("click", () => this.toggleNav(navBtn.getAttribute("aria-expanded") !== "true"));
     search.addEventListener("input", () => { this.q = search.value; if (this.q.trim()) this.showSearch(); else this.show(this.cur, false); });
@@ -171,11 +152,6 @@ export class HelpView {
       const all = [...main.querySelectorAll<HTMLElement>("#help-found [data-topic]")], i = all.indexOf(a) + (e.key === "ArrowDown" ? 1 : -1);
       if (i < 0) search.focus(); else all[Math.min(i, all.length - 1)].focus();
     });
-    // Esc closes the picture first, Alt+← goes back; the dialog itself closes on the next Esc
-    this.host.addEventListener("keydown", e => {
-      if (e.key === "Escape" && !zoom.hidden) { e.preventDefault(); e.stopPropagation(); this.zoomOut(); }
-      else if (e.key === "ArrowLeft" && e.altKey) { e.preventDefault(); this.goBack(); }
-    }, true);
     nav.addEventListener("keydown", e => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       const items = [...nav.querySelectorAll<HTMLElement>(".hp-gh, a")].filter(x => x.offsetParent);
@@ -184,6 +160,36 @@ export class HelpView {
       e.preventDefault();
       items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))].focus();
     });
+  }
+
+  private hostBound = false;
+  private bindHost() {
+    this.host.addEventListener("click", e => {
+      const el = e.target as HTMLElement;
+      const a = el.closest<HTMLElement>("[data-topic]");
+      if (a) {
+        e.preventDefault();
+        const words = a.closest("#help-found") ? this.q.toLowerCase().split(/\s+/).filter(Boolean) : [];
+        if (words.length) { this.q = ""; this.els.search.value = ""; this.els.count.textContent = ""; }
+        this.go(a.dataset.topic!, words);
+        if (a.closest(".hp-nav") && matchMedia("(max-width: 720px)").matches) this.toggleNav(false);
+        return;
+      }
+      const gh = el.closest<HTMLElement>(".hp-gh");
+      if (gh) { const open = gh.getAttribute("aria-expanded") !== "true"; gh.setAttribute("aria-expanded", String(open)); gh.nextElementSibling!.toggleAttribute("hidden", !open); return; }
+      const tr = el.closest<HTMLButtonElement>("[data-try]");
+      if (tr) { this.tryIt(tr); return; }
+      const z = el.closest<HTMLElement>(".hf-zoom");
+      if (z) { this.zoomIn(z.querySelector("img")!); return; }
+      const p = el.closest<HTMLButtonElement>(".hf-play");
+      if (p) { this.play(p.closest(".hf")!, !/\.anim\.webp/.test(p.closest(".hf")!.querySelector("img")!.src), true); return; }
+      if (el.closest(".hp-zoomx") || el === this.els.zoom) { this.zoomOut(); return; }
+    });
+    // Esc closes the picture first, Alt+← goes back; the dialog itself closes on the next Esc
+    this.host.addEventListener("keydown", e => {
+      if (e.key === "Escape" && !this.els.zoom.hidden) { e.preventDefault(); e.stopPropagation(); this.zoomOut(); }
+      else if (e.key === "ArrowLeft" && e.altKey) { e.preventDefault(); this.goBack(); }
+    }, true);
   }
 
   private toggleNav(on: boolean) {

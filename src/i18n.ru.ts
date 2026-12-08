@@ -4417,6 +4417,9 @@ export const RU: Record<string, string> = {
   "No command matches.": "Нет такой команды.",
   "Finish the current command first.": "Сначала завершите текущую команду.",
   "Start a part first: File ▸ New part": "Сначала начните деталь: Файл ▸ Новая деталь",
+  "Start an assembly first: File ▸ New assembly": "Сначала начните сборку: Файл ▸ Новая сборка",
+  "Insert at least two components first": "Сначала вставьте хотя бы два компонента",
+  "Insert a component first": "Сначала вставьте компонент",
   "Export STEP": "Экспорт STEP",
   // Check sketch for feature (FR-SK-073)
   "Check sketch for feature": "Проверка эскиза для элемента",

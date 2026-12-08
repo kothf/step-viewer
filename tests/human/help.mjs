@@ -3,7 +3,8 @@
 // Esc in the box clears it; HL-4 Back; HL-5 a picture and a moving demo load and play/pause; HL-6 zoom;
 // HL-7 Try it opens Settings at its page; HL-8 F1 with a model open opens Moving the view, again = where it was left;
 // HL-9 Russian; HL-10 axe on the window; HL-11 narrow window: topics behind the ☰ button;
-// HL-13 a command page has its demo; its Try it with nothing open starts a part and opens the command.
+// HL-13 a command page has its demo; its Try it with nothing open starts a part and opens the command;
+// HL-14 assembly Try it: says to start an assembly over a part, to insert components first, and opens the Toolbox.
 import { open, snap, check, finish, openFiles, idle } from "./lib.mjs";
 import { axeOf, stutterOf } from "./appuxlib.mjs";
 import { resolve } from "node:path";
@@ -103,6 +104,28 @@ await pg.waitForTimeout(800);
 const m13 = await pg.evaluate(() => ({ help: document.querySelector("#help").open, part: window.__sv.modeller.active, mode: window.__sv.model.mode().kind }));
 check("HL-13", why.there && why.off !== "true" && why.figs > 0 && !m13.help && m13.part && m13.mode !== "none", "Extrude's page has its demo and Try it; Try it with nothing open closes Help, starts a part and opens Extrude", { why, m13 }, await snap(pg, "trycmd"));
 await pg.keyboard.press("Escape");
+await pg.keyboard.press("Escape");
+await pg.waitForTimeout(300);
+
+// HL-14: assembly pages' Try it buttons follow what is open.
+const tryState = a => pg.evaluate(a => { const b = document.querySelector(`#help .hp-try[data-try="${a}"]`); return b ? { off: b.getAttribute("aria-disabled") === "true", why: b.title, figs: document.querySelectorAll("#help .hf").length } : null; }, a);
+await pg.keyboard.press("F1"); await ready();
+await topic("mates");
+const t0 = await tryState("asm:mate");
+await pg.keyboard.press("Escape");
+await pg.click("#file-btn"); await pg.click('#file-menu [data-f="new-asm"]');
+await pg.waitForFunction(() => document.querySelector("#app").classList.contains("asm"));
+await pg.waitForTimeout(600);
+await pg.click("#help-btn"); await ready();
+await topic("mates");
+const t1 = await tryState("asm:mate");
+await topic("toolbox");
+const t2 = await tryState("asm:fastener");
+await pg.click('#help .hp-try[data-try="asm:fastener"]');
+await pg.waitForTimeout(800);
+const tb = await pg.evaluate(() => ({ help: document.querySelector("#help").open, cats: document.querySelectorAll("#asm-pm [data-cat]").length }));
+check("HL-14", t0?.off && /assembly/i.test(t0.why) && t1?.off && /two components/.test(t1.why) && t1.figs > 0 && t2 && !t2.off && t2.figs > 1 && !tb.help && tb.cats > 5,
+  "over a part, Mate's Try it says to start an assembly; in an empty assembly, to insert two components; Toolbox's Try it opens the Toolbox", { t0, t1, t2, tb }, await snap(pg, "tryasm"));
 await pg.keyboard.press("Escape");
 await pg.waitForTimeout(300);
 

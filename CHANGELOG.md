@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.883.0] - 2026-12-08
+
+### Added
+
+- Help: the assembly pages show pictures and a short demo (the assembly window, a concentric mate made in three clicks, an exploded view, a motion study, the Toolbox and its fans), and their Try it buttons start the assembly command itself: Insert component, Mate, Explode, Interference, Motion study and Toolbox. Over a part, or in an assembly with too few components, the button says what to do first.
+- Help: the Toolbox page now describes the fans (20 to 200 mm axial fans and 51 mm blowers with published ratings) and how a fan on a hole becomes the fan of a flow study.
+
+### Fixed
+
+- Help: from the second time the window was opened, every click in it counted twice. Try it could open a panel and close it again at once (the Toolbox stayed shut), and a group of topics in the tree could not be opened by a click.
+- Help in Russian: on several modelling pages some points were shown under the wrong topic (the sheet metal and weldments points sat under other pages) and two points had no Russian text.
+
 ## [1.882.0] - 2026-12-08
 
 ### Added
@@ -6119,7 +6131,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.882.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.883.0...HEAD
+[1.883.0]: https://github.com/kothf/step-viewer/compare/v1.882.0...v1.883.0
 [1.882.0]: https://github.com/kothf/step-viewer/compare/v1.881.0...v1.882.0
 [1.881.0]: https://github.com/kothf/step-viewer/compare/v1.880.0...v1.881.0
 [1.880.0]: https://github.com/kothf/step-viewer/compare/v1.879.0...v1.880.0
