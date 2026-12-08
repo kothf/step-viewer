@@ -829,6 +829,33 @@ export interface Sketch3dFeature {
   hidden?: boolean;
 }
 
+/** One end of a route: where it starts or ends, and the way out of the part there (unit vector), in the route part's coordinates (= the assembly's). */
+export interface RouteEnd {
+  at: V3; dir: V3;
+  /** The assembly component and mate reference key (a round face, a circle edge or a vertex) the end follows. */
+  comp?: string; ref?: string;
+  /** The reference is gone: the end stays where it was (E-RTE-LOST). */
+  lost?: boolean;
+  /** The end in the coordinates of component `comp` when it was picked: it follows that component (FR-RTE-007). */
+  local?: { at: V3; dir: V3 };
+}
+/**
+ * Route (FRS-mechanisms RT1): a pipe or tube along a 3D sketch path. The path's corners carry sketch fillets with the
+ * route's bend radius; the body is the hollow section swept along it, one body when bent, straight pieces and elbows
+ * as bodies of their own with elbows.
+ */
+export interface RouteFeature {
+  id: string; type: "route"; name: string; suppressed?: boolean;
+  kind: "pipe" | "tube";
+  /** The route part's 3D sketch. */
+  path: string;
+  /** Outer diameter and wall in mm; `dn` = the size table's row when picked from it. */
+  size: { od: number; wall: number; dn?: string };
+  /** Elbows of the size's standard radius, or bent with `r` mm (absent: `factor` × outer diameter). */
+  bend: { mode: "elbow" | "bent"; r?: number; factor?: number };
+  ends: [RouteEnd, RouteEnd];
+}
+
 /** Swept surface (FR-FT-100): a sketch's chain of curves, open or closed, moved along a path into an open surface. */
 export interface SweepSurfFeature {
   id: string; type: "sweepsurf"; name: string; suppressed?: boolean;
@@ -1197,7 +1224,7 @@ export interface FeatureNote {
 }
 export type Feature = (SheetFeature | SketchFeature | ExtrudeFeature | RevolveFeature | FilletFeature | ChamferFeature | PlaneFeature | AxisFeature | PointFeature | CsysFeature
   | ShellFeature | DraftFeature | MirrorFeature | LinearPatternFeature | CircularPatternFeature | SketchPatternFeature | HoleFeature | ThreadFeature
-  | HelixFeature | SweepFeature | LoftFeature | RibFeature | SplitFeature | CurveFeature | SweepSurfFeature | Sketch3dFeature
+  | HelixFeature | SweepFeature | RouteFeature | LoftFeature | RibFeature | SplitFeature | CurveFeature | SweepSurfFeature | Sketch3dFeature
   | CombineFeature | IndentFeature | SplitBodyFeature | DeleteBodyFeature | MoveBodyFeature | ImportFeature | HealFeature | ScaleFeature | DeleteFaceFeature | MoveFaceFeature | DomeFeature | WrapFeature | FlexFeature
   | PlaneSurfFeature | ExtrudeSurfFeature | OffsetSurfFeature | KnitFeature | ThickenFeature | ReplaceFaceFeature | RevolveSurfFeature | LoftSurfFeature | TrimSurfFeature | FillSurfFeature | ExtendSurfFeature | UntrimSurfFeature | IntersectFeature
   | WeldFeature) & FeatureNote;

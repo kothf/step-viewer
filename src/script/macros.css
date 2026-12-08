@@ -65,3 +65,13 @@ dialog.plg { width: min(560px, calc(100vw - 32px)); }
 #plg-params .modal-head { align-items: center; }
 .plg-undo { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .plg-undo.bad { color: var(--danger); }
+/* Completion (FR-SC-091): fixed over the dialog, so the editor's rounded box does not clip it. */
+.mac-comp { position: fixed; z-index: 10; margin: 0; padding: 2px 0; list-style: none; max-height: 220px; min-width: 260px; max-width: min(560px, 90vw); overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgb(0 0 0 / 25%); font-family: var(--mono); font-size: 13px; line-height: 20px; }
+.mac-comp li { padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.mac-comp li span { color: var(--muted); }
+.mac-comp li[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-text); outline: 1px solid var(--accent); outline-offset: -1px; }
+.mac-comp li[aria-selected="true"] span { color: inherit; }
+.mac-help { min-height: 2.6em; }
+.mac-sig code { font-family: var(--mono); color: var(--text); }
+.mac-sig b { color: var(--accent-text); }
+.mac-helplink { color: var(--accent); }

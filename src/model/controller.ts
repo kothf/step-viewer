@@ -95,7 +95,7 @@ import { showSheetProps } from "../sheetmetal/propsUi";
 import { bindSmPanel, smCheck, smDraft, smPanel, SM_BASES, SM_ICONS, SM_TOOLS, SM_TREE_ICONS } from "../sheetmetal/ui";
 import { isSheet, isSheetBase, type SmBaseFeature, type SmHemFeature, type SmFlangeFeature, type SmFormFeature, type SmUnfoldFeature, type SmReliefFeature, type SmGussetFeature, type SmConvertFeature, type SmInsertFeature, type SmTabSlotFeature } from "../sheetmetal/types";
 import { apply as smApply, applyDir as smApplyDir, bendOfFace, flatPatternDoc, type SheetState, reliefCorners, crossBreakLines, flatBendLines, flatFormLines, flatPointOn, panelOfFace, placedState, unfoldBendLines } from "../sheetmetal/sheet";
-import { flatDxf } from "../sheetmetal/flat";
+import { flatDrawing, flatDxf } from "../sheetmetal/flat";
 import { modelItems, type ModelItem } from "../drawing/items";
 import { ModifyBox } from "../modifyBox";
 import { checkSketch, SKETCH_USES, type CheckResult, type SketchUse } from "../sketch/check";
@@ -267,7 +267,7 @@ function applyHoleSize(f: HoleFeature) {
 
 const DEFAULT_COLOR: V3 = [0.72, 0.75, 0.8];
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
-const ICONS: Record<string, string> = { sketch3d: "⟁", curve: "〰", sweepsurf: "⤼", helix: "∿", sweep: "⤳", loft: "⏢", rib: "⊿", split: "⊘", import: "⇩", combine: "⊕", indent: "⊔", intersect: "⧇", untrimsurf: "⬚", bsplit: "◨", delbody: "⊖", movebody: "⇲", moveface: "⇧", dome: "◓", wrap: "◍", delface: "⌫", planesurf: "▢", extsurf: "⊓", offsurf: "⫽", knit: "⧉", thicken: "▤", replaceface: "⇄", revsurf: "◠", loftsurf: "⏥", trimsurf: "✂", fillsurf: "◈", extendsurf: "⇱", scale: "⤢", flex: "⌒", thread: "≋", hole: "◎", sketch: "✎", extrude: "▰", cut: "▱", revolve: "↻", fillet: "◜", chamfer: "◺", plane: "▭", axis: "⟋", point: "✳", csys: "⊹", shell: "◫", draft: "◿", mirror: "⧎", lpattern: "⋯", cpattern: "✲", spattern: "⁘", part: "◆", material: "▦", heal: "✚", member: "⌗", trimext: "⇥", endcap: "▮", gusset: "◣", weldbead: "◢", ...SM_TREE_ICONS };
+const ICONS: Record<string, string> = { route: "⌇", sketch3d: "⟁", curve: "〰", sweepsurf: "⤼", helix: "∿", sweep: "⤳", loft: "⏢", rib: "⊿", split: "⊘", import: "⇩", combine: "⊕", indent: "⊔", intersect: "⧇", untrimsurf: "⬚", bsplit: "◨", delbody: "⊖", movebody: "⇲", moveface: "⇧", dome: "◓", wrap: "◍", delface: "⌫", planesurf: "▢", extsurf: "⊓", offsurf: "⫽", knit: "⧉", thicken: "▤", replaceface: "⇄", revsurf: "◠", loftsurf: "⏥", trimsurf: "✂", fillsurf: "◈", extendsurf: "⇱", scale: "⤢", flex: "⌒", thread: "≋", hole: "◎", sketch: "✎", extrude: "▰", cut: "▱", revolve: "↻", fillet: "◜", chamfer: "◺", plane: "▭", axis: "⟋", point: "✳", csys: "⊹", shell: "◫", draft: "◿", mirror: "⧎", lpattern: "⋯", cpattern: "✲", spattern: "⁘", part: "◆", material: "▦", heal: "✚", member: "⌗", trimext: "⇥", endcap: "▮", gusset: "◣", weldbead: "◢", ...SM_TREE_ICONS };
 const BASES = [...SM_BASES, "Revolve cut", "Sketch", "Extrude", "Cut", "Revolve", "Fillet", "Chamfer", "Plane", "Axis", "Point", "Coordinate system", "Shell", "Draft", "Mirror", "LPattern", "CirPattern", "Hole", "Thread", "Cut-Sweep", "Cut-Loft", "Helix", "Sweep", "Loft", "Rib", "Split Line", "Combine", "Split", "Body-Delete/Keep", "Body-Move/Copy", "Imported", "Scale", "DeleteFace", "MoveFace", "Surface-Plane", "Surface-Extrude", "Surface-Offset", "Surface-Knit", "Thicken", "ReplaceFace", "Surface-Revolve", "Surface-Loft", "Surface-Trim", "Structural Member", "Trim/Extend", "End cap", "Gusset", "Fillet Bead", "SketchPattern", "TablePattern", "CurvePattern"];
 
 const d3v = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -1940,6 +1940,7 @@ export class ModelController {
     if (!f) return;
     if (this.isFrozen(id)) { this.frozenToast(); return; }
     if (f.type === "sketch") { void this.editSketch(id); return; }
+    if (f.type === "route") { toast(t("A route's size and bends are set in its assembly: right-click the route there and choose Edit route. To move its corners, edit the Path1 sketch here.")); return; }
     this.exitMode(false);
     const draft = structuredClone(f);
     if (draft.type === "sketch3d") this.sk3 = { id: draft.id, tool: null, plane: "XY", anchor: null, spline: null, sel: [] };
@@ -3976,9 +3977,18 @@ export class ModelController {
   }
 
   /** The flat pattern with its bend lines as DXF (R12, mm). */
-  private async exportFlatDxf() {
+  private async exportFlatDxf(kind: "dxf" | "dwg" = "dxf") {
     const st = await this.flatSheet();
     if (!st) { toast(t("Make a base flange first."), true); return; }
+    if (kind === "dwg") {
+      try {
+        const { entitiesDwg } = await import("../drawing/dwg");
+        const d = flatDrawing(st);
+        downloadBlob(new Blob([entitiesDwg(d.entities, d.min, d.max) as BlobPart], { type: "application/acad" }), `${this.doc.name}-flat.dwg`);
+        toast(t("Flat pattern saved as DWG."));
+      } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
+      return;
+    }
     downloadBlob(new Blob([flatDxf(st, this.doc.name)], { type: "image/vnd.dxf" }), `${this.doc.name}-flat.dxf`);
     toast(t("Flat pattern saved as DXF."));
   }
@@ -7843,6 +7853,7 @@ export class ModelController {
       case "smbase": case "smloft": case "smflange": case "smhem": case "smbend": case "smjog": case "smcorner": case "smclosed": case "smrelief": case "smgusset": case "smcross": case "smvent": case "smcut": case "smconvert": case "sminsert": case "smform": case "smunfold": case "smfold": case "smmiter": case "smswept": case "smtabslot": case "smrip": this.startFeature(c); break;
       case "smflat": if (m.kind === "sketch") this.ok(); this.toggleFlat(); break;
       case "smdxf": if (m.kind === "sketch") this.ok(); void this.exportFlatDxf(); break;
+      case "smdwg": if (m.kind === "sketch") this.ok(); void this.exportFlatDxf("dwg"); break;
       case "smprops": if (m.kind === "sketch") this.ok(); void this.sheetProps(); break;
       case "recognize": if (m.kind === "sketch") this.ok(); void this.recognizeHoles(); break;
       case "recblend": if (m.kind === "sketch") this.ok(); void this.recognizeBlends(); break;
@@ -9466,7 +9477,7 @@ export class ModelController {
         }, k === "end" || k === "op" || k === "sketch" || k === "modelled" || k === "axes" || (k === "cut" && f.type === "indent"));
       });
     });
-    if (isSheet(f)) bindSmPanel(pm, f, upd, () => void this.exportFlatDxf(), msg => toast(msg, true), UNITS[units.current].f, this.last?.sheet?.T ?? 1);
+    if (isSheet(f)) bindSmPanel(pm, f, upd, kind => void this.exportFlatDxf(kind), msg => toast(msg, true), UNITS[units.current].f, this.last?.sheet?.T ?? 1);
     pm.querySelectorAll<HTMLInputElement>("input[data-er2]").forEach(inp => {
       const apply = () => {
         if (f.type !== "fillet") return;
@@ -11493,7 +11504,7 @@ function setAxisValue(f: { axis: string; axisRef?: LineRef }, v: string) {
 /** The sweep flyout's commands (FRS 9.9). */
 /** Flyout buttons of the Features tab (FR-UI-011): related commands share one button that shows the last one used. */
 /** Commands Ctrl+K leaves out while a sketch is open (the rest exit the sketch and start on it). */
-const FROM_SKETCH_SKIP = new Set(["sketch", "import", "save", "step", "filter", "undo", "redo", "smflat", "smdxf", "smprops"]);
+const FROM_SKETCH_SKIP = new Set(["sketch", "import", "save", "step", "filter", "undo", "redo", "smflat", "smdxf", "smdwg", "smprops"]);
 
 const CM_FLY: Record<string, string[]> = {
   sweep: ["sweep", "loft", "boundary"],
