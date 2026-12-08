@@ -22,7 +22,11 @@ export const ERROR_MS = 12000;
 const MAX_TOASTS = 4;
 
 /** Shows a non-blocking notification in the bottom-right stack. */
-export function toast(msg: string, kind: ToastKind | boolean = "info") {
+/** How long a message with an action (Undo) stays: long enough to read it and reach the button. */
+export const ACTION_MS = 10000;
+export interface ToastAction { label: string; run: () => void }
+
+export function toast(msg: string, kind: ToastKind | boolean = "info", action?: ToastAction) {
   const k: ToastKind = kind === true ? "error" : kind === false ? "info" : kind;
   const host = $("#toasts");
   if (!host) return;
@@ -33,14 +37,18 @@ export function toast(msg: string, kind: ToastKind | boolean = "info") {
   el.dataset.kind = k;
   el.dataset.msg = msg;
   el.setAttribute("role", k === "error" || k === "warn" ? "alert" : "status");
-  el.innerHTML = `<span class="msg">${esc(msg)}</span><button class="x" aria-label="Dismiss notification" title="Dismiss">✕</button>`;
+  el.innerHTML = `<span class="msg">${esc(msg)}</span>${action ? `<button class="toast-act">${esc(action.label)}</button>` : ""}<button class="x" aria-label="Dismiss notification" title="Dismiss">✕</button>`;
   el.querySelector(".x")!.addEventListener("click", () => el.remove());
+  if (action) el.querySelector(".toast-act")!.addEventListener("click", () => { el.remove(); action.run(); });
+  // Not while it holds the focus either (someone tabbing to Undo).
+  el.addEventListener("focusin", () => { hover = true; });
+  el.addEventListener("focusout", () => { hover = false; if (due) el.remove(); });
   host.appendChild(el);
   // Each toast goes by itself, but not while the pointer is on it.
   let hover = false, due = false;
   el.addEventListener("pointerenter", () => { hover = true; });
   el.addEventListener("pointerleave", () => { hover = false; if (due) el.remove(); });
-  window.setTimeout(() => { due = true; if (!hover) el.remove(); }, k === "info" || k === "success" ? TOAST_MS : k === "warn" ? WARN_MS : ERROR_MS);
+  window.setTimeout(() => { due = true; if (!hover) el.remove(); }, action ? Math.max(ACTION_MS, k === "error" ? ERROR_MS : 0) : k === "info" || k === "success" ? TOAST_MS : k === "warn" ? WARN_MS : ERROR_MS);
   const all = host.querySelectorAll(".toast");
   for (let i = 0; i < all.length - MAX_TOASTS; i++) all[i].remove();
 }

@@ -26,7 +26,7 @@ interface Filters { kind: string; state: string; by: string; content: boolean }
 const COLS: { k: Col; l: string; w: string; num?: boolean }[] = [
   { k: "name", l: "Name", w: "minmax(200px, 2.6fr)" },
   { k: "type", l: "Type", w: "78px" },
-  { k: "by", l: "Checked out by", w: "minmax(104px, 1fr)" },
+  { k: "by", l: "Checked out by", w: "minmax(124px, 1fr)" },
   { k: "ver", l: "Version", w: "72px", num: true },
   { k: "state", l: "State", w: "minmax(104px, 1fr)" },
   { k: "rev", l: "Revision", w: "72px" },
@@ -36,6 +36,9 @@ const COLS: { k: Col; l: string; w: string; num?: boolean }[] = [
   { k: "size", l: "Size", w: "72px", num: true },
   { k: "folder", l: "Folder", w: "minmax(100px, 1fr)" },
 ];
+/** Columns that go first when the list is narrower than the columns' smallest widths (name, version and state stay). */
+const DROP: Col[] = ["size", "desc", "pn", "rev", "date", "type", "folder", "by"];
+const leastOf = (cols: { w: string }[]) => cols.reduce((sum, c) => sum + Number(/(\d+)px/.exec(c.w)?.[1] ?? 80), 0);
 const TABS: [DetTab, string][] = [["card", "Data card"], ["versions", "Versions"], ["contains", "Contains"], ["used", "Where used"], ["bom", "Bill of materials"]];
 const MIME = "application/x-mcad-vault";
 const MINE = "@mine";
@@ -115,6 +118,16 @@ export class VaultExplorer {
     el.hidden = true;
     el.setAttribute("aria-label", t("Vault explorer"));
     this.el = el;
+    // The list keeps the columns that fit (E2): a new width that changes them draws the list again.
+    this.fitWatch = new ResizeObserver(() => {
+      const w = this.el.querySelector<HTMLElement>(".vx-list")?.clientWidth ?? 0;
+      if (!w || this.el.hidden || Math.abs(w - this.listW) < 1) return;
+      this.listW = w;
+      if (this.fitCols(this.cols).map(c => c.k).join() !== this.fitKeys) this.render();
+    });
+    this.fitWatch.observe(el);
+    // Whether focus was last in the list (no focusin comes when a focused row is removed, so this stays true then).
+    el.addEventListener("focusin", e => { this.inList = !!(e.target as HTMLElement).closest(".vx-list"); });
     try {
       const s = JSON.parse(storage.get("mc:vxSort") || "null") as { k: Col; up: boolean } | null;
       if (s && COLS.some(c => c.k === s.k)) this.sort = s;
@@ -289,7 +302,9 @@ export class VaultExplorer {
         <button class="btn primary" data-x="vmenu" aria-haspopup="menu">${esc(t("Open or create a vault…"))}</button></div></div>`;
       return;
     }
-    const keepScroll = this.el.querySelector(".vx-list")?.scrollTop ?? 0;
+    const oldList = this.el.querySelector(".vx-list");
+    if (oldList) this.fitWatch.unobserve(oldList);
+    const keepScroll = oldList?.scrollTop ?? 0;
     const hadFocus = this.el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
     const focusKey = hadFocus?.closest<HTMLElement>(".vx-row")?.dataset.key ?? null;
     const focusQ = hadFocus?.classList.contains("vx-q") ? (hadFocus as HTMLInputElement).selectionStart : null;
@@ -308,9 +323,12 @@ export class VaultExplorer {
     this.grips();
     const list = this.el.querySelector<HTMLElement>(".vx-list")!;
     list.scrollTop = keepScroll;
+    this.fitWatch.observe(list);
     this.renderPreview();
     void this.renderDetail();
-    if (focusKey) this.el.querySelector<HTMLElement>(`.vx-row[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
+    // A row that went (deleted, moved) hands focus to the current row, else the list: never to the page.
+    const lost = !hadFocus && this.inList && (document.activeElement === document.body || !document.activeElement?.isConnected) && !this.el.hidden;
+    if (focusKey || lost) (this.el.querySelector<HTMLElement>(`.vx-row[data-key="${CSS.escape(focusKey ?? "")}"]`) ?? this.el.querySelector<HTMLElement>(".vx-row[tabindex='0']") ?? list).focus({ preventScroll: true });
     else if (focusQ != null) { const q = this.el.querySelector<HTMLInputElement>(".vx-q")!; q.focus(); q.setSelectionRange(focusQ, focusQ); }
   }
 
@@ -410,6 +428,21 @@ export class VaultExplorer {
   private hidden = new Set<Col>((() => { try { return JSON.parse(storage.get("mc:vxHide") || '["pn"]') as Col[]; } catch { return [] as Col[]; } })());
   private colsBtn() { return `<button class="vx-b vx-cols" data-x="cols" aria-haspopup="menu" title="${esc(t("Show or hide columns"))}">${svg('<path d="M2.5 3h11v10h-11z M6.5 3v10 M10 3v10"/>')}<span>${esc(t("Columns"))}</span></button>`; }
 
+  private fitWatch: ResizeObserver;
+  private inList = false;
+  private listW = 0;
+  private fitKeys = "";
+  /** The columns shown at the list's width: the lower ones of `DROP` go until the rest fit. */
+  private fitCols<C extends { k: Col; w: string }>(cols: C[]) {
+    const out = [...cols];
+    if (!this.listW) return out;
+    for (const k of DROP) {
+      if (leastOf(out) <= this.listW) break;
+      const i = out.findIndex(c => c.k === k);
+      if (i >= 0) out.splice(i, 1);
+    }
+    return out;
+  }
   private get cols() { return COLS.filter(c => (c.k !== "folder" || this.searching || this.folder === MINE) && (c.k === "name" || !this.hidden.has(c.k))); }
 
   private colsMenu(x: number, y: number, back: HTMLElement | null) {
@@ -421,12 +454,13 @@ export class VaultExplorer {
   }
 
   private listHtml() {
-    const v = this.vault!, cols = this.cols;
+    const v = this.vault!, cols = this.fitCols(this.cols);
+    this.fitKeys = cols.map(c => c.k).join();
     const dirs = this.searching || this.folder === MINE ? [] : this.subDirs(this.folder);
     const files = this.listedFiles();
     const grid = cols.map(c => c.w).join(" ");
     // The list scrolls sideways only below the columns' smallest widths.
-    const least = cols.reduce((sum, c) => sum + Number(/(\d+)px/.exec(c.w)?.[1] ?? 80), 0);
+    const least = leastOf(cols);
     const head = `<div class="vx-tr vx-head" role="row">${cols.map(c => {
       const on = this.sort.k === c.k;
       return `<div role="columnheader" class="vx-th${c.num ? " num" : ""}" aria-sort="${on ? (this.sort.up ? "ascending" : "descending") : "none"}"><button data-sort="${c.k}">${esc(t(c.l))}${on ? `<span class="vx-arrow" aria-hidden="true">${this.sort.up ? "▲" : "▼"}</span>` : ""}</button></div>`;
@@ -457,10 +491,10 @@ export class VaultExplorer {
           case "folder": return `<span translate="no">${esc(dirOf(f.path) || v.info.name)}</span>`;
         }
       };
-      return `<div class="vx-tr vx-row${on ? " sel" : ""}" role="row" data-key="${f.id}" data-id="${f.id}" aria-selected="${on}" tabindex="${f.id === cur ? 0 : -1}" draggable="true" title="${esc(f.path)}">${this.cols.map(c => `<div role="gridcell" class="vx-td vx-c-${c.k}${c.num ? " num" : ""}">${cell(c.k)}</div>`).join("")}</div>`;
+      return `<div class="vx-tr vx-row${on ? " sel" : ""}" role="row" data-key="${f.id}" data-id="${f.id}" aria-selected="${on}" tabindex="${f.id === cur ? 0 : -1}" draggable="true" title="${esc(f.path)}">${cols.map(c => `<div role="gridcell" class="vx-td vx-c-${c.k}${c.num ? " num" : ""}">${cell(c.k)}</div>`).join("")}</div>`;
     };
     const empty = !dirs.length && !files.length
-      ? `<div class="vx-empty">${this.searching ? `<p>${esc(t("Nothing found."))}</p>` : this.folder === MINE ? `<p>${esc(t("No file is checked out to you."))}</p>` : `<p>${esc(t("This folder is empty."))}</p><p class="muted">${esc(t("Drop files here, or use Add files…"))}</p>`}</div>` : "";
+      ? `<div class="vx-empty">${this.searching ? `<p>${esc(this.query.trim() ? t("No file matches “{q}”", { q: this.query.trim() }) : t("No file matches these filters"))}</p><p><button class="btn small" data-x="clearq">${esc(t("Clear search"))}</button></p>` : this.folder === MINE ? `<p>${esc(t("No file is checked out to you."))}</p>` : `<p>${esc(t("This folder is empty."))}</p><p class="muted">${esc(t("Drop files here, or use Add files…"))}</p>`}</div>` : "";
     return `<div class="vx-grid" role="grid" aria-multiselectable="true" aria-label="${esc(t("Vault files"))}" aria-rowcount="${dirs.length + files.length + 1}" style="--cols:${grid};min-width:${least}px">${head}<div class="vx-body" role="rowgroup">${dirs.map(dirRow).join("")}${files.map(fileRow).join("")}</div></div>${empty}`;
   }
 
@@ -477,6 +511,8 @@ export class VaultExplorer {
   /** The selected files, in the order listed. */
   private get selection(): string[] {
     const shown = this.listedFiles().map(f => f.id).filter(id => this.sel.has(id));
+    // A search that hides a selected file leaves it out (the preview and the count follow what is listed).
+    if (this.searching) return shown;
     const rest = [...this.sel].filter(id => !shown.includes(id) && this.rec(id));
     return [...shown, ...rest];
   }

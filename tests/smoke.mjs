@@ -5804,7 +5804,6 @@ try {
     await mp.waitForFunction(() => !document.querySelector("#vault-panel .v-lock"));
     // Delete and restore say what happened.
     await mp.click('#vault-panel [data-a="del"]');
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => /recycle bin/.test(document.querySelector("#toasts")?.textContent ?? ""));
     const deleted = await toastText();
     await vaultMore(mp, "bin");
@@ -5895,12 +5894,11 @@ try {
     const oneMenu = await menuText();
     const oneSel = await selNames();
     await mp.keyboard.press("Escape");
-    // Ctrl+A in the list, then Delete: all four to the recycle bin after one question.
+    // Ctrl+A in the list, then Delete: all four to the recycle bin at once, with Undo in the message.
     await rows.nth(0).focus();
     await mp.keyboard.press("Control+a");
     const allSel = await selNames();
     await mp.keyboard.press("Delete");
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => window.__sv.vault.files.length === 0);
     // What's behind: the part moves on, its drawing still keeps v1's copy; Update puts v2's document in (FR-PDM-022).
     const pmf = { format: "mobiuscad", schema: 1, kind: "part" }, wmf = { format: "mobiuscad", schema: 1, kind: "drawing" };
@@ -7802,8 +7800,6 @@ try {
     // Delete the spare file to the recycle bin and restore it.
     await mp.click('#vault-panel .v-row:has-text("spare.txt")');
     await mp.click('#vault-panel [data-a="del"]');
-    await mp.waitForSelector("#confirm[open]");
-    await mp.click('#confirm [data-a="ok"]');
     await mp.waitForFunction(() => document.querySelectorAll("#vault-panel .v-row").length === 1);
     await vaultMore(mp, "bin");
     await mp.waitForSelector("#vault-dlg [data-restore]");
