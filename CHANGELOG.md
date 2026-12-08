@@ -5,16 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.894.0] - 2026-12-08
+## [1.895.0] - 2026-12-08
 
 ### Added
 
 - Macros for assemblies: with an assembly open, `mc.asm` lists and changes it, and `mc.newAsm(name)` makes a new one. A macro can make parts inside the assembly (`asm.newPart`), insert components at a place and turn, move, fix, suppress and remove them, add coincident, parallel, perpendicular, tangent, concentric, distance, angle and lock mates between faces (`comp.ref(face)`), make linear and circular component patterns, and read the bill of materials. The whole run is one undo step; the mates are solved when the assembly rebuilds.
 - A new example in the Macros window, Pin joint assembly: a plate with three holes, a pin mated into the first and a row of three pins.
+- Macros make drawings: `mc.drawing()` opens a new drawing of the part or assembly the macro left on screen, with the front, top and side views lined up on the sheet, and `exportPdf("name")` / `exportDxf("name")` save it once the views are made. Options set the sheet size (A4 to A0, ANSI A to E), the format (ISO, ANSI, GOST), first or third angle projection, an empty sheet (`views: "none"`) and the title block's title, number, material and author. One drawing per run.
+- A new example in the Macros window, Plate with a drawing: a plate with four holes, its drawing on A3, saved as PDF and DXF.
 
 ### Changed
 
 - A macro that stops or fails now says whether the part or the assembly is unchanged.
+
+## [1.894.0] - 2026-12-08
+
+### Added
+
+- Dynamic motion studies (FRS-mechanisms DY1): a motion study's Type can now be Dynamics. Components then move by their masses, gravity, springs, dampers, forces and torques, with motors driving as before, and Calculate simulates the whole study. Springs take two clicks on the model (stiffness, damping, free length, preload), a force one click (size, direction, turning with the component or not) and a torque one component; they are drawn on the model. Masses come from the parts' materials and can be typed per component; a component without either is named before the run starts.
+- The results of a dynamic study: motor torque and power, spring and load forces, spring lengths, mate reaction forces and moments, and kinetic, potential, spring and total energy, plotted against time and saved as CSV. A line says how closely the mates were kept and how much the total energy drifted.
+- Changing anything the run depends on marks the results as old until Calculate is pressed again; Stop simulation keeps what was calculated so far.
 
 ## [1.893.0] - 2026-12-08
 
@@ -6239,7 +6249,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.894.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.895.0...HEAD
+[1.895.0]: https://github.com/kothf/step-viewer/compare/v1.894.0...v1.895.0
 [1.894.0]: https://github.com/kothf/step-viewer/compare/v1.893.0...v1.894.0
 [1.893.0]: https://github.com/kothf/step-viewer/compare/v1.892.0...v1.893.0
 [1.892.0]: https://github.com/kothf/step-viewer/compare/v1.891.0...v1.892.0

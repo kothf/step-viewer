@@ -48,7 +48,7 @@ import { applySolved, autoExplode, expandPatterns, explodeAt, explodeOffsets, fl
 import { STOPPED, type AsmFeatureStatus } from "../model/kernelClient";
 import type { AsmComponentStatus, AsmDoc, AsmFeature, CompPattern, Component, ExplodeStep, ExplodeView, Mate, MateRef, MateType, Tf } from "./types";
 import type { BodyProps, PartDoc, PlaneRef, V3 } from "../model/types";
-import { bodyMasses, type MassBody, type OwnBody } from "../tools/inertia";
+import { bodyMasses, combine, rotateSym, type MassBody, type OwnBody } from "../tools/inertia";
 import type { PartData, TreeNode } from "../topology";
 import type { Viewer } from "../viewer/Viewer";
 
@@ -4851,6 +4851,50 @@ export class AsmController {
     const d: AsmDoc = { ...doc, mates: (doc.mates ?? []).map(m => (m.id in values ? { ...m, value: values[m.id] } : m)) };
     const r = this.solveDoc(d, extra, start, false);
     return { ok: r.ok, tfs: r.ok ? r.tfs : { ...(start ?? this.restTfs()) }, bad: [...r.bad, ...r.missing] };
+  }
+
+  /**
+   * What a dynamic motion study needs from the assembly (FRS-mechanisms DY1): the solver's view of the document, the
+   * mates' geometry, rest places and the mass properties of every component that can move, in its own coordinates.
+   * `masses` = typed kg by component; `noMass` lists the moving components with neither a material nor a typed mass.
+   */
+  motionDyn(masses: Record<string, number> = {}): { doc: AsmDoc; geo: Record<string, Record<string, Geo>>; faces: Record<string, Geo[]>; rest: Record<string, Tf>; size: number; bodies: Record<string, { mass: number; com: V3; inertia: [number, number, number, number, number, number] }>; noMass: string[] } | null {
+    if (!this.doc) return null;
+    const doc = solveView(this.doc), ids = new Set(doc.components.map(c => c.id));
+    const geo: Record<string, Record<string, Geo>> = {}, faces: Record<string, Geo[]> = {};
+    for (const [part, m] of this.geo) {
+      geo[part] = Object.fromEntries(m);
+      faces[part] = [...m].filter(([k]) => refKind(k) === "face").map(([, g]) => g);
+    }
+    // Shown parts grouped by the solver component they move with (a rigid sub-assembly's parts with it).
+    const groups = new Map<string, { bodies: MassBody[]; known: boolean }>();
+    const v = this.host.viewer;
+    v.parts.forEach((p, i) => {
+      let id = this.shownIds[i];
+      while (id && !ids.has(id)) id = id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : "";
+      if (!id) return;
+      const c = doc.components.find(x => x.id === id);
+      if (!c || c.fixed || c.suppressed) return;
+      const g = groups.get(id) ?? { bodies: [], known: true };
+      groups.set(id, g);
+      const d = p.data, rho = this.partDensity(i);
+      const own = rho != null ? this.partMasses(i, rho) : null;
+      if (own) for (const b of own) g.bodies.push(b);
+      else { if (rho == null) g.known = false; g.bodies.push({ volume: d.volume, area: d.area, com: d.com, cov: d.inertia, density: rho ?? 1 }); }
+    });
+    const bodies: Record<string, { mass: number; com: V3; inertia: [number, number, number, number, number, number] }> = {};
+    const noMass: string[] = [];
+    for (const [id, g] of groups) {
+      const r = combine(g.bodies), typed = masses[id];
+      if (!(typed > 0) && (!g.known || !(r.mass > 0))) { noMass.push(id); continue; }
+      const k = typed > 0 && r.mass > 0 ? (typed * 1000) / r.mass : 1, kg = typed > 0 ? typed : r.mass / 1000;
+      // The meshes are where the last build put them: back to the component's own coordinates.
+      const T = this.builtTf[id] ?? this.shownTf[id] ?? doc.components.find(x => x.id === id)!.tf, inv = invert(T);
+      const Rt = [[inv[0], inv[1], inv[2]], [inv[4], inv[5], inv[6]], [inv[8], inv[9], inv[10]]];
+      const C = rotateSym(r.cov, Rt).map(x => (x * k) / 1000);
+      bodies[id] = { mass: kg, com: applyPoint(inv, r.com), inertia: [C[1] + C[2], C[0] + C[2], C[0] + C[1], -C[3], -C[4], -C[5]] };
+    }
+    return { doc, geo, faces, rest: this.restTfs(), size: this.size(), bodies, noMass };
   }
 
   /** Shows the components at solved transforms, with exploded views applied at their progress (0..1). */
