@@ -20859,6 +20859,68 @@ return JSON.stringify({ out, ev, tm });`);
     check(left.length === 0, `macros SC1: no English left in the Russian Macros window${left.length ? ": " + left.slice(0, 8).join(" | ") : ""}`);
     await ctx.close();
   }
+  if (inShard(5)) {
+    // macros SC2: Record writes a depth change as one edit line; Stop saves "Recording 1" and opens it; a pinned macro runs from the quick bar
+    // and changes the open part in one undo step; a recording with nothing done saves nothing and says so.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    const st = async () => JSON.parse(await mp.evaluate(async () => { const s = await window.__sv.macros(); return JSON.stringify({ runs: s.runs, running: s.running, ok: s.lastResult?.ok, recording: s.recording, recorded: s.recorded, code: s.lastRecording }); }));
+    const settled = () => mp.waitForFunction(() => window.__sv.model?.store && document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const recOff = await mp.evaluate(() => { const b = document.querySelector("#mac-dlg [data-a=record]"); return { off: b.disabled, why: b.getAttribute("aria-description") }; });
+    await mp.selectOption("#mac-dlg [data-a=example]", "plate");
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await st()).runs < 1; i++) await mp.waitForTimeout(100);
+    await settled();
+    const v20 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.click("#mac-dlg [data-a=record]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    const bar = await mp.evaluate(() => { const el = document.querySelector("#st-macro"); return { shown: !el.hidden, text: el.textContent, stop: !!el.querySelector("[data-a=recstop]") }; });
+    await mp.evaluate(() => window.__sv.model.store.change("Depth", d => { d.features.find(f => f.type === "extrude").depth = { v: 30 }; }));
+    await settled();
+    const v30 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.click("#st-macro [data-a=recstop]");
+    await mp.waitForSelector("#mac-dlg[open]");
+    const rec = await st();
+    const after = await mp.evaluate(() => ({ name: document.querySelector("#mac-dlg [data-a=name]")?.value, out: document.querySelector("#mac-dlg .mac-out").textContent, bar: document.querySelector("#st-macro").hidden }));
+    check(recOff.off && /Open a part/.test(recOff.why ?? "") && bar.shown && bar.stop && /Recording macro/.test(bar.text) && rec.recorded === 1 && after.name === "Recording 1"
+      && /p\.edit\("Extrude1", \{"depth":\{"v":30\}\}\);/.test(rec.code) && rec.code.split("\n").filter(l => /^p\./.test(l)).length === 1 && /Recorded 1 step as/.test(after.out) && after.bar,
+      `macros SC2: Record and Stop write a depth change as one edit line in "Recording 1" (${JSON.stringify({ recOff, bar, rec, after })})`);
+    // Pin it, undo the change, and run it from the quick bar: depth 30 again, one undo step "Macro: Recording 1".
+    await mp.check("#mac-dlg [data-a=pin]");
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    await mp.evaluate(() => window.__sv.model.store.undo());
+    await settled();
+    await mp.waitForFunction(v => Math.abs(window.__sv.model.last().props.volume / v - 1) < 1e-9, v20, { timeout: 60000 });
+    const btn = await mp.evaluate(() => { const b = document.querySelector("#mc-quick .mc-macro"); return b ? { text: b.textContent, title: b.title } : null; });
+    await mp.click("#mc-quick .mc-macro");
+    for (let i = 0; i < 1200 && (await st()).runs < 2; i++) await mp.waitForTimeout(100);
+    await mp.waitForFunction(v => Math.abs(window.__sv.model.last()?.props?.volume / v - 1) < 1e-9 && document.querySelector("#mc-busy").hidden, v30, { timeout: 60000 }).catch(() => {});
+    const pinned = await mp.evaluate(() => ({ v: window.__sv.model.last().props.volume, label: window.__sv.model.store.undoLabel, toast: [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | ") }));
+    check(btn && /Recording 1/.test(btn.text) && Math.abs(v30 / v20 - 1.5) < 1e-6 && Math.abs(pinned.v / v30 - 1) < 1e-9 && pinned.label === "Macro: Recording 1" && /Recording 1/.test(pinned.toast),
+      `macros SC2: the pinned recording runs from the quick bar and brings the depth back to 30 in one undo step (${JSON.stringify({ btn, v20, v30, pinned })})`);
+    // Nothing done between Record and Stop: no macro is saved, the status bar says so.
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const saved = await mp.evaluate(() => JSON.parse(localStorage.getItem("mc:macros") ?? "[]").length);
+    await mp.click("#mac-dlg [data-a=record]");
+    await mp.waitForSelector("#st-macro [data-a=recstop]");
+    await mp.click("#st-macro [data-a=recstop]");
+    const none = await mp.evaluate(async () => ({ text: document.querySelector("#st-macro").textContent, n: JSON.parse(localStorage.getItem("mc:macros") ?? "[]").length, dlg: !!document.querySelector("#mac-dlg[open]") }));
+    check(/did not change\. Nothing was saved/.test(none.text) && none.n === saved && !none.dlg && (await st()).recorded === 1,
+      `macros SC2: a recording with nothing done saves no macro and says so (${JSON.stringify({ ...none, saved })})`);
+    await ctx.close();
+  }
   if (inShard(2)) {
     // model 1.805: Revolve about a line drawn alone in another sketch; both sketches stay drawn; Extrude takes a sketch clicked in the view.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

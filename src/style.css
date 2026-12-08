@@ -468,6 +468,9 @@ details > :last-child { margin-bottom: 12px; }
 .st-thermal .st-link { background: none; border: 0; padding: 0 2px; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .st-thermal .st-x { background: none; border: 0; padding: 0 4px; color: var(--muted); font: inherit; cursor: pointer; line-height: 1; }
 .st-thermal .st-x:hover { color: var(--text); }
+.st-macro .st-rec { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); margin-right: 6px; vertical-align: middle; animation: st-rec 1.2s ease-in-out infinite; }
+@keyframes st-rec { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .st-macro .st-rec { animation: none; } }
 #app.model .st-thermal:not(.st-update), #app.asm .st-thermal:not(.st-update), #app.gerber .st-thermal:not(.st-update) { display: none; }
 .st-units { border: 1px solid transparent; background: none; color: var(--text); font: inherit; padding: 1px 6px; border-radius: 4px; cursor: pointer; min-height: 20px; }
 .st-units:hover, .st-units[aria-expanded="true"] { border-color: var(--line); background: var(--panel-2); }

@@ -6,7 +6,7 @@ import type { BuildInfo } from "./api";
 import type { PartDoc } from "../model/types";
 
 export type ToSandbox =
-  | { type: "run"; code: string; doc: PartDoc | null; version: string }
+  | { type: "run"; code: string; doc: PartDoc | null; version: string; selection?: import("./api").Selection }
   | { type: "built"; id: number; info?: BuildInfo; error?: string };
 export type FromSandbox =
   | { type: "log"; kind: "log" | "warn" | "error"; text: string }
@@ -30,7 +30,7 @@ self.onmessage = (ev: MessageEvent<ToSandbox>) => {
   lockDown();
   void runMacro(m.code, m.doc, {
     build: doc => new Promise((ok, no) => { const id = ++next; waiting.set(id, { ok, no }); post({ type: "build", id, doc }); }),
-  }, (kind, text) => post({ type: "log", kind, text }), m.version).then(result => post({ type: "done", result }));
+  }, (kind, text) => post({ type: "log", kind, text }), m.version, m.selection).then(result => post({ type: "done", result }));
 };
 
 /** Takes away what a macro must not reach (FR-SC-041). The page's messages still arrive through the handler above. */
