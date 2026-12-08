@@ -3565,6 +3565,11 @@ function helpWhy(a: string): string | null {
     return b.disabled ? (v === "mate" || v === "interfere" ? t("Insert at least two components first") : t("Insert a component first")) : null;
   }
   if (k === "drw") return $("#app").classList.contains("drawing") ? drawing.helpCommandWhy(v) : t("Start a drawing first: File ▸ New drawing");
+  if (k === "sim") {
+    if (isPcbMode() || $("#app").classList.contains("drawing")) return t("Go back to a 3D model first");
+    if (!modeller.active && !asm.active) return t("Open a part or an assembly first");
+    return null;
+  }
   return t("Not available now");
 }
 const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
@@ -3580,6 +3585,10 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
     else if (k === "settings") openSettings(v && v !== "settings" ? (v as SettingsPage) : undefined);
     else if (k === "asm") document.querySelector<HTMLButtonElement>(`#asm-tools [data-ac="${CSS.escape(v)}"]`)?.click();
     else if (k === "drw") drawing.helpCommand(v);
+    else if (k === "sim") {
+      selectCmTab("simulation");
+      sim.helpRun(v);
+    }
     else if (k === "cmd") {
       if (!modeller.active) modeller.newPart(undefined, true);
       // the new part's planes are drawn after its first (quiet) rebuild; the command waits a frame for the view

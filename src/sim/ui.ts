@@ -1101,6 +1101,12 @@ export class SimController {
 
   // ---------- commands ----------
 
+  /** Help's Try it: a new study of the kind the page is about, the analysis switched first. */
+  helpRun(c: string) {
+    this.command(c === "newthermal" ? "mode-thermal" : c === "newflow" || c === "newtunnel" ? "mode-flow" : "mode-structural");
+    this.command(c);
+  }
+
   private command(c: string) {
     const before = this.edit;
     const pre = this.menuFace != null ? [this.menuFace] : this.host.idle() ? this.host.picked?.() ?? [] : [];

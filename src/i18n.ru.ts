@@ -7560,6 +7560,7 @@ export const RU: Record<string, string> = {
   "Wait for the macro to end": "Дождитесь окончания макроса",
   "A recording is running already": "Запись уже идёт",
   "Open a part first": "Сначала откройте деталь",
+  "Open a part or an assembly first": "Сначала откройте деталь или сборку",
   "That macro is no longer saved": "Этого макроса больше нет",
   "A macro is running already": "Макрос уже выполняется",
   "Run macro {name}": "Запустить макрос {name}",
