@@ -4837,7 +4837,7 @@ export class AsmController {
    * mates' geometry, rest places and the mass properties of every component that can move, in its own coordinates.
    * `masses` = typed kg by component; `noMass` lists the moving components with neither a material nor a typed mass.
    */
-  motionDyn(masses: Record<string, number> = {}): { doc: AsmDoc; geo: Record<string, Record<string, Geo>>; faces: Record<string, Geo[]>; rest: Record<string, Tf>; size: number; bodies: Record<string, { mass: number; com: V3; inertia: [number, number, number, number, number, number] }>; noMass: string[] } | null {
+  motionDyn(masses: Record<string, number> = {}, withMeshes = false): { doc: AsmDoc; geo: Record<string, Record<string, Geo>>; faces: Record<string, Geo[]>; rest: Record<string, Tf>; size: number; bodies: Record<string, { mass: number; com: V3; inertia: [number, number, number, number, number, number] }>; noMass: string[]; meshes?: Record<string, { pos: Float32Array; index: Uint32Array }> } | null {
     if (!this.doc) return null;
     const doc = solveView(this.doc), ids = new Set(doc.components.map(c => c.id));
     const geo: Record<string, Record<string, Geo>> = {}, faces: Record<string, Geo[]> = {};
@@ -4848,12 +4848,22 @@ export class AsmController {
     // Shown parts grouped by the solver component they move with (a rigid sub-assembly's parts with it).
     const groups = new Map<string, { bodies: MassBody[]; known: boolean }>();
     const v = this.host.viewer;
+    // Contact sets (DY2) need every shown component's mesh, fixed ones too, in its solver component's coordinates.
+    const parts = new Map<string, { pos: Float32Array; index: Uint32Array }[]>();
     v.parts.forEach((p, i) => {
       let id = this.shownIds[i];
       while (id && !ids.has(id)) id = id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : "";
       if (!id) return;
       const c = doc.components.find(x => x.id === id);
-      if (!c || c.fixed || c.suppressed) return;
+      if (!c || c.suppressed) return;
+      if (withMeshes && p.data.positions?.length) {
+        const inv = invert(this.builtTf[id] ?? this.shownTf[id] ?? c.tf), src = p.data.positions, pos = new Float32Array(src.length);
+        for (let k = 0; k < src.length; k += 3) { const q = applyPoint(inv, [src[k], src[k + 1], src[k + 2]]); pos[k] = q[0]; pos[k + 1] = q[1]; pos[k + 2] = q[2]; }
+        const list = parts.get(id) ?? [];
+        list.push({ pos, index: p.data.index });
+        parts.set(id, list);
+      }
+      if (c.fixed) return;
       const g = groups.get(id) ?? { bodies: [], known: true };
       groups.set(id, g);
       const d = p.data, rho = this.partDensity(i);
@@ -4873,7 +4883,19 @@ export class AsmController {
       const C = rotateSym(r.cov, Rt).map(x => (x * k) / 1000);
       bodies[id] = { mass: kg, com: applyPoint(inv, r.com), inertia: [C[1] + C[2], C[0] + C[2], C[0] + C[1], -C[3], -C[4], -C[5]] };
     }
-    return { doc, geo, faces, rest: this.restTfs(), size: this.size(), bodies, noMass };
+    let meshes: Record<string, { pos: Float32Array; index: Uint32Array }> | undefined;
+    if (withMeshes) {
+      meshes = {};
+      for (const [id, list] of parts) {
+        if (list.length === 1) { meshes[id] = { pos: list[0].pos, index: Uint32Array.from(list[0].index) }; continue; }
+        const nv = list.reduce((a, m) => a + m.pos.length, 0), ni = list.reduce((a, m) => a + m.index.length, 0);
+        const pos = new Float32Array(nv), index = new Uint32Array(ni);
+        let o = 0, oi = 0;
+        for (const m of list) { pos.set(m.pos, o); for (let k = 0; k < m.index.length; k++) index[oi + k] = m.index[k] + o / 3; o += m.pos.length; oi += m.index.length; }
+        meshes[id] = { pos, index };
+      }
+    }
+    return { doc, geo, faces, rest: this.restTfs(), size: this.size(), bodies, noMass, ...(meshes ? { meshes } : {}) };
   }
 
   /** Shows the components at solved transforms, with exploded views applied at their progress (0..1). */

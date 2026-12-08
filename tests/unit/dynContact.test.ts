@@ -171,3 +171,54 @@ test("AT-DY2-6: hinged arm swings into a block through contact, e 0.5: the hinge
   const a = r.frames.map(f => ang(f.tfs.r));
   assert.ok(Math.min(...a) > -3 * deg, `went through the block: ${Math.min(...a) / deg}°`);
 });
+
+test("Contact items through the study: pairs left out when mated or both fixed, and a ball drop run as the worker runs it", async () => {
+  const { contactPairs, dynInput, DEFAULT_CONTACT } = await import("../../src/motion/dynStudy");
+  const R = 10, H = 100;
+  const doc = asm([{ id: "floor", tf: IDENTITY, fixed: true }, { id: "wall", tf: IDENTITY, fixed: true }, { id: "ball", tf: translation([0, 0, R + H]) }, { id: "pin", tf: translation([300, 0, 50]) }],
+    [{ id: "m1", name: "Coincident1", type: "coincident", a: { comp: "pin", face: "f" }, b: { comp: "wall", face: "g" } } as unknown as Mate]);
+  const meshes = { floor: box([-200, -200, -20], [200, 200, 0]), wall: box([400, -10, 0], [420, 10, 100]), ball: sphere(R), pin: sphere(5) };
+  const study = { id: "s", name: "S", duration: 0.2, fps: 1000, tracks: [], type: "dynamics", dyn: { items: [{ id: "c1", kind: "contact", name: "Contact 1", comps: [], e: 0.5, mus: 0, muk: 0 }], gravity: {} } } as never;
+  const job = { study, doc, geo: {}, faces: {}, rest: Object.fromEntries(doc.components.map(c => [c.id, c.tf])), size: 400, bodies: { ball: solidSphere(0.1, R), pin: solidSphere(0.01, 5) }, meshes };
+  const cp = contactPairs(job);
+  const names = cp.pairs.map(p => `${p.a}-${p.b}`).sort();
+  // floor-wall: both fixed; pin-wall: mated. The moving side comes first.
+  assert.deepEqual(names, ["ball-floor", "ball-pin", "ball-wall", "pin-floor"]);
+  assert.equal(cp.sets.length, 1);
+  assert.ok(DEFAULT_CONTACT.muk <= DEFAULT_CONTACT.mus);
+  // The ball alone (the pin's mate has no geometry here, so drop it).
+  const solo = { ...job, doc: asm([{ id: "floor", tf: IDENTITY, fixed: true }, { id: "ball", tf: translation([0, 0, R + H]) }]), bodies: { ball: solidSphere(0.1, R) } };
+  const rest = { ...solo, study: { ...(study as object), duration: 0.3, dyn: { items: [{ id: "c1", kind: "contact", name: "Contact 1", comps: [], e: 0, mus: 0.5, muk: 0.4 }], gravity: {} } } as never };
+  const inp = dynInput(rest, undefined, c => new ContactWorld(meshes, c.pairs, c.sets));
+  assert.ok(inp.contact, "contact passed");
+  const r = simulate(inp);
+  assert.ok(!r.error, JSON.stringify(r.error));
+  // e 0: the ball lands and rests; the contact set carries its weight.
+  const end = r.frames[r.frames.length - 1];
+  assert.ok(Math.abs((end.contact?.c1 ?? 0) / (0.1 * 9.80665) - 1) < 0.02, `contact force ${end.contact?.c1}`);
+  assert.ok(end.touch && end.touch.length >= 3 && Math.abs(end.touch[2]) < 0.05, `touch ${end.touch?.slice(0, 3)}`);
+});
+
+test("Flat block dropped 40 mm flush onto a like block (edges lined up): lands flat, e 0.6 climbs back 14.4 mm, quick", () => {
+  // Edge on edge, the nearest point of a corner sample is on an edge of the other box and its face can be a side
+  // face; that read the 40 mm gap as an overlap (steps shrank for ever) and pushed sideways at rest.
+  const box100 = box([0, 0, 0], [100, 20, 20]);
+  for (const e of [0, 0.6]) {
+    const doc = asm([{ id: "a", tf: IDENTITY, fixed: true }, { id: "b", tf: translation([0, 0, 60]) }]);
+    const world = new ContactWorld({ a: box100, b: box100 }, [{ a: "b", b: "a", set: "s" }], [{ id: "s", e, mus: 0.74, muk: 0.57 }]);
+    const M = 1, I: [number, number, number, number, number, number] = [(M * 800) / 12, (M * 10400) / 12, (M * 10400) / 12, 0, 0, 0];
+    const t0 = Date.now();
+    const r = simulate({ doc, geo: () => null, size: 200, bodies: { b: { mass: M, com: [50, 10, 10], inertia: I } }, gravity: [0, 0, -G0], duration: 0.5, fps: 30, contact: world });
+    assert.ok(!r.error, JSON.stringify(r.error));
+    assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
+    const cz = r.frames.map(f => applyPoint(f.tfs.b, [50, 10, 10])[2]), tilt = r.frames.map(f => applyPoint(f.tfs.b, [100, 10, 10])[2] - applyPoint(f.tfs.b, [50, 10, 10])[2]);
+    assert.ok(Math.abs(cz[cz.length - 1] - 30) < 0.05, `rest ${cz[cz.length - 1]}`);
+    assert.ok(Math.max(...tilt.map(Math.abs)) < 1e-6, `tilt ${Math.max(...tilt.map(Math.abs))}`);
+    assert.ok(Math.abs((r.frames[r.frames.length - 1].contact?.s ?? 0) / G0 * 1000 - 1) < 0.01, "weight carried");
+    if (e > 0) {
+      const after = cz.slice(cz.findIndex((z, i) => i > 0 && z > cz[i - 1]));
+      const top = Math.max(...after) - 30;
+      assert.ok(top > 0.6 * 14.4 && top < 1.05 * 14.4, `rebound ${top}`);
+    }
+  }
+});

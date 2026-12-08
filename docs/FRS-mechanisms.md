@@ -383,7 +383,12 @@ Migration: all new fields are optional; a file without them behaves as today. An
 | AT-DY2-2 | Block on a 30° incline, μs = 0.7 | stays put (moves < 0.01 mm in 1 s) |
 | AT-DY2-3 | Same, μk = 0.2, μs = 0.25 | slides with a = g(sin 30° − μk cos 30°) = 3.205 m/s² within 2 % |
 | AT-DY2-4 | Limit distance stop with e = 0: slider hits the end and stays | no penetration beyond 0.01 mm, speed 0 within one step |
-| AT-DY2-5 | Contact through a 4-bar linkage hitting a stop | no mate error over 1e-3 mm after impacts |
+| AT-DY2-4b | Hinged arm against a limit angle stop, e = 0 | stops dead at the limit |
+| AT-DY2-5 | Hinged arm against a limit angle stop, e = 0.5 (built in place of a 4-bar: the same joint rows plus a stop, and a case whose answer is known) | comes back at half the speed; hinge error under 1e-3 mm |
+| AT-DY2-6 | Hinged arm swinging into a block through contact, e = 0.5 | bounces back; hinge error under 1e-3 mm |
+| AT-DY2-7 | Flat block 100 × 20 × 20 dropped 40 mm flush onto a like block (edges lined up), e = 0 and 0.6 | rests flat at the top face, carries its weight, rebound 14.4 mm, under 5 s |
+
+Built as in 1.895.0. Not built: joint friction (FR-DYN-024). The material pairs of FR-DYN-022 (steel, aluminium, copper, oiled steel, PTFE, rubber) are typical textbook values, not measured ones; the panel says so and takes typed values.
 
 **DW1, DWG**
 
@@ -421,7 +426,7 @@ Migration: all new fields are optional; a file without them behaves as today. An
 | MM1 | `tests/human/mechmates.mjs` | Builds a pinion, a rack, two shafts with a yoke and a helix path part by the UI; makes each new mate from the Mate panel; turns, drags and motors them; reads positions from the screen and `__sv` |
 | MM2 | `tests/human/cam.mjs` | Cam disc and slot follower, three follower kinds, plot of the lift |
 | DY1 | `tests/human/dynamics.mjs` | Pendulum, spring-mass, slider-crank studies; Calculate; plots and CSV |
-| DY2 | `tests/human/contact.mjs` | Ball drop, incline, stops |
+| DY2 | `tests/human/dyncontact.mjs` | Two blocks by the UI, one dropped onto the other through a Contact item: friction refused above static, material pairs, rest, contact force, bounce with impacts counted, Russian |
 | DW1 | `tests/human/dwg.mjs` | Drawing of a part, Export ▸ DWG, checks the file with `dwgread` when present |
 | RT1 | `tests/human/route.mjs` | Two plates with holes, Start route, path, bends, elbows, BOM |
 | RT2 | `tests/human/cable.mjs` | Cable with clips and a bundle |

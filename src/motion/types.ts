@@ -103,12 +103,20 @@ export interface DynSpring { id: string; kind: "spring"; name: string; a: DynRef
 export interface DynForce { id: string; kind: "force"; name: string; at: DynRef; dir: AxisDir; moving?: boolean; f: number; off?: boolean }
 /** A constant torque on a component (FR-DYN-022): N·mm about a world direction, or about the component's own axis when `moving`. */
 export interface DynTorque { id: string; kind: "torque"; name: string; comp: string; dir: AxisDir; moving?: boolean; m: number; off?: boolean }
-export type DynItem = DynSpring | DynForce | DynTorque;
+/**
+ * Contact between components (FR-DYN-021): the picked components (none = every component) may not pass into each
+ * other or into the ground parts among them. `e` restitution 0…1, `mus`/`muk` static and kinetic friction; `mat` = the
+ * material pair the values came from (CONTACT_MATERIALS), absent once typed.
+ */
+export interface DynContact { id: string; kind: "contact"; name: string; comps: string[]; e: number; mus: number; muk: number; mat?: string; off?: boolean }
+export type DynItem = DynSpring | DynForce | DynTorque | DynContact;
 
 export interface DynSetup {
   /** Gravity: on unless `off`, along `dir` (default −Z), `g` m/s² (default 9.80665). */
   gravity?: { off?: boolean; dir?: AxisDir; g?: number };
   items: DynItem[];
+  /** Restitution of limit mates at their ends (FR-DYN-013, default 0: they stop dead). */
+  stopE?: number;
   /** Typed masses (kg) by component id, in place of the material's. */
   masses?: Record<string, number>;
   /** Relative accuracy of a step (default 1e-6). */
