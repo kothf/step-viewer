@@ -1,4 +1,4 @@
-// Accuracy and verification Help topic (1.884.0, FRS-verification FR-VER-004/005). Real clicks and keys on the packaged app.
+// Accuracy and verification Help topic (1.885.0, FRS-verification FR-VER-004/005). Real clicks and keys on the packaged app.
 // AV-1 search "CalculiX" finds the topic and a click opens it; AV-2 it names the drag limit and links the verification
 // manual out of the app; AV-3 a "How this was checked" link in a results note opens the topic (the note is put on the
 // page as the wind tunnel's turbulent results write it, since a turbulent tunnel solve takes minutes); AV-4 Russian.

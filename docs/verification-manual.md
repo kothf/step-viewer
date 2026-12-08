@@ -5,7 +5,7 @@ held to, its reference, the settings used, the result, the margin and how to run
 
 | | |
 | --- | --- |
-| Describes | MöbiusCAD 1.884 and later (until a solver changes; each such release updates this manual) |
+| Describes | MöbiusCAD 1.885 and later (until a solver changes; each such release updates this manual) |
 | Requirements | [FRS-verification.md](FRS-verification.md) (FR-VER-001..006) |
 | Detail reports | [structural-validation.md](structural-validation.md), [thermal-validation.md](thermal-validation.md), [flow-spike.md](flow-spike.md), [flow-naca.md](flow-naca.md) |
 
