@@ -77,10 +77,8 @@ export function dynInput(job: DynJob, onFrame?: DynInput["onFrame"]): DynInput {
   }
 
   const loads: DynLoad[] = [];
-  const pointOf = (r: { comp: string; p: [number, number, number] }) => {
-    const c = comp(r.comp);
-    return { comp: c ? r.comp : null, p: c ? r.p : r.p } as { comp: string | null; p: V3 };
-  };
+  // A point on a component that is gone (or "" = the ground) is a fixed point in the world.
+  const pointOf = (r: { comp: string; p: [number, number, number] }): { comp: string | null; p: V3 } => ({ comp: comp(r.comp) ? r.comp : null, p: r.p });
   for (const it of st.items) {
     if (it.off) continue;
     if (it.kind === "spring") {
@@ -111,10 +109,11 @@ export function dynStudyKey(s: MotionStudy) {
   return JSON.stringify([s.fps, s.duration, s.tracks.filter(k => (k.kind === "mate" || k.kind === "motor") && !k.off), s.dyn ?? null]);
 }
 
-/** A result series that can be plotted. */
-export interface DynSeries { key: string; label: string; unit: string; values: number[] }
+/** A result series that can be plotted: the item it belongs to ("" for energies) and what it is, in English. */
+export interface DynSeries { key: string; name: string; what: string; label: string; unit: string; values: number[] }
 
 const mag = (v: V3) => Math.hypot(v[0], v[1], v[2]);
+const ser = (key: string, name: string, what: string, unit: string, values: number[]): DynSeries => ({ key, name, what, label: name ? `${name}: ${what}` : what, unit, values });
 
 /** The plottable series of a result: motors' torque/force and power, springs and loads, mate reactions, energies. */
 export function dynSeries(frames: DynFrame[], names: { drive: (id: string) => { name: string; rotary: boolean }; load: (id: string) => { name: string; kind: DynItem["kind"] }; mate: (id: string) => string }): DynSeries[] {
@@ -123,24 +122,24 @@ export function dynSeries(frames: DynFrame[], names: { drive: (id: string) => { 
   const f0 = frames[0];
   for (const id of Object.keys(f0.drive)) {
     const d = names.drive(id);
-    out.push({ key: `drive:${id}:q`, label: `${d.name}: ${d.rotary ? "torque" : "force"}`, unit: d.rotary ? "N·mm" : "N", values: frames.map(f => f.drive[id]?.q ?? 0) });
-    out.push({ key: `drive:${id}:p`, label: `${d.name}: power`, unit: "W", values: frames.map(f => f.drive[id]?.p ?? 0) });
+    out.push(ser(`drive:${id}:q`, d.name, d.rotary ? "motor torque" : "motor force", d.rotary ? "N·mm" : "N", frames.map(f => f.drive[id]?.q ?? 0)));
+    out.push(ser(`drive:${id}:p`, d.name, "motor power", "W", frames.map(f => f.drive[id]?.p ?? 0)));
   }
   for (const id of Object.keys(f0.load)) {
     const l = names.load(id);
-    out.push({ key: `load:${id}`, label: `${l.name}: ${l.kind === "spring" ? "force" : l.kind === "torque" ? "torque" : "force"}`, unit: l.kind === "torque" ? "N·mm" : "N", values: frames.map(f => f.load[id]?.f ?? 0) });
-    if (l.kind === "spring") out.push({ key: `len:${id}`, label: `${l.name}: length`, unit: "mm", values: frames.map(f => f.load[id]?.l ?? 0) });
+    out.push(ser(`load:${id}`, l.name, l.kind === "spring" ? "spring force" : l.kind === "torque" ? "torque" : "force", l.kind === "torque" ? "N·mm" : "N", frames.map(f => f.load[id]?.f ?? 0)));
+    if (l.kind === "spring") out.push(ser(`len:${id}`, l.name, "spring length", "mm", frames.map(f => f.load[id]?.l ?? 0)));
   }
   for (const id of Object.keys(f0.react)) {
     if (id.endsWith("~motor")) continue;
     const n = names.mate(id);
-    out.push({ key: `react:${id}:f`, label: `${n}: reaction force`, unit: "N", values: frames.map(f => (f.react[id] ? mag(f.react[id].f) : 0)) });
-    out.push({ key: `react:${id}:m`, label: `${n}: reaction moment`, unit: "N·mm", values: frames.map(f => (f.react[id] ? mag(f.react[id].m) : 0)) });
+    out.push(ser(`react:${id}:f`, n, "reaction force", "N", frames.map(f => (f.react[id] ? mag(f.react[id].f) : 0))));
+    out.push(ser(`react:${id}:m`, n, "reaction moment", "N·mm", frames.map(f => (f.react[id] ? mag(f.react[id].m) : 0))));
   }
-  out.push({ key: "energy:ke", label: "Kinetic energy", unit: "J", values: frames.map(f => f.ke) });
-  out.push({ key: "energy:pe", label: "Potential energy (gravity)", unit: "J", values: frames.map(f => f.pe) });
-  out.push({ key: "energy:se", label: "Spring energy", unit: "J", values: frames.map(f => f.se) });
-  out.push({ key: "energy:total", label: "Total energy", unit: "J", values: frames.map(f => f.ke + f.pe + f.se) });
+  out.push(ser("energy:ke", "", "Kinetic energy", "J", frames.map(f => f.ke)));
+  out.push(ser("energy:pe", "", "Potential energy (gravity)", "J", frames.map(f => f.pe)));
+  out.push(ser("energy:se", "", "Spring energy", "J", frames.map(f => f.se)));
+  out.push(ser("energy:total", "", "Total energy", "J", frames.map(f => f.ke + f.pe + f.se)));
   return out;
 }
 

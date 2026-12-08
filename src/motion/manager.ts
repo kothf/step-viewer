@@ -16,6 +16,7 @@ import type { V3 } from "../model/types";
 import type { Viewer } from "../viewer/Viewer";
 import { AXIS_MATES, valueMate, axisLock, cameraAt, colorAt, explodeKeys, fadeKeys, frameAt, poseAt, posed, frameCount, frameTime, motorAmount, orbitKeys, exprValue, motorPlotUnit, motorSeries, type MotorPlot, parsePoints, parseSegments, playTime, type PointsFit, sortKeys, valueAt } from "./evaluate";
 import { encodeGif, gifDelays } from "./gif";
+import { DynPanel } from "./dynUi";
 import { frameName, frameTimes } from "./frames";
 import { zip } from "../model/zip";
 import { clashCsv, clashItems, pairKey, steadyClashes, type ClashItem } from "./interfere";
@@ -89,7 +90,7 @@ export class MotionManager {
   clashStop = false;
   /** The selected key or motor; setting it drops the other selected keys. */
   get sel(): Sel { return this._sel; }
-  set sel(v: Sel) { this._sel = v; this.more = []; if (v) { this.selTrace = null; this.clashOpen = false; } }
+  set sel(v: Sel) { this._sel = v; this.more = []; if (v) { this.selTrace = null; this.clashOpen = false; if (this.dyn) this.dyn.sel = null; } }
   /** The copied keys (Ctrl+C or the key menu): each with its track, the unit of that track and its time after the first. */
   private clip: { items: { track: string; unit: string; dt: number; key: AnyKey }[] } | null = null;
   /** Timeline zoom (view only): 1 shows the whole study, 2 half of it, … (a CAD app's Zoom In / Zoom Out / Zoom to Fit). */
@@ -112,6 +113,8 @@ export class MotionManager {
   private renderWaiters: (() => void)[] = [];
   recording: "webm" | "gif" | "png" | null = null;
   private grip: HTMLDivElement;
+  /** The dynamics side of a dynamic study (set-up, run, results). */
+  readonly dyn: DynPanel;
 
   constructor(private asm: AsmController, private viewer: Viewer) {
     this.pane = document.createElement("section");
@@ -123,13 +126,29 @@ export class MotionManager {
     // The timeline pane resizes from its top edge and keeps its height (FR-UI-002).
     this.grip = makeGrip({ key: "motion", axis: "y", sign: -1, def: 240, min: 120, measure: () => this.pane.offsetHeight, max: () => Math.max(160, this.viewer.size.y - 60), apply: px => { this.pane.style.height = px == null ? "" : `${px}px`; this.pane.style.maxHeight = px == null ? "" : "none"; }, label: "Resize the motion study" });
     this.grip.classList.add("mo-grip");
+    const self = this;
+    this.dyn = new DynPanel({
+      get study() { return self.study; },
+      edit: fn => self.edit(fn),
+      baseKey: () => self.key0(),
+      tfsNow: () => self.tfsAt(Math.round(self.time * self.study.fps), self.time),
+      time: () => self.time,
+      render: () => self.render(),
+      showAt: tq => self.showAt(tq),
+      setStatus: x => self.setStatus(x),
+      fileBase: () => self.fileBase(),
+      compName: id => self.compName(id),
+      clearOtherSel: () => { self.sel = null; self.selTrace = null; self.clashOpen = false; },
+      pane: this.pane,
+    }, asm);
     asm.motion = { open: () => this.show(), rebuilt: () => this.rebuilt(), close: () => this.hide(), dragFrom: id => this.dragFrom(id), holdsDrag: id => this.open && !this.movable().some(c => c.id === id), dragged: (id, tf) => this.keyPose(id, tf), canKeyMate: id => this.canKeyMate(id), mateKey: (id, v) => this.keyMate(id, v) };
     // Picking a trace point: the click on the view goes to the study, not to the assembly's tools or the orbit controls.
     window.addEventListener("pointerdown", e => {
-      if (!this.tracing || e.button !== 0 || e.target !== viewer.renderer.domElement) return;
+      if (!(this.tracing || this.dyn.picking) || e.button !== 0 || e.target !== viewer.renderer.domElement) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      this.pickTrace(e.clientX, e.clientY);
+      if (this.dyn.picking) this.dyn.pick(e.clientX, e.clientY);
+      else this.pickTrace(e.clientX, e.clientY);
     }, true);
     viewer.onRender(() => {
       if (this.capture) this.capture(viewer.renderer.domElement);
@@ -462,6 +481,7 @@ export class MotionManager {
 
   /** Solves frames up to `i` (each from the frame before). */
   private ensure(i: number) {
+    if (this.study.type === "dynamics") { this.ensureDyn(i); return; }
     const key = this.key0();
     if (key !== this.cacheKey) { this.frames = []; this.badFrames.clear(); this.cacheKey = key; }
     const s = this.study, doc = this.asm.doc;
@@ -483,6 +503,18 @@ export class MotionManager {
       const r = this.asm.motionSolve(f.values, extra, n ? this.frames[n - 1] : undefined);
       if (!r.ok) this.badFrames.add(n);
       this.frames.push(r.tfs);
+    }
+  }
+
+  /** A dynamic study's frames: the run's (while it runs, as far as it got), then held at the last one (or at rest). */
+  private ensureDyn(i: number) {
+    const key = `dyn|${this.dyn.stamp()}`;
+    if (key !== this.cacheKey) { this.frames = []; this.badFrames.clear(); this.cacheKey = key; }
+    if (this.frames.length > i) return;
+    const rest = this.asm.restTfs(), fr = this.dyn.frames();
+    while (this.frames.length <= i) {
+      const f = fr[this.frames.length] ?? fr[fr.length - 1];
+      this.frames.push(f ? { ...rest, ...f.tfs } : rest);
     }
   }
 
@@ -780,6 +812,7 @@ export class MotionManager {
   private updatePlot(i: number) {
     const mbox = this.pane.querySelector<HTMLElement>(".mo-motor-plot"), m = this.sel && this.study.tracks.find(k => k.id === this.sel!.track);
     if (mbox && m?.kind === "motor") mbox.innerHTML = this.motorPlotHtml(m);
+    if (this.study.type === "dynamics") this.dyn.updatePlot();
     const x = this.traces.find(k => k.id === this.selTrace), box = this.pane.querySelector<HTMLElement>(".mo-trace-plot");
     if (!x || !box) return;
     box.innerHTML = this.plotHtml(x, i);
@@ -1030,7 +1063,10 @@ export class MotionManager {
   // ---------- playback ----------
 
   /** Whether frames up to `i` are solved for the study as it is now. */
-  private solvedTo(i: number) { return this.key0() === this.cacheKey && this.frames.length > i; }
+  private solvedTo(i: number) {
+    if (this.study.type === "dynamics") return this.dyn.complete();
+    return this.key0() === this.cacheKey && this.frames.length > i;
+  }
 
   /**
    * Solves frames up to `i` a few at a time, yielding between batches so the page stays live, with
@@ -1038,6 +1074,7 @@ export class MotionManager {
    * page for minutes). Resolves false when cancelled (Play again, Stop, or the study closing).
    */
   async calculate(i: number): Promise<boolean> {
+    if (this.study.type === "dynamics") return this.dyn.calculate();
     const run = ++this.calcRun;
     const t0 = performance.now();
     let slice = performance.now();
@@ -1266,6 +1303,7 @@ export class MotionManager {
     this.recording = null;
     this.capture = null; this.viewer.bareKeep = null;
     this.pause();
+    this.dyn.close();
     this.open = false;
     this.pane.hidden = true;
     document.getElementById("app")?.classList.remove("motion-on");
@@ -1281,6 +1319,7 @@ export class MotionManager {
     if (!this.open) return;
     if (!this.asm.doc) { this.hide(); return; }
     if (this.studyId && !this.studies.some(s => s.id === this.studyId)) this.studyId = this.studies[0]?.id ?? "";
+    this.dyn.rebuilt();
     this.frames = [];
     this.cacheKey = "";
     this.render();
@@ -1338,7 +1377,8 @@ export class MotionManager {
       return `<div class="mo-name mo-trace${this.selTrace === x.id ? " sel" : ""}${x.off ? " off" : ""}" data-trace="${esc(x.id)}"><span class="mo-ico" aria-hidden="true" style="color:${esc(x.color)}">〰</span><span class="mo-kind">${esc(t("Trace path"))}</span><span class="mo-tn" translate="no">${esc(c?.name ?? "?")}</span>`
         + `<span class="mo-acts"><input type="checkbox" data-ton="${esc(x.id)}"${x.off ? "" : " checked"} title="${esc(t("Show the path"))}" aria-label="${esc(t("Show the path"))}" />${ib(`tdel:${x.id}`, "✕", t("Delete trace path"))}</span></div>`;
     }).join("");
-    const tlanes = this.traces.map(x => `<div class="mo-tlane${x.off ? " off" : ""}" data-tlane="${esc(x.id)}"></div>`).join("");
+    const dyn = s.type === "dynamics";
+    const tlanes = this.traces.map(x => `<div class="mo-tlane${x.off ? " off" : ""}" data-tlane="${esc(x.id)}"></div>`).join("") + (dyn ? this.dyn.lanesHtml() : "");
     const lanes = s.tracks.map(k => {
       let inner = "";
       if (k.kind === "motor") inner = `<button class="mo-bar${this.sel?.track === k.id ? " sel" : ""}" data-bar="${esc(k.id)}" style="left:${this.x(k.start)};width:calc(${this.x(Math.max(0, k.end - k.start))})" title="${esc(t("Motor"))}" aria-label="${esc(t("Motor"))} ${esc(fmt(k.start))}–${esc(fmt(k.end))} ${esc(t("s"))}"></button>`;
@@ -1349,11 +1389,12 @@ export class MotionManager {
       }
       return `<div class="mo-lane${k.off ? " off" : ""}" data-lane="${esc(k.id)}">${inner}</div>`;
     }).join("");
-    const empty = s.tracks.length || this.traces.length ? "" : `<p class="mo-empty muted">${esc(dr.value.length + dr.axis.length || doc.explodes?.length ? t("Add a track: keys or a motor on a mate, an exploded view or camera keys.") : t("Add a distance, angle, concentric or hinge mate (or an exploded view) to animate it."))}</p>`;
+    const empty = s.tracks.length || this.traces.length || (dyn && s.dyn?.items.length) ? "" : dyn ? `<p class="mo-empty muted">${esc(t("Gravity acts on every component that is not fixed. Add springs, forces or a motor, then press Calculate."))}</p>` : `<p class="mo-empty muted">${esc(dr.value.length + dr.axis.length || doc.explodes?.length ? t("Add a track: keys or a motor on a mate, an exploded view or camera keys.") : t("Add a distance, angle, concentric or hinge mate (or an exploded view) to animate it."))}</p>`;
     const playMode = s.play ?? "once";
     this.pane.innerHTML = `<div class="mo-head">`
       + `<h2 class="mo-title">${esc(t("Motion study"))}</h2>`
       + `<label class="mo-f"><select data-mo="study" aria-label="${esc(t("Study"))}">${studyOpts}</select></label>`
+      + `<label class="mo-f"><select data-mo="type" aria-label="${esc(t("Study type"))}" title="${esc(t("Animation: motion from motors and keys only. Dynamics: motion from masses, gravity, springs and forces."))}"><option value="animation"${dyn ? "" : " selected"}>${esc(t("Animation"))}</option><option value="dynamics"${dyn ? " selected" : ""}>${esc(t("Dynamics"))}</option></select></label>`
       + `<label class="mo-f"><span>${esc(t("Name"))}</span><input type="text" data-mo="name" value="${esc(s.name)}" translate="no" spellcheck="false" /></label>`
       + ib("new", "＋", t("New motion study")) + ib("dupstudy", "⧉", t("Duplicate motion study")) + ib("delstudy", "🗑", t("Delete motion study"), s.id ? "" : " disabled")
       + `<label class="mo-f"><span>${esc(t("Duration"))}</span><input type="text" inputmode="decimal" data-mo="duration" value="${esc(fmt(s.duration))}" class="mo-n" /><span class="muted">${esc(t("s"))}</span></label>`
@@ -1379,7 +1420,7 @@ export class MotionManager {
       + `<label class="mo-f"><select data-mo="gifw" aria-label="${esc(t("GIF width"))}" title="${esc(t("GIF width"))}">${GIF_WIDTHS.map(v => `<option value="${v}"${v === this.gifOpts.w ? " selected" : ""}>${esc(t("{n} px", { n: v }))}</option>`).join("")}</select></label>`
       + `<label class="mo-f"><select data-mo="giffps" aria-label="${esc(t("GIF frame rate"))}" title="${esc(t("GIF frame rate (the GIF plays at the playback speed)"))}">${GIF_RATES.map(v => `<option value="${v}"${v === this.gifOpts.fps ? " selected" : ""}>${v} fps</option>`).join("")}</select></label>`
       + `<button class="btn small" data-mo="png" title="${esc(t("Save every frame of the study as PNG images in a ZIP"))}">${esc(this.recording === "png" ? t("Stop recording") : t("Images"))}</button>`
-      + `</div><div class="mo-body"><div class="mo-names"><div class="mo-name mo-rhead">${esc(t("Tracks"))}</div>${names}</div>`
+      + `</div>${dyn ? this.dyn.barHtml() : ""}<div class="mo-body"><div class="mo-names"><div class="mo-name mo-rhead">${esc(t("Tracks"))}</div>${names}${dyn ? this.dyn.namesHtml() : ""}</div>`
       + `<div class="mo-tlw"><div class="mo-tl" style="width:calc(${this.zoom * 100}% - 20px)"><div class="mo-ruler" data-ruler title="${esc(t("Click or drag to move the playhead"))}">${ticks}${this.clashLane()}</div>${lanes}${tlanes}${empty}<div class="mo-head-line" aria-hidden="true"></div></div></div></div>`
       + `<div class="mo-props">${this.propsHtml()}</div><div class="mo-status muted" role="status"></div>`;
     this.pane.prepend(this.grip);
@@ -1417,8 +1458,11 @@ export class MotionManager {
   private propsHtml(): string {
     const tx = this.selTrace ? this.traces.find(k => k.id === this.selTrace) : undefined;
     if (tx) return this.traceProps(tx);
+    const dyn = this.study.type === "dynamics";
+    if (dyn && this.dyn.sel) return this.dyn.propsHtml();
     const sel = this.sel, tr = sel && this.study.tracks.find(k => k.id === sel.track);
     if ((!sel || !tr) && this.clashOpen && this.clash?.study === this.study.id) return this.clashProps();
+    if ((!sel || !tr) && dyn) return this.dyn.propsHtml();
     if (!sel || !tr) return `<span class="muted">${esc(t("Select a key or a motor to edit it; double-click a track to add a key."))}</span>`;
     const field = (label: string, key: string, v: string, unitTxt = "") => `<label class="mo-f"><span>${esc(label)}</span><input type="text" inputmode="decimal" class="mo-n" data-p="${key}" value="${esc(v)}" />${unitTxt ? `<span class="muted">${esc(unitTxt)}</span>` : ""}</label>`;
     const interpSel = (v: Interp | undefined) => `<label class="mo-f"><span>${esc(t("Interpolation"))}</span><select data-p="interp">${INTERPS.map(([k, l]) => `<option value="${k}"${(v ?? "linear") === k ? " selected" : ""}>${esc(t(l))}</option>`).join("")}</select></label>`;
@@ -1540,7 +1584,9 @@ export class MotionManager {
     on("input[data-mo=clashall]", "change", (_e, el) => { this.clashAll = (el as HTMLInputElement).checked; this.checkInterference(); });
     on("input[data-mo=clashstop]", "change", (_e, el) => { this.clashStop = (el as HTMLInputElement).checked; });
     on("button[data-clt]", "click", (_e, el) => this.seek(Number(el.dataset.clt)));
-    on("select[data-mo=study]", "change", (_e, el) => { this.stop(); this.studyId = (el as HTMLSelectElement).value; this.sel = null; this.render(); this.showAt(0); });
+    on("select[data-mo=type]", "change", (_e, el) => { this.stop(); this.dyn.setType((el as HTMLSelectElement).value === "dynamics"); });
+    if (s.type === "dynamics") this.dyn.bind(on);
+    on("select[data-mo=study]", "change", (_e, el) => { this.stop(); this.dyn.close(); this.dyn.sel = null; this.studyId = (el as HTMLSelectElement).value; this.sel = null; this.render(); this.showAt(0); });
     on("select[data-mo=add]", "change", (_e, el) => { const v = (el as HTMLSelectElement).value; if (v === "trace:") { (el as HTMLSelectElement).value = ""; this.startTrace(); } else if (v.startsWith("mplot:")) this.addMatePlot(v.slice(6)); else if (v === "gap:") this.addGap(); else if (v) this.addTrack(v); });
     on(".mo-name[data-trace]", "click", (e, el) => { if ((e.target as HTMLElement).closest("input, button")) return; this.sel = null; this.selTrace = el.dataset.trace!; this.render(); this.showAt(this.time); });
     on("input[data-ton]", "change", (_e, el) => { const v = (el as HTMLInputElement).checked; this.setTrace(el.dataset.ton!, x => { if (v) delete x.off; else x.off = true; }); });
@@ -2190,6 +2236,7 @@ export class MotionManager {
     const tag = (e.target as HTMLElement).tagName;
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
     if (e.key === "Escape" && this.tracing) { e.preventDefault(); this.stopTracing(); return; }
+    if (e.key === "Escape" && this.dyn.picking) { e.preventDefault(); this.dyn.cancelPick(); return; }
     if ((e.key === "Delete" || e.key === "Backspace") && this.selTrace && !this.sel) { e.preventDefault(); this.deleteTrace(this.selTrace); return; }
     if (e.key === " ") { e.preventDefault(); this.play(); }
     else if ((e.key === "Delete" || e.key === "Backspace") && this.sel) { e.preventDefault(); this.deleteSel(); }

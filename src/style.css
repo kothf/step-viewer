@@ -1411,6 +1411,16 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 /* Motion trace paths (FR-FT-122): their rows have an empty lane; the panel plots the selected one. */
 .motion .mo-tlane { position: relative; height: 26px; border-bottom: 1px solid var(--line); background: repeating-linear-gradient(90deg, transparent 0 6px, color-mix(in srgb, var(--line) 50%, transparent) 6px 7px); }
 .motion .mo-tlane.off { opacity: 0.55; }
+/* Dynamic studies (FRS-mechanisms DY1). */
+.motion .mo-dyn .mo-dyn-state { flex: 1 1 14em; min-width: 10em; color: var(--muted); }
+.motion .mo-dyn .mo-dyn-state.bad, .motion .mo-warn { color: var(--warn-text); }
+.motion .mo-dlane { background: none; }
+.motion .mo-dyn-mass { width: 100%; }
+.motion .mo-dyn-mass table { border-collapse: collapse; margin-top: 4px; }
+.motion .mo-dyn-mass td, .motion .mo-dyn-mass th { padding: 2px 8px 2px 0; text-align: left; font-weight: normal; }
+.motion .mo-dyn-mass th { color: var(--muted); }
+.motion .mo-dyn-plot { width: 100%; }
+.motion [aria-invalid=true] { border-color: var(--warn-text); }
 .motion .mo-cspan { position: absolute; bottom: 0; height: 4px; min-width: 2px; background: var(--danger); pointer-events: none; }
 .motion .mo-clashes { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; width: 100%; }
 .motion .mo-clash { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
