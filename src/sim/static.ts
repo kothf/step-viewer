@@ -219,7 +219,7 @@ export interface StaticProblem {
   /** How pairs of domains are joined where they touch, when not bonded: sliding (only the motion across the
    * surface is shared), not at all, or contact (FR-NLC: pressed together they slide without friction, pulled
    * apart they open; `reach` = how far apart, mm, two faces may start and still be found, default `gap`). */
-  links?: { a: number; b: number; type: "sliding" | "none" | "adhesive" | "contact"; kn?: number; kt?: number; reach?: number }[];
+  links?: { a: number; b: number; type: "sliding" | "none" | "adhesive" | "contact"; kn?: number; kt?: number; reach?: number; /** contact: Coulomb friction coefficient (FR-FC-001), absent or 0 = frictionless */ mu?: number }[];
   fixed: Support[];
   loads: Load[];
   bolts?: Bolt[];
@@ -298,6 +298,8 @@ export interface Contact {
   /** Contact (static): the area pressed together at the end (mm²), the highest pressure (MPa), the widest
    * opening between the faces (mm) and the starting gap's widest (mm). */
   closed?: number; pressure?: number; opening?: number; gap0?: number;
+  /** Contact with friction (FR-FC-002): the closed area that sticks and that slips (mm²), and the friction coefficient. */
+  stick?: number; slip?: number; mu?: number;
 }
 
 export interface StaticResult {
@@ -323,6 +325,8 @@ export interface StaticResult {
   contacts?: Contact[];
   /** With contact pairs (static): solves the active set took, and whether it settled within `CONTACT_STEPS`. */
   contactSteps?: number; contactSettled?: boolean;
+  /** Contact points after the active set (FR-FC-002): x, y, z, nx, ny, nz, state (0 open, 1 stuck or frictionless closed, 2 slipping) each. */
+  contactPts?: Float32Array;
   /** Per bolt, in the order given (static solves). */
   bolts?: BoltResult[];
   welds?: WeldResult[];
@@ -360,6 +364,8 @@ export const DIRECT_LIMIT = 6000;
 const CPT = 12;
 /** Most solves the contact active set may take (FR-NLC-003). */
 export const CONTACT_STEPS = 30;
+/** With friction: more rounds, the friction loads settling by halves (FRICTION_RELAX). */
+export const FRICTION_STEPS = 60, FRICTION_RELAX = 0.5, FLIP_MAX = 4, SLIP_SHARE = 0.5, SLIDE_MISS = 0.05;
 /** The memory budget of a solve (NFR-SIM-005), bytes. */
 /** Joins between bodies: triangles far smaller than a cell take a lower rule (off = the full rule everywhere, tests). */
 let smallJoins = true;
@@ -1071,8 +1077,9 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     addSym(Kaa, Saa, na); addSym(Kbb, Sbb, nc);
     for (let i = 0; i < ma; i++) for (let j = 0; j < mc; j++) { const v = Sab[i * mc + j]; Kab[i * mc + j] += v; Kba[j * ma + i] += v; }
   };
-  // a sliding joint shares only the motion along this normal (null: all of it)
-  let slideN: number[] | null = null;
+  // a sliding joint shares only the motion along this normal (null: all of it); with `slideT` only the motion
+  // square to it (a sticking contact's tangential terms)
+  let slideN: number[] | null = null, slideT = false;
   // block (rows i, cols j): −½ s_i N_i M_j − ½ s_j N_j M_iᵀ + γ s_i s_j N_i N_j I
   // with i = j the block is symmetric, so b ≥ a is made and mirrored (the same values `pair` adds)
   function pairSym(K: Float64Array, N: Float64Array, M: Float64Array, s: number, n: number, w: number) {
@@ -1084,7 +1091,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         for (let c = 0; c < 3; c++) {
           const row = (3 * a + c) * m + 3 * b, col = 3 * a + c;
           for (let d = b === a ? c : 0; d < 3; d++) {
-            const v = -na * M[9 * b + c * 3 + d] - nbv * M[9 * a + d * 3 + c] + (sn ? pen * sn[c] * sn[d] : c === d ? pen : 0);
+            const v = -na * M[9 * b + c * 3 + d] - nbv * M[9 * a + d * 3 + c] + (sn ? pen * ((slideT && c === d ? 1 : 0) - (slideT ? 1 : -1) * sn[c] * sn[d]) : c === d ? pen : 0);
             K[row + d] += v;
             if (b !== a || d !== c) K[(3 * b + d) * m + col] += v;
           }
@@ -1102,7 +1109,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         for (let c = 0; c < 3; c++) {
           const row = (3 * a + c) * m + 3 * b, col = 3 * a + c;
           for (let d = 0; d < 3; d++) {
-            const v = -na * Mj[9 * b + c * 3 + d] - nbv * Mi[9 * a + d * 3 + c] + (sn ? pen * sn[c] * sn[d] : c === d ? pen : 0);
+            const v = -na * Mj[9 * b + c * 3 + d] - nbv * Mi[9 * a + d * 3 + c] + (sn ? pen * ((slideT && c === d ? 1 : 0) - (slideT ? 1 : -1) * sn[c] * sn[d]) : c === d ? pen : 0);
             K[row + d] += v;
             KT[(3 * b + d) * mt + col] += v;
           }
@@ -1138,7 +1145,8 @@ export function solveStatic(pb: StaticProblem): StaticResult {
    * The normal-only joining terms of contact point k (as a sliding joint's, with the gap: [u]·n = g0) added to
    * the matrix with weight sign·w, or with `rhs` the gap's share of the load: −{σ(v) n}·n g0 + γ g0 n·[v].
    */
-  const contactTerms = (k: number, sign: number, rhs: Float64Array | null) => {
+  const contactTerms = (k: number, sign: number, rhs: Float64Array | null, tang = false) => {
+    if (tang && rhs) return;
     const o = CPT * k, ea = cpts[o + 1], eb = cpts[o + 2], x = cpts[o + 3], y = cpts[o + 4], z = cpts[o + 5], w = cpts[o + 6];
     const nrm = [cpts[o + 7], cpts[o + 8], cpts[o + 9]], g0 = cpts[o + 11];
     const a = domE[ea], b = domE[eb], EA = grid.elems[ea], EB = grid.elems[eb];
@@ -1149,9 +1157,11 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     for (let q2 = 0; q2 < nb; q2++) traction(bas.g, 3 * q2, nrm, lam, mu, MA, 9 * q2);
     setMat(eb);
     for (let q2 = 0; q2 < nb; q2++) traction(bas2.g, 3 * q2, nrm, lam, mu, MB, 9 * q2);
+    // normal terms: only the traction's part along the normal; tangential (a sticking point): the rest
     for (const M of [MA, MB]) for (let q2 = 0; q2 < nb; q2++) for (let d = 0; d < 3; d++) {
       const r = 9 * q2 + d, sN = nrm[0] * M[r] + nrm[1] * M[r + 3] + nrm[2] * M[r + 6];
-      M[r] = nrm[0] * sN; M[r + 3] = nrm[1] * sN; M[r + 6] = nrm[2] * sN;
+      if (tang) { M[r] -= nrm[0] * sN; M[r + 3] -= nrm[1] * sN; M[r + 6] -= nrm[2] * sN; }
+      else { M[r] = nrm[0] * sN; M[r + 3] = nrm[1] * sN; M[r + 6] = nrm[2] * sN; }
     }
     gamma = cpts[o + 10];
     if (rigidD[a] !== rigidD[b]) {
@@ -1172,18 +1182,29 @@ export function solveStatic(pb: StaticProblem): StaticResult {
       }
       return;
     }
-    slideN = nrm;
+    slideN = nrm; slideT = tang;
     pairSym(A.block(ea, ea), bas.v, MA, 1, na, sign * w);
     pairBoth(A.block(ea, eb), A.block(eb, ea), bas.v, MA, 1, na, bas2.v, MB, -1, nc, sign * w);
     pairSym(A.block(eb, eb), bas2.v, MB, -1, nc, sign * w);
-    slideN = null;
+    slideN = null; slideT = false;
   };
+  /** A slipping point's friction (FR-FC-001): the traction t (on a, from b) as a load, w t·(v_a − v_b). */
+  const frictionLoad = (k: number, t: ArrayLike<number>, f: Float64Array) => {
+    const o = CPT * k, ea = cpts[o + 1], eb = cpts[o + 2], x = cpts[o + 3], y = cpts[o + 4], z = cpts[o + 5], w = cpts[o + 6];
+    for (const [e, s] of [[ea, 1], [eb, -1]]) {
+      const E = grid.elems[e], q = off[e];
+      bas.eval(x, y, z, E.c, E.s);
+      for (let a2 = 0; a2 < nbs[e]; a2++) for (let c = 0; c < 3; c++) f[q + 3 * a2 + c] += s * w * bas.v[a2] * t[c];
+    }
+  };
+  // contactPress's tangential part: the traction along the faces with the point stuck ({σn}_t − γ[u]_t) and the jump [u]_t
+  const ctt = new Float64Array(3), cut = new Float64Array(3);
   /** The normal traction b presses on a with at contact point k, Nitsche's {σnn} − γ([u]·n − g0) (< 0 = pressed), and [u]·n − g0. */
   const contactPress = (k: number, xs: Float64Array): [number, number] => {
     const o = CPT * k, ea = cpts[o + 1], eb = cpts[o + 2], x = cpts[o + 3], y = cpts[o + 4], z = cpts[o + 5];
     const nrm = [cpts[o + 7], cpts[o + 8], cpts[o + 9]], g0 = cpts[o + 11];
     const oneRigid = rigidD[domE[ea]] !== rigidD[domE[eb]];
-    let tn = 0, un = 0;
+    ctt.fill(0); cut.fill(0);
     for (const [e, sg] of [[ea, 1], [eb, -1]]) {
       const E = grid.elems[e], q = off[e];
       bas.eval(x, y, z, E.c, E.s);
@@ -1193,13 +1214,15 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         traction(bas.g, 3 * b, nrm, lam, mu, MA, 0);
         for (let d = 0; d < 3; d++) {
           const v = xs[q + 3 * b + d];
-          un += sg * bas.v[b] * v * nrm[d];
-          tn += half * v * (nrm[0] * MA[d] + nrm[1] * MA[3 + d] + nrm[2] * MA[6 + d]);
+          cut[d] += sg * bas.v[b] * v;
+          ctt[0] += half * MA[d] * v; ctt[1] += half * MA[3 + d] * v; ctt[2] += half * MA[6 + d] * v;
         }
       }
     }
+    const un = cut[0] * nrm[0] + cut[1] * nrm[1] + cut[2] * nrm[2], tn = ctt[0] * nrm[0] + ctt[1] * nrm[1] + ctt[2] * nrm[2];
     let g = cpts[o + 10];
     if (oneRigid) g = gam[rigidD[domE[ea]] ? eb : ea];
+    for (let d = 0; d < 3; d++) { cut[d] -= un * nrm[d]; ctt[d] -= tn * nrm[d] + g * cut[d]; }
     return [tn - g * (un - g0), un - g0];
   };
   // the joining points, kept for the connection forces: contact, elements a and b, x, y, z, w, normal, γ
@@ -1213,13 +1236,15 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     const eps = 2e-3 * grid.h, gap = Math.max(0, pb.gap ?? 0), nd = doms.length;
     const how = new Map<number, "sliding" | "none" | "adhesive" | "contact">();
     // contact pairs search as far as their reach
-    const reach = new Map<number, number>();
+    const reach = new Map<number, number>(), muOf = new Map<number, number>();
     for (const l of pb.links ?? []) {
       const key = Math.min(l.a, l.b) * nd + Math.max(l.a, l.b);
       how.set(key, l.type);
       if (l.type === "contact") {
         if (pb.thermo) throw new Error("E-SIM-CONTACTTEMP");
         reach.set(key, Math.max(gap, l.reach ?? 0));
+        if (l.mu != null && !(l.mu >= 0 && l.mu < 10)) throw new Error("E-SIM-FRICTION");
+        if (l.mu! > 0) muOf.set(key, l.mu!);
       }
       if (l.type === "adhesive") {
         if (!(l.kn! > 0) || !(l.kt! > 0)) throw new Error("E-SIM-ADHESIVE");
@@ -1273,15 +1298,19 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         const slide = how.get(a * nd + b) === "sliding" || cont;
         let f = found.get(a * nd + b);
         const glue = glues.get(a * nd + b);
-        if (!f) { f = { c: { a, b, area: 0, type: glue ? "adhesive" : cont ? "contact" : slide ? "sliding" : "bonded" }, set: new RigidSet(a, b, rc, rL) }; found.set(a * nd + b, f); contacts.push(f.c); sets.push(f.set); glueOf.push(glue); }
+        if (!f) { f = { c: { a, b, area: 0, type: glue ? "adhesive" : cont ? "contact" : slide ? "sliding" : "bonded" }, set: new RigidSet(a, b, rc, rL) }; found.set(a * nd + b, f); contacts.push(f.c); sets.push(f.set); glueOf.push(glue); if (cont && muOf.has(a * nd + b)) f.c.mu = muOf.get(a * nd + b); }
         f.c.area += w;
-        for (let c = 0; c < 3; c++) for (let d = 0; d < 3; d++) PJ[3 * c + d] = slide ? nrm[c] * nrm[d] : c === d ? 1 : 0;
+        // friction holds along the faces as long as they press (FR-FC-001): counted as a bond here
+        const held = slide && !(cont && f.c.mu);
+        for (let c = 0; c < 3; c++) for (let d = 0; d < 3; d++) PJ[3 * c + d] = held ? nrm[c] * nrm[d] : c === d ? 1 : 0;
         f.set.add(PJ, x, y, z, w);
         const ea = grid.cells[ca].el, eb = grid.cells[cb].el, EA = grid.elems[ea], EB = grid.elems[eb];
         if (cont) {
           // contact points start closed; the active set below opens the ones pulled apart
           cpts.push(contacts.indexOf(f.c), ea, eb, x, y, z, w, nrm[0], nrm[1], nrm[2], Math.max(gam[ea], gam[eb]), g0);
           contactTerms(cpts.length / CPT - 1, 1, null);
+          // with friction they start stuck too (FR-FC-001)
+          if (f.c.mu) contactTerms(cpts.length / CPT - 1, 1, null, true);
           continue;
         }
         bas.eval(x, y, z, EA.c, EA.s);
@@ -2018,9 +2047,12 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   }
   const t2 = now();
   let xs!: Float64Array, t3: number, iterations = 0;
-  let contactSteps = 0, contactSettled = true;
+  let contactSteps = 0, contactSettled = true, contactPts: Float32Array | undefined;
   // the starting gap of each contact point in `joins`, by its place there
   const joinG0 = new Map<number, number>();
+  // with friction, each closed contact point in `joins`: null = stuck (its whole traction counts), else the
+  // friction traction it slips with
+  const joinFric = new Map<number, Float64Array | null>();
   // tightening: the pair of forces on each preloaded bolt that leaves its preload in it once the joint has
   // given way under all of them (one solve per bolt, then a small system), added to the loads
   const tighten = (solve: (b: Float64Array) => Float64Array) => {
@@ -2050,6 +2082,8 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   progress("factor", 0, 1);
   const fitsS = modalRun || pb.solver || p < 2 ? null : directFits(A, DIRECT_LIMIT, DIRECT_FLOPS);
   const useCg = pb.solver === "pcg" || (pb.solver !== "direct" && p >= 2 && !(fitsS?.direct ?? A.size <= DIRECT_LIMIT));
+  // whether friction let some pairs slip in the last contact step (the loads must then still balance)
+  let slid = false;
   if (modalRun) {
     t3 = t2;
     xs = modalRun();
@@ -2057,11 +2091,21 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     // contact (FR-NLC): solve with the points closed, open those pulled apart and close those pushed in, again
     // until no point changes (a semi-smooth Newton method on the Nitsche contact law)
     const nc = cpts.length / CPT, closed = new Uint8Array(nc).fill(1), f0 = nc ? f.slice() : f;
+    // friction (FR-FC-001): per point the friction coefficient, whether it sticks (else it slips when closed), the
+    // friction traction a slipping point carries (on a, from b) and the pressure it was taken from
+    const muK = new Float64Array(nc), stuck = new Uint8Array(nc), fric = new Float64Array(3 * nc);
+    for (let k = 0; k < nc; k++) { muK[k] = contacts[cpts[CPT * k]].mu ?? 0; stuck[k] = muK[k] > 0 ? 1 : 0; }
+    const hasMu = muK.some(m => m > 0);
+    // the slip direction of each slipping pair of elements (unit, traction on a), by the key the normal state uses
+    const slipDir = new Map<number, [number, number, number]>(), flips = new Map<number, number>(), nflips = new Map<number, number>();
     t3 = t2;
     for (let step = 1; ; step++) {
       if (nc) {
         f.set(f0);
-        for (let k = 0; k < nc; k++) if (closed[k]) contactTerms(k, 1, f);
+        for (let k = 0; k < nc; k++) if (closed[k]) {
+          contactTerms(k, 1, f);
+          if (muK[k] && !stuck[k]) frictionLoad(k, fric.subarray(3 * k, 3 * k + 3), f);
+        }
       }
       const ts = now();
       if (useCg) {
@@ -2082,7 +2126,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         try { L = factorOf(A, fitsS?.plan); }
         catch (e) {
           // with points opened the parts may be held by nothing but each other: the loads pull them apart
-          if (step > 1 && String((e as Error).message).startsWith("E-SIM-SINGULAR")) throw new Error("E-SIM-APART");
+          if (step > 1 && String((e as Error).message).startsWith("E-SIM-SINGULAR")) throw new Error(slipDir.size ? "E-SIM-SLIDING" : "E-SIM-APART");
           throw e;
         }
         t3 += now() - ts;
@@ -2097,24 +2141,115 @@ export function solveStatic(pb: StaticProblem): StaticResult {
       // decided per pair of elements by the traction summed over its points: point by point the traction of a
       // high-degree basis swings about zero where the faces barely touch, and the active set never settled
       const want = new Uint8Array(nc), sum = new Map<number, number>(), keyOf = (k: number) => cpts[CPT * k + 1] * nel + cpts[CPT * k + 2];
-      for (let k = 0; k < nc; k++) { const key = keyOf(k); sum.set(key, (sum.get(key) ?? 0) + cpts[CPT * k + 6] * contactPress(k, xs)[0]); }
-      for (let k = 0; k < nc; k++) { want[k] = sum.get(keyOf(k))! < 0 ? 1 : 0; if (want[k] !== closed[k]) changed++; }
+      // per pair of elements: the summed normal traction, and with friction the pressed force, the stuck
+      // tangential traction and the tangential jump (x, y, z)
+      const fr = new Map<number, Float64Array>();
+      const press = new Float64Array(nc), tt = new Float64Array(3 * nc);
+      for (let k = 0; k < nc; k++) {
+        const key = keyOf(k), w = cpts[CPT * k + 6], tn = contactPress(k, xs)[0];
+        press[k] = tn;
+        sum.set(key, (sum.get(key) ?? 0) + w * tn);
+        if (!muK[k]) continue;
+        let F = fr.get(key);
+        if (!F) { fr.set(key, F = new Float64Array(9)); F[7] = muK[k]; }
+        F[0] -= w * tn; F[8] += w;
+        for (let d = 0; d < 3; d++) { tt[3 * k + d] = ctt[d]; F[1 + d] += w * ctt[d]; F[4 + d] += w * cut[d]; }
+      }
+      // a pair that opened and closed FLIP_MAX times stays closed: it barely touches, and with friction a neighbour
+      // letting go swung it open and shut for ever (the little pull it may then carry is far below the loads)
+      const turned = new Set<number>();
+      for (let k = 0; k < nc; k++) {
+        const key = keyOf(k);
+        want[k] = sum.get(key)! < 0 || (nflips.get(key) ?? 0) >= FLIP_MAX ? 1 : 0;
+        if (want[k] !== closed[k]) { changed++; turned.add(key); }
+      }
+      for (const key of turned) nflips.set(key, (nflips.get(key) ?? 0) + 1);
+      // stick or slip, per pair of elements: a stuck pair slips once its tangential traction passes μ times its
+      // pressure, a slipping one sticks again when it moves against its friction (a return mapping, FR-FC-001)
+      const wantStick = new Uint8Array(nc), dirNow = new Map<number, [number, number, number]>();
+      let moved = 0, total = 0;
+      // the touching area first: while points still open or close, stick and slip and the friction loads wait (the
+      // friction taken from the pressure of another touching area swung the stack pushed sideways for ever)
+      const normal = changed;
+      // stuck pairs past μ p slip a few at a time, the most loaded first: a part pressed on a bent one carries a
+      // shear that passes μ p nearly everywhere until the worst places have let go, and all of them slipping at once
+      // left nothing to hold the part (a cantilevered block read E-SIM-SLIDING under a tenth of μN)
+      let worst = 0;
+      if (!normal) for (const [key, F] of fr) if (!slipDir.has(key)) worst = Math.max(worst, Math.hypot(F[1], F[2], F[3]) / (F[7] * Math.max(0, F[0]) || 1e-300));
+      const slipFrom = Math.max(1 + 1e-9, SLIP_SHARE * worst);
+      for (const [key, F] of fr) {
+        const m = F[7], T = Math.hypot(F[1], F[2], F[3]), S = Math.hypot(F[4], F[5], F[6]);
+        const was = slipDir.get(key);
+        if (normal) { if (was) dirNow.set(key, was); continue; }
+        let stick: boolean;
+        if (!was) stick = T <= m * Math.max(0, F[0]) * slipFrom;
+        // still slipping while it moves against the friction it carries
+        else stick = !(S > 0) || F[4] * was[0] + F[5] * was[1] + F[6] * was[2] >= 0;
+        // a pair that went back and forth FLIP_MAX times stays slipping: at the edge of a stuck patch a pair's state
+        // swings with its neighbours' and the rounds never end (the friction it carries is then still μ p)
+        const fl = flips.get(key) ?? 0;
+        if (stick && was && fl >= FLIP_MAX) stick = false;
+        // a slipping pair's friction opposes its slip (on a: against a's motion relative to b), turned half way
+        // from the direction before: the slip of a pair beside a stuck one is small and its direction swings
+        if (!stick) {
+          let d: number[] = was && S > 0 ? [-F[4] / S, -F[5] / S, -F[6] / S] : T > 0 ? [F[1] / T, F[2] / T, F[3] / T] : [0, 0, 0];
+          if (was) { const h = [was[0] + d[0], was[1] + d[1], was[2] + d[2]], L = Math.hypot(h[0], h[1], h[2]); if (L > 1e-6) d = h.map(v => v / L); }
+          dirNow.set(key, [d[0], d[1], d[2]]);
+        }
+        if (stick === !was) { /* state kept */ } else { changed++; flips.set(key, fl + 1); }
+      }
+      for (let k = 0; k < nc; k++) {
+        if (!muK[k]) continue;
+        const d = dirNow.get(keyOf(k));
+        wantStick[k] = d ? 0 : 1;
+        if (!d || !want[k] || normal) continue;
+        // the pair's direction in this point's tangent plane, times μ p
+        const o = CPT * k, n = [cpts[o + 7], cpts[o + 8], cpts[o + 9]], dn = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+        // the pair's mean pressure: point by point the pressure of a high-degree basis swings, and friction
+        // loads that follow it fed the swing back (the stack pushed sideways ran away)
+        const F = fr.get(keyOf(k))!, p2 = muK[k] * Math.max(0, F[0]) / (F[8] || 1);
+        const v = [d[0] - dn * n[0], d[1] - dn * n[1], d[2] - dn * n[2]], L = Math.hypot(v[0], v[1], v[2]) || 1;
+        // half way from the friction before once it slipped then: the friction moves the pressure it is taken from
+        const r = slipDir.has(keyOf(k)) ? FRICTION_RELAX : 1;
+        for (let c = 0; c < 3; c++) {
+          const t = fric[3 * k + c] + r * (p2 * v[c] / L - fric[3 * k + c]);
+          moved += cpts[o + 6] * Math.abs(t - fric[3 * k + c]);
+          fric[3 * k + c] = t;
+        }
+        total += cpts[o + 6] * p2;
+      }
+      // the friction loads still moving (they follow the pressure of the solve before) count as a change
+      if (total > 0 && moved > 1e-4 * total) changed++;
       contactSteps = step;
       if (!changed) { contactSettled = true; break; }
       // all of a pair open: nothing holds the parts against each other any more (the loads part them)
-      if (step >= CONTACT_STEPS) { contactSettled = false; break; }
-      for (let k = 0; k < nc; k++) if (want[k] !== closed[k]) { contactTerms(k, want[k] ? 1 : -1, null); closed[k] = want[k]; }
-      progress("contact", step, CONTACT_STEPS);
+      if (step >= (hasMu ? FRICTION_STEPS : CONTACT_STEPS)) { contactSettled = false; break; }
+      for (let k = 0; k < nc; k++) {
+        const ws = want[k] && wantStick[k] ? 1 : 0, was = closed[k] && stuck[k] ? 1 : 0;
+        if (want[k] !== closed[k]) { contactTerms(k, want[k] ? 1 : -1, null); closed[k] = want[k]; }
+        if (muK[k] && ws !== was) contactTerms(k, ws ? 1 : -1, null, true);
+        if (muK[k]) stuck[k] = wantStick[k];
+      }
+      slipDir.clear();
+      for (const [key, d] of dirNow) slipDir.set(key, d);
+      slid = slipDir.size > 0;
+      progress("contact", step, hasMu ? FRICTION_STEPS : CONTACT_STEPS);
     }
     // the closed points join the connection forces; every point gives the pair's pressure and opening
+    contactPts = new Float32Array(7 * nc);
     for (let k = 0; k < nc; k++) {
       const o = CPT * k, c = contacts[cpts[o]], [tn, pen] = contactPress(k, xs);
+      contactPts.set([cpts[o + 3], cpts[o + 4], cpts[o + 5], cpts[o + 7], cpts[o + 8], cpts[o + 9], closed[k] ? (muK[k] && !stuck[k] ? 2 : 1) : 0], 7 * k);
       c.gap0 = Math.max(c.gap0 ?? 0, cpts[o + 11]);
       c.closed ??= 0; c.pressure ??= 0; c.opening ??= 0;
       if (closed[k]) {
         c.closed += cpts[o + 6];
         c.pressure = Math.max(c.pressure, -tn);
         joinG0.set(joins.length, cpts[o + 11]);
+        if (muK[k]) {
+          if (stuck[k]) { c.stick = (c.stick ?? 0) + cpts[o + 6]; joinFric.set(joins.length, null); }
+          else { c.slip = (c.slip ?? 0) + cpts[o + 6]; joinFric.set(joins.length, fric.slice(3 * k, 3 * k + 3)); }
+        }
         joins.push(cpts[o], cpts[o + 1], cpts[o + 2], cpts[o + 3], cpts[o + 4], cpts[o + 5], cpts[o + 6], cpts[o + 7], cpts[o + 8], cpts[o + 9], cpts[o + 10]);
       } else c.opening = Math.max(c.opening, -pen);
     }
@@ -2182,6 +2317,16 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     });
     return R;
   });
+  // a part held by friction alone, slipping everywhere, gives a matrix that is singular in exact numbers but may
+  // factor in floating point: the answer is then nonsense whose supports do not balance the loads (a block pushed
+  // by 2 μN read a reaction of a quarter of the push). Rounding and the Nitsche flux keep the balance to well
+  // under a per cent in every case checked
+  if (slid && !pb.relief) {
+    const S = [0, 0, 0];
+    for (const R of reactions) for (let c = 0; c < 3; c++) S[c] += R.force[c];
+    const F = applied.force, miss = Math.hypot(S[0] + F[0], S[1] + F[1], S[2] + F[2]);
+    if (miss > SLIDE_MISS * Math.hypot(F[0], F[1], F[2])) throw new Error("E-SIM-SLIDING");
+  }
 
   // bolts: the beam's end forces from the two patches' mean motions
   const bolts: BoltResult[] | undefined = boltSet.length && !modal ? boltSet.map(b => {
@@ -2271,8 +2416,11 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         for (let c = 0; c < 3; c++) ta[c] = -(gl[1] * ua[c] + (gl[0] - gl[1]) * un * nrm[c]);
       }
       if (contacts[ci].type === "sliding" || contacts[ci].type === "contact") {
-        const tn = ta[0] * nrm[0] + ta[1] * nrm[1] + ta[2] * nrm[2] + g * (joinG0.get(o) ?? 0);
-        for (let c = 0; c < 3; c++) ta[c] = tn * nrm[c];
+        const t0 = ta[0] * nrm[0] + ta[1] * nrm[1] + ta[2] * nrm[2], tn = t0 + g * (joinG0.get(o) ?? 0);
+        const fr = joinFric.get(o);
+        // stuck: the traction along the faces counts as it is; slipping: the friction it carries
+        if (fr === null) for (let c = 0; c < 3; c++) ta[c] += (tn - t0) * nrm[c];
+        else for (let c = 0; c < 3; c++) ta[c] = tn * nrm[c] + (fr ? fr[c] : 0);
       }
       // a passes to b the opposite
       const T = tot[ci], fx = -w * ta[0], fy = -w * ta[1], fz = -w * ta[2];
@@ -2320,7 +2468,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     ms: { grid: t1 - t0, assemble: t2 - t1, factor: t3 - t2, solve: t4 - t3 },
     reactions, applied, eta, prevError, accel,
     ...(doms ? { contacts } : {}),
-    ...(cpts.length ? { contactSteps, contactSettled } : {}),
+    ...(cpts.length ? { contactSteps, contactSettled, contactPts } : {}),
     ...(bolts ? { bolts } : {}),
     ...(welds ? { welds } : {}),
     ...(connectors ? { connectors } : {}),

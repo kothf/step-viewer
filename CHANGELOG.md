@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.896.0] - 2026-12-08
+## [1.897.0] - 2026-12-08
 
 ### Added
 
@@ -14,6 +14,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - On macOS the app menu holds About, Settings and Quit, Window ▸ Minimize is there, ⌘C/⌘V/⌘X/⌘A work in text fields through the system's own Edit items, files opened from Finder open in the app, and ⌘Q asks about unsaved documents like closing the window.
 - `mobiuscad --self-test <answers.json> [file]` checks an installed app and ends: it is served by itself and cross-origin isolated, finds its cores, WebGL 2 and its own solvers, solves a small structural case and a small flow with its solvers and in the page and compares the numbers bit for bit, opens the file given and times the start. Every release runs it on Linux, Windows and macOS (Intel too, under Rosetta) before attaching the packages.
 - Not there yet on Windows and macOS: the native STEP reader (it is in the Linux package): big STEP files open with the reader inside the page, as in a browser. Files dropped on the window on Windows open, but Save then asks where to save (the drop gives no path).
+
+## [1.896.0] - 2026-12-08
+
+### Added
+
+- Friction on Contact connections: a Friction μ field in the Connections row (0.2 for a new contact, with the usual values beside it; 0 = no friction). Where the faces press, friction holds them until the side load passes μ times the pressure, then they slip. The row says how much of the touching area is stuck and how much slips.
+- Contact state plot in the legend: apart, stuck, slipping and not in contact, each in its own colour.
+- When friction cannot hold the parts and nothing else does, the study says so and what to do (add a support, raise the friction or make the connection Bonded).
+- Verification manual: three friction cases against CalculiX (all slipping, partly stuck, mostly stuck), within 1.7 %.
+
+### Fixed
+
+- A part pressed on a part that bends under the side load no longer stops the solve: slip now spreads from the most loaded places step by step.
 
 ## [1.895.0] - 2026-12-08
 
@@ -6263,7 +6276,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.896.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.897.0...HEAD
+[1.897.0]: https://github.com/kothf/step-viewer/compare/v1.896.0...v1.897.0
 [1.896.0]: https://github.com/kothf/step-viewer/compare/v1.895.0...v1.896.0
 [1.895.0]: https://github.com/kothf/step-viewer/compare/v1.894.0...v1.895.0
 [1.894.0]: https://github.com/kothf/step-viewer/compare/v1.893.0...v1.894.0
