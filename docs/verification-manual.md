@@ -26,7 +26,7 @@ held to, its reference, the settings used, the result, the margin and how to run
 | Analysis | What is checked | Typical agreement | Weakest point |
 | --- | --- | --- | --- |
 | Structural, parts | 3 engine parts against CalculiX; beams, plates, Lamé, thermal stress in closed form | displacement within 1.8 %, peak stress within 1.5 % | stress at sharp inside corners grows with every pass (true singularity) |
-| Structural, assemblies | bonded lap, post, pin, heated lap against CalculiX; bolts, welds, connectors in closed form | within 1.4 % (static and modes) | contact is linear: parts cannot separate or slide with friction |
+| Structural, assemblies | bonded lap, post, pin, heated lap against CalculiX; bolts, welds, connectors in closed form | within 1.4 % (static and modes); contact and friction within 1 % | a thin part bearing on a small area reads up to 10 % soft |
 | Modal | cantilever, free plate benchmark, assemblies against CalculiX | frequencies within 1.4 % | — |
 | Thermal, steady | fins, cylinders, slabs in closed form; heatsink and boards against CalculiX | 0.01 to 0.1 % in closed form; hottest body within 4 % (3 passes), 3 % (6 passes) | thin boards at default passes run a few per cent cool |
 | Thermal, transient | lumped bodies, Fourier slabs | within 2 % of the rise | — |
@@ -77,6 +77,11 @@ held to, its reference, the settings used, the result, the margin and how to run
 | VM-S31 | Contact: the same stack pulled apart, upper block held by springs | force through the contact = 0 | < 1 N of 1 kN; opening reported | | pass | CI `sim-contact.test.ts` |
 | VM-S32 | Contact: 0.05 mm gap, upper block pushed down 0.1 mm | CalculiX | reaction −0.07 % (431,981 vs 432,271 N); no force at 0.03 mm | | pass (1 %) | same |
 | VM-S33 | Lift-off: aluminium bar held at one end, lying on a steel plate, end pushed down by 2 kN | CalculiX | end 7 % softer (−0.00375 vs −0.00351 mm); plate reaction −0.3 %, clamp reaction 33 vs 40 N | | pass (reactions 2 %, end 10 %) | `contactcheck.bench.ts`, 3 passes |
+| VM-S34 | Friction, full slip: the stack pressed by 10 kN, μ 0.2, upper block pushed 0.02 mm sideways | CalculiX, `*FRICTION` | side reaction 1999.9 vs 1999.7 N (= μN), cross reaction 22.9 vs 22.9 N | | pass (1 %) | `contactcheck.bench.ts shear-slip`, 3 passes |
+| VM-S35 | Friction, partial slip: the same, pushed 0.0005 mm | CalculiX | side reaction 1518 vs 1511 N (+0.5 %), cross 486 vs 478 N (+1.7 %); 40 % of the face stuck | | pass (2 %) | `contactcheck.bench.ts shear-stick`, 3 passes |
+| VM-S36 | Friction, mostly slipping: pushed 0.0015 mm | CalculiX | side reaction 1980.1 vs 1979.9 N, cross 277.5 vs 277.4 N | | pass (1 %) | `contactcheck.bench.ts shear-mid`, 3 passes |
+| VM-S37 | Side load below μN sticks, above it slips, μ 0 = frictionless | bonded stack; μN; frictionless answer | same as bonded; contact carries μN; same as μ 0 | | pass | CI `sim-friction.test.ts` |
+| VM-S38 | Upper block pressed and pushed while the lower block is held at one end only (it bends under the shear) | settles, no error | slip spreads from the most loaded places; 60 % of the face slips at 0.1 μN | | pass | CI `sim-friction.test.ts` |
 
 Reactions balance the applied loads to 1e-7 % in every CalculiX case.
 
@@ -169,9 +174,10 @@ Hottest body, difference of its rise above ambient. Default = 3 passes.
   measured).
 - **Turbulent first wall cells in the buffer layer** (y⁺ 5 to 30): friction up to 8 % high. The y⁺ plot and the
   results note show where.
-- **Contact**: separating contact (no friction) is in static studies of assemblies since 1.891.0: parts press on
-  each other and open where pulled apart. A modal study takes such a pair as sliding. Friction is not modelled yet
-  (V3), and a temperature load cannot be used with contact. Where a bar bends away from a support the opening edge is
+- **Contact**: separating contact is in static studies of assemblies since 1.891.0 and Coulomb friction since
+  1.895.0: parts press on each other, open where pulled apart and slip past μ times the pressure. Stick and slip are
+  decided per pair of cells, so the border between a stuck and a slipping zone is as coarse as the cells. A modal
+  study takes such a pair as sliding, and a temperature load cannot be used with contact. Where a bar bends away from a support the opening edge is
   found per cell, so a thin part bearing on a small area reads up to 10 % soft at the default passes.
 - **Stress at sharp inside corners** grows with every pass; it is a true singularity. The app marks such peaks and
   bases the safety factor on the highest real peak.

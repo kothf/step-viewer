@@ -229,6 +229,18 @@ Gmsh mesh of the same STEP, run by `bench/simvalasm.bench.ts`; and closed forms)
 | AT-FC-3 | Press fit: steel pin with 0.01 mm interference in an aluminium ring, pulled along the axis | CalculiX with friction | stick/slip split along the pin within 10 %; pull-out force within 5 % |
 | AT-FC-4 | μ = 0 gives the frictionless (V2) answers | V2 | equal to 1e-9 |
 
+Done in 1.895.0. AT-FC-1, 2 and 4 run in CI (`tests/unit/sim-friction.test.ts`). AT-FC-3 is replaced by the stacked
+blocks pressed by 10 kN and pushed sideways by an enforced displacement (0.0005, 0.0015 and 0.02 mm) against CalculiX
+with `*FRICTION` (`bench/contactref.py`, `bench/contactcheck.bench.ts` cases `shear-*`, verification manual VM-S34 to
+S36): side reaction within 0.5 % in partial slip and 0.01 % in full slip. A press fit needs interference (a negative
+initial gap), which the contact does not take yet; it stays open for a later slice.
+
+How it is solved: the open/closed set settles first; then each closed pair of cells either sticks (the tangential
+Nitsche terms stay in the matrix) or slips (an explicit load μ·p in the slip direction, p = the pair's mean pressure,
+relaxed by half between steps). A pair that has changed between stick and slip `FLIP_MAX` 4 times stays slipping with
+its direction averaged, so partial slip settles (13 steps instead of chattering for 60). The μ field offers the
+presets of FR-FC-001 as suggestions. In one step only the stuck pairs carrying at least half the worst stuck pair's T/(μp) start to slip (`SLIP_SHARE` 0.5), so slip spreads from the most loaded places (all of them at once left nothing to hold a block lying on a bent one). A pair that has opened and closed `FLIP_MAX` times stays closed (two neighbouring rows took turns otherwise).
+
 ### 9.4 V4 transition spike (flat plate, wind tunnel set-up, `span` mode)
 
 Reference values are read from the sources and written here as V4's first step (R-1):

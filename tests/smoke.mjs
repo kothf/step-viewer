@@ -20306,11 +20306,13 @@ try {
       await mp.waitForTimeout(400);
       const k1 = await sim();
       const note = await mp.evaluate(() => document.querySelector("#sim-tree [data-v=contactnote]")?.textContent ?? "");
+      // 1.895: a new Contact gets μ 0.2 (FR-FC-001), shown in the row
+      const mu = await mp.evaluate(() => document.querySelector('#sim-tree input[data-k="cmu"]')?.value ?? "");
       await mp.evaluate(() => window.__sv.asm.undo());
       await mp.waitForTimeout(500);
       const k2 = await sim();
-      check(opts.includes("contact") && k1.links.length === 1 && k1.links[0].type === "contact" && k1.stale && /do not stick/.test(note) && k2.links.length === 0,
-        `sim 1.891: the Connections table offers Contact, with a note on what it does (${JSON.stringify({ opts, links: [k1.links, k2.links], note })})`);
+      check(opts.includes("contact") && k1.links.length === 1 && k1.links[0].type === "contact" && k1.links[0].mu === 0.2 && mu === "0.2" && k1.stale && /not glued/.test(note) && /friction/.test(note) && k2.links.length === 0,
+        `sim 1.891/1.895: the Connections table offers Contact with friction μ 0.2, and a note on what it does (${JSON.stringify({ opts, links: [k1.links, k2.links], note, mu })})`);
     }
     // 1.633: a component gets another material for the study (the outer bar in aluminium bends more), or is left out
     const c0 = await sim();
