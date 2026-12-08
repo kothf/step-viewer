@@ -991,7 +991,7 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .pm-pts .pm-n { width: 100%; min-width: 44px; }
 .pm-pts tr.on th, .pm-dims .link.on { color: #b45309; font-weight: 600; }
 :root:not([data-theme="dark"]) .ft-row.sel.bad .ft-name { color: #a61b1b; }
-/* PropertyManager-style feature panel (1.19.3) */
+/* Property panel-style feature panel (1.19.3) */
 .pm-top { display: flex; align-items: center; gap: 8px; }
 .pm-top h3 { flex: 1; }
 .pm-okc { display: flex; gap: 4px; }
@@ -1338,7 +1338,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .mc-cmdk li[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-text); }
 .mc-cmdk li .mc-i { width: 18px; }
 
-/* ---------- command bar (FRS 13.2, FR-UI-010..013): the buttons of the selected tab, the tabs below them ---------- */
+/* ---------- Command bar (FRS 13.2, FR-UI-010..013): the buttons of the selected tab, the tabs below them ---------- */
 .cm { grid-area: cm; position: relative; display: flex; flex-direction: column; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
 .cm[hidden] { display: none; }
 .cm-body { display: flex; align-items: stretch; min-height: 48px; /* one height for every tab set, so the view does not jump between a part and its sketch */ padding: 3px 8px 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
@@ -1612,7 +1612,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .vault-win-b { overflow-y: auto; min-height: 0; }
 .v-nofsa { margin-top: 6px; }
 
-/* Hole Wizard panel (FR-FT-051 UX): Type/Positions tabs, type pictograms, section diagram and callout preview. */
+/* Hole command panel (FR-FT-051 UX): Type/Positions tabs, type pictograms, section diagram and callout preview. */
 .pm-htabs { margin: 0 0 4px; }
 .pm-hpreview { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 8px 0; background: var(--panel-2); }
 .pm-hpreview .pm-help { align-self: stretch; margin: 0; }

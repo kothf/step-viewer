@@ -1920,7 +1920,7 @@ test("thread end Through all: the thread runs the whole drill in the model, the 
   assert.deepEqual(modelItems(d2, r2.frames, r2.sketches).threads.map(t => t.L), [10, 10, null]);
 });
 
-test("a tapped Hole Wizard hole draws its cosmetic thread; a section leaves out threads its cut took away (drawings exam #44, #45)", async () => {
+test("a tapped Hole feature draws its cosmetic thread; a section leaves out threads its cut took away (drawings exam #44, #45)", async () => {
   const { topology } = await import("../../src/kernel/drawing");
   const { modelItems } = await import("../../src/drawing/items");
   const { threadPrims, projector, holeText, viewAnnots } = await import("../../src/drawing/annot");

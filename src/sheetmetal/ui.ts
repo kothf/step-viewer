@@ -1,5 +1,5 @@
 // Sheet metal commands in the part modeller (FR-FT-120): the Sheet metal ▾ flyout, drafts with
-// sensible picks, PropertyManager-style panels and their checks. The controller calls these; the
+// sensible picks, property panel-style panels and their checks. The controller calls these; the
 // generic panel handlers take `data-num` (lengths, angles) and `data-k` (plain values), and the
 // `data-sm` controls here need their own handling (gauge rows, K-factor, toggles that add fields).
 import { t } from "../i18n";

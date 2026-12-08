@@ -141,7 +141,7 @@ if (want("roundtrip")) {
 if (want("sw")) for (const [f, more] of [["block.SLDPRT", []], ["pair.SLDASM", ["block.SLDPRT"]]]) {
   await close(pg);
   const e0 = pg.errors.length;
-  await openFiles(pg, [f, ...more].map(x => `tests/fixtures/sw/${x}`));
+  await openFiles(pg, [f, ...more].map(x => `tests/fixtures/sld/${x}`));
   await pg.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 60000 }).catch(() => {});
   await idle(pg);
   const v = await volumeOf(pg), n = await pg.evaluate(() => window.__sv.viewer.parts.length);
