@@ -2,7 +2,8 @@
 // HL-1 F1 on the start screen opens Welcome; HL-2 topic tree by keyboard; HL-3 search, a result opens its topic,
 // Esc in the box clears it; HL-4 Back; HL-5 a picture and a moving demo load and play/pause; HL-6 zoom;
 // HL-7 Try it opens Settings at its page; HL-8 F1 with a model open opens Moving the view, again = where it was left;
-// HL-9 Russian; HL-10 axe on the window; HL-11 narrow window: topics behind the ☰ button.
+// HL-9 Russian; HL-10 axe on the window; HL-11 narrow window: topics behind the ☰ button;
+// HL-13 a command page has its demo; its Try it with nothing open starts a part and opens the command.
 import { open, snap, check, finish, openFiles, idle } from "./lib.mjs";
 import { axeOf, stutterOf } from "./appuxlib.mjs";
 import { resolve } from "node:path";
@@ -87,6 +88,23 @@ await pg.waitForTimeout(400);
 const t = await pg.evaluate(() => ({ help: document.querySelector("#help").open, prefs: document.querySelector("#prefs-dlg")?.open, page: document.querySelector('#prefs-dlg [role=tab][aria-selected="true"]')?.id }));
 check("HL-7", !t.help && t.prefs && t.page === "pt-units", "Try it closes Help and opens Settings at Units", t, await snap(pg, "tryit"));
 await pg.keyboard.press("Escape");
+
+// HL-13: a command's Try it. With nothing open it still works: it starts a part first.
+await pg.evaluate(() => document.querySelector("#prefs-dlg")?.open && document.querySelector("#prefs-dlg").close());
+await pg.click("#help-btn");
+await pg.waitForFunction(() => document.querySelector("#help").open);
+await pg.fill("#help-q", "extrude");
+await pg.waitForTimeout(300);
+await pg.evaluate(() => [...document.querySelectorAll("#help-found [data-go]")].find(a => /Extrude and cut/.test(a.textContent))?.click());
+await pg.waitForTimeout(300);
+const why = await pg.evaluate(() => { const b = document.querySelector('#help .hp-try[data-try="cmd:extrude"]'); return { there: !!b, off: b?.getAttribute("aria-disabled"), figs: document.querySelectorAll("#help .hf").length }; });
+await pg.click('#help .hp-try[data-try="cmd:extrude"]');
+await pg.waitForTimeout(800);
+const m13 = await pg.evaluate(() => ({ help: document.querySelector("#help").open, part: window.__sv.modeller.active, mode: window.__sv.model.mode().kind }));
+check("HL-13", why.there && why.off !== "true" && why.figs > 0 && !m13.help && m13.part && m13.mode !== "none", "Extrude's page has its demo and Try it; Try it with nothing open closes Help, starts a part and opens Extrude", { why, m13 }, await snap(pg, "trycmd"));
+await pg.keyboard.press("Escape");
+await pg.keyboard.press("Escape");
+await pg.waitForTimeout(300);
 
 // HL-8: context with a model open.
 await openFiles(pg, [resolve("node_modules/occt-import-js/test/testfiles/cax-if/as1-tu-203.stp")]);

@@ -790,7 +790,7 @@ export class ModelController {
   // ---------- opening and closing ----------
 
   /** Starts a new, empty part. */
-  newPart(base?: string) {
+  newPart(base?: string, quiet = false) {
     let n = 1;
     const used = new Set([...journalList().map(j => j.doc.name), ...(this.host.openNames?.() ?? [])]);
     const name = (k: number) => (base ? (k === 1 ? base : `${base} ${k}`) : `Part${k}`);
@@ -798,8 +798,8 @@ export class ModelController {
     const doc = newPart(name(n));
     this.load(doc, "", null);
     this.warm();
-    // The tutorial (FR-HLP-003) names its part and gives the directions itself.
-    if (!base) toast(t("New part: click Sketch, pick a plane and draw a closed profile, then Extrude."));
+    // The tutorial (FR-HLP-003) names its part and gives the directions itself; a Help Try it (quiet) opens its command at once.
+    if (!base && !quiet) toast(t("New part: click Sketch, pick a plane and draw a closed profile, then Extrude."));
     return doc.id;
   }
 
@@ -4027,6 +4027,14 @@ export class ModelController {
     const loc = new Map([...P3_TOOLS(), ...SURF_TOOLS(), ...SM_TOOLS()].map(x => [x[0] as string, x[1]]));
     return [...fixed.map(([id, l]) => [id, t(l), l] as [string, string, string]), ...en.map(([id, l]) => [id, loc.get(id) ?? l, l] as [string, string, string])];
   }
+
+  /** Help "Try it" (1.879.0): why the part command `id` can't start now, or null. With no part open, the caller starts one first. */
+  helpCommandWhy(id: string): string | null {
+    if (this.store && this.mode.kind !== "none" && this.mode.kind !== "sketch") return t("Finish the current command first.");
+    return this.searchable("none").some(([c]) => c === id) ? null : t("Not available now");
+  }
+  /** Runs a part command for Help "Try it", as its command bar button does. */
+  helpCommand(id: string) { if (id === "import") this.importBodyFile(); else this.command(id); }
 
   /** Commands a custom keyboard shortcut can run (Settings ▸ Keyboard, gap list U1). */
   commandList(): [string, string, string][] { return this.searchable("none").filter(([id]) => id !== "undo" && id !== "redo" && id !== "save"); }
