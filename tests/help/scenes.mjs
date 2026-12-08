@@ -4,7 +4,8 @@
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openApp, openFiles, still, anim, badge, unbadge, rect, idle, screenOf } from "./media.mjs";
-import { cmd, skTool } from "../human/lib.mjs";
+import { cmd, skTool, clickAt } from "../human/lib.mjs";
+import { plateAndPin, faceSpot, CYL, TOP } from "../human/mates.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const OCCT = join(ROOT, "node_modules/occt-import-js/test/testfiles");
@@ -349,6 +350,54 @@ export const SCENES = {
         await setNum(pg, "thickness", 4, rec);
         await okFeat(pg, rec); await rec.frame(8);
       }, { w: 800 });
+    });
+  },
+
+  async assembly() {
+    // A plate and a pin in an assembly: the screen, then a concentric mate by two clicks and the mate bar's ✓
+    await withApp(async pg => {
+      await plateAndPin(pg);
+      await badge(pg, [["#asm-tools", 1, "l"], ["#asm-tree", 2, "c"], ["#viewport", 3, "c"], ["#asm-status", 4, "r"]]);
+      await still(pg, "asm-screen", undefined, 960);
+      await unbadge(pg);
+      await anim(pg, "mate-concentric", PART_VIEW, async rec => {
+        await rec.frame(2);
+        await rec.click(...(await centreOf(pg, '#asm-tools [data-ac="mate"]')), 3);
+        const a = await faceSpot(pg, 1, CYL); await rec.click(a[0], a[1], 3);
+        const b = await faceSpot(pg, 0, CYL); await rec.click(b[0], b[1], 6);
+        await rec.click(...(await centreOf(pg, '#asm-matebar [data-mb="ok"]')), 2);
+        await idle(pg); await rec.frame(8);
+      }, { w: 800 });
+      await pg.click('#asm-pm [data-a="ok"]').catch(() => {});
+      await pg.waitForTimeout(500);
+      // Motion study: a motor on the concentric mate
+      await pg.click('#asm-tools [data-ac="motion"]'); await pg.waitForTimeout(800);
+      const conc = await pg.evaluate(() => window.__sv.asm.doc.mates.find(m => m.type === "concentric")?.id);
+      if (conc) { await pg.selectOption('#motion select[data-mo="add"]', `motor:${conc}`); await pg.waitForTimeout(600); }
+      const vc = await centreOf(pg, "#viewport"); await pg.mouse.move(vc[0], vc[1] - 120); await pg.keyboard.press("f"); await pg.waitForTimeout(1000);
+      // the pane covers the lower half of the view: zoom out and move the model up, as a person would
+      for (let i = 0; i < 3; i++) { await pg.mouse.wheel(0, 120); await pg.waitForTimeout(80); }
+      await pg.mouse.move(vc[0], vc[1]); await pg.mouse.down({ button: "right" }); await pg.mouse.move(vc[0], vc[1] - 150, { steps: 8 }); await pg.mouse.up({ button: "right" });
+      await pg.waitForTimeout(600);
+      await still(pg, "motion-study", undefined, 960);
+      await pg.click('#motion [data-mo="close"]').catch(() => {});
+      await pg.waitForTimeout(500);
+      // Explode: Auto explode, then the saved view
+      await pg.click('#asm-tools [data-ac="explode"]'); await pg.waitForTimeout(600);
+      await pg.click('#asm-pm [data-a="auto"]').catch(() => {}); await pg.waitForTimeout(1500);
+      await still(pg, "asm-explode", PART_VIEW, 800);
+      await pg.keyboard.press("Escape"); await pg.waitForTimeout(400);
+    });
+  },
+
+  async toolbox() {
+    // The Toolbox panel: screws, then the fans category
+    await withApp(async pg => {
+      await plateAndPin(pg);
+      await pg.click('#asm-tools [data-ac="fastener"]'); await pg.waitForTimeout(1000);
+      await still(pg, "toolbox-panel", PART_VIEW, 960);
+      const fans = await pg.$('#asm-pm [data-cat="Fans"]');
+      if (fans) { await fans.click(); await pg.waitForTimeout(800); await still(pg, "toolbox-fans", await rect(pg, "#asm-pm"), 420); }
     });
   },
 };
