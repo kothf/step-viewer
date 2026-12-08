@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.896.0] - 2026-12-08
+
+### Added
+
+- Run a macro on many files: in the Macros window, Run on files… and Run on a folder… run the selected macro on each part and assembly file in turn. A file the macro changes is saved in place (where the browser cannot write it back, the changed copy is downloaded), a file it leaves alone is not written, and the console names every file the macro failed on, with its error and line. Stop leaves the files after the one being run as they were.
 ## [1.895.0] - 2026-12-08
 
 ### Added
@@ -6253,7 +6258,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.895.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.896.0...HEAD
+[1.896.0]: https://github.com/kothf/step-viewer/compare/v1.895.0...v1.896.0
 [1.895.0]: https://github.com/kothf/step-viewer/compare/v1.894.0...v1.895.0
 [1.894.0]: https://github.com/kothf/step-viewer/compare/v1.893.0...v1.894.0
 [1.893.0]: https://github.com/kothf/step-viewer/compare/v1.892.0...v1.893.0

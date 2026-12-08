@@ -64,7 +64,7 @@ Out of scope: scripts that click the user interface (UI automation), scripts tha
 | SC3 | Plugins: file format, install with a trust prompt, commands on a Macros tab of the command bar, parameter dialogs, enable/disable/uninstall | AT-SC3-1..7 pass (done in 1.892.0) |
 | SC4a | Assemblies: `mc.asm`, `mc.newAsm`, parts made inside the assembly, insert, move, fix, mate, pattern, remove, suppress, BOM | AT-SC4-1..4 pass (done in 1.895.0) |
 | SC4b | Drawings: `mc.drawing()` with standard views and a sheet format, export PDF/DXF | AT-SC4-5..6 pass (done in 1.895.0) |
-| SC4c | Run a macro on many files (desktop app: a folder) with a summary | AT-SC4-7..8 pass |
+| SC4c | Run a macro on many files (desktop app: a folder) with a summary | AT-SC4-7..8 pass (done in 1.896.0) |
 | SC5 | API reference in Help, TypeScript declarations and completion in the editor, examples library of 12+ scripts | AT-SC5-1..4 pass |
 
 Limits named up front:
