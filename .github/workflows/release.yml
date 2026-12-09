@@ -211,7 +211,7 @@ jobs:
     with:
       version: ${{ needs.check.outputs.tag }}
 
-  # Attaches every desktop package that built (.deb, Windows installer, macOS disk image); one that
+  # Attaches every desktop package that built (the .deb; Windows and macOS builds are off); one that
   # failed is left out (the web release is already out) and kothf/apt keeps the previous .deb.
   desktop-upload:
     needs: [check, release, desktop]
