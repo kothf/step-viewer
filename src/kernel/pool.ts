@@ -3,6 +3,7 @@
 // compiled module is shared). An assembly build hands its distinct parts to these helpers while
 // its own worker takes a share too. Helpers start on demand and stop after a while idle, so the
 // memory each instance holds goes back.
+import { getPref } from "../prefs";
 import { takeWorker } from "./spare";
 
 /** Helpers stop after this long without work. */
@@ -15,11 +16,17 @@ const RECYCLE_HEAP = 1024 ** 3;
  * were best (3 slower); on a 4-core/8-thread i7 1–2 were best and 6 was 4–5 s slower, because every
  * OCCT instance competes at start-up and `hardwareConcurrency` counts hyperthreads. So: cores − 2 up to
  * 4 threads, a quarter of the threads above (at least 2), never more than 3; 1 on ≤ 4 GB devices.
- * `?workers=N` sets it; 0 turns parallel builds off.
+ * `?workers=N` sets it, else Settings ▸ Performance (−1 = this rule); 0 turns parallel builds off.
  */
 export function helperCount(): number {
   const q = typeof location !== "undefined" ? new URLSearchParams(location.search).get("workers") : null;
   if (q != null && q !== "" && Number.isFinite(+q)) return Math.max(0, Math.min(16, Math.floor(+q)));
+  const set = getPref("kernelWorkers");
+  return set >= 0 ? set : autoHelpers();
+}
+
+/** The helper count of the rule above (Settings ▸ Performance shows it beside Automatic). */
+export function autoHelpers(): number {
   const nav = typeof navigator !== "undefined" ? navigator as Navigator & { deviceMemory?: number } : null;
   const threads = nav?.hardwareConcurrency || 2;
   let n = threads <= 4 ? threads - 2 : Math.min(3, Math.max(2, Math.floor(threads / 4)));

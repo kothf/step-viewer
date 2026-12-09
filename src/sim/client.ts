@@ -1,5 +1,6 @@
 // Structural analysis: page side of the solver worker (FR-SOL-002, FR-SOL-022).
 
+import { askedThreads, nativeWanted, threadsFor } from "../prefs";
 import SimWorker from "./sim.worker?worker";
 import type { PassResult, RunInput, SampleResult } from "./run";
 import type { SimReply } from "./sim.worker";
@@ -9,7 +10,7 @@ import type { FastenerBody, findBolts } from "./bolts";
 
 export const SIM_STOPPED = "E-SIM-STOPPED";
 /** Threads a solve uses on a machine with `cores` logical cores: all but one from four up, so the page stays quick. */
-export const threadsFor = (cores: number) => (cores >= 4 ? cores - 1 : Math.max(1, cores));
+export { threadsFor };
 
 export class SimClient {
   private worker: Worker | null = null;
@@ -28,8 +29,7 @@ export class SimClient {
    * `?nonative` keeps the desktop app's native factorisation off, `?native` uses it for every factor (tests).
    */
   private start(): Worker {
-    const q = new URLSearchParams(location.search), w = new SimWorker(), asked = Number(q.get("simthreads"));
-    const native = q.has("nonative") ? false : q.has("native") ? true : null;
+    const w = new SimWorker(), asked = askedThreads(), native = nativeWanted();
     w.postMessage({ id: 0, type: "threads", n: asked > 0 ? asked : threadsFor(navigator.hardwareConcurrency || 1), native });
     return w;
   }

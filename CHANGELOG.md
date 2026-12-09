@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.913.0] - 2026-12-09
+
+### Added
+
+- Settings ▸ Performance: Keep built geometry on disk (the disk cache can be turned off), its Size limit (Automatic, 250 MB to 4 GB), Stored now with the size and number of entries and Clear all; Extra kernels (Automatic, Off or 1 to 8), Keep a kernel ready, Analysis threads (Automatic or 1 to all cores), Drawing helper, and in the desktop app Native code. A change to processes or threads offers Reload now. All of them go into the settings file and the desktop app's config folder; the old address options (`?nocache`, `?workers`, `?simthreads`, `?nonative` and the like) still win over them.
+
 ## [1.912.0] - 2026-12-09
 
 ### Added
@@ -6424,7 +6430,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.912.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.913.0...HEAD
+[1.913.0]: https://github.com/kothf/step-viewer/compare/v1.912.0...v1.913.0
 [1.912.0]: https://github.com/kothf/step-viewer/compare/v1.911.0...v1.912.0
 [1.911.0]: https://github.com/kothf/step-viewer/compare/v1.910.0...v1.911.0
 [1.910.0]: https://github.com/kothf/step-viewer/compare/v1.909.0...v1.910.0

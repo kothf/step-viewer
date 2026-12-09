@@ -1,6 +1,7 @@
 // Main-thread side of the drawing worker: one worker per open drawing, started on
 // demand. Projections are cached by direction; asking again for one in flight
 // shares the request.
+import { getPref } from "../prefs";
 import { compile } from "../kernel/client";
 import type { FlatBend } from "../sheetmetal/sheet";
 import type { GeomDiff, Projection, Topo, V3, ViewDir } from "../kernel/drawing";
@@ -33,7 +34,7 @@ function helperWanted(): boolean {
     if (q === "0") return false;
     if (q === "1") return true;
   }
-  if (typeof navigator === "undefined") return false;
+  if (typeof navigator === "undefined" || !getPref("drawHelper")) return false;
   const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
   if ((nav.hardwareConcurrency ?? 2) < 4) return false;
   if (nav.deviceMemory !== undefined && nav.deviceMemory <= 4) return false;

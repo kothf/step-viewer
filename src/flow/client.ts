@@ -1,5 +1,6 @@
 // Flow analysis: the page's side of the flow worker. The region check (FR-FSTU-012) runs in a worker of its own,
 // so it can run beside anything else; a newer check ends the older one.
+import { askedThreads, nativeWanted } from "../prefs";
 import FlowWorker from "./flow.worker?worker";
 import type { FilmsReply, FlowReply, ParticleReply, RegionReply, RegionRequest, SliceReply, SolveReply, StreamReply, SurfaceReply } from "./flow.worker";
 import type { FlowProgress, FlowRunInput, FlowRunResult } from "./run";
@@ -68,8 +69,8 @@ export class FlowClient {
     let w = this.solver;
     if (!w) {
       w = this.solver = new FlowWorker();
-      const asked = Number(new URLSearchParams(location.search).get("simthreads"));
-      w.postMessage({ id: 0, type: "threads", n: asked > 0 ? asked : threadsFor(navigator.hardwareConcurrency || 1), ...(new URLSearchParams(location.search).has("nonative") ? { native: false } : {}) });
+      const asked = askedThreads();
+      w.postMessage({ id: 0, type: "threads", n: asked > 0 ? asked : threadsFor(navigator.hardwareConcurrency || 1), ...(nativeWanted() === false ? { native: false } : {}) });
     }
     const id = ++this.seq, worker = w;
     this.solved = null;

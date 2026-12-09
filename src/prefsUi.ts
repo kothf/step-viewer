@@ -4,7 +4,7 @@
 // (localStorage) or, for language, theme, tips, units and decimals, behind the host.
 import { t } from "./i18n";
 import { trapFocus } from "./ui";
-import { AUTOSAVE_CHOICES, DEFAULT_PREFS, PICK_RADIUS, loadPrefs, setPrefs, settingMatches, type PrefKey, type Prefs } from "./prefs";
+import { AUTOSAVE_CHOICES, CACHE_CHOICES, DEFAULT_PREFS, MAX_WORKERS, PICK_RADIUS, RESTART_KEYS, threadsFor, loadPrefs, setPrefs, settingMatches, type PrefKey, type Prefs } from "./prefs";
 import { SNAP_KINDS, parseSnaps } from "./sketch/snaps";
 import { RESERVED, assign, comboOf, loadShortcuts, saveShortcuts, type Shortcuts } from "./shortcuts";
 import { MINE, MINE_NAME, userLibraries, type MatRef } from "./tools/materials";
@@ -13,7 +13,9 @@ import { fileHostValues, filePrefs, readSettingsFile, restoreStored, settingsFil
 import { userConfig } from "./userConfig";
 import { download } from "./tools/exporters";
 import { toast } from "./ui";
-import { tApp } from "./desktop";
+import { isDesktop, tApp } from "./desktop";
+import { CACHE_LIMIT, cacheClear, cacheOn, cacheSize } from "./buildCache";
+import { autoHelpers } from "./kernel/pool";
 
 export interface PrefsHost {
   units(): string;
@@ -32,7 +34,7 @@ export interface PrefsHost {
   commands?(): [string, string, string][];
 }
 
-export type SettingsPage = "general" | "units" | "view" | "mouse" | "keys" | "modelling" | "sketch" | "materials";
+export type SettingsPage = "general" | "units" | "view" | "mouse" | "keys" | "modelling" | "sketch" | "materials" | "performance";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const UNITS = ["mm", "cm", "m", "in", "ft"];
@@ -62,7 +64,11 @@ const PAGES: [SettingsPage, string, string][] = [
   ["modelling", "Modelling", "M3 5.5 8 3l5 2.5v5L8 13l-5-2.5zM3 5.5 8 8l5-2.5M8 8v5"],
   ["sketch", "Sketch", "M2.5 13.5 12 4l1.5 1.5L4 15H2.5zM10.5 5.5l1.5 1.5"],
   ["materials", "Materials", "M3 3.5h10v9H3zM3 6.5h10M3 9.5h10M6.5 3.5v9"],
+  ["performance", "Performance", "M2.5 11.5a5.5 5.5 0 1 1 11 0M8 11.5l2.5-3.5M4.5 11.5h.01M11.5 11.5h.01"],
 ];
+
+/** A size in MB as shown: "500 MB", "2 GB". */
+const mbText = (mb: number) => mb >= 1024 ? t("{n} GB", { n: +(mb / 1024).toFixed(1) }) : mb >= 1 ? t("{n} MB", { n: Math.round(mb) }) : t("{n} KB", { n: Math.max(1, Math.round(mb * 1024)) });
 
 /** Puts back what the last Import settings… changed (this session), or null. */
 let undoImport: (() => void) | null = null;
@@ -98,6 +104,11 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
   const snapsOn = parseSnaps(p.snaps);
   const keys: Shortcuts = { ...loadShortcuts() };
   const cmds = host.commands?.() ?? [];
+  const cores = navigator.hardwareConcurrency || 1;
+  const counts = (cur: number, auto: number, from: number, to: number, off = "") =>
+    opt(String(auto < 0 ? -1 : 0), t("Automatic ({n})", { n: Math.abs(auto) || 1 }), String(cur), true)
+    + (off ? opt("0", off, String(cur)) : "")
+    + Array.from({ length: to - from + 1 }, (_, i) => opt(String(from + i), String(from + i), String(cur), true)).join("");
 
   const body: Record<SettingsPage, string> = {
     general: group("Interface",
@@ -159,6 +170,18 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         + chk("gridSnap", "Snap to grid", "Points that snap to nothing else go to the nearest grid point; hold Ctrl to place freely.")
         + row("Grid spacing", "Millimetres between grid lines; empty follows the zoom.", num("gridStep", "mm", "0", "Automatic")))
       + `<details class="set-group set-legend" data-find="${find("Sketch colours", ...SK_COLOURS.flatMap(c => [c[1], c[2]]))}"><summary class="set-gh">${esc(t("Sketch colours"))}</summary><ul class="prefs-legend">${SK_COLOURS.map(([c, l, d]) => `<li><span class="prefs-sw" style="background:${c}" aria-hidden="true"></span><b>${esc(t(l))}</b> <span class="muted">${esc(t(d))}</span></li>`).join("")}</ul></details>`,
+    performance: group("Disk cache",
+      chk("diskCache", "Keep built geometry on disk", "Reopening a part, an assembly, a drawing or a file reads what was built last time instead of building it again.")
+      + row("Size limit", "Past this, what was opened longest ago goes first.", sel(`data-p="cacheLimit"`, CACHE_CHOICES.map(mb => opt(String(mb), mb ? mbText(mb) : t("Automatic ({size})", { size: mbText(CACHE_LIMIT / 1048576) }), String(p.cacheLimit), true)).join("")))
+      + `<div class="set-row" data-find="${find("Stored now", "Clear all", "Clearing only costs time: the next open builds again.")}"><span class="set-l"><span class="set-t">${esc(t("Stored now"))}</span><span class="set-help" data-v="cachesize" aria-live="polite">${esc(t("Counting…"))}</span></span>`
+      + `<span class="set-c"><button type="button" class="btn" data-a="cacheclear" disabled>${esc(t("Clear all"))}</button></span></div>`)
+      + group("Processes and threads",
+        `<p class="set-help set-gnote">${esc(t("These take effect after the app is reloaded."))}</p>`
+        + row("Extra kernels", "They build the parts of an assembly side by side. Each takes its own memory.", sel(`data-p="kernelWorkers"`, counts(p.kernelWorkers, -autoHelpers(), 1, MAX_WORKERS, "Off")))
+        + chk("spareKernel", "Keep a kernel ready", "One waits set up, so the next part or file opens without the start-up pause. Always off on devices with 4 GB of memory or less.")
+        + row("Analysis threads", "Cores a structural, thermal or flow analysis may use. Fewer leaves the computer free for other work.", sel(`data-p="simThreads"`, counts(p.simThreads, threadsFor(cores), 1, Math.max(cores, 1))))
+        + chk("drawHelper", "Drawing helper", "A second process makes exact drawing views on computers with 4 or more threads.")
+        + (isDesktop() ? chk("nativeSolver", "Native code", "The app opens files, solves analyses and builds flow grids with its own code on all cores instead of the web engine. Turn it off only to compare results.") : "")),
     materials: group("New parts",
       row("Material of new parts", "New parts start with this material; parts you already have keep theirs. Change a part's material in its properties.", id =>
         `<input type="hidden" data-p="newMaterial" value="${esc(p.newMaterial)}" /><span class="set-mat" data-v="newmat" translate="no"></span>`
@@ -270,6 +293,28 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
       : tApp("Kept in this browser. Export a library in the material dialog to keep a copy or share it.", "Kept in the app's settings folder.");
   };
   showMat(); showLibs();
+
+  // Performance page: how much the disk cache holds now, and Clear all (at once: it only costs time later).
+  const sizeEl = dlg.querySelector<HTMLElement>('[data-v="cachesize"]')!, clearBtn = dlg.querySelector<HTMLButtonElement>('[data-a="cacheclear"]')!;
+  const showSize = () => {
+    void cacheSize().then(({ entries, bytes }) => {
+      if (!dlg.isConnected) return;
+      const size = mbText(bytes / 1048576);
+      sizeEl.textContent = !cacheOn() ? (entries ? t("The disk cache is off. {size} from before is still stored.", { size }) : t("The disk cache is off."))
+        : entries ? t("{size}, entries: {n}. Clearing only costs time: the next open builds again.", { size, n: entries }) : t("Nothing stored.");
+      clearBtn.disabled = !entries;
+    }).catch(() => { sizeEl.textContent = t("The disk cache cannot be read in this browser."); });
+  };
+  showSize();
+  // Cache size means nothing while the cache is off.
+  const onBox = dlg.querySelector<HTMLInputElement>('[data-p="diskCache"]'), limitSel = dlg.querySelector<HTMLSelectElement>('[data-p="cacheLimit"]');
+  const syncLimit = () => { if (onBox && limitSel) limitSel.disabled = !onBox.checked; };
+  onBox?.addEventListener("change", syncLimit); syncLimit();
+  clearBtn.addEventListener("click", () => {
+    clearBtn.disabled = true;
+    sizeEl.textContent = t("Clearing…");
+    void cacheClear().then(showSize, showSize);
+  });
   dlg.querySelector('[data-a="matpick"]')!.addEventListener("click", () => {
     let cur: MatRef | null = null;
     try { cur = matField.value ? JSON.parse(matField.value) as MatRef : null; } catch { /* none */ }
@@ -362,7 +407,7 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
     });
     const def = parseSnaps(DEFAULT_PREFS.snaps);
     root.querySelectorAll<HTMLInputElement>("[data-sksnap]").forEach(el => (el.checked = def.has(el.dataset.sksnap as never)));
-    showMat();
+    showMat(); syncLimit();
   };
   const flash = (text: string) => {
     const none = dlg.querySelector<HTMLElement>(".set-none")!;
@@ -396,9 +441,11 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
     if (hv("units").value !== host.units()) host.setUnits(hv("units").value);
     if (hv("decimals").value !== host.decimals()) host.setDecimals(hv("decimals").value);
     const lang = hv("lang").value;
+    const restart = RESTART_KEYS.some(k => k in out && out[k] !== p[k]);
     setPrefs(out as Partial<Prefs>);
     if (cmds.length) saveShortcuts(keys);
     close();
+    if (restart) toast(t("Process and thread settings take effect after a reload."), "info", { label: t("Reload now"), run: () => location.reload() });
     if (lang !== host.lang()) host.setLang(lang);
   });
   dlg.showModal();

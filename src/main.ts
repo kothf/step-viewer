@@ -5,7 +5,7 @@ import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "
 import { showSelStatus } from "./selStatus";
 import { nativeFree, nativeImportOn } from "./nativeImport";
 import "./style.css";
-import { cacheClear, cacheGet, cacheKey, cachePut, cacheSize, cacheStats } from "./buildCache";
+import { cacheClear, cacheGet, cacheKey, cacheLimit, cachePut, cacheSize, cacheStats } from "./buildCache";
 import { joinTrees } from "./stepSplit";
 import { lassoMode, setLassoMode } from "./boxSelect";
 import { installHoverCursors, setHoverKind, hoverKindOfSnap } from "./hoverCursor";
@@ -81,7 +81,7 @@ import { SimController } from "./sim/ui";
 import { asmModel, partModel, type AsmModel } from "./sim/model";
 import { gestureDialog } from "./gestureUi";
 import { openPrefs, type SettingsPage } from "./prefsUi";
-import { getPref, onPrefs } from "./prefs";
+import { getPref, nativeWanted, onPrefs } from "./prefs";
 import { DrawingWorkspace } from "./drawing/workspace";
 import { isDrawingName } from "./drawing/file";
 import { AsmController, TOOLBOX_MIME } from "./asm/controller";
@@ -1205,7 +1205,7 @@ function runImport(name: string, msg: unknown, transfer: Transferable[]) {
       }
       else reject(new Error(d.text));
     };
-    worker.postMessage({ ...(msg as object), id: seq }, transfer);
+    worker.postMessage({ ...(msg as object), id: seq, cacheLimit: cacheLimit() }, transfer);
   }).catch(err => { setLoading(false); setDoc(name, "error"); toast(t("Could not open {name}: {err}", { name, err: t(err.message) }), true); return null; });
 }
 
@@ -1248,7 +1248,7 @@ const bufferPaths = new WeakMap<ArrayBuffer, string>();
 
 async function importModel(name: string, buffer: ArrayBuffer, occtBase: string, quality: string, key: string | null): Promise<Imported | null> {
   // desktop app: its native reader when it answers (the worker asks; `?nonative` = WebAssembly only)
-  const native = !new URLSearchParams(location.search).has("nonative");
+  const native = nativeWanted() !== false;
   const path = bufferPaths.get(buffer);
   const whole = (b: ArrayBuffer) => runImport(name, { buffer: b, name, occtBase, quality, cacheKey: key, native, path }, [b]);
   // the native reader takes the file whole (it meshes on every core and has no heap limit); cutting a big file
@@ -1591,7 +1591,7 @@ function startKernel(bytes: ArrayBuffer, name: string, token: number, t0: number
     // Let the first frames draw before the kernel starts.
     : parts.then(() => new Promise<void>(r => setTimeout(r, 300)));
   // desktop app: the native reader works out the exact values too, so wait for its job instead of reading here
-  const native = !cached && !new URLSearchParams(location.search).has("nonative") ? nativeImportOn() : Promise.resolve(false);
+  const native = !cached && nativeWanted() !== false ? nativeImportOn() : Promise.resolve(false);
   kernelJob = Promise.all([start, native]).then(([, nat]) => (current() ? kernel.open(bytes, name, parts, current, quality, nat ? job : undefined) : 0));
   // the reader's files go once the kernel has what it needs (or the page moved on)
   void Promise.all([kernelJob.catch(() => 0), job]).then(([, j]) => { if (j != null) nativeFree(j); });

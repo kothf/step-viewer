@@ -4,6 +4,7 @@
 // part took seconds to show. The page keeps one spare instance ready: whoever needs a worker
 // takes it (its set-up already done or under way) and a new spare starts a little later, once the
 // taker's worker is up.
+import { getPref } from "../prefs";
 import { compile } from "./client";
 import KernelWorker from "./kernel.worker?worker";
 
@@ -29,7 +30,7 @@ let base = "";
 export function sparesOn(): boolean {
   if (typeof navigator === "undefined" || typeof location === "undefined") return false;
   const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
-  if (new URLSearchParams(location.search).has("nospare")) return false;
+  if (new URLSearchParams(location.search).has("nospare") || !getPref("spareKernel")) return false;
   if (nav.connection?.saveData) return false;
   return !(nav.deviceMemory && nav.deviceMemory <= 4);
 }
