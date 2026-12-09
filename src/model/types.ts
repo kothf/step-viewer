@@ -628,6 +628,11 @@ export interface ThreadFeature {
   internal?: boolean;
   /** Modelled (helical) thread cut into the body (FR-FT-055) instead of a cosmetic one. */
   modelled?: boolean;
+  /**
+   * End chamfer of a modelled thread, as on a real screw: a 45° cone this far in (mm) at every end of
+   * the thread that is a free end of the cylinder (not at a shoulder or the floor of a blind hole).
+   */
+  chamfer?: Num;
 }
 
 /** Hole command (FR-FT-050..053): holes of one kind at points on a flat face or plane. */

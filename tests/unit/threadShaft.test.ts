@@ -87,3 +87,49 @@ test("long springs and a long helical groove keep their volume (helix of many tu
   const a = cutOf(10), b = cutOf(40);
   assert.ok(Math.abs(b / a - 4) < 0.05, `10 turns ${a}, 40 turns ${b}`);
 });
+
+test("a long thread built from repeated cells is the same body as the whole cut", async () => {
+  const oc = await occ();
+  const d = shaft(60, "free");
+  const whole = new Modeller(oc);
+  whole.threadCells = false;
+  const a = whole.evaluate(d.threaded), pa = whole.props(a.body!);
+  const quick = new Modeller(oc);
+  const b = quick.evaluate(d.threaded), pb = quick.props(b.body!);
+  assert.deepEqual(b.statuses.filter(s => !s.ok), []);
+  // More faces than the whole cut: the shaft's surface and the groove are split at every cell.
+  assert.ok(b.body!.faces.length > a.body!.faces.length, "the quick way was not taken");
+  assert.ok(new oc.BRepCheck_Analyzer(b.body!.shape, true, false).IsValid_2(), "valid solid");
+  assert.ok(Math.abs(pa.volume - pb.volume) < pa.volume * 1e-4, `volume ${pa.volume} / ${pb.volume}`);
+  assert.ok(Math.abs(pa.area - pb.area) < pa.area * 1e-4, `area ${pa.area} / ${pb.area}`);
+  for (let i = 0; i < 3; i++) assert.ok(Math.abs(pa.com[i] - pb.com[i]) < 1e-2, `centre of mass ${pa.com} / ${pb.com}`);
+  // The volume and area it reports are those of the solid itself.
+  const vp = new oc.GProp_GProps_1();
+  oc.BRepGProp.VolumeProperties_1(b.body!.shape, vp, true, false, false);
+  assert.ok(Math.abs(vp.Mass() - pb.volume) < pb.volume * 1e-4, `measured ${vp.Mass()} / ${pb.volume}`);
+  // Names other features hold on to are still there, and no cell-internal name is left.
+  for (const name of ["f1:start", "f1:side:s1k", "f2:start", "f2:end"]) assert.ok(b.body!.names.includes(name), name);
+  assert.ok(!b.body!.names.some(n => n === "t:cell" || n === ""), "no leftover names");
+});
+
+test("end chamfer of a modelled thread: at free ends only, as on a screw", async () => {
+  const oc = await occ();
+  const m = new Modeller(oc);
+  const plain = shaft(30, "free"), cham = shaft(30, "free", { chamfer: { v: 1 } });
+  const v0 = m.props(m.evaluate(plain.threaded).body!).volume;
+  const r = m.evaluate(cham.threaded);
+  assert.deepEqual(r.statuses.filter(s => !s.ok), []);
+  assert.ok(new oc.BRepCheck_Analyzer(r.body!.shape, true, false).IsValid_2(), "valid solid");
+  // The cone ring is 0.5 · d² · 2π · (r − d/3) = 14.66 mm³; the groove had already taken part of it.
+  const extra = v0 - m.props(r.body!).volume;
+  assert.ok(extra > 5 && extra < 14.7, `chamfer took ${extra}`);
+  assert.ok(r.body!.names.includes("t:chamfer"), "chamfer face at the picked end");
+  assert.ok(!r.body!.names.includes("t:chamfer2"), "none at the shoulder");
+  // Started at the shoulder, the thread's other end is the free one.
+  const far = m.evaluate(shaft(30, "shoulder", { chamfer: { v: 1 } }).threaded);
+  assert.deepEqual(far.statuses.filter(s => !s.ok), []);
+  assert.ok(far.body!.names.includes("t:chamfer2") && !far.body!.names.includes("t:chamfer"), "chamfer at the far free end only");
+  // Too large for the shaft: said so, in words.
+  const big = m.evaluate(shaft(30, "free", { chamfer: { v: 6 } }).threaded);
+  assert.equal(big.statuses.find(s => !s.ok)?.code, "E-THR-CHAMFER");
+});
