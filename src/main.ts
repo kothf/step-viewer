@@ -1,4 +1,5 @@
 // Desktop app: the config folder fills localStorage before any other module reads it (userConfig.ts).
+import "./keyLayout";
 import "./userConfig";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
