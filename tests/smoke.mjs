@@ -21982,6 +21982,33 @@ return JSON.stringify({ out, ev, tm });`);
       `settings 1.886: a library file is read as its own library, listed in Settings ▸ Materials, and its material starts every new part (${JSON.stringify({ tabs, listed, shown, mat })})`);
     await ctx.close();
   }
+  // 1.912: Settings ▸ View and selection: the view cube, smooth moves, lasso and pick distance apply on OK and come back after a reload.
+  if (inShard(2)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const vp = await ctx.newPage();
+    vp.on("pageerror", e => errors.push(e.message));
+    vp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await vp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await vp.goto(`${origin}/index.html?debug`);
+    await vp.waitForFunction(() => window.__sv);
+    await vp.keyboard.press("Control+,");
+    await vp.waitForSelector("#prefs-dlg[open]");
+    await vp.click("#pt-view");
+    await vp.uncheck('#prefs-dlg [data-p="navCube"]');
+    await vp.uncheck('#prefs-dlg [data-p="animateView"]');
+    await vp.check('#prefs-dlg [data-p="lasso"]');
+    await vp.fill('#prefs-dlg [data-p="pickRadius"]', "25");
+    await vp.click('#prefs-dlg [data-a="ok"]');
+    await vp.waitForSelector("#prefs-dlg[open]", { state: "detached" });
+    const read = () => vp.evaluate(() => ({ cube: !document.querySelector("#navcube").hidden, anim: window.__sv.viewer.animateViews, radius: window.__sv.snapper.radiusPx, lasso: localStorage.getItem("mc:lasso") }));
+    const a = await read();
+    await vp.reload();
+    await vp.waitForFunction(() => window.__sv);
+    const b = await read();
+    const ok = (x) => !x.cube && x.anim === false && x.radius === 25 && (x.lasso === "1" || x.lasso === "true");
+    check(ok(a) && ok(b), `settings 1.912: View and selection settings apply on OK and after a reload (${JSON.stringify({ a, b })})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;

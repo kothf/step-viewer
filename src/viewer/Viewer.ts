@@ -54,6 +54,8 @@ export class Viewer {
   bounds = new THREE.Box3();
   aoEnabled = false;
   /** Tangent edges drawn (gap list M7); off leaves out edges where faces meet smoothly, and seams. */
+  /** Settings ▸ View and selection: smooth camera moves (false = every view change jumps). */
+  animateViews = true;
   tangentEdges = (() => { try { return localStorage.getItem("mc:tangentEdges") !== "0"; } catch { return true; } })();
   edgeColor = new THREE.Color(0x111418);
 
@@ -689,7 +691,8 @@ export class Viewer {
   private animateTo(target: THREE.Vector3, pos: THREE.Vector3, animate: boolean, orthoH: number, remember = true) {
     if (remember) this.pushView();
     this.animEnd = { t: target.clone(), p: pos.clone(), h: orthoH };
-    // Reduced motion: camera changes apply in one frame.
+    // Reduced motion or Settings ▸ View: camera changes apply in one frame.
+    if (!this.animateViews) animate = false;
     if (animate && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) animate = false;
     const cam = this.camera;
     const t0 = this.controls.target.clone(), p0 = cam.position.clone();

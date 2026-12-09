@@ -7,7 +7,8 @@ import { toRef, validMaterial, type MatRef } from "./tools/materials";
 export type PrefKey =
   | "rotateToSketch" | "quality" | "verify" | "autosave" | "lenStep" | "angStep" | "middle" | "wheel"
   | "autoRels" | "showRels" | "modelSnap" | "slotDims" | "addDims" | "grid" | "gridSnap" | "gridStep"
-  | "shade" | "snaps" | "importQuality" | "projectFace" | "newMaterial";
+  | "shade" | "snaps" | "importQuality" | "projectFace" | "newMaterial"
+  | "tangentEdges" | "projection" | "animateView" | "navCube" | "lasso" | "pickRadius";
 
 export interface Prefs {
   /** Turn the view normal to the sketch plane when a sketch opens. */
@@ -45,6 +46,18 @@ export interface Prefs {
   importQuality: "draft" | "normal" | "fine";
   /** Material of new parts as stored `MatRef` JSON ("" = none); read with `newPartMaterial`. */
   newMaterial: string;
+  /** Draw the edges between faces that meet smoothly (fillets, seams). */
+  tangentEdges: boolean;
+  /** Camera of the 3D view (the toolbar and P / O change it too). */
+  projection: "orthographic" | "perspective";
+  /** Move the camera smoothly to a new view (off: at once; reduced motion is always at once). */
+  animateView: boolean;
+  /** Show the view cube in the top right corner of the 3D view. */
+  navCube: boolean;
+  /** A drag from empty space draws a lasso instead of a box (the heads-up bar toggles it too). */
+  lasso: boolean;
+  /** Screen pixels within which the pointer snaps to a point or an edge. */
+  pickRadius: number;
 }
 
 /** The canonical stored text of a set of snaps (menu order), so equal sets compare equal. */
@@ -60,7 +73,11 @@ export const DEFAULT_PREFS: Prefs = {
   slotDims: false, addDims: false,
   grid: false, gridSnap: false, gridStep: 0,
   shade: true, snaps: snapsText(DEFAULT_SNAPS), importQuality: "normal", newMaterial: "",
+  tangentEdges: true, projection: "orthographic", animateView: true, navCube: true, lasso: false, pickRadius: 15,
 };
+
+/** Range of the pick distance in screen pixels. */
+export const PICK_RADIUS: [number, number] = [5, 40];
 
 /** localStorage key of each preference. Booleans that default to on are stored "0" when off, the others "1" when on. */
 export const PREF_STORE: Record<PrefKey, string> = {
@@ -69,6 +86,7 @@ export const PREF_STORE: Record<PrefKey, string> = {
   autoRels: "mc:autoRels", showRels: "mc:skRels", modelSnap: "mc:modelSnap", slotDims: "mc:slotDims", addDims: "mc:skAutoDims",
   grid: "mc:skGrid", gridSnap: "mc:skGridSnap", gridStep: "mc:skGridStep",
   shade: "mc:skShade", snaps: "mc:skSnaps", importQuality: "mc:importQuality", newMaterial: "mc:newMaterial",
+  tangentEdges: "mc:tangentEdges", projection: "sv:proj", animateView: "mc:animateView", navCube: "mc:navCube", lasso: "mc:lasso", pickRadius: "mc:pickRadius",
 };
 
 /** Seconds offered for the recovery journal (0 = off). */
@@ -86,6 +104,7 @@ export function parsePref<K extends PrefKey>(k: K, raw: string | null): Prefs[K]
     const n = Number(raw);
     if (!Number.isFinite(n) || n < 0) return def;
     if ((k === "lenStep" || k === "angStep") && n <= 0) return def;
+    if (k === "pickRadius") return Math.min(PICK_RADIUS[1], Math.max(PICK_RADIUS[0], Math.round(n))) as Prefs[K];
     return n as Prefs[K];
   }
   if (k === "quality") return (["coarse", "normal", "fine"].includes(raw) ? raw : def) as Prefs[K];
@@ -93,6 +112,7 @@ export function parsePref<K extends PrefKey>(k: K, raw: string | null): Prefs[K]
   if (k === "importQuality") return (["draft", "normal", "fine"].includes(raw) ? raw : def) as Prefs[K];
   if (k === "snaps") return snapsText(parseSnaps(raw)) as Prefs[K];
   if (k === "newMaterial") { const m = materialText(raw); return (m === null ? def : m) as Prefs[K]; }
+  if (k === "projection") return (raw === "perspective" || raw === "orthographic" ? raw : def) as Prefs[K];
   if (k === "wheel") return (raw === "reverse" || raw === "normal" ? raw : def) as Prefs[K];
   return def;
 }
