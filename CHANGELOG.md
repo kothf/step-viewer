@@ -5,11 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.915.0] - 2026-12-09
+## [1.916.0] - 2026-12-09
 
 ### Added
 
 - Settings ▸ Drawings: what a new drawing starts with: sheet size, portrait or landscape, sheet format (ISO, ANSI, GOST or one of My formats), projection, text height, arrowheads, line group, decimals for lengths and angles, and the Created by and Company fields of the title block. A drawing's sheet panel has Use for new drawings, which takes that sheet's size, format and style as the defaults. The values go into the settings file and the desktop app's config folder.
+
+## [1.915.0] - 2026-12-09
+
+### Removed
+
+- The Windows installer and the macOS disk image are no longer built or attached to releases, for now. The Linux desktop app (.deb and the APT repository) is unchanged.
 
 ## [1.914.0] - 2026-12-09
 
@@ -6444,7 +6450,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.915.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.916.0...HEAD
+[1.916.0]: https://github.com/kothf/step-viewer/compare/v1.915.0...v1.916.0
 [1.915.0]: https://github.com/kothf/step-viewer/compare/v1.914.0...v1.915.0
 [1.914.0]: https://github.com/kothf/step-viewer/compare/v1.913.0...v1.914.0
 [1.913.0]: https://github.com/kothf/step-viewer/compare/v1.912.0...v1.913.0
