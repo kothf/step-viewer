@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.913.0] - 2026-12-09
+
+### Changed
+
+- Wind tunnel: wall friction on surfaces that cross the grid at an angle no longer reads high. On such a surface the cells at the wall form a staircase, and friction used to follow the smallest steps; now it is read at one even distance along the wall and takes the pressure change along the surface into account. A flat plate turned 7°, 27° and 45° through the grid read 9 %, 12 % and 17 % high, now 0.4 %, 0.1 % and 4.5 %. Friction of NACA 0012 against a body-fitted reference: 16 % high before, 2 % now (48 cells per chord), and its drag 18 % above the reference at 0° and 1 % below at 4° (before 29 % and 13 % above). The simple airplane check reads drag coefficient 0.043 and 0.060 at 0° and 4° (before 0.045 and 0.062), lift the same.
+- Limits: the rest of a wing's extra drag at 0° is pressure drag of the grid. Friction reads about 13 % low at 24 cells per chord. A sphere between Re 2,000 and 100,000 reads far too little drag, and less than before (0.11 against 0.40 measured at Re 10,000): the turbulent model keeps the flow attached, and the friction that came off had hidden part of that.
+- Verification manual: rows VM-F41 to VM-F43.
+
 ## [1.912.0] - 2026-12-09
 
 ### Added
@@ -6424,7 +6432,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.912.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.913.0...HEAD
+[1.913.0]: https://github.com/kothf/step-viewer/compare/v1.912.0...v1.913.0
 [1.912.0]: https://github.com/kothf/step-viewer/compare/v1.911.0...v1.912.0
 [1.911.0]: https://github.com/kothf/step-viewer/compare/v1.910.0...v1.911.0
 [1.910.0]: https://github.com/kothf/step-viewer/compare/v1.909.0...v1.910.0

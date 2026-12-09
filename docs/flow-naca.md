@@ -223,3 +223,41 @@ the airplane's friction by a third: where the boundary layer is thinner than the
 low. The gain on the section was two errors cancelling, so the rule is off in the app. A cap on the reduction lost
 the gain on the turned channel. Open: a rule that checks at each wall cell whether the layer is resolved (the
 neighbour away from the wall), or body-fitted layer cells.
+
+## Wall friction on walls that cross the grid (1.913.0)
+
+The friction that was still 16 % high on NACA 0012 did not come from a missing term of the wake. A flat plate
+inside cut cells (`bench/flowcutplate.bench.ts`) reads right when it lies along the grid and too high when it is
+turned: +9 % at 7°, +12 % at 27°, +17 % at 45°, the same at 48 and at 96 cells per length. Along such a wall the cut
+cells are a staircase: neighbouring wall cells carry nearly the same speed, but their own distances to the wall differ
+several times over, and the wall law read at the small distances gives too much friction.
+
+From 1.913.0 the tunnel reads the wall law of every wall cell at one distance, even along the wall: half of what the
+wall cell (with the neighbour a sliver is tied to) reaches along the wall's normal, and the largest of that among the
+wall cells within 2.5 cells that face the same way (`Turbulence.even`, `TUNNEL_EVEN`). A wall along the grid keeps its
+own distances. The law also takes the pressure gradient along the wall, read two cells off it (`Turbulence.pgrad`):
+towards a trailing edge the layer slows down under rising pressure, and the plain law reads that as friction.
+
+| Case | before | now |
+|---|---|---|
+| plate at 0 / 7 / 27 / 45°, 48 cells + 1 wall level | +0.3 / +9.0 / +12.4 / +17.0 % | +0.5 / +0.4 / +0.1 / +4.5 % |
+| the same at 96 cells | | −2.0 / +2.0 / +3.4 / +9.0 % |
+| the same at 24 cells | | −5.2 / −6.2 / −5.7 / −3.9 % |
+| channel turned 0 / 27° | −4.0 / +11.1 % | −3.5 / +1.2 % |
+| NACA 0012 friction at 0°, 48 cells + 1 (OpenFOAM 0.00866) | 0.01003 (+16 %) | 0.00886 (+2 %) |
+| NACA 0012 Cd at 0 / 4°, 48 cells + 1 | 0.01390 / 0.01379 (+29 / +13 %) | 0.01265 / 0.01214 (+18 / −1 %) |
+| the same at 96 cells + 2 | 0.01281 / 0.01449 | 0.01188 / 0.01331 (+11 / +9 %) |
+| the same at 24 cells + 1 | 0.01712 / 0.01913 | 0.01546 / 0.01739 (+44 / +42 %) |
+| NACA 2412 Cd at 0 / 4°, 48 cells + 1 | 0.01386 / 0.01511 | 0.01250 / 0.01356 |
+| NACA 4415 | 0.01450 / 0.01778 | 0.01273 / 0.01590 |
+| NACA 0018 | 0.01536 / 0.01890 | 0.01346 / 0.01686 |
+| Cessna 172, level 6: CD at 0 / 4° | 0.045 / 0.062 | 0.043 / 0.060 (lift the same) |
+
+What is left on the wing at 0° is pressure drag of the grid (0.0038 against 0.0021). Friction reads 13 % low at 24
+cells per chord, where the wall cell is thicker than the layer near the nose, and 9 % high at 96 cells with two wall
+levels. A sphere at Re 1e4 reads Cd 0.11 (before 0.17, measured 0.40): the fully turbulent model keeps the flow
+attached, the pressure drag is missing, and the friction that came off was an over-read that hid part of that.
+
+Tried on the way and dropped: reading the law one cell off the wall along the normal (everything 5 to 7 % low, and
+far too low where the sample leaves the layer on coarse grids), first-order convection, a least-squares gradient in
+cut cells, tying slivers harder.

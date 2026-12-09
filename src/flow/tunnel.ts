@@ -229,7 +229,7 @@ export interface TunnelInput extends TunnelSetup {
    * cells' Courant number), `out` s between kept pictures of the flow (absent = `end` / 60). */
   transient?: TunnelTransient;
   /** Grid choices in place of the tunnel's own (benches): splits from the root cells to the surface, cells kept at each size beside a wall, the near box's margin and the wake's length in model lengths, samples per cell direction. */
-  grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number; band?: number; link?: number; /** true = wall friction also read from the wall cell's turbulence (`Turbulence.kwall`; off by default, benches). */ kwall?: boolean; /** Benches: a box [x0, y0, z0, x1, y1, z1] in metres whose cells are split `levels` more times. */ zone?: { box: number[]; levels: number }; /** Most extra split levels where the surface curves sharply against its cells (`curvedSurface`); 0 = none. */ curve?: number; };
+  grid?: { /** Surface cells across the model, in place of the level's own number. */ cells?: number; splits?: number; /** Surface cells are split this many more times than the cells around the model (boundary layers of streamlined bodies). */ wall?: number; buffer?: number; near?: number; wake?: number; k?: number; band?: number; link?: number; /** true = wall friction also read from the wall cell's turbulence (`Turbulence.kwall`; off by default, benches). */ kwall?: boolean; /** Wall cells of a wall inside cut cells read the law over this many cells along the wall (`Turbulence.even`); 0 = off. */ even?: number; /** false = the wall law without the pressure change along the wall (`Turbulence.pgrad`). */ pgrad?: boolean; /** Benches: a box [x0, y0, z0, x1, y1, z1] in metres whose cells are split `levels` more times. */ zone?: { box: number[]; levels: number }; /** Most extra split levels where the surface curves sharply against its cells (`curvedSurface`); 0 = none. */ curve?: number; };
 }
 
 /** Cells at the model's surface across its largest size, per grid level. */
@@ -263,6 +263,8 @@ export const TUNNEL_BAND = 2.5, TUNNEL_LINK = 0.5;
  * finest sliver cells.
  */
 export const TUNNEL_CURVE = 1;
+/** Turbulent runs: wall cells of a slanted wall take the wall law's distance evenly over this many cells along it (`Turbulence.even`; 0 = off). */
+export const TUNNEL_EVEN = 2.5;
 export const RETRY_BLEND = 0.5, TUNNEL_INERTIA_STRONG = 0.2, RUNAWAY_FACTOR = 10, RUNAWAY_AFTER = 20;
 /** Forces are read every so many iterations; the last `FORCE_KEEP` readings make the mean of a flow that does not settle. */
 export const FORCE_EVERY = 5, FORCE_KEEP = 40;
@@ -543,7 +545,7 @@ function solveTunnel(inp: TunnelInput, on: (p: FlowProgress) => boolean | void, 
   const layer = turbulent && inp.transition
     ? new SurfaceLayer(g, rho, mu, inp.transition.tu, wind, inp.span)
     : undefined;
-  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO, band: inp.grid?.band ?? TUNNEL_BAND, link: inp.grid?.link ?? TUNNEL_LINK, kwall: inp.grid?.kwall ?? false, ...(layer ? { laminar: layer.laminar } : {}) } : undefined };
+  const pb = { mesh: g, rho, mu, bc, turbulence: turbulent ? { speed, intensity: TUNNEL_INTENSITY, ratio: TUNNEL_RATIO, band: inp.grid?.band ?? TUNNEL_BAND, link: inp.grid?.link ?? TUNNEL_LINK, kwall: inp.grid?.kwall ?? false, even: (inp.grid?.even ?? TUNNEL_EVEN) || undefined, pgrad: inp.grid?.pgrad ?? true, ...(layer ? { laminar: layer.laminar } : {}) } : undefined };
   // above this Reynolds number a wake sheds and nothing is steady: the probe wall shear (more accurate in creeping
   // and slow flow) would run away there, and the forces are read as a mean over the last iterations
   const probe = !turbulent && re < RE_STEADY;

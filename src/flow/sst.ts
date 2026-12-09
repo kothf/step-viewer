@@ -15,6 +15,17 @@ export interface SstTeam {
   ord: Int32Array; cp: number[];
 }
 
+/** `Turbulence.pgrad`: applies above this y⁺ and fades in over `PG_FADE` more (the sublayer and buffer keep the plain
+ *  law); 1 + y (dp/ds) / τw is kept within `PG_MIN`..`PG_MAX`, the speed the plain law is read with is at least
+ *  `PG_FLOOR` of the cell's, and the friction speed is found in `PG_STEPS` fixed-point steps. */
+const PG_YPLUS = 11, PG_FADE = 30, PG_MIN = 0.25, PG_MAX = 9, PG_FLOOR = 0.3, PG_STEPS = 4;
+/** `Turbulence.pgrad`: the pressure gradient is read this many cells off the wall, each step to the neighbour most
+ *  nearly along the wall's normal (at least `PG_AWAY` = cosine). */
+const PG_UP = 2, PG_AWAY = 0.5;
+/** Share of a wall cell's reach along the wall's normal at which the law is read (`Turbulence.even`). */
+const WALL_REACH = 0.5;
+/** Wall cells whose normals differ by more than this (cosine) do not share a law distance. */
+const EVEN_COS = 0.9;
 /** Turbulence at inlets and at the start. */
 export interface Turbulence {
   /** Turbulence intensity (share of the speed), default 0.05. */
@@ -41,6 +52,13 @@ export interface Turbulence {
    * 27 % low on a flat plate (docs/verification-manual.md VM-F39). Benches only.
    */
   kwall?: boolean;
+  /** Wall cells inside cut cells read the law at half their reach along the wall's normal, evened over the wall
+   *  cells within this many cells along the wall (0 or absent = each at its own distance). */
+  even?: number;
+  /** The wall law allows for the pressure changing along the wall: with the shear τw + y dp/ds across the wall cell
+   *  the speed at y is (uτ/κ)(2(s − 1) − 2 ln((s + 1)/2)) above the plain law's, s² = 1 + y (dp/ds)/τw. A wall cell
+   *  that reaches into the outer layer of a slowing flow (the rear of a wing) reads its friction too high without. */
+  pgrad?: boolean;
   /**
    * Laminar region (transition spike, bench only for now): `wall` gives a wall element's laminar shear stress (Pa)
    * from a boundary-layer march, NaN where the layer is turbulent (c = its cell, i = its boundary face or −1, ut =
@@ -94,6 +112,12 @@ export class Sst {
   /** Tied pairs: cut cell, its neighbour, and each one's slot of the other in the matrix rows. */
   linkS = new Int32Array(0); linkM = new Int32Array(0); linkKs = new Int32Array(0); linkKm = new Int32Array(0);
   private bandC: Int32Array = new Int32Array(0); private bandE: Int32Array = new Int32Array(0);
+  private wyl: Float64Array = new Float64Array(0);
+  /** With `even`: the wall elements about element e are nbOf[nbAt[e]..nbAt[e + 1]). */
+  private nbAt: Int32Array | null = null;
+  private nbOf: Int32Array | null = null;
+  /** With `pgrad`: per wall element the cell `PG_UP` steps off the wall whose pressure gradient it reads. */
+  private pgc: Int32Array = new Int32Array(0);
 
   constructor(private pb: FlowProblem, t: Turbulence, private kind: Uint8Array, private ub: Float64Array, private tc: SstTeam) {
     const m = pb.mesh, team = tc.team, { nc, nb } = m, nu = pb.mu / pb.rho;
@@ -222,6 +246,86 @@ export class Sst {
       }
       this.linkS = Int32Array.from(ls); this.linkM = Int32Array.from(lm); this.linkKs = Int32Array.from(l1); this.linkKm = Int32Array.from(l2);
     }
+    this.wyl = this.wy;
+    if (t.even) {
+      // A wall at an angle to the grid. Neighbouring wall cells carry about one speed whatever their own distance
+      // (the flow passes from one to the next), and that speed belongs to the whole layer of wall cells, not to a
+      // cut cell's own centre. So the law is read at half the cell's reach along the wall's normal (with the cell a
+      // sliver is tied to), and at the largest such distance among the wall cells within `even` cells along the
+      // wall. A wall along the grid keeps its distances: all of this changes nothing there.
+      const wyl = this.wyl = Float64Array.from(this.wy);
+      const master = new Int32Array(nc).fill(-1);
+      for (let q = 0; q < this.linkS.length; q++) master[this.linkS[q]] = this.linkM[q];
+      let hm = Infinity;
+      for (let e = 0; e < ne; e++) {
+        if (faces[e] >= 0) continue;
+        if (sz[e] < hm) hm = sz[e];
+        let far = 0;
+        for (let pass = 0; pass < 2; pass++) {
+          const c = pass ? master[cells[e]] : cells[e];
+          if (c < 0) continue;
+          for (let k = 0; k < 8; k++) {
+            let d = 0;
+            for (let a = 0; a < 3; a++) if (m.two[a]) d -= (m.cx[3 * c + a] + ((k >> a & 1) - 0.5) * m.cs[3 * c + a] - xs[3 * e + a]) * ns[3 * e + a];
+            if (d > far) far = d;
+          }
+        }
+        if (WALL_REACH * far > wyl[e]) wyl[e] = WALL_REACH * far;
+      }
+      const base = Float64Array.from(wyl), R = t.even, bin = 4 * R * hm, map = new Map<number, number[]>();
+      const key = (i: number, j: number, k: number) => (Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ Math.imul(k, 83492791)) | 0;
+      const at = (e: number, a: number) => Math.floor(xs[3 * e + a] / bin);
+      for (let e = 0; e < ne; e++) {
+        if (faces[e] >= 0) continue;
+        const kk = key(at(e, 0), at(e, 1), at(e, 2));
+        let l = map.get(kk);
+        if (!l) map.set(kk, l = []);
+        l.push(e);
+      }
+      // the wall cells about each wall cell (itself too), by element number: also what the pressure's change along
+      // the wall is averaged over (`pgrad`)
+      const nbAt = this.nbAt = new Int32Array(ne + 1), nb: number[] = [], own: number[] = [];
+      for (let e = 0; e < ne; e++) {
+        nbAt[e] = nb.length;
+        if (faces[e] >= 0) continue;
+        const r = R * sz[e], bi = at(e, 0), bj = at(e, 1), bk = at(e, 2);
+        own.length = 0;
+        for (let i = bi - 1; i <= bi + 1; i++) for (let j = bj - 1; j <= bj + 1; j++) for (let k = bk - 1; k <= bk + 1; k++) {
+          const l = map.get(key(i, j, k));
+          if (!l) continue;
+          for (const o of l) {
+            if (sz[o] > 1.5 * sz[e] || sz[o] < sz[e] / 1.5) continue;
+            const dx = xs[3 * o] - xs[3 * e], dy = xs[3 * o + 1] - xs[3 * e + 1], dz = xs[3 * o + 2] - xs[3 * e + 2];
+            if (dx * dx + dy * dy + dz * dz > r * r) continue;
+            if (ns[3 * o] * ns[3 * e] + ns[3 * o + 1] * ns[3 * e + 1] + ns[3 * o + 2] * ns[3 * e + 2] < EVEN_COS) continue;
+            if (!own.includes(o)) own.push(o);
+          }
+        }
+        own.sort((a, b) => a - b);
+        let mx = base[e];
+        for (const o of own) { nb.push(o); if (base[o] > mx) mx = base[o]; }
+        wyl[e] = mx;
+      }
+      nbAt[ne] = nb.length;
+      this.nbOf = Int32Array.from(nb);
+    }
+    if (t.pgrad) {
+      const pgc = this.pgc = Int32Array.from(cells);
+      for (let e = 0; e < ne; e++) {
+        let c = cells[e];
+        for (let k = 0; k < PG_UP; k++) {
+          let best = PG_AWAY, to = -1;
+          for (let q = m.ptr[c]; q < m.ptr[c + 1]; q++) {
+            const x = m.adj[q], dx = m.cx[3 * x] - m.cx[3 * c], dy = m.cx[3 * x + 1] - m.cx[3 * c + 1], dz = m.cx[3 * x + 2] - m.cx[3 * c + 2];
+            const sc = -(dx * ns[3 * e] + dy * ns[3 * e + 1] + dz * ns[3 * e + 2]) / Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (sc > best) { best = sc; to = x; }
+          }
+          if (to < 0) break;
+          c = to;
+        }
+        pgc[e] = c;
+      }
+    }
     if (t.band) {
       const bc: number[] = [], be: number[] = [];
       for (let c = 0; c < nc; c++) {
@@ -248,8 +352,8 @@ export class Sst {
   wallY(e: number) { return this.wy[e]; }
 
   /** The walls' friction: fills the wall viscosities the momentum equations use, and the wall cells' values. */
-  private walls(U: Float64Array[], gu: Float64Array[], muB: Float64Array, muW: Float64Array) {
-    const { pb, wcell, wface, wy, wn, ub } = this, mu = pb.mu, nu = mu / pb.rho, m = pb.mesh;
+  private walls(U: Float64Array[], gu: Float64Array[], muB: Float64Array, muW: Float64Array, gp: Float64Array | null) {
+    const { pb, wcell, wface, wy, wn, ub, nbAt, nbOf, pgc } = this, mu = pb.mu, nu = mu / pb.rho, m = pb.mesh;
     this.omW.fill(0);
     for (let e = 0; e < wcell.length; e++) {
       const c = wcell[e], i = wface[e], y = wy[e];
@@ -268,8 +372,31 @@ export class Sst {
         if (this.prim[e]) { this.omW[c] = 6 * nu / (B1 * y * y); this.P[c] = 0; this.S[c] = Math.abs(tl) / mu; }
         continue;
       }
-      const yp = wallYPlus(ut * y / nu), [f, fp] = reichardt(yp), ut0 = yp * nu / y;
+      const yl = this.wyl[e];
+      let yp = wallYPlus(ut * yl / nu), [f, fp] = reichardt(yp), ut0 = yp * nu / yl;
       let muw = yp > 1e-6 ? mu * yp / f : mu;
+      if (yl !== y) muw = muw * y / yl;
+      if (gp && yp > PG_YPLUS && ut > 1e-12) {
+        // shear that changes along the normal as the pressure does along the wall: τ(y) = τw + y dp/ds, mixing length κy
+        // (the pressure's gradient taken in the cells `PG_UP` steps off the wall, as the mean over the wall cells about
+        // this one: in cut cells themselves it is rough where the wall crosses the grid at an angle)
+        let g0: number, g1: number, g2: number;
+        if (nbAt && nbOf && nbAt[e + 1] > nbAt[e]) {
+          g0 = g1 = g2 = 0;
+          for (let q = nbAt[e]; q < nbAt[e + 1]; q++) { const o = pgc[nbOf[q]]; g0 += gp[3 * o]; g1 += gp[3 * o + 1]; g2 += gp[3 * o + 2]; }
+          const n = nbAt[e + 1] - nbAt[e]; g0 /= n; g1 /= n; g2 /= n;
+        } else { const o = pgc[e]; g0 = gp[3 * o]; g1 = gp[3 * o + 1]; g2 = gp[3 * o + 2]; }
+        const b = (g0 * (u0 - un * wn[3 * e]) + g1 * (u1 - un * wn[3 * e + 1]) + g2 * (u2 - un * wn[3 * e + 2])) / (ut * pb.rho);
+        let uq = ut0;
+        for (let k = 0; k < PG_STEPS; k++) {
+          const sq = Math.sqrt(Math.min(PG_MAX, Math.max(PG_MIN, 1 + b * yl / (uq * uq))));
+          const fb = Math.min(1, (uq * yl / nu - PG_YPLUS) / PG_FADE);
+          const ue = Math.max(PG_FLOOR * ut, ut - uq / KAPPA * (2 * (sq - 1) - 2 * Math.log(0.5 * (sq + 1))) * Math.max(0, fb));
+          uq = wallYPlus(ue * yl / nu) * nu / yl;
+        }
+        ut0 = uq; muw = pb.rho * ut0 * ut0 * y / ut;
+      }
+      if (yl !== y || gp) { yp = ut0 * y / nu; [f, fp] = reichardt(yp); }
       if (this.kwall) {
         // the law read with the friction speed of the cell's own turbulence (Launder & Spalding), where that gives
         // less: a wall cell reaching beyond the log layer over-reads the law from its speed alone
@@ -293,11 +420,11 @@ export class Sst {
   }
 
   /** One iteration of k and ω for the present velocities and fluxes; updates the viscosities at faces and walls. */
-  step(U: Float64Array[], gu: Float64Array[], flux: Float64Array, bflux: Float64Array, muF: Float64Array, muB: Float64Array, muW: Float64Array, corr?: Float64Array | null) {
+  step(U: Float64Array[], gu: Float64Array[], flux: Float64Array, bflux: Float64Array, muF: Float64Array, muB: Float64Array, muW: Float64Array, corr?: Float64Array | null, gp?: Float64Array | null) {
     const { pb, k, om, mut, y, S, F1, P, omW, gk, gw, kind, aP, aN, b, E, alpha } = this, m = pb.mesh, { team, tm, ord, cp } = this.tc;
     const { nc, nf, nb } = m, { rho, mu } = pb, nu = mu / rho, ncl = cp.length - 1;
     team.run(SST_STRAIN, nc, [...gu, S, P]);
-    this.walls(U, gu, muB, muW);
+    this.walls(U, gu, muB, muW, gp ?? null);
     this.tc.grad(k, this.kFix, 0, gk);
     this.tc.grad(om, this.wFix, undefined, gw);
     team.run(SST_F1, nc, [k, om, y, gk, gw, F1], [], [rho, nu]);

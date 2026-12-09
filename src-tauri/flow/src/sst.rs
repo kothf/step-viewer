@@ -11,6 +11,17 @@ pub const KAPPA: f64 = 0.41;
 pub const BSTAR: f64 = 0.09;
 /// sst.ts `KWALL_MIN`.
 const KWALL_MIN: f64 = 11.0;
+/// sst.ts `PG_*`, `WALL_REACH`, `EVEN_COS`.
+const PG_YPLUS: f64 = 11.0;
+const PG_FADE: f64 = 30.0;
+const PG_MIN: f64 = 0.25;
+const PG_MAX: f64 = 9.0;
+const PG_FLOOR: f64 = 0.3;
+const PG_STEPS: usize = 4;
+const PG_UP: usize = 2;
+const PG_AWAY: f64 = 0.5;
+const WALL_REACH: f64 = 0.5;
+const EVEN_COS: f64 = 0.9;
 pub const SK1: f64 = 0.85;
 pub const SK2: f64 = 1.0;
 pub const SW1: f64 = 0.5;
@@ -19,7 +30,7 @@ pub const B1: f64 = 0.075;
 
 /// sst.ts `Turbulence`.
 #[derive(Clone, Default)]
-pub struct Turbulence { pub intensity: Option<f64>, pub ratio: Option<f64>, pub speed: Option<f64>, pub alpha: Option<f64>, pub band: Option<f64>, pub link: Option<f64>, pub kwall: bool }
+pub struct Turbulence { pub intensity: Option<f64>, pub ratio: Option<f64>, pub speed: Option<f64>, pub alpha: Option<f64>, pub band: Option<f64>, pub link: Option<f64>, pub kwall: bool, pub even: Option<f64>, pub pgrad: bool }
 
 /// sst.ts `reichardt`.
 pub fn reichardt(yp: f64) -> (f64, f64) {
@@ -69,6 +80,8 @@ pub struct Sst {
     pub aP: Vec<f64>, pub aN: Vec<f64>, pub b: Vec<f64>, pub E: Vec<f64>,
     pub linkS: Vec<i32>, pub linkM: Vec<i32>, pub linkKs: Vec<i32>, pub linkKm: Vec<i32>,
     pub bandC: Vec<i32>, pub bandE: Vec<i32>,
+    /// `Turbulence.even` / `pgrad` (see sst.ts): law distance, the wall cells about each, the cell the pressure gradient is read in.
+    pub wyl: Vec<f64>, pub nbAt: Option<Vec<usize>>, pub nbOf: Vec<usize>, pub pgc: Vec<usize>, pub pgrad: bool,
 }
 
 impl Sst {
@@ -220,6 +233,84 @@ impl Sst {
                 wy[e] = yy; y[c] = yy;
             }
         }
+        let mut wyl = wy.clone();
+        let mut nbAt: Option<Vec<usize>> = None;
+        let mut nbOf: Vec<usize> = Vec::new();
+        if let Some(even) = t.even.filter(|&l| l != 0.0 && !l.is_nan()) {
+            let mut master = vec![-1i32; nc];
+            for q in 0..linkS.len() { master[linkS[q] as usize] = linkM[q]; }
+            let mut hm = f64::INFINITY;
+            for e in 0..ne {
+                if faces[e] >= 0 { continue; }
+                if sz[e] < hm { hm = sz[e]; }
+                let mut far = 0.0f64;
+                for pass in 0..2 {
+                    let c = if pass == 1 { master[cells[e] as usize] } else { cells[e] };
+                    if c < 0 { continue; }
+                    let c = c as usize;
+                    for k in 0..8usize {
+                        let mut d = 0.0f64;
+                        for a in 0..3 { if m.two[a] { d -= (m.cx[3 * c + a] + ((k >> a & 1) as f64 - 0.5) * m.cs[3 * c + a] - xs[3 * e + a]) * ns[3 * e + a]; } }
+                        if d > far { far = d; }
+                    }
+                }
+                if WALL_REACH * far > wyl[e] { wyl[e] = WALL_REACH * far; }
+            }
+            let base = wyl.clone();
+            let bin = 4.0 * even * hm;
+            let key = |i: i32, j: i32, k: i32| -> i32 { i.wrapping_mul(73856093) ^ j.wrapping_mul(19349663) ^ k.wrapping_mul(83492791) };
+            let at = |e: usize, a: usize| -> i32 { (xs[3 * e + a] / bin).floor() as i32 };
+            let mut map: std::collections::HashMap<i32, Vec<usize>> = std::collections::HashMap::new();
+            for e in 0..ne {
+                if faces[e] >= 0 { continue; }
+                map.entry(key(at(e, 0), at(e, 1), at(e, 2))).or_default().push(e);
+            }
+            let mut at_ = vec![0usize; ne + 1];
+            let mut own: Vec<usize> = Vec::new();
+            for e in 0..ne {
+                at_[e] = nbOf.len();
+                if faces[e] >= 0 { continue; }
+                let r = even * sz[e];
+                let (bi, bj, bk) = (at(e, 0), at(e, 1), at(e, 2));
+                own.clear();
+                for i in bi - 1..=bi + 1 { for j in bj - 1..=bj + 1 { for k in bk - 1..=bk + 1 {
+                    let Some(l) = map.get(&key(i, j, k)) else { continue };
+                    for &o in l {
+                        if sz[o] > 1.5 * sz[e] || sz[o] < sz[e] / 1.5 { continue; }
+                        let (dx, dy, dz) = (xs[3 * o] - xs[3 * e], xs[3 * o + 1] - xs[3 * e + 1], xs[3 * o + 2] - xs[3 * e + 2]);
+                        if dx * dx + dy * dy + dz * dz > r * r { continue; }
+                        if ns[3 * o] * ns[3 * e] + ns[3 * o + 1] * ns[3 * e + 1] + ns[3 * o + 2] * ns[3 * e + 2] < EVEN_COS { continue; }
+                        if !own.contains(&o) { own.push(o); }
+                    }
+                } } }
+                own.sort();
+                let mut mx = base[e];
+                for &o in &own { nbOf.push(o); if base[o] > mx { mx = base[o]; } }
+                wyl[e] = mx;
+            }
+            at_[ne] = nbOf.len();
+            nbAt = Some(at_);
+        }
+        let mut pgc: Vec<usize> = Vec::new();
+        if t.pgrad {
+            pgc = cells.iter().map(|&c| c as usize).collect();
+            for e in 0..ne {
+                let mut c = cells[e] as usize;
+                for _ in 0..PG_UP {
+                    let mut best = PG_AWAY;
+                    let mut to = usize::MAX;
+                    for q in m.ptr[c] as usize..m.ptr[c + 1] as usize {
+                        let x = m.adj[q] as usize;
+                        let (dx, dy, dz) = (m.cx[3 * x] - m.cx[3 * c], m.cx[3 * x + 1] - m.cx[3 * c + 1], m.cx[3 * x + 2] - m.cx[3 * c + 2]);
+                        let sc = -(dx * ns[3 * e] + dy * ns[3 * e + 1] + dz * ns[3 * e + 2]) / (dx * dx + dy * dy + dz * dz).sqrt();
+                        if sc > best { best = sc; to = x; }
+                    }
+                    if to == usize::MAX { break; }
+                    c = to;
+                }
+                pgc[e] = c;
+            }
+        }
         let (mut bandC, mut bandE) = (Vec::new(), Vec::new());
         if let Some(band) = t.band.filter(|&b| b != 0.0 && !b.is_nan()) {
             for c in 0..nc {
@@ -241,12 +332,12 @@ impl Sst {
             utau: vec![0.0; ne], wcell: cells, wface: faces, wy, wn: ns, prim, kin, omin, alpha, kwall: t.kwall, kFix, wFix,
             gk: vec![0.0; 3 * nc], gw: vec![0.0; 3 * nc], S: vec![0.0; nc], F1: vec![0.0; nc], P: vec![0.0; nc], omW: vec![0.0; nc],
             aP: vec![0.0; nc], aN: vec![0.0; nl], b: vec![0.0; nc], E: vec![0.0; m.nf],
-            linkS, linkM, linkKs, linkKm, bandC, bandE,
+            linkS, linkM, linkKs, linkKm, bandC, bandE, wyl, nbAt, nbOf, pgc, pgrad: t.pgrad,
         }
     }
 
     /// sst.ts `walls`.
-    pub fn walls(&mut self, pb: &Problem, U: &[Vec<f64>; 3], ub: &[f64], muB: &mut [f64], muW: &mut [f64]) {
+    pub fn walls(&mut self, pb: &Problem, U: &[Vec<f64>; 3], ub: &[f64], muB: &mut [f64], muW: &mut [f64], gp: Option<&[f64]>) {
         let mu = pb.mu;
         let nu = mu / pb.rho;
         let m = &pb.mesh;
@@ -261,10 +352,34 @@ impl Sst {
             else if let Some(vw) = pb.wallVel.as_ref() { u0 -= vw[3 * c]; u1 -= vw[3 * c + 1]; u2 -= vw[3 * c + 2]; }
             let un = u0 * wn[3 * e] + u1 * wn[3 * e + 1] + u2 * wn[3 * e + 2];
             let ut = hypot3(u0 - un * wn[3 * e], u1 - un * wn[3 * e + 1], u2 - un * wn[3 * e + 2]);
-            let yp = wall_y_plus(ut * y / nu);
-            let (f, fp) = reichardt(yp);
-            let ut0 = yp * nu / y;
+            let yl = self.wyl[e];
+            let mut yp = wall_y_plus(ut * yl / nu);
+            let (f, mut fp) = reichardt(yp);
+            let mut ut0 = yp * nu / yl;
             let mut muw = if yp > 1e-6 { mu * yp / f } else { mu };
+            if yl != y { muw = muw * y / yl; }
+            if let Some(gp) = gp {
+                if yp > PG_YPLUS && ut > 1e-12 {
+                    let (mut g0, mut g1, mut g2);
+                    let span = self.nbAt.as_ref().map(|n| (n[e], n[e + 1])).filter(|s| s.1 > s.0);
+                    if let Some((q0, q1)) = span {
+                        g0 = 0.0; g1 = 0.0; g2 = 0.0;
+                        for q in q0..q1 { let o = self.pgc[self.nbOf[q]]; g0 += gp[3 * o]; g1 += gp[3 * o + 1]; g2 += gp[3 * o + 2]; }
+                        let n = (q1 - q0) as f64;
+                        g0 /= n; g1 /= n; g2 /= n;
+                    } else { let o = self.pgc[e]; g0 = gp[3 * o]; g1 = gp[3 * o + 1]; g2 = gp[3 * o + 2]; }
+                    let b = (g0 * (u0 - un * wn[3 * e]) + g1 * (u1 - un * wn[3 * e + 1]) + g2 * (u2 - un * wn[3 * e + 2])) / (ut * pb.rho);
+                    let mut uq = ut0;
+                    for _ in 0..PG_STEPS {
+                        let sq = jmin(PG_MAX, jmax(PG_MIN, 1.0 + b * yl / (uq * uq))).sqrt();
+                        let fb = jmin(1.0, (uq * yl / nu - PG_YPLUS) / PG_FADE);
+                        let ue = jmax(PG_FLOOR * ut, ut - uq / KAPPA * (2.0 * (sq - 1.0) - 2.0 * fd_log(0.5 * (sq + 1.0))) * jmax(0.0, fb));
+                        uq = wall_y_plus(ue * yl / nu) * nu / yl;
+                    }
+                    ut0 = uq; muw = pb.rho * ut0 * ut0 * y / ut;
+                }
+            }
+            if yl != y || gp.is_some() { yp = ut0 * y / nu; fp = reichardt(yp).1; }
             if self.kwall {
                 let uk = (BSTAR.sqrt() * jmax(self.k[c], 0.0)).sqrt();
                 let ys = uk * y / nu;
