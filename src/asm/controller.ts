@@ -2,6 +2,7 @@
 // view or type the pose), fixed/floating, hide, delete, save and open .mcadasm. The kernel places the
 // components (src/kernel/assembly.ts) and the viewer shows one part per component, so the measuring
 // tools work across components as for an imported assembly.
+import { getPref, setPrefs } from "../prefs";
 import type { ExportMesh } from "../kernel/occ";
 import type { VaultTie } from "../pdm/panel";
 import type { NamedViews } from "../viewer/navigation";
@@ -168,7 +169,9 @@ export class AsmController {
   previewShown = false;
   private drag: { id: string; idx: number; plane: THREE.Plane; start: THREE.Vector3; delta: THREE.Vector3; moved: boolean; mated: boolean; result?: Record<string, Tf>; frame?: Record<string, Tf> | null; touching?: Set<string>; stopped?: boolean; grab?: MateRef; axis?: { o: V3; u: V3 } | null } | null = null;
   /** Collision detection while dragging (FR-MATE-002): the drag stops where a component would enter another. */
-  collide = (() => { try { return localStorage.getItem("mc:asmCollide") === "1"; } catch { return false; } })();
+  /** Collision detection while dragging (Settings ▸ Assemblies and the Move panel share `mc:asmCollide`). */
+  get collide() { return getPref("asmCollide"); }
+  set collide(on: boolean) { setPrefs({ asmCollide: on }); }
   /** Mate geometry of each part's faces, in part coordinates, learnt from the shown meshes (by part key, face name). */
   private geo = new Map<string, Map<string, Geo>>();
   /** Edges of parts whose edges a part edited in context converted (FR-ASM-030), in part coordinates, by part key. */
@@ -900,7 +903,9 @@ export class AsmController {
 
   /** BOM rows (FR-ASM-024): one per part, in the order first used, with quantity and mass. */
   /** BOM type: top level (sub-assemblies as one row) or parts only (flattened, FR-ASM-024). */
-  bomMode: "top" | "parts" = "top";
+  /** What the BOM dialog lists (Settings ▸ Assemblies; the dialog's own choice is kept there too). */
+  get bomMode(): "top" | "parts" { return getPref("asmBom"); }
+  set bomMode(m: "top" | "parts") { setPrefs({ asmBom: m }); }
   private patterned: AsmDoc | null = null;
 
   /** BOM rows (FR-ASM-024): one per part or sub-assembly, in the order first used, with quantity and unit mass. */
@@ -1025,7 +1030,7 @@ export class AsmController {
   // ---------- fastener library and mate references (FR-ASM-028, FR-MATE-011) ----------
 
   /** Toolbox "Size from the hole", kept per browser. */
-  private get fastenAuto() { try { return localStorage.getItem("mc:toolboxAuto") !== "0"; } catch { return true; } }
+  private get fastenAuto() { return getPref("toolboxAuto"); }
 
   startFasteners() {
     if (!this.doc) return;
@@ -1308,7 +1313,7 @@ export class AsmController {
     pm.querySelector("[data-a=insert]")!.addEventListener("click", () => this.insertFastener());
     pm.querySelector<HTMLInputElement>("[data-a=auto]")?.addEventListener("change", e => {
       f.auto = (e.target as HTMLInputElement).checked;
-      try { localStorage.setItem("mc:toolboxAuto", f.auto ? "1" : "0"); } catch { /* per browser only */ }
+      setPrefs({ toolboxAuto: f.auto });
     });
     pm.querySelectorAll<HTMLSelectElement>("select[data-f]").forEach(sel => sel.addEventListener("change", () => this.setFastener({ [sel.dataset.f!]: sel.dataset.f === "length" ? Number(sel.value) : sel.value })));
     pm.querySelectorAll<HTMLButtonElement>("[data-size]").forEach(b => b.addEventListener("click", () => this.setFastener({ size: b.dataset.size })));
@@ -5099,7 +5104,6 @@ export class AsmController {
     pm.querySelector("[data-a=ok]")!.addEventListener("click", () => { this.moving = null; this.renderPanel(); });
     pm.querySelector<HTMLInputElement>("[data-a=collide]")!.addEventListener("change", e => {
       this.collide = (e.target as HTMLInputElement).checked;
-      try { localStorage.setItem("mc:asmCollide", this.collide ? "1" : "0"); } catch { /* per browser only */ }
       delete pm.dataset.id;
       this.renderPanel();
     });

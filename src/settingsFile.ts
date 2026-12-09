@@ -14,7 +14,7 @@ const HOST_KEYS: Record<string, "lang" | "theme" | "units" | "decimals" | "tips"
 /** Other remembered choices that are the user's taste, not this computer's state. */
 const MORE_KEYS = [
   "mc:shortcuts", "mc:gestures", "mc:matColour", "mc:viewItems", "mc:meshQuality",
-  "mc:sheetFormats", "mc:toolboxAuto", "mc:asmCollide", "mc:holeFavs", "mc:moGif", "mc:moAutokey", "mc:exportFormat", "mc:skDims",
+  "mc:sheetFormats", "mc:holeFavs", "mc:moGif", "mc:moAutokey", "mc:exportFormat", "mc:skDims",
 ];
 
 /** Every key a settings file carries. */

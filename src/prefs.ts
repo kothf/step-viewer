@@ -10,7 +10,8 @@ export type PrefKey =
   | "shade" | "snaps" | "importQuality" | "projectFace" | "newMaterial"
   | "tangentEdges" | "projection" | "animateView" | "navCube" | "lasso" | "pickRadius"
   | "diskCache" | "cacheLimit" | "spareKernel" | "kernelWorkers" | "simThreads" | "drawHelper" | "nativeSolver"
-  | "drwSize" | "drwPortrait" | "drwFormat" | "drwProjection" | "drwText" | "drwArrow" | "drwLines" | "drwLin" | "drwAng" | "drwAuthor" | "drwCompany";
+  | "drwSize" | "drwPortrait" | "drwFormat" | "drwProjection" | "drwText" | "drwArrow" | "drwLines" | "drwLin" | "drwAng" | "drwAuthor" | "drwCompany"
+  | "asmCollide" | "toolboxAuto" | "asmBom" | "simPasses" | "simAmbient" | "simAuto" | "flowLevel" | "tunnelLevel" | "windSpeed";
 
 export interface Prefs {
   /** Turn the view normal to the sketch plane when a sketch opens. */
@@ -88,6 +89,24 @@ export interface Prefs {
   /** Title block fields new drawings start with ("" = empty). */
   drwAuthor: string;
   drwCompany: string;
+  /** Assemblies: a dragged component stops where it touches another (the assembly bar switches it too). */
+  asmCollide: boolean;
+  /** Assemblies: a Toolbox part dropped on a hole takes the hole's size. */
+  toolboxAuto: boolean;
+  /** Assemblies: what the bill of materials lists first: top-level components or every part. */
+  asmBom: "top" | "parts";
+  /** Analysis: passes of a new static or thermal study (1..6). */
+  simPasses: number;
+  /** Analysis: ambient temperature of a new thermal study, °C. */
+  simAmbient: number;
+  /** Analysis: new thermal studies solve again after each change. */
+  simAuto: boolean;
+  /** Analysis: grid level of a new internal flow study (1..7). */
+  flowLevel: number;
+  /** Analysis: grid level of a new wind tunnel study (1..7). */
+  tunnelLevel: number;
+  /** Analysis: wind speed of a new wind tunnel study, m/s. */
+  windSpeed: number;
 }
 
 /** The canonical stored text of a set of snaps (menu order), so equal sets compare equal. */
@@ -107,7 +126,14 @@ export const DEFAULT_PREFS: Prefs = {
   diskCache: true, cacheLimit: 0, spareKernel: true, kernelWorkers: -1, simThreads: 0, drawHelper: true, nativeSolver: true,
   drwSize: "A3", drwPortrait: false, drwFormat: "iso", drwProjection: "first", drwText: 3.5, drwArrow: "filled", drwLines: 0.35, drwLin: -1, drwAng: -1,
   drwAuthor: "", drwCompany: "",
+  asmCollide: false, toolboxAuto: true, asmBom: "top",
+  simPasses: 3, simAmbient: 25, simAuto: true, flowLevel: 4, tunnelLevel: 2, windSpeed: 10,
 };
+
+/** What a new analysis study starts with (Settings ▸ Analysis). */
+export function studyDefaults(p: Prefs = loadPrefs()) {
+  return { passes: p.simPasses, ambient: p.simAmbient, auto: p.simAuto, flowLevel: p.flowLevel, tunnelLevel: p.tunnelLevel, wind: p.windSpeed };
+}
 
 /** Sheet sizes, text heights and line groups Settings ▸ Drawings offers (the drawing's own sheet panel offers the same). */
 export const DRW_SIZES = ["A4", "A3", "A2", "A1", "A0", "ANSI A", "ANSI B", "ANSI C", "ANSI D", "ANSI E"];
@@ -152,6 +178,9 @@ export const PREF_STORE: Record<PrefKey, string> = {
   simThreads: "mc:simThreads", drawHelper: "mc:drawHelper", nativeSolver: "mc:native",
   drwSize: "mc:drwSize", drwPortrait: "mc:drwPortrait", drwFormat: "mc:drwFormat", drwProjection: "mc:drwProjection", drwText: "mc:drwText",
   drwArrow: "mc:drwArrow", drwLines: "mc:drwLines", drwLin: "mc:drwLin", drwAng: "mc:drwAng", drwAuthor: "mc:drwAuthor", drwCompany: "mc:drwCompany",
+  // the assembly bar, the Toolbox panel and the BOM dialog write the first three themselves
+  asmCollide: "mc:asmCollide", toolboxAuto: "mc:toolboxAuto", asmBom: "mc:asmBom",
+  simPasses: "mc:simPasses", simAmbient: "mc:simAmbient", simAuto: "mc:simAuto", flowLevel: "mc:flowLevel", tunnelLevel: "mc:tunnelLevel", windSpeed: "mc:windSpeed",
 };
 
 /** Seconds offered for the recovery journal (0 = off). */
@@ -170,6 +199,10 @@ export function parsePref<K extends PrefKey>(k: K, raw: string | null): Prefs[K]
     if (k === "drwLin" || k === "drwAng") return (Number.isInteger(n) && n >= -1 && n <= 4 ? n : def) as Prefs[K];
     if (k === "drwText") return (DRW_TEXT.includes(n) ? n : def) as Prefs[K];
     if (k === "drwLines") return (DRW_LINES.includes(n) ? n : def) as Prefs[K];
+    if (k === "simAmbient") return (Number.isFinite(n) && n >= -100 && n <= 500 ? n : def) as Prefs[K];
+    if (k === "simPasses") return (Number.isInteger(n) && n >= 1 && n <= 6 ? n : def) as Prefs[K];
+    if (k === "flowLevel" || k === "tunnelLevel") return (Number.isInteger(n) && n >= 1 && n <= 7 ? n : def) as Prefs[K];
+    if (k === "windSpeed") return (Number.isFinite(n) && n > 0 && n <= 1000 ? n : def) as Prefs[K];
     if (k === "kernelWorkers") return (Number.isFinite(n) && n >= 0 ? Math.min(MAX_WORKERS, Math.round(n)) : def) as Prefs[K];
     if (!Number.isFinite(n) || n < 0) return def;
     if ((k === "lenStep" || k === "angStep") && n <= 0) return def;
@@ -189,6 +222,7 @@ export function parsePref<K extends PrefKey>(k: K, raw: string | null): Prefs[K]
   if (k === "drwProjection") return (raw === "first" || raw === "third" ? raw : def) as Prefs[K];
   if (k === "drwArrow") return (DRW_ARROWS.includes(raw) ? raw : def) as Prefs[K];
   if (k === "drwAuthor" || k === "drwCompany") return raw.slice(0, 80) as Prefs[K];
+  if (k === "asmBom") return (raw === "top" || raw === "parts" ? raw : def) as Prefs[K];
   if (k === "wheel") return (raw === "reverse" || raw === "normal" ? raw : def) as Prefs[K];
   return def;
 }
