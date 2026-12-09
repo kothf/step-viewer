@@ -21982,7 +21982,7 @@ return JSON.stringify({ out, ev, tm });`);
       `settings 1.886: a library file is read as its own library, listed in Settings ▸ Materials, and its material starts every new part (${JSON.stringify({ tabs, listed, shown, mat })})`);
     await ctx.close();
   }
-  // 1.888: Settings ▸ View and selection: the view cube, smooth moves, lasso and pick distance apply on OK and come back after a reload.
+  // 1.912: Settings ▸ View and selection: the view cube, smooth moves, lasso and pick distance apply on OK and come back after a reload.
   if (inShard(2)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const vp = await ctx.newPage();
