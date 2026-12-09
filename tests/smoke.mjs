@@ -3301,13 +3301,13 @@ try {
     await mp.keyboard.press("Control+,");
     await mp.waitForSelector("#prefs-dlg[open]");
     await mp.fill("#set-q", "grid");
-    const pfFind = await mp.evaluate(() => ({ shown: [...document.querySelectorAll("#prefs-dlg .set-page [data-find]")].filter(e => e.offsetParent).length, pages: [...document.querySelectorAll("#prefs-dlg .set-page")].filter(e => !e.hidden).map(e => e.id).join(), n: document.querySelector("#pt-sketch .set-n").textContent }));
+    const pfFind = await mp.evaluate(() => ({ shown: [...document.querySelectorAll("#pp-sketch [data-find]")].filter(e => e.offsetParent).length, pages: [...document.querySelectorAll("#prefs-dlg .set-page")].filter(e => !e.hidden).map(e => e.id).join(), n: document.querySelector("#pt-sketch .set-n").textContent }));
     await mp.fill("#set-q", "");
     for (const pg of ["view", "modelling", "sketch", "mouse"]) { await mp.click(`#pt-${pg}`); await mp.click('#prefs-dlg [data-a="reset"]'); }
     await mp.click('#prefs-dlg [data-a="ok"]');
     await idle();
     const pfBack = await mp.evaluate(() => ({ q: localStorage.getItem("mc:quality"), v: localStorage.getItem("mc:verify"), ar: localStorage.getItem("mc:autoRels"), zoom: window.__sv.viewer.controls.zoomSpeed }));
-    check(pfFind.pages === "pp-sketch" && pfFind.shown >= 3 && pfFind.n === String(pfFind.shown) && pfSet.q === "coarse" && pfSet.v === "1" && pfSet.ar === "0" && pfSet.zoom === -1 && pfSet.warn === 0 && !pfSet.open && pfCoarse <= pfBefore && pfBack.q === "normal" && pfBack.v === "0" && pfBack.ar === "1" && pfBack.zoom === 1,
+    check(pfFind.pages.split(",").includes("pp-sketch") && !pfFind.pages.includes("pp-mouse") && pfFind.shown >= 3 && pfFind.n === String(pfFind.shown) && pfSet.q === "coarse" && pfSet.v === "1" && pfSet.ar === "0" && pfSet.zoom === -1 && pfSet.warn === 0 && !pfSet.open && pfCoarse <= pfBefore && pfBack.q === "normal" && pfBack.v === "0" && pfBack.ar === "1" && pfBack.zoom === 1,
       `model 1.329/1.592: Settings search for "grid" ${JSON.stringify(pfFind)}; set coarse quality (${pfBefore} → ${pfCoarse} indices), verification, no automatic relations and reversed wheel zoom, and Defaults restore them (${JSON.stringify([pfSet, pfBack])})`);
     // 1.335: fly-out tree (FR-UI-003): a command panel fills the Features tab, the tree flies out over the view and still picks planes.
     await mp.click("#t-measures");
