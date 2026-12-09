@@ -9,6 +9,8 @@ use crate::{hypot2, hypot3, jmax, jmin};
 
 pub const KAPPA: f64 = 0.41;
 pub const BSTAR: f64 = 0.09;
+/// sst.ts `KWALL_MIN`.
+const KWALL_MIN: f64 = 11.0;
 pub const SK1: f64 = 0.85;
 pub const SK2: f64 = 1.0;
 pub const SW1: f64 = 0.5;
@@ -17,7 +19,7 @@ pub const B1: f64 = 0.075;
 
 /// sst.ts `Turbulence`.
 #[derive(Clone, Default)]
-pub struct Turbulence { pub intensity: Option<f64>, pub ratio: Option<f64>, pub speed: Option<f64>, pub alpha: Option<f64>, pub band: Option<f64>, pub link: Option<f64> }
+pub struct Turbulence { pub intensity: Option<f64>, pub ratio: Option<f64>, pub speed: Option<f64>, pub alpha: Option<f64>, pub band: Option<f64>, pub link: Option<f64>, pub kwall: bool }
 
 /// sst.ts `reichardt`.
 pub fn reichardt(yp: f64) -> (f64, f64) {
@@ -60,7 +62,7 @@ pub struct Sst {
     pub y: Vec<f64>,
     pub utau: Vec<f64>, pub wcell: Vec<i32>, pub wface: Vec<i32>,
     pub wy: Vec<f64>, pub wn: Vec<f64>, pub prim: Vec<u8>,
-    pub kin: f64, pub omin: f64, pub alpha: f64,
+    pub kin: f64, pub omin: f64, pub alpha: f64, pub kwall: bool,
     pub kFix: Vec<f64>, pub wFix: Vec<f64>,
     pub gk: Vec<f64>, pub gw: Vec<f64>,
     pub S: Vec<f64>, pub F1: Vec<f64>, pub P: Vec<f64>, pub omW: Vec<f64>,
@@ -236,7 +238,7 @@ impl Sst {
         let nl = m.ptr[nc] as usize;
         Sst {
             k: vec![kin; nc], om: vec![omin; nc], mut_: vec![pb.rho * kin / omin; nc], time: None, y,
-            utau: vec![0.0; ne], wcell: cells, wface: faces, wy, wn: ns, prim, kin, omin, alpha, kFix, wFix,
+            utau: vec![0.0; ne], wcell: cells, wface: faces, wy, wn: ns, prim, kin, omin, alpha, kwall: t.kwall, kFix, wFix,
             gk: vec![0.0; 3 * nc], gw: vec![0.0; 3 * nc], S: vec![0.0; nc], F1: vec![0.0; nc], P: vec![0.0; nc], omW: vec![0.0; nc],
             aP: vec![0.0; nc], aN: vec![0.0; nl], b: vec![0.0; nc], E: vec![0.0; m.nf],
             linkS, linkM, linkKs, linkKm, bandC, bandE,
@@ -262,7 +264,12 @@ impl Sst {
             let yp = wall_y_plus(ut * y / nu);
             let (f, fp) = reichardt(yp);
             let ut0 = yp * nu / y;
-            let muw = if yp > 1e-6 { mu * yp / f } else { mu };
+            let mut muw = if yp > 1e-6 { mu * yp / f } else { mu };
+            if self.kwall {
+                let uk = (BSTAR.sqrt() * jmax(self.k[c], 0.0)).sqrt();
+                let ys = uk * y / nu;
+                if ys > KWALL_MIN { let mk = mu * ys / reichardt(ys).0; if mk < muw { muw = mk; } }
+            }
             self.utau[e] = ut0;
             if i >= 0 { muB[i as usize] = muw; } else { muW[c] = muw * m.wallD[c] / y; }
             if self.prim[e] != 0 {

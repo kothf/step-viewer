@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.911.0] - 2026-12-08
+
+### Changed
+
+- Wind tunnel: the grid is one step finer along the noses of wings and tail surfaces, where the surface curves sharply against its cells. Drag of wing sections comes out closer: NACA 0012 at 48 cells per chord read 45 % and 40 % above a body-fitted reference at 0° and 4°, now 29 % and 13 %; at 24 cells per chord 94 % became 59 %. The simple airplane check reads lift coefficient 0.184 and 0.529 at 0° and 4° (before 0.174 and 0.495) and drag coefficient 0.045 and 0.062 (before 0.048 and 0.075). Round bodies such as a sphere or a fuselage keep their grid. Drag of streamlined bodies is still too high at these grids, and the note in the results stays.
+- Verification manual: rows VM-F38 to VM-F40 (wing sections against OpenFOAM at the app's grids, a wall friction rule that was tried and left out, the airplane again).
+
 ## [1.910.0] - 2026-12-08
 
 ### Added
@@ -6411,7 +6418,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.910.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.911.0...HEAD
+[1.911.0]: https://github.com/kothf/step-viewer/compare/v1.910.0...v1.911.0
 [1.910.0]: https://github.com/kothf/step-viewer/compare/v1.909.0...v1.910.0
 [1.909.0]: https://github.com/kothf/step-viewer/compare/v1.908.0...v1.909.0
 [1.908.0]: https://github.com/kothf/step-viewer/compare/v1.907.0...v1.908.0
