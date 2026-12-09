@@ -13611,6 +13611,8 @@ try {
     await vp.fill("#v-name", "Geometry test");
     // The panel may draw again just as the button is clicked (CI): click again until the vault is open.
     for (let i = 0; ; i++) {
+      // a late redraw of the panel can empty the name box: type it again
+      if (await vp.$eval("#v-name", e => !e.value).catch(() => false)) await vp.fill("#v-name", "Geometry test");
       await vp.click('#vault-panel [data-a="new-ws"]').catch(() => {});
       if (await vp.waitForSelector('#vault-panel [data-a="more"]', { timeout: 8000 }).then(() => true, () => false)) break;
       const said = await vp.evaluate(() => [document.querySelector("#v-name-err")?.textContent, [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | "), document.querySelector("#v-name")?.value ?? null]);
