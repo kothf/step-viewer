@@ -291,7 +291,7 @@ struct S<'a> {
     cflux: Option<Vec<f64>>, ffz: Option<Vec<f64>>, corr: Option<Vec<f64>>, ffw: Option<Vec<f64>>, zone: Vec<usize>,
     paVal: Vec<f64>, ord: Vec<i32>, cp: Vec<usize>, blocks: bool, mg: Option<Multigrid>,
     probe: bool, atOpening: Vec<u8>,
-    porous: Option<Vec<usize>>, pw: Vec<f64>, iface: Vec<usize>, gpPrev: Vec<f64>, gain: Vec<f64>, pFace: Vec<u8>,
+    porous: Option<Vec<usize>>, pw: Vec<f64>, iface: Vec<usize>, gpPrev: Vec<f64>, gain: Vec<f64>, pFace: Vec<u8>, gpl: Vec<f64>,
     smallCells: Vec<usize>, smallT: Vec<f64>, fdV: Vec<f64>, freeWalls: bool,
     Un: [Vec<f64>; 3], Um: [Vec<f64>; 3], Fn: Vec<f64>, Fm: Vec<f64>, tr: Option<(f64, bool)>,
     it: usize, refMom: f64, refMass: f64, jumpStep: f64,
@@ -349,7 +349,19 @@ impl<'a> S<'a> {
         let ncl = self.cp.len() - 1;
         let fwv = a(&m.fw);
         self.team.run(fsststrain, nc, &[a(&self.gu[0]), a(&self.gu[1]), a(&self.gu[2]), w(&mut t.S), w(&mut t.P)], &[], &[]);
-        t.walls(pb, &self.U, &self.ub, &mut self.muB, &mut self.muW);
+        let gpl = if t.pgrad {
+            // the pressure's gradient after the correction, for the wall law (solve.ts `gpl`)
+            let p = std::mem::take(&mut self.p);
+            let pFix = std::mem::take(&mut self.pFix);
+            let mut g = std::mem::take(&mut self.gpl);
+            if g.len() != 3 * nc { g = vec![0.0; 3 * nc]; }
+            let pw = a(&self.pw);
+            self.grad(a(&p), &p, Some(&pFix), None, &mut g, pw);
+            self.p = p; self.pFix = pFix;
+            Some(g)
+        } else { None };
+        t.walls(pb, &self.U, &self.ub, &mut self.muB, &mut self.muW, gpl.as_deref());
+        if let Some(g) = gpl { self.gpl = g; }
         {
             let k = std::mem::take(&mut t.k);
             let mut gk = std::mem::take(&mut t.gk);
@@ -774,7 +786,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
         pD, pB: vec![0.0; nc], pc: vec![0.0; nc], muB: vec![mu; nb], muW: vec![mu; nc],
         kind, ub, pFix, pZero, uFix, uFree, open, jumps, jumpA, jumpJ: vec![0.0; bc.len()], jumpS: vec![0.0; bc.len()], entries,
         cflux, ffz, corr, ffw, zone, paVal: vec![0.0; nl], ord, cp, blocks, mg: None, probe, atOpening,
-        porous: None, pw: m.fw.clone(), iface: Vec::new(), gpPrev: Vec::new(), gain: Vec::new(), pFace: Vec::new(),
+        porous: None, pw: m.fw.clone(), iface: Vec::new(), gpPrev: Vec::new(), gain: Vec::new(), pFace: Vec::new(), gpl: Vec::new(),
         smallCells: Vec::new(), smallT: Vec::new(), fdV: m.fd.clone(), freeWalls,
         Un: [vec![0.0; nc], vec![0.0; nc], vec![0.0; nc]], Um: [vec![0.0; nc], vec![0.0; nc], vec![0.0; nc]], Fn: vec![0.0; nf], Fm: vec![0.0; nf], tr: None,
         it: 0, refMom: 0.0, refMass: 0.0, jumpStep: 0.0, sst: None, energy: None,
@@ -991,7 +1003,7 @@ pub fn read_problem_with(bk: &Block, stored: Option<std::sync::Arc<Mesh>>) -> Re
     chk(ub.len() == 3 * nb, "ub")?;
     let turbulence = if h["turbulence"].is_object() {
         let t = &h["turbulence"];
-        Some(Turbulence { intensity: t["intensity"].as_f64(), ratio: t["ratio"].as_f64(), speed: t["speed"].as_f64(), alpha: t["alpha"].as_f64(), band: t["band"].as_f64(), link: t["link"].as_f64(), kwall: t["kwall"].as_bool().unwrap_or(false) })
+        Some(Turbulence { intensity: t["intensity"].as_f64(), ratio: t["ratio"].as_f64(), speed: t["speed"].as_f64(), alpha: t["alpha"].as_f64(), band: t["band"].as_f64(), link: t["link"].as_f64(), kwall: t["kwall"].as_bool().unwrap_or(false), even: t["even"].as_f64(), pgrad: t["pgrad"].as_bool().unwrap_or(false) })
     } else { None };
     let heat = if h["heat"].is_object() {
         let e = &h["heat"];
