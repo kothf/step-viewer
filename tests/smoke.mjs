@@ -131,6 +131,17 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 // left behind (blocks 1 and 2 hold several sections that share `page`). A new section goes in its own
 // `if (inShard(k)) { … }` block, k = the shard with the shortest time (printed at the end of a run).
 const [shardI, shardN] = (process.env.SMOKE_SHARD || "1/1").split("/").map(Number);
+/** New browser vault from the Vault tab's start form. A late redraw of the panel (CI) can empty the name
+ * box just as it is filled: type it again and click again until the vault is open. */
+async function newVault(pg, name, ready = '#vault-panel [data-a="more"]') {
+  await pg.waitForSelector("#v-name");
+  for (let i = 0; ; i++) {
+    if (await pg.inputValue("#v-name").catch(() => null) !== name) await pg.fill("#v-name", name).catch(() => {});
+    await pg.click('#vault-panel [data-a="new-ws"]').catch(() => {});
+    if (await pg.waitForSelector(ready, { timeout: 8000 }).then(() => true, () => false)) return;
+    if (i === 3) throw new Error(`vault "${name}" did not open: ${await pg.evaluate(() => [document.querySelector("#v-name-err")?.textContent, document.querySelector("#v-name")?.value ?? null].join(" | "))}`);
+  }
+}
 if (!(shardN >= 1 && shardI >= 1 && shardI <= shardN)) throw new Error(`SMOKE_SHARD must be i/n, got ${process.env.SMOKE_SHARD}`);
 // Each block that runs is timed (block n = the n-th inShard call in the file); the times are printed at the
 // end of a run, to keep the shards balanced.
@@ -5587,9 +5598,7 @@ try {
     await idle();
     // A new vault in the browser workspace, then Save to vault.
     await mp.click("#t-vault");
-    await mp.fill("#v-name", "Smoke vault");
-    await mp.click('#vault-panel [data-a="new-ws"]');
-    await mp.waitForSelector('#vault-panel [data-a="savepart"]:not([disabled])');
+    await newVault(mp, "Smoke vault", '#vault-panel [data-a="savepart"]:not([disabled])');
     await mp.click('#vault-panel [data-a="savepart"]');
     await mp.waitForSelector("#vault-panel .v-row");
     const row1 = await mp.evaluate(() => document.querySelector("#vault-panel .v-row").textContent.replace(/\s+/g, " ").trim());
@@ -5663,9 +5672,7 @@ try {
     await block();
     await idle();
     await mp.click("#t-vault");
-    await mp.fill("#v-name", "Chip vault");
-    await mp.click('#vault-panel [data-a="new-ws"]');
-    await mp.waitForSelector('#vault-panel [data-a="savepart"]:not([disabled])');
+    await newVault(mp, "Chip vault", '#vault-panel [data-a="savepart"]:not([disabled])');
     await mp.click('#vault-panel [data-a="savepart"]');
     await mp.waitForSelector("#vault-panel .v-row");
     await mp.waitForFunction(() => !document.querySelector("#doc-vault").hidden);
@@ -6166,11 +6173,7 @@ try {
     // The tab may redraw once it has read the stored vaults: type the name into the settled field.
     await mp.waitForSelector("#v-name");
     await mp.waitForTimeout(300);
-    await mp.fill("#v-name", "Backup test");
-    await mp.waitForTimeout(100);
-    if (await mp.inputValue("#v-name") !== "Backup test") await mp.fill("#v-name", "Backup test");
-    await mp.click('#vault-panel [data-a="new-ws"]');
-    await mp.waitForSelector('#vault-panel [data-a="more"]');
+    await newVault(mp, "Backup test");
     // Three versions of one file and a PDF.
     await mp.evaluate(async () => {
       const p = window.__sv.vault, v = p.vault, b = s => new TextEncoder().encode(s);
@@ -7732,14 +7735,7 @@ try {
     await vp.click('#drw [data-a="back"]');
     await vp.click("#t-vault");
     await vp.waitForSelector("#v-name");
-    await vp.fill("#v-name", "Compare test");
-    // The panel may draw again just as the button is clicked (CI), which can empty the name box: type and click again until the vault is open.
-    for (let i = 0; ; i++) {
-      if (await vp.$eval("#v-name", e => !e.value).catch(() => false)) await vp.fill("#v-name", "Compare test");
-      await vp.click('#vault-panel [data-a="new-ws"]').catch(() => {});
-      if (await vp.waitForSelector('#vault-panel [data-a="more"]', { timeout: 8000 }).then(() => true, () => false)) break;
-      if (i >= 3) throw new Error("vault compare: the new vault did not open");
-    }
+    await newVault(vp, "Compare test");
     // The assembly with its embedded part: the part goes in as a file first and the assembly references it.
     const refs = await vp.evaluate(async b => {
       const p = window.__sv.vault;
@@ -7798,11 +7794,7 @@ try {
     await mp.click("#t-vault");
     await mp.waitForSelector("#v-name");
     await mp.waitForTimeout(300);
-    await mp.fill("#v-name", "Lifecycle test");
-    await mp.waitForTimeout(100);
-    if (await mp.inputValue("#v-name") !== "Lifecycle test") await mp.fill("#v-name", "Lifecycle test");
-    await mp.click('#vault-panel [data-a="new-ws"]');
-    await mp.waitForSelector('#vault-panel [data-a="more"]');
+    await newVault(mp, "Lifecycle test");
     await mp.evaluate(async () => { await window.__sv.vault.addFiles([new File(["bracket"], "bracket.txt"), new File(["spare"], "spare.txt")]); });
     const rowText = n => mp.evaluate(i => document.querySelectorAll("#vault-panel .v-row")[i]?.textContent.replace(/\s+/g, " ").trim() ?? "", n);
     await mp.waitForFunction(() => document.querySelectorAll("#vault-panel .v-row").length === 2);
@@ -7879,11 +7871,7 @@ try {
     await mp.click("#t-vault");
     await mp.waitForSelector("#v-name");
     await mp.waitForTimeout(300);
-    await mp.fill("#v-name", "Team test");
-    await mp.waitForTimeout(100);
-    if (await mp.inputValue("#v-name") !== "Team test") await mp.fill("#v-name", "Team test");
-    await mp.click('#vault-panel [data-a="new-ws"]');
-    await mp.waitForSelector('#vault-panel [data-a="more"]');
+    await newVault(mp, "Team test");
     // Two released files (one transition on both: a release package).
     await mp.evaluate(async () => {
       const p = window.__sv.vault, v = p.vault;
@@ -13613,17 +13601,7 @@ try {
     const ab = [...zip(Object.entries({ "manifest.json": JSON.stringify(amf), "document.json": JSON.stringify(asmDoc) }))];
     await vp.click("#t-vault");
     await vp.waitForSelector("#v-name");
-    await vp.fill("#v-name", "Geometry test");
-    // The panel may draw again just as the button is clicked (CI): click again until the vault is open.
-    for (let i = 0; ; i++) {
-      // a late redraw of the panel can empty the name box: type it again
-      if (await vp.$eval("#v-name", e => !e.value).catch(() => false)) await vp.fill("#v-name", "Geometry test");
-      await vp.click('#vault-panel [data-a="new-ws"]').catch(() => {});
-      if (await vp.waitForSelector('#vault-panel [data-a="more"]', { timeout: 8000 }).then(() => true, () => false)) break;
-      const said = await vp.evaluate(() => [document.querySelector("#v-name-err")?.textContent, [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | "), document.querySelector("#v-name")?.value ?? null]);
-      (vp.__said ??= []).push(said);
-      if (i === 2) throw new Error(`vault geometry: the new vault did not open (${JSON.stringify(vp.__said)}, errors ${JSON.stringify(errors.slice(-3))})`);
-    }
+    await newVault(vp, "Geometry test");
     // The plate 10 mm thick, then 15 mm: 80 × 50 × 5 mm more material.
     const ids = await vp.evaluate(async ([a, b, asm]) => {
       const p = window.__sv.vault, v = p.vault;
