@@ -90,23 +90,13 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q ninja-build cmake g++-mingw-w64-x86-64-posix
 
-      # the OpenCASCADE build is kept even when a later step (linking) fails, and a
-      # changed script starts from the last build (ninja redoes what changed)
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache@v4
         with:
           path: ~/.cache/mobiuscad-occt-import
-          key: occt-import-windows-${{ hashFiles('native/occt-import/occt-import-js.patch') }}-${{ hashFiles('scripts/build-occt-import.sh') }}
-          restore-keys: occt-import-windows-${{ hashFiles('native/occt-import/occt-import-js.patch') }}-
+          key: occt-import-windows-${{ hashFiles('scripts/build-occt-import.sh', 'native/occt-import/occt-import-js.patch') }}
 
       - name: Build the reader
-        id: build
         run: READER_TARGET=windows scripts/build-occt-import.sh
-
-      - uses: actions/cache/save@v4
-        if: always() && steps.build.outcome != 'skipped'
-        with:
-          path: ~/.cache/mobiuscad-occt-import
-          key: occt-import-windows-${{ hashFiles('native/occt-import/occt-import-js.patch') }}-${{ hashFiles('scripts/build-occt-import.sh') }}
 
       # a program for Windows, and the only DLLs it asks for are Windows' own
       - name: Check the reader
@@ -133,23 +123,13 @@ jobs:
 
       - run: brew install ninja
 
-      # the OpenCASCADE build is kept even when a later step (linking) fails, and a
-      # changed script starts from the last build (ninja redoes what changed)
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache@v4
         with:
           path: ~/.cache/mobiuscad-occt-import
-          key: occt-import-macos-${{ hashFiles('native/occt-import/occt-import-js.patch') }}-${{ hashFiles('scripts/build-occt-import.sh') }}
-          restore-keys: occt-import-macos-${{ hashFiles('native/occt-import/occt-import-js.patch') }}-
+          key: occt-import-macos-${{ hashFiles('scripts/build-occt-import.sh', 'native/occt-import/occt-import-js.patch') }}
 
       - name: Build the reader
-        id: build
         run: READER_TARGET=macos scripts/build-occt-import.sh
-
-      - uses: actions/cache/save@v4
-        if: always() && steps.build.outcome != 'skipped'
-        with:
-          path: ~/.cache/mobiuscad-occt-import
-          key: occt-import-macos-${{ hashFiles('native/occt-import/occt-import-js.patch') }}-${{ hashFiles('scripts/build-occt-import.sh') }}
 
       - name: Check the reader
         run: |
