@@ -13,9 +13,6 @@
 // mass and inertia of a closed mesh. The page matches them against its own edges (src/kernel/nativeExact.ts).
 // Usage: mobiuscad-import <step|iges|brep> <in> <out> <linear deflection> <angular deflection>
 // Progress lines go to stdout: "read", "mesh <i>", "meshes", "exact <i> <n>", "done".
-#ifdef _WIN32
-#define NOMINMAX
-#endif
 #include "importer-step.hpp"
 #include "importer-iges.hpp"
 #include "importer-brep.hpp"
@@ -55,32 +52,6 @@
 #include <sstream>
 #include <string>
 #include <vector>
-#include <filesystem>
-#ifdef _WIN32
-#include <windows.h>
-#include <shellapi.h>
-// OCCT's Standard_Macro.hxx sets NONLS, which leaves the code page functions out of windows.h
-#ifndef CP_UTF8
-#define CP_UTF8 65001
-extern "C" __declspec(dllimport) int WINAPI MultiByteToWideChar(UINT, DWORD, LPCCH, int, LPWSTR, int);
-extern "C" __declspec(dllimport) int WINAPI WideCharToMultiByte(UINT, DWORD, LPCWCH, int, LPSTR, int, LPCCH, LPBOOL);
-#endif
-#include <fcntl.h>
-#include <io.h>
-#endif
-
-/** A path given as UTF-8 (on Windows the command line is read wide and turned into UTF-8 by `utf8Args`). */
-static std::filesystem::path pathOf(const std::string& utf8)
-{
-#ifdef _WIN32
-  int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
-  std::wstring w(n > 0 ? n - 1 : 0, L'\0');
-  if (n > 1) MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, &w[0], n);
-  return std::filesystem::path(w);
-#else
-  return std::filesystem::path(utf8);
-#endif
-}
 
 static std::string hexOf(const std::string& s)
 {
@@ -303,7 +274,7 @@ static bool writeExact(const std::vector<ExactJob>& jobs, const std::string& pat
     });
   }
   for (std::thread& t : team) t.join();
-  std::ofstream f(pathOf(path), std::ios::binary | std::ios::trunc);
+  std::ofstream f(path, std::ios::binary | std::ios::trunc);
   f << "[";
   for (size_t i = 0; i < out.size(); i++) { if (i) f << ","; f << out[i]; }
   f << "]";
@@ -397,35 +368,8 @@ private:
   std::ostringstream& meshes;
 };
 
-/** The arguments as UTF-8: on Windows from the wide command line, so a path in any language opens. */
-static std::vector<std::string> utf8Args(int argc, char** argv)
+int main(int argc, char** argv)
 {
-  std::vector<std::string> a;
-#ifdef _WIN32
-  int n = 0;
-  LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &n);
-  for (int i = 0; w && i < n; i++) {
-    int k = WideCharToMultiByte(CP_UTF8, 0, w[i], -1, nullptr, 0, nullptr, nullptr);
-    std::string s(k > 0 ? k - 1 : 0, '\0');
-    if (k > 1) WideCharToMultiByte(CP_UTF8, 0, w[i], -1, &s[0], k, nullptr, nullptr);
-    a.push_back(s);
-  }
-  if (w) LocalFree(w);
-  // progress lines end in "\n" only, as on the other systems
-  _setmode(_fileno(stdout), _O_BINARY);
-#else
-  for (int i = 0; i < argc; i++) a.push_back(argv[i]);
-#endif
-  return a;
-}
-
-int main(int argc0, char** argv0)
-{
-  std::vector<std::string> args = utf8Args(argc0, argv0);
-  int argc = static_cast<int>(args.size());
-  std::vector<const char*> argp;
-  for (const std::string& a : args) argp.push_back(a.c_str());
-  const char* const* argv = argp.data();
   if (argc < 6) {
     std::fprintf(stderr, "usage: mobiuscad-import <step|iges|brep> <in> <out> <linear> <angular>\n");
     return 2;
@@ -444,23 +388,14 @@ int main(int argc0, char** argv0)
 
   std::printf("read\n");
   std::fflush(stdout);
-  // read here rather than by the importer's own path open, which takes the path in the local code page on Windows
-  Importer::Result r = Importer::Result::FileNotFound;
-  {
-    std::ifstream in(pathOf(argv[2]), std::ios::binary);
-    if (in.is_open()) {
-      std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-      in.close();
-      r = importer->LoadFile(bytes, params);
-    }
-  }
+  Importer::Result r = importer->LoadFile(std::string(argv[2]), params);
   if (r != Importer::Result::Success) {
     std::fprintf(stderr, r == Importer::Result::FileNotFound ? "file not found\n" : "import failed\n");
     return 3;
   }
 
   std::string dataPath = std::string(argv[3]) + ".data";
-  std::ofstream data(pathOf(dataPath), std::ios::binary | std::ios::trunc);
+  std::ofstream data(dataPath, std::ios::binary | std::ios::trunc);
   std::ostringstream meshes;
   std::ostringstream root;
   Writer w(data, meshes);
@@ -469,7 +404,7 @@ int main(int argc0, char** argv0)
   if (!data) { std::fprintf(stderr, "could not write the result\n"); return 4; }
 
   std::string head = "{\"root\":" + root.str() + ",\"meshes\":[" + meshes.str() + "],\"bytes\":" + std::to_string(w.at) + "}";
-  std::ofstream out(pathOf(argv[3]), std::ios::binary | std::ios::trunc);
+  std::ofstream out(argv[3], std::ios::binary | std::ios::trunc);
   uint32_t ver = 1, len = static_cast<uint32_t>(head.size());
   out.write("MCIM", 4);
   out.write(reinterpret_cast<const char*>(&ver), 4);

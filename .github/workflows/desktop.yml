@@ -77,73 +77,6 @@ jobs:
           path: src-tauri/native/
           retention-days: 3
 
-  # The same reader for Windows, cross-built on Linux with MinGW-w64 and linked statically (no runtime
-  # DLLs to ship); Windows runs it in the windows job below.
-  reader-windows:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Build tools
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q ninja-build cmake g++-mingw-w64-x86-64-posix
-
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/mobiuscad-occt-import
-          key: occt-import-windows-${{ hashFiles('scripts/build-occt-import.sh', 'native/occt-import/occt-import-js.patch') }}
-
-      - name: Build the reader
-        run: READER_TARGET=windows scripts/build-occt-import.sh
-
-      # a program for Windows, and the only DLLs it asks for are Windows' own
-      - name: Check the reader
-        run: |
-          file src-tauri/native/mobiuscad-import.exe
-          x86_64-w64-mingw32-objdump -p src-tauri/native/mobiuscad-import.exe | grep "DLL Name" | sort -u
-          if x86_64-w64-mingw32-objdump -p src-tauri/native/mobiuscad-import.exe | grep -iE "DLL Name: (libstdc|libgcc|libwinpthread)"; then
-            echo "::error::the reader needs MinGW's own DLLs"; exit 1
-          fi
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: reader-windows
-          path: src-tauri/native/
-          retention-days: 3
-
-  # The reader for macOS: one file for Apple silicon and Intel, signed ad hoc. OpenCASCADE is compiled
-  # for both CPUs, so the first build takes the longest of the three.
-  reader-macos:
-    runs-on: macos-latest
-    timeout-minutes: 300
-    steps:
-      - uses: actions/checkout@v7
-
-      - run: brew install ninja
-
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/mobiuscad-occt-import
-          key: occt-import-macos-${{ hashFiles('scripts/build-occt-import.sh', 'native/occt-import/occt-import-js.patch') }}
-
-      - name: Build the reader
-        run: READER_TARGET=macos scripts/build-occt-import.sh
-
-      - name: Check the reader
-        run: |
-          src-tauri/native/mobiuscad-import step src/worker/warmup.step /tmp/out 0.001 0.5
-          test -s /tmp/out && test -s /tmp/out.data
-          arch -x86_64 src-tauri/native/mobiuscad-import step src/worker/warmup.step /tmp/out-x64 0.001 0.5
-          cmp /tmp/out /tmp/out-x64 && echo "Intel and Apple silicon give the same meshes" || echo "::warning::Intel and Apple silicon meshes differ in the header"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: reader-macos
-          path: src-tauri/native/
-          retention-days: 3
-
   deb:
     needs: reader
     runs-on: ubuntu-22.04
@@ -262,7 +195,7 @@ jobs:
 
   # Windows 10 1809+ / 11, x64: per-user NSIS installer (no administrator rights), WebView2.
   windows:
-    needs: [web, reader-windows]
+    needs: web
     runs-on: windows-2022
     timeout-minutes: 60
     defaults:
@@ -285,16 +218,6 @@ jobs:
           mkdir -p dist src-tauri/notices
           cp -r web/dist/step-viewer dist/
           cp web/notices/windows/THIRD-PARTY-RUST.txt src-tauri/notices/
-          cp native/occt-import/README.md src-tauri/notices/README.mobiuscad-import.txt
-      - uses: actions/download-artifact@v4
-        with:
-          name: reader-windows
-          path: src-tauri/native/
-      # the reader alone first: it reads the model with a hole and writes its result
-      - name: Check the reader on Windows
-        run: |
-          src-tauri/native/mobiuscad-import.exe step src/worker/warmup.step "$RUNNER_TEMP/out" 0.001 0.5
-          test -s "$RUNNER_TEMP/out" && test -s "$RUNNER_TEMP/out.data"
       - name: The app's own solvers (cargo test)
         run: cargo test --release --manifest-path src-tauri/chol/Cargo.toml
       - name: Build the installer
@@ -309,7 +232,6 @@ jobs:
           ./out/*-setup.exe //S
           for i in $(seq 1 60); do test -f "$LOCALAPPDATA/MobiusCAD/mobiuscad.exe" && break; sleep 2; done
           ls -l "$LOCALAPPDATA/MobiusCAD"
-          test -f "$LOCALAPPDATA/MobiusCAD/mobiuscad-import.exe"
       - name: Self-test
         run: |
           timeout 900 "$LOCALAPPDATA/MobiusCAD/mobiuscad.exe" --self-test "$RUNNER_TEMP/self-test.json" src/worker/warmup.step || true
@@ -322,7 +244,7 @@ jobs:
 
   # macOS 12+, one app for Apple silicon and Intel (universal), signed ad hoc (not by a developer ID).
   macos:
-    needs: [web, reader-macos]
+    needs: web
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -343,12 +265,6 @@ jobs:
           mkdir -p dist src-tauri/notices
           cp -r web/dist/step-viewer dist/
           cp web/notices/macos/THIRD-PARTY-RUST.txt src-tauri/notices/
-          cp native/occt-import/README.md src-tauri/notices/README.mobiuscad-import.txt
-      - uses: actions/download-artifact@v4
-        with:
-          name: reader-macos
-          path: src-tauri/native/
-      - run: chmod +x src-tauri/native/mobiuscad-import*
       - name: The app's own solvers (cargo test)
         run: cargo test --release --manifest-path src-tauri/chol/Cargo.toml
       - name: Build the disk image
@@ -369,7 +285,6 @@ jobs:
           test -n "$exe"
           echo "MC_EXE=$exe" >> "$GITHUB_ENV"
           lipo -archs "$exe"
-          lipo -archs "$HOME/Applications/MobiusCAD.app/Contents/MacOS/mobiuscad-import"
           codesign -dv "$HOME/Applications/MobiusCAD.app" 2>&1 | head -5
       - name: Self-test (Apple silicon)
         run: |

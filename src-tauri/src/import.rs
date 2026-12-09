@@ -96,19 +96,14 @@ pub fn start(body: &mut dyn Read, path: Option<&str>, size: Option<u64>, kind: &
     };
     let out = dir.join("out");
     // The reader writes an IGES file's stand-in beside it: in its own folder, never the user's.
-    let mut cmd = Command::new(exe);
-    cmd.args([kind.as_ref(), input.as_os_str(), out.as_os_str(), lin.as_ref(), ang.as_ref()])
+    let child = Command::new(exe)
+        .args([kind.as_ref(), input.as_os_str(), out.as_os_str(), lin.as_ref(), ang.as_ref()])
         .current_dir(&dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    // a console program started from a window app on Windows opens a console window unless told not to
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
     let j = Arc::new(Job { status: Mutex::new("run start".into()), exact: Mutex::new("run".into()), dir, child: Mutex::new(Some(child)) });
     JOBS.lock().unwrap().get_or_insert_with(HashMap::new).insert(id, j.clone());
     std::thread::spawn(move || watch(j, out));

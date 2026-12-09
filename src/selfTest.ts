@@ -1,4 +1,4 @@
-// The desktop app's self-test (FRS-desktop-win-mac, ST-1..ST-10): `mobiuscad --self-test <out.json> [file]`. The
+// The desktop app's self-test (FRS-desktop-win-mac, ST-1..ST-9): `mobiuscad --self-test <out.json> [file]`. The
 // shell starts as usual, the page runs these checks, hands the answers to `self_test_done` (written to out.json)
 // and the app ends. CI runs it on Linux, Windows and macOS after installing the package; a person can run it too
 // when the app seems slow (are the app's own solvers in use?). Loaded only when the shell says a self-test runs.
@@ -59,14 +59,6 @@ export async function runSelfTest(info: SelfTestInfo, files: () => string[]): Pr
         await wait(500);
       }
       return [false, `shown: ${document.getElementById("doc-name")?.textContent}`];
-    });
-    // the app's own reader (mobiuscad-import) read that file, not the page's WebAssembly one
-    await check("ST-10 native reader", () => {
-      const li = (window as { __mcLastImport?: { name: string; cached: boolean; native: boolean } }).__mcLastImport;
-      if (!ni?.import) return [false, "no reader beside the app"];
-      if (!li) return [false, "no file read"];
-      if (li.cached) return [true, `${li.name} came from the disk cache (read before)`];
-      return [li.native, `${li.name} read ${li.native ? "by the app's own reader" : "in the page (WebAssembly)"}`];
     });
   }
   await check("ST-9 start", () => [info.ms <= 10000, `${Math.round(info.ms)} ms to the page`]);

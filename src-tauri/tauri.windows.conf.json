@@ -2,34 +2,17 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MobiusCAD",
   "bundle": {
-    "targets": [
-      "nsis"
-    ],
-    "externalBin": [
-      "native/mobiuscad-import"
-    ],
+    "targets": ["nsis"],
     "resources": {
-      "notices/THIRD-PARTY-RUST.txt": "notices/THIRD-PARTY-RUST.txt",
-      "native/LICENSE.occt.txt": "notices/LICENSE.occt.txt",
-      "native/LICENSE.occt-import-js.txt": "notices/LICENSE.occt-import-js.txt",
-      "notices/README.mobiuscad-import.txt": "notices/README.mobiuscad-import.txt"
+      "notices/THIRD-PARTY-RUST.txt": "notices/THIRD-PARTY-RUST.txt"
     },
-    "icon": [
-      "icons/icon.ico",
-      "icons/128x128.png",
-      "icons/icon.png"
-    ],
+    "icon": ["icons/icon.ico", "icons/128x128.png", "icons/icon.png"],
     "windows": {
-      "webviewInstallMode": {
-        "type": "embedBootstrapper"
-      },
+      "webviewInstallMode": { "type": "embedBootstrapper" },
       "nsis": {
         "installMode": "currentUser",
         "displayLanguageSelector": false,
-        "languages": [
-          "English",
-          "Russian"
-        ]
+        "languages": ["English", "Russian"]
       }
     }
   }

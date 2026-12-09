@@ -2,17 +2,9 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MobiusCAD",
   "bundle": {
-    "targets": [
-      "dmg"
-    ],
-    "externalBin": [
-      "native/mobiuscad-import"
-    ],
+    "targets": ["dmg"],
     "resources": {
-      "notices/THIRD-PARTY-RUST.txt": "notices/THIRD-PARTY-RUST.txt",
-      "native/LICENSE.occt.txt": "notices/LICENSE.occt.txt",
-      "native/LICENSE.occt-import-js.txt": "notices/LICENSE.occt-import-js.txt",
-      "notices/README.mobiuscad-import.txt": "notices/README.mobiuscad-import.txt"
+      "notices/THIRD-PARTY-RUST.txt": "notices/THIRD-PARTY-RUST.txt"
     },
     "macOS": {
       "minimumSystemVersion": "12.0",
