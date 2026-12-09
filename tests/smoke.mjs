@@ -7733,8 +7733,13 @@ try {
     await vp.click("#t-vault");
     await vp.waitForSelector("#v-name");
     await vp.fill("#v-name", "Compare test");
-    await vp.click('#vault-panel [data-a="new-ws"]');
-    await vp.waitForSelector('#vault-panel [data-a="more"]');
+    // The panel may draw again just as the button is clicked (CI), which can empty the name box: type and click again until the vault is open.
+    for (let i = 0; ; i++) {
+      if (await vp.$eval("#v-name", e => !e.value).catch(() => false)) await vp.fill("#v-name", "Compare test");
+      await vp.click('#vault-panel [data-a="new-ws"]').catch(() => {});
+      if (await vp.waitForSelector('#vault-panel [data-a="more"]', { timeout: 8000 }).then(() => true, () => false)) break;
+      if (i >= 3) throw new Error("vault compare: the new vault did not open");
+    }
     // The assembly with its embedded part: the part goes in as a file first and the assembly references it.
     const refs = await vp.evaluate(async b => {
       const p = window.__sv.vault;
