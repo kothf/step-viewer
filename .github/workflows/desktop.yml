@@ -165,7 +165,10 @@ jobs:
           retention-days: 7
 
   # The packaged web app and the crates' licence texts for Windows and macOS, made once on Linux.
+  # Windows and macOS builds are off for now (Andrey, 2026-12-09): set WIN_MAC to true below
+  # on web, windows and macos to make them again.
   web:
+    if: false # WIN_MAC
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
@@ -195,6 +198,7 @@ jobs:
 
   # Windows 10 1809+ / 11, x64: per-user NSIS installer (no administrator rights), WebView2.
   windows:
+    if: false # WIN_MAC
     needs: web
     runs-on: windows-2022
     timeout-minutes: 60
@@ -244,6 +248,7 @@ jobs:
 
   # macOS 12+, one app for Apple silicon and Intel (universal), signed ad hoc (not by a developer ID).
   macos:
+    if: false # WIN_MAC
     needs: web
     runs-on: macos-latest
     timeout-minutes: 60
