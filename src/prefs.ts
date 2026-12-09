@@ -9,7 +9,8 @@ export type PrefKey =
   | "autoRels" | "showRels" | "modelSnap" | "slotDims" | "addDims" | "grid" | "gridSnap" | "gridStep"
   | "shade" | "snaps" | "importQuality" | "projectFace" | "newMaterial"
   | "tangentEdges" | "projection" | "animateView" | "navCube" | "lasso" | "pickRadius"
-  | "diskCache" | "cacheLimit" | "spareKernel" | "kernelWorkers" | "simThreads" | "drawHelper" | "nativeSolver";
+  | "diskCache" | "cacheLimit" | "spareKernel" | "kernelWorkers" | "simThreads" | "drawHelper" | "nativeSolver"
+  | "drwSize" | "drwPortrait" | "drwFormat" | "drwProjection" | "drwText" | "drwArrow" | "drwLines" | "drwLin" | "drwAng" | "drwAuthor" | "drwCompany";
 
 export interface Prefs {
   /** Turn the view normal to the sketch plane when a sketch opens. */
@@ -73,6 +74,20 @@ export interface Prefs {
   drawHelper: boolean;
   /** Desktop app: the native reader and solvers instead of WebAssembly. */
   nativeSolver: boolean;
+  /** New drawings (Settings ▸ Drawings): sheet size, upright, title block ("iso" | "ansi" | "gost" | "user:<id>"), projection. */
+  drwSize: string;
+  drwPortrait: boolean;
+  drwFormat: string;
+  drwProjection: "first" | "third";
+  /** New drawings' drafting style: text height and line group in mm, arrowheads, decimals (−1 = automatic). */
+  drwText: number;
+  drwArrow: "filled" | "open" | "dot" | "tick";
+  drwLines: number;
+  drwLin: number;
+  drwAng: number;
+  /** Title block fields new drawings start with ("" = empty). */
+  drwAuthor: string;
+  drwCompany: string;
 }
 
 /** The canonical stored text of a set of snaps (menu order), so equal sets compare equal. */
@@ -90,7 +105,30 @@ export const DEFAULT_PREFS: Prefs = {
   shade: true, snaps: snapsText(DEFAULT_SNAPS), importQuality: "normal", newMaterial: "",
   tangentEdges: true, projection: "orthographic", animateView: true, navCube: true, lasso: false, pickRadius: 15,
   diskCache: true, cacheLimit: 0, spareKernel: true, kernelWorkers: -1, simThreads: 0, drawHelper: true, nativeSolver: true,
+  drwSize: "A3", drwPortrait: false, drwFormat: "iso", drwProjection: "first", drwText: 3.5, drwArrow: "filled", drwLines: 0.35, drwLin: -1, drwAng: -1,
+  drwAuthor: "", drwCompany: "",
 };
+
+/** Sheet sizes, text heights and line groups Settings ▸ Drawings offers (the drawing's own sheet panel offers the same). */
+export const DRW_SIZES = ["A4", "A3", "A2", "A1", "A0", "ANSI A", "ANSI B", "ANSI C", "ANSI D", "ANSI E"];
+export const DRW_TEXT = [2.5, 3.5, 5];
+export const DRW_LINES = [0.25, 0.35, 0.5, 0.7];
+export const DRW_ARROWS = ["filled", "open", "dot", "tick"];
+
+/** What a new drawing starts with: sheet fields, drafting style (only what differs from the drawing's own defaults) and title block fields. */
+export function drawingDefaults(p: Prefs = loadPrefs()) {
+  const sheet = { size: p.drwSize, projection: p.drwProjection, format: p.drwFormat.startsWith("user:") ? "iso" : p.drwFormat, ...(p.drwPortrait ? { portrait: true } : {}) };
+  const style: Record<string, number | string> = {};
+  if (p.drwText !== 3.5) style.text = p.drwText;
+  if (p.drwArrow !== "filled") style.arrow = p.drwArrow;
+  if (p.drwLines !== 0.35) style.lines = p.drwLines;
+  if (p.drwLin >= 0) style.lin = p.drwLin;
+  if (p.drwAng >= 0) style.ang = p.drwAng;
+  const props: Record<string, string> = {};
+  if (p.drwAuthor) props.author = p.drwAuthor;
+  if (p.drwCompany) props.company = p.drwCompany;
+  return { sheet, style, props, userFormat: p.drwFormat.startsWith("user:") ? p.drwFormat.slice(5) : null };
+}
 
 /** Disk cache sizes offered in Settings (MB; 0 = automatic). */
 export const CACHE_CHOICES = [0, 250, 500, 1024, 2048, 4096];
@@ -112,6 +150,8 @@ export const PREF_STORE: Record<PrefKey, string> = {
   tangentEdges: "mc:tangentEdges", projection: "sv:proj", animateView: "mc:animateView", navCube: "mc:navCube", lasso: "mc:lasso", pickRadius: "mc:pickRadius",
   diskCache: "mc:diskCache", cacheLimit: "mc:cacheLimit", spareKernel: "mc:spareKernel", kernelWorkers: "mc:kernelWorkers",
   simThreads: "mc:simThreads", drawHelper: "mc:drawHelper", nativeSolver: "mc:native",
+  drwSize: "mc:drwSize", drwPortrait: "mc:drwPortrait", drwFormat: "mc:drwFormat", drwProjection: "mc:drwProjection", drwText: "mc:drwText",
+  drwArrow: "mc:drwArrow", drwLines: "mc:drwLines", drwLin: "mc:drwLin", drwAng: "mc:drwAng", drwAuthor: "mc:drwAuthor", drwCompany: "mc:drwCompany",
 };
 
 /** Seconds offered for the recovery journal (0 = off). */
@@ -127,6 +167,9 @@ export function parsePref<K extends PrefKey>(k: K, raw: string | null): Prefs[K]
   if (typeof def === "boolean") return (raw === "1" || raw === "true" ? true : raw === "0" || raw === "false" ? false : def) as Prefs[K];
   if (typeof def === "number") {
     const n = Number(raw);
+    if (k === "drwLin" || k === "drwAng") return (Number.isInteger(n) && n >= -1 && n <= 4 ? n : def) as Prefs[K];
+    if (k === "drwText") return (DRW_TEXT.includes(n) ? n : def) as Prefs[K];
+    if (k === "drwLines") return (DRW_LINES.includes(n) ? n : def) as Prefs[K];
     if (k === "kernelWorkers") return (Number.isFinite(n) && n >= 0 ? Math.min(MAX_WORKERS, Math.round(n)) : def) as Prefs[K];
     if (!Number.isFinite(n) || n < 0) return def;
     if ((k === "lenStep" || k === "angStep") && n <= 0) return def;
@@ -141,6 +184,11 @@ export function parsePref<K extends PrefKey>(k: K, raw: string | null): Prefs[K]
   if (k === "snaps") return snapsText(parseSnaps(raw)) as Prefs[K];
   if (k === "newMaterial") { const m = materialText(raw); return (m === null ? def : m) as Prefs[K]; }
   if (k === "projection") return (raw === "perspective" || raw === "orthographic" ? raw : def) as Prefs[K];
+  if (k === "drwSize") return (DRW_SIZES.includes(raw) ? raw : def) as Prefs[K];
+  if (k === "drwFormat") return (["iso", "ansi", "gost"].includes(raw) || /^user:.{1,40}$/s.test(raw) ? raw : def) as Prefs[K];
+  if (k === "drwProjection") return (raw === "first" || raw === "third" ? raw : def) as Prefs[K];
+  if (k === "drwArrow") return (DRW_ARROWS.includes(raw) ? raw : def) as Prefs[K];
+  if (k === "drwAuthor" || k === "drwCompany") return raw.slice(0, 80) as Prefs[K];
   if (k === "wheel") return (raw === "reverse" || raw === "normal" ? raw : def) as Prefs[K];
   return def;
 }

@@ -24,7 +24,8 @@ import { printHtml, sheetDxf, sheetDxf2000, sheetPng, sheetSvg, sheetsPdf, svgBo
 import type { Prim } from "./prims";
 import { editTitleBlock } from "./tbEditor";
 import { editGtol, editHole, editWeld, gtolPicture, surfIcon, weldIcon } from "./annotDlg";
-import { loadFormats } from "./formats";
+import { loadFormats, saveFormat } from "./formats";
+import { drawingDefaults, setPrefs } from "../prefs";
 import { FIELD_LABEL, isoFormat, editableOf, SIZES, fieldAt, formatPrims, frameOf, sheetSize, tbSize, titleBlockAt, type Fields } from "./sheet";
 import type { Annot, ArcCond, BalloonAnnot, CLineAnnot, GtolAnnot, HoleAnnot, NoteAnnot, DatumTargetAnnot, DimAnnot, SketchAnnot, SkPen, WeldSide, WeldAnnot, DisplayStyle, DraftStyle, DrawingDoc, DrawingProps, DrawingView, GeoRef, GRow, HatchPattern, Orient, Sheet, SheetSize, SurfLay, TableAnnot, TangentEdges, Tol } from "./types";
 import { SURF_LAYS, cellLabel } from "./gdt";
@@ -394,9 +395,13 @@ export class DrawingWorkspace {
     const m = await this.host.currentModel();
     if (!m) { toast(t("Open a part, an assembly or a STEP, IGES or BREP model first."), true); return false; }
     const today = new Date().toISOString().slice(0, 10);
+    // Settings ▸ Drawings: sheet, title block, drafting style and the names new drawings start with; a macro's values win.
+    const def = drawingDefaults();
+    const tb = def.userFormat ? loadFormats().find(f => f.id === def.userFormat) : undefined;
     const doc: DrawingDoc = {
       schema: 1, kind: "drawing", id: uid("dr_"), name: o.name ?? m.name.replace(/\.[^.]+$/, ""),
-      sheets: [newSheet(1, o.sheet)], props: { date: today, ...o.props },
+      sheets: [newSheet(1, { ...def.sheet, ...(tb && !o.sheet?.format ? { tb } : {}), ...o.sheet } as Partial<Sheet>)], props: { date: today, ...def.props, ...o.props },
+      ...(Object.keys(def.style).length ? { style: def.style as DraftStyle } : {}),
       source: m.part ? { kind: "part", doc: m.part, name: m.name } : m.asm ? { kind: "asm", doc: m.asm.doc, flat: m.asm.flat, name: m.name } : { kind: "file", name: m.file!.name },
     };
     this.info = m.info;
@@ -3782,7 +3787,8 @@ export class DrawingWorkspace {
       <fieldset class="pm-group"><legend>${esc(t("Title block"))}</legend>
         ${editableOf(sh).map(k => `<label class="drw-f">${esc(t(FIELD_LABEL[k]))}<input data-f="${k}" value="${esc(this.doc.props[k] ?? "")}" placeholder="${esc(String(f[k] ?? ""))}"${k === "litera" ? ' maxlength="3"' : ""} translate="no"></label>`).join("")}
       </fieldset>
-      <div class="row"><button class="btn small" data-a="addsheet">${esc(t("Add sheet"))}</button>${this.doc.sheets.length > 1 ? `<button class="btn small danger" data-a="delsheet">${esc(t("Delete sheet"))}</button>` : ""}</div>`;
+      <div class="row"><button class="btn small" data-a="addsheet">${esc(t("Add sheet"))}</button>${this.doc.sheets.length > 1 ? `<button class="btn small danger" data-a="delsheet">${esc(t("Delete sheet"))}</button>` : ""}</div>
+      <div class="row"><button class="btn small" data-a="drwdefault" title="${esc(t("New drawings start with this sheet size, title block, projection and drafting style. Settings ▸ Drawings changes them too."))}">${esc(t("Use for new drawings"))}</button></div>`;
   }
 
   private renderTabs() {
@@ -3883,6 +3889,18 @@ export class DrawingWorkspace {
       case "save": void this.save(); break;
       case "done": this.cancelMode(); break;
       case "del": void this.deleteSel(); break;
+      case "drwdefault": {
+        // Settings ▸ Drawings from this sheet: what a CAD app's "save as the document template" does for the common choices.
+        const sh = this.sheet, st = this.doc.style ?? {};
+        // A title block of the sheet's own that is not in My formats goes there, so new drawings can find it.
+        if (sh.tb && !loadFormats().some(f => f.id === sh.tb!.id)) saveFormat(sh.tb);
+        setPrefs({
+          ...(sh.size !== "custom" ? { drwSize: sh.size } : {}), drwPortrait: !!sh.portrait, drwFormat: sh.tb ? `user:${sh.tb.id}` : sh.format, drwProjection: sh.projection,
+          drwText: st.text ?? 3.5, drwArrow: st.arrow ?? "filled", drwLines: st.lines ?? 0.35, drwLin: st.lin ?? -1, drwAng: st.ang ?? -1,
+        });
+        toast(sh.size === "custom" ? t("New drawings will start with this title block, projection and drafting style. A custom size is not kept: set the size in Settings ▸ Drawings.") : t("New drawings will start with this sheet size, title block, projection and drafting style."));
+        break;
+      }
       case "addsheet": {
         const n = this.doc.sheets.length + 1;
         this.store.change("Add sheet", d => { d.sheets.push(newSheet(n, this.sheet)); d.sheets[d.sheets.length - 1].views = []; });

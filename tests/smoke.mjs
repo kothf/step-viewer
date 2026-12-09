@@ -22041,6 +22041,40 @@ return JSON.stringify({ out, ev, tm });`);
       `settings 1.914: Performance page measures the cache, turns it off and offers a reload for a thread change (${JSON.stringify({ before, limitOff, toast, stored, offText })})`);
     await ctx.close();
   }
+  // 1.915: Settings ▸ Drawings: sheet size, projection, text height and author set there are what a new drawing starts with.
+  if (inShard(3)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    dp.on("pageerror", e => errors.push(e.message));
+    dp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await dp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await dp.goto(`${origin}/index.html?debug&nokernel`);
+    await dp.waitForFunction(() => window.__sv);
+    await dp.keyboard.press("Control+,");
+    await dp.waitForSelector("#prefs-dlg[open]");
+    await dp.click("#pt-drawings");
+    await dp.selectOption('#prefs-dlg [data-p="drwSize"]', "A2");
+    await dp.selectOption('#prefs-dlg [data-p="drwProjection"]', "third");
+    await dp.selectOption('#prefs-dlg [data-p="drwText"]', "5");
+    await dp.fill('#prefs-dlg [data-p="drwAuthor"]', "Smoke");
+    await dp.click('#prefs-dlg [data-a="ok"]');
+    await dp.waitForSelector("#prefs-dlg[open]", { state: "detached" });
+    const P = (id, x, y) => ({ id, t: "point", x, y });
+    const part = { schema: 1, kind: "part", id: "d_drwprefs", name: "Plate", units: { length: "mm", decimals: 2 }, rollback: null, features: [
+      { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P("p1", -40, -20), P("p2", 40, -20), P("p3", 40, 20), P("p4", -40, 20),
+        { id: "l1", t: "line", a: "p1", b: "p2" }, { id: "l2", t: "line", a: "p2", b: "p3" }, { id: "l3", t: "line", a: "p3", b: "p4" }, { id: "l4", t: "line", a: "p4", b: "p1" }] },
+      { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 10 } },
+    ] };
+    const manifest = { format: "mobiuscad", schema: 1, kind: "part", app: "smoke", modified: "2026-12-09T00:00:00Z", units: "mm" };
+    await dp.setInputFiles("#file-input", { name: "Plate.mcadprt", mimeType: "application/zip", buffer: zip(Object.entries({ "manifest.json": JSON.stringify(manifest), "document.json": JSON.stringify(part) })) });
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await dp.click("#new-more"); await dp.click("#new-drawing");
+    await dp.waitForFunction(() => window.__sv.drw.doc()?.sheets?.length > 0, null, { timeout: 60000 });
+    const got = await dp.evaluate(() => { const d = window.__sv.drw.doc(); const sh = d.sheets[0]; return { size: sh.size, proj: sh.projection, text: d.style?.text, author: d.props?.author }; });
+    check(got.size === "A2" && got.proj === "third" && got.text === 5 && got.author === "Smoke",
+      `settings 1.915: Drawings page sets what a new drawing starts with (${JSON.stringify(got)})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;
