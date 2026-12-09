@@ -138,7 +138,7 @@ ${fig("hole-place", "Click a face, place the centres as points, then ✓")}
 </ul>
 <ul>
 <li><b>Holes and Up to body</b>: the hole command adds <b>Clearance hole</b>, <b>Counterdrill</b> (a larger drill to a depth with a cone at its bottom) and <b>Slot</b> (length and angle in the face) types, and the end conditions <b>Up to next</b> (through the first wall it meets) and <b>Up to face or plane</b>. Extrude has <b>Up to body</b>: pick any face of another body and the extrude stops where it meets it.</li>
-<li><b>Cosmetic thread</b>: click a round edge of a hole or shaft; the nearest ISO size is filled in and the thread is drawn as dashed circles, without changing the geometry. In the Hole panel, Save as favourite keeps a hole definition to reuse.</li>
+<li><b>Cosmetic thread</b>: click a round edge of a hole or shaft; the nearest ISO size is filled in and the thread is drawn as dashed circles, without changing the geometry. Tick <b>Modelled (helical) thread</b> to cut the real thread form into the body (for 3D printing); with it, <b>Chamfer the thread ends</b> adds a 45° chamfer at each free end, as on a real screw or nut. In the Hole panel, Save as favourite keeps a hole definition to reuse.</li>
 </ul>
 ${tryIt("cmd:hole", "Open Hole")}
 `,
@@ -158,7 +158,7 @@ ${fig("hole-place", "Щёлкните грань, поставьте центр�
 </ul>
 <ul>
 <li><b>Отверстия и «До тела»</b>: в команде «Отверстие» появились типы <b>Отверстие под крепёж</b>, <b>Ступенчатое сверление</b> (сверло большего диаметра на глубину, с конусом на дне) и <b>Паз</b> (длина и угол в плоскости грани), а также граничные условия <b>До следующей</b> (насквозь через первую встреченную стенку) и <b>До грани или плоскости</b>. У вытягивания есть <b>До тела</b>: выберите любую грань другого тела, и вытягивание остановится там, где встретит его.</li>
-<li><b>Условное изображение резьбы</b>: щёлкните круглую кромку отверстия или вала; подставляется ближайший размер ISO, резьба показывается штриховыми окружностями без изменения геометрии. В панели отверстия «Сохранить в избранное» запоминает определение отверстия для повторного использования.</li>
+<li><b>Условное изображение резьбы</b>: щёлкните круглую кромку отверстия или вала; подставляется ближайший размер ISO, резьба показывается штриховыми окружностями без изменения геометрии. Отметьте <b>Моделированная (винтовая) резьба</b>, чтобы вырезать настоящий профиль резьбы в теле (для 3D-печати); вместе с ней <b>Фаска на концах резьбы</b> добавляет фаску 45° на каждом свободном конце, как у настоящего винта или гайки. В панели отверстия «Сохранить в избранное» запоминает определение отверстия для повторного использования.</li>
 </ul>
 ${tryIt("cmd:hole", "Открыть отверстие")}
 `,

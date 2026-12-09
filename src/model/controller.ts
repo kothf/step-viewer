@@ -8766,7 +8766,10 @@ export class ModelController {
           + (f.upToEnd ? "" : numField("length", t("Length"), f.length, "length"))
           + (f.pitch ? `<p class="pm-help muted">${esc(t("Pitch {p} mm", { p: trimNum(f.pitch, 3) }))}</p>` : "")
           + chk("modelled", f.modelled, t("Modelled (helical) thread"))
-          + (f.modelled ? `<p class="pm-help muted">${esc(t("Cuts the real thread form into the body, for 3D printing. Slower to rebuild than a cosmetic thread."))}</p>` : ""));
+          + (f.modelled ? `<p class="pm-help muted">${esc(t("Cuts the real thread form into the body, for 3D printing. Slower to rebuild than a cosmetic thread."))}</p>`
+            + chk("threadChamfer", !!f.chamfer, t("Chamfer the thread ends"))
+            + (f.chamfer ? numField("chamfer", t("Chamfer size"), f.chamfer, "length") : "")
+            + `<p class="pm-help muted">${esc(f.internal ? t("A 45° countersink where the thread starts at an open end of the hole, like on a nut.") : t("A 45° chamfer at each free end of the thread, like the point of a screw."))}</p>` : ""));
     }
     if (f.type === "hole") {
       title = t("Hole");
@@ -9457,6 +9460,11 @@ export class ModelController {
           return;
         }
         if (k === "axis" && f.type === "revolve") { upd(() => setAxisValue(f, String(val)), true); return; }
+        if (k === "threadChamfer" && f.type === "thread") {
+          // About the thread depth, as on standard screws: 0.65 of the pitch, rounded up to 0.05 mm.
+          upd(() => { if (val) f.chamfer = { v: f.pitch ? Math.ceil(f.pitch * 0.65 * 20 - 1e-9) / 20 : 0.5 }; else delete f.chamfer; }, true);
+          return;
+        }
         upd(() => {
           if (typeof val === "boolean" && !val) delete g[k]; else g[k] = val;
           if (k === "op" && val !== "cut") delete g.outside;

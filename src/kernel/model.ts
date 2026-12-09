@@ -11,7 +11,7 @@
 // Works on a raw emscripten instance (`oc: any`), like occ.ts.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { FEATURE_KERNEL_FAILED, occtText } from "./kernelError";
-import { areaOf, massOf, optimalBox, stateAt } from "./memo";
+import { areaOf, joinMass, massOf, optimalBox, seedMass, stateAt } from "./memo";
 import type { V2, SkEnt } from "../model/types";
 import type { RouteFeature, FlexFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
 import { dir2Apart, dir2Feature, threadThrough, holeExits, headKind } from "../model/types";
@@ -108,6 +108,12 @@ function frameFrom(o: V3, x: V3, n: V3): Frame {
 export const BOND_GAP = 1e-3;
 /** Turns of a modelled thread swept as one piece (a whole thread as one sweep breaks past a few dozen turns). */
 const THREAD_PIECE = 8;
+/** Turns in one cell of a long thread: the middle of the thread is copies of one cell (`cutCells`). */
+const THREAD_CELL = 6;
+/** Whole turns between the two ends from which a thread is built from cells. */
+const THREAD_CELLS_FROM = 16;
+/** How far, in turns, a groove piece runs past the stretch it is for. */
+const THREAD_OVER = 0.75;
 /** A helix of more turns than HELIX_WHOLE is a wire of edges HELIX_PIECE turns long (up to it: one edge, as files made before 1.904 have it). */
 const HELIX_WHOLE = 32, HELIX_PIECE = 8;
 const THREAD_FAIL = "The thread groove could not be cut into the body. Try a shorter thread, or turn off Modelled (helical) thread to keep a cosmetic one.";
@@ -116,6 +122,8 @@ export class Modeller {
   private cache: CacheEntry[] = [];
   /** Tools of the features evaluated so far in this evaluation (by feature id). */
   private tools = new Map<string, Tool[]>();
+  /** Long threads as copies of one cell (off: the whole groove cut in one Boolean, for tests and benches). */
+  threadCells = true;
   /** Curves made by helix features in the current evaluation (FR-FT-083). */
   private curves = new Map<string, Curve>();
   /** Regions each intersect feature found (for its panel). */
@@ -3465,6 +3473,29 @@ export class Modeller {
     // swept along a few turns and copied along the axis: the helix is a straight line on the cylinder, so
     // each copy starts exactly where the one before ends. A last piece takes what is left, and all are sewn
     // into one solid with the two end faces.
+    // End chamfers first (a real screw's point, a nut's countersink): a 45° cone at each end of the thread
+    // that is a free end of the cylinder, so the groove then runs out over it.
+    const cham = f.chamfer?.v ?? 0;
+    const ends = cham > 1e-9 ? [nearWall ? null : 0, f.upToEnd && !farWall ? L : null] : [null, null];
+    if (ends[0] !== null || ends[1] !== null) {
+      if (!(cham < (internal ? r : r - 1e-3)) || !(cham < L * (ends[0] !== null && ends[1] !== null ? 0.5 : 1) - P * 0.5)) throw new FeatureError("E-THR-CHAMFER", "The end chamfer is too large for this thread: keep it under the thread's radius and its length.");
+      const e = Math.max(P * 0.05, r * 0.02), io = internal ? 1 : -1;
+      const cones = ends.flatMap((s, k) => {
+        if (s === null) return [];
+        // In a plane through the axis: (radius, distance into the thread). The slanted side runs from the end
+        // face, `cham` in from the surface, to the surface `cham` along it, a little past both.
+        const way = k ? -1 : 1;
+        const pt = (rad: number, ax: number) => this.P(add(add(c, mul(dir, s + way * ax)), mul(xd, rad)));
+        const poly = new oc.BRepBuilderAPI_MakePolygon_1();
+        poly.Add_1(pt(r + io * (cham + e), -e)); poly.Add_1(pt(r - io * e, cham + e)); poly.Add_1(pt(r - io * e, -e));
+        poly.Close();
+        const face = new oc.BRepBuilderAPI_MakeFace_15(poly.Wire(), true).Face();
+        const shape = new oc.BRepPrimAPI_MakeRevol_1(face, new oc.gp_Ax1_2(this.P(c), this.D(dir)), 2 * Math.PI, false).Shape();
+        const faces = this.sub(shape, "FACE");
+        return [{ shape, faces, names: faces.map(() => `${f.id}:chamfer${k ? 2 : ""}`) } as Named];
+      });
+      prev = this.boolAll("cut", prev, cones, f.id);
+    }
     const s0 = nearWall ? half : -P, s1 = farWall ? L - half : L, turns = (s1 - s0) / P;
     if (!(turns > 0.25)) throw new FeatureError("E-FT-ZERO", "The thread length must be more than half a pitch.");
     const start = add(c, mul(dir, s0));
@@ -3505,34 +3536,153 @@ export class Modeller {
     const w = 2 * half * (h / (h + over));
     const turn = 0.5 * w * h * 2 * Math.PI * (internal ? r + h / 3 : r - h / 3);
     const expect = turn * ((s1 - Math.max(s0, 0)) / P);
+    // Over an end chamfer the groove finds less material, down to none.
+    const chamTurns = ends.filter(x => x !== null).length * cham / P;
     const before = this.volume(prev.shape);
-    /** The body less the groove made of pieces `K` turns long, sewn into one solid with the two end faces. */
-    const cutWith = (K: number): Named => {
-      const whole = Math.floor(turns / K + 1e-9), rest = turns - whole * K;
-      const one = whole > 0 ? piece(K) : [];
+    /** A groove solid: side faces sewn with the end profiles at turns `q0` and `q1`. `fix` = ShapeFix (surest, slower). */
+    const grooveOf = (sides: any[], q0: number, q1: number, fix = true): Named => {
       const sew = new oc.BRepBuilderAPI_Sewing(1e-4, true, true, true, false);
-      for (let j = 0; j < whole; j++) for (const face of one) sew.Add(at(face, j * K));
-      if (rest > 1e-6) for (const face of piece(rest)) sew.Add(at(face, whole * K));
-      for (const q of [0, turns]) sew.Add(new oc.BRepBuilderAPI_MakeFace_15(profile(q), true).Face());
+      for (const face of sides) sew.Add(face);
+      for (const q of [q0, q1]) sew.Add(new oc.BRepBuilderAPI_MakeFace_15(profile(q), true).Face());
       sew.Perform(new oc.Message_ProgressRange_1());
       const ms = new oc.BRepBuilderAPI_MakeSolid_1();
       let shells = 0;
       const SE = oc.TopAbs_ShapeEnum;
       for (const ex = new oc.TopExp_Explorer_2(sew.SewedShape(), SE.TopAbs_SHELL, SE.TopAbs_SHAPE); ex.More(); ex.Next()) { ms.Add(oc.TopoDS.Shell_1(ex.Current())); shells++; }
       if (shells !== 1) throw new FeatureError("E-THR-FAIL", THREAD_FAIL);
-      const fx = new oc.ShapeFix_Solid_1();
-      fx.Init(ms.Solid());
-      fx.Perform(new oc.Message_ProgressRange_1());
-      let shape = fx.Solid();
+      let shape = ms.Solid();
+      if (fix) {
+        const fx = new oc.ShapeFix_Solid_1();
+        fx.Init(shape);
+        fx.Perform(new oc.Message_ProgressRange_1());
+        shape = fx.Solid();
+      }
       if (this.volume(shape) < 0) shape = shape.Reversed();
       const faces = this.sub(shape, "FACE");
-      const tool: Named = { shape, faces, names: faces.map((_x, k) => `${f.id}:t${k}`) };
-      const res = this.bool("cut", prev, tool, f.id);
+      return { shape, faces, names: faces.map((_x, k) => `${f.id}:t${k}`) };
+    };
+    const checked = (res: Named): Named => {
       const removed = before - this.volume(res.shape);
-      if (!(removed > (expect - turn) * 0.8 && removed < expect * 1.3 + turn)) throw new FeatureError("E-THR-FAIL", THREAD_FAIL);
-      this.tools.set(f.id, [{ shape, op: "cut" }]);
+      if (!(removed > (expect - turn * (1 + chamTurns)) * 0.8 && removed < expect * 1.3 + turn)) throw new FeatureError("E-THR-FAIL", THREAD_FAIL);
       return res;
     };
+    /** The body less the groove made of pieces `K` turns long, sewn into one solid with the two end faces. */
+    const cutWith = (K: number): Named => {
+      const whole = Math.floor(turns / K + 1e-9), rest = turns - whole * K;
+      const one = whole > 0 ? piece(K) : [];
+      const sides: any[] = [];
+      for (let j = 0; j < whole; j++) for (const face of one) sides.push(at(face, j * K));
+      if (rest > 1e-6) for (const face of piece(rest)) sides.push(at(face, whole * K));
+      const tool = grooveOf(sides, 0, turns);
+      const res = checked(this.bool("cut", prev, tool, f.id));
+      this.tools.set(f.id, [{ shape: tool.shape, op: "cut" }]);
+      return res;
+    };
+    /**
+     * A long external thread on a plain shaft: cutting the groove costs time by its length (0.1 to 0.15 s a
+     * turn), and every turn of it is the same. So the body's two ends are cut as before, and between them the
+     * shaft's own length is taken out and put back as copies of one cell a few turns long, cut once from a
+     * plain rod. Each groove piece overruns its stretch by a turn, so ends and cells show the same section
+     * where they meet, and their faces are sewn there into one solid (no Boolean). Null when the thread is
+     * short, internal, or anything but the shaft's own surface lies along the middle.
+     */
+    const cutCells = (): Named | null => {
+      if (internal || this.bodyList(prev).length !== 1) return null;
+      // Clear of both ends: half a pitch, and past an end chamfer.
+      const clear = (on: number | null) => Math.max(0.5 * P, on === null ? 0 : cham + 0.1 * P);
+      const i0 = Math.ceil((Math.max(s0, 0) + clear(ends[0]) - s0) / P - 1e-9);
+      const avail = Math.floor((s1 - clear(ends[1]) - s0) / P + 1e-9) - i0;
+      if (avail < THREAD_CELLS_FROM) return null;
+      let U = THREAD_CELL;
+      for (const u of [THREAD_CELL, THREAD_CELL - 1, THREAD_CELL + 1, THREAD_CELL - 2, THREAD_CELL + 2]) if (avail % u < avail % U) U = u;
+      const n = Math.floor(avail / U), i1 = i0 + n * U, m0 = s0 + i0 * P, m1 = s0 + i1 * P;
+      // The shaft's surface (one face, or a few on one cylinder), and nothing else, along the middle.
+      const ST = oc.GeomAbs_SurfaceType;
+      const R = r + over + P * 0.1;
+      const pa = add(c, mul(dir, m0 + 1e-4)), pb = add(c, mul(dir, m1 - 1e-4));
+      const slabBox = new oc.Bnd_Box_1();
+      const ext = dir.map(d => R * Math.sqrt(Math.max(0, 1 - d * d)));
+      slabBox.Update_1(Math.min(pa[0], pb[0]) - ext[0], Math.min(pa[1], pb[1]) - ext[1], Math.min(pa[2], pb[2]) - ext[2], Math.max(pa[0], pb[0]) + ext[0], Math.max(pa[1], pb[1]) + ext[1], Math.max(pa[2], pb[2]) + ext[2]);
+      let shaftName: string | null = null;
+      for (let i = 0; i < prev.faces.length; i++) {
+        const face = prev.faces[i];
+        const sa = new oc.BRepAdaptor_Surface_2(face, true);
+        let own = false;
+        try {
+          if (sa.GetType() === ST.GeomAbs_Cylinder) {
+            const cy = sa.Cylinder(), ca = this.xyz(cy.Axis().Direction()), cl = this.xyz(cy.Location());
+            const off = sub3(cl, c), across = sub3(off, mul(dir, dot(off, dir)));
+            own = Math.abs(cy.Radius() - r) < 1e-6 && Math.abs(Math.abs(dot(ca, dir)) - 1) < 1e-9 && Math.hypot(...across) < 1e-6;
+          }
+        } finally { sa.delete(); }
+        if (own) { shaftName ??= prev.names[i]; continue; }
+        const bx = new oc.Bnd_Box_1();
+        oc.BRepBndLib.Add(face, bx, false);
+        if (!bx.IsOut_4(slabBox)) return null;
+      }
+      if (shaftName === null) return null;
+      /** The groove from turn `a` (whole) to turn `b`; `ones` = from one-turn pieces (a single sweep that starts at a shoulder cuts nothing). */
+      const span = (a: number, b: number, ones = false): Named => {
+        if (!ones) return grooveOf(piece(b - a).map(face => at(face, a)), a, b);
+        const sides: any[] = [], one = piece(1), full = Math.floor(b - a + 1e-9), rest = b - a - full;
+        for (let j = 0; j < full; j++) for (const face of one) sides.push(at(face, a + j));
+        if (rest > 1e-6) for (const face of piece(rest)) sides.push(at(face, a + full));
+        return grooveOf(sides, a, b);
+      };
+      const cut = `${f.id}:cell`;
+      const cylAt = (s: number, rad: number, len: number) => new oc.BRepPrimAPI_MakeCylinder_3(new oc.gp_Ax2_3(this.P(add(c, mul(dir, s))), this.D(dir)), rad, len).Shape();
+      const plain = (shape: any, side: string): Named => {
+        const faces = this.sub(shape, "FACE");
+        return { shape, faces, names: faces.map(x => { const q = new oc.BRepAdaptor_Surface_2(x, true); try { return q.GetType() === ST.GeomAbs_Cylinder ? side : cut; } finally { q.delete(); } }) };
+      };
+      // The middle out of the body, then the two ends, each groove a turn into the gap.
+      let body = this.bool("cut", prev, plain(cylAt(m0, R, m1 - m0), cut), f.id);
+      body = this.boolAll("cut", body, [span(0, i0 + THREAD_OVER, true), span(i1 - 1, turns, true)], f.id);
+      const cell = this.bool("cut", plain(cylAt(m0, r, U * P), shaftName), span(i0 - 1, i0 + U + THREAD_OVER), f.id);
+      const pieces: [any, string][] = [];
+      body.faces.forEach((x, k) => { if (body.names[k] !== cut) pieces.push([x, body.names[k]]); });
+      for (let j = 0; j < n; j++) cell.faces.forEach((x, k) => { if (cell.names[k] !== cut) pieces.push([at(x, j * U), cell.names[k]]); });
+      const sew = new oc.BRepBuilderAPI_Sewing(1e-4, true, true, true, false);
+      for (const [x] of pieces) sew.Add(x);
+      sew.Perform(new oc.Message_ProgressRange_1());
+      if (sew.NbFreeEdges() > 0) return null;
+      const ms = new oc.BRepBuilderAPI_MakeSolid_1();
+      let shells = 0;
+      const SE = oc.TopAbs_ShapeEnum;
+      for (const ex = new oc.TopExp_Explorer_2(sew.SewedShape(), SE.TopAbs_SHELL, SE.TopAbs_SHAPE); ex.More(); ex.Next()) { ms.Add(oc.TopoDS.Shell_1(ex.Current())); shells++; }
+      if (shells !== 1) return null;
+      let shape = ms.Solid();
+      const after = pieces.map(([x, name]) => [sew.IsModified(x) ? sew.Modified(x) : x, name] as [any, string]);
+      // Sewing keeps the faces' sides; should it have turned the shell over, a face of the body shows it.
+      const first = this.sub(shape, "FACE").find(x => x.IsSame(after[0][0]));
+      if (first && first.Orientation_1() !== after[0][0].Orientation_1()) shape = shape.Reversed();
+      const faces = this.sub(shape, "FACE");
+      let k = 0;
+      const names = faces.map(x => { const hit = after.find(q => q[0].IsSame(x)); return !hit ? "" : hit[1].startsWith(`${f.id}:t`) ? `${f.id}:t${k++}` : hit[1]; });
+      if (names.includes("")) return null;
+      // Mass and area from the pieces (the cells fill the gap exactly): measuring every copy again costs seconds.
+      const mb = massOf(oc, body.shape), mc = massOf(oc, cell.shape);
+      const open = (b: Named) => areaOf(oc, b.shape) - b.faces.reduce((sum, x, q) => sum + (b.names[q] === cut ? areaOf(oc, x) : 0), 0);
+      const step = mul(dir, U * P);
+      seedMass(oc, shape, joinMass([mb, ...Array.from({ length: n }, (_x, j) => ({ ...mc, com: add(mc.com, mul(step, j)) }))]), open(body) + n * open(cell));
+      const res = checked({ shape, faces, names });
+      // The whole groove, for a pattern or mirror of the thread: made when one asks for it.
+      let whole: any = null;
+      const tool = { op: "cut" as const, get shape() {
+        if (!whole) {
+          const sides: any[] = [], full = Math.floor(turns / THREAD_PIECE + 1e-9), rest = turns - full * THREAD_PIECE;
+          const one = full > 0 ? piece(THREAD_PIECE) : [];
+          for (let j = 0; j < full; j++) for (const face of one) sides.push(at(face, j * THREAD_PIECE));
+          if (rest > 1e-6) for (const face of piece(rest)) sides.push(at(face, full * THREAD_PIECE));
+          whole = grooveOf(sides, 0, turns).shape;
+        }
+        return whole;
+      } };
+      this.tools.set(f.id, [tool]);
+      return res;
+    };
+    // Anything that goes wrong on the quick way leaves the thread to the whole cut below.
+    if (this.threadCells) { try { const fast = cutCells(); if (fast) return fast; } catch { /* the whole cut */ } }
     // Pieces of 8 turns cut fastest; one turn each is the surest, so it is the second try.
     try { return cutWith(THREAD_PIECE); } catch (err) {
       if (turns <= 1) throw err instanceof FeatureError ? err : new FeatureError("E-THR-FAIL", THREAD_FAIL);

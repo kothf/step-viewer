@@ -5561,6 +5561,21 @@ try {
     const sh = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), text: document.querySelector("#tab-features").textContent }; });
     const cutOff = sv0 - sh.v;
     check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.904: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
+    // 1.919: Chamfer the thread ends: the box shows a size field (1 mm for a 1.5 pitch), OK cuts a 45° cone at the free end only.
+    await mp.evaluate(() => window.__sv.modeller.editFeature("t2"));
+    await mp.waitForSelector('#mc-pm input[data-k="threadChamfer"]');
+    await mp.click('#mc-pm input[data-k="threadChamfer"]');
+    await mp.waitForSelector('#mc-pm input[data-num="chamfer"]');
+    const chv = await mp.evaluate(() => parseFloat(document.querySelector('#mc-pm input[data-num="chamfer"]').value));
+    await mp.waitForFunction(() => document.querySelector("#mc-busy").hidden, null, { timeout: 180000 });
+    await idle();
+    await mp.click("#mc-ok");
+    await idle();
+    await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 5 && document.querySelector("#mc-busy").hidden && window.__sv.model.store.doc.features.at(-1).chamfer, null, { timeout: 180000 });
+    await idle();
+    const ch = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), names: (l.faceNames ?? []).filter(n => /chamfer/.test(n)) }; });
+    const chOff = sh.v - ch.v;
+    check(Math.abs(chv - 1) < 1e-6 && ch.st.ok && chOff > 5 && chOff < 14.7, `model 1.919: a modelled thread takes a 45° end chamfer at its free end (${chv} mm, ${chOff.toFixed(2)} mm³ more, ${JSON.stringify(ch.st)}, ${ch.names.join()})`);
     await ctx.close();
   }
 

@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.919.0] - 2026-12-09
+
+### Added
+
+- Modelled (helical) thread: **Chamfer the thread ends** cuts a 45° chamfer at each free end of the thread, like the point of a real screw (a countersink at the open end of a tapped hole, like on a nut). The size starts at about two thirds of the pitch (1 mm for M10 × 1.5) and can be typed. An end at a shoulder or at the bottom of a hole gets none.
+
+### Changed
+
+- A long modelled thread is built much faster: its middle is made from one short piece of thread repeated along the shaft, so the time no longer grows with the length. M10 × 1.5 on a shaft: 100 mm about 4 s instead of 11 to 12 s, 200 mm about 5.5 s instead of about 25 s; started at a shoulder it takes the same. The body is the same (volume and area within 0.01 %). Threads shorter than 16 turns, threads in holes and threads on parts of several bodies are built as before.
+
 ## [1.918.0] - 2026-12-09
 
 ### Fixed
@@ -6463,7 +6473,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.918.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.919.0...HEAD
+[1.919.0]: https://github.com/kothf/step-viewer/compare/v1.918.0...v1.919.0
 [1.918.0]: https://github.com/kothf/step-viewer/compare/v1.917.0...v1.918.0
 [1.917.0]: https://github.com/kothf/step-viewer/compare/v1.916.0...v1.917.0
 [1.916.0]: https://github.com/kothf/step-viewer/compare/v1.915.0...v1.916.0

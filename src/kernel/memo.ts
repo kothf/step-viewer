@@ -91,6 +91,30 @@ export function massOf(oc: any, shape: any): Mass {
   }, true);
 }
 
+/**
+ * The mass properties of solids that fill space side by side without overlap (signed volumes add up, the
+ * centre is their weighted mean, inertia moves to it by the parallel axis rule).
+ */
+export function joinMass(parts: Mass[]): Mass {
+  let volume = 0;
+  const com: V3 = [0, 0, 0];
+  for (const p of parts) { volume += p.volume; for (let k = 0; k < 3; k++) com[k] += p.volume * p.com[k]; }
+  for (let k = 0; k < 3; k++) com[k] /= volume || 1;
+  const inertia = [0, 1, 2].map(() => [0, 0, 0]);
+  for (const p of parts) {
+    const d = [p.com[0] - com[0], p.com[1] - com[1], p.com[2] - com[2]], dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) inertia[r][k] += p.inertia[r][k] + p.volume * ((r === k ? dd : 0) - d[r] * d[k]);
+  }
+  return { volume, com, inertia };
+}
+
+/** Gives a shape mass properties and an area worked out another way (from the pieces it was put together of). */
+export function seedMass(oc: any, shape: any, mass: Mass, area: number): void {
+  const memo = memoOf(oc);
+  memo.get("mass", shape, () => mass, true);
+  memo.get("area", shape, () => area);
+}
+
 /** Relative accuracy asked of the span-wise Gauss-Kronrod mass properties (the wing's volume lands within 2e-4). */
 export const GK_EPS = 1e-4;
 /** The quick volume is kept when it is within this share of the span-wise one. */
