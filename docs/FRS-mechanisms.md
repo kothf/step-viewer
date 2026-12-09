@@ -7,7 +7,7 @@
 | Date | 2026-12-08 |
 | Owner | Andrey Dumchin |
 | Product baseline | MöbiusCAD 1.880.0 (parametric parts, assemblies with mates and motion studies, drawings with DXF R12/2000, PDF, SVG and PNG export, structural, thermal and flow analysis) |
-| Status | Draft. Open decisions in section 10. Nothing here is built yet. |
+| Status | MM1 built in 1.885.0, MM2 in 1.890.0. Open decisions in section 10. |
 
 ---
 
@@ -201,9 +201,13 @@ Each slice is one release. The order is the order of value: mates first (smalles
 | FR-DWG-005 | P1 | The writer is written from the published format specification under the app's licence; no third-party DWG library is shipped (D-M4). |
 | FR-DWG-006 | P2 | Header variables: units mm (INSUNITS 4), limits = the sheet, drawing extents set, created/updated date, the file's title (document name) in the drawing properties. |
 | FR-DWG-010 | P1 | The vault's release outputs (`src/pdm/outputs.ts`) can produce a DWG of a drawing beside its PDF (setting, off by default). |
+
+Built as (DW1, 1.901.0): `src/drawing/dwg.ts` writes R2000 (AC1015) from the published format description. Coordinates are kept as full doubles, so they are finer than the DXF's three decimals (AT-DW1-2 compares within the DXF's rounding). Not written: the second header and the preview picture (readers accept a file without them), and the document title (R2000 has no drawing properties section; FR-DWG-006 otherwise done). A failed export shows the usual "Export failed" message. Limits until DW2: one sheet per file, dimensions as lines and text, images and shaded faces skipped. Checked offline with LibreDWG (`bench/dwgcheck.py`) and a second reader (LibreCAD); neither is shipped.
 | FR-DWG-011 | P2 | DWG wherever DXF is offered: sketch ▸ Export, section profile export, sheet metal flat pattern. |
 | FR-DWG-012 | P2 | **All sheets** in one DWG, one paper space layout per sheet, named as the sheets. |
 | FR-DWG-013 | P3 | Dimensions as DWG dimension entities (associative to nothing, but editable as dimensions in other CAD apps) instead of exploded lines and text. |
+
+Built as (DW2, 1.905.0): FR-DWG-011 for the section's cut profile (Section ▸ Cut profile ▸ DWG) and the sheet metal flat pattern (Flat pattern DWG, Export DWG in the Flat-Pattern panel): `entitiesDwg` writes the same lines, arcs, circles and polylines on the same layers as the DXF. Sketches have no DXF export (only import), so there is no sketch DWG either. FR-DWG-012: Export ▸ DWG (all sheets), `sheetsDwg`: a paper space layout per sheet in sheet order, names made valid and different (`layoutNames`); model space also holds the sheet that was open, and stays the active tab, since some readers show only it. No viewports are written. Vault release outputs stay one DWG per sheet. **Not built: FR-DWG-013** (P3): sheet primitives carry no dimension meaning by the time they are exported, and each DWG dimension needs its own anonymous block; dimensions stay lines and text.
 
 ---
 
@@ -229,6 +233,8 @@ Each slice is one release. The order is the order of value: mates first (smalles
 | FR-RTE-014 | P3 | Spool drawings: a drawing of a route with its cut list and bend table. |
 | FR-RTE-015 | P1 | Route parts save with the assembly as other parts do (embedded, or as files beside a referenced assembly) and open in older versions as plain parts (their 3D sketch and sweep features). |
 
+Built as (RT1, 1.909.0): a route is a part document (3D sketch `Path1` with corner fillets + a `route` feature) placed fixed at the assembly's origin; `src/route/` holds the size tables with their sources (`sizes.ts`), the pure path, length and cut list code (`route.ts`, `asmRoute.ts`) and the panel (`panel.ts`). The path is laid automatically between the two ends (out of each end along its axis, then along X, Y, Z) and can be edited as a 3D sketch (Edit path). Differences from the rows above: FR-RTE-001 picks both ends before the part is made; FR-RTE-004 elbows are bodies of the route part, not library parts, and the minimum radius of a tube or a typed size is one outer diameter (an app rule, not a standard's); FR-RTE-015 older versions do not know the `route` feature and cannot build such a part. Not built: FR-RTE-006 flanges, fittings and tees (ends are open), FR-RTE-010 clearance check, FR-RTE-011 slope, FR-RTE-013 hose, FR-RTE-014 spool drawings; motion study frames do not move routes; a drawing's BOM table lists a route as a plain part.
+
 ### 8.2 Cables and harnesses (RT2)
 
 | Id | Priority | Requirement |
@@ -239,6 +245,8 @@ Each slice is one release. The order is the order of value: mates first (smalles
 | FR-RTE-023 | P1 | **Cable lengths** with a service allowance (% or mm per end) in the route panel and a cut list / CSV. |
 | FR-RTE-024 | P2 | Cable data (name, colour, conductors, from/to) typed in a table; the colour shows on the cable. |
 | FR-RTE-030 | P2 | Route BOM in drawings: a table annotation of route lengths and fittings (as the cut list table). |
+
+Built as (RT2, 1.910.0): a cable route is the same kind of part as a pipe (`route` feature with `kind` "cable", `cables` rows, `minBend`, `allow`, `via` = the clips it passes); the path is one 3D sketch spline. `src/route/cable.ts` holds the bundle packing, the path rule, lengths and the cut list, `asmCable.ts` the panel's draft, `cablePanel.ts` the panel. Path rule: between each pair of fixed points (end, clip middles, end) one cubic piece that leaves along the first's direction and arrives along the second's; of a fixed set of handle lengths the pair with the largest smallest radius is taken. A clip is a generated block part with an opening for the bundle, placed as a fixed component. Limits: one start and one end per route (no branches); clips do not follow the face they were put on; a bundle of mixed diameters is an estimate (marked ≈); the path is not optimised for bend radius beyond the rule above; a bend under the typed or default (6 × diameter) radius warns and is marked, a bend tighter than the cable's own radius is refused. Not built: FR-RTE-024 (cable data and colours), FR-RTE-030 (route table on drawings), a cable library, connector ports.
 
 ---
 
@@ -383,7 +391,12 @@ Migration: all new fields are optional; a file without them behaves as today. An
 | AT-DY2-2 | Block on a 30° incline, μs = 0.7 | stays put (moves < 0.01 mm in 1 s) |
 | AT-DY2-3 | Same, μk = 0.2, μs = 0.25 | slides with a = g(sin 30° − μk cos 30°) = 3.205 m/s² within 2 % |
 | AT-DY2-4 | Limit distance stop with e = 0: slider hits the end and stays | no penetration beyond 0.01 mm, speed 0 within one step |
-| AT-DY2-5 | Contact through a 4-bar linkage hitting a stop | no mate error over 1e-3 mm after impacts |
+| AT-DY2-4b | Hinged arm against a limit angle stop, e = 0 | stops dead at the limit |
+| AT-DY2-5 | Hinged arm against a limit angle stop, e = 0.5 (built in place of a 4-bar: the same joint rows plus a stop, and a case whose answer is known) | comes back at half the speed; hinge error under 1e-3 mm |
+| AT-DY2-6 | Hinged arm swinging into a block through contact, e = 0.5 | bounces back; hinge error under 1e-3 mm |
+| AT-DY2-7 | Flat block 100 × 20 × 20 dropped 40 mm flush onto a like block (edges lined up), e = 0 and 0.6 | rests flat at the top face, carries its weight, rebound 14.4 mm, under 5 s |
+
+Built as in 1.898.0. Not built: joint friction (FR-DYN-024). The material pairs of FR-DYN-022 (steel, aluminium, copper, oiled steel, PTFE, rubber) are typical textbook values, not measured ones; the panel says so and takes typed values.
 
 **DW1, DWG**
 
@@ -394,6 +407,10 @@ Migration: all new fields are optional; a file without them behaves as today. An
 | AT-DW1-3 | Russian title block | the strings read back by `dwgread` equal the sheet's (after `\U+` decoding) |
 | AT-DW1-4 | Empty sheet (frame and title block only) and a sheet with 20,000 primitives | both read back; the large one written in under 1 s |
 | AT-DW1-5 | File ▸ Export ▸ DWG in the app (hands-on) | a `.dwg` file is downloaded; the export dialog names DWG; Russian UI has no English left |
+| AT-DW2-1 | Three sheets (one with a Russian name, one empty) written as one file | a layout per sheet; each layout's entities equal that sheet's DXF 2000 export; model space holds the sheet that was open |
+| AT-DW2-2 | Sheet names that repeat, are empty, hold characters a layout may not, or are "Model" | layout names valid, different from each other and from Model |
+| AT-DW2-3 | A flat drawing with lines, arcs (one given with a negative angle, one a full turn), a circle and a polyline on two layers | read back with those entities on those layers; an arc stays an arc; angles within one turn |
+| AT-DW2-4 | In the app (hands-on): DWG (all sheets) of a two-sheet drawing, Flat pattern DWG of a bent part, Cut profile ▸ DWG | files read by `dwgread` with no error; two layouts under the sheets' names; outline and bend line on their layers; the cut curves |
 
 **RT1, routing**
 
@@ -421,8 +438,9 @@ Migration: all new fields are optional; a file without them behaves as today. An
 | MM1 | `tests/human/mechmates.mjs` | Builds a pinion, a rack, two shafts with a yoke and a helix path part by the UI; makes each new mate from the Mate panel; turns, drags and motors them; reads positions from the screen and `__sv` |
 | MM2 | `tests/human/cam.mjs` | Cam disc and slot follower, three follower kinds, plot of the lift |
 | DY1 | `tests/human/dynamics.mjs` | Pendulum, spring-mass, slider-crank studies; Calculate; plots and CSV |
-| DY2 | `tests/human/contact.mjs` | Ball drop, incline, stops |
+| DY2 | `tests/human/dyncontact.mjs` | Two blocks by the UI, one dropped onto the other through a Contact item: friction refused above static, material pairs, rest, contact force, bounce with impacts counted, Russian |
 | DW1 | `tests/human/dwg.mjs` | Drawing of a part, Export ▸ DWG, checks the file with `dwgread` when present |
+| DW2 | `tests/human/dwg.mjs` (DW-4), `dwg2.mjs` | A second sheet, DWG (all sheets); a bent sheet metal part: Flat pattern DWG, Export DWG in the panel, Cut profile ▸ DWG |
 | RT1 | `tests/human/route.mjs` | Two plates with holes, Start route, path, bends, elbows, BOM |
 | RT2 | `tests/human/cable.mjs` | Cable with clips and a bundle |
 

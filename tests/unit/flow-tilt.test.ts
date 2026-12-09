@@ -13,3 +13,12 @@ test("turbulent channel turned 27° through the cells: friction within 20 % of D
   // untied, the slivers along the walls made it 35 % low
   assert.ok(Math.abs(d) < 0.2, `Cf ${(d * 100).toFixed(1)} % off`);
 });
+
+// `Turbulence.kwall` (off in the app: it reads far too low where the boundary layer is thinner than a cell)
+test("the same channel with the wall law also read from the turbulence at the wall: friction within 10 % of Dean", () => {
+  const t = tiltedChannelProblem(27, { ny: 8, L: 80, link: 0.5, band: 2.5, kwall: true });
+  const r = solveFlow(t.pb, { iterations: 2500, tol: 1e-5 });
+  const d = t.cf(r) / t.dean - 1;
+  console.log(`tilt 27°, k wall law: ${r.iterations} iterations, Cf ${t.cf(r).toFixed(5)} (Dean ${t.dean.toFixed(5)}, ${(d * 100).toFixed(1)} %)`);
+  assert.ok(Math.abs(d) < 0.1, `Cf ${(d * 100).toFixed(1)} % off`);
+});

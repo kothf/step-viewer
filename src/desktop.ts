@@ -17,11 +17,11 @@ export const tApp = (browser: string, app: string, params?: Record<string, strin
 export const desktopCall = <T>(cmd: string, args?: unknown) => call<T>(cmd, args);
 const call = <T>(cmd: string, args?: unknown, opts?: { headers?: Record<string, string> }) => internals()!.invoke(cmd, args, opts) as Promise<T>;
 
-const dirOf = (p: string) => { const i = p.lastIndexOf("/"); return i > 0 ? p.slice(0, i) : "/"; };
-const baseOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-const join = (d: string, n: string) => (d.endsWith("/") ? d + n : `${d}/${n}`);
+import { baseOf, dirOf, joinPath } from "./desktopPath";
+export { baseOf, dirOf, joinPath };
+const join = joinPath;
 const domErr = (name: string, msg: string) => new DOMException(msg, name);
-const badName = (n: string) => !n || n === "." || n === ".." || n.includes("/") || n.includes("\0");
+const badName = (n: string) => !n || n === "." || n === ".." || n.includes("/") || n.includes("\\") || n.includes("\0");
 
 interface Stat { exists: boolean; dir: boolean; size: number; mtime: number }
 const stat = (path: string) => call<Stat>("stat", { path });
@@ -83,7 +83,7 @@ export class DesktopFile {
 export class DesktopDir {
   readonly kind = "directory" as const;
   readonly __mcd = "dir";
-  constructor(readonly path: string, readonly name = baseOf(path) || "/") {}
+  constructor(readonly path: string, readonly name = baseOf(path) || path) {}
   async getFileHandle(name: string, o?: { create?: boolean }): Promise<DesktopFile> {
     if (badName(name)) throw new TypeError(`Bad name: ${name}`);
     const p = join(this.path, name), st = await stat(p);
@@ -119,7 +119,7 @@ export class DesktopDir {
   async resolve(h: { path?: string }) {
     const p = h?.path;
     if (!p || !p.startsWith(join(this.path, ""))) return null;
-    return p.slice(join(this.path, "").length).split("/");
+    return p.slice(join(this.path, "").length).split(/[\\/]/);
   }
   async queryPermission() { return "granted" as PermissionState; }
   async requestPermission() { return "granted" as PermissionState; }
@@ -290,15 +290,17 @@ export function installDesktop(open: (files: File[]) => void) {
   // window.close() (File ▸ Exit) closes the app window; links to web pages open in the system's browser
   w.close = () => { flushUserConfig(true); void call("quit"); };
   const winOpen = window.open.bind(window);
+  const sameOrigin = (url: string) => { try { return new URL(url, location.href).origin === location.origin; } catch { return false; } };
   w.open = (u?: string | URL, ...rest: string[]) => {
     const url = String(u ?? "");
-    if (!/^(https?|mailto):/.test(url)) return winOpen(u, ...rest);
+    if (!/^(https?|mailto):/.test(url) || sameOrigin(url)) return winOpen(u, ...rest);
     void call("open_url", { url }).catch(() => toast(tr("Could not open {url}", { url }), true));
     return null;
   };
   document.addEventListener("click", e => {
     const a = (e.target as HTMLElement).closest?.<HTMLAnchorElement>("a[href]");
-    if (!a || a.hasAttribute("download") || !/^(https?|mailto):/.test(a.href)) return;
+    // links inside the app (Help's topic links are "#topic", which the page serves itself) stay in the window
+    if (!a || a.hasAttribute("download") || !/^(https?|mailto):/.test(a.href) || sameOrigin(a.href)) return;
     e.preventDefault();
     void call("open_url", { url: a.href }).catch(() => toast(tr("Could not open {url}", { url: a.href }), true));
   });
@@ -313,5 +315,10 @@ export function installDesktop(open: (files: File[]) => void) {
   } else if (!nav.storage.getDirectory) nav.storage.getDirectory = getDirectory;
   // a second launch (double-click on another file) hands its paths here; files of this launch are asked for once
   w.__mcDesktopOpen = (paths: string[]) => { void filesAt(paths).then(fs => { if (fs.length) open(fs); }); };
-  void call<string[]>("launch_files").then(paths => { if (paths.length) (w.__mcDesktopOpen as (p: string[]) => void)(paths); }).catch(() => {});
+  const launched: string[] = [];
+  void call<string[]>("launch_files").then(paths => { launched.push(...paths.map(baseOf)); if (paths.length) (w.__mcDesktopOpen as (p: string[]) => void)(paths); }).catch(() => {});
+  // `mobiuscad --self-test <out.json> [file]`: the checks run once the page is up (selfTest.ts)
+  void call<import("./selfTest").SelfTestInfo | null>("self_test").then(info => {
+    if (info) void import("./selfTest").then(m => m.runSelfTest(info, () => launched));
+  }).catch(() => {});
 }

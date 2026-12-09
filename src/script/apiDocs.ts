@@ -1,0 +1,350 @@
+// The macro API described once (FR-SC-090..092): the reference page (docs/scripting-api.md), the
+// TypeScript declarations (mc.d.ts) and the editor's completion all come from this table. A unit test
+// checks it against the objects a run really hands out, type-checks the examples against the
+// declarations and runs every example. API text stays English, like the API's own error messages.
+
+/** Objects a script holds (handles) and plain values it gets back or passes in. */
+export type Owner =
+  | "global" | "Mc" | "Part" | "Feature" | "Sketch" | "Asm" | "Component" | "Drawing"
+  | "BuildInfo" | "BuildFace" | "BuildEdge" | "BuildError" | "FeatureInfo" | "VarInfo" | "Selection"
+  | "ExtrudeOptions" | "RevolveOptions" | "PlaneOptions" | "DrawingOptions" | "InsertOptions" | "MoveOptions"
+  | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made";
+
+export interface ApiMember {
+  owner: Owner;
+  name: string;
+  /** Method: "(a: T, b?: U): R". Property: its type. */
+  sig: string;
+  kind: "method" | "prop";
+  /** Property only: may be left out (options) or is read only. */
+  optional?: boolean;
+  readonly?: boolean;
+  doc: string;
+  /** A snippet that runs after the prelude of `ctx` (handles only). */
+  ex?: string;
+}
+
+/** Where an example runs: a fresh plate part, or a fresh assembly of a plate and a pin. */
+export type ExampleContext = "part" | "asm";
+export const PRELUDE: Record<ExampleContext, string> = {
+  part: `const p = mc.newPart("Plate");
+const s = p.sketch("XY");
+const sides = s.rect(0, 0, 100, 60);
+const plate = p.extrude(s, 20);`,
+  asm: `const a = mc.newAsm("Pin joint");
+const plate = a.newPart("Plate");
+let s = plate.sketch("XY");
+const sides = s.rect(0, 0, 100, 60);
+const base = plate.extrude(s, 20);
+const pin = a.newPart("Pin");
+s = pin.sketch("XY");
+s.circle(0, 0, 4);
+const body = pin.extrude(s, 30);
+const P = a.insert(plate);
+const Q = a.insert(pin, { at: [0, 0, 20] });`,
+};
+
+/** Which prelude an owner's examples run after. */
+export const CONTEXT: Partial<Record<Owner, ExampleContext>> = { global: "part", Mc: "part", Part: "part", Feature: "part", Sketch: "part", Drawing: "part", Asm: "asm", Component: "asm" };
+
+/** Handle owners in the order the reference lists them, with a heading line each. */
+export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
+  { owner: "global", title: "Globals", intro: "Names every macro can use without asking for them." },
+  { owner: "Mc", title: "mc", intro: "The app: the open part or assembly, new documents, the selection, a drawing." },
+  { owner: "Part", title: "Part", intro: "A part: `mc.part`, `mc.newPart()` or `asm.part()`. Builders add features at the end (before a rolled-back bar, like the commands)." },
+  { owner: "Feature", title: "Feature", intro: "What `extrude`, `cut`, `revolve`, `fillet`, `chamfer`, `plane` and `add` give back: names its faces and edges." },
+  { owner: "Sketch", title: "Sketch", intro: "What `part.sketch()` gives back. Every method returns the ids of what it drew, for `feature.face(id)`. A sketch also has every Feature member." },
+  { owner: "Asm", title: "Assembly", intro: "An assembly: `mc.asm` or `mc.newAsm()`. Its parts are embedded part documents." },
+  { owner: "Component", title: "Component", intro: "What `asm.insert()` and `asm.component()` give back." },
+  { owner: "Drawing", title: "Drawing", intro: "What `mc.drawing()` gives back. The page makes the drawing after the macro ends; one per run." },
+];
+
+/** Value owners (shapes of plain objects), listed after the handles. */
+export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildError", "FeatureInfo", "VarInfo", "Selection", "ExtrudeOptions", "RevolveOptions", "PlaneOptions",
+  "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made"];
+
+const m = (owner: Owner, name: string, sig: string, doc: string, ex?: string): ApiMember => ({ owner, name, sig, kind: "method", doc, ...(ex ? { ex } : {}) });
+const p = (owner: Owner, name: string, sig: string, doc: string, ex?: string, o: { optional?: boolean; readonly?: boolean } = {}): ApiMember => ({ owner, name, sig, kind: "prop", doc, ...o, ...(ex ? { ex } : {}) });
+const ro = { readonly: true }, opt = { optional: true };
+
+export const API: ApiMember[] = [
+  // ---------- globals ----------
+  p("global", "mc", "Mc", "The app.", `log(mc.version);`, ro),
+  p("global", "part", "Part | null", "The part open when the run started (null with an assembly or nothing open). The same object as `mc.part` was then.", `if (!part) log("No part was open");`, ro),
+  m("global", "log", "(...values: unknown[]): void", "Writes the values to the console, separated by spaces. Objects are written as JSON.", `log("Width:", 100, "mm");`),
+
+  // ---------- mc ----------
+  p("Mc", "apiVersion", "number", "Version of this API (1). It goes up only when a script written for it would stop working.", `log(mc.apiVersion);`, ro),
+  p("Mc", "version", "string", "The app's version, such as \"1.900.0\".", `log("MöbiusCAD", mc.version);`, ro),
+  p("Mc", "units", "string", "The length unit of the part or assembly (\"mm\" for a new one). Numbers in the API are always mm.", `log(mc.units);`, ro),
+  p("Mc", "part", "Part | null", "The part the run works on: the open one or the one `mc.newPart()` made; null when there is none.", `const q = mc.part ?? mc.newPart("Bracket");\nlog(q.name);`, ro),
+  p("Mc", "asm", "Asm | null", "The assembly the run works on: the open one or the one `mc.newAsm()` made; null when there is none.", `if (!mc.asm) log("No assembly is open");`, ro),
+  m("Mc", "newPart", "(name?: string): Part", "Starts a new part (default name \"Part1\"). It opens in a new tab when the macro ends. Refused while an assembly is open: use `asm.newPart()`.", `const q = mc.newPart("Bracket");\nlog(q.name);`),
+  m("Mc", "newAsm", "(name?: string): Asm", "Starts a new assembly (default name \"Assembly1\"). It opens when the macro ends.", `const a = mc.newAsm("Frame");\nlog(a.name);`),
+  m("Mc", "log", "(...values: unknown[]): void", "The same as `log`.", `mc.log("Plates:", 4);`),
+  p("Mc", "params", "Readonly<Record<string, number | string | boolean>>", "Values the user typed for a plugin command, by parameter id (lengths in mm, angles in degrees). Empty for a macro.", `const w = Number(mc.params.width ?? 50);\nlog(w);`, ro),
+  m("Mc", "selection", "(): Selection", "What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`.", `const sel = mc.selection();\nlog(sel.faces.length, "faces,", sel.edges.length, "edges");`),
+  m("Mc", "drawing", "(options?: DrawingOptions): Drawing", "Asks for a drawing of the part (or assembly) as it is when the macro ends: standard views on one sheet, title block filled. One per run.", `mc.drawing({ size: "A4", title: "Plate", number: "PL-1" });`),
+
+  // ---------- part ----------
+  p("Part", "name", "string", "The part's name; can be set.", `p.name = "Base plate";`),
+  m("Part", "features", "(): FeatureInfo[]", "Every feature in tree order.", `for (const f of p.features()) log(f.name, f.type);`),
+  m("Part", "feature", "(key: string): Feature & Sketch", "A feature by name or id. Sketch methods work only on sketches.", `const k = p.feature("Sketch1");\nlog(k.type);`),
+  m("Part", "vars", "(): VarInfo[]", "Global variables with their values (mm, degrees).", `p.setVar("W", "100 mm");\nlog(p.vars());`),
+  m("Part", "setVar", "(name: string, expr: Num, kind?: \"length\" | \"angle\" | \"number\"): void", "Adds or changes a global variable. Values that use it follow.", `p.setVar("T", "8 mm");\np.edit(plate, { depth: "T" });`),
+  m("Part", "removeVar", "(name: string): void", "Removes a global variable.", `p.setVar("Old", 5);\np.removeVar("Old");`),
+  m("Part", "dim", "(name: string): number", "The value of a variable or a dimension (\"D1@Sketch2\"), mm or degrees.", `p.setVar("W", "120 mm");\nlog(p.dim("W"));`),
+  m("Part", "setDim", "(name: string, value: Num): void", "Changes a sketch dimension, \"D1@Sketch2\".", `const k = p.sketch(plate.face("top"));\nk.circle(0, 0, "5 mm");\np.setDim("D1@" + k.name, 8);`),
+  m("Part", "json", "(): Record<string, any>", "A copy of the part document, as saved in the file.", `log(p.json().features.length, "features");`),
+  m("Part", "sketch", "(plane?: Plane, name?: string): Sketch", "A new sketch on \"XY\" (default), \"XZ\", \"YZ\", a flat face (`feature.face(…)`) or a plane feature.", `const top = p.sketch(plate.face("top"));\ntop.circle(0, 0, 10);`),
+  m("Part", "extrude", "(sketch: Sketch | string, depth?: Num | ExtrudeOptions): Feature", "Extrudes the sketch's closed outlines (default depth 10 mm).", `const k = p.sketch(plate.face("top"));\nk.circle(0, 0, 10);\np.extrude(k, { depth: 5 });`),
+  m("Part", "cut", "(sketch: Sketch | string, depth?: Num | ExtrudeOptions): Feature", "Cuts the sketch's outlines into the part, through all unless a depth or an end is given.", `const k = p.sketch(plate.face("top"));\nk.circle(0, 0, 5);\np.cut(k);`),
+  m("Part", "revolve", "(sketch: Sketch | string, options?: RevolveOptions): Feature", "Turns the sketch about \"X\", \"Y\" (default), \"Z\" or a line of the sketch; 360° unless an angle is given.", `const w = mc.newPart("Washer");\nconst k = w.sketch("XZ");\nk.rect(15, 1.5, 10, 3);\nw.revolve(k, { axis: "Z" });`),
+  m("Part", "fillet", "(edges: EdgeRef | EdgeRef[], radius: Num, name?: string): Feature", "Rounds edges.", `p.fillet(plate.edges("sides"), 5);`),
+  m("Part", "chamfer", "(edges: EdgeRef | EdgeRef[], distance: Num, name?: string): Feature", "Bevels edges by one distance.", `p.chamfer(plate.edges("top"), 1);`),
+  m("Part", "plane", "(options?: PlaneOptions): Feature", "A reference plane offset from a plane or face (default XY, 10 mm).", `const mid = p.plane({ base: "XY", offset: 10 });\np.sketch(mid).circle(0, 0, 4);`),
+  m("Part", "edge", "(a: FaceRef | string, b: FaceRef | string): EdgeRef", "The edge where two faces meet.", `const e = p.edge(plate.face("top"), plate.face(sides[0]));\np.fillet(e, 2);`),
+  m("Part", "add", "(json: object, options?: { before?: Feature | string }): Feature & Sketch", "Adds any feature as JSON (what `json()` shows); a free id and name are kept.", `p.add({ type: "plane", base: { std: "XY" }, mode: "offset", offset: { v: 30 } });`),
+  m("Part", "edit", "(feature: Feature | string, patch: object): Feature", "Changes values of a feature: numbers are mm or degrees, text keeps an expression, null deletes a key.", `p.edit(plate, { depth: 25 });`),
+  m("Part", "remove", "(feature: Feature | string, options?: { withChildren?: boolean }): void", "Deletes a feature; with `withChildren` also the features that use it.", `const k = p.sketch("YZ");\nk.circle(0, 10, 3);\np.remove(k);`),
+  m("Part", "suppress", "(feature: Feature | string, on?: boolean): void", "Suppresses (or with false unsuppresses) a feature and what depends on it.", `p.fillet(plate.edges("sides"), 3, "Round");\np.suppress("Round");`),
+  m("Part", "rollTo", "(feature: Feature | string | null): void", "Moves the rollback bar after a feature; null rolls to the end.", `p.rollTo(plate);\np.rollTo(null);`),
+  m("Part", "build", "(): Promise<BuildInfo>", "Builds the part as it is now and says what came out: volume, mass, faces, edges, errors. Use `await`.", `const b = await p.build();\nlog(b.volume, "mm³", b.ok ? "" : b.errors);`),
+
+  // ---------- feature ----------
+  p("Feature", "id", "string", "Id in the document; stays when the feature is renamed.", `log(plate.id);`, ro),
+  p("Feature", "name", "string", "Name in the Features tree.", `log(plate.name);`, ro),
+  p("Feature", "type", "string", "Feature type, such as \"extrude\" or \"sketch\".", `log(plate.type);`, ro),
+  m("Feature", "face", "(which?: string): FaceRef", "A face this feature made: \"top\" (far end, default), \"bottom\" (start) or the side made by a sketch entity's id.", `const right = plate.face(sides[1]);\np.sketch(right).circle(0, 10, 3);`),
+  m("Feature", "edges", "(which?: \"sides\" | \"top\" | \"bottom\"): EdgeRef[]", "Edges of an extrude: between side faces (default), or round the top or bottom face.", `p.fillet(plate.edges("top"), 2);`),
+
+  // ---------- sketch ----------
+  m("Sketch", "point", "(x: Num, y: Num): string", "A point; gives its id.", `const k = p.sketch(plate.face("top"));\nk.point(10, 10);`),
+  m("Sketch", "line", "(x1: Num, y1: Num, x2: Num, y2: Num): string", "A line; gives its id.", `const k = p.sketch(plate.face("top"));\nk.line(0, 0, 40, 0);`),
+  m("Sketch", "centerline", "(x1: Num, y1: Num, x2: Num, y2: Num): string", "A construction line (an axis for `revolve`, never part of a profile).", `const k = p.sketch(plate.face("top"));\nk.centerline(-50, 0, 50, 0);`),
+  m("Sketch", "polyline", "(points: [Num, Num][], closed?: boolean): string[]", "Lines through the points, closed unless `closed` is false; gives the line ids.", `const k = p.sketch(plate.face("top"));\nk.polyline([[0, 0], [30, 0], [0, 20]]);`),
+  m("Sketch", "rect", "(cx: Num, cy: Num, width: Num, height: Num): string[]", "A rectangle about its centre; gives the bottom, right, top and left line ids. Sizes given as expressions are dimensioned.", `const k = p.sketch(plate.face("top"));\nk.rect(0, 0, 40, 20);`),
+  m("Sketch", "circle", "(cx: Num, cy: Num, radius: Num): string", "A circle; gives its id. A radius given as an expression is dimensioned.", `const k = p.sketch(plate.face("top"));\nk.circle(0, 0, 5);`),
+  m("Sketch", "arc", "(cx: Num, cy: Num, radius: Num, from: Num, to: Num): string", "An arc anticlockwise from angle `from` to `to` (degrees); gives its id.", `const k = p.sketch(plate.face("top"));\nk.arc(0, 0, 10, 0, 90);`),
+  m("Sketch", "polygon", "(cx: Num, cy: Num, radius: Num, sides: number, rotation?: Num): string[]", "A regular polygon through a circle of that radius; gives the line ids.", `const k = p.sketch(plate.face("top"));\nk.polygon(0, 0, 8, 6);`),
+  m("Sketch", "slot", "(x1: Num, y1: Num, x2: Num, y2: Num, width: Num): string[]", "A slot between two centres; gives its two lines and two arcs.", `const k = p.sketch(plate.face("top"));\nk.slot(-10, 0, 10, 0, 6);`),
+
+  // ---------- assembly ----------
+  p("Asm", "name", "string", "The assembly's name; can be set.", `a.name = "Hinge";`),
+  m("Asm", "parts", "(): PartInfo[]", "The parts inside the assembly and how many components use each.", `log(a.parts());`),
+  m("Asm", "newPart", "(name?: string): Part", "A new part inside the assembly; insert it with `insert`.", `const nut = a.newPart("Nut");\nnut.sketch("XY").polygon(0, 0, 7, 6);`),
+  m("Asm", "part", "(key: string): Part", "A part of the assembly by name, to change it.", `const pl = a.part("Plate");\nlog(pl.features().length);`),
+  m("Asm", "components", "(): ComponentInfo[]", "Every component with its part and place.", `for (const c of a.components()) log(c.name, c.at);`),
+  m("Asm", "component", "(key: string): Component", "A component by name or id.", `const c = a.component("Plate<1>");\nlog(c.part);`),
+  m("Asm", "insert", "(part: Part | string, options?: InsertOptions): Component", "Places a part. The first component is fixed; names follow \"Part<n>\".", `const Q2 = a.insert(pin, { at: [30, 0, 20] });\nlog(Q2.name);`),
+  m("Asm", "move", "(component: Component | string, options: MoveOptions): void", "Moves a component to a place (mm) and turns it (degrees about X, Y, Z).", `a.move(Q, { at: [20, 0, 20], rotate: [0, 0, 45] });`),
+  m("Asm", "fix", "(component: Component | string, on?: boolean): void", "Fixes a component in place (false floats it).", `a.fix(Q);`),
+  m("Asm", "suppress", "(component: Component | string, on?: boolean): void", "Suppresses a component (false brings it back).", `a.suppress(Q);`),
+  m("Asm", "remove", "(component: Component | string): void", "Deletes a component with its mates; a part nothing uses goes too.", `a.remove(Q);`),
+  m("Asm", "mate", "(type: MateType, a: MateRef, b: MateRef, value?: number | MateOptions): Made", "Mates two components' faces. Distance in mm, angle in degrees. The app solves mates when the macro ends.", `a.mate("coincident", P.ref(base.face("top")), Q.ref(body.face("bottom")));`),
+  m("Asm", "pattern", "(seeds: Component | Component[], options: PatternOptions): Made", "Repeats components along a face's normal (linear) or about a round face's axis (circular).", `a.pattern(Q, { dir: P.ref(base.face(sides[1])), count: 3, spacing: 25 });`),
+  m("Asm", "mates", "(): MateInfo[]", "Every mate.", `log(a.mates().length, "mates");`),
+  m("Asm", "removeMate", "(key: string): void", "Deletes a mate by name or id.", `const mt = a.mate("parallel", P.ref(base.face("top")), Q.ref(body.face("top")));\na.removeMate(mt.name);`),
+  m("Asm", "bom", "(): BomRow[]", "Bill of materials of the top level, patterns counted.", `for (const r of a.bom()) log(r.item, r.name, r.qty);`),
+  m("Asm", "json", "(): Record<string, any>", "A copy of the assembly document.", `log(a.json().components.length, "components");`),
+
+  // ---------- component ----------
+  p("Component", "id", "string", "Id in the assembly.", `log(Q.id);`, ro),
+  p("Component", "name", "string", "Name, such as \"Pin<1>\".", `log(Q.name);`, ro),
+  p("Component", "part", "string", "Name of its part.", `log(Q.part);`, ro),
+  m("Component", "ref", "(face: FaceRef | string): MateRef", "A face of this component, for `mate` and `pattern`.", `const r = Q.ref(body.face("top"));\nlog(r.face);`),
+
+  // ---------- drawing ----------
+  p("Drawing", "of", "\"part\" | \"asm\"", "What the drawing shows.", `log(mc.drawing().of);`, ro),
+  m("Drawing", "exportPdf", "(name?: string): Drawing", "Saves the drawing as PDF once its views are made (every sheet).", `mc.drawing().exportPdf("plate");`),
+  m("Drawing", "exportDxf", "(name?: string): Drawing", "Saves the sheet as DXF (AutoCAD 2000) once its views are made.", `mc.drawing().exportDxf("plate");`),
+  m("Drawing", "json", "(): Record<string, any>", "What will be made, as data.", `log(mc.drawing({ size: "A2" }).json().size);`),
+
+  // ---------- values ----------
+  p("BuildInfo", "ok", "boolean", "True when every feature built.", undefined, ro),
+  p("BuildInfo", "errors", "BuildError[]", "Features that failed and why.", undefined, ro),
+  p("BuildInfo", "volume", "number", "Volume, mm³.", undefined, ro),
+  p("BuildInfo", "area", "number", "Surface area, mm².", undefined, ro),
+  p("BuildInfo", "mass", "number | null", "Mass, kg (null without a material).", undefined, ro),
+  p("BuildInfo", "com", "V3 | null", "Centre of mass, mm.", undefined, ro),
+  p("BuildInfo", "box", "{ min: V3; max: V3 } | null", "Bounding box, mm.", undefined, ro),
+  p("BuildInfo", "bodies", "number", "Solid bodies.", undefined, ro),
+  p("BuildInfo", "faces", "BuildFace[]", "Every face by name.", undefined, ro),
+  p("BuildInfo", "edges", "BuildEdge[]", "Every edge by its two faces.", undefined, ro),
+  p("BuildFace", "name", "string", "Face name, usable as a FaceRef's `face`.", undefined, ro),
+  p("BuildFace", "kind", "string", "plane, cylinder, cone, sphere, torus or other.", undefined, ro),
+  p("BuildFace", "area", "number", "Area, mm².", undefined, ro),
+  p("BuildFace", "normal", "V3", "Outward normal of a flat face.", undefined, { readonly: true, optional: true }),
+  p("BuildFace", "radius", "number", "Radius of a round face, mm.", undefined, { readonly: true, optional: true }),
+  p("BuildEdge", "faces", "[string, string]", "The two faces that meet there.", undefined, ro),
+  p("BuildEdge", "kind", "string", "line, circle or other.", undefined, ro),
+  p("BuildEdge", "length", "number", "Length, mm.", undefined, ro),
+  p("BuildEdge", "radius", "number", "Radius of a round edge, mm.", undefined, { readonly: true, optional: true }),
+  p("BuildError", "feature", "string", "Feature name.", undefined, ro),
+  p("BuildError", "message", "string", "What went wrong.", undefined, ro),
+  p("FeatureInfo", "id", "string", "Id.", undefined, ro),
+  p("FeatureInfo", "name", "string", "Name.", undefined, ro),
+  p("FeatureInfo", "type", "string", "Type.", undefined, ro),
+  p("FeatureInfo", "suppressed", "boolean", "Suppressed.", undefined, ro),
+  p("VarInfo", "name", "string", "Name.", undefined, ro),
+  p("VarInfo", "expr", "string", "Expression as typed.", undefined, ro),
+  p("VarInfo", "value", "number", "Value, mm or degrees.", undefined, ro),
+  p("Selection", "faces", "FaceRef[]", "Picked faces.", undefined, ro),
+  p("Selection", "edges", "EdgeRef[]", "Picked edges.", undefined, ro),
+  p("ExtrudeOptions", "depth", "Num", "Depth (blind and mid).", undefined, opt),
+  p("ExtrudeOptions", "end", "\"blind\" | \"through\" | \"mid\"", "End: blind (default for extrude), through all (default for cut) or both ways from the sketch.", undefined, opt),
+  p("ExtrudeOptions", "flip", "boolean", "The other way.", undefined, opt),
+  p("ExtrudeOptions", "merge", "boolean", "false: a new body instead of joining (extrude only).", undefined, opt),
+  p("ExtrudeOptions", "name", "string", "Feature name.", undefined, opt),
+  p("RevolveOptions", "axis", "\"X\" | \"Y\" | \"Z\" | string", "Axis, or a line id of the sketch.", undefined, opt),
+  p("RevolveOptions", "angle", "Num", "Angle, degrees (360).", undefined, opt),
+  p("RevolveOptions", "cut", "boolean", "Cut instead of add.", undefined, opt),
+  p("RevolveOptions", "name", "string", "Feature name.", undefined, opt),
+  p("PlaneOptions", "base", "Plane", "The plane or face it is offset from (XY).", undefined, opt),
+  p("PlaneOptions", "offset", "Num", "Offset, mm (10).", undefined, opt),
+  p("PlaneOptions", "name", "string", "Feature name.", undefined, opt),
+  p("DrawingOptions", "of", "\"part\" | \"asm\"", "What to draw (the assembly when one is open).", undefined, opt),
+  p("DrawingOptions", "size", "\"A4\" | \"A3\" | \"A2\" | \"A1\" | \"A0\" | \"ANSI A\" | \"ANSI B\" | \"ANSI C\" | \"ANSI D\" | \"ANSI E\"", "Sheet size (A3).", undefined, opt),
+  p("DrawingOptions", "format", "\"iso\" | \"ansi\" | \"gost\"", "Title block (ANSI for ANSI sizes, else ISO).", undefined, opt),
+  p("DrawingOptions", "projection", "\"first\" | \"third\"", "Projection (third for ANSI, else first).", undefined, opt),
+  p("DrawingOptions", "views", "\"standard\" | \"none\"", "Front, top and side, or an empty sheet.", undefined, opt),
+  p("DrawingOptions", "name", "string", "Drawing name.", undefined, opt),
+  p("DrawingOptions", "title", "string", "Title block: title.", undefined, opt),
+  p("DrawingOptions", "number", "string", "Title block: drawing number.", undefined, opt),
+  p("DrawingOptions", "material", "string", "Title block: material.", undefined, opt),
+  p("DrawingOptions", "author", "string", "Title block: drawn by.", undefined, opt),
+  p("InsertOptions", "at", "V3", "Place, mm.", undefined, opt),
+  p("InsertOptions", "rotate", "V3", "Turn about X, Y, Z, degrees.", undefined, opt),
+  p("InsertOptions", "fixed", "boolean", "Fixed (the first component is).", undefined, opt),
+  p("InsertOptions", "name", "string", "Component name.", undefined, opt),
+  p("MoveOptions", "at", "V3", "Place, mm.", undefined, opt),
+  p("MoveOptions", "rotate", "V3", "Turn about X, Y, Z, degrees.", undefined, opt),
+  p("MateOptions", "value", "number", "Distance (mm) or angle (degrees).", undefined, opt),
+  p("MateOptions", "flip", "boolean", "The other side.", undefined, opt),
+  p("MateOptions", "align", "\"aligned\" | \"anti\"", "Normals the same way or opposite.", undefined, opt),
+  p("MateOptions", "name", "string", "Mate name.", undefined, opt),
+  p("PatternOptions", "dir", "MateRef", "A face: its normal (linear) or a round face's axis (circular).", undefined, ro),
+  p("PatternOptions", "kind", "\"linear\" | \"circular\"", "Kind (linear).", undefined, opt),
+  p("PatternOptions", "count", "number", "Instances with the seed, 2 to 1000 (2).", undefined, opt),
+  p("PatternOptions", "spacing", "number", "Step, mm or degrees.", undefined, opt),
+  p("PatternOptions", "equal", "boolean", "Circular: spread evenly over the spacing.", undefined, opt),
+  p("PatternOptions", "flip", "boolean", "The other way.", undefined, opt),
+  p("PatternOptions", "name", "string", "Pattern name.", undefined, opt),
+  p("PartInfo", "key", "string", "Key in the assembly.", undefined, ro),
+  p("PartInfo", "name", "string", "Name.", undefined, ro),
+  p("PartInfo", "uses", "number", "Components that use it.", undefined, ro),
+  p("ComponentInfo", "id", "string", "Id.", undefined, ro),
+  p("ComponentInfo", "name", "string", "Name.", undefined, ro),
+  p("ComponentInfo", "part", "string", "Part name.", undefined, ro),
+  p("ComponentInfo", "fixed", "boolean", "Fixed.", undefined, ro),
+  p("ComponentInfo", "suppressed", "boolean", "Suppressed.", undefined, ro),
+  p("ComponentInfo", "at", "V3", "Place, mm.", undefined, ro),
+  p("MateInfo", "id", "string", "Id.", undefined, ro),
+  p("MateInfo", "name", "string", "Name.", undefined, ro),
+  p("MateInfo", "type", "MateType", "Type.", undefined, ro),
+  p("MateInfo", "a", "MateRef", "First face.", undefined, ro),
+  p("MateInfo", "b", "MateRef", "Second face.", undefined, ro),
+  p("MateInfo", "suppressed", "boolean", "Suppressed.", undefined, ro),
+  p("BomRow", "item", "number", "Item number.", undefined, ro),
+  p("BomRow", "name", "string", "Part name.", undefined, ro),
+  p("BomRow", "qty", "number", "Quantity.", undefined, ro),
+  p("Made", "id", "string", "Id.", undefined, ro),
+  p("Made", "name", "string", "Name.", undefined, ro),
+  p("Made", "type", "string", "Type.", undefined, ro),
+];
+
+/** Type aliases the declarations start with. */
+export const ALIASES = `/** A length (mm) or angle (degrees) as a number, or text with a unit or variables: "2 in", "W / 2". */
+type Num = number | string;
+type V3 = [number, number, number];
+/** A face by name: \`feature.face("top")\`. */
+interface FaceRef { face: string }
+/** An edge by the two faces that meet there: \`feature.edges()\`, \`part.edge(a, b)\`. */
+interface EdgeRef { faces: [string, string] }
+/** A face of a component: \`component.ref(face)\`. */
+interface MateRef { comp: string; face: string }
+/** Where a sketch goes: a standard plane, a flat face or a plane feature. */
+type Plane = "XY" | "XZ" | "YZ" | FaceRef | Feature;
+type MateType = "coincident" | "parallel" | "perpendicular" | "tangent" | "concentric" | "distance" | "angle" | "lock";`;
+
+/** Members of an owner, a sketch's inherited Feature members after its own. */
+export function membersOf(owner: Owner): ApiMember[] {
+  const own = API.filter(x => x.owner === owner);
+  return owner === "Sketch" ? [...own, ...API.filter(x => x.owner === "Feature")] : own;
+}
+
+/** The return type of a method signature, or a property's type. */
+export function typeOf(x: ApiMember): string {
+  if (x.kind === "prop") return x.sig;
+  let depth = 0;
+  for (let i = 0; i < x.sig.length; i++) {
+    const c = x.sig[i];
+    if (c === "(" || c === "[" || c === "{" || c === "<") depth++;
+    else if (c === ")" || c === "]" || c === "}" || c === ">") { depth--; if (depth === 0 && c === ")") return x.sig.slice(i + 1).replace(/^\s*:\s*/, ""); }
+  }
+  return "void";
+}
+
+/** How a member reads in a list: `extrude(sketch, depth?): Feature`. */
+export function shortSig(x: ApiMember) {
+  return x.kind === "prop" ? `${x.name}: ${x.sig}` : `${x.name}${x.sig}`;
+}
+
+const jsdoc = (s: string, pad: string) => `${pad}/** ${s.replace(/\*\//g, "*\\/")} */\n`;
+
+/** The TypeScript declarations of the API (FR-SC-091). */
+export function declarations(): string {
+  const out = [`// MöbiusCAD macro API ${"v1"}: declarations for editors. Plain numbers are mm and degrees.`, ALIASES, ""];
+  const iface = (o: Owner, ext = "") => {
+    const name = o === "Asm" ? "Asm" : o;
+    out.push(`interface ${name}${ext} {`);
+    for (const x of API.filter(y => y.owner === o)) {
+      out.push(jsdoc(x.doc, "  ").trimEnd());
+      out.push(x.kind === "prop" ? `  ${x.readonly ? "readonly " : ""}${x.name}${x.optional ? "?" : ""}: ${x.sig};` : `  ${x.name}${x.sig};`);
+    }
+    out.push("}", "");
+  };
+  for (const s of SECTIONS) if (s.owner !== "global") iface(s.owner, s.owner === "Sketch" ? " extends Feature" : "");
+  for (const v of VALUES) iface(v);
+  for (const x of API.filter(y => y.owner === "global")) {
+    out.push(jsdoc(x.doc, "").trimEnd());
+    out.push(x.kind === "prop" ? `declare const ${x.name}: ${x.sig};` : `declare function ${x.name}${x.sig};`);
+  }
+  return out.join("\n") + "\n";
+}
+
+/** The reference page (docs/scripting-api.md, FR-SC-090). */
+export function reference(): string {
+  const out: string[] = [
+    "# MöbiusCAD macro API",
+    "",
+    "Macros are JavaScript run from **File ▸ Macros…**. A macro changes a copy of the open part or assembly and the app takes the copy as one undo step when the macro ends without an error; an error leaves the document as it was. Plain numbers are millimetres and degrees; a text value may carry a unit (`\"2 in\"`, `\"30 deg\"`) or name global variables (`\"W / 2\"`) and then stays an expression in the document. `await` works at the top level.",
+    "",
+    "Macros run in a sandbox: no network, no storage, no other windows, no `import`. A run stops after 60 seconds of its own time (time spent building the model does not count).",
+    "",
+    "This page is made from `src/script/apiDocs.ts`; the same table gives the editor's completion and [mc.d.ts](mc.d.ts) for other editors. Every example below runs in the unit tests, after one of these two starts:",
+    "",
+    "Part examples (`Globals`, `mc`, `Part`, `Feature`, `Sketch`, `Drawing`):",
+    "",
+    "```js", PRELUDE.part, "```",
+    "",
+    "Assembly examples (`Assembly`, `Component`):",
+    "",
+    "```js", PRELUDE.asm, "```",
+    "",
+  ];
+  for (const s of SECTIONS) {
+    out.push(`## ${s.title}`, "", s.intro, "");
+    for (const x of membersOf(s.owner).filter(y => y.owner === s.owner)) {
+      out.push(`### ${s.owner === "global" ? "" : `${s.title === "Assembly" ? "asm" : s.title === "mc" ? "mc" : s.title.toLowerCase()}.`}${x.name}`, "", "```ts", x.kind === "prop" ? `${x.readonly ? "readonly " : ""}${x.name}: ${x.sig}` : `${x.name}${x.sig}`, "```", "", x.doc, "");
+      if (x.ex) out.push("```js", x.ex, "```", "");
+    }
+  }
+  out.push("## Values", "", "Plain objects the API gives back or takes as options.", "", ALIASES.split("\n").filter(l => !l.startsWith("/**")).map(l => `- \`${l.replace(/;$/, "")}\``).join("\n"), "");
+  for (const v of VALUES) {
+    out.push(`### ${v}`, "", "| Name | Type | |", "|---|---|---|");
+    for (const x of API.filter(y => y.owner === v)) out.push(`| \`${x.name}${x.optional ? "?" : ""}\` | \`${x.sig.replace(/\|/g, "\\|")}\` | ${x.doc} |`);
+    out.push("");
+  }
+  return out.join("\n");
+}

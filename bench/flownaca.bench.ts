@@ -30,8 +30,8 @@ export function nacaRun(code: string, attack: number, o: { re?: number; cells?: 
   let sol: FlowSolution | null = null;
   const r = runTunnel({
     tris, lo, hi, wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: "none", span: 1, size: { ahead: side, behind: 1.5 * side, side, above: side },
-    angle: attack ? { attack, slip: 0 } : undefined, speed, rho, mu, level: 7, length: 1, iterations: o.iterations ?? 1500, maxCells: 2e6, about: [250, 0, 0],
-    grid: { cells: o.cells ?? 96, wall: +(process.env.NACA_WALL ?? 2), splits: +(process.env.NACA_SPLITS ?? 6), zone: process.env.NACA_ZONE ? { box: process.env.NACA_ZONE.split(",").slice(0, 6).map(Number), levels: +process.env.NACA_ZONE.split(",")[6] } : undefined, band: process.env.NACA_BAND ? +process.env.NACA_BAND : undefined, link: process.env.NACA_LINK ? +process.env.NACA_LINK : undefined, k: process.env.NACA_K ? +process.env.NACA_K : undefined }, tune: o.tune,
+    angle: attack ? { attack, slip: 0 } : undefined, ...(process.env.NACA_TU ? { transition: { tu: +process.env.NACA_TU } } : {}), speed, rho, mu, level: 7, length: 1, iterations: o.iterations ?? 1500, maxCells: 2e6, about: [250, 0, 0],
+    grid: { cells: o.cells ?? 96, wall: +(process.env.NACA_WALL ?? 2), splits: +(process.env.NACA_SPLITS ?? 6), curve: process.env.NACA_CURVE ? +process.env.NACA_CURVE : undefined, zone: process.env.NACA_ZONE ? { box: process.env.NACA_ZONE.split(",").slice(0, 6).map(Number), levels: +process.env.NACA_ZONE.split(",")[6] } : undefined, band: process.env.NACA_BAND ? +process.env.NACA_BAND : undefined, link: process.env.NACA_LINK ? +process.env.NACA_LINK : undefined, k: process.env.NACA_K ? +process.env.NACA_K : undefined }, tune: o.tune,
   }, p => { if (o.log && p.stage === "solve" && p.iteration % 50 === 0) console.log(`  ${p.iteration} ${p.residual.toExponential(2)} cells ${p.cells}`); }, s => { sol = s; });
   if (process.env.NACA_SAVE && sol) {
     const S = sol as FlowSolution, m = S.mesh;
@@ -44,6 +44,25 @@ export function nacaRun(code: string, attack: number, o: { re?: number; cells?: 
   if (process.env.NACA_CELLSDUMP && sol) {
     const S = sol as FlowSolution, m = S.mesh, q0 = 0.5 * rho * speed * speed, rows: string[] = [];
     for (let c = 0; c < m.nc; c++) { const x = m.cx[3 * c], z = m.cx[3 * c + 2]; if (x > 0.2 && x < 0.34 && z > 0.045 && z < 0.085) rows.push(`${x.toFixed(4)} ${z.toFixed(4)} share ${m.share[c].toFixed(3)} n ${m.wallN[3 * c].toFixed(2)},${m.wallN[3 * c + 2].toFixed(2)} d ${(m.wallD[c] / m.cs[3 * c]).toFixed(2)} A ${(m.wallA[c] / m.cs[3 * c] / m.cs[3 * c + 1]).toFixed(2)} cp ${(S.p[c] / q0).toFixed(3)} u ${(S.u[c] / speed).toFixed(3)} w ${(S.w[c] / speed).toFixed(3)} cp0 ${((S.p[c] + 0.5 * rho * (S.u[c] ** 2 + S.w[c] ** 2)) / q0).toFixed(3)}`); }
+    console.log(rows.sort().join("\n"));
+  }
+  if (process.env.NACA_CF && sol) {
+    // friction drag and wall area by tenth of the chord (to compare with bench/flowlayer-openfoam.sh CFDUMP=1)
+    const S = sol as FlowSolution, m = S.mesh, q0 = 0.5 * rho * speed * speed, nb = 20, f = new Float64Array(nb), ar = new Float64Array(nb);
+    for (let c = 0; c < m.nc; c++) {
+      const A = m.wallA[c]; if (!A) continue;
+      const b = Math.min(nb - 1, Math.max(0, Math.floor((m.cx[3 * c] + m.wallD[c] * 0) * nb)));
+      f[b] += (S.muW ? S.muW[c] : mu) * A * S.u[c] / m.wallD[c] / q0 / (m.cs[3 * c + 1]); ar[b] += A / m.cs[3 * c + 1];
+    }
+    for (let b = 0; b < nb; b++) console.log(`  cf x ${(b / nb).toFixed(2)} friction ${f[b].toFixed(6)} area ${ar[b].toFixed(4)}`);
+  }
+  if (process.env.NACA_CFCELLS && sol) {
+    const S = sol as FlowSolution, m = S.mesh, q0 = 0.5 * rho * speed * speed, rows: string[] = [];
+    for (let c = 0; c < m.nc; c++) {
+      const A = m.wallA[c], x = m.cx[3 * c], z = m.cx[3 * c + 2]; if (!A || x < 0.25 || x > 0.36 || z < 0) continue;
+      const h = m.cs[3 * c], n = [m.wallN[3 * c], m.wallN[3 * c + 2]], un = S.u[c] * n[0] + S.w[c] * n[1], ut = Math.hypot(S.u[c] - un * n[0], S.w[c] - un * n[1]);
+      rows.push(`${x.toFixed(4)} share ${m.share[c].toFixed(3)} d/h ${(m.wallD[c] / h).toFixed(2)} t/h ${(m.wallT[c] / h).toFixed(2)} A/h ${(A / h / m.cs[3 * c + 1]).toFixed(2)} ut ${(ut / speed).toFixed(3)} un ${(un / speed).toFixed(3)} cf ${(S.muW![c] * ut / m.wallD[c] / q0).toFixed(5)} mut ${((S.mut?.[c] ?? 0) / mu).toFixed(1)}`);
+    }
     console.log(rows.sort().join("\n"));
   }
   if (process.env.NACA_PW && sol) {
@@ -86,7 +105,10 @@ export function nacaRun(code: string, attack: number, o: { re?: number; cells?: 
     for (let j = 0; j < W; j++) for (let i = 0; i < H; i++) { const v = s.speed[j * s.na + i], pp = s.p[j * s.na + i], k = 4 * (i * W + j); if (v === v) rampColor(Math.max(0, Math.min(1, (1 - (pp + 0.5 * rho * v * v) / q0) / 0.5)), px, k, 255); else px[k] = px[k + 1] = px[k + 2] = 245; px[k + 3] = 255; }
     writeFileSync(o.out.replace(".png", "-loss.png"), png(W, H, px));
   }
-  return { code, attack, cl: r.cl, cd: r.cd, cm: r.cm, cdp: r.cdPressure, cdf: r.cdFriction, converged: r.converged, iterations: r.iterations, cells: r.cells, ms: r.ms, yplus: r.yplus, retried: r.retried, averaged: r.averaged };
+  // transition x/c of the upper and lower sides (chord along x from 0)
+  const xtr = (up: boolean) => { const at = (r.transition?.sides ?? []).filter(x => (x.normal[2] > 0) === up && x.at).map(x => x.at![0] / (chord * 1e-3)); return at.length ? +Math.min(...at).toFixed(3) : 1; };
+  const trans = r.transition ? { top: xtr(true), bot: xtr(false), sep: r.transition.sides.filter(x => x.separated).length, lam: +r.transition.laminar.toFixed(3) } : undefined;
+  return { code, attack, ...(trans ? { trans } : {}), cl: r.cl, cd: r.cd, cm: r.cm, cdp: r.cdPressure, cdf: r.cdFriction, converged: r.converged, iterations: r.iterations, cells: r.cells, ms: r.ms, yplus: r.yplus, retried: r.retried, averaged: r.averaged };
 }
 
 if (process.argv[1]?.includes("flownaca")) {

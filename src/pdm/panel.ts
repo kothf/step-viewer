@@ -1931,6 +1931,7 @@ export class VaultPanel {
       <label class="chk"><input type="checkbox" name="onAdd"${nb.onAdd ? " checked" : ""}${dis} /> ${esc(t("Number new files when they are added"))}</label>
       <label class="chk"><input type="checkbox" name="commentRequired"${v.info.commentRequired ? " checked" : ""}${dis} /> ${esc(t("Check-in needs a comment"))}</label>
       <label class="chk"><input type="checkbox" name="outputs"${v.info.outputs !== false ? " checked" : ""}${dis} /> ${esc(t("On release, store a PDF of drawings and a STEP of parts and assemblies"))}</label>
+      <label class="chk"><input type="checkbox" name="outputDwg"${v.info.outputDwg ? " checked" : ""}${dis} /> ${esc(t("On release, also store a DWG of each drawing sheet"))}</label>
       </div>
       <p class="muted">${esc(t("Pattern tokens: {YYYY} {YY} {MM} for the date, {0000} for the counter, {Project} or any data card field."))}</p>
       <label class="v-lbl">${esc(t("Data card fields, one per line: name | type | options;… | required | property"))}<textarea name="cards" rows="5" translate="no"${dis}>${esc(cards)}</textarea></label>
@@ -1938,6 +1939,12 @@ export class VaultPanel {
       ${v.secured ? `<p class="muted">${esc(t("Roles are set per user account in Users…"))}</p>` : `<label class="v-lbl">${esc(t("Roles, one user per line (Designer, Checker, Approver, Admin)"))}<textarea name="roles" rows="3" translate="no"${dis}>${esc(roles)}</textarea></label>
       <p class="muted">${esc(t("Users and roles identify who did what; they are not security. Anyone who can write to the vault folder can change its files. Users… turns on log ins with passwords."))}</p>`}`;
     const d = this.dialog(t("Vault settings"), body, admin ? [[t("Cancel"), "cancel"], [t("Save"), "ok"]] : [[t("Close"), "cancel"]]);
+    {
+      // The DWG box depends on the release outputs being on at all.
+      const outs = d.el.querySelector<HTMLInputElement>('[name="outputs"]'), dwg = d.el.querySelector<HTMLInputElement>('[name="outputDwg"]');
+      const sync = () => { if (outs && dwg && admin) { dwg.disabled = !outs.checked; (dwg.parentElement ?? dwg).title = outs.checked ? "" : t("Turn on release outputs first"); } };
+      outs?.addEventListener("change", sync); sync();
+    }
     if (await d.done !== "ok") return;
     const g = (n: string) => d.el.querySelector<HTMLInputElement>(`[name="${n}"]`)!;
     const types = new Set(["text", "number", "date", "list", "checkbox", "user"]);
@@ -1953,6 +1960,7 @@ export class VaultPanel {
         numbering: { pattern: g("pattern").value.trim() || "MC-{0000}", onAdd: g("onAdd").checked },
         commentRequired: g("commentRequired").checked,
         outputs: g("outputs").checked,
+        outputDwg: g("outputDwg").checked,
         cards: { ...(v.info.cards ?? {}), "*": fields },
         shared: g("shared").checked,
         ...(v.secured ? {} : { roles: roleMap }),
@@ -2199,9 +2207,10 @@ export class VaultPanel {
       const ws = await workspace();
       // A re-render (the tab was shown again) keeps a name being typed.
       const names = ws ? (await ws.list()).filter(e => e.kind === "dir").map(e => e.name).sort() : [];
-      const typed = h.querySelector<HTMLInputElement>("#v-name")?.value ?? "";
       const fsa = this.foldersOk;
       const folders = fsa ? await vaultFolders() : [];
+      // Read after the last await: a name typed while the folders were read is kept.
+      const typed = h.querySelector<HTMLInputElement>("#v-name")?.value ?? "";
       h.innerHTML = `<div class="pad v-start">
         <p class="muted">${esc(t("A vault keeps every version of your files, with check-out, check-in, history and an audit trail."))}</p>
         ${user}

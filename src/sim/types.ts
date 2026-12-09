@@ -381,7 +381,7 @@ export const offComps = (st: Study | null | undefined) => new Set(Object.entries
  * Bolted joints (FR-TCON-003): a pair a toolbox bolt clamps passes heat by the contact conductance `h` of a
  * bolted joint unless another type is typed; `bolted` keeps that with a typed `h`, `perfect` turns it off.
  */
-export interface StudyLink { a: string; b: string; type: "sliding" | "none" | "adhesive" | "resist" | "pad" | "bolted" | "perfect" | "air"; t?: number; E?: number; h?: number; k?: number }
+export interface StudyLink { a: string; b: string; type: "sliding" | "none" | "adhesive" | "contact" | "resist" | "pad" | "bolted" | "perfect" | "air"; t?: number; E?: number; h?: number; k?: number; /** contact: Coulomb friction coefficient (FR-FC-001), absent = frictionless */ mu?: number }
 /** Link types only thermal studies use (a structural solve leaves them out). */
 export const THERMAL_LINK_TYPES: ReadonlySet<string> = new Set(["resist", "pad", "bolted", "perfect", "air"]);
 /** A dry metal-to-metal contact under light pressure, W/(m²·K), and a silicone pad. */
@@ -428,7 +428,7 @@ export const DEFAULT_GAP = 0.1;
 /** Thermal assemblies: still air conducts between bodies facing each other up to this far apart, mm (FR-TCON-004): a resistor lying 1 mm over a board. */
 export const DEFAULT_AIR_SPAN = 2;
 
-export type PlotKind = "vm" | "u" | "ux" | "uy" | "uz" | "sf" | "err" | "temp" | "rise" | "flux" | "dmap";
+export type PlotKind = "vm" | "u" | "ux" | "uy" | "uz" | "sf" | "err" | "temp" | "rise" | "flux" | "dmap" | "cstate";
 
 export const DEFAULT_SETTINGS: StudySettings = { passes: 3, energyTol: 2 };
 export const GRAVITY = 9806.65;

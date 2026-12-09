@@ -3,7 +3,12 @@
 // Esc in the box clears it; HL-4 Back; HL-5 a picture and a moving demo load and play/pause; HL-6 zoom;
 // HL-7 Try it opens Settings at its page; HL-8 F1 with a model open opens Moving the view, again = where it was left;
 // HL-9 Russian; HL-10 axe on the window; HL-11 narrow window: topics behind the ☰ button;
-// HL-13 a command page has its demo; its Try it with nothing open starts a part and opens the command.
+// HL-13 a command page has its demo; its Try it with nothing open starts a part and opens the command;
+// HL-14 assembly Try it: says to start an assembly over a part, to insert components first, and opens the Toolbox;
+// HL-15 drawing Try it: says to start a drawing, to place a view first, places Standard 3 views; F1 with a drawing tool
+// running opens that tool's page; HL-16 the vault and materials pages have their pictures and the vault's Try it opens the Vault menu;
+// HL-17 analysis pages have pictures, See also stays in Help, the flow page's Try it starts a flow study;
+// HL-18 macro pages: Try it opens Macros, F1 there opens its page.
 import { open, snap, check, finish, openFiles, idle } from "./lib.mjs";
 import { axeOf, stutterOf } from "./appuxlib.mjs";
 import { resolve } from "node:path";
@@ -106,6 +111,28 @@ await pg.keyboard.press("Escape");
 await pg.keyboard.press("Escape");
 await pg.waitForTimeout(300);
 
+// HL-14: assembly pages' Try it buttons follow what is open.
+const tryState = a => pg.evaluate(a => { const b = document.querySelector(`#help .hp-try[data-try="${a}"]`); return b ? { off: b.getAttribute("aria-disabled") === "true", why: b.title, figs: document.querySelectorAll("#help .hf").length } : null; }, a);
+await pg.keyboard.press("F1"); await ready();
+await topic("mates");
+const t0 = await tryState("asm:mate");
+await pg.keyboard.press("Escape");
+await pg.click("#file-btn"); await pg.click('#file-menu [data-f="new-asm"]');
+await pg.waitForFunction(() => document.querySelector("#app").classList.contains("asm"));
+await pg.waitForTimeout(600);
+await pg.click("#help-btn"); await ready();
+await topic("mates");
+const t1 = await tryState("asm:mate");
+await topic("toolbox");
+const t2 = await tryState("asm:fastener");
+await pg.click('#help .hp-try[data-try="asm:fastener"]');
+await pg.waitForTimeout(800);
+const tb = await pg.evaluate(() => ({ help: document.querySelector("#help").open, cats: document.querySelectorAll("#asm-pm [data-cat]").length }));
+check("HL-14", t0?.off && /assembly/i.test(t0.why) && t1?.off && /two components/.test(t1.why) && t1.figs > 0 && t2 && !t2.off && t2.figs > 1 && !tb.help && tb.cats > 5,
+  "over a part, Mate's Try it says to start an assembly; in an empty assembly, to insert two components; Toolbox's Try it opens the Toolbox", { t0, t1, t2, tb }, await snap(pg, "tryasm"));
+await pg.keyboard.press("Escape");
+await pg.waitForTimeout(300);
+
 // HL-8: context with a model open.
 await openFiles(pg, [resolve("node_modules/occt-import-js/test/testfiles/cax-if/as1-tu-203.stp")]);
 await idle(pg);
@@ -121,6 +148,93 @@ const c2 = await page();
 const tryOk = await pg.evaluate(() => [...document.querySelectorAll("#help .hp-try")].map(b => [b.dataset.try, b.getAttribute("aria-disabled")]));
 check("HL-8", c1.id === "hp-navigate" && c2.id !== "hp-navigate", "F1 with a model opens Moving the view; opened again in the same place it keeps the page left", { c1, c2, tryOk });
 await pg.keyboard.press("Escape");
+
+// HL-15: drawing pages' Try it buttons and F1 inside a drawing.
+await pg.keyboard.press("F1"); await ready();
+await topic("drawing-views");
+const d0 = await tryState("drw:section");
+await pg.keyboard.press("Escape");
+await pg.click("#file-btn"); await pg.click('#file-menu [data-f="new-drawing"]');
+await pg.waitForFunction(() => window.__sv.drw.loaded(), null, { timeout: 120000 });
+await pg.waitForTimeout(800);
+await pg.keyboard.press("F1"); await ready();
+const d1p = await page();
+await topic("drawing-views");
+const d1 = await tryState("drw:section");
+await topic("drawings");
+const d2 = await tryState("drw:std3");
+await pg.click('#help .hp-try[data-try="drw:std3"]');
+await pg.waitForFunction(() => window.__sv.drw.doc()?.sheets[0].views.length >= 3, null, { timeout: 120000 });
+await pg.waitForTimeout(800);
+await pg.keyboard.press("F1"); await ready();
+await topic("drawing-dims");
+await pg.click('#help .hp-try[data-try="drw:dim"]');
+await pg.waitForTimeout(500);
+await pg.keyboard.press("F1"); await ready(); await pg.waitForTimeout(200);
+const d3 = await page();
+check("HL-15", d0?.off && /drawing/i.test(d0.why) && d1p.id === "hp-drawings" && d1?.off && /view/i.test(d1.why) && d2 && !d2.off && d3.id === "hp-drawing-dims",
+  "over a model, a drawing Try it says to start a drawing; in an empty drawing Help opens on Drawings and Section says to place a view; Standard 3 views places them; F1 with Dimension running opens Dimensions", { d0, d1p, d1, d2, d3 }, await snap(pg, "trydrw"));
+await pg.keyboard.press("Escape");
+await pg.keyboard.press("Escape");
+await pg.waitForTimeout(300);
+await pg.click('#drw [data-a="back"]');
+await pg.waitForFunction(() => !document.querySelector("#app").classList.contains("drawing"));
+await pg.waitForTimeout(500);
+
+// HL-16: vault and materials pages.
+await pg.keyboard.press("F1"); await ready();
+await topic("materials");
+const mf = await pg.evaluate(() => document.querySelectorAll("#help .hf").length);
+await topic("vault");
+const vf = await pg.evaluate(() => document.querySelectorAll("#help .hf").length);
+await pg.click('#help .hp-try[data-try="file:vault"]');
+await pg.waitForTimeout(500);
+const vm = await pg.evaluate(() => ({ help: document.querySelector("#help").open, menu: !!document.querySelector("#vault-menu")?.getClientRects().length }));
+check("HL-16", mf > 0 && vf > 0 && !vm.help && vm.menu, "the materials and vault pages have pictures; the vault's Try it closes Help and opens the Vault menu", { mf, vf, vm }, await snap(pg, "tryvault"));
+await pg.keyboard.press("Escape");
+await pg.waitForTimeout(300);
+
+// HL-17: analysis pages: pictures, See also links stay in Help, Try it starts a flow study.
+await pg.keyboard.press("F1"); await ready();
+const af = {};
+for (const id of ["structural", "thermal", "flow", "tunnel", "thermal-maps"]) { await topic(id); af[id] = await pg.evaluate(() => document.querySelectorAll("#help .hf").length); }
+await topic("flow");
+await pg.click('#help article.hp-page .hp-also a[data-topic="tunnel"], #help article.hp-page a[data-topic="tunnel"]');
+await pg.waitForTimeout(300);
+const linked = await page();
+await topic("flow");
+const f0 = await tryState("sim:newflow");
+let ft = f0;
+if (f0?.off) {
+  // nothing 3D is live after the drawing: the button says so; a new part makes it work
+  await pg.keyboard.press("Escape"); await pg.waitForTimeout(200);
+  await pg.click("#file-btn"); await pg.click('#file-menu [data-f="new-part"]'); await pg.waitForTimeout(1500);
+  await pg.keyboard.press("F1"); await ready(); await topic("flow");
+  ft = await tryState("sim:newflow");
+}
+await pg.click('#help .hp-try[data-try="sim:newflow"]');
+await pg.waitForFunction(() => window.__sv.sim.state()?.kind === "flow", null, { timeout: 15000 }).catch(() => {});
+const fs = await pg.evaluate(() => ({ help: document.querySelector("#help").open, kind: window.__sv.sim.state()?.kind, mode: window.__sv.sim.state()?.barMode }));
+check("HL-17", Object.values(af).every(n => n > 0) && linked.id === "hp-tunnel" && ft && !ft.off && !fs.help && fs.kind === "flow",
+  "the analysis pages have pictures; a See also link opens its topic in Help; the flow page's Try it starts a flow study", { af, linked, f0, ft, fs }, await snap(pg, "tryflow"));
+await pg.keyboard.press("Escape");
+await pg.waitForTimeout(300);
+
+
+// HL-18: macro pages: Try it opens the Macros window, F1 there opens the Macros page, the reference has its tables.
+await pg.keyboard.press("F1"); await ready();
+await topic("macro-api");
+const apiRows = await pg.evaluate(() => document.querySelectorAll("#help table.hp-api tr").length);
+await topic("macros");
+await pg.click('#help .hp-try[data-try="file:macros"]');
+await pg.waitForSelector("#mac-dlg[open]", { timeout: 5000 }).catch(() => {});
+const mo = await pg.evaluate(() => ({ help: document.querySelector("#help").open, mac: !!document.querySelector("#mac-dlg")?.open }));
+await pg.keyboard.press("F1"); await ready();
+const mp = await page();
+check("HL-18", apiRows > 20 && !mo.help && mo.mac && mp.id === "hp-macros", "the macro reference lists the API; Try it opens the Macros window; F1 there opens the Macros page", { apiRows, mo, mp }, await snap(pg, "macros"));
+await pg.keyboard.press("Escape"); await pg.waitForTimeout(200);
+await pg.evaluate(() => document.querySelector("#mac-dlg [data-a=close]")?.click());
+await pg.waitForTimeout(300);
 
 // HL-10: axe.
 await pg.click("#help-btn");

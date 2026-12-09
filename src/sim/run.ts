@@ -468,6 +468,10 @@ export interface PassResult {
   energy: number;
   /** An assembly: the pairs of components found joined (by region index), with the area they share, mm². */
   contacts?: Contact[];
+  /** active-set steps of a pass with separating contact, and whether it settled (FR-CON-010) */
+  contactSteps?: number; contactSettled?: boolean;
+  /** Contact state at each plot point (FR-FC-002): 0 open, 1 stuck (or closed without friction), 2 slipping, NaN = on no contact face. */
+  cstate?: Float32Array;
   /** Per bolt of the input, in its order. */
   bolts?: BoltResult[];
   welds?: WeldResult[];
@@ -1019,7 +1023,7 @@ export interface RunInput {
    * An assembly: `regions` are its components, each solved as its own body whatever its material and joined to
    * the others where they touch or come within `gap` mm (bonded unless `links` says otherwise, by region index).
    */
-  asm?: { gap: number; links?: { a: number; b: number; type: "sliding" | "none" | "adhesive"; kn?: number; kt?: number }[] };
+  asm?: { gap: number; links?: { a: number; b: number; type: "sliding" | "none" | "adhesive" | "contact"; kn?: number; kt?: number; reach?: number; mu?: number }[] };
   /** Bolts between the regions (FR-CON-020): beams between two patches of their surfaces. */
   bolts?: Bolt[];
   /** Welds along edges where two components meet (FR-CON-022). */
@@ -1436,7 +1440,7 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
       }
       if (need > (inp.memory ?? memoryBudget())) capped = Math.ceil(need / 2 ** 20);
     }
-    yield { ...(print ? { print } : {}), pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
+    yield { ...(print ? { print } : {}), pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.contactSteps !== undefined ? { contactSteps: r.contactSteps, contactSettled: r.contactSettled, ...(r.contactPts ? { cstate: contactState(r.contactPts, inp.pos, inp.nrm, r.grid.h, inp.asm?.gap ?? 0) } : {}) } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
     if (converged || capped) return;
   }
 }
@@ -1814,4 +1818,30 @@ export function* runTransient(inp: RunInput): Generator<PassResult> {
     thermal: { min: min[min.length - 1], max: max[max.length - 1], applied: put[put.length - 1], flows, solves: r.solves, ...(domains && cstats.length ? { comps: frameComps(cstats[cstats.length - 1], powers) } : {}) },
     transient: { times, frames, min, max, put, out, ...(domains ? { comps, cstats } : {}), steps: r.steps, rejected: r.rejected, dt: r.dt, capacity: r.capacity, t0: Tr.t0, steady },
   };
+}
+
+/**
+ * The contact state at each plot point (FR-FC-002): the state of the nearest contact point within half a cell (plus the
+ * gap, so the other part's face takes it too) whose normal lies along the point's own (side faces at a contact's rim
+ * stay out); NaN where none is.
+ */
+export function contactState(cp: Float32Array, pos: Float32Array, nrm: Float32Array, h: number, gap: number): Float32Array {
+  const n = pos.length / 3, out = new Float32Array(n).fill(NaN), m = cp.length / 7;
+  if (!m) return out;
+  const cell = 0.5 * h + gap, reach2 = cell * cell, bins = new Map<string, number[]>();
+  const key = (x: number, y: number, z: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
+  for (let k = 0; k < m; k++) { const kk = key(cp[7 * k], cp[7 * k + 1], cp[7 * k + 2]); const b = bins.get(kk); if (b) b.push(k); else bins.set(kk, [k]); }
+  for (let i = 0; i < n; i++) {
+    const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2], ix = Math.floor(x / cell), iy = Math.floor(y / cell), iz = Math.floor(z / cell);
+    let best = reach2, got = NaN;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+      const list = bins.get(`${ix + a},${iy + b},${iz + c}`);
+      if (list) for (const k of list) {
+        const o = 7 * k, d2 = (cp[o] - x) ** 2 + (cp[o + 1] - y) ** 2 + (cp[o + 2] - z) ** 2;
+        if (d2 < best && Math.abs(cp[o + 3] * nrm[3 * i] + cp[o + 4] * nrm[3 * i + 1] + cp[o + 5] * nrm[3 * i + 2]) > 0.9) { best = d2; got = cp[o + 6]; }
+      }
+    }
+    out[i] = got;
+  }
+  return out;
 }

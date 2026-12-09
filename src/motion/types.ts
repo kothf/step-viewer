@@ -85,6 +85,42 @@ export interface MotionStudy {
   tracks: Track[];
   /** Trace paths (Results → Trace Path): points on components followed through the study. */
   traces?: TracePath[];
+  /** Animation (default: the mates are solved frame by frame) or dynamics (FRS-mechanisms DY1: masses, forces, gravity). */
+  type?: "animation" | "dynamics";
+  /** A dynamic study's set-up. */
+  dyn?: DynSetup;
+}
+
+/** A world axis direction. */
+export type AxisDir = "+X" | "-X" | "+Y" | "-Y" | "+Z" | "-Z";
+
+/** A point on a component, in that component's own coordinates (mm). */
+export interface DynRef { comp: string; p: [number, number, number] }
+
+/** A spring and damper between two points (FR-DYN-020/021): k N/mm, c N·s/mm, free length mm (absent = the length at the start), preload N. */
+export interface DynSpring { id: string; kind: "spring"; name: string; a: DynRef; b: DynRef; k: number; c: number; free?: number; preload?: number; off?: boolean }
+/** A constant force at a point (FR-DYN-022): N along a world direction, or along the component's own axis when `moving`. */
+export interface DynForce { id: string; kind: "force"; name: string; at: DynRef; dir: AxisDir; moving?: boolean; f: number; off?: boolean }
+/** A constant torque on a component (FR-DYN-022): N·mm about a world direction, or about the component's own axis when `moving`. */
+export interface DynTorque { id: string; kind: "torque"; name: string; comp: string; dir: AxisDir; moving?: boolean; m: number; off?: boolean }
+/**
+ * Contact between components (FR-DYN-021): the picked components (none = every component) may not pass into each
+ * other or into the ground parts among them. `e` restitution 0…1, `mus`/`muk` static and kinetic friction; `mat` = the
+ * material pair the values came from (CONTACT_MATERIALS), absent once typed.
+ */
+export interface DynContact { id: string; kind: "contact"; name: string; comps: string[]; e: number; mus: number; muk: number; mat?: string; off?: boolean }
+export type DynItem = DynSpring | DynForce | DynTorque | DynContact;
+
+export interface DynSetup {
+  /** Gravity: on unless `off`, along `dir` (default −Z), `g` m/s² (default 9.80665). */
+  gravity?: { off?: boolean; dir?: AxisDir; g?: number };
+  items: DynItem[];
+  /** Restitution of limit mates at their ends (FR-DYN-013, default 0: they stop dead). */
+  stopE?: number;
+  /** Typed masses (kg) by component id, in place of the material's. */
+  masses?: Record<string, number>;
+  /** Relative accuracy of a step (default 1e-6). */
+  tol?: number;
 }
 
 /** A point on a component whose path is drawn and plotted over the study. */

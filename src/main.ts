@@ -66,6 +66,8 @@ import { BOARD_MATERIAL, DEFAULT_STACK, boardConductivity, boardPlan } from "./t
 import { unzipLimited, zip as zipFiles } from "./model/zip";
 import { bindTabs, busy, fitTabStrip, confirmModal, emptyState, initConfirmCorners, initModals, initPanels, storage, toast, trapFocus } from "./ui";
 import { lang, onLangChange, setLang, startI18n, t, withLang } from "./i18n";
+import { bindPluginBar, hasPlugins } from "./script/pluginBar";
+import { isPluginFile } from "./script/plugins";
 import { bindCommandBar, cmTab, onCmTab, relabelCmTabs, selectCmTab, setCmTabs, type CmTabId } from "./commandBar";
 import { initHelp } from "./help";
 import { hint, relocalizeHint, setTips, tipsOn } from "./hints";
@@ -203,6 +205,7 @@ applyThemeToViewer();
 let docs: DocTabs | undefined;
 const modeller = new ModelController({
   openSettings: page => openSettings(page),
+  runMacro: id => void import("./script/ui").then(m => m.runPinned(macroHost, id)),
   viewer,
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
   vp: vpEl,
@@ -275,6 +278,7 @@ const modeller = new ModelController({
 // Assemblies (FRS 10): components placed by the kernel, shown as one viewer part each.
 const asm = new AsmController({
   viewer,
+  openNames: () => (docs?.tabs ?? []).map(x => x.label.replace(/\s*•$/, "").replace(/\.[^.]+$/, "")),
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
   partFiles: files => tiePartTabs(files),
   vp: vpEl,
@@ -296,7 +300,8 @@ const asm = new AsmController({
     const e = s.edge, part = s.part;
     const px = (p: [number, number, number]) => { const w = viewer.toWorld(part, p).project(viewer.camera); return Math.hypot(r.left + ((w.x + 1) / 2) * r.width - x, r.top + ((1 - w.y) / 2) * r.height - y); };
     const d0 = px(e.start), d1 = e.closed ? Infinity : px(e.end);
-    if (s.kind === "vertex" || Math.min(d0, d1) <= 7) return { idx, edge, end: d0 <= d1 ? 0 : 1 };
+    // A closed edge (a whole circle) has only its seam point there, which no mate can use: the edge is meant.
+    if (!e.closed && (s.kind === "vertex" || Math.min(d0, d1) <= 7)) return { idx, edge, end: d0 <= d1 ? 0 : 1 };
     return { idx, edge };
   },
   facesAt: (x, y) => {
@@ -577,6 +582,7 @@ const drawing = new DrawingWorkspace({
     return id ? vaultPanel.addBeside(id, name, bytes) : null;
   },
   fileMenu: btn => fileMenu.toggle(btn),
+  help: () => help.open(),
   occtBase: new URL("occt/", document.baseURI).href,
   async currentModel() {
     const live = modeller.store?.doc;
@@ -971,6 +977,15 @@ const is3dName = (n: string) => /\.(step|stp|p21|iges|igs|brep|stl|obj|3mf|sldpr
 /** Opens dropped or chosen files: one 3D model, an SLDASM assembly with its parts, or any number of PCB layers / zips. */
 async function openFiles(files: File[]) {
   if (!files.length) return;
+  // plugins (FR-SC-071): each asks before it is installed; the rest opens as usual
+  {
+    const plg = files.filter(f => isPluginFile(f.name));
+    if (plg.length) {
+      await (await import("./script/pluginUi")).installPluginFiles(plg);
+      files = files.filter(f => !plg.includes(f));
+      if (!files.length) return;
+    }
+  }
   // simulation results (.mcadres): the model opened with them first, then they go onto it
   {
     const res = files.filter(f => f.name.toLowerCase().endsWith(RESULTS_EXT));
@@ -2257,7 +2272,7 @@ bindCommandBar();
 function syncCmTabs() {
   const app = $("#app");
   const list: CmTabId[] = app.classList.contains("gerber") ? []
-    : app.classList.contains("model") ? ["features", "sketch", "surfaces", "sheetmetal", "weldments", "simulation", "evaluate"]
+    : app.classList.contains("model") ? ["features", "sketch", "surfaces", "sheetmetal", "weldments", "simulation", "evaluate", ...(hasPlugins() ? ["macros" as const] : [])]
     : app.classList.contains("asm") ? ["assembly", "simulation", "evaluate"]
     : $("#empty").hidden ? (thermal.has() ? ["thermal", "evaluate"] : ["evaluate"]) : [];
   setCmTabs(list);
@@ -3530,6 +3545,16 @@ function setTheme(next: "light" | "dark") {
 }
 $("#theme").addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
 // Help (src/help.ts): its pages load the first time it opens. Try it buttons run app actions; F1 opens the page for what you are doing.
+/** The Help page for what the drawing window is doing (F1). */
+function drawingTopic(k: string | null): string {
+  if (k === "section" || k === "detail" || k === "aux" || k === "crop" || k === "break" || k === "brokenout" || k === "altpos" || k === "projected") return "drawing-views";
+  if (k === "dim" || k === "dimset") return "drawing-dims";
+  if (k === "note" || k === "gtol" || k === "datum" || k === "dtarget" || k === "surf" || k === "weld" || k === "cloud") return "drawing-annot";
+  if (k === "hole" || k === "cline" || k === "htable") return "drawing-marks";
+  if (k === "balloon" || k === "btable" || k === "wtable" || k === "ctable") return "drawing-asm";
+  if (k === "sk") return "drawing-annot";
+  return "drawings";
+}
 /** Why a Help "Try it" action can't run now, or null. */
 function helpWhy(a: string): string | null {
   const [k, v] = [a.split(":")[0], a.slice(a.indexOf(":") + 1)];
@@ -3550,6 +3575,18 @@ function helpWhy(a: string): string | null {
     // with nothing open, Try it starts a part; over another document it says how to get one
     return viewer.parts.length ? t("Start a part first: File ▸ New part") : null;
   }
+  if (k === "asm") {
+    if (!$("#app").classList.contains("asm")) return t("Start an assembly first: File ▸ New assembly");
+    const b = document.querySelector<HTMLButtonElement>(`#asm-tools [data-ac="${CSS.escape(v)}"]`);
+    if (!b) return t("Not available now");
+    return b.disabled ? (v === "mate" || v === "interfere" ? t("Insert at least two components first") : t("Insert a component first")) : null;
+  }
+  if (k === "drw") return $("#app").classList.contains("drawing") ? drawing.helpCommandWhy(v) : t("Start a drawing first: File ▸ New drawing");
+  if (k === "sim") {
+    if (isPcbMode() || $("#app").classList.contains("drawing")) return t("Go back to a 3D model first");
+    if (!modeller.active && !asm.active) return t("Open a part or an assembly first");
+    return null;
+  }
   return t("Not available now");
 }
 const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
@@ -3563,6 +3600,12 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
     else if (k === "page") { panels.show("right"); $(`#rt-${v}`).click(); }
     else if (k === "tutorial") tutorial.start();
     else if (k === "settings") openSettings(v && v !== "settings" ? (v as SettingsPage) : undefined);
+    else if (k === "asm") document.querySelector<HTMLButtonElement>(`#asm-tools [data-ac="${CSS.escape(v)}"]`)?.click();
+    else if (k === "drw") drawing.helpCommand(v);
+    else if (k === "sim") {
+      selectCmTab("simulation");
+      sim.helpRun(v);
+    }
     else if (k === "cmd") {
       if (!modeller.active) modeller.newPart(undefined, true);
       // the new part's planes are drawn after its first (quiet) rebuild; the command waits a frame for the view
@@ -3572,7 +3615,9 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
   context() {
     const app = $("#app").classList;
     if (isPcbMode()) return "pcb";
-    if (app.contains("drawing")) return "drawings";
+    if (document.querySelector<HTMLDialogElement>("#plg-dlg")?.open || cmTab() === "macros") return "plugins";
+    if (document.querySelector<HTMLDialogElement>("#mac-dlg")?.open) return "macros";
+    if (app.contains("drawing")) return drawingTopic(drawing.toolKind);
     if (app.contains("sketching")) return "sketch-basics";
     if (cmTab() === "simulation") return "analysis";
     if (cmTab() === "thermal") return "thermal-maps";
@@ -3827,7 +3872,7 @@ function renderSections() {
       <div class="ctl angles"><span class="lbl">Az</span><input type="number" data-k="az" step="1" value="${ang.az.toFixed(2)}" title="Normal azimuth from +X about Z (°)">
       <span class="lbl">El</span><input type="number" data-k="el" step="1" value="${ang.el.toFixed(2)}" title="Normal elevation from the XY plane (°)"></div>
       <div class="stat" data-k="stat"></div>
-      <div class="ctl"><span class="lbl">${t("Cut profile")}</span><button class="btn tiny" data-a="dxf" title="${t("Save the cut curves as a 2D DXF drawing (mm) for CAD, laser or waterjet")}">DXF</button><button class="btn tiny" data-a="svg" title="${t("Save the cut curves as SVG at 1:1 (mm)")}">SVG</button></div>`;
+      <div class="ctl"><span class="lbl">${t("Cut profile")}</span><button class="btn tiny" data-a="dxf" title="${t("Save the cut curves as a 2D DXF drawing (mm) for CAD, laser or waterjet")}">DXF</button><button class="btn tiny" data-a="dwg" title="${t("Save the cut curves as a 2D DWG drawing (mm) for CAD")}">DWG</button><button class="btn tiny" data-a="svg" title="${t("Save the cut curves as SVG at 1:1 (mm)")}">SVG</button></div>`;
     const q = <T extends HTMLElement>(sel: string) => el.querySelector(sel) as T;
     const chk = q<HTMLInputElement>('input[type="checkbox"]'), range = q<HTMLInputElement>('[data-k="range"]'), num = q<HTMLInputElement>('[data-k="off"]');
     const step = q<HTMLInputElement>('[data-k="step"]'), az = q<HTMLInputElement>('[data-k="az"]'), elv = q<HTMLInputElement>('[data-k="el"]');
@@ -3848,8 +3893,9 @@ function renderSections() {
     q('[data-a="rot"]').addEventListener("click", () => { section.setGizmo(sp, "rotate"); renderSections(); });
     q('[data-a="flip"]').addEventListener("click", () => section.flip(sp));
     q('[data-a="del"]').addEventListener("click", () => { section.remove(sp); renderSections(); });
-    q('[data-a="dxf"]').addEventListener("click", () => saveProfile(sp, "dxf"));
-    q('[data-a="svg"]').addEventListener("click", () => saveProfile(sp, "svg"));
+    q('[data-a="dxf"]').addEventListener("click", () => void saveProfile(sp, "dxf"));
+    q('[data-a="dwg"]').addEventListener("click", () => void saveProfile(sp, "dwg"));
+    q('[data-a="svg"]').addEventListener("click", () => void saveProfile(sp, "svg"));
     host.appendChild(el);
   }
   updateSectionReadouts();
@@ -3857,13 +3903,18 @@ function renderSections() {
 }
 
 /** The plane's cut curves as a 2D drawing file. */
-function saveProfile(sp: SectionPlane, kind: "dxf" | "svg") {
+async function saveProfile(sp: SectionPlane, kind: "dxf" | "dwg" | "svg") {
   if (sp.result === null) section.updateProfiles();
   const d = sp.enabled ? profileDrawing(viewer, sp) : null;
   if (!d) { toast(t("This plane does not cut the model"), true); return; }
   const title = `${state.fileName} · ${sp.label} @ ${sp.offset.toFixed(3)} mm`;
   const name = `${baseName()}-section-${sp.label.toLowerCase()}`;
-  if (kind === "dxf") download(new Blob([toDxf(d, title)], { type: "image/vnd.dxf" }), `${name}.dxf`);
+  if (kind === "dwg") {
+    try {
+      const { entitiesDwg } = await import("./drawing/dwg");
+      download(new Blob([entitiesDwg(d.entities, d.min, d.max) as BlobPart], { type: "application/acad" }), `${name}.dwg`);
+    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return; }
+  } else if (kind === "dxf") download(new Blob([toDxf(d, title)], { type: "image/vnd.dxf" }), `${name}.dxf`);
   else download(new Blob([toSvg(d, title)], { type: "image/svg+xml" }), `${name}.svg`);
   toast(t("Saved {n} curves", { n: d.entities.length }));
 }
@@ -4304,6 +4355,31 @@ function fileMenuLive(): LiveKind {
   if (k && k !== "drawing") return k;
   return modeller.active ? "part" : asm.active ? "asm" : viewer.parts.length ? "model" : null;
 }
+/** What macros reach of the app (FR-SC-010, FR-SC-064). */
+const macroHost: import("./script/ui").MacroHost = {
+  doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
+  blocked: () => (drawing.open ? "Close the drawing first: macros change parts and assemblies" : asm.active ? asm.macroBlocked() : modeller.macroBlocked()),
+  asmDoc: () => (asm.active ? asm.doc ?? null : null),
+  applyAsm: (d, isNew) => asm.applyMacro(d, isNew),
+  apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
+  makeDrawing: async req => {
+    // The part or assembly the run left on screen (FR-SC-086): a new drawing of it, as File ▸ New drawing.
+    if (req.of === "asm" ? !asm.active : !modeller.active) throw new Error(req.of === "asm" ? "The assembly is not on screen" : "The part is not on screen");
+    drawing.modelKey = req.of === "asm" ? `asm:${asm.doc?.id}` : `part:${modeller.store?.doc.id}`;
+    const props: import("./drawing/types").DrawingProps = {};
+    for (const k of ["title", "number", "material", "author"] as const) if (req[k]) props[k] = req[k];
+    return drawing.fromMacro({ size: req.size, format: req.format, projection: req.projection, views: req.views, name: req.name, props, exports: req.exports });
+  },
+  version: __APP_VERSION__,
+  kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
+  selection: () => modeller.macroSelection(),
+};
+bindPluginBar({
+  blocked: () => macroHost.blocked(),
+  run: (plugin, cmd) => void import("./script/pluginUi").then(m => m.runPluginCommand(macroHost, plugin, cmd)),
+  manage: () => void import("./script/pluginUi").then(m => m.openPlugins()),
+  plugins: () => syncCmTabs(),
+});
 const fileMenu = new FileMenu({
   live: fileMenuLive,
   docCount: () => docs?.tabs.length ?? 0,
@@ -4432,13 +4508,8 @@ const fileMenu = new FileMenu({
   },
   vault: btn => vaultMenu.toggle(btn),
   settings: () => openSettings(),
-  macros: () => void import("./script/ui").then(m => m.openMacros({
-    doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
-    blocked: () => (drawing.open ? "Close the drawing first: macros change parts" : asm.active ? "Open a part: macros change parts, not assemblies" : modeller.macroBlocked()),
-    apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
-    version: __APP_VERSION__,
-    kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
-  })),
+  macros: () => void import("./script/ui").then(m => m.openMacros(macroHost)),
+  plugins: () => void import("./script/pluginUi").then(m => m.openPlugins()),
   properties() {
     if (drawing.open) drawing.sheetProperties();
     else if (fileMenuLive() === "part") modeller.editProps();
@@ -4455,7 +4526,13 @@ $("#file-btn").addEventListener("click", e => fileMenu.toggle(e.currentTarget as
 
 // ---------- keyboard ----------
 window.addEventListener("keydown", e => {
-  if (drawing.open) return;
+  // F1 in the Macros or Plugins window opens their page (other dialogs keep their keys).
+  if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey && (e.target as HTMLElement).closest?.("#mac-dlg, #plg-dlg")) { e.preventDefault(); help.open(); return; }
+  if (drawing.open) {
+    // F1 opens Help over a drawing too, at the page for the tool in use.
+    if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("dialog")) { e.preventDefault(); help.open(); }
+    return;
+  }
   const t = e.target as HTMLElement;
   if (t.matches("input, select, textarea")) return;
   // Keyboard users: let Enter / Space press the focused control, and keep keys inside dialogs and sheets.
@@ -4522,5 +4599,5 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
   tunnelBench: async (o?: unknown) => (await import("./flow/bench")).tunnelBench(o as never), tubeBench: async (o?: unknown) => (await import("./flow/bench")).tubeBench(o as never), simBench: async (o?: unknown) => (await import("./sim/bench")).simBench(o as never) } });

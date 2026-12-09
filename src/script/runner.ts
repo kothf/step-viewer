@@ -6,14 +6,19 @@ import type { RunResult } from "./run";
 import type { PartDoc } from "../model/types";
 import type { ModelKernel } from "../model/kernelClient";
 import { buildInfo } from "./buildInfo";
-import { check } from "./api";
+import { check, checkAsm } from "./api";
+import type { AsmDoc } from "../asm/types";
 
 export const DEFAULT_LIMIT_S = 60;
 
 export interface RunOptions {
   code: string;
-  doc: PartDoc | null;
+  doc: PartDoc | AsmDoc | null;
   version: string;
+  /** Picked faces and edges for `mc.selection()`. */
+  selection?: import("./api").Selection;
+  /** Plugin command parameters for `mc.params`. */
+  params?: Record<string, number | string | boolean>;
   /** Seconds before the run is stopped. */
   limit?: number;
   log(kind: "log" | "warn" | "error", text: string): void;
@@ -65,11 +70,11 @@ export function runInSandbox(o: RunOptions): Running {
       finally { resume(); }
     } else if (m.type === "done") {
       const r = m.result;
-      if (r?.ok && r.doc) { try { check(r.doc); } catch (e) { finish({ ok: false, error: (e as Error).message, line: null }); return; } }
+      if (r?.ok && (r.doc || r.asm)) { try { if (r.doc) check(r.doc); if (r.asm) checkAsm(r.asm); } catch (e) { finish({ ok: false, error: (e as Error).message, line: null }); return; } }
       finish(r ?? { ok: false, error: "The macro ended without a result", line: null });
     }
   };
   w.onerror = e => { e.preventDefault(); finish({ ok: false, error: e.message || "The macro stopped", line: null }); };
-  send({ type: "run", code: o.code, doc: o.doc, version: o.version });
+  send({ type: "run", code: o.code, doc: o.doc, version: o.version, selection: o.selection, params: o.params });
   return { done, stop: () => finish({ ok: false, error: "Stopped", line: null, stopped: "user" }) };
 }

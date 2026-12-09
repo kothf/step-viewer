@@ -95,7 +95,7 @@ import { showSheetProps } from "../sheetmetal/propsUi";
 import { bindSmPanel, smCheck, smDraft, smPanel, SM_BASES, SM_ICONS, SM_TOOLS, SM_TREE_ICONS } from "../sheetmetal/ui";
 import { isSheet, isSheetBase, type SmBaseFeature, type SmHemFeature, type SmFlangeFeature, type SmFormFeature, type SmUnfoldFeature, type SmReliefFeature, type SmGussetFeature, type SmConvertFeature, type SmInsertFeature, type SmTabSlotFeature } from "../sheetmetal/types";
 import { apply as smApply, applyDir as smApplyDir, bendOfFace, flatPatternDoc, type SheetState, reliefCorners, crossBreakLines, flatBendLines, flatFormLines, flatPointOn, panelOfFace, placedState, unfoldBendLines } from "../sheetmetal/sheet";
-import { flatDxf } from "../sheetmetal/flat";
+import { flatDrawing, flatDxf } from "../sheetmetal/flat";
 import { modelItems, type ModelItem } from "../drawing/items";
 import { ModifyBox } from "../modifyBox";
 import { checkSketch, SKETCH_USES, type CheckResult, type SketchUse } from "../sketch/check";
@@ -104,6 +104,7 @@ import { gestureSlot, loadGestures, GESTURE_SHOW, type GestureMode } from "../ge
 import { isLongPress } from "../longPress";
 import { gestureGuide } from "../gestureUi";
 import { onViewItems, viewItemShown } from "../viewItems";
+import { loadMacros } from "../script/macros";
 import { autosaveDelay, getPref, loadPrefs, newPartMaterial, onPrefs, qualityFactor, stepFor, type Prefs } from "../prefs";
 
 /** A drag handle in the view: an arrow, or the revolve angle grip (`ang`: centre on the axis, unit axis, radius vector at 0°). */
@@ -112,6 +113,8 @@ type DragArrow = { obj: THREE.Group; pick: THREE.Mesh; base: THREE.Vector3; dir:
 export interface ModelHost {
   /** Opens Settings at a page (FR-UI-080). */
   openSettings?(page: "general" | "units" | "view" | "mouse" | "modelling" | "sketch"): void;
+  /** Runs a saved macro from its quick bar button (FR-SC-065). */
+  runMacro?(id: string): void;
   viewer: Viewer;
   /** A part was saved to a file (File ▸ recent documents). */
   saved?(name: string, bytes: Uint8Array): void;
@@ -264,7 +267,7 @@ function applyHoleSize(f: HoleFeature) {
 
 const DEFAULT_COLOR: V3 = [0.72, 0.75, 0.8];
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
-const ICONS: Record<string, string> = { sketch3d: "⟁", curve: "〰", sweepsurf: "⤼", helix: "∿", sweep: "⤳", loft: "⏢", rib: "⊿", split: "⊘", import: "⇩", combine: "⊕", indent: "⊔", intersect: "⧇", untrimsurf: "⬚", bsplit: "◨", delbody: "⊖", movebody: "⇲", moveface: "⇧", dome: "◓", wrap: "◍", delface: "⌫", planesurf: "▢", extsurf: "⊓", offsurf: "⫽", knit: "⧉", thicken: "▤", replaceface: "⇄", revsurf: "◠", loftsurf: "⏥", trimsurf: "✂", fillsurf: "◈", extendsurf: "⇱", scale: "⤢", flex: "⌒", thread: "≋", hole: "◎", sketch: "✎", extrude: "▰", cut: "▱", revolve: "↻", fillet: "◜", chamfer: "◺", plane: "▭", axis: "⟋", point: "✳", csys: "⊹", shell: "◫", draft: "◿", mirror: "⧎", lpattern: "⋯", cpattern: "✲", spattern: "⁘", part: "◆", material: "▦", heal: "✚", member: "⌗", trimext: "⇥", endcap: "▮", gusset: "◣", weldbead: "◢", ...SM_TREE_ICONS };
+const ICONS: Record<string, string> = { route: "⌇", sketch3d: "⟁", curve: "〰", sweepsurf: "⤼", helix: "∿", sweep: "⤳", loft: "⏢", rib: "⊿", split: "⊘", import: "⇩", combine: "⊕", indent: "⊔", intersect: "⧇", untrimsurf: "⬚", bsplit: "◨", delbody: "⊖", movebody: "⇲", moveface: "⇧", dome: "◓", wrap: "◍", delface: "⌫", planesurf: "▢", extsurf: "⊓", offsurf: "⫽", knit: "⧉", thicken: "▤", replaceface: "⇄", revsurf: "◠", loftsurf: "⏥", trimsurf: "✂", fillsurf: "◈", extendsurf: "⇱", scale: "⤢", flex: "⌒", thread: "≋", hole: "◎", sketch: "✎", extrude: "▰", cut: "▱", revolve: "↻", fillet: "◜", chamfer: "◺", plane: "▭", axis: "⟋", point: "✳", csys: "⊹", shell: "◫", draft: "◿", mirror: "⧎", lpattern: "⋯", cpattern: "✲", spattern: "⁘", part: "◆", material: "▦", heal: "✚", member: "⌗", trimext: "⇥", endcap: "▮", gusset: "◣", weldbead: "◢", ...SM_TREE_ICONS };
 const BASES = [...SM_BASES, "Revolve cut", "Sketch", "Extrude", "Cut", "Revolve", "Fillet", "Chamfer", "Plane", "Axis", "Point", "Coordinate system", "Shell", "Draft", "Mirror", "LPattern", "CirPattern", "Hole", "Thread", "Cut-Sweep", "Cut-Loft", "Helix", "Sweep", "Loft", "Rib", "Split Line", "Combine", "Split", "Body-Delete/Keep", "Body-Move/Copy", "Imported", "Scale", "DeleteFace", "MoveFace", "Surface-Plane", "Surface-Extrude", "Surface-Offset", "Surface-Knit", "Thicken", "ReplaceFace", "Surface-Revolve", "Surface-Loft", "Surface-Trim", "Structural Member", "Trim/Extend", "End cap", "Gusset", "Fillet Bead", "SketchPattern", "TablePattern", "CurvePattern"];
 
 const d3v = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -683,6 +686,8 @@ export class ModelController {
     host.viewer.scene.add(this.decor);
     // Hide/Show item types from the heads-up bar (gap list M4): redraw the planes, axes, sketches… at once.
     onViewItems(() => { if (this.store) this.drawDecor(); });
+    // Pinned macros show on the quick bar (FR-SC-065): the Macros window says when the list changes.
+    window.addEventListener("mc-macros", () => this.renderQuick());
     // Shown sketches and curves count in Zoom to fit and the view's clip range, so a big frame sketch
     // with no body yet fits the view and does not vanish when panned (weldments exam #1).
     host.viewer.extraBounds = () => {
@@ -772,6 +777,20 @@ export class ModelController {
   /** Why a macro cannot change the open part now (FR-SC-044), or null. */
   macroBlocked(): string | null {
     return this.store && this.mode.kind !== "none" ? "Close the open command or sketch first" : null;
+  }
+
+  /** Faces and edges picked in the view, by name, for `mc.selection()` (FR-SC-064). */
+  macroSelection(): { faces: string[]; edges: [string, string][] } {
+    const names = this.last?.faceNames ?? [];
+    if (!this.store || this.mode.kind !== "none") return { faces: [], edges: [] };
+    const f = this.pickedFace(), se = this.host.selectedEdge?.() ?? null;
+    const faces = [...new Set([...(f != null ? [f] : []), ...(this.multi?.faces ?? [])])].map(i => names[i]).filter((n): n is string => !!n);
+    const edges: [string, string][] = [];
+    for (const ed of [...(se ? [se] : []), ...(this.multi?.edges ?? [])]) {
+      const r = this.refOfEdge(ed);
+      if (r && !edges.some(e => e[0] === r.faces[0] && e[1] === r.faces[1])) edges.push([r.faces[0], r.faces[1]]);
+    }
+    return { faces: [...new Set(faces)], edges };
   }
 
   /** Puts a macro's working copy in place as one undo step (FR-SC-044), or opens it as a new part. */
@@ -1921,6 +1940,7 @@ export class ModelController {
     if (!f) return;
     if (this.isFrozen(id)) { this.frozenToast(); return; }
     if (f.type === "sketch") { void this.editSketch(id); return; }
+    if (f.type === "route") { toast(t("A route's size and bends are set in its assembly: right-click the route there and choose Edit route. To move its corners, edit the Path1 sketch here.")); return; }
     this.exitMode(false);
     const draft = structuredClone(f);
     if (draft.type === "sketch3d") this.sk3 = { id: draft.id, tool: null, plane: "XY", anchor: null, spline: null, sel: [] };
@@ -2678,7 +2698,7 @@ export class ModelController {
     this.setBusy(1);
     let rec: { faces: FaceRef[]; holes: RecognizedHole[]; cuts?: Feature[] };
     try { rec = await this.kernel.recognizeHoles(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const cuts = rec.cuts ?? [], n = rec.holes.length + cuts.filter(f => f.type === "hole" || f.type === "extrude").length;
     if (!n) { toast(t("No holes were found to recognise.")); return; }
@@ -2705,7 +2725,7 @@ export class ModelController {
     this.setBusy(1);
     let feats: Feature[];
     try { feats = await this.kernel.recognizeBlends(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const made = feats.filter(f => f.type === "fillet" || f.type === "chamfer");
     if (!made.length) { toast(t("No fillets or chamfers were found to recognise.")); return; }
@@ -2732,7 +2752,7 @@ export class ModelController {
     this.setBusy(1);
     let feats: Feature[];
     try { feats = await this.kernel.recognizeExtrudes(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const rev = feats.some(f => f.type === "revolve");
     const n = feats.filter(f => f.type === "extrude" || f.type === "revolve").length;
@@ -2760,7 +2780,7 @@ export class ModelController {
     this.setBusy(1);
     let feats: Feature[];
     try { feats = await this.kernel.recognizeFeatures(this.doc); }
-    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: (err as Error).message }), true); return; }
+    catch (err) { toast(t("Feature recognition failed: {msg}", { msg: t(String((err as Error)?.message ?? err)) }), true); return; }
     finally { this.setBusy(-1); }
     const n = feats.filter(f => f.type !== "sketch" && f.type !== "delface" && f.type !== "delbody" && f.type !== "plane" && f.type !== "axis").length;
     if (!n) { toast(t("No features were found to recognise.")); return; }
@@ -3085,7 +3105,7 @@ export class ModelController {
       const bytes = await this.kernel.step(this.doc.name, this.doc.color ?? DEFAULT_COLOR);
       downloadBlob(new Blob([bytes as BlobPart], { type: "model/step" }), `${this.doc.name}.step`);
       toast(t("Saved as STEP"), "success");
-    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
+    } catch (err) { toast(t("Export failed: {err}", { err: t(String((err as Error)?.message ?? err)) }), true); }
   }
 
   /** Unsaved parts from an earlier session (FR-STO-003): offered on the start screen. */
@@ -3957,9 +3977,18 @@ export class ModelController {
   }
 
   /** The flat pattern with its bend lines as DXF (R12, mm). */
-  private async exportFlatDxf() {
+  private async exportFlatDxf(kind: "dxf" | "dwg" = "dxf") {
     const st = await this.flatSheet();
     if (!st) { toast(t("Make a base flange first."), true); return; }
+    if (kind === "dwg") {
+      try {
+        const { entitiesDwg } = await import("../drawing/dwg");
+        const d = flatDrawing(st);
+        downloadBlob(new Blob([entitiesDwg(d.entities, d.min, d.max) as BlobPart], { type: "application/acad" }), `${this.doc.name}-flat.dwg`);
+        toast(t("Flat pattern saved as DWG."));
+      } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
+      return;
+    }
     downloadBlob(new Blob([flatDxf(st, this.doc.name)], { type: "image/vnd.dxf" }), `${this.doc.name}-flat.dxf`);
     toast(t("Flat pattern saved as DXF."));
   }
@@ -7074,6 +7103,8 @@ export class ModelController {
 
   /** Quick commands at the right of the tab strip (a CAD app keeps them in the menu bar): filter, undo, save. */
   private renderQuick() {
+    // the Macros tab's plugin commands go on and off with the mode, as the quick bar's macro buttons do
+    queueMicrotask(() => window.dispatchEvent(new Event("mc-quick")));
     const q = $("#mc-quick");
     if (!this.store) { q.hidden = true; q.innerHTML = ""; return; }
     q.hidden = false;
@@ -7089,10 +7120,12 @@ export class ModelController {
       + `<span class="mc-fly">${btn("undo", t("Undo"), inCmd ? t("Undo in this command (Ctrl+Z)") : this.undoTip(), false, !canUndo, whyNot(false))}${sk ? "" : `<button class="mc-caret" data-fly="undo" aria-haspopup="menu" title="${esc(t("Undo list"))}" aria-label="${esc(t("Undo list"))}"${busy || !(this.store.canUndo || this.store.canRedo) ? " disabled" : ""}>▾</button>`}</span>`
       + btn("redo", t("Redo"), inCmd ? t("Redo in this command (Ctrl+Y)") : this.undoTip(true), false, !canRedo, whyNot(true))
       + (sk && m.kind === "sketch" ? this.quickSnapButton(m.editor) + this.sketchToggles(m.editor) : "")
-      + (sk ? "" : `<div class="mc-sep"></div><span class="mc-fly">${btn("save", t("Save"), t("Save the part as .mcadprt (Ctrl+S)"))}<button class="mc-caret" data-fly="save" aria-haspopup="menu" title="${esc(t("More save options"))}" aria-label="${esc(t("More save options"))}">▾</button></span>` + btn("step", t("STEP"), t("Export the body as STEP")));
+      + (sk ? "" : `<div class="mc-sep"></div><span class="mc-fly">${btn("save", t("Save"), t("Save the part as .mcadprt (Ctrl+S)"))}<button class="mc-caret" data-fly="save" aria-haspopup="menu" title="${esc(t("More save options"))}" aria-label="${esc(t("More save options"))}">▾</button></span>` + btn("step", t("STEP"), t("Export the body as STEP")))
+      + (sk ? "" : this.macroButtons(busy));
     q.querySelectorAll<HTMLButtonElement>("[data-c]").forEach(b => b.addEventListener("click", () => this.command(b.dataset.c!)));
     q.querySelector<HTMLElement>('[data-fly="undo"]')?.addEventListener("click", e => this.historyMenu(e.currentTarget as HTMLElement));
     q.querySelectorAll<HTMLButtonElement>("[data-qt]").forEach(b => b.addEventListener("click", () => this.sketchToggle(b.dataset.qt as "grid" | "gridsnap" | "autorels" | "adddims" | "shade" | "showdims")));
+    q.querySelectorAll<HTMLButtonElement>("[data-macro]").forEach(b => b.addEventListener("click", () => this.host.runMacro?.(b.dataset.macro!)));
     q.querySelector<HTMLElement>("[data-qset]")?.addEventListener("click", () => this.host.openSettings?.("sketch"));
     q.querySelector<HTMLElement>('[data-fly="qsnap"]')?.addEventListener("click", e => {
       const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -7103,6 +7136,14 @@ export class ModelController {
       this.showMenu([[t("Save as…"), () => void this.save(true)], [t("Snapshots…"), () => void this.showSnapshots()]], r.left - 40, r.bottom + 4,
         () => $("#mc-quick").querySelector<HTMLElement>('[data-fly="save"]')?.focus());
     });
+  }
+
+  /** Buttons of the macros pinned to the quick bar (FR-SC-065). */
+  private macroButtons(busy: boolean): string {
+    const pinned = loadMacros().filter(m => m.pinned);
+    if (!pinned.length) return "";
+    const why = t("Finish or cancel the command first.");
+    return `<div class="mc-sep"></div>` + pinned.map(m => `<button class="mc-b mc-macro" data-macro="${esc(m.id)}" title="${esc(t("Run macro {name}", { name: m.name }))}"${busy ? ` disabled data-why="${esc(why)}"` : ""}><span class="mc-i" aria-hidden="true">▶</span><span class="mc-l" translate="no">${esc(m.name)}</span></button>`).join("");
   }
 
   /** The quick snap button in the quick access bar while sketching (FR-SK-046); shows the active snap. */
@@ -7812,6 +7853,7 @@ export class ModelController {
       case "smbase": case "smloft": case "smflange": case "smhem": case "smbend": case "smjog": case "smcorner": case "smclosed": case "smrelief": case "smgusset": case "smcross": case "smvent": case "smcut": case "smconvert": case "sminsert": case "smform": case "smunfold": case "smfold": case "smmiter": case "smswept": case "smtabslot": case "smrip": this.startFeature(c); break;
       case "smflat": if (m.kind === "sketch") this.ok(); this.toggleFlat(); break;
       case "smdxf": if (m.kind === "sketch") this.ok(); void this.exportFlatDxf(); break;
+      case "smdwg": if (m.kind === "sketch") this.ok(); void this.exportFlatDxf("dwg"); break;
       case "smprops": if (m.kind === "sketch") this.ok(); void this.sheetProps(); break;
       case "recognize": if (m.kind === "sketch") this.ok(); void this.recognizeHoles(); break;
       case "recblend": if (m.kind === "sketch") this.ok(); void this.recognizeBlends(); break;
@@ -9435,7 +9477,7 @@ export class ModelController {
         }, k === "end" || k === "op" || k === "sketch" || k === "modelled" || k === "axes" || (k === "cut" && f.type === "indent"));
       });
     });
-    if (isSheet(f)) bindSmPanel(pm, f, upd, () => void this.exportFlatDxf(), msg => toast(msg, true), UNITS[units.current].f, this.last?.sheet?.T ?? 1);
+    if (isSheet(f)) bindSmPanel(pm, f, upd, kind => void this.exportFlatDxf(kind), msg => toast(msg, true), UNITS[units.current].f, this.last?.sheet?.T ?? 1);
     pm.querySelectorAll<HTMLInputElement>("input[data-er2]").forEach(inp => {
       const apply = () => {
         if (f.type !== "fillet") return;
@@ -11462,7 +11504,7 @@ function setAxisValue(f: { axis: string; axisRef?: LineRef }, v: string) {
 /** The sweep flyout's commands (FRS 9.9). */
 /** Flyout buttons of the Features tab (FR-UI-011): related commands share one button that shows the last one used. */
 /** Commands Ctrl+K leaves out while a sketch is open (the rest exit the sketch and start on it). */
-const FROM_SKETCH_SKIP = new Set(["sketch", "import", "save", "step", "filter", "undo", "redo", "smflat", "smdxf", "smprops"]);
+const FROM_SKETCH_SKIP = new Set(["sketch", "import", "save", "step", "filter", "undo", "redo", "smflat", "smdxf", "smdwg", "smprops"]);
 
 const CM_FLY: Record<string, string[]> = {
   sweep: ["sweep", "loft", "boundary"],

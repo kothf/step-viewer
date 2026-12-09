@@ -191,7 +191,7 @@ export function readFlowResult(bytes: Uint8Array): NativeFlowResult {
 
 /** Can the desktop app's solver take this problem (no turning walls' spin term or least-squares slopes; steady, or in time with no step fields: `onTick` and the monitor are fine)? */
 export function nativeFits(pb: FlowProblem, set: FlowSettings): boolean {
-  if (pb.wallSpin || set.cutLsq || set.transient?.onStep) return false;
+  if (pb.wallSpin || set.cutLsq || set.transient?.onStep || pb.turbulence?.laminar) return false;
   return pb.bc.every(c => c.kind !== "outlet" || !c.jump || !!(c.jump as { native?: NativeJump }).native);
 }
 

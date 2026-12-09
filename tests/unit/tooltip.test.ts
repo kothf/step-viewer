@@ -17,3 +17,9 @@ test("the description is left out when it only repeats the label", () => {
   assert.deepEqual(tipParts("Undo", "Undo (Ctrl+Z)", "Nothing to undo."), { label: "Undo", key: "Ctrl+Z", text: "", why: "Nothing to undo." });
   assert.equal(tipParts("Fillet", "Round edges", null).text, "Round edges");
 });
+
+test("a description that starts with the label and a colon drops the repeated name", () => {
+  assert.equal(tipParts("Shell", "Shell: hollow the body, leaving picked faces open", null).text, "Hollow the body, leaving picked faces open");
+  assert.equal(tipParts("Undo", "Undo: Add Extrude1 (Ctrl+Z)", null).text, "Add Extrude1");
+  assert.equal(tipParts("Selection filter", "Selection filters: faces", null).text, "Selection filters: faces");
+});

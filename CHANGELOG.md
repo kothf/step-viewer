@@ -5,11 +5,260 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.888.0] - 2026-12-08
+## [1.912.0] - 2026-12-09
 
 ### Added
 
 - Settings ▸ View and selection (was View and performance): Projection (orthographic or perspective), Show tangent edges, Show the view cube, Smooth camera moves, Select with a lasso and Pick distance (5 to 40 px, how close the pointer must come to a point or an edge to snap to it). The view's own switches (P and O keys, Display ▸ Tangent edges, the lasso button) keep the same settings, so Settings always shows what the view does; all of them go into the settings file and the desktop app's config folder.
+
+## [1.911.0] - 2026-12-08
+
+### Changed
+
+- Wind tunnel: the grid is one step finer along the noses of wings and tail surfaces, where the surface curves sharply against its cells. Drag of wing sections comes out closer: NACA 0012 at 48 cells per chord read 45 % and 40 % above a body-fitted reference at 0° and 4°, now 29 % and 13 %; at 24 cells per chord 94 % became 59 %. The simple airplane check reads lift coefficient 0.184 and 0.529 at 0° and 4° (before 0.174 and 0.495) and drag coefficient 0.045 and 0.062 (before 0.048 and 0.075). Round bodies such as a sphere or a fuselage keep their grid. Drag of streamlined bodies is still too high at these grids, and the note in the results stays.
+- Verification manual: rows VM-F38 to VM-F40 (wing sections against OpenFOAM at the app's grids, a wall friction rule that was tried and left out, the airplane again).
+
+## [1.910.0] - 2026-12-08
+
+### Added
+
+- Assemblies: Route ▸ Cable lays a cable or a bundle of cables between two connection points as a smooth curve. Type each cable's name, diameter and count; the panel shows the bundle's diameter (seven cables of 4 mm make 12 mm; a bundle of mixed diameters is an estimate, marked ≈).
+- Clips: with Add clips on, click flat faces in the order the cable passes them. Each click puts a clip sized for the bundle, and the cable goes through its opening; Turn turns a clip a quarter turn. A cable can also pass a clip that is already there. The cable follows its clips and its ends when components move.
+- Smallest bend radius (6 × the diameter, or typed): a tighter bend is marked red in the view and named in the panel, and the cable can still be added.
+- Cable lengths with a service allowance (per cent, or mm per end), a cut list with a row per cable and CSV, and BOM rows for cable by diameter with the total length, and for clips.
+- Help ▸ Assemblies ▸ Pipes, tubes and cables.
+
+Not in this release: branches (a cable route has one start and one end), clips that follow the face they sit on, a cable library, cable colours, and a cable table on drawings. The curve leaves each end along its hole and passes each clip along its opening; it is not adjusted further for the bend radius, so a low clip close to a hole can give a tight bend.
+
+## [1.909.0] - 2026-12-08
+
+### Added
+
+- Assemblies: Route ▸ Pipe or Tube (Assembly tab) lays a pipe or a tube between two connection points. Click the wall of a hole or boss, a round edge or a vertex on each side; the path is drawn at once, with its centreline length, cut length and bends in the panel. ✓ adds the route as a part of the assembly (steel pipe, copper tube).
+- Sizes: steel pipes DN15 to DN100 (EN 10255 medium series), copper tubes 6 × 0.8 to 54 × 2 (EN 1057), or a typed outer diameter and wall. The first hole clicked picks the size that fits it. Pipes get EN 10253-2 type 3D elbows as separate bodies, or are bent; tubes are bent with a typed radius (at least one outer diameter).
+- A route's ends follow the components they start on: move or mate a component and the route is laid again. An end whose hole or edge is gone keeps its place and the route shows ⚠ in the tree.
+- Right-click a route: Edit route… (size, bends, ends), Edit path (its 3D sketch) and Cut list… (straight pieces or the developed length, elbows, bends, CSV). The assembly BOM lists pipe and tube by size with the total length, and elbows by size and angle.
+- Help ▸ Assemblies ▸ Pipes and tubes.
+
+Not in this release: flanges, fittings and tees at route ends, sloped runs, hoses, a clearance check of the route, and route drawings. A route's path runs along X, Y and Z. A drawing's BOM table lists a route as a plain part. Versions before this one cannot build a part that holds a route.
+
+## [1.908.0] - 2026-12-08
+
+### Added
+
+- Help for macros: in the Macros window, typing a dot after `part`, `mc`, a sketch or any other macro value lists what can follow it (Ctrl+Space lists it anywhere), with a line under the editor that shows what the command takes and which value you are typing. Arrow keys move in the list, Enter or Tab puts the command in, Esc closes the list.
+- Nine more examples in the Macros window (16 in all): a bracket with fillets and chamfers, a washer and a V-belt pulley from revolves, a hex nut, slots and an open-profile tab, a standoff on an offset plane, editing an existing part (change a dimension, suppress, roll back, remove), working from the selection, and a shaft from macro values. Each example says in the console what it made.
+- The Macros help page says how to get suggestions while typing, and the How macros work link in the Macros window opens it.
+- The macro API reference (docs/scripting-api.md) lists every command with an example, and Download type declarations in the Macros window saves `mc.d.ts` for completion in other code editors. A test checks that the reference names exactly the commands the app has and that every example in it runs.
+
+### Changed
+
+- Macros: `part.cut(sketch, options)` without a depth or an end cuts through all, as `part.cut(sketch)` does.
+
+## [1.907.0] - 2026-12-08
+
+### Added
+
+- Assemblies: click a distance or angle mate in the tree and its value shows on the model, between the two faces it holds. Double-click the value (or press Enter on it) to change it in the Modify box; the assembly moves when you take the value, in one undo step. A value the other mates cannot reach is refused and nothing moves.
+- A hands-on test of building assemblies (`tests/human/asmbuild.mjs`, 25 checks) for 22 rows of the assembly test list that nothing checked by clicks before: hide, suppress, colour, transparency, material, rename, delete, Ctrl+click selection, repeated and edited mates, patterns, configurations, display states, undo and redo, inserting.
+
+### Fixed
+
+- Two new assemblies made in a row were both named Assembly1; each now takes the next free name.
+- A part file that could not be inserted said only "could not be read"; the message now names the file.
+- Deleting a component with mates did not say its mates go too; the question now does.
+- The Undo tip said "Change Part1<1>" for fixing, hiding, suppressing, colouring, renaming and the like; it now names the change ("Fix Part1<1>", "Rename Part1<1> to Shaft pin").
+- A click on a round edge of a component (the rim of a pin) in the Mate panel picked the cylinder face when it landed on the circle's seam point; a whole circle is now always taken as the edge.
+- A mate that repeated one already holding the component (a second coincident of the same two faces) was added silently. It is now refused with a message that names the component.
+
+## [1.906.0] - 2026-12-08
+
+### Added
+
+- Help: a Macros and plugins group with three pages. Macros covers writing, running, recording and pinning macros; Macro reference lists the whole macro API (start, part, sketch, assembly, drawing) in tables; Plugins covers installing, updating, turning off and making plugins. F1 in the Macros or Plugins window opens its page, and the Macros page has a picture of the window and a Try it button.
+
+### Fixed
+
+- Help: points no longer repeat their bold name right after it ("New drawing: New drawing…", Broken-out section, Dimension, Dual dimensions, Hole table), in English and Russian.
+
+## [1.905.0] - 2026-12-08
+
+### Added
+
+- Drawings: Export ▸ DWG (all sheets) writes every sheet into one DWG file, each as a layout tab named as the sheet (names in any language are kept; a sheet called "Model" becomes "Model (2)", since that name belongs to the model tab). The model tab holds the sheet you are on, so a program that shows only the model still shows a sheet. Dimensions are still lines and text, not dimension objects.
+- Sheet metal: Flat pattern DWG on the Sheet Metal tab, and Export DWG beside Export DXF in the Flat-Pattern panel, save the flat pattern with its outline and bend lines on the same layers as the DXF.
+- Section: the Cut profile row has a DWG button beside DXF and SVG; it saves the cut curves as a 2D DWG drawing in millimetres.
+
+## [1.904.0] - 2026-12-08
+
+### Fixed
+
+- Modelled (helical) thread on a long shaft: a thread running up to the end of the cylinder on a shaft with a shoulder showed "Kernel error" with a number and cut nothing; threads longer than about 65 turns cut a wrong groove or emptied the body. The thread now builds along the whole shaft, from the free end or from the shoulder, and stops at the shoulder. A 100 mm M10 thread takes about 20 s to build.
+- A thread started at an edge with a shoulder beside it now runs along the cylinder, away from the shoulder.
+- Springs and other sweeps along a helix of many turns: a 60-turn spring came out with about half its volume and 150 turns failed; a cut sweep along a 60-turn helix took a fraction of its groove. They are now right, and faster (60 turns in about a second).
+
+### Changed
+
+- A feature the geometry kernel fails on no longer shows a number. It says "The geometry kernel could not build this feature. Change its values or the faces and edges it uses, or suppress it."; a thread that cannot be cut says to try a shorter thread or a cosmetic one. Assembly, export, recognition and drawing messages say what failed in words too. The kernel's own text goes to the browser console.
+
+## [1.903.0] - 2026-12-08
+
+### Added
+
+- Wind tunnel: **Boundary layer** in the Wind section. Fully turbulent (the default, as before) treats the layer as turbulent from the nose on. Free transition lets it start laminar and turn turbulent where the flow makes it, as on a smooth clean surface; it takes the **Air turbulence** of the oncoming air in per cent (0.02 to 10, a wind tunnel 0.05 to 0.3 %, outdoors 0.5 to 2 %) and needs grid level 7.
+- Results with free transition: the laminar share of the surface, also per body, and **On the model ▸ Boundary layer**, which colours the laminar and the turbulent surface.
+- Verification manual: wing sections with free transition against XFOIL (VM-F34, VM-F35), the sphere at Re 100,000 (VM-F36) and the Cessna 172 with free transition (VM-F37).
+
+### Changed
+
+- The drag statement under wind tunnel results now depends on the boundary layer setting and the grid level. Checked on 24 NACA profiles at grid level 7: drag of streamlined shapes reads about twice that of a smooth wing in clean air when fully turbulent and about 1.5 times with free transition; below level 7 it is 2 to 4 times with either setting. The words "Blunt shapes are closer" are gone: round bodies below Re 300,000 read far too low drag, and a free transition result at such a Reynolds number says so.
+- Known limit: free transition does not reach the drag margin set for it (median within 20 %): the rest is pressure drag of the grid around the profile, which only cells that follow the surface would remove. A sharp nose at an angle may be taken as turbulent from the front. Not used in runs in time. Solved in the page, also in the desktop app.
+
+## [1.902.0] - 2026-12-08
+
+### Fixed
+
+- Desktop app: hovering a command button showed two tooltips on top of each other, the app's own and the system's (taken from the button's hint text). The hint is now taken off as soon as the pointer reaches the button and put back when it leaves, so only the app's tooltip shows; the drawing command bar gets the same fix.
+- A tooltip whose description started with the command's own name ("Shell" over "Shell: hollow the body…") no longer says it twice.
+
+## [1.901.0] - 2026-12-08
+
+### Added
+
+- Drawings: Export ▸ DWG (this sheet) writes the sheet as a DWG file (2000 format) with the same lines, arcs, circles, polylines, text, layers, colours and line types as the DXF 2000 export, in millimetres. Text in any language is kept, Russian title blocks included. Limits for now: one sheet per file, dimensions arrive as lines and text, pictures and shaded faces are left out.
+- Vault settings: "On release, also store a DWG of each drawing sheet" (off by default) keeps a DWG beside the PDF when a drawing is released.
+
+## [1.900.0] - 2026-12-08
+
+### Added
+
+- Run a macro on many files: in the Macros window, Run on files… and Run on a folder… run the selected macro on each part and assembly file in turn. A file the macro changes is saved in place (where the browser cannot write it back, the changed copy is downloaded), a file it leaves alone is not written, and the console names every file the macro failed on, with its error and line. Stop leaves the files after the one being run as they were.
+
+## [1.899.0] - 2026-12-08
+
+### Added
+
+- The desktop app for Windows and macOS, beside the Linux one: `MobiusCAD_<version>_x64-setup.exe` (Windows 10 1809 or later and Windows 11, installs for the current user without administrator rights) and `MobiusCAD_<version>_universal.dmg` (macOS 12 or later, one app for Apple silicon and Intel) come with every release. They are the same app as on Linux: files by path with Ctrl+S (⌘S) saving back, the app's own solvers for big structural and thermal factorisations and for flow, no 4 GB limit there, every core for the analyses, and nothing sent anywhere. Requirements and tests: docs/FRS-desktop-win-mac.md.
+- Neither package is signed with a paid certificate, so the first start asks once: on Windows, SmartScreen says "Windows protected your PC" (More info ▸ Run anyway); on macOS, the app is signed only ad hoc, so Gatekeeper refuses it until you choose Open Anyway in System Settings ▸ Privacy & Security (or run `xattr -dr com.apple.quarantine /Applications/MobiusCAD.app`).
+- On macOS the app menu holds About, Settings and Quit, Window has Minimize and Zoom, View ▸ Enter Full Screen is the system one (⌃⌘F; F11 is Show Desktop there), ⌘C/⌘V/⌘X/⌘A work in text fields through the system's own Edit items, files opened from Finder open in the app, and ⌘Q asks about unsaved documents like closing the window.
+- `mobiuscad --self-test <answers.json> [file]` checks an installed app and ends: it is served by itself and cross-origin isolated, finds its cores, WebGL 2 and its own solvers, solves a small structural case and a small flow with its solvers and in the page and compares the numbers bit for bit, opens the file given and times the start. Every release runs it on Linux, Windows and macOS (Intel too, under Rosetta) before attaching the packages.
+- Not there yet on Windows and macOS: the native STEP reader (it is in the Linux package): big STEP files open with the reader inside the page, as in a browser. Files dropped on the window on Windows open, but Save then asks where to save (the drop gives no path).
+
+## [1.898.0] - 2026-12-08
+
+### Added
+
+- Dynamic motion studies (FRS-mechanisms DY2): Contact items. Components in a contact set can no longer pass into each other: they hit, bounce with the set's restitution and rub with its static and kinetic friction. A set takes all components or the ones ticked; mated pairs and pairs of fixed components are left out, and the panel says how many pairs it checks. Material pairs (steel, aluminium, copper, oiled steel, PTFE, rubber) fill typical values; typed values are kept as typed.
+- Limit distance and limit angle mates are stops in a dynamic study: free inside their range, the component stops at the end and bounces with Limit stops bounce (0 = stops dead).
+- Results: the contact force of each set against time (plot and CSV), the touching points drawn on the model at the playhead, and a line with the number of impacts and the deepest overlap.
+
+## [1.897.0] - 2026-12-08
+
+### Changed
+
+- Help: the analysis pages (structural, thermal, flow, wind tunnel, board thermal maps) are rewritten as short points under section headings, with pictures of a stress plot, a mode shape, a heat map, a flow through a tube and a block in the wind tunnel, and a set-up demo. The flow page now covers fans, grilles, air inside a closed case, porous and rotating bodies, heat, flow in time and particles.
+- Help: Try it on an analysis page starts a new study of that kind (structural, natural frequencies, thermal, flow, wind tunnel), the analysis switched first; with no part or assembly open it says to open one.
+
+### Fixed
+
+- Desktop app: links inside the app, such as Help's topic links and See also, opened the system browser at the app's own address instead of the Help topic.
+
+## [1.896.0] - 2026-12-08
+
+### Added
+
+- Friction on Contact connections: a Friction μ field in the Connections row (0.2 for a new contact, with the usual values beside it; 0 = no friction). Where the faces press, friction holds them until the side load passes μ times the pressure, then they slip. The row says how much of the touching area is stuck and how much slips.
+- Contact state plot in the legend: apart, stuck, slipping and not in contact, each in its own colour.
+- When friction cannot hold the parts and nothing else does, the study says so and what to do (add a support, raise the friction or make the connection Bonded).
+- Verification manual: three friction cases against CalculiX (all slipping, partly stuck, mostly stuck), within 1.7 %.
+
+### Fixed
+
+- A part pressed on a part that bends under the side load no longer stops the solve: slip now spreads from the most loaded places step by step.
+
+## [1.895.0] - 2026-12-08
+
+### Added
+
+- Macros for assemblies: with an assembly open, `mc.asm` lists and changes it, and `mc.newAsm(name)` makes a new one. A macro can make parts inside the assembly (`asm.newPart`), insert components at a place and turn, move, fix, suppress and remove them, add coincident, parallel, perpendicular, tangent, concentric, distance, angle and lock mates between faces (`comp.ref(face)`), make linear and circular component patterns, and read the bill of materials. The whole run is one undo step; the mates are solved when the assembly rebuilds.
+- A new example in the Macros window, Pin joint assembly: a plate with three holes, a pin mated into the first and a row of three pins.
+- Macros make drawings: `mc.drawing()` opens a new drawing of the part or assembly the macro left on screen, with the front, top and side views lined up on the sheet, and `exportPdf("name")` / `exportDxf("name")` save it once the views are made. Options set the sheet size (A4 to A0, ANSI A to E), the format (ISO, ANSI, GOST), first or third angle projection, an empty sheet (`views: "none"`) and the title block's title, number, material and author. One drawing per run.
+- A new example in the Macros window, Plate with a drawing: a plate with four holes, its drawing on A3, saved as PDF and DXF.
+
+### Changed
+
+- A macro that stops or fails now says whether the part or the assembly is unchanged.
+
+### Fixed
+
+- A vault name typed on the Vault tab just as the tab was shown is no longer wiped, so New vault no longer asks for a name that was typed.
+
+## [1.894.0] - 2026-12-08
+
+### Added
+
+- Dynamic motion studies (FRS-mechanisms DY1): a motion study's Type can now be Dynamics. Components then move by their masses, gravity, springs, dampers, forces and torques, with motors driving as before, and Calculate simulates the whole study. Springs take two clicks on the model (stiffness, damping, free length, preload), a force one click (size, direction, turning with the component or not) and a torque one component; they are drawn on the model. Masses come from the parts' materials and can be typed per component; a component without either is named before the run starts.
+- The results of a dynamic study: motor torque and power, spring and load forces, spring lengths, mate reaction forces and moments, and kinetic, potential, spring and total energy, plotted against time and saved as CSV. A line says how closely the mates were kept and how much the total energy drifted.
+- Changing anything the run depends on marks the results as old until Calculate is pressed again; Stop simulation keeps what was calculated so far.
+
+## [1.893.0] - 2026-12-08
+
+### Added
+
+- Help: the eight drawing pages show pictures and a demo: the drawing window with its tabs, view palette and tree, a section view made in three clicks, dimensions on the views, a tolerance frame, and an assembly drawing with balloons and a bill of materials. Their Try it buttons start the drawing command itself (Standard 3 views, Section, Detail, Dimension, Model items, Note, Tolerance, Hole callout, Centre marks, Auto balloon, BOM). Over a model, or on an empty sheet, the button says what to do first.
+- Help: F1 in a drawing opens the page for the tool in use (views, dimensions, notes and symbols, hole callouts and centre marks, or assembly drawings).
+- Help: a new Materials page (the library, your own materials and libraries, a material per body or component, the material of new parts) with a picture of the material picker; it opens Settings ▸ Materials or the Mass page.
+- Help: the vault pages are rewritten with steps and pictures (a part saved to a vault, the vault explorer); Try it opens the Vault menu.
+- Drawings: a Help button (?) in the drawing window's top bar.
+
+### Fixed
+
+- Help pages that read as one long paragraph (Weldments, Structural analysis, Motion, Sketches and 60 more items) are split into headed sections and short points, in English and Russian.
+- Drawings: F1 did nothing while a drawing was open. It now opens Help.
+
+## [1.892.0] - 2026-12-08
+
+### Added
+
+- Plugins: a `.mcadplugin` file holds one or more macro commands to share. Open it (File ▸ Open, a drop on the window, or File ▸ Plugins… ▸ Install plugin…) and a window shows its name, author, release and commands and says that it runs in the macro sandbox; nothing is installed until you choose Install plugin. Its commands then sit on the new Macros tab of the command bar, each with its own button, and each run is one undo step.
+- Plugin commands can ask values (numbers, lengths, angles, a choice or a tick box) in a small window with ✓ and ✕ before they run. A value outside its limits is refused under its field; the values you used last are offered next time. Scripts read them as `mc.params`.
+- File ▸ Plugins…: turn a plugin off or on, remove it (with Undo in the window) or install another. A newer release of a plugin replaces the older one; an older release asks first.
+- Export as plugin… in the Macros window saves a macro as a one-command plugin file to give to others.
+
+## [1.891.0] - 2026-12-08
+
+### Added
+
+- Static studies of assemblies: a new connection type **Contact** in the Study tab's Connections table. The two components press on each other but do not stick: where the loads pull them apart they open, and a gap up to the gap tolerance closes before they press. After a solve the row says how much of the face touches, with the largest opening and the highest pressure. Checked against CalculiX: a pressed stack within 0.3 %, a 0.05 mm gap within 0.1 %, a bar lifting off a plate within 7 % at the bar's end and 0.3 % on the plate's reaction (verification manual VM-S30 to VM-S33). No friction yet; a modal study takes such a pair as sliding, and a temperature load cannot be used with contact.
+
+## [1.890.0] - 2026-12-08
+
+### Added
+
+- Cam follower mate (FRS-mechanisms MM2): pick the cam (a cylinder, or the side of an extruded outline of lines, arcs and splines) and a follower: a vertex or the tip of a knife edge, a roller's axis, or a flat face. The follower stays on the cam's outline as the cam turns, so a slot or guide gives its lift. A flat follower can sit on the other side with Follower on the other side. When the follower cannot reach the cam within its thickness, the Mate panel says so.
+- Profile centre mate: puts the centre of one outline on the centre of another (circles, rectangles and regular polygons, as faces or circular edges), with an offset along the face normal, Flip offset and Lock rotation, which lines up their edges.
+- Motion studies plot a cam follower's distance from the cam axis.
+
+## [1.889.0] - 2026-12-08
+
+### Added
+
+- Help: the assembly pages show pictures and a short demo (the assembly window, a concentric mate made in three clicks, an exploded view, a motion study, the Toolbox and its fans), and their Try it buttons start the assembly command itself: Insert component, Mate, Explode, Interference, Motion study and Toolbox. Over a part, or in an assembly with too few components, the button says what to do first.
+- Help: the Toolbox page now describes the fans (20 to 200 mm axial fans and 51 mm blowers with published ratings) and how a fan on a hole becomes the fan of a flow study.
+
+### Fixed
+
+- Help: from the second time the window was opened, every click in it counted twice. Try it could open a panel and close it again at once (the Toolbox stayed shut), and a group of topics in the tree could not be opened by a click.
+- Help in Russian: on several modelling pages some points were shown under the wrong topic (the sheet metal and weldments points sat under other pages) and two points had no Russian text.
+
+## [1.888.0] - 2026-12-08
+
+### Added
+
+- Record a macro: Record… in the Macros window, then work on the part as usual. The status bar says "Recording macro" and has Stop recording. Stop saves what you changed as a new macro "Recording n" and opens it: new features come back whole (so their faces keep their names), changed values as edits, suppressed and deleted features, variables and the roll back position as their own lines. Run it on another part, or on a new one when none is open. A recording with nothing done saves nothing and says so; part settings a macro cannot set yet (material, appearances) are named as not recorded.
+- Macros on the quick bar: tick "On the quick bar" in the Macros window and the macro gets a button there. It runs without the window; a message says what it did, what it returned or logged, and an error has Show, which opens the macro.
+- `mc.selection()` gives the faces and edges picked in the view (by click, Ctrl+click or a box) when the macro starts, so a macro can work on what you picked.
+- Macro API: `part.add` keeps a feature's id and name when they are free (else new ones, and later lines follow) and takes `{ before }`; `part.edit` deletes a value given as null; `part.removeVar`.
 
 ## [1.887.0] - 2026-12-08
 
@@ -6175,7 +6424,31 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.888.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.912.0...HEAD
+[1.912.0]: https://github.com/kothf/step-viewer/compare/v1.911.0...v1.912.0
+[1.911.0]: https://github.com/kothf/step-viewer/compare/v1.910.0...v1.911.0
+[1.910.0]: https://github.com/kothf/step-viewer/compare/v1.909.0...v1.910.0
+[1.909.0]: https://github.com/kothf/step-viewer/compare/v1.908.0...v1.909.0
+[1.908.0]: https://github.com/kothf/step-viewer/compare/v1.907.0...v1.908.0
+[1.907.0]: https://github.com/kothf/step-viewer/compare/v1.906.0...v1.907.0
+[1.906.0]: https://github.com/kothf/step-viewer/compare/v1.905.0...v1.906.0
+[1.905.0]: https://github.com/kothf/step-viewer/compare/v1.904.0...v1.905.0
+[1.904.0]: https://github.com/kothf/step-viewer/compare/v1.903.0...v1.904.0
+[1.903.0]: https://github.com/kothf/step-viewer/compare/v1.902.0...v1.903.0
+[1.902.0]: https://github.com/kothf/step-viewer/compare/v1.901.0...v1.902.0
+[1.901.0]: https://github.com/kothf/step-viewer/compare/v1.900.0...v1.901.0
+[1.900.0]: https://github.com/kothf/step-viewer/compare/v1.899.0...v1.900.0
+[1.899.0]: https://github.com/kothf/step-viewer/compare/v1.898.0...v1.899.0
+[1.898.0]: https://github.com/kothf/step-viewer/compare/v1.897.0...v1.898.0
+[1.897.0]: https://github.com/kothf/step-viewer/compare/v1.896.0...v1.897.0
+[1.896.0]: https://github.com/kothf/step-viewer/compare/v1.895.0...v1.896.0
+[1.895.0]: https://github.com/kothf/step-viewer/compare/v1.894.0...v1.895.0
+[1.894.0]: https://github.com/kothf/step-viewer/compare/v1.893.0...v1.894.0
+[1.893.0]: https://github.com/kothf/step-viewer/compare/v1.892.0...v1.893.0
+[1.892.0]: https://github.com/kothf/step-viewer/compare/v1.891.0...v1.892.0
+[1.891.0]: https://github.com/kothf/step-viewer/compare/v1.890.0...v1.891.0
+[1.890.0]: https://github.com/kothf/step-viewer/compare/v1.889.0...v1.890.0
+[1.889.0]: https://github.com/kothf/step-viewer/compare/v1.888.0...v1.889.0
 [1.888.0]: https://github.com/kothf/step-viewer/compare/v1.887.0...v1.888.0
 [1.887.0]: https://github.com/kothf/step-viewer/compare/v1.886.0...v1.887.0
 [1.886.0]: https://github.com/kothf/step-viewer/compare/v1.885.0...v1.886.0

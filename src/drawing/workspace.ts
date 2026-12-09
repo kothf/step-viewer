@@ -59,6 +59,8 @@ export interface DrawingHost {
   intoVault?(name: string, bytes: Uint8Array, source: DrawingDoc["source"]): Promise<VaultTie | null>;
   /** The File menu under the drawing's File button. */
   fileMenu?(btn: HTMLElement): void;
+  /** Opens Help at the page for what the drawing window is doing (F1). */
+  help?(): void;
   occtBase: string;
   /** The model open now (a part, or the STEP of the open file), or null. */
   currentModel(): Promise<DrawingModel | null>;
@@ -354,6 +356,29 @@ export class DrawingWorkspace {
   get current(): { id: string; name: string; source: DrawingDoc["source"] } | null { return this.store ? { id: this.doc.id, name: this.title, source: this.doc.source } : null; }
   private get doc() { return this.store!.doc; }
   private get sheet() { return this.doc.sheets[Math.min(this.sheetIdx, this.doc.sheets.length - 1)]; }
+  /** What the drawing window is doing now, for F1 in Help: the mode's kind ("none" when idle), or null with no drawing. */
+  get toolKind(): string | null { return this.store ? this.mode.kind : null; }
+  /** Why a Help "Try it" drawing command can't run now, or null (`helpCommand`). */
+  helpCommandWhy(k: string): string | null {
+    if (!this.store) return t("Start a drawing first: File ▸ New drawing");
+    if (k === "std3") return null;
+    if (!this.sheet.views.length) return t("Place a view on the sheet first");
+    if ((k === "bom" || k === "auto") && this.doc.source?.kind !== "asm") return t("Make a drawing of an assembly first");
+    return null;
+  }
+  /** Starts a drawing command from Help, on its command bar tab: std3, section, detail, dim, or an annotation tool's `data-an`. */
+  helpCommand(k: string) {
+    if (this.helpCommandWhy(k)) return;
+    this.cancelMode(); this.closeMenus();
+    const b = this.el.querySelector<HTMLElement>(`.drw-cmds [data-a="${k}"], .drw-cmds [data-an="${k}"]`);
+    const pane = b?.closest<HTMLElement>("[data-cpane]")?.dataset.cpane;
+    if (pane) this.showCmdTab(pane, true);
+    if (k === "std3") this.standard3();
+    else if (k === "section") this.startKind("section", "h");
+    else if (k === "detail") this.startKind("detail");
+    else if (k === "dim") this.startAnnot("dim");
+    else b?.click();
+  }
 
   // ---------- opening ----------
 
@@ -361,18 +386,34 @@ export class DrawingWorkspace {
    * A new drawing of the model open now: an empty sheet beside the view palette, as in other CAD apps; views are
    * dragged from the palette, or placed with Standard 3 views.
    */
-  async newFromModel() {
+  /**
+   * A new drawing of the model on screen (File ▸ New drawing). `o` (macros, FR-SC-086) sets the sheet, the title block
+   * fields and the name. False when there is no model or it did not load.
+   */
+  async newFromModel(o: { sheet?: Partial<Sheet>; props?: DrawingProps; name?: string } = {}): Promise<boolean> {
     const m = await this.host.currentModel();
-    if (!m) { toast(t("Open a part, an assembly or a STEP, IGES or BREP model first."), true); return; }
+    if (!m) { toast(t("Open a part, an assembly or a STEP, IGES or BREP model first."), true); return false; }
     const today = new Date().toISOString().slice(0, 10);
     const doc: DrawingDoc = {
-      schema: 1, kind: "drawing", id: uid("dr_"), name: m.name.replace(/\.[^.]+$/, ""),
-      sheets: [newSheet(1)], props: { date: today },
+      schema: 1, kind: "drawing", id: uid("dr_"), name: o.name ?? m.name.replace(/\.[^.]+$/, ""),
+      sheets: [newSheet(1, o.sheet)], props: { date: today, ...o.props },
       source: m.part ? { kind: "part", doc: m.part, name: m.name } : m.asm ? { kind: "asm", doc: m.asm.doc, flat: m.asm.flat, name: m.name } : { kind: "file", name: m.file!.name },
     };
     this.info = m.info;
     this.load(doc, m.file?.bytes, "");
-    await this.loadModel();
+    return !!(await this.loadModel());
+  }
+
+  /**
+   * A drawing a macro asked for (FR-SC-086): a new drawing of the model on screen with that sheet, the standard three
+   * views unless `views` is "none", then each export once the views are made. Returns the files saved.
+   */
+  async fromMacro(req: { size: Sheet["size"]; format: Sheet["format"]; projection: Sheet["projection"]; views: "standard" | "none"; name?: string; props: DrawingProps; exports: { kind: "pdf" | "dxf"; name?: string }[] }): Promise<string[]> {
+    if (!(await this.newFromModel({ sheet: { size: req.size, format: req.format, projection: req.projection }, props: req.props, name: req.name }))) throw new Error("The drawing's model could not be loaded");
+    if (req.views === "standard") this.standard3(true);
+    const saved: string[] = [];
+    for (const x of req.exports) { const n = await this.exportAs(x.kind === "pdf" ? "pdf" : "dxf2000", x.name); if (!n) throw new Error(x.kind === "pdf" ? "The PDF export failed" : "The DXF export failed"); saved.push(n); }
+    return saved;
   }
 
   /** Sets the drawing kernel up ahead of the first drawing (main.ts calls it once a model is shown). */
@@ -592,16 +633,19 @@ export class DrawingWorkspace {
           <button class="icon" data-a="fit" aria-label="${esc(t("Fit the sheet (F)"))}" title="${esc(t("Fit the sheet (F)"))}">${ICON.fit}</button>
           <span class="drw-sep"></span>
           <button class="btn small" data-a="save" title="${esc(t("Save the drawing (Ctrl+S)"))}">${ICON.save}<span>${esc(t("Save"))}</span></button>
-          <div class="drw-dd"><button class="btn small" data-a="export" aria-haspopup="menu" aria-expanded="false" title="${esc(t("PDF, SVG, DXF, PNG or print"))}">${ICON.exp}<span>${esc(t("Export"))}</span> ▾</button>
+          <div class="drw-dd"><button class="btn small" data-a="export" aria-haspopup="menu" aria-expanded="false" title="${esc(t("PDF, SVG, DXF, DWG, PNG or print"))}">${ICON.exp}<span>${esc(t("Export"))}</span> ▾</button>
             <div class="drw-menu right" role="menu" hidden>
               <button role="menuitem" data-x="pdf">${esc(t("PDF (all sheets)"))}</button>
               <button role="menuitem" data-x="pdf1">${esc(t("PDF (this sheet)"))}</button>
               <button role="menuitem" data-x="svg">${esc(t("SVG (this sheet)"))}</button>
               <button role="menuitem" data-x="dxf">${esc(t("DXF (this sheet)"))}</button>
               <button role="menuitem" data-x="dxf2000">${esc(t("DXF 2000 (this sheet)"))}</button>
+              <button role="menuitem" data-x="dwg">${esc(t("DWG (this sheet)"))}</button>
+              <button role="menuitem" data-x="dwgall">${esc(t("DWG (all sheets)"))}</button>
               <button role="menuitem" data-x="png">${esc(t("PNG 300 dpi (this sheet)"))}</button>
               <button role="menuitem" data-x="print">${esc(t("Print… (Ctrl+P)"))}</button>
             </div></div>
+          ${this.host.help ? `<button class="icon" data-a="help" aria-haspopup="dialog" aria-label="${esc(t("Help: features, measuring and shortcuts (F1)"))}" title="${esc(t("Help: features, measuring and shortcuts (F1)"))}">?</button>` : ""}
         </div>
       </div>
       <div class="drw-cmds" role="toolbar" aria-label="${esc(t("Drawing commands"))}">
@@ -3794,6 +3838,7 @@ export class DrawingWorkspace {
     switch (a) {
       case "back": void this.backToModel(); break;
       case "file": this.cancelMode(); this.closeMenus(); this.host.fileMenu?.(b); break;
+      case "help": this.closeMenus(); this.host.help?.(); break;
       case "std3": this.cancelMode(); this.standard3(); break;
       case "model": case "export": case "section": case "dims": case "tables": case "detail": {
         const menu = b.nextElementSibling as HTMLElement, open = menu.hidden;
@@ -4191,22 +4236,30 @@ export class DrawingWorkspace {
     return composeSheet(sh, this.fields(sh), this.kernel.cache, this.facts?.box ?? null, (s, p) => t(s, p), this.ctx(sh));
   }
 
-  async exportAs(kind: "pdf" | "pdf1" | "svg" | "dxf" | "dxf2000" | "png" | "print") {
-    if (!this.store) return;
-    const sheets = kind === "pdf" || kind === "print" ? this.doc.sheets : [this.sheet];
+  /** Saves the drawing (`file` = the file name, else from the drawing and sheet); returns the name saved, or "" when it failed. */
+  async exportAs(kind: "pdf" | "pdf1" | "svg" | "dxf" | "dxf2000" | "dwg" | "dwgall" | "png" | "print", file?: string): Promise<string> {
+    if (!this.store) return "";
+    const sheets = kind === "pdf" || kind === "print" || kind === "dwgall" ? this.doc.sheets : [this.sheet];
     try {
       if (this.loading) toast(t("Waiting for the views…"));
       await this.allProjected(sheets);
-    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return; }
+    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return ""; }
     const base = this.doc.name || "drawing";
     const out = sheets.map(sh => { const [W, H] = sheetSize(sh); return { prims: this.composed(sh).prims, W, H }; });
     const one = `${base}-${this.sheet.name}`;
     let name = "";
-    const save = (b: Blob, n: string) => { name = n; this.host.download(b, n); };
+    const save = (b: Blob, n: string) => { name = file ?? n; this.host.download(b, name); };
     try {
       if (kind === "svg") save(new Blob([sheetSvg(out[0].prims, out[0].W, out[0].H)], { type: "image/svg+xml" }), `${one}.svg`);
       else if (kind === "dxf2000") save(new Blob([sheetDxf2000(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${one}.dxf`);
-      else if (kind === "dxf") save(new Blob([sheetDxf(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${one}.dxf`);
+      else if (kind === "dwg") {
+        const { sheetDwg } = await import("./dwg");
+        save(new Blob([sheetDwg(out[0].prims, out[0].W, out[0].H)], { type: "application/acad" }), `${one}.dwg`);
+      } else if (kind === "dwgall") {
+        const { sheetsDwg } = await import("./dwg");
+        const all = out.map((o, i) => ({ ...o, name: sheetName(sheets[i]) }));
+        save(new Blob([sheetsDwg(all, Math.max(0, sheets.indexOf(this.sheet))) as BlobPart], { type: "application/acad" }), `${base}.dwg`);
+      } else if (kind === "dxf") save(new Blob([sheetDxf(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${one}.dxf`);
       else if (kind === "png") {
         const font = await (await fetch(fontUrl)).arrayBuffer();
         const r = await sheetPng(out[0].prims, out[0].W, out[0].H, font, 300);
@@ -4215,9 +4268,10 @@ export class DrawingWorkspace {
       } else if (kind === "pdf" || kind === "pdf1") {
         const font = await (await fetch(fontUrl)).arrayBuffer();
         save(await sheetsPdf(out, font, this.fields().title), kind === "pdf1" ? `${one}.pdf` : `${base}.pdf`);
-      } else { printSheets(out, base); return; }
+      } else { printSheets(out, base); return "print"; }
       toast(t("Saved {name}", { name }), "success");
-    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
+      return name;
+    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return ""; }
   }
 
   /** For tests: the composed primitives of the current sheet. */
@@ -4264,10 +4318,10 @@ function viewFailed(err: unknown) {
 
 /** A drawing worker error for a toast: a bare OCCT exception number becomes a sentence. */
 function kernelError(err: unknown): string {
-  const m = err instanceof Error ? err.message : String(err), n = /^OpenCASCADE error (\d+)$/.exec(m);
+  const m = err instanceof Error ? err.message : String(err), n = /^OpenCASCADE(?: error \d+$|: )/.exec(m);
   if (m === NO_FAST_LINES) return t("the model is too big for an exact view and its quick projection came back empty. Try another view direction, or show fewer components in this view.");
   if (OUT_OF_MEMORY.test(m)) return t("not enough memory for this view. Close other tabs, or draw the big assembly with fewer views per sheet.");
-  return n ? t("the geometry kernel failed (error {n}). The model may be too big for the browser's memory: close other tabs or draw fewer views.", { n: n[1] }) : m;
+  return n ? t("the geometry kernel failed on it. The model may be too big for the browser's memory: close other tabs or draw fewer views.") : m;
 }
 
 const STYLE_NAMES: Record<DisplayStyle, string> = { hlv: "Hidden lines visible", hlr: "Hidden lines removed", wire: "Wireframe", shaded: "Shaded", shadedEdges: "Shaded with edges" };

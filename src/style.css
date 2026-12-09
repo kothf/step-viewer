@@ -468,6 +468,9 @@ details > :last-child { margin-bottom: 12px; }
 .st-thermal .st-link { background: none; border: 0; padding: 0 2px; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .st-thermal .st-x { background: none; border: 0; padding: 0 4px; color: var(--muted); font: inherit; cursor: pointer; line-height: 1; }
 .st-thermal .st-x:hover { color: var(--text); }
+.st-macro .st-rec { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); margin-right: 6px; vertical-align: middle; animation: st-rec 1.2s ease-in-out infinite; }
+@keyframes st-rec { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .st-macro .st-rec { animation: none; } }
 #app.model .st-thermal:not(.st-update), #app.asm .st-thermal:not(.st-update), #app.gerber .st-thermal:not(.st-update) { display: none; }
 .st-units { border: 1px solid transparent; background: none; color: var(--text); font: inherit; padding: 1px 6px; border-radius: 4px; cursor: pointer; min-height: 20px; }
 .st-units:hover, .st-units[aria-expanded="true"] { border-color: var(--line); background: var(--panel-2); }
@@ -726,6 +729,7 @@ dialog table.keys td:first-child { font-family: inherit; font-size: inherit; whi
 .mc-rec .icon { width: 24px; height: 22px; }
 .mc-bar { position: absolute; left: 10px; top: 10px; right: 132px; z-index: 4; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; pointer-events: none; }
 .mc-tools { pointer-events: auto; display: flex; flex-wrap: wrap; align-items: stretch; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 3px; max-width: 100%; }
+.plg-off { align-self: center; padding: 0 8px; font-size: var(--fs-caption); }
 .mc-g { display: flex; flex-wrap: wrap; gap: 2px; }
 .mc-sep { width: 1px; background: var(--line); margin: 3px 2px; }
 .mc-fly { display: flex; align-items: stretch; }
@@ -1408,6 +1412,19 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 /* Motion trace paths (FR-FT-122): their rows have an empty lane; the panel plots the selected one. */
 .motion .mo-tlane { position: relative; height: 26px; border-bottom: 1px solid var(--line); background: repeating-linear-gradient(90deg, transparent 0 6px, color-mix(in srgb, var(--line) 50%, transparent) 6px 7px); }
 .motion .mo-tlane.off { opacity: 0.55; }
+/* Dynamic studies (FRS-mechanisms DY1). */
+.motion .mo-dyn .mo-dyn-state { flex: 1 1 14em; min-width: 10em; color: var(--muted); }
+.motion .mo-dyn .mo-dyn-state.bad, .motion .mo-warn { color: var(--warn-text); }
+.motion .mo-dlane { background: none; }
+.motion .mo-dyn-mass { width: 100%; }
+.motion .mo-dyn-mass table { border-collapse: collapse; margin-top: 4px; }
+.motion .mo-dyn-mass td, .motion .mo-dyn-mass th { padding: 2px 8px 2px 0; text-align: left; font-weight: normal; }
+.motion .mo-dyn-mass th { color: var(--muted); }
+.motion .mo-dyn-mass input.mo-n { width: 6em; }
+.motion .mo-f input.mo-n[data-dyn=g] { width: 5.5em; }
+.motion .mo-f input.mo-n[data-di=free] { width: 6.5em; }
+.motion .mo-dyn-plot { width: 100%; }
+.motion [aria-invalid=true] { border-color: var(--warn-text); }
 .motion .mo-cspan { position: absolute; bottom: 0; height: 4px; min-width: 2px; background: var(--danger); pointer-events: none; }
 .motion .mo-clashes { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; width: 100%; }
 .motion .mo-clash { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
@@ -2179,3 +2196,20 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .v-wf select { min-width: 112px; }
 .v-wf [data-t] input[name="name"] { min-width: 150px; }
 .v-wf [data-t] input[name="fields"] { min-width: 110px; }
+.sim-ckey { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+.sim-ckey li { display: flex; align-items: center; gap: 5px; }
+.sim-ckey i { width: 10px; height: 10px; border-radius: 2px; border: 1px solid var(--line); display: inline-block; }
+dl.pm-kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 8px; font-size: 13px; }
+dl.pm-kv dt { color: var(--muted); }
+dl.pm-kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+/* cable routes (RT2): cable rows and the clips the cable passes */
+.rte-cables, .rte-clips { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.rte-cable { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px 6px; align-items: center; }
+.rte-cable > input[data-c=name] { grid-column: 1 / -1; }
+.rte-cable input { min-width: 0; width: 100%; }
+.rte-cable .pm-in { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.rte-clips { counter-reset: clip; }
+.rte-clips li { counter-increment: clip; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.rte-clips li > span:first-child::before { content: counter(clip) ". "; color: var(--muted); }
+.rte-clips li.bad > span:first-child { color: var(--danger, #e03131); }
+.rte-clips .row { margin: 0; flex: none; gap: 4px; }

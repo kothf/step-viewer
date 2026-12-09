@@ -26,7 +26,7 @@ held to, its reference, the settings used, the result, the margin and how to run
 | Analysis | What is checked | Typical agreement | Weakest point |
 | --- | --- | --- | --- |
 | Structural, parts | 3 engine parts against CalculiX; beams, plates, Lamé, thermal stress in closed form | displacement within 1.8 %, peak stress within 1.5 % | stress at sharp inside corners grows with every pass (true singularity) |
-| Structural, assemblies | bonded lap, post, pin, heated lap against CalculiX; bolts, welds, connectors in closed form | within 1.4 % (static and modes) | contact is linear: parts cannot separate or slide with friction |
+| Structural, assemblies | bonded lap, post, pin, heated lap against CalculiX; bolts, welds, connectors in closed form | within 1.4 % (static and modes); contact and friction within 1 % | a thin part bearing on a small area reads up to 10 % soft |
 | Modal | cantilever, free plate benchmark, assemblies against CalculiX | frequencies within 1.4 % | — |
 | Thermal, steady | fins, cylinders, slabs in closed form; heatsink and boards against CalculiX | 0.01 to 0.1 % in closed form; hottest body within 4 % (3 passes), 3 % (6 passes) | thin boards at default passes run a few per cent cool |
 | Thermal, transient | lumped bodies, Fourier slabs | within 2 % of the rise | — |
@@ -73,6 +73,15 @@ held to, its reference, the settings used, the result, the margin and how to run
 | VM-S27 | Heated lap joint (bimetal bending) | same | +0.73 % | +0.38 % / −0.90 % | pass | same |
 | VM-S28 | Lap, post, pin: first six modes | 3 passes | frequencies within 1.4 % | | pass | same |
 | VM-S29 | Printed beam (gyroid 15 %) and plate (grid 30 %), skin/core model | 6 passes, 600 cells | +0.69 % / −0.34 % | skin +6.1 % at a singular corner / +0.66 % | pass (beam peak: limit) | same, 1.801.0 |
+| VM-S30 | Contact: two steel blocks stacked, the upper pressed by 10 kN | CalculiX, penalty contact | top −0.24 % (−0.0011438 vs −0.0011465 mm); whole face closed | | pass (1 %) | CI `sim-contact.test.ts`, `contactcheck.bench.ts`, 1.883.0 |
+| VM-S31 | Contact: the same stack pulled apart, upper block held by springs | force through the contact = 0 | < 1 N of 1 kN; opening reported | | pass | CI `sim-contact.test.ts` |
+| VM-S32 | Contact: 0.05 mm gap, upper block pushed down 0.1 mm | CalculiX | reaction −0.07 % (431,981 vs 432,271 N); no force at 0.03 mm | | pass (1 %) | same |
+| VM-S33 | Lift-off: aluminium bar held at one end, lying on a steel plate, end pushed down by 2 kN | CalculiX | end 7 % softer (−0.00375 vs −0.00351 mm); plate reaction −0.3 %, clamp reaction 33 vs 40 N | | pass (reactions 2 %, end 10 %) | `contactcheck.bench.ts`, 3 passes |
+| VM-S34 | Friction, full slip: the stack pressed by 10 kN, μ 0.2, upper block pushed 0.02 mm sideways | CalculiX, `*FRICTION` | side reaction 1999.9 vs 1999.7 N (= μN), cross reaction 22.9 vs 22.9 N | | pass (1 %) | `contactcheck.bench.ts shear-slip`, 3 passes |
+| VM-S35 | Friction, partial slip: the same, pushed 0.0005 mm | CalculiX | side reaction 1518 vs 1511 N (+0.5 %), cross 486 vs 478 N (+1.7 %); 40 % of the face stuck | | pass (2 %) | `contactcheck.bench.ts shear-stick`, 3 passes |
+| VM-S36 | Friction, mostly slipping: pushed 0.0015 mm | CalculiX | side reaction 1980.1 vs 1979.9 N, cross 277.5 vs 277.4 N | | pass (1 %) | `contactcheck.bench.ts shear-mid`, 3 passes |
+| VM-S37 | Side load below μN sticks, above it slips, μ 0 = frictionless | bonded stack; μN; frictionless answer | same as bonded; contact carries μN; same as μ 0 | | pass | CI `sim-friction.test.ts` |
+| VM-S38 | Upper block pressed and pushed while the lower block is held at one end only (it bends under the shear) | settles, no error | slip spreads from the most loaded places; 60 % of the face slips at 0.1 μN | | pass | CI `sim-friction.test.ts` |
 
 Reactions balance the applied loads to 1e-7 % in every CalculiX case.
 
@@ -132,6 +141,8 @@ Hottest body, difference of its rise above ambient. Default = 3 passes.
 | VM-F18 | Closed cube Ra 1.1e4; conduction only | benchmark (Fusegi); Nu 1 | 10 % / 3 % | Nu 2.11 vs 2.18 at level 4 | CI `flow-enclosure.test.ts` |
 | VM-F19 | Fan on its curve, vent loss, heated channel balance | closed forms | 1 % | pass | CI `flow-run.test.ts` |
 
+| VM-F20 | Flat plate with transition (method M-B, bench only until V5), Tu 0.1 to 6.4 %, 24 + 1 and 48 + 2 cells per length | Blasius; Abu-Ghannam & Shaw and Mayle onset correlations (not measured T3A/T3B data); turbulent correlation from a virtual origin | laminar 10 %, onset in the correlations' band ± 25 %, turbulent 10 % | laminar within 2.5 % (5.9 % at Tu 6.4 % fine), onset pass at every Tu; turbulent 3.5 % at 48 + 2, 10 to 11 % at 24 + 1 (wall treatment, same without transition) | `flowplate.bench.ts`, FRS-verification §9.4 |
+
 ### Wind tunnel on streamlined shapes
 
 | ID | Case | Reference | Result | Verdict | Run |
@@ -140,6 +151,13 @@ Hottest body, difference of its rise above ambient. Default = 3 passes.
 | VM-F31 | NACA 2412 at 4° | same | lift within 6 %, drag 10 to 35 % high | regression guard | CI `flow-naca.test.ts` |
 | VM-F32 | Cessna 172, half model, level 6 + wall 2 | published linear model (CL0 0.31, CLα 4.6 to 5.1 /rad, CD0 0.031 with gear and struts) | CL 0.214 / 0.582 / 0.944 at 0 / 4 / 8°, CLα 5.2; CD 0.043 / 0.056 / 0.097 | CLα pass; CL0 limit (model's own ideal 0.20 to 0.22); CD limit | `flowplane.bench.ts`, `tests/human/airplane.mjs`, 1.862.0 |
 | VM-F33 | NACA 0012 wing (AR 3) in the app at level 3, 20 m/s | finite-wing theory | lift slope 0.049 /° vs 0.059 (−16 %); drag several times high | limit (level 3) | `tests/human/big-aero.mjs`, 1.876.0 |
+| VM-F34 | Same NACA set at 0 and 4° (47 points), free transition, air turbulence 0.07 %, 96 cells per chord + 2 wall levels | XFOIL free transition, Ncrit 9 | drag median +50 %, worst +149 % (fully turbulent against the same reference: median +113 %, worst +228 %); transition point within 0.1 chord on 52 of 94 sides (median miss 0.09); lift mean \|ΔCl\| 0.051 | drag **limit** (target was median 20 %, worst 40 %); transition point **limit** | `flownaca.bench.ts` `NACA_TU=0.07`, 1.903.0; table in [flow-naca.md](flow-naca.md) |
+| VM-F35 | NACA 2412 at 4°, free transition | same | Cd 0.0092 against 0.0152 fully turbulent; 67 % of the surface laminar; upper side turns at 0.34 chord | regression guard | CI `flow-naca.test.ts` |
+| VM-F36 | Sphere, Re 1e5, level 2, free transition | Cd 0.47 measured | 0.057 (fully turbulent 0.085) | **limit**: bluff bodies below the drag crisis are not predicted; results warn | `flowtunnel.bench.ts` `TUN_TU`, 1.903.0 |
+| VM-F37 | Cessna 172, half model, level 6 + wall 1, free transition, air turbulence 0.1 % | fully turbulent run of the same grid | CL 0.181 / 0.470, CD 0.0472 / 0.0714 at 0 / 4° (fully turbulent 0.174 / 0.495, 0.048 / 0.075): no real change at this grid | reported; free transition needs grid level 7 | `flowplane.bench.ts` `PL_TU`, 1.903.0 |
+| VM-F38 | NACA 0012, 2412, 4415, 0018 at 0 and 4°, Re 1e6, fully turbulent, 48 cells per chord + 1 wall level (the app's default treatment), with one more level of cells along noses, where the surface curves sharply against its cells (from 1.911.0) | OpenFOAM v1912 k-ω SST on a body-fitted grid, y⁺ 0.2: NACA 0012 Cd 0.01074 at 0° (pressure 0.00208, friction 0.00866), 0.01225 at 4° | NACA 0012: **+29 % at 0°, +13 % at 4°** (before: +45 %, +40 %); pressure drag 0.0059 → 0.0039, friction 0.0100 (+16 %). At 24 cells per chord +59 % / +56 % (before +94 %). At 96 cells + 2 wall levels unchanged (+22 % on NACA 2412 at 4°). NACA 2412 Cd 0.0139 / 0.0151, NACA 4415 0.0145 / 0.0178, NACA 0018 0.0154 / 0.0189 (no OpenFOAM run for these) | **limit**: drag of streamlined bodies stays 15 to 60 % high at app grids; results say so | `bench/flownaca.bench.ts` (`NACA_CELLS`, `NACA_WALL`, `NACA_CURVE`), `bench/flowlayer-openfoam.sh` |
+| VM-F39 | Wall friction also read from the wall cell's turbulence (Launder & Spalding), tried and left off | flat plate Re 5e6 against the turbulent correlation; channel turned 27° through the grid; NACA 0012 as VM-F38 | resolved layers get better (turned channel +6.4 % → −5.6 %, NACA 0012 at 48 cells +9 % / −9 %), but where the layer is thinner than the wall cell the friction reads far too low: plate at 12 / 24 / 48 / 96 cells per length −27 / −7 / +5 / +5 % (without it −5 / +3 / +7 / +5 %), Cessna friction drag 0.0105 → 0.0070 | **not used** in the app (an option for benches): the gain on wings was two errors cancelling | `bench/flowplate.bench.ts` (`PL_KWALL`), `bench/flowtilt.bench.ts` (`TILT_KWALL`), CI `flow-tilt.test.ts` |
+| VM-F40 | Cessna 172, half model, level 6 + wall 1, fully turbulent, with the finer nose cells (wing and tail noses only: the fuselage, its tail cone and small rounded spots keep their cells) | VM-F32 references; the same grid before | CL 0.184 / 0.529, CD 0.045 / 0.062 at 0 / 4°, both settle in under 400 iterations; lift slope 4.94 per radian (reference 4.6 to 5.1) (before: CL 0.174 / 0.495, CD 0.048 / 0.075) | limit as VM-F32 | `bench/flowplane.bench.ts` |
 
 ## Coupled and end to end
 
@@ -165,8 +183,11 @@ Hottest body, difference of its rise above ambient. Default = 3 passes.
   measured).
 - **Turbulent first wall cells in the buffer layer** (y⁺ 5 to 30): friction up to 8 % high. The y⁺ plot and the
   results note show where.
-- **Contact** is linear: bonded, sliding (normal only), adhesive or none. Parts cannot separate, and there is no
-  friction. Assemblies that would open under load read stiffer than they are. Work under way (V2, V3).
+- **Contact**: separating contact is in static studies of assemblies since 1.891.0 and Coulomb friction since
+  1.896.0: parts press on each other, open where pulled apart and slip past μ times the pressure. Stick and slip are
+  decided per pair of cells, so the border between a stuck and a slipping zone is as coarse as the cells. A modal
+  study takes such a pair as sliding, and a temperature load cannot be used with contact. Where a bar bends away from a support the opening edge is
+  found per cell, so a thin part bearing on a small area reads up to 10 % soft at the default passes.
 - **Stress at sharp inside corners** grows with every pass; it is a true singularity. The app marks such peaks and
   bases the safety factor on the highest real peak.
 - **Thin boards at the default 3 passes** run up to 4 % cool on the hottest part; 6 passes bring it within 3 %.

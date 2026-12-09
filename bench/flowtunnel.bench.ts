@@ -15,7 +15,7 @@ if (process.argv[1]?.includes("flowtunnel")) {
   const side = env("TUN_SIDE", TUNNEL_SIZE.side);
   const res = runTunnel({
     tris, lo, hi, wind: { axis: 0, sign: 1 }, up: { axis: 2, sign: 1 }, ground: (process.env.TUN_GROUND ?? "none") as Ground,
-    size: { ...TUNNEL_SIZE, side, above: side, ahead: env("TUN_AHEAD", TUNNEL_SIZE.ahead) }, angle: process.env.TUN_ATTACK || process.env.TUN_SLIP ? { attack: env("TUN_ATTACK", 0), slip: env("TUN_SLIP", 0) } : undefined, symmetry: process.env.TUN_SYM ? { axis: +process.env.TUN_SYM, at: 0 } : undefined, speed, rho, mu, level: env("TUN_LEVEL", 3), iterations: env("TUN_IT", 600), tune: process.env.TUN_TUNE ? JSON.parse(process.env.TUN_TUNE) : undefined, grid: process.env.TUN_GRID ? JSON.parse(process.env.TUN_GRID) : undefined,
+    size: { ...TUNNEL_SIZE, side, above: side, ahead: env("TUN_AHEAD", TUNNEL_SIZE.ahead) }, angle: process.env.TUN_ATTACK || process.env.TUN_SLIP ? { attack: env("TUN_ATTACK", 0), slip: env("TUN_SLIP", 0) } : undefined, symmetry: process.env.TUN_SYM ? { axis: +process.env.TUN_SYM, at: 0 } : undefined, speed, rho, mu, level: env("TUN_LEVEL", 3), iterations: env("TUN_IT", 600), transition: process.env.TUN_TU ? { tu: +process.env.TUN_TU } : undefined, tune: process.env.TUN_TUNE ? JSON.parse(process.env.TUN_TUNE) : undefined, grid: process.env.TUN_GRID ? JSON.parse(process.env.TUN_GRID) : undefined,
   }, p => { if (p.stage === "solve" && (p.iteration < 5 || p.iteration % 25 === 0)) console.log(`${p.iteration} ${p.residual.toExponential(2)} cells ${p.cells}`); },
   k => {
     // TUN_PROFILE "x" (mm): the wind speed over the height at that station, on the middle plane

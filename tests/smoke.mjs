@@ -1484,6 +1484,9 @@ try {
     const [svg] = await Promise.all([page.waitForEvent("download"), page.$eval('#sec-list [data-a="svg"]', el => el.click())]);
     const sv = await readFile(await svg.path(), "utf8");
     check(/<svg[^>]+width="10\.\d+mm"/.test(sv) && (sv.match(/<line /g) || []).length === 4, "section SVG: 4 lines at 1:1 in millimetres");
+    const [sdw] = await Promise.all([page.waitForEvent("download"), page.$eval('#sec-list [data-a="dwg"]', el => el.click())]);
+    const sdb = await readFile(await sdw.path());
+    check(/\.dwg$/.test(sdw.suggestedFilename()) && sdb.subarray(0, 6).toString("latin1") === "AC1015" && sdb.length > 3000, `section DWG: an AC1015 file (${sdw.suggestedFilename()}, ${sdb.length} bytes)`);
     await open("cax-if/as1-oc-214.stp");
     const circ = await page.evaluate(async () => {
       const { section, viewer } = window.__sv;
@@ -3407,6 +3410,8 @@ try {
     // FR-UI-112: command tooltips: label, shortcut key and description; a disabled button says why.
     await mp.click("#cm-t-features");
     await mp.hover('#mc-tools [data-c="fillet"]');
+    // The title goes at once, not when our tooltip shows: WebKitGTK's own title tooltip came up beside it.
+    const ttEarly = await mp.evaluate(() => ({ tip: !!document.querySelector("#cm-tip"), title: document.querySelector('#mc-tools [data-c="fillet"]').getAttribute("title") }));
     await mp.waitForSelector("#cm-tip", { timeout: 3000 }).catch(() => {});
     const ttFillet = await mp.evaluate(() => ({ h: document.querySelector("#cm-tip .cm-tip-h")?.textContent, d: document.querySelector("#cm-tip .cm-tip-d")?.textContent, title: document.querySelector('#mc-tools [data-c="fillet"]').getAttribute("title") }));
     await mp.mouse.move(5, 5);
@@ -3425,8 +3430,8 @@ try {
     await mp.evaluate(() => window.__sv.modeller.ok());
     await idle();
     const ttGone = await mp.evaluate(() => ({ tip: !!document.querySelector("#cm-tip"), title: document.querySelector('#mc-tools [data-c="fillet"]')?.getAttribute("title") }));
-    check(ttFillet.h === "Fillet" && ttFillet.d === "Round edges" && ttFillet.title === null && ttKey === "F5" && ttWhy.dis && ttWhy.w === "Unavailable: Nothing to undo in this command." && !ttGone.tip && ttGone.title === "Round edges",
-      `model 1.351: command tooltips show the label, the description and the shortcut key, and a disabled Undo in a command says why (${JSON.stringify([ttFillet, ttKey, ttWhy, ttGone])})`);
+    check(!ttEarly.tip && ttEarly.title === null && ttFillet.h === "Fillet" && ttFillet.d === "Round edges" && ttFillet.title === null && ttKey === "F5" && ttWhy.dis && ttWhy.w === "Unavailable: Nothing to undo in this command." && !ttGone.tip && ttGone.title === "Round edges",
+      `model 1.351: command tooltips show the label, the description and the shortcut key, and a disabled Undo in a command says why (${JSON.stringify([ttEarly, ttFillet, ttKey, ttWhy, ttGone])})`);
     // FR-UI-116: units in the status bar: inches for the part as one undo step, Ctrl+Z goes back to mm.
     await mp.click("#st-units");
     const unMenu = await mp.evaluate(() => [...document.querySelectorAll("#st-units-menu [data-u]")].map(b => b.dataset.u).join());
@@ -5535,6 +5540,16 @@ try {
     const r = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), shade: window.__sv.modeller.decor.children.filter(o => o.userData.threadShade || o.userData.thread).length }; });
     const removed = v0 - r.v;
     check(help && r.st.ok && removed > 40 && removed < 54 && r.shade === 0, `model 1.38: a modelled M6 thread cuts its helical groove (${help}, ${removed.toFixed(2)} mm³, ${JSON.stringify(r.st)}, ${r.shade})`);
+    // 1.904: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
+    await mp.evaluate(() => { const circle = (id, r, plane) => ({ id, type: "sketch", name: id, plane, rels: [], dims: [], ents: [{ id: id + "c", t: "point", x: 0, y: 0 }, { id: id + "k", t: "circle", c: id + "c", r }] }); window.__sv.model.store.change("Shaft", d => { d.features = [circle("s1", 5, { std: "XY" }), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 40 } }, circle("s2", 7, { face: { name: "f1:end" } }), { id: "f2", type: "extrude", name: "Extrude2", sketch: "s2", op: "boss", end: "blind", depth: { v: 3 } }]; }); });
+    await idle();
+    await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 4 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
+    const sv0 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.evaluate(() => window.__sv.model.store.change("Thread", d => { d.features.push({ id: "t2", type: "thread", name: "Thread1", edge: { faces: ["f1:start", "f1:side:s1k"] }, size: "M10", pitch: 1.5, diameter: { v: 8.376 }, length: { v: 10 }, upToEnd: true, internal: false, modelled: true }); }));
+    await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 5 && document.querySelector("#mc-busy").hidden, null, { timeout: 180000 });
+    const sh = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), text: document.querySelector("#tab-features").textContent }; });
+    const cutOff = sv0 - sh.v;
+    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.904: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
     await ctx.close();
   }
 
@@ -6287,7 +6302,7 @@ try {
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const left = await dp.evaluate(() => {
-      const OK = /^(MöbiusCAD|ISO|ANSI|Y14|PDF|SVG|DXF|PNG|dpi|GOST|Ctrl|Esc|Delete|mcaddrw|mm|kg|F|A\d|B|C|D|E|S|Z|Y|P)$/;
+      const OK = /^(MöbiusCAD|ISO|ANSI|Y14|PDF|SVG|DXF|DWG|PNG|dpi|GOST|Ctrl|Esc|Delete|mcaddrw|mm|kg|F|A\d|B|C|D|E|S|Z|Y|P)$/;
       const skip = e => !e || e.closest('[translate="no"], script, style, [hidden]') || getComputedStyle(e).display === "none";
       const bad = new Set();
       const test = (s, where) => { if (s.split(/[^A-Za-zö0-9]+/).map(w => w.replace(/^\d+/, "")).some(w => /[A-Za-z]{2,}/.test(w) && !OK.test(w))) bad.add(`${where}: ${s.trim().slice(0, 60)}`); };
@@ -6594,6 +6609,18 @@ try {
     const dxf2 = (await readFile(await dl2.path())).toString();
     check(/\nAC1015\n/.test(dxf2) && /\nLWPOLYLINE\n/.test(dxf2) && /\nHATCH\n/.test(dxf2) && /\*Model_Space/.test(dxf2) && !/[^\x00-\x7f]/.test(dxf2),
       `drawing: DXF 2000 export (AC1015, LWPOLYLINE, HATCH layer, ASCII only; ${dxf2.length} bytes)`);
+    // DWG (FRS-mechanisms DW1, FR-DWG-001): a binary AC1015 file, named like the sheet.
+    await dp.click('#drw [data-a="export"]');
+    const [dl3] = await Promise.all([dp.waitForEvent("download"), dp.click('#drw [data-x="dwg"]')]);
+    const dwgB = await readFile(await dl3.path());
+    check(dwgB.subarray(0, 6).toString("latin1") === "AC1015" && dwgB.length > 4000 && /\.dwg$/.test(dl3.suggestedFilename()),
+      `drawing: DWG export (AC1015, ${dwgB.length} bytes, ${dl3.suggestedFilename()})`);
+    // DWG of every sheet (DW2, FR-DWG-012): one file with a layout per sheet, so larger than the one sheet's.
+    await dp.click('#drw [data-a="export"]');
+    const [dl4] = await Promise.all([dp.waitForEvent("download"), dp.click('#drw [data-x="dwgall"]')]);
+    const dwgA = await readFile(await dl4.path());
+    check(dwgA.subarray(0, 6).toString("latin1") === "AC1015" && dwgA.length > dwgB.length && /\.dwg$/.test(dl4.suggestedFilename()) && dl4.suggestedFilename() !== dl3.suggestedFilename(),
+      `drawing: DWG of all sheets (AC1015, ${dwgA.length} bytes, ${dl4.suggestedFilename()})`);
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const ru = await dp.evaluate(() => ({ t: window.__sv.drw.prims().filter(x => x.t === "t").map(x => x.s), tb: document.querySelector('#drw [data-a="section"]').textContent }));
@@ -9016,8 +9043,12 @@ try {
       const on = () => [...document.querySelectorAll("#asm-pm [data-mt]")].filter(b => !b.disabled).map(b => b.dataset.mt);
       a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: line(g0, c0) }); a.renderPanel(); const rackFits = on(); a.setMateType("rack"); const ratio = a.mating.ratio; a.cancelMate();
       a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: cyl(g0, c0) }); a.renderPanel(); const two = on(); a.cancelMate();
-      return { rackFits, ratio, two };
+      // 1.887: Cam follower on the same two cylinders keeps the first as a cam profile (`@c:`), named in the panel.
+      a.startMate(); Object.assign(a.mating, { a: cyl(g1, c1), b: cyl(g0, c0) }); a.renderPanel(); a.setMateType("cam");
+      const cam = { a: a.mating.a?.face ?? "", text: document.querySelector("#asm-pm")?.textContent ?? "", problem: a.mating.problem ?? null }; a.cancelMate();
+      return { rackFits, ratio, two, cam };
     });
+    check(mech.two.includes("cam") && mech.cam.a.startsWith("@c:") && /Cam profile/.test(mech.cam.text) && !/thickness/.test(mech.cam.problem ?? ""), `asm 1.890: Cam follower takes a cylinder as a cam profile; held by a concentric mate it is a conflict, not "off the cam" (${JSON.stringify(mech.cam)})`);
     check(mech.rackFits.includes("rack") && !mech.rackFits.includes("path") && mech.ratio > 0 && ["ujoint", "coupler", "gear"].every(k => mech.two.includes(k)) && !mech.two.includes("rack"), `asm 1.885: mechanical mates offered by reference kinds (${JSON.stringify(mech)})`);
     // Delete the coincident mate from the tree: the pin can slide along the axis again.
     await mp.hover("#asm-tree .ft-mate >> nth=1");
@@ -9836,6 +9867,90 @@ try {
   }
 
   // --- motion study (FR-FT-122): mate keys, motors, explode and camera animation, GIF and WebM ---
+  // DY1 (1.894): a dynamic motion study: a pin on a concentric mate falls under gravity (free fall z = −g t²/2),
+  // the missing mass is named, a typed mass is used, a spring makes series and the energy stays put.
+  if (inShard(3)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    await mp.evaluate(() => window.__sv.model.store.change("Pin", d => {
+      d.features.push({ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [{ id: "o", t: "point", x: 0, y: 0 }, { id: "c", t: "circle", c: "o", r: 3 }] },
+        { id: "x", type: "extrude", name: "Extrude1", sketch: "s", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await mp.waitForTimeout(150);
+    await mp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    const pin = [...await mp.evaluate(async () => [...await window.__sv.modeller.partBytes()])];
+    const shown = n => mp.waitForFunction(k => !window.__sv.asm.building && document.querySelector("#asm-busy").hidden && window.__sv.viewer.parts.length === k, n, { timeout: 120000 });
+    await mp.click("#new-more");
+    await mp.click("#new-asm");
+    await mp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.doc.components.length);
+    for (let k = 0; k < 2; k++) { await mp.evaluate(b => window.__sv.asm.insertComponent(new File([new Uint8Array(b)], "pin.mcadprt")), pin); await shown(k + 1); }
+    await mp.evaluate(() => {
+      const a = window.__sv.asm, k = a.doc.components[0].part, g = [...a.geo.get(k).entries()], c = a.doc.components;
+      const side = g.find(([, x]) => x.k === "axis")[0];
+      a.change(d => { d.components[1].tf = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 40]; d.mates = [{ id: "mc", name: "Concentric1", type: "concentric", a: { comp: c[0].id, face: side }, b: { comp: c[1].id, face: side } }]; });
+    });
+    await shown(2);
+    await mp.click('#asm-tools [data-ac="motion"]');
+    await mp.waitForFunction(() => !document.querySelector("#motion").hidden);
+    await mp.selectOption('#motion select[data-mo="type"]', "dynamics");
+    await mp.fill('#motion input[data-mo="duration"]', "1");
+    await mp.press('#motion input[data-mo="duration"]', "Enter");
+    await mp.click('#motion [data-dyn="calc"]');
+    const noMass = await mp.$eval('#motion [data-dyn="state"]', e => e.textContent);
+    await mp.evaluate(() => { const d = document.querySelector("#motion details.mo-dyn-mass"); if (d) d.open = true; });
+    const cid = await mp.evaluate(() => window.__sv.asm.doc.components[1].id);
+    await mp.fill(`#motion input[data-dyn="mass"][data-c="${cid}"]`, "0.5");
+    await mp.press(`#motion input[data-dyn="mass"][data-c="${cid}"]`, "Enter");
+    const run = () => mp.evaluate(() => window.__sv.motion.dyn.calculate()).then(() => mp.waitForFunction(() => window.__sv.motion.dyn.state().state === "done", null, { timeout: 60000 }));
+    await mp.click('#motion [data-dyn="calc"]');
+    await mp.waitForFunction(() => window.__sv.motion.dyn.state().state === "done", null, { timeout: 60000 });
+    const zAt = tq => mp.evaluate(tq => { window.__sv.motion.seek(tq); const g = window.__sv.viewer.parts[1].group; g.updateMatrixWorld(true); return g.matrixWorld.elements[14]; }, tq);
+    const fall = (await zAt(1)) - (await zAt(0));
+    // A spring from the top of the falling pin to the top of the fixed one: series, accuracy and the drawn spring.
+    await mp.evaluate(() => {
+      const m = window.__sv.motion, c = window.__sv.asm.doc.components;
+      m.edit(s => { s.dyn.items.push({ id: "sp", kind: "spring", name: "Spring 1", a: { comp: c[1].id, p: [0, 0, 20] }, b: { comp: c[0].id, p: [0, 0, 20] }, k: 1, c: 0 }); });
+      m.seek(0);
+    });
+    await run();
+    const spring = await mp.evaluate(() => ({ st: window.__sv.motion.dyn.state(), acc: document.querySelector('#motion [data-dyn="accuracy"]')?.textContent ?? "",
+      opts: [...document.querySelectorAll('#motion select[data-dyn="series"] option')].map(o => o.textContent),
+      lines: window.__sv.viewer.scene.children.some(g => g.isGroup && g.children.some(l => l.isLine)) }));
+    const want = -0.5 * 9806.65;
+    check(/No mass for/.test(noMass) && Math.abs(fall - want) < 0.002 * Math.abs(want) && spring.st.series.includes("load:sp") && spring.st.meta.drift < 0.1
+      && spring.opts.some(o => o === "Spring 1: spring force, N") && /energy drift/.test(spring.acc) && spring.lines,
+      `motion 1.894: dynamic study: no-mass message, free fall z(1 s) = ${want.toFixed(1)} mm, spring series, energy drift, spring drawn (${JSON.stringify({ noMass, fall, spring })})`);
+    // DY2: no mate, no spring; a Contact item added from the bar (e typed 0): pin 2 falls 20 mm onto pin 1 and rests on it,
+    // carrying its weight (0.5 kg × g) as the contact force; the touching points are drawn.
+    await mp.evaluate(() => { window.__sv.asm.change(d => { d.mates = []; }); });
+    await shown(2);
+    await mp.evaluate(() => { const m = window.__sv.motion; m.edit(s => { s.dyn.items = []; }); m.seek(0); m.render(); });
+    await mp.click('#motion [data-dyn="add:contact"]');
+    const pairs = await mp.$eval('#motion [data-dyn="pairs"]', e => e.textContent);
+    await mp.fill('#motion input[data-di="e"]', "0");
+    await mp.press('#motion input[data-di="e"]', "Enter");
+    const bad = await mp.evaluate(() => { const i = document.querySelector('#motion input[data-di="muk"]'); i.value = "5"; i.dispatchEvent(new Event("change", { bubbles: true })); return i.getAttribute("aria-invalid"); });
+    await run();
+    const contact = await mp.evaluate(() => {
+      const m = window.__sv.motion, st = m.dyn.state(), f = m.dyn.values(st.series.find(k => k.startsWith("contact:")) ?? "");
+      m.seek(1); const g = window.__sv.viewer.parts[1].group; g.updateMatrixWorld(true);
+      const touch = window.__sv.viewer.scene.children.some(x => x.isGroup && x.children.some(o => o.userData.dynTouch > 0));
+      const item = m.study.dyn.items[0];
+      return { z: g.matrixWorld.elements[14], f: f[f.length - 1], touch, item: { e: item.e, muk: item.muk, mat: item.mat ?? null }, state: st.state };
+    });
+    check(/: 1\./.test(pairs ?? "") && bad === "true" && contact.item.e === 0 && contact.item.muk === 0.57 && contact.item.mat === null
+      && Math.abs(contact.z + 20) < 0.1 && Math.abs(contact.f / (0.5 * 9.80665) - 1) < 0.02 && contact.touch,
+      `motion DY2: contact item: one pair, friction above static refused, pin lands on pin (moved −20 mm), contact force = weight, touch points drawn (${JSON.stringify({ pairs, bad, contact })})`);
+    await ctx.close();
+  }
   if (inShard(4)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
     const mp = await ctx.newPage();
@@ -13479,8 +13594,14 @@ try {
     await vp.click("#t-vault");
     await vp.waitForSelector("#v-name");
     await vp.fill("#v-name", "Geometry test");
-    await vp.click('#vault-panel [data-a="new-ws"]');
-    await vp.waitForSelector('#vault-panel [data-a="more"]');
+    // The panel may draw again just as the button is clicked (CI): click again until the vault is open.
+    for (let i = 0; ; i++) {
+      await vp.click('#vault-panel [data-a="new-ws"]').catch(() => {});
+      if (await vp.waitForSelector('#vault-panel [data-a="more"]', { timeout: 8000 }).then(() => true, () => false)) break;
+      const said = await vp.evaluate(() => [document.querySelector("#v-name-err")?.textContent, [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | "), document.querySelector("#v-name")?.value ?? null]);
+      (vp.__said ??= []).push(said);
+      if (i === 2) throw new Error(`vault geometry: the new vault did not open (${JSON.stringify(vp.__said)}, errors ${JSON.stringify(errors.slice(-3))})`);
+    }
     // The plate 10 mm thick, then 15 mm: 80 × 50 × 5 mm more material.
     const ids = await vp.evaluate(async ([a, b, asm]) => {
       const p = window.__sv.vault, v = p.vault;
@@ -14573,6 +14694,12 @@ try {
     check(/Flat-Pattern1$/.test(flat.names) && Math.abs(flat.bb[0] - T) < 1e-3 && Math.abs(flat.bb[1] - flatLen) < 1e-3 && Math.abs(flat.v - T * 100 * flatLen) / (T * 100 * flatLen) < 1e-6
       && dl.suggestedFilename().endsWith("-flat.dxf") && /AC1009/.test(dxf) && (dxf.match(/\nLINE\n/g) ?? []).length === 5 && /BEND_UP/.test(dxf),
       `sheet metal: Flatten shows the flat pattern (K-factor bend allowance) and exports it as DXF with the bend line (${JSON.stringify({ flat, flatLen, file: dl.suggestedFilename(), lines: (dxf.match(/\nLINE\n/g) ?? []).length })})`);
+    {
+      const [dw] = await Promise.all([mp.waitForEvent("download"), smMenu("Flat pattern DWG")]);
+      const b = (await import("node:fs")).readFileSync(await dw.path());
+      check(dw.suggestedFilename().endsWith("-flat.dwg") && b.subarray(0, 6).toString("latin1") === "AC1015" && b.length > 3000,
+        `sheet metal: the flat pattern as DWG (${dw.suggestedFilename()}, ${b.length} bytes)`);
+    }
     // Fold back, and the Base Flange panel in Russian.
     await smMenu("Flatten");
     const folded = await mp.evaluate(() => window.__sv.model.last().props?.volume ?? 0);
@@ -20295,6 +20422,21 @@ try {
       && a1.maxU > 0.2 && a1.maxU < 0.6 && asRu.length === 0
       && a2.stale && a2.links.length === 1 && /E-SIM-LOOSE/.test(a3.error ?? "") && /Nothing holds/.test(asSaid) && a4.links.length === 0,
       `sim 1.630: an assembly's study joins two bars across a 0.05 mm gap and lists the connection; not joined, the loose bar is named; translated (${JSON.stringify({ asTab, asPick, asSet, error: a1.error, contacts: a1.contacts, comps: a1.comps, maxU: a1.maxU, asTree, asRu, stale: a2.stale, links: [a2.links, a4.links], loose: a3.error, asSaid })})`);
+    // 1.891: Contact is offered for a pair; picked, the study says what it does (solves in tests/unit/sim-contact.test.ts)
+    {
+      const opts = await mp.$$eval('#sim-tree select[data-k="link"] option', os => os.map(o => o.value));
+      await mp.selectOption('#sim-tree select[data-k="link"]', "contact");
+      await mp.waitForTimeout(400);
+      const k1 = await sim();
+      const note = await mp.evaluate(() => document.querySelector("#sim-tree [data-v=contactnote]")?.textContent ?? "");
+      // 1.895: a new Contact gets μ 0.2 (FR-FC-001), shown in the row
+      const mu = await mp.evaluate(() => document.querySelector('#sim-tree input[data-k="cmu"]')?.value ?? "");
+      await mp.evaluate(() => window.__sv.asm.undo());
+      await mp.waitForTimeout(500);
+      const k2 = await sim();
+      check(opts.includes("contact") && k1.links.length === 1 && k1.links[0].type === "contact" && k1.links[0].mu === 0.2 && mu === "0.2" && k1.stale && /not glued/.test(note) && /friction/.test(note) && k2.links.length === 0,
+        `sim 1.891/1.895: the Connections table offers Contact with friction μ 0.2, and a note on what it does (${JSON.stringify({ opts, links: [k1.links, k2.links], note, mu })})`);
+    }
     // 1.633: a component gets another material for the study (the outer bar in aluminium bends more), or is left out
     const c0 = await sim();
     await mp.click('#sim-tree .sim-complist li[data-comp="c2"] [data-a="compmat"]');
@@ -20857,11 +20999,11 @@ return JSON.stringify({ out, ev, tm });`);
       const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let n = w.nextNode(); n; n = w.nextNode()) {
         if (n.parentElement.closest('[translate="no"], script, style, .mac-out, .mac-gut') || !n.parentElement.getClientRects().length) continue;
-        const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+Enter/g, "");
+        const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+\S+|\bAPI\b|mc\.d\.ts/g, "");
         if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
       }
       for (const el of root.querySelectorAll("[aria-label], [title], option")) {
-        const t = (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent).replace(/Ctrl\+Enter/g, "");
+        const t = (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent).replace(/Ctrl\+\S+|\bAPI\b|mc\.d\.ts/g, "");
         if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
       }
       return out;
@@ -20869,6 +21011,435 @@ return JSON.stringify({ out, ev, tm });`);
     await mp.click("#mac-dlg [data-a=close]");
     await mp.click("#lang-btn");
     check(left.length === 0, `macros SC1: no English left in the Russian Macros window${left.length ? ": " + left.slice(0, 8).join(" | ") : ""}`);
+    await ctx.close();
+  }
+
+  // --- routing 1.9xx (FRS-mechanisms RT1): a tube between two holes in an assembly, its BOM row, a radius that is too small, Russian ---
+  if (inShard(5)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const rp = await ctx.newPage();
+    rp.on("pageerror", e => errors.push(e.message));
+    rp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await rp.goto(`${origin}/index.html?debug`);
+    await rp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await rp.goto(`${origin}/index.html?debug`);
+    await rp.waitForFunction(() => window.__sv);
+    await rp.click("#new-part");
+    await rp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    // a plate 100 × 60 × 20 with a Ø20 hole
+    await rp.evaluate(() => window.__sv.model.store.change("Part", d => {
+      const P = (k, x, y) => ({ id: `p${k}`, t: "point", x, y }), L = (k, a, b) => ({ id: `l${k}`, t: "line", a: `p${a}`, b: `p${b}` });
+      d.features.push({ id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P(1, -50, -30), P(2, 50, -30), P(3, 50, 30), P(4, -50, 30), L(1, 1, 2), L(2, 2, 3), L(3, 3, 4), L(4, 4, 1), P(5, 25, 0), { id: "c1", t: "circle", c: "p5", r: 10 }] },
+        { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await rp.waitForTimeout(150);
+    await rp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    const pd = await rp.evaluate(() => JSON.parse(JSON.stringify(window.__sv.model.store.doc)));
+    await rp.evaluate(() => window.__sv.asm.newAssembly());
+    await rp.waitForFunction(() => window.__sv.asm.doc);
+    const built = async n => { await rp.waitForTimeout(300); await rp.waitForFunction(n => window.__sv.viewer.parts.length === n && !window.__sv.asm.building, n, { timeout: 120000 }); await rp.waitForTimeout(500); };
+    await rp.evaluate(pd => {
+      const a = window.__sv.asm;
+      a.insertPart({ ...structuredClone(pd), name: "Plate" }, "Plate.mcadprt");
+      a.insertPart({ ...structuredClone(pd), name: "Plate" }, "Plate.mcadprt");
+    }, pd);
+    await built(2);
+    await rp.evaluate(() => { const a = window.__sv.asm; a.closeTools?.(); a.change(d => { d.components[1].tf = [1, 0, 0, 180, 0, 1, 0, 0, 0, 0, 1, 0]; }); });
+    await built(2);
+    await rp.evaluate(() => window.__sv.viewer.fit(false));
+    await rp.waitForTimeout(600);
+    const rim = i => rp.evaluate(i => {
+      const v = window.__sv.viewer, r = v.renderer.domElement.getBoundingClientRect(), part = v.parts[i], cam = v.camera;
+      for (const e of part.data.edges) {
+        if (e.type !== "circle" && e.type !== "arc") continue;
+        const n = e.pts.length / 3;
+        for (let k = 2; k + 2 < n; k++) {
+          const w = v.toWorld(part, [e.pts[k * 3], e.pts[k * 3 + 1], e.pts[k * 3 + 2]]), s = w.clone().project(cam);
+          if (Math.abs(s.x) > 0.9 || Math.abs(s.y) > 0.9) continue;
+          const h = v.pickMeshes({ x: s.x, y: s.y });
+          if (!h || h.point.distanceTo(w) > 0.02 * v.modelSize) continue;
+          return [r.left + ((s.x + 1) / 2) * r.width, r.top + ((1 - s.y) / 2) * r.height];
+        }
+      }
+      return null;
+    }, i);
+    const mmOf = t => Number(String(t ?? "").replace(/[^\d.]/g, ""));
+    const panel = () => rp.evaluate(() => {
+      const pm = document.querySelector("#asm-pm"), v = k => pm.querySelector(`[data-v=${k}]`)?.textContent ?? null;
+      return { title: pm.querySelector("h3")?.textContent, size: pm.querySelector("[data-r=size]")?.value, ends: [...pm.querySelectorAll("[data-re]")].map(b => b.textContent.trim()), len: v("rlen"), bends: v("rbends"), err: v("rerr"), wait: v("rwait") };
+    });
+    // Route ▸ Tube from the Assembly tab, a click on each hole's rim
+    await rp.click('#asm-tools [data-ac="route"]');
+    await rp.waitForTimeout(300);
+    await rp.getByText("Tube", { exact: true }).last().click();
+    await rp.waitForTimeout(400);
+    const p0 = await panel();
+    const a = await rim(0), b = await rim(1);
+    await rp.mouse.click(a[0], a[1]);
+    await rp.waitForTimeout(400);
+    await rp.mouse.click(b[0], b[1]);
+    await rp.waitForTimeout(600);
+    const p1 = await panel();
+    const pv = await rp.evaluate(() => { const o = []; window.__sv.viewer.scene.traverse(x => { if (x.userData.route) o.push(x.userData.route); }); return o.sort().join(); });
+    check(p0.title === "Tube route" && !!p0.wait && p1.ends.length === 2 && p1.ends.every(Boolean) && p1.size === "15 × 1" && /mm/.test(p1.len ?? "") && /2/.test(p1.bends ?? "") && !p1.err && pv === "end,path,start",
+      `routing RT1: Route ▸ Tube takes two hole rims, sizes the tube by the Ø20 hole and previews the path with its length and bends (${JSON.stringify({ p0, p1, pv })})`);
+    await rp.click('#asm-pm [data-a="ok"]');
+    await built(3);
+    const made = await rp.evaluate(() => {
+      const a = window.__sv.asm, d = a.doc, c = d.components[2], pd = d.parts[c.part].doc, f = pd.features.find(x => x.type === "route"), sk = pd.features.find(x => x.type === "sketch3d");
+      return { name: c.name, fixed: c.fixed, kind: f.kind, od: f.size.od, pts: sk.pts.length, mat: pd.material?.name, bad: (a.statuses ?? []).filter(s => !s.ok).length, bom: a.bom().map(r => [r.part, r.material, r.qty, r.mass > 0]) };
+    });
+    check(made.name === "Tube1<1>" && made.fixed && made.kind === "tube" && made.od === 15 && made.pts === 4 && made.mat === "Copper" && !made.bad
+      && made.bom.length === 2 && /^Tube 15 × 1, \d+ mm$/.test(made.bom[1][0]) && made.bom[1][1] === "Copper" && made.bom[1][3],
+      `routing RT1: ✓ makes the tube as a fixed part of the assembly, and the BOM lists it by size and length (${JSON.stringify(made)})`);
+    // the second plate lifted 40 mm: the route's end follows
+    await rp.evaluate(() => { const a = window.__sv.asm; a.change(d => { d.components[1].tf = [1, 0, 0, 180, 0, 1, 0, 0, 0, 0, 1, 40]; }); });
+    await built(3);
+    await rp.waitForTimeout(800);
+    const moved = await rp.evaluate(() => { const a = window.__sv.asm, d = a.doc, pd = d.parts[d.components[2].part].doc, f = pd.features.find(x => x.type === "route"), sk = pd.features.find(x => x.type === "sketch3d"); return { z: [f.ends[0].at[2], f.ends[1].at[2]], last: sk.pts.at(-1).p[2], lost: f.ends.some(e => e.lost) }; });
+    check(Math.abs(moved.z[1] - moved.z[0] - 40) < 1e-6 && Math.abs(moved.last - moved.z[1]) < 1e-6 && !moved.lost, `routing RT1: the route's end follows its component (${JSON.stringify(moved)})`);
+    // routing RT2: Route ▸ Cable between the same rims: seven cables of Ø4 make a Ø12 bundle, ✓ adds Cable1, the BOM lists the cable
+    // by diameter and length, and the panel has no English left in Russian.
+    await rp.click('#asm-tools [data-ac="route"]');
+    await rp.waitForTimeout(300);
+    await rp.getByText("Cable", { exact: true }).last().click();
+    await rp.waitForTimeout(400);
+    await rp.fill('#asm-pm input[data-c="od"]', "4");
+    await rp.press('#asm-pm input[data-c="od"]', "Tab");
+    await rp.waitForTimeout(300);
+    await rp.fill('#asm-pm input[data-c="qty"]', "7");
+    await rp.press('#asm-pm input[data-c="qty"]', "Tab");
+    await rp.waitForTimeout(300);
+    const ca = await rim(0), cb = await rim(1);
+    await rp.click('#asm-pm [data-re="0"]');
+    await rp.mouse.click(ca[0], ca[1]);
+    await rp.waitForTimeout(400);
+    await rp.mouse.click(cb[0], cb[1]);
+    await rp.waitForTimeout(600);
+    const cp = await rp.evaluate(() => { const pm = document.querySelector("#asm-pm"), v = k => pm.querySelector(`[data-v=${k}]`)?.textContent ?? null; return { title: pm.querySelector("h3")?.textContent, bundle: v("cbundle"), len: v("rlen"), cut: v("rcutlen"), err: v("rerr") }; });
+    await rp.click("#lang-btn");
+    await rp.waitForTimeout(400);
+    const cleft = await rp.evaluate(() => {
+      const out = [], w = document.createTreeWalker(document.querySelector("#asm-pm"), NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (n.parentElement.closest('[translate="no"], script, style') || !n.parentElement.getClientRects().length) continue;
+        const t = n.textContent.trim();
+        if (/[A-Za-z]{3,}/.test(t.replace(/\bmm\b/g, ""))) out.push(t.slice(0, 40));
+      }
+      return out;
+    });
+    await rp.click("#lang-btn");
+    await rp.waitForTimeout(300);
+    await rp.click('#asm-pm [data-a="ok"]');
+    await built(4);
+    const cmade = await rp.evaluate(() => {
+      const a = window.__sv.asm, d = a.doc, c = d.components[3], pd = c && d.parts[c.part].doc, f = pd?.features.find(x => x.type === "route");
+      return { name: c?.name, fixed: c?.fixed, kind: f?.kind, od: f?.size.od, qty: f?.cables?.[0]?.qty, bad: (a.statuses ?? []).filter(s => !s.ok).length, bom: a.bom().filter(r => /^Cable/.test(r.part)).map(r => [r.part, r.qty]) };
+    });
+    check(cp.title === "Cable route" && /12/.test(cp.bundle ?? "") && mmOf(cp.len) > 100 && mmOf(cp.cut) >= mmOf(cp.len) && !cp.err && cleft.length === 0
+      && cmade.name === "Cable1<1>" && cmade.fixed && cmade.kind === "cable" && Math.abs(cmade.od - 12) < 1e-9 && cmade.qty === 7 && cmade.bad === 0 && cmade.bom.length === 1 && /Ø 4/.test(cmade.bom[0][0]),
+      `routing RT2: seven Ø4 cables between two holes make a Ø12 bundle with a path and a cut length, ✓ adds Cable1 and the BOM lists the cable; no English left in Russian (${JSON.stringify({ cp, cleft, cmade })})`);
+    // Edit route: a bend radius under the minimum is refused at the field, in Russian without English left
+    await rp.evaluate(() => { const a = window.__sv.asm; a.editRoute(a.doc.components[2].id); });
+    await rp.waitForTimeout(400);
+    await rp.fill('#asm-pm input[data-r="radius"]', "5");
+    await rp.press('#asm-pm input[data-r="radius"]', "Tab");
+    await rp.waitForTimeout(400);
+    const small = await rp.evaluate(() => { const i = document.querySelector('#asm-pm input[data-r="radius"]'), e = document.querySelector("#asm-pm [data-v=rerr]"); return { err: e?.textContent ?? "", invalid: i.getAttribute("aria-invalid"), by: i.getAttribute("aria-describedby") ?? "", after: !!e && !!(i.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+    await rp.click('#asm-pm [data-a="ok"]');
+    await rp.waitForTimeout(400);
+    const open = await rp.isVisible('#asm-pm input[data-r="radius"]');
+    await rp.click("#lang-btn");
+    await rp.waitForTimeout(400);
+    const left = await rp.evaluate(() => {
+      const out = [];
+      for (const root of ["#asm-pm", "#asm-tools"]) {
+        const w = document.createTreeWalker(document.querySelector(root), NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          if (n.parentElement.closest('[translate="no"], script, style') || !n.parentElement.getClientRects().length) continue;
+          const t = n.textContent.trim();
+          if (/[A-Za-z]{3,}/.test(t.replace(/\bmm\b|McMaster-Carr|\bDN\d+|[A-Z]+\d+/g, ""))) out.push(t.slice(0, 40));
+        }
+      }
+      return out;
+    });
+    await rp.click("#lang-btn");
+    await rp.waitForTimeout(300);
+    await rp.click('#asm-pm [data-a="cancel"]');
+    check(/below the minimum/.test(small.err) && small.invalid === "true" && /rte-err/.test(small.by) && small.after && open && left.length === 0,
+      `routing RT1: a 5 mm bend radius on a 15 mm tube is refused at the field and ✓ keeps the panel; no English left in Russian (${JSON.stringify({ small, open, left })})`);
+    await ctx.close();
+  }
+  if (inShard(5)) {
+    // macros SC2: Record writes a depth change as one edit line; Stop saves "Recording 1" and opens it; a pinned macro runs from the quick bar
+    // and changes the open part in one undo step; a recording with nothing done saves nothing and says so.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    const st = async () => JSON.parse(await mp.evaluate(async () => { const s = await window.__sv.macros(); return JSON.stringify({ runs: s.runs, running: s.running, ok: s.lastResult?.ok, recording: s.recording, recorded: s.recorded, code: s.lastRecording }); }));
+    const settled = () => mp.waitForFunction(() => window.__sv.model?.store && document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const recOff = await mp.evaluate(() => { const b = document.querySelector("#mac-dlg [data-a=record]"); return { off: b.disabled, why: b.getAttribute("aria-description") }; });
+    await mp.selectOption("#mac-dlg [data-a=example]", "plate");
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await st()).runs < 1; i++) await mp.waitForTimeout(100);
+    await settled();
+    const v20 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.click("#mac-dlg [data-a=record]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    const bar = await mp.evaluate(() => { const el = document.querySelector("#st-macro"); return { shown: !el.hidden, text: el.textContent, stop: !!el.querySelector("[data-a=recstop]") }; });
+    await mp.evaluate(() => window.__sv.model.store.change("Depth", d => { d.features.find(f => f.type === "extrude").depth = { v: 30 }; }));
+    await settled();
+    const v30 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.click("#st-macro [data-a=recstop]");
+    await mp.waitForSelector("#mac-dlg[open]");
+    const rec = await st();
+    const after = await mp.evaluate(() => ({ name: document.querySelector("#mac-dlg [data-a=name]")?.value, out: document.querySelector("#mac-dlg .mac-out").textContent, bar: document.querySelector("#st-macro").hidden }));
+    check(recOff.off && /Open a part/.test(recOff.why ?? "") && bar.shown && bar.stop && /Recording macro/.test(bar.text) && rec.recorded === 1 && after.name === "Recording 1"
+      && /p\.edit\("Extrude1", \{"depth":\{"v":30\}\}\);/.test(rec.code) && rec.code.split("\n").filter(l => /^p\./.test(l)).length === 1 && /Recorded 1 step as/.test(after.out) && after.bar,
+      `macros SC2: Record and Stop write a depth change as one edit line in "Recording 1" (${JSON.stringify({ recOff, bar, rec, after })})`);
+    // Pin it, undo the change, and run it from the quick bar: depth 30 again, one undo step "Macro: Recording 1".
+    await mp.check("#mac-dlg [data-a=pin]");
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    await mp.evaluate(() => window.__sv.model.store.undo());
+    await settled();
+    await mp.waitForFunction(v => Math.abs(window.__sv.model.last().props.volume / v - 1) < 1e-9, v20, { timeout: 60000 });
+    const btn = await mp.evaluate(() => { const b = document.querySelector("#mc-quick .mc-macro"); return b ? { text: b.textContent, title: b.title } : null; });
+    await mp.click("#mc-quick .mc-macro");
+    for (let i = 0; i < 1200 && (await st()).runs < 2; i++) await mp.waitForTimeout(100);
+    await mp.waitForFunction(v => Math.abs(window.__sv.model.last()?.props?.volume / v - 1) < 1e-9 && document.querySelector("#mc-busy").hidden, v30, { timeout: 60000 }).catch(() => {});
+    const pinned = await mp.evaluate(() => ({ v: window.__sv.model.last().props.volume, label: window.__sv.model.store.undoLabel, toast: [...document.querySelectorAll(".toast")].map(e => e.textContent).join(" | ") }));
+    check(btn && /Recording 1/.test(btn.text) && Math.abs(v30 / v20 - 1.5) < 1e-6 && Math.abs(pinned.v / v30 - 1) < 1e-9 && pinned.label === "Macro: Recording 1" && /Recording 1/.test(pinned.toast),
+      `macros SC2: the pinned recording runs from the quick bar and brings the depth back to 30 in one undo step (${JSON.stringify({ btn, v20, v30, pinned })})`);
+    // Nothing done between Record and Stop: no macro is saved, the status bar says so.
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const saved = await mp.evaluate(() => JSON.parse(localStorage.getItem("mc:macros") ?? "[]").length);
+    await mp.click("#mac-dlg [data-a=record]");
+    await mp.waitForSelector("#st-macro [data-a=recstop]");
+    await mp.click("#st-macro [data-a=recstop]");
+    const none = await mp.evaluate(async () => ({ text: document.querySelector("#st-macro").textContent, n: JSON.parse(localStorage.getItem("mc:macros") ?? "[]").length, dlg: !!document.querySelector("#mac-dlg[open]") }));
+    check(/did not change\. Nothing was saved/.test(none.text) && none.n === saved && !none.dlg && (await st()).recorded === 1,
+      `macros SC2: a recording with nothing done saves no macro and says so (${JSON.stringify({ ...none, saved })})`);
+    await ctx.close();
+  }
+  if (inShard(3)) {
+    // macros SC3: a .mcadplugin opened through the file input asks to be trusted, adds the Macros tab with its command, asks the command's
+    // values (a bad one is refused under its field), runs in one undo step, and can be turned off and removed (with Undo) in File ▸ Plugins…
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:plugins"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store);
+    const plugin = {
+      format: "mobiuscad-plugin", version: 1, name: "Smoke plates", release: "1.0", author: "Smoke",
+      commands: [{ id: "plate", label: "Plate", icon: "P", params: [{ id: "w", label: "Width", kind: "length", default: 40, min: 1 }],
+        script: "const p = part; const s = p.sketch('XY'); s.rect(0, 0, mc.params.w, 20); p.extrude(s, 10);" }],
+    };
+    const tabBefore = await mp.evaluate(() => !!document.querySelector('#cm-tabs [data-cm="macros"]'));
+    await mp.setInputFiles("#file-input", { name: "smoke.mcadplugin", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(plugin)) });
+    await mp.waitForSelector("#plg-trust[open]");
+    const trust = await mp.evaluate(() => { const d = document.querySelector("#plg-trust"); return { text: d.textContent, focus: document.activeElement?.dataset.a, sandbox: !!d.querySelector("[data-v=sandbox]") }; });
+    await mp.click("#plg-trust [data-a=ok]");
+    await mp.waitForFunction(() => document.querySelector('#cm-tabs [data-cm="macros"]'));
+    await mp.click('#cm-tabs [data-cm="macros"]');
+    const btn = await mp.evaluate(() => { const b = document.querySelector("#mac-tools .plg-b"); return b ? { text: b.textContent, off: b.disabled } : null; });
+    await mp.click("#mac-tools .plg-b");
+    await mp.waitForSelector("#plg-params[open]");
+    await mp.fill('#plg-params [data-p="w"]', "-5");
+    await mp.click("#plg-params .row.end [data-a=ok]");
+    const bad = await mp.evaluate(() => ({ open: !!document.querySelector("#plg-params[open]"), msg: document.querySelector('#plg-params .plg-bad[data-for="w"]')?.textContent, inv: document.querySelector('#plg-params [data-p="w"]').getAttribute("aria-invalid") }));
+    await mp.fill('#plg-params [data-p="w"]', "5 cm");
+    await mp.keyboard.press("Enter");
+    const plg = () => mp.evaluate(async () => { const s = await window.__sv.plugins(); return { runs: s.runs, installs: s.installs, params: s.lastParams }; });
+    for (let i = 0; i < 300 && (await plg()).runs < 1; i++) await mp.waitForTimeout(100);
+    await mp.waitForFunction(() => window.__sv.model.last()?.props?.volume > 0 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
+    const ran = { ...(await mp.evaluate(() => ({ v: window.__sv.model.last().props.volume, label: window.__sv.model.store.undoLabel }))), params: (await plg()).params };
+    check(!tabBefore && /Smoke plates/.test(trust.text) && /Plate/.test(trust.text) && trust.focus === "cancel" && trust.sandbox && btn && /Plate/.test(btn.text) && !btn.off
+      && bad.open && /At least/.test(bad.msg ?? "") && bad.inv === "true" && Math.abs(ran.v - 50 * 20 * 10) < 1e-3 && ran.label === "Macro: Plate" && ran.params?.w === 50,
+      `macros SC3: an installed plugin adds the Macros tab and its command runs with the typed values in one undo step (${JSON.stringify({ tabBefore, trust: { ...trust, text: trust.text.slice(0, 120) }, btn, bad, ran })})`);
+    // File ▸ Plugins…: turn it off (tab goes), on again, remove, Undo brings it back
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="plugins"]');
+    await mp.waitForSelector("#plg-dlg[open]");
+    await mp.uncheck("#plg-dlg [data-a=toggle]");
+    const offTab = await mp.evaluate(() => !!document.querySelector('#cm-tabs [data-cm="macros"]') && !!document.querySelector("#mac-tools .plg-b"));
+    await mp.check("#plg-dlg [data-a=toggle]");
+    await mp.click("#plg-dlg [data-a=remove]");
+    const removed = await mp.evaluate(() => ({ n: JSON.parse(localStorage.getItem("mc:plugins") ?? "[]").length, empty: !!document.querySelector("#plg-dlg .plg-none") }));
+    await mp.click("#plg-dlg .plg-undo [data-a=undo]");
+    const back = await mp.evaluate(() => JSON.parse(localStorage.getItem("mc:plugins") ?? "[]").length);
+    await mp.click("#plg-dlg [data-a=close]");
+    check(!offTab && removed.n === 0 && removed.empty && back === 1,
+      `macros SC3: Plugins… turns a plugin off, removes it and Undo brings it back (${JSON.stringify({ offTab, removed, back })})`);
+    await ctx.close();
+  }
+  if (inShard(3)) {
+    // macros SC4: the Pin joint example makes a new assembly whose pin the mates put in the plate's first hole (AT-SC4-1/2);
+    // a second macro moves and removes in the open assembly as one undo step (AT-SC4-3).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    const runs = async () => (await mp.evaluate(async () => (await window.__sv.macros()).runs));
+    const built = n => mp.waitForFunction(k => window.__sv.asm.doc?.components.length === k && !window.__sv.asm.building && document.querySelector("#asm-busy").hidden && window.__sv.viewer.parts.length >= k, n, { timeout: 180000 });
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "pinjoint");
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await runs()) < 1; i++) await mp.waitForTimeout(100);
+    await built(2);
+    await mp.waitForFunction(() => { const c = window.__sv.asm.doc.components[1]; return Math.hypot(c.tf[3] + 30, c.tf[7], c.tf[11] - 20) < 1e-3; }, null, { timeout: 60000 }).catch(() => {});
+    const made = await mp.evaluate(() => {
+      const d = window.__sv.asm.doc, c = d.components[1];
+      return { asm: document.querySelector("#app").classList.contains("asm"), names: d.components.map(x => x.name), mates: d.mates.length, patterns: d.patterns?.length ?? 0, at: [c.tf[3], c.tf[7], c.tf[11]].map(v => Math.round(v * 1e4) / 1e4), out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    check(made.asm && made.names.join() === "Plate<1>,Pin<1>" && made.mates === 2 && made.patterns === 1 && Math.hypot(made.at[0] + 30, made.at[1], made.at[2] - 20) < 1e-3
+      && /New assembly Pin joint with 2 components/.test(made.out) && /"qty":3/.test(made.out),
+      `macros SC4: the Pin joint example opens a new assembly with the pin mated into the first hole at (-30, 0, 20) and three pins in the BOM (${JSON.stringify(made)})`);
+    await mp.evaluate(() => { document.querySelector("#mac-dlg [data-a=new]").click(); });
+    await mp.fill("#mac-code", `const a = mc.asm;\na.remove("Pin<1>");\na.move("Plate<1>", { at: [0, 0, 5] });`);
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1200 && (await runs()) < 2; i++) await mp.waitForTimeout(100);
+    await built(1);
+    const edited = await mp.evaluate(() => ({ n: window.__sv.asm.doc.components.length, mates: window.__sv.asm.doc.mates.length, out: document.querySelector("#mac-dlg .mac-out").textContent }));
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    await mp.keyboard.press("Control+z");
+    await built(2);
+    const undone = await mp.evaluate(() => ({ n: window.__sv.asm.doc.components.length, mates: window.__sv.asm.doc.mates.length }));
+    check(edited.n === 1 && edited.mates === 0 && /0 components added, 1 changed, 1 removed/.test(edited.out) && undone.n === 2 && undone.mates === 2,
+      `macros SC4: remove and move in the open assembly is one undo step (${JSON.stringify({ edited, undone })})`);
+    await ctx.close();
+  }
+  if (inShard(6)) {
+    // macros SC4b: the "Plate with a drawing" example makes the plate, then its drawing with three views on an A3 sheet,
+    // and saves it as PDF (one page) and DXF (AutoCAD 2000) under the names the macro gave (AT-SC4-5/6).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    const files = {};
+    mp.on("download", async d => { const p = await d.path().catch(() => null); if (p) files[d.suggestedFilename()] = await readFile(p); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "drawing");
+    await mp.click("#mac-dlg [data-a=run]");
+    await mp.waitForFunction(() => /Drawing made|could not be made|failed|Stopped/.test(document.querySelector("#mac-dlg .mac-out")?.textContent ?? ""), null, { timeout: 300000 }).catch(() => {});
+    for (let i = 0; i < 50 && Object.keys(files).length < 2; i++) await mp.waitForTimeout(100);
+    const got = await mp.evaluate(() => {
+      const d = window.__sv.drw.doc();
+      return { open: document.querySelector("#app").classList.contains("drawing"), name: d?.name, size: d?.sheets[0].size, views: d?.sheets[0].views.length ?? 0, title: d?.props.title, number: d?.props.number, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    const pdf = files["plate-100.pdf"]?.toString("latin1") ?? "", dxf = files["plate-100.dxf"]?.toString("latin1") ?? "";
+    const pages = (pdf.match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+    check(got.open && got.size === "A3" && got.views === 3 && got.title === "Plate" && got.number === "PL-100" && /saved as plate-100\.pdf, plate-100\.dxf/.test(got.out)
+      && pdf.startsWith("%PDF") && pages === 1 && /AC1015/.test(dxf) && /\bLINE\b|\bLWPOLYLINE\b|\bARC\b/.test(dxf),
+      `macros SC4b: the drawing example makes three views on A3 and saves a one-page PDF and a DXF (${JSON.stringify({ ...got, files: Object.keys(files), pages, dxf: dxf.length })})`);
+    await mp.click("#mac-dlg [data-a=close]");
+    await ctx.close();
+  }
+  if (inShard(6)) {
+    // macros SC4c: Run on files… runs the macro on each picked file in turn; a changed file is written back in place,
+    // a file the macro fails on is named with its error and left as it was (AT-SC4-7/8).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "plate");
+    await mp.click("#mac-dlg [data-a=run]");
+    const macPoll = async (ok, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await mp.evaluate(ok)) return; await mp.waitForTimeout(300); } };
+    await macPoll(async () => { const s = await window.__sv.macros(); return s.runs > 0 && !s.running; }, 120000);
+    await mp.waitForFunction(() => window.__sv.model?.store?.doc.features.length > 0, null, { timeout: 60000 }).catch(() => {});
+    await mp.evaluate(async () => {
+      const good = await window.__sv.modeller.partBytes(false);
+      window.__written = {};
+      const handle = (name, bytes) => ({
+        kind: "file", name,
+        getFile: async () => new File([bytes], name),
+        requestPermission: async () => "granted",
+        createWritable: async () => { const parts = []; return { write: async b => { parts.push(b); }, close: async () => { window.__written[name] = (await new Blob(parts).arrayBuffer()).byteLength; } }; },
+      });
+      window.showOpenFilePicker = async () => [handle("Good.mcadprt", good), handle("Broken.mcadprt", new TextEncoder().encode("not a part"))];
+    });
+    await mp.fill("#mac-code", `const e = part.features().find(f => f.type === "extrude");\npart.edit(part.feature(e.id), { depth: 33 });`);
+    await mp.click("#mac-dlg [data-a=batch]");
+    await macPoll(async () => (await window.__sv.macros()).batches > 0, 180000);
+    const got = await mp.evaluate(async () => {
+      const s = await window.__sv.macros();
+      return { items: s.lastBatch?.items.map(i => `${i.name}:${i.outcome}`), written: window.__written, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    check(JSON.stringify(got.items) === JSON.stringify(["Good.mcadprt:saved", "Broken.mcadprt:failed"]) && got.written["Good.mcadprt"] > 0 && !("Broken.mcadprt" in got.written)
+      && /Done: 1 changed, 0 unchanged, 1 failed/.test(got.out) && /Broken\.mcadprt/.test(got.out),
+      `macros SC4c: Run on files… saves the changed file in place and names the one it failed on (${JSON.stringify(got)})`);
+    await mp.click("#mac-dlg [data-a=close]");
+    await ctx.close();
+  }
+  if (inShard(2)) {
+    // macros SC5: typing "part." lists the part commands with extrude, Enter puts "extrude(" in and the line under the editor
+    // shows what it takes; Esc closes the list but not the window; the type declarations download; How macros work opens Help.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.click("#mac-dlg [data-a=new]");
+    await mp.fill("#mac-code", "");
+    await mp.focus("#mac-code");
+    await mp.keyboard.type("const s = part.sketch(\"XY\");\npart.");
+    await mp.waitForSelector("#mac-comp:not([hidden])", { timeout: 5000 }).catch(() => {});
+    const comp = await mp.evaluate(async () => { const c = (await window.__sv.macros()).completion(); return { ...c, items: c?.items.slice(0, 40), active: document.querySelector("#mac-code").getAttribute("aria-activedescendant") }; });
+    await mp.keyboard.type("extr");
+    await mp.keyboard.press("Enter");
+    const after = await mp.evaluate(async () => ({ code: document.querySelector("#mac-code").value, sig: (await window.__sv.macros()).completion()?.sig }));
+    await mp.keyboard.press("Control+Space");
+    await mp.keyboard.press("Escape");
+    const esc = await mp.evaluate(async () => ({ list: (await window.__sv.macros()).completion()?.open, dlg: document.querySelector("#mac-dlg").open }));
+    check(comp.open && comp.items.includes("extrude") && !!comp.active && /part\.extrude\($/.test(after.code) && /extrude/.test(after.sig ?? "") && !esc.list && esc.dlg,
+      `macros SC5: part. offers extrude, Enter writes it with the help line, Esc closes only the list (${JSON.stringify({ comp: { ...comp, items: comp.items?.length }, after, esc })})`);
+    const [dl] = await Promise.all([mp.waitForEvent("download", { timeout: 10000 }).catch(() => null), mp.click("#mac-dlg [data-a=dts]")]);
+    const dts = dl ? await (async () => { const f = await dl.path(); return { name: dl.suggestedFilename(), text: (await import("node:fs")).readFileSync(f, "utf8") }; })() : null;
+    await mp.click("#mac-dlg .mac-helplink");
+    const help = await mp.waitForSelector("#hp-macros", { timeout: 10000 }).then(() => true).catch(() => false);
+    check(dts?.name === "mc.d.ts" && /extrude\(/.test(dts.text) && /declare const part/.test(dts.text) && help,
+      `macros SC5: Download type declarations saves mc.d.ts and How macros work opens the Help topic (${JSON.stringify({ name: dts?.name, len: dts?.text.length, help })})`);
     await ctx.close();
   }
   if (inShard(2)) {
@@ -21203,6 +21774,22 @@ return JSON.stringify({ out, ev, tm });`);
     await wp.keyboard.press("Control+z");
     await idleSim();
     check((await flow()).tunnel.ground === "none", "flow 1.819: Ctrl+Z takes the ground away again");
+    // flow 1.903: the boundary layer setting: fully turbulent unless Free transition is picked, then an air turbulence level
+    {
+      const l0 = (await flow()).tunnel.layer ?? null;
+      await wp.selectOption('#sim-tree select[data-k="tlayer"]', "free");
+      await idleSim();
+      const tu0 = await wp.locator('#sim-tree input[data-k="ttu"]').inputValue();
+      await wp.fill('#sim-tree input[data-k="ttu"]', "0,5");
+      await wp.keyboard.press("Enter");
+      await idleSim();
+      const l1 = (await flow()).tunnel.layer ?? null;
+      await wp.selectOption('#sim-tree select[data-k="tlayer"]', "");
+      await idleSim();
+      const l2 = (await flow()).tunnel.layer ?? null;
+      check(l0 === null && /^0[.,]1/.test(tu0) && l1?.tu === 0.5 && l2 === null && await wp.locator('#sim-tree input[data-k="ttu"]').count() === 0,
+        `flow 1.903: the boundary layer is fully turbulent by default; Free transition takes an air turbulence level and can be switched off again (${JSON.stringify({ l0, tu0, l1, l2 })})`);
+    }
     // a tight tunnel warns; Make the tunnel larger cures it
     for (const k of ["side", "above"]) { const el = wp.locator(`#sim-tree [data-k="tsize"][data-s="${k}"]`); await el.fill("0.5"); await el.press("Tab"); await idleSim(); }
     const tight = (await flow()).tunnel.info.blockage, warned = !!await seen("tblockwarn");
@@ -21419,7 +22006,7 @@ return JSON.stringify({ out, ev, tm });`);
     await vp.waitForFunction(() => window.__sv);
     const b = await read();
     const ok = (x) => !x.cube && x.anim === false && x.radius === 25 && (x.lasso === "1" || x.lasso === "true");
-    check(ok(a) && ok(b), `settings 1.888: View and selection settings apply on OK and after a reload (${JSON.stringify({ a, b })})`);
+    check(ok(a) && ok(b), `settings 1.912: View and selection settings apply on OK and after a reload (${JSON.stringify({ a, b })})`);
     await ctx.close();
   }
 } catch (err) {

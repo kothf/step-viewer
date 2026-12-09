@@ -1,4 +1,4 @@
-// Settings ▸ View and selection (1.888.0), by hand: projection, tangent edges, view cube, smooth view changes,
+// Settings ▸ View and selection (1.912.0), by hand: projection, tangent edges, view cube, smooth view changes,
 // lasso and pick distance; the view's own toggles (P/O keys, Display menu, heads-up lasso) and Settings
 // agree both ways; a reload keeps them; Reset page; the Russian page; axe.
 import { open, snap, check, finish, idle, makeBlock } from "./lib.mjs";
