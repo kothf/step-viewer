@@ -17,6 +17,8 @@ export interface MeshRequest {
   meshes: { name: string; pos: Float32Array; idx: Uint32Array | null; color?: number[] }[];
   /** Disk cache key the result is stored under (null: not stored). */
   cacheKey?: string | null;
+  /** The page's disk cache limit in bytes (Settings ▸ Performance). */
+  cacheLimit?: number;
   /** The page's number for this request, sent back with `idle`. */
   id?: number;
 }
@@ -44,6 +46,8 @@ export interface ImportRequest {
   quality: "draft" | "normal" | "fine";
   /** Disk cache key the result is stored under (null: not stored). */
   cacheKey?: string | null;
+  /** The page's disk cache limit in bytes (Settings ▸ Performance). */
+  cacheLimit?: number;
   /** The page's number for this request, sent back with `idle`. */
   id?: number;
   /** Desktop app: read with the app's native reader when it answers (src/nativeImport.ts). */
@@ -74,9 +78,9 @@ function loadOcct(base: string) {
 const post = (msg: unknown, transfer: Transferable[] = []) => (self as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
 
 /** Opens the disk cache for a request that will store its result (alongside the work, so the store costs nothing). */
-function prepareCache(key: string | null | undefined) {
+function prepareCache(key: string | null | undefined, limit?: number) {
   if (!key) return Promise.resolve();
-  cacheEnable();
+  cacheEnable(limit);
   return cacheOpen().catch(() => {});
 }
 
@@ -94,7 +98,7 @@ function finish(parts: PartData[], tree: TreeNode, timing: Record<string, number
 }
 
 async function importMesh(r: MeshRequest) {
-  const cache = prepareCache(r.cacheKey);
+  const cache = prepareCache(r.cacheKey, r.cacheLimit);
   const parts: PartData[] = [];
   const n = r.meshes.length;
   r.meshes.forEach((m, i) => {
@@ -191,7 +195,7 @@ self.onmessage = async (e: MessageEvent<ImportRequest | MeshRequest | WarmReques
   }
   const { buffer, name, occtBase, quality, cacheKey } = e.data;
   try {
-    const cache = prepareCache(cacheKey);
+    const cache = prepareCache(cacheKey, e.data.cacheLimit);
     if (e.data.native && await nativeImportOn()) {
       const done = await readNatively(e.data);
       if (done) {

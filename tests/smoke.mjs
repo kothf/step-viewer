@@ -22009,6 +22009,38 @@ return JSON.stringify({ out, ev, tm });`);
     check(ok(a) && ok(b), `settings 1.912: View and selection settings apply on OK and after a reload (${JSON.stringify({ a, b })})`);
     await ctx.close();
   }
+  // 1.914: Settings ▸ Performance: Stored now measures the disk cache, the cache can be turned off, and a thread change offers a reload.
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const pp = await ctx.newPage();
+    pp.on("pageerror", e => errors.push(e.message));
+    pp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await pp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await pp.goto(`${origin}/index.html?debug`);
+    await pp.waitForFunction(() => window.__sv);
+    await pp.evaluate(() => window.__sv.buildCache.clear());
+    await pp.keyboard.press("Control+,");
+    await pp.waitForSelector("#prefs-dlg[open]");
+    await pp.click("#pt-performance");
+    await pp.waitForFunction(() => !/Counting/.test(document.querySelector('#prefs-dlg [data-v="cachesize"]').textContent));
+    const before = await pp.$eval('#prefs-dlg [data-v="cachesize"]', e => e.textContent);
+    await pp.uncheck('#prefs-dlg [data-p="diskCache"]');
+    const limitOff = await pp.$eval('#prefs-dlg [data-p="cacheLimit"]', e => e.disabled);
+    await pp.selectOption('#prefs-dlg [data-p="simThreads"]', "1");
+    await pp.click('#prefs-dlg [data-a="ok"]');
+    await pp.waitForSelector("#prefs-dlg[open]", { state: "detached" });
+    const toast = await pp.waitForSelector(".toast .toast-act", { timeout: 3000 }).then(e => e.textContent()).catch(() => "");
+    const stored = await pp.evaluate(() => ({ on: localStorage.getItem("mc:diskCache"), threads: localStorage.getItem("mc:simThreads") }));
+    await pp.keyboard.press("Control+,");
+    await pp.waitForSelector("#prefs-dlg[open]");
+    await pp.click("#pt-performance");
+    await pp.waitForFunction(() => /off/.test(document.querySelector('#prefs-dlg [data-v="cachesize"]').textContent));
+    const offText = await pp.$eval('#prefs-dlg [data-v="cachesize"]', e => e.textContent);
+    await pp.click('#prefs-dlg [data-a="cancel"]').catch(() => pp.keyboard.press("Escape"));
+    check(/Nothing stored|entries/.test(before) && limitOff && /Reload now/.test(toast) && stored.on === "0" && stored.threads === "1" && /The disk cache is off/.test(offText),
+      `settings 1.914: Performance page measures the cache, turns it off and offers a reload for a thread change (${JSON.stringify({ before, limitOff, toast, stored, offText })})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;

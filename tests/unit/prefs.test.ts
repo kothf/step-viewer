@@ -95,3 +95,30 @@ test("view and selection settings keep the keys the view's own toggles write", (
   assert.equal(mem.get("sv:proj"), "orthographic");
   assert.equal(mem.get("mc:navCube"), "0");
 });
+
+test("performance settings: cache, workers, threads and native code", async () => {
+  const { askedThreads, nativeWanted, threadsFor, RESTART_KEYS } = await import("../../src/prefs");
+  mem.clear();
+  assert.equal(getPref("diskCache"), true);
+  assert.equal(getPref("cacheLimit"), 0);
+  assert.equal(getPref("kernelWorkers"), -1);
+  assert.equal(getPref("simThreads"), 0);
+  assert.equal(getPref("nativeSolver"), true);
+  assert.equal(parsePref("cacheLimit", "50"), 100);
+  assert.equal(parsePref("cacheLimit", "999999"), 65536);
+  assert.equal(parsePref("cacheLimit", "0"), 0);
+  assert.equal(parsePref("kernelWorkers", "3.6"), 4);
+  assert.equal(parsePref("kernelWorkers", "40"), 8);
+  assert.equal(parsePref("kernelWorkers", "-5"), -1);
+  assert.equal(parsePref("simThreads", "200"), 64);
+  assert.equal(threadsFor(8), 7);
+  assert.equal(threadsFor(2), 2);
+  setPrefs({ diskCache: false, cacheLimit: 500, simThreads: 2, nativeSolver: false });
+  assert.equal(mem.get("mc:diskCache"), "0");
+  assert.equal(mem.get("mc:cacheLimit"), "500");
+  assert.equal(askedThreads(), 2);
+  assert.equal(nativeWanted(), false);
+  setPrefs({ nativeSolver: true });
+  assert.equal(nativeWanted(), null);
+  assert.ok(RESTART_KEYS.includes("simThreads") && !RESTART_KEYS.includes("diskCache" as never));
+});

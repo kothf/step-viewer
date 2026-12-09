@@ -25,9 +25,27 @@ export const ENTRY_MAX = (roomy ? 320 : 96) * 1048576;
 /** Hits, misses and writes so far (for `?debug` and the smoke test). */
 export const cacheStats = { hits: 0, misses: 0, puts: 0, errors: 0 };
 
+/** Settings ▸ Performance keys (read here directly: workers import this module without prefs.ts). */
+const ON_KEY = "mc:diskCache", LIMIT_KEY = "mc:cacheLimit";
+const stored = (k: string): string | null => { try { return typeof localStorage !== "undefined" ? localStorage.getItem(k) : null; } catch { return null; } };
+
+/** The limit a worker was given by the page (`cacheEnable`), since a worker has no localStorage. */
+let workerLimit = 0;
+/** The cache's size before the least recently used entries go: the Settings value (MB), else `CACHE_LIMIT`. */
+export function cacheLimit(): number {
+  const mb = Number(stored(LIMIT_KEY));
+  if (Number.isFinite(mb) && mb > 0) return mb * 1048576;
+  return workerLimit || CACHE_LIMIT;
+}
+
 let on: boolean | null = null;
-/** Whether the disk cache is used on this page. */
+/** Whether the disk cache is used on this page (Settings ▸ Performance can turn it off). */
 export function cacheOn(): boolean {
+  return stored(ON_KEY) !== "0" && cacheUsable();
+}
+
+/** The cache can be had in this page (indexedDB, not `?nocache`, not the dev server), whatever Settings say: Settings ▸ Performance still measures and clears what an earlier session stored. */
+function cacheUsable(): boolean {
   if (on !== null) return on;
   try {
     const q = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
@@ -37,16 +55,16 @@ export function cacheOn(): boolean {
   return on;
 }
 
-/** Turns the cache on in a worker the page handed a key to (a worker's own URL has no `?nocache` to read). */
-export function cacheEnable() { on = typeof indexedDB !== "undefined"; }
+/** Turns the cache on in a worker the page handed a key to (a worker's own URL has no `?nocache` to read); `limit` = the page's `cacheLimit()`. */
+export function cacheEnable(limit?: number) { on = typeof indexedDB !== "undefined"; if (limit && limit > 0) workerLimit = limit; }
 
 let db: Promise<IDBDatabase | null> | null = null;
 /** The database once open: `cachePut` then takes its copy of the value before it returns. */
 let opened: IDBDatabase | null = null;
 /** Opens the database ahead of a `cachePut` whose value is about to be transferred or changed. */
 export function cacheOpen(): Promise<unknown> { return open(); }
-function open(): Promise<IDBDatabase | null> {
-  if (!cacheOn()) return Promise.resolve(null);
+function open(any = false): Promise<IDBDatabase | null> {
+  if (!(any ? cacheUsable() : cacheOn())) return Promise.resolve(null);
   db ??= new Promise<IDBDatabase | null>(resolve => {
     try {
       const r = indexedDB.open(DB, 1);
@@ -196,7 +214,7 @@ export async function cacheDelete(key: string | null): Promise<void> {
 
 /** Empties the cache. */
 export async function cacheClear(): Promise<void> {
-  const d = await open();
+  const d = await open(true);
   if (!d) return;
   try {
     const tx = d.transaction([DATA, META], "readwrite");
@@ -208,7 +226,7 @@ export async function cacheClear(): Promise<void> {
 
 /** Entries and their estimated bytes. */
 export async function cacheSize(): Promise<{ entries: number; bytes: number }> {
-  const d = await open();
+  const d = await open(true);
   if (!d) return { entries: 0, bytes: 0 };
   const all = await metas(d);
   return { entries: all.length, bytes: all.reduce((s, m) => s + m.size, 0) };
@@ -224,11 +242,12 @@ async function metas(d: IDBDatabase): Promise<{ key: string; size: number; at: n
 async function evict(d: IDBDatabase) {
   const all = await metas(d);
   let total = all.reduce((s, m) => s + m.size, 0);
-  if (total <= CACHE_LIMIT) return;
+  const limit = cacheLimit();
+  if (total <= limit) return;
   all.sort((a, b) => a.at - b.at);
   const tx = d.transaction([DATA, META], "readwrite");
   for (const m of all) {
-    if (total <= CACHE_LIMIT * 0.8) break;
+    if (total <= limit * 0.8) break;
     tx.objectStore(DATA).delete(m.key);
     tx.objectStore(META).delete(m.key);
     total -= m.size;
