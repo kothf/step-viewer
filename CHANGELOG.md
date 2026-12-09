@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.917.0] - 2026-12-09
+
+### Added
+
+- Settings ▸ Assemblies: Collision detection when moving components, Toolbox parts following the hole size, and the bill of materials type (Top level or Parts only). These are the same switches as in the Move panel, the Toolbox and the BOM dialog, so either place changes both.
+- Settings ▸ Analysis: what new studies start with: passes, ambient temperature, Solve thermal studies on change, the grid level of internal flow and of the wind tunnel, and the wind speed. Studies you already have keep their own values. All of them go into the settings file and the desktop app's config folder.
+
 ## [1.916.0] - 2026-12-09
 
 ### Added
@@ -6450,7 +6457,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.916.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.917.0...HEAD
+[1.917.0]: https://github.com/kothf/step-viewer/compare/v1.916.0...v1.917.0
 [1.916.0]: https://github.com/kothf/step-viewer/compare/v1.915.0...v1.916.0
 [1.915.0]: https://github.com/kothf/step-viewer/compare/v1.914.0...v1.915.0
 [1.914.0]: https://github.com/kothf/step-viewer/compare/v1.913.0...v1.914.0

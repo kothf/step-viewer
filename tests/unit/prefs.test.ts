@@ -146,3 +146,27 @@ test("drawing defaults: stored values and what a new drawing takes", async () =>
   assert.deepEqual(d.style, { text: 5, lin: 2 });
   assert.equal((d.props as { author?: string }).author, "A");
 });
+
+test("assembly and analysis defaults keep the keys the assembly writes and check their ranges", async () => {
+  const { studyDefaults, PREF_STORE } = await import("../../src/prefs");
+  mem.clear();
+  assert.equal(PREF_STORE.asmCollide, "mc:asmCollide");
+  assert.equal(PREF_STORE.toolboxAuto, "mc:toolboxAuto");
+  mem.set("mc:asmCollide", "1");
+  mem.set("mc:toolboxAuto", "0");
+  assert.equal(getPref("asmCollide"), true);
+  assert.equal(getPref("toolboxAuto"), false);
+  assert.equal(parsePref("asmBom", "parts"), "parts");
+  assert.equal(parsePref("asmBom", "flat"), "top");
+  assert.equal(parsePref("simPasses", "7"), 3);
+  assert.equal(parsePref("simPasses", "2.5"), 3);
+  assert.equal(parsePref("simAmbient", "-20"), -20);
+  assert.equal(parsePref("simAmbient", "0"), 0);
+  assert.equal(parsePref("simAmbient", "900"), 25);
+  assert.equal(parsePref("flowLevel", "0"), 4);
+  assert.equal(parsePref("tunnelLevel", "7"), 7);
+  assert.equal(parsePref("windSpeed", "0"), 10);
+  assert.deepEqual(studyDefaults(), { passes: 3, ambient: 25, auto: true, flowLevel: 4, tunnelLevel: 2, wind: 10 });
+  setPrefs({ simPasses: 5, simAmbient: 40, simAuto: false, flowLevel: 2, tunnelLevel: 3, windSpeed: 30 });
+  assert.deepEqual(studyDefaults(), { passes: 5, ambient: 40, auto: false, flowLevel: 2, tunnelLevel: 3, wind: 30 });
+});

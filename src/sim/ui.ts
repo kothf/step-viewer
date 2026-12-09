@@ -2,6 +2,7 @@
 // support and load panels with face picking), Solve with progress, and the result plot on the model.
 // The study lives in `PartDoc.studies` (undo steps like any edit); results are view-only and go out of
 // date when the model, the material or the study changes.
+import { getPref, studyDefaults } from "../prefs";
 import { airBalance, type AirBalance } from "./airBalance";
 import * as THREE from "three";
 import { cmTab, onCmTab, selectCmTab } from "../commandBar";
@@ -153,7 +154,18 @@ const AUTO_DELAY = 700;
  * smoke test's thermal blocks solve only when they click Solve.
  */
 function thermalAutoDefault(): boolean {
-  return !(navigator.webdriver && !new URLSearchParams(location.search).has("simauto"));
+  return getPref("simAuto") && !(navigator.webdriver && !new URLSearchParams(location.search).has("simauto"));
+}
+/** Settings ▸ Analysis: passes, ambient, grid levels and wind of a study made now. */
+function withDefaults(st: Study, tunnel = false) {
+  const d = studyDefaults();
+  if (st.kind === "static" || st.kind === "thermal") st.settings.passes = d.passes;
+  if (st.kind === "thermal") st.settings.ambient = d.ambient;
+  if (st.flow) {
+    st.flow.level = tunnel ? d.tunnelLevel : d.flowLevel;
+    if (st.flow.tunnel) st.flow.tunnel.speed = d.wind;
+  }
+  return st;
 }
 /** The memory budget typed in the address (`?simmem=<MB>`, for tests), bytes; 0 = the default. */
 const memLimit = () => { const v = Number(new URLSearchParams(location.search).get("simmem")); return v > 0 ? v * 2 ** 20 : 0; };
@@ -1343,6 +1355,7 @@ export class SimController {
       while (names.has(`${t("Wind tunnel")} ${k}`)) k++;
       st.name = `${t("Wind tunnel")} ${k}`;
     }
+    withDefaults(st, kind === "flow" && tunnel);
     if (kind === "thermal" && thermalAutoDefault()) st.auto = true;
     if (kind === "thermal" && this.host.asm()) {
       const id = this.foundBoard();
@@ -1367,7 +1380,7 @@ export class SimController {
     const ths = (doc.studies ?? []).filter(s => s.kind === "thermal");
     const cur = this.study(), th = cur?.kind === "thermal" ? cur : ths.find(s => s.id === this.modeFor) ?? ths[ths.length - 1];
     if (!th) { toast(t("Make a thermal study of the part first: its heat sources and cooling go with the flow study."), "warn"); return; }
-    const st = newStudy(doc.studies ?? [], "flow"), fl = st.flow!;
+    const st = withDefaults(newStudy(doc.studies ?? [], "flow")), fl = st.flow!;
     const names = new Set((doc.studies ?? []).map(s => s.name)), base = t("Air of {name}", { name: th.name });
     st.name = base;
     for (let k = 2; names.has(st.name); k++) st.name = `${base} (${k})`;
@@ -1393,11 +1406,11 @@ export class SimController {
   boardStudy(spec: { ambient?: number; emissivity?: number; enclosure?: "open" | "vented" | "closed"; down?: [number, number, number]; heat: PackageHeat[]; board?: { comp: string; t: number; stack?: Partial<BoardStack> }; split?: boolean; /** The package the study was made from: its results are compared with it (FR-TRES-030). */ map?: { pkg: ThermalPackage; name: string; shift: [number, number, number] } }): string | null {
     const doc = this.host.doc();
     if (!doc) return null;
-    const st = newStudy(doc.studies ?? [], "thermal");
+    const st = withDefaults(newStudy(doc.studies ?? [], "thermal"));
     if (thermalAutoDefault()) st.auto = true;
     if (spec.enclosure) st.settings.enclosure = spec.enclosure;
     // the package's ambient wins over the enclosure preset's
-    st.settings.ambient = spec.ambient !== undefined && Number.isFinite(spec.ambient) ? spec.ambient : ENCLOSURES.find(x => x.id === spec.enclosure)?.ambient ?? DEFAULT_AMBIENT;
+    st.settings.ambient = spec.ambient !== undefined && Number.isFinite(spec.ambient) ? spec.ambient : ENCLOSURES.find(x => x.id === spec.enclosure)?.ambient ?? st.settings.ambient ?? DEFAULT_AMBIENT;
     if (spec.down) st.settings.down = spec.down;
     if (spec.board?.comp) st.comps = { [spec.board.comp]: { board: { ...DEFAULT_STACK, ...(spec.board.stack ?? {}), ...(spec.board.t > 0 ? { t: Math.round(spec.board.t * 1000) / 1000 } : {}) } } };
     st.loads.push({ id: "l1", name: itemName(st, "pkgheat", t), type: "pkgheat", faces: [], parts: spec.heat, ...(spec.board?.comp ? { board: spec.board.comp, split: true } : {}) });

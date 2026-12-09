@@ -35,7 +35,7 @@ export interface PrefsHost {
   commands?(): [string, string, string][];
 }
 
-export type SettingsPage = "general" | "units" | "view" | "mouse" | "keys" | "modelling" | "sketch" | "materials" | "drawings" | "performance";
+export type SettingsPage = "general" | "units" | "view" | "mouse" | "keys" | "modelling" | "sketch" | "materials" | "drawings" | "assemblies" | "analysis" | "performance";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const UNITS = ["mm", "cm", "m", "in", "ft"];
@@ -66,6 +66,8 @@ const PAGES: [SettingsPage, string, string][] = [
   ["sketch", "Sketch", "M2.5 13.5 12 4l1.5 1.5L4 15H2.5zM10.5 5.5l1.5 1.5"],
   ["materials", "Materials", "M3 3.5h10v9H3zM3 6.5h10M3 9.5h10M6.5 3.5v9"],
   ["drawings", "Drawings", "M2.5 2.5h11v11h-11zM8.5 10.5h5M8.5 10.5v3M4.5 4.5h4v4h-4z"],
+  ["assemblies", "Assemblies", "M2.5 2.5h5v5h-5zM8.5 8.5h5v5h-5zM7.5 5h3.5v3.5"],
+  ["analysis", "Analysis", "M2 13.5h12M3.5 11l3-4 3 2 4-6"],
   ["performance", "Performance", "M2.5 11.5a5.5 5.5 0 1 1 11 0M8 11.5l2.5-3.5M4.5 11.5h.01M11.5 11.5h.01"],
 ];
 
@@ -190,6 +192,21 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
       + group("Title block",
         row("Created by", "Your name in new drawings' title blocks.", id => `<input id="${id}" type="text" maxlength="80" data-p="drwAuthor" value="${esc(p.drwAuthor)}" translate="no" />`)
         + row("Company", "", id => `<input id="${id}" type="text" maxlength="80" data-p="drwCompany" value="${esc(p.drwCompany)}" translate="no" />`)),
+    assemblies: group("Moving components",
+      chk("asmCollide", "Collision detection", "A dragged component stops where it would touch another. The Move panel switches it too."))
+      + group("Toolbox",
+        chk("toolboxAuto", "Follow the hole size", "A screw, nut or pin dropped on a hole takes the size that fits it."))
+      + group("Bill of materials",
+        row("BOM type", "What the bill of materials lists when it opens; changing it there changes this too.", sel(`data-p="asmBom"`, opt("top", "Top level", p.asmBom) + opt("parts", "Parts only", p.asmBom)))),
+    analysis: `<p class="set-help set-gnote">${esc(t("What new studies start with. Studies you already have keep their own values."))}</p>`
+      + group("Structural and thermal",
+        row("Passes", "Each pass solves with more detail; solving stops early when the answer settles.", sel(`data-p="simPasses"`, [1, 2, 3, 4, 5, 6].map(n => opt(String(n), String(n), String(p.simPasses), true)).join("")))
+        + row("Ambient temperature", "The air and surroundings the heat goes to.", id => `<input id="${id}" type="number" min="-100" max="500" step="any" data-p="simAmbient" value="${p.simAmbient}" /> <span class="muted">°C</span>`)
+        + chk("simAuto", "Solve thermal studies on change", "Solves again by itself after each change to the model or its set-up."))
+      + group("Flow",
+        row("Grid level, internal flow", "1 is coarse and fast, 7 fine and slow.", sel(`data-p="flowLevel"`, [1, 2, 3, 4, 5, 6, 7].map(n => opt(String(n), String(n), String(p.flowLevel), true)).join("")))
+        + row("Grid level, wind tunnel", "1 is coarse and fast, 7 fine and slow.", sel(`data-p="tunnelLevel"`, [1, 2, 3, 4, 5, 6, 7].map(n => opt(String(n), String(n), String(p.tunnelLevel), true)).join("")))
+        + row("Wind speed", "", id => `<input id="${id}" type="number" min="0.001" max="1000" step="any" data-p="windSpeed" value="${p.windSpeed}" /> <span class="muted">m/s</span>`)),
     performance: group("Disk cache",
       chk("diskCache", "Keep built geometry on disk", "Reopening a part, an assembly, a drawing or a file reads what was built last time instead of building it again.")
       + row("Size limit", "Past this, what was opened longest ago goes first.", sel(`data-p="cacheLimit"`, CACHE_CHOICES.map(mb => opt(String(mb), mb ? mbText(mb) : t("Automatic ({size})", { size: mbText(CACHE_LIMIT / 1048576) }), String(p.cacheLimit), true)).join("")))
@@ -450,7 +467,7 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
       if (el instanceof HTMLInputElement && el.type === "checkbox") out[k] = el.checked;
       else if (typeof DEFAULT_PREFS[k] === "number") {
         const n = Number(el.value.replace(",", "."));
-        out[k] = el.value.trim() === "" ? (k === "gridStep" ? 0 : DEFAULT_PREFS[k]) : Number.isFinite(n) && (n >= 0 || k === "drwLin" || k === "drwAng") ? n : DEFAULT_PREFS[k];
+        out[k] = el.value.trim() === "" ? (k === "gridStep" ? 0 : DEFAULT_PREFS[k]) : Number.isFinite(n) && (n >= 0 || k === "drwLin" || k === "drwAng" || k === "simAmbient") ? n : DEFAULT_PREFS[k];
       } else out[k] = el.value;
     }
     out.snaps = JSON.stringify([...dlg.querySelectorAll<HTMLInputElement>("[data-sksnap]")].filter(i => i.checked).map(i => i.dataset.sksnap));

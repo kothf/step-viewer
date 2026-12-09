@@ -22075,6 +22075,49 @@ return JSON.stringify({ out, ev, tm });`);
       `settings 1.915: Drawings page sets what a new drawing starts with (${JSON.stringify(got)})`);
     await ctx.close();
   }
+  // 1.917: Settings ▸ Assemblies and ▸ Analysis: new studies start with the values set there.
+  if (inShard(5)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const sp = await ctx.newPage();
+    sp.on("pageerror", e => errors.push(e.message));
+    sp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await sp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await sp.goto(`${origin}/index.html?debug&nokernel`);
+    await sp.waitForFunction(() => window.__sv);
+    await sp.keyboard.press("Control+,");
+    await sp.waitForSelector("#prefs-dlg[open]");
+    await sp.click("#pt-assemblies");
+    await sp.check('#prefs-dlg [data-p="asmCollide"]');
+    await sp.selectOption('#prefs-dlg [data-p="asmBom"]', "parts");
+    await sp.click("#pt-analysis");
+    await sp.selectOption('#prefs-dlg [data-p="simPasses"]', "2");
+    await sp.fill('#prefs-dlg [data-p="simAmbient"]', "-5");
+    await sp.selectOption('#prefs-dlg [data-p="tunnelLevel"]', "3");
+    await sp.fill('#prefs-dlg [data-p="windSpeed"]', "20");
+    await sp.click('#prefs-dlg [data-a="ok"]');
+    await sp.waitForSelector("#prefs-dlg[open]", { state: "detached" });
+    const stored = await sp.evaluate(() => ({ collide: localStorage.getItem("mc:asmCollide"), bom: localStorage.getItem("mc:asmBom"), amb: localStorage.getItem("mc:simAmbient") }));
+    await sp.evaluate(() => window.__sv.modeller.newPart("Block"));
+    await sp.evaluate(() => window.__sv.modeller.store.change("Block", d => {
+      const P = (id, x, y) => ({ id, t: "point", x, y });
+      d.features.push({ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P("a", 0, 0), P("b", 40, 0), P("c", 40, 30), P("d", 0, 30),
+        { id: "l1", t: "line", a: "a", b: "b" }, { id: "l2", t: "line", a: "b", b: "c" }, { id: "l3", t: "line", a: "c", b: "d" }, { id: "l4", t: "line", a: "d", b: "a" }] },
+        { id: "x", type: "extrude", name: "Extrude1", sketch: "s", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await sp.waitForTimeout(300);
+    await sp.click("#cm-t-simulation");
+    await sp.click('#sim-tools [data-s="mode-thermal"]');
+    await simCmd(sp, "newthermal");
+    await sp.waitForTimeout(300);
+    const th = await sp.evaluate(() => { const st = window.__sv.modeller.store.doc.studies.at(-1); return { kind: st.kind, passes: st.settings.passes, ambient: st.settings.ambient }; });
+    await sp.click('#sim-tools [data-s="mode-flow"]');
+    await sp.click('#sim-tree [data-a="newtunnel"]').catch(() => simCmd(sp, "newtunnel"));
+    await sp.waitForTimeout(300);
+    const fl = await sp.evaluate(() => { const f = window.__sv.sim.state().flow; return { level: f.level, speed: f.tunnel?.speed }; });
+    check(stored.collide === "1" && stored.bom === "parts" && stored.amb === "-5" && th.kind === "thermal" && th.passes === 2 && th.ambient === -5 && fl.level === 3 && fl.speed === 20,
+      `settings 1.917: Assemblies and Analysis pages set what new studies start with (${JSON.stringify({ stored, th, fl })})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;
