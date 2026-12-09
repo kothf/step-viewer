@@ -122,3 +122,27 @@ test("performance settings: cache, workers, threads and native code", async () =
   assert.equal(nativeWanted(), null);
   assert.ok(RESTART_KEYS.includes("simThreads") && !RESTART_KEYS.includes("diskCache" as never));
 });
+
+test("drawing defaults: stored values and what a new drawing takes", async () => {
+  const { drawingDefaults } = await import("../../src/prefs");
+  mem.clear();
+  assert.equal(parsePref("drwLin", "-1"), -1);
+  assert.equal(parsePref("drwLin", "7"), -1);
+  assert.equal(parsePref("drwSize", "B5"), "A3");
+  assert.equal(parsePref("drwFormat", "user:fmt_x"), "user:fmt_x");
+  assert.equal(parsePref("drwFormat", "din"), "iso");
+  assert.equal(parsePref("drwText", "4"), 3.5);
+  let d = drawingDefaults();
+  assert.deepEqual(d.sheet, { size: "A3", projection: "first", format: "iso" });
+  assert.deepEqual(d.style, {});
+  assert.deepEqual(d.props, {});
+  setPrefs({ drwSize: "A2", drwProjection: "third", drwText: 5, drwLin: 2, drwAuthor: "A", drwFormat: "user:f1", drwPortrait: true });
+  d = drawingDefaults();
+  assert.equal(d.sheet.size, "A2");
+  assert.equal(d.sheet.projection, "third");
+  assert.equal(d.sheet.format, "iso");
+  assert.equal((d.sheet as { portrait?: boolean }).portrait, true);
+  assert.equal(d.userFormat, "f1");
+  assert.deepEqual(d.style, { text: 5, lin: 2 });
+  assert.equal((d.props as { author?: string }).author, "A");
+});
