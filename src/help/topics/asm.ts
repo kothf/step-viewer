@@ -162,6 +162,36 @@ ${tryIt("asm:interfere", "Проверить пересечения")}
 `,
   },
   {
+    id: "routes", group: "asm", title: ["Pipes, tubes and cables", "Трубы, трубки и кабели"],
+    en: `
+<ul>
+<li><b>Route</b> (Assembly tab) ▸ <b>Pipe</b> or <b>Tube</b> lays a pipe or tube between two connection points. Click the first point, then the second: the wall of a hole or boss (the route starts on its axis and leaves along it), a round edge, or a vertex. The path is drawn over the model at once, with its length and bends in the panel.</li>
+<li><b>Size</b>: steel pipes by nominal size (DN, outer diameter and wall per EN 10255, medium series), copper tubes by outer diameter × wall (EN 1057), or <b>Custom</b> with a typed outer diameter and wall. The first hole you click picks the largest size that fits it; choose another at any time.</li>
+<li><b>Bends</b>: a tube is bent, with the radius you type (at least the outer diameter; left empty it is twice that). A pipe gets <b>Elbows</b> (EN 10253-2 type 3D elbows, as separate bodies) or is a <b>Bent pipe</b>. A radius the path's legs have no room for is refused in the panel, with the reason beside the field.</li>
+<li>✓ adds the route as a part of the assembly (Pipe1, Tube1, steel or copper). Its ends follow the components they start on: move a plate and the route is laid again. If the hole or edge an end was on is gone, the route keeps its place and shows ⚠ in the tree.</li>
+<li>Right-click the route ▸ <b>Edit route…</b> changes its size, bends or ends; <b>Edit path</b> opens its 3D sketch, where you can move points and add legs; <b>Cut list…</b> shows the straight pieces (or the developed length of a bent tube), elbows and bends, with CSV. The assembly's <b>BOM</b> lists pipe and tube by size with the total length, and elbows by size and angle.</li>
+<li><b>Route</b> ▸ <b>Cable</b> lays a cable or a bundle between two connection points, as a smooth curve. Under <b>Cables</b> type each cable's name, diameter and how many there are: the panel shows the bundle's diameter (seven cables of 4 mm make 12 mm). With <b>Add clips</b> on, click flat faces in the order the cable passes them: each click puts a clip there, sized for the bundle, and the cable goes through its opening. <b>Turn</b> turns a clip a quarter turn on its face.</li>
+<li><b>Smallest radius</b> is 6 × the diameter unless you type one. A bend below it is marked red in the view and named in the panel; ✓ still adds the cable. <b>Allowance</b> (per cent, or mm per end) is added to the path for the cut length. <b>Cut list…</b> has a row per cable with its cut length, and CSV; the BOM lists cable by diameter with the total length, and the clips.</li>
+<li>Limits of cables: one cable route runs from one point to one other, with no branches. A clip stays where it was put (move it like any component, and the cable follows). The curve leaves each end along its hole and passes each clip along its opening; it is not adjusted further for the bend radius, so a low clip close to a hole can give a tight bend. Cable colours and a cable table on drawings are not there yet.</li>
+<li>Not there yet: flanges, fittings and tees at the ends, sloped runs, hoses, and a clearance check of the route against other components. A route goes along the X, Y and Z directions, so two holes side by side may need more room, a smaller radius, or an edited path.</li>
+</ul>
+`,
+    ru: `
+<ul>
+<li><b>Трасса</b> (вкладка «Сборка») ▸ <b>Труба</b> или <b>Трубка</b> прокладывает трубу или трубку между двумя точками подключения. Щёлкните первую точку, затем вторую: стенку отверстия или бобышки (трасса начинается на оси и выходит вдоль неё), круглую кромку или вершину. Путь сразу рисуется поверх модели, а длина и сгибы видны на панели.</li>
+<li><b>Размер</b>: стальные трубы по условному проходу (DN, наружный диаметр и стенка по EN 10255, средняя серия), медные трубки по наружному диаметру × стенке (EN 1057) или <b>Свой размер</b> с введёнными диаметром и стенкой. По первому отверстию выбирается наибольший подходящий размер; его можно сменить в любой момент.</li>
+<li><b>Сгибы</b>: трубка гнётся с заданным радиусом (не меньше наружного диаметра; пустое поле означает два диаметра). Труба получает <b>отводы</b> (EN 10253-2, тип 3D, отдельными телами) или <b>гнётся</b>. Радиус, для которого на участках пути нет места, не принимается, причина показана рядом с полем.</li>
+<li>✓ добавляет трассу как деталь сборки (Pipe1, Tube1, сталь или медь). Её концы следуют за компонентами, на которых начинаются: сдвиньте пластину, и трасса проложится заново. Если отверстия или кромки, на которой был конец, больше нет, трасса остаётся на месте и получает ⚠ в дереве.</li>
+<li>Правый щелчок по трассе ▸ <b>Изменить трассу…</b> меняет размер, сгибы или концы; <b>Изменить путь</b> открывает её трёхмерный эскиз, где можно двигать точки и добавлять участки; <b>Список вырезов…</b> показывает прямые отрезки (или развёрнутую длину гнутой трубки), отводы и сгибы, с CSV. <b>Спецификация</b> сборки показывает трубы и трубки по размеру с общей длиной, а отводы по размеру и углу.</li>
+<li><b>Трасса</b> ▸ <b>Кабель</b> прокладывает кабель или жгут между двумя точками подключения плавной кривой. В группе <b>Кабели</b> введите имя, диаметр и количество каждого кабеля: панель покажет диаметр жгута (семь кабелей по 4 мм дают 12 мм). Пока включено <b>Добавить хомуты</b>, щёлкайте плоские грани в том порядке, в котором их проходит кабель: каждый щелчок ставит хомут под размер жгута, и кабель идёт через его отверстие. <b>Повернуть</b> поворачивает хомут на четверть оборота на грани.</li>
+<li><b>Наименьший радиус</b> равен 6 диаметрам, если не введён свой. Изгиб меньше него отмечается красным на модели и называется на панели; ✓ всё равно добавляет кабель. <b>Припуск</b> (в процентах или в мм на конец) прибавляется к пути и даёт длину реза. <b>Список вырезов…</b> показывает строку на каждый кабель с длиной реза и сохраняет CSV; спецификация показывает кабель по диаметру с общей длиной и хомуты.</li>
+<li>Ограничения кабелей: одна трасса идёт от одной точки к одной другой, без ответвлений. Хомут остаётся там, где поставлен (его можно двигать как любой компонент, кабель пойдёт следом). Кривая выходит из каждого конца вдоль отверстия и проходит каждый хомут вдоль его отверстия; под радиус изгиба она дальше не подгоняется, поэтому низкий хомут рядом с отверстием может дать крутой изгиб. Цветов кабелей и таблицы кабелей на чертежах пока нет.</li>
+<li>Пока нет: фланцев, фитингов и тройников на концах, уклонов, шлангов и проверки зазора трассы с другими компонентами. Трасса идёт вдоль направлений X, Y и Z, поэтому двум отверстиям рядом может понадобиться больше места, меньший радиус или правка пути.</li>
+</ul>
+`,
+    keys: "route routing pipe tube cable harness bundle clip elbow bend cut list трасса труба трубка кабель жгут хомут отвод сгиб",
+  },
+  {
     id: "in-context", group: "asm", title: ["Edit in context", "Редактирование в контексте"],
     en: `
 <ul>

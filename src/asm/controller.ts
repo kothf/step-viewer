@@ -16,6 +16,7 @@ import { PART_EXT, toJson, unpackPart } from "../model/file";
 import { t, onLangChange } from "../i18n";
 import { featureLabel } from "../model/controller";
 import { askFileName, confirmModal, toast, untoast } from "../ui";
+import { ModifyBox } from "../modifyBox";
 import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
 import { encodeAsmPreview, placedPreview, readAsmPreview } from "./preview";
 import { asmCtxMark, BAD_FILE_CHARS, hasContent, nextPartName } from "./inPlace";
@@ -27,6 +28,13 @@ import { activate as activatePartConfig } from "../model/configs";
 import { refreshExprs } from "../model/params";
 import { ctxEdgeRefs, ctxRefs, findCtxEdge, moveEdgeGeo, syncCtx, type CtxComp, type CtxEdgeSeen, type PartContext } from "../model/context";
 import { partRefs, refKind, edgeRef, vertexRef, originOf, pathGeo, pathRefOf, ORIGIN_REFS, type OriginRef } from "./refGeo";
+import { routeMetrics, routeOf, routePart, withRoute } from "../route/route";
+import { sizeForHole as pipeForHole, sizeRow, sizesOf } from "../route/sizes";
+import { cableDraftOf, cableDraftProblem, cableFeature, cablePath, cableWarnings, newCable, seatClips, type CableDraft } from "../route/asmCable";
+import { cablePanelHtml, showCableCuts } from "../route/cablePanel";
+import { cableMetrics, cablePart, cableSketch, clipOf, clipPart, clipSize, clipTf, isClip, routePoints } from "../route/cable";
+import { draftFeature, draftPath, draftProblem, routeBom, syncRoute, type RouteDraft } from "../route/asmRoute";
+import { routePanelHtml, showRouteCuts, shownDesc } from "../route/panel";
 import { camOff, dirOf, mateDefaults, mechFits, typesFor, placeGeo, solve, type Geo, type SolveResult } from "./solver";
 import { pathNearestWorld } from "./pathCurve";
 import { camLoop, camRefOf, camGeoOf } from "./camProfile";
@@ -40,20 +48,22 @@ import { pickMaterial } from "../materialPicker";
 import { isLongPress } from "../longPress";
 import { lassoMode, mergeSel, rectRegion, regionProbe, type Rect, type Region as SelArea } from "../boxSelect";
 import { SelDrag } from "../selDrag";
-import { toRef, type MatRef } from "../tools/materials";
+import { findMaterial, toRef, type MatRef } from "../tools/materials";
 import { FASTENERS, TOOLBOX_GROUPS, defaultLength, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, type FastenerKind, type ToolboxGroup } from "./fasteners";
 import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
 import { fanById, fanRatings } from "../flow/fans";
 import { applySolved, autoExplode, expandPatterns, explodeAt, explodeOffsets, flattenSubs, patternSteps, solveView, topOf, type Expanded } from "./patterns";
 import { STOPPED, type AsmFeatureStatus } from "../model/kernelClient";
 import type { AsmComponentStatus, AsmDoc, AsmFeature, CompPattern, Component, ExplodeStep, ExplodeView, Mate, MateRef, MateType, Tf } from "./types";
-import type { BodyProps, PartDoc, PlaneRef, V3 } from "../model/types";
+import type { BodyProps, PartDoc, PlaneRef, RouteEnd, V3 } from "../model/types";
 import { bodyMasses, combine, rotateSym, type MassBody, type OwnBody } from "../tools/inertia";
 import type { PartData, TreeNode } from "../topology";
 import type { Viewer } from "../viewer/Viewer";
 
 export interface AsmHost {
   viewer: Viewer;
+  /** Names of the open documents (tab labels less the extension), so a new assembly takes a free name. */
+  openNames?(): string[];
   /** An assembly was saved to a file (File ▸ recent documents). */
   saved?(name: string, bytes: Uint8Array): void;
   /** The assembly wrote these part files: open tabs of the same parts save to them from now on. */
@@ -105,6 +115,8 @@ interface MateDraft { edit?: string; a?: MateRef; b?: MateRef; c?: MateRef; d?: 
 
 /** An assembly kept in a document tab while another document is shown. */
 /** The Mate panel's message when a mate cannot be solved even from turned starts. */
+/** Mates that only bound a motion: they take away no freedom, so they are never refused as repeats. */
+const LIMIT_TYPES = new Set(["limitdist", "limitangle"]);
 /** E-MMT-CAMOFF: a cam mate whose follower cannot stay within the cam's height. */
 const CAM_OFF = "The follower cannot reach the cam within its thickness. Move it level with the cam, or pick a follower that lies across it.";
 const MATE_FAILS = "This mate cannot be solved with the others: the assembly would be over-defined, or the components stand too far from where the mate puts them. Move them closer and try again.";
@@ -206,6 +218,10 @@ export class AsmController {
   dragKind: FastenerKind | null = null;
   /** Mate reference panel (FR-MATE-011): the component, the reference's name and its faces (up to three). */
   refing: { comp: string; name: string; faces: string[] } | null = null;
+  /** The Route panel (FRS-mechanisms RT1). */
+  routing: (RouteDraft & { note?: number }) | null = null;
+  /** The Cable panel (FRS-mechanisms RT2). */
+  cabling: CableDraft | null = null;
   /** Assembly feature panel (FR-ASM-027): the hole or cut being made or edited; `at`/`n`/`x` in `ref.comp`'s coordinates. */
   featuring: { edit?: string; type: "hole" | "cut"; ref?: MateRef; at?: V3; n?: V3; x?: V3; dia: number; w: number; h: number; depth: number | null; comps: string[] | null } | null = null;
   /** Assembly feature results of the last build. */
@@ -222,6 +238,7 @@ export class AsmController {
     host.viewer.scene.add(this.overlay);
     host.viewer.scene.add(this.toolGhost);
     host.viewer.scene.add(this.explodeLines);
+    host.viewer.onRender(() => this.placeMateValue());
     this.bindTabHide();
     // Box selection of components (FR-SEL-008).
     // A part file saved in another program or tab comes in when the window gets the focus back.
@@ -335,7 +352,7 @@ export class AsmController {
     };
   }
   /** Clicks in the view pick mate faces (Smart measure leaves them alone). */
-  get picking() { return !!this.mating || !!this.patterning || !!this.exploding || !!this.fastening || !!this.refing || !!this.featuring || !!this.placing; }
+  get picking() { return !!this.mating || !!this.patterning || !!this.exploding || !!this.fastening || !!this.refing || !!this.featuring || !!this.placing || !!this.routing || !!this.cabling; }
 
   /** The document with pattern instances added (what the kernel builds and the BOM counts). */
   private expand(doc: AsmDoc): Expanded {
@@ -364,8 +381,16 @@ export class AsmController {
 
   // ---------- open, new, close ----------
 
+  /** Assembly1, Assembly2, …: the first name no open document has, as new parts do. */
+  private freeAsmName() {
+    const used = new Set(this.host.openNames?.() ?? []);
+    let n = 1;
+    while (used.has(`Assembly${n}`)) n++;
+    return `Assembly${n}`;
+  }
+
   newAssembly() {
-    this.load({ schema: 1, kind: "assembly", id: uid("a_"), name: "Assembly1", units: { length: "mm", decimals: 2 }, components: [], parts: {} }, "", null);
+    this.load({ schema: 1, kind: "assembly", id: uid("a_"), name: this.freeAsmName(), units: { length: "mm", decimals: 2 }, components: [], parts: {} }, "", null);
     toast(t("New assembly: insert a part or a STEP model as the first component; it is fixed at the origin."));
   }
 
@@ -396,7 +421,7 @@ export class AsmController {
     if (!open) return;
     const pd = JSON.parse(JSON.stringify(open.doc)) as PartDoc;
     const file = open.fileName || `${pd.name}.mcadprt`;
-    this.load({ schema: 1, kind: "assembly", id: uid("a_"), name: "Assembly1", units: { length: "mm", decimals: 2 }, components: [], parts: {} }, "", null);
+    this.load({ schema: 1, kind: "assembly", id: uid("a_"), name: this.freeAsmName(), units: { length: "mm", decimals: 2 }, components: [], parts: {} }, "", null);
     this.insertPart(pd, file);
     this.undoStack = [];
     toast(t("New assembly with {name} fixed at the origin. Insert more components from the Assembly tab.", { name: file }));
@@ -482,6 +507,7 @@ export class AsmController {
 
   /** Document tabs (FR-DOC-003): the open assembly with its undo history, kept while another document is shown. */
   park(): AsmTab | null {
+    this.mateLabel?.remove(); this.mateLabel = null;
     if (!this.doc) return null;
     this.closeTools();
     this.hideCrumbs();
@@ -567,6 +593,7 @@ export class AsmController {
   }
 
   close() {
+    this.mateLabel?.remove(); this.mateLabel = null;
     if (!this.doc) return;
     this.hideCrumbs();
     this.isolated = null;
@@ -619,6 +646,7 @@ export class AsmController {
     fn(next);
     this.applySolve(next);
     this.syncContext(next);
+    this.syncRoutes(next);
     if (this.interfere?.pairs) { this.interfere.pairs = null; this.clearOverlay(); }
     if (JSON.stringify(next) === before) { this.renderTree(); return; }
     this.undoStack.push(before);
@@ -701,7 +729,7 @@ export class AsmController {
           this.drawPicked();
         } catch (err) {
           if (gen !== this.gen || (err as Error).message === STOPPED) return;
-          toast(t("The assembly could not be rebuilt: {err}", { err: (err as Error).message }), true);
+          toast(t("The assembly could not be rebuilt: {err}", { err: t(String((err as Error)?.message ?? err)) }), true);
         }
       } while (this.again);
       $("#asm-busy").hidden = true;
@@ -718,6 +746,8 @@ export class AsmController {
       if (this.doc && this.syncContext(this.doc)) {
         if (++this.ctxPasses <= 3) { this.renderTree(); this.rebuild(); return; }
       } else this.ctxPasses = 0;
+      // Routes (FR-RTE-007) follow a reference the rebuild moved inside its part.
+      if (this.doc && this.syncRoutes(this.doc)) { if (++this.routePasses <= 2) { this.renderTree(); this.rebuild(); return; } } else this.routePasses = 0;
       // Patterns whose direction was learnt only now: build again with their instances.
       const before = this.expanded?.bad.length ?? 0;
       if (this.doc?.patterns?.length && before && this.expand(this.doc).bad.length < before) { this.rebuild(); return; }
@@ -757,7 +787,7 @@ export class AsmController {
       this.drawOverlay();
     } catch (err) {
       // The panel was closed while the clearance rows were still being worked out (opening a part stops the kernel): nothing failed for the user (exam #95).
-      if (this.interfere === it) toast(t("Interference detection failed: {err}", { err: (err as Error).message }), true);
+      if (this.interfere === it) toast(t("Interference detection failed: {err}", { err: t(String((err as Error)?.message ?? err)) }), true);
     }
     finally { $("#asm-busy").hidden = true; }
     this.renderPanel();
@@ -900,7 +930,8 @@ export class AsmController {
       const v = this.volumes.get(k);
       return v !== undefined && p.doc.material ? (v / 1e6) * p.doc.material.density : null;
     };
-    const rows: { item: number; part: string; number: string; description: string; material: string; qty: number; mass: number | null; vendor: string; url: string }[] = [];
+    const rows: { item: number; part: string; number: string; description: string; material: string; qty: number; mass: number | null; vendor: string; url: string; route?: boolean }[] = [];
+    const routes: PartDoc[] = [];
     const at = new Map<string, number>(), same = new Map<string, string>();
     // Parts only: the same part used at the top and inside sub-assemblies is one row.
     const group = (k: string) => {
@@ -911,6 +942,9 @@ export class AsmController {
     };
     for (const c of (mode === "parts" ? flat : top).components) {
       if (c.suppressed) continue;
+      // Routes are listed after the parts as pipe by size with its total length, and elbows by angle (FR-RTE-009).
+      const rd = entry(c.part)?.doc;
+      if (rd && !entry(c.part)!.asm && routeOf(rd)) { routes.push(rd); continue; }
       const gk = group(c.part);
       let i = at.get(gk);
       if (i === undefined) {
@@ -924,6 +958,7 @@ export class AsmController {
       }
       rows[i].qty++;
     }
+    for (const r of routeBom(routes)) rows.push({ item: rows.length + 1, part: r.part, number: "", description: "", material: r.material, qty: r.qty, mass: r.mass, vendor: "", url: "", route: true });
     return rows;
   }
 
@@ -933,7 +968,7 @@ export class AsmController {
     if (sel) { sel.value = this.bomMode; sel.onchange = () => { this.bomMode = sel.value as "top" | "parts"; dlg.close(); this.showBom(); }; }
     const kg = (m: number | null) => (m === null ? "" : m.toLocaleString(undefined, { maximumFractionDigits: 4 }));
     $("#asm-bom-body").innerHTML = `<table class="v-table"><thead><tr><th>${esc(t("Item"))}</th><th>${esc(t("Part"))}</th><th>${esc(t("Part number"))}</th><th>${esc(t("Description"))}</th><th>${esc(t("Material"))}</th><th>${esc(t("Qty"))}</th><th>${esc(t("Mass (kg)"))}</th><th>${esc(t("Vendor"))}</th></tr></thead><tbody>`
-      + rows.map(r => `<tr><td>${r.item}</td><td translate="no">${esc(r.part)}</td><td translate="no">${esc(r.number)}</td><td translate="no">${esc(r.description)}</td><td>${esc(r.material ? t(r.material) : "")}</td><td>${r.qty}</td><td>${kg(r.mass)}</td>`
+      + rows.map(r => `<tr><td>${r.item}</td><td translate="no"${r.route ? " data-route" : ""}>${esc(r.route ? shownDesc(r.part) : r.part)}</td><td translate="no">${esc(r.number)}</td><td translate="no">${esc(r.description)}</td><td>${esc(r.material ? t(r.material) : "")}</td><td>${r.qty}</td><td>${kg(r.mass)}</td>`
         + `<td translate="no">${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" data-buy>${esc(r.vendor)}</a>` : ""}</td></tr>`).join("") + `</tbody></table>`;
     const done = () => dlg.close();
     dlg.querySelector<HTMLButtonElement>("[data-a=close]")!.onclick = done;
@@ -969,7 +1004,7 @@ export class AsmController {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       toast(t("Saved as STEP"), "success");
-    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); }
+    } catch (err) { toast(t("Export failed: {err}", { err: t(String((err as Error)?.message ?? err)) }), true); }
     finally { $("#asm-busy").hidden = true; }
   }
 
@@ -1586,6 +1621,422 @@ export class AsmController {
     }));
   }
 
+  // ---------- routes: pipes and tubes (FRS-mechanisms RT1) ----------
+
+  /** Start route (FR-RTE-001): the panel opens and the view picks the two connection points. */
+  startRoute(kind: "pipe" | "tube") {
+    if (!this.doc) return;
+    this.closeTools();
+    const row = sizesOf(kind)[kind === "pipe" ? 2 : 4];
+    this.routing = { kind, dn: row.dn, od: row.od, wall: row.wall, mode: kind === "pipe" ? "elbow" : "bent", r: null, ends: [null, null], focus: 0 };
+    this.renderAll();
+  }
+
+  /** Edit route (FR-RTE-012): the panel with the route's size and bends; its path is kept unless an end is picked again. */
+  editRoute(id: string) {
+    const c = this.comp(id), r = c && routeOf(this.doc?.parts[c.part]?.doc);
+    if (!c || !r) return;
+    this.closeTools();
+    const f = r.f;
+    if (f.kind === "cable") { this.editCable(id); return; }
+    this.routing = { kind: f.kind, edit: id, dn: sizeRow(f.kind, f.size.dn) ? f.size.dn! : "", od: f.size.od, wall: f.size.wall, mode: f.bend.mode, r: f.bend.mode === "bent" && f.bend.r != null ? f.bend.r : null, ends: [{ ...f.ends[0] }, { ...f.ends[1] }], focus: 0, sized: true, keep: r.sk };
+    this.selected = id;
+    this.renderAll();
+    this.drawRoutePreview();
+  }
+
+  private routeOfComp(id: string) { const c = this.comp(id); return c ? routeOf(this.doc?.parts[c.part]?.doc) : null; }
+
+  /** The connection point under the pointer: the end of a hole or boss, the centre of a round edge, or a vertex. */
+  private routeEndAt(x: number, y: number): { end: RouteEnd; dia?: number } | { err: string } {
+    const none = { err: t("Click the wall of a hole or boss, a round edge or a vertex of a component.") };
+    const eh = this.host.edgeAt?.(x, y) ?? null, edge = eh ? this.edgeRefName(eh) : null;
+    const hit = this.host.partAt(x, y);
+    const idx = edge ? eh!.idx : hit?.idx;
+    if (idx === undefined) return none;
+    const id = this.shownIds[idx], c = this.comp(id);
+    if (!c) return this.comp(topOf(id)) ? { err: t("Routes start on part components, not inside a sub-assembly.") } : none;
+    if (routeOf(this.doc?.parts[c.part]?.doc)) return { err: t("Pick a connection point on another component, not on a route.") };
+    const cam = this.host.viewer.camera, look = new THREE.Vector3();
+    cam.getWorldDirection(look);
+    const local = (at: V3, dir: V3) => { const inv = invert(c.tf); return { at: applyPoint(inv, at), dir: applyDir(inv, dir) }; };
+    const made = (at: V3, dir: V3, ref: string, dia?: number) => ({ end: { at, dir, comp: id, ref, local: local(at, dir) } as RouteEnd, dia });
+    if (edge) {
+      const g = this.worldGeo({ comp: id, face: edge });
+      if (g?.k === "point") return made(g.p, [0, 0, 0], edge);
+      // a round edge: its centre, leaving along the axis on the side seen
+      if (g?.k === "axis" && g.c) { const s = g.d[0] * look.x + g.d[1] * look.y + g.d[2] * look.z <= 0 ? 1 : -1; return made(g.p, [g.d[0] * s, g.d[1] * s, g.d[2] * s], edge, 2 * g.r); }
+    }
+    if (!hit) return none;
+    const face = this.faceNames[hit.idx]?.[hit.face], data = this.host.viewer.parts[hit.idx]?.data, fi = data?.faces[hit.face];
+    const g = face ? this.worldGeo({ comp: id, face }) : null;
+    if (!face || !data || !fi || g?.k !== "axis" || fi.type !== "cylinder") return none;
+    // the cylinder's end nearer the click, the way out of it
+    let lo = Infinity, hi = -Infinity;
+    for (let i = fi.triStart * 3; i < (fi.triStart + fi.triCount) * 3; i++) {
+      const v = data.index[i] * 3;
+      const s = (data.positions[v] - g.p[0]) * g.d[0] + (data.positions[v + 1] - g.p[1]) * g.d[1] + (data.positions[v + 2] - g.p[2]) * g.d[2];
+      if (s < lo) lo = s;
+      if (s > hi) hi = s;
+    }
+    const tc = (hit.point[0] - g.p[0]) * g.d[0] + (hit.point[1] - g.p[1]) * g.d[1] + (hit.point[2] - g.p[2]) * g.d[2];
+    const top = Math.abs(tc - hi) <= Math.abs(tc - lo), s = top ? hi : lo, k = top ? 1 : -1;
+    return made([g.p[0] + g.d[0] * s, g.p[1] + g.d[1] * s, g.p[2] + g.d[2] * s], [g.d[0] * k, g.d[1] * k, g.d[2] * k], face, 2 * g.r);
+  }
+
+  private pickRouteEnd(x: number, y: number) {
+    const d = this.routing;
+    if (!d) return;
+    const e = this.routeEndAt(x, y);
+    if ("err" in e) { toast(e.err, true); return; }
+    const other = d.ends[1 - d.focus];
+    if (other && Math.hypot(other.at[0] - e.end.at[0], other.at[1] - e.end.at[1], other.at[2] - e.end.at[2]) < 1e-6) { toast(t("The route's two ends are on the same point. Pick another connection point."), true); return; }
+    d.ends[d.focus] = e.end;
+    delete d.keep;
+    delete d.note;
+    // the size follows the first hole until the user picks one (FR-RTE-003)
+    if (!d.sized && d.focus === 0 && e.dia) {
+      const s = pipeForHole(d.kind, e.dia);
+      if (s) { d.dn = s.dn; d.od = s.od; d.wall = s.wall; } else d.note = e.dia;
+    }
+    if (d.focus === 0 && !d.ends[1]) d.focus = 1;
+    this.renderPanel();
+    this.drawRoutePreview();
+  }
+
+  /** The path's centreline and its two ends, drawn over the model while the panel is open. */
+  private drawRoutePreview() {
+    this.clearOverlay();
+    const d = this.routing;
+    if (!d) return;
+    const p = draftPath(d), mat = { depthTest: false, transparent: true };
+    const add = (o: THREE.Object3D, tag: string) => { o.userData.route = tag; o.renderOrder = 11; this.overlay.add(o); };
+    if (p && p.pts.length > 1) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(p.pts.flat(), 3));
+      add(new THREE.Line(g, new THREE.LineBasicMaterial({ ...mat, color: p.m.error ? 0xe03131 : 0xf08c00 })), "path");
+    }
+    d.ends.forEach((e, i) => {
+      if (!e) return;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(e.at, 3));
+      add(new THREE.Points(g, new THREE.PointsMaterial({ ...mat, color: i ? 0x1c7ed6 : 0x2f9e44, size: 12, sizeAttenuation: false })), i ? "end" : "start");
+    });
+    this.host.viewer.invalidate();
+  }
+
+  /** ✓: makes the route part (fixed, at the assembly's origin), or writes the edited size, bends and ends back. */
+  okRoute() {
+    const d = this.routing;
+    if (!d || !this.doc) return;
+    const [a, b] = d.ends;
+    if (!a || !b) { toast(t("Pick both connection points first."), true); return; }
+    const p = draftPath(d), pr = draftProblem(d, p);
+    if (pr || !p) { this.renderPanel(); this.host.selectLeftTab("asm"); $("#asm-pm [data-v=rerr]")?.scrollIntoView({ block: "nearest" }); return; }
+    const f = { ...draftFeature(d), ends: [a, b] as [RouteEnd, RouteEnd] };
+    if (d.edit) {
+      const c = this.comp(d.edit), key = c?.part;
+      this.routing = null;
+      this.clearOverlay();
+      if (key) this.change(doc => { const e = doc.parts[key], r = routeOf(e?.doc); if (e && r) e.doc = withRoute(e.doc, { ...r.f, ...f }, { ...p.sk, id: r.sk.id, name: r.sk.name }); });
+      this.renderAll();
+      return;
+    }
+    const word = d.kind === "pipe" ? "Pipe" : "Tube";
+    let n = 1;
+    while (Object.values(this.doc.parts).some(e => e.name === `${word}${n}`)) n++;
+    const name = `${word}${n}`, pd = routePart(name, f, p.pts);
+    const m = findMaterial(d.kind === "pipe" ? "Steel (carbon)" : "Copper");
+    if (m) pd.material = toRef(m);
+    const key = uid("p_"), id = uid("c_");
+    this.routing = null;
+    this.clearOverlay();
+    this.change(doc => {
+      doc.parts[key] = { name, file: `${name}${PART_EXT}`, doc: pd };
+      doc.components.push({ id, name: `${name}<1>`, part: key, tf: IDENTITY, fixed: true });
+    });
+    this.selected = id;
+    this.renderAll();
+    toast(t("{name} added. Right-click it for Edit route, Edit path and Cut list.", { name }));
+  }
+
+  /**
+   * Routes follow the components their ends are on (FR-RTE-007): an end goes where its component took it, back onto
+   * the axis or point of its reference; a reference that is gone leaves it where it was (E-RTE-LOST).
+   */
+  private syncRoutes(doc: AsmDoc): boolean {
+    let any = false;
+    const relaid: string[] = [];
+    for (const rc of doc.components) {
+      const e = doc.parts[rc.part];
+      if (!e || e.asm || !routeOf(e.doc)) continue;
+      const inv = invert(rc.tf);
+      const r = syncRoute(e.doc, end => {
+        const c = doc.components.find(x => x.id === end.comp);
+        if (!c || c.suppressed) return "lost";
+        const geo = this.geo.get(c.part);
+        if (!geo) return null;
+        const g = geo.get(end.ref!);
+        if (!g) return "lost";
+        const w = placeGeo(g, c.tf);
+        let at = end.local ? applyPoint(c.tf, end.local.at) : applyPoint(rc.tf, end.at), dir = end.local ? applyDir(c.tf, end.local.dir) : applyDir(rc.tf, end.dir);
+        if (w.k === "point") at = w.p;
+        else if (w.k === "axis") {
+          const s = w.c ? 0 : (at[0] - w.p[0]) * w.d[0] + (at[1] - w.p[1]) * w.d[1] + (at[2] - w.p[2]) * w.d[2];
+          at = [w.p[0] + w.d[0] * s, w.p[1] + w.d[1] * s, w.p[2] + w.d[2] * s];
+          const k = dir[0] * w.d[0] + dir[1] * w.d[1] + dir[2] * w.d[2] < 0 ? -1 : 1;
+          dir = [w.d[0] * k, w.d[1] * k, w.d[2] * k];
+        }
+        const snap = (v: V3) => v.map(q => Math.round(q * 1e9) / 1e9 + 0) as V3;
+        return { at: snap(applyPoint(inv, at)), dir: snap(applyDir(inv, dir)) };
+      });
+      if (!r) continue;
+      e.doc = r.doc;
+      any = true;
+      if (r.relaid) relaid.push(e.name);
+    }
+    if (relaid.length && this.doc) toast(t("{names}: the path could not follow its ends, so it was laid out again.", { names: relaid.join(", ") }));
+    return any;
+  }
+
+  /** The cut list of a route (FR-RTE-008): pipe pieces by length, elbows by angle, CSV. */
+  showRouteCutList(id: string) {
+    const c = this.comp(id), r = this.routeOfComp(id);
+    if (!c || !r) return;
+    const name = this.doc!.parts[c.part].name;
+    if (r.f.kind === "cable") { showCableCuts(name, r.f, cableMetrics(r.sk)); return; }
+    const m = routeMetrics(r.sk);
+    showRouteCuts(name, r.f, m);
+  }
+
+  private renderRoutePanel() {
+    const pm = $("#asm-pm"), d = this.routing!;
+    pm.hidden = false;
+    pm.dataset.id = "route";
+    const p = draftPath(d), pr = draftProblem(d, p);
+    const lost = d.ends.map(e => !!e?.lost);
+    pm.innerHTML = routePanelHtml(d, p, pr, [0, 1].map(i => { const e = d.ends[i]; return e ? (e.comp && e.ref && !lost[i] ? this.refText({ comp: e.comp, face: e.ref }) : t("Reference lost")) : ""; }));
+    pm.querySelector("[data-a=ok]")!.addEventListener("click", () => this.okRoute());
+    pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => this.closeTools());
+    const again = (keepFocus?: string) => { this.renderPanel(); this.drawRoutePreview(); if (keepFocus) pm.querySelector<HTMLElement>(keepFocus)?.focus(); };
+    pm.querySelectorAll<HTMLElement>("[data-re]").forEach(b => b.addEventListener("click", () => { d.focus = Number(b.dataset.re) as 0 | 1; again(`[data-re="${d.focus}"]`); }));
+    pm.querySelector<HTMLSelectElement>("[data-r=size]")?.addEventListener("change", ev => {
+      const v = (ev.target as HTMLSelectElement).value, row = sizeRow(d.kind, v);
+      d.dn = row ? row.dn : "";
+      if (row) { d.od = row.od; d.wall = row.wall; }
+      d.sized = true;
+      delete d.note;
+      if (d.mode === "elbow" && !row) d.mode = "bent";
+      again("[data-r=size]");
+    });
+    pm.querySelector<HTMLSelectElement>("[data-r=mode]")?.addEventListener("change", ev => { d.mode = (ev.target as HTMLSelectElement).value as "elbow" | "bent"; again("[data-r=mode]"); });
+    pm.querySelectorAll<HTMLInputElement>("input[data-r]").forEach(i => {
+      const take = () => {
+        const k = i.dataset.r as "od" | "wall" | "radius", text = i.value.trim().replace(",", "."), v = Number(text);
+        if (k === "radius") d.r = text === "" || !Number.isFinite(v) || v <= 0 ? null : v;
+        else if (Number.isFinite(v) && v > 0) { d[k] = v; d.sized = true; }
+        again(`input[data-r=${k}]`);
+      };
+      i.addEventListener("change", take);
+      i.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); take(); if (!draftProblem(d, draftPath(d))) this.okRoute(); } });
+    });
+    pm.querySelector("[data-a=rcut]")?.addEventListener("click", () => { if (p) showRouteCuts(d.edit ? this.doc!.parts[this.comp(d.edit)!.part].name : t(d.kind === "pipe" ? "Pipe" : "Tube"), { ...draftFeature(d) }, p.m); });
+    pm.querySelector("[data-a=rpath]")?.addEventListener("click", () => { const id = d.edit!; this.closeTools(); this.renderAll(); this.editRoutePath(id); });
+  }
+
+  /** Edit path (FR-RTE-002): the route part opens with the other components around it; its Path sketch is the centreline. */
+  editRoutePath(id: string) {
+    this.editPart(id, true);
+    toast(t("Double-click Path1 in the tree to move or add corners. The ends stay on their connection points."));
+  }
+
+  // ---------- routes: cables (FRS-mechanisms RT2) ----------
+
+  /** Start cable route (FR-RTE-020): the panel opens; the view picks the two ends, then the faces its clips sit on. */
+  startCable() {
+    if (!this.doc) return;
+    this.closeTools();
+    this.cabling = newCable();
+    this.renderAll();
+  }
+
+  /** Edit cable: the panel with the route's cables, ends and clips; the path is laid again from them. */
+  editCable(id: string) {
+    const c = this.comp(id), r = c && routeOf(this.doc?.parts[c.part]?.doc);
+    if (!c || !r || r.f.kind !== "cable") return;
+    this.closeTools();
+    this.cabling = cableDraftOf(id, r.f, comp => { const k = this.comp(comp); return clipOf(k ? this.doc?.parts[k.part]?.doc : undefined)?.d ?? null; });
+    this.selected = id;
+    this.renderAll();
+    this.drawCablePreview();
+  }
+
+  private pickCable(x: number, y: number) {
+    const d = this.cabling;
+    if (!d) return;
+    if (d.focus !== "clip") {
+      const e = this.routeEndAt(x, y);
+      if ("err" in e) { toast(e.err, true); return; }
+      const other = d.ends[1 - d.focus];
+      if (other && Math.hypot(other.at[0] - e.end.at[0], other.at[1] - e.end.at[1], other.at[2] - e.end.at[2]) < 1e-6) { toast(t("The route's two ends are on the same point. Pick another connection point."), true); return; }
+      d.ends[d.focus] = e.end;
+      d.focus = d.focus === 0 && !d.ends[1] ? 1 : "clip";
+      this.renderPanel();
+      this.drawCablePreview();
+      return;
+    }
+    const hit = this.host.partAt(x, y);
+    if (!hit) { toast(t("Click a flat face for a new clip, or a clip that is already there."), true); return; }
+    const id = this.shownIds[hit.idx], c = this.comp(id), pd = c ? this.doc?.parts[c.part]?.doc : undefined;
+    const prev = d.clips.length ? d.clips[d.clips.length - 1].at : d.ends[0]?.at;
+    const along = (at: V3): V3 => (prev ? [at[0] - prev[0], at[1] - prev[1], at[2] - prev[2]] : [1, 0, 0]);
+    if (c && isClip(pd)) {
+      const k = d.clips.findIndex(q => q.comp === id);
+      if (k >= 0) d.clips.splice(k, 1);
+      else {
+        const at: V3 = [c.tf[3], c.tf[7], c.tf[11]], z: V3 = [c.tf[2], c.tf[6], c.tf[10]], w = along(at);
+        const s = z[0] * w[0] + z[1] * w[1] + z[2] * w[2] < 0 ? -1 : 1;
+        d.clips.push({ comp: id, at, dir: [z[0] * s, z[1] * s, z[2] * s], open: clipOf(pd)?.d ?? 0 });
+      }
+    } else {
+      if (c && routeOf(pd)) { toast(t("Clips sit on other components, not on a route."), true); return; }
+      const face = this.faceNames[hit.idx]?.[hit.face], g = face ? this.worldGeo({ comp: id, face }) : null;
+      if (g?.k !== "plane") { toast(t("Click a flat face for a new clip, or a clip that is already there."), true); return; }
+      const look = new THREE.Vector3();
+      this.host.viewer.camera.getWorldDirection(look);
+      const s = g.n[0] * look.x + g.n[1] * look.y + g.n[2] * look.z > 0 ? -1 : 1, n: V3 = [g.n[0] * s, g.n[1] * s, g.n[2] * s];
+      const seat: V3 = [hit.point[0], hit.point[1], hit.point[2]];
+      d.clips.push({ at: seat, dir: [1, 0, 0], seat: { seat, n, dir: along(seat) }, open: 0 });
+      seatClips(d);
+    }
+    this.renderPanel();
+    this.drawCablePreview();
+  }
+
+  /** The cable's centreline, its ends, its clips and its tightest bend when that is too tight. */
+  private drawCablePreview() {
+    this.clearOverlay();
+    const d = this.cabling;
+    if (!d) return;
+    const p = cablePath(d), mat = { depthTest: false, transparent: true };
+    const add = (o: THREE.Object3D, tag: string) => { o.userData.route = tag; o.renderOrder = 11; this.overlay.add(o); };
+    const dots = (pts: V3[], color: number, size: number, tag: string) => {
+      if (!pts.length) return;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pts.flat(), 3));
+      add(new THREE.Points(g, new THREE.PointsMaterial({ ...mat, color, size, sizeAttenuation: false })), tag);
+    };
+    if (p && p.m.pts.length > 1) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(p.m.pts.flat(), 3));
+      add(new THREE.Line(g, new THREE.LineBasicMaterial({ ...mat, color: p.m.error ? 0xe03131 : 0xf08c00 })), "path");
+    }
+    if (d.ends[0]) dots([d.ends[0].at], 0x2f9e44, 12, "start");
+    if (d.ends[1]) dots([d.ends[1].at], 0x1c7ed6, 12, "end");
+    dots(d.clips.map(c => c.at), 0x7048e8, 10, "clip");
+    const w = cableWarnings(d, p);
+    if (w.tight) dots([w.tight.at], 0xe03131, 16, "tight");
+    this.host.viewer.invalidate();
+  }
+
+  /** ✓: adds the new clips and the cable part (fixed, at the assembly's origin), or writes the edited route back. */
+  okCable() {
+    const d = this.cabling;
+    if (!d || !this.doc) return;
+    const [a, b] = d.ends;
+    if (!a || !b) { toast(t("Pick both connection points first."), true); return; }
+    seatClips(d);
+    const p = cablePath(d), pr = cableDraftProblem(d, p);
+    if (pr || !p) { this.renderPanel(); this.host.selectLeftTab("asm"); $("#asm-pm [data-v=rerr]")?.scrollIntoView({ block: "nearest" }); return; }
+    const cf = cableFeature(d), size = clipSize(cf.size.od);
+    const fresh: { id: string; tf: number[] }[] = [];
+    const via: RouteEnd[] = d.clips.map(c => {
+      if (c.comp) {
+        const k = this.comp(c.comp);
+        return { at: c.at, dir: c.dir, comp: c.comp, ref: "@o:Z", local: { at: [0, 0, 0], dir: k ? applyDir(invert(k.tf), c.dir) : [0, 0, 1] }, ...(c.lost ? { lost: true } : {}) } as RouteEnd;
+      }
+      const id = uid("c_");
+      fresh.push({ id, tf: clipTf({ ...c.seat!, dir: c.dir }, size) });
+      return { at: c.at, dir: c.dir, comp: id, ref: "@o:Z", local: { at: [0, 0, 0], dir: [0, 0, 1] } } as RouteEnd;
+    });
+    const f = { ...cf, ends: [a, b] as [RouteEnd, RouteEnd], ...(via.length ? { via } : {}) };
+    const edit = d.edit ? this.comp(d.edit) : null;
+    let name = edit ? this.doc.parts[edit.part]?.name ?? "" : "";
+    if (!edit) { let n = 1; while (Object.values(this.doc.parts).some(e => e.name === `Cable${n}`)) n++; name = `Cable${n}`; }
+    const key = edit ? edit.part : uid("p_"), id = edit ? edit.id : uid("c_");
+    const before = edit ? (routeOf(this.doc.parts[edit.part]?.doc)?.f.via ?? []).map(v => v.comp!).filter(Boolean) : [];
+    this.cabling = null;
+    this.clearOverlay();
+    this.change(doc => {
+      if (fresh.length) {
+        const cp = clipPart(size);
+        const ck = Object.entries(doc.parts).find(([, e]) => !e.asm && e.doc.id === cp.id)?.[0] ?? uid("p_");
+        doc.parts[ck] ??= { name: cp.name, file: `${cp.name}${PART_EXT}`, doc: cp };
+        for (const c of fresh) {
+          const n = doc.components.filter(x => x.part === ck).length + 1;
+          doc.components.push({ id: c.id, name: `${cp.name}<${n}>`, part: ck, tf: c.tf, fixed: true });
+        }
+      }
+      if (edit) {
+        const e = doc.parts[key], r = routeOf(e?.doc);
+        if (e && r) {
+          const { via: _old, minBend: _m, allow: _a, ...keep } = r.f;
+          const nf = { ...keep, ...f } as typeof r.f;
+          e.doc = withRoute(e.doc, nf, cableSketch(r.sk.id, r.sk.name, routePoints(nf)));
+        }
+        // clips the cable no longer passes go with it, unless another cable uses them
+        const used = new Set<string>();
+        for (const c of doc.components) for (const v of routeOf(doc.parts[c.part]?.doc)?.f.via ?? []) if (v.comp) used.add(v.comp);
+        const gone = before.filter(q => !used.has(q) && isClip(doc.parts[doc.components.find(c => c.id === q)?.part ?? ""]?.doc));
+        if (gone.length) {
+          doc.components = doc.components.filter(c => !gone.includes(c.id));
+          if (doc.mates) { doc.mates = doc.mates.filter(m => ![m.a, m.b, m.c, m.d].some(r => r && gone.includes(topOf(r.comp)))); if (!doc.mates.length) delete doc.mates; }
+          for (const k of Object.keys(doc.parts)) if (!partUsed(doc, k)) delete doc.parts[k];
+        }
+      } else {
+        doc.parts[key] = { name, file: `${name}${PART_EXT}`, doc: cablePart(name, f, p.pts) };
+        doc.components.push({ id, name: `${name}<1>`, part: key, tf: IDENTITY, fixed: true });
+      }
+    });
+    this.selected = id;
+    this.renderAll();
+    if (!edit) toast(t("{name} added. Right-click it for Edit cable and Cut list.", { name }));
+  }
+
+  private renderCablePanel() {
+    const pm = $("#asm-pm"), d = this.cabling!;
+    pm.hidden = false;
+    pm.dataset.id = "route";
+    const p = cablePath(d), pr = cableDraftProblem(d, p);
+    const ends = [0, 1].map(i => { const e = d.ends[i]; return e ? (e.comp && e.ref && !e.lost ? this.refText({ comp: e.comp, face: e.ref }) : t("Reference lost")) : ""; });
+    const clips = d.clips.map((c, i) => (c.lost ? t("Reference lost") : c.comp ? this.comp(c.comp)?.name ?? t("Reference lost") : t("New clip {n}", { n: i + 1 })));
+    pm.innerHTML = cablePanelHtml(d, p, pr, ends, clips);
+    pm.querySelector("[data-a=ok]")!.addEventListener("click", () => this.okCable());
+    pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => this.closeTools());
+    const again = (focus?: string) => { seatClips(d); this.renderPanel(); this.drawCablePreview(); if (focus) pm.querySelector<HTMLElement>(focus)?.focus(); };
+    pm.querySelectorAll<HTMLElement>("[data-re]").forEach(b => b.addEventListener("click", () => { d.focus = b.dataset.re === "clip" ? "clip" : (Number(b.dataset.re) as 0 | 1); again(`[data-re="${b.dataset.re}"]`); }));
+    pm.querySelectorAll<HTMLInputElement>("input[data-c]").forEach(i => {
+      const k = i.dataset.c!, sel = i.dataset.i !== undefined ? `input[data-c=${k}][data-i="${i.dataset.i}"]` : `input[data-c=${k}]`;
+      const take = () => {
+        const text = i.value.trim().replace(",", "."), v = Number(text), row = d.cables[Number(i.dataset.i)];
+        if (k === "name") row.name = i.value;
+        else if (k === "od") row.od = Number.isFinite(v) && v > 0 ? v : 0;
+        else if (k === "qty") row.qty = Number.isFinite(v) && v >= 1 ? Math.min(999, Math.floor(v)) : 1;
+        else if (k === "minbend") d.minBend = text === "" || !Number.isFinite(v) || v <= 0 ? null : v;
+        else if (k === "allow") d.allow.v = Number.isFinite(v) && v > 0 ? v : 0;
+        again(sel);
+      };
+      i.addEventListener("change", take);
+      i.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); take(); if (!cableDraftProblem(d, cablePath(d)) && d.ends[0] && d.ends[1]) this.okCable(); } });
+    });
+    pm.querySelector<HTMLSelectElement>("[data-c=allowmode]")?.addEventListener("change", ev => { d.allow.mode = (ev.target as HTMLSelectElement).value as "pct" | "mm"; again("[data-c=allowmode]"); });
+    pm.querySelector("[data-a=cadd]")?.addEventListener("click", () => { d.cables.push({ name: `Cable ${d.cables.length + 1}`, od: d.cables[d.cables.length - 1].od, qty: 1 }); again(`input[data-c=name][data-i="${d.cables.length - 1}"]`); });
+    pm.querySelectorAll<HTMLElement>("[data-crm]").forEach(b => b.addEventListener("click", () => { d.cables.splice(Number(b.dataset.crm), 1); again("[data-a=cadd]"); }));
+    pm.querySelectorAll<HTMLElement>("[data-cturn]").forEach(b => b.addEventListener("click", () => { const c = d.clips[Number(b.dataset.cturn)]; c.turn = !c.turn; again(`[data-cturn="${b.dataset.cturn}"]`); }));
+    pm.querySelectorAll<HTMLElement>("[data-clrm]").forEach(b => b.addEventListener("click", () => { d.clips.splice(Number(b.dataset.clrm), 1); again('[data-re="clip"]'); }));
+    pm.querySelector("[data-a=rcut]")?.addEventListener("click", () => { if (p) showCableCuts(d.edit ? this.doc!.parts[this.comp(d.edit)!.part].name : t("Cable"), cableFeature(d), p.m); });
+  }
+
   /** Closes whichever tool panel is open (mate, pattern, explode, interference, move). */
   closeTools() {
     if (this.mating) this.cancelMate();
@@ -1593,6 +2044,8 @@ export class AsmController {
     if (this.exploding) { this.exploding = null; this.clearPicks(); this.applyExplode(); }
     if (this.interfere) { this.interfere = null; this.clearOverlay(); }
     if (this.refing) { this.refing = null; this.clearPicks(); }
+    if (this.routing) { this.routing = null; this.clearOverlay(); }
+    if (this.cabling) { this.cabling = null; this.clearOverlay(); }
     if (this.featuring) { this.featuring = null; this.clearOverlay(); }
     if (this.placing) { this.placing = null; this.clearPicks(); this.host.viewer.renderer.domElement.style.cursor = ""; }
     this.fastening = null;
@@ -2059,6 +2512,82 @@ export class AsmController {
     v.invalidate();
   }
 
+  /** The distance or angle mate whose value shows in the view: the selected mate row, while no tool is open (FR-MATE). */
+  private valueMate(): Mate | null {
+    const m = this.selected ? this.doc?.mates?.find(x => x.id === this.selected) : undefined;
+    if (!m || m.suppressed || this.mating || (m.type !== "distance" && m.type !== "angle")) return null;
+    return m;
+  }
+
+  private mateLabel: HTMLButtonElement | null = null;
+
+  /** Puts the selected distance/angle mate's value on the model; a double-click on it edits the value in place. */
+  private syncMateValue() {
+    const m = this.valueMate();
+    if (!m) { this.mateLabel?.remove(); this.mateLabel = null; return; }
+    let el = this.mateLabel;
+    if (!el) {
+      el = document.createElement("button");
+      el.type = "button";
+      el.className = "mc-fdim asm-mval";
+      el.addEventListener("dblclick", e => { e.stopPropagation(); this.editMateValue(); });
+      el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === "F2") { e.preventDefault(); this.editMateValue(); } });
+      this.host.vp.appendChild(el);
+      this.mateLabel = el;
+    }
+    const deg = m.type === "angle", v = this.mateShown(m);
+    el.dataset.mate = m.id;
+    el.textContent = `${v}${deg ? "°" : " mm"}`;
+    el.title = t("{name}: double-click to change the value", { name: m.name });
+    el.setAttribute("aria-label", el.title);
+    this.placeMateValue();
+  }
+
+  /** The mate's value as shown: mm, or degrees for an angle. */
+  private mateShown(m: Mate): number {
+    const deg = m.type === "angle";
+    return Math.round((deg ? ((m.value ?? 0) * 180) / Math.PI : m.value ?? 0) * 1e6) / 1e6;
+  }
+
+  /** Places the value label between the mate's two references, on screen. */
+  private placeMateValue() {
+    const el = this.mateLabel, m = el && this.valueMate();
+    if (!el || !m) return;
+    const pts = [m.a, m.b].map(r => this.worldGeo(r)).filter((g): g is Geo => !!g).map(g => g.p);
+    if (!pts.length) { el.hidden = true; return; }
+    const v = this.host.viewer, cr = v.renderer.domElement.getBoundingClientRect(), vr = this.host.vp.getBoundingClientRect();
+    const q = new THREE.Vector3(0, 0, 0);
+    for (const p of pts) q.add(new THREE.Vector3(...p));
+    q.multiplyScalar(1 / pts.length).project(v.camera);
+    el.hidden = q.z < -1 || q.z > 1;
+    el.style.left = `${cr.left - vr.left + ((q.x + 1) / 2) * cr.width}px`;
+    el.style.top = `${cr.top - vr.top + ((1 - q.y) / 2) * cr.height}px`;
+  }
+
+  /** Modify box on the mate's value: the assembly moves with ✓ as one undo step; a value the mates cannot reach is refused. */
+  private editMateValue() {
+    const m = this.valueMate(), el = this.mateLabel;
+    if (!m || !el || !this.doc) return;
+    const deg = m.type === "angle", r = el.getBoundingClientRect();
+    new ModifyBox({
+      at: { x: r.right, y: r.top + r.height / 2 },
+      title: m.name,
+      value: String(this.mateShown(m)),
+      incKey: deg ? "mate-angle" : "mate-dist",
+      accept: text => {
+        const n = Number(text.trim().replace(",", ".").replace(/\s*(mm|°|deg)$/i, ""));
+        if (!Number.isFinite(n) || (!deg && n < 0)) { toast(t(deg ? "Type an angle in degrees." : "Type a distance of 0 mm or more."), "warn"); return false; }
+        const value = deg ? (n * Math.PI) / 180 : n, doc = this.doc!;
+        const others = { ...doc, mates: (doc.mates ?? []).filter(x => x.id !== m.id) };
+        const res = this.solveMate(others, { ...m, value });
+        if (!res.ok) { toast(t("The mates cannot reach {value}: nothing moved.", { value: `${n}${deg ? "°" : " mm"}` }), "warn"); return false; }
+        this.change(d => { const x = d.mates?.find(y => y.id === m.id); if (x) x.value = value; applySolved(d, res.tfs); });
+        return true;
+      },
+      cancel: () => {},
+    });
+  }
+
   private worldGeo(ref: MateRef): Geo | null {
     const c = this.anyComp(ref.comp), g = c && this.geo.get(c.part)?.get(ref.face);
     return c && g ? placeGeo(g, c.tf) : null;
@@ -2248,6 +2777,15 @@ export class AsmController {
     if (!mate) { toast(t("Pick two faces on different components, and a mate type that fits them."), true); return; }
     const r = this.solveMate(this.withoutEdited(), mate);
     if (!r.ok) { m.problem = t(this.camOffNow(mate) ? CAM_OFF : MATE_FAILS); this.renderPanel(); toast(m.problem, true); return; }
+    // A new mate that takes away no freedom repeats what the others already hold (a second coincident of the
+    // same faces): other CAD apps mark the assembly over defined, so it is refused here with the reason.
+    if (!m.edit && !LIMIT_TYPES.has(mate.type) && !mate.suppressed) {
+      const before = this.solveDoc(this.withoutEdited());
+      if (before.ok && r.free === before.free) {
+        m.problem = t("This mate adds nothing: the other mates already hold {name} that way. Edit or delete one of them instead.", { name: this.comp(mate.b.comp)?.name ?? this.comp(mate.a.comp)?.name ?? "" });
+        this.renderPanel(); toast(m.problem, true); return;
+      }
+    }
     untoast([t(MATE_FAILS), t(CAM_OFF), t("This mate cannot be solved with the others: the assembly would be over-defined.")]);
     const edit = m.edit;
     // Autokey (FR-FT-122): only the value of a distance or angle mate changed while a motion study is open and
@@ -2696,7 +3234,7 @@ export class AsmController {
       }
       toast(t("Insert a MöbiusCAD part or assembly, or a STEP, IGES or BREP model."), true);
       return null;
-    } catch (err) { toast(t("The file could not be read: {msg}", { msg: (err as Error).message }), true); return null; }
+    } catch (err) { toast(t("{name} could not be read: {msg}", { name: f.name, msg: t((err as Error).message) }), true); return null; }
     finally { $("#asm-busy").hidden = true; }
   }
 
@@ -3595,7 +4133,9 @@ export class AsmController {
 
   async deleteComponent(id: string) {
     const c = this.comp(id);
-    if (!c || !(await confirmModal(t("Delete {name} from the assembly?", { name: c.name })))) return;
+    const mates = this.doc?.mates?.filter(m => m.a.comp === id || m.b.comp === id).length ?? 0;
+    const ask = mates ? t("Delete {name} from the assembly? Its {n} mate goes too.|Delete {name} from the assembly? Its {n} mates go too.", { name: c?.name ?? "", n: mates }) : t("Delete {name} from the assembly?", { name: c?.name ?? "" });
+    if (!c || !(await confirmModal(ask))) return;
     this.change(d => {
       d.components = d.components.filter(x => x.id !== id);
       if (d.mates) { d.mates = d.mates.filter(m => m.a.comp !== id && m.b.comp !== id); if (!d.mates.length) delete d.mates; }
@@ -3957,7 +4497,7 @@ export class AsmController {
       // An open drawing owns the keyboard: its Ctrl+Z / Delete must not reach the assembly behind it (drawings exam #1).
       if (document.getElementById("app")?.classList.contains("drawing")) return;
       if (this.doc && this.picking && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("input, textarea, select, dialog[open]")) {
-        if (e.key === "Enter") { e.preventDefault(); if (this.mating) this.okMate(); else if (this.patterning) this.okPattern(); else if (this.exploding) this.okExplode(); else if (this.refing) this.okMateRef(); else if (this.featuring) this.okFeature(); else if (this.placing) this.placePart(); else this.closeTools(); return; }
+        if (e.key === "Enter") { e.preventDefault(); if (this.mating) this.okMate(); else if (this.patterning) this.okPattern(); else if (this.exploding) this.okExplode(); else if (this.refing) this.okMateRef(); else if (this.featuring) this.okFeature(); else if (this.placing) this.placePart(); else if (this.routing) this.okRoute(); else if (this.cabling) this.okCable(); else this.closeTools(); return; }
         if (e.key === "Escape") { e.preventDefault(); this.closeTools(); return; }
       }
       // Delete removes the item selected in the tree (a mate, component, pattern, exploded view or feature) (exam #67).
@@ -4151,6 +4691,8 @@ export class AsmController {
         else if (this.refing) this.pickRefFace(e.clientX, e.clientY);
         else if (this.featuring) this.pickFeatureFace(e.clientX, e.clientY);
         else if (this.placing) this.pickPlaceFace(e.clientX, e.clientY);
+        else if (this.routing) this.pickRouteEnd(e.clientX, e.clientY);
+        else if (this.cabling) this.pickCable(e.clientX, e.clientY);
         return;
       }
       const d = this.drag;
@@ -4172,6 +4714,7 @@ export class AsmController {
 
   // ---------- rendering ----------
 
+  private routePasses = 0;
   private wasPicking = false;
   /** What the status bar says while a panel picks in the view (FR-UI: the prompt sits where the user looks for it). */
   pickHint(): string {
@@ -4181,6 +4724,10 @@ export class AsmController {
       if (!m.b) return t("Mate") + ": " + t("click a face, edge or vertex on a second component");
       return t("Mate") + ": " + t("pick the mate type above the model, then press Enter or ✓");
     }
+    const r = this.routing;
+    if (r) return t("Route") + ": " + (!r.ends[0] ? t("click the hole, boss, round edge or vertex the route starts on") : !r.ends[1] ? t("click the connection point the route ends on") : t("check the size and bends, then press Enter or ✓"));
+    const cb = this.cabling;
+    if (cb) return t("Cable") + ": " + (cb.focus === 0 ? t("click the hole, boss, round edge or vertex the cable starts on") : cb.focus === 1 ? t("click the connection point the cable ends on") : t("click flat faces for clips in the order the cable passes them, then press Enter or ✓"));
     return t("click in the view as the panel says; Enter accepts, Esc cancels");
   }
 
@@ -4213,7 +4760,8 @@ export class AsmController {
         + b("move", t("Move component"), t("Move or rotate the selected component (or drag it in the view)"), !sel || !!sel.fixed)
         + b("fix", sel?.fixed ? t("Float") : t("Fix"), t("Fix or float the selected component"), !sel)) + sep
       + g(t("Features"), b("pattern", t("Pattern"), t("Component pattern: linear or circular copies of components"), !n0, !!this.patterning)
-        + b("afeat", t("Assembly cut"), t("Assembly feature: a hole or cut extrude through several components, kept in the assembly only"), !n0, !!this.featuring)) + sep
+        + b("afeat", t("Assembly cut"), t("Assembly feature: a hole or cut extrude through several components, kept in the assembly only"), !n0, !!this.featuring)
+        + b("route", t("Route"), t("Route: a pipe, tube or cable from one hole, boss or point to another, with bends, lengths and a cut list"), !n0, !!this.routing || !!this.cabling).replace("<button ", '<button aria-haspopup="menu" ')) + sep
       + g(t("Presentation"), b("explode", t("Explode"), t("Exploded view: move components apart in steps"), !n0, !!this.exploding)
         + b("motion", t("Motion study"), t("Motion study: animate mates with keys and motors, explode and camera, record a video"), !n0)) + sep
       + g(t("Check"), b("interfere", t("Interference"), t("Interference detection: components whose solids overlap"), n0 < 2, !!this.interfere)
@@ -4260,6 +4808,10 @@ export class AsmController {
     else if (c === "afeat") { if (this.featuring) this.closeTools(); else this.startFeature(); }
     else if (c === "fastener") { if (this.fastening) this.closeTools(); else this.startFasteners(); }
     else if (c === "mcmaster") this.openMcMaster();
+    else if (c === "route") {
+      if (this.routing || this.cabling) { this.closeTools(); this.renderAll(); }
+      else { const r = document.querySelector<HTMLElement>('#asm-tools [data-ac="route"]')?.getBoundingClientRect(); this.popup([[t("Pipe"), () => this.startRoute("pipe")], [t("Tube"), () => this.startRoute("tube")], [t("Cable"), () => this.startCable()]], r?.left ?? 0, r?.bottom ?? 0); }
+    }
     // With faces picked, the Mate button starts the next mate afresh; an empty panel closes.
     else if (c === "mate") { const m = this.mating; if (m && !m.edit && (m.a || m.b)) { this.mateOther = null; this.mating = {}; this.drawPicks(); this.previewMate(); this.renderAll(); } else if (m) this.cancelMate(); else this.startMate(); }
     else if (c === "pattern") { if (this.patterning) this.closeTools(); else this.startPattern(); }
@@ -4276,6 +4828,11 @@ export class AsmController {
   }
 
   private renderTree() {
+    this.renderTree0();
+    this.syncMateValue();
+  }
+
+  private renderTree0() {
     const box = $("#asm-tree");
     if (!this.doc) { box.innerHTML = ""; return; }
     const st = new Map(this.statuses.map(s => [s.id, s]));
@@ -4299,13 +4856,15 @@ export class AsmController {
         : why === "damaged" ? t("{file} could not be read. The last loaded copy is shown.", { file: lk.path })
         : t("Linked file not found: {file}. The last loaded copy is shown.", { file: lk.path })) : "";
       const link = lk ? `<span class="ft-link${gone ? " ft-err" : " muted"}" title="${esc(ltxt)}" role="img" aria-label="${esc(ltxt)}">${gone ? "⚠" : "⛓"}</span>` : "";
+      const rt = sub ? null : routeOf(doc.parts[c.part]?.doc);
+      const rlost = (rt?.f.ends.some(e => e.lost) || rt?.f.via?.some(e => e.lost)) ? `<span class="ft-err" data-v="rlost" title="${esc(t("A connection point of this route is gone, so that end stays where it was. Edit the route and pick it again."))}" role="img" aria-label="${esc(t("A connection point of this route is gone, so that end stays where it was. Edit the route and pick it again."))}">⚠</span>` : "";
       const flex = sub && c.flexible ? `<span class="ft-flex muted" title="${esc(t("Flexible: its own mates solve in this assembly"))}">${esc(t("flexible"))}</span>` : "";
       const pcfg = !sub && (doc.parts[c.part]?.doc.configs?.length ?? 0) > 1 ? ` (${doc.parts[c.part].doc.config})` : "";
       // Made in context (FR-ASM-031): -> in context, ->* locked, ->? out of context, as in the part's own tree.
       const xm = !sub && doc.parts[c.part] ? asmCtxMark(doc.parts[c.part].doc, c.id, id => this.anyComp(id)?.name) : null;
       const xt = !xm ? "" : xm.kind === "out" ? t("External references out of context") : xm.kind === "locked" ? t("External references (locked) to {names}", { names: xm.names.join(", ") }) : t("External references to {names}", { names: xm.names.join(", ") });
       const ext = xm ? `<span class="ft-ext" title="${esc(xt)}" role="img" aria-label="${esc(xt)}" translate="no">${xm.kind === "out" ? "->?" : xm.kind === "locked" ? "->*" : "->"}</span>` : "";
-      html += row(c.id, sub ? (c.flexible ? "⬚" : "◫") : "▣", mark + c.name + pcfg, `${c.hidden || c.suppressed ? " sup" : ""} ft-comp${sub ? " ft-sub" : ""}${sub && c.flexible ? " ft-flexible" : ""}`, ext + link + flex + err + tools);
+      html += row(c.id, sub ? (c.flexible ? "⬚" : "◫") : "▣", mark + c.name + pcfg, `${c.hidden || c.suppressed ? " sup" : ""} ft-comp${sub ? " ft-sub" : ""}${sub && c.flexible ? " ft-flexible" : ""}`, ext + link + flex + rlost + err + tools);
       if (sub) {
         const kids = (this.expanded?.doc.components ?? []).filter(k => k.id.startsWith(`${c.id}/`) && !k.id.slice(c.id.length + 1).includes("/"));
         if (kids.length) html += `<div class="ft-group" role="group">${kids.map(k => row(k.id, "▣", k.name, " ft-inst")).join("")}</div>`;
@@ -4453,6 +5012,8 @@ export class AsmController {
 
   private menu(c: Component, x: number, y: number) {
     this.popup([
+      ...(routeOf(this.doc?.parts[c.part]?.doc)?.f.kind === "cable" ? [[t("Edit cable…"), () => this.editCable(c.id)], [t("Cut list…"), () => this.showRouteCutList(c.id)]] as [string, () => void][]
+        : routeOf(this.doc?.parts[c.part]?.doc) ? [[t("Edit route…"), () => this.editRoute(c.id)], [t("Edit path"), () => this.editRoutePath(c.id)], [t("Cut list…"), () => this.showRouteCutList(c.id)]] as [string, () => void][] : []),
       ...(this.doc?.parts[c.part]?.asm ? [[c.flexible ? t("Make rigid") : t("Make flexible"), () => this.setFlexible(c.id, !c.flexible)] as [string, () => void]] : [[t("Open part"), () => this.editPart(c.id)] as [string, () => void], [t("Edit in context"), () => this.editPart(c.id, true)] as [string, () => void]]),
       ...(this.doc?.parts[c.part]?.asm ? [] : [[t("Mate references…"), () => this.startMateRef(c.id)] as [string, () => void]]),
       [t("View mates"), () => this.showMatesOf(c.id)],
@@ -4511,6 +5072,8 @@ export class AsmController {
     if (this.refing) { this.renderRefPanel(); return; }
     if (this.featuring) { this.renderFeaturePanel(); return; }
     if (this.placing) { this.renderPlacePanel(); return; }
+    if (this.routing) { this.renderRoutePanel(); return; }
+    if (this.cabling) { this.renderCablePanel(); return; }
     const pm = $("#asm-pm");
     if (pm.dataset.id === "mate") delete pm.dataset.id;
     const c = this.comp(this.moving);
@@ -5073,6 +5636,7 @@ const ASM_ICONS: Record<string, string> = {
   newpart: AI('<path d="M2.5 5.5 8 2.5l5.5 3v5L8 13.5l-5.5-3z" stroke-dasharray="2 1.4"/><path d="M8 5.5v5M5.5 8h5"/>'),
   fastener: AI('<path d="M5 2.5h6v3H5z"/><path d="M6.5 5.5v8M9.5 5.5v8M6.5 7.5l3 1M6.5 10l3 1"/>'),
   mcmaster: AI('<path d="M2 3h2l1.6 7.5h6.4L13.5 5H5"/><circle cx="6.5" cy="13" r="1"/><circle cx="11" cy="13" r="1"/>'),
+  route: AI('<path d="M2 12.5h5a3 3 0 0 0 3-3v-3a3 3 0 0 1 3-3h1" stroke-width="2.2"/>'),
   mate: AI('<path d="M2 10h5v4H2zM9 2h5v4H9z"/><path d="M7 10 9 6"/>'),
   move: AI('<path d="M8 1.5v13M1.5 8h13M8 1.5 6.5 3M8 1.5 9.5 3M8 14.5 6.5 13M8 14.5 9.5 13M1.5 8 3 6.5M1.5 8 3 9.5M14.5 8 13 6.5M14.5 8 13 9.5"/>'),
   fix: AI('<path d="M5 7V5a3 3 0 0 1 6 0v2"/><path d="M3.5 7h9v7h-9z"/>'),

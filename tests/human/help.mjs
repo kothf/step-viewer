@@ -7,7 +7,8 @@
 // HL-14 assembly Try it: says to start an assembly over a part, to insert components first, and opens the Toolbox;
 // HL-15 drawing Try it: says to start a drawing, to place a view first, places Standard 3 views; F1 with a drawing tool
 // running opens that tool's page; HL-16 the vault and materials pages have their pictures and the vault's Try it opens the Vault menu;
-// HL-17 analysis pages have pictures, See also stays in Help, the flow page's Try it starts a flow study.
+// HL-17 analysis pages have pictures, See also stays in Help, the flow page's Try it starts a flow study;
+// HL-18 macro pages: Try it opens Macros, F1 there opens its page.
 import { open, snap, check, finish, openFiles, idle } from "./lib.mjs";
 import { axeOf, stutterOf } from "./appuxlib.mjs";
 import { resolve } from "node:path";
@@ -219,6 +220,21 @@ check("HL-17", Object.values(af).every(n => n > 0) && linked.id === "hp-tunnel" 
 await pg.keyboard.press("Escape");
 await pg.waitForTimeout(300);
 
+
+// HL-18: macro pages: Try it opens the Macros window, F1 there opens the Macros page, the reference has its tables.
+await pg.keyboard.press("F1"); await ready();
+await topic("macro-api");
+const apiRows = await pg.evaluate(() => document.querySelectorAll("#help table.hp-api tr").length);
+await topic("macros");
+await pg.click('#help .hp-try[data-try="file:macros"]');
+await pg.waitForSelector("#mac-dlg[open]", { timeout: 5000 }).catch(() => {});
+const mo = await pg.evaluate(() => ({ help: document.querySelector("#help").open, mac: !!document.querySelector("#mac-dlg")?.open }));
+await pg.keyboard.press("F1"); await ready();
+const mp = await page();
+check("HL-18", apiRows > 20 && !mo.help && mo.mac && mp.id === "hp-macros", "the macro reference lists the API; Try it opens the Macros window; F1 there opens the Macros page", { apiRows, mo, mp }, await snap(pg, "macros"));
+await pg.keyboard.press("Escape"); await pg.waitForTimeout(200);
+await pg.evaluate(() => document.querySelector("#mac-dlg [data-a=close]")?.click());
+await pg.waitForTimeout(300);
 
 // HL-10: axe.
 await pg.click("#help-btn");

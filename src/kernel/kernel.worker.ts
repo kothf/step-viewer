@@ -4,6 +4,7 @@
 // its B-rep kept, so measurements can use exact values and the model can be
 // saved as STEP. The main thread compiles the WASM once and hands the module
 // to the worker; the worker is kept for the next file while it is idle.
+import { errorText } from "./kernelError";
 import { cutList, isWeld, type WeldHost } from "../weldments/kernel";
 import { Kernel, exportTriangles, type ExportMesh, type PartProbe } from "./occ";
 import { memoOf } from "./memo";
@@ -238,7 +239,7 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
         else if (!t) throw new Error("The part body could not be sent.");
         else out = { ...t, names: res.body.names, data: analysePart(res.body, m.mesh(res.body, r.doc.name, [0.72, 0.74, 0.78], r.quality), r.doc.name) };
       } catch (err) {
-        out = { error: err instanceof Error ? err.message : String(err) };
+        out = { error: errorText(kernel?.module, err) };
       }
       post({ id: r.id, ok: true, pre: out, heap: heap() });
     } else if (r.type === "asmPrime") {
@@ -405,6 +406,6 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
       post({ id: r.id, ok: true, bytes }, [bytes.buffer]);
     }
   } catch (err) {
-    post({ id: r.id, ok: false, error: err instanceof Error ? err.message : typeof err === "number" ? `OpenCASCADE error ${err}` : String(err) });
+    post({ id: r.id, ok: false, error: errorText(kernel?.module, err) });
   }
 };

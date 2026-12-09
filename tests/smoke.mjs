@@ -1484,6 +1484,9 @@ try {
     const [svg] = await Promise.all([page.waitForEvent("download"), page.$eval('#sec-list [data-a="svg"]', el => el.click())]);
     const sv = await readFile(await svg.path(), "utf8");
     check(/<svg[^>]+width="10\.\d+mm"/.test(sv) && (sv.match(/<line /g) || []).length === 4, "section SVG: 4 lines at 1:1 in millimetres");
+    const [sdw] = await Promise.all([page.waitForEvent("download"), page.$eval('#sec-list [data-a="dwg"]', el => el.click())]);
+    const sdb = await readFile(await sdw.path());
+    check(/\.dwg$/.test(sdw.suggestedFilename()) && sdb.subarray(0, 6).toString("latin1") === "AC1015" && sdb.length > 3000, `section DWG: an AC1015 file (${sdw.suggestedFilename()}, ${sdb.length} bytes)`);
     await open("cax-if/as1-oc-214.stp");
     const circ = await page.evaluate(async () => {
       const { section, viewer } = window.__sv;
@@ -3407,6 +3410,8 @@ try {
     // FR-UI-112: command tooltips: label, shortcut key and description; a disabled button says why.
     await mp.click("#cm-t-features");
     await mp.hover('#mc-tools [data-c="fillet"]');
+    // The title goes at once, not when our tooltip shows: WebKitGTK's own title tooltip came up beside it.
+    const ttEarly = await mp.evaluate(() => ({ tip: !!document.querySelector("#cm-tip"), title: document.querySelector('#mc-tools [data-c="fillet"]').getAttribute("title") }));
     await mp.waitForSelector("#cm-tip", { timeout: 3000 }).catch(() => {});
     const ttFillet = await mp.evaluate(() => ({ h: document.querySelector("#cm-tip .cm-tip-h")?.textContent, d: document.querySelector("#cm-tip .cm-tip-d")?.textContent, title: document.querySelector('#mc-tools [data-c="fillet"]').getAttribute("title") }));
     await mp.mouse.move(5, 5);
@@ -3425,8 +3430,8 @@ try {
     await mp.evaluate(() => window.__sv.modeller.ok());
     await idle();
     const ttGone = await mp.evaluate(() => ({ tip: !!document.querySelector("#cm-tip"), title: document.querySelector('#mc-tools [data-c="fillet"]')?.getAttribute("title") }));
-    check(ttFillet.h === "Fillet" && ttFillet.d === "Round edges" && ttFillet.title === null && ttKey === "F5" && ttWhy.dis && ttWhy.w === "Unavailable: Nothing to undo in this command." && !ttGone.tip && ttGone.title === "Round edges",
-      `model 1.351: command tooltips show the label, the description and the shortcut key, and a disabled Undo in a command says why (${JSON.stringify([ttFillet, ttKey, ttWhy, ttGone])})`);
+    check(!ttEarly.tip && ttEarly.title === null && ttFillet.h === "Fillet" && ttFillet.d === "Round edges" && ttFillet.title === null && ttKey === "F5" && ttWhy.dis && ttWhy.w === "Unavailable: Nothing to undo in this command." && !ttGone.tip && ttGone.title === "Round edges",
+      `model 1.351: command tooltips show the label, the description and the shortcut key, and a disabled Undo in a command says why (${JSON.stringify([ttEarly, ttFillet, ttKey, ttWhy, ttGone])})`);
     // FR-UI-116: units in the status bar: inches for the part as one undo step, Ctrl+Z goes back to mm.
     await mp.click("#st-units");
     const unMenu = await mp.evaluate(() => [...document.querySelectorAll("#st-units-menu [data-u]")].map(b => b.dataset.u).join());
@@ -5535,6 +5540,16 @@ try {
     const r = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), shade: window.__sv.modeller.decor.children.filter(o => o.userData.threadShade || o.userData.thread).length }; });
     const removed = v0 - r.v;
     check(help && r.st.ok && removed > 40 && removed < 54 && r.shade === 0, `model 1.38: a modelled M6 thread cuts its helical groove (${help}, ${removed.toFixed(2)} mm³, ${JSON.stringify(r.st)}, ${r.shade})`);
+    // 1.904: a shaft with a shoulder, threaded up to the shoulder (it gave "Kernel error: <number>"): about 7.54 mm³ per mm of M10 × 1.5.
+    await mp.evaluate(() => { const circle = (id, r, plane) => ({ id, type: "sketch", name: id, plane, rels: [], dims: [], ents: [{ id: id + "c", t: "point", x: 0, y: 0 }, { id: id + "k", t: "circle", c: id + "c", r }] }); window.__sv.model.store.change("Shaft", d => { d.features = [circle("s1", 5, { std: "XY" }), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 40 } }, circle("s2", 7, { face: { name: "f1:end" } }), { id: "f2", type: "extrude", name: "Extrude2", sketch: "s2", op: "boss", end: "blind", depth: { v: 3 } }]; }); });
+    await idle();
+    await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 4 && document.querySelector("#mc-busy").hidden, null, { timeout: 120000 });
+    const sv0 = await mp.evaluate(() => window.__sv.model.last().props.volume);
+    await mp.evaluate(() => window.__sv.model.store.change("Thread", d => { d.features.push({ id: "t2", type: "thread", name: "Thread1", edge: { faces: ["f1:start", "f1:side:s1k"] }, size: "M10", pitch: 1.5, diameter: { v: 8.376 }, length: { v: 10 }, upToEnd: true, internal: false, modelled: true }); }));
+    await mp.waitForFunction(() => window.__sv.model.last().statuses.length === 5 && document.querySelector("#mc-busy").hidden, null, { timeout: 180000 });
+    const sh = await mp.evaluate(() => { const l = window.__sv.model.last(); return { v: l.props.volume, st: l.statuses.at(-1), text: document.querySelector("#tab-features").textContent }; });
+    const cutOff = sv0 - sh.v;
+    check(sh.st.ok && cutOff > 7.54 * 40 * 0.95 && cutOff < 7.54 * 40 * 1.05 && !/Kernel error|\d{6,}/.test(sh.text), `model 1.904: a modelled thread runs along a shaft up to its shoulder (${cutOff.toFixed(1)} mm³ of about ${(7.54 * 40).toFixed(0)}, ${JSON.stringify(sh.st)})`);
     await ctx.close();
   }
 
@@ -6600,6 +6615,12 @@ try {
     const dwgB = await readFile(await dl3.path());
     check(dwgB.subarray(0, 6).toString("latin1") === "AC1015" && dwgB.length > 4000 && /\.dwg$/.test(dl3.suggestedFilename()),
       `drawing: DWG export (AC1015, ${dwgB.length} bytes, ${dl3.suggestedFilename()})`);
+    // DWG of every sheet (DW2, FR-DWG-012): one file with a layout per sheet, so larger than the one sheet's.
+    await dp.click('#drw [data-a="export"]');
+    const [dl4] = await Promise.all([dp.waitForEvent("download"), dp.click('#drw [data-x="dwgall"]')]);
+    const dwgA = await readFile(await dl4.path());
+    check(dwgA.subarray(0, 6).toString("latin1") === "AC1015" && dwgA.length > dwgB.length && /\.dwg$/.test(dl4.suggestedFilename()) && dl4.suggestedFilename() !== dl3.suggestedFilename(),
+      `drawing: DWG of all sheets (AC1015, ${dwgA.length} bytes, ${dl4.suggestedFilename()})`);
     await dp.evaluate(() => document.querySelector("#lang-btn").click());
     await dp.waitForTimeout(200);
     const ru = await dp.evaluate(() => ({ t: window.__sv.drw.prims().filter(x => x.t === "t").map(x => x.s), tb: document.querySelector('#drw [data-a="section"]').textContent }));
@@ -14673,6 +14694,12 @@ try {
     check(/Flat-Pattern1$/.test(flat.names) && Math.abs(flat.bb[0] - T) < 1e-3 && Math.abs(flat.bb[1] - flatLen) < 1e-3 && Math.abs(flat.v - T * 100 * flatLen) / (T * 100 * flatLen) < 1e-6
       && dl.suggestedFilename().endsWith("-flat.dxf") && /AC1009/.test(dxf) && (dxf.match(/\nLINE\n/g) ?? []).length === 5 && /BEND_UP/.test(dxf),
       `sheet metal: Flatten shows the flat pattern (K-factor bend allowance) and exports it as DXF with the bend line (${JSON.stringify({ flat, flatLen, file: dl.suggestedFilename(), lines: (dxf.match(/\nLINE\n/g) ?? []).length })})`);
+    {
+      const [dw] = await Promise.all([mp.waitForEvent("download"), smMenu("Flat pattern DWG")]);
+      const b = (await import("node:fs")).readFileSync(await dw.path());
+      check(dw.suggestedFilename().endsWith("-flat.dwg") && b.subarray(0, 6).toString("latin1") === "AC1015" && b.length > 3000,
+        `sheet metal: the flat pattern as DWG (${dw.suggestedFilename()}, ${b.length} bytes)`);
+    }
     // Fold back, and the Base Flange panel in Russian.
     await smMenu("Flatten");
     const folded = await mp.evaluate(() => window.__sv.model.last().props?.volume ?? 0);
@@ -20972,11 +20999,11 @@ return JSON.stringify({ out, ev, tm });`);
       const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let n = w.nextNode(); n; n = w.nextNode()) {
         if (n.parentElement.closest('[translate="no"], script, style, .mac-out, .mac-gut') || !n.parentElement.getClientRects().length) continue;
-        const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+Enter/g, "");
+        const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+\S+|\bAPI\b|mc\.d\.ts/g, "");
         if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
       }
       for (const el of root.querySelectorAll("[aria-label], [title], option")) {
-        const t = (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent).replace(/Ctrl\+Enter/g, "");
+        const t = (el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent).replace(/Ctrl\+\S+|\bAPI\b|mc\.d\.ts/g, "");
         if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
       }
       return out;
@@ -20984,6 +21011,163 @@ return JSON.stringify({ out, ev, tm });`);
     await mp.click("#mac-dlg [data-a=close]");
     await mp.click("#lang-btn");
     check(left.length === 0, `macros SC1: no English left in the Russian Macros window${left.length ? ": " + left.slice(0, 8).join(" | ") : ""}`);
+    await ctx.close();
+  }
+
+  // --- routing 1.9xx (FRS-mechanisms RT1): a tube between two holes in an assembly, its BOM row, a radius that is too small, Russian ---
+  if (inShard(5)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const rp = await ctx.newPage();
+    rp.on("pageerror", e => errors.push(e.message));
+    rp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await rp.goto(`${origin}/index.html?debug`);
+    await rp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await rp.goto(`${origin}/index.html?debug`);
+    await rp.waitForFunction(() => window.__sv);
+    await rp.click("#new-part");
+    await rp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    // a plate 100 × 60 × 20 with a Ø20 hole
+    await rp.evaluate(() => window.__sv.model.store.change("Part", d => {
+      const P = (k, x, y) => ({ id: `p${k}`, t: "point", x, y }), L = (k, a, b) => ({ id: `l${k}`, t: "line", a: `p${a}`, b: `p${b}` });
+      d.features.push({ id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P(1, -50, -30), P(2, 50, -30), P(3, 50, 30), P(4, -50, 30), L(1, 1, 2), L(2, 2, 3), L(3, 3, 4), L(4, 4, 1), P(5, 25, 0), { id: "c1", t: "circle", c: "p5", r: 10 }] },
+        { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await rp.waitForTimeout(150);
+    await rp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    const pd = await rp.evaluate(() => JSON.parse(JSON.stringify(window.__sv.model.store.doc)));
+    await rp.evaluate(() => window.__sv.asm.newAssembly());
+    await rp.waitForFunction(() => window.__sv.asm.doc);
+    const built = async n => { await rp.waitForTimeout(300); await rp.waitForFunction(n => window.__sv.viewer.parts.length === n && !window.__sv.asm.building, n, { timeout: 120000 }); await rp.waitForTimeout(500); };
+    await rp.evaluate(pd => {
+      const a = window.__sv.asm;
+      a.insertPart({ ...structuredClone(pd), name: "Plate" }, "Plate.mcadprt");
+      a.insertPart({ ...structuredClone(pd), name: "Plate" }, "Plate.mcadprt");
+    }, pd);
+    await built(2);
+    await rp.evaluate(() => { const a = window.__sv.asm; a.closeTools?.(); a.change(d => { d.components[1].tf = [1, 0, 0, 180, 0, 1, 0, 0, 0, 0, 1, 0]; }); });
+    await built(2);
+    await rp.evaluate(() => window.__sv.viewer.fit(false));
+    await rp.waitForTimeout(600);
+    const rim = i => rp.evaluate(i => {
+      const v = window.__sv.viewer, r = v.renderer.domElement.getBoundingClientRect(), part = v.parts[i], cam = v.camera;
+      for (const e of part.data.edges) {
+        if (e.type !== "circle" && e.type !== "arc") continue;
+        const n = e.pts.length / 3;
+        for (let k = 2; k + 2 < n; k++) {
+          const w = v.toWorld(part, [e.pts[k * 3], e.pts[k * 3 + 1], e.pts[k * 3 + 2]]), s = w.clone().project(cam);
+          if (Math.abs(s.x) > 0.9 || Math.abs(s.y) > 0.9) continue;
+          const h = v.pickMeshes({ x: s.x, y: s.y });
+          if (!h || h.point.distanceTo(w) > 0.02 * v.modelSize) continue;
+          return [r.left + ((s.x + 1) / 2) * r.width, r.top + ((1 - s.y) / 2) * r.height];
+        }
+      }
+      return null;
+    }, i);
+    const mmOf = t => Number(String(t ?? "").replace(/[^\d.]/g, ""));
+    const panel = () => rp.evaluate(() => {
+      const pm = document.querySelector("#asm-pm"), v = k => pm.querySelector(`[data-v=${k}]`)?.textContent ?? null;
+      return { title: pm.querySelector("h3")?.textContent, size: pm.querySelector("[data-r=size]")?.value, ends: [...pm.querySelectorAll("[data-re]")].map(b => b.textContent.trim()), len: v("rlen"), bends: v("rbends"), err: v("rerr"), wait: v("rwait") };
+    });
+    // Route ▸ Tube from the Assembly tab, a click on each hole's rim
+    await rp.click('#asm-tools [data-ac="route"]');
+    await rp.waitForTimeout(300);
+    await rp.getByText("Tube", { exact: true }).last().click();
+    await rp.waitForTimeout(400);
+    const p0 = await panel();
+    const a = await rim(0), b = await rim(1);
+    await rp.mouse.click(a[0], a[1]);
+    await rp.waitForTimeout(400);
+    await rp.mouse.click(b[0], b[1]);
+    await rp.waitForTimeout(600);
+    const p1 = await panel();
+    const pv = await rp.evaluate(() => { const o = []; window.__sv.viewer.scene.traverse(x => { if (x.userData.route) o.push(x.userData.route); }); return o.sort().join(); });
+    check(p0.title === "Tube route" && !!p0.wait && p1.ends.length === 2 && p1.ends.every(Boolean) && p1.size === "15 × 1" && /mm/.test(p1.len ?? "") && /2/.test(p1.bends ?? "") && !p1.err && pv === "end,path,start",
+      `routing RT1: Route ▸ Tube takes two hole rims, sizes the tube by the Ø20 hole and previews the path with its length and bends (${JSON.stringify({ p0, p1, pv })})`);
+    await rp.click('#asm-pm [data-a="ok"]');
+    await built(3);
+    const made = await rp.evaluate(() => {
+      const a = window.__sv.asm, d = a.doc, c = d.components[2], pd = d.parts[c.part].doc, f = pd.features.find(x => x.type === "route"), sk = pd.features.find(x => x.type === "sketch3d");
+      return { name: c.name, fixed: c.fixed, kind: f.kind, od: f.size.od, pts: sk.pts.length, mat: pd.material?.name, bad: (a.statuses ?? []).filter(s => !s.ok).length, bom: a.bom().map(r => [r.part, r.material, r.qty, r.mass > 0]) };
+    });
+    check(made.name === "Tube1<1>" && made.fixed && made.kind === "tube" && made.od === 15 && made.pts === 4 && made.mat === "Copper" && !made.bad
+      && made.bom.length === 2 && /^Tube 15 × 1, \d+ mm$/.test(made.bom[1][0]) && made.bom[1][1] === "Copper" && made.bom[1][3],
+      `routing RT1: ✓ makes the tube as a fixed part of the assembly, and the BOM lists it by size and length (${JSON.stringify(made)})`);
+    // the second plate lifted 40 mm: the route's end follows
+    await rp.evaluate(() => { const a = window.__sv.asm; a.change(d => { d.components[1].tf = [1, 0, 0, 180, 0, 1, 0, 0, 0, 0, 1, 40]; }); });
+    await built(3);
+    await rp.waitForTimeout(800);
+    const moved = await rp.evaluate(() => { const a = window.__sv.asm, d = a.doc, pd = d.parts[d.components[2].part].doc, f = pd.features.find(x => x.type === "route"), sk = pd.features.find(x => x.type === "sketch3d"); return { z: [f.ends[0].at[2], f.ends[1].at[2]], last: sk.pts.at(-1).p[2], lost: f.ends.some(e => e.lost) }; });
+    check(Math.abs(moved.z[1] - moved.z[0] - 40) < 1e-6 && Math.abs(moved.last - moved.z[1]) < 1e-6 && !moved.lost, `routing RT1: the route's end follows its component (${JSON.stringify(moved)})`);
+    // routing RT2: Route ▸ Cable between the same rims: seven cables of Ø4 make a Ø12 bundle, ✓ adds Cable1, the BOM lists the cable
+    // by diameter and length, and the panel has no English left in Russian.
+    await rp.click('#asm-tools [data-ac="route"]');
+    await rp.waitForTimeout(300);
+    await rp.getByText("Cable", { exact: true }).last().click();
+    await rp.waitForTimeout(400);
+    await rp.fill('#asm-pm input[data-c="od"]', "4");
+    await rp.press('#asm-pm input[data-c="od"]', "Tab");
+    await rp.waitForTimeout(300);
+    await rp.fill('#asm-pm input[data-c="qty"]', "7");
+    await rp.press('#asm-pm input[data-c="qty"]', "Tab");
+    await rp.waitForTimeout(300);
+    const ca = await rim(0), cb = await rim(1);
+    await rp.click('#asm-pm [data-re="0"]');
+    await rp.mouse.click(ca[0], ca[1]);
+    await rp.waitForTimeout(400);
+    await rp.mouse.click(cb[0], cb[1]);
+    await rp.waitForTimeout(600);
+    const cp = await rp.evaluate(() => { const pm = document.querySelector("#asm-pm"), v = k => pm.querySelector(`[data-v=${k}]`)?.textContent ?? null; return { title: pm.querySelector("h3")?.textContent, bundle: v("cbundle"), len: v("rlen"), cut: v("rcutlen"), err: v("rerr") }; });
+    await rp.click("#lang-btn");
+    await rp.waitForTimeout(400);
+    const cleft = await rp.evaluate(() => {
+      const out = [], w = document.createTreeWalker(document.querySelector("#asm-pm"), NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (n.parentElement.closest('[translate="no"], script, style') || !n.parentElement.getClientRects().length) continue;
+        const t = n.textContent.trim();
+        if (/[A-Za-z]{3,}/.test(t.replace(/\bmm\b/g, ""))) out.push(t.slice(0, 40));
+      }
+      return out;
+    });
+    await rp.click("#lang-btn");
+    await rp.waitForTimeout(300);
+    await rp.click('#asm-pm [data-a="ok"]');
+    await built(4);
+    const cmade = await rp.evaluate(() => {
+      const a = window.__sv.asm, d = a.doc, c = d.components[3], pd = c && d.parts[c.part].doc, f = pd?.features.find(x => x.type === "route");
+      return { name: c?.name, fixed: c?.fixed, kind: f?.kind, od: f?.size.od, qty: f?.cables?.[0]?.qty, bad: (a.statuses ?? []).filter(s => !s.ok).length, bom: a.bom().filter(r => /^Cable/.test(r.part)).map(r => [r.part, r.qty]) };
+    });
+    check(cp.title === "Cable route" && /12/.test(cp.bundle ?? "") && mmOf(cp.len) > 100 && mmOf(cp.cut) >= mmOf(cp.len) && !cp.err && cleft.length === 0
+      && cmade.name === "Cable1<1>" && cmade.fixed && cmade.kind === "cable" && Math.abs(cmade.od - 12) < 1e-9 && cmade.qty === 7 && cmade.bad === 0 && cmade.bom.length === 1 && /Ø 4/.test(cmade.bom[0][0]),
+      `routing RT2: seven Ø4 cables between two holes make a Ø12 bundle with a path and a cut length, ✓ adds Cable1 and the BOM lists the cable; no English left in Russian (${JSON.stringify({ cp, cleft, cmade })})`);
+    // Edit route: a bend radius under the minimum is refused at the field, in Russian without English left
+    await rp.evaluate(() => { const a = window.__sv.asm; a.editRoute(a.doc.components[2].id); });
+    await rp.waitForTimeout(400);
+    await rp.fill('#asm-pm input[data-r="radius"]', "5");
+    await rp.press('#asm-pm input[data-r="radius"]', "Tab");
+    await rp.waitForTimeout(400);
+    const small = await rp.evaluate(() => { const i = document.querySelector('#asm-pm input[data-r="radius"]'), e = document.querySelector("#asm-pm [data-v=rerr]"); return { err: e?.textContent ?? "", invalid: i.getAttribute("aria-invalid"), by: i.getAttribute("aria-describedby") ?? "", after: !!e && !!(i.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
+    await rp.click('#asm-pm [data-a="ok"]');
+    await rp.waitForTimeout(400);
+    const open = await rp.isVisible('#asm-pm input[data-r="radius"]');
+    await rp.click("#lang-btn");
+    await rp.waitForTimeout(400);
+    const left = await rp.evaluate(() => {
+      const out = [];
+      for (const root of ["#asm-pm", "#asm-tools"]) {
+        const w = document.createTreeWalker(document.querySelector(root), NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          if (n.parentElement.closest('[translate="no"], script, style') || !n.parentElement.getClientRects().length) continue;
+          const t = n.textContent.trim();
+          if (/[A-Za-z]{3,}/.test(t.replace(/\bmm\b|McMaster-Carr|\bDN\d+|[A-Z]+\d+/g, ""))) out.push(t.slice(0, 40));
+        }
+      }
+      return out;
+    });
+    await rp.click("#lang-btn");
+    await rp.waitForTimeout(300);
+    await rp.click('#asm-pm [data-a="cancel"]');
+    check(/below the minimum/.test(small.err) && small.invalid === "true" && /rte-err/.test(small.by) && small.after && open && left.length === 0,
+      `routing RT1: a 5 mm bend radius on a 15 mm tube is refused at the field and ✓ keeps the panel; no English left in Russian (${JSON.stringify({ small, open, left })})`);
     await ctx.close();
   }
   if (inShard(5)) {
@@ -21220,6 +21404,42 @@ return JSON.stringify({ out, ev, tm });`);
       && /Done: 1 changed, 0 unchanged, 1 failed/.test(got.out) && /Broken\.mcadprt/.test(got.out),
       `macros SC4c: Run on files… saves the changed file in place and names the one it failed on (${JSON.stringify(got)})`);
     await mp.click("#mac-dlg [data-a=close]");
+    await ctx.close();
+  }
+  if (inShard(2)) {
+    // macros SC5: typing "part." lists the part commands with extrude, Enter puts "extrude(" in and the line under the editor
+    // shows what it takes; Esc closes the list but not the window; the type declarations download; How macros work opens Help.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.click("#mac-dlg [data-a=new]");
+    await mp.fill("#mac-code", "");
+    await mp.focus("#mac-code");
+    await mp.keyboard.type("const s = part.sketch(\"XY\");\npart.");
+    await mp.waitForSelector("#mac-comp:not([hidden])", { timeout: 5000 }).catch(() => {});
+    const comp = await mp.evaluate(async () => { const c = (await window.__sv.macros()).completion(); return { ...c, items: c?.items.slice(0, 40), active: document.querySelector("#mac-code").getAttribute("aria-activedescendant") }; });
+    await mp.keyboard.type("extr");
+    await mp.keyboard.press("Enter");
+    const after = await mp.evaluate(async () => ({ code: document.querySelector("#mac-code").value, sig: (await window.__sv.macros()).completion()?.sig }));
+    await mp.keyboard.press("Control+Space");
+    await mp.keyboard.press("Escape");
+    const esc = await mp.evaluate(async () => ({ list: (await window.__sv.macros()).completion()?.open, dlg: document.querySelector("#mac-dlg").open }));
+    check(comp.open && comp.items.includes("extrude") && !!comp.active && /part\.extrude\($/.test(after.code) && /extrude/.test(after.sig ?? "") && !esc.list && esc.dlg,
+      `macros SC5: part. offers extrude, Enter writes it with the help line, Esc closes only the list (${JSON.stringify({ comp: { ...comp, items: comp.items?.length }, after, esc })})`);
+    const [dl] = await Promise.all([mp.waitForEvent("download", { timeout: 10000 }).catch(() => null), mp.click("#mac-dlg [data-a=dts]")]);
+    const dts = dl ? await (async () => { const f = await dl.path(); return { name: dl.suggestedFilename(), text: (await import("node:fs")).readFileSync(f, "utf8") }; })() : null;
+    await mp.click("#mac-dlg .mac-helplink");
+    const help = await mp.waitForSelector("#hp-macros", { timeout: 10000 }).then(() => true).catch(() => false);
+    check(dts?.name === "mc.d.ts" && /extrude\(/.test(dts.text) && /declare const part/.test(dts.text) && help,
+      `macros SC5: Download type declarations saves mc.d.ts and How macros work opens the Help topic (${JSON.stringify({ name: dts?.name, len: dts?.text.length, help })})`);
     await ctx.close();
   }
   if (inShard(2)) {
@@ -21554,6 +21774,22 @@ return JSON.stringify({ out, ev, tm });`);
     await wp.keyboard.press("Control+z");
     await idleSim();
     check((await flow()).tunnel.ground === "none", "flow 1.819: Ctrl+Z takes the ground away again");
+    // flow 1.903: the boundary layer setting: fully turbulent unless Free transition is picked, then an air turbulence level
+    {
+      const l0 = (await flow()).tunnel.layer ?? null;
+      await wp.selectOption('#sim-tree select[data-k="tlayer"]', "free");
+      await idleSim();
+      const tu0 = await wp.locator('#sim-tree input[data-k="ttu"]').inputValue();
+      await wp.fill('#sim-tree input[data-k="ttu"]', "0,5");
+      await wp.keyboard.press("Enter");
+      await idleSim();
+      const l1 = (await flow()).tunnel.layer ?? null;
+      await wp.selectOption('#sim-tree select[data-k="tlayer"]', "");
+      await idleSim();
+      const l2 = (await flow()).tunnel.layer ?? null;
+      check(l0 === null && /^0[.,]1/.test(tu0) && l1?.tu === 0.5 && l2 === null && await wp.locator('#sim-tree input[data-k="ttu"]').count() === 0,
+        `flow 1.903: the boundary layer is fully turbulent by default; Free transition takes an air turbulence level and can be switched off again (${JSON.stringify({ l0, tu0, l1, l2 })})`);
+    }
     // a tight tunnel warns; Make the tunnel larger cures it
     for (const k of ["side", "above"]) { const el = wp.locator(`#sim-tree [data-k="tsize"][data-s="${k}"]`); await el.fill("0.5"); await el.press("Tab"); await idleSim(); }
     const tight = (await flow()).tunnel.info.blockage, warned = !!await seen("tblockwarn");
@@ -21744,6 +21980,65 @@ return JSON.stringify({ out, ev, tm });`);
     const mat = await mp.evaluate(() => window.__sv.model.store.doc.material);
     check(tabs.length === 1 && /Shop stock/.test(tabs[0]) && /Shop stock/.test(listed) && /Stock S355/.test(shown) && mat?.name === "Stock S355" && mat?.density === 7.85 && mat?.E === 210,
       `settings 1.886: a library file is read as its own library, listed in Settings ▸ Materials, and its material starts every new part (${JSON.stringify({ tabs, listed, shown, mat })})`);
+    await ctx.close();
+  }
+  // 1.912: Settings ▸ View and selection: the view cube, smooth moves, lasso and pick distance apply on OK and come back after a reload.
+  if (inShard(2)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const vp = await ctx.newPage();
+    vp.on("pageerror", e => errors.push(e.message));
+    vp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await vp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await vp.goto(`${origin}/index.html?debug`);
+    await vp.waitForFunction(() => window.__sv);
+    await vp.keyboard.press("Control+,");
+    await vp.waitForSelector("#prefs-dlg[open]");
+    await vp.click("#pt-view");
+    await vp.uncheck('#prefs-dlg [data-p="navCube"]');
+    await vp.uncheck('#prefs-dlg [data-p="animateView"]');
+    await vp.check('#prefs-dlg [data-p="lasso"]');
+    await vp.fill('#prefs-dlg [data-p="pickRadius"]', "25");
+    await vp.click('#prefs-dlg [data-a="ok"]');
+    await vp.waitForSelector("#prefs-dlg[open]", { state: "detached" });
+    const read = () => vp.evaluate(() => ({ cube: !document.querySelector("#navcube").hidden, anim: window.__sv.viewer.animateViews, radius: window.__sv.snapper.radiusPx, lasso: localStorage.getItem("mc:lasso") }));
+    const a = await read();
+    await vp.reload();
+    await vp.waitForFunction(() => window.__sv);
+    const b = await read();
+    const ok = (x) => !x.cube && x.anim === false && x.radius === 25 && (x.lasso === "1" || x.lasso === "true");
+    check(ok(a) && ok(b), `settings 1.912: View and selection settings apply on OK and after a reload (${JSON.stringify({ a, b })})`);
+    await ctx.close();
+  }
+  // 1.914: Settings ▸ Performance: Stored now measures the disk cache, the cache can be turned off, and a thread change offers a reload.
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const pp = await ctx.newPage();
+    pp.on("pageerror", e => errors.push(e.message));
+    pp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await pp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await pp.goto(`${origin}/index.html?debug`);
+    await pp.waitForFunction(() => window.__sv);
+    await pp.evaluate(() => window.__sv.buildCache.clear());
+    await pp.keyboard.press("Control+,");
+    await pp.waitForSelector("#prefs-dlg[open]");
+    await pp.click("#pt-performance");
+    await pp.waitForFunction(() => !/Counting/.test(document.querySelector('#prefs-dlg [data-v="cachesize"]').textContent));
+    const before = await pp.$eval('#prefs-dlg [data-v="cachesize"]', e => e.textContent);
+    await pp.uncheck('#prefs-dlg [data-p="diskCache"]');
+    const limitOff = await pp.$eval('#prefs-dlg [data-p="cacheLimit"]', e => e.disabled);
+    await pp.selectOption('#prefs-dlg [data-p="simThreads"]', "1");
+    await pp.click('#prefs-dlg [data-a="ok"]');
+    await pp.waitForSelector("#prefs-dlg[open]", { state: "detached" });
+    const toast = await pp.waitForSelector(".toast .toast-act", { timeout: 3000 }).then(e => e.textContent()).catch(() => "");
+    const stored = await pp.evaluate(() => ({ on: localStorage.getItem("mc:diskCache"), threads: localStorage.getItem("mc:simThreads") }));
+    await pp.keyboard.press("Control+,");
+    await pp.waitForSelector("#prefs-dlg[open]");
+    await pp.click("#pt-performance");
+    await pp.waitForFunction(() => /off/.test(document.querySelector('#prefs-dlg [data-v="cachesize"]').textContent));
+    const offText = await pp.$eval('#prefs-dlg [data-v="cachesize"]', e => e.textContent);
+    await pp.click('#prefs-dlg [data-a="cancel"]').catch(() => pp.keyboard.press("Escape"));
+    check(/Nothing stored|entries/.test(before) && limitOff && /Reload now/.test(toast) && stored.on === "0" && stored.threads === "1" && /The disk cache is off/.test(offText),
+      `settings 1.914: Performance page measures the cache, turns it off and offers a reload for a thread change (${JSON.stringify({ before, limitOff, toast, stored, offText })})`);
     await ctx.close();
   }
 } catch (err) {

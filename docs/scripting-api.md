@@ -1,0 +1,1221 @@
+# MöbiusCAD macro API
+
+Macros are JavaScript run from **File ▸ Macros…**. A macro changes a copy of the open part or assembly and the app takes the copy as one undo step when the macro ends without an error; an error leaves the document as it was. Plain numbers are millimetres and degrees; a text value may carry a unit (`"2 in"`, `"30 deg"`) or name global variables (`"W / 2"`) and then stays an expression in the document. `await` works at the top level.
+
+Macros run in a sandbox: no network, no storage, no other windows, no `import`. A run stops after 60 seconds of its own time (time spent building the model does not count).
+
+This page is made from `src/script/apiDocs.ts`; the same table gives the editor's completion and [mc.d.ts](mc.d.ts) for other editors. Every example below runs in the unit tests, after one of these two starts:
+
+Part examples (`Globals`, `mc`, `Part`, `Feature`, `Sketch`, `Drawing`):
+
+```js
+const p = mc.newPart("Plate");
+const s = p.sketch("XY");
+const sides = s.rect(0, 0, 100, 60);
+const plate = p.extrude(s, 20);
+```
+
+Assembly examples (`Assembly`, `Component`):
+
+```js
+const a = mc.newAsm("Pin joint");
+const plate = a.newPart("Plate");
+let s = plate.sketch("XY");
+const sides = s.rect(0, 0, 100, 60);
+const base = plate.extrude(s, 20);
+const pin = a.newPart("Pin");
+s = pin.sketch("XY");
+s.circle(0, 0, 4);
+const body = pin.extrude(s, 30);
+const P = a.insert(plate);
+const Q = a.insert(pin, { at: [0, 0, 20] });
+```
+
+## Globals
+
+Names every macro can use without asking for them.
+
+### mc
+
+```ts
+readonly mc: Mc
+```
+
+The app.
+
+```js
+log(mc.version);
+```
+
+### part
+
+```ts
+readonly part: Part | null
+```
+
+The part open when the run started (null with an assembly or nothing open). The same object as `mc.part` was then.
+
+```js
+if (!part) log("No part was open");
+```
+
+### log
+
+```ts
+log(...values: unknown[]): void
+```
+
+Writes the values to the console, separated by spaces. Objects are written as JSON.
+
+```js
+log("Width:", 100, "mm");
+```
+
+## mc
+
+The app: the open part or assembly, new documents, the selection, a drawing.
+
+### mc.apiVersion
+
+```ts
+readonly apiVersion: number
+```
+
+Version of this API (1). It goes up only when a script written for it would stop working.
+
+```js
+log(mc.apiVersion);
+```
+
+### mc.version
+
+```ts
+readonly version: string
+```
+
+The app's version, such as "1.900.0".
+
+```js
+log("MöbiusCAD", mc.version);
+```
+
+### mc.units
+
+```ts
+readonly units: string
+```
+
+The length unit of the part or assembly ("mm" for a new one). Numbers in the API are always mm.
+
+```js
+log(mc.units);
+```
+
+### mc.part
+
+```ts
+readonly part: Part | null
+```
+
+The part the run works on: the open one or the one `mc.newPart()` made; null when there is none.
+
+```js
+const q = mc.part ?? mc.newPart("Bracket");
+log(q.name);
+```
+
+### mc.asm
+
+```ts
+readonly asm: Asm | null
+```
+
+The assembly the run works on: the open one or the one `mc.newAsm()` made; null when there is none.
+
+```js
+if (!mc.asm) log("No assembly is open");
+```
+
+### mc.newPart
+
+```ts
+newPart(name?: string): Part
+```
+
+Starts a new part (default name "Part1"). It opens in a new tab when the macro ends. Refused while an assembly is open: use `asm.newPart()`.
+
+```js
+const q = mc.newPart("Bracket");
+log(q.name);
+```
+
+### mc.newAsm
+
+```ts
+newAsm(name?: string): Asm
+```
+
+Starts a new assembly (default name "Assembly1"). It opens when the macro ends.
+
+```js
+const a = mc.newAsm("Frame");
+log(a.name);
+```
+
+### mc.log
+
+```ts
+log(...values: unknown[]): void
+```
+
+The same as `log`.
+
+```js
+mc.log("Plates:", 4);
+```
+
+### mc.params
+
+```ts
+readonly params: Readonly<Record<string, number | string | boolean>>
+```
+
+Values the user typed for a plugin command, by parameter id (lengths in mm, angles in degrees). Empty for a macro.
+
+```js
+const w = Number(mc.params.width ?? 50);
+log(w);
+```
+
+### mc.selection
+
+```ts
+selection(): Selection
+```
+
+What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`.
+
+```js
+const sel = mc.selection();
+log(sel.faces.length, "faces,", sel.edges.length, "edges");
+```
+
+### mc.drawing
+
+```ts
+drawing(options?: DrawingOptions): Drawing
+```
+
+Asks for a drawing of the part (or assembly) as it is when the macro ends: standard views on one sheet, title block filled. One per run.
+
+```js
+mc.drawing({ size: "A4", title: "Plate", number: "PL-1" });
+```
+
+## Part
+
+A part: `mc.part`, `mc.newPart()` or `asm.part()`. Builders add features at the end (before a rolled-back bar, like the commands).
+
+### part.name
+
+```ts
+name: string
+```
+
+The part's name; can be set.
+
+```js
+p.name = "Base plate";
+```
+
+### part.features
+
+```ts
+features(): FeatureInfo[]
+```
+
+Every feature in tree order.
+
+```js
+for (const f of p.features()) log(f.name, f.type);
+```
+
+### part.feature
+
+```ts
+feature(key: string): Feature & Sketch
+```
+
+A feature by name or id. Sketch methods work only on sketches.
+
+```js
+const k = p.feature("Sketch1");
+log(k.type);
+```
+
+### part.vars
+
+```ts
+vars(): VarInfo[]
+```
+
+Global variables with their values (mm, degrees).
+
+```js
+p.setVar("W", "100 mm");
+log(p.vars());
+```
+
+### part.setVar
+
+```ts
+setVar(name: string, expr: Num, kind?: "length" | "angle" | "number"): void
+```
+
+Adds or changes a global variable. Values that use it follow.
+
+```js
+p.setVar("T", "8 mm");
+p.edit(plate, { depth: "T" });
+```
+
+### part.removeVar
+
+```ts
+removeVar(name: string): void
+```
+
+Removes a global variable.
+
+```js
+p.setVar("Old", 5);
+p.removeVar("Old");
+```
+
+### part.dim
+
+```ts
+dim(name: string): number
+```
+
+The value of a variable or a dimension ("D1@Sketch2"), mm or degrees.
+
+```js
+p.setVar("W", "120 mm");
+log(p.dim("W"));
+```
+
+### part.setDim
+
+```ts
+setDim(name: string, value: Num): void
+```
+
+Changes a sketch dimension, "D1@Sketch2".
+
+```js
+const k = p.sketch(plate.face("top"));
+k.circle(0, 0, "5 mm");
+p.setDim("D1@" + k.name, 8);
+```
+
+### part.json
+
+```ts
+json(): Record<string, any>
+```
+
+A copy of the part document, as saved in the file.
+
+```js
+log(p.json().features.length, "features");
+```
+
+### part.sketch
+
+```ts
+sketch(plane?: Plane, name?: string): Sketch
+```
+
+A new sketch on "XY" (default), "XZ", "YZ", a flat face (`feature.face(…)`) or a plane feature.
+
+```js
+const top = p.sketch(plate.face("top"));
+top.circle(0, 0, 10);
+```
+
+### part.extrude
+
+```ts
+extrude(sketch: Sketch | string, depth?: Num | ExtrudeOptions): Feature
+```
+
+Extrudes the sketch's closed outlines (default depth 10 mm).
+
+```js
+const k = p.sketch(plate.face("top"));
+k.circle(0, 0, 10);
+p.extrude(k, { depth: 5 });
+```
+
+### part.cut
+
+```ts
+cut(sketch: Sketch | string, depth?: Num | ExtrudeOptions): Feature
+```
+
+Cuts the sketch's outlines into the part, through all unless a depth or an end is given.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.circle(0, 0, 5);
+p.cut(k);
+```
+
+### part.revolve
+
+```ts
+revolve(sketch: Sketch | string, options?: RevolveOptions): Feature
+```
+
+Turns the sketch about "X", "Y" (default), "Z" or a line of the sketch; 360° unless an angle is given.
+
+```js
+const w = mc.newPart("Washer");
+const k = w.sketch("XZ");
+k.rect(15, 1.5, 10, 3);
+w.revolve(k, { axis: "Z" });
+```
+
+### part.fillet
+
+```ts
+fillet(edges: EdgeRef | EdgeRef[], radius: Num, name?: string): Feature
+```
+
+Rounds edges.
+
+```js
+p.fillet(plate.edges("sides"), 5);
+```
+
+### part.chamfer
+
+```ts
+chamfer(edges: EdgeRef | EdgeRef[], distance: Num, name?: string): Feature
+```
+
+Bevels edges by one distance.
+
+```js
+p.chamfer(plate.edges("top"), 1);
+```
+
+### part.plane
+
+```ts
+plane(options?: PlaneOptions): Feature
+```
+
+A reference plane offset from a plane or face (default XY, 10 mm).
+
+```js
+const mid = p.plane({ base: "XY", offset: 10 });
+p.sketch(mid).circle(0, 0, 4);
+```
+
+### part.edge
+
+```ts
+edge(a: FaceRef | string, b: FaceRef | string): EdgeRef
+```
+
+The edge where two faces meet.
+
+```js
+const e = p.edge(plate.face("top"), plate.face(sides[0]));
+p.fillet(e, 2);
+```
+
+### part.add
+
+```ts
+add(json: object, options?: { before?: Feature | string }): Feature & Sketch
+```
+
+Adds any feature as JSON (what `json()` shows); a free id and name are kept.
+
+```js
+p.add({ type: "plane", base: { std: "XY" }, mode: "offset", offset: { v: 30 } });
+```
+
+### part.edit
+
+```ts
+edit(feature: Feature | string, patch: object): Feature
+```
+
+Changes values of a feature: numbers are mm or degrees, text keeps an expression, null deletes a key.
+
+```js
+p.edit(plate, { depth: 25 });
+```
+
+### part.remove
+
+```ts
+remove(feature: Feature | string, options?: { withChildren?: boolean }): void
+```
+
+Deletes a feature; with `withChildren` also the features that use it.
+
+```js
+const k = p.sketch("YZ");
+k.circle(0, 10, 3);
+p.remove(k);
+```
+
+### part.suppress
+
+```ts
+suppress(feature: Feature | string, on?: boolean): void
+```
+
+Suppresses (or with false unsuppresses) a feature and what depends on it.
+
+```js
+p.fillet(plate.edges("sides"), 3, "Round");
+p.suppress("Round");
+```
+
+### part.rollTo
+
+```ts
+rollTo(feature: Feature | string | null): void
+```
+
+Moves the rollback bar after a feature; null rolls to the end.
+
+```js
+p.rollTo(plate);
+p.rollTo(null);
+```
+
+### part.build
+
+```ts
+build(): Promise<BuildInfo>
+```
+
+Builds the part as it is now and says what came out: volume, mass, faces, edges, errors. Use `await`.
+
+```js
+const b = await p.build();
+log(b.volume, "mm³", b.ok ? "" : b.errors);
+```
+
+## Feature
+
+What `extrude`, `cut`, `revolve`, `fillet`, `chamfer`, `plane` and `add` give back: names its faces and edges.
+
+### feature.id
+
+```ts
+readonly id: string
+```
+
+Id in the document; stays when the feature is renamed.
+
+```js
+log(plate.id);
+```
+
+### feature.name
+
+```ts
+readonly name: string
+```
+
+Name in the Features tree.
+
+```js
+log(plate.name);
+```
+
+### feature.type
+
+```ts
+readonly type: string
+```
+
+Feature type, such as "extrude" or "sketch".
+
+```js
+log(plate.type);
+```
+
+### feature.face
+
+```ts
+face(which?: string): FaceRef
+```
+
+A face this feature made: "top" (far end, default), "bottom" (start) or the side made by a sketch entity's id.
+
+```js
+const right = plate.face(sides[1]);
+p.sketch(right).circle(0, 10, 3);
+```
+
+### feature.edges
+
+```ts
+edges(which?: "sides" | "top" | "bottom"): EdgeRef[]
+```
+
+Edges of an extrude: between side faces (default), or round the top or bottom face.
+
+```js
+p.fillet(plate.edges("top"), 2);
+```
+
+## Sketch
+
+What `part.sketch()` gives back. Every method returns the ids of what it drew, for `feature.face(id)`. A sketch also has every Feature member.
+
+### sketch.point
+
+```ts
+point(x: Num, y: Num): string
+```
+
+A point; gives its id.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.point(10, 10);
+```
+
+### sketch.line
+
+```ts
+line(x1: Num, y1: Num, x2: Num, y2: Num): string
+```
+
+A line; gives its id.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.line(0, 0, 40, 0);
+```
+
+### sketch.centerline
+
+```ts
+centerline(x1: Num, y1: Num, x2: Num, y2: Num): string
+```
+
+A construction line (an axis for `revolve`, never part of a profile).
+
+```js
+const k = p.sketch(plate.face("top"));
+k.centerline(-50, 0, 50, 0);
+```
+
+### sketch.polyline
+
+```ts
+polyline(points: [Num, Num][], closed?: boolean): string[]
+```
+
+Lines through the points, closed unless `closed` is false; gives the line ids.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.polyline([[0, 0], [30, 0], [0, 20]]);
+```
+
+### sketch.rect
+
+```ts
+rect(cx: Num, cy: Num, width: Num, height: Num): string[]
+```
+
+A rectangle about its centre; gives the bottom, right, top and left line ids. Sizes given as expressions are dimensioned.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.rect(0, 0, 40, 20);
+```
+
+### sketch.circle
+
+```ts
+circle(cx: Num, cy: Num, radius: Num): string
+```
+
+A circle; gives its id. A radius given as an expression is dimensioned.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.circle(0, 0, 5);
+```
+
+### sketch.arc
+
+```ts
+arc(cx: Num, cy: Num, radius: Num, from: Num, to: Num): string
+```
+
+An arc anticlockwise from angle `from` to `to` (degrees); gives its id.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.arc(0, 0, 10, 0, 90);
+```
+
+### sketch.polygon
+
+```ts
+polygon(cx: Num, cy: Num, radius: Num, sides: number, rotation?: Num): string[]
+```
+
+A regular polygon through a circle of that radius; gives the line ids.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.polygon(0, 0, 8, 6);
+```
+
+### sketch.slot
+
+```ts
+slot(x1: Num, y1: Num, x2: Num, y2: Num, width: Num): string[]
+```
+
+A slot between two centres; gives its two lines and two arcs.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.slot(-10, 0, 10, 0, 6);
+```
+
+## Assembly
+
+An assembly: `mc.asm` or `mc.newAsm()`. Its parts are embedded part documents.
+
+### asm.name
+
+```ts
+name: string
+```
+
+The assembly's name; can be set.
+
+```js
+a.name = "Hinge";
+```
+
+### asm.parts
+
+```ts
+parts(): PartInfo[]
+```
+
+The parts inside the assembly and how many components use each.
+
+```js
+log(a.parts());
+```
+
+### asm.newPart
+
+```ts
+newPart(name?: string): Part
+```
+
+A new part inside the assembly; insert it with `insert`.
+
+```js
+const nut = a.newPart("Nut");
+nut.sketch("XY").polygon(0, 0, 7, 6);
+```
+
+### asm.part
+
+```ts
+part(key: string): Part
+```
+
+A part of the assembly by name, to change it.
+
+```js
+const pl = a.part("Plate");
+log(pl.features().length);
+```
+
+### asm.components
+
+```ts
+components(): ComponentInfo[]
+```
+
+Every component with its part and place.
+
+```js
+for (const c of a.components()) log(c.name, c.at);
+```
+
+### asm.component
+
+```ts
+component(key: string): Component
+```
+
+A component by name or id.
+
+```js
+const c = a.component("Plate<1>");
+log(c.part);
+```
+
+### asm.insert
+
+```ts
+insert(part: Part | string, options?: InsertOptions): Component
+```
+
+Places a part. The first component is fixed; names follow "Part<n>".
+
+```js
+const Q2 = a.insert(pin, { at: [30, 0, 20] });
+log(Q2.name);
+```
+
+### asm.move
+
+```ts
+move(component: Component | string, options: MoveOptions): void
+```
+
+Moves a component to a place (mm) and turns it (degrees about X, Y, Z).
+
+```js
+a.move(Q, { at: [20, 0, 20], rotate: [0, 0, 45] });
+```
+
+### asm.fix
+
+```ts
+fix(component: Component | string, on?: boolean): void
+```
+
+Fixes a component in place (false floats it).
+
+```js
+a.fix(Q);
+```
+
+### asm.suppress
+
+```ts
+suppress(component: Component | string, on?: boolean): void
+```
+
+Suppresses a component (false brings it back).
+
+```js
+a.suppress(Q);
+```
+
+### asm.remove
+
+```ts
+remove(component: Component | string): void
+```
+
+Deletes a component with its mates; a part nothing uses goes too.
+
+```js
+a.remove(Q);
+```
+
+### asm.mate
+
+```ts
+mate(type: MateType, a: MateRef, b: MateRef, value?: number | MateOptions): Made
+```
+
+Mates two components' faces. Distance in mm, angle in degrees. The app solves mates when the macro ends.
+
+```js
+a.mate("coincident", P.ref(base.face("top")), Q.ref(body.face("bottom")));
+```
+
+### asm.pattern
+
+```ts
+pattern(seeds: Component | Component[], options: PatternOptions): Made
+```
+
+Repeats components along a face's normal (linear) or about a round face's axis (circular).
+
+```js
+a.pattern(Q, { dir: P.ref(base.face(sides[1])), count: 3, spacing: 25 });
+```
+
+### asm.mates
+
+```ts
+mates(): MateInfo[]
+```
+
+Every mate.
+
+```js
+log(a.mates().length, "mates");
+```
+
+### asm.removeMate
+
+```ts
+removeMate(key: string): void
+```
+
+Deletes a mate by name or id.
+
+```js
+const mt = a.mate("parallel", P.ref(base.face("top")), Q.ref(body.face("top")));
+a.removeMate(mt.name);
+```
+
+### asm.bom
+
+```ts
+bom(): BomRow[]
+```
+
+Bill of materials of the top level, patterns counted.
+
+```js
+for (const r of a.bom()) log(r.item, r.name, r.qty);
+```
+
+### asm.json
+
+```ts
+json(): Record<string, any>
+```
+
+A copy of the assembly document.
+
+```js
+log(a.json().components.length, "components");
+```
+
+## Component
+
+What `asm.insert()` and `asm.component()` give back.
+
+### component.id
+
+```ts
+readonly id: string
+```
+
+Id in the assembly.
+
+```js
+log(Q.id);
+```
+
+### component.name
+
+```ts
+readonly name: string
+```
+
+Name, such as "Pin<1>".
+
+```js
+log(Q.name);
+```
+
+### component.part
+
+```ts
+readonly part: string
+```
+
+Name of its part.
+
+```js
+log(Q.part);
+```
+
+### component.ref
+
+```ts
+ref(face: FaceRef | string): MateRef
+```
+
+A face of this component, for `mate` and `pattern`.
+
+```js
+const r = Q.ref(body.face("top"));
+log(r.face);
+```
+
+## Drawing
+
+What `mc.drawing()` gives back. The page makes the drawing after the macro ends; one per run.
+
+### drawing.of
+
+```ts
+readonly of: "part" | "asm"
+```
+
+What the drawing shows.
+
+```js
+log(mc.drawing().of);
+```
+
+### drawing.exportPdf
+
+```ts
+exportPdf(name?: string): Drawing
+```
+
+Saves the drawing as PDF once its views are made (every sheet).
+
+```js
+mc.drawing().exportPdf("plate");
+```
+
+### drawing.exportDxf
+
+```ts
+exportDxf(name?: string): Drawing
+```
+
+Saves the sheet as DXF (AutoCAD 2000) once its views are made.
+
+```js
+mc.drawing().exportDxf("plate");
+```
+
+### drawing.json
+
+```ts
+json(): Record<string, any>
+```
+
+What will be made, as data.
+
+```js
+log(mc.drawing({ size: "A2" }).json().size);
+```
+
+## Values
+
+Plain objects the API gives back or takes as options.
+
+- `type Num = number | string`
+- `type V3 = [number, number, number]`
+- `interface FaceRef { face: string }`
+- `interface EdgeRef { faces: [string, string] }`
+- `interface MateRef { comp: string; face: string }`
+- `type Plane = "XY" | "XZ" | "YZ" | FaceRef | Feature`
+- `type MateType = "coincident" | "parallel" | "perpendicular" | "tangent" | "concentric" | "distance" | "angle" | "lock"`
+
+### BuildInfo
+
+| Name | Type | |
+|---|---|---|
+| `ok` | `boolean` | True when every feature built. |
+| `errors` | `BuildError[]` | Features that failed and why. |
+| `volume` | `number` | Volume, mm³. |
+| `area` | `number` | Surface area, mm². |
+| `mass` | `number \| null` | Mass, kg (null without a material). |
+| `com` | `V3 \| null` | Centre of mass, mm. |
+| `box` | `{ min: V3; max: V3 } \| null` | Bounding box, mm. |
+| `bodies` | `number` | Solid bodies. |
+| `faces` | `BuildFace[]` | Every face by name. |
+| `edges` | `BuildEdge[]` | Every edge by its two faces. |
+
+### BuildFace
+
+| Name | Type | |
+|---|---|---|
+| `name` | `string` | Face name, usable as a FaceRef's `face`. |
+| `kind` | `string` | plane, cylinder, cone, sphere, torus or other. |
+| `area` | `number` | Area, mm². |
+| `normal?` | `V3` | Outward normal of a flat face. |
+| `radius?` | `number` | Radius of a round face, mm. |
+
+### BuildEdge
+
+| Name | Type | |
+|---|---|---|
+| `faces` | `[string, string]` | The two faces that meet there. |
+| `kind` | `string` | line, circle or other. |
+| `length` | `number` | Length, mm. |
+| `radius?` | `number` | Radius of a round edge, mm. |
+
+### BuildError
+
+| Name | Type | |
+|---|---|---|
+| `feature` | `string` | Feature name. |
+| `message` | `string` | What went wrong. |
+
+### FeatureInfo
+
+| Name | Type | |
+|---|---|---|
+| `id` | `string` | Id. |
+| `name` | `string` | Name. |
+| `type` | `string` | Type. |
+| `suppressed` | `boolean` | Suppressed. |
+
+### VarInfo
+
+| Name | Type | |
+|---|---|---|
+| `name` | `string` | Name. |
+| `expr` | `string` | Expression as typed. |
+| `value` | `number` | Value, mm or degrees. |
+
+### Selection
+
+| Name | Type | |
+|---|---|---|
+| `faces` | `FaceRef[]` | Picked faces. |
+| `edges` | `EdgeRef[]` | Picked edges. |
+
+### ExtrudeOptions
+
+| Name | Type | |
+|---|---|---|
+| `depth?` | `Num` | Depth (blind and mid). |
+| `end?` | `"blind" \| "through" \| "mid"` | End: blind (default for extrude), through all (default for cut) or both ways from the sketch. |
+| `flip?` | `boolean` | The other way. |
+| `merge?` | `boolean` | false: a new body instead of joining (extrude only). |
+| `name?` | `string` | Feature name. |
+
+### RevolveOptions
+
+| Name | Type | |
+|---|---|---|
+| `axis?` | `"X" \| "Y" \| "Z" \| string` | Axis, or a line id of the sketch. |
+| `angle?` | `Num` | Angle, degrees (360). |
+| `cut?` | `boolean` | Cut instead of add. |
+| `name?` | `string` | Feature name. |
+
+### PlaneOptions
+
+| Name | Type | |
+|---|---|---|
+| `base?` | `Plane` | The plane or face it is offset from (XY). |
+| `offset?` | `Num` | Offset, mm (10). |
+| `name?` | `string` | Feature name. |
+
+### DrawingOptions
+
+| Name | Type | |
+|---|---|---|
+| `of?` | `"part" \| "asm"` | What to draw (the assembly when one is open). |
+| `size?` | `"A4" \| "A3" \| "A2" \| "A1" \| "A0" \| "ANSI A" \| "ANSI B" \| "ANSI C" \| "ANSI D" \| "ANSI E"` | Sheet size (A3). |
+| `format?` | `"iso" \| "ansi" \| "gost"` | Title block (ANSI for ANSI sizes, else ISO). |
+| `projection?` | `"first" \| "third"` | Projection (third for ANSI, else first). |
+| `views?` | `"standard" \| "none"` | Front, top and side, or an empty sheet. |
+| `name?` | `string` | Drawing name. |
+| `title?` | `string` | Title block: title. |
+| `number?` | `string` | Title block: drawing number. |
+| `material?` | `string` | Title block: material. |
+| `author?` | `string` | Title block: drawn by. |
+
+### InsertOptions
+
+| Name | Type | |
+|---|---|---|
+| `at?` | `V3` | Place, mm. |
+| `rotate?` | `V3` | Turn about X, Y, Z, degrees. |
+| `fixed?` | `boolean` | Fixed (the first component is). |
+| `name?` | `string` | Component name. |
+
+### MoveOptions
+
+| Name | Type | |
+|---|---|---|
+| `at?` | `V3` | Place, mm. |
+| `rotate?` | `V3` | Turn about X, Y, Z, degrees. |
+
+### MateOptions
+
+| Name | Type | |
+|---|---|---|
+| `value?` | `number` | Distance (mm) or angle (degrees). |
+| `flip?` | `boolean` | The other side. |
+| `align?` | `"aligned" \| "anti"` | Normals the same way or opposite. |
+| `name?` | `string` | Mate name. |
+
+### PatternOptions
+
+| Name | Type | |
+|---|---|---|
+| `dir` | `MateRef` | A face: its normal (linear) or a round face's axis (circular). |
+| `kind?` | `"linear" \| "circular"` | Kind (linear). |
+| `count?` | `number` | Instances with the seed, 2 to 1000 (2). |
+| `spacing?` | `number` | Step, mm or degrees. |
+| `equal?` | `boolean` | Circular: spread evenly over the spacing. |
+| `flip?` | `boolean` | The other way. |
+| `name?` | `string` | Pattern name. |
+
+### PartInfo
+
+| Name | Type | |
+|---|---|---|
+| `key` | `string` | Key in the assembly. |
+| `name` | `string` | Name. |
+| `uses` | `number` | Components that use it. |
+
+### ComponentInfo
+
+| Name | Type | |
+|---|---|---|
+| `id` | `string` | Id. |
+| `name` | `string` | Name. |
+| `part` | `string` | Part name. |
+| `fixed` | `boolean` | Fixed. |
+| `suppressed` | `boolean` | Suppressed. |
+| `at` | `V3` | Place, mm. |
+
+### MateInfo
+
+| Name | Type | |
+|---|---|---|
+| `id` | `string` | Id. |
+| `name` | `string` | Name. |
+| `type` | `MateType` | Type. |
+| `a` | `MateRef` | First face. |
+| `b` | `MateRef` | Second face. |
+| `suppressed` | `boolean` | Suppressed. |
+
+### BomRow
+
+| Name | Type | |
+|---|---|---|
+| `item` | `number` | Item number. |
+| `name` | `string` | Part name. |
+| `qty` | `number` | Quantity. |
+
+### Made
+
+| Name | Type | |
+|---|---|---|
+| `id` | `string` | Id. |
+| `name` | `string` | Name. |
+| `type` | `string` | Type. |

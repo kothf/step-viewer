@@ -242,7 +242,7 @@ jobs:
       - name: Flow solver against the page's
         run: |
           cargo build --release --manifest-path src-tauri/flow/Cargo.toml
-          NATIVE_RUN=src-tauri/flow/target/release/mc-flow-run ONLY=cavity32,cavity16l1,pipe,pipeTime,pipeFan,porous,turning node bench/run.mjs bench/flownative.bench.ts
+          NATIVE_RUN=src-tauri/flow/target/release/mc-flow-run ONLY=cavity32,cavity16l1,pipe,pipeTime,pipeFan,porous,turning,turbPipe,turbKwall node bench/run.mjs bench/flownative.bench.ts
           NATIVE_MESH=src-tauri/flow/target/release/mc-flow-mesh node bench/run.mjs bench/flowmesh.bench.ts
 
       - uses: actions/upload-artifact@v4

@@ -14,6 +14,8 @@ import type { DrawingRequest, Selection } from "./api";
 import { runInSandbox, DEFAULT_LIMIT_S, type Running } from "./runner";
 import type { RunResult } from "./run";
 import { runBatch, kindOf, type BatchFile, type BatchItem } from "./batch";
+import { bindCompletion, type CompletionUi } from "./completeUi";
+import { declarations } from "./apiDocs";
 
 export interface MacroHost {
   /** The part a macro works on (null = none open: the macro may make one). */
@@ -63,7 +65,8 @@ let open: HTMLDialogElement | null = null;
 let stopBatch: (() => void) | null = null;
 let running: Running | null = null;
 /** State the tests read (`__sv.macros()`). */
-export const macroState = { batches: 0, lastBatch: null as import("./batch").BatchSummary | null, runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
+let completion: CompletionUi | null = null;
+export const macroState = { completion: () => completion?.state() ?? null, batches: 0, lastBatch: null as import("./batch").BatchSummary | null, runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
 
 /** A recording in progress (FR-SC-060): the part as it was when Record was pressed. */
 let recording: { start: PartDoc; host: MacroHost } | null = null;
@@ -235,7 +238,8 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     + `<div class="mac-main">`
     + `<label class="mac-name"><span>${esc(t("Name"))}</span><input type="text" data-a="name" autocomplete="off" spellcheck="false" maxlength="80" /></label>`
     + `<div class="mac-ed"><pre class="mac-gut" aria-hidden="true"></pre><textarea id="mac-code" data-a="code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="${esc(t("Macro text"))}" aria-describedby="mac-help"></textarea></div>`
-    + `<p id="mac-help" class="muted mac-help">${esc(t("JavaScript. part is the open part, mc.newPart(name) makes one, log(…) writes here. Plain numbers are mm and degrees."))}</p>`
+    + `<p id="mac-help" class="muted mac-help"><span class="mac-hint">${esc(t("JavaScript. part is the open part, mc.newPart(name) makes one, log(…) writes here. Plain numbers are mm and degrees."))} ${esc(t("Type a dot or press Ctrl+Space for suggestions."))} <a href="#" class="mac-helplink" data-help-topic="macros">${esc(t("How macros work"))}</a></span>`
+    + `<span class="mac-sig" data-v="sig" lang="en" translate="no" hidden></span></p>`
     + `<div class="row mac-run"><button class="btn primary" data-a="run" aria-keyshortcuts="Control+Enter" title="${esc(t("Run the macro (Ctrl+Enter)"))}">${esc(t("Run macro"))}</button>`
     + `<button class="btn" data-a="stop" hidden>${esc(t("Stop"))}</button>`
     + `<button class="btn" data-a="batch" title="${esc(t("Run the macro on part and assembly files and save each one it changes"))}">${esc(t("Run on files…"))}</button>`
@@ -247,6 +251,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     + `<div class="mac-out" role="log" aria-live="polite" aria-label="${esc(t("Console"))}" tabindex="0"></div>`
     + `</div></div>`
     + `<div class="row end mac-foot"><button class="btn" data-a="import">${esc(t("Import…"))}</button><button class="btn" data-a="export">${esc(t("Export…"))}</button><button class="btn" data-a="plugin" title="${esc(t("Save the macro as a plugin file others can install"))}">${esc(t("Export as plugin…"))}</button>`
+    + `<button class="btn" data-a="dts" title="${esc(t("Type declarations of the macro API (mc.d.ts), for completion in other code editors"))}">${esc(t("Download type declarations"))}</button>`
     + `<button class="btn" data-a="del">${esc(t("Delete macro"))}</button><span class="mac-gap"></span><button class="btn" data-a="close">${esc(t("Close"))}</button></div>`
     + `<input type="file" accept=".js,.mjs,.txt,text/javascript,text/plain" data-a="file" hidden />`
     + `<input type="file" accept=".mcadprt,.mcadasm" multiple data-a="bfiles" hidden />`;
@@ -267,6 +272,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
 
   const store = () => { if (!saveMacros(macros)) toast(t("The macros could not be saved in this browser"), "warn"); };
   const select = (m: Macro | null) => {
+    completion?.close();
     sel = m;
     if (m) rememberMacro(m.id);
     badLine = null;
@@ -412,6 +418,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
       case "bfolder": void pickFolder(); break;
       case "record": if (startRecording(host)) dlg.close(); break;
       case "clear": out.innerHTML = ""; break;
+      case "dts": download(new Blob([declarations()], { type: "text/plain" }), "mc.d.ts"); break;
       case "export": if (sel) download(new Blob([sel.code], { type: "text/javascript" }), macroFileName(sel.name)); break;
       case "import": file.click(); break;
       case "plugin":
@@ -489,7 +496,8 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     select(macros[j]);
     list.focus();
   });
-  dlg.addEventListener("close", () => { if (stopBatch) stopBatch(); else running?.stop(); opener?.focus?.(); });
+  completion = bindCompletion(code, dlg, $<HTMLElement>("[data-v=sig]"), $<HTMLElement>(".mac-hint"));
+  dlg.addEventListener("close", () => { completion?.close(); if (stopBatch) stopBatch(); else running?.stop(); opener?.focus?.(); });
 
   renderList(); renderEditor();
   for (const n of notes) line("info", n);

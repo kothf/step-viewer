@@ -11,6 +11,17 @@ export interface DwgOptions {
   /** Creation and update time (default: now). */
   date?: Date;
 }
+/** A sheet as a paper space layout of a DWG file. */
+export interface DwgSheet { name: string; prims: Prim[]; W: number; H: number }
+/** What a DWG file holds: model space with its box, the layouts (none = one empty "Layout1"), the layers (default: the drawing layers). */
+interface DwgFile {
+  prims: Prim[];
+  lo: [number, number];
+  hi: [number, number];
+  layouts?: DwgSheet[];
+  layers?: Record<string, { color: number; lt: string }>;
+  date?: Date;
+}
 
 // ---------- bit stream ----------
 
@@ -168,7 +179,62 @@ function dimVars(w: Bits) {
  * Shaded fills and pictures are left out, as in the DXF exports; text outside ASCII is written as \U+XXXX.
  */
 export function sheetDwg(prims: Prim[], W: number, H: number, opts: DwgOptions = {}): Uint8Array {
-  prims = drawnSymbols(prims);
+  return writeDwg({ prims, lo: [0, 0], hi: [W, H], date: opts.date });
+}
+
+/**
+ * Every sheet in one DWG file (FR-DWG-012): a paper space layout per sheet, named as the sheets, in their order.
+ * Model space holds sheet `shown` as well, since it is what a reader shows first (and all that some readers show).
+ */
+export function sheetsDwg(sheets: DwgSheet[], shown = 0, opts: DwgOptions = {}): Uint8Array {
+  const m = sheets[shown] ?? sheets[0];
+  return writeDwg({ prims: m?.prims ?? [], lo: [0, 0], hi: [m?.W ?? 1, m?.H ?? 1], layouts: sheets, date: opts.date });
+}
+
+/** A flat 2D drawing (section profile, flat pattern) as a DWG file (FR-DWG-011): its entities in model space on its own layers. */
+export function entitiesDwg(ents: DwgEntity[], lo: [number, number], hi: [number, number], opts: DwgOptions = {}): Uint8Array {
+  const layers: Record<string, { color: number; lt: string }> = {};
+  for (const e of ents) layers[layerName(e.layer)] = { color: 7, lt: "CONTINUOUS" };
+  const prims = ents.map((e): Prim => {
+    const layer = layerName(e.layer) as Prim["layer"];
+    if (e.kind === "line") return { t: "l", p: [e.a[0], e.a[1], e.b[0], e.b[1]], pen: "thin", layer };
+    if (e.kind === "circle") return { t: "a", o: e.c, r: e.r, a0: 0, a1: 2 * Math.PI, pen: "thin", layer };
+    if (e.kind === "arc") return { t: "a", o: e.c, r: e.r, a0: turn(e.a0), a1: turn(e.a1), pen: "thin", layer, part: true } as Prim;
+    return { t: "p", p: e.pts.flat(), pen: "thin", layer, closed: e.closed };
+  });
+  const ok = lo.concat(hi).every(isFinite) && hi[0] > lo[0] && hi[1] > lo[1];
+  return writeDwg({ prims, lo: ok ? lo : [0, 0], hi: ok ? hi : [1, 1], layers, date: opts.date });
+}
+type P2 = [number, number];
+/** An angle within one turn from 0, as arcs are stored. */
+const turn = (a: number) => { const t = a % (2 * Math.PI); return t < 0 ? t + 2 * Math.PI : t; };
+/** The entities of `tools/profileExport.ts` drawings. */
+export type DwgEntity =
+  | { kind: "line"; a: P2; b: P2; layer: string }
+  | { kind: "circle"; c: P2; r: number; layer: string }
+  | { kind: "arc"; c: P2; r: number; a0: number; a1: number; layer: string }
+  | { kind: "poly"; pts: P2[]; closed: boolean; layer: string };
+/** A name a layer or a layout may have (before letters outside ASCII become \\U+XXXX): none of < > / \ " : ; ? * | , = ` and at most 255 characters. */
+const cleanName = (s: string) => s.replace(/[<>/\\":;?*|,=`\x00-\x1f]/g, "_").trim().slice(0, 255);
+const layerName = (s: string) => dxfText(cleanName(s)) || "0";
+/** Layout names: as the sheets, made valid and different from each other and from "Model". */
+export function layoutNames(names: string[]): string[] {
+  const used = new Set(["model"]), out: string[] = [];
+  for (const n of names) {
+    const base = dxfText(cleanName(n)) || "Sheet";
+    let s = base;
+    for (let k = 2; used.has(s.toLowerCase()); k++) s = `${base} (${k})`;
+    used.add(s.toLowerCase());
+    out.push(s);
+  }
+  return out;
+}
+
+function writeDwg(file: DwgFile): Uint8Array {
+  const [X0, Y0] = file.lo, [X1, Y1] = file.hi, W = X1 - X0, H = Y1 - Y0;
+  const visible = (ps: Prim[]) => drawnSymbols(ps).filter(p => !(p.t === "i" || (p.t === "p" && p.gray !== undefined)));
+  const sheets = file.layouts?.length ? file.layouts : [{ name: "Layout1", prims: [], W, H }];
+  const names = layoutNames(sheets.map(s => s.name));
   const out = new Out();
   const w = new Bits();
   /** Handle → file address, in handle order. */
@@ -181,11 +247,16 @@ export function sheetDwg(prims: Prim[], W: number, H: number, opts: DwgOptions =
   for (const [k, v] of Object.entries(LTYPES)) if (k !== "CONTINUOUS") ltypes.push({ name: k, desc: v.desc, pat: v.pat, h: next++ });
   const ltypeOf = (name: string) => (ltypes.find(l => l.name === name) ?? ltypes[2]).h;
   const layers: { name: string; color: number; lt: number; h: number }[] = [{ name: "0", color: 7, lt: HD.continuous, h: HD.layer0 }];
-  for (const [k, l] of Object.entries(LAYERS)) layers.push({ name: k, color: l.color, lt: l.lt === "CONTINUOUS" ? HD.continuous : ltypeOf(l.lt), h: next++ });
+  for (const [k, l] of Object.entries(file.layers ?? LAYERS)) if (k !== "0") layers.push({ name: k, color: l.color, lt: l.lt === "CONTINUOUS" ? HD.continuous : ltypeOf(l.lt), h: next++ });
   const layerOf = new Map(layers.map(l => [l.name, l.h]));
-  const drawn = prims.filter(p => !(p.t === "i" || (p.t === "p" && p.gray !== undefined)));
-  const first = next, last = next + drawn.length - 1;
-  const seed = last + 1;
+  /** Model space, then a paper space per layout: the first is the file's `*Paper_Space`, the others `*Paper_Space0`, … */
+  interface Space { name: string; mode: number; rec: number; blk: number; end: number; layout: number; tab: string; W: number; H: number; lo: [number, number]; drawn: Prim[]; first: number }
+  const spaces: Space[] = [{ name: "*Model_Space", mode: 2, rec: HD.msRec, blk: HD.msBlk, end: HD.msEnd, layout: HD.msLayout, tab: "Model", W, H, lo: [X0, Y0], drawn: visible(file.prims), first: 0 }];
+  sheets.forEach((sh, i) => spaces.push(i === 0
+    ? { name: "*Paper_Space", mode: 1, rec: HD.psRec, blk: HD.psBlk, end: HD.psEnd, layout: HD.psLayout, tab: names[i], W: sh.W, H: sh.H, lo: [0, 0], drawn: visible(sh.prims), first: 0 }
+    : { name: `*Paper_Space${i - 1}`, mode: 0, rec: next++, blk: next++, end: next++, layout: next++, tab: names[i], W: sh.W, H: sh.H, lo: [0, 0], drawn: visible(sh.prims), first: 0 }));
+  for (const sp of spaces) { sp.first = next; next += sp.drawn.length; }
+  const seed = next;
 
   // ----- objects -----
   /** Starts an object: type, room for the bit size, handle, no extended data. Returns where the bit size goes. */
@@ -232,13 +303,14 @@ export function sheetDwg(prims: Prim[], W: number, H: number, opts: DwgOptions =
    * An entity of model space (`mode` 2) or paper space (1). `prev`/`next` < 0 = its neighbours in the chain are the handles
    * just below and above its own.
    */
-  const entity = (type: number, handle: number, layer: number, mode: number, prev: number, nextH: number, data: () => void, handles: () => void = () => {}) => {
+  const entity0 = (type: number, handle: number, layer: number, mode: number, prev: number, nextH: number, data: () => void, handles: () => void = () => {}, owner = 0) => {
     const at = begin(type, handle);
     const chained = prev < 0;
     w.bit(0); w.bb(mode); w.bl(0); w.bit(chained);
     w.bs(256); w.bd(1); w.bb(0); w.bb(0); w.bs(0); w.rc(0x1d);
     data();
     const hdl = w.n;
+    if (mode === 0) w.h(4, owner);
     w.h(3, 0);
     if (!chained) { w.h(4, prev); w.h(4, nextH); }
     w.h(5, layer);
@@ -253,20 +325,20 @@ export function sheetDwg(prims: Prim[], W: number, H: number, opts: DwgOptions =
       for (let i = 0; i < 5; i++) w.bit(0);
       w.bd3(0, 0, 0); w.tv(""); w.rc(0); w.tv(""); w.bl(0);
     }, () => { w.h(5, 0); w.h(3, blk); w.h(4, a); w.h(4, b); w.h(3, endblk); w.h(5, layout); });
-  const layout = (handle: number, name: string, order: number, rec: number, vp: number) =>
+  const layout = (handle: number, name: string, order: number, rec: number, vp: number, W: number, H: number, X0 = 0, Y0 = 0) =>
     object(T.layout, handle, HD.layouts, () => {
       w.tv(""); w.tv("none_device"); w.bs(0x2a0);
       w.bd(0); w.bd(0); w.bd(0); w.bd(0); w.bd(W); w.bd(H);
       w.tv(""); w.bd2(0, 0); w.bs(1); w.bs(0); w.bs(1);
       w.bd2(0, 0); w.bd2(0, 0); w.tv(""); w.bd(1); w.bd(1); w.tv(""); w.bs(16); w.bd(1); w.bd2(0, 0);
       w.tv(name); w.bs(order); w.bs(1);
-      w.bd3(0, 0, 0); w.rd2(0, 0); w.rd2(W, H); w.bd3(0, 0, 0); w.bd3(1, 0, 0); w.bd3(0, 1, 0); w.bd(0); w.bs(0);
-      w.bd3(0, 0, 0); w.bd3(W, H, 0);
+      w.bd3(0, 0, 0); w.rd2(X0, Y0); w.rd2(X0 + W, Y0 + H); w.bd3(0, 0, 0); w.bd3(1, 0, 0); w.bd3(0, 1, 0); w.bd(0); w.bs(0);
+      w.bd3(X0, Y0, 0); w.bd3(X0 + W, Y0 + H, 0);
     }, () => { w.h(4, rec); w.h(4, vp); w.h(5, 0); w.h(5, 0); }, HD.layouts);
 
   /** Every object, keyed by handle, so that they go out in handle order. */
   const jobs = new Map<number, () => void>();
-  jobs.set(HD.blockCtl, () => control(T.blockCtl, HD.blockCtl, [], [HD.msRec, HD.psRec]));
+  jobs.set(HD.blockCtl, () => control(T.blockCtl, HD.blockCtl, spaces.slice(2).map(s => s.rec), [HD.msRec, HD.psRec]));
   jobs.set(HD.layerCtl, () => control(T.layerCtl, HD.layerCtl, layers.map(l => l.h)));
   jobs.set(HD.styleCtl, () => control(T.styleCtl, HD.styleCtl, [HD.style]));
   jobs.set(HD.ltypeCtl, () => control(T.ltypeCtl, HD.ltypeCtl, ltypes.slice(2).map(l => l.h), [HD.byBlock, HD.byLayer]));
@@ -301,21 +373,20 @@ export function sheetDwg(prims: Prim[], W: number, H: number, opts: DwgOptions =
     w.bd(0.5); w.bs(256); w.bs(32767); w.bd(-0.5); w.bs(256); w.bs(32767);
   }, () => {}, HD.mlStyles));
   jobs.set(HD.plotSettings, () => dictionary(HD.plotSettings, HD.root, []));
-  jobs.set(HD.layouts, () => dictionary(HD.layouts, HD.root, [["Layout1", HD.psLayout], ["Model", HD.msLayout]]));
-  jobs.set(HD.psRec, () => blockRec(HD.psRec, "*Paper_Space", HD.psBlk, HD.psEnd, 0, 0, HD.psLayout));
-  jobs.set(HD.psBlk, () => entity(T.block, HD.psBlk, HD.layer0, 1, 0, 0, () => w.tv("*Paper_Space")));
-  jobs.set(HD.psEnd, () => entity(T.endblk, HD.psEnd, HD.layer0, 1, 0, 0, () => {}));
-  jobs.set(HD.psLayout, () => layout(HD.psLayout, "Layout1", 1, HD.psRec, 0));
-  jobs.set(HD.msRec, () => blockRec(HD.msRec, "*Model_Space", HD.msBlk, HD.msEnd, drawn.length ? first : 0, drawn.length ? last : 0, HD.msLayout));
-  jobs.set(HD.msBlk, () => entity(T.block, HD.msBlk, HD.layer0, 2, 0, 0, () => w.tv("*Model_Space")));
-  jobs.set(HD.msEnd, () => entity(T.endblk, HD.msEnd, HD.layer0, 2, 0, 0, () => {}));
-  jobs.set(HD.msLayout, () => layout(HD.msLayout, "Model", 0, HD.msRec, HD.vport));
+  jobs.set(HD.layouts, () => dictionary(HD.layouts, HD.root, spaces.map((sp): [string, number] => [sp.tab, sp.layout]).sort((p, q) => (p[0] < q[0] ? -1 : 1))));
+  spaces.forEach((sp, i) => {
+    const n = sp.drawn.length;
+    jobs.set(sp.rec, () => blockRec(sp.rec, sp.name, sp.blk, sp.end, n ? sp.first : 0, n ? sp.first + n - 1 : 0, sp.layout));
+    jobs.set(sp.blk, () => entity0(T.block, sp.blk, HD.layer0, sp.mode, 0, 0, () => w.tv(sp.name), () => {}, sp.rec));
+    jobs.set(sp.end, () => entity0(T.endblk, sp.end, HD.layer0, sp.mode, 0, 0, () => {}, () => {}, sp.rec));
+    jobs.set(sp.layout, () => layout(sp.layout, sp.tab, i, sp.rec, i ? 0 : HD.vport, sp.W, sp.H, sp.lo[0], sp.lo[1]));
+  });
   jobs.set(HD.dimstyle, () => object(T.dimstyle, HD.dimstyle, HD.dimCtl, () => {
     named("Standard"); dimVars(w); w.bs(-2); w.bs(-2); w.bit(0);
   }, () => { w.h(5, 0); w.h(5, HD.style); w.h(5, 0); w.h(5, 0); w.h(5, 0); w.h(5, 0); }));
   jobs.set(HD.vport, () => object(T.vport, HD.vport, HD.vportCtl, () => {
     named("*Active");
-    w.bd(H * 1.1); w.bd(W * 1.1); w.rd2(W / 2, H / 2); w.bd3(0, 0, 0); w.bd3(0, 0, 1); w.bd(0); w.bd(50); w.bd(0); w.bd(0);
+    w.bd(H * 1.1); w.bd(W * 1.1); w.rd2(X0 + W / 2, Y0 + H / 2); w.bd3(0, 0, 0); w.bd3(0, 0, 1); w.bd(0); w.bd(50); w.bd(0); w.bd(0);
     w.bb(0); w.bb(0); w.rc(0); w.rd2(0, 0); w.rd2(1, 1); w.bit(0); w.bs(100); w.bit(1); w.bb(3); w.bit(0); w.rd2(10, 10);
     w.bit(0); w.bit(0); w.bs(0); w.bd(0); w.rd2(0, 0); w.rd2(10, 10); w.bit(0); w.bit(1);
     w.bd3(0, 0, 0); w.bd3(1, 0, 0); w.bd3(0, 1, 0); w.bd(0); w.bs(0);
@@ -349,13 +420,14 @@ export function sheetDwg(prims: Prim[], W: number, H: number, opts: DwgOptions =
     out.put(s1);
     return [at, out.n - at];
   };
-  const date = opts.date ?? new Date();
+  const date = file.date ?? new Date();
   // Drawing dates count days that change at local midnight (Julian day number of that noon), plus milliseconds of the day.
   const jd = (date.getTime() - date.getTimezoneOffset() * 60000) / 86400000 + 2440588, day = Math.floor(jd), ms = Math.min(86399999, Math.round((jd - day) * 86400000));
   const space = (ext: boolean) => {
     w.bd3(0, 0, 0);
-    if (ext) { w.bd3(0, 0, 0); w.bd3(W, H, 0); } else { w.bd3(1e20, 1e20, 1e20); w.bd3(-1e20, -1e20, -1e20); }
-    w.rd2(0, 0); w.rd2(W, H); w.bd(0);
+    if (ext) { w.bd3(X0, Y0, 0); w.bd3(X1, Y1, 0); w.rd2(X0, Y0); w.rd2(X1, Y1); }
+    else { w.bd3(1e20, 1e20, 1e20); w.bd3(-1e20, -1e20, -1e20); w.rd2(0, 0); w.rd2(sheets[0].W, sheets[0].H); }
+    w.bd(0);
     w.bd3(0, 0, 0); w.bd3(1, 0, 0); w.bd3(0, 1, 0);
     w.h(5, 0); w.h(5, 0); w.bs(0); w.h(5, 0);
     for (let i = 0; i < 6; i++) w.bd3(0, 0, 0);
@@ -400,8 +472,10 @@ export function sheetDwg(prims: Prim[], W: number, H: number, opts: DwgOptions =
   // ----- objects, in handle order -----
   for (const hd of [...jobs.keys()].sort((a, b) => a - b)) jobs.get(hd)!();
   const layerH = (name: string) => layerOf.get(name) ?? HD.layer0;
-  drawn.forEach((p, i) => {
-    const hd = first + i;
+  for (const sp of spaces) sp.drawn.forEach((p, i) => {
+    const drawn = sp.drawn, hd = sp.first + i, mode = sp.mode;
+    const entity = (type: number, handle: number, layer: number, _m: number, prev: number, nextH: number, data: () => void, handles: () => void = () => {}) =>
+      entity0(type, handle, layer, mode, prev, nextH, data, handles, sp.rec);
     // The ends of the chain name their neighbours; the others are linked by their handle numbers.
     const edge = i === 0 || i === drawn.length - 1;
     const prev = edge ? (i === 0 ? 0 : hd - 1) : -1, nx = edge ? (i === drawn.length - 1 ? 0 : hd + 1) : -1;
@@ -409,7 +483,7 @@ export function sheetDwg(prims: Prim[], W: number, H: number, opts: DwgOptions =
     if (p.t === "l") {
       entity(T.line, hd, lay, 2, prev, nx, () => { w.bit(1); w.rd(p.p[0]); w.dd(p.p[2], p.p[0]); w.rd(p.p[1]); w.dd(p.p[3], p.p[1]); w.bit(1); w.bit(1); });
     } else if (p.t === "a") {
-      const full = p.a1 - p.a0 >= 2 * Math.PI - 1e-9;
+      const full = !(p as { part?: boolean }).part && p.a1 - p.a0 >= 2 * Math.PI - 1e-9;
       entity(full ? T.circle : T.arc, hd, lay, 2, prev, nx, () => {
         w.bd3(p.o[0], p.o[1], 0); w.bd(p.r); w.bit(1); w.bit(1);
         if (!full) { w.bd(p.a0); w.bd(p.a1); }

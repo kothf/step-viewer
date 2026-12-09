@@ -163,7 +163,7 @@ export function nacaWing(code: string, chord: number, span: number, n = 80): Flo
  * inside cells (the check that cut-cell wall friction does not depend on how the wall crosses the cells).
  * `cf(r)` = friction coefficient from the pressure fall along the middle between 0.6 L and 0.9 L.
  */
-export function tiltedChannelProblem(deg: number, o: { Re?: number; ny?: number; L?: number; shift?: number; band?: number; link?: number } = {}) {
+export function tiltedChannelProblem(deg: number, o: { Re?: number; ny?: number; L?: number; shift?: number; band?: number; link?: number; kwall?: boolean; even?: number; pgrad?: boolean } = {}) {
   const Re = o.Re ?? 50000, ny = o.ny ?? 10, L = o.L ?? 120, a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), h = 1 / ny;
   const along = (x: number, y: number) => x * c + y * s, across = (x: number, y: number) => -x * s + y * c;
   const corners = [[0, -1], [0, 1], [L, -1], [L, 1]].map(([t, n]) => [t * c - n * s, t * s + n * c]);
@@ -176,7 +176,7 @@ export function tiltedChannelProblem(deg: number, o: { Re?: number; ny?: number;
     openings: [{ o: [0, 0, 0], n: [-c, -s, 0] }, { o: [L * c, L * s, 0], n: [c, s, 0] }],
   });
   const pb: FlowProblem = { mesh, rho: 1, mu: 2 / Re, bc: [WALL, WALL, WALL, WALL, EMPTY, EMPTY, { kind: "inlet", u: [c, s, 0] }, { kind: "outlet", p: 0 }],
-    turbulence: { band: o.band, link: o.link } };
+    turbulence: { band: o.band, link: o.link, kwall: o.kwall, even: o.even, pgrad: o.pgrad } };
   const at = (f: (x: number, y: number, z: number) => number, t: number, nn: number) => f(t * c - nn * s, t * s + nn * c, h / 2);
   const cf = (r: { p: Float64Array }) => { const p = sampler(mesh, r.p); return (at(p, 0.6 * L, 0) - at(p, 0.9 * L, 0)) / (0.3 * L) / 0.5; };
   return { pb, L, cf, dean: 0.073 * Re ** -0.25, at, dir: [c, s] };

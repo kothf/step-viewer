@@ -255,6 +255,7 @@ function namer(full: any, names?: string[]): (face: any) => string | null {
 function occtMessage(err: number): string {
   let m = "";
   try { m = oc?.OCJS?.getStandard_FailureData?.(err)?.GetMessageString?.() ?? ""; } catch { /* no message */ }
+  console.warn(`OpenCASCADE exception ${err}${m ? `: ${m}` : ""}`);
   return m ? `OpenCASCADE: ${m}` : `OpenCASCADE error ${err}`;
 }
 

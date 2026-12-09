@@ -284,6 +284,8 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
   const gp = team.f64(3 * nc), gu = [team.f64(3 * nc), team.f64(3 * nc), team.f64(3 * nc)], den = team.f64(3 * nc), acc = team.f64(3 * nc);
   const pD = team.f64(nc), pB = team.f64(nc), pc = team.f64(nc);
   /** `gradient` with the faces' part and the division on the team. */
+  // the pressure's own gradient for the wall law (`Turbulence.pgrad`), taken after the pressure is corrected
+  const gpl = pb.turbulence?.pgrad ? team.f64(3 * nc) : null;
   const grad = (phi: Float64Array, fixed: Float64Array | null, wall: number | undefined, out: Float64Array, w = tm.fw) => {
     team.run(GRAD_CELL, nc, [tm.cfp, tm.cff, tm.fo, tm.fn, tm.fa, tm.fA, w, phi, tm.vol, den, acc]);
     gradientEdges(m, phi, fixed, wall, den, acc);
@@ -737,7 +739,8 @@ export function solveFlow(pb: FlowProblem, set: FlowSettings = {}): FlowResult {
     if (sst) {
       for (let q = 0; q < 3; q++) grad(U[q], uFix[q], wallU, gu[q]);
       relative();
-      sst.step(U, gu, cflux, bflux, muF, muB, muW, corr);
+      if (gpl) grad(p, pFix, undefined, gpl, pw);
+      sst.step(U, gu, cflux, bflux, muF, muB, muW, corr, gpl);
       // the model wants the true slope at a wall; convection of the next iteration the cell's own
       if (freeWalls) for (let q = 0; q < 3; q++) grad(U[q], uFree[q], wallU, gu[q]);
       stressSlopes();

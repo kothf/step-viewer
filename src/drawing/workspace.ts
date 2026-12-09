@@ -641,6 +641,7 @@ export class DrawingWorkspace {
               <button role="menuitem" data-x="dxf">${esc(t("DXF (this sheet)"))}</button>
               <button role="menuitem" data-x="dxf2000">${esc(t("DXF 2000 (this sheet)"))}</button>
               <button role="menuitem" data-x="dwg">${esc(t("DWG (this sheet)"))}</button>
+              <button role="menuitem" data-x="dwgall">${esc(t("DWG (all sheets)"))}</button>
               <button role="menuitem" data-x="png">${esc(t("PNG 300 dpi (this sheet)"))}</button>
               <button role="menuitem" data-x="print">${esc(t("Print… (Ctrl+P)"))}</button>
             </div></div>
@@ -4236,9 +4237,9 @@ export class DrawingWorkspace {
   }
 
   /** Saves the drawing (`file` = the file name, else from the drawing and sheet); returns the name saved, or "" when it failed. */
-  async exportAs(kind: "pdf" | "pdf1" | "svg" | "dxf" | "dxf2000" | "dwg" | "png" | "print", file?: string): Promise<string> {
+  async exportAs(kind: "pdf" | "pdf1" | "svg" | "dxf" | "dxf2000" | "dwg" | "dwgall" | "png" | "print", file?: string): Promise<string> {
     if (!this.store) return "";
-    const sheets = kind === "pdf" || kind === "print" ? this.doc.sheets : [this.sheet];
+    const sheets = kind === "pdf" || kind === "print" || kind === "dwgall" ? this.doc.sheets : [this.sheet];
     try {
       if (this.loading) toast(t("Waiting for the views…"));
       await this.allProjected(sheets);
@@ -4254,6 +4255,10 @@ export class DrawingWorkspace {
       else if (kind === "dwg") {
         const { sheetDwg } = await import("./dwg");
         save(new Blob([sheetDwg(out[0].prims, out[0].W, out[0].H)], { type: "application/acad" }), `${one}.dwg`);
+      } else if (kind === "dwgall") {
+        const { sheetsDwg } = await import("./dwg");
+        const all = out.map((o, i) => ({ ...o, name: sheetName(sheets[i]) }));
+        save(new Blob([sheetsDwg(all, Math.max(0, sheets.indexOf(this.sheet))) as BlobPart], { type: "application/acad" }), `${base}.dwg`);
       } else if (kind === "dxf") save(new Blob([sheetDxf(out[0].prims, out[0].W, out[0].H)], { type: "application/dxf" }), `${one}.dxf`);
       else if (kind === "png") {
         const font = await (await fetch(fontUrl)).arrayBuffer();
@@ -4313,10 +4318,10 @@ function viewFailed(err: unknown) {
 
 /** A drawing worker error for a toast: a bare OCCT exception number becomes a sentence. */
 function kernelError(err: unknown): string {
-  const m = err instanceof Error ? err.message : String(err), n = /^OpenCASCADE error (\d+)$/.exec(m);
+  const m = err instanceof Error ? err.message : String(err), n = /^OpenCASCADE(?: error \d+$|: )/.exec(m);
   if (m === NO_FAST_LINES) return t("the model is too big for an exact view and its quick projection came back empty. Try another view direction, or show fewer components in this view.");
   if (OUT_OF_MEMORY.test(m)) return t("not enough memory for this view. Close other tabs, or draw the big assembly with fewer views per sheet.");
-  return n ? t("the geometry kernel failed (error {n}). The model may be too big for the browser's memory: close other tabs or draw fewer views.", { n: n[1] }) : m;
+  return n ? t("the geometry kernel failed on it. The model may be too big for the browser's memory: close other tabs or draw fewer views.") : m;
 }
 
 const STYLE_NAMES: Record<DisplayStyle, string> = { hlv: "Hidden lines visible", hlr: "Hidden lines removed", wire: "Wireframe", shaded: "Shaded", shadedEdges: "Shaded with edges" };

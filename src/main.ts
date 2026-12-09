@@ -5,7 +5,7 @@ import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "
 import { showSelStatus } from "./selStatus";
 import { nativeFree, nativeImportOn } from "./nativeImport";
 import "./style.css";
-import { cacheClear, cacheGet, cacheKey, cachePut, cacheSize, cacheStats } from "./buildCache";
+import { cacheClear, cacheGet, cacheKey, cacheLimit, cachePut, cacheSize, cacheStats } from "./buildCache";
 import { joinTrees } from "./stepSplit";
 import { lassoMode, setLassoMode } from "./boxSelect";
 import { installHoverCursors, setHoverKind, hoverKindOfSnap } from "./hoverCursor";
@@ -81,7 +81,7 @@ import { SimController } from "./sim/ui";
 import { asmModel, partModel, type AsmModel } from "./sim/model";
 import { gestureDialog } from "./gestureUi";
 import { openPrefs, type SettingsPage } from "./prefsUi";
-import { getPref, onPrefs } from "./prefs";
+import { getPref, nativeWanted, onPrefs } from "./prefs";
 import { DrawingWorkspace } from "./drawing/workspace";
 import { isDrawingName } from "./drawing/file";
 import { AsmController, TOOLBOX_MIME } from "./asm/controller";
@@ -278,6 +278,7 @@ const modeller = new ModelController({
 // Assemblies (FRS 10): components placed by the kernel, shown as one viewer part each.
 const asm = new AsmController({
   viewer,
+  openNames: () => (docs?.tabs ?? []).map(x => x.label.replace(/\s*•$/, "").replace(/\.[^.]+$/, "")),
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
   partFiles: files => tiePartTabs(files),
   vp: vpEl,
@@ -299,7 +300,8 @@ const asm = new AsmController({
     const e = s.edge, part = s.part;
     const px = (p: [number, number, number]) => { const w = viewer.toWorld(part, p).project(viewer.camera); return Math.hypot(r.left + ((w.x + 1) / 2) * r.width - x, r.top + ((1 - w.y) / 2) * r.height - y); };
     const d0 = px(e.start), d1 = e.closed ? Infinity : px(e.end);
-    if (s.kind === "vertex" || Math.min(d0, d1) <= 7) return { idx, edge, end: d0 <= d1 ? 0 : 1 };
+    // A closed edge (a whole circle) has only its seam point there, which no mate can use: the edge is meant.
+    if (!e.closed && (s.kind === "vertex" || Math.min(d0, d1) <= 7)) return { idx, edge, end: d0 <= d1 ? 0 : 1 };
     return { idx, edge };
   },
   facesAt: (x, y) => {
@@ -1203,7 +1205,7 @@ function runImport(name: string, msg: unknown, transfer: Transferable[]) {
       }
       else reject(new Error(d.text));
     };
-    worker.postMessage({ ...(msg as object), id: seq }, transfer);
+    worker.postMessage({ ...(msg as object), id: seq, cacheLimit: cacheLimit() }, transfer);
   }).catch(err => { setLoading(false); setDoc(name, "error"); toast(t("Could not open {name}: {err}", { name, err: t(err.message) }), true); return null; });
 }
 
@@ -1246,7 +1248,7 @@ const bufferPaths = new WeakMap<ArrayBuffer, string>();
 
 async function importModel(name: string, buffer: ArrayBuffer, occtBase: string, quality: string, key: string | null): Promise<Imported | null> {
   // desktop app: its native reader when it answers (the worker asks; `?nonative` = WebAssembly only)
-  const native = !new URLSearchParams(location.search).has("nonative");
+  const native = nativeWanted() !== false;
   const path = bufferPaths.get(buffer);
   const whole = (b: ArrayBuffer) => runImport(name, { buffer: b, name, occtBase, quality, cacheKey: key, native, path }, [b]);
   // the native reader takes the file whole (it meshes on every core and has no heap limit); cutting a big file
@@ -1591,7 +1593,7 @@ function startKernel(bytes: ArrayBuffer, name: string, token: number, t0: number
     // Let the first frames draw before the kernel starts.
     : parts.then(() => new Promise<void>(r => setTimeout(r, 300)));
   // desktop app: the native reader works out the exact values too, so wait for its job instead of reading here
-  const native = !cached && !new URLSearchParams(location.search).has("nonative") ? nativeImportOn() : Promise.resolve(false);
+  const native = !cached && nativeWanted() !== false ? nativeImportOn() : Promise.resolve(false);
   kernelJob = Promise.all([start, native]).then(([, nat]) => (current() ? kernel.open(bytes, name, parts, current, quality, nat ? job : undefined) : 0));
   // the reader's files go once the kernel has what it needs (or the page moved on)
   void Promise.all([kernelJob.catch(() => 0), job]).then(([, j]) => { if (j != null) nativeFree(j); });
@@ -3512,6 +3514,21 @@ window.addEventListener("keydown", e => {
 });
 $<HTMLInputElement>("#tangent-edges").checked = viewer.tangentEdges;
 $<HTMLInputElement>("#tangent-edges").addEventListener("change", e => viewer.setTangentEdges((e.target as HTMLInputElement).checked));
+// Settings ▸ View and selection: the view's own toggles (toolbar, Display menu, heads-up bar) write the same keys.
+const applyViewPrefs = (_p?: unknown, changed?: string[]) => {
+  const has = (k: string) => !changed || changed.includes(k);
+  if (has("tangentEdges") && getPref("tangentEdges") !== viewer.tangentEdges) viewer.setTangentEdges(getPref("tangentEdges"));
+  $<HTMLInputElement>("#tangent-edges").checked = viewer.tangentEdges;
+  $("#navcube").hidden = !getPref("navCube");
+  viewer.animateViews = getPref("animateView");
+  snapper.radiusPx = getPref("pickRadius");
+  const lasso = getPref("lasso");
+  if (lasso !== lassoMode()) setLassoMode(lasso);
+  document.querySelectorAll<HTMLElement>('#hud [data-hud="lasso"]').forEach(b => { b.setAttribute("aria-pressed", String(lasso)); b.classList.toggle("on", lasso); });
+  if (changed?.includes("projection")) setProjection(getPref("projection"));
+};
+applyViewPrefs();
+onPrefs(applyViewPrefs);
 $<HTMLInputElement>("#ao").addEventListener("change", e => { viewer.aoEnabled = (e.target as HTMLInputElement).checked; viewer.invalidate(); });
 // Surface analyses (FR-MEA-005): picked in the Display menu, set up and explained in a panel in the view.
 const surfAna = new SurfaceAnalysis(viewer, {
@@ -3600,6 +3617,8 @@ const help = initHelp($<HTMLDialogElement>("#help"), $("#help-body"), {
   context() {
     const app = $("#app").classList;
     if (isPcbMode()) return "pcb";
+    if (document.querySelector<HTMLDialogElement>("#plg-dlg")?.open || cmTab() === "macros") return "plugins";
+    if (document.querySelector<HTMLDialogElement>("#mac-dlg")?.open) return "macros";
     if (app.contains("drawing")) return drawingTopic(drawing.toolKind);
     if (app.contains("sketching")) return "sketch-basics";
     if (cmTab() === "simulation") return "analysis";
@@ -3855,7 +3874,7 @@ function renderSections() {
       <div class="ctl angles"><span class="lbl">Az</span><input type="number" data-k="az" step="1" value="${ang.az.toFixed(2)}" title="Normal azimuth from +X about Z (°)">
       <span class="lbl">El</span><input type="number" data-k="el" step="1" value="${ang.el.toFixed(2)}" title="Normal elevation from the XY plane (°)"></div>
       <div class="stat" data-k="stat"></div>
-      <div class="ctl"><span class="lbl">${t("Cut profile")}</span><button class="btn tiny" data-a="dxf" title="${t("Save the cut curves as a 2D DXF drawing (mm) for CAD, laser or waterjet")}">DXF</button><button class="btn tiny" data-a="svg" title="${t("Save the cut curves as SVG at 1:1 (mm)")}">SVG</button></div>`;
+      <div class="ctl"><span class="lbl">${t("Cut profile")}</span><button class="btn tiny" data-a="dxf" title="${t("Save the cut curves as a 2D DXF drawing (mm) for CAD, laser or waterjet")}">DXF</button><button class="btn tiny" data-a="dwg" title="${t("Save the cut curves as a 2D DWG drawing (mm) for CAD")}">DWG</button><button class="btn tiny" data-a="svg" title="${t("Save the cut curves as SVG at 1:1 (mm)")}">SVG</button></div>`;
     const q = <T extends HTMLElement>(sel: string) => el.querySelector(sel) as T;
     const chk = q<HTMLInputElement>('input[type="checkbox"]'), range = q<HTMLInputElement>('[data-k="range"]'), num = q<HTMLInputElement>('[data-k="off"]');
     const step = q<HTMLInputElement>('[data-k="step"]'), az = q<HTMLInputElement>('[data-k="az"]'), elv = q<HTMLInputElement>('[data-k="el"]');
@@ -3876,8 +3895,9 @@ function renderSections() {
     q('[data-a="rot"]').addEventListener("click", () => { section.setGizmo(sp, "rotate"); renderSections(); });
     q('[data-a="flip"]').addEventListener("click", () => section.flip(sp));
     q('[data-a="del"]').addEventListener("click", () => { section.remove(sp); renderSections(); });
-    q('[data-a="dxf"]').addEventListener("click", () => saveProfile(sp, "dxf"));
-    q('[data-a="svg"]').addEventListener("click", () => saveProfile(sp, "svg"));
+    q('[data-a="dxf"]').addEventListener("click", () => void saveProfile(sp, "dxf"));
+    q('[data-a="dwg"]').addEventListener("click", () => void saveProfile(sp, "dwg"));
+    q('[data-a="svg"]').addEventListener("click", () => void saveProfile(sp, "svg"));
     host.appendChild(el);
   }
   updateSectionReadouts();
@@ -3885,13 +3905,18 @@ function renderSections() {
 }
 
 /** The plane's cut curves as a 2D drawing file. */
-function saveProfile(sp: SectionPlane, kind: "dxf" | "svg") {
+async function saveProfile(sp: SectionPlane, kind: "dxf" | "dwg" | "svg") {
   if (sp.result === null) section.updateProfiles();
   const d = sp.enabled ? profileDrawing(viewer, sp) : null;
   if (!d) { toast(t("This plane does not cut the model"), true); return; }
   const title = `${state.fileName} · ${sp.label} @ ${sp.offset.toFixed(3)} mm`;
   const name = `${baseName()}-section-${sp.label.toLowerCase()}`;
-  if (kind === "dxf") download(new Blob([toDxf(d, title)], { type: "image/vnd.dxf" }), `${name}.dxf`);
+  if (kind === "dwg") {
+    try {
+      const { entitiesDwg } = await import("./drawing/dwg");
+      download(new Blob([entitiesDwg(d.entities, d.min, d.max) as BlobPart], { type: "application/acad" }), `${name}.dwg`);
+    } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return; }
+  } else if (kind === "dxf") download(new Blob([toDxf(d, title)], { type: "image/vnd.dxf" }), `${name}.dxf`);
   else download(new Blob([toSvg(d, title)], { type: "image/svg+xml" }), `${name}.svg`);
   toast(t("Saved {n} curves", { n: d.entities.length }));
 }
@@ -4503,6 +4528,8 @@ $("#file-btn").addEventListener("click", e => fileMenu.toggle(e.currentTarget as
 
 // ---------- keyboard ----------
 window.addEventListener("keydown", e => {
+  // F1 in the Macros or Plugins window opens their page (other dialogs keep their keys).
+  if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey && (e.target as HTMLElement).closest?.("#mac-dlg, #plg-dlg")) { e.preventDefault(); help.open(); return; }
   if (drawing.open) {
     // F1 opens Help over a drawing too, at the page for the tool in use.
     if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("dialog")) { e.preventDefault(); help.open(); }
