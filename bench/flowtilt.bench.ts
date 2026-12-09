@@ -21,7 +21,7 @@ const mesh = buildMesh({ n, h: [h, h, h], o }, {
 });
 const W: FlowBc = { kind: "wall" }, E: FlowBc = { kind: "empty" };
 const pb: FlowProblem = { mesh, rho: 1, mu: 2 / Re, bc: [W, W, W, W, E, E, { kind: "inlet", u: [c, s, 0] }, { kind: "outlet", p: 0 }],
-  turbulence: { band: +(e.TILT_BAND ?? 0) || undefined, link: +(e.TILT_LINK ?? 0) || undefined, kwall: e.TILT_KWALL === "1" } };
+  turbulence: { band: +(e.TILT_BAND ?? 0) || undefined, link: +(e.TILT_LINK ?? 0) || undefined, kwall: e.TILT_KWALL === "1", even: +(e.TILT_EVEN ?? 0) || undefined, pgrad: e.TILT_PGRAD === "1" } };
 const r = solveFlow(pb, { iterations: +(e.ITER ?? 3000), tol: +(e.TOL ?? 1e-5), alphaU: +(e.ALPHA ?? 0.7), inertia: +(e.INERTIA ?? 0) || undefined,
   onIteration: (it, res) => { if (it % 100 === 0) console.log(it, res.u.toExponential(2), res.mass.toExponential(2)); } });
 const p = sampler(mesh, r.p), u = sampler(mesh, r.u), v = sampler(mesh, r.v);

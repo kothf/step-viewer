@@ -63,6 +63,11 @@ const CASES: Record<string, () => [FlowProblem, FlowSettings]> = {
     pb.turbulence = { intensity: 0.05, ratio: 10, kwall: true };
     return [pb, { ...set, iterations: 400, probe: false }];
   },
+  turbEven: () => {
+    const [pb, set] = pipe(6, 2e4, 6);
+    pb.turbulence = { intensity: 0.05, ratio: 10, link: 0.5, band: 2.5, even: 2.5, pgrad: true };
+    return [pb, { ...set, iterations: 400, probe: false }];
+  },
   heatPipe: () => {
     const [pb, set] = pipe(6, 100, 6), m = pb.mesh, wallT = new Float64Array(m.nc).fill(NaN);
     for (let c = 0; c < m.nc; c++) if (m.wallA[3 * c] || m.wallA[3 * c + 1] || m.wallA[3 * c + 2]) wallT[c] = 60;

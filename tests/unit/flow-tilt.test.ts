@@ -22,3 +22,15 @@ test("the same channel with the wall law also read from the turbulence at the wa
   console.log(`tilt 27°, k wall law: ${r.iterations} iterations, Cf ${t.cf(r).toFixed(5)} (Dean ${t.dean.toFixed(5)}, ${(d * 100).toFixed(1)} %)`);
   assert.ok(Math.abs(d) < 0.1, `Cf ${(d * 100).toFixed(1)} % off`);
 });
+
+// The wind tunnel's wall rule (`Turbulence.even` + `pgrad`, docs/verification-manual.md VM-F41): the law read at one
+// distance along a wall that crosses the cells at an angle, and with the pressure's change along the wall.
+test("the same channel with the tunnel's wall rule: friction within 8 % of Dean along the grid and turned 27°", () => {
+  for (const deg of [0, 27]) {
+    const t = tiltedChannelProblem(deg, { ny: 8, L: 80, link: 0.5, band: 2.5, even: 2.5, pgrad: true });
+    const r = solveFlow(t.pb, { iterations: 2500, tol: 1e-5 });
+    const d = t.cf(r) / t.dean - 1;
+    console.log(`tilt ${deg}°, even + pgrad: ${r.iterations} iterations, Cf ${t.cf(r).toFixed(5)} (Dean ${t.dean.toFixed(5)}, ${(d * 100).toFixed(1)} %)`);
+    assert.ok(Math.abs(d) < 0.08, `Cf ${(d * 100).toFixed(1)} % off at ${deg}°`);
+  }
+});
