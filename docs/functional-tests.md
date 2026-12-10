@@ -173,6 +173,40 @@ assembly, the pin inserted and typed to 0, 0, 0 with Move component so it passes
 | O-area | Area through the region's four corners, snapped: 4.000 mm² | pass |
 | O-stats | Board 30 × 20, 5 holes in 3 sizes, smallest 0.800, narrowest track 0.250 | pass |
 
+## X. Macros and plugins (`macros.mjs`, `macros2.mjs`, `macros4.mjs` to `macros7.mjs`, `plugins.mjs`)
+
+| Row | What it must make | Result |
+|---|---|---|
+| X-run | A macro typed in the window: block 60 × 40 × 50 made 35 deep with R5 vertical edges, in one undo step that Ctrl+Z takes back | pass |
+| X-record | A block drawn while recording comes back on a new part: sketch + extrude, 120,000 mm³ | pass |
+| X-select | Two faces picked in the view are what `mc.selection()` returns (2) | pass |
+| X-asm | Pin joint example: Plate<1> + Pin<1>, the pin in the first hole, three pins shown; a missing face fails on its line with the assembly unchanged | pass |
+| X-drawing | Drawing example: three views on A3, a one-page PDF and a DXF that passes ezdxf's audit; ANSI B gives third angle and no views | pass |
+| X-batch | Run on files saves the two plates it changed in place, names the third with its error and line; an unchanged file is not written | pass |
+| X-complete | A plate typed with the suggestions makes 120,000 mm³; every built-in example says what it made | pass |
+| X-plugin | A macro exported as a plugin and installed builds the box in one undo step; a value over its limit is refused under the field | pass |
+
+## H. Help (`help.mjs`)
+
+| Row | What it must make | Result |
+|---|---|---|
+| H-f1 | F1 opens the topic for what is on screen (start = Welcome, model = Moving the view, Macros window = Macros) | pass |
+| H-search | Search finds and marks the words (4 topics), no match says so | pass |
+| H-try | Try it does the step: Settings at Units, Extrude on a new part, the Vault menu, a flow study, the Macros window | pass |
+| H-pictures | Every page's pictures load; demos play when shown and stop on Pause | pass |
+
+## V. Vault (`vault.mjs` to `vault4.mjs`, `vaultusers.mjs`, `vaultux.mjs`)
+
+| Row | What it must make | Result |
+|---|---|---|
+| V-version | Save to vault = v1 Draft checked out to me; Ctrl+S writes the working copy (no new version); Check in = v2 with its comment, read-only after | pass |
+| V-history | History lists v1 and v2 with user, date and comment; Compare opens both | pass |
+| V-release | Submit for review → In review; Approve → Released, revision A; a change released again → revision B; a Designer cannot approve | pass |
+| V-refs | A drawing saved beside its part: Where used / Contains list each other; a newer part version marks the drawing behind and Update brings it up | pass |
+| V-card | Part number and description on the data card reach the part's properties; search by the part number finds it | pass |
+| V-files | Rename into a folder keeps the drawing's reference; delete goes to the recycle bin and comes back; ZIP export then import gives the same files and versions | pass |
+| V-users | Log ins: a wrong password refused, a turned-off user refused, another user sees my lock and cannot check out | pass |
+
 ## W. Weldments (`weldments*.mjs`)
 
 Structural Member, Trim/Extend, End Cap, Gusset, Fillet Bead, Cut List: lengths, masses and cut list rows against hand
@@ -182,7 +216,7 @@ numbers in `weldments.mjs`, `weldments2.mjs`, `weldments3.mjs`.
 
 | Date | Version | Result |
 |---|---|---|
-| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6, S 10 of 10, O 11 of 11 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
+| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6, S 10 of 10, O 11 of 11, X 8 of 8, H 4 of 4, V 7 of 7 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
 
 Note on the wind tunnel at grid level 1 (12 cells across the model): the wake between two cubes one behind the other is
 not resolved there (the back cube read 0.062 N against 0.043 to 0.047 N at levels 2 and 3), and side force under 15°
