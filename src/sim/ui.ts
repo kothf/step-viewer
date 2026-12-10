@@ -5949,7 +5949,7 @@ export class SimController {
       const sel = ON_TYPES.includes(d.type) ? `<label class="pm-field"><span>${esc(e.kind === "load" ? t("Acts on") : t("Holds"))}</span><select data-k="on">${[["", "Faces"], ["edges", "Edges"], ["points", "Points"]].map(([v, l]) => `<option value="${v}"${(on ?? "") === v ? " selected" : ""}>${esc(t(l))}</option>`).join("")}</select></label>` : "";
       // the select already says faces, edges or points: the group and the hint do not say it again
       const ask1 = sel && !on ? t("Click them on the model") : ask;
-      body += group(sel ? t("On the model") : on === "edges" ? t("Edges") : on === "points" ? t("Points") : t("Faces"), sel + `<div class="pm-box focus sim-faces" role="status" tabindex="0" data-sbox="faces">${n ? esc(this.pickText(d)) : esc(ask1)}</div>`);
+      body += group(sel ? t("On the model") : on === "edges" ? t("Edges") : on === "points" ? t("Points") : t("Faces"), sel + `<div class="pm-box focus sim-faces" role="button" tabindex="0" data-sbox="faces">${n ? esc(this.pickText(d)) : esc(ask1)}</div>`);
     }
     if (e.kind === "mass") {
       body += group(t("Mass"), `<label class="pm-field"><span>${esc(t("Mass"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-q="mass" value="${trim(e.draft.mass)}" spellcheck="false" /><span class="muted">kg</span></span></label>`
