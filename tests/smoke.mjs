@@ -22075,6 +22075,41 @@ return JSON.stringify({ out, ev, tm });`);
       `settings 1.915: Drawings page sets what a new drawing starts with (${JSON.stringify(got)})`);
     await ctx.close();
   }
+  // 1.920: typing in a title block field of the sheet panel keeps the field focused, the caret at the end and the side panel where it was scrolled.
+  if (inShard(3)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 700 } });
+    const fp = await ctx.newPage();
+    fp.on("pageerror", e => errors.push(e.message));
+    fp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await fp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await fp.goto(`${origin}/index.html?debug&nokernel`);
+    await fp.waitForFunction(() => window.__sv);
+    const P = (id, x, y) => ({ id, t: "point", x, y });
+    const part = { schema: 1, kind: "part", id: "d_tbfocus", name: "Plate", units: { length: "mm", decimals: 2 }, rollback: null, features: [
+      { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P("p1", -40, -20), P("p2", 40, -20), P("p3", 40, 20), P("p4", -40, 20),
+        { id: "l1", t: "line", a: "p1", b: "p2" }, { id: "l2", t: "line", a: "p2", b: "p3" }, { id: "l3", t: "line", a: "p3", b: "p4" }, { id: "l4", t: "line", a: "p4", b: "p1" }] },
+      { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 10 } },
+    ] };
+    const manifest = { format: "mobiuscad", schema: 1, kind: "part", app: "smoke", modified: "2026-12-10T00:00:00Z", units: "mm" };
+    await fp.setInputFiles("#file-input", { name: "Plate.mcadprt", mimeType: "application/zip", buffer: zip(Object.entries({ "manifest.json": JSON.stringify(manifest), "document.json": JSON.stringify(part) })) });
+    await fp.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await fp.click("#new-more"); await fp.click("#new-drawing");
+    await fp.waitForFunction(() => window.__sv.drw.doc()?.sheets?.length > 0, null, { timeout: 60000 });
+    const fld = '#drw .drw-props input[data-f="company"]';
+    await fp.waitForSelector(fld);
+    await fp.$eval(fld, e => e.scrollIntoView({ block: "center" }));
+    await fp.click(fld);
+    const scroll0 = await fp.$eval("#drw .drw-side", e => e.scrollTop);
+    await fp.keyboard.type("Home", { delay: 30 });
+    await fp.waitForTimeout(200);
+    const got = await fp.evaluate(f => {
+      const a = document.activeElement, side = document.querySelector("#drw .drw-side");
+      return { on: a?.matches?.(f) ?? false, value: a?.value, caret: a?.selectionStart, scroll: side.scrollTop, stored: window.__sv.drw.doc().props?.company };
+    }, fld);
+    check(got.on && got.value === "Home" && got.caret === 4 && Math.abs(got.scroll - scroll0) <= 2 && got.stored === "Home",
+      `drawing 1.920: typing in a title block field keeps its focus, caret and the panel's scroll (${JSON.stringify({ ...got, scroll0 })})`);
+    await ctx.close();
+  }
   // 1.917: Settings ▸ Assemblies and ▸ Analysis: new studies start with the values set there.
   if (inShard(5)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

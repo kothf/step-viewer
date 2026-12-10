@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.920.0] - 2026-12-10
+## [1.921.0] - 2026-12-10
 
 ### Added
 
@@ -14,6 +14,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Esc in a menu opened inside a feature panel (or the OK/Cancel menu) closed the whole command; it now closes only the menu.
+
+## [1.920.0] - 2026-12-10
+
+### Fixed
+
+- Drawings: typing in a title block field of the Sheet panel (Title, Drawing number, Company, Created by and the others) no longer throws the cursor out of the field after every letter, and the side panel no longer jumps up. Every redraw of the side panel now keeps the field being typed into, its cursor and where the panel was scrolled.
 
 ## [1.919.0] - 2026-12-09
 
@@ -6483,7 +6489,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.920.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.921.0...HEAD
+[1.921.0]: https://github.com/kothf/step-viewer/compare/v1.920.0...v1.921.0
 [1.920.0]: https://github.com/kothf/step-viewer/compare/v1.919.0...v1.920.0
 [1.919.0]: https://github.com/kothf/step-viewer/compare/v1.918.0...v1.919.0
 [1.918.0]: https://github.com/kothf/step-viewer/compare/v1.917.0...v1.918.0
