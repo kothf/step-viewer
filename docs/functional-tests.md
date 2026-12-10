@@ -68,6 +68,48 @@ origin; plate = sheet metal base flange 120 × 80 × 2 (V = 19,200 mm³).
 | — | Lofted Bend, Miter/Swept Flange, Unfold/Fold | `sheetmetal2.mjs` |
 | — | Convert to Sheet Metal, Insert Bends, Rip, Tab and Slot | `sheetmetal3.mjs` |
 
+## K. Sketch tools (`funcsketch.mjs`, `sketchfull.mjs`, `sketch2.mjs`)
+
+Each row starts a new part and sketches on Top by clicks; values are read from the sketch after the action, and extrude volumes from the rebuilt part.
+
+| Row | What it must make | 1.925.0 |
+|---|---|---|
+| K-mline | Midpoint line: the first click is the middle, the line runs as far the other way | pass |
+| K-pgram | Parallelogram: opposite sides parallel and equal, corners not square | pass |
+| K-crect3 | 3-point centre rectangle: square corners, its centre on the first click | pass |
+| K-polygon | Polygon with 8 sides: equal sides, corners on the circle; its extrude = 2√2·R²·depth | pass |
+| K-slot | Straight slot: two parallel sides tangent to two equal arcs; extrude = (L·2r + π·r²)·depth | pass |
+| K-cslot | Centre-point slot: the first click is its middle, the arc centres 2 × 20 apart | pass |
+| K-aslot3 | 3-point arc slot: outer and inner arcs share a centre and differ by the cap diameter | pass |
+| K-ellipse | Ellipse: extrude = π·a·b·depth | pass |
+| K-earc | Partial ellipse: an ellipse with its two ends | pass |
+| K-conic | Parabola and conic: one curve of each kind | pass |
+| K-fillet | Sketch fillet radius 5 at the 4 corners: arcs of exactly 5 tangent to both sides; extrude = (w·h − (4 − π)·r²)·depth | pass |
+| K-chamfer | Sketch chamfer distance 4: a 4√2 line across the corner; extrude = (w·h − 8)·depth | pass |
+| K-offset | Offset 5 outward of a rectangle: every side moved exactly 5 out | pass |
+| K-mirror | Mirror a line about a vertical centerline: the copy's ends are the exact reflections, held symmetric | pass |
+| K-lpattern | Linear sketch pattern, 3 instances 20 apart along X: centres exactly 20 and 40 on, equal radii | pass |
+| K-cpattern | Circular sketch pattern, 4 instances about the origin: centres exactly 90° apart on one circle | pass |
+| K-rotate | Rotate entities 90° about the origin: each end turns exactly | pass |
+| K-scale | Scale entities × 2 about the origin: radius and centre doubled | pass |
+| K-stretch | Stretch the right side of a rectangle 10 along X: the rectangle is exactly 10 wider, height kept | pass |
+| K-split | Split a line: two pieces that meet and add up to the line | pass |
+| K-segment | Segment a line into 4: four equal collinear pieces that add up to it | pass |
+| K-jog | Jog line: a line cut into five, two pieces square to it and three along it | pass |
+| K-vertical | Vertical on a slanted line: its ends share x exactly | pass |
+| K-perpendicular | Perpendicular on two lines: they turn square | pass |
+| K-collinear | Collinear on two lines: both on one line | pass |
+| K-tangent | Tangent between a line and a circle: the line is exactly a radius from the centre | pass |
+| K-equal-circles | Equal on two circles: same radius | pass |
+| K-midpoint | Midpoint between a point and a line: the point lands on the middle | pass |
+| K-symmetric | Symmetric: two points about a centerline mirror each other exactly | pass |
+| K-fix | Fix on a line end: a drag cannot move the fixed end | pass |
+| K-dim-angle | Angle dimension 30° between two lines: the angle is exactly 30° | pass |
+| K-dim-radius | Radius dimension 12 on an arc: its radius is exactly 12 | pass |
+| K-dim-pointline | Distance dimension 15 from a point to a line: exactly 15 square to the line | pass |
+| K-dim-rect | Two dimensions on a rectangle (40 × 25): the extrude by 10 is exactly 10000 | pass |
+| K-fulldef | Fully define a free rectangle: no freedom left, its size and place unchanged | pass |
+
 ## W. Weldments (`weldments*.mjs`)
 
 Structural Member, Trim/Extend, End Cap, Gusset, Fillet Bead, Cut List: lengths, masses and cut list rows against hand
@@ -77,4 +119,4 @@ numbers in `weldments.mjs`, `weldments2.mjs`, `weldments3.mjs`.
 
 | Date | Version | Result |
 |---|---|---|
-| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
+| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
