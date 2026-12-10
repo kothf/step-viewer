@@ -105,6 +105,7 @@ import { isLongPress } from "../longPress";
 import { gestureGuide } from "../gestureUi";
 import { onViewItems, viewItemShown } from "../viewItems";
 import { loadMacros } from "../script/macros";
+import { boxFilled, boxItems, boxKeys, clearBox, removeBoxItem, type BoxItem } from "./boxClear";
 import { autosaveDelay, getPref, loadPrefs, newPartMaterial, onPrefs, qualityFactor, stepFor, type Prefs } from "../prefs";
 
 /** A drag handle in the view: an arrow, or the revolve angle grip (`ang`: centre on the axis, unit axis, radius vector at 0°). */
@@ -3337,6 +3338,9 @@ export class ModelController {
       // …and so does a field of the Study tab that holds what the document holds (nothing typed in it to undo)
       || (!!tg.matches?.("#sim-tree input") && ((tg as HTMLInputElement).type !== "text" || (tg as HTMLInputElement).value === (tg as HTMLInputElement).defaultValue)));
     if ((tg.matches?.("input, select, textarea") && !studyList) || tg.closest?.("dialog")) return;
+    // A menu open over a command handles its own keys (Esc closes it, not the command), and so does a selection box (Delete clears it).
+    if (tg.closest?.("#mc-menu") && this.mode.kind !== "none") return;
+    if (tg.matches?.(".pm-box[data-clearable]") && (e.key === "Delete" || e.key === "Backspace" || e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.tabKey(e)) { stop(); return; }
     if (this.mode.kind === "none" && this.simHook?.active() && this.simHook.key(e)) { stop(); return; }
@@ -4968,28 +4972,28 @@ export class ModelController {
         + help(fc === "tsurf" ? t("Click the surface body to trim.") : fc === "ttool" ? t("Click a plane or flat face, or a surface, that crosses it.") : t("Click the piece to keep; the other side of the tool goes.")) };
     }
     if (f.type === "fillsurf") {
-      return { title: t("Filled Surface"), body: group(t("Patch boundary"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
+      return { title: t("Filled Surface"), body: group(t("Patch boundary"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" data-clear="surf" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
           + chk("merge", f.merge !== false, t("Merge result")))
         + help(t("Click a surface body next to the opening to fill: the patch runs through its edges. With Merge result the patch is sewn to the surface.")) };
     }
     if (f.type === "untrimsurf") {
       const o = (v: string, l: string) => `<option value="${v}"${(f.mode ?? "all") === v ? " selected" : ""}>${esc(l)}</option>`;
-      return { title: t("Untrim Surface"), body: group(t("Selections"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
+      return { title: t("Untrim Surface"), body: group(t("Selections"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" data-clear="surf" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
           + `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="untrimMode">${o("all", t("All edges (natural bounds)"))}${o("holes", t("Internal edges (fill holes)"))}</select></label>`)
         + help(t("Click a surface body of one face: it goes back to the bounds of its underlying surface, or only its holes are filled.")) };
     }
     if (f.type === "extendsurf") {
-      return { title: t("Extend Surface"), body: group(t("End condition"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
+      return { title: t("Extend Surface"), body: group(t("End condition"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" data-clear="surf" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
           + numField("distance", t("Distance"), f.distance, "length"))
         + help(t("Click a surface body of one face: it grows past all its edges by this distance, following its own shape.")) };
     }
     if (f.type === "replaceface") {
-      return { title: t("Replace Face"), body: group(t("Replace face parameters"), `<div class="pm-field"><span>${esc(t("Target faces"))}</span><button class="pm-box" translate="no">${esc(t("{n} face|{n} faces", { n: f.faces.length }))}</button></div>`
-          + `<div class="pm-field"><span>${esc(t("Replacement surface"))}</span><button class="pm-box" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
+      return { title: t("Replace Face"), body: group(t("Replace face parameters"), `<div class="pm-field"><span>${esc(t("Target faces"))}</span><button class="pm-box" data-clear="rfaces" translate="no">${esc(t("{n} face|{n} faces", { n: f.faces.length }))}</button></div>`
+          + `<div class="pm-field"><span>${esc(t("Replacement surface"))}</span><button class="pm-box" data-clear="surf" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
           + (f.faces.length ? `<button class="btn small" data-k="clearFaces">${esc(t("Clear faces"))}</button>` : ""))
         + help(t("Click the surface body, then the flat faces of the solid to replace; a click on the picked surface takes the face behind it. The faces around them grow or shrink to meet the surface, which must cover their whole outline.")) };
     }
-    return { title: t("Thicken"), body: group(t("Thicken parameters"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
+    return { title: t("Thicken"), body: group(t("Thicken parameters"), `<div class="pm-field"><span>${esc(t("Surface"))}</span><button class="pm-box focus" data-clear="surf" translate="no">${esc(f.surface ? t("Surface picked") : t("None"))}</button></div>`
         + sel("side", t("Direction"), opt("one", t("Side 1"), f.side) + opt("other", t("Side 2"), f.side) + opt("both", t("Both sides"), f.side))
         + numField("thickness", t("Thickness"), f.thickness, "length")
         + (this.last?.props ? chk("merge", f.merge !== false, t("Merge result")) : ""))
@@ -8524,10 +8528,123 @@ export class ModelController {
   /** The command whose first-use coach mark shows in the panel (gap list U5), until Got it or the panel closes. */
   private coachKey: string | null = null;
   private renderPanel() {
+    // A selection box with the focus keeps it across the redraw (after a clear, or a pick that redraws the panel).
+    const act = document.activeElement as HTMLElement | null;
+    const keep = act?.closest("#mc-pm") ? act.dataset.clearable ?? act.dataset.boxx : undefined;
     this.renderPanel0();
+    this.boxClears();
+    if (keep) this.refocusBox(keep);
     this.measureButton();
     this.coach();
     if (this.mode.kind === "feature") this.syncModeStatus();
+  }
+
+  /** The focus key a selection box stands for (see boxClear.ts), or "" when it has none. */
+  private boxFocus(b: HTMLElement): string {
+    const k = b.dataset.k ?? "";
+    return b.dataset.clear ?? b.dataset.focus ?? (k.startsWith("focus-") ? k.slice(6) : k === "sbfocus" ? "sbv" : "");
+  }
+
+  /**
+   * Every selection box of a feature panel can be emptied: an × in the box when it holds something, a right-click
+   * menu (Clear selections, Remove one item, Pick with this box) and Delete or Backspace on the focused box.
+   */
+  private boxClears() {
+    const m = this.mode;
+    if (m.kind !== "feature") return;
+    const pm = $("#mc-pm"), f = m.draft as unknown as Parameters<typeof boxKeys>[0];
+    pm.querySelectorAll<HTMLElement>(".pm-box").forEach(b => {
+      const focus = this.boxFocus(b);
+      if (!focus || !boxKeys(f, focus).length) return;
+      b.dataset.clearable = focus;
+      const name = (b.closest(".pm-field")?.querySelector(":scope > span")?.textContent ?? b.closest("fieldset")?.querySelector("legend")?.textContent ?? "").trim();
+      if (boxFilled(f, focus)) {
+        const wrap = document.createElement("span");
+        wrap.className = "pm-boxw";
+        b.replaceWith(wrap);
+        wrap.append(b);
+        const x = document.createElement("button");
+        x.type = "button";
+        x.className = "pm-boxx";
+        x.dataset.boxx = focus;
+        x.textContent = "×";
+        const tip = name ? t("Clear {box}", { box: name }) : t("Clear selections");
+        x.title = `${tip} (Delete)`;
+        x.setAttribute("aria-label", tip);
+        x.addEventListener("click", e => { e.stopPropagation(); this.clearBoxNow(b, focus); });
+        wrap.append(x);
+        b.setAttribute("aria-keyshortcuts", "Delete");
+      }
+      b.addEventListener("keydown", e => {
+        if ((e.key === "Delete" || e.key === "Backspace") && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); this.clearBoxNow(b, focus); }
+        else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) { e.preventDefault(); const r = b.getBoundingClientRect(); this.boxMenu(b, focus, r.left, r.bottom + 2); }
+      });
+      b.addEventListener("contextmenu", e => { e.preventDefault(); e.stopPropagation(); this.boxMenu(b, focus, e.clientX, e.clientY); });
+    });
+    // Counts with their own Clear button (fillet edges, faces to delete, faces to copy): the same right-click menu.
+    pm.querySelectorAll<HTMLElement>(".pm-count").forEach(c => {
+      const clear = c.parentElement?.querySelector<HTMLButtonElement>('button[data-k^="clear"], button[data-k="wclear"]');
+      if (!clear) return;
+      c.addEventListener("contextmenu", e => { e.preventDefault(); e.stopPropagation(); this.showMenu([[t("Clear selections"), () => clear.click(), "×"]], e.clientX, e.clientY, () => clear.focus()); });
+    });
+  }
+
+  /** The focus a box gives the panel when picked again after a clear. */
+  private setBoxFocus(b: HTMLElement) {
+    const m = this.mode;
+    if (m.kind !== "feature") return;
+    const k = b.dataset.k ?? "";
+    const fc = b.dataset.focus || (k.startsWith("focus-") ? k.slice(6) : k === "sbfocus" ? "sbv" : "");
+    if (fc && fc !== "ref") m.focus = fc as Focus;
+  }
+
+  private clearBoxNow(b: HTMLElement, focus: string) {
+    const m = this.mode;
+    if (m.kind !== "feature") return;
+    this.setBoxFocus(b);
+    if (!clearBox(m.draft as unknown as Parameters<typeof clearBox>[0], focus)) { this.renderPanel(); this.drawDecor(); }
+    else this.draftChanged();
+    this.refocusBox(focus);
+  }
+
+  private refocusBox(focus: string) { $("#mc-pm").querySelector<HTMLElement>(`.pm-box[data-clearable="${focus}"]`)?.focus(); }
+
+  /** The name of one item of a box, for its Remove row. */
+  private boxItemName(it: BoxItem): string {
+    const n = it.index + 1;
+    switch (it.kind) {
+      case "feature": { const sf = it.id ? this.store?.feature(it.id) : undefined; return sf ? featureLabel(sf.name) : t("Feature {n}", { n }); }
+      case "instance": return t("Instance {n}", { n: it.id ?? n });
+      case "edge": return t("Edge {n}", { n });
+      case "body": return t("Body {n}", { n });
+      case "vertex": return t("Vertex {n}", { n });
+      case "region": return t("Region {n}", { n });
+      case "piece": return t("Piece {n}", { n });
+      case "reference": return t("Reference {n}", { n });
+      case "hole": return t("Hole {n}", { n });
+      default: return t("Face {n}", { n });
+    }
+  }
+
+  private boxMenu(b: HTMLElement, focus: string, x: number, y: number) {
+    const m = this.mode;
+    if (m.kind !== "feature") return;
+    const f = m.draft as unknown as Parameters<typeof clearBox>[0];
+    const items: ([string, () => void, string?] | null)[] = [];
+    if (boxFilled(f, focus)) items.push([t("Clear selections"), () => this.clearBoxNow(b, focus), "×"]);
+    const list = boxItems(f, focus);
+    if (list.length) {
+      items.push(null);
+      list.forEach(it => items.push([t("Remove {name} from the list", { name: this.boxItemName(it) }), () => {
+        if (m.kind !== "feature") return;
+        this.setBoxFocus(b);
+        if (removeBoxItem(m.draft as unknown as Parameters<typeof clearBox>[0], it)) this.draftChanged();
+        this.refocusBox(focus);
+      }]));
+    }
+    if (items.length) items.push(null);
+    items.push([t("Pick with this box"), () => { b.click(); this.refocusBox(focus); }]);
+    this.showMenu(items, x, y, () => this.refocusBox(focus));
   }
 
   /** The 📏 Measure toggle in a feature panel's head (gap list M8). */
@@ -8758,7 +8875,7 @@ export class ModelController {
     if (f.type === "thread") {
       title = f.modelled ? t("Thread") : t("Cosmetic thread");
       const sizes: [string, string][] = [["", t("Custom")], ...ISO_METRIC.map(h => [h.size, h.size] as [string, string])];
-      body = group(t("Thread settings"), `<div class="pm-field"><span>${esc(t("Edge"))}</span><button class="pm-box focus" translate="no">${esc(f.edge ? t("Edge picked") : t("None"))}</button></div>`
+      body = group(t("Thread settings"), `<div class="pm-field"><span>${esc(t("Edge"))}</span><button class="pm-box focus" data-clear="tedge" translate="no">${esc(f.edge ? t("Edge picked") : t("None"))}</button></div>`
           + `<p class="pm-help muted">${esc(f.edge ? (f.internal ? t("Internal thread (in a hole)") : t("External thread (on a shaft)")) : t("Click a round edge of a cylinder."))}</p>`
           + `<label class="pm-field"><span>${esc(t("Size"))}</span><select data-k="size">${sizes.map(([v, l]) => `<option value="${v}"${(f.size ?? "") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
           + numField("diameter", f.internal ? t("Major diameter") : t("Minor diameter"), f.diameter, "length")
