@@ -3338,8 +3338,8 @@ export class ModelController {
       // …and so does a field of the Study tab that holds what the document holds (nothing typed in it to undo)
       || (!!tg.matches?.("#sim-tree input") && ((tg as HTMLInputElement).type !== "text" || (tg as HTMLInputElement).value === (tg as HTMLInputElement).defaultValue)));
     if ((tg.matches?.("input, select, textarea") && !studyList) || tg.closest?.("dialog")) return;
-    // A menu that is open handles its own keys (Esc closes it, not the command), and so does a selection box (Delete clears it).
-    if (tg.closest?.("#mc-menu")) return;
+    // A menu open over a command handles its own keys (Esc closes it, not the command), and so does a selection box (Delete clears it).
+    if (tg.closest?.("#mc-menu") && this.mode.kind !== "none") return;
     if (tg.matches?.(".pm-box[data-clearable]") && (e.key === "Delete" || e.key === "Backspace" || e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (this.tabKey(e)) { stop(); return; }
