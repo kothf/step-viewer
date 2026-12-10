@@ -3,6 +3,7 @@
 // lines as a live preview, then projected views come off it as the cursor moves
 // around (Esc or ✓ ends); views drag on the sheet and projected ones stay lined up
 // with their parent. Lines come from the drawing worker (exact HLR).
+import { keepPlace } from "../keepFocus";
 import { canPaint, paintFormat } from "./formatPaint";
 import { alignDim, rapidRow, rapidSlots, spaceDims } from "./dimAlign";
 import type { VaultTie } from "../pdm/panel";
@@ -780,8 +781,8 @@ export class DrawingWorkspace {
     if (this.sheetIdx >= this.doc.sheets.length) this.sheetIdx = this.doc.sheets.length - 1;
     if (this.sel && !findView(this.sheet, this.sel)) this.sel = null;
     this.renderSheet();
-    this.renderTree();
-    this.renderProps();
+    // The tree and the properties sit in one scrolled side panel: typing in a field redraws both (title block fields), so the field keeps its focus and the panel its scroll.
+    keepPlace(this.el.querySelector<HTMLElement>(".drw-side"), () => { this.renderTree(); this.renderProps0(); });
     this.renderTabs();
     this.renderStatus();
     const name = this.el.querySelector(".drw-name")!;
@@ -3605,7 +3606,8 @@ export class DrawingWorkspace {
   /** The Custom… scale box being typed into ("v" view, "s" sheet): kept across re-renders of the panel. */
   private cscale: { k: "v" | "s"; val: string; focus: boolean } | null = null;
 
-  private renderProps() {
+  private renderProps() { keepPlace(this.el.querySelector<HTMLElement>(".drw-props"), () => this.renderProps0()); }
+  private renderProps0() {
     const keep = this.cscale, box0 = this.el.querySelector<HTMLInputElement>(".drw-cscale");
     if (keep && box0) { keep.val = box0.value; keep.focus = document.activeElement === box0; }
     this.renderPropsOnly();
