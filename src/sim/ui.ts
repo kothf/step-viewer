@@ -28,6 +28,7 @@ import { paletteColor, paletteCss } from "../thermal/match";
 import { toRef } from "../tools/materials";
 import { UNITS, units } from "../tools/units";
 import { chooseModal, toast, untoast } from "../ui";
+import { focusedBox, refocusBox, wireClearBox } from "../boxClearUi";
 import { hint } from "../hints";
 import type { Viewer } from "../viewer/Viewer";
 import type { MatRef } from "../tools/materials";
@@ -5933,14 +5934,14 @@ export class SimController {
     const nf = (k: string, label: string, v: Num | undefined, unit: string) => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" data-n="${k}" value="${esc(shownValue(v, d.type as LoadType))}" title="${esc(hint)}" spellcheck="false" translate="no" /><span class="muted">${esc(unit)}</span></span></label>`;
     let body = `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="name" value="${esc(d.name ?? "")}" spellcheck="false" translate="no" /></label>`;
     if (e.kind === "connector") {
-      const c = e.draft, side = (k: 1 | 2, list: FaceRef[]) => `<div class="pm-box${this.connSide === k ? " focus" : ""} sim-faces" role="button" tabindex="0" data-side="${k}" aria-pressed="${this.connSide === k}">${list.length ? esc(t("{n} face|{n} faces", { n: list.length })) : esc(t("Click faces on the model"))}</div>`;
+      const c = e.draft, side = (k: 1 | 2, list: FaceRef[]) => `<div class="pm-box${this.connSide === k ? " focus" : ""} sim-faces" role="button" tabindex="0" data-side="${k}" data-sbox="side${k}" aria-pressed="${this.connSide === k}">${list.length ? esc(t("{n} face|{n} faces", { n: list.length })) : esc(t("Click faces on the model"))}</div>`;
       const kf = (q: string, label: string, v: number | undefined, unit: string, ph = "") => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-q="${q}" value="${v === undefined ? "" : trim(v)}" placeholder="${esc(ph)}" spellcheck="false" /><span class="muted">${esc(unit)}</span></span></label>`;
       body += group(t("Side 1"), side(1, c.faces)) + group(t("Side 2"), side(2, c.faces2))
         + group(t("Type"), `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="ckind"><option value="rigid"${c.kind === "rigid" ? " selected" : ""}>${esc(t("Rigid"))}</option><option value="spring"${c.kind === "spring" ? " selected" : ""}>${esc(t("Spring"))}</option></select></label>`
           + (c.kind === "spring" ? kf("k0", t("Stiffness along X"), c.k[0], "N/mm") + kf("k1", t("Stiffness along Y"), c.k[1], "N/mm") + kf("k2", t("Stiffness along Z"), c.k[2], "N/mm") + kf("kr", t("Against turning"), c.kr === undefined ? undefined : c.kr * 1e-3, "N·m/rad", t("rigid")) : "")
           + `<p class="pm-help muted">${esc(c.kind === "spring" ? t("Each side moves as a whole. The spring acts between the two sides; leave Against turning empty to keep them from turning against each other.") : t("Each side moves as a whole, and the two sides move together as one rigid piece."))}</p>`);
     } else if (d.type === "radx") {
-      const r = d as StudySupport, side = (k: 1 | 2, list: FaceRef[]) => `<div class="pm-box${this.connSide === k ? " focus" : ""} sim-faces" role="button" tabindex="0" data-side="${k}" aria-pressed="${this.connSide === k}">${list.length ? esc(t("{n} face|{n} faces", { n: list.length })) : esc(t("Click faces on the model"))}</div>`;
+      const r = d as StudySupport, side = (k: 1 | 2, list: FaceRef[]) => `<div class="pm-box${this.connSide === k ? " focus" : ""} sim-faces" role="button" tabindex="0" data-side="${k}" data-sbox="side${k}" aria-pressed="${this.connSide === k}">${list.length ? esc(t("{n} face|{n} faces", { n: list.length })) : esc(t("Click faces on the model"))}</div>`;
       body += group(t("First faces"), side(1, r.faces)) + group(t("Second faces"), side(2, r.faces2 ?? []));
     } else if (d.type !== "gravity" && !this.unpicked(d)) {
       const on = (d as StudyLoad).on, n = pickCount(d);
@@ -5948,8 +5949,7 @@ export class SimController {
       const sel = ON_TYPES.includes(d.type) ? `<label class="pm-field"><span>${esc(e.kind === "load" ? t("Acts on") : t("Holds"))}</span><select data-k="on">${[["", "Faces"], ["edges", "Edges"], ["points", "Points"]].map(([v, l]) => `<option value="${v}"${(on ?? "") === v ? " selected" : ""}>${esc(t(l))}</option>`).join("")}</select></label>` : "";
       // the select already says faces, edges or points: the group and the hint do not say it again
       const ask1 = sel && !on ? t("Click them on the model") : ask;
-      body += group(sel ? t("On the model") : on === "edges" ? t("Edges") : on === "points" ? t("Points") : t("Faces"), sel + `<div class="pm-box focus sim-faces" role="status">${n ? esc(this.pickText(d)) : esc(ask1)}</div>`
-        + (n ? `<button class="btn small" data-k="clear">${esc(t("Clear"))}</button>` : ""));
+      body += group(sel ? t("On the model") : on === "edges" ? t("Edges") : on === "points" ? t("Points") : t("Faces"), sel + `<div class="pm-box focus sim-faces" role="status" tabindex="0" data-sbox="faces">${n ? esc(this.pickText(d)) : esc(ask1)}</div>`);
     }
     if (e.kind === "mass") {
       body += group(t("Mass"), `<label class="pm-field"><span>${esc(t("Mass"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-q="mass" value="${trim(e.draft.mass)}" spellcheck="false" /><span class="muted">kg</span></span></label>`
@@ -6070,10 +6070,43 @@ export class SimController {
       }
       else body += group(t("Acceleration"), nf("g0", "X", c[0], "m/s²") + nf("g1", "Y", c[1], "m/s²") + nf("g2", "Z", c[2], "m/s²") + `<p class="pm-help muted">${esc(t("Uses the material's density."))}</p>`);
     }
-    // keep the caret when the panel is drawn again after a pick
+    // keep the caret when the panel is drawn again after a pick (and the focus on a selection box)
+    const box = focusedBox(pm);
     const act = document.activeElement as HTMLInputElement | null, keep = act && pm.contains(act) ? (act.dataset.n ?? act.dataset.q ?? act.dataset.k) : null;
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(title)}</h3><span class="pm-okc"><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>${body}`;
     if (keep) pm.querySelector<HTMLElement>(`[data-n="${keep}"], [data-q="${keep}"], [data-k="${keep}"]`)?.focus();
+    this.boxClears(pm);
+    if (box) refocusBox(pm, box);
+  }
+
+  /** × / Delete / right-click menu on the panel's selection boxes (Andrey 2026-12-10, as in the part's feature panels). */
+  private boxClears(pm: HTMLElement) {
+    const e = this.edit;
+    if (!e) return;
+    const done = () => { this.renderPanel(); this.drawMarks(); };
+    pm.querySelectorAll<HTMLElement>(".pm-box[data-sbox]").forEach(b => {
+      const key = b.dataset.sbox!, name = b.closest("fieldset")?.querySelector("legend")?.textContent?.trim();
+      if (key === "faces") {
+        const d = e.draft as StudyLoad, on = d.on;
+        const list: unknown[] = on === "edges" ? d.edges ?? [] : on === "points" ? d.points ?? [] : d.faces;
+        const one = on === "edges" ? "Edge {n}" : on === "points" ? "Point {n}" : "Face {n}";
+        wireClearBox(b, {
+          key, name, filled: list.length > 0,
+          clear: () => { d.faces = []; if (d.edges) d.edges = []; if (d.points) d.points = []; done(); },
+          items: list.map((_, i) => ({ name: t(one, { n: i + 1 }), remove: () => { list.splice(i, 1); done(); } })),
+          pick: () => b.focus(),
+        });
+      } else {
+        const two = this.twoSided(e);
+        if (!two) return;
+        const k: 1 | 2 = key === "side2" ? 2 : 1, list = k === 1 ? two.faces : two.faces2;
+        wireClearBox(b, {
+          key, name, filled: list.length > 0,
+          clear: () => { list.length = 0; this.connSide = k; done(); },
+          items: list.map((_, i) => ({ name: t("Face {n}", { n: i + 1 }), remove: () => { list.splice(i, 1); this.connSide = k; done(); } })),
+        });
+      }
+    });
   }
 
   private renderLegend() {

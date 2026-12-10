@@ -2,6 +2,7 @@
 // view or type the pose), fixed/floating, hide, delete, save and open .mcadasm. The kernel places the
 // components (src/kernel/assembly.ts) and the viewer shows one part per component, so the measuring
 // tools work across components as for an imported assembly.
+import { wireClearBox } from "../boxClearUi";
 import { getPref, setPrefs } from "../prefs";
 import type { ExportMesh } from "../kernel/occ";
 import type { VaultTie } from "../pdm/panel";
@@ -1448,7 +1449,10 @@ export class AsmController {
     const ni = pm.querySelector<HTMLInputElement>("[data-rn]")!;
     ni.addEventListener("input", () => { r.name = ni.value; });
     ni.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); this.okMateRef(); } });
-    pm.querySelectorAll<HTMLElement>("[data-rf]").forEach(b => b.addEventListener("click", () => { const i = Number(b.dataset.rf); if (r.faces[i]) { r.faces.splice(i, 1); this.drawPicks(); this.renderPanel(); } }));
+    pm.querySelectorAll<HTMLElement>("[data-rf]").forEach(b => {
+      const i = Number(b.dataset.rf);
+      wireClearBox(b, { key: `rf${i}`, name: b.closest(".pm-field")?.querySelector(":scope > span")?.textContent ?? "", filled: !!r.faces[i], pick: null, clear: () => { r.faces.splice(i, 1); this.drawPicks(); this.renderPanel(); } });
+    });
   }
 
   /** Queues mates for a just inserted part whose mate references match another component's (selected first, else the latest). */
@@ -1596,7 +1600,7 @@ export class AsmController {
     const comps = this.doc!.components.filter(c => !c.suppressed);
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(hole ? t("Assembly hole") : t("Assembly cut extrude"))}</h3><span class="pm-okc"><button class="pm-ok" data-a="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-a="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<fieldset class="pm-group"><legend>${esc(t("Type"))}</legend><div class="pm-mates"><button class="btn small${hole ? " on" : ""}" data-ft="hole" aria-pressed="${hole}">⌀ ${esc(t("Hole"))}</button><button class="btn small${hole ? "" : " on"}" data-ft="cut" aria-pressed="${!hole}">▭ ${esc(t("Cut extrude"))}</button></div></fieldset>`
-      + `<fieldset class="pm-group"><legend>${esc(t("Start face"))}</legend><div class="pm-field"><span>${esc(t("Face"))}</span><button class="pm-box${f.ref ? "" : " focus"}" translate="no">${esc(f.ref ? this.refText(f.ref) : t("Click a flat face"))}</button></div>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Start face"))}</legend><div class="pm-field"><span>${esc(t("Face"))}</span><button class="pm-box${f.ref ? "" : " focus"}" data-fref translate="no">${esc(f.ref ? this.refText(f.ref) : t("Click a flat face"))}</button></div>`
       + `<p class="pm-help muted">${esc(t("The feature goes into the material from the point you click."))}</p></fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(t("Size"))}</legend>` + (hole ? num("dia", "Diameter", f.dia) : num("w", "Width", f.w) + num("h", "Height", f.h))
       + `<label class="pm-field pm-check"><input type="checkbox" data-a="through"${f.depth === null ? " checked" : ""} /> ${esc(t("Through all"))}</label>`
@@ -1606,6 +1610,8 @@ export class AsmController {
       + `</fieldset>`;
     pm.querySelector("[data-a=ok]")!.addEventListener("click", () => this.okFeature());
     pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => this.closeTools());
+    const refBox = pm.querySelector<HTMLElement>("[data-fref]");
+    if (refBox) wireClearBox(refBox, { key: "fref", name: t("Start face"), filled: !!f.ref, pick: null, clear: () => { f.ref = f.at = f.n = f.x = undefined; this.renderPanel(); this.drawFeaturePreview(); } });
     pm.querySelectorAll<HTMLElement>("[data-ft]").forEach(b => b.addEventListener("click", () => { f.type = b.dataset.ft as "hole" | "cut"; this.renderPanel(); this.drawFeaturePreview(); }));
     pm.querySelectorAll<HTMLInputElement>("[data-fv]").forEach(i => {
       i.addEventListener("change", () => {
@@ -1825,6 +1831,7 @@ export class AsmController {
     pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => this.closeTools());
     const again = (keepFocus?: string) => { this.renderPanel(); this.drawRoutePreview(); if (keepFocus) pm.querySelector<HTMLElement>(keepFocus)?.focus(); };
     pm.querySelectorAll<HTMLElement>("[data-re]").forEach(b => b.addEventListener("click", () => { d.focus = Number(b.dataset.re) as 0 | 1; again(`[data-re="${d.focus}"]`); }));
+    this.routeEndClears(pm, d, () => again());
     pm.querySelector<HTMLSelectElement>("[data-r=size]")?.addEventListener("change", ev => {
       const v = (ev.target as HTMLSelectElement).value, row = sizeRow(d.kind, v);
       d.dn = row ? row.dn : "";
@@ -2020,6 +2027,7 @@ export class AsmController {
     pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => this.closeTools());
     const again = (focus?: string) => { seatClips(d); this.renderPanel(); this.drawCablePreview(); if (focus) pm.querySelector<HTMLElement>(focus)?.focus(); };
     pm.querySelectorAll<HTMLElement>("[data-re]").forEach(b => b.addEventListener("click", () => { d.focus = b.dataset.re === "clip" ? "clip" : (Number(b.dataset.re) as 0 | 1); again(`[data-re="${b.dataset.re}"]`); }));
+    this.routeEndClears(pm, d, () => again());
     pm.querySelectorAll<HTMLInputElement>("input[data-c]").forEach(i => {
       const k = i.dataset.c!, sel = i.dataset.i !== undefined ? `input[data-c=${k}][data-i="${i.dataset.i}"]` : `input[data-c=${k}]`;
       const take = () => {
@@ -2156,6 +2164,15 @@ export class AsmController {
     pm.querySelector("[data-a=ok]")!.addEventListener("click", () => this.okPattern());
     pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => this.closeTools());
     pm.querySelectorAll<HTMLElement>("[data-focus]").forEach(b => b.addEventListener("click", () => { p.focus = b.dataset.focus as "seeds" | "dir"; this.renderPanel(); }));
+    const redraw = () => { this.drawPicks(); this.drawPatternPreview(); this.renderPanel(); };
+    const dirBox = pm.querySelector<HTMLElement>("[data-focus=dir]"), seedBox = pm.querySelector<HTMLElement>("[data-focus=seeds]");
+    if (dirBox) wireClearBox(dirBox, { key: "dir", name: circ ? t("Axis") : t("Direction"), filled: !!p.dir, clear: () => { p.dir = null; p.focus = "dir"; redraw(); }, pick: () => { p.focus = "dir"; this.renderPanel(); } });
+    if (seedBox) wireClearBox(seedBox, {
+      key: "seeds", name: t("Seeds"), filled: p.seeds.length > 0,
+      clear: () => { p.seeds = []; p.focus = "seeds"; redraw(); },
+      items: p.seeds.map(id => ({ name: this.comp(id)?.name ?? "?", remove: () => { p.seeds = p.seeds.filter(s => s !== id); redraw(); } })),
+      pick: () => { p.focus = "seeds"; this.renderPanel(); },
+    });
     pm.querySelectorAll<HTMLElement>("[data-pk]").forEach(b => b.addEventListener("click", () => {
       const k = b.dataset.pk as "linear" | "circular";
       if (k === p.kind) return;
@@ -2295,7 +2312,7 @@ export class AsmController {
     const steps = ex.steps.map((s, i) => `<div class="pm-field"><span>${esc(t("Step {n}", { n: i + 1 }))}</span><span class="pm-in" translate="no">${esc(s.comps.map(name).join(", "))} · ${esc(dirName(s.dir))} ${esc(String(s.dist))} mm<button class="icon" data-delstep="${i}" title="${esc(t("Delete step"))}" aria-label="${esc(t("Delete step"))}">✕</button></span></div>`).join("");
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Explode"))}</h3><span class="pm-okc"><button class="pm-ok" data-a="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-a="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<fieldset class="pm-group"><legend>${esc(t("Explode steps"))}</legend>${steps || `<p class="pm-help muted">${esc(t("No steps yet."))}</p>`}<button class="btn small" data-a="auto">${esc(t("Auto explode"))}</button></fieldset>`
-      + `<fieldset class="pm-group"><legend>${esc(t("Add step"))}</legend><div class="pm-field"><span>${esc(t("Components"))}</span><button class="pm-box focus" translate="no">${esc(ex.sel.map(name).join(", ") || t("Click components in the view"))}</button></div>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Add step"))}</legend><div class="pm-field"><span>${esc(t("Components"))}</span><button class="pm-box focus" data-exsel translate="no">${esc(ex.sel.map(name).join(", ") || t("Click components in the view"))}</button></div>`
       + `<label class="pm-field"><span>${esc(t("Direction"))}</span><select data-a="axis">${AX.map(([k, l]) => `<option value="${k}"${ex.axis === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>`
       + `<label class="pm-field"><span>${esc(t("Distance"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-a="dist" value="${esc(String(ex.dist))}" spellcheck="false" /><span class="muted">mm</span></span></label>`
       + `<button class="btn small" data-a="add"${ex.sel.length ? "" : " disabled"}>${esc(t("Add step"))}</button></fieldset>`
@@ -2307,6 +2324,12 @@ export class AsmController {
       ex.steps = autoExplode(comps, this.host.viewer.modelSize);
       this.applyExplode();
       this.renderPanel();
+    });
+    const selBox = pm.querySelector<HTMLElement>("[data-exsel]");
+    if (selBox) wireClearBox(selBox, {
+      key: "exsel", name: t("Components"), filled: ex.sel.length > 0, pick: null,
+      clear: () => { ex.sel = []; this.drawPicks(); this.renderPanel(); },
+      items: ex.sel.map(id => ({ name: name(id), remove: () => { ex.sel = ex.sel.filter(s => s !== id); this.drawPicks(); this.renderPanel(); } })),
     });
     pm.querySelector("[data-a=add]")!.addEventListener("click", () => { ex.steps.push({ comps: ex.sel, dir: this.axisVec(ex.axis), dist: ex.dist }); ex.sel = []; this.drawPicks(); this.applyExplode(); this.renderPanel(); });
     pm.querySelector<HTMLInputElement>("[data-a=lines]")!.addEventListener("change", e => { ex.lines = (e.target as HTMLInputElement).checked; this.applyExplode(); });
@@ -2898,6 +2921,46 @@ export class AsmController {
     }
     this.drawPicks();
     this.previewMate();
+  }
+
+  /**
+   * × / Delete / right-click Clear on the mate's selection boxes (Andrey 2026-12-10). Clearing selection 1 moves
+   * selection 2 up, since picks fill the boxes in order; either clears the mate type and the extra references.
+   */
+  /** × / Delete / right-click menu on a route's or cable's start and end boxes. */
+  private routeEndClears(pm: HTMLElement, d: { ends: (unknown | null)[]; focus: unknown }, again: () => void) {
+    for (const i of [0, 1]) {
+      const b = pm.querySelector<HTMLElement>(`[data-re="${i}"]`);
+      if (!b) continue;
+      wireClearBox(b, {
+        key: `re${i}`, name: document.getElementById(`rte-e${i}`)?.textContent ?? "", filled: !!d.ends[i],
+        clear: () => { d.ends[i] = null; d.focus = i; again(); },
+        pick: () => { d.focus = i; again(); },
+      });
+    }
+  }
+
+  private mateBoxClears(pm: HTMLElement, m: NonNullable<AsmController["mating"]>) {
+    const done = () => { this.drawPicks(); this.previewMate(); };
+    const label = (b: HTMLElement) => { const s = b.closest(".pm-field")?.querySelector(":scope > span")?.textContent?.trim() ?? ""; return /^\d$/.test(s) ? t("Selection {n}", { n: s }) : s; };
+    pm.querySelectorAll<HTMLElement>(".pm-box[data-a]").forEach(b => {
+      const k = b.dataset.a!;
+      if (!/^s[abcd]$/.test(k)) return;
+      const slot = k[1] as "a" | "b" | "c" | "d";
+      wireClearBox(b, {
+        key: k, name: label(b), filled: !!m[slot], pick: null,
+        clear: () => {
+          if (slot === "a" || slot === "b") {
+            if (slot === "a") m.a = m.b;
+            m.b = undefined;
+            m.c = m.d = m.type = undefined;
+            m.follow = m.pathMode = m.same = undefined;
+          } else if (slot === "c") m.c = m.d = undefined;
+          else m.d = undefined;
+          done();
+        },
+      });
+    });
   }
 
   /** Replaces the last mate pick with its component's origin plane, axis or point (FR-MATE-001). */
@@ -5340,6 +5403,7 @@ export class AsmController {
     pm.querySelector("[data-a=ok]")!.addEventListener("click", () => this.okMate());
     pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => this.cancelMate());
     pm.querySelector("[data-a=clear]")?.addEventListener("click", () => { m.a = m.b = m.c = m.d = m.type = undefined; this.drawPicks(); this.previewMate(); });
+    this.mateBoxClears(pm, m);
     pm.querySelectorAll<HTMLInputElement>("[data-lim]").forEach(inp => {
       inp.addEventListener("change", () => {
         const v = Number(inp.value.replace(",", "."));
