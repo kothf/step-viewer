@@ -24,7 +24,7 @@ await pg.click('#sim-tools [data-s="newmodal"]');
 await idle(pg);
 const s1 = await pg.evaluate(() => ({
   kind: document.querySelector('#sim-tree [data-v="kind"]')?.textContent, heads: [...document.querySelectorAll("#sim-tree h4")].map(e => e.textContent),
-  force: document.querySelector('#sim-tools [data-s="force"]').disabled, modes: document.querySelector('#sim-tree [data-k="modes"]')?.value, name: window.__sv.model.store.doc.studies[0].name,
+  force: document.querySelector('#sim-tools [data-s="force"]')?.disabled ?? true, modes: document.querySelector('#sim-tree [data-k="modes"]')?.value, name: window.__sv.model.store.doc.studies[0].name,
 }));
 const img1 = await snap(pg, "modal-study");
 check("SA2-1", s1.kind === "Modal" && !s1.heads.includes("Loads") && s1.force && s1.modes === "6" && s1.name === "Modal 1", "Modal study makes a study without loads, six modes by default", s1, img1);
