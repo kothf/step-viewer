@@ -157,6 +157,22 @@ assembly, the pin inserted and typed to 0, 0, 0 with Move component so it passes
 | S-flow | `flow.mjs` FL-9, `flowheat.mjs` FH-4, `flowfan.mjs`, `flowenclosure.mjs`: 2 L/min in and out of a bore, drop above the developed-pipe value; wall heat carried out within 5 %; a cavity with every wall at 20 °C stays at 20 °C | pass |
 | S-tunnel | `tunnel.mjs`, `tunnelangle.mjs`, `tunnelmoment.mjs`, `tunnelbodies.mjs`: drag, lift and side force with the wind at an angle; moments move by force × distance; the forces of two bodies add up to the model's and the cube in the wake takes less | pass at the default grid level 2 |
 
+## O. PCB view (`funcpcb.mjs`; board `tests/fixtures/pcb`: Gerber X2 top copper, outline, plated and unplated drills)
+
+| Row | What it must make | Result |
+|---|---|---|
+| O-hole | Drills on top: a click on a pad's centre takes the plated hole Ø0.800 (T1, PTH); a second gives pitch 2.540 and gap 2.54 − 0.8 = 1.740 | pass |
+| O-slot | The routed slot Ø1.0 from X5 to X7: length 3.000 end to end | pass |
+| O-pad | Drills hidden: a round pad reads Ø1.600, net GND, pin J1 1 (X2 attributes) | pass |
+| O-pitch | Second pad: pitch 2.540, clearance 2.54 − 1.6 = 0.940 | pass |
+| O-track | The straight track from X15 to X25: 10.000 long, width 0.250 | pass |
+| O-arc | The arc track: radius 2.000, sweep 90°, length π = 3.142 | pass |
+| O-region | The 2 × 2 dark region: 4.000 mm², perimeter 8.000 (the clear 1 × 1 inside it is its own object) | pass |
+| O-clear | Clearance from the 2 × 1.2 pad (top at Y 10.6) to the track (lower edge Y 14.875): 4.275 | pass |
+| O-dist | Point–point between the pad centres (10, 10) and (20, 10), snapped: 10.000 | pass |
+| O-area | Area through the region's four corners, snapped: 4.000 mm² | pass |
+| O-stats | Board 30 × 20, 5 holes in 3 sizes, smallest 0.800, narrowest track 0.250 | pass |
+
 ## W. Weldments (`weldments*.mjs`)
 
 Structural Member, Trim/Extend, End Cap, Gusset, Fillet Bead, Cut List: lengths, masses and cut list rows against hand
@@ -166,7 +182,7 @@ numbers in `weldments.mjs`, `weldments2.mjs`, `weldments3.mjs`.
 
 | Date | Version | Result |
 |---|---|---|
-| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6, S 10 of 10 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
+| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6, S 10 of 10, O 11 of 11 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
 
 Note on the wind tunnel at grid level 1 (12 cells across the model): the wake between two cubes one behind the other is
 not resolved there (the back cube read 0.062 N against 0.043 to 0.047 N at levels 2 and 3), and side force under 15°
