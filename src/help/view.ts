@@ -218,7 +218,7 @@ export class HelpView {
     const { main, nav, backBtn } = this.els;
     const g = GROUPS.find(x => x.id === t.group)!;
     const i = order.indexOf(t), prev = order[i - 1], next = order[i + 1];
-    main.innerHTML = `<article class="hp-page" id="hp-${t.id}" aria-labelledby="hpt-${t.id}">
+    main.innerHTML = `<article class="hp-page" data-text-menu id="hp-${t.id}" aria-labelledby="hpt-${t.id}">
   <p class="hp-crumb">${g.title[l] !== t.title[l] ? esc(g.title[l]) : L("Help", "Справка")}</p>
   <h2 id="hpt-${t.id}">${t.title[l]}</h2>
   <div class="hp-body">${this.ru ? t.ru : t.en}</div>

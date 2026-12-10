@@ -98,6 +98,7 @@ import { packedName, renameRefs, renames, type PackNames } from "./asm/packNames
 import type { AsmDoc } from "./asm/types";
 import { bindValueDrops, dragValue } from "./valueDrop";
 import { bindLongPress } from "./longPress";
+import { bindAppMenu } from "./appMenu";
 import { handleOf, installDesktop, isDesktop, pickFiles, tApp } from "./desktop";
 import { installDesktopMenu } from "./desktopMenu";
 
@@ -3314,6 +3315,7 @@ function selectionBox(): THREE.Box3 | null {
 }
 bindValueDrops();
 bindLongPress();
+bindAppMenu();
 const nav = bindNavigation({
   viewer,
   views: VIEWS,

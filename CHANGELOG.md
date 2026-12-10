@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.923.0] - 2026-12-10
+
+### Fixed
+
+- Ctrl+Z while picking the reference of a new plane no longer undoes the feature made before it: it leaves the plane command, as Esc does.
+- A command's panel takes the keyboard when it opens (plane, sketch, Edit sketch plane, every study and flow item, and the assembly commands Toolbox, Mate, Move, Pattern, Assembly cut, Explode and Interference), and a screen reader names it by its title.
+- Ctrl+Z or Ctrl+Y while a study item, a flow item (opening, wall heat, porous body, rotating body) or an assembly command is open closes that panel instead of undoing the document; before, it could remove the study just made.
+- Esc closes the Insert component menu (focus goes back to its button; the arrow keys move between its items) and Interference detection.
+- Right-click on toolbars, panels, the tree and the status bar no longer shows the browser's own menu. Text fields, links, selected text and Help pages keep it.
+
 ## [1.922.0] - 2026-12-10
 
 ### Added
@@ -6500,7 +6510,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.922.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.923.0...HEAD
+[1.923.0]: https://github.com/kothf/step-viewer/compare/v1.922.0...v1.923.0
 [1.922.0]: https://github.com/kothf/step-viewer/compare/v1.921.0...v1.922.0
 [1.921.0]: https://github.com/kothf/step-viewer/compare/v1.920.0...v1.921.0
 [1.920.0]: https://github.com/kothf/step-viewer/compare/v1.919.0...v1.920.0

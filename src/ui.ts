@@ -458,3 +458,25 @@ export function initConfirmCorners() {
     sync();
   }
 }
+
+const namedPanels = new WeakSet<HTMLElement>();
+
+/** Point a panel's accessible name at its title (h3/h4), by reference so names stay out of attributes. */
+function nameByTitle(pm: HTMLElement): void {
+  const h = pm.querySelector<HTMLElement>("h3, h4");
+  if (!h) { pm.removeAttribute("aria-labelledby"); return; }
+  if (!h.id) h.id = `${pm.id || "pm"}-title`;
+  if (pm.getAttribute("aria-labelledby") !== h.id) pm.setAttribute("aria-labelledby", h.id);
+}
+
+/** Give a command panel the keyboard: focusable, named by its title (kept across redraws), focused without scrolling. */
+export function focusPanel(pm: HTMLElement): void {
+  pm.tabIndex = -1;
+  pm.setAttribute("role", "region");
+  nameByTitle(pm);
+  if (!namedPanels.has(pm)) {
+    namedPanels.add(pm);
+    new MutationObserver(() => nameByTitle(pm)).observe(pm, { childList: true });
+  }
+  pm.focus({ preventScroll: true });
+}
