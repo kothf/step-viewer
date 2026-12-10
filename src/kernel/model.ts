@@ -1776,6 +1776,56 @@ export class Modeller {
     } catch { return false; }
   }
 
+  /** The one solid of a compound holding just one (OCCT's offset fails on some such compounds), else the shape. */
+  private soleSolid(shape: any): any {
+    const oc = this.oc, solids: any[] = [];
+    for (const ex = new oc.TopExp_Explorer_2(shape, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE); ex.More(); ex.Next()) solids.push(ex.Current());
+    return solids.length === 1 ? solids[0] : shape;
+  }
+
+  /**
+   * Inward shell with faces removed when OCCT's open MakeThickSolid fails (a removed face tangent to a
+   * fillet it borders): the closed offset solid (the cavity) plus, for each removed flat face, a prism of
+   * its offset face run out through the wall, cut from the body. Kept faces keep their names, the offset
+   * walls are `fid:off:<face>`, the rest `fid:new:k`. Null when it cannot be made this way.
+   */
+  private openShell(f: ShellFeature, prev: Named, t: number): Named | null {
+    const oc = this.oc;
+    try {
+      const removed = f.faces.map(r => this.resolveFace(prev, r));
+      const planes = removed.map(x => this.facePlane(x));
+      if (planes.some(p => !p)) return null;
+      const m = new oc.BRepOffsetAPI_MakeThickSolid();
+      m.MakeThickSolidByJoin(this.soleSolid(prev.shape), new oc.TopTools_ListOfShape_1(), -t, 1e-3, oc.BRepOffset_Mode.BRepOffset_Skin, false, false, oc.GeomAbs_JoinType.GeomAbs_Arc, false, new oc.Message_ProgressRange_1());
+      if (!m.IsDone()) return null;
+      let cav = m.Shape();
+      if (cav.ShapeType() === oc.TopAbs_ShapeEnum.TopAbs_SHELL) cav = new oc.BRepBuilderAPI_MakeSolid_3(oc.TopoDS.Shell_1(cav)).Solid();
+      if (this.volume(cav) < 0) cav = cav.Reversed();
+      const faces = this.sub(cav, "FACE");
+      const names = faces.map(() => "");
+      prev.faces.forEach((pf, i) => {
+        for (const g of [...this.list(m.Modified(pf)), ...this.list(m.Generated(pf))]) {
+          const k = faces.findIndex(x => x.IsSame(g));
+          if (k >= 0 && !names[k]) names[k] = `${f.id}:off:${prev.names[i]}`;
+        }
+      });
+      const tools: Named[] = [{ shape: cav, faces, names }];
+      for (let i = 0; i < removed.length; i++) {
+        const want = `${f.id}:off:${prev.names[prev.faces.findIndex(y => y.IsSame(removed[i]))]}`;
+        const k = names.indexOf(want);
+        if (k < 0) return null;
+        const pr = new oc.BRepPrimAPI_MakePrism_1(faces[k], this.V(mul(planes[i]!.n, 3 * t)), false, true).Shape();
+        tools.push({ shape: pr, faces: this.sub(pr, "FACE"), names: this.sub(pr, "FACE").map(() => "") });
+      }
+      let out = prev;
+      for (const tl of tools) out = this.bool("cut", out, tl, f.id);
+      let n = 0;
+      out.names = out.names.map(x => x || `${f.id}:new:${n++}`);
+      if (!(this.volume(out.shape) > 1e-9)) return null;
+      return out;
+    } catch { return null; }
+  }
+
   /** Shell (FR-FT-060): MakeThickSolid; kept faces keep their names, the new walls are `fid:off:<face>`. */
   private shell(f: ShellFeature, prev: Named | null): Named {
     const oc = this.oc;
@@ -1789,12 +1839,16 @@ export class Modeller {
     const thick = (join: unknown) => {
       const m = new oc.BRepOffsetAPI_MakeThickSolid();
       try {
-        m.MakeThickSolidByJoin(prev.shape, list, f.outward ? t : -t, 1e-3, oc.BRepOffset_Mode.BRepOffset_Skin, false, false, join as never, false, new oc.Message_ProgressRange_1());
+        m.MakeThickSolidByJoin(f.faces.length ? prev.shape : this.soleSolid(prev.shape), list, f.outward ? t : -t, 1e-3, oc.BRepOffset_Mode.BRepOffset_Skin, false, false, join as never, false, new oc.Message_ProgressRange_1());
       } catch { /* reported below */ }
       return m;
     };
     let mk = f.outward ? thick(oc.GeomAbs_JoinType.GeomAbs_Intersection) : thick(oc.GeomAbs_JoinType.GeomAbs_Arc);
     if (f.outward && (!mk.IsDone() || !this.sharpOk(mk.Shape(), prev.shape))) mk = thick(oc.GeomAbs_JoinType.GeomAbs_Arc);
+    if (!mk.IsDone() && !f.outward && f.faces.length) {
+      const open = this.openShell(f, prev, t);
+      if (open) return open;
+    }
     if (!mk.IsDone()) throw new FeatureError("E-FT-SHELL", "The shell failed: the wall may be too thick for this body, or a fillet is smaller than the thickness.");
     const result = mk.Shape();
     const faces = this.sub(result, "FACE");
@@ -1822,7 +1876,8 @@ export class Modeller {
       });
       wall.names = wall.names.map(x => x || `${f.id}:new:${n++}`);
       // Outward, the grown solid comes back inside out (negative volume).
-      const solid = this.volume(result) < 0 ? result.Reversed() : result;
+      const whole = result.ShapeType() === oc.TopAbs_ShapeEnum.TopAbs_SHELL ? new oc.BRepBuilderAPI_MakeSolid_3(oc.TopoDS.Shell_1(result)).Solid() : result;
+      const solid = this.volume(whole) < 0 ? whole.Reversed() : whole;
       wall.shape = solid;
       const cut = f.outward ? new oc.BRepAlgoAPI_Cut_3(solid, prev.shape, new oc.Message_ProgressRange_1()) : new oc.BRepAlgoAPI_Cut_3(prev.shape, solid, new oc.Message_ProgressRange_1());
       if (!cut.IsDone() || cut.HasErrors()) throw new FeatureError("E-FT-SHELL", "The shell failed: the wall may be too thick for this body, or a fillet is smaller than the thickness.");

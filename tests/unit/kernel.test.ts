@@ -343,6 +343,24 @@ test("reference coordinate systems (FR-REF-005)", async () => {
   assert.equal(bad.statuses.at(-1)!.ok, false);
 });
 
+test("shell of a body with a fillet along the open face (FR-FT-060)", async () => {
+  const m = new Modeller(await occ());
+  const s1 = rect("s1", 0, 0, 100, 60);
+  const ex: Feature = { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } };
+  const fi: Feature = { id: "f2", type: "fillet", name: "Fillet1", radius: { v: 5 }, edges: [{ faces: ["f1:side:s1l1", "f1:end"] }] };
+  const k = 1 - Math.PI / 4;
+  const body = 120000 - 100 * 25 * k, cavity = 96 * 56 * 16 - 96 * 9 * k;
+  // OCCT's open shell fails when the removed face is tangent to a fillet: the cavity and an opening are cut instead.
+  const sh: Feature = { id: "f3", type: "shell", name: "Shell1", thickness: { v: 2 }, faces: [{ name: "f1:end" }] };
+  let r = run(m, doc([s1, ex, fi, sh]));
+  assert.equal(r.statuses.at(-1)!.ok, true, JSON.stringify(r.statuses.at(-1)));
+  close(r.props!.volume, body - cavity - 96 * 53 * 2, 1e-5);
+  assert.ok(r.body!.names.some(n => n.startsWith("f3:off:")), r.body!.names.join());
+  // Closed: the body less the cavity.
+  r = run(m, doc([s1, ex, fi, { ...sh, faces: [] } as Feature]));
+  close(r.props!.volume, body - cavity, 1e-5);
+});
+
 test("shell, mirror, linear and circular patterns (FR-FT-060, 070-072, 075)", async () => {
   const m = new Modeller(await occ());
   const s1 = rect("s1", 0, 0, 100, 60);
