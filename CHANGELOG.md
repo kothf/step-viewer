@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.924.0] - 2026-12-10
+
+### Added
+
+- A sanity test of every feature: `docs/sanity-tests.md` lists 73 checks over all areas of the app (files, view, measuring, sketching, part features, sheet metal, weldments, assemblies, drawings, structural, thermal and flow analysis, PCB view, vault, macros, Russian), and `tests/human/sanity.mjs` runs them through the interface only. Its coverage gate fails when the app shows a command, menu item, setting page or Help topic that the list does not cover.
+
+### Fixed
+
+- Shell with an open face now works on a body that has a fillet running along that face (it failed with a kernel error), and a closed shell of such a body is a proper solid.
+- Counts in the status bar, section profiles, mass properties and saved-curve messages read "1 part", "1 face", "1 curve" instead of "1 parts", and use the right Russian forms.
+
 ## [1.923.0] - 2026-12-10
 
 ### Fixed
@@ -6511,6 +6522,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.923.0...HEAD
+[1.924.0]: https://github.com/kothf/step-viewer/compare/v1.923.0...v1.924.0
 [1.923.0]: https://github.com/kothf/step-viewer/compare/v1.922.0...v1.923.0
 [1.922.0]: https://github.com/kothf/step-viewer/compare/v1.921.0...v1.922.0
 [1.921.0]: https://github.com/kothf/step-viewer/compare/v1.920.0...v1.921.0

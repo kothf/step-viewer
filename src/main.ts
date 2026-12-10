@@ -102,6 +102,8 @@ import { bindAppMenu } from "./appMenu";
 import { handleOf, installDesktop, isDesktop, pickFiles, tApp } from "./desktop";
 import { installDesktopMenu } from "./desktopMenu";
 
+/** A plural count ("{n} face|{n} faces") with the number written in the locale's style (1,234). */
+const counted = (key: string, n: number) => t(key, { n }).replace(String(n), n.toLocaleString());
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const $$ = <T extends HTMLElement = HTMLElement>(sel: string) => [...document.querySelectorAll(sel)] as T[];
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -1758,7 +1760,7 @@ function showModelled(parts: PartData[], tree: TreeNode, name: string, first: bo
 let modelStats = { parts: 0, faces: 0, tris: 0, s: 0 };
 function showModelStats() {
   const m = modelStats;
-  $("#st-stats").textContent = [t("{n} parts", { n: m.parts }), t("{n} faces", { n: m.faces.toLocaleString() }), t("{n} triangles", { n: m.tris.toLocaleString() }), `${m.s.toFixed(1)} ${t("s")}`].join(" · ");
+  $("#st-stats").textContent = [t("{n} part|{n} parts", { n: m.parts }), counted("{n} face|{n} faces", m.faces), counted("{n} triangle|{n} triangles", m.tris), `${m.s.toFixed(1)} ${t("s")}`].join(" · ");
 }
 
 function resetForNewModel() {
@@ -3919,7 +3921,7 @@ async function saveProfile(sp: SectionPlane, kind: "dxf" | "dwg" | "svg") {
     } catch (err) { toast(t("Export failed: {err}", { err: (err as Error).message }), true); return; }
   } else if (kind === "dxf") download(new Blob([toDxf(d, title)], { type: "image/vnd.dxf" }), `${name}.dxf`);
   else download(new Blob([toSvg(d, title)], { type: "image/svg+xml" }), `${name}.svg`);
-  toast(t("Saved {n} curves", { n: d.entities.length }));
+  toast(t("Saved {n} curve|Saved {n} curves", { n: d.entities.length }));
 }
 
 /** Refreshes numbers in the plane cards in place (gizmo drags, profile updates) without rebuilding them. */
@@ -3947,7 +3949,7 @@ function updateSectionReadouts() {
     if (!sp.enabled || !res) { stat.textContent = ""; continue; }
     const curves = res.profiles.reduce((a, p) => a + p.edges.length, 0);
     const circles = res.profiles.reduce((a, p) => a + p.edges.filter(e => e.type === "circle").length, 0);
-    stat.textContent = [t("Cut area {a}", { a: fmtArea(res.area) }), t("{n} parts", { n: res.profiles.length }), t("{n} curves", { n: curves }), ...(circles ? [t("{n} circles", { n: circles })] : [])].join(" · ");
+    stat.textContent = [t("Cut area {a}", { a: fmtArea(res.area) }), t("{n} part|{n} parts", { n: res.profiles.length }), t("{n} curve|{n} curves", { n: curves }), ...(circles ? [t("{n} circle|{n} circles", { n: circles })] : [])].join(" · ");
   }
 }
 function updateSectionDeps() {
@@ -4075,7 +4077,7 @@ function massRows(): [string, string][] {
   const rep = massReport(c, frameOf(csys.active)), u = inertiaUnit(c.mass).label, sfx = ` (${t("overridden")})`;
   const tri = (a: number, b: number, d: number) => `${fmtI(a, c.mass)}, ${fmtI(b, c.mass)}, ${fmtI(d, c.mass)} ${u}`;
   const rows: [string, string][] = [
-    ["Scope", whole ? t("whole model") : t("{n} parts", { n })],
+    ["Scope", whole ? t("whole model") : t("{n} part|{n} parts", { n })],
     ["Density", perPart ? t("from part materials") : `${density} g/cm³`],
     ["Volume", fmtVol(c.volume)], ["Mass", fmtMass(c.mass) + (ovr.mass ? sfx : "")], ["Surface area", fmtArea(c.area)],
     ["Centre of mass", fmtVec(new THREE.Vector3(...c.com)) + (ovr.com ? sfx : "")],
@@ -4178,7 +4180,7 @@ function massView(): MassView | null {
   if (modeller.active && !asm.active && run.whole && !modeller.partMaterial()) notes.unshift(t("The part has no material, so the mass uses {d} g/cm³. Choose one with Material….", { d: run.density }));
   return {
     rep: massReport(run.c, frameOf(f)),
-    scope: run.whole ? t("Whole model ({n} parts)", { n: run.n }) : t("{n} selected parts", { n: run.n }),
+    scope: run.whole ? t("Whole model ({n} part)|Whole model ({n} parts)", { n: run.n }) : t("{n} selected part|{n} selected parts", { n: run.n }),
     density: run.perPart ? t("from part materials") : `${run.density} g/cm³`,
     frame: { name: f ? t(f.name) : t("Default (global)"), options, key, picking: mp.picking, typing: mp.typing, user: key.startsWith("u:"), unit: units.current },
     hidden: mp.hidden, axes: mp.axes, notes, overridden: run.ovr, canMaterial: !asm.active,
