@@ -110,6 +110,24 @@ Each row starts a new part and sketches on Top by clicks; values are read from t
 | K-dim-rect | Two dimensions on a rectangle (40 × 25): the extrude by 10 is exactly 10000 | pass |
 | K-fulldef | Fully define a free rectangle: no freedom left, its size and place unchanged | pass |
 
+## G. Drawings (`funcdrawing.mjs`; deeper: `drwexam.mjs` stages a–e, `drwexam2.mjs`, `drawing.mjs`, `dwg*.mjs`)
+
+The drawings exam plate (100 × 60 × 20, a Ø6.6 hole at x 25, a counterbore at x −25), New drawing ▸ Standard 3 views; sizes are read from the views and the texts on the sheet, files from what the browser downloads.
+
+| Row | What it must make | 1.925.0 |
+|---|---|---|
+| G-std3 | Standard 3 views: front 100 × 20, top 100 × 60, side 60 × 20, all at the sheet's scale | pass |
+| G-align | the projected views line up with the front (same x for the top, same y for the side) and sit on the side the projection method says | pass |
+| G-dim-edges | Smart dimension on the top view's long edge reads 100, its short edge 60, the front view's side edge 20 | pass |
+| G-dim-centres | a dimension between the two hole centres reads 50 | pass |
+| G-hole | the Hole callout on the plain hole reads Ø6.6 THRU | pass |
+| G-items | Model items brings the extrude depth 20 (the rectangle was drawn with no dimensions, so nothing else) | pass |
+| G-detail | Detail (circle r 10 round the hole) is drawn at 2 × the parent's scale and shows the hole as a circle of Ø6.6 × that scale | pass |
+| G-scale | Sheet scale 1:2 draws the views at half size; the dimensions still read the model's 100 | pass |
+| G-dxf | the DXF export has a level LINE of the front view's 100 edge at the sheet scale (50 mm) | pass |
+| G-pdf | the PDF page is the sheet's size | pass |
+| G-follow | after the extrude depth changes to 30 the front and side views are 30 high and the height dimension reads 30 | pass |
+
 ## W. Weldments (`weldments*.mjs`)
 
 Structural Member, Trim/Extend, End Cap, Gusset, Fillet Bead, Cut List: lengths, masses and cut list rows against hand
@@ -119,4 +137,4 @@ numbers in `weldments.mjs`, `weldments2.mjs`, `weldments3.mjs`.
 
 | Date | Version | Result |
 |---|---|---|
-| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
+| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
