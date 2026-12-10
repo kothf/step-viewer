@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.920.0] - 2026-12-10
+
+### Added
+
+- Every selection box in a feature panel can be emptied, as in other CAD apps: a box that holds something shows an **×** at its right end, and **Delete** or **Backspace** on the focused box does the same. Right-click on a box (or Shift+F10) opens its own menu with **Clear selections**, **Remove … from the list** for each item of a list of two or more, and **Pick with this box**; the browser's menu no longer comes up there. After a clear the box keeps the focus, so the next click in the view fills it, and Ctrl+Z inside the command brings the selection back. This covers the Features box of patterns and mirrors (which could not be emptied before), axes, directions, planes, faces, edges, bodies, instances to skip, up-to references, surfaces and the weldment boxes.
+
+### Fixed
+
+- Esc in a menu opened inside a feature panel (or the OK/Cancel menu) closed the whole command; it now closes only the menu.
+
 ## [1.919.0] - 2026-12-09
 
 ### Added
@@ -6473,7 +6483,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.919.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.920.0...HEAD
+[1.920.0]: https://github.com/kothf/step-viewer/compare/v1.919.0...v1.920.0
 [1.919.0]: https://github.com/kothf/step-viewer/compare/v1.918.0...v1.919.0
 [1.918.0]: https://github.com/kothf/step-viewer/compare/v1.917.0...v1.918.0
 [1.917.0]: https://github.com/kothf/step-viewer/compare/v1.916.0...v1.917.0
