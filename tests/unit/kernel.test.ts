@@ -1058,6 +1058,12 @@ test("direct editing: move face out and in, delete face heals (FR-FT-101)", asyn
   const del: Feature = { id: "f5", type: "delface", name: "DeleteFace1", faces: pocket.map(name => ({ name })) };
   r = run(m, doc([s1, ex, s2, cut, del]));
   close(r.props!.volume, 120000, 1e-6);
+  // Only one wall picked: the floor (closed in by the walls) and the other walls cannot stay alone, yet one wall
+  // was a no-op that reported success before 1.925.0; picking all walls takes the floor along.
+  const walls = pocket.filter(n => n.includes(":side:"));
+  const del2: Feature = { id: "f5", type: "delface", name: "DeleteFace1", faces: walls.map(name => ({ name })) };
+  r = run(m, doc([s1, ex, s2, cut, del2]));
+  close(r.props!.volume, 120000, 1e-6);
 });
 
 test("surfaces: planar, extruded, offset, knit and thicken (FR-FT-100)", async () => {

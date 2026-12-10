@@ -1904,13 +1904,40 @@ export class Modeller {
     const oc = this.oc;
     if (!prev) throw new FeatureError("E-FT-NOBODY", "There is no body yet.");
     if (!f.faces.length) throw new FeatureError("E-FT-NOFACES", "Click the faces to delete.");
-    const mk = new oc.BRepAlgoAPI_Defeaturing();
-    mk.SetShape(prev.shape);
-    for (const r of f.faces) mk.AddFaceToRemove(this.resolveFace(prev, r));
-    mk.SetToFillHistory(true);
-    try { mk.Build(new oc.Message_ProgressRange_1()); } catch { /* reported below */ }
-    if (!mk.IsDone() || mk.HasErrors()) throw new FeatureError("E-FT-DELFACE", "The faces could not be deleted: the faces around them cannot be extended to close the gap.");
+    const picked = f.faces.map(r => { const x = this.resolveFace(prev, r); return prev.faces.findIndex(y => y.IsSame(x)); }).filter(i => i >= 0);
+    const run = (idx: number[]) => {
+      const mk = new oc.BRepAlgoAPI_Defeaturing();
+      mk.SetShape(prev.shape);
+      for (const i of idx) mk.AddFaceToRemove(prev.faces[i]);
+      mk.SetToFillHistory(true);
+      try { mk.Build(new oc.Message_ProgressRange_1()); } catch { /* reported below */ }
+      if (!mk.IsDone() || mk.HasErrors()) return null;
+      return mk;
+    };
+    let mk = run(picked);
+    // Defeaturing leaves the body as it was when a picked face cannot go alone, as the wall of a blind hole
+    // whose floor stays: the faces wholly closed in by the picked ones (the floor) go with them, as in other CAD apps.
+    if (mk && this.sub(mk.Shape(), "FACE").length >= prev.faces.length) {
+      const more = this.enclosedFaces(prev, picked);
+      mk = more.length > picked.length ? run(more) : mk;
+      if (mk && this.sub(mk.Shape(), "FACE").length >= prev.faces.length) throw new FeatureError("E-FT-DELNONE", "Nothing was deleted: pick every face of the shape to remove, such as the wall and the floor of a hole.");
+    }
+    if (!mk) throw new FeatureError("E-FT-DELFACE", "The faces could not be deleted: the faces around them cannot be extended to close the gap.");
     return this.carry(mk, [prev], mk.Shape(), f.id);
+  }
+
+  /** The picked faces plus every face all of whose edges lie on picked (or so added) faces, until none is added. */
+  private enclosedFaces(body: Named, picked: number[]): number[] {
+    const set = new Set(picked);
+    for (let grew = true; grew;) {
+      grew = false;
+      body.faces.forEach((face, i) => {
+        if (set.has(i)) return;
+        const edges = this.sub(face, "EDGE");
+        if (edges.length && edges.every(e => this.facesOfEdge(body, e).every(j => j === i || set.has(j)))) { set.add(i); grew = true; }
+      });
+    }
+    return [...set];
   }
 
   /**
