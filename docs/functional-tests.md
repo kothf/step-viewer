@@ -142,6 +142,21 @@ assembly, the pin inserted and typed to 0, 0, 0 with Move component so it passes
 | A-bom | after Ctrl+C / Ctrl+V of the pin the BOM has two rows, quantities 2 and 1 | pass |
 | A-step | File ▸ Export… ▸ STEP of the assembly opened again: 3 solids, 151 415.93 mm³ | pass |
 
+## S. Analyses (the hands-on runners named in each row; values against hand formulas)
+
+| Row | What it must make | Result |
+|---|---|---|
+| S-beam | `sim.mjs` SA1-5: a clamped bar under a tip load: tip deflection and root stress as beam theory, the reaction equals the load | pass |
+| S-modal | `modal.mjs` SA2-2/5: the clamped bar's first bending modes near 1.6 kHz; a free bar has six rigid-body modes at 0 Hz | pass |
+| S-loads | `loads2.mjs`, `loads3.mjs`: springs balance the pushing force; torque 20 N·m with no net force; bearing 500 N on the facing half of the hole; water 1 m above a face presses ρ·g·h·A | pass |
+| S-joints | `simasm.mjs`, `simbolt.mjs`, `simweld.mjs`, `simconn.mjs`: a connection, bolt, weld and connector each pass the whole 100 N; a 1000 N/mm spring gives 0.1 mm; a preload of 2000 N is the bolt's tension | pass |
+| S-heat | `thermal.mjs` TH-2/TH-4: 10 W in a block held at 40 °C on one face: hottest P·t / (2·k·A) above 40 °C; on a film of 40 W/(m²·K) the face settles at 25 + P / (h·A) = 150 °C | pass |
+| S-heat2 | `thermalasm.mjs`, `thermalradx.mjs`: two blocks in series: P·L/(k·A) + P·L/(2·k·A), a pad adds P·t/(k·A); radiation across a gap carries all 1 W, σ(Ta⁴ − Tb⁴)/R | pass |
+| S-warm | `transient.mjs`: a warm-up of 30 min with results every 60 s gives 31 times; the CSV equals the chart | pass |
+| S-tstress | `thermalstress.mjs`: 120 °C on a block stress-free at 20 °C grows it about 0.12 mm; from a thermal study it grows less | pass |
+| S-flow | `flow.mjs` FL-9, `flowheat.mjs` FH-4, `flowfan.mjs`, `flowenclosure.mjs`: 2 L/min in and out of a bore, drop above the developed-pipe value; wall heat carried out within 5 %; a cavity with every wall at 20 °C stays at 20 °C | pass |
+| S-tunnel | `tunnel.mjs`, `tunnelangle.mjs`, `tunnelmoment.mjs`, `tunnelbodies.mjs`: drag, lift and side force with the wind at an angle; moments move by force × distance; the forces of two bodies add up to the model's and the cube in the wake takes less | pass at the default grid level 2 |
+
 ## W. Weldments (`weldments*.mjs`)
 
 Structural Member, Trim/Extend, End Cap, Gusset, Fillet Bead, Cut List: lengths, masses and cut list rows against hand
@@ -151,4 +166,9 @@ numbers in `weldments.mjs`, `weldments2.mjs`, `weldments3.mjs`.
 
 | Date | Version | Result |
 |---|---|---|
-| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
+| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6, S 10 of 10 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
+
+Note on the wind tunnel at grid level 1 (12 cells across the model): the wake between two cubes one behind the other is
+not resolved there (the back cube read 0.062 N against 0.043 to 0.047 N at levels 2 and 3), and side force under 15°
+of side-slip read 0.019 against 0.038 at level 2 and 0.059 at level 3. The tunnel tests now run at the app's default
+level 2; level 1 stays a quick first look.

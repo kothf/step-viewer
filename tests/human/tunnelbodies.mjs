@@ -40,7 +40,7 @@ await pg.waitForTimeout(200);
 await pg.click('#sim-tree [data-a="newtunnel"]');
 await idle(pg);
 await pg.waitForTimeout(500);
-await pg.selectOption('#sim-tree [data-k="flevel"]', process.env.LEVEL || "1");
+await pg.selectOption('#sim-tree [data-k="flevel"]', process.env.LEVEL || "2");
 await idle(pg);
 
 // TB-2: Solve gives the usual tables and a By body table with one row per body, named as in the Bodies folder.
