@@ -128,6 +128,20 @@ The drawings exam plate (100 × 60 × 20, a Ø6.6 hole at x 25, a counterbore at
 | G-pdf | the PDF page is the sheet's size | pass |
 | G-follow | after the extrude depth changes to 30 the front and side views are 30 high and the height dimension reads 30 | pass |
 
+## A. Assemblies, mass properties and files (`funcasm.mjs`; deeper: `mates*.mjs`, `asmbuild.mjs`, `materials.mjs`)
+
+A pin Ø20 × 60 and a plate 100 × 60 × 20 with a Ø20 hole at x 25, both made by clicks; the plate fixed in a new
+assembly, the pin inserted and typed to 0, 0, 0 with Move component so it passes through the plate's solid part.
+
+| Row | What it must make | 1.925.0 |
+|---|---|---|
+| A-mass | Mass properties of the plate: volume 120 000 − π·10²·20 = 113 716.81 mm³, centre of mass x −π·10²·20·25 / V = −1.381, z 10 | pass |
+| A-move | Move component with 0, 0, 0 typed puts the pin's origin at the assembly origin | pass |
+| A-interfere | Interference: one pair, π·10²·20 = 6 283.19 mm³ | pass |
+| A-asmmass | Mass properties of the assembly with nothing picked = the parts added: 132 566.37 mm³, centre of mass x −1.185, z 12.844 | pass |
+| A-bom | after Ctrl+C / Ctrl+V of the pin the BOM has two rows, quantities 2 and 1 | pass |
+| A-step | File ▸ Export… ▸ STEP of the assembly opened again: 3 solids, 151 415.93 mm³ | pass |
+
 ## W. Weldments (`weldments*.mjs`)
 
 Structural Member, Trim/Extend, End Cap, Gusset, Fillet Bead, Cut List: lengths, masses and cut list rows against hand
@@ -137,4 +151,4 @@ numbers in `weldments.mjs`, `weldments2.mjs`, `weldments3.mjs`.
 
 | Date | Version | Result |
 |---|---|---|
-| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
+| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
