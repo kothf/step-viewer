@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { cmTab } from "../commandBar";
 import { t, tAs } from "../i18n";
 import { toast } from "../ui";
+import { wireClearBox } from "../boxClearUi";
 import { exprIssue } from "../sim/transient";
 import { download } from "../tools/exporters";
 import { encodeGif, gifDelays } from "../motion/gif";
@@ -1138,13 +1139,19 @@ export class FlowUi {
     const faces = d.faces.length ? `<ul class="sim-faces-list" translate="no">${d.faces.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : "";
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Wall heat"))}</h3><span class="pm-okc"><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="wname" value="${esc(d.name)}" spellcheck="false" translate="no" /></label>`
-      + `<fieldset class="pm-group"><legend>${esc(t("Faces"))}</legend><div class="pm-box focus sim-faces" data-v="wfaces">${esc(d.faces.length ? t(d.faces.length === 1 ? "{n} face" : "{n} faces", { n: d.faces.length }) : t("Click faces on the model"))}</div>${faces}`
+      + `<fieldset class="pm-group"><legend>${esc(t("Faces"))}</legend><div class="pm-box focus sim-faces" data-v="wfaces" role="status" tabindex="0">${esc(d.faces.length ? t(d.faces.length === 1 ? "{n} face" : "{n} faces", { n: d.faces.length }) : t("Click faces on the model"))}</div>${faces}`
       + (e.bad === t("Click at least one face on the model.") ? `<p class="sim-prob" data-v="wfacesbad" role="alert">${esc(e.bad)}</p>` : `<p class="sim-note muted">${esc(t("Click a face again to take it out."))}</p>`) + `</fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(t("Condition"))}</legend>`
       + `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="wkind">${kopt("temp", "Set temperature")}${kopt("power", "Heat, total")}${kopt("flux", "Heat per area")}${kopt("none", "Insulated")}</select></label>`
       + (d.kind === "none" ? "" : `<label class="pm-field"><span>${esc(t(d.kind === "temp" ? "Temperature" : "Heat"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="wval" value="${esc(shown)}" spellcheck="false" translate="no"${e.bad && e.bad !== t("Click at least one face on the model.") ? ` aria-invalid="true" aria-describedby="sim-wval-err"` : ""} /><span class="muted" translate="no">${this.wallUnit(d.kind)}</span></span></label>`)
       + (e.bad && e.bad !== t("Click at least one face on the model.") ? `<p class="sim-prob" id="sim-wval-err" data-v="wvalbad" role="alert">${esc(e.bad)}</p>` : `<p class="sim-note muted">${esc(help)}</p>`)
       + `</fieldset>`;
+    const box = pm.querySelector<HTMLElement>('[data-v="wfaces"]');
+    if (box) wireClearBox(box, {
+      key: "wfaces", name: t("Faces"), filled: d.faces.length > 0, pick: () => box.focus(),
+      clear: () => { d.faces = []; this.host.render(); this.draw(); },
+      items: d.faces.map((f, i) => ({ name: t("Face {n}", { n: i + 1 }), remove: () => { d.faces.splice(i, 1); this.host.render(); this.draw(); } })),
+    });
   }
 
   private wallChange(el: HTMLInputElement | HTMLSelectElement) {
@@ -2912,7 +2919,7 @@ export class FlowUi {
     const vent = d.type !== "vent" ? "" : `<p class="sim-note muted" data-v="oventk">${esc(t("Loss coefficient K = {k}: the flow loses K times its dynamic pressure, counted on the whole opening", { k: num(d.value, 3) }))}</p>`;
     pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Opening"))}</h3><span class="pm-okc"><button class="pm-ok" data-k="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-k="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
       + `<label class="pm-field"><span>${esc(t("Name"))}</span><input type="text" data-k="name" value="${esc(d.name)}" spellcheck="false" translate="no" /></label>`
-      + `<fieldset class="pm-group"><legend>${esc(t("Where"))}</legend><div class="pm-box focus sim-faces" data-v="olid">${lid ? esc(lidRound(lid) ? t("Round hole Ø {d} mm", { d: num(2 * lid.r, 3) }) : t("Hole of {a} mm²", { a: num(lid.area, 3) })) : esc(t("Click a hole on the model"))}</div><p class="sim-note muted">${esc(t("Click another hole to move it."))}</p></fieldset>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Where"))}</legend><div class="pm-box focus sim-faces" data-v="olid" role="status" tabindex="0">${lid ? esc(lidRound(lid) ? t("Round hole Ø {d} mm", { d: num(2 * lid.r, 3) }) : t("Hole of {a} mm²", { a: num(lid.area, 3) })) : esc(t("Click a hole on the model"))}</div><p class="sim-note muted">${esc(t("Click another hole to move it."))}</p></fieldset>`
       + `<fieldset class="pm-group"><legend>${esc(t("Condition"))}</legend>`
       + `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="okind">${OPENING_KINDS.map(k => `<option value="${k}"${k === kind ? " selected" : ""}>${esc(t(k === "pressure" ? "Outlet: open to a pressure" : OPENING_LABEL[k]))}</option>`).join("")}</select></label>`
       + pick
@@ -2921,6 +2928,11 @@ export class FlowUi {
       + fan + vent
       + `</fieldset>`
       + this.pulseGroup(d, e);
+    const box = pm.querySelector<HTMLElement>('[data-v="olid"]');
+    if (box) wireClearBox(box, {
+      key: "olid", name: t("Where"), filled: !!lid, pick: () => box.focus(),
+      clear: () => { d.face = ""; this.host.render(); this.draw(); },
+    });
   }
 
   /** How a flow or velocity opening changes in a run in time (FR-FBC-007): holds, a sine about its value, or a share by an expression of t. */

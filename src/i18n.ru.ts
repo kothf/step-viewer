@@ -4400,6 +4400,8 @@ export const RU: Record<string, string> = {
   "Offset face": "Смещение грани",
   "Distance 3": "Расстояние 3",
   "Face {n}": "Грань {n}",
+  "Point {n}": "Точка {n}",
+  "Selection {n}": "Выбор {n}",
   "Multi-thickness settings": "Параметры разной толщины",
   "Multi-thickness faces": "Грани с разной толщиной",
   "{n} vertex|{n} vertices": "{n} вершина|{n} вершины|{n} вершин",

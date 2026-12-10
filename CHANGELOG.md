@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.922.0] - 2026-12-10
+
+### Added
+
+- The rest of the selection boxes can be emptied the same way as in feature panels (× at the box's right end, Delete or Backspace on the focused box, right-click or Shift+F10 for Clear selections and Remove … from the list): the faces, edges and points of every study item (supports, loads, heat and cooling items) and both sides of a connector or of radiation between faces; the faces of a flow study's wall item and the hole of an opening; both selections and the extra faces of a mate; the direction and seeds of a component pattern; the components of an explode step; mate references; the start face of an assembly hole or cut; the start and end of a route or cable.
+
+### Changed
+
+- A study item's faces box no longer has a separate Clear button under it: the box clears itself.
+- A click on a filled mate reference box no longer removes what it holds without asking; the × does.
+
 ## [1.921.0] - 2026-12-10
 
 ### Added
@@ -6489,7 +6500,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.921.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.922.0...HEAD
+[1.922.0]: https://github.com/kothf/step-viewer/compare/v1.921.0...v1.922.0
 [1.921.0]: https://github.com/kothf/step-viewer/compare/v1.920.0...v1.921.0
 [1.920.0]: https://github.com/kothf/step-viewer/compare/v1.919.0...v1.920.0
 [1.919.0]: https://github.com/kothf/step-viewer/compare/v1.918.0...v1.919.0
