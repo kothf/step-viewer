@@ -1,0 +1,154 @@
+# Functional tests: what each feature does
+
+The sanity list (`docs/sanity-tests.md`) checks that every command opens and gives something. This list checks what
+each command **does**: it is used through the interface on a known model and its result (volume, length, position,
+count, file) is compared with a number worked out by hand. Every action is a real click, drag or key on the packaged
+app; `window.__sv` is only read. Runners: `node tests/human/<runner>.mjs` with `dist/step-viewer` served on :8123
+(`ONLY` = row ids or prefixes).
+
+Base models: block = 100 × 60 × 20 centred on the origin, z 0..20 (V = 120,000 mm³); cylinder = Ø40 × 40 on the
+origin; plate = sheet metal base flange 120 × 80 × 2 (V = 19,200 mm³).
+
+## P. Part commands (`funcpart.mjs`, deeper runners where named)
+
+| Row | Command | Expected result |
+|---|---|---|
+| P-scale | Scale | ×2 → 8 × V |
+| P-body-copy | Body-Move/Copy (copy) | second body 200 mm away, 2 × V |
+| P-body-delete | Body-Delete/Keep | the picked body gone, V |
+| P-body-move | Body-Move/Copy (move) | block z 30..50, V |
+| P-combine, P-combine-sub | Combine add / subtract | joined 150 mm long; overlap taken out |
+| P-intersect | Intersect | the common region of two bodies |
+| P-split | Split (plane picked in the tree) | two bodies, total V |
+| P-moveface | Move Face | top up 10 → V + 100·60·10 |
+| P-draft | Draft | side faces tilted, volume by the taper formula |
+| P-dome | Dome | spherical cap volume on the top face |
+| P-delface | Delete Face (hole wall only, and wall + floor) | blind hole filled, V again |
+| P-rib | Rib | 80 × 20 × 4 rib on the top: + 6,400 |
+| P-splitline | Split Line | face count grows, volume the same |
+| P-helix | Helix/Spiral | r 20, pitch 5, 4 turns: 503 mm long, 20 high |
+| P-xyz | Curve Through XYZ Points | ends at the typed points |
+| P-compcurve | Composite Curve | two top edges: 160 mm, one chain |
+| P-projcurve | Projected Curve | 20 mm line on the Ø40 cylinder: 60° arc, 20.94 mm |
+| P-axis | Axis (cylindrical face) | on the cylinder's axis |
+| P-point | Point (centre of face) | (0, 0, 20) |
+| P-csys | Coordinate system | origin at the corner, X along the edge, Z up |
+| P-sweep | Sweep (circular Ø10) | + π·5²·40 |
+| P-cutsweep | Cut-Sweep | − half a Ø6 rod 100 long |
+| P-loft | Loft | frustum 40² → 20², h 30: + 28,000 |
+| P-loftcut, P-boundarycut | Cut-Loft, Boundary Cut | frustum h 20 removed: − 18,667 |
+| P-tpattern | Table driven pattern | two more Ø10 × 5 holes |
+| P-spattern | Sketch driven pattern | a hole at each sketch point |
+| P-flex | Flex (bend) | bent body, volume kept |
+| P-wrap | Wrap (emboss 1) | 10 × 10 square on Ø40: + 102.5 |
+| P-indent | Indent (cut) | overlap 70 × 60 × 5 out of the target, tool kept |
+| P-heal | Check-Heal | 0 free edges before and after, V |
+| P-insert | Insert body (STEP exported from a block with a hole) | same volume |
+| P-recognize | Recognize Features | sketch + extrude + hole, same volume |
+| — | Extrude, Cut, Revolve, Plane, up-to ends, thin | `extrude.mjs`, `revaxis.mjs`, `core*.mjs` |
+| — | Fillet, Chamfer, Shell, Hole, Mirror, Linear/Circular/Curve driven pattern | `core.mjs`, `core2.mjs`, `core3.mjs`, `holepos.mjs` |
+| — | Cosmetic and modelled thread | `threadshaft.mjs` |
+| — | Surfaces (planar, extruded, revolved, swept, lofted, offset, filled, knit, thicken, trim, untrim, extend, replace face) | `surface.mjs` |
+| — | 3D sketch | `sketch3dmodel.mjs` |
+| — | External References | in-context runner `inplace.mjs` |
+
+## M. Sheet metal (`funcsheet.mjs`, `sheetmetal*.mjs`)
+
+| Row | Command | Expected result |
+|---|---|---|
+| M-bend | Sketched Bend | 40 mm flap folded up, one bend, V kept |
+| M-gusset | Sheet Metal Gusset on that bend | one gusset |
+| M-jog | Jog (offset 10, outside) | sheet 10 mm high, V kept |
+| M-cross | Cross Break | two lines corner to corner (144.2 mm), body unchanged |
+| M-cut | Normal Cut Ø20 | − π·10²·2 |
+| M-vent | Vent Ø40 with a 2 mm rib | − (π·20² − 2·40)·2 |
+| M-break | Break Corner chamfer 10 | − 100 |
+| M-closed | Closed Corner | a flange end run on to its neighbour |
+| — | Base Flange, Edge Flange, Hem, Corner Relief, Forming Tool, Flatten, DXF, Properties | `sheetmetal.mjs` |
+| — | Lofted Bend, Miter/Swept Flange, Unfold/Fold | `sheetmetal2.mjs` |
+| — | Convert to Sheet Metal, Insert Bends, Rip, Tab and Slot | `sheetmetal3.mjs` |
+
+## K. Sketch tools (`funcsketch.mjs`, `sketchfull.mjs`, `sketch2.mjs`)
+
+Each row starts a new part and sketches on Top by clicks; values are read from the sketch after the action, and extrude volumes from the rebuilt part.
+
+| Row | What it must make | 1.925.0 |
+|---|---|---|
+| K-mline | Midpoint line: the first click is the middle, the line runs as far the other way | pass |
+| K-pgram | Parallelogram: opposite sides parallel and equal, corners not square | pass |
+| K-crect3 | 3-point centre rectangle: square corners, its centre on the first click | pass |
+| K-polygon | Polygon with 8 sides: equal sides, corners on the circle; its extrude = 2√2·R²·depth | pass |
+| K-slot | Straight slot: two parallel sides tangent to two equal arcs; extrude = (L·2r + π·r²)·depth | pass |
+| K-cslot | Centre-point slot: the first click is its middle, the arc centres 2 × 20 apart | pass |
+| K-aslot3 | 3-point arc slot: outer and inner arcs share a centre and differ by the cap diameter | pass |
+| K-ellipse | Ellipse: extrude = π·a·b·depth | pass |
+| K-earc | Partial ellipse: an ellipse with its two ends | pass |
+| K-conic | Parabola and conic: one curve of each kind | pass |
+| K-fillet | Sketch fillet radius 5 at the 4 corners: arcs of exactly 5 tangent to both sides; extrude = (w·h − (4 − π)·r²)·depth | pass |
+| K-chamfer | Sketch chamfer distance 4: a 4√2 line across the corner; extrude = (w·h − 8)·depth | pass |
+| K-offset | Offset 5 outward of a rectangle: every side moved exactly 5 out | pass |
+| K-mirror | Mirror a line about a vertical centerline: the copy's ends are the exact reflections, held symmetric | pass |
+| K-lpattern | Linear sketch pattern, 3 instances 20 apart along X: centres exactly 20 and 40 on, equal radii | pass |
+| K-cpattern | Circular sketch pattern, 4 instances about the origin: centres exactly 90° apart on one circle | pass |
+| K-rotate | Rotate entities 90° about the origin: each end turns exactly | pass |
+| K-scale | Scale entities × 2 about the origin: radius and centre doubled | pass |
+| K-stretch | Stretch the right side of a rectangle 10 along X: the rectangle is exactly 10 wider, height kept | pass |
+| K-split | Split a line: two pieces that meet and add up to the line | pass |
+| K-segment | Segment a line into 4: four equal collinear pieces that add up to it | pass |
+| K-jog | Jog line: a line cut into five, two pieces square to it and three along it | pass |
+| K-vertical | Vertical on a slanted line: its ends share x exactly | pass |
+| K-perpendicular | Perpendicular on two lines: they turn square | pass |
+| K-collinear | Collinear on two lines: both on one line | pass |
+| K-tangent | Tangent between a line and a circle: the line is exactly a radius from the centre | pass |
+| K-equal-circles | Equal on two circles: same radius | pass |
+| K-midpoint | Midpoint between a point and a line: the point lands on the middle | pass |
+| K-symmetric | Symmetric: two points about a centerline mirror each other exactly | pass |
+| K-fix | Fix on a line end: a drag cannot move the fixed end | pass |
+| K-dim-angle | Angle dimension 30° between two lines: the angle is exactly 30° | pass |
+| K-dim-radius | Radius dimension 12 on an arc: its radius is exactly 12 | pass |
+| K-dim-pointline | Distance dimension 15 from a point to a line: exactly 15 square to the line | pass |
+| K-dim-rect | Two dimensions on a rectangle (40 × 25): the extrude by 10 is exactly 10000 | pass |
+| K-fulldef | Fully define a free rectangle: no freedom left, its size and place unchanged | pass |
+
+## G. Drawings (`funcdrawing.mjs`; deeper: `drwexam.mjs` stages a–e, `drwexam2.mjs`, `drawing.mjs`, `dwg*.mjs`)
+
+The drawings exam plate (100 × 60 × 20, a Ø6.6 hole at x 25, a counterbore at x −25), New drawing ▸ Standard 3 views; sizes are read from the views and the texts on the sheet, files from what the browser downloads.
+
+| Row | What it must make | 1.925.0 |
+|---|---|---|
+| G-std3 | Standard 3 views: front 100 × 20, top 100 × 60, side 60 × 20, all at the sheet's scale | pass |
+| G-align | the projected views line up with the front (same x for the top, same y for the side) and sit on the side the projection method says | pass |
+| G-dim-edges | Smart dimension on the top view's long edge reads 100, its short edge 60, the front view's side edge 20 | pass |
+| G-dim-centres | a dimension between the two hole centres reads 50 | pass |
+| G-hole | the Hole callout on the plain hole reads Ø6.6 THRU | pass |
+| G-items | Model items brings the extrude depth 20 (the rectangle was drawn with no dimensions, so nothing else) | pass |
+| G-detail | Detail (circle r 10 round the hole) is drawn at 2 × the parent's scale and shows the hole as a circle of Ø6.6 × that scale | pass |
+| G-scale | Sheet scale 1:2 draws the views at half size; the dimensions still read the model's 100 | pass |
+| G-dxf | the DXF export has a level LINE of the front view's 100 edge at the sheet scale (50 mm) | pass |
+| G-pdf | the PDF page is the sheet's size | pass |
+| G-follow | after the extrude depth changes to 30 the front and side views are 30 high and the height dimension reads 30 | pass |
+
+## A. Assemblies, mass properties and files (`funcasm.mjs`; deeper: `mates*.mjs`, `asmbuild.mjs`, `materials.mjs`)
+
+A pin Ø20 × 60 and a plate 100 × 60 × 20 with a Ø20 hole at x 25, both made by clicks; the plate fixed in a new
+assembly, the pin inserted and typed to 0, 0, 0 with Move component so it passes through the plate's solid part.
+
+| Row | What it must make | 1.925.0 |
+|---|---|---|
+| A-mass | Mass properties of the plate: volume 120 000 − π·10²·20 = 113 716.81 mm³, centre of mass x −π·10²·20·25 / V = −1.381, z 10 | pass |
+| A-move | Move component with 0, 0, 0 typed puts the pin's origin at the assembly origin | pass |
+| A-interfere | Interference: one pair, π·10²·20 = 6 283.19 mm³ | pass |
+| A-asmmass | Mass properties of the assembly with nothing picked = the parts added: 132 566.37 mm³, centre of mass x −1.185, z 12.844 | pass |
+| A-bom | after Ctrl+C / Ctrl+V of the pin the BOM has two rows, quantities 2 and 1 | pass |
+| A-step | File ▸ Export… ▸ STEP of the assembly opened again: 3 solids, 151 415.93 mm³ | pass |
+
+## W. Weldments (`weldments*.mjs`)
+
+Structural Member, Trim/Extend, End Cap, Gusset, Fillet Bead, Cut List: lengths, masses and cut list rows against hand
+numbers in `weldments.mjs`, `weldments2.mjs`, `weldments3.mjs`.
+
+## Rounds
+
+| Date | Version | Result |
+|---|---|---|
+| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |

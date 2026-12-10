@@ -184,7 +184,7 @@ if (want("loft")) {
   await ok(pg); await blank(pg);
   await pg.locator("#mc-tree .ft-row", { hasText: "Plane1" }).first().click();
   await cmd(pg, "Sketch"); await pg.waitForTimeout(1200);
-  await cmd(pg, "3 Point Arc").catch(async () => { await cmd(pg, "3-point arc"); });
+  await cmd(pg, "3-point arc");
   await clickAt(pg, await P(-25, 0, 50));
   await clickAt(pg, await P(25, 0, 50));
   await clickAt(pg, await P(0, 25, 50));

@@ -383,7 +383,7 @@ await pg.keyboard.press("Control+z"); await pg.waitForTimeout(300);
 b = await sk();
 await tool("fillet");
 const filIn = await pg.$$eval("#mc-pm input", els => els.map(e => Object.entries(e.dataset).map(([k, v]) => k + "=" + v).join(",")));
-const fr = await pg.$('#mc-pm input[data-a="filletr"], #mc-pm input[data-k="filletR"], #mc-pm input[data-num="radius"]');
+const fr = await pg.$('#mc-pm input[data-a="fr"], #mc-pm input[data-k="filletR"], #mc-pm input[data-num="radius"]');
 if (fr) { await fr.fill("5"); await fr.press("Enter"); await pg.waitForTimeout(200); }
 await clickAt(pg, await P(30, 20));
 await pg.keyboard.press("Escape");

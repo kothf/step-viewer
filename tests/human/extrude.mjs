@@ -346,7 +346,8 @@ mb = await pg.$(".mod-in");
 if (mb) { await mb.fill("60"); await mb.press("Enter"); await pg.waitForTimeout(300); }
 await ok();
 S = await st();
-check("E19", near(v19a, 80 * 40 * 10, 2) && near(S.v, 60 * 40 * 10, 2), "Changing the sketch's width dimension 80 → 60 rebuilds the extrude", { before: v19a, after: S.v, mode: S.mode, lbl: !!lbl });
+// One driving dimension and nothing fixed: the sketch keeps its shape and scales about the origin (1.849.0), so 80 × 40 → 60 × 30.
+check("E19", near(v19a, 80 * 40 * 10, 2) && near(S.v, 60 * 30 * 10, 2), "Changing the sketch's only dimension 80 → 60 rebuilds the extrude, the rectangle scaled whole", { before: v19a, after: S.v, mode: S.mode, lbl: !!lbl });
 await blank();
 
 // ---------- R. Revolve ----------
@@ -431,7 +432,10 @@ await feature("revolve");
 const e8 = await err();
 const imgR8 = await snap(pg, "revolve-cross");
 S = await st();
-check("R8", e8.length > 0 || S.bad.length > 0, "a profile crossing the axis says why it cannot revolve", { panel: e8, bad: S.bad }, imgR8);
+// Since 1.807.0 the profile is cut along the axis and both halves revolve: each half (5 wide, 40 high) sweeps the same cylinder r 5.
+await ok();
+S = await st();
+check("R8", !e8.length && !S.bad.length && near(S.v, Math.PI * 25 * 40, 1), "a profile crossing the axis revolves both halves: one cylinder r 5 × 40", { panel: e8, bad: S.bad, v: S.v }, imgR8);
 await cancel();
 await blank();
 

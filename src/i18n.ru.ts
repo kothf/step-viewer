@@ -2720,6 +2720,7 @@ export const RU: Record<string, string> = {
   "Click the faces to delete.": "Щёлкните удаляемые грани.",
   "Click the faces to move.": "Щёлкните перемещаемые грани.",
   "The faces could not be deleted: the faces around them cannot be extended to close the gap.": "Не удалось удалить грани: соседние грани нельзя продлить так, чтобы закрыть проём.",
+  "Nothing was deleted: pick every face of the shape to remove, such as the wall and the floor of a hole.": "Ничего не удалено: выберите все грани удаляемой формы, например стенку и дно отверстия.",
   "Move face works on flat faces.": "Перемещение грани работает с плоскими гранями.",
   "Dome": "Купол",
   "Dome: a flat face bulges out (or in) by a distance, round faces as a spherical or elliptical cap": "Купол: плоская грань выгибается наружу (или внутрь) на расстояние, круглые грани — сферическим или эллиптическим куполом",

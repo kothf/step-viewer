@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.925.0] - 2026-12-10
+
+### Added
+
+- A functional test of the features: `docs/functional-tests.md` lists what each part and sheet metal command must make on a known model (volume, length, position, count) and `tests/human/funcpart.mjs` and `funcsheet.mjs` check it through the interface only, against numbers worked out by hand.
+
+### Fixed
+
+- Split takes a plane picked in the Features tree, as its panel says (only a click in the view worked).
+- Delete Face on the wall of a blind hole fills the hole: the floor goes with the wall. When nothing can be deleted it says so instead of reporting success with the body unchanged.
+
 ## [1.924.0] - 2026-12-10
 
 ### Added
@@ -6521,7 +6532,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.923.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.925.0...HEAD
+[1.925.0]: https://github.com/kothf/step-viewer/compare/v1.924.0...v1.925.0
 [1.924.0]: https://github.com/kothf/step-viewer/compare/v1.923.0...v1.924.0
 [1.923.0]: https://github.com/kothf/step-viewer/compare/v1.922.0...v1.923.0
 [1.922.0]: https://github.com/kothf/step-viewer/compare/v1.921.0...v1.922.0
