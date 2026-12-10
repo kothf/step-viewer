@@ -60,7 +60,7 @@ check("WT-4", Math.abs(v4 - 20) < 1e-9 && d4.tunnel.wind.axis === 1 && d4.tunnel
 // WT-5: a bad speed is refused beside the field and Solve says why.
 await sp.fill("fast"); await sp.press("Tab");
 await pg.waitForTimeout(300);
-const bad = await pg.evaluate(() => [...document.querySelectorAll(".toast")].map(e => e.textContent).find(x => /Not a speed/.test(x)) ?? null), keep = (await flow()).tunnel.speed;
+const bad = await pg.evaluate(() => [...document.querySelectorAll('#sim-tree [data-v="fbad"][data-for="tspeed"]')].map(e => e.textContent).find(x => /Not a speed/.test(x)) ?? null), keep = (await flow()).tunnel.speed;
 await sp.fill("10"); await sp.press("Tab");
 await idle(pg);
 check("WT-5", !!bad && keep === 20 && (await flow()).tunnel.speed === 10, "A speed that is not a number is refused with a message that says what to type; the old value stays", { bad, keep });

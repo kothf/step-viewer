@@ -142,6 +142,71 @@ assembly, the pin inserted and typed to 0, 0, 0 with Move component so it passes
 | A-bom | after Ctrl+C / Ctrl+V of the pin the BOM has two rows, quantities 2 and 1 | pass |
 | A-step | File ▸ Export… ▸ STEP of the assembly opened again: 3 solids, 151 415.93 mm³ | pass |
 
+## S. Analyses (the hands-on runners named in each row; values against hand formulas)
+
+| Row | What it must make | Result |
+|---|---|---|
+| S-beam | `sim.mjs` SA1-5: a clamped bar under a tip load: tip deflection and root stress as beam theory, the reaction equals the load | pass |
+| S-modal | `modal.mjs` SA2-2/5: the clamped bar's first bending modes near 1.6 kHz; a free bar has six rigid-body modes at 0 Hz | pass |
+| S-loads | `loads2.mjs`, `loads3.mjs`: springs balance the pushing force; torque 20 N·m with no net force; bearing 500 N on the facing half of the hole; water 1 m above a face presses ρ·g·h·A | pass |
+| S-joints | `simasm.mjs`, `simbolt.mjs`, `simweld.mjs`, `simconn.mjs`: a connection, bolt, weld and connector each pass the whole 100 N; a 1000 N/mm spring gives 0.1 mm; a preload of 2000 N is the bolt's tension | pass |
+| S-heat | `thermal.mjs` TH-2/TH-4: 10 W in a block held at 40 °C on one face: hottest P·t / (2·k·A) above 40 °C; on a film of 40 W/(m²·K) the face settles at 25 + P / (h·A) = 150 °C | pass |
+| S-heat2 | `thermalasm.mjs`, `thermalradx.mjs`: two blocks in series: P·L/(k·A) + P·L/(2·k·A), a pad adds P·t/(k·A); radiation across a gap carries all 1 W, σ(Ta⁴ − Tb⁴)/R | pass |
+| S-warm | `transient.mjs`: a warm-up of 30 min with results every 60 s gives 31 times; the CSV equals the chart | pass |
+| S-tstress | `thermalstress.mjs`: 120 °C on a block stress-free at 20 °C grows it about 0.12 mm; from a thermal study it grows less | pass |
+| S-flow | `flow.mjs` FL-9, `flowheat.mjs` FH-4, `flowfan.mjs`, `flowenclosure.mjs`: 2 L/min in and out of a bore, drop above the developed-pipe value; wall heat carried out within 5 %; a cavity with every wall at 20 °C stays at 20 °C | pass |
+| S-tunnel | `tunnel.mjs`, `tunnelangle.mjs`, `tunnelmoment.mjs`, `tunnelbodies.mjs`: drag, lift and side force with the wind at an angle; moments move by force × distance; the forces of two bodies add up to the model's and the cube in the wake takes less | pass at the default grid level 2 |
+
+## O. PCB view (`funcpcb.mjs`; board `tests/fixtures/pcb`: Gerber X2 top copper, outline, plated and unplated drills)
+
+| Row | What it must make | Result |
+|---|---|---|
+| O-hole | Drills on top: a click on a pad's centre takes the plated hole Ø0.800 (T1, PTH); a second gives pitch 2.540 and gap 2.54 − 0.8 = 1.740 | pass |
+| O-slot | The routed slot Ø1.0 from X5 to X7: length 3.000 end to end | pass |
+| O-pad | Drills hidden: a round pad reads Ø1.600, net GND, pin J1 1 (X2 attributes) | pass |
+| O-pitch | Second pad: pitch 2.540, clearance 2.54 − 1.6 = 0.940 | pass |
+| O-track | The straight track from X15 to X25: 10.000 long, width 0.250 | pass |
+| O-arc | The arc track: radius 2.000, sweep 90°, length π = 3.142 | pass |
+| O-region | The 2 × 2 dark region: 4.000 mm², perimeter 8.000 (the clear 1 × 1 inside it is its own object) | pass |
+| O-clear | Clearance from the 2 × 1.2 pad (top at Y 10.6) to the track (lower edge Y 14.875): 4.275 | pass |
+| O-dist | Point–point between the pad centres (10, 10) and (20, 10), snapped: 10.000 | pass |
+| O-area | Area through the region's four corners, snapped: 4.000 mm² | pass |
+| O-stats | Board 30 × 20, 5 holes in 3 sizes, smallest 0.800, narrowest track 0.250 | pass |
+
+## X. Macros and plugins (`macros.mjs`, `macros2.mjs`, `macros4.mjs` to `macros7.mjs`, `plugins.mjs`)
+
+| Row | What it must make | Result |
+|---|---|---|
+| X-run | A macro typed in the window: block 60 × 40 × 50 made 35 deep with R5 vertical edges, in one undo step that Ctrl+Z takes back | pass |
+| X-record | A block drawn while recording comes back on a new part: sketch + extrude, 120,000 mm³ | pass |
+| X-select | Two faces picked in the view are what `mc.selection()` returns (2) | pass |
+| X-asm | Pin joint example: Plate<1> + Pin<1>, the pin in the first hole, three pins shown; a missing face fails on its line with the assembly unchanged | pass |
+| X-drawing | Drawing example: three views on A3, a one-page PDF and a DXF that passes ezdxf's audit; ANSI B gives third angle and no views | pass |
+| X-batch | Run on files saves the two plates it changed in place, names the third with its error and line; an unchanged file is not written | pass |
+| X-complete | A plate typed with the suggestions makes 120,000 mm³; every built-in example says what it made | pass |
+| X-plugin | A macro exported as a plugin and installed builds the box in one undo step; a value over its limit is refused under the field | pass |
+
+## H. Help (`help.mjs`)
+
+| Row | What it must make | Result |
+|---|---|---|
+| H-f1 | F1 opens the topic for what is on screen (start = Welcome, model = Moving the view, Macros window = Macros) | pass |
+| H-search | Search finds and marks the words (4 topics), no match says so | pass |
+| H-try | Try it does the step: Settings at Units, Extrude on a new part, the Vault menu, a flow study, the Macros window | pass |
+| H-pictures | Every page's pictures load; demos play when shown and stop on Pause | pass |
+
+## V. Vault (`vault.mjs` to `vault4.mjs`, `vaultusers.mjs`, `vaultux.mjs`)
+
+| Row | What it must make | Result |
+|---|---|---|
+| V-version | Save to vault = v1 Draft checked out to me; Ctrl+S writes the working copy (no new version); Check in = v2 with its comment, read-only after | pass |
+| V-history | History lists v1 and v2 with user, date and comment; Compare opens both | pass |
+| V-release | Submit for review → In review; Approve → Released, revision A; a change released again → revision B; a Designer cannot approve | pass |
+| V-refs | A drawing saved beside its part: Where used / Contains list each other; a newer part version marks the drawing behind and Update brings it up | pass |
+| V-card | Part number and description on the data card reach the part's properties; search by the part number finds it | pass |
+| V-files | Rename into a folder keeps the drawing's reference; delete goes to the recycle bin and comes back; ZIP export then import gives the same files and versions | pass |
+| V-users | Log ins: a wrong password refused, a turned-off user refused, another user sees my lock and cannot check out | pass |
+
 ## W. Weldments (`weldments*.mjs`)
 
 Structural Member, Trim/Extend, End Cap, Gusset, Fillet Bead, Cut List: lengths, masses and cut list rows against hand
@@ -151,4 +216,9 @@ numbers in `weldments.mjs`, `weldments2.mjs`, `weldments3.mjs`.
 
 | Date | Version | Result |
 |---|---|---|
-| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
+| 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6, S 10 of 10, O 11 of 11, X 8 of 8, H 4 of 4, V 7 of 7 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
+
+Note on the wind tunnel at grid level 1 (12 cells across the model): the wake between two cubes one behind the other is
+not resolved there (the back cube read 0.062 N against 0.043 to 0.047 N at levels 2 and 3), and side force under 15°
+of side-slip read 0.019 against 0.038 at level 2 and 0.059 at level 3. The tunnel tests now run at the app's default
+level 2; level 1 stays a quick first look.

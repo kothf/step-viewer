@@ -104,7 +104,7 @@ const left = await pg.evaluate(() => {
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = w.nextNode(); n; n = w.nextNode()) {
     if (n.parentElement.closest('[translate="no"], .mac-out, .mac-gut') || !n.parentElement.getClientRects().length) continue;
-    const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+Enter/g, "");
+    const t = n.textContent.trim().replace(/JavaScript|mc\.newPart\(name\)|\bpart\b|log\(…\)|Ctrl\+(Enter|Пробел)/g, "");
     if (/[A-Za-z]{3,}/.test(t)) out.push(t.slice(0, 40));
   }
   return out;

@@ -97,7 +97,7 @@ check("WA-7", opts7.includes(`m${side}`) && !!sym7 && !f7.tunnel.symmetry && !!t
   "With attack only, the plane through the wind and up is offered; turning the wind sideways removes it and says so", { opts7, sym7, after: f7.tunnel.symmetry ?? null, t7 }, await snap(pg, "angle-symmetry"));
 
 // WA-8: solve with 10° of attack and 15° of side-slip: forces along and square to the wind, a note with the angles.
-await pg.selectOption('#sim-tree [data-k="flevel"]', process.env.LEVEL || "1");
+await pg.selectOption('#sim-tree [data-k="flevel"]', process.env.LEVEL || "2");
 await idle(pg);
 const t0 = Date.now();
 await solve();
