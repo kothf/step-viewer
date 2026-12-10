@@ -17,7 +17,7 @@ import { newPart, uid } from "../model/doc";
 import { PART_EXT, toJson, unpackPart } from "../model/file";
 import { t, onLangChange } from "../i18n";
 import { featureLabel } from "../model/controller";
-import { askFileName, confirmModal, toast, untoast } from "../ui";
+import { askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
 import { ModifyBox } from "../modifyBox";
 import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
 import { encodeAsmPreview, placedPreview, readAsmPreview } from "./preview";
@@ -1038,6 +1038,8 @@ export class AsmController {
     this.closeTools();
     this.fastening = { kind: "iso4762", size: "M6", length: defaultLength("iso4762", "M6"), placed: 0, auto: this.fastenAuto, cat: "Screws", q: "" };
     this.renderAll();
+    // the panel takes the focus (the bar's button is redrawn), so Tab goes through the library and Esc closes it
+    requestAnimationFrame(() => { const pm = document.querySelector<HTMLElement>("#asm-pm"); if (pm && !pm.hidden && !pm.contains(document.activeElement)) { focusPanel(pm); } });
   }
 
   /** A fastener of the panel's kind, size and length; the same one again shares its part (and BOM row). */
@@ -4564,6 +4566,13 @@ export class AsmController {
     document.addEventListener("keydown", e => {
       // An open drawing owns the keyboard: its Ctrl+Z / Delete must not reach the assembly behind it (drawings exam #1).
       if (document.getElementById("app")?.classList.contains("drawing")) return;
+      // A command open (picking, Move component, Interference): Ctrl+Z / Ctrl+Y close it and leave the assembly as it is
+      // (they undid the step before the command), and Esc closes Move and Interference too, as their ✕ says.
+      const cmdOpen = this.picking || !!this.interfere || !!this.moving;
+      if (this.doc && cmdOpen && !e.altKey && !(e.target as HTMLElement).closest("input, textarea, select, dialog[open]")
+        && (((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) || (e.key === "Escape" && !this.picking && !e.ctrlKey && !e.metaKey && !document.querySelector(".mag-lens, #asm-menu")))) {
+        e.preventDefault(); e.stopImmediatePropagation(); this.closeTools(); return;
+      }
       if (this.doc && this.picking && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("input, textarea, select, dialog[open]")) {
         if (e.key === "Enter") { e.preventDefault(); if (this.mating) this.okMate(); else if (this.patterning) this.okPattern(); else if (this.exploding) this.okExplode(); else if (this.refing) this.okMateRef(); else if (this.featuring) this.okFeature(); else if (this.placing) this.placePart(); else if (this.routing) this.okRoute(); else if (this.cabling) this.okCable(); else this.closeTools(); return; }
         if (e.key === "Escape") { e.preventDefault(); this.closeTools(); return; }
@@ -5121,6 +5130,13 @@ export class AsmController {
     if (y + h > H - 4) m.style.top = `${Math.max(4, Math.min(y - h, H - 4 - h))}px`;
     if (x + r.width > W - 4) m.style.left = `${Math.max(4, W - 4 - r.width)}px`;
     m.querySelectorAll<HTMLButtonElement>("button").forEach(b => b.addEventListener("click", () => { m.remove(); items[Number(b.dataset.i)][1](); }));
+    // Esc closes the menu and gives the focus back; the arrows move through its items
+    const opener = document.activeElement as HTMLElement | null;
+    m.addEventListener("keydown", ev => {
+      const bs = [...m.querySelectorAll<HTMLButtonElement>("button")], i = bs.indexOf(document.activeElement as HTMLButtonElement);
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); m.remove(); if (opener?.isConnected) opener.focus(); }
+      else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); bs[(i + (ev.key === "ArrowDown" ? 1 : bs.length - 1)) % bs.length]?.focus(); }
+    });
     setTimeout(() => document.addEventListener("pointerdown", ev => { if (!m.contains(ev.target as Node)) m.remove(); }, { once: true }), 0);
     m.querySelector<HTMLButtonElement>("button")?.focus();
   }
@@ -5130,7 +5146,18 @@ export class AsmController {
     if (this.picking !== this.wasPicking || this.picking) { this.wasPicking = this.picking; this.host.picking?.(this.picking); }
     // a command's panel lives in the Assembly tab: it comes to the front when a command starts (the Study tab may be there)
     const cmd = this.picking || !!this.interfere || !!this.moving;
-    if (cmd !== this.wasCmd) { this.wasCmd = cmd; if (cmd) this.host.selectLeftTab("asm"); }
+    if (cmd !== this.wasCmd) {
+      this.wasCmd = cmd;
+      if (cmd) {
+        this.host.selectLeftTab("asm");
+        // the panel takes the focus (the bar's button is redrawn), so Enter, Esc and Tab reach it
+        requestAnimationFrame(() => {
+          const pm = document.querySelector<HTMLElement>("#asm-pm"), a = document.activeElement as HTMLElement | null;
+          if (!pm || pm.hidden || (a && pm.contains(a)) || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+          focusPanel(pm);
+        });
+      }
+    }
     if (!this.mating) this.removeMateBar();
     if (this.mating) { this.renderMatePanel(); return; }
     if (this.patterning) { this.renderPatternPanel(); return; }

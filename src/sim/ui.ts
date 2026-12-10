@@ -27,7 +27,7 @@ import { deltaRange } from "../thermal/compare";
 import { paletteColor, paletteCss } from "../thermal/match";
 import { toRef } from "../tools/materials";
 import { UNITS, units } from "../tools/units";
-import { chooseModal, toast, untoast } from "../ui";
+import { chooseModal, focusPanel, toast, untoast } from "../ui";
 import { focusedBox, refocusBox, wireClearBox } from "../boxClearUi";
 import { hint } from "../hints";
 import type { Viewer } from "../viewer/Viewer";
@@ -1647,6 +1647,9 @@ export class SimController {
     if (!this.edit && this.pickingBed && e.key === "Escape") { this.pickingBed = false; this.renderTree(); return true; }
     if (!this.edit) return false;
     if (e.key === "Escape") { this.cancel(); return true; }
+    // Ctrl+Z / Ctrl+Y with an item panel open: the panel is not a document step yet, so it is closed and the document left as it is
+    // (the part's undo used to remove the study the item was being added to)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key)) { this.cancel(); return true; }
     if (e.key === "Enter") { this.ok(); return true; }
     return false;
   }
@@ -5923,6 +5926,12 @@ export class SimController {
   private renderPanel() {
     const pm = $("#sim-pm");
     const e = this.edit;
+    // a panel that has just opened takes the focus, so Enter, Esc and Tab reach it (the bar's button it came from may be redrawn)
+    if (pm.hidden && (e || this.flow.editing)) queueMicrotask(() => {
+      const a = document.activeElement as HTMLElement | null;
+      if (pm.hidden || (a && pm.contains(a)) || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+      focusPanel(pm);
+    });
     if (!e && this.flow.editing) { pm.hidden = false; this.flow.renderPanel(pm); return; }
     pm.hidden = !e;
     if (!e) { pm.innerHTML = ""; return; }

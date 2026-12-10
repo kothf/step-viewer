@@ -513,6 +513,11 @@ export class FlowUi {
   }
 
   key(e: KeyboardEvent): boolean {
+    // Ctrl+Z / Ctrl+Y with a panel open: the panel is not a document step yet, so it is closed and the document left as it is
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key) && (this.redit || this.pedit || this.wedit || this.edit)) {
+      if (this.redit) this.rcancel(); else if (this.pedit) this.pcancel(); else if (this.wedit) this.wcancel(); else this.cancel();
+      return true;
+    }
     if (this.redit) {
       if (e.key === "Escape") { this.rcancel(); return true; }
       if (e.key === "Enter") { this.rok(); return true; }

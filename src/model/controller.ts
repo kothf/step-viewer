@@ -85,7 +85,7 @@ import { units, UNITS, type Unit } from "../tools/units";
 import { csys } from "../tools/csys";
 import { COACH, coachFirst } from "../coach";
 import { setTips } from "../hints";
-import { askFileName, askNote, bindTabs, confirmModal, toast, trapFocus } from "../ui";
+import { askFileName, askNote, bindTabs, confirmModal, focusPanel, toast, trapFocus } from "../ui";
 import { cmTab, onCmTab, selectCmTab } from "../commandBar";
 import { rememberWeld } from "../weldments/defaults";
 import { WELD_ICONS, WELD_TOOLS, WELD_TOOL_SET, bindWeldPanel, cornerSpots, cutListRows, locateSpots, isWeldFeature, showCutList, weldChange, weldSymbols, weldDraft, weldFocus, weldMissing, weldPanel, weldPick, type WeldCtx, type WeldTool } from "../weldments/ui";
@@ -1449,6 +1449,8 @@ export class ModelController {
     this.mode = { kind: "plane" };
     this.renderAll();
     this.drawDecor();
+    // the clicked button is gone with the bar's redraw: the keyboard goes to the panel, not the page (Tab, Esc)
+    this.panelFocus();
   }
 
   private planeOfFace(faceId: number): PlaneRef | null {
@@ -1546,6 +1548,7 @@ export class ModelController {
     document.getElementById("app")!.classList.add("sketching");
     this.renderAll();
     editor.statusHint();
+    this.panelFocus();
     // Normal to the sketch, framing the model and the whole sketch, which may reach past the body (exam #96).
     const face = (f: Frame) => { if (turn && getPref("rotateToSketch")) this.host.viewer.viewFrom(new THREE.Vector3(...f.n), true, editor.sketchBox()); };
     // A frame known before the rebuild (standard plane, a sketch already built) turns the view at once: right
@@ -2883,8 +2886,10 @@ export class ModelController {
     this.store!.change(`Delete ${f.name}`, d => { d.features = d.features.filter(x => !gone.has(x.id)); d.rollback = null; });
   }
 
-  undo() { if (this.mode.kind === "feature") { this.stepDraft(-1); return; } if (this.mode.kind === "plane") this.exitMode(false); this.store?.undo(); }
-  redo() { if (this.mode.kind === "feature") { this.stepDraft(1); return; } if (this.mode.kind === "plane") this.exitMode(false); this.store?.redo(); }
+  // While a sketch waits for its plane nothing has been made yet: Ctrl+Z / Ctrl+Y cancel that pick and leave the
+  // document's history alone (Ctrl+Z used to cancel it and undo the feature before, unseen).
+  undo() { if (this.mode.kind === "feature") { this.stepDraft(-1); return; } if (this.mode.kind === "plane") { this.exitMode(false); return; } this.store?.undo(); }
+  redo() { if (this.mode.kind === "feature") { this.stepDraft(1); return; } if (this.mode.kind === "plane") { this.exitMode(false); return; } this.store?.redo(); }
 
   /**
    * Undo inside a command (FR-UI-108): every state of the open feature's draft (picks, values, options, the box in
@@ -3460,6 +3465,7 @@ export class ModelController {
     this.mode = { kind: "plane", edit: { id, plane: structuredClone(sk.plane), ...(sk.xAxis ? { xAxis: structuredClone(sk.xAxis) } : {}) } };
     this.selected = id;
     this.renderAll();
+    this.panelFocus();
     void this.rebuild();
   }
 
@@ -3712,8 +3718,7 @@ export class ModelController {
     if (a && a !== document.body && (a as HTMLElement).isConnected && !(a as HTMLElement).closest("#cm, #mc-tree, #mc-bar")) return;
     const pm = document.getElementById("mc-pm");
     if (!pm || pm.hidden) return;
-    pm.tabIndex = -1;
-    pm.focus({ preventScroll: true });
+    focusPanel(pm);
   }
 
   private openFocus(d: Feature, focus: Focus | undefined): Focus | undefined {

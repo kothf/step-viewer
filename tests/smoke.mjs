@@ -22110,6 +22110,53 @@ return JSON.stringify({ out, ev, tm });`);
       `drawing 1.920: typing in a title block field keeps its focus, caret and the panel's scroll (${JSON.stringify({ ...got, scroll0 })})`);
     await ctx.close();
   }
+  // 1.923: the browser's own right-click menu never comes up over the app; text fields and Help pages keep it.
+  if (inShard(3)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 800 } });
+    const cp = await ctx.newPage();
+    cp.on("pageerror", e => errors.push(e.message));
+    await cp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await cp.goto(`${origin}/index.html?debug&nokernel`);
+    await cp.waitForFunction(() => window.__sv);
+    await cp.evaluate(() => { window.__ctx = []; window.addEventListener("contextmenu", e => window.__ctx.push(e.defaultPrevented)); });
+    const right = async sel => { await cp.click(sel, { button: "right" }); await cp.keyboard.press("Escape"); return cp.evaluate(() => window.__ctx.at(-1)); };
+    const header = await right("header.topbar");
+    const status = await right("footer.status");
+    await cp.keyboard.press("Control+,");
+    await cp.waitForSelector("#prefs-dlg[open]");
+    const field = await right("#set-q");
+    check(header && status && field === false,
+      `1.923: right-clicks on the header and status bar get no browser menu, a text field keeps it (${JSON.stringify({ header, status, field })})`);
+    await ctx.close();
+  }
+  // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.
+  if (inShard(3)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store);
+    await mp.evaluate(() => window.__sv.model.store.change("Sketch", d => { d.features.push({ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, ents: [], rels: [], dims: [] }); }));
+    await mp.waitForFunction(() => document.querySelector("#mc-busy").hidden, null, { timeout: 60000 });
+    const n0 = await mp.evaluate(() => window.__sv.model.store.doc.features.length);
+    await runCmd(mp, "Plane");
+    await mp.waitForTimeout(400);
+    const open = await mp.evaluate(() => ({ mode: window.__sv.model.mode().kind, focus: !!document.activeElement?.closest("#mc-pm") }));
+    await mp.mouse.move(5, 5);
+    await mp.keyboard.press("Control+z");
+    await mp.waitForTimeout(400);
+    const after = await mp.evaluate(() => ({ mode: window.__sv.model.mode().kind, n: window.__sv.model.store.doc.features.length }));
+    await mp.keyboard.press("Escape");
+    await mp.waitForTimeout(300);
+    const gone = await mp.evaluate(() => ({ mode: window.__sv.model.mode().kind, n: window.__sv.model.store.doc.features.length }));
+    check(open.mode !== "none" && open.focus && after.n === n0 && gone.mode === "none" && gone.n === n0,
+      `1.923: the Plane panel takes the keyboard, Ctrl+Z in it leaves the sketch before it, Esc closes it (${JSON.stringify({ open, after, gone, n0 })})`);
+    await ctx.close();
+  }
   // 1.917: Settings ▸ Assemblies and ▸ Analysis: new studies start with the values set there.
   if (inShard(5)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
