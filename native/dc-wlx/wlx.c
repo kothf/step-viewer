@@ -7,13 +7,24 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <sys/types.h>
 
 #define EXPORT __attribute__((visibility("default")))
 #define LISTPLUGIN_OK 0
 #define LISTPLUGIN_ERROR 1
 
-typedef struct {
+typedef struct View View;
+
+/* A file read on its own thread, so Double Commander does not stop while a big STEP file is read.
+ * Only the main thread touches `v`; the view lets go of a job it no longer wants by clearing it. */
+typedef struct { char *path; McadProgress pr; McadDoc *doc; int err; View *v; } Job;
+
+struct View {
   GtkWidget *area;
+  Job *job;                 /* the read under way, or NULL */
+  guint tick;               /* redraws the reading message */
+  int ticks;
   McadDoc *doc;
   int err;
   char *name;
@@ -31,9 +42,20 @@ typedef struct {
   double cache_dz, cx, cy, cw, ch; int cache_sheet;
   /* dragging */
   int drag; double lx, ly;
-} View;
+};
+
+static void let_go(View *v) {
+  if (v->tick) { g_source_remove(v->tick); v->tick = 0; }
+  if (!v->job) return;
+  v->job->pr.cancel = 1;
+  int pid = v->job->pr.pid;
+  if (pid > 0) kill((pid_t)pid, SIGKILL);
+  v->job->v = NULL;
+  v->job = NULL;
+}
 
 static void view_free(View *v) {
+  let_go(v);
   if (v->fine) g_source_remove(v->fine);
   if (v->img) cairo_surface_destroy(v->img);
   if (v->cache) cairo_surface_destroy(v->cache);
@@ -47,15 +69,57 @@ static void drop_pictures(View *v) {
   if (v->cache) { cairo_surface_destroy(v->cache); v->cache = NULL; }
 }
 
+static void redraw(View *v);
+
+static gboolean job_done(gpointer p) {
+  Job *j = p;
+  View *v = j->v;
+  if (v && v->job == j) {
+    v->job = NULL;
+    if (v->tick) { g_source_remove(v->tick); v->tick = 0; }
+    v->doc = j->doc; v->err = j->err;
+    v->fitted = 0;
+    redraw(v);
+  } else mcad_free(j->doc);
+  free(j->path);
+  free(j);
+  return FALSE;
+}
+
+static gpointer job_run(gpointer p) {
+  Job *j = p;
+  j->doc = mcad_open_ex(j->path, &j->err, &j->pr);
+  g_idle_add(job_done, j);
+  return NULL;
+}
+
+static gboolean tick(gpointer p) {
+  View *v = p;
+  v->ticks++;
+  redraw(v);
+  return TRUE;
+}
+
 static void load(View *v, const char *path) {
+  let_go(v);
   mcad_free(v->doc);
+  v->doc = NULL;
+  v->err = MCAD_OK;
   drop_pictures(v);
   free(v->name);
   const char *slash = strrchr(path, '/');
   v->name = strdup(slash ? slash + 1 : path);
-  v->doc = mcad_open(path, &v->err);
   v->fitted = 0;
   v->sheet = 0;
+  Job *j = calloc(1, sizeof *j);
+  j->path = strdup(path);
+  j->v = v;
+  v->job = j;
+  v->ticks = 0;
+  v->tick = g_timeout_add(250, tick, v);
+  GThread *t = g_thread_try_new("mcad-read", job_run, j, NULL);
+  if (t) g_thread_unref(t);
+  else { v->job = NULL; j->v = NULL; j->doc = mcad_open_ex(path, &j->err, NULL); v->doc = j->doc; v->err = j->err; free(j->path); free(j); g_source_remove(v->tick); v->tick = 0; }
 }
 
 static void fit(View *v, int w, int h) {
@@ -74,7 +138,7 @@ static void fit(View *v, int w, int h) {
   v->fitted = 1;
 }
 
-static void redraw(View *v) { gtk_widget_queue_draw(v->area); }
+static void redraw(View *v) { if (v->area) gtk_widget_queue_draw(v->area); }
 
 static gboolean fine_again(gpointer p) {
   View *v = p;
@@ -188,7 +252,18 @@ static gboolean on_expose(GtkWidget *wd, GdkEventExpose *ev, gpointer p) {
   int w = wd->allocation.width, h = wd->allocation.height;
   if (w < 2 || h < 2) return TRUE;
   cairo_t *cr = gdk_cairo_create(wd->window);
-  if (!v->doc) {
+  if (!v->doc && v->job) {
+    cairo_set_source_rgb(cr, 0.95, 0.96, 0.97);
+    cairo_paint(cr);
+    if (v->ticks > 0) {
+      int tw = w - 60 < 520 ? w - 60 : 520, n = v->job->pr.meshes;
+      char msg[128];
+      if (n > 0) snprintf(msg, sizeof msg, mcad_text("Reading the model… %d parts"), n);
+      else snprintf(msg, sizeof msg, "%s", mcad_text("Reading the model…"));
+      text_at(cr, v->name ? v->name : "", 30 + (w - 60 - tw) / 2.0, h / 2.0 - 40, 1, 14, 0.9, tw, 1);
+      text_at(cr, msg, 30 + (w - 60 - tw) / 2.0, h / 2.0 - 12, 0, 13, 0.85, tw, 1);
+    }
+  } else if (!v->doc) {
     cairo_set_source_rgb(cr, 0.95, 0.96, 0.97);
     cairo_paint(cr);
     int tw = w - 60 < 520 ? w - 60 : 520;
@@ -350,7 +425,7 @@ EXPORT int ListLoadNext(void *parent, void *win, char *file, int flags) {
 EXPORT void ListCloseWindow(void *win) { if (win) gtk_widget_destroy(GTK_WIDGET(win)); }
 
 EXPORT void ListGetDetectString(char *s, int max) {
-  snprintf(s, (size_t)max, "EXT=\"MCADPRT\" | EXT=\"MCADASM\" | EXT=\"MCADDRW\"");
+  snprintf(s, (size_t)max, "EXT=\"MCADPRT\" | EXT=\"MCADASM\" | EXT=\"MCADDRW\" | EXT=\"STEP\" | EXT=\"STP\" | EXT=\"IGES\" | EXT=\"IGS\" | EXT=\"BREP\" | EXT=\"BRP\" | EXT=\"STL\"");
 }
 
 EXPORT int ListSendCommand(void *win, int cmd, int param) { (void)win; (void)cmd; (void)param; return LISTPLUGIN_ERROR; }

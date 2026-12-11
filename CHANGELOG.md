@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.930.0] - 2026-12-11
+
+### Added
+
+- The Double Commander viewer (mobiuscad-doublecmd) shows STEP, IGES, BREP and STL files too: F3 draws them shaded with their edges and colours, to turn and zoom like MöbiusCAD parts. The package brings its own model reader (the desktop app's OpenCASCADE reader), so MöbiusCAD need not be installed; a big file reads in the background while the lister says so, and closing it stops the reading. If you added the plugin before, give it the new detect string (see its README) so these files open in it.
+
 ## [1.929.0] - 2026-12-11
 
 ### Fixed
@@ -6566,7 +6572,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.929.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.930.0...HEAD
+[1.930.0]: https://github.com/kothf/step-viewer/compare/v1.929.0...v1.930.0
 [1.929.0]: https://github.com/kothf/step-viewer/compare/v1.928.0...v1.929.0
 [1.928.0]: https://github.com/kothf/step-viewer/compare/v1.927.0...v1.928.0
 [1.927.0]: https://github.com/kothf/step-viewer/compare/v1.926.0...v1.927.0

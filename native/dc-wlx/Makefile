@@ -10,11 +10,11 @@ WLX_PKGS = gtk+-2.0 $(CORE_PKGS)
 all: mobiuscad.wlx mcad-render
 
 mobiuscad.wlx: wlx.c mcadview.c mcadview.h
-	$(CC) $(CFLAGS) -shared -fvisibility=hidden -Wl,-z,defs -o $@ wlx.c mcadview.c $$(pkg-config --cflags --libs $(WLX_PKGS)) -lm
+	$(CC) $(CFLAGS) -shared -fvisibility=hidden -Wl,-z,defs -o $@ wlx.c mcadview.c $$(pkg-config --cflags --libs $(WLX_PKGS)) -lm -ldl
 	strip --strip-unneeded $@
 
 mcad-render: render.c mcadview.c mcadview.h
-	$(CC) $(CFLAGS) -o $@ render.c mcadview.c $$(pkg-config --cflags --libs $(CORE_PKGS)) -lm
+	$(CC) $(CFLAGS) -o $@ render.c mcadview.c $$(pkg-config --cflags --libs $(CORE_PKGS)) -lm -ldl
 
 clean:
 	$(RM) mobiuscad.wlx mcad-render
