@@ -5,7 +5,7 @@
 # mobiuscad-doublecmd) and <out>/mobiuscad-doublecmd-<version>-linux-x64.tar.gz (the plugin and its README).
 # Run `make` first.
 set -eu
-v="$1"; out="$2"
+v="${1#v}"; out="$2"
 here="$(cd "$(dirname "$0")" && pwd)"
 test -s "$here/mobiuscad.wlx"
 mkdir -p "$out"

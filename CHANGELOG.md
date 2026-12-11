@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.928.0] - 2026-12-11
+
+### Fixed
+
+- The Double Commander viewer package (mobiuscad-doublecmd) is built for releases again: 1.927.0's release passed its version with a leading "v", which the package refused, so neither it nor the MöbiusCAD .deb was attached to that release.
+
 ## [1.927.0] - 2026-12-11
 
 ### Added
@@ -6554,7 +6560,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.927.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.928.0...HEAD
+[1.928.0]: https://github.com/kothf/step-viewer/compare/v1.927.0...v1.928.0
 [1.927.0]: https://github.com/kothf/step-viewer/compare/v1.926.0...v1.927.0
 [1.926.0]: https://github.com/kothf/step-viewer/compare/v1.925.0...v1.926.0
 [1.925.0]: https://github.com/kothf/step-viewer/compare/v1.924.0...v1.925.0

@@ -189,7 +189,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          v="${VERSION:-$(node -p "require('./package.json').version")}"
+          v="${VERSION:-$(node -p "require('./package.json').version")}"; v="${v#v}"
           native/dc-wlx/package.sh "$v" out
           sudo apt-get install -y -q ./out/*.deb
           dpkg-deb -f out/*.deb Package Version Depends
