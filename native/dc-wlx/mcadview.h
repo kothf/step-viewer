@@ -11,7 +11,9 @@ enum McadError {
   MCAD_E_FORMAT,    /* not a MöbiusCAD file, or damaged */
   MCAD_E_NOMESH,    /* a part or assembly saved without a display mesh */
   MCAD_E_NOSHEETS,  /* a drawing saved before sheet pictures were kept */
-  MCAD_E_EMPTY      /* nothing to draw */
+  MCAD_E_EMPTY,     /* nothing to draw */
+  MCAD_E_NOREADER,  /* a STEP / IGES / BREP file, and the model reader is not there */
+  MCAD_E_IMPORT     /* the model reader could not read the file */
 };
 
 typedef struct McadDoc McadDoc;
@@ -21,9 +23,15 @@ typedef struct McadDoc McadDoc;
 typedef struct { double yaw, pitch, zoom, px, py; double target[3]; } McadCam;
 
 McadDoc *mcad_open(const char *path, int *err);
+/* While a STEP / IGES / BREP file is read: `meshes` read so far, `pid` of the reader (0 when none);
+ * another thread may set `cancel` and kill `pid` to stop it. */
+typedef struct { volatile int cancel; volatile int pid; volatile int meshes; } McadProgress;
+McadDoc *mcad_open_ex(const char *path, int *err, McadProgress *progress);
+/* 1 when the file's name is a kind the viewer opens through the model reader (slow: worth a thread) */
+int mcad_needs_reader(const char *path);
 void mcad_free(McadDoc *d);
 int mcad_kind(const McadDoc *d);
-/* "part", "assembly" or "drawing" */
+/* "part", "assembly", "drawing", "step", "iges", "brep" or "stl" */
 const char *mcad_kind_name(const McadDoc *d);
 
 /* parts and assemblies */

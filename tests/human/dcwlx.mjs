@@ -1,6 +1,7 @@
 // Double Commander viewer plugin (native/dc-wlx): files saved by the app by hand (a part, an assembly made from it,
 // a drawing of two sheets) are drawn by the plugin's own code (`mcad-render`, built by `make` in native/dc-wlx).
-// DC-1 part picture, DC-2 assembly picture, DC-3 drawing sheets, DC-4 files from older versions say what to do.
+// DC-1 part picture, DC-2 assembly picture, DC-3 drawing sheets, DC-4 files from older versions say what to do,
+// DC-5 STEP through the reader (MCAD_READER = mobiuscad-import, else skipped), DC-6 STL, DC-7 STEP without the reader.
 // Needs the packaged app served on HT_URL and python3 with Pillow (pixel counts).
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -16,7 +17,8 @@ mkdirSync(dir, { recursive: true });
 
 /** Draws `file` to a PNG; returns the tool's output, its exit code and how much of the picture is not background. */
 function render(file, png, ...args) {
-  const r = spawnSync(RENDER, [file, png, "640", "480", ...args], { encoding: "utf8" });
+  const env = typeof args[args.length - 1] === "object" ? args.pop() : process.env;
+  const r = spawnSync(RENDER, [file, png, "640", "480", ...args], { encoding: "utf8", env });
   let ink = 0;
   if (!r.status) ink = Number(execFileSync("python3", ["-c", `
 from PIL import Image
@@ -71,4 +73,14 @@ if (old) {
   r = render(old, join(dir, "old.png"));
   check("DC-4", r.status === 1 && /save it again/.test(r.out), "a file saved before the pictures were kept asks to be saved again", r);
 }
+// DC-5..7: other CAD files
+const step = join(here, "../../src/worker/warmup.step");
+if (process.env.MCAD_READER) {
+  r = render(step, join(dir, "step.png"));
+  check("DC-5", r.status === 0 && /^STEP, \d+ triangles/.test(r.out) && r.ink > 0.05, "a STEP file is read by the bundled reader and drawn shaded", r, join(dir, "step.png"));
+}
+r = render(join(here, "../fixtures/dcwlx/block.stl"), join(dir, "stl.png"));
+check("DC-6", r.status === 0 && /STL, 16 triangles/.test(r.out) && r.ink > 0.05, "an STL file is drawn shaded with its sharp edges", r, join(dir, "stl.png"));
+r = render(step, join(dir, "noreader.png"), { ...process.env, MCAD_READER: "/nonexistent/mobiuscad-import" });
+check("DC-7", r.status === 1 && /need the model reader/.test(r.out), "without the reader a STEP file says what is missing", r);
 await finish(browser, pg);

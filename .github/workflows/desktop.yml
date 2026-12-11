@@ -168,6 +168,7 @@ jobs:
   # The Double Commander viewer plugin (native/dc-wlx) as its own package, apart from the app's .deb:
   # mobiuscad-doublecmd_<v>_amd64.deb (kothf/apt publishes it) and a .tar.gz with the .wlx alone.
   doublecmd:
+    needs: reader
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -185,15 +186,27 @@ jobs:
           $r $d/block.mcadprt /tmp/p.png 400 300 && $r $d/block.mcadasm /tmp/a.png 400 300
           $r $d/block.mcaddrw /tmp/d.png 400 300 --sheet 2
           test -s /tmp/p.png && test -s /tmp/a.png && test -s /tmp/d.png
+          $r $d/block.stl /tmp/s.png 400 300 && test -s /tmp/s.png
+      - uses: actions/download-artifact@v4
+        with:
+          name: reader
+          path: reader/
+      # STEP goes through the reader the package bundles
+      - name: Draw a STEP file
+        run: |
+          chmod +x reader/mobiuscad-import
+          MCAD_READER=reader/mobiuscad-import native/dc-wlx/mcad-render src/worker/warmup.step /tmp/st.png 400 300
+          test -s /tmp/st.png
       - name: Package
         env:
           VERSION: ${{ inputs.version }}
         run: |
           v="${VERSION:-$(node -p "require('./package.json').version")}"; v="${v#v}"
-          native/dc-wlx/package.sh "$v" out
+          native/dc-wlx/package.sh "$v" out reader
           sudo apt-get install -y -q ./out/*.deb
           dpkg-deb -f out/*.deb Package Version Depends
           test -s /usr/lib/doublecmd/plugins/wlx/mobiuscad/mobiuscad.wlx
+          test -x /usr/lib/doublecmd/plugins/wlx/mobiuscad/mobiuscad-import
           tar tzf out/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:

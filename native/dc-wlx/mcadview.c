@@ -15,6 +15,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <locale.h>
+#include <ctype.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <strings.h>
+#include <unistd.h>
+#include <sys/wait.h>
 
 /* ---------------------------------------------------------------- ZIP */
 
@@ -447,7 +455,392 @@ static int open_drawing(McadDoc *d, Zip *z) {
   return d->nsheet ? MCAD_OK : MCAD_E_NOSHEETS;
 }
 
-McadDoc *mcad_open(const char *path, int *err) {
+/* ---------------------------------------------------------------- other model files: STL, STEP, IGES, BREP */
+
+/* Sharp edges of a triangle soup: triangles are joined where their corners lie on the same point
+ * (exactly, as float); an edge is drawn when one triangle or more than two use it, when its two
+ * triangles belong to different groups (B-rep faces), or, with no groups, when they meet at more
+ * than 30°. Seams inside one face have both triangles in the same group and stay out. */
+typedef struct { float p[3]; int id; } PKey;
+static uint64_t phash(const int64_t *u) {
+  uint64_t h = 1469598103934665603ull;
+  for (int k = 0; k < 3; k++) { h ^= (uint64_t)u[k]; h *= 1099511628211ull; h ^= h >> 29; }
+  return h;
+}
+/* weld[i] = the first vertex at the same place as vertex i, places rounded
+   to a millionth of the model's size (exporters leave float noise on seams) */
+static int *weld(const float *pos, int nv) {
+  int *w = malloc(sizeof(int) * (size_t)(nv ? nv : 1));
+  size_t cap = 16; while (cap < (size_t)nv * 2) cap <<= 1;
+  int *tab = malloc(sizeof(int) * cap);
+  int64_t *key = malloc(sizeof(int64_t) * 3 * (size_t)(nv ? nv : 1));
+  if (!w || !tab || !key) { free(w); free(tab); free(key); return NULL; }
+  double lo[3] = { 1e300, 1e300, 1e300 }, hi[3] = { -1e300, -1e300, -1e300 };
+  for (int i = 0; i < nv; i++) for (int k = 0; k < 3; k++) {
+    double v = pos[3 * i + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v;
+  }
+  double diag = 0; for (int k = 0; k < 3; k++) if (hi[k] > lo[k]) diag += (hi[k] - lo[k]) * (hi[k] - lo[k]);
+  double q = sqrt(diag) * 1e-6; if (!(q > 0)) q = 1e-9;
+  for (size_t i = 0; i < cap; i++) tab[i] = -1;
+  for (int i = 0; i < nv; i++) {
+    int64_t *u = key + 3 * i;
+    for (int k = 0; k < 3; k++) u[k] = (int64_t)llround((pos[3 * i + k] - lo[k]) / q);
+    size_t s = (size_t)phash(u) & (cap - 1);
+    for (;;) {
+      int o = tab[s];
+      if (o < 0) { tab[s] = i; w[i] = i; break; }
+      const int64_t *r = key + 3 * o;
+      if (r[0] == u[0] && r[1] == u[1] && r[2] == u[2]) { w[i] = o; break; }
+      s = (s + 1) & (cap - 1);
+    }
+  }
+  free(tab); free(key);
+  return w;
+}
+
+typedef struct { uint32_t a, b, t; } Edge;
+static int edge_cmp(const void *x, const void *y) {
+  const Edge *p = x, *q = y;
+  if (p->a != q->a) return p->a < q->a ? -1 : 1;
+  if (p->b != q->b) return p->b < q->b ? -1 : 1;
+  return p->t < q->t ? -1 : p->t > q->t;
+}
+
+static void tri_normal(const float *pos, const uint32_t *t, double *n) {
+  const float *a = pos + 3 * t[0], *b = pos + 3 * t[1], *c = pos + 3 * t[2];
+  double u[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, v[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+  n[0] = u[1] * v[2] - u[2] * v[1]; n[1] = u[2] * v[0] - u[0] * v[2]; n[2] = u[0] * v[1] - u[1] * v[0];
+}
+static double unit_dot(const double *a, const double *b) {
+  double la = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), lb = sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+  return la > 0 && lb > 0 ? (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb) : 1;
+}
+
+#define SHARP_COS 0.866 /* 30° */
+
+/* Fills m->seg from m->pos/m->idx; `group` = the B-rep face of each triangle, or NULL. */
+static void sharp_edges(Mesh *m, const int *group) {
+  m->nseg = 0;
+  m->seg = malloc(sizeof(float) * 3);
+  int *w = weld(m->pos, m->nv);
+  Edge *e = malloc(sizeof(Edge) * 3 * (size_t)(m->nt ? m->nt : 1));
+  if (!w || !e) { free(w); free(e); return; }
+  size_t ne = 0;
+  for (int t = 0; t < m->nt; t++) for (int k = 0; k < 3; k++) {
+    uint32_t a = (uint32_t)w[m->idx[3 * t + k]], b = (uint32_t)w[m->idx[3 * t + (k + 1) % 3]];
+    if (a == b) continue;
+    e[ne].a = a < b ? a : b; e[ne].b = a < b ? b : a; e[ne].t = (uint32_t)t; ne++;
+  }
+  qsort(e, ne, sizeof(Edge), edge_cmp);
+  size_t cap = 0, n = 0;
+  float *seg = NULL;
+  for (size_t i = 0; i < ne;) {
+    size_t j = i + 1;
+    while (j < ne && e[j].a == e[i].a && e[j].b == e[i].b) j++;
+    int draw = j - i != 2;
+    if (!draw) {
+      if (group) draw = group[e[i].t] != group[e[i + 1].t];
+      else {
+        double na[3], nb[3];
+        tri_normal(m->pos, m->idx + 3 * e[i].t, na);
+        tri_normal(m->pos, m->idx + 3 * e[i + 1].t, nb);
+        draw = unit_dot(na, nb) < SHARP_COS;
+      }
+    }
+    if (draw) {
+      if (n + 2 > cap) { cap = cap ? cap * 2 : 1024; seg = realloc(seg, sizeof(float) * 3 * cap); }
+      memcpy(seg + 3 * n, m->pos + 3 * e[i].a, sizeof(float) * 3);
+      memcpy(seg + 3 * (n + 1), m->pos + 3 * e[i].b, sizeof(float) * 3);
+      n += 2;
+    }
+    i = j;
+  }
+  free(w); free(e);
+  if (seg) { free(m->seg); m->seg = seg; m->nseg = (int)n; }
+}
+
+/* STL, ASCII or binary. Each triangle keeps its own three corners; a corner's normal averages the
+ * triangles at that point that turn less than 30° from it, so curved faces look smooth and edges stay sharp. */
+static Mesh *read_stl(const char *path, int *err) {
+  FILE *f = fopen(path, "rb");
+  if (!f) { *err = MCAD_E_READ; return NULL; }
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  unsigned char head[84];
+  size_t got = size >= 84 ? fread(head, 1, 84, f) : 0;
+  float *p = NULL; long nt = 0;
+  if (got == 84 && 84 + 50 * (long)rd32(head + 80) == size) {
+    nt = (long)rd32(head + 80);
+    p = malloc(sizeof(float) * 9 * (size_t)(nt ? nt : 1));
+    unsigned char rec[50];
+    for (long t = 0; t < nt && p; t++) {
+      if (fread(rec, 1, 50, f) != 50) { free(p); p = NULL; break; }
+      for (int k = 0; k < 9; k++) { uint32_t u = rd32(rec + 12 + 4 * k); memcpy(p + 9 * t + k, &u, 4); }
+    }
+  } else {
+    fseek(f, 0, SEEK_SET);
+    char line[512], word[32];
+    long cap = 0; int c = 0; float v[9];
+    int ascii = 0;
+    while (fgets(line, sizeof line, f)) {
+      const char *s = line; while (*s == ' ' || *s == '\t') s++;
+      if (!ascii) { if (strncmp(s, "solid", 5)) break; ascii = 1; continue; }
+      float x, y, z;
+      if (sscanf(s, "%31s %f %f %f", word, &x, &y, &z) == 4 && !strcmp(word, "vertex")) {
+        if (c < 3) { v[3 * c] = x; v[3 * c + 1] = y; v[3 * c + 2] = z; }
+        c++;
+      } else if (!strncmp(s, "endfacet", 8)) {
+        if (c == 3) {
+          if (nt == cap) { cap = cap ? cap * 2 : 4096; p = realloc(p, sizeof(float) * 9 * (size_t)cap); }
+          memcpy(p + 9 * nt, v, sizeof v); nt++;
+        }
+        c = 0;
+      } else if (!strncmp(s, "facet", 5)) c = 0;
+    }
+    if (!ascii) { free(p); p = NULL; }
+  }
+  fclose(f);
+  if (!p) { *err = MCAD_E_FORMAT; return NULL; }
+  /* drop triangles with numbers that are not finite */
+  long k = 0;
+  for (long t = 0; t < nt; t++) {
+    int ok = 1;
+    for (int j = 0; j < 9; j++) if (!isfinite(p[9 * t + j])) ok = 0;
+    if (ok) { if (k != t) memmove(p + 9 * k, p + 9 * t, sizeof(float) * 9); k++; }
+  }
+  nt = k;
+  if (nt > 20000000) { free(p); *err = MCAD_E_READ; return NULL; }
+  Mesh *m = calloc(1, sizeof *m);
+  m->color[0] = m->color[1] = m->color[2] = 0.75f;
+  m->nv = (int)(3 * nt); m->nt = (int)nt;
+  m->pos = p;
+  m->idx = malloc(sizeof(uint32_t) * 3 * (size_t)(nt ? nt : 1));
+  for (long i = 0; i < 3 * nt; i++) m->idx[i] = (uint32_t)i;
+  m->nrm = calloc((size_t)(m->nv ? m->nv : 1) * 3, sizeof(float));
+  int *w = weld(m->pos, m->nv);
+  if (w) {
+    /* triangles at each welded point */
+    int *cnt = calloc((size_t)m->nv + 1, sizeof(int)), *at = malloc(sizeof(int) * (size_t)(m->nv ? m->nv : 1));
+    double *fn = malloc(sizeof(double) * 3 * (size_t)(nt ? nt : 1));
+    for (long t = 0; t < nt; t++) tri_normal(m->pos, m->idx + 3 * t, fn + 3 * t);
+    for (int i = 0; i < m->nv; i++) cnt[w[i] + 1]++;
+    for (int i = 0; i < m->nv; i++) cnt[i + 1] += cnt[i];
+    int *fill = malloc(sizeof(int) * ((size_t)m->nv + 1));
+    memcpy(fill, cnt, sizeof(int) * ((size_t)m->nv + 1));
+    for (int i = 0; i < m->nv; i++) at[fill[w[i]]++] = i / 3;
+    for (int i = 0; i < m->nv; i++) {
+      const double *own = fn + 3 * (i / 3);
+      double s[3] = { 0, 0, 0 };
+      for (int q = cnt[w[i]]; q < cnt[w[i] + 1]; q++) {
+        const double *o = fn + 3 * at[q];
+        if (at[q] == i / 3 || unit_dot(own, o) >= SHARP_COS) { s[0] += o[0]; s[1] += o[1]; s[2] += o[2]; }
+      }
+      double l = sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+      if (l > 0) for (int j = 0; j < 3; j++) m->nrm[3 * i + j] = (float)(s[j] / l);
+    }
+    free(cnt); free(at); free(fn); free(fill); free(w);
+  }
+  sharp_edges(m, NULL);
+  *err = nt ? MCAD_OK : MCAD_E_EMPTY;
+  return m;
+}
+
+/* The STEP / IGES / BREP reader of the desktop app (`mobiuscad-import`, OpenCASCADE), shipped
+ * beside the plugin. MCAD_READER names another one. */
+static char *reader_path(void) {
+  const char *env = getenv("MCAD_READER");
+  if (env && *env) return access(env, X_OK) ? NULL : strdup(env);
+  Dl_info info;
+  if (dladdr((void *)reader_path, &info) && info.dli_fname) {
+    char *self = realpath(info.dli_fname, NULL);
+    if (self) {
+      char *slash = strrchr(self, '/');
+      if (slash) {
+        *slash = 0;
+        size_t n = strlen(self) + 32;
+        char *p = malloc(n);
+        snprintf(p, n, "%s/mobiuscad-import", self);
+        free(self);
+        if (!access(p, X_OK)) return p;
+        free(p);
+      } else free(self);
+    }
+  }
+  const char *sys = "/usr/lib/mobiuscad/mobiuscad-import";
+  return access(sys, X_OK) ? NULL : strdup(sys);
+}
+
+static int ends_with(const char *s, const char *ext) {
+  size_t a = strlen(s), b = strlen(ext);
+  return a >= b && !strcasecmp(s + a - b, ext);
+}
+
+static void remove_dir(const char *dir) {
+  const char *files[] = { "o", "o.data", "o.exact", "o.exact.tmp" };
+  char p[4200];
+  for (int i = 0; i < 4; i++) { snprintf(p, sizeof p, "%s/%s", dir, files[i]); unlink(p); }
+  rmdir(dir);
+}
+
+static unsigned char *read_all(const char *path, size_t *len) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  fseek(f, 0, SEEK_END);
+  long n = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  unsigned char *b = n >= 0 ? malloc((size_t)n + 1) : NULL;
+  if (b && fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); b = NULL; }
+  fclose(f);
+  if (b) { b[n] = 0; *len = (size_t)n; }
+  return b;
+}
+
+static float byte_col(double v) { return (float)(v < 0 ? 0 : v > 1 ? 1 : v); }
+/* pure black in a CAD file nearly always means "no colour": draw it grey */
+static void lift(float *c) { if (c[0] < 0.06f && c[1] < 0.06f && c[2] < 0.06f) c[0] = c[1] = c[2] = 0.75f; }
+
+static int open_cad(McadDoc *d, const char *path, const char *kind, McadProgress *pr) {
+  char *reader = reader_path();
+  if (!reader) return MCAD_E_NOREADER;
+  const char *tmp = getenv("TMPDIR");
+  char dir[4096];
+  snprintf(dir, sizeof dir, "%s/mcad-view-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+  if (!mkdtemp(dir)) { free(reader); return MCAD_E_READ; }
+  char out[4200];
+  snprintf(out, sizeof out, "%s/o", dir);
+  int pipefd[2];
+  if (pipe(pipefd)) { free(reader); rmdir(dir); return MCAD_E_READ; }
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_adddup2(&fa, pipefd[1], 1);
+  posix_spawn_file_actions_addclose(&fa, pipefd[0]);
+  posix_spawn_file_actions_addclose(&fa, pipefd[1]);
+  posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+  char *argv[] = { reader, (char *)kind, (char *)path, out, "0.002", "0.5", NULL };
+  pid_t pid;
+  extern char **environ;
+  int sp = posix_spawn(&pid, reader, &fa, NULL, argv, environ);
+  posix_spawn_file_actions_destroy(&fa);
+  close(pipefd[1]);
+  free(reader);
+  if (sp) { close(pipefd[0]); remove_dir(dir); return MCAD_E_NOREADER; }
+  if (pr) pr->pid = pid;
+  FILE *f = fdopen(pipefd[0], "r");
+  char line[256];
+  int ready = 0;
+  while (f && fgets(line, sizeof line, f)) {
+    if (!strncmp(line, "mesh ", 5) && pr) pr->meshes = atoi(line + 5);
+    if (!strncmp(line, "meshes", 6) || !strncmp(line, "done", 4)) { ready = 1; break; }
+    if (pr && pr->cancel) break;
+  }
+  /* the exact values that follow are not needed here */
+  kill(pid, SIGKILL);
+  if (pr) pr->pid = 0;
+  if (f) fclose(f); else close(pipefd[0]);
+  waitpid(pid, NULL, 0);
+  int e = MCAD_E_IMPORT;
+  if (pr && pr->cancel) e = MCAD_E_READ;
+  size_t hn = 0, dn = 0;
+  unsigned char *hb = ready ? read_all(out, &hn) : NULL;
+  char dpath[4300];
+  snprintf(dpath, sizeof dpath, "%s.data", out);
+  unsigned char *db = hb ? read_all(dpath, &dn) : NULL;
+  remove_dir(dir);
+  J *h = NULL;
+  if (hb && db && hn >= 12 && !memcmp(hb, "MCIM", 4) && 12 + (size_t)rd32(hb + 8) <= hn) h = jparse((const char *)hb + 12, rd32(hb + 8));
+  J *ms = jget(h, "meshes");
+  if (ms && ms->t == J_ARR) {
+    e = MCAD_E_EMPTY;
+    for (int i = 0; i < ms->len; i++) {
+      J *mj = ms->a[i];
+      long nv = (long)jnum(jget(mj, "nv"), -1), nt = (long)jnum(jget(mj, "nt"), -1);
+      double at = jnum(jget(mj, "at"), -1);
+      J *hasn = jget(mj, "normals");
+      int normals = hasn && hasn->t == J_BOOL && hasn->n;
+      if (nv <= 0 || nt <= 0 || at < 0) continue;
+      size_t pb = (size_t)nv * 24, nb = normals ? pb : 0, ib = (size_t)nt * 12;
+      size_t o = (size_t)at, pad = (pb + 7) & ~(size_t)7, npad = (nb + 7) & ~(size_t)7;
+      if (o + pad + npad + ib > dn) continue;
+      Mesh *m = calloc(1, sizeof *m);
+      m->nv = (int)nv; m->nt = (int)nt;
+      m->color[0] = m->color[1] = m->color[2] = 0.75f;
+      float mc[3];
+      if (color_of(jget(mj, "color"), mc)) { lift(mc); memcpy(m->color, mc, sizeof mc); }
+      m->pos = malloc(sizeof(float) * 3 * (size_t)nv);
+      m->nrm = calloc((size_t)nv * 3, sizeof(float));
+      m->idx = malloc(sizeof(uint32_t) * 3 * (size_t)nt);
+      for (long k = 0; k < nv * 3; k++) { double v; memcpy(&v, db + o + 8 * k, 8); m->pos[k] = (float)v; }
+      if (normals) for (long k = 0; k < nv * 3; k++) { double v; memcpy(&v, db + o + pad + 8 * k, 8); m->nrm[k] = (float)v; }
+      for (long k = 0; k < nt * 3; k++) { uint32_t v = rd32(db + o + pad + npad + 4 * k); m->idx[k] = v < (uint32_t)nv ? v : 0; }
+      if (!normals) {
+        for (long t = 0; t < nt; t++) {
+          double n[3]; tri_normal(m->pos, m->idx + 3 * t, n);
+          for (int c = 0; c < 3; c++) for (int k = 0; k < 3; k++) m->nrm[3 * m->idx[3 * t + c] + k] += (float)n[k];
+        }
+        for (long v = 0; v < nv; v++) {
+          float *q = m->nrm + 3 * v, l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+          if (l > 0) { q[0] /= l; q[1] /= l; q[2] /= l; }
+        }
+      }
+      /* B-rep faces: a group per face, and their own colours */
+      int *group = malloc(sizeof(int) * (size_t)nt);
+      for (long t = 0; t < nt; t++) group[t] = -1;
+      J *bf = jget(mj, "brep_faces");
+      int coloured = 0;
+      if (bf && bf->t == J_ARR) for (int q = 0; q < bf->len; q++) {
+        long a = (long)jnum(jget(bf->a[q], "first"), 0), b = (long)jnum(jget(bf->a[q], "last"), -1);
+        float fc[3];
+        int hc = color_of(jget(bf->a[q], "color"), fc);
+        if (hc) lift(fc);
+        if (hc && !m->col) { m->col = malloc((size_t)nv * 3); for (long v = 0; v < 3 * nv; v++) m->col[v] = (unsigned char)(m->color[v % 3] * 255 + 0.5f); }
+        for (long t = a < 0 ? 0 : a; t <= b && t < nt; t++) {
+          group[t] = q;
+          if (hc) for (int c = 0; c < 3; c++) for (int k = 0; k < 3; k++) m->col[3 * m->idx[3 * t + c] + k] = (unsigned char)(byte_col(fc[k]) * 255 + 0.5f);
+        }
+        coloured |= hc;
+      }
+      (void)coloured;
+      sharp_edges(m, group);
+      free(group);
+      d->meshes = realloc(d->meshes, sizeof(Mesh *) * (size_t)(d->nmesh + 1));
+      d->meshes[d->nmesh++] = m;
+      add_inst(d, m, IDENT, NULL);
+      e = MCAD_OK;
+    }
+  }
+  jfree(h); free(hb); free(db);
+  return e;
+}
+
+/* The kind of a file by its name: "step", "iges", "brep", "stl", or NULL = a MöbiusCAD file. */
+static const char *other_kind(const char *path) {
+  if (ends_with(path, ".step") || ends_with(path, ".stp")) return "step";
+  if (ends_with(path, ".iges") || ends_with(path, ".igs")) return "iges";
+  if (ends_with(path, ".brep") || ends_with(path, ".brp")) return "brep";
+  if (ends_with(path, ".stl")) return "stl";
+  return NULL;
+}
+
+static McadDoc *open_other(const char *path, const char *kind, int *err, McadProgress *pr) {
+  McadDoc *d = calloc(1, sizeof *d);
+  d->kind = MCAD_MESH;
+  snprintf(d->kname, sizeof d->kname, "%s", kind);
+  for (char *c = d->kname; *c; c++) *c = (char)toupper((unsigned char)*c);
+  int e;
+  if (!strcmp(kind, "stl")) {
+    Mesh *m = read_stl(path, &e);
+    if (m) { d->meshes = malloc(sizeof(Mesh *)); d->meshes[0] = m; d->nmesh = 1; add_inst(d, m, IDENT, NULL); }
+  } else e = open_cad(d, path, kind, pr);
+  if (!e) bounds(d);
+  if (e) { mcad_free(d); if (err) *err = e; return NULL; }
+  if (err) *err = MCAD_OK;
+  return d;
+}
+
+McadDoc *mcad_open_ex(const char *path, int *err, McadProgress *pr) {
+  const char *other = other_kind(path);
+  if (other) return open_other(path, other, err, pr);
   Zip z;
   int e = zip_open(&z, path);
   if (e) { zip_close(&z); if (err) *err = e; return NULL; }
@@ -482,6 +875,10 @@ McadDoc *mcad_open(const char *path, int *err) {
   if (err) *err = MCAD_OK;
   return d;
 }
+
+McadDoc *mcad_open(const char *path, int *err) { return mcad_open_ex(path, err, NULL); }
+
+int mcad_needs_reader(const char *path) { const char *k = other_kind(path); return k && strcmp(k, "stl"); }
 
 int mcad_kind(const McadDoc *d) { return d->kind; }
 const char *mcad_kind_name(const McadDoc *d) { return d->kname; }
@@ -685,6 +1082,10 @@ static const char *TEXTS[][2] = {
   { "part", "деталь" },
   { "assembly", "сборка" },
   { "drawing", "чертёж" },
+  { "STEP, IGES and BREP files need the model reader that comes with this plugin (mobiuscad-import). Install the plugin package again.", "Для файлов STEP, IGES и BREP нужна программа чтения моделей из пакета плагина (mobiuscad-import). Установите пакет плагина снова." },
+  { "The model in this file could not be read.", "Не удалось прочитать модель из этого файла." },
+  { "Reading the model…", "Чтение модели…" },
+  { "Reading the model… %d parts", "Чтение модели… частей: %d" },
 };
 
 const char *mcad_text(const char *en) {
@@ -700,6 +1101,8 @@ const char *mcad_error_text(int err) {
     case MCAD_E_NOMESH: return mcad_text(TEXTS[2][0]);
     case MCAD_E_NOSHEETS: return mcad_text(TEXTS[3][0]);
     case MCAD_E_EMPTY: return mcad_text(TEXTS[4][0]);
+    case MCAD_E_NOREADER: return mcad_text(TEXTS[13][0]);
+    case MCAD_E_IMPORT: return mcad_text(TEXTS[14][0]);
     default: return "";
   }
 }
