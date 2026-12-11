@@ -3,7 +3,7 @@
 // such a check in a deeper runner (core*.mjs, extrude.mjs, surface.mjs, sheetmetal*.mjs, weldments*.mjs, …) are
 // listed there and not repeated here. ONLY = scenario ids (P-scale,P-dome, or a prefix such as P-body).
 import { open, snap, check, finish, idle, cmd, makeBlock } from "./lib.mjs";
-import { part, near, rel, num, pick, tick, focusBox, ok, at, fit, view, treeRow, scenarios, curves, holeCut, sketchOn, exitSketch, circle, rect, line, point, newPart } from "./funclib.mjs";
+import { part, near, rel, num, pick, tick, focusBox, ok, at, fit, view, treeRow, scenarios, shot, curves, holeCut, sketchOn, exitSketch, circle, rect, line, point, newPart } from "./funclib.mjs";
 
 const { browser, pg } = await open("funcpart");
 const V0 = 120000;
@@ -134,6 +134,7 @@ await scenarios(pg, [
     await at(pg, TOP);
     await num(pg, "distance", 5);
     await ok(pg);
+    if (process.env.SHOTS) { await view(pg, "front"); await shot(pg, "front"); await view(pg, "iso"); }
     const s = await part(pg);
     const add = s.v - V0;
     check("P-dome", add > 0.3 * 30000 && add < 0.75 * 30000 && near(s.box?.[1]?.[2], 25, 0.2) && !s.bad.length, "Dome 5 mm on the top face adds a cap 5 mm high", { added: add, box: s.box, bad: s.bad });

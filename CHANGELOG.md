@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.926.0] - 2026-12-11
+
+### Changed
+
+- Check and Heal on a body that needs nothing reports it as a note, not a warning: it no longer counts in What's wrong or marks the tree.
+- Delete/Keep Body shows the bodies as they were before it, with the bodies to be deleted in red, while its panel is open. The panel says "Picked" and "Clear" instead of repeating "bodies" on every line.
+- Value labels on the model move apart when they would overlap.
+
+### Fixed
+
+- The Properties pane said the part was empty while a feature was being edited before any body existed; it now says there are no bodies before that feature, or no solid bodies yet.
+
 ## [1.925.0] - 2026-12-10
 
 ### Added
@@ -6532,7 +6544,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.925.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.926.0...HEAD
+[1.926.0]: https://github.com/kothf/step-viewer/compare/v1.925.0...v1.926.0
 [1.925.0]: https://github.com/kothf/step-viewer/compare/v1.924.0...v1.925.0
 [1.924.0]: https://github.com/kothf/step-viewer/compare/v1.923.0...v1.924.0
 [1.923.0]: https://github.com/kothf/step-viewer/compare/v1.922.0...v1.923.0

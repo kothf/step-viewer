@@ -2045,7 +2045,9 @@ function renderProps() {
     const part = $("#app").classList.contains("model");
     // Editing an early sketch rolls the bodies back: the part is not empty then (exam #93).
     const feats = part && (modeller.store?.doc.features.length ?? 0) > 0;
-    el.innerHTML = `<p class="muted">${t(feats ? "No bodies before the feature being edited." : part ? "This part is empty. Start a sketch on a plane to begin." : "Open a model to begin.")}</p>`;
+    // Only sketches, curves or planes so far is not "editing": say there is no body yet.
+    const editing = feats && modeller.editing;
+    el.innerHTML = `<p class="muted">${t(editing ? "No bodies before the feature being edited." : feats ? "No solid bodies yet." : part ? "This part is empty. Start a sketch on a plane to begin." : "Open a model to begin.")}</p>`;
     return;
   }
   const e = state.selection;

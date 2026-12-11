@@ -299,7 +299,7 @@ function sketchPrefs(ed: SketchEditor, p: Prefs) {
 
 /** Kernel messages are fixed English sentences; a lost reference names internal ids, so it gets a plain one. */
 function statusText(s: FeatureStatus) {
-  if (s.code === "warning" && s.warning) {
+  if ((s.code === "warning" || s.code === "note") && s.warning) {
     const m = s.warning.match(/^(\d+) of (\d+) edges/);
     if (m) return t("{n} of {m} edges could not be rounded and were skipped.", { n: m[1], m: m[2] });
     const h = s.warning.match(/^Check and heal: (\d+) free edges before, (\d+) after; (valid|not valid) before, (valid|not valid) after; (\d+) solid bodies\.$/);
@@ -771,6 +771,8 @@ export class ModelController {
     this.renderStatus();
   }
   get editingSketch() { return this.mode.kind === "sketch"; }
+  /** A sketch, feature or plane pick is open (the bodies shown are rolled back to it). */
+  get editing() { return this.mode.kind !== "none"; }
   private get doc() { return this.store!.doc; }
   /** The open part and its file name (null when no part is open). */
   openPart() { return this.store ? { doc: this.store.doc, fileName: this.fileName } : null; }
@@ -1047,7 +1049,8 @@ export class ModelController {
       const f = structuredClone(m.draft);
       if (m.isNew) d.features.splice(m.index, 0, f); else d.features[m.index] = f;
       // Fillet and chamfer pick edges on the body before them; extrude, revolve and planes preview live.
-      d.rollback = f.type === "fillet" || f.type === "chamfer" || f.type === "smconvert" || f.type === "sminsert" ? m.index : m.index + 1;
+      // Delete body shows the bodies before it, the doomed ones tinted (drawDelBodies), so a pick can be clicked again.
+      d.rollback = f.type === "fillet" || f.type === "chamfer" || f.type === "smconvert" || f.type === "sminsert" || f.type === "delbody" ? m.index : m.index + 1;
     } else if (m.kind === "props") d.color = m.draft.color;
     return d;
   }
@@ -5575,6 +5578,7 @@ export class ModelController {
     this.drawArrow();
     this.drawFeatureFaces();
     this.drawBoxPicks();
+    this.drawDelBodies();
     this.drawMulti();
     this.drawValueCallouts();
     this.host.viewer.invalidate();
@@ -5724,6 +5728,28 @@ export class ModelController {
       const el = pm.querySelector<HTMLElement>(g.sel ?? `.pm-box[data-focus="${g.focus}"]`);
       if (el) { el.style.setProperty("--box-c", `#${BOX_COLORS[k % BOX_COLORS.length].toString(16).padStart(6, "0")}`); el.dataset.boxc = String(k); }
     });
+  }
+
+  /** Body-Delete/Keep: the bodies that go are tinted red over the body before the feature. */
+  private drawDelBodies() {
+    const m = this.mode;
+    if (m.kind !== "feature" || m.draft.type !== "delbody" || !m.draft.bodies.length) return;
+    const f = m.draft, names = this.last?.faceNames ?? [], bodies = this.last?.bodies ?? [];
+    const picked = new Set<string>();
+    for (const r of f.bodies) {
+      const i = names.indexOf(r.name);
+      let at = 0;
+      for (const b of bodies) { const n = b.faces ?? 0; if (i >= at && i < at + n) { picked.add(b.key); break; } at += n; }
+    }
+    for (const b of bodies) {
+      if (picked.has(b.key) === !!f.keep) continue;
+      const mesh = this.featureFaceMesh(`body:${b.key}`, 0xe03131, 0.45);
+      if (!mesh) continue;
+      mesh.renderOrder = 2310;
+      mesh.raycast = () => {};
+      mesh.userData.delBody = b.key;
+      this.decor.add(mesh);
+    }
   }
 
   private drawBoxPicks() {
@@ -7040,7 +7066,19 @@ export class ModelController {
     $("#mc-layer").querySelectorAll<HTMLElement>(".mc-callout").forEach(el => {
       const s = new THREE.Vector3(...(JSON.parse(el.dataset.at!) as V3)).project(v.camera);
       el.style.left = `${((s.x + 1) / 2) * v.size.x}px`;
-      el.style.top = `${((1 - s.y) / 2) * v.size.y - 24 + 28 * Number(el.dataset.row ?? 0)}px`;
+      el.style.top = `${((1 - s.y) / 2) * v.size.y - 24 + 32 * Number(el.dataset.row ?? 0)}px`;
+    });
+    // Two callouts on one spot (a value and its neighbour's, a box tag on a value) move apart: the later one goes down.
+    const taken: DOMRect[] = [];
+    $("#mc-layer").querySelectorAll<HTMLElement>(".mc-callout, .mc-fdim").forEach(el => {
+      if (el.hidden || el.offsetParent === null) return;
+      for (let k = 0; k < 8; k++) {
+        const r = el.getBoundingClientRect();
+        const hit = taken.find(o => r.left < o.right + 2 && r.right > o.left - 2 && r.top < o.bottom + 3 && r.bottom > o.top - 3);
+        if (!hit) break;
+        el.style.top = `${parseFloat(el.style.top || "0") + (hit.bottom + 4 - r.top)}px`;
+      }
+      taken.push(el.getBoundingClientRect());
     });
   }
 
@@ -7055,6 +7093,7 @@ export class ModelController {
         : m.kind === "feature" && (m.draft.type === "fillet" || m.draft.type === "chamfer") ? t("Click edges, or a face for all its edges; click again to remove.")
         : m.kind === "feature" && m.draft.type === "shell" ? t(m.focus === "mthick" ? "Click walls that need their own thickness; click again to remove." : "Click the faces to leave open; click again to remove.")
         : m.kind === "feature" && m.draft.type === "sketch3d" ? $("#mc-status").textContent
+        : m.kind === "feature" && m.draft.type === "delbody" ? t("Red bodies are deleted. Click a face to pick or drop one.")
         : m.kind === "feature" ? t("Set the values in the panel; the view shows the result.") : "";
     }
   }
@@ -9116,14 +9155,14 @@ export class ModelController {
       title = t("Imported body");
       body = group(t("File"), `<p class="pm-count" translate="no">${esc(f.file)}</p>`)
         + group(t("Check and heal"), chk("heal", f.heal, t("Check and heal (sew gaps into solids)")) + (f.heal ? numField("tol", t("Tolerance"), f.tol ?? { v: 0.1 }, "length") : "")
-          + (st?.code === "warning" && st.warning ? `<p class="pm-help" role="status" data-heal>${esc(statusText(st))}</p>` : "")
+          + ((st?.code === "warning" || st?.code === "note") && st.warning ? `<p class="pm-help" role="status" data-heal>${esc(statusText(st))}</p>` : "")
           + `<p class="pm-help muted">${esc(t("Healing sews faces whose edges are closer than the tolerance and closes the result into solids."))}</p>`);
     }
     if (f.type === "heal") {
       const st = this.last?.statuses.find(x => x.id === f.id);
       title = t("Check-Heal");
       body = group(t("Check and heal"), numField("tol", t("Tolerance"), f.tol, "length") + chk("unify", f.unify, t("Merge faces that lie on one surface"))
-          + (st?.code === "warning" && st.warning ? `<p class="pm-help" role="status" data-heal>${esc(statusText(st))}</p>` : "")
+          + ((st?.code === "warning" || st?.code === "note") && st.warning ? `<p class="pm-help" role="status" data-heal>${esc(statusText(st))}</p>` : "")
           + `<p class="pm-help muted">${esc(t("Every body is checked: faces whose edges are closer than the tolerance are sewn, faulty faces fixed and closed shells made solid. The report compares before and after."))}</p>`);
     }
     if (f.type === "plane") {
@@ -11384,7 +11423,9 @@ export class ModelController {
     }
     if (f.type === "delbody") {
       return { title: t("Body-Delete/Keep"), body: group(t("Type"), chk("keep", f.keep, t("Keep these bodies (delete the rest)")))
-        + group(t("Bodies"), box("bodies", t("Bodies"), n(f.bodies.length)) + clear) + help + status };
+        + group(t("Bodies"), box("bodies", t("Picked"), t("{n} picked", { n: f.bodies.length }))
+          + (f.bodies.length ? `<button class="btn small" data-k="clearFaces">${esc(t("Clear"))}</button>` : ""))
+        + `<p class="pm-help muted">${esc(t("Click a face to pick its solid; click again to drop it."))}</p>` + status };
     }
     if (f.type === "scale") {
       const o = (v: string, l: string) => `<option value="${v}"${f.about === v ? " selected" : ""}>${esc(l)}</option>`;

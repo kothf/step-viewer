@@ -952,7 +952,7 @@ test("imported body with a gap: check and heal reports it and closes it (FR-FT-1
   // Healed: the report names the gap, then one closed valid solid of ~1000 mm³.
   const r = m.evaluate(doc([imp(true)]));
   const st = r.statuses.find(s => s.id === "i")!;
-  assert.equal(st.code, "warning");
+  assert.equal(st.code, "note");
   const mm = st.warning!.match(/^Check and heal: (\d+) free edges before, (\d+) after; (valid|not valid) before, (valid|not valid) after; (\d+) solid bodies\.$/);
   assert.ok(mm, st.warning);
   assert.ok(+mm![1] > 0 && +mm![2] === 0 && mm![4] === "valid" && mm![5] === "1", st.warning);
