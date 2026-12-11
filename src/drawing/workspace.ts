@@ -20,8 +20,8 @@ import { NO_FAST_LINES } from "../kernel/drawing";
 import type { ModelSnap } from "./drawing.worker";
 import { BREAK_GAP, composeSheet, fromSheet, HATCH_PATTERNS, hatchOf, inPoly, nextLetter, polyBox, placement, toSheet, viewBody, viewPrims, viewRect, type Placement } from "./compose";
 import { DrawingStore, newSheet, uid } from "./doc";
-import { DRAWING_EXT, packDrawing, savedViewsText, unpackDrawing, type SavedViews } from "./file";
-import { printHtml, sheetDxf, sheetDxf2000, sheetPng, sheetSvg, sheetsPdf, svgBody, FONT } from "./output";
+import { DRAWING_EXT, packDrawing, savedViewsText, unpackDrawing, type SavedViews, type SheetPicture } from "./file";
+import { drawnSymbols, printHtml, sheetDxf, sheetDxf2000, sheetPng, sheetSvg, sheetsPdf, svgBody, FONT } from "./output";
 import type { Prim } from "./prims";
 import { editTitleBlock } from "./tbEditor";
 import { editGtol, editHole, editWeld, gtolPicture, surfIcon, weldIcon } from "./annotDlg";
@@ -169,6 +169,8 @@ const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;
 const SVGNS = "http://www.w3.org/2000/svg";
 /** Quick view previews (FR-DRW-016): for models with this many edges, or once an exact view took this long (ms). */
 const PREVIEW_EDGES = 80, PREVIEW_MS = 400;
+/** How long a save waits for views on other sheets to be projected before it draws the sheet pictures without them. */
+const PICTURE_WAIT_MS = 4000;
 const SIZE_LIST = Object.keys(SIZES) as Exclude<SheetSize, "custom">[];
 const I = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 /** Annotation tool icons (16 × 16, stroke = currentColor), one per tool in `ANNOT_GROUPS`. */
@@ -550,7 +552,7 @@ export class DrawingWorkspace {
     const store = tab?.store ?? this.store;
     if (!store) return null;
     const name = (tab ? tab.fileName : this.fileName) || `${store.doc.name}${DRAWING_EXT}`;
-    return { name, data: await packDrawing(store.doc, `MöbiusCAD ${this.host.appVersion}`, tab ? tab.model : this.model, tab ? null : savedViewsText(store.doc, this.lastShown)) };
+    return { name, data: await packDrawing(store.doc, `MöbiusCAD ${this.host.appVersion}`, tab ? tab.model : this.model, tab ? null : savedViewsText(store.doc, this.lastShown), tab ? null : this.sheetPictures()) };
   }
 
   /** The export menu in the drawing's bar (File ▸ Export). */
@@ -4215,7 +4217,9 @@ export class DrawingWorkspace {
   /** Saves the drawing; `as` = a copy outside the vault. */
   async save(as = false) {
     if (!this.store) return;
-    const bytes = await packDrawing(this.doc, `MöbiusCAD ${this.host.appVersion}`, this.model, savedViewsText(this.doc, this.lastShown));
+    // views on other sheets may not be projected yet: give them a moment, so the sheet pictures hold them
+    await Promise.race([this.allProjected(this.doc.sheets).catch(() => null), new Promise(r => setTimeout(r, PICTURE_WAIT_MS))]);
+    const bytes = await packDrawing(this.doc, `MöbiusCAD ${this.host.appVersion}`, this.model, savedViewsText(this.doc, this.lastShown), this.sheetPictures());
     const name = this.fileName || `${this.doc.name}${DRAWING_EXT}`;
     if (this.vault && !as) {
       if (this.vault.readOnly) { toast(t("This file is read-only: check it out to save, or use Save as."), true); return; }
@@ -4250,6 +4254,21 @@ export class DrawingWorkspace {
   private async allProjected(sheets: Sheet[]) {
     await Promise.all(sheets.flatMap(sh => sh.views.map(v => this.kernel.request(viewReq(sh, v)))));
     await Promise.all(sheets.flatMap(sh => sh.views.map(v => altReq(sh, v)).filter(r => !!r).map(r => this.kernel.alt(r!).catch(() => null))));
+  }
+
+  /**
+   * Each sheet as an SVG picture with the views projected so far (`partial` when some are not), for viewers
+   * outside the app; null when a sheet cannot be drawn (the file is saved without pictures then).
+   */
+  private sheetPictures(): SheetPicture[] | null {
+    if (!this.store) return null;
+    try {
+      return this.doc.sheets.map(sh => {
+        const [W, H] = sheetSize(sh);
+        const partial = !sh.views.every(v => this.kernel.cache.has(viewReq(sh, v).key));
+        return { name: sheetName(sh), w: W, h: H, svg: sheetSvg(drawnSymbols(this.composed(sh).prims), W, H), ...(partial ? { partial } : {}) };
+      });
+    } catch (err) { console.warn("Sheet pictures not saved:", err); return null; }
   }
 
   private composed(sh: Sheet) {

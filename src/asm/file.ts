@@ -8,11 +8,13 @@ import { RESULTS_ENTRY } from "../sim/resultsFile";
 
 export const ASM_EXT = ".mcadasm";
 
-export async function packAsm(doc: AsmDoc, app: string, preview?: Uint8Array | null, results?: Uint8Array | null): Promise<Uint8Array> {
+export async function packAsm(doc: AsmDoc, app: string, preview?: Uint8Array | null, results?: Uint8Array | null, placed?: string | null): Promise<Uint8Array> {
   const manifest: Manifest = { format: FORMAT, schema: SCHEMA, kind: "assembly", app, modified: new Date().toISOString(), units: doc.units.length };
   const files: { name: string; data: Uint8Array | string }[] = [{ name: "manifest.json", data: toJson(manifest) }, { name: "document.json", data: toJson(doc) }];
   // The parts' display meshes (src/asm/preview.ts), drawn while the next open builds; older versions ignore them.
   if (preview) files.push({ name: PREVIEW_FILE, data: preview });
+  // Where the shown components sit (src/asm/preview.ts placedText), for viewers outside the app.
+  if (preview && placed) files.push({ name: "placed.json", data: placed });
   // Simulation results when the assembly is saved as one file (saved into its folder they go beside it).
   if (results) files.push({ name: RESULTS_ENTRY, data: results });
   return zip(files);

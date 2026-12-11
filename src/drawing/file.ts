@@ -17,7 +17,14 @@ export const isDrawingName = (n: string) => n.toLowerCase().endsWith(DRAWING_EXT
 export type SavedViews = Record<string, { dir: string; proj: Projection }>;
 const VIEWS_FILE = "views.json";
 
-export async function packDrawing(doc: DrawingDoc, app: string, model?: Uint8Array, views?: string | null): Promise<Uint8Array> {
+/**
+ * A picture of each sheet (`sheets/<n>.svg`, n from 1, plus `sheets/index.json` = [{ name, w, h, partial? }] in mm; partial = some views were not projected yet) as
+ * the app drew it when saving, for viewers outside the app (the Double Commander lister in native/dc-wlx).
+ * The app never reads them back.
+ */
+export interface SheetPicture { name: string; w: number; h: number; svg: string; partial?: boolean }
+
+export async function packDrawing(doc: DrawingDoc, app: string, model?: Uint8Array, views?: string | null, sheets?: SheetPicture[] | null): Promise<Uint8Array> {
   const manifest: Manifest = { format: FORMAT, schema: 1, kind: "drawing", app, modified: new Date().toISOString(), units: "mm" };
   const files: { name: string; data: Uint8Array | string }[] = [
     { name: "manifest.json", data: toJson(manifest) },
@@ -25,6 +32,10 @@ export async function packDrawing(doc: DrawingDoc, app: string, model?: Uint8Arr
   ];
   if (doc.source.kind === "file" && model) files.push({ name: `model/${doc.source.name.replace(/[\\/]/g, "_")}`, data: model });
   if (views) files.push({ name: VIEWS_FILE, data: views });
+  if (sheets?.length) {
+    files.push({ name: "sheets/index.json", data: JSON.stringify(sheets.map(s => ({ name: s.name, w: s.w, h: s.h, ...(s.partial ? { partial: true } : {}) }))) });
+    sheets.forEach((s, i) => files.push({ name: `sheets/${i + 1}.svg`, data: s.svg }));
+  }
   return zip(files);
 }
 

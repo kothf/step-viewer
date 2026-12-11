@@ -20,7 +20,7 @@ import { featureLabel } from "../model/controller";
 import { askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
 import { ModifyBox } from "../modifyBox";
 import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
-import { encodeAsmPreview, placedPreview, readAsmPreview } from "./preview";
+import { encodeAsmPreview, placedPreview, placedText, readAsmPreview } from "./preview";
 import { asmCtxMark, BAD_FILE_CHARS, hasContent, nextPartName } from "./inPlace";
 import { IDENTITY, applyDir, applyPoint, compose, fromPose, invert, poseAngles, rotation, translation } from "./math";
 import { activateState, addState, deleteState } from "./states";
@@ -507,6 +507,15 @@ export class AsmController {
   private previewBytes(): Uint8Array | null {
     if (this.lastBuilt) return encodeAsmPreview(this.lastBuilt.comps, this.lastBuilt.parts);
     return this.doc && !this.dirty ? this.filePreview : null;
+  }
+
+  /** `placed.json` for a saved file: where the shown components of `doc` sit (null when nothing is placed). */
+  private placedFor(doc: AsmDoc | null): string | null {
+    if (!doc) return null;
+    try {
+      const comps = this.expand(doc).doc.components.filter(c => !c.suppressed && !c.hidden);
+      return comps.length ? placedText(comps) : null;
+    } catch { return null; }
   }
 
   /** Document tabs (FR-DOC-003): the open assembly with its undo history, kept while another document is shown. */
@@ -4448,7 +4457,7 @@ export class AsmController {
       // simulation results go beside the assembly file (an assembly with no part files keeps them inside, since it
       // is opened without its folder)
       const results = await resultsOf(doc), inside = !hasRefs(w.doc);
-      bytes = await packAsm(w.doc, app, this.previewBytes(), inside ? results : null);
+      bytes = await packAsm(w.doc, app, this.previewBytes(), inside ? results : null, this.placedFor(w.doc));
       await dir.write(name, bytes);
       if (results && !inside) await dir.write(resultsName(name), results);
       written = w.written;
@@ -4489,7 +4498,7 @@ export class AsmController {
     if (!this.doc) return;
     // The file or folder is asked for first and packed after: packing analysis results takes seconds, and the
     // save dialog must open at once (and while the key press still counts as the user's action).
-    const pack = async () => packAsm(this.doc!, `MöbiusCAD ${this.host.appVersion}`, this.previewBytes(), await resultsOf(this.doc!));
+    const pack = async () => packAsm(this.doc!, `MöbiusCAD ${this.host.appVersion}`, this.previewBytes(), await resultsOf(this.doc!), this.placedFor(this.doc));
     if (this.vault && !as) {
       // A vaulted assembly saves into the vault's working copy, and only while checked out here (FR-PDM-081).
       if (this.vault.readOnly) { toast(t("This file is read-only: check it out to save, or use Save as."), true); return; }
@@ -4537,7 +4546,7 @@ export class AsmController {
   get title() { return this.doc ? this.fileName || `${this.doc.name}${ASM_EXT}` : ""; }
 
   /** The bytes of the open assembly, as saved; `results` false leaves its simulation results out (Pack and Go puts them beside). */
-  async bytes(results = true) { return this.doc ? packAsm(this.doc, `MöbiusCAD ${this.host.appVersion}`, this.previewBytes(), results ? await resultsOf(this.doc) : null) : null; }
+  async bytes(results = true) { return this.doc ? packAsm(this.doc, `MöbiusCAD ${this.host.appVersion}`, this.previewBytes(), results ? await resultsOf(this.doc) : null, this.placedFor(this.doc)) : null; }
 
   // ---------- view dragging (FR-MATE-001) ----------
 

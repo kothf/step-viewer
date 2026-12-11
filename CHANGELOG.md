@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.927.0] - 2026-12-11
+
+### Added
+
+- A viewer for Double Commander on Linux: press F3 (or Ctrl+Q) on a part, assembly or drawing file to see it without opening MöbiusCAD. Parts and assemblies show as a shaded model you can turn, move and zoom; drawings show sheet by sheet (Page Up / Page Down). It is a package of its own, apart from the app: `sudo apt install mobiuscad-doublecmd` from the APT repository (or the `mobiuscad-doublecmd-<version>-linux-x64.tar.gz` on the release) puts it at `/usr/lib/doublecmd/plugins/wlx/mobiuscad/mobiuscad.wlx`; add it under Configuration ▸ Options ▸ Plugins ▸ Viewer plugins. It needs the GTK2 build of Double Commander, and cannot add thumbnails to the file panels.
+
+### Changed
+
+- Drawings now keep a picture of every sheet when saved, and assemblies keep where each component sits beside their display mesh, so other programs can show them. Saving a drawing waits up to 4 seconds for views still being drawn. Drawings saved before this release show no sheets in the viewer until saved again.
+
 ## [1.926.0] - 2026-12-11
 
 ### Changed
@@ -6544,7 +6554,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.926.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.927.0...HEAD
+[1.927.0]: https://github.com/kothf/step-viewer/compare/v1.926.0...v1.927.0
 [1.926.0]: https://github.com/kothf/step-viewer/compare/v1.925.0...v1.926.0
 [1.925.0]: https://github.com/kothf/step-viewer/compare/v1.924.0...v1.925.0
 [1.924.0]: https://github.com/kothf/step-viewer/compare/v1.923.0...v1.924.0
