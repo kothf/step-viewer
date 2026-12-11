@@ -7,6 +7,7 @@ import { part, near, rel, num, pick, tick, focusBox, ok, at, fit, view, treeRow,
 
 const { browser, pg } = await open("funcpart");
 const V0 = 120000;
+const HOLE = Math.PI * 6.25 * 5; // a Ø5 hole 5 deep
 const blockAgain = async () => { await pg.keyboard.press("Escape"); await makeBlockHere(); };
 async function makeBlockHere() {
   // makeBlock opens its own new part first
@@ -26,6 +27,13 @@ const frameOf = type => pg.evaluate(type => {
   const m = window.__sv.model, f = m.store.doc.features.filter(x => x.type === type).at(-1);
   return f ? m.last()?.frames?.[f.id] ?? null : null;
 }, type);
+
+async function editFeature(name) {
+  const fly = pg.locator("#mc-treefly .mc-treefly-h");
+  if (await fly.count() && !(await pg.locator("#mc-treefly #mc-tree .ft-row").first().isVisible().catch(() => false))) await fly.click();
+  await pg.locator("#mc-tree .ft-row", { hasText: name }).first().click({ button: "right" }); await pg.waitForTimeout(200);
+  await pg.locator("#mc-menu button", { hasText: "Edit feature" }).first().click(); await idle(pg); await pg.waitForTimeout(400);
+}
 
 await scenarios(pg, [
   ["P-scale", "Scale ×2 makes the block 8 times the volume", async () => {
@@ -240,6 +248,31 @@ await scenarios(pg, [
     await ok(pg);
     const s = await part(pg);
     check("P-tpattern", rel(V0 - s.v, 3 * Math.PI * 25 * 5, 0.01) && !s.bad.length, "Table driven pattern with rows (20, 0) and (40, 0) cuts two more holes", { removed: V0 - s.v, want: 3 * Math.PI * 125, bad: s.bad });
+  }],
+  ["P-fpattern", "Fill pattern of a Ø5 hole over the 100 × 60 top: 45 holes square, 67 staggered, 43 with two skipped", async () => {
+    await makeBlock(pg);
+    await holeCut(pg, 0, 0, 2.5, 5);
+    await cmd(pg, "Fill pattern"); await pg.waitForTimeout(800);
+    await focusBox(pg, "seeds"); await treeRow(pg, "Cut");
+    // the seed moves focus to the face box: click the top face away from the hole
+    await at(pg, TOP);
+    const focus = await pg.evaluate(() => document.querySelector("#mc-pm .pm-box.focus")?.getAttribute("data-focus"));
+    const dots = await pg.locator("#mc-layer .pat-spot").count();
+    await ok(pg);
+    let s = await part(pg);
+    check("P-fpattern-square", rel(V0 - s.v, 45 * HOLE, 0.01) && !s.bad.length && dots === 44 && focus === "skip", "Fill pattern, square 10 mm: 45 holes, 44 dots to skip", { removed: V0 - s.v, want: 45 * HOLE, dots, focus, bad: s.bad });
+    await editFeature("FillPattern1");
+    await pick(pg, "layout", "stagger");
+    await ok(pg);
+    s = await part(pg);
+    check("P-fpattern-stagger", rel(V0 - s.v, 67 * HOLE, 0.01) && !s.bad.length, "Fill pattern, staggered 60°: 67 holes", { removed: V0 - s.v, want: 67 * HOLE, bad: s.bad });
+    await editFeature("FillPattern1");
+    await pick(pg, "layout", "square");
+    const skip = pg.locator('#mc-pm input[data-k="skip"]');
+    await skip.fill("1,0; -1,0"); await skip.press("Tab"); await idle(pg);
+    await ok(pg);
+    s = await part(pg);
+    check("P-fpattern-skip", rel(V0 - s.v, 43 * HOLE, 0.01) && !s.bad.length, "Fill pattern with 1,0 and -1,0 skipped: 43 holes", { removed: V0 - s.v, want: 43 * HOLE, bad: s.bad });
   }],
   ["P-spattern", "Sketch driven pattern on two sketch points cuts two more holes", async () => {
     await makeBlock(pg);

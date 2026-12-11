@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.928.0] - 2026-12-11
+
+### Added
+
+- Fill pattern (Linear pattern ▾): copies a hole or a cut over a flat face, in a square grid or staggered rows (60° gives equal triangles), with spacing, row spacing, direction and a margin kept clear of the face's edges and of holes already in it. Each place shows a dot in the view; click one to leave it out.
+
 ## [1.927.0] - 2026-12-11
 
 ### Added
@@ -6554,7 +6560,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.927.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.928.0...HEAD
+[1.928.0]: https://github.com/kothf/step-viewer/compare/v1.927.0...v1.928.0
 [1.927.0]: https://github.com/kothf/step-viewer/compare/v1.926.0...v1.927.0
 [1.926.0]: https://github.com/kothf/step-viewer/compare/v1.925.0...v1.926.0
 [1.925.0]: https://github.com/kothf/step-viewer/compare/v1.924.0...v1.925.0
