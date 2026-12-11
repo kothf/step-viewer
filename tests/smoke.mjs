@@ -3984,7 +3984,7 @@ try {
     await mp.click("#mc-ok");
     await idle();
     const vLp = await vol(), stLp = await lastSt();
-    check(patMenu === "Linear pattern|Circular pattern|Mirror|Sketch driven pattern|Table driven pattern|Curve driven pattern" && Math.abs(vLp - (120000 - 4 * hole)) < 1 && stLp === "lpattern:ok", `model 1.23: linear pattern of a hole along a picked edge, 4 × 20 mm (${patMenu}, ${Math.round(vLp)}, ${stLp})`);
+    check(patMenu === "Linear pattern|Circular pattern|Mirror|Sketch driven pattern|Table driven pattern|Curve driven pattern|Fill pattern" && Math.abs(vLp - (120000 - 4 * hole)) < 1 && stLp === "lpattern:ok", `model 1.23: linear pattern of a hole along a picked edge, 4 × 20 mm (${patMenu}, ${Math.round(vLp)}, ${stLp})`);
     // 1.502: Instances to skip picked in the view: a dot per instance; a click skips it, another brings it back.
     {
       const pid = await mp.evaluate(() => window.__sv.model.store.doc.features.at(-1).id);
@@ -20908,6 +20908,19 @@ try {
     const cv = await cp.evaluate(() => ({ v: window.__sv.model.last().props.volume, ok: window.__sv.model.last().statuses.every(s => s.ok), spots: (window.__sv.model.last().spots?.cv ?? []).filter(s => !s.key.startsWith("@")).map(s => [s.key, Math.round(s.p[0]), Math.round(s.p[1])]) }));
     check(cv.ok && Math.abs(cv.v - (120000 - 3 * Math.PI * 25 * 20)) < 1 && JSON.stringify(cv.spots.map(q => `${q[1]},${q[2]}`).sort()) === '["-10,-20","-10,20","10,0"]',
       `model 1.779: curve driven pattern round a circle, 4 equal with one skipped = 3 holes, instances a quarter turn apart (${JSON.stringify(cv)})`);
+    // model 1.928: fill pattern of the Ø10 hole over the 100 × 60 top, 20 apart: 4 columns × 3 rows = 12 holes; skip "1,0" = 11.
+    await cp.evaluate(() => window.__sv.model.store.change("Fill", doc => {
+      doc.features = doc.features.filter(f => f.id !== "cv" && f.id !== "rc");
+      doc.features.push({ id: "fp", type: "spattern", name: "FillPattern1", features: ["h"], src: "fill", region: { name: "x:end" }, layout: "square", spacing: { v: 20 }, spacing2: { v: 20 }, stagger: { v: Math.PI / 3 }, angle: { v: 0 }, margin: { v: 0 } });
+    }));
+    await settle();
+    const fill = await cp.evaluate(() => ({ v: window.__sv.model.last().props.volume, ok: window.__sv.model.last().statuses.every(s => s.ok), dots: (window.__sv.model.last().spots?.fp ?? []).filter(s => !s.key.startsWith("@")).length }));
+    await cp.evaluate(() => window.__sv.model.store.change("Skip", doc => { doc.features.find(f => f.id === "fp").skip = ["1,0"]; }));
+    await settle();
+    const fill2 = await vol();
+    const H = Math.PI * 25 * 20;
+    check(fill.ok && fill.dots === 11 && Math.abs(fill.v - (120000 - 12 * H)) < 1 && fill2.ok && Math.abs(fill2.v - (120000 - 11 * H)) < 1,
+      `model 1.928: fill pattern of a hole over the top face, 4 × 3 places, one skipped (${JSON.stringify({ fill, fill2 })})`);
     // model 1.785: a thin wall from an open line beside the block, then Extrude on an open sketch turns Thin on by itself.
     await cp.evaluate(() => window.__sv.model.store.change("Wall", doc => {
       doc.features = doc.features.filter(f => f.id === "s" || f.id === "x");

@@ -181,7 +181,7 @@ type Mode =
 /** Features that take a Feature scope (FR-FT-007). */
 type ScopedFeature = ExtrudeFeature | RevolveFeature | SweepFeature | LoftFeature | HoleFeature;
 const isScoped = (f: Feature): f is ScopedFeature => f.type === "extrude" || f.type === "revolve" || f.type === "sweep" || f.type === "loft" || f.type === "hole";
-type Focus = "wbodies" | "wbound" | "wfaces" | "wf1" | "wf2" | "tsurf" | "ttool" | "keep" | "fs1" | "fs2" | "fc" | "main" | "bodies" | "base" | "axis" | "upto" | "start" | "origin" | "cx" | "cz" | "seeds" | "psketch" | "hupto" | "upbody" | "upto2" | "upbody2" | "mthick" | "dir" | "dir2" | "mplane" | "faces" | "hplane" | "hsketch" | "pts" | "nplane" | "sbv" | "contours" | "skip" | "pref" | "pref2" | "scope" | "smvertex" | "cpath";
+type Focus = "wbodies" | "wbound" | "wfaces" | "wf1" | "wf2" | "tsurf" | "ttool" | "keep" | "fs1" | "fs2" | "fc" | "main" | "bodies" | "base" | "axis" | "upto" | "start" | "origin" | "cx" | "cz" | "seeds" | "psketch" | "hupto" | "upbody" | "upto2" | "upbody2" | "mthick" | "dir" | "dir2" | "mplane" | "faces" | "hplane" | "hsketch" | "pts" | "nplane" | "sbv" | "contours" | "skip" | "pref" | "pref2" | "scope" | "smvertex" | "cpath" | "fregion";
 type CopyFeature = MirrorFeature | LinearPatternFeature | CircularPatternFeature | SketchPatternFeature;
 type BodyFeature = IntersectFeature | CombineFeature | IndentFeature | SplitBodyFeature | DeleteBodyFeature | MoveBodyFeature | ScaleFeature | FlexFeature;
 /** A fillet or chamfer has what it needs to preview: edges, or the face sets of a face fillet / full round. */
@@ -1637,7 +1637,7 @@ export class ModelController {
   }
 
   /** Extrude / Cut / Revolve / Fillet / Chamfer: opens the property panel with a draft. */
-  startFeature(type: "extrude" | "cut" | "revolve" | "fillet" | "chamfer" | "plane" | "axis" | "point" | "csys" | "shell" | "draft" | "mirror" | "lpattern" | "cpattern" | "spattern" | "tpattern" | "cvpattern" | "hole" | "thread" | "helix" | "sweep" | "sweepcut" | "loft" | "loftcut" | "boundary" | "boundarycut" | "rib" | "split" | "combine" | "indent" | "intersect" | "bsplit" | "delbody" | "movebody" | "scale" | "flex" | "delface" | "moveface" | "dome" | "wrap" | "heal" | "smbase" | "smloft" | "smflange" | "smhem" | "smbend" | "smjog" | "smcorner" | "smclosed" | "smrelief" | "smgusset" | "smcross" | "smvent" | "smcut" | "smconvert" | "sminsert" | "smform" | "smunfold" | "smfold" | "smmiter" | "smswept" | "smtabslot" | "smrip" | CurveTool | SurfTool | WeldTool) {
+  startFeature(type: "extrude" | "cut" | "revolve" | "fillet" | "chamfer" | "plane" | "axis" | "point" | "csys" | "shell" | "draft" | "mirror" | "lpattern" | "cpattern" | "spattern" | "tpattern" | "cvpattern" | "fpattern" | "hole" | "thread" | "helix" | "sweep" | "sweepcut" | "loft" | "loftcut" | "boundary" | "boundarycut" | "rib" | "split" | "combine" | "indent" | "intersect" | "bsplit" | "delbody" | "movebody" | "scale" | "flex" | "delface" | "moveface" | "dome" | "wrap" | "heal" | "smbase" | "smloft" | "smflange" | "smhem" | "smbend" | "smjog" | "smcorner" | "smclosed" | "smrelief" | "smgusset" | "smcross" | "smvent" | "smcut" | "smconvert" | "sminsert" | "smform" | "smunfold" | "smfold" | "smmiter" | "smswept" | "smtabslot" | "smrip" | CurveTool | SurfTool | WeldTool) {
     if (!this.store) return;
     if (!this.settleOpen()) return;
     // Starting a feature from inside a sketch exits the sketch and uses it (FR-SK-004).
@@ -1666,7 +1666,7 @@ export class ModelController {
     const refEdge = type === "axis" || type === "point" ? this.pickedEdge() : null;
     const refFace = type === "axis" || type === "point" ? this.pickedFace() : null;
     const csysEdge = type === "csys" ? this.pickedEdge() : null;
-    const shellFace = type === "shell" || type === "hole" || type === "draft" || type === "delface" || type === "moveface" || type === "dome" || type === "wrap" || type === "offsurf" || type === "knit" || type === "thicken" || type === "replaceface" || type === "trimsurf" || type === "fillsurf" || type === "extendsurf" || type === "untrimsurf" ? this.pickedFace() : null;
+    const shellFace = type === "fpattern" || type === "shell" || type === "hole" || type === "draft" || type === "delface" || type === "moveface" || type === "dome" || type === "wrap" || type === "offsurf" || type === "knit" || type === "thicken" || type === "replaceface" || type === "trimsurf" || type === "fillsurf" || type === "extendsurf" || type === "untrimsurf" ? this.pickedFace() : null;
     const weldFace = WELD_TOOL_SET.has(type) ? this.pickedFace() : null;
     const seedSel = this.selected && SEED_TYPES.has(this.store.feature(this.selected)?.type ?? "") ? this.selected : null;
     this.exitMode(false);
@@ -1823,7 +1823,7 @@ export class ModelController {
       const face = shellFace != null ? this.host.viewer.parts[0]?.data.faces[shellFace] : undefined;
       if (shellFace != null && face?.type === "plane") { const pr = this.planeOfFace(shellFace); if (pr) dr.plane = pr; }
       draft = dr;
-    } else if (type === "shell" || type === "mirror" || type === "lpattern" || type === "cpattern" || type === "spattern" || type === "tpattern" || type === "cvpattern" || type === "delface" || type === "moveface" || type === "dome") {
+    } else if (type === "shell" || type === "mirror" || type === "lpattern" || type === "cpattern" || type === "spattern" || type === "tpattern" || type === "cvpattern" || type === "fpattern" || type === "delface" || type === "moveface" || type === "dome") {
       if (!this.last?.data) { toast(t("There is no body yet."), true); return; }
       const seeds = seedSel ? [seedSel] : [];
       if (type === "delface" || type === "moveface" || type === "dome") {
@@ -1842,6 +1842,11 @@ export class ModelController {
         const path = [...d.features.slice(0, end)].reverse().find(x => (x.type === "sketch" && !freePoints(x).length && x.ents.some(e => e.t !== "point" && !("ref" in e && e.ref))) || x.type === "helix" || x.type === "curve" || x.type === "sketch3d");
         const pth: SweepPath | undefined = !path ? undefined : path.type === "sketch" ? { sketch: path.id } : path.type === "helix" ? { helix: path.id } : { curve: path.id };
         draft = { id, type: "spattern", name: nextName(d, "spattern").replace("SketchPattern", "CurvePattern"), features: seeds, src: "curve", count: 4, spacing: { v: 10 }, align: true, ...(pth ? { path: pth } : {}) } satisfies SketchPatternFeature;
+      }
+      else if (type === "fpattern") {
+        // Fill pattern: a face picked before the command is the region when it is flat.
+        const flat = shellFace != null && this.host.viewer.parts[0]?.data.faces[shellFace]?.type === "plane" ? this.faceRef(shellFace) : null;
+        draft = { id, type: "spattern", name: nextName(d, "spattern").replace("SketchPattern", "FillPattern"), features: seeds, src: "fill", layout: "square", spacing: { v: 10 }, spacing2: { v: 10 }, stagger: { v: Math.PI / 3 }, angle: { v: 0 }, margin: { v: 0 }, ...(flat ? { region: flat } : {}) } satisfies SketchPatternFeature;
       }
       else if (type === "spattern" || type === "tpattern") {
         // Sketch-driven: the last sketch with free points; table-driven: two rows to start from.
@@ -1869,6 +1874,7 @@ export class ModelController {
       : type === "lpattern" || type === "cpattern" ? ((draft as CopyFeature).features.length ? "dir" : "seeds")
       : type === "spattern" ? ((draft as SketchPatternFeature).sketch || (draft as CopyFeature).features.length ? "seeds" : "psketch")
       : type === "tpattern" ? "seeds"
+      : type === "fpattern" ? (!(draft as CopyFeature).features.length ? "seeds" : (draft as SketchPatternFeature).region ? "skip" : "fregion")
       : type === "cvpattern" ? ((draft as SketchPatternFeature).path && (draft as CopyFeature).features.length ? "skip" : (draft as CopyFeature).features.length ? "cpath" : "seeds")
       : type === "csys" ? ((draft as CsysFeature).origin ? "cz" : "origin")
       : type === "combine" || type === "indent" ? ((draft as CombineFeature).main ? "bodies" : "main") : type === "bsplit" ? "mplane" : type === "delbody" || type === "movebody" || type === "scale" || type === "flex" || type === "intersect" ? "bodies"
@@ -2064,6 +2070,7 @@ export class ModelController {
     if (isCopy(f) && f.copy === "faces" && !f.faces?.length) { toast(t("Pick the faces to copy."), true); return; }
     if (isCopy(f) && f.copy === "bodies" && !f.bodies?.length) { toast(t("Pick the bodies to copy."), true); return; }
     if (f.type === "spattern" && f.src === "sketch" && !f.sketch) { toast(t("Pick a sketch with points."), true); return; }
+    if (f.type === "spattern" && f.src === "fill" && !f.region) { toast(t("Pick the flat face to fill."), true); return; }
     if (f.type === "spattern" && f.src === "curve" && !f.path) { toast(t("Pick the curve to follow: a sketch, a helix or a curve."), true); return; }
     if (f.type === "spattern" && f.src === "table" && !f.table?.length) { toast(t("Add table rows with offsets other than 0, 0."), true); return; }
     if (f.type === "lpattern" && !f.dir) { toast(t("Pick a direction: an edge, a face or an axis."), true); return; }
@@ -3687,6 +3694,7 @@ export class ModelController {
       case "mirror": return [{ focus: "mplane", filled: !!d.plane, one: true }, { focus: "seeds", filled: seeds(d), one: false }];
       case "lpattern": return [{ focus: "seeds", filled: seeds(d), one: false }, { focus: "dir", filled: !!d.dir, one: true }];
       case "cpattern": return [{ focus: "seeds", filled: seeds(d), one: false }, { focus: "dir", filled: !!d.axis, one: true }];
+      case "spattern": return d.src === "fill" ? [{ focus: "seeds", filled: seeds(d), one: false }, { focus: "fregion", filled: !!d.region, one: true }] : [];
       case "csys": return [{ focus: "origin", filled: !!d.origin, one: true }, { focus: "cz", filled: !!d.z, one: true }, { focus: "cx", filled: !!d.x, one: true }];
       case "combine": case "indent": return [{ focus: "main", filled: !!d.main, one: true }, { focus: "bodies", filled: d.tools.length > 0, one: false }];
       case "trimsurf": return [{ focus: "tsurf", filled: !!d.surface, one: true }, { focus: "ttool", filled: !!d.tool, one: true }];
@@ -4736,6 +4744,16 @@ export class ModelController {
     }
     if (!isCopy(f)) return;
     if (m.focus === "skip") { toast(t("Click the dots to skip instances, or another box to pick again.")); return; }
+    if (f.type === "spattern" && f.src === "fill" && m.focus === "fregion") {
+      // Fill pattern: the flat face whose outline holds the copies.
+      const h = this.host.faceAt(e.clientX, e.clientY);
+      const fr = h ? this.faceRef(h.faceId) : null;
+      if (!fr || own(fr.name) || this.host.viewer.parts[0]?.data.faces[h!.faceId]?.type !== "plane") { toast(t("Pick the flat face to fill.")); return; }
+      f.region = fr;
+      m.focus = "skip";
+      this.draftChanged();
+      return;
+    }
     if ((m.focus === "pref" || m.focus === "pref2") && f.type === "lpattern") {
       const r = this.pickRef(e);
       if (!r || ("face" in r && own(r.face.name))) return;
@@ -5261,6 +5279,8 @@ export class ModelController {
       const at = m.kind === "feature" ? m.index : this.doc.features.length;
       if (this.doc.features.findIndex(x => x.id === id) >= at) return;
       f.features.push(id);
+      // Fill pattern: once there is a seed, the next click picks the face to fill.
+      if (m.kind === "feature" && f.type === "spattern" && f.src === "fill" && !f.region) m.focus = "fregion";
     }
     this.draftChanged();
   }
@@ -5713,7 +5733,8 @@ export class ModelController {
       case "mirror": return [{ focus: "mplane", label: t("Plane"), faces: pf(d.plane) },
         ...(d.copy === "faces" ? [{ focus: "faces", label: t("Faces"), faces: d.faces ?? [] }] : [])];
       case "lpattern": case "cpattern": case "spattern":
-        return d.copy === "faces" ? [{ focus: "faces", label: t("Faces"), faces: d.faces ?? [] }] : [];
+        return [...(d.copy === "faces" ? [{ focus: "faces", label: t("Faces"), faces: d.faces ?? [] }] : []),
+          ...(d.type === "spattern" && d.src === "fill" ? [{ focus: "fregion", label: t("Face"), faces: d.region ? [d.region] : [] }] : [])];
       case "bsplit": return [{ focus: "mplane", label: t("Plane"), faces: pf(d.plane) }];
       default: return [];
     }
@@ -5982,7 +6003,7 @@ export class ModelController {
    */
   private drawPatternSpots() {
     const m = this.mode;
-    if (m.kind !== "feature" || m.focus !== "skip" || (m.draft.type !== "lpattern" && m.draft.type !== "cpattern" && !(m.draft.type === "spattern" && m.draft.src === "curve"))) return;
+    if (m.kind !== "feature" || m.focus !== "skip" || (m.draft.type !== "lpattern" && m.draft.type !== "cpattern" && !(m.draft.type === "spattern" && (m.draft.src === "curve" || m.draft.src === "fill")))) return;
     const f = m.draft;
     const spots = (this.last?.spots?.[f.id] ?? []).filter(s => !s.key.startsWith("@"));
     const skip = new Set(f.skip ?? []);
@@ -7127,6 +7148,7 @@ export class ModelController {
       spattern: [t("Sketch driven pattern"), t("Sketch driven pattern: a copy at each point of a sketch")],
       tpattern: [t("Table driven pattern"), t("Table driven pattern: copies at X/Y offsets from a table")],
       cvpattern: [t("Curve driven pattern"), t("Curve driven pattern: copies along a sketch curve, a helix or a 3D curve")],
+      fpattern: [t("Fill pattern"), t("Fill pattern: copies a hole or a cut over a flat face, in a square or staggered grid")],
       plane: [t("Plane"), t("Reference plane: offset from a plane or face, or at an angle about an edge")],
       axis: [t("Axis"), t("Reference axis: a straight edge, a round face's axis, or two planes")],
       point: [t("Point"), t("Reference point: a vertex, an arc centre, a face centre or an edge midpoint")],
@@ -7145,6 +7167,7 @@ export class ModelController {
     if (d.type === "extrude" && d.op === "cut") return "cut";
     if (d.type === "spattern" && d.src === "table") return "tpattern";
     if (d.type === "spattern" && d.src === "curve") return "cvpattern";
+    if (d.type === "spattern" && d.src === "fill") return "fpattern";
     if (d.type === "smtab") return "smbase";
     return d.type;
   }
@@ -7895,7 +7918,7 @@ export class ModelController {
         break;
       case "exit": this.ok(); break;
       case "sketch": this.noteRecent(c); if (this.settleOpen()) this.startSketch(); break;
-      case "extrude": case "cut": case "revolve": case "fillet": case "chamfer": case "plane": case "axis": case "point": case "csys": case "shell": case "draft": case "mirror": case "lpattern": case "cpattern": case "spattern": case "tpattern": case "cvpattern": case "hole": case "thread": case "helix": case "sweep": case "sweepcut": case "loft": case "loftcut": case "boundary": case "boundarycut": case "rib": case "split": case "combine": case "indent": case "intersect": case "bsplit": case "delbody": case "movebody": case "scale": case "flex": case "delface": case "moveface": case "dome": case "wrap": case "heal": case "planesurf": case "extsurf": case "offsurf": case "knit": case "thicken": case "replaceface": case "revsurf": case "loftsurf": case "trimsurf": case "fillsurf": case "extendsurf": case "untrimsurf": case "sweepsurf": case "xyzcurve": case "compcurve": case "projcurve": case "sketch3d": case "member": case "trimext": case "endcap": case "gusset": case "weldbead": this.lastCmd = this.activeCmd = c; this.noteRecent(c); this.startFeature(c); break;
+      case "extrude": case "cut": case "revolve": case "fillet": case "chamfer": case "plane": case "axis": case "point": case "csys": case "shell": case "draft": case "mirror": case "lpattern": case "cpattern": case "spattern": case "tpattern": case "cvpattern": case "fpattern": case "hole": case "thread": case "helix": case "sweep": case "sweepcut": case "loft": case "loftcut": case "boundary": case "boundarycut": case "rib": case "split": case "combine": case "indent": case "intersect": case "bsplit": case "delbody": case "movebody": case "scale": case "flex": case "delface": case "moveface": case "dome": case "wrap": case "heal": case "planesurf": case "extsurf": case "offsurf": case "knit": case "thicken": case "replaceface": case "revsurf": case "loftsurf": case "trimsurf": case "fillsurf": case "extendsurf": case "untrimsurf": case "sweepsurf": case "xyzcurve": case "compcurve": case "projcurve": case "sketch3d": case "member": case "trimext": case "endcap": case "gusset": case "weldbead": this.lastCmd = this.activeCmd = c; this.noteRecent(c); this.startFeature(c); break;
       case "cutlist": if (m.kind === "sketch") this.ok(); this.cutList(); break;
       case "import": if (m.kind === "sketch") this.ok(); this.importBodyFile(); break;
       case "smbase": case "smloft": case "smflange": case "smhem": case "smbend": case "smjog": case "smcorner": case "smclosed": case "smrelief": case "smgusset": case "smcross": case "smvent": case "smcut": case "smconvert": case "sminsert": case "smform": case "smunfold": case "smfold": case "smmiter": case "smswept": case "smtabslot": case "smrip": this.startFeature(c); break;
@@ -9067,11 +9090,11 @@ export class ModelController {
           + (picked.length ? `<button class="btn small" data-k="clearCopy">${esc(what === "faces" ? t("Clear faces") : t("Clear bodies"))}</button>` : "")
           + (f.type === "mirror" && what === "bodies" ? chk("merge", f.merge, t("Merge solids")) : "")
           + `<p class="pm-help muted">${esc(what === "faces" ? t("Click all the faces of a boss or a cut: the copies add or remove the same shape.") : t("Click a face of each body to copy; the copies become new bodies."))}</p>`);
-      const skipping = f.type === "lpattern" || f.type === "cpattern" || (f.type === "spattern" && f.src === "curve");
+      const skipping = f.type === "lpattern" || f.type === "cpattern" || (f.type === "spattern" && (f.src === "curve" || f.src === "fill"));
       const skipN = skipping ? (f.skip ?? []).length : 0;
       const skip = skipping ? group(t("Instances to skip"), box("skip", t("Instances"), skipN ? t("{n} skipped", { n: skipN }) : t("None"))
         + `<p class="pm-help muted">${esc(t("Click this box, then the dots in the view: a filled dot is an instance, a hollow one is skipped."))}</p>`
-        + `<label class="pm-field"><span>${esc(t("Skip"))}</span><input type="text" data-k="skip" value="${esc((f.skip ?? []).join("; "))}" spellcheck="false" placeholder="${f.type === "lpattern" && f.dir2 ? "1,1; 2,0" : "2; 3"}" /></label><p class="pm-help muted">${esc(f.type === "lpattern" && f.dir2 ? t("Instance numbers as column,row from 0 (the seed is 0,0), separated by semicolons.") : f.type === "cpattern" && f.dir2 ? t("Instance numbers from 0 (the seed is 0), direction 2 as -1, -2…, separated by semicolons.") : t("Instance numbers from 0 (the seed is 0), separated by semicolons."))}</p>`) : "";
+        + `<label class="pm-field"><span>${esc(t("Skip"))}</span><input type="text" data-k="skip" value="${esc((f.skip ?? []).join("; "))}" spellcheck="false" placeholder="${(f.type === "lpattern" && f.dir2) || (f.type === "spattern" && f.src === "fill") ? "1,1; -2,0" : "2; 3"}" /></label><p class="pm-help muted">${esc(f.type === "spattern" && f.src === "fill" ? t("Instance places as column,row around the seed (the seed is 0,0; left and down are negative), separated by semicolons.") : f.type === "lpattern" && f.dir2 ? t("Instance numbers as column,row from 0 (the seed is 0,0), separated by semicolons.") : f.type === "cpattern" && f.dir2 ? t("Instance numbers from 0 (the seed is 0), direction 2 as -1, -2…, separated by semicolons.") : t("Instance numbers from 0 (the seed is 0), separated by semicolons."))}</p>`) : "";
       if (f.type === "shell") {
         title = t("Shell");
         body = group(t("Parameters"), numField("thickness", t("Thickness"), f.thickness, "length") + chk("outward", f.outward, t("Shell outward")))
@@ -9102,8 +9125,20 @@ export class ModelController {
           + seedGroup + skip
           + `<p class="pm-help muted">${esc(t("For a direction, click a straight edge, a flat face (its normal) or a reference axis in the tree."))}</p>`;
       } else if (f.type === "spattern") {
-        title = f.src === "table" ? t("Table driven pattern") : f.src === "curve" ? t("Curve driven pattern") : t("Sketch driven pattern");
-        if (f.src === "curve") {
+        title = f.src === "table" ? t("Table driven pattern") : f.src === "curve" ? t("Curve driven pattern") : f.src === "fill" ? t("Fill pattern") : t("Sketch driven pattern");
+        if (f.src === "fill") {
+          const rf = f.region ? this.refLabel({ face: f.region }) : t("None");
+          const stag = f.layout === "stagger";
+          body = group(t("Fill boundary"), box("fregion", t("Face"), rf)
+            + numField("margin", t("Margin"), f.margin ?? { v: 0 }, "length")
+            + `<p class="pm-help muted">${esc(t("Click the flat face to fill. Copies keep the margin clear of its edges and of holes already in it."))}</p>`)
+            + group(t("Layout"), `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="layout">${([["square", t("Square")], ["stagger", t("Staggered")]] as const).map(([v, l]) => `<option value="${v}"${(f.layout ?? "square") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
+              + numField("spacing", t("Spacing"), f.spacing ?? { v: 10 }, "length")
+              + (stag ? numField("stagger", t("Stagger angle"), f.stagger ?? { v: Math.PI / 3 }, "angle") : numField("spacing2", t("Row spacing"), f.spacing2 ?? f.spacing ?? { v: 10 }, "length"))
+              + numField("angle", t("Direction"), f.angle ?? { v: 0 }, "angle")
+              + `<p class="pm-help muted">${esc(stag ? t("Each row is shifted so the copies sit at the stagger angle to the row before: 60° makes equal triangles.") : t("Rows run at this angle from the face's X axis; the seed stays where it is."))}</p>`)
+            + seedGroup + skip;
+        } else if (f.src === "curve") {
           const pf = f.path ? this.store!.feature(pathId(f.path)) : undefined;
           body = group(t("Direction 1"), box("cpath", t("Curve"), pf ? featureLabel(pf.name) : t("None"))
             + intField("count", t("Instances"), f.count ?? 4)
@@ -9199,7 +9234,7 @@ export class ModelController {
         try { v = evaluate(inp.value, q, q === "angle" ? "deg" : unit, evalVars(this.doc, unit).values); }
         catch (err) { inp.setAttribute("aria-invalid", "true"); toast(t((err as ExprError).key ?? String(err), (err as ExprError).params), true); return; }
         // Helix start angle and taper may be 0 or negative.
-        if (!(v > 0) && !(key === "start" || key === "span.start" || key === "taper" || key === "twist" || ((key === "angle" || /^groups\.\d+\.angle$/.test(key)) && f.type === "member") || /^vpitch\.0\.h$/.test(key)) && !(key === "clearance" && f.type === "indent" && v === 0) && !(f.type === "flex" && (key === "angle" || key === "distance" || ((key === "trim1" || key === "trim2") && v >= 0)))) { inp.setAttribute("aria-invalid", "true"); toast(t("The value must be more than 0."), true); return; }
+        if (!(v > 0) && !(key === "start" || key === "span.start" || key === "taper" || key === "twist" || (f.type === "spattern" && (key === "angle" || (key === "margin" && v >= 0))) || ((key === "angle" || /^groups\.\d+\.angle$/.test(key)) && f.type === "member") || /^vpitch\.0\.h$/.test(key)) && !(key === "clearance" && f.type === "indent" && v === 0) && !(f.type === "flex" && (key === "angle" || key === "distance" || ((key === "trim1" || key === "trim2") && v >= 0)))) { inp.setAttribute("aria-invalid", "true"); toast(t("The value must be more than 0."), true); return; }
         inp.removeAttribute("aria-invalid");
         const n: Num = isPlain(inp.value) ? { v } : { v, expr: inp.value.trim() };
         // "thin.t" and "draft.angle" live one level down, "vpitch.0.h" two.
@@ -9427,6 +9462,7 @@ export class ModelController {
         if (k === "geometry" && isCopy(f)) { upd(() => { if (val) delete f.vary; else f.vary = true; }, true); return; }
         if (k === "merge" && f.type === "mirror") { upd(() => { if (val) f.merge = true; else delete f.merge; }, true); return; }
         if (f.type === "spattern" && (k === "equal" || k === "align" || k === "flip")) { upd(() => { if (val) f[k] = true; else delete f[k]; }, true); return; }
+        if (f.type === "spattern" && k === "layout") { upd(() => { f.layout = val === "stagger" ? "stagger" : "square"; }, true); return; }
         if (f.type === "spattern" && (k === "refPt" || k === "csys")) { upd(() => { if (val) f[k] = String(val); else delete f[k]; }, true); return; }
         if (f.type === "spattern" && k === "tableText") {
           const u = { mm: 1 / UNITS[this.doc.units.length].f, label: this.doc.units.length };
@@ -9438,7 +9474,7 @@ export class ModelController {
         }
         if (k === "skip" && (f.type === "lpattern" || f.type === "cpattern" || f.type === "spattern")) {
           const list = String(val).split(/[;\s]+/).map(x => x.trim()).filter(Boolean);
-          const ok = list.every(x => (f.type === "lpattern" && f.dir2 ? /^\d+,\d+$/ : f.type === "cpattern" && f.dir2 ? /^-?\d+$/ : /^\d+$/).test(x));
+          const ok = list.every(x => (f.type === "spattern" && f.src === "fill" ? /^-?\d+,-?\d+$/ : f.type === "lpattern" && f.dir2 ? /^\d+,\d+$/ : f.type === "cpattern" && f.dir2 ? /^-?\d+$/ : /^\d+$/).test(x));
           if (!ok) { el.setAttribute("aria-invalid", "true"); toast(t("Write instance numbers like 2; 3 (or 1,1; 2,0 with two directions)."), true); return; }
           el.removeAttribute("aria-invalid");
           upd(() => { if (list.length) f.skip = list; else delete f.skip; });
@@ -11681,7 +11717,7 @@ const FROM_SKETCH_SKIP = new Set(["sketch", "import", "save", "step", "filter", 
 const CM_FLY: Record<string, string[]> = {
   sweep: ["sweep", "loft", "boundary"],
   sweepcut: ["sweepcut", "loftcut", "boundarycut"],
-  pattern: ["lpattern", "cpattern", "mirror", "spattern", "tpattern", "cvpattern"],
+  pattern: ["lpattern", "cpattern", "mirror", "spattern", "tpattern", "cvpattern", "fpattern"],
   plane: ["plane", "axis", "point", "csys", "extrefs"],
   curves: ["helix", "sketch3d", "xyzcurve", "compcurve", "projcurve", "split"],
   bodies: ["import", "heal", "combine", "indent", "dome", "wrap", "intersect", "bsplit", "movebody", "delbody", "scale", "flex"],
@@ -11814,6 +11850,7 @@ const ICON_SVG: Record<string, string> = {
   lpattern: S('<rect x="1.5" y="6" width="3.5" height="3.5"/><rect x="6.25" y="6" width="3.5" height="3.5" opacity=".7"/><rect x="11" y="6" width="3.5" height="3.5" opacity=".45"/><path d="M2 13h12M12 11.5l2 1.5-2 1.5"/>'),
   spattern: S('<path d="M2 13 14 3" stroke-dasharray="1.5 1.5"/><rect x="1" y="11" width="3.5" height="3.5"/><rect x="6.25" y="6.25" width="3.5" height="3.5" opacity=".7"/><rect x="11.5" y="1.5" width="3.5" height="3.5" opacity=".45"/>'),
   tpattern: S('<path d="M1.5 2.5h13v11h-13zM1.5 6h13M1.5 9.5h13M6 2.5v11"/>'),
+  fpattern: S('<rect x="1.5" y="1.5" width="13" height="13" rx="1.5"/><circle cx="5" cy="5" r="1.3"/><circle cx="11" cy="5" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="5" cy="11" r="1.3"/><circle cx="11" cy="11" r="1.3"/>'),
   cvpattern: S('<path d="M1.5 13C4 4 10 12 14.5 3" stroke-dasharray="1.5 1.5"/><circle cx="2.5" cy="11" r="1.6"/><circle cx="8" cy="8.3" r="1.6" opacity=".7"/><circle cx="13" cy="5" r="1.6" opacity=".45"/>'),
   cpattern: S('<circle cx="8" cy="8" r="1"/><circle cx="8" cy="3" r="1.6"/><circle cx="12.5" cy="10.5" r="1.6" opacity=".7"/><circle cx="3.5" cy="10.5" r="1.6" opacity=".45"/>'),
   filter: S('<path d="M2 3h12l-4.5 5.5V13l-3 1.5v-6z"/>'),
