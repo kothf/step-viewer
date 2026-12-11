@@ -66,13 +66,26 @@ export async function focusBox(pg, key) {
   await pg.click(`#mc-pm [data-focus="${key}"], #mc-pm [data-k="focus-${key}"]`);
   await pg.waitForTimeout(150);
 }
+// SHOTS=1: a picture of the open command (its preview) just before ✓ and of the result after it, for a visual review
+let shotId = "", shotN = 0;
+export function shotScene(id) { shotId = id; shotN = 0; }
+export async function shot(pg, tag) {
+  if (!process.env.SHOTS) return;
+  const { mkdirSync } = await import("node:fs");
+  const dir = `${process.env.HT_OUT ?? "/tmp"}/vis`;
+  mkdirSync(dir, { recursive: true });
+  await pg.screenshot({ path: `${dir}/${shotId || "x"}-${String(++shotN).padStart(2, "0")}-${tag}.png` });
+}
 export async function ok(pg) {
   await idle(pg);
+  await pg.waitForTimeout(process.env.SHOTS ? 500 : 0);
+  await shot(pg, "preview");
   if (await pg.isVisible("#mc-ok")) await pg.click("#mc-ok");
   else await pg.click('#mc-pm [data-k="ok"]');
   await idle(pg);
   await pg.waitForTimeout(300);
   await idle(pg);
+  await shot(pg, "result");
 }
 /** Zoom to fit through the Space view picker. */
 export const fit = pg => view(pg, "fit");
@@ -101,6 +114,8 @@ export async function sketchOn(pg, where) {
   if (typeof where === "string") await pg.getByRole("button", { name: where }).last().click();
   else await at(pg, where);
   await pg.waitForTimeout(1200);
+  // The fly-out tree, once unfolded by a stray click on its header, lies over the view's top left: fold it.
+  if (await pg.isVisible("#mc-treefly:not(.closed) .mc-treefly-h")) { await pg.click("#mc-treefly .mc-treefly-h"); await pg.waitForTimeout(200); }
 }
 export const exitSketch = async pg => { await pg.click('#mc-tools [data-c="exit"]'); await idle(pg); await pg.waitForTimeout(400); };
 
@@ -155,11 +170,12 @@ export async function scenarios(pg, list) {
   const only = (process.env.ONLY ?? "").split(",").filter(Boolean);
   for (const [id, what, fn] of list) {
     if (only.length && !only.some(o => id === o || id.startsWith(o + "-"))) continue;
+    shotScene(id);
     try {
       await newPart(pg);
       await fn();
     } catch (e) {
-      check(id, false, what, { error: String(e.message ?? e).split("\n")[0] });
+      check(id, false, what, { error: String(e.message ?? e).split("\n")[0], page: (pg.errors ?? []).slice(-3) });
       await snap(pg, `${id}-error`).catch(() => {});
       for (let k = 0; k < 3; k++) { await pg.keyboard.press("Escape").catch(() => {}); await pg.waitForTimeout(150); }
       if (await pg.evaluate(() => document.getElementById("app").classList.contains("sketching"))) await pg.click('#mc-tools [data-c="exit"]').catch(() => {});

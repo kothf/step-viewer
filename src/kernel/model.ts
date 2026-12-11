@@ -7646,7 +7646,9 @@ export class Modeller {
           }
           if (this.verify && body && body !== before && !this.warning && !new this.oc.BRepCheck_Analyzer(body.shape, true, false).IsValid_2())
             this.warning = "The body did not pass the check after this feature (verification on rebuild).";
-          if (this.warning) status = { id: f.id, ok: true, code: "warning", warning: this.warning };
+          // A heal that leaves no free edge and a valid body is a report, not a warning.
+          const clean = this.warning && /^Check and heal: \d+ free edges before, 0 after; (?:not )?valid before, valid after;/.test(this.warning);
+          if (this.warning) status = { id: f.id, ok: true, code: clean ? "note" : "warning", warning: this.warning };
         } catch (err) {
           const e = err as Error;
           const coded = e instanceof FeatureError || e instanceof SheetError;
