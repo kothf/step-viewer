@@ -1679,6 +1679,9 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 /* Toolbox design library (FR-ASM-028) */
 #asm-pm[data-id="fastener"] { max-height: 80%; }
 #asm-pm .tb-q { width: 100%; box-sizing: border-box; margin: 2px 0 8px; }
+#asm-pm .asm-hands { list-style: none; margin: 4px 0; padding: 0; }
+#asm-pm .asm-hands li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+#asm-pm .asm-hands label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .tb-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 4px; margin-bottom: 8px; }
 .tb-cat { display: flex; align-items: center; gap: 4px; padding: 3px 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font-size: 12px; cursor: pointer; min-width: 0; }
 .tb-cat > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }

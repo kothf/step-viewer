@@ -1702,6 +1702,7 @@ Every requirement of phases P1–P5 was compared with the code: the feature sche
 
 | ID | Requirement | 1.87.0 | Class |
 | --- | --- | --- | --- |
+| FR-ASM-022 | **Mirror components** with opposite-hand option (P5) | 1.929.0: mirror about a flat face or origin plane; a copy is the part turned round, Opposite hand makes a mirrored part "(mirrored)" that follows the original | Done |
 | FR-ASM-030 | In-context design: edit a part inside the assembly, references to other components | Edit in context (1.135.0): the assembly shown around the part, sketches on other components' flat faces, External References list with lock / lock all; 1.544.0: Convert entities on other components' edges (lines, circles, arcs), followed by the assembly | Done |
 
 **Planned, not started:** P6 sheet metal (FR-FT-120), weldments (FR-FT-121), motion (FR-FT-122) and the scripting console; P7 server vault and git backend (FR-PDM-072, FR-PDM-073).

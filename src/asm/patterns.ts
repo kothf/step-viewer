@@ -1,10 +1,10 @@
 // Component patterns (FR-ASM-022) and exploded views (FR-ASM-023): pure transforms, no kernel.
 // Pattern instances are derived from their seeds whenever the assembly is evaluated, so they follow
 // the seeds and the direction reference; they are driven (fixed) and are not mate targets.
-import { compose, invert, rotation, translation } from "./math";
-import type { AsmDoc, CompPattern, Component, ExplodeView, Mate, Tf } from "./types";
+import { compose, invert, reflection, rotation, translation } from "./math";
+import type { AsmDoc, CompPattern, Component, ExplodeView, Mate, MirrorHand, Tf } from "./types";
 import { dirOf, type Geo } from "./solver";
-import type { V3 } from "../model/types";
+import type { Feature, PartDoc, V3 } from "../model/types";
 
 /** The transforms of instances 1…count−1 of a pattern, applied after the seed's own transform. */
 export function patternSteps(p: CompPattern, g: Geo): Tf[] {
@@ -22,6 +22,43 @@ export function patternSteps(p: CompPattern, g: Geo): Tf[] {
   return out;
 }
 
+/** Part key of the mirrored (opposite hand) version of a part, mirrored square to its axis 0/1/2 (FR-ASM-022). */
+export function mirroredKey(part: string, axis: number) { return `${part}~m${axis}`; }
+/** Name of an opposite hand part (stored English, like other generated names). */
+export function mirroredName(name: string) { return `${name} (mirrored)`; }
+
+/**
+ * The opposite hand of a part: its features up to the rollback bar, then every body mirrored about its own origin
+ * plane square to `axis` (a per-axis scale of −1, which the kernel makes a mirror). It is made again from the part
+ * whenever the assembly is evaluated, so it follows every edit of the part.
+ */
+export function mirroredDoc(pd: PartDoc, axis: number): PartDoc {
+  const f = (k: number) => ({ v: k === axis ? -1 : 1 });
+  const flip = { id: "__mirror", type: "scale", name: "Mirror hand", bodies: [], about: "origin", axes: true, factor: { v: 1 }, fx: f(0), fy: f(1), fz: f(2) } as Feature;
+  const feats = pd.features.slice(0, pd.rollback ?? pd.features.length);
+  const out: PartDoc = { ...pd, id: `${pd.id}~m${axis}`, name: mirroredName(pd.name), rollback: null, features: [...feats, flip] };
+  delete out.freezeAfter;
+  return out;
+}
+
+/** The part axis (of a component placed by `tf`) nearest the world direction `n`: what a mirror flips (FR-ASM-022). */
+export function mirrorAxis(tf: Tf, n: V3): 0 | 1 | 2 {
+  let best: 0 | 1 | 2 = 0, top = -1;
+  for (const a of [0, 1, 2] as const) { const v = Math.abs(tf[a] * n[0] + tf[4 + a] * n[1] + tf[8 + a] * n[2]); if (v > top + 1e-9) { top = v; best = a; } }
+  return best;
+}
+
+/**
+ * Where a mirror instance goes (FR-ASM-022): the world mirror `M` about the plane times the seed's place times a
+ * mirror in part coordinates (about `at` for a copy, about the origin for the opposite hand part), so the product
+ * turns without mirroring, as a placement must.
+ */
+export function mirrorTf(plane: { p: V3; n: V3 }, seed: Tf, h: MirrorHand): Tf {
+  const e: V3 = [0, 0, 0]; e[h.axis] = 1;
+  const local = reflection(h.hand === "opposite" ? [0, 0, 0] : h.at, e);
+  return compose(reflection(plane.p, plane.n), compose(seed, local));
+}
+
 export interface Expanded {
   doc: AsmDoc;
   /** Derived component id → its pattern and seed. */
@@ -36,13 +73,32 @@ export function expandPatterns(doc: AsmDoc, worldGeo: (ref: { comp: string; face
   const bad: string[] = [];
   if (!doc.patterns?.length) return { doc, instances, bad };
   const comps: Component[] = [...doc.components];
+  const parts: AsmDoc["parts"] = { ...doc.parts };
   const used = new Map<string, number>();
   for (const c of doc.components) used.set(c.part, (used.get(c.part) ?? 0) + 1);
   for (const p of doc.patterns) {
     if (p.suppressed) continue;
     const g = p.dir && worldGeo(p.dir);
     const seeds = p.seeds.map(id => doc.components.find(c => c.id === id)).filter((c): c is Component => !!c && !c.suppressed);
-    if (!g || !seeds.length || (p.kind === "circular" && g.k !== "axis")) { bad.push(p.id); continue; }
+    if (!g || !seeds.length || (p.kind === "circular" && g.k !== "axis") || (p.kind === "mirror" && g.k !== "plane")) { bad.push(p.id); continue; }
+    if (p.kind === "mirror" && g.k === "plane") {
+      for (const s of seeds) {
+        let h = p.hands?.[s.id] ?? { hand: "copy", axis: mirrorAxis(s.tf, g.n), at: [0, 0, 0] };
+        const src = doc.parts[s.part];
+        let part = s.part, base = s.name.replace(/<\d+>$/, "");
+        if (h.hand === "opposite" && src && !src.asm) {
+          part = mirroredKey(s.part, h.axis);
+          parts[part] ??= { name: mirroredName(src.name), file: `${mirroredName(src.name)}.mcadprt`, doc: mirroredDoc(src.doc, h.axis) };
+          base = mirroredName(base);
+        } else if (h.hand === "opposite") h = { ...h, hand: "copy" };
+        const n = (used.get(part) ?? 0) + 1;
+        used.set(part, n);
+        const id = `${p.id}~${s.id}~1`;
+        comps.push({ id, name: `${base}<${n}>`, part, tf: mirrorTf(g, s.tf, h), fixed: true, ...(s.hidden ? { hidden: true } : {}), ...(s.color ? { color: s.color } : {}), ...(s.opacity !== undefined ? { opacity: s.opacity } : {}) });
+        instances.set(id, { pattern: p.id, seed: s.id, k: 1 });
+      }
+      continue;
+    }
     patternSteps(p, g).forEach((t, i) => {
       for (const s of seeds) {
         const n = (used.get(s.part) ?? 0) + 1;
@@ -54,7 +110,7 @@ export function expandPatterns(doc: AsmDoc, worldGeo: (ref: { comp: string; face
       }
     });
   }
-  return { doc: { ...doc, components: comps }, instances, bad };
+  return { doc: { ...doc, components: comps, parts }, instances, bad };
 }
 
 /** Each component's offset in an exploded view (the steps add up in order). */

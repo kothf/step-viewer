@@ -128,11 +128,21 @@ export interface Mate {
   along?: V3;
 }
 
-/** Linear or circular pattern of components along a face's normal / cylinder axis. */
+/**
+ * How one seed of a mirror pattern is mirrored (FR-ASM-022). "copy": the same part, turned so that it looks mirrored
+ * (exact for a part symmetric about its own plane square to `axis` through `at`, part coordinates); "opposite": a
+ * mirrored version of the part (`mirroredKey(part, axis)`, made from the part whenever the assembly is evaluated) placed
+ * as the true mirror image. `axis` = the part axis nearest the mirror plane's normal when the pattern was made.
+ */
+export interface MirrorHand { hand: "copy" | "opposite"; axis: 0 | 1 | 2; at: V3 }
+
+/** Linear or circular pattern of components along a face's normal / cylinder axis, or a mirror about a flat face. */
 export interface CompPattern {
   id: string;
   name: string;
-  kind: "linear" | "circular";
+  kind: "linear" | "circular" | "mirror";
+  /** Mirror: per seed id. */
+  hands?: Record<string, MirrorHand>;
   seeds: string[];
   /** Direction (linear: plane normal or axis direction) or axis (circular: a cylindrical face). */
   dir: MateRef | null;

@@ -2,7 +2,7 @@
 // makes, checked against values worked out by hand. Parts: a pin Ø20 × 60 and a plate 100 × 60 × 20 with a Ø20 hole
 // at x 25, both made by clicks. Every action is a real click, key or pick; window.__sv is only read.
 import { open, snap, check, finish, idle, clickAt, openFiles } from "./lib.mjs";
-import { makePart } from "./mates.mjs";
+import { makePart, faceSpot } from "./mates.mjs";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 const ONLY = process.env.ONLY ? process.env.ONLY.split(",") : null;
 const want = id => !ONLY || ONLY.some(o => id.startsWith(o));
@@ -109,6 +109,49 @@ if (want("A-asmmass")) {
   check("A-asmmass", Math.abs(v - V) < 1 && Math.abs(cz - CZ) < 0.01 && Math.abs(cx - CX) < 0.01,
     `assembly mass properties = the parts added: volume ${V.toFixed(2)}, centre of mass x ${CX.toFixed(4)}, z ${CZ.toFixed(4)}`, m, await snap(pg, "asm-mass"));
   await closeMass();
+}
+
+if (want("A-mirror")) {
+  // Mirror components about the plate's +X side face (x = 50). A copy keeps the plate's hand: x → 100 + x, so its
+  // centre of mass goes to 100 + PLATE_CX; the opposite hand is the plate mirrored: x → 100 − x, centre 100 − PLATE_CX.
+  const PX = "f => f.type === 'plane' && f.normal[0] > 0.99";
+  const run = async opposite => {
+    const c = await comps();
+    await pg.locator(`#asm-tree .ft-row[data-id="${c[0].id}"]`).click();
+    await pg.waitForTimeout(300);
+    await pg.click('#asm-tools [data-ac="amirror"]');
+    await pg.waitForSelector('#asm-pm [data-focus="dir"]');
+    const spot = await faceSpot(pg, 0, PX);
+    if (spot) await clickAt(pg, spot);
+    await pg.waitForTimeout(800);
+    const tag = opposite ? "opposite" : "copy";
+    if (opposite) { await pg.click(`#asm-pm input[data-hand="${c[0].id}"]`); await pg.waitForTimeout(800); }
+    const panel = await pg.evaluate(() => ({ title: document.querySelector("#asm-pm h3")?.textContent, hands: [...document.querySelectorAll("#asm-pm input[data-hand]")].map(i => i.checked) }));
+    const preview = await snap(pg, `mirror-${tag}-preview`);
+    await pg.click("#asm-pm [data-a=ok]");
+    await pg.waitForTimeout(2500);
+    await idle(pg);
+    await pg.mouse.move(vp[0], vp[1]);
+    await pg.keyboard.press("Escape");
+    await pg.keyboard.press("f");
+    await pg.waitForTimeout(800);
+    const pats = await pg.evaluate(() => (window.__sv.asm.doc.patterns ?? []).map(p => ({ kind: p.kind, seeds: p.seeds, hands: p.hands })));
+    const m = await mass();
+    const v = num(m?.kv.Volume), cx = num(m?.com[0]), cz = num(m?.com[2]);
+    const V = 2 * PLATE_V + PIN_V, X2 = opposite ? 100 - PLATE_CX : 100 + PLATE_CX;
+    const CX = PLATE_V * (PLATE_CX + X2) / V, CZ = (2 * PLATE_V * 10 + PIN_V * 30) / V;
+    const hand = pats[0]?.hands?.[c[0].id]?.hand;
+    check(`A-mirror-${tag}`, !!spot && spot && pats.length === 1 && pats[0].kind === "mirror" && hand === tag && Math.abs(v - V) < 1 && Math.abs(cx - CX) < 0.01 && Math.abs(cz - CZ) < 0.01,
+      `Mirror components (${tag}) of the plate about its x = 50 face: volume ${V.toFixed(2)}, centre of mass x ${CX.toFixed(4)} (mirrored plate at ${X2.toFixed(4)}), z ${CZ.toFixed(4)}`,
+      { spot, panel, pats, m, preview }, await snap(pg, `mirror-${tag}-result`));
+    await closeMass();
+    // put the assembly back as it was for the rows after this one
+    await pg.mouse.move(vp[0], vp[1]);
+    for (let i = 0; i < 4 && (await pg.evaluate(() => (window.__sv.asm.doc.patterns ?? []).length)); i++) { await pg.keyboard.press("Control+z"); await pg.waitForTimeout(1200); }
+    await idle(pg);
+  };
+  await run(false);
+  await run(true);
 }
 
 if (want("A-bom")) {
