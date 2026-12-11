@@ -172,6 +172,7 @@ ${tryIt("cmd:hole", "Открыть отверстие")}
 <li><b>Table driven pattern</b> moves copies by X, Y offsets typed one row per copy, along the part's axes or a coordinate system.</li>
 <li><b>Curve driven pattern</b> puts copies along a sketch curve, a helix or a 3D curve you pick in the tree, a spacing apart or spread equally over the curve.</li>
 <li><b>Align to curve</b> turns each copy with the curve.</li>
+<li><b>Fill pattern</b> covers a flat face with copies of a hole or a cut: pick the seed in the tree, then click the face. <b>Square</b> puts them in rows and columns, <b>Staggered</b> shifts every other row (60° gives equal triangles). The margin keeps copies clear of the face's edges and of holes already in it; click a red dot to leave that place out.</li>
 </ul></li>
 <li><b>Geometry pattern</b>: with the box on (the default), feature patterns and mirrors copy the seed's shape. Turn it off and each instance is built again where it lands, so an extrude up to a face stops at that face at every place, even where it is higher or lower than at the seed.</li>
 </ul>
@@ -184,6 +185,7 @@ ${tryIt("cmd:lpattern", "Open Linear pattern")}
 <li><b>Массив, управляемый таблицей</b> смещает копии на X, Y, по строке на копию, вдоль осей детали или системы координат.</li>
 <li><b>Массив по кривой</b> ставит копии вдоль кривой эскиза, спирали или 3D-кривой, выбранной в дереве, с заданным шагом или равномерно по всей кривой.</li>
 <li><b>Выравнивать по кривой</b> поворачивает каждую копию вместе с кривой.</li>
+<li><b>Массив заполнения</b> покрывает плоскую грань копиями отверстия или выреза: выберите исходный элемент в дереве, затем щёлкните грань. <b>Сетка</b> ставит их рядами и столбцами, <b>В шахматном порядке</b> сдвигает каждый второй ряд (60° даёт равные треугольники). Запас держит копии в стороне от краёв грани и уже имеющихся отверстий; щёлкните красную точку, чтобы пропустить это место.</li>
 </ul></li>
 <li><b>Геометрический массив</b>: если флажок установлен (по умолчанию), массивы и зеркальные отражения элементов копируют форму исходного элемента. Снимите его, и каждый экземпляр строится заново на своём месте, поэтому вытягивание до грани везде останавливается у этой грани, даже там, где она выше или ниже, чем у исходного элемента.</li>
 </ul>

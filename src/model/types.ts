@@ -587,8 +587,21 @@ export interface CircularPatternFeature extends CopySource {
 export interface SketchPatternFeature extends CopySource {
   id: string; type: "spattern"; name: string; suppressed?: boolean;
   features: string[];
-  src: "sketch" | "table" | "curve";
+  src: "sketch" | "table" | "curve" | "fill";
   sketch?: string;
+  /**
+   * Fill pattern (src "fill"): copies at the places of a grid in the flat face `region` (from the seed's
+   * centre) whose outline stays inside the face, at least `margin` from its edge. `layout` square = columns
+   * `spacing` and rows `spacing2` apart; stagger = rows `spacing`·sin(`stagger`) apart, each shifted
+   * `spacing`·cos(`stagger`). `angle` turns the grid from the face's X (world X seen on the face, else Y).
+   * Skip keys are "column,row" from the seed.
+   */
+  region?: FaceRef;
+  layout?: "square" | "stagger";
+  spacing2?: Num;
+  stagger?: Num;
+  angle?: Num;
+  margin?: Num;
   /** Sketch point used as the seed's reference point; absent: the seed's centroid. */
   refPt?: string;
   /** Table rows: offsets from the seed along the coordinate system's X and Y. */

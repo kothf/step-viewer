@@ -25,6 +25,7 @@ import { loopPolygon, polyArea, sketchCurves, sketchPath, sketchProfile, type Pr
 import { splineBezierN } from "../sketch/spline";
 import { segSpline } from "../sketch/wrap";
 import { FlexError, flexAffine, flexIdle, flexLinear, flexMap, flexPoint, type FlexMap } from "../model/flex";
+import { fillPlaces } from "../model/fill";
 import { arc3, chain3d, fillets3d, segPoints, solve3d } from "../sketch/sketch3d";
 import { applyExt, piercePoint, projectEdge, uvOf, type ModelEdge } from "../sketch/external";
 import { circleEdge, lineEdge } from "../sketch/silhouette";
@@ -7326,6 +7327,7 @@ export class Modeller {
   private sketchPattern(f: SketchPatternFeature, doc: PartDoc, prev: Named | null, frames: Record<string, Frame>): Named {
     const oc = this.oc;
     if (f.src === "curve") return this.curvePattern(f, doc, prev, frames);
+    if (f.src === "fill") return this.fillPattern(f, doc, prev, frames);
     const set = this.seedSet(f, doc, prev);
     const offs: V3[] = [];
     if (f.src === "table") {
@@ -7355,6 +7357,75 @@ export class Modeller {
       xfs.push({ trsf, tag: k => f.copy === "bodies" ? `p${i}b${k}` : `p${i}s${k}`, label: String(i + 1) });
     });
     if (!xfs.length) throw new FeatureError("E-SPAT-NONE", f.src === "table" ? "Add table rows with offsets other than 0, 0." : "The sketch has no free points away from the seed.");
+    return this.copyBy(f, prev!, set, xfs, { doc, frames });
+  }
+
+  /**
+   * Fill pattern: the flat face `region` is sampled into 2D loops in its plane, the seed's outline (its
+   * edges seen along the face normal) round its centre, and `fillPlaces` keeps the grid places where a copy
+   * lies wholly inside the face. The seed's own opening in the face is left out of the loops, so the grid can
+   * run next to it.
+   */
+  private fillPattern(f: SketchPatternFeature, doc: PartDoc, prev: Named | null, frames: Record<string, Frame>): Named {
+    const oc = this.oc;
+    const set = this.seedSet(f, doc, prev);
+    if (!f.region) throw new FeatureError("E-FPAT-REGION", "Pick the flat face to fill.");
+    const face = this.resolveFace(prev, f.region);
+    const pl = this.facePlane(face);
+    if (!pl) throw new FeatureError("E-FPAT-FLAT", "The face to fill must be flat.");
+    const n = unit(pl.n);
+    let ux = sub3([1, 0, 0], mul(n, n[0]));
+    if (Math.hypot(...ux) < 0.1) ux = sub3([0, 1, 0], mul(n, n[1]));
+    const U = unit(ux), Vv = cross(n, U);
+    const c = this.spotCentre(set, prev);
+    if (!c) throw new FeatureError("E-PAT-NONE", "No copy touches the body.");
+    const o = sub3(c, mul(n, dot(sub3(c, pl.p), n)));
+    const to2 = (q: V3): [number, number] => { const d = sub3(q, o); return [dot(d, U), dot(d, Vv)]; };
+    const edgeSamples = (e: any, k: number): V3[] => {
+      const ad = new oc.BRepAdaptor_Curve_2(e), a = ad.FirstParameter(), b = ad.LastParameter(), out: V3[] = [];
+      const lin = ad.GetType() === oc.GeomAbs_CurveType.GeomAbs_Line;
+      const m = lin ? 1 : k;
+      for (let i = 0; i <= m; i++) out.push(this.xyz(ad.Value(a + ((b - a) * i) / m)));
+      ad.delete();
+      return out;
+    };
+    // The seed's outline: every edge of what is copied, flattened onto the face's plane.
+    const shapes = set.idx.length ? set.idx.map(i => set.list[i].shape) : set.tools.map(t => t.shape.shape);
+    const foot: [number, number][] = [];
+    for (const sh of shapes) for (const e of this.sub(sh, "EDGE")) for (const q of edgeSamples(e, 32)) foot.push(to2(q));
+    if (!foot.length) throw new FeatureError("E-PAT-NONE", "No copy touches the body.");
+    let fx0 = Infinity, fy0 = Infinity, fx1 = -Infinity, fy1 = -Infinity;
+    for (const q of foot) { fx0 = Math.min(fx0, q[0]); fy0 = Math.min(fy0, q[1]); fx1 = Math.max(fx1, q[0]); fy1 = Math.max(fy1, q[1]); }
+    const ft = 1e-4 * Math.max(1, fx1 - fx0, fy1 - fy0);
+    const loops: [number, number][][] = [];
+    for (const e of this.sub(face, "EDGE")) {
+      const pts = edgeSamples(e, 48).map(to2);
+      // The seed's own opening (every point within its outline's box) is not a boundary.
+      if (pts.every(q => q[0] > fx0 - ft && q[0] < fx1 + ft && q[1] > fy0 - ft && q[1] < fy1 + ft)) continue;
+      loops.push(pts);
+    }
+    const sp = f.spacing?.v ?? 0, row = (f.spacing2 ?? f.spacing)?.v ?? 0;
+    const stag = f.layout === "stagger", st = f.stagger?.v ?? Math.PI / 3;
+    if (!(sp > 1e-6) || (!stag && !(row > 1e-6))) throw new FeatureError("E-FT-ZERO", "The spacing must be more than 0.");
+    if (stag && !(st > 0.0175 && st < Math.PI - 0.0175)) throw new FeatureError("E-FPAT-STAGGER", "The stagger angle must be between 1° and 179°.");
+    const { places, many } = fillPlaces(loops, foot, { layout: stag ? "stagger" : "square", spacing: sp, row, stagger: st, angle: f.angle?.v ?? 0, margin: f.margin?.v ?? 0 });
+    if (many) throw new FeatureError("E-FPAT-MANY", "More than 2000 copies fit: make the spacing larger.");
+    const skip = new Set(f.skip ?? []);
+    const at = (p: [number, number]): V3 => add(o, add(mul(U, p[0]), mul(Vv, p[1])));
+    const spots: PatternSpot[] = [];
+    const xfs: { trsf: any; tag: (k: number) => string; label: string }[] = [];
+    for (const q of places) {
+      const w = at(q.p);
+      spots.push({ key: q.key, p: add(c, sub3(w, o)) });
+      if (skip.has(q.key)) continue;
+      const trsf = new oc.gp_Trsf_1();
+      trsf.SetTranslation_1(this.V(sub3(w, o)));
+      xfs.push({ trsf, tag: k => f.copy === "bodies" ? `f${q.i}_${q.j}b${k}` : `f${q.i}_${q.j}s${k}`, label: q.key });
+    }
+    const a = f.angle?.v ?? 0;
+    spots.push({ key: "@1", p: c, d: add(mul(U, Math.cos(a)), mul(Vv, Math.sin(a))) });
+    this.spots.set(f.id, spots);
+    if (!xfs.length) throw new FeatureError("E-FPAT-NONE", places.length ? "Every instance is skipped." : "No copy fits inside the face: make the spacing or the margin smaller.");
     return this.copyBy(f, prev!, set, xfs, { doc, frames });
   }
 
