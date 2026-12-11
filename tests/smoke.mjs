@@ -9058,6 +9058,34 @@ try {
     });
     check(mech.two.includes("cam") && mech.cam.a.startsWith("@c:") && /Cam profile/.test(mech.cam.text) && !/thickness/.test(mech.cam.problem ?? ""), `asm 1.890: Cam follower takes a cylinder as a cam profile; held by a concentric mate it is a conflict, not "off the cam" (${JSON.stringify(mech.cam)})`);
     check(mech.rackFits.includes("rack") && !mech.rackFits.includes("path") && mech.ratio > 0 && ["ujoint", "coupler", "gear"].every(k => mech.two.includes(k)) && !mech.two.includes("rack"), `asm 1.885: mechanical mates offered by reference kinds (${JSON.stringify(mech)})`);
+    // 1.929: Mirror components about the plate's +X face: a copy keeps the part (turned round, det +1); the opposite
+    // hand is a part of its own made from the plate with a mirroring Scale feature (FR-ASM-022).
+    const mir0 = await mp.evaluate(() => {
+      const a = window.__sv.asm, c0 = a.doc.components[0], g = a.geo.get(c0.part);
+      const face = [...g.entries()].find(([k, v]) => !k.startsWith("@") && v.k === "plane" && v.n[0] > 0.99)?.[0];
+      a.startPattern(undefined, "mirror");
+      a.patterning.seeds = [c0.id]; a.patterning.dir = { comp: c0.id, face }; a.renderPanel();
+      const panel = { title: document.querySelector("#asm-pm h3")?.textContent, hands: document.querySelectorAll("#asm-pm input[data-hand]").length };
+      a.okPattern();
+      return { face: !!face, panel };
+    });
+    await shown(3);
+    const mirOf = () => mp.evaluate(() => {
+      const a = window.__sv.asm, ex = a.expanded.doc, i = ex.components.find(c => c.id.includes("~")), t = i.tf;
+      const det = t[0] * (t[5] * t[10] - t[6] * t[9]) - t[1] * (t[4] * t[10] - t[6] * t[8]) + t[2] * (t[4] * t[9] - t[5] * t[8]);
+      return { n: ex.components.length, det, key: i.part, same: i.part === a.doc.components[0].part, name: i.name, last: ex.parts[i.part]?.doc.features.at(-1)?.type };
+    });
+    const mirCopy = await mirOf();
+    await mp.evaluate(() => { const a = window.__sv.asm, id = a.doc.components[0].id; a.change(d => { d.patterns.find(x => x.kind === "mirror").hands[id].hand = "opposite"; }); });
+    await mp.waitForFunction(() => window.__sv.asm.expanded?.doc.components.some(c => /~m\d$/.test(c.part)), null, { timeout: 120000 });
+    await shown(3);
+    const mirOpp = await mirOf();
+    await mp.evaluate(() => { const a = window.__sv.asm; a.undo(); a.undo(); });
+    await shown(2);
+    const mirLeft = await mp.evaluate(() => window.__sv.asm.doc.patterns?.length ?? 0);
+    check(mir0.face && mir0.panel.title === "Mirror components" && mir0.panel.hands === 1 && mirCopy.n === 3 && Math.abs(mirCopy.det - 1) < 1e-9 && mirCopy.same
+      && /~m0$/.test(mirOpp.key) && Math.abs(mirOpp.det - 1) < 1e-9 && mirOpp.last === "scale" && /\(mirrored\)/.test(mirOpp.name) && mirLeft === 0,
+      `asm 1.929: Mirror components: a copy turned round and an opposite-hand part (${JSON.stringify({ mir0, mirCopy, mirOpp, mirLeft })})`);
     // Delete the coincident mate from the tree: the pin can slide along the axis again.
     await mp.hover("#asm-tree .ft-mate >> nth=1");
     await mp.click('#asm-tree .ft-mate >> nth=1 >> [data-a="del"]');

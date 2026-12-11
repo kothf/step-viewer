@@ -138,6 +138,8 @@ assembly, the pin inserted and typed to 0, 0, 0 with Move component so it passes
 |---|---|---|
 | A-mass | Mass properties of the plate: volume 120 000 − π·10²·20 = 113 716.81 mm³, centre of mass x −π·10²·20·25 / V = −1.381, z 10 | pass |
 | A-move | Move component with 0, 0, 0 typed puts the pin's origin at the assembly origin | pass |
+| A-mirror-copy | Mirror the plate about its x = 50 face as a copy: volume 2·113 716.81 + pin = 246 283.19 mm³, centre of mass x 44.898 (the plate turned round: box middle at 100, centre of mass at 100 − 1.381 = 98.619), z 11.531 | pass |
+| A-mirror-opposite | The same with Opposite hand ticked: same volume, x 46.173 (mirrored part at 101.381: its hole is mirrored inside the part), a "(mirrored)" part in the tree | pass |
 | A-interfere | Interference: one pair, π·10²·20 = 6 283.19 mm³ | pass |
 | A-asmmass | Mass properties of the assembly with nothing picked = the parts added: 132 566.37 mm³, centre of mass x −1.185, z 12.844 | pass |
 | A-bom | after Ctrl+C / Ctrl+V of the pin the BOM has two rows, quantities 2 and 1 | pass |
@@ -219,6 +221,7 @@ numbers in `weldments.mjs`, `weldments2.mjs`, `weldments3.mjs`.
 |---|---|---|
 | 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6, S 10 of 10, O 11 of 11, X 8 of 8, H 4 of 4, V 7 of 7 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
 | 2026-12-11 | 1.926.0 | Visual round (`SHOTS=1` saves each preview before ✓ and each result after, in `$HT_OUT/vis`): every picture looked at. Fixed: Heal on a clean body was a warning; Delete Body showed no preview of what goes; value labels overlapped; Properties called a part being edited empty. All rows pass again |
+| 2026-12-11 | 1.929.0 | New rows A-mirror-copy and A-mirror-opposite pass against hand values; previews and results looked at (fixed: a bullet before each Opposite hand row) |
 | 2026-12-11 | 1.928.0 | New row P-fpattern (Fill pattern): square, staggered and skipped places pass against hand counts; preview and result pictures looked at |
 
 Note on the wind tunnel at grid level 1 (12 cells across the model): the wake between two cubes one behind the other is

@@ -22,7 +22,7 @@ import { ModifyBox } from "../modifyBox";
 import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
 import { encodeAsmPreview, placedPreview, placedText, readAsmPreview } from "./preview";
 import { asmCtxMark, BAD_FILE_CHARS, hasContent, nextPartName } from "./inPlace";
-import { IDENTITY, applyDir, applyPoint, compose, fromPose, invert, poseAngles, rotation, translation } from "./math";
+import { IDENTITY, applyDir, applyPoint, compose, fromPose, invert, poseAngles, reflection, rotation, translation } from "./math";
 import { activateState, addState, deleteState } from "./states";
 import { stepName } from "./steps";
 import { activateConfig, addConfig, deleteConfig, partUsed } from "./configs";
@@ -54,9 +54,9 @@ import { findMaterial, toRef, type MatRef } from "../tools/materials";
 import { FASTENERS, TOOLBOX_GROUPS, defaultLength, fastenerInfo, fastenerOfId, fastenerLengths, fastenerName, fastenerPart, fastenerSizes, lengthFor, lengthLabel, searchFasteners, sizeForHole, type FastenerKind, type ToolboxGroup } from "./fasteners";
 import { fastenerShape, shapeSvg, shapeVolume, type ToolShape } from "./toolboxShape";
 import { fanById, fanRatings } from "../flow/fans";
-import { applySolved, autoExplode, expandPatterns, explodeAt, explodeOffsets, flattenSubs, patternSteps, solveView, topOf, type Expanded } from "./patterns";
+import { applySolved, autoExplode, expandPatterns, explodeAt, explodeOffsets, flattenSubs, mirrorAxis, mirrorTf, patternSteps, solveView, topOf, type Expanded } from "./patterns";
 import { STOPPED, type AsmFeatureStatus } from "../model/kernelClient";
-import type { AsmComponentStatus, AsmDoc, AsmFeature, CompPattern, Component, ExplodeStep, ExplodeView, Mate, MateRef, MateType, Tf } from "./types";
+import type { AsmComponentStatus, AsmDoc, AsmFeature, CompPattern, Component, ExplodeStep, ExplodeView, Mate, MateRef, MirrorHand, MateType, Tf } from "./types";
 import type { BodyProps, PartDoc, PlaneRef, RouteEnd, V3 } from "../model/types";
 import { bodyMasses, combine, rotateSym, type MassBody, type OwnBody } from "../tools/inertia";
 import type { PartData, TreeNode } from "../topology";
@@ -2078,12 +2078,12 @@ export class AsmController {
     this.renderAll();
   }
 
-  startPattern(edit?: CompPattern) {
+  startPattern(edit?: CompPattern, kind: CompPattern["kind"] = "linear") {
     if (!this.doc) return;
     this.closeTools();
-    const sel = this.comp(this.selected);
-    this.patterning = edit ? { edit: edit.id, kind: edit.kind, seeds: [...edit.seeds], dir: edit.dir ? { ...edit.dir } : null, count: edit.count, spacing: edit.spacing, equal: edit.equal, flip: edit.flip, focus: "dir" }
-      : { kind: "linear", seeds: sel ? [sel.id] : [], dir: null, count: 3, spacing: 20, focus: sel ? "dir" : "seeds" };
+    const sel = this.selection().map(id => this.comp(id)).filter((c): c is Component => !!c);
+    this.patterning = edit ? { edit: edit.id, kind: edit.kind, seeds: [...edit.seeds], dir: edit.dir ? { ...edit.dir } : null, count: edit.count, spacing: edit.spacing, equal: edit.equal, flip: edit.flip, hands: edit.hands ? JSON.parse(JSON.stringify(edit.hands)) : undefined, focus: "dir" }
+      : { kind, seeds: sel.map(c => c.id), dir: null, count: kind === "mirror" ? 2 : 3, spacing: 20, focus: sel.length ? "dir" : "seeds" };
     this.renderAll();
     this.drawPicks();
     this.drawPatternPreview();
@@ -2099,13 +2099,41 @@ export class AsmController {
       if (p.seeds.length && !p.dir) p.focus = "dir";
     } else {
       const g = face && this.geo.get(c.part)?.get(face);
-      if (!g || g.k === "point" || (p.kind === "circular" && g.k !== "axis")) { toast(p.kind === "circular" ? t("Pick a cylindrical face for the axis.") : t("Pick a flat or cylindrical face."), true); return; }
+      if (!g || g.k === "point" || (p.kind === "circular" && g.k !== "axis") || (p.kind === "mirror" && g.k !== "plane")) { toast(p.kind === "circular" ? t("Pick a cylindrical face for the axis.") : p.kind === "mirror" ? t("Pick a flat face for the mirror plane.") : t("Pick a flat or cylindrical face."), true); return; }
       p.dir = { comp: id, face: face! };
+      if (p.kind === "mirror") delete p.hands;
       if (!p.seeds.length) p.focus = "seeds";
     }
     this.drawPicks();
     this.drawPatternPreview();
     this.renderPanel();
+  }
+
+  /** The mirror plane of the open mirror pattern in world coordinates, or null. */
+  private mirrorPlane(): { p: V3; n: V3 } | null {
+    const p = this.patterning, c = p?.dir && this.comp(p.dir.comp), g0 = c && this.geo.get(c.part)?.get(p!.dir!.face);
+    const g = g0 && placeGeo(g0, c!.tf);
+    return g && g.k === "plane" ? { p: g.p, n: g.n } : null;
+  }
+
+  /**
+   * How each seed of the open mirror pattern is mirrored (FR-ASM-022): the hand kept for it, else a copy; the axis is the
+   * part axis nearest the plane's normal and `at` the middle of the part's box, in part coordinates.
+   */
+  private mirrorHands(): Record<string, MirrorHand> {
+    const p = this.patterning, pl = this.mirrorPlane(), out: Record<string, MirrorHand> = {};
+    if (!p || !pl) return out;
+    for (const sid of p.seeds) {
+      const c = this.comp(sid);
+      if (!c) continue;
+      const old = p.hands?.[sid];
+      if (old) { out[sid] = old; continue; }
+      const i = this.shownIds.indexOf(sid), d = this.host.viewer.parts[i]?.data;
+      const mid: V3 = d ? [(d.bboxMin[0] + d.bboxMax[0]) / 2, (d.bboxMin[1] + d.bboxMax[1]) / 2, (d.bboxMin[2] + d.bboxMax[2]) / 2] : applyPoint(c.tf, [0, 0, 0]);
+      const at = applyPoint(invert(this.shownTf[sid] ?? c.tf), mid).map(v => Math.round(v * 1e6) / 1e6) as V3;
+      out[sid] = { hand: "copy", axis: mirrorAxis(c.tf, pl.n), at };
+    }
+    return out;
   }
 
   /** See-through copies of the seeds where the instances will go (before ✓). */
@@ -2115,7 +2143,11 @@ export class AsmController {
     if (!p || !doc || !p.dir || !p.seeds.length) return;
     const c = this.comp(p.dir.comp), g0 = c && this.geo.get(c.part)?.get(p.dir.face);
     if (!g0) return;
-    const steps = patternSteps({ id: "", name: "", ...p }, placeGeo(g0, c!.tf));
+    const pl = p.kind === "mirror" ? this.mirrorPlane() : null, hands = pl ? this.mirrorHands() : {};
+    if (p.kind === "mirror" && !pl) return;
+    // A mirror preview of the opposite hand is the seed's mesh mirrored (a matrix that mirrors; three.js turns the faces round).
+    const stepsOf = (sid: string): Tf[] => !pl ? patternSteps({ id: "", name: "", ...p }, placeGeo(g0, c!.tf))
+      : hands[sid]?.hand === "opposite" ? [reflection(pl.p, pl.n)] : [compose(mirrorTf(pl, this.comp(sid)!.tf, hands[sid]), invert(this.comp(sid)!.tf))];
     for (const sid of p.seeds) {
       const i = this.shownIds.indexOf(sid), part = this.host.viewer.parts[i];
       if (!part) continue;
@@ -2123,7 +2155,7 @@ export class AsmController {
       geom.setAttribute("position", new THREE.BufferAttribute(part.data.positions, 3));
       geom.setIndex(new THREE.BufferAttribute(part.data.index, 1));
       const mat = new THREE.MeshBasicMaterial({ color: 0xf2b705, transparent: true, opacity: 0.4, depthWrite: false });
-      for (const st of steps) {
+      for (const st of stepsOf(sid)) {
         const M = compose(st, compose(this.comp(sid)!.tf, invert(this.shownTf[sid] ?? this.comp(sid)!.tf)));
         const mesh = new THREE.Mesh(geom, mat);
         mesh.matrixAutoUpdate = false;
@@ -2138,10 +2170,11 @@ export class AsmController {
   okPattern() {
     const p = this.patterning;
     if (!p || !this.doc) return;
-    if (!p.seeds.length || !p.dir) { toast(t("Pick the components to pattern and a direction."), true); return; }
+    if (!p.seeds.length || !p.dir) { toast(p.kind === "mirror" ? t("Pick the components to mirror and a mirror plane.") : t("Pick the components to pattern and a direction."), true); return; }
     const kind = p.kind, n = (this.doc.patterns ?? []).filter(x => x.kind === kind).length + 1;
     const old = p.edit ? this.doc.patterns?.find(x => x.id === p.edit) : undefined;
-    const pat: CompPattern = { id: p.edit ?? uid("cp_"), name: old && old.kind === kind ? old.name : kind === "circular" ? `CircPattern${n}` : `LinearPattern${n}`, kind, seeds: p.seeds, dir: p.dir, count: Math.max(2, Math.round(p.count)), spacing: p.spacing };
+    const pat: CompPattern = { id: p.edit ?? uid("cp_"), name: old && old.kind === kind ? old.name : kind === "circular" ? `CircPattern${n}` : kind === "mirror" ? `MirrorComponents${n}` : `LinearPattern${n}`, kind, seeds: p.seeds, dir: p.dir, count: kind === "mirror" ? 2 : Math.max(2, Math.round(p.count)), spacing: kind === "mirror" ? 0 : p.spacing };
+    if (kind === "mirror") pat.hands = this.mirrorHands();
     if (p.equal) pat.equal = true;
     if (p.flip) pat.flip = true;
     if (old?.suppressed) pat.suppressed = true;
@@ -2156,8 +2189,55 @@ export class AsmController {
     this.change(d => { d.patterns = (d.patterns ?? []).filter(x => x.id !== id); if (!d.patterns.length) delete d.patterns; });
   }
 
+  /** The mirror pattern's panel (FR-ASM-022): plane, components, and per component the same part or the opposite hand. */
+  private renderMirrorPanel() {
+    const pm = $("#asm-pm"), p = this.patterning!, doc = this.doc!;
+    pm.hidden = false;
+    pm.dataset.id = "mirror";
+    const seeds = p.seeds.map(id => this.comp(id)?.name ?? "?").join(", ") || t("Click components in the view");
+    const root = doc.components.find(c => c.fixed && !c.suppressed) ?? doc.components[0];
+    const hands = this.mirrorHands();
+    const rows = p.seeds.map(id => {
+      const c = this.comp(id), sub = !!(c && doc.parts[c.part]?.asm), on = hands[id]?.hand === "opposite";
+      return `<li><label class="pm-check" title="${esc(sub ? t("A sub-assembly is always mirrored as the same parts.") : "")}"><input type="checkbox" data-hand="${esc(id)}"${on ? " checked" : ""}${sub ? " disabled" : ""} /> <span translate="no">${esc(c?.name ?? "?")}</span></label></li>`;
+    }).join("");
+    pm.innerHTML = `<div class="pm-head pm-top"><h3>${esc(t("Mirror components"))}</h3><span class="pm-okc"><button class="pm-ok" data-a="ok" title="${esc(t("OK (Enter)"))}" aria-label="${esc(t("OK (Enter)"))}">✓</button><button class="pm-cancel" data-a="cancel" title="${esc(t("Cancel (Esc)"))}" aria-label="${esc(t("Cancel (Esc)"))}">✕</button></span></div>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Mirror plane"))}</legend><div class="pm-field"><span>${esc(t("Reference"))}</span><button class="pm-box${p.focus === "dir" ? " focus" : ""}" data-focus="dir" translate="no">${esc(p.dir ? this.refText(p.dir) : t("Click a face"))}</button></div>`
+      + `<p class="pm-help muted">${esc(t("Click a flat face, or take an origin plane of {name}.", { name: root?.name ?? "" }))}</p>`
+      + (root ? `<div class="pm-field asm-morg"><span>${esc(t("Origin"))}</span><span class="pm-mates">${(["XY", "YZ", "ZX"] as const).map(k => `<button class="btn small${p.dir?.comp === root.id && p.dir.face === `@o:${k}` ? " on" : ""}" data-mporg="${k}" title="${esc(t(ORIGIN_LABEL[k]))}" aria-label="${esc(t(ORIGIN_LABEL[k]))}" translate="no">${k}</button>`).join("")}</span></div>` : "")
+      + `</fieldset>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Components to mirror"))}</legend><div class="pm-field"><span>${esc(t("Seeds"))}</span><button class="pm-box${p.focus === "seeds" ? " focus" : ""}" data-focus="seeds" translate="no">${esc(seeds)}</button></div></fieldset>`
+      + (p.seeds.length ? `<fieldset class="pm-group"><legend>${esc(t("Opposite hand"))}</legend><ul class="pm-list asm-hands">${rows}</ul><p class="pm-help muted">${esc(t("Ticked: a mirrored version (left and right hand), made from the part and updated with it. Not ticked: the same part, turned round."))}</p></fieldset>` : "");
+    pm.querySelector("[data-a=ok]")!.addEventListener("click", () => this.okPattern());
+    pm.querySelector("[data-a=cancel]")!.addEventListener("click", () => this.closeTools());
+    pm.querySelectorAll<HTMLElement>("[data-focus]").forEach(b => b.addEventListener("click", () => { p.focus = b.dataset.focus as "seeds" | "dir"; this.renderPanel(); }));
+    const redraw = () => { this.drawPicks(); this.drawPatternPreview(); this.renderPanel(); };
+    pm.querySelectorAll<HTMLElement>("[data-mporg]").forEach(b => b.addEventListener("click", () => {
+      if (!root) return;
+      p.dir = { comp: root.id, face: `@o:${b.dataset.mporg}` };
+      delete p.hands;
+      if (!p.seeds.length) p.focus = "seeds";
+      redraw();
+    }));
+    pm.querySelectorAll<HTMLInputElement>("[data-hand]").forEach(i => i.addEventListener("change", () => {
+      const h = this.mirrorHands(), id = i.dataset.hand!;
+      if (h[id]) h[id] = { ...h[id], hand: i.checked ? "opposite" : "copy" };
+      p.hands = h;
+      this.drawPatternPreview();
+    }));
+    const dirBox = pm.querySelector<HTMLElement>("[data-focus=dir]"), seedBox = pm.querySelector<HTMLElement>("[data-focus=seeds]");
+    if (dirBox) wireClearBox(dirBox, { key: "dir", name: t("Mirror plane"), filled: !!p.dir, clear: () => { p.dir = null; p.focus = "dir"; delete p.hands; redraw(); }, pick: () => { p.focus = "dir"; this.renderPanel(); } });
+    if (seedBox) wireClearBox(seedBox, {
+      key: "seeds", name: t("Seeds"), filled: p.seeds.length > 0,
+      clear: () => { p.seeds = []; p.focus = "seeds"; redraw(); },
+      items: p.seeds.map(id => ({ name: this.comp(id)?.name ?? "?", remove: () => { p.seeds = p.seeds.filter(s => s !== id); redraw(); } })),
+      pick: () => { p.focus = "seeds"; this.renderPanel(); },
+    });
+  }
+
   private renderPatternPanel() {
     const pm = $("#asm-pm"), p = this.patterning!;
+    if (p.kind === "mirror") { this.renderMirrorPanel(); return; }
     pm.hidden = false;
     pm.dataset.id = "pattern";
     const circ = p.kind === "circular";
@@ -4845,7 +4925,8 @@ export class AsmController {
       + g(t("Mate"), b("mate", t("Mate"), t("Mate: pick two faces to position components relative to each other"), n0 < 2, !!this.mating)
         + b("move", t("Move component"), t("Move or rotate the selected component (or drag it in the view)"), !sel || !!sel.fixed)
         + b("fix", sel?.fixed ? t("Float") : t("Fix"), t("Fix or float the selected component"), !sel)) + sep
-      + g(t("Features"), b("pattern", t("Pattern"), t("Component pattern: linear or circular copies of components"), !n0, !!this.patterning)
+      + g(t("Features"), b("pattern", t("Pattern"), t("Component pattern: linear or circular copies of components"), !n0, !!this.patterning && this.patterning.kind !== "mirror")
+        + b("amirror", t("Mirror"), t("Mirror components: copies on the other side of a flat face, or mirrored versions of the parts (left and right hand)"), !n0, this.patterning?.kind === "mirror")
         + b("afeat", t("Assembly cut"), t("Assembly feature: a hole or cut extrude through several components, kept in the assembly only"), !n0, !!this.featuring)
         + b("route", t("Route"), t("Route: a pipe, tube or cable from one hole, boss or point to another, with bends, lengths and a cut list"), !n0, !!this.routing || !!this.cabling).replace("<button ", '<button aria-haspopup="menu" ')) + sep
       + g(t("Presentation"), b("explode", t("Explode"), t("Exploded view: move components apart in steps"), !n0, !!this.exploding)
@@ -4900,7 +4981,8 @@ export class AsmController {
     }
     // With faces picked, the Mate button starts the next mate afresh; an empty panel closes.
     else if (c === "mate") { const m = this.mating; if (m && !m.edit && (m.a || m.b)) { this.mateOther = null; this.mating = {}; this.drawPicks(); this.previewMate(); this.renderAll(); } else if (m) this.cancelMate(); else this.startMate(); }
-    else if (c === "pattern") { if (this.patterning) this.closeTools(); else this.startPattern(); }
+    else if (c === "pattern") { if (this.patterning && this.patterning.kind !== "mirror") this.closeTools(); else this.startPattern(); }
+    else if (c === "amirror") { if (this.patterning?.kind === "mirror") this.closeTools(); else this.startPattern(undefined, "mirror"); }
     else if (c === "explode") { if (this.exploding) this.closeTools(); else this.startExplode(); }
     else if (c === "interfere") { if (this.interfere) this.closeInterference(); else void this.runInterference(); }
     else if (c === "motion") this.motion?.open();
@@ -4979,7 +5061,7 @@ export class AsmController {
       for (const p of doc.patterns) {
         const err = bad.has(p.id) ? `<span class="ft-err" title="${esc(t("The pattern direction is missing or does not fit."))}" role="img" aria-label="${esc(t("Error"))}">⚠</span>` : "";
         const tools = `<span class="ft-tools"><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
-        html += row(p.id, p.kind === "circular" ? "✺" : "⁂", p.name, `${p.suppressed ? " sup" : ""} ft-pattern`, err + tools);
+        html += row(p.id, p.kind === "circular" ? "✺" : p.kind === "mirror" ? "⇋" : "⁂", p.name, `${p.suppressed ? " sup" : ""} ft-pattern`, err + tools);
         const inst = [...(this.expanded?.instances ?? [])].filter(([, v]) => v.pattern === p.id).map(([id]) => this.anyComp(id)).filter((c): c is Component => !!c);
         if (inst.length) html += `<div class="ft-group" role="group">${inst.map(c => row(c.id, "▣", c.name, " ft-inst")).join("")}</div>`;
       }
@@ -5745,6 +5827,7 @@ const ASM_ICONS: Record<string, string> = {
   move: AI('<path d="M8 1.5v13M1.5 8h13M8 1.5 6.5 3M8 1.5 9.5 3M8 14.5 6.5 13M8 14.5 9.5 13M1.5 8 3 6.5M1.5 8 3 9.5M14.5 8 13 6.5M14.5 8 13 9.5"/>'),
   fix: AI('<path d="M5 7V5a3 3 0 0 1 6 0v2"/><path d="M3.5 7h9v7h-9z"/>'),
   pattern: AI('<path d="M2 5h3v3H2zM6.5 5h3v3h-3zM11 5h3v3h-3z"/><path d="M2 11h12" stroke-dasharray="2 1.5"/>'),
+  amirror: AI('<path d="M8 1.5v13" stroke-dasharray="2 1.5"/><path d="M6 4L2 6.5v4L6 12zM10 4l4 2.5v4L10 12z"/>'),
   afeat: AI('<path d="M2 4h12v8H2z"/><circle cx="8" cy="8" r="2"/><path d="M8 1v3M8 12v3"/>'),
   explode: AI('<path d="M6 6h4v4H6z"/><path d="M2 2l2.5 2.5M14 2l-2.5 2.5M2 14l2.5-2.5M14 14l-2.5-2.5"/>'),
   motion: AI('<circle cx="8" cy="8" r="6"/><path d="M6.5 5.5v5l4-2.5z"/>'),
