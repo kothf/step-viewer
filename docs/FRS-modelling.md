@@ -1689,7 +1689,7 @@ Every requirement of phases P1–P5 was compared with the code: the feature sche
 | FR-FT-070 / FR-FT-071 | Linear spacing or total extent, seed only in direction 2; circular second direction (symmetric) | 1.502.0: Up to distance per direction, Pattern seed only; 1.503.0: Up to reference (plane or flat face + offset, per direction), circular Direction 2 (Symmetric or own count/angle) | Done |
 | FR-FT-073 | **Sketch-driven** pattern (P3) and table-driven pattern (P5) | 1.100.0: sketch-driven and table-driven patterns | Done |
 | FR-FT-076 | **Curve-driven** pattern (P5) | 1.779.0: along a sketch, helix or 3D curve; spacing or equal over the curve, align to curve, skip instances by their dots | Done |
-| FR-FT-077 | **Fill** pattern (P5) | 1.927.0: square or staggered over a flat face, margin clear of edges and holes, skip places by their dots | Done |
+| FR-FT-077 | **Fill** pattern (P5) | 1.928.0: square or staggered over a flat face, margin clear of edges and holes, skip places by their dots | Done |
 | FR-FT-074 | Geometry pattern option: copy the result, or re-evaluate per instance | Done in 1.141.0 (Geometry pattern box on feature patterns and mirror) | Done |
 | FR-FT-080 | Sweep start/end tangency (P5) | Done: start tangency in 1.108.0, end tangency in 1.143.0 | Done |
 | FR-FT-082 | Loft start/end constraints, connectors, guide curves | Built: ruled, close, centreline, start/end normal, guide curves (1.119.0) and connectors (1.131.0) | Built |

@@ -74,6 +74,16 @@ export function readAsmPreview(bytes: Uint8Array): Map<string, Uint8Array> {
   return out;
 }
 
+/**
+ * Where each shown component sits (`placed.json`, beside `preview.bin`): [part key, 3×4 row-major transform, colour?]
+ * per unsuppressed, unhidden component of the expanded assembly. Read by viewers outside the app (the Double Commander
+ * lister in native/dc-wlx), which have no assembly solver; the app itself places components from the document.
+ */
+export function placedText(comps: (Placed & { color?: readonly number[] })[]): string {
+  const r = (v: number) => Math.round(v * 1e6) / 1e6;
+  return JSON.stringify(comps.map(c => (c.color ? [c.part, c.tf.map(r), c.color.map(r)] : [c.part, c.tf.map(r)])));
+}
+
 /** Every component that has a kept mesh, placed: what to draw while the kernel builds. */
 export function placedPreview(comps: (Placed & { name?: string })[], kept: Map<string, Uint8Array>): { id: string; data: PartData }[] {
   const decoded = new Map<string, PartData | null>();

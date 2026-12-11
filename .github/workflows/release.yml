@@ -8,6 +8,7 @@ name: Release
 #   - the same build to GitHub Pages
 #   - the desktop app on the same release (desktop.yml): mobiuscad_<version>_amd64.deb, which kothf/apt
 #     picks up from the latest release and publishes in its APT repository,
+#     mobiuscad-doublecmd_<version>_amd64.deb + .tar.gz (the Double Commander viewer plugin, its own package),
 #     MobiusCAD_<version>_x64-setup.exe (Windows) and MobiusCAD_<version>_universal.dmg (macOS)
 on:
   push:
@@ -211,7 +212,8 @@ jobs:
     with:
       version: ${{ needs.check.outputs.tag }}
 
-  # Attaches every desktop package that built (the .deb; Windows and macOS builds are off); one that
+  # Attaches every desktop package that built (the .deb, the Double Commander plugin's .deb and
+  # .tar.gz; Windows and macOS builds are off); one that
   # failed is left out (the web release is already out) and kothf/apt keeps the previous .deb.
   desktop-upload:
     needs: [check, release, desktop]
@@ -232,7 +234,7 @@ jobs:
         run: |
           ls -l out
           shopt -s nullglob
-          files=(out/*.deb out/*.exe out/*.dmg)
+          files=(out/*.deb out/*.exe out/*.dmg out/*.tar.gz)
           if [ ${#files[@]} = 0 ]; then echo "::error::no desktop package built"; exit 1; fi
           gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
 
