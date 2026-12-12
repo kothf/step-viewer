@@ -1,4 +1,4 @@
-// Convert entities from a face, by hand (1.936.0): a click on a plate's top face takes its outline and both holes,
+// Convert entities from a face, by hand (1.937.0): a click on a plate's top face takes its outline and both holes,
 // Inner loops off takes the outline only, Select chain takes a loop from one edge, ✕ copies nothing, ✓ or Enter copies
 // in one undo step. Reference R1: plate 100 × 60 × 10 with two Ø10 through holes; the converted face extruded 5 mm
 // adds 5 × (6000 − 2 × 25π) mm³.

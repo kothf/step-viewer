@@ -1,4 +1,4 @@
-// Convert Entities from faces and sketches (1.936.0): a face's edges as loops (outer first), Inner loops off keeps
+// Convert Entities from faces and sketches (1.937.0): a face's edges as loops (outer first), Inner loops off keeps
 // only the outline, and a curve converted from an earlier sketch follows that sketch on every rebuild.
 import { test } from "node:test";
 import assert from "node:assert/strict";

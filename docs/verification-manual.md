@@ -82,6 +82,7 @@ held to, its reference, the settings used, the result, the margin and how to run
 | VM-S36 | Friction, mostly slipping: pushed 0.0015 mm | CalculiX | side reaction 1980.1 vs 1979.9 N, cross 277.5 vs 277.4 N | | pass (1 %) | `contactcheck.bench.ts shear-mid`, 3 passes |
 | VM-S37 | Side load below μN sticks, above it slips, μ 0 = frictionless | bonded stack; μN; frictionless answer | same as bonded; contact carries μN; same as μ 0 | | pass | CI `sim-friction.test.ts` |
 | VM-S38 | Upper block pressed and pushed while the lower block is held at one end only (it bends under the shear) | settles, no error | slip spreads from the most loaded places; 60 % of the face slips at 0.1 μN | | pass | CI `sim-friction.test.ts` |
+| VM-S39 | Buckling: fixed-free square column under an end push, degrees 2 to 4; the same column pulled | Euler π² E I / (4 L²) | lowest load factor 11.07, 10.85, 10.82 against 10.80; a pull gives no positive factor | | pass (3 %) | CI `sim-buckling.test.ts` |
 
 Reactions balance the applied loads to 1e-7 % in every CalculiX case.
 

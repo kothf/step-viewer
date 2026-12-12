@@ -154,6 +154,7 @@ assembly, the pin inserted and typed to 0, 0, 0 with Move component so it passes
 |---|---|---|
 | S-beam | `sim.mjs` SA1-5: a clamped bar under a tip load: tip deflection and root stress as beam theory, the reaction equals the load | pass |
 | S-modal | `modal.mjs` SA2-2/5: the clamped bar's first bending modes near 1.6 kHz; a free bar has six rigid-body modes at 0 Hz | pass |
+| S-buckling | `buckling.mjs` BK-1..6: a steel column 20 × 20 × 400 held at its foot under 10 kN: lowest load factor π² E I / (4 L² P) = 4.32, twice (two sideways directions), then about nine times that; 50 kN gives 0.86 and a warning; a pull gives no shapes and the factor of the reversed loads | pass |
 | S-loads | `loads2.mjs`, `loads3.mjs`: springs balance the pushing force; torque 20 N·m with no net force; bearing 500 N on the facing half of the hole; water 1 m above a face presses ρ·g·h·A | pass |
 | S-joints | `simasm.mjs`, `simbolt.mjs`, `simweld.mjs`, `simconn.mjs`: a connection, bolt, weld and connector each pass the whole 100 N; a 1000 N/mm spring gives 0.1 mm; a preload of 2000 N is the bolt's tension | pass |
 | S-heat | `thermal.mjs` TH-2/TH-4: 10 W in a block held at 40 °C on one face: hottest P·t / (2·k·A) above 40 °C; on a film of 40 W/(m²·K) the face settles at 25 + P / (h·A) = 150 °C | pass |
@@ -232,3 +233,5 @@ Note on the wind tunnel at grid level 1 (12 cells across the model): the wake be
 not resolved there (the back cube read 0.062 N against 0.043 to 0.047 N at levels 2 and 3), and side force under 15°
 of side-slip read 0.019 against 0.038 at level 2 and 0.059 at level 3. The tunnel tests now run at the app's default
 level 2; level 1 stays a quick first look.
+| 2026-12-12 | 1.936.0 | New row S-buckling passes (4.32 against Euler 4.32); every picture looked at. Fixed on the way: the legend said Mode shape, a label wrapped over three lines, the 3D printed section showed in a buckling study, an empty legend showed for loads that only pull |
+

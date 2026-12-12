@@ -81,12 +81,12 @@ export class SimClient {
         if (d.id !== id) return;
         if ("progress" in d) { onProgress?.(d.progress); return; }
         if ("pass" in d) { passes.push(d.pass); onPass(d.pass); }
-        else if ("done" in d) { end(); this.threads = d.threads; if (!input.modal && passes.length) { this.held = id; this.all.add(id); } resolve(passes); }
+        else if ("done" in d) { end(); this.threads = d.threads; if (!input.modal && !input.buckling && passes.length) { this.held = id; this.all.add(id); } resolve(passes); }
         else { end(); reject(new Error(d.error)); }
       };
       // a crashed worker (out of memory) is replaced at the next solve
       w.onerror = ev => { end(); this.worker?.terminate(); this.worker = null; this.dropAsks(); reject(new Error(ev.message || SIM_STOPPED)); };
-      w.postMessage({ id, type: input.modal ? "modal" : input.thermal ? "thermal" : "static", input, more });
+      w.postMessage({ id, type: input.buckling ? "buckling" : input.modal ? "modal" : input.thermal ? "thermal" : "static", input, more });
     });
   }
 
