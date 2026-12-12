@@ -8327,7 +8327,6 @@ export const RU: Record<string, string> = {
   "Lowest load over the highest: 0.5 = the load falls to half, −0.5 = it turns round at half size.": "Наименьшая нагрузка к наибольшей: 0,5 = нагрузка падает до половины, −0,5 = меняет знак при половинной величине.",
   "The stress range the detail lasts 2 million cycles at. Plain rolled steel is 160, a butt weld 71 to 112, a fillet weld's toe 36 to 80: see the tables of EN 1993-1-9.": "Размах напряжений, при котором деталь выдерживает 2 миллиона циклов. Прокат без сварки: 160, стыковой шов: 71–112, край углового шва: 36–80; см. таблицы EN 1993-1-9.",
   "Type a whole number of cycles, 1 or more.": "Введите целое число циклов, не меньше 1.",
-<<<<<<< HEAD
   "With {what} picked": "Выбрано: {what}",
   "The open part goes with the request": "Открытая деталь идёт вместе с запросом",
   "No part open: a new one will be made": "Деталь не открыта: будет создана новая",
@@ -8343,7 +8342,6 @@ export const RU: Record<string, string> = {
   "Ask the assistant about {what}": "Спросить ассистента про {what}",
   "Enter sends, Esc closes": "Enter отправляет, Esc закрывает",
   "Esc closes": "Esc закрывает",
-=======
   "Save bodies": "Сохранить тела",
   "Save Bodies": "Сохранить тела",
   "Save bodies: each solid body becomes a part file, with an assembly that puts them together": "Сохранить тела: каждое твёрдое тело становится файлом детали, а сборка ставит их на места",
@@ -8368,5 +8366,4 @@ export const RU: Record<string, string> = {
   "{file} holds {n} part file and {asm}|{file} holds {n} part files and {asm}": "В {file} — {n} файл детали и {asm}|В {file} — {n} файла деталей и {asm}|В {file} — {n} файлов деталей и {asm}",
   "{file} holds {n} part file|{file} holds {n} part files": "В {file} — {n} файл детали|В {file} — {n} файла деталей|В {file} — {n} файлов деталей",
   "Could not save the bodies: {err}": "Не удалось сохранить тела: {err}",
->>>>>>> origin/main
 };
