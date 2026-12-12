@@ -2472,7 +2472,7 @@ export class AsmController {
         const list: CtxEdgeSeen[] = [];
         for (const e of p.data.edges) {
           const a = p.faces[e.faces[0]], b = p.faces[e.faces[1]];
-          if (!a || !b || e.type === "curve") continue;
+          if (!a || !b) continue;
           list.push({ faces: [a, b], geo: moveEdgeGeo(e, q => applyPoint(inv, q), q => applyDir(inv, q)) });
         }
         this.edgeGeo.set(c.part, list);
@@ -3853,14 +3853,14 @@ export class AsmController {
         }
         return out;
       });
-      // Its edges (lines, circles, arcs) for Convert Entities in context, with the middle in its own part coordinates.
+      // Its edges (lines, circles, arcs and other curves) for Convert Entities in context, with the middle in its own part coordinates.
       const w = (q: V3): V3 => { v.set(q[0], q[1], q[2]).applyMatrix4(m); return [v.x, v.y, v.z]; };
       const wd = (q: V3): V3 => { const n = new THREE.Vector3(q[0], q[1], q[2]).applyMatrix3(nm).normalize(); return [n.x, n.y, n.z]; };
       const back = own ? invert(own.tf) : null;
       const edges: NonNullable<CtxComp["edges"]> = [];
       for (const e of part.data.edges) {
         const a = names[e.faces[0]], b = names[e.faces[1]];
-        if (!a || !b || e.type === "curve" || !back) continue;
+        if (!a || !b || !back) continue;
         const g = moveEdgeGeo(e, w, wd), pts = new Float32Array(e.pts.length);
         for (let k = 0; k < e.pts.length; k += 3) pts.set(w([e.pts[k], e.pts[k + 1], e.pts[k + 2]]), k);
         edges.push({ ...g, faces: [a, b], pts, hint: applyPoint(back, g.mid) });

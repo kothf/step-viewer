@@ -78,8 +78,15 @@ export function findCtxEdge(list: CtxEdgeSeen[], ref: EdgeRef): CtxEdgeSeen | nu
 }
 
 /** Edge geometry moved by a point map and a direction map (both rigid). */
-export function moveEdgeGeo(g: CtxEdgeGeo, pt: (p: V3) => V3, dir: (d: V3) => V3): CtxEdgeGeo {
+export function moveEdgeGeo(g: Omit<CtxEdgeGeo, "pts"> & { pts?: ArrayLike<number> }, pt: (p: V3) => V3, dir: (d: V3) => V3): CtxEdgeGeo {
+  // Only curves that are not lines or circles need their polyline to be followed (Convert Entities of a spline edge).
+  let pts: number[] | undefined;
+  if (g.type === "curve" && g.pts && g.pts.length >= 6) {
+    pts = [];
+    for (let k = 0; k + 2 < g.pts.length; k += 3) pts.push(...pt([g.pts[k], g.pts[k + 1], g.pts[k + 2]]).map(v => Math.round(v * 1e6) / 1e6));
+  }
   return {
+    ...(pts ? { pts } : {}),
     type: g.type, closed: g.closed, start: pt(g.start), end: pt(g.end), mid: pt(g.mid),
     ...(g.center ? { center: pt(g.center) } : {}), ...(g.axis ? { axis: unit(dir(g.axis)) } : {}), ...(g.radius != null ? { radius: g.radius } : {}),
   };
@@ -87,6 +94,8 @@ export function moveEdgeGeo(g: CtxEdgeGeo, pt: (p: V3) => V3, dir: (d: V3) => V3
 
 const sameGeo = (a: CtxEdgeGeo, b: CtxEdgeGeo, tol = 1e-6) => {
   const near = (p?: V3, q?: V3) => (!p && !q) || (!!p && !!q && Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < tol * 1000);
+  const P = a.pts, Q = b.pts;
+  if (!!P !== !!Q || (P && Q && (P.length !== Q.length || P.some((v, i) => Math.abs(v - Q[i]) > tol * 1000)))) return false;
   return a.type === b.type && a.closed === b.closed && near(a.start, b.start) && near(a.end, b.end) && near(a.mid, b.mid) && near(a.center, b.center) && Math.abs((a.radius ?? 0) - (b.radius ?? 0)) < tol * 1000;
 };
 
@@ -134,7 +143,7 @@ export interface CtxComp { comp: string; label: string; positions: Float32Array;
  * An edge of a context component (world mm): its two face names, polyline `pts` and kind, and `hint` = its
  * middle in the component's own part coordinates (what a converted edge stores to find it again).
  */
-export interface CtxCompEdge extends CtxEdgeGeo { faces: [string, string]; pts: Float32Array; hint: V3 }
+export interface CtxCompEdge extends Omit<CtxEdgeGeo, "pts"> { faces: [string, string]; pts: Float32Array; hint: V3 }
 /**
  * Edit in context (FR-ASM-030): the component the part is edited as (`host`, placed by `tf`, a 3×4
  * row-major rigid transform) and the other shown components around it.
