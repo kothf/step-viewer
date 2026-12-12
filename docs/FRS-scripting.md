@@ -68,7 +68,8 @@ Out of scope: scripts that click the user interface (UI automation), scripts tha
 | SC5 | API reference in Help, TypeScript declarations and completion in the editor, examples library of 12+ scripts | AT-SC5-1..4 pass (done in 1.908.0) |
 | SC6 | Document data: custom properties, material, configurations and their table, mass properties with inertia, rename and reorder features | AT-SC6-1..6 pass |
 | SC7 | Sketch relations and dimensions, reading a sketch (entities, solved points, how defined), splines, ellipses, text, offset | AT-SC7-1..6 pass |
-| SC8 | Typed builders for the common features (hole, shell, draft, linear/circular pattern, mirror, sweep, loft, thread, axis, helix) and geometry queries (faces by kind or normal, adjacent faces, measure between references) | AT-SC8-1..8 pass |
+| SC8a | Geometry queries: the feature that made a face, the values that drive it, faces by kind or direction, neighbouring faces, measure between faces, axes and points | AT-SC8a-1..6 pass |
+| SC8b | Typed builders for the common features (hole, shell, draft, linear/circular pattern, mirror, sweep, loft, thread, axis, helix) | AT-SC8b pass |
 | SC9 | Files and events: export STEP/STL/3MF/DXF from a run, insert a body from a picked file, event macros (after rebuild, before save, on open), questions during a run (value, pick, yes/no) | AT-SC9-1..7 pass |
 | SC10 | Drawings: open and change a drawing, views by name (section, detail, projected), dimensions from the model, notes, balloons and BOM table, sheets | AT-SC10-1..6 pass |
 | SC11 | Custom features: a plugin command kept in the Features tree that runs again on every rebuild with its parameters (editable like any feature) | AT-SC11-1..5 pass |
@@ -328,3 +329,24 @@ Rules for every slice below: reference cases and pass numbers are written before
 | AT-SC6-4 | Width from variable W = 80; addConfig "Long", setVar W = 120; activate "Default", build; activate "Long", build | volumes 96,000 and 144,000 mm³ |
 | AT-SC6-5 | configTable() of AT-SC6-4, then setConfigTable with a third row "Short" W = 40, activate it | volume 48,000 mm³ |
 | AT-SC6-6 | rename Extrude1 → "Base"; move a fillet before the extrude it uses; unknown material | name changed; the move and the material are errors naming the reason; document unchanged after a failed run |
+
+### 15.2 SC8a: geometry queries
+
+Moved ahead of SC7 (2026-12-12): the AI assistant edits what the person picked, so it needs the feature behind a face and the values that drive it first.
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-110 | `part.owner(face | edge | name)` = the feature that made the face (a face name starts with its feature's id), or null. |
+| FR-SC-111 | `part.drivers(face | edge | name)` = the values that set the face: for a side face of a sketch-based feature, the dimensions on its sketch curve, then those on the curve's end points, then the feature's own values (`depth`, `radius` …); each `{ name, value, unit, expr? }`. `part.setDim` takes those names: `D1@Sketch1` and now `depth@Extrude1`. |
+| FR-SC-112 | Faces of `build()` carry `feature` (name), `point` (a flat face's centre of area, the middle of a round face's axis, a sphere's centre) and `axis` (round faces); `kind` is the exact surface (cone, torus) when the kernel knows it. |
+| FR-SC-113 | `await part.faces(filter)` / `part.face(filter)` (exactly one, else an error naming the fits) with `kind`, `normal`, `axis` (either way), `radius`, `feature`, `tol` (degrees, default 1); `part.faceInfo(face)`; `part.adjacent(face)` = faces sharing an edge. They build when the part changed since the last build, else reuse it. |
+| FR-SC-114 | `await part.measure(a, b)` between flat faces, round faces (axis), spheres (centre) and points: `{ distance, angle }`; distance null where they meet, angle null with a point. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC8a-1 | Block 100 × 60 × 20 from a dimensioned rect, Ø20 hole through at (20, 10): owner of the top face and of an edge; drivers of the top and of a side | Extrude1; top = [depth@Extrude1 = 20]; side starts with a sketch dimension and ends with depth@Extrude1 |
+| AT-SC8a-2 | `setDim("depth@Extrude1", 30)`; an unknown feature value | volume 180,000 − π·10²·30 mm³ ± 1; error naming the form |
+| AT-SC8a-3 | faces: planes facing +Z; cylinders; axis −Z radius 10; faces of the cut; the one plane facing +X; `face({ kind: "plane" })` | 1, 1, 1, 1, a side face, error "6 faces fit" |
+| AT-SC8a-4 | adjacent(top) | 5 (four sides and the hole) |
+| AT-SC8a-5 | measure top–bottom, left–right, top–side, hole–side, hole–top, two points, hole–point | 20/180°, 100/180°, null/90°, 30 or 70/0°, null/90°, 5, 10 |
+| AT-SC8a-6 | three queries on one state; bad filter, unknown face, a number as a point, a number as a face | one build; each error names the reason |

@@ -14,6 +14,18 @@ export interface RebuildLike {
 const r6 = (v: number) => +v.toPrecision(12);
 const v3 = (v: V3 | undefined): V3 | undefined => (v ? [r6(v[0]), r6(v[1]), r6(v[2])] : undefined);
 
+/** The exact surface kind when the kernel matched the face, else the mesh's guess. */
+function kindOf(surface: string | undefined, type: string): string {
+  if (surface === "freeform") return "other";
+  return surface ?? type;
+}
+
+/** The name of the feature that made a face: its name starts with the feature's id (FR-SC-112). */
+export function ownerName(doc: PartDoc, face: string): string | null {
+  const id = face.split(":")[0];
+  return doc.features.find(f => f.id === id)?.name ?? null;
+}
+
 export function buildInfo(doc: PartDoc, r: RebuildLike): BuildInfo {
   const byId = new Map(doc.features.map(f => [f.id, f.name]));
   const errors = r.statuses.filter(s => !s.ok).map(s => ({ feature: byId.get(s.id) ?? s.id, message: s.message ?? s.code ?? "failed" }));
@@ -45,8 +57,10 @@ export function buildInfo(doc: PartDoc, r: RebuildLike): BuildInfo {
     box: p?.box ? { min: v3(p.box[0])!, max: v3(p.box[1])! } : null,
     bodies: p?.bodies ?? (volume > 0 ? 1 : 0),
     faces: (d?.faces ?? []).map((f, i) => ({
-      name: name(i), kind: f.type, area: r6(f.area),
+      name: name(i), kind: kindOf(f.surface, f.type), feature: ownerName(doc, name(i)), area: r6(f.area),
+      point: v3(f.center)!,
       ...(f.normal ? { normal: v3(f.normal) } : {}),
+      ...(f.axis && f.type !== "plane" ? { axis: v3(f.axis) } : {}),
       ...(f.radius != null ? { radius: r6(f.radius) } : {}),
     })),
     inertia,
