@@ -18207,7 +18207,7 @@ try {
     await sp.setViewportSize({ width: 1440, height: 900 });
     check(pm3.legend === "On the model" && pm3.box === "Click them on the model" && (!bar3.icons || (bar3.solve !== "none" && bar3.nw !== "none")),
       `sim 1.792: the support panel names faces once, and at 1024 px New study and Solve keep their labels (${JSON.stringify({ pm3, bar3 })})`);
-    check(aw.starts === "new,newmodal" && aw.back && aw.solveOff && !aw.legend && bk.mode === "thermal" && bk.kind === "thermal" && /support\+?,load/.test(td.todo) && /Add one from the bar: Force/.test(td.none) && /Fixed support/.test(tdCmd),
+    check(aw.starts === "new,newmodal,newbuckling" && aw.back && aw.solveOff && !aw.legend && bk.mode === "thermal" && bk.kind === "thermal" && /support\+?,load/.test(td.todo) && /Add one from the bar: Force/.test(td.none) && /Fixed support/.test(tdCmd),
       `sim 1.790: switching the bar to Structural over a thermal study shows the structural start choices and Back, with Solve off; a new static study lists material, support and load, and the support line starts Fixed support (${JSON.stringify({ aw, bk, td, tdCmd })})`);
     await ctx.close();
   }
