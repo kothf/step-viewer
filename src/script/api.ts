@@ -26,11 +26,14 @@ export interface BuildInfo {
   com: V3 | null;
   box: { min: V3; max: V3 } | null;
   bodies: number;
-  faces: { name: string; kind: string; area: number; normal?: V3; radius?: number }[];
+  faces: BuildFace[];
   edges: { faces: [string, string]; kind: string; length: number; radius?: number }[];
   /** Mass moments of inertia in kg·mm² (FR-SC-103), null without a material or a closed body. */
   inertia: Inertia | null;
 }
+
+/** A face of a build (FR-SC-112): kind plane | cylinder | cone | sphere | torus | other, the feature that made it; `point` = a flat face's centre of area, the middle of a round face's axis, a sphere's centre. */
+export interface BuildFace { name: string; kind: string; feature: string | null; area: number; point: V3; normal?: V3; axis?: V3; radius?: number }
 
 /** Inertia at the centre of mass along the part axes, and the principal moments (ascending) with their axes. */
 export interface Inertia {
@@ -64,6 +67,92 @@ export interface DrawingRequest {
 
 /** Mate types a script may add with `asm.mate` (FR-SC-083). */
 export const SCRIPT_MATES: readonly MateType[] = ["coincident", "parallel", "perpendicular", "tangent", "concentric", "distance", "angle", "lock"];
+
+/** A value that sets a face's size or place (FR-SC-111): pass `name` to `part.setDim`. */
+export interface Driver { name: string; value: number; unit: "mm" | "deg"; expr?: string }
+/** Which faces `part.faces()` gives (FR-SC-113); every given field must fit. */
+export interface FaceFilter {
+  kind?: string | string[];
+  /** Outward normal of a flat face, within `tol` degrees. */
+  normal?: V3;
+  /** Axis of a round face, either way, within `tol` degrees. */
+  axis?: V3;
+  radius?: number;
+  feature?: string | FeatureHandle;
+  /** Angle tolerance in degrees (default 1). */
+  tol?: number;
+}
+/** What `part.measure` gives (FR-SC-114): mm and degrees; null where it does not apply. */
+export interface Measured { distance: number | null; angle: number | null }
+
+const r9 = (v: number) => +v.toPrecision(12);
+const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const crs = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = (a: V3) => Math.hypot(a[0], a[1], a[2]);
+const unitV = (a: V3, what: string): V3 => {
+  if (!Array.isArray(a) || a.length !== 3 || a.some(x => typeof x !== "number" || !Number.isFinite(x))) throw new ScriptError(`${what} must be [x, y, z]`);
+  const l = len(a);
+  if (l < 1e-12) throw new ScriptError(`${what} must not be [0, 0, 0]`);
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+/** Angle between two unit directions, degrees 0..180. */
+const angleOf = (a: V3, b: V3) => Math.atan2(len(crs(a, b)), dot(a, b)) / DEG;
+
+export function pickFaces(faces: BuildFace[], q: FaceFilter): BuildFace[] {
+  if (!q || typeof q !== "object") throw new ScriptError("faces() takes a filter object, like { kind: \"plane\" }");
+  for (const k of Object.keys(q)) if (!["kind", "normal", "axis", "radius", "feature", "tol"].includes(k)) throw new ScriptError(`faces(): unknown filter "${k}" (kind, normal, axis, radius, feature, tol)`);
+  const tol = q.tol ?? 1;
+  const kinds = q.kind == null ? null : Array.isArray(q.kind) ? q.kind : [q.kind];
+  const n = q.normal ? unitV(q.normal, "normal") : null, ax = q.axis ? unitV(q.axis, "axis") : null;
+  const feat = q.feature == null ? null : typeof q.feature === "string" ? q.feature : q.feature.name;
+  return faces.filter(f => {
+    if (kinds && !kinds.includes(f.kind)) return false;
+    if (n && (!f.normal || f.kind !== "plane" || angleOf(unitV(f.normal, "normal"), n) > tol)) return false;
+    if (ax) { if (!f.axis) return false; const a = angleOf(unitV(f.axis, "axis"), ax); if (Math.min(a, 180 - a) > tol) return false; }
+    if (q.radius != null && (f.radius == null || Math.abs(f.radius - q.radius) > 1e-6 * Math.max(1, q.radius))) return false;
+    if (feat != null && f.feature !== feat) return false;
+    return true;
+  });
+}
+
+type Geo = { k: "point"; p: V3 } | { k: "plane"; p: V3; n: V3 } | { k: "axis"; p: V3; d: V3 };
+
+function geoOf(b: BuildInfo, r: FaceHandle | string | V3): Geo {
+  if (Array.isArray(r)) { if (r.length !== 3 || r.some(x => typeof x !== "number" || !Number.isFinite(x))) throw new ScriptError("A point must be [x, y, z]"); return { k: "point", p: r as V3 }; }
+  const name = typeof r === "string" ? r : r && typeof r === "object" && typeof (r as FaceHandle).face === "string" ? (r as FaceHandle).face : null;
+  if (name == null) throw new ScriptError("measure() takes faces ({ face }), face names or points [x, y, z]");
+  const f = b.faces.find(g => g.name === name);
+  if (!f) throw new ScriptError(`There is no face "${name}" in the built part`);
+  if (f.kind === "plane" && f.normal) return { k: "plane", p: f.point, n: unitV(f.normal, "normal") };
+  if ((f.kind === "cylinder" || f.kind === "cone") && f.axis) return { k: "axis", p: f.point, d: unitV(f.axis, "axis") };
+  if (f.kind === "sphere") return { k: "point", p: f.point };
+  throw new ScriptError(`measure(): ${name} is a ${f.kind} face; it measures flat faces, round faces (by their axis), spheres (by their centre) and points`);
+}
+
+const PAR = 1e-9;
+/** Distance and angle between flat faces, axes and points. */
+export function measureBetween(a: Geo, b: Geo): Measured {
+  if (a.k === "point" && b.k !== "point") return measureBetween(b, a);
+  if (a.k === "axis" && b.k === "plane") return measureBetween(b, a);
+  const out = (d: number | null, g: number | null): Measured => ({ distance: d == null ? null : r9(d), angle: g == null ? null : r9(g) });
+  if (a.k === "point" && b.k === "point") return out(len(sub(a.p, b.p)), null);
+  if (a.k === "plane" && b.k === "point") return out(Math.abs(dot(a.n, sub(b.p, a.p))), null);
+  if (a.k === "axis" && b.k === "point") return out(len(crs(a.d, sub(b.p, a.p))), null);
+  if (a.k === "plane" && b.k === "plane") {
+    const g = angleOf(a.n, b.n), s = len(crs(a.n, b.n));
+    return out(s < PAR ? Math.abs(dot(a.n, sub(b.p, a.p))) : null, g);
+  }
+  if (a.k === "plane" && b.k === "axis") {
+    const c = Math.abs(dot(a.n, b.d));
+    return out(c < PAR ? Math.abs(dot(a.n, sub(b.p, a.p))) : null, 90 - Math.acos(Math.min(1, c)) / DEG);
+  }
+  if (a.k === "axis" && b.k === "axis") {
+    const g = angleOf(a.d, b.d), c = crs(a.d, b.d), s = len(c), w = sub(b.p, a.p);
+    return out(s < PAR ? len(crs(a.d, w)) : Math.abs(dot(c, w)) / s, Math.min(g, 180 - g));
+  }
+  return out(null, null);
+}
 
 /** Plain JSON copy. */
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -378,7 +467,17 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         const [dn, skn] = name.split("@");
         const sk = D().features.find((f): f is SketchFeature => f.type === "sketch" && (f.name === skn || f.id === skn));
         const dm = sk?.dims.find(d => d.name === dn);
-        if (!sk || !dm) throw new ScriptError(`There is no dimension "${name}" (write it as D1@Sketch1)`);
+        if (!sk || !dm) {
+          // A feature's own value: "depth@Extrude1" (FR-SC-111).
+          const f = D().features.find(g => g.type !== "sketch" && (g.name === skn || g.id === skn)) as Record<string, unknown> | undefined;
+          const cur = f?.[dn];
+          if (f && dn !== "id" && cur && typeof cur === "object" && typeof (cur as Num).v === "number") {
+            f[dn] = num(x, /angle/i.test(dn) ? "angle" : "length", name);
+            refreshExprs(D(), unit());
+            return;
+          }
+          throw new ScriptError(`There is no dimension "${name}" (write it as D1@Sketch1, or depth@Extrude1 for a feature's value)`);
+        }
         dm.val = num(x, dm.t === "angle" ? "angle" : "length", name);
         const r = solve(sk);
         if (r.status !== "ok") throw new ScriptError(`${name} = ${x}: the sketch cannot take that value`);
@@ -559,6 +658,91 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         box.lastBuild = { key, info };
         return copy(info);
       },
+
+      // ---------- geometry queries (FR-SC-110..114) ----------
+      owner(ref: FaceHandle | EdgeRef | string): Handle | null {
+        const n = refFaces(ref)[0];
+        const id = n.split(":")[0];
+        const f = D().features.find(g => g.id === id);
+        return f ? featureHandle(f) : null;
+      },
+      drivers(ref: FaceHandle | EdgeRef | string): Driver[] {
+        const out: Driver[] = [], seen = new Set<string>();
+        const put = (dv: Driver) => { if (!seen.has(dv.name)) { seen.add(dv.name); out.push(dv); } };
+        for (const n of refFaces(ref)) for (const dv of driversOf(n)) put(dv);
+        return out;
+      },
+      async faces(filter: FaceFilter = {}): Promise<FaceHandle[]> {
+        return pickFaces((await part.build()).faces, filter).map(f => ({ face: f.name }));
+      },
+      async face(filter: FaceFilter): Promise<FaceHandle> {
+        const got = pickFaces((await part.build()).faces, filter);
+        if (got.length !== 1) throw new ScriptError(`face(): ${got.length} faces fit${got.length ? ` (${got.slice(0, 6).map(f => f.name).join(", ")}${got.length > 6 ? ", …" : ""})` : ""}; faces() gives them all`);
+        return { face: got[0].name };
+      },
+      async faceInfo(ref: FaceHandle | string): Promise<BuildFace> {
+        const n = refFaces(ref)[0];
+        const f = (await part.build()).faces.find(g => g.name === n);
+        if (!f) throw new ScriptError(`There is no face "${n}" in the built part`);
+        return f;
+      },
+      async adjacent(ref: FaceHandle | string): Promise<FaceHandle[]> {
+        const n = refFaces(ref)[0];
+        const b = await part.build();
+        if (!b.faces.some(f => f.name === n)) throw new ScriptError(`There is no face "${n}" in the built part`);
+        const out: string[] = [];
+        for (const e of b.edges) {
+          const o = e.faces[0] === n ? e.faces[1] : e.faces[1] === n ? e.faces[0] : null;
+          if (o && o !== n && !out.includes(o)) out.push(o);
+        }
+        return out.map(face => ({ face }));
+      },
+      async measure(a: FaceHandle | string | V3, b: FaceHandle | string | V3): Promise<Measured> {
+        const bi = await part.build();
+        return measureBetween(geoOf(bi, a), geoOf(bi, b));
+      },
+    };
+
+    /** Face names a face, edge or name stands for. */
+    const refFaces = (ref: FaceHandle | EdgeRef | string): string[] => {
+      if (typeof ref === "string") return [ref];
+      if (ref && typeof ref === "object") {
+        if (typeof (ref as FaceHandle).face === "string") return [(ref as FaceHandle).face];
+        const fs = (ref as EdgeRef).faces;
+        if (Array.isArray(fs) && fs.length === 2) return [fs[0], fs[1]];
+      }
+      throw new ScriptError("Give a face ({ face }), an edge ({ faces: [a, b] }) or a face name");
+    };
+    /** What sets a face's size and place: its sketch curve's dimensions first, then the feature's own values. */
+    const driversOf = (face: string): Driver[] => {
+      const d = D(), parts = face.split(":");
+      const f = d.features.find(g => g.id === parts[0]);
+      if (!f) return [];
+      const out: Driver[] = [];
+      const skId = (f as { sketch?: unknown }).sketch;
+      const sk = typeof skId === "string" ? d.features.find((g): g is SketchFeature => g.type === "sketch" && g.id === skId) : undefined;
+      const entId = parts[1]?.startsWith("side") ? parts[2] : undefined;
+      const ent = sk && entId ? sk.ents.find(e => e.id === entId) : undefined;
+      if (sk && ent) {
+        const pts = new Set<string>();
+        for (const [k, v] of Object.entries(ent)) {
+          if (k === "id" || k === "t") continue;
+          if (typeof v === "string") pts.add(v);
+          else if (Array.isArray(v)) for (const x of v) if (typeof x === "string") pts.add(x);
+        }
+        const own = sk.dims.filter(dm => !dm.driven && dm.e.includes(ent.id));
+        const near = sk.dims.filter(dm => !dm.driven && !dm.e.includes(ent.id) && dm.e.some(x => pts.has(x)));
+        for (const dm of [...own, ...near]) {
+          const ang = dm.t === "angle";
+          out.push({ name: `${dm.name}@${sk.name}`, value: r9(ang ? dm.val.v / DEG : dm.val.v), unit: ang ? "deg" : "mm", ...(dm.val.expr ? { expr: dm.val.expr } : {}) });
+        }
+      }
+      for (const [k, v] of Object.entries(f)) {
+        if (!v || typeof v !== "object" || Array.isArray(v) || typeof (v as Num).v !== "number") continue;
+        const ang = /angle/i.test(k), n = v as Num;
+        out.push({ name: `${k}@${f.name}`, value: r9(ang ? n.v / DEG : n.v), unit: ang ? "deg" : "mm", ...(n.expr ? { expr: n.expr } : {}) });
+      }
+      return out;
     };
 
     /** A material by name, other designation ("AISI 1045") or none: near names in the error. */

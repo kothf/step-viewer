@@ -8,7 +8,7 @@ export type Owner =
   | "global" | "Mc" | "Part" | "Feature" | "Sketch" | "Asm" | "Component" | "Drawing"
   | "BuildInfo" | "BuildFace" | "BuildEdge" | "BuildError" | "FeatureInfo" | "VarInfo" | "Selection"
   | "ExtrudeOptions" | "RevolveOptions" | "PlaneOptions" | "DrawingOptions" | "InsertOptions" | "MoveOptions"
-  | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made" | "PartProps" | "CustomProps" | "Inertia" | "TableResult";
+  | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made" | "PartProps" | "CustomProps" | "Inertia" | "TableResult" | "Driver" | "FaceFilter" | "Measured";
 
 export interface ApiMember {
   owner: Owner;
@@ -61,7 +61,7 @@ export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
 
 /** Value owners (shapes of plain objects), listed after the handles. */
 export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildError", "FeatureInfo", "VarInfo", "Selection", "ExtrudeOptions", "RevolveOptions", "PlaneOptions",
-  "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made", "PartProps", "CustomProps", "Inertia", "TableResult"];
+  "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made", "PartProps", "CustomProps", "Inertia", "TableResult", "Driver", "FaceFilter", "Measured"];
 
 const m = (owner: Owner, name: string, sig: string, doc: string, ex?: string): ApiMember => ({ owner, name, sig, kind: "method", doc, ...(ex ? { ex } : {}) });
 const p = (owner: Owner, name: string, sig: string, doc: string, ex?: string, o: { optional?: boolean; readonly?: boolean } = {}): ApiMember => ({ owner, name, sig, kind: "prop", doc, ...o, ...(ex ? { ex } : {}) });
@@ -94,7 +94,7 @@ export const API: ApiMember[] = [
   m("Part", "setVar", "(name: string, expr: Num, kind?: \"length\" | \"angle\" | \"number\"): void", "Adds or changes a global variable. Values that use it follow.", `p.setVar("T", "8 mm");\np.edit(plate, { depth: "T" });`),
   m("Part", "removeVar", "(name: string): void", "Removes a global variable.", `p.setVar("Old", 5);\np.removeVar("Old");`),
   m("Part", "dim", "(name: string): number", "The value of a variable or a dimension (\"D1@Sketch2\"), mm or degrees.", `p.setVar("W", "120 mm");\nlog(p.dim("W"));`),
-  m("Part", "setDim", "(name: string, value: Num): void", "Changes a sketch dimension, \"D1@Sketch2\".", `const k = p.sketch(plate.face("top"));\nk.circle(0, 0, "5 mm");\np.setDim("D1@" + k.name, 8);`),
+  m("Part", "setDim", "(name: string, value: Num): void", "Changes a sketch dimension, \"D1@Sketch2\", or a feature's own value, \"depth@Extrude1\" (the names `drivers()` gives).", `const k = p.sketch(plate.face("top"));\nk.circle(0, 0, "5 mm");\np.setDim("D1@" + k.name, 8);`),
   m("Part", "json", "(): Record<string, any>", "A copy of the part document, as saved in the file.", `log(p.json().features.length, "features");`),
   p("Part", "props", "PartProps", "The part's properties (title, part number, description, revision, author), as on File ▸ Properties. Set one, or assign an object to set several; an empty text clears one.", `p.props.title = "Base plate";\np.props = { partNumber: "PL-100", revision: "B" };\nlog(p.props.partNumber);`),
   p("Part", "custom", "CustomProps", "The part's custom properties: your own names with text values. They show in File ▸ Properties and in drawing notes.", `p.custom.set("Finish", "Anodised");\nlog(p.custom.get("Finish"), p.custom.all());`, ro),
@@ -122,6 +122,20 @@ export const API: ApiMember[] = [
   m("Part", "suppress", "(feature: Feature | string, on?: boolean): void", "Suppresses (or with false unsuppresses) a feature and what depends on it.", `p.fillet(plate.edges("sides"), 3, "Round");\np.suppress("Round");`),
   m("Part", "rollTo", "(feature: Feature | string | null): void", "Moves the rollback bar after a feature; null rolls to the end.", `p.rollTo(plate);\np.rollTo(null);`),
   m("Part", "build", "(): Promise<BuildInfo>", "Builds the part as it is now and says what came out: volume, mass, faces, edges, errors. Use `await`.", `const b = await p.build();\nlog(b.volume, "mm³", b.ok ? "" : b.errors);`),
+  m("Part", "owner", "(ref: FaceRef | EdgeRef | string): Feature | null", "The feature that made a face (of an edge: its first face), or null for a name no feature made.", `log(p.owner(plate.face("top"))?.name);`),
+  m("Part", "drivers", "(ref: FaceRef | EdgeRef | string): Driver[]", "The values that set a face's size and place: the dimensions of its sketch curve first (those on the curve, then those on its end points), then the values of the feature that made it. Pass a `name` to `setDim`.", `const d = p.drivers(plate.face("top"));
+log(d.map(x => x.name + " = " + x.value));
+p.setDim("depth@" + plate.name, 25);`),
+  m("Part", "faces", "(filter?: FaceFilter): Promise<FaceRef[]>", "Faces of the built part that fit every field of the filter, in build order. Builds first when needed: use `await`.", `const tops = await p.faces({ kind: "plane", normal: [0, 0, 1] });
+log(tops.length);`),
+  m("Part", "face", "(filter: FaceFilter): Promise<FaceRef>", "The one face that fits the filter; an error naming the fits when there are none or several.", `const top = await p.face({ kind: "plane", normal: [0, 0, 1] });
+p.fillet(p.edge(top, plate.face(sides[0])), 2);`),
+  m("Part", "faceInfo", "(ref: FaceRef | string): Promise<BuildFace>", "What the build says about one face: kind, feature, area, point, normal or axis, radius.", `const f = await p.faceInfo(plate.face("top"));
+log(f.kind, f.area);`),
+  m("Part", "adjacent", "(ref: FaceRef | string): Promise<FaceRef[]>", "The faces that share an edge with a face.", `const n = await p.adjacent(plate.face("top"));
+log(n.length);`),
+  m("Part", "measure", "(a: FaceRef | string | V3, b: FaceRef | string | V3): Promise<Measured>", "Distance and angle between flat faces, round faces (by their axis), spheres (by their centre) and points [x, y, z]. Distance is null where the two meet (planes at an angle); angle is null with a point.", `const m = await p.measure(plate.face("top"), plate.face("bottom"));
+log(m.distance, m.angle);`),
 
   // ---------- feature ----------
   p("Feature", "id", "string", "Id in the document; stays when the feature is renamed.", `log(plate.id);`, ro),
@@ -198,9 +212,24 @@ export const API: ApiMember[] = [
   p("Inertia", "axes", "[V3, V3, V3]", "Their axes.", undefined, ro),
   p("TableResult", "added", "string[]", "Configurations the table added.", undefined, ro),
   p("TableResult", "changed", "string[]", "Configurations the table changed.", undefined, ro),
+  p("Driver", "name", "string", "\"D1@Sketch1\" for a sketch dimension, \"depth@Extrude1\" for a feature's value: `setDim` takes it.", undefined, ro),
+  p("Driver", "value", "number", "Its value in mm or degrees.", undefined, ro),
+  p("Driver", "unit", "\"mm\" | \"deg\"", "Unit of `value`.", undefined, ro),
+  p("Driver", "expr", "string", "The expression it follows, when it has one.", undefined, { readonly: true, optional: true }),
+  p("FaceFilter", "kind", "string | string[]", "plane, cylinder, cone, sphere, torus or other.", undefined, opt),
+  p("FaceFilter", "normal", "V3", "Outward normal of a flat face, within `tol`.", undefined, opt),
+  p("FaceFilter", "axis", "V3", "Axis of a round face, either way, within `tol`.", undefined, opt),
+  p("FaceFilter", "radius", "number", "Radius of a round face, mm.", undefined, opt),
+  p("FaceFilter", "feature", "string | Feature", "The feature that made the face.", undefined, opt),
+  p("FaceFilter", "tol", "number", "Angle tolerance in degrees, default 1.", undefined, opt),
+  p("Measured", "distance", "number | null", "mm: between parallel planes, a plane and a parallel axis, two axes, or to a point; null where they meet.", undefined, ro),
+  p("Measured", "angle", "number | null", "Degrees: between planes 0..180, with an axis 0..90; null with a point.", undefined, ro),
   p("BuildFace", "name", "string", "Face name, usable as a FaceRef's `face`.", undefined, ro),
   p("BuildFace", "kind", "string", "plane, cylinder, cone, sphere, torus or other.", undefined, ro),
+  p("BuildFace", "feature", "string | null", "Name of the feature that made the face.", undefined, ro),
   p("BuildFace", "area", "number", "Area, mm².", undefined, ro),
+  p("BuildFace", "point", "V3", "A flat face's centre of area, the middle of a round face's axis, a sphere's centre (mm).", undefined, ro),
+  p("BuildFace", "axis", "V3", "Axis direction of a round face.", undefined, { readonly: true, optional: true }),
   p("BuildFace", "normal", "V3", "Outward normal of a flat face.", undefined, { readonly: true, optional: true }),
   p("BuildFace", "radius", "number", "Radius of a round face, mm.", undefined, { readonly: true, optional: true }),
   p("BuildEdge", "faces", "[string, string]", "The two faces that meet there.", undefined, ro),

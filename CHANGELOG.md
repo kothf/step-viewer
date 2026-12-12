@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.939.0] - 2026-12-12
+
+### Added
+
+- Macros ask the model questions: `part.owner(face)` (which feature made a face), `part.drivers(id)` (the dimensions and values that drive a feature, ready for `setDim`), `part.faces(filter)` and `part.face(name)` (faces by kind, owner feature, normal or size), `part.faceInfo`, `part.adjacent(face)` and `part.measure(a, b)` (distance and angle between two faces). `setDim` also takes a feature value such as `depth@Extrude1`.
+
 ## [1.938.0] - 2026-12-12
 
 ### Added
@@ -6641,7 +6647,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.938.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.939.0...HEAD
+[1.939.0]: https://github.com/kothf/step-viewer/compare/v1.938.0...v1.939.0
 [1.938.0]: https://github.com/kothf/step-viewer/compare/v1.937.0...v1.938.0
 [1.937.0]: https://github.com/kothf/step-viewer/compare/v1.936.0...v1.937.0
 [1.936.0]: https://github.com/kothf/step-viewer/compare/v1.935.0...v1.936.0
