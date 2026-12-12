@@ -5,10 +5,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.938.0] - 2026-12-12
+
 ### Added
 
 - Assistant (right panel ▸ Assistant, the ✦ button in the header, Ctrl+I): describe a part in your own words and a model you choose writes it as a macro, which runs in the macro sandbox; when the build fails, the error goes back to the model, up to 3 repairs. The result shows with the shape before it in amber: Keep (Enter) makes it one undo step, Discard (Esc) puts the part back. Sizes come as variables in a Parameters card, so changing them rebuilds without asking the model again. The script is there to read, change and run yourself.
 - Settings ▸ Assistant: pick a provider (OpenRouter, OpenAI, Anthropic, Google Gemini, any OpenAI-compatible gateway such as OpenPort or LiteLLM, or a local server such as Ollama or LM Studio), its address, your own key and a fast and a reasoning model; Test connection lists the models the provider offers. The key is kept encrypted in this browser and sent only to that provider. Nothing is paid through MöbiusCAD: you use your own account.
+
+## [1.937.0] - 2026-12-12
+
+### Added
+
+- Sketch ▸ Convert entities takes faces: click a face and all its edges are copied into the sketch, holes and other inner loops too (untick Inner loops for the outline only). Pointing at a face lights it up before the click, as edges do.
+- Convert entities opens a panel listing what you picked, each with × to drop it, and shows the copies in green before you press ✓ or Enter; ✕ or Esc copies nothing. All picks go in as one undo step.
+- Convert entities options, as in other CAD apps: Select chain (an edge click takes the whole chain of edges joined end to end), Inner loops, and For construction.
+- Convert entities takes curves of earlier sketches, and the copies follow when that sketch changes. In an assembly's in-context edit it takes faces and curved edges of other components, such as the outline of an imported STEP part.
+
+## [1.936.0] - 2026-12-12
+
+### Added
+
+- Buckling study (Simulation tab ▸ Buckling study): set supports and loads as in a static study and Solve. It finds the lowest load factors, by how much all the loads can grow together before a slender part or assembly gives way sideways, says plainly whether the loads are held, and draws each buckling shape on a click (animated, Record GIF, report, compare with the solve before). Loads that only pull give no shapes; the study then gives the factor the reversed loads would have.
+- Limits: this is linear buckling of the perfect shape, so a real part gives way earlier and needs a margin. It takes no temperature load, load cases, inertia relief, local accuracy or 3D-print settings, and contact pairs are taken as sliding. A column checked against Euler's formula is within 3 %.
 
 ## [1.935.0] - 2026-12-12
 
@@ -6623,7 +6641,10 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.935.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.938.0...HEAD
+[1.938.0]: https://github.com/kothf/step-viewer/compare/v1.937.0...v1.938.0
+[1.937.0]: https://github.com/kothf/step-viewer/compare/v1.936.0...v1.937.0
+[1.936.0]: https://github.com/kothf/step-viewer/compare/v1.935.0...v1.936.0
 [1.935.0]: https://github.com/kothf/step-viewer/compare/v1.934.0...v1.935.0
 [1.934.0]: https://github.com/kothf/step-viewer/compare/v1.933.0...v1.934.0
 [1.933.0]: https://github.com/kothf/step-viewer/compare/v1.932.0...v1.933.0

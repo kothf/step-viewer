@@ -39,6 +39,7 @@ import { parseXyz } from "./curves";
 import { textPolys, TEXT_FONTS } from "../sketch/text";
 import { allCtxRefs, ctxMark, moveEdgeGeo, type AnyCtxRef, type PartContext } from "./context";
 import type { ModelEdge } from "../sketch/external";
+import { edgeLoops, loopOf, sketchEntEdge, type ConvItem } from "../sketch/convert";
 import { silhouettes } from "../sketch/silhouette";
 import { applyDir as tfDir, applyPoint as tfPoint, invert as tfInvert } from "../asm/math";
 import { filletCorner, fillets3d, arc3, arcAt, geoNearest, inferAxis, lineAngle, linePlaneAngle, onAxis, segPoints, solve3d } from "../sketch/sketch3d";
@@ -583,12 +584,142 @@ export class ModelController {
       const f = c && c.faces.find(g => hit!.faceIndex! >= g.triStart && hit!.faceIndex! < g.triStart + g.triCount);
       if (c && f?.name) list = (c.edges ?? []).filter(ed => ed.faces.includes(f.name)).map(ed => ({ c, ed }));
     }
-    return list.map(({ c, ed }) => {
-      const geo = moveEdgeGeo(ed, p => tfPoint(inv, p), d => tfDir(inv, d));
-      const me: ModelEdge = { ...geo };
-      this.ctxEdgeRefs.set(me, { faces: [ed.faces[0], ed.faces[1]], hint: ed.hint.slice() as V3, ctx: { comp: c.comp, host: ctx.host, label: c.label, geo } });
-      return me;
-    });
+    return list.map(({ c, ed }) => this.ctxEdge(c, ed));
+  }
+
+  /** A context component's edge in this part's coordinates, with its external reference kept for `edgeRef`. */
+  private ctxEdge(c: PartContext["comps"][number], ed: NonNullable<PartContext["comps"][number]["edges"]>[number]): ModelEdge {
+    const ctx = this.context!, inv = tfInvert(ctx.tf);
+    const geo = moveEdgeGeo(ed, p => tfPoint(inv, p), d => tfDir(inv, d));
+    const pts: number[] = [];
+    for (let k = 0; k + 2 < ed.pts.length; k += 3) pts.push(...tfPoint(inv, [ed.pts[k], ed.pts[k + 1], ed.pts[k + 2]]));
+    const me: ModelEdge = { ...geo, pts };
+    this.ctxEdgeRefs.set(me, { faces: [ed.faces[0], ed.faces[1]], hint: ed.hint.slice() as V3, ctx: { comp: c.comp, host: ctx.host, label: c.label, geo } });
+    return me;
+  }
+
+  /**
+   * Convert Entities (FR-SK-035): what a click picks, as other CAD apps do. An edge only when the pointer is
+   * within a few pixels of it (this part's, a silhouette, another component's or a curve of an earlier shown
+   * sketch, nearest first); with `chain`, the loop of edges round the face that edge bounds which faces the
+   * sketch most; else the face under the pointer with all its loops (outer first).
+   */
+  private convertPickAt(x: number, y: number, chain: boolean, n: V3, before: number): ConvItem | null {
+    const EDGE_PX = 6;
+    const v = this.host.viewer, part = v.parts[0], data = part?.data, r = v.renderer.domElement.getBoundingClientRect();
+    const toScr = (w: THREE.Vector3) => { const q = w.project(v.camera); return q.z > 1 ? null : [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height] as [number, number]; };
+    const polyPx = (P: ArrayLike<number>, world: (a: number, b: number, c: number) => THREE.Vector3) => {
+      let best = Infinity, prev: [number, number] | null = null;
+      for (let k = 0; k + 2 < P.length; k += 3) {
+        const s2 = toScr(world(P[k], P[k + 1], P[k + 2]));
+        if (s2 && prev) {
+          const dx = s2[0] - prev[0], dy = s2[1] - prev[1], l2 = dx * dx + dy * dy;
+          const u = l2 ? Math.max(0, Math.min(1, ((x - prev[0]) * dx + (y - prev[1]) * dy) / l2)) : 0;
+          best = Math.min(best, Math.hypot(prev[0] + dx * u - x, prev[1] + dy * u - y));
+        }
+        prev = s2;
+      }
+      return best;
+    };
+    const ownW = (a: number, b: number, c: number) => (part ? v.toWorld(part, [a, b, c]) : new THREE.Vector3(a, b, c));
+    const plainW = (a: number, b: number, c: number) => new THREE.Vector3(a, b, c);
+    const r5 = (p: V3) => p.map(q => Math.round(q * 1e4)).join(",");
+    type Cand = { d: number; item: () => ConvItem | null };
+    const cands: Cand[] = [];
+    // A curve of an earlier sketch shown in the view.
+    const doc = this.doc;
+    for (const g of doc.features.slice(0, before)) {
+      if (g.type !== "sketch" || g.suppressed || !this.sketchShown(g)) continue;
+      const fr = this.frameOf(g);
+      for (const e of g.ents) {
+        if (e.t === "point" || e.t === "text" || e.id.includes("~")) continue;
+        const ed = sketchEntEdge(g, e.id, fr);
+        if (!ed?.pts) continue;
+        const d = polyPx(ed.pts, plainW);
+        if (d <= EDGE_PX) cands.push({ d, item: () => ({ key: `k:${g.id}:${e.id}`, kind: "sketch", label: t("Curve of {sketch}", { sketch: g.name }), loops: [[{ ed, ref: { faces: ["", ""], sk: { sketch: g.id, ent: e.id } } }]] }) });
+      }
+    }
+    // The outline of a round face seen side-on.
+    const sil = this.silhouetteAt(x, y, n);
+    if (sil && sil.px <= EDGE_PX) cands.push({ d: sil.px, item: () => ({ key: `s:${r5(sil.ed.mid)}`, kind: "edge", label: t("Silhouette edge"), loops: [[{ ed: sil.ed, ref: this.silRefs.get(sil.ed) ?? null }]] }) });
+    // This part's own edge right under the pointer.
+    const hit = this.host.edgeAt(x, y);
+    const own = hit?.edge ?? this.host.edgeNear?.(x, y)?.edge;
+    if (own && data) {
+      const d = polyPx(own.pts, ownW);
+      if (d <= EDGE_PX) cands.push({ d, item: () => {
+        if (chain) {
+          const loop = this.ownChain(own, n);
+          if (loop.length > 1) return { key: `c:${loop.map(e => e.id).sort((a, b) => a - b).join(",")}`, kind: "chain", label: t("Chain of {n} edges", { n: loop.length }), loops: [loop.map(ed => ({ ed, ref: this.refOfEdge(ed) }))] };
+        }
+        return { key: `e:${own.id}`, kind: "edge", label: t("Edge"), loops: [[{ ed: own, ref: this.refOfEdge(own) }]] };
+      } });
+    }
+    // Another component's edge (edit in context).
+    const ctx = this.context;
+    if (ctx) {
+      const cx = this.ctxEdgesAt(x, y, EDGE_PX)[0];
+      const ref = cx ? this.ctxEdgeRefs.get(cx) : undefined;
+      if (cx && ref?.ctx) {
+        const c = ctx.comps.find(q => q.comp === ref.ctx!.comp);
+        const src = c?.edges?.find(q => q.faces[0] === ref.faces[0] && q.faces[1] === ref.faces[1] && q.hint.every((h, k) => Math.abs(h - ref.hint![k]) < 1e-9));
+        const d = cx.pts ? polyPx(cx.pts, plainW) : 0;
+        cands.push({ d, item: () => {
+          if (chain && c && src) {
+            const loop = this.ctxChain(c, src, n);
+            if (loop.length > 1) return { key: `xc:${c.comp}:${loop.map(q => r5(q.hint)).sort().join(";")}`, kind: "chain", label: t("Chain of {n} edges", { n: loop.length }), loops: [loop.map(q => { const ed = this.ctxEdge(c, q); return { ed, ref: this.ctxEdgeRefs.get(ed) ?? null }; })] };
+          }
+          return { key: `x:${ref.ctx!.comp}:${ref.faces.join("|")}:${r5(ref.hint!)}`, kind: "edge", label: t("Edge of {comp}", { comp: ref.ctx!.label ?? ref.ctx!.comp }), loops: [[{ ed: cx, ref }]] };
+        } });
+      }
+    }
+    cands.sort((a, b) => a.d - b.d);
+    for (const c of cands) { const it = c.item(); if (it) return it; }
+    // A face: this part's, or another component's when that one is nearer the eye.
+    const fh = this.host.faceAt(x, y);
+    const cf = ctx ? this.ctxFaceAt(x, y) : null;
+    const eye = v.camera.position;
+    const ownDist = fh && part ? v.toWorld(part, fh.point).distanceTo(eye) : Infinity;
+    if (cf && cf.dist < ownDist) {
+      const list = (cf.c.edges ?? []).filter(q => q.faces.includes(cf.name));
+      if (!list.length) return null;
+      const loops = edgeLoops(list.map(q => this.ctxEdge(cf.c, q)));
+      return { key: `xf:${cf.c.comp}:${cf.name}`, kind: "face", label: t("Face of {comp}", { comp: cf.c.label }), loops: loops.map(l => l.map(ed => ({ ed, ref: this.ctxEdgeRefs.get(ed) ?? null }))) };
+    }
+    if (fh && data) {
+      const list = data.edges.filter(q => q.faces.includes(fh.faceId));
+      if (!list.length) return null;
+      return { key: `f:${fh.faceId}`, kind: "face", label: t("Face"), loops: edgeLoops(list).map(l => l.map(ed => ({ ed, ref: this.refOfEdge(ed) }))) };
+    }
+    return null;
+  }
+
+  /** The face of a context component under the pointer and how far it is from the eye. */
+  private ctxFaceAt(x: number, y: number): { c: PartContext["comps"][number]; name: string; dist: number } | null {
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), v.camera);
+    const hit = rc.intersectObjects(this.ctxView.children.filter(o => (o as THREE.Mesh).isMesh), false)[0];
+    const c = hit?.object.userData.ctx as PartContext["comps"][number] | undefined;
+    const f = c && c.faces.find(g => hit!.faceIndex! >= g.triStart && hit!.faceIndex! < g.triStart + g.triCount);
+    return c && f?.name ? { c, name: f.name, dist: hit!.point.distanceTo(v.camera.position) } : null;
+  }
+
+  /** Select chain on this part: the loop holding `ed` on whichever of its two faces faces the sketch most. */
+  private ownChain(ed: EdgeInfo, n: V3): EdgeInfo[] {
+    const data = this.host.viewer.parts[0]?.data;
+    if (!data) return [ed];
+    const facing = (fid: number) => { const f = data.faces[fid]; return f?.type === "plane" && f.normal ? Math.abs(f.normal[0] * n[0] + f.normal[1] * n[1] + f.normal[2] * n[2]) : 0; };
+    const fid = facing(ed.faces[1]) > facing(ed.faces[0]) ? ed.faces[1] : ed.faces[0];
+    return loopOf(data.edges.filter(q => q.faces.includes(fid)), ed) ?? [ed];
+  }
+
+  /** Select chain on another component, the same way (its faces' planes are in world axes; `n` is in this part's). */
+  private ctxChain(c: PartContext["comps"][number], ed: NonNullable<PartContext["comps"][number]["edges"]>[number], n: V3) {
+    const nw = tfDir(this.context!.tf, n);
+    const facing = (name: string) => { const p = c.faces.find(f => f.name === name)?.plane; return p ? Math.abs(p.n[0] * nw[0] + p.n[1] * nw[1] + p.n[2] * nw[2]) : 0; };
+    const name = facing(ed.faces[1]) > facing(ed.faces[0]) ? ed.faces[1] : ed.faces[0];
+    return loopOf((c.edges ?? []).filter(q => q.faces.includes(name)), ed) ?? [ed];
   }
 
   /** Back to the assembly with the part as it is now. */
@@ -1172,6 +1303,7 @@ export class ModelController {
         else if (e?.t === "line") { pts.add(e.a); pts.add(e.b); }
         else if (e?.t === "arc") { pts.add(e.c); pts.add(e.a); pts.add(e.b); }
         else if (e?.t === "circle") { pts.add(e.c); const r = sk.ents.find(x => x.id === e.id); if (r?.t === "circle") e.r = r.r; }
+        else if (e?.t === "spline") for (const p of e.pts) pts.add(p);
       }
       for (const e of next.ents) {
         const src = e.t === "point" && pts.has(e.id) ? sk.ents.find(x => x.id === e.id) : null;
@@ -1529,6 +1661,7 @@ export class ModelController {
         return { tri, type: face.type, axis: face.axis, center: face.center, radius: face.radius };
       },
       edgeRef: ed => this.ctxEdgeRefs.get(ed) ?? this.silRefs.get(ed) ?? this.refOfEdge(ed as EdgeInfo),
+      convertPick: (e, chain): ConvItem | null => this.convertPickAt(e.clientX, e.clientY, chain, editor.frame.n, Math.max(0, this.doc.features.findIndex(f => f.id === id))),
       modelEdge: e => {
         // The edge under the pointer, then every edge that ends or is centred at the snapped point (a vertex
         // snap may name an edge square to the sketch, which projects to nothing).
@@ -1553,6 +1686,7 @@ export class ModelController {
     sketchPrefs(editor, loadPrefs());
     editor.onQuickSnap = () => this.renderQuick();
     editor.onForCons = () => { this.renderBar(); this.renderPanel(); };
+    editor.onConvert = () => { this.renderBar(); this.renderPanel(); };
     this.mode = { kind: "sketch", id, editor, entry, isNew };
     document.getElementById("app")!.classList.add("sketching");
     this.renderAll();
@@ -1996,6 +2130,8 @@ export class ModelController {
   ok(repeat = false) {
     const m = this.mode;
     if (m.kind === "sketch") {
+      // Picks waiting in Convert entities go in, as the sketch's ✓ would in other CAD apps.
+      if (m.editor.tool === "convert" && m.editor.converting?.items.length) m.editor.convertOk();
       if (m.editor.sk.editBlock) m.editor.finishEditBlock();
       const sk = this.store!.feature(m.id);
       const park = this.holeParked?.sketch === m.id ? this.holeParked : null;
@@ -3339,7 +3475,7 @@ export class ModelController {
     $("#new-part").addEventListener("click", () => this.newPart());
     $("#empty-new").addEventListener("click", () => this.newPart());
     // The corner mirrors the panel: a sketch pattern / move / rotate panel takes its own ✓ and ✕ first.
-    const inner = (k: string) => this.mode.kind === "sketch" && this.mode.editor.pattern ? $("#mc-pm").querySelector<HTMLButtonElement>(`[data-a=${k}]`) : null;
+    const inner = (k: string) => this.mode.kind === "sketch" && (this.mode.editor.pattern || (this.mode.editor.tool === "convert" && this.mode.editor.converting)) ? $("#mc-pm").querySelector<HTMLButtonElement>(`[data-a=${k}]`) : null;
     $("#mc-ok").addEventListener("click", () => { const b = inner("pok"); if (b) b.click(); else this.ok(); });
     document.querySelectorAll<HTMLElement>("#mc-empty [data-plane]").forEach(b => b.addEventListener("click", () => void this.createSketch({ std: b.dataset.plane as "XY" })));
     // The menu closes on a click elsewhere, Esc, scrolling or resizing.
@@ -3403,6 +3539,7 @@ export class ModelController {
     // S: the shortcut bar at the cursor (CAD app habit, FR-UI-023).
     if (k === "s" && !e.shiftKey && (m.kind === "sketch" || m.kind === "none")) { stop(); this.showShortcutBar(); return; }
     if (m.kind === "sketch") {
+      if (k === "enter" && m.editor.tool === "convert" && m.editor.converting?.items.length) { stop(); m.editor.convertOk(); this.renderBar(); this.renderPanel(); return; }
       if (k === "enter") { stop(); this.ok(); return; }
       // K: Add relation (FR-UI-054): the relations valid for the selection in a menu at the cursor.
       if (k === "k" && !e.shiftKey) { stop(); this.relationMenu(); return; }
@@ -10238,6 +10375,7 @@ export class ModelController {
 
   private renderSketchPanel(pm: HTMLElement, ed: SketchEditor) {
     if (ed.pattern) { this.renderPatternPanel(pm, ed); return; }
+    if (ed.tool === "convert" && ed.converting && !ed.reattaching && !ed.piercing) { this.renderConvertPanel(pm, ed); return; }
     const sk = ed.sk;
     const info = ed.info;
     const def = ed.empty ? t("Nothing drawn yet") : isOver(info) ? t("Over defined") : info.dof === 0 ? t("Fully defined") : t("Under defined, {n} DOF", { n: info.dof });
@@ -10539,6 +10677,34 @@ export class ModelController {
   }
 
   /** Sketch pattern property panel (FR-SK-038): values preview live, ✓ adds the instances. */
+  /** Convert Entities (as in other CAD apps): picked faces, edges, chains and sketch curves, a green preview, ✓ copies them in one step. */
+  private renderConvertPanel(pm: HTMLElement, ed: SketchEditor) {
+    const cv = ed.converting!;
+    const chk = (k: string, on: boolean, label: string, help: string) => `<label class="chk pm-chk" title="${esc(t(help))}"><input type="checkbox" data-a="${k}"${on ? " checked" : ""} />${esc(t(label))}</label>`;
+    const n = ed.convertCount();
+    const rows = cv.items.map(it => `<li data-conv="${esc(it.key)}"><span>${esc(it.label)}</span><button type="button" class="pm-x" data-convx="${esc(it.key)}" aria-label="${esc(t("Remove {name} from the list", { name: it.label }))}">×</button></li>`).join("");
+    const count = !cv.items.length ? t("Nothing picked yet")
+      : n.endOn ? t("{n} curves to copy, {m} seen end-on left out", { n: n.curves, m: n.endOn })
+      : t("{n} curves to copy", { n: n.curves });
+    pm.innerHTML = okHead(t("Convert entities"), { okKey: "pok", cancelKey: "pcancel" })
+      + `<p class="pm-help muted">${esc(t("Click faces, edges or curves of other sketches. A face gives all its edges. Click a pick again to drop it."))}</p>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Entities to convert"))}</legend>`
+      + (rows ? `<ul class="pm-convlist" translate="no">${rows}</ul>` : "")
+      + `<p class="muted" data-v="convcount" role="status">${esc(count)}</p></fieldset>`
+      + `<fieldset class="pm-group"><legend>${esc(t("Options"))}</legend>`
+      + chk("cinner", ed.convertInner, "Inner loops", "A face also gives the edges of its holes")
+      + chk("cchain", ed.convertChain, "Select chain", "An edge click takes every edge joined to it end to end")
+      + chk("ccons", ed.forCons, "For construction", "The copies become construction geometry")
+      + `</fieldset>`;
+    pm.querySelectorAll<HTMLButtonElement>("[data-convx]").forEach(b => b.addEventListener("click", () => ed.dropConvert(b.dataset.convx!)));
+    const box = (k: string) => pm.querySelector<HTMLInputElement>(`[data-a=${k}]`)!;
+    box("cinner").addEventListener("change", e => ed.setConvertOption("inner", (e.target as HTMLInputElement).checked));
+    box("cchain").addEventListener("change", e => ed.setConvertOption("chain", (e.target as HTMLInputElement).checked));
+    box("ccons").addEventListener("change", e => ed.setForCons((e.target as HTMLInputElement).checked));
+    pm.querySelector("[data-a=pok]")!.addEventListener("click", () => { ed.convertOk(); this.renderBar(); this.renderPanel(); });
+    pm.querySelector("[data-a=pcancel]")!.addEventListener("click", () => { ed.convertCancel(); this.renderBar(); this.renderPanel(); });
+  }
+
   private renderPatternPanel(pm: HTMLElement, ed: SketchEditor) {
     const p = ed.pattern!;
     const f = UNITS[units.current].f, u = units.current;

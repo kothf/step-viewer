@@ -392,6 +392,7 @@
   "sim.structural:mode-thermal",
   "sim.structural:moment",
   "sim.structural:new",
+  "sim.structural:newbuckling",
   "sim.structural:newmodal",
   "sim.structural:pressure",
   "sim.structural:probe",

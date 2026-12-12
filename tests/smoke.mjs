@@ -3250,6 +3250,11 @@ try {
     await idle();
     await tool("convert");
     await click([20, -45]);
+    // 1.937: picks wait for ✓ (one undo step), as in other CAD apps.
+    const convWait = await mp.evaluate(() => ({ lines: window.__sv.model.editor().sk.ents.filter(e => e.t === "line").length, picks: window.__sv.model.editor().converting?.items.length ?? 0, panel: !!document.querySelector("#mc-pm .pm-convlist li") }));
+    check(convWait.lines === 0 && convWait.picks === 1 && convWait.panel, `model 1.937: Convert entities lists the picked face and copies nothing before ✓ (${JSON.stringify(convWait)})`);
+    await mp.click("#mc-ok");
+    await mp.waitForTimeout(150);
     const conv = await mp.evaluate(() => { const sk = window.__sv.model.editor().sk; return { lines: sk.ents.filter(e => e.t === "line").length, fix: sk.rels.filter(r => r.t === "fix").length, dof: window.__sv.model.editor().info.dof }; });
     check(conv.lines === 4 && conv.fix === 4 && conv.dof === 0, `model 1.20: Convert entities copies the face's 4 edges into the sketch, fixed (${JSON.stringify(conv)})`);
     await mp.evaluate(() => window.__sv.modeller.ok());
@@ -10851,6 +10856,8 @@ try {
       return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height];
     }, [30, 8, -25]);
     await mp.mouse.move(ex, ey); await mp.waitForTimeout(50); await mp.mouse.down(); await mp.mouse.up();
+    await mp.waitForFunction(() => window.__sv.model.editor()?.converting?.items.length, null, { timeout: 30000 }).catch(() => {});
+    await mp.evaluate(() => window.__sv.model.editor()?.convertOk());
     await mp.waitForFunction(() => window.__sv.model.editor()?.sk.rels.some(r => r.ext?.ctx), null, { timeout: 30000 }).catch(() => {});
     const conv = await mp.evaluate(() => { const sk = window.__sv.model.editor().sk, r = sk.rels.find(x => x.ext?.ctx); const e = r && sk.ents.find(x => x.id === r.e[0]); const pt = id => sk.ents.find(x => x.id === id); return r ? { comp: r.ext.ctx.comp, host: r.ext.ctx.host, faces: r.ext.faces.length, t: e?.t, a: [pt(e.a).x, pt(e.a).y], b: [pt(e.b).x, pt(e.b).y], id: e.id } : null; });
     await mp.evaluate(() => window.__sv.modeller.ok());
@@ -17380,6 +17387,106 @@ try {
     await ctx.close();
   }
 
+  // --- Buckling study (1.936.0): a 20 × 20 × 200 steel bar held at one end and pushed on the other with 10 kN.
+  // Euler, fixed-free: P = π² E I / (4 L²) = π² · 210 000 · 13 333 / 160 000 = 172.7 kN, so the lowest load factor is 17.3. ---
+  if (inShard(1)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const bp = await ctx.newPage();
+    bp.on("pageerror", e => errors.push(e.message));
+    bp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await bp.goto(`${origin}/index.html?debug`);
+    await bp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await bp.goto(`${origin}/index.html?debug`);
+    await bp.waitForFunction(() => window.__sv);
+    await bp.click("#new-part");
+    await bp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    const settle = async () => { await bp.waitForTimeout(150); await bp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 }); };
+    await bp.evaluate(() => window.__sv.model.store.change("Part", d => {
+      const P = (k, x, y) => ({ id: `s1p${k}`, t: "point", x, y }), L = (k, a, b) => ({ id: `s1l${k}`, t: "line", a: `s1p${a}`, b: `s1p${b}` });
+      d.features.push({ id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P(1, -10, 0), P(2, 10, 0), P(3, 10, 200), P(4, -10, 200), L(1, 1, 2), L(2, 2, 3), L(3, 3, 4), L(4, 4, 1)] },
+        { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } });
+      d.material = { name: "Test steel", density: 7.85, E: 210, nu: 0.3, sy: 235 };
+    }));
+    await settle();
+    const at = name => bp.evaluate(n => {
+      const v = window.__sv.viewer, part = v.parts[0], names = window.__sv.model.last().faceNames, f = part.data.faces[names.indexOf(n)];
+      const s = v.toWorld(part, f.center).clone().project(v.camera), r = v.renderer.domElement.getBoundingClientRect();
+      return { x: r.left + ((s.x + 1) / 2) * r.width, y: r.top + ((1 - s.y) / 2) * r.height };
+    }, name);
+    const sim = () => bp.evaluate(() => window.__sv.sim.state());
+    const solved = async () => { await bp.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && (s.done || s.error); }, null, { timeout: 300000 }); await bp.waitForTimeout(400); };
+    await bp.click("#cm-t-simulation");
+    const start = await bp.evaluate(() => [...document.querySelectorAll("#sim-tree .sim-empty .sim-start button")].map(b => b.dataset.a).join());
+    await bp.click('#sim-tree .sim-empty [data-a="newbuckling"]');
+    await settle();
+    const set = await bp.evaluate(() => ({ kind: document.querySelector('#sim-tree [data-v="kind"]')?.textContent, shapes: document.querySelector('#sim-tree [data-k="modes"]')?.value, refine: document.querySelector('#sim-tools [data-s="refine"]')?.disabled ?? null,
+      print: !!document.querySelector("#sim-tree .sim-print"), studies: window.__sv.model.store.doc.studies.map(s => [s.name, s.kind]) }));
+    await bp.click('#sim-tools [data-s="fixed"]');
+    let p = await at("f1:side:s1l1");
+    await bp.mouse.click(p.x, p.y);
+    await bp.waitForTimeout(200);
+    await bp.click("#sim-pm .pm-ok");
+    await settle();
+    // the far end is seen from the back
+    const cb = await bp.locator("#viewport canvas").first().boundingBox();
+    await bp.mouse.move(cb.x + 30, cb.y + cb.height - 30);
+    await bp.locator("#viewport canvas").first().focus().catch(() => {});
+    await bp.keyboard.press("Space");
+    await bp.click('.nav-pick [data-nv="back"]');
+    await bp.waitForTimeout(900);
+    await bp.click('#sim-tools [data-s="force"]');
+    p = await at("f1:side:s1l3");
+    await bp.mouse.click(p.x, p.y);
+    await bp.fill('#sim-pm [data-n="value"]', "10 kN");
+    await bp.keyboard.press("Tab");
+    await bp.click("#sim-pm .pm-ok");
+    await settle();
+    await bp.selectOption('#sim-tree [data-k="passes"]', "2");
+    await settle();
+    const loads = await bp.evaluate(() => window.__sv.model.store.doc.studies[0].loads.map(l => [l.type, l.value?.v, l.faces.map(f => f.name).join()]));
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const b1 = await sim();
+    const bTab = await bp.evaluate(() => ({ rows: document.querySelectorAll("#sim-tree table.sim-buckles tbody tr").length, f: document.querySelector('#sim-tree [data-v="bfactor"]')?.textContent ?? "", verdict: document.querySelector('#sim-tree [data-v="bverdict"]')?.textContent ?? "",
+      warn: !!document.querySelector('#sim-tree [data-v="bverdict"].sim-warn'), limit: !!document.querySelector('#sim-tree [data-v="blimit"]'), wide: document.querySelector("#tab-sim").scrollWidth - document.querySelector("#tab-sim").clientWidth,
+      legend: document.querySelector("#sim-legend label, #sim-legend .sim-lrow")?.textContent ?? "" }));
+    await bp.click('#sim-tree table.sim-buckles tbody tr[data-mode="2"]');
+    await bp.waitForTimeout(300);
+    const b2 = await sim();
+    // five times the wanted factor's worth of load: it buckles, and the verdict warns
+    await bp.click('#sim-tree .sim-loads .sim-row [data-a="edit"]');
+    await bp.fill('#sim-pm [data-n="value"]', "200 kN");
+    await bp.keyboard.press("Tab");
+    await bp.click("#sim-pm .pm-ok");
+    await settle();
+    const b3 = await sim();
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const b4 = await sim();
+    const warn = await bp.evaluate(() => ({ warn: !!document.querySelector('#sim-tree [data-v="bverdict"].sim-warn'), text: document.querySelector('#sim-tree [data-v="bverdict"]')?.textContent ?? "" }));
+    await bp.click("#lang-btn");
+    await bp.waitForTimeout(300);
+    const bLeft = await bp.evaluate(() => {
+      const bad = [];
+      for (const root of [document.querySelector("#sim-tree"), document.querySelector("#sim-tools"), document.querySelector("#sim-legend")]) {
+        const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) if (!n.parentElement.closest('[translate="no"]') && /[A-Za-z]{3,}/.test(n.data.replace(/\b(GPa|MPa|mm|GIF|STL)\b/g, ""))) bad.push(n.data.trim());
+        for (const e of root.querySelectorAll("[title], [aria-label]")) for (const a of ["title", "aria-label"]) { const v = e.getAttribute(a); if (v && /[A-Za-z]{3,}/.test(v.replace(/\b(GIF|STL)\b/g, "")) && !e.closest('[translate="no"]')) bad.push(v); }
+      }
+      return bad;
+    });
+    await bp.click("#lang-btn");
+    const want = Math.PI ** 2 * 210000 * (20 ** 4 / 12) / (4 * 200 ** 2) / 10000, bf = (b1.modes ?? []).map(m => m.factor);
+    check(start === "new,newmodal,newbuckling" && set.kind === "Buckling" && set.shapes === "4" && set.refine !== false && !set.print && JSON.stringify(set.studies) === JSON.stringify([["Buckling 1", "buckling"]])
+      && JSON.stringify(loads) === JSON.stringify([["force", 10000, "f1:side:s1l3"]])
+      && !b1.error && b1.kind === "buckling" && bf.length === 4 && Math.abs(bf[0] / want - 1) < 0.05 && Math.abs(bf[1] / bf[0] - 1) < 0.02 && bf[2] > 6 * bf[0] && b1.plot.shown
+      && bTab.rows === 4 && !bTab.warn && /could grow/.test(bTab.verdict) && bTab.limit && bTab.wide <= 0
+      && b2.mode === 2 && b2.plot.shown && b3.stale
+      && !b4.error && Math.abs(b4.modes[0].factor / (want / 20) - 1) < 0.05 && warn.warn && /gives way at/.test(warn.text) && bLeft.length === 0,
+      `sim 1.936: a buckling study of a pushed bar finds Euler's load factor twice (two sideways directions), draws the shape clicked, warns when the factor falls under 1; the tab is translated (${JSON.stringify({ start, set, loads, error: [b1.error, b4.error], bf, want, bTab, mode: b2.mode, stale: b3.stale, f4: b4.modes?.[0]?.factor, warn, left: bLeft.slice(0, 6) })})`);
+    await ctx.close();
+  }
+
   // --- Structural analysis, second half (its own page, so no shard runs all of it): more supports and loads, sections, paths, cases, bodies ---
   if (inShard(2)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -18107,7 +18214,7 @@ try {
     await sp.setViewportSize({ width: 1440, height: 900 });
     check(pm3.legend === "On the model" && pm3.box === "Click them on the model" && (!bar3.icons || (bar3.solve !== "none" && bar3.nw !== "none")),
       `sim 1.792: the support panel names faces once, and at 1024 px New study and Solve keep their labels (${JSON.stringify({ pm3, bar3 })})`);
-    check(aw.starts === "new,newmodal" && aw.back && aw.solveOff && !aw.legend && bk.mode === "thermal" && bk.kind === "thermal" && /support\+?,load/.test(td.todo) && /Add one from the bar: Force/.test(td.none) && /Fixed support/.test(tdCmd),
+    check(aw.starts === "new,newmodal,newbuckling" && aw.back && aw.solveOff && !aw.legend && bk.mode === "thermal" && bk.kind === "thermal" && /support\+?,load/.test(td.todo) && /Add one from the bar: Force/.test(td.none) && /Fixed support/.test(tdCmd),
       `sim 1.790: switching the bar to Structural over a thermal study shows the structural start choices and Back, with Solve off; a new static study lists material, support and load, and the support line starts Fixed support (${JSON.stringify({ aw, bk, td, tdCmd })})`);
     await ctx.close();
   }
@@ -18835,6 +18942,53 @@ try {
     const made = await mm.evaluate(() => { const d = window.__sv.modeller.store.doc; return { name: d.name, feats: d.features.map(f => f.type).join(), v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]) }; });
     check(mesh.off && /mesh/i.test(mesh.why) && !step.off && made.name === "Cube 10x10" && made.feats === "import" && Math.abs(made.v - 1000) < 1e-3,
       `model 1.932: Make part from model turns a STEP into a part with one imported body, and says why a mesh file cannot (${JSON.stringify({ mesh, step, made })})`);
+    await ctx.close();
+  }
+
+  // --- model 1.937: Convert entities takes a whole face (holes too, or only its outline), lists it, copies on ✓ ---
+  if (inShard(3)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const cp = await ctx.newPage();
+    cp.on("pageerror", e => errors.push(e.message));
+    cp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await cp.goto(`${origin}/index.html?debug`);
+    await cp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await cp.goto(`${origin}/index.html?debug`);
+    await cp.waitForFunction(() => window.__sv);
+    const idle = () => cp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last(), null, { timeout: 120000 });
+    await cp.click("#new-part");
+    await cp.waitForFunction(() => window.__sv.model?.store);
+    await cp.evaluate(() => {
+      const P = (id, x, y) => ({ id, t: "point", x, y }), L = (id, a, b) => ({ id, t: "line", a, b });
+      window.__sv.model.store.change("Plate", d => {
+        d.features.push(
+          { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P("a", -50, -30), P("b", 50, -30), P("c", 50, 30), P("d", -50, 30), L("l1", "a", "b"), L("l2", "b", "c"), L("l3", "c", "d"), L("l4", "d", "a"), P("h1", -25, 0), { id: "c1", t: "circle", c: "h1", r: 5 }, P("h2", 25, 0), { id: "c2", t: "circle", c: "h2", r: 5 }] },
+          { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 10 } },
+          { id: "s2", type: "sketch", name: "Sketch2", plane: { face: { name: "f1:end", hint: [0, -15, 10] } }, rels: [], dims: [], ents: [] });
+      });
+    });
+    await idle();
+    await cp.evaluate(() => window.__sv.modeller.editSketch("s2"));
+    await cp.waitForTimeout(1200);
+    await idle();
+    await cp.evaluate(() => window.__sv.model.editor().setTool("convert"));
+    await cp.waitForTimeout(200);
+    const [fx, fy] = await cp.evaluate(p => { const v = window.__sv.viewer, q = new (v.camera.position.constructor)(...p).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height]; }, [0, -15, 10]);
+    await cp.mouse.move(fx, fy); await cp.waitForTimeout(80); await cp.mouse.down(); await cp.mouse.up();
+    await cp.waitForTimeout(200);
+    const state = () => cp.evaluate(() => { const ed = window.__sv.model.editor(); return { picks: ed.converting?.items.map(i => i.kind) ?? null, count: ed.convertCount().curves, ents: ed.sk.ents.filter(e => e.t !== "point").length, rows: document.querySelectorAll("#mc-pm .pm-convlist li").length, text: document.querySelector('#mc-pm [data-v="convcount"]')?.textContent ?? "" }; });
+    const withHoles = await state();
+    await cp.click('#mc-pm [data-a="cinner"]');
+    await cp.waitForTimeout(100);
+    const outline = await state();
+    await cp.click('#mc-pm [data-a="cinner"]');
+    const undo0 = await cp.evaluate(() => window.__sv.model.store.history?.length ?? 0);
+    await cp.click("#mc-ok");
+    await cp.waitForTimeout(200);
+    const done = await cp.evaluate(() => { const ed = window.__sv.model.editor(); return { lines: ed.sk.ents.filter(e => e.t === "line").length, circles: ed.sk.ents.filter(e => e.t === "circle").length, ext: ed.sk.rels.filter(r => r.ext).length, tool: ed.tool, sketching: document.querySelector("#app").classList.contains("sketching") }; });
+    check(JSON.stringify(withHoles.picks) === '["face"]' && withHoles.count === 6 && withHoles.ents === 0 && withHoles.rows === 1 && outline.count === 4
+      && done.lines === 4 && done.circles === 2 && done.ext === 6 && done.tool === "select" && done.sketching,
+      `model 1.937: a face click in Convert entities takes its outline and holes (Inner loops off: the outline), nothing is copied before ✓, ✓ copies them and the sketch stays open (${JSON.stringify({ withHoles, outline, undo0, done })})`);
     await ctx.close();
   }
 
@@ -22235,7 +22389,7 @@ return JSON.stringify({ out, ev, tm });`);
       `1.923: right-clicks on the header and status bar get no browser menu, a text field keeps it (${JSON.stringify({ header, status, field })})`);
     await ctx.close();
   }
-  // 1.936: the Assistant (docs/FRS-ai.md AI1) with a stand-in OpenAI-compatible model: the reply's macro makes the
+  // 1.938: the Assistant (docs/FRS-ai.md AI1) with a stand-in OpenAI-compatible model: the reply's macro makes the
   // bracket in a new part, a Parameters edit rebuilds it with no request, Keep leaves one "AI: …" undo step.
   if (inShard(3)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -22268,7 +22422,7 @@ return JSON.stringify({ out, ev, tm });`);
     await ap.click(".ai-review [data-ai=keep]");
     const label = await ap.evaluate(() => window.__sv.model.store.undoLabel);
     check(dot === "ready" && Math.abs(v30 - 15649.934) < 0.01 && Math.abs(v40 - 18049.934) < 0.01 && sent.length === n && /^AI: /.test(label) && sent.every(u => u.startsWith(BASE)),
-      `1.936: the Assistant builds the bracket from a stand-in model's macro, H 30 → 40 needs no request, Keep = one AI step (${JSON.stringify({ dot, v30, v40, requests: sent.length, label })})`);
+      `1.938: the Assistant builds the bracket from a stand-in model's macro, H 30 → 40 needs no request, Keep = one AI step (${JSON.stringify({ dot, v30, v40, requests: sent.length, label })})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.
