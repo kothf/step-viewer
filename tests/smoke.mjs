@@ -22389,7 +22389,7 @@ return JSON.stringify({ out, ev, tm });`);
       `1.923: right-clicks on the header and status bar get no browser menu, a text field keeps it (${JSON.stringify({ header, status, field })})`);
     await ctx.close();
   }
-  // 1.938: the Assistant (docs/FRS-ai.md AI1) with a stand-in OpenAI-compatible model: the reply's macro makes the
+  // 1.939: the Assistant (docs/FRS-ai.md AI1) with a stand-in OpenAI-compatible model: the reply's macro makes the
   // bracket in a new part, a Parameters edit rebuilds it with no request, Keep leaves one "AI: …" undo step.
   if (inShard(3)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -22422,7 +22422,7 @@ return JSON.stringify({ out, ev, tm });`);
     await ap.click(".ai-review [data-ai=keep]");
     const label = await ap.evaluate(() => window.__sv.model.store.undoLabel);
     check(dot === "ready" && Math.abs(v30 - 15649.934) < 0.01 && Math.abs(v40 - 18049.934) < 0.01 && sent.length === n && /^AI: /.test(label) && sent.every(u => u.startsWith(BASE)),
-      `1.938: the Assistant builds the bracket from a stand-in model's macro, H 30 → 40 needs no request, Keep = one AI step (${JSON.stringify({ dot, v30, v40, requests: sent.length, label })})`);
+      `1.939: the Assistant builds the bracket from a stand-in model's macro, H 30 → 40 needs no request, Keep = one AI step (${JSON.stringify({ dot, v30, v40, requests: sent.length, label })})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.

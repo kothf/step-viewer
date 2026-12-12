@@ -8,7 +8,7 @@ export type Owner =
   | "global" | "Mc" | "Part" | "Feature" | "Sketch" | "Asm" | "Component" | "Drawing"
   | "BuildInfo" | "BuildFace" | "BuildEdge" | "BuildError" | "FeatureInfo" | "VarInfo" | "Selection"
   | "ExtrudeOptions" | "RevolveOptions" | "PlaneOptions" | "DrawingOptions" | "InsertOptions" | "MoveOptions"
-  | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made";
+  | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made" | "PartProps" | "CustomProps" | "Inertia" | "TableResult";
 
 export interface ApiMember {
   owner: Owner;
@@ -61,7 +61,7 @@ export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
 
 /** Value owners (shapes of plain objects), listed after the handles. */
 export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildError", "FeatureInfo", "VarInfo", "Selection", "ExtrudeOptions", "RevolveOptions", "PlaneOptions",
-  "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made"];
+  "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made", "PartProps", "CustomProps", "Inertia", "TableResult"];
 
 const m = (owner: Owner, name: string, sig: string, doc: string, ex?: string): ApiMember => ({ owner, name, sig, kind: "method", doc, ...(ex ? { ex } : {}) });
 const p = (owner: Owner, name: string, sig: string, doc: string, ex?: string, o: { optional?: boolean; readonly?: boolean } = {}): ApiMember => ({ owner, name, sig, kind: "prop", doc, ...o, ...(ex ? { ex } : {}) });
@@ -96,6 +96,18 @@ export const API: ApiMember[] = [
   m("Part", "dim", "(name: string): number", "The value of a variable or a dimension (\"D1@Sketch2\"), mm or degrees.", `p.setVar("W", "120 mm");\nlog(p.dim("W"));`),
   m("Part", "setDim", "(name: string, value: Num): void", "Changes a sketch dimension, \"D1@Sketch2\".", `const k = p.sketch(plate.face("top"));\nk.circle(0, 0, "5 mm");\np.setDim("D1@" + k.name, 8);`),
   m("Part", "json", "(): Record<string, any>", "A copy of the part document, as saved in the file.", `log(p.json().features.length, "features");`),
+  p("Part", "props", "PartProps", "The part's properties (title, part number, description, revision, author), as on File ▸ Properties. Set one, or assign an object to set several; an empty text clears one.", `p.props.title = "Base plate";\np.props = { partNumber: "PL-100", revision: "B" };\nlog(p.props.partNumber);`),
+  p("Part", "custom", "CustomProps", "The part's custom properties: your own names with text values. They show in File ▸ Properties and in drawing notes.", `p.custom.set("Finish", "Anodised");\nlog(p.custom.get("Finish"), p.custom.all());`, ro),
+  p("Part", "material", "string | null", "The material's name, or null. Set a name from the material library or your own materials (another designation such as \"AISI 1045\" also finds it); null removes it. An unknown name is an error that lists near names.", `p.material = "Steel C45 (normalized)";\nlog(p.material, (await p.build()).mass, "kg");`),
+  m("Part", "configs", "(): string[]", "Names of the part's configurations (\"Default\" when it has none yet).", `log(p.configs());`),
+  p("Part", "config", "string", "The active configuration.", `log(p.config);`, ro),
+  m("Part", "addConfig", "(name: string): void", "Adds a configuration with the current values and makes it active; what you change next belongs to it.", `p.setVar("T", "20 mm");\np.edit(plate, { depth: "T" });\np.addConfig("Thick");\np.setVar("T", "40 mm");`),
+  m("Part", "activate", "(name: string): void", "Makes a configuration active: its values, suppression and material go into the part.", `p.addConfig("Thick");\np.activate("Default");\nlog(p.config);`),
+  m("Part", "removeConfig", "(name: string): void", "Removes a configuration; removing the active one activates the first other. The last one stays.", `p.addConfig("Spare");\np.removeConfig("Spare");`),
+  m("Part", "configTable", "(): string", "Every configuration as a CSV table: one row each, one column per value (the app's configuration table).", `log(p.configTable());`),
+  m("Part", "setConfigTable", "(csv: string): TableResult", "Reads a configuration table: a row changes the configuration of that name or adds one; empty cells keep the value. Unknown columns are an error.", `p.setVar("T", "20 mm");\np.edit(plate, { depth: "T" });\nconst r = p.setConfigTable("Configuration,$VAR@T\\nThin,10 mm\\n");\nlog(r.added);`),
+  m("Part", "rename", "(feature: Feature | string, name: string): Feature", "Renames a feature. Refused when another feature has the name.", `p.rename(plate, "Base");`),
+  m("Part", "move", "(feature: Feature | string, where: { before?: Feature | string; after?: Feature | string }): void", "Moves a feature in the tree. Refused when a feature would come before one it uses.", `const k = p.sketch("YZ");\nk.circle(0, 10, 3);\np.move(k, { before: "Sketch1" });`),
   m("Part", "sketch", "(plane?: Plane, name?: string): Sketch", "A new sketch on \"XY\" (default), \"XZ\", \"YZ\", a flat face (`feature.face(…)`) or a plane feature.", `const top = p.sketch(plate.face("top"));\ntop.circle(0, 0, 10);`),
   m("Part", "extrude", "(sketch: Sketch | string, depth?: Num | ExtrudeOptions): Feature", "Extrudes the sketch's closed outlines (default depth 10 mm).", `const k = p.sketch(plate.face("top"));\nk.circle(0, 0, 10);\np.extrude(k, { depth: 5 });`),
   m("Part", "cut", "(sketch: Sketch | string, depth?: Num | ExtrudeOptions): Feature", "Cuts the sketch's outlines into the part, through all unless a depth or an end is given.", `const k = p.sketch(plate.face("top"));\nk.circle(0, 0, 5);\np.cut(k);`),
@@ -169,8 +181,23 @@ export const API: ApiMember[] = [
   p("BuildInfo", "com", "V3 | null", "Centre of mass, mm.", undefined, ro),
   p("BuildInfo", "box", "{ min: V3; max: V3 } | null", "Bounding box, mm.", undefined, ro),
   p("BuildInfo", "bodies", "number", "Solid bodies.", undefined, ro),
+  p("BuildInfo", "inertia", "Inertia | null", "Mass moments of inertia, kg·mm² (null without a material).", undefined, ro),
   p("BuildInfo", "faces", "BuildFace[]", "Every face by name.", undefined, ro),
   p("BuildInfo", "edges", "BuildEdge[]", "Every edge by its two faces.", undefined, ro),
+  p("PartProps", "title", "string", "Title.", undefined, opt),
+  p("PartProps", "partNumber", "string", "Part number.", undefined, opt),
+  p("PartProps", "description", "string", "Description.", undefined, opt),
+  p("PartProps", "revision", "string", "Revision.", undefined, opt),
+  p("PartProps", "author", "string", "Author.", undefined, opt),
+  m("CustomProps", "get", "(name: string): string | null", "A custom property's value, or null."),
+  m("CustomProps", "set", "(name: string, value: string | number): void", "Adds or changes a custom property."),
+  m("CustomProps", "remove", "(name: string): void", "Removes a custom property."),
+  m("CustomProps", "all", "(): Record<string, string>", "Every custom property."),
+  p("Inertia", "atCom", "{ xx: number; yy: number; zz: number; xy: number; yz: number; zx: number }", "Moments (xx, yy, zz) and products (xy = ∫xy dm) at the centre of mass, along the part's axes.", undefined, ro),
+  p("Inertia", "principal", "V3", "Principal moments, smallest first.", undefined, ro),
+  p("Inertia", "axes", "[V3, V3, V3]", "Their axes.", undefined, ro),
+  p("TableResult", "added", "string[]", "Configurations the table added.", undefined, ro),
+  p("TableResult", "changed", "string[]", "Configurations the table changed.", undefined, ro),
   p("BuildFace", "name", "string", "Face name, usable as a FaceRef's `face`.", undefined, ro),
   p("BuildFace", "kind", "string", "plane, cylinder, cone, sphere, torus or other.", undefined, ro),
   p("BuildFace", "area", "number", "Area, mm².", undefined, ro),

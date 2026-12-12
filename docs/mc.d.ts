@@ -56,6 +56,30 @@ interface Part {
   setDim(name: string, value: Num): void;
   /** A copy of the part document, as saved in the file. */
   json(): Record<string, any>;
+  /** The part's properties (title, part number, description, revision, author), as on File ▸ Properties. Set one, or assign an object to set several; an empty text clears one. */
+  props: PartProps;
+  /** The part's custom properties: your own names with text values. They show in File ▸ Properties and in drawing notes. */
+  readonly custom: CustomProps;
+  /** The material's name, or null. Set a name from the material library or your own materials (another designation such as "AISI 1045" also finds it); null removes it. An unknown name is an error that lists near names. */
+  material: string | null;
+  /** Names of the part's configurations ("Default" when it has none yet). */
+  configs(): string[];
+  /** The active configuration. */
+  readonly config: string;
+  /** Adds a configuration with the current values and makes it active; what you change next belongs to it. */
+  addConfig(name: string): void;
+  /** Makes a configuration active: its values, suppression and material go into the part. */
+  activate(name: string): void;
+  /** Removes a configuration; removing the active one activates the first other. The last one stays. */
+  removeConfig(name: string): void;
+  /** Every configuration as a CSV table: one row each, one column per value (the app's configuration table). */
+  configTable(): string;
+  /** Reads a configuration table: a row changes the configuration of that name or adds one; empty cells keep the value. Unknown columns are an error. */
+  setConfigTable(csv: string): TableResult;
+  /** Renames a feature. Refused when another feature has the name. */
+  rename(feature: Feature | string, name: string): Feature;
+  /** Moves a feature in the tree. Refused when a feature would come before one it uses. */
+  move(feature: Feature | string, where: { before?: Feature | string; after?: Feature | string }): void;
   /** A new sketch on "XY" (default), "XZ", "YZ", a flat face (`feature.face(…)`) or a plane feature. */
   sketch(plane?: Plane, name?: string): Sketch;
   /** Extrudes the sketch's closed outlines (default depth 10 mm). */
@@ -196,6 +220,8 @@ interface BuildInfo {
   readonly box: { min: V3; max: V3 } | null;
   /** Solid bodies. */
   readonly bodies: number;
+  /** Mass moments of inertia, kg·mm² (null without a material). */
+  readonly inertia: Inertia | null;
   /** Every face by name. */
   readonly faces: BuildFace[];
   /** Every edge by its two faces. */
@@ -417,6 +443,46 @@ interface Made {
   readonly name: string;
   /** Type. */
   readonly type: string;
+}
+
+interface PartProps {
+  /** Title. */
+  title?: string;
+  /** Part number. */
+  partNumber?: string;
+  /** Description. */
+  description?: string;
+  /** Revision. */
+  revision?: string;
+  /** Author. */
+  author?: string;
+}
+
+interface CustomProps {
+  /** A custom property's value, or null. */
+  get(name: string): string | null;
+  /** Adds or changes a custom property. */
+  set(name: string, value: string | number): void;
+  /** Removes a custom property. */
+  remove(name: string): void;
+  /** Every custom property. */
+  all(): Record<string, string>;
+}
+
+interface Inertia {
+  /** Moments (xx, yy, zz) and products (xy = ∫xy dm) at the centre of mass, along the part's axes. */
+  readonly atCom: { xx: number; yy: number; zz: number; xy: number; yz: number; zx: number };
+  /** Principal moments, smallest first. */
+  readonly principal: V3;
+  /** Their axes. */
+  readonly axes: [V3, V3, V3];
+}
+
+interface TableResult {
+  /** Configurations the table added. */
+  readonly added: string[];
+  /** Configurations the table changed. */
+  readonly changed: string[];
 }
 
 /** The app. */

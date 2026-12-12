@@ -331,6 +331,165 @@ A copy of the part document, as saved in the file.
 log(p.json().features.length, "features");
 ```
 
+### part.props
+
+```ts
+props: PartProps
+```
+
+The part's properties (title, part number, description, revision, author), as on File ▸ Properties. Set one, or assign an object to set several; an empty text clears one.
+
+```js
+p.props.title = "Base plate";
+p.props = { partNumber: "PL-100", revision: "B" };
+log(p.props.partNumber);
+```
+
+### part.custom
+
+```ts
+readonly custom: CustomProps
+```
+
+The part's custom properties: your own names with text values. They show in File ▸ Properties and in drawing notes.
+
+```js
+p.custom.set("Finish", "Anodised");
+log(p.custom.get("Finish"), p.custom.all());
+```
+
+### part.material
+
+```ts
+material: string | null
+```
+
+The material's name, or null. Set a name from the material library or your own materials (another designation such as "AISI 1045" also finds it); null removes it. An unknown name is an error that lists near names.
+
+```js
+p.material = "Steel C45 (normalized)";
+log(p.material, (await p.build()).mass, "kg");
+```
+
+### part.configs
+
+```ts
+configs(): string[]
+```
+
+Names of the part's configurations ("Default" when it has none yet).
+
+```js
+log(p.configs());
+```
+
+### part.config
+
+```ts
+readonly config: string
+```
+
+The active configuration.
+
+```js
+log(p.config);
+```
+
+### part.addConfig
+
+```ts
+addConfig(name: string): void
+```
+
+Adds a configuration with the current values and makes it active; what you change next belongs to it.
+
+```js
+p.setVar("T", "20 mm");
+p.edit(plate, { depth: "T" });
+p.addConfig("Thick");
+p.setVar("T", "40 mm");
+```
+
+### part.activate
+
+```ts
+activate(name: string): void
+```
+
+Makes a configuration active: its values, suppression and material go into the part.
+
+```js
+p.addConfig("Thick");
+p.activate("Default");
+log(p.config);
+```
+
+### part.removeConfig
+
+```ts
+removeConfig(name: string): void
+```
+
+Removes a configuration; removing the active one activates the first other. The last one stays.
+
+```js
+p.addConfig("Spare");
+p.removeConfig("Spare");
+```
+
+### part.configTable
+
+```ts
+configTable(): string
+```
+
+Every configuration as a CSV table: one row each, one column per value (the app's configuration table).
+
+```js
+log(p.configTable());
+```
+
+### part.setConfigTable
+
+```ts
+setConfigTable(csv: string): TableResult
+```
+
+Reads a configuration table: a row changes the configuration of that name or adds one; empty cells keep the value. Unknown columns are an error.
+
+```js
+p.setVar("T", "20 mm");
+p.edit(plate, { depth: "T" });
+const r = p.setConfigTable("Configuration,$VAR@T\nThin,10 mm\n");
+log(r.added);
+```
+
+### part.rename
+
+```ts
+rename(feature: Feature | string, name: string): Feature
+```
+
+Renames a feature. Refused when another feature has the name.
+
+```js
+p.rename(plate, "Base");
+```
+
+### part.move
+
+```ts
+move(feature: Feature | string, where: { before?: Feature | string; after?: Feature | string }): void
+```
+
+Moves a feature in the tree. Refused when a feature would come before one it uses.
+
+```js
+const k = p.sketch("YZ");
+k.circle(0, 10, 3);
+p.move(k, { before: "Sketch1" });
+```
+
 ### part.sketch
 
 ```ts
@@ -1042,6 +1201,7 @@ Plain objects the API gives back or takes as options.
 | `com` | `V3 \| null` | Centre of mass, mm. |
 | `box` | `{ min: V3; max: V3 } \| null` | Bounding box, mm. |
 | `bodies` | `number` | Solid bodies. |
+| `inertia` | `Inertia \| null` | Mass moments of inertia, kg·mm² (null without a material). |
 | `faces` | `BuildFace[]` | Every face by name. |
 | `edges` | `BuildEdge[]` | Every edge by its two faces. |
 
@@ -1219,3 +1379,37 @@ Plain objects the API gives back or takes as options.
 | `id` | `string` | Id. |
 | `name` | `string` | Name. |
 | `type` | `string` | Type. |
+
+### PartProps
+
+| Name | Type | |
+|---|---|---|
+| `title?` | `string` | Title. |
+| `partNumber?` | `string` | Part number. |
+| `description?` | `string` | Description. |
+| `revision?` | `string` | Revision. |
+| `author?` | `string` | Author. |
+
+### CustomProps
+
+| Name | Type | |
+|---|---|---|
+| `get` | `(name: string): string \| null` | A custom property's value, or null. |
+| `set` | `(name: string, value: string \| number): void` | Adds or changes a custom property. |
+| `remove` | `(name: string): void` | Removes a custom property. |
+| `all` | `(): Record<string, string>` | Every custom property. |
+
+### Inertia
+
+| Name | Type | |
+|---|---|---|
+| `atCom` | `{ xx: number; yy: number; zz: number; xy: number; yz: number; zx: number }` | Moments (xx, yy, zz) and products (xy = ∫xy dm) at the centre of mass, along the part's axes. |
+| `principal` | `V3` | Principal moments, smallest first. |
+| `axes` | `[V3, V3, V3]` | Their axes. |
+
+### TableResult
+
+| Name | Type | |
+|---|---|---|
+| `added` | `string[]` | Configurations the table added. |
+| `changed` | `string[]` | Configurations the table changed. |

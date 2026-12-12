@@ -5,12 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.938.0] - 2026-12-12
+## [1.939.0] - 2026-12-12
 
 ### Added
 
 - Assistant (right panel ▸ Assistant, the ✦ button in the header, Ctrl+I): describe a part in your own words and a model you choose writes it as a macro, which runs in the macro sandbox; when the build fails, the error goes back to the model, up to 3 repairs. The result shows with the shape before it in amber: Keep (Enter) makes it one undo step, Discard (Esc) puts the part back. Sizes come as variables in a Parameters card, so changing them rebuilds without asking the model again. The script is there to read, change and run yourself.
 - Settings ▸ Assistant: pick a provider (OpenRouter, OpenAI, Anthropic, Google Gemini, any OpenAI-compatible gateway such as OpenPort or LiteLLM, or a local server such as Ollama or LM Studio), its address, your own key and a fast and a reasoning model; Test connection lists the models the provider offers. The key is kept encrypted in this browser and sent only to that provider. Nothing is paid through MöbiusCAD: you use your own account.
+
+## [1.938.0] - 2026-12-12
+
+### Added
+
+- Macros read and write a part's data: `part.props` (title, part number, description, revision, author), `part.custom` (your own properties), `part.material` (a library or your own material by name, or another designation such as "AISI 1045"; a wrong name lists near ones), configurations (`configs`, `config`, `addConfig`, `activate`, `removeConfig`, `configTable`, `setConfigTable`), `part.rename` and `part.move` (refused when a feature would come before one it uses).
+- `build()` also gives the moments of inertia at the centre of mass and the principal moments and axes, in kg·mm², when the part has a material.
 
 ## [1.937.0] - 2026-12-12
 
@@ -6641,7 +6648,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.938.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.939.0...HEAD
+[1.939.0]: https://github.com/kothf/step-viewer/compare/v1.938.0...v1.939.0
 [1.938.0]: https://github.com/kothf/step-viewer/compare/v1.937.0...v1.938.0
 [1.937.0]: https://github.com/kothf/step-viewer/compare/v1.936.0...v1.937.0
 [1.936.0]: https://github.com/kothf/step-viewer/compare/v1.935.0...v1.936.0
