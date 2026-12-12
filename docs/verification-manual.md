@@ -83,6 +83,7 @@ held to, its reference, the settings used, the result, the margin and how to run
 | VM-S37 | Side load below μN sticks, above it slips, μ 0 = frictionless | bonded stack; μN; frictionless answer | same as bonded; contact carries μN; same as μ 0 | | pass | CI `sim-friction.test.ts` |
 | VM-S38 | Upper block pressed and pushed while the lower block is held at one end only (it bends under the shear) | settles, no error | slip spreads from the most loaded places; 60 % of the face slips at 0.1 μN | | pass | CI `sim-friction.test.ts` |
 | VM-S39 | Buckling: fixed-free square column under an end push, degrees 2 to 4; the same column pulled | Euler π² E I / (4 L²) | lowest load factor 11.07, 10.85, 10.82 against 10.80; a pull gives no positive factor | | pass (3 %) | CI `sim-buckling.test.ts` |
+| VM-S40 | Fatigue: S-N curves and mean stress on hand values (steel estimate 0.9 Sut / 0.5 Sut, EN 1993-1-9 category 71, a typed table; Goodman, Gerber) | Shigley's Mechanical Engineering Design 11th ed. 6-7, 6-8, 6-12; EN 1993-1-9 7.1 | lives and factors equal to the formulas (1e-9); in the app 217,000 against 216,882 cycles at the stress shown | | pass | CI `sim-fatigue.test.ts`, hands-on `fatigue.mjs` |
 
 Reactions balance the applied loads to 1e-7 % in every CalculiX case.
 

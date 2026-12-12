@@ -446,6 +446,16 @@ solves as fast as a solid one.
 - **FR-RES-028** (S) Limits, stated in the Study tab, Help and the report: linear buckling of the perfect shape (a real part gives way earlier); no temperature load, load cases, inertia relief, local accuracy or 3D-print settings; contact pairs are taken as sliding.
 - Acceptance **AT-BK-1**: a fixed-free square steel column's lowest load factor is within 3 % of Euler's π² E I / (4 L² P) (`tests/unit/sim-buckling.test.ts`, `tests/human/buckling.mjs`).
 
+### 10.2b Fatigue check
+
+- **FR-FAT-001** (S) A static study has a **Fatigue** section: Check repeated loading. The check reads the static result (no new solve) and is not part of what makes results stale.
+- **FR-FAT-002** (S) Each cycle: fully reversed (R = −1), zero to full (R = 0) or a typed load ratio from −1 to 1. The stress at a point goes between its von Mises stress and R times it.
+- **FR-FAT-003** (S) S-N curves, each with its source shown beside the result: a steel estimate from the tensile strength (endurance limit 0.5 Sut up to 700 MPa, 0.9 Sut at 1,000 cycles under 70 kpsi; Shigley's Mechanical Engineering Design, 11th ed., 6-7 and 6-8), an EN 1993-1-9 detail category (range at 2 million cycles, slope 3, constant amplitude limit at 5 million), or a typed table of cycles and stress amplitude (log-log between rows).
+- **FR-FAT-004** (S) Mean stress by Goodman, Gerber or none (the EN curve is read by range, whatever the mean); a stress factor from 1 to 100 for what the model does not show; the cycles needed.
+- **FR-FAT-005** (S) Results: a plain verdict, cycles to failure at the worst point, the fatigue safety factor (how many times the loads could grow and still last the cycles needed), life used, a plot of the fatigue safety factor, the same in the report. A singular peak gives way to the highest real one, as for the yield safety factor.
+- **FR-FAT-006** (S) Limits, stated in the Study tab, Help and the report: an estimate (test lives scatter by a factor of several); one set of loads at constant size; von Mises stress with its steady part taken as tension; the steel estimate for steels only; not for parts printed with infill.
+- Acceptance **AT-FAT-1**: a steel bar at 200 MPa fully reversed reads the life of the steel estimate, the detail category and a typed table within 1 % of the hand values (`tests/unit/sim-fatigue.test.ts`, `tests/human/fatigue.mjs`).
+
 ### 10.3 Other views of results
 
 - **FR-RES-030** (SA2, M) **Section results**: the existing section planes (`Section.ts`) show contours on the caps.
