@@ -21114,6 +21114,39 @@ try {
     const [dl] = await Promise.all([rp.waitForEvent("download"), rp.click("#pack-dlg [data-a=ok]")]);
     const ztext = (await readFile(await dl.path())).toString("latin1");
     check(ztext.includes("hw/Block-renamed.mcadprt") && ztext.includes("Plate.mcadprt") && !ztext.includes("parts/Block"), `references: Pack and Go packs the part files beside the assembly, at their reference paths (${ztext.length} bytes)`);
+    // --- model 1.942: Save Bodies writes each solid body as a part file and an assembly that puts them together ---
+    {
+      await rp.click("#new-part");
+      await rp.waitForFunction(() => window.__sv.modeller.active && window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+      await rp.evaluate(() => window.__sv.model.store.change("Part", doc => {
+        const pt = (id, x, y) => ({ id, t: "point", x, y }), ln = (id, a, b) => ({ id, t: "line", a, b });
+        const box = (id, name, x0, x1) => ({ id, type: "sketch", name, plane: { std: "XY" }, rels: [], dims: [], ents: [pt("a", x0, -30), pt("b", x1, -30), pt("c", x1, 30), pt("d", x0, 30), ln("l1", "a", "b"), ln("l2", "b", "c"), ln("l3", "c", "d"), ln("l4", "d", "a")] });
+        doc.name = "Twin";
+        doc.features.push(box("s1", "Sketch1", -50, 0), { id: "x1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } },
+          box("s2", "Sketch2", 10, 60), { id: "x2", type: "extrude", name: "Extrude2", sketch: "s2", op: "boss", end: "blind", depth: { v: 20 }, merge: false });
+      }));
+      await rp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.bodies?.length === 2, null, { timeout: 120000 });
+      await runCmd(rp, "Save Bodies");
+      await rp.waitForSelector("#sb-dlg[open]");
+      const sb0 = await rp.evaluate(() => { const d = document.querySelector("#sb-dlg"); return { rows: [...d.querySelectorAll("[data-sbname]")].map(i => i.value), asm: d.querySelector("[data-sb-a=asmname]").value, ok: d.querySelector("[data-sb-a=ok]").textContent.trim() }; });
+      await rp.fill('#sb-dlg [data-sbname="0"]', "Twin left");
+      await rp.fill('#sb-dlg [data-sbname="1"]', "Twin right");
+      await rp.fill("#sb-dlg [data-sb-a=asmname]", "Twin set");
+      await rp.click("#sb-dlg [data-sb-a=ok]");
+      await rp.waitForFunction(() => window.__sv.asm.doc?.name === "Twin set" && window.__sv.viewer.parts?.length === 2, null, { timeout: 120000 });
+      const dsb = await rp.evaluate(async () => {
+        const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("refs-smoke"), out = {};
+        for await (const [n, h] of d.entries()) if (h.kind === "file") out[n] = (await h.getFile()).size;
+        return out;
+      });
+      const sb1 = await rp.evaluate(() => {
+        const a = window.__sv.asm;
+        return { comps: a.doc.components.map(c => ({ fixed: !!c.fixed, at: [c.tf[3], c.tf[7], c.tf[11]] })), links: Object.values(a.doc.parts).map(p => p.link?.path ?? "-").sort().join(","), vols: window.__sv.viewer.parts.map(p => Math.round(p.data.volume ?? 0)), dirty: a.dirty };
+      });
+      check(sb0.rows.length === 2 && sb0.asm === "Twin" && sb0.ok === "Choose folder…" && dsb["Twin left.mcadprt"] > 0 && dsb["Twin right.mcadprt"] > 0 && dsb["Twin set.mcadasm"] > 0
+        && sb1.comps.length === 2 && sb1.comps.every(c => c.fixed && c.at.every(x => Math.abs(x) < 1e-9)) && sb1.links === "Twin left.mcadprt,Twin right.mcadprt" && sb1.vols.every(v => Math.abs(v - 60000) < 2),
+        `model 1.942: Save Bodies writes a part file per body and an assembly that references them, each body where it was (${JSON.stringify({ sb0, sb1, files: Object.keys(dsb) })})`);
+    }
     await ctx.close();
   }
   if (inShard(1)) {
