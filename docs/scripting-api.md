@@ -583,6 +583,150 @@ const mid = p.plane({ base: "XY", offset: 10 });
 p.sketch(mid).circle(0, 0, 4);
 ```
 
+### part.hole
+
+```ts
+hole(on: Plane, at: [Num, Num] | [Num, Num][], options?: HoleOptions): Feature
+```
+
+Holes on a flat face or plane, centres in the face's axes (x, y along the part's X and Y on a top face), mm. A `size` takes diameters, threads and counterbores from the hole table.
+
+```js
+p.hole(plate.face("top"), [[30, 15], [-30, -15]], { size: "M6" });
+p.hole(plate.face("top"), [0, 0], { kind: "tapped", size: "M8", depth: 18 });
+```
+
+### part.shell
+
+```ts
+shell(faces: Face | Face[], thickness: Num, options?: { outward?: boolean; name?: string }): Feature
+```
+
+Hollows the part, opening the given faces (none: a closed hollow).
+
+```js
+p.shell(plate.face("top"), 2);
+```
+
+### part.draft
+
+```ts
+draft(faces: Face | Face[], angle: Num, options?: { plane?: Plane; flip?: boolean; name?: string }): Feature
+```
+
+Tilts faces by an angle (degrees, 0 to 90) about where they meet the neutral plane (XY).
+
+```js
+p.draft(sides.map(id => plate.face(id)), 3);
+```
+
+### part.mirror
+
+```ts
+mirror(plane: Plane, features?: (Feature | string)[] | Feature | string, options?: { merge?: boolean; name?: string }): Feature
+```
+
+Mirrors features about a plane or flat face; no features mirrors the whole body.
+
+```js
+const k = p.sketch(plate.face("top")); k.circle(30, 10, 5);
+const boss = p.extrude(k, 5);
+p.mirror("YZ", boss);
+```
+
+### part.pattern
+
+```ts
+pattern(features: (Feature | string)[] | Feature | string, options: LinearPatternOptions): Feature
+```
+
+Copies features along one or two directions.
+
+```js
+const h = p.hole(plate.face("top"), [-40, -20], { diameter: 4 });
+p.pattern(h, { dir: "X", count: 5, spacing: 20, dir2: "Y", count2: 3, spacing2: 20 });
+```
+
+### part.circularPattern
+
+```ts
+circularPattern(features: (Feature | string)[] | Feature | string, options: CircularPatternOptions): Feature
+```
+
+Copies features round an axis, spread over `angle` (360) or `angle` apart when `equal` is false.
+
+```js
+const h = p.hole(plate.face("top"), [20, 0], { diameter: 4 });
+p.circularPattern(h, { axis: "Z", count: 6 });
+```
+
+### part.helix
+
+```ts
+helix(sketch: Sketch | string, options: HelixOptions): Feature
+```
+
+A helix on the sketch's circle; give two of pitch, revs and height. A path for `sweep`.
+
+```js
+const c = p.sketch(plate.face("top")); c.circle(0, 0, 10);
+const hx = p.helix(c, { pitch: 5, revs: 4 });
+```
+
+### part.sweep
+
+```ts
+sweep(profile: Sketch | string | { diameter: Num }, path: Sketch | Feature | string, options?: SweepOptions): Feature
+```
+
+Sweeps a closed profile, or a round one of a diameter, along a sketch, helix or curve.
+
+```js
+const path = p.sketch("XZ"); path.line(0, 20, 0, 60);
+p.sweep({ diameter: 6 }, path);
+```
+
+### part.loft
+
+```ts
+loft(profiles: (Sketch | string)[], options?: LoftOptions): Feature
+```
+
+Joins two or more closed profiles in order.
+
+```js
+const top = p.plane({ base: plate.face("top"), offset: 30 });
+const a = p.sketch(plate.face("top")); a.rect(0, 0, 40, 30);
+const b = p.sketch(top); b.circle(0, 0, 8);
+p.loft([a, b]);
+```
+
+### part.thread
+
+```ts
+thread(edge: EdgeRef, options?: ThreadOptions): Feature
+```
+
+A thread from a round edge along its face: cosmetic by default, `modelled: true` cuts it. Set `internal` for a hole.
+
+```js
+const ps = p.sketch(plate.face("top")); const c = ps.circle(0, 0, 5);
+const pin = p.extrude(ps, 20);
+p.thread(p.edge(pin.face("top"), pin.face(c)), { size: "M10", length: 15 });
+```
+
+### part.axis
+
+```ts
+axis(ref: EdgeRef | Face | [Plane, Plane], name?: string): Feature
+```
+
+A reference axis: along a straight edge, the axis of a round face or where two planes meet.
+
+```js
+const ax = p.axis(["XZ", "YZ"]);
+```
+
 ### part.edge
 
 ```ts
@@ -1516,6 +1660,7 @@ Plain objects the API gives back or takes as options.
 - `interface EdgeRef { faces: [string, string] }`
 - `interface MateRef { comp: string; face: string }`
 - `type Plane = "XY" | "XZ" | "YZ" | FaceRef | Feature`
+- `type Face = FaceRef | string`
 - `type MateType = "coincident" | "parallel" | "perpendicular" | "tangent" | "concentric" | "distance" | "angle" | "lock"`
 
 ### BuildInfo
@@ -1831,3 +1976,90 @@ Plain objects the API gives back or takes as options.
 | `font?` | `"sans" \| "serif" \| "mono"` | Font (sans by default). |
 | `bold?` | `boolean` | Bold. |
 | `italic?` | `boolean` | Italic. |
+
+### HoleOptions
+
+| Name | Type | |
+|---|---|---|
+| `kind?` | `"simple" \| "clear" \| "tapped" \| "cbore" \| "csink"` | Hole type (clear with a size, else simple). |
+| `size?` | `string` | Size from the hole table: "M6", "M8x1", "1/4-20 UNC". |
+| `fit?` | `"close" \| "normal" \| "loose"` | Clearance fit (normal). |
+| `diameter?` | `Num` | Drill diameter, mm (from the size when given). |
+| `depth?` | `Num` | Depth, mm; a tapped hole must reach past its thread. |
+| `end?` | `"blind" \| "through" \| "next"` | End (blind with a depth, else through all). |
+| `flat?` | `boolean` | Flat bottom instead of a drill point. |
+| `flip?` | `boolean` | Drill the other way. |
+| `name?` | `string` | Feature name. |
+
+### LinearPatternOptions
+
+| Name | Type | |
+|---|---|---|
+| `dir` | `"X" \| "Y" \| "Z" \| EdgeRef \| Face \| Feature` | First direction: an axis, a straight edge, a flat face's normal or an axis feature. |
+| `count` | `number` | Instances along it, the seed included. |
+| `spacing?` | `Num` | Distance between instances, mm (10). |
+| `flip?` | `boolean` | The other way. |
+| `dir2?` | `"X" \| "Y" \| "Z" \| EdgeRef \| Face \| Feature` | Second direction. |
+| `count2?` | `number` | Instances along the second direction. |
+| `spacing2?` | `Num` | Spacing along the second direction, mm. |
+| `flip2?` | `boolean` | Second direction the other way. |
+| `skip?` | `string[]` | Instances left out: "i" or "i,j" counted from the seed (0). |
+| `name?` | `string` | Feature name. |
+
+### CircularPatternOptions
+
+| Name | Type | |
+|---|---|---|
+| `axis` | `"X" \| "Y" \| "Z" \| EdgeRef \| Face \| Feature` | Axis: a world axis, a straight edge, a round face or an axis feature. |
+| `count` | `number` | Instances, the seed included. |
+| `angle?` | `Num` | Total angle (equal) or angle between instances, degrees (360). |
+| `equal?` | `boolean` | Spread over the angle (true). |
+| `flip?` | `boolean` | The other way round. |
+| `skip?` | `string[]` | Instances left out, "1" = first copy. |
+| `name?` | `string` | Feature name. |
+
+### HelixOptions
+
+| Name | Type | |
+|---|---|---|
+| `pitch?` | `Num` | Height per turn, mm. |
+| `revs?` | `Num` | Turns. |
+| `height?` | `Num` | Height, mm. |
+| `taper?` | `Num` | Taper angle, degrees. |
+| `start?` | `Num` | Start angle, degrees. |
+| `clockwise?` | `boolean` | Clockwise turns. |
+| `reverse?` | `boolean` | Up the other side of the sketch. |
+| `name?` | `string` | Feature name. |
+
+### SweepOptions
+
+| Name | Type | |
+|---|---|---|
+| `cut?` | `boolean` | Cut instead of add. |
+| `orient?` | `"follow" \| "normal"` | Profile turns with the path (follow) or keeps its direction. |
+| `twist?` | `Num` | Turn along the path, degrees. |
+| `merge?` | `boolean` | false: a new body. |
+| `name?` | `string` | Feature name. |
+
+### LoftOptions
+
+| Name | Type | |
+|---|---|---|
+| `cut?` | `boolean` | Cut instead of add. |
+| `ruled?` | `boolean` | Straight between profiles. |
+| `close?` | `boolean` | Join the last profile back to the first. |
+| `merge?` | `boolean` | false: a new body. |
+| `name?` | `string` | Feature name. |
+
+### ThreadOptions
+
+| Name | Type | |
+|---|---|---|
+| `size?` | `string` | Size from the thread table: "M10", "M8x1". |
+| `diameter?` | `Num` | Major diameter, mm, without a size. |
+| `pitch?` | `Num` | Pitch, mm (from the size). |
+| `length?` | `Num` | Length, mm (absent: to the face's end). |
+| `internal?` | `boolean` | Inside thread (in a hole); outside by default. |
+| `modelled?` | `boolean` | Cut the thread into the part. |
+| `chamfer?` | `Num` | End chamfer of a modelled thread, mm. |
+| `name?` | `string` | Feature name. |

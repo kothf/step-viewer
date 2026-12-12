@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.944.0] - 2026-12-12
+
+### Added
+
+- Macros build features by name with plain options instead of JSON: `hole` (sizes from the hole table: clearance, tapped, counterbore, countersink), `shell`, `draft`, `mirror`, `pattern`, `circularPattern`, `helix`, `sweep`, `loft`, `thread` and `axis`.
+
 ## [1.943.0] - 2026-12-12
 
 ### Added
@@ -6676,7 +6682,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.943.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.944.0...HEAD
+[1.944.0]: https://github.com/kothf/step-viewer/compare/v1.943.0...v1.944.0
 [1.943.0]: https://github.com/kothf/step-viewer/compare/v1.942.0...v1.943.0
 [1.942.0]: https://github.com/kothf/step-viewer/compare/v1.941.0...v1.942.0
 [1.941.0]: https://github.com/kothf/step-viewer/compare/v1.940.0...v1.941.0

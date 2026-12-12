@@ -1,8 +1,8 @@
 // Advanced Hole (FR-FT-051, a CAD app's Advanced Hole): a hole built from elements stacked from the face down
 // (near side) and from the far face in (far side). Pure: the kernel, the panel picture and the callout share it.
 
-import type { HoleElem, HoleFeature } from "./types";
-import { headPocket, holeSize, majorOf } from "./holes";
+import { headKind, type HoleElem, type HoleFeature } from "./types";
+import { defaultScrew, headPocket, holeSize, insertSize, majorOf, screwTypes, taperSize, taperStandardOf, threadClasses } from "./holes";
 
 /** Element kinds in the order the panel lists them. */
 export const ELEM_KINDS: HoleElem["t"][] = ["cbore", "csink", "straight", "tapped"];
@@ -182,4 +182,58 @@ export function captiveSize(f: HoleFeature) {
   f.ringDia = { v: Math.round(M * 22) / 10 };
   f.ringT = { v: M <= 4 ? 0.6 : M <= 8 ? 1 : 1.5 };
   if (f.cbDia) { const p = headPocket(h.size, undefined, "cbore")!; f.cbDia = { v: p[0] }; f.cbDepth = { v: p[1] }; }
+}
+
+/** Fills a hole's sizes from the ISO table for its kind, size and fit (FR-FT-051). */
+export function applyHoleSize(f: HoleFeature) {
+  if (f.kind === "insert") {
+    const ins = insertSize(f.size);
+    if (!ins) return;
+    delete f.cbDia; delete f.cbDepth; delete f.csDia; delete f.csAngle; delete f.threadDepth; delete f.major; delete f.pitch; delete f.fit;
+    f.diameter = { v: ins.hole };
+    f.end = "blind";
+    f.depth = { v: Math.round((ins.length + 1) * 10) / 10 };
+    f.flat = true;
+    return;
+  }
+  if (f.kind === "ptap") {
+    // Tapered tap (pipe thread): tap drill, the cone's diameter at the face and the thread length from the table.
+    const ts = taperSize(f.size);
+    if (!ts) return;
+    delete f.cbDia; delete f.cbDepth; delete f.csDia; delete f.csAngle; delete f.cdDia; delete f.cdDepth; delete f.cdAngle; delete f.fit; delete f.screw; delete f.tclass; delete f.threadEnd;
+    if (f.threadMode !== "remove") delete f.threadMode;
+    if (taperStandardOf(ts.size) === "bspt") f.standard = "bspt"; else delete f.standard;
+    f.diameter = { v: ts.tap };
+    f.taperDia = { v: ts.minor };
+    f.major = ts.major;
+    f.pitch = ts.pitch;
+    f.threadDepth = { v: ts.len };
+    if (f.end === "blind" && f.depth.v < ts.len + ts.pitch * 2) f.depth = { v: Math.round((ts.len + ts.tap * 0.5) * 10) / 10 };
+    return;
+  }
+  if (f.kind === "captive") { captiveSize(f); return; }
+  delete f.taperDia;
+  if (f.standard === "bspt") delete f.standard;
+  const h = holeSize(f.size);
+  if (!h) return;
+  const fit = f.fit ?? "normal";
+  delete f.cbDia; delete f.cbDepth; delete f.csDia; delete f.csAngle; delete f.threadDepth; delete f.major; delete f.pitch; delete f.cdDia; delete f.cdDepth; delete f.cdAngle;
+  if (f.kind === "tapped") {
+    f.diameter = { v: h.tap };
+    f.major = majorOf(h);
+    f.pitch = h.pitch;
+    f.threadDepth = { v: Math.round(f.major * 2 * 10) / 10 };
+    if (f.end === "blind" && f.depth.v < f.threadDepth.v + h.pitch * 2) f.depth = { v: Math.round((f.threadDepth.v + f.major * 0.5) * 10) / 10 };
+  } else f.diameter = { v: h.clear[fit] };
+  // The head pocket follows the screw type (FR-FT-051); a type without this size falls back to the default one.
+  const pocket = headKind(f) === "csink" ? "csink" : "cbore";
+  if (f.screw && !screwTypes(f.size, pocket).includes(f.screw)) delete f.screw;
+  if (f.screw === defaultScrew(pocket) || (headKind(f) !== "cbore" && headKind(f) !== "csink" && f.kind !== "cdrill")) delete f.screw;
+  const hp = headPocket(f.size, f.screw, pocket) ?? headPocket(f.size, undefined, pocket)!;
+  if (headKind(f) === "cbore") { f.cbDia = { v: hp[0] }; f.cbDepth = { v: hp[1] }; }
+  if (headKind(f) === "csink") { f.csDia = { v: hp[0] }; f.csAngle = { v: (hp[1] * Math.PI) / 180 }; }
+  // Counterdrill: as wide as the screw head's counterbore, to the same depth, with a 118° bottom.
+  if (f.kind === "cdrill") { f.cdDia = { v: hp[0] }; f.cdDepth = { v: hp[1] }; f.cdAngle = { v: (118 * Math.PI) / 180 }; }
+  if (f.kind !== "tapped") { delete f.tclass; delete f.threadMode; }
+  else if (f.tclass && !threadClasses(f.size).includes(f.tclass)) delete f.tclass;
 }
