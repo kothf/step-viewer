@@ -96,7 +96,8 @@ import { FileMenu, type LiveKind, type PackDoc } from "./fileMenu";
 import { recentAdd, recentFiles, recentItem, recentList } from "./recent";
 import { drawingOf, peekDrawing, uniqueDrawings, type FoundDrawing, type ModelKey } from "./drawing/findDrawing";
 import { packAsm, ASM_EXT, unpackAsm } from "./asm/file";
-import { memDir, writeRefs } from "./asm/refs";
+import { fileIn, memDir, writeRefs } from "./asm/refs";
+import { rememberAsmFolder } from "./asm/folders";
 import { packedName, renameRefs, renames, type PackNames } from "./asm/packNames";
 import type { AsmDoc } from "./asm/types";
 import { bindValueDrops, dragValue } from "./valueDrop";
@@ -216,6 +217,11 @@ const modeller = new ModelController({
   assist: (x, y, prefill, pick) => void askAssistant(x, y, prefill, pick),
   viewer,
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
+  openAsmIn: async (name, bytes, folder, docId) => {
+    await rememberAsmFolder(docId, folder);
+    const file = new File([bytes as BlobPart], name);
+    await asm.openFile(file, await fileIn(folder, name));
+  },
   vp: vpEl,
   show: (data, name, first) => showPartModel(data, name, first),
   faceAt: (x, y) => {

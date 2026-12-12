@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.944.0] - 2026-12-12
+
 ### Added
 
 - Assistant with what you picked: faces and edges picked in the view go with the request (what they are, their size and place, the feature that made them), and the macro gets them as `mc.selection()`. Chips above the request box name the part and the picks; × leaves the picks out of the next request, and the box says about how many tokens the request takes.
@@ -14,6 +16,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - A right-click on a measurement label lying on the part opens the part's menu for the geometry under it (it did nothing before).
 - The Assistant page fills the side panel: the conversation scrolls and the request box and Send stay in sight.
+
+## [1.943.0] - 2026-12-12
+
+### Added
+
+- Macros draw sketches as you would by hand: `sketch.relate(type, ...items)` adds any relation (horizontal, coincident, tangent, equal, concentric, symmetric …) and `sketch.dimension(type, items, value)` adds a dimension that `setDim` can change later. One that conflicts with the sketch is refused with what it fights, and the sketch stays as it was.
+- Macros read a sketch back: `at`, `ends`, `center`, `entity`, `entities`, `relations`, `dimensions` and `status` (fully defined, under or over defined, with what can still move).
+- New sketch entities for macros: `spline`, `ellipse`, `text` and `offset` (copies of lines, arcs and circles to one side, corners mitred).
+
+## [1.942.0] - 2026-12-12
+
+### Added
+
+- Save Bodies (Features ▸ Bodies ▾, last command): each solid body of a multibody part becomes a part file of its own, holding the exact solid where it is now with the body's material and colour (else the part's). Tick which bodies to save and name them; with "Also make an assembly that puts them together" an assembly references the new part files, every part fixed in place, and opens when the files are written. You choose the folder, and a file there that belongs to another document is never replaced (the new one gets "(2)"); where the browser has no folder dialog, the files download as one ZIP.
+- Limits: the files are copies, so later changes to the source part do not reach them; solid bodies only, as they are at the rollback bar; the new parts hold imported geometry, not the features that made the body.
 
 ## [1.941.0] - 2026-12-12
 
@@ -6671,7 +6688,10 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.941.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.944.0...HEAD
+[1.944.0]: https://github.com/kothf/step-viewer/compare/v1.943.0...v1.944.0
+[1.943.0]: https://github.com/kothf/step-viewer/compare/v1.942.0...v1.943.0
+[1.942.0]: https://github.com/kothf/step-viewer/compare/v1.941.0...v1.942.0
 [1.941.0]: https://github.com/kothf/step-viewer/compare/v1.940.0...v1.941.0
 [1.940.0]: https://github.com/kothf/step-viewer/compare/v1.939.0...v1.940.0
 [1.939.0]: https://github.com/kothf/step-viewer/compare/v1.938.0...v1.939.0

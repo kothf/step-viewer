@@ -88,6 +88,12 @@ import { units, UNITS, type Unit } from "../tools/units";
 import { csys } from "../tools/csys";
 import { COACH, coachFirst } from "../coach";
 import { setTips } from "../hints";
+import { askSaveBodies } from "./saveBodiesUi";
+import { freeNames, safeName, saveBodiesInto, type BodyOut } from "./saveBodies";
+import { fsaDir, memDir } from "../asm/refs";
+import { folderAccess, foldersOk, pickFolder } from "../asm/folders";
+import { packAsm } from "../asm/file";
+import { zip } from "./zip";
 import { askFileName, askNote, bindTabs, confirmModal, focusPanel, toast, trapFocus } from "../ui";
 import { cmTab, onCmTab, selectCmTab } from "../commandBar";
 import { rememberWeld } from "../weldments/defaults";
@@ -122,6 +128,8 @@ export interface ModelHost {
   /** Opens the assistant's quick prompt at a screen point with these picks (docs/FRS-ai.md FR-AI-011). */
   assist?(x: number, y: number, prefill: string, pick: Pick): void;
   viewer: Viewer;
+  /** Opens an assembly file just written into a folder (Save bodies). */
+  openAsmIn?(name: string, bytes: Uint8Array, folder: FileSystemDirectoryHandle, docId: string): Promise<void>;
   /** A part was saved to a file (File ▸ recent documents). */
   saved?(name: string, bytes: Uint8Array): void;
   vp: HTMLElement;
@@ -4162,6 +4170,52 @@ export class ModelController {
     try { return (await this.kernel.flatState(d)) ?? st; } catch { return st; }
   }
 
+  /**
+   * Save bodies (FR-BODY-008): each solid body as a part file of its own (exact imported geometry at its place,
+   * the body's material and colour), with an assembly file that puts them together; into a chosen folder, or as
+   * one ZIP where the browser has no folder dialog. The files are copies, not linked to this part.
+   */
+  private async saveBodies() {
+    if (this.mode.kind !== "none" || !this.store) return;
+    const list = this.last?.bodies ?? [];
+    if (!list.length) { toast(t("There is no solid body to save yet."), "warn"); return; }
+    const d = this.doc, folderWay = foldersOk();
+    const names = freeNames(list.map(b => this.bodyName(b.key)));
+    const pick = await askSaveBodies(list.map((b, i) => ({ key: b.key, name: names[i], volume: b.volume })), d.name, folderWay);
+    if (!pick) return;
+    let folder: FileSystemDirectoryHandle | null = null;
+    if (folderWay) {
+      folder = await pickFolder();
+      if (!folder) return;
+      if (await folderAccess(folder, true) !== "granted") { toast(t("MöbiusCAD may not use that folder."), true); return; }
+    }
+    const busy = document.querySelector<HTMLElement>("#mc-busy");
+    if (busy) busy.hidden = false;
+    try {
+      const breps = await this.kernel.bodyBreps();
+      const bodies: BodyOut[] = [];
+      for (const b of pick.bodies) {
+        const got = breps.find(x => x.key === b.key);
+        if (!got) throw new Error("The bodies changed meanwhile. Run the command again.");
+        const st = d.bodies?.[b.key];
+        bodies.push({ key: b.key, name: b.name, brep: got.brep, ...(st?.material ? { material: st.material } : {}), ...(st?.color ? { color: st.color } : {}) });
+      }
+      const app = `MöbiusCAD ${this.host.appVersion}`, mem = memDir();
+      const out = await saveBodiesInto(folder ? fsaDir(folder) : mem, d, bodies, pick.asm, app);
+      for (const r of out.renamed) toast(t("{from} is another document's file there: saved as {to}.", r), "warn");
+      const n = out.parts.length;
+      if (folder) {
+        toast(out.asm ? t("Saved {n} part file and {asm} in {folder}|Saved {n} part files and {asm} in {folder}", { n, asm: out.asm, folder: folder.name }) : t("Saved {n} part file in {folder}|Saved {n} part files in {folder}", { n, folder: folder.name }), "success");
+        if (out.asm && out.doc && this.host.openAsmIn) await this.host.openAsmIn(out.asm, await packAsm(out.doc, app), folder, out.doc.id);
+      } else {
+        const file = `${safeName(d.name) || "Part"} bodies.zip`;
+        downloadBlob(new Blob([await zip([...mem.files].map(([name, data]) => ({ name, data }))) as BlobPart], { type: "application/zip" }), file);
+        toast(out.asm ? t("{file} holds {n} part file and {asm}|{file} holds {n} part files and {asm}", { file, n, asm: out.asm }) : t("{file} holds {n} part file|{file} holds {n} part files", { file, n }), "success");
+      }
+    } catch (err) { toast(t("Could not save the bodies: {err}", { err: t((err as Error).message) }), true); }
+    finally { if (busy) busy.hidden = true; }
+  }
+
   private async sheetProps() {
     const st = await this.flatSheet();
     const d = this.doc, vol = this.last?.props?.volume, rho = d.material?.density;
@@ -8122,6 +8176,7 @@ export class ModelController {
       case "smdwg": if (m.kind === "sketch") this.ok(); void this.exportFlatDxf("dwg"); break;
       case "smprops": if (m.kind === "sketch") this.ok(); void this.sheetProps(); break;
       case "recognize": if (m.kind === "sketch") this.ok(); void this.recognizeHoles(); break;
+      case "savebodies": if (m.kind === "sketch") this.ok(); void this.saveBodies(); break;
       case "recblend": if (m.kind === "sketch") this.ok(); void this.recognizeBlends(); break;
       case "recext": if (m.kind === "sketch") this.ok(); void this.recognizeExtrudes(); break;
       case "recall": if (m.kind === "sketch") this.ok(); void this.recognizeFeatures(); break;
@@ -11968,7 +12023,7 @@ const CM_FLY: Record<string, string[]> = {
   pattern: ["lpattern", "cpattern", "mirror", "spattern", "tpattern", "cvpattern", "fpattern"],
   plane: ["plane", "axis", "point", "csys", "extrefs"],
   curves: ["helix", "sketch3d", "xyzcurve", "compcurve", "projcurve", "split"],
-  bodies: ["import", "heal", "combine", "indent", "dome", "wrap", "intersect", "bsplit", "movebody", "delbody", "scale", "flex"],
+  bodies: ["import", "heal", "combine", "indent", "dome", "wrap", "intersect", "bsplit", "movebody", "delbody", "scale", "flex", "savebodies"],
   direct: ["moveface", "delface", "recall", "recognize", "recblend", "recext"],
 };
 
@@ -11989,6 +12044,7 @@ const P3_TOOLS = (): [string, string, string][] => [
   ["import", t("Insert body"), t("Insert body: a part, STEP, IGES or BREP file into this part, with check and heal")],
   ["heal", t("Check-Heal"), t("Check and heal: sew gaps, fix faces and close shells into solids, with a before and after report")],
   ["combine", t("Combine"), t("Combine bodies: add, subtract or keep the common part")],
+  ["savebodies", t("Save Bodies"), t("Save bodies: each solid body becomes a part file, with an assembly that puts them together")],
   ["indent", t("Indent"), t("Indent: a body takes the shape of tool bodies pressed into it, with a wall or as a cut")],
   ["dome", t("Dome"), t("Dome: a flat face bulges out (or in) by a distance, round faces as a spherical or elliptical cap")],
   ["wrap", t("Wrap"), t("Wrap: a closed sketch wrapped round a cylindrical face, raised (emboss) or sunk (deboss)")],
@@ -12062,6 +12118,7 @@ const ICON_SVG: Record<string, string> = {
   dome: S('<path d="M2 13h12v-3H2z"/><path d="M3 10a5 4 0 0 1 10 0"/>'),
   wrap: S('<ellipse cx="8" cy="3.5" rx="5" ry="1.5"/><path d="M3 3.5v9c0 .8 2.2 1.5 5 1.5s5-.7 5-1.5v-9"/><path d="M6 7h4v4H6z"/>'),
   moveface: S('<path d="M2 8h9v6H2z"/><path d="M6 8V3M4 5l2-2 2 2"/><path d="M2 8l3-3h9l-3 3M14 5v6l-3 3"/>'),
+  savebodies: S('<path d="M3 3h8l2 2v8H3z"/><path d="M5 3v4h5V3M5 13V9h6v4"/>'),
   heal: S('<path d="M3 13l7-7 3 3-7 7H3z"/><path d="M9 3l4 4M12 2l2 2"/>'),
   recognize: S('<path d="M2 5h12v8H2z"/><circle cx="8" cy="9" r="2.2"/><path d="M5 2l-2 2M11 2l2 2"/>'),
   recblend: S('<path d="M2 13V7a5 5 0 0 1 5-5h7v11z"/><path d="M5 2l-2 2M11 2l2 2"/>'),

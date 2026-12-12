@@ -291,6 +291,7 @@ ${tryIt("cmd:sketch3d", "Начать 3D-эскиз")}
 <li><b>Split</b> cuts bodies with a plane into separate bodies.</li>
 <li><b>Body-Move/Copy</b> translates and rotates bodies (or copies them).</li>
 <li><b>Body-Delete/Keep</b> removes bodies.</li>
+<li><b>Save Bodies</b> (last in the Bodies menu) writes each ticked body as a part file of its own, holding the exact solid where it is now with its material and colour, and, if you leave the box ticked, an assembly that puts them together with every part fixed in place. You choose a folder (a file there that belongs to another document is never replaced), or the files download as one ZIP where the browser has no folder dialog. The files are copies: later changes to this part do not reach them.</li>
 <li><b>Intersect</b> lets solids and surfaces cut each other into closed regions, lists them by volume, and keeps the ticked ones (merged unless <b>Merge result</b> is off; <b>Consume surfaces</b> removes the surfaces used). Pick a body by clicking any face of it.</li>
 </ul></li>
 <li><b>Solid Bodies</b> folder at the top of the Features tree: each body with show/hide, colour and delete; double-click a body to rename it. Hidden bodies leave the view but still count in mass properties.</li>
@@ -313,6 +314,7 @@ ${tryIt("cmd:sketch3d", "Начать 3D-эскиз")}
 <li><b>Разбить</b> режет тела плоскостью на отдельные тела.</li>
 <li><b>Переместить/копировать тело</b> сдвигает и поворачивает тела (или копирует их).</li>
 <li><b>Удалить/сохранить тело</b> убирает тела.</li>
+<li><b>Сохранить тела</b> (последняя команда в меню «Тела») записывает каждое отмеченное тело отдельным файлом детали: в нём точное тело на своём месте, с материалом и цветом. Если флажок сборки оставлен, создаётся и сборка, где все детали закреплены на местах. Вы выбираете папку (файл другого документа в ней не заменяется), а если в браузере нет выбора папки, файлы скачиваются одним ZIP. Файлы являются копиями: последующие изменения этой детали в них не попадут.</li>
 <li><b>Пересечь</b> разрезает тела и поверхности друг другом на замкнутые области, показывает их объёмы и оставляет отмеченные (объединяя их, если не снят флажок <b>Объединить результат</b>; <b>Поглотить поверхности</b> убирает использованные поверхности). Тело выбирается щелчком по любой его грани.</li>
 </ul></li>
 <li>Папка <b>Твёрдые тела</b> вверху дерева: у каждого тела показ/скрытие, цвет и удаление; двойной щелчок переименовывает. Скрытые тела пропадают из вида, но учитываются в массовых характеристиках.</li>

@@ -236,6 +236,7 @@
   "part:features/Recognize Features",
   "part:features/Recognize Fillets",
   "part:features/Recognize Holes",
+  "part:features/Save Bodies",
   "part:features/Scale",
   "part:features/Sketch driven pattern",
   "part:features/Split",

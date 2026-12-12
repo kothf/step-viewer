@@ -350,3 +350,20 @@ Moved ahead of SC7 (2026-12-12): the AI assistant edits what the person picked, 
 | AT-SC8a-4 | adjacent(top) | 5 (four sides and the hole) |
 | AT-SC8a-5 | measure top–bottom, left–right, top–side, hole–side, hole–top, two points, hole–point | 20/180°, 100/180°, null/90°, 30 or 70/0°, null/90°, 5, 10 |
 | AT-SC8a-6 | three queries on one state; bad filter, unknown face, a number as a point, a number as a face | one build; each error names the reason |
+
+### 15.3 SC7: sketch relations, dimensions and reading
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-120 | `sketch.relate(type, ...items)` adds any relation the sketcher has (coincident, also a point on a curve; horizontal, vertical, parallel, perpendicular, collinear, equal, tangent, concentric, midpoint, fix, symmetric, intersection) and solves; `sketch.dimension(type, items, value?, { driven })` adds length, distance, hdistance, vdistance, radius, diameter or angle (degrees) and gives its name for `setDim`; no value = the size as drawn. A relation or dimension the sketch cannot hold (conflict, a size already set, a curve shrinking to nothing) is refused with the items it fights and leaves the sketch as it was. `removeRelation`, `removeDimension`, `construction`, `sketch.origin`. |
+| FR-SC-121 | More entities: `spline(points, closed)`, `ellipse(cx, cy, a, b, angle)`, `text(x, y, text, height, { angle, font, bold, italic })` (the page makes the glyph outlines before a build and before the result is applied, since the sandbox cannot load fonts) and `offset(ids, distance)` (lines, arcs, circles; + = outwards round a closed chain, else to the left along the first curve; line corners mitred, an arc must meet its neighbours tangent; ends at one place count as joined). |
+| FR-SC-122 | Reading: `at(point)`, `ends(curve)`, `center(curve)`, `entity(id)` / `entities()` (positions, lengths, radii, angles in degrees), `relations()`, `dimensions()`, `status()` = `{ state: fully | under | over | conflict, dof, free }`. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC7-1 | Line (3, 2)–(30, 9) made horizontal, start on the origin, length 40 | ends (0, 0) and (40, 0); fully defined; D1@Sketch1 = 40 |
+| AT-SC7-2 | Rect dimensioned 120 × 70, corner on the origin, extruded 10; `setDim(width, 150)` | fully defined; 84,000 then 105,000 mm³ |
+| AT-SC7-3 | Horizontal + vertical on one line; a line pinned at both ends to the origin; a second width on a dimensioned rect, then the same as driven | refused (shrinks to nothing / conflicts / driven hint); two dimensions, the second driven, length still 20 |
+| AT-SC7-4 | Two circles concentric and equal, Ø30; a horizontal line tangent to them | both radii 15, one centre, line 15 from it |
+| AT-SC7-5 | Ellipse 20 × 30 extruded 10; closed 4-point spline extruded 5; text "MC" 10 high extruded 2 | π·600·10 mm³ ± 0.5, radii [30, 20]; both above 0 |
+| AT-SC7-6 | Rect 100 × 60 offset 5, slot 50 × 20 offset 5, extruded 10; circle r 10 offset −3; a line meeting an arc at a corner | rings 17,000 and (50·30 + 225π − 50·20 − 100π)·10 mm³; r 7; error |

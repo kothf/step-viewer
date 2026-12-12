@@ -16,6 +16,7 @@ origin; plate = sheet metal base flange 120 × 80 × 2 (V = 19,200 mm³).
 | P-scale | Scale | ×2 → 8 × V |
 | P-body-copy | Body-Move/Copy (copy) | second body 200 mm away, 2 × V |
 | P-body-delete | Body-Delete/Keep | the picked body gone, V |
+| SB-1..6 (`savebodies.mjs`) | Save Bodies | split block → two part files of 60,000 mm³ each and an assembly of 2 fixed parts, 120,000 mm³, box 100 × 60 × 20; ZIP where there is no folder dialog |
 | P-body-move | Body-Move/Copy (move) | block z 30..50, V |
 | P-combine, P-combine-sub | Combine add / subtract | joined 150 mm long; overlap taken out |
 | P-intersect | Intersect | the common region of two bodies |
@@ -236,4 +237,5 @@ of side-slip read 0.019 against 0.038 at level 2 and 0.059 at level 3. The tunne
 level 2; level 1 stays a quick first look.
 | 2026-12-12 | 1.936.0 | New row S-buckling passes (4.32 against Euler 4.32); every picture looked at. Fixed on the way: the legend said Mode shape, a label wrapped over three lines, the 3D printed section showed in a buckling study, an empty legend showed for loads that only pull |
 | 2026-12-12 | 1.941.0 | New row S-fatigue passes (life 216,636 against 216,882 by hand, 10,383 against 10,386, 27,948 against 27,962); every picture looked at. Fixed on the way: two choice lists were cut off in the narrow tab, the legend explained the fatigue safety factor with the yield text, a refused number was only a toast |
+| 2026-12-12 | 1.942.0 | New rows SB-1..6 (Save Bodies) pass: two parts of 60,000 mm³, assembly 120,000 mm³ in the box 100 × 60 × 20, both parts fixed at their places; every picture looked at, nothing to fix |
 

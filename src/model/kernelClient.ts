@@ -238,6 +238,12 @@ export class ModelKernel {
     return (await this.call<{ bodies: ImportedBody[] }>({ type: "importBodies", buffer, name })).bodies;
   }
 
+  /** Save bodies: every solid body of the last rebuild as BREP text, by its Bodies folder key. */
+  async bodyBreps(): Promise<{ key: string; brep: string; solids: number; faces: number }[]> {
+    await this.start();
+    return (await this.call<{ bodies: { key: string; brep: string; solids: number; faces: number }[] }>({ type: "bodyBreps" })).bodies;
+  }
+
   /** Evaluates another part document into BREP text for an inserted part (FR-BODY-005). */
   async partBody(doc: PartDoc): Promise<{ brep: string; solids: number; faces: number }> {
     await this.start();

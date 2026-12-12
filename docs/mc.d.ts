@@ -156,6 +156,42 @@ interface Sketch extends Feature {
   polygon(cx: Num, cy: Num, radius: Num, sides: number, rotation?: Num): string[];
   /** A slot between two centres; gives its two lines and two arcs. */
   slot(x1: Num, y1: Num, x2: Num, y2: Num, width: Num): string[];
+  /** A smooth curve through the points, open unless `closed`; gives its id. */
+  spline(points: [Num, Num][], closed?: boolean): string;
+  /** An ellipse with half axes `a` along `angle` (degrees) and `b` across it; gives its id. */
+  ellipse(cx: Num, cy: Num, a: Num, b: Num, angle?: Num): string;
+  /** Text starting at (x, y), capitals `height` tall; extrude or cut it like any profile. Gives its id. */
+  text(x: Num, y: Num, text: string, height: Num, options?: TextOptions): string;
+  /** Copies of lines, arcs and circles moved `distance` to one side: + = outwards round a closed chain, else to the left going along the first curve given. Corners of lines are mitred; an arc must meet its neighbours tangent. Gives the new ids. */
+  offset(ids: string | string[], distance: Num): string[];
+  /** Id of the sketch origin, for relations and dimensions. */
+  readonly origin: string;
+  /** Adds a relation and solves: horizontal, vertical, coincident (two points, or a point on a curve), midpoint, parallel, perpendicular, collinear, tangent, equal, concentric, fix, symmetric (two points or lines and a centreline). Refused when it conflicts. Gives its id. */
+  relate(type: string, ...items: string[]): string;
+  /** Adds a dimension and solves: length (a line), distance, hdistance, vdistance, radius, diameter, angle (two lines, degrees). No value = the size as drawn. Refused when the sketch already sets that size, unless `driven` (then it only reads it). Gives its name for `setDim`. */
+  dimension(type: string, items: string | string[], value?: Num, options?: { driven?: boolean }): string;
+  /** Takes a relation off (it does not move anything). */
+  removeRelation(id: string): void;
+  /** Takes a dimension off by its name. */
+  removeDimension(name: string): void;
+  /** Makes curves construction geometry (never part of a profile), or ordinary again with `false`. */
+  construction(ids: string | string[], on?: boolean): void;
+  /** Where a point is now (mm, in the sketch). */
+  at(point: string): [number, number];
+  /** The start and end point ids of a line, arc or open spline. */
+  ends(id: string): [string, string];
+  /** The centre point id of a circle, arc or ellipse. */
+  center(id: string): string;
+  /** One point or curve as it is now. */
+  entity(id: string): SketchEntity;
+  /** Every point and curve of the sketch. */
+  entities(): SketchEntity[];
+  /** Every relation of the sketch. */
+  relations(): SketchRelation[];
+  /** Every dimension of the sketch. */
+  dimensions(): SketchDimension[];
+  /** Whether the sketch is fully defined, under defined, over defined or in conflict, and what can still move. */
+  status(): SketchStatus;
 }
 
 interface Asm {
@@ -536,6 +572,89 @@ interface Measured {
   readonly distance: number | null;
   /** Degrees: between planes 0..180, with an axis 0..90; null with a point. */
   readonly angle: number | null;
+}
+
+interface SketchEntity {
+  /** Its id. */
+  readonly id: string;
+  /** point, line, circle, arc, ellipse, spline or text. */
+  readonly type: string;
+  /** Construction geometry. */
+  readonly construction?: boolean;
+  /** A point's place; a spline's points; where a text starts. */
+  readonly at?: [number, number] | [number, number][];
+  /** End point ids of a line or arc; a spline's point ids. */
+  readonly points?: string[];
+  /** Where a line or arc starts. */
+  readonly start?: [number, number];
+  /** Where a line or arc ends. */
+  readonly end?: [number, number];
+  /** A line's length, mm. */
+  readonly length?: number;
+  /** A line's direction, an ellipse's major axis or a text's turn, degrees. */
+  readonly angle?: number;
+  /** Centre point id of a circle, arc or ellipse. */
+  readonly centerPoint?: string;
+  /** Where that centre is. */
+  readonly center?: [number, number];
+  /** Radius of a circle or arc, mm. */
+  readonly radius?: number;
+  /** An ellipse's half axes, major first, mm. */
+  readonly radii?: [number, number];
+  /** An arc's start angle, degrees. */
+  readonly from?: number;
+  /** An arc's end angle, degrees. */
+  readonly to?: number;
+  /** A closed spline. */
+  readonly closed?: boolean;
+  /** A text's text. */
+  readonly text?: string;
+  /** A text's capital height, mm. */
+  readonly height?: number;
+}
+
+interface SketchRelation {
+  /** Its id, for `removeRelation`. */
+  readonly id: string;
+  /** horizontal, coincident, onCurve, tangent and so on. */
+  readonly type: string;
+  /** The points and curves it holds. */
+  readonly items: string[];
+}
+
+interface SketchDimension {
+  /** "D1@Sketch1": `setDim` and `removeDimension` take it. */
+  readonly name: string;
+  /** distance, hdistance, vdistance, radius, diameter or angle. */
+  readonly type: string;
+  /** What it measures. */
+  readonly items: string[];
+  /** mm, or degrees for an angle. */
+  readonly value: number;
+  /** The expression it follows, when it has one. */
+  readonly expr?: string;
+  /** Only reads the size. */
+  readonly driven?: boolean;
+}
+
+interface SketchStatus {
+  /** How defined the sketch is. */
+  readonly state: "fully" | "under" | "over" | "conflict";
+  /** Degrees of freedom left. */
+  readonly dof: number;
+  /** Points and curves that can still move. */
+  readonly free: string[];
+}
+
+interface TextOptions {
+  /** Turn of the text, degrees. */
+  angle?: Num;
+  /** Font (sans by default). */
+  font?: "sans" | "serif" | "mono";
+  /** Bold. */
+  bold?: boolean;
+  /** Italic. */
+  italic?: boolean;
 }
 
 /** The app. */
