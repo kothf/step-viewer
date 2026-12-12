@@ -265,8 +265,9 @@ fn self_test_done(app: AppHandle, st: State<SelfTest>, may: State<MayClose>, jso
 }
 
 #[tauri::command]
-async fn pick_open(app: tauri::AppHandle, multiple: bool, filters: Vec<Filter>, title: Option<String>) -> Vec<String> {
-    let mut d = app.dialog().file();
+async fn pick_open(app: tauri::AppHandle, window: tauri::WebviewWindow, multiple: bool, filters: Vec<Filter>, title: Option<String>) -> Vec<String> {
+    // the dialog belongs to the app's window: without a parent the window manager may put it behind another program
+    let mut d = app.dialog().file().set_parent(&window);
     if let Some(t) = title { d = d.set_title(t); }
     for f in &filters {
         let e: Vec<&str> = f.exts.iter().map(|s| s.as_str()).collect();
@@ -280,8 +281,8 @@ async fn pick_open(app: tauri::AppHandle, multiple: bool, filters: Vec<Filter>, 
 }
 
 #[tauri::command]
-async fn pick_save(app: tauri::AppHandle, name: String, filters: Vec<Filter>, dir: Option<String>) -> Option<String> {
-    let mut d = app.dialog().file().set_file_name(name);
+async fn pick_save(app: tauri::AppHandle, window: tauri::WebviewWindow, name: String, filters: Vec<Filter>, dir: Option<String>) -> Option<String> {
+    let mut d = app.dialog().file().set_parent(&window).set_file_name(name);
     if let Some(dir) = dir { d = d.set_directory(dir); }
     for f in &filters {
         let e: Vec<&str> = f.exts.iter().map(|s| s.as_str()).collect();
@@ -291,8 +292,8 @@ async fn pick_save(app: tauri::AppHandle, name: String, filters: Vec<Filter>, di
 }
 
 #[tauri::command]
-async fn pick_folder(app: tauri::AppHandle, dir: Option<String>) -> Option<String> {
-    let mut d = app.dialog().file();
+async fn pick_folder(app: tauri::AppHandle, window: tauri::WebviewWindow, dir: Option<String>) -> Option<String> {
+    let mut d = app.dialog().file().set_parent(&window);
     if let Some(dir) = dir { d = d.set_directory(dir); }
     d.blocking_pick_folder().and_then(path_of)
 }

@@ -965,6 +965,8 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .file-menu button:hover .fm-k, .file-menu button:focus-visible .fm-k { color: inherit; }
 .file-menu .fm-n { display: inline-block; min-width: 1em; text-decoration: underline; }
 .file-btn { display: inline-flex; align-items: center; gap: 6px; }
+/* the desktop app has a real File menu in its menu bar: no second one in the page (header and drawing bar) */
+html.desktop #file-btn, html.desktop .drw-file { display: none; }
 #pack-dlg .pack-list { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 8px 0; max-height: 40vh; overflow-y: auto; }
 #pack-dlg .pm-field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
 #pack-dlg .pack-opts { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 8px 0; }

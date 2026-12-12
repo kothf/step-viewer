@@ -149,9 +149,11 @@ export function folderOf(h: unknown): FileSystemDirectoryHandle | null {
 interface PickerType { description?: string; accept?: Record<string, string | string[]> }
 interface PickerOpts { types?: PickerType[]; multiple?: boolean; suggestedName?: string; startIn?: unknown; id?: string; excludeAcceptAllOption?: boolean }
 
+/** GTK matches file patterns by exact case, so every extension goes in as written, lower, UPPER and Capitalised. */
+const caseForms = (e: string) => (e === "*" ? [e] : [...new Set([e, e.toLowerCase(), e.toUpperCase(), e.charAt(0).toUpperCase() + e.slice(1).toLowerCase()])]);
 const filtersOf = (types?: PickerType[]) => (types ?? []).map(t => ({
   name: t.description || tr("Files"),
-  exts: Object.values(t.accept ?? {}).flatMap(v => (Array.isArray(v) ? v : [v])).map(e => e.replace(/^\./, "")).filter(Boolean),
+  exts: [...new Set(Object.values(t.accept ?? {}).flatMap(v => (Array.isArray(v) ? v : [v])).map(e => e.replace(/^\./, "")).filter(Boolean).flatMap(caseForms))],
 })).filter(f => f.exts.length);
 
 /** The folder last used per picker id (and overall), so a dialog opens where the user was. */
@@ -193,11 +195,30 @@ export async function filesAt(paths: string[]): Promise<File[]> {
   return out;
 }
 
+/** The Open dialog's file types: everything first, then one entry per kind of file, then all files. */
+export function openTypes(accept: string): PickerType[] {
+  const exts = [...new Set(accept.split(",").map(s => s.trim().replace(/^\./, "").toLowerCase()).filter(Boolean))];
+  const groups: [string, string[]][] = [
+    [tr("MöbiusCAD parts, assemblies and drawings"), ["mcadprt", "mcadasm", "mcaddrw"]],
+    [tr("STEP, IGES and BREP models"), ["step", "stp", "iges", "igs", "brep"]],
+    [tr("SLDPRT and SLDASM models"), ["sldprt", "sldasm"]],
+    [tr("STL, OBJ and 3MF meshes"), ["stl", "obj", "3mf"]],
+  ];
+  const named = new Set(groups.flatMap(g => g[1]).concat(["mcadres", "mcadplugin", "vtu", "json", "csv"]));
+  const pcb = exts.filter(e => !named.has(e));
+  const of = (name: string, list: string[]): PickerType => ({ description: name, accept: { "*/*": list } });
+  return [
+    of(tr("All files the app opens"), exts),
+    ...groups.map(([name, list]) => of(name, list.filter(e => exts.includes(e)))),
+    of(tr("PCB files: Gerber, drill, ZIP"), pcb),
+    of(tr("All files"), ["*"]),
+  ];
+}
+
 /** Asks for files to open (the file input's accept list as the filter). */
 export async function pickFiles(accept: string): Promise<File[]> {
-  const exts = [...new Set(accept.split(",").map(s => s.trim().replace(/^\./, "").toLowerCase()).filter(Boolean))];
   let hs: DesktopFile[];
-  try { hs = await showOpenFilePicker({ multiple: true, types: [{ description: tr("Models, documents and PCB files"), accept: { "*/*": exts } }] }); }
+  try { hs = await showOpenFilePicker({ multiple: true, types: openTypes(accept) }); }
   catch { return []; }
   return filesAt(hs.map(h => h.path));
 }

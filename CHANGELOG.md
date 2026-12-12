@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.932.0] - 2026-12-12
+
+### Added
+
+- File ▸ Make part from model: an opened STEP, IGES or BREP file becomes a MöbiusCAD part with one imported body, kept exact. Add features to it, save it as a .mcadprt file, or put it in the vault with Vault ▸ Save to vault. For an STL, OBJ or 3MF file the command is off and says why: a mesh has triangles, not exact faces.
+- A drawing kept in the vault shows its vault state beside its name and on its tab, and a drawing or an assembly that is checked in shows the read-only bar with Check out, as parts do.
+
+### Fixed
+
+- Desktop app: the Open dialog lists the file types by kind (all files the app opens; parts, assemblies and drawings; STEP, IGES and BREP; SLDPRT and SLDASM; STL, OBJ and 3MF; PCB files; all files) and shows files whatever the case of their extension. Files named .STEP or .Stp were hidden before.
+- Desktop app: the File menu is no longer shown twice. The window's own menu bar has it, so the File button in the header and in the drawing bar is hidden there.
+- Model in a drawing opened from the vault opens the vault's part or assembly, tied to the vault, and no longer the copy kept inside the drawing. If the model is not in the vault, a message says that the drawing's own copy is shown.
+- A drawing made for a vault part that is not on screen is saved beside that part in the vault, not to a file.
+- Desktop app: Open, Save and folder dialogs belong to the app's window, so they no longer appear behind or among other programs' windows.
+- Save on a read-only vault file says how to go on (Check out, or Save as for a copy) with a Check out button, for parts, assemblies and drawings.
+
 ## [1.931.0] - 2026-12-12
 
 ### Removed
@@ -6578,7 +6594,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.931.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.932.0...HEAD
+[1.932.0]: https://github.com/kothf/step-viewer/compare/v1.931.0...v1.932.0
 [1.931.0]: https://github.com/kothf/step-viewer/compare/v1.930.0...v1.931.0
 [1.930.0]: https://github.com/kothf/step-viewer/compare/v1.929.0...v1.930.0
 [1.929.0]: https://github.com/kothf/step-viewer/compare/v1.928.0...v1.929.0

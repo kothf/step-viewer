@@ -582,7 +582,8 @@ const drawing = new DrawingWorkspace({
   appVersion: __APP_VERSION__,
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
   intoVault: async (name, bytes, src): Promise<VaultTie | null> => {
-    const id = modelVaultId(src);
+    // the model's vault file: its open document's tie, else the vault file that holds this model
+    const id = modelVaultId(src) ?? (src && src.kind !== "file" && src.doc?.id ? await vaultPanel.modelFile(null, src.kind === "part" ? "part" : "assembly", src.doc.id) : null);
     return id ? vaultPanel.addBeside(id, name, bytes) : null;
   },
   fileMenu: btn => fileMenu.toggle(btn),
@@ -605,11 +606,22 @@ const drawing = new DrawingWorkspace({
     return { name, file: { name, bytes }, info: { title: baseName() } };
   },
   // A drawing opened by itself carries its model: Model opens that copy in its own tab (or shows its parked tab).
+  // A drawing of the vault opens the vault's file of the model instead, so the model stays tied to the vault.
   async openModel(m) {
+    const fromVault = async (kind: "part" | "assembly", id: string) => {
+      const tie = drawing.vault;
+      if (!tie || !vaultPanel.has(tie.id)) return false;
+      const file = await vaultPanel.modelFile(tie.id, kind, id);
+      if (file && await vaultPanel.openTied(file)) return true;
+      // the vault holds the drawing but not (or no longer) its model: say what opens instead
+      toast(t("{name} is not in the vault: this is the copy kept in the drawing", { name: m.name }), "warn");
+      return false;
+    };
     const tabOf = (kind: "part" | "asm", id: string) => docs?.tabs.find(x => x.kind === kind && x.state && (kind === "part" ? (x.state as PartTab).store.doc.id : (x.state as AsmTab).doc.id) === id);
     const ext = (name: string, e: string) => (name.toLowerCase().endsWith(e) ? name : `${name.replace(/\.[^.]+$/, "")}${e}`);
     if (m.part) {
       if (modeller.active && modeller.store?.doc.id === m.part.id) return false;
+      if (await fromVault("part", m.part.id)) return true;
       const tab = tabOf("part", m.part.id);
       if (tab) await docs!.activate(tab.id);
       else { const b = await packPart(m.part, `MöbiusCAD ${__APP_VERSION__}`); await modeller.openFile({ name: ext(m.name, PART_EXT), data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer }); }
@@ -617,6 +629,7 @@ const drawing = new DrawingWorkspace({
     }
     if (m.asm) {
       if (asm.active && asm.doc?.id === m.asm.id) return false;
+      if (await fromVault("assembly", m.asm.id)) return true;
       const tab = tabOf("asm", m.asm.id);
       if (tab) await docs!.activate(tab.id);
       else { const b = await packAsm(m.asm, `MöbiusCAD ${__APP_VERSION__}`); await asm.openFile({ name: ext(m.name, ASM_EXT), data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer }); }
@@ -679,7 +692,7 @@ async function drawingsIntoVault(modelId: string): Promise<void> {
   if (cur && !drawing.vault && modelVaultId(cur.source) === modelId) {
     const p = await drawing.packed();
     const tie = p && await vaultPanel.addBeside(modelId, p.name, p.data);
-    if (tie) { drawing.setVault(tie); drawing.markSaved(); }
+    if (tie) { drawing.setVault(tie); drawing.markSaved(); docs?.render(); }
   }
   for (const tab of docs?.tabs ?? []) {
     const st = tab.kind === "drawing" ? tab.state as DrawingTab | null : null;
@@ -857,7 +870,7 @@ docs = new DocTabs({
     else if (kind === "asm") asm.close();
     clearModelView();
   },
-  label: kind => (kind === "drawing" ? drawing.title || null : docState[0] || null),
+  label: kind => (kind === "drawing" ? (drawing.title ? `${drawing.title}${drawing.vault ? ` · ${drawing.vault.label}` : ""}` : null) : docState[0] || null),
   dirty(tab) {
     const st = tab.state;
     if (tab.kind === "part") return st ? (st as PartTab).store.dirty : modeller.dirty;
@@ -3156,7 +3169,7 @@ const vaultPanel = new VaultPanel($("#vault-panel"), {
   },
   doc: () => {
     const k = fileMenuLive();
-    if (k === "drawing") return { name: drawing.title, kind: "drawing", tie: drawing.vault, bytes: async () => (await drawing.packed())?.data ?? null, setVault: v => drawing.setVault(v), markSaved: () => drawing.markSaved() };
+    if (k === "drawing") return { name: drawing.title, kind: "drawing", tie: drawing.vault, bytes: async () => (await drawing.packed())?.data ?? null, setVault: v => { drawing.setVault(v); docs?.render(); }, markSaved: () => drawing.markSaved() };
     if (k === "part" && modeller.active) return { name: plainLabel(modeller.partName), kind: "part", tie: modeller.vault, bytes: () => modeller.partBytes(), setVault: v => modeller.setVault(v), markSaved: () => modeller.markSaved() };
     if (k === "asm" && asm.active) return { name: asm.title, kind: "assembly", tie: asm.vault, bytes: async () => asm.bytes(), setVault: v => asm.setVault(v), markSaved: () => asm.markSaved() };
     return null;
@@ -3236,7 +3249,7 @@ if (docs) docs.extra = {
   close: () => vaultExplorer.close(),
 };
 vaultPanel.onExplorer = () => vaultExplorer.show();
-vaultPanel.listeners.add(() => { if (vaultExplorer.tabbed) docs?.render(); });
+vaultPanel.listeners.add(() => { if (vaultExplorer.tabbed || drawing.vault) docs?.render(); });
 onLangChange(syncVaultButton);
 $("#vault-btn").addEventListener("click", e => vaultMenu.toggle(e.currentTarget as HTMLElement));
 
@@ -4355,6 +4368,16 @@ async function saveLive(as: boolean) {
   else if (k === "asm") await asm.save(as);
   else if (k === "model" && modelSrc && as) download(new Blob([modelSrc.data]), modelSrc.name);
 }
+/** File ▸ Make part from model: the model file on screen becomes a part with one imported body. */
+async function partFromModel() {
+  const src = modelSrc;
+  if (!src) return;
+  setLoading(true, t("Making a part from {name}…", { name: src.name }), 30);
+  let ok = false;
+  try { ok = await modeller.fromModel(src.data.slice(0), src.name); }
+  finally { setLoading(false); }
+  if (ok) toast(t("{name} is now a part: Save keeps it as a .mcadprt file, and Vault ▸ Save to vault puts it in the vault", { name: src.name.replace(/\.[^.]+$/, "") }), "success");
+}
 function fileMenuLive(): LiveKind {
   if (drawing.open) return "drawing";
   if (isPcbMode()) return "pcb";
@@ -4400,6 +4423,12 @@ const fileMenu = new FileMenu({
   get openDrawing() { return liveModelKey() ? () => void openDrawingOf() : null; },
   addThermalMap: () => openPicker(),
   get asmFromPart() { return modeller.active && !drawing.open ? () => $("#new-asm-part").click() : null; },
+  get partFromModel() {
+    if (fileMenuLive() !== "model" || !modelSrc) return null;
+    const ext = modelSrc.name.split(".").pop()?.toLowerCase() ?? "";
+    if (["step", "stp", "iges", "igs", "brep"].includes(ext)) return { run: () => void partFromModel(), why: "" };
+    return { run: null, why: ["stl", "obj", "3mf"].includes(ext) ? t("A mesh file has triangles, not exact faces: a part needs a STEP, IGES or BREP file") : t("Export this model as STEP, open the STEP file, then make the part from it") };
+  },
   async close() { const a = docs?.active; if (a) await docs!.close(a.id); },
   async closeAll() {
     if (!docs) return true;

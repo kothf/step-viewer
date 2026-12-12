@@ -5702,6 +5702,27 @@ try {
       `vault 1.514: the header shows the vault status in its own chip with a tooltip that explains it (${JSON.stringify(head)})`);
     check(/Part1\.mcaddrw/.test(r1) && tied && downloads === 0 && n2 === 4 && /Part2\.mcadprt/.test(r2) && /Part2\.mcaddrw/.test(r2),
       `vault 1.514: a drawing of a vault part saves into the vault, and Save to vault takes the part's open drawing along (${r1}; ${tied}, ${downloads}; ${n2}: ${r2})`);
+    // 1.932.0: the vault's drawing opened from the panel: its window shows the vault state, Model opens the vault's part, a checked-in one offers Check out.
+    const ids = await mp.evaluate(() => { const f = window.__sv.vault.files; return { drw: f.find(x => x.path === "Part1.mcaddrw")?.id, part: f.find(x => x.path === "Part1.mcadprt")?.id }; });
+    await mp.evaluate(id => window.__sv.vault.openFile(id), ids.drw);
+    await mp.waitForFunction(id => window.__sv.drawing.vault?.id === id && window.__sv.drw.loaded(), ids.drw, { timeout: 90000 });
+    const dchip = await mp.evaluate(() => { const c = document.querySelector("#drw .drw-vault"); return { chip: c && !c.hidden ? c.textContent : "", name: document.querySelector("#drw .drw-name").textContent, tab: [...document.querySelectorAll("#doc-tabs [data-dt]")].map(x => x.textContent.trim()).find(x => /Part1\.mcaddrw/.test(x)) ?? "" }; });
+    await mp.evaluate(id => window.__sv.vault.checkIn(id, "ready"), ids.drw);
+    await mp.waitForSelector("#drw #drw-ro button", { timeout: 15000 }).catch(() => {});
+    const robar = await mp.evaluate(() => document.querySelector("#drw #drw-ro")?.textContent ?? "");
+    await mp.evaluate(() => window.__sv.drawing.save());
+    const rotoast = await mp.evaluate(() => [...document.querySelectorAll("#toasts .toast")].some(x => /read-only/.test(x.textContent) && x.querySelector(".toast-act")));
+    await mp.click("#drw #drw-ro button");
+    await mp.waitForFunction(() => !document.querySelector("#drw-ro"), null, { timeout: 15000 }).catch(() => {});
+    const roGone = await mp.evaluate(() => !document.querySelector("#drw-ro") && window.__sv.drawing.vault?.readOnly === false);
+    await mp.click('#drw [data-a="back"]');
+    await mp.waitForFunction(id => window.__sv.modeller.active && window.__sv.modeller.vault?.id === id, ids.part, { timeout: 60000 }).catch(() => {});
+    const mtie = await mp.evaluate(() => window.__sv.modeller.vault?.id ?? "");
+    const desk = await mp.evaluate(() => { document.documentElement.classList.add("desktop"); const h = getComputedStyle(document.querySelector("#file-btn")).display; document.documentElement.classList.remove("desktop"); return [h, getComputedStyle(document.querySelector("#file-btn")).display]; });
+    check(/^v\d+ · Draft/.test(dchip.chip) && !/ · v\d/.test(dchip.name) && / · v\d/.test(dchip.tab) && /Read-only: the file is checked in/.test(robar) && /Check out/.test(robar) && rotoast && roGone,
+      `vault 1.932: a vault drawing's window shows its vault state, and a checked-in one says so with Check out on the bar and on Save (${JSON.stringify(dchip)} | ${robar} | ${rotoast} | ${roGone})`);
+    check(mtie === ids.part && desk[0] === "none" && desk[1] !== "none",
+      `vault 1.932: Model in a vault drawing opens the vault's part, and the desktop app hides the page's File button (${mtie} / ${ids.part} | ${desk})`);
     await ctx.close();
   }
 
@@ -18754,6 +18775,38 @@ try {
     check(JSON.stringify(opts) === '["Flux","Field_K"]' && pv.name === "other-tool" && pv.own && pv.parts === 2 && pv.tris === 4 && Math.abs(pv.range[0] - 20) < 0.01 && Math.abs(pv.range[1] - 65) < 0.01
       && /Field_K \(kelvin/.test(pv.toasts) && /connected piece/.test(pv.toasts),
       `plain vtu 1.677: a .vtu from another tool asks which array is the temperature, reads kelvin as °C and makes its connected pieces the parts (${JSON.stringify({ opts, ...pv })})`);
+    await ctx.close();
+  }
+
+  // --- model 1.932: File ▸ Make part from model turns an opened STEP into a part; a mesh file says why it cannot ---
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mm = await ctx.newPage();
+    mm.on("pageerror", e => errors.push(e.message));
+    mm.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    const tf = resolve("node_modules/occt-import-js/test/testfiles/cube-10x10mm");
+    await mm.goto(`${origin}/index.html?debug`);
+    await mm.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await mm.goto(`${origin}/index.html?debug`);
+    await mm.waitForFunction(() => window.__sv);
+    const item = async () => {
+      await mm.click("#file-btn"); await mm.waitForSelector('#file-menu [data-f="part-model"]');
+      const r = await mm.$eval('#file-menu [data-f="part-model"]', b => ({ off: b.disabled || b.getAttribute("aria-disabled") === "true", why: b.getAttribute("aria-description") || b.title || "" }));
+      return r;
+    };
+    await mm.setInputFiles("#file-input", [join(tf, "Cube 10x10.stl")]);
+    await mm.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    const mesh = await item();
+    await mm.keyboard.press("Escape");
+    await mm.setInputFiles("#file-input", [join(tf, "Cube 10x10.stp")]);
+    await mm.waitForFunction(() => /\.stp/.test(document.querySelector("#doc-tabs .on, #doc-tabs [aria-selected=true]")?.textContent ?? document.querySelector("#doc")?.textContent ?? ""), null, { timeout: 60000 });
+    await mm.waitForTimeout(500);
+    const step = await item();
+    await mm.click('#file-menu [data-f="part-model"]');
+    await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
+    const made = await mm.evaluate(() => { const d = window.__sv.modeller.store.doc; return { name: d.name, feats: d.features.map(f => f.type).join(), v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]) }; });
+    check(mesh.off && /mesh/i.test(mesh.why) && !step.off && made.name === "Cube 10x10" && made.feats === "import" && Math.abs(made.v - 1000) < 1e-3,
+      `model 1.932: Make part from model turns a STEP into a part with one imported body, and says why a mesh file cannot (${JSON.stringify({ mesh, step, made })})`);
     await ctx.close();
   }
 

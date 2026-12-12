@@ -45,6 +45,8 @@ export interface FileHost {
   openDrawing: (() => void) | null;
   /** Make assembly from part; absent when no part is open. */
   asmFromPart: (() => void) | null;
+  /** Make part from model: the opened model file becomes a part with an imported body; why = the reason it cannot. */
+  partFromModel?: { run: (() => void) | null; why: string } | null;
   close(): Promise<void>;
   /** Closes every document; false when the user kept one. */
   closeAll(): Promise<boolean>;
@@ -119,6 +121,7 @@ export class FileMenu {
       { id: "new-asm", label: t("New assembly"), on: true },
       { id: "new-drawing", label: t("New drawing"), on: doc && k !== "drawing", title: t("Drawing: sheets with views of the open model"), why: k === "drawing" ? t("A drawing is open: go back to its model first") : t("Open or start a part or an assembly first") },
       { id: "asm-part", label: t("Make assembly from part"), on: true, hidden: !h.asmFromPart },
+      { id: "part-model", label: t("Make part from model"), on: !!h.partFromModel?.run, hidden: !h.partFromModel, title: t("The opened model becomes a part you can add features to and save as .mcadprt or to the vault"), why: h.partFromModel?.why },
       "-",
       { id: "open", label: t("Open…"), key: "Ctrl+O", on: true },
       { id: "open-drawing", label: t("Open drawing"), on: true, hidden: !h.openDrawing, title: t("The drawing of this part or assembly: open, in a tab, in the vault or in the recent documents") },
@@ -126,7 +129,7 @@ export class FileMenu {
       { id: "close", label: t("Close"), key: "Ctrl+Alt+W", on: h.docCount() > 0, why: none },
       { id: "close-all", label: t("Close all"), on: h.docCount() > 0, why: none },
       "-",
-      { id: "save", label: t("Save"), key: "Ctrl+S", on: k === "part" || k === "asm" || k === "drawing", why: k === "model" ? t("An opened model file is kept as it is: use Save as… for a copy") : none },
+      { id: "save", label: t("Save"), key: "Ctrl+S", on: k === "part" || k === "asm" || k === "drawing", why: k === "model" ? t("An opened model file is kept as it is: use Make part from model to save it as a part, or Save as… for a copy") : none },
       { id: "save-as", label: t("Save as…"), key: "Ctrl+Shift+S", on: doc, title: k === "model" ? t("Save a copy of the model file") : undefined, why: none },
       { id: "save-all", label: t("Save all"), key: "Ctrl+Alt+S", on: h.dirtyCount() > 0, why: h.docCount() > 0 ? t("Every open document is saved") : none },
       "-",
@@ -227,6 +230,7 @@ export class FileMenu {
       case "new-asm": h.newAsm(); break;
       case "new-drawing": h.newDrawing(); break;
       case "asm-part": h.asmFromPart?.(); break;
+      case "part-model": h.partFromModel?.run?.(); break;
       case "open": h.open(); break;
       case "open-drawing": h.openDrawing?.(); break;
       case "thermal-map": h.addThermalMap?.(); break;
