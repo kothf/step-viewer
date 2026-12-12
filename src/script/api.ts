@@ -3,7 +3,9 @@
 // replaces the document only when the script ends without an error (one undo step).
 // Plain numbers are millimetres and degrees; a string may carry a unit ("2 in", "30 deg") or name
 // global variables ("W / 2"), and then stays an expression in the document.
-import { uid, nextName, FEATURE_TYPES, setSuppressed, dependants, newPart } from "../model/doc";
+import { uid, nextName, FEATURE_TYPES, setSuppressed, dependants, newPart, orderProblem, moved } from "../model/doc";
+import { activate, addConfig, removeConfig, configTable, applyConfigTable } from "../model/configs";
+import { LIBRARY, toRef, userMaterials, searchMaterials, type Material } from "../tools/materials";
 import { evaluate, type Quantity } from "../model/expr";
 import { evalVars, refreshExprs, validVarName } from "../model/params";
 import { nextDimName } from "../sketch/define";
@@ -26,6 +28,15 @@ export interface BuildInfo {
   bodies: number;
   faces: { name: string; kind: string; area: number; normal?: V3; radius?: number }[];
   edges: { faces: [string, string]; kind: string; length: number; radius?: number }[];
+  /** Mass moments of inertia in kg·mm² (FR-SC-103), null without a material or a closed body. */
+  inertia: Inertia | null;
+}
+
+/** Inertia at the centre of mass along the part axes, and the principal moments (ascending) with their axes. */
+export interface Inertia {
+  atCom: { xx: number; yy: number; zz: number; xy: number; yz: number; zx: number };
+  principal: V3;
+  axes: [V3, V3, V3];
 }
 
 /** Builds a working copy in the geometry kernel. */
@@ -71,7 +82,30 @@ export interface McOptions {
   selection?: Selection;
   /** Values of a plugin command's parameters (FR-SC-073). */
   params?: Record<string, number | string | boolean>;
+  /** The user's own materials (FR-SC-101): the sandbox cannot read them itself. */
+  materials?: Material[];
 }
+
+/** Text of a property value: strings and numbers only. */
+const propText = (v: unknown, what: string) => {
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  if (typeof v !== "string") throw new ScriptError(`${what} must be a text`);
+  return v;
+};
+/** Edits (insert, delete, replace, swap two neighbours) between two texts. */
+function editDistance(a: string, b: string): number {
+  let prev: number[] = [], row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) next[j] = Math.min(next[j], prev[j - 2] + 1);
+    }
+    prev = row; row = next;
+  }
+  return row[b.length];
+}
+const PROP_KEYS = ["title", "partNumber", "description", "revision", "author"] as const;
 
 /**
  * Makes the `mc` object of one run. `start` is the open part (copied) or null. `finish()` gives the
@@ -352,6 +386,101 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
       },
       json() { return copy(D()); },
 
+      // ---------- document data (FR-SC-100..104) ----------
+      get props() {
+        const d = D();
+        const o = {} as Record<(typeof PROP_KEYS)[number], string>;
+        for (const k of PROP_KEYS) Object.defineProperty(o, k, {
+          enumerable: true,
+          get: () => d.props[k] ?? "",
+          set: (v: unknown) => { const t = propText(v, k); if (t) d.props[k] = t; else delete d.props[k]; },
+        });
+        return Object.seal(o);
+      },
+      set props(v: Partial<Record<(typeof PROP_KEYS)[number], string>>) {
+        if (!v || typeof v !== "object") throw new ScriptError("props takes an object such as { title: \"Bracket\" }");
+        const d = D();
+        for (const [k, x] of Object.entries(v)) {
+          if (!(PROP_KEYS as readonly string[]).includes(k)) throw new ScriptError(`"${k}" is not a part property (use ${PROP_KEYS.join(", ")}, or part.custom for your own)`);
+          const t = propText(x, k);
+          if (t) d.props[k as (typeof PROP_KEYS)[number]] = t; else delete d.props[k as (typeof PROP_KEYS)[number]];
+        }
+      },
+      custom: {
+        get(name: string): string | null { return D().props.custom?.[String(name)] ?? null; },
+        set(name: string, value: string | number) {
+          const n = String(name ?? "").trim();
+          if (!n) throw new ScriptError("A custom property needs a name");
+          const d = D();
+          (d.props.custom ??= {})[n] = propText(value, n);
+        },
+        remove(name: string) {
+          const d = D(), c = d.props.custom;
+          if (!c || !(String(name) in c)) throw new ScriptError(`There is no custom property "${name}"`);
+          delete c[String(name)];
+          if (!Object.keys(c).length) delete d.props.custom;
+        },
+        all(): Record<string, string> { return { ...(D().props.custom ?? {}) }; },
+      },
+      get material(): string | null { return D().material?.name ?? null; },
+      set material(name: string | null) {
+        const d = D();
+        if (name == null || name === "") { delete d.material; return; }
+        d.material = toRef(materialOf(String(name)));
+      },
+      configs(): string[] { return D().configs?.map(c => c.name) ?? ["Default"]; },
+      get config(): string { return D().config ?? "Default"; },
+      addConfig(name: string) {
+        const n = String(name ?? "").trim(), d = D();
+        if (!n) throw new ScriptError("A configuration needs a name");
+        if (part.configs().includes(n)) throw new ScriptError(`There is already a configuration "${n}"`);
+        addConfig(d, n);
+        refreshExprs(d, unit());
+      },
+      activate(name: string) {
+        const d = D();
+        if (!part.configs().includes(name)) throw new ScriptError(`There is no configuration "${name}" (there are ${part.configs().join(", ")})`);
+        activate(d, name);
+        refreshExprs(d, unit());
+      },
+      removeConfig(name: string) {
+        const d = D();
+        if (!d.configs?.some(c => c.name === name)) throw new ScriptError(`There is no configuration "${name}"`);
+        if (d.configs.length < 2) throw new ScriptError("The last configuration cannot be removed");
+        removeConfig(d, name);
+        refreshExprs(d, unit());
+      },
+      configTable(): string { return configTable(D()); },
+      setConfigTable(text: string) {
+        const d = D();
+        let r;
+        try { r = applyConfigTable(d, String(text)); } catch (e) { throw new ScriptError((e as Error).message); }
+        if (r.unknown.length) throw new ScriptError(`Unknown columns in the table: ${r.unknown.join(", ")}`);
+        refreshExprs(d, unit());
+        return { added: r.added, changed: r.changed };
+      },
+      rename(key: string | FeatureHandle, name: string) {
+        const f = findF(key), n = String(name ?? "").trim();
+        if (!n) throw new ScriptError("A feature needs a name");
+        if (D().features.some(g => g !== f && g.name === n)) throw new ScriptError(`There is already a feature named "${n}"`);
+        f.name = n;
+        return featureHandle(f);
+      },
+      move(key: string | FeatureHandle, o: { before?: string | FeatureHandle; after?: string | FeatureHandle }) {
+        const d = D(), f = findF(key);
+        if (!o || (o.before == null) === (o.after == null)) throw new ScriptError("move(feature, { before: other }) or move(feature, { after: other })");
+        const t = findF((o.before ?? o.after)!);
+        if (t === f) throw new ScriptError(`${f.name} cannot be moved next to itself`);
+        const rolled = d.rollback != null ? d.features[d.rollback]?.id : null;
+        const rest = d.features.filter(g => g !== f);
+        const at = rest.indexOf(t) + (o.after != null ? 1 : 0);
+        const next = moved(d.features, [f.id], at);
+        const bad = orderProblem(next);
+        if (bad) throw new ScriptError(`${bad.feature.name} uses ${bad.parent.name}, so it cannot come before it`);
+        d.features = next;
+        if (rolled != null) d.rollback = d.features.findIndex(g => g.id === rolled);
+      },
+
       sketch(plane: Plane = "XY", name?: string): SketchHandle {
         const f = add<SketchFeature>({ type: "sketch", plane: planeOf(plane), ents: [], rels: [], dims: [], ...(name ? { name } : {}) });
         return sketchHandle(f);
@@ -430,6 +559,26 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         box.lastBuild = { key, info };
         return copy(info);
       },
+    };
+
+    /** A material by name, other designation ("AISI 1045") or none: near names in the error. */
+    const materialOf = (name: string): Material => {
+      const all = [...LIBRARY, ...(o.materials ?? userMaterials())], n = name.trim().toLowerCase();
+      const byName = all.find(m => m.name.toLowerCase() === n);
+      if (byName) return byName;
+      const byEq = all.filter(m => m.eq?.split("·").some(e => e.trim().toLowerCase() === n));
+      if (byEq.length === 1) return byEq[0];
+      if (byEq.length > 1) throw new ScriptError(`"${name}" is more than one material: ${byEq.map(m => m.name).join(", ")}`);
+      let found = searchMaterials(all, name).slice(0, 3);
+      // No word matches (a typo): the names nearest by spelling, when near enough.
+      if (!found.length) {
+        const words = (t: string) => t.toLowerCase().split(/[^\p{L}\p{N}.]+/u).filter(Boolean);
+        const q = words(name);
+        const score = (m: Material) => { const w = words(`${m.name} ${m.eq ?? ""}`); return q.reduce((sum, x) => sum + Math.min(...w.map(y => editDistance(x, y))), 0); };
+        found = all.map(m => [m, score(m)] as const).filter(x => x[1] <= 2).sort((a, b) => a[1] - b[1]).slice(0, 3).map(x => x[0]);
+      }
+      const near = found.map(m => `"${m.name}"`);
+      throw new ScriptError(`There is no material "${name}"${near.length ? `: did you mean ${near.join(", ")}?` : ""}`);
     };
 
     /** Numbers in a patch replace a `Num`'s value (degrees for angle keys); strings with units become expressions. */

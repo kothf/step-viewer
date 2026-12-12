@@ -9,6 +9,7 @@ import { buildInfo } from "./buildInfo";
 import { check, checkAsm } from "./api";
 import type { AsmDoc } from "../asm/types";
 
+import { userMaterials } from "../tools/materials";
 export const DEFAULT_LIMIT_S = 60;
 
 export interface RunOptions {
@@ -75,6 +76,6 @@ export function runInSandbox(o: RunOptions): Running {
     }
   };
   w.onerror = e => { e.preventDefault(); finish({ ok: false, error: e.message || "The macro stopped", line: null }); };
-  send({ type: "run", code: o.code, doc: o.doc, version: o.version, selection: o.selection, params: o.params });
+  send({ type: "run", code: o.code, doc: o.doc, version: o.version, selection: o.selection, params: o.params, materials: userMaterials() });
   return { done, stop: () => finish({ ok: false, error: "Stopped", line: null, stopped: "user" }) };
 }

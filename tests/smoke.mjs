@@ -17541,7 +17541,7 @@ try {
       && /from 1 to 100/.test(fBad.msg) && fBad.inv === "true" && fBad.toast === 0
       && JSON.stringify(ft2.passes) === fPass && !ft2.stale && Math.abs(ft2.fatigue.life / fEc3 - 1) < 0.01
       && ft3.plot.kind === "fsf" && ft3.plot.shown && Math.abs(ft3.plot.range[0] / ft2.fatigue.factor - 1) < 0.02 && /cycles needed/.test(fNote) && fLeft.length === 0,
-      `sim 1.938: a fatigue check of a bar pushed and pulled at 200 MPa reads the steel estimate's life and the detail category's by hand values without solving again, refuses a stress factor under 1 in place, draws the fatigue safety factor; all translated (${JSON.stringify({ fat0, error: ft1.error, fpk, fat: ft1.fatigue, fLife, fEc3, life2: ft2.fatigue?.life, fTab, fBad, plot: ft3.plot, fNote, left: fLeft.slice(0, 6) })})`);
+      `sim 1.939: a fatigue check of a bar pushed and pulled at 200 MPa reads the steel estimate's life and the detail category's by hand values without solving again, refuses a stress factor under 1 in place, draws the fatigue safety factor; all translated (${JSON.stringify({ fat0, error: ft1.error, fpk, fat: ft1.fatigue, fLife, fEc3, life2: ft2.fatigue?.life, fTab, fBad, plot: ft3.plot, fNote, left: fLeft.slice(0, 6) })})`);
     await ctx.close();
   }
 

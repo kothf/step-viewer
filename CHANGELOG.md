@@ -5,12 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.938.0] - 2026-12-12
+## [1.939.0] - 2026-12-12
 
 ### Added
 
 - Fatigue check in static studies (Study tab ▸ Fatigue ▸ Check repeated loading): says whether the part lasts when its loads are repeated, without solving again. Choose what a cycle is (fully reversed, zero to full, or a load ratio), the S-N curve (an estimate for steels from the tensile strength after Shigley's Mechanical Engineering Design, an EN 1993-1-9 detail category, or your own table), the mean stress rule (Goodman, Gerber, none), a stress factor and the cycles needed. The results give the cycles to failure, the fatigue safety factor and the life used, the legend colours the model by the fatigue safety factor, and the report carries it all with the curve's source.
 - Limits: a fatigue life is an estimate, since test lives scatter by a factor of several. The check covers one set of loads at constant size, reads the von Mises stress with its steady part taken as tension, the steel estimate is for steels only, and it is not offered for parts printed with infill.
+
+## [1.938.0] - 2026-12-12
+
+### Added
+
+- Macros read and write a part's data: `part.props` (title, part number, description, revision, author), `part.custom` (your own properties), `part.material` (a library or your own material by name, or another designation such as "AISI 1045"; a wrong name lists near ones), configurations (`configs`, `config`, `addConfig`, `activate`, `removeConfig`, `configTable`, `setConfigTable`), `part.rename` and `part.move` (refused when a feature would come before one it uses).
+- `build()` also gives the moments of inertia at the centre of mass and the principal moments and axes, in kg·mm², when the part has a material.
 
 ## [1.937.0] - 2026-12-12
 
@@ -6641,7 +6648,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.937.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.939.0...HEAD
+[1.939.0]: https://github.com/kothf/step-viewer/compare/v1.938.0...v1.939.0
 [1.938.0]: https://github.com/kothf/step-viewer/compare/v1.937.0...v1.938.0
 [1.937.0]: https://github.com/kothf/step-viewer/compare/v1.936.0...v1.937.0
 [1.936.0]: https://github.com/kothf/step-viewer/compare/v1.935.0...v1.936.0
