@@ -8,7 +8,6 @@ name: Release
 #   - the same build to GitHub Pages
 #   - the desktop app on the same release (desktop.yml): mobiuscad_<version>_amd64.deb, which kothf/apt
 #     picks up from the latest release and publishes in its APT repository,
-#     mobiuscad-doublecmd_<version>_amd64.deb + .tar.gz (the Double Commander viewer plugin, its own package),
 #     MobiusCAD_<version>_x64-setup.exe (Windows) and MobiusCAD_<version>_universal.dmg (macOS)
 on:
   push:

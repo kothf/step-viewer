@@ -5,6 +5,7 @@
 // The document (DocStore) is the source of truth; every rebuild sends it to the
 // kernel worker and shows the returned body with the viewer's own pipeline, so
 // the measuring tools work on modelled parts unchanged.
+import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { tApp } from "../desktop";
 import { commandFor, comboOf, loadShortcuts } from "../shortcuts";
 import { showSelStatus } from "../selStatus";
@@ -393,20 +394,8 @@ export class ModelController {
   }
 
   private renderVaultBar() {
-    let bar = document.getElementById("mc-ro");
-    const show = !!this.store && !!this.vault?.readOnly;
-    if (!show) { bar?.remove(); return; }
-    if (!bar) {
-      bar = document.createElement("div");
-      bar.id = "mc-ro";
-      bar.className = "mc-ro";
-      bar.setAttribute("role", "status");
-      document.getElementById("tab-features")!.prepend(bar);
-    }
     // Check out only where it would work: not in a released state, nor on a file someone else holds.
-    const can = this.vault!.canCheckOut ?? true;
-    bar.innerHTML = `<span>${esc(this.vault!.why || t("Read-only: check out to edit"))}</span>${can ? `<button class="btn small primary" data-a="co">${esc(t("Check out"))}</button>` : ""}`;
-    bar.querySelector("button")?.addEventListener("click", () => { void this.vault?.checkOut(); });
+    syncReadOnlyBar("mc-ro", this.store ? this.vault : null, bar => document.getElementById("tab-features")!.prepend(bar));
   }
 
   /** The bytes of the open part, as saved (for the vault); `results` false leaves its simulation results out (Pack and Go puts them beside). */
@@ -829,6 +818,23 @@ export class ModelController {
   }
 
   warm() { this.kernel.warm(); }
+
+  /**
+   * A part from an opened model file (STEP, IGES, BREP): the file's bodies become one Imported feature, kept exact,
+   * so features can be added and the result saved as a part. False when the file could not be read.
+   */
+  async fromModel(buffer: ArrayBuffer, fileName: string): Promise<boolean> {
+    if (buffer.byteLength > 100 * 1024 * 1024) { toast(t("The file is too large to import (over 100 MB)."), true); return false; }
+    let r: { brep: string; solids: number; faces: number };
+    try { r = await this.kernel.importBody(buffer, fileName); }
+    catch (err) { toast(t("The file could not be read: {msg}", { msg: (err as Error).message }), true); return false; }
+    if (!r.faces) { toast(t("No faces or solids were found in the file."), true); return false; }
+    const stem = fileName.replace(/\.[^.]+$/, "");
+    const doc = newPart(stem);
+    doc.features.push({ id: uid("f_"), type: "import", name: "Imported1", file: fileName, brep: r.brep, tol: { v: 0.1 }, ...(r.solids ? {} : { heal: true }) });
+    this.load(doc, "", null);
+    return true;
+  }
 
   isPartName(name: string) { return name.toLowerCase().endsWith(PART_EXT); }
 
@@ -2959,7 +2965,7 @@ export class ModelController {
     const pack = async () => packPart(this.doc, `MöbiusCAD ${this.host.appVersion}`, undefined, preview, await resultsOf(this.doc));
     if (this.vault && !as) {
       // A vaulted part saves into the vault's working copy, and only while checked out here (FR-PDM-081).
-      if (this.vault.readOnly) { toast(t("This file is read-only: check it out to save, or use Save as."), true); return; }
+      if (this.vault.readOnly) { readOnlySaveToast(this.vault); return; }
       try { await this.vault.save(await pack()); }
       catch (err) { toast(t("Could not save: {err}", { err: t((err as Error).message) }), true); return; }
       this.store.markSaved();

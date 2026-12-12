@@ -3,6 +3,7 @@
 // lines as a live preview, then projected views come off it as the cursor moves
 // around (Esc or ✓ ends); views drag on the sheet and projected ones stay lined up
 // with their parent. Lines come from the drawing worker (exact HLR).
+import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { keepPlace } from "../keepFocus";
 import { canPaint, paintFormat } from "./formatPaint";
 import { alignDim, rapidRow, rapidSlots, spaceDims } from "./dimAlign";
@@ -634,7 +635,7 @@ export class DrawingWorkspace {
       <div class="drw-top">
         <button class="btn small" data-a="back" title="${esc(t("Back to the 3D model"))}">${ICON.back}<span>${esc(t("Model"))}</span></button>
         ${this.host.fileMenu ? `<button class="btn small drw-file" data-a="file" aria-haspopup="menu" aria-expanded="false" aria-controls="file-menu" title="${esc(t("File: new, open, save, Pack and Go, export, print, recent documents"))}"><span>${esc(t("File"))}</span> ▾</button>` : ""}
-        <span class="drw-name" translate="no"></span>
+        <span class="drw-name" translate="no"></span><span class="drw-vault doc-vault" translate="no" hidden></span>
         <div class="drw-right" role="toolbar" aria-label="${esc(t("Edit and file"))}">
           <button class="icon" data-a="undo" aria-label="${esc(t("Undo (Ctrl+Z)"))}" title="${esc(t("Undo (Ctrl+Z)"))}">${ICON.undo}</button>
           <button class="icon" data-a="redo" aria-label="${esc(t("Redo (Ctrl+Y)"))}" title="${esc(t("Redo (Ctrl+Y)"))}">${ICON.redo}</button>
@@ -788,7 +789,13 @@ export class DrawingWorkspace {
     this.renderTabs();
     this.renderStatus();
     const name = this.el.querySelector(".drw-name")!;
-    name.textContent = `${this.fileName || `${this.doc.name}${DRAWING_EXT}`}${this.vault ? ` · ${this.vault.label}` : ""}${this.store.dirty ? " •" : ""}`;
+    name.textContent = `${this.fileName || `${this.doc.name}${DRAWING_EXT}`}${this.store.dirty ? " •" : ""}`;
+    // A vault file's version, state and check-out sit in a chip of their own (as in the 3D window's header), so the name can be cut without hiding them.
+    const chip = this.el.querySelector<HTMLElement>(".drw-vault")!;
+    chip.hidden = !this.vault;
+    chip.textContent = this.vault?.label ?? "";
+    chip.title = this.vault ? this.vault.hint ?? this.vault.label : "";
+    this.renderVaultBar();
     const u = this.el.querySelector<HTMLButtonElement>('[data-a="undo"]')!, r = this.el.querySelector<HTMLButtonElement>('[data-a="redo"]')!;
     u.disabled = !this.store.undoLabel; r.disabled = !this.store.redoLabel;
     u.title = this.store.undoLabel ? t("Undo {what} (Ctrl+Z)", { what: t(this.store.undoLabel) }) : t("Undo (Ctrl+Z)");
@@ -4207,6 +4214,10 @@ export class DrawingWorkspace {
     this.vault = v;
     if (this.store) this.renderAll();
   }
+  /** A read-only vault drawing says why under the top bar and offers Check out there (the Vault button is behind the drawing window). */
+  private renderVaultBar() {
+    syncReadOnlyBar("drw-ro", this.store ? this.vault : null, bar => { bar.classList.add("drw-ro"); this.el.querySelector(".drw-top")!.after(bar); });
+  }
   /** Marks the open drawing saved (the vault wrote it). */
   markSaved() {
     if (!this.store) return;
@@ -4222,7 +4233,7 @@ export class DrawingWorkspace {
     const bytes = await packDrawing(this.doc, `MöbiusCAD ${this.host.appVersion}`, this.model, savedViewsText(this.doc, this.lastShown), this.sheetPictures());
     const name = this.fileName || `${this.doc.name}${DRAWING_EXT}`;
     if (this.vault && !as) {
-      if (this.vault.readOnly) { toast(t("This file is read-only: check it out to save, or use Save as."), true); return; }
+      if (this.vault.readOnly) { readOnlySaveToast(this.vault); return; }
       try { await this.vault.save(bytes); }
       catch (err) { toast(t("Could not save: {err}", { err: t((err as Error).message) }), true); return; }
       this.store.markSaved();

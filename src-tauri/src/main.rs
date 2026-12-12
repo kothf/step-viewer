@@ -168,6 +168,12 @@ fn menu_state(items: State<MenuItems>, on: HashMap<String, bool>) {
     }
 }
 
+/// The window's title (the page's: document name · MöbiusCAD).
+#[tauri::command]
+fn set_title(window: WebviewWindow, title: String) -> Result<(), String> {
+    window.set_title(&title).map_err(err)
+}
+
 /// The page has closed its documents (or there were none): close the window.
 #[tauri::command]
 fn quit(window: WebviewWindow, may: State<MayClose>) {
@@ -265,8 +271,9 @@ fn self_test_done(app: AppHandle, st: State<SelfTest>, may: State<MayClose>, jso
 }
 
 #[tauri::command]
-async fn pick_open(app: tauri::AppHandle, multiple: bool, filters: Vec<Filter>, title: Option<String>) -> Vec<String> {
-    let mut d = app.dialog().file();
+async fn pick_open(app: tauri::AppHandle, window: tauri::WebviewWindow, multiple: bool, filters: Vec<Filter>, title: Option<String>) -> Vec<String> {
+    // the dialog belongs to the app's window: without a parent the window manager may put it behind another program
+    let mut d = app.dialog().file().set_parent(&window);
     if let Some(t) = title { d = d.set_title(t); }
     for f in &filters {
         let e: Vec<&str> = f.exts.iter().map(|s| s.as_str()).collect();
@@ -280,8 +287,8 @@ async fn pick_open(app: tauri::AppHandle, multiple: bool, filters: Vec<Filter>, 
 }
 
 #[tauri::command]
-async fn pick_save(app: tauri::AppHandle, name: String, filters: Vec<Filter>, dir: Option<String>) -> Option<String> {
-    let mut d = app.dialog().file().set_file_name(name);
+async fn pick_save(app: tauri::AppHandle, window: tauri::WebviewWindow, name: String, filters: Vec<Filter>, dir: Option<String>) -> Option<String> {
+    let mut d = app.dialog().file().set_parent(&window).set_file_name(name);
     if let Some(dir) = dir { d = d.set_directory(dir); }
     for f in &filters {
         let e: Vec<&str> = f.exts.iter().map(|s| s.as_str()).collect();
@@ -291,8 +298,8 @@ async fn pick_save(app: tauri::AppHandle, name: String, filters: Vec<Filter>, di
 }
 
 #[tauri::command]
-async fn pick_folder(app: tauri::AppHandle, dir: Option<String>) -> Option<String> {
-    let mut d = app.dialog().file();
+async fn pick_folder(app: tauri::AppHandle, window: tauri::WebviewWindow, dir: Option<String>) -> Option<String> {
+    let mut d = app.dialog().file().set_parent(&window);
     if let Some(dir) = dir { d = d.set_directory(dir); }
     d.blocking_pick_folder().and_then(path_of)
 }
@@ -463,7 +470,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             launch_files, pick_open, pick_save, pick_folder, read_file, write_file, list_dir, make_dir, remove, stat,
-            set_menu, menu_state, quit, open_url, app_dir, self_test, self_test_done
+            set_menu, menu_state, quit, open_url, app_dir, self_test, self_test_done, set_title
         ])
         .build(tauri::generate_context!())
         .expect("error while starting MöbiusCAD");

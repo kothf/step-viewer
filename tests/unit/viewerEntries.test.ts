@@ -1,4 +1,4 @@
-// Entries kept for viewers outside the app (the Double Commander lister, native/dc-wlx): sheet pictures in
+// Entries kept for viewers outside the app: sheet pictures in
 // drawings and component places in assemblies. The app ignores them when opening.
 import { test } from "node:test";
 import assert from "node:assert/strict";

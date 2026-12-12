@@ -76,8 +76,8 @@ export function readAsmPreview(bytes: Uint8Array): Map<string, Uint8Array> {
 
 /**
  * Where each shown component sits (`placed.json`, beside `preview.bin`): [part key, 3×4 row-major transform, colour?]
- * per unsuppressed, unhidden component of the expanded assembly. Read by viewers outside the app (the Double Commander
- * lister in native/dc-wlx), which have no assembly solver; the app itself places components from the document.
+ * per unsuppressed, unhidden component of the expanded assembly. Read by viewers outside the app,
+ * which have no assembly solver; the app itself places components from the document.
  */
 export function placedText(comps: (Placed & { color?: readonly number[] })[]): string {
   const r = (v: number) => Math.round(v * 1e6) / 1e6;

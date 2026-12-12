@@ -594,6 +594,25 @@ export class VaultPanel {
     return this.tie(f.id);
   }
 
+  /**
+   * The open vault's file of a drawing's model: the part or assembly the vault drawing `drawingId` was checked in
+   * against, else the file holding the document `docId`; null when the vault has neither.
+   */
+  async modelFile(drawingId: string | null, kind: "part" | "assembly", docId: string): Promise<string | null> {
+    const v = this.vault;
+    if (!v || v.locked) return null;
+    const d = drawingId ? this.files.find(x => x.id === drawingId && !x.deleted) : undefined;
+    const ref = d && v.latest(d).refs?.find(r => r.id && this.files.some(x => x.id === r.id && !x.deleted && x.kind === kind));
+    if (ref) return ref.id;
+    return (await v.fileOfDoc(docId, kind).catch(() => undefined))?.id ?? null;
+  }
+
+  /** Opens (or shows the tab of) the vault file `id`, components as checked in; true when it is on screen. */
+  async openTied(id: string): Promise<boolean> {
+    await this.openFile(id, undefined, "built");
+    return this.openId === id;
+  }
+
   /** The drawing's latest version as a PDF; one that is not released says so across every sheet (FR-PDM-036). */
   async pdfOf(id: string) {
     const v = this.vault;
@@ -760,7 +779,7 @@ export class VaultPanel {
         if (v.locked) return t("Read-only: log in to the vault to edit");
         if (f.checkout) return panel.state.get(id)?.mine ? "" : t("Read-only: {user} has it checked out", { user: f.checkout.user });
         if (!v.stateOf(f.state).checkout) return t("Read-only: {state} files cannot be checked out", { state: tn(f.state) });
-        return t("Read-only: check out to edit");
+        return t("Read-only: the file is checked in");
       },
       get canCheckOut() { const v = live(), f = cur(); return !!v && !v.locked && !!f && !f.checkout && v.stateOf(f.state).checkout; },
       save: async bytes => {

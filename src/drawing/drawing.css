@@ -3,7 +3,7 @@
 .drw-top { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .drw-top .btn svg, .drw-top .icon svg { vertical-align: -3px; }
 .drw-top .btn span { margin-left: 4px; }
-.drw-name { font-weight: 600; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drw-name { font-weight: 600; flex: 0 1 auto; min-width: 8ch; max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drw-right { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 /* Command bar: icon-over-label buttons in groups, like the 3D command bar (.mc-b). */
 .drw-cmds { display: flex; align-items: stretch; gap: 4px; padding: 3px 8px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; }
@@ -87,6 +87,7 @@
   .drw-body > .grip { display: none; }
   .drw-top .btn span { display: none; }
   .drw-name { max-width: 14ch; }
+  .drw-vault { max-width: 16ch; }
 }
 .drw-cut { fill: none; stroke: #2563eb; stroke-width: .5; stroke-dasharray: 6 1.5 1 1.5; }
 .drw-edge { stroke: #f59e0b; stroke-width: 1.2; stroke-linecap: round; }

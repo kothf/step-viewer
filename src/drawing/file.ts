@@ -19,7 +19,7 @@ const VIEWS_FILE = "views.json";
 
 /**
  * A picture of each sheet (`sheets/<n>.svg`, n from 1, plus `sheets/index.json` = [{ name, w, h, partial? }] in mm; partial = some views were not projected yet) as
- * the app drew it when saving, for viewers outside the app (the Double Commander lister in native/dc-wlx).
+ * the app drew it when saving, for viewers outside the app.
  * The app never reads them back.
  */
 export interface SheetPicture { name: string; w: number; h: number; svg: string; partial?: boolean }

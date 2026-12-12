@@ -1,5 +1,6 @@
 import { lang, onLangChange, t, tAs } from "./i18n";
 import { desktopCall, isDesktop } from "./desktop";
+import type { VaultEntry } from "./pdm/menu";
 // The desktop app's menu bar (File, Edit, View, Help) as native menus. The page builds the items in its own
 // language and sends them to the shell (`set_menu`); a click comes back as `__mcDesktopMenu(id)`:
 //   f:<id>    a File menu command (FileMenu.run), so it acts and is turned off exactly as in the page's menu
@@ -7,6 +8,7 @@ import { desktopCall, isDesktop } from "./desktop";
 //   c:<css>   a click on that control (Help, theme, Zoom to fit)
 //   x:<cmd>   copy, cut, paste, select all: in a text field the text, else the keys (features, components)
 //   u:<url>   a web page in the system's browser
+//   v:<id>    a Vault menu command (VaultMenu.run); `v:-<n>` rows are its headings, never on
 //   w:fullscreen is handled by the shell itself.
 // Shortcuts are shown beside an item (`key`) only where the shell may take the key for the menu without
 // changing what it does: never for keys a text field needs (Ctrl+Z, Ctrl+C, ...), which stay with the page.
@@ -20,6 +22,9 @@ export interface MenuHost {
   /** Recent document names, newest first. */
   recent(): Promise<string[]>;
   runFile(id: string): void;
+  /** The Vault menu's rows (`fresh` false: lists read a moment ago will do). */
+  vault?(fresh: boolean): Promise<VaultEntry[]>;
+  runVault?(id: string): void;
 }
 
 interface Item { id?: string; label?: string; key?: string; on?: boolean }
@@ -27,6 +32,7 @@ interface Spec { label: string; items: Item[] }
 
 const SITE = "https://aerocat.tech/tools/mobiuscad/";
 const NEWS = "https://github.com/kothf/step-viewer/blob/main/CHANGELOG.md";
+const ISSUES = "https://github.com/kothf/step-viewer/issues/new";
 /** File shortcuts the shell may own (none is a text-editing key). */
 const SHELL_KEYS = new Set(["Ctrl+O", "Ctrl+S", "Ctrl+Shift+S", "Ctrl+Alt+S", "Ctrl+P", "Ctrl+Alt+N", "Ctrl+Alt+W", "Ctrl+,"]);
 
@@ -35,8 +41,17 @@ const MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform ||
 
 const VIEWS: [string, string][] = [["Front", "1"], ["Back", "2"], ["Left", "3"], ["Right", "4"], ["Top", "5"], ["Bottom", "6"], ["Isometric", "7"], ["Normal to", "8"]];
 
-async function spec(h: MenuHost): Promise<Spec[]> {
-  const file: Item[] = h.fileItems().filter(it => it === "-" || !it.hidden).map(it => (it === "-" ? {} : {
+/** The Vault menu's rows as menu items: headings are items that are never on. */
+function vaultItems(rows: VaultEntry[]): Item[] {
+  let n = 0;
+  return rows.map(r => r === "-" ? {}
+    : "head" in r ? { id: `v:-${n++}`, label: r.name ? `${r.head}: ${r.name}` : r.head, on: false }
+    : { id: `v:${r.id}`, label: r.note ? `${r.label}  (${r.note})` : r.label, on: r.on ?? true });
+}
+
+async function spec(h: MenuHost, fresh = false): Promise<Spec[]> {
+  // File ▸ Vault… is the menu bar's own Vault menu here, and Settings… sits in Edit (the app menu on macOS)
+  const file: Item[] = h.fileItems().filter(it => it === "-" || (!it.hidden && !(h.vault && it.id === "vault") && it.id !== "settings")).map(it => (it === "-" ? {} : {
     id: `f:${it.id}`, label: it.label, on: it.on, key: it.key && SHELL_KEYS.has(it.key) ? it.key : undefined,
   }));
   const rec = await h.recent();
@@ -62,17 +77,21 @@ async function spec(h: MenuHost): Promise<Spec[]> {
       { id: "c:#views [data-view=fit]", label: t("Zoom to fit") }, {},
       ...VIEWS.map(([n, k]) => ({ id: `k:Ctrl+${k}`, label: t(n), key: `Ctrl+${k}` })), {},
       { id: "k:Ctrl+[", label: t("Left panel"), key: "Ctrl+[" }, { id: "k:Ctrl+]", label: t("Right panel"), key: "Ctrl+]" },
-      { id: "c:#theme", label: t("Toggle light/dark theme") },
+      // says what it switches to, as the language item does
+      { id: "c:#theme", label: document.documentElement.dataset.theme === "dark" ? t("Light theme") : t("Dark theme") },
       { id: "c:#lang-btn", label: lang() === "ru" ? "English" : "Русский" }, {},
       // macOS takes F11 for Show Desktop: its own Enter Full Screen item (⌃⌘F) there
       MAC ? { id: "p:fullscreen" } : { id: "w:fullscreen", label: t("Full screen"), key: "F11" },
     ] },
     { label: t("Help"), items: [
-      { id: "c:#help-btn", label: t("Help"), key: "F1" }, {},
+      { id: "c:#help-btn", label: t("Contents"), key: "F1" },
+      { id: "h:welcome", label: t("Getting started") }, { id: "h:keys", label: t("Keyboard and mouse") }, {},
       { id: "u:" + NEWS, label: t("What's new") }, { id: "u:" + SITE, label: t("MöbiusCAD website") },
+      { id: "u:" + ISSUES, label: t("Report a problem") },
       ...(MAC ? [] : [{}, { id: "h:about", label: t("About MöbiusCAD") }]),
     ] },
   ];
+  if (h.vault) specs.splice(specs.length - 1, 0, { label: t("Vault"), items: vaultItems(await h.vault(fresh)) });
   if (MAC) specs.splice(specs.length - 1, 0, { label: t("Window"), items: [{ id: "p:minimize" }, { id: "p:maximize" }] });
   return specs;
 }
@@ -108,13 +127,14 @@ async function clip(cmd: string) {
 function act(id: string, h: MenuHost) {
   const [kind, arg] = [id.slice(0, 1), id.slice(2)];
   // a dialog open in the page keeps the page's commands out, as their keys do
-  if (kind === "f" && document.querySelector("dialog[open]") && !arg.startsWith("recent")) return;
+  if ((kind === "f" || kind === "v") && document.querySelector("dialog[open]") && !arg.startsWith("recent")) return;
   if (kind === "f") h.runFile(arg);
   else if (kind === "k") press(arg);
   else if (kind === "c") document.querySelector<HTMLElement>(arg)?.click();
   else if (kind === "x") void clip(arg);
   else if (kind === "u") void desktopCall("open_url", { url: arg });
-  else if (kind === "h" && arg === "about") h.help?.("about");
+  else if (kind === "h") h.help?.(arg);
+  else if (kind === "v" && !arg.startsWith("-")) h.runVault?.(arg);
 }
 
 /** Installs the native menu bar (desktop app only) and keeps its items in step with the page. */
@@ -135,6 +155,11 @@ export function installDesktopMenu(h: MenuHost) {
     else if (st !== state) { state = st; await desktopCall("menu_state", { on }); }
   };
   const again = () => { void sync().catch(() => {}); };
+  // the window's title names the document on screen, as the page's title does
+  let title = "";
+  const named = () => { if (document.title !== title) { title = document.title; void desktopCall("set_title", { title }).catch(() => {}); } };
+  new MutationObserver(named).observe(document.head, { childList: true, characterData: true, subtree: true });
+  named();
   again();
   onLangChange(again);
   // what is on follows the open documents; cheap to check, sent only when it changes

@@ -998,6 +998,13 @@ export class Vault {
     return undefined;
   }
 
+  /** The part or assembly file (not in the recycle bin) whose latest version holds the document `docId`. */
+  async fileOfDoc(docId: string, kind: "part" | "assembly"): Promise<FileRec | undefined> {
+    if (!docId) return undefined;
+    for (const f of await this.files()) if (f.kind === kind && await this.docIdOf(f) === docId) return f;
+    return undefined;
+  }
+
   /** The document id inside a part or assembly file's latest version (kept per content hash). */
   private docIds = new Map<string, string>();
   private async docIdOf(f: FileRec): Promise<string> {
