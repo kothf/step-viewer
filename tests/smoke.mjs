@@ -22259,6 +22259,7 @@ return JSON.stringify({ out, ev, tm });`);
     await ap.press("#ai-q", "Enter");
     await ap.waitForSelector(".ai-review", { timeout: 120000 });
     const vol = () => ap.evaluate(() => window.__sv.model?.last()?.props?.volume ?? 0);
+    await ap.waitForFunction(() => (window.__sv.model?.last()?.props?.volume ?? 0) > 0, null, { timeout: 60000 }).catch(() => {});
     const v30 = await vol(), n = sent.length;
     await ap.fill('[data-ai-var="H"]', "40 mm");
     await ap.press('[data-ai-var="H"]', "Enter");
