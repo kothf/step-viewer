@@ -3,7 +3,7 @@
 
 export interface Summary {
   /** thermal = a steady thermal result, warm = a transient one (at its end time) (FR-TRES-030). */
-  kind: "static" | "modal" | "thermal" | "warm";
+  kind: "static" | "modal" | "thermal" | "warm" | "buckling";
   /** The study's name when it was solved. */
   name: string;
   /** What the results depended on (the study state key): two summaries with one key are the same result. */
@@ -20,6 +20,8 @@ export interface Summary {
   mass?: number;
   /** Modal: the natural frequencies that are not rigid-body motions, Hz, from the lowest. */
   freqs?: number[];
+  /** Buckling: the load factors, from the lowest. */
+  factors?: number[];
   /** Thermal: highest and lowest temperature, °C. */
   tmax?: number;
   tmin?: number;
@@ -47,7 +49,7 @@ export function noteSummary(store: SummaryStore, id: string, s: Summary): Summar
 }
 
 export interface CompareRow {
-  /** maxvm | maxu | sf | mass | f<n> | tmax | tmin | heat | c:<component name> */
+  /** maxvm | maxu | sf | mass | f<n> | b<n> (buckling load factor) | tmax | tmin | heat | c:<component name> */
   key: string;
   a: number | null;
   b: number | null;
@@ -87,6 +89,10 @@ export function compareRows(a: Summary, b: Summary): CompareRow[] {
     if (a.sf != null || b.sf != null) rows.push(row("sf", a.sf, b.sf));
     return rows;
   }
+  if (a.kind === "buckling") {
+    const n = Math.min(COMPARE_MODES, Math.max(a.factors?.length ?? 0, b.factors?.length ?? 0));
+    return Array.from({ length: n }, (_, i) => row(`b${i + 1}`, a.factors?.[i], b.factors?.[i]));
+  }
   const rows = [row("mass", a.mass, b.mass)];
   const n = Math.min(COMPARE_MODES, Math.max(a.freqs?.length ?? 0, b.freqs?.length ?? 0));
   for (let i = 0; i < n; i++) rows.push(row(`f${i + 1}`, a.freqs?.[i], b.freqs?.[i]));
@@ -98,13 +104,14 @@ const num = (v: unknown): v is number => typeof v === "number" && Number.isFinit
 function validSummary(v: unknown): Summary | null {
   if (!v || typeof v !== "object") return null;
   const s = v as Record<string, unknown>;
-  if ((s.kind !== "static" && s.kind !== "modal" && s.kind !== "thermal" && s.kind !== "warm") || typeof s.name !== "string" || typeof s.key !== "string" || !num(s.at)) return null;
+  if ((s.kind !== "static" && s.kind !== "modal" && s.kind !== "thermal" && s.kind !== "warm" && s.kind !== "buckling") || typeof s.name !== "string" || typeof s.key !== "string" || !num(s.at)) return null;
   const out: Summary = { kind: s.kind, name: s.name, key: s.key, at: s.at };
   if (num(s.maxU)) out.maxU = s.maxU;
   if (num(s.maxVm)) out.maxVm = s.maxVm;
   if (num(s.sf)) out.sf = s.sf;
   if (num(s.mass)) out.mass = s.mass;
   if (Array.isArray(s.freqs)) out.freqs = s.freqs.filter(num).slice(0, 60);
+  if (Array.isArray(s.factors)) out.factors = s.factors.filter(num).slice(0, 60);
   if (num(s.tmax)) out.tmax = s.tmax;
   if (num(s.tmin)) out.tmin = s.tmin;
   if (num(s.heat)) out.heat = s.heat;

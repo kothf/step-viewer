@@ -438,6 +438,14 @@ solves as fast as a solid one.
 - **FR-RES-022** (SA2, M) Settings: number of modes (default 6, up to 50) or a frequency range; free-free allowed (no rigid-body check).
 - **FR-RES-023** (SA2, S) Warn when a mode's frequency is within 10 % of a typed excitation frequency (e.g. a motor speed in rpm).
 
+### 10.2a Buckling results
+
+- **FR-RES-025** (S) New study ▸ **Buckling**: supports and loads as in a static study. The static solution gives the stress, the geometric stiffness K_G follows from it, and K φ = −λ K_G φ is solved by subspace iteration on the same cells and passes as a modal study (the first shapes, default 4, up to 12).
+- **FR-RES-026** (S) Results: the lowest load factor with a plain verdict (above 1 the loads are held and could grow that many times; under 1 the model buckles before they are reached), a table of load factors, each shape drawn and animated on a click, Record GIF, report, compare with the solve before.
+- **FR-RES-027** (S) Loads that only pull give no shapes; the study says so and gives the factor the reversed loads would have.
+- **FR-RES-028** (S) Limits, stated in the Study tab, Help and the report: linear buckling of the perfect shape (a real part gives way earlier); no temperature load, load cases, inertia relief, local accuracy or 3D-print settings; contact pairs are taken as sliding.
+- Acceptance **AT-BK-1**: a fixed-free square steel column's lowest load factor is within 3 % of Euler's π² E I / (4 L² P) (`tests/unit/sim-buckling.test.ts`, `tests/human/buckling.mjs`).
+
 ### 10.3 Other views of results
 
 - **FR-RES-030** (SA2, M) **Section results**: the existing section planes (`Section.ts`) show contours on the caps.

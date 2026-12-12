@@ -11,7 +11,7 @@ import { BlockMatrix, matrixKey } from "./sparse";
 import { BlockCholesky, cholPlan, type CholPlan } from "./blockchol";
 import { nativeBudget } from "./nativechol";
 import { pcgSolver, cholesky } from "./pcg";
-import { subspace } from "./eigen";
+import { bucklingModes, subspace } from "./eigen";
 import { progress } from "./progress";
 import { printFace, printFaces, printRules, type PrintRules } from "./printRules";
 import type { PrintField } from "./print";
@@ -257,6 +257,11 @@ export interface StaticProblem {
    */
   modal?: { count: number; start?: Float64Array[]; tol?: number };
   /**
+   * Linear buckling (FR-STU-005): after the static solve, the lowest load factors λ with K φ = −λ K_G φ, K_G the
+   * geometric stiffness of the static stress; `start` = an earlier pass's vectors on the same `grid`.
+   */
+  buckling?: { count: number; start?: Float64Array[]; tol?: number };
+  /**
    * Inertia relief (FR-SUP-007): the body is held by nothing; the loads are balanced by the inertia forces
    * −ρ(a + α × r) of the rigid acceleration they give it. Supports that leave it free are then allowed (the
    * usual case: none). The result has no rigid motion (mass-weighted). Needs `mat.rho`.
@@ -354,6 +359,12 @@ export interface StaticResult {
   space?: Float64Array[];
   /** Modal: the body's mass, t. */
   mass?: number;
+  /**
+   * Buckling: the load factors, lowest first (the loads × factor buckle the body), with their shapes; `use(k)`
+   * makes `sample`/`disp` read buckling shape k. `reversed` = the lowest factor met with the loads reversed (< 0).
+   */
+  buckles?: { factor: number; x: Float64Array }[];
+  reversed?: number | null;
   /** Stress at a point [xx, yy, zz, xy, yz, zx], MPa. */
   stress(x: number, y: number, z: number): number[];
 }
@@ -1944,7 +1955,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     for (let i = 0; i < m; i++) if (K[i * m + i] === 0) K[i * m + i] = 1;
   }
   // modal: consistent mass from the same quadrature, the same for each component
-  let modes: Mode[] | undefined, space: Float64Array[] | undefined, mass = 0;
+  let modes: Mode[] | undefined, space: Float64Array[] | undefined, mass = 0, bucklingSpace: Float64Array[] | undefined;
   const modal = pb.modal && hasRho ? pb.modal : null;
   let modalRun: (() => Float64Array) | null = null;
   if (modal) {
@@ -2265,6 +2276,77 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     x = new Float64Array(nel * m);
     for (let e = 0; e < nel; e++) x.set(xs.subarray(off[e], off[e + 1]), e * m);
   }
+  // buckling (FR-STU-005): geometric stiffness of the static stress, then the lowest load factors
+  let buckles: { factor: number; x: Float64Array }[] | undefined, reversed: number | null | undefined;
+  if (pb.buckling) {
+    progress("modes", 0, 1);
+    const Gs: Float64Array[] = [];
+    const Gd = new Float64Array(9);
+    for (let e = 0; e < nel; e++) {
+      const E = grid.elems[e], ne = nbs[e], o = off[e], Gm = new Float64Array(ne * ne);
+      Gs.push(Gm);
+      if (rigidE(e)) continue;
+      setMat(e);
+      for (const ci of E.cells) {
+        const Q = kOf(ci);
+        for (let k = 0; k < Q.n; k++) {
+          const qo = 4 * k, w = Q.a[qo + 3];
+          bas.eval(Q.a[qo], Q.a[qo + 1], Q.a[qo + 2], E.c, E.s);
+          Gd.fill(0);
+          for (let a = 0; a < ne; a++) for (let c = 0; c < 3; c++) {
+            const v = xs[o + 3 * a + c];
+            Gd[3 * c] += v * bas.g[3 * a]; Gd[3 * c + 1] += v * bas.g[3 * a + 1]; Gd[3 * c + 2] += v * bas.g[3 * a + 2];
+          }
+          const tr = Gd[0] + Gd[4] + Gd[8], fac = facOf(Q.a[qo], Q.a[qo + 1], Q.a[qo + 2]) * w;
+          const sxx = fac * (lam * tr + 2 * mu * Gd[0]), syy = fac * (lam * tr + 2 * mu * Gd[4]), szz = fac * (lam * tr + 2 * mu * Gd[8]);
+          const sxy = fac * mu * (Gd[1] + Gd[3]), syz = fac * mu * (Gd[5] + Gd[7]), szx = fac * mu * (Gd[6] + Gd[2]);
+          for (let a = 0; a < ne; a++) {
+            const gx = bas.g[3 * a], gy = bas.g[3 * a + 1], gz = bas.g[3 * a + 2];
+            const tx = sxx * gx + sxy * gy + szx * gz, ty = sxy * gx + syy * gy + syz * gz, tz = szx * gx + syz * gy + szz * gz;
+            for (let b = a; b < ne; b++) Gm[a * ne + b] += tx * bas.g[3 * b] + ty * bas.g[3 * b + 1] + tz * bas.g[3 * b + 2];
+          }
+        }
+      }
+      for (let a = 0; a < ne; a++) for (let b = a + 1; b < ne; b++) Gm[b * ne + a] = Gm[a * ne + b];
+    }
+    // B = −K_G: a compressed body has B positive along its buckling shapes
+    const mulB = (v: Float64Array, y: Float64Array) => {
+      for (let e = 0; e < nel; e++) {
+        const G = Gs[e], ne = nbs[e], o = off[e];
+        for (let a = 0; a < ne; a++) {
+          let sx = 0, sy = 0, sz = 0;
+          for (let b = 0; b < ne; b++) { const g = G[a * ne + b]; sx += g * v[o + 3 * b]; sy += g * v[o + 3 * b + 1]; sz += g * v[o + 3 * b + 2]; }
+          y[o + 3 * a] = -sx; y[o + 3 * a + 1] = -sy; y[o + 3 * a + 2] = -sz;
+        }
+      }
+    };
+    const n = A.size, bk = pb.buckling;
+    let solveB: (b: Float64Array) => Float64Array, solveAllB: ((bs: Float64Array[]) => Float64Array[]) | undefined, exact = true;
+    if (useCg) {
+      const S = pcgSolver(A, { coarse: 3 * basisSize(1), tol: 1e-8 });
+      solveB = b => { const r = S.solve(b); iterations += r.iterations; return r.x; };
+      exact = false;
+    } else {
+      const F = factorOf(A, fitsS?.plan);
+      solveB = b => F.solve(b); solveAllB = bs => F.solveAll(bs);
+    }
+    const start = (bk.start ?? []).map(v => {
+      if (v.length === n || deg || v.length % nel) return v;
+      const pm = v.length / nel, w = new Float64Array(n);
+      for (let e = 0; e < nel; e++) w.set(v.subarray(e * pm, e * pm + Math.min(pm, m)), e * m);
+      return w;
+    });
+    const r = bucklingModes(n, solveB, (v, y) => { A.mul(v, y); }, mulB, { count: bk.count, start, tol: bk.tol ?? (exact ? 1e-8 : 1e-6), exact, solveAll: solveAllB });
+    const pad = (v: Float64Array) => {
+      if (!deg) return v;
+      const w = new Float64Array(nel * m);
+      for (let e = 0; e < nel; e++) w.set(v.subarray(off[e], off[e + 1]), e * m);
+      return w;
+    };
+    buckles = r.values.map((factor, k) => ({ factor, x: pad(r.vectors[k]) }));
+    reversed = r.reversed;
+    bucklingSpace = r.space;
+  }
 
   // reactions: the Nitsche flux P (σ(u) n − 2γ u) over each support
   const sn = [0, 0, 0], uu = [0, 0, 0];
@@ -2472,8 +2554,9 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     ...(bolts ? { bolts } : {}),
     ...(welds ? { welds } : {}),
     ...(connectors ? { connectors } : {}),
-    modes, space, mass: modal ? mass : undefined,
-    use(k) { const v = modes?.[k]; if (v) x = v.x; },
+    modes, space: space ?? bucklingSpace, mass: modal ? mass : undefined,
+    ...(buckles ? { buckles, reversed } : {}),
+    use(k) { const v = modes?.[k] ?? buckles?.[k]; if (v) x = v.x; },
     sample(pos, nrm, hits) {
       const n = pos.length / 3, u = new Float32Array(3 * n), vm = new Float32Array(n), err = new Float32Array(n);
       const hit = hits ? new Uint8Array(n) : undefined, dom = doms ? new Uint16Array(n) : undefined;

@@ -57,6 +57,20 @@ ${tryIt("sim:newmodal", "Start a modal study")}
 <li><b>Add the effective masses up</b> shows how much of the mass the modes so far carry along each axis. <b>Speed</b> in the legend slows the swing down or speeds it up.</li>
 </ul>
 ${fig("sim-modal", "The first bending mode of a bar held at one end")}
+<h3>Buckling</h3>
+${tryIt("sim:newbuckling", "Start a buckling study")}
+<ul class="hp-pts">
+<li><b>Buckling study</b> finds by how much the loads can grow before a slender part gives way sideways: a column under a push, a thin wall, a long strut.<ul class="hp-sub">
+<li>Set supports and loads as in a static study, type how many <b>Shapes</b> to find, then Solve.</li>
+<li>The <b>load factor</b> multiplies all the loads together. Above 1 the model holds them; under 1 it buckles before they are reached.</li>
+<li>Click a row to see its shape on the model. A buckling shape has no scale: only its form is meaningful.</li>
+<li>Loads that only pull give no shapes; the Study tab then says what the factor would be with the loads turned round.</li>
+</ul></li>
+<li><b>Limits</b>: this is linear buckling of the perfect shape. A real part, never quite straight or evenly loaded, gives way earlier, so keep a margin, and check the stress with a static study too.<ul class="hp-sub">
+<li>It takes no temperature load, load cases, inertia relief, local accuracy or 3D-print settings.</li>
+<li>Contact pairs of an assembly are taken as sliding.</li>
+</ul></li>
+</ul>
 <h3>More loads and supports</h3>
 <ul class="hp-pts">
 <li><b>Elastic support</b> rests faces on springs: a stiffness per area along the normal and in the face.</li>
@@ -166,6 +180,20 @@ ${tryIt("sim:newmodal", "Начать модальный расчёт")}
 <li><b>Суммировать эффективные массы</b> показывает, какую долю массы по каждой оси набрали формы. <b>Скорость</b> в легенде замедляет или ускоряет колебание.</li>
 </ul>
 ${fig("sim-modal", "Первая изгибная форма балки, закреплённой с одного конца")}
+<h3>Устойчивость</h3>
+${tryIt("sim:newbuckling", "Начать расчёт устойчивости")}
+<ul class="hp-pts">
+<li><b>Расчёт устойчивости</b> находит, во сколько раз могут вырасти нагрузки, прежде чем тонкая деталь выпучится: сжатая стойка, тонкая стенка, длинный подкос.<ul class="hp-sub">
+<li>Задайте закрепления и нагрузки как в статическом исследовании, укажите число <b>форм</b> и нажмите «Рассчитать».</li>
+<li><b>Коэффициент нагрузки</b> умножает все нагрузки сразу. Больше 1: модель их держит; меньше 1: она теряет устойчивость раньше.</li>
+<li>Щёлкните строку, чтобы увидеть форму на модели. У формы потери устойчивости нет масштаба: смысл имеет только её вид.</li>
+<li>Нагрузки, которые только растягивают, форм не дают; тогда показан коэффициент для нагрузок обратного направления.</li>
+</ul></li>
+<li><b>Ограничения</b>: это линейный расчёт идеальной формы. Реальная деталь, не совсем прямая и нагруженная неравномерно, сдаёт раньше: оставляйте запас и проверяйте напряжения статическим исследованием.<ul class="hp-sub">
+<li>Не учитываются температурная нагрузка, случаи нагружения, инерционная разгрузка, местная точность и параметры 3D-печати.</li>
+<li>Контактные пары сборки считаются скользящими.</li>
+</ul></li>
+</ul>
 <h3>Другие нагрузки и закрепления</h3>
 <ul class="hp-pts">
 <li><b>Упругое закрепление</b> опирает грани на пружины: жёсткость на единицу площади по нормали и в плоскости грани.</li>
