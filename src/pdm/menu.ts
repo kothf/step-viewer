@@ -17,7 +17,10 @@ export interface VaultMenuHost {
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-interface Item { id: string; label: string; on?: boolean; title?: string; name?: boolean; note?: string }
+export interface VaultItem { id: string; label: string; on?: boolean; title?: string; name?: boolean; note?: string }
+type Item = VaultItem;
+/** A menu row: an item, a separator, or a heading (its `name` part is a vault name). */
+export type VaultEntry = VaultItem | "-" | { head: string; name?: string };
 
 export class VaultMenu {
   readonly el: HTMLElement;
@@ -53,12 +56,27 @@ export class VaultMenu {
     void this.show(btn);
   }
 
-  private async items(): Promise<(Item | "-" | { head: string; name?: string })[]> {
+  private lists: { at: number; folders: Awaited<ReturnType<typeof vaultFolders>>; names: string[] } | null = null;
+
+  /** The remembered folders and the app's own vaults; `fresh` false takes a list read in the last few seconds
+   * (the desktop app's menu bar asks often). */
+  private async known(fresh: boolean) {
+    if (fresh || !this.lists || Date.now() - this.lists.at > 4000) {
+      const p = this.host.panel;
+      this.lists = { at: Date.now(), folders: p.foldersOk ? await vaultFolders() : [], names: await p.browserVaults() };
+    }
+    return this.lists;
+  }
+
+  /** Forgets the lists, so the next `entries` reads them again (a vault was opened, made or closed). */
+  stale() { this.lists = null; }
+
+  /** The menu's rows for the vault state now (also the desktop app's Vault menu). */
+  async entries(fresh = true): Promise<VaultEntry[]> {
     const p = this.host.panel, v = p.vault;
+    const { folders, names } = await this.known(fresh);
     if (!v) {
       const fsa = p.foldersOk, why = fsa ? undefined : t("A vault in a folder needs Chrome or Edge on a computer. In this browser, use a browser vault and Export ZIP for backups.");
-      const folders = fsa ? await vaultFolders() : [];
-      const names = await p.browserVaults();
       return [
         { head: t("On this computer") },
         { id: "new-dir", label: t("New vault in a folder…"), on: fsa, title: why ?? t("Pick a folder: the vault's files and all their versions are kept there") },
@@ -77,8 +95,8 @@ export class VaultMenu {
     const doc = p.docName, st = p.openFileState;
     // Switch to another vault (one vault per project folder) without closing this one first.
     const others: Item[] = [
-      ...(p.foldersOk ? await vaultFolders() : []).filter(f => !(p.where === "folder" && f.name === v.root.name)).map((f): Item => ({ id: `folder:${f.key}`, label: f.name, name: true, title: t("Open the vault in this folder") })),
-      ...(await p.browserVaults()).filter(n => !(p.where === "browser" && n === v.root.name)).map((n): Item => ({ id: `ws:${n}`, label: n, name: true, note: tApp("in this browser", "in the app"), title: tApp("A vault in this browser", "A vault in the app") })),
+      ...folders.filter(f => !(p.where === "folder" && f.name === v.root.name)).map((f): Item => ({ id: `folder:${f.key}`, label: f.name, name: true, title: t("Open the vault in this folder") })),
+      ...names.filter(n => !(p.where === "browser" && n === v.root.name)).map((n): Item => ({ id: `ws:${n}`, label: n, name: true, note: tApp("in this browser", "in the app"), title: tApp("A vault in this browser", "A vault in the app") })),
     ];
     return [
       { head: t("Vault"), name: v.info.name },
@@ -105,7 +123,7 @@ export class VaultMenu {
 
   private async show(btn: HTMLElement) {
     this.opener = btn;
-    const items = await this.items();
+    const items = await this.entries();
     this.el.innerHTML = items.map(it => {
       if (it === "-") return "<hr />";
       if ("head" in it) return `<div class="vm-h">${esc(it.head)}${it.name ? `: <b translate="no">${esc(it.name)}</b>` : ""}</div>`;
@@ -145,6 +163,7 @@ export class VaultMenu {
 
   async run(id: string) {
     const p = this.host.panel, open = p.openId;
+    this.stale();
     if (id.startsWith("folder:")) { await p.openFolder(id.slice(7)); if (p.vault) this.host.showPanel(); return; }
     if (id.startsWith("ws:")) { await p.openInBrowser(id.slice(3)); if (p.vault) this.host.showPanel(); return; }
     switch (id) {

@@ -967,6 +967,10 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .file-btn { display: inline-flex; align-items: center; gap: 6px; }
 /* the desktop app has a real File menu in its menu bar: no second one in the page (header and drawing bar) */
 html.desktop #file-btn, html.desktop .drw-file { display: none; }
+/* …nor the page's copies of its other menus: New (File), Vault (its own menu), Settings (Edit), theme and language
+   (View), Help, and the name and version (the window title, Help ▸ About). An open vault keeps its button, which shows that one is open */
+html.desktop :is(#new-part, #new-more, #vault-btn:not(.on), #settings-btn, #theme, #lang-btn, #help-btn, .topbar > .brand),
+html.desktop .drw-right [data-a="help"] { display: none; }
 #pack-dlg .pack-list { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 8px 0; max-height: 40vh; overflow-y: auto; }
 #pack-dlg .pm-field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
 #pack-dlg .pack-opts { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 8px 0; }

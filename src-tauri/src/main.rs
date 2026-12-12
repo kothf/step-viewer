@@ -168,6 +168,12 @@ fn menu_state(items: State<MenuItems>, on: HashMap<String, bool>) {
     }
 }
 
+/// The window's title (the page's: document name · MöbiusCAD).
+#[tauri::command]
+fn set_title(window: WebviewWindow, title: String) -> Result<(), String> {
+    window.set_title(&title).map_err(err)
+}
+
 /// The page has closed its documents (or there were none): close the window.
 #[tauri::command]
 fn quit(window: WebviewWindow, may: State<MayClose>) {
@@ -464,7 +470,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             launch_files, pick_open, pick_save, pick_folder, read_file, write_file, list_dir, make_dir, remove, stat,
-            set_menu, menu_state, quit, open_url, app_dir, self_test, self_test_done
+            set_menu, menu_state, quit, open_url, app_dir, self_test, self_test_done, set_title
         ])
         .build(tauri::generate_context!())
         .expect("error while starting MöbiusCAD");
