@@ -2233,3 +2233,10 @@ dl.pm-kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 .rte-clips li > span:first-child::before { content: counter(clip) ". "; color: var(--muted); }
 .rte-clips li.bad > span:first-child { color: var(--danger, #e03131); }
 .rte-clips .row { margin: 0; flex: none; gap: 4px; }
+/* Assistant button (src/ai): the dot says whether it is set up (amber), ready (green) or working (blue). */
+.ai-btn { position: relative; }
+.ai-btn .ai-dot { position: absolute; right: 3px; top: 3px; width: 7px; height: 7px; border-radius: 50%; background: #e8a33d; box-shadow: 0 0 0 1.5px var(--panel); }
+.ai-btn[data-state="ready"] .ai-dot { background: #2f9e44; }
+.ai-btn[data-state="busy"] .ai-dot { background: #1c7ed6; animation: ai-pulse 1s ease-in-out infinite; }
+@keyframes ai-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .ai-btn[data-state="busy"] .ai-dot { animation: none; } }

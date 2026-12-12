@@ -13,6 +13,8 @@ import { installHoverCursors, setHoverKind, hoverKindOfSnap } from "./hoverCurso
 import type { NamedView } from "./model/types";
 import { bindCommandTips } from "./tooltip";
 import * as THREE from "three";
+import { notReady as aiNotReady } from "./ai/config";
+import { evalVars } from "./model/params";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -4405,6 +4407,98 @@ const macroHost: import("./script/ui").MacroHost = {
   kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
   selection: () => modeller.macroSelection(),
 };
+// ---------- assistant (docs/FRS-ai.md AI1) ----------
+// The Assistant page loads on first open (NFR-AI-004); the header button's dot says set up / ready / working.
+const aiBtn = $("#ai-btn");
+let aiPanel: import("./ai/panel").AiPanel | null = null, aiBusy = false, aiGhost: THREE.Group | null = null;
+const syncAiBtn = () => {
+  const why = aiNotReady();
+  aiBtn.dataset.state = aiBusy ? "busy" : why ? "setup" : "ready";
+  const tip = aiBusy ? t("Assistant: working…") : why ? t("Assistant: {why}", { why: t(why) }) : t("Assistant (Ctrl+I)");
+  aiBtn.title = tip; aiBtn.setAttribute("aria-label", tip);
+};
+syncAiBtn();
+window.addEventListener("mc-ai-config", syncAiBtn);
+window.addEventListener("storage", e => { if (e.key?.startsWith("mc:ai")) syncAiBtn(); });
+onLangChange(() => { syncAiBtn(); aiPanel?.render(); });
+const dropAiGhost = () => {
+  if (!aiGhost) return;
+  aiGhost.traverse(o => { const m = o as THREE.Mesh; m.geometry?.dispose(); (m.material as THREE.Material | undefined)?.dispose?.(); });
+  aiGhost.removeFromParent(); aiGhost = null; viewer.invalidate();
+};
+const aiHost: import("./ai/panel").AiHost = {
+  doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
+  blocked: () => (drawing.open ? "Close the drawing first: the assistant changes parts" : asm.active ? "The assistant works on parts: open a part or start a new one" : modeller.active ? modeller.macroBlocked() ?? "" : ""),
+  version: __APP_VERSION__,
+  kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
+  apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
+  mark: () => modeller.store?.mark() ?? null,
+  collapse: (m, label) => modeller.store?.collapse(m, label),
+  discardSince: m => modeller.store?.discardSince(m),
+  setVar(name, expr) {
+    const st = modeller.store;
+    if (!st || !modeller.active) return t("The part is closed");
+    if (!expr) return t("Type a value");
+    const probe = JSON.parse(JSON.stringify(st.doc)) as import("./model/types").PartDoc;
+    const v = probe.vars?.find(x => x.name === name);
+    if (!v) return t("{name} is no longer in the part", { name });
+    v.expr = expr;
+    const err = evalVars(probe).errors[name];
+    if (err) return t(err.key, err.params);
+    const busyWhy = modeller.macroBlocked();
+    if (busyWhy) return t(busyWhy);
+    st.change(t("Change {name}", { name }), d => { const x = d.vars?.find(y => y.name === name); if (x) x.expr = expr; });
+    return "";
+  },
+  async closeNew() {
+    const st = modeller.store, a = docs?.active;
+    if (!st || !a) return;
+    st.markSaved();
+    await docs!.close(a.id);
+    journalDrop(st.doc.id);
+  },
+  ghost(on) {
+    dropAiGhost();
+    if (!on || !viewer.parts.length) return;
+    const g = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ color: 0xe8a33d, transparent: true, opacity: 0.35, depthWrite: false });
+    g.userData.aiGhost = true;
+    for (const p of viewer.parts) {
+      if (!p.group.visible) continue;
+      p.mesh.updateWorldMatrix(true, false);
+      const m = new THREE.Mesh(p.mesh.geometry.clone(), mat);
+      m.applyMatrix4(p.mesh.matrixWorld);
+      m.renderOrder = 3;
+      g.add(m);
+    }
+    viewer.scene.add(g); aiGhost = g; viewer.invalidate();
+  },
+  ghostOpacity(v) {
+    aiGhost?.traverse(o => { const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined; if (m) { m.opacity = v; m.visible = v > 0; } });
+    viewer.invalidate();
+  },
+  settings: () => openSettings("assistant"),
+  busy(on) { aiBusy = on; syncAiBtn(); },
+};
+async function showAssistant(focus = true) {
+  panels.show("right");
+  showPage("ai");
+  if (!aiPanel) {
+    const m = await import("./ai/panel");
+    aiPanel ??= new m.AiPanel($("#rp-ai"), aiHost);
+  }
+  if (focus) aiPanel.focus();
+}
+$("#rt-ai").addEventListener("click", () => void showAssistant(false));
+aiBtn.addEventListener("click", () => void showAssistant());
+window.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "i" && !document.querySelector("dialog[open]")) { e.preventDefault(); void showAssistant(); return; }
+  // While a result waits for review, Enter keeps it and Esc discards it from the view too (FR-AI-UX-003).
+  if (!aiPanel?.reviewing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
+  const el = e.target as HTMLElement;
+  if (el.closest("#rp-ai") || el.matches("input, textarea, select, [contenteditable=true], button, a")) return;
+  if (aiPanel.reviewKey(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+
 bindPluginBar({
   blocked: () => macroHost.blocked(),
   run: (plugin, cmd) => void import("./script/pluginUi").then(m => m.runPluginCommand(macroHost, plugin, cmd)),

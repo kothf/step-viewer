@@ -235,5 +235,5 @@ not resolved there (the back cube read 0.062 N against 0.043 to 0.047 N at level
 of side-slip read 0.019 against 0.038 at level 2 and 0.059 at level 3. The tunnel tests now run at the app's default
 level 2; level 1 stays a quick first look.
 | 2026-12-12 | 1.936.0 | New row S-buckling passes (4.32 against Euler 4.32); every picture looked at. Fixed on the way: the legend said Mode shape, a label wrapped over three lines, the 3D printed section showed in a buckling study, an empty legend showed for loads that only pull |
-| 2026-12-12 | 1.940.0 | New row S-fatigue passes (life 216,636 against 216,882 by hand, 10,383 against 10,386, 27,948 against 27,962); every picture looked at. Fixed on the way: two choice lists were cut off in the narrow tab, the legend explained the fatigue safety factor with the yield text, a refused number was only a toast |
+| 2026-12-12 | 1.941.0 | New row S-fatigue passes (life 216,636 against 216,882 by hand, 10,383 against 10,386, 27,948 against 27,962); every picture looked at. Fixed on the way: two choice lists were cut off in the narrow tab, the legend explained the fatigue safety factor with the yield text, a refused number was only a toast |
 
