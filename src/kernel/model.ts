@@ -29,6 +29,7 @@ import { fillPlaces } from "../model/fill";
 import { arc3, chain3d, fillets3d, segPoints, solve3d } from "../sketch/sketch3d";
 import { applyExt, piercePoint, projectEdge, uvOf, type ModelEdge } from "../sketch/external";
 import { circleEdge, lineEdge } from "../sketch/silhouette";
+import { sketchEntEdge } from "../sketch/convert";
 import { solve } from "../sketch/solver";
 import { evalSheet } from "../sheetmetal/kernel";
 import { SheetError, type SheetState } from "../sheetmetal/sheet";
@@ -452,7 +453,7 @@ export class Modeller {
    * On edge relations (FR-SK-064): moves each converted curve onto its model edge as the body is now,
    * marks the ones whose edge is gone as dangling, and re-solves. Null when nothing changed.
    */
-  followEdges(sk: SketchFeature, body: Named | null, frame: Frame): SketchFeature | null {
+  followEdges(sk: SketchFeature, body: Named | null, frame: Frame, doc?: PartDoc, frames: Record<string, Frame> = {}): SketchFeature | null {
     if (!sk.rels.some(r => r.ext)) return null;
     const out: SketchFeature = structuredClone(sk);
     let lost = 0;
@@ -462,7 +463,14 @@ export class Modeller {
       let ok = false;
       try {
         // An edge of another component (edit in context, FR-ASM-030): its last seen place, kept by the assembly.
-        if (r.ext.ctx) { const g = ent && r.t !== "pierce" ? projectEdge(r.ext.ctx.geo, frame) : null; ok = !!g && applyExt(out, ent!, g); }
+        // A curve of an earlier sketch (Convert Entities): that sketch as it is now, in its own frame.
+        if (r.ext.sk) {
+          const src = doc?.features.find(x => x.id === r.ext!.sk!.sketch), fr = frames[r.ext.sk.sketch];
+          const ed = src?.type === "sketch" && fr && !src.suppressed ? sketchEntEdge(src, r.ext.sk.ent, fr) : null;
+          const g = ed && ent && r.t !== "pierce" ? projectEdge(ed, frame) : null;
+          ok = !!g && applyExt(out, ent!, g);
+        }
+        else if (r.ext.ctx) { const g = ent && r.t !== "pierce" ? projectEdge(r.ext.ctx.geo, frame) : null; ok = !!g && applyExt(out, ent!, g); }
         else if (r.ext.sil) { const g = body && ent && r.t !== "pierce" ? this.silhouette(body, r.ext, frame) : null; ok = !!g && applyExt(out, ent!, g); }
         else if (r.t === "pierce") ok = !!body && ent?.t === "point" && this.pierce(body, r.ext, frame, ent);
         else {
@@ -7785,7 +7793,7 @@ export class Modeller {
           if (f.type === "sketch") {
             frame = this.frameOf(f, body, frames);
             frames[f.id] = frame;
-            moved = this.followEdges(f, body, frame) ?? undefined;
+            moved = this.followEdges(f, body, frame, doc, frames) ?? undefined;
             if (moved) { doc.features[i] = moved; sketches[f.id] = moved; }
           } else if (f.type === "plane") { frame = this.refPlane(f, body, frames); frames[f.id] = frame; }
           else if (f.type === "axis") { frame = this.refAxis(f, body, frames); frames[f.id] = frame; }

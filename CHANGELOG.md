@@ -5,12 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.937.0] - 2026-12-12
+## [1.938.0] - 2026-12-12
 
 ### Added
 
 - Macros read and write a part's data: `part.props` (title, part number, description, revision, author), `part.custom` (your own properties), `part.material` (a library or your own material by name, or another designation such as "AISI 1045"; a wrong name lists near ones), configurations (`configs`, `config`, `addConfig`, `activate`, `removeConfig`, `configTable`, `setConfigTable`), `part.rename` and `part.move` (refused when a feature would come before one it uses).
 - `build()` also gives the moments of inertia at the centre of mass and the principal moments and axes, in kg·mm², when the part has a material.
+
+## [1.937.0] - 2026-12-12
+
+### Added
+
+- Sketch ▸ Convert entities takes faces: click a face and all its edges are copied into the sketch, holes and other inner loops too (untick Inner loops for the outline only). Pointing at a face lights it up before the click, as edges do.
+- Convert entities opens a panel listing what you picked, each with × to drop it, and shows the copies in green before you press ✓ or Enter; ✕ or Esc copies nothing. All picks go in as one undo step.
+- Convert entities options, as in other CAD apps: Select chain (an edge click takes the whole chain of edges joined end to end), Inner loops, and For construction.
+- Convert entities takes curves of earlier sketches, and the copies follow when that sketch changes. In an assembly's in-context edit it takes faces and curved edges of other components, such as the outline of an imported STEP part.
 
 ## [1.936.0] - 2026-12-12
 
@@ -6632,7 +6641,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.937.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.938.0...HEAD
+[1.938.0]: https://github.com/kothf/step-viewer/compare/v1.937.0...v1.938.0
 [1.937.0]: https://github.com/kothf/step-viewer/compare/v1.936.0...v1.937.0
 [1.936.0]: https://github.com/kothf/step-viewer/compare/v1.935.0...v1.936.0
 [1.935.0]: https://github.com/kothf/step-viewer/compare/v1.934.0...v1.935.0

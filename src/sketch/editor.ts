@@ -13,6 +13,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { Viewer } from "../viewer/Viewer";
 import type { ArcCond, EdgeRef, Frame, RelKind, SkDim, SkEnt, SketchFeature, SketchPicture, SkRel, TextFont, TextOutline, V2 } from "../model/types";
 import { applyExt, piercePoint, projectEdge, uvOf, type ExtGeo, type ModelEdge } from "./external";
+import { extPoly, pickedEdges, type ConvItem } from "./convert";
 import { renameIn } from "../model/params";
 export { refPts } from "./define";
 /** The sketch entities Ctrl+C copied (kept across sketches and parts, as a clipboard). */
@@ -91,6 +92,11 @@ export interface SketchHost {
   modelFace?(e: PointerEvent): { tri: ArrayLike<number>; type: string; axis?: [number, number, number]; center?: [number, number, number]; radius?: number } | null;
   /** A persistent reference to a shown model edge, so a converted curve follows it (FR-SK-064). */
   edgeRef?(ed: ModelEdge): EdgeRef | null;
+  /**
+   * Convert Entities: what a click here would pick: one model edge, the face under the pointer (all its loops), the
+   * chain of edges round a face (`chain`), or a curve of another shown sketch. Null when nothing is there.
+   */
+  convertPick?(e: PointerEvent, chain: boolean): ConvItem | null;
   /** Model edges at the pointer (the one under it, then those meeting at the snapped vertex or centre), for snapping while drawing. */
   modelEdge?(e: PointerEvent): ModelEdge[];
   /** Dimension names typed by the user: rewrite "old@Sketch" in the other features' expressions (FR-SK-065). */
@@ -289,6 +295,13 @@ export class SketchEditor {
   }
 
   setTool(tool: SkTool) {
+    // Leaving Convert Entities with picks waiting applies them, as a feature panel is applied when another command starts.
+    if (this.converting && tool !== "convert") {
+      const c = this.converting;
+      this.converting = null;
+      if (c.items.length) this.applyConvert(c.items);
+    }
+    if (tool === "convert" && !this.converting && this.host.convertPick) this.converting = { items: [], hover: null };
     this.closeInput(false);
     this.reattaching = null;
     this.piercing = null;
@@ -305,6 +318,7 @@ export class SketchEditor {
     if (tool !== "select" && tool !== "dim") this.selection.clear();
     this.render();
     this.statusHint();
+    this.onConvert?.();
   }
 
   /** Something is in progress (drag, drawing, value box): the stored sketch must not replace it now. */
@@ -525,6 +539,10 @@ export class SketchEditor {
     this.hover = this.tool === "select" || this.tool === "dim" || this.tool === "hord" || this.tool === "vord" || pick ? this.hits(p, { points: !pick })[0] ?? null
       : this.tool === "fillet" || this.tool === "chamfer" ? this.hits(p, { curves: false }).find(h => h.kind === "point") ?? null
       : this.snapHover(snap);
+    if (this.converting) {
+      const h = this.reattaching || this.piercing ? null : this.host.convertPick?.(e, this.convertChain) ?? null;
+      if ((h?.key ?? "") !== (this.converting.hover?.key ?? "")) this.converting.hover = h;
+    }
     this.offsetPreview = this.tool === "offset" ? this.offsetAt(p, false) : this.tool === "jog" ? [this.jogShape(p)?.poly ?? []].filter(x => x.length) : [];
     this.draft.cursor = snap.p;
     if (this.tool === "arc" && this.draft.pts.length === 2) this.trackArc(snap.p);
@@ -3831,6 +3849,17 @@ export class SketchEditor {
   private convertAt(e: PointerEvent) {
     if (this.reattaching) { this.reattachAt(e); return; }
     if (this.piercing) { this.pierceAt(e); return; }
+    if (this.converting && this.host.convertPick) {
+      const it = this.host.convertPick(e, this.convertChain);
+      if (!it) { this.host.toast(t("Click a model edge, a face or a curve of another sketch.")); return; }
+      const items = this.converting.items, i = items.findIndex(x => x.key === it.key);
+      if (i >= 0) items.splice(i, 1);
+      else items.push(it);
+      this.render();
+      this.statusHint();
+      this.onConvert?.();
+      return;
+    }
     const edges = this.host.modelEdges?.(e);
     if (!edges?.length) { this.host.toast(t("Click a model edge or face to convert.")); return; }
     const made: { id: string; ext: EdgeRef | null }[] = [];
@@ -3846,6 +3875,85 @@ export class SketchEditor {
     if (skipped) this.host.toast(t("{n} edges were not converted (seen end-on from the sketch).", { n: skipped }), "warn");
     this.commit("Convert entities");
     this.render();
+  }
+
+  /** Convert Entities picks waiting for ✓: they show green in the sketch; the one under the pointer shows turquoise. */
+  converting: { items: ConvItem[]; hover: ConvItem | null } | null = null;
+  /** A picked face converts its inner loops (holes) too, as other CAD apps' Inner loops option. */
+  convertInner = (() => { try { return localStorage.getItem("mc:convInner") !== "0"; } catch { return true; } })();
+  /** A click on an edge picks the whole loop round the face it bounds (Select chain). */
+  convertChain = false;
+  /** Called when the picks or the options change, so the panel follows. */
+  onConvert: (() => void) | null = null;
+  private convPolys = new Map<string, V2[][]>();
+
+  setConvertOption(k: "inner" | "chain", on: boolean) {
+    if (k === "inner") { this.convertInner = on; try { localStorage.setItem("mc:convInner", on ? "1" : "0"); } catch { /* private mode */ } }
+    else this.convertChain = on;
+    this.render();
+    this.onConvert?.();
+  }
+
+  /** Removes one pick (the panel's ×). */
+  dropConvert(key: string) {
+    if (!this.converting) return;
+    this.converting.items = this.converting.items.filter(x => x.key !== key);
+    this.render();
+    this.onConvert?.();
+  }
+
+  /** The sketch curves the picks would make now (inner loops counted as the option says), and how many are seen end-on. */
+  convertCount(): { curves: number; endOn: number } {
+    let curves = 0, endOn = 0;
+    for (const { ed } of pickedEdges(this.converting?.items ?? [], this.convertInner)) projectEdge(ed, this.frame) ? curves++ : endOn++;
+    return { curves, endOn };
+  }
+
+  /** ✓: the picks become sketch curves in one undo step; the tool goes back to Select. */
+  convertOk(): number {
+    const c = this.converting;
+    if (!c?.items.length) { this.host.toast(t("Pick an edge, a face or a curve first.")); return 0; }
+    this.converting = null;
+    const n = this.applyConvert(c.items);
+    this.setTool("select");
+    return n;
+  }
+
+  /** ✕: nothing is converted. */
+  convertCancel() {
+    if (this.converting) this.converting.items = [];
+    this.setTool("select");
+  }
+
+  private applyConvert(items: ConvItem[]): number {
+    const made: { id: string; ext: EdgeRef | null }[] = [];
+    let skipped = 0;
+    for (const { ed, ref } of pickedEdges(items, this.convertInner)) {
+      const g = projectEdge(ed, this.frame);
+      if (!g) { skipped++; continue; }
+      const ent = this.entFrom(g);
+      if (this.forCons && ent.t !== "point") (ent as { cons?: boolean }).cons = true;
+      made.push({ id: ent.id, ext: ref });
+    }
+    if (!made.length) { this.host.toast(t("Those edges are seen end-on from the sketch: there is nothing to convert."), "warn"); return 0; }
+    for (const m of made) this.sk.rels.push({ id: uid("r"), t: "fix", e: [m.id], ...(m.ext ? { ext: m.ext } : {}) });
+    if (skipped) this.host.toast(t("{n} edges were not converted (seen end-on from the sketch).", { n: skipped }), "warn");
+    this.commit("Convert entities");
+    this.render();
+    return made.length;
+  }
+
+  /** The projected outline of a pick, for the preview (kept per pick and inner-loop setting). */
+  private convPolysOf(it: ConvItem): V2[][] {
+    const k = `${it.key}|${this.convertInner ? 1 : 0}`;
+    let out = this.convPolys.get(k);
+    if (!out) {
+      out = [];
+      for (const { ed } of pickedEdges([it], this.convertInner)) { const g = projectEdge(ed, this.frame); if (g) out.push(extPoly(g)); }
+      if (this.convPolys.size > 200) this.convPolys.clear();
+      this.convPolys.set(k, out);
+    }
+    return out;
   }
 
   /**
@@ -4282,6 +4390,7 @@ export class SketchEditor {
       if (this.gripDrag) { this.endGrip(false); return true; }
       if (this.quickSnap) { this.setQuickSnap(null); return true; }
       if (this.pattern) { this.cancelPattern(); this.host.onSelection?.([...this.selection]); return true; }
+      if (this.converting && this.tool === "convert" && !this.reattaching && !this.piercing) { this.convertCancel(); return true; }
       // A spline with two or more points placed ends there and is kept, as the line tool keeps its chain.
       if ((this.tool === "spline" || this.tool === "sspline") && this.draft.pts.length >= 2) { this.drawClick(this.draft.pts.at(-1)!, { detail: 2 } as MouseEvent); return true; }
       if (this.draft.pts.length || this.dimDraft.picks.length) { this.setTool(this.tool); return true; }
@@ -4289,6 +4398,7 @@ export class SketchEditor {
       if (this.selection.size) { this.selection.clear(); this.render(); this.emitSel(); return true; }
       return false;
     }
+    if (k === "enter" && this.converting?.items.length && this.tool === "convert") { this.convertOk(); return true; }
     if (k === "delete" || k === "backspace") return this.deleteSelection();
     if (/^[0-9.]$/.test(e.key) && this.typedFields()) { this.openTyped(e.key); return true; }
     if (k === "a" && this.lineTool && this.draft.pts.length) return this.toggleTangentArc();
@@ -4325,7 +4435,7 @@ export class SketchEditor {
       segment: "Click a line, an arc or a circle to divide it into equal pieces",
       jog: "Click a line where the jog starts, then where it ends and how far it steps out",
       offset: "Move to the side to offset to, then click the curve or chain; set the distance in the panel",
-      convert: "Click model edges (or a face for all its edges) to copy them into the sketch",
+      convert: "Click faces, edges or curves of other sketches; ✓ or Enter copies them into the sketch",
       intersect: "Click model faces: the curves where the sketch plane cuts them are added",
       slot: "Click the two centres, then the width",
       rect3: "Click two corners for the first side, then the width",
@@ -4664,6 +4774,11 @@ export class SketchEditor {
       }
     }
     for (const pl of this.offsetPreview) poly(pl, C.pre);
+    if (this.converting) {
+      const cv = this.converting;
+      for (const it of cv.items) for (const pl of this.convPolysOf(it)) poly(pl, C.pre);
+      if (cv.hover && !cv.items.some(x => x.key === cv.hover!.key)) for (const pl of this.convPolysOf(cv.hover)) poly(pl, C.hover);
+    }
     if (this.pattern) for (const pl of this.patternPreview()) poly(pl, C.pre);
     if (this.box) {
       const { a: p0, b: p1 } = this.box;
