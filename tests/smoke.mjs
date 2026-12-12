@@ -17484,6 +17484,64 @@ try {
       && b2.mode === 2 && b2.plot.shown && b3.stale
       && !b4.error && Math.abs(b4.modes[0].factor / (want / 20) - 1) < 0.05 && warn.warn && /gives way at/.test(warn.text) && bLeft.length === 0,
       `sim 1.936: a buckling study of a pushed bar finds Euler's load factor twice (two sideways directions), draws the shape clicked, warns when the factor falls under 1; the tab is translated (${JSON.stringify({ start, set, loads, error: [b1.error, b4.error], bf, want, bTab, mode: b2.mode, stale: b3.stale, f4: b4.modes?.[0]?.factor, warn, left: bLeft.slice(0, 6) })})`);
+    // Fatigue: a static study of the same bar, pushed by 80 kN (200 MPa), turned round each cycle
+    await bp.evaluate(() => window.__sv.model.store.change("Material", d => { d.material = { ...d.material, su: 360 }; }));
+    await settle();
+    await bp.click('#sim-tools [data-s="new"]');
+    await settle();
+    const fat0 = await bp.evaluate(() => ({ box: !!document.querySelector('#sim-tree .sim-fat [data-k="fat"]'), fields: document.querySelectorAll("#sim-tree .sim-fat select").length }));
+    await bp.click('#sim-tools [data-s="force"]');
+    p = await at("f1:side:s1l3");
+    await bp.mouse.click(p.x, p.y);
+    await bp.fill('#sim-pm [data-n="value"]', "80 kN");
+    await bp.keyboard.press("Tab");
+    await bp.click("#sim-pm .pm-ok");
+    await settle();
+    // the fixed foot is on the far side now: set it in the document, as the block above sets the part
+    await bp.evaluate(() => window.__sv.model.store.change("Support", d => { const st = d.studies[d.studies.length - 1]; const src = d.studies[0].supports[0]; st.supports = [{ ...src }]; st.settings.passes = 2; }));
+    await settle();
+    await bp.click('#sim-tree .sim-fat [data-k="fat"]');
+    await settle();
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const ft1 = await sim();
+    const fTab = await bp.evaluate(() => { const q = k => document.querySelector(`#sim-tree [data-v="${k}"]`); return { verdict: q("fatverdict")?.textContent ?? "", bad: !!q("fatverdict")?.classList.contains("sim-warn") || !!q("fatverdict")?.closest(".sim-warn, .bad") || getComputedStyle(q("fatverdict") ?? document.body).color !== getComputedStyle(document.querySelector("#sim-tree")).color,
+      life: q("fatlife")?.textContent ?? "", sf: q("fatsf")?.textContent ?? "", source: q("fatsource")?.textContent ?? "", limits: !!q("fatlimits"), steel: q("fatsteel")?.textContent ?? "", wide: document.querySelector("#tab-sim").scrollWidth - document.querySelector("#tab-sim").clientWidth }; });
+    const fPass = JSON.stringify(ft1.passes);
+    await bp.fill('#sim-tree .sim-fat [data-k="fatkf"]', "0.5");
+    await bp.keyboard.press("Tab");
+    await bp.waitForTimeout(200);
+    const fBad = await bp.evaluate(() => ({ msg: document.querySelector('#sim-tree [data-v="fatkfbad"]')?.textContent ?? "", inv: document.querySelector('#sim-tree [data-k="fatkf"]')?.getAttribute("aria-invalid"), toast: document.querySelectorAll(".toast").length }));
+    await bp.fill('#sim-tree .sim-fat [data-k="fatkf"]', "1");
+    await bp.keyboard.press("Tab");
+    await bp.selectOption('#sim-tree .sim-fat [data-k="fatcurve"]', "ec3");
+    await settle();
+    const ft2 = await sim();
+    await bp.selectOption('#sim-legend [data-k="kind"]', "fsf");
+    await bp.waitForTimeout(300);
+    const ft3 = await sim();
+    const fNote = await bp.evaluate(() => document.querySelector("#sim-legend .ana-note")?.textContent ?? "");
+    await bp.click("#lang-btn");
+    await bp.waitForTimeout(300);
+    const fLeft = await bp.evaluate(() => {
+      const bad = [];
+      for (const root of [document.querySelector("#sim-tree .sim-fat"), document.querySelector("#sim-legend"), document.querySelector('#sim-tree [data-v="fatverdict"]')?.parentElement].filter(Boolean)) {
+        const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) if (!n.parentElement.closest('[translate="no"]') && /[A-Za-z]{3,}/.test(n.data.replace(/\b(GPa|MPa|mm|GIF|STL|CSV|EN|Shigley's Mechanical Engineering Design)\b/g, ""))) bad.push(n.data.trim());
+        for (const e of root.querySelectorAll("[title], [aria-label]")) for (const a of ["title", "aria-label"]) { const v = e.getAttribute(a); if (v && /[A-Za-z]{3,}/.test(v.replace(/\b(GIF|STL|CSV|EN)\b/g, "")) && !e.closest('[translate="no"]')) bad.push(v); }
+      }
+      return bad;
+    });
+    await bp.click("#lang-btn");
+    // hand values: Se = 180, 0.9 Sut = 324 at 1e3 cycles; N = (s / a)^(1 / b) at the peak the study shows
+    const fa = 324 ** 2 / 180, fb = -Math.log10(324 / 180) / 3, fpk = ft1.maxVm ?? 0;
+    const fLife = (fpk / fa) ** (1 / fb), fEc3 = 2e6 * (71 / (2 * fpk)) ** 3;
+    check(fat0.box && fat0.fields === 0 && !ft1.error && ft1.fatigue?.ready && fpk > 195 && fpk < 215 && Math.abs(ft1.fatigue.life / fLife - 1) < 0.01 && ft1.fatigue.limit === 180
+      && /Does not last/.test(fTab.verdict) && /Shigley/.test(fTab.source) && fTab.limits && /180 MPa/.test(fTab.steel) && fTab.wide <= 0
+      && /from 1 to 100/.test(fBad.msg) && fBad.inv === "true" && fBad.toast === 0
+      && JSON.stringify(ft2.passes) === fPass && !ft2.stale && Math.abs(ft2.fatigue.life / fEc3 - 1) < 0.01
+      && ft3.plot.kind === "fsf" && ft3.plot.shown && Math.abs(ft3.plot.range[0] / ft2.fatigue.factor - 1) < 0.02 && /cycles needed/.test(fNote) && fLeft.length === 0,
+      `sim 1.941: a fatigue check of a bar pushed and pulled at 200 MPa reads the steel estimate's life and the detail category's by hand values without solving again, refuses a stress factor under 1 in place, draws the fatigue safety factor; all translated (${JSON.stringify({ fat0, error: ft1.error, fpk, fat: ft1.fatigue, fLife, fEc3, life2: ft2.fatigue?.life, fTab, fBad, plot: ft3.plot, fNote, left: fLeft.slice(0, 6) })})`);
     await ctx.close();
   }
 

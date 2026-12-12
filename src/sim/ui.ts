@@ -50,6 +50,7 @@ import { pathChart, pathChartSvg, pathCsv, pathLength, pathPoints, pathRows, typ
 import { chartSvg, reportHtml, reportPdf, type ReportBlock, type SimReport } from "./report";
 import { memoryBudget } from "./static";
 import { LAYER, infillCover, layerOf, infillSpacing, printAxes, wallDistance } from "./infillPattern";
+import { EC3_CATEGORIES, cleanFatigue, fatigueFactor, fatigueLife, lifeFigure, parseTable, snCurve, stressRatio, tableText, type FatigueSetup, type SnCurve } from "./fatigue";
 import { PATTERNS, PRINT_DEFAULTS, bedFace, bondStrength, cleanPrint, coreDensity, coreStiffness, coreStrength, printCheck, printField, wallThickness, type PrintCheck, type PrintField, type PrintSettings } from "./print";
 import { BOARD_MATERIAL, DEFAULT_STACK, boardComponent, boardConductivity, boardK, partTemps, plateAxis, type BoardStack, type PartTemp } from "../thermal/study";
 import { boardMap, gerberName, mapPicture, stackK, type CopperMap } from "../thermal/copper";
@@ -136,7 +137,7 @@ interface CaseResult { id: string; name: string; passes: PassResult[]; job: numb
 type BoltKept = { id: string; name: string; members: string[]; d: number; pitch: number; tapped: boolean };
 /** A bolt found among the fasteners, with the patches it joins. */
 interface BoltUse extends BoltKept { a: Float64Array; b: Float64Array; E: number; /** Components of the patch under the head and of the nut or thread. */ ca: string; cb: string }
-interface Results { /** When it was solved (ISO time), for results that came back. */ at?: string; /** Read from the results kept with the model file. */ fromFile?: boolean; /** Kept with the model but solved for another model or study state. */ old?: boolean; /** Board studies: package parts whose heatsink share went into a heatsink body, by part id. */ heatsinks?: Record<string, { comp: string; w: number }>; /** Transient thermal studies: the last pass as solved (every output time); the last entry of `passes` is the time shown. */ tr?: PassResult; /** The welds, in the order of `PassResult.welds`. */ welds?: { id: string; name: string }[]; /** The connectors, in the order of `PassResult.connectors`. */ conns?: { id: string; name: string; spring: boolean }[]; /** The bolts, in the order of `PassResult.bolts`. */ bolts?: BoltKept[]; /** An assembly: its solids, by the solver's domain. */ comps?: { key: string; name: string; body?: string[] }[]; /** Components the solve left out (ids). */ off?: string[]; study: string; key: string; passes: PassResult[]; ids: string[]; /** Thermal: radiation between face sets, in the order of `thermal.exchanges`. */ xids?: string[]; ms: number; mesh: PlotMesh; cached?: boolean; parts?: number; cases?: CaseResult[]; job?: number; env?: PassResult[]; /** Bodies with their own materials: each body's material name and yield strength (MPa, 0 = none), by `PassResult.dom`. */ bodyMats?: { name: string; sy: number; rigid?: boolean; /** Thermal studies: conductivity, W/(m·K); `kz` = through a board, when it differs. */ k?: number; kz?: number }[] }
+interface Results { /** When it was solved (ISO time), for results that came back. */ at?: string; /** Read from the results kept with the model file. */ fromFile?: boolean; /** Kept with the model but solved for another model or study state. */ old?: boolean; /** Board studies: package parts whose heatsink share went into a heatsink body, by part id. */ heatsinks?: Record<string, { comp: string; w: number }>; /** Transient thermal studies: the last pass as solved (every output time); the last entry of `passes` is the time shown. */ tr?: PassResult; /** The welds, in the order of `PassResult.welds`. */ welds?: { id: string; name: string }[]; /** The connectors, in the order of `PassResult.connectors`. */ conns?: { id: string; name: string; spring: boolean }[]; /** The bolts, in the order of `PassResult.bolts`. */ bolts?: BoltKept[]; /** An assembly: its solids, by the solver's domain. */ comps?: { key: string; name: string; body?: string[] }[]; /** Components the solve left out (ids). */ off?: string[]; study: string; key: string; passes: PassResult[]; ids: string[]; /** Thermal: radiation between face sets, in the order of `thermal.exchanges`. */ xids?: string[]; ms: number; mesh: PlotMesh; cached?: boolean; parts?: number; cases?: CaseResult[]; job?: number; env?: PassResult[]; /** Bodies with their own materials: each body's material name and yield strength (MPa, 0 = none), by `PassResult.dom`. */ bodyMats?: { name: string; sy: number; /** Tensile strength, MPa (0 = none): the fatigue check. */ su?: number; rigid?: boolean; /** Thermal studies: conductivity, W/(m·K); `kz` = through a board, when it differs. */ k?: number; kz?: number }[] }
 const BOLT_NOTE = "Tension, shear and bending of each bolt as a beam. The safety factor compares their combined stress on the thread's stress area with the proof stress of the property class.";
 /** A percentage for a narrow table: tiny ones are not written out with an exponent. */
 /** Solve on change: how long after the last change the solve starts, ms. */
@@ -177,7 +178,7 @@ const RELIEF_NOTE = "The part is held by nothing: its supports are left out and 
 /** The most load cases a study has. */
 export const MAX_CASES = 8;
 /** What the disk cache keeps of a finished solve (FR-SOL-030). */
-interface Kept { /** When it was solved (ISO time). */ at?: string; heatsinks?: Record<string, { comp: string; w: number }>; xids?: string[]; welds?: { id: string; name: string }[]; conns?: { id: string; name: string; spring: boolean }[]; bolts?: BoltKept[]; comps?: { key: string; name: string; body?: string[] }[]; off?: string[]; passes: PassResult[]; ids: string[]; ms: number; mesh: PlotMesh; parts?: number; bodyMats?: { name: string; sy: number; rigid?: boolean; /** Thermal studies: conductivity, W/(m·K); `kz` = through a board, when it differs. */ k?: number; kz?: number }[]; cases?: { id: string; name: string; passes: PassResult[] }[] }
+interface Kept { /** When it was solved (ISO time). */ at?: string; heatsinks?: Record<string, { comp: string; w: number }>; xids?: string[]; welds?: { id: string; name: string }[]; conns?: { id: string; name: string; spring: boolean }[]; bolts?: BoltKept[]; comps?: { key: string; name: string; body?: string[] }[]; off?: string[]; passes: PassResult[]; ids: string[]; ms: number; mesh: PlotMesh; parts?: number; bodyMats?: { name: string; sy: number; /** Tensile strength, MPa (0 = none): the fatigue check. */ su?: number; rigid?: boolean; /** Thermal studies: conductivity, W/(m·K); `kz` = through a board, when it differs. */ k?: number; kz?: number }[]; cases?: { id: string; name: string; passes: PassResult[] }[] }
 
 /** A time in the UI's language. */
 const timeText = (s: number) => timeIn(s, { s: t("s"), min: t("min"), h: t("h") });
@@ -233,12 +234,17 @@ const TIP: Record<string, string> = {
 /** What a thermal study plots. */
 const THERMAL_PLOTS: PlotKind[] = ["temp", "rise", "flux", "err", "dmap"];
 const THERMAL_ASSUMPTIONS = "Steady heat conduction with constant material properties. Results are estimates for design and depend on the heat sources and the cooling chosen: film coefficients above all are rough figures. They do not replace a validated analysis where one is required.";
-const PLOTS: [PlotKind, string][] = [["vm", "von Mises stress"], ["u", "Displacement"], ["ux", "Displacement X"], ["uy", "Displacement Y"], ["uz", "Displacement Z"], ["sf", "Safety factor"], ["temp", "Temperature"], ["rise", "Temperature rise"], ["flux", "Heat flux"], ["err", "Error estimate"], ["dmap", "Difference from the map"], ["cstate", "Contact state"]];
+const PLOTS: [PlotKind, string][] = [["vm", "von Mises stress"], ["u", "Displacement"], ["ux", "Displacement X"], ["uy", "Displacement Y"], ["uz", "Displacement Z"], ["sf", "Safety factor"], ["fsf", "Fatigue safety factor"], ["temp", "Temperature"], ["rise", "Temperature rise"], ["flux", "Heat flux"], ["err", "Error estimate"], ["dmap", "Difference from the map"], ["cstate", "Contact state"]];
 /** Colours of the contact state plot (FR-FC-002): open, stuck (or closed without friction), slipping; grey = no contact face */
 const CSTATE_RGB = [[0.55, 0.75, 0.95], [0.2, 0.62, 0.35], [0.93, 0.47, 0.1]];
 const CSTATE_TEXT = ["Apart", "Stuck", "Slipping"];
+const FATIGUE_NOTE = "How many times the study's loads can be repeated before a crack starts, read from an S-N curve. It uses the static result as it is: changing these settings needs no new solve.";
+const FATIGUE_LIMITS = "This check is an estimate: test lives scatter by a factor of several. It covers one set of loads repeated at constant size, reads the von Mises stress and takes its steady part as tension.";
+const isStatic = (st: Study) => !st.kind || st.kind === "static";
 /** Safety factors above this are drawn as this (lightly loaded regions would hide the rest of the scale). */
 const SF_TOP = 10;
+/** The plot is a safety factor (yield or fatigue): low is bad, the scale is cut at `SF_TOP`. */
+const isSf = (k: PlotKind) => k === "sf" || k === "fsf";
 /** What a mode shape can be coloured by. */
 const MODE_PLOTS: PlotKind[] = ["u", "ux", "uy", "uz"];
 /** One swing of an animated mode shape, ms. */
@@ -610,7 +616,7 @@ export class SimController {
   private isoValue(): number {
     if (this.iso.value != null) return this.iso.value;
     const [lo, hi] = this.range;
-    return this.plot.kind === "sf" && lo < 2 && hi > 2 ? 2 : (lo + hi) / 2;
+    return isSf(this.plot.kind) && lo < 2 && hi > 2 ? 2 : (lo + hi) / 2;
   }
   /** The scale the deformed shape is drawn at. */
   private shapeScale(r: PassResult): number {
@@ -897,7 +903,7 @@ export class SimController {
     const last = this.res?.passes.at(-1);
     return {
       studyName: this.study()?.name ?? null, items: [...(this.study()?.supports ?? []), ...(this.study()?.loads ?? [])].map(i => ({ type: i.type, name: i.name ?? "", faces: i.faces.map(f => f.name), at: i.faces.map(f => f.hint ?? null), flow: (i as { flow?: string }).flow ?? null, temp: (i as { temp?: number }).temp ?? null, value: (i as { value?: { v: number } }).value?.v ?? null })),
-      print: this.printState(), filmStats: this.filmStats, together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), airHeat: this.res && !this.stale() ? this.airBalances(this.res).map(x => ({ id: x.id, ...x.b })) : [], waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
+      print: this.printState(), fatigue: this.fatigueState(), filmStats: this.filmStats, together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), airHeat: this.res && !this.stale() ? this.airBalances(this.res).map(x => ({ id: x.id, ...x.b })) : [], waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
       passes: this.res?.passes.map(p => ({ p: p.p, raised: p.raised ?? null, cells: p.cells, dofs: p.dofs, energy: p.energy, change: p.change, ms: p.ms, memory: p.memory ?? null })) ?? [], errors: last?.errors ?? [], capped: last?.capped ?? null, auto: !!this.study()?.auto, autoRuns: this.autoRuns,
       maxU: last?.maxU ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running, flowp: this.flowpInfo,
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
@@ -1870,7 +1876,7 @@ export class SimController {
       if (modal) problem.loads = [];
       this.connIds = problem.connectorIds ?? [];
       const connUse = this.connIds.map(id => st.connectors!.find(c => c.id === id)!);
-      const res: Results = { study: st.id, key, passes: [], ids: problem.supportIds, ms: 0, mesh, ...(connUse.length ? { conns: connUse.map(c => ({ id: c.id, name: c.name ?? c.id, spring: c.kind === "spring" })) } : {}), ...(parts && parts > 1 ? { parts } : {}), ...(asm ? { comps: this.comps } : {}), ...(off.size ? { off: [...off] } : {}), ...(weldUse.length ? { welds: weldUse.map(w => ({ id: w.id, name: w.name ?? w.id })) } : {}), ...(uses.length ? { bolts: uses.map(b => ({ id: b.id, name: b.name, members: b.members, d: b.d, pitch: b.pitch, tapped: b.tapped })) } : {}), ...(cases.length ? { cases: [] } : {}), ...(regions ? { bodyMats: regions.map(r => ({ name: r.mat.name, sy: r.mat.sy ?? 0, ...(r.rigid ? { rigid: true } : {}) })) } : {}) };
+      const res: Results = { study: st.id, key, passes: [], ids: problem.supportIds, ms: 0, mesh, ...(connUse.length ? { conns: connUse.map(c => ({ id: c.id, name: c.name ?? c.id, spring: c.kind === "spring" })) } : {}), ...(parts && parts > 1 ? { parts } : {}), ...(asm ? { comps: this.comps } : {}), ...(off.size ? { off: [...off] } : {}), ...(weldUse.length ? { welds: weldUse.map(w => ({ id: w.id, name: w.name ?? w.id })) } : {}), ...(uses.length ? { bolts: uses.map(b => ({ id: b.id, name: b.name, members: b.members, d: b.d, pitch: b.pitch, tapped: b.tapped })) } : {}), ...(cases.length ? { cases: [] } : {}), ...(regions ? { bodyMats: regions.map(r => ({ name: r.mat.name, sy: r.mat.sy ?? 0, su: r.mat.su ?? 0, ...(r.rigid ? { rigid: true } : {}) })) } : {}) };
       made = res; whole = false;
       for (let ci = 0; ci < runs.length; ci++) {
       const run = runs[ci], problem = run.problem, pre = run.c ? `${run.c.name}: ` : "";
@@ -3329,6 +3335,187 @@ export class SimController {
     return sy && peak > 0 ? sy / peak : null;
   }
 
+  // ---------- Fatigue check (FR-FAT-001..006) ----------
+
+  /** The study's fatigue set-up when it applies: a static study that is not a 3D printed part. */
+  private fatigueOf(st: Study | null | undefined): FatigueSetup | null {
+    return st?.fatigue?.on && isStatic(st) && !this.printOf(st) ? cleanFatigue(st.fatigue) : null;
+  }
+  /** Tensile strength (MPa, 0 = none) of the material at a sample point: its body's when bodies have their own materials. */
+  private tensileAt(r: PassResult, i: number): number {
+    const B = this.res?.bodyMats;
+    return B && r.dom ? B[r.dom[i]]?.su ?? 0 : this.matOf(this.host.doc())?.su ?? 0;
+  }
+  private fatCurves = new Map<string, SnCurve | string>();
+  /** The S-N curve for a tensile strength (kept per set-up), or null when there is none. */
+  private fatigueCurve(f: FatigueSetup, su: number): SnCurve | null {
+    const key = `${JSON.stringify([f.curve, f.cat, f.table])}|${su}`;
+    let c = this.fatCurves.get(key);
+    if (c === undefined) { if (this.fatCurves.size > 64) this.fatCurves.clear(); c = snCurve(f, su); this.fatCurves.set(key, c); }
+    return typeof c === "string" ? null : c;
+  }
+  /** The shown results can be checked for fatigue: a set-up, and a curve for some material in them. */
+  private fatigueReady(): boolean {
+    const f = this.fatigueOf(this.study());
+    if (!f) return false;
+    const B = this.res?.bodyMats;
+    return B ? B.some(b => !b.rigid && !!this.fatigueCurve(f, b.su ?? 0)) : !!this.fatigueCurve(f, this.matOf(this.host.doc())?.su ?? 0);
+  }
+  /**
+   * The fatigue check of a pass: the shortest life and the lowest factor on the life asked for. `peak` = the highest
+   * stress away from singularities (one material); with bodies of their own materials every point is read.
+   */
+  private fatigueChecked(r: PassResult | undefined, peak: number): { f: FatigueSetup; life: number; factor: number; curve: SnCurve; su: number } | null {
+    const f = this.fatigueOf(this.study());
+    if (!f || !r || r.modes || r.thermal) return null;
+    const B = this.res?.bodyMats;
+    if (B && r.dom) {
+      let life = Infinity, factor = Infinity, curve: SnCurve | null = null, suAt = 0;
+      for (let i = 0; i < r.vm.length; i++) {
+        const b = B[r.dom[i]];
+        if (!b || b.rigid) continue;
+        const su = b.su ?? 0, c = this.fatigueCurve(f, su);
+        if (!c) continue;
+        const n = fatigueFactor(f, c, su, r.vm[i]);
+        if (n < factor || !curve) { factor = n; life = fatigueLife(f, c, su, r.vm[i]); curve = c; suAt = su; }
+      }
+      return curve ? { f, life, factor, curve, su: suAt } : null;
+    }
+    const su = this.matOf(this.host.doc())?.su ?? 0, c = this.fatigueCurve(f, su);
+    return c ? { f, life: fatigueLife(f, c, su, peak), factor: fatigueFactor(f, c, su, peak), curve: c, su } : null;
+  }
+
+  /** Changes the study's fatigue set-up (one undo step; the results stay). */
+  private setFatigue(label: string, fn: ((f: FatigueSetup) => void) | null) {
+    const st = this.study();
+    if (!st) return;
+    this.host.change(label, d => {
+      const s = d.studies?.find(x => x.id === st.id);
+      if (!s) return;
+      if (!fn) { if (s.fatigue) s.fatigue = { ...cleanFatigue(s.fatigue), on: false }; return; }
+      const f = cleanFatigue({ ...s.fatigue, on: true });
+      fn(f);
+      s.fatigue = cleanFatigue(f);
+    });
+    if (this.saved && this.res && !this.stale()) this.showPlot();
+  }
+
+  private fatTableBad: { text: string; problem: string } | null = null;
+  /** Typed fatigue numbers that were refused: the text stays in its field with the reason under it. */
+  private fatBad: Record<string, { text: string; msg: string }> = {};
+  private fatigueChange(el: HTMLInputElement) {
+    const k = el.dataset.k!;
+    if (k === "fat") { this.fatTableBad = null; this.fatBad = {}; this.setFatigue(t("Fatigue check"), el.checked ? () => {} : null); return; }
+    if (k === "fattable") {
+      const p = parseTable(el.value);
+      if ("problem" in p) { this.fatTableBad = { text: el.value, problem: p.problem }; this.renderTree(); (document.querySelector("#sim-tree [data-k=fattable]") as HTMLElement | null)?.focus(); return; }
+      this.fatTableBad = null;
+      this.setFatigue(t("Fatigue curve"), f => { f.table = p.rows; });
+      return;
+    }
+    if (k === "fatr" || k === "fatkf" || k === "fatcycles") {
+      const v = Number(el.value), lo = Number(el.min), hi = Number(el.max);
+      if (!(isFinite(v) && el.value.trim() !== "" && v >= lo && v <= hi && (k !== "fatr" || v < 1))) {
+        this.fatBad[k] = { text: el.value, msg: k === "fatr" ? t("Type a number from −1 up to, but not, 1.") : k === "fatcycles" ? t("Type a whole number of cycles, 1 or more.") : t("Type a number from {a} to {b}.", { a: el.min, b: el.max }) };
+        this.renderTree(); (document.querySelector(`#sim-tree [data-k=${k}]`) as HTMLElement | null)?.focus(); return;
+      }
+      delete this.fatBad[k];
+      this.setFatigue(t(k === "fatr" ? "Load ratio" : k === "fatkf" ? "Stress factor" : "Life needed"), f => { if (k === "fatr") f.r = v; else if (k === "fatkf") f.kf = v; else f.cycles = Math.round(v); });
+      return;
+    }
+    const v = el.value;
+    this.setFatigue(t(k === "fatload" ? "Fatigue loading" : k === "fatcurve" ? "Fatigue curve" : k === "fatcat" ? "Detail category" : "Mean stress"), f => {
+      if (k === "fatload") f.loading = v as FatigueSetup["loading"]; else if (k === "fatcurve") f.curve = v as FatigueSetup["curve"];
+      else if (k === "fatcat") f.cat = Number(v); else f.mean = v as FatigueSetup["mean"];
+    });
+  }
+
+  /** The Study tab's Fatigue section: off, or how the loads repeat and the curve the stress is read against. */
+  private fatigueHtml(st: Study): string {
+    const f = this.fatigueOf(st), printed = !!this.printOf(st);
+    let html = `<div class="sim-sec sim-fat"><h4>${esc(t("Fatigue"))}</h4><label class="chk" title="${esc(t(FATIGUE_NOTE))}"><input type="checkbox" data-k="fat"${f ? " checked" : ""}${printed ? " disabled" : ""} />${esc(t("Check repeated loading"))}</label>`;
+    if (printed) return html + `<p class="sim-note muted" data-v="fatprinted">${esc(t("Not for a part printed with infill: no curve here describes layered plastic."))}</p></div>`;
+    if (!f) return html + `</div>`;
+    const num = (k: string, label: string, value: string, attrs: string, tip: string) => { const b = this.fatBad[k]; return `<label class="pm-field"${tip ? ` title="${esc(t(tip))}"` : ""}><span>${esc(t(label))}</span><input type="number" data-k="${k}" value="${esc(b ? b.text : value)}" ${attrs}${b ? ` aria-invalid="true" aria-describedby="sim-${k}bad"` : ""} /></label>` + (b ? `<p class="sim-prob" id="sim-${k}bad" data-v="${k}bad">${esc(b.msg)}</p>` : ""); };
+    const sel = (k: string, label: string, cur: string, opts: [string, string][], tip = "") => `<label class="pm-field"${tip ? ` title="${esc(t(tip))}"` : ""}><span>${esc(t(label))}</span><select data-k="${k}">${opts.map(([v, n]) => `<option value="${v}"${v === cur ? " selected" : ""}>${esc(t(n))}</option>`).join("")}</select></label>`;
+    html += sel("fatload", "Each cycle", f.loading, [["reversed", "Fully reversed"], ["zero", "Zero to full"], ["ratio", "Share to full"]], "Fully reversed: the full loads, then the same turned round. Zero to full: the full loads, then none. Share to full: the loads fall to a share of their size.");
+    if (f.loading === "ratio") html += num("fatr", "Load ratio", trim(f.r ?? 0.1), 'min="-1" max="1" step="0.1"', "Lowest load over the highest: 0.5 = the load falls to half, −0.5 = it turns round at half size.");
+    html += sel("fatcurve", "S-N curve", f.curve, [["steel", "Steel estimate"], ["ec3", "EN 1993-1-9 detail"], ["table", "Typed table"]], "Steel estimate: from the tensile strength, for steels only. EN 1993-1-9 detail: a welded or plain steel detail by its category. Typed table: your own cycles and stress rows.");
+    const doc = this.host.doc(), m = this.host.asm() ? null : this.matOf(doc);
+    if (f.curve === "steel") {
+      const c = m ? snCurve(f, m.su ?? 0) : null;
+      if (m && typeof c === "string") html += `<p class="sim-prob" data-v="fatnocurve">${esc(t(c))}</p>`;
+      else if (m && c && typeof c !== "string") {
+        html += `<p class="sim-note muted" data-v="fatsteel">${esc(t("Tensile strength {su} MPa gives an endurance limit of {se} MPa and {s3} MPa at 1,000 cycles (polished test bar).", { su: sig(m.su!), se: sig(c.limit), s3: sig(c.strength(1e3)) }))}</p>`;
+        if (m.cat && m.cat !== "steel" && m.cat !== "stainless" && m.cat !== "castiron") html += `<p class="sim-note sim-warn" data-v="fatnotsteel">${esc(t("This estimate holds for steels only, and the material is not one: type its own curve as a table."))}</p>`;
+      } else html += `<p class="sim-note muted" data-v="fatsteel">${esc(t("Each component is read against the curve of its own material's tensile strength. Components without one are left out."))}</p>`;
+    } else if (f.curve === "ec3") {
+      html += `<label class="pm-field" title="${esc(t("The stress range the detail lasts 2 million cycles at. Plain rolled steel is 160, a butt weld 71 to 112, a fillet weld's toe 36 to 80: see the tables of EN 1993-1-9."))}"><span>${esc(t("Detail category"))}</span><span class="sim-unit"><select data-k="fatcat">${EC3_CATEGORIES.map(c => `<option value="${c}"${c === f.cat ? " selected" : ""}>${c}</option>`).join("")}</select><i>MPa</i></span></label>`
+        + `<p class="sim-note muted" data-v="fatec3">${esc(t("Read by stress range, whatever the mean stress. Under a range of {d} MPa the life has no limit.", { d: sig(f.cat! * Math.cbrt(0.4)) }))}</p>`;
+    } else {
+      const bad = this.fatTableBad;
+      html += `<label class="pm-field pm-col"><span>${esc(t("Cycles and stress amplitude in MPa, one pair per line"))}</span><textarea data-k="fattable" rows="4" spellcheck="false" placeholder="1000 300&#10;1000000 150"${bad ? ' aria-invalid="true" aria-describedby="sim-fattablebad"' : ""}>${esc(bad ? bad.text : tableText(f.table))}</textarea></label>`
+        + (bad ? `<p class="sim-prob" id="sim-fattablebad" data-v="fattablebad">${esc(t(bad.problem))}</p>` : !f.table ? `<p class="sim-prob" data-v="fatnocurve">${esc(t("Type the curve: cycles and stress amplitude, one row per line."))}</p>` : `<p class="sim-note muted" data-v="fattablenote">${esc(t("For fully reversed loading. Under {s} MPa, the last row, the life has no limit.", { s: sig(f.table.at(-1)![1]) }))}</p>`);
+    }
+    if (f.curve !== "ec3" && f.loading !== "reversed") html += sel("fatmean", "Mean stress", f.mean, [["goodman", "Goodman"], ["gerber", "Gerber"], ["none", "Not corrected"]], "How a steady tension under the cycle shortens the life. Goodman is the cautious straight line to the tensile strength; Gerber, a parabola, follows tests of ductile metals closer.");
+    html += num("fatkf", "Stress factor", trim(f.kf), 'min="1" max="100" step="0.1"', "Stresses are multiplied by it before the curve is read. Use it for what the curve leaves out: surface finish, size, notches the model does not show, reliability, a partial safety factor.")
+      + num("fatcycles", "Life needed", String(f.cycles), 'min="1" max="1000000000000" step="any"', "How many cycles the part must last.");
+    return html + `</div>`;
+  }
+
+  /** The fatigue verdict under the static results. */
+  private fatigueResultsHtml(r: PassResult, peak: number): string {
+    const fc = this.fatigueChecked(r, peak);
+    if (!fc) return "";
+    const { f, life, factor, curve } = fc, v = this.fatigueVerdict(fc);
+    const lifeText = life === Infinity ? t("No limit") : life < curve.from ? t("Under {n}", { n: lifeFigure(curve.from) }) : `≈ ${lifeFigure(life)}`;
+    const damage = life === Infinity ? 0 : life > 0 ? f.cycles / life : Infinity;
+    return `<h5 class="sim-sub">${esc(t("Fatigue"))}</h5><p class="sim-note${v.bad ? " sim-prob" : ""}" data-v="fatverdict">${esc(v.text)}</p>`
+      + `<dl class="sim-kv"><dt>${esc(t("Cycles to failure"))}</dt><dd data-v="fatlife">${esc(lifeText)}</dd>`
+      + `<dt title="${esc(t("How many times the loads could grow and the part still last the cycles needed"))}">${esc(t("Safety factor"))}</dt><dd data-v="fatsf"${factor < 1 ? ' class="sim-low"' : ""}>${factor === Infinity ? "–" : sig(factor)}</dd>`
+      + `<dt title="${esc(t("The share of the life that the cycles needed use up"))}">${esc(t("Life used"))}</dt><dd data-v="fatdamage"${damage > 1 ? ' class="sim-low"' : ""}>${damage === Infinity || damage > 99.99 ? "> 9,999 %" : `${sig(damage * 100)} %`}</dd></dl>`
+      + `<p class="sim-note muted" data-v="fatsource">${esc(this.fatigueSource(fc))}</p>`
+      + `<p class="sim-note muted" data-v="fatlimits">${esc(t(FATIGUE_LIMITS))}</p>`;
+  }
+  private fatigueVerdict(fc: { f: FatigueSetup; life: number; factor: number; curve: SnCurve }): { text: string; bad: boolean } {
+    const { f, life, factor, curve } = fc, n = lifeFigure(f.cycles);
+    if (life === 0) return { bad: true, text: t("The steady part of the stress alone reaches the tensile strength: the part does not last one cycle.") };
+    if (life < curve.from) return { bad: true, text: t("The stress is too high for this curve, which starts at {from} cycles: the part fails sooner than that.", { from: lifeFigure(curve.from) }) };
+    if (life === Infinity) return { bad: false, text: t("The stress stays under the endurance limit: the loads could grow {sf} times before the {n} cycles are at risk.", { sf: sig(factor), n }) };
+    if (factor >= 1) return { bad: false, text: t("Lasts the {n} cycles needed: a crack is expected after about {life}.", { n, life: lifeFigure(life) }) };
+    return { bad: true, text: t("Does not last the {n} cycles needed: a crack is expected after about {life}.", { n, life: lifeFigure(life) }) };
+  }
+  private fatigueSource(fc: { f: FatigueSetup; curve: SnCurve; su: number }): string {
+    const { f, curve, su } = fc, R = stressRatio(f);
+    const cyc = R === -1 ? t("fully reversed") : R === 0 ? t("zero to full") : t("load ratio {r}", { r: trim(R) });
+    const mean = !curve.corrected || R === -1 || f.mean === "none" ? "" : ` ${t(f.mean === "gerber" ? "Mean stress by Gerber." : "Mean stress by Goodman.")}`;
+    const kf = f.kf > 1 ? ` ${t("Stresses × {k}.", { k: trim(f.kf) })}` : "";
+    const src = f.curve === "steel" ? t("Curve: estimate for steels from the tensile strength {su} MPa (Shigley's Mechanical Engineering Design, 11th ed., 6-7 and 6-8), {cyc}.", { su: sig(su), cyc })
+      : f.curve === "ec3" ? t("Curve: EN 1993-1-9 detail category {c}, constant amplitude, {cyc}.", { c: f.cat!, cyc })
+      : t("Curve: the typed table, {cyc}.", { cyc });
+    return src + mean + kf;
+  }
+  /** The report's fatigue rows. */
+  private fatigueBlocks(r: PassResult, peak: number, blocks: ReportBlock[]) {
+    const fc = this.fatigueChecked(r, peak);
+    if (!fc) return;
+    const { f, life, factor, curve } = fc;
+    blocks.push({ kind: "h", text: t("Fatigue") });
+    blocks.push({ kind: "p", text: this.fatigueVerdict(fc).text });
+    blocks.push({ kind: "table", widths: [2, 3], rows: [[t("Property"), t("Value")], [t("Cycles needed"), lifeFigure(f.cycles)],
+      [t("Cycles to failure"), life === Infinity ? t("No limit") : life < curve.from ? t("Under {n}", { n: lifeFigure(curve.from) }) : `≈ ${lifeFigure(life)}`],
+      [t("Fatigue safety factor"), factor === Infinity ? "–" : sig(factor)]] });
+    blocks.push({ kind: "p", muted: true, text: this.fatigueSource(fc) });
+    blocks.push({ kind: "p", muted: true, text: t(FATIGUE_LIMITS) });
+  }
+  private fatigueState() {
+    const st = this.study(), f = this.fatigueOf(st), last = this.res?.passes.at(-1);
+    if (!f) return null;
+    const hs = last && !last.modes && !last.thermal ? this.hotList() : [], real = hs.some(h => h.singular) ? hs.find(h => !h.singular) : undefined;
+    const fc = last ? this.fatigueChecked(last, real?.vm ?? last.maxVm) : null;
+    return { settings: f, ready: this.fatigueReady(), life: fc ? fc.life : null, factor: fc ? fc.factor : null, limit: fc ? fc.curve.limit : null };
+  }
+
   // ---------- 3D printed parts (FR-PRT-001..012) ----------
 
   /** The study's print settings when they apply: a static or modal study of a part. */
@@ -3570,6 +3757,11 @@ export class SimController {
     if (kind === "cstate") return r.cstate ?? new Float32Array(r.vm.length).fill(NaN);
     if (kind === "rise") { const amb = this.ambient(); return Float32Array.from(r.vm, v => v - amb); }
     if (kind === "dmap") { const m = this.mapCompare(); return m && m.c.delta.length === r.vm.length ? m.c.delta : new Float32Array(r.vm.length).fill(NaN); }
+    if (kind === "fsf") {
+      const out = new Float32Array(r.vm.length), f = this.fatigueOf(this.study());
+      for (let i = 0; i < out.length; i++) { const su = this.tensileAt(r, i), c = f ? this.fatigueCurve(f, su) : null; out[i] = c && f ? Math.min(SF_TOP, fatigueFactor(f, c, su, r.vm[i])) : SF_TOP; }
+      return out;
+    }
     if (kind === "sf") {
       const out = new Float32Array(r.vm.length);
       for (let i = 0; i < out.length; i++) { const sy = this.yieldAt(r, i); out[i] = sy > 0 ? Math.min(SF_TOP, sy / Math.max(r.vm[i], 1e-9)) : SF_TOP; }
@@ -3770,7 +3962,7 @@ export class SimController {
     const pv = this.pathValues(), st = this.study();
     if (!pv || !st?.path || !this.pathData) return "";
     const kind = this.plot.kind === "err" ? "vm" : this.plot.kind, uf = UNITS[units.current].f;
-    const [unit, f] = kind === "vm" ? ["MPa", 1] : kind === "sf" ? ["", 1] : [units.current, uf];
+    const [unit, f] = kind === "vm" ? ["MPa", 1] : isSf(kind) ? ["", 1] : [units.current, uf];
     const c = pathChart(pv.d, pv.v, pv.ok), label = t(PLOTS.find(p => p[0] === kind)?.[1] ?? "");
     return `<h5 class="sim-sub">${esc(t("Results along the path"))}</h5>`
       + (c ? pathChartSvg(c, label, v => sig(v * f), `${sig(c.length * uf)} ${units.current}`) : `<p class="sim-note muted">${esc(t("The path does not pass through the part."))}</p>`)
@@ -3853,7 +4045,7 @@ export class SimController {
     if (k === "temp") return ["°C", 1];
     if (k === "rise" || k === "dmap") return ["K", 1];
     if (k === "flux") return ["W/m²", 1e6];
-    return k === "vm" ? ["MPa", 1] : k === "sf" ? ["", 1] : k === "err" ? ["%", 1] : [units.current, UNITS[units.current].f];
+    return k === "vm" ? ["MPa", 1] : isSf(k) ? ["", 1] : k === "err" ? ["%", 1] : [units.current, UNITS[units.current].f];
   }
 
   /** Triangles of the plot that are drawn (a component shown alone leaves the others out). */
@@ -3951,7 +4143,7 @@ export class SimController {
       const hs = this.hotList(), top = hs.findIndex(h => !h.singular);
       hs.forEach((h, i) => { if (mk && !mk[h.v]) return; if (h.singular || i === top || i === this.hotSel) label("hot", `h${i}`, `<b>${i + 1}</b> <span translate="no">${val(h.vm)}</span>`, h.v, h.singular); });
       if (!hs.length || (mk && !hs.some(h => mk[h.v]))) label("max", "max", `${esc(t("Max"))} <span translate="no">${val(a[hi])}</span>`, hi);
-    } else if (this.plot.kind === "sf") label("min", "min", `${esc(t("Min"))} <span translate="no">${val(a[lo])}</span>`, lo);
+    } else if (isSf(this.plot.kind)) label("min", "min", `${esc(t("Min"))} <span translate="no">${val(a[lo])}</span>`, lo);
     else if (th && this.plot.kind === "flux") {
       // sharp corners first; the highest flux away from them is the real one (FR-TRES-003)
       const tip = esc(t("Heat flux at a sharp corner: value depends on refinement"));
@@ -4125,7 +4317,7 @@ export class SimController {
               if (cnt) { val[o] = sum / cnt; hit[o] = 1; }
             }
           }
-          const ca = geo.getAttribute("color") as THREE.BufferAttribute, col = ca.array as Float32Array, sf = kind === "sf", span = range[1] - range[0] || 1;
+          const ca = geo.getAttribute("color") as THREE.BufferAttribute, col = ca.array as Float32Array, sf = isSf(kind), span = range[1] - range[0] || 1;
           for (let i = 0; i < n; i++) { const x = Math.max(0, Math.min(1, (val[i] - range[0]) / span)); ramp(sf ? 1 - x : x, col, 3 * i); }
           ca.needsUpdate = true;
           if (mesh.geometry !== geo) {
@@ -4315,10 +4507,11 @@ export class SimController {
     else if (this.plot.kind === "temp" || this.plot.kind === "rise" || this.plot.kind === "flux") this.plot.kind = "vm";
     // the safety factor needs a yield strength: without one the plot falls back to stress
     if (this.plot.kind === "sf" && !this.hasYield()) this.plot.kind = "vm";
+    if (this.plot.kind === "fsf" && !this.fatigueReady()) this.plot.kind = "vm";
     // the error estimate compares two passes
     if (this.plot.kind === "err" && r.pass < 2) this.plot.kind = "vm";
     if (this.plot.kind === "cstate" && !r0.cstate) this.plot.kind = "vm";
-    const val = this.values(r, this.plot.kind), sf = this.plot.kind === "sf";
+    const val = this.values(r, this.plot.kind), sf = isSf(this.plot.kind);
     // one component alone: only its points are drawn, and the colour scale is its own
     const alone = this.aloneDom(), dom = r0.dom;
     const mask = alone >= 0 && dom ? Uint8Array.from(dom, d => (d === alone ? 1 : 0)) : null;
@@ -4604,7 +4797,7 @@ export class SimController {
     const g = c.getContext("2d")!;
     g.fillStyle = "#ffffff"; g.fillRect(0, 0, c.width, c.height);
     g.drawImage(src, 0, 0, c.width, c.height);
-    const [unit, f] = this.plotUnit(), sf = kind === "sf";
+    const [unit, f] = this.plotUnit(), sf = isSf(kind);
     const lo = sig(this.range[0] * f), hi = sf && this.range[1] >= SF_TOP ? `${SF_TOP}+` : sig(this.range[1] * f);
     // the colour scale, bottom left
     const s = Math.max(1, c.width / 900), bw = 190 * s, bh = 10 * s, x0 = 14 * s, y0 = c.height - 30 * s;
@@ -4635,7 +4828,7 @@ export class SimController {
     let lo = -1, hi = -1;
     for (let i = 0; i < a.length; i++) { if ((mk && !mk[i]) || !Number.isFinite(a[i])) continue; if (lo < 0 || a[i] < a[lo]) lo = i; if (hi < 0 || a[i] > a[hi]) hi = i; }
     if (lo < 0) return [];
-    const picks: { max: boolean; i: number }[] = kind === "sf" ? [{ max: false, i: lo }] : [{ max: true, i: hi }, ...(a[lo] < a[hi] ? [{ max: false, i: lo }] : [])];
+    const picks: { max: boolean; i: number }[] = isSf(kind) ? [{ max: false, i: lo }] : [{ max: true, i: hi }, ...(a[lo] < a[hi] ? [{ max: false, i: lo }] : [])];
     const [unit, f] = this.plotUnit(), uf = UNITS[units.current].f, v = this.host.viewer, cv = v.renderer.domElement;
     const pa = ov.geometry.getAttribute("position"), W = g.canvas.width, H = g.canvas.height;
     const ray = new THREE.Raycaster(), hits: THREE.Intersection[] = [];
@@ -4862,7 +5055,7 @@ export class SimController {
       [t("Safety factor of the layer bond"), pc.bond == null ? "–" : sig(pc.bond)], [t("Printed mass"), `${sig(pc.mass * 1000)} g`]);
     kv(rows);
     const keep = { ...this.plot };
-    const kinds: PlotKind[] = ["vm", "u", ...(this.hasYield() ? ["sf" as PlotKind] : [])];
+    const kinds: PlotKind[] = ["vm", "u", ...(this.hasYield() ? ["sf" as PlotKind] : []), ...(this.fatigueReady() ? ["fsf" as PlotKind] : [])];
     for (const k of kinds) this.pushImage(blocks, this.capture(k));
     this.plot = keep;
     this.showPlot();
@@ -4876,6 +5069,7 @@ export class SimController {
       blocks.push({ kind: "table", widths: [1, 3, 4, 5], rows: [["#", `${t("von Mises stress")}, MPa`, `X, Y, Z, ${units.current}`, t("Note")],
         ...hs.map((h, i) => [String(i + 1), sig(h.vm), h.at.map(x => String(Number((x * uf).toFixed(3)))).join(", "), h.singular ? t("Stress singularity: value depends on refinement") : ""])] });
     }
+    this.fatigueBlocks(last, peak, blocks);
     if (!this.enveloped) blocks.push({ kind: "h", text: t("Convergence") });
     if (!this.enveloped) blocks.push({ kind: "table", widths: [1, 2, 2, 2, 2], rows: [[t("Pass"), t("Unknowns"), t("Energy change"), t("Est. error"), t("Time")],
       ...res.passes.map((p, i) => [String(p.pass), p.dofs.toLocaleString("en-US").replace(/,/g, " "), p.change == null ? "–" : `${sig(p.change)} %`, errs[i] == null ? "–" : `${i === errs.length - 1 ? "≈ " : ""}${sig(errs[i]!)} %`, `${(p.ms / 1000).toFixed(1)} s`])] });
@@ -5384,6 +5578,7 @@ export class SimController {
         : m && matOk ? `<p class="sim-note muted">E ${sig(m.E!)} GPa · ν ${sig(m.nu!)}${m.sy ? ` · ${esc(t("yield"))} ${sig(m.sy)} MPa` : ""}</p>` : `<p class="sim-prob">${esc(t("The analysis needs a material with an elastic modulus and Poisson's ratio."))}</p>`)
       + (ownMats.length ? `<p class="sim-note muted sim-bodymats">${esc(t("Bodies with their own material:"))} <span translate="no">${esc(ownMats.join(", "))}</span></p>` : "") + `</div>`
       + (thermal || st.kind === "buckling" ? "" : this.printHtml(st, m));
+    if (isStatic(st)) html += this.fatigueHtml(st);
     // a warm-up takes long: it is solved on request only (FR-TSOL-020)
     const warm = thermal && !!st.settings.transient;
     const auto = `<label class="chk sim-auto" title="${esc(warm ? t("A warm-up is solved only when you press Solve") : t("After every change to the model or to the study, the study is solved again by itself"))}"><input type="checkbox" data-k="auto"${st.auto && !warm ? " checked" : ""}${warm ? " disabled" : ""} />${esc(t("Solve on change"))}</label>`;
@@ -5690,6 +5885,7 @@ export class SimController {
     }
     html += `</dl>`;
     if (!env) html += this.printResultsHtml(last);
+    html += this.fatigueResultsHtml(last, peak);
     if (!env) html += `<table class="sim-passes"><thead><tr><th>${esc(t("Pass"))}</th><th>${esc(t("Unknowns"))}</th><th>${esc(t("Energy change"))}</th><th>${esc(t("Est. error"))}</th><th>${esc(t("Time"))}</th></tr></thead><tbody>`
       + r.passes.map((p, i) => `<tr><td>${p.pass}</td><td${p.memory ? ` title="${esc(t("Memory: about {n} MB", { n: Math.max(1, Math.round(p.memory / 2 ** 20)) }))}"` : ""}>${p.dofs.toLocaleString("en-US").replace(/,/g, " ")}</td><td>${p.change == null ? "–" : `${pct(p.change).replace("<", "&lt;")} %`}</td><td>${errs[i] == null ? "–" : `${i === errs.length - 1 && !pct(errs[i]!).startsWith("<") ? "≈ " : ""}${pct(errs[i]!).replace("<", "&lt;")} %`}</td><td>${(p.ms / 1000).toFixed(1)} s</td></tr>`).join("") + `</tbody></table>`
       + chartSvg(errs, t("Estimated error per pass"));
@@ -6220,11 +6416,11 @@ export class SimController {
     const show = !!r && !!this.saved && !!this.host.doc() && !this.away() && !(r.modes && !r.modes.length);
     el.hidden = !show;
     if (!show) { el.innerHTML = ""; $("#viewport").classList.remove("sim-probing"); this.hideHover(); return; }
-    const k = this.plot.kind, sf = k === "sf";
+    const k = this.plot.kind, sf = isSf(k);
     const [unit, f] = this.plotUnit();
     const modes = r!.modes, mi = this.modeIndex(r);
     const thermal = !!r!.thermal;
-    const plots = PLOTS.filter(([id]) => thermal ? THERMAL_PLOTS.includes(id) && (id !== "err" || r!.pass > 1) && (id !== "dmap" || !!this.mapCompare()) : modes ? MODE_PLOTS.includes(id) : !THERMAL_PLOTS.includes(id) || id === "err" ? (id !== "sf" || this.hasYield()) && (id !== "err" || r!.pass > 1) && (id !== "cstate" || !!r!.cstate) : false);
+    const plots = PLOTS.filter(([id]) => thermal ? THERMAL_PLOTS.includes(id) && (id !== "err" || r!.pass > 1) && (id !== "dmap" || !!this.mapCompare()) : modes ? MODE_PLOTS.includes(id) : !THERMAL_PLOTS.includes(id) || id === "err" ? (id !== "sf" || this.hasYield()) && (id !== "fsf" || this.fatigueReady()) && (id !== "err" || r!.pass > 1) && (id !== "cstate" || !!r!.cstate) : false);
     const top = sf && this.range[1] >= SF_TOP ? `${SF_TOP}+` : sig(this.range[1] * f);
     const buckles = !!modes?.some(m => m.factor != null), shapeName = t(buckles ? "Buckling shape" : "Mode shape");
     const modeSel = modes ? `<label class="ana-row"><span>${esc(shapeName)}</span><select data-k="mode" aria-label="${esc(shapeName)}">${modes.map((m, i) => `<option value="${i}"${i === mi ? " selected" : ""}>${i + 1}: ${m.factor != null ? `× ${sig(m.factor)}` : m.rigid ? esc(t("rigid body")) : `${sig(m.hz)} Hz`}</option>`).join("")}</select></label>` : "";
@@ -6233,7 +6429,7 @@ export class SimController {
       + this.legendTimeHtml()
       + (k === "cstate" ? `<ul class="sim-ckey" data-v="ckey">${CSTATE_TEXT.map((x, i) => `<li><i style="background:rgb(${CSTATE_RGB[i].map(c => Math.round(255 * c)).join(",")})"></i>${esc(t(x))}</li>`).join("")}<li><i style="background:rgb(179,179,179)"></i>${esc(t("Not in contact"))}</li></ul><p class="sim-note" data-v="cinside">${esc(t("The touching faces lie between the parts: hide one part or cut a section to see them."))}</p>`
         : `<div class="ana-ramp" style="background:${k === "dmap" ? paletteCss("diverging") : RAMP_CSS}${sf ? ";transform:scaleX(-1)" : ""}"></div><div class="ana-scale"><span data-v="min">${sig(this.range[0] * f)}</span><span>${esc(unit)}</span><span data-v="max">${top}</span></div>`)
-      + (sf ? `<p class="ana-note">${esc(t("Yield strength divided by the von Mises stress; below 1 the material yields."))}</p>` : "")
+      + (sf ? `<p class="ana-note">${esc(this.plot.kind === "fsf" ? t("How many times the loads could grow and still last the cycles needed; below 1 the part fails sooner.") : t("Yield strength divided by the von Mises stress; below 1 the material yields."))}</p>` : "")
       + (this.capNote ? `<p class="ana-note" data-v="capnote">${esc(t("Solve again to see the results on the section planes."))}</p>` : "")
       + this.deepNote(r!, k)
       + (k === "err" ? `<p class="ana-note">${esc(t("Where the last pass still changed the solution: the places that would gain most from more accuracy."))}</p>` : "")
@@ -6430,6 +6626,7 @@ export class SimController {
       if (st0 && name && name !== st0.name) this.host.change(t("Rename study"), d => { const x = d.studies?.find(y => y.id === st0.id); if (x) x.name = name; });
       else this.renderTree();
     }
+    else if (el.dataset.k && /^fat(|load|r|curve|cat|table|mean|kf|cycles)$/.test(el.dataset.k)) this.fatigueChange(el);
     else if (el.dataset.k === "print") { if (!el.checked) { this.pickingBed = false; this.printShow = false; } this.setPrint(t("3D printed"), el.checked ? () => {} : null); }
     else if (el.dataset.k && /^p(infill|pattern|per|width|top|bot|up)$/.test(el.dataset.k)) {
       const k = el.dataset.k, v = Number(el.value);
@@ -6853,7 +7050,7 @@ export class SimController {
     else if (k === "deformed") this.plot.deformed = el.checked;
     else if (k === "marks") this.plot.marks = el.checked;
     else if (k === "vectors") this.plot.vectors = el.checked;
-    else if (k === "iso") { this.iso.on = el.checked; if (el.checked && this.iso.value == null) this.iso.below = this.plot.kind === "sf"; }
+    else if (k === "iso") { this.iso.on = el.checked; if (el.checked && this.iso.value == null) this.iso.below = isSf(this.plot.kind); }
     else if (k === "isoside") this.iso.below = el.value === "below";
     else if (k === "isoval") { const v = num(el.value), fu = this.plotUnit()[1]; this.iso.value = el.value.trim() && v != null ? v / fu : null; }
     else if (k === "animate") this.animate = el.checked;

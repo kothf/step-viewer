@@ -71,6 +71,22 @@ ${tryIt("sim:newbuckling", "Start a buckling study")}
 <li>Contact pairs of an assembly are taken as sliding.</li>
 </ul></li>
 </ul>
+<h3>Fatigue</h3>
+<ul class="hp-pts">
+<li><b>Fatigue</b> in a static study says whether the part lasts when its loads are put on again and again. Tick <b>Check repeated loading</b>; the answer follows the static result without a new solve.<ul class="hp-sub">
+<li><b>Each cycle</b>: <i>Fully reversed</i> turns the loads round, <i>Zero to full</i> takes them off, <i>Share to full</i> lets them fall to the <b>Load ratio</b>.</li>
+<li><b>S-N curve</b>: <i>Steel estimate</i> works from the material's tensile strength (Shigley's Mechanical Engineering Design, 6-7 and 6-8), <i>EN 1993-1-9 detail</i> from a welded or plain steel detail's category, <i>Typed table</i> from your own rows of cycles and stress.</li>
+<li><b>Mean stress</b> lowers the allowed swing when the loads do not turn round fully: by Goodman (safe), Gerber (closer to tests on ductile metals) or not at all.</li>
+<li><b>Stress factor</b> multiplies the stresses for a notch, a rough surface or a weld the model does not show. <b>Life needed</b> is how many cycles the part must last.</li>
+</ul></li>
+<li>The results give the <b>Cycles to failure</b> at the worst point, the <b>Safety factor</b> (how many times the loads could grow and still last the cycles needed) and the <b>Life used</b>. The legend can colour the model by the fatigue safety factor.</li>
+<li><b>Limits</b>: a fatigue life is an estimate, and test lives scatter by a factor of several.<ul class="hp-sub">
+<li>It covers one set of loads repeated at constant size, not a history of different ones.</li>
+<li>It reads the von Mises stress and takes its steady part as tension.</li>
+<li>The steel estimate is for steels only; for other metals type a table from the material's data sheet.</li>
+<li>It is not offered for parts printed with infill.</li>
+</ul></li>
+</ul>
 <h3>More loads and supports</h3>
 <ul class="hp-pts">
 <li><b>Elastic support</b> rests faces on springs: a stiffness per area along the normal and in the face.</li>
@@ -192,6 +208,22 @@ ${tryIt("sim:newbuckling", "Начать расчёт устойчивости")
 <li><b>Ограничения</b>: это линейный расчёт идеальной формы. Реальная деталь, не совсем прямая и нагруженная неравномерно, сдаёт раньше: оставляйте запас и проверяйте напряжения статическим исследованием.<ul class="hp-sub">
 <li>Не учитываются температурная нагрузка, случаи нагружения, инерционная разгрузка, местная точность и параметры 3D-печати.</li>
 <li>Контактные пары сборки считаются скользящими.</li>
+</ul></li>
+</ul>
+<h3>Усталость</h3>
+<ul class="hp-pts">
+<li><b>Усталость</b> в статическом исследовании показывает, выдержит ли деталь нагрузки, приложенные много раз. Отметьте <b>Проверять повторную нагрузку</b>; ответ следует из статического результата без нового расчёта.<ul class="hp-sub">
+<li><b>Один цикл</b>: <i>Знакопеременный</i> меняет знак нагрузок, <i>От нуля до полной</i> снимает их, <i>От доли до полной</i> снижает до <b>коэффициента асимметрии</b>.</li>
+<li><b>Кривая S-N</b>: <i>Оценка для стали</i> берётся по пределу прочности материала (Shigley's Mechanical Engineering Design, 6-7 и 6-8), <i>Деталь по EN 1993-1-9</i> по категории сварной или несварной стальной детали, <i>Таблица вручную</i> по вашим строкам циклов и напряжений.</li>
+<li><b>Среднее напряжение</b> снижает допустимый размах, когда нагрузки меняют знак не полностью: по Гудману (с запасом), по Герберу (ближе к испытаниям пластичных металлов) или без поправки.</li>
+<li><b>Множитель напряжений</b> увеличивает напряжения из-за надреза, грубой поверхности или шва, которых нет в модели. <b>Нужный ресурс</b>: сколько циклов должна выдержать деталь.</li>
+</ul></li>
+<li>В результатах: <b>Циклов до разрушения</b> в худшей точке, <b>Запас прочности</b> (во сколько раз можно увеличить нагрузки, чтобы деталь всё ещё выдержала нужное число циклов) и <b>Израсходовано ресурса</b>. В легенде модель можно раскрасить по запасу по усталости.</li>
+<li><b>Ограничения</b>: усталостный ресурс является оценкой, результаты испытаний расходятся в несколько раз.<ul class="hp-sub">
+<li>Учитывается один набор нагрузок постоянной величины, а не история разных.</li>
+<li>Берётся напряжение по Мизесу, его постоянная часть считается растяжением.</li>
+<li>Оценка для стали годится только для сталей; для других металлов введите таблицу из паспорта материала.</li>
+<li>Для деталей, напечатанных с заполнением, проверка недоступна.</li>
 </ul></li>
 </ul>
 <h3>Другие нагрузки и закрепления</h3>
