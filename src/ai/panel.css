@@ -1,0 +1,32 @@
+/* Assistant page of the right panel (src/ai/panel.ts). */
+#rp-ai.on { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.ai-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ai-who { flex: 1 1 120px; min-width: 0; color: var(--muted); font-size: var(--fs-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-setup { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--panel-2); }
+.ai-setup p { margin: 0 0 6px; }
+.ai-log { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; }
+.ai-empty { margin: 0; }
+.ai-card { border-radius: 6px; padding: 6px 8px; background: var(--panel-2); border: 1px solid var(--line); overflow-wrap: anywhere; }
+.ai-card p { margin: 0; white-space: pre-wrap; }
+.ai-card.ai-you { background: var(--accent-soft); border-color: transparent; align-self: flex-end; max-width: 92%; }
+.ai-card.ai-fail { border-color: var(--danger); }
+.ai-card.ai-info { background: transparent; border-style: dashed; color: var(--muted); font-size: var(--fs-caption); }
+.ai-by { display: block; font-size: var(--fs-caption); color: var(--muted); margin-bottom: 2px; }
+.ai-stage { margin: 0; min-height: 1.3em; color: var(--accent-text); font-size: var(--fs-caption); }
+.ai-stage:empty { display: none; }
+.ai-review { border: 2px solid #e8a33d; border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.ai-review p { margin: 0; overflow-wrap: anywhere; }
+.ai-ghost { display: flex; align-items: center; gap: 8px; font-size: var(--fs-caption); }
+.ai-ghost input { flex: 1; }
+.ai-params { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px 8px; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.ai-params legend { font-size: var(--fs-caption); color: var(--muted); padding: 0 4px; }
+.ai-param { display: grid; grid-template-columns: minmax(2.5em, auto) 1fr; align-items: center; gap: 2px 8px; }
+.ai-param input { font-family: var(--mono); min-width: 0; }
+.ai-pbad { grid-column: 2; color: var(--danger); font-size: var(--fs-caption); }
+.ai-pbad:empty { display: none; }
+.ai-script textarea { width: 100%; min-height: 160px; font-family: var(--mono); font-size: var(--fs-caption); box-sizing: border-box; resize: vertical; }
+.ai-compose { display: flex; flex-direction: column; gap: 4px; }
+.ai-compose textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+.ai-compose > .btn { align-self: flex-end; }
+.ai-qhelp { margin: 0; font-size: var(--fs-caption); }
+.ai-compose kbd, .ai-review kbd { font-size: .8em; opacity: .75; margin-left: 2px; }
