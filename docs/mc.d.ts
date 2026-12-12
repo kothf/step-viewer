@@ -10,6 +10,8 @@ interface EdgeRef { faces: [string, string] }
 interface MateRef { comp: string; face: string }
 /** Where a sketch goes: a standard plane, a flat face or a plane feature. */
 type Plane = "XY" | "XZ" | "YZ" | FaceRef | Feature;
+/** A face: a FaceRef or a face name. */
+type Face = FaceRef | string;
 type MateType = "coincident" | "parallel" | "perpendicular" | "tangent" | "concentric" | "distance" | "angle" | "lock";
 
 interface Mc {
@@ -94,6 +96,28 @@ interface Part {
   chamfer(edges: EdgeRef | EdgeRef[], distance: Num, name?: string): Feature;
   /** A reference plane offset from a plane or face (default XY, 10 mm). */
   plane(options?: PlaneOptions): Feature;
+  /** Holes on a flat face or plane, centres in the face's axes (x, y along the part's X and Y on a top face), mm. A `size` takes diameters, threads and counterbores from the hole table. */
+  hole(on: Plane, at: [Num, Num] | [Num, Num][], options?: HoleOptions): Feature;
+  /** Hollows the part, opening the given faces (none: a closed hollow). */
+  shell(faces: Face | Face[], thickness: Num, options?: { outward?: boolean; name?: string }): Feature;
+  /** Tilts faces by an angle (degrees, 0 to 90) about where they meet the neutral plane (XY). */
+  draft(faces: Face | Face[], angle: Num, options?: { plane?: Plane; flip?: boolean; name?: string }): Feature;
+  /** Mirrors features about a plane or flat face; no features mirrors the whole body. */
+  mirror(plane: Plane, features?: (Feature | string)[] | Feature | string, options?: { merge?: boolean; name?: string }): Feature;
+  /** Copies features along one or two directions. */
+  pattern(features: (Feature | string)[] | Feature | string, options: LinearPatternOptions): Feature;
+  /** Copies features round an axis, spread over `angle` (360) or `angle` apart when `equal` is false. */
+  circularPattern(features: (Feature | string)[] | Feature | string, options: CircularPatternOptions): Feature;
+  /** A helix on the sketch's circle; give two of pitch, revs and height. A path for `sweep`. */
+  helix(sketch: Sketch | string, options: HelixOptions): Feature;
+  /** Sweeps a closed profile, or a round one of a diameter, along a sketch, helix or curve. */
+  sweep(profile: Sketch | string | { diameter: Num }, path: Sketch | Feature | string, options?: SweepOptions): Feature;
+  /** Joins two or more closed profiles in order. */
+  loft(profiles: (Sketch | string)[], options?: LoftOptions): Feature;
+  /** A thread from a round edge along its face: cosmetic by default, `modelled: true` cuts it. Set `internal` for a hole. */
+  thread(edge: EdgeRef, options?: ThreadOptions): Feature;
+  /** A reference axis: along a straight edge, the axis of a round face or where two planes meet. */
+  axis(ref: EdgeRef | Face | [Plane, Plane], name?: string): Feature;
   /** The edge where two faces meet. */
   edge(a: FaceRef | string, b: FaceRef | string): EdgeRef;
   /** Adds any feature as JSON (what `json()` shows); a free id and name are kept. */
@@ -655,6 +679,131 @@ interface TextOptions {
   bold?: boolean;
   /** Italic. */
   italic?: boolean;
+}
+
+interface HoleOptions {
+  /** Hole type (clear with a size, else simple). */
+  kind?: "simple" | "clear" | "tapped" | "cbore" | "csink";
+  /** Size from the hole table: "M6", "M8x1", "1/4-20 UNC". */
+  size?: string;
+  /** Clearance fit (normal). */
+  fit?: "close" | "normal" | "loose";
+  /** Drill diameter, mm (from the size when given). */
+  diameter?: Num;
+  /** Depth, mm; a tapped hole must reach past its thread. */
+  depth?: Num;
+  /** End (blind with a depth, else through all). */
+  end?: "blind" | "through" | "next";
+  /** Flat bottom instead of a drill point. */
+  flat?: boolean;
+  /** Drill the other way. */
+  flip?: boolean;
+  /** Feature name. */
+  name?: string;
+}
+
+interface LinearPatternOptions {
+  /** First direction: an axis, a straight edge, a flat face's normal or an axis feature. */
+  dir: "X" | "Y" | "Z" | EdgeRef | Face | Feature;
+  /** Instances along it, the seed included. */
+  count: number;
+  /** Distance between instances, mm (10). */
+  spacing?: Num;
+  /** The other way. */
+  flip?: boolean;
+  /** Second direction. */
+  dir2?: "X" | "Y" | "Z" | EdgeRef | Face | Feature;
+  /** Instances along the second direction. */
+  count2?: number;
+  /** Spacing along the second direction, mm. */
+  spacing2?: Num;
+  /** Second direction the other way. */
+  flip2?: boolean;
+  /** Instances left out: "i" or "i,j" counted from the seed (0). */
+  skip?: string[];
+  /** Feature name. */
+  name?: string;
+}
+
+interface CircularPatternOptions {
+  /** Axis: a world axis, a straight edge, a round face or an axis feature. */
+  axis: "X" | "Y" | "Z" | EdgeRef | Face | Feature;
+  /** Instances, the seed included. */
+  count: number;
+  /** Total angle (equal) or angle between instances, degrees (360). */
+  angle?: Num;
+  /** Spread over the angle (true). */
+  equal?: boolean;
+  /** The other way round. */
+  flip?: boolean;
+  /** Instances left out, "1" = first copy. */
+  skip?: string[];
+  /** Feature name. */
+  name?: string;
+}
+
+interface HelixOptions {
+  /** Height per turn, mm. */
+  pitch?: Num;
+  /** Turns. */
+  revs?: Num;
+  /** Height, mm. */
+  height?: Num;
+  /** Taper angle, degrees. */
+  taper?: Num;
+  /** Start angle, degrees. */
+  start?: Num;
+  /** Clockwise turns. */
+  clockwise?: boolean;
+  /** Up the other side of the sketch. */
+  reverse?: boolean;
+  /** Feature name. */
+  name?: string;
+}
+
+interface SweepOptions {
+  /** Cut instead of add. */
+  cut?: boolean;
+  /** Profile turns with the path (follow) or keeps its direction. */
+  orient?: "follow" | "normal";
+  /** Turn along the path, degrees. */
+  twist?: Num;
+  /** false: a new body. */
+  merge?: boolean;
+  /** Feature name. */
+  name?: string;
+}
+
+interface LoftOptions {
+  /** Cut instead of add. */
+  cut?: boolean;
+  /** Straight between profiles. */
+  ruled?: boolean;
+  /** Join the last profile back to the first. */
+  close?: boolean;
+  /** false: a new body. */
+  merge?: boolean;
+  /** Feature name. */
+  name?: string;
+}
+
+interface ThreadOptions {
+  /** Size from the thread table: "M10", "M8x1". */
+  size?: string;
+  /** Major diameter, mm, without a size. */
+  diameter?: Num;
+  /** Pitch, mm (from the size). */
+  pitch?: Num;
+  /** Length, mm (absent: to the face's end). */
+  length?: Num;
+  /** Inside thread (in a hole); outside by default. */
+  internal?: boolean;
+  /** Cut the thread into the part. */
+  modelled?: boolean;
+  /** End chamfer of a modelled thread, mm. */
+  chamfer?: Num;
+  /** Feature name. */
+  name?: string;
 }
 
 /** The app. */

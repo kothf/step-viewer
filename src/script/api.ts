@@ -13,7 +13,9 @@ import { solve, measureDim, ORIGIN } from "../sketch/solver";
 import type { AsmDoc, Component, CompPattern, Mate, MateRef, MateType, Tf } from "../asm/types";
 import { compose, fromPose, invert, poseAngles } from "../asm/math";
 import { mateName } from "../asm/mateName";
-import type { Feature, FeatureType, GlobalVar, Num, PartDoc, PlaneRef, SketchFeature, SkDim, SkEnt, SkRel, V3, EdgeRef, FaceRef } from "../model/types";
+import type { Feature, FeatureType, GlobalVar, Num, PartDoc, PlaneRef, SketchFeature, SkDim, SkEnt, SkRel, V3, EdgeRef, FaceRef, HoleFeature, LineRef, SweepPath } from "../model/types";
+import { applyHoleSize } from "../model/advHole";
+import { holeSize, majorOf } from "../model/holes";
 
 export const API_VERSION = 1;
 const DEG = Math.PI / 180;
@@ -160,6 +162,14 @@ const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 type NumIn = number | string;
 type Plane = "XY" | "XZ" | "YZ" | FaceHandle | FeatureHandle;
 interface FaceHandle { face: string }
+type FaceIn = FaceHandle | FaceRef | string;
+type FeatIn = FeatureHandle | string;
+type LineIn = "X" | "Y" | "Z" | EdgeRef | FaceHandle | FeatureHandle | string;
+interface HoleOpts { kind?: "simple" | "clear" | "tapped" | "cbore" | "csink"; size?: string; fit?: "close" | "normal" | "loose"; diameter?: NumIn; depth?: NumIn; end?: "blind" | "through" | "next"; flat?: boolean; flip?: boolean; name?: string }
+interface PatternOpts { dir: LineIn; count: number; spacing?: NumIn; flip?: boolean; dir2?: LineIn; count2?: number; spacing2?: NumIn; flip2?: boolean; skip?: string[]; name?: string }
+interface CircularOpts { axis: LineIn; count: number; angle?: NumIn; equal?: boolean; flip?: boolean; skip?: string[]; name?: string }
+interface HelixOpts { pitch?: NumIn; revs?: NumIn; height?: NumIn; taper?: NumIn; start?: NumIn; clockwise?: boolean; reverse?: boolean; name?: string }
+interface ThreadOpts { size?: string; diameter?: NumIn; pitch?: NumIn; length?: NumIn; internal?: boolean; modelled?: boolean; chamfer?: NumIn; name?: string }
 export interface FeatureHandle { id: string; name: string; type: string }
 
 /** Faces and edges picked in the view when a run started (FR-SC-064), by name. */
@@ -716,6 +726,57 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
       return featureHandle(f);
     };
 
+    // ---------- typed builder inputs ----------
+
+    /** Faces as references: `feature.face()`, `{ face }`, or a face name. */
+    const facesOf = (fs: FaceIn | FaceIn[], empty = false): FaceRef[] => {
+      const list = Array.isArray(fs) ? fs : [fs];
+      if (!list.length && !empty) throw new ScriptError("No faces given");
+      return list.map(x => {
+        const n = typeof x === "string" ? x : x && typeof x === "object" ? (x as FaceHandle).face ?? (x as FaceRef).name : undefined;
+        if (typeof n !== "string" || !n) throw new ScriptError("A face is feature.face(...), one of await part.faces(...), or a face name");
+        return { name: n };
+      });
+    };
+    /** Features to copy (mirror, patterns): handles or names, none twice. */
+    const seedsOf = (fs: FeatIn | FeatIn[], empty = false): string[] => {
+      const list = Array.isArray(fs) ? fs : [fs];
+      if (!list.length && !empty) throw new ScriptError("Give the features to copy");
+      const ids = list.map(x => findF(x as FeatureHandle | string).id);
+      if (new Set(ids).size !== ids.length) throw new ScriptError("A feature is given twice");
+      return ids;
+    };
+    /** A direction or axis: "X" | "Y" | "Z", an edge, a flat or round face, or an axis feature. */
+    const lineOf = (x: LineIn | undefined, what: string): LineRef => {
+      if (x === "X" || x === "Y" || x === "Z") return { std: x };
+      if (x && typeof x === "object") {
+        if (typeof (x as FaceHandle).face === "string") return { face: { name: (x as FaceHandle).face } };
+        if (Array.isArray((x as EdgeRef).faces)) return { edge: edgesOf(x as EdgeRef)[0] };
+        if (typeof (x as FeatureHandle).id === "string") {
+          const f = findF(x as FeatureHandle);
+          if (f.type === "axis") return { axis: f.id };
+        }
+      }
+      if (typeof x === "string") { const f = D().features.find(g => (g.id === x || g.name === x) && g.type === "axis"); if (f) return { axis: f.id }; }
+      throw new ScriptError(`${what}: use "X", "Y", "Z", an edge, a face or an axis feature`);
+    };
+    const pathOf = (x: SketchHandle | FeatureHandle | string): SweepPath => {
+      const f = findF(x as FeatureHandle | string);
+      if (f.type === "sketch" || f.type === "sketch3d") return { sketch: f.id };
+      if (f.type === "helix") return { helix: f.id };
+      if (f.type === "curve") return { curve: f.id };
+      throw new ScriptError(`${f.name} is not a path: use a sketch, a helix or a curve`);
+    };
+    const whole = (n: unknown, what: string, min: number): number => {
+      if (typeof n !== "number" || !Number.isInteger(n) || n < min) throw new ScriptError(`${what} must be a whole number of ${min} or more`);
+      return n;
+    };
+    /** A plain count that may be an expression ("N"). */
+    const numOf = (x: NumIn, what: string): Num => {
+      if (typeof x === "number") { if (!Number.isFinite(x)) throw new ScriptError(`${what} is not a number`); return { v: x }; }
+      return num(x, "length", what);
+    };
+
     // ---------- the part ----------
 
     const part = {
@@ -906,6 +967,154 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
       plane(o: { base?: Plane; offset?: NumIn; name?: string } = {}) {
         const f = add({ type: "plane", base: planeOf(o.base ?? "XY"), mode: "offset", offset: num(o.offset ?? 10, "length", "offset"), ...(o.name ? { name: o.name } : {}) } as never);
         return featureHandle(f);
+      },
+      // ---------- typed builders (FR-SC-130..135) ----------
+      hole(on: Plane, at: [NumIn, NumIn] | [NumIn, NumIn][], o: HoleOpts = {}) {
+        const pts = (Array.isArray(at) && Array.isArray(at[0]) ? at : [at]) as [NumIn, NumIn][];
+        if (!pts.length || pts.some(q => !Array.isArray(q) || q.length !== 2)) throw new ScriptError("hole(face, [x, y]) or hole(face, [[x1, y1], [x2, y2]]): centres on the face, mm");
+        const kinds = ["simple", "clear", "tapped", "cbore", "csink"];
+        const kind = o.kind ?? (o.size ? "clear" : "simple");
+        if (!kinds.includes(kind)) throw new ScriptError(`kind "${kind}": use ${kinds.map(k => `"${k}"`).join(", ")}`);
+        if (o.fit && !["close", "normal", "loose"].includes(o.fit)) throw new ScriptError(`fit "${o.fit}": use "close", "normal" or "loose"`);
+        const end = o.end ?? (o.depth != null ? "blind" : "through");
+        if (!["blind", "through", "next"].includes(end)) throw new ScriptError(`end "${end}": use "blind", "through" or "next"`);
+        if (end === "blind" && o.depth == null) throw new ScriptError("A blind hole needs a depth");
+        const h = {
+          type: "hole", plane: planeOf(on), pts: pts.map(([x, y]) => [value(x, "length", "x"), value(y, "length", "y")]),
+          kind, diameter: { v: 6 }, end, depth: o.depth != null ? num(o.depth, "length", "depth") : { v: 10 },
+          ...(o.flat ? { flat: true } : {}), ...(o.flip ? { flip: true } : {}), ...(o.name ? { name: o.name } : {}),
+        } as unknown as HoleFeature;
+        if (end === "blind" && !(h.depth.v > 0)) throw new ScriptError("The depth must be above 0");
+        if (o.size != null) {
+          if (!holeSize(o.size)) throw new ScriptError(`size "${o.size}": use a size of the hole table, e.g. "M6", "M8x1" or "1/4-20 UNC"`);
+          h.size = o.size;
+          if (kind !== "simple" && kind !== "tapped") h.fit = o.fit ?? "normal";
+          applyHoleSize(h);
+          if (o.depth != null) h.depth = num(o.depth, "length", "depth");
+          const td = (h as { threadDepth?: { v: number } }).threadDepth;
+          if (kind === "tapped" && end === "blind" && td && h.depth.v < td.v) throw new ScriptError(`A depth of ${h.depth.v} mm is shallower than the ${td.v} mm thread: give a deeper hole`);
+        } else if (kind !== "simple") throw new ScriptError(`A ${kind} hole needs a size, e.g. { kind: "${kind}", size: "M6" }`);
+        if (o.diameter != null) h.diameter = num(o.diameter, "length", "diameter");
+        else if (o.size == null) throw new ScriptError("Give a diameter or a size");
+        if (!(h.diameter.v > 0)) throw new ScriptError("The diameter must be above 0");
+        return featureHandle(add(h as never));
+      },
+      shell(faces: FaceIn | FaceIn[], thickness: NumIn, o: { outward?: boolean; name?: string } = {}) {
+        const t = num(thickness, "length", "thickness");
+        if (!(t.v > 0)) throw new ScriptError("The thickness must be above 0");
+        return featureHandle(add({ type: "shell", thickness: t, faces: facesOf(faces, true), ...(o.outward ? { outward: true } : {}), ...(o.name ? { name: o.name } : {}) } as never));
+      },
+      draft(faces: FaceIn | FaceIn[], angle: NumIn, o: { plane?: Plane; flip?: boolean; name?: string } = {}) {
+        const a = num(angle, "angle", "angle");
+        if (!(Math.abs(a.v) > 0 && Math.abs(a.v) < Math.PI / 2)) throw new ScriptError("The draft angle must be between 0 and 90°");
+        return featureHandle(add({ type: "draft", plane: planeOf(o.plane ?? "XY"), faces: facesOf(faces), angle: a, ...(o.flip ? { flip: true } : {}), ...(o.name ? { name: o.name } : {}) } as never));
+      },
+      mirror(plane: Plane, features: FeatIn | FeatIn[] = [], o: { merge?: boolean; name?: string } = {}) {
+        const ids = seedsOf(features, true);
+        const f = add({ type: "mirror", plane: planeOf(plane), features: ids, ...(ids.length ? {} : { copy: "bodies", merge: o.merge ?? true }), ...(o.name ? { name: o.name } : {}) } as never);
+        return featureHandle(f);
+      },
+      pattern(features: FeatIn | FeatIn[], o: PatternOpts) {
+        if (!o || typeof o !== "object") throw new ScriptError("pattern(features, { dir, count, spacing })");
+        const count = whole(o.count, "count", 2);
+        const f: Record<string, unknown> = { type: "lpattern", features: seedsOf(features), dir: lineOf(o.dir, "dir"), count, spacing: num(o.spacing ?? 10, "length", "spacing") };
+        if ((f.spacing as Num).v <= 0) throw new ScriptError("The spacing must be above 0");
+        if (o.flip) f.flip = true;
+        if (o.dir2 != null) {
+          f.dir2 = lineOf(o.dir2, "dir2");
+          f.count2 = whole(o.count2 ?? 2, "count2", 1);
+          f.spacing2 = num(o.spacing2 ?? 10, "length", "spacing2");
+          if (o.flip2) f.flip2 = true;
+        }
+        if (o.skip) f.skip = o.skip.map(String);
+        if (o.name) f.name = o.name;
+        return featureHandle(add(f as never));
+      },
+      circularPattern(features: FeatIn | FeatIn[], o: CircularOpts) {
+        if (!o || typeof o !== "object") throw new ScriptError("circularPattern(features, { axis, count })");
+        const count = whole(o.count, "count", 2);
+        const angle = num(o.angle ?? 360, "angle", "angle");
+        if (!(angle.v > 0)) throw new ScriptError("The angle must be above 0");
+        const f: Record<string, unknown> = { type: "cpattern", features: seedsOf(features), axis: lineOf(o.axis, "axis"), count, angle, equal: o.equal ?? true };
+        if (o.flip) f.flip = true;
+        if (o.skip) f.skip = o.skip.map(String);
+        if (o.name) f.name = o.name;
+        return featureHandle(add(f as never));
+      },
+      helix(s: SketchHandle | FeatureHandle | string, o: HelixOpts) {
+        const sk = sketchOf(s);
+        if (!sk.ents.some(e => e.t === "circle")) throw new ScriptError(`${sk.name} has no circle to wind the helix round`);
+        const given = (["pitch", "revs", "height"] as const).filter(k => o?.[k] != null);
+        if (given.length !== 2) throw new ScriptError("Give two of pitch, revs and height");
+        const mode = o.height == null ? "pitchRev" : o.pitch == null ? "heightRev" : "heightPitch";
+        const pitch = num(o.pitch ?? 1, "length", "pitch"), height = num(o.height ?? 1, "length", "height");
+        const revs = o.revs != null ? numOf(o.revs, "revs") : { v: 1 };
+        for (const [k, v] of [["pitch", pitch], ["revs", revs], ["height", height]] as const) if (given.includes(k) && !(v.v > 0)) throw new ScriptError(`${k} must be above 0`);
+        // The value left out follows from the other two, as the command shows it.
+        if (mode === "pitchRev") height.v = pitch.v * revs.v;
+        if (mode === "heightRev") pitch.v = height.v / revs.v;
+        if (mode === "heightPitch") revs.v = height.v / pitch.v;
+        const f = add({
+          type: "helix", sketch: sk.id, mode, pitch, revs, height,
+          ...(o.taper != null ? { taper: num(o.taper, "angle", "taper") } : {}), ...(o.start != null ? { start: num(o.start, "angle", "start") } : {}),
+          ...(o.clockwise ? { cw: true } : {}), ...(o.reverse ? { reverse: true } : {}), ...(o.name ? { name: o.name } : {}),
+        } as never);
+        return featureHandle(f);
+      },
+      sweep(profile: SketchHandle | FeatureHandle | string | { diameter: NumIn }, path: SketchHandle | FeatureHandle | string, o: { cut?: boolean; orient?: "follow" | "normal"; twist?: NumIn; merge?: boolean; name?: string } = {}) {
+        const round = profile && typeof profile === "object" && "diameter" in profile;
+        const f: Record<string, unknown> = { type: "sweep", op: o.cut ? "cut" : "boss", path: pathOf(path) };
+        if (round) {
+          const d = num((profile as { diameter: NumIn }).diameter, "length", "diameter");
+          if (!(d.v > 0)) throw new ScriptError("The diameter must be above 0");
+          f.circular = d;
+        } else {
+          const sk = sketchOf(profile);
+          if (!curves(sk).length) throw new ScriptError(`${sk.name} has no profile`);
+          f.profile = sk.id;
+        }
+        if (o.orient) { if (o.orient !== "follow" && o.orient !== "normal") throw new ScriptError(`orient "${o.orient}": use "follow" or "normal"`); f.orient = o.orient; }
+        if (o.twist != null) f.twist = num(o.twist, "angle", "twist");
+        if (!o.cut && o.merge === false) f.merge = false;
+        if (o.name) f.name = o.name;
+        return featureHandle(add(f as never, !!o.cut));
+      },
+      loft(profiles: (SketchHandle | FeatureHandle | string)[], o: { cut?: boolean; ruled?: boolean; close?: boolean; merge?: boolean; name?: string } = {}) {
+        if (!Array.isArray(profiles) || profiles.length < 2) throw new ScriptError("loft([sketch1, sketch2, ...]): two or more profile sketches in order");
+        const ids = profiles.map(s => { const sk = sketchOf(s); if (!curves(sk).length) throw new ScriptError(`${sk.name} has no profile`); return sk.id; });
+        if (new Set(ids).size !== ids.length) throw new ScriptError("A sketch is given twice");
+        if (o.close && ids.length < 3) throw new ScriptError("close needs three or more profiles");
+        const f = add({ type: "loft", op: o.cut ? "cut" : "boss", profiles: ids, ...(o.ruled ? { ruled: true } : {}), ...(o.close ? { close: true } : {}), ...(!o.cut && o.merge === false ? { merge: false } : {}), ...(o.name ? { name: o.name } : {}) } as never, !!o.cut);
+        return featureHandle(f);
+      },
+      thread(edge: EdgeRef, o: ThreadOpts = {}) {
+        const [e] = edgesOf(edge);
+        const f: Record<string, unknown> = { type: "thread", edge: e, ...(o.internal ? { internal: true } : {}), ...(o.modelled ? { modelled: true } : {}) };
+        if (o.size != null) {
+          const h = holeSize(o.size);
+          if (!h) throw new ScriptError(`size "${o.size}": use a size of the hole table, e.g. "M6" or "M8x1"`);
+          // Internal: the major diameter; external: the minor one (ISO 68-1, d1 = d − 1.0825 P), as the command.
+          Object.assign(f, { size: h.size, pitch: h.pitch, diameter: { v: o.internal ? majorOf(h) : Math.round((majorOf(h) - 1.0825 * h.pitch) * 1000) / 1000 } });
+        }
+        if (o.diameter != null) f.diameter = num(o.diameter, "length", "diameter");
+        if (o.pitch != null) { const p = value(o.pitch, "length", "pitch"); if (!(p > 0)) throw new ScriptError("The pitch must be above 0"); f.pitch = p; }
+        if (!f.diameter) throw new ScriptError("Give a size (\"M6\") or a diameter");
+        if (o.modelled && !f.pitch) throw new ScriptError("A modelled thread needs a pitch or a size");
+        if (o.length != null) { f.length = num(o.length, "length", "length"); if (!((f.length as Num).v > 0)) throw new ScriptError("The length must be above 0"); }
+        else { f.length = { v: 10 }; f.upToEnd = true; }
+        if (o.chamfer != null) { if (!o.modelled) throw new ScriptError("chamfer is for modelled threads"); f.chamfer = num(o.chamfer, "length", "chamfer"); }
+        if (o.name) f.name = o.name;
+        return featureHandle(add(f as never));
+      },
+      axis(ref: EdgeRef | FaceHandle | [Plane, Plane], name?: string) {
+        let f: Record<string, unknown>;
+        if (Array.isArray(ref)) {
+          if (ref.length !== 2) throw new ScriptError("axis([planeA, planeB]): two planes");
+          f = { type: "axis", mode: "planes", planes: ref.map(planeOf) };
+        } else if (ref && typeof (ref as FaceHandle).face === "string") f = { type: "axis", mode: "cylinder", face: { name: (ref as FaceHandle).face } };
+        else if (ref && Array.isArray((ref as EdgeRef).faces)) f = { type: "axis", mode: "edge", edge: edgesOf(ref as EdgeRef)[0] };
+        else throw new ScriptError("axis(edge), axis(roundFace) or axis([planeA, planeB])");
+        return featureHandle(add({ ...f, ...(name ? { name } : {}) } as never));
       },
       edge(a: FaceHandle | string, b: FaceHandle | string): EdgeRef {
         const n = (x: FaceHandle | string) => (typeof x === "string" ? x : x?.face);

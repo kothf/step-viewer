@@ -51,9 +51,9 @@ import type { SkEnt, SketchPatternFeature, FeatureFolder, ThreadFeature, Sketch3
 import { hexRgb, toRef, type MatRef } from "../tools/materials";
 import { pickMaterial } from "../materialPicker";
 import { holeCallout, holeDiagram, holeIcon, holeSection, HOLE_KINDS } from "./holeView";
-import { advDefault, advProfile, advSync, captiveSize, captiveStack, elemFor, ELEM_KINDS } from "./advHole";
+import { advDefault, advProfile, advSync, applyHoleSize, captiveStack, elemFor, ELEM_KINDS } from "./advHole";
 import { keepTapDepth, tapDepthLinked, tapTooShallow } from "./tapDepth";
-import { ISO_METRIC, HEAT_INSERTS, HOLE_STANDARDS, SCREW_TYPES, defaultScrew, headPocket, screwTypes, threadClasses, holeSize, insertSize, majorOf, recognizedHoleFeatures, standardOf, taperSize, taperStandardOf, TAPER_STANDARDS, type HoleStandard } from "./holes";
+import { ISO_METRIC, HEAT_INSERTS, HOLE_STANDARDS, SCREW_TYPES, defaultScrew, headPocket, screwTypes, threadClasses, holeSize, insertSize, majorOf, recognizedHoleFeatures, standardOf, taperSize, TAPER_STANDARDS, type HoleStandard } from "./holes";
 
 /** What a hole favourite keeps: the definition, not the placement. */
 /** Drag data of a Features tree row (FR-HIS-014: Ctrl+drag onto a face or plane pastes a copy). */
@@ -224,60 +224,6 @@ function freePoints(sk: Feature): { id: string; x: number; y: number }[] {
 }
 /** Features whose result mirror and patterns can copy. */
 const SEED_TYPES = new Set(["extrude", "revolve", "mirror", "lpattern", "cpattern", "spattern", "hole"]);
-
-/** Fills a hole's sizes from the ISO table for its kind, size and fit (FR-FT-051). */
-function applyHoleSize(f: HoleFeature) {
-  if (f.kind === "insert") {
-    const ins = insertSize(f.size);
-    if (!ins) return;
-    delete f.cbDia; delete f.cbDepth; delete f.csDia; delete f.csAngle; delete f.threadDepth; delete f.major; delete f.pitch; delete f.fit;
-    f.diameter = { v: ins.hole };
-    f.end = "blind";
-    f.depth = { v: Math.round((ins.length + 1) * 10) / 10 };
-    f.flat = true;
-    return;
-  }
-  if (f.kind === "ptap") {
-    // Tapered tap (pipe thread): tap drill, the cone's diameter at the face and the thread length from the table.
-    const ts = taperSize(f.size);
-    if (!ts) return;
-    delete f.cbDia; delete f.cbDepth; delete f.csDia; delete f.csAngle; delete f.cdDia; delete f.cdDepth; delete f.cdAngle; delete f.fit; delete f.screw; delete f.tclass; delete f.threadEnd;
-    if (f.threadMode !== "remove") delete f.threadMode;
-    if (taperStandardOf(ts.size) === "bspt") f.standard = "bspt"; else delete f.standard;
-    f.diameter = { v: ts.tap };
-    f.taperDia = { v: ts.minor };
-    f.major = ts.major;
-    f.pitch = ts.pitch;
-    f.threadDepth = { v: ts.len };
-    if (f.end === "blind" && f.depth.v < ts.len + ts.pitch * 2) f.depth = { v: Math.round((ts.len + ts.tap * 0.5) * 10) / 10 };
-    return;
-  }
-  if (f.kind === "captive") { captiveSize(f); return; }
-  delete f.taperDia;
-  if (f.standard === "bspt") delete f.standard;
-  const h = holeSize(f.size);
-  if (!h) return;
-  const fit = f.fit ?? "normal";
-  delete f.cbDia; delete f.cbDepth; delete f.csDia; delete f.csAngle; delete f.threadDepth; delete f.major; delete f.pitch; delete f.cdDia; delete f.cdDepth; delete f.cdAngle;
-  if (f.kind === "tapped") {
-    f.diameter = { v: h.tap };
-    f.major = majorOf(h);
-    f.pitch = h.pitch;
-    f.threadDepth = { v: Math.round(f.major * 2 * 10) / 10 };
-    if (f.end === "blind" && f.depth.v < f.threadDepth.v + h.pitch * 2) f.depth = { v: Math.round((f.threadDepth.v + f.major * 0.5) * 10) / 10 };
-  } else f.diameter = { v: h.clear[fit] };
-  // The head pocket follows the screw type (FR-FT-051); a type without this size falls back to the default one.
-  const pocket = headKind(f) === "csink" ? "csink" : "cbore";
-  if (f.screw && !screwTypes(f.size, pocket).includes(f.screw)) delete f.screw;
-  if (f.screw === defaultScrew(pocket) || (headKind(f) !== "cbore" && headKind(f) !== "csink" && f.kind !== "cdrill")) delete f.screw;
-  const hp = headPocket(f.size, f.screw, pocket) ?? headPocket(f.size, undefined, pocket)!;
-  if (headKind(f) === "cbore") { f.cbDia = { v: hp[0] }; f.cbDepth = { v: hp[1] }; }
-  if (headKind(f) === "csink") { f.csDia = { v: hp[0] }; f.csAngle = { v: (hp[1] * Math.PI) / 180 }; }
-  // Counterdrill: as wide as the screw head's counterbore, to the same depth, with a 118° bottom.
-  if (f.kind === "cdrill") { f.cdDia = { v: hp[0] }; f.cdDepth = { v: hp[1] }; f.cdAngle = { v: (118 * Math.PI) / 180 }; }
-  if (f.kind !== "tapped") { delete f.tclass; delete f.threadMode; }
-  else if (f.tclass && !threadClasses(f.size).includes(f.tclass)) delete f.tclass;
-}
 
 const DEFAULT_COLOR: V3 = [0.72, 0.75, 0.8];
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
