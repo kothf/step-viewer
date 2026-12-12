@@ -8,6 +8,7 @@ import type { CopperMap } from "../thermal/copper";
 import type { FaceRef, Num, V3 } from "../model/types";
 import type { MatRef } from "../tools/materials";
 import type { PrintSettings } from "./print";
+import type { FatigueSetup } from "./fatigue";
 import { newFlowSetup, type FlowSetup } from "../flow/study";
 
 /** `insul` = insulated faces (FR-TBC-002): no heat crosses them, so "all open surfaces" items leave them out. `temp`, `conv` and `rad` are a thermal study's surface conditions: a fixed temperature, convection to air, radiation to the surroundings; `radx` = radiation between two face sets; `chassis` = a chassis wall (FR-TBC-009): a fixed temperature (`temp`) or a thermal resistance to ambient (`rth`), which takes a board package's chassis shares. */
@@ -337,6 +338,11 @@ export interface Study {
    * it (top/bottom layers along `up`) over a sparse core of `infill` %. Absent = solid.
    */
   print?: PrintSettings;
+  /**
+   * Static studies: fatigue check of the result (FR-FAT-001): the loads repeated between full size and a share of it,
+   * read against an S-N curve. Not part of the solve: changing it keeps the results.
+   */
+  fatigue?: FatigueSetup;
   /** Probes: points on the undeformed model, mm, whose result values are read after each solve (FR-RES-005). */
   probes?: V3[];
   /** Static studies: load cases (FR-LOAD-022), each solved on its own with the same supports. None = one case with every load. */
@@ -431,7 +437,7 @@ export const DEFAULT_GAP = 0.1;
 /** Thermal assemblies: still air conducts between bodies facing each other up to this far apart, mm (FR-TCON-004): a resistor lying 1 mm over a board. */
 export const DEFAULT_AIR_SPAN = 2;
 
-export type PlotKind = "vm" | "u" | "ux" | "uy" | "uz" | "sf" | "err" | "temp" | "rise" | "flux" | "dmap" | "cstate";
+export type PlotKind = "vm" | "u" | "ux" | "uy" | "uz" | "sf" | "fsf" | "err" | "temp" | "rise" | "flux" | "dmap" | "cstate";
 
 export const DEFAULT_SETTINGS: StudySettings = { passes: 3, energyTol: 2 };
 export const GRAVITY = 9806.65;
