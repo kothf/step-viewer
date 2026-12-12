@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.935.0] - 2026-12-12
+
+### Added
+
+- Fillet ▸ Cross section: Conic, with a Rho from 0.05 to 0.95 (smaller is flatter, larger runs closer to the corner), or Curvature continuous, which meets both faces with no jump in curvature. For edge fillets with one radius on straight edges between flat faces.
+- Face fillet ▸ Hold line: pick an edge on one face set and the fillet runs out to it, so the edge sets the radius.
+
 ## [1.934.0] - 2026-12-12
 
 ### Added
@@ -6611,7 +6618,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.934.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.935.0...HEAD
+[1.935.0]: https://github.com/kothf/step-viewer/compare/v1.934.0...v1.935.0
 [1.934.0]: https://github.com/kothf/step-viewer/compare/v1.933.0...v1.934.0
 [1.933.0]: https://github.com/kothf/step-viewer/compare/v1.932.0...v1.933.0
 [1.932.0]: https://github.com/kothf/step-viewer/compare/v1.931.0...v1.932.0

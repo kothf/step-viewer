@@ -39,6 +39,9 @@ origin; plate = sheet metal base flange 120 × 80 × 2 (V = 19,200 mm³).
 | P-loftcut, P-boundarycut | Cut-Loft, Boundary Cut | frustum h 20 removed: − 18,667 |
 | P-tpattern | Table driven pattern | two more Ø10 × 5 holes |
 | P-fpattern | Fill pattern | Ø5 × 5 hole at the middle of the 100 × 60 top, spacing 10: square = 45 holes and 44 dots, staggered 60° = 67 holes, square with "1,0; -1,0" skipped = 43 holes |
+| P-fillet-conic, P-fillet-rhobad, P-fillet-conic8 | Fillet, Conic cross section | R5 on a 90° edge × 100 mm: ρ 0.5 takes 25/6 × 100 = 416.7 mm³, ρ 0.8 less; ρ 0.99 refused under the field, no toast |
+| P-fillet-curv | Fillet, Curvature continuous | R5 on a 90° edge × 100 mm: 25/10 × 100 = 250 mm³ |
+| P-fillet-hold | Face fillet with a hold line | slot edge 10 mm back from a 90° corner: R10, 1000 + 2146 mm³ taken, no Radius field |
 | P-spattern | Sketch driven pattern | a hole at each sketch point |
 | P-flex | Flex (bend) | bent body, volume kept |
 | P-wrap | Wrap (emboss 1) | 10 × 10 square on Ø40: + 102.5 |
@@ -221,8 +224,9 @@ numbers in `weldments.mjs`, `weldments2.mjs`, `weldments3.mjs`.
 |---|---|---|
 | 2026-12-10 | 1.925.0 | P 36 of 36, M 8 of 8, K 35 of 35, G 11 of 11, A 6 of 6, S 10 of 10, O 11 of 11, X 8 of 8, H 4 of 4, V 7 of 7 pass after two fixes: Split took no plane picked in the tree; Delete Face on a blind hole's wall said OK and changed nothing (now the walls' floor goes with them, or it says nothing was deleted) |
 | 2026-12-11 | 1.926.0 | Visual round (`SHOTS=1` saves each preview before ✓ and each result after, in `$HT_OUT/vis`): every picture looked at. Fixed: Heal on a clean body was a warning; Delete Body showed no preview of what goes; value labels overlapped; Properties called a part being edited empty. All rows pass again |
-| 2026-12-11 | 1.929.0 | New rows A-mirror-copy and A-mirror-opposite pass against hand values; previews and results looked at (fixed: a bullet before each Opposite hand row) |
+| 2026-12-11 | 1.934.0 | New rows A-mirror-copy and A-mirror-opposite pass against hand values; previews and results looked at (fixed: a bullet before each Opposite hand row) |
 | 2026-12-11 | 1.928.0 | New row P-fpattern (Fill pattern): square, staggered and skipped places pass against hand counts; preview and result pictures looked at |
+| 2026-12-12 | 1.935.0 | New rows P-fillet-conic, -rhobad, -conic8, -curv, -hold pass against hand values; pictures looked at (fixed: the Cross section choice was cut off, now on its own line) |
 
 Note on the wind tunnel at grid level 1 (12 cells across the model): the wake between two cubes one behind the other is
 not resolved there (the back cube read 0.062 N against 0.043 to 0.047 N at levels 2 and 3), and side force under 15°

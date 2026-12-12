@@ -21002,6 +21002,18 @@ try {
     const H = Math.PI * 25 * 20;
     check(fill.ok && fill.dots === 11 && Math.abs(fill.v - (120000 - 12 * H)) < 1 && fill2.ok && Math.abs(fill2.v - (120000 - 11 * H)) < 1,
       `model 1.928: fill pattern of a hole over the top face, 4 × 3 places, one skipped (${JSON.stringify({ fill, fill2 })})`);
+    // model 1.935: conic (rho 0.5) and curvature continuous fillets R5 on the 100 mm front top edge: 25/6 and 25/10 mm² × 100 go.
+    const prof = async (extra) => {
+      await cp.evaluate((extra) => window.__sv.model.store.change("Fillet", doc => {
+        doc.features = doc.features.filter(f => f.id === "s" || f.id === "x");
+        doc.features.push({ id: "fz", type: "fillet", name: "Fillet9", radius: { v: 5 }, edges: [{ faces: ["x:end", "x:side:l1"] }], ...extra });
+      }), extra);
+      await settle();
+      return vol();
+    };
+    const conic = await prof({ profile: "conic", rho: 0.5 }), curv = await prof({ profile: "curvature" });
+    check(conic.ok && Math.abs(conic.v - (120000 - 2500 / 6)) < 0.5 && curv.ok && Math.abs(curv.v - (120000 - 250)) < 0.5,
+      `model 1.935: conic and curvature continuous fillets take 25/6 and 25/10 mm² per mm of edge (${JSON.stringify({ conic, curv })})`);
     // model 1.785: a thin wall from an open line beside the block, then Extrude on an open sketch turns Thin on by itself.
     await cp.evaluate(() => window.__sv.model.store.change("Wall", doc => {
       doc.features = doc.features.filter(f => f.id === "s" || f.id === "x");
