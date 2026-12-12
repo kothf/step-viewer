@@ -1,0 +1,165 @@
+# MöbiusCAD AI Engineering Assistant: Functional Requirements Specification
+
+| | |
+| --- | --- |
+| Document | FRS-MCAD-AI, Functional Requirements Specification for the AI engineering assistant |
+| Version | 0.1 |
+| Date | 2026-12-12 |
+| Owner | Andrey Dumchin |
+| Source | Andrey's specification FRS-AI-13.1 "AI Engineering Assistant for MöbiusCAD", rewritten here in the app's own terms |
+| Product baseline | MöbiusCAD 1.935.0 (parametric parts, assemblies, drawings, PCB view, analyses, scripting API and macros, desktop app) |
+| Status | AI1 in work. Later phases are built slice by slice, one release each. |
+
+---
+
+## 1. Introduction
+
+### 1.1 Purpose
+
+An engineer should be able to say what they want ("a NEMA 17 motor plate, 5 mm thick, with four M3 slots"), see the part it gives, change its sizes, and keep it as ordinary features they can edit by hand. Later the same assistant reads a drawing into a part, lays out drawings and checks a part for manufacturing.
+
+### 1.2 Scope
+
+In scope: language model providers the user brings a key for, an Assistant panel, text to part and edits of the open part through the scripting API (docs/FRS-scripting.md), repair of failed scripts, review before the change is kept, parameters, drawing help, drawing to part, manufacturability checks and board-in-enclosure checks.
+
+Out of scope: a hosted model or any service paid by us (the user brings their own key or runs a local model), training on users' models, and the assistant clicking the user interface.
+
+### 1.3 Design rules
+
+1. **The model writes a macro, never geometry.** Every result is a script for the existing `mc` API, run in the existing sandbox worker (FR-SC-040..045). What it makes are ordinary features: a sketch, an extrude, a fillet, with names in the tree.
+2. **The kernel is the judge.** A script that throws or leaves a failed feature is sent back to the model with the error and its line, at most 3 times. The user sees a result only when it builds, or a plain message when it did not.
+3. **One undo step.** A kept result is one step named "AI: <request>". Discard leaves the document as it was, with no redo step.
+4. **Sizes stay editable.** The model is told to put every main size into a global variable; the Parameters card edits those variables without asking the model again.
+5. **The key stays with the user.** Keys are stored on the device only, encrypted with a key the browser keeps non-extractable; requests go only to the provider's address the user set. Nothing is sent until the user presses Send.
+6. **Nothing runs until asked.** With the panel never opened, the assistant loads no code and makes no connection.
+
+### 1.4 Terms
+
+| Term | Meaning |
+| --- | --- |
+| Provider | Where requests go: OpenRouter, OpenAI, Anthropic, Google Gemini, an OpenAI-compatible gateway (OpenPort gateway, LiteLLM and the like) or a local server (Ollama, LM Studio). |
+| Fast model / Reasoning model | Two model choices per provider: fast for short edits and chat, reasoning (and vision) for whole parts, drawings and audits. |
+| Request | One message of the user in the Assistant panel. |
+| Try | One answer of the model and its run in the sandbox. A request makes 1 to 4 tries (the first and up to 3 repairs). |
+| Review | The state after a try built: the result is in the document, old geometry is shown as an amber ghost, and Keep / Discard decide. |
+
+---
+
+## 2. Baseline
+
+| What exists | Where | What the assistant uses it for |
+| --- | --- | --- |
+| Scripting API `mc`, part/assembly/drawing builders | src/script/api.ts | What the model writes |
+| API declarations and reference | docs/mc.d.ts, src/script/apiDocs.ts `declarations()` | The model's instructions |
+| Sandbox worker, time limit, checks | src/script/runner.ts `runInSandbox` | Runs each try |
+| One undo step, discard with no redo | src/model/doc.ts `DocStore.change`, `mark`, `collapse`, `discardSince` | Keep / Discard |
+| Global variables and expressions | src/model/params.ts | Parameters card |
+| Settings dialog | src/prefsUi.ts | Assistant page (providers, keys, models) |
+
+---
+
+## 3. Phases and release plan
+
+| Phase | Content | Done when |
+| --- | --- | --- |
+| AI1 | Providers and keys (Settings ▸ Assistant, Test connection), Assistant tab in the right panel with header button and status dot (Ctrl+I), text to part and edits of the open part through macros, up to 3 repairs, review (Keep / Discard, amber ghost of the old geometry with an opacity slider), Parameters card, script drawer with Run my edit, progress stages and Stop | AT-AI1-1..10 pass |
+| AI2 | Selection-aware edits (picked faces and edges with their sizes in the request), right-click "Edit with Assistant…", quick prompt bar (Alt+Space), context chips, view picture with the metadata-only lock, size of the request before sending, slash commands, conversation history per document | AT-AI2-1..6 pass |
+| AI3 | Manufacturability audit (FDM, SLA, 3-axis CNC, sheet metal): kernel checks that work without any key (wall thickness, sharp inside vertical corners, overhangs, deep narrow pockets, bend radius), issue cards linked to faces, Locate, Fix with Assistant; the model only explains | AT-AI3-1..5 pass |
+| AI4 | Drawing assistant: title block fill (envelope, mass, scale, date; typed fields kept), view layout proposal (standard views plus a section where there are inside bores), dimensions placed without overlaps | AT-AI4-1..3 pass |
+| AI5 | Drawing to part: PDF, PNG, JPG and DXF in; page picker; feature table with Verified / Inferred / Missing marks; Build when the missing values are typed; inch drawings scaled by 25.4 and said so; views of the result compared with the drawing | AT-AI5-1..4 pass |
+| AI6 | Board in enclosure: a Gerber board outline and drills against an enclosure part: clearance, collisions, standoff positions | AT-AI6-1..2 pass |
+
+Limits named up front:
+
+- The quality of what a model writes depends on the model. Tests use a scripted stand-in server that answers like an OpenAI-compatible provider; real providers are checked by hand when a key is at hand. No claim is made that any model gets a given part right.
+- Browsers call providers directly, so a provider must allow cross-origin requests: OpenAI, Anthropic (with its browser header), Gemini and OpenRouter do; Ollama needs `OLLAMA_ORIGINS` to list the app's address, which the Settings page says.
+- "OpenPort" is a tool-governance protocol (arXiv 2602.20196), not a model provider. AI1 treats an OpenPort gateway as an OpenAI-compatible base URL; its manifest is read in AI2 only if a gateway really serves one.
+- Keys are encrypted at rest with a browser-held key; any code running in the app's own page can still use them, as with every in-browser key. The desktop app's OS keychain is a later step.
+- AI1 sends text only (no view pictures): the metadata-only lock of FR-AI-005 is then always on.
+- AI1 changes parts. Assemblies, drawings, selection-aware edits, audits and drawings in come in AI2 to AI6.
+
+---
+
+## 4. Functional requirements
+
+### 4.1 Providers and keys (AI1)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AI-001 | Settings ▸ Assistant lists providers: OpenRouter, OpenAI, Anthropic, Google Gemini, OpenAI-compatible gateway (OpenPort and others), Local (Ollama, LM Studio). Each has a base URL (filled for the cloud ones, editable for gateways and local), a key field (masked, Show toggle; optional for local) and two model fields, Fast and Reasoning. |
+| FR-AI-002 | Test connection sends one small request to the provider's model list (or a one-word chat where there is none), shows the round trip in ms or the provider's error in plain words, and fills the model suggestions. |
+| FR-AI-003 | Keys are kept only on the device: AES-GCM ciphertext in localStorage `mc:aiKeys`, the AES key a non-extractable CryptoKey in IndexedDB `mc-ai`. Settings files (src/settingsFile.ts) never hold them. Requests go only to the base URL of the chosen provider. Clear key removes it. |
+| FR-AI-004 | The request to the model uses the Reasoning model for a new part or a change of several features, the Fast model for one-line edits (fewer than 12 words with a part open); the panel says which model answered. |
+| FR-AI-005 | (AI2) Before sending, the panel shows what goes with the request (part summary, selection, picture) and its size in tokens; the lock keeps pictures out. |
+
+### 4.2 Text to part (AI1)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AI-010 | A request with no part open makes a new part; with a part open it changes it. The model gets: the `mc` API declarations, rules (millimetres and degrees, sizes as global variables, no `import`, end with `await p.build()`), the part's features, variables, box and volume, and the conversation so far. |
+| FR-AI-011 | (AI2) Picked faces and edges go with the request by name, kind, centre, normal or axis and radius, so "add a 2 mm lip around this face" changes those. |
+| FR-AI-012 | After a try builds, the Parameters card lists the global variables the try added or changed (name, value field with unit). Changing a value changes the variable and the part rebuilds; no request is sent. During review the change joins the "AI:" step. |
+| FR-AI-013 | Keep makes the try one undo step "AI: <first words of the request>"; Discard throws it away with no redo step (a new part is closed). Ctrl+Z after Keep brings back the exact document from before the request. |
+| FR-AI-014 | A try fails when the script throws, the document check fails or a feature fails to build. The next try sends the script, the error and its line, and the failed features' messages. After 4 tries in all the panel says what the last error was and the document is unchanged. |
+| FR-AI-015 | Stop (button or Esc in the panel) ends the request at once: the network request is aborted and a running script's worker is ended. |
+
+### 4.3 Manufacturability audit (AI3)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AI-040 | Process presets FDM, SLA, 3-axis CNC milling and sheet metal, each a set of kernel checks with limits the user can change: minimum wall, inside vertical corner radius against tool radius, overhang angle against the build direction, pocket depth against width, bend radius against thickness. The audit runs without a key. |
+| FR-AI-041 | Each finding is a card with its measured value and the limit (e.g. "Wall 0.62 mm, at least 1.00 mm"), grouped Critical / Warning / Advice; Locate turns the view to it and lights the faces; Fix with Assistant fills a request. |
+| FR-AI-042 | (AI6) Board in enclosure: clearance in mm between the board outline, its tallest parts and the enclosure; collisions lit; standoff positions proposed at the board's mounting holes. |
+
+### 4.4 Drawings (AI4, AI5)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AI-030 | Propose views: the standard three plus a section through inside bores, placed inside the sheet; dimensions from the model items without overlapping other dimensions or views. |
+| FR-AI-031 | Fill empty title block fields (name, envelope L × W × H, mass with the material, scale, date); fields the user typed stay. |
+| FR-AI-020 | Drawing in: PDF, PNG, JPG, DXF; a multi-page PDF shows page thumbnails to pick from. |
+| FR-AI-021 | The model reads the drawing into a feature table (stock, extrudes, pockets, holes, fillets, units, projection); each row Verified, Inferred or Missing; Build is enabled when no row is Missing. |
+| FR-AI-022 | After Build the part's front, top, right and isometric views are compared with the drawing; a table marks matched and inferred features. |
+
+### 4.5 The Assistant panel (AI1 unless marked)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AI-UX-001 | A header button "Assistant" (Ctrl+I) opens the Assistant tab of the right panel. Its dot: green = provider set, amber = no provider or key (the panel offers to set one up), blue and moving = a request is running. |
+| FR-AI-UX-002 | (AI2) Right-click on a face or edge: Edit with Assistant…, Round or chamfer with Assistant…, Check manufacturability here. |
+| FR-AI-UX-003 | (AI2) Alt+Space opens a one-line prompt by the picked item. |
+| FR-AI-UX-004 | The panel: head (provider · model, New conversation, Settings), conversation (requests and answers, each result as a card), composer (auto-growing text field, Send on Enter, Shift+Enter = new line, Stop while running, stage line "1/3 Writing the script…", "2/3 Building…", "3/3 Checking…", "Repair 1 of 3…"). |
+| FR-AI-UX-010 | Review: the result is in the view, the old geometry as a faint amber ghost with its edges; a bar at the bottom of the view holds Keep (Enter), Discard (Esc) and a slider for the ghost's opacity. |
+| FR-AI-UX-011 | Parameters card (FR-AI-012) under the result: name, number field, unit; Reset puts back the values the model gave. |
+| FR-AI-UX-012 | Script drawer, folded by default: the script, Copy, an editable copy and Run my edit, which runs it without the model. |
+
+---
+
+## 5. Non-functional requirements
+
+| ID | Requirement |
+| --- | --- |
+| NFR-AI-001 | Model scripts run in the macro sandbox (no network, no DOM, no storage) with a limit of 10 s of the script's own time per try. |
+| NFR-AI-002 | Everything sent and shown is in millimetres and degrees; inch drawings (AI5) are scaled by 25.4 and the panel says so. |
+| NFR-AI-003 | With a local provider (http://localhost…), no request leaves the machine. |
+| NFR-AI-004 | Until the panel opens, no assistant code is loaded and no connection is made. |
+| NFR-AI-005 | Every new string has a Russian entry; model answers are shown as the model wrote them. |
+
+---
+
+## 6. Acceptance tests
+
+Reference part for AI1, an L bracket: base 60 (X) × 40 (Y) × 4, upright 60 × 4 standing on the base's back edge up to height H, two Ø5.5 through holes in the base. By hand, H = 30: 9,600 + 6,240 − 2·π·2.75²·4 = 15,649.934 mm³; H = 40: 9,600 + 8,640 − 2·π·2.75²·4 = 18,049.934 mm³. Limit named here: variables drive sizes and depths; sketch centres are fixed numbers once placed (the scripting API dimensions sizes and fixes centres), so the prompt tells the model to place sketches so that a size change keeps them right.
+
+| ID | Test | Pass |
+| --- | --- | --- |
+| AT-AI1-1 | Stand-in provider answers with the bracket script; Send "L bracket 60×40×30, 4 mm thick, two M5 holes" | Volume 15,649.934 mm³ within 1e-6; review bar shown; the request carried the API declarations and the rules |
+| AT-AI1-2 | First answer fillets a 15 mm plate's edges at 25 mm, second at 5 mm | Second request holds the error and its line; result kept after one repair; with 4 failing answers the panel shows the last error and the document is unchanged (JSON equal) |
+| AT-AI1-3 | Parameters card: H 30 → 40 | No request sent; volume 18,049.934 mm³; rebuilt within 1.5 s in headless Chromium |
+| AT-AI1-4 | Keep, then Ctrl+Z | One step "AI: …"; document JSON equal to before the request |
+| AT-AI1-5 | Discard | Document equal to before, no redo step; a new part made by the request is closed |
+| AT-AI1-6 | Each provider's request (unit test with a stand-in fetch) | URL, headers and body as the provider documents: OpenAI-style `Authorization: Bearer`, Anthropic `x-api-key` + `anthropic-version` + browser header, Gemini `x-goog-api-key`; no other address called |
+| AT-AI1-7 | Key storage | localStorage holds no plain key; an exported settings file holds none; Clear key removes it |
+| AT-AI1-8 | Answers with `while(true){}` and with `fetch(...)` | Stopped at 10 s / "fetch is not defined", sent back as errors, page keeps working |
+| AT-AI1-9 | Start-up | No assistant chunk fetched and no worker started before the panel opens |
+| AT-AI1-10 | Stop during a slow answer | Request aborted within 0.5 s, document unchanged, panel ready again |

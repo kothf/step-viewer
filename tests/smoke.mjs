@@ -282,9 +282,9 @@ try {
         h: Math.round(tb.getBoundingClientRect().height), cmH: Math.round(cm.getBoundingClientRect().height),
       };
     });
-    check(r.n === 12 && r.pages === 5 && r.tab === "evaluate" && r.named && r.over <= 1 && r.page <= 0 && (w < 1024 || r.h <= 48) && r.cmH <= 80
+    check(r.n === 12 && r.pages === 6 && r.tab === "evaluate" && r.named && r.over <= 1 && r.page <= 0 && (w < 1024 || r.h <= 48) && r.cmH <= 80
       && (w < 1024 || r.off.length === 0) && (w < 1280 || r.pagesOff.length === 0) && r.lblOut.length === 0,
-      `command bar ${w}px: Evaluate holds the 12 tools${w >= 1024 ? " on screen" : ""}, ${w >= 1280 ? "5 panel pages in view, " : ""}one-row header (${JSON.stringify(r)})`);
+      `command bar ${w}px: Evaluate holds the 12 tools${w >= 1024 ? " on screen" : ""}, ${w >= 1280 ? "6 panel pages in view, " : ""}one-row header (${JSON.stringify(r)})`);
   }
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.waitForTimeout(150);
@@ -22387,6 +22387,42 @@ return JSON.stringify({ out, ev, tm });`);
     const field = await right("#set-q");
     check(header && status && field === false,
       `1.923: right-clicks on the header and status bar get no browser menu, a text field keeps it (${JSON.stringify({ header, status, field })})`);
+    await ctx.close();
+  }
+  // 1.940: the Assistant (docs/FRS-ai.md AI1) with a stand-in OpenAI-compatible model: the reply's macro makes the
+  // bracket in a new part, a Parameters edit rebuilds it with no request, Keep leaves one "AI: …" undo step.
+  if (inShard(3)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const ap = await ctx.newPage();
+    ap.on("pageerror", e => errors.push(e.message));
+    const BASE = "https://standin.example/v1", sent = [];
+    const macro = 'const p = mc.part ?? mc.newPart("Bracket");\np.setVar("W", "60 mm"); p.setVar("D", "40 mm"); p.setVar("H", "30 mm"); p.setVar("T", "4 mm");\nconst s = p.sketch("XY"); s.rect(0, 0, "W", "D");\nconst base = p.extrude(s, "T");\nconst u = p.sketch("XY"); u.rect(0, 18, "W", 4); p.extrude(u, "H");\nconst h = p.sketch(base.face("top")); h.circle(-15, -5, 2.75); h.circle(15, -5, 2.75); p.cut(h);\nawait p.build();';
+    await ap.route(`${BASE}/**`, async route => {
+      const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, POST" };
+      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+      sent.push(route.request().url());
+      return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { role: "assistant", content: "```js\n" + macro + "\n```" } }] }) });
+    });
+    await ap.addInitScript(b => { try { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:ai", JSON.stringify({ provider: "gateway", providers: { gateway: { base: b, fast: "stand-fast", reasoning: "stand-think" } } })); } catch {} }, BASE);
+    await ap.goto(`${origin}/index.html?debug`);
+    await ap.waitForFunction(() => window.__sv);
+    const dot = await ap.getAttribute("#ai-btn", "data-state");
+    await ap.keyboard.press("Control+i");
+    await ap.waitForSelector("#rp-ai.on #ai-q:not([disabled])");
+    await ap.fill("#ai-q", "an L bracket 60 x 40 mm, 4 mm thick, upright 30 mm high, two 5.5 mm holes");
+    await ap.press("#ai-q", "Enter");
+    await ap.waitForSelector(".ai-review", { timeout: 120000 });
+    const vol = () => ap.evaluate(() => window.__sv.model?.last()?.props?.volume ?? 0);
+    await ap.waitForFunction(() => (window.__sv.model?.last()?.props?.volume ?? 0) > 0, null, { timeout: 60000 }).catch(() => {});
+    const v30 = await vol(), n = sent.length;
+    await ap.fill('[data-ai-var="H"]', "40 mm");
+    await ap.press('[data-ai-var="H"]', "Enter");
+    await ap.waitForFunction(() => Math.abs((window.__sv.model?.last()?.props?.volume ?? 0) - 18049.934) < 0.01, null, { timeout: 60000 }).catch(() => {});
+    const v40 = await vol();
+    await ap.click(".ai-review [data-ai=keep]");
+    const label = await ap.evaluate(() => window.__sv.model.store.undoLabel);
+    check(dot === "ready" && Math.abs(v30 - 15649.934) < 0.01 && Math.abs(v40 - 18049.934) < 0.01 && sent.length === n && /^AI: /.test(label) && sent.every(u => u.startsWith(BASE)),
+      `1.940: the Assistant builds the bracket from a stand-in model's macro, H 30 → 40 needs no request, Keep = one AI step (${JSON.stringify({ dot, v30, v40, requests: sent.length, label })})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.

@@ -2,6 +2,7 @@
 // left, a search over all of them, the page on the right. OK stores, Cancel leaves everything as it was;
 // Reset page / Reset all fill the fields with the defaults (OK still stores them). Values live in prefs.ts
 // (localStorage) or, for language, theme, tips, units and decimals, behind the host.
+import { assistantPage, bindAssistant } from "./ai/settingsPage";
 import { t } from "./i18n";
 import { trapFocus } from "./ui";
 import { AUTOSAVE_CHOICES, CACHE_CHOICES, DEFAULT_PREFS, DRW_ARROWS, DRW_LINES, DRW_SIZES, DRW_TEXT, MAX_WORKERS, PICK_RADIUS, RESTART_KEYS, threadsFor, loadPrefs, setPrefs, settingMatches, type PrefKey, type Prefs } from "./prefs";
@@ -35,7 +36,7 @@ export interface PrefsHost {
   commands?(): [string, string, string][];
 }
 
-export type SettingsPage = "general" | "units" | "view" | "mouse" | "keys" | "modelling" | "sketch" | "materials" | "drawings" | "assemblies" | "analysis" | "performance";
+export type SettingsPage = "general" | "units" | "view" | "mouse" | "keys" | "modelling" | "sketch" | "materials" | "drawings" | "assemblies" | "analysis" | "performance" | "assistant";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const UNITS = ["mm", "cm", "m", "in", "ft"];
@@ -68,6 +69,7 @@ const PAGES: [SettingsPage, string, string][] = [
   ["drawings", "Drawings", "M2.5 2.5h11v11h-11zM8.5 10.5h5M8.5 10.5v3M4.5 4.5h4v4h-4z"],
   ["assemblies", "Assemblies", "M2.5 2.5h5v5h-5zM8.5 8.5h5v5h-5zM7.5 5h3.5v3.5"],
   ["analysis", "Analysis", "M2 13.5h12M3.5 11l3-4 3 2 4-6"],
+  ["assistant", "Assistant", "M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4zM12.5 10.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"],
   ["performance", "Performance", "M2.5 11.5a5.5 5.5 0 1 1 11 0M8 11.5l2.5-3.5M4.5 11.5h.01M11.5 11.5h.01"],
 ];
 
@@ -219,6 +221,7 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         + row("Analysis threads", "Cores a structural, thermal or flow analysis may use. Fewer leaves the computer free for other work.", sel(`data-p="simThreads"`, counts(p.simThreads, threadsFor(cores), 1, Math.max(cores, 1))))
         + chk("drawHelper", "Drawing helper", "A second process makes exact drawing views on computers with 4 or more threads.")
         + (isDesktop() ? chk("nativeSolver", "Native code", "The app opens files, solves analyses and builds flow grids with its own code on all cores instead of the web engine. Turn it off only to compare results.") : "")),
+    assistant: assistantPage(row, group),
     materials: group("New parts",
       row("Material of new parts", "New parts start with this material; parts you already have keep theirs. Change a part's material in its properties.", id =>
         `<input type="hidden" data-p="newMaterial" value="${esc(p.newMaterial)}" /><span class="set-mat" data-v="newmat" translate="no"></span>`
@@ -308,6 +311,7 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
   dlg.addEventListener("cancel", e => { if (q.value && document.activeElement === q) e.preventDefault(); });
   dlg.querySelectorAll('[data-a="cancel"]').forEach(b => b.addEventListener("click", close));
   dlg.querySelector('[data-a="gestures"]')!.addEventListener("click", () => host.gestures());
+  const saveAssistant = bindAssistant(dlg);
 
   // Materials page: the material of new parts (kept in a hidden field until OK) and the libraries.
   const matField = dlg.querySelector<HTMLInputElement>('[data-p="newMaterial"]')!;
@@ -480,6 +484,7 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
     const lang = hv("lang").value;
     const restart = RESTART_KEYS.some(k => k in out && out[k] !== p[k]);
     setPrefs(out as Partial<Prefs>);
+    saveAssistant();
     if (cmds.length) saveShortcuts(keys);
     close();
     if (restart) toast(t("Process and thread settings take effect after a reload."), "info", { label: t("Reload now"), run: () => location.reload() });
