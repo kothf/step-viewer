@@ -6,6 +6,12 @@ export const IDENTITY: Tf = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 
 export function translation(d: V3): Tf { return [1, 0, 0, d[0], 0, 1, 0, d[1], 0, 0, 1, d[2]]; }
 
+/** Mirror about the plane through `p` with unit normal `n` (determinant −1; its own inverse). */
+export function reflection(p: V3, n: V3): Tf {
+  const [x, y, z] = n, d = 2 * (n[0] * p[0] + n[1] * p[1] + n[2] * p[2]);
+  return [1 - 2 * x * x, -2 * x * y, -2 * x * z, d * x, -2 * y * x, 1 - 2 * y * y, -2 * y * z, d * y, -2 * z * x, -2 * z * y, 1 - 2 * z * z, d * z];
+}
+
 /** Rotation by `a` radians about the axis through `o` along unit `u`. */
 export function rotation(o: V3, u: V3, a: number): Tf {
   const c = Math.cos(a), s = Math.sin(a), k = 1 - c, [x, y, z] = u;

@@ -1734,7 +1734,9 @@ export class Modeller {
     const oc = this.oc;
     if (!prev) throw new FeatureError("E-FT-NOBODY", "There is no body yet.");
     const k: V3 = f.axes ? [f.fx?.v ?? 1, f.fy?.v ?? 1, f.fz?.v ?? 1] : [f.factor.v, f.factor.v, f.factor.v];
-    if (k.some(x => !(x > 1e-9))) throw new FeatureError("E-BDY-SCALE", "The scale factor must be more than 0.");
+    // Per axis −1 on one axis and 1 on the others = a mirror about that axis' plane (opposite hand parts, FR-ASM-022).
+    const flipAxis = f.axes && k.filter(x => Math.abs(x + 1) < 1e-12).length === 1 && k.filter(x => Math.abs(x - 1) < 1e-12).length === 2 ? k.findIndex(x => x < 0) : -1;
+    if (flipAxis < 0 && k.some(x => !(x > 1e-9))) throw new FeatureError("E-BDY-SCALE", "The scale factor must be more than 0.");
     const list = this.bodyList(prev);
     const picked = f.bodies.length ? this.pickedBodies(list, prev, f.bodies) : list.map((_b, i) => i);
     const out: Named[] = list.map((b, i) => {
@@ -1742,7 +1744,12 @@ export class Modeller {
       let c: V3 = [0, 0, 0];
       if (f.about === "centroid") { const p = new oc.GProp_GProps_1(); oc.BRepGProp.VolumeProperties_1(b.shape, p, true, false, false); c = this.xyz(p.CentreOfMass()); }
       let mk: any;
-      if (!f.axes) {
+      if (flipAxis >= 0) {
+        const tr = new oc.gp_Trsf_1();
+        const n: V3 = [0, 0, 0]; n[flipAxis] = 1;
+        tr.SetMirror_3(new oc.gp_Ax2_3(this.P(c), this.D(n)));
+        mk = new oc.BRepBuilderAPI_Transform_2(b.shape, tr, true);
+      } else if (!f.axes) {
         const tr = new oc.gp_Trsf_1();
         tr.SetScale(this.P(c), k[0]);
         mk = new oc.BRepBuilderAPI_Transform_2(b.shape, tr, true);

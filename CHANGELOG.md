@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.934.0] - 2026-12-12
+
+### Added
+
+- Mirror components in assemblies (Assembly tab ▸ Mirror): pick a flat face or an origin plane, then the components. Each mirrored copy is the same part turned round to the other side; tick Opposite hand for a component to get its left- or right-hand version instead, a mirrored part named "(mirrored)" that is made from the original and follows its changes. The copies show see-through until ✓ and then follow their seeds.
+
 ## [1.933.0] - 2026-12-12
 
 ### Changed
@@ -6605,7 +6611,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.932.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.934.0...HEAD
+[1.934.0]: https://github.com/kothf/step-viewer/compare/v1.933.0...v1.934.0
 [1.933.0]: https://github.com/kothf/step-viewer/compare/v1.932.0...v1.933.0
 [1.932.0]: https://github.com/kothf/step-viewer/compare/v1.931.0...v1.932.0
 [1.931.0]: https://github.com/kothf/step-viewer/compare/v1.930.0...v1.931.0
