@@ -311,7 +311,7 @@ log(p.dim("W"));
 setDim(name: string, value: Num): void
 ```
 
-Changes a sketch dimension, "D1@Sketch2".
+Changes a sketch dimension, "D1@Sketch2", or a feature's own value, "depth@Extrude1" (the names `drivers()` gives).
 
 ```js
 const k = p.sketch(plate.face("top"));
@@ -671,6 +671,97 @@ Builds the part as it is now and says what came out: volume, mass, faces, edges,
 ```js
 const b = await p.build();
 log(b.volume, "mm³", b.ok ? "" : b.errors);
+```
+
+### part.owner
+
+```ts
+owner(ref: FaceRef | EdgeRef | string): Feature | null
+```
+
+The feature that made a face (of an edge: its first face), or null for a name no feature made.
+
+```js
+log(p.owner(plate.face("top"))?.name);
+```
+
+### part.drivers
+
+```ts
+drivers(ref: FaceRef | EdgeRef | string): Driver[]
+```
+
+The values that set a face's size and place: the dimensions of its sketch curve first (those on the curve, then those on its end points), then the values of the feature that made it. Pass a `name` to `setDim`.
+
+```js
+const d = p.drivers(plate.face("top"));
+log(d.map(x => x.name + " = " + x.value));
+p.setDim("depth@" + plate.name, 25);
+```
+
+### part.faces
+
+```ts
+faces(filter?: FaceFilter): Promise<FaceRef[]>
+```
+
+Faces of the built part that fit every field of the filter, in build order. Builds first when needed: use `await`.
+
+```js
+const tops = await p.faces({ kind: "plane", normal: [0, 0, 1] });
+log(tops.length);
+```
+
+### part.face
+
+```ts
+face(filter: FaceFilter): Promise<FaceRef>
+```
+
+The one face that fits the filter; an error naming the fits when there are none or several.
+
+```js
+const top = await p.face({ kind: "plane", normal: [0, 0, 1] });
+p.fillet(p.edge(top, plate.face(sides[0])), 2);
+```
+
+### part.faceInfo
+
+```ts
+faceInfo(ref: FaceRef | string): Promise<BuildFace>
+```
+
+What the build says about one face: kind, feature, area, point, normal or axis, radius.
+
+```js
+const f = await p.faceInfo(plate.face("top"));
+log(f.kind, f.area);
+```
+
+### part.adjacent
+
+```ts
+adjacent(ref: FaceRef | string): Promise<FaceRef[]>
+```
+
+The faces that share an edge with a face.
+
+```js
+const n = await p.adjacent(plate.face("top"));
+log(n.length);
+```
+
+### part.measure
+
+```ts
+measure(a: FaceRef | string | V3, b: FaceRef | string | V3): Promise<Measured>
+```
+
+Distance and angle between flat faces, round faces (by their axis), spheres (by their centre) and points [x, y, z]. Distance is null where the two meet (planes at an angle); angle is null with a point.
+
+```js
+const m = await p.measure(plate.face("top"), plate.face("bottom"));
+log(m.distance, m.angle);
 ```
 
 ## Feature
@@ -1211,7 +1302,10 @@ Plain objects the API gives back or takes as options.
 |---|---|---|
 | `name` | `string` | Face name, usable as a FaceRef's `face`. |
 | `kind` | `string` | plane, cylinder, cone, sphere, torus or other. |
+| `feature` | `string \| null` | Name of the feature that made the face. |
 | `area` | `number` | Area, mm². |
+| `point` | `V3` | A flat face's centre of area, the middle of a round face's axis, a sphere's centre (mm). |
+| `axis?` | `V3` | Axis direction of a round face. |
 | `normal?` | `V3` | Outward normal of a flat face. |
 | `radius?` | `number` | Radius of a round face, mm. |
 
@@ -1413,3 +1507,30 @@ Plain objects the API gives back or takes as options.
 |---|---|---|
 | `added` | `string[]` | Configurations the table added. |
 | `changed` | `string[]` | Configurations the table changed. |
+
+### Driver
+
+| Name | Type | |
+|---|---|---|
+| `name` | `string` | "D1@Sketch1" for a sketch dimension, "depth@Extrude1" for a feature's value: `setDim` takes it. |
+| `value` | `number` | Its value in mm or degrees. |
+| `unit` | `"mm" \| "deg"` | Unit of `value`. |
+| `expr?` | `string` | The expression it follows, when it has one. |
+
+### FaceFilter
+
+| Name | Type | |
+|---|---|---|
+| `kind?` | `string \| string[]` | plane, cylinder, cone, sphere, torus or other. |
+| `normal?` | `V3` | Outward normal of a flat face, within `tol`. |
+| `axis?` | `V3` | Axis of a round face, either way, within `tol`. |
+| `radius?` | `number` | Radius of a round face, mm. |
+| `feature?` | `string \| Feature` | The feature that made the face. |
+| `tol?` | `number` | Angle tolerance in degrees, default 1. |
+
+### Measured
+
+| Name | Type | |
+|---|---|---|
+| `distance` | `number \| null` | mm: between parallel planes, a plane and a parallel axis, two axes, or to a point; null where they meet. |
+| `angle` | `number \| null` | Degrees: between planes 0..180, with an axis 0..90; null with a point. |

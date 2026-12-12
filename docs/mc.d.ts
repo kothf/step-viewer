@@ -52,7 +52,7 @@ interface Part {
   removeVar(name: string): void;
   /** The value of a variable or a dimension ("D1@Sketch2"), mm or degrees. */
   dim(name: string): number;
-  /** Changes a sketch dimension, "D1@Sketch2". */
+  /** Changes a sketch dimension, "D1@Sketch2", or a feature's own value, "depth@Extrude1" (the names `drivers()` gives). */
   setDim(name: string, value: Num): void;
   /** A copy of the part document, as saved in the file. */
   json(): Record<string, any>;
@@ -108,6 +108,20 @@ interface Part {
   rollTo(feature: Feature | string | null): void;
   /** Builds the part as it is now and says what came out: volume, mass, faces, edges, errors. Use `await`. */
   build(): Promise<BuildInfo>;
+  /** The feature that made a face (of an edge: its first face), or null for a name no feature made. */
+  owner(ref: FaceRef | EdgeRef | string): Feature | null;
+  /** The values that set a face's size and place: the dimensions of its sketch curve first (those on the curve, then those on its end points), then the values of the feature that made it. Pass a `name` to `setDim`. */
+  drivers(ref: FaceRef | EdgeRef | string): Driver[];
+  /** Faces of the built part that fit every field of the filter, in build order. Builds first when needed: use `await`. */
+  faces(filter?: FaceFilter): Promise<FaceRef[]>;
+  /** The one face that fits the filter; an error naming the fits when there are none or several. */
+  face(filter: FaceFilter): Promise<FaceRef>;
+  /** What the build says about one face: kind, feature, area, point, normal or axis, radius. */
+  faceInfo(ref: FaceRef | string): Promise<BuildFace>;
+  /** The faces that share an edge with a face. */
+  adjacent(ref: FaceRef | string): Promise<FaceRef[]>;
+  /** Distance and angle between flat faces, round faces (by their axis), spheres (by their centre) and points [x, y, z]. Distance is null where the two meet (planes at an angle); angle is null with a point. */
+  measure(a: FaceRef | string | V3, b: FaceRef | string | V3): Promise<Measured>;
 }
 
 interface Feature {
@@ -233,8 +247,14 @@ interface BuildFace {
   readonly name: string;
   /** plane, cylinder, cone, sphere, torus or other. */
   readonly kind: string;
+  /** Name of the feature that made the face. */
+  readonly feature: string | null;
   /** Area, mm². */
   readonly area: number;
+  /** A flat face's centre of area, the middle of a round face's axis, a sphere's centre (mm). */
+  readonly point: V3;
+  /** Axis direction of a round face. */
+  readonly axis?: V3;
   /** Outward normal of a flat face. */
   readonly normal?: V3;
   /** Radius of a round face, mm. */
@@ -483,6 +503,39 @@ interface TableResult {
   readonly added: string[];
   /** Configurations the table changed. */
   readonly changed: string[];
+}
+
+interface Driver {
+  /** "D1@Sketch1" for a sketch dimension, "depth@Extrude1" for a feature's value: `setDim` takes it. */
+  readonly name: string;
+  /** Its value in mm or degrees. */
+  readonly value: number;
+  /** Unit of `value`. */
+  readonly unit: "mm" | "deg";
+  /** The expression it follows, when it has one. */
+  readonly expr?: string;
+}
+
+interface FaceFilter {
+  /** plane, cylinder, cone, sphere, torus or other. */
+  kind?: string | string[];
+  /** Outward normal of a flat face, within `tol`. */
+  normal?: V3;
+  /** Axis of a round face, either way, within `tol`. */
+  axis?: V3;
+  /** Radius of a round face, mm. */
+  radius?: number;
+  /** The feature that made the face. */
+  feature?: string | Feature;
+  /** Angle tolerance in degrees, default 1. */
+  tol?: number;
+}
+
+interface Measured {
+  /** mm: between parallel planes, a plane and a parallel axis, two axes, or to a point; null where they meet. */
+  readonly distance: number | null;
+  /** Degrees: between planes 0..180, with an axis 0..90; null with a point. */
+  readonly angle: number | null;
 }
 
 /** The app. */
