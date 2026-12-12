@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Assistant (right panel ▸ Assistant, the ✦ button in the header, Ctrl+I): describe a part in your own words and a model you choose writes it as a macro, which runs in the macro sandbox; when the build fails, the error goes back to the model, up to 3 repairs. The result shows with the shape before it in amber: Keep (Enter) makes it one undo step, Discard (Esc) puts the part back. Sizes come as variables in a Parameters card, so changing them rebuilds without asking the model again. The script is there to read, change and run yourself.
+- Settings ▸ Assistant: pick a provider (OpenRouter, OpenAI, Anthropic, Google Gemini, any OpenAI-compatible gateway such as OpenPort or LiteLLM, or a local server such as Ollama or LM Studio), its address, your own key and a fast and a reasoning model; Test connection lists the models the provider offers. The key is kept encrypted in this browser and sent only to that provider. Nothing is paid through MöbiusCAD: you use your own account.
+
 ## [1.935.0] - 2026-12-12
 
 ### Added
