@@ -3251,6 +3251,7 @@ if (docs) docs.extra = {
 vaultPanel.onExplorer = () => vaultExplorer.show();
 vaultPanel.listeners.add(() => { if (vaultExplorer.tabbed || drawing.vault) docs?.render(); });
 onLangChange(syncVaultButton);
+vaultPanel.listeners.add(() => vaultMenu.stale());
 $("#vault-btn").addEventListener("click", e => vaultMenu.toggle(e.currentTarget as HTMLElement));
 
 // ---------- display / views ----------
@@ -4557,6 +4558,8 @@ installDesktopMenu({
   recent: async () => (await recentList()).map(r => r.name),
   runFile: id => void fileMenu.run(id),
   help: topic => help.open(topic),
+  vault: fresh => vaultMenu.entries(fresh),
+  runVault: id => void vaultMenu.run(id),
 });
 $("#file-btn").addEventListener("click", e => fileMenu.toggle(e.currentTarget as HTMLElement));
 

@@ -5718,11 +5718,11 @@ try {
     await mp.click('#drw [data-a="back"]');
     await mp.waitForFunction(id => window.__sv.modeller.active && window.__sv.modeller.vault?.id === id, ids.part, { timeout: 60000 }).catch(() => {});
     const mtie = await mp.evaluate(() => window.__sv.modeller.vault?.id ?? "");
-    const desk = await mp.evaluate(() => { document.documentElement.classList.add("desktop"); const h = getComputedStyle(document.querySelector("#file-btn")).display; document.documentElement.classList.remove("desktop"); return [h, getComputedStyle(document.querySelector("#file-btn")).display]; });
+    const desk = await mp.evaluate(() => { const shown = s => { const e = document.querySelector(s); return !!e && getComputedStyle(e).display !== "none"; }; const copies = ["#file-btn", "#new-part", "#settings-btn", "#theme", "#lang-btn", "#help-btn"]; document.documentElement.classList.add("desktop"); const h = copies.filter(shown); document.documentElement.classList.remove("desktop"); return [h.length ? h.join(",") : "none", getComputedStyle(document.querySelector("#file-btn")).display]; });
     check(/^v\d+ · Draft/.test(dchip.chip) && !/ · v\d/.test(dchip.name) && / · v\d/.test(dchip.tab) && /Read-only: the file is checked in/.test(robar) && /Check out/.test(robar) && rotoast && roGone,
       `vault 1.932: a vault drawing's window shows its vault state, and a checked-in one says so with Check out on the bar and on Save (${JSON.stringify(dchip)} | ${robar} | ${rotoast} | ${roGone})`);
     check(mtie === ids.part && desk[0] === "none" && desk[1] !== "none",
-      `vault 1.932: Model in a vault drawing opens the vault's part, and the desktop app hides the page's File button (${mtie} / ${ids.part} | ${desk})`);
+      `vault 1.932: Model in a vault drawing opens the vault's part, and the desktop app hides the page's copies of its native menus (File, New, Settings, theme, language, Help; 1.933) (${mtie} / ${ids.part} | ${desk})`);
     await ctx.close();
   }
 

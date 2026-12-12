@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.933.0] - 2026-12-12
+
+### Changed
+
+- Desktop app: every command now has one place. The window's own menu bar holds File, Edit, View, Vault and Help, so the page no longer shows its copies of them: New part and New ▾, Settings, the theme and language switches, Help and the name with the version are gone from the header. The Vault button stays only while a vault is open, to show that one is.
+- Desktop app: Settings… is in the Edit menu only (it was in File too).
+- Desktop app: the menu bar has a Vault menu with the same commands as the page's Vault menu (new or open a vault, check out, check in, history, the vault panel and explorer).
+- Desktop app: the Help menu adds Getting started, Keyboard and mouse and Report a problem; its first item is called Contents.
+- Desktop app: the theme item says what it switches to (Light theme or Dark theme).
+- Desktop app: the window title shows the open document's name, as in the browser tab.
+
 ## [1.932.0] - 2026-12-12
 
 ### Added
@@ -6595,6 +6606,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.932.0...HEAD
+[1.933.0]: https://github.com/kothf/step-viewer/compare/v1.932.0...v1.933.0
 [1.932.0]: https://github.com/kothf/step-viewer/compare/v1.931.0...v1.932.0
 [1.931.0]: https://github.com/kothf/step-viewer/compare/v1.930.0...v1.931.0
 [1.930.0]: https://github.com/kothf/step-viewer/compare/v1.929.0...v1.930.0
