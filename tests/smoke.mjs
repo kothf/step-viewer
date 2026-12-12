@@ -17380,6 +17380,106 @@ try {
     await ctx.close();
   }
 
+  // --- Buckling study (1.936.0): a 20 × 20 × 200 steel bar held at one end and pushed on the other with 10 kN.
+  // Euler, fixed-free: P = π² E I / (4 L²) = π² · 210 000 · 13 333 / 160 000 = 172.7 kN, so the lowest load factor is 17.3. ---
+  if (inShard(1)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const bp = await ctx.newPage();
+    bp.on("pageerror", e => errors.push(e.message));
+    bp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await bp.goto(`${origin}/index.html?debug`);
+    await bp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await bp.goto(`${origin}/index.html?debug`);
+    await bp.waitForFunction(() => window.__sv);
+    await bp.click("#new-part");
+    await bp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    const settle = async () => { await bp.waitForTimeout(150); await bp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 }); };
+    await bp.evaluate(() => window.__sv.model.store.change("Part", d => {
+      const P = (k, x, y) => ({ id: `s1p${k}`, t: "point", x, y }), L = (k, a, b) => ({ id: `s1l${k}`, t: "line", a: `s1p${a}`, b: `s1p${b}` });
+      d.features.push({ id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P(1, -10, 0), P(2, 10, 0), P(3, 10, 200), P(4, -10, 200), L(1, 1, 2), L(2, 2, 3), L(3, 3, 4), L(4, 4, 1)] },
+        { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } });
+      d.material = { name: "Test steel", density: 7.85, E: 210, nu: 0.3, sy: 235 };
+    }));
+    await settle();
+    const at = name => bp.evaluate(n => {
+      const v = window.__sv.viewer, part = v.parts[0], names = window.__sv.model.last().faceNames, f = part.data.faces[names.indexOf(n)];
+      const s = v.toWorld(part, f.center).clone().project(v.camera), r = v.renderer.domElement.getBoundingClientRect();
+      return { x: r.left + ((s.x + 1) / 2) * r.width, y: r.top + ((1 - s.y) / 2) * r.height };
+    }, name);
+    const sim = () => bp.evaluate(() => window.__sv.sim.state());
+    const solved = async () => { await bp.waitForFunction(() => { const s = window.__sv.sim.state(); return !s.running && (s.done || s.error); }, null, { timeout: 300000 }); await bp.waitForTimeout(400); };
+    await bp.click("#cm-t-simulation");
+    const start = await bp.evaluate(() => [...document.querySelectorAll("#sim-tree .sim-empty .sim-start button")].map(b => b.dataset.a).join());
+    await bp.click('#sim-tree .sim-empty [data-a="newbuckling"]');
+    await settle();
+    const set = await bp.evaluate(() => ({ kind: document.querySelector('#sim-tree [data-v="kind"]')?.textContent, shapes: document.querySelector('#sim-tree [data-k="modes"]')?.value, refine: document.querySelector('#sim-tools [data-s="refine"]')?.disabled ?? null,
+      print: !!document.querySelector("#sim-tree .sim-print"), studies: window.__sv.model.store.doc.studies.map(s => [s.name, s.kind]) }));
+    await bp.click('#sim-tools [data-s="fixed"]');
+    let p = await at("f1:side:s1l1");
+    await bp.mouse.click(p.x, p.y);
+    await bp.waitForTimeout(200);
+    await bp.click("#sim-pm .pm-ok");
+    await settle();
+    // the far end is seen from the back
+    const cb = await bp.locator("#viewport canvas").first().boundingBox();
+    await bp.mouse.move(cb.x + 30, cb.y + cb.height - 30);
+    await bp.locator("#viewport canvas").first().focus().catch(() => {});
+    await bp.keyboard.press("Space");
+    await bp.click('.nav-pick [data-nv="back"]');
+    await bp.waitForTimeout(900);
+    await bp.click('#sim-tools [data-s="force"]');
+    p = await at("f1:side:s1l3");
+    await bp.mouse.click(p.x, p.y);
+    await bp.fill('#sim-pm [data-n="value"]', "10 kN");
+    await bp.keyboard.press("Tab");
+    await bp.click("#sim-pm .pm-ok");
+    await settle();
+    await bp.selectOption('#sim-tree [data-k="passes"]', "2");
+    await settle();
+    const loads = await bp.evaluate(() => window.__sv.model.store.doc.studies[0].loads.map(l => [l.type, l.value?.v, l.faces.map(f => f.name).join()]));
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const b1 = await sim();
+    const bTab = await bp.evaluate(() => ({ rows: document.querySelectorAll("#sim-tree table.sim-buckles tbody tr").length, f: document.querySelector('#sim-tree [data-v="bfactor"]')?.textContent ?? "", verdict: document.querySelector('#sim-tree [data-v="bverdict"]')?.textContent ?? "",
+      warn: !!document.querySelector('#sim-tree [data-v="bverdict"].sim-warn'), limit: !!document.querySelector('#sim-tree [data-v="blimit"]'), wide: document.querySelector("#tab-sim").scrollWidth - document.querySelector("#tab-sim").clientWidth,
+      legend: document.querySelector("#sim-legend label, #sim-legend .sim-lrow")?.textContent ?? "" }));
+    await bp.click('#sim-tree table.sim-buckles tbody tr[data-mode="2"]');
+    await bp.waitForTimeout(300);
+    const b2 = await sim();
+    // five times the wanted factor's worth of load: it buckles, and the verdict warns
+    await bp.click('#sim-tree .sim-loads .sim-row [data-a="edit"]');
+    await bp.fill('#sim-pm [data-n="value"]', "200 kN");
+    await bp.keyboard.press("Tab");
+    await bp.click("#sim-pm .pm-ok");
+    await settle();
+    const b3 = await sim();
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const b4 = await sim();
+    const warn = await bp.evaluate(() => ({ warn: !!document.querySelector('#sim-tree [data-v="bverdict"].sim-warn'), text: document.querySelector('#sim-tree [data-v="bverdict"]')?.textContent ?? "" }));
+    await bp.click("#lang-btn");
+    await bp.waitForTimeout(300);
+    const bLeft = await bp.evaluate(() => {
+      const bad = [];
+      for (const root of [document.querySelector("#sim-tree"), document.querySelector("#sim-tools"), document.querySelector("#sim-legend")]) {
+        const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) if (!n.parentElement.closest('[translate="no"]') && /[A-Za-z]{3,}/.test(n.data.replace(/\b(GPa|MPa|mm|GIF|STL)\b/g, ""))) bad.push(n.data.trim());
+        for (const e of root.querySelectorAll("[title], [aria-label]")) for (const a of ["title", "aria-label"]) { const v = e.getAttribute(a); if (v && /[A-Za-z]{3,}/.test(v.replace(/\b(GIF|STL)\b/g, "")) && !e.closest('[translate="no"]')) bad.push(v); }
+      }
+      return bad;
+    });
+    await bp.click("#lang-btn");
+    const want = Math.PI ** 2 * 210000 * (20 ** 4 / 12) / (4 * 200 ** 2) / 10000, bf = (b1.modes ?? []).map(m => m.factor);
+    check(start === "new,newmodal,newbuckling" && set.kind === "Buckling" && set.shapes === "4" && set.refine !== false && !set.print && JSON.stringify(set.studies) === JSON.stringify([["Buckling 1", "buckling"]])
+      && JSON.stringify(loads) === JSON.stringify([["force", 10000, "f1:side:s1l3"]])
+      && !b1.error && b1.kind === "buckling" && bf.length === 4 && Math.abs(bf[0] / want - 1) < 0.05 && Math.abs(bf[1] / bf[0] - 1) < 0.02 && bf[2] > 6 * bf[0] && b1.plot.shown
+      && bTab.rows === 4 && !bTab.warn && /could grow/.test(bTab.verdict) && bTab.limit && bTab.wide <= 0
+      && b2.mode === 2 && b2.plot.shown && b3.stale
+      && !b4.error && Math.abs(b4.modes[0].factor / (want / 20) - 1) < 0.05 && warn.warn && /gives way at/.test(warn.text) && bLeft.length === 0,
+      `sim 1.936: a buckling study of a pushed bar finds Euler's load factor twice (two sideways directions), draws the shape clicked, warns when the factor falls under 1; the tab is translated (${JSON.stringify({ start, set, loads, error: [b1.error, b4.error], bf, want, bTab, mode: b2.mode, stale: b3.stale, f4: b4.modes?.[0]?.factor, warn, left: bLeft.slice(0, 6) })})`);
+    await ctx.close();
+  }
+
   // --- Structural analysis, second half (its own page, so no shard runs all of it): more supports and loads, sections, paths, cases, bodies ---
   if (inShard(2)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

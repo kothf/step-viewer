@@ -139,3 +139,91 @@ export function subspace(
   const k = Math.min(count, X.length);
   return { values: theta.slice(0, k), vectors: X.slice(0, k), space: X, iterations: it, change };
 }
+
+export interface BucklingResult {
+  /** Load factors λ > 0, lowest first (the loads times λ buckle the body). */
+  values: number[];
+  vectors: Float64Array[];
+  /** The lowest factor with the loads reversed (λ < 0 found beside), its size; null when none was met. */
+  reversed: number | null;
+  space: Float64Array[];
+  iterations: number;
+  change: number;
+}
+
+/**
+ * Linear buckling (FR-STU-005): K φ = λ B φ with B = −K_G, the geometric stiffness of the static stress taken with
+ * the opposite sign. K is positive definite, B indefinite: subspace iteration on K⁻¹ B (Y = K⁻¹ B X) finds the λ
+ * of smallest size, then Rayleigh–Ritz solves Yᵀ B Y v = μ Yᵀ K Y v (μ = 1/λ; K's form is the positive one).
+ * The vectors are carried by |μ| largest first; the wanted ones are the largest positive μ.
+ */
+export function bucklingModes(
+  n: number,
+  solve: (b: Float64Array) => Float64Array,
+  mulK: (x: Float64Array, y: Float64Array) => void,
+  mulB: (x: Float64Array, y: Float64Array) => void,
+  o: EigenOptions,
+): BucklingResult {
+  const count = Math.min(o.count, n);
+  const q = Math.min(n, 2 * count + Math.max(8, o.extra ?? count));
+  let X: Float64Array[] = [];
+  for (const s of o.start ?? []) if (X.length < q && s.length === n) X.push(Float64Array.from(s));
+  let seed = 12345;
+  while (X.length < q) {
+    const v = new Float64Array(n);
+    for (let i = 0; i < n; i++) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; v[i] = seed / 0x7fffffff - 0.5; }
+    X.push(v);
+  }
+  let mus: number[] = [], change = Infinity, it = 0;
+  const tol = o.tol ?? 1e-7, maxIt = o.maxIt ?? 60;
+  for (; it < maxIt; ) {
+    it++;
+    progress("modes", Math.min(it, 12), 14);
+    const Z = X.map(x => { const z = new Float64Array(n); mulB(x, z); return z; });
+    const Y = o.solveAll ? o.solveAll(Z) : Z.map(z => solve(z));
+    const KY: Float64Array[] = [], BY: Float64Array[] = [];
+    for (let j = 0; j < Y.length; j++) {
+      const ky = new Float64Array(n), by = new Float64Array(n);
+      if (o.exact) ky.set(Z[j]); else mulK(Y[j], ky);
+      mulB(Y[j], by);
+      KY.push(ky); BY.push(by);
+    }
+    const m = Y.length, Kr = new Float64Array(m * m), Br = new Float64Array(m * m);
+    for (let a = 0; a < m; a++) for (let b = a; b < m; b++) {
+      Kr[a * m + b] = Kr[b * m + a] = (dot(Y[a], KY[b]) + dot(Y[b], KY[a])) / 2;
+      Br[a * m + b] = Br[b * m + a] = (dot(Y[a], BY[b]) + dot(Y[b], BY[a])) / 2;
+    }
+    // Br v = μ Kr v: μ ascending, vᵀ Kr v = 1
+    const r = reduced(Br, Kr, m);
+    const order = Array.from({ length: r.k }, (_, i) => i).sort((a, b) => Math.abs(r.val[b]) - Math.abs(r.val[a]));
+    const next: Float64Array[] = [], val: number[] = [];
+    for (const c of order) {
+      const v = new Float64Array(n);
+      for (let a = 0; a < m; a++) { const f = r.V[a * r.k + c]; if (f !== 0) { const y = Y[a]; for (let i = 0; i < n; i++) v[i] += f * y[i]; } }
+      next.push(v); val.push(r.val[c]);
+    }
+    // the wanted values: the largest positive μ, and the largest negative one (the loads reversed)
+    const pos = val.filter(v => v > 0).sort((a, b) => b - a).slice(0, count);
+    const top = Math.max(1e-300, Math.abs(val[0] ?? 0));
+    change = 0;
+    pos.forEach((v, c) => { change = Math.max(change, mus.length > c ? Math.abs(v - mus[c]) / Math.max(Math.abs(v), 1e-12 * top) : Infinity); });
+    if (!pos.length) change = mus.length ? 0 : Infinity;
+    X = next;
+    const same = mus.length === pos.length;
+    mus = pos;
+    if (change < tol && same) break;
+  }
+  // final values from the last space (its vectors are K-normal)
+  const vals: { mu: number; v: Float64Array }[] = [];
+  const Bx = new Float64Array(n), Kx = new Float64Array(n);
+  let rev: number | null = null;
+  for (const v of X) {
+    mulB(v, Bx); mulK(v, Kx);
+    const mu = dot(v, Bx) / (dot(v, Kx) || 1);
+    if (mu > 0) vals.push({ mu, v });
+    else if (mu < 0) rev = Math.max(rev ?? 0, -mu);
+  }
+  vals.sort((a, b) => b.mu - a.mu);
+  const keep = vals.slice(0, count);
+  return { values: keep.map(x => 1 / x.mu), vectors: keep.map(x => x.v), reversed: rev ? -1 / rev : null, space: X, iterations: it, change };
+}

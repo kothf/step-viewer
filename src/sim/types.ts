@@ -287,7 +287,10 @@ export const FILM_PRESETS: [string, number][] = [["Still air (natural convection
 /** `modal` = natural frequencies and mode shapes: supports only (none = a free body), no loads. */
 /** `thermal` = steady temperatures: heat sources (its loads) and surface conditions (its supports). */
 /** `flow` = flow analysis (docs/FRS-flow.md): its set-up lives in `Study.flow`; supports and loads stay empty. */
-export type StudyKind = "static" | "modal" | "thermal" | "flow";
+/** `buckling` = linear buckling: supports and loads as a static study; it finds by how much the loads can grow before the part buckles, and the shapes it buckles into. */
+export type StudyKind = "static" | "modal" | "thermal" | "flow" | "buckling";
+/** Buckling studies: how many shapes are found by default and at most. */
+export const DEFAULT_BUCKLES = 4, MAX_BUCKLES = 12;
 export const DEFAULT_MODES = 6, MAX_MODES = 50;
 /** Passes of a modal study: degree 2, 3, 4 over the whole body. */
 /** Passes of a modal study: degree 2 to 6 over the whole body (thin walls in cells larger than their thickness need the high degrees). */
@@ -455,10 +458,10 @@ export function caseStudy(st: Study, c: StudyCase): Study {
 export function newStudy(existing: Study[], kind: StudyKind = "static"): Study {
   let n = 1, k = 1;
   const ids = new Set(existing.map(s => s.id)), names = new Set(existing.map(s => s.name));
-  const label = kind === "modal" ? "Modal" : kind === "thermal" ? "Thermal" : kind === "flow" ? "Flow" : "Static";
+  const label = kind === "buckling" ? "Buckling" : kind === "modal" ? "Modal" : kind === "thermal" ? "Thermal" : kind === "flow" ? "Flow" : "Static";
   while (ids.has(`st${n}`)) n++;
   while (names.has(`${label} ${k}`)) k++;
-  return { id: `st${n}`, name: `${label} ${k}`, kind, supports: [], loads: [], settings: kind === "modal" ? { ...DEFAULT_SETTINGS, passes: MODAL_PASSES, modes: DEFAULT_MODES } : kind === "thermal" ? { ...DEFAULT_SETTINGS, energyTol: 1, ambient: DEFAULT_AMBIENT } : { ...DEFAULT_SETTINGS }, ...(kind === "flow" ? { flow: newFlowSetup() } : {}) };
+  return { id: `st${n}`, name: `${label} ${k}`, kind, supports: [], loads: [], settings: kind === "buckling" ? { ...DEFAULT_SETTINGS, energyTol: 1, modes: DEFAULT_BUCKLES } : kind === "modal" ? { ...DEFAULT_SETTINGS, passes: MODAL_PASSES, modes: DEFAULT_MODES } : kind === "thermal" ? { ...DEFAULT_SETTINGS, energyTol: 1, ambient: DEFAULT_AMBIENT } : { ...DEFAULT_SETTINGS }, ...(kind === "flow" ? { flow: newFlowSetup() } : {}) };
 }
 
 /** The next free id with a prefix among a study's supports and loads. */

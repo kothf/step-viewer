@@ -9,11 +9,11 @@ import { nativeFactors, setNative } from "./nativechol";
 import { findConnections, type Connection } from "./connect";
 import { findBolts, type FastenerBody } from "./bolts";
 import { progress, progressTo, type SimProgress } from "./progress";
-import { runModal, runStatic, runThermal, runTransient, sampleAt, type PassResult, type RunInput, type SampleResult, type Sampler } from "./run";
+import { runBuckling, runModal, runStatic, runThermal, runTransient, sampleAt, type PassResult, type RunInput, type SampleResult, type Sampler } from "./run";
 
 export type SimRequest =
   | { id: number; type: "threads"; n: number; native?: boolean | null }
-  | { id: number; type: "static" | "modal" | "thermal"; input: RunInput; /** Keep the solutions of the solves before (the other load cases). */ more?: boolean }
+  | { id: number; type: "static" | "modal" | "thermal" | "buckling"; input: RunInput; /** Keep the solutions of the solves before (the other load cases). */ more?: boolean }
   | { id: number; type: "connect"; bodies: Float64Array[]; gap: number }
   | { id: number; type: "bolts"; bodies: Float64Array[]; fast: FastenerBody[] }
   | { id: number; type: "sample"; of: number; pos: Float32Array; scale: number; solid?: boolean };
@@ -56,7 +56,7 @@ self.onmessage = async (e: MessageEvent<SimRequest>) => {
     if (!r.more) kept.clear();
     progressTo(p => post({ id: r.id, progress: p }));
     progress("geometry", 0, 1);
-    const passes = r.type === "modal" ? runModal(r.input) : r.type === "thermal" && r.input.thermal?.transient ? runTransient(r.input) : r.type === "thermal" ? runThermal(r.input, (s, inside) => { kept.set(r.id, { sample: s, inside }); }) : runStatic(r.input, (s, inside) => { kept.set(r.id, { sample: s, inside }); });
+    const passes = r.type === "buckling" ? runBuckling(r.input) : r.type === "modal" ? runModal(r.input) : r.type === "thermal" && r.input.thermal?.transient ? runTransient(r.input) : r.type === "thermal" ? runThermal(r.input, (s, inside) => { kept.set(r.id, { sample: s, inside }); }) : runStatic(r.input, (s, inside) => { kept.set(r.id, { sample: s, inside }); });
     for (const pass of passes) post({ id: r.id, pass }, [pass.u.buffer, pass.vm.buffer, pass.err.buffer, ...(pass.shapes ?? []).map(s => s.buffer), ...(pass.transient?.frames ?? []).map(f => f.buffer)]);
     progressTo(null);
     post({ id: r.id, done: true, threads: { ...threadStats(), native: nativeFactors() } });

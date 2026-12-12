@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.936.0] - 2026-12-12
+
+### Added
+
+- Buckling study (Simulation tab ▸ Buckling study): set supports and loads as in a static study and Solve. It finds the lowest load factors, by how much all the loads can grow together before a slender part or assembly gives way sideways, says plainly whether the loads are held, and draws each buckling shape on a click (animated, Record GIF, report, compare with the solve before). Loads that only pull give no shapes; the study then gives the factor the reversed loads would have.
+- Limits: this is linear buckling of the perfect shape, so a real part gives way earlier and needs a margin. It takes no temperature load, load cases, inertia relief, local accuracy or 3D-print settings, and contact pairs are taken as sliding. A column checked against Euler's formula is within 3 %.
+
 ## [1.935.0] - 2026-12-12
 
 ### Added
@@ -6618,7 +6625,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.935.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.936.0...HEAD
+[1.936.0]: https://github.com/kothf/step-viewer/compare/v1.935.0...v1.936.0
 [1.935.0]: https://github.com/kothf/step-viewer/compare/v1.934.0...v1.935.0
 [1.934.0]: https://github.com/kothf/step-viewer/compare/v1.933.0...v1.934.0
 [1.933.0]: https://github.com/kothf/step-viewer/compare/v1.932.0...v1.933.0

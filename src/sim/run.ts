@@ -507,6 +507,8 @@ export interface PassResult {
   shapes?: Float32Array[];
   /** Modal studies: the body's mass, t. */
   mass?: number;
+  /** Buckling studies: the lowest load factor met with the loads reversed (negative), absent when none. */
+  reversed?: number;
   /** A frequency range was asked for and the most modes allowed were found without passing its end: more may lie in it. */
   more?: boolean;
   /** Bodies with different materials: the body (index into `RunInput.regions`) each sample point is in. */
@@ -1006,6 +1008,8 @@ export interface ModeInfo {
   rigid: boolean;
   /** Effective mass along X, Y, Z as shares of the body's mass. */
   eff: [number, number, number];
+  /** Buckling studies: the load factor (the loads × factor buckle the body); hz is 0 then. */
+  factor?: number;
 }
 
 export interface RunInput {
@@ -1065,6 +1069,8 @@ export interface RunInput {
     transient?: { rc: number; rcs?: number[]; t0: number; end: number; out: number; profiles: Record<string, PowerProfile> };
   };
   /** A modal study: this many modes; loads are not used. */
+  /** A buckling study (FR-STU-005): this many load factors, lowest first; the loads are the static study's. */
+  buckling?: { count: number };
   modal?: {
     count: number;
     /** Only the modes from `range[0]` to `range[1]` Hz: modes are found from the lowest up, `count` at first and then twice as many, until one lies above the range or there are `max`. */
@@ -1481,6 +1487,66 @@ function printPass(r: StaticResult, smp: ReturnType<StaticResult["sample"]>, pos
   look(smp, pos);
   if (inner.length) look(r.sample(inner), inner);
   return out;
+}
+
+/**
+ * The passes of a buckling study (FR-STU-005): degree 2, 3, 4 on the same cells; each pass solves the static loads,
+ * makes the geometric stiffness of that stress and finds the lowest load factors, starting from the shapes of the
+ * pass before, until the lowest factor settles within `energyTol` %. The loads must be constant (no temperature).
+ */
+export function* runBuckling(inp: RunInput): Generator<PassResult> {
+  if (inp.problem.problems.length) throw new Error(`${inp.problem.problems[0].code}: ${inp.problem.problems[0].id}`);
+  if (inp.problem.thermo) throw new Error("E-SIM-BUCKLETEMP");
+  if (!inp.problem.loads.length && !inp.problem.gravity && !inp.problem.spin?.omega && !inp.problem.fixed.some(s => s.value) && !inp.bolts?.some(b => (b.preload ?? 0) > 0)) throw new Error("E-SIM-NOLOAD");
+  if (!inp.problem.fixed.length) throw new Error("E-SIM-FREE: 6");
+  const domains = domainsOf(inp);
+  const body = new MeshBody(inp.body.tris);
+  const inside = insideOf(body);
+  const h = cellSize(inp.body, inp.cells);
+  const passes = Math.max(1, Math.min(MODAL_PASSES, Math.round(inp.passes)));
+  const pfield = printOf(inp, domains);
+  const count = Math.max(1, Math.round(inp.buckling?.count ?? 3));
+  let grid: Grid | undefined, start: Float64Array[] | undefined, before: number | null = null;
+  for (let k = 0; k < passes; k++) {
+    progressPass(k + 1, passes);
+    const t0 = Date.now(), p = k + 2;
+    const r = solveStatic({
+      lo: inp.body.lo, hi: inp.body.hi, inside, h, p, grid, domains, gap: inp.asm?.gap, links: inp.asm?.links, bolts: inp.bolts, welds: inp.welds, connectors: inp.problem.connectors, masses: inp.problem.masses,
+      mat: { E: inp.mat.E, nu: inp.mat.nu, rho: inp.mat.rho }, ...(pfield ? { print: pfield } : {}),
+      fixed: inp.problem.fixed, loads: inp.problem.loads, gravity: inp.problem.gravity, spin: inp.problem.spin, memory: inp.memory,
+      buckling: { count, start },
+    });
+    grid = r.grid; start = r.space;
+    const found = r.buckles ?? [];
+    const shapes: Float32Array[] = [];
+    found.forEach((_b, i) => {
+      r.use!(i);
+      const u = r.sample(inp.pos, inp.nrm).u;
+      // largest displacement 1, its largest component positive, so a shape looks the same in every pass
+      let top = 0, at = 0;
+      for (let j = 0; j < u.length; j += 3) { const l = Math.hypot(u[j], u[j + 1], u[j + 2]); if (l > top) { top = l; at = j; } }
+      let sign = 1;
+      if (top > 0) { const a = [Math.abs(u[at]), Math.abs(u[at + 1]), Math.abs(u[at + 2])], c = a.indexOf(Math.max(...a)); sign = u[at + c] < 0 ? -1 : 1; }
+      const f = top > 0 ? sign / top : 1;
+      for (let j = 0; j < u.length; j++) u[j] *= f;
+      shapes.push(u);
+    });
+    const first = found[0]?.factor ?? null;
+    const change = before != null && first != null ? (Math.abs(first - before) / Math.abs(first)) * 100 : null;
+    before = first;
+    const n = inp.pos.length / 3;
+    const converged = change != null && change <= inp.energyTol;
+    const need = !converged && k + 1 < passes ? staticMemory(r.grid, p + 1) : 0;
+    const capped = need > (inp.memory ?? memoryBudget()) ? Math.ceil(need / 2 ** 20) : 0;
+    yield {
+      pass: k + 1, p, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied,
+      u: shapes[0] ? Float32Array.from(shapes[0]) : new Float32Array(3 * n), vm: new Float32Array(n), err: new Float32Array(n), errors: [],
+      maxU: shapes.length ? 1 : 0, maxVm: 0, converged, done: converged || capped > 0 || k === passes - 1,
+      modes: found.map(b => ({ hz: 0, rigid: false, eff: [0, 0, 0] as [number, number, number], factor: b.factor })), shapes,
+      ...(r.reversed != null ? { reversed: r.reversed } : {}),
+    };
+    if (converged || capped) return;
+  }
 }
 
 /**
