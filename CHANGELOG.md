@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.942.0] - 2026-12-12
+
+### Added
+
+- Save Bodies (Features ▸ Bodies ▾, last command): each solid body of a multibody part becomes a part file of its own, holding the exact solid where it is now with the body's material and colour (else the part's). Tick which bodies to save and name them; with "Also make an assembly that puts them together" an assembly references the new part files, every part fixed in place, and opens when the files are written. You choose the folder, and a file there that belongs to another document is never replaced (the new one gets "(2)"); where the browser has no folder dialog, the files download as one ZIP.
+- Limits: the files are copies, so later changes to the source part do not reach them; solid bodies only, as they are at the rollback bar; the new parts hold imported geometry, not the features that made the body.
+
 ## [1.941.0] - 2026-12-12
 
 ### Added
@@ -6661,7 +6668,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.941.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.942.0...HEAD
+[1.942.0]: https://github.com/kothf/step-viewer/compare/v1.941.0...v1.942.0
 [1.941.0]: https://github.com/kothf/step-viewer/compare/v1.940.0...v1.941.0
 [1.940.0]: https://github.com/kothf/step-viewer/compare/v1.939.0...v1.940.0
 [1.939.0]: https://github.com/kothf/step-viewer/compare/v1.938.0...v1.939.0

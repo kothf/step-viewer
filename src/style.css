@@ -1728,6 +1728,12 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .tb-specs dd { margin: 0; font-variant-numeric: tabular-nums; }
 
 .choose-dlg { max-width: 420px; }
+.sb-dlg { width: min(560px, 94vw); }
+.sb-dlg .sb-table input[type="text"] { width: 100%; min-width: 12ch; }
+.sb-dlg .sb-check { display: flex; gap: 8px; align-items: center; margin: 10px 0 6px; }
+.sb-dlg .sb-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; margin: 0 0 4px; }
+.sb-dlg .sb-row[hidden] { display: none; }
+.sb-dlg .row.end { margin-top: 12px; }
 .choose-opts { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 .choose-opts .btn { justify-content: flex-start; text-align: left; }
 
