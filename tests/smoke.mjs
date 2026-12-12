@@ -22455,11 +22455,13 @@ return JSON.stringify({ out, ev, tm });`);
     ap.on("pageerror", e => errors.push(e.message));
     const BASE = "https://standin.example/v1", sent = [];
     const macro = 'const p = mc.part ?? mc.newPart("Bracket");\np.setVar("W", "60 mm"); p.setVar("D", "40 mm"); p.setVar("H", "30 mm"); p.setVar("T", "4 mm");\nconst s = p.sketch("XY"); s.rect(0, 0, "W", "D");\nconst base = p.extrude(s, "T");\nconst u = p.sketch("XY"); u.rect(0, 18, "W", 4); p.extrude(u, "H");\nconst h = p.sketch(base.face("top")); h.circle(-15, -5, 2.75); h.circle(15, -5, 2.75); p.cut(h);\nawait p.build();';
+    let reply = macro, lastBody = "";
     await ap.route(`${BASE}/**`, async route => {
       const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, POST" };
       if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
       sent.push(route.request().url());
-      return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { role: "assistant", content: "```js\n" + macro + "\n```" } }] }) });
+      lastBody = route.request().postData() ?? "";
+      return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { role: "assistant", content: "```js\n" + reply + "\n```" } }] }) });
     });
     await ap.addInitScript(b => { try { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:ai", JSON.stringify({ provider: "gateway", providers: { gateway: { base: b, fast: "stand-fast", reasoning: "stand-think" } } })); } catch {} }, BASE);
     await ap.goto(`${origin}/index.html?debug`);
@@ -22481,6 +22483,39 @@ return JSON.stringify({ out, ev, tm });`);
     const label = await ap.evaluate(() => window.__sv.model.store.undoLabel);
     check(dot === "ready" && Math.abs(v30 - 15649.934) < 0.01 && Math.abs(v40 - 18049.934) < 0.01 && sent.length === n && /^AI: /.test(label) && sent.every(u => u.startsWith(BASE)),
       `1.940: the Assistant builds the bracket from a stand-in model's macro, H 30 → 40 needs no request, Keep = one AI step (${JSON.stringify({ dot, v30, v40, requests: sent.length, label })})`);
+    // 1.942 (AI2a): a picked edge shows as a chip, goes with the request and reaches mc.selection(); × leaves it out.
+    // a vertical outer corner of the base or upright (|x| = 30, convex): a 1 mm fillet takes L·(1 − π/4)
+    const { names, len } = await ap.evaluate(() => {
+      const m = window.__sv.modeller, d = window.__sv.viewer.parts[0].data;
+      const e = d.edges.filter(x => x.type === "line" && Math.abs(Math.abs(x.start[0]) - 30) < 1e-3 && Math.abs(Math.abs(x.end[0]) - 30) < 1e-3 && Math.abs(x.start[1] - x.end[1]) < 1e-3 && Math.abs(x.end[2] - x.start[2]) > 1)
+        .sort((a, b) => b.length - a.length)[0];
+      m.multi = { faces: [], edges: [e] };
+      return { names: m.aiSelection().edges.map(x => x.faces).flat(), len: e.length };
+    });
+    await ap.evaluate(() => document.activeElement?.blur());
+    const vWant = 18049.934 - len * (1 - Math.PI / 4);
+    await ap.focus("#ai-q");
+    const chip = await ap.textContent(".ai-pickchip").catch(() => "");
+    reply = "const p = mc.part;\np.fillet(mc.selection().edges, 1);";
+    await ap.fill("#ai-q", "round this edge 1 mm");
+    await ap.press("#ai-q", "Enter");
+    await ap.waitForSelector(".ai-review", { timeout: 120000 });
+    await ap.waitForFunction(w => Math.abs((window.__sv.model?.last()?.props?.volume ?? 0) - w) < 0.01, vWant, { timeout: 60000 }).catch(() => {});
+    const vf = await vol(), withPick = names.length === 2 && names.every(n => lastBody.includes(n)) && lastBody.includes("mc.selection()");
+    const said = await ap.evaluate(() => [...document.querySelectorAll(".ai-with")].pop()?.textContent ?? "");
+    await ap.click(".ai-review [data-ai=keep]");
+    await ap.evaluate(() => { const m = window.__sv.modeller; m.multi = { faces: [], edges: [window.__sv.viewer.parts[0].data.edges[0]] }; document.activeElement?.blur(); });
+    await ap.focus("#ai-q");
+    await ap.click(".ai-pickchip [data-ai=unpick]");
+    const chipGone = !(await ap.$(".ai-pickchip"));
+    reply = "const p = mc.part;\nif (mc.selection().edges.length) throw new Error('picked');\np.setVar(\"Q\", \"1 mm\");";
+    await ap.fill("#ai-q", "nothing picked now");
+    await ap.press("#ai-q", "Enter");
+    await ap.waitForSelector(".ai-review", { timeout: 120000 });
+    const none = !lastBody.includes("Picked in the view");
+    await ap.click(".ai-review [data-ai=keep]");
+    check(/1 edge/.test(chip) && withPick && Math.abs(vf - vWant) < 0.01 && /1 edge/.test(said) && chipGone && none,
+      `1.942: a picked edge shows as a chip, goes with the request and is filleted through mc.selection(); × leaves it out (${JSON.stringify({ chip, withPick, len, vf, vWant, said, chipGone, none })})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.

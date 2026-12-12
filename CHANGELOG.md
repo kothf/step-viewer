@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Assistant with what you picked: faces and edges picked in the view go with the request (what they are, their size and place, the feature that made them), and the macro gets them as `mc.selection()`. Chips above the request box name the part and the picks; × leaves the picks out of the next request, and the box says about how many tokens the request takes.
+- Right-click a face or edge ▸ Edit with Assistant… or Round or chamfer with Assistant… (edges): a small request box opens by the pointer, Enter sends, Esc goes back to the view. Alt+Space opens the same box by the pointer for whatever is picked, or the whole part.
+
+### Fixed
+
+- A right-click on a measurement label lying on the part opens the part's menu for the geometry under it (it did nothing before).
+- The Assistant page fills the side panel: the conversation scrolls and the request box and Send stay in sight.
+
 ## [1.941.0] - 2026-12-12
 
 ### Added

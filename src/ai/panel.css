@@ -4,7 +4,11 @@
 .ai-who { flex: 1 1 120px; min-width: 0; color: var(--muted); font-size: var(--fs-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-setup { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--panel-2); }
 .ai-setup p { margin: 0 0 6px; }
-.ai-log { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; }
+.ai-log { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; min-height: 120px; overflow-y: auto; }
+/* The page fills the side panel, so the request box and Send stay in sight and only the conversation scrolls. */
+#right:has(> #rp-ai.on) { display: flex; flex-direction: column; }
+#right:has(> #rp-ai.on) > * { flex-shrink: 0; }
+#right:has(> #rp-ai.on) > #rp-ai { flex: 1 1 0; min-height: 0; }
 .ai-empty { margin: 0; }
 .ai-card { border-radius: 6px; padding: 6px 8px; background: var(--panel-2); border: 1px solid var(--line); overflow-wrap: anywhere; }
 .ai-card p { margin: 0; white-space: pre-wrap; }
@@ -30,3 +34,15 @@
 .ai-compose > .btn { align-self: flex-end; }
 .ai-qhelp { margin: 0; font-size: var(--fs-caption); }
 .ai-compose kbd, .ai-review kbd { font-size: .8em; opacity: .75; margin-left: 2px; }
+.ai-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: var(--fs-caption); }
+.ai-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 1px 8px; background: var(--panel-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-pickchip { border-color: var(--accent); padding-right: 0; }
+.ai-chipx { border: 0; background: transparent; color: inherit; cursor: pointer; min-width: 24px; min-height: 24px; padding: 0 6px; border-radius: 12px; font-size: 1.1em; line-height: 1; }
+.ai-chipx:hover { background: var(--accent-soft); }
+.ai-tokens { margin-left: auto; }
+.ai-with { display: block; font-size: var(--fs-caption); color: var(--muted); margin-top: 2px; }
+/* Quick prompt (src/ai/quick.ts) */
+.ai-quick { position: fixed; z-index: 60; width: min(420px, calc(100vw - 16px)); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.25); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.ai-quick input { width: 100%; box-sizing: border-box; font: inherit; }
+.ai-quick p { margin: 0; font-size: var(--fs-caption); color: var(--muted); }
+.ai-quick .ai-qwhat { color: var(--text); }

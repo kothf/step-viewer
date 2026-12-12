@@ -21,6 +21,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { Viewer } from "../viewer/Viewer";
 import type { EdgeInfo, FaceInfo, PartData } from "../topology";
+import { pickFacts, NO_PICK, type Pick } from "../ai/pick";
 import { edgeLoop, sameEdges, tangentChain } from "./chain";
 import { DocStore, dependants, featureRefs, moved, newPart, nextName, orderProblem, parents, setSuppressed, uid } from "./doc";
 import { hasHolePoints, syncHole, syncHoleSketches } from "./holePos";
@@ -118,6 +119,8 @@ export interface ModelHost {
   openSettings?(page: "general" | "units" | "view" | "mouse" | "modelling" | "sketch"): void;
   /** Runs a saved macro from its quick bar button (FR-SC-065). */
   runMacro?(id: string): void;
+  /** Opens the assistant's quick prompt at a screen point with these picks (docs/FRS-ai.md FR-AI-011). */
+  assist?(x: number, y: number, prefill: string, pick: Pick): void;
   viewer: Viewer;
   /** A part was saved to a file (File ▸ recent documents). */
   saved?(name: string, bytes: Uint8Array): void;
@@ -914,6 +917,23 @@ export class ModelController {
       if (r && !edges.some(e => e[0] === r.faces[0] && e[1] === r.faces[1])) edges.push([r.faces[0], r.faces[1]]);
     }
     return { faces: [...new Set(faces)], edges };
+  }
+
+  /** The picks the assistant sends (docs/FRS-ai.md FR-AI-011): Smart measure pick + Ctrl picks, or a right-clicked
+   *  face/edge (with the Ctrl picks only when the clicked one is among them). */
+  aiSelection(hit?: { faceId?: number; edge?: EdgeInfo } | null): Pick {
+    if (!this.store || this.mode.kind !== "none" || !this.last) return NO_PICK;
+    const data = this.host.viewer.parts[0]?.data;
+    let faces: number[], edges: EdgeInfo[];
+    const f = this.pickedFace(), se = this.host.selectedEdge?.() ?? null;
+    faces = [...(f != null ? [f] : []), ...(this.multi?.faces ?? [])];
+    edges = [...(se ? [se] : []), ...(this.multi?.edges ?? [])];
+    if (hit && (hit.edge || hit.faceId != null)) {
+      const inside = hit.edge ? edges.includes(hit.edge) : faces.includes(hit.faceId!);
+      if (!inside) { faces = hit.edge ? [] : [hit.faceId!]; edges = hit.edge ? [hit.edge] : []; }
+    }
+    const owner = (name: string) => { const ft = this.store!.feature(name.split(":")[0]); return ft ? ft.name : null; };
+    return pickFacts(data, this.last.faceNames, [...new Set(faces)].filter(f => f != null), [...new Set(edges)].filter(Boolean), owner);
   }
 
   /** Puts a macro's working copy in place as one undo step (FR-SC-044), or opens it as a new part. */
@@ -4715,10 +4735,16 @@ export class ModelController {
    * pointer and a text menu at it, headed by the feature that made the face: Edit feature, Edit sketch, Suppress,
    * Hide body, Normal to (flat faces), Zoom to fit, Delete.
    */
+  /** A right-click on a measurement label lying on the part: the menu of the geometry under it (labels sit where the pick was). */
+  labelMenu(e: MouseEvent) {
+    return this.active && this.mode.kind === "none" && this.geometryMenu(e);
+  }
+
   private geometryMenu(e: MouseEvent) {
     if (!this.store || !this.last) return false;
     const hit = this.host.edgeAt(e.clientX, e.clientY);
     if (!hit || (hit.faceId == null && !hit.edge)) return false;
+    const aiPick = this.host.assist ? this.aiSelection(hit) : NO_PICK;
     this.showContextBar({ x: e.clientX, y: e.clientY }, false);
     const pick = this.ctxPick;
     const names = this.last.faceNames;
@@ -4729,6 +4755,12 @@ export class ModelController {
     // The Simulation tab on: supports and loads for this face first, as other CAD apps offer them on the geometry.
     const study = !hit.edge && hit.faceId != null ? this.simHook?.menu?.(hit.faceId) ?? [] : [];
     if (study.length) items.push(...study, null);
+    if (this.host.assist && (aiPick.faces.length || aiPick.edges.length)) {
+      const x = e.clientX, y = e.clientY;
+      items.push([t("Edit with Assistant…"), () => this.host.assist!(x, y, "", aiPick)]);
+      if (aiPick.edges.length) items.push([t("Round or chamfer with Assistant…"), () => this.host.assist!(x, y, t("Round these edges") + " ", aiPick)]);
+      items.push(null);
+    }
     if (f) {
       const sk = "sketch" in f && typeof f.sketch === "string" ? this.store.feature(f.sketch) : undefined;
       items.push([t("Edit feature"), () => this.editFeature(f.id)]);

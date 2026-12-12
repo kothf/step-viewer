@@ -63,7 +63,8 @@ Out of scope: a hosted model or any service paid by us (the user brings their ow
 | Phase | Content | Done when |
 | --- | --- | --- |
 | AI1 | Providers and keys (Settings ▸ Assistant, Test connection), Assistant tab in the right panel with header button and status dot (Ctrl+I), text to part and edits of the open part through macros, up to 3 repairs, review (Keep / Discard, amber ghost of the old geometry with an opacity slider), Parameters card, script drawer with Run my edit, progress stages and Stop | AT-AI1-1..10 pass |
-| AI2 | Selection-aware edits (picked faces and edges with their sizes in the request), right-click "Edit with Assistant…", quick prompt bar (Alt+Space), context chips, view picture with the metadata-only lock, size of the request before sending, slash commands, conversation history per document | AT-AI2-1..6 pass |
+| AI2a | Selection-aware edits (picked faces and edges with their kind, centre, normal or axis, radius and length go with the request; `mc.selection()` gives them to the script), right-click "Edit with Assistant…" and "Round or chamfer with Assistant…" on a face or edge, quick prompt (Alt+Space) by the pointer, context chips above the composer (part, picks with ×, size of the request in tokens) | AT-AI2-1..5 pass |
+| AI2b | View picture with the metadata-only lock, slash commands, conversation history per document | AT-AI2-6..8 pass |
 | AI3 | Manufacturability audit (FDM, SLA, 3-axis CNC, sheet metal): kernel checks that work without any key (wall thickness, sharp inside vertical corners, overhangs, deep narrow pockets, bend radius), issue cards linked to faces, Locate, Fix with Assistant; the model only explains | AT-AI3-1..5 pass |
 | AI4 | Drawing assistant: title block fill (envelope, mass, scale, date; typed fields kept), view layout proposal (standard views plus a section where there are inside bores), dimensions placed without overlaps | AT-AI4-1..3 pass |
 | AI5 | Drawing to part: PDF, PNG, JPG and DXF in; page picker; feature table with Verified / Inferred / Missing marks; Build when the missing values are typed; inch drawings scaled by 25.4 and said so; views of the result compared with the drawing | AT-AI5-1..4 pass |
@@ -163,3 +164,8 @@ Reference part for AI1, an L bracket: base 60 (X) × 40 (Y) × 4, upright 60 × 
 | AT-AI1-8 | Answers with `while(true){}` and with `fetch(...)` | Stopped at 10 s / "fetch is not defined", sent back as errors, page keeps working |
 | AT-AI1-9 | Start-up | No assistant chunk fetched and no worker started before the panel opens |
 | AT-AI1-10 | Stop during a slow answer | Request aborted within 0.5 s, document unchanged, panel ready again |
+| AT-AI2-1 | Plate 60 × 40 × 10 (extrude of a centred rectangle), one vertical edge picked; stand-in answers `p.fillet(mc.selection().edges, 3)`; Send "round this edge 3 mm" | The request holds the edge's two face names, kind line, length 10; volume 24,000 − 10·(9 − 9π/4) = 23,980.686 mm³ within 1e-6 |
+| AT-AI2-2 | Right-click that edge ▸ Round or chamfer with Assistant… | A one-line prompt opens by the pointer with "Round these edges " typed and focus in it; Enter sends with that edge; Esc closes it and the view has focus again |
+| AT-AI2-3 | Alt+Space with the top face picked | The prompt opens and names "1 face"; with nothing picked it says "the whole part" |
+| AT-AI2-4 | Context chips | Part name and "1 edge" shown; × on the pick chip sends the next request without it (no "Picked" in the request, `mc.selection()` empty); the token estimate equals the request's characters ÷ 4 rounded to 100 |
+| AT-AI2-5 | Russian UI | Every new label, chip and menu item in Russian |
