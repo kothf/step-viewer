@@ -36,6 +36,7 @@ export type KernelRequest =
   | { id: number; type: "sld"; files: { name: string; buffer: ArrayBuffer }[]; main: string }
   /** Modelling: evaluate a part document and return its body (FRS 6.3). */
   | { id: number; type: "partBody"; doc: PartDoc }
+  | { id: number; type: "bodyBreps" }
   /** Sheet metal (FR-FT-120): the part's flat pattern state with the outline of every cut (`flatEdges`). */
   | { id: number; type: "flatState"; doc: PartDoc }
   | { id: number; type: "recognize"; doc: PartDoc }
@@ -343,6 +344,10 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
       const other = new Modeller(kernel.module).evaluate(r.doc);
       if (!other.body) throw new Error("The part has no body.");
       post({ id: r.id, ok: true, ...(modeller ??= new Modeller(kernel.module)).brepText(other.body) });
+    } else if (r.type === "bodyBreps") {
+      // Save bodies (FR-BODY-008): each solid of the last rebuild as BREP text, by its Bodies folder key.
+      const md = (modeller ??= new Modeller(kernel.module));
+      post({ id: r.id, ok: true, bodies: lastParts.map(q => ({ key: q.key, ...md.brepText(q.part as Parameters<Modeller["brepText"]>[0]) })) });
     } else if (r.type === "flatState") {
       // The part's own modeller: its cached features up to the flat pattern are reused.
       const md = (modeller ??= new Modeller(kernel.module)), told = md.onFeature;
