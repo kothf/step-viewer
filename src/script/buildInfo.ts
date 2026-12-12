@@ -1,7 +1,8 @@
 // What a script's build() gives (FR-SC-030), made from the kernel's rebuild result. Pure.
 import type { PartDoc, V3, FeatureStatus, BodyProps } from "../model/types";
 import type { PartData } from "../topology";
-import type { BuildInfo } from "./api";
+import type { BuildInfo, Inertia } from "./api";
+import { inertiaOf, principal, type Sym } from "../tools/inertia";
 
 export interface RebuildLike {
   statuses: FeatureStatus[];
@@ -22,6 +23,18 @@ export function buildInfo(doc: PartDoc, r: RebuildLike): BuildInfo {
   const mass = doc.massOverride?.mass != null ? doc.massOverride.mass : rho != null ? volume * rho * 1e-6 : null;
   const name = (i: number) => r.faceNames[i] ?? "";
   const d = r.data;
+  // Covariance for unit density (mm⁵) × g/mm³ = g·mm², ÷ 1000 = kg·mm². An overridden mass scales it.
+  const k = doc.massOverride?.mass != null ? (volume > 0 ? doc.massOverride.mass / volume : null) : doc.material?.density != null ? doc.material.density * 1e-6 : null;
+  let inertia: Inertia | null = null;
+  if (d?.inertia && k != null && volume > 0) {
+    const cov = d.inertia.map(v => v * k) as unknown as Sym;
+    const at = inertiaOf(cov), pr = principal(cov);
+    inertia = {
+      atCom: { xx: r6(at.xx), yy: r6(at.yy), zz: r6(at.zz), xy: r6(at.xy), yz: r6(at.yz), zx: r6(at.zx) },
+      principal: v3(pr.moments)!,
+      axes: pr.axes.map(a => v3(a)!) as [V3, V3, V3],
+    };
+  }
   return {
     ok: !errors.length,
     errors,
@@ -36,6 +49,7 @@ export function buildInfo(doc: PartDoc, r: RebuildLike): BuildInfo {
       ...(f.normal ? { normal: v3(f.normal) } : {}),
       ...(f.radius != null ? { radius: r6(f.radius) } : {}),
     })),
+    inertia,
     edges: (d?.edges ?? []).map(e => ({
       faces: [name(e.faces[0]), name(e.faces[1])] as [string, string], kind: e.type, length: r6(e.length),
       ...(e.radius != null ? { radius: r6(e.radius) } : {}),

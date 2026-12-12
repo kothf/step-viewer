@@ -66,6 +66,13 @@ Out of scope: scripts that click the user interface (UI automation), scripts tha
 | SC4b | Drawings: `mc.drawing()` with standard views and a sheet format, export PDF/DXF | AT-SC4-5..6 pass (done in 1.895.0) |
 | SC4c | Run a macro on many files (desktop app: a folder) with a summary | AT-SC4-7..8 pass (done in 1.900.0) |
 | SC5 | API reference in Help, TypeScript declarations and completion in the editor, examples library of 12+ scripts | AT-SC5-1..4 pass (done in 1.908.0) |
+| SC6 | Document data: custom properties, material, configurations and their table, mass properties with inertia, rename and reorder features | AT-SC6-1..6 pass |
+| SC7 | Sketch relations and dimensions, reading a sketch (entities, solved points, how defined), splines, ellipses, text, offset | AT-SC7-1..6 pass |
+| SC8 | Typed builders for the common features (hole, shell, draft, linear/circular pattern, mirror, sweep, loft, thread, axis, helix) and geometry queries (faces by kind or normal, adjacent faces, measure between references) | AT-SC8-1..8 pass |
+| SC9 | Files and events: export STEP/STL/3MF/DXF from a run, insert a body from a picked file, event macros (after rebuild, before save, on open), questions during a run (value, pick, yes/no) | AT-SC9-1..7 pass |
+| SC10 | Drawings: open and change a drawing, views by name (section, detail, projected), dimensions from the model, notes, balloons and BOM table, sheets | AT-SC10-1..6 pass |
+| SC11 | Custom features: a plugin command kept in the Features tree that runs again on every rebuild with its parameters (editable like any feature) | AT-SC11-1..5 pass |
+| SC12 | Assemblies further: solved placements, interference and mass properties, replace component, sub-assemblies, recording in assemblies; vault and analysis access | AT-SC12-1..8 pass |
 
 Limits named up front:
 
@@ -272,3 +279,52 @@ Nothing is added to the part document: scripts write ordinary features.
 | A plugin from a stranger does harm | Sandbox with no network and no storage; it can only change the open document, and that is one undo step. |
 | API changes break shared scripts | `apiVersion`; builders write the documented JSON; tests run every example. |
 | Face names change between versions | They are already part of the file contract (CLAUDE.md conventions): scripts use the same names features use. |
+
+## 15. Gap against professional CAD macro APIs (2026-12-12)
+
+Compared with the macro and API interfaces of the large CAD apps: one desktop CAD app's VBA/.NET API, Inventor's iLogic and API, Fusion's API, Onshape FeatureScript, FreeCAD Python, NX Open and CATIA Automation. "Have" = what MöbiusCAD had in 1.935.0.
+
+| Area | What the professional APIs offer | Have | Gap | Slice |
+| --- | --- | --- | --- | --- |
+| Feature creation | A typed call per feature type (hundreds) | Typed: sketch, extrude, cut, revolve, fillet, chamfer, plane; every other type through `part.add(json)` | Typed builders for hole, shell, draft, patterns, mirror, sweep, loft, thread, axis, helix | SC8 |
+| Feature editing | Change values, suppress, delete, rename, reorder, rollback | Edit, suppress, remove, rollTo | Rename, reorder | SC6 |
+| Variables, equations | Global variables and equations | Yes | — | — |
+| Custom properties | Read and write document properties (the iProperties of iLogic; property managers) | Only through `json()` | `part.props`, custom properties per part | SC6 |
+| Material | Set and read the material | Only through `add`/`json` | `part.material` by library name | SC6 |
+| Configurations, design tables | Add, activate, read and write configurations; design tables | None | `part.configs()`, `addConfig`, `activate`, configuration table text | SC6 |
+| Mass properties | Mass, centre, moments of inertia, principal axes | Volume, area, mass, centre, box | Inertia tensor, principal moments and axes | SC6 |
+| Sketch | Entities, relations (constraints), dimensions, read back the solved sketch | Entities (points, lines, rect, circle, arc, polygon, slot); dimensions only from expressions | Relations, dimensions, reading entities, solved state, splines, ellipses, text, offset | SC7 |
+| Selection, geometry queries | Selection sets, queries by created feature, geometry kind, parallel planes, adjacency, measure | Picks of the view at start (`mc.selection()`); `build()` lists faces and edges | Filters, adjacency, measure between references | SC8 |
+| Assemblies | Insert, mates, patterns, positions, interference, mass, replace, sub-assemblies | Insert, move, fix, suppress, remove, mate, pattern, BOM | Solved positions, interference, mass, replace, sub-assemblies | SC12 |
+| Drawings | Views of every kind, dimensions, notes, tables, sheets, edit existing drawings | Standard three views, title block, PDF/DXF export | Named, section and detail views, model dimensions, notes, balloons, BOM table, sheets, open existing | SC10 |
+| Export, import | Save as any format, open files, insert bodies | Drawing PDF/DXF only | STEP, STL, 3MF, DXF of a section/flat pattern; insert body from a file | SC9 |
+| Batch | Loop over files and folders | Run on files / folder | — | — |
+| Events | Rules run on rebuild, save, open, parameter change (iLogic triggers; event handlers) | None | Event macros | SC9 |
+| User interface | Add-in commands with forms and selection inputs | Plugin commands with value parameters, quick bar buttons | Questions during a run (value, pick a face/edge, yes/no) | SC9 |
+| Custom parametric features | Onshape FeatureScript features; FreeCAD scripted objects; user features of NX | None: a macro writes ordinary features once | A plugin feature kept in the tree, run again on each rebuild | SC11 |
+| Recording | Macro recording | Parts | Assemblies | SC12 |
+| Debugging | Breakpoints, step, watch (VBA editor, IDE) | Console, line of the error, `log` | Not planned: a browser cannot pause a worker; `log` and the error line stay the tools | — |
+| PDM / vault | Check in/out, search, properties of vault files | None | Read the open vault: search, properties, check in/out of the open document | SC12 |
+| Simulation | Set up and run studies, read results | None | Run a study of the part and read its main results | SC12 |
+| Running from outside | COM/.NET from another program, headless batch | Inside the app only | Not planned now: the desktop app's command line could run a macro later | — |
+
+Rules for every slice below: reference cases and pass numbers are written before code, every new call goes into `apiDocs.ts` (docs and `mc.d.ts` regenerate), every new example runs in `tests/unit/scriptDocs.test.ts`, `apiVersion` stays 1 (only additions).
+
+### 15.1 SC6: document data
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-100 | `part.props` = `{ title, partNumber, description, revision, author }` read and write; `part.custom` = custom properties (text values): `get(name)`, `set(name, value)`, `remove(name)`, `all()`. |
+| FR-SC-101 | `part.material` = the material's name or null; setting a library or user material name sets it with all its properties; null removes it; an unknown name is an error listing near names. |
+| FR-SC-102 | `part.configs()` = names; `part.config` = the active one; `part.addConfig(name)` (copy of the current values, made active), `part.activate(name)`, `part.removeConfig(name)`, `part.configTable()` / `part.setConfigTable(text)` (the CSV of the app's configuration table). |
+| FR-SC-103 | `build()` adds `inertia`: `{ atCom: {xx, yy, zz, xy, yz, zx}, principal: [I1, I2, I3], axes }` in kg·mm² when the part has a material (else null). |
+| FR-SC-104 | `part.rename(feature, name)` (unique, refused when taken) and `part.move(feature, { before | after })` (refused when it would put a feature before one it uses). |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC6-1 | Set title, part number and custom "Finish" = "Anodised"; read back; `json().props` | all equal |
+| AT-SC6-2 | Block 100 × 60 × 20, material "Steel C45 (normalized)" (7.85 g/cm³; "AISI 1045" also finds it) | mass = 0.942 kg ± 1e-6 |
+| AT-SC6-3 | Same block: inertia about the centre of mass | Ixx = m(60² + 20²)/12 = 314.0, Iyy = m(100² + 20²)/12 = 816.4, Izz = m(100² + 60²)/12 = 1067.6 kg·mm², products 0 (± 1e-3 relative) |
+| AT-SC6-4 | Width from variable W = 80; addConfig "Long", setVar W = 120; activate "Default", build; activate "Long", build | volumes 96,000 and 144,000 mm³ |
+| AT-SC6-5 | configTable() of AT-SC6-4, then setConfigTable with a third row "Short" W = 40, activate it | volume 48,000 mm³ |
+| AT-SC6-6 | rename Extrude1 → "Base"; move a fillet before the extrude it uses; unknown material | name changed; the move and the material are errors naming the reason; document unchanged after a failed run |

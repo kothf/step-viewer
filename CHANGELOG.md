@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.937.0] - 2026-12-12
+
+### Added
+
+- Macros read and write a part's data: `part.props` (title, part number, description, revision, author), `part.custom` (your own properties), `part.material` (a library or your own material by name, or another designation such as "AISI 1045"; a wrong name lists near ones), configurations (`configs`, `config`, `addConfig`, `activate`, `removeConfig`, `configTable`, `setConfigTable`), `part.rename` and `part.move` (refused when a feature would come before one it uses).
+- `build()` also gives the moments of inertia at the centre of mass and the principal moments and axes, in kg·mm², when the part has a material.
+
 ## [1.936.0] - 2026-12-12
 
 ### Added
@@ -6625,7 +6632,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.936.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.937.0...HEAD
+[1.937.0]: https://github.com/kothf/step-viewer/compare/v1.936.0...v1.937.0
 [1.936.0]: https://github.com/kothf/step-viewer/compare/v1.935.0...v1.936.0
 [1.935.0]: https://github.com/kothf/step-viewer/compare/v1.934.0...v1.935.0
 [1.934.0]: https://github.com/kothf/step-viewer/compare/v1.933.0...v1.934.0
