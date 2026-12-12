@@ -1674,6 +1674,7 @@ Every requirement of phases P1–P5 was compared with the code: the feature sche
 | FR-FT-014 | Extrude **draft per direction** | 1.460.0: `draft2` (Direction 2 blind) with its own angle and outward; each direction tapers from the sketch plane, Direction 2 side faces `fid:side2:<ent>`; older two-way drafts keep their shape | Done |
 | FR-FT-007 | Feature scope for cuts and bosses in multibody parts | 1.505.0: extrude and revolve (cut, or boss with Merge result): All bodies or the bodies picked in the view; 1.506.0: sweep, loft and Hole command too | Done |
 | FR-FT-012 | Extrude end condition **Up to body** | 1.100.0: Up to body | Done |
+| FR-FT-032 | Conic and curvature continuous fillets, face fillet hold line (P5) | Yes | Built in 1.935.0: Cross section Conic (ρ 0.05 to 0.95) or Curvature continuous on straight edges between flat faces; a face fillet takes a hold line edge that sets the radius |
 | FR-FT-033 | Setback fillets (P3, S) | Yes | Built in 1.134.0: setback vertices with a distance each; fillets cut square to the edges, corner filled with a G1 patch |
 | FR-FT-041 | Vertex chamfer (three distances) and offset-face chamfer | 1.100.0: offset-face and vertex chamfers | Done |
 | FR-FT-050 | Hole types counterdrilled, clearance (close/normal/loose) and slot; end conditions up to face and up to next | 1.100.0: clearance, counterdrill and slot holes; Up to next and Up to surface ends | Done |

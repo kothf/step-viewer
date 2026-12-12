@@ -119,6 +119,9 @@ const THREAD_OVER = 0.75;
 const HELIX_WHOLE = 32, HELIX_PIECE = 8;
 const THREAD_FAIL = "The thread groove could not be cut into the body. Try a shorter thread, or turn off Modelled (helical) thread to keep a cosmetic one.";
 
+/** How far short of a hold line that is also a face edge a held face fillet stops, as a share of the radius. */
+const HOLD_SHORT = 1e-4;
+
 export class Modeller {
   private cache: CacheEntry[] = [];
   /** Tools of the features evaluated so far in this evaluation (by feature id). */
@@ -1366,6 +1369,7 @@ export class Modeller {
     const vari = f.type === "fillet" && !!f.variable;
     const rad2 = (i: number) => (vari ? (f as FilletFeature).edges[i].r2 ?? rad(i) : rad(i));
     const radV = (i: number) => (vari ? (f as FilletFeature).edges[i].r ?? size : rad(i));
+    if (f.type === "fillet" && f.profile && !f.multi && !vari && !f.setbacks?.length) return this.profileFillet(f, prev, edges, size);
     if (f.edges.some((_e, i) => !(radV(i) > 1e-6) || !(rad2(i) > 1e-6) || (vari && (f as FilletFeature).edges[i].mid?.some(m => !(m.r > 1e-6))))) throw new FeatureError("E-FT-ZERO", "The size must be more than 0.");
     const make = (list: number[]) => {
       const mk = f.type === "fillet"
@@ -1662,23 +1666,156 @@ export class Modeller {
   }
 
   /**
+   * Conic and curvature continuous fillets (FR-FT-030 P2). Each straight edge between two flat faces is
+   * replaced by a profile swept along it: in the plane square to the edge, P1 and P2 lie r / tan(α/2)
+   * from the edge on each face (as a circular fillet of radius r would), and the curve from P1 to P2 is
+   * a rational quadratic (conic, weight rho / (1 − rho) on the corner) or a degree-4 Bézier through
+   * P1, mid(P1, E), E, mid(E, P2), P2 (tangent and zero curvature at both ends: G2 to the faces). An
+   * outside corner is cut, an inside one filled. The region also reaches a little past the faces so no
+   * tool face lies on a body face. Corners where filleted edges meet are not blended.
+   */
+  private profileFillet(f: FilletFeature, prev: Named, edges: any[], r: number): Named {
+    const oc = this.oc;
+    const conic = f.profile === "conic";
+    const rho = f.rho ?? 0.5;
+    if (conic && !(rho >= 0.05 && rho <= 0.95)) throw new FeatureError("E-FT-RHO", "The conic rho must be between 0.05 and 0.95.");
+    const tooBig = () => new FeatureError("E-FT-FILLET", `The fillet radius ${r} mm is too large for the selected edges, or the edges cannot be rounded.`);
+    const onFace = (face: any, p: V3, tol: number) => {
+      const cl = new oc.BRepClass_FaceClassifier_4(face, this.P(p), tol, false, 0);
+      const st = cl.State();
+      return st === oc.TopAbs_State.TopAbs_IN || st === oc.TopAbs_State.TopAbs_ON;
+    };
+    let body = prev;
+    edges.forEach((e: any, i: number) => {
+      const ref = f.edges[i];
+      const c = new oc.BRepAdaptor_Curve_2(e);
+      if (c.GetType() !== oc.GeomAbs_CurveType.GeomAbs_Line) throw new FeatureError("E-FT-PROFILE", "A conic or curvature continuous fillet needs straight edges between flat faces.");
+      const A = this.xyz(c.Value(c.FirstParameter())), B = this.xyz(c.Value(c.LastParameter()));
+      const len = d3(A, B);
+      if (len < 1e-6) throw tooBig();
+      const t = unit(sub3(B, A)), mid = mul(add(A, B), 0.5);
+      const f1 = this.faceOfEdge(body, e, ref.faces[0]), f2 = this.faceOfEdge(body, e, ref.faces[1]);
+      const p1 = this.facePlane(f1), p2 = this.facePlane(f2);
+      if (!p1 || !p2) throw new FeatureError("E-FT-PROFILE", "A conic or curvature continuous fillet needs straight edges between flat faces.");
+      const eps = Math.min(1e-3 * r, 1e-2);
+      // Into each face, square to the edge.
+      const into = (face: any, n: V3) => {
+        const u = unit(cross(n, t));
+        return onFace(face, add(mid, mul(u, eps)), 1e-9) ? u : mul(u, -1);
+      };
+      const u1 = into(f1, p1.n), u2 = into(f2, p2.n);
+      const ca = Math.max(-1, Math.min(1, dot(u1, u2))), alpha = Math.acos(ca);
+      if (alpha < 1e-3 || alpha > Math.PI - 1e-3) throw new FeatureError("E-FT-PROFILE", "A conic or curvature continuous fillet needs faces that meet at an angle.");
+      const d = r / Math.tan(alpha / 2);
+      // Outside corner: the wedge between the faces is material.
+      const convex = stateAt(oc, body.shape, add(mid, mul(unit(add(u1, u2)), eps)), 1e-9) === "in";
+      // The setback points must lie on the faces at both ends of the edge.
+      for (const q of [A, B]) {
+        const qa = add(q, mul(t, q === A ? eps : -eps));
+        if (!onFace(f1, add(qa, mul(u1, d)), 1e-7) || !onFace(f2, add(qa, mul(u2, d)), 1e-7)) throw tooBig();
+      }
+      // The profile at A, in 3D.
+      const P1 = add(A, mul(u1, d)), P2 = add(A, mul(u2, d));
+      let curve: any;
+      if (conic) {
+        const w = rho / (1 - rho);
+        const poles = new oc.TColgp_Array1OfPnt_2(1, 3), wts = new oc.TColStd_Array1OfReal_2(1, 3);
+        [P1, A, P2].forEach((q, k) => { poles.SetValue(k + 1, this.P(q)); wts.SetValue(k + 1, k === 1 ? w : 1); });
+        const knots = new oc.TColStd_Array1OfReal_2(1, 2), mults = new oc.TColStd_Array1OfInteger_2(1, 2);
+        knots.SetValue(1, 0); knots.SetValue(2, 1); mults.SetValue(1, 3); mults.SetValue(2, 3);
+        curve = new oc.Geom_BSplineCurve_2(poles, wts, knots, mults, 2, false, false);
+      } else {
+        const pts = [P1, mul(add(P1, A), 0.5), A, mul(add(A, P2), 0.5), P2];
+        const poles = new oc.TColgp_Array1OfPnt_2(1, 5);
+        pts.forEach((q, k) => poles.SetValue(k + 1, this.P(q)));
+        const knots = new oc.TColStd_Array1OfReal_2(1, 2), mults = new oc.TColStd_Array1OfInteger_2(1, 2);
+        knots.SetValue(1, 0); knots.SetValue(2, 1); mults.SetValue(1, 5); mults.SetValue(2, 5);
+        curve = new oc.Geom_BSplineCurve_1(poles, knots, mults, 4, false);
+      }
+      const arc = new oc.BRepBuilderAPI_MakeEdge_24(new oc.Handle_Geom_Curve_2(curve)).Edge();
+      // The region: the curve, then out past the faces (outside a cut, into the material for a fill).
+      const m = (convex ? 1 : 0.1) * d, s = convex ? 1 : -1;
+      const Q2 = add(P2, mul(p2.n, s * m)), QE = add(A, mul(add(p1.n, p2.n), s * m)), Q1 = add(P1, mul(p1.n, s * m));
+      const seg = (a: V3, b: V3) => new oc.BRepBuilderAPI_MakeEdge_3(this.P(a), this.P(b)).Edge();
+      const wire = new oc.BRepBuilderAPI_MakeWire_1();
+      for (const x of [arc, seg(P2, Q2), seg(Q2, QE), seg(QE, Q1), seg(Q1, P1)]) wire.Add_1(x);
+      if (!wire.IsDone()) throw tooBig();
+      const face = new oc.BRepBuilderAPI_MakeFace_15(wire.Wire(), true).Face();
+      const pr = new oc.BRepPrimAPI_MakePrism_1(face, this.V(mul(t, len)), false, true);
+      let tool = pr.Shape();
+      if (this.volume(tool) < 0) tool = tool.Reversed();
+      const swept = this.list(pr.Generated(arc));
+      const faces = this.sub(tool, "FACE");
+      const named: Named = { shape: tool, faces, names: faces.map(x => (swept.some((g: any) => g.IsSame(x)) ? `${f.id}:fillet:${i}` : `${f.id}:fside:${i}`)) };
+      const before = Math.abs(this.volume(body.shape));
+      body = this.bool(convex ? "cut" : "fuse", body, named, f.id);
+      if (Math.abs(Math.abs(this.volume(body.shape)) - before) < 1e-9 * before) throw tooBig();
+    });
+    return body;
+  }
+
+  /**
    * Face fillet (FR-FT-032): rounds every edge where a face of set 1 meets a face of set 2 with one
    * radius (the rolling ball between the two sets). New faces are named `fid:fillet:i`.
    */
   private faceFillet(f: FilletFeature, prev: Named): Named {
     const oc = this.oc;
     const r = f.radius.v;
-    if (!(r > 1e-6)) throw new FeatureError("E-FT-ZERO", "The size must be more than 0.");
+    if (!(r > 1e-6) && !f.hold?.length) throw new FeatureError("E-FT-ZERO", "The size must be more than 0.");
     if (!f.faces1?.length || !f.faces2?.length) throw new FeatureError("E-FT-FACESETS", "Pick the faces of face set 1 and face set 2.");
     const a = f.faces1.map(x => this.resolveFace(prev, x)), b = f.faces2.map(x => this.resolveFace(prev, x));
     const eb = b.flatMap(x => this.sub(x, "EDGE"));
     const edges: any[] = [];
     for (const e of a.flatMap(x => this.sub(x, "EDGE"))) if (eb.some(g => g.IsSame(e)) && !edges.some(g => g.IsSame(e))) edges.push(e);
     if (!edges.length) throw new FeatureError("E-FT-FACESETS", "The two face sets do not meet: a face fillet rounds the edges between them.");
-    const mk = new oc.BRepFilletAPI_MakeFillet(prev.shape, oc.ChFi3d_FilletShape.ChFi3d_Rational);
-    for (const e of edges) mk.Add_2(r, e);
-    try { mk.Build(new oc.Message_ProgressRange_1()); } catch { /* reported below */ }
-    if (!mk.IsDone()) throw new FeatureError("E-FT-FILLET", `The fillet radius ${r} mm is too large for the selected edges, or the edges cannot be rounded.`);
+    const hold = (f.hold ?? []).map(x => this.resolveEdge(prev, x));
+    const plan: { e: any; rows: [number, number][] }[] = [];
+    if (!hold.length) for (const e of edges) plan.push({ e, rows: [[0, r]] });
+    else {
+      // Hold line (FR-FT-032 P2): at points along each edge the radius that makes the fillet touch the
+      // nearest hold line, r = d · tan(α/2) (d = distance to it, α = angle between the faces in the material).
+      const holdSet = new oc.TopoDS_Compound();
+      const bb = new oc.BRep_Builder();
+      bb.MakeCompound(holdSet);
+      for (const h of hold) bb.Add(holdSet, h);
+      const SAMPLES = 9;
+      for (const e of edges) {
+        const fa = a.find(x => this.sub(x, "EDGE").some(g => g.IsSame(e))), fb = b.find(x => this.sub(x, "EDGE").some(g => g.IsSame(e)));
+        const c = new oc.BRepAdaptor_Curve_2(e);
+        const u0 = c.FirstParameter(), u1 = c.LastParameter();
+        const rows: [number, number][] = [];
+        for (let k = 0; k < SAMPLES; k++) {
+          const u = u0 + (u1 - u0) * k / (SAMPLES - 1);
+          const q = this.xyz(c.Value(u));
+          const ds = new oc.BRepExtrema_DistShapeShape_2(new oc.BRepBuilderAPI_MakeVertex(this.P(q)).Vertex(), holdSet, oc.Extrema_ExtFlag.Extrema_ExtFlag_MIN, oc.Extrema_ExtAlgo.Extrema_ExtAlgo_Grad, new oc.Message_ProgressRange_1());
+          const d = ds.IsDone() ? ds.Value() : 0;
+          const phi = Math.acos(Math.max(-1, Math.min(1, dot(this.normalNear(fa, q), this.normalNear(fb, q)))));
+          if (!(d > 1e-6) || phi < 1e-3 || phi > Math.PI - 1e-3) throw new FeatureError("E-FT-HOLD", "The hold line must lie on face set 1 or 2, away from the edges being rounded.");
+          // The faces meet at π − φ in the material; tan((π − φ)/2) = 1 / tan(φ/2).
+          rows.push([u, d / Math.tan(phi / 2)]);
+        }
+        const same = rows.every(([, x]) => Math.abs(x - rows[0][1]) < 1e-9 * (1 + rows[0][1]));
+        plan.push({ e, rows: same ? [rows[0]] : rows });
+      }
+    }
+    const make = (scale: number) => {
+      const m = new oc.BRepFilletAPI_MakeFillet(prev.shape, oc.ChFi3d_FilletShape.ChFi3d_Rational);
+      for (const { e, rows } of plan) {
+        if (rows.length === 1) m.Add_2(rows[0][1] * scale, e);
+        else {
+          const arr = new oc.TColgp_Array1OfPnt2d_2(1, rows.length);
+          rows.forEach(([u, x], k) => arr.SetValue(k + 1, new oc.gp_Pnt2d_3(u, x * scale)));
+          (m as any).Add_5(arr, e);
+        }
+      }
+      try { m.Build(new oc.Message_ProgressRange_1()); } catch { /* reported below */ }
+      return m;
+    };
+    let mk = make(1);
+    // A fillet held at a line that is also a face's edge ends exactly on that edge, which OCCT cannot
+    // trim to: stop it a hair short (1e-4 of the radius) instead.
+    if (!mk.IsDone() && hold.length) mk = make(1 - HOLD_SHORT);
+    if (!mk.IsDone()) throw new FeatureError("E-FT-FILLET", hold.length ? "The fillet cannot reach the hold line: pick a hold line closer to the edges." : `The fillet radius ${r} mm is too large for the selected edges, or the edges cannot be rounded.`);
     const out = this.carry(mk, [prev], mk.Shape(), f.id);
     edges.forEach((e, i) => {
       for (const g of this.list(mk.Generated(e))) {

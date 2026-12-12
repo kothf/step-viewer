@@ -182,7 +182,7 @@ type Mode =
 /** Features that take a Feature scope (FR-FT-007). */
 type ScopedFeature = ExtrudeFeature | RevolveFeature | SweepFeature | LoftFeature | HoleFeature;
 const isScoped = (f: Feature): f is ScopedFeature => f.type === "extrude" || f.type === "revolve" || f.type === "sweep" || f.type === "loft" || f.type === "hole";
-type Focus = "wbodies" | "wbound" | "wfaces" | "wf1" | "wf2" | "tsurf" | "ttool" | "keep" | "fs1" | "fs2" | "fc" | "main" | "bodies" | "base" | "axis" | "upto" | "start" | "origin" | "cx" | "cz" | "seeds" | "psketch" | "hupto" | "upbody" | "upto2" | "upbody2" | "mthick" | "dir" | "dir2" | "mplane" | "faces" | "hplane" | "hsketch" | "pts" | "nplane" | "sbv" | "contours" | "skip" | "pref" | "pref2" | "scope" | "smvertex" | "cpath" | "fregion";
+type Focus = "wbodies" | "wbound" | "wfaces" | "wf1" | "wf2" | "tsurf" | "ttool" | "keep" | "fs1" | "fs2" | "fc" | "main" | "bodies" | "base" | "axis" | "upto" | "start" | "origin" | "cx" | "cz" | "seeds" | "psketch" | "hupto" | "upbody" | "upto2" | "upbody2" | "mthick" | "dir" | "dir2" | "mplane" | "faces" | "hplane" | "hsketch" | "pts" | "nplane" | "sbv" | "contours" | "skip" | "pref" | "pref2" | "scope" | "smvertex" | "cpath" | "fregion" | "hold";
 type CopyFeature = MirrorFeature | LinearPatternFeature | CircularPatternFeature | SketchPatternFeature;
 type BodyFeature = IntersectFeature | CombineFeature | IndentFeature | SplitBodyFeature | DeleteBodyFeature | MoveBodyFeature | ScaleFeature | FlexFeature;
 /** A fillet or chamfer has what it needs to preview: edges, or the face sets of a face fillet / full round. */
@@ -3246,6 +3246,7 @@ export class ModelController {
       if (m.kind === "none" && this.multi && !e.ctrlKey && !e.metaKey) { this.multi = null; this.drawDecor(); }
       if (m.kind === "none") { if (e.detail < 2) this.hideInstant(); const at = { x: e.clientX, y: e.clientY }, alt = e.altKey; setTimeout(() => this.showContextBar(at, alt), 0); }
       else if (m.kind === "plane") this.pickPlane(e);
+      else if (m.kind === "feature" && m.draft.type === "fillet" && m.draft.kind === "face" && m.focus === "hold") this.pickEdge(e);
       else if (m.kind === "feature" && m.draft.type === "fillet" && m.draft.kind) this.pickFaceSet(e, m.draft);
       else if (m.kind === "feature" && m.draft.type === "chamfer" && m.draft.mode === "vertex") this.pickChamferVertex(e, m.draft);
       else if (m.kind === "feature" && m.draft.type === "fillet" && m.focus === "sbv") this.pickSetback(e, m.draft);
@@ -3809,6 +3810,23 @@ export class ModelController {
   }
 
   /**
+   * Fillet profile (FR-FT-030 P2): circular, conic with its rho, or curvature continuous. Straight edges
+   * between flat faces only; the kernel says so for others.
+   */
+  private profileFields(f: FilletFeature): string {
+    const p = f.profile ?? "";
+    const opts = ([["", t("Circular")], ["conic", t("Conic")], ["curvature", t("Curvature continuous")]] as const)
+      .map(([v, l]) => `<option value="${v}"${p === v ? " selected" : ""}>${esc(l)}</option>`).join("");
+    let html = `<label class="pm-field pm-col"><span>${esc(t("Cross section"))}</span><select data-k="fprofile">${opts}</select></label>`;
+    if (p === "conic") html += `<label class="pm-field"><span>${esc(t("Rho"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-rho="1" value="${esc(trimNum(f.rho ?? 0.5, 4))}" aria-describedby="mc-rhobad mc-rhohelp" spellcheck="false" /></span></label>`
+      + `<p class="pm-help pm-warn" role="alert" id="mc-rhobad" data-v="rhobad" hidden></p>`
+      + `<p class="pm-help muted" id="mc-rhohelp">${esc(t("Rho from 0.05 to 0.95: smaller is flatter, larger runs closer to the corner; 0.41 is about a circle."))}</p>`;
+    if (p === "curvature") html += `<p class="pm-help muted">${esc(t("The curve meets both faces with no jump in curvature, so the reflections run on smoothly."))}</p>`;
+    if (p) html += `<p class="pm-help muted">${esc(t("Straight edges between flat faces only."))}</p>`;
+    return html;
+  }
+
+  /**
    * Face fillet and full round (FR-FT-032): a click toggles a face in the focused face set; the first
    * face of a set moves the focus on (set 1, then the centre for a full round, then set 2).
    */
@@ -4024,6 +4042,7 @@ export class ModelController {
     const m = this.mode;
     if (m.kind !== "feature") return null;
     const f = m.draft;
+    if (f.type === "fillet" && f.kind === "face" && m.focus === "hold") return { edges: (f.hold ??= []) };
     if (f.type === "fillet" || f.type === "chamfer") return f;
     if (f.type === "curve" && f.kind === "composite") { f.edges ??= []; return f as { edges: EdgeRef[] }; }
     return null;
@@ -5717,7 +5736,8 @@ export class ModelController {
         if (d.kind === "face" || d.kind === "full") return [
           { focus: "fs1", label: d.kind === "full" ? t("Side face set 1") : t("Face set 1"), faces: d.faces1 ?? [] },
           ...(d.kind === "full" ? [{ focus: "fc", label: t("Center face set"), faces: d.center ?? [] }] : []),
-          { focus: "fs2", label: d.kind === "full" ? t("Side face set 2") : t("Face set 2"), faces: d.faces2 ?? [] }];
+          { focus: "fs2", label: d.kind === "full" ? t("Side face set 2") : t("Face set 2"), faces: d.faces2 ?? [] },
+          ...(d.kind === "face" ? [{ focus: "hold", label: t("Hold line"), edges: d.hold ?? [] }] : [])];
         return [{ focus: "edges", label: t("Edges"), edges: d.edges, sel: ".pm-count" }];
       case "chamfer": return d.mode === "vertex" ? [] : [{ focus: "edges", label: t("Edges"), edges: d.edges, sel: ".pm-count" }];
       case "draft": return [{ focus: "nplane", label: d.kind === "parting" ? t("Direction of pull") : t("Neutral plane"), faces: pf(d.plane) },
@@ -7114,7 +7134,7 @@ export class ModelController {
     const m = this.mode;
     if (m.kind !== "sketch") {
       $("#mc-status").textContent = m.kind === "plane" ? t(m.edit?.pickX ? "Click a straight edge for the sketch X axis." : m.edit ? "Pick the new plane or flat face for the sketch." : this.afterSketch ? "Pick a plane or a flat face for the sketch, or a sketch in the tree." : "Pick a plane or a flat face for the sketch.")
-        : m.kind === "feature" && m.draft.type === "fillet" && m.draft.kind ? t(m.focus === "fs2" ? (m.draft.kind === "full" ? "Click the faces of side face set 2; click again to remove." : "Click the faces of face set 2; click again to remove.") : m.focus === "fc" ? "Click the centre faces; click again to remove." : m.draft.kind === "full" ? "Click the faces of side face set 1; click again to remove." : "Click the faces of face set 1; click again to remove.")
+        : m.kind === "feature" && m.draft.type === "fillet" && m.draft.kind ? t(m.focus === "hold" ? "Click the edge the fillet must end at; click again to remove." : m.focus === "fs2" ? (m.draft.kind === "full" ? "Click the faces of side face set 2; click again to remove." : "Click the faces of face set 2; click again to remove.") : m.focus === "fc" ? "Click the centre faces; click again to remove." : m.draft.kind === "full" ? "Click the faces of side face set 1; click again to remove." : "Click the faces of face set 1; click again to remove.")
         : m.kind === "feature" && m.draft.type === "fillet" && m.focus === "sbv" ? t("Click near a corner where three or more filleted edges meet.")
         : m.kind === "feature" && m.draft.type === "chamfer" && m.draft.mode === "vertex" ? t("Click an edge near the corner to cut off; click again to remove.")
         : m.kind === "feature" && (m.draft.type === "fillet" || m.draft.type === "chamfer") ? t("Click edges, or a face for all its edges; click again to remove.")
@@ -8892,7 +8912,7 @@ export class ModelController {
       const items = `<ul class="pm-items" aria-label="${esc(t("Edges"))}">${f.edges.map((e, i) => `<li${vari ? ' class="pm-vr"' : ""}><span>${esc(t("Edge {n}", { n: i + 1 }))}</span>${vari ? `<span class="pm-vr-r"><span class="pm-vr-t" aria-hidden="true" title="${esc(t("Start radius"))}">a</span>${rIn("er", i, (e as { r?: number }).r ?? (f as FilletFeature).radius.v, t("Start radius"))}<span class="pm-vr-t" aria-hidden="true" title="${esc(t("End radius"))}">b</span>${rIn("er2", i, (e as { r2?: number; r?: number }).r2 ?? (e as { r?: number }).r ?? (f as FilletFeature).radius.v, t("End radius"))}</span>${this.varPoints(e as FilletFeature["edges"][number], i, unit)}` : ""}${multi ? `<span class="pm-in"><input type="text" inputmode="decimal" data-er="${i}" value="${esc(trimNum(((e as { r?: number }).r ?? (f as FilletFeature).radius.v) * fu, 6))}" aria-label="${esc(t("Radius"))} ${esc(t("Edge {n}", { n: i + 1 }))}" spellcheck="false" /><span class="muted">${unit}</span></span>` : ""}<button class="icon" data-rm="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(t("Edge {n}", { n: i + 1 }))}">✕</button></li>`).join("")}</ul>`
         + (f.edges.length ? `<button class="btn small" data-k="clear">${esc(t("Clear edges"))}</button>` : `<p class="pm-help muted">${esc(t("click edges or faces in the view"))}</p>`);
       const sizes = (f.type === "chamfer" ? `<label class="pm-field"><span>${esc(t("Type"))}</span><select data-k="mode"><option value="equal"${cm === "equal" ? " selected" : ""}>${esc(t("Equal distance"))}</option><option value="two"${cm === "two" ? " selected" : ""}>${esc(t("Two distances"))}</option><option value="angle"${cm === "angle" ? " selected" : ""}>${esc(t("Distance and angle"))}</option><option value="offset"${cm === "offset" ? " selected" : ""}>${esc(t("Offset face"))}</option><option value="vertex"${cm === "vertex" ? " selected" : ""}>${esc(t("Vertex"))}</option></select></label>` : "")
-        + (f.type === "fillet" ? numField("radius", multi ? t("Default radius") : t("Radius"), f.radius, "length") + chk("multi", f.multi, t("Multiple radius fillet")) + chk("variable", f.variable, t("Variable radius fillet")) + (multi ? `<p class="pm-help muted">${esc(t("Type each edge's radius in the list, or click its callout in the view."))}</p>` : "") + (vari ? `<p class="pm-help muted">${esc(t("Each edge goes from its start radius (a) to its end radius (b): type them in the list or click the callouts at the edge ends."))} ${esc(t("+ Point adds a radius between the ends; its position is a share of the edge length from end a."))}</p>` : "") : numField("distance", t("Distance"), f.distance, "length"))
+        + (f.type === "fillet" ? numField("radius", multi ? t("Default radius") : t("Radius"), f.radius, "length") + chk("multi", f.multi, t("Multiple radius fillet")) + chk("variable", f.variable, t("Variable radius fillet")) + (!multi && !vari ? this.profileFields(f as FilletFeature) : "") + (multi ? `<p class="pm-help muted">${esc(t("Type each edge's radius in the list, or click its callout in the view."))}</p>` : "") + (vari ? `<p class="pm-help muted">${esc(t("Each edge goes from its start radius (a) to its end radius (b): type them in the list or click the callouts at the edge ends."))} ${esc(t("+ Point adds a radius between the ends; its position is a share of the edge length from end a."))}</p>` : "") : numField("distance", t("Distance"), f.distance, "length"))
         + (f.type === "chamfer" && (cm === "two" || cm === "vertex") ? numField("distance2", t("Distance 2"), f.distance2 ?? { v: f.distance.v }, "length") : "")
         + (f.type === "chamfer" && cm === "vertex" ? numField("distance3", t("Distance 3"), f.distance3 ?? { v: f.distance.v }, "length") + `<p class="pm-help muted">${esc(t("Distance 1 runs along the edge you clicked next to the corner; 2 and 3 along the other two edges."))}</p>` : "")
         + (f.type === "chamfer" && cm === "offset" ? `<p class="pm-help muted">${esc(t("Both faces move in by the distance; the chamfer runs where they meet, so it stays even on faces that are not square."))}</p>` : "")
@@ -8905,9 +8925,11 @@ export class ModelController {
         body = kindSel + group(t("Items to fillet"), fbox("fs1", full ? t("Side face set 1") : t("Face set 1"), f.faces1?.length ?? 0)
             + (full ? fbox("fc", t("Center face set"), f.center?.length ?? 0) : "")
             + fbox("fs2", full ? t("Side face set 2") : t("Face set 2"), f.faces2?.length ?? 0)
+            + (full ? "" : `<div class="pm-field"><span>${esc(t("Hold line"))}</span><button class="pm-box${m.focus === "hold" ? " focus" : ""}" data-focus="hold" translate="no">${esc(f.hold?.length ? t("{n} edge|{n} edges", { n: f.hold.length }) : t("None"))}</button></div>`)
             + `<button class="btn small" data-k="clearSets">${esc(t("Clear selections"))}</button>`
-            + `<p class="pm-help muted">${esc(full ? t("Pick the faces on one side, the centre faces between them, then the faces on the other side. The centre becomes a half round touching both sides.") : t("Pick the faces of set 1, then set 2: the edges where they meet are rounded."))}</p>`)
-          + (full ? "" : group(t("Fillet parameters"), numField("radius", t("Radius"), f.radius, "length")));
+            + `<p class="pm-help muted">${esc(full ? t("Pick the faces on one side, the centre faces between them, then the faces on the other side. The centre becomes a half round touching both sides.") : t("Pick the faces of set 1, then set 2: the edges where they meet are rounded."))}</p>`
+            + (full ? "" : `<p class="pm-help muted">${esc(t("A hold line (optional) is an edge on one of the faces where the fillet must end: the radius then changes along the edges to reach it."))}</p>`))
+          + (full ? "" : group(t("Fillet parameters"), f.hold?.length ? `<p class="pm-help muted">${esc(t("The hold line sets the radius."))}</p>` : numField("radius", t("Radius"), f.radius, "length")));
       } else if (f.type === "chamfer" && cm === "vertex") {
         const vs = f.vertices ?? [];
         body = group(t("Items to chamfer"), `<p class="pm-count">${esc(t("{n} vertex|{n} vertices", { n: vs.length }))}</p><ul class="pm-items" aria-label="${esc(t("Vertices"))}">${vs.map((v, i) => `<li><span translate="no">${esc(this.vertexLabel(v))}</span><button class="icon" data-rmv="${i}" title="${esc(t("Remove"))}" aria-label="${esc(t("Remove"))} ${esc(this.vertexLabel(v))}">✕</button></li>`).join("")}</ul>`
@@ -9350,12 +9372,15 @@ export class ModelController {
               if (val === "full") f.center ??= []; else delete f.center;
               delete f.multi; delete f.variable; delete f.keepFit;
               m.focus = "fs1";
-            } else { delete f.kind; delete f.faces1; delete f.faces2; delete f.center; m.focus = undefined; }
+              delete f.profile; delete f.rho;
+              if (val === "full") delete f.hold;
+            } else { delete f.kind; delete f.faces1; delete f.faces2; delete f.center; delete f.hold; m.focus = undefined; }
           }, true);
           return;
         }
-        if (f.type === "fillet" && k === "multi") { upd(() => { if (val) { f.multi = true; delete f.variable; f.edges.forEach(e => { delete e.r2; delete e.at; }); } else { delete f.multi; f.edges.forEach(e => delete e.r); } }, true); return; }
-        if (f.type === "fillet" && k === "variable") { upd(() => { if (val) { f.variable = true; delete f.multi; } else { delete f.variable; f.edges.forEach(e => { delete e.r; delete e.r2; delete e.at; }); } }, true); return; }
+        if (f.type === "fillet" && k === "fprofile") { upd(() => { if (val === "conic" || val === "curvature") { f.profile = val; if (val === "conic") f.rho ??= 0.5; else delete f.rho; } else { delete f.profile; delete f.rho; } }, true); return; }
+        if (f.type === "fillet" && k === "multi") { upd(() => { if (val) { f.multi = true; delete f.variable; delete f.profile; delete f.rho; f.edges.forEach(e => { delete e.r2; delete e.at; }); } else { delete f.multi; f.edges.forEach(e => delete e.r); } }, true); return; }
+        if (f.type === "fillet" && k === "variable") { upd(() => { if (val) { f.variable = true; delete f.multi; delete f.profile; delete f.rho; } else { delete f.variable; f.edges.forEach(e => { delete e.r; delete e.r2; delete e.at; }); } }, true); return; }
         if (f.type === "hole" && k === "threadEnd") { upd(() => { if (val === "through") f.threadEnd = "through"; else { delete f.threadEnd; f.threadDepth ??= { v: Math.round((f.major ?? f.diameter.v) * 20) / 10 }; } }, true); return; }
         if (f.type === "thread" && k === "size") { upd(() => this.applyThreadSize(f, String(val) || undefined), true); return; }
         if (f.type === "hole" && (k === "optHead" || k === "optNear" || k === "optUnder" || k === "optFar")) {
@@ -9690,6 +9715,25 @@ export class ModelController {
       });
     });
     if (isSheet(f)) bindSmPanel(pm, f, upd, kind => void this.exportFlatDxf(kind), msg => toast(msg, true), UNITS[units.current].f, this.last?.sheet?.T ?? 1);
+    pm.querySelectorAll<HTMLInputElement>("input[data-rho]").forEach(inp => {
+      const msg = pm.querySelector<HTMLElement>("[data-v=rhobad]");
+      const apply = () => {
+        if (f.type !== "fillet") return;
+        const v = Number(inp.value.trim().replace(",", "."));
+        if (!(v >= 0.05 && v <= 0.95)) {
+          inp.setAttribute("aria-invalid", "true");
+          if (msg) { msg.textContent = t("Rho must be between 0.05 and 0.95."); msg.hidden = false; }
+          return;
+        }
+        inp.removeAttribute("aria-invalid");
+        if (msg) { msg.textContent = ""; msg.hidden = true; }
+        if (f.rho === v) return;
+        f.rho = v;
+        this.drawDecor(); void this.rebuild();
+      };
+      inp.addEventListener("change", apply);
+      inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); apply(); } });
+    });
     pm.querySelectorAll<HTMLInputElement>("input[data-er2]").forEach(inp => {
       const apply = () => {
         if (f.type !== "fillet") return;
@@ -9911,7 +9955,7 @@ export class ModelController {
       }, true)));
     }
     if (f.type === "sketch3d") this.bindSk3Panel(pm, f, unit);
-    pm.querySelector("[data-k=clearSets]")?.addEventListener("click", () => { if (f.type === "fillet") { f.faces1 = []; f.faces2 = []; if (f.kind === "full") f.center = []; if (m.kind === "feature") m.focus = "fs1"; this.draftChanged(); } });
+    pm.querySelector("[data-k=clearSets]")?.addEventListener("click", () => { if (f.type === "fillet") { f.faces1 = []; f.faces2 = []; if (f.kind === "full") f.center = []; delete f.hold; if (m.kind === "feature") m.focus = "fs1"; this.draftChanged(); } });
     pm.querySelector("[data-k=clearPts]")?.addEventListener("click", () => { if (f.type === "hole") { if (!f.sketch) f.pts = []; delete f.spots; this.draftChanged(); } });
     pm.querySelector("[data-k=hpos]")?.addEventListener("click", () => { if (f.type === "hole") void this.holePositions(); });
     pm.querySelectorAll<HTMLButtonElement>("[data-rms]").forEach(b => b.addEventListener("click", () => { if (f.type === "hole" && f.spots) { f.spots.splice(+b.dataset.rms!, 1); if (!f.spots.length) delete f.spots; this.draftChanged(); } }));

@@ -380,6 +380,19 @@ export interface FilletFeature {
    * `d` mm along every edge from the vertex and one smooth patch (`fid:setback:k`) blends the corner.
    */
   setbacks?: { v: VertexRef; d: number }[];
+  /**
+   * Fillet profile (FR-FT-030 P2): unset = circular; "conic" = a rational quadratic whose fullness is
+   * `rho` (0.05..0.95; a circle is sin(α/2) / (1 + sin(α/2))), "curvature" = a degree-4 curve whose
+   * curvature runs to zero where it meets the faces (curvature continuous). Plain edge fillets of
+   * straight edges between flat faces; the setback on each face is the circular fillet's, r / tan(α/2).
+   */
+  profile?: "conic" | "curvature";
+  rho?: number;
+  /**
+   * Face fillet hold line (FR-FT-032 P2): edges on the face sets; the fillet touches them, so its radius
+   * changes along the edge (r = distance to the hold line × tan(α/2)).
+   */
+  hold?: EdgeRef[];
 }
 
 export interface ChamferFeature {

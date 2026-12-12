@@ -22,6 +22,7 @@ export function boxKeys(f: Draft, focus: string): string[] {
     case "mthick": return ["multi"];
     case "sbv": return ["setbacks"];
     case "fs1": return ["faces1"];
+    case "hold": return ["hold"];
     case "fc": return ["center"];
     case "fs2": return ["faces2"];
     case "contours": return ["contours"];

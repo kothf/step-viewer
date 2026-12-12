@@ -274,6 +274,56 @@ await scenarios(pg, [
     s = await part(pg);
     check("P-fpattern-skip", rel(V0 - s.v, 43 * HOLE, 0.01) && !s.bad.length, "Fill pattern with 1,0 and -1,0 skipped: 43 holes", { removed: V0 - s.v, want: 43 * HOLE, bad: s.bad });
   }],
+  ["P-fillet-conic", "Conic fillet R5 on the top front edge: ρ 0.5 takes 25/6 mm² × 100, ρ 0.8 less, ρ 0.99 is refused in the panel", async () => {
+    await makeBlock(pg);
+    await cmd(pg, "Fillet"); await pg.waitForTimeout(800);
+    await at(pg, [10, -30, 20]);
+    await num(pg, "radius", 5);
+    await pick(pg, "fprofile", "conic");
+    await ok(pg);
+    let s = await part(pg);
+    const c5 = 25 / 6 * 100;
+    check("P-fillet-conic", near(V0 - s.v, c5, 0.5) && !s.bad.length, "Conic fillet R5, ρ 0.5: 416.7 mm³ taken", { removed: V0 - s.v, want: c5, bad: s.bad });
+    await editFeature("Fillet1");
+    const rho = pg.locator("#mc-pm input[data-rho]");
+    await rho.fill("0.99"); await rho.press("Tab"); await idle(pg);
+    const bad = await pg.evaluate(() => ({ msg: document.querySelector("#mc-pm [data-v=rhobad]:not([hidden])")?.textContent ?? "", inv: document.querySelector("#mc-pm input[data-rho]")?.getAttribute("aria-invalid"), toasts: document.querySelectorAll(".toast").length }));
+    check("P-fillet-rhobad", /0\.05/.test(bad.msg) && bad.inv === "true" && bad.toasts === 0, "Rho 0.99 is refused under the field, no toast", bad);
+    await rho.fill("0.8"); await rho.press("Tab"); await idle(pg);
+    await ok(pg);
+    s = await part(pg);
+    check("P-fillet-conic8", V0 - s.v > 50 && V0 - s.v < c5 - 50 && !s.bad.length, "Conic fillet R5, ρ 0.8 takes less than ρ 0.5", { removed: V0 - s.v, bad: s.bad });
+  }],
+  ["P-fillet-curv", "Curvature continuous fillet R5 on the top front edge takes 25/10 mm² × 100", async () => {
+    await makeBlock(pg);
+    await cmd(pg, "Fillet"); await pg.waitForTimeout(800);
+    await at(pg, [10, -30, 20]);
+    await num(pg, "radius", 5);
+    await pick(pg, "fprofile", "curvature");
+    await ok(pg);
+    const s = await part(pg);
+    check("P-fillet-curv", near(V0 - s.v, 250, 0.5) && !s.bad.length, "Curvature continuous fillet R5: 250 mm³ taken", { removed: V0 - s.v, want: 250, bad: s.bad });
+  }],
+  ["P-fillet-hold", "Face fillet between the top strip and the front face held at a slot edge 10 mm back: R10 over 100 mm", async () => {
+    await makeBlock(pg);
+    await sketchOn(pg, TOP);
+    await rect(pg, [-55, -20, 20], [55, -15, 20]);
+    await cmd(pg, "Cut"); await pg.waitForTimeout(800);
+    await pick(pg, "end", "blind");
+    await num(pg, "depth", 2);
+    await ok(pg);
+    await cmd(pg, "Fillet"); await pg.waitForTimeout(800);
+    await pick(pg, "kind", "face");
+    await at(pg, [10, -25, 20]);
+    await at(pg, FRONT);
+    await focusBox(pg, "hold");
+    await at(pg, [10, -20, 20]);
+    const radiusShown = await pg.locator('#mc-pm input[data-num="radius"]').count();
+    await ok(pg);
+    const s = await part(pg);
+    const want = 1000 + 100 * (1 - Math.PI / 4) * 100;
+    check("P-fillet-hold", near(V0 - s.v, want, 2) && !s.bad.length && radiusShown === 0, "Face fillet held 10 mm back on a 90° corner: R10, 1000 + 2146 mm³ taken", { removed: V0 - s.v, want, radiusShown, bad: s.bad });
+  }],
   ["P-spattern", "Sketch driven pattern on two sketch points cuts two more holes", async () => {
     await makeBlock(pg);
     await holeCut(pg, -30, 15, 5, 5);
