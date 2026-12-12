@@ -40,6 +40,9 @@ await cmd(pg, "Convert");
 await pg.waitForTimeout(300);
 await clickAt(pg, await screenOf(pg, [0, 0, 20]));
 await pg.waitForTimeout(500);
+// Picks wait in the Convert entities panel; ✓ copies them.
+await pg.click("#mc-ok");
+await pg.waitForTimeout(500);
 const ents = () => pg.evaluate(() => window.__sv.modeller.mode.editor?.sk.ents.filter(e => e.t !== "point").map(e => e.t + (e.closed ? "/closed" : "")) ?? null);
 const after = await ents();
 const img1 = await snap(pg, "converted-ellipse");

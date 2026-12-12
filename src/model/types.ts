@@ -140,8 +140,8 @@ export type PlaneRef =
  */
 export interface CtxRef { comp: string; face: string; host: string; label?: string; p: V3; n: V3; locked?: boolean }
 
-/** An edge of another component as last seen, in this part's coordinates (lines, circles and arcs). */
-export interface CtxEdgeGeo { type: string; start: V3; end: V3; mid: V3; closed: boolean; center?: V3; axis?: V3; radius?: number }
+/** An edge of another component as last seen, in this part's coordinates (lines, circles, arcs; other curves carry their polyline `pts`, x y z…). */
+export interface CtxEdgeGeo { type: string; start: V3; end: V3; mid: V3; closed: boolean; center?: V3; axis?: V3; radius?: number; pts?: number[] }
 /**
  * External reference (FR-ASM-030) on a converted sketch curve: an edge of component `comp`, between the faces
  * named by the EdgeRef (with `hint` = its middle in that component's own part coordinates). `geo` is where the
@@ -204,7 +204,7 @@ export interface SketchPicture { id: string; name?: string; src: string; c: V2; 
 export type RefSig = (string | number)[];
 export interface FaceRef { name: string; hint?: V3; g?: RefSig }
 /** An edge between two named faces; the hint picks between several shared edges. */
-export interface EdgeRef { faces: [string, string]; hint?: V3; g?: RefSig; /** An edge of another component (edit in context, sketch On edge relations only). */ ctx?: CtxEdge; /** The outline of the round face `faces[0]` seen along the sketch normal, on the side nearer `hint` (sketch On edge relations only; both faces name that face). */ sil?: true }
+export interface EdgeRef { faces: [string, string]; hint?: V3; g?: RefSig; /** An edge of another component (edit in context, sketch On edge relations only). */ ctx?: CtxEdge; /** The outline of the round face `faces[0]` seen along the sketch normal, on the side nearer `hint` (sketch On edge relations only; both faces name that face). */ sil?: true; /** A curve of an earlier sketch (Convert Entities): the copy follows it; `faces` are empty then. */ sk?: { sketch: string; ent: string } }
 
 // ---------- features ----------
 

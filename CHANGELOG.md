@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.936.0] - 2026-12-12
+
+### Added
+
+- Sketch ▸ Convert entities takes faces: click a face and all its edges are copied into the sketch, holes and other inner loops too (untick Inner loops for the outline only). Pointing at a face lights it up before the click, as edges do.
+- Convert entities opens a panel listing what you picked, each with × to drop it, and shows the copies in green before you press ✓ or Enter; ✕ or Esc copies nothing. All picks go in as one undo step.
+- Convert entities options, as in other CAD apps: Select chain (an edge click takes the whole chain of edges joined end to end), Inner loops, and For construction.
+- Convert entities takes curves of earlier sketches, and the copies follow when that sketch changes. In an assembly's in-context edit it takes faces and curved edges of other components, such as the outline of an imported STEP part.
+
 ## [1.935.0] - 2026-12-12
 
 ### Added
@@ -6618,7 +6627,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.935.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.936.0...HEAD
+[1.936.0]: https://github.com/kothf/step-viewer/compare/v1.935.0...v1.936.0
 [1.935.0]: https://github.com/kothf/step-viewer/compare/v1.934.0...v1.935.0
 [1.934.0]: https://github.com/kothf/step-viewer/compare/v1.933.0...v1.934.0
 [1.933.0]: https://github.com/kothf/step-viewer/compare/v1.932.0...v1.933.0
