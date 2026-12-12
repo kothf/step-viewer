@@ -2,6 +2,7 @@
 // view or type the pose), fixed/floating, hide, delete, save and open .mcadasm. The kernel places the
 // components (src/kernel/assembly.ts) and the viewer shows one part per component, so the measuring
 // tools work across components as for an imported assembly.
+import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { wireClearBox } from "../boxClearUi";
 import { getPref, setPrefs } from "../prefs";
 import type { ExportMesh } from "../kernel/occ";
@@ -622,6 +623,7 @@ export class AsmController {
     this.doc = null;
     this.simHook?.changed();
     this.vault = null;
+    this.renderVaultBar();
     this.drag = null;
     this.mating = null;
     this.interfere = null;
@@ -4501,7 +4503,7 @@ export class AsmController {
     const pack = async () => packAsm(this.doc!, `MöbiusCAD ${this.host.appVersion}`, this.previewBytes(), await resultsOf(this.doc!), this.placedFor(this.doc));
     if (this.vault && !as) {
       // A vaulted assembly saves into the vault's working copy, and only while checked out here (FR-PDM-081).
-      if (this.vault.readOnly) { toast(t("This file is read-only: check it out to save, or use Save as."), true); return; }
+      if (this.vault.readOnly) { readOnlySaveToast(this.vault); return; }
       try { await this.vault.save(await pack()); }
       catch (err) { toast(t("Could not save: {err}", { err: t((err as Error).message) }), true); return; }
       this.savedAt = JSON.stringify(this.doc);
@@ -4817,7 +4819,13 @@ export class AsmController {
     return t("click in the view as the panel says; Enter accepts, Esc cancels");
   }
 
+  /** A read-only vault assembly says why above its tree and offers Check out there. */
+  private renderVaultBar() {
+    syncReadOnlyBar("asm-ro", this.doc ? this.vault : null, bar => document.getElementById("tab-asm")!.prepend(bar));
+  }
+
   renderAll() {
+    this.renderVaultBar();
     if (!this.doc) return;
     this.renderBar();
     this.renderTree();
