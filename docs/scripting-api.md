@@ -950,6 +950,244 @@ const k = p.sketch(plate.face("top"));
 k.slot(-10, 0, 10, 0, 6);
 ```
 
+### sketch.spline
+
+```ts
+spline(points: [Num, Num][], closed?: boolean): string
+```
+
+A smooth curve through the points, open unless `closed`; gives its id.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.spline([[0, 0], [10, 5], [20, 0], [30, 5]]);
+```
+
+### sketch.ellipse
+
+```ts
+ellipse(cx: Num, cy: Num, a: Num, b: Num, angle?: Num): string
+```
+
+An ellipse with half axes `a` along `angle` (degrees) and `b` across it; gives its id.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.ellipse(0, 0, 20, 10);
+```
+
+### sketch.text
+
+```ts
+text(x: Num, y: Num, text: string, height: Num, options?: TextOptions): string
+```
+
+Text starting at (x, y), capitals `height` tall; extrude or cut it like any profile. Gives its id.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.text(-30, -5, "MC-01", 8);
+```
+
+### sketch.offset
+
+```ts
+offset(ids: string | string[], distance: Num): string[]
+```
+
+Copies of lines, arcs and circles moved `distance` to one side: + = outwards round a closed chain, else to the left going along the first curve given. Corners of lines are mitred; an arc must meet its neighbours tangent. Gives the new ids.
+
+```js
+const k = p.sketch(plate.face("top"));
+const r = k.rect(0, 0, 40, 20);
+k.offset(r, 3);
+```
+
+### sketch.origin
+
+```ts
+readonly origin: string
+```
+
+Id of the sketch origin, for relations and dimensions.
+
+```js
+const k = p.sketch(plate.face("top"));
+const l = k.line(5, 5, 20, 5);
+k.relate("coincident", k.ends(l)[0], k.origin);
+```
+
+### sketch.relate
+
+```ts
+relate(type: string, ...items: string[]): string
+```
+
+Adds a relation and solves: horizontal, vertical, coincident (two points, or a point on a curve), midpoint, parallel, perpendicular, collinear, tangent, equal, concentric, fix, symmetric (two points or lines and a centreline). Refused when it conflicts. Gives its id.
+
+```js
+const k = p.sketch(plate.face("top"));
+const l = k.line(0, 0, 30, 3);
+k.relate("horizontal", l);
+```
+
+### sketch.dimension
+
+```ts
+dimension(type: string, items: string | string[], value?: Num, options?: { driven?: boolean }): string
+```
+
+Adds a dimension and solves: length (a line), distance, hdistance, vdistance, radius, diameter, angle (two lines, degrees). No value = the size as drawn. Refused when the sketch already sets that size, unless `driven` (then it only reads it). Gives its name for `setDim`.
+
+```js
+const k = p.sketch(plate.face("top"));
+const c = k.circle(0, 0, 5);
+const d = k.dimension("diameter", c, 12);
+p.setDim(d, 14);
+```
+
+### sketch.removeRelation
+
+```ts
+removeRelation(id: string): void
+```
+
+Takes a relation off (it does not move anything).
+
+```js
+const k = p.sketch(plate.face("top"));
+const l = k.line(0, 0, 30, 0);
+const r = k.relate("horizontal", l);
+k.removeRelation(r);
+```
+
+### sketch.removeDimension
+
+```ts
+removeDimension(name: string): void
+```
+
+Takes a dimension off by its name.
+
+```js
+const k = p.sketch(plate.face("top"));
+const c = k.circle(0, 0, 5);
+k.removeDimension(k.dimension("radius", c, 6));
+```
+
+### sketch.construction
+
+```ts
+construction(ids: string | string[], on?: boolean): void
+```
+
+Makes curves construction geometry (never part of a profile), or ordinary again with `false`.
+
+```js
+const k = p.sketch(plate.face("top"));
+k.construction(k.line(-20, 0, 20, 0));
+```
+
+### sketch.at
+
+```ts
+at(point: string): [number, number]
+```
+
+Where a point is now (mm, in the sketch).
+
+```js
+const k = p.sketch(plate.face("top"));
+log(k.at(k.point(3, 4)));
+```
+
+### sketch.ends
+
+```ts
+ends(id: string): [string, string]
+```
+
+The start and end point ids of a line, arc or open spline.
+
+```js
+const k = p.sketch(plate.face("top"));
+log(k.ends(k.line(0, 0, 10, 0)));
+```
+
+### sketch.center
+
+```ts
+center(id: string): string
+```
+
+The centre point id of a circle, arc or ellipse.
+
+```js
+const k = p.sketch(plate.face("top"));
+log(k.center(k.circle(5, 5, 2)));
+```
+
+### sketch.entity
+
+```ts
+entity(id: string): SketchEntity
+```
+
+One point or curve as it is now.
+
+```js
+const k = p.sketch(plate.face("top"));
+log(k.entity(k.line(0, 0, 10, 0)).length);
+```
+
+### sketch.entities
+
+```ts
+entities(): SketchEntity[]
+```
+
+Every point and curve of the sketch.
+
+```js
+log(s.entities().length);
+```
+
+### sketch.relations
+
+```ts
+relations(): SketchRelation[]
+```
+
+Every relation of the sketch.
+
+```js
+log(s.relations().map(r => r.type));
+```
+
+### sketch.dimensions
+
+```ts
+dimensions(): SketchDimension[]
+```
+
+Every dimension of the sketch.
+
+```js
+log(s.dimensions());
+```
+
+### sketch.status
+
+```ts
+status(): SketchStatus
+```
+
+Whether the sketch is fully defined, under defined, over defined or in conflict, and what can still move.
+
+```js
+log(s.status().state);
+```
+
 ## Assembly
 
 An assembly: `mc.asm` or `mc.newAsm()`. Its parts are embedded part documents.
@@ -1534,3 +1772,62 @@ Plain objects the API gives back or takes as options.
 |---|---|---|
 | `distance` | `number \| null` | mm: between parallel planes, a plane and a parallel axis, two axes, or to a point; null where they meet. |
 | `angle` | `number \| null` | Degrees: between planes 0..180, with an axis 0..90; null with a point. |
+
+### SketchEntity
+
+| Name | Type | |
+|---|---|---|
+| `id` | `string` | Its id. |
+| `type` | `string` | point, line, circle, arc, ellipse, spline or text. |
+| `construction?` | `boolean` | Construction geometry. |
+| `at?` | `[number, number] \| [number, number][]` | A point's place; a spline's points; where a text starts. |
+| `points?` | `string[]` | End point ids of a line or arc; a spline's point ids. |
+| `start?` | `[number, number]` | Where a line or arc starts. |
+| `end?` | `[number, number]` | Where a line or arc ends. |
+| `length?` | `number` | A line's length, mm. |
+| `angle?` | `number` | A line's direction, an ellipse's major axis or a text's turn, degrees. |
+| `centerPoint?` | `string` | Centre point id of a circle, arc or ellipse. |
+| `center?` | `[number, number]` | Where that centre is. |
+| `radius?` | `number` | Radius of a circle or arc, mm. |
+| `radii?` | `[number, number]` | An ellipse's half axes, major first, mm. |
+| `from?` | `number` | An arc's start angle, degrees. |
+| `to?` | `number` | An arc's end angle, degrees. |
+| `closed?` | `boolean` | A closed spline. |
+| `text?` | `string` | A text's text. |
+| `height?` | `number` | A text's capital height, mm. |
+
+### SketchRelation
+
+| Name | Type | |
+|---|---|---|
+| `id` | `string` | Its id, for `removeRelation`. |
+| `type` | `string` | horizontal, coincident, onCurve, tangent and so on. |
+| `items` | `string[]` | The points and curves it holds. |
+
+### SketchDimension
+
+| Name | Type | |
+|---|---|---|
+| `name` | `string` | "D1@Sketch1": `setDim` and `removeDimension` take it. |
+| `type` | `string` | distance, hdistance, vdistance, radius, diameter or angle. |
+| `items` | `string[]` | What it measures. |
+| `value` | `number` | mm, or degrees for an angle. |
+| `expr?` | `string` | The expression it follows, when it has one. |
+| `driven?` | `boolean` | Only reads the size. |
+
+### SketchStatus
+
+| Name | Type | |
+|---|---|---|
+| `state` | `"fully" \| "under" \| "over" \| "conflict"` | How defined the sketch is. |
+| `dof` | `number` | Degrees of freedom left. |
+| `free` | `string[]` | Points and curves that can still move. |
+
+### TextOptions
+
+| Name | Type | |
+|---|---|---|
+| `angle?` | `Num` | Turn of the text, degrees. |
+| `font?` | `"sans" \| "serif" \| "mono"` | Font (sans by default). |
+| `bold?` | `boolean` | Bold. |
+| `italic?` | `boolean` | Italic. |

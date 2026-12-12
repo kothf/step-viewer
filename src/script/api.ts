@@ -9,7 +9,7 @@ import { LIBRARY, toRef, userMaterials, searchMaterials, type Material } from ".
 import { evaluate, type Quantity } from "../model/expr";
 import { evalVars, refreshExprs, validVarName } from "../model/params";
 import { nextDimName } from "../sketch/define";
-import { solve } from "../sketch/solver";
+import { solve, measureDim, ORIGIN } from "../sketch/solver";
 import type { AsmDoc, Component, CompPattern, Mate, MateRef, MateType, Tf } from "../asm/types";
 import { compose, fromPose, invert, poseAngles } from "../asm/math";
 import { mateName } from "../asm/mateName";
@@ -342,6 +342,199 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         sk.dims.push({ id: id("d"), name: nextDimName(sk), t, e, val: num(x, "length", t) });
       };
       const lineOf = (a: string, b: string, cons = false) => ent({ id: id("l"), t: "line", a, b, ...(cons ? { cons } : {}) });
+      // ---------- SC7 helpers ----------
+      const entOf = (k: string): SkEnt => {
+        const e = typeof k === "string" ? sk.ents.find(g => g.id === k) : undefined;
+        if (!e) throw new ScriptError(`${sk.name} has no entity "${k}"`);
+        return e;
+      };
+      const kindOf = (k: string) => (k === ORIGIN ? "point" : entOf(k).t);
+      const curveOf = (k: string) => { const e = entOf(k); if (e.t === "point" || e.t === "text") throw new ScriptError(`${k} is a ${e.t}, not a curve`); return e; };
+      const xy = (k: string): [number, number] => {
+        if (k === ORIGIN) return [0, 0];
+        const e = entOf(k);
+        if (e.t !== "point") throw new ScriptError(`${k} is a ${e.t}, not a point: use ends() or center()`);
+        return [e.x, e.y];
+      };
+      const deg = (a: number) => Math.round((a / DEG) * 1e9) / 1e9;
+      const describe = (e: SkEnt) => {
+        const base = { id: e.id, type: e.t, ...(e.cons ? { construction: true } : {}) };
+        switch (e.t) {
+          case "point": return { ...base, at: xy(e.id) };
+          case "line": { const a = xy(e.a), b = xy(e.b); return { ...base, points: [e.a, e.b], start: a, end: b, length: Math.hypot(b[0] - a[0], b[1] - a[1]), angle: deg(Math.atan2(b[1] - a[1], b[0] - a[0])) }; }
+          case "circle": return { ...base, centerPoint: e.c, center: xy(e.c), radius: e.r };
+          case "arc": {
+            const c = xy(e.c), a = xy(e.a), b = xy(e.b);
+            return { ...base, centerPoint: e.c, points: [e.a, e.b], center: c, radius: Math.hypot(a[0] - c[0], a[1] - c[1]), start: a, end: b, from: deg(Math.atan2(a[1] - c[1], a[0] - c[0])), to: deg(Math.atan2(b[1] - c[1], b[0] - c[0])) };
+          }
+          case "ellipse": {
+            const c = xy(e.c), a = xy(e.a), b = xy(e.b);
+            return { ...base, centerPoint: e.c, center: c, radii: [Math.hypot(a[0] - c[0], a[1] - c[1]), Math.hypot(b[0] - c[0], b[1] - c[1])], angle: deg(Math.atan2(a[1] - c[1], a[0] - c[0])) };
+          }
+          case "spline": return { ...base, points: [...e.pts], at: e.pts.map(xy), ...(e.closed ? { closed: true } : {}) };
+          case "text": return { ...base, text: e.text, at: xy(e.p), height: e.h, angle: deg(e.ang ?? 0) };
+        }
+      };
+      const ROUND = ["circle", "arc"], CURVE = ["line", "circle", "arc", "ellipse", "spline"];
+      const RELS = ["coincident", "horizontal", "vertical", "parallel", "perpendicular", "collinear", "equal", "tangent", "concentric", "midpoint", "fix", "onCurve", "symmetric", "intersection"];
+      const relationOf = (type: string, items: string[]): Omit<SkRel, "id"> => {
+        if (!RELS.includes(type)) throw new ScriptError(`relate: "${type}" is not a relation; use ${RELS.join(", ")}`);
+        const ks = items.map(kindOf);
+        const is = (i: number, ...t: string[]) => t.includes(ks[i]);
+        const bad = (want: string) => new ScriptError(`${type} takes ${want}, not ${ks.join(" + ") || "nothing"}`);
+        const n = items.length;
+        switch (type) {
+          case "horizontal": case "vertical":
+            if (!((n === 1 && is(0, "line")) || (n === 2 && is(0, "point") && is(1, "point")))) throw bad("a line or two points");
+            break;
+          case "coincident":
+            if (n === 2 && is(0, "point") && is(1, "point")) break;
+            if (n === 2 && (is(0, "point") || is(1, "point")) && (is(0, ...CURVE) || is(1, ...CURVE))) return { t: "onCurve", e: is(0, "point") ? items : [items[1], items[0]] };
+            throw bad("two points, or a point and a curve");
+          case "onCurve":
+            if (n === 2 && (is(0, "point") || is(1, "point")) && (is(0, ...CURVE) || is(1, ...CURVE))) return { t: "onCurve", e: is(0, "point") ? items : [items[1], items[0]] };
+            throw bad("a point and a curve");
+          case "parallel": case "perpendicular": case "collinear":
+            if (!(n === 2 && is(0, "line") && is(1, "line"))) throw bad("two lines");
+            break;
+          case "equal":
+            if (!(n === 2 && ((is(0, "line") && is(1, "line")) || (is(0, ...ROUND) && is(1, ...ROUND))))) throw bad("two lines, or two circles or arcs");
+            break;
+          case "tangent":
+            if (!(n === 2 && is(0, "line", ...ROUND, "spline") && is(1, "line", ...ROUND, "spline") && !(is(0, "line") && is(1, "line")))) throw bad("two curves, not both lines");
+            break;
+          case "concentric":
+            if (!(n === 2 && is(0, ...ROUND, "ellipse") && is(1, ...ROUND, "ellipse"))) throw bad("two circles or arcs");
+            return { t: "coincident", e: [(entOf(items[0]) as { c: string }).c, (entOf(items[1]) as { c: string }).c] };
+          case "midpoint":
+            if (n === 2 && is(0, "point") && is(1, "line")) break;
+            if (n === 2 && is(1, "point") && is(0, "line")) return { t: "midpoint", e: [items[1], items[0]] };
+            throw bad("a point and a line");
+          case "fix":
+            if (n !== 1 || items[0] === ORIGIN) throw bad("one point or curve");
+            break;
+          case "symmetric":
+            if (!(n === 3 && is(2, "line") && ((is(0, "point") && is(1, "point")) || (is(0, "line") && is(1, "line"))))) throw bad("two points (or two lines) and the line they mirror about");
+            break;
+          case "intersection":
+            if (!(n === 3 && is(0, "point") && is(1, ...CURVE) && is(2, ...CURVE))) throw bad("a point and two curves");
+            break;
+        }
+        return { t: type as SkRel["t"], e: items };
+      };
+      const DIMS: Record<string, SkDim["t"]> = { distance: "distance", length: "distance", hdistance: "hdistance", vdistance: "vdistance", radius: "radius", diameter: "diameter", angle: "angle" };
+      const dimKindOf = (type: string, items: string[]): SkDim["t"] => {
+        const t = DIMS[type];
+        if (!t) throw new ScriptError(`dimension: "${type}" is not a dimension; use ${Object.keys(DIMS).join(", ")}`);
+        const ks = items.map(kindOf), n = items.length;
+        const at = (i: number) => ["point", ...ROUND].includes(ks[i]);
+        const bad = (want: string) => new ScriptError(`${type} takes ${want}, not ${ks.join(" + ") || "nothing"}`);
+        if (type === "length") { if (!(n === 1 && ks[0] === "line")) throw bad("one line"); }
+        else if (t === "radius" || t === "diameter") { if (!(n === 1 && ROUND.includes(ks[0]))) throw bad("one circle or arc"); }
+        else if (t === "angle") { if (!(n === 2 && ks[0] === "line" && ks[1] === "line")) throw bad("two lines"); }
+        else if (t === "distance") { if (!((n === 1 && ks[0] === "line") || (n === 2 && (at(0) || ks[0] === "line") && (at(1) || ks[1] === "line")))) throw bad("a line, or two points, lines, circles or arcs"); }
+        else if (!(n === 2 && at(0) && at(1))) throw bad("two points, circles or arcs");
+        return t;
+      };
+      /** Adds a relation or dimension, solves, and takes it back when the sketch cannot hold it (FR-SC-120). */
+      const tryAdd = (push: () => void, what: string, dimId?: string) => {
+        const keep = copy({ ents: sk.ents, rels: sk.rels, dims: sk.dims });
+        push();
+        const r = solve(sk);
+        const said = (ids: string[]) => ids.map(k => { const d = sk.dims.find(g => g.id === k); if (d) return `${d.name}@${sk.name}`; const q = sk.rels.find(g => g.id === k); return q ? `${q.t} ${q.id}` : k; }).join(", ");
+        const back = () => { sk.ents = keep.ents; sk.rels = keep.rels; sk.dims = keep.dims; };
+        if (r.status !== "ok") { const msg = `${what} conflicts with the sketch (${said(r.conflicting)})${dimId ? "; pass { driven: true } to read the size only" : ""}`; back(); throw new ScriptError(msg); }
+        // A line or arc pulled down to a point solves, but leaves nothing to draw.
+        const tiny = 1e-6 * Math.max(1, ...sk.ents.flatMap(e => (e.t === "point" ? [Math.abs(e.x), Math.abs(e.y)] : [])));
+        const gone = sk.ents.find(e => (e.t === "line" || e.t === "arc") && Math.hypot(xy(e.a)[0] - xy(e.b)[0], xy(e.a)[1] - xy(e.b)[1]) < tiny);
+        if (gone) { back(); throw new ScriptError(`${what} conflicts with the sketch: ${gone.t} ${gone.id} would shrink to nothing`); }
+        if (dimId && r.over.includes(dimId)) { back(); throw new ScriptError(`${what}: the other relations and dimensions already set that size; pass { driven: true } to read it only`); }
+        return sk.rels[sk.rels.length - 1]?.id;
+      };
+      /** Copies of lines, circles and arcs `d` to one side (FR-SC-121): + = outwards round a closed chain, else to the left going along the first curve. */
+      const offsetCurves = (list: SkEnt[], d: number): string[] => {
+        const out: string[] = [];
+        for (const e of list) if (!["line", "arc", "circle"].includes(e.t)) throw new ScriptError(`offset takes lines, arcs and circles, not ${e.t} ${e.id}`);
+        for (const e of list) if (e.t === "circle") {
+          const r = e.r + d;
+          if (!(r > 0)) throw new ScriptError(`offset: ${e.id} would get a radius of ${r}`);
+          out.push(ent({ id: id("c"), t: "circle", c: pt(...xy(e.c)), r }));
+        }
+        type Seg = { e: SkEnt & { a: string; b: string }; fwd: boolean };
+        // Ends at one place count as joined, though the sketch has two points there.
+        const place = new Map<string, string>();
+        const canon = (p: string) => { const [x, y] = xy(p), k = `${Math.round(x * 1e6)},${Math.round(y * 1e6)}`; if (!place.has(k)) place.set(k, p); return place.get(k)!; };
+        const segs = list.filter((e): e is SkEnt & { t: "line" | "arc"; a: string; b: string } => e.t === "line" || e.t === "arc").map(e => ({ ...e, a: canon(e.a), b: canon(e.b) }));
+        const used = new Set<string>();
+        const at = (p: string) => segs.filter(s => s.a === p || s.b === p);
+        for (const s0 of segs) {
+          if (used.has(s0.id)) continue;
+          // Walk the chain through s0 back to an open end (or all round), then forwards.
+          let start: Seg = { e: s0, fwd: true };
+          for (const seen = new Set([s0.id]); ;) {
+            const p = start.fwd ? start.e.a : start.e.b;
+            const nx = at(p).filter(s => s.id !== start.e.id);
+            if (nx.length !== 1 || seen.has(nx[0].id)) break;
+            seen.add(nx[0].id);
+            start = { e: nx[0], fwd: nx[0].b === p };
+          }
+          const chain: Seg[] = [start];
+          used.add(start.e.id);
+          for (;;) {
+            const last = chain[chain.length - 1], p = last.fwd ? last.e.b : last.e.a;
+            const nx = at(p).filter(s => !used.has(s.id));
+            if (at(p).length > 2) throw new ScriptError(`offset: three or more curves meet at ${p}`);
+            if (!nx.length) break;
+            used.add(nx[0].id);
+            chain.push({ e: nx[0], fwd: nx[0].a === p });
+          }
+          const first = (s: Seg) => (s.fwd ? s.e.a : s.e.b), last = (s: Seg) => (s.fwd ? s.e.b : s.e.a);
+          const closed = chain.length > 1 && last(chain[chain.length - 1]) === first(chain[0]);
+          // Keep the chain's sense of the first curve given in the list.
+          if (!closed) {
+            const lead = list.find(q => chain.some(c => c.e.id === q.id))!;
+            if (!chain.find(c => c.e.id === lead.id)!.fwd) { chain.reverse(); for (const g of chain) g.fwd = !g.fwd; }
+          }
+          const sweep = (s: Seg) => { const c = xy((s.e as { c: string }).c), a = xy(s.e.a), b = xy(s.e.b); let w = Math.atan2(b[1] - c[1], b[0] - c[0]) - Math.atan2(a[1] - c[1], a[0] - c[0]); if (w <= 1e-12) w += 2 * Math.PI; return s.fwd ? w : -w; };
+          let s = d;
+          if (closed) {
+            let area = 0;
+            for (const g of chain) {
+              const p = xy(first(g)), q = xy(last(g));
+              area += (p[0] * q[1] - q[0] * p[1]) / 2;
+              if (g.e.t === "arc") { const c = xy((g.e as { c: string }).c), r = Math.hypot(p[0] - c[0], p[1] - c[1]), w = sweep(g); area += (r * r * (w - Math.sin(w))) / 2; }
+            }
+            s = area > 0 ? -d : d; // anticlockwise: outwards is to the right
+          }
+          /** Left normal of a curve at one of its points, going along the chain. */
+          const left = (g: Seg, p: string): [number, number] => {
+            if (g.e.t === "line") { const a = xy(first(g)), b = xy(last(g)), L = Math.hypot(b[0] - a[0], b[1] - a[1]); return [-(b[1] - a[1]) / L, (b[0] - a[0]) / L]; }
+            const c = xy((g.e as { c: string }).c), q = xy(p), r = Math.hypot(q[0] - c[0], q[1] - c[1]), k = g.fwd ? -1 : 1;
+            return [(k * (q[0] - c[0])) / r, (k * (q[1] - c[1])) / r];
+          };
+          const n = chain.length, newPt: string[] = [];
+          const corner = (gi: Seg | null, go: Seg | null, p: string) => {
+            const v = xy(p);
+            const ni = gi ? left(gi, p) : null, no = go ? left(go, p) : null;
+            const m = ni ?? no!, o = no ?? ni!;
+            if (Math.hypot(m[0] - o[0], m[1] - o[1]) < 1e-7) return pt(v[0] + s * m[0], v[1] + s * m[1]);
+            if (gi!.e.t !== "line" || go!.e.t !== "line") throw new ScriptError(`offset: ${gi!.e.id} and ${go!.e.id} meet at a corner with an arc; round the corner or offset the curves one by one`);
+            const k = 1 + m[0] * o[0] + m[1] * o[1];
+            if (k < 1e-6) throw new ScriptError(`offset: ${gi!.e.id} and ${go!.e.id} turn back on each other`);
+            return pt(v[0] + (s * (m[0] + o[0])) / k, v[1] + (s * (m[1] + o[1])) / k);
+          };
+          for (let i = 0; i < n; i++) newPt.push(corner(i > 0 ? chain[i - 1] : closed ? chain[n - 1] : null, chain[i], first(chain[i])));
+          if (!closed) newPt.push(corner(chain[n - 1], null, last(chain[n - 1])));
+          for (let i = 0; i < n; i++) {
+            const g = chain[i], p = newPt[i], q = closed ? newPt[(i + 1) % n] : newPt[i + 1];
+            if (g.e.t === "line") { out.push(lineOf(g.fwd ? p : q, g.fwd ? q : p)); continue; }
+            const c = (g.e as { c: string }).c, cc = xy(c), r = Math.hypot(xy(p)[0] - cc[0], xy(p)[1] - cc[1]);
+            if (!(r > 1e-9)) throw new ScriptError(`offset: arc ${g.e.id} would shrink to nothing`);
+            out.push(ent({ id: id("a"), t: "arc", c, a: g.fwd ? p : q, b: g.fwd ? q : p }));
+          }
+        }
+        return out;
+      };
       const h = {
         ...featureHandle(sk),
         point(x: NumIn, y: NumIn) { return pt(x, y); },
@@ -400,6 +593,107 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
           const a1 = pt(A[0] + nx, A[1] + ny), b1 = pt(B[0] + nx, B[1] + ny), b2 = pt(B[0] - nx, B[1] - ny), a2 = pt(A[0] - nx, A[1] - ny);
           const ca = pt(A[0], A[1]), cb = pt(B[0], B[1]);
           return [lineOf(a1, b1), ent({ id: id("a"), t: "arc", c: cb, a: b2, b: b1 }), lineOf(b2, a2), ent({ id: id("a"), t: "arc", c: ca, a: a1, b: a2 })];
+        },
+        // ---------- SC7: more entities (FR-SC-121) ----------
+        spline(points: [NumIn, NumIn][], closed = false) {
+          if (!Array.isArray(points) || points.length < (closed ? 3 : 2)) throw new ScriptError(`spline needs at least ${closed ? 3 : 2} points`);
+          const pts = points.map(p => pt(p[0], p[1]));
+          return ent({ id: id("s"), t: "spline", pts, ...(closed ? { closed: true } : {}) });
+        },
+        ellipse(cx: NumIn, cy: NumIn, a: NumIn, b: NumIn, angle: NumIn = 0) {
+          let A = value(a, "length", "a"), B = value(b, "length", "b"), t = value(angle, "angle", "angle");
+          if (!(A > 0 && B > 0)) throw new ScriptError("ellipse: both half axes must be above 0");
+          if (B > A) { [A, B] = [B, A]; t += Math.PI / 2; } // the first axis kept is the major one
+          const X = value(cx), Y = value(cy), u = [Math.cos(t), Math.sin(t)];
+          const c = pt(X, Y), ma = pt(X + A * u[0], Y + A * u[1]), mb = pt(X - B * u[1], Y + B * u[0]);
+          return ent({ id: id("e"), t: "ellipse", c, a: ma, b: mb });
+        },
+        text(x: NumIn, y: NumIn, text: string, height: NumIn, o: { angle?: NumIn; font?: "sans" | "serif" | "mono"; bold?: boolean; italic?: boolean } = {}) {
+          if (typeof text !== "string" || !text.trim()) throw new ScriptError("text needs some text");
+          const H = value(height, "length", "height");
+          if (!(H > 0)) throw new ScriptError("text: the height must be above 0");
+          if (o.font != null && !["sans", "serif", "mono"].includes(o.font)) throw new ScriptError(`text: font is "sans", "serif" or "mono", not "${o.font}"`);
+          const ang = o.angle == null ? 0 : value(o.angle, "angle", "angle");
+          return ent({ id: id("t"), t: "text", p: pt(x, y), text, h: H, ...(ang ? { ang } : {}), ...(o.font && o.font !== "sans" ? { font: o.font } : {}), ...(o.bold ? { bold: true } : {}), ...(o.italic ? { italic: true } : {}) });
+        },
+        offset(ids: string | string[], distance: NumIn) {
+          const list = (Array.isArray(ids) ? ids : [ids]).map(k => curveOf(k));
+          const d = value(distance, "length", "distance");
+          if (!d) throw new ScriptError("offset: the distance must not be 0");
+          return offsetCurves(list, d);
+        },
+
+        // ---------- SC7: relations and dimensions (FR-SC-120) ----------
+        get origin() { return ORIGIN; },
+        relate(type: string, ...items: string[]) {
+          const r = relationOf(type, items.flat());
+          return tryAdd(() => sk.rels.push({ id: id("r"), ...r }), `${type} on ${items.flat().join(", ")}`);
+        },
+        dimension(type: string, items: string | string[], val?: NumIn, o: { driven?: boolean } = {}) {
+          const list = Array.isArray(items) ? items : [items];
+          const t = dimKindOf(type, list);
+          const dm: SkDim = { id: id("d"), name: nextDimName(sk), t, e: list, val: { v: 0 } };
+          const measured = measureDim(sk, dm);
+          if (!Number.isFinite(measured)) throw new ScriptError(`dimension ${type} cannot measure ${list.join(", ")}`);
+          if (val == null || o.driven) dm.val = { v: measured };
+          else {
+            dm.val = num(val, t === "angle" ? "angle" : "length", type);
+            if (!(dm.val.v > 0) && !(t === "angle" && dm.val.v === 0)) throw new ScriptError(`dimension ${type}: the value must be above 0`);
+          }
+          if (o.driven) dm.driven = true;
+          const full = `${dm.name}@${sk.name}`;
+          tryAdd(() => sk.dims.push(dm), full, dm.id);
+          refreshExprs(D(), unit());
+          return full;
+        },
+        removeRelation(rid: string) {
+          const n = sk.rels.length;
+          sk.rels = sk.rels.filter(r => r.id !== rid);
+          if (sk.rels.length === n) throw new ScriptError(`${sk.name} has no relation "${rid}"`);
+        },
+        removeDimension(name: string) {
+          const [dn, skn] = String(name).split("@");
+          const n = sk.dims.length;
+          if (skn == null || skn === sk.name || skn === sk.id) sk.dims = sk.dims.filter(d => d.name !== dn);
+          if (sk.dims.length === n) throw new ScriptError(`${sk.name} has no dimension "${name}"`);
+          refreshExprs(D(), unit());
+        },
+        construction(ids: string | string[], on = true) {
+          for (const k of Array.isArray(ids) ? ids : [ids]) {
+            const e = entOf(k);
+            if (on) e.cons = true; else delete e.cons;
+          }
+        },
+
+        // ---------- SC7: reading (FR-SC-122) ----------
+        at(pid: string): [number, number] { return xy(pid); },
+        ends(k: string): [string, string] {
+          const e = entOf(k);
+          if (e.t === "line" || e.t === "arc") return [e.a, e.b];
+          if (e.t === "spline" && !e.closed) return [e.pts[0], e.pts[e.pts.length - 1]];
+          if (e.t === "ellipse" && e.p0 && e.p1) return [e.p0, e.p1];
+          throw new ScriptError(`${k} (${e.t}) has no ends`);
+        },
+        center(k: string) {
+          const e = entOf(k);
+          if (e.t === "circle" || e.t === "arc" || e.t === "ellipse") return e.c;
+          throw new ScriptError(`${k} (${e.t}) has no centre`);
+        },
+        entity(k: string) { return describe(entOf(k)); },
+        entities() { return sk.ents.filter(e => !("ref" in e && e.ref)).map(describe); },
+        relations() { return sk.rels.filter(r => !r.id.includes("~")).map(r => ({ id: r.id, type: r.t, items: [...r.e] })); },
+        dimensions() {
+          return sk.dims.map(d => ({
+            name: `${d.name}@${sk.name}`, type: d.t, items: [...d.e],
+            value: d.t === "angle" ? d.val.v / DEG : d.val.v,
+            ...(d.val.expr ? { expr: d.val.expr } : {}), ...(d.driven ? { driven: true } : {}),
+          }));
+        },
+        status() {
+          const r = solve(copy(sk));
+          const state = r.status !== "ok" ? "conflict" : r.over.length ? "over" : r.dof === 0 ? "fully" : "under";
+          const free = sk.ents.filter(e => !("ref" in e && e.ref) && !r.defined.has(e.id)).map(e => e.id);
+          return { state, dof: r.dof, free: state === "fully" ? [] : free };
         },
       };
       return h;

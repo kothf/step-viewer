@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.943.0] - 2026-12-12
+
+### Added
+
+- Macros draw sketches as you would by hand: `sketch.relate(type, ...items)` adds any relation (horizontal, coincident, tangent, equal, concentric, symmetric …) and `sketch.dimension(type, items, value)` adds a dimension that `setDim` can change later. One that conflicts with the sketch is refused with what it fights, and the sketch stays as it was.
+- Macros read a sketch back: `at`, `ends`, `center`, `entity`, `entities`, `relations`, `dimensions` and `status` (fully defined, under or over defined, with what can still move).
+- New sketch entities for macros: `spline`, `ellipse`, `text` and `offset` (copies of lines, arcs and circles to one side, corners mitred).
+
 ## [1.942.0] - 2026-12-12
 
 ### Added
@@ -6668,7 +6676,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.942.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.943.0...HEAD
+[1.943.0]: https://github.com/kothf/step-viewer/compare/v1.942.0...v1.943.0
 [1.942.0]: https://github.com/kothf/step-viewer/compare/v1.941.0...v1.942.0
 [1.941.0]: https://github.com/kothf/step-viewer/compare/v1.940.0...v1.941.0
 [1.940.0]: https://github.com/kothf/step-viewer/compare/v1.939.0...v1.940.0

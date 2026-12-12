@@ -8,7 +8,8 @@ export type Owner =
   | "global" | "Mc" | "Part" | "Feature" | "Sketch" | "Asm" | "Component" | "Drawing"
   | "BuildInfo" | "BuildFace" | "BuildEdge" | "BuildError" | "FeatureInfo" | "VarInfo" | "Selection"
   | "ExtrudeOptions" | "RevolveOptions" | "PlaneOptions" | "DrawingOptions" | "InsertOptions" | "MoveOptions"
-  | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made" | "PartProps" | "CustomProps" | "Inertia" | "TableResult" | "Driver" | "FaceFilter" | "Measured";
+  | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made" | "PartProps" | "CustomProps" | "Inertia" | "TableResult" | "Driver" | "FaceFilter" | "Measured"
+  | "SketchEntity" | "SketchRelation" | "SketchDimension" | "SketchStatus" | "TextOptions";
 
 export interface ApiMember {
   owner: Owner;
@@ -61,7 +62,8 @@ export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
 
 /** Value owners (shapes of plain objects), listed after the handles. */
 export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildError", "FeatureInfo", "VarInfo", "Selection", "ExtrudeOptions", "RevolveOptions", "PlaneOptions",
-  "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made", "PartProps", "CustomProps", "Inertia", "TableResult", "Driver", "FaceFilter", "Measured"];
+  "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made", "PartProps", "CustomProps", "Inertia", "TableResult", "Driver", "FaceFilter", "Measured",
+  "SketchEntity", "SketchRelation", "SketchDimension", "SketchStatus", "TextOptions"];
 
 const m = (owner: Owner, name: string, sig: string, doc: string, ex?: string): ApiMember => ({ owner, name, sig, kind: "method", doc, ...(ex ? { ex } : {}) });
 const p = (owner: Owner, name: string, sig: string, doc: string, ex?: string, o: { optional?: boolean; readonly?: boolean } = {}): ApiMember => ({ owner, name, sig, kind: "prop", doc, ...o, ...(ex ? { ex } : {}) });
@@ -154,6 +156,24 @@ log(m.distance, m.angle);`),
   m("Sketch", "arc", "(cx: Num, cy: Num, radius: Num, from: Num, to: Num): string", "An arc anticlockwise from angle `from` to `to` (degrees); gives its id.", `const k = p.sketch(plate.face("top"));\nk.arc(0, 0, 10, 0, 90);`),
   m("Sketch", "polygon", "(cx: Num, cy: Num, radius: Num, sides: number, rotation?: Num): string[]", "A regular polygon through a circle of that radius; gives the line ids.", `const k = p.sketch(plate.face("top"));\nk.polygon(0, 0, 8, 6);`),
   m("Sketch", "slot", "(x1: Num, y1: Num, x2: Num, y2: Num, width: Num): string[]", "A slot between two centres; gives its two lines and two arcs.", `const k = p.sketch(plate.face("top"));\nk.slot(-10, 0, 10, 0, 6);`),
+  m("Sketch", "spline", "(points: [Num, Num][], closed?: boolean): string", "A smooth curve through the points, open unless `closed`; gives its id.", `const k = p.sketch(plate.face("top"));\nk.spline([[0, 0], [10, 5], [20, 0], [30, 5]]);`),
+  m("Sketch", "ellipse", "(cx: Num, cy: Num, a: Num, b: Num, angle?: Num): string", "An ellipse with half axes `a` along `angle` (degrees) and `b` across it; gives its id.", `const k = p.sketch(plate.face("top"));\nk.ellipse(0, 0, 20, 10);`),
+  m("Sketch", "text", "(x: Num, y: Num, text: string, height: Num, options?: TextOptions): string", "Text starting at (x, y), capitals `height` tall; extrude or cut it like any profile. Gives its id.", `const k = p.sketch(plate.face("top"));\nk.text(-30, -5, "MC-01", 8);`),
+  m("Sketch", "offset", "(ids: string | string[], distance: Num): string[]", "Copies of lines, arcs and circles moved `distance` to one side: + = outwards round a closed chain, else to the left going along the first curve given. Corners of lines are mitred; an arc must meet its neighbours tangent. Gives the new ids.", `const k = p.sketch(plate.face("top"));\nconst r = k.rect(0, 0, 40, 20);\nk.offset(r, 3);`),
+  p("Sketch", "origin", "string", "Id of the sketch origin, for relations and dimensions.", `const k = p.sketch(plate.face("top"));\nconst l = k.line(5, 5, 20, 5);\nk.relate("coincident", k.ends(l)[0], k.origin);`, ro),
+  m("Sketch", "relate", "(type: string, ...items: string[]): string", "Adds a relation and solves: horizontal, vertical, coincident (two points, or a point on a curve), midpoint, parallel, perpendicular, collinear, tangent, equal, concentric, fix, symmetric (two points or lines and a centreline). Refused when it conflicts. Gives its id.", `const k = p.sketch(plate.face("top"));\nconst l = k.line(0, 0, 30, 3);\nk.relate("horizontal", l);`),
+  m("Sketch", "dimension", "(type: string, items: string | string[], value?: Num, options?: { driven?: boolean }): string", "Adds a dimension and solves: length (a line), distance, hdistance, vdistance, radius, diameter, angle (two lines, degrees). No value = the size as drawn. Refused when the sketch already sets that size, unless `driven` (then it only reads it). Gives its name for `setDim`.", `const k = p.sketch(plate.face("top"));\nconst c = k.circle(0, 0, 5);\nconst d = k.dimension("diameter", c, 12);\np.setDim(d, 14);`),
+  m("Sketch", "removeRelation", "(id: string): void", "Takes a relation off (it does not move anything).", `const k = p.sketch(plate.face("top"));\nconst l = k.line(0, 0, 30, 0);\nconst r = k.relate("horizontal", l);\nk.removeRelation(r);`),
+  m("Sketch", "removeDimension", "(name: string): void", "Takes a dimension off by its name.", `const k = p.sketch(plate.face("top"));\nconst c = k.circle(0, 0, 5);\nk.removeDimension(k.dimension("radius", c, 6));`),
+  m("Sketch", "construction", "(ids: string | string[], on?: boolean): void", "Makes curves construction geometry (never part of a profile), or ordinary again with `false`.", `const k = p.sketch(plate.face("top"));\nk.construction(k.line(-20, 0, 20, 0));`),
+  m("Sketch", "at", "(point: string): [number, number]", "Where a point is now (mm, in the sketch).", `const k = p.sketch(plate.face("top"));\nlog(k.at(k.point(3, 4)));`),
+  m("Sketch", "ends", "(id: string): [string, string]", "The start and end point ids of a line, arc or open spline.", `const k = p.sketch(plate.face("top"));\nlog(k.ends(k.line(0, 0, 10, 0)));`),
+  m("Sketch", "center", "(id: string): string", "The centre point id of a circle, arc or ellipse.", `const k = p.sketch(plate.face("top"));\nlog(k.center(k.circle(5, 5, 2)));`),
+  m("Sketch", "entity", "(id: string): SketchEntity", "One point or curve as it is now.", `const k = p.sketch(plate.face("top"));\nlog(k.entity(k.line(0, 0, 10, 0)).length);`),
+  m("Sketch", "entities", "(): SketchEntity[]", "Every point and curve of the sketch.", `log(s.entities().length);`),
+  m("Sketch", "relations", "(): SketchRelation[]", "Every relation of the sketch.", `log(s.relations().map(r => r.type));`),
+  m("Sketch", "dimensions", "(): SketchDimension[]", "Every dimension of the sketch.", `log(s.dimensions());`),
+  m("Sketch", "status", "(): SketchStatus", "Whether the sketch is fully defined, under defined, over defined or in conflict, and what can still move.", `log(s.status().state);`),
 
   // ---------- assembly ----------
   p("Asm", "name", "string", "The assembly's name; can be set.", `a.name = "Hinge";`),
@@ -224,6 +244,40 @@ log(m.distance, m.angle);`),
   p("FaceFilter", "tol", "number", "Angle tolerance in degrees, default 1.", undefined, opt),
   p("Measured", "distance", "number | null", "mm: between parallel planes, a plane and a parallel axis, two axes, or to a point; null where they meet.", undefined, ro),
   p("Measured", "angle", "number | null", "Degrees: between planes 0..180, with an axis 0..90; null with a point.", undefined, ro),
+  p("SketchEntity", "id", "string", "Its id.", undefined, ro),
+  p("SketchEntity", "type", "string", "point, line, circle, arc, ellipse, spline or text.", undefined, ro),
+  p("SketchEntity", "construction", "boolean", "Construction geometry.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "at", "[number, number] | [number, number][]", "A point's place; a spline's points; where a text starts.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "points", "string[]", "End point ids of a line or arc; a spline's point ids.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "start", "[number, number]", "Where a line or arc starts.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "end", "[number, number]", "Where a line or arc ends.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "length", "number", "A line's length, mm.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "angle", "number", "A line's direction, an ellipse's major axis or a text's turn, degrees.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "centerPoint", "string", "Centre point id of a circle, arc or ellipse.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "center", "[number, number]", "Where that centre is.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "radius", "number", "Radius of a circle or arc, mm.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "radii", "[number, number]", "An ellipse's half axes, major first, mm.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "from", "number", "An arc's start angle, degrees.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "to", "number", "An arc's end angle, degrees.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "closed", "boolean", "A closed spline.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "text", "string", "A text's text.", undefined, { readonly: true, optional: true }),
+  p("SketchEntity", "height", "number", "A text's capital height, mm.", undefined, { readonly: true, optional: true }),
+  p("SketchRelation", "id", "string", "Its id, for `removeRelation`.", undefined, ro),
+  p("SketchRelation", "type", "string", "horizontal, coincident, onCurve, tangent and so on.", undefined, ro),
+  p("SketchRelation", "items", "string[]", "The points and curves it holds.", undefined, ro),
+  p("SketchDimension", "name", "string", "\"D1@Sketch1\": `setDim` and `removeDimension` take it.", undefined, ro),
+  p("SketchDimension", "type", "string", "distance, hdistance, vdistance, radius, diameter or angle.", undefined, ro),
+  p("SketchDimension", "items", "string[]", "What it measures.", undefined, ro),
+  p("SketchDimension", "value", "number", "mm, or degrees for an angle.", undefined, ro),
+  p("SketchDimension", "expr", "string", "The expression it follows, when it has one.", undefined, { readonly: true, optional: true }),
+  p("SketchDimension", "driven", "boolean", "Only reads the size.", undefined, { readonly: true, optional: true }),
+  p("SketchStatus", "state", "\"fully\" | \"under\" | \"over\" | \"conflict\"", "How defined the sketch is.", undefined, ro),
+  p("SketchStatus", "dof", "number", "Degrees of freedom left.", undefined, ro),
+  p("SketchStatus", "free", "string[]", "Points and curves that can still move.", undefined, ro),
+  p("TextOptions", "angle", "Num", "Turn of the text, degrees.", undefined, opt),
+  p("TextOptions", "font", "\"sans\" | \"serif\" | \"mono\"", "Font (sans by default).", undefined, opt),
+  p("TextOptions", "bold", "boolean", "Bold.", undefined, opt),
+  p("TextOptions", "italic", "boolean", "Italic.", undefined, opt),
   p("BuildFace", "name", "string", "Face name, usable as a FaceRef's `face`.", undefined, ro),
   p("BuildFace", "kind", "string", "plane, cylinder, cone, sphere, torus or other.", undefined, ro),
   p("BuildFace", "feature", "string | null", "Name of the feature that made the face.", undefined, ro),

@@ -7,6 +7,7 @@ import type { PartDoc } from "../model/types";
 import type { ModelKernel } from "../model/kernelClient";
 import { buildInfo } from "./buildInfo";
 import { check, checkAsm } from "./api";
+import { fillText } from "./fillText";
 import type { AsmDoc } from "../asm/types";
 
 import { userMaterials } from "../tools/materials";
@@ -62,6 +63,7 @@ export function runInSandbox(o: RunOptions): Running {
       pause();
       try {
         const doc = m.doc;
+        await fillText(doc);
         check(doc);
         const k = await o.kernel();
         const r = await k.rebuild(doc, doc.color ?? [0.62, 0.66, 0.72]);
@@ -71,7 +73,7 @@ export function runInSandbox(o: RunOptions): Running {
       finally { resume(); }
     } else if (m.type === "done") {
       const r = m.result;
-      if (r?.ok && (r.doc || r.asm)) { try { if (r.doc) check(r.doc); if (r.asm) checkAsm(r.asm); } catch (e) { finish({ ok: false, error: (e as Error).message, line: null }); return; } }
+      if (r?.ok && (r.doc || r.asm)) { try { if (r.doc) { await fillText(r.doc); check(r.doc); } if (r.asm) { await fillText(r.asm); checkAsm(r.asm); } } catch (e) { finish({ ok: false, error: (e as Error).message, line: null }); return; } }
       finish(r ?? { ok: false, error: "The macro ended without a result", line: null });
     }
   };
