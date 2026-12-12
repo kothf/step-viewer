@@ -367,3 +367,26 @@ Moved ahead of SC7 (2026-12-12): the AI assistant edits what the person picked, 
 | AT-SC7-4 | Two circles concentric and equal, Ø30; a horizontal line tangent to them | both radii 15, one centre, line 15 from it |
 | AT-SC7-5 | Ellipse 20 × 30 extruded 10; closed 4-point spline extruded 5; text "MC" 10 high extruded 2 | π·600·10 mm³ ± 0.5, radii [30, 20]; both above 0 |
 | AT-SC7-6 | Rect 100 × 60 offset 5, slot 50 × 20 offset 5, extruded 10; circle r 10 offset −3; a line meeting an arc at a corner | rings 17,000 and (50·30 + 225π − 50·20 − 100π)·10 mm³; r 7; error |
+
+### 15.4 SC8b: typed feature builders
+
+Each builder makes the same feature its command makes, with the values a macro gives and the command's defaults for the rest; errors name the field and say what is allowed.
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-130 | `part.hole(face, at | [at…], { kind, size, fit, diameter, depth, end, flat, flip })`: centres in the face's axes, sizes from the hole table (clearance, tapped, counterbore, countersink); a blind tapped hole shallower than its thread is refused. |
+| FR-SC-131 | `part.shell(faces, t, { outward })`, `part.draft(faces, angle, { plane, flip })`. |
+| FR-SC-132 | `part.mirror(plane, features?, { merge })` (no features = the whole body), `part.pattern(features, { dir, count, spacing, dir2, count2, spacing2, flip, skip })`, `part.circularPattern(features, { axis, count, angle, equal, flip, skip })`; directions and axes take "X"/"Y"/"Z", straight edges, flat or round faces and axis features. |
+| FR-SC-133 | `part.helix(sketch, two of { pitch, revs, height }, …)`, `part.sweep(profile or { diameter }, path, { cut, orient, twist })`, `part.loft(profiles, { cut, ruled, close })`. |
+| FR-SC-134 | `part.thread(edge, { size, diameter, pitch, length, internal, modelled, chamfer })` from the thread table. |
+| FR-SC-135 | `part.axis(edge | round face | [plane, plane])`. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC8b-1 | Block 100 × 60 × 20: two M6 clearance holes, a tapped M8 18 deep, an M5 counterbore | Ø6.6 through, centres at the given x, y; tapped Ø6.8 major 8 blind 18; counterbore sizes from the table; M8 10 deep refused |
+| AT-SC8b-2 | Shell the top 2 mm; draft the four sides 5° | builds, less volume; 95° refused |
+| AT-SC8b-3 | Boss mirrored about YZ; a hole patterned 5 × 3 at 20 mm | volumes as by hand; bad direction and count refused |
+| AT-SC8b-4 | Hole patterned 6 round an axis feature; another 4 over 90° not equal | 6 and 4 holes at the expected angles |
+| AT-SC8b-5 | Rod swept Ø4 along a line; square to square loft; helix pitch 5 × 4 turns swept Ø2 | volumes as by hand; a one-profile loft refused |
+| AT-SC8b-6 | M10 thread on a pin 15 long; axes from a round face and from two planes | thread size, pitch, length; axes along Z |
+| AT-SC8b-7 | Modelled M8 thread | the shaft loses volume |

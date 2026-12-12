@@ -9,7 +9,8 @@ export type Owner =
   | "BuildInfo" | "BuildFace" | "BuildEdge" | "BuildError" | "FeatureInfo" | "VarInfo" | "Selection"
   | "ExtrudeOptions" | "RevolveOptions" | "PlaneOptions" | "DrawingOptions" | "InsertOptions" | "MoveOptions"
   | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made" | "PartProps" | "CustomProps" | "Inertia" | "TableResult" | "Driver" | "FaceFilter" | "Measured"
-  | "SketchEntity" | "SketchRelation" | "SketchDimension" | "SketchStatus" | "TextOptions";
+  | "SketchEntity" | "SketchRelation" | "SketchDimension" | "SketchStatus" | "TextOptions"
+  | "HoleOptions" | "LinearPatternOptions" | "CircularPatternOptions" | "HelixOptions" | "SweepOptions" | "LoftOptions" | "ThreadOptions";
 
 export interface ApiMember {
   owner: Owner;
@@ -63,7 +64,8 @@ export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
 /** Value owners (shapes of plain objects), listed after the handles. */
 export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildError", "FeatureInfo", "VarInfo", "Selection", "ExtrudeOptions", "RevolveOptions", "PlaneOptions",
   "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made", "PartProps", "CustomProps", "Inertia", "TableResult", "Driver", "FaceFilter", "Measured",
-  "SketchEntity", "SketchRelation", "SketchDimension", "SketchStatus", "TextOptions"];
+  "SketchEntity", "SketchRelation", "SketchDimension", "SketchStatus", "TextOptions",
+  "HoleOptions", "LinearPatternOptions", "CircularPatternOptions", "HelixOptions", "SweepOptions", "LoftOptions", "ThreadOptions"];
 
 const m = (owner: Owner, name: string, sig: string, doc: string, ex?: string): ApiMember => ({ owner, name, sig, kind: "method", doc, ...(ex ? { ex } : {}) });
 const p = (owner: Owner, name: string, sig: string, doc: string, ex?: string, o: { optional?: boolean; readonly?: boolean } = {}): ApiMember => ({ owner, name, sig, kind: "prop", doc, ...o, ...(ex ? { ex } : {}) });
@@ -117,6 +119,17 @@ export const API: ApiMember[] = [
   m("Part", "fillet", "(edges: EdgeRef | EdgeRef[], radius: Num, name?: string): Feature", "Rounds edges.", `p.fillet(plate.edges("sides"), 5);`),
   m("Part", "chamfer", "(edges: EdgeRef | EdgeRef[], distance: Num, name?: string): Feature", "Bevels edges by one distance.", `p.chamfer(plate.edges("top"), 1);`),
   m("Part", "plane", "(options?: PlaneOptions): Feature", "A reference plane offset from a plane or face (default XY, 10 mm).", `const mid = p.plane({ base: "XY", offset: 10 });\np.sketch(mid).circle(0, 0, 4);`),
+  m("Part", "hole", "(on: Plane, at: [Num, Num] | [Num, Num][], options?: HoleOptions): Feature", "Holes on a flat face or plane, centres in the face's axes (x, y along the part's X and Y on a top face), mm. A `size` takes diameters, threads and counterbores from the hole table.", `p.hole(plate.face("top"), [[30, 15], [-30, -15]], { size: "M6" });\np.hole(plate.face("top"), [0, 0], { kind: "tapped", size: "M8", depth: 18 });`),
+  m("Part", "shell", "(faces: Face | Face[], thickness: Num, options?: { outward?: boolean; name?: string }): Feature", "Hollows the part, opening the given faces (none: a closed hollow).", `p.shell(plate.face("top"), 2);`),
+  m("Part", "draft", "(faces: Face | Face[], angle: Num, options?: { plane?: Plane; flip?: boolean; name?: string }): Feature", "Tilts faces by an angle (degrees, 0 to 90) about where they meet the neutral plane (XY).", `p.draft(sides.map(id => plate.face(id)), 3);`),
+  m("Part", "mirror", "(plane: Plane, features?: (Feature | string)[] | Feature | string, options?: { merge?: boolean; name?: string }): Feature", "Mirrors features about a plane or flat face; no features mirrors the whole body.", `const k = p.sketch(plate.face("top")); k.circle(30, 10, 5);\nconst boss = p.extrude(k, 5);\np.mirror("YZ", boss);`),
+  m("Part", "pattern", "(features: (Feature | string)[] | Feature | string, options: LinearPatternOptions): Feature", "Copies features along one or two directions.", `const h = p.hole(plate.face("top"), [-40, -20], { diameter: 4 });\np.pattern(h, { dir: "X", count: 5, spacing: 20, dir2: "Y", count2: 3, spacing2: 20 });`),
+  m("Part", "circularPattern", "(features: (Feature | string)[] | Feature | string, options: CircularPatternOptions): Feature", "Copies features round an axis, spread over `angle` (360) or `angle` apart when `equal` is false.", `const h = p.hole(plate.face("top"), [20, 0], { diameter: 4 });\np.circularPattern(h, { axis: "Z", count: 6 });`),
+  m("Part", "helix", "(sketch: Sketch | string, options: HelixOptions): Feature", "A helix on the sketch's circle; give two of pitch, revs and height. A path for `sweep`.", `const c = p.sketch(plate.face("top")); c.circle(0, 0, 10);\nconst hx = p.helix(c, { pitch: 5, revs: 4 });`),
+  m("Part", "sweep", "(profile: Sketch | string | { diameter: Num }, path: Sketch | Feature | string, options?: SweepOptions): Feature", "Sweeps a closed profile, or a round one of a diameter, along a sketch, helix or curve.", `const path = p.sketch("XZ"); path.line(0, 20, 0, 60);\np.sweep({ diameter: 6 }, path);`),
+  m("Part", "loft", "(profiles: (Sketch | string)[], options?: LoftOptions): Feature", "Joins two or more closed profiles in order.", `const top = p.plane({ base: plate.face("top"), offset: 30 });\nconst a = p.sketch(plate.face("top")); a.rect(0, 0, 40, 30);\nconst b = p.sketch(top); b.circle(0, 0, 8);\np.loft([a, b]);`),
+  m("Part", "thread", "(edge: EdgeRef, options?: ThreadOptions): Feature", "A thread from a round edge along its face: cosmetic by default, `modelled: true` cuts it. Set `internal` for a hole.", `const ps = p.sketch(plate.face("top")); const c = ps.circle(0, 0, 5);\nconst pin = p.extrude(ps, 20);\np.thread(p.edge(pin.face("top"), pin.face(c)), { size: "M10", length: 15 });`),
+  m("Part", "axis", "(ref: EdgeRef | Face | [Plane, Plane], name?: string): Feature", "A reference axis: along a straight edge, the axis of a round face or where two planes meet.", `const ax = p.axis(["XZ", "YZ"]);`),
   m("Part", "edge", "(a: FaceRef | string, b: FaceRef | string): EdgeRef", "The edge where two faces meet.", `const e = p.edge(plate.face("top"), plate.face(sides[0]));\np.fillet(e, 2);`),
   m("Part", "add", "(json: object, options?: { before?: Feature | string }): Feature & Sketch", "Adds any feature as JSON (what `json()` shows); a free id and name are kept.", `p.add({ type: "plane", base: { std: "XY" }, mode: "offset", offset: { v: 30 } });`),
   m("Part", "edit", "(feature: Feature | string, patch: object): Feature", "Changes values of a feature: numbers are mm or degrees, text keeps an expression, null deletes a key.", `p.edit(plate, { depth: 25 });`),
@@ -313,6 +326,58 @@ log(m.distance, m.angle);`),
   p("PlaneOptions", "base", "Plane", "The plane or face it is offset from (XY).", undefined, opt),
   p("PlaneOptions", "offset", "Num", "Offset, mm (10).", undefined, opt),
   p("PlaneOptions", "name", "string", "Feature name.", undefined, opt),
+  p("HoleOptions", "kind", "\"simple\" | \"clear\" | \"tapped\" | \"cbore\" | \"csink\"", "Hole type (clear with a size, else simple).", undefined, opt),
+  p("HoleOptions", "size", "string", "Size from the hole table: \"M6\", \"M8x1\", \"1/4-20 UNC\".", undefined, opt),
+  p("HoleOptions", "fit", "\"close\" | \"normal\" | \"loose\"", "Clearance fit (normal).", undefined, opt),
+  p("HoleOptions", "diameter", "Num", "Drill diameter, mm (from the size when given).", undefined, opt),
+  p("HoleOptions", "depth", "Num", "Depth, mm; a tapped hole must reach past its thread.", undefined, opt),
+  p("HoleOptions", "end", "\"blind\" | \"through\" | \"next\"", "End (blind with a depth, else through all).", undefined, opt),
+  p("HoleOptions", "flat", "boolean", "Flat bottom instead of a drill point.", undefined, opt),
+  p("HoleOptions", "flip", "boolean", "Drill the other way.", undefined, opt),
+  p("HoleOptions", "name", "string", "Feature name.", undefined, opt),
+  p("LinearPatternOptions", "dir", "\"X\" | \"Y\" | \"Z\" | EdgeRef | Face | Feature", "First direction: an axis, a straight edge, a flat face's normal or an axis feature."),
+  p("LinearPatternOptions", "count", "number", "Instances along it, the seed included."),
+  p("LinearPatternOptions", "spacing", "Num", "Distance between instances, mm (10).", undefined, opt),
+  p("LinearPatternOptions", "flip", "boolean", "The other way.", undefined, opt),
+  p("LinearPatternOptions", "dir2", "\"X\" | \"Y\" | \"Z\" | EdgeRef | Face | Feature", "Second direction.", undefined, opt),
+  p("LinearPatternOptions", "count2", "number", "Instances along the second direction.", undefined, opt),
+  p("LinearPatternOptions", "spacing2", "Num", "Spacing along the second direction, mm.", undefined, opt),
+  p("LinearPatternOptions", "flip2", "boolean", "Second direction the other way.", undefined, opt),
+  p("LinearPatternOptions", "skip", "string[]", "Instances left out: \"i\" or \"i,j\" counted from the seed (0).", undefined, opt),
+  p("LinearPatternOptions", "name", "string", "Feature name.", undefined, opt),
+  p("CircularPatternOptions", "axis", "\"X\" | \"Y\" | \"Z\" | EdgeRef | Face | Feature", "Axis: a world axis, a straight edge, a round face or an axis feature."),
+  p("CircularPatternOptions", "count", "number", "Instances, the seed included."),
+  p("CircularPatternOptions", "angle", "Num", "Total angle (equal) or angle between instances, degrees (360).", undefined, opt),
+  p("CircularPatternOptions", "equal", "boolean", "Spread over the angle (true).", undefined, opt),
+  p("CircularPatternOptions", "flip", "boolean", "The other way round.", undefined, opt),
+  p("CircularPatternOptions", "skip", "string[]", "Instances left out, \"1\" = first copy.", undefined, opt),
+  p("CircularPatternOptions", "name", "string", "Feature name.", undefined, opt),
+  p("HelixOptions", "pitch", "Num", "Height per turn, mm.", undefined, opt),
+  p("HelixOptions", "revs", "Num", "Turns.", undefined, opt),
+  p("HelixOptions", "height", "Num", "Height, mm.", undefined, opt),
+  p("HelixOptions", "taper", "Num", "Taper angle, degrees.", undefined, opt),
+  p("HelixOptions", "start", "Num", "Start angle, degrees.", undefined, opt),
+  p("HelixOptions", "clockwise", "boolean", "Clockwise turns.", undefined, opt),
+  p("HelixOptions", "reverse", "boolean", "Up the other side of the sketch.", undefined, opt),
+  p("HelixOptions", "name", "string", "Feature name.", undefined, opt),
+  p("SweepOptions", "cut", "boolean", "Cut instead of add.", undefined, opt),
+  p("SweepOptions", "orient", "\"follow\" | \"normal\"", "Profile turns with the path (follow) or keeps its direction.", undefined, opt),
+  p("SweepOptions", "twist", "Num", "Turn along the path, degrees.", undefined, opt),
+  p("SweepOptions", "merge", "boolean", "false: a new body.", undefined, opt),
+  p("SweepOptions", "name", "string", "Feature name.", undefined, opt),
+  p("LoftOptions", "cut", "boolean", "Cut instead of add.", undefined, opt),
+  p("LoftOptions", "ruled", "boolean", "Straight between profiles.", undefined, opt),
+  p("LoftOptions", "close", "boolean", "Join the last profile back to the first.", undefined, opt),
+  p("LoftOptions", "merge", "boolean", "false: a new body.", undefined, opt),
+  p("LoftOptions", "name", "string", "Feature name.", undefined, opt),
+  p("ThreadOptions", "size", "string", "Size from the thread table: \"M10\", \"M8x1\".", undefined, opt),
+  p("ThreadOptions", "diameter", "Num", "Major diameter, mm, without a size.", undefined, opt),
+  p("ThreadOptions", "pitch", "Num", "Pitch, mm (from the size).", undefined, opt),
+  p("ThreadOptions", "length", "Num", "Length, mm (absent: to the face's end).", undefined, opt),
+  p("ThreadOptions", "internal", "boolean", "Inside thread (in a hole); outside by default.", undefined, opt),
+  p("ThreadOptions", "modelled", "boolean", "Cut the thread into the part.", undefined, opt),
+  p("ThreadOptions", "chamfer", "Num", "End chamfer of a modelled thread, mm.", undefined, opt),
+  p("ThreadOptions", "name", "string", "Feature name.", undefined, opt),
   p("DrawingOptions", "of", "\"part\" | \"asm\"", "What to draw (the assembly when one is open).", undefined, opt),
   p("DrawingOptions", "size", "\"A4\" | \"A3\" | \"A2\" | \"A1\" | \"A0\" | \"ANSI A\" | \"ANSI B\" | \"ANSI C\" | \"ANSI D\" | \"ANSI E\"", "Sheet size (A3).", undefined, opt),
   p("DrawingOptions", "format", "\"iso\" | \"ansi\" | \"gost\"", "Title block (ANSI for ANSI sizes, else ISO).", undefined, opt),
@@ -375,6 +440,8 @@ interface EdgeRef { faces: [string, string] }
 interface MateRef { comp: string; face: string }
 /** Where a sketch goes: a standard plane, a flat face or a plane feature. */
 type Plane = "XY" | "XZ" | "YZ" | FaceRef | Feature;
+/** A face: a FaceRef or a face name. */
+type Face = FaceRef | string;
 type MateType = "coincident" | "parallel" | "perpendicular" | "tangent" | "concentric" | "distance" | "angle" | "lock";`;
 
 /** Members of an owner, a sketch's inherited Feature members after its own. */
