@@ -9721,6 +9721,83 @@ try {
     await ctx.close();
   }
 
+  // --- 1.959: matching holes (FR-ASM-031): a screw and nut held in one hole are offered in the others ---
+  if (inShard(2)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const fp = await ctx.newPage();
+    fp.on("pageerror", e => errors.push(e.message));
+    fp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await fp.goto(`${origin}/index.html?debug`);
+    await fp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await fp.goto(`${origin}/index.html?debug`);
+    await fp.waitForFunction(() => window.__sv);
+    await fp.click("#new-part");
+    await fp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    // A 60 × 20 × 5 plate with three Ø6.4 holes at x = 10, 30 and 50 (one sketch, one face).
+    const pt = (id, x, y) => ({ id, t: "point", x, y }), ln = (id, a, b) => ({ id, t: "line", a, b });
+    await fp.evaluate(f => window.__sv.model.store.change("Part", d => { d.features.push(...f); }), [{ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [],
+      ents: [pt("a", 0, 0), pt("b", 60, 0), pt("c", 60, 20), pt("d", 0, 20), ln("l1", "a", "b"), ln("l2", "b", "c"), ln("l3", "c", "d"), ln("l4", "d", "a"),
+        pt("h1", 10, 10), { id: "k1", t: "circle", c: "h1", r: 3.2 }, pt("h2", 30, 10), { id: "k2", t: "circle", c: "h2", r: 3.2 }, pt("h3", 50, 10), { id: "k3", t: "circle", c: "h3", r: 3.2 }] },
+      { id: "x", type: "extrude", name: "Extrude1", sketch: "s", op: "boss", end: "blind", depth: { v: 5 } }]);
+    await fp.waitForTimeout(150);
+    await fp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    const plate = [...await fp.evaluate(async () => [...await window.__sv.modeller.partBytes()])];
+    const shown = n => fp.waitForFunction(k => !window.__sv.asm.building && document.querySelector("#asm-busy").hidden && window.__sv.viewer.parts.length === k, n, { timeout: 120000 });
+    await fp.click("#new-more");
+    await fp.click("#new-asm");
+    await fp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.doc.components.length);
+    await fp.evaluate(b => window.__sv.asm.insertComponent(new File([new Uint8Array(b)], "plate.mcadprt")), plate);
+    await shown(1);
+    await fp.click('#asm-tools [data-ac="fastener"]');
+    await fp.evaluate(() => window.__sv.asm.setFastener({ kind: "iso4762", size: "M6", length: 12 }));
+    const hole = z => fp.evaluate(z => {
+      const a = window.__sv.asm, d = window.__sv.viewer.parts[0].data;
+      a.fastenHole(0, d.faces.findIndex(f => f.type === "cylinder" && Math.abs(f.center[0] - 10) < 0.01), [13.2, 10, z]);
+    }, z);
+    await hole(4.5);
+    await shown(2);
+    // The screw alone is held (axis + head on the top face): the bar offers it in the two other holes.
+    await fp.waitForSelector("#asm-fillbar", { timeout: 120000 });
+    const one = await fp.evaluate(() => ({ text: document.querySelector("#asm-fillbar .fb-t")?.textContent, n: window.__sv.asm.fillOffer?.cands.length, focus: document.activeElement?.closest("#asm-fillbar") !== null }));
+    await fp.evaluate(() => window.__sv.asm.setFastener({ kind: "iso4032" }));
+    await hole(0.5);
+    await shown(3);
+    // The nut on the same hole joins the stack: one offer for both.
+    await fp.waitForFunction(() => window.__sv.asm.fillOffer?.group.length === 2, null, { timeout: 120000 });
+    await fp.evaluate(() => window.__sv.asm.closeTools());
+    const two = await fp.evaluate(() => {
+      const a = window.__sv.asm, o = a.fillOffer;
+      return { text: document.querySelector("#asm-fillbar .fb-t")?.textContent, shifts: o.cands.map(c => Math.round(c.shift[0])).sort((x, y) => x - y), ghosts: a.fillGroup.children.length };
+    });
+    // Leave the hole at x = 50 out, then Add: one screw and one nut at x = 30, as one undo step.
+    await fp.evaluate(() => { const a = window.__sv.asm; a.toggleFill(a.fillOffer.cands.findIndex(c => Math.abs(c.shift[0] - 40) < 0.01)); });
+    const left = await fp.evaluate(() => ({ add: document.querySelector("#asm-fillbar [data-fb=add]")?.textContent, hint: document.querySelector("#asm-fillbar .fb-h")?.textContent }));
+    await fp.click("#asm-fillbar [data-fb=add]");
+    await shown(5);
+    await fp.waitForFunction(() => !window.__sv.asm.building && window.__sv.asm.solved, null, { timeout: 120000 });
+    const added = await fp.evaluate(() => {
+      const a = window.__sv.asm, c = a.doc.components, r = v => Math.round(v * 1e3) / 1e3;
+      return { names: c.map(x => x.name), mates: a.doc.mates.length, at: c.slice(3).map(x => [x.tf[3], x.tf[7], x.tf[11]].map(r)).sort((p, q) => q[2] - p[2]), dof: c.slice(3).map(x => a.solved?.dof[x.id]), bar: !!document.querySelector("#asm-fillbar") };
+    });
+    await fp.evaluate(() => window.__sv.asm.undo());
+    await shown(3);
+    const undone = await fp.evaluate(() => ({ comps: window.__sv.asm.doc.components.length, bar: !!document.querySelector("#asm-fillbar") }));
+    // No (Esc) is remembered: the same stack is not offered again.
+    await fp.evaluate(() => { const a = window.__sv.asm; a.fillFrom = [a.doc.components[1].id]; a.offerFill(); });
+    const again = await fp.evaluate(() => !!document.querySelector("#asm-fillbar"));
+    await fp.mouse.move(5, 450);
+    await fp.keyboard.press("Escape");
+    const declined = await fp.evaluate(() => { const a = window.__sv.asm, gone = !document.querySelector("#asm-fillbar"); a.fillFrom = [a.doc.components[1].id]; a.offerFill(); return { gone, after: !!document.querySelector("#asm-fillbar") }; });
+    check(/^2 more matching holes: /.test(one.text ?? "") && one.n === 2 && !one.focus
+      && /^2 more matching holes: /.test(two.text ?? "") && /ISO 4762/.test(two.text) && /ISO 4032/.test(two.text) && JSON.stringify(two.shifts) === "[20,40]" && two.ghosts === 4
+      && left.add === "Add 1" && /^1 of 2 chosen/.test(left.hint ?? "")
+      && added.names.length === 5 && /<2>$/.test(added.names[3]) && /<2>$/.test(added.names[4]) && added.mates === 8
+      && JSON.stringify(added.at) === "[[30,10,5],[30,10,0]]" && JSON.stringify(added.dof) === "[1,1]" && !added.bar
+      && undone.comps === 3 && !undone.bar && again && declined.gone && !declined.after,
+      `asm 1.959: a screw and nut held in a hole are offered in the matching holes; a left-out hole, Add as one step, No remembered (FR-ASM-031) (${JSON.stringify({ one, two, left, added, undone, again, declined })})`);
+    await ctx.close();
+  }
+
   // --- 1.158: toolbox (FR-ASM-028): size from the hole, flush parts; McMaster-Carr STEP drop-in ---
   if (inShard(1)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.959.0] - 2026-12-13
+
+### Added
+
+- Matching holes in assemblies: once a part sits in a hole (its axis mate and a mate that fixes its depth, or a Toolbox fastener dropped on the hole), the app offers the same part in the other holes of that hole feature, its pattern or mirror, or the same flat face, of the same size and direction. Holes that already hold a part are skipped.
+- A washer or nut on the same hole or on the screw is copied with it. A small bar names what will be added and how many holes; green previews show where. Click a preview to leave that hole out, then Add (one Undo step), No (or Esc) or Stop offering. No is remembered for that part and hole until the assembly is closed; Settings ▸ Assemblies ▸ Offer matching holes turns the offer back on.
+
 ## [1.958.0] - 2026-12-13
 
 ### Added
@@ -6804,7 +6811,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.958.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.959.0...HEAD
+[1.959.0]: https://github.com/kothf/step-viewer/compare/v1.958.0...v1.959.0
 [1.958.0]: https://github.com/kothf/step-viewer/compare/v1.957.0...v1.958.0
 [1.957.0]: https://github.com/kothf/step-viewer/compare/v1.956.0...v1.957.0
 [1.956.0]: https://github.com/kothf/step-viewer/compare/v1.955.0...v1.956.0

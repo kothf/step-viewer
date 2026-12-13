@@ -8590,4 +8590,18 @@ export const RU: Record<string, string> = {
   "Inferred": "Предположено",
   "Typed": "Введено",
   "Stopped: the table is as it was": "Остановлено: таблица осталась прежней",
+  // Matching holes (FR-ASM-031)
+  "Offer matching holes": "Предлагать подходящие отверстия",
+  "Once a part sits in a hole, offers the same part in the other holes of that feature or face.": "Когда деталь установлена в отверстие, предлагает поставить её и в другие отверстия того же элемента или грани.",
+  "Matching holes": "Подходящие отверстия",
+  "{n} more matching hole|{n} more matching holes": "Ещё {n} подходящее отверстие|Ещё {n} подходящих отверстия|Ещё {n} подходящих отверстий",
+  "Click a preview to leave a hole out.": "Щёлкните по образцу, чтобы пропустить отверстие.",
+  "{k} of {n} chosen. Click a preview to leave it out or put it back.": "Выбрано {k} из {n}. Щёлкните по образцу, чтобы пропустить его или вернуть.",
+  "Add {n}": "Добавить {n}",
+  "Not for these holes (Esc)": "Не для этих отверстий (Esc)",
+  "Stop offering": "Больше не предлагать",
+  "Turn the offer off. Settings ▸ Assemblies turns it back on.": "Отключить предложение. Включить снова: Параметры ▸ Сборки.",
+  "Every hole is left out. Click a preview to put one back.": "Все отверстия пропущены. Щёлкните по образцу, чтобы вернуть.",
+  "Added to {n} hole|Added to {n} holes": "Добавлено в {n} отверстие|Добавлено в {n} отверстия|Добавлено в {n} отверстий",
+  "Matching holes will not be offered. Settings ▸ Assemblies turns it back on.": "Подходящие отверстия больше не будут предлагаться. Включить снова: Параметры ▸ Сборки.",
 };
