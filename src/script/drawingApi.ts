@@ -21,7 +21,7 @@ const SIZES = ["A4", "A3", "A2", "A1", "A0", "ANSI A", "ANSI B", "ANSI C", "ANSI
 export type DrawOp =
   | { op: "sheet"; size?: string }
   | { op: "use"; sheet: number }
-  | { op: "std3"; names: [string, string, string] }
+  | { op: "std3"; names: [string, string, string]; /** Scales to try, largest first (the drawing assistant's retries). */ scales?: [number, number][]; gap?: number }
   | { op: "view"; name: string; orient: ScriptOrient; at?: P2; scale?: P2; style?: DisplayStyle }
   | { op: "projected"; name: string; of: string; side: ViewSide; at?: P2 }
   | { op: "section"; name: string; letter: string; of: string; through: P3; dir: "h" | "v"; side: ViewSide; /** Side not asked: the other side is used when this one has no room. */ auto?: true; at?: P2 }

@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.953.0] - 2026-12-13
+
+### Added
+
+- Complete drawing (View Layout tab): one click adds what the sheet is missing, as one Undo step. On an empty sheet it places the standard three views, then a section through the bores (through the plane that holds most hole axes, from a view that sees them end on), the dimensions the model carries, a note with the overall size, and the date, author and company from Settings ▸ Drawings where the title block has none.
+- A short window lists each step first; a step the sheet already has, or one that does not apply, is off and says why. Items that would overlap are tried again at a smaller scale and from the other side; if some still overlap, the message says how many.
+
 ## [1.952.0] - 2026-12-13
 
 ### Added
@@ -6756,6 +6763,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.952.0...HEAD
+[1.953.0]: https://github.com/kothf/step-viewer/compare/v1.952.0...v1.953.0
 [1.952.0]: https://github.com/kothf/step-viewer/compare/v1.951.0...v1.952.0
 [1.951.0]: https://github.com/kothf/step-viewer/compare/v1.950.0...v1.951.0
 [1.950.0]: https://github.com/kothf/step-viewer/compare/v1.949.0...v1.950.0
