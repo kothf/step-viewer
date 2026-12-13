@@ -1787,6 +1787,14 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .asm-matebar .mb-val { display: inline-flex; align-items: center; gap: 3px; margin: 0 4px; font-size: 12px; }
 .asm-matebar .mb-val input { width: 64px; height: 26px; }
 
+/* Matching holes offer (FR-ASM-031): a bar at the bottom of the view; it never takes the focus. */
+.asm-fillbar { position: absolute; z-index: 30; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; max-width: calc(100% - 32px); padding: 6px 8px 6px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); }
+.asm-fillbar .fb-txt { display: flex; flex-direction: column; min-width: 0; margin-right: 6px; }
+.asm-fillbar .fb-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asm-fillbar .fb-h { font-size: 12px; }
+.asm-fillbar button { flex: none; }
+@media (max-width: 767px) { .asm-fillbar { flex-wrap: wrap; bottom: 8px; } .asm-fillbar .fb-txt { flex-basis: 100%; } }
+
 /* Drawing format painter (gap list D1). */
 .drw svg.drw-painting { cursor: copy; }
 .drw-pm-paint.on { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
