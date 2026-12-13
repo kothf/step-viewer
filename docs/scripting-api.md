@@ -1516,6 +1516,19 @@ const nut = a.newPart("Nut");
 nut.sketch("XY").polygon(0, 0, 7, 6);
 ```
 
+### asm.addPart
+
+```ts
+addPart(json: Record<string, any>): Part
+```
+
+A part inside the assembly from a whole part document, as `json()` of a part gives it (recordings use it); insert it with `insert`.
+
+```js
+const copyOf = a.addPart({ ...plate.json(), name: "Plate copy" });
+log(copyOf.name);
+```
+
 ### asm.part
 
 ```ts
@@ -1608,6 +1621,18 @@ Moves a component to a place (mm) and turns it (degrees about X, Y, Z).
 
 ```js
 a.move(Q, { at: [20, 0, 20], rotate: [0, 0, 45] });
+```
+
+### asm.rename
+
+```ts
+rename(component: Component | string, name: string): void
+```
+
+Gives a component another name.
+
+```js
+a.rename(Q, "Hinge pin");
 ```
 
 ### asm.fix
@@ -1737,6 +1762,45 @@ Deletes a mate by name or id.
 ```js
 const mt = a.mate("parallel", P.ref(base.face("top")), Q.ref(body.face("top")));
 a.removeMate(mt.name);
+```
+
+### asm.suppressMate
+
+```ts
+suppressMate(key: string, on?: boolean): void
+```
+
+Suppresses a mate by name or id (false brings it back).
+
+```js
+const mt = a.mate("parallel", P.ref(base.face("top")), Q.ref(body.face("top")));
+a.suppressMate(mt.name);
+```
+
+### asm.suppressPattern
+
+```ts
+suppressPattern(key: string, on?: boolean): void
+```
+
+Suppresses a component pattern by name or id: its copies are left out (false brings them back).
+
+```js
+const sp = a.pattern(Q, { dir: P.ref("@o:X"), count: 2, spacing: 30 });
+a.suppressPattern(sp.name);
+```
+
+### asm.removePattern
+
+```ts
+removePattern(key: string): void
+```
+
+Deletes a component pattern by name or id; its seeds stay.
+
+```js
+const pt = a.pattern(Q, { dir: P.ref(base.face(sides[1])), count: 3, spacing: 25 });
+a.removePattern(pt.name);
 ```
 
 ### asm.bom

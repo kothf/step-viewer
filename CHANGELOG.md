@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.952.0] - 2026-12-13
+
+### Added
+
+- Record works in assemblies: start it with an assembly open, insert, move, mate, pattern, suppress or rename components and edit their parts, then Stop. The macro it saves makes the same changes on the open assembly, or builds a new one when none is open. What it cannot write yet is named in a comment at the top.
+- New assembly macro calls used by the recorder: `asm.addPart()`, `asm.rename()`, `asm.suppressMate()`, `asm.suppressPattern()` and `asm.removePattern()`. `component.ref()` also takes edge, vertex, path, cam and origin references.
+
 ## [1.951.0] - 2026-12-13
 
 ### Added
@@ -6747,7 +6754,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.951.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.952.0...HEAD
+[1.952.0]: https://github.com/kothf/step-viewer/compare/v1.951.0...v1.952.0
 [1.951.0]: https://github.com/kothf/step-viewer/compare/v1.950.0...v1.951.0
 [1.950.0]: https://github.com/kothf/step-viewer/compare/v1.949.0...v1.950.0
 [1.949.0]: https://github.com/kothf/step-viewer/compare/v1.948.0...v1.949.0

@@ -252,6 +252,8 @@ interface Asm {
   parts(): PartInfo[];
   /** A new part inside the assembly; insert it with `insert`. */
   newPart(name?: string): Part;
+  /** A part inside the assembly from a whole part document, as `json()` of a part gives it (recordings use it); insert it with `insert`. */
+  addPart(json: Record<string, any>): Part;
   /** A part of the assembly by name, to change it. */
   part(key: string): Part;
   /** A new sub-assembly inside this one: add parts and mates to it like an assembly, then `insert` it; it moves as one. */
@@ -266,6 +268,8 @@ interface Asm {
   insert(part: Part | Asm | string, options?: InsertOptions): Component;
   /** Moves a component to a place (mm) and turns it (degrees about X, Y, Z). */
   move(component: Component | string, options: MoveOptions): void;
+  /** Gives a component another name. */
+  rename(component: Component | string, name: string): void;
   /** Fixes a component in place (false floats it). */
   fix(component: Component | string, on?: boolean): void;
   /** Suppresses a component (false brings it back). */
@@ -286,6 +290,12 @@ interface Asm {
   mates(): MateInfo[];
   /** Deletes a mate by name or id. */
   removeMate(key: string): void;
+  /** Suppresses a mate by name or id (false brings it back). */
+  suppressMate(key: string, on?: boolean): void;
+  /** Suppresses a component pattern by name or id: its copies are left out (false brings them back). */
+  suppressPattern(key: string, on?: boolean): void;
+  /** Deletes a component pattern by name or id; its seeds stay. */
+  removePattern(key: string): void;
   /** Bill of materials of the top level, patterns counted. */
   bom(): BomRow[];
   /** A copy of the assembly document. */

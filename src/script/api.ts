@@ -1417,6 +1417,11 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         const entry = A().parts[c.part];
         if (entry?.asm) throw new ScriptError(`${c.name} is a sub-assembly: mate its parts inside it (asm.sub("${entry.name}").mate(...)), or mate to another component`);
         const head = name.split(":")[0];
+        if (name.startsWith("@")) {
+          // An origin plane or axis, an edge, a vertex, a path or a cam outline (as the app writes them).
+          if (!/^@[oevpc]:./.test(name)) throw new ScriptError(`${c.name} has no reference "${name}"`);
+          return { comp: c.id, face: name };
+        }
         if (entry && !entry.asm && !entry.doc.features.some(f => f.id === head)) throw new ScriptError(`${c.name} has no face "${name}": its part ${entry.name} has no feature "${head}"`);
         return { comp: c.id, face: name };
       },
@@ -1472,6 +1477,17 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         d.parts[key] = { name: pd.name, file: `${pd.name}.mcadprt`, doc: pd };
         return partFor(pd);
       },
+      /** A part inside the assembly from a whole part document (as `json()` of a part gives it), e.g. from a recording. */
+      addPart(json: unknown) {
+        const d = A();
+        const pd = copy(json) as PartDoc;
+        if (!pd || typeof pd !== "object" || !Array.isArray(pd.features) || typeof pd.name !== "string") throw new ScriptError("addPart(json) takes a part document: part.json()");
+        if (Object.values(d.parts).some(e => e.name === pd.name)) throw new ScriptError(`There is already a part or sub-assembly "${pd.name}"`);
+        check(pd);
+        if (!pd.id || Object.values(d.parts).some(e => !e.asm && e.doc.id === pd.id)) pd.id = newPart(pd.name).id;
+        d.parts[uid("p_")] = { name: pd.name, file: `${pd.name}.mcadprt`, doc: pd };
+        return partFor(pd);
+      },
       part(key: string) {
         const e = A().parts[keyOf(key)];
         if (e.asm) throw new ScriptError(`${e.name} is a sub-assembly: use asm.sub("${e.name}")`);
@@ -1509,6 +1525,12 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         const c = compOf(comp);
         if (!o || (o.at == null && o.rotate == null)) throw new ScriptError("move(comp, { at, rotate })");
         c.tf = tfOf(o, c.tf);
+      },
+      rename(comp: unknown, name: string) {
+        const d = A(), c = compOf(comp), n = String(name ?? "").trim();
+        if (!n) throw new ScriptError("rename(component, name): give a name");
+        if (d.components.some(x => x !== c && x.name === n)) throw new ScriptError(`There is already a component "${n}"`);
+        c.name = n;
       },
       fix(comp: unknown, on = true) { const c = compOf(comp); if (on) c.fixed = true; else delete c.fixed; },
       suppress(comp: unknown, on = true) { const c = compOf(comp); if (on) c.suppressed = true; else delete c.suppressed; },
@@ -1575,6 +1597,21 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         const d = A(), n = (d.mates ?? []).length;
         d.mates = (d.mates ?? []).filter(m => m.id !== key && m.name !== key);
         if (d.mates.length === n) throw new ScriptError(`There is no mate "${key}"`);
+      },
+      suppressMate(key: string, on = true) {
+        const m = (A().mates ?? []).find(x => x.id === key || x.name === key);
+        if (!m) throw new ScriptError(`There is no mate "${key}"`);
+        if (on) m.suppressed = true; else delete m.suppressed;
+      },
+      suppressPattern(key: string, on = true) {
+        const q = (A().patterns ?? []).find(x => x.id === key || x.name === key);
+        if (!q) throw new ScriptError(`There is no pattern "${key}"`);
+        if (on) q.suppressed = true; else delete q.suppressed;
+      },
+      removePattern(key: string) {
+        const d = A(), n = (d.patterns ?? []).length;
+        d.patterns = (d.patterns ?? []).filter(x => x.id !== key && x.name !== key);
+        if (d.patterns.length === n) throw new ScriptError(`There is no pattern "${key}"`);
       },
       bom() {
         const d = A(), qty = new Map<string, number>();
