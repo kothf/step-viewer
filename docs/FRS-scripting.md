@@ -303,7 +303,7 @@ Compared with the macro and API interfaces of the large CAD apps: one desktop CA
 | Events | Rules run on rebuild, save, open, parameter change (iLogic triggers; event handlers) | None | Event macros | SC9 |
 | User interface | Add-in commands with forms and selection inputs | Plugin commands with value parameters, quick bar buttons | Questions during a run (value, pick a face/edge, yes/no) | SC9 |
 | Custom parametric features | Onshape FeatureScript features; FreeCAD scripted objects; user features of NX | None: a macro writes ordinary features once | A plugin feature kept in the tree, run again when what it is made from changes | SC11 |
-| Recording | Macro recording | Parts | Assemblies | SC12 |
+| Recording | Macro recording | Parts, assemblies | None | SC12b (1.954.0) |
 | Debugging | Breakpoints, step, watch (VBA editor, IDE) | Console, line of the error, `log` | Not planned: a browser cannot pause a worker; `log` and the error line stay the tools | — |
 | PDM / vault | Check in/out, search, properties of vault files | None | Read the open vault: search, properties, check in/out of the open document | SC12 |
 | Simulation | Set up and run studies, read results | None | Run a study of the part and read its main results | SC12 |
@@ -494,3 +494,22 @@ Assemblies in macros so far wrote mates and placements but could not see what th
 | AT-SC12-5 | A shelf 200 × 100 × 10 at z 50 on two copies of a "Leg set" sub-assembly (two 10 × 10 × 50 legs) | 5 instances; volume 220,000 mm³; centre z = (200,000·55 + 20,000·25)/220,000; box to the shelf's edge and the second set's legs; a sub-assembly component refuses a face reference |
 | AT-SC12-6 (smoke) | The pin joint built in the Macros window of an open assembly | the run's log has the solved pin height and the mass |
 | AT-SC12-7 (hands-on) | The pin joint from the Macros window: build, interference, replace; the assembly that opens | values in the log as above; the opened assembly shows the solved places and the replaced part |
+
+### 15.10 SC12b: recording in assemblies
+
+Record now works over an open assembly too. Stop compares the assembly at Record with the assembly at Stop and writes the difference as macro lines that run on the open assembly, or make a new one when none is open.
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-175 | Record over an assembly writes, in order: parts added and used by a component (`asm.addPart` with the whole part), changes inside the assembly's parts (the part recorder's lines on `a.part(name)`), mates and patterns removed or changed, components removed, then each component's rename, part, fixed, suppressed state and place (a component held by an unsuppressed mate is not moved: the mates place it), components inserted, mates and patterns added, and mates suppressed or brought back. Mate types and settings a macro cannot write, sub-assembly changes and other assembly settings are named in a "Not recorded" line. |
+| FR-SC-176 | `asm.addPart(json)`, `asm.rename(component, name)`, `asm.suppressMate(name, on)` and `asm.removePattern(name)` exist for the recorder and for macros; `component.ref()` takes the app's own edge, vertex, path, cam and origin references (`@e:`, `@v:`, `@p:`, `@c:`, `@o:`). |
+| FR-SC-177 | Stopping while a part opened from the assembly is live says to go back to the assembly first; a closed assembly or an assembly with no change saves nothing and says so. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC12b-1 | A plate and two pins; one pin moved, turned, renamed and fixed, the other suppressed, a plate copy inserted; then a component removed | the recorded macro run on a copy of the first assembly gives the same components, parts, places and states |
+| AT-SC12b-2 | A coincident mate and a suppressed distance mate added | the same mates, values and states come back |
+| AT-SC12b-3 | A linear pattern of three along the plate's X origin axis; the pin's extrude made 45 deep | the same pattern and the same part features come back |
+| AT-SC12b-4 | No change; a new washer part inserted | nothing recorded; the washer comes back as a new part |
+| AT-SC12b-5 (smoke) | Record in an open assembly, move a component, Stop | a macro with one `a.move` line is saved |
+| AT-SC12b-6 (hands-on) | Record in the Pin joint assembly, insert a part from the Insert panel, add a mate by clicks, Stop, undo everything, run the recording | the assembly comes back as it was at Stop |
