@@ -19,6 +19,7 @@ import { PART_EXT, toJson, unpackPart } from "../model/file";
 import { t, onLangChange } from "../i18n";
 import { featureLabel } from "../model/controller";
 import { askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
+import { askAsmProps } from "./propsDlg";
 import { ModifyBox } from "../modifyBox";
 import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
 import { encodeAsmPreview, placedPreview, placedText, readAsmPreview } from "./preview";
@@ -40,6 +41,7 @@ import { draftFeature, draftPath, draftProblem, routeBom, syncRoute, type RouteD
 import { routePanelHtml, showRouteCuts, shownDesc } from "../route/panel";
 import { camOff, dirOf, mateDefaults, mechFits, typesFor, placeGeo, solve, type Geo, type SolveResult } from "./solver";
 import { pathNearestWorld } from "./pathCurve";
+import { matchingHoles, partHoles, swapRef, usedFaces, type HoleInfo } from "./similarHoles";
 import { camLoop, camRefOf, camGeoOf } from "./camProfile";
 import { folderPath, hashBytes, planLinks, type LinkFile } from "./links";
 import { fileIn, fsaDir, hasRefs, resolveRefs, findMoved, writeRefs, type RefBase, type ResolveResult } from "./refs";
@@ -135,6 +137,15 @@ export interface AsmTab { doc: AsmDoc; fileName: string; handle: FileSystemFileH
 /** Opacity of the components left out by Make others transparent. */
 const ISO_FADE = 0.12;
 
+/** A matching hole the offer would fill: the move from the first hole and the copied mates. */
+interface FillCand { face: string; shift: V3; mates: Mate[]; on: boolean }
+/** An offer to put a part held in a hole (and its stack) into the other holes that match. */
+interface FillOffer { key: string; host: string; group: string[]; names: string; cands: FillCand[] }
+/** Mates the offer copies to other holes; a stack held by any other kind is not offered. */
+const COPY_MATES = new Set<MateType>(["concentric", "coincident", "distance", "parallel", "perpendicular", "tangent", "hinge", "angle"]);
+/** At most this many holes in one offer. */
+const FILL_MAX = 500;
+
 export class AsmController {
   doc: AsmDoc | null = null;
   private undoStack: string[] = [];
@@ -164,6 +175,8 @@ export class AsmController {
   private gen = 0;
   private first = true;
   /** The last build's components and shown meshes: what Save keeps as the parts' display meshes. */
+  /** Counts finished builds: part of the token that says a board-in-enclosure check is out of date. */
+  private builtN = 0;
   private lastBuilt: { comps: Component[]; parts: { id: string; data: PartData }[] } | null = null;
   /** The display meshes the opened file kept, until a build of this document replaces them. */
   private filePreview: Uint8Array | null = null;
@@ -245,6 +258,8 @@ export class AsmController {
     host.viewer.scene.add(this.explodeLines);
     host.viewer.onRender(() => this.placeMateValue());
     this.bindTabHide();
+    // Name filter of the assembly tree: the tree is the assembly's only one, so it filters like the part's Features tree.
+    document.getElementById("asm-search")?.addEventListener("input", () => this.renderTree());
     // Box selection of components (FR-SEL-008).
     // A part file saved in another program or tab comes in when the window gets the focus back.
     window.addEventListener("focus", () => { if (this.doc && this.folder) void this.refreshRefs(); });
@@ -609,6 +624,8 @@ export class AsmController {
   close() {
     this.mateLabel?.remove(); this.mateLabel = null;
     if (!this.doc) return;
+    this.dropFill();
+    this.fillFrom = null;
     this.hideCrumbs();
     this.isolated = null;
     this.isoHid.clear();
@@ -654,8 +671,17 @@ export class AsmController {
   // ---------- changes, undo ----------
 
   /** Applies a change as one undo step and rebuilds. */
+  /** Assembly properties (title block fields and custom properties for drawings), one undo step. */
+  async editProps() {
+    if (!this.doc) return;
+    const p = await askAsmProps(this.doc.name, this.doc.props);
+    if (!p || JSON.stringify(p) === JSON.stringify(this.doc.props ?? {})) return;
+    this.change(d => { if (Object.keys(p).length) d.props = p; else delete d.props; });
+  }
+
   change(fn: (d: AsmDoc) => void) {
     if (!this.doc) return;
+    this.dropFill();
     const before = JSON.stringify(this.doc);
     const next = JSON.parse(before) as AsmDoc;
     fn(next);
@@ -696,6 +722,8 @@ export class AsmController {
   private step(from: string[], to: string[]) {
     const s = from.pop();
     if (!s || !this.doc) return;
+    this.dropFill();
+    this.fillFrom = null;
     to.push(JSON.stringify(this.doc));
     const views = this.doc.views;
     this.doc = JSON.parse(s);
@@ -740,6 +768,7 @@ export class AsmController {
           if (r.parts.length) this.first = false;
           this.previewShown = false;
           this.lastBuilt = { comps: ex.doc.components, parts: r.parts.map(p => ({ id: p.id, data: p.data })) };
+          this.builtN++;
           this.applyOpacity();
           this.drawPicked();
         } catch (err) {
@@ -749,6 +778,8 @@ export class AsmController {
       } while (this.again);
       $("#asm-busy").hidden = true;
       this.building = false;
+      // Panels that read the built assembly (the Assistant's Board in enclosure) redraw on this.
+      window.dispatchEvent(new Event("mc-asm-built"));
       // Fasteners and parts with mate references get their mates once their faces are known.
       if (this.autoMates.length && this.addAutoMates()) return;
       // A part's geometry may have changed under its mates (AT-P4-2): solve again, as part of the same state.
@@ -773,6 +804,7 @@ export class AsmController {
       if (this.exploded || this.exploding) this.applyExplode();
       this.motionLooks.clear();
       this.motion?.rebuilt();
+      if (this.fillFrom) this.offerFill(); else if (this.fillOffer) this.drawFill();
     })();
   }
 
@@ -1517,7 +1549,246 @@ export class AsmController {
     this.autoMates = left;
     if (!mates.length) return false;
     this.change(d => { d.mates = [...(d.mates ?? []), ...mates]; });
+    // A Toolbox part dropped in a hole is held at once: offer it in the other holes after the build.
+    this.fillFrom = [...new Set(mates.map(m => m.b.comp))];
     return true;
+  }
+
+  // ---------- matching holes (FR-ASM-031) ----------
+
+  /** Holes of each part in part coordinates, from its first shown instance. */
+  private holeInfo = new Map<string, HoleInfo[]>();
+  /** Components a mate just went to: the end of the next build looks for other holes to offer them in. */
+  private fillFrom: string[] | null = null;
+  private fillOffer: FillOffer | null = null;
+  /** Offers turned down this session (No): `<hole component>|<parts>`, never offered again. */
+  private fillNo = new Set<string>();
+  private fillGroup = new THREE.Group();
+  private fillDown: { x: number; y: number; i: number } | null = null;
+  private fillHover = false;
+  private fillOn = new THREE.MeshBasicMaterial({ color: 0x2f9e44, transparent: true, opacity: 0.5, depthTest: false, depthWrite: false });
+  private fillOff = new THREE.MeshBasicMaterial({ color: 0x8a8a8a, transparent: true, opacity: 0.14, depthTest: false, depthWrite: false });
+
+  /** Looks for an offer from the components a mate just went to (the end of a build). */
+  private offerFill() {
+    const from = this.fillFrom;
+    this.fillFrom = null;
+    if (!from || !this.doc || !getPref("asmFillHoles")) return;
+    if (this.mating?.a || this.patterning || this.exploding || this.refing || this.featuring || this.placing || this.routing || this.cabling || this.moving) return;
+    for (const id of from) {
+      const o = this.fillPlan(id);
+      if (o) { this.fillOffer = o; this.drawFill(); this.renderFillBar(); return; }
+    }
+  }
+
+  /**
+   * What a part held in a hole would be copied as: the part with the parts stacked on it (washers, nuts on the
+   * same hole or on it), the other holes that match (`matchingHoles`) and each copy's mates, the hole's faces
+   * swapped for the other hole's. Null unless the part has an axis mate in a hole and a mate that fixes its depth.
+   */
+  private fillPlan(seed: string): FillOffer | null {
+    const doc = this.doc!;
+    const mates = (doc.mates ?? []).filter(m => !m.suppressed);
+    const top = (id: string) => doc.components.find(c => c.id === id);
+    const refs = (m: Mate) => [m.a, m.b, m.c, m.d].filter((r): r is MateRef => !!r);
+    const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    for (const m0 of mates) {
+      if (m0.type !== "concentric" && m0.type !== "hinge") continue;
+      const own = m0.a.comp === seed ? m0.a : m0.b.comp === seed ? m0.b : null, other = own === m0.a ? m0.b : m0.a;
+      if (!own) continue;
+      const H = top(other.comp), holes = H && !doc.parts[H.part]?.asm ? this.holeInfo.get(H.part) : undefined;
+      if (!H || !holes || H.id === seed) continue;
+      const faces = other.face.startsWith("@e:") ? other.face.slice(3).split("|") : [other.face];
+      const hole = holes.find(h => faces.includes(h.face));
+      if (!hole) continue;
+      const onHole = (m: Mate) => (m.type === "concentric" || m.type === "hinge") && refs(m).some(r => r.comp === H.id && (r.face === hole.face || (r.face.startsWith("@e:") && r.face.slice(3).split("|").includes(hole.face))));
+      // The stack: the part, what is mated to it (a nut on the screw), and what sits in the same hole.
+      const group = new Set([seed]);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const m of mates) {
+          const cs = refs(m).map(r => r.comp);
+          if (cs.includes(H.id) ? !onHole(m) : !cs.some(c => group.has(c))) continue;
+          for (const c of cs) if (c !== H.id && !group.has(c)) { group.add(c); grew = true; }
+        }
+      }
+      const gm = mates.filter(m => refs(m).some(r => group.has(r.comp)));
+      if (group.size > 8 || [...group].some(id => { const c = top(id); return !c || c.fixed || c.suppressed || !!doc.parts[c.part]?.asm; })) continue;
+      if (gm.some(m => !COPY_MATES.has(m.type) || refs(m).some(r => !group.has(r.comp) && r.comp !== H.id))) continue;
+      // Held: an axis mate in the hole (m0) and one that fixes the depth, on a flat face square to the hole.
+      const hgeo = this.geo.get(H.part)!;
+      let seat: string | undefined;
+      for (const m of gm) {
+        if (m.type !== "coincident" && m.type !== "distance" && m.type !== "hinge") continue;
+        const r = m.type === "hinge" ? [m.c, m.d].find(x => x?.comp === H.id) : refs(m).find(x => x.comp === H.id);
+        const g = r && hgeo.get(r.face);
+        if (r && g?.k === "plane" && Math.abs(dot(g.n, hole.d)) > 0.999) { seat = r.face; break; }
+      }
+      if (!seat) continue;
+      const parts = [...group].map(id => top(id)!.part);
+      const key = `${H.id}|${[...new Set(parts)].sort().join(",")}`;
+      if (this.fillNo.has(key)) return null;
+      const used = usedFaces(mates.flatMap(m => refs(m).filter(r => r.comp === H.id).map(r => r.face)));
+      const types = new Map((doc.parts[H.part]?.doc.features ?? []).map(f => [f.id, f.type] as [string, string]));
+      const S = top(seed)!;
+      const at = applyPoint(invert(H.tf), [S.tf[3], S.tf[7], S.tf[11]]);
+      const found = matchingHoles({ holes, geo: hgeo, hole: hole.face, seat, at, used, types, size: this.size() }).slice(0, FILL_MAX);
+      const tol = Math.max(1e-4, this.size() * 1e-6);
+      const cands: FillCand[] = [];
+      for (const f of found) {
+        const map = new Map([[hole.face, f.face], ...(f.seat ? [[seat, f.seat] as [string, string]] : [])]);
+        // A face of the hole's component the copy keeps: a flat face the move runs along.
+        const keep = (r: MateRef): MateRef | null => {
+          if (r.comp !== H.id) return r;
+          const s = swapRef(r.face, map);
+          if (s) return { comp: H.id, face: s };
+          const g = hgeo.get(r.face);
+          return g?.k === "plane" && Math.abs(dot(g.n, f.shift)) < tol ? r : null;
+        };
+        const copy: Mate[] = [];
+        for (const m of gm) {
+          const a = keep(m.a), b = keep(m.b), c = m.c ? keep(m.c) : undefined, d = m.d ? keep(m.d) : undefined;
+          if (!a || !b || c === null || d === null) continue;
+          copy.push({ ...(JSON.parse(JSON.stringify(m)) as Mate), a, b, ...(c ? { c } : {}), ...(d ? { d } : {}) });
+        }
+        cands.push({ face: f.face, shift: applyDir(H.tf, f.shift), mates: copy, on: true });
+      }
+      if (!cands.length) return null;
+      const names = [...new Set([...group].map(id => { const c = top(id)!; return doc.parts[c.part]?.name || c.name.replace(/<\d+>$/, ""); }))].join(", ");
+      return { key, host: H.id, group: [...group], names, cands };
+    }
+    return null;
+  }
+
+  /** The previews: the part (and its stack) in each matching hole, amber when it will be added, faint when left out. */
+  private drawFill() {
+    const v = this.host.viewer, g = this.fillGroup, o = this.fillOffer;
+    if (!g.parent) v.scene.add(g);
+    g.clear();
+    if (o) o.cands.forEach((c, i) => {
+      const t = new THREE.Matrix4().makeTranslation(c.shift[0], c.shift[1], c.shift[2]);
+      this.shownIds.forEach((sid, j) => {
+        const p = v.parts[j];
+        if (!p || !o.group.includes(topOf(sid)) || !p.group.visible) return;
+        p.mesh.updateMatrixWorld(true);
+        const m = new THREE.Mesh(p.mesh.geometry, c.on ? this.fillOn : this.fillOff);
+        m.matrixAutoUpdate = false;
+        m.matrix.copy(p.mesh.matrixWorld).multiply(t);
+        m.renderOrder = 2300;
+        m.userData.fill = i;
+        g.add(m);
+      });
+    });
+    v.invalidate();
+  }
+
+  /** The preview under the pointer (its hole's index in the offer), or -1. */
+  fillAt(x: number, y: number): number {
+    if (!this.fillOffer || !this.fillGroup.children.length) return -1;
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), v.camera);
+    this.fillGroup.updateMatrixWorld(true);
+    const hit = rc.intersectObjects(this.fillGroup.children, false)[0];
+    return hit ? (hit.object.userData.fill as number) : -1;
+  }
+
+  /** A click on a preview leaves that hole out, or puts it back. */
+  private toggleFill(i: number) {
+    const c = this.fillOffer?.cands[i];
+    if (!c) return;
+    c.on = !c.on;
+    this.drawFill();
+    this.renderFillBar();
+  }
+
+  /** The offer's bar: how many holes and what goes in them, Add / No / Stop offering. Never takes the focus. */
+  private renderFillBar() {
+    const o = this.fillOffer;
+    let bar = document.getElementById("asm-fillbar");
+    if (!o) { bar?.remove(); return; }
+    const n = o.cands.length, k = o.cands.filter(c => c.on).length;
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "asm-fillbar";
+      bar.className = "asm-fillbar";
+      bar.setAttribute("role", "group");
+      bar.setAttribute("aria-label", t("Matching holes"));
+      bar.innerHTML = `<div class="fb-txt" aria-live="polite"><span class="fb-t"></span><span class="fb-h muted"></span></div>`
+        + `<button type="button" class="btn small primary" data-fb="add"></button><button type="button" class="btn small" data-fb="no" title="${esc(t("Not for these holes (Esc)"))}">${esc(t("No"))}</button>`
+        + `<button type="button" class="btn small" data-fb="stop" title="${esc(t("Turn the offer off. Settings ▸ Assemblies turns it back on."))}">${esc(t("Stop offering"))}</button>`;
+      bar.querySelector("[data-fb=add]")!.addEventListener("click", () => this.addFill());
+      bar.querySelector("[data-fb=no]")!.addEventListener("click", () => this.declineFill());
+      bar.querySelector("[data-fb=stop]")!.addEventListener("click", () => this.stopFill());
+      this.host.vp.appendChild(bar);
+    }
+    bar.querySelector(".fb-t")!.innerHTML = `${esc(t("{n} more matching hole|{n} more matching holes", { n }))}: <b translate="no">${esc(o.names)}</b>`;
+    bar.querySelector(".fb-h")!.textContent = k < n ? t("{k} of {n} chosen. Click a preview to leave it out or put it back.", { k, n }) : t("Click a preview to leave a hole out.");
+    const add = bar.querySelector<HTMLButtonElement>("[data-fb=add]")!;
+    add.textContent = t("Add {n}", { n: k });
+    add.disabled = !k;
+    const why = k ? "" : t("Every hole is left out. Click a preview to put one back.");
+    add.title = why;
+    if (why) add.setAttribute("aria-description", why); else add.removeAttribute("aria-description");
+  }
+
+  /** Takes the offer away (the document changed, the assembly closed, or it was answered). */
+  private dropFill() {
+    if (!this.fillOffer) return;
+    this.fillOffer = null;
+    this.fillDown = null;
+    this.fillGroup.clear();
+    this.host.viewer.invalidate();
+    this.renderFillBar();
+    if (this.fillHover) { this.fillHover = false; this.host.viewer.renderer.domElement.style.cursor = ""; }
+  }
+
+  /** Add: a copy of the part (and its stack) in every chosen hole with its mates, as one undo step. */
+  private addFill() {
+    const o = this.fillOffer;
+    if (!o || !this.doc) return;
+    const chosen = o.cands.filter(c => c.on);
+    this.dropFill();
+    if (!chosen.length) return;
+    this.change(d => {
+      d.mates ??= [];
+      for (const c of chosen) {
+        const ids = new Map<string, string>();
+        for (const gid of o.group) {
+          const src = d.components.find(x => x.id === gid);
+          if (!src) continue;
+          const base = d.parts[src.part]?.name || src.name.replace(/<\d+>$/, "");
+          const taken = new Set(d.components.map(x => x.name));
+          let n = d.components.filter(x => x.name.startsWith(`${base}<`)).length + 1;
+          while (taken.has(`${base}<${n}>`)) n++;
+          const tf = [...src.tf] as Tf;
+          tf[3] += c.shift[0]; tf[7] += c.shift[1]; tf[11] += c.shift[2];
+          const id = uid("c_");
+          const { id: _i, name: _n, tf: _t, fixed: _f, ...rest } = JSON.parse(JSON.stringify(src)) as Component;
+          d.components.push({ ...rest, id, name: `${base}<${n}>`, tf });
+          ids.set(gid, id);
+        }
+        const re = (r: MateRef): MateRef => ({ ...r, comp: ids.get(r.comp) ?? r.comp });
+        for (const m of c.mates) {
+          const name = mateName(d.mates, m.type);
+          d.mates.push({ ...m, id: uid("m_"), name, a: re(m.a), b: re(m.b), ...(m.c ? { c: re(m.c) } : {}), ...(m.d ? { d: re(m.d) } : {}) });
+        }
+      }
+    });
+    toast(t("Added to {n} hole|Added to {n} holes", { n: chosen.length }), "info", { label: t("Undo"), run: () => this.undo() });
+  }
+
+  /** No: not for these holes, and never again for this part on this component. */
+  private declineFill() {
+    if (this.fillOffer) this.fillNo.add(this.fillOffer.key);
+    this.dropFill();
+  }
+
+  /** Stop offering: the preference off (Settings ▸ Assemblies turns it back on). */
+  private stopFill() {
+    this.dropFill();
+    setPrefs({ asmFillHoles: false });
+    toast(t("Matching holes will not be offered. Settings ▸ Assemblies turns it back on."), "info", { label: t("Undo"), run: () => setPrefs({ asmFillHoles: true }) });
   }
 
   // ---------- assembly features (FR-ASM-027) ----------
@@ -2480,6 +2751,7 @@ export class AsmController {
       if (!again) this.keepMateFaces(doc, c.part, this.geo.get(c.part), m);
       this.geo.set(c.part, m);
       if (again) continue;
+      this.holeInfo.set(c.part, partHoles(p.data, p.faces, q => applyPoint(inv, q), q => applyDir(inv, q)));
       this.volumes.set(c.part, p.data.volume);
       const b0 = p.data.bboxMin, b1 = p.data.bboxMax;
       this.centres.set(c.part, applyPoint(inv, [(b0[0] + b1[0]) / 2, (b0[1] + b1[1]) / 2, (b0[2] + b1[2]) / 2]));
@@ -2927,6 +3199,8 @@ export class AsmController {
       // Where the solve found it (perhaps from a turned start): the document's own solve goes on from there.
       applySolved(d, r.tfs);
     });
+    // Once the build is in, a part now held in a hole may be offered in the other holes that match.
+    if (!edit) this.fillFrom = [...new Set([topOf(mate.a.comp), topOf(mate.b.comp)])];
     if (edit) this.cancelMate();
   }
 
@@ -4292,11 +4566,12 @@ export class AsmController {
     this.change(d => { const c = d.components.find(x => x.id === id); if (c) { if (hidden) c.hidden = true; else delete c.hidden; } });
   }
 
-  async deleteComponent(id: string) {
+  async deleteComponent(id: string, confirm = true) {
     const c = this.comp(id);
     const mates = this.doc?.mates?.filter(m => m.a.comp === id || m.b.comp === id).length ?? 0;
+    if (!confirm && !c) return;
     const ask = mates ? t("Delete {name} from the assembly? Its {n} mate goes too.|Delete {name} from the assembly? Its {n} mates go too.", { name: c?.name ?? "", n: mates }) : t("Delete {name} from the assembly?", { name: c?.name ?? "" });
-    if (!c || !(await confirmModal(ask))) return;
+    if (!c || (confirm && !(await confirmModal(ask)))) return;
     this.change(d => {
       d.components = d.components.filter(x => x.id !== id);
       if (d.mates) { d.mates = d.mates.filter(m => m.a.comp !== id && m.b.comp !== id); if (!d.mates.length) delete d.mates; }
@@ -4657,6 +4932,10 @@ export class AsmController {
     document.addEventListener("keydown", e => {
       // An open drawing owns the keyboard: its Ctrl+Z / Delete must not reach the assembly behind it (drawings exam #1).
       if (document.getElementById("app")?.classList.contains("drawing")) return;
+      // Esc answers the matching holes offer first (No), before it closes a panel.
+      if (this.fillOffer && e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("input, textarea, select, dialog[open]") && !document.querySelector(".mag-lens, #asm-menu")) {
+        e.preventDefault(); e.stopImmediatePropagation(); this.declineFill(); return;
+      }
       // A command open (picking, Move component, Interference): Ctrl+Z / Ctrl+Y close it and leave the assembly as it is
       // (they undid the step before the command), and Esc closes Move and Interference too, as their ✕ says.
       const cmdOpen = this.picking || !!this.interfere || !!this.moving;
@@ -4719,6 +4998,8 @@ export class AsmController {
     };
     vp.addEventListener("pointerdown", e => {
       if (!this.doc || e.button !== 0 || e.target !== canvas()) return;
+      // A click on a matching hole's preview leaves that hole out (or puts it back); a drag still orbits.
+      if (this.fillOffer) { const i = this.fillAt(e.clientX, e.clientY); if (i >= 0) { this.fillDown = { x: e.clientX, y: e.clientY, i }; return; } }
       // The Mate panel picks faces on a click (the view still orbits on a drag).
       if (this.picking) { this.mateDown = { x: e.clientX, y: e.clientY }; return; }
       // a study's panel picks faces on a click too
@@ -4779,7 +5060,15 @@ export class AsmController {
       if (e.button !== 2 || !d0 || !this.doc || this.picking || this.moving || Math.hypot(e.clientX - d0.x, e.clientY - d0.y) > 4) return;
       this.viewMenu(e.clientX, e.clientY);
     }, true);
-    vp.addEventListener("pointermove", e => { this.pointer = e.target === canvas() ? { x: e.clientX, y: e.clientY } : null; if (this.placing && e.buttons === 0) this.hoverPlace(e.clientX, e.clientY); });
+    vp.addEventListener("pointermove", e => {
+      this.pointer = e.target === canvas() ? { x: e.clientX, y: e.clientY } : null;
+      if (this.placing && e.buttons === 0) this.hoverPlace(e.clientX, e.clientY);
+      // A pointer over a matching hole's preview says it can be clicked.
+      if (this.fillOffer && e.buttons === 0 && e.target === canvas()) {
+        const over = this.fillAt(e.clientX, e.clientY) >= 0;
+        if (over !== this.fillHover) { this.fillHover = over; canvas().style.cursor = over ? "pointer" : ""; }
+      }
+    });
     vp.addEventListener("pointerleave", () => { this.pointer = null; });
     vp.addEventListener("pointermove", e => {
       const d = this.drag;
@@ -4846,6 +5135,9 @@ export class AsmController {
       this.previewTfs(next);
     }, true);
     vp.addEventListener("pointerup", e => {
+      const fd = this.fillDown;
+      this.fillDown = null;
+      if (fd && e.button === 0 && Math.hypot(e.clientX - fd.x, e.clientY - fd.y) <= 4 && this.fillAt(e.clientX, e.clientY) === fd.i) { this.toggleFill(fd.i); return; }
       const sd = this.simDown;
       this.simDown = null;
       if (sd && e.button === 0 && e.target === canvas() && Math.hypot(e.clientX - sd.x, e.clientY - sd.y) <= 4 && this.simHook?.active()) { this.simHook.click(e); return; }
@@ -5008,9 +5300,34 @@ export class AsmController {
     this.syncMateValue();
   }
 
+  /** Shows only the rows whose name holds the filter text, with the folder or component they sit under, like the part's Features filter. */
+  private filterTree(box: HTMLElement, text: string) {
+    const q = text.trim().toLowerCase();
+    if (!q) return;
+    const hit = (r: Element) => (r.querySelector(".ft-name")?.textContent ?? r.textContent ?? "").toLowerCase().includes(q);
+    let any = false;
+    const walk = (parent: Element): boolean => {
+      let shown = false;
+      for (const el of Array.from(parent.children) as HTMLElement[]) {
+        if (el.classList.contains("ft-row")) {
+          const next = el.nextElementSibling as HTMLElement | null, group = next?.classList.contains("ft-group") ? next : null;
+          const own = hit(el), kids = group ? (own ? true : walk(group)) : false;
+          if (group && own) group.querySelectorAll<HTMLElement>(".ft-row, .ft-group").forEach(x => { x.hidden = false; });
+          el.hidden = !own && !kids;
+          if (group) group.hidden = el.hidden;
+          if (!el.hidden) { shown = true; if (own) any = true; }
+        } else if (!el.classList.contains("ft-group")) el.hidden = true;
+      }
+      return shown;
+    };
+    walk(box);
+    if (!any) box.insertAdjacentHTML("beforeend", `<p class="pm-help muted pad" role="status">${esc(t("No component or mate matches “{q}”.", { q: text.trim() }))}</p>`);
+  }
+
   private renderTree0() {
-    const box = $("#asm-tree");
-    if (!this.doc) { box.innerHTML = ""; return; }
+    const box = $("#asm-tree"), search = $<HTMLInputElement>("#asm-search");
+    search.hidden = !this.doc?.components.length;
+    if (!this.doc) { box.innerHTML = ""; search.value = ""; return; }
     const st = new Map(this.statuses.map(s => [s.id, s]));
     const doc = this.doc;
     const isSel = (id: string) => this.selected === id || this.picked.includes(id);
@@ -5100,6 +5417,7 @@ export class AsmController {
     }
     if (!this.doc.components.length) html += `<p class="pm-help muted pad">${esc(t("Insert a part or a STEP model to start."))}</p>`;
     box.innerHTML = html;
+    this.filterTree(box, search.value);
     box.querySelectorAll<HTMLElement>(".ft-row").forEach(r => {
       const id = r.dataset.id!;
       r.addEventListener("click", e => {
@@ -5143,7 +5461,7 @@ export class AsmController {
         const cf = this.doc?.configs?.find(x => x.id === id);
         if (cf) { this.popup([[t("Activate"), () => this.activateAsmConfig(id)], [t("Rename"), () => this.renameState(id)], [t("Add configuration"), () => this.addAsmConfig()], [t("Delete"), () => this.deleteAsmConfig(id)]], e.clientX, e.clientY); return; }
         if (id === "folder:configs") { this.popup([[t("Add configuration"), () => this.addAsmConfig()]], e.clientX, e.clientY); return; }
-        if (id === "asm") { this.popup([[t("Add configuration"), () => this.addAsmConfig()], [t("Add display state"), () => this.addDisplayState()], ...(this.linkCount() ? [[t("Update links…"), () => this.updateLinks()] as [string, () => void]] : [])], e.clientX, e.clientY); return; }
+        if (id === "asm") { this.popup([[t("Properties…"), () => void this.editProps()], [t("Add configuration"), () => this.addAsmConfig()], [t("Add display state"), () => this.addDisplayState()], ...(this.linkCount() ? [[t("Update links…"), () => this.updateLinks()] as [string, () => void]] : [])], e.clientX, e.clientY); return; }
         const af = this.doc?.features?.find(x => x.id === id);
         if (af) { this.popup([[t("Edit feature"), () => this.startFeature(af)], [t("Rename"), () => this.renameState(id)], [af.suppressed ? t("Unsuppress") : t("Suppress"), () => this.change(d => { const q = d.features?.find(x => x.id === id); if (q) { if (q.suppressed) delete q.suppressed; else q.suppressed = true; } })], [t("Delete"), () => this.deleteFeature(id)]], e.clientX, e.clientY); return; }
         if (id === "folder:states") { this.popup([[t("Add display state"), () => this.addDisplayState()]], e.clientX, e.clientY); return; }
@@ -5748,6 +6066,90 @@ export class AsmController {
       }
     }
     return out;
+  }
+
+  /**
+   * What the board-in-enclosure check (src/ai/enclosure.ts) needs: the shown top-level components with their
+   * meshes placed as drawn, and a token that changes when anything moves or is built again. Null with no
+   * assembly; `why` says why a check cannot run now (building, exploded).
+   */
+  enclosureFacts(): { comps: { id: string; name: string; meshes: { geo: THREE.BufferGeometry; m: THREE.Matrix4; data: PartData }[] }[]; token: string; why: string } | null {
+    if (!this.doc) return null;
+    const parts = this.host.viewer.parts, by = new Map<string, { id: string; name: string; meshes: { geo: THREE.BufferGeometry; m: THREE.Matrix4; data: PartData }[] }>();
+    let key = `${this.builtN}`;
+    parts.forEach((p, i) => {
+      const id = this.shownIds[i];
+      if (!id || !p.group.visible || !p.mesh.visible) return;
+      const top = topOf(id), c = this.comp(top);
+      if (!c || c.suppressed) return;
+      p.mesh.updateWorldMatrix(true, false);
+      const m = p.mesh.matrixWorld.clone();
+      key += "|" + i + ":" + m.elements.map(v => v.toFixed(4)).join(",");
+      let e = by.get(top);
+      if (!e) by.set(top, e = { id: top, name: c.name, meshes: [] });
+      e.meshes.push({ geo: p.mesh.geometry, m, data: p.data });
+    });
+    const why = this.building ? "The assembly is being built" : this.exploded ? "Collapse the exploded view first" : "";
+    return { comps: [...by.values()], token: key, why };
+  }
+
+  /** Selects these top-level components (the board-in-enclosure check's Locate). */
+  pickComponents(ids: string[]) { this.setPicked(ids); }
+
+  /**
+   * What Check my assembly (src/ai/asmCheck.ts) needs: the top-level components, the mates with their references
+   * and the last solve, plus the same token and reason as `enclosureFacts`. Null with no assembly.
+   */
+  assemblyCheckFacts(): { comps: { id: string; name: string; part: string; fixed: boolean; suppressed: boolean; tf: number[] }[]; mates: { id: string; name: string; type: string; refs: string[]; comps: [string, string]; suppressed: boolean }[]; solved: { ok: boolean; bad: string[]; missing: string[]; dof: Record<string, number>; free: number } | null; token: string; why: string } | null {
+    const d = this.doc;
+    if (!d) return null;
+    const ref = (r?: { comp: string; face: string }) => (r ? `${r.comp}|${r.face}` : "");
+    const comps = d.components.map(c => ({ id: c.id, name: c.name, part: c.part, fixed: !!c.fixed, suppressed: !!c.suppressed, tf: [...c.tf] }));
+    const mates = (d.mates ?? []).map(m => ({
+      id: m.id, name: m.name, type: m.type, suppressed: !!m.suppressed,
+      refs: [ref(m.a), ref(m.b), ...(m.c ? [ref(m.c)] : []), ...(m.d ? [ref(m.d)] : [])],
+      comps: [topOf(m.a.comp), topOf(m.b.comp)] as [string, string],
+    }));
+    const s = this.solved;
+    const solved = s ? { ok: s.ok, bad: [...s.bad], missing: [...s.missing], dof: { ...s.dof }, free: s.free } : null;
+    const token = `${this.builtN}|${JSON.stringify(d.components.map(c => [c.id, c.tf, c.fixed, c.suppressed, c.part]))}|${JSON.stringify(d.mates ?? [])}`;
+    const why = this.building ? "The assembly is being built" : this.exploded ? "Collapse the exploded view first" : "";
+    return { comps, mates, solved, token, why };
+  }
+
+  /** The top-level component a shown id belongs to: a pattern copy counts as itself, a sub-assembly child as its parent. */
+  private checkTop(id: string) { return topOf(id); }
+
+  /** Every overlapping pair of the shown assembly, from the kernel (Check my assembly's Check for clashes). Names by id. */
+  async clashCheck(): Promise<{ pairs: { a: string; b: string; volume: number; position: number[] }[]; names: Record<string, string> } | null> {
+    if (!this.doc) return null;
+    const doc = this.expand(this.doc).doc;
+    const names: Record<string, string> = {};
+    for (const c of doc.components) names[c.id] = c.name;
+    const pairs = await this.kernel.interference(doc, false);
+    return { pairs: pairs.map(p => ({ ...p, a: this.checkTop(p.a), b: this.checkTop(p.b) })), names };
+  }
+
+  /** Picks these components and fits the view to them (pattern copies by their own meshes). */
+  focusComponents(ids: string[]) {
+    const want = new Set(ids), v = this.host.viewer, box = new THREE.Box3();
+    v.parts.forEach((p, i) => {
+      const id = this.shownIds[i];
+      if (!id || !p.group.visible || !(want.has(id) || want.has(topOf(id)))) return;
+      box.expandByObject(p.mesh);
+    });
+    this.setPicked(ids.filter(id => this.comp(id)));
+    if (!box.isEmpty()) v.fit(true, box);
+  }
+
+  /** Fixes, unfixes, suppresses or deletes from Check my assembly; each one undo step. */
+  checkFix(kind: "fix" | "suppress" | "delmate" | "delcomp" | "editmate" | "mate", id: string) {
+    if (kind === "fix") this.setFixed(id, true);
+    else if (kind === "suppress") this.setMate(id, { suppressed: true });
+    else if (kind === "delmate") void this.deleteMate(id);
+    else if (kind === "delcomp") void this.deleteComponent(id, false);
+    else if (kind === "editmate") { const m = this.doc?.mates?.find(x => x.id === id); if (m) this.startMate(m); }
+    else if (kind === "mate") { this.setPicked([id]); this.selected = id; this.startMate(); }
   }
 
   /** Parts whose look a motion study changed: viewer part index → what it had. */

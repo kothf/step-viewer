@@ -14,6 +14,8 @@ import { userMaterials } from "../tools/materials";
 import type { AskRequest } from "./ask";
 import { exportBytes } from "./exportFile";
 import { buildAsm } from "./asmBuild";
+import { solveStudy } from "./simSolve";
+import { SimClient } from "../sim/client";
 export const DEFAULT_LIMIT_S = 60;
 
 export interface RunOptions {
@@ -28,6 +30,9 @@ export interface RunOptions {
   event?: import("./events").EventInfo;
   /** The open drawing and the label words for new views (SC10). */
   drawing?: import("./drawingApi").DrawingInfo;
+  /** The open vault (SC12c): what the macro sees at the start, and its reads. */
+  vault?: import("./vaultApi").VaultIntro;
+  vaultQuery?(r: import("./vaultApi").VaultOp): Promise<unknown>;
   /** Seconds before the run is stopped. */
   limit?: number;
   log(kind: "log" | "warn" | "error", text: string): void;
@@ -40,6 +45,8 @@ export interface RunOptions {
   ask?(q: AskRequest): Promise<unknown>;
   /** Why this run cannot ask, when `ask` is absent (a run on files). */
   noAsk?: string;
+  /** Why this run cannot solve studies (custom features, event macros); absent = it can. */
+  noSolve?: string;
 }
 
 export interface Running {
@@ -52,11 +59,14 @@ export function runInSandbox(o: RunOptions): Running {
   let end!: (r: RunResult & { stopped?: "user" | "time" }) => void;
   const done = new Promise<RunResult & { stopped?: "user" | "time" }>(r => (end = r));
   let over = false;
+  // Studies a macro solves run in a solver worker of the run's own, stopped with the run (FR-SC-192).
+  let sim: SimClient | null = null;
   const finish = (r: RunResult & { stopped?: "user" | "time" }) => {
     if (over) return;
     over = true;
     clearTimeout(timer);
     w.terminate();
+    sim?.stop();
     end(r);
   };
   // The time limit counts the macro's own time: the clock stops while the kernel builds for it (FR-SC-042),
@@ -125,7 +135,7 @@ export function runInSandbox(o: RunOptions): Running {
         const built = await buildAsm({
           part: async d => {
             const r = await k.rebuild(d, d.color ?? [0.62, 0.66, 0.72]);
-            if (!r) throw new Error("The build was replaced by a newer one");
+            if (!r?.data) throw new Error("The build was replaced by a newer one");
             return { data: r.data, names: r.faceNames, props: r.props };
           },
           interference: (flat, touch) => k.interference(flat, touch),
@@ -134,6 +144,33 @@ export function runInSandbox(o: RunOptions): Running {
         send({ type: "answer", id: m.id, value: built });
       } catch (e) { if (!over) send({ type: "answer", id: m.id, error: (e as Error).message || "The assembly could not be built" }); }
       finally { resume(); }
+    } else if (m.type === "vault") {
+      pause();
+      try {
+        if (!o.vaultQuery) throw new Error("The vault cannot be read here");
+        const value = await o.vaultQuery(m.r);
+        if (over) return;
+        send({ type: "answer", id: m.id, value });
+      } catch (e) { if (!over) send({ type: "answer", id: m.id, error: (e as Error).message || "The vault could not be read" }); }
+      finally { resume(); }
+    } else if (m.type === "solve") {
+      // The clock stops while the study solves: the solve is the page's work, not the macro's (FR-SC-192).
+      pause();
+      try {
+        if (o.noSolve) throw new Error(o.noSolve);
+        const doc = m.doc;
+        await fillText(doc);
+        check(doc);
+        const k = await o.kernel();
+        const r = await k.rebuild(doc, doc.color ?? [0.62, 0.66, 0.72]);
+        if (over) return;
+        if (!r?.data) throw new Error("The build was replaced by a newer one");
+        const c = sim ?? (sim = new SimClient());
+        const value = await solveStudy(doc, m.study, r.data, k, (input, more) => c.solve(input, () => {}, more));
+        if (over) return;
+        send({ type: "answer", id: m.id, value });
+      } catch (e) { if (!over) send({ type: "answer", id: m.id, error: (e as Error).message || "The study could not be solved" }); }
+      finally { resume(); }
     } else if (m.type === "done") {
       const r = m.result;
       if (r?.ok && (r.doc || r.asm)) { try { if (r.doc) { await fillText(r.doc); check(r.doc); } if (r.asm) { await fillText(r.asm); checkAsm(r.asm); } } catch (e) { finish({ ok: false, error: (e as Error).message, line: null }); return; } }
@@ -141,6 +178,6 @@ export function runInSandbox(o: RunOptions): Running {
     }
   };
   w.onerror = e => { e.preventDefault(); finish({ ok: false, error: e.message || "The macro stopped", line: null }); };
-  send({ type: "run", code: o.code, doc: o.doc, version: o.version, selection: o.selection, params: o.params, materials: userMaterials(), event: o.event, drawing: o.drawing });
+  send({ type: "run", code: o.code, doc: o.doc, version: o.version, selection: o.selection, params: o.params, materials: userMaterials(), event: o.event, drawing: o.drawing, vault: o.vault });
   return { done, stop: () => finish({ ok: false, error: "Stopped", line: null, stopped: "user" }) };
 }

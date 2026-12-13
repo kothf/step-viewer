@@ -14,6 +14,7 @@ import { keyHash, packResults, stableJson, setResultsHub, unpackResults, type Sa
 import type { ExprError } from "../model/expr";
 import { evalVars } from "../model/params";
 import type { FaceRef, Num, PartDoc } from "../model/types";
+import type { StudyFacts, StudyResults } from "../ai/studyCheck";
 import { encodeGif, gifDelays } from "../motion/gif";
 import { download, pdfWriter } from "../tools/exporters";
 import { zip } from "../model/zip";
@@ -1132,6 +1133,39 @@ export class SimController {
   helpRun(c: string) {
     this.command(c === "newthermal" ? "mode-thermal" : c === "newflow" || c === "newtunnel" ? "mode-flow" : "mode-structural");
     this.command(c);
+  }
+
+  /** Check my study (FR-AI-060/061): what the Assistant reads of the active study; null = no study, or a flow study. */
+  aiFacts(): StudyFacts | null {
+    const doc = this.host.doc(), st = this.study();
+    if (!doc || !st || st.kind === "flow") return null;
+    const asm = this.host.asm(), names: Record<string, string> = {};
+    for (const x of [...st.supports, ...st.loads]) names[x.id] = this.nameOf(x.id);
+    const r = this.res && this.res.study === st.id ? this.res : null, last = r?.passes.at(-1);
+    let results: StudyResults | null = null;
+    if (r && last) {
+      results = { stale: this.stale() };
+      if (st.kind === "static") {
+        const env = this.enveloped, hs = env ? [] : this.hotList(), singular = hs.some(h => h.singular), real = singular ? hs.find(h => !h.singular) : undefined;
+        const peak = real?.vm ?? last.maxVm, errs = last.errors ?? [];
+        Object.assign(results, { maxVm: last.maxVm, singular, realVm: peak, sf: this.lowSf(last, peak), maxU: last.maxU, error: errs.at(-1) ?? null });
+      } else if (st.kind === "modal") {
+        const m = last.modes ?? [];
+        Object.assign(results, { f1: m.find(x => !x.rigid)?.hz ?? null, rigid: m.filter(x => x.rigid).length });
+      } else if (st.kind === "buckling") results.factor = last.modes?.[0]?.factor ?? null;
+      else if (st.kind === "thermal" && last.thermal) Object.assign(results, { tmax: last.thermal.max, tmin: last.thermal.min });
+    }
+    return { study: st, asm, mat: asm ? null : (this.matOf(doc) as MatRef | null), size: this.host.viewer.modelSize, names, solving: this.running, results };
+  }
+  /** A fix button of Check my study: a bar command, Add surroundings, Solve, or an item's panel ("edit:<id>"). */
+  aiRun(fix: string) {
+    const st = this.study();
+    if (!st) return;
+    this.setMode(analysisOf(st.kind));
+    this.host.showTab();
+    if (fix.startsWith("edit:")) this.editItem(fix.slice(5));
+    else if (fix === "surround") this.host.change(t("Add surroundings"), d => { const s = d.studies?.find(x => x.id === st.id); if (s && !hasSurroundings(s)) addSurroundings(s, 0.9, t); });
+    else this.command(fix);
   }
 
   private command(c: string) {
@@ -5436,6 +5470,8 @@ export class SimController {
     this.renderPanel();
     this.renderLegend();
     this.renderStatus();
+    // the Assistant's Check my study reads the study again
+    window.dispatchEvent(new Event("mc-sim-changed"));
   }
 
   /** The ▾ menu of a bar group: its other commands, each with its icon and tooltip. */

@@ -44,15 +44,17 @@ export interface RunResult {
   value?: string;
   /** Files the run exported (FR-SC-140), made by the runner; the page saves them only when `ok`. */
   files?: { name: string; data: Uint8Array }[];
+  /** Check out / check in the run asked for (FR-SC-183/184), done by the page after applying. */
+  vault?: import("./api").VaultActs;
 }
 
 /**
  * Runs `code` on a copy of `start`. Nothing reaches the app here: the caller applies `doc` only when
  * `ok` (FR-SC-044).
  */
-export async function runMacro(code: string, start: PartDoc | AsmDoc | null, host: ScriptHost, log: (kind: "log" | "warn" | "error", text: string) => void, version = "dev", selection?: Selection, params?: Record<string, number | string | boolean>, materials?: import("../tools/materials").Material[], event?: import("./events").EventInfo, drawing?: import("./drawingApi").DrawingInfo): Promise<RunResult> {
+export async function runMacro(code: string, start: PartDoc | AsmDoc | null, host: ScriptHost, log: (kind: "log" | "warn" | "error", text: string) => void, version = "dev", selection?: Selection, params?: Record<string, number | string | boolean>, materials?: import("../tools/materials").Material[], event?: import("./events").EventInfo, drawing?: import("./drawingApi").DrawingInfo, vault?: import("./vaultApi").VaultIntro): Promise<RunResult> {
   const off = await probe();
-  const { mc, finish, finishAsm, drawingRequest } = makeMc(start, host, { version, log, selection, params, materials, event, drawing });
+  const { mc, finish, finishAsm, drawingRequest, vaultActs } = makeMc(start, host, { version, log, selection, params, materials, event, drawing, vault });
   // Modules would load code from anywhere (FR-SC-041): the word is refused before anything runs.
   const imp = /\bimport\b/.exec(code);
   if (imp) return { ok: false, error: "A macro cannot import code: write it into the macro", line: code.slice(0, imp.index).split("\n").length };
@@ -70,6 +72,7 @@ export async function runMacro(code: string, start: PartDoc | AsmDoc | null, hos
       ...(a ? { asm: a.doc, asmNew: a.isNew, asmSummary: asmSummary(a.isNew ? null : startAsm, a.doc) } : {}),
       ...(drawingRequest() ? { drawing: drawingRequest()! } : {}),
       ...(ret !== undefined ? { value: show(ret) } : {}),
+      ...(vaultActs() ? { vault: vaultActs()! } : {}),
     };
   } catch (e) {
     const l = rawLine(e);

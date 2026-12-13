@@ -19,6 +19,10 @@ import { holeSize, majorOf } from "../model/holes";
 import { isSheetBase } from "../sheetmetal/types";
 import type { AsmBuilt, AsmBuildInfo } from "./asmBuild";
 export type { AsmBuildInfo } from "./asmBuild";
+import { studyBriefs, type StudyBrief, type StudyResult } from "./simTypes";
+export type { StudyBrief, StudyResult } from "./simTypes";
+import { newStudy as newSimStudy, nextId, itemName, GRAVITY, MAX_BUCKLES, MAX_MODES, type Study, type StudySupport, type StudyLoad, type SupportType, type LoadType } from "../sim/types";
+import { typedValue, storeFactor } from "../sim/values";
 import { EXPORT_FORMATS, EXPORT_QUALITY, TEXT_FILES, exportFileName, type AskRequest, type ExportRequest } from "./ask";
 
 export const API_VERSION = 1;
@@ -57,12 +61,41 @@ export interface ScriptHost {
   exportFile?(r: ExportRequest): Promise<{ name: string; size: number }>;
   /** Solves and weighs an assembly, and checks interference when asked (FR-SC-170..172). */
   buildAsm?(doc: AsmDoc, o: { interference: boolean; touch: boolean }): Promise<AsmBuilt>;
+  /** Reads the open vault (FR-SC-181/182). */
+  vault?(r: VaultOp): Promise<unknown>;
+  /** Solves a study of the part (FR-SC-192): the page builds the part and runs the solver. */
+  solve?(doc: PartDoc, study: string): Promise<StudyResult>;
+}
+/** Study kinds a macro can make and solve. */
+export const SCRIPT_STUDIES = ["static", "modal", "buckling", "thermal"];
+/** A study support or load as a macro sees it. */
+export interface ItemHandle { name: string; type: string }
+/** A study of the part (FR-SC-190/191). */
+export interface StudyHandle {
+  readonly name: string;
+  readonly kind: "static" | "modal" | "buckling" | "thermal" | "flow";
+  fixed(faces: FaceIn | FaceIn[]): ItemHandle;
+  sliding(faces: FaceIn | FaceIn[]): ItemHandle;
+  force(faces: FaceIn | FaceIn[], value: number | string | [number, number, number]): ItemHandle;
+  pressure(faces: FaceIn | FaceIn[], value: number | string): ItemHandle;
+  gravity(dir?: [number, number, number], g?: number): ItemHandle;
+  temperature(faces: FaceIn | FaceIn[], t: number): ItemHandle;
+  convection(faces: FaceIn | FaceIn[] | "all", h: number, ambient?: number): ItemHandle;
+  radiation(faces: FaceIn | FaceIn[] | "all", emissivity?: number): ItemHandle;
+  heat(faces: FaceIn | FaceIn[] | "body", watts: number | string): ItemHandle;
+  set(o: { passes?: number; modes?: number; ambient?: number; accuracy?: number }): void;
+  items(): ItemHandle[];
+  remove(name: string | ItemHandle): void;
 }
 /** What `part.export` and `asm.export` give: the file name and its size in bytes. */
 export interface Exported { name: string; size: number }
 /** What `mc.ask.file` gives: the file name and its text. */
 export interface TextFile { name: string; text: string }
 
+import type { VaultFileInfo, VaultIntro, VaultOp, VaultSearch, VaultTree, VaultVersion } from "./vaultApi";
+export type { VaultFileInfo, VaultIntro } from "./vaultApi";
+/** Check out and check in of the open vault document, done by the page after the run (FR-SC-183/184). */
+export interface VaultActs { checkOut?: boolean; checkIn?: { comment: string; keep: boolean } }
 import { drawingHandle, DEFAULT_LABELS, type DrawOp, type DrawingInfo, type DrawState } from "./drawingApi";
 export type { DrawOp, DrawingInfo } from "./drawingApi";
 
@@ -210,6 +243,8 @@ export interface McOptions {
   event?: import("./events").EventInfo;
   /** The page's view labels and the open drawing (FR-SC-150). */
   drawing?: DrawingInfo;
+  /** The open vault (SC12c), absent when none is open. */
+  vault?: VaultIntro;
 }
 
 /** Text of a property value: strings and numbers only. */
@@ -804,6 +839,86 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         return { name: n };
       });
     };
+    /** A study's handle (FR-SC-190/191): set-up by plain calls; values in N, MPa, W, °C, W/(m²·K), or a text with a unit ("2 kN", "3 bar"). */
+    const studyHandle = (id: string): StudyHandle => {
+      const S = (): Study => {
+        const st = (D().studies ?? []).find(s => s.id === id);
+        if (!st) throw new ScriptError("The study was removed");
+        return st;
+      };
+      const loadNum = (x: unknown, type: LoadType, what: string): Num => {
+        if (typeof x === "number") { if (!isFinite(x)) throw new ScriptError(`${what}: give a number`); return { v: x * storeFactor(type) }; }
+        if (typeof x !== "string" || !x.trim()) throw new ScriptError(`${what}: give a number or a text such as "2 kN"`);
+        try { return typedValue(x, type, vals()); } catch (e) { throw new ScriptError(`${what}: ${(e as Error).message}`); }
+      };
+      const plain = (x: unknown, what: string, lo = -Infinity, hi = Infinity): number => {
+        if (typeof x !== "number" || !isFinite(x) || x < lo || x > hi) throw new ScriptError(`${what}: give a number${lo > -Infinity ? ` from ${lo}` : ""}${hi < Infinity ? ` to ${hi}` : ""}`);
+        return x;
+      };
+      const kinds = (what: string, ok: string[]) => { if (!ok.includes(S().kind)) throw new ScriptError(`${what} is not for a ${S().kind} study`); };
+      const sup = (type: SupportType, faces: StudySupport["faces"], more: Partial<StudySupport> = {}): ItemHandle => {
+        const st = S(), it: StudySupport = { id: nextId(st, "s"), name: itemName(st, type), type, faces, ...more };
+        st.supports.push(it);
+        return { name: it.name!, type };
+      };
+      const load = (type: LoadType, faces: StudyLoad["faces"], more: Partial<StudyLoad> = {}): ItemHandle => {
+        const st = S(), it: StudyLoad = { id: nextId(st, "l"), name: itemName(st, type), type, faces, ...more };
+        st.loads.push(it);
+        return { name: it.name!, type };
+      };
+      const STRUCT = ["static", "buckling"], HOLDS = ["static", "modal", "buckling"], HEAT = ["thermal"];
+      const vec = (x: unknown, what: string): [number, number, number] => {
+        if (!Array.isArray(x) || x.length !== 3 || !x.every(c => typeof c === "number" && isFinite(c))) throw new ScriptError(`${what}: give [x, y, z]`);
+        return [x[0], x[1], x[2]];
+      };
+      const allOr = (faces: FaceIn | FaceIn[] | "all") => faces === "all" ? { faces: [] as FaceRef[], all: true } : { faces: facesOf(faces) };
+      return {
+        get name() { return S().name; },
+        get kind() { return S().kind as StudyHandle["kind"]; },
+        fixed(faces: FaceIn | FaceIn[]) { kinds("A fixed support", HOLDS); return sup("fixed", facesOf(faces)); },
+        sliding(faces: FaceIn | FaceIn[]) { kinds("A sliding support", HOLDS); return sup("sliding", facesOf(faces)); },
+        force(faces: FaceIn | FaceIn[], value: number | string | [number, number, number]) {
+          kinds("A force", STRUCT);
+          if (Array.isArray(value)) { const c = vec(value, "force"); return load("force", facesOf(faces), { comp: [{ v: c[0] }, { v: c[1] }, { v: c[2] }] }); }
+          return load("force", facesOf(faces), { normal: true, value: loadNum(value, "force", "force") });
+        },
+        pressure(faces: FaceIn | FaceIn[], value: number | string) { kinds("A pressure", STRUCT); return load("pressure", facesOf(faces), { value: loadNum(value, "pressure", "pressure") }); },
+        gravity(dir: [number, number, number] = [0, 0, -1], g: number = GRAVITY / 1000) {
+          kinds("Gravity", STRUCT);
+          const d = vec(dir, "gravity"), l = Math.hypot(...d);
+          if (!l) throw new ScriptError("gravity: the direction must not be 0, 0, 0");
+          const a = plain(g, "gravity: g, m/s²") * 1000 / l;
+          return load("gravity", [], { comp: [{ v: d[0] * a }, { v: d[1] * a }, { v: d[2] * a }] });
+        },
+        temperature(faces: FaceIn | FaceIn[], t: number) { kinds("A fixed temperature", HEAT); return sup("temp", facesOf(faces), { temp: plain(t, "temperature, °C", -273.15) }); },
+        convection(faces: FaceIn | FaceIn[] | "all", h: number, ambient?: number) {
+          kinds("Convection", HEAT);
+          return sup("conv", allOr(faces).faces, { ...(faces === "all" ? { all: true } : {}), h: plain(h, "convection: h, W/(m²·K)", 0), ...(ambient != null ? { ambient: plain(ambient, "convection: ambient, °C", -273.15) } : {}) });
+        },
+        radiation(faces: FaceIn | FaceIn[] | "all", emissivity = 0.9) {
+          kinds("Radiation", HEAT);
+          return sup("rad", allOr(faces).faces, { ...(faces === "all" ? { all: true } : {}), emis: plain(emissivity, "radiation: emissivity", 0, 1) });
+        },
+        heat(faces: FaceIn | FaceIn[] | "body", watts: number | string) {
+          kinds("Heat power", HEAT);
+          return faces === "body" ? load("heat", [], { body: true, value: loadNum(watts, "heat", "heat") }) : load("heat", facesOf(faces), { value: loadNum(watts, "heat", "heat") });
+        },
+        set(o: { passes?: number; modes?: number; ambient?: number; accuracy?: number }) {
+          const v = optsOf<{ passes: number; modes: number; ambient: number; accuracy: number }>(o, ["passes", "modes", "ambient", "accuracy"], "study.set()");
+          const st = S();
+          if (v.passes != null) st.settings.passes = Math.round(plain(v.passes, "passes", 1, 6));
+          if (v.accuracy != null) st.settings.energyTol = plain(v.accuracy, "accuracy, %", 0, 20);
+          if (v.modes != null) { kinds("modes", ["modal", "buckling"]); st.settings.modes = Math.round(plain(v.modes, "modes", 1, st.kind === "buckling" ? MAX_BUCKLES : MAX_MODES)); }
+          if (v.ambient != null) { kinds("ambient", HEAT); st.settings.ambient = plain(v.ambient, "ambient, °C", -100, 500); }
+        },
+        items() { const st = S(); return [...st.supports, ...st.loads].map(i => ({ name: i.name ?? i.id, type: i.type })); },
+        remove(name: string | ItemHandle) {
+          const st = S(), n = typeof name === "string" ? name : name?.name;
+          const s = st.supports.findIndex(i => i.name === n), l = st.loads.findIndex(i => i.name === n);
+          if (s >= 0) st.supports.splice(s, 1); else if (l >= 0) st.loads.splice(l, 1); else throw new ScriptError(`No item named ${n} in ${st.name}`);
+        },
+      };
+    };
     /** Features to copy (mirror, patterns): handles or names, none twice. */
     const seedsOf = (fs: FeatIn | FeatIn[], empty = false): string[] => {
       const list = Array.isArray(fs) ? fs : [fs];
@@ -1226,6 +1341,41 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         const info = await host.build(copy(d));
         box.lastBuild = { key, info };
         return copy(info);
+      },
+
+      // ---------- analysis (FR-SC-190..194) ----------
+      /** The part's studies: name, kind and how many supports and loads each has. */
+      studies(): StudyBrief[] { return studyBriefs(D()); },
+      /** A study by name (null = none). */
+      study(name: string): StudyHandle | null {
+        const st = (D().studies ?? []).find(s => s.name === name || s.id === name);
+        return st ? studyHandle(st.id) : null;
+      },
+      /** A new study: "static" (default), "modal", "buckling" or "thermal". Named "Static n" and so on unless a name is given. */
+      newStudy(kind: "static" | "modal" | "buckling" | "thermal" = "static", name?: string): StudyHandle {
+        if (!SCRIPT_STUDIES.includes(kind)) throw new ScriptError(`newStudy: the kind is one of ${SCRIPT_STUDIES.join(", ")}`);
+        const d = D(), list = d.studies ?? (d.studies = []);
+        if (name != null && (typeof name !== "string" || !name.trim())) throw new ScriptError("newStudy: the name is a text");
+        if (name && list.some(s => s.name === name)) throw new ScriptError(`There is already a study named ${name}`);
+        const st = newSimStudy(list, kind);
+        if (name) st.name = name.trim();
+        list.push(st);
+        return studyHandle(st.id);
+      },
+      /** Removes a study. */
+      removeStudy(name: string | StudyHandle) {
+        const d = D(), n = typeof name === "string" ? name : name?.name;
+        const i = (d.studies ?? []).findIndex(s => s.name === n || s.id === n);
+        if (i < 0) throw new ScriptError(`No study named ${n}`);
+        d.studies!.splice(i, 1);
+      },
+      /** Solves a study of the part and gives its main results (N, mm, MPa, Hz, °C, W). Waits for the solve. */
+      async solve(study: string | StudyHandle): Promise<StudyResult> {
+        const d = D(), n = typeof study === "string" ? study : study?.name;
+        if (!(d.studies ?? []).some(s => s.name === n || s.id === n)) throw new ScriptError(`No study named ${n}`);
+        if (!host.solve) throw new ScriptError("This run cannot solve studies");
+        refreshExprs(d, unit());
+        return host.solve(copy(d), String(n));
       },
 
       // ---------- files (FR-SC-140, FR-SC-141) ----------
@@ -1758,9 +1908,66 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     },
   };
 
+  // ---------- the vault (SC12c) ----------
+  const acts: VaultActs = {};
+  const vaultAsk = async (r: VaultOp): Promise<unknown> => {
+    if (!host.vault) throw new ScriptError("The vault cannot be read here");
+    return host.vault(r);
+  };
+  const refText = (ref: unknown, what: string) => {
+    if (typeof ref === "object" && ref && typeof (ref as { id?: unknown }).id === "string") return (ref as { id: string }).id;
+    if (typeof ref !== "string" || !ref.trim()) throw new ScriptError(`vault.${what}(): name the file by its path, name or id`);
+    return ref;
+  };
+  const vi = o.vault;
+  const vault = vi ? Object.freeze({
+    name: vi.name,
+    user: vi.user,
+    /** The vault file of the document on screen, or null. */
+    current: vi.current ? Object.freeze({ ...vi.current, card: Object.freeze({ ...vi.current.card }) }) as VaultFileInfo : null,
+    /** Files the vault's search finds (FR-SC-181). */
+    async search(q: string | VaultSearch): Promise<VaultFileInfo[]> { return await vaultAsk({ op: "search", q: q as VaultSearch }) as VaultFileInfo[]; },
+    /** Every file in a folder and the folders below it; all files with no folder. */
+    async files(folder = ""): Promise<VaultFileInfo[]> {
+      if (typeof folder !== "string") throw new ScriptError("vault.files(): the folder is a text");
+      return await vaultAsk({ op: "files", folder }) as VaultFileInfo[];
+    },
+    /** One file by id, path or file name (FR-SC-182). */
+    async file(ref: string): Promise<VaultFileInfo> { return await vaultAsk({ op: "file", ref: refText(ref, "file") }) as VaultFileInfo; },
+    /** The file's versions, oldest first. */
+    async history(ref: string): Promise<VaultVersion[]> { return await vaultAsk({ op: "history", ref: refText(ref, "history") }) as VaultVersion[]; },
+    /** The files whose latest version uses this one, up to the top. */
+    async whereUsed(ref: string): Promise<VaultTree[]> { return await vaultAsk({ op: "whereUsed", ref: refText(ref, "whereUsed") }) as VaultTree[]; },
+    /** The files this one uses, at the versions it was checked in with. */
+    async contains(ref: string): Promise<VaultTree[]> { return await vaultAsk({ op: "contains", ref: refText(ref, "contains") }) as VaultTree[]; },
+    /** Checks the document on screen out when the run ends well (FR-SC-183). */
+    checkOut() {
+      const c = vi.current;
+      if (!c) throw new ScriptError("vault.checkOut(): the document on screen is not a vault file");
+      if (c.checkedOutBy && !c.mine) throw new ScriptError(`vault.checkOut(): ${c.path} is checked out by ${c.checkedOutBy}`);
+      if (c.mine) return false;
+      if (!vi.canCheckOut) throw new ScriptError(`vault.checkOut(): a file in the state ${c.state} cannot be checked out`);
+      if (!vi.latestShown) throw new ScriptError(`vault.checkOut(): the vault has a newer version of ${c.path} than the one on screen; get the latest first`);
+      acts.checkOut = true;
+      return true;
+    },
+    /** Checks the document on screen in after the run's changes (FR-SC-184). */
+    checkIn(comment = "", opts?: { keep?: boolean }) {
+      const c = vi.current;
+      if (!c) throw new ScriptError("vault.checkIn(): the document on screen is not a vault file");
+      if (typeof comment !== "string") throw new ScriptError("vault.checkIn(): the comment is a text");
+      const k = optsOf<{ keep: boolean }>(opts, ["keep"], "vault.checkIn()");
+      if (!c.mine && !acts.checkOut) throw new ScriptError(c.checkedOutBy ? `vault.checkIn(): ${c.path} is checked out by ${c.checkedOutBy}` : "vault.checkIn(): check the file out first (vault.checkOut())");
+      if (vi.commentRequired && !comment.trim()) throw new ScriptError("vault.checkIn(): this vault needs a comment for every check-in");
+      acts.checkIn = { comment: comment.trim(), keep: !!k.keep };
+    },
+  }) : null;
+
   const mc = {
     apiVersion: API_VERSION,
     ask,
+    /** The vault open in the app (SC12c), or null. */
+    vault,
     drawing,
     /** The drawing open on screen (FR-SC-150), or null: read its sheets and views, add views, dimensions, notes, balloons. */
     get activeDrawing() { return activeDrawing(); },
@@ -1798,6 +2005,8 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     mc,
     /** The drawing the run asked for (FR-SC-086), or null. */
     drawingRequest: () => drawingReq,
+    /** Check out / check in the run asked for (FR-SC-183/184). */
+    vaultActs: (): VaultActs | null => (acts.checkOut || acts.checkIn ? { ...acts } : null),
     /** The working copy, checked (FR-SC-045), or null when there is none. */
     finish(): { doc: PartDoc; isNew: boolean } | null {
       const d = main.doc;
@@ -1882,9 +2091,11 @@ export function asmSummary(before: AsmDoc | null, after: AsmDoc): { added: numbe
 
 /** A short line on what a run changed: "2 features added, 1 changed". */
 export function changeSummary(before: PartDoc | null, after: PartDoc): { added: number; changed: number; removed: number } {
-  const old = new Map((before?.features ?? []).map(f => [f.id, JSON.stringify(f)]));
+  // Features and studies (SC12d) both count: a macro that only adds a study still says it changed something.
+  const items = (d: PartDoc | null) => [...(d?.features ?? []), ...(d?.studies ?? []).map(s => ({ ...s, id: `study:${s.id}` }))];
+  const old = new Map(items(before).map(f => [f.id, JSON.stringify(f)]));
   let added = 0, changed = 0;
-  for (const f of after.features) {
+  for (const f of items(after)) {
     const o = old.get(f.id);
     if (o == null) added++;
     else if (o !== JSON.stringify(f)) changed++;

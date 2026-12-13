@@ -5,12 +5,108 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.956.0] - 2026-12-13
+## [1.967.0] - 2026-12-13
 
 ### Added
 
 - Assistant: while you review a result, each size it made as a variable gets a violet arrow on the model with a label (W 60 mm). Drag an arrow and the part follows at once, with no new request to the model. Arrow keys on a label change the size by a step, Enter types a value. A length that would not build goes back to the last good value and the status line says why.
 - Hovering a row in the Parameters card lights its arrow on the model, and the other way round. Keep turns the whole review, drags included, into one Undo step.
+
+## [1.966.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Check my assembly: reads the open assembly and says whether it is fully defined, under defined (with how many ways it can still move) or over defined. No provider or key is needed.
+- It lists what to look at, most serious first: nothing fixed, mates that fail or point at faces that are gone, the same mate twice, a mate between two fixed parts, a part placed exactly on another, and parts with no mates or that can still move. Each row has a button that puts it right (Fix it, Edit mate, Suppress, Delete mate, Delete copy, Mate) and Show, which picks the parts in the view.
+- Check for clashes lists every pair of parts that overlap, largest first, with the overlap volume; Show marks where they meet. A deleted part comes back with Undo in the message.
+
+## [1.965.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Tidy up my model: finds features still called by their default names (Extrude1, Fillet2, Sketch3) and suggests names from what they do, such as "Boss 10 mm" or "Cut 5 deep". Rename takes one suggestion, or type your own name. No provider or key is needed.
+- It lists plain sizes that could be variables, and sizes typed the same way in several features: Make variable names one, Link as uses one variable everywhere, so the next change is made in one place.
+- It also lists sketches that are not fully defined, empty sketches and empty folders, each with Show, Fully define or Delete.
+- Clean up all applies every safe fix at once as one Undo step "Clean up the model". Name with Assistant writes a request for better names into the Assistant's box for you to send.
+
+## [1.964.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Check my study: reads the study open on the Simulation tab and lists what it still lacks before a solve: a material (or one without stiffness, conductivity, yield strength or density where the study needs them), a support or a load, items with nothing picked, a thermal study with no heat source or no way out for the heat. No provider or key is needed.
+- Each problem has a button that puts it right: Pick a material, Add a fixed support, Add a force, Add surroundings, Pick faces (opens that item) or Solve.
+- Warnings for set-ups that often give wrong answers: only sliding or partial supports, loads on edges or points (the stress there grows without end), a pressure above the yield strength (pressures are in MPa) and a film coefficient outside the usual range.
+- After the solve it says what the results mean: Holds with the safety factor, Thin margin under 1.5 or Fails; the lowest natural frequency and rigid-body modes; the buckling load factor; the hottest and coolest temperatures. It also notes a highest stress at a sharp corner, a large move for a linear study, a high error estimate, and results that are out of date.
+- Set up from words: describe the study ("fixed at the left end, 200 N down on the top face") and the Assistant writes a new study for you to review. Keep adds it as one Undo step; it is never solved for you.
+
+## [1.963.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Explain my model: when features fail to rebuild, it names the first one that fails, says in plain words why (a size it cannot use, a lost reference, nothing left to cut and so on) and what to try, and lists the features that fail only because of it. No provider or key is needed.
+- Show selects that feature, Edit opens it, and Fix with Assistant writes the request into the Assistant's box for you to send. Warnings are listed too.
+- Feature by feature: one line per feature with its main sizes, each marked as building, failing, suppressed or below the rollback bar.
+- Explain in words: with a provider set up, the Assistant describes the part and the failure in a few sentences, in the language of the app. It sends only that outline, never the file, and changes nothing; the answer says when the part changed since.
+- The What's wrong list under the features has an Explain with Assistant button.
+
+## [1.962.0] - 2026-12-13
+
+### Changed
+
+- Flow studies: the pressure solver's coarsest grid is now solved exactly instead of by 60 relaxation sweeps. Results are the same to the solver's tolerance; the pressure part of each iteration is 15 to 25 % faster on pipes of 140,000 to 550,000 cells and it makes about ten times fewer parallel steps. In the web app and in the desktop app (whose own solver gives the same numbers bit for bit).
+- Checked against the other smoothers asked about: Chebyshev and damped Jacobi need fewer iterations (Chebyshev 3 steps: 30 % fewer on a turbulent pipe) but no less time on the CPU, so colour-wise Gauss-Seidel stays. Chebyshev is kept for the coming graphics card path, where it needs far fewer steps.
+
+## [1.961.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Board in enclosure: with an assembly open, check a board and its parts against the enclosure, with no provider or key. The board and the enclosure are guessed and can be changed.
+- It lists parts that go through a wall and parts closer to a wall than the smallest clearance you set, and shows the board thickness, the nearest part, the board edge to the wall, the tallest part with the room above it and the gap under the board. Locate shows each one on the model.
+- Mounting holes are listed with the screw that fits and what is under each: a standoff that touches the board, one that stops short, or the standoff height it needs. Add standoffs with Assistant opens the enclosure part and writes the request with the positions, for you to send.
+
+## [1.960.0] - 2026-12-13
+
+### Added
+
+- Title block fields come from the model: title, part number, description, revision, author and material are read from the part's or assembly's properties until a value is typed in the sheet panel; clearing the field brings the model's value back.
+- Custom properties and configuration-specific properties in Part properties; a configuration's own value wins over the part's. Assemblies get Properties… on their root row.
+- Properties from view (sheet panel) picks which view's part and configuration the sheet reads; the first model view is the default.
+- A cell of your own title block can show any model property (Field: Model property), and a note can link one with $PRPSHEET:"Name"; the note's property list has a Model group with the model's names.
+- docs/model-properties.md lists the property and variable names a drawing can read.
+
+## [1.959.0] - 2026-12-13
+
+### Added
+
+- Matching holes in assemblies: once a part sits in a hole (its axis mate and a mate that fixes its depth, or a Toolbox fastener dropped on the hole), the app offers the same part in the other holes of that hole feature, its pattern or mirror, or the same flat face, of the same size and direction. Holes that already hold a part are skipped.
+- A washer or nut on the same hole or on the screw is copied with it. A small bar names what will be added and how many holes; green previews show where. Click a preview to leave that hole out, then Add (one Undo step), No (or Esc) or Stop offering. No is remembered for that part and hole until the assembly is closed; Settings ▸ Assemblies ▸ Offer matching holes turns the offer back on.
+
+## [1.958.0] - 2026-12-13
+
+### Added
+
+- Macros can set up studies of a part and solve them: `part.newStudy("static" | "modal" | "buckling" | "thermal")`, then supports, loads and settings on the study (`fixed`, `sliding`, `force`, `pressure`, `gravity`, `temperature`, `convection`, `radiation`, `heat`, `set`). Values take units as typed on the Simulation tab ("2 kN", "2 bar", "5 W"). The study stays in the part, so the Simulation tab shows it after the run and Undo takes it back.
+- `await part.solve(study)` runs the study the same way the Simulation tab does and gives its main results: highest stress, displacement, safety factor and reaction force; natural frequencies and mass; buckling factors; highest and lowest temperature and the heat put in. A study the macro cannot solve (no material, a flow study, a load from another study) stops the run with a plain message.
+- The macro output now counts added and changed studies as well as features.
+
+## [1.957.0] - 2026-12-13
+
+### Changed
+
+- An assembly shows one tree, the Assembly tab, and a part shows one tree, the Features tab. The Model tree tab (meant for opened STEP files, where it still shows) no longer repeats the same components beside them.
+- The right panel's Explode page is gone while an assembly is open: the assembly's own Explode command and Exploded views do that, and the page's drag moved parts without the assembly knowing. Parts and opened files keep it.
+- The Assembly tree has a filter box: type a name to see only the matching components, mates, patterns and views, with the folder they sit under. A filter that matches nothing says so in the tree.
+
+### Fixed
+
+- Arrow keys on the left panel tabs no longer land on a tab that is hidden.
+
+## [1.956.0] - 2026-12-13
+
+### Added
+
+- Macros can read the open vault through `mc.vault`: search files by text or by card field, list a folder, and read a file's history, where it is used and what it contains. A file is named by its path, its name or its id; a name two folders share is refused with both paths.
+- A macro can check the document on screen out of the vault and check it back in with a comment (`mc.vault.checkOut()`, `mc.vault.checkIn("…")`). The check-in happens after the run, with the macro's changes, and the output says which version it made. A file checked out by someone else, an older version on screen or a missing comment stop the run before anything changes.
 
 ## [1.955.0] - 2026-12-13
 
@@ -6784,7 +6880,18 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.956.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.967.0...HEAD
+[1.967.0]: https://github.com/kothf/step-viewer/compare/v1.966.0...v1.967.0
+[1.966.0]: https://github.com/kothf/step-viewer/compare/v1.965.0...v1.966.0
+[1.965.0]: https://github.com/kothf/step-viewer/compare/v1.964.0...v1.965.0
+[1.964.0]: https://github.com/kothf/step-viewer/compare/v1.963.0...v1.964.0
+[1.963.0]: https://github.com/kothf/step-viewer/compare/v1.962.0...v1.963.0
+[1.962.0]: https://github.com/kothf/step-viewer/compare/v1.961.0...v1.962.0
+[1.961.0]: https://github.com/kothf/step-viewer/compare/v1.960.0...v1.961.0
+[1.960.0]: https://github.com/kothf/step-viewer/compare/v1.959.0...v1.960.0
+[1.959.0]: https://github.com/kothf/step-viewer/compare/v1.958.0...v1.959.0
+[1.958.0]: https://github.com/kothf/step-viewer/compare/v1.957.0...v1.958.0
+[1.957.0]: https://github.com/kothf/step-viewer/compare/v1.956.0...v1.957.0
 [1.956.0]: https://github.com/kothf/step-viewer/compare/v1.955.0...v1.956.0
 [1.955.0]: https://github.com/kothf/step-viewer/compare/v1.954.0...v1.955.0
 [1.954.0]: https://github.com/kothf/step-viewer/compare/v1.953.0...v1.954.0

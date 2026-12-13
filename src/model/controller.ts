@@ -133,6 +133,8 @@ export interface ModelHost {
   runMacro?(id: string): void;
   /** Opens the assistant's quick prompt at a screen point with these picks (docs/FRS-ai.md FR-AI-011). */
   assist?(x: number, y: number, prefill: string, pick: Pick): void;
+  /** Opens the Assistant's Explain my model section (AI7). */
+  explain?(): void;
   viewer: Viewer;
   /** Opens an assembly file just written into a folder (Save bodies). */
   openAsmIn?(name: string, bytes: Uint8Array, folder: FileSystemDirectoryHandle, docId: string): Promise<void>;
@@ -918,6 +920,30 @@ export class ModelController {
     if (!this.store || this.mode.kind !== "none" || !this.last || !data || !data.faces.length) return null;
     const st = this.last.sheet;
     return { data, names: this.last.faceNames, sheet: st ? { T: st.T, bends: st.bends.map(b => ({ id: b.id, r: b.r })) } : null, token: this.last };
+  }
+
+  /** What Explain my model reads (docs/FRS-ai.md AI7): the document, the last rebuild's statuses and their shown
+   *  texts; `token` changes with every rebuild. Null while no part is shown or a command is open. */
+  explainFacts(): { doc: PartDoc; statuses: FeatureStatus[]; texts: Record<string, string>; token: object } | null {
+    if (!this.store || this.mode.kind !== "none" || !this.last) return null;
+    const texts: Record<string, string> = {};
+    for (const s of this.last.statuses) if (!s.ok || s.code === "warning") texts[s.id] = statusText(s);
+    return { doc: this.store.doc, statuses: this.last.statuses, texts, token: this.last };
+  }
+
+  /** One undo step from Tidy up my model (docs/FRS-ai.md AI9); only while no command is open. */
+  tidyChange(label: string, fn: (d: PartDoc) => boolean): boolean {
+    if (!this.store || this.mode.kind !== "none") return false;
+    let ok = false;
+    const changed = this.store.change(label, d => { ok = fn(d); });
+    return ok && changed;
+  }
+
+  /** Selects a feature in the tree and scrolls to it (as a click in the What's wrong list). */
+  selectFeature(id: string) {
+    if (!this.store?.feature(id)) return;
+    this.selected = id; this.renderTree(); this.drawDecor();
+    $("#mc-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
   }
 
   /** Lights up faces as the selection and turns the view to them (Locate on a manufacturability finding). */
@@ -8315,11 +8341,13 @@ export class ModelController {
     const head = [nBad ? t("{n} feature with errors|{n} features with errors", { n: nBad }) : "", nWarn ? t("{n} warning|{n} warnings", { n: nWarn }) : ""].filter(Boolean).join(", ");
     el.className = `pm-err pad mc-wrong${nBad ? "" : " warn"}`;
     el.innerHTML = `<button type="button" class="mc-wrong-h" aria-expanded="${this.wrongOpen}">${esc(head)} · ${esc(t("What's wrong"))} ${this.wrongOpen ? "▴" : "▾"}</button>`
-      + (this.wrongOpen ? `<ul class="mc-wrong-l">${items.map(({ s, f }) => `<li><button type="button" data-wid="${esc(f!.id)}" class="${s.ok ? "warn" : "bad"}" title="${esc(t("Click to select, double-click to edit"))}"><b>${esc(featureLabel(f!.name))}</b>: ${esc(statusText(s))}</button></li>`).join("")}</ul>` : "");
+      + (this.wrongOpen ? `<ul class="mc-wrong-l">${items.map(({ s, f }) => `<li><button type="button" data-wid="${esc(f!.id)}" class="${s.ok ? "warn" : "bad"}" title="${esc(t("Click to select, double-click to edit"))}"><b>${esc(featureLabel(f!.name))}</b>: ${esc(statusText(s))}</button></li>`).join("")}</ul>`
+        + (this.host.explain ? `<button type="button" class="btn small mc-wrong-x" data-a="wexplain">${esc(t("Explain with Assistant"))}</button>` : "") : "");
     el.querySelector(".mc-wrong-h")!.addEventListener("click", () => { this.wrongOpen = !this.wrongOpen; this.renderWhatsWrong(this.last?.statuses ?? []); });
+    el.querySelector("[data-a=wexplain]")?.addEventListener("click", () => this.host.explain?.());
     el.querySelectorAll<HTMLElement>("[data-wid]").forEach(b => {
       const id = b.dataset.wid!;
-      b.addEventListener("click", () => { this.selected = id; this.renderTree(); this.drawDecor(); $("#mc-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" }); });
+      b.addEventListener("click", () => this.selectFeature(id));
       b.addEventListener("dblclick", () => { if (this.mode.kind === "none") this.editFeature(id); });
     });
   }
@@ -10492,6 +10520,86 @@ export class ModelController {
     return r;
   }
 
+  /** The configuration whose own properties the Part properties panel shows (view only). */
+  private propsConfig = "";
+
+  /** Custom properties and the configuration-specific ones (docs/model-properties.md): name/value rows drawings read by name. */
+  private propTables(d: PartDoc): string {
+    const table = (scope: string, rec: Record<string, string> | undefined, label: string) => {
+      const rows = Object.entries(rec ?? {});
+      return `<table class="pm-props" data-scope="${scope}" aria-label="${esc(label)}"><thead><tr><th scope="col">${esc(t("Name"))}</th><th scope="col">${esc(t("Value"))}</th><th><span class="sr-only">${esc(t("Remove"))}</span></th></tr></thead><tbody>`
+        + (rows.length ? rows.map(([n, v], i) => `<tr><td><input type="text" data-cp="name" data-i="${i}" value="${esc(n)}" aria-label="${esc(t("Property name"))}" spellcheck="false" translate="no" /></td><td><input type="text" data-cp="value" data-i="${i}" value="${esc(v)}" aria-label="${esc(t("Value of {name}", { name: n }))}" spellcheck="false" translate="no" /></td><td><button type="button" class="pm-x" data-cpx="${i}" aria-label="${esc(t("Remove property {name}", { name: n }))}">×</button></td></tr>`).join("")
+          : `<tr class="pm-none"><td colspan="3" class="muted">${esc(t("None yet"))}</td></tr>`)
+        + `</tbody></table><p class="pm-bad" data-v="cpbad" id="pm-cpbad-${scope}" hidden></p><button type="button" class="btn small" data-a="cpadd" data-scope="${scope}">${esc(t("Add property"))}</button>`;
+    };
+    const cfgs = d.configs ?? [];
+    if (!cfgs.some(c => c.name === this.propsConfig)) this.propsConfig = d.config ?? cfgs[0]?.name ?? "";
+    const cfg = cfgs.find(c => c.name === this.propsConfig);
+    return `<fieldset class="pm-group pm-cprops"><legend>${esc(t("Custom properties"))}</legend>`
+      + `<p class="pm-help muted">${esc(t("Drawings show these in title blocks and notes by name, e.g. Finish."))} <a href="#" data-help-topic="drawing-sheet">${esc(t("How it works"))}</a></p>`
+      + table("custom", d.props.custom, t("Custom properties")) + `</fieldset>`
+      + (cfg ? `<fieldset class="pm-group pm-cfgprops"><legend>${esc(t("Configuration-specific properties"))}</legend>`
+        + `<label class="pm-field"><span>${esc(t("Configuration"))}</span><select data-a="cpcfg" translate="no">${cfgs.map(c => `<option value="${esc(c.name)}"${c === cfg ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>`
+        + `<p class="pm-help muted">${esc(t("A drawing view of this configuration shows these instead of the custom properties of the same name."))}</p>`
+        + table("config", cfg.props, t("Properties of {name}", { name: cfg.name })) + `</fieldset>` : "");
+  }
+
+  private bindPropTables(pm: HTMLElement, d: PartDoc) {
+    const recOf = (scope: string): Record<string, string> | undefined => scope === "config" ? d.configs?.find(c => c.name === this.propsConfig)?.props : d.props.custom;
+    const setRec = (scope: string, rec: Record<string, string>) => {
+      const empty = !Object.keys(rec).length;
+      if (scope === "config") { const c = d.configs?.find(c => c.name === this.propsConfig); if (!c) return; if (empty) delete c.props; else c.props = rec; }
+      else if (empty) delete d.props.custom; else d.props.custom = rec;
+    };
+    const redraw = (focus?: string) => {
+      this.renderPanel();
+      if (focus) document.getElementById("mc-pm")?.querySelector<HTMLInputElement>(focus)?.focus();
+    };
+    pm.querySelectorAll<HTMLTableElement>("table.pm-props").forEach(tb => {
+      const scope = tb.dataset.scope!, bad = pm.querySelector<HTMLElement>(`#pm-cpbad-${scope}`)!;
+      tb.addEventListener("change", e => {
+        const el = e.target as HTMLInputElement;
+        if (!el.dataset.cp) return;
+        const names = [...tb.querySelectorAll<HTMLInputElement>("[data-cp=name]")], vals = [...tb.querySelectorAll<HTMLInputElement>("[data-cp=value]")];
+        const seen = new Set<string>(), rec: Record<string, string> = {};
+        let msg = "", at: HTMLInputElement | null = null;
+        names.forEach((n, i) => {
+          const name = n.value.trim(), k = name.toLowerCase().replace(/[^a-z0-9а-яё]/g, "");
+          n.removeAttribute("aria-invalid"); n.removeAttribute("aria-describedby");
+          if (!k) { msg ||= t("Give the property a name."); at ??= n; return; }
+          if (seen.has(k)) { msg ||= t("Another property already has this name."); at ??= n; return; }
+          seen.add(k);
+          rec[name] = vals[i].value.trim();
+        });
+        if (at) { (at as HTMLInputElement).setAttribute("aria-invalid", "true"); (at as HTMLInputElement).setAttribute("aria-describedby", bad.id); }
+        bad.textContent = msg; bad.hidden = !msg;
+        if (msg) return;
+        setRec(scope, rec);
+      });
+      tb.addEventListener("click", e => {
+        const b = (e.target as HTMLElement).closest<HTMLElement>("[data-cpx]");
+        if (!b) return;
+        const rec = { ...recOf(scope) }, name = Object.keys(rec)[Number(b.dataset.cpx)];
+        if (name == null) return;
+        delete rec[name];
+        setRec(scope, rec);
+        redraw(`table[data-scope=${scope}] [data-cpx="${Math.max(0, Number(b.dataset.cpx) - 1)}"]`) ;
+        if (!Object.keys(rec).length) document.getElementById("mc-pm")?.querySelector<HTMLElement>(`[data-a=cpadd][data-scope=${scope}]`)?.focus();
+      });
+    });
+    pm.querySelectorAll<HTMLButtonElement>("[data-a=cpadd]").forEach(b => b.addEventListener("click", () => {
+      const scope = b.dataset.scope!, rec = { ...recOf(scope) };
+      let n = Object.keys(rec).length + 1;
+      while (Object.keys(rec).some(k => k.toLowerCase() === `property${n}`)) n++;
+      rec[`Property${n}`] = "";
+      setRec(scope, rec);
+      const i = Object.keys(rec).length - 1;
+      redraw(`table[data-scope=${scope}] [data-cp=name][data-i="${i}"]`);
+      document.getElementById("mc-pm")?.querySelector<HTMLInputElement>(`table[data-scope=${scope}] [data-cp=name][data-i="${i}"]`)?.select();
+    }));
+    pm.querySelector<HTMLSelectElement>("[data-a=cpcfg]")?.addEventListener("change", e => { this.propsConfig = (e.target as HTMLSelectElement).value; redraw("[data-a=cpcfg]"); });
+  }
+
   /** Part properties, material and colour (FR-DOC-007, FR-MAT-001/003). */
   private renderPropsPanel(pm: HTMLElement, d: PartDoc) {
     const text = (k: string, label: string, v: string | undefined) => `<label class="pm-field"><span>${esc(label)}</span><input type="text" data-p="${k}" value="${esc(v ?? "")}" spellcheck="false" translate="no" /></label>`;
@@ -10500,6 +10608,7 @@ export class ModelController {
     pm.innerHTML = okHead(t("Part properties"))
       + text("name", t("Name"), d.name) + text("title", t("Title"), d.props.title) + text("partNumber", t("Part number"), d.props.partNumber)
       + text("description", t("Description"), d.props.description) + text("revision", t("Revision"), d.props.revision) + text("author", t("Author"), d.props.author)
+      + this.propTables(d)
       + `<div class="pm-field"><span>${esc(t("Material"))}</span><button type="button" class="btn small pm-mat" data-a="matpick" title="${esc(t("Choose a material from the library"))}"><span translate="no">${esc(d.material ? t(d.material.name) : t("Not specified"))}</span> …</button></div>`
       + (d.material ? `<label class="pm-field"><span>${esc(t("Density"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-p="density" value="${d.material.density}" /><span class="muted">g/cm³</span></span></label>` : "")
       + `<label class="pm-field"><span>${esc(t("Colour"))}</span><input type="color" data-p="color" value="${hex}" /></label>`
@@ -10540,6 +10649,7 @@ export class ModelController {
         if (v.trim()) p[k] = v.trim(); else delete p[k];
       }
     }));
+    this.bindPropTables(pm, d);
     pm.querySelector("[data-a=matpick]")!.addEventListener("click", () => void pickMaterial({ current: d.material, allowNone: true, colour: true }).then(r => {
       if (!r || this.mode.kind !== "props" || this.mode.draft !== d) return;
       if (r.material) d.material = toRef(r.material); else delete d.material;

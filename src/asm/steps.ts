@@ -35,5 +35,6 @@ export function stepName(before: AsmDoc, after: AsmDoc): StepName {
     if (diff("flexible")) return { key: other.flexible ? "Make {name} flexible" : "Make {name} rigid", params: { name } };
     return { key: "Change {name}", params: { name } };
   }
+  if (!same(before.props, after.props)) return { key: "Assembly properties" };
   return { key: "Change the assembly" };
 }

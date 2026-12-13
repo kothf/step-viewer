@@ -35,6 +35,7 @@ import { profileDrawing, toDxf, toSvg } from "./tools/profileExport";
 import { quadrants, virtualCorners, Snapper, SNAP_FILTERS, SEL_FILTER, type Snap } from "./tools/Snapper";
 import { Annotations } from "./tools/Annotations";
 import { VaultPanel, type VaultTie } from "./pdm/panel";
+import { englishError, vaultQuery } from "./script/vaultApi";
 import { VaultMenu } from "./pdm/menu";
 import { VaultExplorer } from "./pdm/explorer";
 import { useMemoryFolders } from "./pdm/folders";
@@ -218,6 +219,7 @@ const modeller = new ModelController({
   // Event macros (FR-SC-143): only when one is set, so a part without them never loads the macro code.
   macroEvent: async info => { if (eventRun.busy || !hasEventMacros()) return; await (await import("./script/ui")).runEvent(macroHost, info); },
   assist: (x, y, prefill, pick) => void askAssistant(x, y, prefill, pick),
+  explain: () => void showAssistant(false).then(() => aiPanel?.showExplain()),
   // Custom features (scripting SC11): their plugin script runs again in the macro sandbox.
   customRun: async (doc, f) => (await import("./script/customRun")).runCustom(doc, f, { version: __APP_VERSION__, kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href) }),
   customParams: async f => {
@@ -2839,7 +2841,7 @@ canvas.addEventListener("pointerup", e => {
   const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
   const btn = downAt.button;
   downAt = null;
-  if (moved > 4 || btn !== 0 || !viewer.parts.length || modeller.picking || asm.picking || (asm.active && sim.active) || thermal.probingNow()) return;
+  if (moved > 4 || btn !== 0 || !viewer.parts.length || modeller.picking || asm.picking || (asm.active && sim.active) || thermal.probingNow() || (asm.active && asm.fillAt(e.clientX, e.clientY) >= 0)) return;
   lastPointer.x = e.clientX; lastPointer.y = e.clientY;
   const r = canvas.getBoundingClientRect();
   if (state.tool === "sectionFace") { sectionOnFace(faceUnder(e.clientX - r.left, e.clientY - r.top)); return; }
@@ -2889,6 +2891,8 @@ function hover() {
   if (section.arrowHot) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
   // probing a result plot: the plot shows the value under the pointer; no snap marks over it
   if (sim.probingNow()) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
+  // over a matching-hole preview: a click there leaves the hole out, so no snap marks under it
+  if (asm.active && asm.fillAt(lastPointer.x, lastPointer.y) >= 0) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
   const r = canvas.getBoundingClientRect();
   if (state.tool === "sectionFace") {
     // Picking a face to cut on: light up the whole face under the cursor, no point snapping.
@@ -3051,6 +3055,28 @@ $("#m-csv").addEventListener("click", () => state.measurements.length ? measurem
 
 fitTabStrip($("#left-tabs"), onLangChange);
 const showLeftTab = bindTabs($("#left-tabs"), tab => { $$(".tab").forEach(t => t.classList.toggle("on", t.id === `tab-${tab}`)); if (tab === "vault") void vaultPanel.render(); });
+/**
+ * One tree per document, as in other CAD apps: a part's Features tab and an assembly's Assembly tab are its tree, so the
+ * mesh Model tree (made for opened STEP files) is not offered beside them; it listed the same bodies or components again.
+ * The viewer's Explode page goes too in an assembly: the assembly has its own Explode command and saved exploded views,
+ * and the page's drag gizmo moved parts without telling the assembly.
+ */
+function syncDocTabs() {
+  const app = $("#app"), isAsm = app.classList.contains("asm"), own = isAsm || app.classList.contains("model");
+  const tree = $("#t-tree");
+  if (tree.hidden !== own) {
+    tree.hidden = own;
+    if (own && tree.classList.contains("on")) showLeftTab(isAsm ? "asm" : "features");
+  }
+  const xp = $("#rt-explode");
+  if (xp.hidden !== isAsm) {
+    xp.hidden = isAsm;
+    if (isAsm && xp.classList.contains("on")) showPage("props");
+    fitRpTabs();
+  }
+}
+new MutationObserver(syncDocTabs).observe($("#app"), { attributes: true, attributeFilter: ["class"] });
+syncDocTabs();
 // Structural analysis (FRS-structural, SA1): the Simulation tab and the Study side tab of a part.
 const partSim = modeller.simAccess(), asmSim = asm.simAccess();
 // An assembly's study is drawn on its shown components joined into one model (made again when the view's parts are).
@@ -4422,6 +4448,17 @@ const macroHost: import("./script/ui").MacroHost = {
   asmDoc: () => (!drawing.open && asm.active ? asm.doc ?? null : null),
   applyAsm: (d, isNew) => asm.applyMacro(d, isNew),
   apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
+  vault: () => {
+    const intro = vaultPanel.macroIntro(), v = vaultPanel.vault;
+    if (!intro || !v) return null;
+    return {
+      intro,
+      query: async r => { try { return await vaultQuery(v, r); } catch (e) { throw new Error(englishError(e)); } },
+      readOnly: () => vaultPanel.macroReadOnly(),
+      checkOut: () => vaultPanel.macroCheckOut(),
+      checkIn: (c, k) => vaultPanel.macroCheckIn(c, k),
+    };
+  },
   drawingInfo: () => ({ labels: { view: t("Drawing View"), section: t("Section View"), detail: t("Detail View") }, open: drawing.macroInfo() }),
   makeDrawing: async req => {
     if (req.open) return drawing.macroOps(req.ops ?? [], req.exports);
@@ -4459,6 +4496,24 @@ const dropAiGhost = () => {
   aiGhost.traverse(o => { const m = o as THREE.Mesh; m.geometry?.dispose(); (m.material as THREE.Material | undefined)?.dispose?.(); });
   aiGhost.removeFromParent(); aiGhost = null; viewer.invalidate();
 };
+/** The board-in-enclosure check's marks: dots on the points, a line between two, the components picked, in view. */
+let encMark: THREE.Group | null = null;
+function encMarks(ids: string[], pts: [number, number, number][] | null) {
+  if (encMark) { encMark.removeFromParent(); encMark.traverse(o => { (o as THREE.Mesh).geometry?.dispose(); }); encMark = null; }
+  if (asm.active) asm.pickComponents(ids);
+  if (!pts?.length) { viewer.invalidate(); return; }
+  const g = new THREE.Group(), col = 0xd6336c;
+  g.userData.aiEnc = pts.length;
+  const pg = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pts.flat(), 3));
+  g.add(new THREE.Points(pg, new THREE.PointsMaterial({ color: col, size: 10, sizeAttenuation: false, depthTest: false })));
+  if (pts.length > 1) g.add(new THREE.Line(pg.clone(), new THREE.LineBasicMaterial({ color: col, depthTest: false })));
+  g.traverse(o => { o.renderOrder = 10; });
+  viewer.scene.add(g); encMark = g;
+  const box = new THREE.Box3().setFromPoints(pts.map(p => new THREE.Vector3(...p)));
+  box.expandByScalar(Math.max(box.getSize(new THREE.Vector3()).length(), viewer.modelSize / 5));
+  viewer.fit(true, box);
+  viewer.invalidate();
+}
 const aiHost: import("./ai/panel").AiHost = {
   doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
   blocked: () => (drawing.open ? "Close the drawing first: the assistant changes parts" : asm.active ? "The assistant works on parts: open a part or start a new one" : modeller.active ? modeller.macroBlocked() ?? "" : ""),
@@ -4524,6 +4579,10 @@ const aiHost: import("./ai/panel").AiHost = {
     return out.toDataURL("image/jpeg", 0.85);
   },
   dfm: () => (modeller.active && !drawing.open ? modeller.dfmFacts() : null),
+  explain: () => (modeller.active && !drawing.open ? modeller.explainFacts() : null),
+  tidy: (label, fn) => modeller.tidyChange(label, fn),
+  selectFeature: id => { if (modeller.active) modeller.selectFeature(id); },
+  editFeature: id => { if (modeller.active && !modeller.editing) modeller.editFeature(id); },
   locate: faces => { if (modeller.active) modeller.showFaces(faces); },
   handleView: () => (modeller.active && !drawing.open && !asm.active ? {
     viewer,
@@ -4531,6 +4590,42 @@ const aiHost: import("./ai/panel").AiHost = {
     problems: () => modeller.buildProblems(),
     building: () => modeller.building,
   } : null),
+  study: {
+    facts: () => ((modeller.active || asm.active) && !drawing.open ? sim.aiFacts() : null),
+    run(fix) {
+      if (!(modeller.active || asm.active) || drawing.open) return;
+      selectCmTab("simulation");
+      showLeftTab("sim");
+      sim.aiRun(fix);
+    },
+  },
+  asmCheck: {
+    facts: () => (asm.active && !drawing.open ? asm.assemblyCheckFacts() : null),
+    noAsm: () => (drawing.open ? "Close the drawing first" : "Open an assembly to check it"),
+    show(ids, at) {
+      if (!asm.active) return;
+      if (at) { encMarks(ids, [at]); return; }
+      encMarks([], null);
+      asm.focusComponents(ids);
+    },
+    run: (fix, id) => { if (asm.active) asm.checkFix(fix, id); },
+    undo: () => { if (asm.active) asm.undo(); },
+    clashes: () => (asm.active ? asm.clashCheck() : Promise.resolve(null)),
+  },
+  enclosure: {
+    facts: () => (asm.active && !drawing.open ? asm.enclosureFacts() : null),
+    noAsm: () => (drawing.open ? "Close the drawing first" : "Open an assembly with the board and the enclosure"),
+    locate: (ids, pts) => encMarks(ids, pts),
+    async editPart(comp) {
+      if (!asm.active) return false;
+      encMarks([], null);
+      asm.editPart(comp);
+      // the part opens in its own tab: wait for it (up to 20 s)
+      const until = performance.now() + 20_000;
+      while ((!modeller.active || modeller.building) && performance.now() < until) await new Promise(r => setTimeout(r, 100));
+      return modeller.active;
+    },
+  },
   async views() {
     // The result's own build first: up to 60 s.
     const until = performance.now() + 60_000;
@@ -4553,7 +4648,10 @@ const aiHost: import("./ai/panel").AiHost = {
   },
 };
 // The open document changed (tab, open, close): the Assistant shows that document's own conversation.
-partListeners.push(() => aiPanel?.syncDoc());
+partListeners.push(() => { if (encMark && !asm.active) encMarks([], null); aiPanel?.syncDoc(); });
+window.addEventListener("mc-asm-built", () => aiPanel?.syncDoc());
+// A study changed (set-up, solve, open): Check my study reads it again.
+window.addEventListener("mc-sim-changed", () => aiPanel?.syncDfm());
 /** The quick prompt by the pointer (FR-AI-UX-005): from Alt+Space or the right-click menu's assistant items. */
 async function askAssistant(x: number, y: number, prefill: string, pick?: Pick) {
   const q = await import("./ai/quick");
@@ -4829,5 +4927,5 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, aiHandles: () => aiPanel?.handleState() ?? null, tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, aiHandles: () => aiPanel?.handleState() ?? null, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, intent: aiPanel?.intentState() ?? null, study: aiPanel?.studyState() ?? null, asmCheck: aiPanel?.asmCheckState() ?? null, encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
   tunnelBench: async (o?: unknown) => (await import("./flow/bench")).tunnelBench(o as never), tubeBench: async (o?: unknown) => (await import("./flow/bench")).tubeBench(o as never), simBench: async (o?: unknown) => (await import("./sim/bench")).simBench(o as never) } });

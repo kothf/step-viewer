@@ -54,9 +54,9 @@
 .ai-slash li[aria-selected="true"] button, .ai-slash button:hover { background: var(--accent-soft); }
 .ai-slash kbd { font-family: var(--mono); margin-right: 4px; }
 /* Check manufacturability (AI3) */
-.ai-dfm { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
-.ai-dfm > summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
-.ai-dfm > summary .ai-dfmn { font-weight: normal; margin-left: 6px; }
+.ai-dfm, .ai-enc, .ai-asmchk, .ai-explain, .ai-study, .ai-intent { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
+.ai-dfm > summary, .ai-enc > summary, .ai-asmchk > summary, .ai-explain > summary, .ai-study > summary, .ai-intent > summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
+.ai-dfm > summary .ai-dfmn, .ai-enc > summary .ai-dfmn { font-weight: normal; margin-left: 6px; }
 .ai-dfmbody { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
 .ai-dfmhelp { margin: 0; font-size: var(--fs-caption); }
 .ai-dfmlim { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; }
@@ -121,6 +121,71 @@
 .ai-fdviews { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .ai-fdviews figure { margin: 0; text-align: center; font-size: var(--fs-caption); }
 .ai-fdviews img { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 3px; }
+
+/* Board in enclosure (AI6) */
+.ai-encsum { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; margin: 4px 0; align-items: baseline; }
+.ai-encsum dt { color: var(--muted); font-size: var(--fs-caption); }
+.ai-encsum dd { margin: 0; display: flex; gap: 6px; align-items: baseline; justify-content: flex-end; white-space: nowrap; }
+.ai-enchole { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); }
+.ai-enchole th { text-align: left; font-weight: 600; color: var(--muted); padding: 2px 4px; }
+.ai-enchole td { padding: 2px 4px; border-top: 1px solid var(--line); }
+.ai-enchole tr.sel td { background: var(--accent-soft); }
+.ai-enchole .ai-hst-needs, .ai-enchole .ai-hst-short { color: var(--warn-text); }
+
+/* Explain my model (AI7) */
+.ai-xbody { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
+.ai-explain > summary .ai-xn { font-weight: normal; margin-left: 6px; }
+.ai-explain > summary .ai-xn.bad { color: var(--danger); }
+.ai-xroots, .ai-xwarn { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ai-xroot { border: 1px solid var(--line); border-left: 3px solid var(--danger); border-radius: 4px; padding: 4px 6px; display: flex; flex-direction: column; gap: 3px; }
+.ai-xroot p { margin: 0; }
+.ai-xhead { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.ai-xcause { font-size: var(--fs-caption); border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; color: var(--muted); }
+.ai-xhint, .ai-xknock { font-size: var(--fs-caption); }
+.ai-xact { font-weight: 600; }
+.ai-xwarn li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; border-left: 3px solid var(--warn-text); padding-left: 6px; }
+.ai-xoutline > summary { cursor: pointer; font-size: var(--fs-caption); }
+.ai-xoutline ol { margin: 4px 0 0; padding-left: 1.6em; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-caption); }
+.ai-xl-bad { color: var(--danger); }
+.ai-xmark { display: inline-block; width: 1.1em; font-weight: 600; }
+.ai-xl-warn { color: var(--warn-text); }
+.ai-xl-off, .ai-xl-rolled { color: var(--muted); }
+.ai-xwords { margin: 0; white-space: pre-wrap; border-left: 3px solid var(--accent); padding-left: 6px; }
+.ai-xwords.ai-fail { border-left-color: var(--danger); }
+/* Check my study (AI8) */
+.ai-study > summary .ai-xn { font-weight: normal; margin-left: 6px; }
+.ai-study > summary .ai-xn.bad { color: var(--danger); }
+.ai-sthead { margin: 0; }
+.ai-stlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ai-stf { border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 4px; padding: 4px 6px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.ai-stf .ai-sttext { flex: 1 1 12em; }
+.ai-stf .btn { margin-left: auto; }
+.ai-st-bad { border-left-color: var(--danger); }
+.ai-st-bad .ai-xmark { color: var(--danger); }
+.ai-st-warn { border-left-color: var(--warn-text); }
+.ai-st-warn .ai-xmark { color: var(--warn-text); }
+.ai-st-ok { border-left-color: var(--ok, #2f9e44); }
+#ai-stq { width: 100%; box-sizing: border-box; resize: vertical; }
+/* Tidy up my model (AI9) */
+.ai-intent > summary .ai-xn { font-weight: normal; margin-left: 6px; }
+.ai-itlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ai-itl { border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 4px; padding: 4px 6px; display: flex; flex-direction: column; gap: 3px; }
+.ai-itl p { margin: 0; }
+.ai-itl .ai-xcause.ai-warning { color: var(--warn-text); border-color: currentColor; }
+.ai-itl .ai-xcause.ai-bad { color: var(--danger); border-color: currentColor; }
+.ai-itrow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ai-itin { flex: 1 1 10em; min-width: 0; }
+.ai-itrow label:not(.sr-only) { font-size: var(--fs-caption); color: var(--muted); }
+.ai-itplaces { font-size: var(--fs-caption); overflow-wrap: anywhere; }
+.ai-itall { display: flex; gap: 6px; flex-wrap: wrap; }
+.ai-itl .btn.small { min-height: 24px; min-width: 24px; }
+/* Check my assembly (AI10) */
+.ai-asmchk > summary .ai-xn { font-weight: normal; margin-left: 6px; }
+.ai-acsum { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.ai-acsum .ai-acok { color: var(--ok, #2f9e44); }
+.ai-acsum .ai-critical { color: var(--danger); }
+.ai-acsum .ai-warning { color: var(--warn-text); }
+.ai-asmchk .ai-pbad { margin: 0; }
 /* Handles on the result under review (AIV1): violet labels by the arrows' tips. */
 .ai-param.hot { background: color-mix(in srgb, #7048e8 14%, transparent); border-radius: 4px; box-shadow: inset 3px 0 0 #7048e8; }
 .ai-hdlstatus { margin: 0; font-size: var(--fs-caption); color: var(--muted); }

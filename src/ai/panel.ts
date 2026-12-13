@@ -16,9 +16,16 @@ import { buildInfo } from "../script/buildInfo";
 import { declarations } from "../script/apiDocs";
 import { type Pick, NO_PICK, pickCount, pickSelection, pickText, tokenEstimate } from "./pick";
 import { DfmSection, type DfmFacts } from "./dfmPanel";
+import { ExplainSection, type ExplainFacts } from "./explainPanel";
+import { IntentSection } from "./intentPanel";
+import { EXPLAIN_PROMPT } from "./explain";
+import { EnclosureSection, type EncHost } from "./enclosurePanel";
+import { AsmCheckSection, type AsmCheckHost } from "./asmCheckPanel";
 import { DrawingSection, type BuiltFacts, type ViewName } from "./fromDrawing";
 import { READ_PROMPT, tableScript, type DrawingTable } from "./drawingIn";
 import { keepPlace } from "../keepFocus";
+import { StudySection } from "./studyPanel";
+import { SETUP_NOTE, type StudyFacts } from "./studyCheck";
 import type { Viewer } from "../viewer/Viewer";
 import { AiHandles } from "./visual/handles";
 import { handleVars, measureHandles, type FaceSet, type Measured } from "./visual/probe";
@@ -54,10 +61,23 @@ export interface AiHost {
   picture(): Promise<string | null>;
   /** The shown part for the manufacturability check, null when none (AI3). */
   dfm(): DfmFacts | null;
+  /** The open part's features and their statuses for Explain my model (AI7), null when none. */
+  explain(): ExplainFacts | null;
+  /** Selects a feature in the tree; opens its panel. */
+  selectFeature(id: string): void;
+  editFeature(id: string): void;
+  /** One undo step on the open part from Tidy up my model (AI9); false when nothing changed. */
+  tidy(label: string, fn: (d: PartDoc) => boolean): boolean;
+  /** The board-in-enclosure check's side of the open assembly (FR-AI-042). */
+  enclosure: Omit<EncHost, "standoffWhy" | "standoffs"> & { editPart(comp: string): Promise<boolean> };
   /** Picks these faces in the view and turns the view to them. */
   locate(faces: number[]): void;
   /** Pictures of the shown part from the front, top, right and at an angle, once its build is done (AI5). */
   views(): Promise<Partial<Record<ViewName, string>> | null>;
+  /** The active analysis study for Check my study (AI8), null when none; `run` carries out a finding's fix. */
+  study: { facts(): StudyFacts | null; run(fix: string): void };
+  /** The open assembly for Check my assembly (AI10). */
+  asmCheck: AsmCheckHost;
   /** The view and the shown part, for the handles on the result under review (AIV1); null when no part is shown. */
   handleView(): HandleView | null;
 }
@@ -85,7 +105,7 @@ export function pickLabel(p: Pick): string {
 /** `tx` = our own text, made again in the shown language at each draw; `text` = the user's or the model's words. */
 interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string; pick?: Pick; pic?: boolean }
 /** How one request goes: /new leaves the open part out, /fast and /deep pick the model. */
-interface Ask { fresh?: boolean; from?: string; force?: "fast" | "reasoning"; /** No repairs: a fixed script runs once. */ once?: boolean; /** Told what the build gave. */ built?: (b: BuiltFacts) => void }
+interface Ask { fresh?: boolean; from?: string; force?: "fast" | "reasoning"; /** No repairs: a fixed script runs once. */ once?: boolean; /** Told what the build gave. */ built?: (b: BuiltFacts) => void; /** More instruction for the model (Set up from words). */ extra?: string }
 interface Pending { prevKey?: string; fresh?: boolean; label: string; mark: number | null; after: number | null; isNew: boolean; vars: GlobalVar[]; start: Record<string, string>; script: string; volume: number }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -108,8 +128,18 @@ export class AiPanel {
   private slashAt = 0;
   private dfm: DfmSection;
   private dfmSig = "";
+  private xp: ExplainSection;
+  private xpSig = "";
+  private it: IntentSection;
+  private itSig = "";
   private fromDrw: DrawingSection;
   private drwSig = "";
+  private enc: EnclosureSection;
+  private encSig = "";
+  private ac: AsmCheckSection;
+  private acSig = "";
+  private st: StudySection;
+  private stSig = "";
   /** Violet arrows on the result under review (AIV1), their status line and the lit-up variable. */
   private handles: AiHandles | null = null;
   private hdlStatus: () => string = () => "";
@@ -142,7 +172,13 @@ export class AiPanel {
     root.addEventListener("toggle", e => {
       const el = e.target as HTMLDetailsElement;
       if (el.classList.contains("ai-dfm")) this.dfm.toggle(el.open);
+      else if (el.classList.contains("ai-explain")) this.xp.toggle(el.open);
+      else if (el.classList.contains("ai-xoutline")) this.xp.setOutline(el.open);
+      else if (el.classList.contains("ai-intent")) this.it.toggle(el.open);
       else if (el.classList.contains("ai-fromdrw")) this.fromDrw.toggle(el.open);
+      else if (el.classList.contains("ai-enc")) this.enc.toggle(el.open);
+      else if (el.classList.contains("ai-asmchk")) this.ac.toggle(el.open);
+      else if (el.classList.contains("ai-study")) this.st.toggle(el.open);
     }, true);
     for (const ev of ["dragover", "drop"]) root.addEventListener(ev, e => { this.fromDrw.drop(e as DragEvent); });
     this.fromDrw = new DrawingSection({
@@ -153,6 +189,45 @@ export class AiPanel {
       views: () => this.host.views(),
       redraw: () => this.syncFromDrw(true),
     });
+    const busyWhy = () => (this.running ? "The assistant is working on a request" : this.pending ? "Keep or discard the result under review first" : "");
+    this.xp = new ExplainSection({
+      facts: () => this.host.explain(),
+      why: () => this.host.blocked() || "Open a part to explain it",
+      show: id => this.host.selectFeature(id),
+      edit: id => this.host.editFeature(id),
+      fixWhy: () => notReady(loadConfig()) || this.host.blocked() || busyWhy(),
+      fix: text => {
+        this.draft = text;
+        this.render();
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+      },
+      wordsWhy: () => notReady(loadConfig()) || (this.running ? "The assistant is working on a request" : ""),
+      words: (message, signal) => this.ask(EXPLAIN_PROMPT, message, signal),
+    });
+    this.it = new IntentSection({
+      doc: () => (this.host.explain() ? this.host.doc() : null),
+      why: () => (this.host.doc() ? this.host.blocked() || (this.pending ? "Keep or discard the result under review first" : "") : "Open a part to tidy it"),
+      change: (label, fn) => this.host.tidy(label, fn),
+      show: id => this.host.selectFeature(id),
+      edit: id => this.host.editFeature(id),
+      askWhy: () => notReady(loadConfig()) || this.host.blocked() || busyWhy(),
+      ask: text => {
+        this.draft = text;
+        this.render();
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+      },
+    });
+    this.it.onRedraw = focus => { this.syncIntent(true); if (focus) this.root.querySelector<HTMLElement>(focus)?.focus(); };
+    this.st = new StudySection({
+      facts: () => this.host.study.facts(),
+      why: () => this.host.blocked() || (this.host.doc() ? "" : "Open a part to check its study") || "Open a study on the Simulation tab to check it",
+      run: fix => this.host.study.run(fix),
+      setupWhy: () => notReady(loadConfig()) || this.host.blocked() || (this.host.doc() ? "" : "Open a part to set up a study") || busyWhy(),
+      setup: text => void this.send(text, undefined, { extra: SETUP_NOTE }),
+    });
+    this.xp.onRedraw = focus => { this.syncExplain(true); this.root.querySelector<HTMLElement>(`[data-x="${focus}"]`)?.focus(); };
     this.dfm = new DfmSection({
       facts: () => this.host.dfm(),
       why: () => (this.host.dfm() ? "" : this.host.blocked() || "Open a part to check it"),
@@ -168,6 +243,20 @@ export class AiPanel {
         return "";
       },
     });
+    this.enc = new EnclosureSection({
+      ...this.host.enclosure,
+      standoffWhy: () => notReady(loadConfig()) || (this.running ? "The assistant is working on a request" : this.pending ? "Keep or discard the result under review first" : ""),
+      standoffs: (comp, text) => void this.host.enclosure.editPart(comp).then(ok => {
+        if (!ok) return;
+        this.draft = text;
+        this.render();
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+      }),
+    });
+    this.enc.onRedraw = focus => { this.syncEnc(true); this.root.querySelector<HTMLElement>(`[data-enc="${focus}"]`)?.focus(); };
+    this.ac = new AsmCheckSection(this.host.asmCheck);
+    this.ac.onRedraw = focus => { this.syncAsmCheck(true); if (focus) this.root.querySelector<HTMLElement>(`[data-ac2="${focus}"]`)?.focus(); };
     this.dfm.onRedraw = focus => { this.render(); this.root.querySelector<HTMLElement>(`[data-dfm="${focus}"]`)?.focus(); };
     this.chatKey = this.host.doc()?.id ?? "";
     this.restore(this.chatKey);
@@ -181,7 +270,7 @@ export class AiPanel {
     this.keepFolds();
     const act = document.activeElement as HTMLElement | null;
     // Focus inside the drawing section: keep its control (fields there have no data-ai).
-    if (act?.closest("#rp-ai .ai-fromdrw")) { keepPlace(this.root, () => this.render0(true)); return; }
+    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc, #rp-ai .ai-asmchk, #rp-ai .ai-explain, #rp-ai .ai-study, #rp-ai .ai-intent")) { keepPlace(this.root, () => this.render0(true)); return; }
     this.render0();
   }
 
@@ -198,7 +287,12 @@ export class AiPanel {
   <button class="btn small" data-ai="new" ${this.cards.length && !run ? "" : "disabled"} title="${esc(this.cards.length ? t("Start over: the assistant forgets this conversation") : t("Nothing to clear yet"))}">${t("New conversation")}</button>
   <button class="btn small" data-ai="settings">${t("Settings")}</button></div>
 ${why ? `<div class="ai-setup" role="note"><p>${esc(t(why))}</p><p class="muted">${t("The assistant writes macros with a model you choose. Your key stays in this browser and goes only to that provider.")}</p><button class="btn small primary" data-ai="settings">${t("Set up the assistant")}</button></div>` : ""}
+${this.xp.html()}
+${this.it.html()}
+${this.st.html()}
 ${this.dfm.html()}
+${this.ac.html()}
+${this.enc.html()}
 ${this.fromDrw.html()}
 <div class="ai-log" id="ai-log" role="log" tabindex="0" aria-live="polite" aria-label="${esc(t("Conversation"))}">${this.cards.length ? this.cards.map(k => this.card(k)).join("") : why ? "" : `<p class="muted ai-empty">${t("Describe a part, for example: an L bracket 60 × 40 mm, 4 mm thick, with two 5.5 mm holes. Sizes become variables you can change below without asking again.")}</p>`}</div>
 <p class="ai-stage" role="status" data-v="aistage">${esc(this.stage)}</p>
@@ -219,12 +313,22 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     else if (focused) (this.root.querySelector<HTMLElement>(`[data-ai="${focused}"]`) ?? this.root.querySelector<HTMLElement>(`#${focused}`))?.focus();
     else if (dfmFocus) this.root.querySelector<HTMLElement>(dfmFocus)?.focus();
     this.dfmSig = this.dfm.sig();
+    this.xpSig = this.xp.sig();
+    this.itSig = this.it.sig();
     this.drwSig = this.fromDrw.sig();
+    this.encSig = this.enc.sig();
+    this.acSig = this.ac.sig();
+    this.stSig = this.st.sig();
   }
 
   /** Redraws the manufacturability section alone when what it says changed (a rebuild made it out of date). */
   syncDfm() {
     this.syncFromDrw();
+    this.syncEnc();
+    this.syncAsmCheck();
+    this.syncExplain();
+    this.syncIntent();
+    this.syncStudy();
     const sig = this.dfm.sig();
     if (sig === this.dfmSig) return;
     this.dfmSig = sig;
@@ -242,7 +346,124 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const d = this.root.querySelector<HTMLDetailsElement>(".ai-dfm"), f = this.root.querySelector<HTMLDetailsElement>(".ai-fromdrw");
     if (d) this.dfm.toggle(d.open);
     if (f) this.fromDrw.toggle(f.open);
+    const e = this.root.querySelector<HTMLDetailsElement>(".ai-enc");
+    if (e) this.enc.toggle(e.open);
+    const ac = this.root.querySelector<HTMLDetailsElement>(".ai-asmchk");
+    if (ac) this.ac.toggle(ac.open);
+    const x = this.root.querySelector<HTMLDetailsElement>(".ai-explain"), xo = this.root.querySelector<HTMLDetailsElement>(".ai-xoutline");
+    if (x) this.xp.toggle(x.open);
+    if (xo) this.xp.setOutline(xo.open);
+    const st = this.root.querySelector<HTMLDetailsElement>(".ai-study");
+    if (st) this.st.toggle(st.open);
+    const it = this.root.querySelector<HTMLDetailsElement>(".ai-intent");
+    if (it) this.it.toggle(it.open);
   }
+
+  /** Redraws the Tidy up my model section alone (`force`), or when what it says changed. */
+  private syncIntent(force = false) {
+    const sig = this.it.sig();
+    if (!force && sig === this.itSig) return;
+    this.itSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-intent");
+    if (!el) return;
+    this.keepFolds();
+    if (force) el.outerHTML = this.it.html();
+    else keepPlace(this.root, () => { el.outerHTML = this.it.html(); });
+  }
+
+  /** Opens Tidy up my model and scrolls to it. */
+  showIntent() {
+    this.keepFolds();
+    this.it.show();
+    this.syncIntent(true);
+    const el = this.root.querySelector<HTMLElement>(".ai-intent");
+    el?.scrollIntoView({ block: "start" });
+    el?.querySelector<HTMLElement>("summary")?.focus();
+  }
+
+  /** The Tidy up my model section's state, for tests. */
+  intentState() { return this.it.state(); }
+
+  /** Redraws the Check my study section alone when what it says changed. */
+  private syncStudy() {
+    const sig = this.st.sig();
+    if (sig === this.stSig) return;
+    this.stSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-study");
+    if (!el) return;
+    this.keepFolds();
+    keepPlace(this.root, () => { el.outerHTML = this.st.html(); });
+  }
+
+  /** The Check my study section's state, for tests. */
+  studyState() { return this.st.state(); }
+
+  /** Redraws the Explain my model section alone (`force`), or when what it says changed. */
+  private syncExplain(force = false, kept = false) {
+    const sig = this.xp.sig();
+    if (!force && sig === this.xpSig) return;
+    this.xpSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-explain");
+    if (!el) return;
+    if (!kept) this.keepFolds();
+    keepPlace(this.root, () => { el.outerHTML = this.xp.html(); });
+  }
+
+  /** Opens Explain my model and scrolls to it (the What's wrong list's Explain button). */
+  showExplain() {
+    this.keepFolds();
+    this.xp.show();
+    this.syncExplain(true, true);
+    const el = this.root.querySelector<HTMLElement>(".ai-explain");
+    el?.scrollIntoView({ block: "start" });
+    el?.querySelector<HTMLElement>("summary")?.focus();
+  }
+
+  /** The Explain my model section's state, for tests. */
+  explainState() { return this.xp.state(); }
+
+  /** One model call with its own instruction, no script (Explain in words, FR-AI-053). */
+  private async ask(system: string, message: string, signal: AbortSignal): Promise<string> {
+    const c = loadConfig(), why = notReady(c);
+    if (why) throw new Error(t(why));
+    const id = c.provider as ProviderId, s = settingsOf(c, id), info = providerInfo(id);
+    const key = info.needsKey ? await getKey(id) : "";
+    this.host.busy(true);
+    try {
+      return await chat({ dialect: info.dialect, base: s.base, key }, { system, messages: [{ role: "user", content: message }], model: (s.fast || s.reasoning)! }, fetch.bind(window), signal);
+    } catch (e) {
+      if (e instanceof ProviderError) throw new Error(t(e.message, e.params));
+      throw e;
+    } finally { this.host.busy(false); }
+  }
+
+  /** Redraws the Board in enclosure section alone (`force`), or when what it depends on changed. */
+  private syncEnc(force = false) {
+    const sig = this.enc.sig();
+    if (!force && sig === this.encSig) return;
+    this.encSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-enc");
+    if (!el) return;
+    this.enc.toggle(el.open);
+    keepPlace(this.root, () => { el.outerHTML = this.enc.html(); });
+  }
+
+  /** Redraws the Check my assembly section alone (`force`), or when what it depends on changed. */
+  private syncAsmCheck(force = false) {
+    const sig = this.ac.sig();
+    if (!force && sig === this.acSig) return;
+    this.acSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-asmchk");
+    if (!el) return;
+    this.ac.toggle(el.open);
+    keepPlace(this.root, () => { el.outerHTML = this.ac.html(); });
+  }
+
+  /** The Check my assembly section's state, for tests. */
+  asmCheckState() { return this.ac.state(); }
+
+  /** The Board in enclosure section's state, for tests. */
+  enclosureState() { return this.enc.state(); }
 
   /** Redraws the Part from a drawing section alone (`force`), or when what it depends on changed. */
   private syncFromDrw(force = false) {
@@ -337,7 +558,12 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   private click(e: Event) {
+    if (this.xp.click(e)) return;
+    if (this.it.click(e)) return;
+    if (this.st.click(e)) return;
     if (this.dfm.click(e)) return;
+    if (this.ac.click(e)) return;
+    if (this.enc.click(e)) return;
     if (this.fromDrw.click(e)) return;
     const sl = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-slash]");
     if (sl) { this.takeSlash(sl.dataset.aiSlash!); return; }
@@ -358,6 +584,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   private key(e: KeyboardEvent) {
+    if (this.st.key(e)) return;
+    if (this.it.key(e)) return;
     const el = e.target as HTMLElement;
     const sug = el.id === "ai-q" ? slashMatches(this.draft) : [];
     if (sug.length && !e.isComposing) {
@@ -381,6 +609,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   private input(e: Event) {
+    if (this.st.input(e)) return;
+    if (this.it.input(e)) return;
     const el = e.target as HTMLInputElement;
     if (el.id === "ai-q") {
       this.draft = el.value;
@@ -394,6 +624,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private change(e: Event) {
     if (this.dfm.change(e)) return;
+    if (this.enc.change(e)) return;
     if (this.fromDrw.change(e)) return;
     const el = e.target as HTMLInputElement;
     if (el.dataset.aiVar) this.takeVar(el);
@@ -431,9 +662,9 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   /** Sends the composer's text (FR-AI-010); `given` = the picks a right-click or the quick prompt names. */
-  async send(text = this.draft.trim(), given?: Pick) {
+  async send(text = this.draft.trim(), given?: Pick, more: Ask = {}) {
     if (!text || this.running) return;
-    const sl = parseSlash(text), ask: Ask = {};
+    const sl = more.extra ? null : parseSlash(text), ask: Ask = { ...more };
     if (sl && !("cmd" in sl)) {
       // A command that cannot run stays in the box to be put right.
       const tx = "unknown" in sl ? () => t("There is no command /{name}. Type / to see the commands", { name: sl.unknown }) : () => t("Type the request after /{name}", { name: sl.missing.name });
@@ -459,7 +690,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (this.pending) this.keep();
     const blocked = ask.fresh ? "" : this.host.blocked();
     if (blocked) { this.cards.push({ who: "info", tx: () => t(blocked) }); this.render(); return; }
-    if (!given) this.draft = "";
+    if (!given && !more.extra) this.draft = "";
     this.noPick = false;
     const image = loadConfig().picture && !ask.fresh ? await this.host.picture().catch(() => null) : null;
     // /new starts the new part's own conversation: the open part's is left as it is.
@@ -555,7 +786,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const k = async () => (kept.k ??= await this.host.kernel());
     try {
       const key = !script && id && info?.needsKey ? await getKey(id) : "";
-      const system = systemPrompt(decls(), doc ? partFacts(doc) : null) + pickText(pick);
+      const system = systemPrompt(decls(), doc ? partFacts(doc) : null) + pickText(pick) + (ask.extra ?? "");
       const target = info && s ? { dialect: info.dialect, base: s.base, key } : null;
       const deps = {
         chat: script ? async () => "```js\n" + script + "\n```" : (msgs: ChatMessage[], signal?: AbortSignal) => chat(target!, { system, messages: msgs, model }, fetch.bind(window), signal),

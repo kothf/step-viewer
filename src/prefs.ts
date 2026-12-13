@@ -11,7 +11,7 @@ export type PrefKey =
   | "tangentEdges" | "projection" | "animateView" | "navCube" | "lasso" | "pickRadius"
   | "diskCache" | "cacheLimit" | "spareKernel" | "kernelWorkers" | "simThreads" | "drawHelper" | "nativeSolver"
   | "drwSize" | "drwPortrait" | "drwFormat" | "drwProjection" | "drwText" | "drwArrow" | "drwLines" | "drwLin" | "drwAng" | "drwAuthor" | "drwCompany"
-  | "asmCollide" | "toolboxAuto" | "asmBom" | "simPasses" | "simAmbient" | "simAuto" | "flowLevel" | "tunnelLevel" | "windSpeed";
+  | "asmCollide" | "toolboxAuto" | "asmFillHoles" | "asmBom" | "simPasses" | "simAmbient" | "simAuto" | "flowLevel" | "tunnelLevel" | "windSpeed";
 
 export interface Prefs {
   /** Turn the view normal to the sketch plane when a sketch opens. */
@@ -93,6 +93,8 @@ export interface Prefs {
   asmCollide: boolean;
   /** Assemblies: a Toolbox part dropped on a hole takes the hole's size. */
   toolboxAuto: boolean;
+  /** Assemblies: once a part is held in a hole, offer it for the other matching holes. */
+  asmFillHoles: boolean;
   /** Assemblies: what the bill of materials lists first: top-level components or every part. */
   asmBom: "top" | "parts";
   /** Analysis: passes of a new static or thermal study (1..6). */
@@ -126,7 +128,7 @@ export const DEFAULT_PREFS: Prefs = {
   diskCache: true, cacheLimit: 0, spareKernel: true, kernelWorkers: -1, simThreads: 0, drawHelper: true, nativeSolver: true,
   drwSize: "A3", drwPortrait: false, drwFormat: "iso", drwProjection: "first", drwText: 3.5, drwArrow: "filled", drwLines: 0.35, drwLin: -1, drwAng: -1,
   drwAuthor: "", drwCompany: "",
-  asmCollide: false, toolboxAuto: true, asmBom: "top",
+  asmCollide: false, toolboxAuto: true, asmFillHoles: true, asmBom: "top",
   simPasses: 3, simAmbient: 25, simAuto: true, flowLevel: 4, tunnelLevel: 2, windSpeed: 10,
 };
 
@@ -179,7 +181,7 @@ export const PREF_STORE: Record<PrefKey, string> = {
   drwSize: "mc:drwSize", drwPortrait: "mc:drwPortrait", drwFormat: "mc:drwFormat", drwProjection: "mc:drwProjection", drwText: "mc:drwText",
   drwArrow: "mc:drwArrow", drwLines: "mc:drwLines", drwLin: "mc:drwLin", drwAng: "mc:drwAng", drwAuthor: "mc:drwAuthor", drwCompany: "mc:drwCompany",
   // the assembly bar, the Toolbox panel and the BOM dialog write the first three themselves
-  asmCollide: "mc:asmCollide", toolboxAuto: "mc:toolboxAuto", asmBom: "mc:asmBom",
+  asmCollide: "mc:asmCollide", toolboxAuto: "mc:toolboxAuto", asmFillHoles: "mc:asmFillHoles", asmBom: "mc:asmBom",
   simPasses: "mc:simPasses", simAmbient: "mc:simAmbient", simAuto: "mc:simAuto", flowLevel: "mc:flowLevel", tunnelLevel: "mc:tunnelLevel", windSpeed: "mc:windSpeed",
 };
 

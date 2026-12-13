@@ -41,6 +41,20 @@ export interface MacroHost {
   drawingInfo?(): DrawingInfo;
   /** Adds a custom feature made by a plugin feature command (SC11) at the rollback bar. */
   addCustom?(plugin: import("./plugins").PluginFile, cmd: import("./plugins").PluginCommand, params: Record<string, number | string | boolean>): Promise<void>;
+  /** The open vault for `mc.vault` (SC12c), or null with none open. */
+  vault?(): MacroVault | null;
+}
+
+/** The open vault as a macro run uses it (SC12c): reads during the run, check out and in after it. */
+export interface MacroVault {
+  intro: import("./vaultApi").VaultIntro;
+  query(r: import("./vaultApi").VaultOp): Promise<unknown>;
+  /** Whether the document on screen is a vault file not checked out here. */
+  readOnly(): boolean;
+  /** Checks out the document on screen; its vault path. Throws English text. */
+  checkOut(): Promise<string>;
+  /** Checks in the document on screen; the new version, or null when nothing changed. Throws English text. */
+  checkIn(comment: string, keep: boolean): Promise<number | null>;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -81,7 +95,7 @@ const stepAside = (on: boolean) => {
 /** State the tests read (`__sv.macros()`). */
 let completion: CompletionUi | null = null;
 export const macroEvents = { runs: 0, last: null as null | { kind: MacroEvent; names: string[]; ok: boolean[] } };
-export const macroState = { events: macroEvents, asks: askState, saved: [] as string[], completion: () => completion?.state() ?? null, batches: 0, lastBatch: null as import("./batch").BatchSummary | null, runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
+export const macroState = { events: macroEvents, asks: askState, saved: [] as string[], completion: () => completion?.state() ?? null, batches: 0, lastBatch: null as import("./batch").BatchSummary | null, runs: 0, finished: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
 
 /** A recording in progress (FR-SC-060): the part as it was when Record was pressed. */
 let recording: { start: PartDoc; asm?: undefined; host: MacroHost } | { start?: undefined; asm: AsmDoc; host: MacroHost } | null = null;
@@ -91,14 +105,21 @@ type Kind = "log" | "warn" | "error" | "done" | "info";
  * Runs a saved macro on the open part and applies what it made (FR-SC-044). `line` writes the console; the
  * result is the text of the last line, with its kind.
  */
-async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (kind: Kind, text: string, at?: number | null) => void, onStart?: (r: Running) => void, params?: Record<string, number | string | boolean>, event?: EventInfo): Promise<RunResult & { stopped?: string }> {
+/** A run and what the page then does with it (applying, drawing, check-in); `finished` counts them (tests wait on it). */
+async function runOne(...a: Parameters<typeof runWhole>): ReturnType<typeof runWhole> {
+  try { return await runWhole(...a); } finally { macroState.finished++; }
+}
+async function runWhole(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (kind: Kind, text: string, at?: number | null) => void, onStart?: (r: Running) => void, params?: Record<string, number | string | boolean>, event?: EventInfo): Promise<RunResult & { stopped?: string }> {
   const asmOpen = host.asmDoc?.() ?? null;
   const doc = asmOpen ?? host.doc();
   const same = asmOpen ? t("The assembly is unchanged.") : t("The part is unchanged.");
   line("info", t("Running {name}…", { name: m.name }));
   let kernel: ModelKernel | null = null;
+  // Event macros run inside an open or a save: they read no vault and check nothing in or out.
+  const vh = event ? null : host.vault?.() ?? null;
   const r = runInSandbox({
     code: m.code, doc, version: host.version, limit: limit(), selection: host.selection?.(), params, event, drawing: host.drawingInfo?.(),
+    ...(vh ? { vault: vh.intro, vaultQuery: (q: import("./vaultApi").VaultOp) => vh.query(q) } : {}),
     log: (k, text) => line(k, text),
     kernel: async () => (kernel ??= await host.kernel()),
     ask: q => askPerson(q, { selection: host.selection, aside: stepAside }),
@@ -119,6 +140,11 @@ async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (k
   saveFiles(res, line);
   if (!res.doc && !res.asm && !res.drawing) { line("done", t("Done. Nothing to change.")); return res; }
   if (host.blocked() && !(res.doc ? res.isNew : res.asmNew)) { line("error", t(host.blocked()!)); return { ...res, ok: false }; }
+  if (vh && res.vault?.checkOut) {
+    try { line("done", t("Checked out {path}.", { path: await vh.checkOut() })); }
+    catch (e) { line("error", `${t("The file could not be checked out: {err}", { err: (e as Error).message })} · ${same}`); return { ...res, ok: false }; }
+  }
+  const before = JSON.stringify(asmOpen ?? host.doc());
   // A macro that only made an assembly or a drawing leaves the open part alone and says nothing about it.
   const partSame = (!!res.asm || !!res.drawing) && !!res.doc && !res.isNew && JSON.stringify(res.doc) === JSON.stringify(host.doc());
   if (res.doc && !partSame) applyPart(host, m.name, res, line);
@@ -140,6 +166,15 @@ async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (k
       line("error", res.drawing.open ? t("The drawing could not be changed: {err}", { err: t((e as Error).message) }) : t("The drawing could not be made: {err}", { err: t((e as Error).message) }));
       return { ...res, ok: false };
     }
+  }
+  if (vh) {
+    const changed = JSON.stringify(host.asmDoc?.() ?? host.doc()) !== before;
+    if (res.vault?.checkIn) {
+      try {
+        const n = await vh.checkIn(res.vault.checkIn.comment, res.vault.checkIn.keep);
+        line("done", n ? t("Checked in as version {n}", { n }) : t("No changes: no new version"));
+      } catch (e) { line("error", t("The file could not be checked in: {err}", { err: (e as Error).message })); return { ...res, ok: false }; }
+    } else if (changed && !res.vault?.checkOut && vh.readOnly()) line("warn", t("This vault file is read-only here: check it out (vault.checkOut()) before saving the change."));
   }
   return res;
 }

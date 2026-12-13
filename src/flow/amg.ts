@@ -20,7 +20,12 @@ interface Level {
   kp: Int32Array | null; kids: Int32Array | null;
   /** Rows by colour: `ord[cp[c] .. cp[c + 1])`. */
   ord: Int32Array; cp: number[];
+  /** Polynomial smoothers: the other x (steps go back and forth between them) and the step's direction. */
+  x2: Float64Array | null; d: Float64Array | null;
 }
+
+/** How each level is smoothed: colour-wise Gauss-Seidel, damped Jacobi, or Chebyshev on D⁻¹A. */
+export type Smoother = "gs" | "jacobi" | "cheb";
 
 /** Colours the rows greedily in their order (smallest colour no neighbour has); rows with no diagonal get none (unless `all`). */
 export function colours(A: SparseSym, all = false): { ord: Int32Array; cp: number[] } {
@@ -124,6 +129,22 @@ const GSC = op("fgsc", 7, (A, ip, _fp, lo, hi) => {
   }
   return 0;
 });
+/**
+ * One polynomial smoother step on rows lo .. hi: d = a d + c D⁻¹(b − A x), xo = x + d (xo is another array than x,
+ * so the rows can go in any order). Arrays: ptr, col, val, diag, x, b, d, xo; reals: a, c.
+ */
+const POLY = op("fpoly", 8, (A, ip, fp, lo, hi) => {
+  const ptr = A[ip[0]], col = A[ip[1]], val = A[ip[2]], diag = A[ip[3]], x = A[ip[4]], b = A[ip[5]], d = A[ip[6]], xo = A[ip[7]], a = fp[0], c = fp[1];
+  for (let i = lo; i < hi; i++) {
+    const g = diag[i];
+    if (!g) { d[i] = 0; xo[i] = x[i]; continue; }
+    let s = b[i] - g * x[i];
+    for (let k = ptr[i]; k < ptr[i + 1]; k++) s -= val[k] * x[col[k]];
+    const di = a * d[i] + c * (s / g);
+    d[i] = di; xo[i] = x[i] + di;
+  }
+  return 0;
+});
 /** r = b − A x. Arrays: ptr, col, val, diag, x, b, r. */
 const RES = op("fres", 7, (A, ip, _fp, lo, hi) => {
   const ptr = A[ip[0]], col = A[ip[1]], val = A[ip[2]], diag = A[ip[3]], x = A[ip[4]], b = A[ip[5]], r = A[ip[6]];
@@ -221,6 +242,24 @@ export class Multigrid {
    */
   static visits = 2;
   static deep = 5;
+  /** The smoother of every level but the coarsest (which takes 30 symmetric Gauss-Seidel sweeps or 60 Chebyshev steps). */
+  static smoother: Smoother = "gs";
+  /** Polynomial smoothers: steps before and after the coarse correction. */
+  static degree = 2;
+  /** Damped Jacobi's weight. */
+  static omega = 0.7;
+  /** Chebyshev: D⁻¹A's eigenvalues taken in [hi / range, hi]; hi = 2 bounds them for the pressure matrices (rows sum to zero or more, links negative). */
+  static range = 4;
+  static hi = 2;
+  /** Polynomial smoothing of the coarsest level too. */
+  static polyCoarse = false;
+  static coarseSweeps = 30;
+  /** Solve the coarsest level exactly (dense Cholesky) instead of sweeping it. */
+  static exactCoarse = true;
+  /** The coarsest level's dense factor: rows `act` (those with a diagonal), lower triangle by rows; null = sweep it. */
+  private dense: { act: Int32Array; L: Float64Array; y: Float64Array } | null = null;
+  /** Runs (of team ops) and conjugate gradient steps, for benches. */
+  static counts = { runs: 0, coarseRuns: 0, cg: 0, solves: 0, ms: 0 };
   levels: Level[] = [];
   /** `mgcg`'s four vectors, kept between solves. */
   work: Float64Array[] | null = null;
@@ -232,7 +271,7 @@ export class Multigrid {
     let cur = A;
     for (let l = 0; ; l++) {
       const cl = colours(cur);
-      const lv: Level = { A: cur, agg: null, x: team.f64(cur.n), b: team.f64(cur.n), r: team.f64(cur.n), map: null, kp: null, kids: null, ord: team.i32of(cl.ord), cp: cl.cp };
+      const lv: Level = { A: cur, agg: null, x: team.f64(cur.n), b: team.f64(cur.n), r: team.f64(cur.n), map: null, kp: null, kids: null, ord: team.i32of(cl.ord), cp: cl.cp, x2: Multigrid.smoother === "gs" && !Multigrid.polyCoarse ? null : team.f64(cur.n), d: Multigrid.smoother === "gs" && !Multigrid.polyCoarse ? null : team.f64(cur.n) };
       this.levels.push(lv);
       if (cur.n <= minSize || l > 20) break;
       let ag = blocks(cur, l);
@@ -254,6 +293,71 @@ export class Multigrid {
       lv.kp = kp; lv.kids = kids;
       cur = { n: C.n, ptr: team.i32of(C.ptr), col: team.i32of(C.col), val: team.f64of(C.val), diag: team.f64of(C.diag) };
     }
+    this.factorCoarse();
+  }
+
+  /**
+   * Factors the coarsest level's matrix as a dense one over its rows with a diagonal. A matrix whose every row sums
+   * to about zero (no fixed pressure anywhere) gets the mean diagonal added to every entry (s·11ᵀ), which makes it
+   * definite and leaves the answer to a right-hand side summing to zero with zero mean. A pivot that is not clearly
+   * positive (pieces of the region not joined) leaves `dense` null, and the level is swept as before.
+   */
+  private factorCoarse() {
+    this.dense = null;
+    if (!Multigrid.exactCoarse) return;
+    const A = this.levels[this.levels.length - 1].A, n = A.n;
+    if (n > 256) return;
+    const at = new Int32Array(n).fill(-1);
+    let m = 0;
+    for (let i = 0; i < n; i++) if (A.diag[i]) at[i] = m++;
+    if (!m) return;
+    const act = new Int32Array(m), K = new Float64Array(m * m);
+    let sing = true, sd = 0, dmax = 0;
+    for (let i = 0; i < n; i++) {
+      const I = at[i];
+      if (I < 0) continue;
+      act[I] = i;
+      const d = A.diag[i];
+      let rs = d;
+      K[I * m + I] = d;
+      for (let k = A.ptr[i]; k < A.ptr[i + 1]; k++) {
+        const J = at[A.col[k]];
+        if (J >= 0) { K[I * m + J] += A.val[k]; rs += A.val[k]; }
+      }
+      if (Math.abs(rs) > 1e-10 * Math.abs(d)) sing = false;
+      sd += d;
+      if (Math.abs(d) > dmax) dmax = Math.abs(d);
+    }
+    if (sing) { const s = sd / m; for (let k = 0; k < m * m; k++) K[k] += s; }
+    for (let j = 0; j < m; j++) {
+      let d = K[j * m + j];
+      for (let k = 0; k < j; k++) d -= K[j * m + k] * K[j * m + k];
+      if (!(d > 1e-12 * dmax)) return;
+      const r = Math.sqrt(d);
+      K[j * m + j] = r;
+      for (let i = j + 1; i < m; i++) {
+        let v = K[i * m + j];
+        for (let k = 0; k < j; k++) v -= K[i * m + k] * K[j * m + k];
+        K[i * m + j] = v / r;
+      }
+    }
+    this.dense = { act, L: K, y: new Float64Array(m) };
+  }
+
+  /** x = A⁻¹ b on the coarsest level through the dense factor. */
+  private solveCoarse(L: Level) {
+    const { act, L: K, y } = this.dense!, m = act.length;
+    for (let i = 0; i < m; i++) {
+      let v = L.b[act[i]];
+      for (let k = 0; k < i; k++) v -= K[i * m + k] * y[k];
+      y[i] = v / K[i * m + i];
+    }
+    for (let i = m - 1; i >= 0; i--) {
+      let v = y[i];
+      for (let k = i + 1; k < m; k++) v -= K[k * m + i] * y[k];
+      y[i] = v / K[i * m + i];
+    }
+    for (let i = 0; i < m; i++) L.x[act[i]] = y[i];
   }
 
   /**
@@ -265,6 +369,7 @@ export class Multigrid {
       const { A, map, kp, kids } = this.levels[l], C = this.levels[l + 1].A;
       this.team.run(REFRESH, C.n, [kp!, kids!, A.ptr, A.val, A.diag, map!, C.ptr, C.val, C.diag]);
     }
+    this.factorCoarse();
   }
 
   /** x = M⁻¹ b by one V-cycle. */
@@ -274,8 +379,31 @@ export class Multigrid {
     x.set(this.levels[0].x);
   }
 
+  /** `steps` polynomial steps on x (Jacobi or Chebyshev), the same before and after, so the cycle stays symmetric. */
+  private poly(L: Level, kind: Smoother, steps: number) {
+    const A = L.A, hi = Multigrid.hi, lo = hi / Multigrid.range;
+    const th = (hi + lo) / 2, de = (hi - lo) / 2, s1 = th / de;
+    let rho = 1 / s1;
+    for (let k = 0; k < steps; k++) {
+      let a = 0, c = Multigrid.omega;
+      if (kind === "cheb") {
+        if (k === 0) c = 1 / th;
+        else { const rn = 1 / (2 * s1 - rho); a = rn * rho; c = 2 * rn / de; rho = rn; }
+      }
+      this.team.run(POLY, A.n, [A.ptr, A.col, A.val, A.diag, L.x, L.b, L.d!, L.x2!], [], [a, c]);
+      Multigrid.counts.runs++;
+      const t = L.x; L.x = L.x2!; L.x2 = t;
+    }
+  }
+
+  private smooth(L: Level, back: boolean) {
+    if (Multigrid.smoother === "gs") this.sweep(L, back);
+    else this.poly(L, Multigrid.smoother, Multigrid.degree);
+  }
+
   private sweep(L: Level, back: boolean) {
     const A = L.A, nc = L.cp.length - 1;
+    Multigrid.counts.runs += nc;
     for (let t = 0; t < nc; t++) {
       const c = back ? nc - 1 - t : t;
       this.team.run(GSC, L.cp[c + 1] - L.cp[c], [A.ptr, A.col, A.val, A.diag, L.x, L.b, L.ord], [L.cp[c]]);
@@ -283,20 +411,25 @@ export class Multigrid {
   }
 
   private cycle(l: number) {
-    const L = this.levels[l], A = L.A, x = L.x, b = L.b, team = this.team;
-    x.fill(0);
+    const L = this.levels[l], A = L.A, b = L.b, team = this.team;
+    L.x.fill(0);
     if (l === this.levels.length - 1) {
-      for (let s = 0; s < 30; s++) { this.sweep(L, false); this.sweep(L, true); }
+      const r0 = Multigrid.counts.runs;
+      if (this.dense) this.solveCoarse(L);
+      else if (Multigrid.polyCoarse) this.poly(L, "cheb", 60);
+      else for (let s = 0; s < Multigrid.coarseSweeps; s++) { this.sweep(L, false); this.sweep(L, true); }
+      Multigrid.counts.coarseRuns += Multigrid.counts.runs - r0;
       return;
     }
     const C = this.levels[l + 1], visits = l >= 1 && l <= Multigrid.deep ? Multigrid.visits : 1;
     for (let v = 0; v < visits; v++) {
-      this.sweep(L, false);
-      team.run(RES, A.n, [A.ptr, A.col, A.val, A.diag, x, b, L.r]);
+      this.smooth(L, false);
+      team.run(RES, A.n, [A.ptr, A.col, A.val, A.diag, L.x, b, L.r]);
       team.run(RESTRICT, C.A.n, [L.kp!, L.kids!, L.r, C.b]);
       this.cycle(l + 1);
-      team.run(PROLONG, A.n, [L.agg!, x, C.x], [], [Multigrid.overCorrect]);
-      this.sweep(L, true);
+      team.run(PROLONG, A.n, [L.agg!, L.x, C.x], [], [Multigrid.overCorrect]);
+      Multigrid.counts.runs += 3;
+      this.smooth(L, true);
     }
   }
 
@@ -322,6 +455,7 @@ export function mulSym(A: SparseSym, x: Float64Array, y: Float64Array) {
  * Returns the iterations. A must be the matrix M was built on.
  */
 export function mgcg(A: SparseSym, M: Multigrid, b: Float64Array, x: Float64Array, singular: boolean, tol: number, maxIt: number) {
+  const t0 = performance.now();
   const n = A.n, team = M.team, w = M.work ??= [team.f64(n), team.f64(n), team.f64(n), team.f64(n)], [r, z, d, q] = w;
   const demean = (v: Float64Array) => {
     let s = 0, k = 0;
@@ -351,5 +485,6 @@ export function mgcg(A: SparseSym, M: Multigrid, b: Float64Array, x: Float64Arra
     team.run(CG_DIR, n, [d, z], [], [be]);
   }
   if (singular) demean(x);
+  Multigrid.counts.cg += it; Multigrid.counts.solves++; Multigrid.counts.ms += performance.now() - t0;
   return it;
 }

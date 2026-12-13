@@ -196,6 +196,8 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         + row("Company", "", id => `<input id="${id}" type="text" maxlength="80" data-p="drwCompany" value="${esc(p.drwCompany)}" translate="no" />`)),
     assemblies: group("Moving components",
       chk("asmCollide", "Collision detection", "A dragged component stops where it would touch another. The Move panel switches it too."))
+      + group("Mates",
+        chk("asmFillHoles", "Offer matching holes", "Once a part sits in a hole, offers the same part in the other holes of that feature or face."))
       + group("Toolbox",
         chk("toolboxAuto", "Follow the hole size", "A screw, nut or pin dropped on a hole takes the size that fits it."))
       + group("Bill of materials",

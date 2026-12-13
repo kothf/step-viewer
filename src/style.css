@@ -232,7 +232,7 @@ input[type="color"] { width: 28px; height: 24px; padding: 0; border: 1px solid v
 .tab { display: none; flex-direction: column; min-height: 0; flex: 1; }
 .tab.on { display: flex; }
 #tree-search { margin: 8px 10px; }
-#ft-search { margin: 6px 10px 2px; width: calc(100% - 20px); }
+#ft-search, #asm-search { margin: 6px 10px 2px; width: calc(100% - 20px); }
 .tree { overflow: auto; flex: 1; padding-bottom: 12px; }
 .node > .row-n {
   display: flex; align-items: center; gap: 3px; padding: 2px 6px 2px calc(var(--d) * 14px + 4px);
@@ -1296,6 +1296,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .pm-check-l li span { font-size: 12px; }
 .mc-wrong-l button.bad { border-left: 3px solid var(--danger); }
 .mc-wrong-l button.warn { border-left: 3px solid #c08400; }
+.mc-wrong .mc-wrong-x { margin-top: 4px; }
 
 /* Motion study pane (FR-FT-122): a CAD app's MotionManager under the view. */
 .motion { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; max-height: 46%; display: flex; flex-direction: column; background: var(--panel); border-top: 1px solid var(--line); box-shadow: var(--shadow); font-size: var(--fs-caption); color: var(--text); }
@@ -1786,6 +1787,14 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .asm-matebar .mb-x { color: var(--muted); }
 .asm-matebar .mb-val { display: inline-flex; align-items: center; gap: 3px; margin: 0 4px; font-size: 12px; }
 .asm-matebar .mb-val input { width: 64px; height: 26px; }
+
+/* Matching holes offer (FR-ASM-031): a bar at the bottom of the view; it never takes the focus. */
+.asm-fillbar { position: absolute; z-index: 30; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; max-width: calc(100% - 32px); padding: 6px 8px 6px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); }
+.asm-fillbar .fb-txt { display: flex; flex-direction: column; min-width: 0; margin-right: 6px; }
+.asm-fillbar .fb-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asm-fillbar .fb-h { font-size: 12px; }
+.asm-fillbar button { flex: none; }
+@media (max-width: 767px) { .asm-fillbar { flex-wrap: wrap; bottom: 8px; } .asm-fillbar .fb-txt { flex-basis: 100%; } }
 
 /* Drawing format painter (gap list D1). */
 .drw svg.drw-painting { cursor: copy; }
