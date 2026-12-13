@@ -10,6 +10,9 @@
 // AI-8 right-click a face ▸ Edit with Assistant…: the quick prompt names "1 face", Enter sends it with the face's facts;
 // AI-9 a picked edge ▸ Round or chamfer with Assistant…: prefilled, the fillet goes onto mc.selection(); Esc in the quick prompt gives the view back;
 // AI-10 chips above the request box: the pick with ×, the token estimate; × leaves the pick out of the next request;
+// AI-11 Picture chip on: the next request carries one JPEG of the view; the token estimate grows; off again sends none;
+// AI-12 slash commands: "/" lists six, /nope and /fast alone send nothing, /new makes a second part and leaves the first;
+// AI-13 each part shows its own conversation when its tab is picked, and both are kept in this browser;
 // AI-7 Russian: no English left on the page, axe finds nothing serious.
 import { open, snap, check, finish, idle, clickAt, screenOf } from "./lib.mjs";
 import { axeOf } from "./appuxlib.mjs";
@@ -235,6 +238,72 @@ const img10 = await snap(pg, "chips");
 await keep();
 check("AI-10", /1 face/.test(c10.chips) && c10.x && /About [\d,]+ tokens/.test(tok) && !c10b.x && c10b.focus === "ai-q" && !/Picked in the view/.test(body10),
   "chips name the pick with ×, show the request size; × leaves the pick out of the next request", { c10, tok, c10b, at: body10.slice(Math.max(0, body10.indexOf("Picked in the view") - 200), body10.indexOf("Picked in the view") + 300) }, img10);
+
+// AI-11 picture
+const tokOff = await pg.evaluate(() => document.querySelector("[data-v=aitokens]")?.textContent ?? "");
+await pg.click("#rp-ai [data-ai=pic]");
+const p11 = await pg.evaluate(() => ({ pressed: document.querySelector("[data-ai=pic]")?.getAttribute("aria-pressed"), tok: document.querySelector("[data-v=aitokens]")?.textContent ?? "", focus: document.activeElement?.dataset.ai }));
+replies = ["```js\nconst p = mc.part;\np.setVar(\"H\", \"36 mm\");\nawait p.build();\n```"];
+const n11 = seen.length;
+await pg.fill("#ai-q", "make it 36 high");
+await pg.keyboard.press("Enter");
+await waitDone();
+const body11 = seen.slice(n11).map(r => r.body).join("");
+const img11 = await snap(pg, "picture");
+await keep();
+const num = s => +(/([\d,]+)/.exec(s)?.[1] ?? "0").replace(/,/g, "");
+await pg.click("#rp-ai [data-ai=pic]");
+replies = ["```js\nconst p = mc.part;\np.setVar(\"H\", \"35 mm\");\nawait p.build();\n```"];
+const n11b = seen.length;
+await pg.fill("#ai-q", "make it 35 high");
+await pg.keyboard.press("Enter");
+await waitDone();
+await keep();
+const body11b = seen.slice(n11b).map(r => r.body).join("");
+check("AI-11", p11.pressed === "true" && p11.focus === "pic" && num(p11.tok) - num(tokOff) >= 1000 && (body11.match(/data:image\/jpeg;base64,/g) ?? []).length === 1 && /"image_url"/.test(body11) && !/data:image/.test(body11b),
+  "Picture on sends one JPEG of the view and adds about 1,100 tokens; off sends none", { p11, tokOff, n: (body11.match(/data:image/g) ?? []).length, off: /data:image/.test(body11b) }, img11);
+
+// AI-12 slash commands
+await pg.click("#ai-q");
+await pg.keyboard.type("/");
+const l12 = await pg.evaluate(() => [...document.querySelectorAll("#ai-slash [data-ai-slash]")].map(b => b.dataset.aiSlash));
+const img12a = await snap(pg, "slash-list");
+await pg.keyboard.type("nope");
+await pg.keyboard.press("Enter");
+const n12 = seen.length;
+await pg.fill("#ai-q", "/fast");
+await pg.keyboard.press("Enter");
+await idle(pg);
+const log12 = await pg.evaluate(() => document.querySelector("#ai-log").textContent);
+const sentNothing = seen.length === n12;
+const tabs12 = await pg.evaluate(() => [...document.querySelectorAll("#doc-tabs [data-dt]")].map(e => e.dataset.dt));
+const vBracket = await vol();
+replies = ["```js\nconst p = mc.newPart(\"Plate\");\np.setVar(\"W\", \"20 mm\");\nconst s = p.sketch(\"XY\");\ns.rect(0, 0, \"W\", \"W\");\np.extrude(s, 2);\nawait p.build();\n```"];
+await pg.fill("#ai-q", "/new plate 20 × 20 × 2");
+await pg.keyboard.press("Enter");
+await waitDone();
+const vPlate = await vol();
+const tabs12b = await pg.evaluate(() => [...document.querySelectorAll("#doc-tabs [data-dt]")].map(e => e.dataset.dt));
+const img12 = await snap(pg, "slash-new");
+await keep();
+check("AI-12", l12.length === 6 && /no command \/nope/i.test(log12) && /after \/fast/.test(log12) && sentNothing && near(vPlate, 800) && tabs12b.length === tabs12.length + 1,
+  "/ lists the commands; an unknown or empty command sends nothing; /new makes a second part", { l12, sentNothing, vPlate, vBracket, tabs12, tabs12b }, img12a, img12);
+
+// AI-13 a conversation per part
+const logOf = () => pg.evaluate(() => document.querySelector("#ai-log").textContent);
+const plateLog = await logOf();
+await pg.click(`#doc-tabs [data-dt="${tabs12[tabs12.length - 1]}"]`);
+await idle(pg); await pg.waitForTimeout(300);
+await pg.evaluate(() => document.querySelector("#ai-q")?.focus());
+const bracketLog = await logOf();
+const img13 = await snap(pg, "history-bracket");
+await pg.click(`#doc-tabs [data-dt="${tabs12b[tabs12b.length - 1]}"]`);
+await idle(pg); await pg.waitForTimeout(300);
+await pg.evaluate(() => document.querySelector("#ai-q")?.focus());
+const plateAgain = await logOf();
+const kept13 = await pg.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith("mc:aiChat:")).length);
+check("AI-13", /plate 20/.test(plateLog) && /35 high/.test(bracketLog) && !/plate 20/.test(bracketLog) && /plate 20/.test(plateAgain) && !/36 high/.test(plateAgain) && kept13 >= 2,
+  "each part shows its own conversation, and both are kept", { bracketLog: bracketLog.slice(-300), plateAgain: plateAgain.slice(-300), kept13 }, img13);
 
 // AI-7
 await pg.click("#lang-btn");

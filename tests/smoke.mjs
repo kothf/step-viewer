@@ -22645,6 +22645,18 @@ return JSON.stringify({ out, ev, tm });`);
     await ap.click(".ai-review [data-ai=keep]");
     check(/1 edge/.test(chip) && withPick && Math.abs(vf - vWant) < 0.01 && /1 edge/.test(said) && chipGone && none,
       `1.942: a picked edge shows as a chip, goes with the request and is filleted through mc.selection(); × leaves it out (${JSON.stringify({ chip, withPick, len, vf, vWant, said, chipGone, none })})`);
+    // 1.948 (AI2b): / lists the commands, an unknown one sends nothing, the picture stays off until asked for.
+    const sentBefore = sent.length;
+    await ap.fill("#ai-q", "/");
+    await ap.waitForSelector("#ai-slash [data-ai-slash]");
+    const cmds = await ap.$$eval("#ai-slash [data-ai-slash]", bs => bs.map(b => b.getAttribute("data-ai-slash")));
+    await ap.fill("#ai-q", "/nonsense");
+    await ap.press("#ai-q", "Enter");
+    await ap.waitForTimeout(300);
+    const quiet = sent.length === sentBefore;
+    const picOff = (await ap.getAttribute(".ai-picchip", "aria-pressed")) === "false" && !lastBody.includes("image_url");
+    check(cmds.includes("new") && cmds.includes("picture") && quiet && picOff,
+      `1.948: / lists the Assistant's commands, an unknown command sends nothing, no picture goes by default (${JSON.stringify({ cmds, quiet, picOff })})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.

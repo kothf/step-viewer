@@ -41,7 +41,9 @@ Rules:
 - Sketch outlines must be closed for extrude and cut. Holes: circles in a sketch on a face, then p.cut(sketch).
 - Fillets and chamfers come last.
 - End with: const b = await p.build(); and log the volume. If b.ok is false the script failed.
-- When the part is open and the user asks for a change, keep what is there and change or add only what is asked.`;
+- When the part is open and the user asks for a change, keep what is there and change or add only what is asked.
+- Never use mc.ask or part.insert: nobody can answer questions during an assistant run. Picked faces and edges come from mc.selection().
+- A picture of the view may come with the request: use it to see what the user means; sizes still come from the facts and variables.`;
 
 /** The system message: rules, the API declarations, the open part's facts. */
 export function systemPrompt(declarations: string, part: PartFacts | null): string {
@@ -82,7 +84,8 @@ export function repairMessage(script: string, f: Failure): string {
 }
 
 /** Which model a request goes to: Reasoning for a new part or a long request, Fast for a short edit (FR-AI-004). */
-export function pickModel(text: string, partOpen: boolean): "fast" | "reasoning" {
+export function pickModel(text: string, partOpen: boolean, force?: "fast" | "reasoning"): "fast" | "reasoning" {
+  if (force) return force;
   const words = text.trim().split(/\s+/).filter(Boolean).length;
   if (!partOpen) return "reasoning";
   if (/\b(new part|make a|create a|design)\b/i.test(text)) return "reasoning";
@@ -103,6 +106,12 @@ export function varChanges(before: GlobalVar[] | undefined, after: GlobalVar[] |
 }
 
 /** Messages of one request: earlier turns of the conversation, then the new text. */
-export function turnMessages(history: ChatMessage[], text: string): ChatMessage[] {
-  return [...history.slice(-8), { role: "user", content: text }];
+/** Tokens a picture of the view counts for in the estimate (providers charge about this for a 1024 px picture). */
+export const PICTURE_TOKENS = 1100;
+/** Longest side of the picture sent, px. */
+export const PICTURE_SIDE = 1024;
+
+export function turnMessages(history: ChatMessage[], text: string, image?: string): ChatMessage[] {
+  const old = history.slice(-8).map(({ role, content }) => ({ role, content }));
+  return [...old, image ? { role: "user", content: text, image } : { role: "user", content: text }];
 }

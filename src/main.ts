@@ -4497,7 +4497,19 @@ const aiHost: import("./ai/panel").AiHost = {
   busy(on) { aiBusy = on; syncAiBtn(); },
   pick: () => (modeller.active ? modeller.aiSelection() : NO_PICK),
   partName: () => (modeller.active ? modeller.store?.doc.name ?? "" : ""),
+  async picture() {
+    if (!viewer.parts.length) return null;
+    const c = snapshot(viewer, annotations, { scale: 1, transparent: false, background: bgColor() });
+    const { PICTURE_SIDE } = await import("./ai/prompt");
+    const k = Math.min(1, PICTURE_SIDE / Math.max(c.width, c.height));
+    const out = document.createElement("canvas");
+    out.width = Math.max(1, Math.round(c.width * k)); out.height = Math.max(1, Math.round(c.height * k));
+    out.getContext("2d")!.drawImage(c, 0, 0, out.width, out.height);
+    return out.toDataURL("image/jpeg", 0.85);
+  },
 };
+// The open document changed (tab, open, close): the Assistant shows that document's own conversation.
+partListeners.push(() => aiPanel?.syncDoc());
 /** The quick prompt by the pointer (FR-AI-UX-005): from Alt+Space or the right-click menu's assistant items. */
 async function askAssistant(x: number, y: number, prefill: string, pick?: Pick) {
   const q = await import("./ai/quick");

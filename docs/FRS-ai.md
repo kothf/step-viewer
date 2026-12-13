@@ -76,7 +76,8 @@ Limits named up front:
 - Browsers call providers directly, so a provider must allow cross-origin requests: OpenAI, Anthropic (with its browser header), Gemini and OpenRouter do; Ollama needs `OLLAMA_ORIGINS` to list the app's address, which the Settings page says.
 - "OpenPort" is a tool-governance protocol (arXiv 2602.20196), not a model provider. AI1 treats an OpenPort gateway as an OpenAI-compatible base URL; its manifest is read in AI2 only if a gateway really serves one.
 - Keys are encrypted at rest with a browser-held key; any code running in the app's own page can still use them, as with every in-browser key. The desktop app's OS keychain is a later step.
-- AI1 sends text only (no view pictures): the metadata-only lock of FR-AI-005 is then always on.
+- AI1 sends text only (no view pictures). From AI2b a picture is sent only when the user turns it on (Settings ▸ Assistant ▸ Privacy, or the Picture chip above the request box); the metadata-only lock is the default. Old messages are sent without their pictures, and pictures are never kept with the conversation.
+- The conversation is kept per part in this browser (localStorage, 20 parts, 40 cards and 60,000 characters of model messages each); assemblies, drawings and an empty window keep none.
 - AI1 changes parts. Assemblies, drawings, selection-aware edits, audits and drawings in come in AI2 to AI6.
 
 ---
@@ -102,6 +103,8 @@ Limits named up front:
 | FR-AI-012 | After a try builds, the Parameters card lists the global variables the try added or changed (name, value field with unit). Changing a value changes the variable and the part rebuilds; no request is sent. During review the change joins the "AI:" step. |
 | FR-AI-013 | Keep makes the try one undo step "AI: <first words of the request>"; Discard throws it away with no redo step (a new part is closed). Ctrl+Z after Keep brings back the exact document from before the request. |
 | FR-AI-014 | A try fails when the script throws, the document check fails or a feature fails to build. The next try sends the script, the error and its line, and the failed features' messages. After 4 tries in all the panel says what the last error was and the document is unchanged. |
+| FR-AI-016 | (AI2) A request may start with a command: `/new <request>` makes a new part even with one open, `/fast` and `/deep <request>` choose the model, `/picture` turns the view picture on or off, `/clear` forgets this part's conversation, `/help` lists them. Typing `/` lists the commands (arrows, Tab completes); an unknown command or a missing request is said in the conversation and nothing is sent. |
+| FR-AI-017 | (AI2) Each part keeps its own conversation: switching documents shows that document's conversation, reopening the part brings it back, New conversation forgets it. A new part a request made takes the conversation along; Discard gives it back to the part before. |
 | FR-AI-015 | Stop (button or Esc in the panel) ends the request at once: the network request is aborted and a running script's worker is ended. |
 
 ### 4.3 Manufacturability audit (AI3)
@@ -168,4 +171,7 @@ Reference part for AI1, an L bracket: base 60 (X) × 40 (Y) × 4, upright 60 × 
 | AT-AI2-2 | Right-click that edge ▸ Round or chamfer with Assistant… | A one-line prompt opens by the pointer with "Round these edges " typed and focus in it; Enter sends with that edge; Esc closes it and the view has focus again |
 | AT-AI2-3 | Alt+Space with the top face picked | The prompt opens and names "1 face"; with nothing picked it says "the whole part" |
 | AT-AI2-4 | Context chips | Part name and "1 edge" shown; × on the pick chip sends the next request without it (no "Picked" in the request, `mc.selection()` empty); the token estimate equals the request's characters ÷ 4 rounded to 100 |
+| AT-AI2-6 | Picture on, Send "make it taller" | The provider gets the request text plus one JPEG of the view (longest side ≤ 1024 px) in its own format (OpenAI image_url, Anthropic image block, Gemini inline_data); the token estimate grows by 1,100; with the lock on no image goes and the card says nothing of a picture |
+| AT-AI2-7 | `/` in the box, then `/new plate 20 × 20 × 2` with a part open, `/fast`, `/nope` | The list shows the six commands; `/new` makes a second part and leaves the first unchanged; `/fast` alone says the request is missing; `/nope` says there is no such command; neither sends anything |
+| AT-AI2-8 | Ask on part A, open part B, ask, go back to A; reload the page and open A | A shows only its own cards, B only its own; after the reload A's cards and model messages come back; New conversation on A forgets it after a reload too |
 | AT-AI2-5 | Russian UI | Every new label, chip and menu item in Russian |

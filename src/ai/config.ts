@@ -31,7 +31,8 @@ export const providerInfo = (id: string): ProviderInfo => PROVIDERS.find(p => p.
 
 /** What is stored per provider (no key). */
 export interface ProviderSettings { base: string; fast: string; reasoning: string }
-export interface AiConfig { provider: ProviderId | ""; providers: Partial<Record<ProviderId, ProviderSettings>> }
+/** `picture`: a picture of the view goes with requests; false (the default) = the metadata-only lock (FR-AI-005). */
+export interface AiConfig { provider: ProviderId | ""; providers: Partial<Record<ProviderId, ProviderSettings>>; picture?: boolean }
 
 export const CONFIG_KEY = "mc:ai";
 /** Encrypted keys by provider (written by keys.ts). */
@@ -46,6 +47,7 @@ export function parseConfig(text: string | null): AiConfig {
     const d = JSON.parse(text) as Partial<AiConfig>;
     if (d && typeof d === "object") {
       if (PROVIDERS.some(p => p.id === d.provider)) out.provider = d.provider as ProviderId;
+      if (d.picture === true) out.picture = true;
       for (const p of PROVIDERS) {
         const s = d.providers?.[p.id];
         if (s && typeof s === "object") out.providers[p.id] = { base: String(s.base ?? ""), fast: String(s.fast ?? ""), reasoning: String(s.reasoning ?? "") };
