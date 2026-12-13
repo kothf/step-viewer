@@ -7,15 +7,19 @@ import type { PartDoc } from "../model/types";
 
 export type ToSandbox =
   | { type: "run"; code: string; doc: PartDoc | import("../asm/types").AsmDoc | null; version: string; selection?: import("./api").Selection; params?: Record<string, number | string | boolean>; materials?: import("../tools/materials").Material[] }
-  | { type: "built"; id: number; info?: BuildInfo; error?: string };
+  | { type: "built"; id: number; info?: BuildInfo; error?: string }
+  | { type: "answer"; id: number; value?: unknown; error?: string };
 export type FromSandbox =
   | { type: "log"; kind: "log" | "warn" | "error"; text: string }
   | { type: "build"; id: number; doc: PartDoc }
+  | { type: "ask"; id: number; q: import("./ask").AskRequest }
+  | { type: "export"; id: number; req: import("./ask").ExportRequest }
   | { type: "done"; result: import("./run").RunResult };
 
 const post = self.postMessage.bind(self) as (m: FromSandbox) => void;
 const g = self as unknown as Record<string, unknown>;
 const waiting = new Map<number, { ok: (i: BuildInfo) => void; no: (e: Error) => void }>();
+const answers = new Map<number, { ok: (v: unknown) => void; no: (e: Error) => void }>();
 let next = 0;
 
 self.onmessage = (ev: MessageEvent<ToSandbox>) => {
@@ -26,10 +30,18 @@ self.onmessage = (ev: MessageEvent<ToSandbox>) => {
     if (m.info) w?.ok(m.info); else w?.no(new Error(m.error ?? "The part could not be built"));
     return;
   }
+  if (m.type === "answer") {
+    const w = answers.get(m.id);
+    answers.delete(m.id);
+    if (m.error === undefined) w?.ok(m.value); else w?.no(new Error(m.error));
+    return;
+  }
   if (m.type !== "run") return;
   lockDown();
   void runMacro(m.code, m.doc, {
     build: doc => new Promise((ok, no) => { const id = ++next; waiting.set(id, { ok, no }); post({ type: "build", id, doc }); }),
+    ask: q => new Promise((ok, no) => { const id = ++next; answers.set(id, { ok, no }); post({ type: "ask", id, q }); }),
+    exportFile: req => new Promise((ok, no) => { const id = ++next; answers.set(id, { ok: v => ok(v as { name: string; size: number }), no }); post({ type: "export", id, req }); }),
   }, (kind, text) => post({ type: "log", kind, text }), m.version, m.selection, m.params, m.materials).then(result => post({ type: "done", result }));
 };
 

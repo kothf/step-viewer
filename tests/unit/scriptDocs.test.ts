@@ -23,7 +23,31 @@ const host: ScriptHost = {
     const data = r.body ? analyzeMesh(modeller.mesh(r.body, doc.name, [0.7, 0.7, 0.7]) as never) : null;
     return buildInfo(doc, { statuses: r.statuses, data, faceNames: r.body?.names ?? [], props: r.body ? modeller.props(r.body) : null });
   },
+  // Questions get their default (or a stand-in answer), so the mc.ask examples run (SC9a).
+  async ask(q) {
+    switch (q.kind) {
+      case "value": return q.def ?? 10;
+      case "text": return q.def ?? "text";
+      case "choice": return q.def ?? q.options[0];
+      case "yesno": return true;
+      case "pick": return { faces: [], edges: [] };
+      case "file": return { name: "holes.csv", text: "x,y\n10,20\n" };
+      case "model": return { name: "box.step", ...(await boxBrep()) };
+    }
+  },
+  async exportFile(r) { return { name: r.name, size: 100 }; },
 };
+
+/** A BREP of a 20 mm cube, the stand-in answer to `part.insert()`. */
+async function boxBrep() {
+  const { mc } = makeMc(null, host, { version: "dev", log: () => {} });
+  const q = mc.newPart("Box");
+  const k = q.sketch("XY"); k.rect(0, 0, 20, 20);
+  q.extrude(k, 20);
+  modeller ??= new Modeller(await occ());
+  const r = modeller.evaluate(q.json() as PartDoc);
+  return modeller.brepText(r.body!);
+}
 
 /** Every key of an object a run hands out, own and inherited (not Object's). */
 function keysOf(o: object): string[] {
@@ -42,7 +66,7 @@ test("AT-SC5-1 the reference names every member a run hands out, and nothing els
   const { mc: mc2 } = makeMc(null, host, { version: "dev", log: () => {} });
   const a = mc2.newAsm("A");
   const c = a.insert(a.newPart("Q"));
-  const handles: [Owner, object][] = [["Mc", mc], ["Part", p], ["Sketch", s], ["Feature", f], ["Drawing", d], ["Asm", a], ["Component", c]];
+  const handles: [Owner, object][] = [["Mc", mc], ["Ask", mc.ask], ["Part", p], ["Sketch", s], ["Feature", f], ["Drawing", d], ["Asm", a], ["Component", c]];
   for (const [owner, obj] of handles) {
     const documented = membersOf(owner).map(x => x.name).sort();
     const real = keysOf(obj);

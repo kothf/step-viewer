@@ -21794,6 +21794,62 @@ return JSON.stringify({ out, ev, tm });`);
     await ctx.close();
   }
   if (inShard(2)) {
+    // macros SC9a: mc.ask.value opens a question over the Macros window; a bad value is named under the field and kept;
+    // "2 in" makes the plate 50.8 mm thick; part.export("stl") downloads an STL of the plate when the run ends;
+    // Cancel on a question stops the run and leaves the part as it was (AT-SC9-1..5).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    const files = {};
+    mp.on("download", async d => { const p = await d.path().catch(() => null); if (p) files[d.suggestedFilename()] = await readFile(p); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.click("#mac-dlg [data-a=new]");
+    await mp.fill("#mac-code", `const p = mc.newPart("Plate");\nconst s = p.sketch("XY");\ns.rect(0, 0, 100, 60);\nconst t = await mc.ask.value("Plate thickness?", 20, { min: 1, max: 100 });\np.extrude(s, t);\nconst f = await p.export("stl", { name: "plate", quality: "coarse" });\nlog(f.name, f.size);`);
+    await mp.click("#mac-dlg [data-a=run]");
+    await mp.waitForSelector("#mac-ask[open]", { timeout: 30000 }).catch(() => {});
+    const q = await mp.evaluate(() => ({ prompt: document.querySelector("#mac-ask-q")?.textContent, value: document.querySelector("#mac-ask [data-k=v]")?.value, focus: document.activeElement?.getAttribute("data-k") }));
+    await mp.fill("#mac-ask [data-k=v]", "500");
+    await mp.click("#mac-ask [data-a=ok]");
+    const bad = await mp.evaluate(() => ({ open: document.querySelector("#mac-ask")?.open, text: document.querySelector("#mac-ask-bad")?.textContent, hidden: document.querySelector("#mac-ask-bad")?.hidden, value: document.querySelector("#mac-ask [data-k=v]")?.value }));
+    await mp.fill("#mac-ask [data-k=v]", "2 in");
+    await mp.keyboard.press("Enter");
+    const macPoll = async (ok, ms, arg) => { const end = Date.now() + ms; while (Date.now() < end) { if (await mp.evaluate(ok, arg)) return; await mp.waitForTimeout(300); } };
+    await macPoll(async () => { const st = await window.__sv.macros(); return st.runs > 0 && !st.running; }, 180000);
+    for (let i = 0; i < 50 && !files["plate.stl"]; i++) await mp.waitForTimeout(100);
+    const got = await mp.evaluate(async () => {
+      const st = await window.__sv.macros();
+      const ex = window.__sv.model?.store?.doc.features.find(f => f.type === "extrude");
+      return { ok: st.lastResult?.ok, saved: st.saved, depth: ex?.depth?.v, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    const stl = files["plate.stl"];
+    const tris = stl ? stl.readUInt32LE(80) : 0;
+    check(q.prompt === "Plate thickness?" && q.value === "20" && q.focus === "v" && bad.open && /At most 100 mm/.test(bad.text ?? "") && !bad.hidden && bad.value === "500"
+      && got.ok && Math.abs(got.depth - 50.8) < 1e-9 && JSON.stringify(got.saved) === JSON.stringify(["plate.stl"]) && /Saved plate\.stl/.test(got.out)
+      && stl && tris >= 12 && stl.length === 84 + 50 * tris,
+      `macros SC9a: the question takes "2 in" after refusing 500, and the run saves plate.stl of the 50.8 mm plate (${JSON.stringify({ q, bad, got: { ...got, out: got.out.slice(-200) }, stl: stl?.length, tris })})`);
+    // Cancel on the question stops the run; the part keeps its 50.8 mm.
+    const runs = (await mp.evaluate(async () => (await window.__sv.macros()).runs));
+    await mp.fill("#mac-code", `const e = part.features().find(f => f.type === "extrude");\npart.edit(part.feature(e.id), { depth: await mc.ask.value("Depth?", 10) });`);
+    await mp.click("#mac-dlg [data-a=run]");
+    await mp.waitForSelector("#mac-ask[open]", { timeout: 30000 }).catch(() => {});
+    await mp.click("#mac-ask [data-a=cancel]");
+    await macPoll(async n => { const st = await window.__sv.macros(); return st.runs > n && !st.running; }, 60000, runs);
+    const cancelled = await mp.evaluate(async () => {
+      const st = await window.__sv.macros();
+      return { stopped: st.lastResult?.stopped, depth: window.__sv.model?.store?.doc.features.find(f => f.type === "extrude")?.depth?.v, ask: !!document.querySelector("#mac-ask[open]") };
+    });
+    check(cancelled.stopped === "user" && Math.abs(cancelled.depth - 50.8) < 1e-9 && !cancelled.ask,
+      `macros SC9a: Cancel on a question stops the run and leaves the part as it was (${JSON.stringify(cancelled)})`);
+    await ctx.close();
+  }
+  if (inShard(2)) {
     // model 1.805: Revolve about a line drawn alone in another sketch; both sketches stay drawn; Extrude takes a sketch clicked in the view.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const rp = await ctx.newPage();

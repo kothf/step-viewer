@@ -11,6 +11,8 @@ import { fillText } from "./fillText";
 import type { AsmDoc } from "../asm/types";
 
 import { userMaterials } from "../tools/materials";
+import type { AskRequest } from "./ask";
+import { exportBytes } from "./exportFile";
 export const DEFAULT_LIMIT_S = 60;
 
 export interface RunOptions {
@@ -26,6 +28,13 @@ export interface RunOptions {
   log(kind: "log" | "warn" | "error", text: string): void;
   /** Kernel for `build()`, made on the first build. */
   kernel(): Promise<ModelKernel>;
+  /**
+   * Answers a question of the macro (FR-SC-142): the answer, or null when the person cancels, which stops the
+   * run. A `model` question answers with the file `{ name, data }`; the runner reads it into a body.
+   */
+  ask?(q: AskRequest): Promise<unknown>;
+  /** Why this run cannot ask, when `ask` is absent (a run on files). */
+  noAsk?: string;
 }
 
 export interface Running {
@@ -55,6 +64,7 @@ export function runInSandbox(o: RunOptions): Running {
   const resume = () => { if (--building === 0 && !over) arm(); };
   arm();
   const send = (m: ToSandbox) => w.postMessage(m);
+  const files: { name: string; data: Uint8Array }[] = [];
   w.onmessage = async (ev: MessageEvent<FromSandbox>) => {
     const m = ev.data;
     if (over || !m || typeof m !== "object") return;
@@ -71,10 +81,39 @@ export function runInSandbox(o: RunOptions): Running {
         send(r ? { type: "built", id: m.id, info: buildInfo(doc, r) } : { type: "built", id: m.id, error: "The build was replaced by a newer one" });
       } catch (e) { if (!over) send({ type: "built", id: m.id, error: (e as Error).message }); }
       finally { resume(); }
+    } else if (m.type === "ask") {
+      // The clock stops while the question is open: a person thinking is not the macro's time (FR-SC-142).
+      if (!o.ask) { send({ type: "answer", id: m.id, error: o.noAsk ?? "This run cannot ask questions" }); return; }
+      pause();
+      try {
+        const a = await o.ask(m.q);
+        if (over) return;
+        if (a == null) { finish({ ok: false, error: "Stopped", line: null, stopped: "user" }); return; }
+        if (m.q.kind === "model") {
+          const f = a as { name: string; data: ArrayBuffer };
+          const k = await o.kernel();
+          const b = await k.importBody(f.data, f.name);
+          if (over) return;
+          send({ type: "answer", id: m.id, value: { name: f.name, ...b } });
+        } else send({ type: "answer", id: m.id, value: a });
+      } catch (e) { if (!over) send({ type: "answer", id: m.id, error: (e as Error).message || "The answer could not be read" }); }
+      finally { resume(); }
+    } else if (m.type === "export") {
+      pause();
+      try {
+        const doc = m.req.doc;
+        await fillText(doc);
+        if ("components" in doc) checkAsm(doc); else check(doc);
+        const data = await exportBytes(await o.kernel(), m.req);
+        if (over) return;
+        files.push({ name: m.req.name, data });
+        send({ type: "answer", id: m.id, value: { name: m.req.name, size: data.length } });
+      } catch (e) { if (!over) send({ type: "answer", id: m.id, error: (e as Error).message || "The file could not be made" }); }
+      finally { resume(); }
     } else if (m.type === "done") {
       const r = m.result;
       if (r?.ok && (r.doc || r.asm)) { try { if (r.doc) { await fillText(r.doc); check(r.doc); } if (r.asm) { await fillText(r.asm); checkAsm(r.asm); } } catch (e) { finish({ ok: false, error: (e as Error).message, line: null }); return; } }
-      finish(r ?? { ok: false, error: "The macro ended without a result", line: null });
+      finish(r ? (r.ok && files.length ? { ...r, files } : r) : { ok: false, error: "The macro ended without a result", line: null });
     }
   };
   w.onerror = e => { e.preventDefault(); finish({ ok: false, error: e.message || "The macro stopped", line: null }); };

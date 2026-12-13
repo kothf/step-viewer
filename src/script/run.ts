@@ -42,6 +42,8 @@ export interface RunResult {
   line?: number | null;
   /** What the script returned, as the console writes it. */
   value?: string;
+  /** Files the run exported (FR-SC-140), made by the runner; the page saves them only when `ok`. */
+  files?: { name: string; data: Uint8Array }[];
 }
 
 /**

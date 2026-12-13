@@ -16,6 +16,8 @@ import { mateName } from "../asm/mateName";
 import type { Feature, FeatureType, GlobalVar, Num, PartDoc, PlaneRef, SketchFeature, SkDim, SkEnt, SkRel, V3, EdgeRef, FaceRef, HoleFeature, LineRef, SweepPath } from "../model/types";
 import { applyHoleSize } from "../model/advHole";
 import { holeSize, majorOf } from "../model/holes";
+import { isSheetBase } from "../sheetmetal/types";
+import { EXPORT_FORMATS, EXPORT_QUALITY, TEXT_FILES, exportFileName, type AskRequest, type ExportRequest } from "./ask";
 
 export const API_VERSION = 1;
 const DEG = Math.PI / 180;
@@ -44,8 +46,18 @@ export interface Inertia {
   axes: [V3, V3, V3];
 }
 
-/** Builds a working copy in the geometry kernel. */
-export interface ScriptHost { build(doc: PartDoc): Promise<BuildInfo> }
+/** Builds a working copy in the geometry kernel; asks the person running the macro (SC9a); makes files. */
+export interface ScriptHost {
+  build(doc: PartDoc): Promise<BuildInfo>;
+  /** A question while the run goes on (FR-SC-142): the answer, or null when the person cancels. */
+  ask?(q: AskRequest): Promise<unknown>;
+  /** Makes a file the run exports (FR-SC-140); the page saves it once the run ended well. */
+  exportFile?(r: ExportRequest): Promise<{ name: string; size: number }>;
+}
+/** What `part.export` and `asm.export` give: the file name and its size in bytes. */
+export interface Exported { name: string; size: number }
+/** What `mc.ask.file` gives: the file name and its text. */
+export interface TextFile { name: string; text: string }
 
 /** A script error the console shows as is (no stack). */
 export class ScriptError extends Error { constructor(msg: string) { super(msg); this.name = "ScriptError"; } }
@@ -229,6 +241,45 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     const walk = (x: unknown): unknown => typeof x === "string" ? one(x) : Array.isArray(x) ? x.map(walk)
       : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, walk(y)])) : x;
     return walk(v) as T;
+  };
+
+  // ---------- questions and files (FR-SC-140..142, SC9a) ----------
+  const askHost = async (q: AskRequest): Promise<unknown> => {
+    if (!host.ask) throw new ScriptError("This run cannot ask questions");
+    const a = await host.ask(q);
+    if (a === null || a === undefined) throw new ScriptError("Cancelled");
+    return a;
+  };
+  const promptOf = (p: unknown, fallback?: string): string => {
+    const s = p == null && fallback ? fallback : p;
+    if (typeof s !== "string" || !s.trim()) throw new ScriptError("A question needs its text, like \"Plate width?\"");
+    if (s.length > 300) throw new ScriptError("A question is at most 300 characters");
+    return s.trim();
+  };
+  const optsOf = <T extends object>(x: unknown, keys: string[], what: string): Partial<T> => {
+    if (x == null) return {};
+    if (typeof x !== "object" || Array.isArray(x)) throw new ScriptError(`${what}: options are an object, like { ${keys[0]}: … }`);
+    for (const k of Object.keys(x)) if (!keys.includes(k)) throw new ScriptError(`${what}: unknown option "${k}" (${keys.join(", ")})`);
+    return x as Partial<T>;
+  };
+  /** File names exported in this run, lower case. */
+  const exported = new Set<string>();
+  const exportOf = async (of: "part" | "asm", doc: PartDoc | AsmDoc, format: unknown, o0: unknown): Promise<Exported> => {
+    const what = of === "asm" ? "asm.export()" : "part.export()";
+    const fmt = typeof format === "string" ? format.toLowerCase() : format;
+    if (typeof fmt !== "string" || !(EXPORT_FORMATS as readonly string[]).includes(fmt)) throw new ScriptError(`${what}: format "${String(format)}": use ${of === "asm" ? "\"step\", \"stl\" or \"3mf\"" : "\"step\", \"stl\", \"3mf\" or \"dxf\""}`);
+    if (fmt === "dxf" && of === "asm") throw new ScriptError("asm.export(): \"dxf\" is the flat pattern of a sheet metal part; an assembly exports \"step\", \"stl\" or \"3mf\"");
+    if (fmt === "dxf" && !(doc as PartDoc).features.some(isSheetBase)) throw new ScriptError(`part.export(): ${doc.name} is not sheet metal; "dxf" saves a flat pattern`);
+    const o = optsOf<{ name: string; quality: string }>(o0, ["name", "quality"], what);
+    const quality = o.quality ?? "fine";
+    if (!(EXPORT_QUALITY as readonly string[]).includes(quality)) throw new ScriptError(`${what}: quality "${String(quality)}": use "coarse", "fine" or "xfine"`);
+    let name: string;
+    try { name = exportFileName(o.name, doc.name, fmt); } catch (e) { throw new ScriptError(`${what}: ${(e as Error).message}`); }
+    if (exported.has(name.toLowerCase())) throw new ScriptError(`${what}: this run saves ${name} already; give the file another name`);
+    if (!host.exportFile) throw new ScriptError("Files cannot be saved here");
+    exported.add(name.toLowerCase());
+    if (of === "part") refreshExprs(doc as PartDoc, "mm");
+    return host.exportFile({ of, doc: copy(doc), format: fmt as ExportRequest["format"], name, quality: quality as ExportRequest["quality"] });
   };
 
   /** The part API over one part document (FR-SC-010..030); assemblies give one per embedded part (FR-SC-081). */
@@ -1162,6 +1213,23 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         return copy(info);
       },
 
+      // ---------- files (FR-SC-140, FR-SC-141) ----------
+      /** Makes a STEP, STL or 3MF file of the part (DXF = a sheet metal flat pattern); saved when the run ends well. */
+      async export(format: "step" | "stl" | "3mf" | "dxf", opts?: { name?: string; quality?: "coarse" | "fine" | "xfine" }): Promise<Exported> {
+        return exportOf("part", D(), format, opts);
+      },
+      /** Asks for a STEP, IGES or BREP file and adds it as an Insert body feature. */
+      async insert(prompt?: string, opts?: { heal?: boolean; name?: string }): Promise<Handle> {
+        D();
+        const o = optsOf<{ heal: boolean; name: string }>(opts, ["heal", "name"], "part.insert()");
+        if (o.heal != null && typeof o.heal !== "boolean") throw new ScriptError("part.insert(): heal is true or false");
+        const r = await askHost({ kind: "model", prompt: promptOf(prompt, "Choose a STEP, IGES or BREP file to insert") }) as { name: string; brep: string; solids: number; faces: number };
+        if (!r || typeof r.brep !== "string" || !r.brep) throw new ScriptError("The file holds no body to insert");
+        const heal = o.heal ?? !r.solids;
+        const f = add<Extract<Feature, { type: "import" }>>({ type: "import", name: o.name, file: String(r.name), brep: r.brep, tol: { v: 0.1 }, ...(heal ? { heal: true } : {}) });
+        return featureHandle(f);
+      },
+
       // ---------- geometry queries (FR-SC-110..114) ----------
       owner(ref: FaceHandle | EdgeRef | string): Handle | null {
         const n = refFaces(ref)[0];
@@ -1466,6 +1534,12 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
       return [...qty].map(([k, q], i) => ({ item: i + 1, name: d.parts[k]?.name ?? k, qty: q }));
     },
     json() { return copy(A()); },
+    /** Makes a STEP, STL or 3MF file of the assembly; saved when the run ends well (FR-SC-140). */
+    async export(format: "step" | "stl" | "3mf", opts?: { name?: string; quality?: "coarse" | "fine" | "xfine" }): Promise<Exported> {
+      const d = A();
+      for (const e of Object.values(d.parts)) if (!e.asm) refreshExprs(e.doc, "mm");
+      return exportOf("asm", d, format, opts);
+    },
   };
 
   // ---------- a drawing (FR-SC-086, SC4b) ----------
@@ -1503,8 +1577,65 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     };
   };
 
+  // ---------- questions (FR-SC-142) ----------
+  const ask = {
+    /** Asks for a number: plain or with a unit ("2 in", "30 deg"); gives mm, degrees, or a plain number with unit "none". */
+    async value(prompt: string, def?: number, opts?: { unit?: "mm" | "deg" | "none"; min?: number; max?: number }): Promise<number> {
+      const o = optsOf<{ unit: string; min: number; max: number }>(opts, ["unit", "min", "max"], "ask.value()");
+      const u = o.unit ?? "mm";
+      if (u !== "mm" && u !== "deg" && u !== "none") throw new ScriptError(`ask.value(): unit "${String(u)}": use "mm", "deg" or "none"`);
+      for (const [k, v] of [["default", def], ["min", o.min], ["max", o.max]] as const) if (v != null && (typeof v !== "number" || !Number.isFinite(v))) throw new ScriptError(`ask.value(): ${k} must be a number`);
+      if (o.min != null && o.max != null && o.min > o.max) throw new ScriptError("ask.value(): min is above max");
+      const q: AskRequest = { kind: "value", prompt: promptOf(prompt), unit: u, ...(def != null ? { def } : {}), ...(o.min != null ? { min: o.min } : {}), ...(o.max != null ? { max: o.max } : {}) };
+      const v = await askHost(q);
+      if (typeof v !== "number" || !Number.isFinite(v)) throw new ScriptError("The answer is not a number");
+      return v;
+    },
+    /** Asks for a line of text. */
+    async text(prompt: string, def?: string): Promise<string> {
+      if (def != null && typeof def !== "string") throw new ScriptError("ask.text(): the default is text");
+      return String(await askHost({ kind: "text", prompt: promptOf(prompt), ...(def != null ? { def } : {}) }));
+    },
+    /** Asks for one of the given options; gives the option. */
+    async choice(prompt: string, options: string[], def?: string): Promise<string> {
+      if (!Array.isArray(options) || options.length < 2 || options.length > 50 || options.some(x => typeof x !== "string" || !x.trim())) throw new ScriptError("ask.choice(): give 2 to 50 options as texts");
+      if (new Set(options).size !== options.length) throw new ScriptError("ask.choice(): an option is listed twice");
+      if (def != null && !options.includes(def)) throw new ScriptError(`ask.choice(): the default "${String(def)}" is not one of the options`);
+      const v = await askHost({ kind: "choice", prompt: promptOf(prompt), options: [...options], ...(def != null ? { def } : {}) });
+      if (!options.includes(v as string)) throw new ScriptError("The answer is not one of the options");
+      return v as string;
+    },
+    /** Asks a yes or no question; gives true for Yes. */
+    async yesNo(prompt: string): Promise<boolean> {
+      return (await askHost({ kind: "yesno", prompt: promptOf(prompt) })) === true;
+    },
+    /** Asks to pick faces or edges in the view; gives them like `mc.selection()`. */
+    async pick(prompt: string, opts?: { kind?: "face" | "edge" | "any"; count?: number }): Promise<{ faces: FaceHandle[]; edges: EdgeRef[] }> {
+      const o = optsOf<{ kind: string; count: number }>(opts, ["kind", "count"], "ask.pick()");
+      const what = o.kind ?? "face";
+      if (what !== "face" && what !== "edge" && what !== "any") throw new ScriptError(`ask.pick(): kind "${String(what)}": use "face", "edge" or "any"`);
+      const count = o.count ?? 1;
+      if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > 100) throw new ScriptError("ask.pick(): count is a whole number from 1 to 100");
+      if (!main.doc) throw new ScriptError("ask.pick(): picking works on a part; open one or call mc.newPart() first");
+      const r = await askHost({ kind: "pick", prompt: promptOf(prompt), what, count }) as Selection;
+      const faces = Array.isArray(r?.faces) ? r.faces.filter(x => typeof x === "string") : [];
+      const edges = Array.isArray(r?.edges) ? r.edges.filter(e => Array.isArray(e) && e.length === 2) : [];
+      return { faces: faces.map(face => ({ face })), edges: edges.map(e => ({ faces: [String(e[0]), String(e[1])] as [string, string] })) };
+    },
+    /** Asks for a text file (CSV, TXT, JSON or TSV, at most 5 MB); gives its name and text. */
+    async file(prompt?: string, opts?: { accept?: string[] }): Promise<TextFile> {
+      const o = optsOf<{ accept: string[] }>(opts, ["accept"], "ask.file()");
+      const acc = (o.accept ?? [...TEXT_FILES]).map(x => typeof x === "string" ? x.replace(/^\./, "").toLowerCase() : x);
+      if (!Array.isArray(acc) || !acc.length || acc.some(x => !(TEXT_FILES as readonly unknown[]).includes(x))) throw new ScriptError(`ask.file(): accept lists ${TEXT_FILES.map(x => `"${x}"`).join(", ")}`);
+      const r = await askHost({ kind: "file", prompt: promptOf(prompt, "Choose a file to read"), accept: acc as string[] }) as TextFile;
+      if (!r || typeof r.text !== "string") throw new ScriptError("The file could not be read");
+      return { name: String(r.name), text: r.text };
+    },
+  };
+
   const mc = {
     apiVersion: API_VERSION,
+    ask,
     drawing,
     version: o.version,
     get units() { return main.doc?.units.length ?? asmDoc?.units.length ?? "mm"; },
