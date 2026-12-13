@@ -22744,7 +22744,10 @@ return JSON.stringify({ out, ev, tm });`);
     // inside corner between base and upright, Locate picks its faces, a change marks the list out of date.
     await ap.fill("#ai-q", "");
     const sent3 = sent.length;
-    await ap.click(".ai-dfm > summary");
+    for (let i = 0; i < 5 && !(await ap.isVisible("[data-dfm=run]")); i++) {
+      if (!(await ap.$eval(".ai-dfm", d => d.open))) await ap.click(".ai-dfm > summary");
+      await ap.waitForSelector("[data-dfm=run]", { state: "visible", timeout: 2000 }).catch(() => {});
+    }
     await ap.selectOption("[data-dfm=process]", "fdm");
     await ap.click("[data-dfm=run]");
     const fdmNone = !!(await ap.$("[data-v=dfmnone]"));
