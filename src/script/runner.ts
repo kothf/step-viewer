@@ -28,6 +28,9 @@ export interface RunOptions {
   event?: import("./events").EventInfo;
   /** The open drawing and the label words for new views (SC10). */
   drawing?: import("./drawingApi").DrawingInfo;
+  /** The open vault (SC12c): what the macro sees at the start, and its reads. */
+  vault?: import("./vaultApi").VaultIntro;
+  vaultQuery?(r: import("./vaultApi").VaultOp): Promise<unknown>;
   /** Seconds before the run is stopped. */
   limit?: number;
   log(kind: "log" | "warn" | "error", text: string): void;
@@ -134,6 +137,15 @@ export function runInSandbox(o: RunOptions): Running {
         send({ type: "answer", id: m.id, value: built });
       } catch (e) { if (!over) send({ type: "answer", id: m.id, error: (e as Error).message || "The assembly could not be built" }); }
       finally { resume(); }
+    } else if (m.type === "vault") {
+      pause();
+      try {
+        if (!o.vaultQuery) throw new Error("The vault cannot be read here");
+        const value = await o.vaultQuery(m.r);
+        if (over) return;
+        send({ type: "answer", id: m.id, value });
+      } catch (e) { if (!over) send({ type: "answer", id: m.id, error: (e as Error).message || "The vault could not be read" }); }
+      finally { resume(); }
     } else if (m.type === "done") {
       const r = m.result;
       if (r?.ok && (r.doc || r.asm)) { try { if (r.doc) { await fillText(r.doc); check(r.doc); } if (r.asm) { await fillText(r.asm); checkAsm(r.asm); } } catch (e) { finish({ ok: false, error: (e as Error).message, line: null }); return; } }
@@ -141,6 +153,6 @@ export function runInSandbox(o: RunOptions): Running {
     }
   };
   w.onerror = e => { e.preventDefault(); finish({ ok: false, error: e.message || "The macro stopped", line: null }); };
-  send({ type: "run", code: o.code, doc: o.doc, version: o.version, selection: o.selection, params: o.params, materials: userMaterials(), event: o.event, drawing: o.drawing });
+  send({ type: "run", code: o.code, doc: o.doc, version: o.version, selection: o.selection, params: o.params, materials: userMaterials(), event: o.event, drawing: o.drawing, vault: o.vault });
   return { done, stop: () => finish({ ok: false, error: "Stopped", line: null, stopped: "user" }) };
 }

@@ -513,3 +513,26 @@ Record now works over an open assembly too. Stop compares the assembly at Record
 | AT-SC12b-4 | No change; a new washer part inserted | nothing recorded; the washer comes back as a new part |
 | AT-SC12b-5 (smoke) | Record in an open assembly, move a component, Stop | a macro with one `a.move` line is saved |
 | AT-SC12b-6 (hands-on) | Record in the Pin joint assembly, insert a part from the Insert panel, add a mate by clicks, Stop, undo everything, run the recording | the assembly comes back as it was at Stop |
+
+### 15.11 SC12c: the vault
+
+A macro reads the open vault and checks the open document out and in. Nothing here works without a vault open in the app: `mc.vault` is null then. Reading goes to the page (the sandbox has no storage); check out and check in of the open document are done by the page after the run, in this order: check out, apply the run's changes, save the working copy, check in. A run that fails does none of them.
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-180 | `mc.vault` gives the vault's `name`, the `user` working in it, and `current`: the vault file of the document on screen (part, assembly or drawing) or null. A file is described as `{ id, path, name, folder, kind, version, revision, state, checkedOutBy, mine, date, user, comment, card }` (`version` and `date`, `user`, `comment` of its latest version; `card` = data card values). |
+| FR-SC-181 | `await mc.vault.search(text | { text, state, kind, revision, checkedOutBy, folder, from, to, fields, content })` gives the files the vault's own search finds, sorted by path; unknown keys and kinds are refused with the list of known ones. `files(folder?)` lists a folder and the folders below it. |
+| FR-SC-182 | `file(ref)` takes an id, a path or a file name; a name two files share is refused with both paths, an unknown one with the nearest names. `history(ref)` gives each version (`version`, `revision`, `state`, `date`, `user`, `comment`), `whereUsed(ref)` and `contains(ref)` the reference trees `{ path, version, qty, children }`. |
+| FR-SC-183 | `checkOut()` checks the open document out when the run ends well; refused at the call when there is no vault file on screen, it is checked out by someone else, its state cannot be checked out, or the vault has a newer version than the one on screen. Checked out to this user already = nothing to do. |
+| FR-SC-184 | `checkIn(comment, { keep })` checks the open document in after the run's changes are applied (the next version, or no new version when nothing changed); refused at the call when the vault wants a comment and gets none, or the document is not checked out to this user and `checkOut()` was not called first. The console says the version made. |
+| FR-SC-185 | A run that changes a vault document that is read-only and does not check it out still changes it on screen, and the console says that Save will not reach the vault until it is checked out. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC12c-1 | A vault with Plate.mcadprt, Pin.mcadprt, Box.mcadasm (uses both) and a drawing | `search("plate")` finds Plate; `search({ kind: "assembly" })` finds Box; `search({ colour: "red" })` is refused naming the known keys |
+| AT-SC12c-2 | Same vault, Pin checked in twice | `history("Pin.mcadprt")` gives versions 1 to 3 with their comments; `whereUsed("Pin.mcadprt")` gives Box; `contains("Box.mcadasm")` gives Plate and Pin |
+| AT-SC12c-3 | Two files named Plate.mcadprt in two folders | `file("Plate.mcadprt")` is refused naming both paths; `file("a/Plate.mcadprt")` works |
+| AT-SC12c-4 | A part from the vault, checked in; a macro calls `checkOut()`, adds a feature and `checkIn("Added a hole")` | the vault has a new version with that comment and the feature; the part is checked in again |
+| AT-SC12c-5 | The same with the part checked out by someone else | the run stops at `checkOut()` naming the user; nothing changes |
+| AT-SC12c-6 (smoke) | A browser vault, a part added and opened from it, a macro with `checkOut()` and `checkIn("x")` | version 2 in the vault |
+| AT-SC12c-7 (hands-on) | Vault explorer next to the Macros window: a macro that lists every released part and its revision, then checks the open part out, changes a variable and checks it in | the list matches the explorer; the explorer shows the new version |
