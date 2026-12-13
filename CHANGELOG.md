@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.956.0] - 2026-12-13
+
+### Added
+
+- Macros can read the open vault through `mc.vault`: search files by text or by card field, list a folder, and read a file's history, where it is used and what it contains. A file is named by its path, its name or its id; a name two folders share is refused with both paths.
+- A macro can check the document on screen out of the vault and check it back in with a comment (`mc.vault.checkOut()`, `mc.vault.checkIn("…")`). The check-in happens after the run, with the macro's changes, and the output says which version it made. A file checked out by someone else, an older version on screen or a missing comment stop the run before anything changes.
+
 ## [1.955.0] - 2026-12-13
 
 ### Added
@@ -6777,7 +6784,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.955.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.956.0...HEAD
+[1.956.0]: https://github.com/kothf/step-viewer/compare/v1.955.0...v1.956.0
 [1.955.0]: https://github.com/kothf/step-viewer/compare/v1.954.0...v1.955.0
 [1.954.0]: https://github.com/kothf/step-viewer/compare/v1.953.0...v1.954.0
 [1.953.0]: https://github.com/kothf/step-viewer/compare/v1.952.0...v1.953.0

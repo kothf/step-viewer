@@ -13,6 +13,7 @@ import { folderHandle, forgetFolder, rememberFolder, vaultFolders } from "./fold
 import type { RecentVault } from "../recent";
 import { fsaDir, MOVED_ON, Vault, VaultError, type FileRec, type Msg, type RefRec, type Resolve, type SearchQuery, type TreeNode, type VDir, STORE } from "./vault";
 import { PASSWORD_MIN } from "./accounts";
+import { englishError, vaultIntro, type VaultIntro } from "../script/vaultApi";
 import { defaultWorkflow, PART_NUMBER, ROLES, WIP, type CardField, type Role, type Workflow } from "./workflow";
 
 /**
@@ -798,6 +799,41 @@ export class VaultPanel {
     };
     this.ties.set(tie, key);
     return tie;
+  }
+
+  /** What a macro is told about the vault and the document on screen (SC12c), or null with no vault open. */
+  macroIntro(): VaultIntro | null {
+    const v = this.vault;
+    if (!v || v.locked) return null;
+    const id = this.openId, f = id ? this.files.find(x => x.id === id) ?? null : null;
+    return vaultIntro(v, f, id ? this.shown.get(id) ?? null : null);
+  }
+
+  /** Whether the document on screen is a vault file not checked out here (FR-SC-185). */
+  macroReadOnly(): boolean {
+    const id = this.openId;
+    return !!id && !this.state.get(id)?.mine;
+  }
+
+  /** Checks out the document on screen for a macro (FR-SC-183): throws English text instead of a toast; the path. */
+  async macroCheckOut(): Promise<string> {
+    const v = this.vault, id = this.openId;
+    if (!v || !id) throw new Error("The document on screen is not a vault file");
+    try { await v.checkOut(id); } catch (e) { throw new Error(englishError(e)); }
+    await this.refresh();
+    return this.rec(id).path;
+  }
+
+  /** Checks in the document on screen for a macro (FR-SC-184): its new version, or null when nothing changed. */
+  async macroCheckIn(comment: string, keep: boolean): Promise<number | null> {
+    const v = this.vault, id = this.openId;
+    if (!v || !id) throw new Error("The document on screen is not a vault file");
+    await this.flushOpen(id);
+    let n: number | null;
+    try { n = await v.checkIn(id, comment, keep); } catch (e) { await this.refresh(); throw new Error(englishError(e)); }
+    if (n && this.shown.has(id)) this.shown.set(id, n);
+    await this.refresh();
+    return n;
   }
 
   /** The live document's unsaved edits go into its working copy (before a check-in). */
