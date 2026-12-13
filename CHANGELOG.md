@@ -5,12 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.957.0] - 2026-12-13
+## [1.958.0] - 2026-12-13
 
 ### Added
 
 - Matching holes in assemblies: once a part sits in a hole (its axis mate and a mate that fixes its depth, or a Toolbox fastener dropped on the hole), the app offers the same part in the other holes of that hole feature, its pattern or mirror, or the same flat face, of the same size and direction. Holes that already hold a part are skipped.
 - A washer or nut on the same hole or on the screw is copied with it. A small bar names what will be added and how many holes; green previews show where. Click a preview to leave that hole out, then Add (one Undo step), No (or Esc) or Stop offering. No is remembered for that part and hole until the assembly is closed; Settings ▸ Assemblies ▸ Offer matching holes turns the offer back on.
+
+## [1.957.0] - 2026-12-13
+
+### Changed
+
+- An assembly shows one tree, the Assembly tab, and a part shows one tree, the Features tab. The Model tree tab (meant for opened STEP files, where it still shows) no longer repeats the same components beside them.
+- The right panel's Explode page is gone while an assembly is open: the assembly's own Explode command and Exploded views do that, and the page's drag moved parts without the assembly knowing. Parts and opened files keep it.
+- The Assembly tree has a filter box: type a name to see only the matching components, mates, patterns and views, with the folder they sit under. A filter that matches nothing says so in the tree.
+
+### Fixed
+
+- Arrow keys on the left panel tabs no longer land on a tab that is hidden.
 
 ## [1.956.0] - 2026-12-13
 
@@ -6791,7 +6803,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.957.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.958.0...HEAD
+[1.958.0]: https://github.com/kothf/step-viewer/compare/v1.957.0...v1.958.0
 [1.957.0]: https://github.com/kothf/step-viewer/compare/v1.956.0...v1.957.0
 [1.956.0]: https://github.com/kothf/step-viewer/compare/v1.955.0...v1.956.0
 [1.955.0]: https://github.com/kothf/step-viewer/compare/v1.954.0...v1.955.0
