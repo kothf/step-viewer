@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.968.0] - 2026-12-13
+
+### Added
+
+- Vault: type what you are looking for as a sentence, such as "released aluminium parts changed last week" or "my drawings", in the search box of the vault panel or the explorer. It is read into conditions shown as chips above the list (Part, Released, Material: aluminium, Changed last week …). × on a chip searches again without it. Works in Russian too, with no provider or key.
+- When nothing matches, the list offers the search without one condition at a time, each with how many files it would find.
+- With the Assistant set up, words the search could not read offer Ask the Assistant. Only your sentence and the vault's state, field and kind names go to the model, never file names, card values or contents; names it gives that the vault does not have are said to be left out.
+
+## [1.967.0] - 2026-12-13
+
+### Added
+
+- Assistant: while you review a result, each size it made as a variable gets a violet arrow on the model with a label (W 60 mm). Drag an arrow and the part follows at once, with no new request to the model. Arrow keys on a label change the size by a step, Enter types a value. A length that would not build goes back to the last good value and the status line says why.
+- Hovering a row in the Parameters card lights its arrow on the model, and the other way round. Keep turns the whole review, drags included, into one Undo step.
+
 ## [1.966.0] - 2026-12-13
 
 ### Added
@@ -6873,7 +6888,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.966.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.968.0...HEAD
+[1.968.0]: https://github.com/kothf/step-viewer/compare/v1.967.0...v1.968.0
+[1.967.0]: https://github.com/kothf/step-viewer/compare/v1.966.0...v1.967.0
 [1.966.0]: https://github.com/kothf/step-viewer/compare/v1.965.0...v1.966.0
 [1.965.0]: https://github.com/kothf/step-viewer/compare/v1.964.0...v1.965.0
 [1.964.0]: https://github.com/kothf/step-viewer/compare/v1.963.0...v1.964.0

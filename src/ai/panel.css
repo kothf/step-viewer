@@ -186,3 +186,13 @@
 .ai-acsum .ai-critical { color: var(--danger); }
 .ai-acsum .ai-warning { color: var(--warn-text); }
 .ai-asmchk .ai-pbad { margin: 0; }
+/* Handles on the result under review (AIV1): violet labels by the arrows' tips. */
+.ai-param.hot { background: color-mix(in srgb, #7048e8 14%, transparent); border-radius: 4px; box-shadow: inset 3px 0 0 #7048e8; }
+.ai-hdlstatus { margin: 0; font-size: var(--fs-caption); color: var(--muted); }
+.ai-hdlstatus:empty { display: none; }
+.ai-hdls { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
+.ai-hdl { position: absolute; top: 0; left: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; font: 12px/1.2 var(--mono); padding: 3px 6px; min-height: 24px; box-sizing: border-box; display: flex; align-items: center;
+  color: #fff; background: #5f3dc4; border: 1px solid #7048e8; border-radius: 4px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); user-select: none; }
+.ai-hdl.hot { background: #7048e8; border-color: #b197fc; }
+.ai-hdl:focus-visible { outline: 2px solid var(--focus, #4dabf7); outline-offset: 2px; }
+.ai-hdl[hidden] { display: none; }

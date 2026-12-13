@@ -23072,7 +23072,14 @@ return res.maxDisplacement;`);
     await ap.press('[data-ai-var="H"]', "Enter");
     await ap.waitForFunction(() => Math.abs((window.__sv.model?.last()?.props?.volume ?? 0) - 18049.934) < 0.01, null, { timeout: 60000 }).catch(() => {});
     const v40 = await vol();
+    // 1.967 (AIV1): each length variable of the result gets a handle on the model; a Parameters edit moves its label.
+    await ap.waitForFunction(() => (window.__sv.aiHandles?.()?.handles?.length ?? 0) === 4 && !window.__sv.aiHandles().measuring, null, { timeout: 60000 }).catch(() => {});
+    const hdl = await ap.evaluate(() => (window.__sv.aiHandles?.()?.handles ?? []).map(h => [h.name, h.rate, h.label]));
+    const hdlH = await ap.evaluate(() => document.querySelector('.ai-hdl[data-hdl="H"]')?.textContent ?? "");
     await ap.click(".ai-review [data-ai=keep]");
+    const hdlGone = await ap.evaluate(() => window.__sv.aiHandles?.() === null && !document.querySelector(".ai-hdl"));
+    check(hdl.map(h => h[0]).join() === "W,D,H,T" && hdl.every(h => h[1] === 0.5 || h[1] === 1) && /40/.test(hdlH) && hdlGone,
+      `1.967: drag handles for W, D, H, T on the result under review, the H label follows Parameters, Keep removes them (${JSON.stringify({ hdl, hdlH, hdlGone })})`);
     const label = await ap.evaluate(() => window.__sv.model.store.undoLabel);
     check(dot === "ready" && Math.abs(v30 - 15649.934) < 0.01 && Math.abs(v40 - 18049.934) < 0.01 && sent.length === n && /^AI: /.test(label) && sent.every(u => u.startsWith(BASE)),
       `1.940: the Assistant builds the bracket from a stand-in model's macro, H 30 → 40 needs no request, Keep = one AI step (${JSON.stringify({ dot, v30, v40, requests: sent.length, label })})`);
