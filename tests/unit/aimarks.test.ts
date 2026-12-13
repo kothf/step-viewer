@@ -1,4 +1,4 @@
-// Marks drawn on the model for the assistant (docs/FRS-ai.md 7.4/7.5, AIV2): frames, sizes, thinning, prompt, mc.marks().
+// Marks drawn on the model for the assistant (docs/FRS-ai.md 7.4 to 7.7, AIV2 and AIV3): frames, sizes, thinning, prompt, mc.marks().
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Modeller } from "../../src/kernel/model";
@@ -7,7 +7,7 @@ import type { PartDoc, V3 } from "../../src/model/types";
 import { runMacro } from "../../src/script/run";
 import { buildInfo } from "../../src/script/buildInfo";
 import type { ScriptHost } from "../../src/script/api";
-import { faceFrame, circleMark, rectMark, lineMark, strokeMark, marksText, markSize, STROKE_MAX, toUV, fromUV } from "../../src/ai/visual/marks";
+import { faceFrame, circleMark, rectMark, lineMark, strokeMark, marksText, markSize, STROKE_MAX, toUV, fromUV, pointMark, pointCount } from "../../src/ai/visual/marks";
 import { pickSelection, pickText } from "../../src/ai/pick";
 import { occ } from "./occ";
 
@@ -96,4 +96,31 @@ const p = mc.part; const k = p.sketch({ face: m.face }); k.circle(m.at[0], m.at[
   // mc.marks() gives copies: a script cannot change the list the next run gets.
   const r2 = await runMacro("mc.marks()[0].r = 99; log(mc.marks()[0].r);", doc, host, (_k, t) => logs.push(t), "dev", pickSelection({ faces: [], edges: [], marks: [m] } as never));
   assert.ok(r2.ok, r2.error); assert.equal(logs[1], "3");
+});
+
+test("AT-AIV3-1 points: on a flat face in its plane, on a round face by their place and normal", () => {
+  const f = faceFrame([0, 0, 1], [0, 0, 4]);
+  const a = pointMark(on, f, [10, -5, 4.03], [0, 0, 2]);
+  assert.equal(a.kind, "point"); assert.equal(a.flat, true);
+  assert.deepEqual(a.at, [10, -5]); assert.deepEqual(a.points, [[10, -5, 4]]); assert.deepEqual(a.normal, [0, 0, 1]);
+  const w = pointMark({ ...on, n: 2, face: "f3:side:0" }, null, [-12.25, -5, 2], [1, 0, 0]);
+  assert.equal(w.flat, false); assert.equal(w.at, undefined); assert.deepEqual(w.normal, [1, 0, 0]);
+  const c = circleMark({ ...on, n: 3 }, f, [0, -10, 4], [3, -10, 4]);
+  assert.deepEqual(pointCount([a, w, c]), { n: 2, all: false, faces: ["Base"] });
+  assert.equal(pointCount([a, w]).all, true);
+  const text = marksText([a, w]);
+  assert.ok(text.includes('"kind":"point"') && text.includes("normal"), text);
+});
+
+test("AT-AIV3-3 a script cuts a hole at every point", async () => {
+  const made = await runMacro(BRACKET, null, host, () => {});
+  const doc = made.doc as PartDoc;
+  const base = doc.features.find(x => x.type === "extrude")!;
+  const f = faceFrame([0, 0, 1], [0, 0, 4]);
+  const at = (n: number, x: number, y: number) => pointMark({ face: `${base.id}:end`, feature: base.name, n }, f, [x, y, 4], [0, 0, 1]);
+  const ms = [at(1, -5, -12), at(2, 0, -12), at(3, 5, -12)];
+  const r = await runMacro(`const p = mc.part;
+for (const m of mc.marks()) { const k = p.sketch({ face: m.face }); k.circle(m.at[0], m.at[1], 1.5); p.cut(k); }`, doc, host, () => {}, "dev", pickSelection({ faces: [], edges: [], marks: ms } as never));
+  assert.ok(r.ok, r.error);
+  near((await host.build(r.doc as PartDoc)).volume!, 15649.934 - 3 * Math.PI * 2.25 * 4, 0.05);
 });

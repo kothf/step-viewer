@@ -39,7 +39,7 @@ interface Mc {
   readonly event: MacroEvent | null;
   /** What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`. */
   selection(): Selection;
-  /** Marks the user drew on the model with the Assistant's pen, numbered from 1 ([] when none). On a flat face `at`, `r`, `w`, `h` and `uv` are in the sketch frame `p.sketch({ face })` uses. */
+  /** Marks the user drew on the model with the Assistant's pen, numbered from 1 ([] when none): points clicked in turn, circles, lines, rectangles, free lines. On a flat face `at`, `r`, `w`, `h` and `uv` are in the sketch frame `p.sketch({ face })` uses. */
   marks(): Mark[];
   /** Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file. */
   readonly ask: Ask;
@@ -551,15 +551,15 @@ interface Selection {
 interface Mark {
   /** Its number, from 1. */
   readonly n: number;
-  /** What was drawn. */
-  readonly kind: "circle" | "line" | "rect" | "stroke";
+  /** What was drawn: a point is one clicked spot, numbered in the order clicked. */
+  readonly kind: "point" | "circle" | "line" | "rect" | "stroke";
   /** The face it lies on, by name. */
   readonly face: string;
   /** The feature that made that face. */
   readonly feature: string | null;
   /** The face is flat, so the sketch-frame values are there. */
   readonly flat: boolean;
-  /** Circle centre or rectangle middle in the face's sketch frame, mm. */
+  /** Point, circle centre or rectangle middle in the face's sketch frame, mm. */
   readonly at?: [number, number];
   /** Circle radius, mm. */
   readonly r?: number;
@@ -569,6 +569,8 @@ interface Mark {
   readonly h?: number;
   /** Line or free-line points in the face's sketch frame, mm. */
   readonly uv?: [number, number][];
+  /** A point's outward face normal in part coordinates (points only). */
+  readonly normal?: V3;
   /** The mark's points in part coordinates, mm. */
   readonly points: V3[];
 }
