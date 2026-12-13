@@ -23083,6 +23083,26 @@ return res.maxDisplacement;`);
     const label = await ap.evaluate(() => window.__sv.model.store.undoLabel);
     check(dot === "ready" && Math.abs(v30 - 15649.934) < 0.01 && Math.abs(v40 - 18049.934) < 0.01 && sent.length === n && /^AI: /.test(label) && sent.every(u => u.startsWith(BASE)),
       `1.940: the Assistant builds the bracket from a stand-in model's macro, H 30 → 40 needs no request, Keep = one AI step (${JSON.stringify({ dot, v30, v40, requests: sent.length, label })})`);
+    // 1.968 (AIV2): Draw on the model: a circle dragged on the base's top face is mark 1 with a label and a chip;
+    // Esc ends drawing, × on the chip removes the marks.
+    {
+      await ap.click("#rp-ai [data-ai=draw]");
+      await ap.waitForSelector("#ai-drawbar:not([hidden])");
+      await ap.waitForFunction(() => !window.__sv.viewer.animating, null, { timeout: 15000 }).catch(() => {});
+      const at = p => ap.evaluate(p => { const v = window.__sv.viewer, q = new (v.camera.position.constructor)(...p).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + (q.x + 1) / 2 * r.width, r.top + (1 - q.y) / 2 * r.height]; }, p);
+      const [a, b] = [await at([0, -10, 4]), await at([6, -10, 4])];
+      await ap.mouse.move(a[0], a[1]); await ap.mouse.down();
+      for (let i = 1; i <= 6; i++) await ap.mouse.move(a[0] + (b[0] - a[0]) * i / 6, a[1] + (b[1] - a[1]) * i / 6);
+      await ap.mouse.up();
+      const m1 = await ap.evaluate(() => window.__sv.aiDraw?.()?.marks?.[0] ?? null);
+      const lab = await ap.evaluate(() => !!document.querySelector('.ai-mark[data-mark="1"]') && !!document.querySelector("#rp-ai .ai-markchip"));
+      await ap.keyboard.press("Escape");
+      const off = await ap.evaluate(() => window.__sv.aiDraw?.()?.on === false && !!document.querySelector("#ai-drawbar[hidden]"));
+      await ap.click("#rp-ai [data-ai=unmark]");
+      const gone = await ap.evaluate(() => (window.__sv.aiDraw?.()?.marks?.length ?? -1) === 0 && !document.querySelector(".ai-mark:not([hidden])"));
+      check(m1?.kind === "circle" && Math.abs((m1.r ?? 0) - 6) < 0.3 && lab && off && gone,
+        `1.968: Draw makes a circle mark of r ≈ 6 on the face with a label and a chip; Esc ends drawing, × removes it (${JSON.stringify({ m1: m1 && { kind: m1.kind, r: m1.r, face: m1.face }, lab, off, gone })})`);
+    }
     // 1.942 (AI2a): a picked edge shows as a chip, goes with the request and reaches mc.selection(); × leaves it out.
     // a vertical outer corner of the base or upright (|x| = 30, convex): a 1 mm fillet takes L·(1 − π/4)
     const { names, len } = await ap.evaluate(() => {

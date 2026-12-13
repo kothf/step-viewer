@@ -28,6 +28,7 @@ import { StudySection } from "./studyPanel";
 import { SETUP_NOTE, type StudyFacts } from "./studyCheck";
 import type { Viewer } from "../viewer/Viewer";
 import { AiHandles } from "./visual/handles";
+import { AiDraw } from "./visual/draw";
 import { handleVars, measureHandles, type FaceSet, type Measured } from "./visual/probe";
 import "./panel.css";
 
@@ -80,6 +81,8 @@ export interface AiHost {
   asmCheck: AsmCheckHost;
   /** The view and the shown part, for the handles on the result under review (AIV1); null when no part is shown. */
   handleView(): HandleView | null;
+  /** The feature that made a face of the open part, by the face's name (marks, AIV2). */
+  owner(face: string): string | null;
 }
 
 export interface HandleView {
@@ -104,6 +107,9 @@ export function pickLabel(p: Pick): string {
 
 /** `tx` = our own text, made again in the shown language at each draw; `text` = the user's or the model's words. */
 interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string; pick?: Pick; pic?: boolean }
+
+/** "2 marks" in the shown language. */
+export const marksLabel = (n: number) => t("{n} mark|{n} marks", { n });
 /** How one request goes: /new leaves the open part out, /fast and /deep pick the model. */
 interface Ask { fresh?: boolean; from?: string; force?: "fast" | "reasoning"; /** No repairs: a fixed script runs once. */ once?: boolean; /** Told what the build gave. */ built?: (b: BuiltFacts) => void; /** More instruction for the model (Set up from words). */ extra?: string }
 interface Pending { prevKey?: string; fresh?: boolean; label: string; mark: number | null; after: number | null; isNew: boolean; vars: GlobalVar[]; start: Record<string, string>; script: string; volume: number }
@@ -144,6 +150,8 @@ export class AiPanel {
   private handles: AiHandles | null = null;
   private hdlStatus: () => string = () => "";
   private hotVar: string | null = null;
+  /** The pen for marks on the model (AIV2); made on first use. */
+  private pen: AiDraw | null = null;
 
   constructor(private root: HTMLElement, private host: AiHost) {
     window.addEventListener("mc-ai-config", () => this.render());
@@ -505,6 +513,43 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     return this.pending ? facts : null;
   }
 
+  /** What goes with a request now: the picks (unless × left them out) and the marks drawn on the model. */
+  private pickNow(): Pick {
+    const base = this.noPick ? NO_PICK : this.host.pick(), marks = this.pen?.marks() ?? [];
+    return marks.length ? { ...base, marks } : base;
+  }
+
+  /** Drawing on the model is on. */
+  get drawing() { return !!this.pen?.on; }
+  /** The pen's state, for tests (null before it was first used). */
+  drawState() { return this.pen?.state() ?? null; }
+
+  /** Why the pen cannot be used now; "" = it can. */
+  private penWhy() {
+    if (this.pen?.on) return "";
+    return this.host.handleView() ? "" : this.host.blocked() || "Open a part to draw on it";
+  }
+
+  /** Turns the pen on or off (FR-AIV-010). */
+  togglePen() {
+    if (this.pen?.on) { this.pen.done(); return; }
+    const why = this.penWhy();
+    if (why) { toast(t(why), "warn"); return; }
+    const view = this.host.handleView()!;
+    this.pen ??= new AiDraw({
+      viewer: view.viewer,
+      shown: () => this.host.handleView()?.shown() ?? null,
+      owner: face => this.host.owner(face),
+      changed: () => this.syncContext(),
+      ended: () => { this.syncContext(); this.root.querySelector<HTMLElement>("[data-ai=draw]")?.focus(); },
+    });
+    this.pen.start();
+    this.syncContext();
+  }
+
+  /** Removes every mark (the × on the marks chip, Keep, a new conversation, another document). */
+  private dropMarks() { if (this.pen?.marks().length) this.pen.clear(true); }
+
   /** The handles on the model, for tests (null when none are shown). */
   handleState() { return this.handles?.state() ?? null; }
   /** The manufacturability section's state, for tests. */
@@ -512,19 +557,24 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private card(k: Card) {
     const head = { you: t("You"), ai: t("Assistant"), fail: t("Not applied"), info: "" }[k.who];
+    const marks = k.pick?.marks?.length ?? 0;
     const with_ = (k.pick && pickCount(k.pick) ? `<span class="ai-with">${esc(t("With {what} picked", { what: pickLabel(k.pick) }))}</span>` : "")
+      + (marks ? `<span class="ai-with">${esc(t("With {what}", { what: marksLabel(marks) }))}</span>` : "")
       + (k.pic ? `<span class="ai-with">${esc(t("With a picture of the view"))}</span>` : "");
     return `<div class="ai-card ai-${k.who}">${head ? `<span class="ai-by">${head}</span>` : ""}<p${k.tx ? "" : ' translate="no"'}>${esc(k.tx ? k.tx() : k.text ?? "")}</p>${with_}</div>`;
   }
 
   /** What goes with the next request: the part, the picks (× leaves them out), its size (FR-AI-005, FR-AI-011). */
   private chipsHtml() {
-    const doc = this.host.doc(), pick = this.noPick ? NO_PICK : this.host.pick(), n = pickCount(pick);
+    const doc = this.host.doc(), pick = this.pickNow(), n = pickCount(pick), nm = pick.marks?.length ?? 0;
     const part = doc ? `<span class="ai-chip" translate="no" title="${esc(t("The open part goes with the request"))}">${esc(this.host.partName())}</span>` : `<span class="ai-chip muted">${t("No part open: a new one will be made")}</span>`;
     const picks = n ? `<span class="ai-chip ai-pickchip"><span>${esc(pickLabel(pick))}</span><button type="button" class="ai-chipx" data-ai="unpick" aria-label="${esc(t("Leave out the picks"))}" title="${esc(t("Leave out the picks"))}">×</button></span>` : "";
+    const marks = nm ? `<span class="ai-chip ai-markchip"><span>${esc(marksLabel(nm))}</span><button type="button" class="ai-chipx" data-ai="unmark" aria-label="${esc(t("Remove the marks"))}" title="${esc(t("Remove the marks"))}">×</button></span>` : "";
+    const penOn = !!this.pen?.on, penWhy = this.penWhy();
+    const pen = `<button type="button" class="ai-chip ai-penchip" data-ai="draw" aria-pressed="${penOn}"${penWhy ? ` aria-disabled="true" aria-description="${esc(t(penWhy))}"` : ""} title="${esc(penWhy ? t(penWhy) : penOn ? t("Stop drawing on the model") : t("Draw on the model to show where: circle, line, rectangle or free line"))}">${penOn ? t("Drawing…") : t("Draw")}</button>`;
     const on = !!loadConfig().picture;
     const pic = `<button type="button" class="ai-chip ai-picchip" data-ai="pic" aria-pressed="${on}" title="${esc(on ? t("A picture of the view goes with the request. Click to send only names, sizes and picks") : t("Only names, sizes, variables and picks go to the provider. Click to send a picture of the view too"))}">${on ? t("Picture: on") : t("Picture: off")}</button>`;
-    return `<div class="ai-chips" role="group" aria-label="${esc(t("Sent with your request"))}">${part}${picks}${pic}<span class="ai-tokens muted" data-v="aitokens">${esc(this.tokensText(pick))}</span></div>`;
+    return `<div class="ai-chips" role="group" aria-label="${esc(t("Sent with your request"))}">${part}${picks}${marks}${pen}${pic}<span class="ai-tokens muted" data-v="aitokens">${esc(this.tokensText(pick))}</span></div>`;
   }
 
   private tokensText(pick: Pick) {
@@ -572,6 +622,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const a = b.dataset.ai;
     if (a === "send") void this.send();
     else if (a === "unpick") { this.noPick = true; this.syncContext(); this.focus(); }
+    else if (a === "unmark") { this.dropMarks(); this.syncContext(); this.focus(); }
+    else if (a === "draw") this.togglePen();
     else if (a === "stop") this.stop();
     else if (a === "settings") this.host.settings();
     else if (a === "new") this.clear();
@@ -617,7 +669,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       this.slashAt = 0;
       this.syncSlash();
       const tk = this.root.querySelector("[data-v=aitokens]");
-      if (tk) tk.textContent = this.tokensText(this.noPick ? NO_PICK : this.host.pick());
+      if (tk) tk.textContent = this.tokensText(this.pickNow());
     }
     else if (el.dataset.ai === "ghost") { this.ghostOn = +el.value; el.setAttribute("aria-valuetext", `${el.value} %`); this.host.ghostOpacity(this.ghostOn / 100); }
   }
@@ -684,7 +736,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       if (n === "new") ask.fresh = true;
       else ask.force = n === "fast" ? "fast" : "reasoning";
     }
-    const pick = ask.fresh ? NO_PICK : given ?? (this.noPick ? NO_PICK : this.host.pick());
+    const pick = ask.fresh ? NO_PICK : given ?? this.pickNow();
     const why = notReady();
     if (why) { toast(t(why), "warn"); return; }
     if (this.pending) this.keep();
@@ -738,6 +790,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   private clear() {
     if (this.running) return;
     this.cards = []; this.history = []; this.script = ""; this.stage = "";
+    this.dropMarks();
     dropChat(localStorage, this.chatKey);
     this.render(); this.focus();
   }
@@ -764,6 +817,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (this.running || this.pending) return;
     const key = this.host.doc()?.id ?? "";
     if (key === this.chatKey) return;
+    this.pen?.done();
+    this.dropMarks();
     this.save();
     this.chatKey = key;
     this.restore(key);
@@ -865,7 +920,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const blocked = this.host.blocked();
     if (blocked) { this.cards.push({ who: "info", tx: () => t(blocked) }); this.render(); return; }
     this.cards.push({ who: "you", tx: () => t("Run my edit of the script") });
-    await this.request(this.history, "edit", code, this.noPick ? NO_PICK : this.host.pick());
+    await this.request(this.history, "edit", code, this.pickNow());
   }
 
   /** Handles on the model for the length variables the result added (docs/FRS-ai.md 7, AIV1). */
@@ -933,6 +988,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (!p) return;
     this.pending = null;
     this.stopHandles();
+    this.pen?.done();
+    this.dropMarks();
     if (p.mark != null) this.host.collapse(p.mark, p.label);
     else if (p.after != null) this.host.collapse(p.after, p.label);
     this.host.ghost(false);

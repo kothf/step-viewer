@@ -196,3 +196,27 @@
 .ai-hdl.hot { background: #7048e8; border-color: #b197fc; }
 .ai-hdl:focus-visible { outline: 2px solid var(--focus, #4dabf7); outline-offset: 2px; }
 .ai-hdl[hidden] { display: none; }
+
+/* Draw on the model (AIV2) */
+.ai-markchip { border-color: #7048e8; padding-right: 0; }
+.ai-penchip { cursor: pointer; color: inherit; font: inherit; }
+.ai-penchip[aria-pressed="true"] { background: #7048e8; border-color: #7048e8; color: #fff; }
+.ai-penchip[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.ai-penchip:focus-visible { outline: 2px solid var(--focus, #4dabf7); outline-offset: 2px; }
+.ai-marks { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
+.ai-mark { position: absolute; top: 0; left: 0; pointer-events: auto; cursor: pointer; min-width: 24px; min-height: 24px; box-sizing: border-box; border-radius: 12px;
+  border: 1px solid #b197fc; background: #5f3dc4; color: #fff; font: 600 12px/1 var(--mono); padding: 0 6px; }
+.ai-mark:hover, .ai-mark:focus-visible { background: #7048e8; }
+.ai-mark:focus-visible { outline: 2px solid var(--focus, #4dabf7); outline-offset: 2px; }
+#ai-drawbar { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  max-width: calc(100% - 16px); box-sizing: border-box; padding: 4px 6px; border: 1px solid #7048e8; border-radius: 8px; background: var(--panel); box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); font-size: var(--fs-caption); }
+.ai-dtools { display: inline-flex; gap: 2px; }
+.ai-dt { min-height: 28px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: inherit; font: inherit; cursor: pointer; }
+.ai-dt[aria-pressed="true"] { background: #7048e8; border-color: #7048e8; color: #fff; }
+.ai-dt.primary { border-color: #7048e8; }
+.ai-dt:disabled { opacity: 0.5; cursor: default; }
+.ai-dt kbd { font: 11px var(--mono); opacity: 0.75; }
+.ai-dhint { flex: 1 1 14em; min-width: 0; color: var(--muted); }
+canvas[data-ai-draw] { cursor: crosshair; }
+@media (max-width: 767px) { .ai-dt kbd { display: none; } }
+#ai-drawbar[hidden], .ai-mark[hidden] { display: none; }

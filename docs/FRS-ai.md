@@ -308,3 +308,30 @@ Reference: the L bracket of section 6 under review (W 60, D 40, H 30, T 4 mm; ba
 | AT-AIV1-4 | A plate 40 × 40 × 4 with a hole of diameter `Dh` = 10 mm (circle radius `Dh/2`) | The Dh handle sits on the hole's rim, rate 0.5; dragging it 1 mm outward gives Dh = 12 mm, volume 6,400 − π·6²·4 = 5,947.611 mm³ |
 | AT-AIV1-5 | A plate 40 × 40 × `T` with its top edges rounded `R` = 2; type R = 30 in the label | The fillet fails, R goes back to 2, the status line says it did not build; the volume is as before |
 | AT-AIV1-6 | Hover the H handle; hover the T row; Keep, then Ctrl+Z; Russian UI | H's row lit; T's handle lit; one Undo step gives the part as before the request; every new text in Russian; axe: nothing serious or critical |
+
+### 7.4 Requirements (AIV2)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AIV-010 | A pen button "Draw" in the Assistant's "Sent with your request" row turns drawing on and off (`aria-pressed`). While it is on, a small bar at the top of the view offers Circle (C), Line (L), Rectangle (R) and Free (F), Remove last (Ctrl+Z), Clear and Done (Esc); the status bar says what to do. Drawing ends with Done, Esc, another document or a command. |
+| FR-AIV-011 | With drawing on, a left press on the part starts a mark on the face under the pointer and a drag sizes it: a circle from its centre, a line between press and release, a rectangle between two corners, a free stroke along the pointer. A press beside the part does what it always does (box selection); middle and right buttons and the wheel keep their view moves. A mark smaller than 4 px on screen is not kept. |
+| FR-AIV-012 | Circles and rectangles need a flat face and stay in its plane (the pointer is carried onto the plane); a rectangle's sides run along the face's sketch axes. Lines and free strokes go on any face: their points lie on the model under the pointer (a free stroke is thinned to at most 32 points). Pressing on a round face with Circle or Rectangle says so in the status bar and makes nothing. |
+| FR-AIV-013 | Marks are drawn in the assistant's violet over the model, numbered 1, 2, 3 with a label at their start (a focusable button: "Mark 2, circle Ø6 mm on the top of Extrude1. Delete removes it"). Delete or Backspace on a label removes that mark. |
+| FR-AIV-014 | Marks go with the next requests, like picks: a chip "2 marks" with × (× removes the marks from the model too). For a mark on a flat face the request carries its numbers in that face's sketch frame, the frame `p.sketch({ face })` uses (X = the part's X laid onto the face, or its Y on a face square to X; origin = the part origin carried onto the plane): circle centre and radius, rectangle centre, width and height, line ends, stroke points; every mark also carries its points in part coordinates and the face's name and feature. Numbers are rounded to 0.1 mm. |
+| FR-AIV-015 | `mc.marks()` in a script gives the same marks: `{ n, kind, face, feature, flat, at?, r?, w?, h?, uv?, points }` (`at` = centre, `uv` = the points in the face frame, `points` = part coordinates). The system prompt tells the model that "here", "this", "along this" mean the marks, and how to use them. |
+| FR-AIV-016 | Marks stay on the model until removed, Cleared, the chip's ×, Keep of a result they went with, or another document. Discard keeps them, so the request can be asked again. The card of a request says "With 2 marks". |
+
+Limits named up front: marks are hints in part coordinates, not geometry tied to faces; a mark is not moved when the part changes. Circles and rectangles only on flat faces. Marks are not saved with the part.
+
+### 7.5 Acceptance tests (AIV2)
+
+Reference: the L bracket of section 6. Base top face: plane z = 4, normal +Z, so its sketch frame is X → u, Y → v. Upright front face: plane y = 16, normal −Y, sketch frame X → u, Z → v, origin (0, 16, 0). Holes at (±15, −5).
+
+| ID | Test | Pass |
+| --- | --- | --- |
+| AT-AIV2-1 | Pure: face frame of a plane with normal +Z through (3, 7, 4); of normal −Y through (5, 16, 9); of normal +X | o (0, 0, 4), x (1, 0, 0), y (0, 1, 0); o (0, 16, 0), x (1, 0, 0), y (0, 0, 1); x (0, 1, 0), y (0, 0, 1) |
+| AT-AIV2-2 | Pure: circle mark centre (0, −10, 4), rim point (3, −10, 4) on the base top; rectangle corners (−25, −18, 4), (−15, −12, 4); stroke of 200 points on a circle of radius 10 | circle at [0, −10], r 3; rectangle at [−20, −15], w 10, h 6, uv of four corners; stroke ≤ 32 points, all within 0.1 mm of the circle |
+| AT-AIV2-3 | Draw a circle on the base top from (0, −10) to 3 mm out (by its screen points); stand-in model answers with `const m = mc.marks()[0]; const k = p.sketch({ face: m.face }); k.circle(m.at[0], m.at[1], m.r); p.cut(k);` | request carried the mark (kind circle, at [0, −10] within 0.3, r 3 within 0.3) and the marks prompt; result volume 15,649.934 − π·r²·4 for the r that went (≈ 15,536.837 for r 3) |
+| AT-AIV2-4 | Rectangle and line on the upright's front face; Free stroke on a hole's wall; Circle pressed on the hole's wall | rectangle in the front face's frame (u along X, v along Z); line ends on the face; stroke points on the hole's surface (distance to its axis 2.75 within 0.1); circle on the round wall makes no mark and the status bar says it needs a flat face |
+| AT-AIV2-5 | Keyboard: C/L/R/F switch tools; Ctrl+Z removes the last mark; Tab to a label, Delete removes it; Esc ends drawing; × on the chip clears | each as stated; focus goes back to the pen button on Esc |
+| AT-AIV2-6 | Discard the result: marks stay; send again, Keep: marks go; Russian UI; axe | as stated; every new text in Russian; nothing serious or critical |

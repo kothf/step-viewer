@@ -5,13 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.968.0] - 2026-12-13
+## [1.969.0] - 2026-12-13
 
 ### Added
 
 - Vault: type what you are looking for as a sentence, such as "released aluminium parts changed last week" or "my drawings", in the search box of the vault panel or the explorer. It is read into conditions shown as chips above the list (Part, Released, Material: aluminium, Changed last week …). × on a chip searches again without it. Works in Russian too, with no provider or key.
 - When nothing matches, the list offers the search without one condition at a time, each with how many files it would find.
 - With the Assistant set up, words the search could not read offer Ask the Assistant. Only your sentence and the vault's state, field and kind names go to the model, never file names, card values or contents; names it gives that the vault does not have are said to be left out.
+
+## [1.968.0] - 2026-12-13
+
+### Added
+
+- Assistant: Draw on the model. The pen button beside the composer opens a small bar over the view with Circle, Line, Rectangle and Free. Drag on a face to mark where you mean, then say what to do there ("hole here"). Each mark gets a number on the model and goes with your request, sizes and face included.
+- Remove last (Ctrl+Z), Clear and Done (Esc) on the bar; the chip under the composer shows how many marks go with the request, and × removes them. Keep clears the marks, Discard keeps them for another try.
+- Macros: `mc.marks()` gives the marks drawn on the model, with their face, centre, size and points.
 
 ## [1.967.0] - 2026-12-13
 
@@ -6888,7 +6896,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.968.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.969.0...HEAD
+[1.969.0]: https://github.com/kothf/step-viewer/compare/v1.968.0...v1.969.0
 [1.968.0]: https://github.com/kothf/step-viewer/compare/v1.967.0...v1.968.0
 [1.967.0]: https://github.com/kothf/step-viewer/compare/v1.966.0...v1.967.0
 [1.966.0]: https://github.com/kothf/step-viewer/compare/v1.965.0...v1.966.0
