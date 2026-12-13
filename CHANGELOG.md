@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.951.0] - 2026-12-13
+
+### Added
+
+- Macros see what an assembly does: `asm.build()` solves the mates the way the app does and gives each component's place, the mates that conflict or lost their faces, the freedom left, and the volume, mass, centre of mass and moments of inertia over every component (pattern copies and parts of sub-assemblies counted). The solved places are kept.
+- `asm.interference()` lists the components that overlap after the solve, with the shared volume.
+- `asm.replace()` puts another part in a component's place and lists the mates it had to drop.
+- Sub-assemblies in macros: `asm.newSub()` makes one inside the assembly, `asm.sub()` gives it back, and `insert` places it as one component.
+
 ## [1.950.0] - 2026-12-13
 
 ### Added
@@ -6738,7 +6747,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.950.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.951.0...HEAD
+[1.951.0]: https://github.com/kothf/step-viewer/compare/v1.950.0...v1.951.0
 [1.950.0]: https://github.com/kothf/step-viewer/compare/v1.949.0...v1.950.0
 [1.949.0]: https://github.com/kothf/step-viewer/compare/v1.948.0...v1.949.0
 [1.948.0]: https://github.com/kothf/step-viewer/compare/v1.947.0...v1.948.0

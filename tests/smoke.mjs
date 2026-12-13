@@ -21725,6 +21725,16 @@ return JSON.stringify({ out, ev, tm });`);
     const undone = await mp.evaluate(() => ({ n: window.__sv.asm.doc.components.length, mates: window.__sv.asm.doc.mates.length }));
     check(edited.n === 1 && edited.mates === 0 && /0 components added, 1 changed, 1 removed/.test(edited.out) && undone.n === 2 && undone.mates === 2,
       `macros SC4: remove and move in the open assembly is one undo step (${JSON.stringify({ edited, undone })})`);
+    // macros SC12a: asm.build() in the open assembly gives the solved pin place and counts the pattern copies (AT-SC12-6).
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.evaluate(() => { document.querySelector("#mac-dlg [data-a=new]").click(); });
+    await mp.fill("#mac-code", `const b = await mc.asm.build();\nlog("pin at", b.components[1].at.map(v => Math.round(v * 1000) / 1000).join(" "), "ok", b.ok, "count", b.instances);`);
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1800 && (await runs()) < 3; i++) await mp.waitForTimeout(100);
+    const solvedOut = await mp.evaluate(() => document.querySelector("#mac-dlg .mac-out")?.textContent ?? "");
+    check(/pin at -30 0 20 ok true count 4/.test(solvedOut), `macros SC12a: asm.build() in the open assembly gives the solved pin at (-30, 0, 20) and four components counted (${solvedOut.slice(0, 400)})`);
     await ctx.close();
   }
   if (inShard(6)) {
