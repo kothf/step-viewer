@@ -3,7 +3,7 @@
 //       one-page PDF and a DXF that ezdxf's audit passes, under the names the macro gave;
 // MA-16 a typed macro asks an empty ANSI B sheet of the open part: ANSI format, third angle, no views, no files;
 // MA-17 a bad sheet size fails on its line and makes no drawing;
-// MA-18 with the drawing open, Run is off and says to close it first.
+// MA-18 with the drawing open, Run stays on (macros may change the open drawing since SC10).
 import { writeFileSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { open, snap, check, finish, OUT } from "./lib.mjs";
@@ -58,10 +58,10 @@ check("MA-15", s15?.open && s15.size === "A3" && s15.views === 3 && s15.props.ti
 
 // MA-18 (the drawing is open now)
 await openMacros();
-const r18 = await pg.evaluate(() => { const b = document.querySelector("#mac-dlg [data-a=run]"); return { off: b.disabled, why: b.getAttribute("aria-description") ?? "" }; });
+const r18 = await pg.evaluate(() => { const b = document.querySelector("#mac-dlg [data-a=run]"); return { off: b.disabled }; });
 const img18 = await snap(pg, "blocked");
 await pg.click("#mac-dlg [data-a=close]");
-check("MA-18", r18.off && /Close the drawing first/.test(r18.why), "With a drawing open, Run is off and says to close the drawing first", r18, img18);
+check("MA-18", !r18.off, "With a drawing open, Run stays on: a macro can change the open drawing", r18, img18);
 
 // MA-16: back to the part, then an empty ANSI B sheet
 await pg.click(".drw-top [data-a=back]").catch(() => closeDrawing());

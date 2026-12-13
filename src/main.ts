@@ -4407,18 +4407,21 @@ function fileMenuLive(): LiveKind {
 }
 /** What macros reach of the app (FR-SC-010, FR-SC-064). */
 const macroHost: import("./script/ui").MacroHost = {
-  doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
-  blocked: () => (drawing.open ? "Close the drawing first: macros change parts and assemblies" : asm.active ? asm.macroBlocked() : modeller.macroBlocked()),
-  asmDoc: () => (asm.active ? asm.doc ?? null : null),
+  // Over an open drawing a macro works on the drawing (FR-SC-150): no part or assembly then.
+  doc: () => (!drawing.open && modeller.active ? modeller.store?.doc ?? null : null),
+  blocked: () => (drawing.open ? null : asm.active ? asm.macroBlocked() : modeller.macroBlocked()),
+  asmDoc: () => (!drawing.open && asm.active ? asm.doc ?? null : null),
   applyAsm: (d, isNew) => asm.applyMacro(d, isNew),
   apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
+  drawingInfo: () => ({ labels: { view: t("Drawing View"), section: t("Section View"), detail: t("Detail View") }, open: drawing.macroInfo() }),
   makeDrawing: async req => {
+    if (req.open) return drawing.macroOps(req.ops ?? [], req.exports);
     // The part or assembly the run left on screen (FR-SC-086): a new drawing of it, as File ▸ New drawing.
     if (req.of === "asm" ? !asm.active : !modeller.active) throw new Error(req.of === "asm" ? "The assembly is not on screen" : "The part is not on screen");
     drawing.modelKey = req.of === "asm" ? `asm:${asm.doc?.id}` : `part:${modeller.store?.doc.id}`;
     const props: import("./drawing/types").DrawingProps = {};
     for (const k of ["title", "number", "material", "author"] as const) if (req[k]) props[k] = req[k];
-    return drawing.fromMacro({ size: req.size, format: req.format, projection: req.projection, views: req.views, name: req.name, props, exports: req.exports });
+    return drawing.fromMacro({ size: req.size, format: req.format, projection: req.projection, views: req.views, name: req.name, props, exports: req.exports, ops: req.ops });
   },
   version: __APP_VERSION__,
   kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),

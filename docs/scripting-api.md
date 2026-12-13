@@ -237,6 +237,18 @@ Asks for a drawing of the part (or assembly) as it is when the macro ends: stand
 mc.drawing({ size: "A4", title: "Plate", number: "PL-1" });
 ```
 
+### mc.activeDrawing
+
+```ts
+readonly activeDrawing: Drawing | null
+```
+
+The drawing open on screen, to change it: the same steps as a new drawing. Null when no drawing is open. While a drawing is open, macros cannot reach parts or assemblies.
+
+```js
+log(mc.activeDrawing === null);
+```
+
 ## mc.ask
 
 Questions while the macro runs. The run's clock stops while one is open; Cancel stops the run. A run on files cannot ask, nor can the assistant.
@@ -1744,7 +1756,7 @@ log(r.face);
 
 ## Drawing
 
-What `mc.drawing()` gives back. The page makes the drawing after the macro ends; one per run.
+What `mc.drawing()` and `mc.activeDrawing` give back. Steps are recorded while the macro runs and the page carries them out on the drawing after it ends, as one undo step; an error in any step leaves the drawing as it was. Sheet points are mm from the sheet's bottom-left corner, y up; model points are part mm. One drawing per run.
 
 ### drawing.of
 
@@ -1794,12 +1806,387 @@ What will be made, as data.
 log(mc.drawing({ size: "A2" }).json().size);
 ```
 
+### drawing.name
+
+```ts
+readonly name: string | null
+```
+
+The drawing's name (null when not given).
+
+```js
+log(mc.drawing({ name: "Plate drawing" }).name);
+```
+
+### drawing.projection
+
+```ts
+readonly projection: "first" | "third"
+```
+
+Projection of the sheets.
+
+```js
+log(mc.drawing().projection);
+```
+
+### drawing.sheets
+
+```ts
+readonly sheets: SheetInfo[]
+```
+
+The sheets: name, size and the names of the views on each.
+
+```js
+log(mc.drawing().sheets[0].views);
+```
+
+### drawing.sheet
+
+```ts
+readonly sheet: string
+```
+
+The sheet new views go on.
+
+```js
+log(mc.drawing().sheet);
+```
+
+### drawing.view
+
+```ts
+view(name: string): DrawingView | null
+```
+
+A view by name, on any sheet; null when there is none.
+
+```js
+const d = mc.drawing();
+log(d.view("Drawing View1")?.kind);
+```
+
+### drawing.views
+
+```ts
+views(): DrawingView[]
+```
+
+Every view on the current sheet.
+
+```js
+for (const v of mc.drawing().views()) log(v.name, v.kind);
+```
+
+### drawing.addSheet
+
+```ts
+addSheet(options?: { size?: string }): Drawing
+```
+
+Adds a sheet (same size unless given) and makes it current.
+
+```js
+mc.drawing().addSheet({ size: "A4" });
+```
+
+### drawing.useSheet
+
+```ts
+useSheet(sheet: string | number): Drawing
+```
+
+Makes a sheet current, by name or number (1 = the first).
+
+```js
+const d = mc.drawing();
+d.addSheet();
+d.useSheet(1);
+```
+
+### drawing.standard
+
+```ts
+standard(): [DrawingView, DrawingView, DrawingView]
+```
+
+Front, top and side lined up at a scale that fits; the sheet must be empty.
+
+```js
+const [front, top, side] = mc.drawing({ views: "none" }).standard();
+log(top.name);
+```
+
+### drawing.modelView
+
+```ts
+modelView(orient: "front" | "back" | "left" | "right" | "top" | "bottom" | "iso", options?: ModelViewOptions): DrawingView
+```
+
+A view of the model from one side. Without `at` it goes to free room on the sheet.
+
+```js
+mc.drawing({ views: "none" }).modelView("iso", { at: [300, 200], scale: "1:2", style: "shaded" });
+```
+
+### drawing.projected
+
+```ts
+projected(of: DrawingView | string, side: "right" | "left" | "above" | "below", options?: { at?: V2; name?: string }): DrawingView
+```
+
+A view projected from another, lined up with it on that side (by the sheet's projection).
+
+```js
+const d = mc.drawing({ views: "none" });
+const f = d.modelView("front");
+d.projected(f, "right");
+```
+
+### drawing.section
+
+```ts
+section(of: DrawingView | string, options: SectionOptions): DrawingView
+```
+
+A section view: a cutting line through a model point, across the view ("h") or up it ("v"). Takes the next free letter.
+
+```js
+const d = mc.drawing();
+const cut = d.section("Drawing View1", { through: [50, 30, 10], dir: "v" });
+log(cut.letter);
+```
+
+### drawing.detail
+
+```ts
+detail(of: DrawingView | string, options: DetailOptions): DrawingView
+```
+
+A detail view: a circle about a model point, drawn larger (twice the view's scale by default).
+
+```js
+const d = mc.drawing();
+d.detail("Drawing View1", { center: [100, 60, 20], radius: 10, scale: "2:1" });
+```
+
+### drawing.move
+
+```ts
+move(view: DrawingView | string, at: V2): Drawing
+```
+
+Moves a view's centre to a sheet point; views projected from it come along.
+
+```js
+mc.drawing().move("Drawing View1", [120, 180]);
+```
+
+### drawing.setScale
+
+```ts
+setScale(view: DrawingView | string, scale: string | number | null): Drawing
+```
+
+A model or detail view's own scale ("1:2", 2 = 2:1), or null for the sheet's.
+
+```js
+mc.drawing().setScale("Drawing View1", "1:5");
+```
+
+### drawing.remove
+
+```ts
+remove(view: DrawingView | string): void
+```
+
+Removes a view and the views made from it.
+
+```js
+mc.drawing().remove("Drawing View3");
+```
+
+### drawing.dimensions
+
+```ts
+dimensions(view?: DrawingView | string): Drawing
+```
+
+The model's dimensions, each once where it reads best; with a view, only those on it.
+
+```js
+mc.drawing().dimensions();
+```
+
+### drawing.note
+
+```ts
+note(text: string, at: V2): Drawing
+```
+
+A note at a sheet point.
+
+```js
+mc.drawing().note("Break sharp edges", [30, 40]);
+```
+
+### drawing.balloons
+
+```ts
+balloons(view: DrawingView | string): Drawing
+```
+
+Balloons on a view: one per item it shows (BOM items of an assembly).
+
+```js
+mc.drawing().balloons("Drawing View1");
+```
+
+### drawing.bom
+
+```ts
+bom(options?: { mode?: "top" | "parts" }): Drawing
+```
+
+A bill of materials at the title block: top-level components or every part. Drawings of assemblies only.
+
+```js
+const d = mc.drawing();
+if (d.of === "asm") d.bom({ mode: "parts" });
+```
+
+### drawing.setProps
+
+```ts
+setProps(props: { title?: string; number?: string; revision?: string; material?: string; author?: string; checked?: string; approved?: string; company?: string }): Drawing
+```
+
+Title block fields.
+
+```js
+mc.drawing().setProps({ revision: "B", checked: "AD" });
+```
+
+## Drawing view
+
+A view on a drawing: what `standard()`, `modelView()`, `projected()`, `section()`, `detail()`, `view()` and `views()` give back.
+
+### drawing view.name
+
+```ts
+readonly name: string
+```
+
+Its name, as the drawing's tree shows it.
+
+```js
+log(mc.drawing().views()[0].name);
+```
+
+### drawing view.kind
+
+```ts
+readonly kind: "model" | "projected" | "section" | "detail" | "aux"
+```
+
+What kind of view it is.
+
+```js
+log(mc.drawing().views()[1].kind);
+```
+
+### drawing view.letter
+
+```ts
+readonly letter: string | null
+```
+
+A section's or detail's letter.
+
+```js
+log(mc.drawing().detail("Drawing View1", { center: [0, 0, 0], radius: 5 }).letter);
+```
+
+### drawing view.sheet
+
+```ts
+readonly sheet: string | null
+```
+
+The sheet it is on.
+
+```js
+log(mc.drawing().views()[0].sheet);
+```
+
+### drawing view.move
+
+```ts
+move(at: V2): Drawing
+```
+
+Moves its centre to a sheet point.
+
+```js
+mc.drawing().views()[0].move([100, 150]);
+```
+
+### drawing view.setScale
+
+```ts
+setScale(scale: string | number | null): Drawing
+```
+
+Its own scale, or null for the sheet's.
+
+```js
+mc.drawing().views()[0].setScale(0.5);
+```
+
+### drawing view.remove
+
+```ts
+remove(): void
+```
+
+Removes it and the views made from it.
+
+```js
+mc.drawing().views()[2].remove();
+```
+
+### drawing view.dimensions
+
+```ts
+dimensions(): Drawing
+```
+
+The model's dimensions that fit on it.
+
+```js
+mc.drawing().views()[0].dimensions();
+```
+
+### drawing view.balloons
+
+```ts
+balloons(): Drawing
+```
+
+Balloons on it.
+
+```js
+mc.drawing().views()[0].balloons();
+```
+
 ## Values
 
 Plain objects the API gives back or takes as options.
 
 - `type Num = number | string`
 - `type V3 = [number, number, number]`
+- `type V2 = [number, number]`
 - `interface FaceRef { face: string }`
 - `interface EdgeRef { faces: [string, string] }`
 - `interface MateRef { comp: string; face: string }`
@@ -2252,3 +2639,40 @@ Plain objects the API gives back or takes as options.
 | `part` | `string` | The part's name. |
 | `file?` | `string` | The file it opened from or is saved to, when it has one. |
 | `vars?` | `string[]` | vars only: the names of the variables that changed (added, removed or given another value), sorted. |
+
+### SheetInfo
+
+| Name | Type | |
+|---|---|---|
+| `name` | `string` | Sheet name ("Sheet1"). |
+| `size` | `string` | Sheet size. |
+| `views` | `string[]` | Names of the views on it. |
+
+### ModelViewOptions
+
+| Name | Type | |
+|---|---|---|
+| `at?` | `V2` | Centre on the sheet, mm (free room when left out). |
+| `scale?` | `string \| number` | Own scale: "1:2", or 2 = 2:1. |
+| `style?` | `"hlv" \| "hlr" \| "wire" \| "shaded" \| "shadedEdges"` | Hidden lines visible, removed, wireframe, shaded. |
+| `name?` | `string` | View name (the app's next one when left out). |
+
+### SectionOptions
+
+| Name | Type | |
+|---|---|---|
+| `through` | `V3` | Model point the cutting line goes through, mm. |
+| `dir?` | `"h" \| "v"` | Cutting line across the view (h, default) or up it (v). |
+| `side?` | `"right" \| "left" \| "above" \| "below"` | Where the section goes (below for h, right for v). |
+| `at?` | `V2` | Centre on the sheet, mm. |
+| `name?` | `string` | View name. |
+
+### DetailOptions
+
+| Name | Type | |
+|---|---|---|
+| `center` | `V3` | Model point at the circle's centre, mm. |
+| `radius` | `number` | Circle radius, model mm. |
+| `scale?` | `string \| number` | Scale (twice the view's by default). |
+| `at?` | `V2` | Centre on the sheet, mm (free room when left out). |
+| `name?` | `string` | View name. |

@@ -71,7 +71,7 @@ Out of scope: scripts that click the user interface (UI automation), scripts tha
 | SC8a | Geometry queries: the feature that made a face, the values that drive it, faces by kind or direction, neighbouring faces, measure between faces, axes and points | AT-SC8a-1..6 pass |
 | SC8b | Typed builders for the common features (hole, shell, draft, linear/circular pattern, mirror, sweep, loft, thread, axis, helix) | AT-SC8b pass |
 | SC9 | Files and events (SC9a files and questions, section 15.5; SC9b event macros, section 15.6): export STEP/STL/3MF/DXF from a run, insert a body from a picked file, event macros (on open, before save, on a variable change; section 15.6), questions during a run (value, pick, yes/no) | AT-SC9-1..7, AT-SC9b-1..5 pass |
-| SC10 | Drawings: open and change a drawing, views by name (section, detail, projected), dimensions from the model, notes, balloons and BOM table, sheets | AT-SC10-1..6 pass |
+| SC10 | Drawings: open and change a drawing, views by name (section, detail, projected), dimensions from the model, notes, balloons and BOM table, sheets | AT-SC10-1..8 pass |
 | SC11 | Custom features: a plugin command kept in the Features tree that runs again on every rebuild with its parameters (editable like any feature) | AT-SC11-1..5 pass |
 | SC12 | Assemblies further: solved placements, interference and mass properties, replace component, sub-assemblies, recording in assemblies; vault and analysis access | AT-SC12-1..8 pass |
 
@@ -426,3 +426,28 @@ Split from SC9: files and questions here, event macros in SC9b.
 | AT-SC9b-3 | Variables changed, added and removed; whitespace only; undo/redo/open | changed names sorted; whitespace is no change; no event on undo, redo or open |
 | AT-SC9b-4 | `mc.event` by hand and in a "vars" run | null; the event's kind, part and names, frozen |
 | AT-SC9b-5 (hands-on) | A macro on "A variable changes" setting another variable; one on "Before a part is saved" writing a custom property; one on "A part opens" | the second variable follows once (no loop), one Undo takes it back; the saved file holds the property; the toast names the macro on open |
+
+### 15.7 SC10: drawings
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-150 | `mc.drawing()` returns a handle that records steps by view name; the page carries them out after the run, after the standard views when those are asked. |
+| FR-SC-151 | `mc.activeDrawing` is the open drawing (null with none): its sheets, views (name, kind, letter, sheet), projection and name can be read, and the same steps can be recorded on it. While a drawing is open, `mc.part`/`mc.asm` are null and `mc.newPart`/`mc.newAsm`/`mc.drawing` are refused. |
+| FR-SC-152 | Steps: `modelView` (orientation, place, scale, style, name), `projected`, `section` (through a model point, across or up the view), `detail` (model point, radius, scale), `standard`, `move`, `setScale`, `remove` (with the views made from it), `addSheet`/`useSheet`, `setProps`. Names follow the app's own ("Drawing View4", "Section View B-B", "Detail View C"), letters taken on any sheet are skipped. |
+| FR-SC-153 | Annotations: `dimensions` (model dimensions of one view or all), `note`, `balloons` (assembly or weldment drawings, or a single part), `bom` (assemblies only, once per sheet). |
+| FR-SC-154 | A view without a place goes into free room on the sheet; a section or projected view stays lined up with its parent, past the views already on that side; a section whose side was not given goes to the other side when the first has no room. No room anywhere is an error that says to give a place, a smaller scale or another sheet. |
+| FR-SC-155 | All steps of one run on an open drawing are one undo step; a step that fails takes the drawing back to where it was and the Macros window says which step and why. |
+| FR-SC-156 | Wrong arguments (unknown view, view on another sheet, detail without a radius, balloons on a detail, BOM of a part) are refused in the run on the macro's line, before anything changes. |
+| FR-SC-157 | `exportPdf`/`exportDxf` also work on the open drawing, after its steps. |
+| FR-SC-158 | The API reference, completion and `mc.d.ts` cover the drawing and view handles with examples that run. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC10-1 | A new drawing with no standard views, a front view, its projection, a section and a note | the steps in order with the app's names and letters |
+| AT-SC10-2 | The open drawing with letters A and B taken | views read by name; the next section takes C; one handle per run |
+| AT-SC10-3 | Parts and assemblies with a drawing open | `mc.part`/`mc.asm` null, new part/assembly/drawing refused |
+| AT-SC10-4 | Unknown view, missing radius, balloons on a detail, BOM of a part | refused with what to give, on the macro's line |
+| AT-SC10-5 | Sheets added, used by name and number | views go on the current sheet |
+| AT-SC10-6 | Scales as numbers and ratios; the page's own labels | "1:5", 2 = 2:1; names in the page's words |
+| AT-SC10-7 (hands-on) | The plate's drawing open: a detail of a hole, a section, a removed view, dimensions and a note | all on the sheet, the section clear of the other views; one Ctrl+Z takes it all back |
+| AT-SC10-8 (hands-on) | A view with no room left after a note | the window says why; the drawing is as it was |

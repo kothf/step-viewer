@@ -11,6 +11,7 @@ import { EXAMPLES, freeName, lastMacro, loadMacros, macroFileName, macroId, name
 import { recordChange } from "./record";
 import { macroPlugin, pluginFileName } from "./plugins";
 import type { DrawingRequest, Selection } from "./api";
+import type { DrawingInfo } from "./drawingApi";
 import { runInSandbox, DEFAULT_LIMIT_S, type Running } from "./runner";
 import type { RunResult } from "./run";
 import { runBatch, kindOf, type BatchFile, type BatchItem } from "./batch";
@@ -36,6 +37,8 @@ export interface MacroHost {
   selection?(): Selection;
   /** Makes the drawing a run asked for (FR-SC-086) of the part or assembly now on screen; the files saved. */
   makeDrawing?(req: DrawingRequest): Promise<string[]>;
+  /** The open drawing and the view names in the shown language (FR-SC-150). */
+  drawingInfo?(): DrawingInfo;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -93,7 +96,7 @@ async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (k
   line("info", t("Running {name}…", { name: m.name }));
   let kernel: ModelKernel | null = null;
   const r = runInSandbox({
-    code: m.code, doc, version: host.version, limit: limit(), selection: host.selection?.(), params, event,
+    code: m.code, doc, version: host.version, limit: limit(), selection: host.selection?.(), params, event, drawing: host.drawingInfo?.(),
     log: (k, text) => line(k, text),
     kernel: async () => (kernel ??= await host.kernel()),
     ask: q => askPerson(q, { selection: host.selection, aside: stepAside }),
@@ -126,12 +129,13 @@ async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (k
   }
   if (res.drawing) {
     if (!host.makeDrawing) { line("error", t("Drawings cannot be made here")); return { ...res, ok: false }; }
-    line("info", t("Making the drawing…"));
+    line("info", res.drawing.open ? t("Changing the drawing…") : t("Making the drawing…"));
     try {
       const saved = await host.makeDrawing(res.drawing);
-      line("done", saved.length ? t("Drawing made and saved as {files}.", { files: saved.join(", ") }) : t("Drawing made. Close this window to see it."));
+      if (res.drawing.open) line("done", saved.length ? t("Drawing changed and saved as {files}. Undo takes the change back in one step.", { files: saved.join(", ") }) : t("Drawing changed. Undo takes it back in one step."));
+      else line("done", saved.length ? t("Drawing made and saved as {files}.", { files: saved.join(", ") }) : t("Drawing made. Close this window to see it."));
     } catch (e) {
-      line("error", t("The drawing could not be made: {err}", { err: t((e as Error).message) }));
+      line("error", res.drawing.open ? t("The drawing could not be changed: {err}", { err: t((e as Error).message) }) : t("The drawing could not be made: {err}", { err: t((e as Error).message) }));
       return { ...res, ok: false };
     }
   }

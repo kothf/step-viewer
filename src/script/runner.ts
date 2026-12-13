@@ -25,6 +25,8 @@ export interface RunOptions {
   params?: Record<string, number | string | boolean>;
   /** The event that started the run (FR-SC-144). */
   event?: import("./events").EventInfo;
+  /** The open drawing and the label words for new views (SC10). */
+  drawing?: import("./drawingApi").DrawingInfo;
   /** Seconds before the run is stopped. */
   limit?: number;
   log(kind: "log" | "warn" | "error", text: string): void;
@@ -119,6 +121,6 @@ export function runInSandbox(o: RunOptions): Running {
     }
   };
   w.onerror = e => { e.preventDefault(); finish({ ok: false, error: e.message || "The macro stopped", line: null }); };
-  send({ type: "run", code: o.code, doc: o.doc, version: o.version, selection: o.selection, params: o.params, materials: userMaterials(), event: o.event });
+  send({ type: "run", code: o.code, doc: o.doc, version: o.version, selection: o.selection, params: o.params, materials: userMaterials(), event: o.event, drawing: o.drawing });
   return { done, stop: () => finish({ ok: false, error: "Stopped", line: null, stopped: "user" }) };
 }

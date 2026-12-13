@@ -21714,6 +21714,44 @@ return JSON.stringify({ out, ev, tm });`);
     await mp.click("#mac-dlg [data-a=close]");
     await ctx.close();
   }
+  if (inShard(4)) {
+    // macros SC10: with the plate's drawing open, a macro on mc.activeDrawing adds a detail and a section and removes
+    // a view; the section lands clear of the other views, and one Ctrl+Z takes the whole change back (AT-SC10-3/4).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "drawing");
+    await mp.click("#mac-dlg [data-a=run]");
+    await mp.waitForFunction(() => /Drawing made|could not be made|failed|Stopped/.test(document.querySelector("#mac-dlg .mac-out")?.textContent ?? ""), null, { timeout: 300000 }).catch(() => {});
+    await mp.click("#mac-dlg [data-a=new]");
+    await mp.click("#mac-code");
+    await mp.keyboard.press("Control+a");
+    await mp.keyboard.insertText(`const d = mc.activeDrawing;\nd.detail("Drawing View1", { center: [40, 20, 20], radius: 8 });\nd.section("Drawing View1", { through: [0, 20, 10] });\nd.remove("Drawing View3");\nd.note("Break sharp edges", [40, 40]);`);
+    await mp.click("#mac-dlg [data-a=run]");
+    await mp.waitForFunction(() => /Drawing changed|could not be changed|failed|Stopped/.test(document.querySelector("#mac-dlg .mac-out")?.textContent ?? ""), null, { timeout: 300000 }).catch(() => {});
+    const look = () => mp.evaluate(() => {
+      const sh = window.__sv.drw.doc()?.sheets[0];
+      return { kinds: (sh?.views ?? []).map(v => v.kind ?? "model").join(","), notes: (sh?.annots ?? []).filter(a => a.t === "note").length, out: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    await mp.waitForTimeout(1000);
+    const got = await look();
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    await mp.keyboard.press("Control+z");
+    await mp.waitForTimeout(800);
+    const undone = await look();
+    check(got.kinds === "model,model,detail,section" && got.notes === 1 && /Drawing changed\. Undo takes it back/.test(got.out) && undone.kinds === "model,model,model" && undone.notes === 0,
+      `macros SC10: a macro on the open drawing adds a detail and a section, one Ctrl+Z takes it back (${JSON.stringify({ got, undone: { kinds: undone.kinds, notes: undone.notes } })})`);
+    await ctx.close();
+  }
   if (inShard(6)) {
     // macros SC4c: Run on files… runs the macro on each picked file in turn; a changed file is written back in place,
     // a file the macro fails on is named with its error and left as it was (AT-SC4-7/8).
