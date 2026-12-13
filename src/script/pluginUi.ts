@@ -169,8 +169,8 @@ export function openPlugins() {
 }
 
 /** Asks a command's parameters (FR-SC-073): ✓ runs, ✕ cancels. Null = cancelled. */
-export function askParams(plugin: string, c: PluginCommand): Promise<Record<string, ParamValue> | null> {
-  const vals = paramDefaults(plugin, c);
+export function askParams(plugin: string, c: PluginCommand, start?: Record<string, ParamValue>): Promise<Record<string, ParamValue> | null> {
+  const vals = { ...paramDefaults(plugin, c), ...(start ?? {}) };
   const unit = (k: string) => (k === "length" ? "mm" : k === "angle" ? "°" : "");
   const field = (p: NonNullable<PluginCommand["params"]>[number]) => {
     const id = `plg-p-${p.id}`, v = vals[p.id];
@@ -238,6 +238,8 @@ export async function runPluginCommand(host: MacroHost, plugin: string, cmd: str
   }
   pluginState.runs++;
   pluginState.lastParams = params ?? null;
+  // A feature command (SC11) adds a custom feature that runs its script again when things change.
+  if (c.feature && host.addCustom) { await host.addCustom(p.file, c, params ?? {}); return; }
   await runQuick(host, { name: c.label, code: c.script }, params);
 }
 

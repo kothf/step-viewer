@@ -10,6 +10,7 @@
 //
 // Works on a raw emscripten instance (`oc: any`), like occ.ts.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { expandCustom, foldStatuses, hasCustom } from "../model/custom";
 import { FEATURE_KERNEL_FAILED, occtText } from "./kernelError";
 import { areaOf, joinMass, massOf, optimalBox, seedMass, stateAt } from "./memo";
 import type { V2, SkEnt } from "../model/types";
@@ -7727,7 +7728,21 @@ export class Modeller {
   /** Called before each feature that is built again (not from the cache): the worker reports rebuild progress (exam #16). */
   onFeature?: (i: number, of: number, name: string) => void;
 
+  /**
+   * Builds the part. Custom features (scripting SC11) are built as their kept output: the statuses come
+   * back one per feature of `doc`, and sketches or references inside an output are not handed back.
+   */
   evaluate(doc: PartDoc): { body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
+    if (!hasCustom(doc)) return this.evaluateFlat(doc);
+    const ex = expandCustom(doc);
+    const r = this.evaluateFlat(ex.doc);
+    const inner = (id: string) => id.includes("~");
+    for (const k of Object.keys(r.sketches)) if (inner(k)) delete r.sketches[k];
+    for (const k of Object.keys(r.refs)) if (inner(k)) delete r.refs[k];
+    return { ...r, statuses: foldStatuses(doc, ex, r.statuses) };
+  }
+
+  private evaluateFlat(doc: PartDoc): { body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
     const end = doc.rollback ?? doc.features.length;
     // Sketches whose On edge curves moved with the model (FR-SK-064): later features use the moved copy.
     doc = { ...doc, features: [...doc.features] };

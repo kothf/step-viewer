@@ -21,7 +21,8 @@ export interface PluginParam {
   max?: number;
   options?: string[];
 }
-export interface PluginCommand { id: string; label: string; icon?: string; params?: PluginParam[]; script: string }
+/** `feature`: the command makes a custom feature (SC11) whose script runs again when its values or the part before it change. */
+export interface PluginCommand { id: string; label: string; icon?: string; params?: PluginParam[]; script: string; feature?: boolean }
 export interface PluginFile {
   format: typeof PLUGIN_FORMAT;
   /** File format version: 1. */
@@ -72,7 +73,8 @@ export function checkPlugin(v: unknown): PluginFile {
     if (typeof c.script !== "string" || !c.script.trim()) throw new PluginError("Command {id} has no script", { id: c.id });
     if (c.icon !== undefined && (typeof c.icon !== "string" || [...c.icon].length > 2)) throw new PluginError("The icon of command {id} must be one or two characters", { id: c.id });
     const params = c.params === undefined ? undefined : checkParams(c.params, c.id);
-    return { id: c.id, label: (c.label as string).trim(), ...(c.icon ? { icon: c.icon as string } : {}), ...(params?.length ? { params } : {}), script: c.script };
+    if (c.feature !== undefined && typeof c.feature !== "boolean") throw new PluginError("feature of command {id} must be true or false", { id: c.id });
+    return { id: c.id, label: (c.label as string).trim(), ...(c.icon ? { icon: c.icon as string } : {}), ...(params?.length ? { params } : {}), script: c.script, ...(c.feature ? { feature: true } : {}) };
   });
   return {
     format: PLUGIN_FORMAT, version: 1, name: (o.name as string).trim(),
