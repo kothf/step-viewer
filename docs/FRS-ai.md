@@ -74,6 +74,7 @@ Out of scope: a hosted model or any service paid by us (the user brings their ow
 | AI9 | Tidy up my model: no key needed. Features left with default names get a name from what they do ("Boss 10 mm", "Fillet R3", "Hole M6 ×4"), sketches that are not fully defined get Fully define, the same plain length typed in several places can be linked to one variable, and unused or empty sketches and empty folders are shown. Each fix is one undo step; Clean up all does the safe ones in one step. | AT-AI9-1..4 pass |
 | AI10 | Check my assembly: no key needed. In an open assembly, what keeps it from being placed right: nothing fixed, mates that cannot be met or lost their face, the same mate twice, mates between two fixed components, components that can still move (with how many ways) or have no mates, two copies of one part in the same place; Check for clashes lists overlapping pairs with their volume. Each line has Show and the fix (Fix, Mate, Edit, Suppress, Delete), one undo step each. | AT-AI10-1..4 pass |
 | AI11 | Vault smart search: no key needed. The vault's search box reads a plain sentence in English or Russian ("released aluminium parts changed last week", "assemblies with bracket", "my drawings") into the conditions the Advanced search dialog has: kind, lifecycle state, checked out, revision, dates, data card values, files used inside, words. What it understood is shown as chips under the box, each one can be taken off; when nothing matches it offers the search without one condition, with how many files that finds. Ask the Assistant (with a provider) reads a sentence the rules could not, sending only the words and the vault's field, state and kind names. Then, one by one: cost and process estimate, generative lightweighting | AT-AI11-1..4 pass |
+| AI12 | Cost and process estimate: no key needed. For the open part, what one part and a batch would cost by CNC milling, FDM printing, resin printing and laser cut and bent sheet metal, each with its lines (stock, machine time, set-up shared by the batch, finishing), the cheapest marked; a table of cost per part at 1, 10, 100 and 1000; every rate typed in the section and kept; Copy as CSV; Ask how to make it cheaper fills the request box. Then generative lightweighting | AT-AI12-1..5 pass |
 
 Limits named up front:
 
@@ -163,6 +164,15 @@ Limits named up front:
 | FR-AI-091 | What was read is shown as chips under the box (Part · Released · Material: aluminium · Changed last week, 1–7 Dec · Words: “gearbox”), each with × that searches again without it, and the box keeps the sentence. With nothing found the list says so and offers, for each condition, the search without it when that finds files, with the count ("Without “Released”: 2 files"); a click runs it. Esc in the box clears the search. Words that matched no rule are shown as word chips, so it is plain what is searched for as text. |
 | FR-AI-092 | Ask the Assistant, shown under the chips only when a provider is set up and either nothing was found or some words were not read: sends the sentence, today's date and the vault's state names, card field names and kinds, never file names, card values or contents; the answer (JSON of the same conditions) is checked: unknown states, kinds and fields are left out and said so; it becomes chips like the rules' and runs. A failed call says why and keeps the rules' result. |
 | FR-AI-093 | Limits named at the start: no search by meaning (a sentence is read by rules, or by the model when asked); a card value is recognised only when some file in the vault has it; dates are those of each file's latest version; "last week" is the calendar week before this one, and the chip shows its dates; the Explorer's own filters (kind, state, checked out by, text inside) are kept and combined with the sentence. |
+
+### 4.3f Cost and process estimate (AI12)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AI-100 | Section Cost estimate in the Assistant panel, with no key: for the open part's last build (volume, surface area, box, material density and price class, sheet thickness and bend count), per process the cost per part and of the batch. CNC: box stock + 3 mm per side at the material's price per kg, rough time from removed volume, finish time from area, handling, set-up and programming shared by the batch. FDM and resin: material from volume (FDM: a 0.9 mm wall over the area plus 20 % infill inside; resin: the volume plus supports), print time, post-processing per part, warning for parts larger than the bed and that the part is plastic, not the chosen material. Sheet metal: flat blank with 15 % scrap, laser time from the outline length, bend time per bend, set-up shared; off with a reason for a part that is not sheet metal. Off with a reason when a process needs a material and the part has none. |
+| FR-AI-101 | The cheapest process is marked and named in the section's summary. Each process row opens its lines, which add up to its cost per part. A batch size field (whole number 1 to 1,000,000; refused with a message under the field, nothing else changes); a table of cost per part at 1, 10, 100 and 1000 with the cheapest of each row marked. |
+| FR-AI-102 | Rates (currency, machine and labour per hour, filament and resin per kg) can be typed and are kept in this browser; a bad value is refused under its field; Use the starting rates puts them back. Copy as CSV puts the table in English on the clipboard. Ask how to make it cheaper (with a provider set up) fills the request box with the figures and sends nothing. |
+| FR-AI-103 | Limits named at the start: figures are rough shop estimates from geometry and typed rates, not quotes; no tool paths, nesting or supports are worked out; prices per kg are typical for the material class; times scale with volume, area and outline, so a part with many small features may take longer than shown. |
 
 ### 4.4 Drawings (AI4, AI5)
 
@@ -261,94 +271,8 @@ Reference part for AI1, an L bracket: base 60 (X) × 40 (Y) × 4, upright 60 × 
 | AT-AI11-2 | Same vault: "assemblies with bracket", then "my drawings" with Bracket.mcaddrw checked out to the user, then "changed today" | Box.mcadasm alone (chips Assembly · Uses: bracket); Bracket.mcaddrw alone (chips Drawing · Checked out by me); all four files (chip Changed today) |
 | AT-AI11-3 | Same vault: "released steel parts" | Nothing found; offered "Without “Released”: 1 file" and "Without “Material: steel”: 1 file"; the first click lists Plate.mcadprt with chips Part · Material: steel |
 | AT-AI11-4 | Russian UI "выпущенные детали из алюминия"; then a stand-in provider and "the thing for the gearbox job" with Ask the Assistant | Same result as AT-AI11-1 with Russian chips and no English left; the request holds the sentence and the field names but no file name; the answer {"fields": {"Project": "gearbox"}} shows chip Project: gearbox and runs |
-
----
-
-## 7. Visual interaction (AIV)
-
-Andrey, 2026-12-13: "How do I interact with what I see on screen in the AI feature? Only with words? Maybe visual also somehow? … think carefully about UX/UI!" The assistant also takes what the user does on the model, and gives back things the user can grab on the model, not only text. Built one slice at a time, each released.
-
-### 7.1 Phases
-
-| Phase | Content | Done when |
-| --- | --- | --- |
-| AIV1 | Handles on the result under review: every length variable the result added or changed, with a plain value, gets an arrow on the face it moves; dragging it changes the variable (no request), the face follows the pointer, the label shows name and value; click or Enter types a value; arrow keys step it; hovering a handle lights its Parameters row and its face, and the other way round | AT-AIV1-1..6 pass |
-| AIV2 | Sketch over the model: a pen to draw a circle, line, rectangle or free stroke on a face; the strokes go with the next request as places on that face ("a hole here", "cut along this") and as `mc.marks()` in the script | AT-AIV2 |
-| AIV3 | Point and count: click several spots ("here, here and here"); numbered pins go with the request | AT-AIV3 |
-| AIV4 | Variants side by side: "give me 3 options" builds them and shows small 3D views to compare and pick | AT-AIV4 |
-| AIV5 | Pins on faces: the answer's remarks sit on the faces they are about, not only in the panel | AT-AIV5 |
-| AIV6 | Lasso a region of the model to ask about it or change it | AT-AIV6 |
-| AIV7 | Drop a picture (photo, sketch) onto a face as a reference for the request | AT-AIV7 |
-| AIV8 | Voice while pointing: speak the request while clicking the model (the AI thread passed voice to this one) | AT-AIV8 |
-
-### 7.2 Requirements (AIV1)
-
-| ID | Requirement |
-| --- | --- |
-| FR-AIV-001 | While a result is under review, each variable of kind length that the result added or changed and whose value is a plain number (with or without a unit) gets a handle on the model. A variable made from other variables (`W/2`) gets none: it follows the ones it is made from. Angles and plain numbers get none in AIV1 (the Parameters card still takes them). |
-| FR-AIV-002 | Where a handle goes is measured, not guessed: the part is built again in a separate kernel with the variable a little larger (10 % of its value, between 0.5 and 10 mm; smaller when that build fails), and faces are matched by name. A flat face that moves along its normal gives an arrow on its centre along that normal; a round face whose radius changes gives an arrow on its rim pointing out. The face that moves most wins; the rate (face travel per unit of the variable, e.g. 0.5 for a width centred on the origin) makes the face follow the pointer. A variable that moves no face gets no handle and its Parameters row says so. |
-| FR-AIV-003 | A handle is an arrow in the assistant's own colour (violet, apart from the feature arrows' orange and the ghost's amber), the same size on screen at any zoom, drawn over the model, with a label by its tip: name and value ("H 30 mm"). |
-| FR-AIV-004 | Dragging moves the face with the pointer along the arrow; the value snaps to a step that suits the zoom (Shift = finer), never below one step; the label shows the new value at once and the part rebuilds as the pointer moves (at most every 150 ms, and once more on release). No request is sent. All changes made during the review join the one Undo step "AI: …" on Keep; Discard takes them back with the result. |
-| FR-AIV-005 | The label is a control: a click or Enter opens the Modify box to type a value (expressions allowed); ↑ / → add one step of 1 (in the value's unit), ↓ / ← take one off, Shift = 0.1, Page Up / Page Down = 10; Esc leaves the label for the Keep button. Screen readers hear "H, 30 mm, drag or use the arrow keys". |
-| FR-AIV-006 | Hovering or focusing a handle lights its row in the Parameters card and the face it moves; hovering a Parameters row lights its handle and face. |
-| FR-AIV-007 | A value that does not build (a feature fails that did not before) is put back to the last value that built, and the review says so in its status line: "H = 2 mm does not build: Fillet1 … Put back 4 mm." |
-| FR-AIV-008 | While handles are being measured the review says "Finding handles on the model…"; then "Drag a violet arrow on the model or type a value." or, with none, nothing. Handles go when the review ends (Keep, Discard, another document). |
-
-Limits named up front: AIV1 handles move flat faces along their normal and round faces radially. A variable that turns a face (an angle) or moves a face sideways only gets no handle. The handle follows the one face that moved most; when two faces move equally (a width centred on the origin moves both ends), the larger face wins.
-
-### 7.3 Acceptance tests (AIV1)
-
-Reference: the L bracket of section 6 under review (W 60, D 40, H 30, T 4 mm; base centred on the origin; upright `rect(0, 18, W, 4)` extruded H from z = 0).
-
-| ID | Test | Pass |
-| --- | --- | --- |
-| AT-AIV1-1 | Measure the bracket's handles | H: the upright's top face, centre (0, 18, 30) within 0.01, along +Z, rate 1. T: the base's top face, along +Z, rate 1. W: an end face, along ±X, rate 0.5. D: a long side face of the base, along ±Y, rate 0.5 |
-| AT-AIV1-2 | Drag the H arrow up by 10 mm | H = 40 mm in the label and the Parameters card; volume 18,049.934 mm³ within 1e-6; no request sent |
-| AT-AIV1-3 | Focus the W label, press ↑ | W = 61 mm; volume 61·40·4 + 61·4·(30 − 4) − 2·π·2.75²·4 = 15,913.934 mm³ |
-| AT-AIV1-4 | A plate 40 × 40 × 4 with a hole of diameter `Dh` = 10 mm (circle radius `Dh/2`) | The Dh handle sits on the hole's rim, rate 0.5; dragging it 1 mm outward gives Dh = 12 mm, volume 6,400 − π·6²·4 = 5,947.611 mm³ |
-| AT-AIV1-5 | A plate 40 × 40 × `T` with its top edges rounded `R` = 2; type R = 30 in the label | The fillet fails, R goes back to 2, the status line says it did not build; the volume is as before |
-| AT-AIV1-6 | Hover the H handle; hover the T row; Keep, then Ctrl+Z; Russian UI | H's row lit; T's handle lit; one Undo step gives the part as before the request; every new text in Russian; axe: nothing serious or critical |
-
-### 7.4 Requirements (AIV2)
-
-| ID | Requirement |
-| --- | --- |
-| FR-AIV-010 | A pen button "Draw" in the Assistant's "Sent with your request" row turns drawing on and off (`aria-pressed`). While it is on, a small bar at the top of the view offers Circle (C), Line (L), Rectangle (R) and Free (F), Remove last (Ctrl+Z), Clear and Done (Esc); the status bar says what to do. Drawing ends with Done, Esc, another document or a command. |
-| FR-AIV-011 | With drawing on, a left press on the part starts a mark on the face under the pointer and a drag sizes it: a circle from its centre, a line between press and release, a rectangle between two corners, a free stroke along the pointer. A press beside the part does what it always does (box selection); middle and right buttons and the wheel keep their view moves. A mark smaller than 4 px on screen is not kept. |
-| FR-AIV-012 | Circles and rectangles need a flat face and stay in its plane (the pointer is carried onto the plane); a rectangle's sides run along the face's sketch axes. Lines and free strokes go on any face: their points lie on the model under the pointer (a free stroke is thinned to at most 32 points). Pressing on a round face with Circle or Rectangle says so in the status bar and makes nothing. |
-| FR-AIV-013 | Marks are drawn in the assistant's violet over the model, numbered 1, 2, 3 with a label at their start (a focusable button: "Mark 2, circle Ø6 mm on the top of Extrude1. Delete removes it"). Delete or Backspace on a label removes that mark. |
-| FR-AIV-014 | Marks go with the next requests, like picks: a chip "2 marks" with × (× removes the marks from the model too). For a mark on a flat face the request carries its numbers in that face's sketch frame, the frame `p.sketch({ face })` uses (X = the part's X laid onto the face, or its Y on a face square to X; origin = the part origin carried onto the plane): circle centre and radius, rectangle centre, width and height, line ends, stroke points; every mark also carries its points in part coordinates and the face's name and feature. Numbers are rounded to 0.1 mm. |
-| FR-AIV-015 | `mc.marks()` in a script gives the same marks: `{ n, kind, face, feature, flat, at?, r?, w?, h?, uv?, points }` (`at` = centre, `uv` = the points in the face frame, `points` = part coordinates). The system prompt tells the model that "here", "this", "along this" mean the marks, and how to use them. |
-| FR-AIV-016 | Marks stay on the model until removed, Cleared, the chip's ×, Keep of a result they went with, or another document. Discard keeps them, so the request can be asked again. The card of a request says "With 2 marks". |
-
-Limits named up front: marks are hints in part coordinates, not geometry tied to faces; a mark is not moved when the part changes. Circles and rectangles only on flat faces. Marks are not saved with the part.
-
-### 7.5 Acceptance tests (AIV2)
-
-Reference: the L bracket of section 6. Base top face: plane z = 4, normal +Z, so its sketch frame is X → u, Y → v. Upright front face: plane y = 16, normal −Y, sketch frame X → u, Z → v, origin (0, 16, 0). Holes at (±15, −5).
-
-| ID | Test | Pass |
-| --- | --- | --- |
-| AT-AIV2-1 | Pure: face frame of a plane with normal +Z through (3, 7, 4); of normal −Y through (5, 16, 9); of normal +X | o (0, 0, 4), x (1, 0, 0), y (0, 1, 0); o (0, 16, 0), x (1, 0, 0), y (0, 0, 1); x (0, 1, 0), y (0, 0, 1) |
-| AT-AIV2-2 | Pure: circle mark centre (0, −10, 4), rim point (3, −10, 4) on the base top; rectangle corners (−25, −18, 4), (−15, −12, 4); stroke of 200 points on a circle of radius 10 | circle at [0, −10], r 3; rectangle at [−20, −15], w 10, h 6, uv of four corners; stroke ≤ 32 points, all within 0.1 mm of the circle |
-| AT-AIV2-3 | Draw a circle on the base top from (0, −10) to 3 mm out (by its screen points); stand-in model answers with `const m = mc.marks()[0]; const k = p.sketch({ face: m.face }); k.circle(m.at[0], m.at[1], m.r); p.cut(k);` | request carried the mark (kind circle, at [0, −10] within 0.3, r 3 within 0.3) and the marks prompt; result volume 15,649.934 − π·r²·4 for the r that went (≈ 15,536.837 for r 3) |
-| AT-AIV2-4 | Rectangle and line on the upright's front face; Free stroke on a hole's wall; Circle pressed on the hole's wall | rectangle in the front face's frame (u along X, v along Z); line ends on the face; stroke points on the hole's surface (distance to its axis 2.75 within 0.1); circle on the round wall makes no mark and the status bar says it needs a flat face |
-| AT-AIV2-5 | Keyboard: C/L/R/F switch tools; Ctrl+Z removes the last mark; Tab to a label, Delete removes it; Esc ends drawing; × on the chip clears | each as stated; focus goes back to the pen button on Esc |
-| AT-AIV2-6 | Discard the result: marks stay; send again, Keep: marks go; Russian UI; axe | as stated; every new text in Russian; nothing serious or critical |
-
-### 7.6 Requirements (AIV3)
-
-| ID | Requirement |
-| --- | --- |
-| FR-AIV-020 | The draw bar offers Point (P) first. In the Point tool each click on the part places a numbered point (1, 2, 3 in the order clicked) on the face under the pointer; a press that is dragged places nothing and the status bar says to click without dragging. After each point the status bar says which number was placed and what to do next. |
-| FR-AIV-021 | A point on a flat face lies in its plane and carries `at` in that face's sketch frame; a point on any face carries its part coordinates and the face's outward normal (`normal`, 3 decimals). Points are marks: same label, Delete, Ctrl+Z, Clear and lifetime as AIV2 marks. |
-| FR-AIV-022 | When every mark is a point, the chip and the request card count points ("3 points"); the request text tells the model that "here, here and here" or "these" mean the points in order and gives a script example that loops over them. `mc.marks()` gives `kind: "point"`. |
-
-### 7.7 Acceptance tests (AIV3)
-
-| ID | Test | Pass |
-| --- | --- | --- |
-| AT-AIV3-1 | Pure: point on the base top at (10, −5, 4.03) with normal (0, 0, 1); point on the hole wall | at [10, −5], point z 4, normal [0, 0, 1]; the wall point has no `at`, `flat` false; `pointCount` of 2 points + 1 circle = {n 2, all false} |
-| AT-AIV3-2 | Point tool: click three spots on the base top; drag once | three marks 1, 2, 3 of kind point with labels; the drag adds none and the status says to click without dragging; chip "3 points" |
-| AT-AIV3-3 | Stand-in model answers with `for (const m of mc.marks()) { const k = p.sketch({ face: m.face }); k.circle(m.at[0], m.at[1], 1.5); p.cut(k); }` | request carried three point marks; result volume 15,649.934 − 3·π·1.5²·4 (≈ 15,565.111) |
-| AT-AIV3-4 | P switches to Point; Russian UI; axe | as stated; every new text in Russian; nothing serious or critical |
+| AT-AI12-1 | Block 100 × 60 × 17 (102,000 mm³, 20,200 mm²), Aluminium 6061, starting rates, batch 10 | CNC: stock 2.95 €, machining 10.7 min = 14.27 €, set-up 160 € for the batch; 33.22 € per part, 332.18 € the batch |
+| AT-AI12-2 | Same block, FDM and resin | FDM material 1.08 €, printing 6.29 €, 11.37 € per part with the warning that it is printed in plastic, not Aluminium 6061; resin 16.57 € per part; a part larger than the bed is warned |
+| AT-AI12-3 | Sheet metal part 2 mm thick with 2 bends; then the block | Blank with 15 % scrap, laser on a 300 mm outline, 2 bends; the block is off with "Not a sheet metal part"; with no material "Pick a material for the part" |
+| AT-AI12-4 | Same block, quantity table and CSV; batch 2.5 and a rate of −1 | FDM is cheapest; the table has 1, 10, 100, 1000, CNC per part falls with the batch, 33.22 € at 10; CSV starts with the English heading and has CNC,Total,33.22,332.18; 2.5 and −1 are refused with their messages |
+| AT-AI12-5 | Russian UI, hands-on through the panel | No English left in the section, material names in Russian, Tab goes from a changed rate to the next field, axe finds nothing serious |
