@@ -195,6 +195,8 @@ export interface McOptions {
   params?: Record<string, number | string | boolean>;
   /** The user's own materials (FR-SC-101): the sandbox cannot read them itself. */
   materials?: Material[];
+  /** The event that started the run (FR-SC-144), absent when it was started by hand. */
+  event?: import("./events").EventInfo;
 }
 
 /** Text of a property value: strings and numbers only. */
@@ -1656,6 +1658,8 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     log: (...a: unknown[]) => o.log("log", a.map(show).join(" ")),
     /** A plugin command's parameter values by id (FR-SC-073); empty for a macro. Lengths are mm, angles degrees. */
     params: Object.freeze({ ...(o.params ?? {}) }) as Readonly<Record<string, number | string | boolean>>,
+    /** The event that started this run (FR-SC-144): `{ kind: "open" | "save" | "vars", part, file?, vars? }`; null when run by hand. */
+    event: o.event ? Object.freeze({ ...o.event, ...(o.event.vars ? { vars: Object.freeze([...o.event.vars]) } : {}) }) : null,
     /** What was picked in the view when the run started (FR-SC-064): faces by name, edges as edge references. */
     selection() {
       const s = o.selection ?? { faces: [], edges: [] };

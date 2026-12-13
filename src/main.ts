@@ -72,6 +72,7 @@ import { bindTabs, busy, fitTabStrip, confirmModal, emptyState, initConfirmCorne
 import { lang, onLangChange, setLang, startI18n, t, withLang } from "./i18n";
 import { bindPluginBar, hasPlugins } from "./script/pluginBar";
 import { isPluginFile } from "./script/plugins";
+import { eventRun, hasEventMacros } from "./script/events";
 import { bindCommandBar, cmTab, onCmTab, relabelCmTabs, selectCmTab, setCmTabs, type CmTabId } from "./commandBar";
 import { initHelp } from "./help";
 import { hint, relocalizeHint, setTips, tipsOn } from "./hints";
@@ -214,6 +215,8 @@ let docs: DocTabs | undefined;
 const modeller = new ModelController({
   openSettings: page => openSettings(page),
   runMacro: id => void import("./script/ui").then(m => m.runPinned(macroHost, id)),
+  // Event macros (FR-SC-143): only when one is set, so a part without them never loads the macro code.
+  macroEvent: async info => { if (eventRun.busy || !hasEventMacros()) return; await (await import("./script/ui")).runEvent(macroHost, info); },
   assist: (x, y, prefill, pick) => void askAssistant(x, y, prefill, pick),
   viewer,
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),

@@ -187,6 +187,18 @@ const w = Number(mc.params.width ?? 50);
 log(w);
 ```
 
+### mc.event
+
+```ts
+readonly event: MacroEvent | null
+```
+
+Why the macro is running when it runs on its own (set in the Macros window: a part opens, before it is saved, a variable changes); null when it was started by hand.
+
+```js
+if (mc.event?.kind === "vars") log("Changed:", mc.event.vars?.join(", "));
+```
+
 ### mc.selection
 
 ```ts
@@ -2231,3 +2243,12 @@ Plain objects the API gives back or takes as options.
 |---|---|---|
 | `kind?` | `"face" \| "edge" \| "any"` | What to pick (face). |
 | `count?` | `number` | How many at most (1); Done takes fewer. |
+
+### MacroEvent
+
+| Name | Type | |
+|---|---|---|
+| `kind` | `"open" \| "save" \| "vars"` | open = the part has just opened, save = it is about to be saved (changes go into the file), vars = one of its variables changed. |
+| `part` | `string` | The part's name. |
+| `file?` | `string` | The file it opened from or is saved to, when it has one. |
+| `vars?` | `string[]` | vars only: the names of the variables that changed (added, removed or given another value), sorted. |

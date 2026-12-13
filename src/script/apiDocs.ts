@@ -11,7 +11,7 @@ export type Owner =
   | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made" | "PartProps" | "CustomProps" | "Inertia" | "TableResult" | "Driver" | "FaceFilter" | "Measured"
   | "SketchEntity" | "SketchRelation" | "SketchDimension" | "SketchStatus" | "TextOptions"
   | "HoleOptions" | "LinearPatternOptions" | "CircularPatternOptions" | "HelixOptions" | "SweepOptions" | "LoftOptions" | "ThreadOptions"
-  | "Ask" | "ExportOptions" | "Exported" | "TextFile" | "ValueOptions" | "PickOptions";
+  | "Ask" | "ExportOptions" | "Exported" | "TextFile" | "ValueOptions" | "PickOptions" | "MacroEvent";
 
 export interface ApiMember {
   owner: Owner;
@@ -68,7 +68,7 @@ export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildErr
   "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made", "PartProps", "CustomProps", "Inertia", "TableResult", "Driver", "FaceFilter", "Measured",
   "SketchEntity", "SketchRelation", "SketchDimension", "SketchStatus", "TextOptions",
   "HoleOptions", "LinearPatternOptions", "CircularPatternOptions", "HelixOptions", "SweepOptions", "LoftOptions", "ThreadOptions",
-  "ExportOptions", "Exported", "TextFile", "ValueOptions", "PickOptions"];
+  "ExportOptions", "Exported", "TextFile", "ValueOptions", "PickOptions", "MacroEvent"];
 
 const m = (owner: Owner, name: string, sig: string, doc: string, ex?: string): ApiMember => ({ owner, name, sig, kind: "method", doc, ...(ex ? { ex } : {}) });
 const p = (owner: Owner, name: string, sig: string, doc: string, ex?: string, o: { optional?: boolean; readonly?: boolean } = {}): ApiMember => ({ owner, name, sig, kind: "prop", doc, ...o, ...(ex ? { ex } : {}) });
@@ -90,6 +90,7 @@ export const API: ApiMember[] = [
   m("Mc", "newAsm", "(name?: string): Asm", "Starts a new assembly (default name \"Assembly1\"). It opens when the macro ends.", `const a = mc.newAsm("Frame");\nlog(a.name);`),
   m("Mc", "log", "(...values: unknown[]): void", "The same as `log`.", `mc.log("Plates:", 4);`),
   p("Mc", "params", "Readonly<Record<string, number | string | boolean>>", "Values the user typed for a plugin command, by parameter id (lengths in mm, angles in degrees). Empty for a macro.", `const w = Number(mc.params.width ?? 50);\nlog(w);`, ro),
+  p("Mc", "event", "MacroEvent | null", "Why the macro is running when it runs on its own (set in the Macros window: a part opens, before it is saved, a variable changes); null when it was started by hand.", `if (mc.event?.kind === "vars") log("Changed:", mc.event.vars?.join(", "));`, ro),
   m("Mc", "selection", "(): Selection", "What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`.", `const sel = mc.selection();\nlog(sel.faces.length, "faces,", sel.edges.length, "edges");`),
   p("Mc", "ask", "Ask", "Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file.", `const w = await mc.ask.value("Plate width?", 100);\nlog(w);`, ro),
   m("Mc", "drawing", "(options?: DrawingOptions): Drawing", "Asks for a drawing of the part (or assembly) as it is when the macro ends: standard views on one sheet, title block filled. One per run.", `mc.drawing({ size: "A4", title: "Plate", number: "PL-1" });`),
@@ -270,6 +271,10 @@ log(m.distance, m.angle);`),
   p("FaceFilter", "radius", "number", "Radius of a round face, mm.", undefined, opt),
   p("FaceFilter", "feature", "string | Feature", "The feature that made the face.", undefined, opt),
   p("FaceFilter", "tol", "number", "Angle tolerance in degrees, default 1.", undefined, opt),
+  p("MacroEvent", "kind", "\"open\" | \"save\" | \"vars\"", "open = the part has just opened, save = it is about to be saved (changes go into the file), vars = one of its variables changed.", undefined, ro),
+  p("MacroEvent", "part", "string", "The part's name.", undefined, ro),
+  p("MacroEvent", "file", "string", "The file it opened from or is saved to, when it has one.", undefined, { ...ro, ...opt }),
+  p("MacroEvent", "vars", "string[]", "vars only: the names of the variables that changed (added, removed or given another value), sorted.", undefined, { ...ro, ...opt }),
   p("Measured", "distance", "number | null", "mm: between parallel planes, a plane and a parallel axis, two axes, or to a point; null where they meet.", undefined, ro),
   p("Measured", "angle", "number | null", "Degrees: between planes 0..180, with an axis 0..90; null with a point.", undefined, ro),
   p("SketchEntity", "id", "string", "Its id.", undefined, ro),

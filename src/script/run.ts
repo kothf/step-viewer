@@ -50,9 +50,9 @@ export interface RunResult {
  * Runs `code` on a copy of `start`. Nothing reaches the app here: the caller applies `doc` only when
  * `ok` (FR-SC-044).
  */
-export async function runMacro(code: string, start: PartDoc | AsmDoc | null, host: ScriptHost, log: (kind: "log" | "warn" | "error", text: string) => void, version = "dev", selection?: Selection, params?: Record<string, number | string | boolean>, materials?: import("../tools/materials").Material[]): Promise<RunResult> {
+export async function runMacro(code: string, start: PartDoc | AsmDoc | null, host: ScriptHost, log: (kind: "log" | "warn" | "error", text: string) => void, version = "dev", selection?: Selection, params?: Record<string, number | string | boolean>, materials?: import("../tools/materials").Material[], event?: import("./events").EventInfo): Promise<RunResult> {
   const off = await probe();
-  const { mc, finish, finishAsm, drawingRequest } = makeMc(start, host, { version, log, selection, params, materials });
+  const { mc, finish, finishAsm, drawingRequest } = makeMc(start, host, { version, log, selection, params, materials, event });
   // Modules would load code from anywhere (FR-SC-041): the word is refused before anything runs.
   const imp = /\bimport\b/.exec(code);
   if (imp) return { ok: false, error: "A macro cannot import code: write it into the macro", line: code.slice(0, imp.index).split("\n").length };

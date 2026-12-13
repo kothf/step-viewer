@@ -5,7 +5,11 @@ export interface Macro {
   id: string; name: string; code: string; at: number;
   /** Shown as a button on the part's quick bar (FR-SC-065). */
   pinned?: boolean;
+  /** Runs on its own on these events (FR-SC-143). */
+  events?: import("./events").MacroEvent[];
 }
+
+import { cleanEvents } from "./events";
 
 const KEY = "mc:macros";
 const SEL = "mc:macroSel";
@@ -13,7 +17,10 @@ const SEL = "mc:macroSel";
 export function loadMacros(): Macro[] {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((m): m is Macro => m && typeof m.id === "string" && typeof m.name === "string" && typeof m.code === "string") : [];
+    if (!Array.isArray(v)) return [];
+    const list = v.filter((m): m is Macro => m && typeof m.id === "string" && typeof m.name === "string" && typeof m.code === "string");
+    for (const m of list) { const e = cleanEvents(m.events); if (e) m.events = e; else delete m.events; }
+    return list;
   } catch { return []; }
 }
 export function saveMacros(list: Macro[]) {

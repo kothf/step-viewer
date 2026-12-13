@@ -17,6 +17,7 @@ import { runBatch, kindOf, type BatchFile, type BatchItem } from "./batch";
 import { bindCompletion, type CompletionUi } from "./completeUi";
 import { declarations } from "./apiDocs";
 import { askPerson, askState } from "./askUi";
+import { eventMacros, eventRun, MACRO_EVENTS, type EventInfo, type MacroEvent } from "./events";
 
 export interface MacroHost {
   /** The part a macro works on (null = none open: the macro may make one). */
@@ -74,7 +75,8 @@ const stepAside = (on: boolean) => {
 };
 /** State the tests read (`__sv.macros()`). */
 let completion: CompletionUi | null = null;
-export const macroState = { asks: askState, saved: [] as string[], completion: () => completion?.state() ?? null, batches: 0, lastBatch: null as import("./batch").BatchSummary | null, runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
+export const macroEvents = { runs: 0, last: null as null | { kind: MacroEvent; names: string[]; ok: boolean[] } };
+export const macroState = { events: macroEvents, asks: askState, saved: [] as string[], completion: () => completion?.state() ?? null, batches: 0, lastBatch: null as import("./batch").BatchSummary | null, runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
 
 /** A recording in progress (FR-SC-060): the part as it was when Record was pressed. */
 let recording: { start: PartDoc; host: MacroHost } | null = null;
@@ -84,14 +86,14 @@ type Kind = "log" | "warn" | "error" | "done" | "info";
  * Runs a saved macro on the open part and applies what it made (FR-SC-044). `line` writes the console; the
  * result is the text of the last line, with its kind.
  */
-async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (kind: Kind, text: string, at?: number | null) => void, onStart?: (r: Running) => void, params?: Record<string, number | string | boolean>): Promise<RunResult & { stopped?: string }> {
+async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (kind: Kind, text: string, at?: number | null) => void, onStart?: (r: Running) => void, params?: Record<string, number | string | boolean>, event?: EventInfo): Promise<RunResult & { stopped?: string }> {
   const asmOpen = host.asmDoc?.() ?? null;
   const doc = asmOpen ?? host.doc();
   const same = asmOpen ? t("The assembly is unchanged.") : t("The part is unchanged.");
   line("info", t("Running {name}…", { name: m.name }));
   let kernel: ModelKernel | null = null;
   const r = runInSandbox({
-    code: m.code, doc, version: host.version, limit: limit(), selection: host.selection?.(), params,
+    code: m.code, doc, version: host.version, limit: limit(), selection: host.selection?.(), params, event,
     log: (k, text) => line(k, text),
     kernel: async () => (kernel ??= await host.kernel()),
     ask: q => askPerson(q, { selection: host.selection, aside: stepAside }),
@@ -180,6 +182,42 @@ export async function runQuick(host: MacroHost, m: Pick<Macro, "name" | "code">,
   return res;
 }
 
+/** Words for the events, as the Macros window and the toasts say them. */
+const EVENT_TEXT: Record<MacroEvent, string> = { open: "A part opens", save: "Before a part is saved", vars: "A variable changes" };
+const EVENT_WHEN: Record<MacroEvent, string> = { open: "when the part opened", save: "before saving", vars: "after a variable changed" };
+
+/**
+ * Runs the macros set to run on this event, one after another (FR-SC-143..145), each applied as its own undo step.
+ * Quiet when a macro changes nothing and writes nothing; a toast when it changed the part, wrote something or
+ * failed (with Show). Nothing runs while another macro runs or while event macros run already.
+ */
+export async function runEvent(host: MacroHost, info: EventInfo): Promise<void> {
+  if (eventRun.busy || running || recording) return;
+  const list = eventMacros(loadMacros(), info.kind);
+  if (!list.length) return;
+  if (host.asmDoc?.()) return;
+  eventRun.busy = true;
+  const ok: boolean[] = [];
+  try {
+    for (const m of list) {
+      const block = host.blocked();
+      if (block) { toast(t("{name} did not run {when}: {why}", { name: m.name, when: t(EVENT_WHEN[info.kind]), why: t(block) }), "warn"); ok.push(false); continue; }
+      let last: { kind: Kind; text: string } = { kind: "info", text: "" }, said = "";
+      const before = JSON.stringify(host.doc());
+      const res = await runOne(host, m, (kind, text) => { if (kind === "log") said = text; else if (kind !== "info") last = { kind, text }; }, undefined, undefined, info);
+      ok.push(res.ok);
+      const changed = JSON.stringify(host.doc()) !== before;
+      const show = () => { rememberMacro(m.id); openMacros(host); };
+      if (!res.ok) toast(`${t("{name} failed {when}", { name: m.name, when: t(EVENT_WHEN[info.kind]) })}: ${last.text}`, "error", { label: t("Show"), run: show });
+      else if (changed || said) {
+        const clip = said.length > 120 ? `${said.slice(0, 119)}…` : said;
+        toast(`${t("{name} ran {when}", { name: m.name, when: t(EVENT_WHEN[info.kind]) })}: ${clip ? `${clip} · ` : ""}${changed ? t("the part changed. Undo takes it back.") : t("the part did not change.")}`, "success", said.length > 120 ? { label: t("Show"), run: show } : undefined);
+      }
+    }
+  } finally { eventRun.busy = false; }
+  macroEvents.runs++; macroEvents.last = { kind: info.kind, names: list.map(m => m.name), ok };
+}
+
 /** True while a macro or plugin command runs. */
 export const macroRunning = () => !!running;
 
@@ -266,6 +304,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     + `<span class="mac-why muted" data-v="why"></span><span class="mac-gap"></span>`
     + `<label class="chk mac-pin"><input type="checkbox" data-a="pin" /> ${esc(t("On the quick bar"))}</label>`
     + `<button class="btn small" data-a="clear">${esc(t("Clear console"))}</button></div>`
+    + `<fieldset class="mac-when"><legend>${esc(t("Run on its own when"))}</legend>${MACRO_EVENTS.map(e => `<label class="chk"><input type="checkbox" data-ev="${e}" /> ${esc(t(EVENT_TEXT[e]))}</label>`).join("")}</fieldset>`
     + `<div class="mac-out" role="log" aria-live="polite" aria-label="${esc(t("Console"))}" tabindex="0"></div>`
     + `</div></div>`
     + `<div class="row end mac-foot"><button class="btn" data-a="import">${esc(t("Import…"))}</button><button class="btn" data-a="export">${esc(t("Export…"))}</button><button class="btn" data-a="plugin" title="${esc(t("Save the macro as a plugin file others can install"))}">${esc(t("Export as plugin…"))}</button>`
@@ -280,6 +319,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
   const nameIn = $<HTMLInputElement>("[data-a=name]"), out = $<HTMLDivElement>(".mac-out"), undoLine = $<HTMLParagraphElement>(".mac-undo");
   const runBtn = $<HTMLButtonElement>("[data-a=run]"), stopBtn = $<HTMLButtonElement>("[data-a=stop]"), why = $<HTMLElement>("[data-v=why]");
   const recBtn = $<HTMLButtonElement>("[data-a=record]"), pin = $<HTMLInputElement>("[data-a=pin]");
+  const evBoxes = [...dlg.querySelectorAll<HTMLInputElement>("[data-ev]")];
   const batchBtn = $<HTMLButtonElement>("[data-a=batch]"), folderBtn = dlg.querySelector<HTMLButtonElement>("[data-a=bfolder]"), bfiles = $<HTMLInputElement>("[data-a=bfiles]");
   const plgBtn = $<HTMLButtonElement>("[data-a=plugin]"), exBtn = $<HTMLButtonElement>("[data-a=export]"), delBtn = $<HTMLButtonElement>("[data-a=del]"), file = $<HTMLInputElement>("[data-a=file]");
 
@@ -298,7 +338,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
   };
   const renderList = () => {
     list.innerHTML = macros.length
-      ? macros.map((m, i) => `<li role="option" id="mac-o${i}" data-id="${m.id}" aria-selected="${m === sel}"${m === sel ? ' class="on"' : ""} translate="no">${esc(m.name)}</li>`).join("")
+      ? macros.map((m, i) => `<li role="option" id="mac-o${i}" data-id="${m.id}" aria-selected="${m === sel}"${m === sel ? ' class="on"' : ""}${m.events?.length ? ` title="${esc(`${t("Runs on its own")}: ${m.events.map(e => t(EVENT_TEXT[e])).join(", ")}`)}"` : ""}><span translate="no">${esc(m.name)}</span>${m.events?.length ? `<span class="mac-ev" aria-label="${esc(t("Runs on its own"))}">⚡</span>` : ""}</li>`).join("")
       : `<li class="mac-none muted" role="presentation">${esc(t("No macros yet. Make a new one or start from an example."))}</li>`;
     const i = sel ? macros.indexOf(sel) : -1;
     if (i >= 0) list.setAttribute("aria-activedescendant", `mac-o${i}`); else list.removeAttribute("aria-activedescendant");
@@ -327,6 +367,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     if (recWhy) recBtn.dataset.why = recWhy; else delete recBtn.dataset.why;
     pin.disabled = !sel;
     pin.checked = !!sel?.pinned;
+    for (const b of evBoxes) { b.disabled = !sel; b.checked = !!sel?.events?.includes(b.dataset.ev as MacroEvent); }
   };
   const renderEditor = () => {
     nameIn.value = sel?.name ?? "";
@@ -484,6 +525,14 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     bfiles.value = "";
     void runFiles(fs.map(f => ({ name: f.name, read: () => f.arrayBuffer() })));
   });
+  for (const b of evBoxes) b.addEventListener("change", () => {
+    if (!sel) return;
+    const on = new Set(sel.events ?? []);
+    if (b.checked) on.add(b.dataset.ev as MacroEvent); else on.delete(b.dataset.ev as MacroEvent);
+    const ev = MACRO_EVENTS.filter(e => on.has(e));
+    if (ev.length) sel.events = ev; else delete sel.events;
+    store(); renderList();
+  });
   pin.addEventListener("change", () => {
     if (!sel) return;
     if (pin.checked) sel.pinned = true; else delete sel.pinned;
@@ -492,7 +541,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
   nameIn.addEventListener("input", () => {
     if (!sel) return;
     sel.name = nameIn.value.trim() || t("Macro"); sel.at = Date.now(); store();
-    const li = list.querySelector(`[data-id="${sel.id}"]`);
+    const li = list.querySelector(`[data-id="${sel.id}"] > span[translate]`);
     if (li) li.textContent = sel.name;
   });
   code.addEventListener("input", () => {
