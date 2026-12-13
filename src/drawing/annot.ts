@@ -13,6 +13,7 @@ import { datumPrims, gtolPrims, surfPrims, tablePrims } from "./gdt";
 import type { Annot, BendTableAnnot, CLineAnnot, CloudAnnot, DatumAnnot, DimAnnot, DraftStyle, DrawingView, GeoRef, GtolAnnot, HoleAnnot, HoleTableAnnot, NoteAnnot, Sheet, SurfAnnot, Tol, WeldTableAnnot, CutTableAnnot } from "./types";
 import { topoOnly, viewDir, viewOnly, viewReq } from "./views";
 import { fitLimits } from "./iso286";
+import { propKey } from "./modelProps";
 import { weldPrims } from "./weld";
 import { frameOf } from "./sheet";
 import { dtargetPrims } from "./dtarget";
@@ -795,15 +796,23 @@ let NOTE_PROPS: Record<string, string> = {};
 /** CAD app property names that mean one of our fields. */
 const PROP_ALIAS: Record<string, string> = { description: "title", partno: "number", partnumber: "number", weight: "mass", drawnby: "author", swsheetscale: "scale", sheetscale: "scale", sheetformatsize: "size", swsheetformatsize: "size" };
 
-export function useProps(fields: Record<string, string | undefined>) {
+/** The model's properties by normalised name (docs/model-properties.md), set with the fields. */
+let NOTE_MODEL: Record<string, string> = {};
+
+export function useProps(fields: Record<string, unknown>) {
   NOTE_PROPS = {};
   for (const [k, v] of Object.entries(fields)) if (typeof v === "string") NOTE_PROPS[k.toLowerCase()] = v;
+  NOTE_MODEL = (fields.model as Record<string, string> | undefined) ?? {};
 }
 
-/** $PRP:"Material" (or $PRPSHEET:"…") → the property's value; an unknown name stays as typed so it can be seen and fixed. */
-export function expandProps(text: string, props: Record<string, string> = NOTE_PROPS): string {
-  return text.replace(/\$PRP(?:SHEET)?:"([^"]*)"/g, (m, name: string) => {
-    const k = name.toLowerCase().replace(/[^a-z0-9]/g, ""), v = props[PROP_ALIAS[k] ?? k];
+/**
+ * $PRP:"Material" / $PRPSHEET:"Finish" → the property's value; an unknown name stays as typed so it can be seen and fixed.
+ * $PRP reads the drawing's own fields first, then the model; $PRPSHEET reads the model first, as in other CAD apps.
+ */
+export function expandProps(text: string, props: Record<string, string> = NOTE_PROPS, model: Record<string, string> = NOTE_MODEL): string {
+  return text.replace(/\$PRP(SHEET)?:"([^"]*)"/g, (m, sheet: string | undefined, name: string) => {
+    const k = name.toLowerCase().replace(/[^a-z0-9]/g, ""), field = props[PROP_ALIAS[k] ?? k], own = model[propKey(name)];
+    const v = sheet ? own || field : field || own;
     return v ?? m;
   });
 }

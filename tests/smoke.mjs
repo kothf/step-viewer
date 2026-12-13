@@ -21929,7 +21929,7 @@ return JSON.stringify({ out, ev, tm });`);
     await ctx.close();
   }
   if (inShard(6)) {
-    // 1.960 (AI6): Board in enclosure with no provider: the fixture assembly (open box, board on one post, C1 0.5 mm
+    // 1.961 (AI6): Board in enclosure with no provider: the fixture assembly (open box, board on one post, C1 0.5 mm
     // from the wall, J1 through the wall) is checked from the Assistant panel; J1 is the one clash, C1 the one
     // close part, one hole sits on its post and three need 3 mm standoffs for M3, Locate marks points (AT-AI6-1/2).
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -21962,7 +21962,7 @@ return JSON.stringify({ out, ev, tm });`);
     check(roles === "Board,Box" && got.finds.length === 2 && got.finds.some(f => /^!.*J1/.test(f)) && got.finds.some(f => /C1/.test(f) && /0\.5/.test(f)) &&
       got.holes.length === 4 && (holeText.match(/Standoff touches the board/g) ?? []).length === 1 && (holeText.match(/Needs a standoff, 3(\.0+)? mm/g) ?? []).length === 3 &&
       /1\.6/.test(got.thick) && marks > 0,
-      `1.960: Board in enclosure finds J1 through the wall and C1 close to it, one seated hole and three needing 3 mm standoffs, Locate marks it (${JSON.stringify({ roles, got, marks })})`);
+      `1.961: Board in enclosure finds J1 through the wall and C1 close to it, one seated hole and three needing 3 mm standoffs, Locate marks it (${JSON.stringify({ roles, got, marks })})`);
     await ctx.close();
   }
   if (inShard(4)) {
@@ -22944,6 +22944,50 @@ return res.maxDisplacement;`);
     }, fld);
     check(got.on && got.value === "Home" && got.caret === 4 && Math.abs(got.scroll - scroll0) <= 2 && got.stored === "Home",
       `drawing 1.920: typing in a title block field keeps its focus, caret and the panel's scroll (${JSON.stringify({ ...got, scroll0 })})`);
+    await ctx.close();
+  }
+  // 1.960: title block fields come from the part's properties; a configuration's own value wins, a typed one wins over both,
+  // Custom properties are edited in Part properties and a note links one with $PRPSHEET.
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    await mp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await mp.goto(`${origin}/index.html?debug&nokernel`);
+    await mp.waitForFunction(() => window.__sv);
+    const P = (id, x, y) => ({ id, t: "point", x, y });
+    const part = { schema: 1, kind: "part", id: "d_mprops", name: "Bracket", units: { length: "mm", decimals: 2 }, rollback: null,
+      props: { title: "Bracket", partNumber: "P-100", custom: { Finish: "Anodised" } },
+      configs: [{ id: "c1", name: "Default", values: {} }, { id: "c2", name: "Long", values: {}, props: { PartNumber: "P-100-L" } }], config: "Default",
+      features: [
+        { id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P("p1", -40, -20), P("p2", 40, -20), P("p3", 40, 20), P("p4", -40, 20),
+          { id: "l1", t: "line", a: "p1", b: "p2" }, { id: "l2", t: "line", a: "p2", b: "p3" }, { id: "l3", t: "line", a: "p3", b: "p4" }, { id: "l4", t: "line", a: "p4", b: "p1" }] },
+        { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 10 } },
+      ] };
+    const manifest = { format: "mobiuscad", schema: 1, kind: "part", app: "smoke", modified: "2026-12-13T00:00:00Z", units: "mm" };
+    await mp.setInputFiles("#file-input", { name: "Bracket.mcadprt", mimeType: "application/zip", buffer: zip(Object.entries({ "manifest.json": JSON.stringify(manifest), "document.json": JSON.stringify(part) })) });
+    await mp.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    // Part properties: the custom property table shows Finish.
+    await mp.evaluate(() => window.__sv.modeller.editProps());
+    await mp.waitForSelector('#mc-pm table.pm-props[data-scope="custom"] input[data-cp="name"]');
+    const shown = await mp.$$eval('#mc-pm table.pm-props[data-scope="custom"] input', els => els.map(e => e.value));
+    await mp.click("#mc-pm .pm-cancel");
+    await mp.click("#new-more"); await mp.click("#new-drawing");
+    await mp.waitForFunction(() => window.__sv.drw.doc()?.sheets?.length > 0, null, { timeout: 60000 });
+    const f0 = await mp.evaluate(() => window.__sv.drw.fields());
+    // A view of the Long configuration as the sheet's first view: its part number wins.
+    await mp.evaluate(() => { window.__sv.drw.change("smoke", d => { d.sheets[0].views.push({ id: "vL", name: "Front", orient: "front", config: "Long", x: 120, y: 150 }); }); });
+    const f1 = await mp.evaluate(() => window.__sv.drw.fields());
+    // Typed in the sheet panel: the typed value wins; cleared, the model's comes back.
+    await mp.evaluate(() => { window.__sv.drw.change("smoke", d => { d.props.number = "TYPED-1"; }); });
+    const f2 = await mp.evaluate(() => window.__sv.drw.fields());
+    await mp.evaluate(() => { window.__sv.drw.change("smoke", d => { delete d.props.number; }); });
+    const f3 = await mp.evaluate(() => window.__sv.drw.fields());
+    await mp.waitForTimeout(300);
+    const svg = await mp.evaluate(() => [...document.querySelectorAll("#drw svg")].map(e => e.textContent).join("|"));
+    const got = { shown, t0: f0?.title, n0: f0?.number, n1: f1?.number, n2: f2?.number, n3: f3?.number, finish: f0?.model?.finish, inSvg: svg.includes("P-100-L") };
+    check(shown.includes("Finish") && shown.includes("Anodised") && got.t0 === "Bracket" && got.n0 === "P-100" && got.n1 === "P-100-L" && got.n2 === "TYPED-1" && got.n3 === "P-100-L" && got.finish === "Anodised" && got.inSvg,
+      `1.960: title block fields come from the part, its configuration and typed values (${JSON.stringify(got)})`);
     await ctx.close();
   }
   // 1.923: the browser's own right-click menu never comes up over the app; text fields and Help pages keep it.

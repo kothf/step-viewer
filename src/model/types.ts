@@ -1307,6 +1307,8 @@ export interface GlobalVar {
 /** A configuration (FR-CFG-001): a named set of values; the active one's live in the document. */
 export interface PartConfig {
   name: string;
+  /** Configuration-specific properties (name → value), winning over the part's own in drawings (docs/model-properties.md). */
+  props?: Record<string, string>;
   /** Values when this configuration was last left (the active one's are stale until switched away). */
   state: {
     nums: Record<string, Num>;

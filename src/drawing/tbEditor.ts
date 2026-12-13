@@ -36,7 +36,8 @@ export function editTitleBlock(start: TitleFormat, sheet: Sheet, fields: Fields,
   };
   const cellRow = (c: TitleFormat["cells"][number], i: number) => `<tr>
       ${(["x", "y", "w", "h"] as const).map(k => `<td><input type="number" step="0.5" min="0" data-c="${i}.${k}" value="${num(c[k])}" aria-label="${esc(t(k.toUpperCase()))} ${i + 1}"></td>`).join("")}
-      <td><select data-c="${i}.key" aria-label="${esc(t("Field"))} ${i + 1}"><option value="">${esc(t("None"))}</option>${TB_KEYS.map(k => `<option value="${k}"${c.key === k ? " selected" : ""}>${esc(t(KEY_LABEL[k]))}</option>`).join("")}</select></td>
+      <td><select data-c="${i}.key" aria-label="${esc(t("Field"))} ${i + 1}"><option value="">${esc(t("None"))}</option>${TB_KEYS.map(k => `<option value="${k}"${!c.prop && c.key === k ? " selected" : ""}>${esc(t(KEY_LABEL[k]))}</option>`).join("")}<option value="@prop"${c.prop != null ? " selected" : ""}>${esc(t("Model property"))}</option></select>
+        <input data-c="${i}.prop" value="${esc(c.prop ?? "")}" placeholder="${esc(t("e.g. Finish"))}" aria-label="${esc(t("Model property name"))} ${i + 1}" translate="no"${c.prop != null ? "" : " hidden"}></td>
       <td><input data-c="${i}.label" value="${esc(c.label ?? "")}" aria-label="${esc(t("Label"))} ${i + 1}" translate="no"></td>
       <td><input type="checkbox" data-c="${i}.big"${c.big ? " checked" : ""} aria-label="${esc(t("Large text"))} ${i + 1}"></td>
       <td><button type="button" class="btn small" data-tb="rm" data-i="${i}" aria-label="${esc(t("Remove cell"))} ${i + 1}">✕</button></td></tr>`;
@@ -70,7 +71,12 @@ export function editTitleBlock(start: TitleFormat, sheet: Sheet, fields: Fields,
       const [i, k] = c.split(".");
       const cell = tb.cells[+i];
       if (!cell) return;
-      if (k === "key") { if (el.value) cell.key = el.value as TbKey; else delete cell.key; }
+      if (k === "key") {
+        const box = dlg.querySelector<HTMLInputElement>(`[data-c="${i}.prop"]`);
+        if (el.value === "@prop") { delete cell.key; cell.prop = box?.value.trim() ?? ""; if (box) { box.hidden = false; box.focus(); } }
+        else { delete cell.prop; if (box) box.hidden = true; if (el.value) cell.key = el.value as TbKey; else delete cell.key; }
+      }
+      else if (k === "prop") cell.prop = el.value.trim();
       else if (k === "label") { if (el.value.trim()) cell.label = el.value; else delete cell.label; }
       else if (k === "big") { if ((el as HTMLInputElement).checked) cell.big = true; else delete cell.big; }
       else { const v = parseFloat(el.value); if (Number.isFinite(v) && v >= 0) cell[k as "x" | "y" | "w" | "h"] = v; }

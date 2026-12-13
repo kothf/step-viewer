@@ -49,6 +49,8 @@ export interface AsmDoc {
   /** Assembly configurations (FR-ASM-026) and the active one (its values live on the document). */
   configs?: AsmConfig[];
   activeConfig?: string;
+  /** Assembly properties for drawing title blocks (docs/model-properties.md). */
+  props?: import("../model/types").PartProps;
   /** Assembly features (FR-ASM-027): cuts that exist only in the assembly, applied to the placed components in order. */
   features?: AsmFeature[];
   /** Structural analysis studies (FRS-structural SA3): supports, loads, connections; results are not stored. */

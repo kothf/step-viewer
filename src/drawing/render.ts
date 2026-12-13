@@ -5,6 +5,7 @@ import { factsCtx, useStyle, withCut, type AnnotCtx } from "./annot";
 import { t } from "../i18n";
 import { bomMats, sheetBom, type Bom } from "./bom";
 import { DrawingKernel } from "./client";
+import { drawingSource, fieldFromModel, modelProps } from "./modelProps";
 import { composeSheet } from "./compose";
 import { unpackDrawing } from "./file";
 import type { Prim } from "./prims";
@@ -18,13 +19,17 @@ export interface SheetPrims { name: string; W: number; H: number; prims: Prim[] 
 function fieldsOf(doc: DrawingDoc, sheet: Sheet, mass: string, mats?: string[]): Fields {
   const p = doc.props, src = doc.source;
   const pd = src.kind === "part" ? src.doc : null;
+  const kg = /^([\d.]+) kg$/.exec(mass);
+  const m = modelProps(drawingSource(doc, sheet, { kg: kg ? Number(kg[1]) : null, material: mats?.join(", ") || pd?.material?.name || "", density: pd?.material?.density })).values;
+  const mf = (k: string) => fieldFromModel(k, m);
   return {
-    title: p.title || pd?.props.title || (src.kind === "asm" ? src.doc.name : "") || doc.name, number: p.number || pd?.props.partNumber || doc.name,
-    revision: p.revision || pd?.props.revision || "", material: p.material || mats?.join(", ") || pd?.material?.name || "", mass: p.mass || mass,
-    company: p.company || "", author: p.author || pd?.props.author || "", checked: p.checked || "", approved: p.approved || "", date: p.date || "",
+    title: p.title || mf("title") || (src.kind === "asm" ? src.doc.name : "") || doc.name, number: p.number || mf("number") || doc.name,
+    revision: p.revision || mf("revision"), material: p.material || mf("material"), mass: p.mass || mf("mass") || mass,
+    company: p.company || mf("company"), author: p.author || mf("author"), checked: p.checked || mf("checked"), approved: p.approved || mf("approved"), date: p.date || mf("date"),
     tcontrol: p.tcontrol || "", ncontrol: p.ncontrol || "", litera: p.litera || "",
     scale: scaleText(sheet.scale), sheet: `${doc.sheets.indexOf(sheet) + 1}/${doc.sheets.length}`,
     size: sheet.size === "custom" ? sheetSize(sheet).map(v => Math.round(v)).join("×") : sheet.size.replace("ANSI ", ""), units: "mm",
+    model: m,
   };
 }
 
