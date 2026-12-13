@@ -21,6 +21,7 @@
     "jspdf": "^2.5.2",
     "occt-import-js": "^0.0.23",
     "opencascade.js": "2.0.0-beta.b5ff984",
+    "pdfjs-dist": "^5.7.284",
     "three": "^0.170.0",
     "three-mesh-bvh": "^0.8.3"
   },

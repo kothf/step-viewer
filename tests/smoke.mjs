@@ -21807,6 +21807,40 @@ return JSON.stringify({ out, ev, tm });`);
     await ctx.close();
   }
   if (inShard(4)) {
+    // 1.955 (AI5): Part from a drawing, filled in by hand with no provider set up: block 100 × 60 × 10 + corner fillet R5
+    // builds as one Assistant step (59,785.40 mm³), every row is found in the part, Discard takes it all back (AT-AI5-4).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:ai"); localStorage.removeItem("mc:aiFromDrw"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.keyboard.press("Control+i");
+    await mp.waitForSelector("#rp-ai.on");
+    await mp.click(".ai-fromdrw > summary");
+    await mp.click('.ai-fromdrw[open] [data-fd="hand"]');
+    for (const [k, v] of [["L", "100"], ["W", "60"], ["H", "10"]]) { await mp.fill(`[data-fd-v="0:${k}"]`, v); await mp.press(`[data-fd-v="0:${k}"]`, "Tab"); }
+    await mp.selectOption('[data-fd="add"]', "fillet");
+    await mp.fill('[data-fd-v="1:r"]', "5");
+    await mp.press('[data-fd-v="1:r"]', "Tab");
+    await mp.click('[data-fd="build"]');
+    await mp.waitForFunction(() => document.querySelectorAll("[data-fd-cmp]").length > 0 && !document.querySelector(".ai-fd-cmp [role=status]"), null, { timeout: 180000 }).catch(() => {});
+    const got = await mp.evaluate(() => ({
+      vol: window.__sv.model?.last()?.props?.volume ?? 0,
+      box: document.querySelector("[data-v=fdbox]")?.textContent ?? "",
+      rows: [...document.querySelectorAll("[data-fd-cmp]")].map(e => e.classList.contains("ok")),
+      review: !!document.querySelector("#rp-ai .ai-review"),
+    }));
+    await mp.click("#rp-ai [data-ai=discard]").catch(() => {});
+    await mp.waitForTimeout(500);
+    const gone = await mp.evaluate(() => !document.querySelector(".ai-fd-cmp") && !document.querySelector("#rp-ai .ai-review"));
+    check(Math.abs(got.vol - (60000 - (4 - Math.PI) * 250)) < 0.05 && /100 × 60 × 10/.test(got.box) && got.rows.length === 2 && got.rows.every(Boolean) && got.review && gone,
+      `1.955: Part from a drawing by hand builds block + fillet with no provider, every row found, Discard takes it back (${JSON.stringify({ got, gone })})`);
+    await ctx.close();
+  }
+  if (inShard(4)) {
     // macros SC10: with the plate's drawing open, a macro on mc.activeDrawing adds a detail and a section and removes
     // a view; the section lands clear of the other views, and one Ctrl+Z takes the whole change back (AT-SC10-3/4).
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
