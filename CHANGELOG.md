@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.965.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Tidy up my model: finds features still called by their default names (Extrude1, Fillet2, Sketch3) and suggests names from what they do, such as "Boss 10 mm" or "Cut 5 deep". Rename takes one suggestion, or type your own name. No provider or key is needed.
+- It lists plain sizes that could be variables, and sizes typed the same way in several features: Make variable names one, Link as uses one variable everywhere, so the next change is made in one place.
+- It also lists sketches that are not fully defined, empty sketches and empty folders, each with Show, Fully define or Delete.
+- Clean up all applies every safe fix at once as one Undo step "Clean up the model". Name with Assistant writes a request for better names into the Assistant's box for you to send.
+
 ## [1.964.0] - 2026-12-13
 
 ### Added
@@ -6856,7 +6865,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.964.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.965.0...HEAD
+[1.965.0]: https://github.com/kothf/step-viewer/compare/v1.964.0...v1.965.0
 [1.964.0]: https://github.com/kothf/step-viewer/compare/v1.963.0...v1.964.0
 [1.963.0]: https://github.com/kothf/step-viewer/compare/v1.962.0...v1.963.0
 [1.962.0]: https://github.com/kothf/step-viewer/compare/v1.961.0...v1.962.0

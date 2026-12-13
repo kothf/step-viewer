@@ -23139,6 +23139,17 @@ return res.maxDisplacement;`);
     const st8 = await ap.evaluate(() => { const s = window.__sv.ai().study; return { study: s?.study, bad: s?.findings.filter(f => f.level === "bad").map(f => f.key) ?? [] }; });
     check(!!st8.study && st8.bad.includes("support") && st8.bad.includes("load") && sent.length === sent8,
       `1.964: Check my study finds no support and no load in a bare static study, with no model call (${JSON.stringify(st8)})`);
+    // 1.965 (AI9): Tidy up my model needs no model call: default names get names from what they do, and Clean up all
+    // is one undo step.
+    const sent9 = sent.length;
+    await ap.evaluate(() => { const d = document.querySelector(".ai-intent"); if (d && !d.open) d.querySelector("summary").click(); });
+    await ap.waitForSelector(".ai-intent [data-it=all]:not([disabled])", { timeout: 30000 }).catch(() => {});
+    const it9 = await ap.evaluate(() => (window.__sv.ai().intent?.findings ?? []).filter(f => f.kind === "name").map(f => [f.name, f.to]));
+    await ap.click(".ai-intent [data-it=all]").catch(() => {});
+    await ap.waitForTimeout(300);
+    const it9b = await ap.evaluate(() => ({ step: window.__sv.model.store.history(1).undo[0], names: window.__sv.model.store.doc.features.map(f => f.name), done: document.querySelector("[data-v=itdone]")?.textContent ?? "" }));
+    check(it9.some(([n, to]) => /^Extrude/.test(n) && /^Boss /.test(to)) && it9b.step === "Clean up the model" && it9b.names.some(n => /^Boss /.test(n)) && /Cleaned up/.test(it9b.done) && sent.length === sent9,
+      `1.965: Tidy up my model names the extrude from what it does and Clean up all is one undo step, with no model call (${JSON.stringify({ it9, it9b })})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.
