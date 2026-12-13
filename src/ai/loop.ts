@@ -28,6 +28,8 @@ export interface LoopDeps {
   check(doc: PartDoc): Promise<Checked>;
   onStage?(stage: Stage, tryNo: number): void;
   signal?: AbortSignal;
+  /** Repairs after the first try (default MAX_REPAIRS); 0 = a fixed script runs once. */
+  repairs?: number;
 }
 
 export interface TryRecord { script: string; failure?: Failure }
@@ -55,7 +57,8 @@ export async function assist(messages: ChatMessage[], d: LoopDeps): Promise<Loop
   let note = "";
   let script = "";
   const stop = (): LoopResult => ({ ok: false, script, note, tries, stopped: true, error: "Stopped", history: convo });
-  for (let t = 0; t <= MAX_REPAIRS; t++) {
+  const most = d.repairs ?? MAX_REPAIRS;
+  for (let t = 0; t <= most; t++) {
     d.onStage?.(t ? "repair" : "write", t);
     if (aborted(d.signal)) return stop();
     let answer: string;

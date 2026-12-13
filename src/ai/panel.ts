@@ -16,6 +16,9 @@ import { buildInfo } from "../script/buildInfo";
 import { declarations } from "../script/apiDocs";
 import { type Pick, NO_PICK, pickCount, pickSelection, pickText, tokenEstimate } from "./pick";
 import { DfmSection, type DfmFacts } from "./dfmPanel";
+import { DrawingSection, type BuiltFacts, type ViewName } from "./fromDrawing";
+import { READ_PROMPT, tableScript, type DrawingTable } from "./drawingIn";
+import { keepPlace } from "../keepFocus";
 import "./panel.css";
 
 export interface AiHost {
@@ -50,6 +53,8 @@ export interface AiHost {
   dfm(): DfmFacts | null;
   /** Picks these faces in the view and turns the view to them. */
   locate(faces: number[]): void;
+  /** Pictures of the shown part from the front, top, right and at an angle, once its build is done (AI5). */
+  views(): Promise<Partial<Record<ViewName, string>> | null>;
 }
 
 let decl = "";
@@ -66,7 +71,7 @@ export function pickLabel(p: Pick): string {
 /** `tx` = our own text, made again in the shown language at each draw; `text` = the user's or the model's words. */
 interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string; pick?: Pick; pic?: boolean }
 /** How one request goes: /new leaves the open part out, /fast and /deep pick the model. */
-interface Ask { fresh?: boolean; from?: string; force?: "fast" | "reasoning" }
+interface Ask { fresh?: boolean; from?: string; force?: "fast" | "reasoning"; /** No repairs: a fixed script runs once. */ once?: boolean; /** Told what the build gave. */ built?: (b: BuiltFacts) => void }
 interface Pending { prevKey?: string; fresh?: boolean; label: string; mark: number | null; after: number | null; isNew: boolean; vars: GlobalVar[]; start: Record<string, string>; script: string; volume: number }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -89,6 +94,8 @@ export class AiPanel {
   private slashAt = 0;
   private dfm: DfmSection;
   private dfmSig = "";
+  private fromDrw: DrawingSection;
+  private drwSig = "";
 
   constructor(private root: HTMLElement, private host: AiHost) {
     window.addEventListener("mc-ai-config", () => this.render());
@@ -100,7 +107,20 @@ export class AiPanel {
     // Picks may change from the keyboard too: the chips are made again when the composer takes focus.
     root.addEventListener("focusin", e => { if ((e.target as HTMLElement).id === "ai-q") this.syncContext(); });
     // "toggle" does not bubble: listen on the way down.
-    root.addEventListener("toggle", e => { if ((e.target as HTMLElement).classList.contains("ai-dfm")) this.dfm.toggle((e.target as HTMLDetailsElement).open); }, true);
+    root.addEventListener("toggle", e => {
+      const el = e.target as HTMLDetailsElement;
+      if (el.classList.contains("ai-dfm")) this.dfm.toggle(el.open);
+      else if (el.classList.contains("ai-fromdrw")) this.fromDrw.toggle(el.open);
+    }, true);
+    for (const ev of ["dragover", "drop"]) root.addEventListener(ev, e => { this.fromDrw.drop(e as DragEvent); });
+    this.fromDrw = new DrawingSection({
+      readWhy: () => notReady(loadConfig()) || (this.running ? "The assistant is working on a request" : ""),
+      buildWhy: () => (this.running ? "The assistant is working on a request" : this.pending ? "Keep or discard the result under review first" : ""),
+      read: (picture, message, signal) => this.readDrawing(picture, message, signal),
+      build: (table, file) => this.buildDrawing(table, file),
+      views: () => this.host.views(),
+      redraw: () => this.syncFromDrw(true),
+    });
     this.dfm = new DfmSection({
       facts: () => this.host.dfm(),
       why: () => (this.host.dfm() ? "" : this.host.blocked() || "Open a part to check it"),
@@ -126,6 +146,14 @@ export class AiPanel {
   get reviewing() { return !!this.pending; }
 
   render() {
+    this.keepFolds();
+    const act = document.activeElement as HTMLElement | null;
+    // Focus inside the drawing section: keep its control (fields there have no data-ai).
+    if (act?.closest("#rp-ai .ai-fromdrw")) { keepPlace(this.root, () => this.render0(true)); return; }
+    this.render0();
+  }
+
+  private render0(kept = false) {
     const c = loadConfig(), why = notReady(c);
     const s = c.provider ? settingsOf(c, c.provider) : null;
     const who = c.provider && s ? `${t(providerInfo(c.provider).label)} · ${s.reasoning || s.fast}` : "";
@@ -139,6 +167,7 @@ export class AiPanel {
   <button class="btn small" data-ai="settings">${t("Settings")}</button></div>
 ${why ? `<div class="ai-setup" role="note"><p>${esc(t(why))}</p><p class="muted">${t("The assistant writes macros with a model you choose. Your key stays in this browser and goes only to that provider.")}</p><button class="btn small primary" data-ai="settings">${t("Set up the assistant")}</button></div>` : ""}
 ${this.dfm.html()}
+${this.fromDrw.html()}
 <div class="ai-log" id="ai-log" role="log" tabindex="0" aria-live="polite" aria-label="${esc(t("Conversation"))}">${this.cards.length ? this.cards.map(k => this.card(k)).join("") : why ? "" : `<p class="muted ai-empty">${t("Describe a part, for example: an L bracket 60 × 40 mm, 4 mm thick, with two 5.5 mm holes. Sizes become variables you can change below without asking again.")}</p>`}</div>
 <p class="ai-stage" role="status" data-v="aistage">${esc(this.stage)}</p>
 ${p ? this.reviewHtml(p) : ""}
@@ -154,22 +183,73 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 </div>`;
     const log = this.root.querySelector("#ai-log");
     if (log) log.scrollTop = log.scrollHeight;
-    if (focused) (this.root.querySelector<HTMLElement>(`[data-ai="${focused}"]`) ?? this.root.querySelector<HTMLElement>(`#${focused}`))?.focus();
+    if (kept) { /* keepPlace puts the focus back */ }
+    else if (focused) (this.root.querySelector<HTMLElement>(`[data-ai="${focused}"]`) ?? this.root.querySelector<HTMLElement>(`#${focused}`))?.focus();
     else if (dfmFocus) this.root.querySelector<HTMLElement>(dfmFocus)?.focus();
     this.dfmSig = this.dfm.sig();
+    this.drwSig = this.fromDrw.sig();
   }
 
   /** Redraws the manufacturability section alone when what it says changed (a rebuild made it out of date). */
   syncDfm() {
+    this.syncFromDrw();
     const sig = this.dfm.sig();
     if (sig === this.dfmSig) return;
     this.dfmSig = sig;
-    const el = this.root.querySelector(".ai-dfm");
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-dfm");
     if (!el) return;
+    this.dfm.toggle(el.open);
     const act = document.activeElement as HTMLElement | null, had = el.contains(act);
     const sel = had ? (act!.dataset.dfm ? `[data-dfm="${act!.dataset.dfm}"]` : act!.dataset.dfmLim ? `[data-dfm-lim="${act!.dataset.dfmLim}"]` : "") : "";
     el.outerHTML = this.dfm.html();
     if (sel) this.root.querySelector<HTMLElement>(sel)?.focus();
+  }
+
+  /** Notes the sections' open state as shown: a redraw may come before the "toggle" event of a click. */
+  private keepFolds() {
+    const d = this.root.querySelector<HTMLDetailsElement>(".ai-dfm"), f = this.root.querySelector<HTMLDetailsElement>(".ai-fromdrw");
+    if (d) this.dfm.toggle(d.open);
+    if (f) this.fromDrw.toggle(f.open);
+  }
+
+  /** Redraws the Part from a drawing section alone (`force`), or when what it depends on changed. */
+  private syncFromDrw(force = false) {
+    const sig = this.fromDrw.sig();
+    if (!force && sig === this.drwSig) return;
+    this.drwSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-fromdrw");
+    if (!el) return;
+    this.fromDrw.toggle(el.open);
+    keepPlace(this.root, () => { el.outerHTML = this.fromDrw.html(); });
+  }
+
+  /** The Part from a drawing section's state, for tests. */
+  drawingState() { return this.fromDrw.state(); }
+
+  /** Sends one drawing page to the model with the reading instruction; gives its answer (FR-AI-020). */
+  private async readDrawing(picture: string, message: string, signal: AbortSignal): Promise<string> {
+    const c = loadConfig(), why = notReady(c);
+    if (why) throw new Error(why);
+    const id = c.provider as ProviderId, s = settingsOf(c, id), info = providerInfo(id);
+    const key = info.needsKey ? await getKey(id) : "";
+    this.host.busy(true);
+    try {
+      return await chat({ dialect: info.dialect, base: s.base, key }, { system: READ_PROMPT, messages: [{ role: "user", content: message, image: picture }], model: (s.reasoning || s.fast)! }, fetch.bind(window), signal);
+    } catch (e) {
+      if (e instanceof ProviderError) throw new Error(t(e.message, e.params));
+      throw e;
+    } finally { this.host.busy(false); }
+  }
+
+  /** Builds the table as a new part under review with a fixed script: no model, no key (FR-AI-022). */
+  private async buildDrawing(table: DrawingTable, file: string): Promise<BuiltFacts | null> {
+    if (this.running || this.pending) return null;
+    let facts: BuiltFacts | null = null;
+    const what = file ? t("Part from {file}", { file }) : t("Part from a drawing");
+    this.save(); const from = this.chatKey; this.chatKey = ""; this.cards = []; this.history = []; this.script = "";
+    this.cards.push({ who: "you", tx: () => what });
+    await this.request([], what, tableScript(table), NO_PICK, { fresh: true, from, once: true, built: b => { facts = b; } });
+    return this.pending ? facts : null;
   }
 
   /** The manufacturability section's state, for tests. */
@@ -223,6 +303,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private click(e: Event) {
     if (this.dfm.click(e)) return;
+    if (this.fromDrw.click(e)) return;
     const sl = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-slash]");
     if (sl) { this.takeSlash(sl.dataset.aiSlash!); return; }
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-ai]");
@@ -278,6 +359,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private change(e: Event) {
     if (this.dfm.change(e)) return;
+    if (this.fromDrw.change(e)) return;
     const el = e.target as HTMLInputElement;
     if (el.dataset.aiVar) this.takeVar(el);
   }
@@ -421,10 +503,12 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   private async request(messages: ChatMessage[], text: string, script?: string, pick: Pick = NO_PICK, ask: Ask = {}) {
-    const c = loadConfig(), id = c.provider as ProviderId, s = settingsOf(c, id), info = providerInfo(id);
+    // A fixed script (Run my edit, Build part) needs no provider.
+    const c = loadConfig(), id = c.provider as ProviderId | undefined;
+    const s = id ? settingsOf(c, id) : null, info = id ? providerInfo(id) : null;
     const doc = ask.fresh ? null : this.host.doc();
     const which = pickModel(text, !!doc, ask.force);
-    const model = (which === "fast" ? s.fast || s.reasoning : s.reasoning || s.fast)!;
+    const model = s ? (which === "fast" ? s.fast || s.reasoning : s.reasoning || s.fast)! : "";
     const ac = new AbortController();
     this.running = ac;
     this.host.busy(true);
@@ -433,11 +517,11 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const kept: { k: ModelKernel | null } = { k: null };
     const k = async () => (kept.k ??= await this.host.kernel());
     try {
-      const key = info.needsKey ? await getKey(id) : "";
+      const key = !script && id && info?.needsKey ? await getKey(id) : "";
       const system = systemPrompt(decls(), doc ? partFacts(doc) : null) + pickText(pick);
-      const target = { dialect: info.dialect, base: s.base, key };
+      const target = info && s ? { dialect: info.dialect, base: s.base, key } : null;
       const deps = {
-        chat: script ? async () => "```js\n" + script + "\n```" : (msgs: ChatMessage[], signal?: AbortSignal) => chat(target, { system, messages: msgs, model }, fetch.bind(window), signal),
+        chat: script ? async () => "```js\n" + script + "\n```" : (msgs: ChatMessage[], signal?: AbortSignal) => chat(target!, { system, messages: msgs, model }, fetch.bind(window), signal),
         run: async (code: string, signal?: AbortSignal) => {
           const r = runInSandbox({ code, doc: ask.fresh ? null : this.host.doc(), version: this.host.version, limit: AI_LIMIT_S, log: () => {}, kernel: k, selection: pickSelection(pick) });
           signal?.addEventListener("abort", () => r.stop());
@@ -448,10 +532,12 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
           const r = await (await k()).rebuild(d, d.color ?? [0.62, 0.66, 0.72]);
           if (!r) return { ok: false, errors: [{ feature: "", message: "The build was replaced by a newer one" }], volume: 0 };
           const b = buildInfo(d, r);
+          ask.built?.({ box: b.box ? [0, 1, 2].map(i => b.box!.max[i] - b.box!.min[i]) : null, volume: b.volume, failed: b.errors.map(x => x.feature), features: d.features.map(f => f.name) });
           return { ok: b.ok, errors: b.errors, volume: b.volume };
         },
         onStage: (st: Stage, n: number) => this.setStage(st, n),
         signal: ac.signal,
+        repairs: ask.once ? 0 : undefined,
       };
       const res = await assist(messages, deps);
       this.history = res.history.map(({ role, content }) => ({ role, content }));
@@ -533,6 +619,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (!p) return;
     this.pending = null;
     this.host.ghost(false);
+    this.fromDrw.resultGone();
     if (p.isNew) {
       dropChat(localStorage, this.chatKey);
       await this.host.closeNew();
