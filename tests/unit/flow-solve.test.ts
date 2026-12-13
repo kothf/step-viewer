@@ -132,6 +132,46 @@ test("multigrid conjugate gradients solves a Poisson problem with holes like pla
   assert.ok(its < 40, `iterations ${its}`);
 });
 
+test("multigrid: the coarsest level solved exactly converges as well as sweeping it, fixed or floating pressure", () => {
+  const n = 64, N = n * n, solid = (i: number, j: number) => i > 20 && i < 30 && j > 10 && j < 40;
+  const id = (i: number, j: number) => i + n * j;
+  for (const fixed of [true, false]) {
+    const rows: number[][] = [], vals: number[][] = [], diag = new Float64Array(N);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const c = id(i, j), r: number[] = [], v: number[] = [];
+      if (!solid(i, j)) {
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const a = i + di, b = j + dj;
+          if (a < 0 || b < 0 || a >= n || b >= n || solid(a, b)) continue;
+          r.push(id(a, b)); v.push(-1); diag[c] += 1;
+        }
+        if (fixed && i === n - 1) diag[c] += 2;
+      }
+      rows.push(r); vals.push(v);
+    }
+    const ptr = new Int32Array(N + 1);
+    rows.forEach((r, c) => { ptr[c + 1] = ptr[c] + r.length; });
+    let mean = 0, cnt = 0;
+    const b0 = new Float64Array(N).map((_, c) => diag[c] ? Math.sin(c) : 0);
+    if (!fixed) { for (let c = 0; c < N; c++) if (diag[c]) { mean += b0[c]; cnt++; } for (let c = 0; c < N; c++) if (diag[c]) b0[c] -= mean / cnt; }
+    const its: number[] = [];
+    for (const exact of [false, true]) {
+      Multigrid.exactCoarse = exact;
+      const team = new Team(1 << 22, N);
+      const A = onTeam(team, { n: N, ptr, col: Int32Array.from(rows.flat()), val: Float64Array.from(vals.flat()), diag });
+      const M = new Multigrid(A, team), x = team.f64(N), y = new Float64Array(N);
+      assert.equal(!!(M as unknown as { dense: unknown }).dense, exact, "dense factor made");
+      its.push(mgcg(A, M, team.f64of(b0), x, !fixed, 1e-10, 200));
+      mulSym(A, x, y);
+      let e = 0;
+      for (let c = 0; c < N; c++) e = Math.max(e, Math.abs(y[c] - b0[c]));
+      assert.ok(e < 1e-7, `residual ${e} (fixed ${fixed}, exact ${exact})`);
+    }
+    Multigrid.exactCoarse = true;
+    assert.ok(its[1] <= its[0] + 1, `iterations ${its} (fixed ${fixed})`);
+  }
+});
+
 test("cylinder in a channel at Re 20 (Schäfer & Turek 2D-1): drag within 2 %, recirculation within 5 %", () => {
   // 10 cells across the cylinder, 40 at its wall.
   const s = cylinderProblem(10, 2, 2), m = s.pb.mesh;
