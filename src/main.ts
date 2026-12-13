@@ -3052,6 +3052,28 @@ $("#m-csv").addEventListener("click", () => state.measurements.length ? measurem
 
 fitTabStrip($("#left-tabs"), onLangChange);
 const showLeftTab = bindTabs($("#left-tabs"), tab => { $$(".tab").forEach(t => t.classList.toggle("on", t.id === `tab-${tab}`)); if (tab === "vault") void vaultPanel.render(); });
+/**
+ * One tree per document, as in other CAD apps: a part's Features tab and an assembly's Assembly tab are its tree, so the
+ * mesh Model tree (made for opened STEP files) is not offered beside them; it listed the same bodies or components again.
+ * The viewer's Explode page goes too in an assembly: the assembly has its own Explode command and saved exploded views,
+ * and the page's drag gizmo moved parts without telling the assembly.
+ */
+function syncDocTabs() {
+  const app = $("#app"), isAsm = app.classList.contains("asm"), own = isAsm || app.classList.contains("model");
+  const tree = $("#t-tree");
+  if (tree.hidden !== own) {
+    tree.hidden = own;
+    if (own && tree.classList.contains("on")) showLeftTab(isAsm ? "asm" : "features");
+  }
+  const xp = $("#rt-explode");
+  if (xp.hidden !== isAsm) {
+    xp.hidden = isAsm;
+    if (isAsm && xp.classList.contains("on")) showPage("props");
+    fitRpTabs();
+  }
+}
+new MutationObserver(syncDocTabs).observe($("#app"), { attributes: true, attributeFilter: ["class"] });
+syncDocTabs();
 // Structural analysis (FRS-structural, SA1): the Simulation tab and the Study side tab of a part.
 const partSim = modeller.simAccess(), asmSim = asm.simAccess();
 // An assembly's study is drawn on its shown components joined into one model (made again when the view's parts are).
