@@ -1,0 +1,422 @@
+// Drawing on the model for the assistant (docs/FRS-ai.md 7.4, AIV2): circles, lines, rectangles and free strokes on
+// faces, numbered, that go with the next request so "a hole here" means the circle drawn there.
+import * as THREE from "three";
+import type { Viewer } from "../../viewer/Viewer";
+import type { V3 } from "../../model/types";
+import { t, onLangChange } from "../../i18n";
+import type { FaceSet } from "./probe";
+import { type Mark, type MarkKind, type Frame, faceFrame, fromUV, circleMark, rectMark, lineMark, strokeMark, markSize } from "./marks";
+
+export interface DrawHost {
+  viewer: Viewer;
+  /** The shown part's faces and names; null while a command is open or nothing is shown. */
+  shown(): FaceSet | null;
+  /** The feature that made a face, by its name. */
+  owner(face: string): string | null;
+  /** The marks changed (added, removed, cleared). */
+  changed(marks: Mark[]): void;
+  /** Drawing ended (Done, Esc): the pen button lets go. */
+  ended(): void;
+}
+
+const VIOLET = 0x7048e8, VIOLET_HOT = 0x9775fa;
+/** A mark shorter than this on screen (px) is a slip, not a mark. */
+export const MIN_PX = 4;
+/** A free stroke takes a point every this many pixels. */
+const STROKE_PX = 3;
+const TOOLS: MarkKind[] = ["circle", "line", "rect", "stroke"];
+const KEYS: Record<string, MarkKind> = { c: "circle", l: "line", r: "rect", f: "stroke" };
+
+interface Drawn { mark: Mark; obj: THREE.Line; label: HTMLButtonElement | null }
+interface Press { kind: MarkKind; on: { face: string; feature: string | null; n: number }; frame: Frame | null; plane: THREE.Plane | null; p0: V3; pts: V3[]; x0: number; y0: number; xs: number; ys: number; len: number; obj: THREE.Line }
+
+const lineMat = (hot = false) => new THREE.LineBasicMaterial({ color: hot ? VIOLET_HOT : VIOLET, depthTest: false, depthWrite: false, transparent: true });
+
+/** The tool's prompt, in the shown language. */
+export function toolHint(k: MarkKind) {
+  return k === "circle" ? t("Circle: press on a flat face at the centre and drag to the rim")
+    : k === "rect" ? t("Rectangle: drag from corner to corner on a flat face")
+      : k === "line" ? t("Line: drag from one point to the other on the model")
+        : t("Free: draw along the model");
+}
+const toolName = (k: MarkKind) => k === "circle" ? t("Circle") : k === "rect" ? t("Rectangle") : k === "line" ? t("Line") : t("Free");
+const kindName = (k: MarkKind) => k === "circle" ? t("circle") : k === "rect" ? t("rectangle") : k === "line" ? t("line") : t("free line");
+
+/** The polyline that draws a mark, part coordinates. */
+function markLine(m: Mark, f: Frame | null): V3[] {
+  if (m.kind === "circle" && f && m.at && m.r != null) {
+    const out: V3[] = [];
+    for (let k = 0; k <= 64; k++) { const a = k / 64 * 2 * Math.PI; out.push(fromUV(f, m.at[0] + m.r * Math.cos(a), m.at[1] + m.r * Math.sin(a))); }
+    return out;
+  }
+  if (m.kind === "rect") return [...m.points, m.points[0]];
+  return m.points;
+}
+
+export class AiDraw {
+  private list: Drawn[] = [];
+  private frames = new Map<Mark, Frame | null>();
+  private group = new THREE.Group();
+  private layer: HTMLElement;
+  private bar: HTMLElement;
+  private hook = () => this.place();
+  private ray = new THREE.Raycaster();
+  private press: Press | null = null;
+  private stopped = false;
+  private hint: () => string;
+  tool: MarkKind = "circle";
+  on = false;
+
+  constructor(private host: DrawHost) {
+    const v = host.viewer;
+    this.group.userData.aiMarks = true;
+    this.group.matrixAutoUpdate = false;
+    v.scene.add(this.group);
+    this.layer = document.createElement("div");
+    this.layer.className = "ai-marks";
+    v.container.appendChild(this.layer);
+    this.bar = document.createElement("div");
+    this.bar.id = "ai-drawbar";
+    this.bar.setAttribute("role", "toolbar");
+    this.bar.hidden = true;
+    this.bar.addEventListener("click", e => this.barClick(e));
+    v.container.appendChild(this.bar);
+    v.beforeRender.push(this.hook);
+    window.addEventListener("pointerdown", this.down, true);
+    window.addEventListener("keydown", this.key, true);
+    this.hint = () => toolHint(this.tool);
+    onLangChange(() => { if (!this.stopped) { this.drawBar(); this.labels(); } });
+  }
+
+  marks(): Mark[] { return this.list.map(d => d.mark); }
+
+  /** Marks and drawing state, for tests. */
+  state() {
+    return { on: this.on, tool: this.tool, drawing: !!this.press, hint: this.hint(), marks: this.marks(), labels: this.list.map(d => d.label?.getAttribute("aria-label") ?? "") };
+  }
+
+  start(tool?: MarkKind) {
+    if (tool) this.tool = tool;
+    this.on = true;
+    this.hint = () => toolHint(this.tool);
+    this.drawBar();
+    this.bar.hidden = false;
+    this.host.viewer.renderer.domElement.dataset.aiDraw = "1";
+    this.bar.querySelector<HTMLElement>(`[data-dt=${this.tool}]`)?.focus();
+  }
+
+  /** Ends drawing; the marks stay. */
+  done() {
+    if (!this.on) return;
+    this.on = false;
+    this.cancelPress();
+    this.bar.hidden = true;
+    delete this.host.viewer.renderer.domElement.dataset.aiDraw;
+    this.host.ended();
+  }
+
+  setTool(k: MarkKind) {
+    this.tool = k;
+    this.hint = () => toolHint(k);
+    this.drawBar();
+    this.bar.querySelector<HTMLElement>(`[data-dt=${k}]`)?.focus();
+  }
+
+  removeLast() { if (this.list.length) this.remove(this.list.length - 1); }
+
+  remove(i: number) {
+    const d = this.list[i];
+    if (!d) return;
+    this.drop(d);
+    this.list.splice(i, 1);
+    this.renumber();
+    this.hint = () => t("Mark removed");
+    this.say();
+    this.host.changed(this.marks());
+  }
+
+  clear(quiet = false) {
+    if (!this.list.length) return;
+    for (const d of this.list) this.drop(d);
+    this.list = [];
+    this.frames.clear();
+    if (!quiet) { this.hint = () => t("Marks cleared"); this.say(); }
+    this.host.changed([]);
+    this.host.viewer.invalidate();
+  }
+
+  stop() {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.cancelPress();
+    for (const d of this.list) this.drop(d);
+    this.list = [];
+    const v = this.host.viewer, i = v.beforeRender.indexOf(this.hook);
+    if (i >= 0) v.beforeRender.splice(i, 1);
+    window.removeEventListener("pointerdown", this.down, true);
+    window.removeEventListener("keydown", this.key, true);
+    delete v.renderer.domElement.dataset.aiDraw;
+    this.group.removeFromParent();
+    this.layer.remove();
+    this.bar.remove();
+    v.invalidate();
+  }
+
+  private drop(d: Drawn) {
+    d.obj.geometry.dispose();
+    (d.obj.material as THREE.Material).dispose();
+    d.obj.removeFromParent();
+    d.label?.remove();
+    this.frames.delete(d.mark);
+  }
+
+  private drawBar() {
+    const tools = TOOLS.map(k => `<button type="button" class="ai-dt" data-dt="${k}" aria-pressed="${k === this.tool}" title="${toolName(k)} (${k === "stroke" ? "F" : k[0].toUpperCase()})">${toolName(k)} <kbd>${k === "stroke" ? "F" : k[0].toUpperCase()}</kbd></button>`).join("");
+    const n = this.list.length;
+    this.bar.setAttribute("aria-label", t("Draw on the model"));
+    this.bar.innerHTML = `<span class="ai-dtools" role="group" aria-label="${t("Tool")}">${tools}</span>
+<button type="button" class="ai-dt" data-da="undo" ${n ? "" : `disabled aria-description="${t("Nothing drawn yet")}"`}>${t("Remove last")} <kbd>Ctrl+Z</kbd></button>
+<button type="button" class="ai-dt" data-da="clear" ${n ? "" : `disabled aria-description="${t("Nothing drawn yet")}"`}>${t("Clear")}</button>
+<button type="button" class="ai-dt primary" data-da="done">${t("Done")} <kbd>Esc</kbd></button>
+<span class="ai-dhint" role="status" data-v="drawhint"></span>`;
+    this.say();
+  }
+
+  private say() {
+    const el = this.bar.querySelector("[data-v=drawhint]");
+    if (el) el.textContent = this.hint();
+    for (const a of ["undo", "clear"]) {
+      const b = this.bar.querySelector<HTMLButtonElement>(`[data-da=${a}]`);
+      if (!b) continue;
+      b.disabled = !this.list.length;
+      if (this.list.length) b.removeAttribute("aria-description"); else b.setAttribute("aria-description", t("Nothing drawn yet"));
+    }
+  }
+
+  private barClick(e: Event) {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
+    if (!b || b.disabled) return;
+    if (b.dataset.dt) this.setTool(b.dataset.dt as MarkKind);
+    else if (b.dataset.da === "undo") this.removeLast();
+    else if (b.dataset.da === "clear") this.clear();
+    else if (b.dataset.da === "done") this.done();
+  }
+
+  private key = (e: KeyboardEvent) => {
+    if (!this.on || e.altKey) return;
+    const el = e.target as HTMLElement | null;
+    if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    const k = e.key.toLowerCase();
+    let used = true;
+    if (e.key === "Escape") { if (this.press) this.cancelPress(); else this.done(); }
+    else if ((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) this.removeLast();
+    else if (!e.ctrlKey && !e.metaKey && KEYS[k]) this.setTool(KEYS[k]);
+    else used = false;
+    if (used) { e.preventDefault(); e.stopImmediatePropagation(); }
+  };
+
+  /** What is under the pointer on the shown part: face id, its name, the point in part coordinates. */
+  private hit(e: { clientX: number; clientY: number }) {
+    const v = this.host.viewer, part = v.parts[0], set = this.host.shown();
+    if (!part || !set) return null;
+    this.cast(e);
+    const h = this.ray.intersectObject(part.mesh, false)[0];
+    if (!h || h.faceIndex == null) return null;
+    const id = part.triFace[h.faceIndex];
+    const f = set.data.faces[id];
+    if (!f) return null;
+    const p = v.toPart(part, h.point);
+    return { id, f, name: set.names[id] ?? "", p: [p.x, p.y, p.z] as V3, world: h.point.clone() };
+  }
+
+  private cast(e: { clientX: number; clientY: number }) {
+    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
+    this.ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), v.camera);
+  }
+
+  /** The pointer on the pressed face's plane, part coordinates. */
+  private onFace(e: { clientX: number; clientY: number }, pr: Press): V3 | null {
+    const v = this.host.viewer, part = v.parts[0];
+    if (!part) return null;
+    if (pr.plane) {
+      this.cast(e);
+      const w = this.ray.ray.intersectPlane(pr.plane, new THREE.Vector3());
+      if (!w) return null;
+      const p = v.toPart(part, w);
+      return [p.x, p.y, p.z];
+    }
+    return this.hit(e)?.p ?? null;
+  }
+
+  private down = (e: PointerEvent) => {
+    if (!this.on || e.button !== 0 || e.target !== this.host.viewer.renderer.domElement || this.press) return;
+    const h = this.hit(e);
+    // Off the part: the press is left to the view (box selection).
+    if (!h) return;
+    const flat = h.f.type === "plane" && !!h.f.normal;
+    if (!flat && (this.tool === "circle" || this.tool === "rect")) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      this.hint = () => t("Circles and rectangles go on a flat face. Use Line or Free here");
+      this.say();
+      return;
+    }
+    e.preventDefault(); e.stopImmediatePropagation();
+    const v = this.host.viewer, part = v.parts[0]!;
+    const frame = flat ? faceFrame(h.f.normal!, h.p) : null;
+    const plane = flat ? new THREE.Plane().setFromNormalAndCoplanarPoint(v.dirToWorld(part, h.f.normal!), h.world) : null;
+    const obj = new THREE.Line(new THREE.BufferGeometry(), lineMat(true));
+    obj.renderOrder = 2600;
+    this.group.add(obj);
+    const pr: Press = {
+      kind: this.tool, on: { face: h.name, feature: h.name ? this.host.owner(h.name) : null, n: this.list.length + 1 },
+      frame, plane, p0: h.p, pts: [h.p], x0: e.clientX, y0: e.clientY, xs: e.clientX, ys: e.clientY, len: 0, obj,
+    };
+    this.press = pr;
+    const move = (ev: PointerEvent) => {
+      if (this.press !== pr) return;
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      const p = this.onFace(ev, pr);
+      if (!p) return;
+      if (pr.kind === "stroke") {
+        const d = Math.hypot(ev.clientX - pr.xs, ev.clientY - pr.ys);
+        if (d < STROKE_PX) return;
+        pr.len += d; pr.xs = ev.clientX; pr.ys = ev.clientY;
+        pr.pts.push(p);
+      } else { pr.pts = [pr.p0, p]; pr.len = Math.hypot(ev.clientX - pr.x0, ev.clientY - pr.y0); }
+      this.preview(pr);
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      if (this.press !== pr) return;
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      this.press = null;
+      this.finish(pr, ev.type === "pointercancel");
+      // The click that ends a drawing picks nothing.
+      window.addEventListener("click", ce => { ce.stopImmediatePropagation(); ce.preventDefault(); }, { capture: true, once: true });
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+  };
+
+  private build(pr: Press): Mark | null {
+    const [a, b] = [pr.pts[0], pr.pts[pr.pts.length - 1]];
+    if (pr.kind === "circle") return circleMark(pr.on, pr.frame!, a, b);
+    if (pr.kind === "rect") return rectMark(pr.on, pr.frame!, a, b);
+    if (pr.kind === "line") return lineMark(pr.on, pr.frame, a, b);
+    return strokeMark(pr.on, pr.frame, pr.pts);
+  }
+
+  private preview(pr: Press) {
+    const m = pr.pts.length >= 2 ? this.build(pr) : null;
+    const pts = m ? markLine(m, pr.frame) : [];
+    pr.obj.geometry.dispose();
+    pr.obj.geometry = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(...p)));
+    if (m) { this.hint = () => `${toolName(pr.kind)} ${markSize(m)}`; this.say(); }
+    this.host.viewer.invalidate();
+  }
+
+  private cancelPress() {
+    const pr = this.press;
+    if (!pr) return;
+    this.press = null;
+    pr.obj.geometry.dispose(); (pr.obj.material as THREE.Material).dispose(); pr.obj.removeFromParent();
+    this.hint = () => toolHint(this.tool);
+    this.say();
+    this.host.viewer.invalidate();
+  }
+
+  private finish(pr: Press, cancelled: boolean) {
+    const m = !cancelled && pr.len >= MIN_PX && pr.pts.length >= 2 ? this.build(pr) : null;
+    pr.obj.removeFromParent(); pr.obj.geometry.dispose(); (pr.obj.material as THREE.Material).dispose();
+    if (!m || (m.kind === "circle" && !m.r) || (m.kind === "rect" && (!m.w || !m.h))) {
+      this.hint = () => toolHint(this.tool);
+      this.say();
+      this.host.viewer.invalidate();
+      return;
+    }
+    this.add(m, pr.frame);
+    const n = this.list.length;
+    this.hint = () => t("Mark {n} added. Say what to do with it in the Assistant", { n });
+    this.say();
+    this.host.changed(this.marks());
+  }
+
+  private add(m: Mark, f: Frame | null) {
+    this.frames.set(m, f);
+    const obj = new THREE.Line(new THREE.BufferGeometry().setFromPoints(markLine(m, f).map(p => new THREE.Vector3(...p))), lineMat());
+    obj.renderOrder = 2600;
+    obj.userData.aiMark = m.n;
+    this.group.add(obj);
+    const d: Drawn = { mark: m, obj, label: null };
+    this.list.push(d);
+    this.renumber();
+  }
+
+  private renumber() {
+    this.list.forEach((d, i) => { d.mark.n = i + 1; d.obj.userData.aiMark = i + 1; });
+    this.labels();
+    this.host.viewer.invalidate();
+  }
+
+  private labels() {
+    this.list.forEach((d, i) => {
+      let b = d.label;
+      if (!b) {
+        b = document.createElement("button");
+        b.type = "button";
+        b.className = "ai-mark";
+        b.addEventListener("keydown", e => {
+          if (e.key !== "Delete" && e.key !== "Backspace") return;
+          e.preventDefault(); e.stopImmediatePropagation();
+          const at = this.list.findIndex(x => x.label === b);
+          this.remove(at);
+          (this.list[Math.min(at, this.list.length - 1)]?.label ?? this.bar.querySelector<HTMLElement>("[data-da=done]"))?.focus();
+        });
+        b.addEventListener("focus", () => this.light(d, true));
+        b.addEventListener("blur", () => this.light(d, false));
+        b.addEventListener("pointerenter", () => this.light(d, true));
+        b.addEventListener("pointerleave", () => { if (document.activeElement !== b) this.light(d, false); });
+        this.layer.appendChild(b);
+        d.label = b;
+      }
+      const m = d.mark, size = markSize(m), where = m.feature ?? m.face;
+      b.dataset.mark = String(i + 1);
+      b.textContent = String(i + 1);
+      b.setAttribute("aria-label", t("Mark {n}: {kind}", { n: i + 1, kind: [kindName(m.kind), size, where ? t("on {name}", { name: where }) : ""].filter(Boolean).join(" ") }));
+      b.title = `${t("Mark {n}: {kind}", { n: i + 1, kind: [kindName(m.kind), size].filter(Boolean).join(" ") })}. ${t("Delete removes it")}`;
+    });
+  }
+
+  private light(d: Drawn, on: boolean) {
+    (d.obj.material as THREE.LineBasicMaterial).color.setHex(on ? VIOLET_HOT : VIOLET);
+    d.label?.classList.toggle("hot", on);
+    this.host.viewer.invalidate();
+  }
+
+  /** Follows the part's placement and puts the numbers by their marks. */
+  private place() {
+    const v = this.host.viewer, part = v.parts[0];
+    this.group.visible = !!part;
+    if (!part) { for (const d of this.list) if (d.label) d.label.hidden = true; return; }
+    this.group.matrix.copy(v.placing(part));
+    this.group.matrixWorldNeedsUpdate = true;
+    const r = v.renderer.domElement.getBoundingClientRect(), c = v.container.getBoundingClientRect();
+    for (const d of this.list) {
+      if (!d.label) continue;
+      const m = d.mark, f = this.frames.get(m);
+      const at: V3 = m.at && f ? fromUV(f, m.at[0], m.at[1]) : m.points[0];
+      const s = v.toWorld(part, at).project(v.camera);
+      const out = s.z > 1 || Math.abs(s.x) > 1.05 || Math.abs(s.y) > 1.05;
+      d.label.hidden = out;
+      if (out) continue;
+      const x = (s.x + 1) / 2 * r.width + r.left - c.left, y = (1 - s.y) / 2 * r.height + r.top - c.top;
+      // Beside a circle's or rectangle's centre so the number does not hide it; at a line's start.
+      const dx = m.kind === "circle" || m.kind === "rect" ? 10 : -26;
+      d.label.style.transform = `translate(${Math.round(x + dx)}px, ${Math.round(y - 26)}px)`;
+    }
+  }
+}
+
