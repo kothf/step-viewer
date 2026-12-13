@@ -70,7 +70,7 @@ Out of scope: scripts that click the user interface (UI automation), scripts tha
 | SC7 | Sketch relations and dimensions, reading a sketch (entities, solved points, how defined), splines, ellipses, text, offset | AT-SC7-1..6 pass |
 | SC8a | Geometry queries: the feature that made a face, the values that drive it, faces by kind or direction, neighbouring faces, measure between faces, axes and points | AT-SC8a-1..6 pass |
 | SC8b | Typed builders for the common features (hole, shell, draft, linear/circular pattern, mirror, sweep, loft, thread, axis, helix) | AT-SC8b pass |
-| SC9 | Files and events (SC9a files and questions, section 15.5; SC9b event macros): export STEP/STL/3MF/DXF from a run, insert a body from a picked file, event macros (after rebuild, before save, on open), questions during a run (value, pick, yes/no) | AT-SC9-1..7 pass |
+| SC9 | Files and events (SC9a files and questions, section 15.5; SC9b event macros, section 15.6): export STEP/STL/3MF/DXF from a run, insert a body from a picked file, event macros (on open, before save, on a variable change; section 15.6), questions during a run (value, pick, yes/no) | AT-SC9-1..7, AT-SC9b-1..5 pass |
 | SC10 | Drawings: open and change a drawing, views by name (section, detail, projected), dimensions from the model, notes, balloons and BOM table, sheets | AT-SC10-1..6 pass |
 | SC11 | Custom features: a plugin command kept in the Features tree that runs again on every rebuild with its parameters (editable like any feature) | AT-SC11-1..5 pass |
 | SC12 | Assemblies further: solved placements, interference and mass properties, replace component, sub-assemblies, recording in assemblies; vault and analysis access | AT-SC12-1..8 pass |
@@ -410,3 +410,19 @@ Split from SC9: files and questions here, event macros in SC9b.
 | AT-SC9-5 | `ask.choice` and `ask.yesNo` drive which feature a macro makes | the answered branch is built |
 | AT-SC9-6 | `part.insert()` with a STEP file of a box 10 × 20 × 30 | an Insert body feature; the part's volume 6000 mm³ |
 | AT-SC9-7 | `ask.pick("Edge", { kind: "edge", count: 1 })` then a fillet on it; a question in a run on files | the fillet is made on the picked edge; the batch file fails with "cannot ask" |
+
+### 15.6 SC9b: event macros
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-143 | A macro can run on its own when a part opens, before a part is saved (after the file is chosen, before it is packed: its changes go into the file) and after a variable of the open part changes (added, removed, or given another expression; not an undo, redo or opened file). The Macros window sets this per macro under "Run on its own when"; the list marks such macros. Parts only; a run on files starts no events. |
+| FR-SC-144 | `mc.event` = `{ kind: "open" | "save" | "vars", part, file?, vars? }` (frozen; `vars` = the names that changed, sorted) in a run an event started, null in a run started by hand. |
+| FR-SC-145 | An event run's own changes start no further events (no loops); macros of one event run in list order; none runs while another macro runs or records. What a run changes is one undo step. A toast says what ran and whether the part changed (Undo takes it back); a failure says so with Show; a run that cannot apply says why. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC9b-1 | Macros with and without events, one with empty code | only the macros with code and that event, in list order |
+| AT-SC9b-2 | Stored events with an unknown and a repeated name | kept once each, unknown dropped |
+| AT-SC9b-3 | Variables changed, added and removed; whitespace only; undo/redo/open | changed names sorted; whitespace is no change; no event on undo, redo or open |
+| AT-SC9b-4 | `mc.event` by hand and in a "vars" run | null; the event's kind, part and names, frozen |
+| AT-SC9b-5 (hands-on) | A macro on "A variable changes" setting another variable; one on "Before a part is saved" writing a custom property; one on "A part opens" | the second variable follows once (no loop), one Undo takes it back; the saved file holds the property; the toast names the macro on open |

@@ -21849,6 +21849,46 @@ return JSON.stringify({ out, ev, tm });`);
       `macros SC9a: Cancel on a question stops the run and leaves the part as it was (${JSON.stringify(cancelled)})`);
     await ctx.close();
   }
+  if (inShard(4)) {
+    // macros SC9b: a macro set to run when a variable changes follows a hand change of W once (no loop),
+    // and one Undo takes only its own change back (AT-SC9b-5).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.click("#mac-dlg [data-a=new]");
+    await mp.fill("#mac-dlg [data-a=name]", "Half height");
+    await mp.fill("#mac-code", `if (mc.event?.vars?.includes("W")) part.setVar("H", "W / 2");`);
+    await mp.click("#mac-dlg input[data-ev=vars]");
+    const poll = async (ok, ms, arg) => { const end = Date.now() + ms; while (Date.now() < end) { if (await mp.evaluate(ok, arg)) return; await mp.waitForTimeout(300); } };
+    const runHand = async code => {
+      await mp.click("#mac-dlg [data-a=new]");
+      await mp.fill("#mac-code", code);
+      const n = (await mp.evaluate(async () => (await window.__sv.macros()).runs));
+      await mp.click("#mac-dlg [data-a=run]");
+      await poll(async n => { const st = await window.__sv.macros(); return st.runs > n && !st.running; }, 120000, n);
+    };
+    await runHand(`const p = mc.newPart("Block");\np.setVar("W", 100);\np.setVar("H", 30);\nconst s = p.sketch("XY");\ns.rect(0, 0, "W", 40);\np.extrude(s, "H");`);
+    await runHand(`part.setVar("W", 140);`);
+    await poll(async () => (await window.__sv.macros()).events.runs > 0, 60000);
+    await mp.waitForTimeout(600);
+    const vars = () => mp.evaluate(() => Object.fromEntries((window.__sv.model?.store?.doc.vars ?? []).map(v => [v.name, v.expr])));
+    const after = await vars(), runs = await mp.evaluate(async () => (await window.__sv.macros()).events.runs);
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.keyboard.press("Control+z");
+    await mp.waitForTimeout(400);
+    const undone = await vars();
+    check(after.H === "W / 2" && after.W === "140" && runs === 1 && undone.H === "30" && undone.W === "140",
+      `macros SC9b: the event macro follows W once and Undo takes back only its step (${JSON.stringify({ after, runs, undone })})`);
+    await ctx.close();
+  }
   if (inShard(2)) {
     // model 1.805: Revolve about a line drawn alone in another sketch; both sketches stay drawn; Extrude takes a sketch clicked in the view.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

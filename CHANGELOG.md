@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.947.0] - 2026-12-13
+
+### Added
+
+- Macros that run on their own: in the Macros window tick when a macro runs by itself: when a part opens, before a part is saved (after the file is chosen, so the macro can fill in properties), or when a variable changes. The macro reads what happened from `mc.event` (kind, part, file, the variables that changed). Its changes are one Undo step and start no further events; a ⚡ mark shows such macros in the list, and a toast says when one ran or failed.
+
 ## [1.946.0] - 2026-12-13
 
 ### Added
@@ -6702,7 +6708,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.946.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.947.0...HEAD
+[1.947.0]: https://github.com/kothf/step-viewer/compare/v1.946.0...v1.947.0
 [1.946.0]: https://github.com/kothf/step-viewer/compare/v1.945.0...v1.946.0
 [1.945.0]: https://github.com/kothf/step-viewer/compare/v1.944.0...v1.945.0
 [1.944.0]: https://github.com/kothf/step-viewer/compare/v1.943.0...v1.944.0

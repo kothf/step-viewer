@@ -33,6 +33,8 @@ interface Mc {
   log(...values: unknown[]): void;
   /** Values the user typed for a plugin command, by parameter id (lengths in mm, angles in degrees). Empty for a macro. */
   readonly params: Readonly<Record<string, number | string | boolean>>;
+  /** Why the macro is running when it runs on its own (set in the Macros window: a part opens, before it is saved, a variable changes); null when it was started by hand. */
+  readonly event: MacroEvent | null;
   /** What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`. */
   selection(): Selection;
   /** Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file. */
@@ -864,6 +866,17 @@ interface PickOptions {
   kind?: "face" | "edge" | "any";
   /** How many at most (1); Done takes fewer. */
   count?: number;
+}
+
+interface MacroEvent {
+  /** open = the part has just opened, save = it is about to be saved (changes go into the file), vars = one of its variables changed. */
+  readonly kind: "open" | "save" | "vars";
+  /** The part's name. */
+  readonly part: string;
+  /** The file it opened from or is saved to, when it has one. */
+  readonly file?: string;
+  /** vars only: the names of the variables that changed (added, removed or given another value), sorted. */
+  readonly vars?: string[];
 }
 
 /** The app. */

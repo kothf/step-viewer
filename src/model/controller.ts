@@ -67,6 +67,7 @@ function holeStd(f: HoleFeature): HoleStandard { return f.standard && f.standard
 function holeTitle(f: HoleFeature) { return `${f.size ?? `Ø${trimNum(f.diameter.v, 2)}`} ${f.kind}`; }
 
 import { evalVars, exprTargets, refreshExprs, renameEverywhere, validVarName } from "./params";
+import { changedVars, startsVarsEvent } from "../script/events";
 import { STD_FRAMES } from "../kernel/model";
 import { ellOf, ellParam, ellPts, ellSweep } from "../sketch/ellipse";
 import { entBezier } from "../sketch/conic";
@@ -132,6 +133,8 @@ export interface ModelHost {
   openAsmIn?(name: string, bytes: Uint8Array, folder: FileSystemDirectoryHandle, docId: string): Promise<void>;
   /** A part was saved to a file (File ▸ recent documents). */
   saved?(name: string, bytes: Uint8Array): void;
+  /** Runs the event macros of a part event (FR-SC-143); resolves when they are done. */
+  macroEvent?(info: import("../script/events").EventInfo): Promise<void>;
   vp: HTMLElement;
   /** Shows the part's body (null: no body yet) with the viewer pipeline; `first` resets the view and tools. */
   show(data: PartData | null, name: string, first: boolean): void;
@@ -714,6 +717,8 @@ export class ModelController {
   /** Extrude/Cut/Revolve waiting on the sketch being drawn for it. */
   private afterSketch: "extrude" | "cut" | "revolve" | null = null;
   private journalTimer = 0;
+  /** The variables as the last change left them: a change of one of them starts "vars" event macros (FR-SC-143). */
+  private varsSeen: GlobalVar[] = [];
   private shownOnce = false;
   private decor = new THREE.Group();
   /** Hover link (FR-UI-061): the feature whose faces are lit because the pointer is on its tree row or on one of its faces. */
@@ -952,6 +957,8 @@ export class ModelController {
     this.showPreview(preview);
     // the simulation results saved with the part come back with it
     void takeResults(doc.id, results);
+    // Macros set to run when a part opens (FR-SC-143).
+    void this.host.macroEvent?.({ kind: "open", part: doc.name, file: file.name });
   }
 
   /**
@@ -1017,6 +1024,7 @@ export class ModelController {
     this.fullData = null;
     this.last = null;
     // A parked part keeps its own store (its undo history); a new document gets a fresh one, so a parked store is never reused.
+    this.varsSeen = JSON.parse(JSON.stringify((keep?.doc ?? doc).vars ?? [])) as GlobalVar[];
     if (keep) this.store = keep;
     else {
       this.store = new DocStore(doc);
@@ -1120,6 +1128,12 @@ export class ModelController {
     this.renderEmpty();
     this.host.setDoc(this.docLabel());
     if (why === "undo" || why === "redo" || why.startsWith("Properties")) this.host.setMaterial?.(this.doc.material);
+    // A variable given another value starts the macros set to run then (FR-SC-143); undo and redo do not.
+    const vars = changedVars(this.varsSeen, this.doc.vars);
+    if (vars.length) {
+      this.varsSeen = JSON.parse(JSON.stringify(this.doc.vars ?? [])) as GlobalVar[];
+      if (startsVarsEvent(why)) void this.host.macroEvent?.({ kind: "vars", part: this.doc.name, ...(this.fileName ? { file: this.fileName } : {}), vars });
+    }
     if (this.doc.units.length !== units.current) this.host.setUnits?.(this.doc.units.length);
     if (why !== "saved" && why !== "open") {
       clearTimeout(this.journalTimer);
@@ -3076,6 +3090,8 @@ export class ModelController {
     if (this.vault && !as) {
       // A vaulted part saves into the vault's working copy, and only while checked out here (FR-PDM-081).
       if (this.vault.readOnly) { readOnlySaveToast(this.vault); return; }
+      await this.beforeSave(this.fileName);
+      if (!this.store) return;
       try { await this.vault.save(await pack()); }
       catch (err) { toast(t("Could not save: {err}", { err: t((err as Error).message) }), true); return; }
       this.store.markSaved();
@@ -3101,6 +3117,8 @@ export class ModelController {
           this.handle = await w.showSaveFilePicker({ suggestedName: suggested, types: [{ description: "MöbiusCAD part", accept: { "application/zip": [PART_EXT] } }] });
         }
         named(this.handle.name);
+        await this.beforeSave(this.handle.name);
+        if (!this.store) return;
         bytes = await pack();
         const out = await (this.handle as FileSystemFileHandle & { createWritable(): Promise<FileSystemWritableFileStream> }).createWritable();
         await out.write(new Blob([bytes], { type: "application/zip" }));
@@ -3111,6 +3129,8 @@ export class ModelController {
         const file = this.fileName && !as ? this.fileName : await askFileName(suggested, PART_EXT);
         if (!file) return;
         named(file);
+        await this.beforeSave(file);
+        if (!this.store) return;
         bytes = await pack();
         downloadBlob(new Blob([bytes], { type: "application/zip" }), file);
         this.fileName = file;
@@ -3129,6 +3149,15 @@ export class ModelController {
     this.host.setDoc(this.docLabel());
     this.renderTree?.();
     toast(t("Saved {name}", { name: this.fileName }), "success");
+  }
+
+  /**
+   * Macros set to run before a part is saved (FR-SC-143), after the file is chosen (the save dialog must open while
+   * the key press still counts) and before the part is packed, so what they change is saved.
+   */
+  private async beforeSave(file: string) {
+    if (!this.store || !this.host.macroEvent) return;
+    await this.host.macroEvent({ kind: "save", part: this.doc.name, ...(file ? { file } : {}) });
   }
 
   /** Snapshots of the open part (FR-STO-005): restore one, or open it as a copy. */
