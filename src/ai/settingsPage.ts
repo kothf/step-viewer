@@ -23,7 +23,9 @@ export function assistantPage(row: Row, group: Group): string {
       row("Fast model", "Small edits and short questions.", id => `<input id="${id}" data-ai="fast" list="ai-models" spellcheck="false" translate="no" autocomplete="off" />`)
       + row("Reasoning model", "New parts and larger changes.", id => `<input id="${id}" data-ai="reasoning" list="ai-models" spellcheck="false" translate="no" autocomplete="off" />`)
       + `<datalist id="ai-models"></datalist>`
-      + `<div class="set-row"><span class="set-l"><span class="set-t">${esc(t("Connection"))}</span><span class="set-help" data-v="aitest" role="status"></span></span><span class="set-c"><button type="button" class="btn" data-ai="test">${esc(t("Test connection"))}</button></span></div>`);
+      + `<div class="set-row"><span class="set-l"><span class="set-t">${esc(t("Connection"))}</span><span class="set-help" data-v="aitest" role="status"></span></span><span class="set-c"><button type="button" class="btn" data-ai="test">${esc(t("Test connection"))}</button></span></div>`)
+    + group("Privacy",
+      row("Send a picture of the view", "Off: only names, sizes, variables and picks go to the provider. The picture switch above the request box does the same.", id => `<input id="${id}" type="checkbox" data-ai="picture"${c.picture ? " checked" : ""} />`));
 }
 
 /** Wires the page; the returned function stores it (called by OK). */
@@ -78,6 +80,7 @@ export function bindAssistant(dlg: HTMLElement): () => void {
     keep();
     const out = loadConfig();
     out.provider = id;
+    if (q<HTMLInputElement>("picture").checked) out.picture = true; else delete out.picture;
     for (const [p, e] of Object.entries(edits) as [ProviderId, ProviderSettings & { key: string; forget: boolean }][]) {
       const info = providerInfo(p);
       out.providers[p] = { base: e.base === info.base ? "" : e.base, fast: e.fast === info.models[0] ? "" : e.fast, reasoning: e.reasoning === info.models[1] ? "" : e.reasoning };
