@@ -4537,6 +4537,26 @@ const aiHost: import("./ai/panel").AiHost = {
   },
   dfm: () => (modeller.active && !drawing.open ? modeller.dfmFacts() : null),
   locate: faces => { if (modeller.active) modeller.showFaces(faces); },
+  async views() {
+    // The result's own build first: up to 60 s.
+    const until = performance.now() + 60_000;
+    await new Promise(r => requestAnimationFrame(r));
+    while ((modeller.building || !viewer.parts.length) && performance.now() < until) await new Promise(r => setTimeout(r, 100));
+    if (!modeller.active || !viewer.parts.length) return null;
+    const back = viewer.getView(), out: Partial<Record<import("./ai/fromDrawing").ViewName, string>> = {};
+    const dirs = { front: [0, -1, 0], top: [0, 0, 1], right: [1, 0, 0], iso: [1, -1, 0.8] } as const;
+    try {
+      for (const [k, d] of Object.entries(dirs) as [import("./ai/fromDrawing").ViewName, readonly number[]][]) {
+        viewer.viewFrom(new THREE.Vector3(d[0], d[1], d[2]), false);
+        const c = snapshot(viewer, annotations, { scale: 1, transparent: false, background: bgColor() });
+        const k2 = Math.min(1, 240 / Math.max(c.width, c.height)), o = document.createElement("canvas");
+        o.width = Math.max(1, Math.round(c.width * k2)); o.height = Math.max(1, Math.round(c.height * k2));
+        o.getContext("2d")!.drawImage(c, 0, 0, o.width, o.height);
+        out[k] = o.toDataURL("image/png");
+      }
+    } finally { viewer.setView(back, false); viewer.invalidate(); }
+    return out;
+  },
 };
 // The open document changed (tab, open, close): the Assistant shows that document's own conversation.
 partListeners.push(() => aiPanel?.syncDoc());

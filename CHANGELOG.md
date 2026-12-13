@@ -5,12 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.955.0] - 2026-12-13
+## [1.956.0] - 2026-12-13
 
 ### Added
 
 - Macros can read the open vault through `mc.vault`: search files by text or by card field, list a folder, and read a file's history, where it is used and what it contains. A file is named by its path, its name or its id; a name two folders share is refused with both paths.
 - A macro can check the document on screen out of the vault and check it back in with a comment (`mc.vault.checkOut()`, `mc.vault.checkIn("…")`). The check-in happens after the run, with the macro's changes, and the output says which version it made. A file checked out by someone else, an older version on screen or a missing comment stop the run before anything changes.
+
+## [1.955.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Part from a drawing: open a PDF (pick the page), PNG, JPG or DXF and the assistant reads its sizes into a table you can check and edit. Each value is marked Verified, Inferred, Missing or Typed, so you can see what was read off the drawing and what was guessed. Inch drawings are converted to mm. Build part stays off until every value is there and says which one is missing.
+- Build part makes the stock (block or round bar), holes, pockets, an edge fillet and a top chamfer with the sizes as named variables, in one Undo step you keep or discard. It then compares the part with the table: overall size, volume and each feature, with front, top, right and iso pictures.
+- Fill in by hand builds a part from a drawing without a provider or key: no picture is sent anywhere.
 
 ## [1.954.0] - 2026-12-13
 
@@ -6776,7 +6784,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.955.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.956.0...HEAD
+[1.956.0]: https://github.com/kothf/step-viewer/compare/v1.955.0...v1.956.0
 [1.955.0]: https://github.com/kothf/step-viewer/compare/v1.954.0...v1.955.0
 [1.954.0]: https://github.com/kothf/step-viewer/compare/v1.953.0...v1.954.0
 [1.953.0]: https://github.com/kothf/step-viewer/compare/v1.952.0...v1.953.0
