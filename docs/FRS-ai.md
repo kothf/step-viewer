@@ -247,3 +247,50 @@ Reference part for AI1, an L bracket: base 60 (X) × 40 (Y) × 4, upright 60 × 
 | AT-AI10-2 | Same, B mated to A by a coincident of two faces, then the same coincident added again | The second mate is listed as the same as the first; Delete removes it in one undo step (Undo toast); B still listed as able to move with its count of ways |
 | AT-AI10-3 | Two 40 × 20 × 10 blocks, B moved into A by 5 mm along the 40 mm side (overlap 5 × 20 × 10) and Check for clashes | One pair A–B with 1,000 mm³ (±1 %); Show picks both; moving B away marks the list out of date |
 | AT-AI10-4 | Russian UI | No English left in the section; with no assembly open the section says it needs one |
+
+---
+
+## 7. Visual interaction (AIV)
+
+Andrey, 2026-12-13: "How do I interact with what I see on screen in the AI feature? Only with words? Maybe visual also somehow? … think carefully about UX/UI!" The assistant also takes what the user does on the model, and gives back things the user can grab on the model, not only text. Built one slice at a time, each released.
+
+### 7.1 Phases
+
+| Phase | Content | Done when |
+| --- | --- | --- |
+| AIV1 | Handles on the result under review: every length variable the result added or changed, with a plain value, gets an arrow on the face it moves; dragging it changes the variable (no request), the face follows the pointer, the label shows name and value; click or Enter types a value; arrow keys step it; hovering a handle lights its Parameters row and its face, and the other way round | AT-AIV1-1..6 pass |
+| AIV2 | Sketch over the model: a pen to draw a circle, line, rectangle or free stroke on a face; the strokes go with the next request as places on that face ("a hole here", "cut along this") and as `mc.marks()` in the script | AT-AIV2 |
+| AIV3 | Point and count: click several spots ("here, here and here"); numbered pins go with the request | AT-AIV3 |
+| AIV4 | Variants side by side: "give me 3 options" builds them and shows small 3D views to compare and pick | AT-AIV4 |
+| AIV5 | Pins on faces: the answer's remarks sit on the faces they are about, not only in the panel | AT-AIV5 |
+| AIV6 | Lasso a region of the model to ask about it or change it | AT-AIV6 |
+| AIV7 | Drop a picture (photo, sketch) onto a face as a reference for the request | AT-AIV7 |
+| AIV8 | Voice while pointing: speak the request while clicking the model (the AI thread passed voice to this one) | AT-AIV8 |
+
+### 7.2 Requirements (AIV1)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AIV-001 | While a result is under review, each variable of kind length that the result added or changed and whose value is a plain number (with or without a unit) gets a handle on the model. A variable made from other variables (`W/2`) gets none: it follows the ones it is made from. Angles and plain numbers get none in AIV1 (the Parameters card still takes them). |
+| FR-AIV-002 | Where a handle goes is measured, not guessed: the part is built again in a separate kernel with the variable a little larger (10 % of its value, between 0.5 and 10 mm; smaller when that build fails), and faces are matched by name. A flat face that moves along its normal gives an arrow on its centre along that normal; a round face whose radius changes gives an arrow on its rim pointing out. The face that moves most wins; the rate (face travel per unit of the variable, e.g. 0.5 for a width centred on the origin) makes the face follow the pointer. A variable that moves no face gets no handle and its Parameters row says so. |
+| FR-AIV-003 | A handle is an arrow in the assistant's own colour (violet, apart from the feature arrows' orange and the ghost's amber), the same size on screen at any zoom, drawn over the model, with a label by its tip: name and value ("H 30 mm"). |
+| FR-AIV-004 | Dragging moves the face with the pointer along the arrow; the value snaps to a step that suits the zoom (Shift = finer), never below one step; the label shows the new value at once and the part rebuilds as the pointer moves (at most every 150 ms, and once more on release). No request is sent. All changes made during the review join the one Undo step "AI: …" on Keep; Discard takes them back with the result. |
+| FR-AIV-005 | The label is a control: a click or Enter opens the Modify box to type a value (expressions allowed); ↑ / → add one step of 1 (in the value's unit), ↓ / ← take one off, Shift = 0.1, Page Up / Page Down = 10; Esc leaves the label for the Keep button. Screen readers hear "H, 30 mm, drag or use the arrow keys". |
+| FR-AIV-006 | Hovering or focusing a handle lights its row in the Parameters card and the face it moves; hovering a Parameters row lights its handle and face. |
+| FR-AIV-007 | A value that does not build (a feature fails that did not before) is put back to the last value that built, and the review says so in its status line: "H = 2 mm does not build: Fillet1 … Put back 4 mm." |
+| FR-AIV-008 | While handles are being measured the review says "Finding handles on the model…"; then "Drag a violet arrow on the model or type a value." or, with none, nothing. Handles go when the review ends (Keep, Discard, another document). |
+
+Limits named up front: AIV1 handles move flat faces along their normal and round faces radially. A variable that turns a face (an angle) or moves a face sideways only gets no handle. The handle follows the one face that moved most; when two faces move equally (a width centred on the origin moves both ends), the larger face wins.
+
+### 7.3 Acceptance tests (AIV1)
+
+Reference: the L bracket of section 6 under review (W 60, D 40, H 30, T 4 mm; base centred on the origin; upright `rect(0, 18, W, 4)` extruded H from z = 0).
+
+| ID | Test | Pass |
+| --- | --- | --- |
+| AT-AIV1-1 | Measure the bracket's handles | H: the upright's top face, centre (0, 18, 30) within 0.01, along +Z, rate 1. T: the base's top face, along +Z, rate 1. W: an end face, along ±X, rate 0.5. D: a long side face of the base, along ±Y, rate 0.5 |
+| AT-AIV1-2 | Drag the H arrow up by 10 mm | H = 40 mm in the label and the Parameters card; volume 18,049.934 mm³ within 1e-6; no request sent |
+| AT-AIV1-3 | Focus the W label, press ↑ | W = 61 mm; volume 61·40·4 + 61·4·(30 − 4) − 2·π·2.75²·4 = 15,913.934 mm³ |
+| AT-AIV1-4 | A plate 40 × 40 × 4 with a hole of diameter `Dh` = 10 mm (circle radius `Dh/2`) | The Dh handle sits on the hole's rim, rate 0.5; dragging it 1 mm outward gives Dh = 12 mm, volume 6,400 − π·6²·4 = 5,947.611 mm³ |
+| AT-AIV1-5 | A plate 40 × 40 × `T` with its top edges rounded `R` = 2; type R = 30 in the label | The fillet fails, R goes back to 2, the status line says it did not build; the volume is as before |
+| AT-AIV1-6 | Hover the H handle; hover the T row; Keep, then Ctrl+Z; Russian UI | H's row lit; T's handle lit; one Undo step gives the part as before the request; every new text in Russian; axe: nothing serious or critical |

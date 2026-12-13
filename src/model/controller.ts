@@ -906,6 +906,12 @@ export class ModelController {
 
   /** What the manufacturability check reads (docs/FRS-ai.md AI3): the shown body, its face names, the sheet metal
    *  state; `token` changes with every rebuild, so a list made from an older one reads as out of date. */
+  /** Failing features of the last build, "Feature: message" (the Assistant's handles check a value with it). */
+  buildProblems(): string[] {
+    if (!this.last || !this.store) return [];
+    return this.last.statuses.filter(s => !s.ok).map(s => `${this.store!.feature(s.id)?.name ?? s.id}: ${s.message ?? s.code ?? "failed"}`);
+  }
+
   /** True while a rebuild runs (the shown model is not the document's yet). */
   get building() { return this.busyCount > 0; }
 
@@ -3633,7 +3639,7 @@ export class ModelController {
     const studyList = mod && (k === "z" || k === "y") && (!!tg.matches?.("#sim-tree select")
       // …and so does a field of the Study tab that holds what the document holds (nothing typed in it to undo)
       || (!!tg.matches?.("#sim-tree input") && ((tg as HTMLInputElement).type !== "text" || (tg as HTMLInputElement).value === (tg as HTMLInputElement).defaultValue)));
-    if ((tg.matches?.("input, select, textarea") && !studyList) || tg.closest?.("dialog")) return;
+    if ((tg.matches?.("input, select, textarea") && !studyList) || tg.closest?.("dialog, .ai-hdl")) return;
     // A menu open over a command handles its own keys (Esc closes it, not the command), and so does a selection box (Delete clears it).
     if (tg.closest?.("#mc-menu") && this.mode.kind !== "none") return;
     if (tg.matches?.(".pm-box[data-clearable]") && (e.key === "Delete" || e.key === "Backspace" || e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) return;

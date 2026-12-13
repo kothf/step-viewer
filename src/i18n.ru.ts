@@ -8922,4 +8922,8 @@ export const RU: Record<string, string> = {
   "Two copies in one place look like one part and count twice in the bill of materials": "Две копии в одном месте выглядят как одна деталь, а в спецификации считаются дважды",
   "It can move every way. Mate it to another part or fix it": "Она может двигаться как угодно. Сопрягите её с другой деталью или зафиксируйте",
   "Add mates to hold it, or leave it free if it should move": "Добавьте сопряжения, чтобы удержать её, или оставьте свободной, если она должна двигаться",
+  "Finding handles on the model…": "Ищу ручки на модели…",
+  "Drag a violet arrow on the model or type a value.": "Потяните фиолетовую стрелку на модели или введите значение.",
+  "Drag the arrow or use the arrow keys. Enter types a value": "Тяните стрелку или нажимайте стрелки на клавиатуре. Enter — ввести значение",
+  "{name} = {value} does not build: {problem}. Put back {good}.": "{name} = {value} не строится: {problem}. Возвращено {good}.",
 };
