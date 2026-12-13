@@ -14,6 +14,8 @@ import { userMaterials } from "../tools/materials";
 import type { AskRequest } from "./ask";
 import { exportBytes } from "./exportFile";
 import { buildAsm } from "./asmBuild";
+import { solveStudy } from "./simSolve";
+import { SimClient } from "../sim/client";
 export const DEFAULT_LIMIT_S = 60;
 
 export interface RunOptions {
@@ -43,6 +45,8 @@ export interface RunOptions {
   ask?(q: AskRequest): Promise<unknown>;
   /** Why this run cannot ask, when `ask` is absent (a run on files). */
   noAsk?: string;
+  /** Why this run cannot solve studies (custom features, event macros); absent = it can. */
+  noSolve?: string;
 }
 
 export interface Running {
@@ -55,11 +59,14 @@ export function runInSandbox(o: RunOptions): Running {
   let end!: (r: RunResult & { stopped?: "user" | "time" }) => void;
   const done = new Promise<RunResult & { stopped?: "user" | "time" }>(r => (end = r));
   let over = false;
+  // Studies a macro solves run in a solver worker of the run's own, stopped with the run (FR-SC-192).
+  let sim: SimClient | null = null;
   const finish = (r: RunResult & { stopped?: "user" | "time" }) => {
     if (over) return;
     over = true;
     clearTimeout(timer);
     w.terminate();
+    sim?.stop();
     end(r);
   };
   // The time limit counts the macro's own time: the clock stops while the kernel builds for it (FR-SC-042),
@@ -128,7 +135,7 @@ export function runInSandbox(o: RunOptions): Running {
         const built = await buildAsm({
           part: async d => {
             const r = await k.rebuild(d, d.color ?? [0.62, 0.66, 0.72]);
-            if (!r) throw new Error("The build was replaced by a newer one");
+            if (!r?.data) throw new Error("The build was replaced by a newer one");
             return { data: r.data, names: r.faceNames, props: r.props };
           },
           interference: (flat, touch) => k.interference(flat, touch),
@@ -145,6 +152,24 @@ export function runInSandbox(o: RunOptions): Running {
         if (over) return;
         send({ type: "answer", id: m.id, value });
       } catch (e) { if (!over) send({ type: "answer", id: m.id, error: (e as Error).message || "The vault could not be read" }); }
+      finally { resume(); }
+    } else if (m.type === "solve") {
+      // The clock stops while the study solves: the solve is the page's work, not the macro's (FR-SC-192).
+      pause();
+      try {
+        if (o.noSolve) throw new Error(o.noSolve);
+        const doc = m.doc;
+        await fillText(doc);
+        check(doc);
+        const k = await o.kernel();
+        const r = await k.rebuild(doc, doc.color ?? [0.62, 0.66, 0.72]);
+        if (over) return;
+        if (!r?.data) throw new Error("The build was replaced by a newer one");
+        const c = sim ?? (sim = new SimClient());
+        const value = await solveStudy(doc, m.study, r.data, k, (input, more) => c.solve(input, () => {}, more));
+        if (over) return;
+        send({ type: "answer", id: m.id, value });
+      } catch (e) { if (!over) send({ type: "answer", id: m.id, error: (e as Error).message || "The study could not be solved" }); }
       finally { resume(); }
     } else if (m.type === "done") {
       const r = m.result;

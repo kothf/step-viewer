@@ -38,6 +38,10 @@ const host: ScriptHost = {
   },
   async exportFile(r) { return { name: r.name, size: 100 }; },
   buildAsm: buildAsmNode,
+  // A stand-in solve, so the study examples run without the solver (SC12d; tests/unit/scriptSim.test.ts solves for real).
+  async solve(_doc, study) {
+    return { study, kind: "static", passes: 3, converged: true, errorPct: 0.4, seconds: 1, maxStress: 12, maxDisplacement: 0.01, safetyFactor: 19.6, reaction: [0, 0, 100] };
+  },
   // A stand-in vault answers every query with the one file (SC12c).
   async vault(r) {
     switch (r.op) {
@@ -81,7 +85,7 @@ test("AT-SC5-1 the reference names every member a run hands out, and nothing els
   const a = mc2.newAsm("A");
   const c = a.insert(a.newPart("Q"));
   const { mc: mc3 } = makeMc(null, host, { version: "dev", log: () => {}, vault: vaultIntro });
-  const handles: [Owner, object][] = [["Vault", mc3.vault!], ["Mc", mc], ["Ask", mc.ask], ["Part", p], ["Sketch", s], ["Feature", f], ["Drawing", d], ["Asm", a], ["Component", c]];
+  const handles: [Owner, object][] = [["Vault", mc3.vault!], ["Mc", mc], ["Ask", mc.ask], ["Part", p], ["Sketch", s], ["Feature", f], ["Drawing", d], ["Asm", a], ["Component", c], ["Study", p.newStudy()]];
   for (const [owner, obj] of handles) {
     const documented = membersOf(owner).map(x => x.name).sort();
     const real = keysOf(obj);

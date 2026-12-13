@@ -14,6 +14,7 @@ export type Owner =
   | "DrawingView" | "SheetInfo" | "ModelViewOptions" | "SectionOptions" | "DetailOptions"
   | "Ask" | "ExportOptions" | "Exported" | "TextFile" | "ValueOptions" | "PickOptions" | "MacroEvent"
   | "AsmBuildInfo" | "Overlap" | "Replaced"
+  | "Study" | "StudyItem" | "StudyBrief" | "StudyResult" | "StudySettings"
   | "Vault" | "VaultFile" | "VaultVersion" | "VaultTree" | "VaultSearch" | "CheckInOptions";
 
 export interface ApiMember {
@@ -53,7 +54,7 @@ if (!v) throw new Error("Open a vault first");`,
 };
 
 /** Which prelude an owner's examples run after. */
-export const CONTEXT: Partial<Record<Owner, ExampleContext>> = { global: "part", Mc: "part", Ask: "part", Part: "part", Feature: "part", Sketch: "part", Drawing: "part", DrawingView: "part", Asm: "asm", Component: "asm", Vault: "vault" };
+export const CONTEXT: Partial<Record<Owner, ExampleContext>> = { global: "part", Mc: "part", Ask: "part", Part: "part", Feature: "part", Sketch: "part", Drawing: "part", DrawingView: "part", Asm: "asm", Component: "asm", Vault: "vault", Study: "part" };
 
 /** Handle owners in the order the reference lists them, with a heading line each. */
 export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
@@ -63,6 +64,7 @@ export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
   { owner: "Part", title: "Part", intro: "A part: `mc.part`, `mc.newPart()` or `asm.part()`. Builders add features at the end (before a rolled-back bar, like the commands)." },
   { owner: "Feature", title: "Feature", intro: "What `extrude`, `cut`, `revolve`, `fillet`, `chamfer`, `plane` and `add` give back: names its faces and edges." },
   { owner: "Sketch", title: "Sketch", intro: "What `part.sketch()` gives back. Every method returns the ids of what it drew, for `feature.face(id)`. A sketch also has every Feature member." },
+  { owner: "Study", title: "Study", intro: "A study of the part: `part.newStudy()` or `part.study()`. Supports, loads and settings are kept in the part like the Simulation tab's; `await part.solve(study)` runs it and gives the main results. Values are N, MPa, mm, °C, W unless a string with a unit is given (\"2 kN\", \"2 bar\", \"5 W\"). Parts only." },
   { owner: "Vault", title: "mc.vault", intro: "The vault open in the app (null when none is open or it is locked). Reads ask the vault while the run waits; `checkOut()` and `checkIn()` are done by the app after the run ends well, check out before the run's changes are applied and check in after them. A run on files or an event macro has no vault." },
   { owner: "Asm", title: "Assembly", intro: "An assembly: `mc.asm` or `mc.newAsm()`. Its parts are embedded part documents." },
   { owner: "Component", title: "Component", intro: "What `asm.insert()` and `asm.component()` give back." },
@@ -77,6 +79,7 @@ export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildErr
   "HoleOptions", "LinearPatternOptions", "CircularPatternOptions", "HelixOptions", "SweepOptions", "LoftOptions", "ThreadOptions",
   "ExportOptions", "Exported", "TextFile", "ValueOptions", "PickOptions", "MacroEvent",
   "AsmBuildInfo", "Overlap", "Replaced",
+  "StudyItem", "StudyBrief", "StudyResult", "StudySettings",
   "VaultFile", "VaultVersion", "VaultTree", "VaultSearch", "CheckInOptions",
   "SheetInfo", "ModelViewOptions", "SectionOptions", "DetailOptions"];
 
@@ -227,6 +230,21 @@ log(n.length);`),
   m("Part", "measure", "(a: FaceRef | string | V3, b: FaceRef | string | V3): Promise<Measured>", "Distance and angle between flat faces, round faces (by their axis), spheres (by their centre) and points [x, y, z]. Distance is null where the two meet (planes at an angle); angle is null with a point.", `const m = await p.measure(plate.face("top"), plate.face("bottom"));
 log(m.distance, m.angle);`),
 
+  m("Part", "studies", "(): StudyBrief[]", "The part's studies: name, kind and how many supports and loads each has.", `p.newStudy("static", "Bending");
+log(p.studies().map(s => s.name).join(", "));`),
+  m("Part", "study", "(name: string): Study | null", "A study by its name, or null.", `p.newStudy();
+const st = p.study("Static 1");
+log(st?.kind);`),
+  m("Part", "newStudy", "(kind?: \"static\" | \"modal\" | \"buckling\" | \"thermal\", name?: string): Study", "Adds a study (static by default). Flow studies are made on the Simulation tab.", `const st = p.newStudy("modal", "Vibration");
+st.fixed(plate.face(sides[0]));`),
+  m("Part", "removeStudy", "(study: string | Study): void", "Deletes a study.", `const st = p.newStudy();
+p.removeStudy(st);`),
+  m("Part", "solve", "(study: string | Study): Promise<StudyResult>", "Runs a study of the part as it is now and gives its main results. The run waits (the clock stops meanwhile); a run on files and the assistant cannot solve. Give the part a material first.", `p.material = "Steel S235JR";
+const st = p.newStudy();
+st.fixed(plate.face(sides[3]));
+st.force(plate.face(sides[1]), [0, -100, 0]);
+const r = await p.solve(st);
+log(r.maxStress, "MPa, safety factor", r.safetyFactor);`),
   // ---------- feature ----------
   p("Feature", "id", "string", "Id in the document; stays when the feature is renamed.", `log(plate.id);`, ro),
   p("Feature", "name", "string", "Name in the Features tree.", `log(plate.name);`, ro),
@@ -263,6 +281,36 @@ log(m.distance, m.angle);`),
   m("Sketch", "dimensions", "(): SketchDimension[]", "Every dimension of the sketch.", `log(s.dimensions());`),
   m("Sketch", "status", "(): SketchStatus", "Whether the sketch is fully defined, under defined, over defined or in conflict, and what can still move.", `log(s.status().state);`),
 
+  // ---------- study ----------
+  p("Study", "name", "string", "The study's name.", `log(p.newStudy().name);`, ro),
+  p("Study", "kind", "\"static\" | \"modal\" | \"buckling\" | \"thermal\" | \"flow\"", "What it works out.", `log(p.newStudy("thermal").kind);`, ro),
+  m("Study", "fixed", "(faces: Face | Face[]): StudyItem", "Holds faces still (static, modal, buckling).", `const st = p.newStudy();
+st.fixed(plate.face(sides[3]));`),
+  m("Study", "sliding", "(faces: Face | Face[]): StudyItem", "Lets faces slide in their plane but not leave it.", `const st = p.newStudy();
+st.sliding(plate.face("bottom"));`),
+  m("Study", "force", "(faces: Face | Face[], value: number | string | V3): StudyItem", "A force spread over faces: a number or \"2 kN\" pushes into the faces, [x, y, z] N acts along those axes.", `const st = p.newStudy();
+st.force(plate.face("top"), "2 kN");
+st.force(plate.face(sides[1]), [0, -100, 0]);`),
+  m("Study", "pressure", "(faces: Face | Face[], value: number | string): StudyItem", "Pressure on faces, MPa (or \"2 bar\", \"50 kPa\").", `const st = p.newStudy();
+st.pressure(plate.face("top"), "2 bar");`),
+  m("Study", "gravity", "(dir?: V3, g?: number): StudyItem", "The part's own weight: direction (default down, [0, 0, -1]) and g in m/s² (default 9.80665).", `const st = p.newStudy();
+st.gravity();`),
+  m("Study", "temperature", "(faces: Face | Face[], t: number): StudyItem", "Holds faces at a temperature, °C (thermal).", `const st = p.newStudy("thermal");
+st.temperature(plate.face("bottom"), 20);`),
+  m("Study", "convection", "(faces: Face | Face[] | \"all\", h: number, ambient?: number): StudyItem", "Air carries heat away: film coefficient W/(m²·K), air °C (default the study's). \"all\" = every open face.", `const st = p.newStudy("thermal");
+st.convection("all", 10);`),
+  m("Study", "radiation", "(faces: Face | Face[] | \"all\", emissivity?: number): StudyItem", "Heat radiated to the surroundings (emissivity default 0.9).", `const st = p.newStudy("thermal");
+st.radiation("all", 0.85);`),
+  m("Study", "heat", "(faces: Face | Face[] | \"body\", watts: number | string): StudyItem", "Heat made on faces or in the whole body (\"body\"), W.", `const st = p.newStudy("thermal");
+st.heat("body", "5 W");`),
+  m("Study", "set", "(settings: StudySettings): void", "Passes, mode count, air temperature or accuracy target.", `const st = p.newStudy("modal");
+st.set({ modes: 6, passes: 3 });`),
+  m("Study", "items", "(): StudyItem[]", "Its supports and loads, by name and type.", `const st = p.newStudy();
+st.fixed(plate.face(sides[3]));
+log(st.items().map(i => i.name));`),
+  m("Study", "remove", "(item: string | StudyItem): void", "Deletes a support or load.", `const st = p.newStudy();
+const f = st.fixed(plate.face(sides[3]));
+st.remove(f);`),
   // ---------- assembly ----------
   p("Asm", "name", "string", "The assembly's name; can be set.", `a.name = "Hinge";`),
   m("Asm", "parts", "(): PartInfo[]", "The parts inside the assembly and how many components use each.", `log(a.parts());`),
@@ -586,6 +634,36 @@ log(m.distance, m.angle);`),
   p("Overlap", "a", "string", "First component.", undefined, ro),
   p("Overlap", "b", "string", "Second component.", undefined, ro),
   p("Overlap", "volume", "number", "Shared volume, mm³ (0 = they touch).", undefined, ro),
+  p("StudyItem", "name", "string", "As on the Simulation tab (\"Fixed support 1\").", undefined, ro),
+  p("StudyItem", "type", "string", "fixed, sliding, force, pressure, gravity, temp, conv, rad, heat, …", undefined, ro),
+  p("StudyBrief", "name", "string", "The study's name.", undefined, ro),
+  p("StudyBrief", "kind", "string", "static, modal, buckling, thermal or flow.", undefined, ro),
+  p("StudyBrief", "supports", "number", "How many supports (thermal: cooling items).", undefined, ro),
+  p("StudyBrief", "loads", "number", "How many loads (thermal: heat items).", undefined, ro),
+  p("StudySettings", "passes", "number", "Passes, 1 to 6.", undefined, opt),
+  p("StudySettings", "modes", "number", "Modes to find (modal, buckling).", undefined, opt),
+  p("StudySettings", "ambient", "number", "Air temperature, °C (thermal).", undefined, opt),
+  p("StudySettings", "accuracy", "number", "Stop once the energy changes less than this, %.", undefined, opt),
+  p("StudyResult", "study", "string", "The study's name.", undefined, ro),
+  p("StudyResult", "kind", "\"static\" | \"modal\" | \"buckling\" | \"thermal\"", "What was worked out.", undefined, ro),
+  p("StudyResult", "passes", "number", "Passes run.", undefined, ro),
+  p("StudyResult", "converged", "boolean", "Whether the last pass met the accuracy target.", undefined, ro),
+  p("StudyResult", "errorPct", "number | null", "Error estimate of the last pass, % (null = not known).", undefined, ro),
+  p("StudyResult", "seconds", "number", "How long the solve took.", undefined, ro),
+  p("StudyResult", "maxStress", "number", "Static: highest von Mises stress, MPa.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "maxDisplacement", "number", "Static: highest displacement, mm.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "safetyFactor", "number | null", "Static: yield strength over the highest stress (null without a yield strength).", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "reaction", "V3", "Static: the supports' total force, N.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "cases", "{ name: string; maxStress: number; maxDisplacement: number; safetyFactor: number | null }[]", "Static with load cases: each case's own results.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "frequencies", "number[]", "Modal: natural frequencies, lowest first, Hz.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "rigidModes", "number", "Modal: rigid motions the supports leave free.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "massKg", "number", "Modal: the part's mass, kg.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "factors", "number[]", "Buckling: load factors, lowest first (the loads × factor buckle the part).", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "reversed", "number | null", "Buckling: the lowest factor with the loads turned round, when no factor is positive.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "maxTemp", "number", "Thermal: highest temperature, °C.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "minTemp", "number", "Thermal: lowest temperature, °C.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "heatIn", "number", "Thermal: heat put in, W.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "time", "number", "Thermal warm-up: its end time, s (the temperatures are at that time).", undefined, { optional: true, readonly: true }),
   p("Replaced", "lost", "string[]", "Mates and patterns deleted because their faces are gone.", undefined, ro),
   p("BomRow", "item", "number", "Item number.", undefined, ro),
   p("BomRow", "name", "string", "Part name.", undefined, ro),

@@ -45,6 +45,7 @@ export async function runCustom(doc: PartDoc, f: CustomFeature, o: { version: st
     code: got.cmd.script, doc: before, version: o.version, params: f.params, limit: o.limit ?? DEFAULT_LIMIT_S,
     log: () => {}, kernel: async () => (kernel ??= await o.kernel()),
     noAsk: "A custom feature cannot ask questions",
+    noSolve: "A custom feature cannot solve studies",
   });
   const res = await r.done;
   (kernel as ModelKernel | null)?.stop();
