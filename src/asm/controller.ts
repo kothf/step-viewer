@@ -19,6 +19,7 @@ import { PART_EXT, toJson, unpackPart } from "../model/file";
 import { t, onLangChange } from "../i18n";
 import { featureLabel } from "../model/controller";
 import { askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
+import { askAsmProps } from "./propsDlg";
 import { ModifyBox } from "../modifyBox";
 import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
 import { encodeAsmPreview, placedPreview, placedText, readAsmPreview } from "./preview";
@@ -654,6 +655,14 @@ export class AsmController {
   // ---------- changes, undo ----------
 
   /** Applies a change as one undo step and rebuilds. */
+  /** Assembly properties (title block fields and custom properties for drawings), one undo step. */
+  async editProps() {
+    if (!this.doc) return;
+    const p = await askAsmProps(this.doc.name, this.doc.props);
+    if (!p || JSON.stringify(p) === JSON.stringify(this.doc.props ?? {})) return;
+    this.change(d => { if (Object.keys(p).length) d.props = p; else delete d.props; });
+  }
+
   change(fn: (d: AsmDoc) => void) {
     if (!this.doc) return;
     const before = JSON.stringify(this.doc);
@@ -5143,7 +5152,7 @@ export class AsmController {
         const cf = this.doc?.configs?.find(x => x.id === id);
         if (cf) { this.popup([[t("Activate"), () => this.activateAsmConfig(id)], [t("Rename"), () => this.renameState(id)], [t("Add configuration"), () => this.addAsmConfig()], [t("Delete"), () => this.deleteAsmConfig(id)]], e.clientX, e.clientY); return; }
         if (id === "folder:configs") { this.popup([[t("Add configuration"), () => this.addAsmConfig()]], e.clientX, e.clientY); return; }
-        if (id === "asm") { this.popup([[t("Add configuration"), () => this.addAsmConfig()], [t("Add display state"), () => this.addDisplayState()], ...(this.linkCount() ? [[t("Update links…"), () => this.updateLinks()] as [string, () => void]] : [])], e.clientX, e.clientY); return; }
+        if (id === "asm") { this.popup([[t("Properties…"), () => void this.editProps()], [t("Add configuration"), () => this.addAsmConfig()], [t("Add display state"), () => this.addDisplayState()], ...(this.linkCount() ? [[t("Update links…"), () => this.updateLinks()] as [string, () => void]] : [])], e.clientX, e.clientY); return; }
         const af = this.doc?.features?.find(x => x.id === id);
         if (af) { this.popup([[t("Edit feature"), () => this.startFeature(af)], [t("Rename"), () => this.renameState(id)], [af.suppressed ? t("Unsuppress") : t("Suppress"), () => this.change(d => { const q = d.features?.find(x => x.id === id); if (q) { if (q.suppressed) delete q.suppressed; else q.suppressed = true; } })], [t("Delete"), () => this.deleteFeature(id)]], e.clientX, e.clientY); return; }
         if (id === "folder:states") { this.popup([[t("Add display state"), () => this.addDisplayState()]], e.clientX, e.clientY); return; }

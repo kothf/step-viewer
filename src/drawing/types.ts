@@ -266,12 +266,16 @@ export interface Sheet {
   views: DrawingView[];
   /** Dimensions, notes and hole callouts (FR-DRW-020..023). */
   annots?: Annot[];
+  /** Properties from view (docs/model-properties.md): the view whose model and configuration supply model properties; absent = the first model view. */
+  propView?: string;
 }
 
 /** What a title block cell shows: a property, a sheet fact, or the projection symbol. */
 export type TbKey = keyof DrawingProps | "scale" | "sheet" | "size" | "units" | "projection";
 /** A user title block cell (mm from the block's bottom-left corner); a cell without a key is a label or a box. */
-export interface TbCell { x: number; y: number; w: number; h: number; key?: TbKey; label?: string; big?: boolean }
+export interface TbCell { x: number; y: number; w: number; h: number; key?: TbKey; label?: string; big?: boolean;
+  /** A model property shown in the cell by name (docs/model-properties.md), in place of `key`. */
+  prop?: string }
 /** A logo image (PNG or JPEG data URL) placed in the block. */
 export interface TbLogo { src: string; x: number; y: number; w: number; h: number }
 /** A user sheet format's title block (FR-DRW-004): its size, cells and logo. */

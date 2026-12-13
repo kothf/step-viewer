@@ -34,6 +34,7 @@ import { SURF_LAYS, cellLabel } from "./gdt";
 import { WELD_SYM_NAMES, beadWeld } from "./weld";
 import { SK_PENS, SK_PEN_NAMES, orthoSnap, skPoints, skPrims } from "./sheetSketch";
 import { fitLimits, splitFit } from "./iso286";
+import { drawingSource, fieldFromModel, modelProps, propViewOf, type PropMap } from "./modelProps";
 import { FLAT_CONFIG, ORIENTS, ORIENT_NAMES, SCALES, viewConfig, viewOnly, topoOnly, altReq, alignAxis, alignedLegs, cutLegs, dirKey, findView, fitScale, std3Layout, lookDir, parseScale, projectedDir, scaleText, sideOf, switchProjection, viewDir, viewReq, viewScale } from "./views";
 import { PALETTE, PALETTE_MIME, thumbPath } from "./palette";
 import "./drawing.css";
@@ -1096,16 +1097,44 @@ export class DrawingWorkspace {
 
   // ---------- the sheet ----------
 
+  /** The model's properties for a sheet (docs/model-properties.md), kept while nothing they depend on changes. */
+  private modelMemo: { deps: unknown[]; values: PropMap } | null = null;
+  private modelValues(sheet: Sheet, kg: number | null, material: string): PropMap {
+    const src = this.doc.source, v = propViewOf(sheet);
+    const deps: unknown[] = [src.kind !== "file" ? src.doc : src.name, v ? viewConfig(sheet, v) : "", kg, material, this.facts?.volume, this.info.density];
+    if (this.modelMemo && this.modelMemo.deps.every((d, k) => d === deps[k])) return this.modelMemo.values;
+    const values = modelProps(drawingSource(this.doc, sheet, { kg, material, volume: this.facts?.volume, density: this.info.density })).values;
+    this.modelMemo = { deps, values };
+    return values;
+  }
+
+  /** Which model view's part, assembly and configuration fill the title block (shown with two or more model views). */
+  private propViewField(sh: Sheet): string {
+    const models = sh.views.filter(v => !v.kind && !v.parent);
+    if (models.length < 2) return "";
+    const cur = propViewOf(sh)?.id;
+    return `<label class="drw-f">${esc(t("Properties from view"))}<select data-s="propview" title="${esc(t("Title block fields and $PRPSHEET links read the part or configuration of this view."))}"><option value=""${sh.propView ? "" : " selected"}>${esc(t("First view ({name})", { name: models[0].name }))}</option>${models.slice(1).map(v => `<option value="${esc(v.id)}"${sh.propView === v.id && cur === v.id ? " selected" : ""} translate="no">${esc(v.name)}</option>`).join("")}</select></label>`;
+  }
+
+  /** The model's property names for the note panel's link list. */
+  private modelPropNames(): string[] {
+    const massKg = this.facts?.kg ?? null;
+    return modelProps(drawingSource(this.doc, this.sheet, { kg: massKg, material: this.facts?.mats?.join(", ") || this.info.material || "", volume: this.facts?.volume, density: this.info.density })).names;
+  }
+
   private fields(sheet: Sheet = this.sheet): Fields {
     const p = this.doc.props, i = this.info;
     const massKg = this.facts?.kg ?? (this.facts && i.density ? this.facts.volume * i.density * 1e-6 : null);
+    const m = this.modelValues(sheet, massKg, this.facts?.mats?.join(", ") || i.material || "");
+    const mf = (k: string) => fieldFromModel(k, m);
     return {
-      title: p.title || i.title || this.doc.name, number: p.number || i.number || this.doc.name, revision: p.revision || i.revision || "",
-      material: p.material || this.facts?.mats?.join(", ") || i.material || "", mass: p.mass || (massKg != null ? `${massKg < 10 ? massKg.toFixed(3) : massKg.toFixed(2)} kg` : ""),
-      company: p.company || "", author: p.author || i.author || "", checked: p.checked || "", approved: p.approved || "", date: p.date || "",
+      title: p.title || mf("title") || i.title || this.doc.name, number: p.number || mf("number") || i.number || this.doc.name, revision: p.revision || mf("revision") || i.revision || "",
+      material: p.material || mf("material"), mass: p.mass || mf("mass"),
+      company: p.company || mf("company"), author: p.author || mf("author") || i.author || "", checked: p.checked || mf("checked"), approved: p.approved || mf("approved"), date: p.date || mf("date"),
       tcontrol: p.tcontrol || "", ncontrol: p.ncontrol || "", litera: p.litera || "",
       scale: scaleText(sheet.scale), sheet: `${this.doc.sheets.indexOf(sheet) + 1}/${this.doc.sheets.length}`,
       size: sheet.size === "custom" ? `${sheetSize(sheet).map(v => Math.round(v)).join("×")}` : sheet.size.replace("ANSI ", ""), units: "mm",
+      model: m,
     };
   }
 
@@ -3068,7 +3097,7 @@ export class DrawingWorkspace {
     if (a.t !== "note") return del;
     return `<fieldset class="pm-group"><legend>${esc(t("Note"))}</legend>
       <label class="drw-f">${esc(t("Text"))}<textarea data-d="ntxt" rows="4" translate="no">${esc(a.text)}</textarea></label>
-      <label class="drw-f">${esc(t("Link to property"))}<select data-d="nprop"><option value="">—</option>${NOTE_PROP_KEYS.map(([k, l]) => `<option value="${k}">${esc(t(l))}</option>`).join("")}</select></label>
+      <label class="drw-f">${esc(t("Link to property"))}<select data-d="nprop"><option value="">—</option><optgroup label="${esc(t("Drawing"))}">${NOTE_PROP_KEYS.map(([k, l]) => `<option value="${k}">${esc(t(l))}</option>`).join("")}</optgroup>${((names) => names.length ? `<optgroup label="${esc(t("Model"))}">${names.map(n => `<option value="@${esc(n)}" translate="no">${esc(n)}</option>`).join("")}</optgroup>` : "")(this.modelPropNames())}</select></label>
       <label class="drw-f">${esc(t("Border"))}<select data-d="nborder">${([["", "None"], ["box", "Rectangle"], ["round", "Rounded"], ["circle", "Circle"]] as const).map(([v, l]) => `<option value="${v}"${(a.border ?? "") === v ? " selected" : ""}>${esc(t(l))}</option>`).join("")}</select></label>
       <label class="drw-f">${esc(t("Justify"))}<select data-d="nal">${([["", "Left"], ["c", "Centre"], ["r", "Right"]] as const).map(([v, l]) => `<option value="${v}"${(a.al ?? "") === v ? " selected" : ""}>${esc(t(l))}</option>`).join("")}</select></label>
       ${a.leader ? `<label class="drw-f">${esc(t("Leader end"))}<select data-d="nend">${([["", "Arrow"], ["dot", "Dot"], ["none", "None"]] as const).map(([v, l]) => `<option value="${v}"${(a.end ?? "") === v ? " selected" : ""}>${esc(t(l))}</option>`).join("")}</select></label>
@@ -3107,7 +3136,7 @@ export class DrawingWorkspace {
         else if (a.tol && k === "fit") a.tol.fit = val.trim();
         else if (a.tol && k === "fshow") { if (val === "code") delete a.tol.show; else a.tol.show = val as Tol["show"]; }
       }
-      else if (a.t === "note" && k === "nprop") { if (val) a.text += `$PRP:"${val}"`; }
+      else if (a.t === "note" && k === "nprop") { if (val) a.text += val.startsWith("@") ? `$PRPSHEET:"${val.slice(1)}"` : `$PRP:"${val}"`; }
       else if (a.t === "sk") {
         const v = num(val);
         if (k === "skpen") { if (val === "thin") delete a.pen; else a.pen = val as SkPen; }
@@ -4151,6 +4180,7 @@ export class DrawingWorkspace {
         ${this.doc.style?.dual ? `<label class="drw-f">${esc(t("Inch decimals"))}<select data-st="dualPrec">${[1, 2, 3, 4].map(n => `<option value="${n}"${(this.doc.style?.dualPrec ?? 3) === n ? " selected" : ""}>${n}</option>`).join("")}</select></label>` : ""}
       </fieldset>
       <fieldset class="pm-group"><legend>${esc(t("Title block"))}</legend>
+        ${this.propViewField(sh)}
         ${editableOf(sh).map(k => `<label class="drw-f">${esc(t(FIELD_LABEL[k]))}<input data-f="${k}" value="${esc(this.doc.props[k] ?? "")}" placeholder="${esc(String(f[k] ?? ""))}"${k === "litera" ? ' maxlength="3"' : ""} translate="no"></label>`).join("")}
       </fieldset>
       <div class="row"><button class="btn small" data-a="addsheet">${esc(t("Add sheet"))}</button>${this.doc.sheets.length > 1 ? `<button class="btn small danger" data-a="delsheet">${esc(t("Delete sheet"))}</button>` : ""}</div>
@@ -4442,6 +4472,7 @@ export class DrawingWorkspace {
     if (el.dataset.d) { this.onAnnotInput(el); return; }
     const vk = el.dataset.v, sk = el.dataset.s;
     if (vk === "name") this.setView("Rename view", v => { v.name = val.trim() || v.name; });
+    else if (sk === "propview") this.setSheet("Properties from view", s => { if (val) s.propView = val; else delete s.propView; });
     else if (sk === "name") { if (val.trim() && val.trim() !== sheetName(this.sheet)) this.setSheet("Rename sheet", s => { s.name = val.trim(); }); }
     else if (vk === "cfg") this.setView("View configuration", v => { if (val) v.config = val; else delete v.config; if (val === FLAT_CONFIG) { v.orient = "top"; delete v.dir; } });
     else if (vk === "only") this.setView("View components", v => { if (val) v.only = [val]; else delete v.only; });
@@ -4695,6 +4726,8 @@ export class DrawingWorkspace {
       frame: () => ({ frame: frameOf(this.sheet), tb: [...titleBlockAt(this.sheet), ...tbSize(this.sheet)] }),
       mode: () => this.mode.kind,
       fields: () => (this.store ? this.fields() : null),
+      /** One undo step on the drawing document (tests). */
+      change: (label: string, fn: (d: DrawingDoc) => void) => this.store?.change(label, fn),
       helper: () => this.kernel.helperState(),
       /** Exact projections made so far: key and worker ms (tests and timing). */
       projMs: () => [...this.kernel.cache].map(([k, p]) => [k, Math.round(p.ms)] as [string, number]),

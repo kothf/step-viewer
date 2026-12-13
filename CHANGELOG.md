@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.955.0] - 2026-12-13
+
+### Added
+
+- Title block fields come from the model: title, part number, description, revision, author and material are read from the part's or assembly's properties until a value is typed in the sheet panel; clearing the field brings the model's value back.
+- Custom properties and configuration-specific properties in Part properties; a configuration's own value wins over the part's. Assemblies get Properties… on their root row.
+- Properties from view (sheet panel) picks which view's part and configuration the sheet reads; the first model view is the default.
+- A cell of your own title block can show any model property (Field: Model property), and a note can link one with $PRPSHEET:"Name"; the note's property list has a Model group with the model's names.
+- docs/model-properties.md lists the property and variable names a drawing can read.
+
 ## [1.954.0] - 2026-12-13
 
 ### Added
@@ -6769,7 +6779,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.954.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.955.0...HEAD
+[1.955.0]: https://github.com/kothf/step-viewer/compare/v1.954.0...v1.955.0
 [1.954.0]: https://github.com/kothf/step-viewer/compare/v1.953.0...v1.954.0
 [1.953.0]: https://github.com/kothf/step-viewer/compare/v1.952.0...v1.953.0
 [1.952.0]: https://github.com/kothf/step-viewer/compare/v1.951.0...v1.952.0

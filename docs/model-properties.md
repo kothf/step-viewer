@@ -1,6 +1,6 @@
 # Model properties in drawing title blocks
 
-A drawing's title block fields take their values from the part or assembly the drawing shows, unless a value is typed in the drawing itself. The values are named properties (title, part number, material, mass, your own names such as Finish), not modelling variables. Global variables can still be shown through a link. Built in MöbiusCAD 1.954.0; before it, only title, part number, revision, author, material and mass came across.
+A drawing's title block fields take their values from the part or assembly the drawing shows, unless a value is typed in the drawing itself. The values are named properties (title, part number, material, mass, your own names such as Finish), not modelling variables. Global variables can still be shown through a link. Built in MöbiusCAD 1.955.0; before it, only title, part number, revision, author, material and mass came across.
 
 ## How big CAD apps do it
 
@@ -137,6 +137,14 @@ Clear a typed drawing value and the field shows the model's again. The field's g
 | Assembly Title Gearbox, Number GB-1 | Title Gearbox, Number GB-1 |
 | Custom Weight = `$PRP:"Mass"`; mass 0.42 kg | Mass 0.42 kg |
 | Drawing title typed Bracket; part title Plate | Title Bracket |
+
+## Where to find it in the app
+
+- **Part:** Properties panel (part row in the tree ▸ Properties) has a Custom properties table and, with configurations, a table for the active one. The × at the end of a row removes it.
+- **Assembly:** right-click the assembly's top row ▸ Properties… opens the standard fields and a Custom properties table. One undo step.
+- **Drawing sheet:** with two or more model views, the sheet panel shows Properties from view. It picks the view whose part and configuration fill the fields.
+- **Notes:** the property list in the note panel has a Model group; picking a name inserts `$PRPSHEET:"name"`.
+- **Your own title block:** in the title block editor, a cell's Field can be Model property (`@prop`) with any property name.
 
 ## Not in this release
 
