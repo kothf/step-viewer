@@ -247,6 +247,8 @@ export class AsmController {
     host.viewer.scene.add(this.explodeLines);
     host.viewer.onRender(() => this.placeMateValue());
     this.bindTabHide();
+    // Name filter of the assembly tree: the tree is the assembly's only one, so it filters like the part's Features tree.
+    document.getElementById("asm-search")?.addEventListener("input", () => this.renderTree());
     // Box selection of components (FR-SEL-008).
     // A part file saved in another program or tab comes in when the window gets the focus back.
     window.addEventListener("focus", () => { if (this.doc && this.folder) void this.refreshRefs(); });
@@ -5013,9 +5015,34 @@ export class AsmController {
     this.syncMateValue();
   }
 
+  /** Shows only the rows whose name holds the filter text, with the folder or component they sit under, like the part's Features filter. */
+  private filterTree(box: HTMLElement, text: string) {
+    const q = text.trim().toLowerCase();
+    if (!q) return;
+    const hit = (r: Element) => (r.querySelector(".ft-name")?.textContent ?? r.textContent ?? "").toLowerCase().includes(q);
+    let any = false;
+    const walk = (parent: Element): boolean => {
+      let shown = false;
+      for (const el of Array.from(parent.children) as HTMLElement[]) {
+        if (el.classList.contains("ft-row")) {
+          const next = el.nextElementSibling as HTMLElement | null, group = next?.classList.contains("ft-group") ? next : null;
+          const own = hit(el), kids = group ? (own ? true : walk(group)) : false;
+          if (group && own) group.querySelectorAll<HTMLElement>(".ft-row, .ft-group").forEach(x => { x.hidden = false; });
+          el.hidden = !own && !kids;
+          if (group) group.hidden = el.hidden;
+          if (!el.hidden) { shown = true; if (own) any = true; }
+        } else if (!el.classList.contains("ft-group")) el.hidden = true;
+      }
+      return shown;
+    };
+    walk(box);
+    if (!any) box.insertAdjacentHTML("beforeend", `<p class="pm-help muted pad" role="status">${esc(t("No component or mate matches “{q}”.", { q: text.trim() }))}</p>`);
+  }
+
   private renderTree0() {
-    const box = $("#asm-tree");
-    if (!this.doc) { box.innerHTML = ""; return; }
+    const box = $("#asm-tree"), search = $<HTMLInputElement>("#asm-search");
+    search.hidden = !this.doc?.components.length;
+    if (!this.doc) { box.innerHTML = ""; search.value = ""; return; }
     const st = new Map(this.statuses.map(s => [s.id, s]));
     const doc = this.doc;
     const isSel = (id: string) => this.selected === id || this.picked.includes(id);
@@ -5105,6 +5132,7 @@ export class AsmController {
     }
     if (!this.doc.components.length) html += `<p class="pm-help muted pad">${esc(t("Insert a part or a STEP model to start."))}</p>`;
     box.innerHTML = html;
+    this.filterTree(box, search.value);
     box.querySelectorAll<HTMLElement>(".ft-row").forEach(r => {
       const id = r.dataset.id!;
       r.addEventListener("click", e => {

@@ -21852,7 +21852,7 @@ return JSON.stringify({ out, ev, tm });`);
     await ctx.close();
   }
   if (inShard(6)) {
-    // 1.957 (AI6): Board in enclosure with no provider: the fixture assembly (open box, board on one post, C1 0.5 mm
+    // 1.958 (AI6): Board in enclosure with no provider: the fixture assembly (open box, board on one post, C1 0.5 mm
     // from the wall, J1 through the wall) is checked from the Assistant panel; J1 is the one clash, C1 the one
     // close part, one hole sits on its post and three need 3 mm standoffs for M3, Locate marks points (AT-AI6-1/2).
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -21885,7 +21885,7 @@ return JSON.stringify({ out, ev, tm });`);
     check(roles === "Board,Box" && got.finds.length === 2 && got.finds.some(f => /^!.*J1/.test(f)) && got.finds.some(f => /C1/.test(f) && /0\.5/.test(f)) &&
       got.holes.length === 4 && (holeText.match(/Standoff touches the board/g) ?? []).length === 1 && (holeText.match(/Needs a standoff, 3(\.0+)? mm/g) ?? []).length === 3 &&
       /1\.6/.test(got.thick) && marks > 0,
-      `1.957: Board in enclosure finds J1 through the wall and C1 close to it, one seated hole and three needing 3 mm standoffs, Locate marks it (${JSON.stringify({ roles, got, marks })})`);
+      `1.958: Board in enclosure finds J1 through the wall and C1 close to it, one seated hole and three needing 3 mm standoffs, Locate marks it (${JSON.stringify({ roles, got, marks })})`);
     await ctx.close();
   }
   if (inShard(4)) {
@@ -22739,6 +22739,25 @@ return JSON.stringify({ out, ev, tm });`);
     await pp.click('#prefs-dlg [data-a="cancel"]').catch(() => pp.keyboard.press("Escape"));
     check(/Nothing stored|entries/.test(before) && limitOff && /Reload now/.test(toast) && stored.on === "0" && stored.threads === "1" && /The disk cache is off/.test(offText),
       `settings 1.914: Performance page measures the cache, turns it off and offers a reload for a thread change (${JSON.stringify({ before, limitOff, toast, stored, offText })})`);
+    await ctx.close();
+  }
+  // One tree per document (1.957.0): no Model tree tab and no Explode page beside an assembly's own tree and Explode; the assembly tree filters by name.
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const pp = await ctx.newPage();
+    pp.on("pageerror", e => errors.push(e.message));
+    await pp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await pp.goto(`${origin}/index.html?debug&nokernel`);
+    await pp.waitForFunction(() => window.__sv);
+    await pp.click("#new-more"); await pp.click("#new-asm");
+    await pp.waitForFunction(() => document.querySelector("#app").classList.contains("asm"));
+    const vis = id => pp.evaluate(i => { const e = document.getElementById(i); return !!e && !e.hidden && !!e.offsetParent; }, id);
+    const asmTabs = { tree: await vis("t-tree"), asm: await vis("t-asm"), explode: await vis("rt-explode") };
+    await pp.focus("#t-asm");
+    const walked = [];
+    for (let i = 0; i < 5; i++) { await pp.keyboard.press("ArrowRight"); walked.push(await pp.evaluate(() => document.activeElement?.hidden)); }
+    check(!asmTabs.tree && asmTabs.asm && !asmTabs.explode && walked.every(h => !h),
+      `one tree 1.957: an assembly shows only its Assembly tree, no Explode page, arrows skip hidden tabs (${JSON.stringify({ asmTabs, walked })})`);
     await ctx.close();
   }
   // 1.915: Settings ▸ Drawings: sheet size, projection, text height and author set there are what a new drawing starts with.

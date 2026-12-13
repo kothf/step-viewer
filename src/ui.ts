@@ -269,13 +269,15 @@ export function bindTabs(list: HTMLElement, onSelect: (tab: string) => void) {
     if (focus) b.focus();
     onSelect(b.dataset.tab!);
   };
-  tabs.forEach((b, i) => {
+  tabs.forEach(b => {
     b.addEventListener("click", () => select(b));
     b.addEventListener("keydown", e => {
-      const j = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : null;
-      if (j === null) return;
+      // Arrows walk the tabs on offer: a hidden tab (Features with no part open) is skipped.
+      const shown = tabs.filter(t => !t.hidden), k = shown.indexOf(b);
+      const j = e.key === "ArrowRight" ? k + 1 : e.key === "ArrowLeft" ? k - 1 : e.key === "Home" ? 0 : e.key === "End" ? shown.length - 1 : null;
+      if (j === null || !shown.length) return;
       e.preventDefault();
-      select(tabs[(j + tabs.length) % tabs.length], true);
+      select(shown[(j + shown.length) % shown.length], true);
     });
   });
   return (tab: string) => { const b = tabs.find(t => t.dataset.tab === tab); if (b) select(b); };
