@@ -1,10 +1,12 @@
 // Picked faces and edges as the assistant sends them (docs/FRS-ai.md FR-AI-011). Pure.
 import type { PartData, EdgeInfo } from "../topology";
 import type { V3 } from "../model/types";
+import { type Mark, marksText } from "./visual/marks";
 
 export interface PickFace { name: string; kind: string; feature: string | null; centre: V3; normal?: V3; axis?: V3; radius?: number; area: number }
 export interface PickEdge { faces: [string, string]; kind: string; length: number; mid: V3; radius?: number; dir?: V3 }
-export interface Pick { faces: PickFace[]; edges: PickEdge[] }
+/** `marks` = drawn on the model with the pen (AIV2). */
+export interface Pick { faces: PickFace[]; edges: PickEdge[]; marks?: Mark[] }
 
 export const NO_PICK: Pick = { faces: [], edges: [] };
 
@@ -41,12 +43,16 @@ export function pickFacts(data: PartData | null | undefined, names: string[], fa
 export const pickCount = (p: Pick) => p.faces.length + p.edges.length;
 
 /** What `mc.selection()` gets in the sandbox: names only. */
-export function pickSelection(p: Pick): { faces: string[]; edges: [string, string][] } {
-  return { faces: p.faces.map(f => f.name), edges: p.edges.map(e => e.faces) };
+export function pickSelection(p: Pick): { faces: string[]; edges: [string, string][]; marks?: Mark[] } {
+  return { faces: p.faces.map(f => f.name), edges: p.edges.map(e => e.faces), ...(p.marks?.length ? { marks: p.marks } : {}) };
 }
 
 /** The part of the system message about the picks; "" when nothing is picked. */
 export function pickText(p: Pick): string {
+  return pickedText(p) + marksText(p.marks ?? []);
+}
+
+function pickedText(p: Pick): string {
   if (!pickCount(p)) return "";
   return `\n\nPicked in the view (when the user says "this", "these", "here", they mean these):\n${JSON.stringify(p)}\n` +
     "In the script, mc.selection() returns them: { faces: [{ face: name }], edges: [{ faces: [a, b] }] }. Pass them straight to p.fillet, p.chamfer or p.sketch.";

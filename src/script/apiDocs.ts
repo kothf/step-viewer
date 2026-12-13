@@ -6,7 +6,7 @@
 /** Objects a script holds (handles) and plain values it gets back or passes in. */
 export type Owner =
   | "global" | "Mc" | "Part" | "Feature" | "Sketch" | "Asm" | "Component" | "Drawing"
-  | "BuildInfo" | "BuildFace" | "BuildEdge" | "BuildError" | "FeatureInfo" | "VarInfo" | "Selection"
+  | "BuildInfo" | "BuildFace" | "BuildEdge" | "BuildError" | "FeatureInfo" | "VarInfo" | "Selection" | "Mark"
   | "ExtrudeOptions" | "RevolveOptions" | "PlaneOptions" | "DrawingOptions" | "InsertOptions" | "MoveOptions"
   | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made" | "PartProps" | "CustomProps" | "Inertia" | "TableResult" | "Driver" | "FaceFilter" | "Measured"
   | "SketchEntity" | "SketchRelation" | "SketchDimension" | "SketchStatus" | "TextOptions"
@@ -73,7 +73,7 @@ export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
 ];
 
 /** Value owners (shapes of plain objects), listed after the handles. */
-export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildError", "FeatureInfo", "VarInfo", "Selection", "ExtrudeOptions", "RevolveOptions", "PlaneOptions",
+export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildError", "FeatureInfo", "VarInfo", "Selection", "Mark", "ExtrudeOptions", "RevolveOptions", "PlaneOptions",
   "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made", "PartProps", "CustomProps", "Inertia", "TableResult", "Driver", "FaceFilter", "Measured",
   "SketchEntity", "SketchRelation", "SketchDimension", "SketchStatus", "TextOptions",
   "HoleOptions", "LinearPatternOptions", "CircularPatternOptions", "HelixOptions", "SweepOptions", "LoftOptions", "ThreadOptions",
@@ -105,6 +105,7 @@ export const API: ApiMember[] = [
   p("Mc", "params", "Readonly<Record<string, number | string | boolean>>", "Values the user typed for a plugin command, by parameter id (lengths in mm, angles in degrees). Empty for a macro.", `const w = Number(mc.params.width ?? 50);\nlog(w);`, ro),
   p("Mc", "event", "MacroEvent | null", "Why the macro is running when it runs on its own (set in the Macros window: a part opens, before it is saved, a variable changes); null when it was started by hand.", `if (mc.event?.kind === "vars") log("Changed:", mc.event.vars?.join(", "));`, ro),
   m("Mc", "selection", "(): Selection", "What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`.", `const sel = mc.selection();\nlog(sel.faces.length, "faces,", sel.edges.length, "edges");`),
+  m("Mc", "marks", "(): Mark[]", "Marks the user drew on the model with the Assistant's pen, numbered from 1 ([] when none). On a flat face `at`, `r`, `w`, `h` and `uv` are in the sketch frame `p.sketch({ face })` uses.", `for (const m of mc.marks()) log(m.n, m.kind, m.face);`),
   p("Mc", "ask", "Ask", "Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file.", `const w = await mc.ask.value("Plate width?", 100);\nlog(w);`, ro),
   p("Mc", "vault", "Vault | null", "The vault open in the app: search it, read files' history and references, check the document on screen out and in. Null when no vault is open.", `if (mc.vault) log("Vault", mc.vault.name, "as", mc.vault.user);`, ro),
   m("Mc", "drawing", "(options?: DrawingOptions): Drawing", "Asks for a drawing of the part (or assembly) as it is when the macro ends: standard views on one sheet, title block filled. One per run.", `mc.drawing({ size: "A4", title: "Plate", number: "PL-1" });`),
@@ -484,6 +485,17 @@ st.remove(f);`),
   p("VarInfo", "value", "number", "Value, mm or degrees.", undefined, ro),
   p("Selection", "faces", "FaceRef[]", "Picked faces.", undefined, ro),
   p("Selection", "edges", "EdgeRef[]", "Picked edges.", undefined, ro),
+  p("Mark", "n", "number", "Its number, from 1.", undefined, ro),
+  p("Mark", "kind", "\"circle\" | \"line\" | \"rect\" | \"stroke\"", "What was drawn.", undefined, ro),
+  p("Mark", "face", "string", "The face it lies on, by name.", undefined, ro),
+  p("Mark", "feature", "string | null", "The feature that made that face.", undefined, ro),
+  p("Mark", "flat", "boolean", "The face is flat, so the sketch-frame values are there.", undefined, ro),
+  p("Mark", "at", "[number, number]", "Circle centre or rectangle middle in the face's sketch frame, mm.", undefined, { readonly: true, optional: true }),
+  p("Mark", "r", "number", "Circle radius, mm.", undefined, { readonly: true, optional: true }),
+  p("Mark", "w", "number", "Rectangle width along the sketch X, mm.", undefined, { readonly: true, optional: true }),
+  p("Mark", "h", "number", "Rectangle height along the sketch Y, mm.", undefined, { readonly: true, optional: true }),
+  p("Mark", "uv", "[number, number][]", "Line or free-line points in the face's sketch frame, mm.", undefined, { readonly: true, optional: true }),
+  p("Mark", "points", "V3[]", "The mark's points in part coordinates, mm.", undefined, ro),
   p("ExportOptions", "name", "string", "File name (the part's or assembly's name by default); the extension is added.", undefined, opt),
   p("ExportOptions", "quality", "\"coarse\" | \"fine\" | \"xfine\"", "Mesh quality of STL and 3MF (fine).", undefined, opt),
   p("Exported", "name", "string", "The file name.", undefined, ro),

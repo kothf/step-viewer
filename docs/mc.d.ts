@@ -39,6 +39,8 @@ interface Mc {
   readonly event: MacroEvent | null;
   /** What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`. */
   selection(): Selection;
+  /** Marks the user drew on the model with the Assistant's pen, numbered from 1 ([] when none). On a flat face `at`, `r`, `w`, `h` and `uv` are in the sketch frame `p.sketch({ face })` uses. */
+  marks(): Mark[];
   /** Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file. */
   readonly ask: Ask;
   /** The vault open in the app: search it, read files' history and references, check the document on screen out and in. Null when no vault is open. */
@@ -544,6 +546,31 @@ interface Selection {
   readonly faces: FaceRef[];
   /** Picked edges. */
   readonly edges: EdgeRef[];
+}
+
+interface Mark {
+  /** Its number, from 1. */
+  readonly n: number;
+  /** What was drawn. */
+  readonly kind: "circle" | "line" | "rect" | "stroke";
+  /** The face it lies on, by name. */
+  readonly face: string;
+  /** The feature that made that face. */
+  readonly feature: string | null;
+  /** The face is flat, so the sketch-frame values are there. */
+  readonly flat: boolean;
+  /** Circle centre or rectangle middle in the face's sketch frame, mm. */
+  readonly at?: [number, number];
+  /** Circle radius, mm. */
+  readonly r?: number;
+  /** Rectangle width along the sketch X, mm. */
+  readonly w?: number;
+  /** Rectangle height along the sketch Y, mm. */
+  readonly h?: number;
+  /** Line or free-line points in the face's sketch frame, mm. */
+  readonly uv?: [number, number][];
+  /** The mark's points in part coordinates, mm. */
+  readonly points: V3[];
 }
 
 interface ExtrudeOptions {

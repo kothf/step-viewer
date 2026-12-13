@@ -219,6 +219,18 @@ const sel = mc.selection();
 log(sel.faces.length, "faces,", sel.edges.length, "edges");
 ```
 
+### mc.marks
+
+```ts
+marks(): Mark[]
+```
+
+Marks the user drew on the model with the Assistant's pen, numbered from 1 ([] when none). On a flat face `at`, `r`, `w`, `h` and `uv` are in the sketch frame `p.sketch({ face })` uses.
+
+```js
+for (const m of mc.marks()) log(m.n, m.kind, m.face);
+```
+
 ### mc.ask
 
 ```ts
@@ -2815,6 +2827,22 @@ Plain objects the API gives back or takes as options.
 |---|---|---|
 | `faces` | `FaceRef[]` | Picked faces. |
 | `edges` | `EdgeRef[]` | Picked edges. |
+
+### Mark
+
+| Name | Type | |
+|---|---|---|
+| `n` | `number` | Its number, from 1. |
+| `kind` | `"circle" \| "line" \| "rect" \| "stroke"` | What was drawn. |
+| `face` | `string` | The face it lies on, by name. |
+| `feature` | `string \| null` | The feature that made that face. |
+| `flat` | `boolean` | The face is flat, so the sketch-frame values are there. |
+| `at?` | `[number, number]` | Circle centre or rectangle middle in the face's sketch frame, mm. |
+| `r?` | `number` | Circle radius, mm. |
+| `w?` | `number` | Rectangle width along the sketch X, mm. |
+| `h?` | `number` | Rectangle height along the sketch Y, mm. |
+| `uv?` | `[number, number][]` | Line or free-line points in the face's sketch frame, mm. |
+| `points` | `V3[]` | The mark's points in part coordinates, mm. |
 
 ### ExtrudeOptions
 

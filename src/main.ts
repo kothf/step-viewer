@@ -4515,6 +4515,7 @@ function encMarks(ids: string[], pts: [number, number, number][] | null) {
   viewer.invalidate();
 }
 const aiHost: import("./ai/panel").AiHost = {
+  owner: name => (modeller.active ? modeller.store?.feature(name.split(":")[0])?.name ?? null : null),
   doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
   blocked: () => (drawing.open ? "Close the drawing first: the assistant changes parts" : asm.active ? "The assistant works on parts: open a part or start a new one" : modeller.active ? modeller.macroBlocked() ?? "" : ""),
   version: __APP_VERSION__,
@@ -4688,9 +4689,9 @@ window.addEventListener("keydown", e => {
     return;
   }
   // While a result waits for review, Enter keeps it and Esc discards it from the view too (FR-AI-UX-003).
-  if (!aiPanel?.reviewing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
+  if (!aiPanel?.reviewing || aiPanel.drawing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
   const el = e.target as HTMLElement;
-  if (el.closest("#rp-ai, .ai-hdl") || el.matches("input, textarea, select, [contenteditable=true], button, a")) return;
+  if (el.closest("#rp-ai, .ai-hdl, #ai-drawbar, .ai-mark") || el.matches("input, textarea, select, [contenteditable=true], button, a")) return;
   if (aiPanel.reviewKey(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
 }, true);
 
@@ -4927,5 +4928,5 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, aiHandles: () => aiPanel?.handleState() ?? null, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, intent: aiPanel?.intentState() ?? null, study: aiPanel?.studyState() ?? null, asmCheck: aiPanel?.asmCheckState() ?? null, encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, aiHandles: () => aiPanel?.handleState() ?? null, aiDraw: () => aiPanel?.drawState() ?? null, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, intent: aiPanel?.intentState() ?? null, study: aiPanel?.studyState() ?? null, asmCheck: aiPanel?.asmCheckState() ?? null, encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
   tunnelBench: async (o?: unknown) => (await import("./flow/bench")).tunnelBench(o as never), tubeBench: async (o?: unknown) => (await import("./flow/bench")).tubeBench(o as never), simBench: async (o?: unknown) => (await import("./sim/bench")).simBench(o as never) } });

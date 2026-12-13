@@ -229,7 +229,7 @@ interface ThreadOpts { size?: string; diameter?: NumIn; pitch?: NumIn; length?: 
 export interface FeatureHandle { id: string; name: string; type: string }
 
 /** Faces and edges picked in the view when a run started (FR-SC-064), by name. */
-export interface Selection { faces: string[]; edges: [string, string][] }
+export interface Selection { faces: string[]; edges: [string, string][]; marks?: import("../ai/visual/marks").Mark[] }
 
 export interface McOptions {
   version: string;
@@ -1998,6 +1998,10 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     selection() {
       const s = o.selection ?? { faces: [], edges: [] };
       return { faces: s.faces.map(face => ({ face })), edges: s.edges.map(e => ({ faces: [e[0], e[1]] as [string, string] })) };
+    },
+    /** Marks the user drew on the model with the Assistant's pen (FR-AIV-014), numbered from 1; [] when none. */
+    marks() {
+      return (o.selection?.marks ?? []).map(m => JSON.parse(JSON.stringify(m)) as import("../ai/visual/marks").Mark);
     },
   };
 
