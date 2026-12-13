@@ -23118,6 +23118,18 @@ return res.maxDisplacement;`);
     const stale = !!(await ap.$("[data-v=dfmstale]"));
     check(fdmNone && cnc.some(x => /^Sharp inside corner/.test(x)) && picked > 0 && stale && sent.length === sent3,
       `1.952: Check manufacturability runs with no request: FDM finds nothing, CNC the sharp inside corner, Locate picks it, a change marks it out of date (${JSON.stringify({ fdmNone, cnc, picked, stale })})`);
+    // 1.963 (AI7): Explain my model needs no model call: a feature turned to depth 0 is the one first cause and the
+    // features after it are listed under it; What's wrong ▸ Explain with Assistant opens the section.
+    const sent7 = sent.length;
+    await ap.evaluate(() => window.__sv.model.store.change("Depth 0", d => { const f = d.features.find(x => x.type === "extrude"); f.depth = { v: 0 }; }));
+    await ap.waitForFunction(() => (window.__sv.ai().explain?.explanation?.roots?.length ?? 0) > 0, null, { timeout: 60000 }).catch(() => {});
+    await ap.evaluate(() => document.querySelector(".ai-explain")?.removeAttribute("open"));
+    await ap.click("#mc-errors .mc-wrong-h").catch(() => {});
+    await ap.click("#mc-errors [data-a=wexplain]", { timeout: 10000 }).catch(() => {});
+    await ap.waitForTimeout(300);
+    const xp = await ap.evaluate(() => { const x = window.__sv.ai().explain; return { open: x?.open, roots: x?.explanation?.roots?.map(r => ({ type: r.type, code: r.code, knock: r.knock.length })) ?? [], shown: !!document.querySelector(".ai-explain[open] [data-x-r]") }; });
+    check(xp.open && xp.shown && xp.roots.length >= 1 && xp.roots[0].type === "extrude" && sent.length === sent7,
+      `1.963: Explain my model finds the extrude as the one first cause and opens from What's wrong, with no model call (${JSON.stringify(xp)})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.

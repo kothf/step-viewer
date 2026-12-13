@@ -133,6 +133,8 @@ export interface ModelHost {
   runMacro?(id: string): void;
   /** Opens the assistant's quick prompt at a screen point with these picks (docs/FRS-ai.md FR-AI-011). */
   assist?(x: number, y: number, prefill: string, pick: Pick): void;
+  /** Opens the Assistant's Explain my model section (AI7). */
+  explain?(): void;
   viewer: Viewer;
   /** Opens an assembly file just written into a folder (Save bodies). */
   openAsmIn?(name: string, bytes: Uint8Array, folder: FileSystemDirectoryHandle, docId: string): Promise<void>;
@@ -912,6 +914,22 @@ export class ModelController {
     if (!this.store || this.mode.kind !== "none" || !this.last || !data || !data.faces.length) return null;
     const st = this.last.sheet;
     return { data, names: this.last.faceNames, sheet: st ? { T: st.T, bends: st.bends.map(b => ({ id: b.id, r: b.r })) } : null, token: this.last };
+  }
+
+  /** What Explain my model reads (docs/FRS-ai.md AI7): the document, the last rebuild's statuses and their shown
+   *  texts; `token` changes with every rebuild. Null while no part is shown or a command is open. */
+  explainFacts(): { doc: PartDoc; statuses: FeatureStatus[]; texts: Record<string, string>; token: object } | null {
+    if (!this.store || this.mode.kind !== "none" || !this.last) return null;
+    const texts: Record<string, string> = {};
+    for (const s of this.last.statuses) if (!s.ok || s.code === "warning") texts[s.id] = statusText(s);
+    return { doc: this.store.doc, statuses: this.last.statuses, texts, token: this.last };
+  }
+
+  /** Selects a feature in the tree and scrolls to it (as a click in the What's wrong list). */
+  selectFeature(id: string) {
+    if (!this.store?.feature(id)) return;
+    this.selected = id; this.renderTree(); this.drawDecor();
+    $("#mc-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
   }
 
   /** Lights up faces as the selection and turns the view to them (Locate on a manufacturability finding). */
@@ -8309,11 +8327,13 @@ export class ModelController {
     const head = [nBad ? t("{n} feature with errors|{n} features with errors", { n: nBad }) : "", nWarn ? t("{n} warning|{n} warnings", { n: nWarn }) : ""].filter(Boolean).join(", ");
     el.className = `pm-err pad mc-wrong${nBad ? "" : " warn"}`;
     el.innerHTML = `<button type="button" class="mc-wrong-h" aria-expanded="${this.wrongOpen}">${esc(head)} · ${esc(t("What's wrong"))} ${this.wrongOpen ? "▴" : "▾"}</button>`
-      + (this.wrongOpen ? `<ul class="mc-wrong-l">${items.map(({ s, f }) => `<li><button type="button" data-wid="${esc(f!.id)}" class="${s.ok ? "warn" : "bad"}" title="${esc(t("Click to select, double-click to edit"))}"><b>${esc(featureLabel(f!.name))}</b>: ${esc(statusText(s))}</button></li>`).join("")}</ul>` : "");
+      + (this.wrongOpen ? `<ul class="mc-wrong-l">${items.map(({ s, f }) => `<li><button type="button" data-wid="${esc(f!.id)}" class="${s.ok ? "warn" : "bad"}" title="${esc(t("Click to select, double-click to edit"))}"><b>${esc(featureLabel(f!.name))}</b>: ${esc(statusText(s))}</button></li>`).join("")}</ul>`
+        + (this.host.explain ? `<button type="button" class="btn small mc-wrong-x" data-a="wexplain">${esc(t("Explain with Assistant"))}</button>` : "") : "");
     el.querySelector(".mc-wrong-h")!.addEventListener("click", () => { this.wrongOpen = !this.wrongOpen; this.renderWhatsWrong(this.last?.statuses ?? []); });
+    el.querySelector("[data-a=wexplain]")?.addEventListener("click", () => this.host.explain?.());
     el.querySelectorAll<HTMLElement>("[data-wid]").forEach(b => {
       const id = b.dataset.wid!;
-      b.addEventListener("click", () => { this.selected = id; this.renderTree(); this.drawDecor(); $("#mc-tree").querySelector<HTMLElement>(`.ft-row[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" }); });
+      b.addEventListener("click", () => this.selectFeature(id));
       b.addEventListener("dblclick", () => { if (this.mode.kind === "none") this.editFeature(id); });
     });
   }
