@@ -23237,6 +23237,23 @@ return res.maxDisplacement;`);
     const it9b = await ap.evaluate(() => ({ step: window.__sv.model.store.history(1).undo[0], names: window.__sv.model.store.doc.features.map(f => f.name), done: document.querySelector("[data-v=itdone]")?.textContent ?? "" }));
     check(it9.some(([n, to]) => /^Extrude/.test(n) && /^Boss /.test(to)) && it9b.step === "Clean up the model" && it9b.names.some(n => /^Boss /.test(n)) && /Cleaned up/.test(it9b.done) && sent.length === sent9,
       `1.965: Tidy up my model names the extrude from what it does and Clean up all is one undo step, with no model call (${JSON.stringify({ it9, it9b })})`);
+    // 1.971 (AI12): Cost estimate needs no model call: sheet metal is off with its reason (CNC too while there is no
+    // material), printing is priced; a batch size of 0 is refused under the field and 100 lowers the FDM cost per part.
+    const sent12 = sent.length;
+    await ap.evaluate(() => { const d = document.querySelector(".ai-cost"); if (d && !d.open) d.querySelector("summary").click(); });
+    await ap.waitForSelector(".ai-cost .ai-costtable", { timeout: 30000 }).catch(() => {});
+    const c12 = await ap.evaluate(() => { const e = window.__sv.ai().cost?.estimate; return Object.fromEntries((e?.rows ?? []).map(r => [r.id, r.off || r.perPart])); });
+    await ap.fill(".ai-cost [data-cost=qty]", "0");
+    await ap.press(".ai-cost [data-cost=qty]", "Tab");
+    await ap.waitForTimeout(200);
+    const bad12 = await ap.evaluate(() => ({ msg: document.querySelector(".ai-cost [data-v=costbad]")?.textContent ?? "", qty: window.__sv.ai().cost?.rates.qty }));
+    await ap.fill(".ai-cost [data-cost=qty]", "100");
+    await ap.press(".ai-cost [data-cost=qty]", "Tab");
+    await ap.waitForTimeout(200);
+    const c12b = await ap.evaluate(() => { const c = window.__sv.ai().cost; return { qty: c?.rates.qty, fdm: c?.estimate?.rows.find(r => r.id === "fdm")?.perPart, csv: window.__sv.ai().costCsv.split("\n")[0] }; });
+    check((/Pick a material/.test(String(c12.cnc)) || c12.cnc > 0) && /Not a sheet metal/.test(String(c12.sheet)) && c12.fdm > 0 && c12.sla > 0 &&
+      /whole number/.test(bad12.msg) && bad12.qty === 10 && c12b.qty === 100 && c12b.fdm < c12.fdm && /^Process,Item/.test(c12b.csv) && sent.length === sent12,
+      `1.971: Cost estimate prices printing, sheet metal off with its reason, batch 0 refused, 100 lowers FDM per part (${JSON.stringify({ c12, bad12, c12b })})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.

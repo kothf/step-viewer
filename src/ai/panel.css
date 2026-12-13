@@ -54,9 +54,9 @@
 .ai-slash li[aria-selected="true"] button, .ai-slash button:hover { background: var(--accent-soft); }
 .ai-slash kbd { font-family: var(--mono); margin-right: 4px; }
 /* Check manufacturability (AI3) */
-.ai-dfm, .ai-enc, .ai-asmchk, .ai-explain, .ai-study, .ai-intent { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
-.ai-dfm > summary, .ai-enc > summary, .ai-asmchk > summary, .ai-explain > summary, .ai-study > summary, .ai-intent > summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
-.ai-dfm > summary .ai-dfmn, .ai-enc > summary .ai-dfmn { font-weight: normal; margin-left: 6px; }
+.ai-dfm, .ai-enc, .ai-asmchk, .ai-explain, .ai-study, .ai-intent, .ai-cost { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
+.ai-dfm > summary, .ai-enc > summary, .ai-asmchk > summary, .ai-explain > summary, .ai-study > summary, .ai-intent > summary, .ai-cost > summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
+.ai-dfm > summary .ai-dfmn, .ai-enc > summary .ai-dfmn, .ai-cost > summary .ai-dfmn { font-weight: normal; margin-left: 6px; }
 .ai-dfmbody { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
 .ai-dfmhelp { margin: 0; font-size: var(--fs-caption); }
 .ai-dfmlim { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; }
@@ -232,3 +232,33 @@ canvas[data-ai-draw] { cursor: crosshair; }
 .ai-optt b { font-variant-numeric: tabular-nums; }
 .ai-opts { font-size: .75em; opacity: .8; overflow-wrap: anywhere; }
 .ai-opthint { font-size: .8em; opacity: .8; }
+/* Estimate cost (AI12) */
+.ai-costcur { width: 4em !important; }
+.ai-costrates, .ai-costqty { border-top: 1px solid var(--line); padding-top: 4px; }
+.ai-costrates > summary, .ai-costqty > summary { cursor: pointer; font-size: var(--fs-caption); font-weight: 600; min-height: 24px; display: flex; align-items: center; gap: 6px; list-style: none; }
+.ai-costrates > summary::-webkit-details-marker, .ai-costqty > summary::-webkit-details-marker { display: none; }
+.ai-costrates > summary::before, .ai-costqty > summary::before { content: ""; flex: none; width: 0; height: 0; margin: 0 3px; border-style: solid; border-width: 4px 0 4px 6px; border-color: transparent transparent transparent currentColor; transition: transform 0.12s; }
+.ai-costrates[open] > summary::before, .ai-costqty[open] > summary::before { transform: rotate(90deg); }
+.ai-costrates > .ai-dfmbody { padding: 4px 0 0; }
+.ai-costtable { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+.ai-costtable th { text-align: left; font-weight: 600; color: var(--muted); padding: 2px 3px; vertical-align: top; hyphens: auto; }
+.ai-costtable thead th:not(:first-child) { text-align: right; }
+.ai-costtable col.p { width: 31%; }
+.ai-costtable col.q { width: 22%; }
+.ai-costtable tbody th { color: inherit; font-weight: normal; }
+.ai-costtable td { padding: 2px 3px 2px 6px; border-top: 1px solid var(--line); text-align: right; vertical-align: top; }
+.ai-costtable tbody th { border-top: 1px solid var(--line); }
+.ai-costtable tr.sel > * { background: var(--accent-soft); }
+.ai-costtable tr.off td { text-align: left; white-space: normal; }
+.ai-costtable td.best { font-weight: 600; }
+.ai-costopen { border: 0; background: transparent; color: var(--accent); padding: 2px 0; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; min-height: 24px; text-align: left; }
+.ai-costopen[aria-expanded="true"] { font-weight: 600; }
+.ai-costbest { font-size: var(--fs-caption); border: 1px solid var(--ok, #2f9e44); color: inherit; border-radius: 8px; padding: 0 5px; white-space: nowrap; }
+.ai-costtable tr.ai-costwarnrow td { border-top: 0; text-align: left; padding-top: 0; }
+.ai-costwarn { list-style: none; margin: 0; padding: 0; color: var(--warn-text); font-size: var(--fs-caption); }
+.ai-costwhy { border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; }
+.ai-costwhy h4 { margin: 0 0 4px; font-size: var(--fs-caption); }
+.ai-costwhy ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-caption); }
+.ai-costwhy li { display: flex; justify-content: space-between; gap: 8px; }
+.ai-costwhy li span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ai-costact { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }

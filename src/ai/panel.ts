@@ -16,6 +16,7 @@ import { buildInfo } from "../script/buildInfo";
 import { declarations } from "../script/apiDocs";
 import { type Pick, NO_PICK, pickCount, pickSelection, pickText, tokenEstimate } from "./pick";
 import { DfmSection, type DfmFacts } from "./dfmPanel";
+import { CostSection } from "./costPanel";
 import { ExplainSection, type ExplainFacts } from "./explainPanel";
 import { IntentSection } from "./intentPanel";
 import { EXPLAIN_PROMPT } from "./explain";
@@ -142,6 +143,8 @@ export class AiPanel {
   private slashAt = 0;
   private dfm: DfmSection;
   private dfmSig = "";
+  private cost: CostSection;
+  private costSig = "";
   private xp: ExplainSection;
   private xpSig = "";
   private it: IntentSection;
@@ -199,6 +202,9 @@ export class AiPanel {
       else if (el.classList.contains("ai-enc")) this.enc.toggle(el.open);
       else if (el.classList.contains("ai-asmchk")) this.ac.toggle(el.open);
       else if (el.classList.contains("ai-study")) this.st.toggle(el.open);
+      else if (el.classList.contains("ai-cost")) this.cost.toggle(el.open);
+      else if (el.classList.contains("ai-costrates")) this.cost.toggleRates(el.open);
+      else if (el.classList.contains("ai-costqty")) this.cost.toggleQty(el.open);
     }, true);
     for (const ev of ["dragover", "drop"]) root.addEventListener(ev, e => { this.fromDrw.drop(e as DragEvent); });
     this.fromDrw = new DrawingSection({
@@ -263,6 +269,23 @@ export class AiPanel {
         return "";
       },
     });
+    this.cost = new CostSection({
+      facts: () => this.host.dfm(),
+      material: () => this.host.doc()?.material ?? null,
+      why: () => (this.host.dfm() ? "" : this.host.blocked() || "Open a part to estimate its cost"),
+      askWhy: () => notReady(loadConfig()) || this.host.blocked() || busyWhy(),
+      ask: text => {
+        this.draft = text;
+        this.render();
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+      },
+    });
+    // keepPlace keeps a field Tab moved to; the named control gets the focus only when none is left.
+    this.cost.onRedraw = focus => {
+      this.syncCost(true);
+      if (focus && !this.root.contains(document.activeElement)) this.root.querySelector<HTMLElement>(focus)?.focus();
+    };
     this.enc = new EnclosureSection({
       ...this.host.enclosure,
       standoffWhy: () => notReady(loadConfig()) || (this.running ? "The assistant is working on a request" : this.pending ? "Keep or discard the result under review first" : ""),
@@ -290,7 +313,7 @@ export class AiPanel {
     this.keepFolds();
     const act = document.activeElement as HTMLElement | null;
     // Focus inside the drawing section: keep its control (fields there have no data-ai).
-    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc, #rp-ai .ai-asmchk, #rp-ai .ai-explain, #rp-ai .ai-study, #rp-ai .ai-intent")) { keepPlace(this.root, () => this.render0(true)); return; }
+    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc, #rp-ai .ai-asmchk, #rp-ai .ai-explain, #rp-ai .ai-study, #rp-ai .ai-intent, #rp-ai .ai-cost")) { keepPlace(this.root, () => this.render0(true)); return; }
     this.render0();
   }
 
@@ -311,6 +334,7 @@ ${this.xp.html()}
 ${this.it.html()}
 ${this.st.html()}
 ${this.dfm.html()}
+${this.cost.html()}
 ${this.ac.html()}
 ${this.enc.html()}
 ${this.fromDrw.html()}
@@ -339,6 +363,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.encSig = this.enc.sig();
     this.acSig = this.ac.sig();
     this.stSig = this.st.sig();
+    this.costSig = this.cost.sig();
   }
 
   /** Redraws the manufacturability section alone when what it says changed (a rebuild made it out of date). */
@@ -349,6 +374,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.syncExplain();
     this.syncIntent();
     this.syncStudy();
+    this.syncCost();
     const sig = this.dfm.sig();
     if (sig === this.dfmSig) return;
     this.dfmSig = sig;
@@ -377,7 +403,29 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (st) this.st.toggle(st.open);
     const it = this.root.querySelector<HTMLDetailsElement>(".ai-intent");
     if (it) this.it.toggle(it.open);
+    const co = this.root.querySelector<HTMLDetailsElement>(".ai-cost");
+    if (co) {
+      this.cost.toggle(co.open);
+      const r = co.querySelector<HTMLDetailsElement>(".ai-costrates"), q = co.querySelector<HTMLDetailsElement>(".ai-costqty");
+      if (r) this.cost.toggleRates(r.open);
+      if (q) this.cost.toggleQty(q.open);
+    }
   }
+
+  /** Redraws the Estimate cost section alone (`force`), or when what it says changed. */
+  private syncCost(force = false) {
+    const sig = this.cost.sig();
+    if (!force && sig === this.costSig) return;
+    this.costSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-cost");
+    if (!el) return;
+    this.keepFolds();
+    keepPlace(this.root, () => { el.outerHTML = this.cost.html(); });
+  }
+
+  /** The Estimate cost section's state, for tests. */
+  costState() { return this.cost.state(); }
+  costCsv() { return this.cost.csvText(); }
 
   /** Redraws the Tidy up my model section alone (`force`), or when what it says changed. */
   private syncIntent(force = false) {
@@ -641,6 +689,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (this.it.click(e)) return;
     if (this.st.click(e)) return;
     if (this.dfm.click(e)) return;
+    if (this.cost.click(e)) return;
     if (this.ac.click(e)) return;
     if (this.enc.click(e)) return;
     if (this.fromDrw.click(e)) return;
@@ -667,6 +716,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   private key(e: KeyboardEvent) {
     if (this.st.key(e)) return;
     if (this.it.key(e)) return;
+    if (this.cost.key(e)) return;
     const el = e.target as HTMLElement;
     const sug = el.id === "ai-q" ? slashMatches(this.draft) : [];
     if (sug.length && !e.isComposing) {
@@ -735,6 +785,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private change(e: Event) {
     if (this.dfm.change(e)) return;
+    if (this.cost.change(e)) return;
     if (this.enc.change(e)) return;
     if (this.fromDrw.change(e)) return;
     const el = e.target as HTMLInputElement;
