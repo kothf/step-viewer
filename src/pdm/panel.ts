@@ -14,6 +14,9 @@ import type { RecentVault } from "../recent";
 import { fsaDir, MOVED_ON, Vault, VaultError, type FileRec, type Msg, type RefRec, type Resolve, type SearchQuery, type TreeNode, type VDir, STORE } from "./vault";
 import { PASSWORD_MIN } from "./accounts";
 import { englishError, vaultIntro, type VaultIntro } from "../script/vaultApi";
+import { chipText, readSentence, relaxCounts, searchOf, smartContext } from "./smartSearch";
+import { hasLoose, withoutChip, type QueryChip } from "../ai/vaultQuery";
+import { loadConfig, notReady } from "../ai/config";
 import { defaultWorkflow, PART_NUMBER, ROLES, WIP, type CardField, type Role, type Workflow } from "./workflow";
 
 /**
@@ -165,6 +168,11 @@ export class VaultPanel {
   onExplorer: (() => void) | null = null;
   /** Search results shown instead of all files (FR-PDM-042), with what was searched. */
   private found: { ids: Set<string>; label: string } | null = null;
+  /**
+   * What a typed sentence was read into (FRS-ai FR-AI-090..092): its chips (shown unless all are loose words), and
+   * with nothing found, how many files dropping each chip would find; `by` says who read it.
+   */
+  private smart: { text: string; chips: QueryChip[]; relax: { key: string; label: string; n: number }[]; by: "rules" | "ai"; asking?: AbortController; err?: string; dropped?: string[] } | null = null;
   /** Users whose check-out of the selected file lost to an earlier one (FR-PDM-071). */
   private conflicts: string[] = [];
   /** Notifications since the last visit (FR-PDM-061). */
@@ -1931,7 +1939,47 @@ export class VaultPanel {
     const v = this.vault;
     if (!v) return;
     this.found = q ? { ids: new Set((await v.search(q)).map(f => f.id)), label } : null;
+    this.smart = null;
     await this.render();
+  }
+
+  /** Searches with a typed sentence (FR-AI-090): read into chips by rules, or the chips given (a chip taken off, the Assistant's). */
+  async smartFind(text: string, chips?: QueryChip[], by: "rules" | "ai" = "rules", dropped?: string[]) {
+    const v = this.vault;
+    if (!v) return;
+    text = text.trim();
+    if (!text || (chips && !chips.length)) { this.smart?.asking?.abort(); this.smart = null; this.found = null; await this.render(); return; }
+    const c = chips ?? readSentence(text, smartContext(v, this.files));
+    const ids = new Set((await v.search(searchOf(text, c))).map(f => f.id));
+    const read = c && !c.every(x => x.t === "word") ? c : [];
+    const relax = ids.size ? [] : await relaxCounts(v, read);
+    this.found = { ids, label: text };
+    this.smart = { text, chips: c ?? [], relax, by, dropped };
+    await this.render();
+  }
+
+  /** Ask the Assistant to read the sentence (FR-AI-092): only the vault's state, field and kind names go to the model. */
+  private async askAssistant() {
+    const v = this.vault, sm = this.smart;
+    if (!v || !sm || sm.asking) return;
+    const ctl = new AbortController();
+    sm.asking = ctl; sm.err = undefined;
+    await this.render();
+    this.host.querySelector<HTMLElement>('[data-a="askstop"]')?.focus();
+    try {
+      const { askVault } = await import("../ai/askVault");
+      const r = await askVault(sm.text, smartContext(v, this.files), ctl.signal);
+      if (this.smart !== sm) return;
+      if (!r.chips.length) { sm.asking = undefined; sm.err = t("The Assistant found no search conditions in it."); await this.render(); return; }
+      await this.smartFind(sm.text, r.chips, "ai", r.dropped);
+      this.host.querySelector<HTMLElement>(".v-qchips")?.focus();
+    } catch (e) {
+      if (this.smart !== sm) return;
+      sm.asking = undefined;
+      sm.err = ctl.signal.aborted ? undefined : (e as Error).message || String(e);
+      await this.render();
+      this.host.querySelector<HTMLElement>(sm.err ? ".v-aierr" : '[data-a="askai"]')?.focus();
+    }
   }
 
   async searchDlg() {
@@ -2365,12 +2413,28 @@ export class VaultPanel {
         <div class="row"><button class="btn small" data-a="add">${esc(t("Add files…"))}</button><button class="btn small" data-a="addfolder" title="${esc(t("Files already in the vault folder go in where they are, subfolders and all"))}">${esc(t("Add files in this folder…"))}</button><button class="btn small" data-a="savepart"${this.app.doc() && !this.openId ? "" : " disabled"} title="${esc(t("The open part, assembly or drawing becomes a vault file, checked out to you"))}">${esc(t("Save to vault"))}</button>${this.behindCount ? `<button class="btn small v-behind-btn" data-a="behind" title="${esc(t("Assemblies and drawings that use older versions, and local copies behind the vault"))}">${esc(t("{n} behind", { n: this.behindCount }))}</button>` : ""}</div>
         <div class="row v-search"><input id="v-q" type="search" value="${esc(this.found?.label ?? "")}" placeholder="${esc(t("Search the vault"))}" aria-label="${esc(t("Search the vault"))}" /><button class="btn small" data-a="search">${esc(t("Advanced…"))}</button>${this.found ? `<button class="btn small" data-a="clearq">${esc(t("Clear"))}</button>` : ""}</div>
         <input type="file" id="v-files" multiple hidden /></div>
-        ${this.found ? `<p class="muted pad v-found">${esc(t("{n} file found|{n} files found", { n: shown.length }))}</p>` : ""}
+        ${this.smartHtml(shown.length)}
         ${chips}
-        <div class="v-files" role="group" tabindex="-1" aria-label="${esc(t("Vault files"))}">${shown.length ? list : this.found ? `<p class="muted pad v-none">${esc(t("No file matches “{q}”", { q: this.found.label }))} <button class="btn small" data-a="clearq">${esc(t("Clear search"))}</button></p>` : this.filter !== "all" ? `<p class="muted pad v-none">${esc(t("No file in this view"))} <button class="btn small" data-chip="all">${esc(t("Show all files"))}</button></p>` : `<p class="muted pad v-none">${esc(t("No files yet: add files or save the open part to the vault."))}</p>`}</div>
+        <div class="v-files" role="group" tabindex="-1" aria-label="${esc(t("Vault files"))}">${shown.length ? list : this.found ? `<p class="muted pad v-none">${esc(t("No file matches “{q}”", { q: this.found.label }))} <button class="btn small" data-a="clearq">${esc(t("Clear search"))}</button></p>${this.smart?.relax.length ? `<div class="pad v-relax">${this.smart.relax.map(r => `<button class="btn small" data-qrelax="${esc(r.key)}">${esc(t("Without “{c}”: {n} file|Without “{c}”: {n} files", { c: r.label, n: r.n }))}</button>`).join("")}</div>` : ""}` : this.filter !== "all" ? `<p class="muted pad v-none">${esc(t("No file in this view"))} <button class="btn small" data-chip="all">${esc(t("Show all files"))}</button></p>` : `<p class="muted pad v-none">${esc(t("No files yet: add files or save the open part to the vault."))}</p>`}</div>
         ${multi || acts}`;
     }
     this.wire();
+  }
+
+  /** The found line, the chips a sentence was read into and Ask the Assistant (FR-AI-090..092). */
+  private smartHtml(n: number): string {
+    if (!this.found) return "";
+    const sm = this.smart, read = sm && !sm.chips.every(c => c.t === "word") ? sm.chips : [];
+    const ready = !notReady(loadConfig());
+    const ask = sm && sm.by === "rules" && ready && (!n || hasLoose(sm.chips))
+      ? sm.asking
+        ? `<span class="v-asking" role="status">${esc(t("Asking the Assistant…"))}</span> <button class="btn small" data-a="askstop">${esc(t("Stop"))}</button>`
+        : `<button class="btn small" data-a="askai" title="${esc(t("Only the vault's state, field and kind names go to the model, never file names or values"))}">${esc(t("Ask the Assistant"))}</button>`
+      : "";
+    const chips = read.length ? `<div class="v-qchips" role="group" tabindex="-1" aria-label="${esc(sm!.by === "ai" ? t("Search conditions read by the Assistant") : t("Search conditions"))}">${sm!.by === "ai" ? `<span class="v-qby">${esc(t("Assistant:"))}</span>` : ""}${read.map(c => { const l = chipText(c); return `<span class="v-qchip">${esc(l)}<button class="v-qx" data-qx="${esc(c.key)}" aria-label="${esc(t("Remove “{c}”", { c: l }))}" title="${esc(t("Remove “{c}”", { c: l }))}">×</button></span>`; }).join("")}</div>` : "";
+    return `${chips}<p class="muted pad v-found" role="status">${esc(t("{n} file found|{n} files found", { n }))}${ask ? ` ${ask}` : ""}</p>
+      ${sm?.err ? `<p class="pad v-aierr" role="alert" tabindex="-1">${esc(sm.err)}</p>` : ""}
+      ${sm?.dropped?.length ? `<p class="muted pad v-aidrop">${esc(t("Left out, the vault has no such names: {list}", { list: sm.dropped.join(", ") }))}</p>` : ""}`;
   }
 
   private wire() {
@@ -2488,7 +2552,9 @@ export class VaultPanel {
         case "bin": void this.recycleBinDlg(); break;
         case "settings": void this.settingsDlg(); break;
         case "search": void this.searchDlg(); break;
-        case "clearq": this.found = null; void this.render(); break;
+        case "clearq": this.smart?.asking?.abort(); this.found = null; this.smart = null; void this.render(); break;
+        case "askai": void this.askAssistant(); break;
+        case "askstop": this.smart?.asking?.abort(); break;
         case "changes": void this.changesDlg(); break;
         case "packages": void this.packagesDlg(); break;
         case "notes": void this.notificationsDlg(); break;
@@ -2510,8 +2576,21 @@ export class VaultPanel {
     h.querySelectorAll<HTMLElement>("[data-tr]").forEach(b => b.addEventListener("click", () => { if (this.sel) void this.transitionDlg(this.sel, b.dataset.tr!); }));
     h.querySelectorAll<HTMLElement>("[data-mtr]").forEach(b => b.addEventListener("click", () => void this.transitionDlg(this.selected, b.dataset.mtr!)));
     const q = h.querySelector<HTMLInputElement>("#v-q");
-    q?.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); void this.find(q.value.trim() ? { text: q.value } : null, q.value.trim()); } });
-    q?.addEventListener("search", () => { if (!q.value.trim()) void this.find(null, ""); });
+    q?.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); void this.smartFind(q.value); } });
+    q?.addEventListener("search", () => { if (!q.value.trim()) void this.smartFind(""); });
+    h.querySelectorAll<HTMLElement>("[data-qx]").forEach(b => b.addEventListener("click", async () => {
+      const sm = this.smart;
+      if (!sm) return;
+      const at = sm.chips.findIndex(c => c.key === b.dataset.qx);
+      await this.smartFind(sm.text, withoutChip(sm.chips, b.dataset.qx!), sm.by);
+      // Focus moves to the chip that took its place, else back to the search box.
+      const xs = this.host.querySelectorAll<HTMLElement>("[data-qx]");
+      (xs[Math.min(at, xs.length - 1)] ?? this.host.querySelector<HTMLElement>("#v-q"))?.focus();
+    }));
+    h.querySelectorAll<HTMLElement>("[data-qrelax]").forEach(b => b.addEventListener("click", async () => {
+      const sm = this.smart;
+      if (sm) { await this.smartFind(sm.text, withoutChip(sm.chips, b.dataset.qrelax!), sm.by); this.host.querySelector<HTMLElement>(".v-qchips")?.focus(); }
+    }));
     // Enter in the vault name box makes the vault, like its New vault button.
     h.querySelector<HTMLInputElement>("#v-name")?.addEventListener("input", e => { const i = e.target as HTMLInputElement; if (i.hasAttribute("aria-invalid")) { i.removeAttribute("aria-invalid"); const er = h.querySelector<HTMLElement>("#v-name-err"); if (er) er.hidden = true; } });
     h.querySelector<HTMLInputElement>("#v-name")?.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); h.querySelector<HTMLButtonElement>('[data-a="new-ws"]:not([disabled])')?.click(); } });

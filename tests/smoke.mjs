@@ -23251,6 +23251,40 @@ return res.maxDisplacement;`);
   }
   // 1.917: Settings ▸ Assemblies and ▸ Analysis: new studies start with the values set there.
   if (inShard(5)) {
+    // 1.967 (AI11): the vault's search box reads a sentence into conditions shown as chips; × drops one.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const vp = await ctx.newPage();
+    vp.on("pageerror", e => errors.push(e.message));
+    await vp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await vp.goto(`${origin}/index.html?debug&nokernel`);
+    await vp.waitForFunction(() => window.__sv);
+    await vp.evaluate(() => window.__sv.vaultFolders.useMemory());
+    await vp.click("#t-vault");
+    await newVault(vp, "Words vault");
+    await (await vp.$("#vault-panel input[type=file]")).setInputFiles([
+      { name: "frame-notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") },
+      { name: "spec.txt", mimeType: "text/plain", buffer: Buffer.from("spec") }]);
+    await vp.waitForFunction(() => window.__sv.vault.files.length >= 2, null, { timeout: 15000 });
+    const chipsOf = () => vp.$$eval("#vault-panel .v-qchip", xs => xs.map(x => x.firstChild?.textContent?.trim() ?? ""));
+    const foundOf = () => vp.evaluate(() => document.querySelector("#vault-panel .v-found")?.textContent?.replace(/\s+/g, " ").trim() ?? "");
+    await vp.waitForFunction(() => document.querySelectorAll("#vault-panel .v-row").length >= 2, null, { timeout: 15000 }).catch(() => {});
+    // A late redraw of the panel after the files were added can drop the typed sentence: type it again until chips show.
+    for (let i = 0; i < 4; i++) {
+      await vp.fill("#v-q", "notes changed today");
+      await vp.press("#v-q", "Enter");
+      if (await vp.waitForSelector("#vault-panel .v-qchip", { timeout: 4000 }).then(() => true, () => false)) break;
+    }
+    await vp.waitForTimeout(400);
+    const c1 = await chipsOf(), f1 = await foundOf();
+    if (!c1.length) console.log("vault 1.967 panel:", await vp.evaluate(() => [window.__sv.vault.files.length, document.querySelector("#v-q")?.value, document.querySelector("#vault-panel")?.innerText.slice(0, 400)]));
+    await vp.click("#vault-panel .v-qchip:first-child .v-qx").catch(() => {});
+    await vp.waitForTimeout(500);
+    const c2 = await chipsOf(), f2 = await foundOf();
+    check(c1.length === 2 && c1.includes("Changed today") && /^1 file found/.test(f1) && c2.length === 1 && /^2 files found/.test(f2),
+      `vault 1.967: a sentence in the search box becomes chips (a word and Changed today) and finds one file; × on a chip searches without it (${c1.join("|")} ${f1} | ${c2.join("|")} ${f2})`);
+    await ctx.close();
+  }
+  if (inShard(5)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const sp = await ctx.newPage();
     sp.on("pageerror", e => errors.push(e.message));

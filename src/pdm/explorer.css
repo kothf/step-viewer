@@ -58,13 +58,16 @@ body.vault-ex .drw { visibility: hidden; }
 .vx .drop, .vx-node .vx-nr.drop { background: var(--accent-soft) !important; box-shadow: inset 0 0 0 2px var(--accent); }
 
 .vx-center { grid-column: 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
-.vx-crumbs { display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 10px; border-bottom: 1px solid var(--line); min-width: 0; }
+.vx-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 38px; padding: 4px 10px; border-bottom: 1px solid var(--line); min-width: 0; }
 .vx-path { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }
 .vx-crumb { border: 0; background: none; color: var(--muted); font: inherit; padding: 3px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
 .vx-crumb:hover { color: var(--text); background: var(--panel-2); }
 .vx-crumb[aria-current] { color: var(--text); font-weight: 600; }
 .vx-cs { color: var(--muted); }
 .vx-crumb-t { font-weight: 600; }
+.vx-qchips { padding: 0; }
+.vx-crumbs .v-aierr, .vx-crumbs .v-aidrop { padding: 0; margin: 0; }
+.vx-relax { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .vx-cols { margin-left: auto; height: 28px; color: var(--muted); }
 
 /* File list */
