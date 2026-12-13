@@ -111,12 +111,15 @@ test("AT-AI11-1/2/3 search: chips, taking one off, relaxing", async () => {
 test("AT-AI11-4 Ask the Assistant: prompt names, never file names or values; the answer checked", () => {
   const p = vaultPrompt(ctx());
   assert.match(p, /Today is 2026-12-16 \(Wednesday\)/);
-  assert.match(p, /Card fields: Material, Project, Description/);
-  assert.match(p, /States: Work in progress, In review, Released/);
+  assert.match(p, /Card fields: Material \(shown as Материал\), Project, Description/);
+  assert.match(p, /States: Work in progress \(shown as Draft\), In review, Released/);
   assert.doesNotMatch(p, /Aluminium|Steel|Gearbox|Bracket/);
   const a = chipsFromJson('Sure: {"fields":{"Project":"gearbox","Colour":"red"},"states":["released","Done"],"from":"2026-12-01","to":"2026-12-31","kinds":["part"]}', ctx());
   assert.deepEqual(a.chips.map(c => chipLabel(c, tr, s => s, d => d)), ["Part", "Released", "Changed 2026-12-01 to 2026-12-31", "Project: gearbox"]);
   assert.deepEqual(a.dropped, ["Done", "Colour"]);
   assert.deepEqual(queryOf(a.chips).fields, { Project: "gearbox" });
   assert.deepEqual(chipsFromJson("no idea", ctx()), { chips: [], dropped: ["answer"] });
+  const shown = chipsFromJson('{"states":["Draft","Gold"],"fields":{"Материал":"steel"}}', ctx());
+  assert.deepEqual(shown.chips.map(c => c.q), [{ states: ["Work in progress"] }, { fields: { Material: "steel" } }]);
+  assert.deepEqual(shown.dropped, ["Gold"]);
 });

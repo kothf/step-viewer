@@ -363,10 +363,15 @@ export function vaultPrompt(ctx: VaultContext): string {
     ' "words": [words to find in names, card values or comments], "content": "text inside the files"}',
     `Today is ${ymd(ctx.now)} (${ctx.now.toLocaleDateString("en-GB", { weekday: "long" })}).`,
     `Kinds: ${(ctx.kinds.length ? ctx.kinds : Object.keys(KIND_NAMES)).join(", ")}.`,
-    `States: ${ctx.states.join(", ")}.`,
-    `Card fields: ${ctx.fields.map(f => f.name).join(", ")}.`,
+    `States: ${ctx.states.map(s => withAlias(s, ctx.stateAlias?.[s])).join(", ")}.`,
+    `Card fields: ${ctx.fields.map(f => withAlias(f.name, f.alias)).join(", ")}.`,
     "Use only these kinds, states and fields. Leave out what the request does not ask for. Keep values in the person's words.",
   ].join("\n");
+}
+
+/** A name with the other names it is shown by, as the prompt lists it: "Work in progress (shown as Draft)". */
+function withAlias(name: string, other?: string[]): string {
+  return other?.length ? `${name} (shown as ${other.join(" or ")})` : name;
 }
 
 /** What the Assistant's answer gave, as chips, and the parts of it that were left out (unknown names, bad dates). */
@@ -382,7 +387,8 @@ export function chipsFromJson(text: string, ctx: VaultContext): { chips: QueryCh
   const list = (x: unknown) => (Array.isArray(x) ? x : x === undefined ? [] : [x]).map(str).filter(Boolean).slice(0, 8);
   const pick = (have: string[], v: string) => have.find(h => norm(h) === norm(v));
   for (const v of list(o.kinds)) { const kd = pick(Object.keys(KIND_NAMES), v); if (kd) add({ t: "kind", v: kd, q: { kinds: [kd] } }); else dropped.push(v); }
-  for (const v of list(o.states)) { const s = pick(ctx.states, v); if (s) add({ t: "state", v: s, q: { states: [s] } }); else dropped.push(v); }
+  const named = (name: string, other: string[] | undefined, v: string) => [name, ...(other ?? [])].some(h => norm(h) === norm(v));
+  for (const v of list(o.states)) { const s = ctx.states.find(h => named(h, ctx.stateAlias?.[h], v)); if (s) add({ t: "state", v: s, q: { states: [s] } }); else dropped.push(v); }
   if (o.checkedOutByMe === true) add({ t: "co", v: ctx.user, me: true, q: { checkedOutBy: ctx.user } });
   else if (o.checkedOut === true) add({ t: "co", q: { checkedOut: true } });
   const rev = str(o.revision);
@@ -393,7 +399,7 @@ export function chipsFromJson(text: string, ctx: VaultContext): { chips: QueryCh
   if (from || to) add(dateChip(from && to ? "range" : from ? "since" : "before", from, to ? addDays(to, 1) : null));
   if (o.fields && typeof o.fields === "object" && !Array.isArray(o.fields)) {
     for (const [f, val] of Object.entries(o.fields as Record<string, unknown>).slice(0, 8)) {
-      const name = ctx.fields.find(x => norm(x.name) === norm(f))?.name, v = str(val);
+      const name = ctx.fields.find(x => named(x.name, x.alias, f))?.name, v = str(val);
       if (name && v) add({ t: "field", f: name, v, q: { fields: { [name]: v } } }); else dropped.push(f);
     }
   }
