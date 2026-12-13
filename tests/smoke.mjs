@@ -22744,6 +22744,25 @@ return res.maxDisplacement;`);
       `settings 1.914: Performance page measures the cache, turns it off and offers a reload for a thread change (${JSON.stringify({ before, limitOff, toast, stored, offText })})`);
     await ctx.close();
   }
+  // One tree per document (1.957.0): no Model tree tab and no Explode page beside an assembly's own tree and Explode; the assembly tree filters by name.
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const pp = await ctx.newPage();
+    pp.on("pageerror", e => errors.push(e.message));
+    await pp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await pp.goto(`${origin}/index.html?debug&nokernel`);
+    await pp.waitForFunction(() => window.__sv);
+    await pp.click("#new-more"); await pp.click("#new-asm");
+    await pp.waitForFunction(() => document.querySelector("#app").classList.contains("asm"));
+    const vis = id => pp.evaluate(i => { const e = document.getElementById(i); return !!e && !e.hidden && !!e.offsetParent; }, id);
+    const asmTabs = { tree: await vis("t-tree"), asm: await vis("t-asm"), explode: await vis("rt-explode") };
+    await pp.focus("#t-asm");
+    const walked = [];
+    for (let i = 0; i < 5; i++) { await pp.keyboard.press("ArrowRight"); walked.push(await pp.evaluate(() => document.activeElement?.hidden)); }
+    check(!asmTabs.tree && asmTabs.asm && !asmTabs.explode && walked.every(h => !h),
+      `one tree 1.957: an assembly shows only its Assembly tree, no Explode page, arrows skip hidden tabs (${JSON.stringify({ asmTabs, walked })})`);
+    await ctx.close();
+  }
   // 1.915: Settings ▸ Drawings: sheet size, projection, text height and author set there are what a new drawing starts with.
   if (inShard(3)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
