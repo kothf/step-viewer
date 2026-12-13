@@ -21851,6 +21851,43 @@ return JSON.stringify({ out, ev, tm });`);
       `1.955: Part from a drawing by hand builds block + fillet with no provider, every row found, Discard takes it back (${JSON.stringify({ got, gone })})`);
     await ctx.close();
   }
+  if (inShard(6)) {
+    // 1.956 (AI6): Board in enclosure with no provider: the fixture assembly (open box, board on one post, C1 0.5 mm
+    // from the wall, J1 through the wall) is checked from the Assistant panel; J1 is the one clash, C1 the one
+    // close part, one hole sits on its post and three need 3 mm standoffs for M3, Locate marks points (AT-AI6-1/2).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:ai"); localStorage.removeItem("mc:aiEnc"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    const encBytes = (await import("node:fs")).readFileSync(resolve("tests/fixtures/ai/board-box.mcadasm"));
+    await mp.setInputFiles("#file-input", { name: "board-box.mcadasm", mimeType: "application/zip", buffer: encBytes });
+    await mp.waitForFunction(() => window.__sv.asm.active, null, { timeout: 60000 });
+    await mp.keyboard.press("Control+i");
+    await mp.waitForSelector("#rp-ai.on");
+    await mp.click(".ai-enc > summary");
+    await mp.waitForSelector('.ai-enc[open] [data-enc="run"]:not([disabled])', { timeout: 180000 }).catch(() => {});
+    const roles = await mp.evaluate(() => [...document.querySelectorAll(".ai-enc select")].map(s => s.selectedOptions[0]?.textContent).join(","));
+    await mp.click('.ai-enc [data-enc="run"]');
+    await mp.waitForFunction(() => document.querySelector("[data-enc-f], [data-v=encnone], [data-v=encprob]"), null, { timeout: 60000 }).catch(() => {});
+    const got = await mp.evaluate(() => ({
+      finds: [...document.querySelectorAll("[data-enc-f]")].map(li => (li.classList.contains("ai-critical") ? "!" : "") + li.textContent.replace(/Locate/g, "").trim()),
+      holes: [...document.querySelectorAll("[data-enc-h] [data-v=enchst]")].map(td => td.textContent),
+      thick: document.querySelector("[data-v=encthick]")?.textContent ?? "",
+    }));
+    await mp.click('[data-enc-f] [data-enc="loc"]').catch(() => {});
+    await mp.waitForTimeout(400);
+    const marks = await mp.evaluate(() => window.__sv.ai().encMarks);
+    const holeText = got.holes.join("|");
+    check(roles === "Board,Box" && got.finds.length === 2 && got.finds.some(f => /^!.*J1/.test(f)) && got.finds.some(f => /C1/.test(f) && /0\.5/.test(f)) &&
+      got.holes.length === 4 && (holeText.match(/Standoff touches the board/g) ?? []).length === 1 && (holeText.match(/Needs a standoff, 3(\.0+)? mm/g) ?? []).length === 3 &&
+      /1\.6/.test(got.thick) && marks > 0,
+      `1.956: Board in enclosure finds J1 through the wall and C1 close to it, one seated hole and three needing 3 mm standoffs, Locate marks it (${JSON.stringify({ roles, got, marks })})`);
+    await ctx.close();
+  }
   if (inShard(4)) {
     // macros SC10: with the plate's drawing open, a macro on mc.activeDrawing adds a detail and a section and removes
     // a view; the section lands clear of the other views, and one Ctrl+Z takes the whole change back (AT-SC10-3/4).

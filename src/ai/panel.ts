@@ -16,6 +16,7 @@ import { buildInfo } from "../script/buildInfo";
 import { declarations } from "../script/apiDocs";
 import { type Pick, NO_PICK, pickCount, pickSelection, pickText, tokenEstimate } from "./pick";
 import { DfmSection, type DfmFacts } from "./dfmPanel";
+import { EnclosureSection, type EncHost } from "./enclosurePanel";
 import { DrawingSection, type BuiltFacts, type ViewName } from "./fromDrawing";
 import { READ_PROMPT, tableScript, type DrawingTable } from "./drawingIn";
 import { keepPlace } from "../keepFocus";
@@ -51,6 +52,8 @@ export interface AiHost {
   picture(): Promise<string | null>;
   /** The shown part for the manufacturability check, null when none (AI3). */
   dfm(): DfmFacts | null;
+  /** The board-in-enclosure check's side of the open assembly (FR-AI-042). */
+  enclosure: Omit<EncHost, "standoffWhy" | "standoffs"> & { editPart(comp: string): Promise<boolean> };
   /** Picks these faces in the view and turns the view to them. */
   locate(faces: number[]): void;
   /** Pictures of the shown part from the front, top, right and at an angle, once its build is done (AI5). */
@@ -96,6 +99,8 @@ export class AiPanel {
   private dfmSig = "";
   private fromDrw: DrawingSection;
   private drwSig = "";
+  private enc: EnclosureSection;
+  private encSig = "";
 
   constructor(private root: HTMLElement, private host: AiHost) {
     window.addEventListener("mc-ai-config", () => this.render());
@@ -111,6 +116,7 @@ export class AiPanel {
       const el = e.target as HTMLDetailsElement;
       if (el.classList.contains("ai-dfm")) this.dfm.toggle(el.open);
       else if (el.classList.contains("ai-fromdrw")) this.fromDrw.toggle(el.open);
+      else if (el.classList.contains("ai-enc")) this.enc.toggle(el.open);
     }, true);
     for (const ev of ["dragover", "drop"]) root.addEventListener(ev, e => { this.fromDrw.drop(e as DragEvent); });
     this.fromDrw = new DrawingSection({
@@ -136,6 +142,18 @@ export class AiPanel {
         return "";
       },
     });
+    this.enc = new EnclosureSection({
+      ...this.host.enclosure,
+      standoffWhy: () => notReady(loadConfig()) || (this.running ? "The assistant is working on a request" : this.pending ? "Keep or discard the result under review first" : ""),
+      standoffs: (comp, text) => void this.host.enclosure.editPart(comp).then(ok => {
+        if (!ok) return;
+        this.draft = text;
+        this.render();
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+      }),
+    });
+    this.enc.onRedraw = focus => { this.syncEnc(true); this.root.querySelector<HTMLElement>(`[data-enc="${focus}"]`)?.focus(); };
     this.dfm.onRedraw = focus => { this.render(); this.root.querySelector<HTMLElement>(`[data-dfm="${focus}"]`)?.focus(); };
     this.chatKey = this.host.doc()?.id ?? "";
     this.restore(this.chatKey);
@@ -149,7 +167,7 @@ export class AiPanel {
     this.keepFolds();
     const act = document.activeElement as HTMLElement | null;
     // Focus inside the drawing section: keep its control (fields there have no data-ai).
-    if (act?.closest("#rp-ai .ai-fromdrw")) { keepPlace(this.root, () => this.render0(true)); return; }
+    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc")) { keepPlace(this.root, () => this.render0(true)); return; }
     this.render0();
   }
 
@@ -167,6 +185,7 @@ export class AiPanel {
   <button class="btn small" data-ai="settings">${t("Settings")}</button></div>
 ${why ? `<div class="ai-setup" role="note"><p>${esc(t(why))}</p><p class="muted">${t("The assistant writes macros with a model you choose. Your key stays in this browser and goes only to that provider.")}</p><button class="btn small primary" data-ai="settings">${t("Set up the assistant")}</button></div>` : ""}
 ${this.dfm.html()}
+${this.enc.html()}
 ${this.fromDrw.html()}
 <div class="ai-log" id="ai-log" role="log" tabindex="0" aria-live="polite" aria-label="${esc(t("Conversation"))}">${this.cards.length ? this.cards.map(k => this.card(k)).join("") : why ? "" : `<p class="muted ai-empty">${t("Describe a part, for example: an L bracket 60 × 40 mm, 4 mm thick, with two 5.5 mm holes. Sizes become variables you can change below without asking again.")}</p>`}</div>
 <p class="ai-stage" role="status" data-v="aistage">${esc(this.stage)}</p>
@@ -188,11 +207,13 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     else if (dfmFocus) this.root.querySelector<HTMLElement>(dfmFocus)?.focus();
     this.dfmSig = this.dfm.sig();
     this.drwSig = this.fromDrw.sig();
+    this.encSig = this.enc.sig();
   }
 
   /** Redraws the manufacturability section alone when what it says changed (a rebuild made it out of date). */
   syncDfm() {
     this.syncFromDrw();
+    this.syncEnc();
     const sig = this.dfm.sig();
     if (sig === this.dfmSig) return;
     this.dfmSig = sig;
@@ -210,7 +231,23 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const d = this.root.querySelector<HTMLDetailsElement>(".ai-dfm"), f = this.root.querySelector<HTMLDetailsElement>(".ai-fromdrw");
     if (d) this.dfm.toggle(d.open);
     if (f) this.fromDrw.toggle(f.open);
+    const e = this.root.querySelector<HTMLDetailsElement>(".ai-enc");
+    if (e) this.enc.toggle(e.open);
   }
+
+  /** Redraws the Board in enclosure section alone (`force`), or when what it depends on changed. */
+  private syncEnc(force = false) {
+    const sig = this.enc.sig();
+    if (!force && sig === this.encSig) return;
+    this.encSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-enc");
+    if (!el) return;
+    this.enc.toggle(el.open);
+    keepPlace(this.root, () => { el.outerHTML = this.enc.html(); });
+  }
+
+  /** The Board in enclosure section's state, for tests. */
+  enclosureState() { return this.enc.state(); }
 
   /** Redraws the Part from a drawing section alone (`force`), or when what it depends on changed. */
   private syncFromDrw(force = false) {
@@ -303,6 +340,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private click(e: Event) {
     if (this.dfm.click(e)) return;
+    if (this.enc.click(e)) return;
     if (this.fromDrw.click(e)) return;
     const sl = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-slash]");
     if (sl) { this.takeSlash(sl.dataset.aiSlash!); return; }
@@ -359,6 +397,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private change(e: Event) {
     if (this.dfm.change(e)) return;
+    if (this.enc.change(e)) return;
     if (this.fromDrw.change(e)) return;
     const el = e.target as HTMLInputElement;
     if (el.dataset.aiVar) this.takeVar(el);
