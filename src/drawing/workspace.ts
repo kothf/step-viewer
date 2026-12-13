@@ -1113,7 +1113,7 @@ export class DrawingWorkspace {
     const models = sh.views.filter(v => !v.kind && !v.parent);
     if (models.length < 2) return "";
     const cur = propViewOf(sh)?.id;
-    return `<label class="drw-f">${esc(t("Properties from view"))}<select data-s="propview" title="${esc(t("Title block fields and $PRPSHEET links read the part or configuration of this view."))}"><option value=""${sh.propView ? "" : " selected"}>${esc(t("First view ({name})", { name: models[0].name }))}</option>${models.slice(1).map(v => `<option value="${esc(v.id)}"${sh.propView === v.id && cur === v.id ? " selected" : ""} translate="no">${esc(v.name)}</option>`).join("")}</select></label>`;
+    return `<label class="drw-f">${esc(t("Properties from view"))}<select data-s="propview" title="${esc(t("Title block fields and links to model properties read the part or configuration of this view."))}"><option value=""${sh.propView ? "" : " selected"} translate="no">${esc(t("First view ({name})", { name: models[0].name }))}</option>${models.slice(1).map(v => `<option value="${esc(v.id)}"${sh.propView === v.id && cur === v.id ? " selected" : ""} translate="no">${esc(v.name)}</option>`).join("")}</select></label>`;
   }
 
   /** The model's property names for the note panel's link list. */

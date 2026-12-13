@@ -8549,6 +8549,6 @@ export const RU: Record<string, string> = {
   "Assembly properties": "Свойства сборки",
   "Save properties": "Сохранить свойства",
   "Properties from view": "Свойства из вида",
-  "Title block fields and $PRPSHEET links read the part or configuration of this view.": "Поля основной надписи и ссылки $PRPSHEET берут деталь или конфигурацию этого вида.",
+  "Title block fields and links to model properties read the part or configuration of this view.": "Поля основной надписи и ссылки на свойства модели берут деталь или конфигурацию этого вида.",
   "First view ({name})": "Первый вид ({name})",
 };
