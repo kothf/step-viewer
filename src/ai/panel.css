@@ -46,3 +46,10 @@
 .ai-quick input { width: 100%; box-sizing: border-box; font: inherit; }
 .ai-quick p { margin: 0; font-size: var(--fs-caption); color: var(--muted); }
 .ai-quick .ai-qwhat { color: var(--text); }
+.ai-picchip { cursor: pointer; font: inherit; color: inherit; min-height: 24px; }
+.ai-picchip[aria-pressed="true"] { border-color: #e8a33d; }
+.ai-slash { list-style: none; margin: 0; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.ai-slash[hidden] { display: none; }
+.ai-slash button { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: inherit; padding: 4px 6px; border-radius: 4px; cursor: pointer; font: inherit; font-size: var(--fs-caption); min-height: 24px; }
+.ai-slash li[aria-selected="true"] button, .ai-slash button:hover { background: var(--accent-soft); }
+.ai-slash kbd { font-family: var(--mono); margin-right: 4px; }

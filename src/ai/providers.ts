@@ -2,7 +2,8 @@
 // provider documents them, and reads the text of the answer. Only the base URL the user set is ever called.
 import type { Dialect } from "./config";
 
-export interface ChatMessage { role: "user" | "assistant"; content: string }
+/** `image` = a picture of the view as a data URL (JPEG or PNG), sent with that message only (FR-AI-005). */
+export interface ChatMessage { role: "user" | "assistant"; content: string; image?: string }
 export interface ChatInput { system: string; messages: ChatMessage[]; model: string }
 export interface Target { dialect: Dialect; base: string; key: string }
 export interface HttpRequest { url: string; init: { method: string; headers: Record<string, string>; body?: string } }
@@ -15,6 +16,27 @@ export class ProviderError extends Error {
 
 const MAX_TOKENS = 8192;
 
+/** A data URL's media type and base64 data. */
+export function dataUrl(u: string): { mime: string; data: string } {
+  const m = /^data:([^;,]+);base64,(.*)$/s.exec(u);
+  return m ? { mime: m[1], data: m[2] } : { mime: "image/jpeg", data: "" };
+}
+
+const openaiMsg = (m: ChatMessage) => m.image
+  ? { role: m.role, content: [{ type: "text", text: m.content }, { type: "image_url", image_url: { url: m.image } }] }
+  : { role: m.role, content: m.content };
+const anthropicMsg = (m: ChatMessage) => {
+  if (!m.image) return { role: m.role, content: m.content };
+  const d = dataUrl(m.image);
+  return { role: m.role, content: [{ type: "image", source: { type: "base64", media_type: d.mime, data: d.data } }, { type: "text", text: m.content }] };
+};
+const geminiMsg = (m: ChatMessage) => {
+  const parts: unknown[] = [];
+  if (m.image) { const d = dataUrl(m.image); parts.push({ inline_data: { mime_type: d.mime, data: d.data } }); }
+  parts.push({ text: m.content });
+  return { role: m.role === "assistant" ? "model" : "user", parts };
+};
+
 export function chatRequest(t: Target, c: ChatInput): HttpRequest {
   const base = t.base.replace(/\/+$/, "");
   const json = { "Content-Type": "application/json" };
@@ -24,7 +46,7 @@ export function chatRequest(t: Target, c: ChatInput): HttpRequest {
       init: {
         method: "POST",
         headers: { ...json, "x-api-key": t.key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
-        body: JSON.stringify({ model: c.model, max_tokens: MAX_TOKENS, system: c.system, messages: c.messages }),
+        body: JSON.stringify({ model: c.model, max_tokens: MAX_TOKENS, system: c.system, messages: c.messages.map(anthropicMsg) }),
       },
     };
   }
@@ -36,7 +58,7 @@ export function chatRequest(t: Target, c: ChatInput): HttpRequest {
         headers: { ...json, "x-goog-api-key": t.key },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: c.system }] },
-          contents: c.messages.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+          contents: c.messages.map(geminiMsg),
         }),
       },
     };
@@ -46,7 +68,7 @@ export function chatRequest(t: Target, c: ChatInput): HttpRequest {
     init: {
       method: "POST",
       headers: { ...json, ...(t.key ? { Authorization: `Bearer ${t.key}` } : {}) },
-      body: JSON.stringify({ model: c.model, messages: [{ role: "system", content: c.system }, ...c.messages] }),
+      body: JSON.stringify({ model: c.model, messages: [{ role: "system", content: c.system }, ...c.messages.map(openaiMsg)] }),
     },
   };
 }

@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.948.0] - 2026-12-13
+## [1.949.0] - 2026-12-13
 
 ### Added
 
@@ -15,6 +15,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - The Macros window can run with a drawing open (it used to ask to close it first).
+
+## [1.948.0] - 2026-12-13
+
+### Added
+
+- Assistant picture of the view: the Picture chip above the request box (or `/picture`) sends one picture of the model view with the next requests, so the model sees what you see. It is off until you turn it on; Settings ▸ Assistant ▸ Privacy keeps the choice. The request size counts about 1,100 tokens more while it is on.
+- Assistant commands: type `/` in the request box for the list. `/new` makes a new part in a conversation of its own, `/fast` and `/deep` pick the model for one request, `/picture` turns the picture on or off, `/clear` starts the conversation over, `/help` lists them. An unknown command or a command with no request sends nothing and says why.
+- Assistant conversations are kept per part: switching to another part shows its own conversation, and it is still there when you come back to the part later (the last 20 parts, pictures not kept).
+
+### Changed
+
+- The assistant no longer writes macros that ask questions or insert files: such a run cannot ask while the Assistant runs it.
 
 ## [1.947.0] - 2026-12-13
 
@@ -6719,7 +6731,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.948.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.949.0...HEAD
+[1.949.0]: https://github.com/kothf/step-viewer/compare/v1.948.0...v1.949.0
 [1.948.0]: https://github.com/kothf/step-viewer/compare/v1.947.0...v1.948.0
 [1.947.0]: https://github.com/kothf/step-viewer/compare/v1.946.0...v1.947.0
 [1.946.0]: https://github.com/kothf/step-viewer/compare/v1.945.0...v1.946.0

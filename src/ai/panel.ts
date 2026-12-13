@@ -4,10 +4,12 @@ import type { PartDoc, GlobalVar } from "../model/types";
 import type { ModelKernel } from "../model/kernelClient";
 import { t, onLangChange } from "../i18n";
 import { toast } from "../ui";
-import { loadConfig, notReady, settingsOf, providerInfo, type ProviderId } from "./config";
+import { loadConfig, saveConfig, notReady, settingsOf, providerInfo, type ProviderId } from "./config";
 import { getKey } from "./keys";
 import { chat, type ChatMessage, ProviderError } from "./providers";
-import { systemPrompt, partFacts, pickModel, stepLabel, varChanges, turnMessages, AI_LIMIT_S, MAX_REPAIRS } from "./prompt";
+import { systemPrompt, partFacts, pickModel, stepLabel, varChanges, turnMessages, AI_LIMIT_S, MAX_REPAIRS, PICTURE_TOKENS } from "./prompt";
+import { parseSlash, slashMatches, SLASH } from "./slash";
+import { saveChat, loadChat, dropChat } from "./history";
 import { assist, type Stage } from "./loop";
 import { runInSandbox } from "../script/runner";
 import { buildInfo } from "../script/buildInfo";
@@ -41,6 +43,8 @@ export interface AiHost {
   pick(): Pick;
   /** The open part's name, for the context chip. */
   partName(): string;
+  /** A picture of the view as a JPEG data URL, null when nothing is shown (FR-AI-016). */
+  picture(): Promise<string | null>;
 }
 
 let decl = "";
@@ -55,8 +59,10 @@ export function pickLabel(p: Pick): string {
 }
 
 /** `tx` = our own text, made again in the shown language at each draw; `text` = the user's or the model's words. */
-interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string; pick?: Pick }
-interface Pending { label: string; mark: number | null; after: number | null; isNew: boolean; vars: GlobalVar[]; start: Record<string, string>; script: string; volume: number }
+interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string; pick?: Pick; pic?: boolean }
+/** How one request goes: /new leaves the open part out, /fast and /deep pick the model. */
+interface Ask { fresh?: boolean; from?: string; force?: "fast" | "reasoning" }
+interface Pending { prevKey?: string; fresh?: boolean; label: string; mark: number | null; after: number | null; isNew: boolean; vars: GlobalVar[]; start: Record<string, string>; script: string; volume: number }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const STAGE: Record<Stage, string> = { write: "1/3 Writing the script…", run: "2/3 Building…", check: "3/3 Checking the result…", repair: "Repair {n} of {max}…" };
@@ -72,6 +78,10 @@ export class AiPanel {
   private draft = "";
   /** The picks were left out with × on their chip (until the next send). */
   private noPick = false;
+  /** The document whose conversation is shown ("" = none: not kept). */
+  private chatKey = "";
+  /** Index of the highlighted slash suggestion. */
+  private slashAt = 0;
 
   constructor(private root: HTMLElement, private host: AiHost) {
     window.addEventListener("mc-ai-config", () => this.render());
@@ -82,6 +92,8 @@ export class AiPanel {
     root.addEventListener("change", e => this.change(e));
     // Picks may change from the keyboard too: the chips are made again when the composer takes focus.
     root.addEventListener("focusin", e => { if ((e.target as HTMLElement).id === "ai-q") this.syncContext(); });
+    this.chatKey = this.host.doc()?.id ?? "";
+    this.restore(this.chatKey);
     this.render();
   }
 
@@ -107,8 +119,9 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   <div class="row"><button class="btn small" data-ai="copy">${t("Copy")}</button><button class="btn small" data-ai="runedit" ${run ? "disabled" : ""}>${t("Run my edit")}</button></div></details>` : ""}
 <div class="ai-compose">
   ${this.chipsHtml()}
-  <textarea id="ai-q" rows="3" placeholder="${esc(t("Describe a part or a change"))}" aria-label="${esc(t("Your request"))}" aria-describedby="ai-qhelp" ${why ? "disabled" : ""}>${esc(this.draft)}</textarea>
-  <p class="muted ai-qhelp" id="ai-qhelp">${t("Enter sends, Shift+Enter starts a new line")}</p>
+  <textarea id="ai-q" rows="3" placeholder="${esc(t("Describe a part or a change"))}" aria-label="${esc(t("Your request"))}" aria-describedby="ai-qhelp" aria-autocomplete="list"${slashMatches(this.draft).length ? ' aria-controls="ai-slash"' : ""} ${why ? "disabled" : ""}>${esc(this.draft)}</textarea>
+  ${this.slashHtml()}
+  <p class="muted ai-qhelp" id="ai-qhelp">${t("Enter sends, Shift+Enter starts a new line, / lists commands")}</p>
   ${run ? `<button class="btn small" data-ai="stop">${t("Stop")} <kbd>Esc</kbd></button>` : `<button class="btn small primary" data-ai="send" ${why ? "disabled" : ""}>${t("Send")}</button>`}
 </div>`;
     const log = this.root.querySelector("#ai-log");
@@ -118,7 +131,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private card(k: Card) {
     const head = { you: t("You"), ai: t("Assistant"), fail: t("Not applied"), info: "" }[k.who];
-    const with_ = k.pick && pickCount(k.pick) ? `<span class="ai-with">${esc(t("With {what} picked", { what: pickLabel(k.pick) }))}</span>` : "";
+    const with_ = (k.pick && pickCount(k.pick) ? `<span class="ai-with">${esc(t("With {what} picked", { what: pickLabel(k.pick) }))}</span>` : "")
+      + (k.pic ? `<span class="ai-with">${esc(t("With a picture of the view"))}</span>` : "");
     return `<div class="ai-card ai-${k.who}">${head ? `<span class="ai-by">${head}</span>` : ""}<p${k.tx ? "" : ' translate="no"'}>${esc(k.tx ? k.tx() : k.text ?? "")}</p>${with_}</div>`;
   }
 
@@ -127,18 +141,21 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const doc = this.host.doc(), pick = this.noPick ? NO_PICK : this.host.pick(), n = pickCount(pick);
     const part = doc ? `<span class="ai-chip" translate="no" title="${esc(t("The open part goes with the request"))}">${esc(this.host.partName())}</span>` : `<span class="ai-chip muted">${t("No part open: a new one will be made")}</span>`;
     const picks = n ? `<span class="ai-chip ai-pickchip"><span>${esc(pickLabel(pick))}</span><button type="button" class="ai-chipx" data-ai="unpick" aria-label="${esc(t("Leave out the picks"))}" title="${esc(t("Leave out the picks"))}">×</button></span>` : "";
-    return `<div class="ai-chips" role="group" aria-label="${esc(t("Sent with your request"))}">${part}${picks}<span class="ai-tokens muted" data-v="aitokens">${esc(this.tokensText(pick))}</span></div>`;
+    const on = !!loadConfig().picture;
+    const pic = `<button type="button" class="ai-chip ai-picchip" data-ai="pic" aria-pressed="${on}" title="${esc(on ? t("A picture of the view goes with the request. Click to send only names, sizes and picks") : t("Only names, sizes, variables and picks go to the provider. Click to send a picture of the view too"))}">${on ? t("Picture: on") : t("Picture: off")}</button>`;
+    return `<div class="ai-chips" role="group" aria-label="${esc(t("Sent with your request"))}">${part}${picks}${pic}<span class="ai-tokens muted" data-v="aitokens">${esc(this.tokensText(pick))}</span></div>`;
   }
 
   private tokensText(pick: Pick) {
     const doc = this.host.doc();
     const chars = systemPrompt(decls(), doc ? partFacts(doc) : null).length + pickText(pick).length
       + this.history.reduce((a, m) => a + m.content.length, 0) + this.draft.length;
-    return t("About {n} tokens", { n: tokenEstimate(chars).toLocaleString() });
+    return t("About {n} tokens", { n: (tokenEstimate(chars) + (loadConfig().picture ? PICTURE_TOKENS : 0)).toLocaleString() });
   }
 
   /** Redraws the chips only (picks changed in the view), keeping focus where it is. */
   syncContext() {
+    this.syncDoc();
     const el = this.root.querySelector(".ai-chips");
     if (!el) return;
     const had = el.contains(document.activeElement);
@@ -159,6 +176,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   private click(e: Event) {
+    const sl = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-slash]");
+    if (sl) { this.takeSlash(sl.dataset.aiSlash!); return; }
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-ai]");
     if (!b || (b as HTMLButtonElement).disabled) return;
     const a = b.dataset.ai;
@@ -166,7 +185,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     else if (a === "unpick") { this.noPick = true; this.syncContext(); this.focus(); }
     else if (a === "stop") this.stop();
     else if (a === "settings") this.host.settings();
-    else if (a === "new") { this.cards = []; this.history = []; this.script = ""; this.stage = ""; this.render(); this.focus(); }
+    else if (a === "new") this.clear();
+    else if (a === "pic") this.togglePicture();
     else if (a === "keep") this.keep();
     else if (a === "discard") void this.discard();
     else if (a === "reset") this.resetVars();
@@ -176,6 +196,12 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private key(e: KeyboardEvent) {
     const el = e.target as HTMLElement;
+    const sug = el.id === "ai-q" ? slashMatches(this.draft) : [];
+    if (sug.length && !e.isComposing) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); this.slashAt = (this.slashAt + (e.key === "ArrowDown" ? 1 : sug.length - 1)) % sug.length; this.syncSlash(); return; }
+      if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); this.takeSlash(sug[Math.min(this.slashAt, sug.length - 1)].name); return; }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.draft = ""; (el as HTMLTextAreaElement).value = ""; this.syncSlash(); return; }
+    }
     if (el.id === "ai-q" && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!this.running) void this.send(); return; }
     if (e.key === "Escape" && this.running) { e.preventDefault(); e.stopPropagation(); this.stop(); return; }
     if (this.pending && e.key === "Escape" && el.tagName !== "TEXTAREA") { e.preventDefault(); e.stopPropagation(); void this.discard(); return; }
@@ -195,6 +221,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = e.target as HTMLInputElement;
     if (el.id === "ai-q") {
       this.draft = el.value;
+      this.slashAt = 0;
+      this.syncSlash();
       const tk = this.root.querySelector("[data-v=aitokens]");
       if (tk) tk.textContent = this.tokensText(this.noPick ? NO_PICK : this.host.pick());
     }
@@ -239,22 +267,114 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   /** Sends the composer's text (FR-AI-010); `given` = the picks a right-click or the quick prompt names. */
   async send(text = this.draft.trim(), given?: Pick) {
     if (!text || this.running) return;
-    const pick = given ?? (this.noPick ? NO_PICK : this.host.pick());
+    const sl = parseSlash(text), ask: Ask = {};
+    if (sl && !("cmd" in sl)) {
+      // A command that cannot run stays in the box to be put right.
+      const tx = "unknown" in sl ? () => t("There is no command /{name}. Type / to see the commands", { name: sl.unknown }) : () => t("Type the request after /{name}", { name: sl.missing.name });
+      this.cards.push({ who: "info", tx });
+      this.render(); this.focus(); return;
+    }
+    if (sl) {
+      const n = sl.cmd.name;
+      if (n === "help" || n === "picture" || n === "clear") {
+        if (!given) this.draft = "";
+        if (n === "help") { this.cards.push({ who: "info", tx: () => SLASH.map(c => `/${c.name}: ${t(c.help)}`).join("\n") }); this.render(); this.focus(); }
+        else if (n === "picture") this.togglePicture(true);
+        else this.clear();
+        return;
+      }
+      text = sl.rest;
+      if (n === "new") ask.fresh = true;
+      else ask.force = n === "fast" ? "fast" : "reasoning";
+    }
+    const pick = ask.fresh ? NO_PICK : given ?? (this.noPick ? NO_PICK : this.host.pick());
     const why = notReady();
     if (why) { toast(t(why), "warn"); return; }
     if (this.pending) this.keep();
-    const blocked = this.host.blocked();
+    const blocked = ask.fresh ? "" : this.host.blocked();
     if (blocked) { this.cards.push({ who: "info", tx: () => t(blocked) }); this.render(); return; }
     if (!given) this.draft = "";
     this.noPick = false;
-    this.cards.push({ who: "you", text, pick });
-    await this.request(turnMessages(this.history, text), text, undefined, pick);
+    const image = loadConfig().picture && !ask.fresh ? await this.host.picture().catch(() => null) : null;
+    // /new starts the new part's own conversation: the open part's is left as it is.
+    if (ask.fresh) { this.save(); ask.from = this.chatKey; this.chatKey = ""; this.cards = []; this.history = []; this.script = ""; }
+    this.cards.push({ who: "you", text, pick, pic: !!image });
+    await this.request(turnMessages(this.history, text, image ?? undefined), text, undefined, pick, ask);
   }
 
-  private async request(messages: ChatMessage[], text: string, script?: string, pick: Pick = NO_PICK) {
+  /** Suggestions while the box holds "/" and the start of a command (FR-AI-016). */
+  private slashHtml() {
+    const sug = slashMatches(this.draft);
+    if (!sug.length) return `<ul class="ai-slash" id="ai-slash" hidden></ul>`;
+    const at = Math.min(this.slashAt, sug.length - 1);
+    return `<ul class="ai-slash" id="ai-slash" role="listbox" aria-label="${esc(t("Commands"))}">${sug.map((c, i) => `<li role="option" aria-selected="${i === at}"><button type="button" tabindex="-1" data-ai-slash="${c.name}"><kbd translate="no">/${c.name}</kbd> ${esc(t(c.help))}</button></li>`).join("")}</ul>`;
+  }
+
+  private syncSlash() {
+    const el = this.root.querySelector("#ai-slash");
+    if (el) el.outerHTML = this.slashHtml();
+    const q = this.root.querySelector("#ai-q");
+    if (slashMatches(this.draft).length) q?.setAttribute("aria-controls", "ai-slash"); else q?.removeAttribute("aria-controls");
+  }
+
+  private takeSlash(name: string) {
+    const c = SLASH.find(x => x.name === name);
+    if (!c) return;
+    if (!c.args) { this.draft = ""; void this.send(`/${name}`); return; }
+    this.draft = `/${name} `;
+    const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+    if (q) { q.value = this.draft; q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+    this.syncSlash();
+  }
+
+  /** The picture switch: on = a picture of the view goes with each request, off = the metadata-only lock. */
+  private togglePicture(say = false) {
+    const c = loadConfig();
+    if (c.picture) delete c.picture; else c.picture = true;
+    saveConfig(c);
+    if (say) this.cards.push({ who: "info", tx: () => c.picture ? t("A picture of the view now goes with each request") : t("Pictures stay here: only names, sizes, variables and picks go") });
+    this.render();
+    this.root.querySelector<HTMLElement>(say ? "#ai-q" : "[data-ai=pic]")?.focus();
+  }
+
+  /** Forgets this document's conversation. */
+  private clear() {
+    if (this.running) return;
+    this.cards = []; this.history = []; this.script = ""; this.stage = "";
+    dropChat(localStorage, this.chatKey);
+    this.render(); this.focus();
+  }
+
+  /** Keeps the conversation with its document in this browser (FR-AI-017). */
+  private save(key = this.chatKey) {
+    if (!key) return;
+    const cards = this.cards.filter(k => (k.who === "you" || k.who === "ai") && k.text != null).map(k => ({ who: k.who as "you" | "ai", text: k.text!, ...(k.pick && pickCount(k.pick) ? { pick: k.pick } : {}) }));
+    saveChat(localStorage, key, { cards, history: this.history, script: this.script, at: Date.now() });
+  }
+
+  private restore(key: string) {
+    const c = loadChat(localStorage, key);
+    this.cards = c ? c.cards.map(k => ({ ...k })) : [];
+    this.history = c ? c.history : [];
+    this.script = c?.script ?? "";
+    this.stage = "";
+  }
+
+  /** The open document changed: its own conversation comes back (not while a request runs or waits for review). */
+  syncDoc() {
+    if (this.running || this.pending) return;
+    const key = this.host.doc()?.id ?? "";
+    if (key === this.chatKey) return;
+    this.save();
+    this.chatKey = key;
+    this.restore(key);
+    this.render();
+  }
+
+  private async request(messages: ChatMessage[], text: string, script?: string, pick: Pick = NO_PICK, ask: Ask = {}) {
     const c = loadConfig(), id = c.provider as ProviderId, s = settingsOf(c, id), info = providerInfo(id);
-    const doc = this.host.doc();
-    const which = pickModel(text, !!doc);
+    const doc = ask.fresh ? null : this.host.doc();
+    const which = pickModel(text, !!doc, ask.force);
     const model = (which === "fast" ? s.fast || s.reasoning : s.reasoning || s.fast)!;
     const ac = new AbortController();
     this.running = ac;
@@ -270,7 +390,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       const deps = {
         chat: script ? async () => "```js\n" + script + "\n```" : (msgs: ChatMessage[], signal?: AbortSignal) => chat(target, { system, messages: msgs, model }, fetch.bind(window), signal),
         run: async (code: string, signal?: AbortSignal) => {
-          const r = runInSandbox({ code, doc: this.host.doc(), version: this.host.version, limit: AI_LIMIT_S, log: () => {}, kernel: k, selection: pickSelection(pick) });
+          const r = runInSandbox({ code, doc: ask.fresh ? null : this.host.doc(), version: this.host.version, limit: AI_LIMIT_S, log: () => {}, kernel: k, selection: pickSelection(pick) });
           signal?.addEventListener("abort", () => r.stop());
           const d = await r.done;
           return { ok: d.ok && !d.asm, doc: d.doc, isNew: d.isNew, error: d.asm ? "The assistant works on parts" : d.error, line: d.line, stopped: d.stopped === "user" };
@@ -285,7 +405,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
         signal: ac.signal,
       };
       const res = await assist(messages, deps);
-      this.history = res.history;
+      this.history = res.history.map(({ role, content }) => ({ role, content }));
       this.script = res.script || this.script;
       if (res.stopped) { this.cards.push({ who: "info", tx: () => t("Stopped: nothing was changed") }); return; }
       if (!res.ok || !res.doc) {
@@ -294,9 +414,11 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       }
       if (res.note) this.cards.push({ who: "ai", text: res.note });
       const label = stepLabel(text);
-      const before = this.host.doc();
+      const before = ask.fresh ? null : this.host.doc();
       const isNew = !!res.isNew || !before;
       if (!isNew) this.host.ghost(true);
+      const prevKey = ask.fresh ? ask.from ?? "" : this.chatKey;
+      if (isNew && !ask.fresh) this.save();
       const mark = isNew ? null : this.host.mark();
       if (!this.host.apply(res.doc, isNew, label)) {
         this.host.ghost(false);
@@ -307,7 +429,9 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       // A new part has no step before it: parameter edits made during the review join one step after it.
       const after = isNew ? this.host.mark() : null;
       const vars = varChanges(isNew ? [] : before?.vars, res.doc.vars).map(v => ({ ...v }));
-      this.pending = { label, mark, after, isNew, vars, start: Object.fromEntries(vars.map(v => [v.name, v.expr])), script: res.script, volume: res.volume ?? 0 };
+      // The conversation goes on with the new part; Discard gives it back to the one before.
+      if (isNew) this.chatKey = this.host.doc()?.id ?? "";
+      this.pending = { prevKey, fresh: ask.fresh, label, mark, after, isNew, vars, start: Object.fromEntries(vars.map(v => [v.name, v.expr])), script: res.script, volume: res.volume ?? 0 };
       this.cards.push({ who: "info", tx: () => res.tries.length > 1 ? t("Built after {n} tries. Keep it or discard it.", { n: res.tries.length }) : t("Built. Keep it or discard it.") });
     } catch (e) {
       const m = () => e instanceof ProviderError ? t(e.message, e.params) : (e as Error).message;
@@ -315,6 +439,14 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     } finally {
       kept.k?.stop(false);
       this.running = null;
+      if (ask.fresh && !this.pending) {
+        // /new made nothing: the open part's conversation comes back with what was said.
+        const said = this.cards.filter(k => k.who === "info" || k.who === "fail");
+        this.chatKey = ask.from ?? "";
+        this.restore(this.chatKey);
+        this.cards.push(...said);
+      }
+      this.save();
       this.stage = "";
       this.host.busy(false);
       this.render();
@@ -341,6 +473,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     else if (p.after != null) this.host.collapse(p.after, p.label);
     this.host.ghost(false);
     this.cards.push({ who: "info", tx: () => p.isNew ? t("Kept as a new part") : t("Kept: Ctrl+Z undoes it in one step") });
+    this.save();
     this.render();
     this.focus();
   }
@@ -351,9 +484,15 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (!p) return;
     this.pending = null;
     this.host.ghost(false);
-    if (p.isNew) await this.host.closeNew();
+    if (p.isNew) {
+      dropChat(localStorage, this.chatKey);
+      await this.host.closeNew();
+      this.chatKey = p.prevKey ?? this.host.doc()?.id ?? "";
+      if (p.fresh) this.restore(this.chatKey);
+    }
     else if (p.mark != null) this.host.discardSince(p.mark);
     this.cards.push({ who: "info", tx: () => t("Discarded: the part is as it was") });
+    this.save();
     this.render();
     this.focus();
   }
