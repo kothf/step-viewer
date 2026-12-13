@@ -32,6 +32,13 @@ export function nextName(doc: PartDoc, type: FeatureType, cut = false, own?: str
   return `${base}${n}`;
 }
 
+/** Bases of the names features get when made ("Extrude", "Cut", …), longest first so "Revolve cut" wins over "Revolve". */
+const DEFAULT_BASES = [...new Set([...Object.values(BASE), "Cut", "Revolve cut", "Cut-Sweep", "Cut-Loft", "TablePattern", "CurvePattern", "FillPattern", "Boundary-Boss", "Cut-Boundary"])].sort((a, b) => b.length - a.length);
+/** True for a name a feature got when it was made (Extrude2), not one a person typed. */
+export function isDefaultName(name: string): boolean {
+  return DEFAULT_BASES.some(b => name.length > b.length && name.startsWith(b) && /^\d+$/.test(name.slice(b.length)));
+}
+
 export class DocStore {
   private undoStack: { doc: string; label: string; seq?: number }[] = [];
   private redoStack: { doc: string; label: string }[] = [];

@@ -17,6 +17,7 @@ import { declarations } from "../script/apiDocs";
 import { type Pick, NO_PICK, pickCount, pickSelection, pickText, tokenEstimate } from "./pick";
 import { DfmSection, type DfmFacts } from "./dfmPanel";
 import { ExplainSection, type ExplainFacts } from "./explainPanel";
+import { IntentSection } from "./intentPanel";
 import { EXPLAIN_PROMPT } from "./explain";
 import { EnclosureSection, type EncHost } from "./enclosurePanel";
 import { DrawingSection, type BuiltFacts, type ViewName } from "./fromDrawing";
@@ -61,6 +62,8 @@ export interface AiHost {
   /** Selects a feature in the tree; opens its panel. */
   selectFeature(id: string): void;
   editFeature(id: string): void;
+  /** One undo step on the open part from Tidy up my model (AI9); false when nothing changed. */
+  tidy(label: string, fn: (d: PartDoc) => boolean): boolean;
   /** The board-in-enclosure check's side of the open assembly (FR-AI-042). */
   enclosure: Omit<EncHost, "standoffWhy" | "standoffs"> & { editPart(comp: string): Promise<boolean> };
   /** Picks these faces in the view and turns the view to them. */
@@ -110,6 +113,8 @@ export class AiPanel {
   private dfmSig = "";
   private xp: ExplainSection;
   private xpSig = "";
+  private it: IntentSection;
+  private itSig = "";
   private fromDrw: DrawingSection;
   private drwSig = "";
   private enc: EnclosureSection;
@@ -132,6 +137,7 @@ export class AiPanel {
       if (el.classList.contains("ai-dfm")) this.dfm.toggle(el.open);
       else if (el.classList.contains("ai-explain")) this.xp.toggle(el.open);
       else if (el.classList.contains("ai-xoutline")) this.xp.setOutline(el.open);
+      else if (el.classList.contains("ai-intent")) this.it.toggle(el.open);
       else if (el.classList.contains("ai-fromdrw")) this.fromDrw.toggle(el.open);
       else if (el.classList.contains("ai-enc")) this.enc.toggle(el.open);
       else if (el.classList.contains("ai-study")) this.st.toggle(el.open);
@@ -161,6 +167,21 @@ export class AiPanel {
       wordsWhy: () => notReady(loadConfig()) || (this.running ? "The assistant is working on a request" : ""),
       words: (message, signal) => this.ask(EXPLAIN_PROMPT, message, signal),
     });
+    this.it = new IntentSection({
+      doc: () => (this.host.explain() ? this.host.doc() : null),
+      why: () => (this.host.doc() ? this.host.blocked() || (this.pending ? "Keep or discard the result under review first" : "") : "Open a part to tidy it"),
+      change: (label, fn) => this.host.tidy(label, fn),
+      show: id => this.host.selectFeature(id),
+      edit: id => this.host.editFeature(id),
+      askWhy: () => notReady(loadConfig()) || this.host.blocked() || busyWhy(),
+      ask: text => {
+        this.draft = text;
+        this.render();
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+      },
+    });
+    this.it.onRedraw = focus => { this.syncIntent(true); if (focus) this.root.querySelector<HTMLElement>(focus)?.focus(); };
     this.st = new StudySection({
       facts: () => this.host.study.facts(),
       why: () => this.host.blocked() || (this.host.doc() ? "" : "Open a part to check its study") || "Open a study on the Simulation tab to check it",
@@ -209,7 +230,7 @@ export class AiPanel {
     this.keepFolds();
     const act = document.activeElement as HTMLElement | null;
     // Focus inside the drawing section: keep its control (fields there have no data-ai).
-    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc, #rp-ai .ai-explain, #rp-ai .ai-study")) { keepPlace(this.root, () => this.render0(true)); return; }
+    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc, #rp-ai .ai-explain, #rp-ai .ai-study, #rp-ai .ai-intent")) { keepPlace(this.root, () => this.render0(true)); return; }
     this.render0();
   }
 
@@ -227,6 +248,7 @@ export class AiPanel {
   <button class="btn small" data-ai="settings">${t("Settings")}</button></div>
 ${why ? `<div class="ai-setup" role="note"><p>${esc(t(why))}</p><p class="muted">${t("The assistant writes macros with a model you choose. Your key stays in this browser and goes only to that provider.")}</p><button class="btn small primary" data-ai="settings">${t("Set up the assistant")}</button></div>` : ""}
 ${this.xp.html()}
+${this.it.html()}
 ${this.st.html()}
 ${this.dfm.html()}
 ${this.enc.html()}
@@ -251,6 +273,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     else if (dfmFocus) this.root.querySelector<HTMLElement>(dfmFocus)?.focus();
     this.dfmSig = this.dfm.sig();
     this.xpSig = this.xp.sig();
+    this.itSig = this.it.sig();
     this.drwSig = this.fromDrw.sig();
     this.encSig = this.enc.sig();
     this.stSig = this.st.sig();
@@ -261,6 +284,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.syncFromDrw();
     this.syncEnc();
     this.syncExplain();
+    this.syncIntent();
     this.syncStudy();
     const sig = this.dfm.sig();
     if (sig === this.dfmSig) return;
@@ -286,7 +310,34 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (xo) this.xp.setOutline(xo.open);
     const st = this.root.querySelector<HTMLDetailsElement>(".ai-study");
     if (st) this.st.toggle(st.open);
+    const it = this.root.querySelector<HTMLDetailsElement>(".ai-intent");
+    if (it) this.it.toggle(it.open);
   }
+
+  /** Redraws the Tidy up my model section alone (`force`), or when what it says changed. */
+  private syncIntent(force = false) {
+    const sig = this.it.sig();
+    if (!force && sig === this.itSig) return;
+    this.itSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-intent");
+    if (!el) return;
+    this.keepFolds();
+    if (force) el.outerHTML = this.it.html();
+    else keepPlace(this.root, () => { el.outerHTML = this.it.html(); });
+  }
+
+  /** Opens Tidy up my model and scrolls to it. */
+  showIntent() {
+    this.keepFolds();
+    this.it.show();
+    this.syncIntent(true);
+    const el = this.root.querySelector<HTMLElement>(".ai-intent");
+    el?.scrollIntoView({ block: "start" });
+    el?.querySelector<HTMLElement>("summary")?.focus();
+  }
+
+  /** The Tidy up my model section's state, for tests. */
+  intentState() { return this.it.state(); }
 
   /** Redraws the Check my study section alone when what it says changed. */
   private syncStudy() {
@@ -446,6 +497,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private click(e: Event) {
     if (this.xp.click(e)) return;
+    if (this.it.click(e)) return;
     if (this.st.click(e)) return;
     if (this.dfm.click(e)) return;
     if (this.enc.click(e)) return;
@@ -470,6 +522,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private key(e: KeyboardEvent) {
     if (this.st.key(e)) return;
+    if (this.it.key(e)) return;
     const el = e.target as HTMLElement;
     const sug = el.id === "ai-q" ? slashMatches(this.draft) : [];
     if (sug.length && !e.isComposing) {
@@ -494,6 +547,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private input(e: Event) {
     if (this.st.input(e)) return;
+    if (this.it.input(e)) return;
     const el = e.target as HTMLInputElement;
     if (el.id === "ai-q") {
       this.draft = el.value;

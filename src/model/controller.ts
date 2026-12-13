@@ -925,6 +925,14 @@ export class ModelController {
     return { doc: this.store.doc, statuses: this.last.statuses, texts, token: this.last };
   }
 
+  /** One undo step from Tidy up my model (docs/FRS-ai.md AI9); only while no command is open. */
+  tidyChange(label: string, fn: (d: PartDoc) => boolean): boolean {
+    if (!this.store || this.mode.kind !== "none") return false;
+    let ok = false;
+    const changed = this.store.change(label, d => { ok = fn(d); });
+    return ok && changed;
+  }
+
   /** Selects a feature in the tree and scrolls to it (as a click in the What's wrong list). */
   selectFeature(id: string) {
     if (!this.store?.feature(id)) return;
