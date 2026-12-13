@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.971.0] - 2026-12-13
+
+### Added
+
+- Assistant: Cost estimate. For the open part, what one part and a batch would cost by CNC milling, FDM printing, resin printing and laser cut and bent sheet metal, with the cheapest marked. Works with no provider or key.
+- Open a process to see its lines: stock or material, machine time, set-up shared by the batch, finishing. They add up to the cost per part.
+- Type the batch size, and see the cost per part at 1, 10, 100 and 1000 in a table. Machine, labour and material rates can be typed and are kept; Use the starting rates puts them back.
+- Copy as CSV, and Ask how to make it cheaper, which puts the figures in the request box for the Assistant.
+- The figures are rough shop estimates from the shape and your rates, not quotes.
+
 ## [1.970.0] - 2026-12-13
 
 ### Added
@@ -6904,7 +6914,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.970.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.971.0...HEAD
+[1.971.0]: https://github.com/kothf/step-viewer/compare/v1.970.0...v1.971.0
 [1.970.0]: https://github.com/kothf/step-viewer/compare/v1.969.0...v1.970.0
 [1.969.0]: https://github.com/kothf/step-viewer/compare/v1.968.0...v1.969.0
 [1.968.0]: https://github.com/kothf/step-viewer/compare/v1.967.0...v1.968.0
