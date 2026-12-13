@@ -54,8 +54,8 @@
 .ai-slash li[aria-selected="true"] button, .ai-slash button:hover { background: var(--accent-soft); }
 .ai-slash kbd { font-family: var(--mono); margin-right: 4px; }
 /* Check manufacturability (AI3) */
-.ai-dfm, .ai-enc, .ai-explain { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
-.ai-dfm > summary, .ai-enc > summary, .ai-explain > summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
+.ai-dfm, .ai-enc, .ai-explain, .ai-study { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
+.ai-dfm > summary, .ai-enc > summary, .ai-explain > summary, .ai-study > summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
 .ai-dfm > summary .ai-dfmn, .ai-enc > summary .ai-dfmn { font-weight: normal; margin-left: 6px; }
 .ai-dfmbody { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
 .ai-dfmhelp { margin: 0; font-size: var(--fs-caption); }
@@ -152,3 +152,17 @@
 .ai-xl-off, .ai-xl-rolled { color: var(--muted); }
 .ai-xwords { margin: 0; white-space: pre-wrap; border-left: 3px solid var(--accent); padding-left: 6px; }
 .ai-xwords.ai-fail { border-left-color: var(--danger); }
+/* Check my study (AI8) */
+.ai-study > summary .ai-xn { font-weight: normal; margin-left: 6px; }
+.ai-study > summary .ai-xn.bad { color: var(--danger); }
+.ai-sthead { margin: 0; }
+.ai-stlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ai-stf { border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 4px; padding: 4px 6px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.ai-stf .ai-sttext { flex: 1 1 12em; }
+.ai-stf .btn { margin-left: auto; }
+.ai-st-bad { border-left-color: var(--danger); }
+.ai-st-bad .ai-xmark { color: var(--danger); }
+.ai-st-warn { border-left-color: var(--warn-text); }
+.ai-st-warn .ai-xmark { color: var(--warn-text); }
+.ai-st-ok { border-left-color: var(--ok, #2f9e44); }
+#ai-stq { width: 100%; box-sizing: border-box; resize: vertical; }
