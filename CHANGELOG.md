@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.969.0] - 2026-12-13
+
+### Added
+
+- Vault: type what you are looking for as a sentence, such as "released aluminium parts changed last week" or "my drawings", in the search box of the vault panel or the explorer. It is read into conditions shown as chips above the list (Part, Released, Material: aluminium, Changed last week …). × on a chip searches again without it. Works in Russian too, with no provider or key.
+- When nothing matches, the list offers the search without one condition at a time, each with how many files it would find.
+- With the Assistant set up, words the search could not read offer Ask the Assistant. Only your sentence and the vault's state, field and kind names go to the model, never file names, card values or contents; names it gives that the vault does not have are said to be left out.
+
 ## [1.968.0] - 2026-12-13
 
 ### Added
@@ -6888,7 +6896,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.968.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.969.0...HEAD
+[1.969.0]: https://github.com/kothf/step-viewer/compare/v1.968.0...v1.969.0
 [1.968.0]: https://github.com/kothf/step-viewer/compare/v1.967.0...v1.968.0
 [1.967.0]: https://github.com/kothf/step-viewer/compare/v1.966.0...v1.967.0
 [1.966.0]: https://github.com/kothf/step-viewer/compare/v1.965.0...v1.966.0
