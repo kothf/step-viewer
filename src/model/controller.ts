@@ -4755,17 +4755,17 @@ export class ModelController {
     // The Simulation tab on: supports and loads for this face first, as other CAD apps offer them on the geometry.
     const study = !hit.edge && hit.faceId != null ? this.simHook?.menu?.(hit.faceId) ?? [] : [];
     if (study.length) items.push(...study, null);
-    if (this.host.assist && (aiPick.faces.length || aiPick.edges.length)) {
-      const x = e.clientX, y = e.clientY;
-      items.push([t("Edit with Assistant…"), () => this.host.assist!(x, y, "", aiPick)]);
-      if (aiPick.edges.length) items.push([t("Round or chamfer with Assistant…"), () => this.host.assist!(x, y, t("Round these edges") + " ", aiPick)]);
-      items.push(null);
-    }
     if (f) {
       const sk = "sketch" in f && typeof f.sketch === "string" ? this.store.feature(f.sketch) : undefined;
       items.push([t("Edit feature"), () => this.editFeature(f.id)]);
       if (sk) items.push([t("Edit sketch"), () => this.editFeature(sk.id)]);
       items.push([f.suppressed ? t("Unsuppress") : t("Suppress"), () => this.toggleSuppress(f.id)]);
+      items.push(null);
+    }
+    if (this.host.assist && (aiPick.faces.length || aiPick.edges.length)) {
+      const x = e.clientX, y = e.clientY;
+      items.push([t("Edit with Assistant…"), () => this.host.assist!(x, y, "", aiPick)]);
+      if (aiPick.edges.length) items.push([t("Round or chamfer with Assistant…"), () => this.host.assist!(x, y, t("Round these edges") + " ", aiPick)]);
       items.push(null);
     }
     const body = this.bodyAt(e.clientX, e.clientY);
