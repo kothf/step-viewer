@@ -175,6 +175,8 @@ export class AsmController {
   private gen = 0;
   private first = true;
   /** The last build's components and shown meshes: what Save keeps as the parts' display meshes. */
+  /** Counts finished builds: part of the token that says a board-in-enclosure check is out of date. */
+  private builtN = 0;
   private lastBuilt: { comps: Component[]; parts: { id: string; data: PartData }[] } | null = null;
   /** The display meshes the opened file kept, until a build of this document replaces them. */
   private filePreview: Uint8Array | null = null;
@@ -766,6 +768,7 @@ export class AsmController {
           if (r.parts.length) this.first = false;
           this.previewShown = false;
           this.lastBuilt = { comps: ex.doc.components, parts: r.parts.map(p => ({ id: p.id, data: p.data })) };
+          this.builtN++;
           this.applyOpacity();
           this.drawPicked();
         } catch (err) {
@@ -775,6 +778,8 @@ export class AsmController {
       } while (this.again);
       $("#asm-busy").hidden = true;
       this.building = false;
+      // Panels that read the built assembly (the Assistant's Board in enclosure) redraw on this.
+      window.dispatchEvent(new Event("mc-asm-built"));
       // Fasteners and parts with mate references get their mates once their faces are known.
       if (this.autoMates.length && this.addAutoMates()) return;
       // A part's geometry may have changed under its mates (AT-P4-2): solve again, as part of the same state.
@@ -6061,6 +6066,34 @@ export class AsmController {
     }
     return out;
   }
+
+  /**
+   * What the board-in-enclosure check (src/ai/enclosure.ts) needs: the shown top-level components with their
+   * meshes placed as drawn, and a token that changes when anything moves or is built again. Null with no
+   * assembly; `why` says why a check cannot run now (building, exploded).
+   */
+  enclosureFacts(): { comps: { id: string; name: string; meshes: { geo: THREE.BufferGeometry; m: THREE.Matrix4; data: PartData }[] }[]; token: string; why: string } | null {
+    if (!this.doc) return null;
+    const parts = this.host.viewer.parts, by = new Map<string, { id: string; name: string; meshes: { geo: THREE.BufferGeometry; m: THREE.Matrix4; data: PartData }[] }>();
+    let key = `${this.builtN}`;
+    parts.forEach((p, i) => {
+      const id = this.shownIds[i];
+      if (!id || !p.group.visible || !p.mesh.visible) return;
+      const top = topOf(id), c = this.comp(top);
+      if (!c || c.suppressed) return;
+      p.mesh.updateWorldMatrix(true, false);
+      const m = p.mesh.matrixWorld.clone();
+      key += "|" + i + ":" + m.elements.map(v => v.toFixed(4)).join(",");
+      let e = by.get(top);
+      if (!e) by.set(top, e = { id: top, name: c.name, meshes: [] });
+      e.meshes.push({ geo: p.mesh.geometry, m, data: p.data });
+    });
+    const why = this.building ? "The assembly is being built" : this.exploded ? "Collapse the exploded view first" : "";
+    return { comps: [...by.values()], token: key, why };
+  }
+
+  /** Selects these top-level components (the board-in-enclosure check's Locate). */
+  pickComponents(ids: string[]) { this.setPicked(ids); }
 
   /** Parts whose look a motion study changed: viewer part index → what it had. */
   private motionLooks = new Map<number, { visible: boolean; opacity: number; color: number; vc: boolean }>();

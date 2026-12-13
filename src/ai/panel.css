@@ -54,9 +54,9 @@
 .ai-slash li[aria-selected="true"] button, .ai-slash button:hover { background: var(--accent-soft); }
 .ai-slash kbd { font-family: var(--mono); margin-right: 4px; }
 /* Check manufacturability (AI3) */
-.ai-dfm { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
-.ai-dfm > summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
-.ai-dfm > summary .ai-dfmn { font-weight: normal; margin-left: 6px; }
+.ai-dfm, .ai-enc { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
+.ai-dfm > summary, .ai-enc > summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
+.ai-dfm > summary .ai-dfmn, .ai-enc > summary .ai-dfmn { font-weight: normal; margin-left: 6px; }
 .ai-dfmbody { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
 .ai-dfmhelp { margin: 0; font-size: var(--fs-caption); }
 .ai-dfmlim { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; }
@@ -121,3 +121,13 @@
 .ai-fdviews { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .ai-fdviews figure { margin: 0; text-align: center; font-size: var(--fs-caption); }
 .ai-fdviews img { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 3px; }
+
+/* Board in enclosure (AI6) */
+.ai-encsum { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; margin: 4px 0; align-items: baseline; }
+.ai-encsum dt { color: var(--muted); font-size: var(--fs-caption); }
+.ai-encsum dd { margin: 0; display: flex; gap: 6px; align-items: baseline; justify-content: flex-end; white-space: nowrap; }
+.ai-enchole { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); }
+.ai-enchole th { text-align: left; font-weight: 600; color: var(--muted); padding: 2px 4px; }
+.ai-enchole td { padding: 2px 4px; border-top: 1px solid var(--line); }
+.ai-enchole tr.sel td { background: var(--accent-soft); }
+.ai-enchole .ai-hst-needs, .ai-enchole .ai-hst-short { color: var(--warn-text); }

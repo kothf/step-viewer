@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.961.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Board in enclosure: with an assembly open, check a board and its parts against the enclosure, with no provider or key. The board and the enclosure are guessed and can be changed.
+- It lists parts that go through a wall and parts closer to a wall than the smallest clearance you set, and shows the board thickness, the nearest part, the board edge to the wall, the tallest part with the room above it and the gap under the board. Locate shows each one on the model.
+- Mounting holes are listed with the screw that fits and what is under each: a standoff that touches the board, one that stops short, or the standoff height it needs. Add standoffs with Assistant opens the enclosure part and writes the request with the positions, for you to send.
+
 ## [1.960.0] - 2026-12-13
 
 ### Added
@@ -6821,7 +6829,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.960.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.961.0...HEAD
+[1.961.0]: https://github.com/kothf/step-viewer/compare/v1.960.0...v1.961.0
 [1.960.0]: https://github.com/kothf/step-viewer/compare/v1.959.0...v1.960.0
 [1.959.0]: https://github.com/kothf/step-viewer/compare/v1.958.0...v1.959.0
 [1.958.0]: https://github.com/kothf/step-viewer/compare/v1.957.0...v1.958.0
