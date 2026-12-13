@@ -13,6 +13,7 @@ import type { AsmDoc } from "../asm/types";
 import { userMaterials } from "../tools/materials";
 import type { AskRequest } from "./ask";
 import { exportBytes } from "./exportFile";
+import { buildAsm } from "./asmBuild";
 export const DEFAULT_LIMIT_S = 60;
 
 export interface RunOptions {
@@ -113,6 +114,25 @@ export function runInSandbox(o: RunOptions): Running {
         files.push({ name: m.req.name, data });
         send({ type: "answer", id: m.id, value: { name: m.req.name, size: data.length } });
       } catch (e) { if (!over) send({ type: "answer", id: m.id, error: (e as Error).message || "The file could not be made" }); }
+      finally { resume(); }
+    } else if (m.type === "asmBuild") {
+      pause();
+      try {
+        const doc = m.doc;
+        await fillText(doc);
+        checkAsm(doc);
+        const k = await o.kernel();
+        const built = await buildAsm({
+          part: async d => {
+            const r = await k.rebuild(d, d.color ?? [0.62, 0.66, 0.72]);
+            if (!r) throw new Error("The build was replaced by a newer one");
+            return { data: r.data, names: r.faceNames, props: r.props };
+          },
+          interference: (flat, touch) => k.interference(flat, touch),
+        }, doc, m.o);
+        if (over) return;
+        send({ type: "answer", id: m.id, value: built });
+      } catch (e) { if (!over) send({ type: "answer", id: m.id, error: (e as Error).message || "The assembly could not be built" }); }
       finally { resume(); }
     } else if (m.type === "done") {
       const r = m.result;

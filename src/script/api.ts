@@ -17,6 +17,8 @@ import type { Feature, FeatureType, GlobalVar, Num, PartDoc, PlaneRef, SketchFea
 import { applyHoleSize } from "../model/advHole";
 import { holeSize, majorOf } from "../model/holes";
 import { isSheetBase } from "../sheetmetal/types";
+import type { AsmBuilt, AsmBuildInfo } from "./asmBuild";
+export type { AsmBuildInfo } from "./asmBuild";
 import { EXPORT_FORMATS, EXPORT_QUALITY, TEXT_FILES, exportFileName, type AskRequest, type ExportRequest } from "./ask";
 
 export const API_VERSION = 1;
@@ -53,6 +55,8 @@ export interface ScriptHost {
   ask?(q: AskRequest): Promise<unknown>;
   /** Makes a file the run exports (FR-SC-140); the page saves it once the run ended well. */
   exportFile?(r: ExportRequest): Promise<{ name: string; size: number }>;
+  /** Solves and weighs an assembly, and checks interference when asked (FR-SC-170..172). */
+  buildAsm?(doc: AsmDoc, o: { interference: boolean; touch: boolean }): Promise<AsmBuilt>;
 }
 /** What `part.export` and `asm.export` give: the file name and its size in bytes. */
 export interface Exported { name: string; size: number }
@@ -1381,177 +1385,230 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
 
   // ---------- the assembly (FR-SC-080..085) ----------
 
-  const A = () => { if (!asmDoc) throw new ScriptError("No assembly is open: call mc.newAsm() first."); return asmDoc; };
-  /** A plain number: mm, or degrees for angles. */
-  const plain = (x: unknown, what: string): number => {
-    if (typeof x !== "number" || !Number.isFinite(x)) throw new ScriptError(`${what} must be a number`);
-    return x;
-  };
-  const v3 = (x: unknown, what: string): V3 => {
-    if (!Array.isArray(x) || x.length !== 3) throw new ScriptError(`${what} is [x, y, z]`);
-    return [plain(x[0], `${what}[0]`), plain(x[1], `${what}[1]`), plain(x[2], `${what}[2]`)];
-  };
-  interface CompHandle { id: string; name: string; part: string; ref(face: FaceHandle | string): MateRef; toString(): string }
-  const compOf = (c: unknown): Component => {
-    const k = typeof c === "string" ? c : (c as CompHandle)?.id;
-    const x = A().components.find(y => y.id === k || y.name === k);
-    if (!x) throw new ScriptError(`There is no component "${typeof c === "string" ? c : (c as CompHandle)?.name ?? c}"`);
-    return x;
-  };
-  const compHandle = (c: Component): CompHandle => ({
-    id: c.id, name: c.name, part: A().parts[c.part]?.name ?? c.part,
-    /** A face of this component for a mate or a pattern direction. */
-    ref(face: FaceHandle | string): MateRef {
-      const name = typeof face === "string" ? face : face?.face;
-      if (typeof name !== "string" || !name) throw new ScriptError(`${c.name}.ref(face): give a face, e.g. extrude.face("top")`);
-      const entry = A().parts[c.part];
-      const head = name.split(":")[0];
-      if (entry && !entry.asm && !entry.doc.features.some(f => f.id === head)) throw new ScriptError(`${c.name} has no face "${name}": its part ${entry.name} has no feature "${head}"`);
-      return { comp: c.id, face: name };
-    },
-    toString() { return c.name; },
-  });
-  const refOf = (r: unknown, what: string): MateRef => {
-    const m = r as MateRef;
-    if (!m || typeof m.comp !== "string" || typeof m.face !== "string") throw new ScriptError(`${what} is comp.ref(face)`);
-    compOf(m.comp);
-    return { comp: m.comp, face: m.face };
-  };
-  /** The embedded part a part handle stands for. */
-  const keyOf = (p: unknown): string => {
-    const d = A();
-    if (typeof p === "string") {
-      const k = d.parts[p] ? p : Object.keys(d.parts).find(x => d.parts[x].name === p);
-      if (!k) throw new ScriptError(`The assembly has no part "${p}": make one with asm.newPart("${p}")`);
+  /** A copy for the kernel, every part's expressions worked out (sub-assemblies too). */
+  const asmCopy = (d: AsmDoc): AsmDoc => { const c = copy(d); refreshAll(c); return c; };
+  const topAsm = (): AsmDoc => { if (!asmDoc) throw new ScriptError("No assembly is open: call mc.newAsm() first."); return asmDoc; };
+  /** One handle per assembly document: the open one and each sub-assembly inside it (FR-SC-174). */
+  const asmApis = new WeakMap<AsmDoc, ReturnType<typeof asmScope>>();
+  const asmFor = (d: AsmDoc) => { let h = asmApis.get(d); if (!h) { h = asmScope(() => d, false); asmApis.set(d, h); } return h; };
+  function asmScope(A: () => AsmDoc, top: boolean) {
+    /** A plain number: mm, or degrees for angles. */
+    const plain = (x: unknown, what: string): number => {
+      if (typeof x !== "number" || !Number.isFinite(x)) throw new ScriptError(`${what} must be a number`);
+      return x;
+    };
+    const v3 = (x: unknown, what: string): V3 => {
+      if (!Array.isArray(x) || x.length !== 3) throw new ScriptError(`${what} is [x, y, z]`);
+      return [plain(x[0], `${what}[0]`), plain(x[1], `${what}[1]`), plain(x[2], `${what}[2]`)];
+    };
+    interface CompHandle { id: string; name: string; part: string; ref(face: FaceHandle | string): MateRef; toString(): string }
+    const compOf = (c: unknown): Component => {
+      const k = typeof c === "string" ? c : (c as CompHandle)?.id;
+      const x = A().components.find(y => y.id === k || y.name === k);
+      if (!x) throw new ScriptError(`There is no component "${typeof c === "string" ? c : (c as CompHandle)?.name ?? c}"`);
+      return x;
+    };
+    const compHandle = (c: Component): CompHandle => ({
+      id: c.id, name: c.name, part: A().parts[c.part]?.name ?? c.part,
+      /** A face of this component for a mate or a pattern direction. */
+      ref(face: FaceHandle | string): MateRef {
+        const name = typeof face === "string" ? face : face?.face;
+        if (typeof name !== "string" || !name) throw new ScriptError(`${c.name}.ref(face): give a face, e.g. extrude.face("top")`);
+        const entry = A().parts[c.part];
+        if (entry?.asm) throw new ScriptError(`${c.name} is a sub-assembly: mate its parts inside it (asm.sub("${entry.name}").mate(...)), or mate to another component`);
+        const head = name.split(":")[0];
+        if (entry && !entry.asm && !entry.doc.features.some(f => f.id === head)) throw new ScriptError(`${c.name} has no face "${name}": its part ${entry.name} has no feature "${head}"`);
+        return { comp: c.id, face: name };
+      },
+      toString() { return c.name; },
+    });
+    const refOf = (r: unknown, what: string): MateRef => {
+      const m = r as MateRef;
+      if (!m || typeof m.comp !== "string" || typeof m.face !== "string") throw new ScriptError(`${what} is comp.ref(face)`);
+      compOf(m.comp);
+      return { comp: m.comp, face: m.face };
+    };
+    /** The embedded part a part handle stands for. */
+    const keyOf = (p: unknown): string => {
+      const d = A();
+      if (typeof p === "string") {
+        const k = d.parts[p] ? p : Object.keys(d.parts).find(x => d.parts[x].name === p);
+        if (!k) throw new ScriptError(`The assembly has no part "${p}": make one with asm.newPart("${p}")`);
+        return k;
+      }
+      const k = Object.keys(d.parts).find(x => { const e = d.parts[x]; return e.asm ? asmApis.get(e.asm) === p : partApis.get(e.doc) === p; });
+      if (!k) throw new ScriptError("This takes a part or sub-assembly of this assembly: asm.newPart(name), asm.part(name), asm.newSub(name) or asm.sub(name)");
       return k;
-    }
-    const k = Object.keys(d.parts).find(x => partApis.get(d.parts[x].doc) === p);
-    if (!k) throw new ScriptError("insert() takes a part of this assembly: asm.newPart(name) or asm.part(name)");
-    return k;
-  };
-  const tfOf = (o: { at?: unknown; rotate?: unknown }, old: Tf | null): Tf => {
-    const at = o.at != null ? v3(o.at, "at") : old ? [old[3], old[7], old[11]] as V3 : [0, 0, 0] as V3;
-    const rot = o.rotate != null ? v3(o.rotate, "rotate") : old ? poseAngles(old) : [0, 0, 0] as V3;
-    return fromPose(at, rot);
-  };
-  /** Components a pattern adds (one per seed and instance past the first), for the BOM. */
-  const instances = (d: AsmDoc) => {
-    const out: string[] = [];
-    for (const pt of d.patterns ?? []) {
-      if (pt.suppressed) continue;
-      for (const s of pt.seeds) {
-        const c = d.components.find(x => x.id === s);
-        if (c && !c.suppressed) for (let i = 1; i < pt.count; i++) out.push(c.part);
+    };
+    const tfOf = (o: { at?: unknown; rotate?: unknown }, old: Tf | null): Tf => {
+      const at = o.at != null ? v3(o.at, "at") : old ? [old[3], old[7], old[11]] as V3 : [0, 0, 0] as V3;
+      const rot = o.rotate != null ? v3(o.rotate, "rotate") : old ? poseAngles(old) : [0, 0, 0] as V3;
+      return fromPose(at, rot);
+    };
+    /** Components a pattern adds (one per seed and instance past the first), for the BOM. */
+    const instances = (d: AsmDoc) => {
+      const out: string[] = [];
+      for (const pt of d.patterns ?? []) {
+        if (pt.suppressed) continue;
+        for (const s of pt.seeds) {
+          const c = d.components.find(x => x.id === s);
+          if (c && !c.suppressed) for (let i = 1; i < pt.count; i++) out.push(c.part);
+        }
       }
-    }
-    return out;
-  };
+      return out;
+    };
 
-  const asm = {
-    get name() { return A().name; },
-    set name(v: string) { A().name = String(v); },
-    parts() {
-      const d = A();
-      return Object.entries(d.parts).map(([key, e]) => ({ key, name: e.name, uses: d.components.filter(c => c.part === key).length }));
-    },
-    newPart(name = "Part1") {
-      const d = A();
-      const pd = newPart(String(name));
-      const key = uid("p_");
-      d.parts[key] = { name: pd.name, file: `${pd.name}.mcadprt`, doc: pd };
-      return partFor(pd);
-    },
-    part(key: string) {
-      const e = A().parts[keyOf(key)];
-      if (e.asm) throw new ScriptError(`${e.name} is a sub-assembly: it cannot be changed as a part`);
-      return partFor(e.doc);
-    },
-    components() {
-      return A().components.map(c => ({ id: c.id, name: c.name, part: A().parts[c.part]?.name ?? c.part, fixed: !!c.fixed, suppressed: !!c.suppressed, at: [c.tf[3], c.tf[7], c.tf[11]] as V3 }));
-    },
-    component(key: string) { return compHandle(compOf(key)); },
-    insert(p: unknown, o: { at?: V3; rotate?: V3; fixed?: boolean; name?: string } = {}) {
-      const d = A(), key = keyOf(p), base = d.parts[key].name;
-      const n = d.components.filter(c => c.name.startsWith(`${base}<`)).length + 1;
-      const first = !d.components.length;
-      const name = o.name != null ? String(o.name) : `${base}<${n}>`;
-      if (d.components.some(c => c.name === name)) throw new ScriptError(`There is already a component "${name}"`);
-      const c: Component = { id: uid("c_"), name, part: key, tf: tfOf(o, null), ...(o.fixed ?? first ? { fixed: true } : {}) };
-      d.components.push(c);
-      return compHandle(c);
-    },
-    move(comp: unknown, o: { at?: V3; rotate?: V3 }) {
-      const c = compOf(comp);
-      if (!o || (o.at == null && o.rotate == null)) throw new ScriptError("move(comp, { at, rotate })");
-      c.tf = tfOf(o, c.tf);
-    },
-    fix(comp: unknown, on = true) { const c = compOf(comp); if (on) c.fixed = true; else delete c.fixed; },
-    suppress(comp: unknown, on = true) { const c = compOf(comp); if (on) c.suppressed = true; else delete c.suppressed; },
-    remove(comp: unknown) {
-      const d = A(), c = compOf(comp);
-      d.components = d.components.filter(x => x.id !== c.id);
-      const uses = (r?: MateRef) => r?.comp === c.id;
-      if (d.mates) d.mates = d.mates.filter(m => !uses(m.a) && !uses(m.b) && !uses(m.c) && !uses(m.d));
-      if (d.patterns) d.patterns = d.patterns.map(pt => ({ ...pt, seeds: pt.seeds.filter(s => s !== c.id) })).filter(pt => pt.seeds.length && !uses(pt.dir ?? undefined));
-      if (!d.components.some(x => x.part === c.part)) delete d.parts[c.part];
-    },
-    mate(type: MateType, a: unknown, b: unknown, o?: number | { value?: number; flip?: boolean; align?: "aligned" | "anti"; name?: string }) {
-      const d = A();
-      if (!SCRIPT_MATES.includes(type)) throw new ScriptError(`Mate type "${type}": use ${SCRIPT_MATES.join(", ")}`);
-      const ra = refOf(a, "The first face"), rb = refOf(b, "The second face");
-      if (ra.comp === rb.comp) throw new ScriptError("A mate joins two different components");
-      const opt = typeof o === "number" ? { value: o } : o ?? {};
-      if (opt.align != null && opt.align !== "aligned" && opt.align !== "anti") throw new ScriptError(`align "${opt.align}": use "aligned" or "anti"`);
-      d.mates ??= [];
-      const name = opt.name != null ? String(opt.name) : mateName(d.mates, type);
-      if (d.mates.some(m => m.name === name)) throw new ScriptError(`There is already a mate "${name}"`);
-      const m: Mate = { id: uid("m_"), name, type, a: ra, b: rb, ...(opt.align ? { align: opt.align } : {}) };
-      if (type === "distance" || type === "angle") {
-        if (opt.value == null) throw new ScriptError(`A ${type} mate needs a value (${type === "angle" ? "degrees" : "mm"})`);
-        const v = plain(opt.value, "value");
-        m.value = type === "angle" ? v * DEG : v;
-        if (opt.flip) m.flip = true;
-      }
-      if (type === "lock") m.rel = compose(invert(compOf(ra.comp).tf), compOf(rb.comp).tf);
-      d.mates.push(m);
-      return { id: m.id, name: m.name, type: m.type };
-    },
-    pattern(seeds: unknown, o: { kind?: "linear" | "circular"; dir?: MateRef; count?: number; spacing?: number; equal?: boolean; flip?: boolean; name?: string } = {}) {
-      const d = A();
-      const ss = (Array.isArray(seeds) ? seeds : [seeds]).map(x => compOf(x).id);
-      if (!ss.length) throw new ScriptError("pattern() needs a component to repeat");
-      const kind = o.kind ?? "linear";
-      if (kind !== "linear" && kind !== "circular") throw new ScriptError(`kind "${kind}": use "linear" or "circular"`);
-      const count = Math.round(plain(o.count ?? 2, "count"));
-      if (!(count >= 2 && count <= 1000)) throw new ScriptError("count: 2 to 1000 instances, the seed included");
-      if (o.dir == null) throw new ScriptError(`pattern(): give dir, a face of a component (${kind === "linear" ? "its normal" : "a round face's axis"})`);
-      const dir = refOf(o.dir, "dir");
-      const sp = plain(o.spacing ?? (kind === "circular" ? 360 / count : 10), "spacing");
-      const n = (d.patterns ?? []).filter(x => x.kind === kind).length + 1;
-      const pt: CompPattern = { id: uid("cp_"), name: o.name != null ? String(o.name) : kind === "circular" ? `CircPattern${n}` : `LinearPattern${n}`, kind, seeds: ss, dir, count, spacing: kind === "circular" ? sp * DEG : sp, ...(o.equal ? { equal: true } : {}), ...(o.flip ? { flip: true } : {}) };
-      (d.patterns ??= []).push(pt);
-      return { id: pt.id, name: pt.name, type: "pattern" };
-    },
-    mates() { return (A().mates ?? []).map(m => ({ id: m.id, name: m.name, type: m.type, a: { ...m.a }, b: { ...m.b }, suppressed: !!m.suppressed })); },
-    removeMate(key: string) {
-      const d = A(), n = (d.mates ?? []).length;
-      d.mates = (d.mates ?? []).filter(m => m.id !== key && m.name !== key);
-      if (d.mates.length === n) throw new ScriptError(`There is no mate "${key}"`);
-    },
-    bom() {
-      const d = A(), qty = new Map<string, number>();
-      const used = [...d.components.filter(c => !c.suppressed).map(c => c.part), ...instances(d)];
-      for (const k of used) qty.set(k, (qty.get(k) ?? 0) + 1);
-      return [...qty].map(([k, q], i) => ({ item: i + 1, name: d.parts[k]?.name ?? k, qty: q }));
-    },
-    json() { return copy(A()); },
-    /** Makes a STEP, STL or 3MF file of the assembly; saved when the run ends well (FR-SC-140). */
-    async export(format: "step" | "stl" | "3mf", opts?: { name?: string; quality?: "coarse" | "fine" | "xfine" }): Promise<Exported> {
-      const d = A();
-      for (const e of Object.values(d.parts)) if (!e.asm) refreshExprs(e.doc, "mm");
-      return exportOf("asm", d, format, opts);
-    },
-  };
+    const asm = {
+      get name() { return A().name; },
+      set name(v: string) { A().name = String(v); },
+      parts() {
+        const d = A();
+        return Object.entries(d.parts).map(([key, e]) => ({ key, name: e.name, uses: d.components.filter(c => c.part === key).length, sub: !!e.asm }));
+      },
+      newPart(name = "Part1") {
+        const d = A();
+        const pd = newPart(String(name));
+        const key = uid("p_");
+        d.parts[key] = { name: pd.name, file: `${pd.name}.mcadprt`, doc: pd };
+        return partFor(pd);
+      },
+      part(key: string) {
+        const e = A().parts[keyOf(key)];
+        if (e.asm) throw new ScriptError(`${e.name} is a sub-assembly: use asm.sub("${e.name}")`);
+        return partFor(e.doc);
+      },
+      /** A new sub-assembly kept inside this one (FR-SC-174): build it like an assembly, then insert it; it moves as one. */
+      newSub(name = "SubAssembly1") {
+        const d = A(), n = String(name);
+        if (Object.values(d.parts).some(e => e.name === n)) throw new ScriptError(`There is already a part or sub-assembly "${n}"`);
+        const sub: AsmDoc = { schema: 1, kind: "assembly", id: uid("a_"), name: n, units: { ...d.units }, components: [], parts: {} };
+        d.parts[uid("p_")] = { name: n, file: `${n}.mcadasm`, doc: newPart(n), asm: sub };
+        return asmFor(sub);
+      },
+      /** A sub-assembly of this one, by name. */
+      sub(key: string) {
+        const e = A().parts[keyOf(key)];
+        if (!e.asm) throw new ScriptError(`${e.name} is a part: use asm.part("${e.name}")`);
+        return asmFor(e.asm);
+      },
+      components() {
+        return A().components.map(c => ({ id: c.id, name: c.name, part: A().parts[c.part]?.name ?? c.part, fixed: !!c.fixed, suppressed: !!c.suppressed, at: [c.tf[3], c.tf[7], c.tf[11]] as V3 }));
+      },
+      component(key: string) { return compHandle(compOf(key)); },
+      insert(p: unknown, o: { at?: V3; rotate?: V3; fixed?: boolean; name?: string } = {}) {
+        const d = A(), key = keyOf(p), base = d.parts[key].name;
+        const n = d.components.filter(c => c.name.startsWith(`${base}<`)).length + 1;
+        const first = !d.components.length;
+        const name = o.name != null ? String(o.name) : `${base}<${n}>`;
+        if (d.components.some(c => c.name === name)) throw new ScriptError(`There is already a component "${name}"`);
+        const c: Component = { id: uid("c_"), name, part: key, tf: tfOf(o, null), ...(o.fixed ?? first ? { fixed: true } : {}) };
+        d.components.push(c);
+        return compHandle(c);
+      },
+      move(comp: unknown, o: { at?: V3; rotate?: V3 }) {
+        const c = compOf(comp);
+        if (!o || (o.at == null && o.rotate == null)) throw new ScriptError("move(comp, { at, rotate })");
+        c.tf = tfOf(o, c.tf);
+      },
+      fix(comp: unknown, on = true) { const c = compOf(comp); if (on) c.fixed = true; else delete c.fixed; },
+      suppress(comp: unknown, on = true) { const c = compOf(comp); if (on) c.suppressed = true; else delete c.suppressed; },
+      /** Puts another part or sub-assembly in a component's place (FR-SC-173); mates whose faces the new one lacks go. */
+      replace(comp: unknown, p: unknown) {
+        const d = A(), c = compOf(comp), key = keyOf(p), old = c.part;
+        if (key === old) return { lost: [] as string[] };
+        const e = d.parts[key];
+        const has = (r?: MateRef) => !r || r.comp !== c.id || r.face.startsWith("@o:") || (!e.asm && e.doc.features.some(f => f.id === r.face.split(":")[0]));
+        const lost = (d.mates ?? []).filter(m => !has(m.a) || !has(m.b) || !has(m.c) || !has(m.d)).map(m => m.name);
+        if (d.mates) d.mates = d.mates.filter(m => !lost.includes(m.name));
+        if (d.patterns) d.patterns = d.patterns.filter(pt => { const ok = has(pt.dir ?? undefined); if (!ok) lost.push(pt.name); return ok; });
+        c.part = key;
+        if (!d.components.some(x => x.part === old)) delete d.parts[old];
+        return { lost };
+      },
+      remove(comp: unknown) {
+        const d = A(), c = compOf(comp);
+        d.components = d.components.filter(x => x.id !== c.id);
+        const uses = (r?: MateRef) => r?.comp === c.id;
+        if (d.mates) d.mates = d.mates.filter(m => !uses(m.a) && !uses(m.b) && !uses(m.c) && !uses(m.d));
+        if (d.patterns) d.patterns = d.patterns.map(pt => ({ ...pt, seeds: pt.seeds.filter(s => s !== c.id) })).filter(pt => pt.seeds.length && !uses(pt.dir ?? undefined));
+        if (!d.components.some(x => x.part === c.part)) delete d.parts[c.part];
+      },
+      mate(type: MateType, a: unknown, b: unknown, o?: number | { value?: number; flip?: boolean; align?: "aligned" | "anti"; name?: string }) {
+        const d = A();
+        if (!SCRIPT_MATES.includes(type)) throw new ScriptError(`Mate type "${type}": use ${SCRIPT_MATES.join(", ")}`);
+        const ra = refOf(a, "The first face"), rb = refOf(b, "The second face");
+        if (ra.comp === rb.comp) throw new ScriptError("A mate joins two different components");
+        const opt = typeof o === "number" ? { value: o } : o ?? {};
+        if (opt.align != null && opt.align !== "aligned" && opt.align !== "anti") throw new ScriptError(`align "${opt.align}": use "aligned" or "anti"`);
+        d.mates ??= [];
+        const name = opt.name != null ? String(opt.name) : mateName(d.mates, type);
+        if (d.mates.some(m => m.name === name)) throw new ScriptError(`There is already a mate "${name}"`);
+        const m: Mate = { id: uid("m_"), name, type, a: ra, b: rb, ...(opt.align ? { align: opt.align } : {}) };
+        if (type === "distance" || type === "angle") {
+          if (opt.value == null) throw new ScriptError(`A ${type} mate needs a value (${type === "angle" ? "degrees" : "mm"})`);
+          const v = plain(opt.value, "value");
+          m.value = type === "angle" ? v * DEG : v;
+          if (opt.flip) m.flip = true;
+        }
+        if (type === "lock") m.rel = compose(invert(compOf(ra.comp).tf), compOf(rb.comp).tf);
+        d.mates.push(m);
+        return { id: m.id, name: m.name, type: m.type };
+      },
+      pattern(seeds: unknown, o: { kind?: "linear" | "circular"; dir?: MateRef; count?: number; spacing?: number; equal?: boolean; flip?: boolean; name?: string } = {}) {
+        const d = A();
+        const ss = (Array.isArray(seeds) ? seeds : [seeds]).map(x => compOf(x).id);
+        if (!ss.length) throw new ScriptError("pattern() needs a component to repeat");
+        const kind = o.kind ?? "linear";
+        if (kind !== "linear" && kind !== "circular") throw new ScriptError(`kind "${kind}": use "linear" or "circular"`);
+        const count = Math.round(plain(o.count ?? 2, "count"));
+        if (!(count >= 2 && count <= 1000)) throw new ScriptError("count: 2 to 1000 instances, the seed included");
+        if (o.dir == null) throw new ScriptError(`pattern(): give dir, a face of a component (${kind === "linear" ? "its normal" : "a round face's axis"})`);
+        const dir = refOf(o.dir, "dir");
+        const sp = plain(o.spacing ?? (kind === "circular" ? 360 / count : 10), "spacing");
+        const n = (d.patterns ?? []).filter(x => x.kind === kind).length + 1;
+        const pt: CompPattern = { id: uid("cp_"), name: o.name != null ? String(o.name) : kind === "circular" ? `CircPattern${n}` : `LinearPattern${n}`, kind, seeds: ss, dir, count, spacing: kind === "circular" ? sp * DEG : sp, ...(o.equal ? { equal: true } : {}), ...(o.flip ? { flip: true } : {}) };
+        (d.patterns ??= []).push(pt);
+        return { id: pt.id, name: pt.name, type: "pattern" };
+      },
+      mates() { return (A().mates ?? []).map(m => ({ id: m.id, name: m.name, type: m.type, a: { ...m.a }, b: { ...m.b }, suppressed: !!m.suppressed })); },
+      removeMate(key: string) {
+        const d = A(), n = (d.mates ?? []).length;
+        d.mates = (d.mates ?? []).filter(m => m.id !== key && m.name !== key);
+        if (d.mates.length === n) throw new ScriptError(`There is no mate "${key}"`);
+      },
+      bom() {
+        const d = A(), qty = new Map<string, number>();
+        const used = [...d.components.filter(c => !c.suppressed).map(c => c.part), ...instances(d)];
+        for (const k of used) qty.set(k, (qty.get(k) ?? 0) + 1);
+        return [...qty].map(([k, q], i) => ({ item: i + 1, name: d.parts[k]?.name ?? k, qty: q }));
+      },
+      json() { return copy(A()); },
+      /** Solves the mates as the app does and weighs the assembly (FR-SC-170, FR-SC-171); the solved places are kept. */
+      async build(): Promise<AsmBuildInfo> {
+        const d = A();
+        if (!host.buildAsm) throw new ScriptError("Assemblies cannot be built here");
+        const r = await host.buildAsm(asmCopy(d), { interference: false, touch: false });
+        for (const c of d.components) if (r.tfs[c.id]) c.tf = r.tfs[c.id];
+        return r.info;
+      },
+      /** Overlapping components after the solve (FR-SC-172): pairs by name with the shared volume in mm³; `touch` also lists pairs that only touch. */
+      async interference(opts: { touch?: boolean } = {}): Promise<{ a: string; b: string; volume: number }[]> {
+        const d = A();
+        if (!host.buildAsm) throw new ScriptError("Assemblies cannot be built here");
+        const r = await host.buildAsm(asmCopy(d), { interference: true, touch: !!opts.touch });
+        for (const c of d.components) if (r.tfs[c.id]) c.tf = r.tfs[c.id];
+        return r.info.interference ?? [];
+      },
+      /** Makes a STEP, STL or 3MF file of the assembly; saved when the run ends well (FR-SC-140). */
+      async export(format: "step" | "stl" | "3mf", opts?: { name?: string; quality?: "coarse" | "fine" | "xfine" }): Promise<Exported> {
+        const d = A();
+        for (const e of Object.values(d.parts)) if (!e.asm) refreshExprs(e.doc, "mm");
+        return exportOf("asm", d, format, opts);
+      },
+    };
+    return asm;
+  }
+  const asm = asmScope(topAsm, true);
 
   // ---------- a drawing (FR-SC-086, SC4b) ----------
   // The sandbox has no drawing kernel: the run records what to make, and the page makes the drawing after it.
@@ -1715,10 +1772,20 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     /** The assembly working copy, its parts checked, or null when there is none. */
     finishAsm(): { doc: AsmDoc; isNew: boolean } | null {
       if (!asmDoc) return null;
-      for (const e of Object.values(asmDoc.parts)) if (!e.asm) { refreshExprs(e.doc, "mm"); check(e.doc); e.name = e.doc.name; }
+      refreshAll(asmDoc, true);
       return { doc: asmDoc, isNew: asmNew };
     },
   };
+}
+
+/** Works out every part's expressions in an assembly and its sub-assemblies; `named` also names entries after their documents and checks them. */
+function refreshAll(d: AsmDoc, named = false, depth = 0) {
+  if (depth > 8) return;
+  for (const e of Object.values(d.parts)) {
+    if (e.asm) { refreshAll(e.asm, named, depth + 1); if (named) e.name = e.asm.name; continue; }
+    refreshExprs(e.doc, "mm");
+    if (named) { check(e.doc); e.name = e.doc.name; }
+  }
 }
 
 /** How the console writes a value. */
@@ -1759,7 +1826,7 @@ export function checkAsm(d: AsmDoc) {
     if (!Array.isArray(c.tf) || c.tf.length !== 12 || !c.tf.every(Number.isFinite)) throw new ScriptError(`${c.name} has no valid placement`);
   }
   for (const m of d.mates ?? []) for (const r of [m.a, m.b]) if (!ids.has(r.comp) && !r.comp.includes("~") && !r.comp.includes("/")) throw new ScriptError(`${m.name} names a component that is not in the assembly`);
-  for (const e of Object.values(d.parts)) if (!e.asm) check(e.doc);
+  for (const e of Object.values(d.parts)) if (e.asm) checkAsm(e.asm); else check(e.doc);
 }
 
 /** What a run changed in an assembly: components added, changed and removed (mates and patterns count as changes). */

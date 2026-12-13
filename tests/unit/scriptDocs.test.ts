@@ -14,6 +14,7 @@ import { makeMc, type ScriptHost } from "../../src/script/api";
 import { API, CONTEXT, PRELUDE, SECTIONS, declarations, membersOf, reference, type Owner } from "../../src/script/apiDocs";
 import { EXAMPLES } from "../../src/script/macros";
 import { occ } from "./occ";
+import { buildAsmNode } from "./asmHost";
 
 let modeller: Modeller | null = null;
 const host: ScriptHost = {
@@ -36,6 +37,7 @@ const host: ScriptHost = {
     }
   },
   async exportFile(r) { return { name: r.name, size: 100 }; },
+  buildAsm: buildAsmNode,
 };
 
 /** A BREP of a 20 mm cube, the stand-in answer to `part.insert()`. */

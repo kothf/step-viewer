@@ -296,7 +296,7 @@ Compared with the macro and API interfaces of the large CAD apps: one desktop CA
 | Mass properties | Mass, centre, moments of inertia, principal axes | Volume, area, mass, centre, box | Inertia tensor, principal moments and axes | SC6 |
 | Sketch | Entities, relations (constraints), dimensions, read back the solved sketch | Entities (points, lines, rect, circle, arc, polygon, slot); dimensions only from expressions | Relations, dimensions, reading entities, solved state, splines, ellipses, text, offset | SC7 |
 | Selection, geometry queries | Selection sets, queries by created feature, geometry kind, parallel planes, adjacency, measure | Picks of the view at start (`mc.selection()`); `build()` lists faces and edges | Filters, adjacency, measure between references | SC8 |
-| Assemblies | Insert, mates, patterns, positions, interference, mass, replace, sub-assemblies | Insert, move, fix, suppress, remove, mate, pattern, BOM | Solved positions, interference, mass, replace, sub-assemblies | SC12 |
+| Assemblies | Insert, mates, patterns, positions, interference, mass, replace, sub-assemblies | Insert, move, fix, suppress, remove, mate, pattern, BOM | Solved positions, interference, mass, replace, sub-assemblies | SC12a (1.951.0) |
 | Drawings | Views of every kind, dimensions, notes, tables, sheets, edit existing drawings | Standard three views, title block, PDF/DXF export | Named, section and detail views, model dimensions, notes, balloons, BOM table, sheets, open existing | SC10 |
 | Export, import | Save as any format, open files, insert bodies | Drawing PDF/DXF only | STEP, STL, 3MF, DXF of a section/flat pattern; insert body from a file | SC9 |
 | Batch | Loop over files and folders | Run on files / folder | — | — |
@@ -472,3 +472,25 @@ A plugin command marked `"feature": true` does not change the part once: it adds
 | AT-SC11-3 | A cut on the boss's top face after it; the block made 20 thick | the key changes, ids stay, the cut still works: 64,000 + 455π mm³ |
 | AT-SC11-4 | The plugin missing; nothing made; suppressed; rolled back | old output kept with "Could not run again"; E-CUSTOM; suppressed with it; the bar before it leaves its output out |
 | AT-SC11-5 (hands-on) | Install the plugin, add the feature, edit by double-click, undo, save and open without the plugin | as above, through the interface |
+
+### 15.9 SC12a: assemblies solved, weighed and changed
+
+Assemblies in macros so far wrote mates and placements but could not see what the solve makes of them. `asm.build()` builds every part once, reads its faces as mate references, solves the mates the way the app does and weighs the result; the solved places are kept on the components. Sub-assemblies are kept inside the assembly (`asm.newSub`) and inserted like parts.
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-170 | `asm.build()` solves the mates as the app does: each top-level component's place (mm) and turn (degrees about X, Y, Z), the degrees of freedom left, mates that conflict or whose faces are gone, parts that failed to build. Problems are returned, not thrown. The solved places are written back to the components. |
+| FR-SC-171 | It also gives the volume, box, mass (kg), centre of mass and moments of inertia along the assembly's axes over every component counted: pattern copies and the parts inside sub-assemblies, suppressed ones left out. A part with no material leaves mass and inertia null and is listed; the centre is then that of the volume. |
+| FR-SC-172 | `asm.interference({ touch })` solves the same way and lists the pairs of components that overlap, by name, with the shared volume in mm³ (`touch` also lists pairs that only touch). |
+| FR-SC-173 | `asm.replace(component, part)` puts another part or sub-assembly in a component's place, keeps its place, deletes the mates and patterns on faces the new part lacks (a face is kept when the new part has a feature with the same id) and lists them; the old part goes when nothing else uses it. |
+| FR-SC-174 | `asm.newSub(name)` makes a sub-assembly inside the assembly, built with the same calls as an assembly; `asm.sub(name)` gives it back; `insert` places it as one component, which moves as one and cannot be mated as a whole (its parts are mated inside it). `parts()` says which entries are sub-assemblies. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC12-1 | Steel plate 100 × 60 × 20 with a Ø8 through hole; Ø8 × 30 steel pin inserted at (200, 10, −40), mated concentric and coincident | pin at (0, 0, 20) within 1e-5 mm and kept; 1 degree of freedom; volume 120,000 + 160π mm³; mass × 7.85e-6 kg/mm³; centre z = (V_plate·10 + V_pin·35)/V; Izz = the block's m(100² + 60²)/12 − hole + pin (m r²/2), within 0.01 kg·mm² |
+| AT-SC12-2 | A distance mate of 5 against the coincident one; the pin with no material | `ok` false, a conflict listed; mass and inertia null, "Pin" unweighed; no error thrown |
+| AT-SC12-3 | A second pin fixed through the plate | one pair Plate<1> / Pin<2>, 320π mm³ within 0.5 |
+| AT-SC12-4 | The pin replaced by a square peg; then by a copy with the same feature ids | both mates lost and listed, the pin part gone; the copy keeps them |
+| AT-SC12-5 | A shelf 200 × 100 × 10 at z 50 on two copies of a "Leg set" sub-assembly (two 10 × 10 × 50 legs) | 5 instances; volume 220,000 mm³; centre z = (200,000·55 + 20,000·25)/220,000; box to the shelf's edge and the second set's legs; a sub-assembly component refuses a face reference |
+| AT-SC12-6 (smoke) | The pin joint built in the Macros window of an open assembly | the run's log has the solved pin height and the mass |
+| AT-SC12-7 (hands-on) | The pin joint from the Macros window: build, interference, replace; the assembly that opens | values in the log as above; the opened assembly shows the solved places and the replaced part |
