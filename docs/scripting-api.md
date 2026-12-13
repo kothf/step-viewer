@@ -1070,6 +1070,76 @@ const m = await p.measure(plate.face("top"), plate.face("bottom"));
 log(m.distance, m.angle);
 ```
 
+### part.studies
+
+```ts
+studies(): StudyBrief[]
+```
+
+The part's studies: name, kind and how many supports and loads each has.
+
+```js
+p.newStudy("static", "Bending");
+log(p.studies().map(s => s.name).join(", "));
+```
+
+### part.study
+
+```ts
+study(name: string): Study | null
+```
+
+A study by its name, or null.
+
+```js
+p.newStudy();
+const st = p.study("Static 1");
+log(st?.kind);
+```
+
+### part.newStudy
+
+```ts
+newStudy(kind?: "static" | "modal" | "buckling" | "thermal", name?: string): Study
+```
+
+Adds a study (static by default). Flow studies are made on the Simulation tab.
+
+```js
+const st = p.newStudy("modal", "Vibration");
+st.fixed(plate.face(sides[0]));
+```
+
+### part.removeStudy
+
+```ts
+removeStudy(study: string | Study): void
+```
+
+Deletes a study.
+
+```js
+const st = p.newStudy();
+p.removeStudy(st);
+```
+
+### part.solve
+
+```ts
+solve(study: string | Study): Promise<StudyResult>
+```
+
+Runs a study of the part as it is now and gives its main results. The run waits (the clock stops meanwhile); a run on files and the assistant cannot solve. Give the part a material first.
+
+```js
+p.material = "Steel S235JR";
+const st = p.newStudy();
+st.fixed(plate.face(sides[3]));
+st.force(plate.face(sides[1]), [0, -100, 0]);
+const r = await p.solve(st);
+log(r.maxStress, "MPa, safety factor", r.safetyFactor);
+```
+
 ## Feature
 
 What `extrude`, `cut`, `revolve`, `fillet`, `chamfer`, `plane` and `add` give back: names its faces and edges.
@@ -1492,6 +1562,193 @@ Whether the sketch is fully defined, under defined, over defined or in conflict,
 
 ```js
 log(s.status().state);
+```
+
+## Study
+
+A study of the part: `part.newStudy()` or `part.study()`. Supports, loads and settings are kept in the part like the Simulation tab's; `await part.solve(study)` runs it and gives the main results. Values are N, MPa, mm, °C, W unless a string with a unit is given ("2 kN", "2 bar", "5 W"). Parts only.
+
+### study.name
+
+```ts
+readonly name: string
+```
+
+The study's name.
+
+```js
+log(p.newStudy().name);
+```
+
+### study.kind
+
+```ts
+readonly kind: "static" | "modal" | "buckling" | "thermal" | "flow"
+```
+
+What it works out.
+
+```js
+log(p.newStudy("thermal").kind);
+```
+
+### study.fixed
+
+```ts
+fixed(faces: Face | Face[]): StudyItem
+```
+
+Holds faces still (static, modal, buckling).
+
+```js
+const st = p.newStudy();
+st.fixed(plate.face(sides[3]));
+```
+
+### study.sliding
+
+```ts
+sliding(faces: Face | Face[]): StudyItem
+```
+
+Lets faces slide in their plane but not leave it.
+
+```js
+const st = p.newStudy();
+st.sliding(plate.face("bottom"));
+```
+
+### study.force
+
+```ts
+force(faces: Face | Face[], value: number | string | V3): StudyItem
+```
+
+A force spread over faces: a number or "2 kN" pushes into the faces, [x, y, z] N acts along those axes.
+
+```js
+const st = p.newStudy();
+st.force(plate.face("top"), "2 kN");
+st.force(plate.face(sides[1]), [0, -100, 0]);
+```
+
+### study.pressure
+
+```ts
+pressure(faces: Face | Face[], value: number | string): StudyItem
+```
+
+Pressure on faces, MPa (or "2 bar", "50 kPa").
+
+```js
+const st = p.newStudy();
+st.pressure(plate.face("top"), "2 bar");
+```
+
+### study.gravity
+
+```ts
+gravity(dir?: V3, g?: number): StudyItem
+```
+
+The part's own weight: direction (default down, [0, 0, -1]) and g in m/s² (default 9.80665).
+
+```js
+const st = p.newStudy();
+st.gravity();
+```
+
+### study.temperature
+
+```ts
+temperature(faces: Face | Face[], t: number): StudyItem
+```
+
+Holds faces at a temperature, °C (thermal).
+
+```js
+const st = p.newStudy("thermal");
+st.temperature(plate.face("bottom"), 20);
+```
+
+### study.convection
+
+```ts
+convection(faces: Face | Face[] | "all", h: number, ambient?: number): StudyItem
+```
+
+Air carries heat away: film coefficient W/(m²·K), air °C (default the study's). "all" = every open face.
+
+```js
+const st = p.newStudy("thermal");
+st.convection("all", 10);
+```
+
+### study.radiation
+
+```ts
+radiation(faces: Face | Face[] | "all", emissivity?: number): StudyItem
+```
+
+Heat radiated to the surroundings (emissivity default 0.9).
+
+```js
+const st = p.newStudy("thermal");
+st.radiation("all", 0.85);
+```
+
+### study.heat
+
+```ts
+heat(faces: Face | Face[] | "body", watts: number | string): StudyItem
+```
+
+Heat made on faces or in the whole body ("body"), W.
+
+```js
+const st = p.newStudy("thermal");
+st.heat("body", "5 W");
+```
+
+### study.set
+
+```ts
+set(settings: StudySettings): void
+```
+
+Passes, mode count, air temperature or accuracy target.
+
+```js
+const st = p.newStudy("modal");
+st.set({ modes: 6, passes: 3 });
+```
+
+### study.items
+
+```ts
+items(): StudyItem[]
+```
+
+Its supports and loads, by name and type.
+
+```js
+const st = p.newStudy();
+st.fixed(plate.face(sides[3]));
+log(st.items().map(i => i.name));
+```
+
+### study.remove
+
+```ts
+remove(item: string | StudyItem): void
+```
+
+Deletes a support or load.
+
+```js
+const st = p.newStudy();
+const f = st.fixed(plate.face(sides[3]));
+st.remove(f);
 ```
 
 ## mc.vault
@@ -2967,6 +3224,56 @@ Plain objects the API gives back or takes as options.
 | Name | Type | |
 |---|---|---|
 | `lost` | `string[]` | Mates and patterns deleted because their faces are gone. |
+
+### StudyItem
+
+| Name | Type | |
+|---|---|---|
+| `name` | `string` | As on the Simulation tab ("Fixed support 1"). |
+| `type` | `string` | fixed, sliding, force, pressure, gravity, temp, conv, rad, heat, … |
+
+### StudyBrief
+
+| Name | Type | |
+|---|---|---|
+| `name` | `string` | The study's name. |
+| `kind` | `string` | static, modal, buckling, thermal or flow. |
+| `supports` | `number` | How many supports (thermal: cooling items). |
+| `loads` | `number` | How many loads (thermal: heat items). |
+
+### StudyResult
+
+| Name | Type | |
+|---|---|---|
+| `study` | `string` | The study's name. |
+| `kind` | `"static" \| "modal" \| "buckling" \| "thermal"` | What was worked out. |
+| `passes` | `number` | Passes run. |
+| `converged` | `boolean` | Whether the last pass met the accuracy target. |
+| `errorPct` | `number \| null` | Error estimate of the last pass, % (null = not known). |
+| `seconds` | `number` | How long the solve took. |
+| `maxStress?` | `number` | Static: highest von Mises stress, MPa. |
+| `maxDisplacement?` | `number` | Static: highest displacement, mm. |
+| `safetyFactor?` | `number \| null` | Static: yield strength over the highest stress (null without a yield strength). |
+| `reaction?` | `V3` | Static: the supports' total force, N. |
+| `cases?` | `{ name: string; maxStress: number; maxDisplacement: number; safetyFactor: number \| null }[]` | Static with load cases: each case's own results. |
+| `frequencies?` | `number[]` | Modal: natural frequencies, lowest first, Hz. |
+| `rigidModes?` | `number` | Modal: rigid motions the supports leave free. |
+| `massKg?` | `number` | Modal: the part's mass, kg. |
+| `factors?` | `number[]` | Buckling: load factors, lowest first (the loads × factor buckle the part). |
+| `reversed?` | `number \| null` | Buckling: the lowest factor with the loads turned round, when no factor is positive. |
+| `maxTemp?` | `number` | Thermal: highest temperature, °C. |
+| `minTemp?` | `number` | Thermal: lowest temperature, °C. |
+| `heatIn?` | `number` | Thermal: heat put in, W. |
+| `time?` | `number` | Thermal warm-up: its end time, s (the temperatures are at that time). |
+
+### StudySettings
+
+| Name | Type | |
+|---|---|---|
+| `passes?` | `number` | Passes, 1 to 6. |
+| `modes?` | `number` | Modes to find (modal, buckling). |
+| `ambient?` | `number` | Air temperature, °C (thermal). |
+| `accuracy?` | `number` | Stop once the energy changes less than this, %. |
 
 ### VaultFile
 

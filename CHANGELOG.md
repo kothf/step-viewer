@@ -5,12 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.958.0] - 2026-12-13
+## [1.959.0] - 2026-12-13
 
 ### Added
 
 - Matching holes in assemblies: once a part sits in a hole (its axis mate and a mate that fixes its depth, or a Toolbox fastener dropped on the hole), the app offers the same part in the other holes of that hole feature, its pattern or mirror, or the same flat face, of the same size and direction. Holes that already hold a part are skipped.
 - A washer or nut on the same hole or on the screw is copied with it. A small bar names what will be added and how many holes; green previews show where. Click a preview to leave that hole out, then Add (one Undo step), No (or Esc) or Stop offering. No is remembered for that part and hole until the assembly is closed; Settings ▸ Assemblies ▸ Offer matching holes turns the offer back on.
+
+## [1.958.0] - 2026-12-13
+
+### Added
+
+- Macros can set up studies of a part and solve them: `part.newStudy("static" | "modal" | "buckling" | "thermal")`, then supports, loads and settings on the study (`fixed`, `sliding`, `force`, `pressure`, `gravity`, `temperature`, `convection`, `radiation`, `heat`, `set`). Values take units as typed on the Simulation tab ("2 kN", "2 bar", "5 W"). The study stays in the part, so the Simulation tab shows it after the run and Undo takes it back.
+- `await part.solve(study)` runs the study the same way the Simulation tab does and gives its main results: highest stress, displacement, safety factor and reaction force; natural frequencies and mass; buckling factors; highest and lowest temperature and the heat put in. A study the macro cannot solve (no material, a flow study, a load from another study) stops the run with a plain message.
+- The macro output now counts added and changed studies as well as features.
 
 ## [1.957.0] - 2026-12-13
 
@@ -6803,7 +6811,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.958.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.959.0...HEAD
+[1.959.0]: https://github.com/kothf/step-viewer/compare/v1.958.0...v1.959.0
 [1.958.0]: https://github.com/kothf/step-viewer/compare/v1.957.0...v1.958.0
 [1.957.0]: https://github.com/kothf/step-viewer/compare/v1.956.0...v1.957.0
 [1.956.0]: https://github.com/kothf/step-viewer/compare/v1.955.0...v1.956.0
