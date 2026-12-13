@@ -5,13 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.958.0] - 2026-12-13
+## [1.959.0] - 2026-12-13
 
 ### Added
 
 - Assistant ▸ Board in enclosure: with an assembly open, check a board and its parts against the enclosure, with no provider or key. The board and the enclosure are guessed and can be changed.
 - It lists parts that go through a wall and parts closer to a wall than the smallest clearance you set, and shows the board thickness, the nearest part, the board edge to the wall, the tallest part with the room above it and the gap under the board. Locate shows each one on the model.
 - Mounting holes are listed with the screw that fits and what is under each: a standoff that touches the board, one that stops short, or the standoff height it needs. Add standoffs with Assistant opens the enclosure part and writes the request with the positions, for you to send.
+
+## [1.958.0] - 2026-12-13
+
+### Added
+
+- Macros can set up studies of a part and solve them: `part.newStudy("static" | "modal" | "buckling" | "thermal")`, then supports, loads and settings on the study (`fixed`, `sliding`, `force`, `pressure`, `gravity`, `temperature`, `convection`, `radiation`, `heat`, `set`). Values take units as typed on the Simulation tab ("2 kN", "2 bar", "5 W"). The study stays in the part, so the Simulation tab shows it after the run and Undo takes it back.
+- `await part.solve(study)` runs the study the same way the Simulation tab does and gives its main results: highest stress, displacement, safety factor and reaction force; natural frequencies and mass; buckling factors; highest and lowest temperature and the heat put in. A study the macro cannot solve (no material, a flow study, a load from another study) stops the run with a plain message.
+- The macro output now counts added and changed studies as well as features.
 
 ## [1.957.0] - 2026-12-13
 
@@ -6804,7 +6812,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.958.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.959.0...HEAD
+[1.959.0]: https://github.com/kothf/step-viewer/compare/v1.958.0...v1.959.0
 [1.958.0]: https://github.com/kothf/step-viewer/compare/v1.957.0...v1.958.0
 [1.957.0]: https://github.com/kothf/step-viewer/compare/v1.956.0...v1.957.0
 [1.956.0]: https://github.com/kothf/step-viewer/compare/v1.955.0...v1.956.0

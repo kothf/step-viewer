@@ -16,6 +16,7 @@ export type FromSandbox =
   | { type: "export"; id: number; req: import("./ask").ExportRequest }
   | { type: "asmBuild"; id: number; doc: import("../asm/types").AsmDoc; o: { interference: boolean; touch: boolean } }
   | { type: "vault"; id: number; r: import("./vaultApi").VaultOp }
+  | { type: "solve"; id: number; doc: PartDoc; study: string }
   | { type: "done"; result: import("./run").RunResult };
 
 const post = self.postMessage.bind(self) as (m: FromSandbox) => void;
@@ -45,6 +46,7 @@ self.onmessage = (ev: MessageEvent<ToSandbox>) => {
     ask: q => new Promise((ok, no) => { const id = ++next; answers.set(id, { ok, no }); post({ type: "ask", id, q }); }),
     buildAsm: (doc, o) => new Promise((ok, no) => { const id = ++next; answers.set(id, { ok: v => ok(v as import("./asmBuild").AsmBuilt), no }); post({ type: "asmBuild", id, doc, o }); }),
     exportFile: req => new Promise((ok, no) => { const id = ++next; answers.set(id, { ok: v => ok(v as { name: string; size: number }), no }); post({ type: "export", id, req }); }),
+    solve: (doc, study) => new Promise((ok, no) => { const id = ++next; answers.set(id, { ok: v => ok(v as import("./simTypes").StudyResult), no }); post({ type: "solve", id, doc, study }); }),
     ...(m.vault ? { vault: (r: import("./vaultApi").VaultOp) => new Promise<unknown>((ok, no) => { const id = ++next; answers.set(id, { ok, no }); post({ type: "vault", id, r }); }) } : {}),
   }, (kind, text) => post({ type: "log", kind, text }), m.version, m.selection, m.params, m.materials, m.event, m.drawing, m.vault).then(result => post({ type: "done", result }));
 };
