@@ -27,6 +27,7 @@ export function validFormat(x: unknown): TitleFormat | null {
     if (cx == null || cy == null || cw == null || ch == null || cx + cw > w + 1e-6 || cy + ch > h + 1e-6) continue;
     const cell: TbCell = { x: cx, y: cy, w: cw, h: ch };
     if (typeof c.key === "string" && (TB_KEYS as string[]).includes(c.key)) cell.key = c.key as TbKey;
+    if (typeof c.prop === "string" && c.prop.trim()) { cell.prop = c.prop.trim().slice(0, 80); delete cell.key; }
     if (typeof c.label === "string" && c.label.trim()) cell.label = c.label.slice(0, 80);
     if (c.big === true) cell.big = true;
     cells.push(cell);

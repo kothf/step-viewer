@@ -1,5 +1,6 @@
 // Sheet formats (FR-DRW-001/002/003): sizes, the frame with zone marks
 // (ISO 5457), and the title block (ISO 7200 or ANSI Y14.1 style) with its fields.
+import { propKey } from "./modelProps";
 import { rect, type Prim } from "./prims";
 import { textWidth } from "./textWidth";
 import type { DrawingProps, Sheet, SheetSize, TitleFormat } from "./types";
@@ -28,8 +29,12 @@ export const TB_W = 180;
 export const TB_H = 40;
 
 /** Title block cells: position in the block (mm from its bottom-left), the field and its label. */
-interface Cell { x: number; y: number; w: number; h: number; key: keyof Fields; label: string; ansi: string; big?: boolean }
-export type Fields = Required<DrawingProps> & { scale: string; sheet: string; size: string; units: string };
+interface Cell { x: number; y: number; w: number; h: number; key: FieldKey; label: string; ansi: string; big?: boolean }
+export type Fields = Required<DrawingProps> & { scale: string; sheet: string; size: string; units: string;
+  /** The model's properties by normalised name (drawing/modelProps.ts), for cells keyed to a property and links. */
+  model?: Record<string, string> };
+/** A field a title block cell shows by key. */
+export type FieldKey = Exclude<keyof Fields, "model">;
 const CELLS: Cell[] = [
   { x: 0, y: 24, w: 100, h: 16, key: "company", label: "Company", ansi: "COMPANY", big: true },
   { x: 100, y: 24, w: 80, h: 16, key: "title", label: "Title", ansi: "TITLE", big: true },
@@ -51,7 +56,7 @@ const CELLS: Cell[] = [
  * designation, name, letter/mass/scale, sheet/sheets, material and company on the right.
  * Value cells carry the field; label-only cells have no key.
  */
-interface GCell { x: number; y: number; w: number; h: number; key?: keyof Fields; label?: string; big?: boolean; thick?: boolean; /** One character of the value (the letter cells). */ ch?: number }
+interface GCell { x: number; y: number; w: number; h: number; key?: FieldKey; label?: string; big?: boolean; thick?: boolean; /** One character of the value (the letter cells). */ ch?: number }
 const GOST: GCell[] = (() => {
   const cols = [0, 7, 17, 40, 55, 65], out: GCell[] = [];
   // Rows of 5 mm on the left: 4 change rows, the header row, then 6 signature rows.
@@ -62,7 +67,7 @@ const GOST: GCell[] = (() => {
   }
   const head = ["Chg.", "Sheet", "Doc. No.", "Sign.", "Date"];
   head.forEach((l, c) => { out.push({ x: cols[c], y: 30, w: cols[c + 1] - cols[c], h: 5, label: l }); });
-  const roles: [string, keyof Fields | undefined][] = [["Developed", "author"], ["Checked", "checked"], ["T. control", "tcontrol"], ["", undefined], ["N. control", "ncontrol"], ["Appr.", "approved"]];
+  const roles: [string, FieldKey | undefined][] = [["Developed", "author"], ["Checked", "checked"], ["T. control", "tcontrol"], ["", undefined], ["N. control", "ncontrol"], ["Appr.", "approved"]];
   roles.forEach(([l, k], i) => {
     const y = 25 - i * 5;
     if (l) out.push({ x: 0, y, w: 17, h: 5, label: l });
@@ -187,11 +192,11 @@ export function userBlock(s: Sheet, tb: TitleFormat, bx: number, by: number, f: 
   for (const c of tb.cells) {
     out.push(...rect(bx + c.x, by + c.y, c.w, c.h, "thin", "FORMAT"));
     if (c.key === "projection") { out.push(...projSymbol(s, bx + c.x, by + c.y, c.w, c.h, label)); continue; }
-    const v = c.key ? String(f[c.key] ?? "") : "";
+    const v = c.prop ? f.model?.[propKey(c.prop)] ?? "" : c.key ? String(f[c.key] ?? "") : "";
     if (c.label) {
       const l = label(c.label);
       // A cell with only a label shows it centred, larger.
-      if (c.key) out.push({ t: "t", x: bx + c.x + 1, y: by + c.y + c.h - 2.6, s: l, h: 1.8, al: "l", layer: "FORMAT" });
+      if (c.key || c.prop) out.push({ t: "t", x: bx + c.x + 1, y: by + c.y + c.h - 2.6, s: l, h: 1.8, al: "l", layer: "FORMAT" });
       else { const h = fitH(l, Math.min(c.big ? 5 : 3.5, c.h - 1.5), c.w - 2); out.push({ t: "t", x: bx + c.x + c.w / 2, y: by + c.y + c.h / 2 - h / 2, s: l, h, al: "c", layer: "FORMAT", bold: c.big }); }
     }
     if (v) {
