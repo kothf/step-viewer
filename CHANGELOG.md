@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.966.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Check my assembly: reads the open assembly and says whether it is fully defined, under defined (with how many ways it can still move) or over defined. No provider or key is needed.
+- It lists what to look at, most serious first: nothing fixed, mates that fail or point at faces that are gone, the same mate twice, a mate between two fixed parts, a part placed exactly on another, and parts with no mates or that can still move. Each row has a button that puts it right (Fix it, Edit mate, Suppress, Delete mate, Delete copy, Mate) and Show, which picks the parts in the view.
+- Check for clashes lists every pair of parts that overlap, largest first, with the overlap volume; Show marks where they meet. A deleted part comes back with Undo in the message.
+
 ## [1.965.0] - 2026-12-13
 
 ### Added
@@ -6865,7 +6873,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.965.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.966.0...HEAD
+[1.966.0]: https://github.com/kothf/step-viewer/compare/v1.965.0...v1.966.0
 [1.965.0]: https://github.com/kothf/step-viewer/compare/v1.964.0...v1.965.0
 [1.964.0]: https://github.com/kothf/step-viewer/compare/v1.963.0...v1.964.0
 [1.963.0]: https://github.com/kothf/step-viewer/compare/v1.962.0...v1.963.0

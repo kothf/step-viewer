@@ -4593,6 +4593,19 @@ const aiHost: import("./ai/panel").AiHost = {
       sim.aiRun(fix);
     },
   },
+  asmCheck: {
+    facts: () => (asm.active && !drawing.open ? asm.assemblyCheckFacts() : null),
+    noAsm: () => (drawing.open ? "Close the drawing first" : "Open an assembly to check it"),
+    show(ids, at) {
+      if (!asm.active) return;
+      if (at) { encMarks(ids, [at]); return; }
+      encMarks([], null);
+      asm.focusComponents(ids);
+    },
+    run: (fix, id) => { if (asm.active) asm.checkFix(fix, id); },
+    undo: () => { if (asm.active) asm.undo(); },
+    clashes: () => (asm.active ? asm.clashCheck() : Promise.resolve(null)),
+  },
   enclosure: {
     facts: () => (asm.active && !drawing.open ? asm.enclosureFacts() : null),
     noAsm: () => (drawing.open ? "Close the drawing first" : "Open an assembly with the board and the enclosure"),
@@ -4908,5 +4921,5 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, intent: aiPanel?.intentState() ?? null, study: aiPanel?.studyState() ?? null, encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, intent: aiPanel?.intentState() ?? null, study: aiPanel?.studyState() ?? null, asmCheck: aiPanel?.asmCheckState() ?? null, encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
   tunnelBench: async (o?: unknown) => (await import("./flow/bench")).tunnelBench(o as never), tubeBench: async (o?: unknown) => (await import("./flow/bench")).tubeBench(o as never), simBench: async (o?: unknown) => (await import("./sim/bench")).simBench(o as never) } });

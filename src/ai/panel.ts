@@ -20,6 +20,7 @@ import { ExplainSection, type ExplainFacts } from "./explainPanel";
 import { IntentSection } from "./intentPanel";
 import { EXPLAIN_PROMPT } from "./explain";
 import { EnclosureSection, type EncHost } from "./enclosurePanel";
+import { AsmCheckSection, type AsmCheckHost } from "./asmCheckPanel";
 import { DrawingSection, type BuiltFacts, type ViewName } from "./fromDrawing";
 import { READ_PROMPT, tableScript, type DrawingTable } from "./drawingIn";
 import { keepPlace } from "../keepFocus";
@@ -72,6 +73,8 @@ export interface AiHost {
   views(): Promise<Partial<Record<ViewName, string>> | null>;
   /** The active analysis study for Check my study (AI8), null when none; `run` carries out a finding's fix. */
   study: { facts(): StudyFacts | null; run(fix: string): void };
+  /** The open assembly for Check my assembly (AI10). */
+  asmCheck: AsmCheckHost;
 }
 
 let decl = "";
@@ -119,6 +122,8 @@ export class AiPanel {
   private drwSig = "";
   private enc: EnclosureSection;
   private encSig = "";
+  private ac: AsmCheckSection;
+  private acSig = "";
   private st: StudySection;
   private stSig = "";
 
@@ -140,6 +145,7 @@ export class AiPanel {
       else if (el.classList.contains("ai-intent")) this.it.toggle(el.open);
       else if (el.classList.contains("ai-fromdrw")) this.fromDrw.toggle(el.open);
       else if (el.classList.contains("ai-enc")) this.enc.toggle(el.open);
+      else if (el.classList.contains("ai-asmchk")) this.ac.toggle(el.open);
       else if (el.classList.contains("ai-study")) this.st.toggle(el.open);
     }, true);
     for (const ev of ["dragover", "drop"]) root.addEventListener(ev, e => { this.fromDrw.drop(e as DragEvent); });
@@ -217,6 +223,8 @@ export class AiPanel {
       }),
     });
     this.enc.onRedraw = focus => { this.syncEnc(true); this.root.querySelector<HTMLElement>(`[data-enc="${focus}"]`)?.focus(); };
+    this.ac = new AsmCheckSection(this.host.asmCheck);
+    this.ac.onRedraw = focus => { this.syncAsmCheck(true); if (focus) this.root.querySelector<HTMLElement>(`[data-ac2="${focus}"]`)?.focus(); };
     this.dfm.onRedraw = focus => { this.render(); this.root.querySelector<HTMLElement>(`[data-dfm="${focus}"]`)?.focus(); };
     this.chatKey = this.host.doc()?.id ?? "";
     this.restore(this.chatKey);
@@ -230,7 +238,7 @@ export class AiPanel {
     this.keepFolds();
     const act = document.activeElement as HTMLElement | null;
     // Focus inside the drawing section: keep its control (fields there have no data-ai).
-    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc, #rp-ai .ai-explain, #rp-ai .ai-study, #rp-ai .ai-intent")) { keepPlace(this.root, () => this.render0(true)); return; }
+    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc, #rp-ai .ai-asmchk, #rp-ai .ai-explain, #rp-ai .ai-study, #rp-ai .ai-intent")) { keepPlace(this.root, () => this.render0(true)); return; }
     this.render0();
   }
 
@@ -251,6 +259,7 @@ ${this.xp.html()}
 ${this.it.html()}
 ${this.st.html()}
 ${this.dfm.html()}
+${this.ac.html()}
 ${this.enc.html()}
 ${this.fromDrw.html()}
 <div class="ai-log" id="ai-log" role="log" tabindex="0" aria-live="polite" aria-label="${esc(t("Conversation"))}">${this.cards.length ? this.cards.map(k => this.card(k)).join("") : why ? "" : `<p class="muted ai-empty">${t("Describe a part, for example: an L bracket 60 × 40 mm, 4 mm thick, with two 5.5 mm holes. Sizes become variables you can change below without asking again.")}</p>`}</div>
@@ -276,6 +285,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.itSig = this.it.sig();
     this.drwSig = this.fromDrw.sig();
     this.encSig = this.enc.sig();
+    this.acSig = this.ac.sig();
     this.stSig = this.st.sig();
   }
 
@@ -283,6 +293,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   syncDfm() {
     this.syncFromDrw();
     this.syncEnc();
+    this.syncAsmCheck();
     this.syncExplain();
     this.syncIntent();
     this.syncStudy();
@@ -305,6 +316,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (f) this.fromDrw.toggle(f.open);
     const e = this.root.querySelector<HTMLDetailsElement>(".ai-enc");
     if (e) this.enc.toggle(e.open);
+    const ac = this.root.querySelector<HTMLDetailsElement>(".ai-asmchk");
+    if (ac) this.ac.toggle(ac.open);
     const x = this.root.querySelector<HTMLDetailsElement>(".ai-explain"), xo = this.root.querySelector<HTMLDetailsElement>(".ai-xoutline");
     if (x) this.xp.toggle(x.open);
     if (xo) this.xp.setOutline(xo.open);
@@ -403,6 +416,20 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     keepPlace(this.root, () => { el.outerHTML = this.enc.html(); });
   }
 
+  /** Redraws the Check my assembly section alone (`force`), or when what it depends on changed. */
+  private syncAsmCheck(force = false) {
+    const sig = this.ac.sig();
+    if (!force && sig === this.acSig) return;
+    this.acSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-asmchk");
+    if (!el) return;
+    this.ac.toggle(el.open);
+    keepPlace(this.root, () => { el.outerHTML = this.ac.html(); });
+  }
+
+  /** The Check my assembly section's state, for tests. */
+  asmCheckState() { return this.ac.state(); }
+
   /** The Board in enclosure section's state, for tests. */
   enclosureState() { return this.enc.state(); }
 
@@ -500,6 +527,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (this.it.click(e)) return;
     if (this.st.click(e)) return;
     if (this.dfm.click(e)) return;
+    if (this.ac.click(e)) return;
     if (this.enc.click(e)) return;
     if (this.fromDrw.click(e)) return;
     const sl = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-slash]");
