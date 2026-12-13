@@ -1,8 +1,9 @@
 // Marks drawn on the model for the assistant (docs/FRS-ai.md 7.4, AIV2): circles, lines, rectangles and free strokes
-// on faces. Pure: the numbers that go with a request and that `mc.marks()` gives a script.
+// on faces, and numbered points clicked one after another (7.6, AIV3).
+// Pure: the numbers that go with a request and that `mc.marks()` gives a script.
 import type { V3 } from "../../model/types";
 
-export type MarkKind = "circle" | "line" | "rect" | "stroke";
+export type MarkKind = "point" | "circle" | "line" | "rect" | "stroke";
 
 /** A mark as the request and the script get it. `at`, `r`, `w`, `h` and `uv` are in the face's sketch frame
  *  (flat faces only); `points` are part coordinates, mm. */
@@ -17,6 +18,8 @@ export interface Mark {
   w?: number;
   h?: number;
   uv?: [number, number][];
+  /** A point's outward face normal, part coordinates (points only). */
+  normal?: V3;
   points: V3[];
 }
 
@@ -53,6 +56,22 @@ export const fromUV = (f: Frame, u: number, v: number): V3 => add(f.o, add(mul(f
 export const onPlane = (f: Frame, p: V3): V3 => sub(p, mul(f.n, dot(sub(p, f.o), f.n)));
 
 interface On { face: string; feature: string | null; n: number }
+
+/** A point clicked on the model; `n` = the face's outward normal there. On a flat face `at` is in its sketch frame. */
+export function pointMark(on: On, f: Frame | null, p: V3, n: V3): Mark {
+  const q = f ? onPlane(f, p) : p, nn = unit(n);
+  const at = f ? toUV(f, q) : null;
+  return {
+    ...on, kind: "point", flat: !!f, ...(at ? { at: [r1(at[0]), r1(at[1])] as [number, number] } : {}),
+    normal: [Math.round(nn[0] * 1000) / 1000 || 0, Math.round(nn[1] * 1000) / 1000 || 0, Math.round(nn[2] * 1000) / 1000 || 0], points: [r1v(q)],
+  };
+}
+
+/** How many marks are points, and the faces they are on (for "3 points on Base"). */
+export function pointCount(marks: Mark[]) {
+  const pts = marks.filter(m => m.kind === "point");
+  return { n: pts.length, all: pts.length === marks.length, faces: [...new Set(pts.map(m => m.feature ?? m.face))] };
+}
 
 /** A circle from its centre and a point on its rim, both on the face (carried onto its plane). */
 export function circleMark(on: On, f: Frame, c: V3, rim: V3): Mark {
@@ -113,9 +132,9 @@ export function thin(pts: V3[], max: number): V3[] {
 export function marksText(marks: Mark[]): string {
   if (!marks.length) return "";
   return `\n\nMarked on the model by the user (when they say "here", "this", "along this", "these", they mean these marks, by number):\n${JSON.stringify(marks)}\n` +
-    "Each mark lies on the face named in `face`. For a flat face (flat: true), `at` (centre), `r` (circle radius), `w`/`h` (rectangle width along the sketch X and height along Y) and `uv` (points) are in that face's sketch frame: " +
+    "Each mark lies on the face named in `face`. A point mark (kind \"point\") is one spot the user clicked, in order: \"here, here and here\" means the point marks by number, one item per point (a hole, a boss, a fastener…); `normal` is the face's outward normal there. For a flat face (flat: true), `at` (centre, or the point), `r` (circle radius), `w`/`h` (rectangle width along the sketch X and height along Y) and `uv` (points) are in that face's sketch frame: " +
     "the frame `p.sketch({ face: mark.face })` uses, so a sketch on that face can take them as they are. `points` are part coordinates (mm). The marks are rough hints drawn by hand: round to sensible sizes unless the user gives exact ones. " +
-    "In the script, mc.marks() returns the same list, e.g. `const m = mc.marks()[0]; const k = p.sketch({ face: m.face }); k.circle(m.at[0], m.at[1], m.r);`.";
+    "In the script, mc.marks() returns the same list, e.g. `const m = mc.marks()[0]; const k = p.sketch({ face: m.face }); k.circle(m.at[0], m.at[1], m.r);` or, for points on one flat face, `const ps = mc.marks().filter(m => m.kind === \"point\"); const k = p.sketch({ face: ps[0].face }); for (const m of ps) k.circle(m.at[0], m.at[1], 3);`.";
 }
 
 /** "Ø6 mm" / "10 × 6 mm" / "" for the screen-reader label of a mark. */

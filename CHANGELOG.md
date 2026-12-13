@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.969.0] - 2026-12-13
+
+### Added
+
+- Assistant: Point and count. The draw bar now starts with Point (P): click each spot in turn and they are numbered 1, 2, 3 on the model. Then say what goes there ("holes here, here and here", "a boss at 1 and 3"). The points go with your request in order, each with its face and place on it.
+- The chip under the composer says "3 points" when only points go with the request. A drag in the Point tool places nothing and the status bar says to click.
+- Macros: a point from `mc.marks()` has `kind: "point"`, `at` on a flat face and the face's `normal`.
+
 ## [1.968.0] - 2026-12-13
 
 ### Added
@@ -6888,7 +6896,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.968.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.969.0...HEAD
+[1.969.0]: https://github.com/kothf/step-viewer/compare/v1.968.0...v1.969.0
 [1.968.0]: https://github.com/kothf/step-viewer/compare/v1.967.0...v1.968.0
 [1.967.0]: https://github.com/kothf/step-viewer/compare/v1.966.0...v1.967.0
 [1.966.0]: https://github.com/kothf/step-viewer/compare/v1.965.0...v1.966.0

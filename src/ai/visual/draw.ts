@@ -1,11 +1,12 @@
 // Drawing on the model for the assistant (docs/FRS-ai.md 7.4, AIV2): circles, lines, rectangles and free strokes on
-// faces, numbered, that go with the next request so "a hole here" means the circle drawn there.
+// faces, numbered, that go with the next request so "a hole here" means the circle drawn there. Points (7.6, AIV3):
+// clicks one after another, so "here, here and here" means points 1, 2 and 3.
 import * as THREE from "three";
 import type { Viewer } from "../../viewer/Viewer";
 import type { V3 } from "../../model/types";
 import { t, onLangChange } from "../../i18n";
 import type { FaceSet } from "./probe";
-import { type Mark, type MarkKind, type Frame, faceFrame, fromUV, circleMark, rectMark, lineMark, strokeMark, markSize } from "./marks";
+import { type Mark, type MarkKind, type Frame, faceFrame, fromUV, circleMark, rectMark, lineMark, strokeMark, pointMark, markSize } from "./marks";
 
 export interface DrawHost {
   viewer: Viewer;
@@ -24,23 +25,39 @@ const VIOLET = 0x7048e8, VIOLET_HOT = 0x9775fa;
 export const MIN_PX = 4;
 /** A free stroke takes a point every this many pixels. */
 const STROKE_PX = 3;
-const TOOLS: MarkKind[] = ["circle", "line", "rect", "stroke"];
-const KEYS: Record<string, MarkKind> = { c: "circle", l: "line", r: "rect", f: "stroke" };
+const TOOLS: MarkKind[] = ["point", "circle", "line", "rect", "stroke"];
+const KEYS: Record<string, MarkKind> = { p: "point", c: "circle", l: "line", r: "rect", f: "stroke" };
+const keyOf = (k: MarkKind) => k === "stroke" ? "F" : k[0].toUpperCase();
+/** On-screen size of a point (px). */
+const POINT_PX = 10;
 
-interface Drawn { mark: Mark; obj: THREE.Line; label: HTMLButtonElement | null }
-interface Press { kind: MarkKind; on: { face: string; feature: string | null; n: number }; frame: Frame | null; plane: THREE.Plane | null; p0: V3; pts: V3[]; x0: number; y0: number; xs: number; ys: number; len: number; obj: THREE.Line }
+type MarkObj = THREE.Line | THREE.Points;
+interface Drawn { mark: Mark; obj: MarkObj; label: HTMLButtonElement | null }
+interface Press { kind: MarkKind; on: { face: string; feature: string | null; n: number }; frame: Frame | null; plane: THREE.Plane | null; p0: V3; n0: V3; pts: V3[]; x0: number; y0: number; xs: number; ys: number; len: number; obj: MarkObj }
 
 const lineMat = (hot = false) => new THREE.LineBasicMaterial({ color: hot ? VIOLET_HOT : VIOLET, depthTest: false, depthWrite: false, transparent: true });
+/** A round dot (the material colours it), so a point reads as a pin, not a pixel square. */
+let dotTex: THREE.Texture | null = null;
+function dot(): THREE.Texture | null {
+  if (dotTex || typeof document === "undefined") return dotTex;
+  const c = document.createElement("canvas"); c.width = c.height = 32;
+  const g = c.getContext("2d");
+  if (!g) return null;
+  g.beginPath(); g.arc(16, 16, 14, 0, Math.PI * 2); g.fillStyle = "#fff"; g.fill();
+  return (dotTex = new THREE.CanvasTexture(c));
+}
+const pointMat = (hot = false) => new THREE.PointsMaterial({ color: hot ? VIOLET_HOT : VIOLET, size: POINT_PX + 2, sizeAttenuation: false, depthTest: false, depthWrite: false, transparent: true, map: dot(), alphaTest: 0.5 });
 
 /** The tool's prompt, in the shown language. */
 export function toolHint(k: MarkKind) {
-  return k === "circle" ? t("Circle: press on a flat face at the centre and drag to the rim")
+  return k === "point" ? t("Point: click each spot in turn, they are numbered 1, 2, 3")
+    : k === "circle" ? t("Circle: press on a flat face at the centre and drag to the rim")
     : k === "rect" ? t("Rectangle: drag from corner to corner on a flat face")
       : k === "line" ? t("Line: drag from one point to the other on the model")
         : t("Free: draw along the model");
 }
-const toolName = (k: MarkKind) => k === "circle" ? t("Circle") : k === "rect" ? t("Rectangle") : k === "line" ? t("Line") : t("Free");
-const kindName = (k: MarkKind) => k === "circle" ? t("circle") : k === "rect" ? t("rectangle") : k === "line" ? t("line") : t("free line");
+const toolName = (k: MarkKind) => k === "point" ? t("Point") : k === "circle" ? t("Circle") : k === "rect" ? t("Rectangle") : k === "line" ? t("Line") : t("Free");
+const kindName = (k: MarkKind) => k === "point" ? t("point") : k === "circle" ? t("circle") : k === "rect" ? t("rectangle") : k === "line" ? t("line") : t("free line");
 
 /** The polyline that draws a mark, part coordinates. */
 function markLine(m: Mark, f: Frame | null): V3[] {
@@ -171,7 +188,7 @@ export class AiDraw {
   }
 
   private drawBar() {
-    const tools = TOOLS.map(k => `<button type="button" class="ai-dt" data-dt="${k}" aria-pressed="${k === this.tool}" title="${toolName(k)} (${k === "stroke" ? "F" : k[0].toUpperCase()})">${toolName(k)} <kbd>${k === "stroke" ? "F" : k[0].toUpperCase()}</kbd></button>`).join("");
+    const tools = TOOLS.map(k => `<button type="button" class="ai-dt" data-dt="${k}" aria-pressed="${k === this.tool}" title="${toolName(k)} (${keyOf(k)})">${toolName(k)} <kbd>${keyOf(k)}</kbd></button>`).join("");
     const n = this.list.length;
     this.bar.setAttribute("aria-label", t("Draw on the model"));
     this.bar.innerHTML = `<span class="ai-dtools" role="group" aria-label="${t("Tool")}">${tools}</span>
@@ -226,7 +243,8 @@ export class AiDraw {
     const f = set.data.faces[id];
     if (!f) return null;
     const p = v.toPart(part, h.point);
-    return { id, f, name: set.names[id] ?? "", p: [p.x, p.y, p.z] as V3, world: h.point.clone() };
+    const n = h.face?.normal ?? new THREE.Vector3(0, 0, 1);
+    return { id, f, name: set.names[id] ?? "", p: [p.x, p.y, p.z] as V3, n: (f.type === "plane" && f.normal ? f.normal : [n.x, n.y, n.z]) as V3, world: h.point.clone() };
   }
 
   private cast(e: { clientX: number; clientY: number }) {
@@ -264,18 +282,19 @@ export class AiDraw {
     const v = this.host.viewer, part = v.parts[0]!;
     const frame = flat ? faceFrame(h.f.normal!, h.p) : null;
     const plane = flat ? new THREE.Plane().setFromNormalAndCoplanarPoint(v.dirToWorld(part, h.f.normal!), h.world) : null;
-    const obj = new THREE.Line(new THREE.BufferGeometry(), lineMat(true));
+    const obj: MarkObj = this.tool === "point" ? new THREE.Points(new THREE.BufferGeometry(), pointMat(true)) : new THREE.Line(new THREE.BufferGeometry(), lineMat(true));
     obj.renderOrder = 2600;
     this.group.add(obj);
     const pr: Press = {
       kind: this.tool, on: { face: h.name, feature: h.name ? this.host.owner(h.name) : null, n: this.list.length + 1 },
-      frame, plane, p0: h.p, pts: [h.p], x0: e.clientX, y0: e.clientY, xs: e.clientX, ys: e.clientY, len: 0, obj,
+      frame, plane, p0: h.p, n0: h.n, pts: [h.p], x0: e.clientX, y0: e.clientY, xs: e.clientX, ys: e.clientY, len: 0, obj,
     };
     this.press = pr;
     const move = (ev: PointerEvent) => {
       if (this.press !== pr) return;
       ev.preventDefault(); ev.stopImmediatePropagation();
       const p = this.onFace(ev, pr);
+      if (pr.kind === "point") { pr.len = Math.hypot(ev.clientX - pr.x0, ev.clientY - pr.y0); return; }
       if (!p) return;
       if (pr.kind === "stroke") {
         const d = Math.hypot(ev.clientX - pr.xs, ev.clientY - pr.ys);
@@ -296,6 +315,7 @@ export class AiDraw {
       // The click that ends a drawing picks nothing.
       window.addEventListener("click", ce => { ce.stopImmediatePropagation(); ce.preventDefault(); }, { capture: true, once: true });
     };
+    if (pr.kind === "point") this.preview(pr);
     window.addEventListener("pointermove", move, true);
     window.addEventListener("pointerup", up, true);
     window.addEventListener("pointercancel", up, true);
@@ -303,6 +323,7 @@ export class AiDraw {
 
   private build(pr: Press): Mark | null {
     const [a, b] = [pr.pts[0], pr.pts[pr.pts.length - 1]];
+    if (pr.kind === "point") return pointMark(pr.on, pr.frame, a, pr.n0);
     if (pr.kind === "circle") return circleMark(pr.on, pr.frame!, a, b);
     if (pr.kind === "rect") return rectMark(pr.on, pr.frame!, a, b);
     if (pr.kind === "line") return lineMark(pr.on, pr.frame, a, b);
@@ -310,11 +331,11 @@ export class AiDraw {
   }
 
   private preview(pr: Press) {
-    const m = pr.pts.length >= 2 ? this.build(pr) : null;
+    const m = pr.pts.length >= 2 || pr.kind === "point" ? this.build(pr) : null;
     const pts = m ? markLine(m, pr.frame) : [];
     pr.obj.geometry.dispose();
     pr.obj.geometry = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(...p)));
-    if (m) { this.hint = () => `${toolName(pr.kind)} ${markSize(m)}`; this.say(); }
+    if (m && pr.kind !== "point") { this.hint = () => `${toolName(pr.kind)} ${markSize(m)}`; this.say(); }
     this.host.viewer.invalidate();
   }
 
@@ -329,24 +350,33 @@ export class AiDraw {
   }
 
   private finish(pr: Press, cancelled: boolean) {
-    const m = !cancelled && pr.len >= MIN_PX && pr.pts.length >= 2 ? this.build(pr) : null;
+    const point = pr.kind === "point";
+    // A point is a click: a press that moved is a slip, not a point.
+    const m = cancelled ? null : point ? (pr.len < MIN_PX ? this.build(pr) : null) : pr.len >= MIN_PX && pr.pts.length >= 2 ? this.build(pr) : null;
     pr.obj.removeFromParent(); pr.obj.geometry.dispose(); (pr.obj.material as THREE.Material).dispose();
+    if (point && !m) {
+      this.hint = () => cancelled ? toolHint("point") : t("Click without dragging to place a point");
+      this.say();
+      this.host.viewer.invalidate();
+      return;
+    }
     if (!m || (m.kind === "circle" && !m.r) || (m.kind === "rect" && (!m.w || !m.h))) {
       this.hint = () => toolHint(this.tool);
       this.say();
       this.host.viewer.invalidate();
       return;
     }
-    this.add(m, pr.frame);
+    this.add(m!, pr.frame);
     const n = this.list.length;
-    this.hint = () => t("Mark {n} added. Say what to do with it in the Assistant", { n });
+    this.hint = () => point ? t("Point {n} placed. Click the next spot, or say what goes there", { n }) : t("Mark {n} added. Say what to do with it in the Assistant", { n });
     this.say();
     this.host.changed(this.marks());
   }
 
   private add(m: Mark, f: Frame | null) {
     this.frames.set(m, f);
-    const obj = new THREE.Line(new THREE.BufferGeometry().setFromPoints(markLine(m, f).map(p => new THREE.Vector3(...p))), lineMat());
+    const geo = new THREE.BufferGeometry().setFromPoints(markLine(m, f).map(p => new THREE.Vector3(...p)));
+    const obj: MarkObj = m.kind === "point" ? new THREE.Points(geo, pointMat()) : new THREE.Line(geo, lineMat());
     obj.renderOrder = 2600;
     obj.userData.aiMark = m.n;
     this.group.add(obj);
@@ -391,7 +421,7 @@ export class AiDraw {
   }
 
   private light(d: Drawn, on: boolean) {
-    (d.obj.material as THREE.LineBasicMaterial).color.setHex(on ? VIOLET_HOT : VIOLET);
+    (d.obj.material as THREE.LineBasicMaterial | THREE.PointsMaterial).color.setHex(on ? VIOLET_HOT : VIOLET);
     d.label?.classList.toggle("hot", on);
     this.host.viewer.invalidate();
   }
@@ -413,9 +443,10 @@ export class AiDraw {
       d.label.hidden = out;
       if (out) continue;
       const x = (s.x + 1) / 2 * r.width + r.left - c.left, y = (1 - s.y) / 2 * r.height + r.top - c.top;
-      // Beside a circle's or rectangle's centre so the number does not hide it; at a line's start.
-      const dx = m.kind === "circle" || m.kind === "rect" ? 10 : -26;
-      d.label.style.transform = `translate(${Math.round(x + dx)}px, ${Math.round(y - 26)}px)`;
+      // Beside a circle's or rectangle's centre so the number does not hide it; at a line's start; a point's number
+      // stands just above right of it, like a pin's head.
+      const dx = m.kind === "circle" || m.kind === "rect" ? 10 : m.kind === "point" ? 4 : -26;
+      d.label.style.transform = `translate(${Math.round(x + dx)}px, ${Math.round(y - (m.kind === "point" ? 30 : 26))}px)`;
     }
   }
 }

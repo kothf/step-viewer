@@ -8931,7 +8931,7 @@ export const RU: Record<string, string> = {
   "Delete removes it": "Delete удаляет её",
   "Draw": "Рисовать",
   "Draw on the model": "Рисовать на модели",
-  "Draw on the model to show where: circle, line, rectangle or free line": "Рисуйте на модели, чтобы показать где: окружность, линия, прямоугольник или свободная линия",
+  "Draw on the model to show where: points, circle, line, rectangle or free line": "Рисуйте на модели, чтобы показать где: точки, окружность, линия, прямоугольник или свободная линия",
   "Drawing…": "Рисую…",
   "Free: draw along the model": "Свободно: ведите по модели",
   "Line: drag from one point to the other on the model": "Отрезок: тяните от одной точки модели к другой",
@@ -8949,4 +8949,8 @@ export const RU: Record<string, string> = {
   "rectangle": "прямоугольник",
   "{n} mark|{n} marks": "{n} пометка|{n} пометки|{n} пометок",
   "Open a part to draw on it": "Откройте деталь, чтобы рисовать на ней",
+  "Point: click each spot in turn, they are numbered 1, 2, 3": "Точка: щёлкайте по очереди в каждом месте, они нумеруются 1, 2, 3",
+  "point": "точка",
+  "Click without dragging to place a point": "Щёлкните, не перетаскивая, чтобы поставить точку",
+  "Point {n} placed. Click the next spot, or say what goes there": "Точка {n} поставлена. Щёлкните следующее место или скажите, что там должно быть",
 };

@@ -321,3 +321,20 @@ Reference: the L bracket of section 6. Base top face: plane z = 4, normal +Z, so
 | AT-AIV2-4 | Rectangle and line on the upright's front face; Free stroke on a hole's wall; Circle pressed on the hole's wall | rectangle in the front face's frame (u along X, v along Z); line ends on the face; stroke points on the hole's surface (distance to its axis 2.75 within 0.1); circle on the round wall makes no mark and the status bar says it needs a flat face |
 | AT-AIV2-5 | Keyboard: C/L/R/F switch tools; Ctrl+Z removes the last mark; Tab to a label, Delete removes it; Esc ends drawing; × on the chip clears | each as stated; focus goes back to the pen button on Esc |
 | AT-AIV2-6 | Discard the result: marks stay; send again, Keep: marks go; Russian UI; axe | as stated; every new text in Russian; nothing serious or critical |
+
+### 7.6 Requirements (AIV3)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AIV-020 | The draw bar offers Point (P) first. In the Point tool each click on the part places a numbered point (1, 2, 3 in the order clicked) on the face under the pointer; a press that is dragged places nothing and the status bar says to click without dragging. After each point the status bar says which number was placed and what to do next. |
+| FR-AIV-021 | A point on a flat face lies in its plane and carries `at` in that face's sketch frame; a point on any face carries its part coordinates and the face's outward normal (`normal`, 3 decimals). Points are marks: same label, Delete, Ctrl+Z, Clear and lifetime as AIV2 marks. |
+| FR-AIV-022 | When every mark is a point, the chip and the request card count points ("3 points"); the request text tells the model that "here, here and here" or "these" mean the points in order and gives a script example that loops over them. `mc.marks()` gives `kind: "point"`. |
+
+### 7.7 Acceptance tests (AIV3)
+
+| ID | Test | Pass |
+| --- | --- | --- |
+| AT-AIV3-1 | Pure: point on the base top at (10, −5, 4.03) with normal (0, 0, 1); point on the hole wall | at [10, −5], point z 4, normal [0, 0, 1]; the wall point has no `at`, `flat` false; `pointCount` of 2 points + 1 circle = {n 2, all false} |
+| AT-AIV3-2 | Point tool: click three spots on the base top; drag once | three marks 1, 2, 3 of kind point with labels; the drag adds none and the status says to click without dragging; chip "3 points" |
+| AT-AIV3-3 | Stand-in model answers with `for (const m of mc.marks()) { const k = p.sketch({ face: m.face }); k.circle(m.at[0], m.at[1], 1.5); p.cut(k); }` | request carried three point marks; result volume 15,649.934 − 3·π·1.5²·4 (≈ 15,565.111) |
+| AT-AIV3-4 | P switches to Point; Russian UI; axe | as stated; every new text in Russian; nothing serious or critical |

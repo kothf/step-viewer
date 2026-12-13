@@ -23102,6 +23102,17 @@ return res.maxDisplacement;`);
       const gone = await ap.evaluate(() => (window.__sv.aiDraw?.()?.marks?.length ?? -1) === 0 && !document.querySelector(".ai-mark:not([hidden])"));
       check(m1?.kind === "circle" && Math.abs((m1.r ?? 0) - 6) < 0.3 && lab && off && gone,
         `1.968: Draw makes a circle mark of r ≈ 6 on the face with a label and a chip; Esc ends drawing, × removes it (${JSON.stringify({ m1: m1 && { kind: m1.kind, r: m1.r, face: m1.face }, lab, off, gone })})`);
+      // 1.969 (AIV3): Point: P, two clicks on the base top make points 1 and 2; the chip says "2 points".
+      await ap.click("#rp-ai [data-ai=draw]");
+      await ap.waitForSelector("#ai-drawbar:not([hidden])");
+      await ap.keyboard.press("p");
+      for (const q of [[-5, -12, 4], [5, -12, 4]]) { const c = await at(q); await ap.mouse.click(c[0], c[1]); await ap.waitForTimeout(80); }
+      const pts = await ap.evaluate(() => (window.__sv.aiDraw?.()?.marks ?? []).map(m => ({ n: m.n, kind: m.kind, at: m.at })));
+      const pchip = await ap.evaluate(() => document.querySelector("#rp-ai .ai-markchip")?.textContent ?? "");
+      await ap.keyboard.press("Escape");
+      await ap.click("#rp-ai [data-ai=unmark]");
+      check(pts.length === 2 && pts.every((m, i) => m.kind === "point" && m.n === i + 1 && Math.abs(m.at[0] - (i ? 5 : -5)) < 0.6 && Math.abs(m.at[1] + 12) < 0.6) && /2 points/.test(pchip),
+        `1.969: the Point tool places numbered points 1 and 2 on the face; the chip says 2 points (${JSON.stringify({ pts, pchip })})`);
     }
     // 1.942 (AI2a): a picked edge shows as a chip, goes with the request and reaches mc.selection(); × leaves it out.
     // a vertical outer corner of the base or upright (|x| = 30, convex): a 1 mm fillet takes L·(1 − π/4)
