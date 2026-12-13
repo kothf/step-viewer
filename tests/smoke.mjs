@@ -21735,6 +21735,17 @@ return JSON.stringify({ out, ev, tm });`);
     for (let i = 0; i < 1800 && (await runs()) < 3; i++) await mp.waitForTimeout(100);
     const solvedOut = await mp.evaluate(() => document.querySelector("#mac-dlg .mac-out")?.textContent ?? "");
     check(/pin at -30 0 20 ok true count 4/.test(solvedOut), `macros SC12a: asm.build() in the open assembly gives the solved pin at (-30, 0, 20) and four components counted (${solvedOut.slice(0, 400)})`);
+    // macros SC12b: Record over the open assembly, move the fixed plate, Stop: one a.move line is saved (AT-SC12b-5).
+    await mp.click("#mac-dlg [data-a=record]");
+    await mp.waitForSelector("#mac-dlg[open]", { state: "detached" }).catch(() => {});
+    const asmBar = await mp.evaluate(() => !document.querySelector("#st-macro").hidden);
+    await mp.evaluate(() => window.__sv.asm.change(d => { const c = d.components.find(x => x.name === "Plate<1>"); c.tf = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 7]; }));
+    await built(2);
+    await mp.click("#st-macro [data-a=recstop]");
+    await mp.waitForSelector("#mac-dlg[open]");
+    const asmRec = await mp.evaluate(async () => { const s = await window.__sv.macros(); return { code: s.lastRecording ?? "", out: document.querySelector("#mac-dlg .mac-out").textContent }; });
+    check(asmBar && /const a = mc\.asm \?\? mc\.newAsm\(/.test(asmRec.code) && asmRec.code.split("\n").filter(l => /^a\.move\("Plate<1>"/.test(l)).length === 1 && /Recorded 1 step as/.test(asmRec.out),
+      `macros SC12b: Record over the open assembly writes the plate move as one a.move line (${JSON.stringify({ asmBar, asmRec })})`);
     await ctx.close();
   }
   if (inShard(6)) {
