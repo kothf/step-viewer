@@ -218,6 +218,15 @@ const modeller = new ModelController({
   // Event macros (FR-SC-143): only when one is set, so a part without them never loads the macro code.
   macroEvent: async info => { if (eventRun.busy || !hasEventMacros()) return; await (await import("./script/ui")).runEvent(macroHost, info); },
   assist: (x, y, prefill, pick) => void askAssistant(x, y, prefill, pick),
+  // Custom features (scripting SC11): their plugin script runs again in the macro sandbox.
+  customRun: async (doc, f) => (await import("./script/customRun")).runCustom(doc, f, { version: __APP_VERSION__, kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href) }),
+  customParams: async f => {
+    const [{ commandOf }, { askParams }] = await Promise.all([import("./script/customRun"), import("./script/pluginUi")]);
+    const got = commandOf(f);
+    if ("error" in got) { toast(t(got.error, got.params), "warn"); return null; }
+    if (!got.cmd.params?.length) { toast(t("{name} has no values to change", { name: f.name })); return null; }
+    return askParams(got.plugin.name, got.cmd, f.params);
+  },
   viewer,
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
   openAsmIn: async (name, bytes, folder, docId) => {
@@ -4426,6 +4435,10 @@ const macroHost: import("./script/ui").MacroHost = {
   version: __APP_VERSION__,
   kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href),
   selection: () => modeller.macroSelection(),
+  addCustom: async (plugin, cmd, params) => {
+    if (drawing.open || asm.active || !modeller.active) { toast(t("Feature commands work on an open part"), "warn"); return; }
+    if (!modeller.addCustom(plugin, cmd, params)) toast(t("Close the open command or sketch first"), "warn");
+  },
 };
 // ---------- assistant (docs/FRS-ai.md AI1) ----------
 // The Assistant page loads on first open (NFR-AI-004); the header button's dot says set up / ready / working.

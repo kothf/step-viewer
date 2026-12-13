@@ -21639,6 +21639,51 @@ return JSON.stringify({ out, ev, tm });`);
       `macros SC3: Plugins… turns a plugin off, removes it and Undo brings it back (${JSON.stringify({ offTab, removed, back })})`);
     await ctx.close();
   }
+  if (inShard(6)) {
+    // macros SC11: a plugin command marked feature adds one custom feature whose script output is its geometry; a double-click
+    // edits its values and runs the script again in one undo step; Ctrl+Z puts the old output back without running it.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    const plugin = {
+      format: "mobiuscad-plugin", version: 1, name: "Smoke bars", release: "1.0",
+      commands: [{ id: "bar", label: "Bar", icon: "B", feature: true, params: [{ id: "w", label: "Width", kind: "length", default: 40, min: 1 }],
+        script: "const p = mc.part; const s = p.sketch('XY'); s.rect(0, 0, mc.params.w, 20); p.extrude(s, 10);" }],
+    };
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(f => { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:plugins", JSON.stringify([{ file: f, at: 1 }])); }, plugin);
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#new-part");
+    await mp.waitForFunction(() => window.__sv.model?.store && document.querySelector('#cm-tabs [data-cm="macros"]'));
+    await mp.click('#cm-tabs [data-cm="macros"]');
+    await mp.click("#mac-tools .plg-b");
+    await mp.waitForSelector("#plg-params[open]");
+    await mp.keyboard.press("Enter");
+    const settled = async (v) => {
+      for (let i = 0; i < 600; i++) {
+        const s = await mp.evaluate(() => { const m = window.__sv.model; const f = m.store.doc.features.find(g => g.type === "custom"); return { v: m.last()?.props?.volume ?? 0, run: m.customRunning, busy: !document.querySelector("#mc-busy").hidden, n: f?.made.length ?? 0, key: f?.key ?? "", error: f?.error ?? "", label: m.store.undoLabel, row: !!document.querySelector(`.ft-row[data-id="${f?.id}"]`) }; });
+        if (!s.run && !s.busy && Math.abs(s.v - v) < 1e-3) return s;
+        await mp.waitForTimeout(100);
+      }
+      return mp.evaluate(() => ({ v: window.__sv.model.last()?.props?.volume, run: window.__sv.model.customRunning }));
+    };
+    const added = await settled(40 * 20 * 10);
+    const id = await mp.evaluate(() => window.__sv.model.store.doc.features.find(g => g.type === "custom")?.id);
+    await mp.dblclick(`.ft-row[data-id="${id}"]`);
+    await mp.waitForSelector("#plg-params[open]");
+    await mp.fill('#plg-params [data-p="w"]', "60");
+    await mp.keyboard.press("Enter");
+    const edited = await settled(60 * 20 * 10);
+    await mp.evaluate(() => document.activeElement?.blur());
+    await mp.keyboard.press("Control+z");
+    const undone = await settled(40 * 20 * 10);
+    const steps = await mp.evaluate(() => window.__sv.model.store.doc.features.length);
+    check(added.row && added.n === 2 && added.label === "Add Bar1" && !added.error && edited.label === "Edit Bar1" && edited.n === 2 && Math.abs(undone.v - 8000) < 1e-3 && undone.label === "Add Bar1" && steps === 1,
+      `macros SC11: a plugin feature command adds one custom feature, an edit runs it again and one Ctrl+Z takes it back (${JSON.stringify({ added, edited, undone, steps })})`);
+    await ctx.close();
+  }
   if (inShard(3)) {
     // macros SC4: the Pin joint example makes a new assembly whose pin the mates put in the plate's first hole (AT-SC4-1/2);
     // a second macro moves and removes in the open assembly as one undo step (AT-SC4-3).
@@ -22695,7 +22740,7 @@ return JSON.stringify({ out, ev, tm });`);
     const picOff = (await ap.getAttribute(".ai-picchip", "aria-pressed")) === "false" && !lastBody.includes("image_url");
     check(cmds.includes("new") && cmds.includes("picture") && quiet && picOff,
       `1.948: / lists the Assistant's commands, an unknown command sends nothing, no picture goes by default (${JSON.stringify({ cmds, quiet, picOff })})`);
-    // 1.950 (AI3): Check manufacturability needs no model: the bracket prints as it is (FDM), CNC finds the sharp
+    // 1.951 (AI3): Check manufacturability needs no model: the bracket prints as it is (FDM), CNC finds the sharp
     // inside corner between base and upright, Locate picks its faces, a change marks the list out of date.
     await ap.fill("#ai-q", "");
     const sent3 = sent.length;
@@ -22712,14 +22757,14 @@ return JSON.stringify({ out, ev, tm });`);
       cnc = await ap.$$eval("[data-v=dfmtext]", e => e.map(x => x.textContent));
       if (cnc.some(x => /^Sharp inside corner/.test(x))) break;
     }
-    if (!cnc.length) console.log("1.950 cnc list empty:", await ap.$eval(".ai-dfm", e => e.textContent));
+    if (!cnc.length) console.log("1.951 cnc list empty:", await ap.$eval(".ai-dfm", e => e.textContent));
     if (cnc.length) await ap.click("[data-dfm=locate]");
     const picked = await ap.evaluate(() => window.__sv.modeller.multi?.faces?.length ?? 0);
     await ap.evaluate(() => window.__sv.model.store.change("Var", d => { d.vars.push({ name: "Z9", expr: "1 mm" }); }));
     await ap.waitForSelector("[data-v=dfmstale]", { timeout: 30000 }).catch(() => {});
     const stale = !!(await ap.$("[data-v=dfmstale]"));
     check(fdmNone && cnc.some(x => /^Sharp inside corner/.test(x)) && picked > 0 && stale && sent.length === sent3,
-      `1.950: Check manufacturability runs with no request: FDM finds nothing, CNC the sharp inside corner, Locate picks it, a change marks it out of date (${JSON.stringify({ fdmNone, cnc, picked, stale })})`);
+      `1.951: Check manufacturability runs with no request: FDM finds nothing, CNC the sharp inside corner, Locate picks it, a change marks it out of date (${JSON.stringify({ fdmNone, cnc, picked, stale })})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.

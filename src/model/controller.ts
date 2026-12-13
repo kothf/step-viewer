@@ -13,7 +13,8 @@ import type { ExportMesh } from "../kernel/occ";
 import { fixRefsIn } from "./refFix";
 import { fullyDefineSketch } from "../sketch/define";
 import type { VaultTie } from "../pdm/panel";
-import type { NamedView, V2 } from "./types";
+import type { CustomFeature, NamedView, V2 } from "./types";
+import { customKey } from "./custom";
 import type { NamedViews } from "../viewer/navigation";
 import * as THREE from "three";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
@@ -122,6 +123,10 @@ import { autosaveDelay, getPref, loadPrefs, newPartMaterial, onPrefs, qualityFac
 type DragArrow = { obj: THREE.Group; pick: THREE.Mesh; base: THREE.Vector3; dir: THREE.Vector3; scale: number; mid: boolean; key: string; label?: HTMLElement; ang?: { c: THREE.Vector3; u: THREE.Vector3; r: THREE.Vector3; arc: THREE.Line; head: THREE.Group } };
 
 export interface ModelHost {
+  /** Runs a custom feature's plugin command again (SC11): its new output, or why not. */
+  customRun?(doc: PartDoc, f: CustomFeature): Promise<{ made?: Feature[]; error?: string; params?: Record<string, string> }>;
+  /** Asks a custom feature's values again (its plugin's values window), or null when cancelled or not installed. */
+  customParams?(f: CustomFeature): Promise<Record<string, number | string | boolean> | null>;
   /** Opens Settings at a page (FR-UI-080). */
   openSettings?(page: "general" | "units" | "view" | "mouse" | "modelling" | "sketch"): void;
   /** Runs a saved macro from its quick bar button (FR-SC-065). */
@@ -230,7 +235,7 @@ const SEED_TYPES = new Set(["extrude", "revolve", "mirror", "lpattern", "cpatter
 
 const DEFAULT_COLOR: V3 = [0.72, 0.75, 0.8];
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
-const ICONS: Record<string, string> = { route: "⌇", sketch3d: "⟁", curve: "〰", sweepsurf: "⤼", helix: "∿", sweep: "⤳", loft: "⏢", rib: "⊿", split: "⊘", import: "⇩", combine: "⊕", indent: "⊔", intersect: "⧇", untrimsurf: "⬚", bsplit: "◨", delbody: "⊖", movebody: "⇲", moveface: "⇧", dome: "◓", wrap: "◍", delface: "⌫", planesurf: "▢", extsurf: "⊓", offsurf: "⫽", knit: "⧉", thicken: "▤", replaceface: "⇄", revsurf: "◠", loftsurf: "⏥", trimsurf: "✂", fillsurf: "◈", extendsurf: "⇱", scale: "⤢", flex: "⌒", thread: "≋", hole: "◎", sketch: "✎", extrude: "▰", cut: "▱", revolve: "↻", fillet: "◜", chamfer: "◺", plane: "▭", axis: "⟋", point: "✳", csys: "⊹", shell: "◫", draft: "◿", mirror: "⧎", lpattern: "⋯", cpattern: "✲", spattern: "⁘", part: "◆", material: "▦", heal: "✚", member: "⌗", trimext: "⇥", endcap: "▮", gusset: "◣", weldbead: "◢", ...SM_TREE_ICONS };
+const ICONS: Record<string, string> = { route: "⌇", custom: "ƒ", sketch3d: "⟁", curve: "〰", sweepsurf: "⤼", helix: "∿", sweep: "⤳", loft: "⏢", rib: "⊿", split: "⊘", import: "⇩", combine: "⊕", indent: "⊔", intersect: "⧇", untrimsurf: "⬚", bsplit: "◨", delbody: "⊖", movebody: "⇲", moveface: "⇧", dome: "◓", wrap: "◍", delface: "⌫", planesurf: "▢", extsurf: "⊓", offsurf: "⫽", knit: "⧉", thicken: "▤", replaceface: "⇄", revsurf: "◠", loftsurf: "⏥", trimsurf: "✂", fillsurf: "◈", extendsurf: "⇱", scale: "⤢", flex: "⌒", thread: "≋", hole: "◎", sketch: "✎", extrude: "▰", cut: "▱", revolve: "↻", fillet: "◜", chamfer: "◺", plane: "▭", axis: "⟋", point: "✳", csys: "⊹", shell: "◫", draft: "◿", mirror: "⧎", lpattern: "⋯", cpattern: "✲", spattern: "⁘", part: "◆", material: "▦", heal: "✚", member: "⌗", trimext: "⇥", endcap: "▮", gusset: "◣", weldbead: "◢", ...SM_TREE_ICONS };
 const BASES = [...SM_BASES, "Revolve cut", "Sketch", "Extrude", "Cut", "Revolve", "Fillet", "Chamfer", "Plane", "Axis", "Point", "Coordinate system", "Shell", "Draft", "Mirror", "LPattern", "CirPattern", "Hole", "Thread", "Cut-Sweep", "Cut-Loft", "Helix", "Sweep", "Loft", "Rib", "Split Line", "Combine", "Split", "Body-Delete/Keep", "Body-Move/Copy", "Imported", "Scale", "DeleteFace", "MoveFace", "Surface-Plane", "Surface-Extrude", "Surface-Offset", "Surface-Knit", "Thicken", "ReplaceFace", "Surface-Revolve", "Surface-Loft", "Surface-Trim", "Structural Member", "Trim/Extend", "End cap", "Gusset", "Fillet Bead", "SketchPattern", "TablePattern", "CurvePattern"];
 
 const d3v = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -270,6 +275,8 @@ function statusText(s: FeatureStatus) {
     if (cv) return t("The cover is {d} mm too thin to hide the retracted screw's thread: add a boss under the hole or use a shorter screw.", { d: cv[1] });
     const pc = s.warning.match(/^(\d+) of (\d+) copies run past the end of the curve/);
     if (pc) return t("{n} of {m} copies run past the end of the curve and were left out.", { n: pc[1], m: pc[2] });
+    const cr = s.warning.match(/^Could not run again: ([\s\S]*)$/);
+    if (cr) return t("Could not run again: {why}", { why: t(cr[1]) });
     const c = s.warning.match(/^(\d+) of (\d+) copies fall outside the body and were skipped: (.*)\.$/);
     return c ? t("{n} of {m} copies fall outside the body and were skipped (instances {list}).", { n: c[1], m: c[2], list: c[3] }) : t(s.warning);
   }
@@ -924,6 +931,73 @@ export class ModelController {
     this.host.viewer.fit(true, box);
   }
 
+  // ---------- custom features (scripting SC11) ----------
+
+  /** A plugin feature command was run: adds its custom feature at the rollback bar; its script runs from `syncCustom`. */
+  addCustom(plugin: { name: string; release?: string }, cmd: { id: string; label: string; icon?: string }, params: Record<string, number | string | boolean>): boolean {
+    if (!this.store || this.mode.kind !== "none") return false;
+    const used = new Set(this.doc.features.map(f => f.name));
+    let n = 1;
+    while (used.has(`${cmd.label}${n}`)) n++;
+    const f: CustomFeature = { id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, type: "custom", name: `${cmd.label}${n}`, plugin: plugin.name, command: cmd.id, ...(plugin.release ? { release: plugin.release } : {}), ...(cmd.icon ? { icon: cmd.icon } : {}), params, made: [] };
+    return this.store.change(t("Add {name}", { name: f.name }), d => {
+      const at = d.rollback ?? d.features.length;
+      d.features.splice(at, 0, f);
+      if (d.rollback !== null) d.rollback = at + 1;
+    });
+  }
+
+  private customBusy = false;
+  /** Keys a run already failed on, by feature (no retry until something changes). */
+  private customTried = new Map<string, string>();
+  /** Custom features whose script is running now (for the tree's note). */
+  customRunning = "";
+
+  /** Runs the first custom feature whose part before it or values changed since its output was made, one at a time. */
+  private syncCustom() {
+    const store = this.store;
+    if (this.customBusy || !store || !this.host.customRun) return;
+    const doc = store.doc;
+    const end = doc.rollback ?? doc.features.length;
+    let key = "";
+    const f = doc.features.find((g, i): g is CustomFeature => {
+      if (i >= end || g.type !== "custom" || g.suppressed) return false;
+      key = customKey(doc, g);
+      return key !== g.key && this.customTried.get(g.id) !== key;
+    });
+    if (!f) return;
+    this.customBusy = true;
+    this.customRunning = f.id;
+    this.renderTree();
+    void this.host.customRun(JSON.parse(JSON.stringify(doc)) as PartDoc, f).then(r => {
+      if (this.store !== store) return;
+      const now = store.feature(f.id);
+      if (!now || now.type !== "custom" || customKey(store.doc, now) !== key) return;
+      if (r.made) {
+        this.customTried.delete(f.id);
+        store.amend(d => { const g = d.features.find(x => x.id === f.id) as CustomFeature; g.made = r.made!; g.key = key; delete g.error; });
+      } else {
+        this.customTried.set(f.id, key);
+        const error = r.error ?? "The script failed";
+        store.amend(d => { const g = d.features.find(x => x.id === f.id) as CustomFeature; g.error = t(error, r.params); });
+        toast(`${now.name}: ${t(error, r.params)}`, "warn");
+      }
+      void this.rebuild();
+    }, (e: unknown) => { this.customTried.set(f.id, key); toast(`${f.name}: ${e instanceof Error ? e.message : String(e)}`, "error"); }).finally(() => {
+      this.customBusy = false;
+      this.customRunning = "";
+      if (this.store === store) { this.renderTree(); this.syncCustom(); }
+    });
+  }
+
+  /** Edit of a custom feature (SC11): its plugin's values window, then one undo step; the script runs again. */
+  private async editCustom(f: CustomFeature) {
+    if (!this.host.customParams) return;
+    const got = await this.host.customParams(f);
+    if (!got || !this.store) return;
+    this.store.change(t("Edit {name}", { name: f.name }), d => { const g = d.features.find(x => x.id === f.id); if (g?.type === "custom") g.params = got; });
+  }
+
   /** Puts a macro's working copy in place as one undo step (FR-SC-044), or opens it as a new part. */
   applyMacro(doc: PartDoc, isNew: boolean, label: string): boolean {
     if (isNew || !this.store) { this.load(doc, "", null); this.warm(); return true; }
@@ -1094,6 +1168,7 @@ export class ModelController {
       this.drawDecor();
     }
     void this.rebuild();
+    this.syncCustom();
   }
 
   /** Another file was opened in the viewer: leave modelling (the journal keeps unsaved work). */
@@ -1169,6 +1244,7 @@ export class ModelController {
       const wait = autosaveDelay();
       if (wait !== null) this.journalTimer = window.setTimeout(() => { if (this.store?.dirty) journalSave(this.doc, this.fileName); }, wait);
     }
+    this.syncCustom();
   }
 
   private docLabel() { return `${this.displayName()}${this.vault ? ` · ${this.vault.label}` : ""}${this.store?.dirty ? " •" : ""}`; }
@@ -2110,6 +2186,7 @@ export class ModelController {
     if (!f) return;
     if (this.isFrozen(id)) { this.frozenToast(); return; }
     if (f.type === "sketch") { void this.editSketch(id); return; }
+    if (f.type === "custom") { void this.editCustom(f); return; }
     if (f.type === "route") { toast(t("A route's size and bends are set in its assembly: right-click the route there and choose Edit route. To move its corners, edit the Path1 sketch here.")); return; }
     this.exitMode(false);
     const draft = structuredClone(f);
@@ -8279,11 +8356,12 @@ export class ModelController {
       const rel = par.has(f.id) ? " ft-parent" : kids.has(f.id) ? " ft-child" : "";
       const relTip = par.has(f.id) ? t("Used by the selected feature") : kids.has(f.id) ? t("Uses the selected feature") : "";
       const editing = (m.kind === "sketch" && m.id === f.id) || (m.kind === "feature" && !m.isNew && m.index === i);
-      const icon = f.type === "extrude" && f.op === "cut" ? ICONS.cut : ICONS[f.type] ?? "•";
+      const icon = f.type === "extrude" && f.op === "cut" ? ICONS.cut : f.type === "custom" && f.icon ? f.icon : ICONS[f.type] ?? "•";
       const badge = s && !s.ok ? `<span class="ft-err" title="${esc(statusText(s))}" role="img" aria-label="${esc(t("Error"))}: ${esc(statusText(s))}">⚠</span>`
         : s?.code === "warning" ? `<span class="ft-warn" title="${esc(statusText(s))}" role="img" aria-label="${esc(t("Warning"))}: ${esc(statusText(s))}">⚠</span>` : "";
       const hid = this.isHidden(f);
       const tools = `<span class="ft-tools">${hid == null ? "" : eyeButton(hid, featureLabel(f.name))}<button class="icon" tabindex="-1" data-a="sup" title="${esc(f.suppressed ? t("Unsuppress") : t("Suppress"))}" aria-label="${esc(f.suppressed ? t("Unsuppress") : t("Suppress"))}">${f.suppressed ? "◌" : "●"}</button><button class="icon" tabindex="-1" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">✕</button></span>`;
+      const runMark = this.customRunning === f.id ? `<span class="ft-run" title="${esc(t("Running the script…"))}" role="img" aria-label="${esc(t("Running the script…"))}">⟳</span>` : "";
       const relMark = rel ? `<span class="ft-rel" title="${esc(relTip)}" role="img" aria-label="${esc(relTip)}">${par.has(f.id) ? "↑" : "↓"}</span>` : "";
       const note = f.comment ? `<span class="ft-note" data-a="note" title="${esc(f.comment)}" role="img" aria-label="${esc(t("Comment"))}: ${esc(f.comment)}">💬</span>` : "";
       const ice = i < frozen ? `<span class="ft-ice" title="${esc(t("Frozen"))}" role="img" aria-label="${esc(t("Frozen"))}">❄</span>` : "";
@@ -8294,7 +8372,7 @@ export class ModelController {
       // A feature with an absorbed sketch folds it away (FR-HIS-013).
       const kidsOf = [...absorbed.values()].includes(i), open = !this.closedFeats.has(f.id);
       const twist = kidsOf ? `<button class="icon ft-twist" tabindex="-1" data-a="twist" aria-expanded="${open}" title="${esc(open ? t("Collapse") : t("Expand"))}" aria-label="${esc(open ? t("Collapse") : t("Expand"))}">${open ? "▾" : "▸"}</button>` : "";
-      return row(f.id, icon, featureLabel(f.name), ext + relMark + note + ice + badge + tools, `${hid ? " hid" : ""}${child ? " child" : ""}${inFolder ? " infolder" : ""}${f.suppressed ? " sup" : ""}${i >= end ? " rolled" : ""}${i < frozen ? " frozen" : ""}${editing ? " editing" : ""}${s && !s.ok ? " bad" : ""}${rel}${kidsOf ? " ft-parentrow" : ""}`, ` data-i="${i}"${f.comment ? ` title="${esc(`${featureLabel(f.name)}\n${f.comment}`)}"` : ""} draggable="${m.kind === "none" && i >= frozen}"${kidsOf ? ` aria-expanded="${open}"` : ""}`).replace('<span class="ft-ico"', `${twist}<span class="ft-ico"`);
+      return row(f.id, icon, featureLabel(f.name), runMark + ext + relMark + note + ice + badge + tools, `${hid ? " hid" : ""}${child ? " child" : ""}${inFolder ? " infolder" : ""}${f.suppressed ? " sup" : ""}${i >= end ? " rolled" : ""}${i < frozen ? " frozen" : ""}${editing ? " editing" : ""}${s && !s.ok ? " bad" : ""}${rel}${kidsOf ? " ft-parentrow" : ""}`, ` data-i="${i}"${f.comment ? ` title="${esc(`${featureLabel(f.name)}\n${f.comment}`)}"` : ""} draggable="${m.kind === "none" && i >= frozen}"${kidsOf ? ` aria-expanded="${open}"` : ""}`).replace('<span class="ft-ico"', `${twist}<span class="ft-ico"`);
     };
     // Folders (FR-HIS-009): a folder row comes before its first member; closed folders hide their members.
     const frozen = this.frozenCount();

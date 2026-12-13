@@ -1796,6 +1796,9 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 
 /* Feature comments (gap list M5). */
 .ft-note { font-size: 11px; margin-left: 4px; cursor: pointer; flex: none; }
+.ft-run { font-size: 11px; margin-left: 4px; flex: none; color: var(--accent, #2f7de1); animation: ft-spin 1.2s linear infinite; display: inline-block; }
+@keyframes ft-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ft-run { animation: none; } }
 .fcomment-dlg form { display: grid; gap: 10px; min-width: min(420px, 86vw); }
 .fcomment-dlg-row { display: grid; gap: 4px; }
 .fcomment-dlg textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }

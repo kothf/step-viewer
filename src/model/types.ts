@@ -1104,6 +1104,26 @@ export interface FlexFeature {
  * in the document. Faces are named `<id>:f<i>` in the file's order. `heal` (FR-FT-131) sews the faces
  * with `tol` and fixes the result into solids; the rebuild reports the check before and after.
  */
+/**
+ * A feature made by a plugin command (scripting SC11, FR-SC-160): the command's script runs again on
+ * its `params` and the part before it whenever either changes; `made` keeps the features it made last,
+ * with ids `<id>~<k>`, so the part builds and opens without the plugin.
+ */
+export interface CustomFeature {
+  id: string; type: "custom"; name: string; suppressed?: boolean;
+  /** Plugin name and command id. */
+  plugin: string; command: string;
+  /** The plugin's release the output was made with. */
+  release?: string;
+  icon?: string;
+  params: Record<string, number | string | boolean>;
+  made: Feature[];
+  /** What the output was made from (`customKey`): the script runs again when it differs. */
+  key?: string;
+  /** Why the last run again failed (the older output stays). */
+  error?: string;
+}
+
 export interface ImportFeature {
   id: string; type: "import"; name: string; suppressed?: boolean;
   file: string;
@@ -1268,7 +1288,7 @@ export type Feature = (SheetFeature | SketchFeature | ExtrudeFeature | RevolveFe
   | HelixFeature | SweepFeature | RouteFeature | LoftFeature | RibFeature | SplitFeature | CurveFeature | SweepSurfFeature | Sketch3dFeature
   | CombineFeature | IndentFeature | SplitBodyFeature | DeleteBodyFeature | MoveBodyFeature | ImportFeature | HealFeature | ScaleFeature | DeleteFaceFeature | MoveFaceFeature | DomeFeature | WrapFeature | FlexFeature
   | PlaneSurfFeature | ExtrudeSurfFeature | OffsetSurfFeature | KnitFeature | ThickenFeature | ReplaceFaceFeature | RevolveSurfFeature | LoftSurfFeature | TrimSurfFeature | FillSurfFeature | ExtendSurfFeature | UntrimSurfFeature | IntersectFeature
-  | WeldFeature) & FeatureNote;
+  | WeldFeature | CustomFeature) & FeatureNote;
 export type FeatureType = Feature["type"];
 
 export interface PartProps {
