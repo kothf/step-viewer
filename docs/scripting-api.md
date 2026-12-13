@@ -31,6 +31,13 @@ const P = a.insert(plate);
 const Q = a.insert(pin, { at: [0, 0, 20] });
 ```
 
+Vault examples (`mc.vault`), with a vault open:
+
+```js
+const v = mc.vault;
+if (!v) throw new Error("Open a vault first");
+```
+
 ## Globals
 
 Names every macro can use without asking for them.
@@ -223,6 +230,18 @@ Questions to the person running the macro: a value, a text, a choice, yes or no,
 ```js
 const w = await mc.ask.value("Plate width?", 100);
 log(w);
+```
+
+### mc.vault
+
+```ts
+readonly vault: Vault | null
+```
+
+The vault open in the app: search it, read files' history and references, check the document on screen out and in. Null when no vault is open.
+
+```js
+if (mc.vault) log("Vault", mc.vault.name, "as", mc.vault.user);
 ```
 
 ### mc.drawing
@@ -1473,6 +1492,144 @@ Whether the sketch is fully defined, under defined, over defined or in conflict,
 
 ```js
 log(s.status().state);
+```
+
+## mc.vault
+
+The vault open in the app (null when none is open or it is locked). Reads ask the vault while the run waits; `checkOut()` and `checkIn()` are done by the app after the run ends well, check out before the run's changes are applied and check in after them. A run on files or an event macro has no vault.
+
+### mc.vault.name
+
+```ts
+readonly name: string
+```
+
+The vault's name.
+
+```js
+log(v.name);
+```
+
+### mc.vault.user
+
+```ts
+readonly user: string
+```
+
+Who works in the vault on this computer.
+
+```js
+log(v.user);
+```
+
+### mc.vault.current
+
+```ts
+readonly current: VaultFile | null
+```
+
+The vault file of the document on screen when the run started, or null when it is not a vault file.
+
+```js
+if (v.current) log(v.current.path, "version", v.current.version);
+```
+
+### mc.vault.search
+
+```ts
+search(query: string | VaultSearch): Promise<VaultFile[]>
+```
+
+Files the vault's search finds, sorted by path: a text looks in names, paths and data cards; an object narrows by state, kind, revision, who has it checked out, folder, dates, data card fields or text inside documents. Release outputs (PDF, STEP made at release) are left out.
+
+```js
+const parts = await v.search({ kind: "part", state: "Released" });
+for (const f of parts) log(f.path, f.revision);
+```
+
+### mc.vault.files
+
+```ts
+files(folder?: string): Promise<VaultFile[]>
+```
+
+Every file in a folder and the folders below it; every file with no folder.
+
+```js
+for (const f of await v.files("Brackets")) log(f.name, f.state);
+```
+
+### mc.vault.file
+
+```ts
+file(ref: string): Promise<VaultFile>
+```
+
+One file by id, path or file name. A name two folders share is refused with both paths; a name not found gets the nearest names.
+
+```js
+const f = await v.file("Brackets/Plate.mcadprt");
+log(f.checkedOutBy ?? "nobody has it");
+```
+
+### mc.vault.history
+
+```ts
+history(ref: string): Promise<VaultVersion[]>
+```
+
+The file's versions, oldest first.
+
+```js
+for (const h of await v.history("Plate.mcadprt")) log(h.version, h.user, h.comment);
+```
+
+### mc.vault.whereUsed
+
+```ts
+whereUsed(ref: string): Promise<VaultTree[]>
+```
+
+The files whose latest version uses this one, each with the files using it in turn.
+
+```js
+for (const u of await v.whereUsed("Plate.mcadprt")) log(u.path, "uses it", u.qty, "times");
+```
+
+### mc.vault.contains
+
+```ts
+contains(ref: string): Promise<VaultTree[]>
+```
+
+The files this one uses, at the versions its latest version was checked in with.
+
+```js
+for (const c of await v.contains("Frame.mcadasm")) log(c.path, "v" + c.version);
+```
+
+### mc.vault.checkOut
+
+```ts
+checkOut(): boolean
+```
+
+Checks the document on screen out to you when the run ends well, before its changes are applied; false when it is checked out to you already. Refused when it is not a vault file, someone else has it, its state cannot be checked out, or the vault has a newer version than the one on screen.
+
+```js
+if (v.current && !v.current.checkedOutBy) v.checkOut();
+```
+
+### mc.vault.checkIn
+
+```ts
+checkIn(comment?: string, options?: CheckInOptions): void
+```
+
+Checks the document on screen in after the run's changes are applied, as the next version (none when nothing changed). It must be checked out to you, or by `checkOut()` in this run; the vault may need a comment.
+
+```js
+if (v.current?.mine) v.checkIn("Holes moved by macro", { keep: true });
 ```
 
 ## Assembly
@@ -2810,6 +2967,66 @@ Plain objects the API gives back or takes as options.
 | Name | Type | |
 |---|---|---|
 | `lost` | `string[]` | Mates and patterns deleted because their faces are gone. |
+
+### VaultFile
+
+| Name | Type | |
+|---|---|---|
+| `id` | `string` | The file's id in the vault. |
+| `path` | `string` | Path in the vault, folders joined by /. |
+| `name` | `string` | File name with its extension. |
+| `folder` | `string` | Folder path ("" at the top). |
+| `kind` | `string` | part, assembly, drawing, STEP, PDF, DXF, image, spreadsheet or file. |
+| `version` | `number` | Latest version number. |
+| `revision` | `string \| null` | Revision, once released. |
+| `state` | `string` | Lifecycle state, such as "Draft" or "Released". |
+| `checkedOutBy` | `string \| null` | Who has it checked out, or null. |
+| `mine` | `boolean` | Checked out to you on this computer. |
+| `date` | `string` | When the latest version was checked in (ISO time). |
+| `user` | `string` | Who checked the latest version in. |
+| `comment` | `string` | The latest version's comment. |
+| `card` | `Readonly<Record<string, string>>` | Data card fields by name. |
+
+### VaultVersion
+
+| Name | Type | |
+|---|---|---|
+| `version` | `number` | Version number. |
+| `revision` | `string \| null` | Revision at that version. |
+| `state` | `string` | State the version was checked in with. |
+| `date` | `string` | When (ISO time). |
+| `user` | `string` | Who. |
+| `comment` | `string` | The check-in comment. |
+
+### VaultTree
+
+| Name | Type | |
+|---|---|---|
+| `path` | `string` | The file's path. |
+| `version` | `number` | The version meant. |
+| `qty` | `number` | How many times it is used. |
+| `children` | `VaultTree[]` | The next level. |
+
+### VaultSearch
+
+| Name | Type | |
+|---|---|---|
+| `text?` | `string` | Words in the name, path or data card. |
+| `state?` | `string` | Lifecycle state. |
+| `kind?` | `string` | part, assembly, drawing, STEP, PDF, DXF, image, spreadsheet or file. |
+| `revision?` | `string` | Revision. |
+| `checkedOutBy?` | `string` | Who has it checked out. |
+| `folder?` | `string` | Only files in this folder and below. |
+| `from?` | `string` | Checked in on or after this date ("2026-12-01"). |
+| `to?` | `string` | Checked in on or before this date. |
+| `fields?` | `Record<string, string>` | Data card values that must match. |
+| `content?` | `string` | Text inside the documents (feature names, notes, properties). |
+
+### CheckInOptions
+
+| Name | Type | |
+|---|---|---|
+| `keep?` | `boolean` | Keep it checked out after the check-in (false). |
 
 ### SheetInfo
 

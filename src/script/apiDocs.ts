@@ -13,7 +13,8 @@ export type Owner =
   | "HoleOptions" | "LinearPatternOptions" | "CircularPatternOptions" | "HelixOptions" | "SweepOptions" | "LoftOptions" | "ThreadOptions"
   | "DrawingView" | "SheetInfo" | "ModelViewOptions" | "SectionOptions" | "DetailOptions"
   | "Ask" | "ExportOptions" | "Exported" | "TextFile" | "ValueOptions" | "PickOptions" | "MacroEvent"
-  | "AsmBuildInfo" | "Overlap" | "Replaced";
+  | "AsmBuildInfo" | "Overlap" | "Replaced"
+  | "Vault" | "VaultFile" | "VaultVersion" | "VaultTree" | "VaultSearch" | "CheckInOptions";
 
 export interface ApiMember {
   owner: Owner;
@@ -30,7 +31,7 @@ export interface ApiMember {
 }
 
 /** Where an example runs: a fresh plate part, or a fresh assembly of a plate and a pin. */
-export type ExampleContext = "part" | "asm";
+export type ExampleContext = "part" | "asm" | "vault";
 export const PRELUDE: Record<ExampleContext, string> = {
   part: `const p = mc.newPart("Plate");
 const s = p.sketch("XY");
@@ -47,10 +48,12 @@ s.circle(0, 0, 4);
 const body = pin.extrude(s, 30);
 const P = a.insert(plate);
 const Q = a.insert(pin, { at: [0, 0, 20] });`,
+  vault: `const v = mc.vault;
+if (!v) throw new Error("Open a vault first");`,
 };
 
 /** Which prelude an owner's examples run after. */
-export const CONTEXT: Partial<Record<Owner, ExampleContext>> = { global: "part", Mc: "part", Ask: "part", Part: "part", Feature: "part", Sketch: "part", Drawing: "part", DrawingView: "part", Asm: "asm", Component: "asm" };
+export const CONTEXT: Partial<Record<Owner, ExampleContext>> = { global: "part", Mc: "part", Ask: "part", Part: "part", Feature: "part", Sketch: "part", Drawing: "part", DrawingView: "part", Asm: "asm", Component: "asm", Vault: "vault" };
 
 /** Handle owners in the order the reference lists them, with a heading line each. */
 export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
@@ -60,6 +63,7 @@ export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
   { owner: "Part", title: "Part", intro: "A part: `mc.part`, `mc.newPart()` or `asm.part()`. Builders add features at the end (before a rolled-back bar, like the commands)." },
   { owner: "Feature", title: "Feature", intro: "What `extrude`, `cut`, `revolve`, `fillet`, `chamfer`, `plane` and `add` give back: names its faces and edges." },
   { owner: "Sketch", title: "Sketch", intro: "What `part.sketch()` gives back. Every method returns the ids of what it drew, for `feature.face(id)`. A sketch also has every Feature member." },
+  { owner: "Vault", title: "mc.vault", intro: "The vault open in the app (null when none is open or it is locked). Reads ask the vault while the run waits; `checkOut()` and `checkIn()` are done by the app after the run ends well, check out before the run's changes are applied and check in after them. A run on files or an event macro has no vault." },
   { owner: "Asm", title: "Assembly", intro: "An assembly: `mc.asm` or `mc.newAsm()`. Its parts are embedded part documents." },
   { owner: "Component", title: "Component", intro: "What `asm.insert()` and `asm.component()` give back." },
   { owner: "Drawing", title: "Drawing", intro: "What `mc.drawing()` and `mc.activeDrawing` give back. Steps are recorded while the macro runs and the page carries them out on the drawing after it ends, as one undo step; an error in any step leaves the drawing as it was. Sheet points are mm from the sheet's bottom-left corner, y up; model points are part mm. One drawing per run." },
@@ -73,6 +77,7 @@ export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildErr
   "HoleOptions", "LinearPatternOptions", "CircularPatternOptions", "HelixOptions", "SweepOptions", "LoftOptions", "ThreadOptions",
   "ExportOptions", "Exported", "TextFile", "ValueOptions", "PickOptions", "MacroEvent",
   "AsmBuildInfo", "Overlap", "Replaced",
+  "VaultFile", "VaultVersion", "VaultTree", "VaultSearch", "CheckInOptions",
   "SheetInfo", "ModelViewOptions", "SectionOptions", "DetailOptions"];
 
 const m = (owner: Owner, name: string, sig: string, doc: string, ex?: string): ApiMember => ({ owner, name, sig, kind: "method", doc, ...(ex ? { ex } : {}) });
@@ -98,8 +103,57 @@ export const API: ApiMember[] = [
   p("Mc", "event", "MacroEvent | null", "Why the macro is running when it runs on its own (set in the Macros window: a part opens, before it is saved, a variable changes); null when it was started by hand.", `if (mc.event?.kind === "vars") log("Changed:", mc.event.vars?.join(", "));`, ro),
   m("Mc", "selection", "(): Selection", "What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`.", `const sel = mc.selection();\nlog(sel.faces.length, "faces,", sel.edges.length, "edges");`),
   p("Mc", "ask", "Ask", "Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file.", `const w = await mc.ask.value("Plate width?", 100);\nlog(w);`, ro),
+  p("Mc", "vault", "Vault | null", "The vault open in the app: search it, read files' history and references, check the document on screen out and in. Null when no vault is open.", `if (mc.vault) log("Vault", mc.vault.name, "as", mc.vault.user);`, ro),
   m("Mc", "drawing", "(options?: DrawingOptions): Drawing", "Asks for a drawing of the part (or assembly) as it is when the macro ends: standard views on one sheet, title block filled. One per run.", `mc.drawing({ size: "A4", title: "Plate", number: "PL-1" });`),
   p("Mc", "activeDrawing", "Drawing | null", "The drawing open on screen, to change it: the same steps as a new drawing. Null when no drawing is open. While a drawing is open, macros cannot reach parts or assemblies.", `log(mc.activeDrawing === null);`, ro),
+
+  // ---------- mc.vault ----------
+  p("Vault", "name", "string", "The vault's name.", `log(v.name);`, ro),
+  p("Vault", "user", "string", "Who works in the vault on this computer.", `log(v.user);`, ro),
+  p("Vault", "current", "VaultFile | null", "The vault file of the document on screen when the run started, or null when it is not a vault file.", `if (v.current) log(v.current.path, "version", v.current.version);`, ro),
+  m("Vault", "search", "(query: string | VaultSearch): Promise<VaultFile[]>", "Files the vault's search finds, sorted by path: a text looks in names, paths and data cards; an object narrows by state, kind, revision, who has it checked out, folder, dates, data card fields or text inside documents. Release outputs (PDF, STEP made at release) are left out.", `const parts = await v.search({ kind: "part", state: "Released" });\nfor (const f of parts) log(f.path, f.revision);`),
+  m("Vault", "files", "(folder?: string): Promise<VaultFile[]>", "Every file in a folder and the folders below it; every file with no folder.", `for (const f of await v.files("Brackets")) log(f.name, f.state);`),
+  m("Vault", "file", "(ref: string): Promise<VaultFile>", "One file by id, path or file name. A name two folders share is refused with both paths; a name not found gets the nearest names.", `const f = await v.file("Brackets/Plate.mcadprt");\nlog(f.checkedOutBy ?? "nobody has it");`),
+  m("Vault", "history", "(ref: string): Promise<VaultVersion[]>", "The file's versions, oldest first.", `for (const h of await v.history("Plate.mcadprt")) log(h.version, h.user, h.comment);`),
+  m("Vault", "whereUsed", "(ref: string): Promise<VaultTree[]>", "The files whose latest version uses this one, each with the files using it in turn.", `for (const u of await v.whereUsed("Plate.mcadprt")) log(u.path, "uses it", u.qty, "times");`),
+  m("Vault", "contains", "(ref: string): Promise<VaultTree[]>", "The files this one uses, at the versions its latest version was checked in with.", `for (const c of await v.contains("Frame.mcadasm")) log(c.path, "v" + c.version);`),
+  m("Vault", "checkOut", "(): boolean", "Checks the document on screen out to you when the run ends well, before its changes are applied; false when it is checked out to you already. Refused when it is not a vault file, someone else has it, its state cannot be checked out, or the vault has a newer version than the one on screen.", `if (v.current && !v.current.checkedOutBy) v.checkOut();`),
+  m("Vault", "checkIn", "(comment?: string, options?: CheckInOptions): void", "Checks the document on screen in after the run's changes are applied, as the next version (none when nothing changed). It must be checked out to you, or by `checkOut()` in this run; the vault may need a comment.", `if (v.current?.mine) v.checkIn("Holes moved by macro", { keep: true });`),
+  p("VaultFile", "id", "string", "The file's id in the vault.", undefined, ro),
+  p("VaultFile", "path", "string", "Path in the vault, folders joined by /.", undefined, ro),
+  p("VaultFile", "name", "string", "File name with its extension.", undefined, ro),
+  p("VaultFile", "folder", "string", "Folder path (\"\" at the top).", undefined, ro),
+  p("VaultFile", "kind", "string", "part, assembly, drawing, STEP, PDF, DXF, image, spreadsheet or file.", undefined, ro),
+  p("VaultFile", "version", "number", "Latest version number.", undefined, ro),
+  p("VaultFile", "revision", "string | null", "Revision, once released.", undefined, ro),
+  p("VaultFile", "state", "string", "Lifecycle state, such as \"Draft\" or \"Released\".", undefined, ro),
+  p("VaultFile", "checkedOutBy", "string | null", "Who has it checked out, or null.", undefined, ro),
+  p("VaultFile", "mine", "boolean", "Checked out to you on this computer.", undefined, ro),
+  p("VaultFile", "date", "string", "When the latest version was checked in (ISO time).", undefined, ro),
+  p("VaultFile", "user", "string", "Who checked the latest version in.", undefined, ro),
+  p("VaultFile", "comment", "string", "The latest version's comment.", undefined, ro),
+  p("VaultFile", "card", "Readonly<Record<string, string>>", "Data card fields by name.", undefined, ro),
+  p("VaultVersion", "version", "number", "Version number.", undefined, ro),
+  p("VaultVersion", "revision", "string | null", "Revision at that version.", undefined, ro),
+  p("VaultVersion", "state", "string", "State the version was checked in with.", undefined, ro),
+  p("VaultVersion", "date", "string", "When (ISO time).", undefined, ro),
+  p("VaultVersion", "user", "string", "Who.", undefined, ro),
+  p("VaultVersion", "comment", "string", "The check-in comment.", undefined, ro),
+  p("VaultTree", "path", "string", "The file's path.", undefined, ro),
+  p("VaultTree", "version", "number", "The version meant.", undefined, ro),
+  p("VaultTree", "qty", "number", "How many times it is used.", undefined, ro),
+  p("VaultTree", "children", "VaultTree[]", "The next level.", undefined, ro),
+  p("VaultSearch", "text", "string", "Words in the name, path or data card.", undefined, opt),
+  p("VaultSearch", "state", "string", "Lifecycle state.", undefined, opt),
+  p("VaultSearch", "kind", "string", "part, assembly, drawing, STEP, PDF, DXF, image, spreadsheet or file.", undefined, opt),
+  p("VaultSearch", "revision", "string", "Revision.", undefined, opt),
+  p("VaultSearch", "checkedOutBy", "string", "Who has it checked out.", undefined, opt),
+  p("VaultSearch", "folder", "string", "Only files in this folder and below.", undefined, opt),
+  p("VaultSearch", "from", "string", "Checked in on or after this date (\"2026-12-01\").", undefined, opt),
+  p("VaultSearch", "to", "string", "Checked in on or before this date.", undefined, opt),
+  p("VaultSearch", "fields", "Record<string, string>", "Data card values that must match.", undefined, opt),
+  p("VaultSearch", "content", "string", "Text inside the documents (feature names, notes, properties).", undefined, opt),
+  p("CheckInOptions", "keep", "boolean", "Keep it checked out after the check-in (false).", undefined, opt),
 
   // ---------- mc.ask ----------
   m("Ask", "value", "(prompt: string, def?: number, options?: ValueOptions): Promise<number>", "Asks for a number. The person may type a unit (\"2 in\", \"30 deg\"); the answer comes in mm, degrees, or as typed with unit \"none\".", `const t = await mc.ask.value("Plate thickness?", 20, { min: 1, max: 100 });\np.edit(plate, { depth: t });`),
@@ -623,6 +677,10 @@ export function reference(): string {
     "Assembly examples (`Assembly`, `Component`):",
     "",
     "```js", PRELUDE.asm, "```",
+    "",
+    "Vault examples (`mc.vault`), with a vault open:",
+    "",
+    "```js", PRELUDE.vault, "```",
     "",
   ];
   for (const s of SECTIONS) {

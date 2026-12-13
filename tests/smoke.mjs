@@ -9721,7 +9721,7 @@ try {
     await ctx.close();
   }
 
-  // --- 1.956: matching holes (FR-ASM-031): a screw and nut held in one hole are offered in the others ---
+  // --- 1.957: matching holes (FR-ASM-031): a screw and nut held in one hole are offered in the others ---
   if (inShard(2)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const fp = await ctx.newPage();
@@ -9794,7 +9794,7 @@ try {
       && added.names.length === 5 && /<2>$/.test(added.names[3]) && /<2>$/.test(added.names[4]) && added.mates === 8
       && JSON.stringify(added.at) === "[[30,10,5],[30,10,0]]" && JSON.stringify(added.dof) === "[1,1]" && !added.bar
       && undone.comps === 3 && !undone.bar && again && declined.gone && !declined.after,
-      `asm 1.956: a screw and nut held in a hole are offered in the matching holes; a left-out hole, Add as one step, No remembered (FR-ASM-031) (${JSON.stringify({ one, two, left, added, undone, again, declined })})`);
+      `asm 1.957: a screw and nut held in a hole are offered in the matching holes; a left-out hole, Add as one step, No remembered (FR-ASM-031) (${JSON.stringify({ one, two, left, added, undone, again, declined })})`);
     await ctx.close();
   }
 
@@ -22139,6 +22139,47 @@ return JSON.stringify({ out, ev, tm });`);
     const undone = await vars();
     check(after.H === "W / 2" && after.W === "140" && runs === 1 && undone.H === "30" && undone.W === "140",
       `macros SC9b: the event macro follows W once and Undo takes back only its step (${JSON.stringify({ after, runs, undone })})`);
+    await ctx.close();
+  }
+  if (inShard(4)) {
+    // macros SC12c: a part saved to a browser vault and checked in; a macro checks it out, changes W and checks it in
+    // with a comment: the vault has version 2 with it, and the file is checked in again (AT-SC12c-6).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); localStorage.setItem("mc:vaultUser", "Andrey"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const poll = async (ok, ms, arg) => { const end = Date.now() + ms; while (Date.now() < end) { if (await mp.evaluate(ok, arg)) return; await mp.waitForTimeout(300); } };
+    const runHand = async code => {
+      await mp.click("#mac-dlg [data-a=new]");
+      await mp.fill("#mac-code", code);
+      const n = (await mp.evaluate(async () => (await window.__sv.macros()).finished));
+      await mp.click("#mac-dlg [data-a=run]");
+      await poll(async n => (await window.__sv.macros()).finished > n, 120000, n);
+    };
+    await runHand(`const p = mc.newPart("Block");\np.setVar("W", 100);\nconst s = p.sketch("XY");\ns.rect(0, 0, "W", 40);\np.extrude(s, 20);`);
+    await mp.evaluate(async () => {
+      window.__sv.vaultFolders.useMemory();
+      await window.__sv.vault.createInBrowser("Macro vault");
+      await window.__sv.vault.saveOpenDoc();
+      const f = window.__sv.vault.files.find(x => x.kind === "part");
+      await window.__sv.vault.checkIn(f.id, "First");
+    });
+    await runHand(`mc.vault.checkOut();\npart.setVar("W", 140);\nmc.vault.checkIn("Wider");\nreturn (await mc.vault.search({ kind: "part" })).map(f => f.name).join();`);
+    const vres = await mp.evaluate(async () => {
+      const p = window.__sv.vault, v = p.vault, f = (await v.files()).find(x => x.kind === "part");
+      const st = await window.__sv.macros();
+      return { ok: st.lastResult?.ok, error: st.lastResult?.error, versions: f.versions.map(x => `${x.n}:${x.comment}`), out: f.checkout ?? null,
+        w: (window.__sv.model?.store?.doc.vars ?? []).find(x => x.name === "W")?.expr, log: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    check(vres.ok && /,\d:Wider$/.test(vres.versions.join()) && !vres.out && vres.w === "140" && new RegExp(`Checked in as version ${vres.versions.length}`).test(vres.log) && /Block\.mcadprt/.test(vres.log),
+      `macros SC12c: a macro checks the vault part out, changes W and checks it in as the next version (${JSON.stringify({ ...vres, log: vres.log.slice(-300) })})`);
     await ctx.close();
   }
   if (inShard(2)) {

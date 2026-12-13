@@ -38,7 +38,19 @@ const host: ScriptHost = {
   },
   async exportFile(r) { return { name: r.name, size: 100 }; },
   buildAsm: buildAsmNode,
+  // A stand-in vault answers every query with the one file (SC12c).
+  async vault(r) {
+    switch (r.op) {
+      case "search": case "files": return [vaultFile];
+      case "file": return vaultFile;
+      case "history": return [{ version: 1, revision: null, state: "Draft", date: "2026-12-13", user: "Andrey", comment: "First" }];
+      default: return [];
+    }
+  },
 };
+
+const vaultFile = { id: "f1", path: "Parts/Bracket.mcadprt", name: "Bracket.mcadprt", folder: "Parts", kind: "part", version: 1, revision: null, state: "Draft", checkedOutBy: null, mine: false, date: "2026-12-13", user: "Andrey", comment: "First", card: {} };
+const vaultIntro = { name: "Shop", user: "Andrey", current: vaultFile, latestShown: true, commentRequired: false, canCheckOut: true };
 
 /** A BREP of a 20 mm cube, the stand-in answer to `part.insert()`. */
 async function boxBrep() {
@@ -68,7 +80,8 @@ test("AT-SC5-1 the reference names every member a run hands out, and nothing els
   const { mc: mc2 } = makeMc(null, host, { version: "dev", log: () => {} });
   const a = mc2.newAsm("A");
   const c = a.insert(a.newPart("Q"));
-  const handles: [Owner, object][] = [["Mc", mc], ["Ask", mc.ask], ["Part", p], ["Sketch", s], ["Feature", f], ["Drawing", d], ["Asm", a], ["Component", c]];
+  const { mc: mc3 } = makeMc(null, host, { version: "dev", log: () => {}, vault: vaultIntro });
+  const handles: [Owner, object][] = [["Vault", mc3.vault!], ["Mc", mc], ["Ask", mc.ask], ["Part", p], ["Sketch", s], ["Feature", f], ["Drawing", d], ["Asm", a], ["Component", c]];
   for (const [owner, obj] of handles) {
     const documented = membersOf(owner).map(x => x.name).sort();
     const real = keysOf(obj);
@@ -84,7 +97,7 @@ test("AT-SC5-2 every member example runs after its start", async () => {
   for (const x of API) {
     if (!x.ex) continue;
     const code = `${PRELUDE[CONTEXT[x.owner]!]}\n${x.ex}`;
-    const r = await runMacro(code, null, host, () => {});
+    const r = await runMacro(code, null, host, () => {}, "dev", undefined, undefined, undefined, undefined, undefined, vaultIntro);
     if (!r.ok) bad.push(`${x.owner}.${x.name}: ${r.error} (line ${r.line})`);
   }
   assert.deepEqual(bad, []);
