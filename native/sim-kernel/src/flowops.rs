@@ -54,6 +54,26 @@ pub unsafe extern "C" fn fgsc(ip: *const Ip, _fp: *const f64, lo: usize, hi: usi
     }
 }
 
+/// amg.ts POLY: one Jacobi or Chebyshev step: d = a·d + c·(b − A x)/diag, xo = x + d.
+#[cfg_attr(target_arch = "wasm32", unsafe(export_name = "fpoly"))]
+pub unsafe extern "C" fn fpoly(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
+    unsafe {
+        let (ptr, col, val, diag, x, b, d, xo) = (pi(ip, 0), pi(ip, 1), pf(ip, 2), pf(ip, 3), pf(ip, 4), pf(ip, 5), pf(ip, 6), pf(ip, 7));
+        let (a, c) = (*fp, *fp.add(1));
+        for i in lo..hi {
+            let g = *diag.add(i);
+            if g == 0.0 { *d.add(i) = 0.0; *xo.add(i) = *x.add(i); continue; }
+            let mut s = *b.add(i) - g * *x.add(i);
+            let (k0, k1) = (*ptr.add(i) as usize, *ptr.add(i + 1) as usize);
+            for k in k0..k1 { s -= *val.add(k) * *x.add(*col.add(k) as usize); }
+            let di = a * *d.add(i) + c * (s / g);
+            *d.add(i) = di;
+            *xo.add(i) = *x.add(i) + di;
+        }
+        0.0
+    }
+}
+
 /// amg.ts RES: r = b − A x.
 #[cfg_attr(target_arch = "wasm32", unsafe(export_name = "fres"))]
 pub unsafe extern "C" fn fres(ip: *const Ip, _fp: *const f64, lo: usize, hi: usize) -> f64 {

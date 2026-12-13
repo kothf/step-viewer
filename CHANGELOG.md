@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.962.0] - 2026-12-13
+
+### Changed
+
+- Flow studies: the pressure solver's coarsest grid is now solved exactly instead of by 60 relaxation sweeps. Results are the same to the solver's tolerance; the pressure part of each iteration is 15 to 25 % faster on pipes of 140,000 to 550,000 cells and it makes about ten times fewer parallel steps. In the web app and in the desktop app (whose own solver gives the same numbers bit for bit).
+- Checked against the other smoothers asked about: Chebyshev and damped Jacobi need fewer iterations (Chebyshev 3 steps: 30 % fewer on a turbulent pipe) but no less time on the CPU, so colour-wise Gauss-Seidel stays. Chebyshev is kept for the coming graphics card path, where it needs far fewer steps.
+
 ## [1.961.0] - 2026-12-13
 
 ### Added
@@ -6829,7 +6836,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.961.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.962.0...HEAD
+[1.962.0]: https://github.com/kothf/step-viewer/compare/v1.961.0...v1.962.0
 [1.961.0]: https://github.com/kothf/step-viewer/compare/v1.960.0...v1.961.0
 [1.960.0]: https://github.com/kothf/step-viewer/compare/v1.959.0...v1.960.0
 [1.959.0]: https://github.com/kothf/step-viewer/compare/v1.958.0...v1.959.0
