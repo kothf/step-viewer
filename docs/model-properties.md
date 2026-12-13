@@ -46,6 +46,63 @@ Each field looks for these model property names, first match wins. Names ignore 
 
 A user title block cell (Title block editor) can also be keyed to any model property by name, for example Finish.
 
+## Variable names
+
+Every name below can be used in a link (`$PRP:"Mass"`, `$PRPSHEET:"Finish"`), in a user title block cell keyed to a property, and in the note panel's Link to property list. Names ignore case, spaces and punctuation.
+
+### Built in, from the model
+
+| Name | Gives | Example |
+| --- | --- | --- |
+| Mass | Computed mass, or the mass override | 1.25 kg |
+| Material | Body materials, else the part's material | Steel S235JR |
+| Volume | Solid volume | 158,400 mm³ |
+| Density | Material density | 7.85 g/cm³ |
+| Configuration | Configuration the property view shows | Long |
+| File name | Model file name without extension | Bracket |
+
+### Model properties
+
+| Name | Also accepted | Set in |
+| --- | --- | --- |
+| Title | | Properties panel |
+| Description | | Properties panel |
+| PartNumber | Number, PartNo | Properties panel |
+| Revision | Rev | Properties panel |
+| Author | DrawnBy | Properties panel |
+| Any custom name, e.g. Finish, Supplier, Coating | | Custom properties table |
+| Same custom names, per configuration | | Configuration-specific table |
+
+### Model variables and dimensions
+
+| Name | Gives | Example |
+| --- | --- | --- |
+| A global variable's name | Its value with the unit | `$PRP:"Length"` → 250 mm |
+| A dimension's full name | Its value with the unit | `$PRP:"D1@Sketch1"` → 40 mm |
+
+Angles show in degrees, plain numbers without a unit.
+
+### Drawing fields
+
+| Name | Also accepted | Gives |
+| --- | --- | --- |
+| Title | Description | Title block title |
+| Number | PartNumber, PartNo | Drawing number |
+| Revision | Rev | Revision |
+| Material | | Material field |
+| Mass | Weight | Mass field |
+| Author | DrawnBy | Drawn by |
+| Checked | CheckedBy | Checked by |
+| Approved | ApprovedBy | Approved by |
+| Company | | Company |
+| Date | | Date |
+| Scale | SheetScale | Sheet scale, e.g. 1:2 |
+| Sheet | | Sheet number, e.g. 1/3 |
+| Size | SheetFormatSize | Sheet size, e.g. A3 |
+| Units | | Drawing units |
+
+`$PRP` reads these drawing fields first, `$PRPSHEET` reads the model first (see the next section).
+
 ## Links in notes and cells
 
 Type a link anywhere a note or title block cell takes text. The link is replaced by the value when drawn and exported.
