@@ -31,6 +31,10 @@ import { AiHandles } from "./visual/handles";
 import { AiDraw } from "./visual/draw";
 import type { Mark } from "./visual/marks";
 import { handleVars, measureHandles, type FaceSet, type Measured } from "./visual/probe";
+import { assistVariants, variantCount, variantPrompt, type Variant } from "./visual/variants";
+import { partThumb } from "./visual/thumb";
+import type { PartData } from "../topology";
+import { fmtVol } from "../tools/units";
 import "./panel.css";
 
 export interface AiHost {
@@ -113,10 +117,13 @@ interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => 
 export const marksLabel = (ms: Mark[]) => ms.length && ms.every(m => m.kind === "point") ? t("{n} point|{n} points", { n: ms.length }) : t("{n} mark|{n} marks", { n: ms.length });
 /** How one request goes: /new leaves the open part out, /fast and /deep pick the model. */
 interface Ask { fresh?: boolean; from?: string; force?: "fast" | "reasoning"; /** No repairs: a fixed script runs once. */ once?: boolean; /** Told what the build gave. */ built?: (b: BuiltFacts) => void; /** More instruction for the model (Set up from words). */ extra?: string }
-interface Pending { prevKey?: string; fresh?: boolean; label: string; mark: number | null; after: number | null; isNew: boolean; vars: GlobalVar[]; start: Record<string, string>; script: string; volume: number }
+/** The options of a "give me 3 options" request (AIV4): `sel` = the one on the model now. */
+interface VariantSet { list: Variant[]; sel: number; ask: Ask; label: string }
+interface Pending { prevKey?: string; fresh?: boolean; label: string; mark: number | null; after: number | null; isNew: boolean; vars: GlobalVar[]; start: Record<string, string>; script: string; volume: number; variants?: VariantSet }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const STAGE: Record<Stage, string> = { write: "1/3 Writing the script…", run: "2/3 Building…", check: "3/3 Checking the result…", repair: "Repair {n} of {max}…" };
+const VSTAGE: Record<Stage, string> = { write: "Writing {n} options…", run: "Option {k} of {n}: building…", check: "Option {k} of {n}: checking…", repair: "Option {k} of {n}: repairing…" };
 
 export class AiPanel {
   private cards: Card[] = [];
@@ -153,6 +160,10 @@ export class AiPanel {
   private hotVar: string | null = null;
   /** The pen for marks on the model (AIV2); made on first use. */
   private pen: AiDraw | null = null;
+  /** While options are made: [option being built, how many] (AIV4). */
+  private varAt: [number, number] | null = null;
+  /** An option is being put on the model in place of another. */
+  private swapping = false;
 
   constructor(private root: HTMLElement, private host: AiHost) {
     window.addEventListener("mc-ai-config", () => this.render());
@@ -601,6 +612,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   <button class="btn small" data-ai="reset">${t("Reset values")}</button></fieldset>` : "";
     return `<section class="ai-review" aria-label="${esc(t("Review the result"))}">
   <p><strong>${t("Review")}:</strong> <span translate="no">${esc(p.label)}</span></p>
+  ${p.variants && p.variants.list.length > 1 ? this.optionsHtml(p.variants) : ""}
   ${p.isNew ? "" : `<label class="ai-ghost">${t("Shape before")} <input type="range" min="0" max="80" step="5" value="${this.ghostOn}" data-ai="ghost" aria-valuetext="${this.ghostOn} %" /></label>`}
   ${vars}
   ${this.handles ? `<p class="ai-hdlstatus" role="status" data-v="aihdl">${esc(this.hdlStatus())}</p>` : ""}
@@ -608,7 +620,23 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 </section>`;
   }
 
+  /** The options side by side: pictures in a radio group, the one on the model checked (FR-AIV-031/032). */
+  private optionsHtml(set: VariantSet) {
+    const first = set.list.findIndex(v => v.ok);
+    const tab = set.sel >= 0 ? set.sel : first;
+    const cards = set.list.map((v, k) => {
+      const on = k === set.sel;
+      const pic = v.ok && v.picture ? `<img src="${v.picture}" alt="" width="96" height="72" />` : `<span class="ai-optnopic" aria-hidden="true">${v.ok ? "" : "×"}</span>`;
+      const sub = v.ok ? `${t("Volume")} ${fmtVol(v.volume ?? 0)}` : t("Did not build: {error}", { error: t(v.error ?? "") });
+      return `<button type="button" class="ai-variant${on ? " on" : ""}${v.ok ? "" : " bad"}" role="radio" aria-checked="${on}" ${v.ok ? "" : 'aria-disabled="true" '}tabindex="${k === tab ? 0 : -1}" data-ai-opt="${k}">${pic}<span class="ai-optt"><b>${k + 1}</b> ${/^Option \d+$/.test(v.title) ? esc(t("Option {k}", { k: k + 1 })) : `<span translate="no">${esc(v.title)}</span>`}</span><span class="ai-opts">${esc(sub)}</span></button>`;
+    }).join("");
+    return `<div class="ai-variants" role="radiogroup" aria-label="${esc(t("Options"))}">${cards}</div>
+  <p class="ai-opthint">${t("Click an option, or press its number, to see it on the model")}</p>`;
+  }
+
   private click(e: Event) {
+    const opt = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-opt]");
+    if (opt) { void this.choose(+opt.dataset.aiOpt!); return; }
     if (this.xp.click(e)) return;
     if (this.it.click(e)) return;
     if (this.st.click(e)) return;
@@ -650,7 +678,37 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (e.key === "Escape" && this.running) { e.preventDefault(); e.stopPropagation(); this.stop(); return; }
     if (this.pending && e.key === "Escape" && el.tagName !== "TEXTAREA") { e.preventDefault(); e.stopPropagation(); void this.discard(); return; }
     if (this.pending && e.key === "Enter" && el.closest(".ai-review") && el.tagName === "BUTTON") return; // the button itself
-    if (el.dataset.aiVar && e.key === "Enter") { e.preventDefault(); this.takeVar(el as HTMLInputElement); }
+    if (el.dataset.aiVar && e.key === "Enter") { e.preventDefault(); this.takeVar(el as HTMLInputElement); return; }
+    if (el.dataset.aiOpt != null && this.optionKey(e, +el.dataset.aiOpt)) return;
+    if (el.tagName !== "TEXTAREA" && el.tagName !== "INPUT" && this.digitKey(e)) return;
+  }
+
+  /** Arrows move between the options that built and show the one reached (radio group). */
+  private optionKey(e: KeyboardEvent, k: number): boolean {
+    const set = this.pending?.variants;
+    if (!set) return false;
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!step && e.key !== "Home" && e.key !== "End") return false;
+    e.preventDefault();
+    const ok = set.list.map((v, i) => v.ok ? i : -1).filter(i => i >= 0);
+    let to: number;
+    if (e.key === "Home") to = ok[0];
+    else if (e.key === "End") to = ok[ok.length - 1];
+    else { const at = Math.max(0, ok.indexOf(k)); to = ok[(at + step + ok.length) % ok.length]; }
+    void this.choose(to);
+    return true;
+  }
+
+  /** 1 to 4 picks that option while options are under review. */
+  private digitKey(e: KeyboardEvent): boolean {
+    const set = this.pending?.variants;
+    if (!set || set.list.length < 2 || e.ctrlKey || e.metaKey || e.altKey || !/^[1-4]$/.test(e.key)) return false;
+    const k = +e.key - 1;
+    if (k >= set.list.length) return false;
+    e.preventDefault();
+    if (!set.list[k].ok) { toast(t("Option {k} did not build", { k: k + 1 }), "warn"); return true; }
+    void this.choose(k);
+    return true;
   }
 
   /** Keys while the review is up and focus is outside the panel (the view): Enter keeps, Esc discards. */
@@ -658,7 +716,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (!this.pending || this.running) return false;
     if (e.key === "Enter") { this.keep(); return true; }
     if (e.key === "Escape") { void this.discard(); return true; }
-    return false;
+    return this.digitKey(e);
   }
 
   private input(e: Event) {
@@ -709,7 +767,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   private setStage(s: Stage, n: number) {
-    this.stage = t(STAGE[s], { n, max: MAX_REPAIRS });
+    const v = this.varAt;
+    this.stage = v ? t(VSTAGE[s], { k: v[0], n: v[1] }) : t(STAGE[s], { n, max: MAX_REPAIRS });
     const el = this.root.querySelector("[data-v=aistage]");
     if (el) el.textContent = this.stage;
   }
@@ -842,7 +901,9 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const k = async () => (kept.k ??= await this.host.kernel());
     try {
       const key = !script && id && info?.needsKey ? await getKey(id) : "";
-      const system = systemPrompt(decls(), doc ? partFacts(doc) : null) + pickText(pick) + (ask.extra ?? "");
+      const many = script || ask.once ? 0 : variantCount(text);
+      const system = systemPrompt(decls(), doc ? partFacts(doc) : null) + pickText(pick) + (ask.extra ?? "") + (many ? variantPrompt(many) : "");
+      let shown: PartData | null = null;
       const target = info && s ? { dialect: info.dialect, base: s.base, key } : null;
       const deps = {
         chat: script ? async () => "```js\n" + script + "\n```" : (msgs: ChatMessage[], signal?: AbortSignal) => chat(target!, { system, messages: msgs, model }, fetch.bind(window), signal),
@@ -856,6 +917,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
           const r = await (await k()).rebuild(d, d.color ?? [0.62, 0.66, 0.72]);
           if (!r) return { ok: false, errors: [{ feature: "", message: "The build was replaced by a newer one" }], volume: 0 };
           const b = buildInfo(d, r);
+          shown = r.data ?? null;
           ask.built?.({ box: b.box ? [0, 1, 2].map(i => b.box!.max[i] - b.box!.min[i]) : null, volume: b.volume, failed: b.errors.map(x => x.feature), features: d.features.map(f => f.name) });
           return { ok: b.ok, errors: b.errors, volume: b.volume };
         },
@@ -863,6 +925,26 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
         signal: ac.signal,
         repairs: ask.once ? 0 : undefined,
       };
+      if (many) {
+        this.varAt = [1, many];
+        const vr = await assistVariants(messages, many, { ...deps, repairs: 1, picture: () => (shown ? partThumb(shown) : null), onVariant: (k, n) => { if (k < n) this.varAt = [k + 1, n]; } });
+        this.varAt = null;
+        this.history = vr.history.map(({ role, content }) => ({ role, content }));
+        if (vr.stopped) { this.cards.push({ who: "info", tx: () => t("Stopped: nothing was changed") }); return; }
+        const good = vr.variants.filter(v => v.ok);
+        if (!good.length) {
+          this.cards.push({ who: "fail", tx: () => t("None of the options built: {error}. Nothing was changed.", { error: t(vr.error ?? "") }) });
+          return;
+        }
+        if (vr.note) this.cards.push({ who: "ai", text: vr.note });
+        const sel = vr.variants.indexOf(good[0]), label = stepLabel(text);
+        const set: VariantSet = { list: vr.variants, sel, ask, label };
+        this.script = good[0].script;
+        if (!this.place(good[0].doc!, good[0].isNew, this.variantLabel(set), ask, good[0].script, good[0].volume ?? 0, set)) return;
+        const all = vr.variants.length;
+        this.cards.push({ who: "info", tx: () => good.length < all ? t("Built {ok} of {n} options. Pick one to see it on the model, then keep it.", { ok: good.length, n: all }) : t("Built {n} options. Pick one to see it on the model, then keep it.", { n: all }) });
+        return;
+      }
       const res = await assist(messages, deps);
       this.history = res.history.map(({ role, content }) => ({ role, content }));
       this.script = res.script || this.script;
@@ -872,26 +954,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
         return;
       }
       if (res.note) this.cards.push({ who: "ai", text: res.note });
-      const label = stepLabel(text);
-      const before = ask.fresh ? null : this.host.doc();
-      const isNew = !!res.isNew || !before;
-      if (!isNew) this.host.ghost(true);
-      const prevKey = ask.fresh ? ask.from ?? "" : this.chatKey;
-      if (isNew && !ask.fresh) this.save();
-      const mark = isNew ? null : this.host.mark();
-      if (!this.host.apply(res.doc, isNew, label)) {
-        this.host.ghost(false);
-        this.cards.push({ who: "fail", tx: () => t(this.host.blocked() || "Close the open command or sketch first") });
-        return;
-      }
-      if (!isNew) this.host.ghostOpacity(this.ghostOn / 100);
-      // A new part has no step before it: parameter edits made during the review join one step after it.
-      const after = isNew ? this.host.mark() : null;
-      const vars = varChanges(isNew ? [] : before?.vars, res.doc.vars).map(v => ({ ...v }));
-      // The conversation goes on with the new part; Discard gives it back to the one before.
-      if (isNew) this.chatKey = this.host.doc()?.id ?? "";
-      this.pending = { prevKey, fresh: ask.fresh, label, mark, after, isNew, vars, start: Object.fromEntries(vars.map(v => [v.name, v.expr])), script: res.script, volume: res.volume ?? 0 };
-      this.startHandles();
+      if (!this.place(res.doc, res.isNew, stepLabel(text), ask, res.script, res.volume ?? 0)) return;
       this.cards.push({ who: "info", tx: () => res.tries.length > 1 ? t("Built after {n} tries. Keep it or discard it.", { n: res.tries.length }) : t("Built. Keep it or discard it.") });
     } catch (e) {
       const m = () => e instanceof ProviderError ? t(e.message, e.params) : (e as Error).message;
@@ -899,6 +962,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     } finally {
       kept.k?.stop(false);
       this.running = null;
+      this.varAt = null;
       if (ask.fresh && !this.pending) {
         // /new made nothing: the open part's conversation comes back with what was said.
         const said = this.cards.filter(k => k.who === "info" || k.who === "fail");
@@ -911,6 +975,59 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       this.host.busy(false);
       this.render();
       (this.root.querySelector<HTMLElement>("[data-ai=keep]") ?? this.root.querySelector<HTMLElement>("#ai-q"))?.focus();
+    }
+  }
+
+  /** "AI: …" with the option's title, for the undo step. */
+  private variantLabel(v: VariantSet) {
+    const x = v.list[v.sel];
+    return `${v.label} · ${x.title}`.slice(0, 80);
+  }
+
+  /** Puts a result on the part for review: one undo step, ghost of the shape before, handles (FR-AI-012). */
+  private place(doc: PartDoc, made: boolean | undefined, label: string, ask: Ask, script: string, volume: number, variants?: VariantSet, prevKey0?: string): boolean {
+    const before = ask.fresh ? null : this.host.doc();
+    const isNew = !!made || !before;
+    if (!isNew && !this.swapping) this.host.ghost(true);
+    const prevKey = prevKey0 ?? (ask.fresh ? ask.from ?? "" : this.chatKey);
+    if (isNew && !ask.fresh) this.save();
+    const mark = isNew ? null : this.host.mark();
+    if (!this.host.apply(doc, isNew, label)) {
+      this.host.ghost(false);
+      this.cards.push({ who: "fail", tx: () => t(this.host.blocked() || "Close the open command or sketch first") });
+      return false;
+    }
+    if (!isNew) this.host.ghostOpacity(this.ghostOn / 100);
+    // A new part has no step before it: parameter edits made during the review join one step after it.
+    const after = isNew ? this.host.mark() : null;
+    const vars = varChanges(isNew ? [] : before?.vars, doc.vars).map(v => ({ ...v }));
+    // The conversation goes on with the new part; Discard gives it back to the one before.
+    if (isNew) this.chatKey = this.host.doc()?.id ?? "";
+    this.pending = { prevKey, fresh: ask.fresh, label, mark, after, isNew, vars, start: Object.fromEntries(vars.map(v => [v.name, v.expr])), script, volume, variants };
+    this.startHandles();
+    return true;
+  }
+
+  /** Shows another option on the model in place of the one under review (FR-AIV-032). */
+  async choose(k: number) {
+    const p = this.pending, set = p?.variants, v = set?.list[k];
+    if (!p || !set || !v?.ok || !v.doc || k === set.sel || this.running || this.swapping) return;
+    this.swapping = true;
+    try {
+      this.stopHandles();
+      if (p.isNew) {
+        dropChat(localStorage, this.chatKey);
+        await this.host.closeNew();
+        this.chatKey = p.prevKey ?? this.host.doc()?.id ?? "";
+      } else if (p.mark != null) this.host.discardSince(p.mark);
+      this.pending = null;
+      set.sel = k;
+      this.script = v.script;
+      if (!this.place(v.doc, v.isNew, this.variantLabel(set), set.ask, v.script, v.volume ?? 0, set, p.prevKey)) { this.host.ghost(false); set.sel = -1; }
+    } finally {
+      this.swapping = false;
+      this.render();
+      this.root.querySelector<HTMLElement>(`[data-ai-opt="${k}"]`)?.focus();
     }
   }
 

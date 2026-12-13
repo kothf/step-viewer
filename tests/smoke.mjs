@@ -23048,13 +23048,13 @@ return res.maxDisplacement;`);
     ap.on("pageerror", e => errors.push(e.message));
     const BASE = "https://standin.example/v1", sent = [];
     const macro = 'const p = mc.part ?? mc.newPart("Bracket");\np.setVar("W", "60 mm"); p.setVar("D", "40 mm"); p.setVar("H", "30 mm"); p.setVar("T", "4 mm");\nconst s = p.sketch("XY"); s.rect(0, 0, "W", "D");\nconst base = p.extrude(s, "T");\nconst u = p.sketch("XY"); u.rect(0, 18, "W", 4); p.extrude(u, "H");\nconst h = p.sketch(base.face("top")); h.circle(-15, -5, 2.75); h.circle(15, -5, 2.75); p.cut(h);\nawait p.build();';
-    let reply = macro, lastBody = "";
+    let reply = macro, lastBody = "", raw = null;
     await ap.route(`${BASE}/**`, async route => {
       const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, POST" };
       if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
       sent.push(route.request().url());
       lastBody = route.request().postData() ?? "";
-      return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { role: "assistant", content: "```js\n" + reply + "\n```" } }] }) });
+      return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { role: "assistant", content: raw ?? "```js\n" + reply + "\n```" } }] }) });
     });
     await ap.addInitScript(b => { try { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:ai", JSON.stringify({ provider: "gateway", providers: { gateway: { base: b, fast: "stand-fast", reasoning: "stand-think" } } })); } catch {} }, BASE);
     await ap.goto(`${origin}/index.html?debug`);
@@ -23113,6 +23113,24 @@ return res.maxDisplacement;`);
       await ap.click("#rp-ai [data-ai=unmark]");
       check(pts.length === 2 && pts.every((m, i) => m.kind === "point" && m.n === i + 1 && Math.abs(m.at[0] - (i ? 5 : -5)) < 0.6 && Math.abs(m.at[1] + 12) < 0.6) && /2 points/.test(pchip),
         `1.969: the Point tool places numbered points 1 and 2 on the face; the chip says 2 points (${JSON.stringify({ pts, pchip })})`);
+      // 1.971 (AIV4): "give me 2 options" builds both, shows them side by side; the first is on the model, a click shows the second, Esc discards.
+      raw = "Two heights.\nOption 1: Lower upright\n```js\nmc.part.setVar(\"H\", \"35 mm\");\nawait mc.part.build();\n```\nOption 2: Taller upright\n```js\nmc.part.setVar(\"H\", \"45 mm\");\nawait mc.part.build();\n```";
+      await ap.fill("#ai-q", "give me 2 options for the upright height");
+      await ap.press("#ai-q", "Enter");
+      await ap.waitForSelector(".ai-review .ai-variant[data-ai-opt='1']", { timeout: 120000 }).catch(() => {});
+      await ap.waitForFunction(() => Math.abs((window.__sv.model?.last()?.props?.volume ?? 0) - 16849.934) < 0.01, null, { timeout: 60000 }).catch(() => {});
+      const o1 = await vol();
+      const opts = await ap.evaluate(() => [...document.querySelectorAll(".ai-variant")].map(b => ({ on: b.getAttribute("aria-checked"), pic: !!b.querySelector("img"), text: b.textContent })));
+      await ap.click(".ai-variant[data-ai-opt='1']");
+      await ap.waitForFunction(() => Math.abs((window.__sv.model?.last()?.props?.volume ?? 0) - 19249.934) < 0.01, null, { timeout: 60000 }).catch(() => {});
+      const o2 = await vol();
+      const on2 = await ap.evaluate(() => document.activeElement?.dataset.aiOpt === "1" && document.querySelector(".ai-variant[data-ai-opt='1']")?.getAttribute("aria-checked") === "true");
+      await ap.keyboard.press("Escape");
+      await ap.waitForFunction(() => !document.querySelector(".ai-review") && Math.abs((window.__sv.model?.last()?.props?.volume ?? 0) - 18049.934) < 0.01, null, { timeout: 60000 }).catch(() => {});
+      const back = await vol();
+      raw = null;
+      check(opts.length === 2 && opts[0].on === "true" && opts.every(o => o.pic) && /Taller upright/.test(opts[1].text) && Math.abs(o1 - 16849.934) < 0.01 && Math.abs(o2 - 19249.934) < 0.01 && on2 && Math.abs(back - 18049.934) < 0.01,
+        `1.971: two options built side by side with pictures; a click shows option 2 on the model, Esc puts the part back (${JSON.stringify({ opts, o1, o2, on2, back })})`);
     }
     // 1.942 (AI2a): a picked edge shows as a chip, goes with the request and reaches mc.selection(); × leaves it out.
     // a vertical outer corner of the base or upright (|x| = 30, convex): a 1 mm fillet takes L·(1 − π/4)

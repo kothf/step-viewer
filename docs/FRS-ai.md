@@ -352,3 +352,23 @@ Reference: the L bracket of section 6. Base top face: plane z = 4, normal +Z, so
 | AT-AIV3-2 | Point tool: click three spots on the base top; drag once | three marks 1, 2, 3 of kind point with labels; the drag adds none and the status says to click without dragging; chip "3 points" |
 | AT-AIV3-3 | Stand-in model answers with `for (const m of mc.marks()) { const k = p.sketch({ face: m.face }); k.circle(m.at[0], m.at[1], 1.5); p.cut(k); }` | request carried three point marks; result volume 15,649.934 − 3·π·1.5²·4 (≈ 15,565.111) |
 | AT-AIV3-4 | P switches to Point; Russian UI; axe | as stated; every new text in Russian; nothing serious or critical |
+
+### 7.8 Requirements (AIV4)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AIV-030 | A request that asks for two to four options, variants or versions ("give me 3 options", "2 variants", "три варианта") asks the model for that many scripts, each under an "Option k: title" heading. A typed script or a quick one-off request never asks for options. |
+| FR-AIV-031 | Each option is run and checked on its own; one that fails gets one repair of its own, which asks for that option only. Each option that builds gets a small picture of the shape and its volume; one that does not says why. If none builds, nothing changes and the reason is shown. |
+| FR-AIV-032 | The review shows the options as a group of cards (radio group): number, title, picture, volume. The first one that built is on the model. Clicking a card, pressing its number (1 to 4) or the arrow keys on the group puts that option on the model in place of the shown one, as one review; a card that did not build cannot be chosen and says so. |
+| FR-AIV-033 | Keep keeps the shown option as one undo step; Discard puts the part back as before the request. |
+
+### 7.9 Acceptance tests (AIV4)
+
+| ID | Test | Pass |
+| --- | --- | --- |
+| AT-AIV4-1 | Pure: counting "Give me 3 options for a bracket", "show two different designs", "a couple of versions", "four alternatives", "Сделай три варианта", "make a box with 3 holes", "give me 7 options", "one option" | 3, 2, 2, 4, 3, 0, 0, 0 |
+| AT-AIV4-2 | Pure: an answer with "Option 1: …" / "Option 2 — …" headings; two code blocks and no headings; "Вариант 1: …" | titles read from the headings with their scripts; "Option 1", "Option 2"; the Russian title |
+| AT-AIV4-3 | Three options: option 2 fails and its repair works; option 3 never builds | option 1 built at once with its picture; option 2 built after one repair whose message names option 2 only; option 3 says why; result ok |
+| AT-AIV4-4 | Stop during the options; none builds | stopped, nothing changed; the reason is given |
+| AT-AIV4-5 | Bracket, "2 options" with H 35 and H 45: cards, pick the second, Esc | two cards with pictures, the first checked and volume 16,849.934; after picking the second 19,249.934 and that card focused; Esc gives 18,049.934 back |
+| AT-AIV4-6 | Digits and arrows, a broken option, Keep, Russian UI, axe | 2 and arrows swap; the broken card says why and its digit toasts; Keep = one undo step "AI: …"; every new text in Russian; nothing serious or critical |
