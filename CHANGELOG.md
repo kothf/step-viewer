@@ -5,13 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.956.0] - 2026-12-13
+## [1.957.0] - 2026-12-13
 
 ### Added
 
 - Assistant ▸ Board in enclosure: with an assembly open, check a board and its parts against the enclosure, with no provider or key. The board and the enclosure are guessed and can be changed.
 - It lists parts that go through a wall and parts closer to a wall than the smallest clearance you set, and shows the board thickness, the nearest part, the board edge to the wall, the tallest part with the room above it and the gap under the board. Locate shows each one on the model.
 - Mounting holes are listed with the screw that fits and what is under each: a standoff that touches the board, one that stops short, or the standoff height it needs. Add standoffs with Assistant opens the enclosure part and writes the request with the positions, for you to send.
+
+## [1.956.0] - 2026-12-13
+
+### Added
+
+- Macros can read the open vault through `mc.vault`: search files by text or by card field, list a folder, and read a file's history, where it is used and what it contains. A file is named by its path, its name or its id; a name two folders share is refused with both paths.
+- A macro can check the document on screen out of the vault and check it back in with a comment (`mc.vault.checkOut()`, `mc.vault.checkIn("…")`). The check-in happens after the run, with the macro's changes, and the output says which version it made. A file checked out by someone else, an older version on screen or a missing comment stop the run before anything changes.
 
 ## [1.955.0] - 2026-12-13
 
@@ -6785,7 +6792,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.956.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.957.0...HEAD
+[1.957.0]: https://github.com/kothf/step-viewer/compare/v1.956.0...v1.957.0
 [1.956.0]: https://github.com/kothf/step-viewer/compare/v1.955.0...v1.956.0
 [1.955.0]: https://github.com/kothf/step-viewer/compare/v1.954.0...v1.955.0
 [1.954.0]: https://github.com/kothf/step-viewer/compare/v1.953.0...v1.954.0

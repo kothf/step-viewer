@@ -57,12 +57,18 @@ export interface ScriptHost {
   exportFile?(r: ExportRequest): Promise<{ name: string; size: number }>;
   /** Solves and weighs an assembly, and checks interference when asked (FR-SC-170..172). */
   buildAsm?(doc: AsmDoc, o: { interference: boolean; touch: boolean }): Promise<AsmBuilt>;
+  /** Reads the open vault (FR-SC-181/182). */
+  vault?(r: VaultOp): Promise<unknown>;
 }
 /** What `part.export` and `asm.export` give: the file name and its size in bytes. */
 export interface Exported { name: string; size: number }
 /** What `mc.ask.file` gives: the file name and its text. */
 export interface TextFile { name: string; text: string }
 
+import type { VaultFileInfo, VaultIntro, VaultOp, VaultSearch, VaultTree, VaultVersion } from "./vaultApi";
+export type { VaultFileInfo, VaultIntro } from "./vaultApi";
+/** Check out and check in of the open vault document, done by the page after the run (FR-SC-183/184). */
+export interface VaultActs { checkOut?: boolean; checkIn?: { comment: string; keep: boolean } }
 import { drawingHandle, DEFAULT_LABELS, type DrawOp, type DrawingInfo, type DrawState } from "./drawingApi";
 export type { DrawOp, DrawingInfo } from "./drawingApi";
 
@@ -210,6 +216,8 @@ export interface McOptions {
   event?: import("./events").EventInfo;
   /** The page's view labels and the open drawing (FR-SC-150). */
   drawing?: DrawingInfo;
+  /** The open vault (SC12c), absent when none is open. */
+  vault?: VaultIntro;
 }
 
 /** Text of a property value: strings and numbers only. */
@@ -1758,9 +1766,66 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     },
   };
 
+  // ---------- the vault (SC12c) ----------
+  const acts: VaultActs = {};
+  const vaultAsk = async (r: VaultOp): Promise<unknown> => {
+    if (!host.vault) throw new ScriptError("The vault cannot be read here");
+    return host.vault(r);
+  };
+  const refText = (ref: unknown, what: string) => {
+    if (typeof ref === "object" && ref && typeof (ref as { id?: unknown }).id === "string") return (ref as { id: string }).id;
+    if (typeof ref !== "string" || !ref.trim()) throw new ScriptError(`vault.${what}(): name the file by its path, name or id`);
+    return ref;
+  };
+  const vi = o.vault;
+  const vault = vi ? Object.freeze({
+    name: vi.name,
+    user: vi.user,
+    /** The vault file of the document on screen, or null. */
+    current: vi.current ? Object.freeze({ ...vi.current, card: Object.freeze({ ...vi.current.card }) }) as VaultFileInfo : null,
+    /** Files the vault's search finds (FR-SC-181). */
+    async search(q: string | VaultSearch): Promise<VaultFileInfo[]> { return await vaultAsk({ op: "search", q: q as VaultSearch }) as VaultFileInfo[]; },
+    /** Every file in a folder and the folders below it; all files with no folder. */
+    async files(folder = ""): Promise<VaultFileInfo[]> {
+      if (typeof folder !== "string") throw new ScriptError("vault.files(): the folder is a text");
+      return await vaultAsk({ op: "files", folder }) as VaultFileInfo[];
+    },
+    /** One file by id, path or file name (FR-SC-182). */
+    async file(ref: string): Promise<VaultFileInfo> { return await vaultAsk({ op: "file", ref: refText(ref, "file") }) as VaultFileInfo; },
+    /** The file's versions, oldest first. */
+    async history(ref: string): Promise<VaultVersion[]> { return await vaultAsk({ op: "history", ref: refText(ref, "history") }) as VaultVersion[]; },
+    /** The files whose latest version uses this one, up to the top. */
+    async whereUsed(ref: string): Promise<VaultTree[]> { return await vaultAsk({ op: "whereUsed", ref: refText(ref, "whereUsed") }) as VaultTree[]; },
+    /** The files this one uses, at the versions it was checked in with. */
+    async contains(ref: string): Promise<VaultTree[]> { return await vaultAsk({ op: "contains", ref: refText(ref, "contains") }) as VaultTree[]; },
+    /** Checks the document on screen out when the run ends well (FR-SC-183). */
+    checkOut() {
+      const c = vi.current;
+      if (!c) throw new ScriptError("vault.checkOut(): the document on screen is not a vault file");
+      if (c.checkedOutBy && !c.mine) throw new ScriptError(`vault.checkOut(): ${c.path} is checked out by ${c.checkedOutBy}`);
+      if (c.mine) return false;
+      if (!vi.canCheckOut) throw new ScriptError(`vault.checkOut(): a file in the state ${c.state} cannot be checked out`);
+      if (!vi.latestShown) throw new ScriptError(`vault.checkOut(): the vault has a newer version of ${c.path} than the one on screen; get the latest first`);
+      acts.checkOut = true;
+      return true;
+    },
+    /** Checks the document on screen in after the run's changes (FR-SC-184). */
+    checkIn(comment = "", opts?: { keep?: boolean }) {
+      const c = vi.current;
+      if (!c) throw new ScriptError("vault.checkIn(): the document on screen is not a vault file");
+      if (typeof comment !== "string") throw new ScriptError("vault.checkIn(): the comment is a text");
+      const k = optsOf<{ keep: boolean }>(opts, ["keep"], "vault.checkIn()");
+      if (!c.mine && !acts.checkOut) throw new ScriptError(c.checkedOutBy ? `vault.checkIn(): ${c.path} is checked out by ${c.checkedOutBy}` : "vault.checkIn(): check the file out first (vault.checkOut())");
+      if (vi.commentRequired && !comment.trim()) throw new ScriptError("vault.checkIn(): this vault needs a comment for every check-in");
+      acts.checkIn = { comment: comment.trim(), keep: !!k.keep };
+    },
+  }) : null;
+
   const mc = {
     apiVersion: API_VERSION,
     ask,
+    /** The vault open in the app (SC12c), or null. */
+    vault,
     drawing,
     /** The drawing open on screen (FR-SC-150), or null: read its sheets and views, add views, dimensions, notes, balloons. */
     get activeDrawing() { return activeDrawing(); },
@@ -1798,6 +1863,8 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     mc,
     /** The drawing the run asked for (FR-SC-086), or null. */
     drawingRequest: () => drawingReq,
+    /** Check out / check in the run asked for (FR-SC-183/184). */
+    vaultActs: (): VaultActs | null => (acts.checkOut || acts.checkIn ? { ...acts } : null),
     /** The working copy, checked (FR-SC-045), or null when there is none. */
     finish(): { doc: PartDoc; isNew: boolean } | null {
       const d = main.doc;

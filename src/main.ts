@@ -35,6 +35,7 @@ import { profileDrawing, toDxf, toSvg } from "./tools/profileExport";
 import { quadrants, virtualCorners, Snapper, SNAP_FILTERS, SEL_FILTER, type Snap } from "./tools/Snapper";
 import { Annotations } from "./tools/Annotations";
 import { VaultPanel, type VaultTie } from "./pdm/panel";
+import { englishError, vaultQuery } from "./script/vaultApi";
 import { VaultMenu } from "./pdm/menu";
 import { VaultExplorer } from "./pdm/explorer";
 import { useMemoryFolders } from "./pdm/folders";
@@ -4422,6 +4423,17 @@ const macroHost: import("./script/ui").MacroHost = {
   asmDoc: () => (!drawing.open && asm.active ? asm.doc ?? null : null),
   applyAsm: (d, isNew) => asm.applyMacro(d, isNew),
   apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
+  vault: () => {
+    const intro = vaultPanel.macroIntro(), v = vaultPanel.vault;
+    if (!intro || !v) return null;
+    return {
+      intro,
+      query: async r => { try { return await vaultQuery(v, r); } catch (e) { throw new Error(englishError(e)); } },
+      readOnly: () => vaultPanel.macroReadOnly(),
+      checkOut: () => vaultPanel.macroCheckOut(),
+      checkIn: (c, k) => vaultPanel.macroCheckIn(c, k),
+    };
+  },
   drawingInfo: () => ({ labels: { view: t("Drawing View"), section: t("Section View"), detail: t("Detail View") }, open: drawing.macroInfo() }),
   makeDrawing: async req => {
     if (req.open) return drawing.macroOps(req.ops ?? [], req.exports);
