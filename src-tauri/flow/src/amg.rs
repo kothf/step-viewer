@@ -112,7 +112,10 @@ pub const OVER_CORRECT: f64 = 1.8;
 const VISITS: usize = 2;
 const DEEP: usize = 5;
 
-pub struct Multigrid { levels: Vec<Level>, work: Option<[Vec<f64>; 4]> }
+/// The coarsest level's dense factor (amg.ts `dense`): rows `act`, lower triangle by rows in `l`.
+struct Dense { act: Vec<usize>, l: Vec<f64>, y: Vec<f64> }
+
+pub struct Multigrid { levels: Vec<Level>, work: Option<[Vec<f64>; 4]>, dense: Option<Dense> }
 
 impl Multigrid {
     /// Built on a copy of the first matrix's pattern; `blocks` = the first level's geometric blocks (or pairs).
@@ -150,7 +153,70 @@ impl Multigrid {
             cur = c;
             l += 1;
         }
-        Multigrid { levels, work: None }
+        let mut m = Multigrid { levels, work: None, dense: None };
+        m.factor_coarse();
+        m
+    }
+
+    /// amg.ts `factorCoarse`, the same operations in the same order.
+    fn factor_coarse(&mut self) {
+        self.dense = None;
+        let a = &self.levels[self.levels.len() - 1].a;
+        let n = a.n;
+        if n > 256 { return; }
+        let mut at = vec![-1i64; n];
+        let mut m = 0usize;
+        for i in 0..n { if a.diag[i] != 0.0 { at[i] = m as i64; m += 1; } }
+        if m == 0 { return; }
+        let mut act = vec![0usize; m];
+        let mut k_ = vec![0.0f64; m * m];
+        let (mut sing, mut sd, mut dmax) = (true, 0.0f64, 0.0f64);
+        for i in 0..n {
+            if at[i] < 0 { continue; }
+            let ii = at[i] as usize;
+            act[ii] = i;
+            let d = a.diag[i];
+            let mut rs = d;
+            k_[ii * m + ii] = d;
+            for k in a.ptr[i] as usize..a.ptr[i + 1] as usize {
+                let j = at[a.col[k] as usize];
+                if j >= 0 { k_[ii * m + j as usize] += a.val[k]; rs += a.val[k]; }
+            }
+            if rs.abs() > 1e-10 * d.abs() { sing = false; }
+            sd += d;
+            if d.abs() > dmax { dmax = d.abs(); }
+        }
+        if sing { let s = sd / m as f64; for v in k_.iter_mut() { *v += s; } }
+        for j in 0..m {
+            let mut d = k_[j * m + j];
+            for k in 0..j { d -= k_[j * m + k] * k_[j * m + k]; }
+            if !(d > 1e-12 * dmax) { return; }
+            let r = d.sqrt();
+            k_[j * m + j] = r;
+            for i in j + 1..m {
+                let mut v = k_[i * m + j];
+                for k in 0..j { v -= k_[i * m + k] * k_[j * m + k]; }
+                k_[i * m + j] = v / r;
+            }
+        }
+        self.dense = Some(Dense { act, l: k_, y: vec![0.0; m] });
+    }
+
+    /// amg.ts `solveCoarse`.
+    fn solve_coarse(dn: &mut Dense, lv: &mut Level) {
+        let m = dn.act.len();
+        let (k_, y) = (&dn.l, &mut dn.y);
+        for i in 0..m {
+            let mut v = lv.b[dn.act[i]];
+            for k in 0..i { v -= k_[i * m + k] * y[k]; }
+            y[i] = v / k_[i * m + i];
+        }
+        for i in (0..m).rev() {
+            let mut v = y[i];
+            for k in i + 1..m { v -= k_[k * m + i] * y[k]; }
+            y[i] = v / k_[i * m + i];
+        }
+        for i in 0..m { lv.x[dn.act[i]] = y[i]; }
     }
 
     /// The first level's values again (`val`, `diag` of the matrix it was built on) and the coarse ones from them.
@@ -164,6 +230,7 @@ impl Multigrid {
             let a = &mut lv.a;
             team.run(frefresh, c.n, &[lv.kp.as_mut().unwrap().at(), lv.kids.as_mut().unwrap().at(), a.ptr.at(), a.val.at(), a.diag.at(), lv.map.as_mut().unwrap().at(), c.ptr.at(), c.val.at(), c.diag.at()], &[], &[]);
         }
+        self.factor_coarse();
     }
 
     fn sweep(team: &mut Team, lv: &mut Level, back: bool) {
@@ -180,6 +247,7 @@ impl Multigrid {
         self.levels[l].x.fill(0.0);
         if l == last {
             let lv = &mut self.levels[l];
+            if let Some(dn) = self.dense.as_mut() { Self::solve_coarse(dn, lv); return; }
             for _ in 0..30 { Self::sweep(team, lv, false); Self::sweep(team, lv, true); }
             return;
         }
