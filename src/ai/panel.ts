@@ -19,6 +19,9 @@ import { DfmSection, type DfmFacts } from "./dfmPanel";
 import { DrawingSection, type BuiltFacts, type ViewName } from "./fromDrawing";
 import { READ_PROMPT, tableScript, type DrawingTable } from "./drawingIn";
 import { keepPlace } from "../keepFocus";
+import type { Viewer } from "../viewer/Viewer";
+import { AiHandles } from "./visual/handles";
+import { handleVars, measureHandles, type FaceSet, type Measured } from "./visual/probe";
 import "./panel.css";
 
 export interface AiHost {
@@ -55,6 +58,17 @@ export interface AiHost {
   locate(faces: number[]): void;
   /** Pictures of the shown part from the front, top, right and at an angle, once its build is done (AI5). */
   views(): Promise<Partial<Record<ViewName, string>> | null>;
+  /** The view and the shown part, for the handles on the result under review (AIV1); null when no part is shown. */
+  handleView(): HandleView | null;
+}
+
+export interface HandleView {
+  viewer: Viewer;
+  /** The shown part's faces and names; null while a command is open or nothing is shown. */
+  shown(): FaceSet | null;
+  /** Failing features of the shown build, "Feature: message". */
+  problems(): string[];
+  building(): boolean;
 }
 
 let decl = "";
@@ -96,6 +110,10 @@ export class AiPanel {
   private dfmSig = "";
   private fromDrw: DrawingSection;
   private drwSig = "";
+  /** Violet arrows on the result under review (AIV1), their status line and the lit-up variable. */
+  private handles: AiHandles | null = null;
+  private hdlStatus: () => string = () => "";
+  private hotVar: string | null = null;
 
   constructor(private root: HTMLElement, private host: AiHost) {
     window.addEventListener("mc-ai-config", () => this.render());
@@ -105,7 +123,21 @@ export class AiPanel {
     root.addEventListener("input", e => this.input(e));
     root.addEventListener("change", e => this.change(e));
     // Picks may change from the keyboard too: the chips are made again when the composer takes focus.
-    root.addEventListener("focusin", e => { if ((e.target as HTMLElement).id === "ai-q") this.syncContext(); });
+    root.addEventListener("focusin", e => {
+      const el = e.target as HTMLElement;
+      if (el.id === "ai-q") this.syncContext();
+      if (el.dataset.aiVar) this.handles?.setHot(el.dataset.aiVar);
+    });
+    root.addEventListener("focusout", e => { if ((e.target as HTMLElement).dataset.aiVar) this.handles?.setHot(null); });
+    // A Parameters row and its handle on the model light up together.
+    root.addEventListener("pointerover", e => {
+      const row = (e.target as HTMLElement).closest<HTMLElement>(".ai-param[data-hdlrow]");
+      if (row && this.hotVar !== row.dataset.hdlrow) this.handles?.setHot(row.dataset.hdlrow!);
+    });
+    root.addEventListener("pointerout", e => {
+      const row = (e.target as HTMLElement).closest<HTMLElement>(".ai-param[data-hdlrow]");
+      if (row && !row.contains(e.relatedTarget as Node) && !row.contains(document.activeElement)) this.handles?.setHot(null);
+    });
     // "toggle" does not bubble: listen on the way down.
     root.addEventListener("toggle", e => {
       const el = e.target as HTMLDetailsElement;
@@ -252,6 +284,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     return this.pending ? facts : null;
   }
 
+  /** The handles on the model, for tests (null when none are shown). */
+  handleState() { return this.handles?.state() ?? null; }
   /** The manufacturability section's state, for tests. */
   dfmState() { return this.dfm.state(); }
 
@@ -291,12 +325,13 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private reviewHtml(p: Pending) {
     const vars = p.vars.length ? `<fieldset class="ai-params"><legend>${t("Parameters")}</legend>
-  ${p.vars.map(v => `<label class="ai-param"><span translate="no">${esc(v.name)}</span><input data-ai-var="${esc(v.name)}" value="${esc(v.expr)}" aria-describedby="ai-pbad-${esc(v.name)}" spellcheck="false" translate="no" /><span class="ai-pbad" id="ai-pbad-${esc(v.name)}" role="alert"></span></label>`).join("")}
+  ${p.vars.map(v => `<label class="ai-param${this.hotVar === v.name ? " hot" : ""}"${this.handles?.has(v.name) ? ` data-hdlrow="${esc(v.name)}"` : ""}><span translate="no">${esc(v.name)}</span><input data-ai-var="${esc(v.name)}" value="${esc(v.expr)}" aria-describedby="ai-pbad-${esc(v.name)}" spellcheck="false" translate="no" /><span class="ai-pbad" id="ai-pbad-${esc(v.name)}" role="alert"></span></label>`).join("")}
   <button class="btn small" data-ai="reset">${t("Reset values")}</button></fieldset>` : "";
     return `<section class="ai-review" aria-label="${esc(t("Review the result"))}">
   <p><strong>${t("Review")}:</strong> <span translate="no">${esc(p.label)}</span></p>
   ${p.isNew ? "" : `<label class="ai-ghost">${t("Shape before")} <input type="range" min="0" max="80" step="5" value="${this.ghostOn}" data-ai="ghost" aria-valuetext="${this.ghostOn} %" /></label>`}
   ${vars}
+  ${this.handles ? `<p class="ai-hdlstatus" role="status" data-v="aihdl">${esc(this.hdlStatus())}</p>` : ""}
   <div class="row"><button class="btn small primary" data-ai="keep">${t("Keep")} <kbd>Enter</kbd></button><button class="btn small" data-ai="discard">${t("Discard")} <kbd>Esc</kbd></button></div>
 </section>`;
   }
@@ -369,6 +404,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (!p) return;
     const v = p.vars.find(x => x.name === name);
     if (!v || v.expr === el.value.trim()) return;
+    this.handles?.noteSet(name);
     const err = this.host.setVar(name, el.value.trim());
     el.setAttribute("aria-invalid", err ? "true" : "false");
     if (bad) bad.textContent = err;
@@ -492,6 +528,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   /** The open document changed: its own conversation comes back (not while a request runs or waits for review). */
   syncDoc() {
+    this.handles?.rebuilt();
     this.syncDfm();
     if (this.running || this.pending) return;
     const key = this.host.doc()?.id ?? "";
@@ -567,6 +604,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       // The conversation goes on with the new part; Discard gives it back to the one before.
       if (isNew) this.chatKey = this.host.doc()?.id ?? "";
       this.pending = { prevKey, fresh: ask.fresh, label, mark, after, isNew, vars, start: Object.fromEntries(vars.map(v => [v.name, v.expr])), script: res.script, volume: res.volume ?? 0 };
+      this.startHandles();
       this.cards.push({ who: "info", tx: () => res.tries.length > 1 ? t("Built after {n} tries. Keep it or discard it.", { n: res.tries.length }) : t("Built. Keep it or discard it.") });
     } catch (e) {
       const m = () => e instanceof ProviderError ? t(e.message, e.params) : (e as Error).message;
@@ -599,11 +637,71 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     await this.request(this.history, "edit", code, this.noPick ? NO_PICK : this.host.pick());
   }
 
+  /** Handles on the model for the length variables the result added (docs/FRS-ai.md 7, AIV1). */
+  private startHandles() {
+    const p = this.pending, view = this.host.handleView();
+    const names = p ? handleVars(p.vars).map(v => v.name) : [];
+    if (!p || !view || !names.length) return;
+    this.hdlStatus = () => "";
+    const gen = ++this.hdlGen;
+    this.handles = new AiHandles({
+      ...view,
+      doc: () => this.host.doc(),
+      measure: (d, n) => this.measure(d, n, () => gen !== this.hdlGen),
+      set: (name, expr) => this.setFromHandle(name, expr),
+      mark: () => this.host.mark(),
+      collapse: (m, label) => this.host.collapse(m, label),
+      hot: name => this.lightRow(name),
+      status: text => { this.hdlStatus = text; const el = this.root.querySelector("[data-v=aihdl]"); if (el) el.textContent = text(); },
+      focusKeep: () => this.root.querySelector<HTMLElement>("[data-ai=keep]")?.focus(),
+    }, names);
+  }
+  private hdlGen = 0;
+
+  private stopHandles() {
+    this.hdlGen++;
+    this.handles?.stop();
+    this.handles = null;
+    this.hdlStatus = () => "";
+    this.hotVar = null;
+  }
+
+  /** Builds the result off screen to find which face each variable moves. */
+  private async measure(doc: PartDoc, names: string[], stopped: () => boolean): Promise<Measured[]> {
+    const k = await this.host.kernel();
+    try {
+      return await measureHandles(doc, names, async d => {
+        const r = await k.rebuild(d, d.color ?? [0.62, 0.66, 0.72]);
+        if (!r?.data) return null;
+        return { set: { data: r.data, names: r.faceNames }, problems: buildInfo(d, r).errors.map(e => `${e.feature}: ${e.message}`) };
+      }, stopped);
+    } finally { k.stop(false); }
+  }
+
+  /** A handle changed a variable: the Parameters card follows. */
+  private setFromHandle(name: string, expr: string) {
+    const err = this.host.setVar(name, expr);
+    if (err) return err;
+    const v = this.pending?.vars.find(x => x.name === name);
+    if (v) v.expr = expr;
+    const el = this.root.querySelector<HTMLInputElement>(`[data-ai-var="${CSS.escape(name)}"]`);
+    if (el && document.activeElement !== el) { el.value = expr; el.setAttribute("aria-invalid", "false"); }
+    const bad = this.root.querySelector(`#ai-pbad-${CSS.escape(name)}`);
+    if (bad) bad.textContent = "";
+    return "";
+  }
+
+  private lightRow(name: string | null) {
+    this.hotVar = name;
+    for (const row of this.root.querySelectorAll<HTMLElement>(".ai-param[data-hdlrow]")) row.classList.toggle("hot", row.dataset.hdlrow === name);
+  }
+
   /** Keeps the result: one undo step "AI: …" with the parameter changes in it (FR-AI-012). */
   keep() {
     const p = this.pending;
     if (!p) return;
     this.pending = null;
+    this.stopHandles();
     if (p.mark != null) this.host.collapse(p.mark, p.label);
     else if (p.after != null) this.host.collapse(p.after, p.label);
     this.host.ghost(false);
@@ -618,6 +716,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const p = this.pending;
     if (!p) return;
     this.pending = null;
+    this.stopHandles();
     this.host.ghost(false);
     this.fromDrw.resultGone();
     if (p.isNew) {

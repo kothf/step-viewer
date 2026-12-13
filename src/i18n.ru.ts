@@ -8583,4 +8583,8 @@ export const RU: Record<string, string> = {
   "Inferred": "Предположено",
   "Typed": "Введено",
   "Stopped: the table is as it was": "Остановлено: таблица осталась прежней",
+  "Finding handles on the model…": "Ищу ручки на модели…",
+  "Drag a violet arrow on the model or type a value.": "Потяните фиолетовую стрелку на модели или введите значение.",
+  "Drag the arrow or use the arrow keys. Enter types a value": "Тяните стрелку или нажимайте стрелки на клавиатуре. Enter — ввести значение",
+  "{name} = {value} does not build: {problem}. Put back {good}.": "{name} = {value} не строится: {problem}. Возвращено {good}.",
 };
