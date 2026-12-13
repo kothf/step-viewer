@@ -1296,6 +1296,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .pm-check-l li span { font-size: 12px; }
 .mc-wrong-l button.bad { border-left: 3px solid var(--danger); }
 .mc-wrong-l button.warn { border-left: 3px solid #c08400; }
+.mc-wrong .mc-wrong-x { margin-top: 4px; }
 
 /* Motion study pane (FR-FT-122): a CAD app's MotionManager under the view. */
 .motion { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; max-height: 46%; display: flex; flex-direction: column; background: var(--panel); border-top: 1px solid var(--line); box-shadow: var(--shadow); font-size: var(--fs-caption); color: var(--text); }

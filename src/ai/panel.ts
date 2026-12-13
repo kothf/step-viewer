@@ -16,6 +16,8 @@ import { buildInfo } from "../script/buildInfo";
 import { declarations } from "../script/apiDocs";
 import { type Pick, NO_PICK, pickCount, pickSelection, pickText, tokenEstimate } from "./pick";
 import { DfmSection, type DfmFacts } from "./dfmPanel";
+import { ExplainSection, type ExplainFacts } from "./explainPanel";
+import { EXPLAIN_PROMPT } from "./explain";
 import { EnclosureSection, type EncHost } from "./enclosurePanel";
 import { DrawingSection, type BuiltFacts, type ViewName } from "./fromDrawing";
 import { READ_PROMPT, tableScript, type DrawingTable } from "./drawingIn";
@@ -52,6 +54,11 @@ export interface AiHost {
   picture(): Promise<string | null>;
   /** The shown part for the manufacturability check, null when none (AI3). */
   dfm(): DfmFacts | null;
+  /** The open part's features and their statuses for Explain my model (AI7), null when none. */
+  explain(): ExplainFacts | null;
+  /** Selects a feature in the tree; opens its panel. */
+  selectFeature(id: string): void;
+  editFeature(id: string): void;
   /** The board-in-enclosure check's side of the open assembly (FR-AI-042). */
   enclosure: Omit<EncHost, "standoffWhy" | "standoffs"> & { editPart(comp: string): Promise<boolean> };
   /** Picks these faces in the view and turns the view to them. */
@@ -97,6 +104,8 @@ export class AiPanel {
   private slashAt = 0;
   private dfm: DfmSection;
   private dfmSig = "";
+  private xp: ExplainSection;
+  private xpSig = "";
   private fromDrw: DrawingSection;
   private drwSig = "";
   private enc: EnclosureSection;
@@ -115,6 +124,8 @@ export class AiPanel {
     root.addEventListener("toggle", e => {
       const el = e.target as HTMLDetailsElement;
       if (el.classList.contains("ai-dfm")) this.dfm.toggle(el.open);
+      else if (el.classList.contains("ai-explain")) this.xp.toggle(el.open);
+      else if (el.classList.contains("ai-xoutline")) this.xp.setOutline(el.open);
       else if (el.classList.contains("ai-fromdrw")) this.fromDrw.toggle(el.open);
       else if (el.classList.contains("ai-enc")) this.enc.toggle(el.open);
     }, true);
@@ -127,6 +138,23 @@ export class AiPanel {
       views: () => this.host.views(),
       redraw: () => this.syncFromDrw(true),
     });
+    const busyWhy = () => (this.running ? "The assistant is working on a request" : this.pending ? "Keep or discard the result under review first" : "");
+    this.xp = new ExplainSection({
+      facts: () => this.host.explain(),
+      why: () => this.host.blocked() || "Open a part to explain it",
+      show: id => this.host.selectFeature(id),
+      edit: id => this.host.editFeature(id),
+      fixWhy: () => notReady(loadConfig()) || this.host.blocked() || busyWhy(),
+      fix: text => {
+        this.draft = text;
+        this.render();
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+      },
+      wordsWhy: () => notReady(loadConfig()) || (this.running ? "The assistant is working on a request" : ""),
+      words: (message, signal) => this.ask(EXPLAIN_PROMPT, message, signal),
+    });
+    this.xp.onRedraw = focus => { this.syncExplain(true); this.root.querySelector<HTMLElement>(`[data-x="${focus}"]`)?.focus(); };
     this.dfm = new DfmSection({
       facts: () => this.host.dfm(),
       why: () => (this.host.dfm() ? "" : this.host.blocked() || "Open a part to check it"),
@@ -167,7 +195,7 @@ export class AiPanel {
     this.keepFolds();
     const act = document.activeElement as HTMLElement | null;
     // Focus inside the drawing section: keep its control (fields there have no data-ai).
-    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc")) { keepPlace(this.root, () => this.render0(true)); return; }
+    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc, #rp-ai .ai-explain")) { keepPlace(this.root, () => this.render0(true)); return; }
     this.render0();
   }
 
@@ -184,6 +212,7 @@ export class AiPanel {
   <button class="btn small" data-ai="new" ${this.cards.length && !run ? "" : "disabled"} title="${esc(this.cards.length ? t("Start over: the assistant forgets this conversation") : t("Nothing to clear yet"))}">${t("New conversation")}</button>
   <button class="btn small" data-ai="settings">${t("Settings")}</button></div>
 ${why ? `<div class="ai-setup" role="note"><p>${esc(t(why))}</p><p class="muted">${t("The assistant writes macros with a model you choose. Your key stays in this browser and goes only to that provider.")}</p><button class="btn small primary" data-ai="settings">${t("Set up the assistant")}</button></div>` : ""}
+${this.xp.html()}
 ${this.dfm.html()}
 ${this.enc.html()}
 ${this.fromDrw.html()}
@@ -206,6 +235,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     else if (focused) (this.root.querySelector<HTMLElement>(`[data-ai="${focused}"]`) ?? this.root.querySelector<HTMLElement>(`#${focused}`))?.focus();
     else if (dfmFocus) this.root.querySelector<HTMLElement>(dfmFocus)?.focus();
     this.dfmSig = this.dfm.sig();
+    this.xpSig = this.xp.sig();
     this.drwSig = this.fromDrw.sig();
     this.encSig = this.enc.sig();
   }
@@ -214,6 +244,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   syncDfm() {
     this.syncFromDrw();
     this.syncEnc();
+    this.syncExplain();
     const sig = this.dfm.sig();
     if (sig === this.dfmSig) return;
     this.dfmSig = sig;
@@ -233,6 +264,48 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (f) this.fromDrw.toggle(f.open);
     const e = this.root.querySelector<HTMLDetailsElement>(".ai-enc");
     if (e) this.enc.toggle(e.open);
+    const x = this.root.querySelector<HTMLDetailsElement>(".ai-explain"), xo = this.root.querySelector<HTMLDetailsElement>(".ai-xoutline");
+    if (x) this.xp.toggle(x.open);
+    if (xo) this.xp.setOutline(xo.open);
+  }
+
+  /** Redraws the Explain my model section alone (`force`), or when what it says changed. */
+  private syncExplain(force = false, kept = false) {
+    const sig = this.xp.sig();
+    if (!force && sig === this.xpSig) return;
+    this.xpSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-explain");
+    if (!el) return;
+    if (!kept) this.keepFolds();
+    keepPlace(this.root, () => { el.outerHTML = this.xp.html(); });
+  }
+
+  /** Opens Explain my model and scrolls to it (the What's wrong list's Explain button). */
+  showExplain() {
+    this.keepFolds();
+    this.xp.show();
+    this.syncExplain(true, true);
+    const el = this.root.querySelector<HTMLElement>(".ai-explain");
+    el?.scrollIntoView({ block: "start" });
+    el?.querySelector<HTMLElement>("summary")?.focus();
+  }
+
+  /** The Explain my model section's state, for tests. */
+  explainState() { return this.xp.state(); }
+
+  /** One model call with its own instruction, no script (Explain in words, FR-AI-053). */
+  private async ask(system: string, message: string, signal: AbortSignal): Promise<string> {
+    const c = loadConfig(), why = notReady(c);
+    if (why) throw new Error(t(why));
+    const id = c.provider as ProviderId, s = settingsOf(c, id), info = providerInfo(id);
+    const key = info.needsKey ? await getKey(id) : "";
+    this.host.busy(true);
+    try {
+      return await chat({ dialect: info.dialect, base: s.base, key }, { system, messages: [{ role: "user", content: message }], model: (s.fast || s.reasoning)! }, fetch.bind(window), signal);
+    } catch (e) {
+      if (e instanceof ProviderError) throw new Error(t(e.message, e.params));
+      throw e;
+    } finally { this.host.busy(false); }
   }
 
   /** Redraws the Board in enclosure section alone (`force`), or when what it depends on changed. */
@@ -339,6 +412,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   private click(e: Event) {
+    if (this.xp.click(e)) return;
     if (this.dfm.click(e)) return;
     if (this.enc.click(e)) return;
     if (this.fromDrw.click(e)) return;

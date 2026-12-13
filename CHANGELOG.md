@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.963.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Explain my model: when features fail to rebuild, it names the first one that fails, says in plain words why (a size it cannot use, a lost reference, nothing left to cut and so on) and what to try, and lists the features that fail only because of it. No provider or key is needed.
+- Show selects that feature, Edit opens it, and Fix with Assistant writes the request into the Assistant's box for you to send. Warnings are listed too.
+- Feature by feature: one line per feature with its main sizes, each marked as building, failing, suppressed or below the rollback bar.
+- Explain in words: with a provider set up, the Assistant describes the part and the failure in a few sentences, in the language of the app. It sends only that outline, never the file, and changes nothing; the answer says when the part changed since.
+- The What's wrong list under the features has an Explain with Assistant button.
+
 ## [1.962.0] - 2026-12-13
 
 ### Changed
@@ -6836,7 +6846,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.962.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.963.0...HEAD
+[1.963.0]: https://github.com/kothf/step-viewer/compare/v1.962.0...v1.963.0
 [1.962.0]: https://github.com/kothf/step-viewer/compare/v1.961.0...v1.962.0
 [1.961.0]: https://github.com/kothf/step-viewer/compare/v1.960.0...v1.961.0
 [1.960.0]: https://github.com/kothf/step-viewer/compare/v1.959.0...v1.960.0
