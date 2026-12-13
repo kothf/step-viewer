@@ -70,7 +70,7 @@ Out of scope: scripts that click the user interface (UI automation), scripts tha
 | SC7 | Sketch relations and dimensions, reading a sketch (entities, solved points, how defined), splines, ellipses, text, offset | AT-SC7-1..6 pass |
 | SC8a | Geometry queries: the feature that made a face, the values that drive it, faces by kind or direction, neighbouring faces, measure between faces, axes and points | AT-SC8a-1..6 pass |
 | SC8b | Typed builders for the common features (hole, shell, draft, linear/circular pattern, mirror, sweep, loft, thread, axis, helix) | AT-SC8b pass |
-| SC9 | Files and events: export STEP/STL/3MF/DXF from a run, insert a body from a picked file, event macros (after rebuild, before save, on open), questions during a run (value, pick, yes/no) | AT-SC9-1..7 pass |
+| SC9 | Files and events (SC9a files and questions, section 15.5; SC9b event macros): export STEP/STL/3MF/DXF from a run, insert a body from a picked file, event macros (after rebuild, before save, on open), questions during a run (value, pick, yes/no) | AT-SC9-1..7 pass |
 | SC10 | Drawings: open and change a drawing, views by name (section, detail, projected), dimensions from the model, notes, balloons and BOM table, sheets | AT-SC10-1..6 pass |
 | SC11 | Custom features: a plugin command kept in the Features tree that runs again on every rebuild with its parameters (editable like any feature) | AT-SC11-1..5 pass |
 | SC12 | Assemblies further: solved placements, interference and mass properties, replace component, sub-assemblies, recording in assemblies; vault and analysis access | AT-SC12-1..8 pass |
@@ -390,3 +390,23 @@ Each builder makes the same feature its command makes, with the values a macro g
 | AT-SC8b-5 | Rod swept Ø4 along a line; square to square loft; helix pitch 5 × 4 turns swept Ø2 | volumes as by hand; a one-profile loft refused |
 | AT-SC8b-6 | M10 thread on a pin 15 long; axes from a round face and from two planes | thread size, pitch, length; axes along Z |
 | AT-SC8b-7 | Modelled M8 thread | the shaft loses volume |
+
+### 15.5 SC9a: files and questions
+
+Split from SC9: files and questions here, event macros in SC9b.
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-140 | `await part.export(format, { name, quality })`: `step`, `stl`, `3mf`, or `dxf` (the flat pattern of a sheet metal part, refused otherwise); `await asm.export("step" | "stl" | "3mf", …)`. The file is made from the part as it stands at the call (built first), kept, and saved only when the run ends well (downloads; the desktop app asks where each goes). `quality` = `coarse`, `fine` (default) or `xfine` (the export dialog's presets). Returns `{ name, size }`. Names get the format's extension; two files of one name in a run are refused. |
+| FR-SC-141 | `await part.insert(prompt?, { heal })` asks for a STEP, IGES or BREP file and adds it as an Insert body feature (the handle comes back). `await mc.ask.file(prompt, { accept })` reads a text file (CSV, TXT, JSON, TSV; at most 5 MB) as `{ name, text }`. |
+| FR-SC-142 | Questions during a run: `mc.ask.value(prompt, default?, { unit: "mm" | "deg" | "none", min, max })` (a typed unit converts: "1 in" = 25.4), `mc.ask.text(prompt, default?)`, `mc.ask.choice(prompt, options, default?)`, `mc.ask.yesNo(prompt)`, `mc.ask.pick(prompt, { kind: "face" | "edge" | "any", count })` (count = a number or "many"; the Macros window steps aside while the person picks in the view and comes back after Done). Cancel ends the run like Stop: nothing is applied or saved. The time limit stops while a question is open. A run on files (batch) cannot ask: the call fails naming why. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC9-1 | Block 100 × 60 × 20 exported as STEP, STL and 3MF | STEP starts with ISO-10303-21 and holds MANIFOLD_SOLID_BREP; STL size = 84 + 50 × its triangle count, every vertex inside the box; 3MF is a ZIP holding 3D/3dmodel.model |
+| AT-SC9-2 | Sheet metal base flange 100 × 50 exported as DXF; DXF of the plain block; a name used twice; an unknown format | DXF holds the outline (LINE entities spanning 100 × 50); the other three refused naming the reason |
+| AT-SC9-3 | Export then throw; export then end well | no file saved; one file saved |
+| AT-SC9-4 | `ask.value("Width", 80)` answered "100", then "2 in"; answered below `min`; cancelled | 100, then 50.8; the window says the limit and keeps the question; the run stops with nothing applied |
+| AT-SC9-5 | `ask.choice` and `ask.yesNo` drive which feature a macro makes | the answered branch is built |
+| AT-SC9-6 | `part.insert()` with a STEP file of a box 10 × 20 × 30 | an Insert body feature; the part's volume 6000 mm³ |
+| AT-SC9-7 | `ask.pick("Edge", { kind: "edge", count: 1 })` then a fillet on it; a question in a run on files | the fillet is made on the picked edge; the batch file fails with "cannot ask" |

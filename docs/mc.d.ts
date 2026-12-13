@@ -35,8 +35,25 @@ interface Mc {
   readonly params: Readonly<Record<string, number | string | boolean>>;
   /** What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`. */
   selection(): Selection;
+  /** Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file. */
+  readonly ask: Ask;
   /** Asks for a drawing of the part (or assembly) as it is when the macro ends: standard views on one sheet, title block filled. One per run. */
   drawing(options?: DrawingOptions): Drawing;
+}
+
+interface Ask {
+  /** Asks for a number. The person may type a unit ("2 in", "30 deg"); the answer comes in mm, degrees, or as typed with unit "none". */
+  value(prompt: string, def?: number, options?: ValueOptions): Promise<number>;
+  /** Asks for a line of text. */
+  text(prompt: string, def?: string): Promise<string>;
+  /** Asks for one of 2 to 50 options; gives the option. */
+  choice(prompt: string, options: string[], def?: string): Promise<string>;
+  /** Asks a yes or no question; true for Yes. */
+  yesNo(prompt: string): Promise<boolean>;
+  /** Asks to pick faces or edges in the view (the Macros window steps aside; Done ends the picking). Gives them like `mc.selection()`. */
+  pick(prompt: string, options?: PickOptions): Promise<Selection>;
+  /** Asks for a text file (CSV, TXT, JSON or TSV, at most 5 MB); gives its name and text. */
+  file(prompt?: string, options?: { accept?: ("csv" | "txt" | "json" | "tsv")[] }): Promise<TextFile>;
 }
 
 interface Part {
@@ -82,6 +99,10 @@ interface Part {
   rename(feature: Feature | string, name: string): Feature;
   /** Moves a feature in the tree. Refused when a feature would come before one it uses. */
   move(feature: Feature | string, where: { before?: Feature | string; after?: Feature | string }): void;
+  /** Makes a file of the part as it is now: STEP, STL or 3MF ("dxf" = the flat pattern of a sheet metal part). The files are saved when the macro ends without an error. */
+  export(format: "step" | "stl" | "3mf" | "dxf", options?: ExportOptions): Promise<Exported>;
+  /** Asks for a STEP, IGES or BREP file and adds its bodies as an Insert body feature (healed when it holds no solid, or when `heal` is true). */
+  insert(prompt?: string, options?: { heal?: boolean; name?: string }): Promise<Feature>;
   /** A new sketch on "XY" (default), "XZ", "YZ", a flat face (`feature.face(…)`) or a plane feature. */
   sketch(plane?: Plane, name?: string): Sketch;
   /** Extrudes the sketch's closed outlines (default depth 10 mm). */
@@ -253,6 +274,8 @@ interface Asm {
   bom(): BomRow[];
   /** A copy of the assembly document. */
   json(): Record<string, any>;
+  /** Makes a file of the whole assembly (patterns and sub-assemblies included), saved when the macro ends without an error. */
+  export(format: "step" | "stl" | "3mf", options?: ExportOptions): Promise<Exported>;
 }
 
 interface Component {
@@ -804,6 +827,43 @@ interface ThreadOptions {
   chamfer?: Num;
   /** Feature name. */
   name?: string;
+}
+
+interface ExportOptions {
+  /** File name (the part's or assembly's name by default); the extension is added. */
+  name?: string;
+  /** Mesh quality of STL and 3MF (fine). */
+  quality?: "coarse" | "fine" | "xfine";
+}
+
+interface Exported {
+  /** The file name. */
+  readonly name: string;
+  /** Its size in bytes. */
+  readonly size: number;
+}
+
+interface TextFile {
+  /** The file name. */
+  readonly name: string;
+  /** Its text. */
+  readonly text: string;
+}
+
+interface ValueOptions {
+  /** What the answer is: a length (mm, default), an angle (degrees) or a plain number. */
+  unit?: "mm" | "deg" | "none";
+  /** Smallest answer taken. */
+  min?: number;
+  /** Largest answer taken. */
+  max?: number;
+}
+
+interface PickOptions {
+  /** What to pick (face). */
+  kind?: "face" | "edge" | "any";
+  /** How many at most (1); Done takes fewer. */
+  count?: number;
 }
 
 /** The app. */

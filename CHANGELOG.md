@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.946.0] - 2026-12-13
+
+### Added
+
+- Macros can ask while they run: `mc.ask.value` (a number with units, refused outside its limits with the reason under the field), `text`, `choice`, `yesNo`, `pick` (faces or edges picked in the view, Done in a bar over it) and `file` (a CSV or text file the macro reads). The clock stops while a question is open; Esc or Cancel stops the run.
+- Macros save files: `part.export` and `asm.export` write STL, 3MF, STEP or DXF (a sheet metal part's flat pattern), meshes at the quality you choose; each file downloads when the run ends.
+- `part.insert("Model to insert?")` asks for a STEP, IGES or BREP file and adds it to the part as a body.
+
 ## [1.945.0] - 2026-12-12
 
 ### Added
@@ -6694,7 +6702,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.945.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.946.0...HEAD
+[1.946.0]: https://github.com/kothf/step-viewer/compare/v1.945.0...v1.946.0
 [1.945.0]: https://github.com/kothf/step-viewer/compare/v1.944.0...v1.945.0
 [1.944.0]: https://github.com/kothf/step-viewer/compare/v1.943.0...v1.944.0
 [1.943.0]: https://github.com/kothf/step-viewer/compare/v1.942.0...v1.943.0

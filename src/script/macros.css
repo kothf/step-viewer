@@ -75,3 +75,20 @@ dialog.plg { width: min(560px, calc(100vw - 32px)); }
 .mac-sig code { font-family: var(--mono); color: var(--text); }
 .mac-sig b { color: var(--accent-text); }
 .mac-helplink { color: var(--accent); }
+
+/* Questions a macro asks (FR-SC-142) */
+dialog.mac-ask { width: min(440px, calc(100vw - 32px)); }
+.mac-askq { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mac-askf { display: flex; align-items: center; gap: 8px; }
+.mac-askf input { flex: 1; min-width: 0; }
+.mac-askhint { margin: 6px 0 0; font-size: var(--fs-caption); }
+.mac-askc { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow: auto; }
+.mac-askc .chk { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; }
+.mac-askfile { gap: 8px; align-items: center; }
+.mac-askfile [data-v=fname] { overflow-wrap: anywhere; }
+.mac-askbad { margin: 6px 0 0; color: var(--danger); font-size: var(--fs-caption); }
+.mac-askfoot { margin-top: 14px; gap: 8px; }
+.mac-pick { position: fixed; left: 50%; top: 96px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  max-width: calc(100vw - 32px); padding: 8px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--accent); box-shadow: var(--shadow, 0 4px 16px rgba(0, 0, 0, 0.2)); }
+.mac-pickq { margin: 0; max-width: 520px; overflow-wrap: anywhere; }
+.mac-pickn { font-variant-numeric: tabular-nums; font-weight: 600; }

@@ -10,7 +10,8 @@ export type Owner =
   | "ExtrudeOptions" | "RevolveOptions" | "PlaneOptions" | "DrawingOptions" | "InsertOptions" | "MoveOptions"
   | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made" | "PartProps" | "CustomProps" | "Inertia" | "TableResult" | "Driver" | "FaceFilter" | "Measured"
   | "SketchEntity" | "SketchRelation" | "SketchDimension" | "SketchStatus" | "TextOptions"
-  | "HoleOptions" | "LinearPatternOptions" | "CircularPatternOptions" | "HelixOptions" | "SweepOptions" | "LoftOptions" | "ThreadOptions";
+  | "HoleOptions" | "LinearPatternOptions" | "CircularPatternOptions" | "HelixOptions" | "SweepOptions" | "LoftOptions" | "ThreadOptions"
+  | "Ask" | "ExportOptions" | "Exported" | "TextFile" | "ValueOptions" | "PickOptions";
 
 export interface ApiMember {
   owner: Owner;
@@ -47,12 +48,13 @@ const Q = a.insert(pin, { at: [0, 0, 20] });`,
 };
 
 /** Which prelude an owner's examples run after. */
-export const CONTEXT: Partial<Record<Owner, ExampleContext>> = { global: "part", Mc: "part", Part: "part", Feature: "part", Sketch: "part", Drawing: "part", Asm: "asm", Component: "asm" };
+export const CONTEXT: Partial<Record<Owner, ExampleContext>> = { global: "part", Mc: "part", Ask: "part", Part: "part", Feature: "part", Sketch: "part", Drawing: "part", Asm: "asm", Component: "asm" };
 
 /** Handle owners in the order the reference lists them, with a heading line each. */
 export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
   { owner: "global", title: "Globals", intro: "Names every macro can use without asking for them." },
   { owner: "Mc", title: "mc", intro: "The app: the open part or assembly, new documents, the selection, a drawing." },
+  { owner: "Ask", title: "mc.ask", intro: "Questions while the macro runs. The run's clock stops while one is open; Cancel stops the run. A run on files cannot ask, nor can the assistant." },
   { owner: "Part", title: "Part", intro: "A part: `mc.part`, `mc.newPart()` or `asm.part()`. Builders add features at the end (before a rolled-back bar, like the commands)." },
   { owner: "Feature", title: "Feature", intro: "What `extrude`, `cut`, `revolve`, `fillet`, `chamfer`, `plane` and `add` give back: names its faces and edges." },
   { owner: "Sketch", title: "Sketch", intro: "What `part.sketch()` gives back. Every method returns the ids of what it drew, for `feature.face(id)`. A sketch also has every Feature member." },
@@ -65,7 +67,8 @@ export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
 export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildError", "FeatureInfo", "VarInfo", "Selection", "ExtrudeOptions", "RevolveOptions", "PlaneOptions",
   "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made", "PartProps", "CustomProps", "Inertia", "TableResult", "Driver", "FaceFilter", "Measured",
   "SketchEntity", "SketchRelation", "SketchDimension", "SketchStatus", "TextOptions",
-  "HoleOptions", "LinearPatternOptions", "CircularPatternOptions", "HelixOptions", "SweepOptions", "LoftOptions", "ThreadOptions"];
+  "HoleOptions", "LinearPatternOptions", "CircularPatternOptions", "HelixOptions", "SweepOptions", "LoftOptions", "ThreadOptions",
+  "ExportOptions", "Exported", "TextFile", "ValueOptions", "PickOptions"];
 
 const m = (owner: Owner, name: string, sig: string, doc: string, ex?: string): ApiMember => ({ owner, name, sig, kind: "method", doc, ...(ex ? { ex } : {}) });
 const p = (owner: Owner, name: string, sig: string, doc: string, ex?: string, o: { optional?: boolean; readonly?: boolean } = {}): ApiMember => ({ owner, name, sig, kind: "prop", doc, ...o, ...(ex ? { ex } : {}) });
@@ -88,7 +91,16 @@ export const API: ApiMember[] = [
   m("Mc", "log", "(...values: unknown[]): void", "The same as `log`.", `mc.log("Plates:", 4);`),
   p("Mc", "params", "Readonly<Record<string, number | string | boolean>>", "Values the user typed for a plugin command, by parameter id (lengths in mm, angles in degrees). Empty for a macro.", `const w = Number(mc.params.width ?? 50);\nlog(w);`, ro),
   m("Mc", "selection", "(): Selection", "What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`.", `const sel = mc.selection();\nlog(sel.faces.length, "faces,", sel.edges.length, "edges");`),
+  p("Mc", "ask", "Ask", "Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file.", `const w = await mc.ask.value("Plate width?", 100);\nlog(w);`, ro),
   m("Mc", "drawing", "(options?: DrawingOptions): Drawing", "Asks for a drawing of the part (or assembly) as it is when the macro ends: standard views on one sheet, title block filled. One per run.", `mc.drawing({ size: "A4", title: "Plate", number: "PL-1" });`),
+
+  // ---------- mc.ask ----------
+  m("Ask", "value", "(prompt: string, def?: number, options?: ValueOptions): Promise<number>", "Asks for a number. The person may type a unit (\"2 in\", \"30 deg\"); the answer comes in mm, degrees, or as typed with unit \"none\".", `const t = await mc.ask.value("Plate thickness?", 20, { min: 1, max: 100 });\np.edit(plate, { depth: t });`),
+  m("Ask", "text", "(prompt: string, def?: string): Promise<string>", "Asks for a line of text.", `p.props.partNumber = await mc.ask.text("Part number?", "PL-100");`),
+  m("Ask", "choice", "(prompt: string, options: string[], def?: string): Promise<string>", "Asks for one of 2 to 50 options; gives the option.", `const m = await mc.ask.choice("Material?", ["Steel C45 (normalized)", "Aluminium 6061"]);\np.material = m;`),
+  m("Ask", "yesNo", "(prompt: string): Promise<boolean>", "Asks a yes or no question; true for Yes.", `if (await mc.ask.yesNo("Round the corners?")) p.fillet(plate.edges("sides"), 5);`),
+  m("Ask", "pick", "(prompt: string, options?: PickOptions): Promise<Selection>", "Asks to pick faces or edges in the view (the Macros window steps aside; Done ends the picking). Gives them like `mc.selection()`.", `const sel = await mc.ask.pick("Pick the edges to round", { kind: "edge", count: 4 });\nif (sel.edges.length) p.fillet(sel.edges, 2);`),
+  m("Ask", "file", "(prompt?: string, options?: { accept?: (\"csv\" | \"txt\" | \"json\" | \"tsv\")[] }): Promise<TextFile>", "Asks for a text file (CSV, TXT, JSON or TSV, at most 5 MB); gives its name and text.", `const f = await mc.ask.file("Choose the hole table", { accept: ["csv"] });\nfor (const row of f.text.trim().split("\\n").slice(1)) log(row);`),
 
   // ---------- part ----------
   p("Part", "name", "string", "The part's name; can be set.", `p.name = "Base plate";`),
@@ -112,6 +124,8 @@ export const API: ApiMember[] = [
   m("Part", "setConfigTable", "(csv: string): TableResult", "Reads a configuration table: a row changes the configuration of that name or adds one; empty cells keep the value. Unknown columns are an error.", `p.setVar("T", "20 mm");\np.edit(plate, { depth: "T" });\nconst r = p.setConfigTable("Configuration,$VAR@T\\nThin,10 mm\\n");\nlog(r.added);`),
   m("Part", "rename", "(feature: Feature | string, name: string): Feature", "Renames a feature. Refused when another feature has the name.", `p.rename(plate, "Base");`),
   m("Part", "move", "(feature: Feature | string, where: { before?: Feature | string; after?: Feature | string }): void", "Moves a feature in the tree. Refused when a feature would come before one it uses.", `const k = p.sketch("YZ");\nk.circle(0, 10, 3);\np.move(k, { before: "Sketch1" });`),
+  m("Part", "export", "(format: \"step\" | \"stl\" | \"3mf\" | \"dxf\", options?: ExportOptions): Promise<Exported>", "Makes a file of the part as it is now: STEP, STL or 3MF (\"dxf\" = the flat pattern of a sheet metal part). The files are saved when the macro ends without an error.", `const f = await p.export("step", { name: "plate" });\nlog(f.name, f.size, "bytes");`),
+  m("Part", "insert", "(prompt?: string, options?: { heal?: boolean; name?: string }): Promise<Feature>", "Asks for a STEP, IGES or BREP file and adds its bodies as an Insert body feature (healed when it holds no solid, or when `heal` is true).", `const body = await p.insert("Choose the bracket to add");\nlog(body.name);`),
   m("Part", "sketch", "(plane?: Plane, name?: string): Sketch", "A new sketch on \"XY\" (default), \"XZ\", \"YZ\", a flat face (`feature.face(…)`) or a plane feature.", `const top = p.sketch(plate.face("top"));\ntop.circle(0, 0, 10);`),
   m("Part", "extrude", "(sketch: Sketch | string, depth?: Num | ExtrudeOptions): Feature", "Extrudes the sketch's closed outlines (default depth 10 mm).", `const k = p.sketch(plate.face("top"));\nk.circle(0, 0, 10);\np.extrude(k, { depth: 5 });`),
   m("Part", "cut", "(sketch: Sketch | string, depth?: Num | ExtrudeOptions): Feature", "Cuts the sketch's outlines into the part, through all unless a depth or an end is given.", `const k = p.sketch(plate.face("top"));\nk.circle(0, 0, 5);\np.cut(k);`),
@@ -206,6 +220,7 @@ log(m.distance, m.angle);`),
   m("Asm", "removeMate", "(key: string): void", "Deletes a mate by name or id.", `const mt = a.mate("parallel", P.ref(base.face("top")), Q.ref(body.face("top")));\na.removeMate(mt.name);`),
   m("Asm", "bom", "(): BomRow[]", "Bill of materials of the top level, patterns counted.", `for (const r of a.bom()) log(r.item, r.name, r.qty);`),
   m("Asm", "json", "(): Record<string, any>", "A copy of the assembly document.", `log(a.json().components.length, "components");`),
+  m("Asm", "export", "(format: \"step\" | \"stl\" | \"3mf\", options?: ExportOptions): Promise<Exported>", "Makes a file of the whole assembly (patterns and sub-assemblies included), saved when the macro ends without an error.", `const f = await a.export("stl", { quality: "coarse" });\nlog(f.name);`),
 
   // ---------- component ----------
   p("Component", "id", "string", "Id in the assembly.", `log(Q.id);`, ro),
@@ -314,6 +329,17 @@ log(m.distance, m.angle);`),
   p("VarInfo", "value", "number", "Value, mm or degrees.", undefined, ro),
   p("Selection", "faces", "FaceRef[]", "Picked faces.", undefined, ro),
   p("Selection", "edges", "EdgeRef[]", "Picked edges.", undefined, ro),
+  p("ExportOptions", "name", "string", "File name (the part's or assembly's name by default); the extension is added.", undefined, opt),
+  p("ExportOptions", "quality", "\"coarse\" | \"fine\" | \"xfine\"", "Mesh quality of STL and 3MF (fine).", undefined, opt),
+  p("Exported", "name", "string", "The file name.", undefined, ro),
+  p("Exported", "size", "number", "Its size in bytes.", undefined, ro),
+  p("TextFile", "name", "string", "The file name.", undefined, ro),
+  p("TextFile", "text", "string", "Its text.", undefined, ro),
+  p("ValueOptions", "unit", "\"mm\" | \"deg\" | \"none\"", "What the answer is: a length (mm, default), an angle (degrees) or a plain number.", undefined, opt),
+  p("ValueOptions", "min", "number", "Smallest answer taken.", undefined, opt),
+  p("ValueOptions", "max", "number", "Largest answer taken.", undefined, opt),
+  p("PickOptions", "kind", "\"face\" | \"edge\" | \"any\"", "What to pick (face).", undefined, opt),
+  p("PickOptions", "count", "number", "How many at most (1); Done takes fewer.", undefined, opt),
   p("ExtrudeOptions", "depth", "Num", "Depth (blind and mid).", undefined, opt),
   p("ExtrudeOptions", "end", "\"blind\" | \"through\" | \"mid\"", "End: blind (default for extrude), through all (default for cut) or both ways from the sketch.", undefined, opt),
   p("ExtrudeOptions", "flip", "boolean", "The other way.", undefined, opt),

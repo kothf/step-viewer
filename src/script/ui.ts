@@ -16,6 +16,7 @@ import type { RunResult } from "./run";
 import { runBatch, kindOf, type BatchFile, type BatchItem } from "./batch";
 import { bindCompletion, type CompletionUi } from "./completeUi";
 import { declarations } from "./apiDocs";
+import { askPerson, askState } from "./askUi";
 
 export interface MacroHost {
   /** The part a macro works on (null = none open: the macro may make one). */
@@ -64,9 +65,16 @@ let open: HTMLDialogElement | null = null;
 /** Stops a run on files: the file being run and the ones after it. */
 let stopBatch: (() => void) | null = null;
 let running: Running | null = null;
+/** True while the Macros window is closed for a pick in the view (FR-SC-142): closing it then does not stop the run. */
+let aside = false;
+/** Closes the Macros window while a question asks for picks in the view, and opens it again after. */
+const stepAside = (on: boolean) => {
+  if (on) { if (open?.open) { aside = true; open.close(); } }
+  else if (aside) { aside = false; if (open?.isConnected && !open.open) open.showModal(); }
+};
 /** State the tests read (`__sv.macros()`). */
 let completion: CompletionUi | null = null;
-export const macroState = { completion: () => completion?.state() ?? null, batches: 0, lastBatch: null as import("./batch").BatchSummary | null, runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
+export const macroState = { asks: askState, saved: [] as string[], completion: () => completion?.state() ?? null, batches: 0, lastBatch: null as import("./batch").BatchSummary | null, runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
 
 /** A recording in progress (FR-SC-060): the part as it was when Record was pressed. */
 let recording: { start: PartDoc; host: MacroHost } | null = null;
@@ -86,6 +94,7 @@ async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (k
     code: m.code, doc, version: host.version, limit: limit(), selection: host.selection?.(), params,
     log: (k, text) => line(k, text),
     kernel: async () => (kernel ??= await host.kernel()),
+    ask: q => askPerson(q, { selection: host.selection, aside: stepAside }),
   });
   running = r; macroState.running = true;
   onStart?.(r);
@@ -100,6 +109,7 @@ async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (k
     return res;
   }
   if (res.value !== undefined) line("log", res.value);
+  saveFiles(res, line);
   if (!res.doc && !res.asm && !res.drawing) { line("done", t("Done. Nothing to change.")); return res; }
   if (host.blocked() && !(res.doc ? res.isNew : res.asmNew)) { line("error", t(host.blocked()!)); return { ...res, ok: false }; }
   // A macro that only made an assembly or a drawing leaves the open part alone and says nothing about it.
@@ -124,6 +134,14 @@ async function runOne(host: MacroHost, m: Pick<Macro, "name" | "code">, line: (k
     }
   }
   return res;
+}
+
+/** Saves the files a run exported (FR-SC-140) as downloads and names them in the console. */
+function saveFiles(res: RunResult, line: (kind: Kind, text: string) => void) {
+  if (!res.files?.length) return;
+  for (const f of res.files) download(new Blob([f.data as BlobPart], { type: "application/octet-stream" }), f.name);
+  macroState.saved = res.files.map(f => f.name);
+  line("done", t("Saved {files}.", { files: res.files.map(f => f.name).join(", ") }));
 }
 
 /** Applies a run's part and says what changed. */
@@ -365,9 +383,10 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
       app: `MöbiusCAD ${host.version}`,
       run: async doc => {
         let kernel: ModelKernel | null = null;
-        const r = runInSandbox({ code: m.code, doc, version: host.version, limit: limit(), log: (k, text) => line(k, text), kernel: async () => (kernel ??= await host.kernel()) });
+        const r = runInSandbox({ code: m.code, doc, version: host.version, limit: limit(), log: (k, text) => line(k, text), kernel: async () => (kernel ??= await host.kernel()), noAsk: "A run on files cannot ask questions" });
         running = r; macroState.running = true; renderRun();
         const res = await r.done;
+        if (res.ok) saveFiles(res, line);
         running = null; macroState.running = false;
         (kernel as ModelKernel | null)?.stop();
         return res;
@@ -497,7 +516,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     list.focus();
   });
   completion = bindCompletion(code, dlg, $<HTMLElement>("[data-v=sig]"), $<HTMLElement>(".mac-hint"));
-  dlg.addEventListener("close", () => { completion?.close(); if (stopBatch) stopBatch(); else running?.stop(); opener?.focus?.(); });
+  dlg.addEventListener("close", () => { completion?.close(); if (aside) return; if (stopBatch) stopBatch(); else running?.stop(); opener?.focus?.(); });
 
   renderList(); renderEditor();
   for (const n of notes) line("info", n);

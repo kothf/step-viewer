@@ -200,6 +200,19 @@ const sel = mc.selection();
 log(sel.faces.length, "faces,", sel.edges.length, "edges");
 ```
 
+### mc.ask
+
+```ts
+readonly ask: Ask
+```
+
+Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file.
+
+```js
+const w = await mc.ask.value("Plate width?", 100);
+log(w);
+```
+
 ### mc.drawing
 
 ```ts
@@ -210,6 +223,86 @@ Asks for a drawing of the part (or assembly) as it is when the macro ends: stand
 
 ```js
 mc.drawing({ size: "A4", title: "Plate", number: "PL-1" });
+```
+
+## mc.ask
+
+Questions while the macro runs. The run's clock stops while one is open; Cancel stops the run. A run on files cannot ask, nor can the assistant.
+
+### mc.ask.value
+
+```ts
+value(prompt: string, def?: number, options?: ValueOptions): Promise<number>
+```
+
+Asks for a number. The person may type a unit ("2 in", "30 deg"); the answer comes in mm, degrees, or as typed with unit "none".
+
+```js
+const t = await mc.ask.value("Plate thickness?", 20, { min: 1, max: 100 });
+p.edit(plate, { depth: t });
+```
+
+### mc.ask.text
+
+```ts
+text(prompt: string, def?: string): Promise<string>
+```
+
+Asks for a line of text.
+
+```js
+p.props.partNumber = await mc.ask.text("Part number?", "PL-100");
+```
+
+### mc.ask.choice
+
+```ts
+choice(prompt: string, options: string[], def?: string): Promise<string>
+```
+
+Asks for one of 2 to 50 options; gives the option.
+
+```js
+const m = await mc.ask.choice("Material?", ["Steel C45 (normalized)", "Aluminium 6061"]);
+p.material = m;
+```
+
+### mc.ask.yesNo
+
+```ts
+yesNo(prompt: string): Promise<boolean>
+```
+
+Asks a yes or no question; true for Yes.
+
+```js
+if (await mc.ask.yesNo("Round the corners?")) p.fillet(plate.edges("sides"), 5);
+```
+
+### mc.ask.pick
+
+```ts
+pick(prompt: string, options?: PickOptions): Promise<Selection>
+```
+
+Asks to pick faces or edges in the view (the Macros window steps aside; Done ends the picking). Gives them like `mc.selection()`.
+
+```js
+const sel = await mc.ask.pick("Pick the edges to round", { kind: "edge", count: 4 });
+if (sel.edges.length) p.fillet(sel.edges, 2);
+```
+
+### mc.ask.file
+
+```ts
+file(prompt?: string, options?: { accept?: ("csv" | "txt" | "json" | "tsv")[] }): Promise<TextFile>
+```
+
+Asks for a text file (CSV, TXT, JSON or TSV, at most 5 MB); gives its name and text.
+
+```js
+const f = await mc.ask.file("Choose the hole table", { accept: ["csv"] });
+for (const row of f.text.trim().split("\n").slice(1)) log(row);
 ```
 
 ## Part
@@ -488,6 +581,32 @@ Moves a feature in the tree. Refused when a feature would come before one it use
 const k = p.sketch("YZ");
 k.circle(0, 10, 3);
 p.move(k, { before: "Sketch1" });
+```
+
+### part.export
+
+```ts
+export(format: "step" | "stl" | "3mf" | "dxf", options?: ExportOptions): Promise<Exported>
+```
+
+Makes a file of the part as it is now: STEP, STL or 3MF ("dxf" = the flat pattern of a sheet metal part). The files are saved when the macro ends without an error.
+
+```js
+const f = await p.export("step", { name: "plate" });
+log(f.name, f.size, "bytes");
+```
+
+### part.insert
+
+```ts
+insert(prompt?: string, options?: { heal?: boolean; name?: string }): Promise<Feature>
+```
+
+Asks for a STEP, IGES or BREP file and adds its bodies as an Insert body feature (healed when it holds no solid, or when `heal` is true).
+
+```js
+const body = await p.insert("Choose the bracket to add");
+log(body.name);
 ```
 
 ### part.sketch
@@ -1545,6 +1664,19 @@ A copy of the assembly document.
 log(a.json().components.length, "components");
 ```
 
+### asm.export
+
+```ts
+export(format: "step" | "stl" | "3mf", options?: ExportOptions): Promise<Exported>
+```
+
+Makes a file of the whole assembly (patterns and sub-assemblies included), saved when the macro ends without an error.
+
+```js
+const f = await a.export("stl", { quality: "coarse" });
+log(f.name);
+```
+
 ## Component
 
 What `asm.insert()` and `asm.component()` give back.
@@ -2063,3 +2195,39 @@ Plain objects the API gives back or takes as options.
 | `modelled?` | `boolean` | Cut the thread into the part. |
 | `chamfer?` | `Num` | End chamfer of a modelled thread, mm. |
 | `name?` | `string` | Feature name. |
+
+### ExportOptions
+
+| Name | Type | |
+|---|---|---|
+| `name?` | `string` | File name (the part's or assembly's name by default); the extension is added. |
+| `quality?` | `"coarse" \| "fine" \| "xfine"` | Mesh quality of STL and 3MF (fine). |
+
+### Exported
+
+| Name | Type | |
+|---|---|---|
+| `name` | `string` | The file name. |
+| `size` | `number` | Its size in bytes. |
+
+### TextFile
+
+| Name | Type | |
+|---|---|---|
+| `name` | `string` | The file name. |
+| `text` | `string` | Its text. |
+
+### ValueOptions
+
+| Name | Type | |
+|---|---|---|
+| `unit?` | `"mm" \| "deg" \| "none"` | What the answer is: a length (mm, default), an angle (degrees) or a plain number. |
+| `min?` | `number` | Smallest answer taken. |
+| `max?` | `number` | Largest answer taken. |
+
+### PickOptions
+
+| Name | Type | |
+|---|---|---|
+| `kind?` | `"face" \| "edge" \| "any"` | What to pick (face). |
+| `count?` | `number` | How many at most (1); Done takes fewer. |
