@@ -7,8 +7,11 @@
 // AI-4 an edit whose first script fails is repaired once; Esc in the view discards it and the part is as before;
 // AI-5 Stop while the model is thinking: nothing changes, focus back in the request box;
 // AI-6 a typed key is stored encrypted (not in localStorage as text) and goes only to the provider's address;
+// AI-8 right-click a face ▸ Edit with Assistant…: the quick prompt names "1 face", Enter sends it with the face's facts;
+// AI-9 a picked edge ▸ Round or chamfer with Assistant…: prefilled, the fillet goes onto mc.selection(); Esc in the quick prompt gives the view back;
+// AI-10 chips above the request box: the pick with ×, the token estimate; × leaves the pick out of the next request;
 // AI-7 Russian: no English left on the page, axe finds nothing serious.
-import { open, snap, check, finish, idle } from "./lib.mjs";
+import { open, snap, check, finish, idle, clickAt, screenOf } from "./lib.mjs";
 import { axeOf } from "./appuxlib.mjs";
 
 const BASE_URL = "https://standin.example/v1";
@@ -148,11 +151,100 @@ await pg.click("#pt-assistant");
 await pg.selectOption("#pp-assistant [data-ai=provider]", "gateway");
 await pg.click("#prefs-dlg [data-a=ok]");
 
+// AI-8 .. AI-10 (AI2a)
+const menuItem = text => pg.locator("#mc-menu [role=menuitem], #mc-menu button").filter({ hasText: text }).first();
+const keep = async () => { await pg.click("#rp-ai [data-ai=keep]"); await idle(pg); };
+const faceAt = await screenOf(pg, [-10, -12, 4]);
+await clickAt(pg, faceAt);
+await idle(pg);
+await pg.mouse.click(faceAt[0], faceAt[1], { button: "right" });
+await pg.waitForSelector("#mc-menu:not([hidden])");
+const img8a = await snap(pg, "face-menu");
+await menuItem("Edit with Assistant").click();
+await pg.waitForSelector(".ai-quick");
+const q8 = await pg.evaluate(() => ({ label: document.querySelector(".ai-quick label")?.textContent ?? "", focus: document.activeElement?.id }));
+replies = ["```js\nconst p = mc.part;\nif (mc.selection().faces.length !== 1) throw new Error(\"no face\");\np.setVar(\"T\", \"6 mm\");\nawait p.build();\n```"];
+const n8 = seen.length;
+await pg.keyboard.type("make this plate 6 mm");
+await pg.keyboard.press("Enter");
+await waitDone();
+const body8 = seen.slice(n8).map(r => r.body).join("");
+const with8 = await pg.evaluate(() => document.querySelector(".ai-with")?.textContent ?? "");
+const v8 = await vol();
+const img8 = await snap(pg, "face-edit");
+await keep();
+check("AI-8", /1 face/.test(q8.label) && q8.focus === "ai-quick-q" && /Picked in the view/.test(body8) && /1 face/.test(with8) && v8 > V40,
+  "right-click a face ▸ Edit with Assistant…: the quick prompt names the face, the request carries it, the plate gets thicker", { q8, with8, v8 }, img8);
+
+// AI-9: an edge picked with Smart measure, then the menu
+const edgeCands = [[30, -20, 3], [-30, -20, 3], [30, 20, 3], [0, -20, 6]];
+let menu9 = false, edgeAt9 = null; const tried9 = [];
+for (const c of edgeCands) {
+  const at = await screenOf(pg, c);
+  await clickAt(pg, at); await idle(pg);
+  await pg.mouse.click(at[0], at[1], { button: "right" });
+  await pg.waitForSelector("#mc-menu:not([hidden])", { timeout: 3000 }).catch(() => {});
+  tried9.push({ c, sel: await pg.evaluate(() => window.__sv.modeller.aiSelection?.()?.edges?.length ?? -1), items: await pg.$$eval("#mc-menu > *", a => a.map(x => x.textContent.trim()).join("|")) });
+  if (await menuItem("Round or chamfer").count()) { menu9 = true; edgeAt9 = c; break; }
+  await pg.keyboard.press("Escape");
+}
+let q9 = {}, body9 = "", v9a = 0, v9b = 0;
+if (menu9) {
+  await menuItem("Round or chamfer").click();
+  await pg.waitForSelector(".ai-quick");
+  q9 = await pg.evaluate(() => ({ value: document.querySelector("#ai-quick-q").value, focus: document.activeElement?.id, caret: document.activeElement?.selectionStart }));
+  await pg.keyboard.press("Escape");
+  const gone = await pg.evaluate(() => !document.querySelector(".ai-quick") && !document.activeElement?.closest("#rp-ai"));
+  q9.escBack = gone;
+  // again, this time sent
+  const at = await screenOf(pg, edgeAt9);
+  await pg.mouse.click(at[0], at[1], { button: "right" });
+  await menuItem("Round or chamfer").click();
+  await pg.waitForSelector(".ai-quick");
+  replies = ["```js\nconst p = mc.part;\np.fillet(mc.selection().edges, 1);\nawait p.build();\n```"];
+  const n9 = seen.length;
+  v9a = await vol();
+  await pg.keyboard.type("with 1 mm");
+  await pg.keyboard.press("Enter");
+  await waitDone();
+  body9 = seen.slice(n9).map(r => r.body).join("");
+  v9b = await vol();
+}
+const img9 = await snap(pg, "edge-round");
+check("AI-9", menu9 && /^Round these edges /.test(q9.value) && q9.caret === q9.value.length && q9.escBack && /mc\.selection\(\)/.test(body9) && /1 edge/.test(await pg.evaluate(() => [...document.querySelectorAll(".ai-with")].at(-1)?.textContent ?? "")) && v9b < v9a,
+  "a picked edge ▸ Round or chamfer with Assistant…: prefilled with the caret at the end, Esc gives the view back, Enter rounds the edge", { edgeAt9, q9, v9a, v9b, tried9 }, img9);
+if (menu9) await keep();
+
+// AI-10: chips, × and tokens
+const at10 = await screenOf(pg, [-10, -12, 6]);
+await clickAt(pg, at10); await idle(pg);
+await pg.click("#ai-q");
+const c10 = await pg.evaluate(() => ({ chips: document.querySelector(".ai-chips")?.textContent ?? "", x: !!document.querySelector("[data-ai=unpick]") }));
+await pg.keyboard.type("x".repeat(2000));
+const tok = await pg.evaluate(() => document.querySelector("[data-v=aitokens]")?.textContent ?? "");
+await pg.fill("#ai-q", "");
+await pg.click("[data-ai=unpick]");
+const c10b = await pg.evaluate(() => ({ x: !!document.querySelector("[data-ai=unpick]"), focus: document.activeElement?.id }));
+replies = ["```js\nconst p = mc.part;\nif (mc.selection().faces.length || mc.selection().edges.length) throw new Error(\"picked\");\np.setVar(\"H\", \"35 mm\");\nawait p.build();\n```"];
+const n10 = seen.length;
+await pg.keyboard.type("make it 35 high");
+await pg.keyboard.press("Enter");
+await waitDone();
+const body10 = seen.slice(n10).map(r => r.body).join("");
+const img10 = await snap(pg, "chips");
+await keep();
+check("AI-10", /1 face/.test(c10.chips) && c10.x && /About [\d,]+ tokens/.test(tok) && !c10b.x && c10b.focus === "ai-q" && !/Picked in the view/.test(body10),
+  "chips name the pick with ×, show the request size; × leaves the pick out of the next request", { c10, tok, c10b, at: body10.slice(Math.max(0, body10.indexOf("Picked in the view") - 200), body10.indexOf("Picked in the view") + 300) }, img10);
+
 // AI-7
 await pg.click("#lang-btn");
 await pg.waitForTimeout(400);
-const ru = await pg.evaluate(() => [...document.querySelectorAll("#rp-ai *")].filter(e => e.children.length === 0 && !e.closest("[translate=no]") && /[A-Za-z]{3,}/.test(e.textContent) && !/[А-Яа-я]/.test(e.textContent)).map(e => e.textContent.trim()).filter(Boolean));
-const ax = await axeOf(pg, "#rp-ai");
+const fr = await screenOf(pg, [-10, -12, 6]);
+await clickAt(pg, fr); await idle(pg);
+await pg.keyboard.press("Alt+Space");
+await pg.waitForSelector(".ai-quick").catch(() => {});
+const ru = await pg.evaluate(() => [...document.querySelectorAll("#rp-ai *, .ai-quick *")].filter(e => e.children.length === 0 && !e.closest("[translate=no]") && /[A-Za-z]{3,}/.test(e.textContent) && !/[А-Яа-я]/.test(e.textContent)).map(e => e.textContent.trim()).filter(Boolean));
+const ax = [...await axeOf(pg, "#rp-ai"), ...await axeOf(pg, ".ai-quick")];
 check("AI-7", !ru.length && !ax.length, "Russian: no English left on the Assistant page; axe finds nothing serious", { ru: ru.slice(0, 10), ax }, await snap(pg, "russian"));
 
 await finish(browser, pg);

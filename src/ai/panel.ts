@@ -12,6 +12,7 @@ import { assist, type Stage } from "./loop";
 import { runInSandbox } from "../script/runner";
 import { buildInfo } from "../script/buildInfo";
 import { declarations } from "../script/apiDocs";
+import { type Pick, NO_PICK, pickCount, pickSelection, pickText, tokenEstimate } from "./pick";
 import "./panel.css";
 
 export interface AiHost {
@@ -36,10 +37,25 @@ export interface AiHost {
   settings(): void;
   /** Running state for the header button's dot. */
   busy(on: boolean): void;
+  /** Faces and edges picked in the view now (FR-AI-011). */
+  pick(): Pick;
+  /** The open part's name, for the context chip. */
+  partName(): string;
+}
+
+let decl = "";
+const decls = () => (decl ||= declarations());
+
+/** "2 faces, 1 edge" in the shown language; "" when nothing is picked. */
+export function pickLabel(p: Pick): string {
+  const out: string[] = [];
+  if (p.faces.length) out.push(t("{n} face|{n} faces", { n: p.faces.length }));
+  if (p.edges.length) out.push(t("{n} edge|{n} edges", { n: p.edges.length }));
+  return out.join(", ");
 }
 
 /** `tx` = our own text, made again in the shown language at each draw; `text` = the user's or the model's words. */
-interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string }
+interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string; pick?: Pick }
 interface Pending { label: string; mark: number | null; after: number | null; isNew: boolean; vars: GlobalVar[]; start: Record<string, string>; script: string; volume: number }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -54,6 +70,8 @@ export class AiPanel {
   private script = "";
   private ghostOn = 35;
   private draft = "";
+  /** The picks were left out with × on their chip (until the next send). */
+  private noPick = false;
 
   constructor(private root: HTMLElement, private host: AiHost) {
     window.addEventListener("mc-ai-config", () => this.render());
@@ -62,6 +80,8 @@ export class AiPanel {
     root.addEventListener("keydown", e => this.key(e));
     root.addEventListener("input", e => this.input(e));
     root.addEventListener("change", e => this.change(e));
+    // Picks may change from the keyboard too: the chips are made again when the composer takes focus.
+    root.addEventListener("focusin", e => { if ((e.target as HTMLElement).id === "ai-q") this.syncContext(); });
     this.render();
   }
 
@@ -86,6 +106,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   <textarea id="ai-code" spellcheck="false" translate="no" aria-label="${esc(t("Script"))}">${esc(this.script)}</textarea>
   <div class="row"><button class="btn small" data-ai="copy">${t("Copy")}</button><button class="btn small" data-ai="runedit" ${run ? "disabled" : ""}>${t("Run my edit")}</button></div></details>` : ""}
 <div class="ai-compose">
+  ${this.chipsHtml()}
   <textarea id="ai-q" rows="3" placeholder="${esc(t("Describe a part or a change"))}" aria-label="${esc(t("Your request"))}" aria-describedby="ai-qhelp" ${why ? "disabled" : ""}>${esc(this.draft)}</textarea>
   <p class="muted ai-qhelp" id="ai-qhelp">${t("Enter sends, Shift+Enter starts a new line")}</p>
   ${run ? `<button class="btn small" data-ai="stop">${t("Stop")} <kbd>Esc</kbd></button>` : `<button class="btn small primary" data-ai="send" ${why ? "disabled" : ""}>${t("Send")}</button>`}
@@ -97,7 +118,32 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private card(k: Card) {
     const head = { you: t("You"), ai: t("Assistant"), fail: t("Not applied"), info: "" }[k.who];
-    return `<div class="ai-card ai-${k.who}">${head ? `<span class="ai-by">${head}</span>` : ""}<p${k.tx ? "" : ' translate="no"'}>${esc(k.tx ? k.tx() : k.text ?? "")}</p></div>`;
+    const with_ = k.pick && pickCount(k.pick) ? `<span class="ai-with">${esc(t("With {what} picked", { what: pickLabel(k.pick) }))}</span>` : "";
+    return `<div class="ai-card ai-${k.who}">${head ? `<span class="ai-by">${head}</span>` : ""}<p${k.tx ? "" : ' translate="no"'}>${esc(k.tx ? k.tx() : k.text ?? "")}</p>${with_}</div>`;
+  }
+
+  /** What goes with the next request: the part, the picks (× leaves them out), its size (FR-AI-005, FR-AI-011). */
+  private chipsHtml() {
+    const doc = this.host.doc(), pick = this.noPick ? NO_PICK : this.host.pick(), n = pickCount(pick);
+    const part = doc ? `<span class="ai-chip" translate="no" title="${esc(t("The open part goes with the request"))}">${esc(this.host.partName())}</span>` : `<span class="ai-chip muted">${t("No part open: a new one will be made")}</span>`;
+    const picks = n ? `<span class="ai-chip ai-pickchip"><span>${esc(pickLabel(pick))}</span><button type="button" class="ai-chipx" data-ai="unpick" aria-label="${esc(t("Leave out the picks"))}" title="${esc(t("Leave out the picks"))}">×</button></span>` : "";
+    return `<div class="ai-chips" role="group" aria-label="${esc(t("Sent with your request"))}">${part}${picks}<span class="ai-tokens muted" data-v="aitokens">${esc(this.tokensText(pick))}</span></div>`;
+  }
+
+  private tokensText(pick: Pick) {
+    const doc = this.host.doc();
+    const chars = systemPrompt(decls(), doc ? partFacts(doc) : null).length + pickText(pick).length
+      + this.history.reduce((a, m) => a + m.content.length, 0) + this.draft.length;
+    return t("About {n} tokens", { n: tokenEstimate(chars).toLocaleString() });
+  }
+
+  /** Redraws the chips only (picks changed in the view), keeping focus where it is. */
+  syncContext() {
+    const el = this.root.querySelector(".ai-chips");
+    if (!el) return;
+    const had = el.contains(document.activeElement);
+    el.outerHTML = this.chipsHtml();
+    if (had) this.focus();
   }
 
   private reviewHtml(p: Pending) {
@@ -117,6 +163,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (!b || (b as HTMLButtonElement).disabled) return;
     const a = b.dataset.ai;
     if (a === "send") void this.send();
+    else if (a === "unpick") { this.noPick = true; this.syncContext(); this.focus(); }
     else if (a === "stop") this.stop();
     else if (a === "settings") this.host.settings();
     else if (a === "new") { this.cards = []; this.history = []; this.script = ""; this.stage = ""; this.render(); this.focus(); }
@@ -146,7 +193,11 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private input(e: Event) {
     const el = e.target as HTMLInputElement;
-    if (el.id === "ai-q") this.draft = el.value;
+    if (el.id === "ai-q") {
+      this.draft = el.value;
+      const tk = this.root.querySelector("[data-v=aitokens]");
+      if (tk) tk.textContent = this.tokensText(this.noPick ? NO_PICK : this.host.pick());
+    }
     else if (el.dataset.ai === "ghost") { this.ghostOn = +el.value; el.setAttribute("aria-valuetext", `${el.value} %`); this.host.ghostOpacity(this.ghostOn / 100); }
   }
 
@@ -185,20 +236,22 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (el) el.textContent = this.stage;
   }
 
-  /** Sends the composer's text (FR-AI-010). */
-  async send(text = this.draft.trim()) {
+  /** Sends the composer's text (FR-AI-010); `given` = the picks a right-click or the quick prompt names. */
+  async send(text = this.draft.trim(), given?: Pick) {
     if (!text || this.running) return;
+    const pick = given ?? (this.noPick ? NO_PICK : this.host.pick());
     const why = notReady();
     if (why) { toast(t(why), "warn"); return; }
     if (this.pending) this.keep();
     const blocked = this.host.blocked();
     if (blocked) { this.cards.push({ who: "info", tx: () => t(blocked) }); this.render(); return; }
-    this.draft = "";
-    this.cards.push({ who: "you", text });
-    await this.request(turnMessages(this.history, text), text);
+    if (!given) this.draft = "";
+    this.noPick = false;
+    this.cards.push({ who: "you", text, pick });
+    await this.request(turnMessages(this.history, text), text, undefined, pick);
   }
 
-  private async request(messages: ChatMessage[], text: string, script?: string) {
+  private async request(messages: ChatMessage[], text: string, script?: string, pick: Pick = NO_PICK) {
     const c = loadConfig(), id = c.provider as ProviderId, s = settingsOf(c, id), info = providerInfo(id);
     const doc = this.host.doc();
     const which = pickModel(text, !!doc);
@@ -212,12 +265,12 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const k = async () => (kept.k ??= await this.host.kernel());
     try {
       const key = info.needsKey ? await getKey(id) : "";
-      const system = systemPrompt(declarations(), doc ? partFacts(doc) : null);
+      const system = systemPrompt(decls(), doc ? partFacts(doc) : null) + pickText(pick);
       const target = { dialect: info.dialect, base: s.base, key };
       const deps = {
         chat: script ? async () => "```js\n" + script + "\n```" : (msgs: ChatMessage[], signal?: AbortSignal) => chat(target, { system, messages: msgs, model }, fetch.bind(window), signal),
         run: async (code: string, signal?: AbortSignal) => {
-          const r = runInSandbox({ code, doc: this.host.doc(), version: this.host.version, limit: AI_LIMIT_S, log: () => {}, kernel: k });
+          const r = runInSandbox({ code, doc: this.host.doc(), version: this.host.version, limit: AI_LIMIT_S, log: () => {}, kernel: k, selection: pickSelection(pick) });
           signal?.addEventListener("abort", () => r.stop());
           const d = await r.done;
           return { ok: d.ok && !d.asm, doc: d.doc, isNew: d.isNew, error: d.asm ? "The assistant works on parts" : d.error, line: d.line, stopped: d.stopped === "user" };
@@ -276,7 +329,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const blocked = this.host.blocked();
     if (blocked) { this.cards.push({ who: "info", tx: () => t(blocked) }); this.render(); return; }
     this.cards.push({ who: "you", tx: () => t("Run my edit of the script") });
-    await this.request(this.history, "edit", code);
+    await this.request(this.history, "edit", code, this.noPick ? NO_PICK : this.host.pick());
   }
 
   /** Keeps the result: one undo step "AI: …" with the parameter changes in it (FR-AI-012). */

@@ -14,6 +14,7 @@ import type { NamedView } from "./model/types";
 import { bindCommandTips } from "./tooltip";
 import * as THREE from "three";
 import { notReady as aiNotReady } from "./ai/config";
+import { NO_PICK, type Pick } from "./ai/pick";
 import { evalVars } from "./model/params";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
@@ -213,6 +214,7 @@ let docs: DocTabs | undefined;
 const modeller = new ModelController({
   openSettings: page => openSettings(page),
   runMacro: id => void import("./script/ui").then(m => m.runPinned(macroHost, id)),
+  assist: (x, y, prefill, pick) => void askAssistant(x, y, prefill, pick),
   viewer,
   saved: (name, bytes) => void recentAdd([{ name, data: bytes }]),
   openAsmIn: async (name, bytes, folder, docId) => {
@@ -2969,6 +2971,12 @@ $("#labels").addEventListener("click", e => {
   refreshMeasurements();
 });
 
+// A right-click on a label lying on the part opens the part's menu for the geometry under it.
+$("#labels").addEventListener("contextmenu", e => {
+  if ((e.target as HTMLElement).closest(".m-note")) return;
+  if (modeller.labelMenu(e)) { e.preventDefault(); e.stopPropagation(); }
+});
+
 // Double-click a note to change its text.
 $("#labels").addEventListener("dblclick", async e => {
   const id = (e.target as HTMLElement).closest<HTMLElement>(".m-note")?.dataset.id;
@@ -4484,20 +4492,44 @@ const aiHost: import("./ai/panel").AiHost = {
   },
   settings: () => openSettings("assistant"),
   busy(on) { aiBusy = on; syncAiBtn(); },
+  pick: () => (modeller.active ? modeller.aiSelection() : NO_PICK),
+  partName: () => (modeller.active ? modeller.store?.doc.name ?? "" : ""),
 };
+/** The quick prompt by the pointer (FR-AI-UX-005): from Alt+Space or the right-click menu's assistant items. */
+async function askAssistant(x: number, y: number, prefill: string, pick?: Pick) {
+  const q = await import("./ai/quick");
+  const p = pick ?? aiHost.pick();
+  q.openQuick({
+    x, y, pick: p, prefill, part: !!aiHost.doc(), notReady: aiNotReady() ?? "",
+    send: (text, given) => void showAssistant(false).then(() => aiPanel?.send(text, given)),
+    settings: () => openSettings("assistant"),
+    back: viewer.renderer.domElement,
+  });
+}
+let aiPointer = { x: innerWidth / 2, y: innerHeight / 2 };
+viewer.renderer.domElement.addEventListener("pointermove", e => { aiPointer = { x: e.clientX, y: e.clientY }; }, { passive: true });
+// Picks change in the view: the Assistant page's chips follow (after the click is handled).
+viewer.renderer.domElement.addEventListener("pointerup", () => setTimeout(() => aiPanel?.syncContext(), 0));
 async function showAssistant(focus = true) {
   panels.show("right");
   showPage("ai");
   if (!aiPanel) {
     const m = await import("./ai/panel");
     aiPanel ??= new m.AiPanel($("#rp-ai"), aiHost);
-  }
+  } else aiPanel.syncContext();
   if (focus) aiPanel.focus();
 }
 $("#rt-ai").addEventListener("click", () => void showAssistant(false));
 aiBtn.addEventListener("click", () => void showAssistant());
 window.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "i" && !document.querySelector("dialog[open]")) { e.preventDefault(); void showAssistant(); return; }
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "Space" && !document.querySelector("dialog[open]") && !drawing.open && !asm.active && !modeller.editing) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    const r = viewer.renderer.domElement.getBoundingClientRect();
+    const inView = aiPointer.x >= r.left && aiPointer.x <= r.right && aiPointer.y >= r.top && aiPointer.y <= r.bottom;
+    void askAssistant(inView ? aiPointer.x : r.left + r.width / 2, inView ? aiPointer.y : r.top + r.height / 2, "");
+    return;
+  }
   // While a result waits for review, Enter keeps it and Esc discards it from the view too (FR-AI-UX-003).
   if (!aiPanel?.reviewing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
   const el = e.target as HTMLElement;
