@@ -54,8 +54,8 @@
 .ai-slash li[aria-selected="true"] button, .ai-slash button:hover { background: var(--accent-soft); }
 .ai-slash kbd { font-family: var(--mono); margin-right: 4px; }
 /* Check manufacturability (AI3) */
-.ai-dfm, .ai-enc, .ai-explain, .ai-study, .ai-intent { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
-.ai-dfm > summary, .ai-enc > summary, .ai-explain > summary, .ai-study > summary, .ai-intent > summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
+.ai-dfm, .ai-enc, .ai-asmchk, .ai-explain, .ai-study, .ai-intent { border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
+.ai-dfm > summary, .ai-enc > summary, .ai-asmchk > summary, .ai-explain > summary, .ai-study > summary, .ai-intent > summary { cursor: pointer; padding: 6px 10px; font-weight: 600; }
 .ai-dfm > summary .ai-dfmn, .ai-enc > summary .ai-dfmn { font-weight: normal; margin-left: 6px; }
 .ai-dfmbody { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
 .ai-dfmhelp { margin: 0; font-size: var(--fs-caption); }
@@ -179,3 +179,10 @@
 .ai-itplaces { font-size: var(--fs-caption); overflow-wrap: anywhere; }
 .ai-itall { display: flex; gap: 6px; flex-wrap: wrap; }
 .ai-itl .btn.small { min-height: 24px; min-width: 24px; }
+/* Check my assembly (AI10) */
+.ai-asmchk > summary .ai-xn { font-weight: normal; margin-left: 6px; }
+.ai-acsum { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.ai-acsum .ai-acok { color: var(--ok, #2f9e44); }
+.ai-acsum .ai-critical { color: var(--danger); }
+.ai-acsum .ai-warning { color: var(--warn-text); }
+.ai-asmchk .ai-pbad { margin: 0; }

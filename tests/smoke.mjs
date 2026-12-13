@@ -21965,6 +21965,37 @@ return JSON.stringify({ out, ev, tm });`);
       `1.961: Board in enclosure finds J1 through the wall and C1 close to it, one seated hole and three needing 3 mm standoffs, Locate marks it (${JSON.stringify({ roles, got, marks })})`);
     await ctx.close();
   }
+  if (inShard(6)) {
+    // 1.966 (AI10): Check my assembly with no provider: three blocks, nothing fixed, C on B, B into A by 5 mm; Fix it
+    // fixes A as one undo step, Check for clashes finds A–B 1,000 mm³ (AT-AI10-1..3).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:ai"); localStorage.removeItem("mc:aiAsmCheck"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    const acBytes = (await import("node:fs")).readFileSync(resolve("tests/fixtures/ai/two-blocks.mcadasm"));
+    await mp.setInputFiles("#file-input", { name: "two-blocks.mcadasm", mimeType: "application/zip", buffer: acBytes });
+    await mp.waitForFunction(() => window.__sv.asm.active, null, { timeout: 60000 });
+    await mp.keyboard.press("Control+i");
+    await mp.waitForSelector("#rp-ai.on");
+    await mp.click(".ai-asmchk > summary");
+    await mp.waitForSelector(".ai-asmchk[open] [data-ac2-f]", { timeout: 120000 }).catch(() => {});
+    const ac1 = await mp.evaluate(() => { const a = window.__sv.ai().asmCheck; return { state: a?.summary?.state, kinds: (a?.findings ?? []).map(f => f.kind) }; });
+    const fixAt = ac1.kinds.indexOf("nofix");
+    await mp.click(`[data-ac2-f="${fixAt}"] [data-ac2="fix"]`).catch(() => {});
+    await mp.waitForFunction(() => !(window.__sv.ai().asmCheck?.findings ?? []).some(f => f.kind === "nofix"), null, { timeout: 60000 }).catch(() => {});
+    const fixed = await mp.evaluate(() => window.__sv.asm.doc.components.filter(c => c.fixed).map(c => c.name));
+    await mp.click('[data-ac2="clash"]');
+    await mp.waitForFunction(() => window.__sv.ai().asmCheck?.clashes, null, { timeout: 120000 }).catch(() => {});
+    const cl = await mp.evaluate(() => (window.__sv.ai().asmCheck?.clashes ?? []).map(c => Math.round(c.volume)));
+    check(ac1.state === "Under defined" && ac1.kinds[0] === "nofix" && ac1.kinds.includes("stacked") && fixed.join() === "A" &&
+      cl.length === 3 && cl.filter(v => Math.abs(v - 1000) < 15).length === 2,
+      `1.966: Check my assembly finds nothing fixed and C on B, Fix it fixes A, two 1,000 mm³ clashes (${JSON.stringify({ ac1, fixed, cl })})`);
+    await ctx.close();
+  }
   if (inShard(4)) {
     // macros SC10: with the plate's drawing open, a macro on mc.activeDrawing adds a detail and a section and removes
     // a view; the section lands clear of the other views, and one Ctrl+Z takes the whole change back (AT-SC10-3/4).
