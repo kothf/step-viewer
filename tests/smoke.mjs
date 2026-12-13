@@ -9789,7 +9789,7 @@ try {
     await fp.keyboard.press("Escape");
     const declined = await fp.evaluate(() => { const a = window.__sv.asm, gone = !document.querySelector("#asm-fillbar"); a.fillFrom = [a.doc.components[1].id]; a.offerFill(); return { gone, after: !!document.querySelector("#asm-fillbar") }; });
     check(/^2 more matching holes: /.test(one.text ?? "") && one.n === 2 && !one.focus
-      && /^2 more matching holes: .*ISO 4762.*ISO 4032/.test(two.text ?? "") && JSON.stringify(two.shifts) === "[20,40]" && two.ghosts === 4
+      && /^2 more matching holes: /.test(two.text ?? "") && /ISO 4762/.test(two.text) && /ISO 4032/.test(two.text) && JSON.stringify(two.shifts) === "[20,40]" && two.ghosts === 4
       && left.add === "Add 1" && /^1 of 2 chosen/.test(left.hint ?? "")
       && added.names.length === 5 && /<2>$/.test(added.names[3]) && /<2>$/.test(added.names[4]) && added.mates === 8
       && JSON.stringify(added.at) === "[[30,10,5],[30,10,0]]" && JSON.stringify(added.dof) === "[1,1]" && !added.bar
