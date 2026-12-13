@@ -2,6 +2,8 @@
 /** A length (mm) or angle (degrees) as a number, or text with a unit or variables: "2 in", "W / 2". */
 type Num = number | string;
 type V3 = [number, number, number];
+/** A point on a drawing sheet, mm from its bottom-left corner. */
+type V2 = [number, number];
 /** A face by name: `feature.face("top")`. */
 interface FaceRef { face: string }
 /** An edge by the two faces that meet there: `feature.edges()`, `part.edge(a, b)`. */
@@ -41,6 +43,8 @@ interface Mc {
   readonly ask: Ask;
   /** Asks for a drawing of the part (or assembly) as it is when the macro ends: standard views on one sheet, title block filled. One per run. */
   drawing(options?: DrawingOptions): Drawing;
+  /** The drawing open on screen, to change it: the same steps as a new drawing. Null when no drawing is open. While a drawing is open, macros cannot reach parts or assemblies. */
+  readonly activeDrawing: Drawing | null;
 }
 
 interface Ask {
@@ -300,6 +304,69 @@ interface Drawing {
   exportDxf(name?: string): Drawing;
   /** What will be made, as data. */
   json(): Record<string, any>;
+  /** The drawing's name (null when not given). */
+  readonly name: string | null;
+  /** Projection of the sheets. */
+  readonly projection: "first" | "third";
+  /** The sheets: name, size and the names of the views on each. */
+  readonly sheets: SheetInfo[];
+  /** The sheet new views go on. */
+  readonly sheet: string;
+  /** A view by name, on any sheet; null when there is none. */
+  view(name: string): DrawingView | null;
+  /** Every view on the current sheet. */
+  views(): DrawingView[];
+  /** Adds a sheet (same size unless given) and makes it current. */
+  addSheet(options?: { size?: string }): Drawing;
+  /** Makes a sheet current, by name or number (1 = the first). */
+  useSheet(sheet: string | number): Drawing;
+  /** Front, top and side lined up at a scale that fits; the sheet must be empty. */
+  standard(): [DrawingView, DrawingView, DrawingView];
+  /** A view of the model from one side. Without `at` it goes to free room on the sheet. */
+  modelView(orient: "front" | "back" | "left" | "right" | "top" | "bottom" | "iso", options?: ModelViewOptions): DrawingView;
+  /** A view projected from another, lined up with it on that side (by the sheet's projection). */
+  projected(of: DrawingView | string, side: "right" | "left" | "above" | "below", options?: { at?: V2; name?: string }): DrawingView;
+  /** A section view: a cutting line through a model point, across the view ("h") or up it ("v"). Takes the next free letter. */
+  section(of: DrawingView | string, options: SectionOptions): DrawingView;
+  /** A detail view: a circle about a model point, drawn larger (twice the view's scale by default). */
+  detail(of: DrawingView | string, options: DetailOptions): DrawingView;
+  /** Moves a view's centre to a sheet point; views projected from it come along. */
+  move(view: DrawingView | string, at: V2): Drawing;
+  /** A model or detail view's own scale ("1:2", 2 = 2:1), or null for the sheet's. */
+  setScale(view: DrawingView | string, scale: string | number | null): Drawing;
+  /** Removes a view and the views made from it. */
+  remove(view: DrawingView | string): void;
+  /** The model's dimensions, each once where it reads best; with a view, only those on it. */
+  dimensions(view?: DrawingView | string): Drawing;
+  /** A note at a sheet point. */
+  note(text: string, at: V2): Drawing;
+  /** Balloons on a view: one per item it shows (BOM items of an assembly). */
+  balloons(view: DrawingView | string): Drawing;
+  /** A bill of materials at the title block: top-level components or every part. Drawings of assemblies only. */
+  bom(options?: { mode?: "top" | "parts" }): Drawing;
+  /** Title block fields. */
+  setProps(props: { title?: string; number?: string; revision?: string; material?: string; author?: string; checked?: string; approved?: string; company?: string }): Drawing;
+}
+
+interface DrawingView {
+  /** Its name, as the drawing's tree shows it. */
+  readonly name: string;
+  /** What kind of view it is. */
+  readonly kind: "model" | "projected" | "section" | "detail" | "aux";
+  /** A section's or detail's letter. */
+  readonly letter: string | null;
+  /** The sheet it is on. */
+  readonly sheet: string | null;
+  /** Moves its centre to a sheet point. */
+  move(at: V2): Drawing;
+  /** Its own scale, or null for the sheet's. */
+  setScale(scale: string | number | null): Drawing;
+  /** Removes it and the views made from it. */
+  remove(): void;
+  /** The model's dimensions that fit on it. */
+  dimensions(): Drawing;
+  /** Balloons on it. */
+  balloons(): Drawing;
 }
 
 interface BuildInfo {
@@ -877,6 +944,52 @@ interface MacroEvent {
   readonly file?: string;
   /** vars only: the names of the variables that changed (added, removed or given another value), sorted. */
   readonly vars?: string[];
+}
+
+interface SheetInfo {
+  /** Sheet name ("Sheet1"). */
+  readonly name: string;
+  /** Sheet size. */
+  readonly size: string;
+  /** Names of the views on it. */
+  readonly views: string[];
+}
+
+interface ModelViewOptions {
+  /** Centre on the sheet, mm (free room when left out). */
+  at?: V2;
+  /** Own scale: "1:2", or 2 = 2:1. */
+  scale?: string | number;
+  /** Hidden lines visible, removed, wireframe, shaded. */
+  style?: "hlv" | "hlr" | "wire" | "shaded" | "shadedEdges";
+  /** View name (the app's next one when left out). */
+  name?: string;
+}
+
+interface SectionOptions {
+  /** Model point the cutting line goes through, mm. */
+  through: V3;
+  /** Cutting line across the view (h, default) or up it (v). */
+  dir?: "h" | "v";
+  /** Where the section goes (below for h, right for v). */
+  side?: "right" | "left" | "above" | "below";
+  /** Centre on the sheet, mm. */
+  at?: V2;
+  /** View name. */
+  name?: string;
+}
+
+interface DetailOptions {
+  /** Model point at the circle's centre, mm. */
+  center: V3;
+  /** Circle radius, model mm. */
+  radius: number;
+  /** Scale (twice the view's by default). */
+  scale?: string | number;
+  /** Centre on the sheet, mm (free room when left out). */
+  at?: V2;
+  /** View name. */
+  name?: string;
 }
 
 /** The app. */

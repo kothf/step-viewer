@@ -12,7 +12,7 @@ const PLATE = `const p = mc.newPart("Plate"); const s = p.sketch("XY"); s.rect(0
 test("mc.drawing records a request with defaults (FR-SC-086)", async () => {
   const r = await run(PLATE + `mc.drawing().exportPdf("plate").exportDxf("plate.DXF");`);
   assert.ok(r.ok, r.error);
-  assert.deepEqual(r.drawing, { of: "part", size: "A3", format: "iso", projection: "first", views: "standard", exports: [{ kind: "pdf", name: "plate.pdf" }, { kind: "dxf", name: "plate.DXF" }] });
+  assert.deepEqual(r.drawing, { of: "part", size: "A3", format: "iso", projection: "first", views: "standard", ops: [], exports: [{ kind: "pdf", name: "plate.pdf" }, { kind: "dxf", name: "plate.DXF" }] });
 });
 
 test("ANSI sizes default to the ANSI format and third angle; title block text goes along", async () => {

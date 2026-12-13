@@ -6,7 +6,7 @@ import type { BuildInfo } from "./api";
 import type { PartDoc } from "../model/types";
 
 export type ToSandbox =
-  | { type: "run"; code: string; doc: PartDoc | import("../asm/types").AsmDoc | null; version: string; selection?: import("./api").Selection; params?: Record<string, number | string | boolean>; materials?: import("../tools/materials").Material[]; event?: import("./events").EventInfo }
+  | { type: "run"; code: string; doc: PartDoc | import("../asm/types").AsmDoc | null; version: string; selection?: import("./api").Selection; params?: Record<string, number | string | boolean>; materials?: import("../tools/materials").Material[]; event?: import("./events").EventInfo; drawing?: import("./drawingApi").DrawingInfo }
   | { type: "built"; id: number; info?: BuildInfo; error?: string }
   | { type: "answer"; id: number; value?: unknown; error?: string };
 export type FromSandbox =
@@ -42,7 +42,7 @@ self.onmessage = (ev: MessageEvent<ToSandbox>) => {
     build: doc => new Promise((ok, no) => { const id = ++next; waiting.set(id, { ok, no }); post({ type: "build", id, doc }); }),
     ask: q => new Promise((ok, no) => { const id = ++next; answers.set(id, { ok, no }); post({ type: "ask", id, q }); }),
     exportFile: req => new Promise((ok, no) => { const id = ++next; answers.set(id, { ok: v => ok(v as { name: string; size: number }), no }); post({ type: "export", id, req }); }),
-  }, (kind, text) => post({ type: "log", kind, text }), m.version, m.selection, m.params, m.materials, m.event).then(result => post({ type: "done", result }));
+  }, (kind, text) => post({ type: "log", kind, text }), m.version, m.selection, m.params, m.materials, m.event, m.drawing).then(result => post({ type: "done", result }));
 };
 
 /** Takes away what a macro must not reach (FR-SC-041). The page's messages still arrive through the handler above. */

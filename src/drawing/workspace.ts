@@ -37,6 +37,7 @@ import { fitLimits, splitFit } from "./iso286";
 import { FLAT_CONFIG, ORIENTS, ORIENT_NAMES, SCALES, viewConfig, viewOnly, topoOnly, altReq, alignAxis, alignedLegs, cutLegs, dirKey, findView, fitScale, std3Layout, lookDir, parseScale, projectedDir, scaleText, sideOf, switchProjection, viewDir, viewReq, viewScale } from "./views";
 import { PALETTE, PALETTE_MIME, thumbPath } from "./palette";
 import "./drawing.css";
+import type { DrawOp, DrawingInfo, ViewKind, ViewSide } from "../script/drawingApi";
 import { makeGrip } from "../resize";
 import { bindCommandTips } from "../tooltip";
 import { isSheetBase } from "../sheetmetal/types";
@@ -417,12 +418,229 @@ export class DrawingWorkspace {
    * A drawing a macro asked for (FR-SC-086): a new drawing of the model on screen with that sheet, the standard three
    * views unless `views` is "none", then each export once the views are made. Returns the files saved.
    */
-  async fromMacro(req: { size: Sheet["size"]; format: Sheet["format"]; projection: Sheet["projection"]; views: "standard" | "none"; name?: string; props: DrawingProps; exports: { kind: "pdf" | "dxf"; name?: string }[] }): Promise<string[]> {
+  async fromMacro(req: { size: Sheet["size"]; format: Sheet["format"]; projection: Sheet["projection"]; views: "standard" | "none"; name?: string; props: DrawingProps; exports: { kind: "pdf" | "dxf"; name?: string }[]; ops?: DrawOp[] }): Promise<string[]> {
     if (!(await this.newFromModel({ sheet: { size: req.size, format: req.format, projection: req.projection }, props: req.props, name: req.name }))) throw new Error("The drawing's model could not be loaded");
     if (req.views === "standard") this.standard3(true);
+    if (req.ops?.length) await this.runOps(req.ops, true);
+    return this.exportsFor(req.exports);
+  }
+
+  /** A macro's steps on the drawing open on screen (FR-SC-150): one Undo step, then its exports. */
+  async macroOps(ops: DrawOp[], exports: { kind: "pdf" | "dxf"; name?: string }[]): Promise<string[]> {
+    if (!this.open || !this.store) throw new Error("No drawing is open");
+    if (ops.length) await this.runOps(ops, false);
+    return this.exportsFor(exports);
+  }
+
+  private async exportsFor(exports: { kind: "pdf" | "dxf"; name?: string }[]): Promise<string[]> {
     const saved: string[] = [];
-    for (const x of req.exports) { const n = await this.exportAs(x.kind === "pdf" ? "pdf" : "dxf2000", x.name); if (!n) throw new Error(x.kind === "pdf" ? "The PDF export failed" : "The DXF export failed"); saved.push(n); }
+    for (const x of exports) { const n = await this.exportAs(x.kind === "pdf" ? "pdf" : "dxf2000", x.name); if (!n) throw new Error(x.kind === "pdf" ? "The PDF export failed" : "The DXF export failed"); saved.push(n); }
     return saved;
+  }
+
+  /** What a macro sees of the open drawing (FR-SC-150): sheets, views by name, letters taken; null when none is open. */
+  macroInfo(): DrawingInfo["open"] {
+    if (!this.open || !this.store) return null;
+    const d = this.doc, byId = new Map(d.sheets.flatMap(s => s.views.map(v => [v.id, v] as const)));
+    const kindOf = (v: DrawingView): ViewKind => v.kind === "section" || v.kind === "detail" || v.kind === "aux" ? v.kind : v.parent ? "projected" : "model";
+    const letters = d.sheets.flatMap(s => [...s.views.map(v => v.letter ?? ""), ...(s.annots ?? []).map(a => (a.t === "datum" ? a.letter : ""))]).filter(Boolean);
+    return {
+      name: d.name, of: d.source.kind, projection: this.sheet.projection, sheet: this.sheetIdx, letters,
+      sheets: d.sheets.map(s => ({ name: s.name, size: s.size, views: s.views.map(v => ({
+        name: v.name, kind: kindOf(v), ...(v.orient ? { orient: v.orient } : {}), ...(v.parent && byId.get(v.parent) ? { of: byId.get(v.parent)!.name } : {}),
+        ...(v.letter ? { letter: v.letter } : {}), ...(v.scale ? { scale: v.scale.join(":") } : {}),
+      })) })),
+    };
+  }
+
+  /**
+   * Runs a macro's drawing steps in order (FR-SC-150..158). Each step is a store change labelled "Macro" folded into
+   * one Undo step (`fresh` = a drawing the macro made: its steps join the drawing's own first steps). A step that
+   * cannot be done puts the drawing back as it was and throws an English message.
+   */
+  private async runOps(ops: DrawOp[], fresh: boolean) {
+    if (!this.facts) throw new Error("The drawing's model is still loading");
+    const store = this.store!, before = JSON.stringify(store.doc), sheetBefore = this.sheetIdx;
+    let first = !fresh;
+    const step = (fn: (d: DrawingDoc) => void) => { const done = store.change("Macro", fn, !first); if (done) first = false; this.renderSheet(); };
+    const idOf = (name: string) => {
+      for (const s of this.doc.sheets) { const v = s.views.find(w => w.name === name); if (v) return v.id; }
+      throw new Error(`There is no view "${name}"`);
+    };
+    const here = (name: string) => { const id = idOf(name); if (!findView(this.sheet, id)) throw new Error(`"${name}" is on another sheet`); return id; };
+    const rectOf = (id: string) => { const pl = this.placements.get(id); if (!pl) throw new Error("A view has no place on the sheet"); return viewRect(pl); };
+    const S = (d: DrawingDoc) => d.sheets[this.sheetIdx];
+    const gap = 20;
+    // Pushes a view, then moves it so its centre is at `at` or, without one, where `place` puts it once its size is known.
+    const putView = (v: DrawingView, place: (w: number, h: number) => Pt) => {
+      step(d => { S(d).views.push(v); });
+      const r = rectOf(v.id), w = r[2] - r[0], h = r[3] - r[1], [x, y] = place(w, h);
+      step(d => { const u = S(d).views.find(q => q.id === v.id)!; u.x = round(x); u.y = round(y); });
+    };
+    const OTHER: Record<ViewSide, ViewSide> = { right: "left", left: "right", above: "below", below: "above" };
+    const beside = (parent: string, side: ViewSide, flip = false) => (w: number, h: number): Pt => {
+      const r = rectOf(parent), cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2;
+      const at = (k: number): Pt => side === "right" ? [r[2] + gap + k + w / 2, cy] : side === "left" ? [r[0] - gap - k - w / 2, cy] : side === "above" ? [cx, r[3] + gap + k + h / 2] : [cx, r[1] - gap - k - h / 2];
+      // Lined up with the parent, but past any view already on that side (a section below the front clears the top view).
+      for (let k = 0; k < 600; k += 5) { const p = at(k); if (this.clearAt(p, w, h, 6)) return p; if (!this.onFrame(p, w, h)) break; }
+      // No room on that side: the other side when the macro did not ask for one, else beside the parent anyway.
+      return flip ? beside(parent, OTHER[side])(w, h) : at(0);
+    };
+    try {
+      for (const op of ops) {
+        switch (op.op) {
+          case "sheet": {
+            step(d => { const n = newSheet(d.sheets.length + 1, d.sheets[this.sheetIdx]); n.views = []; n.annots = []; if (op.size) n.size = op.size as SheetSize; d.sheets.push(n); });
+            this.sheetIdx = this.doc.sheets.length - 1; this.renderSheet();
+            break;
+          }
+          case "use": this.sheetIdx = op.sheet; this.renderSheet(); break;
+          case "std3": {
+            const n0 = this.nextViewNumber();
+            this.standard3(true);
+            // standard3 is its own step: fold it in, and name the views as the macro was told.
+            const sh = this.sheet, made = sh.views.slice(-3);
+            const names = op.names;
+            store.undo(); first = !fresh && JSON.stringify(store.doc) === before;
+            step(d => { const vs = S(d).views; vs.push(...made.map((v, i) => ({ ...v, name: names[i] ?? `${t("Drawing View")}${n0 + i}` }))); S(d).scale = sh.scale; });
+            break;
+          }
+          case "view": {
+            const id = uid("v_");
+            const v: DrawingView = { id, name: op.name, orient: op.orient as Orient, x: 0, y: 0, style: op.style ?? (op.orient === "iso" ? "hlr" : "hlv"), ...(op.scale ? { scale: op.scale } : {}) };
+            putView(v, (w, h) => op.at ?? this.freeSpot(w, h));
+            break;
+          }
+          case "projected": {
+            const pid = here(op.of), par = findView(this.sheet, pid)!;
+            const side: [number, number] = op.side === "right" ? [1, 0] : op.side === "left" ? [-1, 0] : op.side === "above" ? [0, 1] : [0, -1];
+            const p = this.placements.get(pid)!;
+            const v: DrawingView = { id: uid("v_"), name: op.name, parent: pid, side, x: p.x, y: p.y, style: par.style, tangent: par.tangent };
+            putView(v, (w, h) => {
+              const at = op.at ?? beside(pid, op.side)(w, h);
+              // Projected views stay lined up with their parent (as when placed by hand).
+              return op.side === "right" || op.side === "left" ? [at[0], p.y] : [p.x, at[1]];
+            });
+            break;
+          }
+          case "section": {
+            const pid = here(op.of), par = findView(this.sheet, pid)!;
+            const m = projector(viewDir(this.sheet, par)).P(op.through), line = this.cutLine(pid, op.dir, m);
+            let at = op.at;
+            if (!at) {
+              // The section's own size from the model box seen its way, so it is placed clear of the views beside it.
+              const r = rectOf(pid), first = beside(pid, op.side)(r[2] - r[0], r[3] - r[1]);
+              const v0 = this.sideViewAt("section", pid, line, first), [w, h] = this.boxSize(v0, par);
+              at = beside(pid, op.side, !!op.auto)(w, h);
+            }
+            const v = this.sideViewAt("section", pid, line, at);
+            step(d => { S(d).views.push({ ...v, id: uid("v_"), name: op.name, letter: op.letter, x: round(v.x), y: round(v.y) }); });
+            break;
+          }
+          case "detail": {
+            const pid = here(op.of), par = findView(this.sheet, pid)!;
+            const c = projector(viewDir(this.sheet, par)).P(op.center);
+            const scale: [number, number] = op.scale ?? (() => { const k = viewScale(this.sheet, par) * 2; return k >= 1 ? [+k.toPrecision(6), 1] : [1, +(1 / k).toPrecision(6)]; })();
+            const v: DrawingView = { id: uid("v_"), name: op.name, kind: "detail", parent: pid, c: [round(c[0]), round(c[1])], r: op.radius, letter: op.letter, scale, x: 0, y: 0, style: par.style, tangent: par.tangent };
+            putView(v, (w, h) => op.at ?? this.freeSpot(w, h));
+            break;
+          }
+          case "dims": {
+            const only = op.view ? here(op.view) : null;
+            const add = placeItems(this.sheet, this.facts.items, v => (!only || v.id === only ? this.placements.get(v.id)?.box ?? null : null), () => uid("a_"), v => viewScale(this.sheet, v));
+            if (add.length) step(d => { (S(d).annots ??= []).push(...add); });
+            break;
+          }
+          case "note": step(d => { (S(d).annots ??= []).push({ id: uid("a_"), t: "note", pos: [round(op.at[0]), round(op.at[1])], text: op.text }); }); break;
+          case "balloons": {
+            if (!this.bom && !this.cuts && !this.single) throw new Error("Balloons are for drawings of an assembly or of a weldment part");
+            const v = findView(this.sheet, here(op.view))!;
+            const add = await this.balloonsOf(v);
+            if (!add) throw new Error(`The lines of "${op.view}" could not be projected`);
+            if (add.length) step(d => { (S(d).annots ??= []).push(...add); });
+            break;
+          }
+          case "bom": {
+            if (!this.bom) throw new Error("A bill of materials is for drawings of an assembly");
+            if ((this.sheet.annots ?? []).some(a => a.t === "table" && a.kind === "bom")) throw new Error("The sheet has a bill of materials already");
+            const [bx, by] = titleBlockAt(this.sheet), [tw, th] = tbSize(this.sheet);
+            step(d => { (S(d).annots ??= []).push({ id: uid("a_"), t: "table", kind: "bom", anchor: "br", pos: [bx + tw, by + th], cols: [...BOM_COLS], rows: [], ...(op.mode === "parts" ? { mode: "parts" as const } : {}) }); });
+            break;
+          }
+          case "move": {
+            const id = idOf(op.view), sh = this.doc.sheets.find(s => s.views.some(v => v.id === id))!, v = sh.views.find(w => w.id === id)!;
+            const dx = op.at[0] - v.x, dy = op.at[1] - v.y;
+            // The views made from it come along, so they stay lined up.
+            const moved = new Set([id]);
+            for (let grew = true; grew;) { grew = false; for (const w of sh.views) if (w.parent && moved.has(w.parent) && !moved.has(w.id) && w.kind !== "detail") { moved.add(w.id); grew = true; } }
+            step(d => { for (const s of d.sheets) for (const w of s.views) if (moved.has(w.id)) { w.x = round(w.x + dx); w.y = round(w.y + dy); } });
+            break;
+          }
+          case "scale": {
+            const id = idOf(op.view);
+            step(d => { for (const s of d.sheets) for (const w of s.views) if (w.id === id) { if (op.scale) w.scale = op.scale; else delete w.scale; } });
+            break;
+          }
+          case "remove": {
+            const gone = new Set([idOf(op.view)]);
+            const all = this.doc.sheets.flatMap(s => s.views);
+            for (let grew = true; grew;) { grew = false; for (const w of all) if (w.parent && gone.has(w.parent) && !gone.has(w.id)) { gone.add(w.id); grew = true; } }
+            if (this.sel && gone.has(this.sel)) this.sel = null;
+            step(d => { for (const s of d.sheets) { s.views = s.views.filter(v => !gone.has(v.id)); if (s.annots) s.annots = s.annots.filter(a => !a.view || !gone.has(a.view)); } });
+            break;
+          }
+          case "props": step(d => { d.props = { ...d.props, ...op.props }; }); break;
+        }
+      }
+    } catch (e) {
+      // Put the drawing back as it was before the run.
+      while (JSON.stringify(store.doc) !== before && store.undoLabel) store.undo();
+      this.sheetIdx = Math.min(sheetBefore, this.doc.sheets.length - 1);
+      this.renderAll();
+      throw e;
+    }
+    this.renderAll();
+    this.fit();
+  }
+
+  /** The centre of free room on the sheet for a view of w × h mm: clear of the views, annotations and the title block. */
+  /** Sheet size of the model box seen as view v would see it (v not on the sheet yet), at its parent's scale. */
+  private boxSize(v: DrawingView, par: DrawingView): [number, number] {
+    const sh = { ...this.sheet, views: [...this.sheet.views, v] }, k = viewScale(this.sheet, par);
+    const P = projector(viewDir(sh, v)).P, [lo, hi] = this.facts!.box;
+    let u0 = Infinity, u1 = -Infinity, w0 = Infinity, w1 = -Infinity;
+    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) {
+      const q = P([x, y, z]); u0 = Math.min(u0, q[0]); u1 = Math.max(u1, q[0]); w0 = Math.min(w0, q[1]); w1 = Math.max(w1, q[1]);
+    }
+    return [(u1 - u0) * k, (w1 - w0) * k];
+  }
+
+  /** True when a w × h box centred at p keeps m mm from every view, annotation and the title block. */
+  private clearAt(p: Pt, w: number, h: number, m: number) {
+    const sh = this.sheet, [bx, by] = titleBlockAt(sh), [tw, th] = tbSize(sh), [x, y] = p;
+    const taken: [number, number, number, number][] = [
+      ...sh.views.flatMap(v => { const q = this.placements.get(v.id); return q ? [viewRect(q)] : []; }),
+      ...this.annotHits.filter(a => !a.ring).map(a => a.box), [bx, by, bx + tw, by + th],
+    ];
+    return taken.every(r => x + w / 2 + m < r[0] || x - w / 2 - m > r[2] || y + h / 2 + m < r[1] || y - h / 2 - m > r[3]);
+  }
+
+  private onFrame(p: Pt, w: number, h: number) {
+    const f = frameOf(this.sheet);
+    return p[0] - w / 2 >= f[0] && p[0] + w / 2 <= f[2] && p[1] - h / 2 >= f[1] && p[1] + h / 2 <= f[3];
+  }
+
+  private freeSpot(w: number, h: number): Pt {
+    const sh = this.sheet, f = frameOf(sh), [bx, by] = titleBlockAt(sh), [tw, th] = tbSize(sh), m = 8;
+    const taken: [number, number, number, number][] = [
+      ...sh.views.flatMap(v => { const q = this.placements.get(v.id); return q ? [viewRect(q)] : []; }),
+      ...this.annotHits.filter(x => !x.ring).map(x => x.box), [bx, by, bx + tw, by + th],
+    ];
+    const free = (x: number, y: number) => taken.every(r => x + w / 2 + m < r[0] || x - w / 2 - m > r[2] || y + h / 2 + m < r[1] || y - h / 2 - m > r[3]);
+    // Top-left first, along rows, as a drafter fills a sheet.
+    for (let y = f[3] - m - h / 2; y >= f[1] + m + h / 2; y -= 5)
+      for (let x = f[0] + m + w / 2; x <= f[2] - m - w / 2; x += 5) if (free(x, y)) return [x, y];
+    throw new Error("No room left on the sheet for the view: give it a place with at, a smaller scale, or use addSheet()");
   }
 
   /** Sets the drawing kernel up ahead of the first drawing (main.ts calls it once a model is shown). */
@@ -2296,11 +2514,20 @@ export class DrawingWorkspace {
     if (!this.bom && !this.cuts && !this.single) { toast(t("Balloons are for drawings of an assembly or of a weldment part."), true); return; }
     const v = this.sheet.views.find(x => x.id === this.sel) ?? this.sheet.views.find(x => x.kind !== "detail");
     if (!v) { toast(t("Place a model view first."), true); return; }
+    const add = await this.balloonsOf(v, true);
+    if (!add) return;
+    if (!add.length) { toast(t("Every item already has a balloon in the view.")); return; }
+    this.store!.change("Auto balloon", d => { const S = d.sheets[this.sheetIdx]; (S.annots ??= []).push(...add); });
+    toast(t("{n} balloon added|{n} balloons added", { n: add.length }), "success");
+  }
+
+  /** The balloons Auto balloon would add to a view (null = its lines could not be had); `say` = toasts while waiting. */
+  private async balloonsOf(v: DrawingView, say = false): Promise<BalloonAnnot[] | null> {
     // A view whose lines are still coming (or a big assembly's slow section ahead of it) is waited for, and says so.
     const req = viewReq(this.sheet, v);
-    if (!this.kernel.cache.has(req.key)) toast(t("Waiting for the view's lines to be projected…"));
-    const proj = await this.kernel.request(req).catch((err: unknown) => { viewFailed(err); return null; });
-    if (!proj || !this.facts || !this.sheet.views.some(x => x.id === v.id)) return;
+    if (say && !this.kernel.cache.has(req.key)) toast(t("Waiting for the view's lines to be projected…"));
+    const proj = await this.kernel.request(req).catch((err: unknown) => { if (say) viewFailed(err); return null; });
+    if (!proj || !this.facts || !this.sheet.views.some(x => x.id === v.id)) return null;
     // Balloons keep clear of the annotations already on the sheet (dimension texts, notes, tables): drawings exam round 2.
     const pl = this.placements.get(v.id), R = BALLOON_R + 1;
     const boxes = [...this.annotHits.filter(h => !h.ring).map(h => h.box), ...this.sheet.views.flatMap(w => { const q = this.placements.get(w.id); return q ? [viewRect(q)] : []; })];
@@ -2309,10 +2536,7 @@ export class DrawingWorkspace {
     const off = (x: number, y: number) => x < fx0 + R || x > fx1 - R || y < fy0 + R || y > fy1 - R || (x > tbx - R && y < tby + tbh + R);
     const outside = (p: Pt) => { if (!pl) return false; const [x, y] = toSheet(pl, p[0], p[1]); return off(x, y); };
     const taken = (p: Pt) => { if (!pl) return false; const [x, y] = toSheet(pl, p[0], p[1]); return off(x, y) || boxes.some(([x0, y0, x1, y1]) => x > x0 - R && x < x1 + R && y > y0 - R && y < y1 + R); };
-    const add = autoBalloons(this.sheet, v, this.facts.topo, projector(viewDir(this.sheet, v)).P, proj, viewScale(this.sheet, v), this.balloonItems(), () => uid("a_"), 12, taken, outside);
-    if (!add.length) { toast(t("Every item already has a balloon in the view.")); return; }
-    this.store!.change("Auto balloon", d => { const S = d.sheets[this.sheetIdx]; (S.annots ??= []).push(...add); });
-    toast(t("{n} balloon added|{n} balloons added", { n: add.length }), "success");
+    return autoBalloons(this.sheet, v, this.facts.topo, projector(viewDir(this.sheet, v)).P, proj, viewScale(this.sheet, v), this.balloonItems(), () => uid("a_"), 12, taken, outside);
   }
 
   /** Weld tags (FR-FT-121): a rectangle balloon on each bead seen in the view that has none, numbered like the weld table. */

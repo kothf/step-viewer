@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.948.0] - 2026-12-13
+
+### Added
+
+- Macros change drawings: `mc.activeDrawing` is the open drawing. A macro reads its sheets and views by name and adds model, projected, section and detail views, model dimensions, notes, balloons and a bill of materials, moves, rescales and removes views, adds sheets and fills the title block. What one run changes is one Undo step; a step that fails leaves the drawing as it was and the Macros window says why.
+- `mc.drawing()` takes the same steps for a new drawing, so a macro can lay out its own sheet instead of the standard three views.
+
+### Changed
+
+- The Macros window can run with a drawing open (it used to ask to close it first).
+
 ## [1.947.0] - 2026-12-13
 
 ### Added
@@ -6708,7 +6719,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.947.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.948.0...HEAD
+[1.948.0]: https://github.com/kothf/step-viewer/compare/v1.947.0...v1.948.0
 [1.947.0]: https://github.com/kothf/step-viewer/compare/v1.946.0...v1.947.0
 [1.946.0]: https://github.com/kothf/step-viewer/compare/v1.945.0...v1.946.0
 [1.945.0]: https://github.com/kothf/step-viewer/compare/v1.944.0...v1.945.0

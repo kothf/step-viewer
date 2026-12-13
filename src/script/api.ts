@@ -59,6 +59,9 @@ export interface Exported { name: string; size: number }
 /** What `mc.ask.file` gives: the file name and its text. */
 export interface TextFile { name: string; text: string }
 
+import { drawingHandle, DEFAULT_LABELS, type DrawOp, type DrawingInfo, type DrawState } from "./drawingApi";
+export type { DrawOp, DrawingInfo } from "./drawingApi";
+
 /** A script error the console shows as is (no stack). */
 export class ScriptError extends Error { constructor(msg: string) { super(msg); this.name = "ScriptError"; } }
 
@@ -77,6 +80,10 @@ export interface DrawingRequest {
   views: "standard" | "none";
   name?: string; title?: string; number?: string; material?: string; author?: string;
   exports: { kind: "pdf" | "dxf"; name?: string }[];
+  /** What to do on it after the views (FR-SC-150..158), in order. */
+  ops: DrawOp[];
+  /** The steps are for the drawing open on screen (`mc.activeDrawing`), not a new one. */
+  open?: boolean;
 }
 
 /** Mate types a script may add with `asm.mate` (FR-SC-083). */
@@ -197,6 +204,8 @@ export interface McOptions {
   materials?: Material[];
   /** The event that started the run (FR-SC-144), absent when it was started by hand. */
   event?: import("./events").EventInfo;
+  /** The page's view labels and the open drawing (FR-SC-150). */
+  drawing?: DrawingInfo;
 }
 
 /** Text of a property value: strings and numbers only. */
@@ -1547,7 +1556,21 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
   // ---------- a drawing (FR-SC-086, SC4b) ----------
   // The sandbox has no drawing kernel: the run records what to make, and the page makes the drawing after it.
   let drawingReq: DrawingRequest | null = null;
-  const drawing = (opts: Partial<Omit<DrawingRequest, "exports">> = {}) => {
+  const labels = o.drawing?.labels ?? DEFAULT_LABELS, openDrw = o.drawing?.open ?? null;
+  const fileName = (n: unknown, ext: string) => {
+    if (n == null) return undefined;
+    if (typeof n !== "string" || !n.trim() || /[\\/:*?"<>|]/.test(n)) throw new ScriptError(`A file name is text without \\ / : * ? " < > |`);
+    return n.trim().toLowerCase().endsWith(ext) ? n.trim() : `${n.trim()}${ext}`;
+  };
+  const exportsOf = (req: DrawingRequest) => ({
+    /** Saves the drawing as PDF once its views are made (all sheets). */
+    exportPdf(name?: string) { req.exports.push({ kind: "pdf", name: fileName(name, ".pdf") }); return this; },
+    /** Saves the sheet as DXF (AutoCAD 2000) once its views are made. */
+    exportDxf(name?: string) { req.exports.push({ kind: "dxf", name: fileName(name, ".dxf") }); return this; },
+    json() { return copy(req); },
+  });
+  const drawing = (opts: Partial<Omit<DrawingRequest, "exports" | "ops" | "open">> = {}) => {
+    if (openDrw) throw new ScriptError("A drawing is open: change it with mc.activeDrawing, or close it to make a new one");
     if (drawingReq) throw new ScriptError("A macro makes one drawing per run");
     const of = opts.of ?? (asmDoc ? "asm" : "part");
     if (of !== "part" && of !== "asm") throw new ScriptError(`of "${of}": use "part" or "asm"`);
@@ -1561,22 +1584,28 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     const views = opts.views ?? "standard";
     if (views !== "standard" && views !== "none") throw new ScriptError(`views "${views}": use "standard" or "none"`);
     const text = (x: unknown, what: string) => { if (x != null && typeof x !== "string") throw new ScriptError(`${what} must be text`); return x as string | undefined; };
-    const req: DrawingRequest = { of, size, format, projection, views, exports: [] };
+    const req: DrawingRequest = { of, size, format, projection, views, exports: [], ops: [] };
     for (const k of ["name", "title", "number", "material", "author"] as const) { const v = text(opts[k], k); if (v) req[k] = v; }
     drawingReq = req;
-    const fileName = (n: unknown, ext: string) => {
-      if (n == null) return undefined;
-      if (typeof n !== "string" || !n.trim() || /[\\/:*?"<>|]/.test(n)) throw new ScriptError(`A file name is text without \\ / : * ? " < > |`);
-      return n.trim().toLowerCase().endsWith(ext) ? n.trim() : `${n.trim()}${ext}`;
-    };
-    return {
-      get of() { return req.of; },
-      /** Saves the drawing as PDF once its views are made (all sheets). */
-      exportPdf(name?: string) { req.exports.push({ kind: "pdf", name: fileName(name, ".pdf") }); return this; },
-      /** Saves the sheet as DXF (AutoCAD 2000) once its views are made. */
-      exportDxf(name?: string) { req.exports.push({ kind: "dxf", name: fileName(name, ".dxf") }); return this; },
-      json() { return copy(req); },
-    };
+    // The page names the standard views like File ▸ New drawing does: label 1, 2, 3 on an empty drawing.
+    const sheet = { name: "Sheet1", size, views: views === "standard" ? [
+      { name: `${labels.view}1`, kind: "model" as const, orient: "front" },
+      { name: `${labels.view}2`, kind: "projected" as const, of: `${labels.view}1` },
+      { name: `${labels.view}3`, kind: "projected" as const, of: `${labels.view}1` },
+    ] : [] };
+    const st: DrawState = { of, sheets: [sheet], sheet: 0, letters: new Set(), ops: req.ops, labels };
+    return drawingHandle(st, { get of() { return req.of; }, get name() { return req.name ?? null; }, get projection() { return req.projection; }, ...exportsOf(req) });
+  };
+  /** The drawing open on screen (FR-SC-150), one handle per run; null when none is open. */
+  let active: ReturnType<typeof drawingHandle> | null = null;
+  const activeDrawing = () => {
+    if (!openDrw) return null;
+    if (active) return active;
+    const req: DrawingRequest = { of: openDrw.of === "asm" ? "asm" : "part", size: "A3", format: "iso", projection: openDrw.projection, views: "none", exports: [], ops: [], open: true };
+    drawingReq = req;
+    const st: DrawState = { of: openDrw.of, sheets: copy(openDrw.sheets), sheet: openDrw.sheet, letters: new Set(openDrw.letters), ops: req.ops, labels };
+    active = drawingHandle(st, { get of() { return openDrw.of; }, get name() { return openDrw.name as string | null; }, get projection() { return openDrw.projection; }, ...exportsOf(req) });
+    return active;
   };
 
   // ---------- questions (FR-SC-142) ----------
@@ -1639,11 +1668,14 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     apiVersion: API_VERSION,
     ask,
     drawing,
+    /** The drawing open on screen (FR-SC-150), or null: read its sheets and views, add views, dimensions, notes, balloons. */
+    get activeDrawing() { return activeDrawing(); },
     version: o.version,
     get units() { return main.doc?.units.length ?? asmDoc?.units.length ?? "mm"; },
     get part() { return main.doc ? part : null; },
     get asm() { return asmDoc ? asm : null; },
     newPart(name = "Part1") {
+      if (openDrw) throw new ScriptError("A drawing is open: close it to work on parts (mc.activeDrawing changes the drawing)");
       if (asmDoc) throw new ScriptError("An assembly is open: make parts with mc.asm.newPart(name)");
       main.doc = newPart(String(name));
       main.lastBuild = null;
@@ -1651,6 +1683,7 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
       return part;
     },
     newAsm(name = "Assembly1") {
+      if (openDrw) throw new ScriptError("A drawing is open: close it to work on assemblies (mc.activeDrawing changes the drawing)");
       asmDoc = { schema: 1, kind: "assembly", id: uid("a_"), name: String(name), units: { length: "mm", decimals: 2 }, components: [], parts: {} };
       asmNew = true;
       return asm;

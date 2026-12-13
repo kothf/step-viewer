@@ -11,6 +11,7 @@ export type Owner =
   | "MateOptions" | "PatternOptions" | "PartInfo" | "ComponentInfo" | "MateInfo" | "BomRow" | "Made" | "PartProps" | "CustomProps" | "Inertia" | "TableResult" | "Driver" | "FaceFilter" | "Measured"
   | "SketchEntity" | "SketchRelation" | "SketchDimension" | "SketchStatus" | "TextOptions"
   | "HoleOptions" | "LinearPatternOptions" | "CircularPatternOptions" | "HelixOptions" | "SweepOptions" | "LoftOptions" | "ThreadOptions"
+  | "DrawingView" | "SheetInfo" | "ModelViewOptions" | "SectionOptions" | "DetailOptions"
   | "Ask" | "ExportOptions" | "Exported" | "TextFile" | "ValueOptions" | "PickOptions" | "MacroEvent";
 
 export interface ApiMember {
@@ -48,7 +49,7 @@ const Q = a.insert(pin, { at: [0, 0, 20] });`,
 };
 
 /** Which prelude an owner's examples run after. */
-export const CONTEXT: Partial<Record<Owner, ExampleContext>> = { global: "part", Mc: "part", Ask: "part", Part: "part", Feature: "part", Sketch: "part", Drawing: "part", Asm: "asm", Component: "asm" };
+export const CONTEXT: Partial<Record<Owner, ExampleContext>> = { global: "part", Mc: "part", Ask: "part", Part: "part", Feature: "part", Sketch: "part", Drawing: "part", DrawingView: "part", Asm: "asm", Component: "asm" };
 
 /** Handle owners in the order the reference lists them, with a heading line each. */
 export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
@@ -60,7 +61,8 @@ export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
   { owner: "Sketch", title: "Sketch", intro: "What `part.sketch()` gives back. Every method returns the ids of what it drew, for `feature.face(id)`. A sketch also has every Feature member." },
   { owner: "Asm", title: "Assembly", intro: "An assembly: `mc.asm` or `mc.newAsm()`. Its parts are embedded part documents." },
   { owner: "Component", title: "Component", intro: "What `asm.insert()` and `asm.component()` give back." },
-  { owner: "Drawing", title: "Drawing", intro: "What `mc.drawing()` gives back. The page makes the drawing after the macro ends; one per run." },
+  { owner: "Drawing", title: "Drawing", intro: "What `mc.drawing()` and `mc.activeDrawing` give back. Steps are recorded while the macro runs and the page carries them out on the drawing after it ends, as one undo step; an error in any step leaves the drawing as it was. Sheet points are mm from the sheet's bottom-left corner, y up; model points are part mm. One drawing per run." },
+  { owner: "DrawingView", title: "Drawing view", intro: "A view on a drawing: what `standard()`, `modelView()`, `projected()`, `section()`, `detail()`, `view()` and `views()` give back." },
 ];
 
 /** Value owners (shapes of plain objects), listed after the handles. */
@@ -68,7 +70,8 @@ export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildErr
   "DrawingOptions", "InsertOptions", "MoveOptions", "MateOptions", "PatternOptions", "PartInfo", "ComponentInfo", "MateInfo", "BomRow", "Made", "PartProps", "CustomProps", "Inertia", "TableResult", "Driver", "FaceFilter", "Measured",
   "SketchEntity", "SketchRelation", "SketchDimension", "SketchStatus", "TextOptions",
   "HoleOptions", "LinearPatternOptions", "CircularPatternOptions", "HelixOptions", "SweepOptions", "LoftOptions", "ThreadOptions",
-  "ExportOptions", "Exported", "TextFile", "ValueOptions", "PickOptions", "MacroEvent"];
+  "ExportOptions", "Exported", "TextFile", "ValueOptions", "PickOptions", "MacroEvent",
+  "SheetInfo", "ModelViewOptions", "SectionOptions", "DetailOptions"];
 
 const m = (owner: Owner, name: string, sig: string, doc: string, ex?: string): ApiMember => ({ owner, name, sig, kind: "method", doc, ...(ex ? { ex } : {}) });
 const p = (owner: Owner, name: string, sig: string, doc: string, ex?: string, o: { optional?: boolean; readonly?: boolean } = {}): ApiMember => ({ owner, name, sig, kind: "prop", doc, ...o, ...(ex ? { ex } : {}) });
@@ -94,6 +97,7 @@ export const API: ApiMember[] = [
   m("Mc", "selection", "(): Selection", "What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`.", `const sel = mc.selection();\nlog(sel.faces.length, "faces,", sel.edges.length, "edges");`),
   p("Mc", "ask", "Ask", "Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file.", `const w = await mc.ask.value("Plate width?", 100);\nlog(w);`, ro),
   m("Mc", "drawing", "(options?: DrawingOptions): Drawing", "Asks for a drawing of the part (or assembly) as it is when the macro ends: standard views on one sheet, title block filled. One per run.", `mc.drawing({ size: "A4", title: "Plate", number: "PL-1" });`),
+  p("Mc", "activeDrawing", "Drawing | null", "The drawing open on screen, to change it: the same steps as a new drawing. Null when no drawing is open. While a drawing is open, macros cannot reach parts or assemblies.", `log(mc.activeDrawing === null);`, ro),
 
   // ---------- mc.ask ----------
   m("Ask", "value", "(prompt: string, def?: number, options?: ValueOptions): Promise<number>", "Asks for a number. The person may type a unit (\"2 in\", \"30 deg\"); the answer comes in mm, degrees, or as typed with unit \"none\".", `const t = await mc.ask.value("Plate thickness?", 20, { min: 1, max: 100 });\np.edit(plate, { depth: t });`),
@@ -234,6 +238,38 @@ log(m.distance, m.angle);`),
   m("Drawing", "exportPdf", "(name?: string): Drawing", "Saves the drawing as PDF once its views are made (every sheet).", `mc.drawing().exportPdf("plate");`),
   m("Drawing", "exportDxf", "(name?: string): Drawing", "Saves the sheet as DXF (AutoCAD 2000) once its views are made.", `mc.drawing().exportDxf("plate");`),
   m("Drawing", "json", "(): Record<string, any>", "What will be made, as data.", `log(mc.drawing({ size: "A2" }).json().size);`),
+  p("Drawing", "name", "string | null", "The drawing's name (null when not given).", `log(mc.drawing({ name: "Plate drawing" }).name);`, ro),
+  p("Drawing", "projection", "\"first\" | \"third\"", "Projection of the sheets.", `log(mc.drawing().projection);`, ro),
+  p("Drawing", "sheets", "SheetInfo[]", "The sheets: name, size and the names of the views on each.", `log(mc.drawing().sheets[0].views);`, ro),
+  p("Drawing", "sheet", "string", "The sheet new views go on.", `log(mc.drawing().sheet);`, ro),
+  m("Drawing", "view", "(name: string): DrawingView | null", "A view by name, on any sheet; null when there is none.", `const d = mc.drawing();\nlog(d.view("Drawing View1")?.kind);`),
+  m("Drawing", "views", "(): DrawingView[]", "Every view on the current sheet.", `for (const v of mc.drawing().views()) log(v.name, v.kind);`),
+  m("Drawing", "addSheet", "(options?: { size?: string }): Drawing", "Adds a sheet (same size unless given) and makes it current.", `mc.drawing().addSheet({ size: "A4" });`),
+  m("Drawing", "useSheet", "(sheet: string | number): Drawing", "Makes a sheet current, by name or number (1 = the first).", `const d = mc.drawing();\nd.addSheet();\nd.useSheet(1);`),
+  m("Drawing", "standard", "(): [DrawingView, DrawingView, DrawingView]", "Front, top and side lined up at a scale that fits; the sheet must be empty.", `const [front, top, side] = mc.drawing({ views: "none" }).standard();\nlog(top.name);`),
+  m("Drawing", "modelView", "(orient: \"front\" | \"back\" | \"left\" | \"right\" | \"top\" | \"bottom\" | \"iso\", options?: ModelViewOptions): DrawingView", "A view of the model from one side. Without `at` it goes to free room on the sheet.", `mc.drawing({ views: "none" }).modelView("iso", { at: [300, 200], scale: "1:2", style: "shaded" });`),
+  m("Drawing", "projected", "(of: DrawingView | string, side: \"right\" | \"left\" | \"above\" | \"below\", options?: { at?: V2; name?: string }): DrawingView", "A view projected from another, lined up with it on that side (by the sheet's projection).", `const d = mc.drawing({ views: "none" });\nconst f = d.modelView("front");\nd.projected(f, "right");`),
+  m("Drawing", "section", "(of: DrawingView | string, options: SectionOptions): DrawingView", "A section view: a cutting line through a model point, across the view (\"h\") or up it (\"v\"). Takes the next free letter.", `const d = mc.drawing();\nconst cut = d.section("Drawing View1", { through: [50, 30, 10], dir: "v" });\nlog(cut.letter);`),
+  m("Drawing", "detail", "(of: DrawingView | string, options: DetailOptions): DrawingView", "A detail view: a circle about a model point, drawn larger (twice the view's scale by default).", `const d = mc.drawing();\nd.detail("Drawing View1", { center: [100, 60, 20], radius: 10, scale: "2:1" });`),
+  m("Drawing", "move", "(view: DrawingView | string, at: V2): Drawing", "Moves a view's centre to a sheet point; views projected from it come along.", `mc.drawing().move("Drawing View1", [120, 180]);`),
+  m("Drawing", "setScale", "(view: DrawingView | string, scale: string | number | null): Drawing", "A model or detail view's own scale (\"1:2\", 2 = 2:1), or null for the sheet's.", `mc.drawing().setScale("Drawing View1", "1:5");`),
+  m("Drawing", "remove", "(view: DrawingView | string): void", "Removes a view and the views made from it.", `mc.drawing().remove("Drawing View3");`),
+  m("Drawing", "dimensions", "(view?: DrawingView | string): Drawing", "The model's dimensions, each once where it reads best; with a view, only those on it.", `mc.drawing().dimensions();`),
+  m("Drawing", "note", "(text: string, at: V2): Drawing", "A note at a sheet point.", `mc.drawing().note("Break sharp edges", [30, 40]);`),
+  m("Drawing", "balloons", "(view: DrawingView | string): Drawing", "Balloons on a view: one per item it shows (BOM items of an assembly).", `mc.drawing().balloons("Drawing View1");`),
+  m("Drawing", "bom", "(options?: { mode?: \"top\" | \"parts\" }): Drawing", "A bill of materials at the title block: top-level components or every part. Drawings of assemblies only.", `const d = mc.drawing();\nif (d.of === "asm") d.bom({ mode: "parts" });`),
+  m("Drawing", "setProps", "(props: { title?: string; number?: string; revision?: string; material?: string; author?: string; checked?: string; approved?: string; company?: string }): Drawing", "Title block fields.", `mc.drawing().setProps({ revision: "B", checked: "AD" });`),
+
+  // ---------- drawing view ----------
+  p("DrawingView", "name", "string", "Its name, as the drawing's tree shows it.", `log(mc.drawing().views()[0].name);`, ro),
+  p("DrawingView", "kind", "\"model\" | \"projected\" | \"section\" | \"detail\" | \"aux\"", "What kind of view it is.", `log(mc.drawing().views()[1].kind);`, ro),
+  p("DrawingView", "letter", "string | null", "A section's or detail's letter.", `log(mc.drawing().detail("Drawing View1", { center: [0, 0, 0], radius: 5 }).letter);`, ro),
+  p("DrawingView", "sheet", "string | null", "The sheet it is on.", `log(mc.drawing().views()[0].sheet);`, ro),
+  m("DrawingView", "move", "(at: V2): Drawing", "Moves its centre to a sheet point.", `mc.drawing().views()[0].move([100, 150]);`),
+  m("DrawingView", "setScale", "(scale: string | number | null): Drawing", "Its own scale, or null for the sheet's.", `mc.drawing().views()[0].setScale(0.5);`),
+  m("DrawingView", "remove", "(): void", "Removes it and the views made from it.", `mc.drawing().views()[2].remove();`),
+  m("DrawingView", "dimensions", "(): Drawing", "The model's dimensions that fit on it.", `mc.drawing().views()[0].dimensions();`),
+  m("DrawingView", "balloons", "(): Drawing", "Balloons on it.", `mc.drawing().views()[0].balloons();`),
 
   // ---------- values ----------
   p("BuildInfo", "ok", "boolean", "True when every feature built.", undefined, ro),
@@ -419,6 +455,23 @@ log(m.distance, m.angle);`),
   p("DrawingOptions", "number", "string", "Title block: drawing number.", undefined, opt),
   p("DrawingOptions", "material", "string", "Title block: material.", undefined, opt),
   p("DrawingOptions", "author", "string", "Title block: drawn by.", undefined, opt),
+  p("SheetInfo", "name", "string", "Sheet name (\"Sheet1\").", undefined, ro),
+  p("SheetInfo", "size", "string", "Sheet size.", undefined, ro),
+  p("SheetInfo", "views", "string[]", "Names of the views on it.", undefined, ro),
+  p("ModelViewOptions", "at", "V2", "Centre on the sheet, mm (free room when left out).", undefined, opt),
+  p("ModelViewOptions", "scale", "string | number", "Own scale: \"1:2\", or 2 = 2:1.", undefined, opt),
+  p("ModelViewOptions", "style", "\"hlv\" | \"hlr\" | \"wire\" | \"shaded\" | \"shadedEdges\"", "Hidden lines visible, removed, wireframe, shaded.", undefined, opt),
+  p("ModelViewOptions", "name", "string", "View name (the app's next one when left out).", undefined, opt),
+  p("SectionOptions", "through", "V3", "Model point the cutting line goes through, mm.", undefined),
+  p("SectionOptions", "dir", "\"h\" | \"v\"", "Cutting line across the view (h, default) or up it (v).", undefined, opt),
+  p("SectionOptions", "side", "\"right\" | \"left\" | \"above\" | \"below\"", "Where the section goes (below for h, right for v).", undefined, opt),
+  p("SectionOptions", "at", "V2", "Centre on the sheet, mm.", undefined, opt),
+  p("SectionOptions", "name", "string", "View name.", undefined, opt),
+  p("DetailOptions", "center", "V3", "Model point at the circle's centre, mm.", undefined),
+  p("DetailOptions", "radius", "number", "Circle radius, model mm.", undefined),
+  p("DetailOptions", "scale", "string | number", "Scale (twice the view's by default).", undefined, opt),
+  p("DetailOptions", "at", "V2", "Centre on the sheet, mm (free room when left out).", undefined, opt),
+  p("DetailOptions", "name", "string", "View name.", undefined, opt),
   p("InsertOptions", "at", "V3", "Place, mm.", undefined, opt),
   p("InsertOptions", "rotate", "V3", "Turn about X, Y, Z, degrees.", undefined, opt),
   p("InsertOptions", "fixed", "boolean", "Fixed (the first component is).", undefined, opt),
@@ -463,6 +516,8 @@ log(m.distance, m.angle);`),
 export const ALIASES = `/** A length (mm) or angle (degrees) as a number, or text with a unit or variables: "2 in", "W / 2". */
 type Num = number | string;
 type V3 = [number, number, number];
+/** A point on a drawing sheet, mm from its bottom-left corner. */
+type V2 = [number, number];
 /** A face by name: \`feature.face("top")\`. */
 interface FaceRef { face: string }
 /** An edge by the two faces that meet there: \`feature.edges()\`, \`part.edge(a, b)\`. */
