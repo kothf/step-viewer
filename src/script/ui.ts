@@ -8,7 +8,7 @@ import type { AsmDoc } from "../asm/types";
 import type { PartDoc } from "../model/types";
 import type { ModelKernel } from "../model/kernelClient";
 import { EXAMPLES, freeName, lastMacro, loadMacros, macroFileName, macroId, nameOfFile, recordingName, rememberMacro, saveMacros, type Macro } from "./macros";
-import { recordChange } from "./record";
+import { recordAsmChange, recordChange } from "./record";
 import { macroPlugin, pluginFileName } from "./plugins";
 import type { DrawingRequest, Selection } from "./api";
 import type { DrawingInfo } from "./drawingApi";
@@ -84,7 +84,7 @@ export const macroEvents = { runs: 0, last: null as null | { kind: MacroEvent; n
 export const macroState = { events: macroEvents, asks: askState, saved: [] as string[], completion: () => completion?.state() ?? null, batches: 0, lastBatch: null as import("./batch").BatchSummary | null, runs: 0, lastResult: null as (RunResult & { stopped?: string }) | null, running: false, recording: false, recorded: 0, lastRecording: "" };
 
 /** A recording in progress (FR-SC-060): the part as it was when Record was pressed. */
-let recording: { start: PartDoc; host: MacroHost } | null = null;
+let recording: { start: PartDoc; asm?: undefined; host: MacroHost } | { start?: undefined; asm: AsmDoc; host: MacroHost } | null = null;
 
 type Kind = "log" | "warn" | "error" | "done" | "info";
 /**
@@ -227,16 +227,16 @@ export async function runEvent(host: MacroHost, info: EventInfo): Promise<void> 
 /** True while a macro or plugin command runs. */
 export const macroRunning = () => !!running;
 
-/** Starts recording the open part (FR-SC-060): the status bar says so and holds Stop. */
+/** Starts recording the open part or assembly (FR-SC-060, FR-SC-175): the status bar says so and holds Stop. */
 export function startRecording(host: MacroHost) {
-  const doc = host.doc();
-  if (!doc || recording) return false;
-  recording = { start: JSON.parse(JSON.stringify(doc)) as PartDoc, host };
+  const doc = host.doc(), a = host.asmDoc?.() ?? null;
+  if ((!doc && !a) || recording) return false;
+  recording = doc ? { start: JSON.parse(JSON.stringify(doc)) as PartDoc, host } : { asm: JSON.parse(JSON.stringify(a)) as AsmDoc, host };
   macroState.recording = true;
   const el = document.getElementById("st-macro");
   if (el) {
     el.innerHTML = `<span class="st-rec" aria-hidden="true"></span><span>${esc(t("Recording macro"))}</span> <button type="button" class="st-link" data-a="recstop">${esc(t("Stop recording"))}</button>`;
-    el.title = t("Everything you change in the part is written as a macro until you stop.");
+    el.title = recording.asm ? t("Everything you change in the assembly is written as a macro until you stop.") : t("Everything you change in the part is written as a macro until you stop.");
     el.hidden = false;
     if (!el.dataset.bound) {
       el.dataset.bound = "1";
@@ -253,9 +253,11 @@ export function startRecording(host: MacroHost) {
 /** Stops recording (FR-SC-062): saves the change as "Recording n" and opens it, or says nothing changed. */
 export function stopRecording() {
   if (!recording) return;
-  const { start, host } = recording;
+  const { start, asm: startAsm, host } = recording;
   const block = host.blocked();
-  if (block && host.doc()?.id === start.id) { toast(t("Finish the open command or sketch first, then stop recording"), "warn"); return; }
+  const live = startAsm ? host.asmDoc?.() ?? null : host.doc();
+  if (block && live?.id === (start ?? startAsm)!.id) { toast(t("Finish the open command or sketch first, then stop recording"), "warn"); return; }
+  if (startAsm && !live && host.doc()) { toast(t("Go back to the assembly first, then stop recording"), "warn"); return; }
   recording = null;
   macroState.recording = false;
   const el = document.getElementById("st-macro");
@@ -265,10 +267,9 @@ export function stopRecording() {
     el.title = "";
     el.hidden = false;
   };
-  const now = host.doc();
-  if (!now || now.id !== start.id) { say(t("Recording stopped: the part was closed. Nothing was saved.")); return; }
-  const rec = recordChange(start, now);
-  if (!rec.code) { say(t("Recording stopped: the part did not change. Nothing was saved.")); macroState.lastRecording = ""; return; }
+  if (!live || live.id !== (start ?? startAsm)!.id) { say(startAsm ? t("Recording stopped: the assembly was closed. Nothing was saved.") : t("Recording stopped: the part was closed. Nothing was saved.")); return; }
+  const rec = startAsm ? recordAsmChange(startAsm, live as AsmDoc) : recordChange(start!, live as PartDoc);
+  if (!rec.code) { say(startAsm ? t("Recording stopped: the assembly did not change. Nothing was saved.") : t("Recording stopped: the part did not change. Nothing was saved.")); macroState.lastRecording = ""; return; }
   const list = loadMacros();
   const m: Macro = { id: macroId(), name: recordingName(list, t("Recording")), code: rec.code, at: Date.now() };
   list.push(m);
@@ -277,7 +278,9 @@ export function stopRecording() {
   macroState.recorded++; macroState.lastRecording = m.code;
   if (el) { el.hidden = true; el.innerHTML = ""; }
   openMacros(host, [
-    t("Recorded {n} step as {name}. Run it on another part, or change it here.|Recorded {n} steps as {name}. Run it on another part, or change it here.", { n: rec.steps, name: m.name }),
+    startAsm
+      ? t("Recorded {n} step as {name}. Run it on another assembly, or change it here.|Recorded {n} steps as {name}. Run it on another assembly, or change it here.", { n: rec.steps, name: m.name })
+      : t("Recorded {n} step as {name}. Run it on another part, or change it here.|Recorded {n} steps as {name}. Run it on another part, or change it here.", { n: rec.steps, name: m.name }),
     ...(rec.skipped.length ? [t("Not recorded, a macro cannot set them yet: {list}", { list: rec.skipped.join(", ") })] : []),
   ]);
 }
@@ -367,7 +370,7 @@ export function openMacros(host: MacroHost, notes: string[] = []) {
     const bWhy = busy ? t("Wait for the macro to end") : !sel ? t("Make or pick a macro first") : !sel.code.trim() ? t("The macro is empty") : "";
     for (const b of [batchBtn, folderBtn]) if (b) { b.disabled = !!bWhy; b.setAttribute("aria-description", bWhy); }
     nameIn.disabled = code.disabled = !sel || busy;
-    const recWhy = busy ? t("Wait for the macro to end") : recording ? t("A recording is running already") : !host.doc() ? t("Open a part first") : host.blocked() ? t(host.blocked()!) : "";
+    const recWhy = busy ? t("Wait for the macro to end") : recording ? t("A recording is running already") : !host.doc() && !host.asmDoc?.() ? t("Open a part or an assembly first") : host.blocked() ? t(host.blocked()!) : "";
     recBtn.disabled = !!recWhy;
     recBtn.setAttribute("aria-description", recWhy);
     if (recWhy) recBtn.dataset.why = recWhy; else delete recBtn.dataset.why;

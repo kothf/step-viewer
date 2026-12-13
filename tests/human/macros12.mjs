@@ -57,4 +57,4 @@ const shown = await pg.evaluate(() => window.__sv.viewer.parts.length);
 const img52 = await snap(pg, "subs");
 check("MA-52", shown >= 6, "Two copies of a macro-made sub-assembly show in the view", { o52, shown }, img52);
 
-await finish(browser);
+await finish(browser, pg);
