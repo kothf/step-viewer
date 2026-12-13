@@ -3,7 +3,7 @@
 //! of amg.ts (`Multigrid.smoother = "cheb"`), the coarsest level by its dense inverse. `run_f64` runs the same list
 //! on the processor in f64: the reference the card's f32 answer is checked against.
 
-use crate::amg::{Multigrid, OVER_CORRECT};
+use crate::amg::{DenseView, Multigrid, OVER_CORRECT};
 
 /// Scalar slots (gpu.wgsl `S`).
 pub const S_BN: usize = 0;
@@ -72,6 +72,30 @@ pub struct Plan {
     /// Partial sums: the most parts one kernel writes.
     pub parts: usize,
     pub launches_per_it: usize,
+    /// Where each level's values and diagonal sit (for `refill`), the dense inverse, the stop test's record.
+    pub vals: Vec<(usize, usize)>, pub inv: Option<(usize, usize)>, pub tol_rec: usize, pub tol: f64,
+}
+
+/// The inverse of the coarsest level from its dense factor, times `sa`.
+fn dense_inv(dv: &DenseView, sa: f64) -> Vec<f64> {
+    let m = dv.act.len();
+    let l = dv.l;
+    let mut inv = vec![0.0f64; m * m];
+    let mut y = vec![0.0f64; m];
+    for c in 0..m {
+        for i in 0..m {
+            let mut v = if i == c { 1.0 } else { 0.0 };
+            for k in 0..i { v -= l[i * m + k] * y[k]; }
+            y[i] = v / l[i * m + i];
+        }
+        for i in (0..m).rev() {
+            let mut v = y[i];
+            for k in i + 1..m { v -= l[k * m + i] * y[k]; }
+            y[i] = v / l[i * m + i];
+        }
+        for i in 0..m { inv[i * m + c] = y[i] * sa; }
+    }
+    inv
 }
 
 fn gi(n: usize) -> u32 { (n.div_ceil(256) as u32).clamp(1, MAX_GROUPS) }
@@ -136,26 +160,9 @@ impl Plan {
             lv.push(Lv { m, x, x2, b: bb, r: rr, d: dd, agg, kp, kids });
         }
         // the coarsest level's inverse, f64 on the processor, times sa (the matrix was divided by it)
-        let dn = dense.map(|dv| {
-            let m = dv.act.len();
-            let l = dv.l;
-            let mut inv = vec![0.0f64; m * m];
-            let mut y = vec![0.0f64; m];
-            for c in 0..m {
-                for i in 0..m {
-                    let mut v = if i == c { 1.0 } else { 0.0 };
-                    for k in 0..i { v -= l[i * m + k] * y[k]; }
-                    y[i] = v / l[i * m + i];
-                }
-                for i in (0..m).rev() {
-                    let mut v = y[i];
-                    for k in i + 1..m { v -= l[k * m + i] * y[k]; }
-                    y[i] = v / l[i * m + i];
-                }
-                for i in 0..m { inv[i * m + c] = y[i] * sa; }
-            }
+        let dn = dense.as_ref().map(|dv| {
             let act: Vec<i32> = dv.act.iter().map(|&a| a as i32).collect();
-            (m, b.il(&act), b.fl(&inv))
+            (dv.act.len(), b.il(&act), b.fl(&dense_inv(dv, sa)))
         });
         let active = a0.diag.iter().filter(|&&d| d != 0.0).count();
         let cnt = 1.0 / active.max(1) as f64;
@@ -218,6 +225,7 @@ impl Plan {
         b.cmd(&mut body, K::Mul, n, &[m0.ptr, m0.col, m0.val, m0.diag, d, q, sl(S_DQ)], 0.0, 0.0, 0.0);
         b.cmd(&mut body, K::Scal, 1, &[1], 0.0, 0.0, 0.0);
         b.cmd(&mut body, K::CgStep, n, &[xo, d, r, q, sl(S_RN)], 0.0, 0.0, 0.0);
+        let tol_rec = b.rec.len();
         b.cmd(&mut body, K::Scal, 1, &[2], tol * tol, 0.0, 0.0);
         apply(&mut b, &mut body);
         b.cmd(&mut body, K::Dotp, n, &[r, z, sl(S_RZ2)], 0.0, 0.0, 0.0);
@@ -228,7 +236,36 @@ impl Plan {
             b.cmd(&mut epi, K::Demean, n, &[xo, dia0], 0.0, cnt, 0.0);
         }
         let launches_per_it = body.len();
-        Plan { f: b.f, i: b.i, rec: b.rec, pro, body, epi, n, b_off: bo as usize, x_off: xo as usize, sa, singular, active, diag_off: dia0 as usize, parts: b.parts, launches_per_it }
+        Plan { f: b.f, i: b.i, rec: b.rec, pro, body, epi, n, b_off: bo as usize, x_off: xo as usize, sa, singular, active, diag_off: dia0 as usize, parts: b.parts, launches_per_it,
+            vals: lv.iter().map(|v| (v.m.val as usize, v.m.diag as usize)).collect(),
+            inv: dn.map(|(m, _, o)| (o as usize, m)), tol_rec, tol }
+    }
+
+    /// New values of the same multigrid (after `Multigrid::refresh`) and tolerance: false when the structure
+    /// changed (levels, the dense coarse solve), then make a new plan.
+    pub fn refill(&mut self, mg: &Multigrid, tol: f64) -> bool {
+        let view = mg.view();
+        let dense = mg.dense_view();
+        if view.len() != self.vals.len() || dense.as_ref().map(|d| d.act.len()) != self.inv.map(|i| i.1) { return false; }
+        if view[0].a.diag.iter().filter(|&&d| d != 0.0).count() != self.active { return false; }
+        let sa = view[0].a.diag.iter().fold(0.0f64, |m, &d| m.max(d.abs())).max(f64::MIN_POSITIVE);
+        for (v, &(vo, dof)) in view.iter().zip(&self.vals) {
+            for (k, x) in v.a.val.iter().enumerate() { self.f[vo + k] = x / sa; }
+            for (k, x) in v.a.diag.iter().enumerate() { self.f[dof + k] = x / sa; }
+        }
+        if let (Some(dv), Some((o, m))) = (dense.as_ref(), self.inv) { self.f[o..o + m * m].copy_from_slice(&dense_inv(dv, sa)); }
+        self.sa = sa;
+        self.tol = tol;
+        self.rec[self.tol_rec].a = tol * tol;
+        true
+    }
+
+    /// The pieces of F that `refill` writes: (offset, length).
+    pub fn value_ranges(&self, mg: &Multigrid) -> Vec<(usize, usize)> {
+        let view = mg.view();
+        let mut r: Vec<(usize, usize)> = view.iter().zip(&self.vals).flat_map(|(v, &(vo, d))| [(vo, v.a.val.len()), (d, v.a.n)]).collect();
+        if let Some((o, m)) = self.inv { r.push((o, m * m)); }
+        r
     }
 
     /// The right-hand side as the card wants it (singular: mean taken out; divided by its norm): returns the norm.

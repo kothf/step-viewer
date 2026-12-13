@@ -25,7 +25,8 @@ pub struct Gpu {
 pub struct Loaded {
     f: wgpu::Buffer, s: wgpu::Buffer, group: wgpu::BindGroup,
     s_read: wgpu::Buffer, x_read: wgpu::Buffer,
-    _keep: [wgpu::Buffer; 3],
+    u: wgpu::Buffer,
+    _keep: [wgpu::Buffer; 2],
 }
 
 fn entry(binding: u32, ty: wgpu::BufferBindingType, dynamic: bool, min: u64) -> wgpu::BindGroupLayoutEntry {
@@ -82,7 +83,7 @@ impl Gpu {
         let s = self.dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("S"), contents: bytemuck::cast_slice(&[0f32; S_LEN]), usage: use_ });
         let p = self.dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("P"), contents: bytemuck::cast_slice(&vec![0f32; plan.parts.max(1)]), usage: use_ });
         let words: Vec<u32> = plan.rec.iter().flat_map(|r| r.words()).collect();
-        let u = self.dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("Prm"), contents: bytemuck::cast_slice(&words), usage: wgpu::BufferUsages::UNIFORM });
+        let u = self.dev.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("Prm"), contents: bytemuck::cast_slice(&words), usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST });
         let group = self.dev.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("pools"), layout: &self.layout,
             entries: &[
@@ -96,7 +97,17 @@ impl Gpu {
         let rd = wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST;
         let s_read = self.dev.create_buffer(&wgpu::BufferDescriptor { label: Some("S read"), size: 4 * S_LEN as u64, usage: rd, mapped_at_creation: false });
         let x_read = self.dev.create_buffer(&wgpu::BufferDescriptor { label: Some("x read"), size: 4 * plan.n.max(1) as u64, usage: rd, mapped_at_creation: false });
-        Loaded { f, s, group, s_read, x_read, _keep: [i, p, u] }
+        Loaded { f, s, group, s_read, x_read, u, _keep: [i, p] }
+    }
+
+    /// After `Plan::refill`: the changed pieces of F and the stop test's record.
+    pub fn reload(&self, plan: &Plan, l: &Loaded, ranges: &[(usize, usize)]) {
+        for &(o, n) in ranges {
+            let v: Vec<f32> = plan.f[o..o + n].iter().map(|&x| x as f32).collect();
+            if !v.is_empty() { self.queue.write_buffer(&l.f, 4 * o as u64, bytemuck::cast_slice(&v)); }
+        }
+        let w = plan.rec[plan.tol_rec].words();
+        self.queue.write_buffer(&l.u, REC * plan.tol_rec as u64, bytemuck::cast_slice(&w));
     }
 
     fn encode(&self, enc: &mut wgpu::CommandEncoder, l: &Loaded, list: &[Cmd], times: usize) {

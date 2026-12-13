@@ -296,17 +296,52 @@ struct S<'a> {
     Un: [Vec<f64>; 3], Um: [Vec<f64>; 3], Fn: Vec<f64>, Fm: Vec<f64>, tr: Option<(f64, bool)>,
     it: usize, refMom: f64, refMass: f64, jumpStep: f64,
     sst: Option<Sst>, energy: Option<Energy>,
+    prof: Option<(std::time::Instant, Vec<(&'static str, f64)>)>, cur: &'static str, cgSteps: Vec<usize>,
+    #[cfg(feature = "gpu")] card: Option<Card>,
+}
+
+/// MC_FLOW_GPU: the pressure solve on a graphics card (f32); the plan is made once and refilled each iteration.
+#[cfg(feature = "gpu")]
+struct Card { gpu: crate::gpu::Gpu, plan: Option<(crate::gpuplan::Plan, crate::gpu::Loaded)>, batch: usize }
+
+#[cfg(feature = "gpu")]
+fn card() -> Option<Card> {
+    std::env::var_os("MC_FLOW_GPU")?;
+    match crate::gpu::Gpu::new(std::env::var_os("MC_ALLOW_CPU").is_some()) {
+        Ok(gpu) => {
+            eprintln!("pressure on {} (cpu adapter {})", gpu.name, gpu.cpu);
+            let batch = std::env::var("MC_FLOW_GPU_BATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+            Some(Card { gpu, plan: None, batch })
+        }
+        Err(e) => { eprintln!("no card: {e}"); None }
+    }
 }
 
 impl<'a> S<'a> {
+    /// MC_FLOW_PROF: the time since the last mark goes to `name`.
+    fn st(&mut self, next: &'static str) {
+        let name = std::mem::replace(&mut self.cur, next);
+        if let Some((t, v)) = self.prof.as_mut() {
+            let e = t.elapsed().as_secs_f64();
+            *t = std::time::Instant::now();
+            match v.iter_mut().find(|x| x.0 == name) { Some(x) => x.1 += e, None => v.push((name, e)) }
+        }
+    }
     /// The team's `gradient`: the faces' part and the division on the threads, the edges and size steps serial.
     fn grad(&mut self, phi: Ip, phis: &[f64], fixed: Option<&[f64]>, wall: Option<f64>, out: &mut [f64], wts: Ip) {
         let m = self.m;
         let nc = m.nc;
+        let back = self.cur;
+        self.st("grad ops");
         self.team.run(fgradcell, nc, &[a(&self.cfp), a(&self.cff), a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), wts, phi, a(&m.vol), w(&mut self.den), w(&mut self.acc)], &[], &[]);
+        self.st("grad serial");
         gradient_edges(m, phis, fixed, wall, &mut self.den, &mut self.acc);
+        self.st("grad ops");
         self.team.run(fgradset, nc, &[a(&self.den), a(&self.acc), a(&m.vol), w(out)], &[], &[]);
+        self.st("grad ops");
+        self.st("grad serial");
         gradient_skew(m, &self.den, &mut self.acc, out);
+        self.st(back);
     }
 
     fn solve_p(&mut self, singular: bool, tol: f64, max_it: usize) -> usize {
@@ -315,6 +350,34 @@ impl<'a> S<'a> {
         else {
             let A = SparseSym { n: m.nc, ptr: m.ptr.clone(), col: m.adj.clone(), val: self.paVal.clone(), diag: self.pD.clone() };
             self.mg = Some(Multigrid::new(&A, if self.blocks { Some((&m.agg[..], m.nagg)) } else { None }));
+        }
+        #[cfg(feature = "gpu")]
+        if let Some(mut c) = self.card.take() {
+            use crate::gpuplan::{Plan, Smooth};
+            let back = self.cur;
+            let it = {
+                let mg = self.mg.as_ref().unwrap();
+                let keep = match c.plan.as_mut() {
+                    Some((p, l)) if p.singular == singular => {
+                        if p.refill(mg, tol) { let r = p.value_ranges(mg); c.gpu.reload(p, l, &r); true } else { false }
+                    }
+                    _ => false,
+                };
+                if !keep {
+                    let p = Plan::new(mg, singular, tol, Smooth::default());
+                    let l = c.gpu.load(&p);
+                    c.plan = Some((p, l));
+                }
+                let (p, l) = c.plan.as_ref().unwrap();
+                let (sb, bn) = p.scale_b(&self.pB, &self.pD);
+                let (it, mut x) = c.gpu.solve(p, l, &sb, max_it, c.batch);
+                p.unscale_x(&mut x, bn);
+                self.pc.copy_from_slice(&x);
+                it
+            };
+            self.card = Some(c);
+            if self.prof.is_some() { self.st("p card"); self.cur = back; }
+            return it;
         }
         self.mg.as_mut().unwrap().mgcg(&mut self.team, &mut self.pB, &mut self.pc, singular, tol, max_it)
     }
@@ -412,6 +475,7 @@ impl<'a> S<'a> {
     }
 
     fn iterate(&mut self) -> Residuals {
+        self.st("jumps/vel grads");
         let m = self.m;
         let pb = self.pb;
         let set = self.set;
@@ -498,6 +562,7 @@ impl<'a> S<'a> {
             }
         }
         self.relative();
+        self.st("mom assemble ops");
         let cf = self.cflux_at();
         {
             let U = &mut self.U;
@@ -510,6 +575,7 @@ impl<'a> S<'a> {
             let (b0, b1, b2) = { let [x, y, z] = &mut self.b; (w(x), w(y), w(z)) };
             self.team.run(fmomcell, nc, &[a(&self.cfp), a(&self.cff), a(&m.fso), a(&m.fsn), a(&self.aN), e0, e1, e2, w(&mut self.aP), b0, b1, b2], &[], &[]);
         }
+        self.st("mom serial (bnd, walls)");
         if let Some(corr) = self.corr.as_ref() { for c in 0..nc { self.aP[c] += corr[c]; } }
         if let Some((cell, list)) = pb.frames.as_ref() {
             for &c in &self.zone {
@@ -598,6 +664,7 @@ impl<'a> S<'a> {
             }
         }
         if let Some(e) = self.energy.as_ref() { e.buoyancy(m, &mut self.b); }
+        self.st("mom solve (GS)");
         let mut rm = [0.0f64; 3];
         for q in 0..3 {
             let uq = w(&mut self.U[q]);
@@ -610,6 +677,7 @@ impl<'a> S<'a> {
                 for c in (0..ncl).rev() { self.team.run(fmomgs, self.cp[c + 1] - self.cp[c], &gsa, &[self.cp[c] as isize], &[alphaU]); }
             }
         }
+        self.st("rhie-chow + dp");
         self.team.run(fdp, nc, &[a(&m.ptr), a(&self.aN), a(&self.aP), a(&m.vol), w(&mut self.Dp)], &[], &[alphaU]);
         if self.porous.is_some() {
             for f in 0..nf {
@@ -627,6 +695,7 @@ impl<'a> S<'a> {
             if porousRc { arr.push(a(&self.pFace)); self.team.run(native::frcfacepor, nf, &arr, &[], &[rho]); }
             else { self.team.run(frcface, nf, &arr, &[], &[rho]); }
         }
+        self.st("bflux serial");
         if let Some((dt, first)) = self.tr {
             self.team.run(native::ftimeflux, nf, &[a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), a(&m.fw), a(&self.Dp), w(&mut self.flux), a(&self.Fn), a(&self.Fm), a(&self.Un[0]), a(&self.Un[1]), a(&self.Un[2]), a(&self.Um[0]), a(&self.Um[1]), a(&self.Um[2])], &[if first { 1 } else { 0 }], &[rho, rho / (dt * alphaU)]);
         }
@@ -636,6 +705,7 @@ impl<'a> S<'a> {
             let (n0, n1, n2) = (m.bn[3 * i], m.bn[3 * i + 1], m.bn[3 * i + 2]);
             self.bflux[i] = rho * m.bA[i] * (n0 * self.U[0][c] + n1 * self.U[1][c] + n2 * self.U[2][c] - self.Dp[c] * ((self.pFix[i] - self.p[c]) / m.bd[i] - (n0 * self.gp[3 * c] + n1 * self.gp[3 * c + 1] + n2 * self.gp[3 * c + 2])));
         }
+        self.st("p assemble");
         self.team.run(fpcell, nc, &[a(&self.cfp), a(&self.cff), a(&self.pK), a(&self.flux), w(&mut self.pD), w(&mut self.pB)], &[], &[]);
         for i in 0..nb {
             let c = m.bcell[i] as usize;
@@ -644,7 +714,10 @@ impl<'a> S<'a> {
         }
         if let Some(ffw) = self.ffw.as_ref() { for c in 0..nc { self.pB[c] -= ffw[c]; } }
         let mass = self.team.run(fabssum, nc, &[a(&self.pB)], &[], &[]);
-        self.solve_p(!self.open, set.pTol, 200);
+        self.st("p solve");
+        let ns = self.solve_p(!self.open, set.pTol, 200);
+        if self.prof.is_some() { self.cgSteps.push(ns); }
+        self.st("correct");
         self.team.run(ffluxfix, nf, &[a(&m.fo), a(&m.fnb), a(&self.pK), a(&self.pc), w(&mut self.flux)], &[], &[]);
         for i in 0..nb { if self.kind[i] == 3 { let c = m.bcell[i] as usize; self.bflux[i] += rho * m.bA[i] * self.Dp[c] / m.bd[i] * self.pc[c]; } }
         {
@@ -659,6 +732,7 @@ impl<'a> S<'a> {
             let (u0, u1, u2) = { let [x, y, z] = &mut self.U; (w(x), w(y), w(z)) };
             self.team.run(fcorrect, nc, &[w(&mut self.p), a(&self.pc), a(&self.Dp), a(&self.gp), u0, u1, u2], &[], &[]);
         }
+        self.st("sst");
         if self.sst.is_some() {
             self.vel_grads(false);
             self.relative();
@@ -666,6 +740,7 @@ impl<'a> S<'a> {
             if self.freeWalls { self.vel_grads(true); }
         }
         self.relative();
+        self.st("energy");
         let rt = if let Some(mut e) = self.energy.take() {
             let T = std::mem::take(&mut e.T);
             let fix = std::mem::take(&mut e.fix);
@@ -677,6 +752,7 @@ impl<'a> S<'a> {
             self.energy = Some(e);
             r
         } else { 0.0 };
+        self.st("other");
         if self.it < 5 { self.refMom = jmax(jmax(jmax(self.refMom, rm[0]), rm[1]), rm[2]); self.refMass = jmax(self.refMass, mass); }
         let rmm = if self.refMom != 0.0 && !self.refMom.is_nan() { self.refMom } else { 1.0 };
         let rms = if self.refMass != 0.0 && !self.refMass.is_nan() { self.refMass } else { 1.0 };
@@ -789,7 +865,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
         porous: None, pw: m.fw.clone(), iface: Vec::new(), gpPrev: Vec::new(), gain: Vec::new(), pFace: Vec::new(), gpl: Vec::new(),
         smallCells: Vec::new(), smallT: Vec::new(), fdV: m.fd.clone(), freeWalls,
         Un: [vec![0.0; nc], vec![0.0; nc], vec![0.0; nc]], Um: [vec![0.0; nc], vec![0.0; nc], vec![0.0; nc]], Fn: vec![0.0; nf], Fm: vec![0.0; nf], tr: None,
-        it: 0, refMom: 0.0, refMass: 0.0, jumpStep: 0.0, sst: None, energy: None,
+        it: 0, refMom: 0.0, refMass: 0.0, jumpStep: 0.0, sst: None, energy: None, cur: "setup", cgSteps: Vec::new(), #[cfg(feature = "gpu")] card: card(), prof: if std::env::var_os("MC_FLOW_PROF").is_some() { Some((std::time::Instant::now(), Vec::new())) } else { None },
     };
     if let Some(t) = pb.turbulence.as_ref() {
         let mut sst = Sst::new(pb, t, &s.kind, &s.ub);
@@ -936,6 +1012,12 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
         let mut yp = vec![0.0; nc];
         for e in 0..t.wcell.len() { let c = t.wcell[e] as usize; yp[c] = jmax(yp[c], t.utau[e] * t.wy[e] * rho / mu); }
         k = Some(t.k); omega = Some(t.om); mut_ = Some(t.mut_); yPlus = Some(yp);
+    }
+    if let Some((_, v)) = s.prof.as_ref() {
+        let tot: f64 = v.iter().map(|x| x.1).sum();
+        for (n, t) in v { eprintln!("{:>26} {:8.3} s {:5.1} %", n, t, 100.0 * t / tot); }
+        eprintln!("{:>26} {:8.3} s over {} iterations", "total", tot, s.it);
+        eprintln!("cg steps {:?}", s.cgSteps);
     }
     let S { U, p, flux, bflux, muW, muB, it, .. } = s;
     let [u, v, ww] = U;
