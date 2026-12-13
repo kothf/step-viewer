@@ -22105,6 +22105,46 @@ return JSON.stringify({ out, ev, tm });`);
       `macros SC12c: a macro checks the vault part out, changes W and checks it in as the next version (${JSON.stringify({ ...vres, log: vres.log.slice(-300) })})`);
     await ctx.close();
   }
+  if (inShard(3)) {
+    // macros SC12d: a macro makes a bar of steel, sets up a static study, solves it and returns the stress; the study
+    // stays in the part (AT-SC12d-7).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.click("#mac-dlg [data-a=new]");
+    await mp.fill("#mac-code", `const p = mc.newPart("Bar");
+p.material = "Steel S235JR";
+const s = p.sketch("YZ");
+const r = s.rect(0, 0, 20, 10);
+const bar = p.extrude(s, 200);
+const st = p.newStudy("static", "Bending");
+st.fixed(bar.face("start"));
+st.force(bar.face("end"), [0, -100, 0]);
+const res = await p.solve(st);
+log("stress", res.maxStress.toFixed(1), "sf", res.safetyFactor.toFixed(1), "passes", res.passes);
+return res.maxDisplacement;`);
+    const n0 = await mp.evaluate(async () => (await window.__sv.macros()).finished);
+    await mp.click("#mac-dlg [data-a=run]");
+    { const end = Date.now() + 180000; while (Date.now() < end && (await mp.evaluate(async () => (await window.__sv.macros()).finished)) <= n0) await mp.waitForTimeout(500); }
+    const sres = await mp.evaluate(async () => {
+      const st = await window.__sv.macros();
+      return { ok: st.lastResult?.ok, error: st.lastResult?.error, log: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "",
+        studies: (window.__sv.model?.store?.doc.studies ?? []).map(x => `${x.name}:${x.supports.length}/${x.loads.length}`) };
+    });
+    // Beam theory: bar 20 high along Y, 10 deep; root stress 6FL/(bh²) = 30 MPa, tip FL³/3EI = 0.19 mm.
+    const m = /stress ([\d.]+) sf ([\d.]+)/.exec(sres.log);
+    check(sres.ok && m && +m[1] > 15 && +m[1] < 120 && +m[2] > 1 && sres.studies.join() === "Bending:1/1",
+      `macros SC12d: a macro sets up a static study, solves it and gets the stress; the study stays in the part (${JSON.stringify({ ...sres, log: sres.log.slice(-300) })})`);
+    await ctx.close();
+  }
   if (inShard(2)) {
     // model 1.805: Revolve about a line drawn alone in another sketch; both sketches stay drawn; Extrude takes a sketch clicked in the view.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

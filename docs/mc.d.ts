@@ -175,6 +175,16 @@ interface Part {
   adjacent(ref: FaceRef | string): Promise<FaceRef[]>;
   /** Distance and angle between flat faces, round faces (by their axis), spheres (by their centre) and points [x, y, z]. Distance is null where the two meet (planes at an angle); angle is null with a point. */
   measure(a: FaceRef | string | V3, b: FaceRef | string | V3): Promise<Measured>;
+  /** The part's studies: name, kind and how many supports and loads each has. */
+  studies(): StudyBrief[];
+  /** A study by its name, or null. */
+  study(name: string): Study | null;
+  /** Adds a study (static by default). Flow studies are made on the Simulation tab. */
+  newStudy(kind?: "static" | "modal" | "buckling" | "thermal", name?: string): Study;
+  /** Deletes a study. */
+  removeStudy(study: string | Study): void;
+  /** Runs a study of the part as it is now and gives its main results. The run waits (the clock stops meanwhile); a run on files and the assistant cannot solve. Give the part a material first. */
+  solve(study: string | Study): Promise<StudyResult>;
 }
 
 interface Feature {
@@ -245,6 +255,37 @@ interface Sketch extends Feature {
   dimensions(): SketchDimension[];
   /** Whether the sketch is fully defined, under defined, over defined or in conflict, and what can still move. */
   status(): SketchStatus;
+}
+
+interface Study {
+  /** The study's name. */
+  readonly name: string;
+  /** What it works out. */
+  readonly kind: "static" | "modal" | "buckling" | "thermal" | "flow";
+  /** Holds faces still (static, modal, buckling). */
+  fixed(faces: Face | Face[]): StudyItem;
+  /** Lets faces slide in their plane but not leave it. */
+  sliding(faces: Face | Face[]): StudyItem;
+  /** A force spread over faces: a number or "2 kN" pushes into the faces, [x, y, z] N acts along those axes. */
+  force(faces: Face | Face[], value: number | string | V3): StudyItem;
+  /** Pressure on faces, MPa (or "2 bar", "50 kPa"). */
+  pressure(faces: Face | Face[], value: number | string): StudyItem;
+  /** The part's own weight: direction (default down, [0, 0, -1]) and g in m/s² (default 9.80665). */
+  gravity(dir?: V3, g?: number): StudyItem;
+  /** Holds faces at a temperature, °C (thermal). */
+  temperature(faces: Face | Face[], t: number): StudyItem;
+  /** Air carries heat away: film coefficient W/(m²·K), air °C (default the study's). "all" = every open face. */
+  convection(faces: Face | Face[] | "all", h: number, ambient?: number): StudyItem;
+  /** Heat radiated to the surroundings (emissivity default 0.9). */
+  radiation(faces: Face | Face[] | "all", emissivity?: number): StudyItem;
+  /** Heat made on faces or in the whole body ("body"), W. */
+  heat(faces: Face | Face[] | "body", watts: number | string): StudyItem;
+  /** Passes, mode count, air temperature or accuracy target. */
+  set(settings: StudySettings): void;
+  /** Its supports and loads, by name and type. */
+  items(): StudyItem[];
+  /** Deletes a support or load. */
+  remove(item: string | StudyItem): void;
 }
 
 interface Vault {
@@ -1034,6 +1075,78 @@ interface Overlap {
 interface Replaced {
   /** Mates and patterns deleted because their faces are gone. */
   readonly lost: string[];
+}
+
+interface StudyItem {
+  /** As on the Simulation tab ("Fixed support 1"). */
+  readonly name: string;
+  /** fixed, sliding, force, pressure, gravity, temp, conv, rad, heat, … */
+  readonly type: string;
+}
+
+interface StudyBrief {
+  /** The study's name. */
+  readonly name: string;
+  /** static, modal, buckling, thermal or flow. */
+  readonly kind: string;
+  /** How many supports (thermal: cooling items). */
+  readonly supports: number;
+  /** How many loads (thermal: heat items). */
+  readonly loads: number;
+}
+
+interface StudyResult {
+  /** The study's name. */
+  readonly study: string;
+  /** What was worked out. */
+  readonly kind: "static" | "modal" | "buckling" | "thermal";
+  /** Passes run. */
+  readonly passes: number;
+  /** Whether the last pass met the accuracy target. */
+  readonly converged: boolean;
+  /** Error estimate of the last pass, % (null = not known). */
+  readonly errorPct: number | null;
+  /** How long the solve took. */
+  readonly seconds: number;
+  /** Static: highest von Mises stress, MPa. */
+  readonly maxStress?: number;
+  /** Static: highest displacement, mm. */
+  readonly maxDisplacement?: number;
+  /** Static: yield strength over the highest stress (null without a yield strength). */
+  readonly safetyFactor?: number | null;
+  /** Static: the supports' total force, N. */
+  readonly reaction?: V3;
+  /** Static with load cases: each case's own results. */
+  readonly cases?: { name: string; maxStress: number; maxDisplacement: number; safetyFactor: number | null }[];
+  /** Modal: natural frequencies, lowest first, Hz. */
+  readonly frequencies?: number[];
+  /** Modal: rigid motions the supports leave free. */
+  readonly rigidModes?: number;
+  /** Modal: the part's mass, kg. */
+  readonly massKg?: number;
+  /** Buckling: load factors, lowest first (the loads × factor buckle the part). */
+  readonly factors?: number[];
+  /** Buckling: the lowest factor with the loads turned round, when no factor is positive. */
+  readonly reversed?: number | null;
+  /** Thermal: highest temperature, °C. */
+  readonly maxTemp?: number;
+  /** Thermal: lowest temperature, °C. */
+  readonly minTemp?: number;
+  /** Thermal: heat put in, W. */
+  readonly heatIn?: number;
+  /** Thermal warm-up: its end time, s (the temperatures are at that time). */
+  readonly time?: number;
+}
+
+interface StudySettings {
+  /** Passes, 1 to 6. */
+  passes?: number;
+  /** Modes to find (modal, buckling). */
+  modes?: number;
+  /** Air temperature, °C (thermal). */
+  ambient?: number;
+  /** Stop once the energy changes less than this, %. */
+  accuracy?: number;
 }
 
 interface VaultFile {

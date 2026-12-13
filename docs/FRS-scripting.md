@@ -306,7 +306,7 @@ Compared with the macro and API interfaces of the large CAD apps: one desktop CA
 | Recording | Macro recording | Parts, assemblies | None | SC12b (1.954.0) |
 | Debugging | Breakpoints, step, watch (VBA editor, IDE) | Console, line of the error, `log` | Not planned: a browser cannot pause a worker; `log` and the error line stay the tools | — |
 | PDM / vault | Check in/out, search, properties of vault files | None | Read the open vault: search, properties, check in/out of the open document | SC12 |
-| Simulation | Set up and run studies, read results | None | Run a study of the part and read its main results | SC12 |
+| Simulation | Set up and run studies, read results | Parts: static, modal, buckling and thermal studies set up, solved, main results read | Flow studies, assemblies, plots and probes from macros | SC12d (1.958.0) |
 | Running from outside | COM/.NET from another program, headless batch | Inside the app only | Not planned now: the desktop app's command line could run a macro later | — |
 
 Rules for every slice below: reference cases and pass numbers are written before code, every new call goes into `apiDocs.ts` (docs and `mc.d.ts` regenerate), every new example runs in `tests/unit/scriptDocs.test.ts`, `apiVersion` stays 1 (only additions).
@@ -536,3 +536,24 @@ A macro reads the open vault and checks the open document out and in. Nothing he
 | AT-SC12c-5 | The same with the part checked out by someone else | the run stops at `checkOut()` naming the user; nothing changes |
 | AT-SC12c-6 (smoke) | A browser vault, a part added and opened from it, a macro with `checkOut()` and `checkIn("x")` | version 2 in the vault |
 | AT-SC12c-7 (hands-on) | Vault explorer next to the Macros window: a macro that lists every released part and its revision, then checks the open part out, changes a variable and checks it in | the list matches the explorer; the explorer shows the new version |
+
+### 15.12 SC12d: studies from macros
+
+A macro sets up studies of a part the way the Simulation tab does and solves them. The study lives in the part (`PartDoc.studies`), so the tab shows it after the run and Undo takes it back with the rest. Solving goes to the page (the sandbox has no solver): the page builds the part as the run has it, runs the same passes the tab would in a solver worker, and answers with the main numbers; the run's clock stops meanwhile. Parts only; flow studies, assemblies, loads from other studies and 3D printed sections are refused by name.
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-190 | `part.studies()` lists `{ name, kind, supports, loads }`; `part.study(name)` gives a study or null; `part.newStudy(kind = "static", name?)` adds a static, modal, buckling or thermal study (a name in use is refused); `removeStudy(study)`. |
+| FR-SC-191 | A study handle adds items named as on the tab: `fixed`, `sliding`, `force` (a number or text with a unit pushes into the faces, `[x, y, z]` N acts along the axes), `pressure`, `gravity` (static, modal, buckling); `temperature`, `convection` (`"all"` = every open face), `radiation`, `heat` (`"body"` = the whole part) (thermal); an item that does not fit the kind is refused naming it. `set({ passes, modes, ambient, accuracy })`, `items()`, `remove(item)`. |
+| FR-SC-192 | `await part.solve(study)` gives `{ study, kind, passes, converged, errorPct, seconds }` plus static: `maxStress`, `maxDisplacement`, `safetyFactor`, `reaction`, `cases`; modal: `frequencies`, `rigidModes`, `massKg`; buckling: `factors`, `reversed`; thermal: `maxTemp`, `minTemp`, `heatIn` (and `time` for a warm-up). |
+| FR-SC-193 | A solve with no material, a material missing what the study needs, no support or load, or a face that is gone stops the run with a plain message; nothing is applied. A run on files, a custom feature and the assistant cannot solve. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC12d-1 | Steel bar 200 × 20 × 10 held at one end, 100 N across the 20 mm side at the other | tip displacement within 8 % of FL³/3EI; reaction 100 N; safety factor = 235 / highest stress |
+| AT-SC12d-2 | Same bar, modal | first frequency within 5 % of the cantilever's 1.875² √(EI/ρA) / 2πL² |
+| AT-SC12d-3 | Same bar, thermal: 20 °C at one end, 5 W at the other | highest temperature within 3 % of 20 + QL/(kA); heat in 5 W |
+| AT-SC12d-4 | Column 10 × 10 × 300 held at its foot, pushed at its top | lowest buckling factor within 6 % of π²EI/(4L²) / load |
+| AT-SC12d-5 | Items listed, settings and removal; "2 bar" and gravity stored in the tab's units | 0.2 MPa; [0, 0, −9807] mm/s² |
+| AT-SC12d-6 | Refusals | no material, a flow study, a load on a modal study, a run that cannot solve: each a plain message, no solve made |
+| AT-SC12d-7 (smoke, hands-on) | The app: a macro makes the bar, sets up the static study and solves it; then a thermal study | stress near 30 MPa and tip near 0.19 mm; the study on the Simulation tab; the thermal rise matches QL/(kA) |
