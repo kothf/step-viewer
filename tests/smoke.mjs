@@ -23133,6 +23133,7 @@ return res.maxDisplacement;`);
     // 1.964 (AI8): Check my study reads a bare static study with no model call: no support and no load are problems.
     const sent8 = sent.length;
     await ap.evaluate(() => window.__sv.model.store.change("Depth back", d => { const f = d.features.find(x => x.type === "extrude"); f.depth = { v: 10 }; }));
+    await ap.click("#cm-t-simulation");
     await simCmd(ap, "new");
     await ap.waitForFunction(() => (window.__sv.ai().study?.findings?.length ?? 0) > 0, null, { timeout: 30000 }).catch(() => {});
     const st8 = await ap.evaluate(() => { const s = window.__sv.ai().study; return { study: s?.study, bad: s?.findings.filter(f => f.level === "bad").map(f => f.key) ?? [] }; });
