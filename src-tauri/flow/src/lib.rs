@@ -14,6 +14,9 @@ pub mod energy;
 pub mod body;
 pub mod mesh;
 pub mod monitor;
+pub mod gpuplan;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 
 /// JavaScript's `Math.max` of two: NaN when either is NaN.
 #[inline]
