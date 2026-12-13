@@ -4523,6 +4523,8 @@ const aiHost: import("./ai/panel").AiHost = {
     out.getContext("2d")!.drawImage(c, 0, 0, out.width, out.height);
     return out.toDataURL("image/jpeg", 0.85);
   },
+  dfm: () => (modeller.active && !drawing.open ? modeller.dfmFacts() : null),
+  locate: faces => { if (modeller.active) modeller.showFaces(faces); },
 };
 // The open document changed (tab, open, close): the Assistant shows that document's own conversation.
 partListeners.push(() => aiPanel?.syncDoc());

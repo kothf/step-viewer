@@ -22750,6 +22750,34 @@ return JSON.stringify({ out, ev, tm });`);
     const picOff = (await ap.getAttribute(".ai-picchip", "aria-pressed")) === "false" && !lastBody.includes("image_url");
     check(cmds.includes("new") && cmds.includes("picture") && quiet && picOff,
       `1.948: / lists the Assistant's commands, an unknown command sends nothing, no picture goes by default (${JSON.stringify({ cmds, quiet, picOff })})`);
+    // 1.952 (AI3): Check manufacturability needs no model: the bracket prints as it is (FDM), CNC finds the sharp
+    // inside corner between base and upright, Locate picks its faces, a change marks the list out of date.
+    await ap.fill("#ai-q", "");
+    const sent3 = sent.length;
+    for (let i = 0; i < 5 && !(await ap.isVisible("[data-dfm=run]")); i++) {
+      if (!(await ap.$eval(".ai-dfm", d => d.open))) await ap.click(".ai-dfm > summary");
+      await ap.waitForSelector("[data-dfm=run]", { state: "visible", timeout: 2000 }).catch(() => {});
+    }
+    await ap.selectOption("[data-dfm=process]", "fdm");
+    await ap.click("[data-dfm=run]");
+    const fdmNone = !!(await ap.$("[data-v=dfmnone]"));
+    await ap.selectOption("[data-dfm=process]", "cnc");
+    // The corner runs along the bracket's width: try each tool direction until the check finds it.
+    let cnc = [];
+    for (const dir of await ap.$$eval("[data-dfm=up] option", os => os.map(o => o.value))) {
+      await ap.selectOption("[data-dfm=up]", dir);
+      await ap.click("[data-dfm=run]");
+      cnc = await ap.$$eval("[data-v=dfmtext]", e => e.map(x => x.textContent));
+      if (cnc.some(x => /^Sharp inside corner/.test(x))) break;
+    }
+    if (!cnc.length) console.log("1.952 cnc list empty:", await ap.$eval(".ai-dfm", e => e.textContent));
+    if (cnc.length) await ap.click("[data-dfm=locate]");
+    const picked = await ap.evaluate(() => window.__sv.modeller.multi?.faces?.length ?? 0);
+    await ap.evaluate(() => window.__sv.model.store.change("Var", d => { d.vars.push({ name: "Z9", expr: "1 mm" }); }));
+    await ap.waitForSelector("[data-v=dfmstale]", { timeout: 30000 }).catch(() => {});
+    const stale = !!(await ap.$("[data-v=dfmstale]"));
+    check(fdmNone && cnc.some(x => /^Sharp inside corner/.test(x)) && picked > 0 && stale && sent.length === sent3,
+      `1.952: Check manufacturability runs with no request: FDM finds nothing, CNC the sharp inside corner, Locate picks it, a change marks it out of date (${JSON.stringify({ fdmNone, cnc, picked, stale })})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.
