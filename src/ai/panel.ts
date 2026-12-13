@@ -15,6 +15,7 @@ import { runInSandbox } from "../script/runner";
 import { buildInfo } from "../script/buildInfo";
 import { declarations } from "../script/apiDocs";
 import { type Pick, NO_PICK, pickCount, pickSelection, pickText, tokenEstimate } from "./pick";
+import { DfmSection, type DfmFacts } from "./dfmPanel";
 import "./panel.css";
 
 export interface AiHost {
@@ -45,6 +46,10 @@ export interface AiHost {
   partName(): string;
   /** A picture of the view as a JPEG data URL, null when nothing is shown (FR-AI-016). */
   picture(): Promise<string | null>;
+  /** The shown part for the manufacturability check, null when none (AI3). */
+  dfm(): DfmFacts | null;
+  /** Picks these faces in the view and turns the view to them. */
+  locate(faces: number[]): void;
 }
 
 let decl = "";
@@ -82,6 +87,8 @@ export class AiPanel {
   private chatKey = "";
   /** Index of the highlighted slash suggestion. */
   private slashAt = 0;
+  private dfm: DfmSection;
+  private dfmSig = "";
 
   constructor(private root: HTMLElement, private host: AiHost) {
     window.addEventListener("mc-ai-config", () => this.render());
@@ -92,6 +99,24 @@ export class AiPanel {
     root.addEventListener("change", e => this.change(e));
     // Picks may change from the keyboard too: the chips are made again when the composer takes focus.
     root.addEventListener("focusin", e => { if ((e.target as HTMLElement).id === "ai-q") this.syncContext(); });
+    // "toggle" does not bubble: listen on the way down.
+    root.addEventListener("toggle", e => { if ((e.target as HTMLElement).classList.contains("ai-dfm")) this.dfm.toggle((e.target as HTMLDetailsElement).open); }, true);
+    this.dfm = new DfmSection({
+      facts: () => this.host.dfm(),
+      why: () => (this.host.dfm() ? "" : this.host.blocked() || "Open a part to check it"),
+      locate: faces => { this.host.locate(faces); this.noPick = false; this.syncContext(); },
+      fixWhy: () => notReady(loadConfig()) || this.host.blocked() || (this.running ? "The assistant is working on a request" : this.pending ? "Keep or discard the result under review first" : ""),
+      fix: (text, faces) => {
+        this.host.locate(faces);
+        this.noPick = false;
+        this.draft = text;
+        this.render();
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+        return "";
+      },
+    });
+    this.dfm.onRedraw = focus => { this.render(); this.root.querySelector<HTMLElement>(`[data-dfm="${focus}"]`)?.focus(); };
     this.chatKey = this.host.doc()?.id ?? "";
     this.restore(this.chatKey);
     this.render();
@@ -105,12 +130,15 @@ export class AiPanel {
     const s = c.provider ? settingsOf(c, c.provider) : null;
     const who = c.provider && s ? `${t(providerInfo(c.provider).label)} · ${s.reasoning || s.fast}` : "";
     const run = !!this.running, p = this.pending;
-    const focused = document.activeElement?.closest("#rp-ai") ? (document.activeElement as HTMLElement).dataset.ai ?? document.activeElement.id : "";
+    const act = document.activeElement as HTMLElement | null, inside = !!act?.closest("#rp-ai");
+    const focused = inside && !act!.dataset.dfm && !act!.dataset.dfmLim ? act!.dataset.ai ?? act!.id : "";
+    const dfmFocus = inside ? (act!.dataset.dfm ? `[data-dfm="${act!.dataset.dfm}"]` : act!.dataset.dfmLim ? `[data-dfm-lim="${act!.dataset.dfmLim}"]` : "") : "";
     this.root.innerHTML = `<h2 class="rp-title">${t("Assistant")}</h2>
 <div class="ai-head"><span class="ai-who" translate="no" title="${esc(t("Provider and model"))}">${esc(who)}</span>
   <button class="btn small" data-ai="new" ${this.cards.length && !run ? "" : "disabled"} title="${esc(this.cards.length ? t("Start over: the assistant forgets this conversation") : t("Nothing to clear yet"))}">${t("New conversation")}</button>
   <button class="btn small" data-ai="settings">${t("Settings")}</button></div>
 ${why ? `<div class="ai-setup" role="note"><p>${esc(t(why))}</p><p class="muted">${t("The assistant writes macros with a model you choose. Your key stays in this browser and goes only to that provider.")}</p><button class="btn small primary" data-ai="settings">${t("Set up the assistant")}</button></div>` : ""}
+${this.dfm.html()}
 <div class="ai-log" id="ai-log" role="log" tabindex="0" aria-live="polite" aria-label="${esc(t("Conversation"))}">${this.cards.length ? this.cards.map(k => this.card(k)).join("") : why ? "" : `<p class="muted ai-empty">${t("Describe a part, for example: an L bracket 60 × 40 mm, 4 mm thick, with two 5.5 mm holes. Sizes become variables you can change below without asking again.")}</p>`}</div>
 <p class="ai-stage" role="status" data-v="aistage">${esc(this.stage)}</p>
 ${p ? this.reviewHtml(p) : ""}
@@ -127,7 +155,25 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const log = this.root.querySelector("#ai-log");
     if (log) log.scrollTop = log.scrollHeight;
     if (focused) (this.root.querySelector<HTMLElement>(`[data-ai="${focused}"]`) ?? this.root.querySelector<HTMLElement>(`#${focused}`))?.focus();
+    else if (dfmFocus) this.root.querySelector<HTMLElement>(dfmFocus)?.focus();
+    this.dfmSig = this.dfm.sig();
   }
+
+  /** Redraws the manufacturability section alone when what it says changed (a rebuild made it out of date). */
+  syncDfm() {
+    const sig = this.dfm.sig();
+    if (sig === this.dfmSig) return;
+    this.dfmSig = sig;
+    const el = this.root.querySelector(".ai-dfm");
+    if (!el) return;
+    const act = document.activeElement as HTMLElement | null, had = el.contains(act);
+    const sel = had ? (act!.dataset.dfm ? `[data-dfm="${act!.dataset.dfm}"]` : act!.dataset.dfmLim ? `[data-dfm-lim="${act!.dataset.dfmLim}"]` : "") : "";
+    el.outerHTML = this.dfm.html();
+    if (sel) this.root.querySelector<HTMLElement>(sel)?.focus();
+  }
+
+  /** The manufacturability section's state, for tests. */
+  dfmState() { return this.dfm.state(); }
 
   private card(k: Card) {
     const head = { you: t("You"), ai: t("Assistant"), fail: t("Not applied"), info: "" }[k.who];
@@ -176,6 +222,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   private click(e: Event) {
+    if (this.dfm.click(e)) return;
     const sl = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-slash]");
     if (sl) { this.takeSlash(sl.dataset.aiSlash!); return; }
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-ai]");
@@ -230,6 +277,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   private change(e: Event) {
+    if (this.dfm.change(e)) return;
     const el = e.target as HTMLInputElement;
     if (el.dataset.aiVar) this.takeVar(el);
   }
@@ -362,6 +410,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   /** The open document changed: its own conversation comes back (not while a request runs or waits for review). */
   syncDoc() {
+    this.syncDfm();
     if (this.running || this.pending) return;
     const key = this.host.doc()?.id ?? "";
     if (key === this.chatKey) return;

@@ -21780,6 +21780,43 @@ return JSON.stringify({ out, ev, tm });`);
     await mp.click("#mac-dlg [data-a=close]");
     await ctx.close();
   }
+  if (inShard(5)) {
+    // 1.953 (AI4): Complete drawing on the plate drawing the example makes (three views): its dialog offers the section,
+    // dimensions and size note but not the views; it adds a section A-A and the note as one Undo step (AT-AI4-1/2).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.selectOption("#mac-dlg [data-a=example]", "drawing");
+    await mp.click("#mac-dlg [data-a=run]");
+    await mp.waitForFunction(() => /Drawing made|could not be made|failed|Stopped/.test(document.querySelector("#mac-dlg .mac-out")?.textContent ?? ""), null, { timeout: 300000 }).catch(() => {});
+    await mp.click("#mac-dlg [data-a=close]");
+    await mp.waitForFunction(() => window.__sv.drw.loaded(), null, { timeout: 120000 }).catch(() => {});
+    const before = await mp.evaluate(() => JSON.stringify(window.__sv.drw.doc()));
+    await mp.click('.drw-cfoot [data-ctab="layout"]').catch(() => {});
+    await mp.click('[data-a="assist"]');
+    await mp.waitForSelector("#drw-assist-dlg[open]");
+    const rows = await mp.$$eval("#drw-assist-dlg input[data-as]", a => a.map(i => `${i.dataset.as}:${i.checked ? 1 : 0}`).join(","));
+    await mp.click('#drw-assist-dlg button[value="ok"]');
+    await mp.waitForFunction(() => (window.__sv.drw.doc()?.sheets[0].annots ?? []).some(a => a.t === "note" && /^Overall size/.test(a.text)), null, { timeout: 120000 }).catch(() => {});
+    const got = await mp.evaluate(() => {
+      const sh = window.__sv.drw.doc().sheets[0];
+      return { kinds: sh.views.map(v => v.kind ?? "model").join(","), letter: sh.views.find(v => v.kind === "section")?.letter, note: (sh.annots ?? []).find(a => a.t === "note")?.text };
+    });
+    await mp.keyboard.press("Control+z");
+    await mp.waitForTimeout(800);
+    const back = (await mp.evaluate(() => JSON.stringify(window.__sv.drw.doc()))) === before;
+    check(/^views:0,section:1,dims:1,note:1/.test(rows) && /section/.test(got.kinds) && got.letter === "A" && /^Overall size \d+ × \d+ × \d+ mm$/.test(got.note ?? "") && back,
+      `1.953: Complete drawing adds a section A-A and the size note to the three-view plate drawing, one Ctrl+Z takes it back (${JSON.stringify({ rows, got, back })})`);
+    await ctx.close();
+  }
   if (inShard(4)) {
     // macros SC10: with the plate's drawing open, a macro on mc.activeDrawing adds a detail and a section and removes
     // a view; the section lands clear of the other views, and one Ctrl+Z takes the whole change back (AT-SC10-3/4).
@@ -22761,6 +22798,34 @@ return JSON.stringify({ out, ev, tm });`);
     const picOff = (await ap.getAttribute(".ai-picchip", "aria-pressed")) === "false" && !lastBody.includes("image_url");
     check(cmds.includes("new") && cmds.includes("picture") && quiet && picOff,
       `1.948: / lists the Assistant's commands, an unknown command sends nothing, no picture goes by default (${JSON.stringify({ cmds, quiet, picOff })})`);
+    // 1.952 (AI3): Check manufacturability needs no model: the bracket prints as it is (FDM), CNC finds the sharp
+    // inside corner between base and upright, Locate picks its faces, a change marks the list out of date.
+    await ap.fill("#ai-q", "");
+    const sent3 = sent.length;
+    for (let i = 0; i < 5 && !(await ap.isVisible("[data-dfm=run]")); i++) {
+      if (!(await ap.$eval(".ai-dfm", d => d.open))) await ap.click(".ai-dfm > summary");
+      await ap.waitForSelector("[data-dfm=run]", { state: "visible", timeout: 2000 }).catch(() => {});
+    }
+    await ap.selectOption("[data-dfm=process]", "fdm");
+    await ap.click("[data-dfm=run]");
+    const fdmNone = !!(await ap.$("[data-v=dfmnone]"));
+    await ap.selectOption("[data-dfm=process]", "cnc");
+    // The corner runs along the bracket's width: try each tool direction until the check finds it.
+    let cnc = [];
+    for (const dir of await ap.$$eval("[data-dfm=up] option", os => os.map(o => o.value))) {
+      await ap.selectOption("[data-dfm=up]", dir);
+      await ap.click("[data-dfm=run]");
+      cnc = await ap.$$eval("[data-v=dfmtext]", e => e.map(x => x.textContent));
+      if (cnc.some(x => /^Sharp inside corner/.test(x))) break;
+    }
+    if (!cnc.length) console.log("1.952 cnc list empty:", await ap.$eval(".ai-dfm", e => e.textContent));
+    if (cnc.length) await ap.click("[data-dfm=locate]");
+    const picked = await ap.evaluate(() => window.__sv.modeller.multi?.faces?.length ?? 0);
+    await ap.evaluate(() => window.__sv.model.store.change("Var", d => { d.vars.push({ name: "Z9", expr: "1 mm" }); }));
+    await ap.waitForSelector("[data-v=dfmstale]", { timeout: 30000 }).catch(() => {});
+    const stale = !!(await ap.$("[data-v=dfmstale]"));
+    check(fdmNone && cnc.some(x => /^Sharp inside corner/.test(x)) && picked > 0 && stale && sent.length === sent3,
+      `1.952: Check manufacturability runs with no request: FDM finds nothing, CNC the sharp inside corner, Locate picks it, a change marks it out of date (${JSON.stringify({ fdmNone, cnc, picked, stale })})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.

@@ -9,8 +9,8 @@ import { canPaint, paintFormat } from "./formatPaint";
 import { alignDim, rapidRow, rapidSlots, spaceDims } from "./dimAlign";
 import type { VaultTie } from "../pdm/panel";
 import fontUrl from "dejavu-fonts-ttf/ttf/DejaVuSans.ttf?url";
-import type { MEdge, Projection, ViewDir } from "../kernel/drawing";
-import { AUTO_LAYERS, endOnRadius, canHold, isGtolHost, arrowOutside, withCut, ringTopo, coneMid, coneOutline, wholeCircle, edgeOnSeg, outlineSeg, clineSegs, cloudPrims, dimGeo, factsCtx, holeEdges, ringDist, holeRows, dimPrims, dimText, edgeFoot, edgeRef, holeText, placeItems, projector, refEdge, refPoint, sheetNotes, stackItem, edgeItem, weldItem, cutDesc, useProps, useStyle, viewAnnots, type AnnotCtx } from "./annot";
+import { viewAxes, type MEdge, type Projection, type ViewDir } from "../kernel/drawing";
+import { AUTO_LAYERS, TEXT_H, endOnRadius, canHold, isGtolHost, arrowOutside, withCut, ringTopo, coneMid, coneOutline, wholeCircle, edgeOnSeg, outlineSeg, clineSegs, cloudPrims, dimGeo, factsCtx, holeEdges, ringDist, holeRows, dimPrims, dimText, edgeFoot, edgeRef, holeText, placeItems, projector, refEdge, refPoint, sheetNotes, stackItem, edgeItem, weldItem, cutDesc, useProps, useStyle, viewAnnots, type AnnotCtx } from "./annot";
 import type { PartDoc } from "../model/types";
 import type { AsmDoc } from "../asm/types";
 import { BALLOON_R, BOM_COLS, BOM_MAT_COL, autoBalloons, bomMats, compOfKey, sheetBom, subsOf, type BalloonItems, type Bom } from "./bom";
@@ -41,6 +41,9 @@ import type { DrawOp, DrawingInfo, ViewKind, ViewSide } from "../script/drawingA
 import { makeGrip } from "../resize";
 import { bindCommandTips } from "../tooltip";
 import { isSheetBase } from "../sheetmetal/types";
+import { clashes, overallSize, sectionPlans, titleFill, today, type AxisView, type Clash } from "./assist";
+import { askAssist, type AssistItem, type AssistKey } from "./assistDlg";
+import { textWidth } from "./textWidth";
 
 export interface DrawingModel {
   name: string;
@@ -276,6 +279,7 @@ const annotButton = ([k, label]: [string, string, string]) =>
 
 const ICON = {
   std3: I('<rect x="1.5" y="1.5" width="6" height="5"/><rect x="1.5" y="9.5" width="6" height="5"/><rect x="9.5" y="1.5" width="5" height="5"/>'),
+  assist: I('<rect x="1.5" y="1.5" width="13" height="13"/><path d="M4 11h4M4 8.5h6"/><path d="M11.5 4.2l.6 1.3 1.3.6-1.3.6-.6 1.3-.6-1.3-1.3-.6 1.3-.6z"/>'),
   model: I('<path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z"/><path d="M8 8v6.2M8 8l5.5-3M8 8 2.5 5"/>'),
   proj: I('<rect x="1.5" y="5" width="6" height="6"/><rect x="10" y="5" width="4.5" height="6" stroke-dasharray="1.6 1.2"/><path d="M7.5 8h2.5"/>'),
   undo: I('<path d="M5 3 2 6l3 3"/><path d="M2 6h7a4.5 4.5 0 0 1 0 9H6"/>'),
@@ -458,11 +462,11 @@ export class DrawingWorkspace {
    * one Undo step (`fresh` = a drawing the macro made: its steps join the drawing's own first steps). A step that
    * cannot be done puts the drawing back as it was and throws an English message.
    */
-  private async runOps(ops: DrawOp[], fresh: boolean) {
+  private async runOps(ops: DrawOp[], fresh: boolean, label = "Macro") {
     if (!this.facts) throw new Error("The drawing's model is still loading");
     const store = this.store!, before = JSON.stringify(store.doc), sheetBefore = this.sheetIdx;
     let first = !fresh;
-    const step = (fn: (d: DrawingDoc) => void) => { const done = store.change("Macro", fn, !first); if (done) first = false; this.renderSheet(); };
+    const step = (fn: (d: DrawingDoc) => void) => { const done = store.change(label, fn, !first); if (done) first = false; this.renderSheet(); };
     const idOf = (name: string) => {
       for (const s of this.doc.sheets) { const v = s.views.find(w => w.name === name); if (v) return v.id; }
       throw new Error(`There is no view "${name}"`);
@@ -497,7 +501,7 @@ export class DrawingWorkspace {
           case "use": this.sheetIdx = op.sheet; this.renderSheet(); break;
           case "std3": {
             const n0 = this.nextViewNumber();
-            this.standard3(true);
+            this.standard3(true, { scales: op.scales, gap: op.gap });
             // standard3 is its own step: fold it in, and name the views as the macro was told.
             const sh = this.sheet, made = sh.views.slice(-3);
             const names = op.names;
@@ -878,6 +882,7 @@ export class DrawingWorkspace {
       <div class="drw-cmds" role="toolbar" aria-label="${esc(t("Drawing commands"))}">
         <div class="drw-cg" role="group" data-cpane="layout" aria-label="${esc(t("View Layout"))}">
           ${cmdButton('data-a="std3"', ICON.std3, "Standard 3 views", "Standard 3 views: front, top and side, lined up")}
+          ${cmdButton('data-a="assist"', ICON.assist, "Complete drawing", "Complete drawing: views, a section through the bores, dimensions and the title block, as one Undo step")}
           <div class="drw-dd">${cmdButton('data-a="model"', ICON.model, "Model view", "Model view: pick an orientation, then place it on the sheet", true)}
             <div class="drw-menu" role="menu" hidden>${(Object.keys(ORIENT_NAMES) as Orient[]).map(o => `<button role="menuitem" data-orient="${o}">${esc(t(ORIENT_NAMES[o]))}</button>`).join("")}</div></div>
           ${cmdButton('data-a="proj"', ICON.proj, "Projected view", "Projected view: move the cursor around a view and click")}
@@ -3670,18 +3675,144 @@ export class DrawingWorkspace {
     return s;
   }
 
+  /**
+   * What the drawing assistant would do on this sheet (FR-AI-032): one row per step, with the reason it cannot when it
+   * cannot. Shown in its dialog before anything changes.
+   */
+  assistPlan(): AssistItem[] {
+    const sh = this.sheet, f = this.facts, annots = sh.annots ?? [];
+    const rows: AssistItem[] = [];
+    const views = sh.views.length > 0;
+    rows.push({ key: "views", label: "Standard 3 views", why: views ? "The sheet has views already" : "" });
+    const secWhy = !f ? "The drawing's model is still loading" : sh.views.some(v => v.kind === "section") ? "The sheet has a section already"
+      : !(f.topo.holes ?? []).length ? "No inside bores along a model axis" : "";
+    rows.push({ key: "section", label: "Section through the bores", why: secWhy });
+    const dimWhy = annots.some(a => a.t === "dim") ? "The sheet has dimensions already" : !f?.items.length ? "The model has no dimensions to show" : "";
+    rows.push({ key: "dims", label: "Dimensions from the model", why: dimWhy });
+    const note = f ? t("Overall size {size} mm", { size: overallSize(f.box, this.ctx().dec) }) : "";
+    rows.push({ key: "note", label: "Overall size note", why: annots.some(a => a.t === "note" && a.text === note) ? "The sheet has this note already" : "" });
+    const fill = titleFill(this.doc.props, drawingDefaults().props, today());
+    const def = drawingDefaults().props, pr = this.doc.props as Record<string, string | undefined>;
+    const unset = !Object.keys(fill).length && (!pr.author && !def.author || !pr.company && !def.company);
+    rows.push({ key: "title", label: "Date, author and company", why: Object.keys(fill).length ? "" : unset ? "Nothing to fill in: set Author and Company in Settings ▸ Drawings" : "Date, Author and Company are filled in already" });
+    return rows;
+  }
+
+  /** Sheet views the section planner may cut from: model and projected views whose axes are model axes. */
+  private axisViews(): AxisView[] {
+    const out: AxisView[] = [];
+    for (const v of this.sheet.views) {
+      if (v.kind) continue;
+      const pl = this.placements.get(v.id);
+      if (!pl) continue;
+      const r = viewRect(pl), a = viewAxes(viewDir(this.sheet, v));
+      out.push({ name: v.name, ...a, area: (r[2] - r[0]) * (r[3] - r[1]) });
+    }
+    return out;
+  }
+
+  /** Clashes that involve something the assistant added (`old` = view and annotation ids there before it ran). */
+  private newClashes(old: Set<string>): Clash[] {
+    const sh = this.sheet, [bx, by] = titleBlockAt(sh), [tw, th] = tbSize(sh);
+    const views = sh.views.flatMap(v => { const q = this.placements.get(v.id); return q ? [{ id: v.id, box: viewRect(q), detail: v.kind === "detail" }] : []; });
+    const kinds = new Map((sh.annots ?? []).map(a => [a.id, a.t]));
+    const texts = this.annotHits.filter(h => !h.ring && (kinds.get(h.id) === "dim" || kinds.get(h.id) === "note")).map(h => ({ id: h.id, view: h.view, box: h.box }));
+    return clashes(views, texts, frameOf(sh), [bx, by, bx + tw, by + th]).filter(c => !old.has(c.a) || (c.b !== undefined && !old.has(c.b)));
+  }
+
+  /**
+   * The drawing assistant (FR-AI-032): the picked steps as one Undo step "Drawing assistant". When what it added
+   * clashes, it tries again at the next smaller scales (with views of its own) and with the next section, and keeps the
+   * try with the fewest clashes. Returns those left (none = the sheet reads well), or null when nothing changed.
+   */
+  async assist(keys: Set<AssistKey>): Promise<{ clashes: Clash[]; added: number } | null> {
+    if (!this.facts || !this.store) throw new Error("The drawing's model is still loading");
+    const store = this.store, before = JSON.stringify(store.doc), label = "Drawing assistant";
+    const sh0 = this.sheet, old = new Set([...sh0.views.map(v => v.id), ...(sh0.annots ?? []).map(a => a.id)]);
+    const plan = new Map(this.assistPlan().map(r => [r.key, r]));
+    const want = (k: AssistKey) => keys.has(k) && !plan.get(k)!.why;
+    const revert = () => { while (JSON.stringify(store.doc) !== before && store.undoLabel) store.undo(); this.renderAll(); };
+    const changed = () => JSON.stringify(store.doc) !== before;
+    const run = async (scales: [number, number][] | undefined, sec: number) => {
+      if (want("views")) {
+        const n = this.nextViewNumber();
+        await this.runOps([{ op: "std3", names: [0, 1, 2].map(i => `${t("Drawing View")}${n + i}`) as [string, string, string], gap: 40, ...(scales ? { scales } : {}) }], changed(), label);
+      }
+      let sections = 0;
+      if (want("section")) {
+        const plans = sectionPlans(this.facts!.topo.holes ?? [], this.axisViews());
+        const p = plans[Math.min(sec, plans.length - 1)];
+        if (p) {
+          const L = nextLetter(this.doc.sheets);
+          await this.runOps([{ op: "section", name: `${t("Section View")} ${L}-${L}`, letter: L, of: p.view, through: p.through, dir: p.dir, side: p.dir === "h" ? "below" : "right", auto: true }], changed(), label);
+          sections = plans.length;
+        }
+      }
+      if (want("dims")) await this.runOps([{ op: "dims" }], changed(), label);
+      const props = want("title") ? titleFill(this.doc.props, drawingDefaults().props, today()) : {};
+      const ops: DrawOp[] = Object.keys(props).length ? [{ op: "props", props: props as Record<string, string> }] : [];
+      if (want("note")) {
+        const text = t("Overall size {size} mm", { size: overallSize(this.facts!.box, this.ctx().dec) });
+        const h = TEXT_H, w = textWidth(text, h) + 1, [bx, by] = titleBlockAt(this.sheet), th = tbSize(this.sheet)[1];
+        let c: Pt = [bx + 2 + w / 2, by + th + 6 + h / 2];
+        if (!this.clearAt(c, w, h * 1.4, 2) || !this.onFrame(c, w, h)) { try { c = this.freeSpot(w, h * 1.4); } catch { c = [bx + 2 + w / 2, by + th + 6 + h / 2]; } }
+        ops.push({ op: "note", text, at: [c[0] - w / 2, c[1] - h * 0.4] });
+      }
+      if (ops.length) await this.runOps(ops, changed(), label);
+      return sections;
+    };
+    let best: { scales?: [number, number][]; sec: number; left: Clash[] } | null = null;
+    const tries: { step: number; sec: number }[] = [{ step: 0, sec: 0 }, { step: 0, sec: 1 }, { step: 1, sec: 0 }, { step: 1, sec: 1 }, { step: 2, sec: 0 }, { step: 2, sec: 1 }];
+    let chosen = -1, sections = 0;
+    for (const tr of tries) {
+      if (tr.step && (!want("views") || chosen < 0)) continue;
+      if (tr.sec && sections < 2) continue;
+      const scales = tr.step ? SCALES.slice(chosen + tr.step) : undefined;
+      if (scales && !scales.length) continue;
+      if (best) revert();
+      sections = Math.max(sections, await run(scales, tr.sec));
+      if (!tr.step && !tr.sec) chosen = SCALES.findIndex(s => s[0] === this.sheet.scale[0] && s[1] === this.sheet.scale[1]);
+      const left = this.newClashes(old);
+      if (!best || left.length < best.left.length) best = { scales, sec: tr.sec, left };
+      if (!left.length) break;
+    }
+    if (!changed()) { this.renderAll(); return null; }
+    // The best try may not be the last one made: make it again.
+    const cur = this.newClashes(old);
+    if (best && cur.length > best.left.length) { revert(); await run(best.scales, best.sec); }
+    const sh = this.sheet, added = sh.views.filter(v => !old.has(v.id)).length + (sh.annots ?? []).filter(a => !old.has(a.id)).length;
+    this.renderAll();
+    this.fit();
+    return { clashes: this.newClashes(old), added };
+  }
+
+  /** The Drawing assistant command: its dialog, then the steps, then a toast with Undo. */
+  private async assistCommand() {
+    this.cancelMode();
+    if (!this.facts) { toast(t("The drawing's model is still loading.")); return; }
+    const keys = await askAssist(this.assistPlan());
+    if (!keys) return;
+    try {
+      const r = await this.assist(keys);
+      if (!r) { toast(t("Nothing to add: the sheet has all of it already.")); return; }
+      const undo = { label: t("Undo"), run: () => { if (this.store?.undoLabel === "Drawing assistant") { this.store.undo(); this.renderAll(); } } };
+      if (r.clashes.length) toast(t("Drawing completed, but {n} items overlap: move them by hand, or undo and use a bigger sheet.", { n: r.clashes.length }), "warn", undo);
+      else toast(t("Drawing completed: {n} items added.", { n: r.added }), false, undo);
+    } catch (e) { toast(t((e as Error).message), true); }
+  }
+
   /** Standard 3 views (FR-DRW-011): front, top and side, lined up, at a scale that fits. */
-  standard3(fresh = false) {
+  standard3(fresh = false, opts: { scales?: [number, number][]; gap?: number } = {}) {
     if (!this.facts) { toast(t("The drawing's model is still loading.")); return; }
     const sh = this.sheet, [lo, hi] = this.facts.box;
     const dx = hi[0] - lo[0], dy = hi[1] - lo[1], dz = hi[2] - lo[2];
-    const f = frameOf(sh), gap = 25;
+    const f = frameOf(sh), gap = opts.gap ?? 25;
     const ax0 = f[0] + 10, ax1 = f[2] - 10, ay0 = f[1] + tbSize(sh)[1] + 10, ay1 = f[3] - 10;
     const third = sh.projection === "third";
     const [bx, by] = titleBlockAt(sh), [tw, th] = tbSize(sh);
     const auto = fresh || !sh.views.length;
     const area: [number, number, number, number] = [f[0] + 4, f[1] + 4, f[2] - 4, f[3] - 4], tbBox: [number, number, number, number] = [bx - 4, by, bx + tw, by + th + 4];
-    let lay = auto ? std3Layout(dx, dy, dz, area, tbBox, third, gap) : null, onNew = false;
+    let lay = auto ? std3Layout(dx, dy, dz, area, tbBox, third, gap, 8, [], opts.scales) : null, onNew = false;
     if (!auto) {
       // A second set goes beside what is on the sheet, at its scale (drawings exam #27: it was centred on top of the first),
       // else on a new sheet of the same size.
@@ -4081,6 +4212,7 @@ export class DrawingWorkspace {
       case "file": this.cancelMode(); this.closeMenus(); this.host.fileMenu?.(b); break;
       case "help": this.closeMenus(); this.host.help?.(); break;
       case "std3": this.cancelMode(); this.standard3(); break;
+      case "assist": void this.assistCommand(); break;
       case "model": case "export": case "section": case "dims": case "tables": case "detail": {
         const menu = b.nextElementSibling as HTMLElement, open = menu.hidden;
         this.closeMenus();

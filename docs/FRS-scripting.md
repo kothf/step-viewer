@@ -303,7 +303,7 @@ Compared with the macro and API interfaces of the large CAD apps: one desktop CA
 | Events | Rules run on rebuild, save, open, parameter change (iLogic triggers; event handlers) | None | Event macros | SC9 |
 | User interface | Add-in commands with forms and selection inputs | Plugin commands with value parameters, quick bar buttons | Questions during a run (value, pick a face/edge, yes/no) | SC9 |
 | Custom parametric features | Onshape FeatureScript features; FreeCAD scripted objects; user features of NX | None: a macro writes ordinary features once | A plugin feature kept in the tree, run again when what it is made from changes | SC11 |
-| Recording | Macro recording | Parts, assemblies | None | SC12b (1.952.0) |
+| Recording | Macro recording | Parts, assemblies | None | SC12b (1.954.0) |
 | Debugging | Breakpoints, step, watch (VBA editor, IDE) | Console, line of the error, `log` | Not planned: a browser cannot pause a worker; `log` and the error line stay the tools | — |
 | PDM / vault | Check in/out, search, properties of vault files | None | Read the open vault: search, properties, check in/out of the open document | SC12 |
 | Simulation | Set up and run studies, read results | None | Run a study of the part and read its main results | SC12 |
