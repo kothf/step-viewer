@@ -39,6 +39,8 @@ export interface MacroHost {
   makeDrawing?(req: DrawingRequest): Promise<string[]>;
   /** The open drawing and the view names in the shown language (FR-SC-150). */
   drawingInfo?(): DrawingInfo;
+  /** Adds a custom feature made by a plugin feature command (SC11) at the rollback bar. */
+  addCustom?(plugin: import("./plugins").PluginFile, cmd: import("./plugins").PluginCommand, params: Record<string, number | string | boolean>): Promise<void>;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);

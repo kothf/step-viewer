@@ -20,7 +20,7 @@ export function newPart(name = "Part1"): PartDoc {
 }
 
 /** English base names; shown translated, stored as is. */
-const BASE: Record<FeatureType, string> = { sketch: "Sketch", extrude: "Extrude", revolve: "Revolve", fillet: "Fillet", chamfer: "Chamfer", plane: "Plane", axis: "Axis", point: "Point", csys: "Coordinate system", shell: "Shell", draft: "Draft", mirror: "Mirror", lpattern: "LPattern", cpattern: "CirPattern", hole: "Hole", thread: "Thread", helix: "Helix", sweep: "Sweep", route: "Route", loft: "Loft", rib: "Rib", split: "Split Line", combine: "Combine", indent: "Indent", bsplit: "Split", delbody: "Body-Delete/Keep", movebody: "Body-Move/Copy", import: "Imported", heal: "Check-Heal", scale: "Scale", delface: "DeleteFace", moveface: "MoveFace", dome: "Dome", wrap: "Wrap", flex: "Flex", planesurf: "Surface-Plane", extsurf: "Surface-Extrude", offsurf: "Surface-Offset", knit: "Surface-Knit", thicken: "Thicken", replaceface: "ReplaceFace", revsurf: "Surface-Revolve", loftsurf: "Surface-Loft", trimsurf: "Surface-Trim", fillsurf: "Surface-Fill", extendsurf: "Surface-Extend", curve: "Curve", sweepsurf: "Surface-Sweep", sketch3d: "3DSketch", untrimsurf: "Surface-Untrim", intersect: "Intersect", member: "Structural Member", trimext: "Trim/Extend", endcap: "End cap", gusset: "Gusset", weldbead: "Fillet Bead", spattern: "SketchPattern", smloft: "Lofted-Bend", smbase: "Base-Flange", smflange: "Edge-Flange", smhem: "Hem", smbend: "Sketched-Bend", smjog: "Jog", smtab: "Tab", smcross: "Cross-Break", smvent: "Vent", smcut: "Normal-Cut", smconvert: "Convert-Solid", sminsert: "Insert-Bends", smform: "Form-Tool", smunfold: "Unfold", smfold: "Fold", smrelief: "Corner-Relief", smgusset: "Sheet-Metal-Gusset", smcorner: "Break-Corner", smclosed: "Closed-Corner", smmiter: "Miter-Flange", smswept: "Swept-Flange", smflat: "Flat-Pattern", smtabslot: "Tab-and-Slot", smrip: "Rip" };
+const BASE: Record<FeatureType, string> = { sketch: "Sketch", extrude: "Extrude", revolve: "Revolve", fillet: "Fillet", chamfer: "Chamfer", plane: "Plane", axis: "Axis", point: "Point", csys: "Coordinate system", shell: "Shell", draft: "Draft", mirror: "Mirror", lpattern: "LPattern", cpattern: "CirPattern", hole: "Hole", thread: "Thread", helix: "Helix", sweep: "Sweep", route: "Route", loft: "Loft", rib: "Rib", split: "Split Line", combine: "Combine", indent: "Indent", bsplit: "Split", delbody: "Body-Delete/Keep", movebody: "Body-Move/Copy", import: "Imported", heal: "Check-Heal", scale: "Scale", delface: "DeleteFace", moveface: "MoveFace", dome: "Dome", wrap: "Wrap", flex: "Flex", planesurf: "Surface-Plane", extsurf: "Surface-Extrude", offsurf: "Surface-Offset", knit: "Surface-Knit", thicken: "Thicken", replaceface: "ReplaceFace", revsurf: "Surface-Revolve", loftsurf: "Surface-Loft", trimsurf: "Surface-Trim", fillsurf: "Surface-Fill", extendsurf: "Surface-Extend", curve: "Curve", sweepsurf: "Surface-Sweep", sketch3d: "3DSketch", untrimsurf: "Surface-Untrim", intersect: "Intersect", member: "Structural Member", trimext: "Trim/Extend", endcap: "End cap", gusset: "Gusset", weldbead: "Fillet Bead", spattern: "SketchPattern", smloft: "Lofted-Bend", smbase: "Base-Flange", smflange: "Edge-Flange", smhem: "Hem", smbend: "Sketched-Bend", smjog: "Jog", smtab: "Tab", smcross: "Cross-Break", smvent: "Vent", smcut: "Normal-Cut", smconvert: "Convert-Solid", sminsert: "Insert-Bends", smform: "Form-Tool", smunfold: "Unfold", smfold: "Fold", smrelief: "Corner-Relief", smgusset: "Sheet-Metal-Gusset", smcorner: "Break-Corner", smclosed: "Closed-Corner", smmiter: "Miter-Flange", smswept: "Swept-Flange", smflat: "Flat-Pattern", smtabslot: "Tab-and-Slot", smrip: "Rip", custom: "Custom" };
 /** Every feature type this version knows: a file with another one needs a newer app. */
 export const FEATURE_TYPES: readonly string[] = Object.keys(BASE);
 
@@ -149,7 +149,11 @@ export class DocStore {
   /** Marks a parked document saved without telling the listeners (its tab is not shown). */
   markSavedQuiet() { this.savedAt = JSON.stringify(this.doc); }
 
-  feature(id: string): Feature | undefined { return this.doc.features.find(f => f.id === id); }
+  /** A feature by id; an id inside a custom feature's output (`<id>~<k>`) gives that custom feature (SC11). */
+  feature(id: string): Feature | undefined {
+    const own = id.split("~")[0];
+    return this.doc.features.find(f => f.id === own);
+  }
 }
 
 /** Names of model faces and features a feature refers to (for dependants and repair). */
@@ -249,8 +253,18 @@ export function featureRefs(f: Feature): { faces: string[]; features: string[] }
   if (f.type === "intersect") faces.push(...f.bodies.map(x => x.name));
   if (f.type === "replaceface") { faces.push(...f.faces.map(x => x.name)); if (f.surface) faces.push(f.surface.name); }
   weldRefs(f, faces, features);
+  // A custom feature (SC11) uses what its output uses, less its own output.
+  if (f.type === "custom") for (const g of f.made) {
+    const r = featureRefs(g);
+    const own = (x: string) => x.split(":")[0].split("~")[0] === f.id;
+    faces.push(...r.faces.filter(x => !own(x)));
+    features.push(...r.features.filter(x => !own(x)));
+  }
   return { faces, features };
 }
+
+/** The feature a face name or feature id belongs to: `<id>:…` and a custom feature's `<id>~<k>` (SC11). */
+export function ownerId(name: string): string { return name.split(":")[0].split("~")[0]; }
 
 /** Features that use this one (a sketch's extrude, a face's sketch on it...). */
 export function dependants(doc: PartDoc, id: string): Feature[] {
@@ -258,7 +272,7 @@ export function dependants(doc: PartDoc, id: string): Feature[] {
   const idx = doc.features.findIndex(f => f.id === id);
   const uses = (f: Feature, x: string) => {
     const r = featureRefs(f);
-    return r.features.includes(x) || r.faces.some(n => n.startsWith(`${x}:`));
+    return r.features.some(n => ownerId(n) === x) || r.faces.some(n => ownerId(n) === x);
   };
   const ids = new Set([id]);
   for (const f of doc.features.slice(idx + 1)) if ([...ids].some(x => uses(f, x))) { out.push(f); ids.add(f.id); }
@@ -307,7 +321,8 @@ export function setSuppressed(d: PartDoc, id: string, on: boolean): string[] {
 export function parents(doc: PartDoc, f: Feature): string[] {
   const r = featureRefs(f);
   const ids = new Set(r.features);
-  for (const n of r.faces) ids.add(n.split(":")[0]);
+  for (const n of r.features) ids.add(ownerId(n));
+  for (const n of r.faces) ids.add(ownerId(n));
   return doc.features.filter(g => ids.has(g.id)).map(g => g.id);
 }
 
@@ -320,7 +335,7 @@ export function orderProblem(features: Feature[]): { feature: Feature; parent: F
   const ids = new Set(features.map(f => f.id));
   for (const f of features) {
     const r = featureRefs(f);
-    const need = new Set([...r.features, ...r.faces.map(n => n.split(":")[0])]);
+    const need = new Set([...r.features, ...r.faces].map(ownerId));
     for (const p of need) if (ids.has(p) && !seen.has(p) && p !== f.id) return { feature: f, parent: features.find(g => g.id === p)! };
     seen.add(f.id);
   }

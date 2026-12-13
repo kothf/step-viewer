@@ -66,13 +66,13 @@ Out of scope: scripts that click the user interface (UI automation), scripts tha
 | SC4b | Drawings: `mc.drawing()` with standard views and a sheet format, export PDF/DXF | AT-SC4-5..6 pass (done in 1.895.0) |
 | SC4c | Run a macro on many files (desktop app: a folder) with a summary | AT-SC4-7..8 pass (done in 1.900.0) |
 | SC5 | API reference in Help, TypeScript declarations and completion in the editor, examples library of 12+ scripts | AT-SC5-1..4 pass (done in 1.908.0) |
-| SC6 | Document data: custom properties, material, configurations and their table, mass properties with inertia, rename and reorder features | AT-SC6-1..6 pass |
-| SC7 | Sketch relations and dimensions, reading a sketch (entities, solved points, how defined), splines, ellipses, text, offset | AT-SC7-1..6 pass |
-| SC8a | Geometry queries: the feature that made a face, the values that drive it, faces by kind or direction, neighbouring faces, measure between faces, axes and points | AT-SC8a-1..6 pass |
-| SC8b | Typed builders for the common features (hole, shell, draft, linear/circular pattern, mirror, sweep, loft, thread, axis, helix) | AT-SC8b pass |
-| SC9 | Files and events (SC9a files and questions, section 15.5; SC9b event macros, section 15.6): export STEP/STL/3MF/DXF from a run, insert a body from a picked file, event macros (on open, before save, on a variable change; section 15.6), questions during a run (value, pick, yes/no) | AT-SC9-1..7, AT-SC9b-1..5 pass |
-| SC10 | Drawings: open and change a drawing, views by name (section, detail, projected), dimensions from the model, notes, balloons and BOM table, sheets | AT-SC10-1..8 pass |
-| SC11 | Custom features: a plugin command kept in the Features tree that runs again on every rebuild with its parameters (editable like any feature) | AT-SC11-1..5 pass |
+| SC6 | Document data: custom properties, material, configurations and their table, mass properties with inertia, rename and reorder features | AT-SC6-1..6 pass (done in 1.938.0) |
+| SC7 | Sketch relations and dimensions, reading a sketch (entities, solved points, how defined), splines, ellipses, text, offset | AT-SC7-1..6 pass (done in 1.943.0) |
+| SC8a | Geometry queries: the feature that made a face, the values that drive it, faces by kind or direction, neighbouring faces, measure between faces, axes and points | AT-SC8a-1..6 pass (done in 1.939.0) |
+| SC8b | Typed builders for the common features (hole, shell, draft, linear/circular pattern, mirror, sweep, loft, thread, axis, helix) | AT-SC8b pass (done in 1.944.0) |
+| SC9 | Files and events (SC9a files and questions, section 15.5; SC9b event macros, section 15.6): export STEP/STL/3MF/DXF from a run, insert a body from a picked file, event macros (on open, before save, on a variable change; section 15.6), questions during a run (value, pick, yes/no) | AT-SC9-1..7, AT-SC9b-1..5 pass (done in 1.946.0 and 1.947.0) |
+| SC10 | Drawings: open and change a drawing, views by name (section, detail, projected), dimensions from the model, notes, balloons and BOM table, sheets | AT-SC10-1..8 pass (done in 1.949.0) |
+| SC11 | Custom features: a plugin command kept in the Features tree that runs again on every rebuild with its parameters (editable like any feature) | AT-SC11-1..5 pass (done in 1.950.0) |
 | SC12 | Assemblies further: solved placements, interference and mass properties, replace component, sub-assemblies, recording in assemblies; vault and analysis access | AT-SC12-1..8 pass |
 
 Limits named up front:
@@ -302,7 +302,7 @@ Compared with the macro and API interfaces of the large CAD apps: one desktop CA
 | Batch | Loop over files and folders | Run on files / folder | — | — |
 | Events | Rules run on rebuild, save, open, parameter change (iLogic triggers; event handlers) | None | Event macros | SC9 |
 | User interface | Add-in commands with forms and selection inputs | Plugin commands with value parameters, quick bar buttons | Questions during a run (value, pick a face/edge, yes/no) | SC9 |
-| Custom parametric features | Onshape FeatureScript features; FreeCAD scripted objects; user features of NX | None: a macro writes ordinary features once | A plugin feature kept in the tree, run again on each rebuild | SC11 |
+| Custom parametric features | Onshape FeatureScript features; FreeCAD scripted objects; user features of NX | None: a macro writes ordinary features once | A plugin feature kept in the tree, run again when what it is made from changes | SC11 |
 | Recording | Macro recording | Parts | Assemblies | SC12 |
 | Debugging | Breakpoints, step, watch (VBA editor, IDE) | Console, line of the error, `log` | Not planned: a browser cannot pause a worker; `log` and the error line stay the tools | — |
 | PDM / vault | Check in/out, search, properties of vault files | None | Read the open vault: search, properties, check in/out of the open document | SC12 |
@@ -451,3 +451,24 @@ Split from SC9: files and questions here, event macros in SC9b.
 | AT-SC10-6 | Scales as numbers and ratios; the page's own labels | "1:5", 2 = 2:1; names in the page's words |
 | AT-SC10-7 (hands-on) | The plate's drawing open: a detail of a hole, a section, a removed view, dimensions and a note | all on the sheet, the section clear of the other views; one Ctrl+Z takes it all back |
 | AT-SC10-8 (hands-on) | A view with no room left after a note | the window says why; the drawing is as it was |
+
+### 15.8 SC11: custom features
+
+A plugin command marked `"feature": true` does not change the part once: it adds one custom feature to the Features tree. The feature keeps the plugin's name, the command and the values typed, and the features its script made (its output). The kernel builds that output in place of the feature; the page runs the script again whenever what the output is made from changes.
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-160 | A plugin command may carry `"feature": true`. Run from the Macros tab of a part, it asks its values as before, then adds one custom feature at the rollback bar (named after the command, `Label1`, `Label2`…) as one undo step. |
+| FR-SC-161 | The script of a custom feature sees the part as it is before the feature (no rollback bar), `mc.params` = the feature's values. What it adds is the feature's output; its features get the ids `<feature>~0`, `<feature>~1`… by place, so face names stay the same from run to run and later features on them keep working. |
+| FR-SC-162 | The script runs again when the features before it, the variables, the units, its values or the plugin's release change (a key over them); not for a comment or who suppressed it. One feature runs at a time; the tree shows ⟳ on it meanwhile. The new output replaces the old one without an undo step of its own, so the edit that started it stays one undo step and Undo brings the old output back without running anything. |
+| FR-SC-163 | A run that removes or changes an earlier feature, changes the variables, adds a custom feature, asks a question, runs out of time, fails or makes nothing is refused: the old output stays, the feature shows "Could not run again: why" as a warning and the toast says so; it is not tried again until something changes. A feature with no output yet fails with the reason. |
+| FR-SC-164 | A double-click (or Edit feature) opens the plugin's values window with the feature's values; OK is one undo step. A plugin that is not installed, turned off or lost the command says so; the output stays and the part still builds, opens and saves without the plugin. |
+| FR-SC-165 | Suppress, rollback, freeze, delete, reorder and parent/child marks work on the custom feature as on any feature: its output is suppressed with it, the bars move past it as one feature, references to faces of its output name it as their parent. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC11-1 | A plugin with a feature command; a boss of r 5, h 20 on an 80 × 40 × 10 block | read and refused right; ids `~0`, `~1`; volume 32,000 + 500π mm³; one status per tree feature |
+| AT-SC11-2 | New values, then one Ctrl+Z (smoke) | the script runs again; Undo brings the old output and volume back without a run |
+| AT-SC11-3 | A cut on the boss's top face after it; the block made 20 thick | the key changes, ids stay, the cut still works: 64,000 + 455π mm³ |
+| AT-SC11-4 | The plugin missing; nothing made; suppressed; rolled back | old output kept with "Could not run again"; E-CUSTOM; suppressed with it; the bar before it leaves its output out |
+| AT-SC11-5 (hands-on) | Install the plugin, add the feature, edit by double-click, undo, save and open without the plugin | as above, through the interface |
