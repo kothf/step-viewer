@@ -306,7 +306,7 @@ Compared with the macro and API interfaces of the large CAD apps: one desktop CA
 | Recording | Macro recording | Parts, assemblies | None | SC12b (1.954.0) |
 | Debugging | Breakpoints, step, watch (VBA editor, IDE) | Console, line of the error, `log` | Not planned: a browser cannot pause a worker; `log` and the error line stay the tools | — |
 | PDM / vault | Check in/out, search, properties of vault files | None | Read the open vault: search, properties, check in/out of the open document | SC12 |
-| Simulation | Set up and run studies, read results | None | Run a study of the part and read its main results | SC12 |
+| Simulation | Set up and run studies, read results | Parts: static, modal, buckling and thermal studies set up, solved, main results read | Flow studies, assemblies, plots and probes from macros | SC12d (1.958.0) |
 | Running from outside | COM/.NET from another program, headless batch | Inside the app only | Not planned now: the desktop app's command line could run a macro later | — |
 
 Rules for every slice below: reference cases and pass numbers are written before code, every new call goes into `apiDocs.ts` (docs and `mc.d.ts` regenerate), every new example runs in `tests/unit/scriptDocs.test.ts`, `apiVersion` stays 1 (only additions).
@@ -513,3 +513,47 @@ Record now works over an open assembly too. Stop compares the assembly at Record
 | AT-SC12b-4 | No change; a new washer part inserted | nothing recorded; the washer comes back as a new part |
 | AT-SC12b-5 (smoke) | Record in an open assembly, move a component, Stop | a macro with one `a.move` line is saved |
 | AT-SC12b-6 (hands-on) | Record in the Pin joint assembly, insert a part from the Insert panel, add a mate by clicks, Stop, undo everything, run the recording | the assembly comes back as it was at Stop |
+
+### 15.11 SC12c: the vault
+
+A macro reads the open vault and checks the open document out and in. Nothing here works without a vault open in the app: `mc.vault` is null then. Reading goes to the page (the sandbox has no storage); check out and check in of the open document are done by the page after the run, in this order: check out, apply the run's changes, save the working copy, check in. A run that fails does none of them.
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-180 | `mc.vault` gives the vault's `name`, the `user` working in it, and `current`: the vault file of the document on screen (part, assembly or drawing) or null. A file is described as `{ id, path, name, folder, kind, version, revision, state, checkedOutBy, mine, date, user, comment, card }` (`version` and `date`, `user`, `comment` of its latest version; `card` = data card values). |
+| FR-SC-181 | `await mc.vault.search(text | { text, state, kind, revision, checkedOutBy, folder, from, to, fields, content })` gives the files the vault's own search finds, sorted by path; unknown keys and kinds are refused with the list of known ones. `files(folder?)` lists a folder and the folders below it. |
+| FR-SC-182 | `file(ref)` takes an id, a path or a file name; a name two files share is refused with both paths, an unknown one with the nearest names. `history(ref)` gives each version (`version`, `revision`, `state`, `date`, `user`, `comment`), `whereUsed(ref)` and `contains(ref)` the reference trees `{ path, version, qty, children }`. |
+| FR-SC-183 | `checkOut()` checks the open document out when the run ends well; refused at the call when there is no vault file on screen, it is checked out by someone else, its state cannot be checked out, or the vault has a newer version than the one on screen. Checked out to this user already = nothing to do. |
+| FR-SC-184 | `checkIn(comment, { keep })` checks the open document in after the run's changes are applied (the next version, or no new version when nothing changed); refused at the call when the vault wants a comment and gets none, or the document is not checked out to this user and `checkOut()` was not called first. The console says the version made. |
+| FR-SC-185 | A run that changes a vault document that is read-only and does not check it out still changes it on screen, and the console says that Save will not reach the vault until it is checked out. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC12c-1 | A vault with Plate.mcadprt, Pin.mcadprt, Box.mcadasm (uses both) and a drawing | `search("plate")` finds Plate; `search({ kind: "assembly" })` finds Box; `search({ colour: "red" })` is refused naming the known keys |
+| AT-SC12c-2 | Same vault, Pin checked in twice | `history("Pin.mcadprt")` gives versions 1 to 3 with their comments; `whereUsed("Pin.mcadprt")` gives Box; `contains("Box.mcadasm")` gives Plate and Pin |
+| AT-SC12c-3 | Two files named Plate.mcadprt in two folders | `file("Plate.mcadprt")` is refused naming both paths; `file("a/Plate.mcadprt")` works |
+| AT-SC12c-4 | A part from the vault, checked in; a macro calls `checkOut()`, adds a feature and `checkIn("Added a hole")` | the vault has a new version with that comment and the feature; the part is checked in again |
+| AT-SC12c-5 | The same with the part checked out by someone else | the run stops at `checkOut()` naming the user; nothing changes |
+| AT-SC12c-6 (smoke) | A browser vault, a part added and opened from it, a macro with `checkOut()` and `checkIn("x")` | version 2 in the vault |
+| AT-SC12c-7 (hands-on) | Vault explorer next to the Macros window: a macro that lists every released part and its revision, then checks the open part out, changes a variable and checks it in | the list matches the explorer; the explorer shows the new version |
+
+### 15.12 SC12d: studies from macros
+
+A macro sets up studies of a part the way the Simulation tab does and solves them. The study lives in the part (`PartDoc.studies`), so the tab shows it after the run and Undo takes it back with the rest. Solving goes to the page (the sandbox has no solver): the page builds the part as the run has it, runs the same passes the tab would in a solver worker, and answers with the main numbers; the run's clock stops meanwhile. Parts only; flow studies, assemblies, loads from other studies and 3D printed sections are refused by name.
+
+| ID | Requirement |
+| --- | --- |
+| FR-SC-190 | `part.studies()` lists `{ name, kind, supports, loads }`; `part.study(name)` gives a study or null; `part.newStudy(kind = "static", name?)` adds a static, modal, buckling or thermal study (a name in use is refused); `removeStudy(study)`. |
+| FR-SC-191 | A study handle adds items named as on the tab: `fixed`, `sliding`, `force` (a number or text with a unit pushes into the faces, `[x, y, z]` N acts along the axes), `pressure`, `gravity` (static, modal, buckling); `temperature`, `convection` (`"all"` = every open face), `radiation`, `heat` (`"body"` = the whole part) (thermal); an item that does not fit the kind is refused naming it. `set({ passes, modes, ambient, accuracy })`, `items()`, `remove(item)`. |
+| FR-SC-192 | `await part.solve(study)` gives `{ study, kind, passes, converged, errorPct, seconds }` plus static: `maxStress`, `maxDisplacement`, `safetyFactor`, `reaction`, `cases`; modal: `frequencies`, `rigidModes`, `massKg`; buckling: `factors`, `reversed`; thermal: `maxTemp`, `minTemp`, `heatIn` (and `time` for a warm-up). |
+| FR-SC-193 | A solve with no material, a material missing what the study needs, no support or load, or a face that is gone stops the run with a plain message; nothing is applied. A run on files, a custom feature and the assistant cannot solve. |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-SC12d-1 | Steel bar 200 × 20 × 10 held at one end, 100 N across the 20 mm side at the other | tip displacement within 8 % of FL³/3EI; reaction 100 N; safety factor = 235 / highest stress |
+| AT-SC12d-2 | Same bar, modal | first frequency within 5 % of the cantilever's 1.875² √(EI/ρA) / 2πL² |
+| AT-SC12d-3 | Same bar, thermal: 20 °C at one end, 5 W at the other | highest temperature within 3 % of 20 + QL/(kA); heat in 5 W |
+| AT-SC12d-4 | Column 10 × 10 × 300 held at its foot, pushed at its top | lowest buckling factor within 6 % of π²EI/(4L²) / load |
+| AT-SC12d-5 | Items listed, settings and removal; "2 bar" and gravity stored in the tab's units | 0.2 MPa; [0, 0, −9807] mm/s² |
+| AT-SC12d-6 | Refusals | no material, a flow study, a load on a modal study, a run that cannot solve: each a plain message, no solve made |
+| AT-SC12d-7 (smoke, hands-on) | The app: a macro makes the bar, sets up the static study and solves it; then a thermal study | stress near 30 MPa and tip near 0.19 mm; the study on the Simulation tab; the thermal rise matches QL/(kA) |

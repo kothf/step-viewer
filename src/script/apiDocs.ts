@@ -13,7 +13,9 @@ export type Owner =
   | "HoleOptions" | "LinearPatternOptions" | "CircularPatternOptions" | "HelixOptions" | "SweepOptions" | "LoftOptions" | "ThreadOptions"
   | "DrawingView" | "SheetInfo" | "ModelViewOptions" | "SectionOptions" | "DetailOptions"
   | "Ask" | "ExportOptions" | "Exported" | "TextFile" | "ValueOptions" | "PickOptions" | "MacroEvent"
-  | "AsmBuildInfo" | "Overlap" | "Replaced";
+  | "AsmBuildInfo" | "Overlap" | "Replaced"
+  | "Study" | "StudyItem" | "StudyBrief" | "StudyResult" | "StudySettings"
+  | "Vault" | "VaultFile" | "VaultVersion" | "VaultTree" | "VaultSearch" | "CheckInOptions";
 
 export interface ApiMember {
   owner: Owner;
@@ -30,7 +32,7 @@ export interface ApiMember {
 }
 
 /** Where an example runs: a fresh plate part, or a fresh assembly of a plate and a pin. */
-export type ExampleContext = "part" | "asm";
+export type ExampleContext = "part" | "asm" | "vault";
 export const PRELUDE: Record<ExampleContext, string> = {
   part: `const p = mc.newPart("Plate");
 const s = p.sketch("XY");
@@ -47,10 +49,12 @@ s.circle(0, 0, 4);
 const body = pin.extrude(s, 30);
 const P = a.insert(plate);
 const Q = a.insert(pin, { at: [0, 0, 20] });`,
+  vault: `const v = mc.vault;
+if (!v) throw new Error("Open a vault first");`,
 };
 
 /** Which prelude an owner's examples run after. */
-export const CONTEXT: Partial<Record<Owner, ExampleContext>> = { global: "part", Mc: "part", Ask: "part", Part: "part", Feature: "part", Sketch: "part", Drawing: "part", DrawingView: "part", Asm: "asm", Component: "asm" };
+export const CONTEXT: Partial<Record<Owner, ExampleContext>> = { global: "part", Mc: "part", Ask: "part", Part: "part", Feature: "part", Sketch: "part", Drawing: "part", DrawingView: "part", Asm: "asm", Component: "asm", Vault: "vault", Study: "part" };
 
 /** Handle owners in the order the reference lists them, with a heading line each. */
 export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
@@ -60,6 +64,8 @@ export const SECTIONS: { owner: Owner; title: string; intro: string }[] = [
   { owner: "Part", title: "Part", intro: "A part: `mc.part`, `mc.newPart()` or `asm.part()`. Builders add features at the end (before a rolled-back bar, like the commands)." },
   { owner: "Feature", title: "Feature", intro: "What `extrude`, `cut`, `revolve`, `fillet`, `chamfer`, `plane` and `add` give back: names its faces and edges." },
   { owner: "Sketch", title: "Sketch", intro: "What `part.sketch()` gives back. Every method returns the ids of what it drew, for `feature.face(id)`. A sketch also has every Feature member." },
+  { owner: "Study", title: "Study", intro: "A study of the part: `part.newStudy()` or `part.study()`. Supports, loads and settings are kept in the part like the Simulation tab's; `await part.solve(study)` runs it and gives the main results. Values are N, MPa, mm, °C, W unless a string with a unit is given (\"2 kN\", \"2 bar\", \"5 W\"). Parts only." },
+  { owner: "Vault", title: "mc.vault", intro: "The vault open in the app (null when none is open or it is locked). Reads ask the vault while the run waits; `checkOut()` and `checkIn()` are done by the app after the run ends well, check out before the run's changes are applied and check in after them. A run on files or an event macro has no vault." },
   { owner: "Asm", title: "Assembly", intro: "An assembly: `mc.asm` or `mc.newAsm()`. Its parts are embedded part documents." },
   { owner: "Component", title: "Component", intro: "What `asm.insert()` and `asm.component()` give back." },
   { owner: "Drawing", title: "Drawing", intro: "What `mc.drawing()` and `mc.activeDrawing` give back. Steps are recorded while the macro runs and the page carries them out on the drawing after it ends, as one undo step; an error in any step leaves the drawing as it was. Sheet points are mm from the sheet's bottom-left corner, y up; model points are part mm. One drawing per run." },
@@ -73,6 +79,8 @@ export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildErr
   "HoleOptions", "LinearPatternOptions", "CircularPatternOptions", "HelixOptions", "SweepOptions", "LoftOptions", "ThreadOptions",
   "ExportOptions", "Exported", "TextFile", "ValueOptions", "PickOptions", "MacroEvent",
   "AsmBuildInfo", "Overlap", "Replaced",
+  "StudyItem", "StudyBrief", "StudyResult", "StudySettings",
+  "VaultFile", "VaultVersion", "VaultTree", "VaultSearch", "CheckInOptions",
   "SheetInfo", "ModelViewOptions", "SectionOptions", "DetailOptions"];
 
 const m = (owner: Owner, name: string, sig: string, doc: string, ex?: string): ApiMember => ({ owner, name, sig, kind: "method", doc, ...(ex ? { ex } : {}) });
@@ -98,8 +106,57 @@ export const API: ApiMember[] = [
   p("Mc", "event", "MacroEvent | null", "Why the macro is running when it runs on its own (set in the Macros window: a part opens, before it is saved, a variable changes); null when it was started by hand.", `if (mc.event?.kind === "vars") log("Changed:", mc.event.vars?.join(", "));`, ro),
   m("Mc", "selection", "(): Selection", "What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`.", `const sel = mc.selection();\nlog(sel.faces.length, "faces,", sel.edges.length, "edges");`),
   p("Mc", "ask", "Ask", "Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file.", `const w = await mc.ask.value("Plate width?", 100);\nlog(w);`, ro),
+  p("Mc", "vault", "Vault | null", "The vault open in the app: search it, read files' history and references, check the document on screen out and in. Null when no vault is open.", `if (mc.vault) log("Vault", mc.vault.name, "as", mc.vault.user);`, ro),
   m("Mc", "drawing", "(options?: DrawingOptions): Drawing", "Asks for a drawing of the part (or assembly) as it is when the macro ends: standard views on one sheet, title block filled. One per run.", `mc.drawing({ size: "A4", title: "Plate", number: "PL-1" });`),
   p("Mc", "activeDrawing", "Drawing | null", "The drawing open on screen, to change it: the same steps as a new drawing. Null when no drawing is open. While a drawing is open, macros cannot reach parts or assemblies.", `log(mc.activeDrawing === null);`, ro),
+
+  // ---------- mc.vault ----------
+  p("Vault", "name", "string", "The vault's name.", `log(v.name);`, ro),
+  p("Vault", "user", "string", "Who works in the vault on this computer.", `log(v.user);`, ro),
+  p("Vault", "current", "VaultFile | null", "The vault file of the document on screen when the run started, or null when it is not a vault file.", `if (v.current) log(v.current.path, "version", v.current.version);`, ro),
+  m("Vault", "search", "(query: string | VaultSearch): Promise<VaultFile[]>", "Files the vault's search finds, sorted by path: a text looks in names, paths and data cards; an object narrows by state, kind, revision, who has it checked out, folder, dates, data card fields or text inside documents. Release outputs (PDF, STEP made at release) are left out.", `const parts = await v.search({ kind: "part", state: "Released" });\nfor (const f of parts) log(f.path, f.revision);`),
+  m("Vault", "files", "(folder?: string): Promise<VaultFile[]>", "Every file in a folder and the folders below it; every file with no folder.", `for (const f of await v.files("Brackets")) log(f.name, f.state);`),
+  m("Vault", "file", "(ref: string): Promise<VaultFile>", "One file by id, path or file name. A name two folders share is refused with both paths; a name not found gets the nearest names.", `const f = await v.file("Brackets/Plate.mcadprt");\nlog(f.checkedOutBy ?? "nobody has it");`),
+  m("Vault", "history", "(ref: string): Promise<VaultVersion[]>", "The file's versions, oldest first.", `for (const h of await v.history("Plate.mcadprt")) log(h.version, h.user, h.comment);`),
+  m("Vault", "whereUsed", "(ref: string): Promise<VaultTree[]>", "The files whose latest version uses this one, each with the files using it in turn.", `for (const u of await v.whereUsed("Plate.mcadprt")) log(u.path, "uses it", u.qty, "times");`),
+  m("Vault", "contains", "(ref: string): Promise<VaultTree[]>", "The files this one uses, at the versions its latest version was checked in with.", `for (const c of await v.contains("Frame.mcadasm")) log(c.path, "v" + c.version);`),
+  m("Vault", "checkOut", "(): boolean", "Checks the document on screen out to you when the run ends well, before its changes are applied; false when it is checked out to you already. Refused when it is not a vault file, someone else has it, its state cannot be checked out, or the vault has a newer version than the one on screen.", `if (v.current && !v.current.checkedOutBy) v.checkOut();`),
+  m("Vault", "checkIn", "(comment?: string, options?: CheckInOptions): void", "Checks the document on screen in after the run's changes are applied, as the next version (none when nothing changed). It must be checked out to you, or by `checkOut()` in this run; the vault may need a comment.", `if (v.current?.mine) v.checkIn("Holes moved by macro", { keep: true });`),
+  p("VaultFile", "id", "string", "The file's id in the vault.", undefined, ro),
+  p("VaultFile", "path", "string", "Path in the vault, folders joined by /.", undefined, ro),
+  p("VaultFile", "name", "string", "File name with its extension.", undefined, ro),
+  p("VaultFile", "folder", "string", "Folder path (\"\" at the top).", undefined, ro),
+  p("VaultFile", "kind", "string", "part, assembly, drawing, STEP, PDF, DXF, image, spreadsheet or file.", undefined, ro),
+  p("VaultFile", "version", "number", "Latest version number.", undefined, ro),
+  p("VaultFile", "revision", "string | null", "Revision, once released.", undefined, ro),
+  p("VaultFile", "state", "string", "Lifecycle state, such as \"Draft\" or \"Released\".", undefined, ro),
+  p("VaultFile", "checkedOutBy", "string | null", "Who has it checked out, or null.", undefined, ro),
+  p("VaultFile", "mine", "boolean", "Checked out to you on this computer.", undefined, ro),
+  p("VaultFile", "date", "string", "When the latest version was checked in (ISO time).", undefined, ro),
+  p("VaultFile", "user", "string", "Who checked the latest version in.", undefined, ro),
+  p("VaultFile", "comment", "string", "The latest version's comment.", undefined, ro),
+  p("VaultFile", "card", "Readonly<Record<string, string>>", "Data card fields by name.", undefined, ro),
+  p("VaultVersion", "version", "number", "Version number.", undefined, ro),
+  p("VaultVersion", "revision", "string | null", "Revision at that version.", undefined, ro),
+  p("VaultVersion", "state", "string", "State the version was checked in with.", undefined, ro),
+  p("VaultVersion", "date", "string", "When (ISO time).", undefined, ro),
+  p("VaultVersion", "user", "string", "Who.", undefined, ro),
+  p("VaultVersion", "comment", "string", "The check-in comment.", undefined, ro),
+  p("VaultTree", "path", "string", "The file's path.", undefined, ro),
+  p("VaultTree", "version", "number", "The version meant.", undefined, ro),
+  p("VaultTree", "qty", "number", "How many times it is used.", undefined, ro),
+  p("VaultTree", "children", "VaultTree[]", "The next level.", undefined, ro),
+  p("VaultSearch", "text", "string", "Words in the name, path or data card.", undefined, opt),
+  p("VaultSearch", "state", "string", "Lifecycle state.", undefined, opt),
+  p("VaultSearch", "kind", "string", "part, assembly, drawing, STEP, PDF, DXF, image, spreadsheet or file.", undefined, opt),
+  p("VaultSearch", "revision", "string", "Revision.", undefined, opt),
+  p("VaultSearch", "checkedOutBy", "string", "Who has it checked out.", undefined, opt),
+  p("VaultSearch", "folder", "string", "Only files in this folder and below.", undefined, opt),
+  p("VaultSearch", "from", "string", "Checked in on or after this date (\"2026-12-01\").", undefined, opt),
+  p("VaultSearch", "to", "string", "Checked in on or before this date.", undefined, opt),
+  p("VaultSearch", "fields", "Record<string, string>", "Data card values that must match.", undefined, opt),
+  p("VaultSearch", "content", "string", "Text inside the documents (feature names, notes, properties).", undefined, opt),
+  p("CheckInOptions", "keep", "boolean", "Keep it checked out after the check-in (false).", undefined, opt),
 
   // ---------- mc.ask ----------
   m("Ask", "value", "(prompt: string, def?: number, options?: ValueOptions): Promise<number>", "Asks for a number. The person may type a unit (\"2 in\", \"30 deg\"); the answer comes in mm, degrees, or as typed with unit \"none\".", `const t = await mc.ask.value("Plate thickness?", 20, { min: 1, max: 100 });\np.edit(plate, { depth: t });`),
@@ -173,6 +230,21 @@ log(n.length);`),
   m("Part", "measure", "(a: FaceRef | string | V3, b: FaceRef | string | V3): Promise<Measured>", "Distance and angle between flat faces, round faces (by their axis), spheres (by their centre) and points [x, y, z]. Distance is null where the two meet (planes at an angle); angle is null with a point.", `const m = await p.measure(plate.face("top"), plate.face("bottom"));
 log(m.distance, m.angle);`),
 
+  m("Part", "studies", "(): StudyBrief[]", "The part's studies: name, kind and how many supports and loads each has.", `p.newStudy("static", "Bending");
+log(p.studies().map(s => s.name).join(", "));`),
+  m("Part", "study", "(name: string): Study | null", "A study by its name, or null.", `p.newStudy();
+const st = p.study("Static 1");
+log(st?.kind);`),
+  m("Part", "newStudy", "(kind?: \"static\" | \"modal\" | \"buckling\" | \"thermal\", name?: string): Study", "Adds a study (static by default). Flow studies are made on the Simulation tab.", `const st = p.newStudy("modal", "Vibration");
+st.fixed(plate.face(sides[0]));`),
+  m("Part", "removeStudy", "(study: string | Study): void", "Deletes a study.", `const st = p.newStudy();
+p.removeStudy(st);`),
+  m("Part", "solve", "(study: string | Study): Promise<StudyResult>", "Runs a study of the part as it is now and gives its main results. The run waits (the clock stops meanwhile); a run on files and the assistant cannot solve. Give the part a material first.", `p.material = "Steel S235JR";
+const st = p.newStudy();
+st.fixed(plate.face(sides[3]));
+st.force(plate.face(sides[1]), [0, -100, 0]);
+const r = await p.solve(st);
+log(r.maxStress, "MPa, safety factor", r.safetyFactor);`),
   // ---------- feature ----------
   p("Feature", "id", "string", "Id in the document; stays when the feature is renamed.", `log(plate.id);`, ro),
   p("Feature", "name", "string", "Name in the Features tree.", `log(plate.name);`, ro),
@@ -209,6 +281,36 @@ log(m.distance, m.angle);`),
   m("Sketch", "dimensions", "(): SketchDimension[]", "Every dimension of the sketch.", `log(s.dimensions());`),
   m("Sketch", "status", "(): SketchStatus", "Whether the sketch is fully defined, under defined, over defined or in conflict, and what can still move.", `log(s.status().state);`),
 
+  // ---------- study ----------
+  p("Study", "name", "string", "The study's name.", `log(p.newStudy().name);`, ro),
+  p("Study", "kind", "\"static\" | \"modal\" | \"buckling\" | \"thermal\" | \"flow\"", "What it works out.", `log(p.newStudy("thermal").kind);`, ro),
+  m("Study", "fixed", "(faces: Face | Face[]): StudyItem", "Holds faces still (static, modal, buckling).", `const st = p.newStudy();
+st.fixed(plate.face(sides[3]));`),
+  m("Study", "sliding", "(faces: Face | Face[]): StudyItem", "Lets faces slide in their plane but not leave it.", `const st = p.newStudy();
+st.sliding(plate.face("bottom"));`),
+  m("Study", "force", "(faces: Face | Face[], value: number | string | V3): StudyItem", "A force spread over faces: a number or \"2 kN\" pushes into the faces, [x, y, z] N acts along those axes.", `const st = p.newStudy();
+st.force(plate.face("top"), "2 kN");
+st.force(plate.face(sides[1]), [0, -100, 0]);`),
+  m("Study", "pressure", "(faces: Face | Face[], value: number | string): StudyItem", "Pressure on faces, MPa (or \"2 bar\", \"50 kPa\").", `const st = p.newStudy();
+st.pressure(plate.face("top"), "2 bar");`),
+  m("Study", "gravity", "(dir?: V3, g?: number): StudyItem", "The part's own weight: direction (default down, [0, 0, -1]) and g in m/s² (default 9.80665).", `const st = p.newStudy();
+st.gravity();`),
+  m("Study", "temperature", "(faces: Face | Face[], t: number): StudyItem", "Holds faces at a temperature, °C (thermal).", `const st = p.newStudy("thermal");
+st.temperature(plate.face("bottom"), 20);`),
+  m("Study", "convection", "(faces: Face | Face[] | \"all\", h: number, ambient?: number): StudyItem", "Air carries heat away: film coefficient W/(m²·K), air °C (default the study's). \"all\" = every open face.", `const st = p.newStudy("thermal");
+st.convection("all", 10);`),
+  m("Study", "radiation", "(faces: Face | Face[] | \"all\", emissivity?: number): StudyItem", "Heat radiated to the surroundings (emissivity default 0.9).", `const st = p.newStudy("thermal");
+st.radiation("all", 0.85);`),
+  m("Study", "heat", "(faces: Face | Face[] | \"body\", watts: number | string): StudyItem", "Heat made on faces or in the whole body (\"body\"), W.", `const st = p.newStudy("thermal");
+st.heat("body", "5 W");`),
+  m("Study", "set", "(settings: StudySettings): void", "Passes, mode count, air temperature or accuracy target.", `const st = p.newStudy("modal");
+st.set({ modes: 6, passes: 3 });`),
+  m("Study", "items", "(): StudyItem[]", "Its supports and loads, by name and type.", `const st = p.newStudy();
+st.fixed(plate.face(sides[3]));
+log(st.items().map(i => i.name));`),
+  m("Study", "remove", "(item: string | StudyItem): void", "Deletes a support or load.", `const st = p.newStudy();
+const f = st.fixed(plate.face(sides[3]));
+st.remove(f);`),
   // ---------- assembly ----------
   p("Asm", "name", "string", "The assembly's name; can be set.", `a.name = "Hinge";`),
   m("Asm", "parts", "(): PartInfo[]", "The parts inside the assembly and how many components use each.", `log(a.parts());`),
@@ -532,6 +634,36 @@ log(m.distance, m.angle);`),
   p("Overlap", "a", "string", "First component.", undefined, ro),
   p("Overlap", "b", "string", "Second component.", undefined, ro),
   p("Overlap", "volume", "number", "Shared volume, mm³ (0 = they touch).", undefined, ro),
+  p("StudyItem", "name", "string", "As on the Simulation tab (\"Fixed support 1\").", undefined, ro),
+  p("StudyItem", "type", "string", "fixed, sliding, force, pressure, gravity, temp, conv, rad, heat, …", undefined, ro),
+  p("StudyBrief", "name", "string", "The study's name.", undefined, ro),
+  p("StudyBrief", "kind", "string", "static, modal, buckling, thermal or flow.", undefined, ro),
+  p("StudyBrief", "supports", "number", "How many supports (thermal: cooling items).", undefined, ro),
+  p("StudyBrief", "loads", "number", "How many loads (thermal: heat items).", undefined, ro),
+  p("StudySettings", "passes", "number", "Passes, 1 to 6.", undefined, opt),
+  p("StudySettings", "modes", "number", "Modes to find (modal, buckling).", undefined, opt),
+  p("StudySettings", "ambient", "number", "Air temperature, °C (thermal).", undefined, opt),
+  p("StudySettings", "accuracy", "number", "Stop once the energy changes less than this, %.", undefined, opt),
+  p("StudyResult", "study", "string", "The study's name.", undefined, ro),
+  p("StudyResult", "kind", "\"static\" | \"modal\" | \"buckling\" | \"thermal\"", "What was worked out.", undefined, ro),
+  p("StudyResult", "passes", "number", "Passes run.", undefined, ro),
+  p("StudyResult", "converged", "boolean", "Whether the last pass met the accuracy target.", undefined, ro),
+  p("StudyResult", "errorPct", "number | null", "Error estimate of the last pass, % (null = not known).", undefined, ro),
+  p("StudyResult", "seconds", "number", "How long the solve took.", undefined, ro),
+  p("StudyResult", "maxStress", "number", "Static: highest von Mises stress, MPa.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "maxDisplacement", "number", "Static: highest displacement, mm.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "safetyFactor", "number | null", "Static: yield strength over the highest stress (null without a yield strength).", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "reaction", "V3", "Static: the supports' total force, N.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "cases", "{ name: string; maxStress: number; maxDisplacement: number; safetyFactor: number | null }[]", "Static with load cases: each case's own results.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "frequencies", "number[]", "Modal: natural frequencies, lowest first, Hz.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "rigidModes", "number", "Modal: rigid motions the supports leave free.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "massKg", "number", "Modal: the part's mass, kg.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "factors", "number[]", "Buckling: load factors, lowest first (the loads × factor buckle the part).", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "reversed", "number | null", "Buckling: the lowest factor with the loads turned round, when no factor is positive.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "maxTemp", "number", "Thermal: highest temperature, °C.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "minTemp", "number", "Thermal: lowest temperature, °C.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "heatIn", "number", "Thermal: heat put in, W.", undefined, { optional: true, readonly: true }),
+  p("StudyResult", "time", "number", "Thermal warm-up: its end time, s (the temperatures are at that time).", undefined, { optional: true, readonly: true }),
   p("Replaced", "lost", "string[]", "Mates and patterns deleted because their faces are gone.", undefined, ro),
   p("BomRow", "item", "number", "Item number.", undefined, ro),
   p("BomRow", "name", "string", "Part name.", undefined, ro),
@@ -623,6 +755,10 @@ export function reference(): string {
     "Assembly examples (`Assembly`, `Component`):",
     "",
     "```js", PRELUDE.asm, "```",
+    "",
+    "Vault examples (`mc.vault`), with a vault open:",
+    "",
+    "```js", PRELUDE.vault, "```",
     "",
   ];
   for (const s of SECTIONS) {

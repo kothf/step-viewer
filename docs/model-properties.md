@@ -1,6 +1,6 @@
 # Model properties in drawing title blocks
 
-A drawing's title block fields take their values from the part or assembly the drawing shows, unless a value is typed in the drawing itself. The values are named properties (title, part number, material, mass, your own names such as Finish), not modelling variables. Global variables can still be shown through a link. Built in MöbiusCAD 1.955.0; before it, only title, part number, revision, author, material and mass came across.
+A drawing's title block fields take their values from the part or assembly the drawing shows, unless a value is typed in the drawing itself. The values are named properties (title, part number, material, mass, your own names such as Finish), not modelling variables. Global variables can still be shown through a link. Built in MöbiusCAD 1.960.0; before it, only title, part number, revision, author, material and mass came across.
 
 ## How big CAD apps do it
 

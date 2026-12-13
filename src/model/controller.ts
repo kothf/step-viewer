@@ -904,6 +904,9 @@ export class ModelController {
 
   /** What the manufacturability check reads (docs/FRS-ai.md AI3): the shown body, its face names, the sheet metal
    *  state; `token` changes with every rebuild, so a list made from an older one reads as out of date. */
+  /** True while a rebuild runs (the shown model is not the document's yet). */
+  get building() { return this.busyCount > 0; }
+
   dfmFacts(): { data: PartData; names: string[]; sheet: { T: number; bends: { id: string; r: number }[] } | null; token: object } | null {
     const data = this.host.viewer.parts[0]?.data;
     if (!this.store || this.mode.kind !== "none" || !this.last || !data || !data.faces.length) return null;

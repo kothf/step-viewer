@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.955.0] - 2026-12-13
+## [1.960.0] - 2026-12-13
 
 ### Added
 
@@ -14,6 +14,48 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Properties from view (sheet panel) picks which view's part and configuration the sheet reads; the first model view is the default.
 - A cell of your own title block can show any model property (Field: Model property), and a note can link one with $PRPSHEET:"Name"; the note's property list has a Model group with the model's names.
 - docs/model-properties.md lists the property and variable names a drawing can read.
+
+## [1.959.0] - 2026-12-13
+
+### Added
+
+- Matching holes in assemblies: once a part sits in a hole (its axis mate and a mate that fixes its depth, or a Toolbox fastener dropped on the hole), the app offers the same part in the other holes of that hole feature, its pattern or mirror, or the same flat face, of the same size and direction. Holes that already hold a part are skipped.
+- A washer or nut on the same hole or on the screw is copied with it. A small bar names what will be added and how many holes; green previews show where. Click a preview to leave that hole out, then Add (one Undo step), No (or Esc) or Stop offering. No is remembered for that part and hole until the assembly is closed; Settings ▸ Assemblies ▸ Offer matching holes turns the offer back on.
+
+## [1.958.0] - 2026-12-13
+
+### Added
+
+- Macros can set up studies of a part and solve them: `part.newStudy("static" | "modal" | "buckling" | "thermal")`, then supports, loads and settings on the study (`fixed`, `sliding`, `force`, `pressure`, `gravity`, `temperature`, `convection`, `radiation`, `heat`, `set`). Values take units as typed on the Simulation tab ("2 kN", "2 bar", "5 W"). The study stays in the part, so the Simulation tab shows it after the run and Undo takes it back.
+- `await part.solve(study)` runs the study the same way the Simulation tab does and gives its main results: highest stress, displacement, safety factor and reaction force; natural frequencies and mass; buckling factors; highest and lowest temperature and the heat put in. A study the macro cannot solve (no material, a flow study, a load from another study) stops the run with a plain message.
+- The macro output now counts added and changed studies as well as features.
+
+## [1.957.0] - 2026-12-13
+
+### Changed
+
+- An assembly shows one tree, the Assembly tab, and a part shows one tree, the Features tab. The Model tree tab (meant for opened STEP files, where it still shows) no longer repeats the same components beside them.
+- The right panel's Explode page is gone while an assembly is open: the assembly's own Explode command and Exploded views do that, and the page's drag moved parts without the assembly knowing. Parts and opened files keep it.
+- The Assembly tree has a filter box: type a name to see only the matching components, mates, patterns and views, with the folder they sit under. A filter that matches nothing says so in the tree.
+
+### Fixed
+
+- Arrow keys on the left panel tabs no longer land on a tab that is hidden.
+
+## [1.956.0] - 2026-12-13
+
+### Added
+
+- Macros can read the open vault through `mc.vault`: search files by text or by card field, list a folder, and read a file's history, where it is used and what it contains. A file is named by its path, its name or its id; a name two folders share is refused with both paths.
+- A macro can check the document on screen out of the vault and check it back in with a comment (`mc.vault.checkOut()`, `mc.vault.checkIn("…")`). The check-in happens after the run, with the macro's changes, and the output says which version it made. A file checked out by someone else, an older version on screen or a missing comment stop the run before anything changes.
+
+## [1.955.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Part from a drawing: open a PDF (pick the page), PNG, JPG or DXF and the assistant reads its sizes into a table you can check and edit. Each value is marked Verified, Inferred, Missing or Typed, so you can see what was read off the drawing and what was guessed. Inch drawings are converted to mm. Build part stays off until every value is there and says which one is missing.
+- Build part makes the stock (block or round bar), holes, pockets, an edge fillet and a top chamfer with the sizes as named variables, in one Undo step you keep or discard. It then compares the part with the table: overall size, volume and each feature, with front, top, right and iso pictures.
+- Fill in by hand builds a part from a drawing without a provider or key: no picture is sent anywhere.
 
 ## [1.954.0] - 2026-12-13
 
@@ -6779,7 +6821,12 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.955.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.960.0...HEAD
+[1.960.0]: https://github.com/kothf/step-viewer/compare/v1.959.0...v1.960.0
+[1.959.0]: https://github.com/kothf/step-viewer/compare/v1.958.0...v1.959.0
+[1.958.0]: https://github.com/kothf/step-viewer/compare/v1.957.0...v1.958.0
+[1.957.0]: https://github.com/kothf/step-viewer/compare/v1.956.0...v1.957.0
+[1.956.0]: https://github.com/kothf/step-viewer/compare/v1.955.0...v1.956.0
 [1.955.0]: https://github.com/kothf/step-viewer/compare/v1.954.0...v1.955.0
 [1.954.0]: https://github.com/kothf/step-viewer/compare/v1.953.0...v1.954.0
 [1.953.0]: https://github.com/kothf/step-viewer/compare/v1.952.0...v1.953.0

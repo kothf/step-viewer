@@ -9721,6 +9721,83 @@ try {
     await ctx.close();
   }
 
+  // --- 1.959: matching holes (FR-ASM-031): a screw and nut held in one hole are offered in the others ---
+  if (inShard(2)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const fp = await ctx.newPage();
+    fp.on("pageerror", e => errors.push(e.message));
+    fp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await fp.goto(`${origin}/index.html?debug`);
+    await fp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await fp.goto(`${origin}/index.html?debug`);
+    await fp.waitForFunction(() => window.__sv);
+    await fp.click("#new-part");
+    await fp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    // A 60 × 20 × 5 plate with three Ø6.4 holes at x = 10, 30 and 50 (one sketch, one face).
+    const pt = (id, x, y) => ({ id, t: "point", x, y }), ln = (id, a, b) => ({ id, t: "line", a, b });
+    await fp.evaluate(f => window.__sv.model.store.change("Part", d => { d.features.push(...f); }), [{ id: "s", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [],
+      ents: [pt("a", 0, 0), pt("b", 60, 0), pt("c", 60, 20), pt("d", 0, 20), ln("l1", "a", "b"), ln("l2", "b", "c"), ln("l3", "c", "d"), ln("l4", "d", "a"),
+        pt("h1", 10, 10), { id: "k1", t: "circle", c: "h1", r: 3.2 }, pt("h2", 30, 10), { id: "k2", t: "circle", c: "h2", r: 3.2 }, pt("h3", 50, 10), { id: "k3", t: "circle", c: "h3", r: 3.2 }] },
+      { id: "x", type: "extrude", name: "Extrude1", sketch: "s", op: "boss", end: "blind", depth: { v: 5 } }]);
+    await fp.waitForTimeout(150);
+    await fp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 });
+    const plate = [...await fp.evaluate(async () => [...await window.__sv.modeller.partBytes()])];
+    const shown = n => fp.waitForFunction(k => !window.__sv.asm.building && document.querySelector("#asm-busy").hidden && window.__sv.viewer.parts.length === k, n, { timeout: 120000 });
+    await fp.click("#new-more");
+    await fp.click("#new-asm");
+    await fp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.doc.components.length);
+    await fp.evaluate(b => window.__sv.asm.insertComponent(new File([new Uint8Array(b)], "plate.mcadprt")), plate);
+    await shown(1);
+    await fp.click('#asm-tools [data-ac="fastener"]');
+    await fp.evaluate(() => window.__sv.asm.setFastener({ kind: "iso4762", size: "M6", length: 12 }));
+    const hole = z => fp.evaluate(z => {
+      const a = window.__sv.asm, d = window.__sv.viewer.parts[0].data;
+      a.fastenHole(0, d.faces.findIndex(f => f.type === "cylinder" && Math.abs(f.center[0] - 10) < 0.01), [13.2, 10, z]);
+    }, z);
+    await hole(4.5);
+    await shown(2);
+    // The screw alone is held (axis + head on the top face): the bar offers it in the two other holes.
+    await fp.waitForSelector("#asm-fillbar", { timeout: 120000 });
+    const one = await fp.evaluate(() => ({ text: document.querySelector("#asm-fillbar .fb-t")?.textContent, n: window.__sv.asm.fillOffer?.cands.length, focus: document.activeElement?.closest("#asm-fillbar") !== null }));
+    await fp.evaluate(() => window.__sv.asm.setFastener({ kind: "iso4032" }));
+    await hole(0.5);
+    await shown(3);
+    // The nut on the same hole joins the stack: one offer for both.
+    await fp.waitForFunction(() => window.__sv.asm.fillOffer?.group.length === 2, null, { timeout: 120000 });
+    await fp.evaluate(() => window.__sv.asm.closeTools());
+    const two = await fp.evaluate(() => {
+      const a = window.__sv.asm, o = a.fillOffer;
+      return { text: document.querySelector("#asm-fillbar .fb-t")?.textContent, shifts: o.cands.map(c => Math.round(c.shift[0])).sort((x, y) => x - y), ghosts: a.fillGroup.children.length };
+    });
+    // Leave the hole at x = 50 out, then Add: one screw and one nut at x = 30, as one undo step.
+    await fp.evaluate(() => { const a = window.__sv.asm; a.toggleFill(a.fillOffer.cands.findIndex(c => Math.abs(c.shift[0] - 40) < 0.01)); });
+    const left = await fp.evaluate(() => ({ add: document.querySelector("#asm-fillbar [data-fb=add]")?.textContent, hint: document.querySelector("#asm-fillbar .fb-h")?.textContent }));
+    await fp.click("#asm-fillbar [data-fb=add]");
+    await shown(5);
+    await fp.waitForFunction(() => !window.__sv.asm.building && window.__sv.asm.solved, null, { timeout: 120000 });
+    const added = await fp.evaluate(() => {
+      const a = window.__sv.asm, c = a.doc.components, r = v => Math.round(v * 1e3) / 1e3;
+      return { names: c.map(x => x.name), mates: a.doc.mates.length, at: c.slice(3).map(x => [x.tf[3], x.tf[7], x.tf[11]].map(r)).sort((p, q) => q[2] - p[2]), dof: c.slice(3).map(x => a.solved?.dof[x.id]), bar: !!document.querySelector("#asm-fillbar") };
+    });
+    await fp.evaluate(() => window.__sv.asm.undo());
+    await shown(3);
+    const undone = await fp.evaluate(() => ({ comps: window.__sv.asm.doc.components.length, bar: !!document.querySelector("#asm-fillbar") }));
+    // No (Esc) is remembered: the same stack is not offered again.
+    await fp.evaluate(() => { const a = window.__sv.asm; a.fillFrom = [a.doc.components[1].id]; a.offerFill(); });
+    const again = await fp.evaluate(() => !!document.querySelector("#asm-fillbar"));
+    await fp.mouse.move(5, 450);
+    await fp.keyboard.press("Escape");
+    const declined = await fp.evaluate(() => { const a = window.__sv.asm, gone = !document.querySelector("#asm-fillbar"); a.fillFrom = [a.doc.components[1].id]; a.offerFill(); return { gone, after: !!document.querySelector("#asm-fillbar") }; });
+    check(/^2 more matching holes: /.test(one.text ?? "") && one.n === 2 && !one.focus
+      && /^2 more matching holes: /.test(two.text ?? "") && /ISO 4762/.test(two.text) && /ISO 4032/.test(two.text) && JSON.stringify(two.shifts) === "[20,40]" && two.ghosts === 4
+      && left.add === "Add 1" && /^1 of 2 chosen/.test(left.hint ?? "")
+      && added.names.length === 5 && /<2>$/.test(added.names[3]) && /<2>$/.test(added.names[4]) && added.mates === 8
+      && JSON.stringify(added.at) === "[[30,10,5],[30,10,0]]" && JSON.stringify(added.dof) === "[1,1]" && !added.bar
+      && undone.comps === 3 && !undone.bar && again && declined.gone && !declined.after,
+      `asm 1.959: a screw and nut held in a hole are offered in the matching holes; a left-out hole, Add as one step, No remembered (FR-ASM-031) (${JSON.stringify({ one, two, left, added, undone, again, declined })})`);
+    await ctx.close();
+  }
+
   // --- 1.158: toolbox (FR-ASM-028): size from the hole, flush parts; McMaster-Carr STEP drop-in ---
   if (inShard(1)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -21818,6 +21895,40 @@ return JSON.stringify({ out, ev, tm });`);
     await ctx.close();
   }
   if (inShard(4)) {
+    // 1.955 (AI5): Part from a drawing, filled in by hand with no provider set up: block 100 × 60 × 10 + corner fillet R5
+    // builds as one Assistant step (59,785.40 mm³), every row is found in the part, Discard takes it all back (AT-AI5-4).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:ai"); localStorage.removeItem("mc:aiFromDrw"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.keyboard.press("Control+i");
+    await mp.waitForSelector("#rp-ai.on");
+    await mp.click(".ai-fromdrw > summary");
+    await mp.click('.ai-fromdrw[open] [data-fd="hand"]');
+    for (const [k, v] of [["L", "100"], ["W", "60"], ["H", "10"]]) { await mp.fill(`[data-fd-v="0:${k}"]`, v); await mp.press(`[data-fd-v="0:${k}"]`, "Tab"); }
+    await mp.selectOption('[data-fd="add"]', "fillet");
+    await mp.fill('[data-fd-v="1:r"]', "5");
+    await mp.press('[data-fd-v="1:r"]', "Tab");
+    await mp.click('[data-fd="build"]');
+    await mp.waitForFunction(() => document.querySelectorAll("[data-fd-cmp]").length > 0 && !document.querySelector(".ai-fd-cmp [role=status]"), null, { timeout: 180000 }).catch(() => {});
+    const got = await mp.evaluate(() => ({
+      vol: window.__sv.model?.last()?.props?.volume ?? 0,
+      box: document.querySelector("[data-v=fdbox]")?.textContent ?? "",
+      rows: [...document.querySelectorAll("[data-fd-cmp]")].map(e => e.classList.contains("ok")),
+      review: !!document.querySelector("#rp-ai .ai-review"),
+    }));
+    await mp.click("#rp-ai [data-ai=discard]").catch(() => {});
+    await mp.waitForTimeout(500);
+    const gone = await mp.evaluate(() => !document.querySelector(".ai-fd-cmp") && !document.querySelector("#rp-ai .ai-review"));
+    check(Math.abs(got.vol - (60000 - (4 - Math.PI) * 250)) < 0.05 && /100 × 60 × 10/.test(got.box) && got.rows.length === 2 && got.rows.every(Boolean) && got.review && gone,
+      `1.955: Part from a drawing by hand builds block + fillet with no provider, every row found, Discard takes it back (${JSON.stringify({ got, gone })})`);
+    await ctx.close();
+  }
+  if (inShard(4)) {
     // macros SC10: with the plate's drawing open, a macro on mc.activeDrawing adds a detail and a section and removes
     // a view; the section lands clear of the other views, and one Ctrl+Z takes the whole change back (AT-SC10-3/4).
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
@@ -22028,6 +22139,87 @@ return JSON.stringify({ out, ev, tm });`);
     const undone = await vars();
     check(after.H === "W / 2" && after.W === "140" && runs === 1 && undone.H === "30" && undone.W === "140",
       `macros SC9b: the event macro follows W once and Undo takes back only its step (${JSON.stringify({ after, runs, undone })})`);
+    await ctx.close();
+  }
+  if (inShard(4)) {
+    // macros SC12c: a part saved to a browser vault and checked in; a macro checks it out, changes W and checks it in
+    // with a comment: the vault has version 2 with it, and the file is checked in again (AT-SC12c-6).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); localStorage.setItem("mc:vaultUser", "Andrey"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    const poll = async (ok, ms, arg) => { const end = Date.now() + ms; while (Date.now() < end) { if (await mp.evaluate(ok, arg)) return; await mp.waitForTimeout(300); } };
+    const runHand = async code => {
+      await mp.click("#mac-dlg [data-a=new]");
+      await mp.fill("#mac-code", code);
+      const n = (await mp.evaluate(async () => (await window.__sv.macros()).finished));
+      await mp.click("#mac-dlg [data-a=run]");
+      await poll(async n => (await window.__sv.macros()).finished > n, 120000, n);
+    };
+    await runHand(`const p = mc.newPart("Block");\np.setVar("W", 100);\nconst s = p.sketch("XY");\ns.rect(0, 0, "W", 40);\np.extrude(s, 20);`);
+    await mp.evaluate(async () => {
+      window.__sv.vaultFolders.useMemory();
+      await window.__sv.vault.createInBrowser("Macro vault");
+      await window.__sv.vault.saveOpenDoc();
+      const f = window.__sv.vault.files.find(x => x.kind === "part");
+      await window.__sv.vault.checkIn(f.id, "First");
+    });
+    await runHand(`mc.vault.checkOut();\npart.setVar("W", 140);\nmc.vault.checkIn("Wider");\nreturn (await mc.vault.search({ kind: "part" })).map(f => f.name).join();`);
+    const vres = await mp.evaluate(async () => {
+      const p = window.__sv.vault, v = p.vault, f = (await v.files()).find(x => x.kind === "part");
+      const st = await window.__sv.macros();
+      return { ok: st.lastResult?.ok, error: st.lastResult?.error, versions: f.versions.map(x => `${x.n}:${x.comment}`), out: f.checkout ?? null,
+        w: (window.__sv.model?.store?.doc.vars ?? []).find(x => x.name === "W")?.expr, log: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "" };
+    });
+    check(vres.ok && /,\d:Wider$/.test(vres.versions.join()) && !vres.out && vres.w === "140" && new RegExp(`Checked in as version ${vres.versions.length}`).test(vres.log) && /Block\.mcadprt/.test(vres.log),
+      `macros SC12c: a macro checks the vault part out, changes W and checks it in as the next version (${JSON.stringify({ ...vres, log: vres.log.slice(-300) })})`);
+    await ctx.close();
+  }
+  if (inShard(3)) {
+    // macros SC12d: a macro makes a bar of steel, sets up a static study, solves it and returns the stress; the study
+    // stays in the part (AT-SC12d-7).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:macros"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.click("#mac-dlg [data-a=new]");
+    await mp.fill("#mac-code", `const p = mc.newPart("Bar");
+p.material = "Steel S235JR";
+const s = p.sketch("YZ");
+const r = s.rect(0, 0, 20, 10);
+const bar = p.extrude(s, 200);
+const st = p.newStudy("static", "Bending");
+st.fixed(bar.face("start"));
+st.force(bar.face("end"), [0, -100, 0]);
+const res = await p.solve(st);
+log("stress", res.maxStress.toFixed(1), "sf", res.safetyFactor.toFixed(1), "passes", res.passes);
+return res.maxDisplacement;`);
+    const n0 = await mp.evaluate(async () => (await window.__sv.macros()).finished);
+    await mp.click("#mac-dlg [data-a=run]");
+    { const end = Date.now() + 180000; while (Date.now() < end && (await mp.evaluate(async () => (await window.__sv.macros()).finished)) <= n0) await mp.waitForTimeout(500); }
+    const sres = await mp.evaluate(async () => {
+      const st = await window.__sv.macros();
+      return { ok: st.lastResult?.ok, error: st.lastResult?.error, log: document.querySelector("#mac-dlg .mac-out")?.textContent ?? "",
+        studies: (window.__sv.model?.store?.doc.studies ?? []).map(x => `${x.name}:${x.supports.length}/${x.loads.length}`) };
+    });
+    // Beam theory: bar 20 high along Y, 10 deep; root stress 6FL/(bh²) = 30 MPa, tip FL³/3EI = 0.19 mm.
+    const m = /stress ([\d.]+) sf ([\d.]+)/.exec(sres.log);
+    check(sres.ok && m && +m[1] > 15 && +m[1] < 120 && +m[2] > 1 && sres.studies.join() === "Bending:1/1",
+      `macros SC12d: a macro sets up a static study, solves it and gets the stress; the study stays in the part (${JSON.stringify({ ...sres, log: sres.log.slice(-300) })})`);
     await ctx.close();
   }
   if (inShard(2)) {
@@ -22629,6 +22821,25 @@ return JSON.stringify({ out, ev, tm });`);
       `settings 1.914: Performance page measures the cache, turns it off and offers a reload for a thread change (${JSON.stringify({ before, limitOff, toast, stored, offText })})`);
     await ctx.close();
   }
+  // One tree per document (1.957.0): no Model tree tab and no Explode page beside an assembly's own tree and Explode; the assembly tree filters by name.
+  if (inShard(6)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const pp = await ctx.newPage();
+    pp.on("pageerror", e => errors.push(e.message));
+    await pp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await pp.goto(`${origin}/index.html?debug&nokernel`);
+    await pp.waitForFunction(() => window.__sv);
+    await pp.click("#new-more"); await pp.click("#new-asm");
+    await pp.waitForFunction(() => document.querySelector("#app").classList.contains("asm"));
+    const vis = id => pp.evaluate(i => { const e = document.getElementById(i); return !!e && !e.hidden && !!e.offsetParent; }, id);
+    const asmTabs = { tree: await vis("t-tree"), asm: await vis("t-asm"), explode: await vis("rt-explode") };
+    await pp.focus("#t-asm");
+    const walked = [];
+    for (let i = 0; i < 5; i++) { await pp.keyboard.press("ArrowRight"); walked.push(await pp.evaluate(() => document.activeElement?.hidden)); }
+    check(!asmTabs.tree && asmTabs.asm && !asmTabs.explode && walked.every(h => !h),
+      `one tree 1.957: an assembly shows only its Assembly tree, no Explode page, arrows skip hidden tabs (${JSON.stringify({ asmTabs, walked })})`);
+    await ctx.close();
+  }
   // 1.915: Settings ▸ Drawings: sheet size, projection, text height and author set there are what a new drawing starts with.
   if (inShard(3)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -22698,7 +22909,7 @@ return JSON.stringify({ out, ev, tm });`);
       `drawing 1.920: typing in a title block field keeps its focus, caret and the panel's scroll (${JSON.stringify({ ...got, scroll0 })})`);
     await ctx.close();
   }
-  // 1.955: title block fields come from the part's properties; a configuration's own value wins, a typed one wins over both,
+  // 1.960: title block fields come from the part's properties; a configuration's own value wins, a typed one wins over both,
   // Custom properties are edited in Part properties and a note links one with $PRPSHEET.
   if (inShard(6)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -22739,7 +22950,7 @@ return JSON.stringify({ out, ev, tm });`);
     const svg = await mp.evaluate(() => [...document.querySelectorAll("#drw svg")].map(e => e.textContent).join("|"));
     const got = { shown, t0: f0?.title, n0: f0?.number, n1: f1?.number, n2: f2?.number, n3: f3?.number, finish: f0?.model?.finish, inSvg: svg.includes("P-100-L") };
     check(shown.includes("Finish") && shown.includes("Anodised") && got.t0 === "Bracket" && got.n0 === "P-100" && got.n1 === "P-100-L" && got.n2 === "TYPED-1" && got.n3 === "P-100-L" && got.finish === "Anodised" && got.inSvg,
-      `1.955: title block fields come from the part, its configuration and typed values (${JSON.stringify(got)})`);
+      `1.960: title block fields come from the part, its configuration and typed values (${JSON.stringify(got)})`);
     await ctx.close();
   }
   // 1.923: the browser's own right-click menu never comes up over the app; text fields and Help pages keep it.

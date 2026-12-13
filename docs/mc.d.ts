@@ -41,6 +41,8 @@ interface Mc {
   selection(): Selection;
   /** Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file. */
   readonly ask: Ask;
+  /** The vault open in the app: search it, read files' history and references, check the document on screen out and in. Null when no vault is open. */
+  readonly vault: Vault | null;
   /** Asks for a drawing of the part (or assembly) as it is when the macro ends: standard views on one sheet, title block filled. One per run. */
   drawing(options?: DrawingOptions): Drawing;
   /** The drawing open on screen, to change it: the same steps as a new drawing. Null when no drawing is open. While a drawing is open, macros cannot reach parts or assemblies. */
@@ -173,6 +175,16 @@ interface Part {
   adjacent(ref: FaceRef | string): Promise<FaceRef[]>;
   /** Distance and angle between flat faces, round faces (by their axis), spheres (by their centre) and points [x, y, z]. Distance is null where the two meet (planes at an angle); angle is null with a point. */
   measure(a: FaceRef | string | V3, b: FaceRef | string | V3): Promise<Measured>;
+  /** The part's studies: name, kind and how many supports and loads each has. */
+  studies(): StudyBrief[];
+  /** A study by its name, or null. */
+  study(name: string): Study | null;
+  /** Adds a study (static by default). Flow studies are made on the Simulation tab. */
+  newStudy(kind?: "static" | "modal" | "buckling" | "thermal", name?: string): Study;
+  /** Deletes a study. */
+  removeStudy(study: string | Study): void;
+  /** Runs a study of the part as it is now and gives its main results. The run waits (the clock stops meanwhile); a run on files and the assistant cannot solve. Give the part a material first. */
+  solve(study: string | Study): Promise<StudyResult>;
 }
 
 interface Feature {
@@ -243,6 +255,62 @@ interface Sketch extends Feature {
   dimensions(): SketchDimension[];
   /** Whether the sketch is fully defined, under defined, over defined or in conflict, and what can still move. */
   status(): SketchStatus;
+}
+
+interface Study {
+  /** The study's name. */
+  readonly name: string;
+  /** What it works out. */
+  readonly kind: "static" | "modal" | "buckling" | "thermal" | "flow";
+  /** Holds faces still (static, modal, buckling). */
+  fixed(faces: Face | Face[]): StudyItem;
+  /** Lets faces slide in their plane but not leave it. */
+  sliding(faces: Face | Face[]): StudyItem;
+  /** A force spread over faces: a number or "2 kN" pushes into the faces, [x, y, z] N acts along those axes. */
+  force(faces: Face | Face[], value: number | string | V3): StudyItem;
+  /** Pressure on faces, MPa (or "2 bar", "50 kPa"). */
+  pressure(faces: Face | Face[], value: number | string): StudyItem;
+  /** The part's own weight: direction (default down, [0, 0, -1]) and g in m/s² (default 9.80665). */
+  gravity(dir?: V3, g?: number): StudyItem;
+  /** Holds faces at a temperature, °C (thermal). */
+  temperature(faces: Face | Face[], t: number): StudyItem;
+  /** Air carries heat away: film coefficient W/(m²·K), air °C (default the study's). "all" = every open face. */
+  convection(faces: Face | Face[] | "all", h: number, ambient?: number): StudyItem;
+  /** Heat radiated to the surroundings (emissivity default 0.9). */
+  radiation(faces: Face | Face[] | "all", emissivity?: number): StudyItem;
+  /** Heat made on faces or in the whole body ("body"), W. */
+  heat(faces: Face | Face[] | "body", watts: number | string): StudyItem;
+  /** Passes, mode count, air temperature or accuracy target. */
+  set(settings: StudySettings): void;
+  /** Its supports and loads, by name and type. */
+  items(): StudyItem[];
+  /** Deletes a support or load. */
+  remove(item: string | StudyItem): void;
+}
+
+interface Vault {
+  /** The vault's name. */
+  readonly name: string;
+  /** Who works in the vault on this computer. */
+  readonly user: string;
+  /** The vault file of the document on screen when the run started, or null when it is not a vault file. */
+  readonly current: VaultFile | null;
+  /** Files the vault's search finds, sorted by path: a text looks in names, paths and data cards; an object narrows by state, kind, revision, who has it checked out, folder, dates, data card fields or text inside documents. Release outputs (PDF, STEP made at release) are left out. */
+  search(query: string | VaultSearch): Promise<VaultFile[]>;
+  /** Every file in a folder and the folders below it; every file with no folder. */
+  files(folder?: string): Promise<VaultFile[]>;
+  /** One file by id, path or file name. A name two folders share is refused with both paths; a name not found gets the nearest names. */
+  file(ref: string): Promise<VaultFile>;
+  /** The file's versions, oldest first. */
+  history(ref: string): Promise<VaultVersion[]>;
+  /** The files whose latest version uses this one, each with the files using it in turn. */
+  whereUsed(ref: string): Promise<VaultTree[]>;
+  /** The files this one uses, at the versions its latest version was checked in with. */
+  contains(ref: string): Promise<VaultTree[]>;
+  /** Checks the document on screen out to you when the run ends well, before its changes are applied; false when it is checked out to you already. Refused when it is not a vault file, someone else has it, its state cannot be checked out, or the vault has a newer version than the one on screen. */
+  checkOut(): boolean;
+  /** Checks the document on screen in after the run's changes are applied, as the next version (none when nothing changed). It must be checked out to you, or by `checkOut()` in this run; the vault may need a comment. */
+  checkIn(comment?: string, options?: CheckInOptions): void;
 }
 
 interface Asm {
@@ -1007,6 +1075,163 @@ interface Overlap {
 interface Replaced {
   /** Mates and patterns deleted because their faces are gone. */
   readonly lost: string[];
+}
+
+interface StudyItem {
+  /** As on the Simulation tab ("Fixed support 1"). */
+  readonly name: string;
+  /** fixed, sliding, force, pressure, gravity, temp, conv, rad, heat, … */
+  readonly type: string;
+}
+
+interface StudyBrief {
+  /** The study's name. */
+  readonly name: string;
+  /** static, modal, buckling, thermal or flow. */
+  readonly kind: string;
+  /** How many supports (thermal: cooling items). */
+  readonly supports: number;
+  /** How many loads (thermal: heat items). */
+  readonly loads: number;
+}
+
+interface StudyResult {
+  /** The study's name. */
+  readonly study: string;
+  /** What was worked out. */
+  readonly kind: "static" | "modal" | "buckling" | "thermal";
+  /** Passes run. */
+  readonly passes: number;
+  /** Whether the last pass met the accuracy target. */
+  readonly converged: boolean;
+  /** Error estimate of the last pass, % (null = not known). */
+  readonly errorPct: number | null;
+  /** How long the solve took. */
+  readonly seconds: number;
+  /** Static: highest von Mises stress, MPa. */
+  readonly maxStress?: number;
+  /** Static: highest displacement, mm. */
+  readonly maxDisplacement?: number;
+  /** Static: yield strength over the highest stress (null without a yield strength). */
+  readonly safetyFactor?: number | null;
+  /** Static: the supports' total force, N. */
+  readonly reaction?: V3;
+  /** Static with load cases: each case's own results. */
+  readonly cases?: { name: string; maxStress: number; maxDisplacement: number; safetyFactor: number | null }[];
+  /** Modal: natural frequencies, lowest first, Hz. */
+  readonly frequencies?: number[];
+  /** Modal: rigid motions the supports leave free. */
+  readonly rigidModes?: number;
+  /** Modal: the part's mass, kg. */
+  readonly massKg?: number;
+  /** Buckling: load factors, lowest first (the loads × factor buckle the part). */
+  readonly factors?: number[];
+  /** Buckling: the lowest factor with the loads turned round, when no factor is positive. */
+  readonly reversed?: number | null;
+  /** Thermal: highest temperature, °C. */
+  readonly maxTemp?: number;
+  /** Thermal: lowest temperature, °C. */
+  readonly minTemp?: number;
+  /** Thermal: heat put in, W. */
+  readonly heatIn?: number;
+  /** Thermal warm-up: its end time, s (the temperatures are at that time). */
+  readonly time?: number;
+}
+
+interface StudySettings {
+  /** Passes, 1 to 6. */
+  passes?: number;
+  /** Modes to find (modal, buckling). */
+  modes?: number;
+  /** Air temperature, °C (thermal). */
+  ambient?: number;
+  /** Stop once the energy changes less than this, %. */
+  accuracy?: number;
+}
+
+interface VaultFile {
+  /** The file's id in the vault. */
+  readonly id: string;
+  /** Path in the vault, folders joined by /. */
+  readonly path: string;
+  /** File name with its extension. */
+  readonly name: string;
+  /** Folder path ("" at the top). */
+  readonly folder: string;
+  /** part, assembly, drawing, STEP, PDF, DXF, image, spreadsheet or file. */
+  readonly kind: string;
+  /** Latest version number. */
+  readonly version: number;
+  /** Revision, once released. */
+  readonly revision: string | null;
+  /** Lifecycle state, such as "Draft" or "Released". */
+  readonly state: string;
+  /** Who has it checked out, or null. */
+  readonly checkedOutBy: string | null;
+  /** Checked out to you on this computer. */
+  readonly mine: boolean;
+  /** When the latest version was checked in (ISO time). */
+  readonly date: string;
+  /** Who checked the latest version in. */
+  readonly user: string;
+  /** The latest version's comment. */
+  readonly comment: string;
+  /** Data card fields by name. */
+  readonly card: Readonly<Record<string, string>>;
+}
+
+interface VaultVersion {
+  /** Version number. */
+  readonly version: number;
+  /** Revision at that version. */
+  readonly revision: string | null;
+  /** State the version was checked in with. */
+  readonly state: string;
+  /** When (ISO time). */
+  readonly date: string;
+  /** Who. */
+  readonly user: string;
+  /** The check-in comment. */
+  readonly comment: string;
+}
+
+interface VaultTree {
+  /** The file's path. */
+  readonly path: string;
+  /** The version meant. */
+  readonly version: number;
+  /** How many times it is used. */
+  readonly qty: number;
+  /** The next level. */
+  readonly children: VaultTree[];
+}
+
+interface VaultSearch {
+  /** Words in the name, path or data card. */
+  text?: string;
+  /** Lifecycle state. */
+  state?: string;
+  /** part, assembly, drawing, STEP, PDF, DXF, image, spreadsheet or file. */
+  kind?: string;
+  /** Revision. */
+  revision?: string;
+  /** Who has it checked out. */
+  checkedOutBy?: string;
+  /** Only files in this folder and below. */
+  folder?: string;
+  /** Checked in on or after this date ("2026-12-01"). */
+  from?: string;
+  /** Checked in on or before this date. */
+  to?: string;
+  /** Data card values that must match. */
+  fields?: Record<string, string>;
+  /** Text inside the documents (feature names, notes, properties). */
+  content?: string;
+}
+
+interface CheckInOptions {
+  /** Keep it checked out after the check-in (false). */
+  keep?: boolean;
 }
 
 interface SheetInfo {

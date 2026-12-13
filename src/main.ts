@@ -35,6 +35,7 @@ import { profileDrawing, toDxf, toSvg } from "./tools/profileExport";
 import { quadrants, virtualCorners, Snapper, SNAP_FILTERS, SEL_FILTER, type Snap } from "./tools/Snapper";
 import { Annotations } from "./tools/Annotations";
 import { VaultPanel, type VaultTie } from "./pdm/panel";
+import { englishError, vaultQuery } from "./script/vaultApi";
 import { VaultMenu } from "./pdm/menu";
 import { VaultExplorer } from "./pdm/explorer";
 import { useMemoryFolders } from "./pdm/folders";
@@ -2839,7 +2840,7 @@ canvas.addEventListener("pointerup", e => {
   const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
   const btn = downAt.button;
   downAt = null;
-  if (moved > 4 || btn !== 0 || !viewer.parts.length || modeller.picking || asm.picking || (asm.active && sim.active) || thermal.probingNow()) return;
+  if (moved > 4 || btn !== 0 || !viewer.parts.length || modeller.picking || asm.picking || (asm.active && sim.active) || thermal.probingNow() || (asm.active && asm.fillAt(e.clientX, e.clientY) >= 0)) return;
   lastPointer.x = e.clientX; lastPointer.y = e.clientY;
   const r = canvas.getBoundingClientRect();
   if (state.tool === "sectionFace") { sectionOnFace(faceUnder(e.clientX - r.left, e.clientY - r.top)); return; }
@@ -2889,6 +2890,8 @@ function hover() {
   if (section.arrowHot) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
   // probing a result plot: the plot shows the value under the pointer; no snap marks over it
   if (sim.probingNow()) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
+  // over a matching-hole preview: a click there leaves the hole out, so no snap marks under it
+  if (asm.active && asm.fillAt(lastPointer.x, lastPointer.y) >= 0) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
   const r = canvas.getBoundingClientRect();
   if (state.tool === "sectionFace") {
     // Picking a face to cut on: light up the whole face under the cursor, no point snapping.
@@ -3051,6 +3054,28 @@ $("#m-csv").addEventListener("click", () => state.measurements.length ? measurem
 
 fitTabStrip($("#left-tabs"), onLangChange);
 const showLeftTab = bindTabs($("#left-tabs"), tab => { $$(".tab").forEach(t => t.classList.toggle("on", t.id === `tab-${tab}`)); if (tab === "vault") void vaultPanel.render(); });
+/**
+ * One tree per document, as in other CAD apps: a part's Features tab and an assembly's Assembly tab are its tree, so the
+ * mesh Model tree (made for opened STEP files) is not offered beside them; it listed the same bodies or components again.
+ * The viewer's Explode page goes too in an assembly: the assembly has its own Explode command and saved exploded views,
+ * and the page's drag gizmo moved parts without telling the assembly.
+ */
+function syncDocTabs() {
+  const app = $("#app"), isAsm = app.classList.contains("asm"), own = isAsm || app.classList.contains("model");
+  const tree = $("#t-tree");
+  if (tree.hidden !== own) {
+    tree.hidden = own;
+    if (own && tree.classList.contains("on")) showLeftTab(isAsm ? "asm" : "features");
+  }
+  const xp = $("#rt-explode");
+  if (xp.hidden !== isAsm) {
+    xp.hidden = isAsm;
+    if (isAsm && xp.classList.contains("on")) showPage("props");
+    fitRpTabs();
+  }
+}
+new MutationObserver(syncDocTabs).observe($("#app"), { attributes: true, attributeFilter: ["class"] });
+syncDocTabs();
 // Structural analysis (FRS-structural, SA1): the Simulation tab and the Study side tab of a part.
 const partSim = modeller.simAccess(), asmSim = asm.simAccess();
 // An assembly's study is drawn on its shown components joined into one model (made again when the view's parts are).
@@ -4422,6 +4447,17 @@ const macroHost: import("./script/ui").MacroHost = {
   asmDoc: () => (!drawing.open && asm.active ? asm.doc ?? null : null),
   applyAsm: (d, isNew) => asm.applyMacro(d, isNew),
   apply: (doc, isNew, label) => modeller.applyMacro(doc, isNew, label),
+  vault: () => {
+    const intro = vaultPanel.macroIntro(), v = vaultPanel.vault;
+    if (!intro || !v) return null;
+    return {
+      intro,
+      query: async r => { try { return await vaultQuery(v, r); } catch (e) { throw new Error(englishError(e)); } },
+      readOnly: () => vaultPanel.macroReadOnly(),
+      checkOut: () => vaultPanel.macroCheckOut(),
+      checkIn: (c, k) => vaultPanel.macroCheckIn(c, k),
+    };
+  },
   drawingInfo: () => ({ labels: { view: t("Drawing View"), section: t("Section View"), detail: t("Detail View") }, open: drawing.macroInfo() }),
   makeDrawing: async req => {
     if (req.open) return drawing.macroOps(req.ops ?? [], req.exports);
@@ -4525,6 +4561,26 @@ const aiHost: import("./ai/panel").AiHost = {
   },
   dfm: () => (modeller.active && !drawing.open ? modeller.dfmFacts() : null),
   locate: faces => { if (modeller.active) modeller.showFaces(faces); },
+  async views() {
+    // The result's own build first: up to 60 s.
+    const until = performance.now() + 60_000;
+    await new Promise(r => requestAnimationFrame(r));
+    while ((modeller.building || !viewer.parts.length) && performance.now() < until) await new Promise(r => setTimeout(r, 100));
+    if (!modeller.active || !viewer.parts.length) return null;
+    const back = viewer.getView(), out: Partial<Record<import("./ai/fromDrawing").ViewName, string>> = {};
+    const dirs = { front: [0, -1, 0], top: [0, 0, 1], right: [1, 0, 0], iso: [1, -1, 0.8] } as const;
+    try {
+      for (const [k, d] of Object.entries(dirs) as [import("./ai/fromDrawing").ViewName, readonly number[]][]) {
+        viewer.viewFrom(new THREE.Vector3(d[0], d[1], d[2]), false);
+        const c = snapshot(viewer, annotations, { scale: 1, transparent: false, background: bgColor() });
+        const k2 = Math.min(1, 240 / Math.max(c.width, c.height)), o = document.createElement("canvas");
+        o.width = Math.max(1, Math.round(c.width * k2)); o.height = Math.max(1, Math.round(c.height * k2));
+        o.getContext("2d")!.drawImage(c, 0, 0, o.width, o.height);
+        out[k] = o.toDataURL("image/png");
+      }
+    } finally { viewer.setView(back, false); viewer.invalidate(); }
+    return out;
+  },
 };
 // The open document changed (tab, open, close): the Assistant shows that document's own conversation.
 partListeners.push(() => aiPanel?.syncDoc());
