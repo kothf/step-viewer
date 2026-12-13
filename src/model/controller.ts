@@ -895,6 +895,35 @@ export class ModelController {
     return pickFacts(data, this.last.faceNames, [...new Set(faces)].filter(f => f != null), [...new Set(edges)].filter(Boolean), owner);
   }
 
+  /** What the manufacturability check reads (docs/FRS-ai.md AI3): the shown body, its face names, the sheet metal
+   *  state; `token` changes with every rebuild, so a list made from an older one reads as out of date. */
+  dfmFacts(): { data: PartData; names: string[]; sheet: { T: number; bends: { id: string; r: number }[] } | null; token: object } | null {
+    const data = this.host.viewer.parts[0]?.data;
+    if (!this.store || this.mode.kind !== "none" || !this.last || !data || !data.faces.length) return null;
+    const st = this.last.sheet;
+    return { data, names: this.last.faceNames, sheet: st ? { T: st.T, bends: st.bends.map(b => ({ id: b.id, r: b.r })) } : null, token: this.last };
+  }
+
+  /** Lights up faces as the selection and turns the view to them (Locate on a manufacturability finding). */
+  showFaces(faces: number[]) {
+    const part = this.host.viewer.parts[0];
+    if (!this.store || this.mode.kind !== "none" || !part) return;
+    this.host.clearPick();
+    this.hideShortcutBar();
+    this.multi = faces.length ? { faces: [...faces], edges: [] } : null;
+    this.drawDecor();
+    const box = new THREE.Box3(), d = part.data, I = d.index, P = d.positions;
+    for (const i of faces) {
+      const f = d.faces[i];
+      if (!f) continue;
+      for (let k = 3 * f.triStart; k < 3 * (f.triStart + f.triCount); k++) box.expandByPoint(this.host.viewer.toWorld(part, [P[3 * I[k]], P[3 * I[k] + 1], P[3 * I[k] + 2]]));
+    }
+    if (box.isEmpty()) return;
+    // Some of the part round it stays in sight.
+    box.expandByScalar(Math.max(box.getSize(new THREE.Vector3()).length() / 2, this.host.viewer.modelSize / 6));
+    this.host.viewer.fit(true, box);
+  }
+
   /** Puts a macro's working copy in place as one undo step (FR-SC-044), or opens it as a new part. */
   applyMacro(doc: PartDoc, isNew: boolean, label: string): boolean {
     if (isNew || !this.store) { this.load(doc, "", null); this.warm(); return true; }
