@@ -23224,7 +23224,7 @@ return res.maxDisplacement;`);
     const sent12 = sent.length;
     await ap.evaluate(() => { const d = document.querySelector(".ai-cost"); if (d && !d.open) d.querySelector("summary").click(); });
     await ap.waitForSelector(".ai-cost .ai-costtable", { timeout: 30000 }).catch(() => {});
-    const c12 = await ap.evaluate(() => { const e = window.__sv.ai().cost?.estimate; return Object.fromEntries((e?.rows ?? []).map(r => [r.id, r.off ?? r.perPart])); });
+    const c12 = await ap.evaluate(() => { const e = window.__sv.ai().cost?.estimate; return Object.fromEntries((e?.rows ?? []).map(r => [r.id, r.off || r.perPart])); });
     await ap.fill(".ai-cost [data-cost=qty]", "0");
     await ap.press(".ai-cost [data-cost=qty]", "Tab");
     await ap.waitForTimeout(200);
