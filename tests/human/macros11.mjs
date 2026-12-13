@@ -83,7 +83,7 @@ await pg.dblclick(`#mc-tree .ft-row[data-id="${added.id}"]`);
 await pg.waitForTimeout(600);
 const off = { ...(await facts()), params: await pg.isVisible("#plg-params[open]"), toasts: await toasts() };
 const img3 = await snap(pg, "plugin-off");
-check("MA-48", !off.params && off.toasts.some(x => /Bosses is turned off/.test(x)) && Math.abs(off.v - r10h5) < 1e-2 && !off.error,
+check("MA-48", !off.params && off.toasts.some(x => /Bosses is turned off\. Turn it on/.test(x)) && Math.abs(off.v - r10h5) < 1e-2 && !off.error,
   "with the plugin turned off an edit says so and the feature keeps the geometry it made", off, img3);
 
 // MA-49: save, remove the plugin, open the file again.

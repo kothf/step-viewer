@@ -29,8 +29,8 @@ export function partBefore(doc: PartDoc, id: string): PartDoc {
 /** The installed command of a custom feature, or why there is none. */
 export function commandOf(f: CustomFeature): { error: string; params: Record<string, string> } | { plugin: import("./plugins").PluginFile; cmd: import("./plugins").PluginCommand } {
   const p = loadPlugins().find(x => x.file.name === f.plugin);
-  if (!p) return { error: "The plugin {name} is not installed", params: { name: f.plugin } };
-  if (p.off) return { error: "The plugin {name} is turned off", params: { name: f.plugin } };
+  if (!p) return { error: "The plugin {name} is not installed. Install it with File ▸ Plugins…", params: { name: f.plugin } };
+  if (p.off) return { error: "The plugin {name} is turned off. Turn it on in File ▸ Plugins…", params: { name: f.plugin } };
   const c = p.file.commands.find(x => x.id === f.command);
   if (!c) return { error: "The plugin {name} has no command {cmd} any more", params: { name: f.plugin, cmd: f.command } };
   return { plugin: p.file, cmd: c };

@@ -116,7 +116,7 @@ test("AT-SC11-4: a failed run keeps the old output and says so; suppress and rol
   let f = custom({ r: 5, h: 20 });
   doc.features.push(f);
   f = await rerun(doc, f);
-  doc.features[2] = { ...f, error: "The plugin Bosses is not installed" };
+  doc.features[2] = { ...f, error: "The plugin Bosses is not installed. Install it with File ▸ Plugins…" };
   const ex0 = expandCustom(doc);
   const st = foldStatuses(doc, ex0, modeller!.evaluate(ex0.doc).statuses);
   assert.equal(st.length, 3);
