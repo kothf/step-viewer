@@ -23130,6 +23130,14 @@ return res.maxDisplacement;`);
     const xp = await ap.evaluate(() => { const x = window.__sv.ai().explain; return { open: x?.open, roots: x?.explanation?.roots?.map(r => ({ type: r.type, code: r.code, knock: r.knock.length })) ?? [], shown: !!document.querySelector(".ai-explain[open] [data-x-r]") }; });
     check(xp.open && xp.shown && xp.roots.length >= 1 && xp.roots[0].type === "extrude" && sent.length === sent7,
       `1.963: Explain my model finds the extrude as the one first cause and opens from What's wrong, with no model call (${JSON.stringify(xp)})`);
+    // 1.964 (AI8): Check my study reads a bare static study with no model call: no support and no load are problems.
+    const sent8 = sent.length;
+    await ap.evaluate(() => window.__sv.model.store.change("Depth back", d => { const f = d.features.find(x => x.type === "extrude"); f.depth = { v: 10 }; }));
+    await simCmd(ap, "new");
+    await ap.waitForFunction(() => (window.__sv.ai().study?.findings?.length ?? 0) > 0, null, { timeout: 30000 }).catch(() => {});
+    const st8 = await ap.evaluate(() => { const s = window.__sv.ai().study; return { study: s?.study, bad: s?.findings.filter(f => f.level === "bad").map(f => f.key) ?? [] }; });
+    check(!!st8.study && st8.bad.includes("support") && st8.bad.includes("load") && sent.length === sent8,
+      `1.964: Check my study finds no support and no load in a bare static study, with no model call (${JSON.stringify(st8)})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.

@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.964.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Check my study: reads the study open on the Simulation tab and lists what it still lacks before a solve: a material (or one without stiffness, conductivity, yield strength or density where the study needs them), a support or a load, items with nothing picked, a thermal study with no heat source or no way out for the heat. No provider or key is needed.
+- Each problem has a button that puts it right: Pick a material, Add a fixed support, Add a force, Add surroundings, Pick faces (opens that item) or Solve.
+- Warnings for set-ups that often give wrong answers: only sliding or partial supports, loads on edges or points (the stress there grows without end), a pressure above the yield strength (pressures are in MPa) and a film coefficient outside the usual range.
+- After the solve it says what the results mean: Holds with the safety factor, Thin margin under 1.5 or Fails; the lowest natural frequency and rigid-body modes; the buckling load factor; the hottest and coolest temperatures. It also notes a highest stress at a sharp corner, a large move for a linear study, a high error estimate, and results that are out of date.
+- Set up from words: describe the study ("fixed at the left end, 200 N down on the top face") and the Assistant writes a new study for you to review. Keep adds it as one Undo step; it is never solved for you.
+
 ## [1.963.0] - 2026-12-13
 
 ### Added
@@ -6846,7 +6856,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.963.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.964.0...HEAD
+[1.964.0]: https://github.com/kothf/step-viewer/compare/v1.963.0...v1.964.0
 [1.963.0]: https://github.com/kothf/step-viewer/compare/v1.962.0...v1.963.0
 [1.962.0]: https://github.com/kothf/step-viewer/compare/v1.961.0...v1.962.0
 [1.961.0]: https://github.com/kothf/step-viewer/compare/v1.960.0...v1.961.0

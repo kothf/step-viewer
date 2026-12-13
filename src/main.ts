@@ -4583,6 +4583,15 @@ const aiHost: import("./ai/panel").AiHost = {
   selectFeature: id => { if (modeller.active) modeller.selectFeature(id); },
   editFeature: id => { if (modeller.active && !modeller.editing) modeller.editFeature(id); },
   locate: faces => { if (modeller.active) modeller.showFaces(faces); },
+  study: {
+    facts: () => ((modeller.active || asm.active) && !drawing.open ? sim.aiFacts() : null),
+    run(fix) {
+      if (!(modeller.active || asm.active) || drawing.open) return;
+      selectCmTab("simulation");
+      showLeftTab("sim");
+      sim.aiRun(fix);
+    },
+  },
   enclosure: {
     facts: () => (asm.active && !drawing.open ? asm.enclosureFacts() : null),
     noAsm: () => (drawing.open ? "Close the drawing first" : "Open an assembly with the board and the enclosure"),
@@ -4621,6 +4630,8 @@ const aiHost: import("./ai/panel").AiHost = {
 // The open document changed (tab, open, close): the Assistant shows that document's own conversation.
 partListeners.push(() => { if (encMark && !asm.active) encMarks([], null); aiPanel?.syncDoc(); });
 window.addEventListener("mc-asm-built", () => aiPanel?.syncDoc());
+// A study changed (set-up, solve, open): Check my study reads it again.
+window.addEventListener("mc-sim-changed", () => aiPanel?.syncDfm());
 /** The quick prompt by the pointer (FR-AI-UX-005): from Alt+Space or the right-click menu's assistant items. */
 async function askAssistant(x: number, y: number, prefill: string, pick?: Pick) {
   const q = await import("./ai/quick");
@@ -4896,5 +4907,5 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, study: aiPanel?.studyState() ?? null, encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
   tunnelBench: async (o?: unknown) => (await import("./flow/bench")).tunnelBench(o as never), tubeBench: async (o?: unknown) => (await import("./flow/bench")).tubeBench(o as never), simBench: async (o?: unknown) => (await import("./sim/bench")).simBench(o as never) } });
