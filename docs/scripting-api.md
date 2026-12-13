@@ -1529,6 +1529,37 @@ const pl = a.part("Plate");
 log(pl.features().length);
 ```
 
+### asm.newSub
+
+```ts
+newSub(name?: string): Asm
+```
+
+A new sub-assembly inside this one: add parts and mates to it like an assembly, then `insert` it; it moves as one.
+
+```js
+const hinge = a.newSub("Hinge");
+const leaf = hinge.newPart("Leaf");
+const ls = leaf.sketch("XY");
+ls.rect(0, 0, 40, 20);
+leaf.extrude(ls, 2);
+hinge.insert(leaf);
+a.insert(hinge, { at: [0, 0, 50] });
+```
+
+### asm.sub
+
+```ts
+sub(key: string): Asm
+```
+
+A sub-assembly of this one by name, to change it.
+
+```js
+a.newSub("Hinge");
+log(a.sub("Hinge").name);
+```
+
 ### asm.components
 
 ```ts
@@ -1557,10 +1588,10 @@ log(c.part);
 ### asm.insert
 
 ```ts
-insert(part: Part | string, options?: InsertOptions): Component
+insert(part: Part | Asm | string, options?: InsertOptions): Component
 ```
 
-Places a part. The first component is fixed; names follow "Part<n>".
+Places a part or sub-assembly. The first component is fixed; names follow "Part<n>".
 
 ```js
 const Q2 = a.insert(pin, { at: [30, 0, 20] });
@@ -1601,6 +1632,50 @@ Suppresses a component (false brings it back).
 
 ```js
 a.suppress(Q);
+```
+
+### asm.replace
+
+```ts
+replace(component: Component | string, part: Part | Asm | string): Replaced
+```
+
+Puts another part (or sub-assembly) in a component's place. Mates and patterns on faces the new part lacks are deleted and listed; the old part goes when nothing else uses it.
+
+```js
+const pin2 = a.newPart("Pin2");
+const s2 = pin2.sketch("XY");
+s2.circle(0, 0, 5);
+pin2.extrude(s2, 30);
+const r = a.replace(Q, pin2);
+log(r.lost);
+```
+
+### asm.build
+
+```ts
+build(): Promise<AsmBuildInfo>
+```
+
+Solves the mates as the app does and weighs the assembly: placements, problems, mass, centre of mass, inertia. The solved places are kept.
+
+```js
+a.mate("coincident", P.ref(base.face("top")), Q.ref(body.face("bottom")));
+const b = await a.build();
+log(b.ok, b.mass, b.components[1].at);
+```
+
+### asm.interference
+
+```ts
+interference(options?: { touch?: boolean }): Promise<Overlap[]>
+```
+
+Components that overlap after the solve, with the shared volume (mm³); `touch` also lists pairs that only touch.
+
+```js
+const o = await a.interference();
+log(o.length, "overlaps");
 ```
 
 ### asm.remove
@@ -2349,6 +2424,7 @@ Plain objects the API gives back or takes as options.
 | `key` | `string` | Key in the assembly. |
 | `name` | `string` | Name. |
 | `uses` | `number` | Components that use it. |
+| `sub` | `boolean` | A sub-assembly, not a part. |
 
 ### ComponentInfo
 
@@ -2639,6 +2715,37 @@ Plain objects the API gives back or takes as options.
 | `part` | `string` | The part's name. |
 | `file?` | `string` | The file it opened from or is saved to, when it has one. |
 | `vars?` | `string[]` | vars only: the names of the variables that changed (added, removed or given another value), sorted. |
+
+### AsmBuildInfo
+
+| Name | Type | |
+|---|---|---|
+| `ok` | `boolean` | Every mate holds and every part built. |
+| `problems` | `{ mate: string; why: "conflict" \| "missing" }[]` | Mates the solve could not satisfy, or whose faces are gone. |
+| `errors` | `{ part: string; message: string }[]` | Parts that failed to build. |
+| `free` | `number` | Degrees of freedom left. |
+| `components` | `{ name: string; at: V3; rotate: V3; fixed: boolean; suppressed: boolean }[]` | Top-level components where the solve put them (mm, degrees about X, Y, Z). |
+| `instances` | `number` | Components counted: pattern copies and parts inside sub-assemblies too, suppressed ones left out. |
+| `volume` | `number` | mm³. |
+| `mass` | `number \| null` | kg; null when some part has no material. |
+| `com` | `V3 \| null` | Centre of mass, mm (of volume when a part has no material). |
+| `box` | `{ min: V3; max: V3 } \| null` | Bounding box, mm. |
+| `inertia` | `Inertia \| null` | Moments of inertia, kg·mm², along the assembly's axes; null without a mass. |
+| `unweighed` | `string[]` | Parts with no material. |
+
+### Overlap
+
+| Name | Type | |
+|---|---|---|
+| `a` | `string` | First component. |
+| `b` | `string` | Second component. |
+| `volume` | `number` | Shared volume, mm³ (0 = they touch). |
+
+### Replaced
+
+| Name | Type | |
+|---|---|---|
+| `lost` | `string[]` | Mates and patterns deleted because their faces are gone. |
 
 ### SheetInfo
 

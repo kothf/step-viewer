@@ -12,7 +12,8 @@ export type Owner =
   | "SketchEntity" | "SketchRelation" | "SketchDimension" | "SketchStatus" | "TextOptions"
   | "HoleOptions" | "LinearPatternOptions" | "CircularPatternOptions" | "HelixOptions" | "SweepOptions" | "LoftOptions" | "ThreadOptions"
   | "DrawingView" | "SheetInfo" | "ModelViewOptions" | "SectionOptions" | "DetailOptions"
-  | "Ask" | "ExportOptions" | "Exported" | "TextFile" | "ValueOptions" | "PickOptions" | "MacroEvent";
+  | "Ask" | "ExportOptions" | "Exported" | "TextFile" | "ValueOptions" | "PickOptions" | "MacroEvent"
+  | "AsmBuildInfo" | "Overlap" | "Replaced";
 
 export interface ApiMember {
   owner: Owner;
@@ -71,6 +72,7 @@ export const VALUES: Owner[] = ["BuildInfo", "BuildFace", "BuildEdge", "BuildErr
   "SketchEntity", "SketchRelation", "SketchDimension", "SketchStatus", "TextOptions",
   "HoleOptions", "LinearPatternOptions", "CircularPatternOptions", "HelixOptions", "SweepOptions", "LoftOptions", "ThreadOptions",
   "ExportOptions", "Exported", "TextFile", "ValueOptions", "PickOptions", "MacroEvent",
+  "AsmBuildInfo", "Overlap", "Replaced",
   "SheetInfo", "ModelViewOptions", "SectionOptions", "DetailOptions"];
 
 const m = (owner: Owner, name: string, sig: string, doc: string, ex?: string): ApiMember => ({ owner, name, sig, kind: "method", doc, ...(ex ? { ex } : {}) });
@@ -212,12 +214,17 @@ log(m.distance, m.angle);`),
   m("Asm", "parts", "(): PartInfo[]", "The parts inside the assembly and how many components use each.", `log(a.parts());`),
   m("Asm", "newPart", "(name?: string): Part", "A new part inside the assembly; insert it with `insert`.", `const nut = a.newPart("Nut");\nnut.sketch("XY").polygon(0, 0, 7, 6);`),
   m("Asm", "part", "(key: string): Part", "A part of the assembly by name, to change it.", `const pl = a.part("Plate");\nlog(pl.features().length);`),
+  m("Asm", "newSub", "(name?: string): Asm", "A new sub-assembly inside this one: add parts and mates to it like an assembly, then `insert` it; it moves as one.", `const hinge = a.newSub("Hinge");\nconst leaf = hinge.newPart("Leaf");\nconst ls = leaf.sketch("XY");\nls.rect(0, 0, 40, 20);\nleaf.extrude(ls, 2);\nhinge.insert(leaf);\na.insert(hinge, { at: [0, 0, 50] });`),
+  m("Asm", "sub", "(key: string): Asm", "A sub-assembly of this one by name, to change it.", `a.newSub("Hinge");\nlog(a.sub("Hinge").name);`),
   m("Asm", "components", "(): ComponentInfo[]", "Every component with its part and place.", `for (const c of a.components()) log(c.name, c.at);`),
   m("Asm", "component", "(key: string): Component", "A component by name or id.", `const c = a.component("Plate<1>");\nlog(c.part);`),
-  m("Asm", "insert", "(part: Part | string, options?: InsertOptions): Component", "Places a part. The first component is fixed; names follow \"Part<n>\".", `const Q2 = a.insert(pin, { at: [30, 0, 20] });\nlog(Q2.name);`),
+  m("Asm", "insert", "(part: Part | Asm | string, options?: InsertOptions): Component", "Places a part or sub-assembly. The first component is fixed; names follow \"Part<n>\".", `const Q2 = a.insert(pin, { at: [30, 0, 20] });\nlog(Q2.name);`),
   m("Asm", "move", "(component: Component | string, options: MoveOptions): void", "Moves a component to a place (mm) and turns it (degrees about X, Y, Z).", `a.move(Q, { at: [20, 0, 20], rotate: [0, 0, 45] });`),
   m("Asm", "fix", "(component: Component | string, on?: boolean): void", "Fixes a component in place (false floats it).", `a.fix(Q);`),
   m("Asm", "suppress", "(component: Component | string, on?: boolean): void", "Suppresses a component (false brings it back).", `a.suppress(Q);`),
+  m("Asm", "replace", "(component: Component | string, part: Part | Asm | string): Replaced", "Puts another part (or sub-assembly) in a component's place. Mates and patterns on faces the new part lacks are deleted and listed; the old part goes when nothing else uses it.", `const pin2 = a.newPart("Pin2");\nconst s2 = pin2.sketch("XY");\ns2.circle(0, 0, 5);\npin2.extrude(s2, 30);\nconst r = a.replace(Q, pin2);\nlog(r.lost);`),
+  m("Asm", "build", "(): Promise<AsmBuildInfo>", "Solves the mates as the app does and weighs the assembly: placements, problems, mass, centre of mass, inertia. The solved places are kept.", `a.mate("coincident", P.ref(base.face("top")), Q.ref(body.face("bottom")));\nconst b = await a.build();\nlog(b.ok, b.mass, b.components[1].at);`),
+  m("Asm", "interference", "(options?: { touch?: boolean }): Promise<Overlap[]>", "Components that overlap after the solve, with the shared volume (mm³); `touch` also lists pairs that only touch.", `const o = await a.interference();\nlog(o.length, "overlaps");`),
   m("Asm", "remove", "(component: Component | string): void", "Deletes a component with its mates; a part nothing uses goes too.", `a.remove(Q);`),
   m("Asm", "mate", "(type: MateType, a: MateRef, b: MateRef, value?: number | MateOptions): Made", "Mates two components' faces. Distance in mm, angle in degrees. The app solves mates when the macro ends.", `a.mate("coincident", P.ref(base.face("top")), Q.ref(body.face("bottom")));`),
   m("Asm", "pattern", "(seeds: Component | Component[], options: PatternOptions): Made", "Repeats components along a face's normal (linear) or about a round face's axis (circular).", `a.pattern(Q, { dir: P.ref(base.face(sides[1])), count: 3, spacing: 25 });`),
@@ -504,6 +511,23 @@ log(m.distance, m.angle);`),
   p("MateInfo", "a", "MateRef", "First face.", undefined, ro),
   p("MateInfo", "b", "MateRef", "Second face.", undefined, ro),
   p("MateInfo", "suppressed", "boolean", "Suppressed.", undefined, ro),
+  p("PartInfo", "sub", "boolean", "A sub-assembly, not a part.", undefined, ro),
+  p("AsmBuildInfo", "ok", "boolean", "Every mate holds and every part built.", undefined, ro),
+  p("AsmBuildInfo", "problems", "{ mate: string; why: \"conflict\" | \"missing\" }[]", "Mates the solve could not satisfy, or whose faces are gone.", undefined, ro),
+  p("AsmBuildInfo", "errors", "{ part: string; message: string }[]", "Parts that failed to build.", undefined, ro),
+  p("AsmBuildInfo", "free", "number", "Degrees of freedom left.", undefined, ro),
+  p("AsmBuildInfo", "components", "{ name: string; at: V3; rotate: V3; fixed: boolean; suppressed: boolean }[]", "Top-level components where the solve put them (mm, degrees about X, Y, Z).", undefined, ro),
+  p("AsmBuildInfo", "instances", "number", "Components counted: pattern copies and parts inside sub-assemblies too, suppressed ones left out.", undefined, ro),
+  p("AsmBuildInfo", "volume", "number", "mm³.", undefined, ro),
+  p("AsmBuildInfo", "mass", "number | null", "kg; null when some part has no material.", undefined, ro),
+  p("AsmBuildInfo", "com", "V3 | null", "Centre of mass, mm (of volume when a part has no material).", undefined, ro),
+  p("AsmBuildInfo", "box", "{ min: V3; max: V3 } | null", "Bounding box, mm.", undefined, ro),
+  p("AsmBuildInfo", "inertia", "Inertia | null", "Moments of inertia, kg·mm², along the assembly's axes; null without a mass.", undefined, ro),
+  p("AsmBuildInfo", "unweighed", "string[]", "Parts with no material.", undefined, ro),
+  p("Overlap", "a", "string", "First component.", undefined, ro),
+  p("Overlap", "b", "string", "Second component.", undefined, ro),
+  p("Overlap", "volume", "number", "Shared volume, mm³ (0 = they touch).", undefined, ro),
+  p("Replaced", "lost", "string[]", "Mates and patterns deleted because their faces are gone.", undefined, ro),
   p("BomRow", "item", "number", "Item number.", undefined, ro),
   p("BomRow", "name", "string", "Part name.", undefined, ro),
   p("BomRow", "qty", "number", "Quantity.", undefined, ro),

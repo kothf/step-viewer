@@ -14,6 +14,7 @@ export type FromSandbox =
   | { type: "build"; id: number; doc: PartDoc }
   | { type: "ask"; id: number; q: import("./ask").AskRequest }
   | { type: "export"; id: number; req: import("./ask").ExportRequest }
+  | { type: "asmBuild"; id: number; doc: import("../asm/types").AsmDoc; o: { interference: boolean; touch: boolean } }
   | { type: "done"; result: import("./run").RunResult };
 
 const post = self.postMessage.bind(self) as (m: FromSandbox) => void;
@@ -41,6 +42,7 @@ self.onmessage = (ev: MessageEvent<ToSandbox>) => {
   void runMacro(m.code, m.doc, {
     build: doc => new Promise((ok, no) => { const id = ++next; waiting.set(id, { ok, no }); post({ type: "build", id, doc }); }),
     ask: q => new Promise((ok, no) => { const id = ++next; answers.set(id, { ok, no }); post({ type: "ask", id, q }); }),
+    buildAsm: (doc, o) => new Promise((ok, no) => { const id = ++next; answers.set(id, { ok: v => ok(v as import("./asmBuild").AsmBuilt), no }); post({ type: "asmBuild", id, doc, o }); }),
     exportFile: req => new Promise((ok, no) => { const id = ++next; answers.set(id, { ok: v => ok(v as { name: string; size: number }), no }); post({ type: "export", id, req }); }),
   }, (kind, text) => post({ type: "log", kind, text }), m.version, m.selection, m.params, m.materials, m.event, m.drawing).then(result => post({ type: "done", result }));
 };

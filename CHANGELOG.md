@@ -5,13 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.951.0] - 2026-12-13
+## [1.952.0] - 2026-12-13
 
 ### Added
 
 - Check manufacturability in the Assistant panel: pick how the part will be made (3D printing FDM or resin, CNC milling on 3 axes, sheet metal), adjust the limits if you need to, and Run check lists what will not make well: thin walls, holes too small, overhangs that need supports, sharp or too tight inside corners for the tool, deep narrow pockets and bends tighter than the sheet allows. It measures the part itself, so it needs no key and sends nothing.
 - Locate picks the faces of a finding and turns the view to them; Fix with Assistant writes the fix into the request box with those faces picked, for you to send or change.
 - The list says when the part changed since the check; Check again brings it up to date.
+
+## [1.951.0] - 2026-12-13
+
+### Added
+
+- Macros see what an assembly does: `asm.build()` solves the mates the way the app does and gives each component's place, the mates that conflict or lost their faces, the freedom left, and the volume, mass, centre of mass and moments of inertia over every component (pattern copies and parts of sub-assemblies counted). The solved places are kept.
+- `asm.interference()` lists the components that overlap after the solve, with the shared volume.
+- `asm.replace()` puts another part in a component's place and lists the mates it had to drop.
+- Sub-assemblies in macros: `asm.newSub()` makes one inside the assembly, `asm.sub()` gives it back, and `insert` places it as one component.
 
 ## [1.950.0] - 2026-12-13
 
@@ -6746,7 +6755,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.951.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.952.0...HEAD
+[1.952.0]: https://github.com/kothf/step-viewer/compare/v1.951.0...v1.952.0
 [1.951.0]: https://github.com/kothf/step-viewer/compare/v1.950.0...v1.951.0
 [1.950.0]: https://github.com/kothf/step-viewer/compare/v1.949.0...v1.950.0
 [1.949.0]: https://github.com/kothf/step-viewer/compare/v1.948.0...v1.949.0

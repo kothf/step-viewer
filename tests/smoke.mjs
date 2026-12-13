@@ -21725,6 +21725,16 @@ return JSON.stringify({ out, ev, tm });`);
     const undone = await mp.evaluate(() => ({ n: window.__sv.asm.doc.components.length, mates: window.__sv.asm.doc.mates.length }));
     check(edited.n === 1 && edited.mates === 0 && /0 components added, 1 changed, 1 removed/.test(edited.out) && undone.n === 2 && undone.mates === 2,
       `macros SC4: remove and move in the open assembly is one undo step (${JSON.stringify({ edited, undone })})`);
+    // macros SC12a: asm.build() in the open assembly gives the solved pin place and counts the pattern copies (AT-SC12-6).
+    await mp.click("#file-btn");
+    await mp.click('#file-menu button[data-f="macros"]');
+    await mp.waitForSelector("#mac-dlg[open]");
+    await mp.evaluate(() => { document.querySelector("#mac-dlg [data-a=new]").click(); });
+    await mp.fill("#mac-code", `const b = await mc.asm.build();\nlog("pin at", b.components[1].at.map(v => Math.round(v * 1000) / 1000).join(" "), "ok", b.ok, "count", b.instances);`);
+    await mp.click("#mac-dlg [data-a=run]");
+    for (let i = 0; i < 1800 && (await runs()) < 3; i++) await mp.waitForTimeout(100);
+    const solvedOut = await mp.evaluate(() => document.querySelector("#mac-dlg .mac-out")?.textContent ?? "");
+    check(/pin at -30 0 20 ok true count 4/.test(solvedOut), `macros SC12a: asm.build() in the open assembly gives the solved pin at (-30, 0, 20) and four components counted (${solvedOut.slice(0, 400)})`);
     await ctx.close();
   }
   if (inShard(6)) {
@@ -22740,7 +22750,7 @@ return JSON.stringify({ out, ev, tm });`);
     const picOff = (await ap.getAttribute(".ai-picchip", "aria-pressed")) === "false" && !lastBody.includes("image_url");
     check(cmds.includes("new") && cmds.includes("picture") && quiet && picOff,
       `1.948: / lists the Assistant's commands, an unknown command sends nothing, no picture goes by default (${JSON.stringify({ cmds, quiet, picOff })})`);
-    // 1.951 (AI3): Check manufacturability needs no model: the bracket prints as it is (FDM), CNC finds the sharp
+    // 1.952 (AI3): Check manufacturability needs no model: the bracket prints as it is (FDM), CNC finds the sharp
     // inside corner between base and upright, Locate picks its faces, a change marks the list out of date.
     await ap.fill("#ai-q", "");
     const sent3 = sent.length;
@@ -22760,14 +22770,14 @@ return JSON.stringify({ out, ev, tm });`);
       cnc = await ap.$$eval("[data-v=dfmtext]", e => e.map(x => x.textContent));
       if (cnc.some(x => /^Sharp inside corner/.test(x))) break;
     }
-    if (!cnc.length) console.log("1.951 cnc list empty:", await ap.$eval(".ai-dfm", e => e.textContent));
+    if (!cnc.length) console.log("1.952 cnc list empty:", await ap.$eval(".ai-dfm", e => e.textContent));
     if (cnc.length) await ap.click("[data-dfm=locate]");
     const picked = await ap.evaluate(() => window.__sv.modeller.multi?.faces?.length ?? 0);
     await ap.evaluate(() => window.__sv.model.store.change("Var", d => { d.vars.push({ name: "Z9", expr: "1 mm" }); }));
     await ap.waitForSelector("[data-v=dfmstale]", { timeout: 30000 }).catch(() => {});
     const stale = !!(await ap.$("[data-v=dfmstale]"));
     check(fdmNone && cnc.some(x => /^Sharp inside corner/.test(x)) && picked > 0 && stale && sent.length === sent3,
-      `1.951: Check manufacturability runs with no request: FDM finds nothing, CNC the sharp inside corner, Locate picks it, a change marks it out of date (${JSON.stringify({ fdmNone, cnc, picked, stale })})`);
+      `1.952: Check manufacturability runs with no request: FDM finds nothing, CNC the sharp inside corner, Locate picks it, a change marks it out of date (${JSON.stringify({ fdmNone, cnc, picked, stale })})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.

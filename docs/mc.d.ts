@@ -254,18 +254,28 @@ interface Asm {
   newPart(name?: string): Part;
   /** A part of the assembly by name, to change it. */
   part(key: string): Part;
+  /** A new sub-assembly inside this one: add parts and mates to it like an assembly, then `insert` it; it moves as one. */
+  newSub(name?: string): Asm;
+  /** A sub-assembly of this one by name, to change it. */
+  sub(key: string): Asm;
   /** Every component with its part and place. */
   components(): ComponentInfo[];
   /** A component by name or id. */
   component(key: string): Component;
-  /** Places a part. The first component is fixed; names follow "Part<n>". */
-  insert(part: Part | string, options?: InsertOptions): Component;
+  /** Places a part or sub-assembly. The first component is fixed; names follow "Part<n>". */
+  insert(part: Part | Asm | string, options?: InsertOptions): Component;
   /** Moves a component to a place (mm) and turns it (degrees about X, Y, Z). */
   move(component: Component | string, options: MoveOptions): void;
   /** Fixes a component in place (false floats it). */
   fix(component: Component | string, on?: boolean): void;
   /** Suppresses a component (false brings it back). */
   suppress(component: Component | string, on?: boolean): void;
+  /** Puts another part (or sub-assembly) in a component's place. Mates and patterns on faces the new part lacks are deleted and listed; the old part goes when nothing else uses it. */
+  replace(component: Component | string, part: Part | Asm | string): Replaced;
+  /** Solves the mates as the app does and weighs the assembly: placements, problems, mass, centre of mass, inertia. The solved places are kept. */
+  build(): Promise<AsmBuildInfo>;
+  /** Components that overlap after the solve, with the shared volume (mm³); `touch` also lists pairs that only touch. */
+  interference(options?: { touch?: boolean }): Promise<Overlap[]>;
   /** Deletes a component with its mates; a part nothing uses goes too. */
   remove(component: Component | string): void;
   /** Mates two components' faces. Distance in mm, angle in degrees. The app solves mates when the macro ends. */
@@ -567,6 +577,8 @@ interface PartInfo {
   readonly name: string;
   /** Components that use it. */
   readonly uses: number;
+  /** A sub-assembly, not a part. */
+  readonly sub: boolean;
 }
 
 interface ComponentInfo {
@@ -944,6 +956,47 @@ interface MacroEvent {
   readonly file?: string;
   /** vars only: the names of the variables that changed (added, removed or given another value), sorted. */
   readonly vars?: string[];
+}
+
+interface AsmBuildInfo {
+  /** Every mate holds and every part built. */
+  readonly ok: boolean;
+  /** Mates the solve could not satisfy, or whose faces are gone. */
+  readonly problems: { mate: string; why: "conflict" | "missing" }[];
+  /** Parts that failed to build. */
+  readonly errors: { part: string; message: string }[];
+  /** Degrees of freedom left. */
+  readonly free: number;
+  /** Top-level components where the solve put them (mm, degrees about X, Y, Z). */
+  readonly components: { name: string; at: V3; rotate: V3; fixed: boolean; suppressed: boolean }[];
+  /** Components counted: pattern copies and parts inside sub-assemblies too, suppressed ones left out. */
+  readonly instances: number;
+  /** mm³. */
+  readonly volume: number;
+  /** kg; null when some part has no material. */
+  readonly mass: number | null;
+  /** Centre of mass, mm (of volume when a part has no material). */
+  readonly com: V3 | null;
+  /** Bounding box, mm. */
+  readonly box: { min: V3; max: V3 } | null;
+  /** Moments of inertia, kg·mm², along the assembly's axes; null without a mass. */
+  readonly inertia: Inertia | null;
+  /** Parts with no material. */
+  readonly unweighed: string[];
+}
+
+interface Overlap {
+  /** First component. */
+  readonly a: string;
+  /** Second component. */
+  readonly b: string;
+  /** Shared volume, mm³ (0 = they touch). */
+  readonly volume: number;
+}
+
+interface Replaced {
+  /** Mates and patterns deleted because their faces are gone. */
+  readonly lost: string[];
 }
 
 interface SheetInfo {
