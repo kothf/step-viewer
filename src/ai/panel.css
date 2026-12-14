@@ -208,6 +208,8 @@
   border: 1px solid #b197fc; background: #5f3dc4; color: #fff; font: 600 12px/1 var(--mono); padding: 0 6px; }
 .ai-mark:hover, .ai-mark:focus-visible { background: #7048e8; }
 .ai-mark:focus-visible { outline: 2px solid var(--focus, #4dabf7); outline-offset: 2px; }
+.ai-mark.pic { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 6px; border-radius: 6px; }
+.ai-mark.pic img { display: block; max-width: 40px; max-height: 40px; border-radius: 3px; background: #fff; }
 #ai-drawbar { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
   max-width: calc(100% - 16px); box-sizing: border-box; padding: 4px 6px; border: 1px solid #7048e8; border-radius: 8px; background: var(--panel); box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); font-size: var(--fs-caption); }
 .ai-dtools { display: inline-flex; gap: 2px; }

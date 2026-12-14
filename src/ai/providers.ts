@@ -2,8 +2,9 @@
 // provider documents them, and reads the text of the answer. Only the base URL the user set is ever called.
 import type { Dialect } from "./config";
 
-/** `image` = a picture of the view as a data URL (JPEG or PNG), sent with that message only (FR-AI-005). */
-export interface ChatMessage { role: "user" | "assistant"; content: string; image?: string }
+/** `image` = a picture of the view as a data URL (JPEG or PNG), sent with that message only (FR-AI-005).
+ *  `images` = pictures the user dropped on faces (FR-AI-7.14, AIV7), sent after the view picture, in mark order. */
+export interface ChatMessage { role: "user" | "assistant"; content: string; image?: string; images?: string[] }
 export interface ChatInput { system: string; messages: ChatMessage[]; model: string }
 export interface Target { dialect: Dialect; base: string; key: string }
 export interface HttpRequest { url: string; init: { method: string; headers: Record<string, string>; body?: string } }
@@ -22,17 +23,27 @@ export function dataUrl(u: string): { mime: string; data: string } {
   return m ? { mime: m[1], data: m[2] } : { mime: "image/jpeg", data: "" };
 }
 
-const openaiMsg = (m: ChatMessage) => m.image
-  ? { role: m.role, content: [{ type: "text", text: m.content }, { type: "image_url", image_url: { url: m.image } }] }
-  : { role: m.role, content: m.content };
+/** Every picture of a message: the view first, then the dropped ones. */
+export const picturesOf = (m: ChatMessage): string[] => [...(m.image ? [m.image] : []), ...(m.images ?? [])];
+
+const openaiMsg = (m: ChatMessage) => {
+  const ps = picturesOf(m);
+  return ps.length
+    ? { role: m.role, content: [{ type: "text", text: m.content }, ...ps.map(url => ({ type: "image_url", image_url: { url } }))] }
+    : { role: m.role, content: m.content };
+};
 const anthropicMsg = (m: ChatMessage) => {
-  if (!m.image) return { role: m.role, content: m.content };
-  const d = dataUrl(m.image);
-  return { role: m.role, content: [{ type: "image", source: { type: "base64", media_type: d.mime, data: d.data } }, { type: "text", text: m.content }] };
+  const ps = picturesOf(m);
+  if (!ps.length) return { role: m.role, content: m.content };
+  return {
+    role: m.role, content: [
+      ...ps.map(u => { const d = dataUrl(u); return { type: "image", source: { type: "base64", media_type: d.mime, data: d.data } }; }),
+      { type: "text", text: m.content },
+    ],
+  };
 };
 const geminiMsg = (m: ChatMessage) => {
-  const parts: unknown[] = [];
-  if (m.image) { const d = dataUrl(m.image); parts.push({ inline_data: { mime_type: d.mime, data: d.data } }); }
+  const parts: unknown[] = picturesOf(m).map(u => { const d = dataUrl(u); return { inline_data: { mime_type: d.mime, data: d.data } }; });
   parts.push({ text: m.content });
   return { role: m.role === "assistant" ? "model" : "user", parts };
 };

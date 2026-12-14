@@ -1,13 +1,15 @@
 // Drawing on the model for the assistant (docs/FRS-ai.md 7.4, AIV2): circles, lines, rectangles and free strokes on
 // faces, numbered, that go with the next request so "a hole here" means the circle drawn there. Points (7.6, AIV3):
 // clicks one after another, so "here, here and here" means points 1, 2 and 3. Lasso (7.12, AIV6): a loop drawn round
-// part of the model; the faces seen inside it are tinted and go with the request as one area.
+// part of the model; the faces seen inside it are tinted and go with the request as one area. Picture (7.14, AIV7): a
+// photo or sketch dropped (or clicked) on a face; it goes with the request as an image tied to that spot.
 import * as THREE from "three";
 import type { Viewer } from "../../viewer/Viewer";
 import type { V3 } from "../../model/types";
 import { t, onLangChange } from "../../i18n";
 import type { FaceSet } from "./probe";
-import { type Mark, type MarkKind, type Frame, type RegionHit, faceFrame, fromUV, circleMark, rectMark, lineMark, strokeMark, pointMark, markSize, regionMark, regionFeatures, lassoSpots, loopArea, LASSO_MIN_AREA } from "./marks";
+import { type Mark, type MarkKind, type Frame, type RegionHit, faceFrame, fromUV, circleMark, rectMark, lineMark, strokeMark, pointMark, markSize, regionMark, regionFeatures, lassoSpots, loopArea, LASSO_MIN_AREA, pictureMark, MAX_PICTURES } from "./marks";
+import { type Picture, loadPicture } from "./picture";
 
 export interface DrawHost {
   viewer: Viewer;
@@ -26,9 +28,9 @@ const VIOLET = 0x7048e8, VIOLET_HOT = 0x9775fa;
 export const MIN_PX = 4;
 /** A free stroke takes a point every this many pixels. */
 const STROKE_PX = 3;
-const TOOLS: MarkKind[] = ["point", "circle", "line", "rect", "stroke", "region"];
-const KEYS: Record<string, MarkKind> = { p: "point", c: "circle", l: "line", r: "rect", f: "stroke", a: "region" };
-const keyOf = (k: MarkKind) => k === "stroke" ? "F" : k === "region" ? "A" : k[0].toUpperCase();
+const TOOLS: MarkKind[] = ["point", "circle", "line", "rect", "stroke", "region", "picture"];
+const KEYS: Record<string, MarkKind> = { p: "point", c: "circle", l: "line", r: "rect", f: "stroke", a: "region", i: "picture" };
+const keyOf = (k: MarkKind) => k === "stroke" ? "F" : k === "region" ? "A" : k === "picture" ? "I" : k[0].toUpperCase();
 /** A lasso takes a point every this many pixels. */
 const LASSO_PX = 4;
 /** On-screen size of a point (px). */
@@ -54,15 +56,16 @@ const pointMat = (hot = false) => new THREE.PointsMaterial({ color: hot ? VIOLET
 
 /** The tool's prompt, in the shown language. */
 export function toolHint(k: MarkKind) {
-  return k === "region" ? t("Lasso: draw a loop round the part of the model you mean")
+  return k === "picture" ? t("Picture: click a face, then choose a photo or sketch for it")
+    : k === "region" ? t("Lasso: draw a loop round the part of the model you mean")
     : k === "point" ? t("Point: click each spot in turn, they are numbered 1, 2, 3")
     : k === "circle" ? t("Circle: press on a flat face at the centre and drag to the rim")
     : k === "rect" ? t("Rectangle: drag from corner to corner on a flat face")
       : k === "line" ? t("Line: drag from one point to the other on the model")
         : t("Free: draw along the model");
 }
-const toolName = (k: MarkKind) => k === "region" ? t("Lasso") : k === "point" ? t("Point") : k === "circle" ? t("Circle") : k === "rect" ? t("Rectangle") : k === "line" ? t("Line") : t("Free");
-const kindName = (k: MarkKind) => k === "region" ? t("area") : k === "point" ? t("point") : k === "circle" ? t("circle") : k === "rect" ? t("rectangle") : k === "line" ? t("line") : t("free line");
+const toolName = (k: MarkKind) => k === "picture" ? t("Picture") : k === "region" ? t("Lasso") : k === "point" ? t("Point") : k === "circle" ? t("Circle") : k === "rect" ? t("Rectangle") : k === "line" ? t("Line") : t("Free");
+const kindName = (k: MarkKind) => k === "picture" ? t("picture") : k === "region" ? t("area") : k === "point" ? t("point") : k === "circle" ? t("circle") : k === "rect" ? t("rectangle") : k === "line" ? t("line") : t("free line");
 
 /** The polyline that draws a mark, part coordinates. */
 function markLine(m: Mark, f: Frame | null): V3[] {
@@ -92,6 +95,11 @@ export class AiDraw {
   /** The face ids each area tints. */
   private areas = new Map<Mark, number[]>();
   private stopped = false;
+  /** Each picture mark's image (data URL): never in the mark itself, so marks stay small. */
+  private pics = new Map<Mark, string>();
+  /** A picture pasted or chosen that waits for a click on its face. */
+  private pending: Picture | null = null;
+  private file: HTMLInputElement;
   private hint: () => string;
   tool: MarkKind = "circle";
   on = false;
@@ -110,6 +118,12 @@ export class AiDraw {
     this.bar.hidden = true;
     this.bar.addEventListener("click", e => this.barClick(e));
     v.container.appendChild(this.bar);
+    this.file = document.createElement("input");
+    this.file.type = "file";
+    this.file.accept = "image/png,image/jpeg,image/webp,image/gif,image/bmp";
+    this.file.hidden = true;
+    this.file.dataset.v = "drawpicfile";
+    v.container.appendChild(this.file);
     v.beforeRender.push(this.hook);
     window.addEventListener("pointerdown", this.down, true);
     window.addEventListener("keydown", this.key, true);
@@ -124,7 +138,7 @@ export class AiDraw {
   private lastLoop: { n: number; area: number } | null = null;
 
   state() {
-    return { lastLoop: this.lastLoop, on: this.on, tool: this.tool, drawing: !!this.press || !!this.lasso, hint: this.hint(), marks: this.marks(), labels: this.list.map(d => d.label?.getAttribute("aria-label") ?? ""), tinted: this.list.filter(d => d.obj instanceof THREE.Mesh && d.obj.visible && this.group.visible && (d.obj.geometry.getAttribute("position")?.count ?? 0) > 0).length };
+    return { pictures: this.images().length, pending: this.pending?.name ?? null, lastLoop: this.lastLoop, on: this.on, tool: this.tool, drawing: !!this.press || !!this.lasso, hint: this.hint(), marks: this.marks(), labels: this.list.map(d => d.label?.getAttribute("aria-label") ?? ""), tinted: this.list.filter(d => d.obj instanceof THREE.Mesh && d.obj.visible && this.group.visible && (d.obj.geometry.getAttribute("position")?.count ?? 0) > 0).length };
   }
 
   start(tool?: MarkKind) {
@@ -137,10 +151,81 @@ export class AiDraw {
     this.bar.querySelector<HTMLElement>(`[data-dt=${this.tool}]`)?.focus();
   }
 
+  /** The images of the picture marks, in mark order (picture 1 first). */
+  images(): string[] {
+    return this.list.filter(d => d.mark.kind === "picture").map(d => this.pics.get(d.mark) ?? "").filter(Boolean);
+  }
+
+  /** A picture dropped at a spot on the view: placed on the face there. False when no face of the part is there. */
+  dropAt(at: { clientX: number; clientY: number }, pic: Picture): boolean {
+    const h = this.hit(at);
+    if (!h) return false;
+    return this.putPicture(pic, h);
+  }
+
+  /** A picture pasted or chosen with no spot yet: the Picture tool waits for a click on its face. */
+  hold(pic: Picture) {
+    this.pending = pic;
+    this.start("picture");
+    this.hint = () => t("Click the face \"{name}\" is for", { name: pic.name });
+    this.say();
+  }
+
+  private putPicture(pic: Picture, h: NonNullable<ReturnType<AiDraw["hit"]>>): boolean {
+    if (this.images().length >= MAX_PICTURES) {
+      this.hint = () => t("At most {n} pictures go with one request. Remove one first", { n: MAX_PICTURES });
+      this.say();
+      return false;
+    }
+    const flat = h.f.type === "plane" && !!h.f.normal;
+    const on = { face: h.name, feature: h.name ? this.host.owner(h.name) : null, n: this.list.length + 1 };
+    const m = pictureMark(on, flat ? faceFrame(h.f.normal!, h.p) : null, h.p, h.n, { image: 0, name: pic.name, w: pic.w, h: pic.h });
+    this.pics.set(m, pic.url);
+    this.add(m, flat ? faceFrame(h.f.normal!, h.p) : null);
+    const n = this.list.length, where = m.feature ?? m.face;
+    this.hint = () => where ? t("Picture {n} placed on {name}. Say what to take from it", { n, name: where }) : t("Picture {n} placed. Say what to take from it", { n });
+    this.say();
+    this.host.changed(this.marks());
+    return true;
+  }
+
+  /** Picture tool: a click on a face takes the waiting picture, else asks for a file for that spot. */
+  private pictureDown(e: PointerEvent) {
+    const h = this.hit(e);
+    if (!h) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    // Swallow the click that ends this press on the view, but never the file field's own click (that opens the chooser).
+    const swallow = (ce: MouseEvent) => {
+      if (ce.target === this.file) return;
+      window.removeEventListener("click", swallow, true);
+      ce.stopImmediatePropagation(); ce.preventDefault();
+    };
+    window.addEventListener("click", swallow, true);
+    if (this.images().length >= MAX_PICTURES) {
+      this.hint = () => t("At most {n} pictures go with one request. Remove one first", { n: MAX_PICTURES });
+      this.say();
+      return;
+    }
+    if (this.pending) { const pic = this.pending; this.pending = null; this.putPicture(pic, h); return; }
+    this.file.value = "";
+    this.file.onchange = () => {
+      const f = this.file.files?.[0];
+      if (!f || this.stopped) return;
+      this.hint = () => t("Reading the picture…");
+      this.say();
+      loadPicture(f).then(pic => { if (!this.stopped) this.putPicture(pic, h); }, (err: Error) => {
+        this.hint = () => t(err.message);
+        this.say();
+      });
+    };
+    this.file.click();
+  }
+
   /** Ends drawing; the marks stay. */
   done() {
     if (!this.on) return;
     this.on = false;
+    this.pending = null;
     this.cancelPress();
     this.bar.hidden = true;
     delete this.host.viewer.renderer.domElement.dataset.aiDraw;
@@ -149,6 +234,7 @@ export class AiDraw {
 
   setTool(k: MarkKind) {
     this.tool = k;
+    if (k !== "picture") this.pending = null;
     this.hint = () => toolHint(k);
     this.drawBar();
     this.bar.querySelector<HTMLElement>(`[data-dt=${k}]`)?.focus();
@@ -172,6 +258,7 @@ export class AiDraw {
     for (const d of this.list) this.drop(d);
     this.list = [];
     this.frames.clear();
+    this.pics.clear();
     if (!quiet) { this.hint = () => t("Marks cleared"); this.say(); }
     this.host.changed([]);
     this.host.viewer.invalidate();
@@ -192,6 +279,7 @@ export class AiDraw {
     this.group.removeFromParent();
     this.layer.remove();
     this.bar.remove();
+    this.file.remove();
     v.invalidate();
   }
 
@@ -202,6 +290,7 @@ export class AiDraw {
     d.label?.remove();
     this.frames.delete(d.mark);
     this.areas.delete(d.mark);
+    this.pics.delete(d.mark);
   }
 
   private drawBar() {
@@ -242,7 +331,11 @@ export class AiDraw {
     if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
     const k = e.key.toLowerCase();
     let used = true;
-    if (e.key === "Escape") { if (this.press || this.lasso) this.cancelPress(); else this.done(); }
+    if (e.key === "Escape") {
+      if (this.press || this.lasso) this.cancelPress();
+      else if (this.pending) { this.pending = null; this.hint = () => t("Picture not placed"); this.say(); }
+      else this.done();
+    }
     else if ((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) this.removeLast();
     else if (!e.ctrlKey && !e.metaKey && KEYS[k]) this.setTool(KEYS[k]);
     else used = false;
@@ -286,6 +379,7 @@ export class AiDraw {
   private down = (e: PointerEvent) => {
     if (!this.on || e.button !== 0 || e.target !== this.host.viewer.renderer.domElement || this.press || this.lasso) return;
     if (this.tool === "region") { this.lassoDown(e); return; }
+    if (this.tool === "picture") { this.pictureDown(e); return; }
     const h = this.hit(e);
     // Off the part: the press is left to the view (box selection).
     if (!h) return;
@@ -505,7 +599,7 @@ export class AiDraw {
     this.frames.set(m, f);
     const area = this.areas.get(m);
     const geo = area ? this.areaGeo(area) : new THREE.BufferGeometry().setFromPoints(markLine(m, f).map(p => new THREE.Vector3(...p)));
-    const obj: MarkObj = area ? new THREE.Mesh(geo, areaMat()) : m.kind === "point" ? new THREE.Points(geo, pointMat()) : new THREE.Line(geo, lineMat());
+    const obj: MarkObj = area ? new THREE.Mesh(geo, areaMat()) : m.kind === "point" || m.kind === "picture" ? new THREE.Points(geo, pointMat()) : new THREE.Line(geo, lineMat());
     obj.renderOrder = area ? 2500 : 2600;
     obj.userData.aiMark = m.n;
     this.group.add(obj);
@@ -515,7 +609,11 @@ export class AiDraw {
   }
 
   private renumber() {
-    this.list.forEach((d, i) => { d.mark.n = i + 1; d.obj.userData.aiMark = i + 1; });
+    let k = 0;
+    this.list.forEach((d, i) => {
+      d.mark.n = i + 1; d.obj.userData.aiMark = i + 1;
+      if (d.mark.picture) d.mark.picture.image = ++k;
+    });
     this.labels();
     this.host.viewer.invalidate();
   }
@@ -541,9 +639,12 @@ export class AiDraw {
         this.layer.appendChild(b);
         d.label = b;
       }
-      const m = d.mark, size = markSize(m), where = m.kind === "region" ? regionFeatures(m).join(", ") : m.feature ?? m.face;
+      const m = d.mark, size = m.picture ? m.picture.name : markSize(m), where = m.kind === "region" ? regionFeatures(m).join(", ") : m.feature ?? m.face;
       b.dataset.mark = String(i + 1);
       b.textContent = String(i + 1);
+      const url = this.pics.get(m);
+      b.classList.toggle("pic", !!url);
+      if (url) { const img = document.createElement("img"); img.src = url; img.alt = ""; b.appendChild(img); }
       b.setAttribute("aria-label", t("Mark {n}: {kind}", { n: i + 1, kind: [kindName(m.kind), size, where ? t("on {name}", { name: where }) : ""].filter(Boolean).join(" ") }));
       b.title = `${t("Mark {n}: {kind}", { n: i + 1, kind: [kindName(m.kind), size].filter(Boolean).join(" ") })}. ${t("Delete removes it")}`;
     });
@@ -578,8 +679,8 @@ export class AiDraw {
       // Beside a circle's or rectangle's centre so the number does not hide it; at a line's start; a point's number
       // stands just above right of it, like a pin's head.
       // An area's number stands beside its middle too, where a pin on the mark would go.
-      const dx = m.kind === "circle" || m.kind === "rect" || m.kind === "region" ? 10 : m.kind === "point" ? 4 : -26;
-      const dy = m.kind === "point" ? 30 : 26;
+      const dx = m.kind === "circle" || m.kind === "rect" || m.kind === "region" ? 10 : m.kind === "point" || m.kind === "picture" ? 4 : -26;
+      const dy = m.kind === "point" ? 30 : m.kind === "picture" ? 50 : 26;
       // Labels are 24 px targets: one that would sit on or touch an earlier one steps down until it is clear.
       let lx = Math.round(x + dx), ly = Math.round(y - dy);
       for (let k = 0; k < 8 && taken.some(([ax, ay]) => Math.abs(ax - lx) < LABEL_GAP && Math.abs(ay - ly) < LABEL_GAP); k++) ly += LABEL_GAP;

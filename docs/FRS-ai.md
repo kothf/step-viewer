@@ -444,3 +444,23 @@ Reference: the L bracket of section 6. Base top face: plane z = 4, normal +Z, so
 | AT-AIV6-5 | A dot-sized loop; a loop beside the part (LS-2) | the slip and nothing-inside hints, no mark |
 | AT-AIV6-6 | Send "round the edges in this area" with the area (LS-3) | the request carries the region with its faces; the chip says "With 1 area" |
 | AT-AIV6-7 | Undo, Esc while drawing, axe, Russian UI (LS-4, LS-5) | the area goes; the loop goes; nothing serious or critical; Lasso and hints in Russian |
+
+### 7.14 Requirements (AIV7)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AIV-060 | A picture file (PNG, JPG, WebP, GIF, BMP) dropped on a face of the open part becomes a picture mark on that face: the Assistant opens if it is closed, and the label shows the number and a small copy of the picture. Dropped beside the part, nothing is placed and a toast says to drop it on a face. |
+| FR-AIV-061 | The draw bar has a Picture tool (key I): click a face, then choose the file. A picture pasted into the Assistant (Ctrl+V) waits for a click on the face it is for; Esc drops it ("Picture not placed"). |
+| FR-AIV-062 | The picture is read in the page, scaled down to at most 1024 px on its longest side and kept as a JPEG in memory only: it is not stored in the part file or anywhere else. Files over 20 MB, other types, and pictures that cannot be read are refused with a sentence that says what to do. |
+| FR-AIV-063 | At most 4 pictures go with one request. Each is sent as an image beside the request (also when the view picture is off, since the user chose to send it), with the face it lies on; the token estimate counts them. `mc.marks()` gives kind "picture" with `picture` {image, name, w, h} (image = which picture, from 1). |
+| FR-AIV-064 | The chip reads "With 1 picture" when every mark is a picture; Undo, Delete on the label and Clear remove pictures like any mark. |
+
+### 7.15 Acceptance tests (AIV7)
+
+| ID | Test | Expected |
+| --- | --- | --- |
+| AT-AIV7-1..3 | Pure: picture types, sizes and refusals; picture marks numbered in order; requests carrying several pictures for each provider | as FR-AIV-062/063 |
+| AT-AIV7-4 | Drop a PNG on the bracket's top face (hands-on PC-1) | one picture mark on Base with its thumbnail; hint "Picture 1 placed on …" |
+| AT-AIV7-5 | Drop beside the part (PC-2) | the toast, no mark |
+| AT-AIV7-6 | Send "make a logo like this here" with the picture (PC-3) | the request carries the picture as an image and the mark on its face; the chip says "With 1 picture" |
+| AT-AIV7-7 | Picture tool, paste and place, Esc, Undo, axe, Russian UI (PC-4, PC-5) | as FR-AIV-061/064; nothing serious or critical; texts in Russian |

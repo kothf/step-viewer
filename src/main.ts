@@ -15,6 +15,7 @@ import { bindCommandTips } from "./tooltip";
 import * as THREE from "three";
 import { notReady as aiNotReady } from "./ai/config";
 import { NO_PICK, type Pick } from "./ai/pick";
+import { isPictureFile } from "./ai/visual/picture";
 import { evalVars } from "./model/params";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
@@ -1873,6 +1874,12 @@ vpEl.addEventListener("drop", e => {
   const files = [...dt.files];
   // On an open assembly, parts and STEP/IGES/BREP models (a McMaster-Carr download, say) become components.
   if (files.length && asm.active && $("#app").classList.contains("asm") && files.every(f => /\.(step|stp|iges|igs|brep|mcadprt)$/i.test(f.name))) { void asm.dropFiles(files); return; }
+  // Pictures dropped on an open part go on the face under the pointer, for the Assistant (AIV7).
+  if (files.length && files.every(f => isPictureFile(f.name, f.type)) && $("#app").classList.contains("model") && !$("#app").classList.contains("drawing")) {
+    const x = e.clientX, y = e.clientY;
+    void showAssistant(false).then(async () => { for (const f of files) if (!(await aiPanel?.dropPicture(f, x, y))) break; });
+    return;
+  }
   // Gerber files dropped on a board (its thermal map, the board hint or a board study) go on that board (FR-TBRD-020).
   if (files.length && !files.some(f => is3dName(f.name)) && (boardsShown().length || (boardModelShown() && (thermal.has() || thermal.hintShown())))) {
     void (async () => {
