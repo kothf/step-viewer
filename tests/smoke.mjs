@@ -23131,7 +23131,7 @@ return res.maxDisplacement;`);
       raw = null;
       check(opts.length === 2 && opts[0].on === "true" && opts.every(o => o.pic) && /Taller upright/.test(opts[1].text) && Math.abs(o1 - 16849.934) < 0.01 && Math.abs(o2 - 19249.934) < 0.01 && on2 && Math.abs(back - 18049.934) < 0.01,
         `1.972: two options built side by side with pictures; a click shows option 2 on the model, Esc puts the part back (${JSON.stringify({ opts, o1, o2, on2, back })})`);
-      // 1.973 (AIV5): a question answered in words only: no review, the feature named in brackets gets pin 1 on the model
+      // 1.974 (AIV5): a question answered in words only: no review, the feature named in brackets gets pin 1 on the model
       // and a chip in the answer; a click on the chip flashes the pin, Hide pins hides it.
       const fname = await ap.evaluate(() => window.__sv.model.store.doc.features.filter(f => f.type === "extrude").at(-1)?.name ?? "");
       raw = `The upright is [${fname}]: it rises from the base. Make it taller in the Parameters.`;
@@ -23148,7 +23148,7 @@ return res.maxDisplacement;`);
       await ap.click("#rp-ai [data-ai=pins]");
       raw = null;
       check(sent.length === before + 1 && !words.review && ps?.pins?.length === 1 && ps.pins[0].placed && ps.pins[0].faces.length > 0 && words.pin && words.chip.includes(fname) && flash && hid,
-        `1.973: a words-only answer puts pin 1 on ${fname} with a chip in the answer; the chip flashes it, Hide pins hides it (${JSON.stringify({ words, pins: ps?.pins?.map(p => ({ n: p.n, ref: p.ref, placed: p.placed, faces: p.faces.length })), flash, hid })})`);
+        `1.974: a words-only answer puts pin 1 on ${fname} with a chip in the answer; the chip flashes it, Hide pins hides it (${JSON.stringify({ words, pins: ps?.pins?.map(p => ({ n: p.n, ref: p.ref, placed: p.placed, faces: p.faces.length })), flash, hid })})`);
     }
     // 1.942 (AI2a): a picked edge shows as a chip, goes with the request and reaches mc.selection(); × leaves it out.
     // a vertical outer corner of the base or upright (|x| = 30, convex): a 1 mm fillet takes L·(1 − π/4)
@@ -23272,6 +23272,13 @@ return res.maxDisplacement;`);
     check((/Pick a material/.test(String(c12.cnc)) || c12.cnc > 0) && /Not a sheet metal/.test(String(c12.sheet)) && c12.fdm > 0 && c12.sla > 0 &&
       /whole number/.test(bad12.msg) && bad12.qty === 10 && c12b.qty === 100 && c12b.fdm < c12.fdm && /^Process,Item/.test(c12b.csv) && sent.length === sent12,
       `1.971: Cost estimate prices printing, sheet metal off with its reason, batch 0 refused, 100 lowers FDM per part (${JSON.stringify({ c12, bad12, c12b })})`);
+    // 1.973 (AI13): Lighten my part needs no model call and says what it waits for: a solved static study.
+    const sent13 = sent.length;
+    await ap.evaluate(() => { const d = document.querySelector(".ai-light"); if (d && !d.open) d.querySelector("summary").click(); });
+    await ap.waitForTimeout(300);
+    const l13 = await ap.evaluate(() => ({ why: window.__sv.ai().light?.why ?? "", find: !!document.querySelector(".ai-light [data-light=find]"), shown: document.querySelector(".ai-light [data-v=lightwhy]")?.textContent ?? "" }));
+    check(/static study/.test(l13.why) && /static study/.test(l13.shown) && !l13.find && sent.length === sent13,
+      `1.973: Lighten my part says it needs a solved static study and offers no Find yet, no model call (${JSON.stringify(l13)})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.

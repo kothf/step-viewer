@@ -17,6 +17,7 @@ import { declarations } from "../script/apiDocs";
 import { type Pick, NO_PICK, pickCount, pickSelection, pickText, tokenEstimate } from "./pick";
 import { DfmSection, type DfmFacts } from "./dfmPanel";
 import { CostSection } from "./costPanel";
+import { LightenSection, type LightenStress } from "./lightenPanel";
 import { ExplainSection, type ExplainFacts } from "./explainPanel";
 import { IntentSection } from "./intentPanel";
 import { EXPLAIN_PROMPT } from "./explain";
@@ -84,7 +85,7 @@ export interface AiHost {
   /** Pictures of the shown part from the front, top, right and at an angle, once its build is done (AI5). */
   views(): Promise<Partial<Record<ViewName, string>> | null>;
   /** The active analysis study for Check my study (AI8), null when none; `run` carries out a finding's fix. */
-  study: { facts(): StudyFacts | null; run(fix: string): void };
+  study: { facts(): StudyFacts | null; run(fix: string): void; stress(): LightenStress };
   /** The open assembly for Check my assembly (AI10). */
   asmCheck: AsmCheckHost;
   /** The view and the shown part, for the handles on the result under review (AIV1); null when no part is shown. */
@@ -147,6 +148,8 @@ export class AiPanel {
   private dfmSig = "";
   private cost: CostSection;
   private costSig = "";
+  private light: LightenSection;
+  private lightSig = "";
   private xp: ExplainSection;
   private xpSig = "";
   private it: IntentSection;
@@ -220,6 +223,7 @@ export class AiPanel {
       else if (el.classList.contains("ai-asmchk")) this.ac.toggle(el.open);
       else if (el.classList.contains("ai-study")) this.st.toggle(el.open);
       else if (el.classList.contains("ai-cost")) this.cost.toggle(el.open);
+      else if (el.classList.contains("ai-light")) this.light.toggle(el.open);
       else if (el.classList.contains("ai-costrates")) this.cost.toggleRates(el.open);
       else if (el.classList.contains("ai-costqty")) this.cost.toggleQty(el.open);
     }, true);
@@ -303,6 +307,24 @@ export class AiPanel {
       this.syncCost(true);
       if (focus && !this.root.contains(document.activeElement)) this.root.querySelector<HTMLElement>(focus)?.focus();
     };
+    this.light = new LightenSection({
+      facts: () => this.host.dfm(),
+      stress: () => this.host.study.stress(),
+      why: () => (this.host.dfm() ? "" : this.host.blocked() || "Open a part to lighten it"),
+      applyWhy: () => this.host.blocked() || busyWhy(),
+      apply: async (script, label) => {
+        if (this.running || this.pending) return false;
+        this.cards.push({ who: "you", tx: () => label });
+        await this.request([], label, script, NO_PICK, { once: true });
+        return !!this.pending;
+      },
+      solve: () => this.host.study.run("solve"),
+      locate: faces => this.host.locate(faces),
+    });
+    this.light.onRedraw = focus => {
+      this.syncLight(true);
+      if (focus) this.root.querySelector<HTMLElement>(`[data-light="${focus}"]:not([disabled])`)?.focus();
+    };
     this.enc = new EnclosureSection({
       ...this.host.enclosure,
       standoffWhy: () => notReady(loadConfig()) || (this.running ? "The assistant is working on a request" : this.pending ? "Keep or discard the result under review first" : ""),
@@ -330,7 +352,7 @@ export class AiPanel {
     this.keepFolds();
     const act = document.activeElement as HTMLElement | null;
     // Focus inside the drawing section: keep its control (fields there have no data-ai).
-    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc, #rp-ai .ai-asmchk, #rp-ai .ai-explain, #rp-ai .ai-study, #rp-ai .ai-intent, #rp-ai .ai-cost")) { keepPlace(this.root, () => this.render0(true)); return; }
+    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc, #rp-ai .ai-asmchk, #rp-ai .ai-explain, #rp-ai .ai-study, #rp-ai .ai-intent, #rp-ai .ai-cost, #rp-ai .ai-light")) { keepPlace(this.root, () => this.render0(true)); return; }
     this.render0();
   }
 
@@ -352,6 +374,7 @@ ${this.it.html()}
 ${this.st.html()}
 ${this.dfm.html()}
 ${this.cost.html()}
+${this.light.html()}
 ${this.ac.html()}
 ${this.enc.html()}
 ${this.fromDrw.html()}
@@ -381,6 +404,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.acSig = this.ac.sig();
     this.stSig = this.st.sig();
     this.costSig = this.cost.sig();
+    this.lightSig = this.light.sig();
   }
 
   /** Redraws the manufacturability section alone when what it says changed (a rebuild made it out of date). */
@@ -392,6 +416,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.syncIntent();
     this.syncStudy();
     this.syncCost();
+    this.syncLight();
     const sig = this.dfm.sig();
     if (sig === this.dfmSig) return;
     this.dfmSig = sig;
@@ -400,7 +425,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.dfm.toggle(el.open);
     const act = document.activeElement as HTMLElement | null, had = el.contains(act);
     const sel = had ? (act!.dataset.dfm ? `[data-dfm="${act!.dataset.dfm}"]` : act!.dataset.dfmLim ? `[data-dfm-lim="${act!.dataset.dfmLim}"]` : "") : "";
-    el.outerHTML = this.dfm.html();
+    swapOut(el, this.dfm.html());
     if (sel) this.root.querySelector<HTMLElement>(sel)?.focus();
   }
 
@@ -427,7 +452,23 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       if (r) this.cost.toggleRates(r.open);
       if (q) this.cost.toggleQty(q.open);
     }
+    const li = this.root.querySelector<HTMLDetailsElement>(".ai-light");
+    if (li) this.light.toggle(li.open);
   }
+
+  /** Redraws the Lighten my part section alone (`force`), or when what it says changed. */
+  private syncLight(force = false) {
+    const sig = this.light.sig();
+    if (!force && sig === this.lightSig) return;
+    this.lightSig = sig;
+    if (!this.root.querySelector(".ai-light")) return;
+    this.keepFolds();
+    // looked up inside: a blur can redraw the panel while keepPlace notes the focus
+    keepPlace(this.root, () => { const el = this.root.querySelector(".ai-light"); if (el) swapOut(el, this.light.html()); });
+  }
+
+  /** The Lighten my part section's state, for tests. */
+  lightState() { return this.light.state(); }
 
   /** Redraws the Estimate cost section alone (`force`), or when what it says changed. */
   private syncCost(force = false) {
@@ -437,7 +478,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = this.root.querySelector<HTMLDetailsElement>(".ai-cost");
     if (!el) return;
     this.keepFolds();
-    keepPlace(this.root, () => { el.outerHTML = this.cost.html(); });
+    keepPlace(this.root, () => { swapOut(el, this.cost.html()); });
   }
 
   /** The Estimate cost section's state, for tests. */
@@ -452,8 +493,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = this.root.querySelector<HTMLDetailsElement>(".ai-intent");
     if (!el) return;
     this.keepFolds();
-    if (force) el.outerHTML = this.it.html();
-    else keepPlace(this.root, () => { el.outerHTML = this.it.html(); });
+    if (force) swapOut(el, this.it.html());
+    else keepPlace(this.root, () => { swapOut(el, this.it.html()); });
   }
 
   /** Opens Tidy up my model and scrolls to it. */
@@ -477,7 +518,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = this.root.querySelector<HTMLDetailsElement>(".ai-study");
     if (!el) return;
     this.keepFolds();
-    keepPlace(this.root, () => { el.outerHTML = this.st.html(); });
+    keepPlace(this.root, () => { swapOut(el, this.st.html()); });
   }
 
   /** The Check my study section's state, for tests. */
@@ -491,7 +532,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = this.root.querySelector<HTMLDetailsElement>(".ai-explain");
     if (!el) return;
     if (!kept) this.keepFolds();
-    keepPlace(this.root, () => { el.outerHTML = this.xp.html(); });
+    keepPlace(this.root, () => { swapOut(el, this.xp.html()); });
   }
 
   /** Opens Explain my model and scrolls to it (the What's wrong list's Explain button). */
@@ -530,7 +571,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = this.root.querySelector<HTMLDetailsElement>(".ai-enc");
     if (!el) return;
     this.enc.toggle(el.open);
-    keepPlace(this.root, () => { el.outerHTML = this.enc.html(); });
+    keepPlace(this.root, () => { swapOut(el, this.enc.html()); });
   }
 
   /** Redraws the Check my assembly section alone (`force`), or when what it depends on changed. */
@@ -541,7 +582,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = this.root.querySelector<HTMLDetailsElement>(".ai-asmchk");
     if (!el) return;
     this.ac.toggle(el.open);
-    keepPlace(this.root, () => { el.outerHTML = this.ac.html(); });
+    keepPlace(this.root, () => { swapOut(el, this.ac.html()); });
   }
 
   /** The Check my assembly section's state, for tests. */
@@ -558,7 +599,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = this.root.querySelector<HTMLDetailsElement>(".ai-fromdrw");
     if (!el) return;
     this.fromDrw.toggle(el.open);
-    keepPlace(this.root, () => { el.outerHTML = this.fromDrw.html(); });
+    keepPlace(this.root, () => { swapOut(el, this.fromDrw.html()); });
   }
 
   /** The Part from a drawing section's state, for tests. */
@@ -683,7 +724,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = this.root.querySelector(".ai-chips");
     if (!el) return;
     const had = el.contains(document.activeElement);
-    el.outerHTML = this.chipsHtml();
+    swapOut(el, this.chipsHtml());
     if (had) this.focus();
   }
 
@@ -723,6 +764,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (this.st.click(e)) return;
     if (this.dfm.click(e)) return;
     if (this.cost.click(e)) return;
+    if (this.light.click(e)) return;
     if (this.ac.click(e)) return;
     if (this.enc.click(e)) return;
     if (this.fromDrw.click(e)) return;
@@ -753,6 +795,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (this.st.key(e)) return;
     if (this.it.key(e)) return;
     if (this.cost.key(e)) return;
+    if (this.light.key(e)) return;
     const el = e.target as HTMLElement;
     const sug = el.id === "ai-q" ? slashMatches(this.draft) : [];
     if (sug.length && !e.isComposing) {
@@ -822,6 +865,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   private change(e: Event) {
     if (this.dfm.change(e)) return;
     if (this.cost.change(e)) return;
+    if (this.light.change(e)) return;
     if (this.enc.change(e)) return;
     if (this.fromDrw.change(e)) return;
     const el = e.target as HTMLInputElement;
@@ -908,7 +952,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private syncSlash() {
     const el = this.root.querySelector("#ai-slash");
-    if (el) el.outerHTML = this.slashHtml();
+    if (el) swapOut(el, this.slashHtml());
     const q = this.root.querySelector("#ai-q");
     if (slashMatches(this.draft).length) q?.setAttribute("aria-controls", "ai-slash"); else q?.removeAttribute("aria-controls");
   }
@@ -1288,6 +1332,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.stopPins();
     this.host.ghost(false);
     this.fromDrw.resultGone();
+    this.light.resultGone();
     if (p.isNew) {
       dropChat(localStorage, this.chatKey);
       await this.host.closeNew();
@@ -1300,4 +1345,17 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.render();
     this.focus();
   }
+}
+
+/** Puts `html` in place of `el`. Taking a focused field out blurs it, and a blur can redraw the same section first:
+ *  then `el` has already left the page and nothing is done (assigning outerHTML threw there). */
+function swapOut(el: Element, html: string) {
+  // Removing a focused field fires its blur (and change) first, which may redraw this very section: let that
+  // happen before, then swap only if the element is still on the page.
+  const a = document.activeElement;
+  if (a instanceof HTMLElement && el.contains(a)) a.blur();
+  if (!el.parentNode) return;
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  el.replaceWith(t.content);
 }

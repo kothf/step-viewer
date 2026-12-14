@@ -1157,6 +1157,25 @@ export class SimController {
     }
     return { study: st, asm, mat: asm ? null : (this.matOf(doc) as MatRef | null), size: this.host.viewer.modelSize, names, solving: this.running, results };
   }
+  /** Lighten my part (docs/FRS-ai.md AI13): the open static study's stress on its plot points, the part's yield
+   *  strength and the faces that hold supports, loads, connectors or masses; `why` (English key) when there is none. */
+  aiStress(): { why: string; key?: string; pos?: Float32Array | number[]; vm?: ArrayLike<number>; sy?: number; density?: number; sf?: number | null; busy?: string[] } {
+    const doc = this.host.doc(), st = this.study();
+    if (!doc) return { why: "Open a part first" };
+    if (this.host.asm()) return { why: "Lightening works on a part, not an assembly" };
+    if (!st || st.kind !== "static") return { why: "Make a static study of the part and solve it" };
+    if (this.running) return { why: "Wait for the study to finish solving" };
+    const r = this.res && this.res.study === st.id ? this.res : null, last = r?.passes.at(-1);
+    if (!r || !last) return { why: "Solve the static study first" };
+    if (this.stale()) return { why: "The study's results are out of date: solve it again" };
+    if (r.bodyMats && r.bodyMats.length > 1) return { why: "Lightening works on a part of one material" };
+    const mat = this.matOf(doc) as MatRef | null, off = new Set(st.suppressed ?? []), busy = new Set<string>();
+    for (const x of [...st.supports, ...st.loads]) if (!off.has(x.id)) for (const f of x.faces ?? []) busy.add(f.name);
+    for (const c of st.connectors ?? []) if (!off.has(c.id)) for (const f of [...(c.faces ?? []), ...(c.faces2 ?? [])]) busy.add(f.name);
+    for (const m of st.masses ?? []) if (!off.has(m.id)) for (const f of m.faces ?? []) busy.add(f.name);
+    const hs = this.enveloped ? [] : this.hotList(), singular = hs.some(h => h.singular), real = singular ? hs.find(h => !h.singular) : undefined;
+    return { why: "", key: r.key, pos: r.mesh.pos, vm: last.vm, sy: mat?.sy ?? 0, density: mat?.density ?? 0, sf: this.lowSf(last, real?.vm ?? last.maxVm), busy: [...busy] };
+  }
   /** A fix button of Check my study: a bar command, Add surroundings, Solve, or an item's panel ("edit:<id>"). */
   aiRun(fix: string) {
     const st = this.study();
