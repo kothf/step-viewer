@@ -21,6 +21,10 @@ export interface DrawHost {
   changed(marks: Mark[]): void;
   /** Drawing ended (Done, Esc): the pen button lets go. */
   ended(): void;
+  /** A mark was just made (voice ties it to the words being said, AIV8). */
+  added?(m: Mark): void;
+  /** Speaking the request while drawing (AIV8); absent = no Speak button on the bar. */
+  voice?: { supported(): boolean; listening(): boolean; toggle(): void };
 }
 
 const VIOLET = 0x7048e8, VIOLET_HOT = 0x9775fa;
@@ -300,9 +304,28 @@ export class AiDraw {
     this.bar.innerHTML = `<span class="ai-dtools" role="group" aria-label="${t("Tool")}">${tools}</span>
 <button type="button" class="ai-dt" data-da="undo" ${n ? "" : `disabled aria-description="${t("Nothing drawn yet")}"`}>${t("Remove last")} <kbd>Ctrl+Z</kbd></button>
 <button type="button" class="ai-dt" data-da="clear" ${n ? "" : `disabled aria-description="${t("Nothing drawn yet")}"`}>${t("Clear")}</button>
+${this.voiceButton()}
 <button type="button" class="ai-dt primary" data-da="done">${t("Done")} <kbd>Esc</kbd></button>
 <span class="ai-dhint" role="status" data-v="drawhint"></span>`;
     this.say();
+  }
+
+  /** Speak / Stop listening on the bar (FR-AIV-082); off with a reason where the browser has no speech recognition. */
+  private voiceButton() {
+    const v = this.host.voice;
+    if (!v) return "";
+    const on = v.listening(), ok = v.supported();
+    const tip = ok ? on ? t("Stop listening") : t("Speak the request while you point") : t("This browser cannot turn speech into text. Use Chrome, Edge or Safari");
+    return `<button type="button" class="ai-dt ai-dvoice" data-da="voice" aria-pressed="${on}"${ok ? "" : ` aria-disabled="true" aria-description="${tip}"`} title="${tip} (S)">${on ? t("Listening…") : t("Speak")} <kbd>S</kbd></button>`;
+  }
+
+  /** Listening started or stopped: the bar's Speak button follows. */
+  syncVoice() {
+    const b = this.bar.querySelector("[data-da=voice]");
+    if (!b || this.bar.hidden) return;
+    const had = document.activeElement === b;
+    b.outerHTML = this.voiceButton();
+    if (had) this.bar.querySelector<HTMLElement>("[data-da=voice]")?.focus();
   }
 
   private say() {
@@ -323,6 +346,14 @@ export class AiDraw {
     else if (b.dataset.da === "undo") this.removeLast();
     else if (b.dataset.da === "clear") this.clear();
     else if (b.dataset.da === "done") this.done();
+    else if (b.dataset.da === "voice") this.speak();
+  }
+
+  private speak() {
+    const v = this.host.voice;
+    if (!v) return;
+    if (!v.supported()) { this.hint = () => t("This browser cannot turn speech into text. Use Chrome, Edge or Safari"); this.say(); return; }
+    v.toggle();
   }
 
   private key = (e: KeyboardEvent) => {
@@ -333,10 +364,12 @@ export class AiDraw {
     let used = true;
     if (e.key === "Escape") {
       if (this.press || this.lasso) this.cancelPress();
+      else if (this.host.voice?.listening()) this.host.voice.toggle();
       else if (this.pending) { this.pending = null; this.hint = () => t("Picture not placed"); this.say(); }
       else this.done();
     }
     else if ((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) this.removeLast();
+    else if (!e.ctrlKey && !e.metaKey && k === "s" && this.host.voice) this.speak();
     else if (!e.ctrlKey && !e.metaKey && KEYS[k]) this.setTool(KEYS[k]);
     else used = false;
     if (used) { e.preventDefault(); e.stopImmediatePropagation(); }
@@ -606,6 +639,7 @@ export class AiDraw {
     const d: Drawn = { mark: m, obj, label: null };
     this.list.push(d);
     this.renumber();
+    this.host.added?.(m);
   }
 
   private renumber() {
