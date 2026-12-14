@@ -99,8 +99,8 @@ pub trait Watch {
 pub struct Quiet;
 impl Watch for Quiet {}
 
-#[inline] fn a<T>(v: &[T]) -> Ip { if crate::card::on() { crate::card::note(v.as_ptr() as usize, std::mem::size_of_val(v), false); } if crate::gtrec::on() { crate::gtrec::note(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::size_of::<T>()); } v.as_ptr() as Ip }
-#[inline] fn w<T>(v: &mut [T]) -> Ip { if crate::card::on() { crate::card::note(v.as_ptr() as usize, std::mem::size_of_val(v), true); } if crate::gtrec::on() { crate::gtrec::note(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::size_of::<T>()); } v.as_mut_ptr() as Ip }
+#[inline] fn a<T>(v: &[T]) -> Ip { if crate::card::on() { crate::card::note(v.as_ptr() as usize, std::mem::size_of_val(v), false, std::mem::size_of::<T>()); } if crate::gtrec::on() { crate::gtrec::note(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::size_of::<T>()); } v.as_ptr() as Ip }
+#[inline] fn w<T>(v: &mut [T]) -> Ip { if crate::card::on() { crate::card::note(v.as_ptr() as usize, std::mem::size_of_val(v), true, std::mem::size_of::<T>()); } if crate::gtrec::on() { crate::gtrec::note(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::size_of::<T>()); } v.as_mut_ptr() as Ip }
 
 /// The ops that run only natively (TypeScript loops of ops.ts with no twin in the WebAssembly kernel).
 pub(crate) mod native {
@@ -1181,7 +1181,8 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
             let carded = card::wanted().is_some() && s.porous.is_none() && pb.frames.is_none() && pb.wallVel.is_none()
                 && s.corr.is_none() && s.cflux.is_none() && s.ffz.is_none() && s.ffw.is_none() && s.energy.is_none()
                 && s.jumps.is_empty() && !s.entries && !s.sst.as_ref().map_or(false, |t| t.pgrad);
-            if carded { card::install(); } else if card::wanted().is_some() { eprintln!("card: problem not supported, CPU only"); }
+            if !carded && card::wanted().is_some() { eprintln!("card: problem not supported, CPU only"); }
+            let carded = carded && card::install();
             while s.it < set.iterations {
                 crate::gtrec::iter_start();
                 let res = s.iterate();

@@ -21,6 +21,8 @@ pub mod card;
 pub mod gpureplay;
 #[cfg(feature = "gpu")]
 pub mod gpu;
+#[cfg(feature = "gpu")]
+pub mod cardgpu;
 
 /// JavaScript's `Math.max` of two: NaN when either is NaN.
 #[inline]

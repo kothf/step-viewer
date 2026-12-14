@@ -10,17 +10,25 @@ use std::sync::Mutex;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static ROUTE: AtomicBool = AtomicBool::new(false);
+static GPU: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum St { Host, Card, Both }
 
-struct Reg { bytes: usize, st: St, mirror: Vec<u64> }
+/// `el` = element size (8 = f64 → card F, 4 = i32 / 1 = u8 → card I), `off` = its place in that arena (gpu).
+struct Reg { bytes: usize, st: St, mirror: Vec<u64>, el: usize, off: u64 }
 
 #[derive(Default, Clone)]
 pub struct Stats { pub up: usize, pub down: usize, pub ups: usize, pub downs: usize, pub unmapped: usize, pub ops: usize, pub tags: BTreeMap<String, (usize, usize)> }
 
 #[derive(Default)]
-struct Card { regs: BTreeMap<usize, Reg>, wset: HashSet<usize>, stats: Stats, warned: bool, check: bool, found: usize, ro: Vec<(usize, u64, usize)> }
+struct Card {
+    regs: BTreeMap<usize, Reg>, wset: HashSet<usize>, stats: Stats, warned: bool, check: bool, found: usize, ro: Vec<(usize, u64, usize)>,
+    /// gpucheck: per (op, arg) the largest difference and the largest value; arg 99 = the op's sum.
+    errs: BTreeMap<(&'static str, usize), (f64, f64)>,
+    names: std::collections::HashMap<usize, &'static str>,
+    #[cfg(feature = "gpu")] gpu: Option<crate::cardgpu::Gpu>,
+}
 
 const POISON: u64 = 0x7ff8_dead_7ff8_dead;
 
@@ -50,19 +58,51 @@ pub fn on() -> bool { ON.load(Ordering::Relaxed) }
 #[inline]
 pub fn routing() -> bool { ROUTE.load(Ordering::Relaxed) }
 
-pub fn install() {
-    let check = wanted().as_deref() == Some("check");
-    *CARD.lock().unwrap() = Some(Card { check, ..Card::default() });
+/// Starts the back end the env asks for; false = none (no card: the solve stays on the processor).
+pub fn install() -> bool {
+    let w = wanted().unwrap_or_default();
+    let check = w == "check" || w == "gpucheck";
+    let mut c = Card { check, names: crate::team::op_names().into_iter().collect(), ..Card::default() };
+    if w.starts_with("gpu") {
+        #[cfg(feature = "gpu")]
+        {
+            let names: Vec<&'static str> = c.names.values().copied().collect();
+            match crate::cardgpu::Gpu::new(&names) {
+                Ok(g) => { eprintln!("card: {}", g.name); c.gpu = Some(g); GPU.store(true, Ordering::Relaxed); }
+                Err(e) => { eprintln!("card: {e}, processor only"); return false; }
+            }
+        }
+        #[cfg(not(feature = "gpu"))]
+        { eprintln!("card: built without the gpu feature, processor only"); return false; }
+    }
+    *CARD.lock().unwrap() = Some(c);
     ON.store(true, Ordering::Relaxed);
     ROUTE.store(true, Ordering::Relaxed);
+    true
 }
+
+#[inline]
+pub fn gpu() -> bool { GPU.load(Ordering::Relaxed) }
 
 /// Brings every array home and stops; returns the totals.
 pub fn uninstall() -> Stats {
     sync_all();
     ROUTE.store(false, Ordering::Relaxed);
     ON.store(false, Ordering::Relaxed);
-    CARD.lock().unwrap().take().map(|c| c.stats).unwrap_or_default()
+    GPU.store(false, Ordering::Relaxed);
+    let c = CARD.lock().unwrap().take();
+    let Some(c) = c else { return Stats::default() };
+    if !c.errs.is_empty() {
+        eprintln!("card check: largest difference / largest value per op argument (99 = sum):");
+        let mut v: Vec<_> = c.errs.iter().map(|(k, e)| (*k, e.0 / e.1.max(1e-300), e.1)).collect();
+        v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        for ((nm, ai), r, mx) in v { eprintln!("  {nm:>12} {ai:>2}  {r:.2e}  (max {mx:.3e})"); }
+    }
+    #[cfg(feature = "gpu")]
+    if let Some(g) = c.gpu.as_ref() { eprintln!("card: {} launches, {} submits, F {} I {} elements", g.launches, g.submits, g.ftop, g.itop); }
+    let host: Vec<_> = c.stats.tags.iter().filter(|(k, _)| k.starts_with("host ")).collect();
+    if !host.is_empty() { eprintln!("card: on the processor: {}", host.iter().map(|(k, v)| format!("{} ×{}", &k[5..], v.0)).collect::<Vec<_>>().join(", ")); }
+    c.stats
 }
 
 /// Ops run on the host arrays until `resume` (the pressure solve has its own path).
@@ -79,15 +119,49 @@ fn find(regs: &BTreeMap<usize, Reg>, p: usize) -> Option<usize> {
     regs.range(..=p).next_back().filter(|(s, r)| p < *s + r.bytes.max(1)).map(|(s, _)| *s)
 }
 
-fn down(start: usize, r: &mut Reg) {
+#[cfg(feature = "gpu")]
+type G = Option<crate::cardgpu::Gpu>;
+#[cfg(not(feature = "gpu"))]
+type G = ();
+
+#[cfg(feature = "gpu")]
+fn gdown(g: &mut crate::cardgpu::Gpu, start: usize, r: &Reg) {
+    let n = r.bytes / r.el;
+    match r.el {
+        8 => g.read_f(r.off, unsafe { std::slice::from_raw_parts_mut(start as *mut f64, n) }),
+        4 => { let v = g.read(Some(false), r.off, n as u64); unsafe { std::slice::from_raw_parts_mut(start as *mut u32, n) }.copy_from_slice(&v); }
+        _ => { let v = g.read(Some(false), r.off, n as u64); let h = unsafe { std::slice::from_raw_parts_mut(start as *mut u8, n) }; for (o, x) in h.iter_mut().zip(v) { *o = x as u8; } }
+    }
+}
+#[cfg(feature = "gpu")]
+fn gup(g: &mut crate::cardgpu::Gpu, start: usize, r: &Reg) {
+    let n = r.bytes / r.el;
+    match r.el {
+        8 => g.upload_f(r.off, unsafe { std::slice::from_raw_parts(start as *const f64, n) }),
+        4 => g.upload_i(r.off, unsafe { std::slice::from_raw_parts(start as *const i32, n) }),
+        _ => { let h = unsafe { std::slice::from_raw_parts(start as *const u8, n) }; let v: Vec<i32> = h.iter().map(|&x| x as i32).collect(); g.upload_i(r.off, &v); }
+    }
+}
+
+#[allow(unused_variables)]
+fn down(gpu: &mut G, start: usize, r: &mut Reg) {
+    #[cfg(feature = "gpu")]
+    if let Some(g) = gpu.as_mut() { gdown(g, start, r); return; }
     unsafe { std::ptr::copy_nonoverlapping(r.mirror.as_ptr() as *const u8, start as *mut u8, r.bytes); }
 }
-fn up(start: usize, r: &mut Reg) {
+#[allow(unused_variables)]
+fn up(gpu: &mut G, start: usize, r: &mut Reg) {
+    #[cfg(feature = "gpu")]
+    if let Some(g) = gpu.as_mut() { gup(g, start, r); return; }
     unsafe { std::ptr::copy_nonoverlapping(start as *const u8, r.mirror.as_mut_ptr() as *mut u8, r.bytes); }
+}
+fn gpu_of(c: &mut Card) -> &mut G {
+    #[cfg(feature = "gpu")] { &mut c.gpu }
+    #[cfg(not(feature = "gpu"))] { static mut U: () = (); #[allow(static_mut_refs)] unsafe { &mut U } }
 }
 
 /// A slice handed to an op (solve.rs `a`/`w`); `write` = the op may change it.
-pub fn note(p: usize, bytes: usize, write: bool) {
+pub fn note(p: usize, bytes: usize, write: bool, el: usize) {
     if !on() || bytes == 0 { return; }
     let mut g = CARD.lock().unwrap();
     let c = match g.as_mut() { Some(c) => c, None => return };
@@ -100,12 +174,21 @@ pub fn note(p: usize, bytes: usize, write: bool) {
     let (mut lo, mut hi) = (p, p + bytes);
     for s in over {
         let mut r = c.regs.remove(&s).unwrap();
-        if r.st == St::Card { down(s, &mut r); }
+        if r.el != el && gpu() { panic!("card: region {s:#x} seen with elements of {} and {el} bytes", r.el); }
+        if r.st == St::Card { down(gpu_of(c), s, &mut r); }
         lo = lo.min(s); hi = hi.max(s + r.bytes);
         if c.wset.remove(&s) { c.wset.insert(lo); }
     }
     let n = hi - lo;
-    c.regs.insert(lo, Reg { bytes: n, st: St::Host, mirror: vec![0; n.div_ceil(8)] });
+    #[allow(unused_mut)]
+    let mut off = 0;
+    #[cfg(feature = "gpu")]
+    if let Some(g) = c.gpu.as_mut() {
+        if (lo - p) % el != 0 || n % el != 0 { panic!("card: region {lo:#x} not whole elements of {el}"); }
+        off = g.alloc(el == 8, (n / el) as u64).unwrap_or_else(|e| panic!("card: {e}"));
+    }
+    let mirror = if gpu() { Vec::new() } else { vec![0; n.div_ceil(8)] };
+    c.regs.insert(lo, Reg { bytes: n, st: St::Host, mirror, el, off });
 }
 
 /// Team::run: the card addresses of an op's arrays, uploading what the host changed.
@@ -130,7 +213,7 @@ pub fn before(f: usize, arrays: &[Ip]) -> Vec<Ip> {
                     if bad { c.found += 1; eprintln!("card check: before op {} arg {ai} (ops {}) the host changed {:#x} (+{}, {} B, {:?}) without wr", name(f), c.stats.ops, s, p - s, r.bytes, r.st); }
                 }
                 if r.st == St::Host {
-                    up(s, r); r.st = St::Both;
+                    unsafe { std::ptr::copy_nonoverlapping(s as *const u8, r.mirror.as_mut_ptr() as *mut u8, r.bytes); } r.st = St::Both;
                     c.stats.up += r.bytes; c.stats.ups += 1;
                     let e = c.stats.tags.entry(format!("up {}", name(f))).or_insert((0, 0)); e.0 += 1; e.1 += r.bytes;
                 }
@@ -168,12 +251,13 @@ fn rd_at(tag: &str, p: usize) {
     let mut g = CARD.lock().unwrap();
     let c = match g.as_mut() { Some(c) => c, None => return };
     if let Some(s) = find(&c.regs, p) {
-        let r = c.regs.get_mut(&s).unwrap();
+        let mut r = c.regs.remove(&s).unwrap();
         if r.st == St::Card {
-            down(s, r); r.st = St::Both;
+            down(gpu_of(c), s, &mut r); r.st = St::Both;
             c.stats.down += r.bytes; c.stats.downs += 1;
             let e = c.stats.tags.entry(format!("down {tag}")).or_insert((0, 0)); e.0 += 1; e.1 += r.bytes;
         }
+        c.regs.insert(s, r);
     }
 }
 
@@ -198,7 +282,87 @@ pub fn sync_all() {
     if !on() { return; }
     let mut g = CARD.lock().unwrap();
     let c = match g.as_mut() { Some(c) => c, None => return };
-    for (s, r) in c.regs.iter_mut() {
-        if r.st == St::Card { down(*s, r); r.st = St::Both; c.stats.down += r.bytes; c.stats.downs += 1; }
+    let keys: Vec<usize> = c.regs.iter().filter(|(_, r)| r.st == St::Card).map(|(s, _)| *s).collect();
+    for s in keys {
+        let mut r = c.regs.remove(&s).unwrap();
+        down(gpu_of(c), s, &mut r); r.st = St::Both; c.stats.down += r.bytes; c.stats.downs += 1;
+        c.regs.insert(s, r);
     }
+}
+
+/// Team::run with a card (gpu modes): the op on the card when it has a twin and every array lives there, else on
+/// the host after bringing its arrays home. gpucheck runs both and keeps the processor's answer, so every op is
+/// checked on its own inputs.
+#[cfg(feature = "gpu")]
+pub fn gpu_op(f: usize, n: usize, arrays: &[Ip], ints: &[isize], reals: &[f64], cpu: &mut dyn FnMut(&[Ip]) -> f64) -> f64 {
+    let mut gd = CARD.lock().unwrap();
+    let c = gd.as_mut().unwrap();
+    c.stats.ops += 1;
+    let nm = c.names.get(&f).copied().unwrap_or("?");
+    let mut ok = c.gpu.as_ref().unwrap().has(nm).is_some() && arrays.len() + ints.len() <= 47 && reals.len() <= 16;
+    let mut at: Vec<Option<usize>> = Vec::with_capacity(arrays.len());
+    for &x in arrays {
+        let p = x as usize;
+        if p < 4096 { at.push(None); continue; }
+        match find(&c.regs, p) {
+            None => {
+                c.stats.unmapped += 1; ok = false;
+                if !c.warned { c.warned = true; eprintln!("card: op {nm} array {p:#x} not noted"); }
+                at.push(None);
+            }
+            Some(s) => { if c.wset.contains(&p) && c.regs[&s].el != 8 { ok = false; } at.push(Some(s)); }
+        }
+    }
+    let written: Vec<usize> = {
+        let mut w: Vec<usize> = arrays.iter().zip(&at).filter(|(x, s)| s.is_some() && c.wset.contains(&(**x as usize))).map(|(_, s)| s.unwrap()).collect();
+        w.sort(); w.dedup(); w
+    };
+    if !ok {
+        for s in at.iter().flatten() {
+            let mut r = c.regs.remove(s).unwrap();
+            if r.st == St::Card { down(&mut c.gpu, *s, &mut r); r.st = St::Both; c.stats.down += r.bytes; c.stats.downs += 1; }
+            c.regs.insert(*s, r);
+        }
+        let e = c.stats.tags.entry(format!("host {nm}")).or_insert((0, 0)); e.0 += 1;
+        let sum = cpu(arrays);
+        for s in &written { c.regs.get_mut(s).unwrap().st = St::Host; }
+        return sum;
+    }
+    let g = c.gpu.as_mut().unwrap();
+    for s in at.iter().flatten() {
+        let r = c.regs.get_mut(s).unwrap();
+        if r.st == St::Host { gup(g, *s, r); r.st = St::Both; c.stats.up += r.bytes; c.stats.ups += 1; }
+    }
+    let mut args: Vec<u32> = Vec::with_capacity(arrays.len() + ints.len());
+    for (&x, s) in arrays.iter().zip(&at) {
+        match s {
+            None => args.push(x as u32),
+            Some(s) => { let r = &c.regs[s]; args.push((r.off + ((x as usize - s) / r.el) as u64) as u32); }
+        }
+    }
+    for &v in ints { args.push(v as i32 as u32); }
+    let sg = g.launch(nm, n, &args, reals).unwrap_or(0.0);
+    if !c.check {
+        for s in &written { c.regs.get_mut(s).unwrap().st = St::Card; }
+        return sg;
+    }
+    let gout: Vec<(usize, Vec<f64>)> = written.iter().map(|s| { let r = &c.regs[s]; let mut v = vec![0.0; r.bytes / 8]; g.read_f(r.off, &mut v); (*s, v) }).collect();
+    let sc = cpu(arrays);
+    for (s, v) in gout {
+        let h = unsafe { std::slice::from_raw_parts(s as *const f64, v.len()) };
+        let ai = arrays.iter().zip(&at).position(|(_, q)| *q == Some(s)).unwrap_or(0);
+        let (mut d, mut m) = (0.0f64, 0.0f64);
+        for (a, b) in v.iter().zip(h) {
+            if !b.is_finite() { continue; }
+            m = m.max(b.abs());
+            let e = if a.is_finite() { (a - b).abs() } else { f64::INFINITY };
+            d = d.max(e);
+        }
+        let e = c.errs.entry((nm, ai)).or_insert((0.0, 0.0)); e.0 = e.0.max(d); e.1 = e.1.max(m);
+        c.regs.get_mut(&s).unwrap().st = St::Host;
+    }
+    if c.gpu.as_ref().unwrap().has(nm) == Some(true) {
+        let e = c.errs.entry((nm, 99)).or_insert((0.0, 0.0)); e.0 = e.0.max((sg - sc).abs()); e.1 = e.1.max(sc.abs());
+    }
+    sc
 }

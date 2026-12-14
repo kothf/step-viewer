@@ -31,14 +31,32 @@ impl Team {
     /// Runs `f` over `n` items: `arrays` (addresses), then whole numbers, reals in `fp`; the sum of the chunks in order.
     pub fn run(&mut self, f: OpFn, n: usize, arrays: &[Ip], ints: &[isize], reals: &[f64]) -> f64 {
         if n == 0 { return 0.0; }
-        let orig = arrays;
-        let mapped;
-        let arrays: &[Ip] = if crate::card::routing() { mapped = crate::card::before(f as usize, arrays); &mapped } else { arrays };
+        let t0 = self.times.as_ref().map(|_| std::time::Instant::now());
+        let s = if crate::card::routing() {
+            #[cfg(feature = "gpu")]
+            let s = if crate::card::gpu() {
+                crate::card::gpu_op(f as usize, n, arrays, ints, reals, &mut |ar: &[Ip]| self.cpu(f, n, ar, ints, reals))
+            } else { self.mirrored(f, n, arrays, ints, reals) };
+            #[cfg(not(feature = "gpu"))]
+            let s = self.mirrored(f, n, arrays, ints, reals);
+            s
+        } else { self.cpu(f, n, arrays, ints, reals) };
+        if let (Some(t0), Some(m)) = (t0, self.times.as_mut()) { let e = m.entry(f as usize).or_insert((0.0, 0, n)); e.0 += t0.elapsed().as_secs_f64(); e.1 += 1; }
+        s
+    }
+
+    fn mirrored(&mut self, f: OpFn, n: usize, arrays: &[Ip], ints: &[isize], reals: &[f64]) -> f64 {
+        let mapped = crate::card::before(f as usize, arrays);
+        let s = self.cpu(f, n, &mapped, ints, reals);
+        crate::card::after(arrays);
+        s
+    }
+
+    fn cpu(&mut self, f: OpFn, n: usize, arrays: &[Ip], ints: &[isize], reals: &[f64]) -> f64 {
         let mut a = Args { ip: [0; 40], fp: [0.0; 16] };
         for (q, &x) in arrays.iter().enumerate() { a.ip[q] = x; }
         for (q, &x) in ints.iter().enumerate() { a.ip[arrays.len() + q] = x as Ip; }
         for (q, &x) in reals.iter().enumerate() { a.fp[q] = x; }
-        let t0 = self.times.as_ref().map(|_| std::time::Instant::now());
         let nch = n.div_ceil(CH);
         self.red.resize(nch, 0.0);
         let chunk = |i: usize| -> f64 {
@@ -58,10 +76,7 @@ impl Team {
             for i in 0..nch { s += red[i]; }
             s
         };
-        let s = if crate::gtrec::on() { crate::gtrec::run(f as usize, n, arrays, ints, reals, &mut go) } else { go() };
-        if crate::card::routing() { crate::card::after(orig); }
-        if let (Some(t0), Some(m)) = (t0, self.times.as_mut()) { let e = m.entry(f as usize).or_insert((0.0, 0, n)); e.0 += t0.elapsed().as_secs_f64(); e.1 += 1; }
-        s
+        if crate::gtrec::on() { crate::gtrec::run(f as usize, n, arrays, ints, reals, &mut go) } else { go() }
     }
 }
 /// Op names by address (MC_FLOW_OPS profile).
