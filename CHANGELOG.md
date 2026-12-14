@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.977.1] - 2026-12-14
+
+### Changed
+
+- Settings ▸ Performance: the graphics card switch is now "Use the graphics card" under "Flow solving". Its help says what to expect: it needs a separate card, can be faster on recent cards and is slower than the processor on older ones, and flow results say where each solve ran.
+
+### Fixed
+
+- With Native code off, the graphics card switch did nothing and said nothing. It is now greyed out with "Turn on Native code above to use it."
+
 ## [1.977.0] - 2026-12-14
 
 ### Added
@@ -6967,7 +6977,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.977.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.977.1...HEAD
+[1.977.1]: https://github.com/kothf/step-viewer/compare/v1.977.0...v1.977.1
 [1.977.0]: https://github.com/kothf/step-viewer/compare/v1.976.0...v1.977.0
 [1.976.0]: https://github.com/kothf/step-viewer/compare/v1.975.0...v1.976.0
 [1.975.0]: https://github.com/kothf/step-viewer/compare/v1.974.0...v1.975.0
