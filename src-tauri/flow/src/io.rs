@@ -103,6 +103,9 @@ pub fn result_block_with(r: &crate::solve::FlowResult, plots: Option<&crate::sol
         wr.f64s("heatT", &h.T); wr.f64s("heatPatch", &h.patch); wr.f64s("heatWq", &h.wq); wr.f64s("heatWt", &h.wt);
         wr.head["heat"] = json!({ "walls": h.walls });
     }
+    if let Some(c) = &r.card {
+        wr.head["card"] = json!({ "name": c.name, "iterations": c.iterations, "checked": c.checked, "why": c.why, "redone": c.redone });
+    }
     if let Some(mo) = &r.monitor {
         let flat = |v: &Vec<Vec<f64>>| v.iter().flatten().copied().collect::<Vec<f64>>();
         let ff = |v: &Vec<Vec<f32>>| v.iter().flatten().copied().collect::<Vec<f32>>();

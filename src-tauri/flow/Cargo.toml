@@ -9,3 +9,14 @@ edition = "2021"
 [dependencies]
 rayon = "1"
 serde_json = "1"
+wgpu = { version = "24", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
+
+[features]
+# The pressure solve on a graphics card (wgpu, f32): only in builds that ask for it.
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
+[[bin]]
+name = "mc-flow-gpu"
+required-features = ["gpu"]

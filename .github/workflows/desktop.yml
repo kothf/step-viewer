@@ -158,6 +158,14 @@ jobs:
           NATIVE_RUN=src-tauri/flow/target/release/mc-flow-run ONLY=cavity32,cavity16l1,pipe,pipeTime,pipeFan,porous,turning,turbPipe,turbKwall node bench/run.mjs bench/flownative.bench.ts
           NATIVE_MESH=src-tauri/flow/target/release/mc-flow-mesh node bench/run.mjs bench/flowmesh.bench.ts
 
+      # the graphics card path (Settings > Performance > Flow on the graphics card) on a software card (lavapipe):
+      # it must pass its own check against the processor, run alone afterwards and end near the page's answers
+      - name: Flow solver on a software graphics card
+        run: |
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build --release --features gpu --manifest-path src-tauri/flow/Cargo.toml
+          MC_ALLOW_CPU=1 NATIVE_CARD=1 NATIVE_RUN=src-tauri/flow/target/release/mc-flow-run ONLY=cavity32,pipe,turbPipe node bench/run.mjs bench/flownative.bench.ts
+
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-deb

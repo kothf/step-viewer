@@ -1,7 +1,8 @@
 // Flow analysis: the page's side of the flow worker. The region check (FR-FSTU-012) runs in a worker of its own,
 // so it can run beside anything else; a newer check ends the older one.
-import { askedThreads, nativeWanted } from "../prefs";
+import { askedThreads, getPref, nativeWanted } from "../prefs";
 import FlowWorker from "./flow.worker?worker";
+import type { CardNote } from "./native";
 import type { FilmsReply, FlowReply, ParticleReply, RegionReply, RegionRequest, SliceReply, SolveReply, StreamReply, SurfaceReply } from "./flow.worker";
 import type { FlowProgress, FlowRunInput, FlowRunResult } from "./run";
 import type { TunnelInput, TunnelResult } from "./tunnel";
@@ -51,6 +52,8 @@ export class FlowClient {
   private job: { id: number; reject: (e: Error) => void } | null = null;
   /** Threads the last finished solve ran on (debug, tests). */
   threads = 0;
+  /** What the app said about the graphics card in the last solve (null = not asked, or solved in the page). */
+  card: CardNote | null = null;
 
   get solving() { return !!this.job; }
 
@@ -89,10 +92,11 @@ export class FlowClient {
         if ("progress" in m) { onProgress(m.progress); return; }
         end();
         if ("error" in m) reject(new Error(m.error));
-        else if ("result" in m) { this.threads = m.threads; this.solved = { id, box: m.box, range: m.range }; resolve(m.result); }
+        else if ("result" in m) { this.threads = m.threads; this.card = m.card ?? null; this.solved = { id, box: m.box, range: m.range }; resolve(m.result); }
       };
       worker.onerror = e => { this.dropPlots(); if (this.job?.id !== id) return; end(); this.solver?.terminate(); this.solver = null; reject(new Error(e.message)); };
-      worker.postMessage({ id, ...q });
+      // the graphics card only when Settings asks for it and the app's own solver runs (never with `?nonative`)
+      worker.postMessage({ id, ...q, ...(getPref("flowGpu") && nativeWanted() !== false ? { card: true } : {}) });
     });
   }
 

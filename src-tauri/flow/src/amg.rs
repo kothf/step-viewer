@@ -117,6 +117,12 @@ struct Dense { act: Vec<usize>, l: Vec<f64>, y: Vec<f64> }
 
 pub struct Multigrid { levels: Vec<Level>, work: Option<[Vec<f64>; 4]>, dense: Option<Dense> }
 
+/// One level as another solver (the GPU one) needs it: the matrix and how it goes to the next level.
+pub struct LevelView<'a> { pub a: &'a SparseSym, pub agg: Option<&'a [i32]>, pub kp: Option<&'a [i32]>, pub kids: Option<&'a [i32]> }
+
+/// The coarsest level's dense factor: rows `act` of that level, lower triangle `l` (m × m by rows).
+pub struct DenseView<'a> { pub act: &'a [usize], pub l: &'a [f64] }
+
 impl Multigrid {
     /// Built on a copy of the first matrix's pattern; `blocks` = the first level's geometric blocks (or pairs).
     pub fn new(a0: &SparseSym, blocks: Option<(&[i32], usize)>) -> Multigrid {
@@ -157,6 +163,14 @@ impl Multigrid {
         m.factor_coarse();
         m
     }
+
+    /// The levels, finest first.
+    pub fn view(&self) -> Vec<LevelView<'_>> {
+        self.levels.iter().map(|lv| LevelView { a: &lv.a, agg: lv.agg.as_deref(), kp: lv.kp.as_deref(), kids: lv.kids.as_deref() }).collect()
+    }
+
+    /// The coarsest level's factor, when it has one.
+    pub fn dense_view(&self) -> Option<DenseView<'_>> { self.dense.as_ref().map(|d| DenseView { act: &d.act, l: &d.l }) }
 
     /// amg.ts `factorCoarse`, the same operations in the same order.
     fn factor_coarse(&mut self) {
