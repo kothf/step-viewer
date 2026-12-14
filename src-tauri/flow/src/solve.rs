@@ -196,6 +196,52 @@ pub(crate) mod native {
         0.0
     }
 
+    /// The mass flux through pressure boundary faces (kind 3), per boundary face.
+    pub unsafe extern "C" fn fbflux(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
+        unsafe {
+            let (kind, bcell, bA, bn, bd, pFix, Dp, p, gp, bflux) = (b(ip, 0), i(ip, 1), f(ip, 2), f(ip, 3), f(ip, 4), f(ip, 5), f(ip, 6), f(ip, 7), f(ip, 8), f(ip, 12));
+            let U = [f(ip, 9), f(ip, 10), f(ip, 11)];
+            let rho = *fp;
+            for i in lo..hi {
+                if *kind.add(i) != 3 { continue; }
+                let c = *bcell.add(i) as usize;
+                let (n0, n1, n2) = (*bn.add(3 * i), *bn.add(3 * i + 1), *bn.add(3 * i + 2));
+                *bflux.add(i) = rho * *bA.add(i) * (n0 * *U[0].add(c) + n1 * *U[1].add(c) + n2 * *U[2].add(c) - *Dp.add(c) * ((*pFix.add(i) - *p.add(c)) / *bd.add(i) - (n0 * *gp.add(3 * c) + n1 * *gp.add(3 * c + 1) + n2 * *gp.add(3 * c + 2))));
+            }
+        }
+        0.0
+    }
+
+    /// Boundary faces into the pressure rows, per cell (its boundary faces in their order).
+    pub unsafe extern "C" fn fpbnd(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
+        unsafe {
+            let (cbp, cbf, kind, bflux, bA, bd, Dp, pB, pD) = (i(ip, 0), i(ip, 1), b(ip, 2), f(ip, 3), f(ip, 4), f(ip, 5), f(ip, 6), f(ip, 7), f(ip, 8));
+            let rho = *fp;
+            for c in lo..hi {
+                for q0 in *cbp.add(c) as usize..*cbp.add(c + 1) as usize {
+                    let i = *cbf.add(q0) as usize;
+                    *pB.add(c) -= *bflux.add(i);
+                    if *kind.add(i) == 3 { *pD.add(c) += rho * *bA.add(i) * *Dp.add(c) / *bd.add(i); }
+                }
+            }
+        }
+        0.0
+    }
+
+    /// The pressure correction's flux through pressure boundary faces, per boundary face.
+    pub unsafe extern "C" fn fbflux2(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
+        unsafe {
+            let (kind, bcell, bA, bd, Dp, pc, bflux) = (b(ip, 0), i(ip, 1), f(ip, 2), f(ip, 3), f(ip, 4), f(ip, 5), f(ip, 6));
+            let rho = *fp;
+            for i in lo..hi {
+                if *kind.add(i) != 3 { continue; }
+                let c = *bcell.add(i) as usize;
+                *bflux.add(i) += rho * *bA.add(i) * *Dp.add(c) / *bd.add(i) * *pc.add(c);
+            }
+        }
+        0.0
+    }
+
     /// The hold on small cells, per held cell.
     pub unsafe extern "C" fn fmomsmall(ip: *const Ip, _fp: *const f64, lo: usize, hi: usize) -> f64 {
         unsafe {
@@ -837,34 +883,21 @@ impl<'a> S<'a> {
         if let Some((dt, first)) = self.tr {
             self.team.run(native::ftimeflux, nf, &[a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), a(&m.fw), a(&self.Dp), w(&mut self.flux), a(&self.Fn), a(&self.Fm), a(&self.Un[0]), a(&self.Un[1]), a(&self.Un[2]), a(&self.Um[0]), a(&self.Um[1]), a(&self.Um[2])], &[if first { 1 } else { 0 }], &[rho, rho / (dt * alphaU)]);
         }
-        if card::on() {
-            for q in 0..3 { card::rd("bflux", &self.U[q]); }
-            for v in [&self.Dp, &self.pFix, &self.p, &self.gp] { card::rd("bflux", v); }
-            card::wr("bflux", &self.bflux);
-        }
-        for i in 0..nb {
-            if self.kind[i] != 3 { continue; }
-            let c = m.bcell[i] as usize;
-            let (n0, n1, n2) = (m.bn[3 * i], m.bn[3 * i + 1], m.bn[3 * i + 2]);
-            self.bflux[i] = rho * m.bA[i] * (n0 * self.U[0][c] + n1 * self.U[1][c] + n2 * self.U[2][c] - self.Dp[c] * ((self.pFix[i] - self.p[c]) / m.bd[i] - (n0 * self.gp[3 * c] + n1 * self.gp[3 * c + 1] + n2 * self.gp[3 * c + 2])));
+        {
+            let (u0, u1, u2) = (a(&self.U[0]), a(&self.U[1]), a(&self.U[2]));
+            self.team.run(native::fbflux, nb, &[a(&self.kind), a(&m.bcell), a(&m.bA), a(&m.bn), a(&m.bd), a(&self.pFix), a(&self.Dp), a(&self.p), a(&self.gp), u0, u1, u2, w(&mut self.bflux)], &[], &[rho]);
         }
         self.st("p assemble");
         self.team.run(fpcell, nc, &[a(&self.cfp), a(&self.cff), a(&self.pK), a(&self.flux), w(&mut self.pD), w(&mut self.pB)], &[], &[]);
-        if card::on() { card::rd("pB", &self.Dp); card::wr("pB", &self.pB); card::wr("pB", &self.pD); }
-        for i in 0..nb {
-            let c = m.bcell[i] as usize;
-            self.pB[c] -= self.bflux[i];
-            if self.kind[i] == 3 { self.pD[c] += rho * m.bA[i] * self.Dp[c] / m.bd[i]; }
-        }
-        if let Some(ffw) = self.ffw.as_ref() { for c in 0..nc { self.pB[c] -= ffw[c]; } }
+        self.team.run(native::fpbnd, nc, &[a(&self.cbp), a(&self.cbf), a(&self.kind), a(&self.bflux), a(&m.bA), a(&m.bd), a(&self.Dp), w(&mut self.pB), w(&mut self.pD)], &[], &[rho]);
+        if let Some(ffw) = self.ffw.as_ref() { if card::on() { card::wr("ffw", &self.pB); } for c in 0..nc { self.pB[c] -= ffw[c]; } }
         let mass = self.team.run(fabssum, nc, &[a(&self.pB)], &[], &[]);
         self.st("p solve");
         let ns = self.solve_p(!self.open, set.pTol, 200);
         if self.prof.is_some() { self.cgSteps.push(ns); }
         self.st("correct");
         self.team.run(ffluxfix, nf, &[a(&m.fo), a(&m.fnb), a(&self.pK), a(&self.pc), w(&mut self.flux)], &[], &[]);
-        if card::on() { card::rd("bflux2", &self.Dp); card::rd("bflux2", &self.pc); card::wr("bflux2", &self.bflux); }
-        for i in 0..nb { if self.kind[i] == 3 { let c = m.bcell[i] as usize; self.bflux[i] += rho * m.bA[i] * self.Dp[c] / m.bd[i] * self.pc[c]; } }
+        self.team.run(native::fbflux2, nb, &[a(&self.kind), a(&m.bcell), a(&m.bA), a(&m.bd), a(&self.Dp), a(&self.pc), w(&mut self.bflux)], &[], &[rho]);
         {
             let pc = std::mem::take(&mut self.pc);
             let pZero = std::mem::take(&mut self.pZero);

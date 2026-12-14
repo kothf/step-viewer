@@ -102,6 +102,9 @@ pub fn op_names() -> Vec<(usize, &'static str)> { vec![
     (crate::solve::native::fgradbnd as usize, "fgradbnd"),
     (crate::solve::native::fmombnd as usize, "fmombnd"),
     (crate::solve::native::fmomsmall as usize, "fmomsmall"),
+    (crate::solve::native::fbflux as usize, "fbflux"),
+    (crate::solve::native::fpbnd as usize, "fpbnd"),
+    (crate::solve::native::fbflux2 as usize, "fbflux2"),
     (crate::solve::native::fmomlink as usize, "fmomlink"),
     (crate::solve::native::fgradskew as usize, "fgradskew"),
 ] }
