@@ -16,6 +16,7 @@ pub mod mesh;
 pub mod monitor;
 pub mod gpuplan;
 pub mod gtrec;
+pub mod card;
 #[cfg(feature = "gpu")]
 pub mod gpureplay;
 #[cfg(feature = "gpu")]

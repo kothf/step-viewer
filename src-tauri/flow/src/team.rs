@@ -31,6 +31,9 @@ impl Team {
     /// Runs `f` over `n` items: `arrays` (addresses), then whole numbers, reals in `fp`; the sum of the chunks in order.
     pub fn run(&mut self, f: OpFn, n: usize, arrays: &[Ip], ints: &[isize], reals: &[f64]) -> f64 {
         if n == 0 { return 0.0; }
+        let orig = arrays;
+        let mapped;
+        let arrays: &[Ip] = if crate::card::routing() { mapped = crate::card::before(f as usize, arrays); &mapped } else { arrays };
         let mut a = Args { ip: [0; 40], fp: [0.0; 16] };
         for (q, &x) in arrays.iter().enumerate() { a.ip[q] = x; }
         for (q, &x) in ints.iter().enumerate() { a.ip[arrays.len() + q] = x as Ip; }
@@ -56,6 +59,7 @@ impl Team {
             s
         };
         let s = if crate::gtrec::on() { crate::gtrec::run(f as usize, n, arrays, ints, reals, &mut go) } else { go() };
+        if crate::card::routing() { crate::card::after(orig); }
         if let (Some(t0), Some(m)) = (t0, self.times.as_mut()) { let e = m.entry(f as usize).or_insert((0.0, 0, n)); e.0 += t0.elapsed().as_secs_f64(); e.1 += 1; }
         s
     }

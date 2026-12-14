@@ -2,6 +2,7 @@
 //! grilles, porous bodies, turning frames, time steps). Every serial loop follows the TypeScript in the same order of
 //! operations; the loops over cells and faces are the shared ops run by the team.
 
+use crate::card;
 use crate::amg::{colours, Multigrid, SparseSym};
 use crate::io::Block;
 use crate::ops::*;
@@ -98,8 +99,8 @@ pub trait Watch {
 pub struct Quiet;
 impl Watch for Quiet {}
 
-#[inline] fn a<T>(v: &[T]) -> Ip { if crate::gtrec::on() { crate::gtrec::note(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::size_of::<T>()); } v.as_ptr() as Ip }
-#[inline] fn w<T>(v: &mut [T]) -> Ip { if crate::gtrec::on() { crate::gtrec::note(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::size_of::<T>()); } v.as_mut_ptr() as Ip }
+#[inline] fn a<T>(v: &[T]) -> Ip { if crate::card::on() { crate::card::note(v.as_ptr() as usize, std::mem::size_of_val(v), false); } if crate::gtrec::on() { crate::gtrec::note(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::size_of::<T>()); } v.as_ptr() as Ip }
+#[inline] fn w<T>(v: &mut [T]) -> Ip { if crate::card::on() { crate::card::note(v.as_ptr() as usize, std::mem::size_of_val(v), true); } if crate::gtrec::on() { crate::gtrec::note(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::size_of::<T>()); } v.as_mut_ptr() as Ip }
 
 /// The ops that run only natively (TypeScript loops of ops.ts with no twin in the WebAssembly kernel).
 mod native {
@@ -335,16 +336,30 @@ impl<'a> S<'a> {
         self.st("grad ops");
         self.team.run(fgradcell, nc, &[a(&self.cfp), a(&self.cff), a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), wts, phi, a(&m.vol), w(&mut self.den), w(&mut self.acc)], &[], &[]);
         self.st("grad serial");
+        if card::on() { card::rd("grad", phis); if let Some(f) = fixed { card::rd("grad", f); } card::wr("grad", &self.den); card::wr("grad", &self.acc); }
         gradient_edges(m, phis, fixed, wall, &mut self.den, &mut self.acc);
         self.st("grad ops");
         self.team.run(fgradset, nc, &[a(&self.den), a(&self.acc), a(&m.vol), w(out)], &[], &[]);
         self.st("grad ops");
         self.st("grad serial");
+        if card::on() { card::wr("grad", &self.den); card::wr("grad", &self.acc); card::wr("grad", out); }
         gradient_skew(m, &self.den, &mut self.acc, out);
         self.st(back);
     }
 
     fn solve_p(&mut self, singular: bool, tol: f64, max_it: usize) -> usize {
+        let m = self.m;
+        if card::on() {
+            card::rd("p", &self.paVal); card::rd("p", &self.pD); card::wr("p", &self.pB); card::wr("p", &self.pc);
+            card::pause();
+            let it = self.solve_p0(singular, tol, max_it);
+            card::resume();
+            return it;
+        }
+        self.solve_p0(singular, tol, max_it)
+    }
+
+    fn solve_p0(&mut self, singular: bool, tol: f64, max_it: usize) -> usize {
         let m = self.m;
         if let Some(mg) = self.mg.as_mut() { mg.refresh(&mut self.team, &self.paVal, &self.pD); }
         else {
@@ -423,6 +438,11 @@ impl<'a> S<'a> {
             self.p = p; self.pFix = pFix;
             Some(g)
         } else { None };
+        if card::on() {
+            for v in &self.U { card::rd("walls", v); }
+            for v in [&t.k, &t.y, &t.S, &t.mut_, &t.om] { card::rd("walls", v); }
+            for v in [&t.P, &t.S, &t.omW, &t.utau, &self.muB, &self.muW] { card::wr("walls", v); }
+        }
         t.walls(pb, &self.U, &self.ub, &mut self.muB, &mut self.muW, gpl.as_deref());
         if let Some(g) = gpl { self.gpl = g; }
         {
@@ -443,6 +463,7 @@ impl<'a> S<'a> {
             let g = if eq == 1 { a(&t.gw) } else { a(&t.gk) };
             self.team.run(fsstface, nf, &[a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), a(&m.fd), a(&m.fw), a(&m.fro), a(&m.frn), a(&m.fskew), a(&m.fso), a(&m.fsn), flux, a(&t.F1), a(&t.mut_), g, w(&mut t.aN), w(&mut t.E)], &[], &[mu, s1, s2]);
             self.team.run(fgather1, nc, &[a(&self.cfp), a(&self.cff), a(&m.fso), a(&m.fsn), a(&t.aN), a(&t.E), w(&mut t.aP), w(&mut t.b)], &[], &[]);
+            if card::on() { card::rd("sst b", &self.bflux); card::rd("sst b", &t.F1); card::rd("sst b", &t.mut_); card::wr("sst b", &t.aP); card::wr("sst b", &t.b); }
             if let Some(corr) = self.corr.as_ref() { for c in 0..nc { t.aP[c] += corr[c]; } }
             for i in 0..nb {
                 let kd = self.kind[i];
@@ -458,7 +479,7 @@ impl<'a> S<'a> {
             if eq == 0 {
                 self.team.run(fsstk, nc, &[a(&m.vol), a(&m.wallA), a(&m.wallD), a(&t.P), a(&t.mut_), a(&t.S), a(&t.k), a(&t.om), w(&mut t.aP), w(&mut t.b)], &[], &[mu, rho, t.alpha]);
             } else {
-                self.team.run(fsstw, nc, &[a(&m.vol), a(&t.k), a(&t.om), a(&t.y), a(&t.S), a(&t.F1), a(&t.gk), a(&t.gw), w(&mut t.aP), w(&mut t.b), a(&t.omW)], &[], &[rho, nu, t.alpha]);
+                self.team.run(fsstw, nc, &[a(&m.vol), a(&t.k), w(&mut t.om), a(&t.y), a(&t.S), a(&t.F1), a(&t.gk), a(&t.gw), w(&mut t.aP), w(&mut t.b), a(&t.omW)], &[], &[rho, nu, t.alpha]);
             }
             let phi = if eq == 1 { w(&mut t.om) } else { w(&mut t.k) };
             let gs = [a(&m.ptr), a(&m.adj), a(&t.aN), a(&t.aP), phi, a(&t.b), a(&self.ord), a(&t.omW)];
@@ -470,6 +491,7 @@ impl<'a> S<'a> {
         }
         self.team.run(fsstmut, nc, &[a(&t.k), a(&t.om), a(&t.y), a(&t.S), w(&mut t.mut_)], &[], &[rho, nu, mu]);
         self.team.run(fmuf, nf, &[a(&m.fo), a(&m.fnb), a(&m.fw), a(&t.mut_), w(&mut self.muF)], &[], &[mu]);
+        if card::on() { card::rd("sst muB", &t.mut_); card::wr("sst muB", &self.muB); }
         for i in 0..nb { if self.kind[i] == 2 { self.muB[i] = mu + t.mut_[m.bcell[i] as usize]; } }
         self.sst = Some(t);
     }
@@ -576,6 +598,11 @@ impl<'a> S<'a> {
             self.team.run(fmomcell, nc, &[a(&self.cfp), a(&self.cff), a(&m.fso), a(&m.fsn), a(&self.aN), e0, e1, e2, w(&mut self.aP), b0, b1, b2], &[], &[]);
         }
         self.st("mom serial (bnd, walls)");
+        if card::on() {
+            for v in [&self.bflux, &self.muB, &self.muW] { card::rd("mom", v); }
+            for q in 0..3 { card::rd("mom", &self.U[q]); card::rd("mom", &self.gu[q]); card::wr("mom", &self.b[q]); }
+            card::wr("mom", &self.aP); card::wr("mom", &self.aN);
+        }
         if let Some(corr) = self.corr.as_ref() { for c in 0..nc { self.aP[c] += corr[c]; } }
         if let Some((cell, list)) = pb.frames.as_ref() {
             for &c in &self.zone {
@@ -699,6 +726,11 @@ impl<'a> S<'a> {
         if let Some((dt, first)) = self.tr {
             self.team.run(native::ftimeflux, nf, &[a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), a(&m.fw), a(&self.Dp), w(&mut self.flux), a(&self.Fn), a(&self.Fm), a(&self.Un[0]), a(&self.Un[1]), a(&self.Un[2]), a(&self.Um[0]), a(&self.Um[1]), a(&self.Um[2])], &[if first { 1 } else { 0 }], &[rho, rho / (dt * alphaU)]);
         }
+        if card::on() {
+            for q in 0..3 { card::rd("bflux", &self.U[q]); }
+            for v in [&self.Dp, &self.pFix, &self.p, &self.gp] { card::rd("bflux", v); }
+            card::wr("bflux", &self.bflux);
+        }
         for i in 0..nb {
             if self.kind[i] != 3 { continue; }
             let c = m.bcell[i] as usize;
@@ -707,6 +739,7 @@ impl<'a> S<'a> {
         }
         self.st("p assemble");
         self.team.run(fpcell, nc, &[a(&self.cfp), a(&self.cff), a(&self.pK), a(&self.flux), w(&mut self.pD), w(&mut self.pB)], &[], &[]);
+        if card::on() { card::rd("pB", &self.Dp); card::wr("pB", &self.pB); card::wr("pB", &self.pD); }
         for i in 0..nb {
             let c = m.bcell[i] as usize;
             self.pB[c] -= self.bflux[i];
@@ -719,6 +752,7 @@ impl<'a> S<'a> {
         if self.prof.is_some() { self.cgSteps.push(ns); }
         self.st("correct");
         self.team.run(ffluxfix, nf, &[a(&m.fo), a(&m.fnb), a(&self.pK), a(&self.pc), w(&mut self.flux)], &[], &[]);
+        if card::on() { card::rd("bflux2", &self.Dp); card::rd("bflux2", &self.pc); card::wr("bflux2", &self.bflux); }
         for i in 0..nb { if self.kind[i] == 3 { let c = m.bcell[i] as usize; self.bflux[i] += rho * m.bA[i] * self.Dp[c] / m.bd[i] * self.pc[c]; } }
         {
             let pc = std::mem::take(&mut self.pc);
@@ -953,15 +987,29 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
     let mut converged = false;
     match set.transient.as_ref() {
         None => {
+            let carded = card::wanted().is_some() && s.porous.is_none() && pb.frames.is_none() && pb.wallVel.is_none()
+                && s.corr.is_none() && s.cflux.is_none() && s.ffz.is_none() && s.ffw.is_none() && s.energy.is_none()
+                && s.jumps.is_empty() && !s.entries && !s.sst.as_ref().map_or(false, |t| t.pgrad);
+            if carded { card::install(); } else if card::wanted().is_some() { eprintln!("card: problem not supported, CPU only"); }
             while s.it < set.iterations {
                 crate::gtrec::iter_start();
                 let res = s.iterate();
                 crate::gtrec::iter_end();
+                if carded && mon.is_some() { for q in 0..3 { card::rd("monitor", &s.U[q]); } card::rd("monitor", &s.p); card::rd("monitor", &s.muW); }
                 history.push(res);
                 if let Some(mo) = mon.as_mut() { if !mo.iteration(pb, [&s.U[0], &s.U[1], &s.U[2]], &s.p, &s.muW, s.it, &res) { s.it += 1; break; } }
                 if !watch.iteration(s.it, &res) { s.it += 1; break; }
                 if s.it >= 5 && res.u < tol && res.v < tol && res.w < tol && res.mass < tol && res.t < tol && s.jumpStep < 10.0 * tol { converged = true; s.it += 1; break; }
                 s.it += 1;
+            }
+            if carded {
+                let st = card::uninstall();
+                let it = s.it.max(1) as f64;
+                eprintln!("card: {} iterations, up {:.1} MB/it ({:.0} copies/it), down {:.1} MB/it ({:.0}/it), {} ops/it, unmapped {}",
+                    s.it, st.up as f64 / 1e6 / it, st.ups as f64 / it, st.down as f64 / 1e6 / it, st.downs as f64 / it, st.ops as f64 / it, st.unmapped);
+                let mut tags: Vec<_> = st.tags.iter().collect();
+                tags.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
+                for (t, (n, by)) in tags.iter().take(25) { eprintln!("  {:<28} {:6.1}/it {:8.2} MB/it", t, *n as f64 / it, *by as f64 / 1e6 / it); }
             }
         }
         Some(T) => {
