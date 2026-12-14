@@ -28,6 +28,9 @@ struct Card {
     errs: BTreeMap<(&'static str, usize), (f64, f64)>,
     names: std::collections::HashMap<usize, &'static str>,
     #[cfg(feature = "gpu")] gpu: Option<crate::cardgpu::Gpu>,
+    /// gpu: index lists on the card by (place, length, hash), and the scratch room in F (place, size).
+    #[cfg(feature = "gpu")] gidx: std::collections::HashMap<(usize, usize, u64), u64>,
+    #[cfg(feature = "gpu")] scratch: (u64, u64),
 }
 
 /// A region the card has no room for: its ops run on the processor.
@@ -103,7 +106,8 @@ pub fn install(mode: &str) -> Result<String, String> {
     if w.starts_with("gpu") {
         #[cfg(feature = "gpu")]
         {
-            let names: Vec<&'static str> = c.names.values().copied().collect();
+            let mut names: Vec<&'static str> = c.names.values().copied().collect();
+            names.extend(["xgather", "xscatter"]);
             match crate::cardgpu::Gpu::new(&names) {
                 Ok(g) => { eprintln!("card: {}", g.name); name = g.name.clone(); c.gpu = Some(g); GPU.store(true, Ordering::Relaxed); }
                 Err(e) => { eprintln!("card: {e}, processor only"); return Err(e); }
@@ -332,6 +336,97 @@ pub fn wr<T>(tag: &str, v: &[T]) {
     if let Some(c) = g.as_mut() {
         if let Some(s) = find(&c.regs, p) { c.regs.get_mut(&s).unwrap().st = St::Host; }
     }
+}
+
+fn ihash(v: &[u32]) -> u64 { let mut h = 0xcbf29ce484222325u64; for &x in v { h = (h ^ x as u64).wrapping_mul(0x100000001b3); } h }
+
+/// Card places for some elements of an f64 array: (index list in I, scratch in F, the array's first element in F).
+#[cfg(feature = "gpu")]
+fn gplaces(c: &mut Card, s: usize, base: usize, idx: &[u32]) -> Option<(u64, u64, u64)> {
+    let r = &c.regs[&s];
+    if r.off == HOST_ONLY || r.el != 8 { return None; }
+    let src = r.off + ((base - s) / 8) as u64;
+    let g = c.gpu.as_mut()?;
+    let key = (idx.as_ptr() as usize, idx.len(), ihash(idx));
+    let io = match c.gidx.get(&key) {
+        Some(&o) => o,
+        None => {
+            let o = g.alloc(false, idx.len() as u64).map_err(fail).ok()?;
+            let v: Vec<i32> = idx.iter().map(|&x| x as i32).collect();
+            g.upload_i(o, &v);
+            c.gidx.insert(key, o); o
+        }
+    };
+    if c.scratch.1 < idx.len() as u64 {
+        let n = (idx.len() as u64).max(c.scratch.1 * 2);
+        c.scratch = (g.alloc(true, n).map_err(fail).ok()?, n);
+    }
+    Some((io, c.scratch.0, src))
+}
+
+/// The host is about to read `v[idx[k]]` only: those elements come home, the rest stays where it is.
+pub fn rd_some(tag: &str, v: &mut [f64], idx: &[u32]) {
+    if !on() || v.is_empty() { return; }
+    let p = v.as_ptr() as usize;
+    if idx.is_empty() { return; }
+    let mut g = CARD.lock().unwrap();
+    let c = match g.as_mut() { Some(c) => c, None => return };
+    let Some(s) = find(&c.regs, p) else { return };
+    if c.regs[&s].st != St::Card { return; }
+    if c.check { drop(g); rd_at(tag, p); return; }
+    let h = v;
+    #[cfg(feature = "gpu")]
+    if c.gpu.is_some() {
+        let Some((io, sc, src)) = gplaces(c, s, p, idx) else { drop(g); rd_at(tag, p); return };
+        let gp = c.gpu.as_mut().unwrap();
+        gp.launch("xgather", idx.len(), &[src as u32, io as u32, sc as u32], &[]);
+        let mut out = vec![0.0; idx.len()];
+        gp.read_f(sc, &mut out);
+        for (k, &i) in idx.iter().enumerate() { h[i as usize] = out[k]; }
+        c.stats.down += idx.len() * 8; c.stats.downs += 1;
+        let e = c.stats.tags.entry(format!("down {tag} (some)")).or_insert((0, 0)); e.0 += 1; e.1 += idx.len() * 8;
+        return;
+    }
+    let m = unsafe { std::slice::from_raw_parts((c.regs[&s].mirror.as_ptr() as usize + (p - s)) as *const f64, h.len()) };
+    for &i in idx { h[i as usize] = m[i as usize]; }
+    c.stats.down += idx.len() * 8; c.stats.downs += 1;
+    let e = c.stats.tags.entry(format!("down {tag} (some)")).or_insert((0, 0)); e.0 += 1; e.1 += idx.len() * 8;
+}
+
+/// The host is about to write `v[idx[k]]` only (and read nothing else of it): call `put_some` after.
+pub fn wr_some(tag: &str, v: &[f64]) {
+    if !on() || v.is_empty() { return; }
+    if checking() { wr(tag, v); }
+}
+
+/// After `wr_some`: the elements the host wrote go to the card; a region the card held stays there.
+pub fn put_some(tag: &str, v: &[f64], idx: &[u32]) {
+    if !on() || v.is_empty() || idx.is_empty() { return; }
+    let p = v.as_ptr() as usize;
+    let mut g = CARD.lock().unwrap();
+    let c = match g.as_mut() { Some(c) => c, None => return };
+    if c.check { return; }
+    let Some(s) = find(&c.regs, p) else { return };
+    if c.regs[&s].st == St::Host { return; }
+    let h = unsafe { std::slice::from_raw_parts(p as *const f64, v.len()) };
+    #[cfg(feature = "gpu")]
+    if c.gpu.is_some() {
+        if c.regs[&s].off == HOST_ONLY { return; }
+        let Some((io, sc, src)) = gplaces(c, s, p, idx) else {
+            fail("a partial write could not reach the graphics card".into()); return;
+        };
+        let gp = c.gpu.as_mut().unwrap();
+        let vals: Vec<f64> = idx.iter().map(|&i| h[i as usize]).collect();
+        gp.upload_f(sc, &vals);
+        gp.launch("xscatter", idx.len(), &[src as u32, io as u32, sc as u32], &[]);
+        c.stats.up += idx.len() * 8; c.stats.ups += 1;
+        let e = c.stats.tags.entry(format!("up {tag} (some)")).or_insert((0, 0)); e.0 += 1; e.1 += idx.len() * 8;
+        return;
+    }
+    let m = unsafe { std::slice::from_raw_parts_mut((c.regs[&s].mirror.as_ptr() as usize + (p - s)) as *mut f64, v.len()) };
+    for &i in idx { m[i as usize] = h[i as usize]; }
+    c.stats.up += idx.len() * 8; c.stats.ups += 1;
+    let e = c.stats.tags.entry(format!("up {tag} (some)")).or_insert((0, 0)); e.0 += 1; e.1 += idx.len() * 8;
 }
 
 /// Everything home (monitors, results).

@@ -656,7 +656,7 @@ impl<'a> S<'a> {
         let ncl = self.cp.len() - 1;
         let fwv = a(&m.fw);
         self.team.run(fsststrain, nc, &[a(&self.gu[0]), a(&self.gu[1]), a(&self.gu[2]), w(&mut t.S), w(&mut t.P)], &[], &[]);
-        let gpl = if t.pgrad {
+        let mut gpl = if t.pgrad {
             // the pressure's gradient after the correction, for the wall law (solve.ts `gpl`)
             let p = std::mem::take(&mut self.p);
             let pFix = std::mem::take(&mut self.pFix);
@@ -667,12 +667,28 @@ impl<'a> S<'a> {
             self.p = p; self.pFix = pFix;
             Some(g)
         } else { None };
-        if card::on() {
-            for v in &self.U { card::rd("walls", v); }
-            for v in [&t.k, &t.y, &t.S, &t.mut_, &t.om] { card::rd("walls", v); }
-            for v in [&t.P, &t.S, &t.omW, &t.utau, &self.muB, &self.muW] { card::wr("walls", v); }
+        let on = card::on();
+        if on {
+            if t.cix.is_none() { t.cix = Some(Box::new(crate::sst::WallIdx::of(&t))); }
+            let ix = t.cix.take().unwrap();
+            for v in &mut self.U { card::rd_some("walls", v, &ix.cells); }
+            if t.kwall { card::rd_some("walls", &mut t.k, &ix.cells); }
+            if let Some(g) = gpl.as_deref_mut() { card::rd_some("walls", g, &ix.grad); }
+            for v in [&t.y, &t.utau] { card::rd("walls", v); }
+            for v in [&t.P, &t.S, &t.omW, &self.muB, &self.muW] { card::wr_some("walls", v); }
+            card::wr("walls", &t.utau);
+            t.cix = Some(ix);
         }
         t.walls(pb, &self.U, &self.ub, &mut self.muB, &mut self.muW, gpl.as_deref());
+        if on {
+            let ix = t.cix.take().unwrap();
+            card::put_some("walls", &t.P, &ix.prim);
+            card::put_some("walls", &t.S, &ix.prim);
+            card::put_some("walls", &t.omW, &ix.omw);
+            card::put_some("walls", &self.muB, &ix.faces);
+            card::put_some("walls", &self.muW, &ix.inner);
+            t.cix = Some(ix);
+        }
         if let Some(g) = gpl { self.gpl = g; }
         {
             let k = std::mem::take(&mut t.k);

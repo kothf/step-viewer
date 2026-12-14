@@ -444,3 +444,13 @@ fn isnan(x: f32) -> bool { return (bitcast<u32>(x) & 0x7fffffffu) > 0x7f800000u;
         for (var q = 0u; q < 3u; q++) { F[ar(6u + q) + c] += T * rf(3u + q, c); }
     }
 }
+
+// Some elements of an array to and from the scratch room: 0 = the array, 1 = the indices, 2 = the scratch.
+@compute @workgroup_size(256) fn xgather(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let n = nn(); let st = nw.x * WG;
+    for (var k = id.x; k < n; k += st) { F[ar(2u) + k] = F[ar(0u) + ru(1u, k)]; }
+}
+@compute @workgroup_size(256) fn xscatter(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let n = nn(); let st = nw.x * WG;
+    for (var k = id.x; k < n; k += st) { F[ar(0u) + ru(1u, k)] = F[ar(2u) + k]; }
+}
