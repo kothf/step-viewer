@@ -33,6 +33,8 @@ import { AiHandles } from "./visual/handles";
 import { AiPins } from "./visual/pinview";
 import { type Remarks, type PinRef, type Known, parseRemarks } from "./visual/pins";
 import { AiDraw } from "./visual/draw";
+import { type Picture, loadPicture, isPictureFile } from "./visual/picture";
+import { MAX_PICTURES } from "./visual/marks";
 import type { Mark } from "./visual/marks";
 import { handleVars, measureHandles, type FaceSet, type Measured } from "./visual/probe";
 import { assistVariants, variantCount, variantPrompt, type Variant } from "./visual/variants";
@@ -119,6 +121,7 @@ interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => 
 
 /** "2 marks", or "3 points" when every mark is a clicked point (AIV3), in the shown language. */
 export const marksLabel = (ms: Mark[]) => ms.length && ms.every(m => m.kind === "point") ? t("{n} point|{n} points", { n: ms.length })
+  : ms.length && ms.every(m => m.kind === "picture") ? t("{n} picture|{n} pictures", { n: ms.length })
   : ms.length && ms.every(m => m.kind === "region") ? t("{n} area|{n} areas", { n: ms.length }) : t("{n} mark|{n} marks", { n: ms.length });
 /** How one request goes: /new leaves the open part out, /fast and /deep pick the model. */
 interface Ask { fresh?: boolean; from?: string; force?: "fast" | "reasoning"; /** No repairs: a fixed script runs once. */ once?: boolean; /** Told what the build gave. */ built?: (b: BuiltFacts) => void; /** More instruction for the model (Set up from words). */ extra?: string }
@@ -184,6 +187,8 @@ export class AiPanel {
     root.addEventListener("click", e => this.click(e));
     root.addEventListener("keydown", e => this.key(e));
     root.addEventListener("input", e => this.input(e));
+    // A picture pasted into the request box goes on the model: the Picture tool waits for a click on its face (AIV7).
+    root.addEventListener("paste", e => this.pastePicture(e));
     root.addEventListener("change", e => this.change(e));
     // Picks may change from the keyboard too: the chips are made again when the composer takes focus.
     root.addEventListener("focusin", e => {
@@ -654,7 +659,14 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (this.pen?.on) { this.pen.done(); return; }
     const why = this.penWhy();
     if (why) { toast(t(why), "warn"); return; }
-    const view = this.host.handleView()!;
+    this.penFor()?.start();
+    this.syncContext();
+  }
+
+  /** The pen, made the first time it is needed (drawing or a dropped picture). */
+  private penFor(): AiDraw | null {
+    const view = this.host.handleView();
+    if (!view) return null;
     this.pen ??= new AiDraw({
       viewer: view.viewer,
       shown: () => this.host.handleView()?.shown() ?? null,
@@ -662,8 +674,42 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       changed: () => this.syncContext(),
       ended: () => { this.syncContext(); this.root.querySelector<HTMLElement>("[data-ai=draw]")?.focus(); },
     });
-    this.pen.start();
+    return this.pen;
+  }
+
+  /** A picture file dropped on the view at (x, y): it goes on the face there (AIV7, FR-AIV-070). */
+  async dropPicture(file: File, x: number, y: number): Promise<boolean> {
+    const why = this.penWhy();
+    if (why) { toast(t(why), "warn"); return false; }
+    let pic: Picture;
+    try { pic = await loadPicture(file); } catch (err) { toast(t((err as Error).message), "warn"); return false; }
+    const pen = this.penFor();
+    if (!pen) return false;
+    if (!pen.dropAt({ clientX: x, clientY: y }, pic)) {
+      if (pen.images().length >= MAX_PICTURES) toast(t("At most {n} pictures go with one request. Remove one first", { n: MAX_PICTURES }), "warn");
+      else toast(t("Drop the picture on a face of the part"), "warn");
+      return false;
+    }
     this.syncContext();
+    this.root.querySelector<HTMLElement>("#ai-q")?.focus();
+    return true;
+  }
+
+  /** Ctrl+V of a picture in the Assistant: the Picture tool waits for a click on the face it is for. */
+  private pastePicture(e: ClipboardEvent) {
+    const item = [...(e.clipboardData?.items ?? [])].find(i => i.kind === "file" && isPictureFile("", i.type));
+    const file = item?.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    const why = this.penWhy();
+    if (why) { toast(t(why), "warn"); return; }
+    loadPicture(file).then(pic => {
+      const pen = this.penFor();
+      if (!pen) return;
+      if (pen.images().length >= MAX_PICTURES) { toast(t("At most {n} pictures go with one request. Remove one first", { n: MAX_PICTURES }), "warn"); return; }
+      pen.hold({ ...pic, name: file.name && file.name !== "image.png" ? file.name : t("Pasted picture") });
+      this.syncContext();
+    }, err => toast(t((err as Error).message), "warn"));
   }
 
   /** Removes every mark (the × on the marks chip, Keep, a new conversation, another document). */
@@ -706,7 +752,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const picks = n ? `<span class="ai-chip ai-pickchip"><span>${esc(pickLabel(pick))}</span><button type="button" class="ai-chipx" data-ai="unpick" aria-label="${esc(t("Leave out the picks"))}" title="${esc(t("Leave out the picks"))}">×</button></span>` : "";
     const marks = nm ? `<span class="ai-chip ai-markchip"><span>${esc(marksLabel(pick.marks!))}</span><button type="button" class="ai-chipx" data-ai="unmark" aria-label="${esc(t("Remove the marks"))}" title="${esc(t("Remove the marks"))}">×</button></span>` : "";
     const penOn = !!this.pen?.on, penWhy = this.penWhy();
-    const pen = `<button type="button" class="ai-chip ai-penchip" data-ai="draw" aria-pressed="${penOn}"${penWhy ? ` aria-disabled="true" aria-description="${esc(t(penWhy))}"` : ""} title="${esc(penWhy ? t(penWhy) : penOn ? t("Stop drawing on the model") : t("Draw on the model to show where: points, circle, line, rectangle, free line or a lasso round an area"))}">${penOn ? t("Drawing…") : t("Draw")}</button>`;
+    const pen = `<button type="button" class="ai-chip ai-penchip" data-ai="draw" aria-pressed="${penOn}"${penWhy ? ` aria-disabled="true" aria-description="${esc(t(penWhy))}"` : ""} title="${esc(penWhy ? t(penWhy) : penOn ? t("Stop drawing on the model") : t("Draw on the model to show where: points, circle, line, rectangle, free line, a lasso round an area, or a picture on a face"))}">${penOn ? t("Drawing…") : t("Draw")}</button>`;
     const on = !!loadConfig().picture;
     const pic = `<button type="button" class="ai-chip ai-picchip" data-ai="pic" aria-pressed="${on}" title="${esc(on ? t("A picture of the view goes with the request. Click to send only names, sizes and picks") : t("Only names, sizes, variables and picks go to the provider. Click to send a picture of the view too"))}">${on ? t("Picture: on") : t("Picture: off")}</button>`;
     return `<div class="ai-chips" role="group" aria-label="${esc(t("Sent with your request"))}">${part}${picks}${marks}${pen}${pic}<span class="ai-tokens muted" data-v="aitokens">${esc(this.tokensText(pick))}</span></div>`;
@@ -716,7 +762,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const doc = this.host.doc();
     const chars = systemPrompt(decls(), doc ? partFacts(doc) : null).length + pickText(pick).length
       + this.history.reduce((a, m) => a + m.content.length, 0) + this.draft.length;
-    return t("About {n} tokens", { n: (tokenEstimate(chars) + (loadConfig().picture ? PICTURE_TOKENS : 0)).toLocaleString() });
+    const pics = (loadConfig().picture ? 1 : 0) + (pick.marks ?? []).filter(m => m.kind === "picture").length;
+    return t("About {n} tokens", { n: (tokenEstimate(chars) + pics * PICTURE_TOKENS).toLocaleString() });
   }
 
   /** Redraws the chips only (picks changed in the view), keeping focus where it is. */
@@ -940,7 +987,9 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     // /new starts the new part's own conversation: the open part's is left as it is.
     if (ask.fresh) { this.save(); ask.from = this.chatKey; this.chatKey = ""; this.cards = []; this.history = []; this.script = ""; }
     this.cards.push({ who: "you", text, pick, pic: !!image });
-    await this.request(turnMessages(this.history, text, image ?? undefined), text, undefined, pick, ask);
+    // Pictures dropped on faces go even with the picture of the view off: the user chose to send them (AIV7).
+    const images = ask.fresh ? [] : this.pen?.images() ?? [];
+    await this.request(turnMessages(this.history, text, image ?? undefined, images.length ? images : undefined), text, undefined, pick, ask);
   }
 
   /** Suggestions while the box holds "/" and the start of a command (FR-AI-016). */

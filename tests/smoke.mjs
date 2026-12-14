@@ -23172,6 +23172,24 @@ return res.maxDisplacement;`);
       if (await ap.$("#rp-ai [data-ai=unmark]")) await ap.click("#rp-ai [data-ai=unmark]");
       check(area?.kind === "region" && area.faces === 1 && Math.abs(area.at[2] - 4) < 0.1 && Math.abs(area.at[1] + 10) < 1.5 && /1 area/.test(achip) && alab,
         `1.975: the Lasso round part of the base top makes area 1 on that one face with a label; the chip says 1 area (${JSON.stringify({ area, achip, alab, ahint, ring: alasso })})`);
+      // 1.976 (AIV7): a PNG dropped on the base top becomes picture 1 on that face with its thumbnail; the chip says "1 picture".
+      const ptop = await at([-15, -10, 4]);
+      await ap.evaluate(async ([x, y]) => {
+        const c = document.createElement("canvas"); c.width = 160; c.height = 120;
+        const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 160, 120); g.fillStyle = "#c00"; g.fillRect(20, 15, 20, 90);
+        const blob = await new Promise(r => c.toBlob(r, "image/png"));
+        const dt = new DataTransfer(); dt.items.add(new File([blob], "logo.png", { type: "image/png" }));
+        const vp = document.querySelector("#viewport");
+        for (const type of ["dragenter", "dragover", "drop"]) vp.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: dt }));
+      }, ptop);
+      await ap.waitForFunction(() => window.__sv.aiDraw?.()?.marks?.[0]?.kind === "picture", null, { timeout: 10000 }).catch(() => {});
+      const pic = await ap.evaluate(() => { const m = window.__sv.aiDraw?.()?.marks?.[0]; return m ? { kind: m.kind, face: m.face, feature: m.feature, picture: m.picture, z: m.points[0][2] } : null; });
+      const picChip = await ap.evaluate(() => document.querySelector("#rp-ai .ai-markchip")?.textContent ?? "");
+      const pimg = await ap.evaluate(() => !!document.querySelector('.ai-mark.pic[data-mark="1"] img'));
+      await ap.keyboard.press("Escape");
+      if (await ap.$("#rp-ai [data-ai=unmark]")) await ap.click("#rp-ai [data-ai=unmark]");
+      check(pic?.kind === "picture" && !!pic.face && pic.picture?.image === 1 && pic.picture?.name === "logo.png" && Math.abs(pic.z - 4) < 0.1 && /1 picture/.test(picChip) && pimg,
+        `1.976: a PNG dropped on the base top becomes picture 1 on that face with a thumbnail; the chip says 1 picture (${JSON.stringify({ pic, picChip, pimg })})`);
     }
     // 1.942 (AI2a): a picked edge shows as a chip, goes with the request and reaches mc.selection(); × leaves it out.
     // a vertical outer corner of the base or upright (|x| = 30, convex): a 1 mm fillet takes L·(1 − π/4)

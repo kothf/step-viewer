@@ -114,7 +114,12 @@ export const PICTURE_TOKENS = 1100;
 /** Longest side of the picture sent, px. */
 export const PICTURE_SIDE = 1024;
 
-export function turnMessages(history: ChatMessage[], text: string, image?: string): ChatMessage[] {
+/** Messages of one request: earlier turns (text only), then the new text with the view picture and the
+ *  pictures dropped on faces (AIV7). */
+export function turnMessages(history: ChatMessage[], text: string, image?: string | null, images?: string[]): ChatMessage[] {
   const old = history.slice(-8).map(({ role, content }) => ({ role, content }));
-  return [...old, image ? { role: "user", content: text, image } : { role: "user", content: text }];
+  const last: ChatMessage = { role: "user", content: text };
+  if (image) last.image = image;
+  if (images?.length) last.images = images;
+  return [...old, last];
 }
