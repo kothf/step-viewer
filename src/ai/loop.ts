@@ -47,7 +47,12 @@ export interface LoopResult {
   stopped?: boolean;
   /** Messages to keep for the next request of the conversation. */
   history: ChatMessage[];
+  /** The first answer had words only (a question was answered): nothing to run, `note` holds it. */
+  talk?: boolean;
 }
+
+/** The longest words-only answer kept. */
+export const TALK_MAX = 1200;
 
 const aborted = (s?: AbortSignal) => !!s?.aborted;
 
@@ -70,6 +75,9 @@ export async function assist(messages: ChatMessage[], d: LoopDeps): Promise<Loop
     if (!t) note = answerNote(answer);
     script = extractScript(answer);
     let failure: Failure | undefined;
+    if (!script && !t && answer.trim() && !answer.includes("```")) {
+      return { ok: false, talk: true, script: "", note: answer.trim().slice(0, TALK_MAX), tries, history: convo };
+    }
     if (!script) failure = { error: "The answer has no JavaScript code block." };
     else {
       d.onStage?.("run", t);

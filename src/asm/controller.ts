@@ -4566,11 +4566,12 @@ export class AsmController {
     this.change(d => { const c = d.components.find(x => x.id === id); if (c) { if (hidden) c.hidden = true; else delete c.hidden; } });
   }
 
-  async deleteComponent(id: string) {
+  async deleteComponent(id: string, confirm = true) {
     const c = this.comp(id);
     const mates = this.doc?.mates?.filter(m => m.a.comp === id || m.b.comp === id).length ?? 0;
+    if (!confirm && !c) return;
     const ask = mates ? t("Delete {name} from the assembly? Its {n} mate goes too.|Delete {name} from the assembly? Its {n} mates go too.", { name: c?.name ?? "", n: mates }) : t("Delete {name} from the assembly?", { name: c?.name ?? "" });
-    if (!c || !(await confirmModal(ask))) return;
+    if (!c || (confirm && !(await confirmModal(ask)))) return;
     this.change(d => {
       d.components = d.components.filter(x => x.id !== id);
       if (d.mates) { d.mates = d.mates.filter(m => m.a.comp !== id && m.b.comp !== id); if (!d.mates.length) delete d.mates; }
@@ -6094,6 +6095,62 @@ export class AsmController {
 
   /** Selects these top-level components (the board-in-enclosure check's Locate). */
   pickComponents(ids: string[]) { this.setPicked(ids); }
+
+  /**
+   * What Check my assembly (src/ai/asmCheck.ts) needs: the top-level components, the mates with their references
+   * and the last solve, plus the same token and reason as `enclosureFacts`. Null with no assembly.
+   */
+  assemblyCheckFacts(): { comps: { id: string; name: string; part: string; fixed: boolean; suppressed: boolean; tf: number[] }[]; mates: { id: string; name: string; type: string; refs: string[]; comps: [string, string]; suppressed: boolean }[]; solved: { ok: boolean; bad: string[]; missing: string[]; dof: Record<string, number>; free: number } | null; token: string; why: string } | null {
+    const d = this.doc;
+    if (!d) return null;
+    const ref = (r?: { comp: string; face: string }) => (r ? `${r.comp}|${r.face}` : "");
+    const comps = d.components.map(c => ({ id: c.id, name: c.name, part: c.part, fixed: !!c.fixed, suppressed: !!c.suppressed, tf: [...c.tf] }));
+    const mates = (d.mates ?? []).map(m => ({
+      id: m.id, name: m.name, type: m.type, suppressed: !!m.suppressed,
+      refs: [ref(m.a), ref(m.b), ...(m.c ? [ref(m.c)] : []), ...(m.d ? [ref(m.d)] : [])],
+      comps: [topOf(m.a.comp), topOf(m.b.comp)] as [string, string],
+    }));
+    const s = this.solved;
+    const solved = s ? { ok: s.ok, bad: [...s.bad], missing: [...s.missing], dof: { ...s.dof }, free: s.free } : null;
+    const token = `${this.builtN}|${JSON.stringify(d.components.map(c => [c.id, c.tf, c.fixed, c.suppressed, c.part]))}|${JSON.stringify(d.mates ?? [])}`;
+    const why = this.building ? "The assembly is being built" : this.exploded ? "Collapse the exploded view first" : "";
+    return { comps, mates, solved, token, why };
+  }
+
+  /** The top-level component a shown id belongs to: a pattern copy counts as itself, a sub-assembly child as its parent. */
+  private checkTop(id: string) { return topOf(id); }
+
+  /** Every overlapping pair of the shown assembly, from the kernel (Check my assembly's Check for clashes). Names by id. */
+  async clashCheck(): Promise<{ pairs: { a: string; b: string; volume: number; position: number[] }[]; names: Record<string, string> } | null> {
+    if (!this.doc) return null;
+    const doc = this.expand(this.doc).doc;
+    const names: Record<string, string> = {};
+    for (const c of doc.components) names[c.id] = c.name;
+    const pairs = await this.kernel.interference(doc, false);
+    return { pairs: pairs.map(p => ({ ...p, a: this.checkTop(p.a), b: this.checkTop(p.b) })), names };
+  }
+
+  /** Picks these components and fits the view to them (pattern copies by their own meshes). */
+  focusComponents(ids: string[]) {
+    const want = new Set(ids), v = this.host.viewer, box = new THREE.Box3();
+    v.parts.forEach((p, i) => {
+      const id = this.shownIds[i];
+      if (!id || !p.group.visible || !(want.has(id) || want.has(topOf(id)))) return;
+      box.expandByObject(p.mesh);
+    });
+    this.setPicked(ids.filter(id => this.comp(id)));
+    if (!box.isEmpty()) v.fit(true, box);
+  }
+
+  /** Fixes, unfixes, suppresses or deletes from Check my assembly; each one undo step. */
+  checkFix(kind: "fix" | "suppress" | "delmate" | "delcomp" | "editmate" | "mate", id: string) {
+    if (kind === "fix") this.setFixed(id, true);
+    else if (kind === "suppress") this.setMate(id, { suppressed: true });
+    else if (kind === "delmate") void this.deleteMate(id);
+    else if (kind === "delcomp") void this.deleteComponent(id, false);
+    else if (kind === "editmate") { const m = this.doc?.mates?.find(x => x.id === id); if (m) this.startMate(m); }
+    else if (kind === "mate") { this.setPicked([id]); this.selected = id; this.startMate(); }
+  }
 
   /** Parts whose look a motion study changed: viewer part index → what it had. */
   private motionLooks = new Map<number, { visible: boolean; opacity: number; color: number; vc: boolean }>();

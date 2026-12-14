@@ -219,6 +219,7 @@ const modeller = new ModelController({
   // Event macros (FR-SC-143): only when one is set, so a part without them never loads the macro code.
   macroEvent: async info => { if (eventRun.busy || !hasEventMacros()) return; await (await import("./script/ui")).runEvent(macroHost, info); },
   assist: (x, y, prefill, pick) => void askAssistant(x, y, prefill, pick),
+  explain: () => void showAssistant(false).then(() => aiPanel?.showExplain()),
   // Custom features (scripting SC11): their plugin script runs again in the macro sandbox.
   customRun: async (doc, f) => (await import("./script/customRun")).runCustom(doc, f, { version: __APP_VERSION__, kernel: async () => new (await import("./model/kernelClient")).ModelKernel(new URL("occt/", document.baseURI).href) }),
   customParams: async f => {
@@ -4514,6 +4515,7 @@ function encMarks(ids: string[], pts: [number, number, number][] | null) {
   viewer.invalidate();
 }
 const aiHost: import("./ai/panel").AiHost = {
+  owner: name => (modeller.active ? modeller.store?.feature(name.split(":")[0])?.name ?? null : null),
   doc: () => (modeller.active ? modeller.store?.doc ?? null : null),
   blocked: () => (drawing.open ? "Close the drawing first: the assistant changes parts" : asm.active ? "The assistant works on parts: open a part or start a new one" : modeller.active ? modeller.macroBlocked() ?? "" : ""),
   version: __APP_VERSION__,
@@ -4578,7 +4580,40 @@ const aiHost: import("./ai/panel").AiHost = {
     return out.toDataURL("image/jpeg", 0.85);
   },
   dfm: () => (modeller.active && !drawing.open ? modeller.dfmFacts() : null),
+  explain: () => (modeller.active && !drawing.open ? modeller.explainFacts() : null),
+  tidy: (label, fn) => modeller.tidyChange(label, fn),
+  selectFeature: id => { if (modeller.active) modeller.selectFeature(id); },
+  editFeature: id => { if (modeller.active && !modeller.editing) modeller.editFeature(id); },
   locate: faces => { if (modeller.active) modeller.showFaces(faces); },
+  handleView: () => (modeller.active && !drawing.open && !asm.active ? {
+    viewer,
+    shown: () => { const f = modeller.active && !drawing.open ? modeller.dfmFacts() : null; return f ? { data: f.data, names: f.names } : null; },
+    problems: () => modeller.buildProblems(),
+    building: () => modeller.building,
+  } : null),
+  study: {
+    facts: () => ((modeller.active || asm.active) && !drawing.open ? sim.aiFacts() : null),
+    run(fix) {
+      if (!(modeller.active || asm.active) || drawing.open) return;
+      selectCmTab("simulation");
+      showLeftTab("sim");
+      sim.aiRun(fix);
+    },
+    stress: () => (drawing.open ? { why: "Close the drawing first" } : sim.aiStress()),
+  },
+  asmCheck: {
+    facts: () => (asm.active && !drawing.open ? asm.assemblyCheckFacts() : null),
+    noAsm: () => (drawing.open ? "Close the drawing first" : "Open an assembly to check it"),
+    show(ids, at) {
+      if (!asm.active) return;
+      if (at) { encMarks(ids, [at]); return; }
+      encMarks([], null);
+      asm.focusComponents(ids);
+    },
+    run: (fix, id) => { if (asm.active) asm.checkFix(fix, id); },
+    undo: () => { if (asm.active) asm.undo(); },
+    clashes: () => (asm.active ? asm.clashCheck() : Promise.resolve(null)),
+  },
   enclosure: {
     facts: () => (asm.active && !drawing.open ? asm.enclosureFacts() : null),
     noAsm: () => (drawing.open ? "Close the drawing first" : "Open an assembly with the board and the enclosure"),
@@ -4617,6 +4652,8 @@ const aiHost: import("./ai/panel").AiHost = {
 // The open document changed (tab, open, close): the Assistant shows that document's own conversation.
 partListeners.push(() => { if (encMark && !asm.active) encMarks([], null); aiPanel?.syncDoc(); });
 window.addEventListener("mc-asm-built", () => aiPanel?.syncDoc());
+// A study changed (set-up, solve, open): Check my study reads it again.
+window.addEventListener("mc-sim-changed", () => aiPanel?.syncDfm());
 /** The quick prompt by the pointer (FR-AI-UX-005): from Alt+Space or the right-click menu's assistant items. */
 async function askAssistant(x: number, y: number, prefill: string, pick?: Pick) {
   const q = await import("./ai/quick");
@@ -4653,9 +4690,9 @@ window.addEventListener("keydown", e => {
     return;
   }
   // While a result waits for review, Enter keeps it and Esc discards it from the view too (FR-AI-UX-003).
-  if (!aiPanel?.reviewing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
+  if (!aiPanel?.reviewing || aiPanel.drawing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
   const el = e.target as HTMLElement;
-  if (el.closest("#rp-ai") || el.matches("input, textarea, select, [contenteditable=true], button, a")) return;
+  if (el.closest("#rp-ai, .ai-hdl, #ai-drawbar, .ai-mark") || el.matches("input, textarea, select, [contenteditable=true], button, a")) return;
   if (aiPanel.reviewKey(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
 }, true);
 
@@ -4892,5 +4929,5 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, aiHandles: () => aiPanel?.handleState() ?? null, aiPins: () => aiPanel?.pinState() ?? null, aiDraw: () => aiPanel?.drawState() ?? null, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, intent: aiPanel?.intentState() ?? null, study: aiPanel?.studyState() ?? null, asmCheck: aiPanel?.asmCheckState() ?? null, cost: aiPanel?.costState() ?? null, light: aiPanel?.lightState() ?? null, costCsv: aiPanel?.costCsv() ?? "", encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
   tunnelBench: async (o?: unknown) => (await import("./flow/bench")).tunnelBench(o as never), tubeBench: async (o?: unknown) => (await import("./flow/bench")).tubeBench(o as never), simBench: async (o?: unknown) => (await import("./sim/bench")).simBench(o as never) } });

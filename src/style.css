@@ -1120,6 +1120,17 @@ html.desktop .drw-right [data-a="help"] { display: none; }
 .v-chip.on { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent); }
 .v-chip-n { color: var(--muted); }
 .v-chip.on .v-chip-n { color: inherit; }
+.v-qchips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 10px 0; }
+.v-qchips:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+.v-qby { color: var(--muted); font-size: var(--fs-caption); }
+.v-qchip { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-caption); padding: 0 2px 0 9px; max-width: 100%; }
+.v-qx { min-width: 24px; min-height: 24px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+.v-qx:hover { background: var(--panel-2); }
+.v-qx:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.v-relax { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 8px; }
+.v-aierr { color: var(--danger); padding: 0 10px; margin: 4px 0; }
+.v-aidrop { padding: 0 10px; margin: 4px 0; font-size: var(--fs-caption); }
+.v-asking { color: var(--muted); }
 .v-row.sel { background: var(--accent-soft); }
 .v-name { }
 .v-meta { font-size: var(--fs-caption); color: var(--muted); }
@@ -1296,6 +1307,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .pm-check-l li span { font-size: 12px; }
 .mc-wrong-l button.bad { border-left: 3px solid var(--danger); }
 .mc-wrong-l button.warn { border-left: 3px solid #c08400; }
+.mc-wrong .mc-wrong-x { margin-top: 4px; }
 
 /* Motion study pane (FR-FT-122): a CAD app's MotionManager under the view. */
 .motion { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; max-height: 46%; display: flex; flex-direction: column; background: var(--panel); border-top: 1px solid var(--line); box-shadow: var(--shadow); font-size: var(--fs-caption); color: var(--text); }

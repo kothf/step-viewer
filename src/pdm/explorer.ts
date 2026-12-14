@@ -10,6 +10,9 @@ import { confirmModal, storage, toast } from "../ui";
 import type { VaultPanel } from "./panel";
 import { VaultError, type FileRec, type Resolve, type SearchQuery, type TreeNode } from "./vault";
 import { PART_NUMBER, WIP, type CardField } from "./workflow";
+import { chipText, readSentence, relaxCounts, smartContext } from "./smartSearch";
+import { hasLoose, queryOf, type QueryChip } from "../ai/vaultQuery";
+import { loadConfig, notReady } from "../ai/config";
 
 export interface ExplorerHost {
   panel: VaultPanel;
@@ -102,6 +105,11 @@ export class VaultExplorer {
   private filtersOpen = false;
   /** Search results (file ids), or null while the folder is listed. */
   private found: Set<string> | null = null;
+  /**
+   * The sentence's chips (FRS-ai FR-AI-090): all read from `query`, less those taken off (`off`, kept while the
+   * text stays the same); `ai` = the Assistant's reading of that text; `relax` = with nothing found, what dropping one finds.
+   */
+  private smart: { text: string; chips: QueryChip[]; off: Set<string>; ai?: { chips: QueryChip[]; dropped: string[] }; relax: { key: string; label: string; n: number }[]; asking?: AbortController; err?: string } = { text: "", chips: [], off: new Set(), relax: [] };
   /** Folders made with New folder that hold no file yet (kept per vault in this browser). */
   private extraDirs = new Set<string>();
   /** Folded tree folders. */
@@ -282,8 +290,18 @@ export class VaultExplorer {
     const f = this.filters;
     const q: SearchQuery = { kind: f.kind && f.kind !== "other" ? f.kind : undefined, state: f.state || undefined, checkedOutBy: f.by === MINE ? v.user : f.by || undefined };
     const gen = ++this.gen;
+    const sm = this.smart;
+    if (sm.text !== text) { sm.asking?.abort(); this.smart = { text, chips: [], off: new Set(), relax: [] }; }
+    const s = this.smart;
+    s.chips = s.ai?.chips ?? (text ? readSentence(text, smartContext(v, this.files)) ?? [] : []);
+    const keep = s.chips.filter(c => !s.off.has(c.key));
+    // A sentence with conditions searches by them; only loose words search the name and card text as before.
+    const read = keep.some(c => c.t !== "word");
+    const sq: SearchQuery = read ? { ...queryOf(keep), ...Object.fromEntries(Object.entries(q).filter(([, x]) => x)) } : { ...q, text: text || undefined };
     try {
-      const hits = new Set((await v.search({ ...q, text: text || undefined })).map(x => x.id));
+      if (s.chips.length && !keep.length && !this.filterCount) { this.found = null; if (draw) this.render(); return; }
+      const hits = new Set((await v.search(sq)).map(x => x.id));
+      s.relax = !hits.size && read && !this.filterCount ? await relaxCounts(v, keep) : [];
       if (f.content && text) for (const x of await v.search({ ...q, content: text })) hits.add(x.id);
       if (gen !== this.gen) return;
       const other = f.kind === "other";
@@ -411,11 +429,54 @@ export class VaultExplorer {
       <li role="treeitem" class="vx-node vx-special" data-dir="@bin" aria-level="1" aria-selected="false" tabindex="-1"><div class="vx-nr" style="--l:0"><span class="vx-tw" aria-hidden="true"></span>${svg(ICON.bin)}<span class="vx-nl">${esc(t("Recycle bin"))}</span></div></li>`;
   }
 
+  /** The chips a sentence was read into, each with ×, and Ask the Assistant (FR-AI-090..092). */
+  private chipsHtml(n: number): string {
+    const s = this.smart, keep = s.chips.filter(c => !s.off.has(c.key));
+    const read = keep.some(c => c.t !== "word") ? keep : [];
+    const by = s.ai ? `<span class="v-qby">${esc(t("Assistant:"))}</span>` : "";
+    const chips = read.length ? `<span class="v-qchips vx-qchips" role="group" tabindex="-1" aria-label="${esc(s.ai ? t("Search conditions read by the Assistant") : t("Search conditions"))}">${by}${read.map(c => { const l = chipText(c); return `<span class="v-qchip">${esc(l)}<button class="v-qx" data-x="qx" data-qk="${esc(c.key)}" aria-label="${esc(t("Remove “{c}”", { c: l }))}" title="${esc(t("Remove “{c}”", { c: l }))}">×</button></span>`; }).join("")}</span>` : "";
+    const ready = !notReady(loadConfig());
+    const ask = s.text && !s.ai && ready && (!n || hasLoose(keep))
+      ? s.asking
+        ? `<span class="v-asking" role="status">${esc(t("Asking the Assistant…"))}</span><button class="btn small ghost" data-x="askstop">${esc(t("Stop"))}</button>`
+        : `<button class="btn small ghost" data-x="askai" title="${esc(t("Only the vault's state, field and kind names go to the model, never file names or values"))}">${esc(t("Ask the Assistant"))}</button>`
+      : "";
+    const err = s.err ? `<span class="v-aierr" role="alert" tabindex="-1">${esc(s.err)}</span>` : "";
+    const drop = s.ai?.dropped.length ? `<span class="muted v-aidrop">${esc(t("Left out, the vault has no such names: {list}", { list: s.ai.dropped.join(", ") }))}</span>` : "";
+    return chips + ask + err + drop;
+  }
+
+  /** Ask the Assistant to read the search text (FR-AI-092). */
+  private async askAssistant() {
+    const v = this.vault, s = this.smart;
+    if (!v || !s.text || s.asking) return;
+    const ctl = new AbortController();
+    s.asking = ctl; s.err = undefined;
+    this.render();
+    this.el.querySelector<HTMLElement>('[data-x="askstop"]')?.focus();
+    try {
+      const { askVault } = await import("../ai/askVault");
+      const r = await askVault(s.text, smartContext(v, this.files), ctl.signal);
+      if (this.smart !== s) return;
+      s.asking = undefined;
+      if (!r.chips.length) { s.err = t("The Assistant found no search conditions in it."); this.render(); this.el.querySelector<HTMLElement>(".v-aierr")?.focus(); return; }
+      s.ai = r; s.off.clear();
+      await this.runSearch();
+      this.el.querySelector<HTMLElement>(".vx-qchips")?.focus();
+    } catch (e) {
+      if (this.smart !== s) return;
+      s.asking = undefined;
+      s.err = ctl.signal.aborted ? undefined : (e as Error).message || String(e);
+      this.render();
+      this.el.querySelector<HTMLElement>(s.err ? ".v-aierr" : '[data-x="askai"]')?.focus();
+    }
+  }
+
   private crumbsHtml() {
     const v = this.vault!;
     if (this.searching) {
       const n = this.found!.size;
-      return `<span class="vx-crumb-t">${esc(t("{n} file found|{n} files found", { n }))}</span><button class="btn small ghost" data-x="clearq">${esc(t("Clear search"))}</button>${this.colsBtn()}`;
+      return `<span class="vx-crumb-t" role="status">${esc(t("{n} file found|{n} files found", { n }))}</span>${this.chipsHtml(n)}<button class="btn small ghost" data-x="clearq">${esc(t("Clear search"))}</button>${this.colsBtn()}`;
     }
     if (this.folder === MINE) return `<span class="vx-crumb-t">${esc(t("Checked out to me"))}</span>${this.colsBtn()}`;
     const parts = this.folder ? this.folder.split("/") : [];
@@ -494,7 +555,7 @@ export class VaultExplorer {
       return `<div class="vx-tr vx-row${on ? " sel" : ""}" role="row" data-key="${f.id}" data-id="${f.id}" aria-selected="${on}" tabindex="${f.id === cur ? 0 : -1}" draggable="true" title="${esc(f.path)}">${cols.map(c => `<div role="gridcell" class="vx-td vx-c-${c.k}${c.num ? " num" : ""}">${cell(c.k)}</div>`).join("")}</div>`;
     };
     const empty = !dirs.length && !files.length
-      ? `<div class="vx-empty">${this.searching ? `<p>${esc(this.query.trim() ? t("No file matches “{q}”", { q: this.query.trim() }) : t("No file matches these filters"))}</p><p><button class="btn small" data-x="clearq">${esc(t("Clear search"))}</button></p>` : this.folder === MINE ? `<p>${esc(t("No file is checked out to you."))}</p>` : `<p>${esc(t("This folder is empty."))}</p><p class="muted">${esc(t("Drop files here, or use Add files…"))}</p>`}</div>` : "";
+      ? `<div class="vx-empty">${this.searching ? `<p>${esc(this.query.trim() ? t("No file matches “{q}”", { q: this.query.trim() }) : t("No file matches these filters"))}</p><p class="vx-relax">${this.smart.relax.map(r => `<button class="btn small" data-x="qx" data-qk="${esc(r.key)}">${esc(t("Without “{c}”: {n} file|Without “{c}”: {n} files", { c: r.label, n: r.n }))}</button>`).join("")}<button class="btn small" data-x="clearq">${esc(t("Clear search"))}</button></p>` : this.folder === MINE ? `<p>${esc(t("No file is checked out to you."))}</p>` : `<p>${esc(t("This folder is empty."))}</p><p class="muted">${esc(t("Drop files here, or use Add files…"))}</p>`}</div>` : "";
     return `<div class="vx-grid" role="grid" aria-multiselectable="true" aria-label="${esc(t("Vault files"))}" aria-rowcount="${dirs.length + files.length + 1}" style="--cols:${grid};min-width:${least}px">${head}<div class="vx-body" role="rowgroup">${dirs.map(dirRow).join("")}${files.map(fileRow).join("")}</div></div>${empty}`;
   }
 
@@ -850,7 +911,18 @@ export class VaultExplorer {
       case "more": { const r = btn.getBoundingClientRect(); this.panel.moreMenu(r.left, r.bottom + 4, btn); break; }
       case "filters": this.filtersOpen = !this.filtersOpen; this.render(); if (this.filtersOpen) this.el.querySelector<HTMLElement>(".vx-filt select")?.focus(); else this.el.querySelector<HTMLElement>('[data-x="filters"]')?.focus(); break;
       case "clearf": this.filters = { kind: "", state: "", by: "", content: false }; void this.runSearch(); break;
-      case "clearq": this.query = ""; this.filters = { kind: "", state: "", by: "", content: false }; this.found = null; this.render(); this.el.querySelector<HTMLElement>(".vx-q")?.focus(); break;
+      case "qx": {
+        const k = btn.dataset.qk!, xs = [...this.el.querySelectorAll<HTMLElement>(".vx-qchips [data-qk]")], at = xs.findIndex(b => b.dataset.qk === k);
+        this.smart.off.add(k);
+        void this.runSearch().then(() => {
+          const left = this.el.querySelectorAll<HTMLElement>(".vx-qchips [data-qk]");
+          (left[Math.min(Math.max(at, 0), left.length - 1)] ?? this.el.querySelector<HTMLElement>(".vx-q"))?.focus();
+        });
+        break;
+      }
+      case "askai": void this.askAssistant(); break;
+      case "askstop": this.smart.asking?.abort(); break;
+      case "clearq": this.smart.asking?.abort(); this.query = ""; this.filters = { kind: "", state: "", by: "", content: false }; this.found = null; this.render(); this.el.querySelector<HTMLElement>(".vx-q")?.focus(); break;
       case "refresh": void this.panel.refresh(); break;
       case "up": if (this.folder && this.folder !== MINE) this.goFolder(dirOf(this.folder)); break;
       case "open": if (id) void this.openFile(id); break;

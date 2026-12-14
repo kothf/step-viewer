@@ -16,10 +16,29 @@ import { buildInfo } from "../script/buildInfo";
 import { declarations } from "../script/apiDocs";
 import { type Pick, NO_PICK, pickCount, pickSelection, pickText, tokenEstimate } from "./pick";
 import { DfmSection, type DfmFacts } from "./dfmPanel";
+import { CostSection } from "./costPanel";
+import { LightenSection, type LightenStress } from "./lightenPanel";
+import { ExplainSection, type ExplainFacts } from "./explainPanel";
+import { IntentSection } from "./intentPanel";
+import { EXPLAIN_PROMPT } from "./explain";
 import { EnclosureSection, type EncHost } from "./enclosurePanel";
+import { AsmCheckSection, type AsmCheckHost } from "./asmCheckPanel";
 import { DrawingSection, type BuiltFacts, type ViewName } from "./fromDrawing";
 import { READ_PROMPT, tableScript, type DrawingTable } from "./drawingIn";
 import { keepPlace } from "../keepFocus";
+import { StudySection } from "./studyPanel";
+import { SETUP_NOTE, type StudyFacts } from "./studyCheck";
+import type { Viewer } from "../viewer/Viewer";
+import { AiHandles } from "./visual/handles";
+import { AiPins } from "./visual/pinview";
+import { type Remarks, type PinRef, type Known, parseRemarks } from "./visual/pins";
+import { AiDraw } from "./visual/draw";
+import type { Mark } from "./visual/marks";
+import { handleVars, measureHandles, type FaceSet, type Measured } from "./visual/probe";
+import { assistVariants, variantCount, variantPrompt, type Variant } from "./visual/variants";
+import { partThumb } from "./visual/thumb";
+import type { PartData } from "../topology";
+import { fmtVol } from "../tools/units";
 import "./panel.css";
 
 export interface AiHost {
@@ -52,12 +71,36 @@ export interface AiHost {
   picture(): Promise<string | null>;
   /** The shown part for the manufacturability check, null when none (AI3). */
   dfm(): DfmFacts | null;
+  /** The open part's features and their statuses for Explain my model (AI7), null when none. */
+  explain(): ExplainFacts | null;
+  /** Selects a feature in the tree; opens its panel. */
+  selectFeature(id: string): void;
+  editFeature(id: string): void;
+  /** One undo step on the open part from Tidy up my model (AI9); false when nothing changed. */
+  tidy(label: string, fn: (d: PartDoc) => boolean): boolean;
   /** The board-in-enclosure check's side of the open assembly (FR-AI-042). */
   enclosure: Omit<EncHost, "standoffWhy" | "standoffs"> & { editPart(comp: string): Promise<boolean> };
   /** Picks these faces in the view and turns the view to them. */
   locate(faces: number[]): void;
   /** Pictures of the shown part from the front, top, right and at an angle, once its build is done (AI5). */
   views(): Promise<Partial<Record<ViewName, string>> | null>;
+  /** The active analysis study for Check my study (AI8), null when none; `run` carries out a finding's fix. */
+  study: { facts(): StudyFacts | null; run(fix: string): void; stress(): LightenStress };
+  /** The open assembly for Check my assembly (AI10). */
+  asmCheck: AsmCheckHost;
+  /** The view and the shown part, for the handles on the result under review (AIV1); null when no part is shown. */
+  handleView(): HandleView | null;
+  /** The feature that made a face of the open part, by the face's name (marks, AIV2). */
+  owner(face: string): string | null;
+}
+
+export interface HandleView {
+  viewer: Viewer;
+  /** The shown part's faces and names; null while a command is open or nothing is shown. */
+  shown(): FaceSet | null;
+  /** Failing features of the shown build, "Feature: message". */
+  problems(): string[];
+  building(): boolean;
 }
 
 let decl = "";
@@ -72,13 +115,20 @@ export function pickLabel(p: Pick): string {
 }
 
 /** `tx` = our own text, made again in the shown language at each draw; `text` = the user's or the model's words. */
-interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string; pick?: Pick; pic?: boolean }
+interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string; pick?: Pick; pic?: boolean; rem?: Remarks }
+
+/** "2 marks", or "3 points" when every mark is a clicked point (AIV3), in the shown language. */
+export const marksLabel = (ms: Mark[]) => ms.length && ms.every(m => m.kind === "point") ? t("{n} point|{n} points", { n: ms.length })
+  : ms.length && ms.every(m => m.kind === "region") ? t("{n} area|{n} areas", { n: ms.length }) : t("{n} mark|{n} marks", { n: ms.length });
 /** How one request goes: /new leaves the open part out, /fast and /deep pick the model. */
-interface Ask { fresh?: boolean; from?: string; force?: "fast" | "reasoning"; /** No repairs: a fixed script runs once. */ once?: boolean; /** Told what the build gave. */ built?: (b: BuiltFacts) => void }
-interface Pending { prevKey?: string; fresh?: boolean; label: string; mark: number | null; after: number | null; isNew: boolean; vars: GlobalVar[]; start: Record<string, string>; script: string; volume: number }
+interface Ask { fresh?: boolean; from?: string; force?: "fast" | "reasoning"; /** No repairs: a fixed script runs once. */ once?: boolean; /** Told what the build gave. */ built?: (b: BuiltFacts) => void; /** More instruction for the model (Set up from words). */ extra?: string }
+/** The options of a "give me 3 options" request (AIV4): `sel` = the one on the model now. */
+interface VariantSet { list: Variant[]; sel: number; ask: Ask; label: string }
+interface Pending { prevKey?: string; fresh?: boolean; label: string; mark: number | null; after: number | null; isNew: boolean; vars: GlobalVar[]; start: Record<string, string>; script: string; volume: number; variants?: VariantSet }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const STAGE: Record<Stage, string> = { write: "1/3 Writing the script…", run: "2/3 Building…", check: "3/3 Checking the result…", repair: "Repair {n} of {max}…" };
+const VSTAGE: Record<Stage, string> = { write: "Writing {n} options…", run: "Option {k} of {n}: building…", check: "Option {k} of {n}: checking…", repair: "Option {k} of {n}: repairing…" };
 
 export class AiPanel {
   private cards: Card[] = [];
@@ -97,10 +147,36 @@ export class AiPanel {
   private slashAt = 0;
   private dfm: DfmSection;
   private dfmSig = "";
+  private cost: CostSection;
+  private costSig = "";
+  private light: LightenSection;
+  private lightSig = "";
+  private xp: ExplainSection;
+  private xpSig = "";
+  private it: IntentSection;
+  private itSig = "";
   private fromDrw: DrawingSection;
   private drwSig = "";
   private enc: EnclosureSection;
   private encSig = "";
+  private ac: AsmCheckSection;
+  private acSig = "";
+  private st: StudySection;
+  private stSig = "";
+  /** Violet arrows on the result under review (AIV1), their status line and the lit-up variable. */
+  private handles: AiHandles | null = null;
+  /** Pins of the latest answer that names places on the model (AIV5), and the card they belong to. */
+  private pins: AiPins | null = null;
+  private pinCard: Card | null = null;
+  private pinsHidden = false;
+  private hdlStatus: () => string = () => "";
+  private hotVar: string | null = null;
+  /** The pen for marks on the model (AIV2); made on first use. */
+  private pen: AiDraw | null = null;
+  /** While options are made: [option being built, how many] (AIV4). */
+  private varAt: [number, number] | null = null;
+  /** An option is being put on the model in place of another. */
+  private swapping = false;
 
   constructor(private root: HTMLElement, private host: AiHost) {
     window.addEventListener("mc-ai-config", () => this.render());
@@ -110,13 +186,47 @@ export class AiPanel {
     root.addEventListener("input", e => this.input(e));
     root.addEventListener("change", e => this.change(e));
     // Picks may change from the keyboard too: the chips are made again when the composer takes focus.
-    root.addEventListener("focusin", e => { if ((e.target as HTMLElement).id === "ai-q") this.syncContext(); });
+    root.addEventListener("focusin", e => {
+      const el = e.target as HTMLElement;
+      if (el.id === "ai-q") this.syncContext();
+      if (el.dataset.aiVar) this.handles?.setHot(el.dataset.aiVar);
+    });
+    root.addEventListener("focusout", e => { if ((e.target as HTMLElement).dataset.aiVar) this.handles?.setHot(null); });
+    // A Parameters row and its handle on the model light up together.
+    root.addEventListener("pointerover", e => {
+      const row = (e.target as HTMLElement).closest<HTMLElement>(".ai-param[data-hdlrow]");
+      if (row && this.hotVar !== row.dataset.hdlrow) this.handles?.setHot(row.dataset.hdlrow!);
+    });
+    root.addEventListener("pointerout", e => {
+      const row = (e.target as HTMLElement).closest<HTMLElement>(".ai-param[data-hdlrow]");
+      if (row && !row.contains(e.relatedTarget as Node) && !row.contains(document.activeElement)) this.handles?.setHot(null);
+    });
+    // A pin chip in the answer and its pin on the model light up together.
+    root.addEventListener("pointerover", e => {
+      const c = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-pin]");
+      if (c) this.pins?.setHot(+c.dataset.aiPin!);
+    });
+    root.addEventListener("pointerout", e => {
+      const c = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-pin]");
+      if (c && !c.contains(e.relatedTarget as Node) && document.activeElement !== c) this.pins?.setHot(null);
+    });
+    root.addEventListener("focusin", e => { const c = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-pin]"); if (c) this.pins?.setHot(+c.dataset.aiPin!); });
+    root.addEventListener("focusout", e => { if ((e.target as HTMLElement).closest("[data-ai-pin]")) this.pins?.setHot(null); });
     // "toggle" does not bubble: listen on the way down.
     root.addEventListener("toggle", e => {
       const el = e.target as HTMLDetailsElement;
       if (el.classList.contains("ai-dfm")) this.dfm.toggle(el.open);
+      else if (el.classList.contains("ai-explain")) this.xp.toggle(el.open);
+      else if (el.classList.contains("ai-xoutline")) this.xp.setOutline(el.open);
+      else if (el.classList.contains("ai-intent")) this.it.toggle(el.open);
       else if (el.classList.contains("ai-fromdrw")) this.fromDrw.toggle(el.open);
       else if (el.classList.contains("ai-enc")) this.enc.toggle(el.open);
+      else if (el.classList.contains("ai-asmchk")) this.ac.toggle(el.open);
+      else if (el.classList.contains("ai-study")) this.st.toggle(el.open);
+      else if (el.classList.contains("ai-cost")) this.cost.toggle(el.open);
+      else if (el.classList.contains("ai-light")) this.light.toggle(el.open);
+      else if (el.classList.contains("ai-costrates")) this.cost.toggleRates(el.open);
+      else if (el.classList.contains("ai-costqty")) this.cost.toggleQty(el.open);
     }, true);
     for (const ev of ["dragover", "drop"]) root.addEventListener(ev, e => { this.fromDrw.drop(e as DragEvent); });
     this.fromDrw = new DrawingSection({
@@ -127,6 +237,45 @@ export class AiPanel {
       views: () => this.host.views(),
       redraw: () => this.syncFromDrw(true),
     });
+    const busyWhy = () => (this.running ? "The assistant is working on a request" : this.pending ? "Keep or discard the result under review first" : "");
+    this.xp = new ExplainSection({
+      facts: () => this.host.explain(),
+      why: () => this.host.blocked() || "Open a part to explain it",
+      show: id => this.host.selectFeature(id),
+      edit: id => this.host.editFeature(id),
+      fixWhy: () => notReady(loadConfig()) || this.host.blocked() || busyWhy(),
+      fix: text => {
+        this.draft = text;
+        this.render();
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+      },
+      wordsWhy: () => notReady(loadConfig()) || (this.running ? "The assistant is working on a request" : ""),
+      words: (message, signal) => this.ask(EXPLAIN_PROMPT, message, signal),
+    });
+    this.it = new IntentSection({
+      doc: () => (this.host.explain() ? this.host.doc() : null),
+      why: () => (this.host.doc() ? this.host.blocked() || (this.pending ? "Keep or discard the result under review first" : "") : "Open a part to tidy it"),
+      change: (label, fn) => this.host.tidy(label, fn),
+      show: id => this.host.selectFeature(id),
+      edit: id => this.host.editFeature(id),
+      askWhy: () => notReady(loadConfig()) || this.host.blocked() || busyWhy(),
+      ask: text => {
+        this.draft = text;
+        this.render();
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+      },
+    });
+    this.it.onRedraw = focus => { this.syncIntent(true); if (focus) this.root.querySelector<HTMLElement>(focus)?.focus(); };
+    this.st = new StudySection({
+      facts: () => this.host.study.facts(),
+      why: () => this.host.blocked() || (this.host.doc() ? "" : "Open a part to check its study") || "Open a study on the Simulation tab to check it",
+      run: fix => this.host.study.run(fix),
+      setupWhy: () => notReady(loadConfig()) || this.host.blocked() || (this.host.doc() ? "" : "Open a part to set up a study") || busyWhy(),
+      setup: text => void this.send(text, undefined, { extra: SETUP_NOTE }),
+    });
+    this.xp.onRedraw = focus => { this.syncExplain(true); this.root.querySelector<HTMLElement>(`[data-x="${focus}"]`)?.focus(); };
     this.dfm = new DfmSection({
       facts: () => this.host.dfm(),
       why: () => (this.host.dfm() ? "" : this.host.blocked() || "Open a part to check it"),
@@ -142,6 +291,41 @@ export class AiPanel {
         return "";
       },
     });
+    this.cost = new CostSection({
+      facts: () => this.host.dfm(),
+      material: () => this.host.doc()?.material ?? null,
+      why: () => (this.host.dfm() ? "" : this.host.blocked() || "Open a part to estimate its cost"),
+      askWhy: () => notReady(loadConfig()) || this.host.blocked() || busyWhy(),
+      ask: text => {
+        this.draft = text;
+        this.render();
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+      },
+    });
+    // keepPlace keeps a field Tab moved to; the named control gets the focus only when none is left.
+    this.cost.onRedraw = focus => {
+      this.syncCost(true);
+      if (focus && !this.root.contains(document.activeElement)) this.root.querySelector<HTMLElement>(focus)?.focus();
+    };
+    this.light = new LightenSection({
+      facts: () => this.host.dfm(),
+      stress: () => this.host.study.stress(),
+      why: () => (this.host.dfm() ? "" : this.host.blocked() || "Open a part to lighten it"),
+      applyWhy: () => this.host.blocked() || busyWhy(),
+      apply: async (script, label) => {
+        if (this.running || this.pending) return false;
+        this.cards.push({ who: "you", tx: () => label });
+        await this.request([], label, script, NO_PICK, { once: true });
+        return !!this.pending;
+      },
+      solve: () => this.host.study.run("solve"),
+      locate: faces => this.host.locate(faces),
+    });
+    this.light.onRedraw = focus => {
+      this.syncLight(true);
+      if (focus) this.root.querySelector<HTMLElement>(`[data-light="${focus}"]:not([disabled])`)?.focus();
+    };
     this.enc = new EnclosureSection({
       ...this.host.enclosure,
       standoffWhy: () => notReady(loadConfig()) || (this.running ? "The assistant is working on a request" : this.pending ? "Keep or discard the result under review first" : ""),
@@ -154,6 +338,8 @@ export class AiPanel {
       }),
     });
     this.enc.onRedraw = focus => { this.syncEnc(true); this.root.querySelector<HTMLElement>(`[data-enc="${focus}"]`)?.focus(); };
+    this.ac = new AsmCheckSection(this.host.asmCheck);
+    this.ac.onRedraw = focus => { this.syncAsmCheck(true); if (focus) this.root.querySelector<HTMLElement>(`[data-ac2="${focus}"]`)?.focus(); };
     this.dfm.onRedraw = focus => { this.render(); this.root.querySelector<HTMLElement>(`[data-dfm="${focus}"]`)?.focus(); };
     this.chatKey = this.host.doc()?.id ?? "";
     this.restore(this.chatKey);
@@ -167,7 +353,7 @@ export class AiPanel {
     this.keepFolds();
     const act = document.activeElement as HTMLElement | null;
     // Focus inside the drawing section: keep its control (fields there have no data-ai).
-    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc")) { keepPlace(this.root, () => this.render0(true)); return; }
+    if (act?.closest("#rp-ai .ai-fromdrw, #rp-ai .ai-enc, #rp-ai .ai-asmchk, #rp-ai .ai-explain, #rp-ai .ai-study, #rp-ai .ai-intent, #rp-ai .ai-cost, #rp-ai .ai-light")) { keepPlace(this.root, () => this.render0(true)); return; }
     this.render0();
   }
 
@@ -184,7 +370,13 @@ export class AiPanel {
   <button class="btn small" data-ai="new" ${this.cards.length && !run ? "" : "disabled"} title="${esc(this.cards.length ? t("Start over: the assistant forgets this conversation") : t("Nothing to clear yet"))}">${t("New conversation")}</button>
   <button class="btn small" data-ai="settings">${t("Settings")}</button></div>
 ${why ? `<div class="ai-setup" role="note"><p>${esc(t(why))}</p><p class="muted">${t("The assistant writes macros with a model you choose. Your key stays in this browser and goes only to that provider.")}</p><button class="btn small primary" data-ai="settings">${t("Set up the assistant")}</button></div>` : ""}
+${this.xp.html()}
+${this.it.html()}
+${this.st.html()}
 ${this.dfm.html()}
+${this.cost.html()}
+${this.light.html()}
+${this.ac.html()}
 ${this.enc.html()}
 ${this.fromDrw.html()}
 <div class="ai-log" id="ai-log" role="log" tabindex="0" aria-live="polite" aria-label="${esc(t("Conversation"))}">${this.cards.length ? this.cards.map(k => this.card(k)).join("") : why ? "" : `<p class="muted ai-empty">${t("Describe a part, for example: an L bracket 60 × 40 mm, 4 mm thick, with two 5.5 mm holes. Sizes become variables you can change below without asking again.")}</p>`}</div>
@@ -206,14 +398,26 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     else if (focused) (this.root.querySelector<HTMLElement>(`[data-ai="${focused}"]`) ?? this.root.querySelector<HTMLElement>(`#${focused}`))?.focus();
     else if (dfmFocus) this.root.querySelector<HTMLElement>(dfmFocus)?.focus();
     this.dfmSig = this.dfm.sig();
+    this.xpSig = this.xp.sig();
+    this.itSig = this.it.sig();
     this.drwSig = this.fromDrw.sig();
     this.encSig = this.enc.sig();
+    this.acSig = this.ac.sig();
+    this.stSig = this.st.sig();
+    this.costSig = this.cost.sig();
+    this.lightSig = this.light.sig();
   }
 
   /** Redraws the manufacturability section alone when what it says changed (a rebuild made it out of date). */
   syncDfm() {
     this.syncFromDrw();
     this.syncEnc();
+    this.syncAsmCheck();
+    this.syncExplain();
+    this.syncIntent();
+    this.syncStudy();
+    this.syncCost();
+    this.syncLight();
     const sig = this.dfm.sig();
     if (sig === this.dfmSig) return;
     this.dfmSig = sig;
@@ -222,7 +426,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.dfm.toggle(el.open);
     const act = document.activeElement as HTMLElement | null, had = el.contains(act);
     const sel = had ? (act!.dataset.dfm ? `[data-dfm="${act!.dataset.dfm}"]` : act!.dataset.dfmLim ? `[data-dfm-lim="${act!.dataset.dfmLim}"]` : "") : "";
-    el.outerHTML = this.dfm.html();
+    swapOut(el, this.dfm.html());
     if (sel) this.root.querySelector<HTMLElement>(sel)?.focus();
   }
 
@@ -233,6 +437,131 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (f) this.fromDrw.toggle(f.open);
     const e = this.root.querySelector<HTMLDetailsElement>(".ai-enc");
     if (e) this.enc.toggle(e.open);
+    const ac = this.root.querySelector<HTMLDetailsElement>(".ai-asmchk");
+    if (ac) this.ac.toggle(ac.open);
+    const x = this.root.querySelector<HTMLDetailsElement>(".ai-explain"), xo = this.root.querySelector<HTMLDetailsElement>(".ai-xoutline");
+    if (x) this.xp.toggle(x.open);
+    if (xo) this.xp.setOutline(xo.open);
+    const st = this.root.querySelector<HTMLDetailsElement>(".ai-study");
+    if (st) this.st.toggle(st.open);
+    const it = this.root.querySelector<HTMLDetailsElement>(".ai-intent");
+    if (it) this.it.toggle(it.open);
+    const co = this.root.querySelector<HTMLDetailsElement>(".ai-cost");
+    if (co) {
+      this.cost.toggle(co.open);
+      const r = co.querySelector<HTMLDetailsElement>(".ai-costrates"), q = co.querySelector<HTMLDetailsElement>(".ai-costqty");
+      if (r) this.cost.toggleRates(r.open);
+      if (q) this.cost.toggleQty(q.open);
+    }
+    const li = this.root.querySelector<HTMLDetailsElement>(".ai-light");
+    if (li) this.light.toggle(li.open);
+  }
+
+  /** Redraws the Lighten my part section alone (`force`), or when what it says changed. */
+  private syncLight(force = false) {
+    const sig = this.light.sig();
+    if (!force && sig === this.lightSig) return;
+    this.lightSig = sig;
+    if (!this.root.querySelector(".ai-light")) return;
+    this.keepFolds();
+    // looked up inside: a blur can redraw the panel while keepPlace notes the focus
+    keepPlace(this.root, () => { const el = this.root.querySelector(".ai-light"); if (el) swapOut(el, this.light.html()); });
+  }
+
+  /** The Lighten my part section's state, for tests. */
+  lightState() { return this.light.state(); }
+
+  /** Redraws the Estimate cost section alone (`force`), or when what it says changed. */
+  private syncCost(force = false) {
+    const sig = this.cost.sig();
+    if (!force && sig === this.costSig) return;
+    this.costSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-cost");
+    if (!el) return;
+    this.keepFolds();
+    keepPlace(this.root, () => { swapOut(el, this.cost.html()); });
+  }
+
+  /** The Estimate cost section's state, for tests. */
+  costState() { return this.cost.state(); }
+  costCsv() { return this.cost.csvText(); }
+
+  /** Redraws the Tidy up my model section alone (`force`), or when what it says changed. */
+  private syncIntent(force = false) {
+    const sig = this.it.sig();
+    if (!force && sig === this.itSig) return;
+    this.itSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-intent");
+    if (!el) return;
+    this.keepFolds();
+    if (force) swapOut(el, this.it.html());
+    else keepPlace(this.root, () => { swapOut(el, this.it.html()); });
+  }
+
+  /** Opens Tidy up my model and scrolls to it. */
+  showIntent() {
+    this.keepFolds();
+    this.it.show();
+    this.syncIntent(true);
+    const el = this.root.querySelector<HTMLElement>(".ai-intent");
+    el?.scrollIntoView({ block: "start" });
+    el?.querySelector<HTMLElement>("summary")?.focus();
+  }
+
+  /** The Tidy up my model section's state, for tests. */
+  intentState() { return this.it.state(); }
+
+  /** Redraws the Check my study section alone when what it says changed. */
+  private syncStudy() {
+    const sig = this.st.sig();
+    if (sig === this.stSig) return;
+    this.stSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-study");
+    if (!el) return;
+    this.keepFolds();
+    keepPlace(this.root, () => { swapOut(el, this.st.html()); });
+  }
+
+  /** The Check my study section's state, for tests. */
+  studyState() { return this.st.state(); }
+
+  /** Redraws the Explain my model section alone (`force`), or when what it says changed. */
+  private syncExplain(force = false, kept = false) {
+    const sig = this.xp.sig();
+    if (!force && sig === this.xpSig) return;
+    this.xpSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-explain");
+    if (!el) return;
+    if (!kept) this.keepFolds();
+    keepPlace(this.root, () => { swapOut(el, this.xp.html()); });
+  }
+
+  /** Opens Explain my model and scrolls to it (the What's wrong list's Explain button). */
+  showExplain() {
+    this.keepFolds();
+    this.xp.show();
+    this.syncExplain(true, true);
+    const el = this.root.querySelector<HTMLElement>(".ai-explain");
+    el?.scrollIntoView({ block: "start" });
+    el?.querySelector<HTMLElement>("summary")?.focus();
+  }
+
+  /** The Explain my model section's state, for tests. */
+  explainState() { return this.xp.state(); }
+
+  /** One model call with its own instruction, no script (Explain in words, FR-AI-053). */
+  private async ask(system: string, message: string, signal: AbortSignal): Promise<string> {
+    const c = loadConfig(), why = notReady(c);
+    if (why) throw new Error(t(why));
+    const id = c.provider as ProviderId, s = settingsOf(c, id), info = providerInfo(id);
+    const key = info.needsKey ? await getKey(id) : "";
+    this.host.busy(true);
+    try {
+      return await chat({ dialect: info.dialect, base: s.base, key }, { system, messages: [{ role: "user", content: message }], model: (s.fast || s.reasoning)! }, fetch.bind(window), signal);
+    } catch (e) {
+      if (e instanceof ProviderError) throw new Error(t(e.message, e.params));
+      throw e;
+    } finally { this.host.busy(false); }
   }
 
   /** Redraws the Board in enclosure section alone (`force`), or when what it depends on changed. */
@@ -243,8 +572,22 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = this.root.querySelector<HTMLDetailsElement>(".ai-enc");
     if (!el) return;
     this.enc.toggle(el.open);
-    keepPlace(this.root, () => { el.outerHTML = this.enc.html(); });
+    keepPlace(this.root, () => { swapOut(el, this.enc.html()); });
   }
+
+  /** Redraws the Check my assembly section alone (`force`), or when what it depends on changed. */
+  private syncAsmCheck(force = false) {
+    const sig = this.ac.sig();
+    if (!force && sig === this.acSig) return;
+    this.acSig = sig;
+    const el = this.root.querySelector<HTMLDetailsElement>(".ai-asmchk");
+    if (!el) return;
+    this.ac.toggle(el.open);
+    keepPlace(this.root, () => { swapOut(el, this.ac.html()); });
+  }
+
+  /** The Check my assembly section's state, for tests. */
+  asmCheckState() { return this.ac.state(); }
 
   /** The Board in enclosure section's state, for tests. */
   enclosureState() { return this.enc.state(); }
@@ -257,7 +600,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = this.root.querySelector<HTMLDetailsElement>(".ai-fromdrw");
     if (!el) return;
     this.fromDrw.toggle(el.open);
-    keepPlace(this.root, () => { el.outerHTML = this.fromDrw.html(); });
+    keepPlace(this.root, () => { swapOut(el, this.fromDrw.html()); });
   }
 
   /** The Part from a drawing section's state, for tests. */
@@ -289,24 +632,84 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     return this.pending ? facts : null;
   }
 
+  /** What goes with a request now: the picks (unless × left them out) and the marks drawn on the model. */
+  private pickNow(): Pick {
+    const base = this.noPick ? NO_PICK : this.host.pick(), marks = this.pen?.marks() ?? [];
+    return marks.length ? { ...base, marks } : base;
+  }
+
+  /** Drawing on the model is on. */
+  get drawing() { return !!this.pen?.on; }
+  /** The pen's state, for tests (null before it was first used). */
+  drawState() { return this.pen?.state() ?? null; }
+
+  /** Why the pen cannot be used now; "" = it can. */
+  private penWhy() {
+    if (this.pen?.on) return "";
+    return this.host.handleView() ? "" : this.host.blocked() || "Open a part to draw on it";
+  }
+
+  /** Turns the pen on or off (FR-AIV-010). */
+  togglePen() {
+    if (this.pen?.on) { this.pen.done(); return; }
+    const why = this.penWhy();
+    if (why) { toast(t(why), "warn"); return; }
+    const view = this.host.handleView()!;
+    this.pen ??= new AiDraw({
+      viewer: view.viewer,
+      shown: () => this.host.handleView()?.shown() ?? null,
+      owner: face => this.host.owner(face),
+      changed: () => this.syncContext(),
+      ended: () => { this.syncContext(); this.root.querySelector<HTMLElement>("[data-ai=draw]")?.focus(); },
+    });
+    this.pen.start();
+    this.syncContext();
+  }
+
+  /** Removes every mark (the × on the marks chip, Keep, a new conversation, another document). */
+  private dropMarks() { if (this.pen?.marks().length) this.pen.clear(true); }
+
+  /** The handles on the model, for tests (null when none are shown). */
+  handleState() { return this.handles?.state() ?? null; }
   /** The manufacturability section's state, for tests. */
   dfmState() { return this.dfm.state(); }
 
   private card(k: Card) {
     const head = { you: t("You"), ai: t("Assistant"), fail: t("Not applied"), info: "" }[k.who];
+    const marks = k.pick?.marks ?? [];
     const with_ = (k.pick && pickCount(k.pick) ? `<span class="ai-with">${esc(t("With {what} picked", { what: pickLabel(k.pick) }))}</span>` : "")
+      + (marks.length ? `<span class="ai-with">${esc(t("With {what}", { what: marksLabel(marks) }))}</span>` : "")
       + (k.pic ? `<span class="ai-with">${esc(t("With a picture of the view"))}</span>` : "");
-    return `<div class="ai-card ai-${k.who}">${head ? `<span class="ai-by">${head}</span>` : ""}<p${k.tx ? "" : ' translate="no"'}>${esc(k.tx ? k.tx() : k.text ?? "")}</p>${with_}</div>`;
+    const body = k.rem ? this.remarksHtml(k) : esc(k.tx ? k.tx() : k.text ?? "");
+    const live = k.rem && k === this.pinCard && this.pins;
+    const tog = live ? `<button type="button" class="btn small ai-pinstog" data-ai="pins" aria-pressed="${!this.pinsHidden}">${this.pinsHidden ? t("Show pins") : t("Hide pins")}</button>` : "";
+    return `<div class="ai-card ai-${k.who}">${head ? `<span class="ai-by">${head}</span>` : ""}<p${k.tx ? "" : ' translate="no"'}>${body}</p>${with_}${tog}</div>`;
+  }
+
+  /** An answer with its places as chips: numbered like the pins on the model (AIV5). Older answers keep plain labels. */
+  private remarksHtml(k: Card) {
+    const live = k === this.pinCard && this.pins;
+    return k.rem!.parts.map(p => {
+      if (!("pin" in p)) return esc(p.text);
+      const n = `<span class="ai-pinn" aria-hidden="true">${p.pin}</span>`;
+      if (!live) return `<span class="ai-pinref old">${n}${esc(p.text)}</span>`;
+      const on = this.pins!.placed(p.pin);
+      const pin = k.rem!.pins.find(x => x.n === p.pin);
+      return `<button type="button" class="ai-pinref" data-ai-pin="${p.pin}"${on ? "" : ` aria-disabled="true" aria-description="${esc(t("Not on the model now"))}"`} title="${esc(on ? pin?.remark ?? "" : t("Not on the model now"))}">${n}${esc(p.text)}</button>`;
+    }).join("");
   }
 
   /** What goes with the next request: the part, the picks (× leaves them out), its size (FR-AI-005, FR-AI-011). */
   private chipsHtml() {
-    const doc = this.host.doc(), pick = this.noPick ? NO_PICK : this.host.pick(), n = pickCount(pick);
+    const doc = this.host.doc(), pick = this.pickNow(), n = pickCount(pick), nm = pick.marks?.length ?? 0;
     const part = doc ? `<span class="ai-chip" translate="no" title="${esc(t("The open part goes with the request"))}">${esc(this.host.partName())}</span>` : `<span class="ai-chip muted">${t("No part open: a new one will be made")}</span>`;
     const picks = n ? `<span class="ai-chip ai-pickchip"><span>${esc(pickLabel(pick))}</span><button type="button" class="ai-chipx" data-ai="unpick" aria-label="${esc(t("Leave out the picks"))}" title="${esc(t("Leave out the picks"))}">×</button></span>` : "";
+    const marks = nm ? `<span class="ai-chip ai-markchip"><span>${esc(marksLabel(pick.marks!))}</span><button type="button" class="ai-chipx" data-ai="unmark" aria-label="${esc(t("Remove the marks"))}" title="${esc(t("Remove the marks"))}">×</button></span>` : "";
+    const penOn = !!this.pen?.on, penWhy = this.penWhy();
+    const pen = `<button type="button" class="ai-chip ai-penchip" data-ai="draw" aria-pressed="${penOn}"${penWhy ? ` aria-disabled="true" aria-description="${esc(t(penWhy))}"` : ""} title="${esc(penWhy ? t(penWhy) : penOn ? t("Stop drawing on the model") : t("Draw on the model to show where: points, circle, line, rectangle, free line or a lasso round an area"))}">${penOn ? t("Drawing…") : t("Draw")}</button>`;
     const on = !!loadConfig().picture;
     const pic = `<button type="button" class="ai-chip ai-picchip" data-ai="pic" aria-pressed="${on}" title="${esc(on ? t("A picture of the view goes with the request. Click to send only names, sizes and picks") : t("Only names, sizes, variables and picks go to the provider. Click to send a picture of the view too"))}">${on ? t("Picture: on") : t("Picture: off")}</button>`;
-    return `<div class="ai-chips" role="group" aria-label="${esc(t("Sent with your request"))}">${part}${picks}${pic}<span class="ai-tokens muted" data-v="aitokens">${esc(this.tokensText(pick))}</span></div>`;
+    return `<div class="ai-chips" role="group" aria-label="${esc(t("Sent with your request"))}">${part}${picks}${marks}${pen}${pic}<span class="ai-tokens muted" data-v="aitokens">${esc(this.tokensText(pick))}</span></div>`;
   }
 
   private tokensText(pick: Pick) {
@@ -322,36 +725,65 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const el = this.root.querySelector(".ai-chips");
     if (!el) return;
     const had = el.contains(document.activeElement);
-    el.outerHTML = this.chipsHtml();
+    swapOut(el, this.chipsHtml());
     if (had) this.focus();
   }
 
   private reviewHtml(p: Pending) {
     const vars = p.vars.length ? `<fieldset class="ai-params"><legend>${t("Parameters")}</legend>
-  ${p.vars.map(v => `<label class="ai-param"><span translate="no">${esc(v.name)}</span><input data-ai-var="${esc(v.name)}" value="${esc(v.expr)}" aria-describedby="ai-pbad-${esc(v.name)}" spellcheck="false" translate="no" /><span class="ai-pbad" id="ai-pbad-${esc(v.name)}" role="alert"></span></label>`).join("")}
+  ${p.vars.map(v => `<label class="ai-param${this.hotVar === v.name ? " hot" : ""}"${this.handles?.has(v.name) ? ` data-hdlrow="${esc(v.name)}"` : ""}><span translate="no">${esc(v.name)}</span><input data-ai-var="${esc(v.name)}" value="${esc(v.expr)}" aria-describedby="ai-pbad-${esc(v.name)}" spellcheck="false" translate="no" /><span class="ai-pbad" id="ai-pbad-${esc(v.name)}" role="alert"></span></label>`).join("")}
   <button class="btn small" data-ai="reset">${t("Reset values")}</button></fieldset>` : "";
     return `<section class="ai-review" aria-label="${esc(t("Review the result"))}">
   <p><strong>${t("Review")}:</strong> <span translate="no">${esc(p.label)}</span></p>
+  ${p.variants && p.variants.list.length > 1 ? this.optionsHtml(p.variants) : ""}
   ${p.isNew ? "" : `<label class="ai-ghost">${t("Shape before")} <input type="range" min="0" max="80" step="5" value="${this.ghostOn}" data-ai="ghost" aria-valuetext="${this.ghostOn} %" /></label>`}
   ${vars}
+  ${this.handles ? `<p class="ai-hdlstatus" role="status" data-v="aihdl">${esc(this.hdlStatus())}</p>` : ""}
   <div class="row"><button class="btn small primary" data-ai="keep">${t("Keep")} <kbd>Enter</kbd></button><button class="btn small" data-ai="discard">${t("Discard")} <kbd>Esc</kbd></button></div>
 </section>`;
   }
 
+  /** The options side by side: pictures in a radio group, the one on the model checked (FR-AIV-031/032). */
+  private optionsHtml(set: VariantSet) {
+    const first = set.list.findIndex(v => v.ok);
+    const tab = set.sel >= 0 ? set.sel : first;
+    const cards = set.list.map((v, k) => {
+      const on = k === set.sel;
+      const pic = v.ok && v.picture ? `<img src="${v.picture}" alt="" width="96" height="72" />` : `<span class="ai-optnopic" aria-hidden="true">${v.ok ? "" : "×"}</span>`;
+      const sub = v.ok ? `${t("Volume")} ${fmtVol(v.volume ?? 0)}` : t("Did not build: {error}", { error: t(v.error ?? "") });
+      return `<button type="button" class="ai-variant${on ? " on" : ""}${v.ok ? "" : " bad"}" role="radio" aria-checked="${on}" ${v.ok ? "" : 'aria-disabled="true" '}tabindex="${k === tab ? 0 : -1}" data-ai-opt="${k}">${pic}<span class="ai-optt"><b>${k + 1}</b> ${/^Option \d+$/.test(v.title) ? esc(t("Option {k}", { k: k + 1 })) : `<span translate="no">${esc(v.title)}</span>`}</span><span class="ai-opts">${esc(sub)}</span></button>`;
+    }).join("");
+    return `<div class="ai-variants" role="radiogroup" aria-label="${esc(t("Options"))}">${cards}</div>
+  <p class="ai-opthint">${t("Click an option, or press its number, to see it on the model")}</p>`;
+  }
+
   private click(e: Event) {
+    const opt = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-opt]");
+    if (opt) { void this.choose(+opt.dataset.aiOpt!); return; }
+    if (this.xp.click(e)) return;
+    if (this.it.click(e)) return;
+    if (this.st.click(e)) return;
     if (this.dfm.click(e)) return;
+    if (this.cost.click(e)) return;
+    if (this.light.click(e)) return;
+    if (this.ac.click(e)) return;
     if (this.enc.click(e)) return;
     if (this.fromDrw.click(e)) return;
     const sl = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-slash]");
     if (sl) { this.takeSlash(sl.dataset.aiSlash!); return; }
+    const pc = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-pin]");
+    if (pc) { this.flashPin(+pc.dataset.aiPin!); return; }
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-ai]");
     if (!b || (b as HTMLButtonElement).disabled) return;
     const a = b.dataset.ai;
     if (a === "send") void this.send();
     else if (a === "unpick") { this.noPick = true; this.syncContext(); this.focus(); }
+    else if (a === "unmark") { this.dropMarks(); this.syncContext(); this.focus(); }
+    else if (a === "draw") this.togglePen();
     else if (a === "stop") this.stop();
     else if (a === "settings") this.host.settings();
     else if (a === "new") this.clear();
+    else if (a === "pins") this.togglePins();
     else if (a === "pic") this.togglePicture();
     else if (a === "keep") this.keep();
     else if (a === "discard") void this.discard();
@@ -361,6 +793,10 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   private key(e: KeyboardEvent) {
+    if (this.st.key(e)) return;
+    if (this.it.key(e)) return;
+    if (this.cost.key(e)) return;
+    if (this.light.key(e)) return;
     const el = e.target as HTMLElement;
     const sug = el.id === "ai-q" ? slashMatches(this.draft) : [];
     if (sug.length && !e.isComposing) {
@@ -372,7 +808,37 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (e.key === "Escape" && this.running) { e.preventDefault(); e.stopPropagation(); this.stop(); return; }
     if (this.pending && e.key === "Escape" && el.tagName !== "TEXTAREA") { e.preventDefault(); e.stopPropagation(); void this.discard(); return; }
     if (this.pending && e.key === "Enter" && el.closest(".ai-review") && el.tagName === "BUTTON") return; // the button itself
-    if (el.dataset.aiVar && e.key === "Enter") { e.preventDefault(); this.takeVar(el as HTMLInputElement); }
+    if (el.dataset.aiVar && e.key === "Enter") { e.preventDefault(); this.takeVar(el as HTMLInputElement); return; }
+    if (el.dataset.aiOpt != null && this.optionKey(e, +el.dataset.aiOpt)) return;
+    if (el.tagName !== "TEXTAREA" && el.tagName !== "INPUT" && this.digitKey(e)) return;
+  }
+
+  /** Arrows move between the options that built and show the one reached (radio group). */
+  private optionKey(e: KeyboardEvent, k: number): boolean {
+    const set = this.pending?.variants;
+    if (!set) return false;
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!step && e.key !== "Home" && e.key !== "End") return false;
+    e.preventDefault();
+    const ok = set.list.map((v, i) => v.ok ? i : -1).filter(i => i >= 0);
+    let to: number;
+    if (e.key === "Home") to = ok[0];
+    else if (e.key === "End") to = ok[ok.length - 1];
+    else { const at = Math.max(0, ok.indexOf(k)); to = ok[(at + step + ok.length) % ok.length]; }
+    void this.choose(to);
+    return true;
+  }
+
+  /** 1 to 4 picks that option while options are under review. */
+  private digitKey(e: KeyboardEvent): boolean {
+    const set = this.pending?.variants;
+    if (!set || set.list.length < 2 || e.ctrlKey || e.metaKey || e.altKey || !/^[1-4]$/.test(e.key)) return false;
+    const k = +e.key - 1;
+    if (k >= set.list.length) return false;
+    e.preventDefault();
+    if (!set.list[k].ok) { toast(t("Option {k} did not build", { k: k + 1 }), "warn"); return true; }
+    void this.choose(k);
+    return true;
   }
 
   /** Keys while the review is up and focus is outside the panel (the view): Enter keeps, Esc discards. */
@@ -380,23 +846,27 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (!this.pending || this.running) return false;
     if (e.key === "Enter") { this.keep(); return true; }
     if (e.key === "Escape") { void this.discard(); return true; }
-    return false;
+    return this.digitKey(e);
   }
 
   private input(e: Event) {
+    if (this.st.input(e)) return;
+    if (this.it.input(e)) return;
     const el = e.target as HTMLInputElement;
     if (el.id === "ai-q") {
       this.draft = el.value;
       this.slashAt = 0;
       this.syncSlash();
       const tk = this.root.querySelector("[data-v=aitokens]");
-      if (tk) tk.textContent = this.tokensText(this.noPick ? NO_PICK : this.host.pick());
+      if (tk) tk.textContent = this.tokensText(this.pickNow());
     }
     else if (el.dataset.ai === "ghost") { this.ghostOn = +el.value; el.setAttribute("aria-valuetext", `${el.value} %`); this.host.ghostOpacity(this.ghostOn / 100); }
   }
 
   private change(e: Event) {
     if (this.dfm.change(e)) return;
+    if (this.cost.change(e)) return;
+    if (this.light.change(e)) return;
     if (this.enc.change(e)) return;
     if (this.fromDrw.change(e)) return;
     const el = e.target as HTMLInputElement;
@@ -408,6 +878,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (!p) return;
     const v = p.vars.find(x => x.name === name);
     if (!v || v.expr === el.value.trim()) return;
+    this.handles?.noteSet(name);
     const err = this.host.setVar(name, el.value.trim());
     el.setAttribute("aria-invalid", err ? "true" : "false");
     if (bad) bad.textContent = err;
@@ -428,15 +899,16 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   }
 
   private setStage(s: Stage, n: number) {
-    this.stage = t(STAGE[s], { n, max: MAX_REPAIRS });
+    const v = this.varAt;
+    this.stage = v ? t(VSTAGE[s], { k: v[0], n: v[1] }) : t(STAGE[s], { n, max: MAX_REPAIRS });
     const el = this.root.querySelector("[data-v=aistage]");
     if (el) el.textContent = this.stage;
   }
 
   /** Sends the composer's text (FR-AI-010); `given` = the picks a right-click or the quick prompt names. */
-  async send(text = this.draft.trim(), given?: Pick) {
+  async send(text = this.draft.trim(), given?: Pick, more: Ask = {}) {
     if (!text || this.running) return;
-    const sl = parseSlash(text), ask: Ask = {};
+    const sl = more.extra ? null : parseSlash(text), ask: Ask = { ...more };
     if (sl && !("cmd" in sl)) {
       // A command that cannot run stays in the box to be put right.
       const tx = "unknown" in sl ? () => t("There is no command /{name}. Type / to see the commands", { name: sl.unknown }) : () => t("Type the request after /{name}", { name: sl.missing.name });
@@ -456,13 +928,13 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       if (n === "new") ask.fresh = true;
       else ask.force = n === "fast" ? "fast" : "reasoning";
     }
-    const pick = ask.fresh ? NO_PICK : given ?? (this.noPick ? NO_PICK : this.host.pick());
+    const pick = ask.fresh ? NO_PICK : given ?? this.pickNow();
     const why = notReady();
     if (why) { toast(t(why), "warn"); return; }
     if (this.pending) this.keep();
     const blocked = ask.fresh ? "" : this.host.blocked();
     if (blocked) { this.cards.push({ who: "info", tx: () => t(blocked) }); this.render(); return; }
-    if (!given) this.draft = "";
+    if (!given && !more.extra) this.draft = "";
     this.noPick = false;
     const image = loadConfig().picture && !ask.fresh ? await this.host.picture().catch(() => null) : null;
     // /new starts the new part's own conversation: the open part's is left as it is.
@@ -481,7 +953,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   private syncSlash() {
     const el = this.root.querySelector("#ai-slash");
-    if (el) el.outerHTML = this.slashHtml();
+    if (el) swapOut(el, this.slashHtml());
     const q = this.root.querySelector("#ai-q");
     if (slashMatches(this.draft).length) q?.setAttribute("aria-controls", "ai-slash"); else q?.removeAttribute("aria-controls");
   }
@@ -510,6 +982,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   private clear() {
     if (this.running) return;
     this.cards = []; this.history = []; this.script = ""; this.stage = "";
+    this.stopPins();
+    this.dropMarks();
     dropChat(localStorage, this.chatKey);
     this.render(); this.focus();
   }
@@ -529,12 +1003,85 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.stage = "";
   }
 
+  /** An answer card; places it names in square brackets become pins on the model (`show` = at once). */
+  private answerCard(text: string, doc: PartDoc | null, pick: Pick, show = true) {
+    const shown = this.host.handleView()?.shown();
+    const known: Known = {
+      features: [...(doc?.features ?? []), ...(this.host.doc()?.features ?? []).filter(f => !doc?.features.some(g => g.id === f.id))]
+        .map(f => ({ id: f.id, name: f.name })),
+      marks: (pick.marks ?? []).map(m => m.n),
+      ...(shown ? { faces: new Set(shown.names) } : {}),
+    };
+    const rem = parseRemarks(text, known, r => this.pinLabel(r, doc));
+    const card: Card = { who: "ai", text, ...(rem.pins.length ? { rem } : {}) };
+    this.cards.push(card);
+    if (show && card.rem) this.showPins(card, pick);
+    return card.rem ? card : null;
+  }
+
+  /** Words for a pin's place: the feature's name, "Mark 2", or a face as its feature's name. */
+  private pinLabel(r: PinRef, doc: PartDoc | null = this.host.doc()) {
+    if (r.kind === "feature") return r.name;
+    if (r.kind === "mark") return t("Mark {n}", { n: r.n });
+    const id = this.host.owner(r.face) ?? r.face.split(":")[0];
+    const f = doc?.features.find(x => x.id === id);
+    return f ? t("{name} face", { name: f.name }) : t("A face");
+  }
+
+  private showPins(card: Card, pick: Pick) {
+    this.stopPins();
+    const view = this.host.handleView();
+    if (!view || !card.rem?.pins.length) return;
+    this.pinCard = card;
+    this.pins = new AiPins({
+      viewer: view.viewer,
+      doc: () => this.host.doc(),
+      shown: () => this.host.handleView()?.shown() ?? null,
+      chip: n => { const c = this.root.querySelector<HTMLElement>(`[data-ai-pin="${n}"]`); c?.scrollIntoView({ block: "nearest" }); c?.classList.remove("lit"); void c?.offsetWidth; c?.classList.add("lit"); },
+      label: p => this.pinLabel(p.ref),
+    }, card.rem.pins, pick.marks ?? []);
+    this.pins.setHidden(this.pinsHidden);
+  }
+
+  private stopPins() { this.pins?.stop(); this.pins = null; this.pinCard = null; }
+
+  /** Chips follow the pins: one whose place left the model says so. */
+  private syncPinChips() {
+    if (!this.pins) return;
+    for (const c of this.root.querySelectorAll<HTMLElement>("[data-ai-pin]")) {
+      const on = this.pins.placed(+c.dataset.aiPin!);
+      if (on) { c.removeAttribute("aria-disabled"); c.removeAttribute("aria-description"); }
+      else { c.setAttribute("aria-disabled", "true"); c.setAttribute("aria-description", t("Not on the model now")); c.title = t("Not on the model now"); }
+    }
+  }
+
+  private flashPin(n: number) {
+    if (!this.pins) return;
+    if (this.pinsHidden) { this.pinsHidden = false; this.pins.setHidden(false); this.render(); }
+    if (!this.pins.flash(n)) toast(t("Pin {n} is not on the model now", { n }), "warn");
+  }
+
+  private togglePins() {
+    this.pinsHidden = !this.pinsHidden;
+    this.pins?.setHidden(this.pinsHidden);
+    this.render();
+    this.root.querySelector<HTMLElement>("[data-ai=pins]")?.focus();
+  }
+
+  /** The pins on the model, for tests (null when none). */
+  pinState() { return this.pins?.state() ?? null; }
+
   /** The open document changed: its own conversation comes back (not while a request runs or waits for review). */
   syncDoc() {
+    this.handles?.rebuilt();
+    if (this.pins) { this.pins.rebuilt(); this.syncPinChips(); }
     this.syncDfm();
     if (this.running || this.pending) return;
     const key = this.host.doc()?.id ?? "";
     if (key === this.chatKey) return;
+    this.pen?.done();
+    this.stopPins();
+    this.dropMarks();
     this.save();
     this.chatKey = key;
     this.restore(key);
@@ -550,6 +1097,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const model = s ? (which === "fast" ? s.fast || s.reasoning : s.reasoning || s.fast)! : "";
     const ac = new AbortController();
     this.running = ac;
+    this.stopPins();
     this.host.busy(true);
     this.render();
     this.root.querySelector<HTMLElement>("[data-ai=stop]")?.focus();
@@ -557,7 +1105,9 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const k = async () => (kept.k ??= await this.host.kernel());
     try {
       const key = !script && id && info?.needsKey ? await getKey(id) : "";
-      const system = systemPrompt(decls(), doc ? partFacts(doc) : null) + pickText(pick);
+      const many = script || ask.once ? 0 : variantCount(text);
+      const system = systemPrompt(decls(), doc ? partFacts(doc) : null) + pickText(pick) + (ask.extra ?? "") + (many ? variantPrompt(many) : "");
+      let shown: PartData | null = null;
       const target = info && s ? { dialect: info.dialect, base: s.base, key } : null;
       const deps = {
         chat: script ? async () => "```js\n" + script + "\n```" : (msgs: ChatMessage[], signal?: AbortSignal) => chat(target!, { system, messages: msgs, model }, fetch.bind(window), signal),
@@ -571,6 +1121,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
           const r = await (await k()).rebuild(d, d.color ?? [0.62, 0.66, 0.72]);
           if (!r) return { ok: false, errors: [{ feature: "", message: "The build was replaced by a newer one" }], volume: 0 };
           const b = buildInfo(d, r);
+          shown = r.data ?? null;
           ask.built?.({ box: b.box ? [0, 1, 2].map(i => b.box!.max[i] - b.box!.min[i]) : null, volume: b.volume, failed: b.errors.map(x => x.feature), features: d.features.map(f => f.name) });
           return { ok: b.ok, errors: b.errors, volume: b.volume };
         },
@@ -578,34 +1129,39 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
         signal: ac.signal,
         repairs: ask.once ? 0 : undefined,
       };
+      if (many) {
+        this.varAt = [1, many];
+        const vr = await assistVariants(messages, many, { ...deps, repairs: 1, picture: () => (shown ? partThumb(shown) : null), onVariant: (k, n) => { if (k < n) this.varAt = [k + 1, n]; } });
+        this.varAt = null;
+        this.history = vr.history.map(({ role, content }) => ({ role, content }));
+        if (vr.stopped) { this.cards.push({ who: "info", tx: () => t("Stopped: nothing was changed") }); return; }
+        const good = vr.variants.filter(v => v.ok);
+        if (!good.length) {
+          this.cards.push({ who: "fail", tx: () => t("None of the options built: {error}. Nothing was changed.", { error: t(vr.error ?? "") }) });
+          return;
+        }
+        if (vr.note) this.cards.push({ who: "ai", text: vr.note });
+        const sel = vr.variants.indexOf(good[0]), label = stepLabel(text);
+        const set: VariantSet = { list: vr.variants, sel, ask, label };
+        this.script = good[0].script;
+        if (!this.place(good[0].doc!, good[0].isNew, this.variantLabel(set), ask, good[0].script, good[0].volume ?? 0, set)) return;
+        const all = vr.variants.length;
+        this.cards.push({ who: "info", tx: () => good.length < all ? t("Built {ok} of {n} options. Pick one to see it on the model, then keep it.", { ok: good.length, n: all }) : t("Built {n} options. Pick one to see it on the model, then keep it.", { n: all }) });
+        return;
+      }
       const res = await assist(messages, deps);
       this.history = res.history.map(({ role, content }) => ({ role, content }));
       this.script = res.script || this.script;
       if (res.stopped) { this.cards.push({ who: "info", tx: () => t("Stopped: nothing was changed") }); return; }
+      // Words only (a question): nothing is built, places it names get pins (AIV5).
+      if (res.talk) { this.answerCard(res.note ?? "", this.host.doc(), pick); return; }
       if (!res.ok || !res.doc) {
         this.cards.push({ who: "fail", tx: () => t("No working result after {n} tries: {error}. Nothing was changed. The last script is below.", { n: res.tries.length, error: t(res.error ?? "") }) });
         return;
       }
-      if (res.note) this.cards.push({ who: "ai", text: res.note });
-      const label = stepLabel(text);
-      const before = ask.fresh ? null : this.host.doc();
-      const isNew = !!res.isNew || !before;
-      if (!isNew) this.host.ghost(true);
-      const prevKey = ask.fresh ? ask.from ?? "" : this.chatKey;
-      if (isNew && !ask.fresh) this.save();
-      const mark = isNew ? null : this.host.mark();
-      if (!this.host.apply(res.doc, isNew, label)) {
-        this.host.ghost(false);
-        this.cards.push({ who: "fail", tx: () => t(this.host.blocked() || "Close the open command or sketch first") });
-        return;
-      }
-      if (!isNew) this.host.ghostOpacity(this.ghostOn / 100);
-      // A new part has no step before it: parameter edits made during the review join one step after it.
-      const after = isNew ? this.host.mark() : null;
-      const vars = varChanges(isNew ? [] : before?.vars, res.doc.vars).map(v => ({ ...v }));
-      // The conversation goes on with the new part; Discard gives it back to the one before.
-      if (isNew) this.chatKey = this.host.doc()?.id ?? "";
-      this.pending = { prevKey, fresh: ask.fresh, label, mark, after, isNew, vars, start: Object.fromEntries(vars.map(v => [v.name, v.expr])), script: res.script, volume: res.volume ?? 0 };
+      const said = res.note ? this.answerCard(res.note, res.doc, pick, false) : null;
+      if (!this.place(res.doc, res.isNew, stepLabel(text), ask, res.script, res.volume ?? 0)) return;
+      if (said) this.showPins(said, pick);
       this.cards.push({ who: "info", tx: () => res.tries.length > 1 ? t("Built after {n} tries. Keep it or discard it.", { n: res.tries.length }) : t("Built. Keep it or discard it.") });
     } catch (e) {
       const m = () => e instanceof ProviderError ? t(e.message, e.params) : (e as Error).message;
@@ -613,6 +1169,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     } finally {
       kept.k?.stop(false);
       this.running = null;
+      this.varAt = null;
       if (ask.fresh && !this.pending) {
         // /new made nothing: the open part's conversation comes back with what was said.
         const said = this.cards.filter(k => k.who === "info" || k.who === "fail");
@@ -628,6 +1185,59 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     }
   }
 
+  /** "AI: …" with the option's title, for the undo step. */
+  private variantLabel(v: VariantSet) {
+    const x = v.list[v.sel];
+    return `${v.label} · ${x.title}`.slice(0, 80);
+  }
+
+  /** Puts a result on the part for review: one undo step, ghost of the shape before, handles (FR-AI-012). */
+  private place(doc: PartDoc, made: boolean | undefined, label: string, ask: Ask, script: string, volume: number, variants?: VariantSet, prevKey0?: string): boolean {
+    const before = ask.fresh ? null : this.host.doc();
+    const isNew = !!made || !before;
+    if (!isNew && !this.swapping) this.host.ghost(true);
+    const prevKey = prevKey0 ?? (ask.fresh ? ask.from ?? "" : this.chatKey);
+    if (isNew && !ask.fresh) this.save();
+    const mark = isNew ? null : this.host.mark();
+    if (!this.host.apply(doc, isNew, label)) {
+      this.host.ghost(false);
+      this.cards.push({ who: "fail", tx: () => t(this.host.blocked() || "Close the open command or sketch first") });
+      return false;
+    }
+    if (!isNew) this.host.ghostOpacity(this.ghostOn / 100);
+    // A new part has no step before it: parameter edits made during the review join one step after it.
+    const after = isNew ? this.host.mark() : null;
+    const vars = varChanges(isNew ? [] : before?.vars, doc.vars).map(v => ({ ...v }));
+    // The conversation goes on with the new part; Discard gives it back to the one before.
+    if (isNew) this.chatKey = this.host.doc()?.id ?? "";
+    this.pending = { prevKey, fresh: ask.fresh, label, mark, after, isNew, vars, start: Object.fromEntries(vars.map(v => [v.name, v.expr])), script, volume, variants };
+    this.startHandles();
+    return true;
+  }
+
+  /** Shows another option on the model in place of the one under review (FR-AIV-032). */
+  async choose(k: number) {
+    const p = this.pending, set = p?.variants, v = set?.list[k];
+    if (!p || !set || !v?.ok || !v.doc || k === set.sel || this.running || this.swapping) return;
+    this.swapping = true;
+    try {
+      this.stopHandles();
+      if (p.isNew) {
+        dropChat(localStorage, this.chatKey);
+        await this.host.closeNew();
+        this.chatKey = p.prevKey ?? this.host.doc()?.id ?? "";
+      } else if (p.mark != null) this.host.discardSince(p.mark);
+      this.pending = null;
+      set.sel = k;
+      this.script = v.script;
+      if (!this.place(v.doc, v.isNew, this.variantLabel(set), set.ask, v.script, v.volume ?? 0, set, p.prevKey)) { this.host.ghost(false); set.sel = -1; }
+    } finally {
+      this.swapping = false;
+      this.render();
+      this.root.querySelector<HTMLElement>(`[data-ai-opt="${k}"]`)?.focus();
+    }
+  }
+
   private async runEdit() {
     const code = this.codeNow().trim();
     if (!code || this.running) return;
@@ -635,7 +1245,66 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const blocked = this.host.blocked();
     if (blocked) { this.cards.push({ who: "info", tx: () => t(blocked) }); this.render(); return; }
     this.cards.push({ who: "you", tx: () => t("Run my edit of the script") });
-    await this.request(this.history, "edit", code, this.noPick ? NO_PICK : this.host.pick());
+    await this.request(this.history, "edit", code, this.pickNow());
+  }
+
+  /** Handles on the model for the length variables the result added (docs/FRS-ai.md 7, AIV1). */
+  private startHandles() {
+    const p = this.pending, view = this.host.handleView();
+    const names = p ? handleVars(p.vars).map(v => v.name) : [];
+    if (!p || !view || !names.length) return;
+    this.hdlStatus = () => "";
+    const gen = ++this.hdlGen;
+    this.handles = new AiHandles({
+      ...view,
+      doc: () => this.host.doc(),
+      measure: (d, n) => this.measure(d, n, () => gen !== this.hdlGen),
+      set: (name, expr) => this.setFromHandle(name, expr),
+      mark: () => this.host.mark(),
+      collapse: (m, label) => this.host.collapse(m, label),
+      hot: name => this.lightRow(name),
+      status: text => { this.hdlStatus = text; const el = this.root.querySelector("[data-v=aihdl]"); if (el) el.textContent = text(); },
+      focusKeep: () => this.root.querySelector<HTMLElement>("[data-ai=keep]")?.focus(),
+    }, names);
+  }
+  private hdlGen = 0;
+
+  private stopHandles() {
+    this.hdlGen++;
+    this.handles?.stop();
+    this.handles = null;
+    this.hdlStatus = () => "";
+    this.hotVar = null;
+  }
+
+  /** Builds the result off screen to find which face each variable moves. */
+  private async measure(doc: PartDoc, names: string[], stopped: () => boolean): Promise<Measured[]> {
+    const k = await this.host.kernel();
+    try {
+      return await measureHandles(doc, names, async d => {
+        const r = await k.rebuild(d, d.color ?? [0.62, 0.66, 0.72]);
+        if (!r?.data) return null;
+        return { set: { data: r.data, names: r.faceNames }, problems: buildInfo(d, r).errors.map(e => `${e.feature}: ${e.message}`) };
+      }, stopped);
+    } finally { k.stop(false); }
+  }
+
+  /** A handle changed a variable: the Parameters card follows. */
+  private setFromHandle(name: string, expr: string) {
+    const err = this.host.setVar(name, expr);
+    if (err) return err;
+    const v = this.pending?.vars.find(x => x.name === name);
+    if (v) v.expr = expr;
+    const el = this.root.querySelector<HTMLInputElement>(`[data-ai-var="${CSS.escape(name)}"]`);
+    if (el && document.activeElement !== el) { el.value = expr; el.setAttribute("aria-invalid", "false"); }
+    const bad = this.root.querySelector(`#ai-pbad-${CSS.escape(name)}`);
+    if (bad) bad.textContent = "";
+    return "";
+  }
+
+  private lightRow(name: string | null) {
+    this.hotVar = name;
+    for (const row of this.root.querySelectorAll<HTMLElement>(".ai-param[data-hdlrow]")) row.classList.toggle("hot", row.dataset.hdlrow === name);
   }
 
   /** Keeps the result: one undo step "AI: …" with the parameter changes in it (FR-AI-012). */
@@ -643,6 +1312,9 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const p = this.pending;
     if (!p) return;
     this.pending = null;
+    this.stopHandles();
+    this.pen?.done();
+    this.dropMarks();
     if (p.mark != null) this.host.collapse(p.mark, p.label);
     else if (p.after != null) this.host.collapse(p.after, p.label);
     this.host.ghost(false);
@@ -657,8 +1329,11 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const p = this.pending;
     if (!p) return;
     this.pending = null;
+    this.stopHandles();
+    this.stopPins();
     this.host.ghost(false);
     this.fromDrw.resultGone();
+    this.light.resultGone();
     if (p.isNew) {
       dropChat(localStorage, this.chatKey);
       await this.host.closeNew();
@@ -671,4 +1346,17 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.render();
     this.focus();
   }
+}
+
+/** Puts `html` in place of `el`. Taking a focused field out blurs it, and a blur can redraw the same section first:
+ *  then `el` has already left the page and nothing is done (assigning outerHTML threw there). */
+function swapOut(el: Element, html: string) {
+  // Removing a focused field fires its blur (and change) first, which may redraw this very section: let that
+  // happen before, then swap only if the element is still on the page.
+  const a = document.activeElement;
+  if (a instanceof HTMLElement && el.contains(a)) a.blur();
+  if (!el.parentNode) return;
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  el.replaceWith(t.content);
 }

@@ -12,6 +12,7 @@ import { flattenSubs } from "../asm/patterns";
 import type { AsmDoc } from "../asm/types";
 import { checkPassword, hashPassword, PASSWORD_MIN, sameName, type Account } from "./accounts";
 import { docJson, docRefs, docText, embedDocs, embedModel, featureDiff, readProps, relPath, resolveRel, rewriteRefs, writeProps } from "./codec";
+import { hasWord } from "./words";
 
 /** The little a vault needs from a directory. Names are single path segments. */
 export interface VDir {
@@ -80,6 +81,12 @@ export interface SearchQuery {
   /** ISO dates: the latest version's date range. */ from?: string; to?: string;
   /** Data card fields that must contain the value (case-insensitive). */ fields?: Record<string, string>;
   /** "Contains material = Aluminium": a file anywhere in the file's references has this data card value. */ contains?: { field: string; value: string };
+  // Smart search (FRS-ai FR-AI-090): conditions the sentence reader adds.
+  /** Any of these kinds / lifecycle states. */ kinds?: string[]; states?: string[];
+  /** Checked out by anyone. */ checkedOut?: boolean;
+  /** ISO time: the latest version is older than this. */ until?: string;
+  /** Each word (any form) is in the name, a card value or the latest comment. */ words?: string[];
+  /** Each must be held by a file anywhere in the references; field "" = its name or any card value. */ uses?: { field: string; value: string }[];
 }
 export interface TreeNode { id: string; path: string; version: number; qty: number; rev?: string; state: string; children: TreeNode[]; cycle?: boolean; missing?: boolean;
   /** A linked component, and the vault's latest version when the parent uses an older one. */
@@ -1404,6 +1411,11 @@ export class Vault {
       const card = f.card ?? {};
       const lv = this.latest(f);
       if (q.text?.trim() && !has(f.path, q.text) && !Object.values(card).some(v => has(v, q.text!)) && !has(lv.comment, q.text)) return false;
+      for (const w of q.words ?? []) if (!hasWord(f.path, w) && !Object.values(card).some(v => hasWord(v, w)) && !hasWord(lv.comment, w)) return false;
+      if (q.kinds?.length && !q.kinds.includes(f.kind)) return false;
+      if (q.states?.length && !q.states.includes(f.state)) return false;
+      if (q.checkedOut && !f.checkout) return false;
+      if (q.until && lv.at >= q.until) return false;
       if (q.state && f.state !== q.state) return false;
       if (q.revision?.trim() && (f.revision ?? "").toLowerCase() !== q.revision.trim().toLowerCase()) return false;
       if (q.checkedOutBy?.trim() && !has(f.checkout?.user, q.checkedOutBy)) return false;
@@ -1425,6 +1437,18 @@ export class Vault {
         if (!f || seen.has(id)) return false;
         seen.add(id);
         return (this.latest(f).refs ?? []).some(r => { const c = byId.get(r.id); return !!c && (has(c.card?.[q.contains!.field], q.contains!.value) || hit(c.id, seen)); });
+      };
+      out = out.filter(f => hit(f.id, new Set()));
+    }
+    for (const u of q.uses ?? []) {
+      if (!u.value.trim()) continue;
+      const byId = new Map(files.map(f => [f.id, f]));
+      const holds = (c: FileRec) => (u.field ? hasWord(c.card?.[u.field], u.value) : hasWord(c.path.split("/").pop(), u.value) || Object.values(c.card ?? {}).some(v => hasWord(v, u.value)));
+      const hit = (id: string, seen: Set<string>): boolean => {
+        const f = byId.get(id);
+        if (!f || seen.has(id)) return false;
+        seen.add(id);
+        return (this.latest(f).refs ?? []).some(r => { const c = byId.get(r.id); return !!c && (holds(c) || hit(c.id, seen)); });
       };
       out = out.filter(f => hit(f.id, new Set()));
     }

@@ -21965,6 +21965,37 @@ return JSON.stringify({ out, ev, tm });`);
       `1.961: Board in enclosure finds J1 through the wall and C1 close to it, one seated hole and three needing 3 mm standoffs, Locate marks it (${JSON.stringify({ roles, got, marks })})`);
     await ctx.close();
   }
+  if (inShard(6)) {
+    // 1.966 (AI10): Check my assembly with no provider: three blocks, nothing fixed, C on B, B into A by 5 mm; Fix it
+    // fixes A as one undo step, Check for clashes finds A–B 1,000 mm³ (AT-AI10-1..3).
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mp = await ctx.newPage();
+    mp.on("pageerror", e => errors.push(e.message));
+    mp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.evaluate(() => { localStorage.setItem("sv:tips", "off"); localStorage.removeItem("mc:ai"); localStorage.removeItem("mc:aiAsmCheck"); });
+    await mp.goto(`${origin}/index.html?debug`);
+    await mp.waitForFunction(() => window.__sv);
+    const acBytes = (await import("node:fs")).readFileSync(resolve("tests/fixtures/ai/two-blocks.mcadasm"));
+    await mp.setInputFiles("#file-input", { name: "two-blocks.mcadasm", mimeType: "application/zip", buffer: acBytes });
+    await mp.waitForFunction(() => window.__sv.asm.active, null, { timeout: 60000 });
+    await mp.keyboard.press("Control+i");
+    await mp.waitForSelector("#rp-ai.on");
+    await mp.click(".ai-asmchk > summary");
+    await mp.waitForSelector(".ai-asmchk[open] [data-ac2-f]", { timeout: 120000 }).catch(() => {});
+    const ac1 = await mp.evaluate(() => { const a = window.__sv.ai().asmCheck; return { state: a?.summary?.state, kinds: (a?.findings ?? []).map(f => f.kind) }; });
+    const fixAt = ac1.kinds.indexOf("nofix");
+    await mp.click(`[data-ac2-f="${fixAt}"] [data-ac2="fix"]`).catch(() => {});
+    await mp.waitForFunction(() => !(window.__sv.ai().asmCheck?.findings ?? []).some(f => f.kind === "nofix"), null, { timeout: 60000 }).catch(() => {});
+    const fixed = await mp.evaluate(() => window.__sv.asm.doc.components.filter(c => c.fixed).map(c => c.name));
+    await mp.click('[data-ac2="clash"]');
+    await mp.waitForFunction(() => window.__sv.ai().asmCheck?.clashes, null, { timeout: 120000 }).catch(() => {});
+    const cl = await mp.evaluate(() => (window.__sv.ai().asmCheck?.clashes ?? []).map(c => Math.round(c.volume)));
+    check(ac1.state === "Under defined" && ac1.kinds[0] === "nofix" && ac1.kinds.includes("stacked") && fixed.join() === "A" &&
+      cl.length === 3 && cl.filter(v => Math.abs(v - 1000) < 15).length === 2,
+      `1.966: Check my assembly finds nothing fixed and C on B, Fix it fixes A, two 1,000 mm³ clashes (${JSON.stringify({ ac1, fixed, cl })})`);
+    await ctx.close();
+  }
   if (inShard(4)) {
     // macros SC10: with the plate's drawing open, a macro on mc.activeDrawing adds a detail and a section and removes
     // a view; the section lands clear of the other views, and one Ctrl+Z takes the whole change back (AT-SC10-3/4).
@@ -23017,13 +23048,13 @@ return res.maxDisplacement;`);
     ap.on("pageerror", e => errors.push(e.message));
     const BASE = "https://standin.example/v1", sent = [];
     const macro = 'const p = mc.part ?? mc.newPart("Bracket");\np.setVar("W", "60 mm"); p.setVar("D", "40 mm"); p.setVar("H", "30 mm"); p.setVar("T", "4 mm");\nconst s = p.sketch("XY"); s.rect(0, 0, "W", "D");\nconst base = p.extrude(s, "T");\nconst u = p.sketch("XY"); u.rect(0, 18, "W", 4); p.extrude(u, "H");\nconst h = p.sketch(base.face("top")); h.circle(-15, -5, 2.75); h.circle(15, -5, 2.75); p.cut(h);\nawait p.build();';
-    let reply = macro, lastBody = "";
+    let reply = macro, lastBody = "", raw = null;
     await ap.route(`${BASE}/**`, async route => {
       const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, POST" };
       if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
       sent.push(route.request().url());
       lastBody = route.request().postData() ?? "";
-      return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { role: "assistant", content: "```js\n" + reply + "\n```" } }] }) });
+      return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { role: "assistant", content: raw ?? "```js\n" + reply + "\n```" } }] }) });
     });
     await ap.addInitScript(b => { try { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:ai", JSON.stringify({ provider: "gateway", providers: { gateway: { base: b, fast: "stand-fast", reasoning: "stand-think" } } })); } catch {} }, BASE);
     await ap.goto(`${origin}/index.html?debug`);
@@ -23041,10 +23072,107 @@ return res.maxDisplacement;`);
     await ap.press('[data-ai-var="H"]', "Enter");
     await ap.waitForFunction(() => Math.abs((window.__sv.model?.last()?.props?.volume ?? 0) - 18049.934) < 0.01, null, { timeout: 60000 }).catch(() => {});
     const v40 = await vol();
+    // 1.967 (AIV1): each length variable of the result gets a handle on the model; a Parameters edit moves its label.
+    await ap.waitForFunction(() => (window.__sv.aiHandles?.()?.handles?.length ?? 0) === 4 && !window.__sv.aiHandles().measuring, null, { timeout: 60000 }).catch(() => {});
+    const hdl = await ap.evaluate(() => (window.__sv.aiHandles?.()?.handles ?? []).map(h => [h.name, h.rate, h.label]));
+    const hdlH = await ap.evaluate(() => document.querySelector('.ai-hdl[data-hdl="H"]')?.textContent ?? "");
     await ap.click(".ai-review [data-ai=keep]");
+    const hdlGone = await ap.evaluate(() => window.__sv.aiHandles?.() === null && !document.querySelector(".ai-hdl"));
+    check(hdl.map(h => h[0]).join() === "W,D,H,T" && hdl.every(h => h[1] === 0.5 || h[1] === 1) && /40/.test(hdlH) && hdlGone,
+      `1.967: drag handles for W, D, H, T on the result under review, the H label follows Parameters, Keep removes them (${JSON.stringify({ hdl, hdlH, hdlGone })})`);
     const label = await ap.evaluate(() => window.__sv.model.store.undoLabel);
     check(dot === "ready" && Math.abs(v30 - 15649.934) < 0.01 && Math.abs(v40 - 18049.934) < 0.01 && sent.length === n && /^AI: /.test(label) && sent.every(u => u.startsWith(BASE)),
       `1.940: the Assistant builds the bracket from a stand-in model's macro, H 30 → 40 needs no request, Keep = one AI step (${JSON.stringify({ dot, v30, v40, requests: sent.length, label })})`);
+    // 1.968 (AIV2): Draw on the model: a circle dragged on the base's top face is mark 1 with a label and a chip;
+    // Esc ends drawing, × on the chip removes the marks.
+    {
+      await ap.click("#rp-ai [data-ai=draw]");
+      await ap.waitForSelector("#ai-drawbar:not([hidden])");
+      await ap.waitForFunction(() => !window.__sv.viewer.animating, null, { timeout: 15000 }).catch(() => {});
+      const at = p => ap.evaluate(p => { const v = window.__sv.viewer, q = new (v.camera.position.constructor)(...p).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + (q.x + 1) / 2 * r.width, r.top + (1 - q.y) / 2 * r.height]; }, p);
+      const [a, b] = [await at([0, -10, 4]), await at([6, -10, 4])];
+      await ap.mouse.move(a[0], a[1]); await ap.mouse.down();
+      for (let i = 1; i <= 6; i++) await ap.mouse.move(a[0] + (b[0] - a[0]) * i / 6, a[1] + (b[1] - a[1]) * i / 6);
+      await ap.mouse.up();
+      const m1 = await ap.evaluate(() => window.__sv.aiDraw?.()?.marks?.[0] ?? null);
+      const lab = await ap.evaluate(() => !!document.querySelector('.ai-mark[data-mark="1"]') && !!document.querySelector("#rp-ai .ai-markchip"));
+      await ap.keyboard.press("Escape");
+      const off = await ap.evaluate(() => window.__sv.aiDraw?.()?.on === false && !!document.querySelector("#ai-drawbar[hidden]"));
+      await ap.click("#rp-ai [data-ai=unmark]");
+      const gone = await ap.evaluate(() => (window.__sv.aiDraw?.()?.marks?.length ?? -1) === 0 && !document.querySelector(".ai-mark:not([hidden])"));
+      check(m1?.kind === "circle" && Math.abs((m1.r ?? 0) - 6) < 0.3 && lab && off && gone,
+        `1.968: Draw makes a circle mark of r ≈ 6 on the face with a label and a chip; Esc ends drawing, × removes it (${JSON.stringify({ m1: m1 && { kind: m1.kind, r: m1.r, face: m1.face }, lab, off, gone })})`);
+      // 1.969 (AIV3): Point: P, two clicks on the base top make points 1 and 2; the chip says "2 points".
+      await ap.click("#rp-ai [data-ai=draw]");
+      await ap.waitForSelector("#ai-drawbar:not([hidden])");
+      await ap.keyboard.press("p");
+      for (const q of [[-5, -12, 4], [5, -12, 4]]) { const c = await at(q); await ap.mouse.click(c[0], c[1]); await ap.waitForTimeout(80); }
+      const pts = await ap.evaluate(() => (window.__sv.aiDraw?.()?.marks ?? []).map(m => ({ n: m.n, kind: m.kind, at: m.at })));
+      const pchip = await ap.evaluate(() => document.querySelector("#rp-ai .ai-markchip")?.textContent ?? "");
+      await ap.keyboard.press("Escape");
+      await ap.click("#rp-ai [data-ai=unmark]");
+      check(pts.length === 2 && pts.every((m, i) => m.kind === "point" && m.n === i + 1 && Math.abs(m.at[0] - (i ? 5 : -5)) < 0.6 && Math.abs(m.at[1] + 12) < 0.6) && /2 points/.test(pchip),
+        `1.969: the Point tool places numbered points 1 and 2 on the face; the chip says 2 points (${JSON.stringify({ pts, pchip })})`);
+      // 1.972 (AIV4): "give me 2 options" builds both, shows them side by side; the first is on the model, a click shows the second, Esc discards.
+      raw = "Two heights.\nOption 1: Lower upright\n```js\nmc.part.setVar(\"H\", \"35 mm\");\nawait mc.part.build();\n```\nOption 2: Taller upright\n```js\nmc.part.setVar(\"H\", \"45 mm\");\nawait mc.part.build();\n```";
+      await ap.fill("#ai-q", "give me 2 options for the upright height");
+      await ap.press("#ai-q", "Enter");
+      await ap.waitForSelector(".ai-review .ai-variant[data-ai-opt='1']", { timeout: 120000 }).catch(() => {});
+      await ap.waitForFunction(() => Math.abs((window.__sv.model?.last()?.props?.volume ?? 0) - 16849.934) < 0.01, null, { timeout: 60000 }).catch(() => {});
+      const o1 = await vol();
+      const opts = await ap.evaluate(() => [...document.querySelectorAll(".ai-variant")].map(b => ({ on: b.getAttribute("aria-checked"), pic: !!b.querySelector("img"), text: b.textContent })));
+      await ap.click(".ai-variant[data-ai-opt='1']");
+      await ap.waitForFunction(() => Math.abs((window.__sv.model?.last()?.props?.volume ?? 0) - 19249.934) < 0.01, null, { timeout: 60000 }).catch(() => {});
+      const o2 = await vol();
+      const on2 = await ap.evaluate(() => document.activeElement?.dataset.aiOpt === "1" && document.querySelector(".ai-variant[data-ai-opt='1']")?.getAttribute("aria-checked") === "true");
+      await ap.keyboard.press("Escape");
+      await ap.waitForFunction(() => !document.querySelector(".ai-review") && Math.abs((window.__sv.model?.last()?.props?.volume ?? 0) - 18049.934) < 0.01, null, { timeout: 60000 }).catch(() => {});
+      const back = await vol();
+      raw = null;
+      check(opts.length === 2 && opts[0].on === "true" && opts.every(o => o.pic) && /Taller upright/.test(opts[1].text) && Math.abs(o1 - 16849.934) < 0.01 && Math.abs(o2 - 19249.934) < 0.01 && on2 && Math.abs(back - 18049.934) < 0.01,
+        `1.972: two options built side by side with pictures; a click shows option 2 on the model, Esc puts the part back (${JSON.stringify({ opts, o1, o2, on2, back })})`);
+      // 1.974 (AIV5): a question answered in words only: no review, the feature named in brackets gets pin 1 on the model
+      // and a chip in the answer; a click on the chip flashes the pin, Hide pins hides it.
+      const fname = await ap.evaluate(() => window.__sv.model.store.doc.features.filter(f => f.type === "extrude").at(-1)?.name ?? "");
+      raw = `The upright is [${fname}]: it rises from the base. Make it taller in the Parameters.`;
+      const before = sent.length;
+      await ap.fill("#ai-q", "which feature is the upright?");
+      await ap.press("#ai-q", "Enter");
+      await ap.waitForFunction(() => (window.__sv.aiPins?.()?.pins?.length ?? 0) > 0, null, { timeout: 60000 }).catch(() => {});
+      const ps = await ap.evaluate(() => window.__sv.aiPins?.() ?? null);
+      const words = await ap.evaluate(() => ({ review: !!document.querySelector(".ai-review"), chip: document.querySelector('#rp-ai button.ai-pinref[data-ai-pin="1"]')?.textContent ?? "", pin: !!document.querySelector('.ai-pin[data-pin="1"]:not(.gone):not([hidden])') }));
+      await ap.click('#rp-ai button.ai-pinref[data-ai-pin="1"]');
+      const flash = await ap.evaluate(() => !!document.querySelector('.ai-pin[data-pin="1"].flash'));
+      await ap.click("#rp-ai [data-ai=pins]");
+      const hid = await ap.evaluate(() => window.__sv.aiPins?.()?.hidden === true && !document.querySelector('.ai-pin[data-pin="1"]:not([hidden]):not(.gone)'));
+      await ap.click("#rp-ai [data-ai=pins]");
+      raw = null;
+      check(sent.length === before + 1 && !words.review && ps?.pins?.length === 1 && ps.pins[0].placed && ps.pins[0].faces.length > 0 && words.pin && words.chip.includes(fname) && flash && hid,
+        `1.974: a words-only answer puts pin 1 on ${fname} with a chip in the answer; the chip flashes it, Hide pins hides it (${JSON.stringify({ words, pins: ps?.pins?.map(p => ({ n: p.n, ref: p.ref, placed: p.placed, faces: p.faces.length })), flash, hid })})`);
+      // 1.975 (AIV6): Lasso: A, a loop dragged round part of the base top makes area 1 on that face; the chip says "1 area".
+      await ap.click("#rp-ai [data-ai=draw]");
+      await ap.waitForSelector("#ai-drawbar:not([hidden])");
+      await ap.click("#ai-drawbar [data-dt=region]");
+      // earlier steps may leave the base top seen edge-on: look from above at an angle
+      await ap.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(0.3, -0.5, 1).normalize(), false); });
+      await ap.waitForTimeout(100);
+      const alasso = [];
+      {
+        const ring = alasso;
+        for (const q of [[-8, -15, 4], [8, -15, 4], [8, -5, 4], [-8, -5, 4], [-8, -15, 4]]) ring.push(await at(q));
+        await ap.mouse.move(ring[0][0], ring[0][1]); await ap.mouse.down();
+        for (let k = 1; k < ring.length; k++) for (let i = 1; i <= 5; i++) { await ap.mouse.move(ring[k - 1][0] + (ring[k][0] - ring[k - 1][0]) * i / 5, ring[k - 1][1] + (ring[k][1] - ring[k - 1][1]) * i / 5); await ap.waitForTimeout(15); }
+        await ap.mouse.up();
+      }
+      const area = await ap.evaluate(() => { const m = window.__sv.aiDraw?.()?.marks?.[0]; return m ? { kind: m.kind, faces: m.faces?.length ?? 0, at: m.points[0], box: m.box } : null; });
+      const achip = await ap.evaluate(() => document.querySelector("#rp-ai .ai-markchip")?.textContent ?? "");
+      const alab = await ap.evaluate(() => !!document.querySelector('.ai-mark[data-mark="1"]'));
+      const ahint = await ap.evaluate(() => { const d = window.__sv.aiDraw?.(); return d ? `${d.tool}: ${d.hint} ${JSON.stringify(d.lastLoop)}` : ""; });
+      await ap.keyboard.press("Escape");
+      if (await ap.$("#rp-ai [data-ai=unmark]")) await ap.click("#rp-ai [data-ai=unmark]");
+      check(area?.kind === "region" && area.faces === 1 && Math.abs(area.at[2] - 4) < 0.1 && Math.abs(area.at[1] + 10) < 1.5 && /1 area/.test(achip) && alab,
+        `1.975: the Lasso round part of the base top makes area 1 on that one face with a label; the chip says 1 area (${JSON.stringify({ area, achip, alab, ahint, ring: alasso })})`);
+    }
     // 1.942 (AI2a): a picked edge shows as a chip, goes with the request and reaches mc.selection(); × leaves it out.
     // a vertical outer corner of the base or upright (|x| = 30, convex): a 1 mm fillet takes L·(1 − π/4)
     const { names, len } = await ap.evaluate(() => {
@@ -23118,6 +23246,62 @@ return res.maxDisplacement;`);
     const stale = !!(await ap.$("[data-v=dfmstale]"));
     check(fdmNone && cnc.some(x => /^Sharp inside corner/.test(x)) && picked > 0 && stale && sent.length === sent3,
       `1.952: Check manufacturability runs with no request: FDM finds nothing, CNC the sharp inside corner, Locate picks it, a change marks it out of date (${JSON.stringify({ fdmNone, cnc, picked, stale })})`);
+    // 1.963 (AI7): Explain my model needs no model call: a feature turned to depth 0 is the one first cause and the
+    // features after it are listed under it; What's wrong ▸ Explain with Assistant opens the section.
+    const sent7 = sent.length;
+    await ap.evaluate(() => window.__sv.model.store.change("Depth 0", d => { const f = d.features.find(x => x.type === "extrude"); f.depth = { v: 0 }; }));
+    await ap.waitForFunction(() => (window.__sv.ai().explain?.explanation?.roots?.length ?? 0) > 0, null, { timeout: 60000 }).catch(() => {});
+    await ap.evaluate(() => document.querySelector(".ai-explain")?.removeAttribute("open"));
+    await ap.click("#mc-errors .mc-wrong-h").catch(() => {});
+    await ap.click("#mc-errors [data-a=wexplain]", { timeout: 10000 }).catch(() => {});
+    await ap.waitForTimeout(300);
+    const xp = await ap.evaluate(() => { const x = window.__sv.ai().explain; return { open: x?.open, roots: x?.explanation?.roots?.map(r => ({ type: r.type, code: r.code, knock: r.knock.length })) ?? [], shown: !!document.querySelector(".ai-explain[open] [data-x-r]") }; });
+    check(xp.open && xp.shown && xp.roots.length >= 1 && xp.roots[0].type === "extrude" && sent.length === sent7,
+      `1.963: Explain my model finds the extrude as the one first cause and opens from What's wrong, with no model call (${JSON.stringify(xp)})`);
+    // 1.964 (AI8): Check my study reads a bare static study with no model call: no support and no load are problems.
+    const sent8 = sent.length;
+    await ap.evaluate(() => window.__sv.model.store.change("Depth back", d => { const f = d.features.find(x => x.type === "extrude"); f.depth = { v: 10 }; }));
+    await ap.click("#cm-t-simulation");
+    await simCmd(ap, "new");
+    await ap.waitForFunction(() => (window.__sv.ai().study?.findings?.length ?? 0) > 0, null, { timeout: 30000 }).catch(() => {});
+    const st8 = await ap.evaluate(() => { const s = window.__sv.ai().study; return { study: s?.study, bad: s?.findings.filter(f => f.level === "bad").map(f => f.key) ?? [] }; });
+    check(!!st8.study && st8.bad.includes("support") && st8.bad.includes("load") && sent.length === sent8,
+      `1.964: Check my study finds no support and no load in a bare static study, with no model call (${JSON.stringify(st8)})`);
+    // 1.965 (AI9): Tidy up my model needs no model call: default names get names from what they do, and Clean up all
+    // is one undo step.
+    const sent9 = sent.length;
+    await ap.evaluate(() => { const d = document.querySelector(".ai-intent"); if (d && !d.open) d.querySelector("summary").click(); });
+    await ap.waitForSelector(".ai-intent [data-it=all]:not([disabled])", { timeout: 30000 }).catch(() => {});
+    const it9 = await ap.evaluate(() => (window.__sv.ai().intent?.findings ?? []).filter(f => f.kind === "name").map(f => [f.name, f.to]));
+    await ap.click(".ai-intent [data-it=all]").catch(() => {});
+    await ap.waitForTimeout(300);
+    const it9b = await ap.evaluate(() => ({ step: window.__sv.model.store.history(1).undo[0], names: window.__sv.model.store.doc.features.map(f => f.name), done: document.querySelector("[data-v=itdone]")?.textContent ?? "" }));
+    check(it9.some(([n, to]) => /^Extrude/.test(n) && /^Boss /.test(to)) && it9b.step === "Clean up the model" && it9b.names.some(n => /^Boss /.test(n)) && /Cleaned up/.test(it9b.done) && sent.length === sent9,
+      `1.965: Tidy up my model names the extrude from what it does and Clean up all is one undo step, with no model call (${JSON.stringify({ it9, it9b })})`);
+    // 1.971 (AI12): Cost estimate needs no model call: sheet metal is off with its reason (CNC too while there is no
+    // material), printing is priced; a batch size of 0 is refused under the field and 100 lowers the FDM cost per part.
+    const sent12 = sent.length;
+    await ap.evaluate(() => { const d = document.querySelector(".ai-cost"); if (d && !d.open) d.querySelector("summary").click(); });
+    await ap.waitForSelector(".ai-cost .ai-costtable", { timeout: 30000 }).catch(() => {});
+    const c12 = await ap.evaluate(() => { const e = window.__sv.ai().cost?.estimate; return Object.fromEntries((e?.rows ?? []).map(r => [r.id, r.off || r.perPart])); });
+    await ap.fill(".ai-cost [data-cost=qty]", "0");
+    await ap.press(".ai-cost [data-cost=qty]", "Tab");
+    await ap.waitForTimeout(200);
+    const bad12 = await ap.evaluate(() => ({ msg: document.querySelector(".ai-cost [data-v=costbad]")?.textContent ?? "", qty: window.__sv.ai().cost?.rates.qty }));
+    await ap.fill(".ai-cost [data-cost=qty]", "100");
+    await ap.press(".ai-cost [data-cost=qty]", "Tab");
+    await ap.waitForTimeout(200);
+    const c12b = await ap.evaluate(() => { const c = window.__sv.ai().cost; return { qty: c?.rates.qty, fdm: c?.estimate?.rows.find(r => r.id === "fdm")?.perPart, csv: window.__sv.ai().costCsv.split("\n")[0] }; });
+    check((/Pick a material/.test(String(c12.cnc)) || c12.cnc > 0) && /Not a sheet metal/.test(String(c12.sheet)) && c12.fdm > 0 && c12.sla > 0 &&
+      /whole number/.test(bad12.msg) && bad12.qty === 10 && c12b.qty === 100 && c12b.fdm < c12.fdm && /^Process,Item/.test(c12b.csv) && sent.length === sent12,
+      `1.971: Cost estimate prices printing, sheet metal off with its reason, batch 0 refused, 100 lowers FDM per part (${JSON.stringify({ c12, bad12, c12b })})`);
+    // 1.973 (AI13): Lighten my part needs no model call and says what it waits for: a solved static study.
+    const sent13 = sent.length;
+    await ap.evaluate(() => { const d = document.querySelector(".ai-light"); if (d && !d.open) d.querySelector("summary").click(); });
+    await ap.waitForTimeout(300);
+    const l13 = await ap.evaluate(() => ({ why: window.__sv.ai().light?.why ?? "", find: !!document.querySelector(".ai-light [data-light=find]"), shown: document.querySelector(".ai-light [data-v=lightwhy]")?.textContent ?? "" }));
+    check(/static study/.test(l13.why) && /static study/.test(l13.shown) && !l13.find && sent.length === sent13,
+      `1.973: Lighten my part says it needs a solved static study and offers no Find yet, no model call (${JSON.stringify(l13)})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.
@@ -23149,6 +23333,40 @@ return res.maxDisplacement;`);
     await ctx.close();
   }
   // 1.917: Settings ▸ Assemblies and ▸ Analysis: new studies start with the values set there.
+  if (inShard(5)) {
+    // 1.967 (AI11): the vault's search box reads a sentence into conditions shown as chips; × drops one.
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const vp = await ctx.newPage();
+    vp.on("pageerror", e => errors.push(e.message));
+    await vp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await vp.goto(`${origin}/index.html?debug&nokernel`);
+    await vp.waitForFunction(() => window.__sv);
+    await vp.evaluate(() => window.__sv.vaultFolders.useMemory());
+    await vp.click("#t-vault");
+    await newVault(vp, "Words vault");
+    await (await vp.$("#vault-panel input[type=file]")).setInputFiles([
+      { name: "frame-notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") },
+      { name: "spec.txt", mimeType: "text/plain", buffer: Buffer.from("spec") }]);
+    await vp.waitForFunction(() => window.__sv.vault.files.length >= 2, null, { timeout: 15000 });
+    const chipsOf = () => vp.$$eval("#vault-panel .v-qchip", xs => xs.map(x => x.firstChild?.textContent?.trim() ?? ""));
+    const foundOf = () => vp.evaluate(() => document.querySelector("#vault-panel .v-found")?.textContent?.replace(/\s+/g, " ").trim() ?? "");
+    await vp.waitForFunction(() => document.querySelectorAll("#vault-panel .v-row").length >= 2, null, { timeout: 15000 }).catch(() => {});
+    // A late redraw of the panel after the files were added can drop the typed sentence: type it again until chips show.
+    for (let i = 0; i < 4; i++) {
+      await vp.fill("#v-q", "notes changed today");
+      await vp.press("#v-q", "Enter");
+      if (await vp.waitForSelector("#vault-panel .v-qchip", { timeout: 4000 }).then(() => true, () => false)) break;
+    }
+    await vp.waitForTimeout(400);
+    const c1 = await chipsOf(), f1 = await foundOf();
+    if (!c1.length) console.log("vault 1.967 panel:", await vp.evaluate(() => [window.__sv.vault.files.length, document.querySelector("#v-q")?.value, document.querySelector("#vault-panel")?.innerText.slice(0, 400)]));
+    await vp.click("#vault-panel .v-qchip:first-child .v-qx").catch(() => {});
+    await vp.waitForTimeout(500);
+    const c2 = await chipsOf(), f2 = await foundOf();
+    check(c1.length === 2 && c1.includes("Changed today") && /^1 file found/.test(f1) && c2.length === 1 && /^2 files found/.test(f2),
+      `vault 1.967: a sentence in the search box becomes chips (a word and Changed today) and finds one file; × on a chip searches without it (${c1.join("|")} ${f1} | ${c2.join("|")} ${f2})`);
+    await ctx.close();
+  }
   if (inShard(5)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const sp = await ctx.newPage();

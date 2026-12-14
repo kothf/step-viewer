@@ -5,6 +5,121 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.975.0] - 2026-12-14
+
+### Added
+
+- Assistant: Lasso on the draw bar (key A). Draw a loop round part of the model, on it or beside it, and everything seen inside becomes one marked area, tinted on the faces and numbered like other marks. The Assistant gets the faces in the area, the feature each belongs to and how much of the area each takes, so "round the edges in this area" means those faces.
+- A loop too small, or one with nothing of the model inside, adds no mark and says why. Esc while drawing drops the loop; Undo on the draw bar removes the last area.
+
+### Changed
+
+- Mark labels that would sit on each other on screen now step apart, so each stays easy to click.
+
+## [1.974.0] - 2026-12-14
+
+### Added
+
+- Assistant: pins on the model. Ask a question about the part ("which feature is the upright?") and the answer comes in words, with no change to the part; the places it talks about become numbered chips in the answer and numbered pins on the faces they mean.
+- Hover a chip to light its pin and faces, hover a pin to read its remark, click a chip to flash its pin (the view turns if the model hides it). A drawn point named in the answer gets its pin on the point. Hide pins / Show pins under the answer.
+- A chip whose place an edit removed is turned off and says it is no longer on the model.
+
+## [1.973.0] - 2026-12-14
+
+### Added
+
+- Lighten my part in the Assistant panel, with no key: from a solved static study it finds where a flat plate can lose material, cuts pockets with a floor or windows through it with ribs left round them, keeps each pocket narrow enough that the plate still has the safety factor you ask for, and after you solve the study again shows the safety factor before and after and the grams saved.
+
+### Fixed
+
+- Assistant panel sections no longer raise an error when one redraws after it was taken off the page.
+
+## [1.972.0] - 2026-12-13
+
+### Added
+
+- Assistant: options side by side. Ask for two to four options ("give me 3 options for the lid") and the Assistant builds each one and shows them as cards with a small picture, a title and the volume.
+- The first option is on the model. Click a card, press its number or use the arrow keys to see another on the model in its place; Keep keeps the one shown as one undo step, Discard puts the part back.
+- An option that does not build is tried once more on its own; if it still fails, its card says why and the others stay usable.
+
+## [1.971.0] - 2026-12-13
+
+### Added
+
+- Assistant: Cost estimate. For the open part, what one part and a batch would cost by CNC milling, FDM printing, resin printing and laser cut and bent sheet metal, with the cheapest marked. Works with no provider or key.
+- Open a process to see its lines: stock or material, machine time, set-up shared by the batch, finishing. They add up to the cost per part.
+- Type the batch size, and see the cost per part at 1, 10, 100 and 1000 in a table. Machine, labour and material rates can be typed and are kept; Use the starting rates puts them back.
+- Copy as CSV, and Ask how to make it cheaper, which puts the figures in the request box for the Assistant.
+- The figures are rough shop estimates from the shape and your rates, not quotes.
+
+## [1.970.0] - 2026-12-13
+
+### Added
+
+- Assistant: Point and count. The draw bar now starts with Point (P): click each spot in turn and they are numbered 1, 2, 3 on the model. Then say what goes there ("holes here, here and here", "a boss at 1 and 3"). The points go with your request in order, each with its face and place on it.
+- The chip under the composer says "3 points" when only points go with the request. A drag in the Point tool places nothing and the status bar says to click.
+- Macros: a point from `mc.marks()` has `kind: "point"`, `at` on a flat face and the face's `normal`.
+
+## [1.969.0] - 2026-12-13
+
+### Added
+
+- Vault: type what you are looking for as a sentence, such as "released aluminium parts changed last week" or "my drawings", in the search box of the vault panel or the explorer. It is read into conditions shown as chips above the list (Part, Released, Material: aluminium, Changed last week …). × on a chip searches again without it. Works in Russian too, with no provider or key.
+- When nothing matches, the list offers the search without one condition at a time, each with how many files it would find.
+- With the Assistant set up, words the search could not read offer Ask the Assistant. Only your sentence and the vault's state, field and kind names go to the model, never file names, card values or contents; names it gives that the vault does not have are said to be left out.
+
+## [1.968.0] - 2026-12-13
+
+### Added
+
+- Assistant: Draw on the model. The pen button beside the composer opens a small bar over the view with Circle, Line, Rectangle and Free. Drag on a face to mark where you mean, then say what to do there ("hole here"). Each mark gets a number on the model and goes with your request, sizes and face included.
+- Remove last (Ctrl+Z), Clear and Done (Esc) on the bar; the chip under the composer shows how many marks go with the request, and × removes them. Keep clears the marks, Discard keeps them for another try.
+- Macros: `mc.marks()` gives the marks drawn on the model, with their face, centre, size and points.
+
+## [1.967.0] - 2026-12-13
+
+### Added
+
+- Assistant: while you review a result, each size it made as a variable gets a violet arrow on the model with a label (W 60 mm). Drag an arrow and the part follows at once, with no new request to the model. Arrow keys on a label change the size by a step, Enter types a value. A length that would not build goes back to the last good value and the status line says why.
+- Hovering a row in the Parameters card lights its arrow on the model, and the other way round. Keep turns the whole review, drags included, into one Undo step.
+
+## [1.966.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Check my assembly: reads the open assembly and says whether it is fully defined, under defined (with how many ways it can still move) or over defined. No provider or key is needed.
+- It lists what to look at, most serious first: nothing fixed, mates that fail or point at faces that are gone, the same mate twice, a mate between two fixed parts, a part placed exactly on another, and parts with no mates or that can still move. Each row has a button that puts it right (Fix it, Edit mate, Suppress, Delete mate, Delete copy, Mate) and Show, which picks the parts in the view.
+- Check for clashes lists every pair of parts that overlap, largest first, with the overlap volume; Show marks where they meet. A deleted part comes back with Undo in the message.
+
+## [1.965.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Tidy up my model: finds features still called by their default names (Extrude1, Fillet2, Sketch3) and suggests names from what they do, such as "Boss 10 mm" or "Cut 5 deep". Rename takes one suggestion, or type your own name. No provider or key is needed.
+- It lists plain sizes that could be variables, and sizes typed the same way in several features: Make variable names one, Link as uses one variable everywhere, so the next change is made in one place.
+- It also lists sketches that are not fully defined, empty sketches and empty folders, each with Show, Fully define or Delete.
+- Clean up all applies every safe fix at once as one Undo step "Clean up the model". Name with Assistant writes a request for better names into the Assistant's box for you to send.
+
+## [1.964.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Check my study: reads the study open on the Simulation tab and lists what it still lacks before a solve: a material (or one without stiffness, conductivity, yield strength or density where the study needs them), a support or a load, items with nothing picked, a thermal study with no heat source or no way out for the heat. No provider or key is needed.
+- Each problem has a button that puts it right: Pick a material, Add a fixed support, Add a force, Add surroundings, Pick faces (opens that item) or Solve.
+- Warnings for set-ups that often give wrong answers: only sliding or partial supports, loads on edges or points (the stress there grows without end), a pressure above the yield strength (pressures are in MPa) and a film coefficient outside the usual range.
+- After the solve it says what the results mean: Holds with the safety factor, Thin margin under 1.5 or Fails; the lowest natural frequency and rigid-body modes; the buckling load factor; the hottest and coolest temperatures. It also notes a highest stress at a sharp corner, a large move for a linear study, a high error estimate, and results that are out of date.
+- Set up from words: describe the study ("fixed at the left end, 200 N down on the top face") and the Assistant writes a new study for you to review. Keep adds it as one Undo step; it is never solved for you.
+
+## [1.963.0] - 2026-12-13
+
+### Added
+
+- Assistant ▸ Explain my model: when features fail to rebuild, it names the first one that fails, says in plain words why (a size it cannot use, a lost reference, nothing left to cut and so on) and what to try, and lists the features that fail only because of it. No provider or key is needed.
+- Show selects that feature, Edit opens it, and Fix with Assistant writes the request into the Assistant's box for you to send. Warnings are listed too.
+- Feature by feature: one line per feature with its main sizes, each marked as building, failing, suppressed or below the rollback bar.
+- Explain in words: with a provider set up, the Assistant describes the part and the failure in a few sentences, in the language of the app. It sends only that outline, never the file, and changes nothing; the answer says when the part changed since.
+- The What's wrong list under the features has an Explain with Assistant button.
+
 ## [1.962.0] - 2026-12-13
 
 ### Changed
@@ -6836,7 +6951,20 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.962.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.975.0...HEAD
+[1.975.0]: https://github.com/kothf/step-viewer/compare/v1.974.0...v1.975.0
+[1.974.0]: https://github.com/kothf/step-viewer/compare/v1.973.0...v1.974.0
+[1.973.0]: https://github.com/kothf/step-viewer/compare/v1.972.0...v1.973.0
+[1.972.0]: https://github.com/kothf/step-viewer/compare/v1.971.0...v1.972.0
+[1.971.0]: https://github.com/kothf/step-viewer/compare/v1.970.0...v1.971.0
+[1.970.0]: https://github.com/kothf/step-viewer/compare/v1.969.0...v1.970.0
+[1.969.0]: https://github.com/kothf/step-viewer/compare/v1.968.0...v1.969.0
+[1.968.0]: https://github.com/kothf/step-viewer/compare/v1.967.0...v1.968.0
+[1.967.0]: https://github.com/kothf/step-viewer/compare/v1.966.0...v1.967.0
+[1.966.0]: https://github.com/kothf/step-viewer/compare/v1.965.0...v1.966.0
+[1.965.0]: https://github.com/kothf/step-viewer/compare/v1.964.0...v1.965.0
+[1.964.0]: https://github.com/kothf/step-viewer/compare/v1.963.0...v1.964.0
+[1.963.0]: https://github.com/kothf/step-viewer/compare/v1.962.0...v1.963.0
 [1.962.0]: https://github.com/kothf/step-viewer/compare/v1.961.0...v1.962.0
 [1.961.0]: https://github.com/kothf/step-viewer/compare/v1.960.0...v1.961.0
 [1.960.0]: https://github.com/kothf/step-viewer/compare/v1.959.0...v1.960.0
