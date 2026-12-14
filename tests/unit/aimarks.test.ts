@@ -27,6 +27,19 @@ test("AT-AIV2-1 face frames match the kernel's sketch frame", () => {
 
 const on = { face: "f1:end", feature: "Base", n: 1 };
 
+test("AT-AIV2-7 circle and rectangle on a curved face: tangent plane, no sketch numbers", () => {
+  // The wall of a hole about Z at (0, -10), touched at (0, -4, 2): the normal points along -Y.
+  const f = faceFrame([0, -1, 0], [0, -4, 2]);
+  const c = circleMark(on, f, [0, -4, 2], [3, -4, 2], false);
+  assert.equal(c.flat, false); assert.equal(c.at, undefined); assert.equal(c.uv, undefined);
+  assert.equal(c.r, 3); assert.deepEqual(c.normal, [0, -1, 0]); assert.deepEqual(c.points[0], [0, -4, 2]);
+  assert.equal(markSize(c), "Ø6 mm");
+  const r = rectMark({ ...on, n: 2 }, f, [-2, -4, 1], [2, -4, 3], false);
+  assert.equal(r.flat, false); assert.equal(r.at, undefined); assert.equal(r.w, 4); assert.equal(r.h, 2);
+  assert.equal(r.points.length, 4); assert.ok(r.points.every(q => q[1] === -4));
+  assert.match(marksText([c, r]), /curved face/);
+});
+
 test("AT-AIV2-2 circle and rectangle sizes in the face frame", () => {
   const f = faceFrame([0, 0, 1], [0, 0, 4]);
   const c = circleMark(on, f, [0, -10, 4], [3, -10, 4]);

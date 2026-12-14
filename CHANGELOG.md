@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.979.0] - 2026-12-14
+
+### Changed
+
+- Assistant, Draw on the model: marks are much easier to make. A circle, line or rectangle can now be drawn by two clicks (the centre, then the rim; one end, then the other; one corner, then the other) as well as by dragging. After the first click a tip by the pointer says what to click next and shows the size; Esc drops the half-made shape.
+- Marks are drawn as thick lines that stay visible on any face.
+- Circles and rectangles can be drawn on curved faces too: they lie flat on the face where you start them.
+- While drawing, the status bar says what to do next instead of "Smart measure".
+
+### Fixed
+
+- A press just beside the part while drawing started a selection box, so it looked as if the pen did nothing. Now the pointer shows that drawing cannot start there and a tip says "Start on the part: press on one of its faces".
+
 ## [1.978.0] - 2026-12-14
 
 ### Added
@@ -6984,7 +6997,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.978.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.979.0...HEAD
+[1.979.0]: https://github.com/kothf/step-viewer/compare/v1.978.0...v1.979.0
 [1.978.0]: https://github.com/kothf/step-viewer/compare/v1.977.1...v1.978.0
 [1.977.1]: https://github.com/kothf/step-viewer/compare/v1.977.0...v1.977.1
 [1.977.0]: https://github.com/kothf/step-viewer/compare/v1.976.0...v1.977.0

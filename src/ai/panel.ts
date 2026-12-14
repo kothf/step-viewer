@@ -662,6 +662,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   /** Drawing on the model is on. */
   get drawing() { return !!this.pen?.on; }
+  /** The pen's prompt for the status bar, "" while not drawing. */
+  penHint() { return this.pen?.on ? this.pen.state().hint : ""; }
   /** The pen's state, for tests (null before it was first used). */
   drawState() { return this.pen?.state() ?? null; }
 

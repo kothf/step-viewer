@@ -24,7 +24,7 @@ export interface Mark {
   w?: number;
   h?: number;
   uv?: [number, number][];
-  /** A point's outward face normal, part coordinates (points only). */
+  /** The outward face normal, part coordinates (points, and circles/rectangles on a curved face). */
   normal?: V3;
   /** A region's faces, the largest share first (regions only). */
   faces?: RegionFace[];
@@ -86,6 +86,8 @@ const unit = (a: V3): V3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; retur
 /** 0.1 mm, and no "-0". */
 const r1 = (v: number) => { const x = Math.round(v * 10) / 10; return x === 0 ? 0 : x; };
 const r1v = (a: V3): V3 => [r1(a[0]), r1(a[1]), r1(a[2])];
+/** A direction as a unit vector to three decimals. */
+const r3v = (a: V3): V3 => { const n = unit(a); return [Math.round(n[0] * 1000) / 1000 || 0, Math.round(n[1] * 1000) / 1000 || 0, Math.round(n[2] * 1000) / 1000 || 0]; };
 
 /** The sketch frame of a flat face with outward normal `n` through `p`: what `p.sketch({ face })` uses (the kernel's
  *  `planeFrame` with `ax: 1`): X = the part's X laid onto the face (its Y on a face square to X), origin = the part
@@ -134,19 +136,23 @@ export function pointCount(marks: Mark[]) {
 }
 
 /** A circle from its centre and a point on its rim, both on the face (carried onto its plane). */
-export function circleMark(on: On, f: Frame, c: V3, rim: V3): Mark {
+export function circleMark(on: On, f: Frame, c: V3, rim: V3, flat = true): Mark {
   const a = toUV(f, c), b = toUV(f, rim), r = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const at: [number, number] = [r1(a[0]), r1(a[1])];
   const pts: V3[] = [];
   for (let k = 0; k < 4; k++) { const t = k * Math.PI / 2; pts.push(r1v(fromUV(f, a[0] + r * Math.cos(t), a[1] + r * Math.sin(t)))); }
+  // On a curved face `f` is the plane touching it at the centre: no sketch can take its coordinates, so only the
+  // size, the 3D points and the normal go out.
+  if (!flat) return { ...on, kind: "circle", flat: false, r: r1(r), normal: r3v(f.n), points: [r1v(fromUV(f, a[0], a[1])), ...pts] };
   return { ...on, kind: "circle", flat: true, at, r: r1(r), uv: [at], points: [r1v(fromUV(f, a[0], a[1])), ...pts] };
 }
 
 /** A rectangle between two corners, its sides along the face frame's axes. */
-export function rectMark(on: On, f: Frame, p: V3, q: V3): Mark {
+export function rectMark(on: On, f: Frame, p: V3, q: V3, flat = true): Mark {
   const a = toUV(f, p), b = toUV(f, q);
   const u0 = Math.min(a[0], b[0]), u1 = Math.max(a[0], b[0]), v0 = Math.min(a[1], b[1]), v1 = Math.max(a[1], b[1]);
   const uv: [number, number][] = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => [r1(u), r1(v)]);
+  if (!flat) return { ...on, kind: "rect", flat: false, w: r1(u1 - u0), h: r1(v1 - v0), normal: r3v(f.n), points: uv.map(([u, v]) => r1v(fromUV(f, u, v))) };
   return {
     ...on, kind: "rect", flat: true, at: [r1((u0 + u1) / 2), r1((v0 + v1) / 2)], w: r1(u1 - u0), h: r1(v1 - v0), uv,
     points: uv.map(([u, v]) => r1v(fromUV(f, u, v))),
@@ -193,7 +199,7 @@ export function marksText(marks: Mark[]): string {
   if (!marks.length) return "";
   return `\n\nMarked on the model by the user (when they say "here", "this", "along this", "these", they mean these marks, by number):\n${JSON.stringify(marks)}\n` +
     "Each mark lies on the face named in `face`. A picture mark (kind \"picture\") is a photo or sketch the user dropped on that face as a reference: it is attached to this message as image `picture.image` (counted among the dropped pictures, after the picture of the view when one is sent), `points[0]`/`at` is where it was dropped and `normal` the face's outward normal; read sizes, shapes and text from it when the user asks (\"make this\", \"like the photo\"), and say what you took from it. A region mark (kind \"region\") is a loop the user drew round part of the model: `faces` are the faces seen inside it with their share of the area (largest first; `face` is the largest), `box` its [min, max] corners and `points[0]` its middle, part coordinates; \"this area\" or \"round these\" means all of its faces, e.g. a fillet on the edges between them or a shell, colour or check of just those faces. A point mark (kind \"point\") is one spot the user clicked, in order: \"here, here and here\" means the point marks by number, one item per point (a hole, a boss, a fastener…); `normal` is the face's outward normal there. For a flat face (flat: true), `at` (centre, or the point), `r` (circle radius), `w`/`h` (rectangle width along the sketch X and height along Y) and `uv` (points) are in that face's sketch frame: " +
-    "the frame `p.sketch({ face: mark.face })` uses, so a sketch on that face can take them as they are. `points` are part coordinates (mm). The marks are rough hints drawn by hand: round to sensible sizes unless the user gives exact ones. " +
+    "the frame `p.sketch({ face: mark.face })` uses, so a sketch on that face can take them as they are. A circle or rectangle drawn on a curved face (flat: false) lies in the plane touching the face where it was started: it has no `at`/`uv`, only `r` or `w`/`h`, `normal` (the face's outward normal there) and `points` (circle: centre, then four rim points; rectangle: its corners); never sketch on that face with it, use a plane or a hole at `points[0]` along `normal` instead. `points` are part coordinates (mm). The marks are rough hints drawn by hand: round to sensible sizes unless the user gives exact ones. " +
     "When the request holds [#n], the user spoke it while making mark n: [#n] stands right after the words said at that moment, so \"a hole here [#1] and a slot here [#2]\" means the hole at mark 1 and the slot at mark 2. " +
     "In the script, mc.marks() returns the same list, e.g. `const m = mc.marks()[0]; const k = p.sketch({ face: m.face }); k.circle(m.at[0], m.at[1], m.r);` or, for points on one flat face, `const ps = mc.marks().filter(m => m.kind === \"point\"); const k = p.sketch({ face: ps[0].face }); for (const m of ps) k.circle(m.at[0], m.at[1], 3);`.";
 }
