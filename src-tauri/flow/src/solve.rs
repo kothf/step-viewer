@@ -138,6 +138,95 @@ pub(crate) mod native {
         0.0
     }
 
+    /// The boundary-face and wall terms of the momentum rows, per cell (its boundary faces in their order, then its wall).
+    pub unsafe extern "C" fn fmombnd(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
+        unsafe {
+            let (cbp, cbf, kind, bflux, bA, bn, baxis, bd, muB, ub, bopp) = (i(ip, 0), i(ip, 1), b(ip, 2), f(ip, 3), f(ip, 4), f(ip, 5), b(ip, 6), f(ip, 7), f(ip, 8), f(ip, 9), b(ip, 10));
+            let bsign = b(ip, 11) as *const i8;
+            let (wallA, wallP, atOpening, muW, wallD, wallH, wallR, vw) = (f(ip, 12), i(ip, 13), b(ip, 14), f(ip, 15), f(ip, 16), f(ip, 17), f(ip, 18), f(ip, 19));
+            let U = [f(ip, 20), f(ip, 21), f(ip, 22)];
+            let G = [f(ip, 23), f(ip, 24), f(ip, 25)];
+            let aP = f(ip, 26);
+            let B = [f(ip, 27), f(ip, 28), f(ip, 29)];
+            let probe = *ip.add(30) == 1;
+            let hasVw = *ip.add(31) == 1;
+            let (rho, mu) = (*fp, *fp.add(1));
+            for c in lo..hi {
+                for q0 in *cbp.add(c) as usize..*cbp.add(c + 1) as usize {
+                    let i = *cbf.add(q0) as usize;
+                    let k = *kind.add(i);
+                    let F = *bflux.add(i);
+                    if k == 0 { continue; }
+                    if k == 3 {
+                        if F > 0.0 { *aP.add(c) += F; }
+                        else if F < 0.0 { let v = F / (rho * *bA.add(i)); for q in 0..3 { *B[q].add(c) -= F * v * *bn.add(3 * i + q); } }
+                        continue;
+                    }
+                    let ax = *baxis.add(i) as usize;
+                    let h = 2.0 * *bd.add(i);
+                    let D = *muB.add(i) * *bA.add(i) / *bd.add(i);
+                    *aP.add(c) += D;
+                    for q in 0..3 {
+                        let v = *ub.add(3 * i + q);
+                        *B[q].add(c) += D * v;
+                        if *bopp.add(i) != 0 && *muB.add(i) <= 1.02 * mu { *B[q].add(c) += mu * *bA.add(i) * 2.0 * (2.0 * (v - *U[q].add(c)) - h * *bsign.add(i) as f64 * *G[q].add(3 * c + ax)) / (3.0 * h); }
+                        if F < 0.0 { *B[q].add(c) -= F * v; }
+                    }
+                    if F > 0.0 { *aP.add(c) += F; }
+                }
+                if *wallA.add(c) == 0.0 { continue; }
+                let pcell = if probe && *atOpening.add(c) == 0 { *wallP.add(c) } else { -1 };
+                if pcell < 0 {
+                    let D = *muW.add(c) * *wallA.add(c) / *wallD.add(c);
+                    *aP.add(c) += D;
+                    if hasVw { for q in 0..3 { *B[q].add(c) += D * *vw.add(3 * c + q); } }
+                    continue;
+                }
+                let pc = pcell as usize;
+                let D = *muW.add(c) * *wallA.add(c) / *wallH.add(c);
+                *aP.add(c) += D;
+                for q in 0..3 {
+                    let g = G[q];
+                    let v = *U[q].add(pc) + *g.add(3 * pc) * *wallR.add(3 * c) + *g.add(3 * pc + 1) * *wallR.add(3 * c + 1) + *g.add(3 * pc + 2) * *wallR.add(3 * c + 2);
+                    let extra = if hasVw { D * *vw.add(3 * c + q) } else { 0.0 };
+                    *B[q].add(c) += D * *U[q].add(c) - D * v + extra;
+                }
+            }
+        }
+        0.0
+    }
+
+    /// The hold on small cells, per held cell.
+    pub unsafe extern "C" fn fmomsmall(ip: *const Ip, _fp: *const f64, lo: usize, hi: usize) -> f64 {
+        unsafe {
+            let (sc, sT, aP) = (i(ip, 0), f(ip, 1), f(ip, 2));
+            let U = [f(ip, 3), f(ip, 4), f(ip, 5)];
+            let B = [f(ip, 6), f(ip, 7), f(ip, 8)];
+            for j in lo..hi {
+                let (c, T) = (*sc.add(j) as usize, *sT.add(j));
+                *aP.add(c) += T;
+                for q in 0..3 { *B[q].add(c) += T * *U[q].add(c); }
+            }
+        }
+        0.0
+    }
+
+    /// The links of sliver cells to their neighbours, all in one item (each reads what the ones before wrote).
+    pub unsafe extern "C" fn fmomlink(ip: *const Ip, _fp: *const f64, lo: usize, hi: usize) -> f64 {
+        unsafe {
+            let (lS, lM, lKs, lKm, aP, aN) = (i(ip, 0), i(ip, 1), i(ip, 2), i(ip, 3), f(ip, 4), f(ip, 5));
+            let n = *ip.add(6) as usize;
+            if lo == 0 && hi > 0 {
+                for j in 0..n {
+                    let (c, x) = (*lS.add(j) as usize, *lM.add(j) as usize);
+                    let G = 10.0 * *aP.add(c);
+                    *aP.add(c) += G; *aN.add(*lKs.add(j) as usize) += G; *aP.add(x) += G; *aN.add(*lKm.add(j) as usize) += G;
+                }
+            }
+        }
+        0.0
+    }
+
     /// One level of `gradient_skew`, per small cell (its skew faces in their order), then its gradient.
     pub unsafe extern "C" fn fgradskew(ip: *const Ip, _fp: *const f64, lo: usize, hi: usize) -> f64 {
         unsafe {
@@ -348,7 +437,7 @@ struct S<'a> {
     paVal: Vec<f64>, ord: Vec<i32>, cp: Vec<usize>, blocks: bool, mg: Option<Multigrid>,
     probe: bool, atOpening: Vec<u8>,
     porous: Option<Vec<usize>>, pw: Vec<f64>, iface: Vec<usize>, gpPrev: Vec<f64>, gain: Vec<f64>, pFace: Vec<u8>, gpl: Vec<f64>,
-    smallCells: Vec<usize>, smallT: Vec<f64>, fdV: Vec<f64>, freeWalls: bool,
+    smallCells: Vec<usize>, smallCi: Vec<i32>, smallT: Vec<f64>, fdV: Vec<f64>, freeWalls: bool,
     Un: [Vec<f64>; 3], Um: [Vec<f64>; 3], Fn: Vec<f64>, Fm: Vec<f64>, tr: Option<(f64, bool)>,
     it: usize, refMom: f64, refMass: f64, jumpStep: f64,
     sst: Option<Sst>, energy: Option<Energy>,
@@ -652,7 +741,8 @@ impl<'a> S<'a> {
             self.team.run(fmomcell, nc, &[a(&self.cfp), a(&self.cff), a(&m.fso), a(&m.fsn), a(&self.aN), e0, e1, e2, w(&mut self.aP), b0, b1, b2], &[], &[]);
         }
         self.st("mom serial (bnd, walls)");
-        if card::on() {
+        let hostSide = self.corr.is_some() || pb.frames.is_some() || self.tr.is_some() || self.porous.is_some() || !self.jumps.is_empty() || self.entries || self.energy.is_some();
+        if card::on() && hostSide {
             for v in [&self.bflux, &self.muB, &self.muW] { card::rd("mom", v); }
             for q in 0..3 { card::rd("mom", &self.U[q]); card::rd("mom", &self.gu[q]); card::wr("mom", &self.b[q]); }
             card::wr("mom", &self.aP); card::wr("mom", &self.aN);
@@ -667,56 +757,24 @@ impl<'a> S<'a> {
                 self.b[0][c] -= V * (oy * ww - oz * v); self.b[1][c] -= V * (oz * u - ox * ww); self.b[2][c] -= V * (ox * v - oy * u);
             }
         }
-        for i in 0..nb {
-            let k = self.kind[i];
-            let c = m.bcell[i] as usize;
-            let F = self.bflux[i];
-            if k == 0 { continue; }
-            if k == 3 {
-                if F > 0.0 { self.aP[c] += F; }
-                else if F < 0.0 { let v = F / (rho * m.bA[i]); for q in 0..3 { self.b[q][c] -= F * v * m.bn[3 * i + q]; } }
-                continue;
-            }
-            let ax = m.baxis[i] as usize;
-            let h = 2.0 * m.bd[i];
-            let D = self.muB[i] * m.bA[i] / m.bd[i];
-            self.aP[c] += D;
-            for q in 0..3 {
-                let v = self.ub[3 * i + q];
-                self.b[q][c] += D * v;
-                if m.bopp[i] != 0 && self.muB[i] <= 1.02 * mu { self.b[q][c] += mu * m.bA[i] * 2.0 * (2.0 * (v - self.U[q][c]) - h * m.bsign[i] as f64 * self.gu[q][3 * c + ax]) / (3.0 * h); }
-                if F < 0.0 { self.b[q][c] -= F * v; }
-            }
-            if F > 0.0 { self.aP[c] += F; }
-        }
-        let vw = pb.wallVel.as_ref();
-        for c in 0..nc {
-            if m.wallA[c] == 0.0 { continue; }
-            let pcell = if self.probe && self.atOpening[c] == 0 { m.wallP[c] } else { -1 };
-            if pcell < 0 {
-                let D = self.muW[c] * m.wallA[c] / m.wallD[c];
-                self.aP[c] += D;
-                if let Some(vw) = vw { for q in 0..3 { self.b[q][c] += D * vw[3 * c + q]; } }
-                continue;
-            }
-            let pc = pcell as usize;
-            let D = self.muW[c] * m.wallA[c] / m.wallH[c];
-            self.aP[c] += D;
-            for q in 0..3 {
-                let g = &self.gu[q];
-                let v = self.U[q][pc] + g[3 * pc] * m.wallR[3 * c] + g[3 * pc + 1] * m.wallR[3 * c + 1] + g[3 * pc + 2] * m.wallR[3 * c + 2];
-                let extra = match vw { Some(vw) => D * vw[3 * c + q], None => 0.0 };
-                self.b[q][c] += D * self.U[q][c] - D * v + extra;
-            }
+        {
+            let vw = pb.wallVel.as_ref();
+            let vwp = match vw { Some(v) => a(v), None => a(&self.ub) };
+            let (u0, u1, u2) = (a(&self.U[0]), a(&self.U[1]), a(&self.U[2]));
+            let (g0, g1, g2) = (a(&self.gu[0]), a(&self.gu[1]), a(&self.gu[2]));
+            let ap = w(&mut self.aP);
+            let (b0, b1, b2) = { let [x, y, z] = &mut self.b; (w(x), w(y), w(z)) };
+            self.team.run(native::fmombnd, nc, &[a(&self.cbp), a(&self.cbf), a(&self.kind), a(&self.bflux), a(&m.bA), a(&m.bn), a(&m.baxis), a(&m.bd), a(&self.muB), a(&self.ub), a(&m.bopp), a(&m.bsign), a(&m.wallA), a(&m.wallP), a(&self.atOpening), a(&self.muW), a(&m.wallD), a(&m.wallH), a(&m.wallR), vwp, u0, u1, u2, g0, g1, g2, ap, b0, b1, b2], &[self.probe as isize, vw.is_some() as isize], &[rho, mu]);
         }
         if let Some((dt, first)) = self.tr {
             let (b0, b1, b2) = { let [x, y, z] = &mut self.b; (w(x), w(y), w(z)) };
             self.team.run(native::ftime, nc, &[a(&m.vol), w(&mut self.aP), b0, b1, b2, a(&self.Un[0]), a(&self.Un[1]), a(&self.Un[2]), a(&self.Um[0]), a(&self.Um[1]), a(&self.Um[2])], &[if first { 1 } else { 0 }], &[rho / dt]);
         }
-        for i in 0..self.smallCells.len() {
-            let (c, T) = (self.smallCells[i], self.smallT[i]);
-            self.aP[c] += T;
-            for q in 0..3 { self.b[q][c] += T * self.U[q][c]; }
+        if !self.smallCi.is_empty() {
+            let (u0, u1, u2) = (a(&self.U[0]), a(&self.U[1]), a(&self.U[2]));
+            let ap = w(&mut self.aP);
+            let (b0, b1, b2) = { let [x, y, z] = &mut self.b; (w(x), w(y), w(z)) };
+            self.team.run(native::fmomsmall, self.smallCi.len(), &[a(&self.smallCi), a(&self.smallT), ap, u0, u1, u2, b0, b1, b2], &[], &[]);
         }
         if let (Some(cells), Some((pa, pbq))) = (self.porous.as_ref(), pb.porous.as_ref()) {
             for &c in cells {
@@ -738,10 +796,9 @@ impl<'a> S<'a> {
             }
         }
         if let Some(t) = self.sst.as_ref() {
-            for i in 0..t.linkS.len() {
-                let (c, x) = (t.linkS[i] as usize, t.linkM[i] as usize);
-                let G = 10.0 * self.aP[c];
-                self.aP[c] += G; self.aN[t.linkKs[i] as usize] += G; self.aP[x] += G; self.aN[t.linkKm[i] as usize] += G;
+            if !t.linkS.is_empty() {
+                let n = t.linkS.len() as isize;
+                self.team.run(native::fmomlink, 1, &[a(&t.linkS), a(&t.linkM), a(&t.linkKs), a(&t.linkKm), w(&mut self.aP), w(&mut self.aN)], &[n], &[]);
             }
         }
         if let Some(e) = self.energy.as_ref() { e.buoyancy(m, &mut self.b); }
@@ -975,7 +1032,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
         kind, ub, pFix, pZero, uFix, uFree, open, jumps, jumpA, jumpJ: vec![0.0; bc.len()], jumpS: vec![0.0; bc.len()], entries,
         cflux, ffz, corr, ffw, zone, paVal: vec![0.0; nl], ord, cp, blocks, mg: None, probe, atOpening,
         porous: None, pw: m.fw.clone(), iface: Vec::new(), gpPrev: Vec::new(), gain: Vec::new(), pFace: Vec::new(), gpl: Vec::new(),
-        smallCells: Vec::new(), smallT: Vec::new(), fdV: m.fd.clone(), freeWalls,
+        smallCells: Vec::new(), smallCi: Vec::new(), smallT: Vec::new(), fdV: m.fd.clone(), freeWalls,
         Un: [vec![0.0; nc], vec![0.0; nc], vec![0.0; nc]], Um: [vec![0.0; nc], vec![0.0; nc], vec![0.0; nc]], Fn: vec![0.0; nf], Fm: vec![0.0; nf], tr: None,
         it: 0, refMom: 0.0, refMass: 0.0, jumpStep: 0.0, sst: None, energy: None, cur: "setup", cgSteps: Vec::new(), #[cfg(feature = "gpu")] card: card(), prof: if std::env::var_os("MC_FLOW_PROF").is_some() { Some((std::time::Instant::now(), Vec::new())) } else { None },
     };
@@ -1047,7 +1104,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
         for c in 0..nc {
             if all != 0.0 || m.share[c] < 0.5 {
                 let A = jmin(jmin(m.cs[3 * c] * m.cs[3 * c + 1], m.cs[3 * c + 1] * m.cs[3 * c + 2]), m.cs[3 * c] * m.cs[3 * c + 2]);
-                s.smallCells.push(c);
+                s.smallCells.push(c); s.smallCi.push(c as i32);
                 let hl = if m.share[c] < 0.5 { set.hold * (1.0 - 2.0 * m.share[c]) } else { 0.0 };
                 s.smallT.push(rho * uRef * A * (all + hl + set.sliver * jmax(0.0, SLIVER / m.share[c] - 1.0)));
             }
