@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.975.0] - 2026-12-14
+
+### Added
+
+- Assistant: Lasso on the draw bar (key A). Draw a loop round part of the model, on it or beside it, and everything seen inside becomes one marked area, tinted on the faces and numbered like other marks. The Assistant gets the faces in the area, the feature each belongs to and how much of the area each takes, so "round the edges in this area" means those faces.
+- A loop too small, or one with nothing of the model inside, adds no mark and says why. Esc while drawing drops the loop; Undo on the draw bar removes the last area.
+
+### Changed
+
+- Mark labels that would sit on each other on screen now step apart, so each stays easy to click.
+
 ## [1.974.0] - 2026-12-14
 
 ### Added
@@ -6940,7 +6951,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.974.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.975.0...HEAD
+[1.975.0]: https://github.com/kothf/step-viewer/compare/v1.974.0...v1.975.0
 [1.974.0]: https://github.com/kothf/step-viewer/compare/v1.973.0...v1.974.0
 [1.973.0]: https://github.com/kothf/step-viewer/compare/v1.972.0...v1.973.0
 [1.972.0]: https://github.com/kothf/step-viewer/compare/v1.971.0...v1.972.0
