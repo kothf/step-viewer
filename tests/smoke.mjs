@@ -23184,12 +23184,12 @@ return res.maxDisplacement;`);
       }, ptop);
       await ap.waitForFunction(() => window.__sv.aiDraw?.()?.marks?.[0]?.kind === "picture", null, { timeout: 10000 }).catch(() => {});
       const pic = await ap.evaluate(() => { const m = window.__sv.aiDraw?.()?.marks?.[0]; return m ? { kind: m.kind, face: m.face, feature: m.feature, picture: m.picture, z: m.points[0][2] } : null; });
-      const pchip = await ap.evaluate(() => document.querySelector("#rp-ai .ai-markchip")?.textContent ?? "");
+      const picChip = await ap.evaluate(() => document.querySelector("#rp-ai .ai-markchip")?.textContent ?? "");
       const pimg = await ap.evaluate(() => !!document.querySelector('.ai-mark.pic[data-mark="1"] img'));
       await ap.keyboard.press("Escape");
       if (await ap.$("#rp-ai [data-ai=unmark]")) await ap.click("#rp-ai [data-ai=unmark]");
-      check(pic?.kind === "picture" && !!pic.face && pic.picture?.image === 1 && pic.picture?.name === "logo.png" && Math.abs(pic.z - 4) < 0.1 && /1 picture/.test(pchip) && pimg,
-        `1.976: a PNG dropped on the base top becomes picture 1 on that face with a thumbnail; the chip says 1 picture (${JSON.stringify({ pic, pchip, pimg })})`);
+      check(pic?.kind === "picture" && !!pic.face && pic.picture?.image === 1 && pic.picture?.name === "logo.png" && Math.abs(pic.z - 4) < 0.1 && /1 picture/.test(picChip) && pimg,
+        `1.976: a PNG dropped on the base top becomes picture 1 on that face with a thumbnail; the chip says 1 picture (${JSON.stringify({ pic, picChip, pimg })})`);
     }
     // 1.942 (AI2a): a picked edge shows as a chip, goes with the request and reaches mc.selection(); × leaves it out.
     // a vertical outer corner of the base or upright (|x| = 30, convex): a 1 mm fillet takes L·(1 − π/4)
