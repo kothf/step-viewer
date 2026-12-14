@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.973.0] - 2026-12-14
+
+### Added
+
+- Lighten my part in the Assistant panel, with no key: from a solved static study it finds where a flat plate can lose material, cuts pockets with a floor or windows through it with ribs left round them, keeps each pocket narrow enough that the plate still has the safety factor you ask for, and after you solve the study again shows the safety factor before and after and the grams saved.
+
+### Fixed
+
+- Assistant panel sections no longer raise an error when one redraws after it was taken off the page.
+
 ## [1.972.0] - 2026-12-13
 
 ### Added
@@ -6922,7 +6932,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.972.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.973.0...HEAD
+[1.973.0]: https://github.com/kothf/step-viewer/compare/v1.972.0...v1.973.0
 [1.972.0]: https://github.com/kothf/step-viewer/compare/v1.971.0...v1.972.0
 [1.971.0]: https://github.com/kothf/step-viewer/compare/v1.970.0...v1.971.0
 [1.970.0]: https://github.com/kothf/step-viewer/compare/v1.969.0...v1.970.0

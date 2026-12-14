@@ -75,6 +75,7 @@ Out of scope: a hosted model or any service paid by us (the user brings their ow
 | AI10 | Check my assembly: no key needed. In an open assembly, what keeps it from being placed right: nothing fixed, mates that cannot be met or lost their face, the same mate twice, mates between two fixed components, components that can still move (with how many ways) or have no mates, two copies of one part in the same place; Check for clashes lists overlapping pairs with their volume. Each line has Show and the fix (Fix, Mate, Edit, Suppress, Delete), one undo step each. | AT-AI10-1..4 pass |
 | AI11 | Vault smart search: no key needed. The vault's search box reads a plain sentence in English or Russian ("released aluminium parts changed last week", "assemblies with bracket", "my drawings") into the conditions the Advanced search dialog has: kind, lifecycle state, checked out, revision, dates, data card values, files used inside, words. What it understood is shown as chips under the box, each one can be taken off; when nothing matches it offers the search without one condition, with how many files that finds. Ask the Assistant (with a provider) reads a sentence the rules could not, sending only the words and the vault's field, state and kind names. Then, one by one: cost and process estimate, generative lightweighting | AT-AI11-1..4 pass |
 | AI12 | Cost and process estimate: no key needed. For the open part, what one part and a batch would cost by CNC milling, FDM printing, resin printing and laser cut and bent sheet metal, each with its lines (stock, machine time, set-up shared by the batch, finishing), the cheapest marked; a table of cost per part at 1, 10, 100 and 1000; every rate typed in the section and kept; Copy as CSV; Ask how to make it cheaper fills the request box. Then generative lightweighting | AT-AI12-1..5 pass |
+| AI13 | Lighten my part: no key needed. From a solved static study of a part of one material, pockets with a floor (or windows through) in a flat plate face where the stress is low, ribs left round them, each pocket narrow enough that the plate's section keeps the safety factor asked for; cut by a macro as one undo step under review; after Solve the study again the safety factor before → after and the grams saved | AT-AI13-1..5 pass |
 
 Limits named up front:
 
@@ -173,6 +174,15 @@ Limits named up front:
 | FR-AI-101 | The cheapest process is marked and named in the section's summary. Each process row opens its lines, which add up to its cost per part. A batch size field (whole number 1 to 1,000,000; refused with a message under the field, nothing else changes); a table of cost per part at 1, 10, 100 and 1000 with the cheapest of each row marked. |
 | FR-AI-102 | Rates (currency, machine and labour per hour, filament and resin per kg) can be typed and are kept in this browser; a bad value is refused under its field; Use the starting rates puts them back. Copy as CSV puts the table in English on the clipboard. Ask how to make it cheaper (with a provider set up) fills the request box with the figures and sends nothing. |
 | FR-AI-103 | Limits named at the start: figures are rough shop estimates from geometry and typed rates, not quotes; no tool paths, nesting or supports are worked out; prices per kg are typical for the material class; times scale with volume, area and outline, so a part with many small features may take longer than shown. |
+
+### 4.3g Lighten my part (AI13)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AI-110 | Section Lighten my part in the Assistant panel, with no key. It needs a part (not an assembly) of one material with a solved, fresh static study; otherwise it says which of these is missing, and Solve the study solves it. Settings: safety factor to keep (1 or more), cut (pockets with a floor or windows through the plate), rib width and floor (automatic or typed, mm), face (largest free plate face, or any flat face with a parallel face behind it; faces holding a support or a load are offered off with the reason). A bad value is refused under its field and keeps the text. |
+| FR-AI-111 | Find where to cut: the plate face is gridded; a cell may be cut where the von Mises stress within a rib width is under yield / (safety factor × 2), 2 being the stress concentration at a pocket edge; the largest rectangles of such cells, shrunk by half a rib, become pockets (up to 12). Each pocket is then narrowed until, across the plate in both directions, the section left (plate minus the pockets crossing that line, with the floor) carries the pocket's highest stress × 2 within the limit (section modulus ratio of the cut section, never less than its area ratio). With nothing left it gives the reason. Windows are refused when the face across holds a support or a load. Find smaller pockets shrinks them again. |
+| FR-AI-112 | Cut the pockets runs a macro with the depth as a variable; the result is under review like any Assistant change (Keep = one undo step "AI: …", Discard puts the part back). After Solve the study again the section shows the safety factor before → after and the grams saved, and warns when it fell under the asked value. |
+| FR-AI-113 | Limits named at the start: flat plate faces only; the stress is read from the study as it was before the cut, so the study must be solved again to check; one material only; no topology optimisation; pockets are rectangles with straight ribs. |
 
 ### 4.4 Drawings (AI4, AI5)
 
@@ -276,6 +286,11 @@ Reference part for AI1, an L bracket: base 60 (X) × 40 (Y) × 4, upright 60 × 
 | AT-AI12-3 | Sheet metal part 2 mm thick with 2 bends; then the block | Blank with 15 % scrap, laser on a 300 mm outline, 2 bends; the block is off with "Not a sheet metal part"; with no material "Pick a material for the part" |
 | AT-AI12-4 | Same block, quantity table and CSV; batch 2.5 and a rate of −1 | FDM is cheapest; the table has 1, 10, 100, 1000, CNC per part falls with the batch, 33.22 € at 10; CSV starts with the English heading and has CNC,Total,33.22,332.18; 2.5 and −1 are refused with their messages |
 | AT-AI12-5 | Russian UI, hands-on through the panel | No English left in the section, material names in Russian, Tab goes from a changed rate to the next field, axe finds nothing serious |
+| AT-AI13-1 | Plate 200 × 120 × 5 with a boss | The plate faces are found with their 5 mm thickness |
+| AT-AI13-2 | Same plate held at one end, loaded at the other, solved, safety factor 2 | Pockets only where the stress is low, ribs round them; the section across each pocket keeps it within the limit; one pocket of about 4,400 mm², 30 to 80 g |
+| AT-AI13-3 | Cut the pockets | The volume falls by the plan's amount; the depth is a variable |
+| AT-AI13-4 | Windows; a busy face across | Windows go through; a face across holding a load refuses windows with the reason to use pockets |
+| AT-AI13-5 | No yield, a highly stressed part, Find smaller pockets; hands-on LT-1..9 | The reasons say why; smaller pockets on Find again; after solving again the safety factor stays at or above 2; Russian clean, axe finds nothing serious |
 
 ---
 

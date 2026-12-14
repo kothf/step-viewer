@@ -23254,6 +23254,13 @@ return res.maxDisplacement;`);
     check((/Pick a material/.test(String(c12.cnc)) || c12.cnc > 0) && /Not a sheet metal/.test(String(c12.sheet)) && c12.fdm > 0 && c12.sla > 0 &&
       /whole number/.test(bad12.msg) && bad12.qty === 10 && c12b.qty === 100 && c12b.fdm < c12.fdm && /^Process,Item/.test(c12b.csv) && sent.length === sent12,
       `1.971: Cost estimate prices printing, sheet metal off with its reason, batch 0 refused, 100 lowers FDM per part (${JSON.stringify({ c12, bad12, c12b })})`);
+    // 1.973 (AI13): Lighten my part needs no model call and says what it waits for: a solved static study.
+    const sent13 = sent.length;
+    await ap.evaluate(() => { const d = document.querySelector(".ai-light"); if (d && !d.open) d.querySelector("summary").click(); });
+    await ap.waitForTimeout(300);
+    const l13 = await ap.evaluate(() => ({ why: window.__sv.ai().light?.why ?? "", find: !!document.querySelector(".ai-light [data-light=find]"), shown: document.querySelector(".ai-light [data-v=lightwhy]")?.textContent ?? "" }));
+    check(/static study/.test(l13.why) && /static study/.test(l13.shown) && !l13.find && sent.length === sent13,
+      `1.973: Lighten my part says it needs a solved static study and offers no Find yet, no model call (${JSON.stringify(l13)})`);
     await ctx.close();
   }
   // 1.923: a command's panel takes the keyboard when it opens, and Ctrl+Z inside it closes it without undoing the document.
