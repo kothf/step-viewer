@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.972.0] - 2026-12-13
+
+### Added
+
+- Assistant: options side by side. Ask for two to four options ("give me 3 options for the lid") and the Assistant builds each one and shows them as cards with a small picture, a title and the volume.
+- The first option is on the model. Click a card, press its number or use the arrow keys to see another on the model in its place; Keep keeps the one shown as one undo step, Discard puts the part back.
+- An option that does not build is tried once more on its own; if it still fails, its card says why and the others stay usable.
+
 ## [1.971.0] - 2026-12-13
 
 ### Added
@@ -6914,7 +6922,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.971.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.972.0...HEAD
+[1.972.0]: https://github.com/kothf/step-viewer/compare/v1.971.0...v1.972.0
 [1.971.0]: https://github.com/kothf/step-viewer/compare/v1.970.0...v1.971.0
 [1.970.0]: https://github.com/kothf/step-viewer/compare/v1.969.0...v1.970.0
 [1.969.0]: https://github.com/kothf/step-viewer/compare/v1.968.0...v1.969.0
