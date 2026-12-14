@@ -223,8 +223,10 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         + row("Analysis threads", "Cores a structural, thermal or flow analysis may use. Fewer leaves the computer free for other work.", sel(`data-p="simThreads"`, counts(p.simThreads, threadsFor(cores), 1, Math.max(cores, 1))))
         + chk("drawHelper", "Drawing helper", "A second process makes exact drawing views on computers with 4 or more threads.")
         + (isDesktop() ? chk("nativeSolver", "Native code", "The app opens files, solves analyses and builds flow grids with its own code on all cores instead of the web engine. Turn it off only to compare results.") : ""))
-      + (isDesktop() ? group("Graphics card",
-        chk("flowGpu", "Flow on the graphics card", "Flow solves run on a separate graphics card. The first solve checks the card against the processor; a card that disagrees, fails or runs out of memory hands the solve back. Tried only on older cards so far.")) : ""),
+      + (isDesktop() ? group("Flow solving",
+        chk("flowGpu", "Use the graphics card", "Needs a separate card. It can be faster on recent ones and is slower than the processor on older ones. The first solve is checked, and the processor takes over on any disagreement or failure. Flow results say where each solve ran.")
+          // the reason it is greyed out, inside its own row so the settings search shows and hides it with the row
+          .replace(/<\/span><\/label>$/, `<span class="set-help set-why" id="set-gpuneeds" data-v="gpuneeds" hidden>${esc(t("Turn on Native code above to use it."))}</span></span></label>`)) : ""),
     assistant: assistantPage(row, group),
     materials: group("New parts",
       row("Material of new parts", "New parts start with this material; parts you already have keep theirs. Change a part's material in its properties.", id =>
@@ -355,6 +357,15 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
   const onBox = dlg.querySelector<HTMLInputElement>('[data-p="diskCache"]'), limitSel = dlg.querySelector<HTMLSelectElement>('[data-p="cacheLimit"]');
   const syncLimit = () => { if (onBox && limitSel) limitSel.disabled = !onBox.checked; };
   onBox?.addEventListener("change", syncLimit); syncLimit();
+  // The graphics card runs only in the app's own solver: with Native code off it is greyed out and says why.
+  const nativeBox = dlg.querySelector<HTMLInputElement>('[data-p="nativeSolver"]'), gpuBox = dlg.querySelector<HTMLInputElement>('[data-p="flowGpu"]');
+  const gpuNeeds = dlg.querySelector<HTMLElement>('[data-v="gpuneeds"]');
+  const syncGpu = () => {
+    if (!nativeBox || !gpuBox || !gpuNeeds) return;
+    gpuBox.disabled = !nativeBox.checked; gpuNeeds.hidden = nativeBox.checked;
+    if (gpuBox.disabled) gpuBox.setAttribute("aria-describedby", gpuNeeds.id); else gpuBox.removeAttribute("aria-describedby");
+  };
+  nativeBox?.addEventListener("change", syncGpu); syncGpu();
   clearBtn.addEventListener("click", () => {
     clearBtn.disabled = true;
     sizeEl.textContent = t("Clearing…");
@@ -452,7 +463,7 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
     });
     const def = parseSnaps(DEFAULT_PREFS.snaps);
     root.querySelectorAll<HTMLInputElement>("[data-sksnap]").forEach(el => (el.checked = def.has(el.dataset.sksnap as never)));
-    showMat(); syncLimit();
+    showMat(); syncLimit(); syncGpu();
   };
   const flash = (text: string) => {
     const none = dlg.querySelector<HTMLElement>(".set-none")!;
