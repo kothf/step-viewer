@@ -1,13 +1,15 @@
 // The desktop shell's flow solver (src-tauri/flow) against the page's on the same problems: every field and the
 // residual history must agree bit for bit. node bench/run.mjs bench/flownative.bench.ts
 // (NATIVE_RUN = the mc-flow-run binary, default src-tauri/flow/target/release/mc-flow-run; ONLY = case names;
-// NATIVE_THREADS 0 = one thread in the shell)
+// NATIVE_THREADS 0 = one thread in the shell; NATIVE_CARD=1 = the shell solves on the graphics card (build with
+// --features gpu; MC_ALLOW_CPU=1 takes a software card such as lavapipe): fields within CARD_TOL of the page's,
+// the card's own check passed and nothing was handed back to the processor)
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildMesh } from "../src/flow/mesh";
-import { flowBlock, nativeJump, readFlowResult } from "../src/flow/native";
+import { flowBlock, nativeJump, readFlowResult, takeCard } from "../src/flow/native";
 import { fanRise } from "../src/flow/run";
 import { solveFlow, type FlowProblem, type FlowSettings } from "../src/flow/solve";
 
@@ -121,6 +123,8 @@ const CASES: Record<string, () => [FlowProblem, FlowSettings]> = {
 };
 
 const only = process.env.ONLY?.split(",");
+const card = process.env.NATIVE_CARD === "1", CARD_TOL = Number(process.env.CARD_TOL ?? 2e-3);
+const env = card ? { ...process.env, MC_FLOW_CARD: "auto" } : process.env;
 let bad = 0;
 for (const [name, make] of Object.entries(CASES)) {
   if (only && !only.includes(name)) continue;
@@ -131,10 +135,25 @@ for (const [name, make] of Object.entries(CASES)) {
   const pf = join(dir, name + ".mcfl"), rf = join(dir, name + ".res");
   writeFileSync(pf, flowBlock(pb, set));
   t = performance.now();
-  execFileSync(bin, [pf, rf, process.env.NATIVE_THREADS ?? "1"], { stdio: ["ignore", "ignore", "inherit"] });
+  execFileSync(bin, [pf, rf, process.env.NATIVE_THREADS ?? "1"], { stdio: ["ignore", "ignore", "inherit"], env });
   const natMs = performance.now() - t;
   const nr = readFlowResult(new Uint8Array(readFileSync(rf)));
   const diffs: string[] = [];
+  if (card) {
+    const note = takeCard();
+    if (!note?.name || note.why || note.redone || note.checked == null || note.checked > CARD_TOL) diffs.push(`card note ${JSON.stringify(note)}`);
+    for (const k of ["u", "v", "w", "p", "k", "omega", "mut"] as const) {
+      const a = ts[k], b = nr[k];
+      if (!a && !b) continue;
+      if (!a || !b || a.length !== b.length) { diffs.push(`${k} missing or length ${a?.length}/${b?.length}`); continue; }
+      let top = 0, worst = 0;
+      for (let i = 0; i < a.length; i++) { top = Math.max(top, Math.abs(a[i])); worst = Math.max(worst, Math.abs(a[i] - b[i])); }
+      if (!(worst <= CARD_TOL * top)) diffs.push(`${k} worst ${worst.toExponential(2)} of ${top.toExponential(2)}`);
+    }
+    if (diffs.length) bad++;
+    console.log(`${name}: ${pb.mesh.nc} cells, card ${note?.name}, check ${note?.checked?.toExponential(2)}, page ${(tsMs / 1000).toFixed(2)} s, card ${(natMs / 1000).toFixed(2)} s: ${diffs.length ? "DIFFER\n  " + diffs.join("\n  ") : "within " + CARD_TOL}`);
+    continue;
+  }
   for (const k of ["u", "v", "w", "p", "flux", "bflux", "muW", "muB"] as const) {
     const a = ts[k], b = nr[k];
     if (a.length !== b.length) { diffs.push(`${k} length ${a.length}/${b.length}`); continue; }

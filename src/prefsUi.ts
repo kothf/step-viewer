@@ -222,7 +222,9 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         + chk("spareKernel", "Keep a kernel ready", "One waits set up, so the next part or file opens without the start-up pause. Always off on devices with 4 GB of memory or less.")
         + row("Analysis threads", "Cores a structural, thermal or flow analysis may use. Fewer leaves the computer free for other work.", sel(`data-p="simThreads"`, counts(p.simThreads, threadsFor(cores), 1, Math.max(cores, 1))))
         + chk("drawHelper", "Drawing helper", "A second process makes exact drawing views on computers with 4 or more threads.")
-        + (isDesktop() ? chk("nativeSolver", "Native code", "The app opens files, solves analyses and builds flow grids with its own code on all cores instead of the web engine. Turn it off only to compare results.") : "")),
+        + (isDesktop() ? chk("nativeSolver", "Native code", "The app opens files, solves analyses and builds flow grids with its own code on all cores instead of the web engine. Turn it off only to compare results.") : ""))
+      + (isDesktop() ? group("Graphics card",
+        chk("flowGpu", "Flow on the graphics card", "Flow solves run on a separate graphics card. The first solve checks the card against the processor; a card that disagrees, fails or runs out of memory hands the solve back. Tried only on older cards so far.")) : ""),
     assistant: assistantPage(row, group),
     materials: group("New parts",
       row("Material of new parts", "New parts start with this material; parts you already have keep theirs. Change a part's material in its properties.", id =>

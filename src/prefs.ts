@@ -9,7 +9,7 @@ export type PrefKey =
   | "autoRels" | "showRels" | "modelSnap" | "slotDims" | "addDims" | "grid" | "gridSnap" | "gridStep"
   | "shade" | "snaps" | "importQuality" | "projectFace" | "newMaterial"
   | "tangentEdges" | "projection" | "animateView" | "navCube" | "lasso" | "pickRadius"
-  | "diskCache" | "cacheLimit" | "spareKernel" | "kernelWorkers" | "simThreads" | "drawHelper" | "nativeSolver"
+  | "diskCache" | "cacheLimit" | "spareKernel" | "kernelWorkers" | "simThreads" | "drawHelper" | "nativeSolver" | "flowGpu"
   | "drwSize" | "drwPortrait" | "drwFormat" | "drwProjection" | "drwText" | "drwArrow" | "drwLines" | "drwLin" | "drwAng" | "drwAuthor" | "drwCompany"
   | "asmCollide" | "toolboxAuto" | "asmFillHoles" | "asmBom" | "simPasses" | "simAmbient" | "simAuto" | "flowLevel" | "tunnelLevel" | "windSpeed";
 
@@ -75,6 +75,8 @@ export interface Prefs {
   drawHelper: boolean;
   /** Desktop app: the native reader and solvers instead of WebAssembly. */
   nativeSolver: boolean;
+  /** Desktop app: flow solves run on the graphics card (checked against the processor on first use); off by default. */
+  flowGpu: boolean;
   /** New drawings (Settings ▸ Drawings): sheet size, upright, title block ("iso" | "ansi" | "gost" | "user:<id>"), projection. */
   drwSize: string;
   drwPortrait: boolean;
@@ -125,7 +127,7 @@ export const DEFAULT_PREFS: Prefs = {
   grid: false, gridSnap: false, gridStep: 0,
   shade: true, snaps: snapsText(DEFAULT_SNAPS), importQuality: "normal", newMaterial: "",
   tangentEdges: true, projection: "orthographic", animateView: true, navCube: true, lasso: false, pickRadius: 15,
-  diskCache: true, cacheLimit: 0, spareKernel: true, kernelWorkers: -1, simThreads: 0, drawHelper: true, nativeSolver: true,
+  diskCache: true, cacheLimit: 0, spareKernel: true, kernelWorkers: -1, simThreads: 0, drawHelper: true, nativeSolver: true, flowGpu: false,
   drwSize: "A3", drwPortrait: false, drwFormat: "iso", drwProjection: "first", drwText: 3.5, drwArrow: "filled", drwLines: 0.35, drwLin: -1, drwAng: -1,
   drwAuthor: "", drwCompany: "",
   asmCollide: false, toolboxAuto: true, asmFillHoles: true, asmBom: "top",
@@ -177,7 +179,7 @@ export const PREF_STORE: Record<PrefKey, string> = {
   shade: "mc:skShade", snaps: "mc:skSnaps", importQuality: "mc:importQuality", newMaterial: "mc:newMaterial",
   tangentEdges: "mc:tangentEdges", projection: "sv:proj", animateView: "mc:animateView", navCube: "mc:navCube", lasso: "mc:lasso", pickRadius: "mc:pickRadius",
   diskCache: "mc:diskCache", cacheLimit: "mc:cacheLimit", spareKernel: "mc:spareKernel", kernelWorkers: "mc:kernelWorkers",
-  simThreads: "mc:simThreads", drawHelper: "mc:drawHelper", nativeSolver: "mc:native",
+  simThreads: "mc:simThreads", drawHelper: "mc:drawHelper", nativeSolver: "mc:native", flowGpu: "mc:flowGpu",
   drwSize: "mc:drwSize", drwPortrait: "mc:drwPortrait", drwFormat: "mc:drwFormat", drwProjection: "mc:drwProjection", drwText: "mc:drwText",
   drwArrow: "mc:drwArrow", drwLines: "mc:drwLines", drwLin: "mc:drwLin", drwAng: "mc:drwAng", drwAuthor: "mc:drwAuthor", drwCompany: "mc:drwCompany",
   // the assembly bar, the Toolbox panel and the BOM dialog write the first three themselves

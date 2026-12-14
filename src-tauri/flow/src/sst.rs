@@ -82,6 +82,36 @@ pub struct Sst {
     pub bandC: Vec<i32>, pub bandE: Vec<i32>,
     /// `Turbulence.even` / `pgrad` (see sst.ts): law distance, the wall cells about each, the cell the pressure gradient is read in.
     pub wyl: Vec<f64>, pub nbAt: Option<Vec<usize>>, pub nbOf: Vec<usize>, pub pgc: Vec<usize>, pub pgrad: bool,
+    /// Card team: which elements `walls` reads and writes (built on first use).
+    pub cix: Option<Box<WallIdx>>,
+}
+
+/// The elements `walls` touches, so a card hands over only those: cells under the walls (`cells`), their gradient
+/// components (`grad`), wall faces (`faces`), cells of walls inside cells (`inner`), first wall cells (`prim`) and
+/// cells whose wall ω it sets (`omw` = `prim` + band).
+pub struct WallIdx { pub cells: Vec<u32>, pub grad: Vec<u32>, pub faces: Vec<u32>, pub inner: Vec<u32>, pub prim: Vec<u32>, pub omw: Vec<u32> }
+
+impl WallIdx {
+    pub fn of(t: &Sst) -> WallIdx {
+        let mut cells: Vec<u32> = t.wcell.iter().map(|&c| c as u32).collect();
+        cells.sort(); cells.dedup();
+        let mut gc: Vec<u32> = Vec::new();
+        if t.pgrad {
+            for e in 0..t.wcell.len() {
+                let span = t.nbAt.as_ref().map(|n| (n[e], n[e + 1])).filter(|s| s.1 > s.0);
+                match span { Some((q0, q1)) => for q in q0..q1 { gc.push(t.pgc[t.nbOf[q]] as u32); }, None => gc.push(t.pgc[e] as u32) }
+            }
+            gc.sort(); gc.dedup();
+        }
+        let grad = gc.iter().flat_map(|&o| [3 * o, 3 * o + 1, 3 * o + 2]).collect();
+        let faces = t.wface.iter().filter(|&&i| i >= 0).map(|&i| i as u32).collect();
+        let inner = (0..t.wcell.len()).filter(|&e| t.wface[e] < 0).map(|e| t.wcell[e] as u32).collect();
+        let prim: Vec<u32> = (0..t.wcell.len()).filter(|&e| t.prim[e] != 0).map(|e| t.wcell[e] as u32).collect();
+        let mut omw = prim.clone();
+        omw.extend(t.bandC.iter().map(|&c| c as u32));
+        omw.sort(); omw.dedup();
+        WallIdx { cells, grad, faces, inner, prim, omw }
+    }
 }
 
 impl Sst {
@@ -332,7 +362,7 @@ impl Sst {
             utau: vec![0.0; ne], wcell: cells, wface: faces, wy, wn: ns, prim, kin, omin, alpha, kwall: t.kwall, kFix, wFix,
             gk: vec![0.0; 3 * nc], gw: vec![0.0; 3 * nc], S: vec![0.0; nc], F1: vec![0.0; nc], P: vec![0.0; nc], omW: vec![0.0; nc],
             aP: vec![0.0; nc], aN: vec![0.0; nl], b: vec![0.0; nc], E: vec![0.0; m.nf],
-            linkS, linkM, linkKs, linkKm, bandC, bandE, wyl, nbAt, nbOf, pgc, pgrad: t.pgrad,
+            linkS, linkM, linkKs, linkKm, bandC, bandE, wyl, nbAt, nbOf, pgc, pgrad: t.pgrad, cix: None,
         }
     }
 
