@@ -120,8 +120,11 @@ export class AiDraw {
   marks(): Mark[] { return this.list.map(d => d.mark); }
 
   /** Marks and drawing state, for tests. */
+  /** The last loop's corners and area (px²), for tests. */
+  private lastLoop: { n: number; area: number } | null = null;
+
   state() {
-    return { on: this.on, tool: this.tool, drawing: !!this.press || !!this.lasso, hint: this.hint(), marks: this.marks(), labels: this.list.map(d => d.label?.getAttribute("aria-label") ?? ""), tinted: this.list.filter(d => d.obj instanceof THREE.Mesh && d.obj.visible && this.group.visible && (d.obj.geometry.getAttribute("position")?.count ?? 0) > 0).length };
+    return { lastLoop: this.lastLoop, on: this.on, tool: this.tool, drawing: !!this.press || !!this.lasso, hint: this.hint(), marks: this.marks(), labels: this.list.map(d => d.label?.getAttribute("aria-label") ?? ""), tinted: this.list.filter(d => d.obj instanceof THREE.Mesh && d.obj.visible && this.group.visible && (d.obj.geometry.getAttribute("position")?.count ?? 0) > 0).length };
   }
 
   start(tool?: MarkKind) {
@@ -371,10 +374,17 @@ export class AiDraw {
     const move = (ev: PointerEvent) => {
       if (this.lasso !== L) return;
       ev.preventDefault(); ev.stopImmediatePropagation();
-      const n = L.pts.length;
-      if (Math.hypot(ev.clientX - L.pts[n - 2], ev.clientY - L.pts[n - 1]) < LASSO_PX) return;
-      L.pts.push(ev.clientX, ev.clientY);
-      this.drawLoop();
+      // A fast hand moves further than one event per frame: the browser folds the moves between frames into one
+      // event, so the loop takes every folded position, not only the last.
+      const all = typeof ev.getCoalescedEvents === "function" ? ev.getCoalescedEvents() : [];
+      let added = false;
+      for (const q of all.length ? all : [ev]) {
+        const n = L.pts.length;
+        if (Math.hypot(q.clientX - L.pts[n - 2], q.clientY - L.pts[n - 1]) < LASSO_PX) continue;
+        L.pts.push(q.clientX, q.clientY);
+        added = true;
+      }
+      if (added) this.drawLoop();
     };
     const up = (ev: PointerEvent) => {
       window.removeEventListener("pointermove", move, true);
@@ -382,6 +392,8 @@ export class AiDraw {
       window.removeEventListener("pointercancel", up, true);
       if (this.lasso !== L) return;
       ev.preventDefault(); ev.stopImmediatePropagation();
+      const n = L.pts.length;
+      if (Math.hypot(ev.clientX - L.pts[n - 2], ev.clientY - L.pts[n - 1]) >= LASSO_PX) L.pts.push(ev.clientX, ev.clientY);
       this.endLoop();
       if (ev.type !== "pointercancel") this.takeLoop(L.pts);
       window.addEventListener("click", ce => { ce.stopImmediatePropagation(); ce.preventDefault(); }, { capture: true, once: true });
@@ -408,6 +420,7 @@ export class AiDraw {
 
   /** The faces seen inside the loop become one area mark. */
   private takeLoop(pts: number[]) {
+    this.lastLoop = { n: pts.length / 2, area: Math.round(loopArea(pts)) };
     if (pts.length < 6 || loopArea(pts) < LASSO_MIN_AREA) {
       this.hint = () => t("Draw a loop round the area, not a dot or a line");
       this.say();
