@@ -262,3 +262,32 @@ canvas[data-ai-draw] { cursor: crosshair; }
 .ai-costwhy li { display: flex; justify-content: space-between; gap: 8px; }
 .ai-costwhy li span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ai-costact { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+
+/* Pins on faces from the answer (AIV5) */
+.ai-pins { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
+.ai-pin { position: absolute; top: 0; left: 0; pointer-events: auto; cursor: pointer; width: 24px; height: 24px; padding: 0; box-sizing: border-box; border-radius: 50% 50% 50% 0;
+  border: 1px solid #b197fc; background: #5f3dc4; color: #fff; font: 600 12px/22px var(--mono); text-align: center; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); user-select: none; }
+.ai-pin.hot, .ai-pin:hover { background: #7048e8; border-color: #e5dbff; }
+.ai-pin.behind { opacity: 0.45; border-style: dashed; }
+.ai-pin.behind.hot { opacity: 0.85; }
+.ai-pin.gone, .ai-pin[hidden], .ai-pins[hidden] { display: none; }
+.ai-pin:focus-visible { outline: 2px solid var(--focus, #4dabf7); outline-offset: 2px; }
+.ai-pin.flash { animation: ai-pinflash 0.9s ease-out 2; }
+@keyframes ai-pinflash { 0% { box-shadow: 0 0 0 0 rgb(177 151 252 / 0.9); } 100% { box-shadow: 0 0 0 14px rgb(177 151 252 / 0); } }
+@media (prefers-reduced-motion: reduce) { .ai-pin.flash { animation: none; outline: 3px solid #b197fc; } }
+.ai-pintip { position: absolute; z-index: 5; max-width: 260px; pointer-events: none; padding: 4px 8px; border: 1px solid #7048e8; border-radius: 6px; background: var(--panel); color: inherit;
+  font-size: var(--fs-caption); box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); display: flex; flex-direction: column; gap: 2px; }
+.ai-pintip[hidden] { display: none; }
+.ai-pintip i { color: var(--muted); font-style: normal; }
+.ai-pinref { display: inline-flex; align-items: baseline; gap: 3px; padding: 0 4px 0 2px; margin: 0 1px; border: 1px solid #7048e8; border-radius: 10px; background: color-mix(in srgb, #7048e8 10%, transparent);
+  color: inherit; font: inherit; cursor: pointer; min-height: 20px; vertical-align: baseline; }
+button.ai-pinref:hover, .ai-pinref.hot { background: color-mix(in srgb, #7048e8 24%, transparent); }
+.ai-pinref[aria-disabled="true"] { cursor: default; opacity: 0.6; border-style: dashed; }
+.ai-pinref.old { cursor: default; border-color: var(--line); background: transparent; }
+.ai-pinref:focus-visible { outline: 2px solid var(--focus, #4dabf7); outline-offset: 1px; }
+.ai-pinn { display: inline-block; min-width: 16px; height: 16px; border-radius: 8px; background: #5f3dc4; color: #fff; font: 600 11px/16px var(--mono); text-align: center; }
+.ai-pinref.old .ai-pinn { background: var(--muted); }
+.ai-pinref.lit { animation: ai-pinlit 1.2s ease-out; }
+@keyframes ai-pinlit { 0% { background: color-mix(in srgb, #7048e8 45%, transparent); } 100% { background: color-mix(in srgb, #7048e8 10%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .ai-pinref.lit { animation: none; } }
+.ai-pinstog { margin-top: 4px; }

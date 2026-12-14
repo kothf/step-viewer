@@ -962,7 +962,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   private answerCard(text: string, doc: PartDoc | null, pick: Pick, show = true) {
     const shown = this.host.handleView()?.shown();
     const known: Known = {
-      features: (doc?.features ?? []).map(f => ({ id: f.id, name: f.name })),
+      features: [...(doc?.features ?? []), ...(this.host.doc()?.features ?? []).filter(f => !doc?.features.some(g => g.id === f.id))]
+        .map(f => ({ id: f.id, name: f.name })),
       marks: (pick.marks ?? []).map(m => m.n),
       ...(shown ? { faces: new Set(shown.names) } : {}),
     };

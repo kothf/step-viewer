@@ -23131,6 +23131,24 @@ return res.maxDisplacement;`);
       raw = null;
       check(opts.length === 2 && opts[0].on === "true" && opts.every(o => o.pic) && /Taller upright/.test(opts[1].text) && Math.abs(o1 - 16849.934) < 0.01 && Math.abs(o2 - 19249.934) < 0.01 && on2 && Math.abs(back - 18049.934) < 0.01,
         `1.972: two options built side by side with pictures; a click shows option 2 on the model, Esc puts the part back (${JSON.stringify({ opts, o1, o2, on2, back })})`);
+      // 1.973 (AIV5): a question answered in words only: no review, the feature named in brackets gets pin 1 on the model
+      // and a chip in the answer; a click on the chip flashes the pin, Hide pins hides it.
+      const fname = await ap.evaluate(() => window.__sv.model.store.doc.features.filter(f => f.type === "extrude").at(-1)?.name ?? "");
+      raw = `The upright is [${fname}]: it rises from the base. Make it taller in the Parameters.`;
+      const before = sent.length;
+      await ap.fill("#ai-q", "which feature is the upright?");
+      await ap.press("#ai-q", "Enter");
+      await ap.waitForFunction(() => (window.__sv.aiPins?.()?.pins?.length ?? 0) > 0, null, { timeout: 60000 }).catch(() => {});
+      const ps = await ap.evaluate(() => window.__sv.aiPins?.() ?? null);
+      const words = await ap.evaluate(() => ({ review: !!document.querySelector(".ai-review"), chip: document.querySelector('#rp-ai button.ai-pinref[data-ai-pin="1"]')?.textContent ?? "", pin: !!document.querySelector('.ai-pin[data-pin="1"]:not(.gone):not([hidden])') }));
+      await ap.click('#rp-ai button.ai-pinref[data-ai-pin="1"]');
+      const flash = await ap.evaluate(() => !!document.querySelector('.ai-pin[data-pin="1"].flash'));
+      await ap.click("#rp-ai [data-ai=pins]");
+      const hid = await ap.evaluate(() => window.__sv.aiPins?.()?.hidden === true && !document.querySelector('.ai-pin[data-pin="1"]:not([hidden]):not(.gone)'));
+      await ap.click("#rp-ai [data-ai=pins]");
+      raw = null;
+      check(sent.length === before + 1 && !words.review && ps?.pins?.length === 1 && ps.pins[0].placed && ps.pins[0].faces.length > 0 && words.pin && words.chip.includes(fname) && flash && hid,
+        `1.973: a words-only answer puts pin 1 on ${fname} with a chip in the answer; the chip flashes it, Hide pins hides it (${JSON.stringify({ words, pins: ps?.pins?.map(p => ({ n: p.n, ref: p.ref, placed: p.placed, faces: p.faces.length })), flash, hid })})`);
     }
     // 1.942 (AI2a): a picked edge shows as a chip, goes with the request and reaches mc.selection(); × leaves it out.
     // a vertical outer corner of the base or upright (|x| = 30, convex): a 1 mm fillet takes L·(1 − π/4)

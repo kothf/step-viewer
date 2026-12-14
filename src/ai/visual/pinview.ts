@@ -235,7 +235,12 @@ export class AiPins {
   /** Pins placed on the model now, by number. */
   placed(n: number) { return !!this.list.find(x => x.pin.n === n)?.at; }
 
-  setHidden(on: boolean) { this.hidden = on; if (on) this.setHot(null); this.host.viewer.invalidate(); }
+  setHidden(on: boolean) {
+    this.hidden = on;
+    if (on) { this.setHot(null); for (const s of this.list) s.el.hidden = true; }
+    this.group.visible = !on;
+    this.host.viewer.invalidate();
+  }
 
   state() {
     return {
