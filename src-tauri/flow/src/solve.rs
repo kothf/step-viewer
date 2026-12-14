@@ -103,11 +103,65 @@ impl Watch for Quiet {}
 #[inline] fn w<T>(v: &mut [T]) -> Ip { if crate::card::on() { crate::card::note(v.as_ptr() as usize, std::mem::size_of_val(v), true); } if crate::gtrec::on() { crate::gtrec::note(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::size_of::<T>()); } v.as_mut_ptr() as Ip }
 
 /// The ops that run only natively (TypeScript loops of ops.ts with no twin in the WebAssembly kernel).
-mod native {
+pub(crate) mod native {
     use crate::ops::Ip;
     #[inline(always)] unsafe fn f(ip: *const Ip, q: usize) -> *mut f64 { unsafe { *ip.add(q) as usize as *mut f64 } }
     #[inline(always)] unsafe fn i(ip: *const Ip, q: usize) -> *mut i32 { unsafe { *ip.add(q) as usize as *mut i32 } }
     #[inline(always)] unsafe fn b(ip: *const Ip, q: usize) -> *mut u8 { unsafe { *ip.add(q) as usize as *mut u8 } }
+
+    /// The boundary and wall parts of `gradient_edges`, per cell (its boundary faces in their order, then its wall).
+    pub unsafe extern "C" fn fgradbnd(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
+        unsafe {
+            let (cbp, cbf, baxis, bn, bA, bsign, bd, share) = (i(ip, 0), i(ip, 1), b(ip, 2), f(ip, 3), f(ip, 4), b(ip, 5) as *const i8, f(ip, 6), f(ip, 7));
+            let (fixed, phi, wallA, wallN, den, acc) = (f(ip, 8), f(ip, 9), f(ip, 10), f(ip, 11), f(ip, 12), f(ip, 13));
+            let hasFix = *ip.add(14) == 1;
+            let hasWall = *ip.add(15) == 1;
+            let wl = *fp;
+            for c in lo..hi {
+                for q in *cbp.add(c) as usize..*cbp.add(c + 1) as usize {
+                    let bb = *cbf.add(q) as usize;
+                    let ax = *baxis.add(bb) as usize;
+                    let fx = if hasFix { *fixed.add(bb) } else { f64::NAN };
+                    if ax == 3 {
+                        if !fx.is_nan() { for k in 0..3 { *acc.add(3 * c + k) += *bn.add(3 * bb + k) * *bA.add(bb) * (fx - *phi.add(c)); } }
+                    } else if !fx.is_nan() { *acc.add(3 * c + ax) += *bsign.add(bb) as f64 * *bA.add(bb) * (fx - *phi.add(c)); }
+                    else if *share.add(c) == 1.0 { *den.add(3 * c + ax) -= *bA.add(bb) * *bd.add(bb); }
+                }
+                if hasWall {
+                    let A = *wallA.add(c);
+                    if A == 0.0 { continue; }
+                    let d = A * (wl - *phi.add(c));
+                    *acc.add(3 * c) += d * *wallN.add(3 * c); *acc.add(3 * c + 1) += d * *wallN.add(3 * c + 1); *acc.add(3 * c + 2) += d * *wallN.add(3 * c + 2);
+                }
+            }
+        }
+        0.0
+    }
+
+    /// One level of `gradient_skew`, per small cell (its skew faces in their order), then its gradient.
+    pub unsafe extern "C" fn fgradskew(ip: *const Ip, _fp: *const f64, lo: usize, hi: usize) -> f64 {
+        unsafe {
+            let (skc, skp, skf, fo, fnb, fa, fA, fw, fro, frn, level) = (i(ip, 0), i(ip, 1), i(ip, 2), i(ip, 3), i(ip, 4), b(ip, 5), f(ip, 6), f(ip, 7), f(ip, 8), f(ip, 9), b(ip, 10));
+            let (den, acc, out, vol) = (f(ip, 11), f(ip, 12), f(ip, 13), f(ip, 14));
+            let off = *ip.add(15) as usize;
+            for j in lo + off..hi + off {
+                let c = *skc.add(j) as usize;
+                for q in *skp.add(j) as usize..*skp.add(j + 1) as usize {
+                    let ff = *skf.add(q) as usize;
+                    let (o, n, ax) = (*fo.add(ff) as usize, *fnb.add(ff) as usize, *fa.add(ff) as usize);
+                    let small = *level.add(o) > *level.add(n);
+                    let big = if small { n } else { o };
+                    let r = if small { frn } else { fro };
+                    let W = if small { 1.0 - *fw.add(ff) } else { *fw.add(ff) };
+                    let mut d = 0.0;
+                    for k in 0..3 { if k != ax { d += *out.add(3 * big + k) * *r.add(3 * ff + k); } }
+                    if small { *acc.add(3 * o + ax) += *fA.add(ff) * W * d; } else { *acc.add(3 * n + ax) -= *fA.add(ff) * W * d; }
+                }
+                for ax in 0..3 { *out.add(3 * c + ax) = if *den.add(3 * c + ax) > 1e-9 * *vol.add(c) { *acc.add(3 * c + ax) / *den.add(3 * c + ax) } else { 0.0 }; }
+            }
+        }
+        0.0
+    }
 
     /// ops.ts TIME_TERM (`ftime`).
     pub unsafe extern "C" fn ftime(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
@@ -283,6 +337,7 @@ pub fn gradient(m: &Mesh, phi: &[f64], fixed: Option<&[f64]>, wall: Option<f64>,
 struct S<'a> {
     m: &'a Mesh, pb: &'a Problem, set: &'a Settings, team: Team,
     cfp: Vec<i32>, cff: Vec<i32>,
+    cbp: Vec<i32>, cbf: Vec<i32>, skc: Vec<i32>, skp: Vec<i32>, skf: Vec<i32>, skAt: Vec<usize>,
     U: [Vec<f64>; 3], p: Vec<f64>, flux: Vec<f64>, bflux: Vec<f64>, muF: Vec<f64>, pK: Vec<f64>,
     aN: Vec<f64>, aP: Vec<f64>, Dp: Vec<f64>, b: [Vec<f64>; 3], E: [Vec<f64>; 3],
     gp: Vec<f64>, gu: [Vec<f64>; 3], den: Vec<f64>, acc: Vec<f64>, pD: Vec<f64>, pB: Vec<f64>, pc: Vec<f64>,
@@ -329,21 +384,20 @@ impl<'a> S<'a> {
         }
     }
     /// The team's `gradient`: the faces' part and the division on the threads, the edges and size steps serial.
-    fn grad(&mut self, phi: Ip, phis: &[f64], fixed: Option<&[f64]>, wall: Option<f64>, out: &mut [f64], wts: Ip) {
+    fn grad(&mut self, phi: Ip, _phis: &[f64], fixed: Option<&[f64]>, wall: Option<f64>, out: &mut [f64], wts: Ip) {
         let m = self.m;
         let nc = m.nc;
         let back = self.cur;
         self.st("grad ops");
         self.team.run(fgradcell, nc, &[a(&self.cfp), a(&self.cff), a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), wts, phi, a(&m.vol), w(&mut self.den), w(&mut self.acc)], &[], &[]);
-        self.st("grad serial");
-        if card::on() { card::rd("grad", phis); if let Some(f) = fixed { card::rd("grad", f); } card::wr("grad", &self.den); card::wr("grad", &self.acc); }
-        gradient_edges(m, phis, fixed, wall, &mut self.den, &mut self.acc);
-        self.st("grad ops");
+        let hf = fixed.is_some() as isize;
+        let fx = fixed.map_or(phi, |f| a(f));
+        self.team.run(native::fgradbnd, nc, &[a(&self.cbp), a(&self.cbf), a(&m.baxis), a(&m.bn), a(&m.bA), a(&m.bsign), a(&m.bd), a(&m.share), fx, phi, a(&m.wallA), a(&m.wallN), w(&mut self.den), w(&mut self.acc)], &[hf, wall.is_some() as isize], &[wall.unwrap_or(0.0)]);
         self.team.run(fgradset, nc, &[a(&self.den), a(&self.acc), a(&m.vol), w(out)], &[], &[]);
-        self.st("grad ops");
-        self.st("grad serial");
-        if card::on() { card::wr("grad", &self.den); card::wr("grad", &self.acc); card::wr("grad", out); }
-        gradient_skew(m, &self.den, &mut self.acc, out);
+        for l in 0..self.skAt.len() - 1 {
+            let (s0, s1) = (self.skAt[l], self.skAt[l + 1]);
+            self.team.run(native::fgradskew, s1 - s0, &[a(&self.skc), a(&self.skp), a(&self.skf), a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), a(&m.fw), a(&m.fro), a(&m.frn), a(&m.level), a(&self.den), w(&mut self.acc), w(out), a(&m.vol)], &[s0 as isize], &[]);
+        }
         self.st(back);
     }
 
@@ -810,6 +864,30 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
         let o = m.fo[f] as usize; cff[at[o] as usize] = f as i32; at[o] += 1;
         let n = m.fnb[f] as usize; cff[at[n] as usize] = !(f as i32); at[n] += 1;
     }
+    // each cell's boundary faces in their order (gradient edges as a cell op)
+    let mut cbp = vec![0i32; nc + 1];
+    for b in 0..nb { cbp[m.bcell[b] as usize + 1] += 1; }
+    for c in 0..nc { cbp[c + 1] += cbp[c]; }
+    let mut cbf = vec![0i32; nb];
+    { let mut at: Vec<i32> = cbp[..nc].to_vec(); for b in 0..nb { let c = m.bcell[b] as usize; cbf[at[c] as usize] = b as i32; at[c] += 1; } }
+    // per skew level the small cells in order of first appearance, each with its skew faces in their order
+    let (mut skc, mut skp, mut skf, mut skAt) = (Vec::new(), vec![0i32], Vec::new(), vec![0usize]);
+    {
+        let mut slot = vec![usize::MAX; nc];
+        for l in 0..m.skewAt.len().saturating_sub(1) {
+            let (s0, s1) = (m.skewAt[l] as usize, m.skewAt[l + 1] as usize);
+            let first = skc.len();
+            let mut lists: Vec<Vec<i32>> = Vec::new();
+            for i in s0..s1 {
+                let f = m.skew[i] as usize;
+                let c = if m.level[m.fo[f] as usize] > m.level[m.fnb[f] as usize] { m.fo[f] } else { m.fnb[f] } as usize;
+                if slot[c] == usize::MAX { slot[c] = lists.len(); lists.push(Vec::new()); skc.push(c as i32); }
+                lists[slot[c]].push(f as i32);
+            }
+            for (k, v) in lists.into_iter().enumerate() { slot[skc[first + k] as usize] = usize::MAX; skf.extend_from_slice(&v); skp.push(skf.len() as i32); }
+            skAt.push(skc.len());
+        }
+    }
     let nl = m.ptr[nc] as usize;
     let mut U = [vec![0.0; nc], vec![0.0; nc], vec![0.0; nc]];
     let mut p = vec![0.0; nc];
@@ -889,7 +967,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
     let mut atOpening = vec![0u8; nc];
     for i in 0..nb { if m.bpatch[i] >= 6 { atOpening[m.bcell[i] as usize] = 1; } }
     let mut s = S {
-        m, pb, set, team: Team::new(threads), cfp, cff,
+        m, pb, set, team: Team::new(threads), cfp, cff, cbp, cbf, skc, skp, skf, skAt,
         U, p, flux, bflux, muF: vec![mu; nf], pK: vec![0.0; nf], aN: vec![0.0; nl], aP: vec![0.0; nc], Dp: vec![0.0; nc],
         b: [vec![0.0; nc], vec![0.0; nc], vec![0.0; nc]], E: [vec![0.0; nf], vec![0.0; nf], vec![0.0; nf]],
         gp: vec![0.0; 3 * nc], gu: [vec![0.0; 3 * nc], vec![0.0; 3 * nc], vec![0.0; 3 * nc]], den: vec![0.0; 3 * nc], acc: vec![0.0; 3 * nc],
