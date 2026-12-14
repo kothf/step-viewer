@@ -1,12 +1,13 @@
 // Drawing on the model for the assistant (docs/FRS-ai.md 7.4, AIV2): circles, lines, rectangles and free strokes on
 // faces, numbered, that go with the next request so "a hole here" means the circle drawn there. Points (7.6, AIV3):
-// clicks one after another, so "here, here and here" means points 1, 2 and 3.
+// clicks one after another, so "here, here and here" means points 1, 2 and 3. Lasso (7.12, AIV6): a loop drawn round
+// part of the model; the faces seen inside it are tinted and go with the request as one area.
 import * as THREE from "three";
 import type { Viewer } from "../../viewer/Viewer";
 import type { V3 } from "../../model/types";
 import { t, onLangChange } from "../../i18n";
 import type { FaceSet } from "./probe";
-import { type Mark, type MarkKind, type Frame, faceFrame, fromUV, circleMark, rectMark, lineMark, strokeMark, pointMark, markSize } from "./marks";
+import { type Mark, type MarkKind, type Frame, type RegionHit, faceFrame, fromUV, circleMark, rectMark, lineMark, strokeMark, pointMark, markSize, regionMark, regionFeatures, lassoSpots, loopArea, LASSO_MIN_AREA } from "./marks";
 
 export interface DrawHost {
   viewer: Viewer;
@@ -25,13 +26,15 @@ const VIOLET = 0x7048e8, VIOLET_HOT = 0x9775fa;
 export const MIN_PX = 4;
 /** A free stroke takes a point every this many pixels. */
 const STROKE_PX = 3;
-const TOOLS: MarkKind[] = ["point", "circle", "line", "rect", "stroke"];
-const KEYS: Record<string, MarkKind> = { p: "point", c: "circle", l: "line", r: "rect", f: "stroke" };
-const keyOf = (k: MarkKind) => k === "stroke" ? "F" : k[0].toUpperCase();
+const TOOLS: MarkKind[] = ["point", "circle", "line", "rect", "stroke", "region"];
+const KEYS: Record<string, MarkKind> = { p: "point", c: "circle", l: "line", r: "rect", f: "stroke", a: "region" };
+const keyOf = (k: MarkKind) => k === "stroke" ? "F" : k === "region" ? "A" : k[0].toUpperCase();
+/** A lasso takes a point every this many pixels. */
+const LASSO_PX = 4;
 /** On-screen size of a point (px). */
 const POINT_PX = 10;
 
-type MarkObj = THREE.Line | THREE.Points;
+type MarkObj = THREE.Line | THREE.Points | THREE.Mesh;
 interface Drawn { mark: Mark; obj: MarkObj; label: HTMLButtonElement | null }
 interface Press { kind: MarkKind; on: { face: string; feature: string | null; n: number }; frame: Frame | null; plane: THREE.Plane | null; p0: V3; n0: V3; pts: V3[]; x0: number; y0: number; xs: number; ys: number; len: number; obj: MarkObj }
 
@@ -46,18 +49,20 @@ function dot(): THREE.Texture | null {
   g.beginPath(); g.arc(16, 16, 14, 0, Math.PI * 2); g.fillStyle = "#fff"; g.fill();
   return (dotTex = new THREE.CanvasTexture(c));
 }
+const areaMat = (hot = false) => new THREE.MeshBasicMaterial({ color: hot ? VIOLET_HOT : VIOLET, transparent: true, opacity: hot ? 0.45 : 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4, side: THREE.DoubleSide });
 const pointMat = (hot = false) => new THREE.PointsMaterial({ color: hot ? VIOLET_HOT : VIOLET, size: POINT_PX + 2, sizeAttenuation: false, depthTest: false, depthWrite: false, transparent: true, map: dot(), alphaTest: 0.5 });
 
 /** The tool's prompt, in the shown language. */
 export function toolHint(k: MarkKind) {
-  return k === "point" ? t("Point: click each spot in turn, they are numbered 1, 2, 3")
+  return k === "region" ? t("Lasso: draw a loop round the part of the model you mean")
+    : k === "point" ? t("Point: click each spot in turn, they are numbered 1, 2, 3")
     : k === "circle" ? t("Circle: press on a flat face at the centre and drag to the rim")
     : k === "rect" ? t("Rectangle: drag from corner to corner on a flat face")
       : k === "line" ? t("Line: drag from one point to the other on the model")
         : t("Free: draw along the model");
 }
-const toolName = (k: MarkKind) => k === "point" ? t("Point") : k === "circle" ? t("Circle") : k === "rect" ? t("Rectangle") : k === "line" ? t("Line") : t("Free");
-const kindName = (k: MarkKind) => k === "point" ? t("point") : k === "circle" ? t("circle") : k === "rect" ? t("rectangle") : k === "line" ? t("line") : t("free line");
+const toolName = (k: MarkKind) => k === "region" ? t("Lasso") : k === "point" ? t("Point") : k === "circle" ? t("Circle") : k === "rect" ? t("Rectangle") : k === "line" ? t("Line") : t("Free");
+const kindName = (k: MarkKind) => k === "region" ? t("area") : k === "point" ? t("point") : k === "circle" ? t("circle") : k === "rect" ? t("rectangle") : k === "line" ? t("line") : t("free line");
 
 /** The polyline that draws a mark, part coordinates. */
 function markLine(m: Mark, f: Frame | null): V3[] {
@@ -70,6 +75,9 @@ function markLine(m: Mark, f: Frame | null): V3[] {
   return m.points;
 }
 
+/** Least distance between two mark labels' corners, px (24 px targets with a gap). */
+const LABEL_GAP = 28;
+
 export class AiDraw {
   private list: Drawn[] = [];
   private frames = new Map<Mark, Frame | null>();
@@ -79,6 +87,10 @@ export class AiDraw {
   private hook = () => this.place();
   private ray = new THREE.Raycaster();
   private press: Press | null = null;
+  /** The loop being drawn (client px, flat x, y pairs) and its outline on screen. */
+  private lasso: { pts: number[]; svg: SVGSVGElement; line: SVGPolylineElement } | null = null;
+  /** The face ids each area tints. */
+  private areas = new Map<Mark, number[]>();
   private stopped = false;
   private hint: () => string;
   tool: MarkKind = "circle";
@@ -108,8 +120,11 @@ export class AiDraw {
   marks(): Mark[] { return this.list.map(d => d.mark); }
 
   /** Marks and drawing state, for tests. */
+  /** The last loop's corners and area (px²), for tests. */
+  private lastLoop: { n: number; area: number } | null = null;
+
   state() {
-    return { on: this.on, tool: this.tool, drawing: !!this.press, hint: this.hint(), marks: this.marks(), labels: this.list.map(d => d.label?.getAttribute("aria-label") ?? "") };
+    return { lastLoop: this.lastLoop, on: this.on, tool: this.tool, drawing: !!this.press || !!this.lasso, hint: this.hint(), marks: this.marks(), labels: this.list.map(d => d.label?.getAttribute("aria-label") ?? ""), tinted: this.list.filter(d => d.obj instanceof THREE.Mesh && d.obj.visible && this.group.visible && (d.obj.geometry.getAttribute("position")?.count ?? 0) > 0).length };
   }
 
   start(tool?: MarkKind) {
@@ -166,6 +181,7 @@ export class AiDraw {
     if (this.stopped) return;
     this.stopped = true;
     this.cancelPress();
+    this.endLoop();
     for (const d of this.list) this.drop(d);
     this.list = [];
     const v = this.host.viewer, i = v.beforeRender.indexOf(this.hook);
@@ -185,6 +201,7 @@ export class AiDraw {
     d.obj.removeFromParent();
     d.label?.remove();
     this.frames.delete(d.mark);
+    this.areas.delete(d.mark);
   }
 
   private drawBar() {
@@ -225,7 +242,7 @@ export class AiDraw {
     if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
     const k = e.key.toLowerCase();
     let used = true;
-    if (e.key === "Escape") { if (this.press) this.cancelPress(); else this.done(); }
+    if (e.key === "Escape") { if (this.press || this.lasso) this.cancelPress(); else this.done(); }
     else if ((e.ctrlKey || e.metaKey) && k === "z" && !e.shiftKey) this.removeLast();
     else if (!e.ctrlKey && !e.metaKey && KEYS[k]) this.setTool(KEYS[k]);
     else used = false;
@@ -267,7 +284,8 @@ export class AiDraw {
   }
 
   private down = (e: PointerEvent) => {
-    if (!this.on || e.button !== 0 || e.target !== this.host.viewer.renderer.domElement || this.press) return;
+    if (!this.on || e.button !== 0 || e.target !== this.host.viewer.renderer.domElement || this.press || this.lasso) return;
+    if (this.tool === "region") { this.lassoDown(e); return; }
     const h = this.hit(e);
     // Off the part: the press is left to the view (box selection).
     if (!h) return;
@@ -339,7 +357,117 @@ export class AiDraw {
     this.host.viewer.invalidate();
   }
 
+  /** A lasso starts anywhere on the view, on the part or beside it. */
+  private lassoDown(e: PointerEvent) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!this.host.shown()) { this.hint = () => t("Nothing to lasso: show a part first"); this.say(); return; }
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "ai-lasso");
+    svg.setAttribute("aria-hidden", "true");
+    const line = document.createElementNS(ns, "polyline");
+    svg.appendChild(line);
+    this.layer.appendChild(svg);
+    const L = { pts: [e.clientX, e.clientY], svg, line };
+    this.lasso = L;
+    this.drawLoop();
+    const move = (ev: PointerEvent) => {
+      if (this.lasso !== L) return;
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      // A fast hand moves further than one event per frame: the browser folds the moves between frames into one
+      // event, so the loop takes every folded position, not only the last.
+      const all = typeof ev.getCoalescedEvents === "function" ? ev.getCoalescedEvents() : [];
+      let added = false;
+      for (const q of all.length ? all : [ev]) {
+        const n = L.pts.length;
+        if (Math.hypot(q.clientX - L.pts[n - 2], q.clientY - L.pts[n - 1]) < LASSO_PX) continue;
+        L.pts.push(q.clientX, q.clientY);
+        added = true;
+      }
+      if (added) this.drawLoop();
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      if (this.lasso !== L) return;
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      const n = L.pts.length;
+      if (Math.hypot(ev.clientX - L.pts[n - 2], ev.clientY - L.pts[n - 1]) >= LASSO_PX) L.pts.push(ev.clientX, ev.clientY);
+      this.endLoop();
+      if (ev.type !== "pointercancel") this.takeLoop(L.pts);
+      window.addEventListener("click", ce => { ce.stopImmediatePropagation(); ce.preventDefault(); }, { capture: true, once: true });
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+  }
+
+  private drawLoop() {
+    const L = this.lasso;
+    if (!L) return;
+    const c = this.host.viewer.container.getBoundingClientRect();
+    const xy: string[] = [];
+    for (let i = 0; i < L.pts.length; i += 2) xy.push(`${Math.round(L.pts[i] - c.left)},${Math.round(L.pts[i + 1] - c.top)}`);
+    if (xy.length > 2) xy.push(xy[0]);
+    L.line.setAttribute("points", xy.join(" "));
+  }
+
+  private endLoop() {
+    this.lasso?.svg.remove();
+    this.lasso = null;
+  }
+
+  /** The faces seen inside the loop become one area mark. */
+  private takeLoop(pts: number[]) {
+    this.lastLoop = { n: pts.length / 2, area: Math.round(loopArea(pts)) };
+    if (pts.length < 6 || loopArea(pts) < LASSO_MIN_AREA) {
+      this.hint = () => t("Draw a loop round the area, not a dot or a line");
+      this.say();
+      return;
+    }
+    const spots = lassoSpots(pts), hits: RegionHit[] = [], ids = new Set<number>();
+    const owners = new Map<string, string | null>();
+    for (let i = 0; i < spots.length; i += 2) {
+      const h = this.hit({ clientX: spots[i], clientY: spots[i + 1] });
+      if (!h) continue;
+      ids.add(h.id);
+      if (!owners.has(h.name)) owners.set(h.name, h.name ? this.host.owner(h.name) : null);
+      hits.push({ face: h.name, feature: owners.get(h.name) ?? null, flat: h.f.type === "plane", p: h.p });
+    }
+    const m = regionMark(this.list.length + 1, hits);
+    if (!m) {
+      this.hint = () => t("Nothing of the model inside the loop. Draw it round the faces you mean");
+      this.say();
+      return;
+    }
+    this.areas.set(m, [...ids]);
+    this.add(m, null);
+    const n = this.list.length, names = regionFeatures(m), nf = m.faces?.length ?? 0;
+    this.hint = () => t("Area {n} marked: {count} on {names}. Say what to do with it in the Assistant", { n, count: nf === 1 ? t("1 face") : t("{n} faces", { n: nf }), names: names.slice(0, 3).join(", ") + (names.length > 3 ? "…" : "") });
+    this.say();
+    this.host.changed(this.marks());
+  }
+
+  /** The tinted faces of an area, part coordinates. */
+  private areaGeo(ids: number[]) {
+    const part = this.host.viewer.parts[0], set = this.host.shown();
+    const geo = new THREE.BufferGeometry();
+    if (!part || !set) return geo;
+    const src = part.mesh.geometry, pos = src.getAttribute("position"), idx = src.getIndex();
+    const out: number[] = [];
+    for (const id of ids) {
+      const f = set.data.faces[id];
+      if (!f) continue;
+      for (let tri = f.triStart; tri < f.triStart + f.triCount; tri++)
+        for (let k = 0; k < 3; k++) { const v = idx ? idx.getX(tri * 3 + k) : tri * 3 + k; out.push(pos.getX(v), pos.getY(v), pos.getZ(v)); }
+    }
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(out, 3));
+    return geo;
+  }
+
   private cancelPress() {
+    if (this.lasso) { this.endLoop(); this.hint = () => toolHint(this.tool); this.say(); }
     const pr = this.press;
     if (!pr) return;
     this.press = null;
@@ -375,9 +503,10 @@ export class AiDraw {
 
   private add(m: Mark, f: Frame | null) {
     this.frames.set(m, f);
-    const geo = new THREE.BufferGeometry().setFromPoints(markLine(m, f).map(p => new THREE.Vector3(...p)));
-    const obj: MarkObj = m.kind === "point" ? new THREE.Points(geo, pointMat()) : new THREE.Line(geo, lineMat());
-    obj.renderOrder = 2600;
+    const area = this.areas.get(m);
+    const geo = area ? this.areaGeo(area) : new THREE.BufferGeometry().setFromPoints(markLine(m, f).map(p => new THREE.Vector3(...p)));
+    const obj: MarkObj = area ? new THREE.Mesh(geo, areaMat()) : m.kind === "point" ? new THREE.Points(geo, pointMat()) : new THREE.Line(geo, lineMat());
+    obj.renderOrder = area ? 2500 : 2600;
     obj.userData.aiMark = m.n;
     this.group.add(obj);
     const d: Drawn = { mark: m, obj, label: null };
@@ -412,7 +541,7 @@ export class AiDraw {
         this.layer.appendChild(b);
         d.label = b;
       }
-      const m = d.mark, size = markSize(m), where = m.feature ?? m.face;
+      const m = d.mark, size = markSize(m), where = m.kind === "region" ? regionFeatures(m).join(", ") : m.feature ?? m.face;
       b.dataset.mark = String(i + 1);
       b.textContent = String(i + 1);
       b.setAttribute("aria-label", t("Mark {n}: {kind}", { n: i + 1, kind: [kindName(m.kind), size, where ? t("on {name}", { name: where }) : ""].filter(Boolean).join(" ") }));
@@ -421,7 +550,9 @@ export class AiDraw {
   }
 
   private light(d: Drawn, on: boolean) {
-    (d.obj.material as THREE.LineBasicMaterial | THREE.PointsMaterial).color.setHex(on ? VIOLET_HOT : VIOLET);
+    const mat = d.obj.material as THREE.LineBasicMaterial | THREE.PointsMaterial | THREE.MeshBasicMaterial;
+    mat.color.setHex(on ? VIOLET_HOT : VIOLET);
+    if (d.mark.kind === "region") mat.opacity = on ? 0.45 : 0.3;
     d.label?.classList.toggle("hot", on);
     this.host.viewer.invalidate();
   }
@@ -434,6 +565,7 @@ export class AiDraw {
     this.group.matrix.copy(v.placing(part));
     this.group.matrixWorldNeedsUpdate = true;
     const r = v.renderer.domElement.getBoundingClientRect(), c = v.container.getBoundingClientRect();
+    const taken: [number, number][] = [];
     for (const d of this.list) {
       if (!d.label) continue;
       const m = d.mark, f = this.frames.get(m);
@@ -445,8 +577,14 @@ export class AiDraw {
       const x = (s.x + 1) / 2 * r.width + r.left - c.left, y = (1 - s.y) / 2 * r.height + r.top - c.top;
       // Beside a circle's or rectangle's centre so the number does not hide it; at a line's start; a point's number
       // stands just above right of it, like a pin's head.
-      const dx = m.kind === "circle" || m.kind === "rect" ? 10 : m.kind === "point" ? 4 : -26;
-      d.label.style.transform = `translate(${Math.round(x + dx)}px, ${Math.round(y - (m.kind === "point" ? 30 : 26))}px)`;
+      // An area's number stands beside its middle too, where a pin on the mark would go.
+      const dx = m.kind === "circle" || m.kind === "rect" || m.kind === "region" ? 10 : m.kind === "point" ? 4 : -26;
+      const dy = m.kind === "point" ? 30 : 26;
+      // Labels are 24 px targets: one that would sit on or touch an earlier one steps down until it is clear.
+      let lx = Math.round(x + dx), ly = Math.round(y - dy);
+      for (let k = 0; k < 8 && taken.some(([ax, ay]) => Math.abs(ax - lx) < LABEL_GAP && Math.abs(ay - ly) < LABEL_GAP); k++) ly += LABEL_GAP;
+      taken.push([lx, ly]);
+      d.label.style.transform = `translate(${lx}px, ${ly}px)`;
     }
   }
 }

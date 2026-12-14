@@ -118,7 +118,8 @@ export function pickLabel(p: Pick): string {
 interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string; pick?: Pick; pic?: boolean; rem?: Remarks }
 
 /** "2 marks", or "3 points" when every mark is a clicked point (AIV3), in the shown language. */
-export const marksLabel = (ms: Mark[]) => ms.length && ms.every(m => m.kind === "point") ? t("{n} point|{n} points", { n: ms.length }) : t("{n} mark|{n} marks", { n: ms.length });
+export const marksLabel = (ms: Mark[]) => ms.length && ms.every(m => m.kind === "point") ? t("{n} point|{n} points", { n: ms.length })
+  : ms.length && ms.every(m => m.kind === "region") ? t("{n} area|{n} areas", { n: ms.length }) : t("{n} mark|{n} marks", { n: ms.length });
 /** How one request goes: /new leaves the open part out, /fast and /deep pick the model. */
 interface Ask { fresh?: boolean; from?: string; force?: "fast" | "reasoning"; /** No repairs: a fixed script runs once. */ once?: boolean; /** Told what the build gave. */ built?: (b: BuiltFacts) => void; /** More instruction for the model (Set up from words). */ extra?: string }
 /** The options of a "give me 3 options" request (AIV4): `sel` = the one on the model now. */
@@ -705,7 +706,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const picks = n ? `<span class="ai-chip ai-pickchip"><span>${esc(pickLabel(pick))}</span><button type="button" class="ai-chipx" data-ai="unpick" aria-label="${esc(t("Leave out the picks"))}" title="${esc(t("Leave out the picks"))}">×</button></span>` : "";
     const marks = nm ? `<span class="ai-chip ai-markchip"><span>${esc(marksLabel(pick.marks!))}</span><button type="button" class="ai-chipx" data-ai="unmark" aria-label="${esc(t("Remove the marks"))}" title="${esc(t("Remove the marks"))}">×</button></span>` : "";
     const penOn = !!this.pen?.on, penWhy = this.penWhy();
-    const pen = `<button type="button" class="ai-chip ai-penchip" data-ai="draw" aria-pressed="${penOn}"${penWhy ? ` aria-disabled="true" aria-description="${esc(t(penWhy))}"` : ""} title="${esc(penWhy ? t(penWhy) : penOn ? t("Stop drawing on the model") : t("Draw on the model to show where: points, circle, line, rectangle or free line"))}">${penOn ? t("Drawing…") : t("Draw")}</button>`;
+    const pen = `<button type="button" class="ai-chip ai-penchip" data-ai="draw" aria-pressed="${penOn}"${penWhy ? ` aria-disabled="true" aria-description="${esc(t(penWhy))}"` : ""} title="${esc(penWhy ? t(penWhy) : penOn ? t("Stop drawing on the model") : t("Draw on the model to show where: points, circle, line, rectangle, free line or a lasso round an area"))}">${penOn ? t("Drawing…") : t("Draw")}</button>`;
     const on = !!loadConfig().picture;
     const pic = `<button type="button" class="ai-chip ai-picchip" data-ai="pic" aria-pressed="${on}" title="${esc(on ? t("A picture of the view goes with the request. Click to send only names, sizes and picks") : t("Only names, sizes, variables and picks go to the provider. Click to send a picture of the view too"))}">${on ? t("Picture: on") : t("Picture: off")}</button>`;
     return `<div class="ai-chips" role="group" aria-label="${esc(t("Sent with your request"))}">${part}${picks}${marks}${pen}${pic}<span class="ai-tokens muted" data-v="aitokens">${esc(this.tokensText(pick))}</span></div>`;

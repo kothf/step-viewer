@@ -23149,6 +23149,29 @@ return res.maxDisplacement;`);
       raw = null;
       check(sent.length === before + 1 && !words.review && ps?.pins?.length === 1 && ps.pins[0].placed && ps.pins[0].faces.length > 0 && words.pin && words.chip.includes(fname) && flash && hid,
         `1.974: a words-only answer puts pin 1 on ${fname} with a chip in the answer; the chip flashes it, Hide pins hides it (${JSON.stringify({ words, pins: ps?.pins?.map(p => ({ n: p.n, ref: p.ref, placed: p.placed, faces: p.faces.length })), flash, hid })})`);
+      // 1.975 (AIV6): Lasso: A, a loop dragged round part of the base top makes area 1 on that face; the chip says "1 area".
+      await ap.click("#rp-ai [data-ai=draw]");
+      await ap.waitForSelector("#ai-drawbar:not([hidden])");
+      await ap.click("#ai-drawbar [data-dt=region]");
+      // earlier steps may leave the base top seen edge-on: look from above at an angle
+      await ap.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(0.3, -0.5, 1).normalize(), false); });
+      await ap.waitForTimeout(100);
+      const alasso = [];
+      {
+        const ring = alasso;
+        for (const q of [[-8, -15, 4], [8, -15, 4], [8, -5, 4], [-8, -5, 4], [-8, -15, 4]]) ring.push(await at(q));
+        await ap.mouse.move(ring[0][0], ring[0][1]); await ap.mouse.down();
+        for (let k = 1; k < ring.length; k++) for (let i = 1; i <= 5; i++) { await ap.mouse.move(ring[k - 1][0] + (ring[k][0] - ring[k - 1][0]) * i / 5, ring[k - 1][1] + (ring[k][1] - ring[k - 1][1]) * i / 5); await ap.waitForTimeout(15); }
+        await ap.mouse.up();
+      }
+      const area = await ap.evaluate(() => { const m = window.__sv.aiDraw?.()?.marks?.[0]; return m ? { kind: m.kind, faces: m.faces?.length ?? 0, at: m.points[0], box: m.box } : null; });
+      const achip = await ap.evaluate(() => document.querySelector("#rp-ai .ai-markchip")?.textContent ?? "");
+      const alab = await ap.evaluate(() => !!document.querySelector('.ai-mark[data-mark="1"]'));
+      const ahint = await ap.evaluate(() => { const d = window.__sv.aiDraw?.(); return d ? `${d.tool}: ${d.hint} ${JSON.stringify(d.lastLoop)}` : ""; });
+      await ap.keyboard.press("Escape");
+      if (await ap.$("#rp-ai [data-ai=unmark]")) await ap.click("#rp-ai [data-ai=unmark]");
+      check(area?.kind === "region" && area.faces === 1 && Math.abs(area.at[2] - 4) < 0.1 && Math.abs(area.at[1] + 10) < 1.5 && /1 area/.test(achip) && alab,
+        `1.975: the Lasso round part of the base top makes area 1 on that one face with a label; the chip says 1 area (${JSON.stringify({ area, achip, alab, ahint, ring: alasso })})`);
     }
     // 1.942 (AI2a): a picked edge shows as a chip, goes with the request and reaches mc.selection(); × leaves it out.
     // a vertical outer corner of the base or upright (|x| = 30, convex): a 1 mm fillet takes L·(1 − π/4)

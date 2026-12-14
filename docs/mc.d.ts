@@ -39,7 +39,7 @@ interface Mc {
   readonly event: MacroEvent | null;
   /** What was picked in the view when the run started: faces by name and edges, ready for `fillet`, `sketch` and `edge`. */
   selection(): Selection;
-  /** Marks the user drew on the model with the Assistant's pen, numbered from 1 ([] when none): points clicked in turn, circles, lines, rectangles, free lines. On a flat face `at`, `r`, `w`, `h` and `uv` are in the sketch frame `p.sketch({ face })` uses. */
+  /** Marks the user drew on the model with the Assistant's pen, numbered from 1 ([] when none): points clicked in turn, circles, lines, rectangles, free lines, regions taken with the lasso. On a flat face `at`, `r`, `w`, `h` and `uv` are in the sketch frame `p.sketch({ face })` uses. */
   marks(): Mark[];
   /** Questions to the person running the macro: a value, a text, a choice, yes or no, picks in the view, a file. */
   readonly ask: Ask;
@@ -551,9 +551,9 @@ interface Selection {
 interface Mark {
   /** Its number, from 1. */
   readonly n: number;
-  /** What was drawn: a point is one clicked spot, numbered in the order clicked. */
-  readonly kind: "point" | "circle" | "line" | "rect" | "stroke";
-  /** The face it lies on, by name. */
+  /** What was drawn: a point is one clicked spot, numbered in the order clicked; a region is a loop drawn round part of the model. */
+  readonly kind: "point" | "circle" | "line" | "rect" | "stroke" | "region";
+  /** The face it lies on, by name (a region's largest face). */
   readonly face: string;
   /** The feature that made that face. */
   readonly feature: string | null;
@@ -571,7 +571,11 @@ interface Mark {
   readonly uv?: [number, number][];
   /** A point's outward face normal in part coordinates (points only). */
   readonly normal?: V3;
-  /** The mark's points in part coordinates, mm. */
+  /** A region's faces with their share of what the loop saw, the largest first (regions only). */
+  readonly faces?: { face: string; feature: string | null; share: number }[];
+  /** A region's box in part coordinates, [min, max], mm (regions only). */
+  readonly box?: [V3, V3];
+  /** The mark's points in part coordinates, mm (a region's middle). */
   readonly points: V3[];
 }
 

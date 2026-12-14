@@ -424,3 +424,23 @@ Reference: the L bracket of section 6. Base top face: plane z = 4, normal +Z, so
 | AT-AIV5-7 | A drawn point named `[#1]` (PN-4) | pin 1 on the point |
 | AT-AIV5-8 | Hide/Show pins; an edit removing the named feature (PN-5) | hidden, "Show pins" not pressed; the chip is off with its reason, a click says "Pin 1 is not on the model now" |
 | AT-AIV5-9 | axe, Russian UI (PN-6) | nothing serious or critical; toggle and pin names in Russian |
+
+### 7.12 Requirements (AIV6)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AIV-050 | The draw bar has a Lasso tool (key A). Dragging draws a dashed loop on the screen, on or off the part; letting go closes it. |
+| FR-AIV-051 | The area is what the view shows inside the loop: up to 4000 rays on an even grid find the faces seen there. The mark lists them with their share (largest first, at most 24), the middle and the box of what was seen, and lies on the face with the largest share. Faces behind others are not taken. |
+| FR-AIV-052 | Those faces are tinted on the model and the mark gets its number at the middle; the hint says how many faces and which features ("Area 1 marked: 3 faces on Base, Upright"). |
+| FR-AIV-053 | A loop smaller than 150 px² is a slip ("Draw a loop round the area, not a dot or a line"); a loop with nothing of the model inside says so; neither makes a mark. Esc while drawing drops the loop. |
+| FR-AIV-054 | The chip reads "With 1 area" when every mark is an area; the request and `mc.marks()` carry kind "region" with `faces` and `box`, and the system prompt says "this area" means all of its faces. |
+
+### 7.13 Acceptance tests (AIV6)
+
+| ID | Test | Expected |
+| --- | --- | --- |
+| AT-AIV6-1..3 | Pure: loop area, spots inside a loop and their cap; region faces by share, middle, box, flat; the request text and `mc.marks()` | as FR-AIV-051/054 |
+| AT-AIV6-4 | Bracket: a loop round the base's top face and the upright's front (hands-on LS-1) | one area mark whose faces include both, tinted, label 1, hint names Base and Upright |
+| AT-AIV6-5 | A dot-sized loop; a loop beside the part (LS-2) | the slip and nothing-inside hints, no mark |
+| AT-AIV6-6 | Send "round the edges in this area" with the area (LS-3) | the request carries the region with its faces; the chip says "With 1 area" |
+| AT-AIV6-7 | Undo, Esc while drawing, axe, Russian UI (LS-4, LS-5) | the area goes; the loop goes; nothing serious or critical; Lasso and hints in Russian |
