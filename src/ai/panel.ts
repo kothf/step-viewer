@@ -2,7 +2,7 @@
 // (Keep / Discard, before-shape slider), the Parameters card and the script. Loaded on first open only.
 import type { PartDoc, GlobalVar } from "../model/types";
 import type { ModelKernel } from "../model/kernelClient";
-import { t, onLangChange } from "../i18n";
+import { t, onLangChange, lang } from "../i18n";
 import { toast } from "../ui";
 import { loadConfig, saveConfig, notReady, settingsOf, providerInfo, type ProviderId } from "./config";
 import { getKey } from "./keys";
@@ -33,6 +33,7 @@ import { AiHandles } from "./visual/handles";
 import { AiPins } from "./visual/pinview";
 import { type Remarks, type PinRef, type Known, parseRemarks } from "./visual/pins";
 import { AiDraw } from "./visual/draw";
+import { Dictation, speechCtor } from "./visual/voice";
 import { type Picture, loadPicture, isPictureFile } from "./visual/picture";
 import { MAX_PICTURES } from "./visual/marks";
 import type { Mark } from "./visual/marks";
@@ -176,12 +177,27 @@ export class AiPanel {
   private hotVar: string | null = null;
   /** The pen for marks on the model (AIV2); made on first use. */
   private pen: AiDraw | null = null;
+  /** Speaking the request while pointing (AIV8). */
+  private voice: Dictation<Mark>;
+  /** Why listening stopped last (English key), "" = nothing to say. */
+  private voiceWhy = "";
   /** While options are made: [option being built, how many] (AIV4). */
   private varAt: [number, number] | null = null;
   /** An option is being put on the model in place of another. */
   private swapping = false;
 
   constructor(private root: HTMLElement, private host: AiHost) {
+    this.voice = new Dictation<Mark>(speechCtor(), {
+      text: shown => {
+        this.draft = shown;
+        const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+        if (q && q.value !== shown) { q.value = shown; q.scrollTop = q.scrollHeight; }
+        const tk = this.root.querySelector("[data-v=aitokens]");
+        if (tk) tk.textContent = this.tokensText(this.pickNow());
+      },
+      state: (_on, why) => { this.voiceWhy = why; this.syncVoice(); },
+      numberOf: m => this.pen?.marks().includes(m) ? m.n : 0,
+    }, lang);
     window.addEventListener("mc-ai-config", () => this.render());
     onLangChange(() => this.render());
     root.addEventListener("click", e => this.click(e));
@@ -395,7 +411,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   <textarea id="ai-q" rows="3" placeholder="${esc(t("Describe a part or a change"))}" aria-label="${esc(t("Your request"))}" aria-describedby="ai-qhelp" aria-autocomplete="list"${slashMatches(this.draft).length ? ' aria-controls="ai-slash"' : ""} ${why ? "disabled" : ""}>${esc(this.draft)}</textarea>
   ${this.slashHtml()}
   <p class="muted ai-qhelp" id="ai-qhelp">${t("Enter sends, Shift+Enter starts a new line, / lists commands")}</p>
-  ${run ? `<button class="btn small" data-ai="stop">${t("Stop")} <kbd>Esc</kbd></button>` : `<button class="btn small primary" data-ai="send" ${why ? "disabled" : ""}>${t("Send")}</button>`}
+  ${this.voiceStatusHtml()}
+  <div class="row ai-sendrow">${this.voiceButtonHtml()}${run ? `<button class="btn small" data-ai="stop">${t("Stop")} <kbd>Esc</kbd></button>` : `<button class="btn small primary" data-ai="send" ${why ? "disabled" : ""}>${t("Send")}</button>`}</div>
 </div>`;
     const log = this.root.querySelector("#ai-log");
     if (log) log.scrollTop = log.scrollHeight;
@@ -654,6 +671,45 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     return this.host.handleView() ? "" : this.host.blocked() || "Open a part to draw on it";
   }
 
+  /** Speak / Stop listening beside Send (FR-AIV-080); off with the reason where it cannot work. */
+  private voiceButtonHtml() {
+    const on = this.voice.listening;
+    const why = !this.voice.supported ? "This browser cannot turn speech into text. Use Chrome, Edge or Safari" : on ? "" : notReady(loadConfig()) ? "Set up the Assistant first" : this.running ? "Wait for the answer first" : "";
+    const tip = why ? t(why) : on ? t("Stop listening") : t("Speak the request. Points and marks you make on the model while speaking go in where you are in the sentence");
+    return `<button type="button" class="btn small ai-voicebtn" data-ai="voice" aria-pressed="${on}"${why ? ` aria-disabled="true" aria-description="${esc(tip)}"` : ""} title="${esc(tip)}">${on ? t("Stop listening") : t("Speak")}</button>`;
+  }
+
+  /** What listening is doing, or why it stopped (FR-AIV-081, FR-AIV-084). */
+  private voiceStatusHtml() {
+    const on = this.voice.listening;
+    const text = on ? t("Listening. Click the model while you say \"here\": each point goes in where you are in the sentence. Your browser's speech service turns the speech into text") : this.voiceWhy ? t(this.voiceWhy) : "";
+    return `<p class="ai-voice${on ? " on" : this.voiceWhy ? " bad" : ""}" role="status" data-v="aivoice">${esc(text)}</p>`;
+  }
+
+  /** Listening started or stopped: the button, the status line and the draw bar follow. */
+  private syncVoice() {
+    const b = this.root.querySelector("[data-ai=voice]"), st = this.root.querySelector("[data-v=aivoice]");
+    if (b) {
+      const had = document.activeElement === b;
+      swapOut(b, this.voiceButtonHtml());
+      if (had) this.root.querySelector<HTMLElement>("[data-ai=voice]")?.focus();
+    }
+    if (st) swapOut(st, this.voiceStatusHtml());
+    this.pen?.syncVoice();
+  }
+
+  /** Speak pressed: listening starts after what the box holds, and the pen comes on so points can be made. */
+  private toggleVoice() {
+    if (this.voice.listening) { this.voice.stop(); return; }
+    if (!this.voice.supported) { toast(t("This browser cannot turn speech into text. Use Chrome, Edge or Safari"), "warn"); return; }
+    if (this.running) return;
+    const q = this.root.querySelector<HTMLTextAreaElement>("#ai-q");
+    if (q?.disabled) return;
+    this.voiceWhy = "";
+    if (!this.voice.start(this.draft)) return;
+    if (!this.pen?.on && !this.penWhy()) { this.penFor()?.start("point"); this.syncContext(); }
+  }
+
   /** Turns the pen on or off (FR-AIV-010). */
   togglePen() {
     if (this.pen?.on) { this.pen.done(); return; }
@@ -673,6 +729,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       owner: face => this.host.owner(face),
       changed: () => this.syncContext(),
       ended: () => { this.syncContext(); this.root.querySelector<HTMLElement>("[data-ai=draw]")?.focus(); },
+      added: m => this.voice.point(m),
+      voice: { supported: () => this.voice.supported, listening: () => this.voice.listening, toggle: () => this.toggleVoice() },
     });
     return this.pen;
   }
@@ -827,6 +885,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     else if (a === "unpick") { this.noPick = true; this.syncContext(); this.focus(); }
     else if (a === "unmark") { this.dropMarks(); this.syncContext(); this.focus(); }
     else if (a === "draw") this.togglePen();
+    else if (a === "voice") { if (b.getAttribute("aria-disabled") === "true") toast(b.getAttribute("aria-description") ?? "", "warn"); else this.toggleVoice(); }
     else if (a === "stop") this.stop();
     else if (a === "settings") this.host.settings();
     else if (a === "new") this.clear();
@@ -851,6 +910,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); this.takeSlash(sug[Math.min(this.slashAt, sug.length - 1)].name); return; }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.draft = ""; (el as HTMLTextAreaElement).value = ""; this.syncSlash(); return; }
     }
+    if (el.id === "ai-q" && e.key === "Escape" && this.voice.listening) { e.preventDefault(); e.stopPropagation(); this.voice.stop(); return; }
     if (el.id === "ai-q" && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!this.running) void this.send(); return; }
     if (e.key === "Escape" && this.running) { e.preventDefault(); e.stopPropagation(); this.stop(); return; }
     if (this.pending && e.key === "Escape" && el.tagName !== "TEXTAREA") { e.preventDefault(); e.stopPropagation(); void this.discard(); return; }
@@ -901,6 +961,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (this.it.input(e)) return;
     const el = e.target as HTMLInputElement;
     if (el.id === "ai-q") {
+      // Typing while listening: the typed text wins and listening stops (FR-AIV-083).
+      if (this.voice.listening) { const v = el.value; this.voice.stop(); el.value = v; }
       this.draft = el.value;
       this.slashAt = 0;
       this.syncSlash();
@@ -954,6 +1016,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
 
   /** Sends the composer's text (FR-AI-010); `given` = the picks a right-click or the quick prompt names. */
   async send(text = this.draft.trim(), given?: Pick, more: Ask = {}) {
+    // Sending ends listening; what was still being heard is kept (FR-AIV-083).
+    if (this.voice.listening) { this.voice.stop(); if (!given) text = this.draft.trim(); }
     if (!text || this.running) return;
     const sl = more.extra ? null : parseSlash(text), ask: Ask = { ...more };
     if (sl && !("cmd" in sl)) {

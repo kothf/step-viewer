@@ -296,3 +296,11 @@ button.ai-pinref:hover, .ai-pinref.hot { background: color-mix(in srgb, #7048e8 
 @keyframes ai-pinlit { 0% { background: color-mix(in srgb, #7048e8 45%, transparent); } 100% { background: color-mix(in srgb, #7048e8 10%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .ai-pinref.lit { animation: none; } }
 .ai-pinstog { margin-top: 4px; }
+/* Voice while pointing (AIV8) */
+.ai-sendrow { justify-content: flex-end; gap: 6px; }
+.ai-voicebtn[aria-pressed="true"] { background: #7048e8; border-color: #7048e8; color: #fff; }
+.ai-voicebtn[aria-disabled="true"], .ai-dt[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.ai-voice { margin: 0; font-size: var(--fs-caption); color: var(--muted); }
+.ai-voice:empty { display: none; }
+.ai-voice.on::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #e03131; vertical-align: middle; }
+.ai-voice.bad { color: var(--warn-text); }

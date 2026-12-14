@@ -23057,6 +23057,13 @@ return res.maxDisplacement;`);
       return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ choices: [{ message: { role: "assistant", content: raw ?? "```js\n" + reply + "\n```" } }] }) });
     });
     await ap.addInitScript(b => { try { localStorage.setItem("sv:tips", "off"); localStorage.setItem("mc:ai", JSON.stringify({ provider: "gateway", providers: { gateway: { base: b, fast: "stand-fast", reasoning: "stand-think" } } })); } catch {} }, BASE);
+    // 1.978: a stand-in speech recognizer the test drives through window.__speech.say(index, [[text, final], …]).
+    await ap.addInitScript(() => {
+      class Rec { lang = ""; continuous = false; interimResults = false; onresult = null; onerror = null; onend = null; all = [];
+        start() { window.__speech = this; this.on = true; } stop() { this.on = false; this.onend?.(); } abort() { this.on = false; }
+        say(i, rs) { rs.forEach(([t, f], k) => { this.all[i + k] = { isFinal: f, 0: { transcript: t } }; }); this.onresult?.({ resultIndex: i, results: this.all }); } }
+      window.SpeechRecognition = Rec; window.webkitSpeechRecognition = Rec;
+    });
     await ap.goto(`${origin}/index.html?debug`);
     await ap.waitForFunction(() => window.__sv);
     const dot = await ap.getAttribute("#ai-btn", "data-state");
@@ -23190,6 +23197,26 @@ return res.maxDisplacement;`);
       if (await ap.$("#rp-ai [data-ai=unmark]")) await ap.click("#rp-ai [data-ai=unmark]");
       check(pic?.kind === "picture" && !!pic.face && pic.picture?.image === 1 && pic.picture?.name === "logo.png" && Math.abs(pic.z - 4) < 0.1 && /1 picture/.test(picChip) && pimg,
         `1.976: a PNG dropped on the base top becomes picture 1 on that face with a thumbnail; the chip says 1 picture (${JSON.stringify({ pic, picChip, pimg })})`);
+      // 1.978 (AIV8): Speak, then "a hole here and here" with two clicks on the base top: the box reads
+      // "a hole here [#1] and here [#2]"; Speak again stops listening.
+      await ap.fill("#ai-q", "");
+      await ap.click("#rp-ai [data-ai=voice]");
+      await ap.waitForFunction(() => !!window.__speech?.on, null, { timeout: 5000 }).catch(() => {});
+      const vOn = await ap.evaluate(() => ({ lang: window.__speech?.lang, pressed: document.querySelector("#rp-ai [data-ai=voice]")?.getAttribute("aria-pressed"), status: document.querySelector("#rp-ai [data-v=aivoice]")?.textContent ?? "", tool: window.__sv.aiDraw?.()?.tool, on: window.__sv.aiDraw?.()?.on }));
+      await ap.evaluate(() => window.__speech?.say(0, [["a hole here", false]]));
+      { const c = await at([-5, -12, 4]); await ap.mouse.click(c[0], c[1]); await ap.waitForTimeout(80); }
+      await ap.evaluate(() => window.__speech?.say(0, [["a hole here and here", false]]));
+      { const c = await at([5, -12, 4]); await ap.mouse.click(c[0], c[1]); await ap.waitForTimeout(80); }
+      await ap.evaluate(() => window.__speech?.say(0, [["a hole here and here", true]]));
+      const vText = await ap.inputValue("#ai-q");
+      const vMarks = await ap.evaluate(() => (window.__sv.aiDraw?.()?.marks ?? []).map(m => m.kind));
+      await ap.click("#rp-ai [data-ai=voice]");
+      const vOff = await ap.evaluate(() => !window.__speech?.on && document.querySelector("#rp-ai [data-ai=voice]")?.getAttribute("aria-pressed") === "false");
+      await ap.keyboard.press("Escape");
+      if (await ap.$("#rp-ai [data-ai=unmark]")) await ap.click("#rp-ai [data-ai=unmark]");
+      await ap.fill("#ai-q", "");
+      check(vOn.lang === "en-US" && vOn.pressed === "true" && /Listening/.test(vOn.status) && vOn.on && vOn.tool === "point" && vText === "a hole here [#1] and here [#2]" && vMarks.join() === "point,point" && vOff,
+        `1.978: Speak listens with the Point tool on; two clicks while saying "a hole here and here" give "a hole here [#1] and here [#2]"; Speak again stops (${JSON.stringify({ vOn, vText, vMarks, vOff })})`);
     }
     // 1.942 (AI2a): a picked edge shows as a chip, goes with the request and reaches mc.selection(); × leaves it out.
     // a vertical outer corner of the base or upright (|x| = 30, convex): a 1 mm fillet takes L·(1 − π/4)

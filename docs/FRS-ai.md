@@ -309,7 +309,7 @@ Andrey, 2026-12-13: "How do I interact with what I see on screen in the AI featu
 | AIV5 | Pins on faces: the answer's remarks sit on the faces they are about, not only in the panel | AT-AIV5 |
 | AIV6 | Lasso a region of the model to ask about it or change it | AT-AIV6 |
 | AIV7 | Drop a picture (photo, sketch) onto a face as a reference for the request | AT-AIV7 |
-| AIV8 | Voice while pointing: speak the request while clicking the model (the AI thread passed voice to this one) | AT-AIV8 |
+| AIV8 | Voice while pointing: speak the request while clicking the model; marks go in where they were made in the sentence | AT-AIV8-1..9 pass |
 
 ### 7.2 Requirements (AIV1)
 
@@ -464,3 +464,22 @@ Reference: the L bracket of section 6. Base top face: plane z = 4, normal +Z, so
 | AT-AIV7-5 | Drop beside the part (PC-2) | the toast, no mark |
 | AT-AIV7-6 | Send "make a logo like this here" with the picture (PC-3) | the request carries the picture as an image and the mark on its face; the chip says "With 1 picture" |
 | AT-AIV7-7 | Picture tool, paste and place, Esc, Undo, axe, Russian UI (PC-4, PC-5) | as FR-AIV-061/064; nothing serious or critical; texts in Russian |
+
+### 7.16 Requirements (AIV8)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AIV-080 | A Speak button beside Send (and S on the draw bar) listens through the browser's speech recognition in the interface's language. The words go into the request box after what it already holds, words still being heard shown as they come; the request is not sent by itself. Where the browser has none (Firefox, the desktop app on Linux) the button is off and says why; it is also off until the Assistant is set up and while an answer is coming. |
+| FR-AIV-081 | Listening turns on the Point tool when the pen is off. Each mark made while listening (point, stroke, lasso, picture) goes into the text as [#n] right after the last word heard when it was made (after the first word when none was), before a comma or full stop: "a hole here [#1], here [#2] and here [#3]". A removed mark drops out; a renumbered one shows its new number. |
+| FR-AIV-082 | A status line under the request box says that the app is listening and that the browser's speech service turns the speech into text. Stop listening, Esc, typing in the box, and Send stop it; the words heard so far stay. The browser stopping (silence, an error) keeps the words and leaves it stopped, never restarting by itself. |
+| FR-AIV-083 | Errors say what to do: the microphone blocked (allow it in the site settings), no microphone, the speech service not reached, nothing heard, the language not taken. |
+| FR-AIV-084 | The system prompt tells the model that [#n] stands right after the words said while mark n was made. |
+
+### 7.17 Acceptance tests (AIV8)
+
+| ID | Test | Expected |
+| --- | --- | --- |
+| AT-AIV8-1..6 | Pure, with a stand-in recognizer: references after the words, before punctuation; typed text kept; renumbered and removed marks; the browser stopping, Stop, a failed start; error texts | as FR-AIV-080..083 |
+| AT-AIV8-7 | Speak, say "a hole here and here" while clicking the top face twice (hands-on VO-1, stand-in recognizer) | Point tool on; the box reads "a hole here [#1] and here [#2]"; two point marks |
+| AT-AIV8-8 | Send while listening (VO-2) | listening stops; the request carries the text and both marks |
+| AT-AIV8-9 | Microphone blocked, no speech recognition, Esc, typing, axe, Russian UI (VO-3..VO-5) | as FR-AIV-080/082/083; nothing serious or critical; texts in Russian |
