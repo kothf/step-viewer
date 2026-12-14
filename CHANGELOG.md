@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.976.0] - 2026-12-14
+
+### Added
+
+- Desktop app: flow on the graphics card (Settings ▸ Performance ▸ Graphics card, off by default). The whole flow iteration, turbulence and the pressure solve, runs on a separate graphics card through Vulkan in single precision. The first solve checks the card against the processor; a card that disagrees, fails part-way or has too little memory hands the solve back to the processor, and the results say which one solved it.
+- Tried only on an older card (GTX 950) so far, where the processor is still faster: worth a try on a recent card with plenty of memory.
+
 ## [1.975.0] - 2026-12-14
 
 ### Added
@@ -6951,7 +6958,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.975.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.976.0...HEAD
+[1.976.0]: https://github.com/kothf/step-viewer/compare/v1.975.0...v1.976.0
 [1.975.0]: https://github.com/kothf/step-viewer/compare/v1.974.0...v1.975.0
 [1.974.0]: https://github.com/kothf/step-viewer/compare/v1.973.0...v1.974.0
 [1.973.0]: https://github.com/kothf/step-viewer/compare/v1.972.0...v1.973.0
