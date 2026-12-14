@@ -64,12 +64,19 @@ impl Gpu {
         })).ok_or("no graphics adapter")?;
         let info = ad.get_info();
         let cpu = info.device_type == wgpu::DeviceType::Cpu;
-        if cpu && std::env::var_os("MC_ALLOW_CPU").is_none() { return Err(format!("only a processor adapter ({})", info.name)); }
+        let any = std::env::var_os("MC_ALLOW_CPU").is_some();
+        if cpu && !any { return Err(format!("no graphics card was found, only a processor adapter ({})", info.name)); }
+        if !cpu && !any && info.device_type != wgpu::DeviceType::DiscreteGpu {
+            return Err(format!("{} is not a separate graphics card", info.name));
+        }
         let lim = ad.limits();
         let max_bind = (lim.max_storage_buffer_binding_size as u64).min(lim.max_buffer_size) / 4;
         let (dev, queue) = pollster::block_on(ad.request_device(&wgpu::DeviceDescriptor {
             label: Some("mc-card"), required_features: wgpu::Features::empty(), required_limits: lim, memory_hints: Default::default(),
-        }, None)).map_err(|e| format!("device: {e}"))?;
+        }, None)).map_err(|e| format!("the graphics card could not be started ({e})"))?;
+        // anything wrong on the card stops it: the solve goes on (or again) on the processor
+        dev.on_uncaptured_error(Box::new(|e| crate::card::fail(format!("the graphics card reported an error ({e})"))));
+        dev.set_device_lost_callback(|why, msg| if why != wgpu::DeviceLostReason::Destroyed { crate::card::fail(format!("the graphics card was lost ({msg})")) });
         let st = |ro: bool| wgpu::BufferBindingType::Storage { read_only: ro };
         let layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("card"),
@@ -126,7 +133,9 @@ impl Gpu {
             let nc = nc.min(self.max_bind);
             if need > nc { return Err(format!("the card holds {} MB in one array, the flow needs {} MB", self.max_bind * 4 >> 20, need * 4 >> 20)); }
             self.flush();
+            self.dev.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
             let nb = make(&self.dev, if real { "F" } else { "I" }, nc);
+            if let Some(e) = pollster::block_on(self.dev.pop_error_scope()) { return Err(format!("the graphics card ran out of memory ({e})")); }
             let mut e = self.dev.create_command_encoder(&Default::default());
             e.copy_buffer_to_buffer(if real { &self.f } else { &self.i }, 0, &nb, 0, top * 4);
             self.queue.submit([e.finish()]);
@@ -205,8 +214,11 @@ impl Gpu {
         e.copy_buffer_to_buffer(src, at * 4, &st, 0, n * 4);
         self.queue.submit([e.finish()]);
         self.submits += 1;
-        st.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let ok = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let k = ok.clone();
+        st.slice(..).map_async(wgpu::MapMode::Read, move |r| k.store(r.is_ok(), std::sync::atomic::Ordering::Relaxed));
         self.dev.poll(wgpu::Maintain::Wait);
+        if !ok.load(std::sync::atomic::Ordering::Relaxed) { crate::card::fail("a result could not be read back from the graphics card".into()); return vec![0; n as usize]; }
         let v = bytemuck::cast_slice::<u8, u32>(&st.slice(..).get_mapped_range()).to_vec();
         st.unmap();
         v

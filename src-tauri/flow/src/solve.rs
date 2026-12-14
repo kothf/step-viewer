@@ -73,11 +73,13 @@ pub struct Settings {
     pub start: Option<Start>, pub pTol: f64, pub wallGradient: bool, pub freeWalls: Option<bool>, pub hold: f64, pub sliver: f64,
     pub nearSlivers: bool, pub porousPlain: bool, pub inertia: f64, pub probe: bool, pub transient: Option<Transient>,
     pub monitor: Option<crate::monitor::Monitor>,
+    /// The page's graphics card switch ("on"); MC_FLOW_CARD wins.
+    pub card: Option<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
         Settings { alphaU: 0.9, iterations: 2000, tol: 1e-6, blend: 1.0, sweeps: 2, limit: true, start: None, pTol: 0.01, wallGradient: false, freeWalls: None,
-            hold: 0.05, sliver: 0.0, nearSlivers: false, porousPlain: false, inertia: 0.0, probe: true, transient: None, monitor: None }
+            hold: 0.05, sliver: 0.0, nearSlivers: false, porousPlain: false, inertia: 0.0, probe: true, transient: None, monitor: None, card: None }
     }
 }
 
@@ -89,7 +91,12 @@ pub struct FlowResult {
     pub iterations: usize, pub converged: bool, pub history: Vec<Residuals>, pub muW: Vec<f64>, pub muB: Vec<f64>,
     pub k: Option<Vec<f64>>, pub omega: Option<Vec<f64>>, pub mut_: Option<Vec<f64>>, pub yPlus: Option<Vec<f64>>, pub heat: Option<HeatResult>,
     pub monitor: Option<crate::monitor::MonResult>,
+    pub card: Option<CardNote>,
 }
+
+/// How the graphics card took part: its name, iterations it ran alone, the check's largest difference, or why not.
+#[derive(Clone, Debug, Default)]
+pub struct CardNote { pub name: Option<String>, pub iterations: usize, pub checked: Option<f64>, pub why: Option<String>, pub redone: bool }
 
 /// What the caller hears: after each outer iteration (false = stop) and after each time step (false = stop).
 pub trait Watch {
@@ -963,6 +970,25 @@ impl<'a> S<'a> {
 
 /// Solves a flow problem (solve.ts `solveFlow`, laminar).
 pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn Watch) -> FlowResult {
+    let mode = card::mode_for(set.card.as_deref());
+    let (r, redo) = solve_once(pb, set, threads, watch, mode.as_deref());
+    if !redo { return r; }
+    // The card failed after the check, so its fields are lost: the whole solve again on the processor, telling the
+    // caller only of the iterations past those it heard already.
+    struct Skip<'a> { inner: &'a mut dyn Watch, from: usize }
+    impl Watch for Skip<'_> {
+        fn iteration(&mut self, it: usize, r: &Residuals) -> bool { if it < self.from { true } else { self.inner.iteration(it, r) } }
+        fn step(&mut self, s: usize, t: f64, n: usize) -> bool { self.inner.step(s, t, n) }
+    }
+    let note = r.card.clone().map(|mut n| { n.redone = true; n.iterations = 0; n });
+    let from = r.iterations;
+    drop(r);
+    let mut r = solve_once(pb, set, threads, &mut Skip { inner: watch, from }, None).0;
+    r.card = note;
+    r
+}
+
+fn solve_once(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn Watch, mode: Option<&str>) -> (FlowResult, bool) {
     let m = &pb.mesh;
     let (nc, nf, nb) = (m.nc, m.nf, m.nb);
     let (rho, mu) = (pb.rho, pb.mu);
@@ -1176,18 +1202,45 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
     let mut mon = set.monitor.as_ref().map(crate::monitor::Mon::new);
     let mut history = Vec::new();
     let mut converged = false;
+    let mut note: Option<CardNote> = None;
+    let mut redo = false;
     match set.transient.as_ref() {
         None => {
-            let carded = card::wanted().is_some() && s.porous.is_none() && pb.frames.is_none() && pb.wallVel.is_none()
+            let carded = mode.is_some() && s.porous.is_none() && pb.frames.is_none() && pb.wallVel.is_none()
                 && s.corr.is_none() && s.cflux.is_none() && s.ffz.is_none() && s.ffw.is_none() && s.energy.is_none()
                 && s.jumps.is_empty() && !s.entries && !s.sst.as_ref().map_or(false, |t| t.pgrad);
-            if !carded && card::wanted().is_some() { eprintln!("card: problem not supported, CPU only"); }
-            let carded = carded && card::install();
+            if !carded && mode.is_some() {
+                eprintln!("card: problem not supported, CPU only");
+                note = Some(CardNote { why: Some("this kind of flow problem runs on the processor".into()), ..Default::default() });
+            }
+            let mut carded = carded && match card::install(mode.unwrap_or("")) {
+                Ok(name) => { note = Some(CardNote { name: Some(name), ..Default::default() }); true }
+                Err(why) => { note = Some(CardNote { why: Some(why), ..Default::default() }); false }
+            };
+            // first use: the card checked against the processor for a few iterations (answers kept from the processor)
+            let verdict = carded && mode == Some("auto") && card::checking();
+            let mut alone = 0usize;
             while s.it < set.iterations {
                 crate::gtrec::iter_start();
                 let res = s.iterate();
                 crate::gtrec::iter_end();
                 if carded && mon.is_some() { for q in 0..3 { card::rd("monitor", &s.U[q]); } card::rd("monitor", &s.p); card::rd("monitor", &s.muW); }
+                if carded {
+                    let n = note.as_mut().unwrap();
+                    if let Some(why) = card::failure() {
+                        let safe = card::checking();
+                        card::uninstall();
+                        carded = false;
+                        n.why = Some(why);
+                        if !safe { s.it += 1; history.push(res); redo = true; break; }
+                    } else if verdict && s.it + 1 == card::CHECK_ITERS {
+                        match card::check_verdict(true) {
+                            Ok(d) => n.checked = Some(d),
+                            Err(why) => { card::uninstall(); carded = false; n.why = Some(why); }
+                        }
+                    } else if !card::checking() { alone += 1; }
+                    n.iterations = alone;
+                }
                 history.push(res);
                 if let Some(mo) = mon.as_mut() { if !mo.iteration(pb, [&s.U[0], &s.U[1], &s.U[2]], &s.p, &s.muW, s.it, &res) { s.it += 1; break; } }
                 if !watch.iteration(s.it, &res) { s.it += 1; break; }
@@ -1196,6 +1249,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
             }
             if carded {
                 let st = card::uninstall();
+                if let Some(why) = card::failure() { note.as_mut().unwrap().why = Some(why); redo = true; }
                 let it = s.it.max(1) as f64;
                 eprintln!("card: {} iterations, up {:.1} MB/it ({:.0} copies/it), down {:.1} MB/it ({:.0}/it), {} ops/it, unmapped {}",
                     s.it, st.up as f64 / 1e6 / it, st.ups as f64 / it, st.down as f64 / 1e6 / it, st.downs as f64 / it, st.ops as f64 / it, st.unmapped);
@@ -1273,7 +1327,7 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
     }
     let S { U, p, flux, bflux, muW, muB, it, .. } = s;
     let [u, v, ww] = U;
-    FlowResult { u, v, w: ww, p, flux, bflux, iterations: it, converged, history, muW, muB, k, omega, mut_, yPlus, heat, monitor: mon.map(|m| m.res) }
+    (FlowResult { u, v, w: ww, p, flux, bflux, iterations: it, converged, history, muW, muB, k, omega, mut_, yPlus, heat, monitor: mon.map(|m| m.res), card: note }, redo)
 }
 
 fn f3(v: &serde_json::Value) -> [f64; 3] { [v[0].as_f64().unwrap_or(0.0), v[1].as_f64().unwrap_or(0.0), v[2].as_f64().unwrap_or(0.0)] }
@@ -1378,6 +1432,7 @@ pub fn read_problem_with(bk: &Block, stored: Option<std::sync::Arc<Mesh>>) -> Re
         monitor: if st["monitor"].is_object() {
             Some(crate::monitor::read_monitor(&st["monitor"], &bk.f64s("monReal")?, if bk.has("monOwner") { Some(bk.i32s("monOwner")?) } else { None }, pbm.mesh.nc)?)
         } else { None },
+        card: st["card"].as_str().map(String::from),
     };
     Ok((pbm, set))
 }

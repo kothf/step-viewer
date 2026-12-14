@@ -116,6 +116,7 @@ function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>
   const monReal = mo ? new Float64Array([...(mo.loads?.about ?? [0, 0, 0]), mo.openings?.pRef ?? 0, mo.runaway?.factor ?? 0, mo.steady?.tol ?? 0, mo.steady?.rel ?? 0, mo.steady?.relMean ?? 0]) : undefined;
   const settings = {
     alphaU: set.alphaU, iterations: set.iterations, tol: set.tol, blend: set.blend, sweeps: set.sweeps, limit: set.limit,
+    card: cardOn ? "on" : undefined,
     pTol: set.pTol, wallGradient: set.wallGradient, freeWalls: set.freeWalls, hold: set.hold, sliver: set.sliver,
     nearSlivers: set.nearSlivers, porousPlain: set.porousPlain, inertia: set.inertia, probe: set.probe,
     transient: T ? { dt: T.dt, steps: T.steps, inner: T.inner, innerDrop: T.innerDrop } : undefined,
@@ -149,6 +150,18 @@ function flowParts(pb: FlowProblem, set: FlowSettings): [Record<string, unknown>
   }];
 }
 
+/**
+ * What the app's solver says about the graphics card after a solve it was asked to run there (Settings ▸ Performance):
+ * the card's name, iterations it ran alone after its check, the check's worst difference from the processor, why it
+ * did not (or stopped), and whether the solve was made again on the processor after the card failed part-way.
+ */
+export interface CardNote { name: string | null; iterations: number; checked: number | null; why: string | null; redone: boolean }
+let cardOn = false, cardNote: CardNote | null = null;
+/** Ask the app's solver to run the next solves on the graphics card (it checks the card against the processor first). */
+export function setCard(on: boolean) { cardOn = on; cardNote = null; }
+/** The card note of the last solve since `setCard`, then forgotten. */
+export function takeCard(): CardNote | null { const n = cardNote; cardNote = null; return n; }
+
 export interface NativeFlowResult {
   u: Float64Array; v: Float64Array; w: Float64Array; p: Float64Array; flux: Float64Array; bflux: Float64Array;
   muW: Float64Array; muB: Float64Array; iterations: number; converged: boolean; history: FlowResiduals[];
@@ -161,6 +174,7 @@ export interface NativeFlowResult {
  */
 export function readFlowResult(bytes: Uint8Array): NativeFlowResult {
   const { head, arrays } = readBlock(bytes, true);
+  if (head.card) cardNote = head.card as CardNote;
   const h = arrays.hist as Float64Array, history: FlowResiduals[] = [], heat = head.heat as { walls: number } | undefined;
   for (let i = 0; i + 4 < h.length; i += 5) {
     const r: FlowResiduals = { u: h[i], v: h[i + 1], w: h[i + 2], mass: h[i + 3] };

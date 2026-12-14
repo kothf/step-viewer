@@ -16,6 +16,7 @@ import type { SimBody } from "../sim/run";
 import { compOf, newStudy, nextId, type Study } from "../sim/types";
 import type { FaceRef, V3 } from "../model/types";
 import { FLOW_STOPPED, FlowClient, type ParticleResult, type RegionResult, type SliceResult, type StreamResult, type SurfaceResult } from "./client";
+import type { CardNote } from "./native";
 import { meshArea, plotTarget, refineMesh, type PlotMesh } from "../sim/plotmesh";
 import { FLOW_RAMP, lidSeeds, rampColor } from "./plots";
 import type { FlowProgress, FlowRunInput, FlowRunResult, RunHeat } from "./run";
@@ -141,7 +142,7 @@ export class FlowUi {
   private solver: { key: string; soup: Soup; lo: number[]; hi: number[]; bodies?: { name: string; tris: Float64Array }[]; /** each body of a part of several, by Bodies folder key */ regions?: { key: string; tris: Float64Array }[] } | null = null;
   private raf = 0;
   /** The last solve's numbers, with the state they belong to. */
-  private result: { key: string; study: string; r: FlowRunResult | null; tun: { r: TunnelResult; setup: TunnelStudy; lo: number[]; hi: number[]; sweep?: { what: SweepWhat; rows: SweepRow[] } } | null; threads: number; lids: LidLoop[]; sol: Solved | null } | null = null;
+  private result: { key: string; study: string; r: FlowRunResult | null; tun: { r: TunnelResult; setup: TunnelStudy; lo: number[]; hi: number[]; sweep?: { what: SweepWhat; rows: SweepRow[] } } | null; threads: number; card?: CardNote | null; lids: LidLoop[]; sol: Solved | null } | null = null;
   /** The view is fitted to the tunnel's box (view only). */
   private zoomed = false;
   private error: { key: string; text: string } | null = null;
@@ -1491,7 +1492,7 @@ export class FlowUi {
       const r = await this.client.solve(input,
         p => { this.prog = p; this.host.progress(this.lead + this.progressText(p), p.stage === "solve" || p.stage === "time" ? 0.05 + 0.95 * p.done : 0.02); });
       if (!Number.isFinite(r.maxSpeed) || r.openings.some(o => !Number.isFinite(o.q) || !Number.isFinite(o.p))) throw new Error("E-FL-DIVERGED");
-      this.result = { key, study: st.id, r, tun: null, threads: this.client.threads, lids, sol: this.client.solved };
+      this.result = { key, study: st.id, r, tun: null, threads: this.client.threads, card: this.client.card, lids, sol: this.client.solved };
       this.stopPlay(); this.plot.frame = -1;
       this.plots = null; this.plot.on = true;
       this.solves++;
@@ -1531,7 +1532,7 @@ export class FlowUi {
         rows.push({ pm: { f: r.force, m: r.moment, s: windAxes({ wind: x.wind, up: x.up, angle: tunnelAngle(x) }).side, at: r.about, k: 1 / (r.q * r.area * r.length || 1) }, v: runs[i].v, cd: r.cd, cl: r.cl, cs: r.cs, cm: r.cm[2], drag: r.drag, lift: r.lift, side: r.side, re: r.re, converged: r.converged });
         last = x;
       }
-      this.result = { key, study: sid, r: null, tun: { r, setup: JSON.parse(JSON.stringify(last)) as TunnelStudy, lo: [...g.lo], hi: [...g.hi], ...(tn.sweep ? { sweep: { what: tn.sweep.what, rows } } : {}) }, threads: this.client.threads, lids: [], sol: this.client.solved };
+      this.result = { key, study: sid, r: null, tun: { r, setup: JSON.parse(JSON.stringify(last)) as TunnelStudy, lo: [...g.lo], hi: [...g.hi], ...(tn.sweep ? { sweep: { what: tn.sweep.what, rows } } : {}) }, threads: this.client.threads, card: this.client.card, lids: [], sol: this.client.solved };
       // beside a symmetry plane the cut shows the flow just off that plane (the middle of the whole model)
       this.stopPlay(); this.plot.frame = -1;
       this.plots = null; this.plot.on = true; this.plot.axis = -1; this.plot.pos = sym && sym.axis === 3 - tn.wind.axis - tn.up.axis ? 0.01 : 0.5;
@@ -2114,6 +2115,21 @@ export class FlowUi {
 
   private setPlots(on: boolean) { this.plot.on = on; this.plotSoon(); this.host.render(); }
 
+  /** Where the last solve ran when Settings asked for the graphics card (FR-FSOL: desktop app only). */
+  private cardHtml(): string {
+    const c = this.result?.card;
+    if (!c) return "";
+    const card = `<span translate="no">${esc(c.name ?? "")}</span>`, why = c.why ? cardWhy(c.why) : "";
+    const raw = c.why ? ` title="${esc(c.why)}"` : "";
+    let text: string;
+    if (c.redone) text = esc(t("The graphics card failed part-way ({why}), so the solve was made again on the processor.", { why }));
+    else if (c.why && c.name && c.iterations > 0) text = esc(t("Started on the graphics card {card}, finished on the processor: {why}.", { why })).replace("{card}", card);
+    else if (c.why) text = esc(t("Solved on the processor: {why}.", { why }));
+    else if (c.checked !== null) text = esc(t("Solved on the graphics card {card}. Its first iterations agreed with the processor within {e}.", { e: c.checked.toExponential(1) })).replace("{card}", card);
+    else text = esc(t("Solved on the graphics card {card}.")).replace("{card}", card);
+    return `<p class="sim-note muted" data-v="fcard"${raw}>${text}</p>`;
+  }
+
   private resultsHtml(st: Study, fl: FlowSetup): string {
     const head = `<div class="sim-sec sim-flowres"><h4>${esc(t("Results"))}</h4>`;
     if (this.solving) return head + `<p class="sim-run"><i class="spin" aria-hidden="true"></i><span class="sim-run-t" role="status">${esc(this.progressText(this.prog))}</span> <button class="btn small" data-a="stop">${esc(t("Stop"))}</button></p></div>`;
@@ -2148,6 +2164,7 @@ export class FlowUi {
     if (r.fine?.short) html += `<p class="sim-note sim-flowwarn" data-v="ffineshort">${esc(t("{n} part that makes heat is under two cells across, so how the air cools it is less sure. A higher grid level gives it smaller cells.|{n} parts that make heat are under two cells across, so how the air cools them is less sure. A higher grid level gives them smaller cells.", { n: r.fine.short }))}</p>`;
     if (r.retried) html += `<p class="sim-note muted" data-v="fretry">${esc(t(r.retried > 1 ? "The first tries ran away, so this solve took small, careful steps and the plainer upwind convection: a little less sharp. A finer grid level often settles at once." : "The first try ran away, so this solve took smaller, careful steps. The answer is the same kind; it only took longer."))}</p>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
+    html += this.cardHtml();
     return html + again(stale);
   }
 
@@ -2302,6 +2319,7 @@ export class FlowUi {
     }
     if (r.pockets) html += `<p class="sim-note muted" data-v="tpockets">${esc(t("{n} closed cavity inside the model holds no air|{n} closed cavities inside the model hold no air", { n: r.pockets }))}</p>`;
     html += `<p class="sim-note muted" data-v="flowgrid">${esc(t("{cells} cells of {h} mm, {n} iterations, {s} s", { cells: r.cells.toLocaleString(), h: num(r.h * 1e3, 2), n: r.iterations, s: num(r.ms / 1000, 2) }))}</p>`;
+    html += this.cardHtml();
     return html;
   }
 
@@ -3149,3 +3167,15 @@ export class FlowUi {
   private openingShown(l: LidLoop): boolean { const o = this.openingAt(l); return !!o && o.id !== this.edit?.draft.id; }
 }
 
+
+/** The app's reason (English, from the shell) in the shown language. */
+function cardWhy(w: string): string {
+  if (/kind of flow problem/.test(w)) return t("this kind of flow problem does not run on the card yet");
+  if (/busy/.test(w)) return t("the card is busy with another flow solve");
+  if (/no graphics card solver/.test(w)) return t("this build has no card solver");
+  if (/no graphics card was found|not a separate graphics card/.test(w)) return t("no separate graphics card was found");
+  if (/differed/.test(w)) return t("its answers differed from the processor's in the check");
+  if (/memory|holds .* in one array/.test(w)) return t("the card has too little memory for this flow");
+  if (/could not be started/.test(w)) return t("the card could not be started");
+  return t("the card stopped with an error");
+}

@@ -5,7 +5,7 @@
 
 use crate::ops::Ip;
 use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -30,6 +30,9 @@ struct Card {
     #[cfg(feature = "gpu")] gpu: Option<crate::cardgpu::Gpu>,
 }
 
+/// A region the card has no room for: its ops run on the processor.
+const HOST_ONLY: u64 = u64::MAX;
+
 const POISON: u64 = 0x7ff8_dead_7ff8_dead;
 
 fn poison(start: usize, r: &Reg) {
@@ -50,35 +53,87 @@ fn same(start: usize, r: &Reg) -> bool {
 
 static CARD: Mutex<Option<Card>> = Mutex::new(None);
 
-/// Which back end the env asks for ("mirror"), if any.
+/// Which back end the env asks for ("mirror", "check", "gpu", "gpucheck"), if any.
 pub fn wanted() -> Option<String> { std::env::var("MC_FLOW_CARD").ok().filter(|s| !s.is_empty() && s != "0") }
+
+/// The back end for a solve: the env's, else the page's switch (`"on"` = the graphics card, checked against the
+/// processor over the first iterations the first time in this process).
+pub fn mode_for(setting: Option<&str>) -> Option<String> {
+    if let Some(w) = wanted() { return Some(w); }
+    match setting { Some("on") => Some("auto".into()), _ => None }
+}
+
+/// Iterations the card's answers are checked against the processor's on first use, and how far they may differ.
+pub const CHECK_ITERS: usize = 3;
+pub const CHECK_TOL: f64 = 1e-3;
+/// 0 = not checked yet in this process, 1 = good, 2 = differed.
+static VERDICT: AtomicU8 = AtomicU8::new(0);
+static VERDICT_WHY: Mutex<String> = Mutex::new(String::new());
+/// What went wrong on the card (memory, lost device), if anything: the solve then goes on on the processor.
+static FAIL: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn fail(why: String) { let mut f = FAIL.lock().unwrap(); if f.is_none() { eprintln!("card: {why}"); *f = Some(why); } }
+pub fn failure() -> Option<String> { FAIL.lock().unwrap().clone() }
+fn failed() -> bool { FAIL.lock().unwrap().is_some() }
 
 #[inline]
 pub fn on() -> bool { ON.load(Ordering::Relaxed) }
 #[inline]
 pub fn routing() -> bool { ROUTE.load(Ordering::Relaxed) }
+/// The processor's answers are kept (check modes), so the fields are right whatever the card did.
+pub fn checking() -> bool { CARD.lock().unwrap().as_ref().map_or(false, |c| c.check) }
 
-/// Starts the back end the env asks for; false = none (no card: the solve stays on the processor).
-pub fn install() -> bool {
-    let w = wanted().unwrap_or_default();
+/// Starts a back end (`mode_for`); the card's name, or why the solve stays on the processor.
+pub fn install(mode: &str) -> Result<String, String> {
+    let mut w = mode.to_string();
+    if w == "auto" {
+        match VERDICT.load(Ordering::Relaxed) {
+            1 => w = "gpu".into(),
+            2 => return Err(VERDICT_WHY.lock().unwrap().clone()),
+            _ => w = "gpucheck".into(),
+        }
+    }
+    let mut slot = CARD.lock().unwrap();
+    if slot.is_some() { return Err("the graphics card is busy with another flow solve".into()); }
+    *FAIL.lock().unwrap() = None;
     let check = w == "check" || w == "gpucheck";
     let mut c = Card { check, names: crate::team::op_names().into_iter().collect(), ..Card::default() };
+    #[allow(unused_mut)]
+    let mut name = String::from("mirror");
     if w.starts_with("gpu") {
         #[cfg(feature = "gpu")]
         {
             let names: Vec<&'static str> = c.names.values().copied().collect();
             match crate::cardgpu::Gpu::new(&names) {
-                Ok(g) => { eprintln!("card: {}", g.name); c.gpu = Some(g); GPU.store(true, Ordering::Relaxed); }
-                Err(e) => { eprintln!("card: {e}, processor only"); return false; }
+                Ok(g) => { eprintln!("card: {}", g.name); name = g.name.clone(); c.gpu = Some(g); GPU.store(true, Ordering::Relaxed); }
+                Err(e) => { eprintln!("card: {e}, processor only"); return Err(e); }
             }
         }
         #[cfg(not(feature = "gpu"))]
-        { eprintln!("card: built without the gpu feature, processor only"); return false; }
+        { eprintln!("card: built without the gpu feature, processor only"); return Err("this build has no graphics card solver".into()); }
     }
-    *CARD.lock().unwrap() = Some(c);
+    *slot = Some(c);
     ON.store(true, Ordering::Relaxed);
     ROUTE.store(true, Ordering::Relaxed);
-    true
+    Ok(name)
+}
+
+/// After the first-use check: the largest difference against the processor (relative to each array's largest
+/// value) over the ops checked so far; `keep` = good enough, so the card goes on alone.
+pub fn check_verdict(auto: bool) -> Result<f64, String> {
+    let mut g = CARD.lock().unwrap();
+    let Some(c) = g.as_mut() else { return Err("no card".into()) };
+    let worst = c.errs.values().map(|e| if e.1 > 0.0 { e.0 / e.1 } else if e.0 > 0.0 { f64::INFINITY } else { 0.0 }).fold(0.0f64, f64::max);
+    let ok = worst.is_finite() && worst <= CHECK_TOL;
+    if auto {
+        if ok { VERDICT.store(1, Ordering::Relaxed); }
+        else {
+            let why = format!("its answers differed from the processor's by {worst:.1e} in the check");
+            *VERDICT_WHY.lock().unwrap() = why.clone();
+            VERDICT.store(2, Ordering::Relaxed);
+        }
+    }
+    if ok { c.check = false; Ok(worst) } else { Err(format!("its answers differed from the processor's by {worst:.1e} in the check")) }
 }
 
 #[inline]
@@ -126,6 +181,7 @@ type G = ();
 
 #[cfg(feature = "gpu")]
 fn gdown(g: &mut crate::cardgpu::Gpu, start: usize, r: &Reg) {
+    if r.off == HOST_ONLY { return; }
     let n = r.bytes / r.el;
     match r.el {
         8 => g.read_f(r.off, unsafe { std::slice::from_raw_parts_mut(start as *mut f64, n) }),
@@ -135,6 +191,7 @@ fn gdown(g: &mut crate::cardgpu::Gpu, start: usize, r: &Reg) {
 }
 #[cfg(feature = "gpu")]
 fn gup(g: &mut crate::cardgpu::Gpu, start: usize, r: &Reg) {
+    if r.off == HOST_ONLY { return; }
     let n = r.bytes / r.el;
     match r.el {
         8 => g.upload_f(r.off, unsafe { std::slice::from_raw_parts(start as *const f64, n) }),
@@ -174,7 +231,7 @@ pub fn note(p: usize, bytes: usize, write: bool, el: usize) {
     let (mut lo, mut hi) = (p, p + bytes);
     for s in over {
         let mut r = c.regs.remove(&s).unwrap();
-        if r.el != el && gpu() { panic!("card: region {s:#x} seen with elements of {} and {el} bytes", r.el); }
+        if r.el != el && gpu() { fail(format!("an array was seen with elements of {} and {el} bytes", r.el)); }
         if r.st == St::Card { down(gpu_of(c), s, &mut r); }
         lo = lo.min(s); hi = hi.max(s + r.bytes);
         if c.wset.remove(&s) { c.wset.insert(lo); }
@@ -184,8 +241,8 @@ pub fn note(p: usize, bytes: usize, write: bool, el: usize) {
     let mut off = 0;
     #[cfg(feature = "gpu")]
     if let Some(g) = c.gpu.as_mut() {
-        if (lo - p) % el != 0 || n % el != 0 { panic!("card: region {lo:#x} not whole elements of {el}"); }
-        off = g.alloc(el == 8, (n / el) as u64).unwrap_or_else(|e| panic!("card: {e}"));
+        off = if (lo - p) % el != 0 || n % el != 0 { fail("an array not of whole elements".into()); HOST_ONLY }
+            else { g.alloc(el == 8, (n / el) as u64).unwrap_or_else(|e| { fail(e); HOST_ONLY }) };
     }
     let mirror = if gpu() { Vec::new() } else { vec![0; n.div_ceil(8)] };
     c.regs.insert(lo, Reg { bytes: n, st: St::Host, mirror, el, off });
@@ -299,7 +356,7 @@ pub fn gpu_op(f: usize, n: usize, arrays: &[Ip], ints: &[isize], reals: &[f64], 
     let c = gd.as_mut().unwrap();
     c.stats.ops += 1;
     let nm = c.names.get(&f).copied().unwrap_or("?");
-    let mut ok = c.gpu.as_ref().unwrap().has(nm).is_some() && arrays.len() + ints.len() <= 47 && reals.len() <= 16;
+    let mut ok = !failed() && c.gpu.as_ref().unwrap().has(nm).is_some() && arrays.len() + ints.len() <= 47 && reals.len() <= 16;
     let mut at: Vec<Option<usize>> = Vec::with_capacity(arrays.len());
     for &x in arrays {
         let p = x as usize;
@@ -310,7 +367,7 @@ pub fn gpu_op(f: usize, n: usize, arrays: &[Ip], ints: &[isize], reals: &[f64], 
                 if !c.warned { c.warned = true; eprintln!("card: op {nm} array {p:#x} not noted"); }
                 at.push(None);
             }
-            Some(s) => { if c.wset.contains(&p) && c.regs[&s].el != 8 { ok = false; } at.push(Some(s)); }
+            Some(s) => { if (c.wset.contains(&p) && c.regs[&s].el != 8) || c.regs[&s].off == HOST_ONLY { ok = false; } at.push(Some(s)); }
         }
     }
     let written: Vec<usize> = {

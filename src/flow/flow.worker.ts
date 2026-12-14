@@ -5,7 +5,7 @@ import { threadStats } from "../sim/threads";
 import { setNative } from "../sim/nativechol";
 import { pipeProblem } from "./cases";
 import { solveFlow } from "./solve";
-import { modelRegionAny, nativeFlows, solveFlowAny } from "./native";
+import { type CardNote, modelRegionAny, nativeFlows, setCard, solveFlowAny, takeCard } from "./native";
 import { airSeeds, solidOf, wetTriangles } from "./region";
 import type { LidLoop } from "./lids";
 import { runFlow, type FlowProgress, type FlowRunInput, type FlowRunResult } from "./run";
@@ -23,10 +23,10 @@ export interface RegionRequest { id: number; type: "region"; tris: Float64Array;
 export interface RegionReply { id: number; region: { volume: number; lidArea: number[]; leak: Float32Array | null; pockets: number; pocketVolume: number; alone: number[]; n: number; h: number; cells: Float32Array; wet: Uint8Array; ms: number; /** The point in the air the click found (mm), for the solve. */ seed?: number[] } }
 
 /** One solve of a study (`runFlow`); progress comes back at most ten times a second. */
-export type SolveRequest = { id: number; type: "solve"; input: FlowRunInput } | { id: number; type: "tunnel"; input: TunnelInput };
+export type SolveRequest = ({ id: number; type: "solve"; input: FlowRunInput } | { id: number; type: "tunnel"; input: TunnelInput }) & { /** Run on the graphics card when the desktop app can. */ card?: boolean };
 export interface SolveProgress { id: number; progress: FlowProgress }
 /** `box` = the fluid cells' box in mm (where a cut plane can go), `range` = highest speed and the pressures' range (the plots' scale). */
-export interface SolveReply { id: number; result: FlowRunResult | TunnelResult; threads: number; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number; tmin?: number; tmax?: number; /** Over every kept picture of a run stepped in time. */ frames?: { v: number; pmin: number; pmax: number } } }
+export interface SolveReply { id: number; result: FlowRunResult | TunnelResult; threads: number; /** Only when the card was asked for and the app's solver ran. */ card?: CardNote; box: { lo: number[]; hi: number[] }; range: { v: number; pmin: number; pmax: number; tmin?: number; tmax?: number; /** Over every kept picture of a run stepped in time. */ frames?: { v: number; pmin: number; pmax: number } } }
 
 /**
  * Plots of the solve `of` (the worker keeps the last one's fields): a cut plane square to `axis` at `at` mm, or
@@ -143,13 +143,15 @@ self.onmessage = async (e: MessageEvent<FlowRequest>) => {
     if (r.type === "solve" || r.type === "tunnel") {
       let last = 0;
       kept = null; shown = null;
+      setCard(!!r.card);
       const on = (p: FlowProgress) => {
         const now = performance.now();
         if (p.stage === "grid" || now - last >= 100) { last = now; post({ id: r.id, progress: p }); }
       }, keep = (sol: FlowSolution) => { kept = { id: r.id, field: fieldOf(sol), sol }; };
       const result = r.type === "tunnel" ? runTunnel(r.input, on, keep) : runFlow(r.input, on, keep);
       const kb = kept as { id: number; field: FlowField; sol: FlowSolution } | null, mm = 1e3, fr = kb ? framesRange(kb.sol) : undefined;
-      post({ id: r.id, result, threads: threadStats().helpers + 1, box: kb && kb.id === r.id ? { lo: modelBox(kb.field).lo.map(v => v * mm), hi: modelBox(kb.field).hi.map(v => v * mm) } : { lo: [0, 0, 0], hi: [0, 0, 0] }, range: kb ? { v: kb.field.top, pmin: kb.field.pmin, pmax: kb.field.pmax, tmin: kb.field.tmin, tmax: kb.field.tmax, ...(fr ? { frames: fr } : {}) } : { v: 0, pmin: 0, pmax: 0 } });
+      const card = takeCard();
+      post({ id: r.id, result, threads: threadStats().helpers + 1, ...(card ? { card } : {}), box: kb && kb.id === r.id ? { lo: modelBox(kb.field).lo.map(v => v * mm), hi: modelBox(kb.field).hi.map(v => v * mm) } : { lo: [0, 0, 0], hi: [0, 0, 0] }, range: kb ? { v: kb.field.top, pmin: kb.field.pmin, pmax: kb.field.pmax, tmin: kb.field.tmin, tmax: kb.field.tmax, ...(fr ? { frames: fr } : {}) } : { v: 0, pmin: 0, pmax: 0 } });
       return;
     }
     if (r.type === "slice" || r.type === "streams") {
