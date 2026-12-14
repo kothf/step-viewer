@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.974.0] - 2026-12-14
+
+### Added
+
+- Assistant: pins on the model. Ask a question about the part ("which feature is the upright?") and the answer comes in words, with no change to the part; the places it talks about become numbered chips in the answer and numbered pins on the faces they mean.
+- Hover a chip to light its pin and faces, hover a pin to read its remark, click a chip to flash its pin (the view turns if the model hides it). A drawn point named in the answer gets its pin on the point. Hide pins / Show pins under the answer.
+- A chip whose place an edit removed is turned off and says it is no longer on the model.
+
 ## [1.973.0] - 2026-12-14
 
 ### Added
@@ -6932,7 +6940,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.973.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.974.0...HEAD
+[1.974.0]: https://github.com/kothf/step-viewer/compare/v1.973.0...v1.974.0
 [1.973.0]: https://github.com/kothf/step-viewer/compare/v1.972.0...v1.973.0
 [1.972.0]: https://github.com/kothf/step-viewer/compare/v1.971.0...v1.972.0
 [1.971.0]: https://github.com/kothf/step-viewer/compare/v1.970.0...v1.971.0

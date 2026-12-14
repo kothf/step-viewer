@@ -402,3 +402,25 @@ Reference: the L bracket of section 6. Base top face: plane z = 4, normal +Z, so
 | AT-AIV4-4 | Stop during the options; none builds | stopped, nothing changed; the reason is given |
 | AT-AIV4-5 | Bracket, "2 options" with H 35 and H 45: cards, pick the second, Esc | two cards with pictures, the first checked and volume 16,849.934; after picking the second 19,249.934 and that card focused; Esc gives 18,049.934 back |
 | AT-AIV4-6 | Digits and arrows, a broken option, Keep, Russian UI, axe | 2 and arrows swap; the broken card says why and its digit toasts; Keep = one undo step "AI: …"; every new text in Russian; nothing serious or critical |
+
+### 7.10 Requirements (AIV5)
+
+| ID | Requirement |
+| --- | --- |
+| FR-AIV-040 | A question about the part ("which feature is the upright?", "where would a hole fit?") is answered in words: nothing runs, no review opens and no undo step is made. |
+| FR-AIV-041 | The model writes the places it talks about in square brackets: a feature name `[Extrude2]`, a drawn mark `[#2]` or a face `[face:<name>]`. Each one the part knows becomes a numbered chip in the answer and a numbered pin on the model (at most 12); a name the part does not know stays plain text. The same place named twice keeps one number. |
+| FR-AIV-042 | A pin stands on the largest face of its place (a mark: on the mark), near that face's middle; one hidden by the model from this view is drawn faded and its remark says "Behind the model from here". |
+| FR-AIV-043 | Hovering or focusing a chip lights its pin and tints its faces; hovering a pin shows its number, place and remark. Clicking a chip flashes its pin and, when the model hides it, turns the view so it is in sight. |
+| FR-AIV-044 | "Hide pins" / "Show pins" under the answer (pressed state announced) hides or shows them without losing them. |
+| FR-AIV-045 | A chip whose place is no longer on the model (the edit removed the feature) is off, says "Not on the model now", and a click on it says which pin is gone. Pins belong to the last answer only. |
+
+### 7.11 Acceptance tests (AIV5)
+
+| ID | Test | Expected |
+| --- | --- | --- |
+| AT-AIV5-1..4 | Pure: tags for features, marks and faces; unknown tags; repeats; more than 12 places; pin spot on the largest face | as FR-AIV-041/042 |
+| AT-AIV5-5 | A question answered without a script | nothing runs, no repair is asked, the answer is words |
+| AT-AIV5-6 | Bracket, a words answer naming the upright and the holes (hands-on PN-1..3) | 2 pins and 2 chips, no review, no undo step; hovering lights pin and faces; a chip click from the back turns the view |
+| AT-AIV5-7 | A drawn point named `[#1]` (PN-4) | pin 1 on the point |
+| AT-AIV5-8 | Hide/Show pins; an edit removing the named feature (PN-5) | hidden, "Show pins" not pressed; the chip is off with its reason, a click says "Pin 1 is not on the model now" |
+| AT-AIV5-9 | axe, Russian UI (PN-6) | nothing serious or critical; toggle and pin names in Russian |
