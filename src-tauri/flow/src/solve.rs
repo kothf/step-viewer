@@ -105,6 +105,7 @@ impl Watch for Quiet {}
 /// The ops that run only natively (TypeScript loops of ops.ts with no twin in the WebAssembly kernel).
 pub(crate) mod native {
     use crate::ops::Ip;
+    use crate::jmax;
     #[inline(always)] unsafe fn f(ip: *const Ip, q: usize) -> *mut f64 { unsafe { *ip.add(q) as usize as *mut f64 } }
     #[inline(always)] unsafe fn i(ip: *const Ip, q: usize) -> *mut i32 { unsafe { *ip.add(q) as usize as *mut i32 } }
     #[inline(always)] unsafe fn b(ip: *const Ip, q: usize) -> *mut u8 { unsafe { *ip.add(q) as usize as *mut u8 } }
@@ -238,6 +239,38 @@ pub(crate) mod native {
                 let c = *bcell.add(i) as usize;
                 *bflux.add(i) += rho * *bA.add(i) * *Dp.add(c) / *bd.add(i) * *pc.add(c);
             }
+        }
+        0.0
+    }
+
+    /// Boundary faces into the k or ω rows, per cell (its boundary faces in their order).
+    pub unsafe extern "C" fn fsstbnd(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
+        unsafe {
+            let (cbp, cbf, kind, bflux, bA, bd, F1, mut_, aP, bb) = (i(ip, 0), i(ip, 1), b(ip, 2), f(ip, 3), f(ip, 4), f(ip, 5), f(ip, 6), f(ip, 7), f(ip, 8), f(ip, 9));
+            let eq = *ip.add(10);
+            let (mu, s1, s2, inlet) = (*fp, *fp.add(1), *fp.add(2), *fp.add(3));
+            for c in lo..hi {
+                for q0 in *cbp.add(c) as usize..*cbp.add(c + 1) as usize {
+                    let i = *cbf.add(q0) as usize;
+                    let kd = *kind.add(i);
+                    let F = *bflux.add(i);
+                    if kd == 3 { *aP.add(c) += jmax(F, 0.0); *bb.add(c) += jmax(-F, 0.0) * inlet; }
+                    else if kd == 2 {
+                        let D = (mu + (*F1.add(c) * s1 + (1.0 - *F1.add(c)) * s2) * *mut_.add(c)) * *bA.add(i) / *bd.add(i);
+                        *aP.add(c) += D + jmax(F, 0.0); *bb.add(c) += (D + jmax(-F, 0.0)) * inlet;
+                    } else if kd == 1 && eq == 0 { *aP.add(c) += mu * *bA.add(i) / *bd.add(i); }
+                }
+            }
+        }
+        0.0
+    }
+
+    /// The viscosity at inlet faces, per boundary face.
+    pub unsafe extern "C" fn fsstmub(ip: *const Ip, fp: *const f64, lo: usize, hi: usize) -> f64 {
+        unsafe {
+            let (kind, bcell, mut_, muB) = (b(ip, 0), i(ip, 1), f(ip, 2), f(ip, 3));
+            let mu = *fp;
+            for i in lo..hi { if *kind.add(i) == 2 { *muB.add(i) = mu + *mut_.add(*bcell.add(i) as usize); } }
         }
         0.0
     }
@@ -652,18 +685,9 @@ impl<'a> S<'a> {
             let g = if eq == 1 { a(&t.gw) } else { a(&t.gk) };
             self.team.run(fsstface, nf, &[a(&m.fo), a(&m.fnb), a(&m.fa), a(&m.fA), a(&m.fd), a(&m.fw), a(&m.fro), a(&m.frn), a(&m.fskew), a(&m.fso), a(&m.fsn), flux, a(&t.F1), a(&t.mut_), g, w(&mut t.aN), w(&mut t.E)], &[], &[mu, s1, s2]);
             self.team.run(fgather1, nc, &[a(&self.cfp), a(&self.cff), a(&m.fso), a(&m.fsn), a(&t.aN), a(&t.E), w(&mut t.aP), w(&mut t.b)], &[], &[]);
-            if card::on() { card::rd("sst b", &self.bflux); card::rd("sst b", &t.F1); card::rd("sst b", &t.mut_); card::wr("sst b", &t.aP); card::wr("sst b", &t.b); }
-            if let Some(corr) = self.corr.as_ref() { for c in 0..nc { t.aP[c] += corr[c]; } }
-            for i in 0..nb {
-                let kd = self.kind[i];
-                let c = m.bcell[i] as usize;
-                let F = self.bflux[i];
-                if kd == 3 { t.aP[c] += jmax(F, 0.0); t.b[c] += jmax(-F, 0.0) * inlet; }
-                else if kd == 2 {
-                    let D = (mu + (t.F1[c] * s1 + (1.0 - t.F1[c]) * s2) * t.mut_[c]) * m.bA[i] / m.bd[i];
-                    t.aP[c] += D + jmax(F, 0.0); t.b[c] += (D + jmax(-F, 0.0)) * inlet;
-                } else if kd == 1 && eq == 0 { t.aP[c] += mu * m.bA[i] / m.bd[i]; }
-            }
+            if let Some(corr) = self.corr.as_ref() { if card::on() { card::wr("sst corr", &t.aP); } for c in 0..nc { t.aP[c] += corr[c]; } }
+            self.team.run(native::fsstbnd, nc, &[a(&self.cbp), a(&self.cbf), a(&self.kind), a(&self.bflux), a(&m.bA), a(&m.bd), a(&t.F1), a(&t.mut_), w(&mut t.aP), w(&mut t.b)], &[eq as isize], &[mu, s1, s2, inlet]);
+            if t.time.is_some() && card::on() { card::wr("sst time", &t.aP); card::wr("sst time", &t.b); }
             if let Some(tl) = t.time.as_ref() { tl[eq].term(|c| rho * m.vol[c], nc, &mut t.aP, &mut t.b); }
             if eq == 0 {
                 self.team.run(fsstk, nc, &[a(&m.vol), a(&m.wallA), a(&m.wallD), a(&t.P), a(&t.mut_), a(&t.S), a(&t.k), a(&t.om), w(&mut t.aP), w(&mut t.b)], &[], &[mu, rho, t.alpha]);
@@ -680,8 +704,7 @@ impl<'a> S<'a> {
         }
         self.team.run(fsstmut, nc, &[a(&t.k), a(&t.om), a(&t.y), a(&t.S), w(&mut t.mut_)], &[], &[rho, nu, mu]);
         self.team.run(fmuf, nf, &[a(&m.fo), a(&m.fnb), a(&m.fw), a(&t.mut_), w(&mut self.muF)], &[], &[mu]);
-        if card::on() { card::rd("sst muB", &t.mut_); card::wr("sst muB", &self.muB); }
-        for i in 0..nb { if self.kind[i] == 2 { self.muB[i] = mu + t.mut_[m.bcell[i] as usize]; } }
+        self.team.run(native::fsstmub, nb, &[a(&self.kind), a(&m.bcell), a(&t.mut_), w(&mut self.muB)], &[], &[mu]);
         self.sst = Some(t);
     }
 
