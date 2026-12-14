@@ -29,6 +29,8 @@ import { StudySection } from "./studyPanel";
 import { SETUP_NOTE, type StudyFacts } from "./studyCheck";
 import type { Viewer } from "../viewer/Viewer";
 import { AiHandles } from "./visual/handles";
+import { AiPins } from "./visual/pinview";
+import { type Remarks, type PinRef, type Known, parseRemarks } from "./visual/pins";
 import { AiDraw } from "./visual/draw";
 import type { Mark } from "./visual/marks";
 import { handleVars, measureHandles, type FaceSet, type Measured } from "./visual/probe";
@@ -112,7 +114,7 @@ export function pickLabel(p: Pick): string {
 }
 
 /** `tx` = our own text, made again in the shown language at each draw; `text` = the user's or the model's words. */
-interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string; pick?: Pick; pic?: boolean }
+interface Card { who: "you" | "ai" | "fail" | "info"; text?: string; tx?: () => string; script?: string; pick?: Pick; pic?: boolean; rem?: Remarks }
 
 /** "2 marks", or "3 points" when every mark is a clicked point (AIV3), in the shown language. */
 export const marksLabel = (ms: Mark[]) => ms.length && ms.every(m => m.kind === "point") ? t("{n} point|{n} points", { n: ms.length }) : t("{n} mark|{n} marks", { n: ms.length });
@@ -159,6 +161,10 @@ export class AiPanel {
   private stSig = "";
   /** Violet arrows on the result under review (AIV1), their status line and the lit-up variable. */
   private handles: AiHandles | null = null;
+  /** Pins of the latest answer that names places on the model (AIV5), and the card they belong to. */
+  private pins: AiPins | null = null;
+  private pinCard: Card | null = null;
+  private pinsHidden = false;
   private hdlStatus: () => string = () => "";
   private hotVar: string | null = null;
   /** The pen for marks on the model (AIV2); made on first use. */
@@ -191,6 +197,17 @@ export class AiPanel {
       const row = (e.target as HTMLElement).closest<HTMLElement>(".ai-param[data-hdlrow]");
       if (row && !row.contains(e.relatedTarget as Node) && !row.contains(document.activeElement)) this.handles?.setHot(null);
     });
+    // A pin chip in the answer and its pin on the model light up together.
+    root.addEventListener("pointerover", e => {
+      const c = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-pin]");
+      if (c) this.pins?.setHot(+c.dataset.aiPin!);
+    });
+    root.addEventListener("pointerout", e => {
+      const c = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-pin]");
+      if (c && !c.contains(e.relatedTarget as Node) && document.activeElement !== c) this.pins?.setHot(null);
+    });
+    root.addEventListener("focusin", e => { const c = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-pin]"); if (c) this.pins?.setHot(+c.dataset.aiPin!); });
+    root.addEventListener("focusout", e => { if ((e.target as HTMLElement).closest("[data-ai-pin]")) this.pins?.setHot(null); });
     // "toggle" does not bubble: listen on the way down.
     root.addEventListener("toggle", e => {
       const el = e.target as HTMLDetailsElement;
@@ -621,7 +638,23 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const with_ = (k.pick && pickCount(k.pick) ? `<span class="ai-with">${esc(t("With {what} picked", { what: pickLabel(k.pick) }))}</span>` : "")
       + (marks.length ? `<span class="ai-with">${esc(t("With {what}", { what: marksLabel(marks) }))}</span>` : "")
       + (k.pic ? `<span class="ai-with">${esc(t("With a picture of the view"))}</span>` : "");
-    return `<div class="ai-card ai-${k.who}">${head ? `<span class="ai-by">${head}</span>` : ""}<p${k.tx ? "" : ' translate="no"'}>${esc(k.tx ? k.tx() : k.text ?? "")}</p>${with_}</div>`;
+    const body = k.rem ? this.remarksHtml(k) : esc(k.tx ? k.tx() : k.text ?? "");
+    const live = k.rem && k === this.pinCard && this.pins;
+    const tog = live ? `<button type="button" class="btn small ai-pinstog" data-ai="pins" aria-pressed="${!this.pinsHidden}">${this.pinsHidden ? t("Show pins") : t("Hide pins")}</button>` : "";
+    return `<div class="ai-card ai-${k.who}">${head ? `<span class="ai-by">${head}</span>` : ""}<p${k.tx ? "" : ' translate="no"'}>${body}</p>${with_}${tog}</div>`;
+  }
+
+  /** An answer with its places as chips: numbered like the pins on the model (AIV5). Older answers keep plain labels. */
+  private remarksHtml(k: Card) {
+    const live = k === this.pinCard && this.pins;
+    return k.rem!.parts.map(p => {
+      if (!("pin" in p)) return esc(p.text);
+      const n = `<span class="ai-pinn" aria-hidden="true">${p.pin}</span>`;
+      if (!live) return `<span class="ai-pinref old">${n}${esc(p.text)}</span>`;
+      const on = this.pins!.placed(p.pin);
+      const pin = k.rem!.pins.find(x => x.n === p.pin);
+      return `<button type="button" class="ai-pinref" data-ai-pin="${p.pin}"${on ? "" : ` aria-disabled="true" aria-description="${esc(t("Not on the model now"))}"`} title="${esc(on ? pin?.remark ?? "" : t("Not on the model now"))}">${n}${esc(p.text)}</button>`;
+    }).join("");
   }
 
   /** What goes with the next request: the part, the picks (× leaves them out), its size (FR-AI-005, FR-AI-011). */
@@ -695,6 +728,8 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (this.fromDrw.click(e)) return;
     const sl = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-slash]");
     if (sl) { this.takeSlash(sl.dataset.aiSlash!); return; }
+    const pc = (e.target as HTMLElement).closest<HTMLElement>("[data-ai-pin]");
+    if (pc) { this.flashPin(+pc.dataset.aiPin!); return; }
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-ai]");
     if (!b || (b as HTMLButtonElement).disabled) return;
     const a = b.dataset.ai;
@@ -705,6 +740,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     else if (a === "stop") this.stop();
     else if (a === "settings") this.host.settings();
     else if (a === "new") this.clear();
+    else if (a === "pins") this.togglePins();
     else if (a === "pic") this.togglePicture();
     else if (a === "keep") this.keep();
     else if (a === "discard") void this.discard();
@@ -901,6 +937,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
   private clear() {
     if (this.running) return;
     this.cards = []; this.history = []; this.script = ""; this.stage = "";
+    this.stopPins();
     this.dropMarks();
     dropChat(localStorage, this.chatKey);
     this.render(); this.focus();
@@ -921,14 +958,83 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     this.stage = "";
   }
 
+  /** An answer card; places it names in square brackets become pins on the model (`show` = at once). */
+  private answerCard(text: string, doc: PartDoc | null, pick: Pick, show = true) {
+    const shown = this.host.handleView()?.shown();
+    const known: Known = {
+      features: (doc?.features ?? []).map(f => ({ id: f.id, name: f.name })),
+      marks: (pick.marks ?? []).map(m => m.n),
+      ...(shown ? { faces: new Set(shown.names) } : {}),
+    };
+    const rem = parseRemarks(text, known, r => this.pinLabel(r, doc));
+    const card: Card = { who: "ai", text, ...(rem.pins.length ? { rem } : {}) };
+    this.cards.push(card);
+    if (show && card.rem) this.showPins(card, pick);
+    return card.rem ? card : null;
+  }
+
+  /** Words for a pin's place: the feature's name, "Mark 2", or a face as its feature's name. */
+  private pinLabel(r: PinRef, doc: PartDoc | null = this.host.doc()) {
+    if (r.kind === "feature") return r.name;
+    if (r.kind === "mark") return t("Mark {n}", { n: r.n });
+    const id = this.host.owner(r.face) ?? r.face.split(":")[0];
+    const f = doc?.features.find(x => x.id === id);
+    return f ? t("{name} face", { name: f.name }) : t("A face");
+  }
+
+  private showPins(card: Card, pick: Pick) {
+    this.stopPins();
+    const view = this.host.handleView();
+    if (!view || !card.rem?.pins.length) return;
+    this.pinCard = card;
+    this.pins = new AiPins({
+      viewer: view.viewer,
+      doc: () => this.host.doc(),
+      shown: () => this.host.handleView()?.shown() ?? null,
+      chip: n => { const c = this.root.querySelector<HTMLElement>(`[data-ai-pin="${n}"]`); c?.scrollIntoView({ block: "nearest" }); c?.classList.remove("lit"); void c?.offsetWidth; c?.classList.add("lit"); },
+      label: p => this.pinLabel(p.ref),
+    }, card.rem.pins, pick.marks ?? []);
+    this.pins.setHidden(this.pinsHidden);
+  }
+
+  private stopPins() { this.pins?.stop(); this.pins = null; this.pinCard = null; }
+
+  /** Chips follow the pins: one whose place left the model says so. */
+  private syncPinChips() {
+    if (!this.pins) return;
+    for (const c of this.root.querySelectorAll<HTMLElement>("[data-ai-pin]")) {
+      const on = this.pins.placed(+c.dataset.aiPin!);
+      if (on) { c.removeAttribute("aria-disabled"); c.removeAttribute("aria-description"); }
+      else { c.setAttribute("aria-disabled", "true"); c.setAttribute("aria-description", t("Not on the model now")); c.title = t("Not on the model now"); }
+    }
+  }
+
+  private flashPin(n: number) {
+    if (!this.pins) return;
+    if (this.pinsHidden) { this.pinsHidden = false; this.pins.setHidden(false); this.render(); }
+    if (!this.pins.flash(n)) toast(t("Pin {n} is not on the model now", { n }), "warn");
+  }
+
+  private togglePins() {
+    this.pinsHidden = !this.pinsHidden;
+    this.pins?.setHidden(this.pinsHidden);
+    this.render();
+    this.root.querySelector<HTMLElement>("[data-ai=pins]")?.focus();
+  }
+
+  /** The pins on the model, for tests (null when none). */
+  pinState() { return this.pins?.state() ?? null; }
+
   /** The open document changed: its own conversation comes back (not while a request runs or waits for review). */
   syncDoc() {
     this.handles?.rebuilt();
+    if (this.pins) { this.pins.rebuilt(); this.syncPinChips(); }
     this.syncDfm();
     if (this.running || this.pending) return;
     const key = this.host.doc()?.id ?? "";
     if (key === this.chatKey) return;
     this.pen?.done();
+    this.stopPins();
     this.dropMarks();
     this.save();
     this.chatKey = key;
@@ -945,6 +1051,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     const model = s ? (which === "fast" ? s.fast || s.reasoning : s.reasoning || s.fast)! : "";
     const ac = new AbortController();
     this.running = ac;
+    this.stopPins();
     this.host.busy(true);
     this.render();
     this.root.querySelector<HTMLElement>("[data-ai=stop]")?.focus();
@@ -1000,12 +1107,15 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
       this.history = res.history.map(({ role, content }) => ({ role, content }));
       this.script = res.script || this.script;
       if (res.stopped) { this.cards.push({ who: "info", tx: () => t("Stopped: nothing was changed") }); return; }
+      // Words only (a question): nothing is built, places it names get pins (AIV5).
+      if (res.talk) { this.answerCard(res.note ?? "", this.host.doc(), pick); return; }
       if (!res.ok || !res.doc) {
         this.cards.push({ who: "fail", tx: () => t("No working result after {n} tries: {error}. Nothing was changed. The last script is below.", { n: res.tries.length, error: t(res.error ?? "") }) });
         return;
       }
-      if (res.note) this.cards.push({ who: "ai", text: res.note });
+      const said = res.note ? this.answerCard(res.note, res.doc, pick, false) : null;
       if (!this.place(res.doc, res.isNew, stepLabel(text), ask, res.script, res.volume ?? 0)) return;
+      if (said) this.showPins(said, pick);
       this.cards.push({ who: "info", tx: () => res.tries.length > 1 ? t("Built after {n} tries. Keep it or discard it.", { n: res.tries.length }) : t("Built. Keep it or discard it.") });
     } catch (e) {
       const m = () => e instanceof ProviderError ? t(e.message, e.params) : (e as Error).message;
@@ -1174,6 +1284,7 @@ ${this.script ? `<details class="ai-script"><summary>${t("Script")}</summary>
     if (!p) return;
     this.pending = null;
     this.stopHandles();
+    this.stopPins();
     this.host.ghost(false);
     this.fromDrw.resultGone();
     if (p.isNew) {
