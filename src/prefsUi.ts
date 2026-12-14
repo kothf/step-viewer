@@ -19,6 +19,10 @@ import { CACHE_LIMIT, cacheClear, cacheOn, cacheSize } from "./buildCache";
 import { autoHelpers } from "./kernel/pool";
 import { loadFormats } from "./drawing/formats";
 
+const GPU_LABEL = "Solve flow studies on the graphics card";
+const GPU_HELP = "Only a separate card counts, not one built into the processor. The first solve is checked against the processor, which takes over when the card disagrees, fails or runs out of memory; the flow results say where each solve ran. On older cards the processor is faster.";
+const GPU_OFF = "Needs Native code, under Processes and threads.";
+
 export interface PrefsHost {
   units(): string;
   decimals(): string;
@@ -224,7 +228,7 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         + chk("drawHelper", "Drawing helper", "A second process makes exact drawing views on computers with 4 or more threads.")
         + (isDesktop() ? chk("nativeSolver", "Native code", "The app opens files, solves analyses and builds flow grids with its own code on all cores instead of the web engine. Turn it off only to compare results.") : ""))
       + (isDesktop() ? group("Graphics card",
-        chk("flowGpu", "Flow on the graphics card", "Flow solves run on a separate graphics card. The first solve checks the card against the processor; a card that disagrees, fails or runs out of memory hands the solve back. Tried only on older cards so far.")) : ""),
+        `<label class="set-row set-chk" data-find="${find(GPU_LABEL, GPU_HELP, "GPU", "Vulkan", "Video card", GPU_OFF)}"><input type="checkbox" data-p="flowGpu"${p.flowGpu ? " checked" : ""} aria-describedby="set-gpuwhy" /><span class="set-l"><span class="set-t">${esc(t(GPU_LABEL))}</span>${help(GPU_HELP)}<span class="set-help set-why" id="set-gpuwhy" data-v="gpuwhy" hidden>${esc(t(GPU_OFF))}</span></span></label>`) : ""),
     assistant: assistantPage(row, group),
     materials: group("New parts",
       row("Material of new parts", "New parts start with this material; parts you already have keep theirs. Change a part's material in its properties.", id =>
@@ -355,6 +359,10 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
   const onBox = dlg.querySelector<HTMLInputElement>('[data-p="diskCache"]'), limitSel = dlg.querySelector<HTMLSelectElement>('[data-p="cacheLimit"]');
   const syncLimit = () => { if (onBox && limitSel) limitSel.disabled = !onBox.checked; };
   onBox?.addEventListener("change", syncLimit); syncLimit();
+  // The card solver is part of the app's native code: without it the switch would do nothing.
+  const nativeBox = dlg.querySelector<HTMLInputElement>('[data-p="nativeSolver"]'), gpuBox = dlg.querySelector<HTMLInputElement>('[data-p="flowGpu"]'), gpuWhy = dlg.querySelector<HTMLElement>('[data-v="gpuwhy"]');
+  const syncGpu = () => { if (!nativeBox || !gpuBox || !gpuWhy) return; gpuBox.disabled = !nativeBox.checked; gpuWhy.hidden = nativeBox.checked; };
+  nativeBox?.addEventListener("change", syncGpu); syncGpu();
   clearBtn.addEventListener("click", () => {
     clearBtn.disabled = true;
     sizeEl.textContent = t("Clearing…");

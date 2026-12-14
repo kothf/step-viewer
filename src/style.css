@@ -1500,6 +1500,7 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 #prefs-dlg .set-l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 #prefs-dlg .set-t { font-weight: 500; }
 #prefs-dlg .set-help { color: var(--muted); font-size: var(--fs-caption); line-height: 1.4; }
+#prefs-dlg .set-why { color: var(--warn-text); }
 #prefs-dlg .set-gnote { margin: 0 0 4px; }
 #prefs-dlg .set-c { flex: none; display: flex; align-items: center; gap: 6px; }
 #prefs-dlg .set-mat { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.978.0] - 2026-12-14
+
+### Changed
+
+- Desktop app: Settings ▸ Performance ▸ Graphics card. The switch now reads "Solve flow studies on the graphics card", is off and says why while Native code is turned off (it needs it), and its help says what happens on a card that disagrees or runs out of memory and that the flow results show where each solve ran. Searching Settings for GPU, Vulkan or video card finds it.
+
 ## [1.977.0] - 2026-12-14
 
 ### Added
@@ -6967,7 +6973,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.977.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.978.0...HEAD
+[1.978.0]: https://github.com/kothf/step-viewer/compare/v1.977.0...v1.978.0
 [1.977.0]: https://github.com/kothf/step-viewer/compare/v1.976.0...v1.977.0
 [1.976.0]: https://github.com/kothf/step-viewer/compare/v1.975.0...v1.976.0
 [1.975.0]: https://github.com/kothf/step-viewer/compare/v1.974.0...v1.975.0
