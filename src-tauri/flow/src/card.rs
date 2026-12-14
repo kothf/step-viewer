@@ -320,7 +320,8 @@ pub fn gpu_op(f: usize, n: usize, arrays: &[Ip], ints: &[isize], reals: &[f64], 
     if !ok {
         for s in at.iter().flatten() {
             let mut r = c.regs.remove(s).unwrap();
-            if r.st == St::Card { down(&mut c.gpu, *s, &mut r); r.st = St::Both; c.stats.down += r.bytes; c.stats.downs += 1; }
+            if r.st == St::Card { down(&mut c.gpu, *s, &mut r); r.st = St::Both; c.stats.down += r.bytes; c.stats.downs += 1;
+                let e = c.stats.tags.entry(format!("down for {nm}")).or_insert((0, 0)); e.0 += 1; e.1 += r.bytes; }
             c.regs.insert(*s, r);
         }
         let e = c.stats.tags.entry(format!("host {nm}")).or_insert((0, 0)); e.0 += 1;
@@ -331,7 +332,8 @@ pub fn gpu_op(f: usize, n: usize, arrays: &[Ip], ints: &[isize], reals: &[f64], 
     let g = c.gpu.as_mut().unwrap();
     for s in at.iter().flatten() {
         let r = c.regs.get_mut(s).unwrap();
-        if r.st == St::Host { gup(g, *s, r); r.st = St::Both; c.stats.up += r.bytes; c.stats.ups += 1; }
+        if r.st == St::Host { gup(g, *s, r); r.st = St::Both; c.stats.up += r.bytes; c.stats.ups += 1;
+            let e = c.stats.tags.entry(format!("up {nm}")).or_insert((0, 0)); e.0 += 1; e.1 += r.bytes; }
     }
     let mut args: Vec<u32> = Vec::with_capacity(arrays.len() + ints.len());
     for (&x, s) in arrays.iter().zip(&at) {

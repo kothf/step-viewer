@@ -296,3 +296,151 @@ const WG = 256u;
         wf(4u, c, min(rho * 0.31 * kc / max(0.31 * oc, sc * f2), 1e5 * mu));
     }
 }
+
+// Boundary ops (solve.rs `mod native`): u8 arrays arrive widened 0..255, so i8 signs are read through `sg`.
+fn sg(k: u32, i: u32) -> f32 { var s = ri(k, i); if (s > 127) { s -= 256; } return f32(s); }
+fn isnan(x: f32) -> bool { return (bitcast<u32>(x) & 0x7fffffffu) > 0x7f800000u; }
+
+@compute @workgroup_size(256) fn fgradbnd(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let n = nn(); let st = nw.x * WG;
+    for (var c = id.x; c < n; c += st) {
+        let pc = rf(9u, c);
+        for (var q = ru(0u, c); q < ru(0u, c + 1u); q++) {
+            let bb = ru(1u, q);
+            let ax = ru(2u, bb);
+            var fx = 0.0; var fixd = false;
+            if (u(15u) == 1u) { fx = rf(8u, bb); fixd = !isnan(fx); }
+            if (ax == 3u) {
+                if (fixd) { for (var k = 0u; k < 3u; k++) { F[ar(13u) + 3u * c + k] += rf(3u, 3u * bb + k) * rf(4u, bb) * (fx - pc); } }
+            } else if (fixd) { F[ar(13u) + 3u * c + ax] += sg(5u, bb) * rf(4u, bb) * (fx - pc); }
+            else if (rf(7u, c) == 1.0) { F[ar(12u) + 3u * c + ax] -= rf(4u, bb) * rf(6u, bb); }
+        }
+        if (u(16u) == 1u) {
+            let A = rf(10u, c);
+            if (A != 0.0) {
+                let d = A * (re(0u) - pc);
+                for (var k = 0u; k < 3u; k++) { F[ar(13u) + 3u * c + k] += d * rf(11u, 3u * c + k); }
+            }
+        }
+    }
+}
+
+@compute @workgroup_size(256) fn fmombnd(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let n = nn(); let st = nw.x * WG;
+    let rho = re(0u); let mu = re(1u);
+    let probe = u(31u) == 1u; let hasVw = u(32u) == 1u;
+    for (var c = id.x; c < n; c += st) {
+        var aP = rf(26u, c);
+        var B = vec3<f32>(rf(27u, c), rf(28u, c), rf(29u, c));
+        let U = vec3<f32>(rf(20u, c), rf(21u, c), rf(22u, c));
+        for (var q0 = ru(0u, c); q0 < ru(0u, c + 1u); q0++) {
+            let i = ru(1u, q0);
+            let k = ri(2u, i);
+            let Fl = rf(3u, i);
+            if (k == 0) { continue; }
+            if (k == 3) {
+                if (Fl > 0.0) { aP += Fl; }
+                else if (Fl < 0.0) { let v = Fl / (rho * rf(4u, i)); for (var q = 0u; q < 3u; q++) { B[q] -= Fl * v * rf(5u, 3u * i + q); } }
+                continue;
+            }
+            let ax = ru(6u, i);
+            let h = 2.0 * rf(7u, i);
+            let D = rf(8u, i) * rf(4u, i) / rf(7u, i);
+            aP += D;
+            for (var q = 0u; q < 3u; q++) {
+                let v = rf(9u, 3u * i + q);
+                B[q] += D * v;
+                if (ri(10u, i) != 0 && rf(8u, i) <= 1.02 * mu) { B[q] += mu * rf(4u, i) * 2.0 * (2.0 * (v - U[q]) - h * sg(11u, i) * rf(23u + q, 3u * c + ax)) / (3.0 * h); }
+                if (Fl < 0.0) { B[q] -= Fl * v; }
+            }
+            if (Fl > 0.0) { aP += Fl; }
+        }
+        if (rf(12u, c) != 0.0) {
+            var pcell = -1;
+            if (probe && ri(14u, c) == 0) { pcell = ri(13u, c); }
+            if (pcell < 0) {
+                let D = rf(15u, c) * rf(12u, c) / rf(16u, c);
+                aP += D;
+                if (hasVw) { for (var q = 0u; q < 3u; q++) { B[q] += D * rf(19u, 3u * c + q); } }
+            } else {
+                let pc = u32(pcell);
+                let D = rf(15u, c) * rf(12u, c) / rf(17u, c);
+                aP += D;
+                for (var q = 0u; q < 3u; q++) {
+                    let v = rf(20u + q, pc) + rf(23u + q, 3u * pc) * rf(18u, 3u * c) + rf(23u + q, 3u * pc + 1u) * rf(18u, 3u * c + 1u) + rf(23u + q, 3u * pc + 2u) * rf(18u, 3u * c + 2u);
+                    var extra = 0.0; if (hasVw) { extra = D * rf(19u, 3u * c + q); }
+                    B[q] += D * U[q] - D * v + extra;
+                }
+            }
+        }
+        wf(26u, c, aP); wf(27u, c, B[0]); wf(28u, c, B[1]); wf(29u, c, B[2]);
+    }
+}
+
+@compute @workgroup_size(256) fn fbflux(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let n = nn(); let st = nw.x * WG; let rho = re(0u);
+    for (var i = id.x; i < n; i += st) {
+        if (ri(0u, i) != 3) { continue; }
+        let c = ru(1u, i);
+        let nv = vec3<f32>(rf(3u, 3u * i), rf(3u, 3u * i + 1u), rf(3u, 3u * i + 2u));
+        let Uc = vec3<f32>(rf(9u, c), rf(10u, c), rf(11u, c));
+        let g = vec3<f32>(rf(8u, 3u * c), rf(8u, 3u * c + 1u), rf(8u, 3u * c + 2u));
+        wf(12u, i, rho * rf(2u, i) * (dot(nv, Uc) - rf(6u, c) * ((rf(5u, i) - rf(7u, c)) / rf(4u, i) - dot(nv, g))));
+    }
+}
+
+@compute @workgroup_size(256) fn fpbnd(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let n = nn(); let st = nw.x * WG; let rho = re(0u);
+    for (var c = id.x; c < n; c += st) {
+        var pB = rf(7u, c); var pD = rf(8u, c);
+        for (var q0 = ru(0u, c); q0 < ru(0u, c + 1u); q0++) {
+            let i = ru(1u, q0);
+            pB -= rf(3u, i);
+            if (ri(2u, i) == 3) { pD += rho * rf(4u, i) * rf(6u, c) / rf(5u, i); }
+        }
+        wf(7u, c, pB); wf(8u, c, pD);
+    }
+}
+
+@compute @workgroup_size(256) fn fbflux2(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let n = nn(); let st = nw.x * WG; let rho = re(0u);
+    for (var i = id.x; i < n; i += st) {
+        if (ri(0u, i) != 3) { continue; }
+        let c = ru(1u, i);
+        F[ar(6u) + i] += rho * rf(2u, i) * rf(4u, c) / rf(3u, i) * rf(5u, c);
+    }
+}
+
+@compute @workgroup_size(256) fn fsstbnd(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let n = nn(); let st = nw.x * WG;
+    let mu = re(0u); let s1 = re(1u); let s2 = re(2u); let inlet = re(3u); let eq = u(11u);
+    for (var c = id.x; c < n; c += st) {
+        var aP = rf(8u, c); var b = rf(9u, c);
+        for (var q0 = ru(0u, c); q0 < ru(0u, c + 1u); q0++) {
+            let i = ru(1u, q0);
+            let kd = ri(2u, i);
+            let Fl = rf(3u, i);
+            if (kd == 3) { aP += max(Fl, 0.0); b += max(-Fl, 0.0) * inlet; }
+            else if (kd == 2) {
+                let f1 = rf(6u, c);
+                let D = (mu + (f1 * s1 + (1.0 - f1) * s2) * rf(7u, c)) * rf(4u, i) / rf(5u, i);
+                aP += D + max(Fl, 0.0); b += (D + max(-Fl, 0.0)) * inlet;
+            } else if (kd == 1 && eq == 0u) { aP += mu * rf(4u, i) / rf(5u, i); }
+        }
+        wf(8u, c, aP); wf(9u, c, b);
+    }
+}
+
+@compute @workgroup_size(256) fn fsstmub(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let n = nn(); let st = nw.x * WG; let mu = re(0u);
+    for (var i = id.x; i < n; i += st) { if (ri(0u, i) == 2) { wf(3u, i, mu + rf(2u, ru(1u, i))); } }
+}
+
+@compute @workgroup_size(256) fn fmomsmall(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let n = nn(); let st = nw.x * WG;
+    for (var j = id.x; j < n; j += st) {
+        let c = ru(0u, j); let T = rf(1u, j);
+        F[ar(2u) + c] += T;
+        for (var q = 0u; q < 3u; q++) { F[ar(6u + q) + c] += T * rf(3u + q, c); }
+    }
+}
