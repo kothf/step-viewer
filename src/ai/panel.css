@@ -220,6 +220,11 @@
 .ai-dt kbd { font: 11px var(--mono); opacity: 0.75; }
 .ai-dhint { flex: 1 1 14em; min-width: 0; color: var(--muted); }
 canvas[data-ai-draw] { cursor: crosshair; }
+canvas[data-ai-draw="off"] { cursor: not-allowed; }
+/* What a press does, said by the pointer (where the eye is), not only on the bar at the top */
+.ai-dtip { position: absolute; top: 0; left: 0; z-index: 5; max-width: 22em; padding: 4px 8px; border-radius: 6px; background: #5f3dc4; color: #fff;
+  font-size: var(--fs-caption); line-height: 1.35; box-shadow: 0 2px 6px rgb(0 0 0 / 0.3); pointer-events: none; white-space: normal; }
+.ai-dtip[hidden] { display: none; }
 @media (max-width: 767px) { .ai-dt kbd { display: none; } }
 #ai-drawbar[hidden], .ai-mark[hidden] { display: none; }
 /* Lasso (AIV6) */

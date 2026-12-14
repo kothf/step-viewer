@@ -4,6 +4,9 @@
 // part of the model; the faces seen inside it are tinted and go with the request as one area. Picture (7.14, AIV7): a
 // photo or sketch dropped (or clicked) on a face; it goes with the request as an image tied to that spot.
 import * as THREE from "three";
+import { Line2 } from "three/addons/lines/Line2.js";
+import { LineGeometry } from "three/addons/lines/LineGeometry.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { Viewer } from "../../viewer/Viewer";
 import type { V3 } from "../../model/types";
 import { t, onLangChange } from "../../i18n";
@@ -40,11 +43,27 @@ const LASSO_PX = 4;
 /** On-screen size of a point (px). */
 const POINT_PX = 10;
 
-type MarkObj = THREE.Line | THREE.Points | THREE.Mesh;
+type MarkObj = Line2 | THREE.Points | THREE.Mesh;
 interface Drawn { mark: Mark; obj: MarkObj; label: HTMLButtonElement | null }
-interface Press { kind: MarkKind; on: { face: string; feature: string | null; n: number }; frame: Frame | null; plane: THREE.Plane | null; p0: V3; n0: V3; pts: V3[]; x0: number; y0: number; xs: number; ys: number; len: number; obj: MarkObj }
+interface Press { armed?: boolean; flat: boolean; stop?: () => void; cx?: number; cy?: number; kind: MarkKind; on: { face: string; feature: string | null; n: number }; frame: Frame | null; plane: THREE.Plane | null; p0: V3; n0: V3; pts: V3[]; x0: number; y0: number; xs: number; ys: number; len: number; obj: MarkObj }
 
-const lineMat = (hot = false) => new THREE.LineBasicMaterial({ color: hot ? VIOLET_HOT : VIOLET, depthTest: false, depthWrite: false, transparent: true });
+/** Mark lines are drawn this wide (px) so they read on any face colour; a line being drawn or lit is wider. */
+const LINE_PX = 3, LINE_HOT_PX = 4;
+const lineMat = (hot = false) => new LineMaterial({ color: hot ? VIOLET_HOT : VIOLET, linewidth: hot ? LINE_HOT_PX : LINE_PX, worldUnits: false, depthTest: false, depthWrite: false, transparent: true });
+/** A wide line through the points (part coordinates). */
+function fatLine(pts: V3[], hot = false): Line2 {
+  const l = new Line2(lineGeo(pts), lineMat(hot));
+  l.computeLineDistances();
+  return l;
+}
+function lineGeo(pts: V3[]): LineGeometry {
+  const g = new LineGeometry();
+  // A line geometry needs two points at least: one point (a mark just started) is drawn as nothing.
+  g.setPositions(pts.length >= 2 ? pts.flat() : [0, 0, 0, 0, 0, 0]);
+  return g;
+}
+/** How long a message by the pointer stays (ms). */
+const TIP_MS = 2600;
 /** A round dot (the material colours it), so a point reads as a pin, not a pixel square. */
 let dotTex: THREE.Texture | null = null;
 function dot(): THREE.Texture | null {
@@ -63,9 +82,9 @@ export function toolHint(k: MarkKind) {
   return k === "picture" ? t("Picture: click a face, then choose a photo or sketch for it")
     : k === "region" ? t("Lasso: draw a loop round the part of the model you mean")
     : k === "point" ? t("Point: click each spot in turn, they are numbered 1, 2, 3")
-    : k === "circle" ? t("Circle: press on a flat face at the centre and drag to the rim")
-    : k === "rect" ? t("Rectangle: drag from corner to corner on a flat face")
-      : k === "line" ? t("Line: drag from one point to the other on the model")
+    : k === "circle" ? t("Circle: click the centre on the part, then click the rim (or drag)")
+    : k === "rect" ? t("Rectangle: click one corner on the part, then the other (or drag)")
+      : k === "line" ? t("Line: click the start on the part, then the end (or drag)")
         : t("Free: draw along the model");
 }
 const toolName = (k: MarkKind) => k === "picture" ? t("Picture") : k === "region" ? t("Lasso") : k === "point" ? t("Point") : k === "circle" ? t("Circle") : k === "rect" ? t("Rectangle") : k === "line" ? t("Line") : t("Free");
@@ -76,6 +95,15 @@ function markLine(m: Mark, f: Frame | null): V3[] {
   if (m.kind === "circle" && f && m.at && m.r != null) {
     const out: V3[] = [];
     for (let k = 0; k <= 64; k++) { const a = k / 64 * 2 * Math.PI; out.push(fromUV(f, m.at[0] + m.r * Math.cos(a), m.at[1] + m.r * Math.sin(a))); }
+    return out;
+  }
+  if (m.kind === "circle" && m.points.length >= 3) {
+    // On a curved face the circle has no place in a sketch frame: centre and two rim points a quarter turn apart.
+    const c = m.points[0], p = m.points[1], q = m.points[2], out: V3[] = [];
+    for (let k = 0; k <= 64; k++) {
+      const a = k / 64 * 2 * Math.PI, ca = Math.cos(a), sa = Math.sin(a);
+      out.push([c[0] + ca * (p[0] - c[0]) + sa * (q[0] - c[0]), c[1] + ca * (p[1] - c[1]) + sa * (q[1] - c[1]), c[2] + ca * (p[2] - c[2]) + sa * (q[2] - c[2])]);
+    }
     return out;
   }
   if (m.kind === "rect") return [...m.points, m.points[0]];
@@ -105,6 +133,10 @@ export class AiDraw {
   private pending: Picture | null = null;
   private file: HTMLInputElement;
   private hint: () => string;
+  /** A short message by the pointer: what went wrong at a press, the next click, the size being drawn. */
+  private tip: HTMLElement;
+  private tipTimer = 0;
+  private hoverRaf = 0;
   tool: MarkKind = "circle";
   on = false;
 
@@ -116,6 +148,13 @@ export class AiDraw {
     this.layer = document.createElement("div");
     this.layer.className = "ai-marks";
     v.container.appendChild(this.layer);
+    this.tip = document.createElement("div");
+    this.tip.className = "ai-dtip";
+    this.tip.dataset.v = "drawtip";
+    // The bar's status line says the same for screen readers.
+    this.tip.setAttribute("aria-hidden", "true");
+    this.tip.hidden = true;
+    this.layer.appendChild(this.tip);
     this.bar = document.createElement("div");
     this.bar.id = "ai-drawbar";
     this.bar.setAttribute("role", "toolbar");
@@ -130,6 +169,7 @@ export class AiDraw {
     v.container.appendChild(this.file);
     v.beforeRender.push(this.hook);
     window.addEventListener("pointerdown", this.down, true);
+    window.addEventListener("pointermove", this.hover, true);
     window.addEventListener("keydown", this.key, true);
     this.hint = () => toolHint(this.tool);
     onLangChange(() => { if (!this.stopped) { this.drawBar(); this.labels(); } });
@@ -137,12 +177,15 @@ export class AiDraw {
 
   marks(): Mark[] { return this.list.map(d => d.mark); }
 
+  /** The pen's prompt, in the shown language. */
+  prompt() { return this.hint(); }
+
   /** Marks and drawing state, for tests. */
   /** The last loop's corners and area (px²), for tests. */
   private lastLoop: { n: number; area: number } | null = null;
 
   state() {
-    return { pictures: this.images().length, pending: this.pending?.name ?? null, lastLoop: this.lastLoop, on: this.on, tool: this.tool, drawing: !!this.press || !!this.lasso, hint: this.hint(), marks: this.marks(), labels: this.list.map(d => d.label?.getAttribute("aria-label") ?? ""), tinted: this.list.filter(d => d.obj instanceof THREE.Mesh && d.obj.visible && this.group.visible && (d.obj.geometry.getAttribute("position")?.count ?? 0) > 0).length };
+    return { pictures: this.images().length, pending: this.pending?.name ?? null, lastLoop: this.lastLoop, on: this.on, tool: this.tool, drawing: !!this.press || !!this.lasso, hint: this.hint(), marks: this.marks(), labels: this.list.map(d => d.label?.getAttribute("aria-label") ?? ""), tip: this.tip.hidden ? "" : this.tip.textContent ?? "", armed: !!this.press?.armed, cursor: this.host.viewer.renderer.domElement.dataset.aiDraw ?? "", tinted: this.list.filter(d => this.areas.has(d.mark) && d.obj.visible && this.group.visible && (d.obj.geometry.getAttribute("position")?.count ?? 0) > 0).length };
   }
 
   start(tool?: MarkKind) {
@@ -232,8 +275,10 @@ export class AiDraw {
     this.pending = null;
     this.cancelPress();
     this.bar.hidden = true;
+    this.hideTip();
     delete this.host.viewer.renderer.domElement.dataset.aiDraw;
     this.host.ended();
+    window.dispatchEvent(new Event("ai-drawing"));
   }
 
   setTool(k: MarkKind) {
@@ -278,6 +323,9 @@ export class AiDraw {
     const v = this.host.viewer, i = v.beforeRender.indexOf(this.hook);
     if (i >= 0) v.beforeRender.splice(i, 1);
     window.removeEventListener("pointerdown", this.down, true);
+    window.removeEventListener("pointermove", this.hover, true);
+    cancelAnimationFrame(this.hoverRaf);
+    this.hideTip();
     window.removeEventListener("keydown", this.key, true);
     delete v.renderer.domElement.dataset.aiDraw;
     this.group.removeFromParent();
@@ -331,6 +379,7 @@ ${this.voiceButton()}
   private say() {
     const el = this.bar.querySelector("[data-v=drawhint]");
     if (el) el.textContent = this.hint();
+    window.dispatchEvent(new Event("ai-drawing"));
     for (const a of ["undo", "clear"]) {
       const b = this.bar.querySelector<HTMLButtonElement>(`[data-da=${a}]`);
       if (!b) continue;
@@ -409,35 +458,83 @@ ${this.voiceButton()}
     return this.hit(e)?.p ?? null;
   }
 
+  /** Tells the pointer what a press here would do: a not-allowed cursor where a mark cannot start. */
+  private hover = (e: PointerEvent) => {
+    if (!this.on || this.hoverRaf) return;
+    const c = this.host.viewer.renderer.domElement;
+    if (e.target !== c) return;
+    const at = { clientX: e.clientX, clientY: e.clientY };
+    this.hoverRaf = requestAnimationFrame(() => {
+      this.hoverRaf = 0;
+      if (!this.on) return;
+      const free = this.tool === "region" || !!this.press || !!this.lasso;
+      c.dataset.aiDraw = free || this.hit(at) ? "1" : "off";
+    });
+  };
+
+  /** A short message by the pointer, where the eye is; `ms` 0 keeps it until hidden. */
+  private tipAt(e: { clientX: number; clientY: number }, text: string, ms = TIP_MS) {
+    const c = this.host.viewer.container.getBoundingClientRect();
+    clearTimeout(this.tipTimer);
+    this.tip.textContent = text;
+    this.tip.hidden = false;
+    const x = Math.min(e.clientX - c.left + 16, Math.max(8, c.width - this.tip.offsetWidth - 8));
+    const y = Math.min(e.clientY - c.top + 20, Math.max(8, c.height - this.tip.offsetHeight - 8));
+    this.tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    if (ms) this.tipTimer = window.setTimeout(() => this.hideTip(), ms);
+  }
+
+  private hideTip() {
+    clearTimeout(this.tipTimer);
+    this.tip.hidden = true;
+  }
+
+  /** The press is the pen's: the view (box selection, Smart measure) never sees it, nor the click after it. */
+  private eatClick(e: PointerEvent) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    const up = (ev: PointerEvent) => { ev.stopImmediatePropagation(); ev.preventDefault(); };
+    window.addEventListener("pointerup", up, { capture: true, once: true });
+    window.addEventListener("click", ce => { ce.stopImmediatePropagation(); ce.preventDefault(); }, { capture: true, once: true });
+  }
+
+  /** Says what a refused press needs, by the pointer and on the bar. */
+  private refuse(e: PointerEvent, text: string) {
+    this.eatClick(e);
+    this.tipAt(e, text);
+    this.hint = () => text;
+    this.say();
+  }
+
   private down = (e: PointerEvent) => {
-    if (!this.on || e.button !== 0 || e.target !== this.host.viewer.renderer.domElement || this.press || this.lasso) return;
+    if (!this.on || e.button !== 0 || e.target !== this.host.viewer.renderer.domElement || this.lasso) return;
+    if (this.press?.armed) { this.second(e); return; }
+    if (this.press) return;
     if (this.tool === "region") { this.lassoDown(e); return; }
     if (this.tool === "picture") { this.pictureDown(e); return; }
+    if (!this.host.shown()) { this.refuse(e, t("Nothing to draw on: show a part first")); return; }
     const h = this.hit(e);
-    // Off the part: the press is left to the view (box selection).
-    if (!h) return;
-    const flat = h.f.type === "plane" && !!h.f.normal;
-    if (!flat && (this.tool === "circle" || this.tool === "rect")) {
-      e.preventDefault(); e.stopImmediatePropagation();
-      this.hint = () => t("Circles and rectangles go on a flat face. Use Line or Free here");
-      this.say();
-      return;
-    }
+    // Off the part: the press would start a box selection, which looks like the pen did nothing. Say where to start.
+    if (!h) { this.refuse(e, t("Start on the part: press on one of its faces")); return; }
     e.preventDefault(); e.stopImmediatePropagation();
     const v = this.host.viewer, part = v.parts[0]!;
-    const frame = flat ? faceFrame(h.f.normal!, h.p) : null;
-    const plane = flat ? new THREE.Plane().setFromNormalAndCoplanarPoint(v.dirToWorld(part, h.f.normal!), h.world) : null;
-    const obj: MarkObj = this.tool === "point" ? new THREE.Points(new THREE.BufferGeometry(), pointMat(true)) : new THREE.Line(new THREE.BufferGeometry(), lineMat(true));
+    const flat = h.f.type === "plane" && !!h.f.normal;
+    // A circle or rectangle on a curved face lies in the plane touching the face where it was started.
+    const planar = flat || this.tool === "circle" || this.tool === "rect";
+    const frame = planar ? faceFrame(h.n, h.p) : null;
+    const plane = planar ? new THREE.Plane().setFromNormalAndCoplanarPoint(v.dirToWorld(part, h.n).normalize(), h.world) : null;
+    const obj: MarkObj = this.tool === "point" ? new THREE.Points(new THREE.BufferGeometry(), pointMat(true)) : fatLine([], true);
     obj.renderOrder = 2600;
     this.group.add(obj);
     const pr: Press = {
-      kind: this.tool, on: { face: h.name, feature: h.name ? this.host.owner(h.name) : null, n: this.list.length + 1 },
+      flat, kind: this.tool, on: { face: h.name, feature: h.name ? this.host.owner(h.name) : null, n: this.list.length + 1 },
       frame, plane, p0: h.p, n0: h.n, pts: [h.p], x0: e.clientX, y0: e.clientY, xs: e.clientX, ys: e.clientY, len: 0, obj,
     };
     this.press = pr;
     const move = (ev: PointerEvent) => {
       if (this.press !== pr) return;
-      ev.preventDefault(); ev.stopImmediatePropagation();
+      // While waiting for the second click the pointer moves freely: the view still gets hovers, nothing else.
+      if (!pr.armed) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+      pr.cx = ev.clientX; pr.cy = ev.clientY;
       const p = this.onFace(ev, pr);
       if (pr.kind === "point") { pr.len = Math.hypot(ev.clientX - pr.x0, ev.clientY - pr.y0); return; }
       if (!p) return;
@@ -450,15 +547,39 @@ ${this.voiceButton()}
       this.preview(pr);
     };
     const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      if (this.press !== pr) { window.removeEventListener("pointermove", move, true); return; }
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      // The click that ends a press picks nothing.
+      window.addEventListener("click", ce => { ce.stopImmediatePropagation(); ce.preventDefault(); }, { capture: true, once: true });
+      // A click without a drag starts a circle, line or rectangle; the next click ends it.
+      if (ev.type !== "pointercancel" && pr.len < MIN_PX && (pr.kind === "circle" || pr.kind === "line" || pr.kind === "rect")) {
+        pr.armed = true;
+        const next = pr.kind === "circle" ? t("Now click the rim") : pr.kind === "rect" ? t("Now click the other corner") : t("Now click the end");
+        this.hint = () => `${next}. ${t("Esc cancels")}`;
+        this.say();
+        this.tipAt(ev, next, 0);
+        return;
+      }
+      window.removeEventListener("pointermove", move, true);
+      this.press = null;
+      this.hideTip();
+      if (pr.kind === "stroke" && pr.len < MIN_PX && ev.type !== "pointercancel") {
+        pr.obj.removeFromParent(); pr.obj.geometry.dispose(); (pr.obj.material as THREE.Material).dispose();
+        const text = t("Hold the button down and draw along the model");
+        this.tipAt(ev, text);
+        this.hint = () => text;
+        this.say();
+        this.host.viewer.invalidate();
+        return;
+      }
+      this.finish(pr, ev.type === "pointercancel");
+    };
+    pr.stop = () => {
       window.removeEventListener("pointermove", move, true);
       window.removeEventListener("pointerup", up, true);
       window.removeEventListener("pointercancel", up, true);
-      if (this.press !== pr) return;
-      ev.preventDefault(); ev.stopImmediatePropagation();
-      this.press = null;
-      this.finish(pr, ev.type === "pointercancel");
-      // The click that ends a drawing picks nothing.
-      window.addEventListener("click", ce => { ce.stopImmediatePropagation(); ce.preventDefault(); }, { capture: true, once: true });
     };
     if (pr.kind === "point") this.preview(pr);
     window.addEventListener("pointermove", move, true);
@@ -466,11 +587,26 @@ ${this.voiceButton()}
     window.addEventListener("pointercancel", up, true);
   };
 
+  /** The second click of a circle, line or rectangle started with a click. */
+  private second(e: PointerEvent) {
+    const pr = this.press!;
+    const p = this.onFace(e, pr);
+    if (!p) { this.refuse(e, t("End the line on the part, or press Esc")); return; }
+    const len = Math.hypot(e.clientX - pr.x0, e.clientY - pr.y0);
+    this.eatClick(e);
+    if (len < MIN_PX) { this.tipAt(e, t("Move away from the first click, then click")); return; }
+    pr.pts = [pr.p0, p]; pr.len = len;
+    pr.stop?.();
+    this.press = null;
+    this.hideTip();
+    this.finish(pr, false);
+  }
+
   private build(pr: Press): Mark | null {
     const [a, b] = [pr.pts[0], pr.pts[pr.pts.length - 1]];
     if (pr.kind === "point") return pointMark(pr.on, pr.frame, a, pr.n0);
-    if (pr.kind === "circle") return circleMark(pr.on, pr.frame!, a, b);
-    if (pr.kind === "rect") return rectMark(pr.on, pr.frame!, a, b);
+    if (pr.kind === "circle") return circleMark(pr.on, pr.frame!, a, b, pr.flat);
+    if (pr.kind === "rect") return rectMark(pr.on, pr.frame!, a, b, pr.flat);
     if (pr.kind === "line") return lineMark(pr.on, pr.frame, a, b);
     return strokeMark(pr.on, pr.frame, pr.pts);
   }
@@ -479,8 +615,13 @@ ${this.voiceButton()}
     const m = pr.pts.length >= 2 || pr.kind === "point" ? this.build(pr) : null;
     const pts = m ? markLine(m, pr.frame) : [];
     pr.obj.geometry.dispose();
-    pr.obj.geometry = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(...p)));
-    if (m && pr.kind !== "point") { this.hint = () => `${toolName(pr.kind)} ${markSize(m)}`; this.say(); }
+    if (pr.obj instanceof Line2) { pr.obj.geometry = lineGeo(pts); pr.obj.computeLineDistances(); }
+    else pr.obj.geometry = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(...p)));
+    if (m && pr.kind !== "point") {
+      const size = `${toolName(pr.kind)} ${markSize(m)}`;
+      this.hint = () => size; this.say();
+      if (pr.cx != null && pr.cy != null) this.tipAt({ clientX: pr.cx, clientY: pr.cy }, pr.armed ? `${size} · ${t("click to finish")}` : size, 0);
+    }
     this.host.viewer.invalidate();
   }
 
@@ -598,6 +739,8 @@ ${this.voiceButton()}
     const pr = this.press;
     if (!pr) return;
     this.press = null;
+    pr.stop?.();
+    this.hideTip();
     pr.obj.geometry.dispose(); (pr.obj.material as THREE.Material).dispose(); pr.obj.removeFromParent();
     this.hint = () => toolHint(this.tool);
     this.say();
@@ -631,8 +774,9 @@ ${this.voiceButton()}
   private add(m: Mark, f: Frame | null) {
     this.frames.set(m, f);
     const area = this.areas.get(m);
-    const geo = area ? this.areaGeo(area) : new THREE.BufferGeometry().setFromPoints(markLine(m, f).map(p => new THREE.Vector3(...p)));
-    const obj: MarkObj = area ? new THREE.Mesh(geo, areaMat()) : m.kind === "point" || m.kind === "picture" ? new THREE.Points(geo, pointMat()) : new THREE.Line(geo, lineMat());
+    const dots = m.kind === "point" || m.kind === "picture";
+    const geo = () => new THREE.BufferGeometry().setFromPoints(markLine(m, f).map(p => new THREE.Vector3(...p)));
+    const obj: MarkObj = area ? new THREE.Mesh(this.areaGeo(area), areaMat()) : dots ? new THREE.Points(geo(), pointMat()) : fatLine(markLine(m, f));
     obj.renderOrder = area ? 2500 : 2600;
     obj.userData.aiMark = m.n;
     this.group.add(obj);
@@ -685,8 +829,9 @@ ${this.voiceButton()}
   }
 
   private light(d: Drawn, on: boolean) {
-    const mat = d.obj.material as THREE.LineBasicMaterial | THREE.PointsMaterial | THREE.MeshBasicMaterial;
+    const mat = d.obj.material as LineMaterial | THREE.PointsMaterial | THREE.MeshBasicMaterial;
     mat.color.setHex(on ? VIOLET_HOT : VIOLET);
+    if (mat instanceof LineMaterial) mat.linewidth = on ? LINE_HOT_PX : LINE_PX;
     if (d.mark.kind === "region") mat.opacity = on ? 0.45 : 0.3;
     d.label?.classList.toggle("hot", on);
     this.host.viewer.invalidate();
@@ -700,6 +845,7 @@ ${this.voiceButton()}
     this.group.matrix.copy(v.placing(part));
     this.group.matrixWorldNeedsUpdate = true;
     const r = v.renderer.domElement.getBoundingClientRect(), c = v.container.getBoundingClientRect();
+    for (const o of this.group.children) if (o instanceof Line2) o.material.resolution.set(r.width, r.height);
     const taken: [number, number][] = [];
     for (const d of this.list) {
       if (!d.label) continue;

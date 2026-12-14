@@ -2238,6 +2238,9 @@ function updateHint() {
   if (state.tool === "select") {
     h.hidden = true;
     if (asm.active && asm.picking) { st.textContent = asm.pickHint(); return; }
+    // Drawing marks for the Assistant: the pen's own prompt, not Smart measure's.
+    const pen = aiPanel?.drawing ? aiPanel.penHint() : "";
+    if (pen) { st.innerHTML = `<b>${t("Draw on the model")}</b>: ${esc(pen)} · ${t("Esc to end")}`; return; }
     const probe = sim.probeHint();
     st.innerHTML = !viewer.parts.length ? "" : probe ? `<b>${t("Probe")}</b>: ${probe} · ${t("Esc to end")}` : thermal.active() && !state.selection
       ? `<b>${t("Thermal map")}</b>: ${t("hover a part for its temperature; double-click it to show it alone")} · ${t("a click measures as usual")}`
@@ -2897,6 +2900,8 @@ function hover() {
   }
   if (section.arrowHot) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
   // probing a result plot: the plot shows the value under the pointer; no snap marks over it
+  // drawing marks for the Assistant: the pen draws its own marks; Smart measure's tint and snaps would mislead
+  if (aiPanel?.drawing) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
   if (sim.probingNow()) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
   // over a matching-hole preview: a click there leaves the hole out, so no snap marks under it
   if (asm.active && asm.fillAt(lastPointer.x, lastPointer.y) >= 0) { hideSnapMarks(); showEntity(hl.hoverFace, hl.hoverEdge, null); setHoverKind(canvas, null); return; }
@@ -3098,6 +3103,7 @@ const simAsmModel = () => {
   return asmSimModel.model;
 };
 window.addEventListener("sim-probing", () => updateHint());
+window.addEventListener("ai-drawing", () => updateHint());
 const sim = new SimController({
   viewer,
   section,
@@ -3178,6 +3184,7 @@ window.addEventListener("keydown", e => {
   if (sim.key(e)) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 modeller.simHook = { active: () => !asm.active && sim.active, click: e => sim.click(e), key: e => sim.key(e), changed: () => sim.changed(), plotting: () => sim.plotting, menu: f => sim.menu(f) };
+modeller.penOn = () => !!aiPanel?.drawing;
 partListeners.push(() => sim.rebuilt());
 // Local vault (FRS 12.5): the Vault tab.
 const vaultPanel = new VaultPanel($("#vault-panel"), {

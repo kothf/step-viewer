@@ -23109,6 +23109,32 @@ return res.maxDisplacement;`);
       const gone = await ap.evaluate(() => (window.__sv.aiDraw?.()?.marks?.length ?? -1) === 0 && !document.querySelector(".ai-mark:not([hidden])"));
       check(m1?.kind === "circle" && Math.abs((m1.r ?? 0) - 6) < 0.3 && lab && off && gone,
         `1.968: Draw makes a circle mark of r ≈ 6 on the face with a label and a chip; Esc ends drawing, × removes it (${JSON.stringify({ m1: m1 && { kind: m1.kind, r: m1.r, face: m1.face }, lab, off, gone })})`);
+      // 1.979: a circle by two clicks (tip by the pointer after the first); a press off the part starts no selection box
+      // and says where to start; the status bar says what to do instead of Smart measure.
+      {
+        await ap.click("#rp-ai [data-ai=draw]");
+        await ap.waitForSelector("#ai-drawbar:not([hidden])");
+        await ap.keyboard.press("c");
+        const [c1, c2] = [await at([0, -10, 4]), await at([5, -10, 4])];
+        await ap.mouse.click(c1[0], c1[1]);
+        await ap.waitForTimeout(100);
+        const armed = await ap.evaluate(() => { const s = window.__sv.aiDraw(); return { armed: s.armed, tip: s.tip, st: document.querySelector("#st-hint")?.textContent ?? "" }; });
+        await ap.mouse.move(c2[0], c2[1], { steps: 4 });
+        await ap.mouse.click(c2[0], c2[1]);
+        await ap.waitForTimeout(100);
+        const two = await ap.evaluate(() => { const s = window.__sv.aiDraw(); return { n: s.marks.length, kind: s.marks[0]?.kind, r: s.marks[0]?.r, armed: s.armed }; });
+        const cr = await ap.evaluate(() => window.__sv.viewer.renderer.domElement.getBoundingClientRect().toJSON());
+        const o = [cr.left + 30, cr.top + cr.height - 40];
+        await ap.mouse.move(o[0], o[1]); await ap.mouse.down();
+        await ap.mouse.move(o[0] + 50, o[1] - 30, { steps: 4 });
+        const off2 = await ap.evaluate(() => ({ box: !!document.querySelector(".mc-selbox, svg.mc-lasso"), tip: window.__sv.aiDraw().tip, n: window.__sv.aiDraw().marks.length }));
+        await ap.mouse.up();
+        await ap.keyboard.press("Escape");
+        await ap.click("#rp-ai [data-ai=unmark]");
+        check(armed.armed && /click the rim/.test(armed.tip) && /Draw on the model/.test(armed.st) && !/Smart measure/.test(armed.st)
+          && two.n === 1 && two.kind === "circle" && Math.abs((two.r ?? 0) - 5) < 0.4 && !two.armed && !off2.box && /Start on the part/.test(off2.tip) && off2.n === 1,
+          `1.979: two clicks draw a circle with a tip after the first; a press off the part starts no box and says where to start (${JSON.stringify({ armed, two, off2 })})`);
+      }
       // 1.969 (AIV3): Point: P, two clicks on the base top make points 1 and 2; the chip says "2 points".
       await ap.click("#rp-ai [data-ai=draw]");
       await ap.waitForSelector("#ai-drawbar:not([hidden])");

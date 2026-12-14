@@ -346,6 +346,8 @@ export class ModelController {
   private kernel: ModelKernel;
   private last: Rebuild | null = null;
   /** Structural analysis (src/sim/ui.ts): takes view clicks and Enter/Esc while a support or load panel is open; told when the document changes. */
+/** True while the Assistant's pen draws on the model: a press off the part then starts no box selection. */
+  penOn: (() => boolean) | null = null;
   simHook: { active(): boolean; click(e: PointerEvent): boolean; key(e: KeyboardEvent): boolean; changed(): void; plotting(): boolean; /** Study commands for the face under a right-click while the Simulation tab is on. */ menu?(faceId: number): [string, () => void][] } | null = null;
   private mode: Mode = { kind: "none" };
   private fileName = "";
@@ -4679,6 +4681,8 @@ export class ModelController {
     if ((this.host.measureTool?.() ?? "select") !== "select" || !v.controls.enabled || !v.controls.enableRotate || !v.parts[0]) return;
     // an open study command takes the click itself (it says what to click when the click lands on nothing)
     if (this.simHook?.active()) return;
+    // drawing marks for the Assistant: the pen answers a press off the part itself
+    if (this.penOn?.()) return;
     if (this.emptyAt(e.clientX, e.clientY) === false) return;
     v.controls.enabled = false;
     this.boxDrag = new SelDrag(e.clientX, e.clientY, e.ctrlKey || e.metaKey, lassoMode());
