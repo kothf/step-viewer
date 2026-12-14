@@ -98,8 +98,8 @@ pub trait Watch {
 pub struct Quiet;
 impl Watch for Quiet {}
 
-#[inline] fn a<T>(v: &[T]) -> Ip { v.as_ptr() as Ip }
-#[inline] fn w<T>(v: &mut [T]) -> Ip { v.as_mut_ptr() as Ip }
+#[inline] fn a<T>(v: &[T]) -> Ip { if crate::gtrec::on() { crate::gtrec::note(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::size_of::<T>()); } v.as_ptr() as Ip }
+#[inline] fn w<T>(v: &mut [T]) -> Ip { if crate::gtrec::on() { crate::gtrec::note(v.as_ptr() as usize, std::mem::size_of_val(v), std::mem::size_of::<T>()); } v.as_mut_ptr() as Ip }
 
 /// The ops that run only natively (TypeScript loops of ops.ts with no twin in the WebAssembly kernel).
 mod native {
@@ -954,7 +954,9 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
     match set.transient.as_ref() {
         None => {
             while s.it < set.iterations {
+                crate::gtrec::iter_start();
                 let res = s.iterate();
+                crate::gtrec::iter_end();
                 history.push(res);
                 if let Some(mo) = mon.as_mut() { if !mo.iteration(pb, [&s.U[0], &s.U[1], &s.U[2]], &s.p, &s.muW, s.it, &res) { s.it += 1; break; } }
                 if !watch.iteration(s.it, &res) { s.it += 1; break; }
@@ -984,7 +986,9 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
                 let mut n = 0usize;
                 let mut done = false;
                 while n < T.inner {
-                    let res = s.iterate();
+                    crate::gtrec::iter_start();
+                let res = s.iterate();
+                crate::gtrec::iter_end();
                     history.push(res);
                     if !watch.iteration(s.it, &res) { done = true; s.it += 1; break; }
                     let Some(f0) = first else { first = Some(res); n += 1; s.it += 1; continue; };
@@ -1018,6 +1022,14 @@ pub fn solve_flow(pb: &Problem, set: &Settings, threads: bool, watch: &mut dyn W
         for (n, t) in v { eprintln!("{:>26} {:8.3} s {:5.1} %", n, t, 100.0 * t / tot); }
         eprintln!("{:>26} {:8.3} s over {} iterations", "total", tot, s.it);
         eprintln!("cg steps {:?}", s.cgSteps);
+    }
+    if let Some(m) = s.team.times.as_ref() {
+        let names = crate::team::op_names();
+        let mut v: Vec<_> = m.iter().map(|(a, t)| (names.iter().find(|x| x.0 == *a).map(|x| x.1).unwrap_or("?"), *t)).collect();
+        v.sort_by(|a, b| b.1 .0.partial_cmp(&a.1 .0).unwrap());
+        let tot: f64 = v.iter().map(|x| x.1 .0).sum();
+        for (n, (t, c, sz)) in &v { eprintln!("op {:>14} {:8.3} s {:8} runs  n {}", n, t, c, sz); }
+        eprintln!("op total {:.3} s", tot);
     }
     let S { U, p, flux, bflux, muW, muB, it, .. } = s;
     let [u, v, ww] = U;
