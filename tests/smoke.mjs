@@ -12,7 +12,7 @@
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { readFile, readdir, writeFile } from "node:fs/promises";
-import { holeBlock, holeBlockVolume } from "./fixtures/mesh/holeBlock.mjs";
+import { holeBlock, holeBlockVolume, ballRod, ballRodVolume } from "./fixtures/mesh/holeBlock.mjs";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { extname, join, resolve, sep } from "node:path";
 import { chromium } from "playwright";
@@ -19103,8 +19103,24 @@ try {
     await mm.waitForFunction(() => [...document.querySelectorAll("#toasts .toast")].some(t => /Hole block is now a solid part/.test(t.textContent)), null, { timeout: 120000 });
     await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
     const exactHole = await mm.evaluate(() => ({ v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]), toast: [...document.querySelectorAll("#toasts .toast")].map(t => t.textContent).find(t => /Hole block is now a solid part/.test(t)) }));
-    check(Math.abs(exactHole.v - holeBlockVolume()) < 0.5 && /7 faces/.test(exactHole.toast ?? "") && /1 cylinder made exact/.test(exactHole.toast ?? ""),
+    check(Math.abs(exactHole.v - holeBlockVolume()) < 0.5 && /7 faces/.test(exactHole.toast ?? "") && /made exact: 1 cylinder/.test(exactHole.toast ?? ""),
       `model 1.988: a block STL with a round hole becomes a solid with an exact cylinder, 7 faces, ${holeBlockVolume().toFixed(1)} mm³ (${JSON.stringify(exactHole)})`);
+    // 1.989 (FR-MESH-004): a rod with a ball end comes back as one plane, one exact cylinder and one exact sphere
+    const br = ballRod(), bbuf = Buffer.alloc(84 + 50 * br.length);
+    bbuf.writeUInt32LE(br.length, 80);
+    br.forEach((t, i) => { let o = 84 + 50 * i + 12; for (const q of t) for (const v of q) { bbuf.writeFloatLE(v, o); o += 4; } });
+    const brFile = join(tmpdir(), "Ball rod.stl");
+    await writeFile(brFile, bbuf);
+    await mm.setInputFiles("#file-input", [brFile]);
+    await mm.waitForFunction(() => !window.__sv.modeller.active && window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await mm.waitForTimeout(500);
+    await item();
+    await mm.click('#file-menu [data-f="part-model"]');
+    await mm.waitForFunction(() => [...document.querySelectorAll("#toasts .toast")].some(t => /Ball rod is now a solid part/.test(t.textContent)), null, { timeout: 180000 });
+    await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
+    const ball = await mm.evaluate(() => ({ v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]), toast: [...document.querySelectorAll("#toasts .toast")].map(t => t.textContent).find(t => /Ball rod is now a solid part/.test(t)) }));
+    check(Math.abs(ball.v - ballRodVolume()) < ballRodVolume() * 0.01 && /3 faces/.test(ball.toast ?? "") && /made exact: 1 cylinder, 1 sphere/.test(ball.toast ?? ""),
+      `model 1.989: a rod STL with a ball end becomes 3 faces with an exact cylinder and sphere (${JSON.stringify(ball)})`);
     await ctx.close();
   }
 

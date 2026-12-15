@@ -219,6 +219,18 @@ volume within 0.1 %, Ø within 0.01 mm; R4-2 Coarse the same with Ø within 0.05
 exact; a fillet stays faceted and counted. Hands-on MS-5/MS-6 pass (64-gon and 16-gon hole: one exact cylinder,
 7 faces, exact volume). Spheres, tori and fillets move to 4c.
 
+**4c results (1.989.0, FR-MESH-004).** `meshFit.ts` also fits spheres and constant-radius blends between two flat
+faces (`src/model/meshProfile.ts` reads the blend's cross section: ring or ordered path, circumcentre, axis refined).
+`meshSolid` makes the cylinders/cones/spheres exact first (a sphere on a rod's end of the same radius pins the
+cylinder's end at the sphere centre and is cut to a half ball, so no sliver faces are left; `dropEmptyFaces` removes
+zero-area faces after unifying), then takes the faceted blends off (`defillet`) and puts true fillets back
+(`refillet`), checked by volume; any failure gives the 4b result. Unit `tests/unit/meshExact.test.ts`: filleted box
+7 faces, 1 fillet, volume within 0.2 %; ball on a rod 3 faces (plane, cylinder, sphere), volume within 0.2 %. Bench
+(node): box 7/7 faces 0 %, 0.2 s; box with two fillets 8/8, 0.7 s; flanged shaft (R4-3) 6/6 faces, 0.000 %, about
+30 s; ball rod 3/3, 0.000 %, 12 s. Hands-on MS-7 (ball rod STL → 3 faces, 1 cylinder and 1 sphere exact). Limit: the
+shaft's 11,500 triangles take about 30 s in node, over the R4-7 exact target for its size class; tori and free-form
+B-spline regions stay faceted.
+
 **Hands-on rows (tests/human/meshsolid.mjs, MS-1..8).** Open each STL, Make part, check face count, Smart measure the
 holes, Recognize Features, edit a hole, pictures of regions coloured by type and of the result.
 

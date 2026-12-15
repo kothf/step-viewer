@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.989.0] - 2026-12-15
+
+### Added
+
+- Spheres and fillets from a mesh come back exact: File ▸ Make part from model now also fits round ends and fillets between flat faces. A ball on the end of a rod gives one flat face, one true cylinder and one true sphere; a fillet along an edge of a block becomes a true rounded face of its own radius, which you can measure and edit like a fillet you made. The message counts spheres and fillets made exact beside cylinders and cones. Checked on a filleted block, a flanged shaft and a ball on a rod: every face found and the volume within 0.01 %. A mesh of about 12,000 triangles with many round faces can take half a minute; anything that cannot be made exact stays faceted.
+
 ## [1.988.0] - 2026-12-15
 
 ### Added
@@ -7065,7 +7071,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.988.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.989.0...HEAD
+[1.989.0]: https://github.com/kothf/step-viewer/compare/v1.988.0...v1.989.0
 [1.988.0]: https://github.com/kothf/step-viewer/compare/v1.987.0...v1.988.0
 [1.987.0]: https://github.com/kothf/step-viewer/compare/v1.986.0...v1.987.0
 [1.986.0]: https://github.com/kothf/step-viewer/compare/v1.985.0...v1.986.0

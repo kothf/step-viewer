@@ -5,8 +5,9 @@
 //   MS-4 an open sheet (one square): a part that is a surface, the toast says it is not closed
 //   MS-5 a block with a round hole as a 64-gon: one exact cylinder, 7 faces, the exact volume, the toast says so
 //   MS-6 the same hole as a 16-gon (coarse): still one exact cylinder of the hole's radius
+//   MS-7 a rod with a half ball on its end: one plane, one exact cylinder and one exact sphere, volume within 1 %
 import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
-import { holeBlock, holeBlockVolume } from "../fixtures/mesh/holeBlock.mjs";
+import { holeBlock, holeBlockVolume, ballRod, ballRodVolume } from "../fixtures/mesh/holeBlock.mjs";
 import { open, snap, check, openFiles, saveModel, results, OUT, idle } from "./lib.mjs";
 const { browser, pg } = await open("meshsolid");
 const T = "node_modules/occt-import-js/test/testfiles/";
@@ -81,7 +82,15 @@ for (const [id, n] of [["MS-5", 64], ["MS-6", 16]]) await step(id, async () => {
   await makePart();
   const v = await volume(), ts = await toasts(), last = ts.find(t => /Hole block \d+ is now a solid part/.test(t)) ?? "";
   const want = holeBlockVolume();
-  check(id, Math.abs(v - want) < 0.5 && /7 faces/.test(last) && /1 cylinder made exact/.test(last), `a block with a ${n}-gon hole comes back with one exact cylinder, 7 faces and ${want.toFixed(1)} mm³`, { v, want, last }, await snap(pg, id));
+  check(id, Math.abs(v - want) < 0.5 && /7 faces/.test(last) && /made exact: 1 cylinder/.test(last), `a block with a ${n}-gon hole comes back with one exact cylinder, 7 faces and ${want.toFixed(1)} mm³`, { v, want, last }, await snap(pg, id));
+});
+await step("MS-7", async () => {
+  await openMesh(stl(`${OUT}/models/Ball rod.stl`, ballRod()));
+  await makePart();
+  const v = await volume(), ts = await toasts(), last = ts.find(t => /Ball rod is now a solid part/.test(t)) ?? "";
+  // the facets cut inside the true round, so the true volume is a little more than the mesh's
+  const want = ballRodVolume();
+  check("MS-7", Math.abs(v / want - 1) < 0.01 && /3 faces/.test(last) && /made exact: 1 cylinder, 1 sphere/.test(last), "a rod with a ball end comes back as 3 exact faces: plane, cylinder and sphere", { v, want, last }, await snap(pg, "MS-7"));
 });
 writeFileSync(`${OUT}/meshsolid.json`, JSON.stringify(results, null, 1));
 console.log(results.map(r => `${r.ok ? "PASS" : "FAIL"} ${r.id} ${r.what}`).join("\n"));
