@@ -132,6 +132,7 @@ export class DrawingSection {
     const add = ADD.filter(k => !STOCK.includes(k) || !hasStock);
     return `<section class="ai-fdtab" aria-label="${esc(t("Feature table"))}">
   ${tb.scaled ? `<p class="ai-fdnote" data-v="fdinch">${t("Inch drawing: sizes were multiplied by 25.4")}</p>` : ""}
+  ${tb.left?.length ? `<p class="ai-fdnote" data-v="fdleft">${t(tb.left.includes("fillet") && tb.left.includes("chamfer") ? "Left out a fillet and a chamfer: the drawing gives no size for them" : tb.left.includes("fillet") ? "Left out a fillet: the drawing gives no radius" : "Left out a chamfer: the drawing gives no size")}</p>` : ""}
   ${head ? `<p class="ai-pbad" data-v="fdhead">${esc(t(head.msg))}</p>` : ""}
   ${this.holesHtml(tb)}
   <ol class="ai-fdrows">${rows}</ol>

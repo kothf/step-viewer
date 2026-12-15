@@ -122,3 +122,12 @@ test("tolerant reading and helpers", () => {
   assert.equal(d.units, "in");
   assert.deepEqual(d.texts, ["Ø8 THRU"]);
 });
+
+test("fillet or chamfer with no size is left out, not a Build problem", () => {
+  const t = parseTable(JSON.stringify({ units: "mm", rows: [{ kind: "block", L: [8.75, "verified"], W: [4, "verified"], H: [1.75, "verified"] }, { kind: "fillet", r: [null, "missing"] }, { kind: "chamfer", c: [0.3, "verified"] }] }));
+  assert.deepEqual(t.rows.map(r => r.kind), ["block", "chamfer"]);
+  assert.deepEqual(t.left, ["fillet"]);
+  assert.deepEqual(tableProblems(t), []);
+  const u = parseTable(JSON.stringify({ units: "mm", rows: [{ kind: "block", L: [8, "verified"], W: [4, "verified"], H: [1, "verified"] }] }));
+  assert.equal(u.left, undefined);
+});

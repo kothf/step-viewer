@@ -90,6 +90,10 @@ Vendor package drawings (kept in project files, never committed) read by Part fr
 | RM-24 | Same Sky CFM-40 fan | Frame 40 × 40 mm, depth as printed, four Ø4.3 holes on a 32 mm square; builds |
 | RM-ds-usage | All | Every request answered, cost per sheet logged |
 
+### 50 datasheets (`aidatasheets.mjs`)
+
+Fifty vendor drawings (TI and onsemi packages, Hammond enclosures, Same Sky fans, jacks and buzzers; kept in project files, never committed), run DS-01 to DS-50. Each passes when the part builds with its box inside the sheet's min/max per axis and, where the sheet gives mounting holes, their diameter, count and spacing within 0.3 mm (centres the model leaves Missing are typed in). `DS` = folder of the PDFs, `ONLY` = ids. Result on 1.991.0: 46 of 50.
+
 ## Writing up
 
 `aireal.mjs` and each Part A runner write a `report.md` with a line per check and a screenshot per step. `ai-tests/summary.md` lists every runner and case with pass or fail, the bugs found (what, where, how to see it) and what was fixed.
