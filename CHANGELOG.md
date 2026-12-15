@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.984.0] - 2026-12-15
+
+### Added
+
+- Large assemblies open lightweight: an assembly of 300 components or more that was saved with its display meshes opens showing those meshes without building its parts. A 2000-component assembly is ready in under 2 seconds instead of about 6, with half the memory. A strip and the tree say it is lightweight. Moving, hiding and colouring components work at once; mates, measuring, interference, the BOM, drawings, studies and other commands build the parts first and say so, and Build all parts builds them straight away. The size is set in Settings ▸ Assemblies ▸ Open lightweight from (0 = always build).
+
 ## [1.983.0] - 2026-12-15
 
 ### Changed
@@ -7036,6 +7042,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.983.0...HEAD
+[1.984.0]: https://github.com/kothf/step-viewer/compare/v1.983.0...v1.984.0
 [1.983.0]: https://github.com/kothf/step-viewer/compare/v1.982.0...v1.983.0
 [1.982.0]: https://github.com/kothf/step-viewer/compare/v1.981.0...v1.982.0
 [1.981.0]: https://github.com/kothf/step-viewer/compare/v1.980.0...v1.981.0

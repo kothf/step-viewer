@@ -23469,6 +23469,41 @@ return res.maxDisplacement;`);
       `asm 1.983: 200 parts are drawn in ${r.calls} draw calls; picking still finds part 45 (${r.hit}); a highlighted part leaves the batch and comes back (${JSON.stringify(r)})`);
     await ctx.close();
   }
+  if (inShard(4)) {
+    // 1.984 (FR-ASM-041): an assembly saved with its display meshes opens lightweight: shown at once, nothing built,
+    // a strip says so; Build all parts builds them, and a command that needs faces (Mate) builds first.
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const lp = await ctx.newPage();
+    lp.on("pageerror", e => errors.push(e.message));
+    await lp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await lp.goto(`${origin}/index.html?debug`);
+    await lp.waitForFunction(() => window.__sv);
+    const src = (await import("node:fs")).readFileSync(resolve("tests/fixtures/ai/two-blocks.mcadasm"));
+    await lp.setInputFiles("#file-input", { name: "two-blocks.mcadasm", mimeType: "application/zip", buffer: src });
+    await lp.waitForFunction(() => window.__sv.asm.builtN > 0 && !window.__sv.asm.building, null, { timeout: 120000 });
+    const saved = await lp.evaluate(async () => Array.from(await window.__sv.asm.bytes(false)));
+    const openLight = async () => {
+      await lp.goto(`${origin}/index.html?debug&light`);
+      await lp.waitForFunction(() => window.__sv);
+      await lp.setInputFiles("#file-input", { name: "two-blocks.mcadasm", mimeType: "application/zip", buffer: Buffer.from(saved) });
+      await lp.waitForFunction(() => window.__sv.asm.active && window.__sv.viewer.parts.length > 0 && !window.__sv.asm.building, null, { timeout: 60000 });
+      await lp.waitForTimeout(300);
+    };
+    await openLight();
+    const l1 = await lp.evaluate(() => ({ light: window.__sv.asm.isLight, built: window.__sv.asm.builtN, parts: window.__sv.viewer.parts.length,
+      strip: document.querySelector("#asm-light")?.textContent ?? "", mark: !!document.querySelector("#asm-tree [data-v=light]") }));
+    await lp.click('#asm-light [data-light="build"]');
+    await lp.waitForFunction(() => window.__sv.asm.builtN > 0 && !window.__sv.asm.building, null, { timeout: 120000 });
+    const l2 = await lp.evaluate(() => ({ light: window.__sv.asm.isLight, strip: !!document.querySelector("#asm-light"), mark: !!document.querySelector("#asm-tree [data-v=light]") }));
+    await openLight();
+    await lp.evaluate(() => window.__sv.asm.command("mate"));
+    await lp.waitForFunction(() => window.__sv.asm.builtN > 0 && !window.__sv.asm.building, null, { timeout: 120000 });
+    await lp.waitForTimeout(300);
+    const l3 = await lp.evaluate(() => ({ light: window.__sv.asm.isLight, panel: !!window.__sv.asm.mating }));
+    check(l1.light && l1.built === 0 && l1.parts === 3 && /lightweight/.test(l1.strip) && l1.mark && !l2.light && !l2.strip && !l2.mark && !l3.light && l3.panel,
+      `asm 1.984: a saved assembly opens lightweight (nothing built, strip and tree mark), Build all parts builds it, Mate builds first (${JSON.stringify({ l1, l2, l3 })})`);
+    await ctx.close();
+  }
   // 1.917: Settings ▸ Assemblies and ▸ Analysis: new studies start with the values set there.
   if (inShard(5)) {
     // 1.967 (AI11): the vault's search box reads a sentence into conditions shown as chips; × drops one.

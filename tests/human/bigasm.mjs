@@ -3,7 +3,7 @@
 // (default /mnt/project-files/improvements/bigasm). ONLY = a,b. Results also in $HT_OUT/bigasm.json.
 import { execSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { open, snap, check, results, OUT } from "./lib.mjs";
+import { open, snap, check, results, OUT, saveModel } from "./lib.mjs";
 
 const DIR = process.env.BIGASM || "/mnt/project-files/improvements/bigasm";
 const want = k => !process.env.ONLY || process.env.ONLY.split(",").includes(k);
@@ -21,10 +21,14 @@ async function timedOpen(file, comps) {
   await pg.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 1200000 });
   const first = (Date.now() - t0) / 1000;
   await pg.waitForFunction(n => window.__sv.viewer.parts.length >= n, comps, { timeout: 1200000 });
+  const shown = (Date.now() - t0) / 1000;
+  // built = the kernel's build answered (a file saved by the app shows its stored meshes before that)
+  // lightweight (FR-ASM-041, a saved file at or past Settings ▸ Assemblies ▸ Open lightweight from): nothing is built
+  await pg.waitForFunction(() => (window.__sv.asm.isLight || window.__sv.asm.builtN > 0) && !window.__sv.asm.building, null, { timeout: 1200000 });
   const all = (Date.now() - t0) / 1000;
   await pg.waitForTimeout(3000);
   clearInterval(id);
-  return { file, first, all, peak, settled: rssMB(), parts: await pg.evaluate(() => window.__sv.viewer.parts.length), errors: pg.errors.slice(-3) };
+  return { file, light: await pg.evaluate(() => window.__sv.asm.isLight), first, shown, all, peak, settled: rssMB(), parts: await pg.evaluate(() => window.__sv.viewer.parts.length), errors: pg.errors.slice(-3) };
 }
 async function fps() {
   const box = await pg.locator("#viewport").boundingBox();
@@ -38,20 +42,31 @@ async function fps() {
   return +(n / ((Date.now() - t0) / 1000)).toFixed(1);
 }
 const rows = [];
-for (const [k, file, comps] of [["a", "big-a.mcadasm", 500], ["b", "big-b.mcadasm", 2000]]) {
+// SAVED=1 opens the files the app saved (with their display meshes, as users' files are): SAVE=1 writes them first.
+const tag = process.env.SAVED ? "-saved" : "";
+for (const [k, file0, comps] of [["a", "big-a.mcadasm", 500], ["b", "big-b.mcadasm", 2000]]) {
   if (!want(k)) continue;
+  const file = file0.replace(".mcadasm", `${tag}.mcadasm`);
   const r = await timedOpen(file, comps);
+  if (process.env.SAVE) {
+    const { renameSync } = await import("node:fs");
+    const tmp = await saveModel(pg, `${OUT}/save`);
+    renameSync(tmp, `${DIR}/${file0.replace(".mcadasm", "-saved.mcadasm")}`);
+  }
   r.fps = await fps();
   await pg.waitForTimeout(800);
   r.batch = await pg.evaluate(() => ({ on: window.__sv.viewer.batch.active, parts: window.__sv.viewer.batch.count, builds: window.__sv.viewer.batch.builds }));
   // R2-4: a click on a component still picks it (Smart measure shows what was hit).
   const box = await pg.locator("#viewport").boundingBox();
-  await pg.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  // on a component's middle (the middle of the view may be a gap between parts)
+  const at = await pg.evaluate(() => { const v = window.__sv.viewer, p = v.parts[Math.floor(v.parts.length / 2)], c = p.group.localToWorld(p.center.clone()).project(v.camera);
+    return { x: (c.x + 1) / 2 * v.size.x, y: (1 - c.y) / 2 * v.size.y }; });
+  await pg.mouse.click(box.x + at.x, box.y + at.y);
   await pg.waitForTimeout(600);
-  r.picked = (await pg.locator("#readout").textContent().catch(() => "") || "").trim().slice(0, 80);
+  r.picked = (await pg.locator(r.light ? ".toast" : "#readout").last().textContent().catch(() => "") || "").trim().slice(0, 80);
   rows.push(r);
   console.log(JSON.stringify(r));
-  check(`BA-${k}-pick`, r.picked.length > 0, "a click on a component still measures it", r.picked);
+  check(`BA-${k}-pick`, r.picked.length > 0, r.light ? "a click on a lightweight component says faces need the parts built" : "a click on a component still measures it", r.picked);
   check(`BA-${k}`, r.parts >= comps && !r.errors.length, `${file}: ${comps} components open and turn`, r, await snap(pg, `open-${k}`));
   await pg.click("#file-btn"); await pg.click('#file-menu [data-f="close-all"]').catch(() => {}); await pg.waitForTimeout(1500);
 }

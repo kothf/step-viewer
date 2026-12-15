@@ -316,6 +316,12 @@ const asm = new AsmController({
   partAt: (x, y) => {
     const r = viewer.renderer.domElement.getBoundingClientRect();
     const f = faceUnder(x - r.left, y - r.top);
+    if (!f && asm.isLight) {
+      // a lightweight assembly (FR-ASM-041) draws saved display meshes without faces: the component is still picked
+      const hit = viewer.pickMeshes(new THREE.Vector2(((x - r.left) / viewer.size.x) * 2 - 1, -((y - r.top) / viewer.size.y) * 2 + 1));
+      const part = hit ? viewer.partOf(hit.object) : null;
+      return part && hit ? { idx: viewer.parts.indexOf(part), face: -1, point: hit.point.toArray() as [number, number, number] } : null;
+    }
     return f ? { idx: viewer.parts.indexOf(f.part), face: f.part.data.faces.indexOf(f.face), point: f.point.toArray() as [number, number, number] } : null;
   },
   edgeAt: (x, y) => {
@@ -2164,7 +2170,7 @@ function renderProps() {
       const pmi = Object.entries(m.pmi);
       rows.push(["PMI / GD&T", pmi.length ? esc(pmi.map(([k, v]) => `${k.toLowerCase().replace(/_/g, " ")} ${v}`).join(", ")) + " " + t("(listed; not drawn)") : t("none")]);
     }
-    html += kv(rows) + `<p class="muted">${t("Click a face or edge to inspect it, or a part in the tree.")}</p>`;
+    html += kv(rows) + `<p class="muted">${asm.active && asm.isLight ? t("Opened lightweight: click a part in the tree, or build all parts to inspect faces and edges.") : t("Click a face or edge to inspect it, or a part in the tree.")}</p>`;
   }
   el.innerHTML = html;
   bindPropControls();
@@ -2856,11 +2862,20 @@ canvas.addEventListener("pointerup", e => {
   lastPointer.x = e.clientX; lastPointer.y = e.clientY;
   const r = canvas.getBoundingClientRect();
   if (state.tool === "sectionFace") { sectionOnFace(faceUnder(e.clientX - r.left, e.clientY - r.top)); return; }
+  if (asm.active && asm.isLight && viewer.pickMeshes(new THREE.Vector2(((e.clientX - r.left) / viewer.size.x) * 2 - 1, -((e.clientY - r.top) / viewer.size.y) * 2 + 1))) { lightNote(); return; }
   if (e.altKey && state.tool === "select") { selectOther(e.clientX - r.left, e.clientY - r.top); return; }
   // Ctrl+click in a part (FR-SEL-007): adds or removes a face or edge of the selection that commands take.
   if ((e.ctrlKey || e.metaKey) && state.tool === "select" && modeller.ctrlPick(e)) return;
   handlePick(snapper.pick(e.clientX - r.left, e.clientY - r.top));
 });
+/** A click to measure on a lightweight assembly: its display meshes have no faces, so say how to get them (once per assembly). */
+let lightSaid = "";
+function lightNote() {
+  const id = asm.doc?.id ?? "";
+  if (lightSaid === id) return;
+  lightSaid = id;
+  toast(t("This assembly is open lightweight, so its faces cannot be measured yet."), "info", { label: t("Build all parts"), run: () => void asm.resolve() });
+}
 /** Select other (FR-SEL-004): Alt+click picks the next face behind, cycling at the same spot. */
 let otherAt: { x: number; y: number; i: number } | null = null;
 function selectOther(x: number, y: number) {
@@ -4188,6 +4203,8 @@ function massParts() {
 }
 function runMass() {
   if (!viewer.parts.length) return;
+  // a lightweight assembly has no exact volumes yet: build its parts first (FR-ASM-041)
+  if (asm.active && asm.isLight) { void asm.resolve("mass properties").then(() => massChanged()); return; }
   const parts = massParts();
   const density = validateDensity();
   if (density === null) return;
