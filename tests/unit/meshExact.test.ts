@@ -68,7 +68,7 @@ test("a boss and a countersink cone come back exact", async () => {
   assert.ok(new oc.BRepCheck_Analyzer(r.shape, true, false).IsValid_2());
 });
 
-test("a fillet stays faceted and is counted", async () => {
+test("a fillet on a box comes back as an exact round (4c)", async () => {
   const oc = await occ();
   const box = new oc.BRepPrimAPI_MakeBox_2(30, 20, 10).Shape();
   const mk = new oc.BRepFilletAPI_MakeFillet(box, oc.ChFi3d_FilletShape.ChFi3d_Rational);
@@ -78,8 +78,27 @@ test("a fillet stays faceted and is counted", async () => {
   const m = exportTriangles(oc, s, 0.01, 5 * Math.PI / 180);
   const r = meshSolid(oc, m.pos, m.idx);
   assert.equal(r.solids, 1);
-  assert.equal(r.report.cylinders, 0, JSON.stringify(r.report));
-  assert.ok(r.report.faceted >= 1);
+  assert.equal(r.report.fillets, 1, JSON.stringify(r.report));
+  assert.equal(r.report.faceted, 0, JSON.stringify(r.report));
+  assert.equal(faces(oc, r.shape).plane + faces(oc, r.shape).cyl, 7);
+  assert.ok(Math.abs(volumeOf(oc, r.shape) - volumeOf(oc, s)) / volumeOf(oc, s) < 0.002);
+});
+
+test("a ball on a rod comes back as one plane, one cylinder and one sphere (4c)", async () => {
+  const oc = await occ();
+  const P = () => new oc.Message_ProgressRange_1();
+  const ax = new oc.gp_Ax2_3(new oc.gp_Pnt_3(0, 0, 0), new oc.gp_Dir_4(0, 0, 1));
+  const c = new oc.BRepPrimAPI_MakeCylinder_3(ax, 6, 30).Shape();
+  const b = new oc.BRepPrimAPI_MakeSphere_5(new oc.gp_Pnt_3(0, 0, 30), 6).Shape();
+  const u = new oc.BRepAlgoAPI_Fuse_3(c, b, P()); u.Build(P());
+  const g = new oc.ShapeUpgrade_UnifySameDomain_2(u.Shape(), true, true, false); g.Build();
+  const s = g.Shape();
+  const m = exportTriangles(oc, s, 0.02, 8 * Math.PI / 180);
+  const r = meshSolid(oc, m.pos, m.idx);
+  assert.equal(r.report.spheres, 1, JSON.stringify(r.report));
+  assert.equal(r.report.cylinders, 1, JSON.stringify(r.report));
+  const f = faces(oc, r.shape);
+  assert.equal(f.plane + f.cyl + f.other, 3, JSON.stringify(f));
   assert.ok(Math.abs(volumeOf(oc, r.shape) - volumeOf(oc, s)) / volumeOf(oc, s) < 0.002);
 });
 
