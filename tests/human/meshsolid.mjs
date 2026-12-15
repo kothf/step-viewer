@@ -3,7 +3,10 @@
 //   MS-2 a cube STL with a missing triangle, a flipped one and a repeated one: still 1000 mm³, the toast names the fixes
 //   MS-3 the part saves as .mcadprt and opens again with the same volume
 //   MS-4 an open sheet (one square): a part that is a surface, the toast says it is not closed
+//   MS-5 a block with a round hole as a 64-gon: one exact cylinder, 7 faces, the exact volume, the toast says so
+//   MS-6 the same hole as a 16-gon (coarse): still one exact cylinder of the hole's radius
 import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { holeBlock, holeBlockVolume } from "../fixtures/mesh/holeBlock.mjs";
 import { open, snap, check, openFiles, saveModel, results, OUT, idle } from "./lib.mjs";
 const { browser, pg } = await open("meshsolid");
 const T = "node_modules/occt-import-js/test/testfiles/";
@@ -71,6 +74,14 @@ await step("MS-4", async () => {
   await pg.waitForTimeout(1500);
   const ts = await toasts(), feats = await pg.evaluate(() => window.__sv.modeller.store.doc.features.map(f => f.type));
   check("MS-4", feats.join() === "import" && ts.some(t => /Sheet is now a part, but the mesh is not closed/.test(t)), "an open sheet becomes a part with a surface and the toast says the mesh is not closed", { feats, ts }, await snap(pg, "MS-4"));
+});
+
+for (const [id, n] of [["MS-5", 64], ["MS-6", 16]]) await step(id, async () => {
+  await openMesh(stl(`${OUT}/models/Hole block ${n}.stl`, holeBlock(n)));
+  await makePart();
+  const v = await volume(), ts = await toasts(), last = ts.find(t => /Hole block \d+ is now a solid part/.test(t)) ?? "";
+  const want = holeBlockVolume();
+  check(id, Math.abs(v - want) < 0.5 && /7 faces/.test(last) && /1 cylinder made exact/.test(last), `a block with a ${n}-gon hole comes back with one exact cylinder, 7 faces and ${want.toFixed(1)} mm³`, { v, want, last }, await snap(pg, id));
 });
 writeFileSync(`${OUT}/meshsolid.json`, JSON.stringify(results, null, 1));
 console.log(results.map(r => `${r.ok ? "PASS" : "FAIL"} ${r.id} ${r.what}`).join("\n"));

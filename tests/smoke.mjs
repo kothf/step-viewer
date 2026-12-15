@@ -11,7 +11,8 @@
  */
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import { holeBlock, holeBlockVolume } from "./fixtures/mesh/holeBlock.mjs";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { extname, join, resolve, sep } from "node:path";
 import { chromium } from "playwright";
@@ -19088,6 +19089,22 @@ try {
       `model 1.932: Make part from model turns a STEP into a part with one imported body (${JSON.stringify({ mesh, step, made })})`);
     check(solid.feats === "import" && Math.abs(solid.v - 1000) < 1e-2 && /6 faces/.test(solid.toast ?? ""),
       `model 1.987: Make part from model turns a cube STL into a solid part of 1000 mm³ with 6 faces (${JSON.stringify(solid)})`);
+    // 1.988 (FR-MESH-003): a block with a round hole as a 64-gon comes back with an exact cylinder, 7 faces, its exact volume
+    const hb = holeBlock(), buf = Buffer.alloc(84 + 50 * hb.length);
+    buf.writeUInt32LE(hb.length, 80);
+    hb.forEach((t, i) => { let o = 84 + 50 * i + 12; for (const q of t) for (const v of q) { buf.writeFloatLE(v, o); o += 4; } });
+    const hbFile = join(tmpdir(), "Hole block.stl");
+    await writeFile(hbFile, buf);
+    await mm.setInputFiles("#file-input", [hbFile]);
+    await mm.waitForFunction(() => !window.__sv.modeller.active && window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await mm.waitForTimeout(500);
+    await item();
+    await mm.click('#file-menu [data-f="part-model"]');
+    await mm.waitForFunction(() => [...document.querySelectorAll("#toasts .toast")].some(t => /Hole block is now a solid part/.test(t.textContent)), null, { timeout: 120000 });
+    await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
+    const exactHole = await mm.evaluate(() => ({ v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]), toast: [...document.querySelectorAll("#toasts .toast")].map(t => t.textContent).find(t => /Hole block is now a solid part/.test(t)) }));
+    check(Math.abs(exactHole.v - holeBlockVolume()) < 0.5 && /7 faces/.test(exactHole.toast ?? "") && /1 cylinder made exact/.test(exactHole.toast ?? ""),
+      `model 1.988: a block STL with a round hole becomes a solid with an exact cylinder, 7 faces, ${holeBlockVolume().toFixed(1)} mm³ (${JSON.stringify(exactHole)})`);
     await ctx.close();
   }
 
