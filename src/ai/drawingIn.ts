@@ -11,6 +11,8 @@ export interface DrawingTable {
   scaled: boolean;
   projection: "first" | "third" | "";
   rows: Row[];
+  /** Fillet and chamfer rows the answer gave no size for, left out of the table. */
+  left?: RowKind[];
 }
 
 export const STOCK: RowKind[] = ["block", "cylinder"];
@@ -41,7 +43,7 @@ Shapes you may use:
 - {"kind":"hole","d":…,"depth":… or "thru":true,"at":[[x,y],…]} (drilled down from the top; centres from the block's lower-left corner, or from the cylinder's centre).
 - {"kind":"pocket","x":…,"y":…,"w":…,"l":…,"depth":…} (rectangular pocket from the top; x, y = its lower-left corner, w along X, l along Y).
 - {"kind":"fillet","r":…} (rounds the block's four vertical corners), {"kind":"chamfer","c":…} (bevels the block's top edges).
-A mounting hole through a plate, tab or flange goes through: "thru":true. Hole centres the drawing places by a spacing, a pitch or symmetry (four holes on a 32 mm square, a hole on the centre line) are worked out from those sizes and marked "inferred".
+A fillet or chamfer the drawing gives no size for: leave it out. A mounting hole through a plate, tab or flange goes through: "thru":true. Hole centres the drawing places by a spacing, a pitch or symmetry (four holes on a 32 mm square, a hole on the centre line) are worked out from those sizes and marked "inferred".
 Every value is [value, mark]: mark "verified" when a dimension on the drawing gives it, "inferred" when you read it off the picture, a note or a pattern, "missing" (value null) when the drawing does not say. Never guess a missing value: mark it missing.
 Top level: {"units":"mm" or "in","projection":"first" or "third" or "unknown","rows":[…]}. Lengths in the drawing's own units. Other features: leave them out.`;
 
@@ -85,7 +87,7 @@ export function parseTable(answer: string): DrawingTable {
   const inch = /^in/i.test(String(j.units ?? ""));
   const k = inch ? 25.4 : 1;
   const proj = String(j.projection ?? "").toLowerCase();
-  const rows: Row[] = [];
+  const rows: Row[] = [], left: RowKind[] = [];
   for (const r of j.rows as Record<string, unknown>[]) {
     const kind = String(r?.kind ?? "").toLowerCase() as RowKind;
     if (!KEYS[kind]) continue;
@@ -104,11 +106,13 @@ export function parseTable(answer: string): DrawingTable {
       else if (typeof raw === "string" && Number.isFinite(num(raw)) && raw.trim()) v = fmt(num(raw) * k);
       row.cells[key] = { v, mark: markOf(mark, !!v) };
     }
+    // A fillet or chamfer with no size only blocks Build: leave it out and say so.
+    if ((kind === "fillet" || kind === "chamfer") && KEYS[kind].every(k => row.cells[k].mark === "missing")) { left.push(kind); continue; }
     rows.push(row);
   }
   // Stock first, one of it.
   rows.sort((a, b) => +!STOCK.includes(a.kind) - +!STOCK.includes(b.kind));
-  return { units: inch ? "in" : "mm", scaled: inch, projection: proj.startsWith("f") ? "first" : proj.startsWith("t") ? "third" : "", rows };
+  return { units: inch ? "in" : "mm", scaled: inch, projection: proj.startsWith("f") ? "first" : proj.startsWith("t") ? "third" : "", rows, ...(left.length ? { left } : {}) };
 }
 
 /** An empty row of a kind, every value missing. */

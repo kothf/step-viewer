@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.990.0] - 2026-12-15
+
+### Fixed
+
+- Part from a drawing no longer stops at a fillet or chamfer the drawing gives no size for: such a row is left out of the table and a line under it says so ("Left out a fillet: the drawing gives no radius"), so Build is not blocked. Checked on 50 real datasheets (TO packages, SOIC/SOT/QFN, DIP, enclosures, fans, jacks, buzzers): 7 of them were blocked by this before.
+- The Assistant asks the provider once more when an answer comes back empty, instead of stopping with "The provider sent an empty answer" (seen on OpenRouter).
+
 ## [1.989.0] - 2026-12-15
 
 ### Added
@@ -7071,7 +7078,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.989.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.990.0...HEAD
+[1.990.0]: https://github.com/kothf/step-viewer/compare/v1.989.0...v1.990.0
 [1.989.0]: https://github.com/kothf/step-viewer/compare/v1.988.0...v1.989.0
 [1.988.0]: https://github.com/kothf/step-viewer/compare/v1.987.0...v1.988.0
 [1.987.0]: https://github.com/kothf/step-viewer/compare/v1.986.0...v1.987.0
