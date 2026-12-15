@@ -17690,6 +17690,22 @@ try {
       && JSON.stringify(ft2.passes) === fPass && !ft2.stale && Math.abs(ft2.fatigue.life / fEc3 - 1) < 0.01
       && ft3.plot.kind === "fsf" && ft3.plot.shown && Math.abs(ft3.plot.range[0] / ft2.fatigue.factor - 1) < 0.02 && /cycles needed/.test(fNote) && fLeft.length === 0,
       `sim 1.941: a fatigue check of a bar pushed and pulled at 200 MPa reads the steel estimate's life and the detail category's by hand values without solving again, refuses a stress factor under 1 in place, draws the fatigue safety factor; all translated (${JSON.stringify({ fat0, error: ft1.error, fpk, fat: ft1.fatigue, fLife, fEc3, life2: ft2.fatigue?.life, fTab, fBad, plot: ft3.plot, fNote, left: fLeft.slice(0, 6) })})`);
+    // Large deflection (1.994.0): the same pushed bar, stepped; a straight bar below its buckling load moves as in the linear solve
+    await bp.click('#sim-tree .sim-acc [data-k="large"]');
+    await settle();
+    const lg0 = await bp.evaluate(() => ({ on: window.__sv.model.store.doc.studies.at(-1).settings.large === true, note: !!document.querySelector('#sim-tree [data-v="largenote"]') }));
+    const lgStale = (await sim()).stale;
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const lg1 = await sim();
+    const lgDd = await bp.evaluate(() => document.querySelector('#sim-tree [data-v="large"]')?.textContent ?? "");
+    await bp.click("#lang-btn");
+    await bp.waitForTimeout(300);
+    const lgRu = await bp.evaluate(() => [document.querySelector('#sim-tree .sim-large')?.textContent ?? "", document.querySelector('#sim-tree [data-v="large"]')?.textContent ?? ""]);
+    await bp.click("#lang-btn");
+    check(lg0.on && lg0.note && lgStale && !lg1.error && lg1.large?.reached === 1 && lg1.large.steps >= 1 && Math.abs(lg1.maxU / ft1.maxU - 1) < 0.02 && /^Full load in \d+ steps?$/.test(lgDd)
+      && /Большие перемещения/.test(lgRu[0]) && /Полная нагрузка/.test(lgRu[1]),
+      `sim 1.994: Large deflection steps the load; a bar pushed below its buckling load moves as in the linear solve; translated (${JSON.stringify({ lg0, lgStale, error: lg1.error, large: lg1.large, u: [ft1.maxU, lg1.maxU], lgDd, lgRu })})`);
     await ctx.close();
   }
 

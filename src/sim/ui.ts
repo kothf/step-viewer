@@ -145,7 +145,7 @@ const BOLT_NOTE = "Tension, shear and bending of each bolt as a beam. The safety
 /** The solver's stages as the status bar names them. */
 const STAGE_TEXT: Record<SimStage, string> = {
   geometry: "reading the geometry", cells: "cutting the cells", assemble: "building the equations", factor: "factorising the matrix",
-  solve: "solving", contact: "finding where the parts touch", modes: "finding the modes", time: "stepping in time", results: "reading the results",
+  solve: "solving", contact: "finding where the parts touch", nonlinear: "following the load", modes: "finding the modes", time: "stepping in time", results: "reading the results",
 };
 /** Angle between neighbouring facets of a thermal study's geometry, rad: the chord deviation decides above a radius of 0.4 mm, and temperatures do not need rounder small holes (a board with 300 holes read in 25 s at 0.05). */
 const THERMAL_ANG = 0.2;
@@ -175,6 +175,7 @@ function withDefaults(st: Study, tunnel = false) {
 /** The memory budget typed in the address (`?simmem=<MB>`, for tests), bytes; 0 = the default. */
 const memLimit = () => { const v = Number(new URLSearchParams(location.search).get("simmem")); return v > 0 ? v * 2 ** 20 : 0; };
 const pct = (v: number) => (Math.abs(v) < 0.01 ? (v === 0 ? "0" : "< 0.01") : sig(v));
+const LARGE_NOTE = "The load is put on in steps and the shape followed as it bends and turns, so stiffening and large rotations count. The material stays elastic. Slower than a plain solve.";
 const RELIEF_NOTE = "The part is held by nothing: its supports are left out and the loads are balanced by its own inertia, as for a part in free flight or afloat.";
 /** The most load cases a study has. */
 export const MAX_CASES = 8;
@@ -621,7 +622,7 @@ export class SimController {
   }
   /** The scale the deformed shape is drawn at. */
   private shapeScale(r: PassResult): number {
-    return this.plot.scale > 0 ? this.plot.scale : r.maxU > 0 ? ((r.modes ? 0.08 : 0.05) * this.host.viewer.modelSize) / r.maxU : 1;
+    return this.plot.scale > 0 ? this.plot.scale : r.large ? 1 : r.maxU > 0 ? ((r.modes ? 0.08 : 0.05) * this.host.viewer.modelSize) / r.maxU : 1;
   }
   private fileBase(): string {
     const doc = this.host.doc(), st = this.study();
@@ -906,7 +907,7 @@ export class SimController {
       studyName: this.study()?.name ?? null, items: [...(this.study()?.supports ?? []), ...(this.study()?.loads ?? [])].map(i => ({ type: i.type, name: i.name ?? "", faces: i.faces.map(f => f.name), at: i.faces.map(f => f.hint ?? null), flow: (i as { flow?: string }).flow ?? null, temp: (i as { temp?: number }).temp ?? null, value: (i as { value?: { v: number } }).value?.v ?? null })),
       print: this.printState(), fatigue: this.fatigueState(), filmStats: this.filmStats, together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), airHeat: this.res && !this.stale() ? this.airBalances(this.res).map(x => ({ id: x.id, ...x.b })) : [], waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
       passes: this.res?.passes.map(p => ({ p: p.p, raised: p.raised ?? null, cells: p.cells, dofs: p.dofs, energy: p.energy, change: p.change, ms: p.ms, memory: p.memory ?? null })) ?? [], errors: last?.errors ?? [], capped: last?.capped ?? null, auto: !!this.study()?.auto, autoRuns: this.autoRuns,
-      maxU: last?.maxU ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running, flowp: this.flowpInfo,
+      maxU: last?.maxU ?? null, large: last?.large ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running, flowp: this.flowpInfo,
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
       plot: { ...this.plot, arrows: this.arrows, shown: !!this.saved, range: this.range, scale: this.usedScale, points: (this.res?.mesh.pos.length ?? 0) / 3 }, marks: this.marks.children.length,
       probing: this.probing, probes: this.probes.map(p => this.probeValue(p)), probeAt: this.study()?.probes ?? [], probeCsv: this.probeTable(), report: this.lastReport, cached: !!this.res?.cached, cacheHits: this.cacheHits, fromFile: !!this.res?.fromFile, oldResults: !!this.res?.old, fileHits: this.fileHits, filesRead: this.filesRead, savedStudies: [...(this.files.get(this.host.doc()?.id ?? "")?.keys() ?? [])],
@@ -3090,6 +3091,14 @@ export class SimController {
       case "E-SIM-COMPMAT": return t("The component {name} has no material with an elastic modulus and Poisson's ratio. Give its part one (right-click the component, Material…).", { name: msg.split(": ")[1] ?? "" });
       case "E-SIM-LOOSE": return t("Nothing holds {names}: they touch no held component and have no support. Add a support, move them into contact or raise the gap tolerance.", { names: rest.split(",").map(i => this.comps[Number(i)]?.name ?? i).join(", ") });
       case "E-SIM-BODYMAT": return t("The material {name} of a body has no elastic modulus or Poisson's ratio.", { name: msg.split(": ")[1] ?? "" });
+      case "E-SIM-NLBODIES": return t("Large deflection works on a part of one body and one material. Turn it off, or join the bodies and give them one material.");
+      case "E-SIM-NLJOINTS": return t("Large deflection takes no bolts, welds or connectors yet. Turn it off or leave them out.");
+      case "E-SIM-NLCONTACT": return t("Large deflection takes no contact connections yet. Turn it off or set the connection to Bonded.");
+      case "E-SIM-NLTEMP": return t("Large deflection takes no temperature load yet. Turn it off or leave the temperature load out.");
+      case "E-SIM-NLPRINT": return t("Large deflection does not work on 3D printed parts yet. Turn one of them off.");
+      case "E-SIM-NLRELIEF": return t("Large deflection needs supports: turn off Inertia relief or Large deflection.");
+      case "E-SIM-NLKIND": return t("Large deflection is for static studies only.");
+      case "E-SIM-NLSTEP": return t("Even the smallest load step did not settle: the part may buckle or snap through under this load. Check the supports, lower the load, or run a buckling study.");
       case "E-SIM-DENSITY": return t("The material has no density: a modal study needs one.");
       case "E-SIM-MEMORY": return this.host.asm()
         ? t("The study needs about {n} MB of memory, more than a solve may take ({m} MB). Leave components out of the study or make some rigid.", { n: rest.trim(), m: Math.round((memLimit() || memoryBudget()) / 2 ** 20) })
@@ -5690,6 +5699,7 @@ export class SimController {
       + `<label class="pm-field"><span>${esc(t("Stop at energy change"))}, %</span><input type="number" data-k="tol" min="0" max="20" step="0.1" value="${sig(st.settings.energyTol)}"></label>`
       + `<p class="sim-note muted">${esc(t("Each pass raises the accuracy on the same geometry and stops early once the strain energy changes by less than {n} %.", { n: sig(st.settings.energyTol) }))} ${esc(t("Passes after the third raise it only where the estimated error is highest."))}</p>`
       + (st.refine?.length ? `<ul class="sim-list sim-refs">${st.refine.map(r => row(r, false)).join("")}</ul>` : "")
+      + `<label class="chk sim-large" title="${esc(t(LARGE_NOTE))}"><input type="checkbox" data-k="large"${st.settings.large ? " checked" : ""} />${esc(t("Large deflection"))}</label>` + (st.settings.large ? `<p class="sim-note muted" data-v="largenote">${esc(t(LARGE_NOTE))}</p>` : "")
       + `<label class="chk sim-auto" title="${esc(t("After every change to the model or to the study, the study is solved again by itself"))}"><input type="checkbox" data-k="auto"${st.auto ? " checked" : ""} />${esc(t("Solve on change"))}</label>` + `</div>`;
     html += `<div class="sim-sec sim-res" aria-live="polite"><h4>${esc(t("Results"))}</h4>${this.resultsHtml()}</div>`;
     el.innerHTML = html;
@@ -5926,6 +5936,7 @@ export class SimController {
       html += `<dt title="${esc(t("Inertia relief: the acceleration the loads give the free part"))}">${esc(t("Acceleration"))}</dt><dd data-v="accel" title="${last.accel.a.map(x => sig(x * 1e-3)).join(", ")} m/s²">${sig(Math.hypot(...last.accel.a) * 1e-3)} m/s²</dd>`;
       if (al > 1e-9) html += `<dt>${esc(t("Angular acceleration"))}</dt><dd data-v="alpha" title="${last.accel.alpha.map(x => sig(x)).join(", ")} rad/s²">${sig(al)} rad/s²</dd>`;
     }
+    if (last.large && !env) html += `<dt title="${esc(t(LARGE_NOTE))}">${esc(t("Large deflection"))}</dt><dd data-v="large"${last.large.reached < 1 ? ' class="sim-low"' : ""}>${esc(last.large.reached < 1 ? t("{p} % of the load reached in {n} step|{p} % of the load reached in {n} steps", { p: sig(last.large.reached * 100), n: last.large.steps }) : t("Full load in {n} step|Full load in {n} steps", { n: last.large.steps }))}</dd>`;
     const lowSf = this.lowSf(last, peak);
     if (lowSf != null) html += `<dt>${esc(t("Lowest safety factor (yield)"))}</dt><dd data-v="sf"${lowSf < 1 ? ' class="sim-low"' : ""}>${sig(lowSf)}</dd>`;
     const errs = last.errors, eLast = errs.at(-1), eBefore = errs.length > 1 ? errs[errs.length - 2] : null;
@@ -6889,6 +6900,7 @@ export class SimController {
         if (l) { if (thick) l.t = v; else l.E = v; }
       });
     }
+    else if (el.dataset.k === "large") this.host.change(t("Large deflection"), d => { const s = d.studies?.find(x => x.id === st.id); if (s) { if (el.checked) s.settings.large = true; else delete s.settings.large; } });
     else if (el.dataset.k === "relief") this.host.change(t("Inertia relief"), d => { const s = d.studies?.find(x => x.id === st.id); if (s) { if (el.checked) s.settings.relief = true; else delete s.settings.relief; } });
     else if (el.dataset.k === "case") this.pickCase(Number(el.value));
     else if (el.dataset.k === "cmp") { const s = this.study(); if (s) { this.cmpSel[s.id] = el.value; this.renderTree(); } }
