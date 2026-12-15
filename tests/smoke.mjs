@@ -11279,6 +11279,33 @@ try {
     check(dm.v > 120000 + 0.3 * 6000 * 4 && dm.v < 120000 + 6000 * 4 && !dm.bad && Math.abs(dent.v - (240000 - dm.v)) < 1 && !dent.bad && /Dome/.test(dpm.title) && dpm.count === "1 face" && dpm.ell
       && dfin.type === "dome" && dfin.name === "Dome1" && dfin.d === 4,
       `model 1.547: Dome bulges the top with a live preview, Reverse direction dents it (FR-FT-103) (${JSON.stringify({ dm, dent, dpm, dfin })})`);
+    // Deform (FR-FT-106, 1.990), Bodies ▾: the top pushed up 3 mm at its middle, fading out over 25 mm: + 3·π·25²/4; Reverse = the same dent.
+    await mp.evaluate(() => window.__sv.model.store.change("Undo dome", d => { d.features.pop(); }));
+    await settle();
+    await runCmd(mp, "Deform");
+    await settle();
+    const dfoc = await mp.evaluate(() => window.__sv.model.mode().focus);
+    await mp.evaluate(() => { const m = window.__sv.model; Object.assign(m.mode().draft, { face: { name: "f1:end", hint: [0, 0, 20] }, at: [0, 0, 20] }); m.panel(); void m.rebuild(); });
+    await settle();
+    await mp.fill('#mc-pm input[data-num="distance"]', "3");
+    await mp.press('#mc-pm input[data-num="distance"]', "Tab");
+    await mp.fill('#mc-pm input[data-num="radius"]', "25");
+    await mp.press('#mc-pm input[data-num="radius"]', "Tab");
+    await settle();
+    const dv = await vol();
+    const dring = await mp.evaluate(() => { let r = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.deformRing) r = o.userData.deformRing; }); return { r, arrow: !!window.__sv.modeller.arrows.find(a => a.key === "distance"), title: document.querySelector("#mc-pm .pm-head h3")?.textContent ?? "" }; });
+    await mp.check('#mc-pm input[data-k="flip"]');
+    await settle();
+    const ddent = await vol();
+    await mp.uncheck('#mc-pm input[data-k="flip"]');
+    await settle();
+    await mp.click("#mc-ok");
+    await settle();
+    const defin = await mp.evaluate(() => { const f = window.__sv.model.store.doc.features.at(-1); return { type: f.type, name: f.name, d: f.distance.v, r: f.radius.v }; });
+    const bump = 3 * Math.PI * 625 / 4;
+    check(dfoc === "faces" && Math.abs(dv.v - (120000 + bump)) < 0.02 * bump && !dv.bad && Math.abs(ddent.v - (120000 - bump)) < 0.02 * bump && !ddent.bad
+      && dring.r === 25 && dring.arrow && /Deform/.test(dring.title) && defin.type === "deform" && defin.name === "Deform1" && defin.d === 3 && defin.r === 25,
+      `model 1.990: Deform pushes the top at a point with a ring and an arrow, Reverse dents it (FR-FT-106) (${JSON.stringify({ dfoc, dv, ddent, dring, defin })})`);
     // Replace Face (Surface ▾): the top replaced by a flat surface 5 mm above it.
     await mp.evaluate(() => window.__sv.model.store.change("Surface", d => {
       d.features.pop();

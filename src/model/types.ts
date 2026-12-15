@@ -1100,6 +1100,25 @@ export interface FlexFeature {
 }
 
 /**
+ * Deform (FR-FT-106): the body holding `face` pushed at a point. `kind` "point": the point nearest `at`
+ * on `face` moves `distance` along `dir` (absent = the face normal there; `flip` turns it round) and the
+ * body round it follows within `radius`, falling off smoothly to nothing; `hold` faces (and a thin band
+ * round them) do not move. Topology is kept: faces keep their names.
+ */
+export interface DeformFeature {
+  id: string; type: "deform"; name: string; suppressed?: boolean;
+  kind: "point";
+  /** The face pushed; `at` is the clicked point on it (part mm). Absent while the command waits for a click. */
+  face?: FaceRef;
+  at?: V3;
+  dir?: "normal" | "x" | "y" | "z";
+  flip?: boolean;
+  distance: Num;
+  radius: Num;
+  hold?: FaceRef[];
+}
+
+/**
  * Imported body (FR-FT-130, FR-BODY-005): the exact B-rep of a STEP/IGES/BREP file, kept as BREP text
  * in the document. Faces are named `<id>:f<i>` in the file's order. `heal` (FR-FT-131) sews the faces
  * with `tol` and fixes the result into solids; the rebuild reports the check before and after.
@@ -1286,7 +1305,7 @@ export interface FeatureNote {
 export type Feature = (SheetFeature | SketchFeature | ExtrudeFeature | RevolveFeature | FilletFeature | ChamferFeature | PlaneFeature | AxisFeature | PointFeature | CsysFeature
   | ShellFeature | DraftFeature | MirrorFeature | LinearPatternFeature | CircularPatternFeature | SketchPatternFeature | HoleFeature | ThreadFeature
   | HelixFeature | SweepFeature | RouteFeature | LoftFeature | RibFeature | SplitFeature | CurveFeature | SweepSurfFeature | Sketch3dFeature
-  | CombineFeature | IndentFeature | SplitBodyFeature | DeleteBodyFeature | MoveBodyFeature | ImportFeature | HealFeature | ScaleFeature | DeleteFaceFeature | MoveFaceFeature | DomeFeature | WrapFeature | FlexFeature
+  | CombineFeature | IndentFeature | SplitBodyFeature | DeleteBodyFeature | MoveBodyFeature | ImportFeature | HealFeature | ScaleFeature | DeleteFaceFeature | MoveFaceFeature | DomeFeature | WrapFeature | FlexFeature | DeformFeature
   | PlaneSurfFeature | ExtrudeSurfFeature | OffsetSurfFeature | KnitFeature | ThickenFeature | ReplaceFaceFeature | RevolveSurfFeature | LoftSurfFeature | TrimSurfFeature | FillSurfFeature | ExtendSurfFeature | UntrimSurfFeature | IntersectFeature
   | WeldFeature | CustomFeature) & FeatureNote;
 export type FeatureType = Feature["type"];

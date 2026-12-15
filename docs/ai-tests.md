@@ -92,7 +92,7 @@ Vendor package drawings (kept in project files, never committed) read by Part fr
 
 ### 50 datasheets (`aidatasheets.mjs`)
 
-Fifty vendor drawings (TI and onsemi packages, Hammond enclosures, Same Sky fans, jacks and buzzers; kept in project files, never committed), run DS-01 to DS-50. Each passes when the part builds with its box inside the sheet's min/max per axis and, where the sheet gives mounting holes, their diameter, count and spacing within 0.3 mm (centres the model leaves Missing are typed in). `DS` = folder of the PDFs, `ONLY` = ids. Result on 1.990.0: 46 of 50.
+Fifty vendor drawings (TI and onsemi packages, Hammond enclosures, Same Sky fans, jacks and buzzers; kept in project files, never committed), run DS-01 to DS-50. Each passes when the part builds with its box inside the sheet's min/max per axis and, where the sheet gives mounting holes, their diameter, count and spacing within 0.3 mm (centres the model leaves Missing are typed in). `DS` = folder of the PDFs, `ONLY` = ids. Result on 1.991.0: 46 of 50.
 
 ## Writing up
 

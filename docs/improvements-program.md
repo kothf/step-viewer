@@ -269,6 +269,8 @@ works on one face at a time.
 
 **Slices.** 10a point deform (+ hold); 10b curve to curve and surface push; 10c freeform with control points.
 
+**State.** 10a done in 1.990.0 (R10-1, R10-2 in `tests/unit/deform.test.ts`; DF-1..8 by clicks: the volume change within 0.1 % of 3·π·25²/4, dent, X push keeps the volume, fold refused, held face kept).
+
 **Hands-on rows (tests/human/deform.mjs, DF-1..8).** Each R10 case by clicks, drag the arrow, edit and rebuild,
 pictures of preview and result, Section view through the dent.
 

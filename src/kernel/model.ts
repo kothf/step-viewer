@@ -14,7 +14,7 @@ import { expandCustom, foldStatuses, hasCustom } from "../model/custom";
 import { FEATURE_KERNEL_FAILED, occtText } from "./kernelError";
 import { areaOf, joinMass, massOf, optimalBox, seedMass, stateAt } from "./memo";
 import type { V2, SkEnt } from "../model/types";
-import type { RouteFeature, FlexFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
+import type { RouteFeature, FlexFeature, DeformFeature, WrapFeature, DomeFeature, HealFeature, RecognizedHole, RecognizedBlends, SketchPatternFeature, CopySource, UntrimSurfFeature, IntersectFeature, IntersectRegion, PatternSpot, Sketch3dFeature, Sk3Geo, Sk3Rel, CurveFeature, SweepSurfFeature, SweepPath, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, ScaleFeature, ImportFeature, FilletFeature, ChamferFeature, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, SplitFeature, RibFeature, HelixFeature, LoftFeature, SweepFeature, AxisFeature, BodyProps, CsysFeature, CircularPatternFeature, EdgeRef, RefSig, HoleFeature, HoleSink, FaceRef, Feature, FeatureStatus, Frame, LinearPatternFeature, LineRef, MirrorFeature, PartDoc, PlaneFeature, PlaneRef, PointFeature, ShellFeature, DraftFeature, Num, SketchFeature, ThreadFeature, V3, VertexRef, ExtrudeFeature } from "../model/types";
 import { dir2Apart, dir2Feature, threadThrough, holeExits, headKind } from "../model/types";
 import { featureRefs } from "../model/doc";
 import { applyRefFixes, type RefFix } from "../model/refFix";
@@ -25,6 +25,7 @@ import { ctxFrame } from "../model/context";
 import { loopPolygon, polyArea, sketchCurves, sketchPath, sketchProfile, type ProfileFace, type Seg } from "../sketch/profile";
 import { splineBezierN } from "../sketch/spline";
 import { segSpline } from "../sketch/wrap";
+import { DeformError, FOLD_MIN, deformJacobian, deformMap, deformPoint, deformTouches, type DeformMap } from "../model/deform";
 import { FlexError, flexAffine, flexIdle, flexLinear, flexMap, flexPoint, type FlexMap } from "../model/flex";
 import { fillPlaces } from "../model/fill";
 import { arc3, chain3d, fillets3d, segPoints, solve3d } from "../sketch/sketch3d";
@@ -2369,8 +2370,75 @@ export class Modeller {
     return this.compoundOf(out);
   }
 
+  /**
+   * Deform at a point (FR-FT-106): the body holding the picked face is pushed `distance` along the face normal
+   * (or a world axis) at the point, fading to nothing at `radius`; held faces and their rims do not move.
+   * Faces out of reach keep their exact surfaces; the others are mapped (B-spline) and sewn back.
+   */
+  private deform(f: DeformFeature, prev: Named | null, frames: Record<string, Frame>): Named {
+    const oc = this.oc;
+    if (!prev) throw new FeatureError("E-FT-NOBODY", "There is no body yet.");
+    if (!f.face || !f.at) throw new FeatureError("E-DEF-PICK", "Click the point on a face to push.");
+    const list = this.bodyList(prev);
+    const bi = this.bodyIndex(list, prev, f.face);
+    const body = list[bi];
+    const face = this.resolveFace(prev, f.face);
+    const uv = new oc.ShapeAnalysis_Surface(oc.BRep_Tool.Surface_2(face)).ValueOfUV(this.P(f.at), 1e-6);
+    const c = this.xyz(new oc.BRepAdaptor_Surface_2(face, true).Value(uv.X(), uv.Y()));
+    const axis: Record<string, V3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+    let dir = f.dir && f.dir !== "normal" ? axis[f.dir] : this.normalNear(face, c);
+    if (f.flip) dir = mul(dir, -1);
+    const R = f.radius.v, d = f.distance.v;
+    // Held faces: points on their edges (R/60 apart) and inside (a UV grid), only those near the ball.
+    const held: any[] = (f.hold ?? []).map(r => this.resolveFace(prev, r));
+    const pts: number[] = [];
+    const near = (p: V3) => d3(p, c) < 2 * R;
+    for (const hf of held) {
+      for (const e of this.sub(hf, "EDGE")) {
+        const ad = new oc.BRepAdaptor_Curve_2(e);
+        const t0 = ad.FirstParameter(), t1 = ad.LastParameter();
+        const len = oc.GCPnts_AbscissaPoint.Length_5(ad, t0, t1);
+        const k = Math.min(4000, Math.max(2, Math.ceil(len / (R / 60))));
+        for (let i = 0; i <= k; i++) { const p = this.xyz(ad.Value(t0 + ((t1 - t0) * i) / k)); if (near(p)) pts.push(...p); }
+      }
+      const sa = new oc.BRepAdaptor_Surface_2(hf, true);
+      const u0 = sa.FirstUParameter(), u1 = sa.LastUParameter(), v0 = sa.FirstVParameter(), v1 = sa.LastVParameter();
+      const G = 60;
+      for (let i = 0; i <= G; i++) for (let j = 0; j <= G; j++) {
+        const p = this.xyz(sa.Value(u0 + ((u1 - u0) * i) / G, v0 + ((v1 - v0) * j) / G));
+        if (!near(p)) continue;
+        const st = new oc.BRepClass_FaceClassifier_4(hf, this.P(p), 1e-6 * (1 + R), false, 0).State();
+        if (st === oc.TopAbs_State.TopAbs_IN || st === oc.TopAbs_State.TopAbs_ON) pts.push(...p);
+      }
+    }
+    let m: DeformMap;
+    try { m = deformMap(c, dir, d, R, Float64Array.from(pts)); }
+    catch (e) { if (e instanceof DeformError) throw new FeatureError(e.code, e.message); throw e; }
+    const x0: V3 = Math.abs(m.n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const x = unit(cross(m.n, x0)), y = cross(m.n, x);
+    frames[f.id] = { o: c, x, y, n: m.n, len: [R] };
+    if (Math.abs(d) < 1e-9) return prev;
+    if (held.some(h => face.IsSame(h))) throw new FeatureError("E-DEF-HELD", "The face pushed is also held: take it out of Faces to hold.");
+    const fold = () => new FeatureError("E-FT-DEFORMFOLD", "The push is too far for the radius: the body would fold over itself. Make the radius larger or the distance smaller.");
+    const faces: { face: any; name: string }[] = [];
+    let moved = 0;
+    body.faces.forEach((fc, i) => {
+      const b = new oc.Bnd_Box_1(); oc.BRepBndLib.Add(fc, b, false);
+      const lo = this.xyz(b.CornerMin()), hi = this.xyz(b.CornerMax());
+      if (held.some(h => h.IsSame(fc)) || !deformTouches(m, lo, hi)) { faces.push({ face: fc, name: body.names[i] }); return; }
+      moved++;
+      const ext = Math.min(d3(lo, hi), 4 * R);
+      const out = this.mapFace(oc.TopoDS.Face_1(fc), p => deformPoint(m, p), () => Math.min(96, Math.max(2, Math.ceil((10 * ext) / R))),
+        "E-DEF-FAIL", "The body could not be deformed.", p => { if (deformJacobian(m, p) <= FOLD_MIN) throw fold(); });
+      faces.push({ face: out, name: body.names[i] });
+    });
+    if (!moved) return prev;
+    const out = this.sewMapped(faces, Math.max(1e-4, 1e-5 * R), f.id, "E-DEF-FAIL", "The body could not be deformed.");
+    return this.compoundOf(list.map((b, i) => (i === bi ? out : b)));
+  }
+
   private flexBody(f: FlexFeature, m: FlexMap, body: Named): Named {
-    const oc = this.oc, A = oc.TopAbs_ShapeEnum;
+    const oc = this.oc;
     const sOf = (p: V3) => dot(add(p, mul(m.o, -1)), m.a);
     const range = (shape: any) => {
       const b = new oc.Bnd_Box_1(); oc.BRepBndLib.Add(shape, b, false);
@@ -2419,14 +2487,20 @@ export class Modeller {
       }
       for (const { x, i } of keep) faces.push({ face: this.flexFace(m, oc.TopoDS.Face_1(x)), name: pc.names[i] });
     });
-    const sew = new oc.BRepBuilderAPI_Sewing(Math.max(1e-4, 1e-5 * L), true, true, true, false);
+    return this.sewMapped(faces, Math.max(1e-4, 1e-5 * L), f.id, "E-FLEX-FAIL", "The body could not be flexed.");
+  }
+
+  /** Mapped faces sewn back into one solid, each keeping its name (a face sewing rebuilt takes the nearest one's). */
+  private sewMapped(faces: { face: any; name: string }[], tol: number, fid: string, code: string, msg: string): Named {
+    const oc = this.oc, A = oc.TopAbs_ShapeEnum;
+    const sew = new oc.BRepBuilderAPI_Sewing(tol, true, true, true, false);
     for (const x of faces) sew.Add(x.face);
     sew.Perform(new oc.Message_ProgressRange_1());
     const sewn = sew.SewedShape();
     const ms = new oc.BRepBuilderAPI_MakeSolid_1();
     let shells = 0;
     for (const ex = new oc.TopExp_Explorer_2(sewn, A.TopAbs_SHELL, A.TopAbs_SHAPE); ex.More(); ex.Next()) { ms.Add(oc.TopoDS.Shell_1(ex.Current())); shells++; }
-    if (shells !== 1) throw new FeatureError("E-FLEX-FAIL", "The body could not be flexed.");
+    if (shells !== 1) throw new FeatureError(code, msg);
     const fx = new oc.ShapeFix_Solid_1();
     fx.Init(ms.Solid());
     fx.Perform(new oc.Message_ProgressRange_1());
@@ -2446,7 +2520,7 @@ export class Modeller {
       const c = this.centroid(x);
       let best = 0, bd = Infinity;
       cs.forEach((q, k) => { const d = d3(q, c); if (d < bd) { bd = d; best = k; } });
-      return faces[best]?.name ?? `${f.id}:new`;
+      return faces[best]?.name ?? `${fid}:new`;
     });
     return this.unifyAlike({ shape, faces: out, names });
   }
@@ -2469,13 +2543,32 @@ export class Modeller {
 
   /** One face through the flex map: B-spline surface refined, poles fitted to the map at the Greville points, edges from the pcurves. */
   private flexFace(m: FlexMap, face0: any): any {
+    return this.mapFace(face0, p => flexPoint(m, p), S => {
+      const L = m.s2 - m.s1;
+      let a = Infinity, z = -Infinity;
+      for (let i = 1; i <= S.NbUPoles(); i++) for (let j = 1; j <= S.NbVPoles(); j++) {
+        const s = dot(add(this.xyz(S.Pole(i, j)), mul(m.o, -1)), m.a);
+        a = Math.min(a, s); z = Math.max(z, s);
+      }
+      // The spans run over the whole face at the region's density (a face may reach past the trim planes when not split).
+      const along = Math.min(z, m.s2) > Math.max(a, m.s1) ? (z - a) / L : 0;
+      const per = m.kind === "taper" ? 6 : 12 * Math.max(1, Math.abs(m.angle) / (Math.PI / 2));
+      return Math.min(96, Math.ceil(along * per));
+    }, "E-FLEX-FAIL", "The body could not be flexed.");
+  }
+
+  /**
+   * One face through a point map: B-spline surface (degree ≥ 3) refined by `spans(S)` knots each way, poles
+   * fitted to the map at the Greville points, edges rebuilt from the pcurves. `check` sees every target.
+   */
+  private mapFace(face0: any, map: (p: V3) => V3, spans: (S: any) => number, code: string, msg: string, check?: (p: V3) => void): any {
     const oc = this.oc, A = oc.TopAbs_ShapeEnum, REV = oc.TopAbs_Orientation.TopAbs_REVERSED;
     const conv = new oc.BRepBuilderAPI_NurbsConvert_2(face0, true).Shape();
     let face: any = null;
     for (const ex = new oc.TopExp_Explorer_2(conv, A.TopAbs_FACE, A.TopAbs_SHAPE); ex.More() && !face; ex.Next()) face = oc.TopoDS.Face_1(ex.Current());
-    if (!face) throw new FeatureError("E-FLEX-FAIL", "The body could not be flexed.");
+    if (!face) throw new FeatureError(code, msg);
     const bs = new oc.Handle_Geom_BSplineSurface_2(oc.BRep_Tool.Surface_2(face).get()).get();
-    if (!bs) throw new FeatureError("E-FLEX-FAIL", "The body could not be flexed.");
+    if (!bs) throw new FeatureError(code, msg);
     const rat = bs.IsURational() || bs.IsVRational();
     let W: any = null;
     if (rat) { W = new oc.TColStd_Array2OfReal_2(1, bs.NbUPoles(), 1, bs.NbVPoles()); for (let i = 1; i <= bs.NbUPoles(); i++) for (let j = 1; j <= bs.NbVPoles(); j++) W.SetValue(i, j, bs.Weight(i, j)); }
@@ -2487,17 +2580,7 @@ export class Modeller {
       S.Segment(ad.FirstUParameter(), ad.LastUParameter(), ad.FirstVParameter(), ad.LastVParameter(), 1e-9, 1e-9);
     }
     S.IncreaseDegree(Math.max(3, S.UDegree()), Math.max(3, S.VDegree()));
-    // Spans: by how much of the region the face spans along the axis and how hard the map turns.
-    const L = m.s2 - m.s1;
-    let a = Infinity, z = -Infinity;
-    for (let i = 1; i <= S.NbUPoles(); i++) for (let j = 1; j <= S.NbVPoles(); j++) {
-      const s = dot(add(this.xyz(S.Pole(i, j)), mul(m.o, -1)), m.a);
-      a = Math.min(a, s); z = Math.max(z, s);
-    }
-    // The spans run over the whole face at the region's density (a face may reach past the trim planes when not split).
-    const along = Math.min(z, m.s2) > Math.max(a, m.s1) ? (z - a) / L : 0;
-    const per = m.kind === "taper" ? 6 : 12 * Math.max(1, Math.abs(m.angle) / (Math.PI / 2));
-    const n = Math.min(96, Math.ceil(along * per));
+    const n = spans(S);
     const knots = (lo: number, hi: number, ins: (x: number) => void) => { for (let k = 1; k < n; k++) ins(lo + ((hi - lo) * k) / n); };
     if (n > 1) {
       knots(S.UKnot(S.FirstUKnotIndex()), S.UKnot(S.LastUKnotIndex()), x => S.InsertUKnot(x, 1, 1e-9, true));
@@ -2507,8 +2590,8 @@ export class Modeller {
     const uk = S.UKnotSequence_2(), vk = S.VKnotSequence_2();
     const gre = (k: any, d: number, i: number) => { let x = 0; for (let q = 1; q <= d; q++) x += k.Value(i + q); return x / d; };
     const gu = Array.from({ length: nu }, (_x, i) => gre(uk, ud, i + 1)), gv = Array.from({ length: nv }, (_x, j) => gre(vk, vd, j + 1));
-    const tgt = gu.map(u => gv.map(v => flexPoint(m, this.xyz(S.Value(u, v)))));
-    for (let i = 1; i <= nu; i++) for (let j = 1; j <= nv; j++) S.SetPole_2(i, j, this.P(flexPoint(m, this.xyz(S.Pole(i, j)))), S.Weight(i, j));
+    const tgt = gu.map(u => gv.map(v => { const p = this.xyz(S.Value(u, v)); check?.(p); return map(p); }));
+    for (let i = 1; i <= nu; i++) for (let j = 1; j <= nv; j++) S.SetPole_2(i, j, this.P(map(this.xyz(S.Pole(i, j)))), S.Weight(i, j));
     // Interpolate at the Greville points (a few Jacobi steps: the collocation matrix is close to I).
     for (let it = 0; it < 4; it++) {
       const d = gu.map((u, i) => gv.map((v, j) => add(tgt[i][j], mul(this.xyz(S.Value(u, v)), -1))));
@@ -2526,10 +2609,10 @@ export class Modeller {
         if (e.Orientation_1() === REV) ne = oc.TopoDS.Edge_1(ne.Reversed());
         mw.Add_1(ne);
       }
-      if (!mw.IsDone()) throw new FeatureError("E-FLEX-FAIL", "The body could not be flexed.");
+      if (!mw.IsDone()) throw new FeatureError(code, msg);
       if (!mk) mk = new oc.BRepBuilderAPI_MakeFace_21(HS, mw.Wire(), true); else mk.Add(mw.Wire());
     }
-    if (!mk?.IsDone()) throw new FeatureError("E-FLEX-FAIL", "The body could not be flexed.");
+    if (!mk?.IsDone()) throw new FeatureError(code, msg);
     const fix = new oc.ShapeFix_Face_2(mk.Face());
     fix.Perform();
     const out = fix.Face();
@@ -7830,6 +7913,7 @@ export class Modeller {
           else if (f.type === "dome") body = this.dome(f, body);
           else if (f.type === "wrap") body = this.wrap(f, doc, body, frames);
           else if (f.type === "flex") body = this.flex(f, body, frames);
+          else if (f.type === "deform") body = this.deform(f, body, frames);
           else if (f.type === "planesurf") sheets = this.planeSurf(f, doc, body, sheets, frames);
           else if (f.type === "extsurf") sheets = this.extSurf(f, doc, body, sheets, frames);
           else if (f.type === "offsurf") sheets = this.offSurf(f, body, sheets);
