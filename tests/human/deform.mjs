@@ -1,4 +1,4 @@
-// Deform (FR-FT-106), by hand: push at a point DF-1..8, along a curve DF-9, with a tool body DF-10..12, on 100 × 60 × 20 blocks.
+// Deform (FR-FT-106), by hand: push at a point DF-1..8, along a curve DF-9, with a tool body DF-10..12, freeform control points DF-13..16, on 100 × 60 × 20 blocks.
 import { open, snap, cmd, idle, screenOf, clickAt, check, finish, makeBlock, skTool } from "./lib.mjs";
 const { browser, pg } = await open("deform");
 const P = (x, y, z = 0) => screenOf(pg, [x, y, z]);
@@ -176,5 +176,54 @@ check("DF-11", near(kept, toolV, 0.05 * toolV) && !S.bad.length, "Keep the tool 
 await ok();
 S = await st();
 check("DF-12", S.feats.at(-1)?.startsWith("deform:") && !S.bad.length, "✓ adds the push Deform with no errors", { feats: S.feats, bad: S.bad });
+
+// DF-13: Freeform: a click on the top shows its 5 × 5 control points (border ones grey).
+await makeBlock(pg, 100, 60, 20);
+await blank();
+const F0 = (await st()).v;
+await cmd(pg, "Deform"); await pg.waitForTimeout(500);
+await pg.selectOption('#mc-pm select[data-k="defkind"]', "freeform"); await idle(pg);
+await clickAt(pg, await P(10, 5, 20)); await idle(pg);
+S = await st();
+const pts = await pg.evaluate(() => ({ all: document.querySelectorAll(".mc-handle.ff-pt").length, edge: document.querySelectorAll(".mc-handle.ff-pt.edge").length, hint: document.querySelector('#mc-pm [data-v="ffnone"]')?.textContent ?? "" }));
+const img13 = await snap(pg, "freeform-points");
+check("DF-13", /:end$/.test(S.draft?.face?.name ?? "") && pts.all === 25 && pts.edge === 16 && /Click a point/.test(pts.hint) && near(S.v, F0, 1e-3),
+  "Type Freeform, a click on the top: its 5 × 5 control points appear, the border ones grey, nothing moves yet", { face: S.draft?.face, pts, v: S.v - F0 }, img13);
+
+// DF-14: the middle point picked and typed 5 mm along the normal: the top rises round it, edges stay.
+await pg.click('.mc-handle.ff-pt[data-ff="2,2"]'); await idle(pg);
+const fe = await pg.$('#mc-pm input[data-k="ffn"]');
+await fe.fill("5"); await fe.press("Tab"); await idle(pg);
+S = await st();
+const up = S.v - F0;
+const img14 = await snap(pg, "freeform-raised");
+check("DF-14", up > 1000 && up < 5 * 6000 && !S.bad.length && near(S.box?.max?.[2] ?? S.box?.[1]?.[2], 25, 0.6) && S.draft?.moves?.length === 1,
+  "The middle point typed 5 mm along the normal: the top bulges about 5 mm there and less towards the edges", { up, box: S.box, moves: S.draft?.moves }, img14);
+
+// DF-15: dragging the point's arrow up moves it further.
+const ap = await pg.evaluate(() => { const a = window.__sv.modeller.arrows.find(x => x.key === "ffn"); if (!a) return null; const p = a.obj.position.clone().addScaledVector(a.dir, a.scale * 1.2); return [p.x, p.y, p.z]; });
+let dragged = null;
+if (ap) {
+  const s0 = await screenOf(pg, ap);
+  await pg.mouse.move(s0[0], s0[1]); await pg.mouse.down();
+  for (let k = 1; k <= 6; k++) { await pg.mouse.move(s0[0], s0[1] - 8 * k); await pg.waitForTimeout(60); }
+  await pg.mouse.up(); await idle(pg);
+  S = await st();
+  dragged = { v: S.v - F0, d: S.draft?.moves?.[0]?.d };
+}
+check("DF-15", !!ap && dragged && dragged.v > up && (dragged.d?.[2] ?? 0) > 5, "Dragging the point's arrow up raises it further", { ap, dragged, up });
+
+// DF-16: Reset all points flattens the top again; then 3 mm and ✓ adds the feature.
+await pg.click('#mc-pm [data-ffa="reset"]'); await idle(pg);
+S = await st();
+const flat = S.v - F0;
+// the point stays picked after Reset (a second click on it would let it go)
+if (!(await pg.$('.mc-handle.ff-pt.cur[data-ff="2,2"]'))) { await pg.click('.mc-handle.ff-pt[data-ff="2,2"]'); await idle(pg); }
+const fe2 = await pg.$('#mc-pm input[data-k="ffn"]');
+await fe2.fill("3"); await fe2.press("Tab"); await idle(pg);
+await ok();
+S = await st();
+check("DF-16", near(flat, 0, 1e-3) && S.feats.at(-1)?.startsWith("deform:") && !S.bad.length && S.v - F0 > 500,
+  "Reset all points puts the top back; a 3 mm point and ✓ add the Freeform Deform", { flat, feats: S.feats, bad: S.bad, v: S.v - F0 });
 
 await finish(browser, pg);

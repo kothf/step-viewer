@@ -269,9 +269,9 @@ works on one face at a time.
 
 **Slices.** 10a point deform (+ hold); 10b curve to curve and surface push; 10c freeform with control points.
 
-**State.** 10a done in 1.990.0 (R10-1, R10-2 in `tests/unit/deform.test.ts`; DF-1..8 by clicks: the volume change within 0.1 % of 3·π·25²/4, dent, X push keeps the volume, fold refused, held face kept). 10b done in 1.992.0: Deform kind Curve (edges onto a sketch, helix or curve; R10-3 in unit tests, DF-9/9b by clicks) and Push with a tool body (clearance, keep the tool; R10-4, DF-10..12).
+**State.** 10a done in 1.990.0 (R10-1, R10-2 in `tests/unit/deform.test.ts`; DF-1..8 by clicks: the volume change within 0.1 % of 3·π·25²/4, dent, X push keeps the volume, fold refused, held face kept). 10b done in 1.992.0: Deform kind Curve (edges onto a sketch, helix or curve; R10-3 in unit tests, DF-9/9b by clicks) and Push with a tool body (clearance, keep the tool; R10-4, DF-10..12). 10c done in 1.993.0: Deform kind Freeform (control point grid on a four-sided face, typed or dragged moves, edges kept or kept smooth; R10-5..7 in `tests/unit/freeform.test.ts`, DF-13..16 by clicks).
 
-**Hands-on rows (tests/human/deform.mjs, DF-1..8).** Each R10 case by clicks, drag the arrow, edit and rebuild,
+**Hands-on rows (tests/human/deform.mjs, DF-1..16).** Each R10 case by clicks, drag the arrow, edit and rebuild,
 pictures of preview and result, Section view through the dent.
 
 ---
