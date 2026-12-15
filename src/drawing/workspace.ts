@@ -265,7 +265,7 @@ type BarMenu = { menu: string; icon: string; label: string; tip: string; tools: 
 const SKETCH_TOOLS = ["skline", "skrect", "skcircle", "skpoly"];
 const toolDef = (k: string) => ANNOT_GROUPS.flatMap(g => g.tools).find(y => y[0] === k)!;
 const BAR_LAYOUT: (string | BarMenu)[] = [
-  "dim", { menu: "dims", icon: AICON.chain, label: "Dimensions", tip: "More dimensions: chain, baseline and ordinate", tools: ["chain", "base", "ord"] }, "items", "|",
+  "dim", { menu: "dims", icon: AICON.chain, label: "Dimensions", tip: "More dimensions: chain, baseline and ordinate", tools: ["chain", "base", "ord"] }, "items", "dspace", "|",
   "note", "hole", "balloon", "auto", "surf", "weld", "cloud", "|",
   "gtol", "datum", "dtarget", "|",
   "cline", "cmark", "|",
@@ -299,7 +299,17 @@ const ICON = {
   detail: I('<circle cx="6.5" cy="6.5" r="4"/><path d="m9.5 9.5 4 4"/>'),
   annot: I('<path d="M2.5 3h11M2.5 6.5h11M2.5 10h7"/><path d="m11 13 2-2"/>'),
   aux: I('<path d="M2 12 9 3"/><path d="m7.5 9.5 4 3.2M11.5 12.7l-.4-2.6M11.5 12.7l-2.5.3"/>'),
+  brokenout: I('<rect x="1.5" y="2.5" width="13" height="11"/><path d="M4.8 6.3c1.6-1.8 4.4-1.4 5.6.4s.3 3.9-1.8 4.3-4.8-.6-3.8-4.7z"/><path d="m6.2 9.6 2.6-2.6M7.6 10.6l2.6-2.6" stroke-width="1"/>'),
+  vbreak: I('<path d="M5.5 3H1.5v10h4M10.5 3h4v10h-4"/><path d="m5.5 3-1 2.5 2 2.5-2 2.5 1 2.5M10.5 3l-1 2.5 2 2.5-2 2.5 1 2.5" stroke-width="1"/>'),
+  hbreak: I('<path d="M3 5.5V1.5h10v4M3 10.5v4h10v-4"/><path d="m3 5.5 2.5-1 2.5 2 2.5-2 2.5 1M3 10.5l2.5-1 2.5 2 2.5-2 2.5 1" stroke-width="1"/>'),
+  crop: I('<path d="M4.5 1.5v10h10M1.5 4.5h10v10"/>'),
+  altpos: I('<rect x="1.5" y="8.5" width="7" height="6"/><path d="m6.6 2 6.2 1.4-1.4 6-6.2-1.4z" stroke-dasharray="1.6 1.2"/><path d="M9.5 12.5c2.2 0 3.6-.8 4.2-2.6" stroke-width="1"/>'),
+  valign: I('<rect x="1.5" y="1.5" width="5" height="5"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M4 6.5v2.5M12 9.5V7" /><path d="M4 11v3.5M12 5V1.5" stroke-dasharray="1.2 1.1"/>'),
+  dspace: I('<path d="M2 2v12M14 2v12M2 4.5h12M2 8h12M2 11.5h12"/><path d="m3.6 3.6-1.6.9 1.6.9M12.4 3.6l1.6.9-1.6.9" stroke-width="1"/>'),
+  delview: I('<path d="M2.5 4h11M6 4V2.5h4V4M4 4l.8 10h6.4L12 4M6.8 6.5v5M9.2 6.5v5"/>'),
 };
+/** Commands that act on the selected view (on the View Layout tab; Space dimensions on the Annotation tab): `data-a` → reason it is off, "" = on. */
+type ViewTool = "brokenout" | "break" | "crop" | "altpos" | "valign" | "dspace" | "delview";
 
 /** A drawing kept in a document tab while another document is shown. */
 export interface DrawingTab { store: DrawingStore; model: Uint8Array | undefined; fileName: string; info: DrawingModel["info"]; modelKey: string; sheetIdx: number; vault: VaultTie | null }
@@ -902,10 +912,27 @@ export class DrawingWorkspace {
               <button role="menuitem" data-det="profile">${esc(t("Profile"))}</button>
             </div></div>
           ${cmdButton('data-a="aux"', ICON.aux, "Auxiliary", "Auxiliary view: click a straight edge or a drawn line, then place the view square to it")}
+          <span class="drw-sep"></span>
+          ${cmdButton('data-a="brokenout" data-vt="brokenout"', ICON.brokenout, "Broken-out section", "Broken-out section: click the corners of an area on the selected view; the material in it is cut away down to a depth and hatched")}
+          <div class="drw-dd">${cmdButton('data-a="break" data-vt="break"', ICON.vbreak, "Break", "Break view: click the two ends of the part of the selected view to leave out", true)}
+            <div class="drw-menu" role="menu" hidden>
+              <button role="menuitem" data-a="vbreak">${ICON.vbreak}<span>${esc(t("Vertical break"))}</span></button>
+              <button role="menuitem" data-a="hbreak">${ICON.hbreak}<span>${esc(t("Horizontal break"))}</span></button>
+            </div></div>
+          ${cmdButton('data-a="crop" data-vt="crop"', ICON.crop, "Crop", "Crop view: click two corners on the selected view; only what is inside stays")}
+          ${cmdButton('data-a="altpos" data-vt="altpos"', ICON.altpos, "Alternate position", "Alternate position: click an edge of a component on the selected view, then where that point goes in its other position")}
+          <span class="drw-sep"></span>
+          <div class="drw-dd">${cmdButton('data-a="valign" data-vt="valign"', ICON.valign, "Alignment", "Alignment of the selected view with the view it was made from", true)}
+            <div class="drw-menu" role="menu" hidden>
+              <button role="menuitem" data-a="unalign">${esc(t("Break alignment"))}</button>
+              <button role="menuitem" data-a="align">${esc(t("Default alignment"))}</button>
+            </div></div>
+          ${cmdButton('data-a="del" data-vt="delview"', ICON.delview, "Delete view", "Delete the selected view and the views made from it (Delete)")}
         </div>
         <div class="drw-cg" role="group" data-cpane="annot" aria-label="${esc(t("Annotation"))}" hidden>
           ${BAR_LAYOUT.map(it => {
             if (it === "|") return '<span class="drw-sep"></span>';
+            if (it === "dspace") return cmdButton('data-a="dspace" data-vt="dspace"', ICON.dspace, "Space dimensions", "Space dimensions: put the selected view's dimensions in even rows round it, nearest first");
             if (typeof it !== "string") return `<div class="drw-dd">${cmdButton(`data-a="${it.menu}"`, it.icon, it.label, it.tip, true)}
             <div class="drw-menu" role="menu" hidden>${it.tools.map(k => annotButton(toolDef(k))).join("")}</div></div>`;
             const x = toolDef(it);
@@ -3615,8 +3642,7 @@ export class DrawingWorkspace {
         <div class="row"><button class="btn small" data-a="altrm" data-i="${i}">${esc(t("Remove"))}</button></div>
       </div>`).join("");
     return `<fieldset class="pm-group drw-altpos"><legend>${esc(t("Alternate position"))}</legend>
-      ${rows || `<p class="drw-note">${esc(t("Show components again in another position, in phantom lines."))}</p>`}
-      <div class="row"><button class="btn small" data-a="altpos" title="${esc(t("Click an edge of a component, then where that point goes in its other position"))}">${esc(t("Add component…"))}</button></div>
+      ${rows}
     </fieldset>`;
   }
 
@@ -4004,9 +4030,42 @@ export class DrawingWorkspace {
     const keep = this.cscale, box0 = this.el.querySelector<HTMLInputElement>(".drw-cscale");
     if (keep && box0) { keep.val = box0.value; keep.focus = document.activeElement === box0; }
     this.renderPropsOnly();
+    this.syncViewTools();
     this.dressProps();
     const sel = keep && this.el.querySelector<HTMLSelectElement>(`.drw-props select[data-${keep.k}="scale"]`);
     if (keep && sel) { sel.value = "custom"; this.addScaleBox(sel, keep, box0?.dataset[keep.k] === "scale" ? box0 : null); } else this.cscale = null;
+  }
+
+  /** Why a view command cannot run on the selection, "" when it can. */
+  private viewToolWhy(k: ViewTool): string {
+    const v = this.sel ? findView(this.sheet, this.sel) : null;
+    if (!v) return "Select a view on the sheet first.";
+    switch (k) {
+      case "crop": case "break": return v.kind === "detail" ? "A detail view cannot be cropped or broken." : "";
+      case "brokenout": return v.kind === "detail" || v.kind === "section" ? "Not on a section or detail view: select a model, projected or auxiliary view." : "";
+      case "altpos": return this.doc.source.kind !== "asm" ? "Alternate positions are for drawings of an assembly." : v.kind === "detail" || v.kind === "section" ? "Not on a section or detail view: select a model, projected or auxiliary view." : "";
+      case "valign": return !v.parent || v.kind === "detail" ? "Only a view made from another view lines up with it." : "";
+      case "dspace": return (this.sheet.annots ?? []).some(a => a.t === "dim" && a.view === v.id && (a.k === "h" || a.k === "v")) ? "" : "The selected view has no horizontal or vertical dimensions.";
+      default: return "";
+    }
+  }
+
+  /** Turns the view commands on the command bar on or off for the selection; an off one keeps its reason for the tooltip and a click. */
+  private syncViewTools() {
+    for (const b of this.el.querySelectorAll<HTMLElement>(".drw-cmds [data-vt]")) {
+      const why = this.viewToolWhy(b.dataset.vt as ViewTool);
+      const tip = b.dataset.tip ?? (b.dataset.tip = b.title);
+      if (why) { b.setAttribute("aria-disabled", "true"); b.dataset.why = why; b.setAttribute("aria-description", t(why)); b.title = tip; }
+      else { b.removeAttribute("aria-disabled"); delete b.dataset.why; b.removeAttribute("aria-description"); b.title = tip; }
+    }
+    // Alignment ▾ offers the change, not the state the view is in.
+    const v = this.sel ? findView(this.sheet, this.sel) : null;
+    for (const [a, on] of [["unalign", !v?.free], ["align", !!v?.free]] as const) {
+      const it = this.el.querySelector<HTMLElement>(`.drw-cmds .drw-menu [data-a="${a}"]`);
+      if (!it) continue;
+      if (on) { it.removeAttribute("aria-disabled"); delete it.dataset.why; }
+      else { it.setAttribute("aria-disabled", "true"); it.dataset.why = a === "align" ? "The view is lined up already." : "The view moves on its own already."; }
+    }
   }
 
   /** Puts the Custom… box under the scale list; `reuse` = the box already there, moved over so the element typed into stays the same. */
@@ -4135,22 +4194,13 @@ export class DrawingWorkspace {
         </fieldset>
         ${v.parent && (v.kind !== "detail") ? `<fieldset class="pm-group"><legend>${esc(t("Alignment"))}</legend>
           <p class="drw-note">${esc(v.free ? t("Moves on its own.") : t("Lined up with {name}.", { name: findView(sh, v.parent)?.name ?? "?" }))}</p>
-          <div class="row"><button class="btn small" data-a="${v.free ? "align" : "unalign"}">${esc(v.free ? t("Default alignment") : t("Break alignment"))}</button></div>
         </fieldset>` : ""}
-        ${(sh.annots ?? []).some(a => a.t === "dim" && a.view === v.id && (a.k === "h" || a.k === "v")) ? `<fieldset class="pm-group"><legend>${esc(t("Dimensions"))}</legend>
-          <div class="row"><button class="btn small" data-a="dspace" title="${esc(t("Put the view's dimensions in even rows round it, nearest first"))}">${esc(t("Space dimensions evenly"))}</button></div>
+        ${v.kind !== "detail" && (v.crop || v.breaks?.length) ? `<fieldset class="pm-group drw-trim"><legend>${esc(t("Crop and break"))}</legend>
+          ${v.crop ? `<div class="row drw-state"><span class="drw-note">${esc(t("Cropped"))}</span><button class="btn small" data-a="uncrop">${esc(t("Remove crop"))}</button></div>` : ""}
+          ${v.breaks?.length ? `<div class="row drw-state"><span class="drw-note">${esc(t("{n} break|{n} breaks", { n: v.breaks.length }))}</span><button class="btn small" data-a="unbreak">${esc(t("Remove breaks"))}</button></div>` : ""}
         </fieldset>` : ""}
-        ${v.kind === "detail" ? "" : `<fieldset class="pm-group drw-trim"><legend>${esc(t("Crop and break"))}</legend>
-          <div class="row">
-          <button class="btn small" data-a="crop" title="${esc(t("Crop view: click two corners; only what is inside stays"))}">${esc(t("Crop"))}</button>
-          <button class="btn small" data-a="vbreak" title="${esc(t("Break view: click the two ends of the part to leave out; vertical break lines"))}">${esc(t("Vertical break"))}</button>
-          <button class="btn small" data-a="hbreak" title="${esc(t("Break view: click the two ends of the part to leave out; horizontal break lines"))}">${esc(t("Horizontal break"))}</button>
-          </div>
-          ${v.crop || v.breaks?.length ? `<div class="row">${v.crop ? `<button class="btn small" data-a="uncrop">${esc(t("Remove crop"))}</button>` : ""}${v.breaks?.length ? `<button class="btn small" data-a="unbreak">${esc(t("Remove breaks"))}</button>` : ""}</div>` : ""}
-        </fieldset>`}
-        ${v.kind === "detail" || v.kind === "section" ? "" : this.brokenProps(v)}
-        ${v.kind === "detail" || v.kind === "section" || this.doc.source.kind !== "asm" ? "" : this.altProps(v)}
-        <div class="row"><button class="btn small danger" data-a="del">${esc(t("Delete view"))}</button></div>`;
+        ${v.kind === "detail" || v.kind === "section" || !v.broken ? "" : this.brokenProps(v)}
+        ${v.kind === "detail" || v.kind === "section" || this.doc.source.kind !== "asm" || !v.alt?.length ? "" : this.altProps(v)}`;
       return;
     }
     const f = this.fields();
@@ -4201,6 +4251,8 @@ export class DrawingWorkspace {
     if (b.dataset.sela) { this.cancelMode(); this.sel = null; this.selA = b.dataset.sela; this.renderTree(); this.renderProps(); this.renderOverlay(); return; }
     if (b.dataset.sel !== undefined) { this.cancelMode(); this.selA = null; this.sel = b.dataset.sel || null; this.renderTree(); this.renderProps(); this.renderOverlay(); return; }
     if (b.dataset.ctab) { this.closeMenus(); this.showCmdTab(b.dataset.ctab, true); return; }
+    // A view command that cannot run says why instead of doing nothing.
+    if (b.getAttribute("aria-disabled") === "true") { this.closeMenus(); toast(t(b.dataset.why ?? "")); return; }
     if (a === "palfold") { this.foldPalette(!this.el.querySelector(".drw-side")!.classList.contains("palfold")); return; }
     if (a === "pmclose") { this.cancelMode(); this.selA = null; this.sel = null; this.renderTree(); this.renderProps(); this.renderOverlay(); return; }
     if (b.dataset.fold) { this.foldGroup(b); return; }
@@ -4243,7 +4295,7 @@ export class DrawingWorkspace {
       case "help": this.closeMenus(); this.host.help?.(); break;
       case "std3": this.cancelMode(); this.standard3(); break;
       case "assist": void this.assistCommand(); break;
-      case "model": case "export": case "section": case "dims": case "tables": case "detail": {
+      case "model": case "export": case "section": case "dims": case "tables": case "detail": case "break": case "valign": {
         const menu = b.nextElementSibling as HTMLElement, open = menu.hidden;
         this.closeMenus();
         menu.hidden = !open;
@@ -4255,15 +4307,15 @@ export class DrawingWorkspace {
       case "aux": this.startKind("aux"); break;
       case "flip": this.flipSel(); break;
       case "crop": this.startTrim("crop"); break;
-      case "vbreak": this.startTrim("break", "u"); break;
-      case "hbreak": this.startTrim("break", "v"); break;
+      case "vbreak": this.closeMenus(); this.startTrim("break", "u"); break;
+      case "hbreak": this.closeMenus(); this.startTrim("break", "v"); break;
       case "uncrop": this.setView("Remove crop", v => { delete v.crop; }); break;
       case "unbreak": this.setView("Remove breaks", v => { delete v.breaks; }); break;
       case "brokenout": this.startBroken(); break;
       case "altpos": this.startAlt(); break;
       case "altrm": { const i = +b.dataset.i!; this.setView("Remove alternate position", v => { v.alt = (v.alt ?? []).filter((_, j) => j !== i); if (!v.alt.length) delete v.alt; }); break; }
       case "unbroken": this.setView("Remove broken-out section", v => { delete v.broken; }); break;
-      case "unalign": this.setView("Break alignment", v => { v.free = true; }); break;
+      case "unalign": this.closeMenus(); this.setView("Break alignment", v => { v.free = true; }); break;
       case "tbedit": void this.editFormat(); break;
       case "aedit": this.editAnnotDlg(this.selA); break;
       case "fpaint": if (this.painter) this.endPainter(); else { this.endAligner(); this.startPainter(); } break;
@@ -4275,7 +4327,7 @@ export class DrawingWorkspace {
         this.setAnnot("Detach", x => { if (x.t !== "gtol") return; delete x.dim; if (at) x.pos = [round(at[0]), round(at[1])]; });
         break;
       }
-      case "align": this.realign(); break;
+      case "align": this.closeMenus(); this.realign(); break;
       case "dim": this.startAnnot("dim"); break;
       case "adel": this.deleteAnnot(); break;
       case "wtags": { const a = this.selA ? this.annot(this.selA) : null; if (a?.t === "wtable") void this.tagBeads(a.view); break; }
@@ -4329,11 +4381,10 @@ export class DrawingWorkspace {
   private brokenProps(v: DrawingView): string {
     const r = this.depthRange(v), b = v.broken;
     let s = `<fieldset class="pm-group drw-broken"><legend>${esc(t("Broken-out section"))}</legend>`;
-    if (!b) s += `<div class="row"><button class="btn small" data-a="brokenout" title="${esc(t("Click the corners of an area; the material in it is cut away down to a depth and hatched"))}">${esc(t("Broken-out section"))}</button></div>`;
-    else {
+    if (b) {
       s += `<label class="drw-f">${esc(t("Depth from the front (mm)"))}<input data-v="bdepth" inputmode="decimal" value="${r ? round(r[1] - b.d) : ""}"></label>
         ${this.hatchFields(v)}
-        <div class="row"><button class="btn small" data-a="brokenout">${esc(t("Redraw the outline"))}</button><button class="btn small" data-a="unbroken">${esc(t("Remove broken-out section"))}</button></div>`;
+        <div class="row"><button class="btn small" data-a="unbroken">${esc(t("Remove broken-out section"))}</button></div>`;
     }
     return s + `</fieldset>`;
   }

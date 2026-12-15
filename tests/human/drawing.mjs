@@ -59,11 +59,12 @@ await pg.keyboard.press("Escape");
 const c2 = c && (await dims()).find(x => x.id === c.id);
 const img3 = await snap(pg, "aligned");
 check("D2-align", !!c && c.k === "h" && Math.abs(c.pos[1] - top.pos[1]) > 5 && Math.abs(c2.pos[1] - top.pos[1]) < 1e-6, "select a dimension, ⇉, click another horizontal one: it moves onto the same line", { top: top.pos, c, c2 }, img3);
-// Space evenly from the view's panel: rows 10 and 18 sheet mm off the outline, the vertical one 10 mm left.
+// Space evenly from the command bar's Annotation tab: rows 10 and 18 sheet mm off the outline, the vertical one 10 mm left.
 await pg.keyboard.press("Escape");
 await pg.locator("#drw .drw-tree").getByText("Drawing View1", { exact: true }).click();
 await pg.waitForTimeout(300);
-await pg.click('#drw .drw-props [data-a="dspace"]');
+await pg.click('#drw [data-ctab="annot"]');
+await pg.click('#drw .drw-cmds [data-a="dspace"]');
 await pg.waitForTimeout(500);
 const d4 = await dims();
 const img4 = await snap(pg, "spaced");
@@ -117,11 +118,12 @@ await pg.keyboard.press("Escape");
 const c2 = c && (await dims()).find(x => x.id === c.id);
 const img3 = await snap(pg, "aligned");
 check("D2-align", !!c && c.k === "h" && Math.abs(c.pos[1] - top.pos[1]) > 5 && Math.abs(c2.pos[1] - top.pos[1]) < 1e-6, "select a dimension, ⇉, click another horizontal one: it moves onto the same line", { top: top.pos, c, c2 }, img3);
-// Space evenly from the view's panel: rows 10 and 18 sheet mm off the outline, the vertical one 10 mm left.
+// Space evenly from the command bar's Annotation tab: rows 10 and 18 sheet mm off the outline, the vertical one 10 mm left.
 await pg.keyboard.press("Escape");
 await pg.locator("#drw .drw-tree").getByText("Drawing View1", { exact: true }).click();
 await pg.waitForTimeout(300);
-await pg.click('#drw .drw-props [data-a="dspace"]');
+await pg.click('#drw [data-ctab="annot"]');
+await pg.click('#drw .drw-cmds [data-a="dspace"]');
 await pg.waitForTimeout(500);
 const d4 = await dims();
 const img4 = await snap(pg, "spaced");

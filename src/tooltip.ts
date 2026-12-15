@@ -41,14 +41,14 @@ export function bindCommandTips(root: HTMLElement, selector = ".mc-b, .mc-caret"
     const title = b.dataset.tipTitle ?? "";
     if (!title && !b.dataset.why) return;
     const label = (b.querySelector(".mc-l")?.textContent ?? b.getAttribute("aria-label") ?? "").replace(/\s*▾\s*$/, "").trim();
-    const p = tipParts(label, title, (b as HTMLButtonElement).disabled ? b.dataset.why ?? null : null);
+    const p = tipParts(label, title, (b as HTMLButtonElement).disabled || b.getAttribute("aria-disabled") === "true" ? b.dataset.why ?? null : null);
     tip = document.createElement("div");
     tip.id = "cm-tip";
     tip.className = "cm-tip";
     tip.setAttribute("role", "tooltip");
     tip.innerHTML = `<div class="cm-tip-h"><b>${esc(p.label || p.text)}</b>${p.key ? `<kbd>${esc(p.key)}</kbd>` : ""}</div>`
       + (p.label && p.text ? `<div class="cm-tip-d">${esc(p.text)}</div>` : "")
-      + (p.why ? `<div class="cm-tip-w">${esc(t("Unavailable: {why}", { why: p.why }))}</div>` : "");
+      + (p.why ? `<div class="cm-tip-w">${esc(t("Unavailable: {why}", { why: t(p.why) }))}</div>` : "");
     document.body.appendChild(tip);
     b.setAttribute("aria-describedby", "cm-tip");
     const r = b.getBoundingClientRect(), w = tip.offsetWidth;

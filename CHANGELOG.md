@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- Drawings: the view commands now sit on the View Layout tab of the command bar with icons, as in other CAD apps: Broken-out section, Break (vertical or horizontal), Crop, Alternate position, Alignment (Break alignment, Default alignment) and Delete view. Space dimensions moved to the Annotation tab. They work on the selected view; with no view selected, or on a view they do not fit, they are greyed and their tooltip and a click say why. The side panel keeps only the view's state: Cropped and the number of breaks, each with a button to remove them, and the broken-out section's depth.
+- Command tooltips of greyed commands always end with the reason, in the shown language.
+
 ## [1.984.0] - 2026-12-15
 
 ### Added
