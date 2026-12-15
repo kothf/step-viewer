@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.987.0] - 2026-12-15
+
+### Added
+
+- Mesh files become solid parts: File ▸ Make part from model now works on STL, OBJ and 3MF files. Corners are joined, empty and repeated triangles dropped, triangles facing the wrong way turned out and holes in the mesh filled, and flat neighbouring triangles are merged into one face. A message says what was fixed. A closed mesh gives a solid you can cut, fillet, measure and export as STEP; a mesh that is not closed gives a surface and says so. A 335,000-triangle mesh takes about 9 seconds.
+
 ## [1.986.0] - 2026-12-15
 
 ### Added
@@ -7053,7 +7059,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.986.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.987.0...HEAD
+[1.987.0]: https://github.com/kothf/step-viewer/compare/v1.986.0...v1.987.0
 [1.986.0]: https://github.com/kothf/step-viewer/compare/v1.985.0...v1.986.0
 [1.985.0]: https://github.com/kothf/step-viewer/compare/v1.984.0...v1.985.0
 [1.984.0]: https://github.com/kothf/step-viewer/compare/v1.983.0...v1.984.0

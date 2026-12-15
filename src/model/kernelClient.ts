@@ -71,6 +71,7 @@ export const STOPPED = "The geometry kernel was stopped.";
 export interface AsmSimReply { geo: SimBody; regions: { comp: string; solid: number; part: string; mat: string | null; body?: string | null; tris: Float64Array }[] }
 
 /** One body of a model file as BREP text. */
+export type MeshSolidReport = import("../kernel/meshSolid").MeshSolidResult["report"];
 export interface ImportedBody { name: string; color: [number, number, number] | null; brep: string; solid: boolean; faces: number }
 
 export class ModelKernel {
@@ -230,6 +231,12 @@ export class ModelKernel {
   async importBody(buffer: ArrayBuffer, name: string): Promise<{ brep: string; solids: number; faces: number }> {
     await this.start();
     return this.call<{ brep: string; solids: number; faces: number }>({ type: "importBody", buffer, name });
+  }
+
+  /** Mesh to solid (FR-MESH-001/002): triangles (mm) into BREP text of a faceted solid, with what was repaired. */
+  async meshBody(pos: Float32Array, index: Uint32Array | null): Promise<{ brep: string; solids: number; faces: number; report: MeshSolidReport }> {
+    await this.start();
+    return this.call({ type: "meshBody", pos, index });
   }
 
   /** Reads a STEP/IGES/BREP file into one BREP text per body, in the order the viewer shows them (FR-TSTU-004). */

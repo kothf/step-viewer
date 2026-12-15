@@ -711,7 +711,7 @@ export const RU: Record<string, string> = {
   "Text (Ctrl+Enter saves)": "Текст (Ctrl+Enter сохраняет)",
   "Save": "Сохранить",
   "Tip: drag a note's box to move it, double-click it to change the text. Notes appear in PNG snapshots and the PDF report.": "Подсказка: перетащите рамку заметки, чтобы сдвинуть её, двойной щелчок меняет текст. Заметки видны на снимках PNG и в PDF-отчёте.",
-  "Mesh file: faces are found from the triangles, sizes in millimetres. Exact geometry and STEP export need a STEP, IGES or BREP file.": "Сеточный файл: грани найдены по треугольникам, размеры в миллиметрах. Для точной геометрии и экспорта в STEP нужен файл STEP, IGES или BREP.",
+  "Mesh file: faces are found from the triangles, sizes in millimetres. To edit it as a solid or export STEP, use File ▸ Make part from model.": "Сеточный файл: грани найдены по треугольникам, размеры в миллиметрах. Чтобы править его как тело или сохранить в STEP, выберите Файл ▸ Деталь из модели.",
   "Finding faces {i}/{n}…": "Поиск граней {i}/{n}…",
   "No triangles in this file": "В файле нет треугольников",
   // ---------- tool strip (3D) ----------
@@ -9239,4 +9239,11 @@ export const RU: Record<string, string> = {
   "drag a box around the components to keep shown; it keeps what it touches. Esc cancels.": "обведите рамкой компоненты, которые оставить; остаётся всё, чего касается рамка. Esc — отмена.",
   "Every shown component is in the box": "Все показанные компоненты в рамке",
   "Shown: {n}. Hidden: {k}.": "Показано: {n}. Скрыто: {k}.",
+  "The file has no triangles to make a solid from.": "В файле нет треугольников, из которых можно сделать тело.",
+  "No solid could be made from the mesh: {msg}": "Из сетки не удалось сделать тело: {msg}",
+  "{n} empty or repeated triangle dropped|{n} empty or repeated triangles dropped": "убран {n} пустой или повторный треугольник|убрано {n} пустых или повторных треугольника|убрано {n} пустых или повторных треугольников",
+  "{n} triangle turned to face out|{n} triangles turned to face out": "{n} треугольник развёрнут наружу|{n} треугольника развёрнуты наружу|{n} треугольников развёрнуто наружу",
+  "{n} hole filled|{n} holes filled": "закрыто {n} отверстие|закрыто {n} отверстия|закрыто {n} отверстий",
+  "{name} is now a solid part with {n} face|{name} is now a solid part with {n} faces": "{name} теперь деталь-тело с {n} гранью|{name} теперь деталь-тело с {n} гранями|{name} теперь деталь-тело с {n} гранями",
+  "{name} is now a part, but the mesh is not closed: it is a surface, not a solid": "{name} теперь деталь, но сетка не замкнута: это поверхность, а не тело",
 };

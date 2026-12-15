@@ -19048,7 +19048,7 @@ try {
     await ctx.close();
   }
 
-  // --- model 1.932: File ▸ Make part from model turns an opened STEP into a part; a mesh file says why it cannot ---
+  // --- model 1.932: File ▸ Make part from model turns an opened STEP into a part; 1.987: a mesh file into a solid part too ---
   if (inShard(6)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const mm = await ctx.newPage();
@@ -19075,8 +19075,19 @@ try {
     await mm.click('#file-menu [data-f="part-model"]');
     await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
     const made = await mm.evaluate(() => { const d = window.__sv.modeller.store.doc; return { name: d.name, feats: d.features.map(f => f.type).join(), v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]) }; });
-    check(mesh.off && /mesh/i.test(mesh.why) && !step.off && made.name === "Cube 10x10" && made.feats === "import" && Math.abs(made.v - 1000) < 1e-3,
-      `model 1.932: Make part from model turns a STEP into a part with one imported body, and says why a mesh file cannot (${JSON.stringify({ mesh, step, made })})`);
+    // 1.987 (FR-MESH-001): the STL opened again becomes a solid part (faces built from its triangles, flat ones merged)
+    await mm.setInputFiles("#file-input", [join(tf, "Cube 10x10.stl")]);
+    await mm.waitForFunction(() => !window.__sv.modeller.active && window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await mm.waitForTimeout(500);
+    await item();
+    await mm.click('#file-menu [data-f="part-model"]');
+    await mm.waitForFunction(() => [...document.querySelectorAll("#toasts .toast")].some(t => /solid part with/.test(t.textContent)), null, { timeout: 120000 });
+    await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
+    const solid = await mm.evaluate(() => ({ feats: window.__sv.modeller.store.doc.features.map(f => f.type).join(), v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]), toast: [...document.querySelectorAll("#toasts .toast")].map(t => t.textContent).find(t => /solid part with/.test(t)) }));
+    check(!mesh.off && !step.off && made.name === "Cube 10x10" && made.feats === "import" && Math.abs(made.v - 1000) < 1e-3,
+      `model 1.932: Make part from model turns a STEP into a part with one imported body (${JSON.stringify({ mesh, step, made })})`);
+    check(solid.feats === "import" && Math.abs(solid.v - 1000) < 1e-2 && /6 faces/.test(solid.toast ?? ""),
+      `model 1.987: Make part from model turns a cube STL into a solid part of 1000 mm³ with 6 faces (${JSON.stringify(solid)})`);
     await ctx.close();
   }
 

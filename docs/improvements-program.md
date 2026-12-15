@@ -199,6 +199,15 @@ the mesh loaders give.
 **Slices.** 4a faceted solid + repair report (command File ▸ Make part from model takes meshes); 4b region fitting of
 planes/cylinders/cones/spheres → exact faces; 4c tori and B-spline regions, the meshbody feature options.
 
+**4a results (1.987.0, FR-MESH-001/002).** File ▸ Make part from model now takes STL/OBJ/3MF: `src/model/meshPrep.ts`
+welds the points, drops empty and repeated triangles, turns each piece to face out and fills holes with a fan;
+`src/kernel/meshSolid.ts` builds the faces on shared edges (one shell per piece, closed shells made solids, open ones
+sewn) and merges flat neighbours. The toast says what was fixed. Unit (node, `tests/unit/meshSolid.test.ts`): block with
+holes closed and exact in volume; flipped triangles fixed; R4-6 missing patch filled, closed, volume within 0.5 %;
+R4-7 335,294-triangle sphere in 9.0 s (limit 20 s); an open sheet stays a surface. Hands-on `tests/human/meshsolid.mjs`
+MS-1..4 pass: Cube 10x10.stl → 1000 mm³, 6 faces; a cube with a hole, a flipped and a repeated triangle → 1000 mm³
+and all three named; saved and reopened; an open sheet → a surface part with a warning. Faces stay flat facets until 4b.
+
 **Hands-on rows (tests/human/meshsolid.mjs, MS-1..8).** Open each STL, Make part, check face count, Smart measure the
 holes, Recognize Features, edit a hole, pictures of regions coloured by type and of the result.
 
