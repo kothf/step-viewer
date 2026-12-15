@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.982.0] - 2026-12-15
+
+### Added
+
+- Assistant, Part from a drawing: hole centres from the drawing's own lines. After the assistant reads a PDF or DXF drawing, or when you press Find holes in the drawing, MöbiusCAD looks for the view that shows the part's outline at the table's size, measures the circles inside it and fills in the hole centres the table lacks, marked Inferred. Circles the table does not mention are offered as more holes. A drawing that is not to scale, or a picture with no lines, fills nothing and says so. Checked on four makers' datasheets (40 mm fan, two TO-220 drawings, SOIC-8).
+
+### Fixed
+
+- Assistant, Part from a drawing: the count of missing values no longer counts the depth of a through hole.
+
 ## [1.981.0] - 2026-12-15
 
 ### Fixed
@@ -7019,7 +7029,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.981.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.982.0...HEAD
+[1.982.0]: https://github.com/kothf/step-viewer/compare/v1.981.0...v1.982.0
 [1.981.0]: https://github.com/kothf/step-viewer/compare/v1.980.0...v1.981.0
 [1.980.0]: https://github.com/kothf/step-viewer/compare/v1.979.0...v1.980.0
 [1.979.0]: https://github.com/kothf/step-viewer/compare/v1.978.0...v1.979.0
