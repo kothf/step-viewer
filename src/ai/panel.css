@@ -92,6 +92,11 @@
 .ai-fdpage[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .ai-fdtab { display: flex; flex-direction: column; gap: 6px; }
 .ai-fdnote { margin: 0; font-size: var(--fs-caption); color: var(--warn-text); }
+.ai-fdnote.ok { color: var(--muted); }
+.ai-fdholes { display: flex; flex-direction: column; gap: 4px; }
+.ai-fdextra { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ai-fdextra li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-caption); }
+.ai-fdextra li span { flex: 1 1 auto; }
 .ai-fdrows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 45vh; overflow-y: auto; }
 .ai-fdrow { border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; display: flex; flex-direction: column; gap: 3px; }
 .ai-fdrh { display: flex; align-items: center; gap: 8px; }

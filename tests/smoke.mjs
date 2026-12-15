@@ -21926,6 +21926,36 @@ return JSON.stringify({ out, ev, tm });`);
     const gone = await mp.evaluate(() => !document.querySelector(".ai-fd-cmp") && !document.querySelector("#rp-ai .ai-review"));
     check(Math.abs(got.vol - (60000 - (4 - Math.PI) * 250)) < 0.05 && /100 × 60 × 10/.test(got.box) && got.rows.length === 2 && got.rows.every(Boolean) && got.review && gone,
       `1.955: Part from a drawing by hand builds block + fillet with no provider, every row found, Discard takes it back (${JSON.stringify({ got, gone })})`);
+    // 1.982: a DXF plate 100 × 60 with 4 × Ø6.6 and one Ø10: Find holes fills the Ø6.6 row's centres from the lines
+    // (marked Inferred) and offers the Ø10 as another hole (FR-AI-034, R1-1).
+    const dxf = (() => {
+      const o = ["0", "SECTION", "2", "ENTITIES"];
+      const line = (a, b, c, d) => o.push("0", "LINE", "8", "0", "10", a, "20", b, "11", c, "21", d);
+      const circ = (x, y, r) => o.push("0", "CIRCLE", "8", "0", "10", x, "20", y, "40", r);
+      line(0, 0, 100, 0); line(100, 0, 100, 60); line(100, 60, 0, 60); line(0, 60, 0, 0);
+      for (const [x, y] of [[10, 10], [90, 10], [10, 50], [90, 50]]) circ(x, y, 3.3);
+      circ(50, 30, 5);
+      o.push("0", "ENDSEC", "0", "EOF");
+      return o.join("\n");
+    })();
+    await mp.setInputFiles('.ai-fromdrw [data-fd="input"]', { name: "plate.dxf", mimeType: "application/dxf", buffer: Buffer.from(dxf) });
+    await mp.waitForSelector('[data-v="fdfile"]');
+    await mp.click('.ai-fromdrw [data-fd="hand"]');
+    for (const [k, v] of [["L", "100"], ["W", "60"], ["H", "8"]]) { await mp.fill(`[data-fd-v="0:${k}"]`, v); await mp.press(`[data-fd-v="0:${k}"]`, "Tab"); }
+    await mp.selectOption('[data-fd="add"]', "hole");
+    await mp.fill('[data-fd-v="1:d"]', "6.6");
+    await mp.press('[data-fd-v="1:d"]', "Tab");
+    await mp.check('[data-fd-thru="1"]');
+    await mp.click('[data-fd="holes"]');
+    await mp.waitForSelector('[data-v="fdholes"]', { timeout: 30000 }).catch(() => {});
+    const holes = await mp.evaluate(() => ({
+      at: document.querySelector('[data-fd-v="1:at"]')?.value, mark: document.querySelector('[data-fd-v="1:at"]')?.parentElement?.querySelector(".ai-cellmark")?.dataset.mark,
+      note: document.querySelector('[data-v="fdholes"]')?.dataset.kind, extra: document.querySelectorAll("[data-fd-xadd]").length,
+    }));
+    await mp.click('[data-fd-xadd="0"]').catch(() => {});
+    const added = await mp.evaluate(() => ({ d: document.querySelector('[data-fd-v="2:d"]')?.value, at: document.querySelector('[data-fd-v="2:at"]')?.value }));
+    check(holes.at === "10, 10; 90, 10; 10, 50; 90, 50" && holes.mark === "inferred" && holes.note === "found" && holes.extra === 1 && added.d === "10" && added.at === "50, 30",
+      `1.982: Find holes fills hole centres from a DXF's lines and offers the other circle (${JSON.stringify({ holes, added })})`);
     await ctx.close();
   }
   if (inShard(6)) {

@@ -2,8 +2,15 @@
 // each as a picture to send to the model and a small thumbnail to pick from. PDF.js loads only when a PDF is opened.
 import { readDxf } from "../sketch/dxf";
 import { dxfTexts } from "./drawingIn";
+import { dxfVector, vectorOfPage, type PageVector } from "./pdfVector";
 
-export interface DrawingPage { thumb: string; /** Made on first use: the picture sent to the model. */ picture(): Promise<string> }
+export interface DrawingPage {
+  thumb: string;
+  /** Made on first use: the picture sent to the model. */
+  picture(): Promise<string>;
+  /** The page's own lines and circles (PDF and DXF), for hole centres; absent for a picture. */
+  vector?(): Promise<PageVector | null>;
+}
 export interface DrawingFile { name: string; kind: "pdf" | "image" | "dxf"; pages: DrawingPage[]; dxf?: { texts: string[]; units: "mm" | "in" | "" } }
 
 /** Longest side of the picture sent to the model, px. */
@@ -82,8 +89,12 @@ async function pdfPages(data: ArrayBuffer): Promise<DrawingPage[]> {
   };
   const pages: DrawingPage[] = [];
   for (let n = 1; n <= doc.numPages; n++) {
-    let pic: Promise<string> | null = null;
-    pages.push({ thumb: await render(n, THUMB_PX), picture: () => (pic ??= render(n, PICTURE_PX)) });
+    let pic: Promise<string> | null = null, vec: Promise<PageVector | null> | null = null;
+    pages.push({
+      thumb: await render(n, THUMB_PX),
+      picture: () => (pic ??= render(n, PICTURE_PX)),
+      vector: () => (vec ??= doc.getPage(n).then(p => vectorOfPage(p as never)).catch(() => null)),
+    });
   }
   return pages;
 }
@@ -106,7 +117,8 @@ export async function readDrawingFile(file: File): Promise<DrawingFile> {
     const text = await file.text();
     if (!readDxf(text).shapes.length) throw new Error("This DXF has no lines, circles or arcs");
     const pic = dxfPicture(text, PICTURE_PX);
-    return { name: file.name, kind: "dxf", pages: [{ thumb: dxfPicture(text, THUMB_PX), picture: async () => pic }], dxf: dxfTexts(text) };
+    const vec = dxfVector(readDxf(text).shapes);
+    return { name: file.name, kind: "dxf", pages: [{ thumb: dxfPicture(text, THUMB_PX), picture: async () => pic, vector: async () => vec }], dxf: dxfTexts(text) };
   }
   throw new Error("Open a PDF, PNG, JPG or DXF drawing");
 }

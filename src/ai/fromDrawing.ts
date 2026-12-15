@@ -7,6 +7,17 @@ import {
   type Compare, type DrawingTable, type Mark, type Problem, type RowKind,
 } from "./drawingIn";
 import { DRAWING_ACCEPT, readDrawingFile, type DrawingFile } from "./drawingFile";
+import { fillHoles, findHoles, holeRow, stockOf, type HoleGroup } from "./holeFind";
+
+/** What looking for hole centres in the drawing's lines gave. */
+export interface HoleLook {
+  /** found = the stock view was found; offscale = its circles disagree with the table's sizes; none = no view of the
+   * stock with circles; picture = the page has no lines to read. */
+  kind: "found" | "offscale" | "none" | "picture";
+  filled: number;
+  checked: number;
+  extra: HoleGroup[];
+}
 
 export type ViewName = "front" | "top" | "right" | "iso";
 export const VIEW_NAMES: ViewName[] = ["front", "top", "right", "iso"];
@@ -47,6 +58,8 @@ export class DrawingSection {
   private cmp: Compare | null = null;
   private views: Partial<Record<ViewName, string>> | null = null;
   private viewsWait = false;
+  private holes: HoleLook | null = null;
+  private finding = false;
 
   constructor(private host: DrawingHost) {}
 
@@ -54,7 +67,7 @@ export class DrawingSection {
     return {
       open: this.open, file: this.file?.name ?? "", pages: this.file?.pages.length ?? 0, page: this.page, table: this.table,
       problems: this.table ? tableProblems(this.table) : [], err: this.err, reading: !!this.reading, building: this.building,
-      compare: this.cmp, views: this.views ? Object.keys(this.views) : [],
+      compare: this.cmp, views: this.views ? Object.keys(this.views) : [], holes: this.holes, finding: this.finding,
     };
   }
   /** What a change elsewhere (provider, a request, a command) can change here. */
@@ -67,7 +80,8 @@ export class DrawingSection {
 
   html(): string {
     const tb = this.table, probs = tb ? tableProblems(tb) : [];
-    const missing = tb ? tb.rows.reduce((a, r) => a + Object.values(r.cells).filter(c => c.mark === "missing").length, 0) : 0;
+    // A through hole's depth is not asked for.
+    const missing = tb ? tb.rows.reduce((a, r) => a + Object.entries(r.cells).filter(([k, c]) => c.mark === "missing" && !(k === "depth" && r.thru)).length, 0) : 0;
     const count = tb ? (missing ? t("{n} missing", { n: missing }) : t("Ready to build")) : "";
     return `<details class="ai-fromdrw"${this.open ? " open" : ""}><summary>${t("Part from a drawing")}${count ? ` <span class="muted ai-fdn" data-v="fdcount">${esc(count)}</span>` : ""}</summary>
 <div class="ai-fdbody" data-fd="drop">
@@ -119,9 +133,29 @@ export class DrawingSection {
     return `<section class="ai-fdtab" aria-label="${esc(t("Feature table"))}">
   ${tb.scaled ? `<p class="ai-fdnote" data-v="fdinch">${t("Inch drawing: sizes were multiplied by 25.4")}</p>` : ""}
   ${head ? `<p class="ai-pbad" data-v="fdhead">${esc(t(head.msg))}</p>` : ""}
+  ${this.holesHtml(tb)}
   <ol class="ai-fdrows">${rows}</ol>
   <label class="ai-fdadd"><span class="sr-only">${t("Add a feature")}</span><select data-fd="add"><option value="">${t("Add a feature…")}</option>${add.map(k => `<option value="${k}">${t(KIND_LABEL[k])}</option>`).join("")}</select></label>
 </section>`;
+  }
+
+  /** Find holes button, what it found and the circles the table does not ask for. */
+  private holesHtml(tb: DrawingTable) {
+    if (!this.file) return "";
+    const why = this.finding ? "" : !stockOf(tb) ? "Type the stock size first" : "";
+    const btn = `<button type="button" class="btn small" data-fd="holes" ${why || this.finding ? `disabled${why ? ` title="${esc(t(why))}" aria-description="${esc(t(why))}"` : ""}` : ""}>${this.finding ? t("Looking for holes…") : t("Find holes in the drawing")}</button>`;
+    const h = this.holes;
+    let note = "";
+    if (h?.kind === "found") note = h.filled ? t("Hole centres came from the drawing's lines: check the ones marked Inferred")
+      : h.checked ? t("The drawing's lines confirm the hole sizes") : h.extra.length ? "" : t("The drawing's lines agree with the table");
+    else if (h?.kind === "offscale") note = t("The drawing is not to scale: type the hole centres");
+    else if (h?.kind === "none") note = t("No view of the part with holes was found in the drawing's lines");
+    else if (h?.kind === "picture") note = t("This drawing is a picture with no lines to read: type the hole centres");
+    const extra = h?.extra.length ? `<ul class="ai-fdextra">${h.extra.map((g, i) => {
+      const what = t("{n} × Ø{d} mm", { n: g.at.length, d: mm(g.d) });
+      return `<li data-fd-x="${i}"><span>${esc(t("Also drawn: {what}", { what }))}</span><button type="button" class="btn small" data-fd-xadd="${i}" aria-label="${esc(t("Add {what} as a hole", { what }))}">${t("Add as hole")}</button></li>`;
+    }).join("")}</ul>` : "";
+    return `<div class="ai-fdholes"><div class="row">${btn}</div>${why && !h ? `<p class="muted ai-dfmwhy" data-v="fdholeswhy">${esc(t(why))}</p>` : ""}${note ? `<p class="ai-fdnote${h!.kind === "found" && !h!.filled ? " ok" : ""}" role="status" data-v="fdholes" data-kind="${h!.kind}">${esc(note)}</p>` : ""}${extra}</div>`;
   }
 
   private buildHtml(probs: Problem[]) {
@@ -148,7 +182,7 @@ export class DrawingSection {
   click(e: Event): boolean {
     const el = e.target as HTMLElement;
     const pg = el.closest<HTMLElement>("[data-fd-page]");
-    if (pg) { this.page = +pg.dataset.fdPage!; this.host.redraw(); return true; }
+    if (pg) { this.page = +pg.dataset.fdPage!; this.holes = null; this.host.redraw(); return true; }
     const rm = el.closest<HTMLElement>("[data-fd-rm]");
     if (rm && this.table) {
       const i = +rm.dataset.fdRm!;
@@ -156,6 +190,18 @@ export class DrawingSection {
       this.host.redraw();
       // Focus goes to the next row's remove button, else Add a feature.
       (document.querySelector<HTMLElement>(`[data-fd-rm="${Math.min(i, this.table.rows.length - 1)}"]`) ?? document.querySelector<HTMLElement>('[data-fd="add"]'))?.focus();
+      return true;
+    }
+    const xa = el.closest<HTMLElement>("[data-fd-xadd]");
+    if (xa && this.table && this.holes) {
+      const i = +xa.dataset.fdXadd!, g = this.holes.extra[i];
+      if (!g) return true;
+      this.table.rows.push(holeRow(g));
+      this.holes.extra.splice(i, 1);
+      this.cmp = null; this.views = null;
+      const row = this.table.rows.length - 1;
+      this.host.redraw();
+      document.querySelector<HTMLElement>(`[data-fd-v="${row}:d"]`)?.focus();
       return true;
     }
     const b = el.closest<HTMLElement>("[data-fd]");
@@ -167,6 +213,7 @@ export class DrawingSection {
     else if (a === "stop") this.reading?.abort();
     else if (a === "hand") { this.table = { units: "mm", scaled: false, projection: "", rows: [newRow("block")] }; this.err = ""; this.host.redraw(); document.querySelector<HTMLElement>('[data-fd-v="0:L"]')?.focus(); }
     else if (a === "build") void this.build();
+    else if (a === "holes") void this.findHoles(true);
     return true;
   }
 
@@ -218,7 +265,7 @@ export class DrawingSection {
       this.file = await readDrawingFile(f);
       this.page = 0;
       // A new drawing starts with an empty table: the old one described another part.
-      this.table = null; this.cmp = null; this.views = null;
+      this.table = null; this.cmp = null; this.views = null; this.holes = null;
     } catch (e) { this.err = (e as Error).message; }
     this.loading = false;
     this.host.redraw();
@@ -235,7 +282,8 @@ export class DrawingSection {
       const pic = await f.pages[this.page].picture();
       const answer = await this.host.read(pic, readMessage(f.name, f.dxf), ac.signal);
       this.table = parseTable(answer);
-      this.cmp = null; this.views = null;
+      this.cmp = null; this.views = null; this.holes = null;
+      await this.findHoles(false);
     } catch (e) {
       const m = (e as Error).message;
       this.err = ac.signal.aborted || (e as Error).name === "AbortError" ? "Stopped: the table is as it was" : m;
@@ -244,6 +292,34 @@ export class DrawingSection {
     this.host.redraw();
     const first = this.table ? tableProblems(this.table)[0] : undefined;
     document.querySelector<HTMLElement>(first && first.key ? `[data-fd-v="${first.row}:${first.key}"]` : '[data-fd="build"]:not([disabled]), [data-fd="read"]')?.focus();
+  }
+
+  /** Hole centres the table lacks, from the page's lines. `asked` = the button: then a page with no lines says so too. */
+  private async findHoles(asked: boolean) {
+    const f = this.file, tb = this.table;
+    const stock = tb && stockOf(tb);
+    if (!f || !tb || !stock || this.finding) return;
+    const page = f.pages[this.page];
+    this.finding = true;
+    if (asked) this.host.redraw();
+    try {
+      const v = page.vector ? await page.vector() : null;
+      if (!v) { this.holes = { kind: "picture", filled: 0, checked: 0, extra: [] }; return; }
+      const found = findHoles(v, stock);
+      if (!found) { this.holes = { kind: "none", filled: 0, checked: 0, extra: [] }; return; }
+      // The table may have changed while the page was read: fill the one shown now.
+      const now = this.table;
+      if (!now) return;
+      const r = fillHoles(now, found);
+      if (r.offScale) { this.holes = { kind: "offscale", filled: 0, checked: 0, extra: [] }; return; }
+      this.table = r.table;
+      if (r.rows.length || r.checked.length) { this.cmp = null; this.views = null; }
+      this.holes = { kind: "found", filled: r.rows.length, checked: r.checked.length, extra: r.extra };
+    } catch { this.holes = { kind: "none", filled: 0, checked: 0, extra: [] }; }
+    finally {
+      this.finding = false;
+      if (asked) { this.host.redraw(); document.querySelector<HTMLElement>('[data-fd="holes"]')?.focus(); }
+    }
   }
 
   private async build() {
