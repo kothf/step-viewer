@@ -134,6 +134,7 @@ if (!document.createElement("canvas").getContext("webgl2")) {
   throw new Error("WebGL 2 is not available");
 }
 const viewer = new Viewer(vpEl);
+if (new URLSearchParams(location.search).has("nobatch")) viewer.batch.enabled = false;
 /** Board thermal maps: a thermal package shown on the model file it belongs to. */
 const thermal = new ThermalMaps({
   viewer,
@@ -315,6 +316,12 @@ const asm = new AsmController({
   partAt: (x, y) => {
     const r = viewer.renderer.domElement.getBoundingClientRect();
     const f = faceUnder(x - r.left, y - r.top);
+    if (!f && asm.isLight) {
+      // a lightweight assembly (FR-ASM-041) draws saved display meshes without faces: the component is still picked
+      const hit = viewer.pickMeshes(new THREE.Vector2(((x - r.left) / viewer.size.x) * 2 - 1, -((y - r.top) / viewer.size.y) * 2 + 1));
+      const part = hit ? viewer.partOf(hit.object) : null;
+      return part && hit ? { idx: viewer.parts.indexOf(part), face: -1, point: hit.point.toArray() as [number, number, number] } : null;
+    }
     return f ? { idx: viewer.parts.indexOf(f.part), face: f.part.data.faces.indexOf(f.face), point: f.point.toArray() as [number, number, number] } : null;
   },
   edgeAt: (x, y) => {
@@ -1360,7 +1367,7 @@ async function openMesh(buffer: ArrayBuffer, name: string) {
   await new Promise(r => setTimeout(r, 0));
   showModel(result.parts, result.tree, name, `sv:m:${name}:${buffer.byteLength || ""}`, t0);
   showKernelStatus();
-  toast(t("Mesh file: faces are found from the triangles, sizes in millimetres. Exact geometry and STEP export need a STEP, IGES or BREP file."));
+  toast(t("Mesh file: faces are found from the triangles, sizes in millimetres. To edit it as a solid or export STEP, use File ▸ Make part from model."));
 }
 
 // ---------- board thermal maps (FRS-thermal section 7) ----------
@@ -2163,7 +2170,7 @@ function renderProps() {
       const pmi = Object.entries(m.pmi);
       rows.push(["PMI / GD&T", pmi.length ? esc(pmi.map(([k, v]) => `${k.toLowerCase().replace(/_/g, " ")} ${v}`).join(", ")) + " " + t("(listed; not drawn)") : t("none")]);
     }
-    html += kv(rows) + `<p class="muted">${t("Click a face or edge to inspect it, or a part in the tree.")}</p>`;
+    html += kv(rows) + `<p class="muted">${asm.active && asm.isLight ? t("Opened lightweight: click a part in the tree, or build all parts to inspect faces and edges.") : t("Click a face or edge to inspect it, or a part in the tree.")}</p>`;
   }
   el.innerHTML = html;
   bindPropControls();
@@ -2238,6 +2245,7 @@ function updateHint() {
   if (state.tool === "select") {
     h.hidden = true;
     if (asm.active && asm.picking) { st.textContent = asm.pickHint(); return; }
+    if (asm.active && asm.regioning) { st.textContent = asm.regionHint(); return; }
     // Drawing marks for the Assistant: the pen's own prompt, not Smart measure's.
     const pen = aiPanel?.drawing ? aiPanel.penHint() : "";
     if (pen) { st.innerHTML = `<b>${t("Draw on the model")}</b>: ${esc(pen)} · ${t("Esc to end")}`; return; }
@@ -2851,15 +2859,24 @@ canvas.addEventListener("pointerup", e => {
   const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
   const btn = downAt.button;
   downAt = null;
-  if (moved > 4 || btn !== 0 || !viewer.parts.length || modeller.picking || asm.picking || (asm.active && sim.active) || thermal.probingNow() || (asm.active && asm.fillAt(e.clientX, e.clientY) >= 0)) return;
+  if (moved > 4 || btn !== 0 || !viewer.parts.length || modeller.picking || asm.picking || asm.regioning || (asm.active && sim.active) || thermal.probingNow() || (asm.active && asm.fillAt(e.clientX, e.clientY) >= 0)) return;
   lastPointer.x = e.clientX; lastPointer.y = e.clientY;
   const r = canvas.getBoundingClientRect();
   if (state.tool === "sectionFace") { sectionOnFace(faceUnder(e.clientX - r.left, e.clientY - r.top)); return; }
+  if (asm.active && asm.isLight && viewer.pickMeshes(new THREE.Vector2(((e.clientX - r.left) / viewer.size.x) * 2 - 1, -((e.clientY - r.top) / viewer.size.y) * 2 + 1))) { lightNote(); return; }
   if (e.altKey && state.tool === "select") { selectOther(e.clientX - r.left, e.clientY - r.top); return; }
   // Ctrl+click in a part (FR-SEL-007): adds or removes a face or edge of the selection that commands take.
   if ((e.ctrlKey || e.metaKey) && state.tool === "select" && modeller.ctrlPick(e)) return;
   handlePick(snapper.pick(e.clientX - r.left, e.clientY - r.top));
 });
+/** A click to measure on a lightweight assembly: its display meshes have no faces, so say how to get them (once per assembly). */
+let lightSaid = "";
+function lightNote() {
+  const id = asm.doc?.id ?? "";
+  if (lightSaid === id) return;
+  lightSaid = id;
+  toast(t("This assembly is open lightweight, so its faces cannot be measured yet."), "info", { label: t("Build all parts"), run: () => void asm.resolve() });
+}
 /** Select other (FR-SEL-004): Alt+click picks the next face behind, cycling at the same spot. */
 let otherAt: { x: number; y: number; i: number } | null = null;
 function selectOther(x: number, y: number) {
@@ -4187,6 +4204,8 @@ function massParts() {
 }
 function runMass() {
   if (!viewer.parts.length) return;
+  // a lightweight assembly has no exact volumes yet: build its parts first (FR-ASM-041)
+  if (asm.active && asm.isLight) { void asm.resolve("mass properties").then(() => massChanged()); return; }
   const parts = massParts();
   const density = validateDensity();
   if (density === null) return;
@@ -4443,9 +4462,39 @@ async function partFromModel() {
   if (!src) return;
   setLoading(true, t("Making a part from {name}…", { name: src.name }), 30);
   let ok = false;
+  if (isMeshName(src.name)) { await partFromMesh(src.name); return; }
   try { ok = await modeller.fromModel(src.data.slice(0), src.name); }
   finally { setLoading(false); }
   if (ok) toast(t("{name} is now a part: Save keeps it as a .mcadprt file, and Vault ▸ Save to vault puts it in the vault", { name: src.name.replace(/\.[^.]+$/, "") }), "success");
+}
+/** Mesh to solid (FR-MESH-001/002): the shown triangles of an STL/OBJ/3MF, as placed, become a part with one faceted solid. */
+async function partFromMesh(name: string) {
+  const shown = viewer.parts.filter(p => p.visible);
+  let nv = 0, ni = 0;
+  for (const p of shown) { nv += p.data.positions.length; ni += p.data.index.length; }
+  const pos = new Float32Array(nv), index = new Uint32Array(ni);
+  const v = new THREE.Vector3();
+  let at = 0, ai = 0;
+  for (const p of shown) {
+    const m = viewer.placing(p), d = p.data.positions, base = at / 3;
+    for (let i = 0; i < d.length; i += 3) { v.set(d[i], d[i + 1], d[i + 2]).applyMatrix4(m); pos[at++] = v.x; pos[at++] = v.y; pos[at++] = v.z; }
+    for (const k of p.data.index) index[ai++] = base + k;
+  }
+  let rep = null;
+  try { rep = await modeller.fromMesh(pos, index, name); }
+  finally { setLoading(false); }
+  if (!rep) return;
+  const stem = name.replace(/\.[^.]+$/, "");
+  const fixes: string[] = [];
+  if (rep.triangles > rep.kept) fixes.push(t("{n} empty or repeated triangle dropped|{n} empty or repeated triangles dropped", { n: rep.triangles - rep.kept }));
+  if (rep.flipped) fixes.push(t("{n} triangle turned to face out|{n} triangles turned to face out", { n: rep.flipped }));
+  if (rep.filled) fixes.push(t("{n} hole filled|{n} holes filled", { n: rep.filled }));
+  if (rep.cylinders) fixes.push(t("{n} cylinder made exact|{n} cylinders made exact", { n: rep.cylinders }));
+  if (rep.cones) fixes.push(t("{n} cone made exact|{n} cones made exact", { n: rep.cones }));
+  if (rep.faceted) fixes.push(t("{n} curved face left faceted|{n} curved faces left faceted", { n: rep.faceted }));
+  const what = rep.closed ? t("{name} is now a solid part with {n} face|{name} is now a solid part with {n} faces", { name: stem, n: rep.faces })
+    : t("{name} is now a part, but the mesh is not closed: it is a surface, not a solid", { name: stem });
+  toast(fixes.length ? `${what} (${fixes.join(", ")}).` : `${what}.`, rep.closed ? "success" : "warn");
 }
 function fileMenuLive(): LiveKind {
   if (drawing.open) return "drawing";
@@ -4732,8 +4781,8 @@ const fileMenu = new FileMenu({
   get partFromModel() {
     if (fileMenuLive() !== "model" || !modelSrc) return null;
     const ext = modelSrc.name.split(".").pop()?.toLowerCase() ?? "";
-    if (["step", "stp", "iges", "igs", "brep"].includes(ext)) return { run: () => void partFromModel(), why: "" };
-    return { run: null, why: ["stl", "obj", "3mf"].includes(ext) ? t("A mesh file has triangles, not exact faces: a part needs a STEP, IGES or BREP file") : t("Export this model as STEP, open the STEP file, then make the part from it") };
+    if (["step", "stp", "iges", "igs", "brep", "stl", "obj", "3mf"].includes(ext)) return { run: () => void partFromModel(), why: "" };
+    return { run: null, why: t("Export this model as STEP, open the STEP file, then make the part from it") };
   },
   async close() { const a = docs?.active; if (a) await docs!.close(a.id); },
   async closeAll() {

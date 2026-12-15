@@ -10,6 +10,11 @@ import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from "three-mesh-bvh";
 import type { PartData, TreeNode, V3 } from "../topology";
+import { PartBatch } from "./batch";
+
+/** The view counts as moving until this long after the camera last moved (so a pause of a frame in a drag does
+ *  not switch the batch to full meshes and back). */
+const MOVE_HOLD_MS = 150;
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -58,6 +63,14 @@ export class Viewer {
   animateViews = true;
   tangentEdges = (() => { try { return localStorage.getItem("mc:tangentEdges") !== "0"; } catch { return true; } })();
   edgeColor = new THREE.Color(0x111418);
+  /** Big assemblies: plain parts drawn as one mesh and one edge set (batch.ts); `?nobatch` turns it off. */
+  readonly batch = ((self: Viewer) => new PartBatch({
+    get parts() { return self.parts; }, get modelRoot() { return self.modelRoot; }, get mode() { return self.mode; },
+    get tangentEdges() { return self.tangentEdges; }, get edgeColor() { return self.edgeColor; },
+    get clipPlanes() { return self.clipPlanes; }, get size() { return self.size; },
+    get camera() { return self.camera; }, get moving() { return self.moving; },
+    invalidate: () => self.invalidate(), edgeSegs: p => self.edgeSegsOf(p.data),
+  }))(this);
 
   private dirty = true;
   private anim: ((t: number) => boolean) | null = null;
@@ -187,9 +200,21 @@ export class Viewer {
   }
   private orthoHeight: number | null = null;
 
+  /** Last time the camera moved (a drag, wheel, damping or a view animation). */
+  private lastMoveAt = -Infinity;
+  private stillTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The view is moving now (2c: the batch draws simpler meshes); recordings are always drawn whole. */
+  get moving() { return !this.bareKeep && performance.now() - this.lastMoveAt < MOVE_HOLD_MS; }
+
   private tick(t: number) {
     if (this.anim && !this.anim(t)) this.anim = null;
     const moved = this.controls.update();
+    if (moved || this.anim) {
+      this.lastMoveAt = performance.now();
+      // once it stops, one more picture drawn whole
+      if (this.stillTimer) clearTimeout(this.stillTimer);
+      this.stillTimer = setTimeout(() => { this.stillTimer = null; this.invalidate(); }, MOVE_HOLD_MS + 20);
+    }
     if (!this.dirty && !this.anim && !moved) return;
     this.dirty = false;
     this.updateClipRange();
@@ -232,6 +257,7 @@ export class Viewer {
   }
 
   private draw() {
+    this.batch.sync();
     const useAO = this.aoEnabled && this.clipPlanes.length === 0 && this.mode !== "xray" && this.mode !== "wireframe";
     if (useAO) {
       this.renderPass.camera = this.camera;
@@ -252,6 +278,7 @@ export class Viewer {
       p.edges.geometry.dispose();
       p.edgeMaterial.dispose();
     }
+    this.batch.forget();
     this.modelRoot.clear();
     this.overlay.clear();
     this.parts = [];

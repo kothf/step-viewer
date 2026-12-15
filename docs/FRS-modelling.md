@@ -739,6 +739,10 @@ Indicative effort for one developer with AI assistance: P0 3–4 weeks, P1 8–1
 - **FR-ASM-029** (P4, M) Mass properties of the assembly (existing panel) with per-component materials.
 - **FR-ASM-030** (P5, S) In-context design: edit a part inside the assembly, sketch on another component's faces, with external references listed and lockable ("lock external references").
 - **FR-ASM-031** (P4, S) Large assemblies: components beyond 300 load as lightweight (mesh only, from cache) until edited; the viewer's existing performance work applies.
+- **FR-ASM-040** (P7, M) Batched drawing: many plain components are drawn in a few draw calls; picking, highlights and appearance changes behave as with one mesh per component (docs/improvements-program.md item 2).
+- **FR-ASM-041** (P7, M) Lightweight open of large assemblies from stored previews; parts built only when needed (Resolve / Make lightweight). Done in 1.984.0: Open lightweight from (Settings ▸ Assemblies), Build all parts, build on demand.
+- **FR-ASM-042** (P7, M) Level of detail per part by its size on screen; tiny parts left out while the view turns. Done in 1.985.0 (only while the view moves; the still picture is unchanged).
+- **FR-ASM-043** (P7, S) Load only what is shown (display state or a box in the view). Done 1.986.0: hidden parts need no saved mesh, showing one loads only its part, Show a region… / Show all on the lightweight strip.
 
 ---
 

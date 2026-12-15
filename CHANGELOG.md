@@ -5,6 +5,52 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.988.0] - 2026-12-15
+
+### Added
+
+- Round faces of a mesh come back exact: when File ▸ Make part from model turns an STL, OBJ or 3MF into a part, round holes, bosses and countersinks are fitted and rebuilt as true cylinders and cones, so a hole of 64 facets gives one round face of its own diameter that measures, fillets and exports as a real cylinder. The message says how many cylinders and cones were made exact and how many curved faces (fillets, spheres, free-form shapes) stay faceted. A block with four Ø 8 holes exported at Fine comes back with 10 faces, its volume within 0.1 % and each diameter within 0.01 mm.
+
+## [1.987.0] - 2026-12-15
+
+### Added
+
+- Mesh files become solid parts: File ▸ Make part from model now works on STL, OBJ and 3MF files. Corners are joined, empty and repeated triangles dropped, triangles facing the wrong way turned out and holes in the mesh filled, and flat neighbouring triangles are merged into one face. A message says what was fixed. A closed mesh gives a solid you can cut, fillet, measure and export as STEP; a mesh that is not closed gives a surface and says so. A 335,000-triangle mesh takes about 9 seconds.
+
+## [1.986.0] - 2026-12-15
+
+### Added
+
+- Large assemblies load only what is shown: an assembly saved with some components hidden opens lightweight even when the hidden ones have no saved display mesh, and showing one of them builds only its part. The lightweight strip says how many components are shown and has Show a region… (drag a box in the view: what it touches stays shown, the rest is hidden, one Undo step) and Show all. Saving keeps the meshes loaded so far.
+
+## [1.985.0] - 2026-12-15
+
+### Changed
+
+- Large assemblies turn more smoothly: while you turn, pan or zoom the view, parts too small to see are left out, small parts are drawn with simpler shapes and edges are drawn only on larger parts. As soon as the view stops, every part is drawn in full again, so the picture at rest is exactly as before. On a 2000-component assembly about a seventh of the triangles are drawn while turning.
+
+## [1.984.0] - 2026-12-15
+
+### Added
+
+- Large assemblies open lightweight: an assembly of 300 components or more that was saved with its display meshes opens showing those meshes without building its parts. A 2000-component assembly is ready in under 2 seconds instead of about 6, with half the memory. A strip and the tree say it is lightweight. Moving, hiding and colouring components work at once; mates, measuring, interference, the BOM, drawings, studies and other commands build the parts first and say so, and Build all parts builds them straight away. The size is set in Settings ▸ Assemblies ▸ Open lightweight from (0 = always build).
+
+## [1.983.0] - 2026-12-15
+
+### Changed
+
+- Large assemblies draw much faster: from 150 parts on screen, parts shown plainly are drawn together in one pass instead of one by one. A 2000-component assembly went from about 4000 draw calls a frame to 5, and from 79 ms to 5.5 ms of work per frame. Picking, highlights, colours, hiding and see-through parts work as before: a part that changes is drawn on its own straight away and joins the others again once the view is still.
+
+## [1.982.0] - 2026-12-15
+
+### Added
+
+- Assistant, Part from a drawing: hole centres from the drawing's own lines. After the assistant reads a PDF or DXF drawing, or when you press Find holes in the drawing, MöbiusCAD looks for the view that shows the part's outline at the table's size, measures the circles inside it and fills in the hole centres the table lacks, marked Inferred. Circles the table does not mention are offered as more holes. A drawing that is not to scale, or a picture with no lines, fills nothing and says so. Checked on four makers' datasheets (40 mm fan, two TO-220 drawings, SOIC-8).
+
+### Fixed
+
+- Assistant, Part from a drawing: the count of missing values no longer counts the depth of a through hole.
+
 ## [1.981.0] - 2026-12-15
 
 ### Fixed
@@ -7019,7 +7065,14 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.981.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.988.0...HEAD
+[1.988.0]: https://github.com/kothf/step-viewer/compare/v1.987.0...v1.988.0
+[1.987.0]: https://github.com/kothf/step-viewer/compare/v1.986.0...v1.987.0
+[1.986.0]: https://github.com/kothf/step-viewer/compare/v1.985.0...v1.986.0
+[1.985.0]: https://github.com/kothf/step-viewer/compare/v1.984.0...v1.985.0
+[1.984.0]: https://github.com/kothf/step-viewer/compare/v1.983.0...v1.984.0
+[1.983.0]: https://github.com/kothf/step-viewer/compare/v1.982.0...v1.983.0
+[1.982.0]: https://github.com/kothf/step-viewer/compare/v1.981.0...v1.982.0
 [1.981.0]: https://github.com/kothf/step-viewer/compare/v1.980.0...v1.981.0
 [1.980.0]: https://github.com/kothf/step-viewer/compare/v1.979.0...v1.980.0
 [1.979.0]: https://github.com/kothf/step-viewer/compare/v1.978.0...v1.979.0

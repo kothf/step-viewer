@@ -1775,6 +1775,10 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 /* Isolate in assemblies (gap list A1/A2): a small bar at the bottom of the view while isolated. */
 .asm-iso { position: absolute; bottom: 12px; left: 16px; right: 16px; margin-inline: auto; width: fit-content; max-width: calc(100% - 32px); z-index: 6; display: flex; gap: 8px; align-items: center; padding: 5px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow); font-size: 12px; }
 .asm-iso select, .asm-iso button { font-size: 12px; }
+.asm-light { bottom: 96px; max-width: min(760px, calc(100% - 32px)); }
+.asm-light span { min-width: 0; }
+.asm-light button { flex: none; }
+.ft-row.ft-light .ft-ico { opacity: .55; }
 .asm-refs { bottom: 54px; max-width: min(720px, calc(100% - 32px)); }
 .asm-refs span { min-width: 0; }
 .asm-refs button { flex: none; }

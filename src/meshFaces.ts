@@ -45,11 +45,57 @@ export function facetFaces(name: string, pos: ArrayLike<number>, idx: ArrayLike<
     corner[c] = w;
   }
 
-  // ---- triangles: drop degenerate ones, keep normals and areas ----
+  // ---- triangles grouped into faces ----
+  const tris0: number[] = [];
+  for (let c = 0; c + 2 < nCorner; c += 3) tris0.push(corner[c], corner[c + 1], corner[c + 2]);
+  const { tris, N, A, face: faceOfTri, flat: flatFace } = meshGroups(V, tris0);
+  const nt = tris.length / 3;
+
+  // ---- write faces: each with its own vertices; curved faces get smooth normals ----
+  const faceOf = new Map<number, number[]>();
+  for (let t = 0; t < nt; t++) {
+    const f = faceOfTri[t];
+    const l = faceOf.get(f);
+    if (l) l.push(t); else faceOf.set(f, [t]);
+  }
+  const P: number[] = [], Nn: number[] = [], I: number[] = [];
+  const faces: FacetedMesh["brep_faces"] = [];
+  for (const [f, list] of faceOf) {
+    const first = I.length / 3;
+    const flat = flatFace[f];
+    const local = new Map<number, number>();
+    const acc = new Map<number, [number, number, number]>();
+    if (!flat) for (const t of list) for (let k = 0; k < 3; k++) {
+      const w = tris[3 * t + k];
+      const s = acc.get(w) ?? [0, 0, 0];
+      s[0] += N[3 * t] * A[t]; s[1] += N[3 * t + 1] * A[t]; s[2] += N[3 * t + 2] * A[t];
+      acc.set(w, s);
+    }
+    for (const t of list) for (let k = 0; k < 3; k++) {
+      const w = tris[3 * t + k];
+      let li = local.get(w);
+      if (li === undefined) {
+        li = P.length / 3;
+        local.set(w, li);
+        P.push(V[3 * w], V[3 * w + 1], V[3 * w + 2]);
+        if (flat) Nn.push(N[3 * t], N[3 * t + 1], N[3 * t + 2]);
+        else { const s = acc.get(w)!, l = Math.hypot(s[0], s[1], s[2]) || 1; Nn.push(s[0] / l, s[1] / l, s[2] / l); }
+      }
+      I.push(li);
+    }
+    faces.push({ first, last: I.length / 3 - 1, color: null });
+  }
+  return { name, color, brep_faces: faces, attributes: { position: { array: P }, normal: { array: Nn } }, index: { array: I } };
+}
+
+/** Triangles grouped into faces: kept triangles (degenerate ones dropped), their unit normals and areas, the face of
+ * each triangle (flat regions, and runs of gently bending facets joined into one curved face) and whether a face is
+ * one flat region. Shared by facetFaces and mesh to solid (src/kernel/meshSolid.ts). */
+export function meshGroups(V: ArrayLike<number>, T: ArrayLike<number>): { tris: number[]; N: number[]; A: number[]; face: Int32Array; flat: boolean[] } {
   const tris: number[] = [];
   const N: number[] = [], A: number[] = [];
-  for (let c = 0; c + 2 < nCorner; c += 3) {
-    const a = corner[c], b = corner[c + 1], d = corner[c + 2];
+  for (let c = 0; c + 2 < T.length; c += 3) {
+    const a = T[c], b = T[c + 1], d = T[c + 2];
     if (a === b || b === d || a === d) continue;
     const ux = V[3 * b] - V[3 * a], uy = V[3 * b + 1] - V[3 * a + 1], uz = V[3 * b + 2] - V[3 * a + 2];
     const vx = V[3 * d] - V[3 * a], vy = V[3 * d + 1] - V[3 * a + 1], vz = V[3 * d + 2] - V[3 * a + 2];
@@ -114,39 +160,11 @@ export function facetFaces(name: string, pos: ArrayLike<number>, idx: ArrayLike<
     for (const b of smoothNb[r]) if (!isPlane[b]) { const x = find(r), y = find(b); if (x !== y) parent[x] = y; }
   }
 
-  // ---- write faces: each with its own vertices; curved faces get smooth normals ----
-  const faceOf = new Map<number, number[]>();
-  for (let t = 0; t < nt; t++) {
-    const f = find(region[t]);
-    const l = faceOf.get(f);
-    if (l) l.push(t); else faceOf.set(f, [t]);
-  }
-  const P: number[] = [], Nn: number[] = [], I: number[] = [];
-  const faces: FacetedMesh["brep_faces"] = [];
-  for (const [f, list] of faceOf) {
-    const first = I.length / 3;
-    const flat = isPlane[f] && parent[f] === f && list.every(t => region[t] === f);
-    const local = new Map<number, number>();
-    const acc = new Map<number, [number, number, number]>();
-    if (!flat) for (const t of list) for (let k = 0; k < 3; k++) {
-      const w = tris[3 * t + k];
-      const s = acc.get(w) ?? [0, 0, 0];
-      s[0] += N[3 * t] * A[t]; s[1] += N[3 * t + 1] * A[t]; s[2] += N[3 * t + 2] * A[t];
-      acc.set(w, s);
-    }
-    for (const t of list) for (let k = 0; k < 3; k++) {
-      const w = tris[3 * t + k];
-      let li = local.get(w);
-      if (li === undefined) {
-        li = P.length / 3;
-        local.set(w, li);
-        P.push(V[3 * w], V[3 * w + 1], V[3 * w + 2]);
-        if (flat) Nn.push(N[3 * t], N[3 * t + 1], N[3 * t + 2]);
-        else { const s = acc.get(w)!, l = Math.hypot(s[0], s[1], s[2]) || 1; Nn.push(s[0] / l, s[1] / l, s[2] / l); }
-      }
-      I.push(li);
-    }
-    faces.push({ first, last: I.length / 3 - 1, color: null });
-  }
-  return { name, color, brep_faces: faces, attributes: { position: { array: P }, normal: { array: Nn } }, index: { array: I } };
+  const face = new Int32Array(nt);
+  for (let t = 0; t < nt; t++) face[t] = find(region[t]);
+  const flat: boolean[] = new Array(R).fill(false);
+  const pure = new Array(R).fill(true);
+  for (let t = 0; t < nt; t++) if (region[t] !== face[t]) pure[face[t]] = false;
+  for (let r = 0; r < R; r++) flat[r] = isPlane[r] && parent[r] === r && pure[r];
+  return { tris, N, A, face, flat };
 }

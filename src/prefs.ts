@@ -11,7 +11,7 @@ export type PrefKey =
   | "tangentEdges" | "projection" | "animateView" | "navCube" | "lasso" | "pickRadius"
   | "diskCache" | "cacheLimit" | "spareKernel" | "kernelWorkers" | "simThreads" | "drawHelper" | "nativeSolver" | "flowGpu"
   | "drwSize" | "drwPortrait" | "drwFormat" | "drwProjection" | "drwText" | "drwArrow" | "drwLines" | "drwLin" | "drwAng" | "drwAuthor" | "drwCompany"
-  | "asmCollide" | "toolboxAuto" | "asmFillHoles" | "asmBom" | "simPasses" | "simAmbient" | "simAuto" | "flowLevel" | "tunnelLevel" | "windSpeed";
+  | "asmCollide" | "toolboxAuto" | "asmFillHoles" | "asmBom" | "asmLightFrom" | "simPasses" | "simAmbient" | "simAuto" | "flowLevel" | "tunnelLevel" | "windSpeed";
 
 export interface Prefs {
   /** Turn the view normal to the sketch plane when a sketch opens. */
@@ -99,6 +99,8 @@ export interface Prefs {
   asmFillHoles: boolean;
   /** Assemblies: what the bill of materials lists first: top-level components or every part. */
   asmBom: "top" | "parts";
+  /** Assemblies: open from this many shown components lightweight (drawn from the saved display meshes, parts built when a command needs them); 0 = never. */
+  asmLightFrom: number;
   /** Analysis: passes of a new static or thermal study (1..6). */
   simPasses: number;
   /** Analysis: ambient temperature of a new thermal study, °C. */
@@ -130,7 +132,7 @@ export const DEFAULT_PREFS: Prefs = {
   diskCache: true, cacheLimit: 0, spareKernel: true, kernelWorkers: -1, simThreads: 0, drawHelper: true, nativeSolver: true, flowGpu: false,
   drwSize: "A3", drwPortrait: false, drwFormat: "iso", drwProjection: "first", drwText: 3.5, drwArrow: "filled", drwLines: 0.35, drwLin: -1, drwAng: -1,
   drwAuthor: "", drwCompany: "",
-  asmCollide: false, toolboxAuto: true, asmFillHoles: true, asmBom: "top",
+  asmCollide: false, toolboxAuto: true, asmFillHoles: true, asmBom: "top", asmLightFrom: 300,
   simPasses: 3, simAmbient: 25, simAuto: true, flowLevel: 4, tunnelLevel: 2, windSpeed: 10,
 };
 
@@ -183,7 +185,7 @@ export const PREF_STORE: Record<PrefKey, string> = {
   drwSize: "mc:drwSize", drwPortrait: "mc:drwPortrait", drwFormat: "mc:drwFormat", drwProjection: "mc:drwProjection", drwText: "mc:drwText",
   drwArrow: "mc:drwArrow", drwLines: "mc:drwLines", drwLin: "mc:drwLin", drwAng: "mc:drwAng", drwAuthor: "mc:drwAuthor", drwCompany: "mc:drwCompany",
   // the assembly bar, the Toolbox panel and the BOM dialog write the first three themselves
-  asmCollide: "mc:asmCollide", toolboxAuto: "mc:toolboxAuto", asmFillHoles: "mc:asmFillHoles", asmBom: "mc:asmBom",
+  asmCollide: "mc:asmCollide", toolboxAuto: "mc:toolboxAuto", asmFillHoles: "mc:asmFillHoles", asmBom: "mc:asmBom", asmLightFrom: "mc:asmLightFrom",
   simPasses: "mc:simPasses", simAmbient: "mc:simAmbient", simAuto: "mc:simAuto", flowLevel: "mc:flowLevel", tunnelLevel: "mc:tunnelLevel", windSpeed: "mc:windSpeed",
 };
 
@@ -207,6 +209,7 @@ export function parsePref<K extends PrefKey>(k: K, raw: string | null): Prefs[K]
     if (k === "simPasses") return (Number.isInteger(n) && n >= 1 && n <= 6 ? n : def) as Prefs[K];
     if (k === "flowLevel" || k === "tunnelLevel") return (Number.isInteger(n) && n >= 1 && n <= 7 ? n : def) as Prefs[K];
     if (k === "windSpeed") return (Number.isFinite(n) && n > 0 && n <= 1000 ? n : def) as Prefs[K];
+    if (k === "asmLightFrom") return (Number.isInteger(n) && n >= 0 && n <= 100000 ? n : def) as Prefs[K];
     if (k === "kernelWorkers") return (Number.isFinite(n) && n >= 0 ? Math.min(MAX_WORKERS, Math.round(n)) : def) as Prefs[K];
     if (!Number.isFinite(n) || n < 0) return def;
     if ((k === "lenStep" || k === "angStep") && n <= 0) return def;

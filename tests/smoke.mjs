@@ -11,7 +11,8 @@
  */
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import { holeBlock, holeBlockVolume } from "./fixtures/mesh/holeBlock.mjs";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { extname, join, resolve, sep } from "node:path";
 import { chromium } from "playwright";
@@ -19048,7 +19049,7 @@ try {
     await ctx.close();
   }
 
-  // --- model 1.932: File ▸ Make part from model turns an opened STEP into a part; a mesh file says why it cannot ---
+  // --- model 1.932: File ▸ Make part from model turns an opened STEP into a part; 1.987: a mesh file into a solid part too ---
   if (inShard(6)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const mm = await ctx.newPage();
@@ -19075,8 +19076,35 @@ try {
     await mm.click('#file-menu [data-f="part-model"]');
     await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
     const made = await mm.evaluate(() => { const d = window.__sv.modeller.store.doc; return { name: d.name, feats: d.features.map(f => f.type).join(), v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]) }; });
-    check(mesh.off && /mesh/i.test(mesh.why) && !step.off && made.name === "Cube 10x10" && made.feats === "import" && Math.abs(made.v - 1000) < 1e-3,
-      `model 1.932: Make part from model turns a STEP into a part with one imported body, and says why a mesh file cannot (${JSON.stringify({ mesh, step, made })})`);
+    // 1.987 (FR-MESH-001): the STL opened again becomes a solid part (faces built from its triangles, flat ones merged)
+    await mm.setInputFiles("#file-input", [join(tf, "Cube 10x10.stl")]);
+    await mm.waitForFunction(() => !window.__sv.modeller.active && window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await mm.waitForTimeout(500);
+    await item();
+    await mm.click('#file-menu [data-f="part-model"]');
+    await mm.waitForFunction(() => [...document.querySelectorAll("#toasts .toast")].some(t => /solid part with/.test(t.textContent)), null, { timeout: 120000 });
+    await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
+    const solid = await mm.evaluate(() => ({ feats: window.__sv.modeller.store.doc.features.map(f => f.type).join(), v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]), toast: [...document.querySelectorAll("#toasts .toast")].map(t => t.textContent).find(t => /solid part with/.test(t)) }));
+    check(!mesh.off && !step.off && made.name === "Cube 10x10" && made.feats === "import" && Math.abs(made.v - 1000) < 1e-3,
+      `model 1.932: Make part from model turns a STEP into a part with one imported body (${JSON.stringify({ mesh, step, made })})`);
+    check(solid.feats === "import" && Math.abs(solid.v - 1000) < 1e-2 && /6 faces/.test(solid.toast ?? ""),
+      `model 1.987: Make part from model turns a cube STL into a solid part of 1000 mm³ with 6 faces (${JSON.stringify(solid)})`);
+    // 1.988 (FR-MESH-003): a block with a round hole as a 64-gon comes back with an exact cylinder, 7 faces, its exact volume
+    const hb = holeBlock(), buf = Buffer.alloc(84 + 50 * hb.length);
+    buf.writeUInt32LE(hb.length, 80);
+    hb.forEach((t, i) => { let o = 84 + 50 * i + 12; for (const q of t) for (const v of q) { buf.writeFloatLE(v, o); o += 4; } });
+    const hbFile = join(tmpdir(), "Hole block.stl");
+    await writeFile(hbFile, buf);
+    await mm.setInputFiles("#file-input", [hbFile]);
+    await mm.waitForFunction(() => !window.__sv.modeller.active && window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await mm.waitForTimeout(500);
+    await item();
+    await mm.click('#file-menu [data-f="part-model"]');
+    await mm.waitForFunction(() => [...document.querySelectorAll("#toasts .toast")].some(t => /Hole block is now a solid part/.test(t.textContent)), null, { timeout: 120000 });
+    await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
+    const exactHole = await mm.evaluate(() => ({ v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]), toast: [...document.querySelectorAll("#toasts .toast")].map(t => t.textContent).find(t => /Hole block is now a solid part/.test(t)) }));
+    check(Math.abs(exactHole.v - holeBlockVolume()) < 0.5 && /7 faces/.test(exactHole.toast ?? "") && /1 cylinder made exact/.test(exactHole.toast ?? ""),
+      `model 1.988: a block STL with a round hole becomes a solid with an exact cylinder, 7 faces, ${holeBlockVolume().toFixed(1)} mm³ (${JSON.stringify(exactHole)})`);
     await ctx.close();
   }
 
@@ -21926,6 +21954,36 @@ return JSON.stringify({ out, ev, tm });`);
     const gone = await mp.evaluate(() => !document.querySelector(".ai-fd-cmp") && !document.querySelector("#rp-ai .ai-review"));
     check(Math.abs(got.vol - (60000 - (4 - Math.PI) * 250)) < 0.05 && /100 × 60 × 10/.test(got.box) && got.rows.length === 2 && got.rows.every(Boolean) && got.review && gone,
       `1.955: Part from a drawing by hand builds block + fillet with no provider, every row found, Discard takes it back (${JSON.stringify({ got, gone })})`);
+    // 1.982: a DXF plate 100 × 60 with 4 × Ø6.6 and one Ø10: Find holes fills the Ø6.6 row's centres from the lines
+    // (marked Inferred) and offers the Ø10 as another hole (FR-AI-034, R1-1).
+    const dxf = (() => {
+      const o = ["0", "SECTION", "2", "ENTITIES"];
+      const line = (a, b, c, d) => o.push("0", "LINE", "8", "0", "10", a, "20", b, "11", c, "21", d);
+      const circ = (x, y, r) => o.push("0", "CIRCLE", "8", "0", "10", x, "20", y, "40", r);
+      line(0, 0, 100, 0); line(100, 0, 100, 60); line(100, 60, 0, 60); line(0, 60, 0, 0);
+      for (const [x, y] of [[10, 10], [90, 10], [10, 50], [90, 50]]) circ(x, y, 3.3);
+      circ(50, 30, 5);
+      o.push("0", "ENDSEC", "0", "EOF");
+      return o.join("\n");
+    })();
+    await mp.setInputFiles('.ai-fromdrw [data-fd="input"]', { name: "plate.dxf", mimeType: "application/dxf", buffer: Buffer.from(dxf) });
+    await mp.waitForSelector('[data-v="fdfile"]');
+    await mp.click('.ai-fromdrw [data-fd="hand"]');
+    for (const [k, v] of [["L", "100"], ["W", "60"], ["H", "8"]]) { await mp.fill(`[data-fd-v="0:${k}"]`, v); await mp.press(`[data-fd-v="0:${k}"]`, "Tab"); }
+    await mp.selectOption('[data-fd="add"]', "hole");
+    await mp.fill('[data-fd-v="1:d"]', "6.6");
+    await mp.press('[data-fd-v="1:d"]', "Tab");
+    await mp.check('[data-fd-thru="1"]');
+    await mp.click('[data-fd="holes"]');
+    await mp.waitForSelector('[data-v="fdholes"]', { timeout: 30000 }).catch(() => {});
+    const holes = await mp.evaluate(() => ({
+      at: document.querySelector('[data-fd-v="1:at"]')?.value, mark: document.querySelector('[data-fd-v="1:at"]')?.parentElement?.querySelector(".ai-cellmark")?.dataset.mark,
+      note: document.querySelector('[data-v="fdholes"]')?.dataset.kind, extra: document.querySelectorAll("[data-fd-xadd]").length,
+    }));
+    await mp.click('[data-fd-xadd="0"]').catch(() => {});
+    const added = await mp.evaluate(() => ({ d: document.querySelector('[data-fd-v="2:d"]')?.value, at: document.querySelector('[data-fd-v="2:at"]')?.value }));
+    check(holes.at === "10, 10; 90, 10; 10, 50; 90, 50" && holes.mark === "inferred" && holes.note === "found" && holes.extra === 1 && added.d === "10" && added.at === "50, 30",
+      `1.982: Find holes fills hole centres from a DXF's lines and offers the other circle (${JSON.stringify({ holes, added })})`);
     await ctx.close();
   }
   if (inShard(6)) {
@@ -23401,6 +23459,126 @@ return res.maxDisplacement;`);
     const gone = await mp.evaluate(() => ({ mode: window.__sv.model.mode().kind, n: window.__sv.model.store.doc.features.length }));
     check(open.mode !== "none" && open.focus && after.n === n0 && gone.mode === "none" && gone.n === n0,
       `1.923: the Plane panel takes the keyboard, Ctrl+Z in it leaves the sketch before it, Esc closes it (${JSON.stringify({ open, after, gone, n0 })})`);
+    await ctx.close();
+  }
+  if (inShard(4)) {
+    // 1.983 (FR-ASM-040): 150+ plain parts are drawn as one mesh and one edge set; a part that changes leaves the batch at once.
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const bp = await ctx.newPage();
+    bp.on("pageerror", e => errors.push(e.message));
+    await bp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await bp.goto(`${origin}/index.html?debug&nokernel`);
+    await bp.waitForFunction(() => window.__sv);
+    const r = await bp.evaluate(async () => {
+      const v = window.__sv.viewer;
+      const box = (x, y) => {
+        const P = [], N = [];
+        for (let i = 0; i < 8; i++) { const a = [i & 1, (i >> 1) & 1, (i >> 2) & 1]; P.push(x + a[0], y + a[1], a[2]); N.push(a[0] - 0.5, a[1] - 0.5, a[2] - 0.5); }
+        const I = [0,2,1, 1,2,3, 4,5,6, 5,7,6, 0,1,4, 1,5,4, 2,6,3, 3,6,7, 0,4,2, 2,4,6, 1,3,5, 3,7,5];
+        const E = [];
+        for (const [a, b] of [[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]]) E.push(...P.slice(3 * a, 3 * a + 3), ...P.slice(3 * b, 3 * b + 3));
+        return { name: `B${x}_${y}`, positions: new Float32Array(P), normals: new Float32Array(N), index: new Uint32Array(I), edgeSegs: new Float32Array(E),
+          color: [0.6, 0.65, 0.7], faces: [{ id: 0, triStart: 0, triCount: 12 }], edges: [], bboxMin: [x, y, 0], bboxMax: [x + 1, y + 1, 1], closed: true, volume: 1 };
+      };
+      const parts = []; for (let i = 0; i < 200; i++) parts.push(box((i % 20) * 2, Math.floor(i / 20) * 2));
+      v.load(parts, { name: "Big", parts: parts.map((_, i) => i), children: [] });
+      const frames = () => new Promise(res => { let n = 0; const f = () => { v.invalidate(); if (++n < 30) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); });
+      await frames(); await new Promise(res => setTimeout(res, 600)); await frames();
+      const on = v.batch.active, n = v.batch.count, calls = v.renderer.info.render.calls;
+      // R2-4: picking still finds the part under the pointer.
+      const p = v.parts[45], c = p.center.clone().project(v.camera);
+      const hit = v.pickMeshes({ x: c.x, y: c.y, isVector2: true });
+      p.material.emissive.setHex(0x334455); v.invalidate(); await frames();
+      const left = p.material.visible && v.batch.count === 199;
+      p.material.emissive.setHex(0); v.invalidate(); await new Promise(res => setTimeout(res, 600)); await frames();
+      // 1.985 (FR-ASM-042): while the view turns, parts too small to see are left out and edges drop; still = every triangle again.
+      const g = v.batch.mesh.geometry, cam = v.camera, t = v.controls.target;
+      const keep = cam.position.clone();
+      cam.position.copy(t).addScaledVector(keep.clone().sub(t), 400); cam.updateMatrixWorld(); if (cam.isOrthographicCamera) { cam.zoom /= 400; cam.updateProjectionMatrix(); }
+      v.lastMoveAt = performance.now(); v.render();
+      const moving = { ...v.batch.lod, count: g.drawRange.count };
+      v.lastMoveAt = -Infinity; v.render();
+      const still = g.drawRange.count;
+      cam.position.copy(keep); if (cam.isOrthographicCamera) { cam.zoom *= 400; cam.updateProjectionMatrix(); } v.invalidate();
+      return { on, n, calls, hit: hit?.object?.userData?.partIdx, left, back: v.batch.count, builds: v.batch.builds, moving, still };
+    });
+    check(r.on && r.n === 200 && r.calls < 20 && r.hit === 45 && r.left && r.back === 200,
+      `asm 1.983: 200 parts are drawn in ${r.calls} draw calls; picking still finds part 45 (${r.hit}); a highlighted part leaves the batch and comes back (${JSON.stringify(r)})`);
+    check(r.moving.tris < 2400 && r.moving.segs === 0 && r.moving.count < 7200 && r.still === Infinity,
+      `asm 1.985: turning a far view draws fewer triangles and no edges; at rest every triangle is drawn again (${JSON.stringify({ moving: r.moving, still: r.still })})`);
+    await ctx.close();
+  }
+  if (inShard(4)) {
+    // 1.984 (FR-ASM-041): an assembly saved with its display meshes opens lightweight: shown at once, nothing built,
+    // a strip says so; Build all parts builds them, and a command that needs faces (Mate) builds first.
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const lp = await ctx.newPage();
+    lp.on("pageerror", e => errors.push(e.message));
+    await lp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await lp.goto(`${origin}/index.html?debug`);
+    await lp.waitForFunction(() => window.__sv);
+    const src = (await import("node:fs")).readFileSync(resolve("tests/fixtures/ai/two-blocks.mcadasm"));
+    await lp.setInputFiles("#file-input", { name: "two-blocks.mcadasm", mimeType: "application/zip", buffer: src });
+    await lp.waitForFunction(() => window.__sv.asm.builtN > 0 && !window.__sv.asm.building, null, { timeout: 120000 });
+    const saved = await lp.evaluate(async () => Array.from(await window.__sv.asm.bytes(false)));
+    const openLight = async () => {
+      await lp.goto(`${origin}/index.html?debug&light`);
+      await lp.waitForFunction(() => window.__sv);
+      await lp.setInputFiles("#file-input", { name: "two-blocks.mcadasm", mimeType: "application/zip", buffer: Buffer.from(saved) });
+      await lp.waitForFunction(() => window.__sv.asm.active && window.__sv.viewer.parts.length > 0 && !window.__sv.asm.building, null, { timeout: 60000 });
+      await lp.waitForTimeout(300);
+    };
+    await openLight();
+    const l1 = await lp.evaluate(() => ({ light: window.__sv.asm.isLight, built: window.__sv.asm.builtN, parts: window.__sv.viewer.parts.length,
+      strip: document.querySelector("#asm-light")?.textContent ?? "", mark: !!document.querySelector("#asm-tree [data-v=light]") }));
+    await lp.click('#asm-light [data-light="build"]');
+    await lp.waitForFunction(() => window.__sv.asm.builtN > 0 && !window.__sv.asm.building, null, { timeout: 120000 });
+    const l2 = await lp.evaluate(() => ({ light: window.__sv.asm.isLight, strip: !!document.querySelector("#asm-light"), mark: !!document.querySelector("#asm-tree [data-v=light]") }));
+    await openLight();
+    await lp.evaluate(() => window.__sv.asm.command("mate"));
+    await lp.waitForFunction(() => window.__sv.asm.builtN > 0 && !window.__sv.asm.building, null, { timeout: 120000 });
+    await lp.waitForTimeout(300);
+    const l3 = await lp.evaluate(() => ({ light: window.__sv.asm.isLight, panel: !!window.__sv.asm.mating }));
+    check(l1.light && l1.built === 0 && l1.parts === 3 && /lightweight/.test(l1.strip) && l1.mark && !l2.light && !l2.strip && !l2.mark && !l3.light && l3.panel,
+      `asm 1.984: a saved assembly opens lightweight (nothing built, strip and tree mark), Build all parts builds it, Mate builds first (${JSON.stringify({ l1, l2, l3 })})`);
+    // 1.986 (FR-ASM-043): a hidden component whose part has no saved mesh is loaded alone when shown (nothing else built);
+    // Show a region keeps what a box touches and hides the rest; Show all brings them back.
+    await lp.goto(`${origin}/index.html?debug`);
+    await lp.waitForFunction(() => window.__sv);
+    await lp.setInputFiles("#file-input", { name: "two-blocks.mcadasm", mimeType: "application/zip", buffer: src });
+    await lp.waitForFunction(() => window.__sv.asm.builtN > 0 && !window.__sv.asm.building, null, { timeout: 120000 });
+    await lp.evaluate(() => window.__sv.asm.change(d => {
+      const c = d.components[d.components.length - 1];
+      d.parts.own = JSON.parse(JSON.stringify(d.parts[c.part]));
+      c.part = "own"; c.hidden = true;
+    }));
+    await lp.waitForFunction(() => !window.__sv.asm.building, null, { timeout: 120000 });
+    await lp.waitForTimeout(300);
+    const saved2 = await lp.evaluate(async () => Array.from(await window.__sv.asm.bytes(false)));
+    saved.splice(0, saved.length, ...saved2);
+    await openLight();
+    const l4 = await lp.evaluate(() => ({ ...window.__sv.asm.lightState(), parts: window.__sv.viewer.parts.length, strip: document.querySelector("#asm-light")?.textContent ?? "" }));
+    await lp.click('#asm-light [data-light="all"]');
+    await lp.waitForFunction(() => window.__sv.asm.lightState().loads > 0 && !window.__sv.asm.building && window.__sv.viewer.parts.length === 3, null, { timeout: 120000 });
+    const l5 = await lp.evaluate(() => window.__sv.asm.lightState());
+    await lp.click('#asm-light [data-light="region"]');
+    const at = await lp.evaluate(() => {
+      const v = window.__sv.viewer, m = v.parts[0].mesh;
+      m.geometry.computeBoundingBox();
+      const c = m.geometry.boundingBox.getCenter(m.position.clone()).applyMatrix4(m.matrixWorld).project(v.camera);
+      const r = v.renderer.domElement.getBoundingClientRect();
+      return { x: r.left + (c.x + 1) / 2 * r.width, y: r.top + (1 - c.y) / 2 * r.height };
+    });
+    await lp.mouse.move(at.x - 6, at.y - 6); await lp.mouse.down();
+    await lp.mouse.move(at.x + 2, at.y + 2, { steps: 4 }); await lp.mouse.move(at.x + 6, at.y + 6, { steps: 4 }); await lp.mouse.up();
+    await lp.waitForTimeout(400);
+    const l6 = await lp.evaluate(() => ({ ...window.__sv.asm.lightState(), hidden: window.__sv.asm.doc.components.filter(c => c.hidden).length }));
+    await lp.click('#asm-light [data-light="all"]');
+    await lp.waitForTimeout(400);
+    const l7 = await lp.evaluate(() => ({ ...window.__sv.asm.lightState(), hidden: window.__sv.asm.doc.components.filter(c => c.hidden).length }));
+    check(l4.light && l4.kept === 1 && l4.parts === 2 && /2 of 3/.test(l4.strip) && l5.light && l5.loads === 1 && l5.built === 0 && l5.kept === 2
+      && !l6.regioning && l6.light && l6.hidden === 2 && l7.light && l7.hidden === 0,
+      `asm 1.986: showing a hidden component loads only its part; Show a region hides what the box misses; Show all brings it back (${JSON.stringify({ l4, l5, l6, l7 })})`);
     await ctx.close();
   }
   // 1.917: Settings ▸ Assemblies and ▸ Analysis: new studies start with the values set there.
