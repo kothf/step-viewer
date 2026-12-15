@@ -23463,10 +23463,21 @@ return res.maxDisplacement;`);
       p.material.emissive.setHex(0x334455); v.invalidate(); await frames();
       const left = p.material.visible && v.batch.count === 199;
       p.material.emissive.setHex(0); v.invalidate(); await new Promise(res => setTimeout(res, 600)); await frames();
-      return { on, n, calls, hit: hit?.object?.userData?.partIdx, left, back: v.batch.count, builds: v.batch.builds };
+      // 1.985 (FR-ASM-042): while the view turns, parts too small to see are left out and edges drop; still = every triangle again.
+      const g = v.batch.mesh.geometry, cam = v.camera, t = v.controls.target;
+      const keep = cam.position.clone();
+      cam.position.copy(t).addScaledVector(keep.clone().sub(t), 400); cam.updateMatrixWorld(); if (cam.isOrthographicCamera) { cam.zoom /= 400; cam.updateProjectionMatrix(); }
+      v.lastMoveAt = performance.now(); v.render();
+      const moving = { ...v.batch.lod, count: g.drawRange.count };
+      v.lastMoveAt = -Infinity; v.render();
+      const still = g.drawRange.count;
+      cam.position.copy(keep); if (cam.isOrthographicCamera) { cam.zoom *= 400; cam.updateProjectionMatrix(); } v.invalidate();
+      return { on, n, calls, hit: hit?.object?.userData?.partIdx, left, back: v.batch.count, builds: v.batch.builds, moving, still };
     });
     check(r.on && r.n === 200 && r.calls < 20 && r.hit === 45 && r.left && r.back === 200,
       `asm 1.983: 200 parts are drawn in ${r.calls} draw calls; picking still finds part 45 (${r.hit}); a highlighted part leaves the batch and comes back (${JSON.stringify(r)})`);
+    check(r.moving.tris < 2400 && r.moving.segs === 0 && r.moving.count < 7200 && r.still === Infinity,
+      `asm 1.985: turning a far view draws fewer triangles and no edges; at rest every triangle is drawn again (${JSON.stringify({ moving: r.moving, still: r.still })})`);
     await ctx.close();
   }
   if (inShard(4)) {

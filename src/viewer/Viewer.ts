@@ -12,6 +12,10 @@ import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from "three-
 import type { PartData, TreeNode, V3 } from "../topology";
 import { PartBatch } from "./batch";
 
+/** The view counts as moving until this long after the camera last moved (so a pause of a frame in a drag does
+ *  not switch the batch to full meshes and back). */
+const MOVE_HOLD_MS = 150;
+
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
@@ -64,6 +68,7 @@ export class Viewer {
     get parts() { return self.parts; }, get modelRoot() { return self.modelRoot; }, get mode() { return self.mode; },
     get tangentEdges() { return self.tangentEdges; }, get edgeColor() { return self.edgeColor; },
     get clipPlanes() { return self.clipPlanes; }, get size() { return self.size; },
+    get camera() { return self.camera; }, get moving() { return self.moving; },
     invalidate: () => self.invalidate(), edgeSegs: p => self.edgeSegsOf(p.data),
   }))(this);
 
@@ -195,9 +200,21 @@ export class Viewer {
   }
   private orthoHeight: number | null = null;
 
+  /** Last time the camera moved (a drag, wheel, damping or a view animation). */
+  private lastMoveAt = -Infinity;
+  private stillTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The view is moving now (2c: the batch draws simpler meshes); recordings are always drawn whole. */
+  get moving() { return !this.bareKeep && performance.now() - this.lastMoveAt < MOVE_HOLD_MS; }
+
   private tick(t: number) {
     if (this.anim && !this.anim(t)) this.anim = null;
     const moved = this.controls.update();
+    if (moved || this.anim) {
+      this.lastMoveAt = performance.now();
+      // once it stops, one more picture drawn whole
+      if (this.stillTimer) clearTimeout(this.stillTimer);
+      this.stillTimer = setTimeout(() => { this.stillTimer = null; this.invalidate(); }, MOVE_HOLD_MS + 20);
+    }
     if (!this.dirty && !this.anim && !moved) return;
     this.dirty = false;
     this.updateClipRange();

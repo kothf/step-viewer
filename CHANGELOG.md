@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.985.0] - 2026-12-15
+
+### Changed
+
+- Large assemblies turn more smoothly: while you turn, pan or zoom the view, parts too small to see are left out, small parts are drawn with simpler shapes and edges are drawn only on larger parts. As soon as the view stops, every part is drawn in full again, so the picture at rest is exactly as before. On a 2000-component assembly about a seventh of the triangles are drawn while turning.
+
 ## [1.984.0] - 2026-12-15
 
 ### Added
@@ -7041,7 +7047,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.983.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.985.0...HEAD
+[1.985.0]: https://github.com/kothf/step-viewer/compare/v1.984.0...v1.985.0
 [1.984.0]: https://github.com/kothf/step-viewer/compare/v1.983.0...v1.984.0
 [1.983.0]: https://github.com/kothf/step-viewer/compare/v1.982.0...v1.983.0
 [1.982.0]: https://github.com/kothf/step-viewer/compare/v1.981.0...v1.982.0

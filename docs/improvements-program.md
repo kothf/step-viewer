@@ -127,6 +127,20 @@ override). Mate, patterns, mirror, assembly features, routes, interference, moti
 drawings, studies and mass properties build the parts first ("Building the parts for …"); moving, hiding, colours
 and suppression stay lightweight. Smoke "asm 1.984" (shard 4).
 
+**2c results (1.985.0, B saved, headless Chromium with software GL, the view turned 24 frames).**
+
+| | simpler meshes on | off |
+|---|---|---|
+| triangles drawn while turning | 24,000 | 168,000 |
+| edge segments while turning | 0 | all |
+| CPU per frame while turning | 8.5 ms | 11.4 ms |
+| still picture, on vs off (R2-3) | 0 differing pixels | — |
+
+Only while the view moves (150 ms after the last move the full picture comes back): parts under 2 px across are left
+out, parts under 40 px use a vertex-clustered mesh (14 cells across the part), edges are drawn only on parts of 60 px
+and up. The index and edge buffers are rewritten only when a part changes level. Smoke "asm 1.985" in the 1.983
+block (shard 4), hands-on BA-a-lod / BA-b-lod in tests/human/bigasm.mjs (`NOLOD=1` skips).
+
 **Limits.** Lightweight components cannot be edited in place or take new mates until resolved (resolved on demand,
 with a status line). Drawings of lightweight assemblies resolve the components they show.
 
