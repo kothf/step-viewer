@@ -76,7 +76,7 @@ await idle(pg);
 const body1 = seen.slice(n1).map(r => r.body).join("");
 const t1 = await pg.evaluate(() => ({
   rows: [...document.querySelectorAll("[data-fd-row] .ai-fdrh strong")].map(e => e.textContent),
-  marks: [...document.querySelectorAll(".ai-mark")].map(e => e.dataset.mark),
+  marks: [...document.querySelectorAll(".ai-cellmark")].map(e => e.dataset.mark),
   buildOff: document.querySelector('[data-fd="build"]')?.disabled,
   why: document.querySelector("[data-v=fdbuildwhy]")?.textContent ?? "",
   focus: document.activeElement?.dataset.fdV,
@@ -85,7 +85,7 @@ const img1a = await snap(pg, "r1-table");
 await pg.keyboard.type("4");
 await pg.keyboard.press("Tab");
 await idle(pg);
-const t1b = await pg.evaluate(() => ({ mark: document.querySelector('[data-fd-v="2:depth"]')?.closest(".ai-fdin")?.querySelector(".ai-mark")?.dataset.mark, buildOff: document.querySelector('[data-fd="build"]')?.disabled }));
+const t1b = await pg.evaluate(() => ({ mark: document.querySelector('[data-fd-v="2:depth"]')?.closest(".ai-fdin")?.querySelector(".ai-cellmark")?.dataset.mark, buildOff: document.querySelector('[data-fd="build"]')?.disabled }));
 await pg.click('[data-fd="build"]');
 await waitBuilt();
 const v1 = await vol();

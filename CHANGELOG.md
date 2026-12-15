@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.980.0] - 2026-12-15
+
+### Fixed
+
+- Assistant, Part from a drawing: the Verified / Inferred / Missing / Typed marks beside each size were drawn as purple badges stuck in the corner of the cell (they shared a style with the marks drawn on the model) and "Typed" was hard to read. They are plain coloured words beside the field again.
+- Assistant, Russian: "Open a study on the Simulation tab to check it" was left in English.
+
+### Added
+
+- A full test list of the Assistant (docs/ai-tests.md): every hands-on test of the AI features plus 20 checks against a real model with known answers.
+
 ## [1.979.0] - 2026-12-14
 
 ### Changed
@@ -6997,7 +7008,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.979.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.980.0...HEAD
+[1.980.0]: https://github.com/kothf/step-viewer/compare/v1.979.0...v1.980.0
 [1.979.0]: https://github.com/kothf/step-viewer/compare/v1.978.0...v1.979.0
 [1.978.0]: https://github.com/kothf/step-viewer/compare/v1.977.1...v1.978.0
 [1.977.1]: https://github.com/kothf/step-viewer/compare/v1.977.0...v1.977.1
