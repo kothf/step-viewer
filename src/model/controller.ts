@@ -34,7 +34,7 @@ import { journalDrop, journalList, journalSave, packPart, unpackPart, unpackPart
 import { resultsOf, takeResults } from "../sim/resultsFile";
 import { decodePreview, encodePreview } from "./preview";
 import { snapshotList, snapshotRead, snapshotSave, SNAPSHOT_KEEP } from "./snapshots";
-import { KERNEL_MEMORY, KERNEL_OFFLINE_TEXT, kernelOffline, ModelKernel, type Rebuild } from "./kernelClient";
+import { KERNEL_MEMORY, KERNEL_OFFLINE_TEXT, kernelOffline, ModelKernel, type Rebuild, type MeshSolidReport } from "./kernelClient";
 import { pathId, hasDir2, dir2Apart, dir2Blind, clearDir2, threadThrough, holeExits, headKind, holeCount, DIR2_ENDS, type Dir2End } from "./types";
 import { defaultToward } from "./flex";
 import { parseXyz } from "./curves";
@@ -1084,6 +1084,25 @@ export class ModelController {
     doc.features.push({ id: uid("f_"), type: "import", name: "Imported1", file: fileName, brep: r.brep, tol: { v: 0.1 }, ...(r.solids ? {} : { heal: true }) });
     this.load(doc, "", null);
     return true;
+  }
+
+  /**
+   * A part from an opened mesh file (STL, OBJ, 3MF; FR-MESH-001/002): the shown triangles are welded, wound one way,
+   * holes filled and made a faceted solid, kept as one Imported feature. False when no solid could be made.
+   */
+  async fromMesh(pos: Float32Array, index: Uint32Array | null, fileName: string): Promise<(MeshSolidReport & { faces: number }) | null> {
+    let r: { brep: string; solids: number; faces: number; report: MeshSolidReport };
+    try { r = await this.kernel.meshBody(pos, index); }
+    catch (err) {
+      const msg = (err as Error).message;
+      toast(msg === "E-MESH-EMPTY" ? t("The file has no triangles to make a solid from.") : t("No solid could be made from the mesh: {msg}", { msg }), true);
+      return null;
+    }
+    const stem = fileName.replace(/\.[^.]+$/, "");
+    const doc = newPart(stem);
+    doc.features.push({ id: uid("f_"), type: "import", name: "Imported1", file: fileName, brep: r.brep, tol: { v: 0.1 } });
+    this.load(doc, "", null);
+    return { ...r.report, faces: r.faces };
   }
 
   isPartName(name: string) { return name.toLowerCase().endsWith(PART_EXT); }

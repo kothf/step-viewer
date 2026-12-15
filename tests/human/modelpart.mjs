@@ -2,7 +2,7 @@
 //   MP-1 a STEP file on screen: Save is off and says to use Make part from model
 //   MP-2 File ▸ Make part from model: a part with one imported body of the file's volume, the model tab kept
 //   MP-3 the part saves as .mcadprt
-//   MP-4 an STL file: Make part from model is off and says why
+//   MP-4 an STL file: Make part from model is on (1.987.0: mesh to solid)
 import { writeFileSync, readFileSync } from "node:fs";
 import { open, snap, check, openFiles, saveModel, results, OUT, idle } from "./lib.mjs";
 const { browser, pg } = await open("modelpart");
@@ -39,7 +39,7 @@ await step("MP-4", async () => {
   await openFiles(pg, [stl]);
   await pg.waitForTimeout(3000); await idle(pg);
   const make = await item("part-model");
-  check("MP-4", !!make?.shown && make.off && /mesh/i.test(make.why), "an STL file: Make part from model is off and says a mesh has no exact faces", { make }, await snap(pg, "MP-4"));
+  check("MP-4", !!make?.shown && !make.off, "an STL file: Make part from model is on", { make }, await snap(pg, "MP-4"));
   await pg.keyboard.press("Escape");
 });
 writeFileSync(`${OUT}/modelpart.json`, JSON.stringify(results, null, 1));
