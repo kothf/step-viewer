@@ -134,6 +134,7 @@ if (!document.createElement("canvas").getContext("webgl2")) {
   throw new Error("WebGL 2 is not available");
 }
 const viewer = new Viewer(vpEl);
+if (new URLSearchParams(location.search).has("nobatch")) viewer.batch.enabled = false;
 /** Board thermal maps: a thermal package shown on the model file it belongs to. */
 const thermal = new ThermalMaps({
   viewer,

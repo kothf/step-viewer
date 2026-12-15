@@ -23433,6 +23433,42 @@ return res.maxDisplacement;`);
       `1.923: the Plane panel takes the keyboard, Ctrl+Z in it leaves the sketch before it, Esc closes it (${JSON.stringify({ open, after, gone, n0 })})`);
     await ctx.close();
   }
+  if (inShard(4)) {
+    // 1.983 (FR-ASM-040): 150+ plain parts are drawn as one mesh and one edge set; a part that changes leaves the batch at once.
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const bp = await ctx.newPage();
+    bp.on("pageerror", e => errors.push(e.message));
+    await bp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await bp.goto(`${origin}/index.html?debug&nokernel`);
+    await bp.waitForFunction(() => window.__sv);
+    const r = await bp.evaluate(async () => {
+      const v = window.__sv.viewer;
+      const box = (x, y) => {
+        const P = [], N = [];
+        for (let i = 0; i < 8; i++) { const a = [i & 1, (i >> 1) & 1, (i >> 2) & 1]; P.push(x + a[0], y + a[1], a[2]); N.push(a[0] - 0.5, a[1] - 0.5, a[2] - 0.5); }
+        const I = [0,2,1, 1,2,3, 4,5,6, 5,7,6, 0,1,4, 1,5,4, 2,6,3, 3,6,7, 0,4,2, 2,4,6, 1,3,5, 3,7,5];
+        const E = [];
+        for (const [a, b] of [[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]]) E.push(...P.slice(3 * a, 3 * a + 3), ...P.slice(3 * b, 3 * b + 3));
+        return { name: `B${x}_${y}`, positions: new Float32Array(P), normals: new Float32Array(N), index: new Uint32Array(I), edgeSegs: new Float32Array(E),
+          color: [0.6, 0.65, 0.7], faces: [{ id: 0, triStart: 0, triCount: 12 }], edges: [], bboxMin: [x, y, 0], bboxMax: [x + 1, y + 1, 1], closed: true, volume: 1 };
+      };
+      const parts = []; for (let i = 0; i < 200; i++) parts.push(box((i % 20) * 2, Math.floor(i / 20) * 2));
+      v.load(parts, { name: "Big", parts: parts.map((_, i) => i), children: [] });
+      const frames = () => new Promise(res => { let n = 0; const f = () => { v.invalidate(); if (++n < 30) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); });
+      await frames(); await new Promise(res => setTimeout(res, 600)); await frames();
+      const on = v.batch.active, n = v.batch.count, calls = v.renderer.info.render.calls;
+      // R2-4: picking still finds the part under the pointer.
+      const p = v.parts[45], c = p.center.clone().project(v.camera);
+      const hit = v.pickMeshes({ x: c.x, y: c.y, isVector2: true });
+      p.material.emissive.setHex(0x334455); v.invalidate(); await frames();
+      const left = p.material.visible && v.batch.count === 199;
+      p.material.emissive.setHex(0); v.invalidate(); await new Promise(res => setTimeout(res, 600)); await frames();
+      return { on, n, calls, hit: hit?.object?.userData?.partIdx, left, back: v.batch.count, builds: v.batch.builds };
+    });
+    check(r.on && r.n === 200 && r.calls < 20 && r.hit === 45 && r.left && r.back === 200,
+      `asm 1.983: 200 parts are drawn in ${r.calls} draw calls; picking still finds part 45 (${r.hit}); a highlighted part leaves the batch and comes back (${JSON.stringify(r)})`);
+    await ctx.close();
+  }
   // 1.917: Settings ▸ Assemblies and ▸ Analysis: new studies start with the values set there.
   if (inShard(5)) {
     // 1.967 (AI11): the vault's search box reads a sentence into conditions shown as chips; × drops one.

@@ -10,6 +10,7 @@ import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from "three-mesh-bvh";
 import type { PartData, TreeNode, V3 } from "../topology";
+import { PartBatch } from "./batch";
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -58,6 +59,13 @@ export class Viewer {
   animateViews = true;
   tangentEdges = (() => { try { return localStorage.getItem("mc:tangentEdges") !== "0"; } catch { return true; } })();
   edgeColor = new THREE.Color(0x111418);
+  /** Big assemblies: plain parts drawn as one mesh and one edge set (batch.ts); `?nobatch` turns it off. */
+  readonly batch = ((self: Viewer) => new PartBatch({
+    get parts() { return self.parts; }, get modelRoot() { return self.modelRoot; }, get mode() { return self.mode; },
+    get tangentEdges() { return self.tangentEdges; }, get edgeColor() { return self.edgeColor; },
+    get clipPlanes() { return self.clipPlanes; }, get size() { return self.size; },
+    invalidate: () => self.invalidate(), edgeSegs: p => self.edgeSegsOf(p.data),
+  }))(this);
 
   private dirty = true;
   private anim: ((t: number) => boolean) | null = null;
@@ -232,6 +240,7 @@ export class Viewer {
   }
 
   private draw() {
+    this.batch.sync();
     const useAO = this.aoEnabled && this.clipPlanes.length === 0 && this.mode !== "xray" && this.mode !== "wireframe";
     if (useAO) {
       this.renderPass.camera = this.camera;
@@ -252,6 +261,7 @@ export class Viewer {
       p.edges.geometry.dispose();
       p.edgeMaterial.dispose();
     }
+    this.batch.forget();
     this.modelRoot.clear();
     this.overlay.clear();
     this.parts = [];

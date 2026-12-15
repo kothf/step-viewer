@@ -75,8 +75,12 @@ a big assembly.
    default 300): components are shown from each part file's stored preview mesh (`preview.bin`) or the disk cache; the
    kernel builds a part only when it is needed (mates on it, Open part, measure, interference, drawing, Resolve all).
    Tree mark for lightweight components; Resolve / Make lightweight in the component menu.
-3. **Instanced drawing**: components sharing a part and appearance are drawn as one `InstancedMesh` (picking maps the
-   instance id back to the component).
+3. **Batched drawing** (built in 2a, `src/viewer/batch.ts`): from 150 plain parts, every part that is shown
+   opaque with its own material is merged into one mesh and one edge set (2 draw calls instead of 2 per part); the
+   parts' own meshes stay in the scene, invisible, so picking and highlights work as before. A part that changes
+   (highlight, colour, hidden, moved, see-through) leaves the batch at once; the batch is built again 400 ms after the
+   view is quiet. `?nobatch` turns it off. (An `InstancedMesh` per part was the first idea; one merged mesh also
+   covers parts used once, and in the generated assemblies the draw calls, not the triangle count, were the cost.)
 4. **Level of detail**: each part gets two simpler meshes (vertex clustering on the welded mesh, 25 % and 5 % of the
    triangles, made in a worker and kept in the disk cache); chosen by its size on screen; while the view turns, parts
    under a few pixels are left out and drawn again when it stops.
@@ -94,10 +98,26 @@ a big assembly.
 | R2-5 mass properties, BOM | equal to the fully resolved assembly (lightweight reads stored mass) |
 | R2-6 engine | open time and memory no worse than today; every mate still solves |
 
+**2a results (1.983.0, headless Chromium, software GL, 1280 × 800, `tests/human/bigasm.mjs`).**
+
+| | A (500 comps) | B (2000 comps) |
+|---|---|---|
+| first picture | 6.4 s | 11.3 s |
+| peak memory | 3.3 GB | 4.9 GB |
+| draw calls before / after | 1003 / 5 | 4003 / 5 |
+| CPU per frame before / after | — | 79 ms / 5.5 ms (with `gl.finish` 48 ms / 8 ms) |
+| frames/s while dragging before / after | 54 / 55 | 6.3 / 8.7 |
+| picking (R2-4) | pass | pass |
+| picture batch on vs off | 0 differing pixels | — |
+
+Software GL is bound by drawing pixels at B's size, so headless frames per second barely move; the CPU time per frame
+is the measure of this slice (R2-2 on a real GPU follows the draw calls). Raster cost is for 2c (LOD, dropping tiny
+parts while turning). Open time and memory are for 2b.
+
 **Limits.** Lightweight components cannot be edited in place or take new mates until resolved (resolved on demand,
 with a status line). Drawings of lightweight assemblies resolve the components they show.
 
-**Slices.** 2a baseline + instanced drawing; 2b lightweight open and resolve on demand; 2c LOD and dropping tiny parts
+**Slices.** 2a baseline + batched drawing; 2b lightweight open and resolve on demand; 2c LOD and dropping tiny parts
 while turning; 2d load only what is shown.
 
 **Hands-on rows (tests/human/bigasm.mjs, BA-1..8).** Open A, B, engine; orbit; pick; mate a lightweight part

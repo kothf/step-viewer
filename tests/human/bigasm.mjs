@@ -1,0 +1,60 @@
+// Large assembly mode (docs/improvements-program.md item 2, FR-ASM-040..046): open time, memory, frames a second
+// and picking of big assemblies in the packaged app. Files from tests/fixtures/big/make-bigasm.ts in BIGASM
+// (default /mnt/project-files/improvements/bigasm). ONLY = a,b. Results also in $HT_OUT/bigasm.json.
+import { execSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { open, snap, check, results, OUT } from "./lib.mjs";
+
+const DIR = process.env.BIGASM || "/mnt/project-files/improvements/bigasm";
+const want = k => !process.env.ONLY || process.env.ONLY.split(",").includes(k);
+const rssMB = () => Math.round(execSync("ps -eo rss=,comm= | grep -Ei 'chrom|headless' || true").toString().split("\n").reduce((s, l) => s + (parseInt(l) || 0), 0) / 1024);
+const { browser, pg } = await open("bigasm", process.env.Q || "");
+await pg.setViewportSize({ width: 1280, height: 800 });
+
+async function timedOpen(file, comps) {
+  let peak = rssMB();
+  const id = setInterval(() => { peak = Math.max(peak, rssMB()); }, 250);
+  const t0 = Date.now();
+  await pg.click("#file-btn");
+  const [fc] = await Promise.all([pg.waitForEvent("filechooser"), pg.click('#file-menu [data-f="open"]')]);
+  await fc.setFiles([`${DIR}/${file}`]);
+  await pg.waitForFunction(() => window.__sv.viewer.parts.length > 0, null, { timeout: 1200000 });
+  const first = (Date.now() - t0) / 1000;
+  await pg.waitForFunction(n => window.__sv.viewer.parts.length >= n, comps, { timeout: 1200000 });
+  const all = (Date.now() - t0) / 1000;
+  await pg.waitForTimeout(3000);
+  clearInterval(id);
+  return { file, first, all, peak, settled: rssMB(), parts: await pg.evaluate(() => window.__sv.viewer.parts.length), errors: pg.errors.slice(-3) };
+}
+async function fps() {
+  const box = await pg.locator("#viewport").boundingBox();
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await pg.evaluate(() => { window.__frames = 0; const f = () => { window.__frames++; window.__raf = requestAnimationFrame(f); }; f(); });
+  const t0 = Date.now();
+  await pg.mouse.move(cx, cy); await pg.mouse.down();
+  for (let i = 0; i < 40; i++) { await pg.mouse.move(cx + 5 * i, cy + 2 * i); await pg.waitForTimeout(25); }
+  await pg.mouse.up();
+  const n = await pg.evaluate(() => { cancelAnimationFrame(window.__raf); return window.__frames; });
+  return +(n / ((Date.now() - t0) / 1000)).toFixed(1);
+}
+const rows = [];
+for (const [k, file, comps] of [["a", "big-a.mcadasm", 500], ["b", "big-b.mcadasm", 2000]]) {
+  if (!want(k)) continue;
+  const r = await timedOpen(file, comps);
+  r.fps = await fps();
+  await pg.waitForTimeout(800);
+  r.batch = await pg.evaluate(() => ({ on: window.__sv.viewer.batch.active, parts: window.__sv.viewer.batch.count, builds: window.__sv.viewer.batch.builds }));
+  // R2-4: a click on a component still picks it (Smart measure shows what was hit).
+  const box = await pg.locator("#viewport").boundingBox();
+  await pg.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await pg.waitForTimeout(600);
+  r.picked = (await pg.locator("#readout").textContent().catch(() => "") || "").trim().slice(0, 80);
+  rows.push(r);
+  console.log(JSON.stringify(r));
+  check(`BA-${k}-pick`, r.picked.length > 0, "a click on a component still measures it", r.picked);
+  check(`BA-${k}`, r.parts >= comps && !r.errors.length, `${file}: ${comps} components open and turn`, r, await snap(pg, `open-${k}`));
+  await pg.click("#file-btn"); await pg.click('#file-menu [data-f="close-all"]').catch(() => {}); await pg.waitForTimeout(1500);
+}
+writeFileSync(`${OUT}/bigasm.json`, JSON.stringify(rows, null, 1));
+await browser.close();
+console.log(results.filter(r => !r.ok).length ? "FAIL" : "PASS");
