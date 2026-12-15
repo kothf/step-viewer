@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.993.0] - 2026-12-15
+
+### Added
+
+- Deform has a Freeform type: pick a four-sided face and its control points appear on it as a grid (3 to 9 points each way, 5 × 5 to start). Click a point, then drag its arrow or type how far it moves along the normal or along X, Y and Z; the face follows smoothly through the moved points. Border points stay so the face's edges do not move, and Edges can also keep the faces next to it smooth across the border. Reset all points puts the face back.
+
 ## [1.992.0] - 2026-12-15
 
 ### Added
@@ -7090,7 +7096,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.992.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.993.0...HEAD
+[1.993.0]: https://github.com/kothf/step-viewer/compare/v1.992.0...v1.993.0
 [1.992.0]: https://github.com/kothf/step-viewer/compare/v1.991.0...v1.992.0
 [1.991.0]: https://github.com/kothf/step-viewer/compare/v1.990.0...v1.991.0
 [1.990.0]: https://github.com/kothf/step-viewer/compare/v1.989.0...v1.990.0

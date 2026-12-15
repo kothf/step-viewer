@@ -11326,6 +11326,29 @@ try {
     await settle();
     check(dcv.v > 120000 + 50 && dcv.v < 120000 + 3 * 100 * 30 && !dcv.bad && dcpanel.focus === "dfrom" && dcpanel.to.includes("SketchArc"),
       `model 1.992: Deform along a curve lifts the top front edge onto a sketched arc; the panel asks for edges first (FR-FT-106) (${JSON.stringify({ dcv, dcpanel })})`);
+    // Freeform (1.993): the top's 4 × 4 control points; an inner one picked on the model and typed 4 mm along the normal lifts the top.
+    await runCmd(mp, "Deform");
+    await settle();
+    await mp.selectOption('#mc-pm select[data-k="defkind"]', "freeform");
+    await settle();
+    await mp.evaluate(() => { const m = window.__sv.model; Object.assign(m.mode().draft, { face: { name: "f1:end", hint: [0, 0, 20] }, grid: [4, 4] }); m.panel(); void m.rebuild(); });
+    await settle();
+    const ffpts = await mp.evaluate(() => ({ all: document.querySelectorAll(".mc-handle.ff-pt").length, edge: document.querySelectorAll(".mc-handle.ff-pt.edge").length }));
+    await mp.click('.mc-handle.ff-pt[data-ff="1,1"]');
+    await settle();
+    await mp.fill('#mc-pm input[data-k="ffn"]', "4");
+    await mp.press('#mc-pm input[data-k="ffn"]', "Tab");
+    await settle();
+    const ffv = await vol();
+    const ffui = await mp.evaluate(() => ({ arrow: !!window.__sv.modeller.arrows.find(a => a.key === "ffn"), moved: document.querySelector('#mc-pm [data-v="ffmoved"]')?.textContent ?? "", cur: document.querySelectorAll(".mc-handle.ff-pt.cur").length }));
+    await mp.click("#mc-ok");
+    await settle();
+    const fffin = await mp.evaluate(() => { const f = window.__sv.model.store.doc.features.at(-1); return { kind: f.kind, moves: f.moves }; });
+    await mp.evaluate(() => window.__sv.model.store.change("Undo freeform", d => { d.features.pop(); }));
+    await settle();
+    check(ffpts.all === 16 && ffpts.edge === 12 && ffv.v > 120000 + 100 && ffv.v < 120000 + 4 * 6000 && !ffv.bad && ffui.arrow && ffui.cur === 1 && ffui.moved === "1 point moved"
+      && fffin.kind === "freeform" && fffin.moves?.length === 1,
+      `model 1.993: Freeform shows the top's control points, a picked inner point typed 4 mm out lifts the top with an arrow on it (FR-FT-107) (${JSON.stringify({ ffpts, ffv, ffui, fffin })})`);
     // Replace Face (Surface ▾): the top replaced by a flat surface 5 mm above it.
     await mp.evaluate(() => window.__sv.model.store.change("Surface", d => {
       d.features.pop();

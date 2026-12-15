@@ -1112,7 +1112,13 @@ export interface FlexFeature {
  */
 export interface DeformFeature {
   id: string; type: "deform"; name: string; suppressed?: boolean;
-  kind: "point" | "curve" | "push";
+  kind: "point" | "curve" | "push" | "freeform";
+  /** Freeform (10c): grid points across × along the face's UV box (3..9 each). */
+  grid?: [number, number];
+  /** Freeform: the face keeps its tangent plane along its edges (smooth with its neighbours). */
+  g1?: boolean;
+  /** Freeform: moved inner grid points, displacement in part mm. */
+  moves?: { i: number; j: number; d: V3 }[];
   from?: EdgeRef[];
   to?: SweepPath;
   tool?: FaceRef;

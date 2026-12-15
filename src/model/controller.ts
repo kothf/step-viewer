@@ -37,6 +37,7 @@ import { snapshotList, snapshotRead, snapshotSave, SNAPSHOT_KEEP } from "./snaps
 import { KERNEL_MEMORY, KERNEL_OFFLINE_TEXT, kernelOffline, ModelKernel, type Rebuild, type MeshSolidReport } from "./kernelClient";
 import { pathId, hasDir2, dir2Apart, dir2Blind, clearDir2, threadThrough, holeExits, headKind, holeCount, DIR2_ENDS, type Dir2End } from "./types";
 import { defaultToward } from "./flex";
+import { GRID_MAX, GRID_MIN, gridOf, inner as ffInner, keepMoves, moveOf, setMove, type FreeMove } from "./freeform";
 import { parseXyz } from "./curves";
 import { textPolys, TEXT_FONTS } from "../sketch/text";
 import { allCtxRefs, ctxMark, moveEdgeGeo, type AnyCtxRef, type PartContext } from "./context";
@@ -987,6 +988,8 @@ export class ModelController {
   private customBusy = false;
   /** Keys a run already failed on, by feature (no retry until something changes). */
   private customTried = new Map<string, string>();
+  /** Freeform deform (10c): the grid point picked in the view (view only, for the open draft). */
+  private ffSel: { id: string; i: number; j: number } | null = null;
   /** Custom features whose script is running now (for the tree's note). */
   customRunning = "";
 
@@ -2397,6 +2400,7 @@ export class ModelController {
       if (k === "curve" && !f.to) { toast(t("Pick the curve the edges go onto."), true); return; }
       if (k === "push" && !f.face) { toast(t("Pick a face of the body to push into."), true); return; }
       if (k === "push" && !f.tool) { toast(t("Pick the tool body that pushes."), true); return; }
+      if (k === "freeform" && !f.face) { toast(t("Pick the face to shape."), true); return; }
     }
     if ((f.type === "planesurf" || f.type === "extsurf") && !f.sketch) { toast(t("Pick a sketch."), true); return; }
     if (f.type === "offsurf" && !f.faces.length) { toast(t("Pick the faces."), true); return; }
@@ -5151,6 +5155,15 @@ export class ModelController {
           this.draftChanged();
           return;
         }
+        if (f.kind === "freeform") {
+          // Freeform (10c): the click names the face to shape; another face starts its points over.
+          if (f.face?.name !== fr.name) { delete f.moves; this.ffSel = null; }
+          f.face = fr;
+          delete f.at;
+          m.focus = undefined;
+          this.draftChanged();
+          return;
+        }
         if (m.focus === "hold") {
           if (f.face?.name === fr.name) { toast(t("The face pushed cannot be held.")); return; }
           const list = (f.hold ??= []);
@@ -5974,7 +5987,7 @@ export class ModelController {
     }
     if (m.kind === "feature" && hasContours(m.draft)) this.drawContours(m.draft, m.focus === "contours", dark);
     if (m.kind === "feature" && m.draft.type === "flex") this.drawFlexPlanes(m.draft.id);
-    if (m.kind === "feature" && m.draft.type === "deform" && m.draft.kind !== "push") this.drawDeformRing(m.draft.id);
+    if (m.kind === "feature" && m.draft.type === "deform" && m.draft.kind !== "push" && m.draft.kind !== "freeform") this.drawDeformRing(m.draft.id);
     if (!(m.kind === "feature" && m.focus === "contours") && this.ctHover !== -1) this.hoverContour(null);
     // Helix and 3D curves (FR-FT-083, FR-FT-085): drawn like sketch curves; the one being edited highlighted.
     for (const [id, pts] of Object.entries(this.last?.curves ?? {})) {
@@ -6022,6 +6035,7 @@ export class ModelController {
     this.drawWeldSymbols();
     this.drawCornerCallouts();
     this.drawPatternSpots();
+    this.drawFreePoints();
     this.drawFeatureErrors();
     this.drawInstant();
     if (m.kind === "feature" && (m.draft.type === "fillet" || m.draft.type === "chamfer")) {
@@ -6170,6 +6184,7 @@ export class ModelController {
       case "wrap": return [{ focus: "faces", label: t("Face"), faces: d.face ? [d.face] : [] }];
       case "deform": return (d.kind ?? "point") === "curve" ? [{ focus: "dfrom", label: t("Edges to move"), edges: d.from ?? [] }, { focus: "hold", label: t("Faces to hold"), faces: d.hold ?? [] }]
         : d.kind === "push" ? [{ focus: "faces", label: t("Face pushed into"), faces: d.face ? [d.face] : [] }, { focus: "dtool", label: t("Tool body"), faces: d.tool ? [d.tool] : [] }]
+        : d.kind === "freeform" ? [{ focus: "faces", label: t("Face to shape"), faces: d.face ? [d.face] : [] }]
         : [{ focus: "faces", label: t("Face to push"), faces: d.face ? [d.face] : [] }, { focus: "hold", label: t("Faces to hold"), faces: d.hold ?? [] }];
       // End and start references (AT-UX-6): the target face in the Up to box's colour, named by its tag.
       case "extrude": return [
@@ -6483,6 +6498,88 @@ export class ModelController {
     this.placeCallouts();
   }
 
+  /** Freeform (10c): sets one component of a grid point's move: "ffn" along the face normal there, else X/Y/Z. */
+  private ffMoveTo(f: DeformFeature, i: number, j: number, k: string, v: number) {
+    const [nu] = gridOf(f.grid);
+    const d: V3 = [...moveOf(f.moves, i, j)];
+    if (k === "ffn") {
+      const n = this.last?.frames[f.id]?.sp?.[j * nu + i]?.[1];
+      if (!n) return;
+      const now = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+      for (let q = 0; q < 3; q++) d[q] += (v - now) * n[q];
+    } else d["xyz".indexOf(k[2])] = v;
+    const r = d.map(c => Math.round(c * 1e6) / 1e6) as V3;
+    const mv: FreeMove[] = setMove(f.moves, i, j, r);
+    if (mv.length) f.moves = mv; else delete f.moves;
+  }
+
+  /** Freeform (10c): the picked point's move along the face normal there (0 with none picked). */
+  private ffAlong(f: DeformFeature): number {
+    const s = this.ffPick(f), [nu] = gridOf(f.grid);
+    const n = s ? this.last?.frames[f.id]?.sp?.[s.j * nu + s.i]?.[1] : undefined;
+    if (!s || !n) return 0;
+    const d = moveOf(f.moves, s.i, s.j), l = Math.hypot(...n) || 1;
+    return (d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / l;
+  }
+
+  /** Freeform (10c): the picked grid point of the open draft, when it still is an inner point of its grid. */
+  private ffPick(f: DeformFeature): { i: number; j: number } | null {
+    const s = this.ffSel;
+    if (!s || s.id !== f.id || (f.kind ?? "point") !== "freeform") return null;
+    const [nu, nv] = gridOf(f.grid);
+    return ffInner(s, nu, nv) ? { i: s.i, j: s.j } : null;
+  }
+
+  /**
+   * Freeform (10c): the face's control points on the model (border ones greyed: they keep the edges in
+   * place), the control net through the moved points, and a click picks a point for its arrow and fields.
+   */
+  private drawFreePoints() {
+    const m = this.mode;
+    if (m.kind !== "feature" || m.draft.type !== "deform" || m.draft.kind !== "freeform" || !m.draft.face) return;
+    const f = m.draft;
+    const fr = this.last?.frames[f.id];
+    const [nu, nv] = gridOf(f.grid);
+    if (!fr?.sp || fr.len?.[0] !== nu || fr.len?.[1] !== nv || fr.sp.length !== nu * nv) return;
+    const sel = this.ffPick(f);
+    const at = (i: number, j: number): V3 => { const [p] = fr.sp![j * nu + i]; const d = moveOf(f.moves, i, j); return [p[0] + d[0], p[1] + d[1], p[2] + d[2]]; };
+    const net: number[] = [];
+    const seg = (a: V3, b: V3) => net.push(...a, ...b);
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      if (i + 1 < nu) seg(at(i, j), at(i + 1, j));
+      if (j + 1 < nv) seg(at(i, j), at(i, j + 1));
+    }
+    this.lines(net, 0x7048e8, 1);
+    const last = this.decor.children.at(-1);
+    if (last) last.userData.freeNet = nu * nv;
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const free = ffInner({ i, j }, nu, nv);
+      const d = moveOf(f.moves, i, j);
+      const moved = d.some(v => Math.abs(v) > 1e-9);
+      const cur = !!sel && sel.i === i && sel.j === j;
+      const dot = document.createElement("button");
+      dot.className = `mc-handle ff-pt${free ? "" : " edge"}${moved ? " moved" : ""}${cur ? " cur" : ""}`;
+      dot.dataset.ff = `${i},${j}`;
+      dot.dataset.at = JSON.stringify(at(i, j));
+      const label = t("Point {i}, {j}", { i: i + 1, j: j + 1 });
+      if (!free) { dot.disabled = true; dot.title = `${label}: ${t("on the border, stays in place")}`; }
+      else dot.title = `${label}: ${t("click to move it")}`;
+      dot.setAttribute("aria-label", label);
+      if (free) dot.setAttribute("aria-pressed", String(cur));
+      dot.addEventListener("pointerdown", e => e.stopPropagation());
+      dot.addEventListener("click", e => {
+        e.stopPropagation();
+        if (!free) return;
+        this.ffSel = cur ? null : { id: f.id, i, j };
+        this.renderPanel();
+        this.drawDecor();
+        $("#mc-layer").querySelector<HTMLElement>(`.ff-pt[data-ff="${i},${j}"]`)?.focus();
+      });
+      $("#mc-layer").appendChild(dot);
+    }
+    this.placeCallouts();
+  }
+
   private drawThreads() {
     const m = this.mode;
     const end = this.doc.rollback ?? this.doc.features.length;
@@ -6689,7 +6786,8 @@ export class ModelController {
       || (f?.type === "endcap" && f.faces.length > 0) || (f?.type === "gusset" && !!f.face1 && !!f.face2) || ((f?.type === "smflange" || f?.type === "smhem") && f.edges.length > 0 && folded() && !(f.type === "smflange" && f.end === "vertex"))
       || (f?.type === "smbase" && folded() && this.smOpenBase(f))
       || (f?.type === "flex" && (this.last?.frames[f.id]?.len?.length ?? 0) >= 6)
-      || (f?.type === "deform" && (f.kind ?? "point") === "point" && !!f.face && !!this.last?.frames[f.id]);
+      || (f?.type === "deform" && (f.kind ?? "point") === "point" && !!f.face && !!this.last?.frames[f.id])
+      || (f?.type === "deform" && f.kind === "freeform" && this.mode.kind === "feature" && !!this.ffPick(f) && !!this.last?.frames[f.id]?.sp);
     // A linear pattern shows its direction arrows while its panel is open (drag = spacing, click = reverse).
     if (m.kind === "feature" && m.draft.type === "lpattern") return this.last?.spots?.[m.draft.id]?.some(x => x.key === "@1") ? m.draft : null;
     if (m.kind === "feature") return ok(m.draft) ? m.draft : null;
@@ -6719,6 +6817,19 @@ export class ModelController {
     if (f.type === "smflange" || f.type === "smhem") { this.drawFlangeArrow(f); return; }
     if (f.type === "smbase") { this.drawBaseArrow(f); return; }
     if (f.type === "flex") { this.drawFlexArrows(f); return; }
+    if (f.type === "deform" && f.kind === "freeform") {
+      // The picked control point moves along the face's normal there; X/Y/Z moves stay in the panel.
+      const s = this.ffPick(f)!, fr = this.last!.frames[f.id];
+      const [nu] = gridOf(f.grid);
+      const sp = fr.sp![s.j * nu + s.i];
+      if (!sp) return;
+      const n = new THREE.Vector3(...sp[1]).normalize(), d = new THREE.Vector3(...moveOf(f.moves, s.i, s.j));
+      const along = d.dot(n);
+      const base = new THREE.Vector3(...sp[0]).add(d).addScaledVector(n, -along);
+      this.placeArrow(base, n, along, false, "ffn");
+      this.handleLabel(f.id, "ffn", t("Drag the arrow to move the point; click to type it"));
+      return;
+    }
     if (f.type === "deform") {
       const fr = this.last!.frames[f.id];
       this.placeArrow(new THREE.Vector3(...fr.o), new THREE.Vector3(...fr.n), f.distance.v, false, "distance");
@@ -6893,7 +7004,7 @@ export class ModelController {
     label.title = title;
     label.addEventListener("click", () => {
       if (this.mode.kind !== "feature") this.editFeature(id);
-      setTimeout(() => ($("#mc-pm").querySelector<HTMLInputElement>(`input[data-num=${num}]`))?.focus(), 0);
+      setTimeout(() => ($("#mc-pm").querySelector<HTMLInputElement>(`input[data-num=${num}], input[data-k=${num}]`))?.focus(), 0);
     });
     $("#mc-layer").appendChild(label);
     const a = this.arrows.at(-1);
@@ -6982,7 +7093,7 @@ export class ModelController {
       label.classList.toggle("left", s.x < b.x);
       label.style.left = `${((s.x + 1) / 2) * v.size.x}px`;
       label.style.top = `${((1 - s.y) / 2) * v.size.y}px`;
-      const val = (f as unknown as Record<string, Num | undefined>)[a.key]?.v ?? 0;
+      const val = a.key === "ffn" && f.type === "deform" ? this.ffAlong(f) : (f as unknown as Record<string, Num | undefined>)[a.key]?.v ?? 0;
       label.textContent = a.key === "angle" ? `${trimNum((val * 180) / Math.PI, 2)}°`
         : `${trimNum(val * UNITS[units.current].f, units.decimals ?? this.doc.units.decimals)} ${units.current}`;
     }
@@ -7116,7 +7227,9 @@ export class ModelController {
       ? { start: 0, depth: f.angle.v, moved: false, raw: this.pointerAngle(e), key }
       : f.type === "flex" && /^o[xyz]$/.test(key)
         ? { start: this.axisParam(e), depth: (f.origin ?? this.last?.frames[f.id]?.o ?? [0, 0, 0])["xyz".indexOf(key[1])], moved: false, key }
-        : { start: this.axisParam(e), depth: (f as unknown as Record<string, Num | undefined>)[key]?.v ?? 0, moved: false, key };
+        : key === "ffn" && f.type === "deform"
+          ? { start: this.axisParam(e), depth: this.ffAlong(f), moved: false, key }
+          : { start: this.axisParam(e), depth: (f as unknown as Record<string, Num | undefined>)[key]?.v ?? 0, moved: false, key };
     const canvas = this.host.viewer.renderer.domElement;
     canvas.style.cursor = "grabbing";
     // Keep getting the moves and the release when the pointer leaves the view.
@@ -7150,6 +7263,19 @@ export class ModelController {
       const box = pm.querySelector<HTMLInputElement>("input[data-k=tcentre]");
       if (box?.checked) { this.renderPanel(); }
       else { const inp = pm.querySelector<HTMLInputElement>(`input[data-k=${key}]`); if (inp) inp.value = trimNum(v * fu, 6); }
+      a.obj.position.copy(a.base).addScaledVector(a.dir, v);
+      this.sizeArrow();
+      void this.rebuild();
+      return;
+    }
+    if (m.draft.type === "deform" && key === "ffn") {
+      // A control point may go in or out of the face: no lower limit.
+      const f = m.draft, s = this.ffPick(f);
+      if (!s || Math.abs(v - this.ffAlong(f)) < 1e-12) return;
+      d.moved = true;
+      this.ffMoveTo(f, s.i, s.j, "ffn", v);
+      const inp = $("#mc-pm").querySelector<HTMLInputElement>("input[data-k=ffn]");
+      if (inp) inp.value = trimNum(v * fu, 6);
       a.obj.position.copy(a.base).addScaledVector(a.dir, v);
       this.sizeArrow();
       void this.rebuild();
@@ -7547,7 +7673,7 @@ export class ModelController {
       el.style.left = `${((s.x + 1) / 2) * v.size.x}px`;
       el.style.top = `${((1 - s.y) / 2) * v.size.y}px`;
     });
-    $("#mc-layer").querySelectorAll<HTMLElement>(".wld-pierce, .pat-spot").forEach(el => {
+    $("#mc-layer").querySelectorAll<HTMLElement>(".wld-pierce, .pat-spot, .ff-pt").forEach(el => {
       const s = new THREE.Vector3(...(JSON.parse(el.dataset.at!) as V3)).project(v.camera);
       el.style.left = `${((s.x + 1) / 2) * v.size.x}px`;
       el.style.top = `${((1 - s.y) / 2) * v.size.y}px`;
@@ -9543,7 +9669,7 @@ export class ModelController {
       const kind = f.kind ?? "point";
       const dirSel = `<label class="pm-field"><span>${esc(t("Direction"))}</span><select data-k="ddir">${([["normal", t("Face normal")], ["x", "X"], ["y", "Y"], ["z", "Z"]] as const).map(([v, l]) => `<option value="${v}"${(f.dir ?? "normal") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
       const fbox = (k: Focus, label: string, text: string) => `<div class="pm-field"><span>${esc(label)}</span><button class="pm-box${m.focus === k ? " focus" : ""}" data-focus="${k}" translate="no">${esc(text)}</button></div>`;
-      const kindSel = `<label class="pm-field pm-col"><span>${esc(t("Type"))}</span><select data-k="defkind">${([["point", t("Push at a point")], ["curve", t("Along a curve")], ["push", t("Push with a body")]] as const).map(([v, l]) => `<option value="${v}"${kind === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+      const kindSel = `<label class="pm-field pm-col"><span>${esc(t("Type"))}</span><select data-k="defkind">${([["point", t("Push at a point")], ["curve", t("Along a curve")], ["push", t("Push with a body")], ["freeform", t("Freeform: control points")]] as const).map(([v, l]) => `<option value="${v}"${kind === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
       const holdGroup = group(t("Faces to hold"), fbox("hold", t("Faces"), t("{n} face|{n} faces", { n: f.hold?.length ?? 0 }))
           + `<p class="pm-help muted">${esc(t("Held faces do not move; the push fades out before it reaches them. Click the box, then the faces."))}</p>`);
       if (kind === "curve") {
@@ -9558,6 +9684,32 @@ export class ModelController {
           + group(t("Parameters"), numField("radius", t("Radius"), f.radius, "length"))
           + holdGroup
           + `<p class="pm-help muted">${esc(t("The edges move onto the curve; the body around them follows smoothly and stops moving at the radius."))}</p>`;
+      } else if (kind === "freeform") {
+        const [nu, nv] = gridOf(f.grid);
+        const nsel = (k: string, label: string, v: number) => `<label class="pm-field"><span>${esc(label)}</span><select data-k="${k}">${Array.from({ length: GRID_MAX - GRID_MIN + 1 }, (_, q) => GRID_MIN + q).map(n => `<option value="${n}"${n === v ? " selected" : ""}>${n}</option>`).join("")}</select></label>`;
+        const g1 = f.g1 !== false;
+        const edgeSel = `<label class="pm-field"><span>${esc(t("Edges"))}</span><select data-k="ffg1"><option value="0"${g1 ? "" : " selected"}>${esc(t("Stay in place"))}</option><option value="1"${g1 ? " selected" : ""}>${esc(t("Stay in place and smooth"))}</option></select></label>`;
+        const pick = this.ffPick(f);
+        const moved = (f.moves ?? []).length;
+        const fmt = (v: number) => trimNum(v * UNITS[unit].f, 6);
+        let pointGroup: string;
+        if (pick) {
+          const d = moveOf(f.moves, pick.i, pick.j);
+          const n = this.last?.frames[f.id]?.sp?.[pick.j * nu + pick.i]?.[1];
+          const along = n ? d[0] * n[0] + d[1] * n[1] + d[2] * n[2] : 0;
+          const tf = (k: string, label: string, v: number) => `<label class="pm-field"><span>${esc(label)}</span><span class="pm-in"><input type="text" inputmode="decimal" data-k="${k}" value="${esc(fmt(v))}" spellcheck="false" /><span class="muted">${unit}</span></span></label>`;
+          pointGroup = group(t("Point {i}, {j}", { i: pick.i + 1, j: pick.j + 1 }),
+            (n ? tf("ffn", t("Along the normal"), along) : "") + tf("ffx", t("Move X"), d[0]) + tf("ffy", t("Move Y"), d[1]) + tf("ffz", t("Move Z"), d[2])
+            + `<button class="btn small" data-ffa="clear"${d.some(v => v !== 0) ? "" : " disabled"}>${esc(t("Clear point"))}</button>`);
+        } else pointGroup = group(t("Point"), `<p class="pm-help muted" data-v="ffnone">${esc(f.face ? t("Click a point on the face to move it.") : t("Pick the face first."))}</p>`);
+        body = group(t("Deform type"), kindSel)
+          + group(t("Face to shape"), fbox("faces", t("Face"), f.face ? this.refLabel({ face: f.face }) : t("None"))
+            + `<p class="pm-help muted">${esc(t("Click the face to shape; its control points appear on it."))}</p>`)
+          + group(t("Control points"), nsel("ffnu", t("Points across"), nu) + nsel("ffnv", t("Points along"), nv) + edgeSel
+            + `<p class="pm-count" data-v="ffmoved">${esc(t("{n} point moved|{n} points moved", { n: moved }))}</p>`
+            + `<button class="btn small" data-ffa="reset"${moved ? "" : " disabled"}>${esc(t("Reset all points"))}</button>`)
+          + pointGroup
+          + `<p class="pm-help muted">${esc(t("Border points stay, so the face's edges do not move. Click a point, then drag its arrow or type its move."))}</p>`;
       } else if (kind === "push") {
         body = group(t("Deform type"), kindSel)
           + group(t("Bodies"), fbox("faces", t("Face pushed into"), f.face ? this.refLabel({ face: f.face }) : t("None")) + fbox("dtool", t("Tool body"), f.tool ? this.refLabel({ face: f.tool }) : t("None"))
@@ -9817,12 +9969,36 @@ export class ModelController {
         }
         if (f.type === "deform" && k === "defkind") {
           upd(() => {
-            const kd = String(val) as "point" | "curve" | "push";
+            const kd = String(val) as "point" | "curve" | "push" | "freeform";
             f.kind = kd;
+            if (kd === "freeform") { f.grid ??= [5, 5]; if (f.g1 === undefined) f.g1 = true; }
             if (kd === "curve") { f.from ??= []; m.focus = f.from.length ? undefined : "dfrom"; }
             else m.focus = f.face ? (kd === "push" && !f.tool ? "dtool" : undefined) : "faces";
             if (kd !== "point") delete f.at;
           }, true);
+          return;
+        }
+        if (f.type === "deform" && (k === "ffnu" || k === "ffnv")) {
+          upd(() => {
+            const [nu, nv] = gridOf(f.grid);
+            const g: [number, number] = k === "ffnu" ? [Number(val), nv] : [nu, Number(val)];
+            f.grid = gridOf(g);
+            // Moves stay with their point when it is still inside the new grid.
+            const keep = keepMoves(f.moves, f.grid[0], f.grid[1]);
+            if (keep.length) f.moves = keep; else delete f.moves;
+            if (this.ffSel && !ffInner(this.ffSel, f.grid[0], f.grid[1])) this.ffSel = null;
+          }, true);
+          return;
+        }
+        if (f.type === "deform" && k === "ffg1") { upd(() => { f.g1 = val === "1"; }); return; }
+        if (f.type === "deform" && /^ff[nxyz]$/.test(k)) {
+          const pick = this.ffPick(f);
+          if (!pick) return;
+          let v: number;
+          try { v = evaluate(String(val), "length", unit, evalVars(this.doc, unit).values); }
+          catch (err) { el.setAttribute("aria-invalid", "true"); toast(t((err as ExprError).key ?? String(err), (err as ExprError).params), true); return; }
+          el.removeAttribute("aria-invalid");
+          upd(() => { this.ffMoveTo(f, pick.i, pick.j, k, v); }, true);
           return;
         }
         if (f.type === "deform" && k === "dto") { upd(() => { const p = pathOf(String(val)); if (p) f.to = p; else delete f.to; }, true); return; }
@@ -10498,6 +10674,14 @@ export class ModelController {
         setTimeout(() => { const n = $("#mc-pm").querySelector<HTMLInputElement>(`input[data-hp="${next}"]`); n?.focus(); n?.select(); }, 0);
       });
     });
+    pm.querySelectorAll<HTMLButtonElement>("[data-ffa]").forEach(b => b.addEventListener("click", () => {
+      if (f.type !== "deform") return;
+      const pick = this.ffPick(f);
+      upd(() => {
+        if (b.dataset.ffa === "reset") delete f.moves;
+        else if (pick) { const mv = setMove(f.moves, pick.i, pick.j, [0, 0, 0]); if (mv.length) f.moves = mv; else delete f.moves; }
+      }, true);
+    }));
     pm.querySelector("[data-k=clearSurfaces]")?.addEventListener("click", () => { if (f.type === "knit") { f.surfaces = []; this.draftChanged(); } });
     pm.querySelector("[data-k=clearCopy]")?.addEventListener("click", () => { if (isCopy(f)) { if (f.copy === "faces") f.faces = []; else f.bodies = []; this.draftChanged(); } });
     pm.querySelector("[data-k=clearFaces]")?.addEventListener("click", () => { if (f.type === "shell" || f.type === "draft" || f.type === "split" || f.type === "delface" || f.type === "moveface" || f.type === "dome" || f.type === "offsurf" || f.type === "replaceface") { f.faces = []; this.draftChanged(); }
@@ -12411,7 +12595,7 @@ const P3_TOOLS = (): [string, string, string][] => [
   ["delbody", t("Body-Delete/Keep"), t("Delete bodies, or keep only the picked ones")],
   ["scale", t("Scale"), t("Scale bodies: uniform or per axis, about the centroid or the origin")],
   ["flex", t("Flex"), t("Flex: bend, twist, taper or stretch bodies between two trim planes")],
-  ["deform", t("Deform"), t("Deform: push a face at a point, move edges onto a curve, or push one body with another; the shape fades out over a radius")],
+  ["deform", t("Deform"), t("Deform: push a face at a point, move edges onto a curve, push one body with another, or shape a face by its control points")],
   ["moveface", t("Move Face"), t("Move face: push flat faces out or in along their normals, on any body")],
   ["delface", t("Delete Face"), t("Delete face: remove faces and heal the gap, on any body")],
   ["recall", t("Recognize Features"), t("Recognize features: the body's base, pockets, bosses, holes, fillets and chamfers become features you can edit, in modelling order")],

@@ -26,6 +26,7 @@ import { loopPolygon, polyArea, sketchCurves, sketchPath, sketchProfile, type Pr
 import { splineBezierN } from "../sketch/spline";
 import { segSpline } from "../sketch/wrap";
 import { DeformError, FOLD_MIN, curveMap, curvePoint, curveTouches, deformJacobian, deformMap, deformPoint, deformTouches, mapJacobian, pushMap, pushPoint, pushTooDeep, type DeformMap, type PushMap } from "../model/deform";
+import { fraction, freeField, freeSpans, gridOf, keepMoves } from "../model/freeform";
 import { FlexError, flexAffine, flexIdle, flexLinear, flexMap, flexPoint, type FlexMap } from "../model/flex";
 import { fillPlaces } from "../model/fill";
 import { arc3, chain3d, fillets3d, segPoints, solve3d } from "../sketch/sketch3d";
@@ -2391,6 +2392,7 @@ export class Modeller {
     if (!prev) throw new FeatureError("E-FT-NOBODY", "There is no body yet.");
     const kind = f.kind ?? "point";
     if (kind === "push") return this.deformPush(f, prev, frames);
+    if (kind === "freeform") return this.deformFree(f, prev, frames);
     const oc = this.oc;
     const list = this.bodyList(prev);
     let bi: number, R = f.radius.v, centre: V3;
@@ -2487,6 +2489,61 @@ export class Modeller {
     });
     if (!moved) return prev;
     const out = this.sewMapped(faces, Math.max(1e-4, 1e-5 * R), f.id, "E-DEF-FAIL", "The body could not be deformed.");
+    return this.compoundOf(list.map((b, i) => (i === bi ? out : b)));
+  }
+
+  /**
+   * Deform "freeform" (10c, FR-FT-107): one four-sided face moved by a grid of control points over its
+   * UV box (src/model/freeform.ts). Border points stay, so the edges and the neighbouring faces do not
+   * move; `g1` keeps the tangent plane along the edges. `frames[id].sp` = the grid points before the
+   * move with their normals (index j·nu + i), `len` = [nu, nv].
+   */
+  private deformFree(f: DeformFeature, prev: Named, frames: Record<string, Frame>): Named {
+    const oc = this.oc, A = oc.TopAbs_ShapeEnum;
+    if (!f.face) throw new FeatureError("E-FF-PICK", "Pick the face to shape.");
+    const list = this.bodyList(prev);
+    const bi = this.bodyIndex(list, prev, f.face);
+    const face = this.resolveFace(prev, f.face);
+    const [nu, nv] = gridOf(f.grid);
+    const shapeErr = () => new FeatureError("E-FF-SHAPE", "Freeform works on a four-sided face with no holes, such as a rectangle or the side of a round part. Split the face first.");
+    const conv = new oc.BRepBuilderAPI_NurbsConvert_2(face, true).Shape();
+    let cf: any = null;
+    for (const ex = new oc.TopExp_Explorer_2(conv, A.TopAbs_FACE, A.TopAbs_SHAPE); ex.More() && !cf; ex.Next()) cf = oc.TopoDS.Face_1(ex.Current());
+    if (!cf) throw shapeErr();
+    const ad = new oc.BRepAdaptor_Surface_2(cf, true);
+    const u0 = ad.FirstUParameter(), u1 = ad.LastUParameter(), v0 = ad.FirstVParameter(), v1 = ad.LastVParameter();
+    // One wire, every edge on the UV box's border.
+    let wires = 0;
+    for (const ex = new oc.TopExp_Explorer_2(cf, A.TopAbs_WIRE, A.TopAbs_SHAPE); ex.More(); ex.Next()) wires++;
+    if (wires !== 1) throw shapeErr();
+    const tu = 1e-6 * (1 + Math.abs(u1 - u0)), tv = 1e-6 * (1 + Math.abs(v1 - v0));
+    for (const e of this.sub(cf, "EDGE")) {
+      const c2 = new oc.BRepAdaptor_Curve2d_2(e, cf);
+      const a = c2.FirstParameter(), b = c2.LastParameter();
+      for (let k = 0; k <= 4; k++) {
+        const q = c2.Value(a + ((b - a) * k) / 4);
+        const on = Math.abs(q.X() - u0) < tu || Math.abs(q.X() - u1) < tu || Math.abs(q.Y() - v0) < tv || Math.abs(q.Y() - v1) < tv;
+        if (!on) throw shapeErr();
+      }
+    }
+    const sp: [V3, V3][] = [];
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const p = this.xyz(ad.Value(u0 + (u1 - u0) * fraction(i, nu), v0 + (v1 - v0) * fraction(j, nv)));
+      sp.push([p, this.normalNear(face, p)]);
+    }
+    const mid = sp[Math.floor(nv / 2) * nu + Math.floor(nu / 2)];
+    const xs = unit(add(sp[nu - 1][0], mul(sp[0][0], -1))), n = mid[1];
+    const x = unit(add(xs, mul(n, -dot(xs, n))));
+    frames[f.id] = { o: mid[0], x, y: cross(n, x), n, len: [nu, nv], sp };
+    const field = freeField(nu, nv, keepMoves(f.moves, nu, nv), !!f.g1);
+    if (!field.moves.length) return prev;
+    const body = list[bi];
+    const map = (p: V3, u: number, v: number) => add(p, field.at((u - u0) / (u1 - u0), (v - v0) / (v1 - v0)));
+    const faces = body.faces.map((fc, i) => {
+      if (!fc.IsSame(face)) return { face: fc, name: body.names[i] };
+      return { face: this.mapFace(oc.TopoDS.Face_1(fc), map, () => freeSpans(nu, nv), "E-FF-FAIL", "The face could not be shaped.", undefined, true), name: body.names[i] };
+    });
+    const out = this.sewMapped(faces, 1e-4 * (1 + this.size(body.shape) * 1e-3), f.id, "E-FF-FAIL", "The face could not be shaped.");
     return this.compoundOf(list.map((b, i) => (i === bi ? out : b)));
   }
 
@@ -2701,7 +2758,7 @@ export class Modeller {
    * One face through a point map: B-spline surface (degree ≥ 3) refined by `spans(S)` knots each way, poles
    * fitted to the map at the Greville points, edges rebuilt from the pcurves. `check` sees every target.
    */
-  private mapFace(face0: any, map: (p: V3) => V3, spans: (S: any) => number, code: string, msg: string, check?: (p: V3) => void): any {
+  private mapFace(face0: any, map: (p: V3, u: number, v: number) => V3, spans: (S: any) => number, code: string, msg: string, check?: (p: V3) => void, exact = false): any {
     const oc = this.oc, A = oc.TopAbs_ShapeEnum, REV = oc.TopAbs_Orientation.TopAbs_REVERSED;
     const conv = new oc.BRepBuilderAPI_NurbsConvert_2(face0, true).Shape();
     let face: any = null;
@@ -2730,11 +2787,12 @@ export class Modeller {
     const uk = S.UKnotSequence_2(), vk = S.VKnotSequence_2();
     const gre = (k: any, d: number, i: number) => { let x = 0; for (let q = 1; q <= d; q++) x += k.Value(i + q); return x / d; };
     const gu = Array.from({ length: nu }, (_x, i) => gre(uk, ud, i + 1)), gv = Array.from({ length: nv }, (_x, j) => gre(vk, vd, j + 1));
-    const tgt = gu.map(u => gv.map(v => { const p = this.xyz(S.Value(u, v)); check?.(p); return map(p); }));
-    for (let i = 1; i <= nu; i++) for (let j = 1; j <= nv; j++) S.SetPole_2(i, j, this.P(map(this.xyz(S.Pole(i, j)))), S.Weight(i, j));
+    const tgt = gu.map(u => gv.map(v => { const p = this.xyz(S.Value(u, v)); check?.(p); return map(p, u, v); }));
+    for (let i = 1; i <= nu; i++) for (let j = 1; j <= nv; j++) S.SetPole_2(i, j, this.P(map(this.xyz(S.Pole(i, j)), gu[i - 1], gv[j - 1])), S.Weight(i, j));
     // Interpolate at the Greville points (a few Jacobi steps: the collocation matrix is close to I).
-    for (let it = 0; it < 4; it++) {
+    for (let it = 0; it < (exact ? 40 : 4); it++) {
       const d = gu.map((u, i) => gv.map((v, j) => add(tgt[i][j], mul(this.xyz(S.Value(u, v)), -1))));
+      if (exact && Math.max(...d.flat().map(x => Math.hypot(...x))) < 1e-7) break;
       for (let i = 1; i <= nu; i++) for (let j = 1; j <= nv; j++) S.SetPole_2(i, j, this.P(add(this.xyz(S.Pole(i, j)), d[i - 1][j - 1])), S.Weight(i, j));
     }
     const HS = new oc.Handle_Geom_Surface_2(S);
