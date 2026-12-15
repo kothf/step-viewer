@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.994.0] - 2026-12-15
+
+### Added
+
+- Static studies of parts have a Large deflection switch under Accuracy. With it on, the load is put on in steps and the part's shape is followed as it bends and turns, so a slender part that moves a lot no longer reads too much deflection (a bar bent sideways to half its length moves 22 % less than the plain solve says, matching the elastica within 1 %). The support reactions balance the load on the bent shape, and the deformed picture is drawn at true size. The material stays elastic. The results say how many steps it took, or how much of the load was reached when a step would not settle. Not yet for assemblies, bodies of several materials, contact, temperature loads, 3D printed sections or inertia relief: those are refused with a message.
+
 ## [1.993.0] - 2026-12-15
 
 ### Added
@@ -7096,7 +7102,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.993.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.994.0...HEAD
+[1.994.0]: https://github.com/kothf/step-viewer/compare/v1.993.0...v1.994.0
 [1.993.0]: https://github.com/kothf/step-viewer/compare/v1.992.0...v1.993.0
 [1.992.0]: https://github.com/kothf/step-viewer/compare/v1.991.0...v1.992.0
 [1.991.0]: https://github.com/kothf/step-viewer/compare/v1.990.0...v1.991.0

@@ -314,6 +314,11 @@ the limit point (arc length later if needed); no creep or rate effects.
 **Slices.** 11a large deflection elastic (R11-2, R11-6); 11b plasticity (R11-1, R11-3, R11-4); 11c results (curves,
 steps, collapse), assemblies with bonded joins, R11-5, speed in Rust.
 
+**Status.** 11a done in 1.994.0 as a Large deflection switch on a static study (not a new study kind, so supports,
+loads and results stay as they are). R11-2: tip deflection within 0.5 % of the elastica at PL²/EI = 1, 2 and 5
+(`bench/nlbeam.bench.ts`, unit test at 2); R11-6: equal to the linear solve within 0.1 % (unit test). Hands-on rows
+are in `tests/human/nlbeam.mjs` (the plasticity rows go in `nonlinear.mjs` with 11b).
+
 **Hands-on rows (tests/human/nonlinear.mjs, NL-1..8).** Make each R11 part by clicks, set up the study, solve, read the
 probe curve and the collapse note, step slider pictures, report.
 

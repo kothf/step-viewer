@@ -254,6 +254,8 @@ export interface StudySettings {
   range?: { from: number; to: number };
   /** Static studies: inertia relief (FR-SUP-007). The part is held by nothing, its supports are left out, and the loads are balanced by its own inertia. */
   relief?: boolean;
+  /** Static studies of one-body parts: large deflection (FR-SOL-040). The load is applied in steps and the shape followed as it turns; the material stays elastic. */
+  large?: boolean;
   /** Thermal studies: the temperature of the air and the surroundings, °C (default `DEFAULT_AMBIENT`). */
   ambient?: number;
   /** Thermal studies: where the model sits (FR-TBC-010); its factor scales natural convection. Absent = open frame. */
