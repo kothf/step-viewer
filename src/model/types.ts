@@ -1104,10 +1104,20 @@ export interface FlexFeature {
  * on `face` moves `distance` along `dir` (absent = the face normal there; `flip` turns it round) and the
  * body round it follows within `radius`, falling off smoothly to nothing; `hold` faces (and a thin band
  * round them) do not move. Topology is kept: faces keep their names.
+ * `kind` "curve": the model edges `from` (one chain) go onto the curve `to`, matched by share of length
+ * (`flip` turns the match round); the body within `radius` of the edges follows, `hold` as above.
+ * `kind` "push": the body holding `tool` (another body of the part) grown by `clearance` is pressed into
+ * the body holding `face` along `dir` (absent = into `face`, against its normal); what the tool covers
+ * goes to its far side. The tool body goes unless `keep`.
  */
 export interface DeformFeature {
   id: string; type: "deform"; name: string; suppressed?: boolean;
-  kind: "point";
+  kind: "point" | "curve" | "push";
+  from?: EdgeRef[];
+  to?: SweepPath;
+  tool?: FaceRef;
+  clearance?: Num;
+  keep?: boolean;
   /** The face pushed; `at` is the clicked point on it (part mm). Absent while the command waits for a click. */
   face?: FaceRef;
   at?: V3;

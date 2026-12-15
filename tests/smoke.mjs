@@ -11306,6 +11306,26 @@ try {
     check(dfoc === "faces" && Math.abs(dv.v - (120000 + bump)) < 0.02 * bump && !dv.bad && Math.abs(ddent.v - (120000 - bump)) < 0.02 * bump && !ddent.bad
       && dring.r === 25 && dring.arrow && /Deform/.test(dring.title) && defin.type === "deform" && defin.name === "Deform1" && defin.d === 3 && defin.r === 25,
       `model 1.990: Deform pushes the top at a point with a ring and an arrow, Reverse dents it (FR-FT-106) (${JSON.stringify({ dfoc, dv, ddent, dring, defin })})`);
+    // Deform along a curve (1.992): the top front edge moved onto an arc sketched on the front face, 3 mm higher in its middle.
+    await mp.evaluate(() => window.__sv.model.store.change("Curve deform", d => {
+      const r = (2500 + 9) / 6, P = (k, x, y) => ({ id: `dc${k}`, t: "point", x, y });
+      d.features.push({ id: "dcs", type: "sketch", name: "SketchArc", plane: { face: { name: "f1:side:s1l1", hint: [0, -30, 10] } }, rels: [], dims: [],
+        ents: [P("c", 0, 23 - r), P("a", 50, 20), P("b", -50, 20), { id: "dcarc", t: "arc", c: "dcc", a: "dca", b: "dcb" }] },
+        { id: "dcf", type: "deform", name: "DeformArc", kind: "curve", from: [{ faces: ["f1:side:s1l1", "f1:end"], hint: [0, -30, 20] }], to: { sketch: "dcs" }, distance: { v: 0 }, radius: { v: 30 } });
+    }));
+    await settle();
+    const dcv = await vol();
+    await runCmd(mp, "Deform");
+    await settle();
+    await mp.selectOption('#mc-pm select[data-k="defkind"]', "curve");
+    await settle();
+    const dcpanel = await mp.evaluate(() => ({ focus: window.__sv.model.mode().focus, to: [...document.querySelectorAll('#mc-pm select[data-k="dto"] option')].map(o => o.textContent) }));
+    await mp.click("#mc-cancel");
+    await settle();
+    await mp.evaluate(() => window.__sv.model.store.change("Undo curve deform", d => { d.features.splice(-2, 2); }));
+    await settle();
+    check(dcv.v > 120000 + 50 && dcv.v < 120000 + 3 * 100 * 30 && !dcv.bad && dcpanel.focus === "dfrom" && dcpanel.to.includes("SketchArc"),
+      `model 1.992: Deform along a curve lifts the top front edge onto a sketched arc; the panel asks for edges first (FR-FT-106) (${JSON.stringify({ dcv, dcpanel })})`);
     // Replace Face (Surface ▾): the top replaced by a flat surface 5 mm above it.
     await mp.evaluate(() => window.__sv.model.store.change("Surface", d => {
       d.features.pop();

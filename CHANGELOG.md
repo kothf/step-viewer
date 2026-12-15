@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.992.0] - 2026-12-15
+
+### Added
+
+- Deform has two more types. Along a curve: pick edges of the body and a sketch, 3D curve or helix they should lie on; the edges move onto the curve and the body around them follows smoothly, fading out at the radius. Push with a body: pick a face and a tool body (a separate body, for example an extrude with Merge result off); the face is pressed in round the tool with a clearance you type, and the tool is used up unless Keep the tool body is ticked. Both refuse a move that would fold the body over itself, with a message.
+
 ## [1.990.0] - 2026-12-15
 
 ### Added
