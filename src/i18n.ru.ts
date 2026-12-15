@@ -8834,6 +8834,7 @@ export const RU: Record<string, string> = {
   "Good": "Хорошо",
   "Open a part to set up a study": "Откройте деталь, чтобы настроить исследование",
   "Open a part to check its study": "Откройте деталь, чтобы проверить её исследование",
+  "Open a study on the Simulation tab to check it": "Откройте исследование на вкладке «Расчёт», чтобы проверить его",
   "Not solved yet: put the problems above right first": "Ещё не рассчитано: сначала исправьте проблемы выше",
   // AI9 Tidy up my model
   "{n} to tidy": "Навести порядок: {n}",

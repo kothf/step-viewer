@@ -108,7 +108,7 @@ export class DrawingSection {
       const cells = KEYS[r.kind].map(k => {
         const c = r.cells[k], p = this.cellProblem(probs, i, k), off = k === "depth" && r.kind === "hole" && !!r.thru;
         const id = `ai-fdbad-${i}-${k}`;
-        return `<label class="ai-fdcell"><span>${t(KEY_LABEL[k])}</span><span class="ai-fdin"><input type="text" ${k === "at" ? "" : 'inputmode="decimal"'} data-fd-v="${i}:${k}" value="${esc(off ? "" : c.v)}" ${off ? `disabled placeholder="${esc(t("Through"))}"` : ""} aria-invalid="${p && !off ? "true" : "false"}" aria-describedby="${id}" spellcheck="false" />${k === "at" ? "" : `<span class="muted">mm</span>`}<span class="ai-mark" data-mark="${off ? "verified" : c.mark}">${off ? "" : t(MARK_LABEL[c.mark])}</span></span><span class="ai-pbad" id="${id}">${p && !off ? esc(this.probText(p)) : ""}</span></label>`;
+        return `<label class="ai-fdcell"><span>${t(KEY_LABEL[k])}</span><span class="ai-fdin"><input type="text" ${k === "at" ? "" : 'inputmode="decimal"'} data-fd-v="${i}:${k}" value="${esc(off ? "" : c.v)}" ${off ? `disabled placeholder="${esc(t("Through"))}"` : ""} aria-invalid="${p && !off ? "true" : "false"}" aria-describedby="${id}" spellcheck="false" />${k === "at" ? "" : `<span class="muted">mm</span>`}<span class="ai-cellmark" data-mark="${off ? "verified" : c.mark}">${off ? "" : t(MARK_LABEL[c.mark])}</span></span><span class="ai-pbad" id="${id}">${p && !off ? esc(this.probText(p)) : ""}</span></label>`;
       }).join("");
       const thru = r.kind === "hole" ? `<label class="ai-fdthru"><input type="checkbox" data-fd-thru="${i}" ${r.thru ? "checked" : ""} /> ${t("Through")}</label>` : "";
       const own = probs.find(p => p.row === i && !p.key);

@@ -70,7 +70,7 @@ await pg.selectOption("[data-dfm=process]", "fdm");
 await pg.click("[data-dfm=run]");
 await idle(pg);
 const t2 = await texts();
-const h2 = await pg.$$eval("#rp-ai .ai-dfmh", e => e.map(x => x.textContent.trim()));
+const h2 = await pg.$$eval("#rp-ai .ai-dfm .ai-dfmh", e => e.map(x => x.textContent.trim()));
 const f2 = await pg.evaluate(() => document.activeElement?.dataset.dfm ?? "");
 check("DF-2", t2.length === 1 && t2[0] === "Wall 0.60 mm, at least 0.80 mm" && /Critical/.test(h2[0] ?? "") && f2 === "run",
   "FDM: one critical wall finding for the fin; focus stays on the check button", { t2, h2, f2 }, await snap(pg, "fdm"));

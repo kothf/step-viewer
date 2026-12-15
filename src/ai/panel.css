@@ -103,12 +103,12 @@
 .ai-fdcell > span:first-child { white-space: nowrap; }
 .ai-fdin { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .ai-fdin input { flex: 1 1 4em; min-width: 3em; width: auto; }
-.ai-mark { font-size: var(--fs-caption); padding: 0 4px; border-radius: 3px; min-width: 5.5em; text-align: left; flex: none; }
-.ai-mark[data-mark="verified"] { color: var(--text); }
-.ai-mark[data-mark="inferred"] { color: var(--warn-text); font-style: italic; }
-.ai-mark[data-mark="missing"] { color: var(--danger); font-weight: 600; }
-.ai-mark[data-mark="typed"] { color: var(--accent); }
-.ai-mark:empty { visibility: hidden; }
+.ai-cellmark { font-size: var(--fs-caption); padding: 0 4px; border-radius: 3px; min-width: 5.5em; text-align: left; flex: none; }
+.ai-cellmark[data-mark="verified"] { color: var(--text); }
+.ai-cellmark[data-mark="inferred"] { color: var(--warn-text); font-style: italic; }
+.ai-cellmark[data-mark="missing"] { color: var(--danger); font-weight: 600; }
+.ai-cellmark[data-mark="typed"] { color: var(--accent); }
+.ai-cellmark:empty { visibility: hidden; }
 .ai-fdadd select { width: 100%; }
 .ai-fd-cmp { border-top: 1px solid var(--line); padding-top: 6px; }
 .ai-fd-cmp h4 { margin: 0 0 4px; font-size: var(--fs-caption); }
