@@ -61,6 +61,9 @@ async function ask(text, opts = {}) {
 const keep = async () => { if (await pg.$(".ai-review [data-ai=keep]")) { await pg.click(".ai-review [data-ai=keep]"); await idle(pg); } };
 const discard = async () => { if (await pg.$(".ai-review [data-ai=discard]")) { await pg.click(".ai-review [data-ai=discard]"); await idle(pg); } };
 const BR = 15649.934;
+// "30 mm high" reads two ways: the whole bracket 30 high (upright 26 above the base) or the upright itself 30.
+const BR2 = 16609.934;
+const bracket = v => near(v, BR) || near(v, BR2);
 
 // RM-0 set-up through Settings ▸ Assistant
 await pg.keyboard.press("Control+i");
@@ -84,10 +87,13 @@ check("RM-0", test0.list.includes(MODEL) && ready0 === "ready" && !plain0, "Open
   { test: hide(test0.text).slice(0, 200), models: test0.list.length, hasModel: test0.list.includes(MODEL), ready0, plain0 }, img0);
 
 // RM-1..3 bracket
+let v2k = 0;
 if (want("RM-1")) {
   const a1 = await ask("L bracket: base 60 × 40 × 4 mm, an upright 60 wide and 4 thick standing on the back edge, 30 mm high, two Ø5.5 through holes in the base");
   const v1 = await vol();
-  check("RM-1", a1.review && near(v1, BR), "bracket from words: review shown, volume 15,649.934", { ...a1, v1 }, await snap(pg, "bracket"));
+  const code1 = await pg.evaluate(() => document.querySelector("#ai-code")?.value ?? "");
+  console.log("RM-1 script:\n" + code1);
+  check("RM-1", a1.review && bracket(v1), "bracket from words: review shown, volume 15,649.934 or 16,609.934 (upright 30 on the base)", { ...a1, v1 }, await snap(pg, "bracket"));
   // RM-2 height in the Parameters card
   const hv = await pg.evaluate(() => [...document.querySelectorAll("[data-ai-var]")].find(i => /^(h|height|upright.?h(eight)?|uh)$/i.test(i.dataset.aiVar) && /30/.test(i.value))?.dataset.aiVar ?? "");
   if (hv) {
@@ -95,12 +101,12 @@ if (want("RM-1")) {
     const f = await pg.$(`[data-ai-var="${hv}"]`);
     await f.click({ clickCount: 3 }); await pg.keyboard.type("40 mm"); await pg.keyboard.press("Enter");
     await idle(pg); await pg.waitForTimeout(800); await idle(pg);
-    const v2 = await vol();
-    check("RM-2", near(v2, 18049.934) && calls.length === n, "Parameters: height 30 → 40 gives 18,049.934 with no request", { hv, v2, sent: calls.length - n }, await snap(pg, "height40"));
+    const v2 = await vol(); v2k = v2;
+    check("RM-2", near(v2, v1 + 2400) && calls.length === n, "Parameters: height 30 → 40 adds 2,400 with no request", { hv, v2, sent: calls.length - n }, await snap(pg, "height40"));
   } else check("RM-2", false, "the model named no height variable of 30 in the Parameters card", { params: a1.params });
   await keep();
-  const lab = await pg.evaluate(() => window.__sv.model?.store?.history?.slice(-1)?.[0] ?? null);
-  check("RM-3", a1.review, "Keep leaves the part", { lab: JSON.stringify(lab)?.slice(0, 120) });
+  const lab = await pg.evaluate(() => window.__sv.model?.store?.history?.(1)?.undo?.[0] ?? null);
+  check("RM-3", /^AI: /.test(lab ?? "") && near(await vol(), v2k), "Keep leaves the part as one undo step named AI: …", { lab });
 }
 
 for (const [id, text, v, label] of [
@@ -168,7 +174,7 @@ if (want("RM-7") || want("RM-8")) {
 if (want("RM-9")) {
   const a = await ask("/new Give me 2 options for a square plate 50 × 50: one 5 mm thick, one 8 mm thick");
   const vols = [];
-  for (let k = 1; k <= a.options; k++) {
+  for (let k = 0; k < a.options; k++) {
     await pg.click(`.ai-variant[data-ai-opt="${k}"]`).catch(() => {});
     await idle(pg); await pg.waitForTimeout(400); await idle(pg);
     vols.push(Math.round(await vol() * 100) / 100);
@@ -183,12 +189,12 @@ if (want("RM-10") || want("RM-11") || want("RM-12")) {
   const a = await ask("/new L bracket: base 60 × 40 × 4 mm centred on the origin, an upright 60 wide and 4 thick standing on the back edge (y from 16 to 20), 30 mm high, two Ø5.5 through holes in the base at (±15, −5)");
   await keep();
   const v0 = await vol();
-  check("RM-10a", near(v0, BR), "bracket made for RM-10..12", { ...a, v0 });
+  check("RM-10a", bracket(v0), "bracket made for RM-10..12", { ...a, v0 });
   if (want("RM-10")) {
     const b = await ask("Which face is the largest and how big is it? Do not change anything.");
     const pins = await pg.evaluate(() => document.querySelectorAll(".ai-pinref, .ai-pinn").length);
     const words = b.log;
-    check("RM-10", !b.review && pins >= 1 && /\b2[,.\s]?(112|352|400|113)/.test(words.replace(/\s/g, "")), "a question answered in words with a pin, no change", { ...b, pins }, await snap(pg, "RM-10"));
+    check("RM-10", !b.review && pins >= 1 && /2[,.]?(112|352|400|113)/.test(words.replace(/\s/g, "")), "a question answered in words with a pin, no change", { ...b, pins }, await snap(pg, "RM-10"));
   }
   const ds = () => pg.evaluate(() => window.__sv.aiDraw());
   if (want("RM-11")) {
@@ -196,8 +202,11 @@ if (want("RM-10") || want("RM-11") || want("RM-12")) {
     await pg.waitForSelector("#ai-drawbar:not([hidden])");
     await pg.keyboard.press("c");
     const c = await screenOf(pg, [0, -10, 4]), rim = await screenOf(pg, [4, -10, 4]);
-    await pg.mouse.click(c[0], c[1]); await pg.waitForTimeout(200); await pg.mouse.click(rim[0], rim[1]); await pg.waitForTimeout(200);
-    const m = (await ds())?.marks?.[0];
+    await pg.mouse.click(c[0], c[1]); await pg.waitForTimeout(200);
+    await pg.mouse.move((c[0] + rim[0]) / 2, (c[1] + rim[1]) / 2, { steps: 4 }); await pg.mouse.move(rim[0], rim[1], { steps: 4 }); await pg.waitForTimeout(100);
+    await pg.mouse.click(rim[0], rim[1]); await pg.waitForTimeout(200);
+    const dsx = await ds(); console.log("RM-11 draw:", JSON.stringify(dsx).slice(0, 800));
+    const m = dsx?.marks?.[0];
     await pg.keyboard.press("Escape");
     const b = await ask("cut a through hole here, the size of my circle");
     const got = await vol(), r = m?.r ?? 4, w = v0 - Math.PI * r * r * 4;

@@ -657,6 +657,23 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
           const ls: string[] = [];
           for (let i = 0; i + 1 < ps.length; i++) ls.push(lineOf(ps[i], ps[i + 1]));
           if (closed && ps.length > 2) ls.push(lineOf(ps[ps.length - 1], ps[0]));
+          // Corners typed with variables follow them: each coordinate is tied to an earlier corner (or the origin) with the
+          // same text, else measured from the origin. Each corner gets two ties, so the outline is fully defined.
+          if (points.some(p => expr(p[0]) || expr(p[1]))) {
+            const key = (v: NumIn) => (typeof v === "number" ? String(v) : String(v).replace(/\s+/g, ""));
+            for (const [ax, t, rt] of [[0, "hdistance", "vertical"], [1, "vdistance", "horizontal"]] as const) {
+              const seen = new Map<string, string>([["0", ORIGIN]]);
+              points.forEach((p, i) => {
+                const v = p[ax], k = key(v), at = seen.get(k);
+                if (at) { rel(rt, [at, ps[i]]); return; }
+                seen.set(k, ps[i]);
+                const x = value(v, "length", ax ? "y" : "x");
+                if (Math.abs(x) < 1e-9) { rel(rt, [ORIGIN, ps[i]]); return; }
+                const val = typeof v === "number" ? num(Math.abs(v), "length", t) : num(x < 0 ? `-(${v})` : v, "length", t);
+                sk.dims.push({ id: id("d"), name: nextDimName(sk), t, e: [ORIGIN, ps[i]], val });
+              });
+            }
+          }
           return ls;
         },
         rect(cx: NumIn, cy: NumIn, w: NumIn, ht: NumIn) {

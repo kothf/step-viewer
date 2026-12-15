@@ -41,6 +41,7 @@ Shapes you may use:
 - {"kind":"hole","d":…,"depth":… or "thru":true,"at":[[x,y],…]} (drilled down from the top; centres from the block's lower-left corner, or from the cylinder's centre).
 - {"kind":"pocket","x":…,"y":…,"w":…,"l":…,"depth":…} (rectangular pocket from the top; x, y = its lower-left corner, w along X, l along Y).
 - {"kind":"fillet","r":…} (rounds the block's four vertical corners), {"kind":"chamfer","c":…} (bevels the block's top edges).
+A mounting hole through a plate, tab or flange goes through: "thru":true. Hole centres the drawing places by a spacing, a pitch or symmetry (four holes on a 32 mm square, a hole on the centre line) are worked out from those sizes and marked "inferred".
 Every value is [value, mark]: mark "verified" when a dimension on the drawing gives it, "inferred" when you read it off the picture, a note or a pattern, "missing" (value null) when the drawing does not say. Never guess a missing value: mark it missing.
 Top level: {"units":"mm" or "in","projection":"first" or "third" or "unknown","rows":[…]}. Lengths in the drawing's own units. Other features: leave them out.`;
 

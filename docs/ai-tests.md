@@ -78,6 +78,18 @@ Tolerance on volumes: 0.05 % (a real model may round a size it was not told; any
 | RM-19 | Send a long request and press Stop after 1 s | The request ends within 0.5 s, nothing changes, the box keeps focus |
 | RM-20 | Board in enclosure fixture: Add standoffs with Assistant | The enclosure part opens with the request listing three points; after Send, three standoffs that build |
 
+### Real datasheets (`aidatasheet.mjs`)
+
+Vendor package drawings (kept in project files, never committed) read by Part from a drawing, then built. Hole centres the model leaves missing are typed in, as a person would.
+
+| Id | Sheet | Expect |
+|---|---|---|
+| RM-21 | onsemi TO-220 (221A) | Tab 9.66 to 10.53 × 14.48 to 15.75 × 4.07 to 4.82 mm, mounting hole Ø3.54 to 4.07 through; builds |
+| RM-22 | TI SOIC-8 (D0008A) | Body 3.81 to 3.99 × 4.80 to 5.00 × at most 1.75 mm; builds |
+| RM-23 | TI TO-220 (NDG0003F) | Tab and hole within the sheet's limits; builds |
+| RM-24 | Same Sky CFM-40 fan | Frame 40 × 40 mm, depth as printed, four Ø4.3 holes on a 32 mm square; builds |
+| RM-ds-usage | All | Every request answered, cost per sheet logged |
+
 ## Writing up
 
 `aireal.mjs` and each Part A runner write a `report.md` with a line per check and a screenshot per step. `ai-tests/summary.md` lists every runner and case with pass or fail, the bugs found (what, where, how to see it) and what was fixed.

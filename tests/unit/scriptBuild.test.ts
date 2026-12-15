@@ -196,3 +196,36 @@ test("AT-SC8b-7 a modelled thread cuts the shaft", async () => {
   assert.ok(v.ok, JSON.stringify(v.errs));
   assert.ok(v.cut > 5 && v.cut < 60, String(v.cut));
 });
+
+test("a polyline typed with variables follows them (fully defined L profile)", async () => {
+  const code = (h: string) => `const p = mc.newPart("L");
+p.setVar("L", "60 mm"); p.setVar("H", "30 mm"); p.setVar("T", "4 mm");
+const s = p.sketch("XZ");
+s.polyline([[0, 0], ["L", 0], ["L", "H"], ["L - T", "H"], ["L - T", "T"], [0, "T"]], true);
+p.extrude(s, 40);
+${h}
+const b = await p.build();
+return JSON.stringify({ v: b.volume, st: s.status().state });`;
+  const a = JSON.parse((await run(code("")).then(r => { assert.ok(r.ok, r.error); return r; })).value!);
+  near(a.v, (60 * 4 + 4 * 26) * 40, 1e-6, "first");
+  const b = JSON.parse((await run(code(`p.setVar("H", "40 mm");`)).then(r => { assert.ok(r.ok, r.error); return r; })).value!);
+  near(b.v, (60 * 4 + 4 * 36) * 40, 1e-6, "H 40");
+  assert.equal(a.st, "fully");
+});
+
+test("a polyline centred on the origin with negative variable corners grows both ways", async () => {
+  const code = (w: string) => `const p = mc.newPart("C");
+p.setVar("W", "20 mm"); p.setVar("H", "10 mm");
+const s = p.sketch("XY");
+s.polyline([["-W/2", 0], ["W/2", 0], ["W/2", "H"], ["-W/2", "H"]], true);
+p.setVar("W", "${w}");
+p.extrude(s, 5);
+const b = await p.build();
+return JSON.stringify({ v: b.volume, box: b.box, st: s.status().state });`;
+  for (const w of [20, 50]) {
+    const r = await run(code(`${w} mm`)); assert.ok(r.ok, r.error);
+    const o = JSON.parse(r.value!);
+    near(o.v, w * 10 * 5, 1e-6, `W ${w}`);
+    assert.equal(o.st, "fully");
+  }
+});
