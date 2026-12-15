@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.983.0] - 2026-12-15
+
+### Changed
+
+- Large assemblies draw much faster: from 150 parts on screen, parts shown plainly are drawn together in one pass instead of one by one. A 2000-component assembly went from about 4000 draw calls a frame to 5, and from 79 ms to 5.5 ms of work per frame. Picking, highlights, colours, hiding and see-through parts work as before: a part that changes is drawn on its own straight away and joins the others again once the view is still.
+
 ## [1.982.0] - 2026-12-15
 
 ### Added
@@ -7029,7 +7035,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.982.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.983.0...HEAD
+[1.983.0]: https://github.com/kothf/step-viewer/compare/v1.982.0...v1.983.0
 [1.982.0]: https://github.com/kothf/step-viewer/compare/v1.981.0...v1.982.0
 [1.981.0]: https://github.com/kothf/step-viewer/compare/v1.980.0...v1.981.0
 [1.980.0]: https://github.com/kothf/step-viewer/compare/v1.979.0...v1.980.0
