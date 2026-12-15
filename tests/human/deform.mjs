@@ -1,5 +1,5 @@
-// Deform, push at a point (FR-FT-106), by hand: DF-1..8 on a 100 × 60 × 20 block.
-import { open, snap, cmd, idle, screenOf, clickAt, check, finish, makeBlock } from "./lib.mjs";
+// Deform (FR-FT-106), by hand: push at a point DF-1..8, along a curve DF-9, with a tool body DF-10..12, on 100 × 60 × 20 blocks.
+import { open, snap, cmd, idle, screenOf, clickAt, check, finish, makeBlock, skTool } from "./lib.mjs";
 const { browser, pg } = await open("deform");
 const P = (x, y, z = 0) => screenOf(pg, [x, y, z]);
 const st = () => pg.evaluate(() => {
@@ -101,5 +101,80 @@ await pg.keyboard.press("Escape"); await pg.waitForTimeout(300);
 await pg.keyboard.press("Escape"); await pg.waitForTimeout(300);
 S = await st();
 check("DF-8", pre.face && pre.focus !== "faces" && S.mode === "none" && S.feats.length === 3, "a face picked before Deform fills its box; Esc leaves without adding a feature", { pre, mode: S.mode, n: S.feats.length });
+
+// DF-9: Along a curve: a 3-point arc sketched on the front face, the top front edge moved onto it.
+await makeBlock(pg, 100, 60, 20);
+await blank();
+const C0 = (await st()).v;
+await cmd(pg, "Sketch"); await pg.waitForTimeout(300);
+await clickAt(pg, await P(0, -30, 8)); await pg.waitForTimeout(1200);
+if (await pg.isVisible("#mc-treefly:not(.closed) .mc-treefly-h")) { await pg.click("#mc-treefly .mc-treefly-h"); await pg.waitForTimeout(200); }
+await skTool(pg, "arc3");
+for (const q of [[-50, -30, 20], [50, -30, 20], [0, -30, 23]]) await clickAt(pg, await P(...q));
+await pg.keyboard.press("Escape"); await pg.keyboard.press("Escape");
+await pg.click('#mc-tools [data-c="exit"]'); await idle(pg); await pg.waitForTimeout(400);
+await blank();
+const sketchName = (await st()).feats.at(-1);
+await cmd(pg, "Deform"); await pg.waitForTimeout(500);
+await pg.selectOption('#mc-pm select[data-k="defkind"]', "curve"); await idle(pg);
+S = await st();
+const cf = { focus: S.focus, kind: S.draft?.kind };
+await clickAt(pg, await P(-20, -30, 20)); await idle(pg);
+S = await st();
+const fromN = S.draft?.from?.length ?? 0;
+const opt = await pg.$$eval('#mc-pm select[data-k="dto"] option', os => os.map(o => [o.value, o.textContent]));
+const sv = opt.find(o => o[0].startsWith("s:") && sketchName.endsWith(":" + o[1]))?.[0];
+if (sv) { await pg.selectOption('#mc-pm select[data-k="dto"]', sv); await idle(pg); }
+await num("radius", 30);
+S = await st();
+const imgC = await snap(pg, "deform-curve");
+const grown = S.v - C0;
+check("DF-9", cf.kind === "curve" && cf.focus === "dfrom" && fromN === 1 && !!sv && grown > 50 && grown < 2 * 100 * 30 && !S.bad.length,
+  "Type Along a curve asks for edges; a click on the top front edge takes it, the sketch arc as target lifts the front of the top: the volume grows", { cf, fromN, opt, sketchName, grown, bad: S.bad }, imgC);
+await ok();
+S = await st();
+check("DF-9b", S.feats.at(-1) === "deform:Deform1" && !S.bad.length, "✓ adds the curve Deform with no errors", { feats: S.feats, bad: S.bad });
+
+// DF-10: Push with a body: a round tool body (Merge result off) sunk 3 mm into the top, pushed into the top.
+await makeBlock(pg, 100, 60, 20);
+await blank();
+const B0 = (await st()).v;
+await cmd(pg, "Sketch"); await pg.waitForTimeout(300);
+await clickAt(pg, await P(20, 10, 20)); await pg.waitForTimeout(1200);
+if (await pg.isVisible("#mc-treefly:not(.closed) .mc-treefly-h")) { await pg.click("#mc-treefly .mc-treefly-h"); await pg.waitForTimeout(200); }
+await pg.click('#mc-tools [data-c="sk:circle"]');
+await clickAt(pg, await P(0, 0, 20)); await clickAt(pg, await P(10, 0, 20));
+await pg.keyboard.press("Escape");
+await pg.click('#mc-tools [data-c="extrude"]'); await pg.waitForTimeout(800);
+await pg.uncheck('#mc-pm input[data-k="merge"]').catch(() => {}); await idle(pg);
+await num("depth", 5);
+await pg.check('#mc-pm input[data-k="dir2"]').catch(() => {}); await idle(pg);
+await num("depth2", 3);
+await ok();
+S = await st();
+const toolV = S.v - B0;
+await blank();
+await cmd(pg, "Deform"); await pg.waitForTimeout(500);
+await pg.selectOption('#mc-pm select[data-k="defkind"]', "push"); await idle(pg);
+const pf = (await st()).focus;
+await clickAt(pg, await P(-30, -15, 20)); await idle(pg);
+S = await st();
+const pface = S.draft?.face?.name, pfocus = S.focus;
+await clickAt(pg, await P(0, 0, 25)); await idle(pg);
+S = await st();
+const ptool = S.draft?.tool?.name;
+await num("radius", 30);
+S = await st();
+const imgP = await snap(pg, "deform-pushbody");
+const lost = B0 + toolV - S.v;
+check("DF-10", pf === "faces" && /:end$/.test(pface ?? "") && pfocus === "dtool" && !!ptool && lost > toolV && !S.bad.length,
+  "Type Push with a body: the top first, then the round tool; the top is pushed in round it and the tool is used up", { pf, pface, pfocus, ptool, toolV, lost, bad: S.bad }, imgP);
+await pg.check('#mc-pm input[data-k="keep"]'); await idle(pg);
+S = await st();
+const kept = S.v - (B0 + toolV - lost);
+check("DF-11", near(kept, toolV, 0.05 * toolV) && !S.bad.length, "Keep the tool body leaves the tool in place beside the dented block", { kept, toolV });
+await ok();
+S = await st();
+check("DF-12", S.feats.at(-1)?.startsWith("deform:") && !S.bad.length, "✓ adds the push Deform with no errors", { feats: S.feats, bad: S.bad });
 
 await finish(browser, pg);

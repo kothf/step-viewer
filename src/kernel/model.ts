@@ -25,7 +25,7 @@ import { ctxFrame } from "../model/context";
 import { loopPolygon, polyArea, sketchCurves, sketchPath, sketchProfile, type ProfileFace, type Seg } from "../sketch/profile";
 import { splineBezierN } from "../sketch/spline";
 import { segSpline } from "../sketch/wrap";
-import { DeformError, FOLD_MIN, deformJacobian, deformMap, deformPoint, deformTouches, type DeformMap } from "../model/deform";
+import { DeformError, FOLD_MIN, curveMap, curvePoint, curveTouches, deformJacobian, deformMap, deformPoint, deformTouches, mapJacobian, pushMap, pushPoint, pushTooDeep, type DeformMap, type PushMap } from "../model/deform";
 import { FlexError, flexAffine, flexIdle, flexLinear, flexMap, flexPoint, type FlexMap } from "../model/flex";
 import { fillPlaces } from "../model/fill";
 import { arc3, chain3d, fillets3d, segPoints, solve3d } from "../sketch/sketch3d";
@@ -181,6 +181,18 @@ export class Modeller {
     const props = new this.oc.GProp_GProps_1();
     this.oc.BRepGProp.SurfaceProperties_1(face, props, false, false);
     return this.xyz(props.CentreOfMass());
+  }
+
+  /** Centre of mass of a solid (uniform density). */
+  private centroidOf(shape: any): V3 {
+    return massOf(this.oc, shape).com;
+  }
+
+  /** The point of a face nearest p. */
+  private nearestOn(face: any, p: V3): V3 {
+    const oc = this.oc;
+    const d = new oc.BRepExtrema_DistShapeShape_2(new oc.BRepBuilderAPI_MakeVertex(this.P(p)).Vertex(), face, oc.Extrema_ExtFlag.Extrema_ExtFlag_MIN, oc.Extrema_ExtAlgo.Extrema_ExtAlgo_Grad, new oc.Message_ProgressRange_1());
+    try { return d.IsDone() && d.NbSolution() ? this.xyz(d.PointOnShape2(1)) : p; } finally { d.delete(); }
   }
 
   /** How far a face's edges reach along a direction from `o`: the largest dot(p − o, d), each edge sampled then refined. */
@@ -2375,66 +2387,175 @@ export class Modeller {
    * (or a world axis) at the point, fading to nothing at `radius`; held faces and their rims do not move.
    * Faces out of reach keep their exact surfaces; the others are mapped (B-spline) and sewn back.
    */
-  private deform(f: DeformFeature, prev: Named | null, frames: Record<string, Frame>): Named {
-    const oc = this.oc;
+  private deform(f: DeformFeature, prev: Named | null, doc: PartDoc, frames: Record<string, Frame>): Named {
     if (!prev) throw new FeatureError("E-FT-NOBODY", "There is no body yet.");
-    if (!f.face || !f.at) throw new FeatureError("E-DEF-PICK", "Click the point on a face to push.");
+    const kind = f.kind ?? "point";
+    if (kind === "push") return this.deformPush(f, prev, frames);
+    const oc = this.oc;
     const list = this.bodyList(prev);
-    const bi = this.bodyIndex(list, prev, f.face);
-    const body = list[bi];
-    const face = this.resolveFace(prev, f.face);
-    const uv = new oc.ShapeAnalysis_Surface(oc.BRep_Tool.Surface_2(face)).ValueOfUV(this.P(f.at), 1e-6);
-    const c = this.xyz(new oc.BRepAdaptor_Surface_2(face, true).Value(uv.X(), uv.Y()));
-    const axis: Record<string, V3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
-    let dir = f.dir && f.dir !== "normal" ? axis[f.dir] : this.normalNear(face, c);
-    if (f.flip) dir = mul(dir, -1);
-    const R = f.radius.v, d = f.distance.v;
-    // Held faces: points on their edges (R/60 apart) and inside (a UV grid), only those near the ball.
+    let bi: number, R = f.radius.v, centre: V3;
+    let map: (p: V3) => V3, touches: (lo: V3, hi: V3) => boolean, fold: (p: V3) => boolean, still: boolean;
+    let face: any = null;
     const held: any[] = (f.hold ?? []).map(r => this.resolveFace(prev, r));
-    const pts: number[] = [];
-    const near = (p: V3) => d3(p, c) < 2 * R;
-    for (const hf of held) {
-      for (const e of this.sub(hf, "EDGE")) {
-        const ad = new oc.BRepAdaptor_Curve_2(e);
-        const t0 = ad.FirstParameter(), t1 = ad.LastParameter();
-        const len = oc.GCPnts_AbscissaPoint.Length_5(ad, t0, t1);
-        const k = Math.min(4000, Math.max(2, Math.ceil(len / (R / 60))));
-        for (let i = 0; i <= k; i++) { const p = this.xyz(ad.Value(t0 + ((t1 - t0) * i) / k)); if (near(p)) pts.push(...p); }
+    const foldErr = () => new FeatureError("E-FT-DEFORMFOLD", "The push is too far for the radius: the body would fold over itself. Make the radius larger or the distance smaller.");
+    // Held faces: points on their edges (R/60 apart) and inside (a UV grid), only those near `near`.
+    const holdPts = (near: (p: V3) => boolean) => {
+      const pts: number[] = [];
+      for (const hf of held) {
+        for (const e of this.sub(hf, "EDGE")) {
+          const ad = new oc.BRepAdaptor_Curve_2(e);
+          const t0 = ad.FirstParameter(), t1 = ad.LastParameter();
+          const len = oc.GCPnts_AbscissaPoint.Length_5(ad, t0, t1);
+          const k = Math.min(4000, Math.max(2, Math.ceil(len / (R / 60))));
+          for (let i = 0; i <= k; i++) { const p = this.xyz(ad.Value(t0 + ((t1 - t0) * i) / k)); if (near(p)) pts.push(...p); }
+        }
+        const sa = new oc.BRepAdaptor_Surface_2(hf, true);
+        const u0 = sa.FirstUParameter(), u1 = sa.LastUParameter(), v0 = sa.FirstVParameter(), v1 = sa.LastVParameter();
+        const G = 60;
+        for (let i = 0; i <= G; i++) for (let j = 0; j <= G; j++) {
+          const p = this.xyz(sa.Value(u0 + ((u1 - u0) * i) / G, v0 + ((v1 - v0) * j) / G));
+          if (!near(p)) continue;
+          const st = new oc.BRepClass_FaceClassifier_4(hf, this.P(p), 1e-6 * (1 + R), false, 0).State();
+          if (st === oc.TopAbs_State.TopAbs_IN || st === oc.TopAbs_State.TopAbs_ON) pts.push(...p);
+        }
       }
-      const sa = new oc.BRepAdaptor_Surface_2(hf, true);
-      const u0 = sa.FirstUParameter(), u1 = sa.LastUParameter(), v0 = sa.FirstVParameter(), v1 = sa.LastVParameter();
-      const G = 60;
-      for (let i = 0; i <= G; i++) for (let j = 0; j <= G; j++) {
-        const p = this.xyz(sa.Value(u0 + ((u1 - u0) * i) / G, v0 + ((v1 - v0) * j) / G));
-        if (!near(p)) continue;
-        const st = new oc.BRepClass_FaceClassifier_4(hf, this.P(p), 1e-6 * (1 + R), false, 0).State();
-        if (st === oc.TopAbs_State.TopAbs_IN || st === oc.TopAbs_State.TopAbs_ON) pts.push(...p);
-      }
+      return Float64Array.from(pts);
+    };
+    const asFeature = <T,>(make: () => T): T => {
+      try { return make(); } catch (e) { if (e instanceof DeformError) throw new FeatureError(e.code, e.message); throw e; }
+    };
+    if (kind === "curve") {
+      if (!f.from?.length) throw new FeatureError("E-DEF-PICK", "Pick the edges to move.");
+      if (!f.to) throw new FeatureError("E-DEF-TARGET", "Pick the curve the edges go onto.");
+      const edges = f.from.map(r => this.resolveEdge(prev, r));
+      bi = list.findIndex(b => this.sub(b.shape, "EDGE").some(x => x.IsSame(edges[0])));
+      if (bi < 0) throw new FeatureError("E-TN-LOST", "Reference lost: edge");
+      const el = new oc.TopTools_ListOfShape_1();
+      for (const e of edges) el.Append_1(e);
+      const mw = new oc.BRepBuilderAPI_MakeWire_1();
+      mw.Add_3(el);
+      if (!mw.IsDone() || this.sub(mw.Wire(), "EDGE").length !== edges.length) throw new FeatureError("E-DEF-CHAIN", "The edges to move must join end to end in one chain.");
+      const fromPts = this.wirePts(mw.Wire());
+      const toPts = this.wirePts(this.pathWire(f.to, doc, prev, frames));
+      const near0 = (p: V3) => fromPts.some(q => d3(p, q) < 2 * R);
+      const m = asFeature(() => curveMap(fromPts, toPts, R, !!f.flip, holdPts(near0)));
+      map = p => curvePoint(m, p);
+      touches = (lo, hi) => curveTouches(m, lo, hi);
+      fold = p => mapJacobian(map, p, 1e-4 * R) <= FOLD_MIN;
+      centre = fromPts[Math.floor(fromPts.length / 2)];
+      still = false;
+      const mid = Math.floor(fromPts.length / 2);
+      const a = fromPts[Math.max(0, mid - 1)], b = fromPts[Math.min(fromPts.length - 1, mid + 1)];
+      const x = unit(add(b, mul(a, -1)));
+      const z0: V3 = Math.abs(x[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+      const y = unit(cross(z0, x)), n = cross(x, y);
+      frames[f.id] = { o: centre, x, y, n, len: [R] };
+    } else {
+      if (!f.face || !f.at) throw new FeatureError("E-DEF-PICK", "Click the point on a face to push.");
+      bi = this.bodyIndex(list, prev, f.face);
+      face = this.resolveFace(prev, f.face);
+      const uv = new oc.ShapeAnalysis_Surface(oc.BRep_Tool.Surface_2(face)).ValueOfUV(this.P(f.at), 1e-6);
+      const c = this.xyz(new oc.BRepAdaptor_Surface_2(face, true).Value(uv.X(), uv.Y()));
+      const axis: Record<string, V3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+      let dir = f.dir && f.dir !== "normal" ? axis[f.dir] : this.normalNear(face, c);
+      if (f.flip) dir = mul(dir, -1);
+      const d = f.distance.v;
+      const m: DeformMap = asFeature(() => deformMap(c, dir, d, R, holdPts(p => d3(p, c) < 2 * R)));
+      const x0: V3 = Math.abs(m.n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+      const x = unit(cross(m.n, x0)), y = cross(m.n, x);
+      frames[f.id] = { o: c, x, y, n: m.n, len: [R] };
+      map = p => deformPoint(m, p);
+      touches = (lo, hi) => deformTouches(m, lo, hi);
+      fold = p => deformJacobian(m, p) <= FOLD_MIN;
+      centre = c;
+      still = Math.abs(d) < 1e-9;
     }
-    let m: DeformMap;
-    try { m = deformMap(c, dir, d, R, Float64Array.from(pts)); }
-    catch (e) { if (e instanceof DeformError) throw new FeatureError(e.code, e.message); throw e; }
-    const x0: V3 = Math.abs(m.n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-    const x = unit(cross(m.n, x0)), y = cross(m.n, x);
-    frames[f.id] = { o: c, x, y, n: m.n, len: [R] };
-    if (Math.abs(d) < 1e-9) return prev;
-    if (held.some(h => face.IsSame(h))) throw new FeatureError("E-DEF-HELD", "The face pushed is also held: take it out of Faces to hold.");
-    const fold = () => new FeatureError("E-FT-DEFORMFOLD", "The push is too far for the radius: the body would fold over itself. Make the radius larger or the distance smaller.");
+    if (still) return prev;
+    if (face && held.some(h => face.IsSame(h))) throw new FeatureError("E-DEF-HELD", "The face pushed is also held: take it out of Faces to hold.");
+    const body = list[bi];
     const faces: { face: any; name: string }[] = [];
     let moved = 0;
     body.faces.forEach((fc, i) => {
       const b = new oc.Bnd_Box_1(); oc.BRepBndLib.Add(fc, b, false);
       const lo = this.xyz(b.CornerMin()), hi = this.xyz(b.CornerMax());
-      if (held.some(h => h.IsSame(fc)) || !deformTouches(m, lo, hi)) { faces.push({ face: fc, name: body.names[i] }); return; }
+      if (held.some(h => h.IsSame(fc)) || !touches(lo, hi)) { faces.push({ face: fc, name: body.names[i] }); return; }
       moved++;
       const ext = Math.min(d3(lo, hi), 4 * R);
-      const out = this.mapFace(oc.TopoDS.Face_1(fc), p => deformPoint(m, p), () => Math.min(96, Math.max(2, Math.ceil((10 * ext) / R))),
-        "E-DEF-FAIL", "The body could not be deformed.", p => { if (deformJacobian(m, p) <= FOLD_MIN) throw fold(); });
+      const out = this.mapFace(oc.TopoDS.Face_1(fc), map, () => Math.min(96, Math.max(2, Math.ceil((10 * ext) / R))),
+        "E-DEF-FAIL", "The body could not be deformed.", p => { if (fold(p)) throw foldErr(); });
       faces.push({ face: out, name: body.names[i] });
     });
     if (!moved) return prev;
     const out = this.sewMapped(faces, Math.max(1e-4, 1e-5 * R), f.id, "E-DEF-FAIL", "The body could not be deformed.");
     return this.compoundOf(list.map((b, i) => (i === bi ? out : b)));
+  }
+
+  /** Deform "push" (10b): a tool body pressed into the body; covered points go to the tool's far side. */
+  private deformPush(f: DeformFeature, prev: Named, frames: Record<string, Frame>): Named {
+    const oc = this.oc;
+    if (!f.face) throw new FeatureError("E-DEF-PICK", "Pick a face of the body to push into.");
+    if (!f.tool) throw new FeatureError("E-DEF-TOOL", "Pick the tool body that pushes.");
+    const list = this.bodyList(prev);
+    const bi = this.bodyIndex(list, prev, f.face), ti = this.bodyIndex(list, prev, f.tool);
+    if (bi === ti) throw new FeatureError("E-DEF-SAME", "The tool must be another body than the one pushed into.");
+    const body = list[bi], tool = list[ti];
+    const face = this.resolveFace(prev, f.face);
+    const c = Math.max(0, f.clearance?.v ?? 0);
+    const tc = this.centroidOf(tool.shape);
+    const axis: Record<string, V3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+    let dir = f.dir && f.dir !== "normal" ? axis[f.dir] : mul(this.normalNear(face, this.nearestOn(face, tc)), -1);
+    if (f.flip) dir = mul(dir, -1);
+    const grown = c > 1e-9 ? this.grown(tool, c, `${f.id}:g`) : tool;
+    // The tool's triangles (a copy, so the body keeps its own display mesh), fine against its size.
+    const copy = new oc.BRepBuilderAPI_Copy_2(grown.shape, true, false).Shape();
+    const size = this.size(copy);
+    new oc.BRepMesh_IncrementalMesh_2(copy, Math.max(size * 2e-4, 1e-4), false, 0.1, false);
+    const pos: number[] = [], idx: number[] = [];
+    for (const fc of this.sub(copy, "FACE")) {
+      const loc = new oc.TopLoc_Location_1();
+      const h = oc.BRep_Tool.Triangulation(fc, loc, 0);
+      if (h.IsNull()) continue;
+      const tri = h.get(), trsf = loc.Transformation(), base = pos.length / 3;
+      for (let i = 1; i <= tri.NbNodes(); i++) pos.push(...this.xyz(tri.Node(i).Transformed(trsf)));
+      for (let t = 1; t <= tri.NbTriangles(); t++) { const T = tri.Triangle(t); idx.push(base + T.Value(1) - 1, base + T.Value(2) - 1, base + T.Value(3) - 1); }
+    }
+    let m: PushMap;
+    try { m = pushMap(pos, idx, dir); }
+    catch (e) { if (e instanceof DeformError) throw new FeatureError(e.code, e.message); throw e; }
+    frames[f.id] = { o: tc, x: m.x, y: m.y, n: m.n, len: [size / 2] };
+    const deep = () => new FeatureError("E-DEF-DEEP", "The tool goes in too far: past its middle the body would be pulled through it. Move the tool back or push from the other side.");
+    const tb = new oc.Bnd_Box_1(); oc.BRepBndLib.Add(copy, tb, false);
+    const tlo = this.xyz(tb.CornerMin()), thi = this.xyz(tb.CornerMax());
+    const reach = Math.max(1e-6, d3(tlo, thi));
+    const faces: { face: any; name: string }[] = [];
+    let moved = 0;
+    body.faces.forEach((fc, i) => {
+      const b = new oc.Bnd_Box_1(); oc.BRepBndLib.Add(fc, b, false);
+      const lo = this.xyz(b.CornerMin()), hi = this.xyz(b.CornerMax());
+      if ([0, 1, 2].some(k => hi[k] < tlo[k] || lo[k] > thi[k]) || !this.pushHits(m, fc)) { faces.push({ face: fc, name: body.names[i] }); return; }
+      moved++;
+      const ext = d3(lo, hi);
+      const out = this.mapFace(oc.TopoDS.Face_1(fc), p => pushPoint(m, p), () => Math.min(96, Math.max(4, Math.ceil((12 * ext) / reach))),
+        "E-DEF-FAIL", "The body could not be deformed.", p => { if (pushTooDeep(m, p)) throw deep(); });
+      faces.push({ face: out, name: body.names[i] });
+    });
+    if (!moved) throw new FeatureError("E-DEF-MISS", "The tool does not reach the body: move it into the body first.");
+    const out = this.sewMapped(faces, Math.max(1e-4, 1e-5 * reach), f.id, "E-DEF-FAIL", "The body could not be deformed.");
+    if (!(this.volume(out.shape) > 1e-9 * reach ** 3)) throw new FeatureError("E-DEF-FAIL", "The body could not be deformed.");
+    return this.compoundOf(list.flatMap((b, i) => (i === bi ? [out] : i === ti && !f.keep ? [] : [b])));
+  }
+
+  /** Does a face have points inside the push tool (a 24 × 24 UV sample)? */
+  private pushHits(m: PushMap, fc: any): boolean {
+    const oc = this.oc;
+    const sa = new oc.BRepAdaptor_Surface_2(oc.TopoDS.Face_1(fc), true);
+    const u0 = sa.FirstUParameter(), u1 = sa.LastUParameter(), v0 = sa.FirstVParameter(), v1 = sa.LastVParameter();
+    const G = 24;
+    for (let i = 0; i <= G; i++) for (let j = 0; j <= G; j++) {
+      const p = this.xyz(sa.Value(u0 + ((u1 - u0) * i) / G, v0 + ((v1 - v0) * j) / G));
+      if (d3(pushPoint(m, p), p) > 0) return true;
+    }
+    return false;
   }
 
   private flexBody(f: FlexFeature, m: FlexMap, body: Named): Named {
@@ -2493,10 +2614,15 @@ export class Modeller {
   /** Mapped faces sewn back into one solid, each keeping its name (a face sewing rebuilt takes the nearest one's). */
   private sewMapped(faces: { face: any; name: string }[], tol: number, fid: string, code: string, msg: string): Named {
     const oc = this.oc, A = oc.TopAbs_ShapeEnum;
-    const sew = new oc.BRepBuilderAPI_Sewing(tol, true, true, true, false);
-    for (const x of faces) sew.Add(x.face);
-    sew.Perform(new oc.Message_ProgressRange_1());
-    const sewn = sew.SewedShape();
+    // Faces mapped one by one approximate a shared moved edge apart: widen the tolerance until it closes.
+    let sewn: any = null;
+    for (const k of [1, 10, 100]) {
+      const sew = new oc.BRepBuilderAPI_Sewing(tol * k, true, true, true, false);
+      for (const x of faces) sew.Add(x.face);
+      sew.Perform(new oc.Message_ProgressRange_1());
+      sewn = sew.SewedShape();
+      if (sew.NbFreeEdges() === 0) break;
+    }
     const ms = new oc.BRepBuilderAPI_MakeSolid_1();
     let shells = 0;
     for (const ex = new oc.TopExp_Explorer_2(sewn, A.TopAbs_SHELL, A.TopAbs_SHAPE); ex.More(); ex.Next()) { ms.Add(oc.TopoDS.Shell_1(ex.Current())); shells++; }
@@ -2508,7 +2634,21 @@ export class Modeller {
     if (!new oc.BRepCheck_Analyzer(shape, true, false).IsValid_2()) {
       const fix = new oc.ShapeFix_Shape_2(shape);
       fix.Perform(new oc.Message_ProgressRange_1());
-      shape = fix.Shape();
+      const fixed = fix.Shape();
+      // ShapeFix_Shape may hand back the mended shell alone: make it a solid again.
+      const kids = (k: any) => { const r: any[] = []; for (const ex = new oc.TopExp_Explorer_2(fixed, k, A.TopAbs_SHAPE); ex.More(); ex.Next()) r.push(ex.Current()); return r; };
+      if (kids(A.TopAbs_SOLID).length) shape = fixed;
+      else {
+        const sh = kids(A.TopAbs_SHELL);
+        if (sh.length === 1) {
+          const m2 = new oc.BRepBuilderAPI_MakeSolid_1();
+          m2.Add(oc.TopoDS.Shell_1(sh[0]));
+          const f2 = new oc.ShapeFix_Solid_1();
+          f2.Init(m2.Solid());
+          f2.Perform(new oc.Message_ProgressRange_1());
+          shape = f2.Solid();
+        }
+      }
     }
     if (this.volume(shape) < 0) shape = shape.Reversed();
     // Names by the nearest of the moved faces (sewing may rebuild a face).
@@ -7913,7 +8053,7 @@ export class Modeller {
           else if (f.type === "dome") body = this.dome(f, body);
           else if (f.type === "wrap") body = this.wrap(f, doc, body, frames);
           else if (f.type === "flex") body = this.flex(f, body, frames);
-          else if (f.type === "deform") body = this.deform(f, body, frames);
+          else if (f.type === "deform") body = this.deform(f, body, doc, frames);
           else if (f.type === "planesurf") sheets = this.planeSurf(f, doc, body, sheets, frames);
           else if (f.type === "extsurf") sheets = this.extSurf(f, doc, body, sheets, frames);
           else if (f.type === "offsurf") sheets = this.offSurf(f, body, sheets);

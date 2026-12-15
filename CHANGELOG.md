@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.992.0] - 2026-12-15
+
+### Added
+
+- Deform has two more types. Along a curve: pick edges of the body and a sketch, 3D curve or helix they should lie on; the edges move onto the curve and the body around them follows smoothly, fading out at the radius. Push with a body: pick a face and a tool body (a separate body, for example an extrude with Merge result off); the face is pressed in round the tool with a clearance you type, and the tool is used up unless Keep the tool body is ticked. Both refuse a move that would fold the body over itself, with a message.
+
 ## [1.991.0] - 2026-12-15
 
 ### Fixed
@@ -7084,7 +7090,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.991.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.992.0...HEAD
+[1.992.0]: https://github.com/kothf/step-viewer/compare/v1.991.0...v1.992.0
 [1.991.0]: https://github.com/kothf/step-viewer/compare/v1.990.0...v1.991.0
 [1.990.0]: https://github.com/kothf/step-viewer/compare/v1.989.0...v1.990.0
 [1.989.0]: https://github.com/kothf/step-viewer/compare/v1.988.0...v1.989.0

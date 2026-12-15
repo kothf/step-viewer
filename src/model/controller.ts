@@ -204,7 +204,7 @@ type Mode =
 /** Features that take a Feature scope (FR-FT-007). */
 type ScopedFeature = ExtrudeFeature | RevolveFeature | SweepFeature | LoftFeature | HoleFeature;
 const isScoped = (f: Feature): f is ScopedFeature => f.type === "extrude" || f.type === "revolve" || f.type === "sweep" || f.type === "loft" || f.type === "hole";
-type Focus = "wbodies" | "wbound" | "wfaces" | "wf1" | "wf2" | "tsurf" | "ttool" | "keep" | "fs1" | "fs2" | "fc" | "main" | "bodies" | "base" | "axis" | "upto" | "start" | "origin" | "cx" | "cz" | "seeds" | "psketch" | "hupto" | "upbody" | "upto2" | "upbody2" | "mthick" | "dir" | "dir2" | "mplane" | "faces" | "hplane" | "hsketch" | "pts" | "nplane" | "sbv" | "contours" | "skip" | "pref" | "pref2" | "scope" | "smvertex" | "cpath" | "fregion" | "hold";
+type Focus = "wbodies" | "wbound" | "wfaces" | "wf1" | "wf2" | "tsurf" | "ttool" | "keep" | "fs1" | "fs2" | "fc" | "main" | "bodies" | "base" | "axis" | "upto" | "start" | "origin" | "cx" | "cz" | "seeds" | "psketch" | "hupto" | "upbody" | "upto2" | "upbody2" | "mthick" | "dir" | "dir2" | "mplane" | "faces" | "hplane" | "hsketch" | "pts" | "nplane" | "sbv" | "contours" | "skip" | "pref" | "pref2" | "scope" | "smvertex" | "cpath" | "fregion" | "hold" | "dfrom" | "dtool";
 type CopyFeature = MirrorFeature | LinearPatternFeature | CircularPatternFeature | SketchPatternFeature;
 type BodyFeature = IntersectFeature | CombineFeature | IndentFeature | SplitBodyFeature | DeleteBodyFeature | MoveBodyFeature | ScaleFeature | FlexFeature;
 /** A fillet or chamfer has what it needs to preview: edges, or the face sets of a face fillet / full round. */
@@ -2390,7 +2390,14 @@ export class ModelController {
     if (f.type === "split" && !f.sketch) { toast(t("Pick the sketch to project."), true); return; }
     if (f.type === "wrap" && !f.sketch) { toast(t("Pick a sketch."), true); return; }
     if (f.type === "wrap" && !f.face) { toast(t("Pick the round face to wrap onto."), true); return; }
-    if (f.type === "deform" && (!f.face || !f.at)) { toast(t("Click the point on a face to push."), true); return; }
+    if (f.type === "deform") {
+      const k = f.kind ?? "point";
+      if (k === "point" && (!f.face || !f.at)) { toast(t("Click the point on a face to push."), true); return; }
+      if (k === "curve" && !f.from?.length) { toast(t("Pick the edges to move."), true); return; }
+      if (k === "curve" && !f.to) { toast(t("Pick the curve the edges go onto."), true); return; }
+      if (k === "push" && !f.face) { toast(t("Pick a face of the body to push into."), true); return; }
+      if (k === "push" && !f.tool) { toast(t("Pick the tool body that pushes."), true); return; }
+    }
     if ((f.type === "planesurf" || f.type === "extsurf") && !f.sketch) { toast(t("Pick a sketch."), true); return; }
     if (f.type === "offsurf" && !f.faces.length) { toast(t("Pick the faces."), true); return; }
     if (f.type === "knit" && f.surfaces.length < (f.solid ? 1 : 2)) { toast(t("Pick two or more surface bodies."), true); return; }
@@ -5112,12 +5119,38 @@ export class ModelController {
       this.draftChanged();
       return;
     }
+    if (f.type === "deform" && f.kind === "curve" && m.focus !== "hold") {
+      // Deform along a curve (10b): a click toggles a model edge of the chain that moves.
+      const hit = this.host.edgeAt(e.clientX, e.clientY);
+      const er = hit?.edge ? this.refOfEdge(hit.edge) : null;
+      if (!er || er.faces.some(own)) { toast(t("Click an edge of the body.")); return; }
+      const list = (f.from ??= []);
+      const same = (x: EdgeRef) => this.edgeOf(x) === this.edgeOf(er) && this.edgeOf(x) != null;
+      const i = list.findIndex(same);
+      if (i >= 0) list.splice(i, 1); else list.push(er);
+      if (!list.length) delete f.from;
+      this.draftChanged();
+      return;
+    }
     if (f.type === "shell" || f.type === "draft" || f.type === "split" || f.type === "delface" || f.type === "moveface" || f.type === "dome" || f.type === "wrap" || f.type === "deform" || f.type === "offsurf") {
       const hit = this.host.faceAt(e.clientX, e.clientY);
       const fr = hit ? this.faceRef(hit.faceId) : null;
       if (!fr || own(fr.name)) { toast(t("Pick a face.")); return; }
       if (f.type === "deform") {
         // Faces to hold: a click toggles a face (never the one pushed). Otherwise the click is the point pushed.
+        if (f.kind === "push") {
+          // Push (10b): the Tool body box takes a face of the tool; otherwise the click names the face pushed into.
+          if (m.focus === "dtool" || (f.face && !f.tool)) {
+            if (f.face?.name === fr.name) { toast(t("The tool must be another body than the one pushed into.")); return; }
+            f.tool = fr;
+          } else {
+            if (f.tool?.name === fr.name) { toast(t("The tool must be another body than the one pushed into.")); return; }
+            f.face = fr;
+          }
+          m.focus = !f.face ? "faces" : !f.tool ? "dtool" : undefined;
+          this.draftChanged();
+          return;
+        }
         if (m.focus === "hold") {
           if (f.face?.name === fr.name) { toast(t("The face pushed cannot be held.")); return; }
           const list = (f.hold ??= []);
@@ -5941,7 +5974,7 @@ export class ModelController {
     }
     if (m.kind === "feature" && hasContours(m.draft)) this.drawContours(m.draft, m.focus === "contours", dark);
     if (m.kind === "feature" && m.draft.type === "flex") this.drawFlexPlanes(m.draft.id);
-    if (m.kind === "feature" && m.draft.type === "deform") this.drawDeformRing(m.draft.id);
+    if (m.kind === "feature" && m.draft.type === "deform" && m.draft.kind !== "push") this.drawDeformRing(m.draft.id);
     if (!(m.kind === "feature" && m.focus === "contours") && this.ctHover !== -1) this.hoverContour(null);
     // Helix and 3D curves (FR-FT-083, FR-FT-085): drawn like sketch curves; the one being edited highlighted.
     for (const [id, pts] of Object.entries(this.last?.curves ?? {})) {
@@ -6135,7 +6168,9 @@ export class ModelController {
       case "delface": case "moveface": case "dome": case "offsurf": case "replaceface": case "split":
         return [{ focus: "faces", label: t("Faces"), faces: d.faces }];
       case "wrap": return [{ focus: "faces", label: t("Face"), faces: d.face ? [d.face] : [] }];
-      case "deform": return [{ focus: "faces", label: t("Face to push"), faces: d.face ? [d.face] : [] }, { focus: "hold", label: t("Faces to hold"), faces: d.hold ?? [] }];
+      case "deform": return (d.kind ?? "point") === "curve" ? [{ focus: "dfrom", label: t("Edges to move"), edges: d.from ?? [] }, { focus: "hold", label: t("Faces to hold"), faces: d.hold ?? [] }]
+        : d.kind === "push" ? [{ focus: "faces", label: t("Face pushed into"), faces: d.face ? [d.face] : [] }, { focus: "dtool", label: t("Tool body"), faces: d.tool ? [d.tool] : [] }]
+        : [{ focus: "faces", label: t("Face to push"), faces: d.face ? [d.face] : [] }, { focus: "hold", label: t("Faces to hold"), faces: d.hold ?? [] }];
       // End and start references (AT-UX-6): the target face in the Up to box's colour, named by its tag.
       case "extrude": return [
         ...(d.start === "surface" ? [{ focus: "start", label: t("Start at"), faces: pf(d.startRef) }] : []),
@@ -6654,7 +6689,7 @@ export class ModelController {
       || (f?.type === "endcap" && f.faces.length > 0) || (f?.type === "gusset" && !!f.face1 && !!f.face2) || ((f?.type === "smflange" || f?.type === "smhem") && f.edges.length > 0 && folded() && !(f.type === "smflange" && f.end === "vertex"))
       || (f?.type === "smbase" && folded() && this.smOpenBase(f))
       || (f?.type === "flex" && (this.last?.frames[f.id]?.len?.length ?? 0) >= 6)
-      || (f?.type === "deform" && !!f.face && !!this.last?.frames[f.id]);
+      || (f?.type === "deform" && (f.kind ?? "point") === "point" && !!f.face && !!this.last?.frames[f.id]);
     // A linear pattern shows its direction arrows while its panel is open (drag = spacing, click = reverse).
     if (m.kind === "feature" && m.draft.type === "lpattern") return this.last?.spots?.[m.draft.id]?.some(x => x.key === "@1") ? m.draft : null;
     if (m.kind === "feature") return ok(m.draft) ? m.draft : null;
@@ -9505,14 +9540,38 @@ export class ModelController {
     }
     if (f.type === "deform") {
       title = t("Deform");
+      const kind = f.kind ?? "point";
       const dirSel = `<label class="pm-field"><span>${esc(t("Direction"))}</span><select data-k="ddir">${([["normal", t("Face normal")], ["x", "X"], ["y", "Y"], ["z", "Z"]] as const).map(([v, l]) => `<option value="${v}"${(f.dir ?? "normal") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
-      const fbox = (k: "faces" | "hold", label: string, text: string) => `<div class="pm-field"><span>${esc(label)}</span><button class="pm-box${m.focus === k ? " focus" : ""}" data-focus="${k}" translate="no">${esc(text)}</button></div>`;
-      body = group(t("Point to push"), fbox("faces", t("Face"), f.face ? this.refLabel({ face: f.face }) : t("None"))
-          + `<p class="pm-help muted">${esc(m.focus === "faces" || !f.face ? t("Click the point on the model to push.") : t("Click the Face box, then another point, to move the push."))}</p>`)
-        + group(t("Parameters"), numField("distance", t("Distance"), f.distance, "length") + numField("radius", t("Radius"), f.radius, "length") + dirSel + chk("flip", f.flip, t("Reverse direction")))
-        + group(t("Faces to hold"), fbox("hold", t("Faces"), t("{n} face|{n} faces", { n: f.hold?.length ?? 0 }))
-          + `<p class="pm-help muted">${esc(t("Held faces do not move; the push fades out before it reaches them. Click the box, then the faces."))}</p>`)
-        + `<p class="pm-help muted">${esc(t("The point moves by the distance; the body around it follows smoothly and stops moving at the radius. Drag the arrow to change the distance."))}</p>`;
+      const fbox = (k: Focus, label: string, text: string) => `<div class="pm-field"><span>${esc(label)}</span><button class="pm-box${m.focus === k ? " focus" : ""}" data-focus="${k}" translate="no">${esc(text)}</button></div>`;
+      const kindSel = `<label class="pm-field pm-col"><span>${esc(t("Type"))}</span><select data-k="defkind">${([["point", t("Push at a point")], ["curve", t("Along a curve")], ["push", t("Push with a body")]] as const).map(([v, l]) => `<option value="${v}"${kind === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+      const holdGroup = group(t("Faces to hold"), fbox("hold", t("Faces"), t("{n} face|{n} faces", { n: f.hold?.length ?? 0 }))
+          + `<p class="pm-help muted">${esc(t("Held faces do not move; the push fades out before it reaches them. Click the box, then the faces."))}</p>`);
+      if (kind === "curve") {
+        const at = this.mode.kind === "feature" ? this.mode.index : this.doc.features.length;
+        const curves = this.doc.features.slice(0, at).filter(g => g.type === "helix" || g.type === "curve" || g.type === "sketch3d");
+        const cur = f.to ? pathKey(f.to) : "";
+        const o = (v: string, l: string) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`;
+        const toSel = `<label class="pm-field"><span>${esc(t("Target curve"))}</span><select data-k="dto">${o("", t("None"))}${curves.map(h => o(`${h.type === "helix" ? "h" : "c"}:${h.id}`, featureLabel(h.name))).join("")}${sketches.map(s => o(`s:${s.id}`, featureLabel(s.name))).join("")}</select></label>`;
+        body = group(t("Deform type"), kindSel)
+          + group(t("Curves"), fbox("dfrom", t("Edges to move"), t("{n} edge|{n} edges", { n: f.from?.length ?? 0 })) + toSel + chk("flip", f.flip, t("Reverse curve direction"))
+            + `<p class="pm-help muted">${esc(t("Click the body's edges to move, then pick the curve they should lie on: a sketch, a 3D curve or a helix."))}</p>`)
+          + group(t("Parameters"), numField("radius", t("Radius"), f.radius, "length"))
+          + holdGroup
+          + `<p class="pm-help muted">${esc(t("The edges move onto the curve; the body around them follows smoothly and stops moving at the radius."))}</p>`;
+      } else if (kind === "push") {
+        body = group(t("Deform type"), kindSel)
+          + group(t("Bodies"), fbox("faces", t("Face pushed into"), f.face ? this.refLabel({ face: f.face }) : t("None")) + fbox("dtool", t("Tool body"), f.tool ? this.refLabel({ face: f.tool }) : t("None"))
+            + `<p class="pm-help muted">${esc(t("Click a face of the body to change, then a face of the body that pushes into it."))}</p>`)
+          + group(t("Parameters"), numField("clearance", t("Clearance"), f.clearance ?? { v: 0 }, "length") + numField("radius", t("Radius"), f.radius, "length") + dirSel + chk("flip", f.flip, t("Reverse direction")) + chk("keep", f.keep, t("Keep the tool body")))
+          + `<p class="pm-help muted">${esc(t("The target body is pushed aside so the tool fits with the clearance; the body around it follows smoothly up to the radius."))}</p>`;
+      } else {
+        body = group(t("Deform type"), kindSel)
+          + group(t("Point to push"), fbox("faces", t("Face"), f.face ? this.refLabel({ face: f.face }) : t("None"))
+            + `<p class="pm-help muted">${esc(m.focus === "faces" || !f.face ? t("Click the point on the model to push.") : t("Click the Face box, then another point, to move the push."))}</p>`)
+          + group(t("Parameters"), numField("distance", t("Distance"), f.distance, "length") + numField("radius", t("Radius"), f.radius, "length") + dirSel + chk("flip", f.flip, t("Reverse direction")))
+          + holdGroup
+          + `<p class="pm-help muted">${esc(t("The point moves by the distance; the body around it follows smoothly and stops moving at the radius. Drag the arrow to change the distance."))}</p>`;
+      }
     }
     if (f.type === "delface" || f.type === "moveface") {
       title = f.type === "delface" ? t("Delete Face") : t("Move Face");
@@ -9690,7 +9749,7 @@ export class ModelController {
         try { v = evaluate(inp.value, q, q === "angle" ? "deg" : unit, evalVars(this.doc, unit).values); }
         catch (err) { inp.setAttribute("aria-invalid", "true"); toast(t((err as ExprError).key ?? String(err), (err as ExprError).params), true); return; }
         // Helix start angle and taper may be 0 or negative.
-        if (!(v > 0) && !(key === "start" || key === "span.start" || key === "taper" || key === "twist" || (f.type === "spattern" && (key === "angle" || (key === "margin" && v >= 0))) || ((key === "angle" || /^groups\.\d+\.angle$/.test(key)) && f.type === "member") || /^vpitch\.0\.h$/.test(key)) && !(key === "clearance" && f.type === "indent" && v === 0) && !(f.type === "flex" && (key === "angle" || key === "distance" || ((key === "trim1" || key === "trim2") && v >= 0)))) { inp.setAttribute("aria-invalid", "true"); toast(t("The value must be more than 0."), true); return; }
+        if (!(v > 0) && !(key === "start" || key === "span.start" || key === "taper" || key === "twist" || (f.type === "spattern" && (key === "angle" || (key === "margin" && v >= 0))) || ((key === "angle" || /^groups\.\d+\.angle$/.test(key)) && f.type === "member") || /^vpitch\.0\.h$/.test(key)) && !(key === "clearance" && (f.type === "indent" || f.type === "deform") && v === 0) && !(f.type === "flex" && (key === "angle" || key === "distance" || ((key === "trim1" || key === "trim2") && v >= 0)))) { inp.setAttribute("aria-invalid", "true"); toast(t("The value must be more than 0."), true); return; }
         inp.removeAttribute("aria-invalid");
         const n: Num = isPlain(inp.value) ? { v } : { v, expr: inp.value.trim() };
         // "thin.t" and "draft.angle" live one level down, "vpitch.0.h" two.
@@ -9756,6 +9815,17 @@ export class ModelController {
           upd(() => { const o: V3 = [...(f.origin ?? [0, 0, 0])]; o["xyz".indexOf(k[1])] = v; f.origin = o; });
           return;
         }
+        if (f.type === "deform" && k === "defkind") {
+          upd(() => {
+            const kd = String(val) as "point" | "curve" | "push";
+            f.kind = kd;
+            if (kd === "curve") { f.from ??= []; m.focus = f.from.length ? undefined : "dfrom"; }
+            else m.focus = f.face ? (kd === "push" && !f.tool ? "dtool" : undefined) : "faces";
+            if (kd !== "point") delete f.at;
+          }, true);
+          return;
+        }
+        if (f.type === "deform" && k === "dto") { upd(() => { const p = pathOf(String(val)); if (p) f.to = p; else delete f.to; }, true); return; }
         if (f.type === "deform" && k === "ddir") { upd(() => { if (val === "normal") delete f.dir; else f.dir = val as "x" | "y" | "z"; }); return; }
         if (f.type === "flex" && (k === "hard" || k === "kind" || k === "axis" || k === "tcentre")) {
           upd(() => {
@@ -12341,7 +12411,7 @@ const P3_TOOLS = (): [string, string, string][] => [
   ["delbody", t("Body-Delete/Keep"), t("Delete bodies, or keep only the picked ones")],
   ["scale", t("Scale"), t("Scale bodies: uniform or per axis, about the centroid or the origin")],
   ["flex", t("Flex"), t("Flex: bend, twist, taper or stretch bodies between two trim planes")],
-  ["deform", t("Deform"), t("Deform: push a face at a point by a distance, fading out over a radius; held faces stay")],
+  ["deform", t("Deform"), t("Deform: push a face at a point, move edges onto a curve, or push one body with another; the shape fades out over a radius")],
   ["moveface", t("Move Face"), t("Move face: push flat faces out or in along their normals, on any body")],
   ["delface", t("Delete Face"), t("Delete face: remove faces and heal the gap, on any body")],
   ["recall", t("Recognize Features"), t("Recognize features: the body's base, pockets, bosses, holes, fillets and chamfers become features you can edit, in modelling order")],

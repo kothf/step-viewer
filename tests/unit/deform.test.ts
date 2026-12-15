@@ -93,3 +93,74 @@ test("deform: a held side face does not move (R10-2)", async () => {
   assert.ok(Math.abs(b.CornerMin().X() - 50) < 1e-6 && Math.abs(b.CornerMax().X() - 50) < 1e-6);
   assert.ok(f.hi[2] > 7.5, `peak ${f.hi[2]}`);
 });
+
+test("deform curve: a plate's top front edge put onto an arc of sagitta 3 (R10-3)", async () => {
+  const m = new Modeller(await occ());
+  const f0 = await facts(run(m, doc(plate)));
+  const top = nameAt(f0, c => Math.abs(c[2] - 5) < 1e-6)!;
+  const front = nameAt(f0, c => Math.abs(c[1] + 50) < 1e-6)!;
+  const r = (50 * 50 + 9) / 6, zc = 8 - r;
+  const arc: V3[] = Array.from({ length: 41 }, (_x, i) => { const x = -50 + 2.5 * i; return [x, -50, zc + Math.sqrt(r * r - x * x)]; });
+  const curve: Feature = { id: "c1", type: "curve", name: "Curve1", kind: "xyz", pts: arc };
+  const deform: DeformFeature = { id: "f2", type: "deform", name: "Deform1", kind: "curve", from: [{ faces: [top, front], hint: [0, -50, 5] }], to: { curve: "c1" }, distance: { v: 0 }, radius: { v: 20 } };
+  const res = run(m, doc([...plate, curve, deform]));
+  const f = await facts(res);
+  const oc = f.oc, ff = res.body!.faces[f.names.indexOf(front)];
+  const ex = new oc.TopExp_Explorer_2(ff, oc.TopAbs_ShapeEnum.TopAbs_EDGE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+  let worst = -1;
+  for (; ex.More(); ex.Next()) {
+    const ad = new oc.BRepAdaptor_Curve_2(oc.TopoDS.Edge_1(ex.Current()));
+    const t0 = ad.FirstParameter(), t1 = ad.LastParameter();
+    const mid = ad.Value((t0 + t1) / 2);
+    if (mid.Z() < 6) continue;
+    for (let i = 0; i <= 50; i++) {
+      const p = ad.Value(t0 + ((t1 - t0) * i) / 50);
+      worst = Math.max(worst, Math.abs(Math.hypot(p.X(), p.Z() - zc) - r));
+    }
+  }
+  assert.ok(worst >= 0, "no top edge on the front face");
+  assert.ok(worst < 0.05, `edge off the arc by ${worst}`);
+  assert.equal(f.names.length, 6);
+});
+
+test("deform curve: the target is an arc sketched on the front face (R10-3b)", async () => {
+  const m = new Modeller(await occ());
+  const f0 = await facts(run(m, doc(plate)));
+  const top = nameAt(f0, c => Math.abs(c[2] - 5) < 1e-6)!;
+  const front = nameAt(f0, c => Math.abs(c[1] + 50) < 1e-6)!;
+  const r = (50 * 50 + 9) / 6;
+  const P = (k: string, x: number, y: number): SkEnt => ({ id: k, t: "point", x, y });
+  const sk: SketchFeature = { id: "s2", type: "sketch", name: "Sketch2", plane: { face: { name: front, hint: [0, -50, 2.5], g: ["p", 0, -1, 0] } } as SketchFeature["plane"], rels: [], dims: [], ents: [
+    P("c", 0, 8 - r), P("a", 50, 5), P("b", -50, 5), { id: "arc", t: "arc", c: "c", a: "a", b: "b" }] };
+  const deform: DeformFeature = { id: "f2", type: "deform", name: "Deform1", kind: "curve", from: [{ faces: [front, top], hint: [0, -50, 5] }], to: { sketch: "s2" }, distance: { v: 0 }, radius: { v: 30 } };
+  const res = run(m, doc([...plate, sk, deform]));
+  const f = await facts(res);
+  assert.ok(f.v > f0.v + 50, `volume ${f.v} vs ${f0.v}`);
+  assert.ok(Math.abs(f.hi[2] - 8) < 0.05, `top ${f.hi[2]}`);
+});
+
+test("deform push: a ball R10 pressed 2 mm into a 5 mm plate with 0.5 clearance (R10-4)", async () => {
+  const m = new Modeller(await occ());
+  const box: Feature[] = [rect("s1", 40, 40), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 5 } }];
+  const P = (k: string, x: number, y: number): SkEnt => ({ id: k, t: "point", x, y });
+  const half: SketchFeature = { id: "s2", type: "sketch", name: "s2", plane: { std: "XZ" }, rels: [], dims: [], ents: [
+    P("c", 0, 13), P("b", 0, 3), P("t", 0, 23),
+    { id: "a", t: "arc", c: "c", a: "b", b: "t" }, { id: "ax", t: "line", a: "t", b: "b" }] };
+  const ball: Feature = { id: "f2", type: "revolve", name: "Ball", sketch: "s2", op: "boss", merge: false, axis: "ax", angle: { v: 2 * Math.PI } } as Feature;
+  const r0 = run(m, doc([...box, half, ball]));
+  const f0 = await facts(r0);
+  const top = nameAt(f0, c => Math.abs(c[2] - 5) < 1e-6 && Math.abs(c[0]) < 1e-6)!;
+  const ballFace = f0.names.find(n => n.startsWith("f2:"))!;
+  assert.ok(top && ballFace, "faces");
+  const push: DeformFeature = { id: "f3", type: "deform", name: "Deform1", kind: "push", face: { name: top }, tool: { name: ballFace }, clearance: { v: 0.5 }, distance: { v: 0 }, radius: { v: 0 } };
+  const res = run(m, doc([...box, half, ball, push]));
+  const f = await facts(res);
+  const oc = f.oc, tf = res.body!.faces[f.names.indexOf(top)];
+  const depth = 5 - (-10 + new oc.BRepExtrema_DistShapeShape_2(new oc.BRepBuilderAPI_MakeVertex(new oc.gp_Pnt_3(0, 0, -10)).Vertex(), tf, oc.Extrema_ExtFlag.Extrema_ExtFlag_MINMAX, oc.Extrema_ExtAlgo.Extrema_ExtAlgo_Grad, new oc.Message_ProgressRange_1()).Value());
+  assert.ok(Math.abs(depth - 2.5) < 0.05, `dent depth ${depth}`);
+  const cap = Math.PI * 2.5 * 2.5 * (3 * 10.5 - 2.5) / 3;
+  assert.ok(Math.abs(f.v - (8000 - cap)) < 0.03 * cap, `volume ${f.v} ≠ ${8000 - cap}`);
+  assert.ok(!f.names.some(n => n.startsWith("f2:")), "the ball is used up");
+  const ok = new oc.BRepCheck_Analyzer(res.body!.shape, true, false).IsValid_2();
+  assert.ok(ok, "valid solid");
+});
