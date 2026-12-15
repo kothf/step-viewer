@@ -141,6 +141,15 @@ out, parts under 40 px use a vertex-clustered mesh (14 cells across the part), e
 and up. The index and edge buffers are rewritten only when a part changes level. Smoke "asm 1.985" in the 1.983
 block (shard 4), hands-on BA-a-lod / BA-b-lod in tests/human/bigasm.mjs (`NOLOD=1` skips).
 
+**2d results (1.986.0, FR-ASM-043).** A lightweight assembly whose hidden components use parts the file holds no
+mesh for still opens lightweight (the threshold counts every unsuppressed component, the check needs a mesh only for
+the shown ones). Showing such a component builds only its part, alone, in the assembly's kernel worker, and keeps its
+mesh with the others; nothing else is built (smoke "asm 1.986": loads 1, full builds 0). Saving while lightweight
+writes every mesh kept so far. The strip says "Lightweight: n of m components shown", with **Show a region…** (the
+next box dragged in the view keeps what it touches shown and hides the rest, one Undo step, Esc cancels) and **Show
+all (k)**. Display states already store hidden components, so a state with fewer components shown is the saved way
+to open part of a big assembly.
+
 **Limits.** Lightweight components cannot be edited in place or take new mates until resolved (resolved on demand,
 with a status line). Drawings of lightweight assemblies resolve the components they show.
 

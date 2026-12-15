@@ -2245,6 +2245,7 @@ function updateHint() {
   if (state.tool === "select") {
     h.hidden = true;
     if (asm.active && asm.picking) { st.textContent = asm.pickHint(); return; }
+    if (asm.active && asm.regioning) { st.textContent = asm.regionHint(); return; }
     // Drawing marks for the Assistant: the pen's own prompt, not Smart measure's.
     const pen = aiPanel?.drawing ? aiPanel.penHint() : "";
     if (pen) { st.innerHTML = `<b>${t("Draw on the model")}</b>: ${esc(pen)} · ${t("Esc to end")}`; return; }
@@ -2858,7 +2859,7 @@ canvas.addEventListener("pointerup", e => {
   const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
   const btn = downAt.button;
   downAt = null;
-  if (moved > 4 || btn !== 0 || !viewer.parts.length || modeller.picking || asm.picking || (asm.active && sim.active) || thermal.probingNow() || (asm.active && asm.fillAt(e.clientX, e.clientY) >= 0)) return;
+  if (moved > 4 || btn !== 0 || !viewer.parts.length || modeller.picking || asm.picking || asm.regioning || (asm.active && sim.active) || thermal.probingNow() || (asm.active && asm.fillAt(e.clientX, e.clientY) >= 0)) return;
   lastPointer.x = e.clientX; lastPointer.y = e.clientY;
   const r = canvas.getBoundingClientRect();
   if (state.tool === "sectionFace") { sectionOnFace(faceUnder(e.clientX - r.left, e.clientY - r.top)); return; }

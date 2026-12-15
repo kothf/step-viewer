@@ -46,6 +46,11 @@ export function encodeAsmPreview(comps: Placed[], shown: { id: string; data: Par
     const b = encodePreview(movedData(s.data, invert(c.tf)));
     if (b) { kept.set(c.part, b); tris += n; }
   }
+  return packAsmPreview(kept);
+}
+
+/** The file entry for meshes already encoded per part key (what `readAsmPreview` gives back); null when there are none. */
+export function packAsmPreview(kept: Map<string, Uint8Array>): Uint8Array | null {
   if (!kept.size) return null;
   const index = new TextEncoder().encode(JSON.stringify([...kept].map(([key, b]) => [key, b.length])));
   const pad = (n: number) => (4 - (n % 4)) % 4;

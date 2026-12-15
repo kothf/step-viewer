@@ -9230,4 +9230,13 @@ export const RU: Record<string, string> = {
   "Build all parts": "Построить все детали",
   "Building the parts…": "Строим детали…",
   "This assembly is open lightweight, so its faces cannot be measured yet.": "Сборка открыта облегчённо, поэтому её грани пока нельзя измерить.",
+  "Lightweight: {n} of {m} components shown, from their saved display meshes. Showing one loads only its part. Mates, measuring and other commands build all the parts first.": "Облегчённо: показано {n} из {m} компонентов, по сохранённым сеткам. Показ компонента загружает только его деталь. Сопряжения, измерения и другие команды сначала строят все детали.",
+  "Show a region…": "Показать область…",
+  "Drag a box…": "Обведите рамкой…",
+  "Loading {n} parts for the components just shown…": "Загрузка деталей для показанных компонентов: {n}…",
+  "Show all ({n})": "Показать все ({n})",
+  "Show a region": "Показать область",
+  "drag a box around the components to keep shown; it keeps what it touches. Esc cancels.": "обведите рамкой компоненты, которые оставить; остаётся всё, чего касается рамка. Esc — отмена.",
+  "Every shown component is in the box": "Все показанные компоненты в рамке",
+  "Shown: {n}. Hidden: {k}.": "Показано: {n}. Скрыто: {k}.",
 };

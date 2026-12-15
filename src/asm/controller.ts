@@ -22,7 +22,8 @@ import { askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
 import { askAsmProps } from "./propsDlg";
 import { ModifyBox } from "../modifyBox";
 import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
-import { encodeAsmPreview, placedPreview, placedText, readAsmPreview } from "./preview";
+import { encodeAsmPreview, packAsmPreview, placedPreview, placedText, readAsmPreview } from "./preview";
+import { encodePreview } from "../model/preview";
 import { asmCtxMark, BAD_FILE_CHARS, hasContent, nextPartName } from "./inPlace";
 import { IDENTITY, applyDir, applyPoint, compose, fromPose, invert, poseAngles, reflection, rotation, translation } from "./math";
 import { activateState, addState, deleteState } from "./states";
@@ -547,10 +548,12 @@ export class AsmController {
     try {
       const p = expandPatterns(doc, () => null);
       if (p.bad.length) return null;
-      const comps = flattenSubs(p.doc).components.filter(c => !c.suppressed && !c.hidden);
-      if (comps.length < from) return null;
+      // hidden components count too (FR-ASM-043): a file saved with only a region shown still opens lightweight,
+      // and a hidden component's part is loaded when it is shown
+      const all = flattenSubs(p.doc).components.filter(c => !c.suppressed);
+      if (all.length < from) return null;
       const kept = readAsmPreview(bytes);
-      return comps.every(c => kept.has(c.part)) ? kept : null;
+      return all.filter(c => !c.hidden).every(c => kept.has(c.part)) ? kept : null;
     } catch { return null; }
   }
 
@@ -573,6 +576,39 @@ export class AsmController {
     finally { this.resolving = false; document.getElementById("asm-light")?.remove(); }
   }
 
+  /** Parts loaded on their own while lightweight (FR-ASM-043): a count for tests. */
+  private lightLoads = 0;
+  /** Parts being loaded for components just shown (the strip says so while it runs). */
+  private lightLoading = 0;
+
+  /**
+   * Builds `keys` alone, each at the origin with no mates (FR-ASM-043), and keeps their meshes in `kept` in the part's
+   * axes, as the file keeps them. Any part that cannot be kept leaves the caller to build the whole assembly.
+   */
+  private async loadParts(doc: AsmDoc, keys: string[], kept: Map<string, Uint8Array>): Promise<boolean> {
+    const parts: AsmDoc["parts"] = {};
+    for (const k of keys) { const e = doc.parts[k]; if (!e || e.asm) return false; parts[k] = e; }
+    const sub: AsmDoc = {
+      schema: 1, kind: "assembly", id: `${doc.id}:load`, name: doc.name, units: doc.units, parts,
+      components: keys.map((k, i) => ({ id: `load${i}`, name: k, part: k, tf: [...IDENTITY] as Tf, fixed: true })),
+    };
+    this.lightLoading = keys.length;
+    this.renderLightBar();
+    try {
+      const r = await this.kernel.assembly(sub);
+      const byId = new Map(r.parts.map(p => [p.id, p.data]));
+      keys.forEach((k, i) => { const d = byId.get(`load${i}`), b = d ? encodePreview(d) : null; if (b) kept.set(k, b); });
+      this.lightLoads++;
+      return keys.every(k => kept.has(k));
+    } catch (err) {
+      if ((err as Error).message === STOPPED) throw err;
+      return false;
+    } finally {
+      this.lightLoading = 0;
+      this.renderLightBar();
+    }
+  }
+
   /** A change a lightweight assembly can show without building: no part, mate, pattern or feature changes, and no mated component moves. */
   private lightSafe(a: AsmDoc, b: AsmDoc) {
     const rest = (d: AsmDoc) => JSON.stringify({ ...d, components: 0, name: 0, props: 0, views: 0, explodes: 0, states: 0, activeState: 0, motions: 0, studies: 0 });
@@ -589,7 +625,8 @@ export class AsmController {
 
   /** The parts' display meshes to keep in the saved file: from the last build, else the ones the file came with. */
   private previewBytes(): Uint8Array | null {
-    if (this.light) return this.filePreview;
+    // lightweight: the meshes the file came with plus every part loaded since (FR-ASM-043)
+    if (this.light) return packAsmPreview(this.light) ?? this.filePreview;
     if (this.lastBuilt) return encodeAsmPreview(this.lastBuilt.comps, this.lastBuilt.parts);
     return this.doc && !this.dirty ? this.filePreview : null;
   }
@@ -682,6 +719,8 @@ export class AsmController {
     this.previewShown = false;
     this.light = light;
     this.lightParts = light ? JSON.stringify(doc.parts) : "";
+    this.lightClosed = false;
+    this.endRegion();
     document.getElementById("app")!.classList.add("asm");
     $("#empty").hidden = true;
     this.host.viewer.emptySize = 50;
@@ -835,7 +874,15 @@ export class AsmController {
           const ex = this.expand(doc);
           if (this.light) {
             const comps = ex.doc.components.filter(c => !c.suppressed && !c.hidden), kept = this.light;
-            if (!ex.bad.length && JSON.stringify(doc.parts) === this.lightParts && comps.every(c => kept.has(c.part))) {
+            const same = !ex.bad.length && JSON.stringify(doc.parts) === this.lightParts;
+            // a component shown whose part has no kept mesh: build only those parts and stay lightweight (FR-ASM-043)
+            const missing = [...new Set(comps.map(c => c.part).filter(k => !kept.has(k)))];
+            if (same && missing.length) {
+              await this.loadParts(ex.doc, missing, kept);
+              if (gen !== this.gen) return;
+              if (this.light !== kept) continue;
+            }
+            if (same && comps.every(c => kept.has(c.part))) {
               const shown = placedPreview(comps, kept);
               this.shownIds = shown.map(p => p.id);
               const tree: TreeNode = { name: doc.name, parts: [], children: shown.map((p, i) => ({ name: p.data.name, parts: [i], children: [] })) };
@@ -846,7 +893,7 @@ export class AsmController {
               this.drawPicked();
               continue;
             }
-            // a component whose part has no kept mesh (unhidden, or the parts changed): build them all
+            // the parts changed, or one could not be loaded on its own: build them all
             this.light = null;
             this.lightParts = "";
             this.kernel.warm();
@@ -4518,6 +4565,12 @@ export class AsmController {
   private boxDown(e: PointerEvent) {
     const v = this.host.viewer, canvas = v.renderer.domElement;
     if (e.button !== 0 || e.pointerType !== "mouse" || e.target !== canvas || e.altKey || e.shiftKey) return;
+    // Show a region… takes a box from anywhere, on parts too (FR-ASM-043)
+    if (this.regioning && this.doc && !this.picking) {
+      v.controls.enabled = false;
+      this.boxDrag = new SelDrag(e.clientX, e.clientY, false, lassoMode());
+      return;
+    }
     if (!this.doc || !document.getElementById("app")?.classList.contains("asm") || this.picking || this.moving || this.ghostGroup.visible) return;
     if ((this.host.measureTool?.() ?? "select") !== "select" || !v.controls.enabled || !v.controls.enableRotate || !v.parts.length) return;
     if (this.host.partAt(e.clientX, e.clientY)) return;
@@ -4534,6 +4587,13 @@ export class AsmController {
     if (!b || e.button !== 0) return;
     this.boxDrag = null;
     this.host.viewer.controls.enabled = true;
+    if (this.regioning) {
+      if (!b.drawn) return;
+      const area = b.end(e.clientX, e.clientY);
+      e.stopPropagation();
+      if (area) this.showRegion(area.area);
+      return;
+    }
     // A click on empty space ends a selection of several components.
     if (!b.drawn) { if (!b.add && this.picked.length) { this.boxed = false; this.setPicked([]); } return; }
     const got = b.end(e.clientX, e.clientY);
@@ -4777,22 +4837,92 @@ export class AsmController {
     this.renderRefsBar();
   }
 
-  /** The strip over the view while a large assembly is open lightweight (FR-ASM-041): what that means and Build all parts. */
+  /** The strip was closed with its ✕ (until the next file opens). */
+  private lightClosed = false;
+
+  /**
+   * The strip over the view while a large assembly is open lightweight (FR-ASM-041): how many components show,
+   * Show a region… / Show all (FR-ASM-043) and Build all parts. Redrawn with the rest; its text changes only when it must.
+   */
   private renderLightBar() {
     const old = document.getElementById("asm-light");
-    if (!this.doc || (!this.light && !this.resolving)) { old?.remove(); return; }
-    if (old) return;
-    const bar = document.createElement("div");
-    bar.id = "asm-light";
-    bar.className = "asm-iso asm-light";
-    bar.setAttribute("role", "status");
-    const n = this.doc.components.filter(c => !c.suppressed).length;
-    bar.innerHTML = `<span>${esc(t("Opened lightweight: {n} components shown from their saved display meshes. Mates, measuring and other commands build the parts first.", { n }))}</span>`
+    if (!this.doc || (!this.light && !this.resolving) || this.lightClosed) { old?.remove(); return; }
+    if (this.resolving) return;
+    const all = this.doc.components.filter(c => !c.suppressed), shown = all.filter(c => !c.hidden).length, hidden = all.length - shown;
+    const text = hidden
+      ? t("Lightweight: {n} of {m} components shown, from their saved display meshes. Showing one loads only its part. Mates, measuring and other commands build all the parts first.", { n: shown, m: all.length })
+      : t("Opened lightweight: {n} components shown from their saved display meshes. Mates, measuring and other commands build the parts first.", { n: all.length });
+    const html = `<span role="status">${esc(this.lightLoading ? t("Loading {n} parts for the components just shown…", { n: this.lightLoading }) : text)}</span>`
+      + `<button type="button" class="btn small" data-light="region" aria-pressed="${this.regioning}">${esc(this.regioning ? t("Drag a box…") : t("Show a region…"))}</button>`
+      + (hidden ? `<button type="button" class="btn small" data-light="all">${esc(t("Show all ({n})", { n: hidden }))}</button>` : "")
       + `<button type="button" class="btn small primary" data-light="build">${esc(t("Build all parts"))}</button><button type="button" class="btn small" data-light="x" aria-label="${esc(t("Close"))}">✕</button>`;
-    bar.querySelector<HTMLButtonElement>('[data-light="x"]')!.addEventListener("click", () => bar.remove());
-    bar.querySelector<HTMLButtonElement>('[data-light="build"]')!.addEventListener("click", () => void this.resolve());
-    document.getElementById("viewport")?.append(bar);
+    let bar = old;
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "asm-light";
+      bar.className = "asm-iso asm-light";
+      bar.addEventListener("click", e => {
+        const b = (e.target as Element).closest<HTMLButtonElement>("[data-light]");
+        switch (b?.dataset.light) {
+          case "x": this.endRegion(); this.lightClosed = true; bar!.remove(); break;
+          case "build": this.endRegion(); void this.resolve(); break;
+          case "region": if (this.regioning) this.endRegion(); else this.startRegion(); break;
+          case "all": this.showAllHidden(); break;
+        }
+      });
+      document.getElementById("viewport")?.append(bar);
+    }
+    if (bar.dataset.html !== html) {
+      const focus = (document.activeElement as HTMLElement | null)?.closest?.("#asm-light [data-light]") as HTMLElement | null;
+      const key = focus?.dataset.light;
+      bar.innerHTML = html;
+      bar.dataset.html = html;
+      if (key) (bar.querySelector<HTMLElement>(`[data-light="${key}"]`) ?? bar.querySelector<HTMLElement>('[data-light="region"]'))?.focus();
+    }
   }
+
+  /** Show a region… (FR-ASM-043): the next box dragged in the view keeps what it touches shown and hides the rest. */
+  regioning = false;
+
+  startRegion() {
+    if (!this.light || !this.doc) return;
+    this.regioning = true;
+    this.host.picking?.(true);
+    this.renderLightBar();
+  }
+
+  endRegion() {
+    if (!this.regioning) return;
+    this.regioning = false;
+    this.boxDrag = null;
+    this.host.viewer.controls.enabled = true;
+    this.host.picking?.(false);
+    this.renderLightBar();
+  }
+
+  /** What the status bar says while a region is being picked. */
+  regionHint() { return t("Show a region") + ": " + t("drag a box around the components to keep shown; it keeps what it touches. Esc cancels."); }
+
+  /** Keeps the top-level components the box touches shown and hides the others, as one undo step. */
+  showRegion(area: Rect | SelArea) {
+    const keep = new Set(this.boxComponents(area, true));
+    if (!keep.size) { toast(t("Nothing in the box")); return; }
+    const hide = (this.doc?.components ?? []).filter(c => !c.suppressed && !c.hidden && !keep.has(c.id)).map(c => c.id);
+    this.endRegion();
+    if (!hide.length) { toast(t("Every shown component is in the box")); return; }
+    this.change(d => { for (const c of d.components) if (hide.includes(c.id)) c.hidden = true; });
+    toast(t("Shown: {n}. Hidden: {k}.", { n: keep.size, k: hide.length }), "success", { label: t("Undo"), run: () => this.undo() });
+  }
+
+  /** Shows every hidden component (their parts load as needed), as one undo step. */
+  showAllHidden() {
+    if (!this.doc?.components.some(c => c.hidden && !c.suppressed)) return;
+    this.endRegion();
+    this.change(d => { for (const c of d.components) if (!c.suppressed) delete c.hidden; });
+  }
+
+  /** Lightweight state for tests: whether light, part meshes kept, parts loaded on their own, full builds. */
+  lightState() { return { light: !!this.light, kept: this.light?.size ?? 0, loads: this.lightLoads, built: this.builtN, regioning: this.regioning }; }
 
   /** The bar over the view: the folder to read the part files from, or the part files that are missing. */
   private renderRefsBar(known?: FileSystemDirectoryHandle | null) {
@@ -5047,6 +5177,10 @@ export class AsmController {
     document.addEventListener("keydown", e => {
       // An open drawing owns the keyboard: its Ctrl+Z / Delete must not reach the assembly behind it (drawings exam #1).
       if (document.getElementById("app")?.classList.contains("drawing")) return;
+      // Esc ends Show a region… first (FR-ASM-043).
+      if (this.regioning && e.key === "Escape" && !(e.target as HTMLElement).closest("input, textarea, select, dialog[open]")) {
+        e.preventDefault(); e.stopImmediatePropagation(); this.endRegion(); return;
+      }
       // Esc answers the matching holes offer first (No), before it closes a panel.
       if (this.fillOffer && e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("input, textarea, select, dialog[open]") && !document.querySelector(".mag-lens, #asm-menu")) {
         e.preventDefault(); e.stopImmediatePropagation(); this.declineFill(); return;

@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.986.0] - 2026-12-15
+
+### Added
+
+- Large assemblies load only what is shown: an assembly saved with some components hidden opens lightweight even when the hidden ones have no saved display mesh, and showing one of them builds only its part. The lightweight strip says how many components are shown and has Show a region… (drag a box in the view: what it touches stays shown, the rest is hidden, one Undo step) and Show all. Saving keeps the meshes loaded so far.
+
 ## [1.985.0] - 2026-12-15
 
 ### Changed
@@ -7047,7 +7053,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.985.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.986.0...HEAD
+[1.986.0]: https://github.com/kothf/step-viewer/compare/v1.985.0...v1.986.0
 [1.985.0]: https://github.com/kothf/step-viewer/compare/v1.984.0...v1.985.0
 [1.984.0]: https://github.com/kothf/step-viewer/compare/v1.983.0...v1.984.0
 [1.983.0]: https://github.com/kothf/step-viewer/compare/v1.982.0...v1.983.0
