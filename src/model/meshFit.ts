@@ -7,7 +7,8 @@
 export type V3 = [number, number, number];
 
 export interface RoundFit {
-  kind: "cyl" | "cone";
+  /** sph: o = the centre, r0 = the radius, t0..t1 = −r..r (d and u any). */
+  kind: "cyl" | "cone" | "sph";
   /** A point on the axis at t = 0, the axis direction and a direction square to it. */
   o: V3;
   d: V3;
@@ -22,6 +23,8 @@ export interface RoundFit {
   boss: boolean;
   /** Largest distance of a vertex from the fitted surface. */
   err: number;
+  /** sph: the box of the face's points. */
+  box?: [V3, V3];
 }
 
 /** A gap in the normals' directions round the axis wider than this means the face is not a whole round. */
@@ -144,6 +147,185 @@ export function axisDist(f: RoundFit, p: ArrayLike<number>) {
 }
 export function heightOf(f: RoundFit, p: ArrayLike<number>) {
   return (p[0] - f.o[0]) * f.d[0] + (p[1] - f.o[1]) * f.d[1] + (p[2] - f.o[2]) * f.d[2];
+}
+
+/**
+ * A sphere through the face's points (a ball end, a dimple): least squares |p − c|² = R², then Gauss–Newton.
+ * Only faces whose normals spread every way (not a cylinder or a fillet) are tried.
+ */
+export function fitSphere(pts: ArrayLike<number>, tris: ArrayLike<number>, list: number[], N: ArrayLike<number>, A: ArrayLike<number>, tol: number): RoundFit | null {
+  if (list.length < 8) return null;
+  let W = 0;
+  const C = [0, 0, 0, 0, 0, 0];
+  for (const t of list) {
+    const a = A[t], x = N[3 * t], y = N[3 * t + 1], z = N[3 * t + 2];
+    W += a; C[0] += a * x * x; C[1] += a * y * y; C[2] += a * z * z; C[3] += a * x * y; C[4] += a * y * z; C[5] += a * z * x;
+  }
+  if (!(W > 0)) return null;
+  // a sphere's normals spread in every direction: no direction they all stay square to
+  if (!(Math.min(...eig3(C).vals) > 0.02 * W)) return null;
+  const ids = pointsOf(tris, list);
+  const P = ids.map(i => [pts[3 * i], pts[3 * i + 1], pts[3 * i + 2]] as V3);
+  const M = new Float64Array(16), b = new Float64Array(4);
+  for (const p of P) {
+    const r = [p[0], p[1], p[2], 1], z = -(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+    for (let i = 0; i < 4; i++) { b[i] += r[i] * z; for (let j = 0; j < 4; j++) M[4 * i + j] += r[i] * r[j]; }
+  }
+  const s = solveN(M, b, 4);
+  if (!s) return null;
+  let c: V3 = [-s[0] / 2, -s[1] / 2, -s[2] / 2];
+  let R = Math.sqrt(Math.max(0, c[0] * c[0] + c[1] * c[1] + c[2] * c[2] - s[3]));
+  for (let it = 0; it < 8; it++) {
+    const JtJ = new Float64Array(16), Jtr = new Float64Array(4);
+    for (const p of P) {
+      const q = [p[0] - c[0], p[1] - c[1], p[2] - c[2]], l = Math.hypot(q[0], q[1], q[2]) || 1e-30;
+      const res = l - R, J = [-q[0] / l, -q[1] / l, -q[2] / l, -1];
+      for (let i = 0; i < 4; i++) { Jtr[i] += J[i] * res; for (let j = 0; j < 4; j++) JtJ[4 * i + j] += J[i] * J[j]; }
+    }
+    const st = solveN(JtJ, Jtr, 4);
+    if (!st) break;
+    c = [c[0] - st[0], c[1] - st[1], c[2] - st[2]]; R -= st[3];
+    if (Math.hypot(st[0], st[1], st[2], st[3]) < 1e-12 * (R + 1)) break;
+  }
+  if (!(R > 0)) return null;
+  let err = 0;
+  for (const p of P) err = Math.max(err, Math.abs(Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) - R));
+  if (err > tol) return null;
+  let out = 0;
+  for (const t of list) {
+    const m = centroid(pts, tris, t);
+    out += A[t] * ((m[0] - c[0]) * N[3 * t] + (m[1] - c[1]) * N[3 * t + 1] + (m[2] - c[2]) * N[3 * t + 2]);
+  }
+  const bl: V3 = [Infinity, Infinity, Infinity], bh: V3 = [-Infinity, -Infinity, -Infinity];
+  for (const p of P) for (let k = 0; k < 3; k++) { bl[k] = Math.min(bl[k], p[k]); bh[k] = Math.max(bh[k], p[k]); }
+  return { kind: "sph", o: c, d: [0, 0, 1], u: [1, 0, 0], r0: R, k: 0, t0: -R, t1: R, boss: out > 0, err, box: [bl, bh] };
+}
+
+/**
+ * A fillet: part of a cylinder (a straight edge rounded) or of a torus (a round edge rounded, about the axis of a
+ * whole round beside it). The sharp edge it replaced is `corner` (a line along d from t0 to t1 for a cylinder, a
+ * circle of radius `rhoK` at height `hK` for a torus).
+ */
+export interface BlendFit {
+  kind: "fcyl" | "torus";
+  o: V3;
+  d: V3;
+  r: number;
+  /** fcyl: the axis runs o + t·d from t0 to t1; corner = cornerAt + t·d. */
+  t0: number;
+  t1: number;
+  cornerAt: V3;
+  /** torus: the tube's centre circle (radius rho at height h) and the corner circle. */
+  rho: number;
+  h: number;
+  rhoK: number;
+  hK: number;
+  /** Angle the fillet turns through. */
+  span: number;
+  err: number;
+}
+
+/** Largest angle a fillet may turn through (a half round is not a fillet of two faces). */
+const BLEND_SPAN = (170 * Math.PI) / 180;
+
+/** Span and middle direction of angles on a circle (the largest gap left out). */
+function arcOf(angs: number[]): { span: number; mid: number } {
+  const a = [...angs].sort((x, y) => x - y);
+  let gap = a[0] + 2 * Math.PI - a[a.length - 1], at = a.length - 1;
+  for (let i = 1; i < a.length; i++) if (a[i] - a[i - 1] > gap) { gap = a[i] - a[i - 1]; at = i - 1; }
+  const start = a[(at + 1) % a.length];
+  const span = 2 * Math.PI - gap;
+  return { span, mid: start + span / 2 };
+}
+
+/** Circle through 2D points: Kasa, then Gauss–Newton on (cx, cy, r). */
+function circle2(X: number[], Y: number[]): { cx: number; cy: number; r: number; err: number } | null {
+  let [cx, cy] = kasa(X, Y);
+  let r = 0;
+  for (let i = 0; i < X.length; i++) r += Math.hypot(X[i] - cx, Y[i] - cy);
+  r /= X.length;
+  for (let it = 0; it < 10; it++) {
+    const JtJ = new Float64Array(9), Jtr = new Float64Array(3);
+    for (let i = 0; i < X.length; i++) {
+      const dx = X[i] - cx, dy = Y[i] - cy, rr = Math.hypot(dx, dy) || 1e-30;
+      const res = rr - r, J = [-dx / rr, -dy / rr, -1];
+      for (let a = 0; a < 3; a++) { Jtr[a] += J[a] * res; for (let b = 0; b < 3; b++) JtJ[3 * a + b] += J[a] * J[b]; }
+    }
+    const s = solveN(JtJ, Jtr, 3);
+    if (!s) break;
+    cx -= s[0]; cy -= s[1]; r -= s[2];
+    if (Math.hypot(s[0], s[1], s[2]) < 1e-12 * (r + 1)) break;
+  }
+  if (!(r > 0)) return null;
+  let err = 0;
+  for (let i = 0; i < X.length; i++) err = Math.max(err, Math.abs(Math.hypot(X[i] - cx, Y[i] - cy) - r));
+  return { cx, cy, r, err };
+}
+
+/** A straight fillet: the normals all square to one direction (the axis), the points on one circle seen along it. */
+export function fitBlendCyl(pts: ArrayLike<number>, tris: ArrayLike<number>, list: number[], N: ArrayLike<number>, A: ArrayLike<number>, tol: number): BlendFit | null {
+  if (list.length < 2) return null;
+  let W = 0;
+  const C = [0, 0, 0, 0, 0, 0];
+  for (const t of list) {
+    const a = A[t], x = N[3 * t], y = N[3 * t + 1], z = N[3 * t + 2];
+    W += a; C[0] += a * x * x; C[1] += a * y * y; C[2] += a * z * z; C[3] += a * x * y; C[4] += a * y * z; C[5] += a * z * x;
+  }
+  if (!(W > 0)) return null;
+  const { vals, vecs } = eig3(C);
+  const order = [0, 1, 2].sort((i, j) => vals[i] - vals[j]);
+  if (!(vals[order[0]] < 2e-4 * W) || !(vals[order[1]] > 1e-3 * W)) return null;
+  const d = norm(vecs[order[0]]);
+  const u = norm(cross(Math.abs(d[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], d)), v = cross(d, u);
+  const ids = pointsOf(tris, list);
+  const X: number[] = [], Y: number[] = [], T: number[] = [];
+  for (const i of ids) { const p = [pts[3 * i], pts[3 * i + 1], pts[3 * i + 2]]; X.push(dot(p, u)); Y.push(dot(p, v)); T.push(dot(p, d)); }
+  const c = circle2(X, Y);
+  if (!c || c.err > tol) return null;
+  const arc = arcOf(X.map((x, i) => Math.atan2(Y[i] - c.cy, x - c.cx)));
+  if (!(arc.span < BLEND_SPAN) || !(arc.span > 1e-3)) return null;
+  const o: V3 = [c.cx * u[0] + c.cy * v[0], c.cx * u[1] + c.cy * v[1], c.cx * u[2] + c.cy * v[2]];
+  const R = c.r / Math.cos(arc.span / 2), m = [Math.cos(arc.mid), Math.sin(arc.mid)];
+  const cornerAt: V3 = [0, 1, 2].map(k => o[k] + R * (m[0] * u[k] + m[1] * v[k])) as V3;
+  return { kind: "fcyl", o, d, r: c.r, t0: Math.min(...T), t1: Math.max(...T), cornerAt, rho: 0, h: 0, rhoK: 0, hK: 0, span: arc.span, err: c.err };
+}
+
+/** A fillet round an axis (`ax` = a whole round beside it): its points on one circle in the plane through the axis. */
+export function fitBlendTorus(pts: ArrayLike<number>, tris: ArrayLike<number>, list: number[], ax: RoundFit, tol: number): BlendFit | null {
+  if (ax.kind === "sph") return null;
+  const ids = pointsOf(tris, list);
+  const X: number[] = [], Y: number[] = [];
+  for (const i of ids) { const p = [pts[3 * i], pts[3 * i + 1], pts[3 * i + 2]]; X.push(axisDist(ax, p)); Y.push(heightOf(ax, p)); }
+  if (Math.max(...Y) - Math.min(...Y) < 1e-9) return null;
+  const c = circle2(X, Y);
+  if (!c || c.err > tol) return null;
+  // a near straight run of points (the round itself seen from the side) gives a huge circle
+  if (!(c.r < 10 * (Math.max(...X) - Math.min(...X) + Math.max(...Y) - Math.min(...Y)))) return null;
+  const arc = arcOf(X.map((x, i) => Math.atan2(Y[i] - c.cy, x - c.cx)));
+  if (!(arc.span < BLEND_SPAN) || !(arc.span > 1e-3)) return null;
+  const R = c.r / Math.cos(arc.span / 2);
+  return {
+    kind: "torus", o: ax.o, d: ax.d, r: c.r, t0: 0, t1: 0, cornerAt: [0, 0, 0], rho: c.cx, h: c.cy,
+    rhoK: c.cx + R * Math.cos(arc.mid), hK: c.cy + R * Math.sin(arc.mid), span: arc.span, err: c.err,
+  };
+}
+
+/** Distance of `p` from a fillet's surface. */
+export function blendDist(f: BlendFit, p: ArrayLike<number>) {
+  const q: V3 = [p[0] - f.o[0], p[1] - f.o[1], p[2] - f.o[2]];
+  const t = dot(q, f.d), rad = Math.hypot(q[0] - t * f.d[0], q[1] - t * f.d[1], q[2] - t * f.d[2]);
+  if (f.kind === "fcyl") return Math.abs(rad - f.r);
+  return Math.abs(Math.hypot(rad - f.rho, t - f.h) - f.r);
+}
+
+function pointsOf(tris: ArrayLike<number>, list: number[]) {
+  const seen = new Set<number>();
+  for (const t of list) for (let k = 0; k < 3; k++) seen.add(tris[3 * t + k]);
+  return [...seen];
+}
+function centroid(pts: ArrayLike<number>, tris: ArrayLike<number>, t: number): V3 {
+  const a = tris[3 * t], b = tris[3 * t + 1], c = tris[3 * t + 2];
+  return [0, 1, 2].map(k => (pts[3 * a + k] + pts[3 * b + k] + pts[3 * c + k]) / 3) as V3;
 }
 
 function kasa(X: number[], Y: number[]): [number, number] {

@@ -4489,8 +4489,12 @@ async function partFromMesh(name: string) {
   if (rep.triangles > rep.kept) fixes.push(t("{n} empty or repeated triangle dropped|{n} empty or repeated triangles dropped", { n: rep.triangles - rep.kept }));
   if (rep.flipped) fixes.push(t("{n} triangle turned to face out|{n} triangles turned to face out", { n: rep.flipped }));
   if (rep.filled) fixes.push(t("{n} hole filled|{n} holes filled", { n: rep.filled }));
-  if (rep.cylinders) fixes.push(t("{n} cylinder made exact|{n} cylinders made exact", { n: rep.cylinders }));
-  if (rep.cones) fixes.push(t("{n} cone made exact|{n} cones made exact", { n: rep.cones }));
+  const exact: string[] = [];
+  if (rep.cylinders) exact.push(t("{n} cylinder|{n} cylinders", { n: rep.cylinders }));
+  if (rep.cones) exact.push(t("{n} cone|{n} cones", { n: rep.cones }));
+  if (rep.spheres) exact.push(t("{n} sphere|{n} spheres", { n: rep.spheres }));
+  if (rep.fillets) exact.push(t("{n} fillet|{n} fillets", { n: rep.fillets }));
+  if (exact.length) fixes.push(t("made exact: {list}", { list: exact.join(", ") }));
   if (rep.faceted) fixes.push(t("{n} curved face left faceted|{n} curved faces left faceted", { n: rep.faceted }));
   const what = rep.closed ? t("{name} is now a solid part with {n} face|{name} is now a solid part with {n} faces", { name: stem, n: rep.faces })
     : t("{name} is now a part, but the mesh is not closed: it is a surface, not a solid", { name: stem });
