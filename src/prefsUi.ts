@@ -196,6 +196,8 @@ export function openPrefs(host: PrefsHost, page?: SettingsPage) {
         + row("Company", "", id => `<input id="${id}" type="text" maxlength="80" data-p="drwCompany" value="${esc(p.drwCompany)}" translate="no" />`)),
     assemblies: group("Moving components",
       chk("asmCollide", "Collision detection", "A dragged component stops where it would touch another. The Move panel switches it too."))
+      + group("Large assemblies",
+        row("Open lightweight from", "Assemblies with at least this many components open drawn from their saved display meshes; parts are built when a command needs them. 0 = always build every part.", id => `<input id="${id}" type="number" min="0" max="100000" step="1" data-p="asmLightFrom" value="${p.asmLightFrom}" /> <span class="muted">${esc(t("components"))}</span>`))
       + group("Mates",
         chk("asmFillHoles", "Offer matching holes", "Once a part sits in a hole, offers the same part in the other holes of that feature or face."))
       + group("Toolbox",

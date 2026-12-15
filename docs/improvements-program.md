@@ -114,6 +114,19 @@ Software GL is bound by drawing pixels at B's size, so headless frames per secon
 is the measure of this slice (R2-2 on a real GPU follows the draw calls). Raster cost is for 2c (LOD, dropping tiny
 parts while turning). Open time and memory are for 2b.
 
+**2b results (1.984.0, same set-up, files saved by the app with their display meshes, `SAVED=1`).**
+
+| | A (500 comps) | B (2000 comps) |
+|---|---|---|
+| ready (lightweight) / fully built (`?nolight`) | 1.5 s / 6.1 s | 1.8 s / 6.3 s |
+| peak memory lightweight / fully built | 1.3 GB / 3.2 GB | 1.3 GB / 2.5 GB |
+| picking (R2-4) | selects the component; a face click says faces need the parts built | same |
+
+Opens lightweight from Settings ▸ Assemblies ▸ Open lightweight from (default 300 components; `?light` / `?nolight`
+override). Mate, patterns, mirror, assembly features, routes, interference, motion, BOM, STEP, Toolbox, new parts,
+drawings, studies and mass properties build the parts first ("Building the parts for …"); moving, hiding, colours
+and suppression stay lightweight. Smoke "asm 1.984" (shard 4).
+
 **Limits.** Lightweight components cannot be edited in place or take new mates until resolved (resolved on demand,
 with a status line). Drawings of lightweight assemblies resolve the components they show.
 
