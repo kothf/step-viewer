@@ -23513,6 +23513,44 @@ return res.maxDisplacement;`);
     const l3 = await lp.evaluate(() => ({ light: window.__sv.asm.isLight, panel: !!window.__sv.asm.mating }));
     check(l1.light && l1.built === 0 && l1.parts === 3 && /lightweight/.test(l1.strip) && l1.mark && !l2.light && !l2.strip && !l2.mark && !l3.light && l3.panel,
       `asm 1.984: a saved assembly opens lightweight (nothing built, strip and tree mark), Build all parts builds it, Mate builds first (${JSON.stringify({ l1, l2, l3 })})`);
+    // 1.986 (FR-ASM-043): a hidden component whose part has no saved mesh is loaded alone when shown (nothing else built);
+    // Show a region keeps what a box touches and hides the rest; Show all brings them back.
+    await lp.goto(`${origin}/index.html?debug`);
+    await lp.waitForFunction(() => window.__sv);
+    await lp.setInputFiles("#file-input", { name: "two-blocks.mcadasm", mimeType: "application/zip", buffer: src });
+    await lp.waitForFunction(() => window.__sv.asm.builtN > 0 && !window.__sv.asm.building, null, { timeout: 120000 });
+    await lp.evaluate(() => window.__sv.asm.change(d => {
+      const c = d.components[d.components.length - 1];
+      d.parts.own = JSON.parse(JSON.stringify(d.parts[c.part]));
+      c.part = "own"; c.hidden = true;
+    }));
+    await lp.waitForFunction(() => !window.__sv.asm.building, null, { timeout: 120000 });
+    await lp.waitForTimeout(300);
+    const saved2 = await lp.evaluate(async () => Array.from(await window.__sv.asm.bytes(false)));
+    saved.splice(0, saved.length, ...saved2);
+    await openLight();
+    const l4 = await lp.evaluate(() => ({ ...window.__sv.asm.lightState(), parts: window.__sv.viewer.parts.length, strip: document.querySelector("#asm-light")?.textContent ?? "" }));
+    await lp.click('#asm-light [data-light="all"]');
+    await lp.waitForFunction(() => window.__sv.asm.lightState().loads > 0 && !window.__sv.asm.building && window.__sv.viewer.parts.length === 3, null, { timeout: 120000 });
+    const l5 = await lp.evaluate(() => window.__sv.asm.lightState());
+    await lp.click('#asm-light [data-light="region"]');
+    const at = await lp.evaluate(() => {
+      const v = window.__sv.viewer, m = v.parts[0].mesh;
+      m.geometry.computeBoundingBox();
+      const c = m.geometry.boundingBox.getCenter(m.position.clone()).applyMatrix4(m.matrixWorld).project(v.camera);
+      const r = v.renderer.domElement.getBoundingClientRect();
+      return { x: r.left + (c.x + 1) / 2 * r.width, y: r.top + (1 - c.y) / 2 * r.height };
+    });
+    await lp.mouse.move(at.x - 6, at.y - 6); await lp.mouse.down();
+    await lp.mouse.move(at.x + 2, at.y + 2, { steps: 4 }); await lp.mouse.move(at.x + 6, at.y + 6, { steps: 4 }); await lp.mouse.up();
+    await lp.waitForTimeout(400);
+    const l6 = await lp.evaluate(() => ({ ...window.__sv.asm.lightState(), hidden: window.__sv.asm.doc.components.filter(c => c.hidden).length }));
+    await lp.click('#asm-light [data-light="all"]');
+    await lp.waitForTimeout(400);
+    const l7 = await lp.evaluate(() => ({ ...window.__sv.asm.lightState(), hidden: window.__sv.asm.doc.components.filter(c => c.hidden).length }));
+    check(l4.light && l4.kept === 1 && l4.parts === 2 && /2 of 3/.test(l4.strip) && l5.light && l5.loads === 1 && l5.built === 0 && l5.kept === 2
+      && !l6.regioning && l6.light && l6.hidden === 2 && l7.light && l7.hidden === 0,
+      `asm 1.986: showing a hidden component loads only its part; Show a region hides what the box misses; Show all brings it back (${JSON.stringify({ l4, l5, l6, l7 })})`);
     await ctx.close();
   }
   // 1.917: Settings ▸ Assemblies and ▸ Analysis: new studies start with the values set there.
