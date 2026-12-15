@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.990.0] - 2026-12-15
+
+### Added
+
+- Deform (Bodies ▾, after Flex): push a face at a point. Click the face where it should move, type how far and over what radius the push fades out; the face bulges smoothly and stays joined to its neighbours. Reverse direction makes a dent; Direction takes the face normal or the X, Y or Z axis. Faces to hold stay where they are. A drag arrow on the model sets the distance and an orange ring shows the radius. A push that would fold the face over itself is refused with a message instead of giving a broken body.
+
 ## [1.989.0] - 2026-12-15
 
 ### Added
@@ -7071,7 +7077,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.989.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.990.0...HEAD
+[1.990.0]: https://github.com/kothf/step-viewer/compare/v1.989.0...v1.990.0
 [1.989.0]: https://github.com/kothf/step-viewer/compare/v1.988.0...v1.989.0
 [1.988.0]: https://github.com/kothf/step-viewer/compare/v1.987.0...v1.988.0
 [1.987.0]: https://github.com/kothf/step-viewer/compare/v1.986.0...v1.987.0
