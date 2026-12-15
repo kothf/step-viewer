@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.981.0] - 2026-12-15
+
+### Fixed
+
+- Assistant, Part from a drawing: opening a second drawing kept the first drawing's table and comparison, so Build made the old part. A new drawing now starts with an empty table.
+- Macros and the Assistant: an outline drawn with `polyline` whose corners were typed with variable names (such as `"L - T"`) did not follow the variables: changing the height in the Parameters card left the part as it was. Such corners are now tied to each other and to the origin, so the outline is fully defined and follows every variable.
+
+### Changed
+
+- Assistant, Part from a drawing: the reading request says that a mounting hole through a tab or flange goes through, and that hole centres given by a spacing or symmetry are worked out and marked Inferred.
+
 ## [1.980.0] - 2026-12-15
 
 ### Fixed
@@ -7008,7 +7019,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.980.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.981.0...HEAD
+[1.981.0]: https://github.com/kothf/step-viewer/compare/v1.980.0...v1.981.0
 [1.980.0]: https://github.com/kothf/step-viewer/compare/v1.979.0...v1.980.0
 [1.979.0]: https://github.com/kothf/step-viewer/compare/v1.978.0...v1.979.0
 [1.978.0]: https://github.com/kothf/step-viewer/compare/v1.977.1...v1.978.0

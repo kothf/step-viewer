@@ -209,7 +209,7 @@ interface Sketch extends Feature {
   line(x1: Num, y1: Num, x2: Num, y2: Num): string;
   /** A construction line (an axis for `revolve`, never part of a profile). */
   centerline(x1: Num, y1: Num, x2: Num, y2: Num): string;
-  /** Lines through the points, closed unless `closed` is false; gives the line ids. */
+  /** Lines through the points, closed unless `closed` is false; gives the line ids. Corners typed with variable names ("L - T") follow those variables: the outline is then fully defined. */
   polyline(points: [Num, Num][], closed?: boolean): string[];
   /** A rectangle about its centre; gives the bottom, right, top and left line ids. Sizes given as expressions are dimensioned. */
   rect(cx: Num, cy: Num, width: Num, height: Num): string[];

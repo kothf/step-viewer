@@ -1266,7 +1266,7 @@ k.centerline(-50, 0, 50, 0);
 polyline(points: [Num, Num][], closed?: boolean): string[]
 ```
 
-Lines through the points, closed unless `closed` is false; gives the line ids.
+Lines through the points, closed unless `closed` is false; gives the line ids. Corners typed with variable names ("L - T") follow those variables: the outline is then fully defined.
 
 ```js
 const k = p.sketch(plate.face("top"));

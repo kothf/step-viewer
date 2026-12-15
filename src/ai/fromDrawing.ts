@@ -217,6 +217,8 @@ export class DrawingSection {
     try {
       this.file = await readDrawingFile(f);
       this.page = 0;
+      // A new drawing starts with an empty table: the old one described another part.
+      this.table = null; this.cmp = null; this.views = null;
     } catch (e) { this.err = (e as Error).message; }
     this.loading = false;
     this.host.redraw();
