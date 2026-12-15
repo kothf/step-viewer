@@ -208,6 +208,17 @@ R4-7 335,294-triangle sphere in 9.0 s (limit 20 s); an open sheet stays a surfac
 MS-1..4 pass: Cube 10x10.stl → 1000 mm³, 6 faces; a cube with a hole, a flipped and a repeated triangle → 1000 mm³
 and all three named; saved and reopened; an open sheet → a surface part with a warning. Faces stay flat facets until 4b.
 
+**4b results (1.988.0, FR-MESH-003).** `src/meshFaces.ts` `meshGroups` (the flat/curved grouping, shared with the
+viewer's `facetFaces`), `src/model/meshFit.ts` `fitRound` (axis from the area-weighted normal spread, circle fit, then
+Gauss–Newton on centre, radius and taper; cylinder or cone, boss or hole). `meshSolid` accepts a fit only when its
+edges are manifold, its flat neighbours are square to the axis and its round neighbours share the axis; the faceted
+solid is built with those faces pulled in by 1e-3 r, then exact cylinders/cones (run on by a small step where the
+neighbour continues) are fused (bosses) or cut (holes) and the faces unified; any doubt (invalid, solid count, volume
+moved > 5 %) gives the faceted solid. Unit `tests/unit/meshExact.test.ts`: R4-1 Fine block, 4 cylinders, 10 faces,
+volume within 0.1 %, Ø within 0.01 mm; R4-2 Coarse the same with Ø within 0.05 mm; boss + hole + countersink cone
+exact; a fillet stays faceted and counted. Hands-on MS-5/MS-6 pass (64-gon and 16-gon hole: one exact cylinder,
+7 faces, exact volume). Spheres, tori and fillets move to 4c.
+
 **Hands-on rows (tests/human/meshsolid.mjs, MS-1..8).** Open each STL, Make part, check face count, Smart measure the
 holes, Recognize Features, edit a hole, pictures of regions coloured by type and of the result.
 

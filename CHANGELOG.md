@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.988.0] - 2026-12-15
+
+### Added
+
+- Round faces of a mesh come back exact: when File ▸ Make part from model turns an STL, OBJ or 3MF into a part, round holes, bosses and countersinks are fitted and rebuilt as true cylinders and cones, so a hole of 64 facets gives one round face of its own diameter that measures, fillets and exports as a real cylinder. The message says how many cylinders and cones were made exact and how many curved faces (fillets, spheres, free-form shapes) stay faceted. A block with four Ø 8 holes exported at Fine comes back with 10 faces, its volume within 0.1 % and each diameter within 0.01 mm.
+
 ## [1.987.0] - 2026-12-15
 
 ### Added
@@ -7059,7 +7065,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.987.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.988.0...HEAD
+[1.988.0]: https://github.com/kothf/step-viewer/compare/v1.987.0...v1.988.0
 [1.987.0]: https://github.com/kothf/step-viewer/compare/v1.986.0...v1.987.0
 [1.986.0]: https://github.com/kothf/step-viewer/compare/v1.985.0...v1.986.0
 [1.985.0]: https://github.com/kothf/step-viewer/compare/v1.984.0...v1.985.0

@@ -23,7 +23,7 @@ test("a closed mesh becomes one closed solid with its own volume, flat triangles
   const { oc, s } = await block();
   const m = exportTriangles(oc, s, 0.05, 0.3);
   const mv = meshVolume(...((): [Float64Array, Uint32Array] => { const p = prepareMesh(m.pos, m.idx); return [p.pts, p.tris]; })());
-  const r = meshSolid(oc, m.pos, m.idx);
+  const r = meshSolid(oc, m.pos, m.idx, { exact: false });
   assert.equal(r.solids, 1);
   assert.ok(r.report.closed);
   assert.equal(r.report.holes, 0);
