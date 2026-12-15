@@ -51,6 +51,7 @@ export function boxKeys(f: Draft, focus: string): string[] {
     case "faces":
       if (f.type === "draft" && f.kind === "parting") return ["parting"];
       if (f.type === "wrap") return ["face"];
+      if (f.type === "deform") return ["face", "at"];
       if (f.copy === "faces") return ["faces"];
       if (f.copy === "bodies") return ["bodies"];
       return ["faces"];

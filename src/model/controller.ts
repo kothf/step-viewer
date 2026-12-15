@@ -47,7 +47,7 @@ import { applyDir as tfDir, applyPoint as tfPoint, invert as tfInvert } from "..
 import { filletCorner, fillets3d, arc3, arcAt, geoNearest, inferAxis, lineAngle, linePlaneAngle, onAxis, segPoints, solve3d } from "../sketch/sketch3d";
 import type { SkEnt, SketchPatternFeature, FeatureFolder, ThreadFeature, Sketch3dFeature, Sk3Rel, Sk3Geo, Sk3Seg, Sk3Point, CurveFeature, SweepSurfFeature, SweepPath,
   AxisFeature, ChamferFeature, CsysFeature, CircularPatternFeature, EdgeRef, ExtrudeFeature, Feature, FeatureStatus, FilletFeature, ScaleFeature, Frame, LinearPatternFeature, LineRef,
-  GlobalVar, HelixFeature, LoftFeature, RibFeature, SplitFeature, FaceRef, RecognizedHole, ImportFeature, HealFeature, DomeFeature, WrapFeature, FlexFeature, HoleSink, HoleElem, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, UntrimSurfFeature, IntersectFeature, SweepFeature, HoleFeature, MirrorFeature, Num, PartDoc, PlaneFeature, PlaneRef, PointFeature, RevolveFeature, ShellFeature, DraftFeature, SketchFeature, V3, VertexRef,
+  GlobalVar, HelixFeature, LoftFeature, RibFeature, SplitFeature, FaceRef, RecognizedHole, ImportFeature, HealFeature, DomeFeature, WrapFeature, FlexFeature, DeformFeature, HoleSink, HoleElem, CombineFeature, IndentFeature, SplitBodyFeature, DeleteBodyFeature, MoveBodyFeature, DeleteFaceFeature, MoveFaceFeature, PlaneSurfFeature, ExtrudeSurfFeature, OffsetSurfFeature, KnitFeature, ThickenFeature, ReplaceFaceFeature, RevolveSurfFeature, LoftSurfFeature, TrimSurfFeature, FillSurfFeature, ExtendSurfFeature, UntrimSurfFeature, IntersectFeature, SweepFeature, HoleFeature, MirrorFeature, Num, PartDoc, PlaneFeature, PlaneRef, PointFeature, RevolveFeature, ShellFeature, DraftFeature, SketchFeature, V3, VertexRef,
 } from "./types";
 import { hexRgb, toRef, type MatRef } from "../tools/materials";
 import { pickMaterial } from "../materialPicker";
@@ -237,7 +237,7 @@ const SEED_TYPES = new Set(["extrude", "revolve", "mirror", "lpattern", "cpatter
 
 const DEFAULT_COLOR: V3 = [0.72, 0.75, 0.8];
 const STD_NAMES: Record<"XY" | "XZ" | "YZ", string> = { XY: "Top (XY)", XZ: "Front (XZ)", YZ: "Right (YZ)" };
-const ICONS: Record<string, string> = { route: "⌇", custom: "ƒ", sketch3d: "⟁", curve: "〰", sweepsurf: "⤼", helix: "∿", sweep: "⤳", loft: "⏢", rib: "⊿", split: "⊘", import: "⇩", combine: "⊕", indent: "⊔", intersect: "⧇", untrimsurf: "⬚", bsplit: "◨", delbody: "⊖", movebody: "⇲", moveface: "⇧", dome: "◓", wrap: "◍", delface: "⌫", planesurf: "▢", extsurf: "⊓", offsurf: "⫽", knit: "⧉", thicken: "▤", replaceface: "⇄", revsurf: "◠", loftsurf: "⏥", trimsurf: "✂", fillsurf: "◈", extendsurf: "⇱", scale: "⤢", flex: "⌒", thread: "≋", hole: "◎", sketch: "✎", extrude: "▰", cut: "▱", revolve: "↻", fillet: "◜", chamfer: "◺", plane: "▭", axis: "⟋", point: "✳", csys: "⊹", shell: "◫", draft: "◿", mirror: "⧎", lpattern: "⋯", cpattern: "✲", spattern: "⁘", part: "◆", material: "▦", heal: "✚", member: "⌗", trimext: "⇥", endcap: "▮", gusset: "◣", weldbead: "◢", ...SM_TREE_ICONS };
+const ICONS: Record<string, string> = { route: "⌇", custom: "ƒ", sketch3d: "⟁", curve: "〰", sweepsurf: "⤼", helix: "∿", sweep: "⤳", loft: "⏢", rib: "⊿", split: "⊘", import: "⇩", combine: "⊕", indent: "⊔", intersect: "⧇", untrimsurf: "⬚", bsplit: "◨", delbody: "⊖", movebody: "⇲", moveface: "⇧", dome: "◓", wrap: "◍", delface: "⌫", planesurf: "▢", extsurf: "⊓", offsurf: "⫽", knit: "⧉", thicken: "▤", replaceface: "⇄", revsurf: "◠", loftsurf: "⏥", trimsurf: "✂", fillsurf: "◈", extendsurf: "⇱", scale: "⤢", flex: "⌒", deform: "⦿", thread: "≋", hole: "◎", sketch: "✎", extrude: "▰", cut: "▱", revolve: "↻", fillet: "◜", chamfer: "◺", plane: "▭", axis: "⟋", point: "✳", csys: "⊹", shell: "◫", draft: "◿", mirror: "⧎", lpattern: "⋯", cpattern: "✲", spattern: "⁘", part: "◆", material: "▦", heal: "✚", member: "⌗", trimext: "⇥", endcap: "▮", gusset: "◣", weldbead: "◢", ...SM_TREE_ICONS };
 const BASES = [...SM_BASES, "Revolve cut", "Sketch", "Extrude", "Cut", "Revolve", "Fillet", "Chamfer", "Plane", "Axis", "Point", "Coordinate system", "Shell", "Draft", "Mirror", "LPattern", "CirPattern", "Hole", "Thread", "Cut-Sweep", "Cut-Loft", "Helix", "Sweep", "Loft", "Rib", "Split Line", "Combine", "Split", "Body-Delete/Keep", "Body-Move/Copy", "Imported", "Scale", "DeleteFace", "MoveFace", "Surface-Plane", "Surface-Extrude", "Surface-Offset", "Surface-Knit", "Thicken", "ReplaceFace", "Surface-Revolve", "Surface-Loft", "Surface-Trim", "Structural Member", "Trim/Extend", "End cap", "Gusset", "Fillet Bead", "SketchPattern", "TablePattern", "CurvePattern"];
 
 const d3v = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -1926,7 +1926,7 @@ export class ModelController {
   }
 
   /** Extrude / Cut / Revolve / Fillet / Chamfer: opens the property panel with a draft. */
-  startFeature(type: "extrude" | "cut" | "revolve" | "fillet" | "chamfer" | "plane" | "axis" | "point" | "csys" | "shell" | "draft" | "mirror" | "lpattern" | "cpattern" | "spattern" | "tpattern" | "cvpattern" | "fpattern" | "hole" | "thread" | "helix" | "sweep" | "sweepcut" | "loft" | "loftcut" | "boundary" | "boundarycut" | "rib" | "split" | "combine" | "indent" | "intersect" | "bsplit" | "delbody" | "movebody" | "scale" | "flex" | "delface" | "moveface" | "dome" | "wrap" | "heal" | "smbase" | "smloft" | "smflange" | "smhem" | "smbend" | "smjog" | "smcorner" | "smclosed" | "smrelief" | "smgusset" | "smcross" | "smvent" | "smcut" | "smconvert" | "sminsert" | "smform" | "smunfold" | "smfold" | "smmiter" | "smswept" | "smtabslot" | "smrip" | CurveTool | SurfTool | WeldTool) {
+  startFeature(type: "extrude" | "cut" | "revolve" | "fillet" | "chamfer" | "plane" | "axis" | "point" | "csys" | "shell" | "draft" | "mirror" | "lpattern" | "cpattern" | "spattern" | "tpattern" | "cvpattern" | "fpattern" | "hole" | "thread" | "helix" | "sweep" | "sweepcut" | "loft" | "loftcut" | "boundary" | "boundarycut" | "rib" | "split" | "combine" | "indent" | "intersect" | "bsplit" | "delbody" | "movebody" | "scale" | "flex" | "delface" | "moveface" | "dome" | "wrap" | "deform" | "heal" | "smbase" | "smloft" | "smflange" | "smhem" | "smbend" | "smjog" | "smcorner" | "smclosed" | "smrelief" | "smgusset" | "smcross" | "smvent" | "smcut" | "smconvert" | "sminsert" | "smform" | "smunfold" | "smfold" | "smmiter" | "smswept" | "smtabslot" | "smrip" | CurveTool | SurfTool | WeldTool) {
     if (!this.store) return;
     if (!this.settleOpen()) return;
     // Starting a feature from inside a sketch exits the sketch and uses it (FR-SK-004).
@@ -1955,7 +1955,7 @@ export class ModelController {
     const refEdge = type === "axis" || type === "point" ? this.pickedEdge() : null;
     const refFace = type === "axis" || type === "point" ? this.pickedFace() : null;
     const csysEdge = type === "csys" ? this.pickedEdge() : null;
-    const shellFace = type === "fpattern" || type === "shell" || type === "hole" || type === "draft" || type === "delface" || type === "moveface" || type === "dome" || type === "wrap" || type === "offsurf" || type === "knit" || type === "thicken" || type === "replaceface" || type === "trimsurf" || type === "fillsurf" || type === "extendsurf" || type === "untrimsurf" ? this.pickedFace() : null;
+    const shellFace = type === "fpattern" || type === "shell" || type === "hole" || type === "draft" || type === "delface" || type === "moveface" || type === "dome" || type === "wrap" || type === "deform" || type === "offsurf" || type === "knit" || type === "thicken" || type === "replaceface" || type === "trimsurf" || type === "fillsurf" || type === "extendsurf" || type === "untrimsurf" ? this.pickedFace() : null;
     const weldFace = WELD_TOOL_SET.has(type) ? this.pickedFace() : null;
     const seedSel = this.selected && SEED_TYPES.has(this.store.feature(this.selected)?.type ?? "") ? this.selected : null;
     this.exitMode(false);
@@ -2055,6 +2055,14 @@ export class ModelController {
       const sk = sel ?? sketches.filter(s => !used.has(s.id) && sketchProfileOk(s)).at(-1);
       const fr = shellFace != null && this.host.viewer.parts[0]?.data.faces[shellFace]?.type === "cylinder" ? this.faceRef(shellFace) : null;
       draft = { id, type: "wrap", name: nextName(d, "wrap"), sketch: sk?.id ?? "", kind: "emboss", depth: { v: 1 }, ...(fr ? { face: fr } : {}) } satisfies WrapFeature;
+    } else if (type === "deform") {
+      if (!this.last?.data) { toast(t("There is no body yet."), true); return; }
+      // The face picked before the command and the point on it (its middle); else the panel asks for a click.
+      const fr = shellFace != null ? this.faceRef(shellFace) : null;
+      const box = this.last?.props?.box;
+      const diag = box ? Math.hypot(box[1][0] - box[0][0], box[1][1] - box[0][1], box[1][2] - box[0][2]) : 40;
+      const nice = (v: number) => { const e = 10 ** Math.floor(Math.log10(Math.max(v, 1e-6))); return Math.round(v / e) * e; };
+      draft = { id, type: "deform", name: nextName(d, "deform"), kind: "point", ...(fr?.hint ? { face: fr, at: fr.hint } : {}), distance: { v: nice(diag / 20) }, radius: { v: nice(diag / 4) } } satisfies DeformFeature;
     } else if (type === "split") {
       if (!this.last?.data) { toast(t("There is no body yet."), true); return; }
       const hasCurves = (s: SketchFeature) => s.ents.some(e => !e.cons && e.t !== "point");
@@ -2158,7 +2166,7 @@ export class ModelController {
     if ((draft.type === "extrude" || draft.type === "revolve") && pick?.type === "sketch" && !draft.thin && openProfile(pick, draft.type === "revolve" ? draft.axis || undefined : undefined)) draft.thin = { t: { v: 2 }, mode: "inside" };
     // The flat pattern stays last (a CAD app): new features go in before it.
     const index = d.features[end - 1]?.type === "smflat" ? end - 1 : end;
-    const focus: Focus | undefined = type === "plane" ? "base" : type === "shell" || type === "delface" || type === "moveface" || type === "dome" || type === "offsurf" || (type === "wrap" && !(draft as WrapFeature).face) ? "faces" : type === "trimsurf" ? ((draft as TrimSurfFeature).surface ? "ttool" : "tsurf") : type === "draft" ? ((draft as DraftFeature).plane ? "faces" : "nplane") : type === "hole" ? ((draft as HoleFeature).plane ? "pts" : "hplane")
+    const focus: Focus | undefined = type === "plane" ? "base" : type === "shell" || type === "delface" || type === "moveface" || type === "dome" || type === "offsurf" || (type === "wrap" && !(draft as WrapFeature).face) || (type === "deform" && !(draft as DeformFeature).face) ? "faces" : type === "trimsurf" ? ((draft as TrimSurfFeature).surface ? "ttool" : "tsurf") : type === "draft" ? ((draft as DraftFeature).plane ? "faces" : "nplane") : type === "hole" ? ((draft as HoleFeature).plane ? "pts" : "hplane")
       : type === "mirror" ? ((draft as MirrorFeature).features.length ? "mplane" : "seeds")
       : type === "lpattern" || type === "cpattern" ? ((draft as CopyFeature).features.length ? "dir" : "seeds")
       : type === "spattern" ? ((draft as SketchPatternFeature).sketch || (draft as CopyFeature).features.length ? "seeds" : "psketch")
@@ -2382,6 +2390,7 @@ export class ModelController {
     if (f.type === "split" && !f.sketch) { toast(t("Pick the sketch to project."), true); return; }
     if (f.type === "wrap" && !f.sketch) { toast(t("Pick a sketch."), true); return; }
     if (f.type === "wrap" && !f.face) { toast(t("Pick the round face to wrap onto."), true); return; }
+    if (f.type === "deform" && (!f.face || !f.at)) { toast(t("Click the point on a face to push."), true); return; }
     if ((f.type === "planesurf" || f.type === "extsurf") && !f.sketch) { toast(t("Pick a sketch."), true); return; }
     if (f.type === "offsurf" && !f.faces.length) { toast(t("Pick the faces."), true); return; }
     if (f.type === "knit" && f.surfaces.length < (f.solid ? 1 : 2)) { toast(t("Pick two or more surface bodies."), true); return; }
@@ -3605,7 +3614,7 @@ export class ModelController {
       } else if (m.kind === "feature" && (m.draft.type === "axis" || m.draft.type === "point")) this.pickRefGeometry(e, m.draft);
       else if (m.kind === "feature" && m.draft.type === "csys") this.pickCsys(e, m.draft);
       else if (m.kind === "feature" && isBodyOp(m.draft)) this.pickBody(e);
-      else if (m.kind === "feature" && (m.draft.type === "shell" || m.draft.type === "draft" || m.draft.type === "split" || m.draft.type === "delface" || m.draft.type === "moveface" || m.draft.type === "dome" || m.draft.type === "wrap" || m.draft.type === "offsurf" || isCopy(m.draft))) this.pickCopy(e);
+      else if (m.kind === "feature" && (m.draft.type === "shell" || m.draft.type === "draft" || m.draft.type === "split" || m.draft.type === "delface" || m.draft.type === "moveface" || m.draft.type === "dome" || m.draft.type === "wrap" || m.draft.type === "deform" || m.draft.type === "offsurf" || isCopy(m.draft))) this.pickCopy(e);
       else if (m.kind === "feature" && (m.draft.type === "knit" || m.draft.type === "thicken" || m.draft.type === "replaceface" || m.draft.type === "trimsurf" || m.draft.type === "fillsurf" || m.draft.type === "extendsurf" || m.draft.type === "untrimsurf")) this.pickSurface(e);
       else if (m.kind === "feature" && isWeldFeature(m.draft)) { m.focus = weldPick(this.weldCtx(m.index), e, m.draft, m.focus) as Focus | undefined; this.draftChanged(); }
       else if (m.kind === "feature" && m.draft.type === "hole") this.pickHole(e, m.draft);
@@ -5103,10 +5112,27 @@ export class ModelController {
       this.draftChanged();
       return;
     }
-    if (f.type === "shell" || f.type === "draft" || f.type === "split" || f.type === "delface" || f.type === "moveface" || f.type === "dome" || f.type === "wrap" || f.type === "offsurf") {
+    if (f.type === "shell" || f.type === "draft" || f.type === "split" || f.type === "delface" || f.type === "moveface" || f.type === "dome" || f.type === "wrap" || f.type === "deform" || f.type === "offsurf") {
       const hit = this.host.faceAt(e.clientX, e.clientY);
       const fr = hit ? this.faceRef(hit.faceId) : null;
       if (!fr || own(fr.name)) { toast(t("Pick a face.")); return; }
+      if (f.type === "deform") {
+        // Faces to hold: a click toggles a face (never the one pushed). Otherwise the click is the point pushed.
+        if (m.focus === "hold") {
+          if (f.face?.name === fr.name) { toast(t("The face pushed cannot be held.")); return; }
+          const list = (f.hold ??= []);
+          const j = list.findIndex(x => x.name === fr.name);
+          if (j >= 0) list.splice(j, 1); else list.push(fr);
+          if (!list.length) delete f.hold;
+        } else {
+          f.face = fr;
+          f.at = hit!.point.map(v => Math.round(v * 1e6) / 1e6) as V3;
+          if (f.hold) { f.hold = f.hold.filter(x => x.name !== fr.name); if (!f.hold.length) delete f.hold; }
+          m.focus = undefined;
+        }
+        this.draftChanged();
+        return;
+      }
       if (f.type === "wrap") {
         if (this.host.viewer.parts[0]?.data.faces[hit!.faceId]?.type !== "cylinder") { toast(t("Pick a cylindrical face.")); return; }
         f.face = fr;
@@ -5915,6 +5941,7 @@ export class ModelController {
     }
     if (m.kind === "feature" && hasContours(m.draft)) this.drawContours(m.draft, m.focus === "contours", dark);
     if (m.kind === "feature" && m.draft.type === "flex") this.drawFlexPlanes(m.draft.id);
+    if (m.kind === "feature" && m.draft.type === "deform") this.drawDeformRing(m.draft.id);
     if (!(m.kind === "feature" && m.focus === "contours") && this.ctHover !== -1) this.hoverContour(null);
     // Helix and 3D curves (FR-FT-083, FR-FT-085): drawn like sketch curves; the one being edited highlighted.
     for (const [id, pts] of Object.entries(this.last?.curves ?? {})) {
@@ -6108,6 +6135,7 @@ export class ModelController {
       case "delface": case "moveface": case "dome": case "offsurf": case "replaceface": case "split":
         return [{ focus: "faces", label: t("Faces"), faces: d.faces }];
       case "wrap": return [{ focus: "faces", label: t("Face"), faces: d.face ? [d.face] : [] }];
+      case "deform": return [{ focus: "faces", label: t("Face to push"), faces: d.face ? [d.face] : [] }, { focus: "hold", label: t("Faces to hold"), faces: d.hold ?? [] }];
       // End and start references (AT-UX-6): the target face in the Up to box's colour, named by its tag.
       case "extrude": return [
         ...(d.start === "surface" ? [{ focus: "start", label: t("Start at"), faces: pf(d.startRef) }] : []),
@@ -6618,14 +6646,15 @@ export class ModelController {
   // ---------- extrude depth arrow (FR-FT-017, FR-UI-027) ----------
 
   /** The extrude or revolve being edited, or the one selected in the tree (dragging it edits it at once). */
-  private arrowFeature(): ExtrudeFeature | RevolveFeature | EndCapFeature | GussetFeature | SmFlangeFeature | SmHemFeature | SmBaseFeature | FlexFeature | LinearPatternFeature | null {
+  private arrowFeature(): ExtrudeFeature | RevolveFeature | EndCapFeature | GussetFeature | SmFlangeFeature | SmHemFeature | SmBaseFeature | FlexFeature | DeformFeature | LinearPatternFeature | null {
     const m = this.mode;
     // Sheet metal flanges show their arrow while folded only (the flat pattern hides where the flange stands).
     const folded = () => !this.doc.features.some(x => x.type === "smflat" && !x.suppressed);
-    const ok = (f: Feature | undefined): f is ExtrudeFeature | RevolveFeature | EndCapFeature | GussetFeature | SmFlangeFeature | SmHemFeature | SmBaseFeature | FlexFeature => f?.type === "revolve" || (f?.type === "extrude" && (f.end === "blind" || f.end === "mid" || dir2Blind(f)))
+    const ok = (f: Feature | undefined): f is ExtrudeFeature | RevolveFeature | EndCapFeature | GussetFeature | SmFlangeFeature | SmHemFeature | SmBaseFeature | FlexFeature | DeformFeature => f?.type === "revolve" || (f?.type === "extrude" && (f.end === "blind" || f.end === "mid" || dir2Blind(f)))
       || (f?.type === "endcap" && f.faces.length > 0) || (f?.type === "gusset" && !!f.face1 && !!f.face2) || ((f?.type === "smflange" || f?.type === "smhem") && f.edges.length > 0 && folded() && !(f.type === "smflange" && f.end === "vertex"))
       || (f?.type === "smbase" && folded() && this.smOpenBase(f))
-      || (f?.type === "flex" && (this.last?.frames[f.id]?.len?.length ?? 0) >= 6);
+      || (f?.type === "flex" && (this.last?.frames[f.id]?.len?.length ?? 0) >= 6)
+      || (f?.type === "deform" && !!f.face && !!this.last?.frames[f.id]);
     // A linear pattern shows its direction arrows while its panel is open (drag = spacing, click = reverse).
     if (m.kind === "feature" && m.draft.type === "lpattern") return this.last?.spots?.[m.draft.id]?.some(x => x.key === "@1") ? m.draft : null;
     if (m.kind === "feature") return ok(m.draft) ? m.draft : null;
@@ -6655,6 +6684,12 @@ export class ModelController {
     if (f.type === "smflange" || f.type === "smhem") { this.drawFlangeArrow(f); return; }
     if (f.type === "smbase") { this.drawBaseArrow(f); return; }
     if (f.type === "flex") { this.drawFlexArrows(f); return; }
+    if (f.type === "deform") {
+      const fr = this.last!.frames[f.id];
+      this.placeArrow(new THREE.Vector3(...fr.o), new THREE.Vector3(...fr.n), f.distance.v, false, "distance");
+      this.handleLabel(f.id, "distance", t("Drag the arrow to change the distance; click to type it"));
+      return;
+    }
     if (f.type === "lpattern") { this.drawPatternArrows(f); return; }
     const sk = this.store!.feature(f.sketch);
     if (sk?.type !== "sketch") return;
@@ -7057,7 +7092,7 @@ export class ModelController {
     const m = this.mode, d = this.arrowDrag, a = this.arrow;
     if (m.kind === "feature" && m.draft.type === "revolve" && d && a?.ang) { this.moveAngle(e, m.draft, d); return; }
     if (m.kind === "feature" && m.draft.type === "moveface" && d?.key === "push" && a) { this.movePush(e, m.draft, d); return; }
-    if (m.kind !== "feature" || (m.draft.type !== "extrude" && m.draft.type !== "endcap" && m.draft.type !== "gusset" && m.draft.type !== "smflange" && m.draft.type !== "smhem" && m.draft.type !== "smbase" && m.draft.type !== "flex" && m.draft.type !== "lpattern") || !d || !a) return;
+    if (m.kind !== "feature" || (m.draft.type !== "extrude" && m.draft.type !== "endcap" && m.draft.type !== "gusset" && m.draft.type !== "smflange" && m.draft.type !== "smhem" && m.draft.type !== "smbase" && m.draft.type !== "flex" && m.draft.type !== "deform" && m.draft.type !== "lpattern") || !d || !a) return;
     // Up to reference: the spacing follows the plane; the arrow only reverses on a click.
     if (m.draft.type === "lpattern" && (a.key === "spacing" ? m.draft.upTo : m.draft.upTo2)) return;
     const key = a.key;
@@ -7277,6 +7312,22 @@ export class ModelController {
       const last = this.decor.children.at(-1);
       if (last) last.userData.flexTriad = true;
     });
+  }
+
+  /** Deform: an orange ring of the radius round the point pushed, square to the push, and a dot on the point. */
+  private drawDeformRing(id: string) {
+    const fr = this.last?.frames[id];
+    if (!fr?.len?.length) return;
+    const R = fr.len[0], o = new THREE.Vector3(...fr.o), x = new THREE.Vector3(...fr.x), y = new THREE.Vector3(...fr.y);
+    const pts: number[] = [];
+    for (let i = 0; i < 96; i++) for (const k of [i, i + 1]) {
+      const a = (k / 96) * 2 * Math.PI;
+      const p = o.clone().addScaledVector(x, R * Math.cos(a)).addScaledVector(y, R * Math.sin(a));
+      pts.push(p.x, p.y, p.z);
+    }
+    this.lines(pts, 0xf08c00, 2);
+    const last = this.decor.children.at(-1);
+    if (last) last.userData.deformRing = R;
   }
 
   /** The material an open cut removes, as a see-through yellow body (a CAD app's cut preview). */
@@ -8306,7 +8357,7 @@ export class ModelController {
         break;
       case "exit": this.ok(); break;
       case "sketch": this.noteRecent(c); if (this.settleOpen()) this.startSketch(); break;
-      case "extrude": case "cut": case "revolve": case "fillet": case "chamfer": case "plane": case "axis": case "point": case "csys": case "shell": case "draft": case "mirror": case "lpattern": case "cpattern": case "spattern": case "tpattern": case "cvpattern": case "fpattern": case "hole": case "thread": case "helix": case "sweep": case "sweepcut": case "loft": case "loftcut": case "boundary": case "boundarycut": case "rib": case "split": case "combine": case "indent": case "intersect": case "bsplit": case "delbody": case "movebody": case "scale": case "flex": case "delface": case "moveface": case "dome": case "wrap": case "heal": case "planesurf": case "extsurf": case "offsurf": case "knit": case "thicken": case "replaceface": case "revsurf": case "loftsurf": case "trimsurf": case "fillsurf": case "extendsurf": case "untrimsurf": case "sweepsurf": case "xyzcurve": case "compcurve": case "projcurve": case "sketch3d": case "member": case "trimext": case "endcap": case "gusset": case "weldbead": this.lastCmd = this.activeCmd = c; this.noteRecent(c); this.startFeature(c); break;
+      case "extrude": case "cut": case "revolve": case "fillet": case "chamfer": case "plane": case "axis": case "point": case "csys": case "shell": case "draft": case "mirror": case "lpattern": case "cpattern": case "spattern": case "tpattern": case "cvpattern": case "fpattern": case "hole": case "thread": case "helix": case "sweep": case "sweepcut": case "loft": case "loftcut": case "boundary": case "boundarycut": case "rib": case "split": case "combine": case "indent": case "intersect": case "bsplit": case "delbody": case "movebody": case "scale": case "flex": case "delface": case "moveface": case "dome": case "wrap": case "deform": case "heal": case "planesurf": case "extsurf": case "offsurf": case "knit": case "thicken": case "replaceface": case "revsurf": case "loftsurf": case "trimsurf": case "fillsurf": case "extendsurf": case "untrimsurf": case "sweepsurf": case "xyzcurve": case "compcurve": case "projcurve": case "sketch3d": case "member": case "trimext": case "endcap": case "gusset": case "weldbead": this.lastCmd = this.activeCmd = c; this.noteRecent(c); this.startFeature(c); break;
       case "cutlist": if (m.kind === "sketch") this.ok(); this.cutList(); break;
       case "import": if (m.kind === "sketch") this.ok(); this.importBodyFile(); break;
       case "smbase": case "smloft": case "smflange": case "smhem": case "smbend": case "smjog": case "smcorner": case "smclosed": case "smrelief": case "smgusset": case "smcross": case "smvent": case "smcut": case "smconvert": case "sminsert": case "smform": case "smunfold": case "smfold": case "smmiter": case "smswept": case "smtabslot": case "smrip": this.startFeature(c); break;
@@ -9452,6 +9503,17 @@ export class ModelController {
           + numField("depth", t("Depth"), f.depth, "length"))
         + `<p class="pm-help muted">${esc(t("Sketch closed shapes on a plane parallel to the cylinder's axis, then pick the round face: the shapes wrap around it without stretching and stand out of it (emboss) or sink into it (deboss)."))}</p>`;
     }
+    if (f.type === "deform") {
+      title = t("Deform");
+      const dirSel = `<label class="pm-field"><span>${esc(t("Direction"))}</span><select data-k="ddir">${([["normal", t("Face normal")], ["x", "X"], ["y", "Y"], ["z", "Z"]] as const).map(([v, l]) => `<option value="${v}"${(f.dir ?? "normal") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+      const fbox = (k: "faces" | "hold", label: string, text: string) => `<div class="pm-field"><span>${esc(label)}</span><button class="pm-box${m.focus === k ? " focus" : ""}" data-focus="${k}" translate="no">${esc(text)}</button></div>`;
+      body = group(t("Point to push"), fbox("faces", t("Face"), f.face ? this.refLabel({ face: f.face }) : t("None"))
+          + `<p class="pm-help muted">${esc(m.focus === "faces" || !f.face ? t("Click the point on the model to push.") : t("Click the Face box, then another point, to move the push."))}</p>`)
+        + group(t("Parameters"), numField("distance", t("Distance"), f.distance, "length") + numField("radius", t("Radius"), f.radius, "length") + dirSel + chk("flip", f.flip, t("Reverse direction")))
+        + group(t("Faces to hold"), fbox("hold", t("Faces"), t("{n} face|{n} faces", { n: f.hold?.length ?? 0 }))
+          + `<p class="pm-help muted">${esc(t("Held faces do not move; the push fades out before it reaches them. Click the box, then the faces."))}</p>`)
+        + `<p class="pm-help muted">${esc(t("The point moves by the distance; the body around it follows smoothly and stops moving at the radius. Drag the arrow to change the distance."))}</p>`;
+    }
     if (f.type === "delface" || f.type === "moveface") {
       title = f.type === "delface" ? t("Delete Face") : t("Move Face");
       const mvMode = f.type === "moveface" ? f.mode ?? "offset" : "offset";
@@ -9694,6 +9756,7 @@ export class ModelController {
           upd(() => { const o: V3 = [...(f.origin ?? [0, 0, 0])]; o["xyz".indexOf(k[1])] = v; f.origin = o; });
           return;
         }
+        if (f.type === "deform" && k === "ddir") { upd(() => { if (val === "normal") delete f.dir; else f.dir = val as "x" | "y" | "z"; }); return; }
         if (f.type === "flex" && (k === "hard" || k === "kind" || k === "axis" || k === "tcentre")) {
           upd(() => {
             // Unticked, the triad starts where it is (the bodies' centre), so nothing jumps.
@@ -12247,7 +12310,7 @@ const CM_FLY: Record<string, string[]> = {
   pattern: ["lpattern", "cpattern", "mirror", "spattern", "tpattern", "cvpattern", "fpattern"],
   plane: ["plane", "axis", "point", "csys", "extrefs"],
   curves: ["helix", "sketch3d", "xyzcurve", "compcurve", "projcurve", "split"],
-  bodies: ["import", "heal", "combine", "indent", "dome", "wrap", "intersect", "bsplit", "movebody", "delbody", "scale", "flex", "savebodies"],
+  bodies: ["import", "heal", "combine", "indent", "dome", "wrap", "intersect", "bsplit", "movebody", "delbody", "scale", "flex", "deform", "savebodies"],
   direct: ["moveface", "delface", "recall", "recognize", "recblend", "recext"],
 };
 
@@ -12278,6 +12341,7 @@ const P3_TOOLS = (): [string, string, string][] => [
   ["delbody", t("Body-Delete/Keep"), t("Delete bodies, or keep only the picked ones")],
   ["scale", t("Scale"), t("Scale bodies: uniform or per axis, about the centroid or the origin")],
   ["flex", t("Flex"), t("Flex: bend, twist, taper or stretch bodies between two trim planes")],
+  ["deform", t("Deform"), t("Deform: push a face at a point by a distance, fading out over a radius; held faces stay")],
   ["moveface", t("Move Face"), t("Move face: push flat faces out or in along their normals, on any body")],
   ["delface", t("Delete Face"), t("Delete face: remove faces and heal the gap, on any body")],
   ["recall", t("Recognize Features"), t("Recognize features: the body's base, pockets, bosses, holes, fillets and chamfers become features you can edit, in modelling order")],
@@ -12338,6 +12402,7 @@ const ICON_SVG: Record<string, string> = {
   movebody: S('<path d="M2 9h6v5H2z"/><path d="M8 9l3-3h3v5l-3 3M9 3h5v5"/>'),
   scale: S('<path d="M2 14V8h6v6z"/><path d="M8 8l6-6M10 2h4v4"/>'),
   flex: S('<path d="M2 14h3a7 7 0 0 0 7-7V2"/><path d="M5 14v-3M12 7h-3" stroke-dasharray="1.5 1.5"/>'),
+  deform: S('<path d="M1 12h3c2 0 2-6 4-6s2 6 4 6h3"/><path d="M8 1v3M6.5 2.8 8 4.3l1.5-1.5"/>'),
   delbody: S('<path d="M3 5h10v9H3z"/><path d="M5 7l6 6M11 7l-6 6"/>'),
   dome: S('<path d="M2 13h12v-3H2z"/><path d="M3 10a5 4 0 0 1 10 0"/>'),
   wrap: S('<ellipse cx="8" cy="3.5" rx="5" ry="1.5"/><path d="M3 3.5v9c0 .8 2.2 1.5 5 1.5s5-.7 5-1.5v-9"/><path d="M6 7h4v4H6z"/>'),
