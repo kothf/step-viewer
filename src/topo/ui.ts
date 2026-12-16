@@ -105,7 +105,7 @@ export class TopoView {
     const dd = (key: string, label: string, v: string, title = "") => `<dt>${esc(label)}</dt><dd data-v="${key}"${title ? ` title="${esc(title)}"` : ""}>${esc(v)}</dd>`;
     const before = k.density != null ? kg(k.partVol, k.density) : null;
     html += `<dl class="sim-kv${stale ? " stale" : ""}">`
-      + dd("topokept", t("Kept"), pct(o.vol), t("Share of the part's volume the result keeps"))
+      + dd("topokept", t("Volume kept"), pct(o.vol), t("Share of the part's volume the result keeps"))
       + (before != null ? dd("topomass", t("Mass"), t("{a} → {b}", { a: mass(before), b: mass(before * o.vol) })) : "")
       + dd("topostiff", t("Stiffness"), t("{p} of the whole part", { p: pct(o.cFull / o.c) }), t("For these loads: how little the result gives under them, against the part as it is"))
       + dd("toposteps", t("Steps"), String(o.steps.length))

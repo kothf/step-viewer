@@ -17767,7 +17767,7 @@ try {
     await ctx.close();
   }
 
-  // --- Topology study (1.1002.0): a 100 × 40 × 10 steel plate held at one end and pulled down 1 kN at the other.
+  // --- Topology study (1.1003.0): a 100 × 40 × 10 steel plate held at one end and pulled down 1 kN at the other.
   // At 35 % kept the optimiser must keep that share, make it less stiff than the full plate, and keep the loaded face whole. ---
   if (inShard(2)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -17872,7 +17872,7 @@ try {
       && setup.topo.target === 0.35 && setup.topo.level === "coarse" && JSON.stringify(setup.sup) === '["fixed"]' && JSON.stringify(setup.loads) === '[["force",-1000,-100]]' && JSON.stringify(setup.faces) === '[["f1:side:s1l4"],["f1:side:s1l2"]]' && JSON.stringify(setup.keep) === '[["keep","f1:side:s1l2"]]'
       && res && !res.stale && Math.abs(res.vol - 0.35) < 0.02 && res.c > 1.5 * res.cFull && res.cFull > 20 && res.kept > 0 && res.live > 4000 && r1.drawn && r1.shown && tab.legend && /\d/.test(tab.shown) && tab.wide <= 0 && tab.ghost
       && r2.iso === 0.8 && r2.shapeVol < r1.shapeVol && r3.result.stale && stale && left.length === 0,
-      `topology 1.1002: a topology study of a held plate keeps 35 % of it, softer than the whole plate, with the loaded face kept; the threshold shows less; a changed load makes it stale; the tab is translated (${JSON.stringify({ start, set, bad, setup, r1, tab, iso: r2.iso, shape: [r1.shapeVol, r2.shapeVol], stale: [r3.result?.stale, stale], left: left.slice(0, 6) })})`);
+      `topology 1.1003: a topology study of a held plate keeps 35 % of it, softer than the whole plate, with the loaded face kept; the threshold shows less; a changed load makes it stale; the tab is translated (${JSON.stringify({ start, set, bad, setup, r1, tab, iso: r2.iso, shape: [r1.shapeVol, r2.shapeVol], stale: [r3.result?.stale, stale], left: left.slice(0, 6) })})`);
     await ctx.close();
   }
 
@@ -23234,6 +23234,26 @@ return res.maxDisplacement;`);
       await lp.waitForTimeout(200);
     }
     const devText = await lp.$eval("[data-v=lkdev]", e => e.textContent).catch(() => "");
+    // 1.1002.0 (LS2): a word as the longest bar is refused under the limits; a fixed crank pivot is kept by the best result.
+    await lp.click("details.lk-lim > summary");
+    await lp.check("[data-lkon=max]");
+    await lp.fill("[data-lkl=max]", "abc");
+    await lp.press("[data-lkl=max]", "Tab");
+    const lim = await lp.evaluate(() => ({ shown: !document.querySelector("[data-v=lklimbad]").hidden, find: !document.querySelector("[data-lk=find]").disabled }));
+    await lp.uncheck("[data-lkon=max]");
+    await lp.check("[data-lkon=a0]");
+    await lp.fill("[data-lkl=a0x]", "0");
+    await lp.fill("[data-lkl=a0y]", "-60");
+    await lp.press("[data-lkl=a0y]", "Tab");
+    await lp.click("[data-lk=find]");
+    let fixed = null;
+    for (let i = 0; i < 900; i++) {
+      fixed = await lp.evaluate(async () => { const x = (await window.__sv.linkage()).s; const r = x?.results[0]; return x && { running: x.running, n: x.results.length, a0: r?.linkage.a0, misses: r?.misses.length, cell: document.querySelector("tr.lk-ritem [data-v=lkmiss]")?.textContent }; });
+      if (fixed && !fixed.running && fixed.n > 0) break;
+      await lp.waitForTimeout(200);
+    }
+    check(lim.shown && !lim.find && fixed?.n > 0 && Math.hypot(fixed.a0[0], fixed.a0[1] + 60) < 0.01 && fixed.misses === 0 && fixed.cell === "Kept",
+      `linkage 1.1002.0: a word as the longest bar is refused and keeps Find off; the best linkage keeps a fixed crank pivot (${JSON.stringify({ lim, fixed })})`);
     await lp.click("[data-lk=make]");
     await lp.waitForFunction(() => window.__sv.asm?.doc?.components?.length >= 4, null, { timeout: 120000 });
     const asm = await lp.evaluate(() => { const d = window.__sv.asm.doc, m = d.motions?.[0]; return { comps: d.components.length, study: m?.name, motor: !!m?.tracks?.some(t => t.kind === "motor"), traces: (m?.traces ?? []).length }; });

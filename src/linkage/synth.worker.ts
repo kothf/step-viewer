@@ -1,20 +1,20 @@
 // Linkage from a path (docs/FRS-linkage.md, FR-LS-004): the search runs here, off the page's thread.
 // The page stops a search by ending this worker and starting a new one.
-import { synthesize, type Pt, type SynthResult } from "./synth";
+import { synthesize, type Limits, type Pt, type SynthResult } from "./synth";
 
-export interface SynthRequest { id: number; pts: Pt[]; closed: boolean; seed?: number }
+export interface SynthRequest { id: number; pts: Pt[]; closed: boolean; seed?: number; limits?: Limits }
 export type SynthReply =
   | { id: number; progress: number }
   | { id: number; results: SynthResult[]; ms: number }
   | { id: number; error: string };
 
 self.onmessage = (e: MessageEvent<SynthRequest>) => {
-  const { id, pts, closed, seed } = e.data;
+  const { id, pts, closed, seed, limits } = e.data;
   const t0 = performance.now();
   let last = 0;
   try {
     const results = synthesize(pts, {
-      closed, seed,
+      closed, seed, limits,
       progress: v => {
         const now = performance.now();
         if (now - last < 100) return;
