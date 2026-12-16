@@ -10824,6 +10824,21 @@ try {
     await mp.waitForFunction(() => document.querySelector("#app").classList.contains("model") && document.querySelector("#mc-ret"));
     await modelIdle();
     const inCtx = await mp.evaluate(() => ({ meshes: window.__sv.modeller.ctxView.children.filter(o => o.isMesh).length, bar: document.querySelector("#mc-ret")?.textContent }));
+    // 1.1003: the context follows the display style and the look radios (See-through / Solid / Off).
+    const look = {};
+    for (const m of ["hlr", "wireframe", "xray", "shadedEdges"]) {
+      await mp.evaluate(mode => document.querySelector(`#display-mode button[data-mode="${mode}"]`)?.click(), m);
+      look[m] = await mp.evaluate(() => window.__sv.modeller.ctxState());
+    }
+    for (const v of ["solid", "hidden", "see"]) {
+      await mp.click(`#mc-ret input[name="mc-ctxlook"][value="${v}"]`);
+      look[v] = await mp.evaluate(() => window.__sv.modeller.ctxState());
+    }
+    check(look.hlr.faces.colorWrite === false && look.hlr.edges.visible && !look.wireframe.faces.visible && look.wireframe.edges.visible
+      && look.xray.faces.opacity < 0.2 && look.shadedEdges.faces.colorWrite
+      && look.solid.faces.opacity === 1 && look.solid.faces.depthWrite && look.hidden.shown === false && look.hidden.pickable === false
+      && look.see.shown && look.see.faces.opacity < 1,
+      `asm 1.1003: the assembly around a part edited in context follows the display style and the look choice (${JSON.stringify(look)})`);
     await mp.evaluate(() => window.__sv.viewer.viewFrom(new window.__sv.viewer.camera.position.constructor(1, -1, 0.8), false));
     await mp.evaluate(() => { const v = window.__sv.viewer, V = v.camera.position.constructor; v.fit(false, new v.bounds.constructor(new V(-30, -30, -25), new V(30, 30, 10))); });
     await mp.waitForTimeout(200);
@@ -17767,7 +17782,7 @@ try {
     await ctx.close();
   }
 
-  // --- Topology study (1.1003.0): a 100 × 40 × 10 steel plate held at one end and pulled down 1 kN at the other.
+  // --- Topology study (1.1004.0): a 100 × 40 × 10 steel plate held at one end and pulled down 1 kN at the other.
   // At 35 % kept the optimiser must keep that share, make it less stiff than the full plate, and keep the loaded face whole. ---
   if (inShard(2)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -17872,7 +17887,7 @@ try {
       && setup.topo.target === 0.35 && setup.topo.level === "coarse" && JSON.stringify(setup.sup) === '["fixed"]' && JSON.stringify(setup.loads) === '[["force",-1000,-100]]' && JSON.stringify(setup.faces) === '[["f1:side:s1l4"],["f1:side:s1l2"]]' && JSON.stringify(setup.keep) === '[["keep","f1:side:s1l2"]]'
       && res && !res.stale && Math.abs(res.vol - 0.35) < 0.02 && res.c > 1.5 * res.cFull && res.cFull > 20 && res.kept > 0 && res.live > 4000 && r1.drawn && r1.shown && tab.legend && /\d/.test(tab.shown) && tab.wide <= 0 && tab.ghost
       && r2.iso === 0.8 && r2.shapeVol < r1.shapeVol && r3.result.stale && stale && left.length === 0,
-      `topology 1.1003: a topology study of a held plate keeps 35 % of it, softer than the whole plate, with the loaded face kept; the threshold shows less; a changed load makes it stale; the tab is translated (${JSON.stringify({ start, set, bad, setup, r1, tab, iso: r2.iso, shape: [r1.shapeVol, r2.shapeVol], stale: [r3.result?.stale, stale], left: left.slice(0, 6) })})`);
+      `topology 1.1004: a topology study of a held plate keeps 35 % of it, softer than the whole plate, with the loaded face kept; the threshold shows less; a changed load makes it stale; the tab is translated (${JSON.stringify({ start, set, bad, setup, r1, tab, iso: r2.iso, shape: [r1.shapeVol, r2.shapeVol], stale: [r3.result?.stale, stale], left: left.slice(0, 6) })})`);
     await ctx.close();
   }
 

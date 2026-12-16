@@ -1166,6 +1166,11 @@ html.desktop .drw-right [data-a="help"] { display: none; }
 .v-lbl { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .v-lbl textarea { font: inherit; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); }
 .mc-ro { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; background: var(--accent-soft); border-bottom: 1px solid var(--line); font-size: var(--fs-caption); }
+/* Edit in context: how the assembly around the part is drawn (see-through, solid, hidden). */
+#mc-ret { flex-wrap: wrap; }
+.mc-ctxlook { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.mc-ctxlook legend { padding: 0 0 2px; font-weight: 600; }
+.mc-ctxlook label { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; cursor: pointer; }
 /* Dangling On edge relations (FR-SK-064), dimension names (FR-SK-065), draggable dimension text (FR-SK-066). */
 .sk-pass .sk-rel, .sk-pass .sk-dim { pointer-events: none; }
 .sk-dim.bad, .sk-rel.bad { border-color: var(--danger); color: var(--danger); background: #fdecec; }

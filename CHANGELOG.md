@@ -5,11 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1003.0] - 2026-12-16
+## [1.1004.0] - 2026-12-16
 
 ### Added
 
 - Topology study (lighten a part): Simulation ▸ Topology study finds where material can go while the part stays stiff. Hold the part and load it as in a static study (fixed, sliding or held in chosen directions; forces and pressures), mark faces that must stay as they are with Keep solid (bolt holes, mounting faces), type the share of the volume to keep (10 to 90 %, 40 % to start) and pick a grid (coarse, medium or fine). Solve fills the part with small cubes and takes material away step by step where it carries little load (SIMP with a density filter; the same compliance as an independent reference solver to 0.01 % on the test beams in docs/FRS-topology.md). The result is drawn as a smooth shape inside the see-through part, with a threshold slider in the legend; the Study tab gives the share kept, the mass before and after, how stiff the result is against the whole part for these loads, the steps taken and the grid. A changed model or set-up marks the result out of date. Stop ends a solve. Parts only for now; a shape becomes a part in the next release.
+
+## [1.1003.0] - 2026-12-16
+
+### Fixed
+
+- Edit in context: the assembly around the part now follows the display style buttons (Shaded with edges, Shaded, Wireframe, Hidden lines removed, X-ray) and the section view, which left it a see-through grey whatever was chosen. Under Return to assembly a new choice says how the assembly is drawn: See-through (as before), Solid or Off; it is kept for the next time. With Off, or where a section cuts it away, its faces and edges can no longer be picked for sketches or converted.
 
 ## [1.1002.0] - 2026-12-16
 
@@ -7168,7 +7174,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1003.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1004.0...HEAD
+[1.1004.0]: https://github.com/kothf/step-viewer/compare/v1.1003.0...v1.1004.0
 [1.1003.0]: https://github.com/kothf/step-viewer/compare/v1.1002.0...v1.1003.0
 [1.1002.0]: https://github.com/kothf/step-viewer/compare/v1.1001.0...v1.1002.0
 [1.1001.0]: https://github.com/kothf/step-viewer/compare/v1.1000.0...v1.1001.0
