@@ -4,19 +4,80 @@
 import { t } from "../i18n";
 import { trapFocus } from "../ui";
 import { units, UNITS, fmtLen } from "../tools/units";
-import { pose, rockerPivot, MU_WARN, type Pt, type SynthResult } from "./synth";
+import { pose, rockerPivot, limitProblem, MU_WARN, type LimitMiss, type Limits, type Pt, type SynthResult } from "./synth";
+import { sketchPathProblem, sketchPoints } from "./fromSketch";
+import type { SketchFeature } from "../model/types";
 import type { SynthReply, SynthRequest } from "./synth.worker";
 import SynthWorker from "./synth.worker?worker";
 
 export const MIN_POINTS = 5;
 export const MAX_POINTS = 40;
 const STORE = "mc:linkagePath";
+const LIM_STORE = "mc:linkageLimits";
+export const SKETCH_POINTS = 16;
 const HIT_PX = 9;
 
 export interface LinkageHost {
   /** Builds the result as a new assembly; returns false (with the reason toasted) when it cannot. */
   make(r: SynthResult, theta: number): boolean;
+  /** 2D sketches of the open part (none when no part is open). */
+  sketches(): SketchFeature[];
 }
+
+/** The limits as set in the window (mm); each kept with its own switch, so turning one off keeps its values. */
+export interface LimitSet {
+  a0: { on: boolean; p: Pt };
+  b0: { on: boolean; p: Pt };
+  region: { on: boolean; r: [number, number, number, number] };
+  max: { on: boolean; v: number };
+  min: { on: boolean; v: number };
+}
+export function defaultLimits(): LimitSet {
+  return { a0: { on: false, p: [0, -60] }, b0: { on: false, p: [80, -60] }, region: { on: false, r: [-40, -120, 120, -20] }, max: { on: false, v: 150 }, min: { on: false, v: 10 } };
+}
+export function loadLimits(): LimitSet {
+  const d = defaultLimits();
+  try {
+    const v = JSON.parse(localStorage.getItem(LIM_STORE) ?? "null") as Partial<LimitSet> | null;
+    if (!v) return d;
+    const ok = (a: unknown) => Array.isArray(a) && a.every(Number.isFinite);
+    if (v.a0 && ok(v.a0.p) && v.a0.p.length === 2) d.a0 = { on: !!v.a0.on, p: v.a0.p };
+    if (v.b0 && ok(v.b0.p) && v.b0.p.length === 2) d.b0 = { on: !!v.b0.on, p: v.b0.p };
+    if (v.region && ok(v.region.r) && v.region.r.length === 4) d.region = { on: !!v.region.on, r: v.region.r };
+    if (v.max && Number.isFinite(v.max.v)) d.max = { on: !!v.max.on, v: v.max.v };
+    if (v.min && Number.isFinite(v.min.v)) d.min = { on: !!v.min.on, v: v.min.v };
+  } catch { /* unreadable: defaults */ }
+  return d;
+}
+function saveLimits(l: LimitSet) {
+  try { localStorage.setItem(LIM_STORE, JSON.stringify(l)); } catch { /* storage full or off */ }
+}
+/** The limits the solver gets: only those switched on; undefined when none is. */
+export function limitsOf(l: LimitSet): Limits | undefined {
+  const o: Limits = {};
+  if (l.a0.on) o.a0 = l.a0.p;
+  if (l.b0.on) o.b0 = l.b0.p;
+  if (l.region.on) o.region = l.region.r;
+  if (l.max.on) o.maxLen = l.max.v;
+  if (l.min.on) o.minLen = l.min.v;
+  return Object.keys(o).length ? o : undefined;
+}
+/** Plain words for a limitProblem code (FR-LS-016). */
+export function limitProblemText(code: string, lim: Limits): string {
+  switch (code) {
+    case "E-LS-MAXLEN": return t("Longest bar: type a length above 0.");
+    case "E-LS-MINLEN": return t("Shortest bar: type a length above 0.");
+    case "E-LS-LENS": return t("The shortest bar is set longer than the longest bar.");
+    case "E-LS-SAMEPIVOT": return t("The two fixed pivots are at one place.");
+    case "E-LS-REGION": return t("The pivot region has no width or no height.");
+    case "E-LS-PIVOTOUT": return t("A fixed pivot lies outside the pivot region.");
+    case "E-LS-GROUNDLONG": return t("The fixed pivots are farther apart than the longest bar.");
+    case "E-LS-GROUNDSHORT": return lim.a0 && lim.b0 ? t("The fixed pivots are closer together than the shortest bar.") : t("The pivot region is smaller than the shortest bar.");
+  }
+  return code;
+}
+const MISS_NAMES: Record<LimitMiss, string> = { a0: "crank pivot", b0: "rocker pivot", region: "pivot region", max: "longest bar", min: "shortest bar" };
+export const missText = (m: LimitMiss[]) => m.map(k => t(MISS_NAMES[k])).join(", ");
 
 export interface LinkagePath { pts: Pt[]; closed: boolean }
 
@@ -91,6 +152,13 @@ interface State {
   undo: LinkagePath | null;
   bad: string;
   playing: boolean;
+  lim: LimitSet;
+  /** Limit fields holding text that is not a number, by field key. */
+  limBad: Set<string>;
+  /** Number of points taken from a sketch. */
+  skN: number;
+  /** The shown results were found with limits (their column shows). */
+  limited: boolean;
 }
 
 let open: { close(): void } | null = null;
@@ -100,10 +168,28 @@ export const linkageState: { s: State | null } = { s: null };
 /** Opens the window (one at a time). */
 export function openLinkage(host: LinkageHost) {
   if (open) return;
-  const s: State = { path: loadPath(), sel: -1, results: [], pick: 0, theta: 0, running: false, progress: 0, note: null, undo: null, bad: "", playing: false };
+  const s: State = { path: loadPath(), sel: -1, results: [], pick: 0, theta: 0, running: false, progress: 0, note: null, undo: null, bad: "", playing: false, lim: loadLimits(), limBad: new Set(), skN: SKETCH_POINTS, limited: false };
   linkageState.s = s;
   const d = document.createElement("dialog");
   d.id = "lk-dlg";
+  const sketches = host.sketches();
+  function sketchOpts() {
+    if (!sketches.length) return "";
+    return `<optgroup label="${esc(t("Sketches in the open part"))}">` + sketches.map(f => `<option value="sk:${esc(f.id)}" translate="no">${esc(f.name)}</option>`).join("") + `</optgroup>`;
+  }
+  function limitsHtml() {
+    const u = units.current;
+    const fld = (k: string, label: string) => `<label class="lk-lf"><span>${esc(label)}</span><input type="text" inputmode="decimal" data-lkl="${k}" aria-describedby="lk-limbad" /></label>`;
+    const sw = (k: string, label: string) => `<label class="lk-check"><input type="checkbox" data-lkon="${k}" /> <span>${esc(label)}</span></label>`;
+    return `<details class="lk-lim" data-v="lklim"><summary>${esc(t("Limits (optional)"))} <span class="muted lk-small" data-v="lklimn"></span></summary>`
+      + `<p class="muted lk-small">${esc(t("Lengths in {u}. A limit that is switched off keeps its values.", { u }))}</p>`
+      + `<div class="lk-lrow">${sw("a0", t("Fixed crank pivot"))}${fld("a0x", "X")}${fld("a0y", "Y")}</div>`
+      + `<div class="lk-lrow">${sw("b0", t("Fixed rocker pivot"))}${fld("b0x", "X")}${fld("b0y", "Y")}</div>`
+      + `<div class="lk-lrow">${sw("region", t("Pivots inside a region"))}${fld("rx0", t("X from"))}${fld("rx1", t("X to"))}${fld("ry0", t("Y from"))}${fld("ry1", t("Y to"))}</div>`
+      + `<div class="lk-lrow">${sw("max", t("Longest bar"))}${fld("max", t("At most"))}</div>`
+      + `<div class="lk-lrow">${sw("min", t("Shortest bar"))}${fld("min", t("At least"))}</div>`
+      + `<p class="sim-fbad" id="lk-limbad" data-v="lklimbad" role="alert" hidden></p></details>`;
+  }
   d.className = "modal lk-dlg";
   d.setAttribute("aria-labelledby", "lk-title");
   d.innerHTML = `<div class="modal-head"><h3 id="lk-title">${esc(t("Linkage from path"))}</h3><button class="btn small" type="button" data-lk="close" aria-label="${esc(t("Close"))}">✕</button></div>`
@@ -115,12 +201,14 @@ export function openLinkage(host: LinkageHost) {
     + `<button class="btn small" type="button" data-lk="play" aria-pressed="false">${esc(t("Play"))}</button></div>`
     + `</div><div class="lk-right">`
     + `<div class="lk-row"><label for="lk-preset">${esc(t("Start from"))}</label><select id="lk-preset" data-lk="preset"><option value="">${esc(t("Choose a shape…"))}</option>`
-    + `<option value="line">${esc(t("Straight line"))}</option><option value="arc">${esc(t("Arc"))}</option><option value="oval">${esc(t("Oval"))}</option><option value="step">${esc(t("Step: straight, then lifted back"))}</option></select></div>`
+    + `<option value="line">${esc(t("Straight line"))}</option><option value="arc">${esc(t("Arc"))}</option><option value="oval">${esc(t("Oval"))}</option><option value="step">${esc(t("Step: straight, then lifted back"))}</option>${sketchOpts()}</select></div>`
+    + (sketches.length ? `<div class="lk-row lk-skn"><label for="lk-skn">${esc(t("Points from a sketch"))}</label><input type="number" id="lk-skn" data-lk="skn" min="${MIN_POINTS}" max="${MAX_POINTS}" step="1" value="${SKETCH_POINTS}" /></div>` : "")
     + `<label class="lk-check"><input type="checkbox" data-lk="closed" /> <span>${esc(t("The path closes on itself"))}</span></label>`
     + `<p class="muted lk-small" data-v="lkkind"></p>`
     + `<div class="lk-ptswrap"><table class="v-table lk-pts"><caption class="sr-only">${esc(t("Points"))}</caption><thead><tr><th scope="col">#</th><th scope="col" data-v="lkxh"></th><th scope="col" data-v="lkyh"></th><th scope="col"><span class="sr-only">${esc(t("Remove"))}</span></th></tr></thead><tbody></tbody></table></div>`
     + `<p class="sim-fbad" id="lk-bad" data-v="lkbad" role="alert" hidden></p>`
     + `<div class="lk-row"><button class="btn small" type="button" data-lk="add">${esc(t("Add point"))}</button><button class="btn small" type="button" data-lk="clear">${esc(t("Remove all"))}</button><span class="muted lk-small" data-v="lkcount"></span></div>`
+    + limitsHtml()
     + `<div class="lk-find"><button class="btn primary" type="button" data-lk="find">${esc(t("Find linkage"))}</button><button class="btn" type="button" data-lk="stop" hidden>${esc(t("Stop"))}</button>`
     + `<progress data-v="lkprog" max="1" value="0" hidden aria-label="${esc(t("Finding linkages"))}"></progress></div>`
     + `<p class="muted lk-small" data-v="lkwhy" hidden></p>`
@@ -140,6 +228,9 @@ export function openLinkage(host: LinkageHost) {
   const curve = () => s.results[s.pick]?.curve ?? null;
   const fitView = () => {
     const ps: Pt[] = [...s.path.pts];
+    if (L.a0.on) ps.push(L.a0.p);
+    if (L.b0.on) ps.push(L.b0.p);
+    if (L.region.on) { const g = L.region.r; ps.push([g[0], g[1]], [g[2], g[3]]); }
     const r = s.results[s.pick];
     if (r) {
       ps.push(...r.curve, r.linkage.a0, rockerPivot(r.linkage));
@@ -167,6 +258,7 @@ export function openLinkage(host: LinkageHost) {
     if (!frozen || !view) fitView();
     const g = cv.getContext("2d");
     if (!g) return;
+    const g2 = g;
     const fg = css("--fg", "#222"), muted = css("--muted", "#888"), line = css("--border", "#ccc"), acc = css("--accent", "#1c7ed6");
     g.clearRect(0, 0, cv.width, cv.height);
     g.lineWidth = 1;
@@ -182,6 +274,20 @@ export function openLinkage(host: LinkageHost) {
     g.fillStyle = muted;
     g.font = "11px sans-serif";
     g.fillText(fmtLen(st), 6, cv.height - 6);
+    // the limits: region dashed, fixed pivots as open triangles with their names
+    if (L.region.on) {
+      const g = L.region.r, [x0, y0] = toPx([Math.min(g[0], g[2]), Math.max(g[1], g[3])]), [x1, y1] = toPx([Math.max(g[0], g[2]), Math.min(g[1], g[3])]);
+      g2.strokeStyle = acc; g2.setLineDash([6, 4]); g2.lineWidth = 1.5; g2.strokeRect(x0, y0, x1 - x0, y1 - y0); g2.setLineDash([]);
+      g2.fillStyle = acc; g2.fillText(t("Pivot region"), x0 + 4, y0 + 13);
+    }
+    for (const [on, p, name] of [[L.a0.on, L.a0.p, "A0"], [L.b0.on, L.b0.p, "B0"]] as [boolean, Pt, string][]) {
+      if (!on) continue;
+      const [x, y] = toPx(p);
+      g2.strokeStyle = acc; g2.lineWidth = 2;
+      g2.beginPath(); g2.moveTo(x, y); g2.lineTo(x - 9, y + 13); g2.lineTo(x + 9, y + 13); g2.closePath(); g2.stroke();
+      g2.fillStyle = acc; g2.fillText(name, x + 11, y + 12);
+    }
+    g2.lineWidth = 1;
     // the target path
     const pts = s.path.pts;
     if (pts.length > 1) {
@@ -248,7 +354,54 @@ export function openLinkage(host: LinkageHost) {
       + `<td><button class="btn small" type="button" data-lkrm="${i}" aria-label="${esc(t("Remove point {n}", { n: i + 1 }))}">✕</button></td></tr>`).join("");
     if (kind && kk != null) d.querySelector<HTMLInputElement>(`[data-lk${kind}="${kk}"]`)?.focus();
   };
-  const why = () => s.path.pts.length < MIN_POINTS ? t("Give at least {n} points.", { n: MIN_POINTS }) : "";
+  // ---------- limits ----------
+  const L = s.lim;
+  const FIELDS: Record<string, { of: keyof LimitSet; get(): number; set(v: number): void }> = {
+    a0x: { of: "a0", get: () => L.a0.p[0], set: v => { L.a0.p[0] = v; } },
+    a0y: { of: "a0", get: () => L.a0.p[1], set: v => { L.a0.p[1] = v; } },
+    b0x: { of: "b0", get: () => L.b0.p[0], set: v => { L.b0.p[0] = v; } },
+    b0y: { of: "b0", get: () => L.b0.p[1], set: v => { L.b0.p[1] = v; } },
+    rx0: { of: "region", get: () => L.region.r[0], set: v => { L.region.r[0] = v; } },
+    ry0: { of: "region", get: () => L.region.r[1], set: v => { L.region.r[1] = v; } },
+    rx1: { of: "region", get: () => L.region.r[2], set: v => { L.region.r[2] = v; } },
+    ry1: { of: "region", get: () => L.region.r[3], set: v => { L.region.r[3] = v; } },
+    max: { of: "max", get: () => L.max.v, set: v => { L.max.v = v; } },
+    min: { of: "min", get: () => L.min.v, set: v => { L.min.v = v; } },
+  };
+  const LIM_NAMES: Record<keyof LimitSet, string> = { a0: "Fixed crank pivot", b0: "Fixed rocker pivot", region: "Pivots inside a region", max: "Longest bar", min: "Shortest bar" };
+  const fillLimits = () => {
+    for (const [k, f] of Object.entries(FIELDS)) {
+      const el = d.querySelector<HTMLInputElement>(`[data-lkl="${k}"]`)!;
+      if (!s.limBad.has(k)) el.value = shown(f.get());
+    }
+  };
+  /** Why the limits cannot be used as set, or "". */
+  const limWhy = () => {
+    const bad = [...s.limBad].find(k => L[FIELDS[k].of].on);
+    if (bad) return t("{name}: type a number.", { name: t(LIM_NAMES[FIELDS[bad].of]) });
+    const lim = limitsOf(L), code = limitProblem(lim);
+    return code && lim ? limitProblemText(code, lim) : "";
+  };
+  const renderLimits = () => {
+    let n = 0;
+    for (const k of Object.keys(L) as (keyof LimitSet)[]) {
+      const on = L[k].on;
+      if (on) n++;
+      d.querySelector<HTMLInputElement>(`[data-lkon="${k}"]`)!.checked = on;
+      for (const [fk, f] of Object.entries(FIELDS)) if (f.of === k) {
+        const el = d.querySelector<HTMLInputElement>(`[data-lkl="${fk}"]`)!;
+        el.disabled = !on || s.running;
+        if (s.limBad.has(fk) && on) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid");
+      }
+    }
+    q("[data-v=lklimn]").textContent = n ? t("{n} on", { n }) : "";
+    const w = limWhy(), bad = q("[data-v=lklimbad]");
+    bad.hidden = !w;
+    bad.textContent = w;
+    if (w) q<HTMLDetailsElement>("details.lk-lim").open = true;
+  };
+  const pointsWhy = () => s.path.pts.length < MIN_POINTS ? t("Give at least {n} points.", { n: MIN_POINTS }) : "";
+  const why = () => pointsWhy() || limWhy();
   const renderSide = () => {
     const n = s.path.pts.length;
     q<HTMLInputElement>("[data-lk=closed]").checked = s.path.closed;
@@ -259,8 +412,9 @@ export function openLinkage(host: LinkageHost) {
     const w = why(), find = q<HTMLButtonElement>("[data-lk=find]");
     find.disabled = !!w || s.running;
     if (w) find.setAttribute("aria-description", w); else find.removeAttribute("aria-description");
-    q("[data-v=lkwhy]").hidden = !w;
-    q("[data-v=lkwhy]").textContent = w;
+    renderLimits();
+    q("[data-v=lkwhy]").hidden = !pointsWhy();
+    q("[data-v=lkwhy]").textContent = pointsWhy();
     q("[data-lk=stop]").hidden = !s.running;
     const pr = q<HTMLProgressElement>("[data-v=lkprog]");
     pr.hidden = !s.running;
@@ -275,9 +429,9 @@ export function openLinkage(host: LinkageHost) {
     res.hidden = !s.results.length;
     // One row per result: the figures the ranking weighs side by side, so "best first" can be checked.
     q("[data-v=lklist]").innerHTML = s.results.length
-      ? `<table class="v-table lk-rtab"><thead><tr><th scope="col">${esc(t("Linkage"))}</th><th scope="col">${esc(t("At the points"))}, ${unit}</th><th scope="col">${esc(t("Along the path"))}, ${unit}</th><th scope="col">${esc(t("Smallest angle"))}</th><th scope="col">${esc(t("Longest bar"))}, ${unit}</th></tr></thead><tbody>`
-        + s.results.map((r, i) => `<tr class="lk-ritem${r.minMu < MU_WARN || !r.grashof ? " warn" : ""}${i === s.pick ? " sel" : ""}" data-lk-r="${i}"><th scope="row"><label><input type="radio" name="lk-r" value="${i}"${i === s.pick ? " checked" : ""} /> ${i + 1}</label></th>`
-          + `<td>${num(r.pointDev)}</td><td>${num(r.pathDev)}</td><td>${esc(deg(r.minMu))}</td><td>${num(Math.max(r.linkage.a, r.linkage.b, r.linkage.c, r.linkage.d))}</td></tr>`).join("")
+      ? `<table class="v-table lk-rtab"><thead><tr><th scope="col">${esc(t("Linkage"))}</th><th scope="col">${esc(t("At the points"))}, ${unit}</th><th scope="col">${esc(t("Along the path"))}, ${unit}</th><th scope="col">${esc(t("Smallest angle"))}</th><th scope="col">${esc(t("Longest bar"))}, ${unit}</th>${s.limited ? `<th scope="col">${esc(t("Limits"))}</th>` : ""}</tr></thead><tbody>`
+        + s.results.map((r, i) => `<tr class="lk-ritem${r.minMu < MU_WARN || !r.grashof || r.misses.length ? " warn" : ""}${i === s.pick ? " sel" : ""}" data-lk-r="${i}"><th scope="row"><label><input type="radio" name="lk-r" value="${i}"${i === s.pick ? " checked" : ""} /> ${i + 1}</label></th>`
+          + `<td>${num(r.pointDev)}</td><td>${num(r.pathDev)}</td><td>${esc(deg(r.minMu))}</td><td>${num(Math.max(r.linkage.a, r.linkage.b, r.linkage.c, r.linkage.d))}</td>${s.limited ? `<td data-v="lkmiss">${esc(r.misses.length ? t("Misses: {list}", { list: missText(r.misses) }) : t("Kept"))}</td>` : ""}</tr>`).join("")
         + `</tbody></table>`
       : "";
     const r = s.results[s.pick], facts = q("[data-v=lkfacts]");
@@ -391,10 +545,45 @@ export function openLinkage(host: LinkageHost) {
     }
   });
 
+  const limitsChanged = () => {
+    saveLimits(L);
+    stopPlay();
+    if (s.results.length) { s.results = []; s.pick = 0; s.note = { text: t("The limits changed: find the linkage again."), kind: "info" }; }
+    renderSide();
+    draw();
+  };
+  const fromSketch = (id: string) => {
+    const sk = sketches.find(f => f.id === id);
+    if (!sk) return;
+    const pr = sketchPathProblem(sk);
+    if (pr) { s.note = { text: t("Sketch {name} gives no path: {why}", { name: sk.name, why: t(pr) }), kind: "warn" }; renderSide(); return; }
+    let got: { pts: Pt[]; closed: boolean };
+    try { got = sketchPoints(sk, s.skN); } catch (err) { s.note = { text: t("Sketch {name} gives no path: {why}", { name: sk.name, why: t(err instanceof Error ? err.message : String(err)) }), kind: "warn" }; renderSide(); return; }
+    const before = copyPath();
+    s.path = { pts: got.pts.map(p => [round(p[0]), round(p[1])] as Pt), closed: got.closed };
+    s.sel = -1;
+    changed(before.pts.length ? before : null, t("{n} points from sketch {name}, in the sketch's own axes.", { n: got.pts.length, name: sk.name }));
+  };
   d.addEventListener("change", e => {
     const el = e.target as HTMLInputElement;
+    const on = el.dataset.lkon as keyof LimitSet | undefined;
+    if (on) { L[on].on = el.checked; limitsChanged(); return; }
+    const lk = el.dataset.lkl;
+    if (lk) {
+      const v = readCoord(el.value);
+      if (v == null) s.limBad.add(lk); else { s.limBad.delete(lk); FIELDS[lk].set(v); }
+      limitsChanged();
+      return;
+    }
+    if (el.dataset.lk === "skn") {
+      const n = Math.round(Number(el.value));
+      s.skN = Number.isFinite(n) ? Math.max(MIN_POINTS, Math.min(MAX_POINTS, n)) : SKETCH_POINTS;
+      el.value = String(s.skN);
+      return;
+    }
     if (el.dataset.lk === "closed") { s.path.closed = el.checked; changed(); return; }
     if (el.dataset.lk === "preset") {
+      if (el.value.startsWith("sk:")) { const id = el.value.slice(3); el.value = ""; fromSketch(id); return; }
       const p = presetPath(el.value);
       el.value = "";
       if (!p) return;
@@ -444,7 +633,9 @@ export function openLinkage(host: LinkageHost) {
   const find = () => {
     if (why() || s.running) return;
     stopPlay();
+    const lim = limitsOf(L);
     s.running = true;
+    s.limited = !!lim;
     s.progress = 0;
     s.results = [];
     s.undo = null;
@@ -464,13 +655,14 @@ export function openLinkage(host: LinkageHost) {
       s.theta = r ? r.thetas[0] : 0;
       const size = pathSize(s.path.pts);
       s.note = !r ? { text: t("No linkage found. Move the points or add some."), kind: "warn" }
+        : r.misses.length ? { text: t("No linkage keeps every limit; the nearest are shown. The best one misses: {list}. Loosen the limits or move the points.", { list: missText(r.misses) }), kind: "warn" }
         : r.pointDev > 0.05 * size ? { text: t("No four-bar follows these points closely; the nearest are shown. Smooth sharp corners or add points where the path turns."), kind: "warn" }
-        : { text: t("{n} linkages found.", { n: m.results.length }), kind: "info" };
+        : { text: m.results.length === 1 ? t("One linkage found.") : t("{n} linkages found.", { n: m.results.length }), kind: "info" };
       render(false);
       q<HTMLInputElement>("input[name=lk-r]")?.focus();
     };
     worker.onerror = () => { if (id !== job) return; stopFind(); s.note = { text: t("The search stopped with an error."), kind: "error" }; render(false); };
-    worker.postMessage({ id, pts: s.path.pts, closed: s.path.closed, seed: 1 } satisfies SynthRequest);
+    worker.postMessage({ id, pts: s.path.pts, closed: s.path.closed, seed: 1, limits: lim } satisfies SynthRequest);
   };
 
   const play = () => {
@@ -547,6 +739,8 @@ export function openLinkage(host: LinkageHost) {
   });
   open = { close: () => d.close() };
   d.showModal();
+  fillLimits();
+  if (limitsOf(L)) q<HTMLDetailsElement>("details.lk-lim").open = true;
   render();
   q<HTMLElement>(s.path.pts.length >= MIN_POINTS ? "[data-lk=find]" : "canvas.lk-canvas").focus();
 }

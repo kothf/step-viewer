@@ -690,6 +690,10 @@ const drawing = new DrawingWorkspace({
 });
 // New ▾ Linkage from path… (FR-LS-001): the dialog and its solver load on first use.
 const linkageHost = {
+  sketches() {
+    const doc = !drawing.open && modeller.active ? modeller.store?.doc ?? null : null;
+    return (doc?.features ?? []).filter((f): f is import("./model/types").SketchFeature => f.type === "sketch");
+  },
   make(r: import("./linkage/synth").SynthResult, theta: number) {
     if (drawing.open) { toast(t("A drawing is open: go back to its model first"), true); return false; }
     void import("./linkage/build").then(({ buildLinkage }) => {

@@ -7,7 +7,11 @@
 // LK-5 the crank slider moves the linkage; Play turns it and Pause stops it;
 // LK-6 Make assembly gives an assembly of four parts with a motion study holding a motor and a trace;
 // LK-7 Russian: no English left in the window, axe finds nothing serious.
-import { open, snap, check, finish } from "./lib.mjs";
+// LK-8 (LS2) Limits ▸ Longest bar: a word is refused under the limits, Find linkage is off until it is a number;
+// LK-9 a shortest bar longer than the longest bar is named and keeps Find linkage off;
+// LK-10 a fixed crank pivot is kept by the best result (Limits column says Kept) and drawn on the canvas;
+// LK-11 Start from ▸ a sketch of the open part puts in its points and says they are in the sketch's own axes.
+import { open, snap, check, finish, makeBlock } from "./lib.mjs";
 import { axeOf } from "./appuxlib.mjs";
 
 const { browser, pg } = await open("linkage");
@@ -104,5 +108,61 @@ const english = ru.split("\n").filter(l => (l.match(/[A-Za-z]{3,}/g) ?? []).some
 const bad = await axeOf(pg, ".lk-dlg");
 check("LK-7", english.length === 0 && bad.length === 0, "Russian: no English left in the window; axe finds nothing serious", { english: english.slice(0, 8), bad }, await snap(pg, "russian"));
 await pg.evaluate(() => document.querySelector("#lang-btn")?.click());
+
+// LK-8
+await pg.click("[data-lk=cancel]");
+await pg.waitForSelector("dialog.lk-dlg", { state: "detached" });
+await openDlg();
+await pg.selectOption("[data-lk=preset]", "oval");
+await pg.click("details.lk-lim > summary");
+await pg.check("[data-lkon=max]");
+await pg.fill("[data-lkl=max]", "abc");
+await pg.keyboard.press("Tab");
+await pg.waitForTimeout(150);
+const limUi = () => pg.evaluate(() => ({ bad: document.querySelector("[data-v=lklimbad]").textContent, shown: !document.querySelector("[data-v=lklimbad]").hidden, find: !document.querySelector("[data-lk=find]").disabled, inv: document.querySelector("[data-lkl=max]").getAttribute("aria-invalid"), n: document.querySelector("[data-v=lklimn]").textContent }));
+const l8 = await limUi();
+await pg.fill("[data-lkl=max]", "150");
+await pg.keyboard.press("Tab");
+await pg.waitForTimeout(150);
+const l8b = await limUi();
+check("LK-8", l8.shown && /type a number/.test(l8.bad) && !l8.find && l8.inv === "true" && !l8b.shown && l8b.find && /1 on/.test(l8b.n),
+  "a word as the longest bar is refused under the limits and keeps Find off; a number turns it back on", { l8, l8b }, await snap(pg, "limit-refused"));
+
+// LK-9
+await pg.check("[data-lkon=min]");
+await pg.fill("[data-lkl=min]", "200");
+await pg.keyboard.press("Tab");
+await pg.waitForTimeout(150);
+const l9 = await limUi();
+check("LK-9", l9.shown && /shortest bar is set longer/.test(l9.bad) && !l9.find, "a shortest bar longer than the longest is named and Find stays off", l9, await snap(pg, "limit-clash"));
+await pg.uncheck("[data-lkon=min]");
+await pg.uncheck("[data-lkon=max]");
+
+// LK-10
+await pg.check("[data-lkon=a0]");
+await pg.fill("[data-lkl=a0x]", "0");
+await pg.fill("[data-lkl=a0y]", "-60");
+await pg.keyboard.press("Tab");
+await pg.click("[data-lk=find]");
+await found();
+const l10 = await pg.evaluate(async () => {
+  const s = (await window.__sv.linkage()).s, r = s.results[0];
+  return { a0: r.linkage.a0, misses: r.misses, cell: document.querySelector("tr.lk-ritem [data-v=lkmiss]")?.textContent, dev: document.querySelector("[data-v=lkdev]")?.textContent };
+});
+check("LK-10", Math.hypot(l10.a0[0], l10.a0[1] + 60) < 0.01 && !l10.misses.length && l10.cell === "Kept",
+  "the best linkage keeps the fixed crank pivot and the Limits column says Kept", l10, await snap(pg, "fixed-pivot"));
+await pg.uncheck("[data-lkon=a0]");
+
+// LK-11
+await pg.click("[data-lk=cancel]");
+await pg.waitForSelector("dialog.lk-dlg", { state: "detached" });
+await makeBlock(pg, 100, 60, 20);
+await openDlg();
+const opt = await pg.$eval("[data-lk=preset] optgroup option", o => o.value).catch(() => null);
+if (opt) await pg.selectOption("[data-lk=preset]", opt);
+await pg.waitForTimeout(200);
+const l11 = { opt, ...(await st()) };
+check("LK-11", !!opt && l11.n === 16 && l11.closed && /own axes/.test(l11.note), "a sketch of the open part gives 16 points on its closed outline, in the sketch's own axes", l11, await snap(pg, "from-sketch"));
+await pg.click("[data-lk=cancel]");
 
 await finish(browser, pg);

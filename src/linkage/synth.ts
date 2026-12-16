@@ -40,7 +40,24 @@ export interface SynthOptions {
   results?: number;
   /** Called with 0..1 now and then; return false to stop. */
   progress?: (done: number) => boolean | void;
+  /** Fixed pivots, a region for them and bar length limits (LS2, in the targets' units). */
+  limits?: Limits;
 }
+
+/** What the found four-bar must keep to (FR-LS-011…013). */
+export interface Limits {
+  /** Crank pivot held here. */
+  a0?: Pt;
+  /** Rocker pivot held here. */
+  b0?: Pt;
+  /** Both ground pivots inside this box [x0, y0, x1, y1]. */
+  region?: [number, number, number, number];
+  /** Longest and shortest bar (crank, coupler, rocker, ground). */
+  maxLen?: number;
+  minLen?: number;
+}
+
+export type LimitMiss = "a0" | "b0" | "region" | "max" | "min";
 
 export interface SynthResult {
   linkage: Linkage;
@@ -57,7 +74,12 @@ export interface SynthResult {
   minMu: number;
   /** Coupler curve, 720 points over one turn. */
   curve: Pt[];
+  /** Limits not kept (within LIMIT_TOL of the path size); empty when all are kept or none were set. */
+  misses: LimitMiss[];
 }
+
+/** A limit counts as kept within this share of the path's size. */
+export const LIMIT_TOL = 1e-3;
 
 const TAU = Math.PI * 2;
 export const CURVE_SAMPLES = 720;
@@ -150,14 +172,35 @@ interface Problem {
   closed: boolean;
   sigma: 1 | -1;
   dir: 1 | -1;
+  /** Limits in the unit frame. */
+  lim: Limits;
 }
 
-function linkOf(x: Float64Array, sigma: 1 | -1): Linkage {
+/** Fixed pivots replace their parameters, so they hold exactly. */
+function linkOf(x: Float64Array, pb: Problem): Linkage {
+  const a0: Pt = pb.lim.a0 ? [pb.lim.a0[0], pb.lim.a0[1]] : [x[0], x[1]];
+  let th0 = x[2], d = Math.exp(x[6]);
+  const b0 = pb.lim.b0;
+  if (b0) {
+    th0 = Math.atan2(b0[1] - a0[1], b0[0] - a0[0]);
+    d = Math.max(Math.hypot(b0[0] - a0[0], b0[1] - a0[1]), 1e-9);
+  }
   return {
-    a0: [x[0], x[1]], th0: x[2], a: Math.exp(x[3]), b: Math.exp(x[4]), c: Math.exp(x[5]),
-    d: Math.exp(x[6]), p: Math.exp(x[7]), al: x[8], sigma,
+    a0, th0, a: Math.exp(x[3]), b: Math.exp(x[4]), c: Math.exp(x[5]),
+    d, p: Math.exp(x[7]), al: x[8], sigma: pb.sigma,
   };
 }
+
+/** Parameters a limit holds, left out of the fit. */
+function frozenOf(lim: Limits): Set<number> {
+  const s = new Set<number>();
+  if (lim.a0) { s.add(0); s.add(1); }
+  if (lim.b0) { s.add(2); s.add(6); }
+  return s;
+}
+
+/** Penalty weight of the region and length limits. */
+const WL = 100;
 
 function thetasOf(x: Float64Array, pb: Problem): number[] {
   const n = pb.t.length;
@@ -183,7 +226,7 @@ function thetasOf(x: Float64Array, pb: Problem): number[] {
 const W = 10;
 
 function residuals(x: Float64Array, pb: Problem, r: Float64Array): void {
-  const L = linkOf(x, pb.sigma);
+  const L = linkOf(x, pb);
   const th = thetasOf(x, pb);
   const n = pb.t.length;
   let k = 0;
@@ -202,10 +245,29 @@ function residuals(x: Float64Array, pb: Problem, r: Float64Array): void {
   for (const v of [L.b, L.c, L.d, L.p]) r[k++] = W * Math.max(0, v - 4);
   if (!pb.closed) r[k++] = W * Math.max(0, Math.abs(th[n - 1] - th[0]) - TAU * 0.97);
   else r[k++] = 0;
+  k = limitResiduals(L, pb.lim, r, k);
+}
+
+/** 12 residuals: region (4 per pivot), longest and shortest bar (2 each, for the worst bars). */
+function limitResiduals(L: Linkage, lim: Limits, r: Float64Array, k: number): number {
+  const B0 = rockerPivot(L);
+  for (const P of [L.a0, B0]) {
+    const g = lim.region;
+    r[k++] = g ? WL * Math.max(0, g[0] - P[0]) : 0;
+    r[k++] = g ? WL * Math.max(0, P[0] - g[2]) : 0;
+    r[k++] = g ? WL * Math.max(0, g[1] - P[1]) : 0;
+    r[k++] = g ? WL * Math.max(0, P[1] - g[3]) : 0;
+  }
+  const bars = [L.a, L.b, L.c, L.d].sort((p, q) => q - p);
+  r[k++] = lim.maxLen != null ? WL * Math.max(0, bars[0] - lim.maxLen) : 0;
+  r[k++] = lim.maxLen != null ? WL * Math.max(0, bars[1] - lim.maxLen) : 0;
+  r[k++] = lim.minLen != null ? WL * Math.max(0, lim.minLen - bars[3]) : 0;
+  r[k++] = lim.minLen != null ? WL * Math.max(0, lim.minLen - bars[2]) : 0;
+  return k;
 }
 
 function residualCount(n: number): number {
-  return 3 * n + 3 + 4 + 1;
+  return 3 * n + 3 + 4 + 1 + 12;
 }
 
 function cost(r: Float64Array): number {
@@ -249,11 +311,16 @@ function lm(x: Float64Array, pb: Problem, iters: number): number {
   const J = new Float64Array(m * n);
   const A = new Float64Array(n * n), g = new Float64Array(n), dx = new Float64Array(n);
   const xt = new Float64Array(n);
+  const frozen = frozenOf(pb.lim);
   residuals(x, pb, r);
   let c = cost(r);
   let lam = 1e-3;
   for (let it = 0; it < iters; it++) {
     for (let j = 0; j < n; j++) {
+      if (frozen.has(j)) {
+        for (let i = 0; i < m; i++) J[i * n + j] = 0;
+        continue;
+      }
       const h = 1e-7 * Math.max(1, Math.abs(x[j]));
       const keep = x[j];
       x[j] = keep + h;
@@ -313,32 +380,35 @@ interface Start {
   err: number;
 }
 
-/** Best similarity z q + w onto t (complex arithmetic). Returns sum of squared misfits. */
-function similarity(q: Pt[], t: Pt[], order: number[]): { zr: number; zi: number; wx: number; wy: number; err: number } {
+/**
+ * Best similarity z q + w onto t (complex arithmetic), weighted. Returns the weighted sum of squared
+ * misfits. q[i] goes onto t[i].
+ */
+function similarity(q: Pt[], t: Pt[], w: number[]): { zr: number; zi: number; wx: number; wy: number; err: number } {
   const n = t.length;
-  let qx = 0, qy = 0, tx = 0, ty = 0;
+  let qx = 0, qy = 0, tx = 0, ty = 0, sw = 0;
   for (let i = 0; i < n; i++) {
-    const s = q[order[i]];
-    qx += s[0]; qy += s[1]; tx += t[i][0]; ty += t[i][1];
+    const s = q[i], wi = w[i];
+    qx += wi * s[0]; qy += wi * s[1]; tx += wi * t[i][0]; ty += wi * t[i][1]; sw += wi;
   }
-  qx /= n; qy /= n; tx /= n; ty /= n;
+  qx /= sw; qy /= sw; tx /= sw; ty /= sw;
   let nr = 0, ni = 0, den = 0;
   for (let i = 0; i < n; i++) {
-    const s = q[order[i]];
+    const s = q[i], wi = w[i];
     const ax = s[0] - qx, ay = s[1] - qy;
     const bx = t[i][0] - tx, by = t[i][1] - ty;
     // conj(a) * b
-    nr += ax * bx + ay * by;
-    ni += ax * by - ay * bx;
-    den += ax * ax + ay * ay;
+    nr += wi * (ax * bx + ay * by);
+    ni += wi * (ax * by - ay * bx);
+    den += wi * (ax * ax + ay * ay);
   }
   const zr = nr / (den || 1), zi = ni / (den || 1);
   const wx = tx - (zr * qx - zi * qy), wy = ty - (zr * qy + zi * qx);
   let err = 0;
   for (let i = 0; i < n; i++) {
-    const s = q[order[i]];
+    const s = q[i];
     const px = zr * s[0] - zi * s[1] + wx, py = zr * s[1] + zi * s[0] + wy;
-    err += (px - t[i][0]) ** 2 + (py - t[i][1]) ** 2;
+    err += w[i] * ((px - t[i][0]) ** 2 + (py - t[i][1]) ** 2);
   }
   return { zr, zi, wx, wy, err };
 }
@@ -357,10 +427,16 @@ function randomShape(rand: () => number): Linkage {
   }
 }
 
-function startsOf(t: Pt[], closed: boolean, rand: () => number, shapes: number, keep: number): Start[] {
+function startsOf(t: Pt[], closed: boolean, rand: () => number, shapes: number, keep: number, lim: Limits): Start[] {
   const n = t.length;
   const out: Start[] = [];
-  const order = new Array<number>(n);
+  // fixed pivots go in as heavily weighted pairs: the shape's A0 = (0, 0), B0 = (1, 0)
+  const extraQ: Pt[] = [], extraT: Pt[] = [];
+  if (lim.a0) { extraQ.push([0, 0]); extraT.push(lim.a0); }
+  if (lim.b0) { extraQ.push([1, 0]); extraT.push(lim.b0); }
+  const tt = [...t, ...extraT];
+  const w = [...t.map(() => 1), ...extraT.map(() => 4 * n)];
+  const qq: Pt[] = new Array(n + extraQ.length);
   for (let s = 0; s < shapes; s++) {
     const L = randomShape(rand);
     const span = closed ? TAU : TAU * (0.2 + 0.75 * rand());
@@ -374,9 +450,10 @@ function startsOf(t: Pt[], closed: boolean, rand: () => number, shapes: number, 
       for (let sh = 0; sh < shifts; sh++) {
         for (let i = 0; i < n; i++) {
           const j = (i + sh) % n;
-          order[i] = dir > 0 ? j : (closed ? (n - j) % n : n - 1 - i);
+          qq[i] = q[dir > 0 ? j : (closed ? (n - j) % n : n - 1 - i)];
         }
-        const sim = similarity(q, t, order);
+        for (let e = 0; e < extraQ.length; e++) qq[n + e] = extraQ[e];
+        const sim = similarity(qq, tt, w);
         if (!best || sim.err < best.sim.err) best = { sim, dir, sh };
       }
     }
@@ -394,7 +471,11 @@ function startsOf(t: Pt[], closed: boolean, rand: () => number, shapes: number, 
     x[9] = from + j0 * step + rot;
     if (closed) for (let i = 0; i < n - 1; i++) x[NP + i] = 0;
     else for (let i = 0; i < n - 1; i++) x[NP + i] = Math.log(step);
-    out.push({ x, pb: { t, closed, sigma: L.sigma, dir: best.dir }, err: best.sim.err });
+    const pb: Problem = { t, closed, sigma: L.sigma, dir: best.dir, lim };
+    // the region and length limits count against a start as they will in the fit
+    const r = new Float64Array(12);
+    limitResiduals(linkOf(x, pb), lim, r, 0);
+    out.push({ x, pb, err: best.sim.err + (n * cost(r)) / (WL * WL) });
   }
   out.sort((p, q) => p.err - q.err);
   return out.slice(0, keep);
@@ -436,7 +517,57 @@ export function measure(L: Linkage, thetas: number[], dir: 1 | -1, t: Pt[], clos
   let minMu = Math.PI / 2;
   for (let i = 0; i < 360; i++) minMu = Math.min(minMu, transmission(L, (TAU * i) / 360));
   void dir;
-  return { pointDev, pathDev, grashof: isCrankRocker(L), minMu, curve };
+  return { pointDev, pathDev, grashof: isCrankRocker(L), minMu, curve, misses: [] };
+}
+
+/** Limits a linkage does not keep, within `tol` (targets' units). */
+export function limitMisses(L: Linkage, lim: Limits | undefined, tol: number): LimitMiss[] {
+  if (!lim) return [];
+  const out: LimitMiss[] = [];
+  const B0 = rockerPivot(L);
+  const far = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) > tol;
+  if (lim.a0 && far(L.a0, lim.a0)) out.push("a0");
+  if (lim.b0 && far(B0, lim.b0)) out.push("b0");
+  const g = lim.region;
+  if (g && [L.a0, B0].some(P => P[0] < g[0] - tol || P[0] > g[2] + tol || P[1] < g[1] - tol || P[1] > g[3] + tol)) out.push("region");
+  const bars = [L.a, L.b, L.c, L.d];
+  if (lim.maxLen != null && Math.max(...bars) > lim.maxLen + tol) out.push("max");
+  if (lim.minLen != null && Math.min(...bars) < lim.minLen - tol) out.push("min");
+  return out;
+}
+
+/** The limits moved into the unit frame of the targets. */
+function unitLimits(lim: Limits | undefined, f: Frame): Limits {
+  if (!lim) return {};
+  const u = (p: Pt): Pt => [(p[0] - f.cx) / f.s, (p[1] - f.cy) / f.s];
+  const out: Limits = {};
+  if (lim.a0) out.a0 = u(lim.a0);
+  if (lim.b0) out.b0 = u(lim.b0);
+  if (lim.region) {
+    const [x0, y0, x1, y1] = lim.region;
+    const p = u([Math.min(x0, x1), Math.min(y0, y1)]), q = u([Math.max(x0, x1), Math.max(y0, y1)]);
+    out.region = [p[0], p[1], q[0], q[1]];
+  }
+  if (lim.maxLen != null) out.maxLen = lim.maxLen / f.s;
+  if (lim.minLen != null) out.minLen = lim.minLen / f.s;
+  return out;
+}
+
+/** Why limits cannot all hold, before any search (E-LS-… codes), or null. */
+export function limitProblem(lim: Limits | undefined): string | null {
+  if (!lim) return null;
+  if (lim.maxLen != null && !(lim.maxLen > 0)) return "E-LS-MAXLEN";
+  if (lim.minLen != null && !(lim.minLen > 0)) return "E-LS-MINLEN";
+  if (lim.maxLen != null && lim.minLen != null && lim.minLen > lim.maxLen) return "E-LS-LENS";
+  if (lim.a0 && lim.b0 && Math.hypot(lim.a0[0] - lim.b0[0], lim.a0[1] - lim.b0[1]) < 1e-9) return "E-LS-SAMEPIVOT";
+  const g = lim.region;
+  if (g && (Math.abs(g[2] - g[0]) < 1e-9 || Math.abs(g[3] - g[1]) < 1e-9)) return "E-LS-REGION";
+  const out = (P: Pt) => P[0] < Math.min(g![0], g![2]) || P[0] > Math.max(g![0], g![2]) || P[1] < Math.min(g![1], g![3]) || P[1] > Math.max(g![1], g![3]);
+  if (g && ((lim.a0 && out(lim.a0)) || (lim.b0 && out(lim.b0)))) return "E-LS-PIVOTOUT";
+  if (lim.a0 && lim.b0 && lim.maxLen != null && Math.hypot(lim.a0[0] - lim.b0[0], lim.a0[1] - lim.b0[1]) > lim.maxLen) return "E-LS-GROUNDLONG";
+  if (lim.a0 && lim.b0 && lim.minLen != null && Math.hypot(lim.a0[0] - lim.b0[0], lim.a0[1] - lim.b0[1]) < lim.minLen) return "E-LS-GROUNDSHORT";
+  if (g && lim.minLen != null && Math.hypot(g[2] - g[0], g[3] - g[1]) < lim.minLen) return "E-LS-GROUNDSHORT";
+  return null;
 }
 
 function toWorld(L: Linkage, f: Frame): Linkage {
@@ -461,7 +592,7 @@ export function score(r: SynthResult, size: number): number {
   const fit = Math.max(r.pointDev, r.pathDev * 0.5) / size;
   const mu = r.minMu < MU_WARN ? (MU_WARN - r.minMu) * 0.05 : 0;
   const big = (0.0005 * (r.linkage.a + r.linkage.b + r.linkage.c + r.linkage.d + r.linkage.p)) / size;
-  return fit + mu + big + (r.grashof ? 0 : 1);
+  return fit + mu + big + (r.grashof ? 0 : 1) + (r.misses.length ? 1 : 0);
 }
 
 export class SynthStopped extends Error {
@@ -475,10 +606,15 @@ export function synthesize(pts: Pt[], o: SynthOptions): SynthResult[] {
   if (pts.length < 5) throw new Error("E-LS-POINTS");
   const f = frameOf(pts);
   const t: Pt[] = pts.map(([x, y]) => [(x - f.cx) / f.s, (y - f.cy) / f.s]);
+  const bad = limitProblem(o.limits);
+  if (bad) throw new Error(bad);
+  const lim = unitLimits(o.limits, f);
   const rand = rng(o.seed ?? 1);
-  const rough = o.rough ?? 48;
-  const fine = o.fine ?? 10;
-  const starts = startsOf(t, o.closed, rand, o.shapes ?? 3000, rough);
+  // Limits cut out most random shapes, so a wider search pays (measured: D step with A0 fixed 5.2 → 4.8 %).
+  const limited = !!(o.limits && Object.keys(o.limits).length);
+  const rough = o.rough ?? (limited ? 96 : 48);
+  const fine = o.fine ?? (limited ? 20 : 10);
+  const starts = startsOf(t, o.closed, rand, o.shapes ?? (limited ? 10000 : 3000), rough, lim);
   const tick = (v: number) => {
     if (o.progress && o.progress(v) === false) throw new SynthStopped();
   };
@@ -494,10 +630,17 @@ export function synthesize(pts: Pt[], o: SynthOptions): SynthResult[] {
   const results: SynthResult[] = [];
   best.forEach((s, i) => {
     lm(s.x, s.pb, 400);
-    const Lu = linkOf(s.x, s.pb.sigma);
+    const Lu = linkOf(s.x, s.pb);
     const L = toWorld(Lu, f);
+    if (o.limits?.a0) L.a0 = [o.limits.a0[0], o.limits.a0[1]];
+    if (o.limits?.b0) {
+      const b0 = o.limits.b0;
+      L.th0 = Math.atan2(b0[1] - L.a0[1], b0[0] - L.a0[0]);
+      L.d = Math.hypot(b0[0] - L.a0[0], b0[1] - L.a0[1]);
+    }
     const thetas = thetasOf(s.x, s.pb);
     const m = measure(L, thetas, s.pb.dir, pts, o.closed);
+    m.misses = limitMisses(L, o.limits, LIMIT_TOL * f.s);
     results.push({ linkage: L, thetas, dir: s.pb.dir, ...m });
     tick(0.5 + (0.5 * (i + 1)) / best.length);
   });
