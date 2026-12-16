@@ -3,7 +3,7 @@
 // is missing, build it with a fixed script, then compare the part with the table.
 import { t } from "../i18n";
 import {
-  KEYS, KEY_LABEL, KIND_LABEL, STOCK, READ_PROMPT, compare, newRow, parseTable, readMessage, rowName, tableProblems,
+  KEYS, KEY_LABEL, cellOff, KIND_LABEL, STOCK, READ_PROMPT, compare, newRow, parseTable, readMessage, rowName, tableProblems,
   type Compare, type DrawingTable, type Mark, type Problem, type RowKind,
 } from "./drawingIn";
 import { DRAWING_ACCEPT, readDrawingFile, type DrawingFile } from "./drawingFile";
@@ -23,7 +23,7 @@ export type ViewName = "front" | "top" | "right" | "iso";
 export const VIEW_NAMES: ViewName[] = ["front", "top", "right", "iso"];
 const VIEW_LABEL: Record<ViewName, string> = { front: "Front", top: "Top", right: "Right", iso: "Isometric" };
 const MARK_LABEL: Record<Mark, string> = { verified: "Verified", inferred: "Inferred", missing: "Missing", typed: "Typed" };
-const ADD: RowKind[] = ["hole", "pocket", "fillet", "chamfer", "block", "cylinder"];
+const ADD: RowKind[] = ["hole", "pocket", "boss", "pins", "fillet", "chamfer", "block", "cylinder"];
 
 export interface BuiltFacts { box: number[] | null; volume: number; failed: string[]; features: string[] }
 export interface DrawingHost {
@@ -80,8 +80,8 @@ export class DrawingSection {
 
   html(): string {
     const tb = this.table, probs = tb ? tableProblems(tb) : [];
-    // A through hole's depth is not asked for.
-    const missing = tb ? tb.rows.reduce((a, r) => a + Object.entries(r.cells).filter(([k, c]) => c.mark === "missing" && !(k === "depth" && r.thru)).length, 0) : 0;
+    // A through hole's depth and a single pin's pitch are not asked for.
+    const missing = tb ? tb.rows.reduce((a, r) => a + Object.entries(r.cells).filter(([k, c]) => c.mark === "missing" && !cellOff(r, k)).length, 0) : 0;
     const count = tb ? (missing ? t("{n} missing", { n: missing }) : t("Ready to build")) : "";
     return `<details class="ai-fromdrw"${this.open ? " open" : ""}><summary>${t("Part from a drawing")}${count ? ` <span class="muted ai-fdn" data-v="fdcount">${esc(count)}</span>` : ""}</summary>
 <div class="ai-fdbody" data-fd="drop">
@@ -120,11 +120,12 @@ export class DrawingSection {
     const rows = tb.rows.map((r, i) => {
       const nm = rowName(tb, i), name = t(nm.key, nm.params);
       const cells = KEYS[r.kind].map(k => {
-        const c = r.cells[k], p = this.cellProblem(probs, i, k), off = k === "depth" && r.kind === "hole" && !!r.thru;
+        const c = r.cells[k], p = this.cellProblem(probs, i, k), off = cellOff(r, k), pt = k === "at" || k === "first", whole = k === "nx" || k === "ny";
         const id = `ai-fdbad-${i}-${k}`;
-        return `<label class="ai-fdcell"><span>${t(KEY_LABEL[k])}</span><span class="ai-fdin"><input type="text" ${k === "at" ? "" : 'inputmode="decimal"'} data-fd-v="${i}:${k}" value="${esc(off ? "" : c.v)}" ${off ? `disabled placeholder="${esc(t("Through"))}"` : ""} aria-invalid="${p && !off ? "true" : "false"}" aria-describedby="${id}" spellcheck="false" />${k === "at" ? "" : `<span class="muted">mm</span>`}<span class="ai-cellmark" data-mark="${off ? "verified" : c.mark}">${off ? "" : t(MARK_LABEL[c.mark])}</span></span><span class="ai-pbad" id="${id}">${p && !off ? esc(this.probText(p)) : ""}</span></label>`;
+        return `<label class="ai-fdcell"><span>${t(KEY_LABEL[k])}</span><span class="ai-fdin"><input type="text" ${pt ? "" : whole ? 'inputmode="numeric"' : 'inputmode="decimal"'} data-fd-v="${i}:${k}" value="${esc(off ? "" : c.v)}" ${off ? `disabled placeholder="${esc(t(r.kind === "hole" ? "Through" : "One pin"))}"` : ""} aria-invalid="${p && !off ? "true" : "false"}" aria-describedby="${id}" spellcheck="false" />${pt || whole ? "" : `<span class="muted">mm</span>`}<span class="ai-cellmark" data-mark="${off ? "verified" : c.mark}">${off ? "" : t(MARK_LABEL[c.mark])}</span></span><span class="ai-pbad" id="${id}">${p && !off ? esc(this.probText(p)) : ""}</span></label>`;
       }).join("");
-      const thru = r.kind === "hole" ? `<label class="ai-fdthru"><input type="checkbox" data-fd-thru="${i}" ${r.thru ? "checked" : ""} /> ${t("Through")}</label>` : "";
+      const flag = (k: string, on: boolean | undefined, label: string) => `<label class="ai-fdthru"><input type="checkbox" data-fd-${k}="${i}" ${on ? "checked" : ""} /> ${t(label)}</label>`;
+      const thru = r.kind === "hole" ? flag("thru", r.thru, "Through") : r.kind === "boss" || r.kind === "pins" ? flag("under", r.under, "On the bottom") + flag("square", r.square, "Square") : "";
       const own = probs.find(p => p.row === i && !p.key);
       return `<li class="ai-fdrow" data-fd-row="${i}"><div class="ai-fdrh"><strong>${esc(name)}</strong>${thru}<button type="button" class="btn small ai-fdrm" data-fd-rm="${i}" aria-label="${esc(t("Remove {what}", { what: name }))}" title="${esc(t("Remove {what}", { what: name }))}">×</button></div>${cells}${own ? `<p class="ai-pbad" data-v="fdrowbad">${esc(this.probText(own))}</p>` : ""}</li>`;
     }).join("");
@@ -231,10 +232,17 @@ export class DrawingSection {
       document.querySelector<HTMLElement>(`[data-fd-v="${i}:${KEYS[k][0]}"]`)?.focus();
       return true;
     }
-    if (el.dataset.fdThru != null && this.table) {
-      const r = this.table.rows[+el.dataset.fdThru];
-      if (r) r.thru = el.checked;
+    const flag = el.dataset.fdThru ?? el.dataset.fdUnder ?? el.dataset.fdSquare;
+    if (flag != null && this.table) {
+      const r = this.table.rows[+flag];
+      if (r) {
+        if (el.dataset.fdThru != null) r.thru = el.checked;
+        else if (el.dataset.fdUnder != null) r.under = el.checked;
+        else r.square = el.checked;
+        this.cmp = null; this.views = null;
+      }
       this.host.redraw();
+      document.querySelector<HTMLElement>(`[data-fd-${el.dataset.fdThru != null ? "thru" : el.dataset.fdUnder != null ? "under" : "square"}="${flag}"]`)?.focus();
       return true;
     }
     const v = el.dataset.fdV;

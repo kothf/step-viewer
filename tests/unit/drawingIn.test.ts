@@ -131,3 +131,101 @@ test("fillet or chamfer with no size is left out, not a Build problem", () => {
   const u = parseTable(JSON.stringify({ units: "mm", rows: [{ kind: "block", L: [8, "verified"], W: [4, "verified"], H: [1, "verified"] }] }));
   assert.equal(u.left, undefined);
 });
+
+test("motor: round can with a shaft boss on top and a pilot ring", async () => {
+  const t = parseTable(JSON.stringify({
+    units: "mm", rows: [
+      { kind: "cylinder", D: [42, "verified"], H: [40, "verified"] },
+      { kind: "boss", d: [22, "verified"], h: [2, "verified"], at: [[[0, 0]], "inferred"], side: "top" },
+      { kind: "boss", d: [5, "verified"], h: [24, "verified"], at: [[[0, 0]], "inferred"] },
+      { kind: "hole", d: [3, "verified"], depth: [4, "verified"], at: [[[15.5, 0], [-15.5, 0]], "verified"] },
+    ],
+  }));
+  assert.equal(t.rows[1].under, false);
+  assert.deepEqual(tableProblems(t), []);
+  assert.deepEqual(tableBox(t), [42, 42, 64]);
+  const want = Math.PI * 21 * 21 * 40 + Math.PI * 11 * 11 * 2 + Math.PI * 2.5 * 2.5 * 24 - 2 * Math.PI * 1.5 * 1.5 * 4;
+  near(tableVolume(t)!, want, 1e-6);
+  const b = await build(t);
+  assert.equal(b.errors.length, 0);
+  near(b.volume, want, want * 2e-3, "volume");
+  near(b.box.max[2] - b.box.min[2], 64, 1e-3, "height");
+  assert.ok(compare(t, { box: [42, 42, 64], volume: b.volume, failed: [], features: b.names }).rows.every(r => r.made));
+});
+
+test("header: square pins through the body, a grid under and over it", async () => {
+  const t = parseTable(JSON.stringify({
+    units: "mm", rows: [
+      { kind: "block", L: [10.16, "verified"], W: [5.08, "verified"], H: [2.5, "verified"] },
+      { kind: "pins", d: [0.64, "verified"], len: [3, "verified"], nx: [4, "verified"], ny: [2, "verified"], px: [2.54, "verified"], py: [2.54, "verified"], first: [[1.27, 1.27], "inferred"], square: true },
+      { kind: "pins", d: [0.64, "verified"], len: [6, "verified"], nx: 4, ny: 2, px: 2.54, py: 2.54, first: [1.27, 1.27], side: "top", square: true },
+    ],
+  }));
+  assert.equal(t.rows[1].under, true);
+  assert.equal(t.rows[2].under, false);
+  assert.equal(t.rows[1].cells.first.v, "1.27, 1.27");
+  assert.deepEqual(tableProblems(t), []);
+  const box = tableBox(t)!;
+  near(box[2], 11.5, 1e-9);
+  const want = 10.16 * 5.08 * 2.5 + 8 * 0.64 * 0.64 * 9;
+  near(tableVolume(t)!, want, 1e-9);
+  const b = await build(t);
+  assert.equal(b.errors.length, 0);
+  near(b.volume, want, want * 2e-3, "volume");
+  assert.ok(b.names.includes("Pin grid 1") && b.names.includes("Pin grid 2"));
+});
+
+test("pin grid checks", () => {
+  const t = parseTable(JSON.stringify({ units: "in", rows: [
+    { kind: "block", L: 1, W: 0.2, H: 0.1 },
+    { kind: "pins", d: 0.025, len: 0.1, nx: 10, ny: 1, px: 0.1, py: null, first: [0.05, 0.1] },
+  ] }));
+  assert.deepEqual(tableProblems(t), [], "a single row needs no Y pitch");
+  near(+t.rows[1].cells.px.v, 2.54, 1e-9);
+  t.rows[1].cells.nx.v = "2.5";
+  assert.equal(tableProblems(t)[0].msg, "Type a whole number from 1");
+  t.rows[1].cells.nx.v = "30"; t.rows[1].cells.ny.v = "20"; t.rows[1].cells.py = { v: "1", mark: "typed" };
+  assert.equal(tableProblems(t)[0].msg, "Keep a row to {n} pins");
+  const n = newRow("pins");
+  assert.equal(n.under, true);
+});
+
+test("a boss with no place stands in the middle of its face, inferred", () => {
+  const t = parseTable(JSON.stringify({ rows: [
+    { kind: "block", L: [35.2, "verified"], W: [35.2, "verified"], H: [34.8, "verified"] },
+    { kind: "boss", d: [22, "verified"], h: [2, "verified"], at: [null, "missing"] },
+    { kind: "boss", d: [5, "verified"], h: [24, "verified"], at: [[10, 12]] },
+  ] }));
+  assert.deepEqual(t.rows[1].cells.at, { v: "17.6, 17.6", mark: "inferred" });
+  assert.equal(t.rows[2].cells.at.v, "10, 12", "a given place is kept");
+  assert.deepEqual(tableProblems(t), []);
+  const c = parseTable(JSON.stringify({ rows: [{ kind: "cylinder", D: 42, H: 40 }, { kind: "boss", d: 8, h: 20 }] }));
+  assert.equal(c.rows[1].cells.at.v, "0, 0");
+});
+
+test("pin grids with no first pin are centred, spread across the width, inferred", () => {
+  const t = parseTable(JSON.stringify({ rows: [
+    { kind: "block", L: [14, "verified"], W: [9, "verified"], H: [11, "verified"] },
+    { kind: "pins", d: [1, "verified"], len: [3.5, "verified"], nx: [2, "verified"], ny: [1, "verified"], px: [6, "verified"], py: [0, "verified"], first: [null, "missing"] },
+    { kind: "pins", d: [1, "verified"], len: [3.5, "verified"], nx: [1, "verified"], ny: [1, "verified"], first: [null, "missing"] },
+    { kind: "pins", d: [1, "verified"], len: [3.5, "verified"], nx: [1, "verified"], ny: [1, "verified"], first: [[2, 2], "verified"] },
+  ] }));
+  assert.deepEqual(t.rows[1].cells.first, { v: "4, 3", mark: "inferred" });
+  assert.deepEqual(t.rows[2].cells.first, { v: "7, 6", mark: "inferred" });
+  assert.equal(t.rows[3].cells.first.v, "2, 2", "a given first pin is kept");
+  assert.deepEqual(tableProblems(t), []);
+});
+
+test("a centre off the part is a problem that names it", () => {
+  const t = parseTable(JSON.stringify({ rows: [
+    { kind: "block", L: [12, "verified"], W: [10, "verified"], H: [9, "verified"] },
+    { kind: "hole", d: [1.6, "verified"], depth: [2, "verified"], at: [[6, -8.8], "verified"] },
+  ] }));
+  const p = tableProblems(t);
+  assert.equal(p[0].msg, "{x}, {y} lies off the part");
+  assert.equal(p[0].params.y, "-8.8");
+  t.rows[1].cells.at.v = "6, 5";
+  assert.deepEqual(tableProblems(t), []);
+  const c = parseTable(JSON.stringify({ rows: [{ kind: "cylinder", D: 16, H: 40 }, { kind: "boss", d: 3, h: 9, at: [[9, 0]] }] }));
+  assert.equal(tableProblems(c)[0].key, "at");
+});

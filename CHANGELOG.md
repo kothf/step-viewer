@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.994.0] - 2026-12-15
+
+### Added
+
+- Part from a drawing reads motors and connectors: the table has two new kinds of row. Boss = a round or square stub standing out of the top or bottom face (a motor shaft, a pilot ring, a post, a peg), with its diameter, height and centres. Pin grid = rows and columns of pins with their size, length, counts, pitch and the first pin's place (a header, a terminal block, a jack's legs). Both can be added by hand from Add a row, have On the bottom and Square boxes, and build as extrusions with their sizes as variables. A boss the drawing gives no place for stands in the middle of its face, and a pin grid with no first pin is centred (several grids spread across the width), all marked Inferred.
+
+### Fixed
+
+- The Assistant asks once more when the provider's answer comes back cut off (not JSON), as it already did for an empty answer.
+
 ## [1.993.0] - 2026-12-15
 
 ### Added
@@ -7096,7 +7106,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.993.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.994.0...HEAD
+[1.994.0]: https://github.com/kothf/step-viewer/compare/v1.993.0...v1.994.0
 [1.993.0]: https://github.com/kothf/step-viewer/compare/v1.992.0...v1.993.0
 [1.992.0]: https://github.com/kothf/step-viewer/compare/v1.991.0...v1.992.0
 [1.991.0]: https://github.com/kothf/step-viewer/compare/v1.990.0...v1.991.0
