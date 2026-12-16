@@ -2,6 +2,9 @@
 // criteria update. Elements outside the part are not modelled; kept elements stay at density 1 and out of the design.
 import { VoxelSolver } from "./core";
 
+/** Steps the compliance is watched over for `settle`. */
+export const SETTLE_RUN = 10;
+
 export interface TopoProblem {
   nx: number; ny: number; nz: number;
   /** Element side (model units). */
@@ -25,6 +28,11 @@ export interface TopoSettings {
   /** Stop when the largest density change is under this. */
   change?: number;
   maxIt?: number;
+  /**
+   * Also stop once the compliance has settled: over the last SETTLE_RUN steps it moved by less than this share
+   * and the volume is within 1 % of the target (off when absent; the reference cases run to `change`).
+   */
+  settle?: number;
   /** Relative residual of each stiffness solve. */
   tol?: number;
   Emin?: number;
@@ -119,8 +127,8 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
     for (let a = 0; a < nd; a++) xs[F.design[a]] = xP[a];
     return xs;
   };
-  let change = 1, it = 0, c = 0, stopped = false;
-  while (change > stop && it < maxIt) {
+  let change = 1, it = 0, c = 0, stopped = false, settled = false;
+  while (change > stop && !settled && it < maxIt) {
     it++;
     setE(xP);
     const st = solver.solve(p.f, u, tol);
@@ -154,9 +162,14 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
     for (let a = 0; a < nd; a++) sum += xP[a];
     const step: TopoStep = { it, c, vol: sum / nPart, change, cg: st.iterations };
     steps.push(step);
+    if (s.settle && steps.length > SETTLE_RUN && Math.abs(step.vol - s.target) <= 0.01) {
+      let most = 0;
+      for (let q = steps.length - 1 - SETTLE_RUN; q < steps.length - 1; q++) most = Math.max(most, Math.abs(steps[q].c - c) / c);
+      settled = most < s.settle;
+    }
     if (onStep && onStep(step, out()) === false) { stopped = true; break; }
   }
   let vol = nKeep;
   for (let a = 0; a < nd; a++) vol += xP[a];
-  return { x: out(), steps, cFull, c, vol: vol / nPart, converged: !stopped && change <= stop, u };
+  return { x: out(), steps, cFull, c, vol: vol / nPart, converged: !stopped && (change <= stop || settled), u };
 }

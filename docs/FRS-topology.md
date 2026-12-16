@@ -1,6 +1,6 @@
 # Topology optimisation: functional requirements
 
-Status: draft 1, 2026-12-16. Requested by Andrey: "Topology optimisation: lighten a part from its structural study."
+Status: draft 2, 2026-12-16. Requested by Andrey: "Topology optimisation: lighten a part from its structural study."
 
 ## 1. Purpose
 
@@ -14,21 +14,21 @@ Out of scope for now: stress constraints, several load cases weighted together, 
 
 - Density method (SIMP): each grid element has a density x in [xmin, 1]; Young's modulus E(x) = Emin + x^p (E0 − Emin), p = 3, Emin = 1e-9 E0.
 - Objective: least compliance (most stiffness) for the loads of the study; constraint: total density of the design elements = target share of the part's volume.
-- Density filter (radius r in elements, cone weights), optimality criteria update (move 0.2, bisection on the Lagrange multiplier). Stop when the largest density change is under 0.01, or at the iteration limit.
+- Density filter (radius r in elements, cone weights), optimality criteria update (move 0.2, bisection on the Lagrange multiplier). Stop when the largest density change is under 0.01, when the compliance has moved less than `settle` (0.2 % in the app) over the last 10 iterations with the kept share on target, or at the iteration limit. On the app beam the settle stop ends at 46 iterations instead of 164 with a compliance 0.7 % above the full run.
 - Grid: cubic elements of size h over the part's box; an element is in the part when its centre is inside the body. Elements outside are not modelled at all (not void elements). 8-node trilinear hexahedra, 3 unknowns per node.
-- Solver: conjugate gradients preconditioned by a geometric multigrid V-cycle (element matrices applied without assembling, one damped Jacobi sweep (ω 0.5) before and after, coarse levels by Galerkin products PᵀKP of the trilinear prolongation kept per coarse element, a direct solve on the coarsest level of at most 900 free unknowns). Each design iteration starts from the last displacement and solves to a relative residual of 1e-4: on R1 and R3 that gives the same designs as the direct reference (checked), at a fraction of the time.
-- Supports and loads come from the study through `run.ts` `studyProblem`: a node is held when it lies within 0.75 h of a held face's triangles; a face load is shared by area to the nodes of the elements under each triangle. Elements touching a support or a load stay solid (density 1) and are left out of the design (keep regions).
+- Solver: conjugate gradients preconditioned by a geometric multigrid V-cycle (each level's operator assembled once per design iteration as a 27-point node stencil, one damped Jacobi sweep (ω 0.5) before and after, coarse levels by Galerkin products PᵀKP of the trilinear prolongation kept per coarse element, a banded Cholesky solve on the coarsest level of at most 900 free unknowns, longest axis outermost). Each design iteration starts from the last displacement and solves to a relative residual of 1e-4: on R1 and R3 that gives the same designs as the direct reference (checked), at a fraction of the time.
+- Supports and loads come from the study through `run.ts` `studyProblem`: a node is held when a held face's triangle lies within 1.5 h and the node is in the layer of 0.35 h nearest the face along its normal; a face load is shared by area to the nodes of the elements under each triangle. Elements touching a support or a load stay solid (density 1) and are left out of the design (keep regions).
 
 ## 3. Requirements
 
 | ID | Requirement | Slice |
 |----|-------------|-------|
-| FR-TOP-001 | A static study of a part offers Lighten (topology optimisation). It uses the study's material, supports and loads. | TO1 |
-| FR-TOP-002 | The user sets the share of mass to keep (10 to 90 %, default 40 %) and an accuracy level (Coarse / Medium / Fine = about 20k / 60k / 150k elements). | TO1 |
+| FR-TOP-001 | A Topology study of a part (its own study kind beside Static, Modal and Buckling) takes material, supports and loads like a static study and finds the lightest stiff shape. | TO1 |
+| FR-TOP-002 | The user sets the share of mass to keep (10 to 90 %, default 40 %) and an accuracy level (Coarse / Medium / Fine = about 8k / 20k / 40k elements, measured at about 15 s / 1 min / 3 min in node on one thread). | TO1 |
 | FR-TOP-003 | Solving shows progress (iteration, compliance, kept share) and can be stopped; it runs off the page's thread. | TO1 |
 | FR-TOP-004 | The result is shown on the model as the surface of the kept material at a density threshold the user can move (default 0.5); the part is shown see-through beside it. | TO1 |
 | FR-TOP-005 | The results list the kept mass (kg and %), the stiffness change (compliance against the full part on the same grid) and the iterations. | TO1 |
-| FR-TOP-006 | Fixed, Fixed directions, Sliding and Hinge supports and Force / Pressure loads are taken; supports that do not hold all directions hold only theirs. Other loads (gravity, moment, torque, bearing, remote, centrifugal, temperature, flow pressure) refuse with a reason naming the load. | TO1 |
+| FR-TOP-006 | Fixed, Fixed directions and Sliding (on faces square to an axis) supports and Force / Pressure loads are taken; supports that do not hold all directions hold only theirs. Hinge, elastic and enforced displacement supports refuse with a reason. Other loads (gravity, moment, torque, bearing, remote, centrifugal, temperature, flow pressure) refuse with a reason naming the load. | TO1 |
 | FR-TOP-007 | Faces the user marks Keep stay solid; supported and loaded faces are always kept. | TO1 |
 | FR-TOP-008 | Make part from the result: the kept surface becomes a new part through mesh to solid, opened beside the original. | TO2 |
 | FR-TOP-009 | The new part can be checked by a static study with the same supports and loads (copied by face position). | TO2 |
@@ -53,13 +53,15 @@ R3. MBB half beam (60 × 20 × 1 … 3D slab 60 × 20 × 2, symmetry at x = 0, r
 
 R4. Solver: a 1e-4 solve takes under 20 CG iterations at uniform density and under 80 on a converged design; the 58k-element cantilever (120 × 40 × 12) takes about 3 s per design iteration in node on one thread (TO1). TO3 target: under 1 s on 4 cores (Rust kernel and threads).
 
+Measured at app sizes (beam 100 × 20 × 20 mm, target 0.4, settle 0.2 %): 8,496 elements 46 iterations 13 s (0.29 s each), 20,480 elements 51 iterations 65 s (1.3 s each); the stiffness stencil is three quarters of the time, so TO3 moves it to Rust and threads.
+
 Measured (TO1 core, 2026-12-16): R1 157 iterations against 156, final compliance 2417.524 against 2417.541 (0.00 %), mean |dx| 0.0000, 56 s; R2 tip −495.583497 = reference (beam theory 503.9: −1.6 %); R3 118 iterations against 118, compliance 890.6326 against 890.6330, 15 s.
 
 R5. App bracket (a part with a hole, fixed at the hole, loaded at the far face): the result is one connected body, kept volume share at the target ± 1 %, and the compliance falls with every level (Coarse > Medium > Fine is not required, but each must be lower than the uniform-density design's).
 
 ## 5. Limits named up front
 
-- Results depend on the grid: thin members smaller than two elements disappear; Fine is about 2 mm on a 100 mm part.
+- Results depend on the grid: thin members smaller than two elements disappear; Fine (40k elements) is about 2 mm on a 100 mm × 20 mm × 20 mm part.
 - Compliance and stiffness on the voxel grid are relative numbers (trilinear elements, staircase boundary): the meshless study on the made part (TO2) gives the real displacement and stress.
 - One load set (all loads of the study at once). Load cases are not combined.
 - Stress is not limited: a design can have stress concentrations the original did not.

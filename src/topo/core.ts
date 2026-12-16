@@ -57,6 +57,8 @@ export interface Level {
   Ke?: Float64Array;
   /** 1 per free unknown, 0 per held one (set by makeDiag). */
   free?: Float64Array;
+  /** Assembled node stencil (see assemble), its node per row, and scratch for the masked input. */
+  S?: Float64Array; rows?: Int32Array; xm?: Float64Array;
 }
 
 const OFFS = (nx: number, ny: number) => {
@@ -71,67 +73,84 @@ function elemBase(lv: Level, e: number): number {
 
 /** y = K x on a level (held dofs: x read as 0, y written as x so the operator stays SPD on the free space). */
 export function applyK(lv: Level, KE: Float64Array, x: Float64Array, y: Float64Array, h: number): void {
-  y.fill(0);
-  if (lv.Ke) applyGalerkin(lv, x, y);
-  else applyFine(lv, KE, x, y, h * lv.size);
+  if (!lv.S) assemble(lv, KE, h);
+  applyStencil(lv, x, y);
   const held = lv.held;
   for (let d = 0; d < y.length; d++) if (held[d]) y[d] = x[d];
 }
 
-// Kept apart from applyGalerkin so each loop stays monomorphic (one matrix, one scale source).
-function applyFine(lv: Level, K: Float64Array, x: Float64Array, y: Float64Array, scale: number): void {
-  const ue = new Float64Array(24), live = lv.live, at = cornersOf(lv), free = lv.free!, E = lv.E;
-  for (let t = 0, o = 0; t < live.length; t++, o += 8) {
-    const s = E[live[t]] * scale;
-    gather(at, o, free, x, ue);
-    scatter(K, 0, ue, at, o, s, y);
+/**
+ * The level's operator as a 27-point node stencil: per node with an element around it, 27 blocks of 3 × 3
+ * (neighbour (di, dj, dk) at 9 · ((di + 1) + 3 (dj + 1) + 9 (dk + 1))). About 2.4 times fewer products than
+ * applying the 24 × 24 element matrices, and one pass over the elements to build.
+ */
+function assemble(lv: Level, KE: Float64Array, h: number): void {
+  const ax = lv.nx + 1, axy = ax * (lv.ny + 1), nn = axy * (lv.nz + 1);
+  const at = new Int32Array(nn).fill(-1), rows: number[] = [];
+  const live = lv.live, off = OFFS(lv.nx, lv.ny);
+  for (let t = 0; t < live.length; t++) {
+    const base = elemBase(lv, live[t]);
+    for (let n = 0; n < 8; n++) { const m = base + off[n]; if (at[m] < 0) { at[m] = rows.length; rows.push(m); } }
   }
-}
-
-function applyGalerkin(lv: Level, x: Float64Array, y: Float64Array): void {
-  const ue = new Float64Array(24), live = lv.live, at = cornersOf(lv), free = lv.free!, K = lv.Ke!;
-  for (let t = 0, o = 0; t < live.length; t++, o += 8) {
-    gather(at, o, free, x, ue);
-    scatter(K, 576 * t, ue, at, o, 1, y);
-  }
-}
-
-function gather(at: Int32Array, o: number, free: Float64Array, x: Float64Array, ue: Float64Array): void {
-  for (let n = 0; n < 8; n++) {
-    const d = at[o + n], c = 3 * n;
-    ue[c] = free[d] * x[d]; ue[c + 1] = free[d + 1] * x[d + 1]; ue[c + 2] = free[d + 2] * x[d + 2];
-  }
-}
-
-function scatter(K: Float64Array, row: number, ue: Float64Array, at: Int32Array, o: number, s: number, y: Float64Array): void {
-  const u0 = ue[0], u1 = ue[1], u2 = ue[2], u3 = ue[3], u4 = ue[4], u5 = ue[5], u6 = ue[6], u7 = ue[7];
-  const u8 = ue[8], u9 = ue[9], u10 = ue[10], u11 = ue[11], u12 = ue[12], u13 = ue[13], u14 = ue[14], u15 = ue[15];
-  const u16 = ue[16], u17 = ue[17], u18 = ue[18], u19 = ue[19], u20 = ue[20], u21 = ue[21], u22 = ue[22], u23 = ue[23];
-  for (let n = 0; n < 8; n++) {
-    const d = at[o + n];
-    for (let q = 0; q < 3; q++, row += 24) {
-      const sum = K[row] * u0 + K[row + 1] * u1 + K[row + 2] * u2 + K[row + 3] * u3 + K[row + 4] * u4 + K[row + 5] * u5
-        + K[row + 6] * u6 + K[row + 7] * u7 + K[row + 8] * u8 + K[row + 9] * u9 + K[row + 10] * u10 + K[row + 11] * u11
-        + K[row + 12] * u12 + K[row + 13] * u13 + K[row + 14] * u14 + K[row + 15] * u15 + K[row + 16] * u16 + K[row + 17] * u17
-        + K[row + 18] * u18 + K[row + 19] * u19 + K[row + 20] * u20 + K[row + 21] * u21 + K[row + 22] * u22 + K[row + 23] * u23;
-      y[d + q] += s * sum;
+  const S = new Float64Array(243 * rows.length);
+  for (let t = 0; t < live.length; t++) {
+    const e = live[t], base = elemBase(lv, e);
+    const K = lv.Ke ?? KE, ko = lv.Ke ? 576 * t : 0, s = lv.Ke ? 1 : lv.E[e] * h * lv.size;
+    for (let a = 0; a < 8; a++) {
+      const ro = 243 * at[base + off[a]];
+      for (let b = 0; b < 8; b++) {
+        const nb = ((b & 1) - (a & 1) + 1) + 3 * (((b >> 1) & 1) - ((a >> 1) & 1) + 1) + 9 * (((b >> 2) & 1) - ((a >> 2) & 1) + 1);
+        const bo = ro + 9 * nb;
+        for (let q = 0; q < 3; q++) for (let r = 0; r < 3; r++) S[bo + 3 * q + r] += s * K[ko + (3 * a + q) * 24 + 3 * b + r];
+      }
     }
   }
+  lv.S = S; lv.rows = Int32Array.from(rows); lv.xm = new Float64Array(3 * nn);
 }
 
-/** First unknown (3 × node) of each corner of each live element, kept per level. */
-const cornerCache = new WeakMap<Level, Int32Array>();
-function cornersOf(lv: Level): Int32Array {
-  let at = cornerCache.get(lv);
-  if (at && at.length === 8 * lv.live.length) return at;
-  const off = OFFS(lv.nx, lv.ny);
-  at = new Int32Array(8 * lv.live.length);
-  for (let t = 0; t < lv.live.length; t++) {
-    const base = elemBase(lv, lv.live[t]);
-    for (let n = 0; n < 8; n++) at[8 * t + n] = 3 * (base + off[n]);
+function applyStencil(lv: Level, x: Float64Array, y: Float64Array): void {
+  const S = lv.S!, rows = lv.rows!, xm = lv.xm!, free = lv.free!;
+  const ax = lv.nx + 1, axy = ax * (lv.ny + 1), mx = lv.nx, my = lv.ny, mz = lv.nz;
+  for (let d = 0; d < x.length; d++) xm[d] = free[d] * x[d];
+  y.fill(0);
+  const nb = nbOffsets(ax, axy);
+  for (let t = 0; t < rows.length; t++) {
+    const n = rows[t], i = n % ax, r = (n - i) / ax, j = r % (my + 1), k = (r - j) / (my + 1);
+    const so = 243 * t, d = 3 * n;
+    let y0 = 0, y1 = 0, y2 = 0;
+    if (i > 0 && i < mx && j > 0 && j < my && k > 0 && k < mz) {
+      // Inside the box: all 27 neighbours, no bounds.
+      for (let q = 0, bo = so; q < 27; q++, bo += 9) {
+        const m = d + nb[q], x0 = xm[m], x1 = xm[m + 1], x2 = xm[m + 2];
+        y0 += S[bo] * x0 + S[bo + 1] * x1 + S[bo + 2] * x2;
+        y1 += S[bo + 3] * x0 + S[bo + 4] * x1 + S[bo + 5] * x2;
+        y2 += S[bo + 6] * x0 + S[bo + 7] * x1 + S[bo + 8] * x2;
+      }
+    } else {
+      const i0 = i > 0 ? -1 : 0, i1 = i < mx ? 1 : 0, j0 = j > 0 ? -1 : 0, j1 = j < my ? 1 : 0, k0 = k > 0 ? -1 : 0, k1 = k < mz ? 1 : 0;
+      for (let dk = k0; dk <= k1; dk++) for (let dj = j0; dj <= j1; dj++) for (let di = i0; di <= i1; di++) {
+        const q = (di + 1) + 3 * (dj + 1) + 9 * (dk + 1), bo = so + 9 * q, m = d + nb[q];
+        const x0 = xm[m], x1 = xm[m + 1], x2 = xm[m + 2];
+        y0 += S[bo] * x0 + S[bo + 1] * x1 + S[bo + 2] * x2;
+        y1 += S[bo + 3] * x0 + S[bo + 4] * x1 + S[bo + 5] * x2;
+        y2 += S[bo + 6] * x0 + S[bo + 7] * x1 + S[bo + 8] * x2;
+      }
+    }
+    y[d] = y0; y[d + 1] = y1; y[d + 2] = y2;
   }
-  cornerCache.set(lv, at);
-  return at;
+}
+
+/** Dof offset of each of the 27 stencil neighbours. */
+const nbCache = new Map<string, Int32Array>();
+function nbOffsets(ax: number, axy: number): Int32Array {
+  const key = ax + "," + axy;
+  let o = nbCache.get(key);
+  if (!o) {
+    o = new Int32Array(27);
+    for (let q = 0; q < 27; q++) o[q] = 3 * ((q % 3 - 1) + ax * (((q / 3) | 0) % 3 - 1) + axy * (((q / 9) | 0) - 1));
+    nbCache.set(key, o);
+  }
+  return o;
 }
 
 function makeDiag(lv: Level, KE: Float64Array, h: number): void {
@@ -282,13 +301,35 @@ function holdCoarse(f: Level, c: Level): void {
 }
 
 
-/** Dense Cholesky of the coarsest level (lower triangle in place); free dofs only. */
-interface Coarse { dofs: Int32Array; L: Float64Array }
+/**
+ * Banded Cholesky of the coarsest level (free dofs only). The dofs are numbered with the box's longest axis
+ * outermost, so the band is about 3 × the node count of the smallest cross-section.
+ */
+interface Coarse { dofs: Int32Array; L: Float64Array; w: number }
 
 function factorCoarse(lv: Level, KE: Float64Array, h: number): Coarse {
-  const nd = lv.held.length, map = new Int32Array(nd).fill(-1), dofs: number[] = [];
-  for (let d = 0; d < nd; d++) if (!lv.held[d]) { map[d] = dofs.length; dofs.push(d); }
-  const n = dofs.length, A = new Float64Array(n * n), off = OFFS(lv.nx, lv.ny);
+  const ax = lv.nx + 1, ay = lv.ny + 1, az = lv.nz + 1, dims = [ax, ay, az];
+  // Axis order innermost first: shortest to longest.
+  const ord = [0, 1, 2].sort((p, q) => dims[p] - dims[q]);
+  const key = (d: number) => {
+    const n = (d / 3) | 0, i = n % ax, j = ((n - i) / ax) % ay, k = (n - i - ax * j) / (ax * ay), c = [i, j, k];
+    return (c[ord[0]] + dims[ord[0]] * (c[ord[1]] + dims[ord[1]] * c[ord[2]])) * 3 + d % 3;
+  };
+  const nd = lv.held.length, list: number[] = [];
+  for (let d = 0; d < nd; d++) if (!lv.held[d]) list.push(d);
+  list.sort((p, q) => key(p) - key(q));
+  const map = new Int32Array(nd).fill(-1);
+  list.forEach((d, i) => { map[d] = i; });
+  const n = list.length, off = OFFS(lv.nx, lv.ny);
+  let w = 0;
+  for (let t = 0; t < lv.live.length; t++) {
+    const base = elemBase(lv, lv.live[t]);
+    let lo = n, hi = -1;
+    for (let a = 0; a < 24; a++) { const r = map[3 * (base + off[a / 3 | 0]) + a % 3]; if (r >= 0) { lo = Math.min(lo, r); hi = Math.max(hi, r); } }
+    if (hi >= 0) w = Math.max(w, hi - lo);
+  }
+  // Row i holds columns i - w … i at L[i * (w + 1) + (j - i + w)].
+  const W = w + 1, A = new Float64Array(n * W);
   for (let t = 0; t < lv.live.length; t++) {
     const e = lv.live[t], base = elemBase(lv, e), s = lv.Ke ? 1 : lv.E[e] * h * lv.size, K = lv.Ke ? lv.Ke.subarray(576 * t) : KE;
     for (let a = 0; a < 24; a++) {
@@ -296,39 +337,43 @@ function factorCoarse(lv: Level, KE: Float64Array, h: number): Coarse {
       if (ra < 0) continue;
       for (let b = 0; b < 24; b++) {
         const rb = map[3 * (base + off[b / 3 | 0]) + b % 3];
-        if (rb >= 0) A[ra * n + rb] += s * K[a * 24 + b];
+        if (rb >= 0 && rb <= ra) A[ra * W + rb - ra + w] += s * K[a * 24 + b];
       }
     }
   }
   let top = 0;
-  for (let i = 0; i < n; i++) top = Math.max(top, A[i * n + i]);
+  for (let i = 0; i < n; i++) top = Math.max(top, A[i * W + w]);
   for (let j = 0; j < n; j++) {
-    let s = A[j * n + j];
-    for (let k = 0; k < j; k++) s -= A[j * n + k] * A[j * n + k];
+    const jo = j * W - j + w, k0 = Math.max(0, j - w);
+    let s = A[jo + j];
+    for (let k = k0; k < j; k++) s -= A[jo + k] * A[jo + k];
     // A weak pivot (a corner of void elements) is held instead of breaking the factor.
     const d = s > top * 1e-14 ? Math.sqrt(s) : 0;
-    A[j * n + j] = d;
-    for (let i = j + 1; i < n; i++) {
-      let t = A[i * n + j];
-      for (let k = 0; k < j; k++) t -= A[i * n + k] * A[j * n + k];
-      A[i * n + j] = d ? t / d : 0;
+    A[jo + j] = d;
+    for (let i = j + 1; i <= Math.min(n - 1, j + w); i++) {
+      const io = i * W - i + w;
+      let t = A[io + j];
+      for (let k = Math.max(k0, i - w); k < j; k++) t -= A[io + k] * A[jo + k];
+      A[io + j] = d ? t / d : 0;
     }
   }
-  return { dofs: Int32Array.from(dofs), L: A };
+  return { dofs: Int32Array.from(list), L: A, w };
 }
 
 function solveCoarse(c: Coarse, b: Float64Array, x: Float64Array): void {
-  const n = c.dofs.length, L = c.L, y = new Float64Array(n);
+  const n = c.dofs.length, L = c.L, w = c.w, W = w + 1, y = new Float64Array(n);
   x.fill(0);
   for (let i = 0; i < n; i++) {
+    const io = i * W - i + w;
     let s = b[c.dofs[i]];
-    for (let k = 0; k < i; k++) s -= L[i * n + k] * y[k];
-    y[i] = L[i * n + i] ? s / L[i * n + i] : 0;
+    for (let k = Math.max(0, i - w); k < i; k++) s -= L[io + k] * y[k];
+    y[i] = L[io + i] ? s / L[io + i] : 0;
   }
   for (let i = n - 1; i >= 0; i--) {
     let s = y[i];
-    for (let k = i + 1; k < n; k++) s -= L[k * n + i] * y[k];
-    y[i] = L[i * n + i] ? s / L[i * n + i] : 0;
+    for (let k = i + 1; k <= Math.min(n - 1, i + w); k++) s -= L[k * W - k + w + i] * y[k];
+    const io = i * W - i + w;
+    y[i] = L[io + i] ? s / L[io + i] : 0;
   }
   for (let i = 0; i < n; i++) x[c.dofs[i]] = y[i];
 }
