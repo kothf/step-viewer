@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.994.0] - 2026-12-15
+## [1.999.0] - 2026-12-16
 
 ### Added
 
@@ -14,6 +14,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - The Assistant asks once more when the provider's answer comes back cut off (not JSON), as it already did for an empty answer.
+- A hole, boss or pin centre that lies off the part is named in the table ("6, -8.8 lies off the part"), where before the build failed without saying which row.
+
+## [1.998.0] - 2026-12-16
+
+### Changed
+
+- Large deflection and Plasticity solve about three times faster on a 4-core computer. The material at each point is worked out once per Newton step instead of for every inner iteration, and the work at the points is shared between all cores, with the same results to every digit. A plastic bracket with 11 load steps went from 163 s to 43 s; each Newton step now costs about 1.2 times a linear solve of the same model.
+- Checked against CalculiX: a plate with a hole pulled past yield gives the same end displacement along the load curve within 0.05 % and the same plastic zone within 2 %.
+
+## [1.997.0] - 2026-12-16
+
+### Added
+
+- Large deflection and Plasticity now work on assemblies and on parts with several bodies or materials, as long as the bodies are joined as bonded. Each body flows at the yield strength of its own material, so a weaker part yields first while a stronger one stays elastic; the Plasticity note says so for assemblies. Checked by hand: two steels end to end in one bar give the yield and stretch of each within the expected bound, and a cantilever made of two bonded bodies bends exactly as the same cantilever in one piece. Rigid components and sliding or glued connections are refused with a message that says what to change, and a component whose material has no yield strength is named.
+
+## [1.996.0] - 2026-12-16
+
+### Added
+
+- Studies with Large deflection or Plasticity keep the results at each load step. A slider under the colour scale steps through the loading (Play runs it), and the plot, deformed shape and labels follow the shown step; reactions and the passes table stay at full load, and a note says so. A new section Over the load draws the largest displacement against the share of the load, says at about what share yield starts, and saves the displacement, stress and plastic strain at each step as a CSV file. The report shows the same chart and line.
+
+## [1.995.0] - 2026-12-16
+
+### Added
+
+- Static studies of parts have a Plasticity switch under Accuracy. Past its yield strength the material flows (von Mises yield, with a slope past yield you can type; 0 keeps the stress at yield), so stresses stop near yield and a part that is loaded too far gives way: the results say what share of the material yielded and the largest plastic strain, or at what share of the load the part gave way. It works with Large deflection on or off. Checked by hand: a bar pulled past yield within 0.1 %, a thick tube under pressure yields first and collapses within 0.2 % of the textbook values, and a beam bent to collapse carries 1.5 × its first-yield moment within 0.01 %. The material needs a yield strength; parts with several bodies or materials, assemblies, contact, temperature loads, 3D printed sections and inertia relief are refused with a message.
+
+## [1.994.0] - 2026-12-15
+
+### Added
+
+- Static studies of parts have a Large deflection switch under Accuracy. With it on, the load is put on in steps and the part's shape is followed as it bends and turns, so a slender part that moves a lot no longer reads too much deflection (a bar bent sideways to half its length moves 22 % less than the plain solve says, matching the elastica within 1 %). The support reactions balance the load on the bent shape, and the deformed picture is drawn at true size. The material stays elastic. The results say how many steps it took, or how much of the load was reached when a step would not settle. Not yet for assemblies, bodies of several materials, contact, temperature loads, 3D printed sections or inertia relief: those are refused with a message.
 
 ## [1.993.0] - 2026-12-15
 
@@ -7106,7 +7138,12 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.994.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.999.0...HEAD
+[1.999.0]: https://github.com/kothf/step-viewer/compare/v1.998.0...v1.999.0
+[1.998.0]: https://github.com/kothf/step-viewer/compare/v1.997.0...v1.998.0
+[1.997.0]: https://github.com/kothf/step-viewer/compare/v1.996.0...v1.997.0
+[1.996.0]: https://github.com/kothf/step-viewer/compare/v1.995.0...v1.996.0
+[1.995.0]: https://github.com/kothf/step-viewer/compare/v1.994.0...v1.995.0
 [1.994.0]: https://github.com/kothf/step-viewer/compare/v1.993.0...v1.994.0
 [1.993.0]: https://github.com/kothf/step-viewer/compare/v1.992.0...v1.993.0
 [1.992.0]: https://github.com/kothf/step-viewer/compare/v1.991.0...v1.992.0

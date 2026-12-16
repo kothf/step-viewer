@@ -17690,6 +17690,71 @@ try {
       && JSON.stringify(ft2.passes) === fPass && !ft2.stale && Math.abs(ft2.fatigue.life / fEc3 - 1) < 0.01
       && ft3.plot.kind === "fsf" && ft3.plot.shown && Math.abs(ft3.plot.range[0] / ft2.fatigue.factor - 1) < 0.02 && /cycles needed/.test(fNote) && fLeft.length === 0,
       `sim 1.941: a fatigue check of a bar pushed and pulled at 200 MPa reads the steel estimate's life and the detail category's by hand values without solving again, refuses a stress factor under 1 in place, draws the fatigue safety factor; all translated (${JSON.stringify({ fat0, error: ft1.error, fpk, fat: ft1.fatigue, fLife, fEc3, life2: ft2.fatigue?.life, fTab, fBad, plot: ft3.plot, fNote, left: fLeft.slice(0, 6) })})`);
+    // Large deflection (1.994.0): the same pushed bar, stepped; a straight bar below its buckling load moves as in the linear solve
+    await bp.click('#sim-tree .sim-acc [data-k="large"]');
+    await settle();
+    const lg0 = await bp.evaluate(() => ({ on: window.__sv.model.store.doc.studies.at(-1).settings.large === true, note: !!document.querySelector('#sim-tree [data-v="largenote"]') }));
+    const lgStale = (await sim()).stale;
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const lg1 = await sim();
+    const lgDd = await bp.evaluate(() => document.querySelector('#sim-tree [data-v="large"]')?.textContent ?? "");
+    await bp.click("#lang-btn");
+    await bp.waitForTimeout(300);
+    const lgRu = await bp.evaluate(() => [document.querySelector('#sim-tree .sim-large')?.textContent ?? "", document.querySelector('#sim-tree [data-v="large"]')?.textContent ?? ""]);
+    await bp.click("#lang-btn");
+    check(lg0.on && lg0.note && lgStale && !lg1.error && lg1.large?.reached === 1 && lg1.large.steps >= 1 && Math.abs(lg1.maxU / ft1.maxU - 1) < 0.02 && /^Full load in \d+ steps?$/.test(lgDd)
+      && /Большие перемещения/.test(lgRu[0]) && /Полная нагрузка/.test(lgRu[1]),
+      `sim 1.994: Large deflection steps the load; a bar pushed below its buckling load moves as in the linear solve; translated (${JSON.stringify({ lg0, lgStale, error: lg1.error, large: lg1.large, u: [ft1.maxU, lg1.maxU], lgDd, lgRu })})`);
+    // Plasticity (1.995.0): the same bar, Large deflection off. Yield 235 MPa above the 200 MPa in the bar: nothing yields and it moves as in the linear solve.
+    // Yield 150 MPa with a slope of E/10 past it: all of it yields, u = (150/E + 50/(E/10)) / (200/E) = 3.25 × the linear.
+    await bp.click('#sim-tree .sim-acc [data-k="large"]');
+    await settle();
+    await bp.click('#sim-tree .sim-acc [data-k="plastic"]');
+    await settle();
+    const pl0 = await bp.evaluate(() => ({ note: !!document.querySelector('#sim-tree [data-v="plasticnote"]'), sy: document.querySelector('#sim-tree [data-v="plasticsy"]')?.textContent ?? "" }));
+    await bp.fill('#sim-tree [data-k="etan"]', "-5");
+    await bp.keyboard.press("Tab");
+    await bp.waitForTimeout(200);
+    const plBad = await bp.evaluate(() => ({ msg: document.querySelector('#sim-tree [data-v="etanbad"]')?.textContent ?? "", inv: document.querySelector('#sim-tree [data-k="etan"]')?.getAttribute("aria-invalid"), t: window.__sv.model.store.doc.studies.at(-1).settings.tangent ?? null }));
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const pl1 = await sim();
+    const plDd = await bp.evaluate(() => document.querySelector('#sim-tree [data-v="plastic"]')?.textContent ?? "");
+    await bp.evaluate(() => window.__sv.model.store.change("Material", d => { d.material = { ...d.material, sy: 150 }; }));
+    await settle();
+    await bp.fill('#sim-tree [data-k="etan"]', "21000");
+    await bp.keyboard.press("Tab");
+    await settle();
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const pl2 = await sim();
+    const plDd2 = await bp.evaluate(() => [document.querySelector('#sim-tree [data-v="plastic"]')?.textContent ?? "", document.querySelector('#sim-tree [data-v="peq"]')?.textContent ?? ""]);
+    // 11c-1: the loading can be stepped through; the "Over the load" chart, yield point and CSV are at full load.
+    if (!(await sim()).plot.shown) { await bp.click('#sim-tools [data-s="results"]'); await bp.waitForTimeout(300); }
+    const nl0 = (await sim()).nl;
+    const ov = await bp.evaluate(() => ({ sec: !!document.querySelector('#sim-tree .sim-overload svg'), y: document.querySelector('#sim-tree [data-v="nlyield"]')?.textContent ?? "", csv: !!document.querySelector('#sim-tree [data-a="nlcsv"]'), slider: !!document.querySelector('#sim-legend [data-k="time"]') }));
+    await bp.evaluate(() => { const r = document.querySelector('#sim-legend [data-k="time"]'); if (r) { r.value = "0"; r.dispatchEvent(new Event("input", { bubbles: true })); } });
+    await bp.waitForTimeout(300);
+    const nl1 = await sim();
+    const st1 = await bp.evaluate(() => ({ note: !document.querySelector('#sim-legend [data-v="stepnote"]')?.hidden, label: document.querySelector('#sim-legend [data-v="ttime"]')?.textContent ?? "" }));
+    await bp.evaluate(() => { const r = document.querySelector('#sim-legend [data-k="time"]'); if (r) { r.value = r.max; r.dispatchEvent(new Event("input", { bubbles: true })); } });
+    await bp.waitForTimeout(300);
+    const nl2 = await sim();
+    check(nl0?.n > 2 && nl0.frame === nl0.n - 1 && Math.abs(nl0.yieldAt - 0.75) < 0.05 && ov.sec && /Yield starts at about/.test(ov.y) && ov.csv && ov.slider
+      && nl1.nl.frame === 0 && nl1.maxU < nl2.maxU / 2 && st1.note && /% of the load/.test(st1.label) && Math.abs(nl2.maxU / pl2.maxU - 1) < 1e-9
+      && nl0.csv.split("\n").length === nl0.n + 2,
+      `sim 1.996: a plastic solve steps through its loading: first step moves less, last is full load, yield found near 75 % (${JSON.stringify({ nl0: nl0 && { ...nl0, csv: undefined }, ov, f1: nl1.nl?.frame, u: [nl1.maxU, nl2.maxU, pl2.maxU], st1 })})`);
+    await bp.click("#lang-btn");
+    await bp.waitForTimeout(300);
+    const plRu = await bp.evaluate(() => [document.querySelector('#sim-tree .sim-plastic')?.textContent ?? "", document.querySelector('#sim-tree [data-v="plastic"]')?.textContent ?? ""]);
+    await bp.click("#lang-btn");
+    await bp.evaluate(() => window.__sv.model.store.change("Material", d => { d.material = { ...d.material, sy: 235 }; }));
+    check(pl0.note && /235 MPa/.test(pl0.sy) && /0 MPa or more/.test(plBad.msg) && plBad.inv === "true" && plBad.t === null
+      && !pl1.error && pl1.plastic?.reached === 1 && pl1.plastic.yielded === 0 && Math.abs(pl1.maxU / ft1.maxU - 1) < 0.002 && plDd === "No material yielded"
+      && !pl2.error && pl2.plastic?.reached === 1 && pl2.plastic.yielded > 0.9 && Math.abs(pl2.maxU / ft1.maxU / 3.25 - 1) < 0.05 && /yielded/.test(plDd2[0]) && /%/.test(plDd2[1])
+      && /Пластичность/.test(plRu[0]) && /Текучесть/.test(plRu[1]),
+      `sim 1.995: Plasticity leaves a bar under its yield as in the linear solve, and past yield with a slope of E/10 it moves 3.25 × as far; a negative slope is refused in place; translated (${JSON.stringify({ pl0, plBad, error: [pl1.error, pl2.error], plastic: [pl1.plastic, pl2.plastic], u: [ft1.maxU, pl1.maxU, pl2.maxU], plDd, plDd2, plRu })})`);
     await ctx.close();
   }
 
@@ -19813,7 +19878,7 @@ try {
   }
 
   // --- forced air 1.667 (FRS-thermal FR-TBC-005): a fan blowing along a heated bar ---
-  if (inShard(1)) {
+  if (inShard(6)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const fp = await ctx.newPage();
     fp.on("pageerror", e => errors.push(e.message));
@@ -20906,6 +20971,19 @@ try {
       && a1.maxU > 0.2 && a1.maxU < 0.6 && asRu.length === 0
       && a2.stale && a2.links.length === 1 && /E-SIM-LOOSE/.test(a3.error ?? "") && /Nothing holds/.test(asSaid) && a4.links.length === 0,
       `sim 1.630: an assembly's study joins two bars across a 0.05 mm gap and lists the connection; not joined, the loose bar is named; translated (${JSON.stringify({ asTab, asPick, asSet, error: a1.error, contacts: a1.contacts, comps: a1.comps, maxU: a1.maxU, asTree, asRu, stale: a2.stale, links: [a2.links, a4.links], loose: a3.error, asSaid })})`);
+    // 1.997: plasticity solves an assembly of bonded bodies, each at its own yield strength; under yield it moves as the linear solve
+    {
+      await mp.click('#sim-tree [data-k="plastic"]');
+      await mp.waitForTimeout(400);
+      const note = await mp.evaluate(() => document.querySelector('#sim-tree [data-v="plasticsy"]')?.textContent ?? "");
+      await mp.click('#sim-tools [data-s="solve"]');
+      await solved();
+      const ap = await sim();
+      await mp.click('#sim-tree [data-k="plastic"]');
+      await mp.waitForTimeout(300);
+      check(/own material/.test(note) && !ap.error && ap.plastic?.reached === 1 && ap.plastic.yielded === 0 && Math.abs(ap.maxU / a1.maxU - 1) < 0.003,
+        `sim 1.997: an assembly's static study with plasticity solves its bonded bars at their own yield strength; under yield the result is the linear one (${JSON.stringify({ note, error: ap.error, plastic: ap.plastic, u: [a1.maxU, ap.maxU] })})`);
+    }
     // 1.891: Contact is offered for a pair; picked, the study says what it does (solves in tests/unit/sim-contact.test.ts)
     {
       const opts = await mp.$$eval('#sim-tree select[data-k="link"] option', os => os.map(o => o.value));
@@ -22070,7 +22148,7 @@ return JSON.stringify({ out, ev, tm });`);
     const added = await mp.evaluate(() => ({ d: document.querySelector('[data-fd-v="2:d"]')?.value, at: document.querySelector('[data-fd-v="2:at"]')?.value }));
     check(holes.at === "10, 10; 90, 10; 10, 50; 90, 50" && holes.mark === "inferred" && holes.note === "found" && holes.extra === 1 && added.d === "10" && added.at === "50, 30",
       `1.982: Find holes fills hole centres from a DXF's lines and offers the other circle (${JSON.stringify({ holes, added })})`);
-    // 1.994: a Boss row added by hand (Ø10 × 5 at 30, 30) builds on top of the plate: the box grows to 100 × 60 × 13.
+    // 1.999: a Boss row added by hand (Ø10 × 5 at 30, 30) builds on top of the plate: the box grows to 100 × 60 × 13.
     await mp.selectOption('[data-fd="add"]', "boss");
     for (const [k, v] of [["d", "10"], ["h", "5"], ["at", "30, 30"]]) { await mp.fill(`[data-fd-v="3:${k}"]`, v); await mp.press(`[data-fd-v="3:${k}"]`, "Tab"); }
     await mp.click('[data-fd="build"]');
@@ -22081,7 +22159,7 @@ return JSON.stringify({ out, ev, tm });`);
     }));
     const want = 100 * 60 * 8 - Math.PI * 3.3 * 3.3 * 8 * 4 - Math.PI * 25 * 8 + Math.PI * 25 * 5;
     check(Math.abs(boss.vol - want) < 0.5 && /100 × 60 × 13/.test(boss.box) && boss.rows.some(r => /Boss 1: made/.test(r)),
-      `1.994: a Boss row built by hand stands on the plate (${JSON.stringify({ boss, want })})`);
+      `1.999: a Boss row built by hand stands on the plate (${JSON.stringify({ boss, want })})`);
     await ctx.close();
   }
   if (inShard(6)) {
@@ -22731,7 +22809,7 @@ return res.maxDisplacement;`);
     check(!farHover && /Click an opening/.test(far.toast) && !far.panel && far.n === 1, `flow 1.822: a click on the outside wall, away from any hole, makes no opening and says what to click (${JSON.stringify({ farHover, far })})`);
     await ctx.close();
   }
-  if (inShard(1)) {
+  if (inShard(3)) {
     // flow 1.819: a wind tunnel study: wind, ground, the tunnel box drawn, Solve, forces table, plots around the model.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const wp = await ctx.newPage();
