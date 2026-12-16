@@ -240,6 +240,20 @@ test("a terminal block with no length is places × pitch once the places are kno
   assert.deepEqual(tableProblems(t), []);
 });
 
+test("a pitch typed later places the grid's inferred first pin again (MC-46: a D-sub row with no pitch read)", () => {
+  const t = parseTable(JSON.stringify({ rows: [
+    { kind: "block", L: [30.81, "verified"], W: [10.85, "verified"], H: [12.55, "verified"] },
+    { kind: "pins", d: [0.6, "typed"], len: [3, "typed"], nx: [9, "verified"], ny: [1, "inferred"], px: [null, "missing"], first: [null, "missing"] },
+  ] }));
+  assert.deepEqual(t.rows[1].cells.first, { v: "15.405, 5.425", mark: "inferred" }, "no pitch: all at the middle");
+  // What the panel does when the pitch is typed: the inferred first pin goes, then is placed again.
+  t.rows[1].cells.px = { v: "2.54", mark: "typed" };
+  t.rows[1].cells.first = { v: "", mark: "missing" };
+  centreBosses(t.rows);
+  assert.deepEqual(t.rows[1].cells.first, { v: "5.245, 5.425", mark: "inferred" });
+  assert.deepEqual(tableProblems(t), []);
+});
+
 test("a centre off the part is a problem that names it", () => {
   const t = parseTable(JSON.stringify({ rows: [
     { kind: "block", L: [12, "verified"], W: [10, "verified"], H: [9, "verified"] },

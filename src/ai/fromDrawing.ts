@@ -254,8 +254,14 @@ export class DrawingSection {
       c.v = text;
       c.mark = text ? "typed" : "missing";
       // Positions typed for a terminal block give its length; a first pin placed on the old length is placed again.
-      if (lengthFromPins(this.table.rows)) {
-        for (const r of this.table.rows) if (r.kind === "pins" && r.cells.first.mark === "inferred") r.cells.first = { v: "", mark: "missing" };
+      // A grid's size typed (pitch, count, pin size) places its inferred first pin again too, so the grid stays on the part.
+      const row = this.table.rows[+i];
+      const grid = row.kind === "pins" && k !== "first" && k !== "len";
+      const longer = lengthFromPins(this.table.rows);
+      if (longer || grid) {
+        for (const r of this.table.rows) {
+          if (r.kind === "pins" && r.cells.first.mark === "inferred" && (longer || r === row)) r.cells.first = { v: "", mark: "missing" };
+        }
         centreBosses(this.table.rows);
       }
       this.cmp = null; this.views = null;
