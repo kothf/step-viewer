@@ -95,7 +95,7 @@ function faceOf(b: SimBody): Int32Array {
   return f;
 }
 
-function trisOf(b: SimBody, names: string[]): Float64Array | null {
+export function trisOf(b: SimBody, names: string[]): Float64Array | null {
   const want = new Set<number>(), face = faceOf(b);
   for (const n of names) { const i = b.names.indexOf(n); if (i < 0) return null; want.add(i); }
   const out: number[] = [];
@@ -407,7 +407,7 @@ export function studyProblem(st: Study, b: SimBody): StudyProblem {
     else out.loads.push({ tris, force: comp });
   }
   for (const r of st.refine ?? []) {
-    if (off.has(r.id)) continue;
+    if (off.has(r.id) || r.type === "keep") continue;
     if (!r.faces.length) { out.problems.push({ id: r.id, code: "E-SIM-EMPTY" }); continue; }
     const tris = trisOf(b, r.faces.map(f => f.name));
     if (!tris) { out.problems.push({ id: r.id, code: "E-SIM-REF" }); continue; }

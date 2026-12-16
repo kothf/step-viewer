@@ -10,6 +10,7 @@ import type { MatRef } from "../tools/materials";
 import type { PrintSettings } from "./print";
 import type { FatigueSetup } from "./fatigue";
 import { newFlowSetup, type FlowSetup } from "../flow/study";
+import { DEFAULT_TOPO, type TopoSetup } from "../topo/study";
 
 /** `insul` = insulated faces (FR-TBC-002): no heat crosses them, so "all open surfaces" items leave them out. `temp`, `conv` and `rad` are a thermal study's surface conditions: a fixed temperature, convection to air, radiation to the surroundings; `radx` = radiation between two face sets; `chassis` = a chassis wall (FR-TBC-009): a fixed temperature (`temp`) or a thermal resistance to ambient (`rth`), which takes a board package's chassis shares. */
 export type SupportType = "fixed" | "sliding" | "hinge" | "dirs" | "elastic" | "disp" | "temp" | "conv" | "rad" | "radx" | "chassis" | "insul";
@@ -232,12 +233,14 @@ export const DEFAULT_THROAT = 3;
 export interface StudyRefine {
   id: string;
   name?: string;
-  type: "refine";
+  /** "keep" = faces a topology study keeps solid (no level). */
+  type: "refine" | "keep";
   faces: FaceRef[];
   /** 1..3 (`MAX_REFINE`). */
   level: number;
 }
 export const MAX_REFINE = 3;
+export const KEEP_LABEL = "Keep solid";
 
 export interface StudySettings {
   /** Adaptive passes, 1..6: three over the whole body, the rest local (run.ts `MAX_PASSES`). */
@@ -295,7 +298,8 @@ export const FILM_PRESETS: [string, number][] = [["Still air (natural convection
 /** `thermal` = steady temperatures: heat sources (its loads) and surface conditions (its supports). */
 /** `flow` = flow analysis (docs/FRS-flow.md): its set-up lives in `Study.flow`; supports and loads stay empty. */
 /** `buckling` = linear buckling: supports and loads as a static study; it finds by how much the loads can grow before the part buckles, and the shapes it buckles into. */
-export type StudyKind = "static" | "modal" | "thermal" | "flow" | "buckling";
+/** `topology` = topology optimisation (docs/FRS-topology.md): supports and loads as a static study, the share to keep in `Study.topo`. */
+export type StudyKind = "static" | "modal" | "thermal" | "flow" | "buckling" | "topology";
 /** Buckling studies: how many shapes are found by default and at most. */
 export const DEFAULT_BUCKLES = 4, MAX_BUCKLES = 12;
 export const DEFAULT_MODES = 6, MAX_MODES = 50;
@@ -309,6 +313,8 @@ export interface Study {
   kind: StudyKind;
   /** Flow studies: fluid, openings and grid level. */
   flow?: FlowSetup;
+  /** Topology studies: the share of the volume to keep and the grid level. */
+  topo?: TopoSetup;
   supports: StudySupport[];
   loads: StudyLoad[];
   settings: StudySettings;
@@ -470,10 +476,10 @@ export function caseStudy(st: Study, c: StudyCase): Study {
 export function newStudy(existing: Study[], kind: StudyKind = "static"): Study {
   let n = 1, k = 1;
   const ids = new Set(existing.map(s => s.id)), names = new Set(existing.map(s => s.name));
-  const label = kind === "buckling" ? "Buckling" : kind === "modal" ? "Modal" : kind === "thermal" ? "Thermal" : kind === "flow" ? "Flow" : "Static";
+  const label = kind === "topology" ? "Topology" : kind === "buckling" ? "Buckling" : kind === "modal" ? "Modal" : kind === "thermal" ? "Thermal" : kind === "flow" ? "Flow" : "Static";
   while (ids.has(`st${n}`)) n++;
   while (names.has(`${label} ${k}`)) k++;
-  return { id: `st${n}`, name: `${label} ${k}`, kind, supports: [], loads: [], settings: kind === "buckling" ? { ...DEFAULT_SETTINGS, energyTol: 1, modes: DEFAULT_BUCKLES } : kind === "modal" ? { ...DEFAULT_SETTINGS, passes: MODAL_PASSES, modes: DEFAULT_MODES } : kind === "thermal" ? { ...DEFAULT_SETTINGS, energyTol: 1, ambient: DEFAULT_AMBIENT } : { ...DEFAULT_SETTINGS }, ...(kind === "flow" ? { flow: newFlowSetup() } : {}) };
+  return { id: `st${n}`, name: `${label} ${k}`, kind, supports: [], loads: [], settings: kind === "buckling" ? { ...DEFAULT_SETTINGS, energyTol: 1, modes: DEFAULT_BUCKLES } : kind === "modal" ? { ...DEFAULT_SETTINGS, passes: MODAL_PASSES, modes: DEFAULT_MODES } : kind === "thermal" ? { ...DEFAULT_SETTINGS, energyTol: 1, ambient: DEFAULT_AMBIENT } : { ...DEFAULT_SETTINGS }, ...(kind === "flow" ? { flow: newFlowSetup() } : {}), ...(kind === "topology" ? { topo: { ...DEFAULT_TOPO } } : {}) };
 }
 
 /** The next free id with a prefix among a study's supports and loads. */
@@ -493,8 +499,8 @@ export const REFINE_LABEL = "Local accuracy";
 export const DEFAULT_CHASSIS_RTH = 1.5;
 
 /** Default name of a new item: "Fixed 1", "Force 2"; `tr` translates the label into the UI language (names are the user's, kept as typed). */
-export function itemName(st: Study, type: SupportType | LoadType | "refine" | "weld" | "spot" | "connector" | "mass", tr: (en: string) => string = s => s): string {
-  const label = tr(type === "refine" ? REFINE_LABEL : type === "spot" ? SPOT_LABEL : type === "weld" ? WELD_LABEL : type === "connector" ? CONNECTOR_LABEL : type === "mass" ? MASS_LABEL : (SUPPORT_LABEL as Record<string, string>)[type] ?? (LOAD_LABEL as Record<string, string>)[type]);
+export function itemName(st: Study, type: SupportType | LoadType | "refine" | "keep" | "weld" | "spot" | "connector" | "mass", tr: (en: string) => string = s => s): string {
+  const label = tr(type === "refine" ? REFINE_LABEL : type === "keep" ? KEEP_LABEL : type === "spot" ? SPOT_LABEL : type === "weld" ? WELD_LABEL : type === "connector" ? CONNECTOR_LABEL : type === "mass" ? MASS_LABEL : (SUPPORT_LABEL as Record<string, string>)[type] ?? (LOAD_LABEL as Record<string, string>)[type]);
   const names = new Set([...st.supports, ...st.loads, ...(st.refine ?? []), ...extrasOf(st)].map(i => i.name));
   let n = 1;
   while (names.has(`${label} ${n}`)) n++;

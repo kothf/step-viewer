@@ -70,7 +70,10 @@ import { fluxArrows } from "./arrows";
 import { parseKTable, kTableText, ktFactors, type KTable } from "./ktable";
 import { naturalH } from "./thermal";
 import { filmPieces, pieceSamples, pressureField } from "./flowLoad";
-import { keepsSplit, DEFAULT_CHASSIS_RTH, DEFAULT_GAP, DEFAULT_AIR_SPAN, DEFAULT_MODES, DEFAULT_BUCKLES, MAX_BUCKLES, DEFAULT_REF, GRAVITY, LOAD_LABEL, MAX_MODES, MAX_REFINE, MODAL_PASSES, ON_TYPES, REFINE_LABEL, SUPPORT_LABEL, WELD_LABEL, SPOT_LABEL, DEFAULT_SPOT, DEFAULT_GLUE, glueStiffness, DEFAULT_THROAT, CONNECTOR_LABEL, MASS_LABEL, DEFAULT_SPRING, extrasOf, type StudyWeld, type StudyConnector, type StudyMass, type StudyExtra, caseStudy, compOf, offComps, itemName, newCase, newStudy, nextId, pickCount, type LoadType, type PlotKind, type Study, type StudyKind, type StudyComp, type StudyLoad, type StudyRefine, type StudySupport, type SupportType } from "./types";
+import { TopoView } from "../topo/ui";
+import { topoInput } from "../topo/prepare";
+import { TOPO_SUPPORTS, TOPO_LOADS } from "../topo/study";
+import { keepsSplit, DEFAULT_CHASSIS_RTH, DEFAULT_GAP, DEFAULT_AIR_SPAN, DEFAULT_MODES, DEFAULT_BUCKLES, MAX_BUCKLES, DEFAULT_REF, GRAVITY, LOAD_LABEL, MAX_MODES, MAX_REFINE, MODAL_PASSES, ON_TYPES, REFINE_LABEL, KEEP_LABEL as KEEP_SOLID, SUPPORT_LABEL, WELD_LABEL, SPOT_LABEL, DEFAULT_SPOT, DEFAULT_GLUE, glueStiffness, DEFAULT_THROAT, CONNECTOR_LABEL, MASS_LABEL, DEFAULT_SPRING, extrasOf, type StudyWeld, type StudyConnector, type StudyMass, type StudyExtra, caseStudy, compOf, offComps, itemName, newCase, newStudy, nextId, pickCount, type LoadType, type PlotKind, type Study, type StudyKind, type StudyComp, type StudyLoad, type StudyRefine, type StudySupport, type SupportType } from "./types";
 
 /** What a buckling result leaves out, shown under the results and in the report. */
 const BUCKLE_LIMITS = "Linear buckling of the perfect shape: a real part, never quite straight or evenly loaded, gives way earlier, so keep a margin. The material is taken as elastic: check the stress with a static study too.";
@@ -194,7 +197,8 @@ const LOADS: LoadType[] = ["force", "pressure", "moment", "torque", "bearing", "
 /** Commands of a bar group that sit in its ▾ menu (FLY_TITLE names the menu). */
 const MORE: Record<"sup" | "load" | "cool", string[]> = { sup: ["dirs", "elastic", "disp"], load: ["torque", "bearing", "remote", "hydro", "centrifugal", "temperature", "flowp"], cool: ["radx", "chassis", "insul"] };
 const FLY_TITLE: Record<string, string> = { sup: "More supports", load: "More loads", cool: "More cooling conditions" };
-const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", newbuckling: "⌇", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", fromthermal: "℃", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", air: "◌", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ", flowp: "⤋", porous: "⁘", rotor: "⟲" };
+const TOPO_TIP = "New topology study: a lighter shape for this part under its supports and loads";
+const ICON: Record<string, string> = { spot: "⊙", weld: "∿", connector: "⊷", mass: "◉", newmodal: "≈", newbuckling: "⌇", newtopology: "◇", keep: "▣", new: "＋", mat: "◈", fixed: "⏚", sliding: "⇄", hinge: "◎", dirs: "✛", elastic: "≋", disp: "⇥", centrifugal: "⟳", torque: "⟲", bearing: "◒", hydro: "▽", remote: "⌖", refine: "⊞", force: "↓", pressure: "⇊", moment: "↻", gravity: "g", solve: "▶", stop: "■", results: "▦", report: "▤", probe: "⌖", "mode-structural": "σ", "mode-thermal": "℃", "mode-flow": "≋", newflow: "＋", newtunnel: "⇉", fromthermal: "℃", wind: "↠", tzoom: "▭", fluid: "◍", wallheat: "♨", inflow: "⇥", invel: "⇥", fanin: "✣", vent: "▦", air: "◌", region: "▧", newthermal: "＋", ambient: "◌", heat: "✹", vheat: "▣", pkgheat: "✹", hflux: "⇶", temp: "⊜", conv: "≈", fan: "⤳", rad: "☼", radx: "⇌", chassis: "▥", insul: "▨", transient: "◷", temperature: "ϑ", flowp: "⤋", porous: "⁘", rotor: "⟲" };
 /** A forced air condition's speed, m/s (from the fan when it has one). */
 const forcedSpeed = (f: ForcedAir) => (f.fan ? fanSpeed(f.fan.q, f.fan.a) : f.speed);
 /** The flow direction's label (+X…−Z), or the nearest. */
@@ -359,6 +363,7 @@ export class SimController {
   private mode: Analysis = "structural";
   /** The flow study's side of the bar, the Study tab, the panel and the marks (src/flow/ui.ts). */
   private flow!: FlowUi;
+  private topo!: TopoView;
   /** A running flow solve's line for the status bar. */
   private flowProg: { text: string; done: number } | null = null;
   /** Transient results: the output time shown (index), and the playback timer. */
@@ -510,6 +515,15 @@ export class SimController {
       openStudy: id => this.openStudy(id),
       radiate: id => { this.openStudy(id); if (this.study()?.id === id) this.command("radx"); },
     });
+    this.topo = new TopoView({
+      viewer: host.viewer, model: () => this.host.model(),
+      study: () => { const st = this.study(); return st?.kind === "topology" && this.mode === "structural" && !this.host.asm() ? st : null; },
+      change: (label, fn) => { const id = this.study()?.id; if (id) this.host.change(label, d => { const s = d.studies?.find(x => x.id === id); if (s) fn(s); }); },
+      running: on => { this.running = on; this.flowProg = on ? { text: "", done: 0 } : null; if (on) this.startStatus(); this.renderAll(); this.renderStatus(); },
+      progress: (text, done) => { if (this.flowProg) { this.flowProg = { text, done }; this.renderStatus(); } },
+      render: () => this.renderAll(), legend: () => this.renderLegend(),
+      keyOf: st => { const doc = this.host.doc(); return doc ? this.keyOf(doc, st) : ""; },
+    });
     $("#sim-tools").addEventListener("click", e => {
       const f = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-fly]");
       if (f && !f.disabled) { this.flyMenu(f); return; }
@@ -571,7 +585,7 @@ export class SimController {
     });
     $("#sim-summary").addEventListener("click", e => this.summaryClick(e));
     const lg = $("#sim-legend");
-    lg.addEventListener("change", e => { if (this.mode !== "flow" || !this.flow.legendChange(e.target as HTMLInputElement)) this.legendChange(e.target as HTMLInputElement); });
+    lg.addEventListener("change", e => { if (this.topo.legendChange(e.target as HTMLInputElement)) return; if (this.mode !== "flow" || !this.flow.legendChange(e.target as HTMLInputElement)) this.legendChange(e.target as HTMLInputElement); });
     // the time slider moves the shown time as it is dragged
     const cv = this.host.viewer.renderer.domElement;
     cv.addEventListener("pointermove", e => this.hoverProbe(e));
@@ -585,10 +599,11 @@ export class SimController {
       if (!this.plot.on || this.probing || (this.compSel < 0 && this.hotSel < 0 && this.thotSel < 0) || this.plotHit(e.clientX, e.clientY)) return;
       this.showWhole();
     });
-    lg.addEventListener("input", e => { const el = e.target as HTMLInputElement; if (el.dataset.k === "time") { this.stopPlay(); this.seek(Number(el.value), true); } else if ((el.dataset.k === "fpos" || el.dataset.k === "fframe") && this.mode === "flow") this.flow.legendChange(el, true); });
+    lg.addEventListener("input", e => { const el = e.target as HTMLInputElement; if (el.dataset.k === "topoiso") this.topo.legendChange(el); else if (el.dataset.k === "time") { this.stopPlay(); this.seek(Number(el.value), true); } else if ((el.dataset.k === "fpos" || el.dataset.k === "fframe") && this.mode === "flow") this.flow.legendChange(el, true); });
     lg.addEventListener("click", e => {
       const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
       if (this.mode === "flow" && this.flow.legendClick(a)) return;
+      if (this.topo.legendClick(a)) return;
       if (a === "close") { this.plot.on = false; this.setProbing(false); this.showPlot(); this.renderAll(); }
       else if (a === "probe") this.setProbing(!this.probing);
       else if (a === "path") { this.pathing = !this.pathing; this.pathFirst = null; this.setProbing(false); this.drawPath(); this.renderLegend(); }
@@ -792,6 +807,7 @@ export class SimController {
     const fps = st.kind === "static" ? st.loads.filter(l => l.type === "flowp" && l.from && !(st.suppressed ?? []).includes(l.id)).map(l => [l.id, this.flow.pressureKey(l.from!)]) : [];
     if (fps.length) parts.push(["flowp", fps]);
     if (st.kind === "modal") parts.push("modal");
+    else if (st.kind === "topology") parts.push(["topology", st.topo ?? null]);
     else if (st.kind === "buckling") parts.push("buckling");
     else if (st.kind === "thermal") parts.push(this.powerCases(st).length ? ["thermal", st.cases!.map(c => [c.id, c.off])] : "thermal");
     else if (st.cases?.length) parts.push(st.cases.map(c => [c.id, c.off]));
@@ -941,7 +957,7 @@ export class SimController {
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
       plot: { ...this.plot, arrows: this.arrows, shown: !!this.saved, range: this.range, scale: this.usedScale, points: (this.res?.mesh.pos.length ?? 0) / 3 }, marks: this.marks.children.length,
       probing: this.probing, probes: this.probes.map(p => this.probeValue(p)), probeAt: this.study()?.probes ?? [], probeCsv: this.probeTable(), report: this.lastReport, cached: !!this.res?.cached, cacheHits: this.cacheHits, fromFile: !!this.res?.fromFile, oldResults: !!this.res?.old, fileHits: this.fileHits, filesRead: this.filesRead, savedStudies: [...(this.files.get(this.host.doc()?.id ?? "")?.keys() ?? [])],
-      compare: this.compared(), mapCmp: (() => { const m = this.mapCompare(); return m ? { name: m.name, rows: m.c.rows, onlyMap: m.c.onlyMap, onlyStudy: m.c.onlyStudy, hot: m.c.hot, mean: m.c.mean, most: m.c.most, shift: this.maps.get(this.study()?.id ?? "")?.shift ?? null, missing: Array.from(m.c.delta).filter(v => !Number.isFinite(v)).length } : null; })(), iso: { ...this.iso, at: this.isoValue() }, renaming: this.renaming, balance: last && !last.modes ? loadBalance(last.reactions, last.applied) : null, stl: this.lastStl, pkg: this.lastPkg ? { ...this.lastPkg, data: undefined } : null, balanceCsv: this.balanceCsvText(), hotCsv: this.res && !this.stale() && !last?.modes ? hotCsv(this.hotList()) : null, kind: this.study()?.kind ?? null, barMode: this.mode, flow: this.flow.state(), transient: (() => { const T = this.res?.tr?.transient; if (!T) return null; const k = Math.max(0, this.frame); return { times: T.times, max: T.max, min: T.min, put: T.put, out: T.out, steps: T.steps, rejected: T.rejected, steady: T.steady, capacity: T.capacity, frame: k, time: T.times[k], shown: last?.thermal?.max ?? null, playing: !!this.playTimer, probes: this.probeSeries().map(x => Array.from(x.v)), comps: this.compSeries().map(c => ({ name: c.name, v: Array.from(c.v) })), compsShown: [...this.compsShown(this.compSeries())].map(d => this.res?.comps?.[d]?.name ?? ""), speed: this.speed, reach: this.reach, csv: this.transientCsvText() }; })(), thermal: last?.thermal ? { contacts: (last.thermal.contacts ?? []).map(c => ({ a: this.res?.comps?.[c.a]?.name ?? "", b: this.res?.comps?.[c.b]?.name ?? "", area: c.area, type: c.type, heat: c.heat, ta: c.ta, tb: c.tb })), comps: (last.thermal.comps ?? []).map((c, i) => ({ name: this.res?.comps?.[i]?.name ?? "", ...c })), paths: this.heatPaths(), parts: this.partTempRows(), near: this.nearHotRows(), min: last.thermal.min, max: last.thermal.max, applied: last.thermal.applied, out: last.thermal.flows.map(f => f.out), flows: last.thermal.flows, solves: last.thermal.solves, hot: (() => { const th = this.thermalHot(); return th ? { temps: th.temps.map(h => ({ t: h.vm, at: h.at })), corners: th.corners.map(h => ({ q: h.vm, at: h.at, growth: h.growth })), sel: this.thotSel, csv: thermalHotCsv(th.temps, th.corners) } : null; })(), exchanges: (last.thermal.exchanges ?? []).map((x, i) => ({ id: this.res?.xids?.[i] ?? "", ...x })) } : null, modes: last?.modes?.map(m => ({ hz: m.hz, rigid: m.rigid, eff: m.eff, ...(m.factor != null ? { factor: m.factor } : {}) })) ?? [], reversed: last?.reversed ?? null, mode: this.modeIndex(last), mass: last?.mass ?? null,
+      compare: this.compared(), mapCmp: (() => { const m = this.mapCompare(); return m ? { name: m.name, rows: m.c.rows, onlyMap: m.c.onlyMap, onlyStudy: m.c.onlyStudy, hot: m.c.hot, mean: m.c.mean, most: m.c.most, shift: this.maps.get(this.study()?.id ?? "")?.shift ?? null, missing: Array.from(m.c.delta).filter(v => !Number.isFinite(v)).length } : null; })(), iso: { ...this.iso, at: this.isoValue() }, renaming: this.renaming, balance: last && !last.modes ? loadBalance(last.reactions, last.applied) : null, stl: this.lastStl, pkg: this.lastPkg ? { ...this.lastPkg, data: undefined } : null, balanceCsv: this.balanceCsvText(), hotCsv: this.res && !this.stale() && !last?.modes ? hotCsv(this.hotList()) : null, kind: this.study()?.kind ?? null, barMode: this.mode, topo: this.topo.state(), flow: this.flow.state(), transient: (() => { const T = this.res?.tr?.transient; if (!T) return null; const k = Math.max(0, this.frame); return { times: T.times, max: T.max, min: T.min, put: T.put, out: T.out, steps: T.steps, rejected: T.rejected, steady: T.steady, capacity: T.capacity, frame: k, time: T.times[k], shown: last?.thermal?.max ?? null, playing: !!this.playTimer, probes: this.probeSeries().map(x => Array.from(x.v)), comps: this.compSeries().map(c => ({ name: c.name, v: Array.from(c.v) })), compsShown: [...this.compsShown(this.compSeries())].map(d => this.res?.comps?.[d]?.name ?? ""), speed: this.speed, reach: this.reach, csv: this.transientCsvText() }; })(), thermal: last?.thermal ? { contacts: (last.thermal.contacts ?? []).map(c => ({ a: this.res?.comps?.[c.a]?.name ?? "", b: this.res?.comps?.[c.b]?.name ?? "", area: c.area, type: c.type, heat: c.heat, ta: c.ta, tb: c.tb })), comps: (last.thermal.comps ?? []).map((c, i) => ({ name: this.res?.comps?.[i]?.name ?? "", ...c })), paths: this.heatPaths(), parts: this.partTempRows(), near: this.nearHotRows(), min: last.thermal.min, max: last.thermal.max, applied: last.thermal.applied, out: last.thermal.flows.map(f => f.out), flows: last.thermal.flows, solves: last.thermal.solves, hot: (() => { const th = this.thermalHot(); return th ? { temps: th.temps.map(h => ({ t: h.vm, at: h.at })), corners: th.corners.map(h => ({ q: h.vm, at: h.at, growth: h.growth })), sel: this.thotSel, csv: thermalHotCsv(th.temps, th.corners) } : null; })(), exchanges: (last.thermal.exchanges ?? []).map((x, i) => ({ id: this.res?.xids?.[i] ?? "", ...x })) } : null, modes: last?.modes?.map(m => ({ hz: m.hz, rigid: m.rigid, eff: m.eff, ...(m.factor != null ? { factor: m.factor } : {}) })) ?? [], reversed: last?.reversed ?? null, mode: this.modeIndex(last), mass: last?.mass ?? null,
       animating: !!this.anim, frames: this.anim?.frames ?? 0, gifs: this.gifs, gif: this.lastGif, near: this.nearModes(this.res?.passes.at(-1)), bodies: this.res?.parts ?? 1, bodyMats: this.res?.bodyMats?.map(b => b.name) ?? null, speed: this.speed, cumul: this.cumul, more: !!this.res?.passes.at(-1)?.more, range: this.study()?.settings.range ?? null,
       caps: { n: this.caps.length, ...this.capInfo },
       compRows: this.compRows().map(x => ({ name: this.res!.comps![x.d].name, vm: x.maxVm, u: x.maxU, sf: x.sf })), compSel: this.aloneDom(), drawn: this.overlay ? this.drawnTris() : 0, pose: { moved: this.pose.moved, off: this.pose.off.filter(Boolean).length }, plotBox: this.plotBox(),
@@ -1286,6 +1302,7 @@ export class SimController {
     if (c === "new") { this.newStudy(); return; }
     if (c === "newmodal") { this.newStudy("modal"); return; }
     if (c === "newbuckling") { this.newStudy("buckling"); return; }
+    if (c === "newtopology") { if (this.host.asm()) { toast(t("Topology studies are for parts only, for now.")); return; } this.newStudy("topology"); return; }
     if (c === "newthermal") { this.newStudy("thermal"); return; }
     if (c === "transient") {
       // with no thermal study yet, Over time makes one (or opens the last) and turns it on, as other first commands do
@@ -1309,9 +1326,10 @@ export class SimController {
     }
     if (c === "mat") { void this.pickMat(); return; }
     if (c === "solve") { void this.solve(); return; }
-    if (c === "stop") { this.client.cancel(); return; }
+    if (c === "stop") { this.topo.cancel(); this.client.cancel(); return; }
     if (c === "report") { void this.report(); return; }
     if (c === "probe") { this.probeCommand(); return; }
+    if (c === "results" && this.study()?.kind === "topology") { this.topo.treeClick("toposhow"); return; }
     if (c === "results") { this.plot.on = !this.plot.on; this.showPlot(); this.renderAll(); this.drawMarks(); return; }
     // a command of the other analysis than the open study's: the study of that kind used last, or a new one
     if (c !== "mat") this.useStudy(c === "fan" || isThermalType(c));
@@ -1351,6 +1369,17 @@ export class SimController {
         : { kind: "mass", isNew: true, draft: { id: nextId(st, "m"), name: itemName(st, "mass", t), type: "mass", faces: [], mass: 1 } };
       this.renderAll();
       this.drawMarks();
+      return;
+    }
+    if (c === "keep") {
+      if (st.kind !== "topology") { toast(t("Keep solid is for topology studies.")); return; }
+      this.edit = { kind: "refine", isNew: true, draft: { id: nextId(st, "r"), name: itemName(st, "keep", t), type: "keep", faces: [], level: 1 } };
+      this.renderAll();
+      this.drawMarks();
+      return;
+    }
+    if (st.kind === "topology" && c !== "mat" && !TOPO_SUPPORTS.has(c) && !TOPO_LOADS.has(c)) {
+      toast(t("A topology study takes fixed, sliding and direction supports, forces and pressures."));
       return;
     }
     if (c === "refine") {
@@ -1568,7 +1597,7 @@ export class SimController {
     if (this.twoSided(e) && !this.twoSided(e)!.faces2.length) { this.connSide = 2; this.renderPanel(); toast(t("Click the faces of the second side on the model."), "warn"); return; }
     if (e.kind === "mass" && !(e.draft.mass > 0)) { toast(t("Type a mass above 0."), "warn"); return; }
     const sid = st.id;
-    const label = e.isNew ? t(e.kind === "refine" ? REFINE_LABEL : e.kind === "connector" ? CONNECTOR_LABEL : e.kind === "mass" ? MASS_LABEL : e.kind === "weld" ? (e.draft.on === "points" ? SPOT_LABEL : WELD_LABEL) : (SUPPORT_LABEL as Record<string, string>)[d.type] ?? (LOAD_LABEL as Record<string, string>)[d.type]) : t("Edit {name}", { name: d.name ?? "" });
+    const label = e.isNew ? t(e.kind === "refine" ? (d.type === "keep" ? KEEP_SOLID : REFINE_LABEL) : e.kind === "connector" ? CONNECTOR_LABEL : e.kind === "mass" ? MASS_LABEL : e.kind === "weld" ? (e.draft.on === "points" ? SPOT_LABEL : WELD_LABEL) : (SUPPORT_LABEL as Record<string, string>)[d.type] ?? (LOAD_LABEL as Record<string, string>)[d.type]) : t("Edit {name}", { name: d.name ?? "" });
     this.edit = null;
     this.pickingAt = false;
     this.problems.delete(d.id);
@@ -1793,7 +1822,7 @@ export class SimController {
       el.innerHTML = `<i class="spin" aria-hidden="true"></i><span class="st-sim-t"></span><span class="st-sim-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></span><span class="st-sim-p mono"></span><span class="st-sim-s mono muted"></span><button type="button" class="st-sim-x" data-a="simstop"></button>`;
       const b = el.querySelector("button")!;
       b.textContent = t("Stop");
-      b.addEventListener("click", () => { if (!this.flow.command("stop")) this.client.cancel(); });
+      b.addEventListener("click", () => { if (this.topo.cancel()) return; if (!this.flow.command("stop")) this.client.cancel(); });
     }
     el.hidden = false;
     const fp = this.flowProg, known = !!this.prog || !!fp;
@@ -1848,6 +1877,7 @@ export class SimController {
     }
     const part = this.host.model();
     if (!part) { toast(asm ? t("The assembly has no components to analyse yet.") : t("The part has no body yet."), "warn"); return; }
+    if (st.kind === "topology") { await this.solveTopo(st, m!); return; }
     this.running = true; this.error = null; this.errorIn = ""; this.res = null; this.problems.clear(); this.probes = []; this.probeKey = ""; this.hot = null; this.hotSel = -1; this.thot = null; this.thotSel = -1; this.compSel = -1; this.modeSel = -1;
     const modal = st.kind === "modal", buckling = st.kind === "buckling";
     // a mode is a shape: it is drawn deformed, whatever the last static plot was set to
@@ -2239,6 +2269,33 @@ export class SimController {
    * FR-FCPL-002, Solve together: the flow studies (walls at this study's temperatures) and this thermal study
    * (films from them) in turn, until the hottest point moves less than `rec.tol` K, at most `TOGETHER_ROUNDS` rounds.
    */
+  /** A topology study: the part's faces as the solver reads them, checked, then the voxel solve in its own worker. */
+  private async solveTopo(st: Study, m: NonNullable<ReturnType<SimController["matOf"]>>) {
+    if (this.topo.busy) return;
+    this.problems.clear(); this.error = null;
+    try {
+      const size = this.host.viewer.modelSize;
+      const got = await this.host.simGeo(Math.max(0.002, size * 2e-5), 0.05);
+      if (got.solids !== 1) throw new Error("E-SIM-BODIES");
+      const prep = topoInput(st, got.geo, { E: m.E!, nu: m.nu! });
+      if ("problems" in prep) {
+        for (const p of prep.problems) if (p.id) this.problems.set(p.id, p.code);
+        const p = prep.problems[0];
+        throw new Error(p.id ? `${p.code}: ${p.id}` : p.code);
+      }
+      await this.topo.solve(st, prep.input, m.density ?? null);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (TopoView.stopped(msg)) toast(t("Stopped."));
+      else {
+        const list = (e as { problems?: { id?: string; code: string }[] }).problems;
+        for (const p of list ?? []) if (p.id) this.problems.set(p.id, p.code);
+        toast(this.errorText(msg), "warn");
+      }
+    }
+    this.renderAll();
+  }
+
   private async solveTogether(doc: SimDoc, st: Study, flows: string[]) {
     const rec = { flows, tops: [] as number[], settled: false, tol: TOGETHER_TOL };
     this.together.set(st.id, rec);
@@ -3167,6 +3224,15 @@ export class SimController {
       case "E-SIM-ONESPIN": return t("{name}: a study takes one centrifugal load.", { name });
       case "E-SIM-HINGE": return t("{name}: a hinge needs cylindrical faces on one axis.", { name });
       case "E-SIM-SINGULAR": return t("The solver could not solve this set-up. Check the supports.");
+      case "E-TOP-EMPTY": return t("The part is too thin for this accuracy: no cell lies inside it. Pick a finer accuracy.");
+      case "E-TOP-SUPPORT": return rest ? t("{name}: a topology study takes fixed, sliding and direction supports on faces.", { name }) : t("No support holds the part at this accuracy. Pick a finer accuracy or larger faces.");
+      case "E-TOP-LOAD": return rest ? t("{name}: a topology study takes forces and pressures on faces.", { name }) : t("A topology study takes forces and pressures on faces only.");
+      case "E-TOP-BODYLOAD": return t("{name}: a topology study takes no weight or spinning loads yet. Leave it out of the analysis.", { name });
+      case "E-TOP-NOSUPPORT": return t("Add a support first.");
+      case "E-TOP-NOLOAD": return t("Add a load first.");
+      case "E-TOP-MISS": return t("{name}: its faces are too small for this accuracy. Pick a finer accuracy or larger faces.", { name });
+      case "E-TOP-KEEP": return t("The faces kept solid already hold more material than the share to keep. Raise the share to keep, or keep fewer faces.");
+      case "E-TOP-WORKER": return t("The topology solve stopped with an error. Try a coarser accuracy.");
       default: return t("The analysis failed: {msg}", { msg });
     }
   }
@@ -5676,8 +5742,18 @@ export class SimController {
         + sep + group(t("Solve"), solve);
       return;
     }
+    if (st?.kind === "topology" && !away && !asm) {
+      const fresh = !!this.topo.freshOf(st), tBusy = busy || this.topo.busy;
+      el.innerHTML = pick + sep + group(t("Study"), btn("new", t("New study"), t("New static study of this part"), { dis: tBusy }) + btn("newtopology", t("Topology study"), t(TOPO_TIP), { dis: tBusy }) + btn("mat", t("Material"), t("The part's material: elastic modulus, Poisson's ratio, strength"), { dis: tBusy }))
+        + sep + group(t("Supports"), (["fixed", "sliding", "dirs"] as SupportType[]).map(k => btn(k, t(SUPPORT_LABEL[k]), t(TIP[k]), { dis: tBusy })).join(""))
+        + sep + group(t("Loads"), (["force", "pressure"] as LoadType[]).map(k => btn(k, t(LOAD_LABEL[k]), t(TIP[k]), { dis: tBusy })).join(""))
+        + sep + group(t("Lighten"), btn("keep", t(KEEP_SOLID), t("Faces that must stay as they are, such as bolt holes and mounting faces"), { dis: tBusy }))
+        + sep + group(t("Solve"), (tBusy ? btn("stop", t("Stop"), t("Stop the analysis")) : btn("solve", t("Solve"), t("Find the lighter shape")))
+          + btn("results", t("Results"), t("Show or hide the shape on the model"), { on: fresh && this.topo.isShown, dis: !fresh, why: t("Solve the study first") }));
+      return;
+    }
     const noLoads = st?.kind === "modal", noRefine = noLoads || st?.kind === "buckling";
-    el.innerHTML = pick + sep + group(t("Study"), btn("new", t("New study"), asm ? t("New static study of this assembly") : t("New static study of this part"), { dis: busy }) + btn("newmodal", t("Modal study"), asm ? t("New modal study: the natural frequencies and mode shapes of this assembly") : t("New modal study: the natural frequencies and mode shapes of this part"), { dis: busy }) + btn("newbuckling", t("Buckling study"), asm ? t("New buckling study: by how much the loads can grow before this assembly buckles") : t("New buckling study: by how much the loads can grow before this part buckles"), { dis: busy }) + (asm ? "" : btn("mat", t("Material"), t("The part's material: elastic modulus, Poisson's ratio, strength"), { dis: busy })))
+    el.innerHTML = pick + sep + group(t("Study"), btn("new", t("New study"), asm ? t("New static study of this assembly") : t("New static study of this part"), { dis: busy }) + btn("newmodal", t("Modal study"), asm ? t("New modal study: the natural frequencies and mode shapes of this assembly") : t("New modal study: the natural frequencies and mode shapes of this part"), { dis: busy }) + btn("newbuckling", t("Buckling study"), asm ? t("New buckling study: by how much the loads can grow before this assembly buckles") : t("New buckling study: by how much the loads can grow before this part buckles"), { dis: busy }) + (asm ? "" : btn("newtopology", t("Topology study"), t(TOPO_TIP), { dis: busy })) + (asm ? "" : btn("mat", t("Material"), t("The part's material: elastic modulus, Poisson's ratio, strength"), { dis: busy })))
       + sep + group(t("Supports"), SUPPORTS.filter(k => !MORE.sup.includes(k)).map((k, i, a) => fly(btn(k, t(SUPPORT_LABEL[k]), t(TIP[k]), { dis: busy }), i === a.length - 1 ? "sup" : "")).join(""))
       + (noLoads ? "" : sep + group(t("Loads"), LOADS.filter(k => !MORE.load.includes(k)).map((k, i, a) => fly(btn(k, t(LOAD_LABEL[k]), t(TIP[k]), { dis: busy }), i === a.length - 1 ? "load" : "")).join("")))
       + sep + group(t("Connections"), (asm ? btn("weld", t(WELD_LABEL), t("A weld along edges where two components meet"), { dis: busy }) + btn("spot", t(SPOT_LABEL), t("Spot welds at points, through one component into the next"), { dis: busy }) : "") + btn("connector", t(CONNECTOR_LABEL), t("A rigid or spring connector between two sets of faces"), { dis: busy }) + btn("mass", t(MASS_LABEL), t("A mass spread over faces: it weighs and lowers the natural frequencies"), { dis: busy }))
@@ -5695,7 +5771,8 @@ export class SimController {
     const choices = thermal ? choice("newthermal", t("New thermal study"), t("Temperatures and heat flow, steady or over time."), true)
       : choice("new", t("New static study"), t("Stress, displacement and safety factor under supports and loads."), true)
         + choice("newmodal", t("New modal study"), t("Natural frequencies and mode shapes."), false)
-        + choice("newbuckling", t("New buckling study"), t("By how much the loads can grow before a slender shape gives way sideways."), false);
+        + choice("newbuckling", t("New buckling study"), t("By how much the loads can grow before a slender shape gives way sideways."), false)
+        + (asm ? "" : choice("newtopology", t("New topology study"), t("A lighter shape: where material can go while the part stays stiff."), false));
     return `<div class="sim-empty"><p>${esc(intro)}</p>${choices}${back}</div>`;
   }
 
@@ -5735,7 +5812,7 @@ export class SimController {
       const bad = this.problems.get(it.id);
       const isOff = off.has(it.id);
       return `<li class="sim-row${isOff ? " off" : ""}${bad ? " bad" : ""}${this.edit?.draft.id === it.id ? " cur" : ""}" data-id="${it.id}">`
-        + `<button class="sim-name" data-a="edit" translate="no" title="${esc(t("Edit"))}"><i class="sim-dot ${it.type === "refine" ? "ref" : it.type === "connector" ? "conn" : it.type === "mass" ? "mass" : it.type === "weld" ? "weld" : load ? "load" : "sup"}" aria-hidden="true"></i><span>${esc(it.name ?? it.id)}</span></button>`
+        + `<button class="sim-name" data-a="edit" translate="no" title="${esc(t("Edit"))}"><i class="sim-dot ${it.type === "refine" ? "ref" : it.type === "keep" ? "keep" : it.type === "connector" ? "conn" : it.type === "mass" ? "mass" : it.type === "weld" ? "weld" : load ? "load" : "sup"}" aria-hidden="true"></i><span>${esc(it.name ?? it.id)}</span></button>`
         + `<span class="sim-meta">${isThermalType(it.type) ? esc(`${(it.type === "heat" && (it as StudyLoad).body) || it.type === "vheat" ? (this.host.asm() ? t("whole component") : t("whole body")) : this.pickText(it)} · ${this.thermalText(it as StudyLoad, st)}`) : it.type === "gravity" ? esc(this.valueText(it as StudyLoad)) : it.type === "temperature" ? this.tempText(it as StudyLoad, true) : it.type === "flowp" ? `${esc(t("faces the fluid touches"))} · ${this.flowpText(it as StudyLoad, true)}` : it.type === "centrifugal" && !it.faces.length ? esc(this.axisText(it as StudyLoad)) : esc(it.type === "connector" ? t(it.kind === "spring" ? "spring" : "rigid") : [this.pickText(it), this.valueText(it as StudyLoad)].filter(Boolean).join(" · "))}${it.type === "mass" ? ` · ${trim(it.mass)} kg` : it.type === "refine" ? ` · ${esc(t("level {n}", { n: it.level }))}` : it.type === "weld" ? (it.on === "points" ? ` · ⌀ ${trim(it.dia ?? DEFAULT_SPOT)} mm` : ` · a ${trim(it.throat)} mm`) : ""}</span>`
         + `<button class="sim-ib" data-a="toggle" aria-pressed="${isOff}" title="${esc(isOff ? t("Include in the analysis") : t("Leave out of the analysis"))}" aria-label="${esc(isOff ? t("Include in the analysis") : t("Leave out of the analysis"))}">${isOff ? "○" : "●"}</button>`
         + `<button class="sim-ib" data-a="del" title="${esc(t("Delete"))}" aria-label="${esc(t("Delete"))}">×</button>`
@@ -5746,7 +5823,7 @@ export class SimController {
     let html = `<div class="sim-head">`
       + (this.renaming ? `<input type="text" data-k="sname" value="${esc(st.name)}" aria-label="${esc(t("Study name"))}" translate="no" />` : list.length > 1 ? `<select data-k="study" aria-label="${esc(t("Study"))}" translate="no">${list.map(s => `<option value="${s.id}"${s.id === st.id ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>`
         : `<b translate="no">${esc(st.name)}</b>`)
-      + (() => { const kind = st.kind === "flow" ? t(st.flow?.type === "tunnel" ? "Wind tunnel" : "Flow") : st.kind === "buckling" ? t("Buckling") : st.kind === "modal" ? t("Modal") : thermal ? t(st.settings.transient ? "Transient thermal" : "Thermal") : t("Static"), said = list.length < 2 && !this.renaming && st.name.toLowerCase().includes(kind.toLowerCase()); return `<span class="muted" data-v="kind"${said ? " hidden" : ""}>${esc(kind)}</span>`; })() + `<button class="sim-ib" data-a="renstudy" aria-pressed="${this.renaming}" title="${esc(t("Rename study"))}" aria-label="${esc(t("Rename study"))}">✎</button><button class="sim-ib" data-a="dupstudy" title="${esc(t("Duplicate study"))}" aria-label="${esc(t("Duplicate study"))}">⧉</button><button class="sim-ib" data-a="delstudy" title="${esc(t("Delete study"))}" aria-label="${esc(t("Delete study"))}">×</button></div>`;
+      + (() => { const kind = st.kind === "flow" ? t(st.flow?.type === "tunnel" ? "Wind tunnel" : "Flow") : st.kind === "buckling" ? t("Buckling") : st.kind === "topology" ? t("Topology") : st.kind === "modal" ? t("Modal") : thermal ? t(st.settings.transient ? "Transient thermal" : "Thermal") : t("Static"), said = list.length < 2 && !this.renaming && st.name.toLowerCase().includes(kind.toLowerCase()); return `<span class="muted" data-v="kind"${said ? " hidden" : ""}>${esc(kind)}</span>`; })() + `<button class="sim-ib" data-a="renstudy" aria-pressed="${this.renaming}" title="${esc(t("Rename study"))}" aria-label="${esc(t("Rename study"))}">✎</button><button class="sim-ib" data-a="dupstudy" title="${esc(t("Duplicate study"))}" aria-label="${esc(t("Duplicate study"))}">⧉</button><button class="sim-ib" data-a="delstudy" title="${esc(t("Delete study"))}" aria-label="${esc(t("Delete study"))}">×</button></div>`;
     if (st.kind === "flow") { el.innerHTML = html + this.flow.treeHtml(st); this.foldSections(el, "flow"); this.flow.treeShown(); return; }
     if (this.host.asm() && thermal) html += this.compsHtml(st) + this.thermalLinksHtml(st);
     else if (this.host.asm()) html += this.compsHtml(st) + this.boltsHtml(st)
@@ -5756,7 +5833,17 @@ export class SimController {
       + (thermal ? (m && matOk ? `<p class="sim-note muted" data-v="kcond">${esc(t("Thermal conductivity"))} ${st.k3?.[""] ? this.k3Text(st.k3[""]) : st.kt?.[""]?.length ? this.ktRange(st.kt[""]) : `${sig(m.k!)} W/(m·K)`}</p>${this.k3Html(st, "", m.k)}${this.ktHtml(st, "")}` : `<p class="sim-prob">${esc(t("The analysis needs a material with a thermal conductivity."))}</p>`)
         : m && matOk ? `<p class="sim-note muted">E ${sig(m.E!)} GPa · ν ${sig(m.nu!)}${m.sy ? ` · ${esc(t("yield"))} ${sig(m.sy)} MPa` : ""}</p>` : `<p class="sim-prob">${esc(t("The analysis needs a material with an elastic modulus and Poisson's ratio."))}</p>`)
       + (ownMats.length ? `<p class="sim-note muted sim-bodymats">${esc(t("Bodies with their own material:"))} <span translate="no">${esc(ownMats.join(", "))}</span></p>` : "") + `</div>`
-      + (thermal || st.kind === "buckling" ? "" : this.printHtml(st, m));
+      + (thermal || st.kind === "buckling" || st.kind === "topology" ? "" : this.printHtml(st, m));
+    if (st.kind === "topology") {
+      // topology: supports, loads and faces to keep, then the Lighten and Results sections of its own
+      html += `<div class="sim-sec"><h4>${esc(t("Supports"))}</h4><ul class="sim-list">${st.supports.map(s => row(s, false)).join("") || none(this.addFromBar([...TOPO_SUPPORTS]))}</ul></div>`
+        + `<div class="sim-sec sim-loads"><h4>${esc(t("Loads"))}</h4><ul class="sim-list">${st.loads.map(l => row(l, true)).join("") || none(this.addFromBar([...TOPO_LOADS]))}</ul></div>`
+        + `<div class="sim-sec sim-keep"><h4>${esc(t(KEEP_SOLID))}</h4><ul class="sim-list">${(st.refine ?? []).map(r => row(r, false)).join("") || none(t("None: every face may change. Pick the faces that must stay in the Simulation tab."))}</ul></div>`
+        + this.topo.treeHtml(st);
+      el.innerHTML = html;
+      this.foldSections(el, "structural");
+      return;
+    }
     if (isStatic(st)) html += this.fatigueHtml(st);
     // a warm-up takes long: it is solved on request only (FR-TSOL-020)
     const warm = thermal && !!st.settings.transient;
@@ -6425,7 +6512,7 @@ export class SimController {
     pm.hidden = !e;
     if (!e) { pm.innerHTML = ""; return; }
     const d = e.draft;
-    const title = t(e.kind === "refine" ? REFINE_LABEL : e.kind === "connector" ? CONNECTOR_LABEL : e.kind === "mass" ? MASS_LABEL : e.kind === "weld" ? (e.draft.on === "points" ? SPOT_LABEL : WELD_LABEL) : (SUPPORT_LABEL as Record<string, string>)[d.type] ?? (LOAD_LABEL as Record<string, string>)[d.type]);
+    const title = t(e.kind === "refine" ? (d.type === "keep" ? KEEP_SOLID : REFINE_LABEL) : e.kind === "connector" ? CONNECTOR_LABEL : e.kind === "mass" ? MASS_LABEL : e.kind === "weld" ? (e.draft.on === "points" ? SPOT_LABEL : WELD_LABEL) : (SUPPORT_LABEL as Record<string, string>)[d.type] ?? (LOAD_LABEL as Record<string, string>)[d.type]);
     const group = (legend: string, inner: string) => `<fieldset class="pm-group"><legend>${esc(legend)}</legend>${inner}</fieldset>`;
     const chk = (k: string, on: boolean | undefined, label: string) => `<label class="chk pm-chk"><input type="checkbox" data-k="${k}"${on ? " checked" : ""} />${esc(label)}</label>`;
     const hint = t("A number, an expression, a unit or a global variable: 2 kN, 3 * F");
@@ -6460,6 +6547,8 @@ export class SimController {
     } else if (e.kind === "weld") {
       body += group(t("Size"), `<label class="pm-field"><span>${esc(t("Throat"))}</span><span class="pm-in"><input type="text" inputmode="decimal" data-q="throat" value="${trim(e.draft.throat)}" spellcheck="false" /><span class="muted">mm</span></span></label>`
         + `<p class="pm-help muted">${esc(t("Click the edges of one component that lie on another: the two are joined along them. The stress in the weld is its force per length over the throat."))}</p>`);
+    } else if (e.kind === "refine" && e.draft.type === "keep") {
+      body += `<p class="pm-help muted">${esc(t("Click the faces that must stay as they are: bolt holes, seats, faces that touch other parts. The material under them is never taken away."))}</p>`;
     } else if (e.kind === "refine") {
       body += group(t("Level"), `<label class="pm-field"><span>${esc(t("Level"))}</span><select data-k="level">${Array.from({ length: MAX_REFINE }, (_, i) => i + 1).map(k => `<option value="${k}"${k === e.draft.level ? " selected" : ""}>${k}</option>`).join("")}</select></label>`
         + `<p class="pm-help muted">${esc(t("The solution starts this many steps more accurate where it meets these faces, from the first pass on. Use it at fillets, holes and other places where the stress peaks."))}</p>`);
@@ -6617,6 +6706,15 @@ export class SimController {
       $("#viewport").classList.remove("sim-probing"); this.hideHover();
       return;
     }
+    const tst = this.study();
+    if (tst?.kind === "topology" && !this.away() && this.host.doc()) {
+      this.topo.sync();
+      const h = this.topo.legendHtml();
+      el.hidden = !h; el.innerHTML = h ?? "";
+      $("#viewport").classList.remove("sim-probing"); this.hideHover();
+      return;
+    }
+    this.topo.clear();
     const r = this.res?.passes.at(-1);
     // a result with no shape at all (loads that do not buckle, no mode in the range) has nothing to draw
     const show = !!r && !!this.saved && !!this.host.doc() && !this.away() && !(r.modes && !r.modes.length);
@@ -6672,6 +6770,11 @@ export class SimController {
     if (a === "mapplot") { this.plot.on = true; this.plot.kind = "dmap"; this.iso.value = null; this.showPlot(); this.renderLegend(); return; }
     if (a === "newflow" || a === "newtunnel" || a === "fromthermal") { this.command(a); return; }
     if (st?.kind === "flow" && !this.away() && this.flow.treeClick(a, b)) return;
+    if (st?.kind === "topology") {
+      if (a === "toposolve") { void this.solve(); return; }
+      if (a === "stop") { this.command("stop"); return; }
+      if (this.topo.treeClick(a)) return;
+    }
     if (a === "back") { if (st) this.setMode(analysisOf(st.kind)); }
     else if (a === "todo" && st) {
       const c = b.dataset.c ?? "";
@@ -6681,6 +6784,7 @@ export class SimController {
     else if (a === "new") this.command("new");
     else if (a === "newmodal") this.command("newmodal");
     else if (a === "newbuckling") this.command("newbuckling");
+    else if (a === "newtopology") this.command("newtopology");
     else if (a === "newthermal") this.command("newthermal");
     else if (a === "mode") {
       this.modeSel = Number(b.dataset.mode);
@@ -6825,6 +6929,7 @@ export class SimController {
     const st = this.study();
     if (!st) return;
     if (el.dataset.k !== "study" && el.dataset.k !== "sname" && st.kind === "flow" && this.flow.treeChange(el)) return;
+    if (st.kind === "topology" && this.topo.treeChange(el)) return;
     if (el.dataset.k === "study") { this.setActive(el.value); this.edit = null; this.changed(); }
     else if (el.dataset.k === "boardpick") this.pickBoard(el.value);
     else if (el.dataset.k === "sname") {

@@ -19,7 +19,8 @@ export type TopoCode =
   | "E-TOP-BODYLOAD" // gravity, spin, inertia relief, thermal, connectors or masses
   | "E-TOP-NOSUPPORT"
   | "E-TOP-NOLOAD"
-  | "E-TOP-MISS"; // a support or load reached no node
+  | "E-TOP-MISS" // a support or load reached no node
+  | "E-TOP-KEEP"; // the faces kept solid already hold the share to keep
 
 export interface TopoProblemItem { code: TopoCode; id?: string }
 
@@ -148,7 +149,7 @@ function alongAxis(n: number[]): number {
  * The study's supports and loads on a voxel grid of the body (`budget` live elements). Kept elements: every live
  * element with a held or loaded node. E0 in MPa, lengths in mm, forces in N.
  */
-export function voxelise(body: MeshBody, pb: StudyProblem, E0: number, nu: number, budget: number, ids: { supports: string[]; loads: string[] } = { supports: [], loads: [] }): Voxelised {
+export function voxelise(body: MeshBody, pb: StudyProblem, E0: number, nu: number, budget: number, ids: { supports: string[]; loads: string[] } = { supports: [], loads: [] }, keep: ArrayLike<number>[] = []): Voxelised {
   const problems: TopoProblemItem[] = [];
   if (pb.gravity || pb.spin || pb.relief || pb.thermo || pb.connectors?.length || pb.masses?.length || pb.flowp?.length)
     problems.push({ code: "E-TOP-BODYLOAD" });
@@ -207,6 +208,14 @@ export function voxelise(body: MeshBody, pb: StudyProblem, E0: number, nu: numbe
     }
     if (!hit) problems.push({ code: "E-TOP-MISS", id });
   });
+  // Faces kept solid: their nearest nodes count as touched.
+  for (const tris of keep) {
+    const fp = facePoints(tris, h);
+    for (let t = 0; t < fp.w.length; t++) {
+      nearNodes(grid, live, fp.p[3 * t], fp.p[3 * t + 1], fp.p[3 * t + 2], fp.n[3 * t], fp.n[3 * t + 1], fp.n[3 * t + 2], near, wt);
+      for (const q of near) touched[q] = 1;
+    }
+  }
   if (!pb.fixed.length) problems.push({ code: "E-TOP-NOSUPPORT" });
   if (!pb.loads.length) problems.push({ code: "E-TOP-NOLOAD" });
 
