@@ -372,8 +372,12 @@ export class Viewer {
   setMode(mode: DisplayMode) {
     this.mode = mode;
     for (const p of this.parts) this.applyPartAppearance(p);
+    for (const fn of this.modeListeners) fn(mode);
     this.invalidate();
   }
+
+  /** Called after the display mode changes, for objects drawn beside the parts (an assembly's context around a part). */
+  readonly modeListeners = new Set<(mode: DisplayMode) => void>();
 
   applyPartAppearance(p: Part) {
     const m = p.material;

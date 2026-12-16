@@ -4730,6 +4730,8 @@ export const RU: Record<string, string> = {
   // 1.135.0: edit in context, external references (FR-ASM-030).
   "Edit in context": "Редактировать в контексте",
   "Editing a part in the context of {asm}": "Редактирование детали в контексте {asm}",
+  "See-through": "Прозрачная",
+  "Solid": "Сплошная",
   "Face of {name} (external)": "Грань {name} (внешняя)",
   "External reference": "Внешняя ссылка",
   "External reference (locked)": "Внешняя ссылка (заблокирована)",
