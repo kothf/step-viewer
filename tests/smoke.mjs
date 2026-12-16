@@ -19863,7 +19863,7 @@ try {
   }
 
   // --- forced air 1.667 (FRS-thermal FR-TBC-005): a fan blowing along a heated bar ---
-  if (inShard(1)) {
+  if (inShard(6)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const fp = await ctx.newPage();
     fp.on("pageerror", e => errors.push(e.message));
@@ -22769,7 +22769,7 @@ return res.maxDisplacement;`);
     check(!farHover && /Click an opening/.test(far.toast) && !far.panel && far.n === 1, `flow 1.822: a click on the outside wall, away from any hole, makes no opening and says what to click (${JSON.stringify({ farHover, far })})`);
     await ctx.close();
   }
-  if (inShard(1)) {
+  if (inShard(3)) {
     // flow 1.819: a wind tunnel study: wind, ground, the tunnel box drawn, Solve, forces table, plots around the model.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const wp = await ctx.newPage();
