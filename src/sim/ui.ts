@@ -64,6 +64,7 @@ import { studyTodo } from "./todo";
 import { FlowUi } from "../flow/ui";
 import { newTunnelSetup, FLUIDS, WALL_HEAT_DEFAULT } from "../flow/study";
 import { thermalSummary, type ThermalSummary } from "./summary";
+import { firstYield, loadCurve, nlCsv } from "./nlsteps";
 import { BOARD_RC, SERIES_COLORS, componentSeries, exprIssue, parseProfile, profileText, timeChartSvg, timeText as timeIn, timeToReach, transientCsv, type PowerProfile } from "./transient";
 import { fluxArrows } from "./arrows";
 import { parseKTable, kTableText, ktFactors, type KTable } from "./ktable";
@@ -138,7 +139,7 @@ interface CaseResult { id: string; name: string; passes: PassResult[]; job: numb
 type BoltKept = { id: string; name: string; members: string[]; d: number; pitch: number; tapped: boolean };
 /** A bolt found among the fasteners, with the patches it joins. */
 interface BoltUse extends BoltKept { a: Float64Array; b: Float64Array; E: number; /** Components of the patch under the head and of the nut or thread. */ ca: string; cb: string }
-interface Results { /** When it was solved (ISO time), for results that came back. */ at?: string; /** Read from the results kept with the model file. */ fromFile?: boolean; /** Kept with the model but solved for another model or study state. */ old?: boolean; /** Board studies: package parts whose heatsink share went into a heatsink body, by part id. */ heatsinks?: Record<string, { comp: string; w: number }>; /** Transient thermal studies: the last pass as solved (every output time); the last entry of `passes` is the time shown. */ tr?: PassResult; /** The welds, in the order of `PassResult.welds`. */ welds?: { id: string; name: string }[]; /** The connectors, in the order of `PassResult.connectors`. */ conns?: { id: string; name: string; spring: boolean }[]; /** The bolts, in the order of `PassResult.bolts`. */ bolts?: BoltKept[]; /** An assembly: its solids, by the solver's domain. */ comps?: { key: string; name: string; body?: string[] }[]; /** Components the solve left out (ids). */ off?: string[]; study: string; key: string; passes: PassResult[]; ids: string[]; /** Thermal: radiation between face sets, in the order of `thermal.exchanges`. */ xids?: string[]; ms: number; mesh: PlotMesh; cached?: boolean; parts?: number; cases?: CaseResult[]; job?: number; env?: PassResult[]; /** Bodies with their own materials: each body's material name and yield strength (MPa, 0 = none), by `PassResult.dom`. */ bodyMats?: { name: string; sy: number; /** Tensile strength, MPa (0 = none): the fatigue check. */ su?: number; rigid?: boolean; /** Thermal studies: conductivity, W/(m·K); `kz` = through a board, when it differs. */ k?: number; kz?: number }[] }
+interface Results { /** When it was solved (ISO time), for results that came back. */ at?: string; /** Read from the results kept with the model file. */ fromFile?: boolean; /** Kept with the model but solved for another model or study state. */ old?: boolean; /** Board studies: package parts whose heatsink share went into a heatsink body, by part id. */ heatsinks?: Record<string, { comp: string; w: number }>; /** Transient thermal studies: the last pass as solved (every output time); the last entry of `passes` is the time shown. */ tr?: PassResult; /** Nonlinear static studies: the last pass as solved (every load step); the last entry of `passes` is the step shown. */ nl?: PassResult; /** The welds, in the order of `PassResult.welds`. */ welds?: { id: string; name: string }[]; /** The connectors, in the order of `PassResult.connectors`. */ conns?: { id: string; name: string; spring: boolean }[]; /** The bolts, in the order of `PassResult.bolts`. */ bolts?: BoltKept[]; /** An assembly: its solids, by the solver's domain. */ comps?: { key: string; name: string; body?: string[] }[]; /** Components the solve left out (ids). */ off?: string[]; study: string; key: string; passes: PassResult[]; ids: string[]; /** Thermal: radiation between face sets, in the order of `thermal.exchanges`. */ xids?: string[]; ms: number; mesh: PlotMesh; cached?: boolean; parts?: number; cases?: CaseResult[]; job?: number; env?: PassResult[]; /** Bodies with their own materials: each body's material name and yield strength (MPa, 0 = none), by `PassResult.dom`. */ bodyMats?: { name: string; sy: number; /** Tensile strength, MPa (0 = none): the fatigue check. */ su?: number; rigid?: boolean; /** Thermal studies: conductivity, W/(m·K); `kz` = through a board, when it differs. */ k?: number; kz?: number }[] }
 const BOLT_NOTE = "Tension, shear and bending of each bolt as a beam. The safety factor compares their combined stress on the thread's stress area with the proof stress of the property class.";
 /** A percentage for a narrow table: tiny ones are not written out with an exponent. */
 /** Solve on change: how long after the last change the solve starts, ms. */
@@ -238,7 +239,7 @@ const TIP: Record<string, string> = {
 /** What a thermal study plots. */
 const THERMAL_PLOTS: PlotKind[] = ["temp", "rise", "flux", "err", "dmap"];
 const THERMAL_ASSUMPTIONS = "Steady heat conduction with constant material properties. Results are estimates for design and depend on the heat sources and the cooling chosen: film coefficients above all are rough figures. They do not replace a validated analysis where one is required.";
-const PLOTS: [PlotKind, string][] = [["vm", "von Mises stress"], ["u", "Displacement"], ["ux", "Displacement X"], ["uy", "Displacement Y"], ["uz", "Displacement Z"], ["sf", "Safety factor"], ["fsf", "Fatigue safety factor"], ["temp", "Temperature"], ["rise", "Temperature rise"], ["flux", "Heat flux"], ["err", "Error estimate"], ["dmap", "Difference from the map"], ["cstate", "Contact state"]];
+const PLOTS: [PlotKind, string][] = [["vm", "von Mises stress"], ["u", "Displacement"], ["ux", "Displacement X"], ["uy", "Displacement Y"], ["uz", "Displacement Z"], ["sf", "Safety factor"], ["fsf", "Fatigue safety factor"], ["temp", "Temperature"], ["rise", "Temperature rise"], ["flux", "Heat flux"], ["err", "Error estimate"], ["dmap", "Difference from the map"], ["cstate", "Contact state"], ["peq", "Plastic strain"]];
 /** Colours of the contact state plot (FR-FC-002): open, stuck (or closed without friction), slipping; grey = no contact face */
 const CSTATE_RGB = [[0.55, 0.75, 0.95], [0.2, 0.62, 0.35], [0.93, 0.47, 0.1]];
 const CSTATE_TEXT = ["Apart", "Stuck", "Slipping"];
@@ -629,12 +630,33 @@ export class SimController {
   }
   /** The scale the deformed shape is drawn at. */
   private shapeScale(r: PassResult): number {
-    return this.plot.scale > 0 ? this.plot.scale : r.large ? 1 : r.maxU > 0 ? ((r.modes ? 0.08 : 0.05) * this.host.viewer.modelSize) / r.maxU : 1;
+    // over the load steps the scale of the full load is kept, so the shape grows as the slider moves
+    const S = this.res?.nl?.nlSteps, top = S ? Math.max(r.maxU, ...S.maxU) : r.maxU;
+    return this.plot.scale > 0 ? this.plot.scale : r.large ? 1 : top > 0 ? ((r.modes ? 0.08 : 0.05) * this.host.viewer.modelSize) / top : 1;
   }
   private fileBase(): string {
     const doc = this.host.doc(), st = this.study();
     return `${doc?.name ?? "model"}-${st?.name ?? "study"}`.replace(/[\\/:*?"<>|]+/g, "_");
   }
+  /** "Over the load" (11c-1): largest displacement against the load, where yield starts, CSV of the steps. */
+  private overLoadHtml(full: PassResult): string {
+    const S = full.nlSteps!;
+    if (S.lambda.length < 2) return "";
+    const uf = UNITS[units.current].f, c = loadCurve(S);
+    const sy = full.plastic ? this.yieldAt(full, 0) : 0, fy = firstYield(S, sy);
+    let html = `<div class="sim-sec sim-overload"><h4>${esc(t("Over the load"))}</h4>`
+      + `<p class="sim-note muted">${esc(t("Largest displacement, {u}, against the share of the load", { u: units.current }))}</p>`
+      + timeChartSvg(c.load.map(l => l * 100), [{ name: t("Largest displacement"), v: c.u.map(u => u * uf), color: SERIES_COLORS[0] }], this.frame + 1, p => `${Number(p.toPrecision(3))} %`);
+    if (fy != null) html += `<p class="sim-note" data-v="nlyield">${esc(t("Yield starts at about {p} % of the load", { p: sig(fy * 100) }))}</p>`;
+    else if (full.plastic) html += `<p class="sim-note" data-v="nlyield">${esc(t("Nothing reaches yield up to full load"))}</p>`;
+    return html + `<button class="btn small" data-a="nlcsv" title="${esc(t("Save the displacement, stress and plastic strain at each load step as a CSV file"))}">${esc(t("Steps as CSV"))}</button></div>`;
+  }
+
+  private exportSteps() {
+    const S = this.res?.nl?.nlSteps;
+    if (S) download(new Blob([nlCsv(S, units.current, UNITS[units.current].f)], { type: "text/csv" }), `${this.fileBase()}-load-steps.csv`);
+  }
+
   private exportHot() {
     const hs = this.hotList();
     if (hs.length) download(new Blob([hotCsv(hs)], { type: "text/csv" }), `${this.fileBase()}-hot-spots.csv`);
@@ -914,6 +936,7 @@ export class SimController {
       studyName: this.study()?.name ?? null, items: [...(this.study()?.supports ?? []), ...(this.study()?.loads ?? [])].map(i => ({ type: i.type, name: i.name ?? "", faces: i.faces.map(f => f.name), at: i.faces.map(f => f.hint ?? null), flow: (i as { flow?: string }).flow ?? null, temp: (i as { temp?: number }).temp ?? null, value: (i as { value?: { v: number } }).value?.v ?? null })),
       print: this.printState(), fatigue: this.fatigueState(), filmStats: this.filmStats, together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), airHeat: this.res && !this.stale() ? this.airBalances(this.res).map(x => ({ id: x.id, ...x.b })) : [], waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
       passes: this.res?.passes.map(p => ({ p: p.p, raised: p.raised ?? null, cells: p.cells, dofs: p.dofs, energy: p.energy, change: p.change, ms: p.ms, memory: p.memory ?? null })) ?? [], errors: last?.errors ?? [], capped: last?.capped ?? null, auto: !!this.study()?.auto, autoRuns: this.autoRuns,
+      nl: (() => { const r = this.res, S = r && !r.cases ? r.nl?.nlSteps : undefined; if (!S) return null; const full = r!.nl!; return { n: S.lambda.length, frame: this.frame, lambda: S.lambda, maxU: S.maxU, maxVm: S.maxVm, yieldAt: firstYield(S, full.plastic ? this.yieldAt(full, 0) : 0), playing: !!this.playTimer, csv: nlCsv(S, units.current, UNITS[units.current].f) }; })(),
       maxU: last?.maxU ?? null, large: last?.large ?? null, plastic: last?.plastic ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running, flowp: this.flowpInfo,
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
       plot: { ...this.plot, arrows: this.arrows, shown: !!this.saved, range: this.range, scale: this.usedScale, points: (this.res?.mesh.pos.length ?? 0) / 3 }, marks: this.marks.children.length,
@@ -1024,6 +1047,7 @@ export class SimController {
     this.applyCase();
     this.frame = -1; this.stopPlay();
     if (this.res.passes.at(-1)?.transient) this.useFrame(this.res, this.res.passes.at(-1)!.transient!.times.length - 1);
+    else if (this.res.passes.at(-1)?.nlSteps) this.useStep(this.res, this.res.passes.at(-1)!.nlSteps!.lambda.length - 1);
     this.cacheHits++;
     if (fromFile) this.fileHits++;
     if (!old) this.noteResult();
@@ -1958,6 +1982,7 @@ export class SimController {
         this.res = res;
         this.plot.on = true;
         if (!p.done) this.progress = pre + t("Pass {n} of {m}…", { n: p.pass + 1, m: total });
+        if (p.nlSteps && !run.c) { res.nl = p; this.useStep(res, p.nlSteps.lambda.length - 1); }
         this.showPlot();
         this.renderAll();
         this.drawMarks();
@@ -1975,7 +2000,7 @@ export class SimController {
       }
       // a finished solve is kept for the next time this document is opened
       if (res.passes.length) {
-        const keep: Kept = { passes: res.cases ? res.cases.at(-1)!.passes : res.passes, ids: res.ids, ms: res.ms, mesh: res.mesh, parts: res.parts, ...(res.comps ? { comps: res.comps } : {}), ...(res.off ? { off: res.off } : {}), ...(res.bolts ? { bolts: res.bolts } : {}), ...(res.welds ? { welds: res.welds } : {}), ...(res.conns ? { conns: res.conns } : {}), ...(res.bodyMats ? { bodyMats: res.bodyMats } : {}), ...(res.cases ? { cases: res.cases.map(c => ({ id: c.id, name: c.name, passes: c.passes })) } : {}) };
+        const keep: Kept = { passes: res.cases ? res.cases.at(-1)!.passes : res.nl ? [...res.passes.slice(0, -1), res.nl] : res.passes, ids: res.ids, ms: res.ms, mesh: res.mesh, parts: res.parts, ...(res.comps ? { comps: res.comps } : {}), ...(res.off ? { off: res.off } : {}), ...(res.bolts ? { bolts: res.bolts } : {}), ...(res.welds ? { welds: res.welds } : {}), ...(res.conns ? { conns: res.conns } : {}), ...(res.bodyMats ? { bodyMats: res.bodyMats } : {}), ...(res.cases ? { cases: res.cases.map(c => ({ id: c.id, name: c.name, passes: c.passes })) } : {}) };
         this.keep(doc, st, key, keep);
       }
     } catch (e) {
@@ -3825,6 +3850,7 @@ export class SimController {
     if (kind === "vm" || kind === "temp") return r.vm;
     if (kind === "err") return r.err;
     if (kind === "cstate") return r.cstate ?? new Float32Array(r.vm.length).fill(NaN);
+    if (kind === "peq") return r.peq ?? new Float32Array(r.vm.length);
     if (kind === "rise") { const amb = this.ambient(); return Float32Array.from(r.vm, v => v - amb); }
     if (kind === "dmap") { const m = this.mapCompare(); return m && m.c.delta.length === r.vm.length ? m.c.delta : new Float32Array(r.vm.length).fill(NaN); }
     if (kind === "fsf") {
@@ -4115,6 +4141,7 @@ export class SimController {
     if (k === "temp") return ["°C", 1];
     if (k === "rise" || k === "dmap") return ["K", 1];
     if (k === "flux") return ["W/m²", 1e6];
+    if (k === "peq") return ["%", 100];
     return k === "vm" ? ["MPa", 1] : isSf(k) ? ["", 1] : k === "err" ? ["%", 1] : [units.current, UNITS[units.current].f];
   }
 
@@ -4210,7 +4237,8 @@ export class SimController {
     const label = (cls: string, key: string, text: string, v: number, warn = false, tip = sing) => out.push({ v, html: `<div class="sim-probe sim-peak ${cls}${warn ? " warn" : ""}" data-peak="${key}"${warn ? ` title="${tip}"` : ""}><i></i><span>${warn ? "⚠ " : ""}${text}</span></div>` });
     const th = this.plot.kind === "temp" || this.plot.kind === "rise" || this.plot.kind === "flux" ? this.thermalHot() : null;
     if (this.plot.kind === "vm") {
-      const hs = this.hotList(), top = hs.findIndex(h => !h.singular);
+      // a load step before full load: the hot spots are those of full load, so only the step's own highest value
+      const hs = this.midStep() ? [] : this.hotList(), top = hs.findIndex(h => !h.singular);
       hs.forEach((h, i) => { if (mk && !mk[h.v]) return; if (h.singular || i === top || i === this.hotSel) label("hot", `h${i}`, `<b>${i + 1}</b> <span translate="no">${val(h.vm)}</span>`, h.v, h.singular); });
       if (!hs.length || (mk && !hs.some(h => mk[h.v]))) label("max", "max", `${esc(t("Max"))} <span translate="no">${val(a[hi])}</span>`, hi);
     } else if (isSf(this.plot.kind)) label("min", "min", `${esc(t("Min"))} <span translate="no">${val(a[lo])}</span>`, lo);
@@ -4434,10 +4462,49 @@ export class SimController {
     r.passes[r.passes.length - 1] = { ...full, vm: T.frames[k], maxVm: T.max[k], thermal: { ...full.thermal!, min: T.min[k], max: T.max[k], applied: T.put[k], ...(comps ? { comps } : {}) } };
   }
 
+  /**
+   * Nonlinear results (11c-1): shows load step `i`; the shown pass becomes that step's displacement, stress and
+   * plastic strain (reactions, energy and passes stay those of full load).
+   */
+  private useStep(r: Results, i: number) {
+    const full = r.nl ?? r.passes.at(-1);
+    const S = full?.nlSteps;
+    if (!full || !S?.lambda.length || r.cases) return;
+    r.nl = full;
+    const k = Math.max(0, Math.min(S.lambda.length - 1, i));
+    this.frame = k;
+    r.passes[r.passes.length - 1] = k === S.lambda.length - 1 ? full : { ...full, u: S.u[k], vm: S.vm[k], ...(S.peq?.[k] ? { peq: S.peq[k] } : {}), maxU: S.maxU[k], maxVm: S.maxVm[k] };
+  }
+
+  /** A nonlinear result shown at a load step before full load. */
+  private midStep(): boolean {
+    const r = this.res;
+    return !!r?.nl?.nlSteps && !r.cases && r.passes.at(-1) !== r.nl;
+  }
+
+  /** The steps the legend's slider walks: a warm-up's output times, or a nonlinear solve's load steps. */
+  private steps(): { n: number; text: (k: number) => string; play: string } | null {
+    const r = this.res, T = r?.tr?.transient;
+    if (T) return { n: T.times.length, text: k => timeText(T.times[k]), play: "Play the warm-up" };
+    const S = r && !r.cases ? r.nl?.nlSteps : undefined;
+    if (S && S.lambda.length > 1) return { n: S.lambda.length, text: k => t("{p} % of the load", { p: String(Math.round(S.lambda[k] * 1000) / 10) }), play: "Play the loading" };
+    return null;
+  }
+
   /** Steps the shown time; `paint` = only the colours (playback), else the whole plot, probes and labels. */
   private seek(i: number, paint = false) {
     const r = this.res;
-    if (!r?.tr?.transient) return;
+    if (!r) return;
+    if (!r.tr?.transient) {
+      if (!r.nl?.nlSteps || r.cases) return;
+      this.useStep(r, i);
+      if (this.plot.on) this.showPlot();
+      this.probeKey = "";
+      this.syncProbes();
+      this.renderLegendTime();
+      if (!paint) { this.syncPath(); this.renderAll(); }
+      return;
+    }
     this.useFrame(r, i);
     if (paint && this.overlay && (this.plot.kind === "temp" || this.plot.kind === "rise") && !this.iso.on && !this.mask) this.paintFrame();
     else if (this.plot.on) this.showPlot();
@@ -4461,12 +4528,12 @@ export class SimController {
   }
 
   private startPlay() {
-    const T = this.res?.tr?.transient;
-    if (!T || this.playTimer) return;
-    if (this.frame >= T.times.length - 1) this.seek(0, true);
-    const fps = 8 * this.speed;
+    const st = this.steps();
+    if (!st || this.playTimer) return;
+    if (this.frame >= st.n - 1) this.seek(0, true);
+    const fps = (this.res?.tr ? 8 : 4) * this.speed;
     this.playTimer = window.setInterval(() => {
-      const n = this.res?.tr?.transient?.times.length ?? 0;
+      const n = this.steps()?.n ?? 0;
       if (!n || this.frame >= n - 1) { this.stopPlay(); this.seek(this.frame); return; }
       this.seek(this.frame + 1, true);
     }, 1000 / fps);
@@ -4483,24 +4550,27 @@ export class SimController {
   /** The legend's time row, updated in place while playing. */
   private renderLegendTime() {
     this.renderSummary();
-    const T = this.res?.tr?.transient, el = document.querySelector<HTMLElement>("#sim-legend .sim-time");
+    const T = this.steps(), el = document.querySelector<HTMLElement>("#sim-legend .sim-time");
     if (!T || !el) return;
     const k = Math.max(0, this.frame), r = el.querySelector<HTMLInputElement>("input[data-k=time]"), v = el.querySelector("[data-v=ttime]"), b = el.querySelector("[data-a=tplay]");
     if (r && document.activeElement !== r) r.value = String(k);
-    if (v) v.textContent = timeText(T.times[k]);
-    if (b) { b.textContent = this.playTimer ? "❚❚" : "▶"; b.setAttribute("aria-pressed", String(!!this.playTimer)); b.setAttribute("title", t(this.playTimer ? "Pause" : "Play the warm-up")); }
+    if (v) v.textContent = T.text(k);
+    if (b) { b.textContent = this.playTimer ? "❚❚" : "▶"; b.setAttribute("aria-pressed", String(!!this.playTimer)); b.setAttribute("title", t(this.playTimer ? "Pause" : T.play)); }
+    const note = el.querySelector<HTMLElement>("[data-v=stepnote]");
+    if (note) note.hidden = !!this.res?.tr || k >= T.n - 1;
   }
 
   /** The legend row of a transient result: time slider, play/pause and the time shown. */
   private legendTimeHtml(): string {
-    const T = this.res?.tr?.transient;
+    const T = this.steps();
     if (!T) return "";
-    const k = Math.max(0, this.frame);
-    return `<div class="sim-time"><button class="btn small" data-a="tplay" aria-pressed="${!!this.playTimer}" title="${esc(t(this.playTimer ? "Pause" : "Play the warm-up"))}">${this.playTimer ? "❚❚" : "▶"}</button>`
-      + `<input type="range" data-k="time" min="0" max="${T.times.length - 1}" step="1" value="${k}" aria-label="${esc(t("Time"))}" />`
-      + `<span data-v="ttime" translate="no">${esc(timeText(T.times[k]))}</span>`
+    const k = Math.max(0, Math.min(T.n - 1, this.frame)), warm = !!this.res?.tr;
+    return `<div class="sim-time"><button class="btn small" data-a="tplay" aria-pressed="${!!this.playTimer}" title="${esc(t(this.playTimer ? "Pause" : T.play))}">${this.playTimer ? "❚❚" : "▶"}</button>`
+      + `<input type="range" data-k="time" min="0" max="${T.n - 1}" step="1" value="${k}" aria-label="${esc(t(warm ? "Time" : "Load step"))}" />`
+      + `<span data-v="ttime" translate="no">${esc(T.text(k))}</span>`
       + `<select data-k="speed" aria-label="${esc(t("Speed"))}" title="${esc(t("Speed"))}">${[0.25, 0.5, 1, 2, 4].map(x => `<option value="${x}"${x === this.speed ? " selected" : ""}>×${x}</option>`).join("")}</select>`
-      + `<button class="btn small" data-a="gif" title="${esc(t("Save the warm-up as an animated GIF of the current view"))}">GIF</button></div>`;
+      + (warm ? `<button class="btn small" data-a="gif" title="${esc(t("Save the warm-up as an animated GIF of the current view"))}">GIF</button>`
+        : `<p class="sim-note" data-v="stepnote"${k >= T.n - 1 ? " hidden" : ""}>${esc(t("Reactions and the passes table are at full load."))}</p>`) + `</div>`;
   }
 
   /** Each probe's temperature over the run (from the plot surface), °C per output time. */
@@ -4581,6 +4651,7 @@ export class SimController {
     // the error estimate compares two passes
     if (this.plot.kind === "err" && r.pass < 2) this.plot.kind = "vm";
     if (this.plot.kind === "cstate" && !r0.cstate) this.plot.kind = "vm";
+    if (this.plot.kind === "peq" && !r0.peq) this.plot.kind = "vm";
     const val = this.values(r, this.plot.kind), sf = isSf(this.plot.kind);
     // one component alone: only its points are drawn, and the colour scale is its own
     const alone = this.aloneDom(), dom = r0.dom;
@@ -4592,7 +4663,15 @@ export class SimController {
     // a transient result keeps one colour scale over the whole run, so the slider shows the part warming
     const run = res.tr?.transient;
     if (run && (this.plot.kind === "temp" || this.plot.kind === "rise") && !mask) { const d = this.plot.kind === "rise" ? this.ambient() : 0; lo = Math.min(...run.min) - d; hi = Math.max(...run.max) - d; }
-    if (this.plot.kind === "vm" || this.plot.kind === "u" || this.plot.kind === "err" || this.plot.kind === "flux") lo = 0;
+    // results over the load steps keep one scale for every step, so the slider shows the stress and strain grow
+    const S = res.nl?.nlSteps;
+    if (S && !mask && !r0.modes) {
+      const k = this.plot.kind;
+      if (k === "vm") hi = Math.max(...S.maxVm);
+      else if (k === "u") hi = Math.max(...S.maxU);
+      else if (k === "peq" && res.nl?.peq) { hi = 0; for (const v of res.nl.peq) if (v > hi) hi = v; }
+    }
+    if (this.plot.kind === "vm" || this.plot.kind === "u" || this.plot.kind === "err" || this.plot.kind === "flux" || this.plot.kind === "peq") lo = 0;
     // a difference: symmetric about 0, warmer than the map red, cooler blue
     const dmap = this.plot.kind === "dmap";
     if (dmap) [lo, hi] = deltaRange(mask ? val.filter((_v, i) => mask[i]) : val);
@@ -5056,6 +5135,13 @@ export class SimController {
 
   /** What the report says: the study, its set-up and the results of the last pass, in the UI language. */
   private reportOf(): SimReport | null {
+    const r = this.res, S = r && !r.cases ? r.nl?.nlSteps : undefined, at = this.frame;
+    if (!r || !S || at === S.lambda.length - 1) return this.reportOf0();
+    this.useStep(r, S.lambda.length - 1);   // the report is of full load, whatever step is shown
+    try { return this.reportOf0(); } finally { this.useStep(r, at); this.showPlot(); }
+  }
+
+  private reportOf0(): SimReport | null {
     this.repMarks = [];
     const doc = this.host.doc(), st = this.study(), res = this.res, last = res?.passes.at(-1);
     if (!doc || !st || !res || !last || this.stale()) return null;
@@ -5131,6 +5217,15 @@ export class SimController {
     if (pc) rows.push([t("Safety factor of the walls"), pc.skin == null ? "–" : sig(pc.skin)], [t("Safety factor of the infill"), pc.core == null ? "–" : sig(pc.core)],
       [t("Safety factor of the layer bond"), pc.bond == null ? "–" : sig(pc.bond)], [t("Printed mass"), `${sig(pc.mass * 1000)} g`]);
     kv(rows);
+    const S = !this.enveloped && !res.cases ? res.nl?.nlSteps : undefined;
+    if (S && S.lambda.length > 1) {
+      const uf = UNITS[units.current].f, c = loadCurve(S), fy = firstYield(S, last.plastic ? this.yieldAt(last, 0) : 0);
+      blocks.push({ kind: "h", text: t("Over the load") });
+      blocks.push({ kind: "series", times: c.load.map(l => l * 100), lines: [{ name: t("Largest displacement"), v: c.u.map(u => u * uf), color: SERIES_COLORS[0] }],
+        label: t("Largest displacement, {u}, against the share of the load", { u: units.current }), endText: "100 %" });
+      if (fy != null) blocks.push({ kind: "p", text: t("Yield starts at about {p} % of the load", { p: sig(fy * 100) }) });
+      else if (last.plastic) blocks.push({ kind: "p", text: t("Nothing reaches yield up to full load") });
+    }
     const keep = { ...this.plot };
     const kinds: PlotKind[] = ["vm", "u", ...(this.hasYield() ? ["sf" as PlotKind] : []), ...(this.fatigueReady() ? ["fsf" as PlotKind] : [])];
     for (const k of kinds) this.pushImage(blocks, this.capture(k));
@@ -5988,6 +6083,7 @@ export class SimController {
       if (bal.off != null) html += `<dt title="${esc(t("How far the reactions are from balancing the applied loads, as a share of the load"))}">${esc(t("Out of balance"))}</dt><dd data-v="balance"${bal.off > 1 ? ' class="sim-low"' : ""}>${pct(bal.off).replace("<", "&lt;")} %</dd>`;
     }
     html += `</dl>`;
+    if (!env && r.nl?.nlSteps && !r.cases) html += this.overLoadHtml(r.nl);
     if (!env) html += this.printResultsHtml(last);
     html += this.fatigueResultsHtml(last, peak);
     if (!env) html += `<table class="sim-passes"><thead><tr><th>${esc(t("Pass"))}</th><th>${esc(t("Unknowns"))}</th><th>${esc(t("Energy change"))}</th><th>${esc(t("Est. error"))}</th><th>${esc(t("Time"))}</th></tr></thead><tbody>`
@@ -6524,7 +6620,7 @@ export class SimController {
     const [unit, f] = this.plotUnit();
     const modes = r!.modes, mi = this.modeIndex(r);
     const thermal = !!r!.thermal;
-    const plots = PLOTS.filter(([id]) => thermal ? THERMAL_PLOTS.includes(id) && (id !== "err" || r!.pass > 1) && (id !== "dmap" || !!this.mapCompare()) : modes ? MODE_PLOTS.includes(id) : !THERMAL_PLOTS.includes(id) || id === "err" ? (id !== "sf" || this.hasYield()) && (id !== "fsf" || this.fatigueReady()) && (id !== "err" || r!.pass > 1) && (id !== "cstate" || !!r!.cstate) : false);
+    const plots = PLOTS.filter(([id]) => thermal ? THERMAL_PLOTS.includes(id) && (id !== "err" || r!.pass > 1) && (id !== "dmap" || !!this.mapCompare()) : modes ? MODE_PLOTS.includes(id) : !THERMAL_PLOTS.includes(id) || id === "err" ? (id !== "sf" || this.hasYield()) && (id !== "fsf" || this.fatigueReady()) && (id !== "err" || r!.pass > 1) && (id !== "cstate" || !!r!.cstate) && (id !== "peq" || !!r!.peq) : false);
     const top = sf && this.range[1] >= SF_TOP ? `${SF_TOP}+` : sig(this.range[1] * f);
     const buckles = !!modes?.some(m => m.factor != null), shapeName = t(buckles ? "Buckling shape" : "Mode shape");
     const modeSel = modes ? `<label class="ana-row"><span>${esc(shapeName)}</span><select data-k="mode" aria-label="${esc(shapeName)}">${modes.map((m, i) => `<option value="${i}"${i === mi ? " selected" : ""}>${i + 1}: ${m.factor != null ? `× ${sig(m.factor)}` : m.rigid ? esc(t("rigid body")) : `${sig(m.hz)} Hz`}</option>`).join("")}</select></label>` : "";
@@ -6563,6 +6659,7 @@ export class SimController {
     const st = this.study();
     if (a === "fold") { this.toggleFold(b); return; }
     if (a === "tcsv") { this.exportTransient(); return; }
+    if (a === "nlcsv") { this.exportSteps(); return; }
     if (a === "balcsv") { this.exportBalance(); return; }
     if (a === "cmpmap") { void this.pickMap(); return; }
     if (a === "mapclear" && st) { this.maps.delete(st.id); this.mapMemo = null; if (this.plot.kind === "dmap") this.plot.kind = "temp"; this.renderTree(); this.showPlot(); this.renderLegend(); return; }

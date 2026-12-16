@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.996.0] - 2026-12-16
+
+### Added
+
+- Studies with Large deflection or Plasticity keep the results at each load step. A slider under the colour scale steps through the loading (Play runs it), and the plot, deformed shape and labels follow the shown step; reactions and the passes table stay at full load, and a note says so. A new section Over the load draws the largest displacement against the share of the load, says at about what share yield starts, and saves the displacement, stress and plastic strain at each step as a CSV file. The report shows the same chart and line.
+
 ## [1.995.0] - 2026-12-16
 
 ### Added
@@ -7108,7 +7114,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.995.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.996.0...HEAD
+[1.996.0]: https://github.com/kothf/step-viewer/compare/v1.995.0...v1.996.0
 [1.995.0]: https://github.com/kothf/step-viewer/compare/v1.994.0...v1.995.0
 [1.994.0]: https://github.com/kothf/step-viewer/compare/v1.993.0...v1.994.0
 [1.993.0]: https://github.com/kothf/step-viewer/compare/v1.992.0...v1.993.0

@@ -291,8 +291,15 @@ export interface StaticProblem {
     geo?: boolean;
     /** Von Mises plasticity (FR-SOL-041): yield stress MPa and tangent modulus MPa (absent or 0 = perfectly plastic). */
     plastic?: { sy: number; et?: number };
+    /** Results at these points after each load step (FR-RES-050): displacement, von Mises and plastic strain. */
+    frames?: { pos: ArrayLike<number>; nrm?: ArrayLike<number> };
   };
 }
+
+/** Most load steps kept with their results at the plot points (past it, the last one is replaced). */
+export const NL_FRAMES = 40;
+/** The results at the plot points after each load step. */
+export interface NlFrames { lambda: number[]; u: Float32Array[]; vm: Float32Array[]; peq?: Float32Array[] }
 
 export interface Mode {
   /** Natural frequency, Hz (0 for a rigid-body motion). */
@@ -383,6 +390,7 @@ export interface StaticResult {
     steps: { lambda: number; iters: number; inner: number }[]; reached: number; factors: number; newton: number; gmres: number;
     /** With plasticity: volume points yielded, of all, and the largest equivalent plastic strain. */
     plastic?: { yielded: number; sites: number; peq: number };
+    frames?: NlFrames;
   };
   reversed?: number | null;
   /** Stress at a point [xx, yy, zz, xy, yz, zx], MPa. */
@@ -2308,11 +2316,12 @@ export function solveStatic(pb: StaticProblem): StaticResult {
       }
       model.sy = syE; model.hp = hpE;
     }
-    const r = solveNonlinear(model, pb.nonlinear);
+    const fr = pb.nonlinear.frames, frames = fr ? stepFrames(grid, bas, fr.pos, fr.nrm, off, nbs, !!(pl && pl.sy > 0)) : null;
+    const r = solveNonlinear(model, { ...pb.nonlinear, ...(frames ? { onStep: frames.take } : {}) });
     xs = r.x; nlRes = r;
     nlInfo = {
       steps: r.steps.map(q => ({ lambda: q.lambda, iters: q.iters, inner: q.inner })), reached: r.reached, factors: r.factors, newton: r.newton, gmres: r.gmres,
-      ...(r.plastic ? { plastic: r.plastic } : {}),
+      ...(r.plastic ? { plastic: r.plastic } : {}), ...(frames ? { frames: frames.out } : {}),
     };
   }
   const t4 = now();
@@ -2682,6 +2691,44 @@ export function solveStatic(pb: StaticProblem): StaticResult {
       ];
     },
   };
+}
+
+/** Reads displacement, von Mises and plastic strain at the plot points after each load step of a nonlinear solve. */
+function stepFrames(grid: Grid, bas: Basis, pos: ArrayLike<number>, nrm: ArrayLike<number> | undefined, off: ArrayLike<number>, nbs: ArrayLike<number>, plastic: boolean) {
+  const n = pos.length / 3, eps = 1e-6 * grid.h;
+  const P = new Float64Array(3 * n);
+  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) P[3 * i + c] = pos[3 * i + c] - (nrm ? eps * nrm[3 * i + c] : 0);
+  const cells = grid.cellsOf(pos, nrm, eps), E = new Int32Array(n).fill(-1);
+  for (let i = 0; i < n; i++) {
+    const c = cells[i] > -2 ? cells[i] : grid.cellOf(P[3 * i], P[3 * i + 1], P[3 * i + 2]);
+    if (c >= 0) E[i] = grid.cells[c].el;
+  }
+  const out: NlFrames = { lambda: [], u: [], vm: [], ...(plastic ? { peq: [] } : {}) };
+  const G = new Float64Array(9), s6 = new Float64Array(6), S = new Float64Array(9), Q = new Float64Array(9);
+  const take = (lambda: number, x: Float64Array, cauchyAt: NlResult["cauchyAt"], at: NlResult["at"]) => {
+    const u = new Float32Array(3 * n), vm = new Float32Array(n), pq = plastic ? new Float32Array(n) : null;
+    for (let i = 0; i < n; i++) {
+      const e = E[i];
+      if (e < 0) continue;
+      const px = P[3 * i], py = P[3 * i + 1], pz = P[3 * i + 2], El = grid.elems[e];
+      bas.eval(px, py, pz, El.c, El.s);
+      G.fill(0);
+      let ux = 0, uy = 0, uz = 0;
+      for (let a = 0, o = off[e]; a < nbs[e]; a++, o += 3) {
+        const va = bas.v[a];
+        ux += va * x[o]; uy += va * x[o + 1]; uz += va * x[o + 2];
+        for (let c = 0; c < 3; c++) { const v = x[o + c]; G[c * 3] += v * bas.g[3 * a]; G[c * 3 + 1] += v * bas.g[3 * a + 1]; G[c * 3 + 2] += v * bas.g[3 * a + 2]; }
+      }
+      u[3 * i] = ux; u[3 * i + 1] = uy; u[3 * i + 2] = uz;
+      vm[i] = vonMises(Array.from(cauchyAt(e, px, py, pz, G, s6)));
+      if (pq) pq[i] = at(e, px, py, pz, G, S, Q);
+    }
+    // full: every other frame goes (the first stays), so the frames keep spanning the whole load
+    if (out.lambda.length >= NL_FRAMES) for (const a of [out.lambda, out.u, out.vm, out.peq]) if (a) { const k = (a as unknown[]).filter((_, j) => j % 2 === 0); (a as unknown[]).length = 0; (a as unknown[]).push(...k); }
+    out.lambda.push(lambda); out.u.push(u); out.vm.push(vm);
+    if (pq) out.peq!.push(pq);
+  };
+  return { out, take };
 }
 
 /** The loads of a thermal strain (`StaticProblem.thermo`): traction β ΔT n on its surface, body force −β ∇T. */
