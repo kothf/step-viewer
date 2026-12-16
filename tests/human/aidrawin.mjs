@@ -6,6 +6,7 @@
 // AD5-2 a two-page PDF: page 2 picked and sent; the cylinder Ø50 × 20 with a Ø10 hole = 37,699.11 mm³;
 // AD5-3 an inch DXF: the texts and units go with the picture; the table is in mm (101.6 × 60.96 × 10.16);
 // AD5-4 Fill in by hand with no model call: block 100 × 60 × 10 + corner fillet R5 = 59,785.40 mm³; Discard closes it;
+// AD5-6 a stepper motor: bosses with no place are centred, square pins under it; it builds.
 // AD5-5 Russian: no English left in the section, axe finds nothing serious.
 import { jsPDF } from "jspdf";
 import { open, snap, check, finish, idle } from "./lib.mjs";
@@ -168,6 +169,33 @@ await idle(pg);
 const gone4 = await pg.evaluate(() => !document.querySelector(".ai-fd-cmp") && !document.querySelector(".ai-review"));
 check("AD5-4", focus4 === "0:L" && seen.length === n4 && near(v4, 60000 - (4 - Math.PI) * 250) && gone4,
   "Fill in by hand: no model call, focus in Length, block + fillet R5 builds; Discard closes the part and the compare", { handShown, focus4, v4, calls: seen.length - n4, gone4 }, img4);
+
+// AD5-6 motor with a centred shaft and pilot, square pins under it
+const MOTOR = { units: "mm", rows: [
+  { kind: "block", L: [42, "verified"], W: [42, "verified"], H: [40, "verified"] },
+  { kind: "boss", d: [22, "verified"], h: [2, "verified"], at: [null, "missing"] },
+  { kind: "boss", d: [5, "verified"], h: [24, "verified"], at: [null, "missing"] },
+  { kind: "pins", d: [0.64, "verified"], len: [3, "verified"], nx: [4, "verified"], ny: [1, "inferred"], px: [2.54, "verified"], py: [null, "missing"], first: [[17.19, 21], "inferred"], square: true },
+] };
+await sendFile("motor.png", "image/png", png);
+await pg.waitForSelector('[data-fd="read"]', { timeout: 30000 });
+replies = [answer(MOTOR)];
+await pg.click('[data-fd="read"]');
+await pg.waitForFunction(() => !document.querySelector("[data-v=fdreading]"), null, { timeout: 60000 });
+await idle(pg);
+const t6 = await pg.evaluate(() => ({
+  at1: document.querySelector('[data-fd-v="1:at"]')?.value, at2: document.querySelector('[data-fd-v="2:at"]')?.value,
+  under: document.querySelector('[data-fd-under="3"]')?.checked, square: document.querySelector('[data-fd-square="3"]')?.checked,
+  why: document.querySelector("[data-v=fdbuildwhy]")?.textContent ?? "" }));
+await pg.click('[data-fd="build"]');
+await waitBuilt();
+const v6 = await vol(), box6 = await txt("[data-v=fdbox]");
+// the shaft passes through the 2 mm pilot
+const want6 = 42 * 42 * 40 + Math.PI * 121 * 2 + Math.PI * 6.25 * (24 - 2) + 0.64 * 0.64 * 3 * 4;
+const img6 = await snap(pg, "motor-built");
+check("AD5-6", t6.at1 === "21, 21" && t6.at2 === "21, 21" && t6.under && t6.square && !t6.why && near(v6, want6, 0.5) && /42 × 42 × 67/.test(box6),
+  "motor: shaft and pilot with no place stand in the middle of the top; square pins under it; the part builds", { t6, v6, want6, box6 }, img6);
+await discard();
 
 // AD5-5 Russian
 await pg.click("#lang-btn");

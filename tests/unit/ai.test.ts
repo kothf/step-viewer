@@ -72,6 +72,10 @@ test("an empty answer is asked for once more", async () => {
   n = 0;
   await assert.rejects(chat(t, C, async () => { n++; return reply(""); }), /empty answer/);
   assert.equal(n, 2);
+  // A cut-off answer that is not JSON is asked for again too.
+  n = 0;
+  assert.equal(await chat(t, C, async () => n++ ? reply("ok") : new Response("  \n{\"choi", { status: 200 })), "ok");
+  assert.equal(n, 2);
 });
 
 function memStore(): TextStore & { map: Map<string, string> } {

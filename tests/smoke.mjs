@@ -22148,6 +22148,18 @@ return JSON.stringify({ out, ev, tm });`);
     const added = await mp.evaluate(() => ({ d: document.querySelector('[data-fd-v="2:d"]')?.value, at: document.querySelector('[data-fd-v="2:at"]')?.value }));
     check(holes.at === "10, 10; 90, 10; 10, 50; 90, 50" && holes.mark === "inferred" && holes.note === "found" && holes.extra === 1 && added.d === "10" && added.at === "50, 30",
       `1.982: Find holes fills hole centres from a DXF's lines and offers the other circle (${JSON.stringify({ holes, added })})`);
+    // 1.999: a Boss row added by hand (Ø10 × 5 at 30, 30) builds on top of the plate: the box grows to 100 × 60 × 13.
+    await mp.selectOption('[data-fd="add"]', "boss");
+    for (const [k, v] of [["d", "10"], ["h", "5"], ["at", "30, 30"]]) { await mp.fill(`[data-fd-v="3:${k}"]`, v); await mp.press(`[data-fd-v="3:${k}"]`, "Tab"); }
+    await mp.click('[data-fd="build"]');
+    await mp.waitForFunction(() => document.querySelectorAll("[data-fd-cmp]").length > 0 && !document.querySelector(".ai-fd-cmp [role=status]"), null, { timeout: 180000 }).catch(() => {});
+    const boss = await mp.evaluate(() => ({
+      vol: window.__sv.model?.last()?.props?.volume ?? 0, box: document.querySelector("[data-v=fdbox]")?.textContent ?? "",
+      rows: [...document.querySelectorAll("[data-fd-cmp]")].map(e => e.textContent.trim()),
+    }));
+    const want = 100 * 60 * 8 - Math.PI * 3.3 * 3.3 * 8 * 4 - Math.PI * 25 * 8 + Math.PI * 25 * 5;
+    check(Math.abs(boss.vol - want) < 0.5 && /100 × 60 × 13/.test(boss.box) && boss.rows.some(r => /Boss 1: made/.test(r)),
+      `1.999: a Boss row built by hand stands on the plate (${JSON.stringify({ boss, want })})`);
     await ctx.close();
   }
   if (inShard(6)) {
