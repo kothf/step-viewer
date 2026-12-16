@@ -149,3 +149,14 @@ export interface CtxCompEdge extends Omit<CtxEdgeGeo, "pts"> { faces: [string, s
  * row-major rigid transform) and the other shown components around it.
  */
 export interface PartContext { host: string; tf: number[]; comps: CtxComp[] }
+
+/** How the assembly around a part edited in context is drawn (FR-ASM-030): see-through, solid, or hidden. */
+export type CtxLook = "see" | "solid" | "hidden";
+export const CTX_LOOKS: readonly CtxLook[] = ["see", "solid", "hidden"];
+
+/** The look chosen last (localStorage `mc:ctxLook`), see-through when none was chosen or the value is unknown. */
+export function readCtxLook(): CtxLook {
+  let v: string | null = null;
+  try { v = localStorage.getItem("mc:ctxLook"); } catch { /* none */ }
+  return (CTX_LOOKS as readonly string[]).includes(v ?? "") ? v as CtxLook : "see";
+}

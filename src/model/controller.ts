@@ -40,7 +40,7 @@ import { defaultToward } from "./flex";
 import { GRID_MAX, GRID_MIN, gridOf, inner as ffInner, keepMoves, moveOf, setMove, type FreeMove } from "./freeform";
 import { parseXyz } from "./curves";
 import { textPolys, TEXT_FONTS } from "../sketch/text";
-import { allCtxRefs, ctxMark, moveEdgeGeo, type AnyCtxRef, type PartContext } from "./context";
+import { allCtxRefs, ctxMark, moveEdgeGeo, readCtxLook, CTX_LOOKS, type AnyCtxRef, type CtxLook, type PartContext } from "./context";
 import type { ModelEdge } from "../sketch/external";
 import { edgeLoops, loopOf, sketchEntEdge, type ConvItem } from "../sketch/convert";
 import { silhouettes } from "../sketch/silhouette";
@@ -410,20 +410,24 @@ export class ModelController {
     this.context = ctx;
     this.ctxView.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } });
     this.ctxView.clear();
-    if (!ctx) { this.host.viewer.invalidate(); return; }
-    if (!this.ctxView.parent) this.host.viewer.scene.add(this.ctxView);
+    const v = this.host.viewer;
+    if (!ctx) { v.modeListeners.delete(this.ctxModeFn); v.invalidate(); return; }
+    if (!this.ctxView.parent) v.scene.add(this.ctxView);
+    v.modeListeners.add(this.ctxModeFn);
     const inv = tfInvert(ctx.tf), e = inv;
     const mat = new THREE.Matrix4().set(e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8], e[9], e[10], e[11], 0, 0, 0, 1);
+    // The section planes are a new array after every change: each context object takes the current one as it is drawn.
+    const clip = (o: THREE.Object3D) => { o.onBeforeRender = (_r, _s, _c, _g, m) => { (m as THREE.Material).clippingPlanes = v.clipPlanes; }; };
     for (const c of ctx.comps) {
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3));
       g.setIndex(new THREE.BufferAttribute(c.index, 1));
       g.computeVertexNormals();
-      const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x8c99a6, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x8c99a6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
       m.matrixAutoUpdate = false;
       m.matrix.copy(mat);
       m.userData.ctx = c;
-      m.renderOrder = 2;
+      clip(m);
       this.ctxView.add(m);
     }
     // Their edges, so they can be seen and converted into sketches (in a group: `ctxAt` raycasts the meshes only).
@@ -436,24 +440,97 @@ export class ModelController {
       if (!seg.length) continue;
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.Float32BufferAttribute(seg, 3));
-      const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x5b6670, transparent: true, opacity: 0.7, depthWrite: false }));
+      const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x5b6670 }));
       l.userData.ctxEdges = c.comp;
-      l.renderOrder = 2;
+      clip(l);
       lines.add(l);
     }
     if (lines.children.length) this.ctxView.add(lines);
     this.ctxView.updateMatrixWorld(true);
-    this.host.viewer.invalidate();
+    this.applyCtxLook();
   }
 
-  /** A flat face of a context component under the pointer, as an external reference, and how far it is. */
-  private ctxAt(x: number, y: number): { ref: PlaneRef | null; dist: number } | null {
-    if (!this.context || !this.ctxView.children.length) return null;
+  /** How the assembly around a part edited in context is drawn: see-through, solid, or not at all (kept for the next time). */
+  private ctxLook: CtxLook = readCtxLook();
+  private ctxModeFn = () => this.applyCtxLook();
+
+  setCtxLook(look: CtxLook) {
+    this.ctxLook = look;
+    try { localStorage.setItem("mc:ctxLook", look); } catch { /* view only */ }
+    this.applyCtxLook();
+    this.renderReturnBar();
+  }
+
+  /** Puts the context in step with its look and the view's display mode (shaded, edges, wireframe, hidden lines, x-ray). */
+  private applyCtxLook() {
+    const v = this.host.viewer, mode = v.mode, look = this.ctxLook;
+    const hidden = look === "hidden";
+    this.ctxView.visible = !hidden;
+    const solid = look === "solid";
+    const xray = mode === "xray";
+    const op = xray ? (solid ? 0.22 : 0.12) : solid ? 1 : 0.3;
+    // Hidden lines: solid context faces hide the lines behind them without being drawn; see-through ones are left out.
+    const faces = !hidden && mode !== "wireframe" && !(mode === "hlr" && !solid);
+    const edges = !hidden && mode !== "shaded";
+    for (const o of this.ctxView.children) {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) continue;
+      const mat = m.material as THREE.MeshLambertMaterial;
+      m.visible = faces;
+      mat.opacity = op;
+      mat.transparent = op < 1;
+      mat.depthWrite = op >= 1 || mode === "hlr";
+      mat.colorWrite = mode !== "hlr";
+      m.renderOrder = op < 1 ? 2 : 0;
+      mat.needsUpdate = true;
+    }
+    this.ctxView.traverse(o => {
+      const l = o as THREE.LineSegments;
+      if (!l.isLineSegments) return;
+      const mat = l.material as THREE.LineBasicMaterial;
+      l.visible = edges;
+      mat.opacity = xray ? 0.5 : solid ? 1 : 0.7;
+      mat.transparent = mat.opacity < 1;
+      mat.depthWrite = !mat.transparent;
+      l.renderOrder = mat.transparent ? 2 : 0;
+      mat.needsUpdate = true;
+    });
+    v.invalidate();
+  }
+
+  /** For tests: how the context is drawn now. */
+  ctxState() {
+    const mesh = this.ctxView.children.find(o => (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined;
+    let line: THREE.LineSegments | undefined;
+    this.ctxView.traverse(o => { if (!line && (o as THREE.LineSegments).isLineSegments) line = o as THREE.LineSegments; });
+    const fm = mesh?.material as THREE.MeshLambertMaterial | undefined, lm = line?.material as THREE.LineBasicMaterial | undefined;
+    return {
+      look: this.ctxLook, shown: this.ctxView.visible, pickable: this.ctxPickable,
+      faces: mesh ? { visible: mesh.visible, opacity: fm!.opacity, colorWrite: fm!.colorWrite, depthWrite: fm!.depthWrite, clip: fm!.clippingPlanes?.length ?? 0 } : null,
+      edges: line ? { visible: line.visible, opacity: lm!.opacity, clip: lm!.clippingPlanes?.length ?? 0 } : null,
+    };
+  }
+
+  /** Whether the context can be picked at all (not while it is hidden). */
+  private get ctxPickable() { return !!this.context && this.ctxLook !== "hidden" && this.ctxView.children.length > 0; }
+
+  /** The first context face under the pointer that a section plane has not cut away. */
+  private ctxHit(x: number, y: number): THREE.Intersection | null {
+    if (!this.ctxPickable) return null;
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const rc = new THREE.Raycaster();
     rc.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), v.camera);
-    const hit = rc.intersectObjects(this.ctxView.children, false)[0];
-    if (!hit || hit.faceIndex == null) return null;
+    const hits = rc.intersectObjects(this.ctxView.children.filter(o => (o as THREE.Mesh).isMesh), false);
+    return hits.find(h => h.faceIndex != null && this.ctxKept(h.point)) ?? null;
+  }
+
+  /** A point of the context (world axes) on the kept side of every section plane. */
+  private ctxKept(p: THREE.Vector3) { return this.host.viewer.clipPlanes.every(pl => pl.distanceToPoint(p) >= -1e-6); }
+
+  /** A flat face of a context component under the pointer, as an external reference, and how far it is. */
+  private ctxAt(x: number, y: number): { ref: PlaneRef | null; dist: number } | null {
+    const hit = this.ctxHit(x, y);
+    if (!hit || !this.context) return null;
     const c = hit.object.userData.ctx as PartContext["comps"][number];
     const face = c.faces.find(f => hit.faceIndex! >= f.triStart && hit.faceIndex! < f.triStart + f.triCount);
     if (!face?.plane || !face.name) return { ref: null, dist: hit.distance };
@@ -526,10 +603,16 @@ export class ModelController {
    */
   private ctxEdgesAt(x: number, y: number, px = 8, face = false): ModelEdge[] {
     const ctx = this.context;
-    if (!ctx || !ctx.comps.some(c => c.edges?.length)) return [];
+    if (!ctx || !this.ctxPickable || !ctx.comps.some(c => c.edges?.length)) return [];
     const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
     const inv = tfInvert(ctx.tf), q = new THREE.Vector3();
-    const scr = (a: number, b: number, c: number): [number, number] => { q.set(...tfPoint(inv, [a, b, c])).project(v.camera); return [r.left + (q.x + 1) / 2 * r.width, r.top + (1 - q.y) / 2 * r.height]; };
+    // A point a section plane cuts away is not on screen.
+    const scr = (a: number, b: number, c: number): [number, number] | null => {
+      q.set(...tfPoint(inv, [a, b, c]));
+      if (!this.ctxKept(q)) return null;
+      q.project(v.camera);
+      return [r.left + (q.x + 1) / 2 * r.width, r.top + (1 - q.y) / 2 * r.height];
+    };
     const segDist = (a: [number, number], b: [number, number]) => {
       const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
       const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2)) : 0;
@@ -540,7 +623,7 @@ export class ModelController {
       let best = Infinity, prev: [number, number] | null = null;
       for (let k = 0; k < ed.pts.length; k += 3) {
         const s2 = scr(ed.pts[k], ed.pts[k + 1], ed.pts[k + 2]);
-        if (prev) best = Math.min(best, segDist(prev, s2));
+        if (prev && s2) best = Math.min(best, segDist(prev, s2));
         prev = s2;
       }
       if (best <= px) near.push({ c, ed, d: best });
@@ -549,9 +632,7 @@ export class ModelController {
     let list = near.map(n => ({ c: n.c, ed: n.ed }));
     if (!list.length && face) {
       // Every edge of the context face under the pointer.
-      const rc = new THREE.Raycaster();
-      rc.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), v.camera);
-      const hit = rc.intersectObjects(this.ctxView.children.filter(o => (o as THREE.Mesh).isMesh), false)[0];
+      const hit = this.ctxHit(x, y);
       const c = hit?.object.userData.ctx as PartContext["comps"][number] | undefined;
       const f = c && c.faces.find(g => hit!.faceIndex! >= g.triStart && hit!.faceIndex! < g.triStart + g.triCount);
       if (c && f?.name) list = (c.edges ?? []).filter(ed => ed.faces.includes(f.name)).map(ed => ({ c, ed }));
@@ -668,13 +749,10 @@ export class ModelController {
 
   /** The face of a context component under the pointer and how far it is from the eye. */
   private ctxFaceAt(x: number, y: number): { c: PartContext["comps"][number]; name: string; dist: number } | null {
-    const v = this.host.viewer, r = v.renderer.domElement.getBoundingClientRect();
-    const rc = new THREE.Raycaster();
-    rc.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), v.camera);
-    const hit = rc.intersectObjects(this.ctxView.children.filter(o => (o as THREE.Mesh).isMesh), false)[0];
+    const hit = this.ctxHit(x, y);
     const c = hit?.object.userData.ctx as PartContext["comps"][number] | undefined;
     const f = c && c.faces.find(g => hit!.faceIndex! >= g.triStart && hit!.faceIndex! < g.triStart + g.triCount);
-    return c && f?.name ? { c, name: f.name, dist: hit!.point.distanceTo(v.camera.position) } : null;
+    return c && f?.name ? { c, name: f.name, dist: hit!.point.distanceTo(this.host.viewer.camera.position) } : null;
   }
 
   /** Select chain on this part: the loop holding `ed` on whichever of its two faces faces the sketch most. */
@@ -719,8 +797,16 @@ export class ModelController {
       bar.setAttribute("role", "status");
       document.getElementById("tab-features")!.prepend(bar);
     }
-    bar.innerHTML = `<span>${esc(this.context ? t("Editing a part in the context of {asm}", { asm: this.returnTo.label }) : t("Editing a part of {asm}", { asm: this.returnTo.label }))}</span><button class="btn small primary" data-a="ret">${esc(t("Return to assembly"))}</button>`;
-    bar.querySelector("button")!.addEventListener("click", () => this.returnToAssembly());
+    const names: Record<CtxLook, string> = { see: "See-through", solid: "Solid", hidden: "Off" };
+    // The look of the assembly around the part (the view's display mode alone draws it shaded, wire or hidden lines).
+    const look = this.context ? `<fieldset class="mc-ctxlook"><legend>${esc(t("Assembly"))}</legend>${CTX_LOOKS.map(k => `<label><input type="radio" name="mc-ctxlook" value="${k}"${this.ctxLook === k ? " checked" : ""}>${esc(t(names[k]))}</label>`).join("")}</fieldset>` : "";
+    bar.innerHTML = `<span>${esc(this.context ? t("Editing a part in the context of {asm}", { asm: this.returnTo.label }) : t("Editing a part of {asm}", { asm: this.returnTo.label }))}</span><button class="btn small primary" data-a="ret">${esc(t("Return to assembly"))}</button>${look}`;
+    bar.querySelector("[data-a=ret]")!.addEventListener("click", () => this.returnToAssembly());
+    for (const r of bar.querySelectorAll<HTMLInputElement>("input[name=mc-ctxlook]")) r.addEventListener("change", () => {
+      if (!r.checked) return;
+      this.setCtxLook(r.value as CtxLook);
+      document.querySelector<HTMLInputElement>(`#mc-ret input[name=mc-ctxlook][value=${r.value}]`)?.focus();
+    });
   }
 
   /** Marks the open part saved (the vault wrote it). */

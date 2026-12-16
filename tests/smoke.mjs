@@ -10824,6 +10824,21 @@ try {
     await mp.waitForFunction(() => document.querySelector("#app").classList.contains("model") && document.querySelector("#mc-ret"));
     await modelIdle();
     const inCtx = await mp.evaluate(() => ({ meshes: window.__sv.modeller.ctxView.children.filter(o => o.isMesh).length, bar: document.querySelector("#mc-ret")?.textContent }));
+    // 1.1002: the context follows the display style and the look radios (See-through / Solid / Off).
+    const look = {};
+    for (const m of ["hlr", "wireframe", "xray", "shadedEdges"]) {
+      await mp.evaluate(mode => document.querySelector(`#display-mode button[data-mode="${mode}"]`)?.click(), m);
+      look[m] = await mp.evaluate(() => window.__sv.modeller.ctxState());
+    }
+    for (const v of ["solid", "hidden", "see"]) {
+      await mp.click(`#mc-ret input[name="mc-ctxlook"][value="${v}"]`);
+      look[v] = await mp.evaluate(() => window.__sv.modeller.ctxState());
+    }
+    check(look.hlr.faces.colorWrite === false && look.hlr.edges.visible && !look.wireframe.faces.visible && look.wireframe.edges.visible
+      && look.xray.faces.opacity < 0.2 && look.shadedEdges.faces.colorWrite
+      && look.solid.faces.opacity === 1 && look.solid.faces.depthWrite && look.hidden.shown === false && look.hidden.pickable === false
+      && look.see.shown && look.see.faces.opacity < 1,
+      `asm 1.1002: the assembly around a part edited in context follows the display style and the look choice (${JSON.stringify(look)})`);
     await mp.evaluate(() => window.__sv.viewer.viewFrom(new window.__sv.viewer.camera.position.constructor(1, -1, 0.8), false));
     await mp.evaluate(() => { const v = window.__sv.viewer, V = v.camera.position.constructor; v.fit(false, new v.bounds.constructor(new V(-30, -30, -25), new V(30, 30, 10))); });
     await mp.waitForTimeout(200);
