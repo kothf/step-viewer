@@ -61,6 +61,30 @@ Assemblies with hinge mates (`src/asm/solver.ts`), motors and trace paths in mot
 | FR-LS-009 | The assembly's trace passes through the target points within the result's deviation plus 0.1 % of the path size. | P1 |
 | FR-LS-010 | Every string has a Russian entry; Help topic "Linkage from path". | P1 |
 
+## 4a. Functional requirements (LS2)
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| FR-LS-011 | Path from a sketch: the window lists the open part's sketches that hold one chain of curves (lines, arcs, circles, splines, ellipses); picking one fills the points evenly along the chain by length (count chosen, 5 to 40), every point on the curves. A closed chain gives a closed path. | P1 |
+| FR-LS-012 | Fixed pivots: the crank pivot A0 and the rocker pivot B0 can each be free or fixed at a typed X, Y. A fixed pivot is held exactly in every result. | P1 |
+| FR-LS-013 | Pivot region: a rectangle (X from/to, Y from/to) both ground pivots must lie in. | P1 |
+| FR-LS-014 | Length limits: longest bar and shortest bar (any of crank, coupler, rocker, ground). | P1 |
+| FR-LS-015 | The pivots, the region and a fixed pivot are drawn on the drawing area. | P1 |
+| FR-LS-016 | Limits that cannot hold together (shortest above longest, both pivots fixed on one point, a fixed pivot outside the region, an empty region, a ground between fixed pivots or within the region that breaks a length limit) are refused before Find, at the field, with the reason. | P1 |
+| FR-LS-017 | A result that misses a limit says which, and is listed after the results that keep them. | P1 |
+| FR-LS-018 | Every new string has a Russian entry; the Help topic covers sketches and limits. | P1 |
+
+Measured while building LS2: a fixed pivot costs accuracy (the D step goes from 2.97 % free to 3.5 to 5.2 % with A0 fixed at four places), and limits cut most random starting shapes, so with any limit set the search tries 10,000 shapes and fits 96 (5.2 → 4.8 % on the worst seed).
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-LS2-1 | AT-LS1-1's points with A0 fixed at (0, 0) and B0 at (100, 0) | point deviation ≤ 0.2 % D, both pivots within 1e-9 mm |
+| AT-LS2-2 | AT-LS1-4's D step with A0 fixed at (40, −60) | point deviation ≤ 6 % D, A0 exact |
+| AT-LS2-3 | AT-LS1-3's ellipse with both pivots in the region X −60..60, Y −110..−40 | point deviation ≤ 3 % D, pivots inside within 1e-3 D, no miss |
+| AT-LS2-4 | AT-LS1-3's ellipse with the longest bar at most 0.8 D | point deviation ≤ 3 % D, longest bar ≤ 0.8 D (1e-3 D), no miss |
+| AT-LS2-5 | a sketch chain line + arc + spline, 16 points | every point within 1e-6 mm of its curve, neighbouring points equally far apart along the chain within 1 % |
+| AT-LS2-6 | limits that cannot hold: A0 fixed at (0, 200) with the region X −60..60, Y −110..−40; a 1 × 1 mm region with the shortest bar 30 mm; shortest above longest | refused before Find (E-LS-PIVOTOUT, E-LS-GROUNDSHORT, E-LS-LENS); a result off a limit is named by `limitMisses` and ranked after every result that keeps its limits |
+
 ## 5. Method
 
 Parameters: A0, ground angle, ln a, ln b, ln c, ln d, ln p, α, the first crank angle and one increment per point (log increments, so the order is kept). Residuals: the coupler point minus the target at each point's crank angle, plus penalties (Grashof crank-rocker with a margin, assembly, link lengths between 0.02 and 4 path sizes, open path within one turn). Starts: random crank-rockers whose coupler curve, sampled at even crank angles, is placed onto the points by the best similarity (rotation, scale, shift; every cyclic shift for a closed path, both directions). Levenberg–Marquardt with a numeric Jacobian on the best starts, then the best few refined. Final numbers on a 720-sample curve.
@@ -81,7 +105,7 @@ Measured while building LS1: AT-LS1-4 was first set at 2 %. The best sound linka
 
 ## 7. Data model
 
-No new document data: the result becomes an ordinary assembly (`AsmDoc` with parts, mates and `motions`). The dialog keeps its last points in localStorage `mc:linkagePath`.
+LS2 adds the limits to the same localStorage entry. No new document data: the result becomes an ordinary assembly (`AsmDoc` with parts, mates and `motions`). The dialog keeps its last points in localStorage `mc:linkagePath`.
 
 ## 8. Risks
 

@@ -23125,6 +23125,26 @@ return res.maxDisplacement;`);
       await lp.waitForTimeout(200);
     }
     const devText = await lp.$eval("[data-v=lkdev]", e => e.textContent).catch(() => "");
+    // 1.1002.0 (LS2): a word as the longest bar is refused under the limits; a fixed crank pivot is kept by the best result.
+    await lp.click("details.lk-lim > summary");
+    await lp.check("[data-lkon=max]");
+    await lp.fill("[data-lkl=max]", "abc");
+    await lp.press("[data-lkl=max]", "Tab");
+    const lim = await lp.evaluate(() => ({ shown: !document.querySelector("[data-v=lklimbad]").hidden, find: !document.querySelector("[data-lk=find]").disabled }));
+    await lp.uncheck("[data-lkon=max]");
+    await lp.check("[data-lkon=a0]");
+    await lp.fill("[data-lkl=a0x]", "0");
+    await lp.fill("[data-lkl=a0y]", "-60");
+    await lp.press("[data-lkl=a0y]", "Tab");
+    await lp.click("[data-lk=find]");
+    let fixed = null;
+    for (let i = 0; i < 900; i++) {
+      fixed = await lp.evaluate(async () => { const x = (await window.__sv.linkage()).s; const r = x?.results[0]; return x && { running: x.running, n: x.results.length, a0: r?.linkage.a0, misses: r?.misses.length, cell: document.querySelector("tr.lk-ritem [data-v=lkmiss]")?.textContent }; });
+      if (fixed && !fixed.running && fixed.n > 0) break;
+      await lp.waitForTimeout(200);
+    }
+    check(lim.shown && !lim.find && fixed?.n > 0 && Math.hypot(fixed.a0[0], fixed.a0[1] + 60) < 0.01 && fixed.misses === 0 && fixed.cell === "Kept",
+      `linkage 1.1002.0: a word as the longest bar is refused and keeps Find off; the best linkage keeps a fixed crank pivot (${JSON.stringify({ lim, fixed })})`);
     await lp.click("[data-lk=make]");
     await lp.waitForFunction(() => window.__sv.asm?.doc?.components?.length >= 4, null, { timeout: 120000 });
     const asm = await lp.evaluate(() => { const d = window.__sv.asm.doc, m = d.motions?.[0]; return { comps: d.components.length, study: m?.name, motor: !!m?.tracks?.some(t => t.kind === "motor"), traces: (m?.traces ?? []).length }; });
