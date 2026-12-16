@@ -59,6 +59,8 @@ export interface StudyProblem {
   relief?: boolean;
   /** Large deflection (FR-SOL-040): the load followed in steps. */
   large?: boolean;
+  /** Plasticity (FR-SOL-041): the slope past yield, MPa (0 = none); the yield strength comes with the material. */
+  plastic?: { et: number };
   /** Which study item each entry of `fixed` is. */
   supportIds: string[];
   /** Connectors between two sets of faces and masses spread over faces (FR-CON-023), with the connectors' ids. */
@@ -282,6 +284,7 @@ export function studyProblem(st: Study, b: SimBody): StudyProblem {
   const relief = !!st.settings.relief && st.kind !== "modal";
   if (relief) out.relief = true;
   if (st.settings.large && st.kind === "static") out.large = true;
+  if (st.settings.plastic && st.kind === "static") out.plastic = { et: Math.max(0, st.settings.tangent ?? 0) };
   for (const s of st.supports) {
     if (off.has(s.id) || relief || isThermalType(s.type)) continue;
     const moved = (sup: Support) => {
@@ -471,6 +474,8 @@ export interface PassResult {
   energy: number;
   /** Large deflection: load steps, Newton iterations and the share of the load reached (1 = all). */
   large?: { steps: number; newton: number; reached: number };
+  /** Plasticity: load steps, the share of the load reached (1 = all; less = the part gave way), the share of the material yielded and the largest plastic strain. */
+  plastic?: { steps: number; newton: number; reached: number; yielded: number; peq: number };
   /** An assembly: the pairs of components found joined (by region index), with the area they share, mm². */
   contacts?: Contact[];
   /** active-set steps of a pass with separating contact, and whether it settled (FR-CON-010) */
@@ -1371,6 +1376,14 @@ export function tempField(inp: RunInput): TempField {
   };
 }
 
+/** The nonlinear part of a static solve: large deflection, plasticity or both (E-SIM-NOYIELD: no yield strength). */
+function nonlinearOf(inp: RunInput): { nonlinear: { geo: boolean; plastic?: { sy: number; et: number } } } | null {
+  const pl = inp.problem.plastic;
+  if (!inp.problem.large && !pl) return null;
+  if (pl && !(inp.mat.sy && inp.mat.sy > 0)) throw new Error("E-SIM-NOYIELD");
+  return { nonlinear: { geo: !!inp.problem.large, ...(pl ? { plastic: { sy: inp.mat.sy!, et: pl.et } } : {}) } };
+}
+
 export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number, y: number, z: number) => boolean) => void): Generator<PassResult> {
   if (inp.problem.problems.length) throw new Error(`${inp.problem.problems[0].code}: ${inp.problem.problems[0].id}`);
   const field = inp.problem.thermo ? tempField(inp) : undefined;
@@ -1416,7 +1429,7 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
       lo: inp.body.lo, hi: inp.body.hi, inside, h, p, grid, prev, degrees, domains, gap: inp.asm?.gap, links: inp.asm?.links, bolts: inp.bolts, welds: inp.welds, connectors: inp.problem.connectors, masses: inp.problem.masses,
       mat: { E: inp.mat.E, nu: inp.mat.nu, rho: inp.mat.rho }, ...(pfield ? { print: pfield } : {}),
       fixed: inp.problem.fixed, loads: inp.problem.loads, gravity: inp.problem.gravity, spin: inp.problem.spin, relief: inp.problem.relief, memory: inp.memory,
-      ...(inp.problem.large ? { nonlinear: {} } : {}),
+      ...(nonlinearOf(inp) ?? {}),
       ...(field ? { thermo: { alpha: inp.temp!.alpha, ...(domains && inp.temp!.alphas ? { alphas: inp.temp!.alphas } : {}), ref: inp.problem.thermo!.ref, field, tris: inp.problem.thermo!.tris } } : {}),
     });
     grid = r.grid;
@@ -1452,7 +1465,7 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
       }
       if (need > (inp.memory ?? memoryBudget())) capped = Math.ceil(need / 2 ** 20);
     }
-    yield { ...(print ? { print } : {}), pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, ...(r.nonlinear ? { large: { steps: r.nonlinear.steps.length, newton: r.nonlinear.newton, reached: r.nonlinear.reached } } : {}), change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.contactSteps !== undefined ? { contactSteps: r.contactSteps, contactSettled: r.contactSettled, ...(r.contactPts ? { cstate: contactState(r.contactPts, inp.pos, inp.nrm, r.grid.h, inp.asm?.gap ?? 0) } : {}) } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
+    yield { ...(print ? { print } : {}), pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, ...(r.nonlinear && inp.problem.large ? { large: { steps: r.nonlinear.steps.length, newton: r.nonlinear.newton, reached: r.nonlinear.reached } } : {}), ...(r.nonlinear?.plastic ? { plastic: { steps: r.nonlinear.steps.length, newton: r.nonlinear.newton, reached: r.nonlinear.reached, yielded: r.nonlinear.plastic.sites ? r.nonlinear.plastic.yielded / r.nonlinear.plastic.sites : 0, peq: r.nonlinear.plastic.peq } } : {}), change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.contactSteps !== undefined ? { contactSteps: r.contactSteps, contactSettled: r.contactSettled, ...(r.contactPts ? { cstate: contactState(r.contactPts, inp.pos, inp.nrm, r.grid.h, inp.asm?.gap ?? 0) } : {}) } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
     if (converged || capped) return;
   }
 }

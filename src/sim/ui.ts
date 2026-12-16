@@ -176,6 +176,8 @@ function withDefaults(st: Study, tunnel = false) {
 const memLimit = () => { const v = Number(new URLSearchParams(location.search).get("simmem")); return v > 0 ? v * 2 ** 20 : 0; };
 const pct = (v: number) => (Math.abs(v) < 0.01 ? (v === 0 ? "0" : "< 0.01") : sig(v));
 const LARGE_NOTE = "The load is put on in steps and the shape followed as it bends and turns, so stiffening and large rotations count. The material stays elastic. Slower than a plain solve.";
+const PLASTIC_NOTE = "Past its yield strength the material flows (von Mises), so stresses stop near yield and the part can give way. The load is put on in steps. Slower than a plain solve.";
+const TANGENT_NOTE = "The stress–strain slope past yield (tangent modulus). 0 = the stress stays at yield.";
 const RELIEF_NOTE = "The part is held by nothing: its supports are left out and the loads are balanced by its own inertia, as for a part in free flight or afloat.";
 /** The most load cases a study has. */
 export const MAX_CASES = 8;
@@ -306,6 +308,11 @@ const trim = (v: number) => String(Number(v.toPrecision(8)));
 
 /** Shown with every result and in every report (FR-RES-060). */
 const ASSUMPTIONS = "Linear elastic analysis with small displacements. Results are estimates for design and depend on the loads, supports and connections chosen. They do not replace a validated analysis where one is required.";
+const LARGE_ASSUMPTIONS = "Elastic analysis with large displacements: the load keeps its direction as the part turns. Results are estimates for design and depend on the loads, supports and connections chosen. They do not replace a validated analysis where one is required.";
+const PLASTIC_ASSUMPTIONS = "Elastic–plastic analysis (von Mises yield, linear hardening, load put on once and not taken off). Results are estimates for design and depend on the loads, supports and connections chosen. They do not replace a validated analysis where one is required.";
+const BOTH_ASSUMPTIONS = "Elastic–plastic analysis with large displacements (von Mises yield, linear hardening, the load keeps its direction). Results are estimates for design and depend on the loads, supports and connections chosen. They do not replace a validated analysis where one is required.";
+/** The assumptions statement of a static result (FR-RES-060). */
+const assumptionsOf = (p?: PassResult) => (p?.plastic && p.large ? BOTH_ASSUMPTIONS : p?.plastic ? PLASTIC_ASSUMPTIONS : p?.large ? LARGE_ASSUMPTIONS : ASSUMPTIONS);
 
 /** Bar commands that keep their label when the bar is too narrow for all labels: starting a study and solving it. */
 const KEEP_LABEL = new Set(["new", "newmodal", "newthermal", "newflow", "newtunnel", "solve", "stop"]);
@@ -907,7 +914,7 @@ export class SimController {
       studyName: this.study()?.name ?? null, items: [...(this.study()?.supports ?? []), ...(this.study()?.loads ?? [])].map(i => ({ type: i.type, name: i.name ?? "", faces: i.faces.map(f => f.name), at: i.faces.map(f => f.hint ?? null), flow: (i as { flow?: string }).flow ?? null, temp: (i as { temp?: number }).temp ?? null, value: (i as { value?: { v: number } }).value?.v ?? null })),
       print: this.printState(), fatigue: this.fatigueState(), filmStats: this.filmStats, together: (() => { const g = this.together.get(this.study()?.id ?? ""); return g ? { ...g, note: document.querySelector("#sim-tree [data-v=together]")?.textContent ?? "" } : null; })(), airHeat: this.res && !this.stale() ? this.airBalances(this.res).map(x => ({ id: x.id, ...x.b })) : [], waiting: this.waiting, waits: this.waits, threads: this.client.threads, isolated: typeof crossOriginIsolated !== "undefined" && crossOriginIsolated, refine: (this.study()?.refine ?? []).map(r => [r.faces.length, r.level]), study: this.study()?.id ?? null, editing: this.edit ? this.edit.draft.id : null, running: this.running, error: this.error, stale: this.stale(),
       passes: this.res?.passes.map(p => ({ p: p.p, raised: p.raised ?? null, cells: p.cells, dofs: p.dofs, energy: p.energy, change: p.change, ms: p.ms, memory: p.memory ?? null })) ?? [], errors: last?.errors ?? [], capped: last?.capped ?? null, auto: !!this.study()?.auto, autoRuns: this.autoRuns,
-      maxU: last?.maxU ?? null, large: last?.large ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running, flowp: this.flowpInfo,
+      maxU: last?.maxU ?? null, large: last?.large ?? null, plastic: last?.plastic ?? null, maxVm: last?.maxVm ?? null, done: !!last?.done && !this.running, flowp: this.flowpInfo,
       reactions: last?.reactions ?? [], applied: last?.applied ?? null,
       plot: { ...this.plot, arrows: this.arrows, shown: !!this.saved, range: this.range, scale: this.usedScale, points: (this.res?.mesh.pos.length ?? 0) / 3 }, marks: this.marks.children.length,
       probing: this.probing, probes: this.probes.map(p => this.probeValue(p)), probeAt: this.study()?.probes ?? [], probeCsv: this.probeTable(), report: this.lastReport, cached: !!this.res?.cached, cacheHits: this.cacheHits, fromFile: !!this.res?.fromFile, oldResults: !!this.res?.old, fileHits: this.fileHits, filesRead: this.filesRead, savedStudies: [...(this.files.get(this.host.doc()?.id ?? "")?.keys() ?? [])],
@@ -3091,14 +3098,15 @@ export class SimController {
       case "E-SIM-COMPMAT": return t("The component {name} has no material with an elastic modulus and Poisson's ratio. Give its part one (right-click the component, Material…).", { name: msg.split(": ")[1] ?? "" });
       case "E-SIM-LOOSE": return t("Nothing holds {names}: they touch no held component and have no support. Add a support, move them into contact or raise the gap tolerance.", { names: rest.split(",").map(i => this.comps[Number(i)]?.name ?? i).join(", ") });
       case "E-SIM-BODYMAT": return t("The material {name} of a body has no elastic modulus or Poisson's ratio.", { name: msg.split(": ")[1] ?? "" });
-      case "E-SIM-NLBODIES": return t("Large deflection works on a part of one body and one material. Turn it off, or join the bodies and give them one material.");
-      case "E-SIM-NLJOINTS": return t("Large deflection takes no bolts, welds or connectors yet. Turn it off or leave them out.");
-      case "E-SIM-NLCONTACT": return t("Large deflection takes no contact connections yet. Turn it off or set the connection to Bonded.");
-      case "E-SIM-NLTEMP": return t("Large deflection takes no temperature load yet. Turn it off or leave the temperature load out.");
-      case "E-SIM-NLPRINT": return t("Large deflection does not work on 3D printed parts yet. Turn one of them off.");
-      case "E-SIM-NLRELIEF": return t("Large deflection needs supports: turn off Inertia relief or Large deflection.");
-      case "E-SIM-NLKIND": return t("Large deflection is for static studies only.");
-      case "E-SIM-NLSTEP": return t("Even the smallest load step did not settle: the part may buckle or snap through under this load. Check the supports, lower the load, or run a buckling study.");
+      case "E-SIM-NLBODIES": return t("Large deflection and plasticity work on a part of one body and one material. Turn them off, or join the bodies and give them one material.");
+      case "E-SIM-NLJOINTS": return t("Large deflection and plasticity take no bolts, welds or connectors yet. Turn them off or leave those out.");
+      case "E-SIM-NLCONTACT": return t("Large deflection and plasticity take no contact connections yet. Turn them off or set the connection to Bonded.");
+      case "E-SIM-NLTEMP": return t("Large deflection and plasticity take no temperature load yet. Turn them off or leave the temperature load out.");
+      case "E-SIM-NLPRINT": return t("Large deflection and plasticity do not work on 3D printed parts yet. Turn off 3D printed, or turn them off.");
+      case "E-SIM-NLRELIEF": return t("Large deflection and plasticity need supports: turn off Inertia relief, or turn them off.");
+      case "E-SIM-NOYIELD": return t("Plasticity needs the material's yield strength. Pick a material that has one, or type it in the material (Material…).");
+      case "E-SIM-NLKIND": return t("Large deflection and plasticity are for static studies only.");
+      case "E-SIM-NLSTEP": return t("Even the smallest load step did not settle: the part may buckle, snap through or give way under this load. Check the supports, lower the load, or run a buckling study.");
       case "E-SIM-DENSITY": return t("The material has no density: a modal study needs one.");
       case "E-SIM-MEMORY": return this.host.asm()
         ? t("The study needs about {n} MB of memory, more than a solve may take ({m} MB). Leave components out of the study or make some rigid.", { n: rest.trim(), m: Math.round((memLimit() || memoryBudget()) / 2 ** 20) })
@@ -5101,6 +5109,13 @@ export class SimController {
     if (res.cases?.length) rows.unshift([t("Load case"), this.enveloped ? t("Envelope (highest of all cases)") : this.caseName(res.cases[Math.max(0, this.caseSel)])]);
     if (real) rows.push([t("Highest stress away from singularities"), `${sig(real.vm)} MPa`]);
     rows.push([t("Max displacement"), this.lenText(last.maxU)]);
+    if (last.large && !this.enveloped) rows.push([t("Large deflection"), last.large.reached < 1 ? t("{p} % of the load reached in {n} step|{p} % of the load reached in {n} steps", { p: sig(last.large.reached * 100), n: last.large.steps }) : t("Full load in {n} step|Full load in {n} steps", { n: last.large.steps })]);
+    if (last.plastic && !this.enveloped) {
+      const pl = last.plastic;
+      rows.push([t("Plasticity"), pl.reached < 1 ? t("The part gave way at {p} % of the load", { p: sig(pl.reached * 100) })
+        : pl.yielded > 0 ? t("{p} % of the material yielded", { p: pl.yielded < 0.001 ? "< 0.1" : sig(pl.yielded * 100) }) : t("No material yielded")]);
+      if (pl.peq > 0) rows.push([t("Largest plastic strain"), `${sig(pl.peq * 100)} %`]);
+    }
     if (last.accel && !this.enveloped) {
       rows.push([t("Acceleration"), `${sig(Math.hypot(...last.accel.a) * 1e-3)} m/s² (${last.accel.a.map(x => sig(x * 1e-3)).join(", ")})`]);
       if (Math.hypot(...last.accel.alpha) > 1e-9) rows.push([t("Angular acceleration"), `${sig(Math.hypot(...last.accel.alpha))} rad/s² (${last.accel.alpha.map(x => sig(x)).join(", ")})`]);
@@ -5142,7 +5157,7 @@ export class SimController {
       : t("One pass only: no convergence check.") });
     this.compareBlocks(blocks);
     blocks.push({ kind: "h", text: t("Assumptions") });
-    blocks.push({ kind: "p", text: t(ASSUMPTIONS) });
+    blocks.push({ kind: "p", text: t(assumptionsOf(last)) });
     return { title: t("Structural analysis report"), sub: `${doc.name} · ${st.name} · ${new Date().toLocaleString(lang())} · MöbiusCAD ${__APP_VERSION__}`, blocks };
   }
 
@@ -5700,10 +5715,26 @@ export class SimController {
       + `<p class="sim-note muted">${esc(t("Each pass raises the accuracy on the same geometry and stops early once the strain energy changes by less than {n} %.", { n: sig(st.settings.energyTol) }))} ${esc(t("Passes after the third raise it only where the estimated error is highest."))}</p>`
       + (st.refine?.length ? `<ul class="sim-list sim-refs">${st.refine.map(r => row(r, false)).join("")}</ul>` : "")
       + `<label class="chk sim-large" title="${esc(t(LARGE_NOTE))}"><input type="checkbox" data-k="large"${st.settings.large ? " checked" : ""} />${esc(t("Large deflection"))}</label>` + (st.settings.large ? `<p class="sim-note muted" data-v="largenote">${esc(t(LARGE_NOTE))}</p>` : "")
+      + this.plasticHtml(st)
       + `<label class="chk sim-auto" title="${esc(t("After every change to the model or to the study, the study is solved again by itself"))}"><input type="checkbox" data-k="auto"${st.auto ? " checked" : ""} />${esc(t("Solve on change"))}</label>` + `</div>`;
     html += `<div class="sim-sec sim-res" aria-live="polite"><h4>${esc(t("Results"))}</h4>${this.resultsHtml()}</div>`;
     el.innerHTML = html;
     this.foldSections(el, thermal ? "thermal" : "structural");
+  }
+
+  /** Plasticity (FR-SOL-041) in a static study's Accuracy section: the switch, the slope past yield and the yield strength it uses. */
+  private plasticHtml(st: Study): string {
+    const on = !!st.settings.plastic;
+    let html = `<label class="chk sim-plastic" title="${esc(t(PLASTIC_NOTE))}"><input type="checkbox" data-k="plastic"${on ? " checked" : ""} />${esc(t("Plasticity"))}</label>`;
+    if (!on) return html;
+    const sy = this.matOf(this.host.doc())?.sy ?? 0, asm = !!this.host.asm();
+    html += `<p class="sim-note muted" data-v="plasticnote">${esc(t(PLASTIC_NOTE))}</p>`;
+    html += `<label class="pm-field" title="${esc(t(TANGENT_NOTE))}"><span>${esc(t("Slope past yield"))}, MPa</span><input type="number" data-k="etan" min="0" step="any" value="${sig(st.settings.tangent ?? 0)}" aria-describedby="sim-etan-help"></label>`;
+    html += `<p class="sim-note muted" id="sim-etan-help">${esc(t(TANGENT_NOTE))}</p>`;
+    if (!asm) html += sy > 0
+      ? `<p class="sim-note muted" data-v="plasticsy">${esc(t("Yield strength of the material: {n} MPa", { n: sig(sy) }))}</p>`
+      : `<p class="sim-note sim-warn" data-v="plasticsy" role="status">${esc(t("The material has no yield strength. Pick one that has, or the study cannot be solved."))}</p>`;
+    return html;
   }
 
   /** The study's sections folded by the user, by analysis and section (localStorage `mc:simFold`). */
@@ -5937,6 +5968,13 @@ export class SimController {
       if (al > 1e-9) html += `<dt>${esc(t("Angular acceleration"))}</dt><dd data-v="alpha" title="${last.accel.alpha.map(x => sig(x)).join(", ")} rad/s²">${sig(al)} rad/s²</dd>`;
     }
     if (last.large && !env) html += `<dt title="${esc(t(LARGE_NOTE))}">${esc(t("Large deflection"))}</dt><dd data-v="large"${last.large.reached < 1 ? ' class="sim-low"' : ""}>${esc(last.large.reached < 1 ? t("{p} % of the load reached in {n} step|{p} % of the load reached in {n} steps", { p: sig(last.large.reached * 100), n: last.large.steps }) : t("Full load in {n} step|Full load in {n} steps", { n: last.large.steps }))}</dd>`;
+    if (last.plastic && !env) {
+      const pl = last.plastic;
+      html += `<dt title="${esc(t(PLASTIC_NOTE))}">${esc(t("Plasticity"))}</dt><dd data-v="plastic"${pl.reached < 1 ? ' class="sim-low"' : ""}>${esc(pl.reached < 1
+        ? t("The part gave way at {p} % of the load", { p: sig(pl.reached * 100) })
+        : pl.yielded > 0 ? t("{p} % of the material yielded", { p: pl.yielded < 0.001 ? "< 0.1" : sig(pl.yielded * 100) }) : t("No material yielded"))}</dd>`;
+      if (pl.peq > 0) html += `<dt>${esc(t("Largest plastic strain"))}</dt><dd data-v="peq">${sig(pl.peq * 100)} %</dd>`;
+    }
     const lowSf = this.lowSf(last, peak);
     if (lowSf != null) html += `<dt>${esc(t("Lowest safety factor (yield)"))}</dt><dd data-v="sf"${lowSf < 1 ? ' class="sim-low"' : ""}>${sig(lowSf)}</dd>`;
     const errs = last.errors, eLast = errs.at(-1), eBefore = errs.length > 1 ? errs[errs.length - 2] : null;
@@ -5974,7 +6012,7 @@ export class SimController {
         : last.change != null ? t("Not converged to {tol} % yet (last change {n} %). Stress near sharp corners keeps rising with accuracy.", { tol: sig(this.study()?.settings.energyTol ?? 2), n: sig(last.change) })
         : t("One pass only: no convergence check."))}</p>`;
       if (r.parts) html += `<p class="sim-note muted sim-bonded">${esc(t("The part's {n} bodies are analysed bonded: joined wherever they touch.", { n: r.parts }))}${r.bodyMats ? ` ${esc(t("Each body has its own material."))}` : ""}</p>`;
-      html += `<p class="sim-note muted sim-assume">${esc(t(ASSUMPTIONS))}</p>`;
+      html += `<p class="sim-note muted sim-assume">${esc(t(assumptionsOf(last)))}</p>`;
       if (!this.stale()) html += `<button class="btn small" data-a="report">${esc(t("Report…"))}</button> <button class="btn small" data-a="stl" title="${esc(t("Save the deformed shape, at the scale shown, as an STL file"))}">${esc(t("Export deformed shape"))} (<span translate="no">STL</span>)</button>`;
     }
     return html;
@@ -6899,6 +6937,19 @@ export class SimController {
         const l = d.studies?.find(x => x.id === st.id)?.links?.find(l => l.type === "adhesive" && ((l.a === a && l.b === b) || (l.a === b && l.b === a)));
         if (l) { if (thick) l.t = v; else l.E = v; }
       });
+    }
+    else if (el.dataset.k === "plastic") this.host.change(t("Plasticity"), d => { const s = d.studies?.find(x => x.id === st.id); if (s) { if (el.checked) s.settings.plastic = true; else delete s.settings.plastic; } });
+    else if (el.dataset.k === "etan") {
+      const v = Number(el.value);
+      const bad = !(v >= 0) || el.value.trim() === "";
+      el.setAttribute("aria-invalid", String(bad));
+      el.closest(".sim-tree, #sim-tree")?.querySelector('[data-v="etanbad"]')?.remove();
+      if (bad) {
+        el.setAttribute("aria-describedby", "sim-etan-bad sim-etan-help");
+        el.closest("label")?.insertAdjacentHTML("afterend", `<p class="sim-fbad" id="sim-etan-bad" data-v="etanbad" role="alert">${esc(t("Type a slope of 0 MPa or more."))}</p>`);
+        return;
+      }
+      this.host.change(t("Slope past yield"), d => { const s = d.studies?.find(x => x.id === st.id); if (s) { if (v > 0) s.settings.tangent = v; else delete s.settings.tangent; } });
     }
     else if (el.dataset.k === "large") this.host.change(t("Large deflection"), d => { const s = d.studies?.find(x => x.id === st.id); if (s) { if (el.checked) s.settings.large = true; else delete s.settings.large; } });
     else if (el.dataset.k === "relief") this.host.change(t("Inertia relief"), d => { const s = d.studies?.find(x => x.id === st.id); if (s) { if (el.checked) s.settings.relief = true; else delete s.settings.relief; } });

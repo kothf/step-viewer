@@ -46,6 +46,11 @@ export interface NlModel {
   solve: (b: Float64Array) => Float64Array;
   /** Large models: precondition with conjugate gradients on the tangent instead of factoring it. */
   iterative?: boolean;
+  /** Large deflection (default true); false = small strains, so only the material is nonlinear. */
+  geo?: boolean;
+  /** Yield stress per element (MPa, 0 or absent = elastic) and the hardening modulus H' = E·Et/(E − Et) (0 = perfectly plastic). */
+  sy?: ArrayLike<number>;
+  hp?: ArrayLike<number>;
 }
 
 export interface NlOptions {
@@ -55,6 +60,8 @@ export interface NlOptions {
   maxIter?: number;
   /** Smallest load step (default 1/1024). */
   minStep?: number;
+  /** Largest load step (default 1; plasticity 1/8, so the load-deflection curve is traced). */
+  maxStep?: number;
 }
 
 export interface NlStep {
@@ -77,6 +84,16 @@ export interface NlResult {
   /** Newton and GMRES iterations in all. */
   newton: number;
   gmres: number;
+  /**
+   * The stress at a point of element e with displacement gradient H, from the nearest material point's history:
+   * S (the stress conjugate to the strain: second Piola–Kirchhoff, or Cauchy with small strains) and Q = P − σ_lin(H).
+   * Returns the equivalent plastic strain there.
+   */
+  at: (e: number, x: number, y: number, z: number, H: ArrayLike<number>, S: Float64Array, Q: Float64Array) => number;
+  /** Cauchy stress (xx, yy, zz, xy, yz, zx) at a point the same way. */
+  cauchyAt: (e: number, x: number, y: number, z: number, H: ArrayLike<number>, out: Float64Array | number[]) => Float64Array | number[];
+  /** With plasticity: material points that have yielded, of all, and the largest equivalent plastic strain. */
+  plastic?: { yielded: number; sites: number; peq: number };
 }
 
 const norm = (v: Float64Array) => { let s = 0; for (let i = 0; i < v.length; i++) s += v[i] * v[i]; return Math.sqrt(s); };
@@ -124,47 +141,113 @@ export function cauchy(H: ArrayLike<number>, lam: number, mu: number, out: Float
 
 const DIFF_TMP = new Float64Array(9);
 
-/** dQ for a change dH at H (both 9 numbers). */
-function stressDiff(H: ArrayLike<number>, S: Float64Array, dH: Float64Array, lam: number, mu: number, dQ: Float64Array) {
-  // dE = ½(dHᵀF + FᵀdH), F = I + H
-  let trdE = 0;
-  const dS = dQ, tmp = DIFF_TMP;
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
-    let a = 0;
-    for (let c = 0; c < 3; c++) {
-      const Fci = H[3 * c + i] + (c === i ? 1 : 0), Fcj = H[3 * c + j] + (c === j ? 1 : 0);
-      a += dH[3 * c + i] * Fcj + Fci * dH[3 * c + j];
-    }
-    const de = 0.5 * a;
-    tmp[3 * i + j] = 2 * mu * de;
-    if (i === j) trdE += de;
+/** Numbers of material state per material point: plastic strain (xx, yy, zz, xy, yz, zx, tensor parts) and α. */
+export const NL_STATE = 7;
+const MAT_E = new Float64Array(9), MAT_N = new Float64Array(9);
+
+/**
+ * The material at one point: S (conjugate to the strain: second Piola–Kirchhoff with large deflection, else the
+ * small-strain stress), Q = P − σ_lin(H) and the tangent descriptor D (12 numbers: a, b, c, N 9) with
+ * dS = a tr(dE) I + 2b dE − c (N:dE) N. Von Mises plasticity with linear hardening by radial return from the
+ * state at st[so…] (none = elastic); with `wr` the new state goes to wr[wo…] (may be the same place).
+ * Returns the plastic strain added here (Δp).
+ */
+export function material(H: ArrayLike<number>, geo: boolean, lam: number, mu: number, sy: number, hp: number,
+  st: Float64Array | null, so: number, S: Float64Array, Q: Float64Array, D: Float64Array, wr: Float64Array | null, wo: number) {
+  const E = MAT_E;
+  for (let i = 0; i < 3; i++) for (let j = i; j < 3; j++) {
+    let hh = 0;
+    if (geo) for (let c = 0; c < 3; c++) hh += H[3 * c + i] * H[3 * c + j];
+    const e = 0.5 * (H[3 * i + j] + H[3 * j + i] + hh);
+    E[3 * i + j] = e; E[3 * j + i] = e;
   }
-  tmp[0] += lam * trdE; tmp[4] += lam * trdE; tmp[8] += lam * trdE;
+  let dp = 0;
+  D[2] = 0;
+  if (sy > 0 && st) {
+    const p0 = st[so], p1 = st[so + 1], p2 = st[so + 2], p3 = st[so + 3], p4 = st[so + 4], p5 = st[so + 5], al = st[so + 6];
+    // elastic strain
+    E[0] -= p0; E[4] -= p1; E[8] -= p2;
+    E[1] -= p3; E[3] -= p3; E[5] -= p4; E[7] -= p4; E[2] -= p5; E[6] -= p5;
+    const kap = lam + 2 * mu / 3, tr = E[0] + E[4] + E[8];
+    const N = MAT_N;
+    let ss = 0;
+    for (let i = 0; i < 9; i++) { const s = 2 * mu * (E[i] - (i % 4 === 0 ? tr / 3 : 0)); N[i] = s; ss += s * s; }
+    const q = Math.sqrt(1.5 * ss), fy = sy + hp * al;
+    let th = 1;
+    if (q > fy * (1 + 1e-12)) {
+      dp = (q - fy) / (3 * mu + hp);
+      th = 1 - 3 * mu * dp / q;
+      const sn = Math.sqrt(ss);
+      D[2] = 2 * mu * (1 / (1 + hp / (3 * mu)) - (1 - th));
+      for (let i = 0; i < 9; i++) { D[3 + i] = N[i] / sn; S[i] = th * N[i] + (i % 4 === 0 ? kap * tr : 0); }
+      if (wr) {
+        const r = Math.sqrt(1.5) * dp / sn;
+        wr[wo] = p0 + r * N[0]; wr[wo + 1] = p1 + r * N[4]; wr[wo + 2] = p2 + r * N[8];
+        wr[wo + 3] = p3 + r * N[1]; wr[wo + 4] = p4 + r * N[5]; wr[wo + 5] = p5 + r * N[2]; wr[wo + 6] = al + dp;
+      }
+    } else {
+      for (let i = 0; i < 9; i++) S[i] = N[i] + (i % 4 === 0 ? kap * tr : 0);
+      if (wr && wr !== st) for (let i = 0; i < NL_STATE; i++) wr[wo + i] = st[so + i];
+    }
+    D[0] = kap - 2 * mu * th / 3; D[1] = mu * th;
+  } else {
+    const tr = E[0] + E[4] + E[8];
+    for (let i = 0; i < 9; i++) S[i] = 2 * mu * E[i] + (i % 4 === 0 ? lam * tr : 0);
+    D[0] = lam; D[1] = mu;
+  }
+  const trH = H[0] + H[4] + H[8];
+  for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) {
+    let pk = S[3 * c + k];
+    if (geo) for (let m = 0; m < 3; m++) pk += H[3 * c + m] * S[3 * m + k];
+    Q[3 * c + k] = pk - ((c === k ? lam * trH : 0) + mu * (H[3 * c + k] + H[3 * k + c]));
+  }
+  return dp;
+}
+
+/** dQ for a change dH at H with the tangent descriptor D (see `material`). */
+function stressDiffD(H: ArrayLike<number>, S: Float64Array, D: Float64Array, geo: boolean, dH: Float64Array, lam: number, mu: number, dQ: Float64Array) {
+  const tmp = DIFF_TMP;
+  let trdE = 0, nde = 0;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+    let a = dH[3 * i + j] + dH[3 * j + i];
+    if (geo) for (let c = 0; c < 3; c++) a += dH[3 * c + i] * H[3 * c + j] + H[3 * c + i] * dH[3 * c + j];
+    const de = 0.5 * a;
+    tmp[3 * i + j] = 2 * D[1] * de;
+    if (i === j) trdE += de;
+    nde += D[3 + 3 * i + j] * de;
+  }
+  const c2 = D[2] * nde;
+  for (let i = 0; i < 9; i++) tmp[i] += (i % 4 === 0 ? D[0] * trdE : 0) - (c2 ? c2 * D[3 + i] : 0);
   const trdH = dH[0] + dH[4] + dH[8];
   for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) {
-    // dP = dH S + F dS
     let v = tmp[3 * c + k];
-    for (let m = 0; m < 3; m++) v += dH[3 * c + m] * S[3 * m + k] + H[3 * c + m] * tmp[3 * m + k];
-    dS[3 * c + k] = v - ((c === k ? lam * trdH : 0) + mu * (dH[3 * c + k] + dH[3 * k + c]));
+    if (geo) for (let m = 0; m < 3; m++) v += dH[3 * c + m] * S[3 * m + k] + H[3 * c + m] * tmp[3 * m + k];
+    dQ[3 * c + k] = v - ((c === k ? lam * trdH : 0) + mu * (dH[3 * c + k] + dH[3 * k + c]));
   }
 }
 
-/** The tangent beyond the linear one: A'[((c·3 + k)·3 + d)·3 + m] = ∂P_ck/∂F_dm − C_ckdm. */
-function tangentPart(H: ArrayLike<number>, S: Float64Array, lam: number, mu: number, At: Float64Array) {
-  const F = (i: number, j: number) => H[3 * i + j] + (i === j ? 1 : 0);
-  const B = new Float64Array(9);
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { let s = 0; for (let k = 0; k < 3; k++) s += F(i, k) * F(j, k); B[3 * i + j] = s; }
-  // the preconditioner only: compressive stress lowered to zero by a Gershgorin shift, so the
-  // geometric part cannot make the factored tangent indefinite (Newton itself uses the exact product)
+const TAN_B = new Float64Array(9), TAN_FN = new Float64Array(9), TAN_F = new Float64Array(9);
+
+/** The tangent beyond the linear one with descriptor D: At[((c·3 + k)·3 + d)·3 + m] = ∂P_ck/∂F_dm − C_ckdm. */
+function tangentD(H: ArrayLike<number>, S: Float64Array, D: Float64Array, geo: boolean, lam: number, mu: number, At: Float64Array) {
+  const F = TAN_F, B = TAN_B, FN = TAN_FN;
+  for (let i = 0; i < 9; i++) F[i] = geo ? H[i] + (i % 4 === 0 ? 1 : 0) : (i % 4 === 0 ? 1 : 0);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+    let s = 0, t = 0;
+    for (let k = 0; k < 3; k++) { s += F[3 * i + k] * F[3 * j + k]; t += F[3 * i + k] * D[3 + 3 * k + j]; }
+    B[3 * i + j] = s; FN[3 * i + j] = t;
+  }
   let shift = 0;
-  for (let i = 0; i < 3; i++) {
+  if (geo) for (let i = 0; i < 3; i++) {
     let r = S[4 * i];
     for (let j = 0; j < 3; j++) if (j !== i) r -= Math.abs(S[3 * i + j]);
     if (-r > shift) shift = -r;
   }
+  const la = D[0], mp = D[1], b = D[2];
   for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) for (let d = 0; d < 3; d++) for (let m = 0; m < 3; m++) {
     const dcd = c === d ? 1 : 0, dkm = k === m ? 1 : 0;
-    const full = dcd * (S[3 * m + k] + (m === k ? shift : 0)) + lam * F(c, k) * F(d, m) + mu * F(c, m) * F(d, k) + mu * B[3 * c + d] * dkm;
+    let full = la * F[3 * c + k] * F[3 * d + m] + mp * (F[3 * c + m] * F[3 * d + k] + B[3 * c + d] * dkm) - b * FN[3 * c + k] * FN[3 * d + m];
+    if (geo) full += dcd * (S[3 * m + k] + (m === k ? shift : 0));
     const lin = lam * (c === k ? 1 : 0) * (d === m ? 1 : 0) + mu * (c === m ? 1 : 0) * (d === k ? 1 : 0) + mu * dcd * dkm;
     At[((c * 3 + k) * 3 + d) * 3 + m] = full - lin;
   }
@@ -181,12 +264,20 @@ class NlOps {
   private dH = new Float64Array(9); private dH2 = new Float64Array(9);
   private dQ = new Float64Array(9); private dQ2 = new Float64Array(9);
   private t3 = new Float64Array(3);
+  private D = new Float64Array(12); private D2 = new Float64Array(12);
+  private geo: boolean;
+  /** Committed material state per point (NL_STATE each; null = elastic everywhere): volume, then face sides, then held. */
+  st: Float64Array | null = null;
+  readonly nV: number; readonly nF: number; readonly nH: number;
   /** Basis values and gradients per point: volume g (3ne), face va (na) ga (3na) vb (nb) gb (3nb), held v (ne) g (3ne). */
   private cv: Float64Array | null = null; private cf: Float64Array | null = null; private ch: Float64Array | null = null;
   /** Scratch when there is no cache. */
   private sv: Float64Array; private sg: Float64Array; private sv2: Float64Array; private sg2: Float64Array;
   constructor(private m: NlModel) {
     this.bas = new Basis(m.p);
+    this.geo = m.geo !== false;
+    this.nV = m.vol.length / NL_VOL; this.nF = m.faces.length / NL_FACE; this.nH = m.held.length / NL_HELD;
+    if (m.sy && Array.from(m.sy).some(v => v > 0)) this.st = new Float64Array(NL_STATE * (this.nV + 2 * this.nF + this.nH));
     const n = this.bas.n;
     this.sv = new Float64Array(n); this.sg = new Float64Array(3 * n); this.sv2 = new Float64Array(n); this.sg2 = new Float64Array(3 * n);
     const { vol, faces, held, nbs } = m;
@@ -230,6 +321,12 @@ class NlOps {
     return s;
   }
 
+  /** The material at point `site` of element e (committed state; `wr` = write the new state in place). */
+  mat(e: number, site: number, H: ArrayLike<number>, S: Float64Array, Q: Float64Array, D: Float64Array, wr = false) {
+    const m = this.m, sy = m.sy ? m.sy[e] : 0;
+    return material(H, this.geo, m.lam[e], m.mu[e], sy, m.hp ? m.hp[e] : 0, this.st, NL_STATE * site, S, Q, D, wr ? this.st : null, NL_STATE * site);
+  }
+
   /** Values and gradients of element e's functions at (x, y, z) into the scratch (no cache). */
   private evalInto(e: number, x: number, y: number, z: number, v: Float64Array, g: Float64Array) {
     const E = this.m.elems[e], ne = this.m.nbs[e];
@@ -269,9 +366,9 @@ class NlOps {
   /**
    * g(x) into `g` (when given) and dg(x; v) into `jv` (when v is given). Both are added to what the arrays hold.
    */
-  apply(x: Float64Array, g: Float64Array | null, v: Float64Array | null, jv: Float64Array | null) {
+  apply(x: Float64Array, g: Float64Array | null, v: Float64Array | null, jv: Float64Array | null, wr = false) {
     const { vol, faces, held, nbs, lam, mu } = this.m, off = this.m.A.off;
-    const { H, S, Q, dH, dQ, H2, S2, Q2, dH2, dQ2 } = this;
+    const { H, S, Q, dH, dQ, H2, S2, Q2, dH2, dQ2, D, D2 } = this;
     const jac = !!(v && jv);
     // volume: row (a, c) += w Σ_k Q_ck g_ak
     let cv = this.cv, k = 0;
@@ -281,11 +378,11 @@ class NlOps {
       if (cv) { G = cv; go = k; k += 3 * ne; }
       else { this.evalInto(e, vol[o + 1], vol[o + 2], vol[o + 3], this.sv, this.sg); G = this.sg; go = 0; }
       this.grad(G, go, e, x, H);
-      stressParts(H, lam[e], mu[e], S, Q);
+      this.mat(e, o / NL_VOL, H, S, Q, D, wr);
       if (g) this.addVol(G, go, ne, q, w, Q, g);
       if (jac) {
         this.grad(G, go, e, v!, dH);
-        stressDiff(H, S, dH, lam[e], mu[e], dQ);
+        stressDiffD(H, S, D, this.geo, dH, lam[e], mu[e], dQ);
         this.addVol(G, go, ne, q, w, dQ, jv!);
       }
     }
@@ -305,7 +402,7 @@ class NlOps {
         VA = this.sv; GA = this.sg; VB = this.sv2; GB = this.sg2; va = ga = vb = gb = 0;
       }
       this.grad(GA, ga, ea, x, H); this.grad(GB, gb, eb, x, H2);
-      stressParts(H, lam[ea], mu[ea], S, Q); stressParts(H2, lam[eb], mu[eb], S2, Q2);
+      const fs = this.nV + 2 * (o / NL_FACE); this.mat(ea, fs, H, S, Q, D, wr); this.mat(eb, fs + 1, H2, S2, Q2, D2, wr);
       if (g) {
         const t0 = 0.5 * (Q[ax] + Q2[ax]), t1 = 0.5 * (Q[3 + ax] + Q2[3 + ax]), t2 = 0.5 * (Q[6 + ax] + Q2[6 + ax]);
         this.addVal(VA, va, na, qa, -w, t0, t1, t2, g);
@@ -313,7 +410,7 @@ class NlOps {
       }
       if (jac) {
         this.grad(GA, ga, ea, v!, dH); this.grad(GB, gb, eb, v!, dH2);
-        stressDiff(H, S, dH, lam[ea], mu[ea], dQ); stressDiff(H2, S2, dH2, lam[eb], mu[eb], dQ2);
+        stressDiffD(H, S, D, this.geo, dH, lam[ea], mu[ea], dQ); stressDiffD(H2, S2, D2, this.geo, dH2, lam[eb], mu[eb], dQ2);
         const t0 = 0.5 * (dQ[ax] + dQ2[ax]), t1 = 0.5 * (dQ[3 + ax] + dQ2[3 + ax]), t2 = 0.5 * (dQ[6 + ax] + dQ2[6 + ax]);
         this.addVal(VA, va, na, qa, -w, t0, t1, t2, jv!);
         this.addVal(VB, vb, nb2, qb, w, t0, t1, t2, jv!);
@@ -329,7 +426,7 @@ class NlOps {
       if (ch) { V = G = ch; vo = k; go = k + ne; k += 4 * ne; }
       else { this.evalInto(e, held[o + 1], held[o + 2], held[o + 3], this.sv, this.sg); V = this.sv; G = this.sg; vo = go = 0; }
       this.grad(G, go, e, x, H);
-      stressParts(H, lam[e], mu[e], S, Q);
+      this.mat(e, this.nV + 2 * this.nF + o / NL_HELD, H, S, Q, D, wr);
       const put = (M: Float64Array, out: Float64Array) => {
         const u0 = M[0] * n0 + M[1] * n1 + M[2] * n2, u1 = M[3] * n0 + M[4] * n1 + M[5] * n2, u2 = M[6] * n0 + M[7] * n1 + M[8] * n2;
         for (let c = 0; c < 3; c++) t[c] = held[o + 8 + 3 * c] * u0 + held[o + 9 + 3 * c] * u1 + held[o + 10 + 3 * c] * u2;
@@ -338,11 +435,57 @@ class NlOps {
       if (g) put(Q, g);
       if (jac) {
         this.grad(G, go, e, v!, dH);
-        stressDiff(H, S, dH, lam[e], mu[e], dQ);
+        stressDiffD(H, S, D, this.geo, dH, lam[e], mu[e], dQ);
         put(dQ, jv!);
       }
     }
   }
+
+  /** Takes the material state at x as the committed one (after a converged step). */
+  commit(x: Float64Array) { if (this.st) this.apply(x, null, null, null, true); }
+
+  private byElem: Int32Array[] | null = null;
+  /** The volume point of element e nearest (x, y, z) (−1 when it has none). */
+  nearest(e: number, x: number, y: number, z: number) {
+    const vol = this.m.vol;
+    if (!this.byElem) {
+      const lists: number[][] = [];
+      for (let o = 0; o < vol.length; o += NL_VOL) (lists[vol[o]] ??= []).push(o / NL_VOL);
+      this.byElem = [];
+      for (let i = 0; i < lists.length; i++) if (lists[i]) this.byElem[i] = Int32Array.from(lists[i]);
+    }
+    const l = this.byElem[e];
+    if (!l) return -1;
+    let best = -1, bd = Infinity;
+    for (let i = 0; i < l.length; i++) {
+      const o = NL_VOL * l[i], d = (vol[o + 1] - x) ** 2 + (vol[o + 2] - y) ** 2 + (vol[o + 3] - z) ** 2;
+      if (d < bd) { bd = d; best = l[i]; }
+    }
+    return best;
+  }
+
+  /** The material at a point of element e from the nearest volume point's committed state. Returns its plastic strain α. */
+  at(e: number, x: number, y: number, z: number, H: ArrayLike<number>, S: Float64Array, Q: Float64Array) {
+    const site = this.st ? this.nearest(e, x, y, z) : -1;
+    if (site < 0) {
+      const m = this.m;
+      material(H, this.geo, m.lam[e], m.mu[e], 0, 0, null, 0, S, Q, this.D, null, 0);
+      return 0;
+    }
+    this.mat(e, site, H, S, Q, this.D);
+    return this.st![NL_STATE * site + 6];
+  }
+
+  /** Points that have yielded (volume points), of all, and the largest α. */
+  plastic() {
+    const st = this.st;
+    if (!st) return undefined;
+    let yielded = 0, peq = 0;
+    for (let i = 0; i < this.nV; i++) { const a = st[NL_STATE * i + 6]; if (a > 0) { yielded++; if (a > peq) peq = a; } }
+    return { yielded, sites: this.nV, peq };
+  }
+
+  get large() { return this.geo; }
 
   /** A copy of A with the volume tangent at x added to its diagonal blocks (symmetric). */
   tangent(x: Float64Array): BlockMatrix {
@@ -351,7 +494,7 @@ class NlOps {
       const a = Math.floor(k / A.nel), b = k - a * A.nel;
       T.block(a, b).set(B);
     }
-    const { vol, nbs, lam, mu } = this.m, { H, S, Q } = this;
+    const { vol, nbs, lam, mu } = this.m, { H, S, Q, D } = this;
     const At = new Float64Array(81), Tc = new Float64Array(27 * Math.max(...Array.from(nbs)));
     const cv = this.cv;
     let k = 0;
@@ -361,8 +504,8 @@ class NlOps {
       if (cv) { G = cv; go = k; k += 3 * ne; }
       else { this.evalInto(e, vol[o + 1], vol[o + 2], vol[o + 3], this.sv, this.sg); G = this.sg; go = 0; }
       this.grad(G, go, e, x, H);
-      stressParts(H, lam[e], mu[e], S, Q);
-      tangentPart(H, S, lam[e], mu[e], At);
+      this.mat(e, o / NL_VOL, H, S, Q, D);
+      tangentD(H, S, D, this.geo, lam[e], mu[e], At);
       // Tc[a][c][d][m] = Σ_k g_ak A'_ckdm
       for (let a = 0; a < ne; a++) {
         const g0 = G[go + 3 * a], g1 = G[go + 3 * a + 1], g2 = G[go + 3 * a + 2];
@@ -386,7 +529,7 @@ class NlOps {
    * the preconditioner follows the body's rotation across faces too; GMRES works with the true operator.
    */
   private surfaceTangent(x: Float64Array, T: BlockMatrix) {
-    const { faces, held, nbs, lam, mu } = this.m, { H, S, Q, H2, S2, Q2 } = this;
+    const { faces, held, nbs, lam, mu } = this.m, { H, S, Q, H2, S2, Q2, D, D2 } = this;
     const nmax = Math.max(...Array.from(nbs));
     const At = new Float64Array(81), At2 = new Float64Array(81), Wa = new Float64Array(9 * nmax), Wb = new Float64Array(9 * nmax);
     /** W[9j + 3c + d] = Σ_m At[c, ax, d, m] g_jm. */
@@ -430,8 +573,8 @@ class NlOps {
         VA = this.sv; GA = this.sg; VB = this.sv2; GB = this.sg2; va = ga = vb = gb = 0;
       }
       this.grad(GA, ga, ea, x, H); this.grad(GB, gb, eb, x, H2);
-      stressParts(H, lam[ea], mu[ea], S, Q); stressParts(H2, lam[eb], mu[eb], S2, Q2);
-      tangentPart(H, S, lam[ea], mu[ea], At); tangentPart(H2, S2, lam[eb], mu[eb], At2);
+      const fs = this.nV + 2 * (o / NL_FACE); this.mat(ea, fs, H, S, Q, D); this.mat(eb, fs + 1, H2, S2, Q2, D2);
+      tangentD(H, S, D, this.geo, lam[ea], mu[ea], At); tangentD(H2, S2, D2, this.geo, lam[eb], mu[eb], At2);
       along(At, GA, ga, na, ax, Wa); along(At2, GB, gb, nb2, ax, Wb);
       // row a −= w N_a ½(dQ_a + dQ_b) n, row b += the same
       put(ea, VA, va, -0.5 * w, ea, Wa); put(ea, VA, va, -0.5 * w, eb, Wb);
@@ -446,8 +589,8 @@ class NlOps {
       if (ch) { V = G = ch; vo = k; go = k + ne; k += 4 * ne; }
       else { this.evalInto(e, held[o + 1], held[o + 2], held[o + 3], this.sv, this.sg); V = this.sv; G = this.sg; vo = go = 0; }
       this.grad(G, go, e, x, H);
-      stressParts(H, lam[e], mu[e], S, Q);
-      tangentPart(H, S, lam[e], mu[e], At);
+      this.mat(e, this.nV + 2 * this.nF + o / NL_HELD, H, S, Q, D);
+      tangentD(H, S, D, this.geo, lam[e], mu[e], At);
       // M[c', d, m] = Σ_k At[c', k, d, m] n_k, then W[j][c][d] = Σ_c' P[c, c'] Σ_m M[c', d, m] g_jm
       Wb.fill(0);
       for (let j = 0; j < ne; j++) {
@@ -513,6 +656,7 @@ function gmres(J: (v: Float64Array, out: Float64Array) => void, M: (v: Float64Ar
 export function solveNonlinear(model: NlModel, opts: NlOptions = {}): NlResult {
   const ops = new NlOps(model), A = model.A, f = model.f, n = f.length;
   const tol = opts.tol ?? 1e-7, maxIter = opts.maxIter ?? 20, minStep = opts.minStep ?? 1 / 1024;
+  const maxStep = opts.maxStep ?? (ops.st ? 1 / 8 : 1);
   const fn = norm(f) || 1;
   const Ax = new Float64Array(n), gx = new Float64Array(n);
   /** R = A x + g(x) − λ f. */
@@ -550,7 +694,7 @@ export function solveNonlinear(model: NlModel, opts: NlOptions = {}): NlResult {
   const g0 = new Float64Array(n);
   ops.apply(model.x0, g0, null, null);
   const ratio = norm(g0) / fn;
-  let dl = Math.min(1, Math.max(1 / 64, ratio > 0 ? 0.05 / ratio : 1));
+  let dl = Math.min(maxStep, Math.max(1 / 64, ratio > 0 ? 0.05 / ratio : 1));
   const steps: NlStep[] = [];
   let x = new Float64Array(n), lam = 0, prevX: Float64Array | null = null, prevDl = 0;
   const R = new Float64Array(n), Rt = new Float64Array(n), xt = new Float64Array(n);
@@ -561,14 +705,14 @@ export function solveNonlinear(model: NlModel, opts: NlOptions = {}): NlResult {
     if (!steps.length) for (let i = 0; i < n; i++) x1[i] = target * model.x0[i];
     else if (prevX) for (let i = 0; i < n; i++) x1[i] = x[i] + (x[i] - prevX[i]) * (d / prevDl);
     else x1.set(x);
-    let rn = residual(x1, target, R), ok = false, its = 0, inn = 0;
+    let rn = residual(x1, target, R), ok = false, its = 0, inn = 0, slow = 0;
     const lf = target * fn;
     for (; its < maxIter; its++) {
       if (rn <= tol * lf) { ok = true; break; }
       xv.set(x1);
       const b = R.map(v => -v);
       // a fresh tangent at the start of each step; Eisenstat–Walker: solve only as far as Newton can use
-      if (its === 0 && steps.length) refactor(x1);
+      if (steps.length && its === 0) refactor(x1);
       const eta = Math.min(1e-2, Math.max(1e-6, rn / lf));
       let r = gmres(J, prec.solve, b, eta, 40, 200);
       inn += r.its;
@@ -584,7 +728,10 @@ export function solveNonlinear(model: NlModel, opts: NlOptions = {}): NlResult {
         if (rt < (1 - 1e-4 * t) * rn) break;
       }
       if (!(rt < rn)) break;
+      // past a collapse load no answer exists: give the step up once Newton stops gaining
+      slow = rt > 0.7 * rn ? slow + 1 : 0;
       x1.set(xt); R.set(Rt); rn = rt;
+      if (slow >= 3 && rn > 1e3 * tol * lf) break;
       if (NL_LOG) console.log(`nl λ ${target.toFixed(4)} it ${its} |R|/|f| ${(rn / lf).toExponential(2)} t ${t} gmres ${r.its}`);
       const dx = norm(r.x) * t, xn = norm(x1);
       if (dx <= 1e-10 * xn && rn <= 1e3 * tol * lf) { ok = true; its++; break; }
@@ -600,12 +747,28 @@ export function solveNonlinear(model: NlModel, opts: NlOptions = {}): NlResult {
     }
     prevX = x; prevDl = d;
     x = x1; lam = target;
+    ops.commit(x);
     steps.push({ lambda: lam, iters: its, inner: inn, x: x.slice() });
     progress("nonlinear", lam, 1);
-    if (its <= 5) dl = Math.min(1, 2 * d);
+    if (its <= 5) dl = Math.min(maxStep, 2 * d);
     else if (its > 8) dl = Math.max(minStep, d / 2);
     else dl = d;
   }
   prec.free();
-  return { x, steps, reached: lam, factors, newton, gmres: inner };
+  const geo = ops.large, Sc = new Float64Array(9), Qc = new Float64Array(9);
+  const at = (e: number, px: number, py: number, pz: number, H: ArrayLike<number>, S: Float64Array, Q: Float64Array) => ops.at(e, px, py, pz, H, S, Q);
+  const cauchyAt = (e: number, px: number, py: number, pz: number, H: ArrayLike<number>, out: Float64Array | number[]) => {
+    ops.at(e, px, py, pz, H, Sc, Qc);
+    if (!geo) { out[0] = Sc[0]; out[1] = Sc[4]; out[2] = Sc[8]; out[3] = Sc[1]; out[4] = Sc[5]; out[5] = Sc[2]; return out; }
+    const F = [H[0] + 1, H[1], H[2], H[3], H[4] + 1, H[5], H[6], H[7], H[8] + 1];
+    const J = F[0] * (F[4] * F[8] - F[5] * F[7]) - F[1] * (F[3] * F[8] - F[5] * F[6]) + F[2] * (F[3] * F[7] - F[4] * F[6]);
+    const s = (i: number, j: number) => {
+      let v = 0;
+      for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) v += F[3 * i + a] * Sc[3 * a + b] * F[3 * j + b];
+      return v / J;
+    };
+    out[0] = s(0, 0); out[1] = s(1, 1); out[2] = s(2, 2); out[3] = s(0, 1); out[4] = s(1, 2); out[5] = s(2, 0);
+    return out;
+  };
+  return { x, steps, reached: lam, factors, newton, gmres: inner, at, cauchyAt, plastic: ops.plastic() };
 }

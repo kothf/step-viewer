@@ -17706,6 +17706,40 @@ try {
     check(lg0.on && lg0.note && lgStale && !lg1.error && lg1.large?.reached === 1 && lg1.large.steps >= 1 && Math.abs(lg1.maxU / ft1.maxU - 1) < 0.02 && /^Full load in \d+ steps?$/.test(lgDd)
       && /Большие перемещения/.test(lgRu[0]) && /Полная нагрузка/.test(lgRu[1]),
       `sim 1.994: Large deflection steps the load; a bar pushed below its buckling load moves as in the linear solve; translated (${JSON.stringify({ lg0, lgStale, error: lg1.error, large: lg1.large, u: [ft1.maxU, lg1.maxU], lgDd, lgRu })})`);
+    // Plasticity (1.995.0): the same bar, Large deflection off. Yield 235 MPa above the 200 MPa in the bar: nothing yields and it moves as in the linear solve.
+    // Yield 150 MPa with a slope of E/10 past it: all of it yields, u = (150/E + 50/(E/10)) / (200/E) = 3.25 × the linear.
+    await bp.click('#sim-tree .sim-acc [data-k="large"]');
+    await settle();
+    await bp.click('#sim-tree .sim-acc [data-k="plastic"]');
+    await settle();
+    const pl0 = await bp.evaluate(() => ({ note: !!document.querySelector('#sim-tree [data-v="plasticnote"]'), sy: document.querySelector('#sim-tree [data-v="plasticsy"]')?.textContent ?? "" }));
+    await bp.fill('#sim-tree [data-k="etan"]', "-5");
+    await bp.keyboard.press("Tab");
+    await bp.waitForTimeout(200);
+    const plBad = await bp.evaluate(() => ({ msg: document.querySelector('#sim-tree [data-v="etanbad"]')?.textContent ?? "", inv: document.querySelector('#sim-tree [data-k="etan"]')?.getAttribute("aria-invalid"), t: window.__sv.model.store.doc.studies.at(-1).settings.tangent ?? null }));
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const pl1 = await sim();
+    const plDd = await bp.evaluate(() => document.querySelector('#sim-tree [data-v="plastic"]')?.textContent ?? "");
+    await bp.evaluate(() => window.__sv.model.store.change("Material", d => { d.material = { ...d.material, sy: 150 }; }));
+    await settle();
+    await bp.fill('#sim-tree [data-k="etan"]', "21000");
+    await bp.keyboard.press("Tab");
+    await settle();
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const pl2 = await sim();
+    const plDd2 = await bp.evaluate(() => [document.querySelector('#sim-tree [data-v="plastic"]')?.textContent ?? "", document.querySelector('#sim-tree [data-v="peq"]')?.textContent ?? ""]);
+    await bp.click("#lang-btn");
+    await bp.waitForTimeout(300);
+    const plRu = await bp.evaluate(() => [document.querySelector('#sim-tree .sim-plastic')?.textContent ?? "", document.querySelector('#sim-tree [data-v="plastic"]')?.textContent ?? ""]);
+    await bp.click("#lang-btn");
+    await bp.evaluate(() => window.__sv.model.store.change("Material", d => { d.material = { ...d.material, sy: 235 }; }));
+    check(pl0.note && /235 MPa/.test(pl0.sy) && /0 MPa or more/.test(plBad.msg) && plBad.inv === "true" && plBad.t === null
+      && !pl1.error && pl1.plastic?.reached === 1 && pl1.plastic.yielded === 0 && Math.abs(pl1.maxU / ft1.maxU - 1) < 0.002 && plDd === "No material yielded"
+      && !pl2.error && pl2.plastic?.reached === 1 && pl2.plastic.yielded > 0.9 && Math.abs(pl2.maxU / ft1.maxU / 3.25 - 1) < 0.05 && /yielded/.test(plDd2[0]) && /%/.test(plDd2[1])
+      && /Пластичность/.test(plRu[0]) && /Текучесть/.test(plRu[1]),
+      `sim 1.995: Plasticity leaves a bar under its yield as in the linear solve, and past yield with a slope of E/10 it moves 3.25 × as far; a negative slope is refused in place; translated (${JSON.stringify({ pl0, plBad, error: [pl1.error, pl2.error], plastic: [pl1.plastic, pl2.plastic], u: [ft1.maxU, pl1.maxU, pl2.maxU], plDd, plDd2, plRu })})`);
     await ctx.close();
   }
 
