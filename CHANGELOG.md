@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.998.0] - 2026-12-16
+
+### Changed
+
+- Large deflection and Plasticity solve about three times faster on a 4-core computer. The material at each point is worked out once per Newton step instead of for every inner iteration, and the work at the points is shared between all cores, with the same results to every digit. A plastic bracket with 11 load steps went from 163 s to 43 s; each Newton step now costs about 1.2 times a linear solve of the same model.
+- Checked against CalculiX: a plate with a hole pulled past yield gives the same end displacement along the load curve within 0.05 % and the same plastic zone within 2 %.
+
 ## [1.997.0] - 2026-12-16
 
 ### Added
@@ -7120,7 +7127,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.996.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.998.0...HEAD
+[1.998.0]: https://github.com/kothf/step-viewer/compare/v1.997.0...v1.998.0
 [1.997.0]: https://github.com/kothf/step-viewer/compare/v1.996.0...v1.997.0
 [1.996.0]: https://github.com/kothf/step-viewer/compare/v1.995.0...v1.996.0
 [1.995.0]: https://github.com/kothf/step-viewer/compare/v1.994.0...v1.995.0
