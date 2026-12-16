@@ -523,6 +523,7 @@ export class SimController {
       progress: (text, done) => { if (this.flowProg) { this.flowProg = { text, done }; this.renderStatus(); } },
       render: () => this.renderAll(), legend: () => this.renderLegend(),
       keyOf: st => { const doc = this.host.doc(); return doc ? this.keyOf(doc, st) : ""; },
+      shapeShown: () => this.host.redraw(),
     });
     $("#sim-tools").addEventListener("click", e => {
       const f = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-fly]");
@@ -4414,7 +4415,7 @@ export class SimController {
   }
 
   /** A result plot is on the model. */
-  get plotting() { return !!this.saved; }
+  get plotting() { return !!this.saved || !!this.topo?.drawn; }
 
   // ---------- results on section planes (FR-RES-030) ----------
 

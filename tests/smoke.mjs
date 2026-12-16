@@ -17767,6 +17767,115 @@ try {
     await ctx.close();
   }
 
+  // --- Topology study (1.1002.0): a 100 × 40 × 10 steel plate held at one end and pulled down 1 kN at the other.
+  // At 35 % kept the optimiser must keep that share, make it less stiff than the full plate, and keep the loaded face whole. ---
+  if (inShard(2)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const tp = await ctx.newPage();
+    tp.on("pageerror", e => errors.push(e.message));
+    tp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await tp.goto(`${origin}/index.html?debug`);
+    await tp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await tp.goto(`${origin}/index.html?debug`);
+    await tp.waitForFunction(() => window.__sv);
+    await tp.click("#new-part");
+    await tp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    const settle = async () => { await tp.waitForTimeout(150); await tp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 }); };
+    await tp.evaluate(() => window.__sv.model.store.change("Part", d => {
+      const P = (k, x, y) => ({ id: `s1p${k}`, t: "point", x, y }), L = (k, a, b) => ({ id: `s1l${k}`, t: "line", a: `s1p${a}`, b: `s1p${b}` });
+      d.features.push({ id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P(1, 0, 0), P(2, 100, 0), P(3, 100, 40), P(4, 0, 40), L(1, 1, 2), L(2, 2, 3), L(3, 3, 4), L(4, 4, 1)] },
+        { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 10 } });
+      d.material = { name: "Test steel", density: 7.85, E: 210, nu: 0.3, sy: 235 };
+    }));
+    await settle();
+    const at = name => tp.evaluate(n => {
+      const v = window.__sv.viewer, part = v.parts[0], names = window.__sv.model.last().faceNames, f = part.data.faces[names.indexOf(n)];
+      const s = v.toWorld(part, f.center).clone().project(v.camera), r = v.renderer.domElement.getBoundingClientRect();
+      return { x: r.left + ((s.x + 1) / 2) * r.width, y: r.top + ((1 - s.y) / 2) * r.height };
+    }, name);
+    const topo = () => tp.evaluate(() => window.__sv.sim.state().topo);
+    await tp.click("#cm-t-simulation");
+    const start = await tp.evaluate(() => [...document.querySelectorAll("#sim-tree .sim-empty .sim-start button")].map(b => b.dataset.a).join());
+    await tp.click('#sim-tree .sim-empty [data-a="newtopology"]');
+    await settle();
+    const set = await tp.evaluate(() => ({ kind: document.querySelector('#sim-tree [data-v="kind"]')?.textContent, target: document.querySelector('#sim-tree [data-k="topotarget"]')?.value,
+      level: document.querySelector('#sim-tree [data-k="topolevel"]')?.value, keep: !!document.querySelector('#sim-tools [data-s="keep"]'),
+      none: !!document.querySelector('#sim-tree [data-v="toponone"]'), studies: window.__sv.model.store.doc.studies.map(s => [s.name, s.kind]) }));
+    // the end at x = 0 is held, the end at x = 100 pulled down and kept solid
+    // look at the end face square on, so the click cannot land on the top face
+    const look = async nv => {
+      const b = await tp.locator("#viewport canvas").first().boundingBox();
+      await tp.mouse.move(b.x + 30, b.y + b.height - 30);
+      await tp.locator("#viewport canvas").first().focus().catch(() => {});
+      await tp.keyboard.press("Space");
+      await tp.locator(`.nav-pick [data-nv="${nv}"]`).click({ timeout: 3000 });
+      await tp.waitForTimeout(900);
+    };
+    const face = async (cmd, name, nv) => { await look(nv); await simCmd(tp, cmd); const p = await at(name); await tp.mouse.click(p.x, p.y); await tp.waitForTimeout(200); };
+    await face("fixed", "f1:side:s1l4", "left");
+    await tp.click("#sim-pm .pm-ok");
+    await settle();
+    await face("force", "f1:side:s1l2", "right");
+    if (await tp.isChecked('#sim-pm [data-k="normal"]')) await tp.uncheck('#sim-pm [data-k="normal"]');
+    await tp.fill('#sim-pm [data-n="c1"]', "-1 kN");
+    await tp.keyboard.press("Tab");
+    await tp.click("#sim-pm .pm-ok");
+    await settle();
+    await face("keep", "f1:side:s1l2", "right");
+    await tp.click("#sim-pm .pm-ok");
+    await settle();
+    // a target that is not a number stays in the field with a message under it
+    await tp.fill('#sim-tree [data-k="topotarget"]', "abc");
+    await tp.keyboard.press("Tab");
+    await tp.waitForTimeout(200);
+    const bad = await tp.evaluate(() => ({ msg: document.querySelector('#sim-tree [data-v="topobad"]')?.textContent ?? "", text: document.querySelector('#sim-tree [data-k="topotarget"]')?.value, inv: document.querySelector('#sim-tree [data-k="topotarget"]')?.getAttribute("aria-invalid"), target: window.__sv.model.store.doc.studies[0].topo?.target }));
+    await tp.fill('#sim-tree [data-k="topotarget"]', "35");
+    await tp.keyboard.press("Tab");
+    await settle();
+    await tp.selectOption('#sim-tree [data-k="topolevel"]', "coarse");
+    await settle();
+    const setup = await tp.evaluate(() => { const s = window.__sv.model.store.doc.studies[0]; return { topo: s.topo, sup: s.supports.map(x => x.type), loads: s.loads.map(l => [l.type, l.comp?.[1]?.v, l.comp?.[2]?.v ?? 0]), keep: (s.refine ?? []).map(r => [r.type, r.faces.map(f => f.name).join()]), faces: [...s.supports, ...s.loads].map(x => x.faces.map(f => f.name)) }; });
+    await simCmd(tp, "solve");
+    await tp.waitForFunction(() => { const s = window.__sv.sim.state().topo; return s.solves >= 1 && !s.solving; }, null, { timeout: 400000 });
+    await tp.waitForTimeout(400);
+    const r1 = await topo();
+    const tab = await tp.evaluate(() => ({ dd: [...document.querySelectorAll("#sim-tree dd[data-v]")].map(d => d.dataset.v).join(), legend: !!document.querySelector('#sim-legend [data-k="topoiso"]'), shown: document.querySelector('#sim-legend [data-v="toposhown"]')?.textContent ?? "",
+      wide: document.querySelector("#tab-sim").scrollWidth - document.querySelector("#tab-sim").clientWidth, ghost: window.__sv.viewer.parts[0].mesh.material.transparent === true }));
+    // a higher threshold shows less of the part
+    await tp.evaluate(() => { const r = document.querySelector('#sim-legend [data-k="topoiso"]'); r.value = "0.8"; r.dispatchEvent(new Event("input", { bubbles: true })); r.dispatchEvent(new Event("change", { bubbles: true })); });
+    await tp.waitForTimeout(400);
+    const r2 = await topo();
+    // a changed load makes the result out of date
+    await tp.click('#sim-tree .sim-loads .sim-row [data-a="edit"]');
+    await tp.fill('#sim-pm [data-n="c1"]', "-2 kN");
+    await tp.keyboard.press("Tab");
+    await tp.click("#sim-pm .pm-ok");
+    await settle();
+    const r3 = await topo();
+    const stale = await tp.evaluate(() => !!document.querySelector('#sim-tree [data-v="topostale"]'));
+    await tp.click("#lang-btn");
+    await tp.waitForTimeout(300);
+    const left = await tp.evaluate(() => {
+      const out = [];
+      for (const root of [document.querySelector("#sim-tree"), document.querySelector("#sim-tools"), document.querySelector("#sim-legend")]) {
+        if (!root) continue;
+        const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) if (!n.parentElement.closest('[translate="no"]') && /[A-Za-z]{3,}/.test(n.data.replace(/\b(GPa|MPa|mm|GIF|STL)\b/g, ""))) out.push(n.data.trim());
+        for (const e of root.querySelectorAll("[title], [aria-label]")) for (const a of ["title", "aria-label"]) { const v = e.getAttribute(a); if (v && /[A-Za-z]{3,}/.test(v) && !e.closest('[translate="no"]')) out.push(v); }
+      }
+      return out;
+    });
+    await tp.click("#lang-btn");
+    const res = r1.result;
+    check(/newtopology/.test(start) && set.target === "40" && set.level === "medium" && set.keep && set.none && JSON.stringify(set.studies) === JSON.stringify([["Topology 1", "topology"]])
+      && /number|%/.test(bad.msg) && bad.text === "abc" && bad.inv === "true" && bad.target === 0.4
+      && setup.topo.target === 0.35 && setup.topo.level === "coarse" && JSON.stringify(setup.sup) === '["fixed"]' && JSON.stringify(setup.loads) === '[["force",-1000,-100]]' && JSON.stringify(setup.faces) === '[["f1:side:s1l4"],["f1:side:s1l2"]]' && JSON.stringify(setup.keep) === '[["keep","f1:side:s1l2"]]'
+      && res && !res.stale && Math.abs(res.vol - 0.35) < 0.02 && res.c > 1.5 * res.cFull && res.cFull > 20 && res.kept > 0 && res.live > 4000 && r1.drawn && r1.shown && tab.legend && /\d/.test(tab.shown) && tab.wide <= 0 && tab.ghost
+      && r2.iso === 0.8 && r2.shapeVol < r1.shapeVol && r3.result.stale && stale && left.length === 0,
+      `topology 1.1002: a topology study of a held plate keeps 35 % of it, softer than the whole plate, with the loaded face kept; the threshold shows less; a changed load makes it stale; the tab is translated (${JSON.stringify({ start, set, bad, setup, r1, tab, iso: r2.iso, shape: [r1.shapeVol, r2.shapeVol], stale: [r3.result?.stale, stale], left: left.slice(0, 6) })})`);
+    await ctx.close();
+  }
+
   // --- Structural analysis, second half (its own page, so no shard runs all of it): more supports and loads, sections, paths, cases, bodies ---
   if (inShard(2)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

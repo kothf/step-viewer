@@ -26,6 +26,8 @@ export interface TopoHost {
   legend(): void;
   /** What the result depends on: a result made for another key is out of date. */
   keyOf(st: Study): string;
+  /** The shape went on or off the model (the part's planes are left off while it shows). */
+  shapeShown?(on: boolean): void;
 }
 
 interface Kept {
@@ -196,7 +198,8 @@ export class TopoView {
     if (!shape || !model) { this.clear(); return; }
     const id = `${this.solves}|${st!.id}|${shape === this.live ? "live" : "done"}|${this.iso}|${shape.x.length}|${shape === this.live ? this.step : k!.ms}`;
     if (id === this.drawnFor && this.mesh?.parent === model.frame) return;
-    this.clear();
+    const had = !!this.mesh;
+    this.clear(true);
     const tris = isoSurface(shape.grid, shape.x, shape.kind, this.iso);
     this.shapeVol = meshVolume(tris);
     const g = new THREE.BufferGeometry();
@@ -212,10 +215,12 @@ export class TopoView {
     for (const pm of model.meshes) { this.ghosts.push({ m: pm, mat: pm.material }); pm.material = ghost; }
     this.drawnFor = id;
     this.host.viewer.render();
+    if (!had) this.host.shapeShown?.(true);
   }
 
   /** Takes the shape off the model and gives the part its own look back. */
-  clear() {
+  clear(quiet = false) {
+    const had = !!this.mesh;
     if (this.mesh) { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as THREE.Material).dispose(); this.mesh = null; }
     if (this.ghosts.length) {
       const used = new Set<THREE.Material>();
@@ -224,7 +229,11 @@ export class TopoView {
       this.ghosts = [];
     }
     this.drawnFor = "";
+    if (had && !quiet) this.host.shapeShown?.(false);
   }
+
+  /** A shape is on the model. */
+  get drawn() { return !!this.mesh; }
 
   /** The legend: the threshold the shape is drawn at and the volume it holds. Null when no shape is shown. */
   legendHtml(): string | null {
