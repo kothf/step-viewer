@@ -18,6 +18,7 @@ import { BlockMatrix } from "./sparse";
 import { BlockCholesky } from "./blockchol";
 import { pcgSolver } from "./pcg";
 import { progress } from "./progress";
+import { canShare, helperCount, kernel, parallelFor, sharedF64, sharedI32, worthSharing, type ParJob } from "./threads";
 
 /** Numbers per volume point (element, x, y, z, weight), per face point (ea, eb, normal 3 from a to b, x, y, z, w) and per held point
  * (element, x, y, z, w, normal 3, P 9). */
@@ -257,6 +258,106 @@ function tangentD(H: ArrayLike<number>, S: Float64Array, D: Float64Array, geo: b
 
 /** Numbers the basis cache may hold (8 bytes each); past it the basis is evaluated at every point each time. */
 const NL_CACHE = 32e6;
+/** Numbers kept per point by `prepare`: H (9), S (9), D (12). */
+const NL_KEPT = 30;
+
+/** ∇ of the field `x` of an element whose unknowns start at o (ne functions), gradients at G[go…]. */
+function gradAt(G: Float64Array, go: number, o: number, ne: number, x: Float64Array, H: Float64Array) {
+  H.fill(0);
+  for (let a = 0; a < ne; a++) {
+    const g0 = G[go + 3 * a], g1 = G[go + 3 * a + 1], g2 = G[go + 3 * a + 2];
+    for (let c = 0; c < 3; c++) {
+      const v = x[o + 3 * a + c];
+      if (!v) continue;
+      H[3 * c] += v * g0; H[3 * c + 1] += v * g1; H[3 * c + 2] += v * g2;
+    }
+  }
+}
+
+/** out[q + 3a + c] += w Σ_k M_ck g_ak. */
+function addVolAt(G: Float64Array, go: number, ne: number, q: number, w: number, M: Float64Array, out: Float64Array) {
+  for (let a = 0; a < ne; a++) {
+    const g0 = G[go + 3 * a], g1 = G[go + 3 * a + 1], g2 = G[go + 3 * a + 2];
+    out[q + 3 * a] += w * (M[0] * g0 + M[1] * g1 + M[2] * g2);
+    out[q + 3 * a + 1] += w * (M[3] * g0 + M[4] * g1 + M[5] * g2);
+    out[q + 3 * a + 2] += w * (M[6] * g0 + M[7] * g1 + M[8] * g2);
+  }
+}
+
+/** K (me × me, row-major) += w Gᵀ A' G of one volume point; Tc = scratch of 27 ne. */
+function tanAt(G: Float64Array, go: number, ne: number, w: number, At: Float64Array, Tc: Float64Array, K: Float64Array, ko: number) {
+  const me = 3 * ne;
+  // Tc[a][c][d][m] = Σ_k g_ak A'_ckdm
+  for (let a = 0; a < ne; a++) {
+    const g0 = G[go + 3 * a], g1 = G[go + 3 * a + 1], g2 = G[go + 3 * a + 2];
+    for (let c = 0; c < 3; c++) for (let d = 0; d < 3; d++) for (let m = 0; m < 3; m++)
+      Tc[27 * a + 9 * c + 3 * d + m] = g0 * At[((c * 3) * 3 + d) * 3 + m] + g1 * At[((c * 3 + 1) * 3 + d) * 3 + m] + g2 * At[((c * 3 + 2) * 3 + d) * 3 + m];
+  }
+  for (let a = 0; a < ne; a++) for (let c = 0; c < 3; c++) {
+    const row = ko + (3 * a + c) * me, to = 27 * a + 9 * c;
+    for (let b = 0; b < ne; b++) {
+      const h0 = G[go + 3 * b], h1 = G[go + 3 * b + 1], h2 = G[go + 3 * b + 2];
+      for (let d = 0; d < 3; d++) K[row + 3 * b + d] += w * (Tc[to + 3 * d] * h0 + Tc[to + 3 * d + 1] * h1 + Tc[to + 3 * d + 2] * h2);
+    }
+  }
+}
+
+// The volume point loops on all threads: one task per element (its points follow each other in `vol`), so every
+// element's rows get the same additions in the same order as on one thread (same numbers bit for bit).
+/** Numbers per task: first point, end point, place of the first point's gradients in cv, place of the tangent block. */
+const NL_TASK = 4;
+/** Modes: 0 = keep H, S, D at x; 1 = residual into out; 2 = Jacobian product of v into out; 3 = tangent blocks into out. */
+const NL_PREP = 0, NL_RES = 1, NL_JV = 2, NL_TAN = 3;
+interface NlVolData {
+  geo: boolean;
+  vol: Float64Array; cv: Float64Array; nbs: Int32Array; off: Int32Array; lam: Float64Array; mu: Float64Array;
+  sy: Float64Array | null; hp: Float64Array | null; st: Float64Array | null; kept: Float64Array | null;
+  x: Float64Array; v: Float64Array; out: Float64Array; tasks: Int32Array;
+}
+interface NlVolJob extends ParJob, NlVolData { mode: number; use: boolean }
+interface NlScratch { H: Float64Array; S: Float64Array; Q: Float64Array; D: Float64Array; dH: Float64Array; dQ: Float64Array; At: Float64Array; Tc: Float64Array }
+const nlScratch = (nmax: number): NlScratch => ({
+  H: new Float64Array(9), S: new Float64Array(9), Q: new Float64Array(9), D: new Float64Array(12),
+  dH: new Float64Array(9), dQ: new Float64Array(9), At: new Float64Array(81), Tc: new Float64Array(27 * nmax),
+});
+function nlVolTask(j: NlVolJob, s: NlScratch, i: number) {
+  const { vol, cv, nbs, off, lam, mu, sy, hp, st, kept, geo, x, v, out, mode, tasks } = j, { H, S, Q, D, dH, dQ, At, Tc } = s;
+  const p0 = tasks[NL_TASK * i], p1 = tasks[NL_TASK * i + 1], ko = tasks[NL_TASK * i + 3];
+  let k = tasks[NL_TASK * i + 2];
+  for (let p = p0; p < p1; p++) {
+    const o = NL_VOL * p, e = vol[o], w = vol[o + 4], ne = nbs[e], q = off[e], go = k;
+    k += 3 * ne;
+    if (j.use) {
+      const ok = NL_KEPT * p;
+      for (let t = 0; t < 9; t++) { H[t] = kept![ok + t]; S[t] = kept![ok + 9 + t]; }
+      for (let t = 0; t < 12; t++) D[t] = kept![ok + 18 + t];
+    } else {
+      gradAt(cv, go, q, ne, x, H);
+      material(H, geo, lam[e], mu[e], sy ? sy[e] : 0, hp ? hp[e] : 0, st, NL_STATE * p, S, Q, D, null, NL_STATE * p);
+      if (mode === NL_PREP) { const ok = NL_KEPT * p; kept!.set(H, ok); kept!.set(S, ok + 9); kept!.set(D, ok + 18); }
+    }
+    if (mode === NL_RES) addVolAt(cv, go, ne, q, w, Q, out);
+    else if (mode === NL_JV) {
+      gradAt(cv, go, q, ne, v, dH);
+      stressDiffD(H, S, D, geo, dH, lam[e], mu[e], dQ);
+      addVolAt(cv, go, ne, q, w, dQ, out);
+    } else if (mode === NL_TAN) {
+      tangentD(H, S, D, geo, lam[e], mu[e], At);
+      tanAt(cv, go, ne, w, At, Tc, out, ko);
+    }
+  }
+}
+kernel<NlVolJob, { j: NlVolJob; s: NlScratch }>("nlvol", {
+  init: j => { let n = 0; for (let e = 0; e < j.nbs.length; e++) n = Math.max(n, j.nbs[e]); return { j, s: nlScratch(n) }; },
+  run: ({ j, s }, i) => nlVolTask(j, s, i),
+});
+
+/** A shared copy of an array. */
+function shareOf(a: ArrayLike<number>, int = false) {
+  const b = int ? sharedI32(a.length) : sharedF64(a.length);
+  for (let i = 0; i < a.length; i++) b[i] = a[i];
+  return b;
+}
 
 class NlOps {
   private bas: Basis;
@@ -279,7 +380,11 @@ class NlOps {
     this.bas = new Basis(m.p);
     this.geo = m.geo !== false;
     this.nV = m.vol.length / NL_VOL; this.nF = m.faces.length / NL_FACE; this.nH = m.held.length / NL_HELD;
-    if (m.sy && Array.from(m.sy).some(v => v > 0)) this.st = new Float64Array(NL_STATE * (this.nV + 2 * this.nF + this.nH));
+    const share = canShare() && helperCount() > 0;
+    if (m.sy && Array.from(m.sy).some(v => v > 0)) {
+      const n = NL_STATE * (this.nV + 2 * this.nF + this.nH);
+      this.st = share ? sharedF64(n) : new Float64Array(n);
+    }
     const n = this.bas.n;
     this.sv = new Float64Array(n); this.sg = new Float64Array(3 * n); this.sv2 = new Float64Array(n); this.sg2 = new Float64Array(3 * n);
     const { vol, faces, held, nbs } = m;
@@ -289,7 +394,7 @@ class NlOps {
     for (let o = 0; o < held.length; o += NL_HELD) size += 4 * nbs[held[o]];
     if (size > NL_CACHE) return;
     const bas = this.bas, el = m.elems;
-    const cv = new Float64Array(this.count(vol, NL_VOL, e => 3 * nbs[e]));
+    const nCv = this.count(vol, NL_VOL, e => 3 * nbs[e]), cv = share ? sharedF64(nCv) : new Float64Array(nCv);
     let k = 0;
     for (let o = 0; o < vol.length; o += NL_VOL) {
       const e = vol[o], E = el[e], ne = nbs[e];
@@ -315,6 +420,52 @@ class NlOps {
       ch.set(bas.g.subarray(0, 3 * ne), k); k += 3 * ne;
     }
     this.cv = cv; this.cf = cf; this.ch = ch;
+    if (share) this.par = this.parSetup(cv);
+  }
+
+  /** What the volume loops on all threads need (null = one thread: no helpers, no basis cache, or elements' points apart). */
+  private par: { base: NlVolData; n: number; work: number; tan: number } | null = null;
+
+  private parSetup(cv: Float64Array) {
+    const m = this.m, { vol, nbs } = m, nV = this.nV;
+    const tasks: number[] = [], seen = new Set<number>();
+    let k = 0, tan = 0, work = 0;
+    for (let p = 0; p < nV;) {
+      const e = vol[NL_VOL * p];
+      if (seen.has(e)) return null;
+      seen.add(e);
+      const p0 = p, k0 = k, ne = nbs[e];
+      while (p < nV && vol[NL_VOL * p] === e) { p++; k += 3 * ne; }
+      tasks.push(p0, p, k0, tan);
+      tan += 9 * ne * ne;
+      work += (p - p0) * ne;
+    }
+    const ndof = m.x0.length;
+    return {
+      base: {
+        geo: this.geo, vol: shareOf(vol) as Float64Array, cv, nbs: shareOf(nbs, true) as Int32Array, off: shareOf(m.A.off, true) as Int32Array,
+        lam: shareOf(m.lam) as Float64Array, mu: shareOf(m.mu) as Float64Array,
+        sy: m.sy ? shareOf(m.sy) as Float64Array : null, hp: m.hp ? shareOf(m.hp) as Float64Array : null, st: this.st, kept: null,
+        x: sharedF64(ndof), v: sharedF64(ndof), out: sharedF64(ndof), tasks: shareOf(tasks, true) as Int32Array,
+      },
+      n: tasks.length / NL_TASK, work, tan,
+    };
+  }
+
+  /** Runs the volume loop on all threads when worth it (false = run it here). */
+  private parRun(mode: number, use: boolean, x: Float64Array | null, v: Float64Array | null, out: Float64Array | null, tanOut?: Float64Array) {
+    const P = this.par;
+    if (!P) return false;
+    // multiplications per point and function, about: material (plastic return) and the products
+    const per = mode === NL_TAN ? 30 + 27 * (P.work / this.nV) : mode === NL_JV ? (use ? 40 : 120) : 120;
+    if (!worthSharing(P.work * per)) return false;
+    const b = P.base;
+    if (x && !use) b.x.set(x);
+    if (v) b.v.set(v);
+    if (out) b.out.set(out);
+    parallelFor({ ...b, kind: "nlvol", n: P.n, mode, use, kept: this.kept, out: tanOut ?? b.out });
+    if (out) out.set(b.out);
+    return true;
   }
 
   private count(a: Float64Array, stride: number, per: (e: number, e2: number) => number) {
@@ -322,6 +473,25 @@ class NlOps {
     for (let o = 0; o < a.length; o += stride) s += per(a[o], a[o + 1]);
     return s;
   }
+
+  /**
+   * H, S and D of every point at the state `prepare` was given (NL_KEPT each), so Jacobian products and the
+   * tangent do not run the material again; null = not prepared (or too large to keep).
+   */
+  private kept: Float64Array | null = null;
+  private keptOn = false;
+
+  /** Keeps the material at x for the products that follow (until `forget`). */
+  prepare(x: Float64Array) {
+    const sites = this.nV + 2 * this.nF + this.nH;
+    if (NL_KEPT * sites > NL_CACHE) { this.keptOn = false; return; }
+    if (!this.kept || this.kept.length !== NL_KEPT * sites) this.kept = this.par ? sharedF64(NL_KEPT * sites) : new Float64Array(NL_KEPT * sites);
+    this.keptOn = false;
+    this.apply(x, null, null, null, false, this.kept);
+    this.keptOn = true;
+  }
+
+  forget() { this.keptOn = false; }
 
   /** The material at point `site` of element e (committed state; `wr` = write the new state in place). */
   mat(e: number, site: number, H: ArrayLike<number>, S: Float64Array, Q: Float64Array, D: Float64Array, wr = false) {
@@ -337,50 +507,52 @@ class NlOps {
   }
 
   /** ∇ of the field `x` in element e, gradients at G[go…]. */
-  private grad(G: Float64Array, go: number, e: number, x: Float64Array, H: Float64Array) {
-    const o = this.m.A.off[e], ne = this.m.nbs[e];
-    H.fill(0);
-    for (let a = 0; a < ne; a++) {
-      const g0 = G[go + 3 * a], g1 = G[go + 3 * a + 1], g2 = G[go + 3 * a + 2];
-      for (let c = 0; c < 3; c++) {
-        const v = x[o + 3 * a + c];
-        if (!v) continue;
-        H[3 * c] += v * g0; H[3 * c + 1] += v * g1; H[3 * c + 2] += v * g2;
-      }
-    }
-  }
+  private grad(G: Float64Array, go: number, e: number, x: Float64Array, H: Float64Array) { gradAt(G, go, this.m.A.off[e], this.m.nbs[e], x, H); }
 
   /** out[q + 3a + c] += w Σ_k M_ck g_ak. */
-  private addVol(G: Float64Array, go: number, ne: number, q: number, w: number, M: Float64Array, out: Float64Array) {
-    for (let a = 0; a < ne; a++) {
-      const g0 = G[go + 3 * a], g1 = G[go + 3 * a + 1], g2 = G[go + 3 * a + 2];
-      out[q + 3 * a] += w * (M[0] * g0 + M[1] * g1 + M[2] * g2);
-      out[q + 3 * a + 1] += w * (M[3] * g0 + M[4] * g1 + M[5] * g2);
-      out[q + 3 * a + 2] += w * (M[6] * g0 + M[7] * g1 + M[8] * g2);
-    }
-  }
+  private addVol(G: Float64Array, go: number, ne: number, q: number, w: number, M: Float64Array, out: Float64Array) { addVolAt(G, go, ne, q, w, M, out); }
 
   /** out[q + 3a + c] += s V_a t_c. */
   private addVal(V: Float64Array, vo: number, ne: number, q: number, s: number, t0: number, t1: number, t2: number, out: Float64Array) {
     for (let a = 0; a < ne; a++) { const u = s * V[vo + a]; out[q + 3 * a] += u * t0; out[q + 3 * a + 1] += u * t1; out[q + 3 * a + 2] += u * t2; }
   }
 
+  /** H, S, D of point `site` at x: from the kept ones when `use`, else worked out (and kept into `keep`). */
+  private state(use: boolean, keep: Float64Array | null, site: number, e: number, G: Float64Array, go: number, x: Float64Array,
+    H: Float64Array, S: Float64Array, Q: Float64Array, D: Float64Array, wr: boolean) {
+    if (use) {
+      const K = this.kept!, o = NL_KEPT * site;
+      for (let i = 0; i < 9; i++) { H[i] = K[o + i]; S[i] = K[o + 9 + i]; }
+      for (let i = 0; i < 12; i++) D[i] = K[o + 18 + i];
+      return;
+    }
+    this.grad(G, go, e, x, H);
+    this.mat(e, site, H, S, Q, D, wr);
+    if (keep) {
+      const o = NL_KEPT * site;
+      keep.set(H, o); keep.set(S, o + 9); keep.set(D, o + 18);
+    }
+  }
+
   /**
    * g(x) into `g` (when given) and dg(x; v) into `jv` (when v is given). Both are added to what the arrays hold.
+   * Products alone (no g, no write) use the material kept by `prepare` when there is one (x is then not read).
    */
-  apply(x: Float64Array, g: Float64Array | null, v: Float64Array | null, jv: Float64Array | null, wr = false) {
+  apply(x: Float64Array, g: Float64Array | null, v: Float64Array | null, jv: Float64Array | null, wr = false, keep: Float64Array | null = null) {
+    const use = this.keptOn && !g && !wr && !keep;
     const { vol, faces, held, nbs, lam, mu } = this.m, off = this.m.A.off;
     const { H, S, Q, dH, dQ, H2, S2, Q2, dH2, dQ2, D, D2 } = this;
     const jac = !!(v && jv);
     // volume: row (a, c) += w Σ_k Q_ck g_ak
     let cv = this.cv, k = 0;
-    for (let o = 0; o < vol.length; o += NL_VOL) {
+    const mode = keep && keep === this.kept && !g && !jac && !wr ? NL_PREP : g && !jac && !wr && !keep ? NL_RES : jac && !g && !wr && !keep ? NL_JV : -1;
+    const done = mode >= 0 && this.parRun(mode, use, x, mode === NL_JV ? v : null, mode === NL_RES ? g : mode === NL_JV ? jv : null);
+    for (let o = done ? vol.length : 0; o < vol.length; o += NL_VOL) {
       const e = vol[o], w = vol[o + 4], ne = nbs[e], q = off[e];
       let G: Float64Array, go: number;
       if (cv) { G = cv; go = k; k += 3 * ne; }
       else { this.evalInto(e, vol[o + 1], vol[o + 2], vol[o + 3], this.sv, this.sg); G = this.sg; go = 0; }
-      this.grad(G, go, e, x, H);
-      this.mat(e, o / NL_VOL, H, S, Q, D, wr);
+      this.state(use, keep, o / NL_VOL, e, G, go, x, H, S, Q, D, wr);
       if (g) this.addVol(G, go, ne, q, w, Q, g);
       if (jac) {
         this.grad(G, go, e, v!, dH);
@@ -403,8 +575,8 @@ class NlOps {
         this.evalInto(eb, faces[o + 5], faces[o + 6], faces[o + 7], this.sv2, this.sg2);
         VA = this.sv; GA = this.sg; VB = this.sv2; GB = this.sg2; va = ga = vb = gb = 0;
       }
-      this.grad(GA, ga, ea, x, H); this.grad(GB, gb, eb, x, H2);
-      const fs = this.nV + 2 * (o / NL_FACE); this.mat(ea, fs, H, S, Q, D, wr); this.mat(eb, fs + 1, H2, S2, Q2, D2, wr);
+      const fs = this.nV + 2 * (o / NL_FACE);
+      this.state(use, keep, fs, ea, GA, ga, x, H, S, Q, D, wr); this.state(use, keep, fs + 1, eb, GB, gb, x, H2, S2, Q2, D2, wr);
       if (g) {
         const t0 = 0.5 * ((Q[0] + Q2[0]) * n0 + (Q[1] + Q2[1]) * n1 + (Q[2] + Q2[2]) * n2);
         const t1 = 0.5 * ((Q[3] + Q2[3]) * n0 + (Q[4] + Q2[4]) * n1 + (Q[5] + Q2[5]) * n2);
@@ -431,8 +603,7 @@ class NlOps {
       let V: Float64Array, G: Float64Array, vo: number, go: number;
       if (ch) { V = G = ch; vo = k; go = k + ne; k += 4 * ne; }
       else { this.evalInto(e, held[o + 1], held[o + 2], held[o + 3], this.sv, this.sg); V = this.sv; G = this.sg; vo = go = 0; }
-      this.grad(G, go, e, x, H);
-      this.mat(e, this.nV + 2 * this.nF + o / NL_HELD, H, S, Q, D, wr);
+      this.state(use, keep, this.nV + 2 * this.nF + o / NL_HELD, e, G, go, x, H, S, Q, D, wr);
       const put = (M: Float64Array, out: Float64Array) => {
         const u0 = M[0] * n0 + M[1] * n1 + M[2] * n2, u1 = M[3] * n0 + M[4] * n1 + M[5] * n2, u2 = M[6] * n0 + M[7] * n1 + M[8] * n2;
         for (let c = 0; c < 3; c++) t[c] = held[o + 8 + 3 * c] * u0 + held[o + 9 + 3 * c] * u1 + held[o + 10 + 3 * c] * u2;
@@ -502,15 +673,29 @@ class NlOps {
     }
     const { vol, nbs, lam, mu } = this.m, { H, S, Q, D } = this;
     const At = new Float64Array(81), Tc = new Float64Array(27 * Math.max(...Array.from(nbs)));
-    const cv = this.cv;
+    const cv = this.cv, P = this.par;
+    if (P && P.tan) {
+      const out = sharedF64(P.tan), tk = P.base.tasks;
+      for (let i = 0; i < P.n; i++) {
+        const e = vol[NL_VOL * tk[NL_TASK * i]], B = A.blocks.get(e * A.nel + e);
+        if (B) out.set(B, tk[NL_TASK * i + 3]);
+      }
+      if (this.parRun(NL_TAN, this.keptOn, x, null, null, out)) {
+        for (let i = 0; i < P.n; i++) {
+          const e = vol[NL_VOL * tk[NL_TASK * i]], me = 3 * nbs[e], o = tk[NL_TASK * i + 3];
+          T.adopt(e, out.subarray(o, o + me * me));
+        }
+        this.surfaceTangent(x, T);
+        return T;
+      }
+    }
     let k = 0;
     for (let o = 0; o < vol.length; o += NL_VOL) {
       const e = vol[o], w = vol[o + 4], ne = nbs[e], me = 3 * ne, K = T.block(e, e);
       let G: Float64Array, go: number;
       if (cv) { G = cv; go = k; k += 3 * ne; }
       else { this.evalInto(e, vol[o + 1], vol[o + 2], vol[o + 3], this.sv, this.sg); G = this.sg; go = 0; }
-      this.grad(G, go, e, x, H);
-      this.mat(e, o / NL_VOL, H, S, Q, D);
+      this.state(this.keptOn, null, o / NL_VOL, e, G, go, x, H, S, Q, D, false);
       tangentD(H, S, D, this.geo, lam[e], mu[e], At);
       // Tc[a][c][d][m] = Σ_k g_ak A'_ckdm
       for (let a = 0; a < ne; a++) {
@@ -584,8 +769,8 @@ class NlOps {
         this.evalInto(eb, faces[o + 5], faces[o + 6], faces[o + 7], this.sv2, this.sg2);
         VA = this.sv; GA = this.sg; VB = this.sv2; GB = this.sg2; va = ga = vb = gb = 0;
       }
-      this.grad(GA, ga, ea, x, H); this.grad(GB, gb, eb, x, H2);
-      const fs = this.nV + 2 * (o / NL_FACE); this.mat(ea, fs, H, S, Q, D); this.mat(eb, fs + 1, H2, S2, Q2, D2);
+      const fs = this.nV + 2 * (o / NL_FACE), use = this.keptOn;
+      this.state(use, null, fs, ea, GA, ga, x, H, S, Q, D, false); this.state(use, null, fs + 1, eb, GB, gb, x, H2, S2, Q2, D2, false);
       tangentD(H, S, D, this.geo, lam[ea], mu[ea], At); tangentD(H2, S2, D2, this.geo, lam[eb], mu[eb], At2);
       along(At, GA, ga, na, n0, n1, n2, Wa); along(At2, GB, gb, nb2, n0, n1, n2, Wb);
       // row a −= w N_a ½(dQ_a + dQ_b) n, row b += the same
@@ -600,8 +785,7 @@ class NlOps {
       let V: Float64Array, G: Float64Array, vo: number, go: number;
       if (ch) { V = G = ch; vo = k; go = k + ne; k += 4 * ne; }
       else { this.evalInto(e, held[o + 1], held[o + 2], held[o + 3], this.sv, this.sg); V = this.sv; G = this.sg; vo = go = 0; }
-      this.grad(G, go, e, x, H);
-      this.mat(e, this.nV + 2 * this.nF + o / NL_HELD, H, S, Q, D);
+      this.state(this.keptOn, null, this.nV + 2 * this.nF + o / NL_HELD, e, G, go, x, H, S, Q, D, false);
       tangentD(H, S, D, this.geo, lam[e], mu[e], At);
       // M[c', d, m] = Σ_k At[c', k, d, m] n_k, then W[j][c][d] = Σ_c' P[c, c'] Σ_m M[c', d, m] g_jm
       Wb.fill(0);
@@ -737,6 +921,7 @@ export function solveNonlinear(model: NlModel, opts: NlOptions = {}): NlResult {
     for (; its < maxIter; its++) {
       if (rn <= tol * lf) { ok = true; break; }
       xv.set(x1);
+      ops.prepare(xv);
       const b = R.map(v => -v);
       // a fresh tangent at the start of each step; Eisenstat–Walker: solve only as far as Newton can use
       if (steps.length && its === 0) refactor(x1);
@@ -763,6 +948,7 @@ export function solveNonlinear(model: NlModel, opts: NlOptions = {}): NlResult {
       const dx = norm(r.x) * t, xn = norm(x1);
       if (dx <= 1e-10 * xn && rn <= 1e3 * tol * lf) { ok = true; its++; break; }
     }
+    ops.forget();
     newton += its; inner += inn;
     if (!ok || !(rn === rn)) {
       if (d / 2 < minStep) {

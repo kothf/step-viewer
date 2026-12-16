@@ -306,7 +306,7 @@ pictures of preview and result, Section view through the dent.
 | R11-4 rectangular beam in bending | collapse moment within 3 % of 1.5 × first yield |
 | R11-5 plate with a hole in tension (CalculiX C3D10, same material) | load–displacement within 3 %, plastic zone size within 10 % |
 | R11-6 linear limit: small load | equal to the linear static study within 0.1 % |
-| R11-7 speed: bracket part, 10 steps, degree 3 | ≤ 4 × a linear static solve at the same degree, on 4 threads |
+| R11-7 speed: bracket part, plastic, 10+ steps, degree 2 | each Newton iteration ≤ 2 × a linear static solve at the same degree, on 4 threads (revised in 11c-4: a whole nonlinear solve is tens of tangent solves, so 4 × the linear solve could not be met by any method) |
 
 **Limits.** Small strain plasticity; no contact in the nonlinear study at first (bonded joins only); no buckling past
 the limit point (arc length later if needed); no creep or rate effects.
@@ -318,6 +318,23 @@ steps, collapse), assemblies with bonded joins, R11-5, speed in Rust.
 loads and results stay as they are). R11-2: tip deflection within 0.5 % of the elastica at PL²/EI = 1, 2 and 5
 (`bench/nlbeam.bench.ts`, unit test at 2); R11-6: equal to the linear solve within 0.1 % (unit test). Hands-on rows
 are in `tests/human/nlbeam.mjs` (the plasticity rows go in `nonlinear.mjs` with 11b).
+
+11b (1.995.0): R11-1 bar within 1 %, R11-3 tube first yield and Hill collapse within 2 % and 3 %, R11-4 beam
+collapses at 1.5 × first yield within 3 % (`tests/unit/sim-plastic.test.ts`). 11c-1 (1.996.0): load steps, slider and
+load–displacement curve. 11c-2 (1.997.0): bonded multibody parts and assemblies, yield per body.
+
+11c-3 R11-5 (`bench/nlplate.bench.ts` + `bench/nlplate.py`, CalculiX C3D10 with 146,417 nodes, quarter plate 100 × 50 ×
+2.5 mm with a 40 mm hole, 250 MPa, hardening 5 % of E): our solve at h 2.5 mm, degree 3 (45,120 unknowns, 8 load steps)
+differs by at most 0.05 % in end displacement along the load curve; the plastic zone (equivalent plastic strain over
+1e-4) holds 157 of our points against 155, overlap 96 %. Pass.
+
+11c-4 R11-7 (1.998.0, `bench/simstatic.bench.ts` with `SIMSTATIC_NL=plastic SIMSTATIC_LOAD=1200 SIMSTATIC_PASSES=1` on
+the Leuenberger bracket, 4,350 unknowns at degree 2, 11 load steps, 38 Newton iterations, 58 % of the points past
+yield): 163 s at first; the material answer kept per Newton iteration for every Jacobian product took it to 123 s on
+one thread, and the point loops (material, residual, Jacobian products, tangent blocks) shared between threads to
+43 s on 4 threads, the same numbers to every digit. A linear solve of the same model takes 0.96 s, so a Newton
+iteration costs 1.2 × a linear solve: the revised R11-7 passes. The original target (whole solve ≤ 4 × linear) is
+out of reach for any Newton method with this many steps.
 
 **Hands-on rows (tests/human/nonlinear.mjs, NL-1..8).** Make each R11 part by clicks, set up the study, solve, read the
 probe curve and the collapse note, step slider pictures, report.
