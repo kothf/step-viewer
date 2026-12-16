@@ -1,0 +1,162 @@
+// SIMP least-compliance optimiser (docs/FRS-topology.md section 2) on a VoxelSolver: density filter, optimality
+// criteria update. Elements outside the part are not modelled; kept elements stay at density 1 and out of the design.
+import { VoxelSolver } from "./core";
+
+export interface TopoProblem {
+  nx: number; ny: number; nz: number;
+  /** Element side (model units). */
+  h: number;
+  E0: number; nu: number;
+  /** Per element: 0 = outside the part, 1 = design, 2 = kept solid. */
+  kind: Uint8Array;
+  /** Held dofs (3 per node). */
+  held: Uint8Array;
+  /** Nodal forces (3 per node). */
+  f: Float64Array;
+}
+
+export interface TopoSettings {
+  /** Share of the part's volume to keep (kept elements count). */
+  target: number;
+  penal?: number;
+  /** Filter radius in elements. */
+  rmin?: number;
+  move?: number;
+  /** Stop when the largest density change is under this. */
+  change?: number;
+  maxIt?: number;
+  /** Relative residual of each stiffness solve. */
+  tol?: number;
+  Emin?: number;
+  /** Solver knobs (benches). */
+  solver?: { smooth?: number; omega?: number; coarseMax?: number };
+}
+
+export interface TopoStep {
+  it: number;
+  /** Compliance fᵀu. */
+  c: number;
+  /** Share of the part's volume kept (filtered densities). */
+  vol: number;
+  change: number;
+  /** CG iterations of this step's solve. */
+  cg: number;
+}
+
+export interface TopoResult {
+  /** Filtered density per element (0 outside the part). */
+  x: Float32Array;
+  steps: TopoStep[];
+  /** Compliance of the whole part (density 1 everywhere) on the same grid. */
+  cFull: number;
+  c: number;
+  vol: number;
+  converged: boolean;
+  /** Final displacement (3 per node). */
+  u: Float64Array;
+}
+
+/** Filter neighbours of design elements (CSR over the design list, cone weights). */
+export function buildFilter(p: TopoProblem, rmin: number): { design: Int32Array; ptr: Int32Array; idx: Int32Array; w: Float64Array; ws: Float64Array } {
+  const { nx, ny, nz, kind } = p;
+  const pos = new Int32Array(kind.length).fill(-1), list: number[] = [];
+  for (let e = 0; e < kind.length; e++) if (kind[e] === 1) { pos[e] = list.length; list.push(e); }
+  const r = Math.ceil(rmin) - 1, ptr = [0], idx: number[] = [], w: number[] = [];
+  for (const e of list) {
+    const i = e % nx, j = ((e - i) / nx) % ny, k = Math.floor(e / (nx * ny));
+    for (let kk = Math.max(k - r, 0); kk <= Math.min(k + r, nz - 1); kk++)
+      for (let jj = Math.max(j - r, 0); jj <= Math.min(j + r, ny - 1); jj++)
+        for (let ii = Math.max(i - r, 0); ii <= Math.min(i + r, nx - 1); ii++) {
+          const o = pos[ii + nx * (jj + ny * kk)];
+          if (o < 0) continue;
+          const v = rmin - Math.sqrt((i - ii) ** 2 + (j - jj) ** 2 + (k - kk) ** 2);
+          if (v > 0) { idx.push(o); w.push(v); }
+        }
+    ptr.push(idx.length);
+  }
+  const ws = new Float64Array(list.length);
+  for (let a = 0; a < list.length; a++) for (let t = ptr[a]; t < ptr[a + 1]; t++) ws[a] += w[t];
+  return { design: Int32Array.from(list), ptr: Int32Array.from(ptr), idx: Int32Array.from(idx), w: Float64Array.from(w), ws };
+}
+
+/** Runs the optimisation; `onStep` may return false to stop early (the result is then the last design). */
+export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep, x: Float32Array) => boolean | void): TopoResult {
+  const penal = s.penal ?? 3, rmin = s.rmin ?? 1.5, move = s.move ?? 0.2, stop = s.change ?? 0.01, maxIt = s.maxIt ?? 200;
+  const tol = s.tol ?? 1e-4, Emin = (s.Emin ?? 1e-9) * p.E0, E0 = p.E0;
+  const ne = p.kind.length, F = buildFilter(p, rmin), nd = F.design.length;
+  let nPart = 0, nKeep = 0;
+  for (let e = 0; e < ne; e++) { if (p.kind[e]) nPart++; if (p.kind[e] === 2) nKeep++; }
+  const goal = s.target * nPart - nKeep;
+  if (nd === 0 || goal <= 0) throw new Error("E-TOP-KEEP");
+  const vf = Math.min(1, goal / nd);
+  const solver = new VoxelSolver(p.nx, p.ny, p.nz, p.h, p.nu, p.held);
+  if (s.solver) Object.assign(solver, s.solver);
+  const E = new Float64Array(ne), x = new Float64Array(nd).fill(vf), xP = new Float64Array(nd).fill(vf);
+  const u = new Float64Array(p.f.length), ce = new Float64Array(ne), dc = new Float64Array(nd), dv = new Float64Array(nd);
+  const tmp = new Float64Array(nd), xn = new Float64Array(nd);
+  const setE = (dens: Float64Array | null) => {
+    for (let e = 0; e < ne; e++) E[e] = p.kind[e] ? E0 : 0;
+    if (dens) for (let a = 0; a < nd; a++) E[F.design[a]] = Emin + dens[a] ** penal * (E0 - Emin);
+    solver.setE(E);
+  };
+  const filter = (src: Float64Array, out: Float64Array, divide: boolean) => {
+    // Density: out = H src / Hs. Sensitivity: out = H (src / Hs).
+    for (let a = 0; a < nd; a++) {
+      let v = 0;
+      for (let t = F.ptr[a]; t < F.ptr[a + 1]; t++) v += F.w[t] * (divide ? src[F.idx[t]] / F.ws[F.idx[t]] : src[F.idx[t]]);
+      out[a] = divide ? v : v / F.ws[a];
+    }
+  };
+  const compliance = () => { let c = 0; for (let d = 0; d < u.length; d++) c += p.f[d] * u[d]; return c; };
+  // Stiffness of the whole part on this grid: what the reported stiffness change compares with.
+  setE(null);
+  solver.solve(p.f, u, tol);
+  const cFull = compliance();
+  u.fill(0);
+  const steps: TopoStep[] = [], out = () => {
+    const xs = new Float32Array(ne);
+    for (let e = 0; e < ne; e++) if (p.kind[e] === 2) xs[e] = 1;
+    for (let a = 0; a < nd; a++) xs[F.design[a]] = xP[a];
+    return xs;
+  };
+  let change = 1, it = 0, c = 0, stopped = false;
+  while (change > stop && it < maxIt) {
+    it++;
+    setE(xP);
+    const st = solver.solve(p.f, u, tol);
+    c = compliance();
+    solver.energies(u, ce);
+    for (let a = 0; a < nd; a++) {
+      tmp[a] = -penal * xP[a] ** (penal - 1) * (E0 - Emin) * ce[F.design[a]];
+      dv[a] = 1;
+    }
+    filter(tmp, dc, true);
+    filter(dv.slice(), dv, true);
+    if (vf >= 1) { xn.fill(1); }
+    else {
+      let l1 = 0, l2 = 1e9 * E0;
+      while ((l2 - l1) / (l1 + l2) > 1e-3) {
+        const lm = 0.5 * (l1 + l2);
+        for (let a = 0; a < nd; a++) {
+          const be = Math.sqrt(Math.max(0, -dc[a] / dv[a] / lm));
+          xn[a] = Math.max(0, Math.max(x[a] - move, Math.min(1, Math.min(x[a] + move, x[a] * be))));
+        }
+        filter(xn, xP, false);
+        let sum = 0;
+        for (let a = 0; a < nd; a++) sum += xP[a];
+        if (sum > goal) l1 = lm; else l2 = lm;
+      }
+    }
+    change = 0;
+    for (let a = 0; a < nd; a++) { change = Math.max(change, Math.abs(xn[a] - x[a])); x[a] = xn[a]; }
+    if (vf >= 1) filter(x, xP, false);
+    let sum = nKeep;
+    for (let a = 0; a < nd; a++) sum += xP[a];
+    const step: TopoStep = { it, c, vol: sum / nPart, change, cg: st.iterations };
+    steps.push(step);
+    if (onStep && onStep(step, out()) === false) { stopped = true; break; }
+  }
+  let vol = nKeep;
+  for (let a = 0; a < nd; a++) vol += xP[a];
+  return { x: out(), steps, cFull, c, vol: vol / nPart, converged: !stopped && change <= stop, u };
+}
