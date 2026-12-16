@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1000.0] - 2026-12-16
+
+### Changed
+
+- Drawings: the view commands now sit on the View Layout tab of the command bar with icons, as in other CAD apps: Broken-out section, Break (vertical or horizontal), Crop, Alternate position, Alignment (Break alignment, Default alignment) and Delete view. Space dimensions moved to the Annotation tab. They work on the selected view; with no view selected, or on a view they do not fit, they are greyed and their tooltip and a click say why. The side panel keeps only the view's state: Cropped and the number of breaks, each with a button to remove them, and the broken-out section's depth.
+- Command tooltips of greyed commands always end with the reason, in the shown language.
+
 ## [1.999.0] - 2026-12-16
 
 ### Added
@@ -7138,7 +7145,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.999.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1000.0...HEAD
+[1.1000.0]: https://github.com/kothf/step-viewer/compare/v1.999.0...v1.1000.0
 [1.999.0]: https://github.com/kothf/step-viewer/compare/v1.998.0...v1.999.0
 [1.998.0]: https://github.com/kothf/step-viewer/compare/v1.997.0...v1.998.0
 [1.997.0]: https://github.com/kothf/step-viewer/compare/v1.996.0...v1.997.0

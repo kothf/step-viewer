@@ -165,8 +165,9 @@ async function newDrawing3(pg) {
 
 /** Clicks a drawing command bar button by its `data-a` (std3, model, section, detail, aux, dim…), on whichever tab holds it. */
 async function drwCmd(pg, a) {
-  const tab = await pg.evaluate(a => document.querySelector(`#drw .drw-cmds [data-a="${a}"]`)?.closest("[data-cpane]")?.dataset.cpane ?? null, a);
-  if (tab) await pg.click(`#drw [data-ctab="${tab}"]`);
+  const at = await pg.evaluate(a => { const b = document.querySelector(`#drw .drw-cmds [data-a="${a}"]`); return b ? { tab: b.closest("[data-cpane]")?.dataset.cpane ?? null, menu: b.closest(".drw-menu") ? b.closest(".drw-dd").querySelector("button").dataset.a : null } : null; }, a);
+  if (at?.tab) await pg.click(`#drw [data-ctab="${at.tab}"]`);
+  if (at?.menu) await pg.click(`#drw .drw-cmds [data-a="${at.menu}"]`);
   await pg.click(`#drw .drw-cmds [data-a="${a}"]`);
 }
 
@@ -7629,7 +7630,7 @@ try {
     // 1.99.0 alternate position (FR-DRW-015): select the top view, pick Pin<1>'s circle, drop that point 30 mm higher: the pin is drawn again in phantom lines.
     [x, y] = await at(top, -45, -25);
     await dp.mouse.click(x, y);
-    await dp.click('#drw .drw-props [data-a="altpos"]');
+    await drwCmd(dp, "altpos");
     [x, y] = await at(top, 34, 0);
     await dp.mouse.move(x + 2, y); await dp.mouse.move(x, y); await dp.mouse.click(x, y);
     [x, y] = await at(top, 34, 30);
@@ -13658,8 +13659,8 @@ try {
     await ap.setViewportSize({ width: 1100, height: 900 });
     const narrow = await ap.evaluate(() => { const bs = [...document.querySelectorAll(".drw-cmds .drw-cb")].filter(b => b.offsetWidth > 0), c = document.querySelector(".drw-cmds"); return { labels: bs.filter(b => b.querySelector(".mc-l").offsetWidth > 0).length, rows: new Set(bs.map(b => Math.round(b.getBoundingClientRect().top))).size, fits: c.scrollWidth <= c.clientWidth + 1 }; });
     await ap.setViewportSize({ width: 1440, height: 900 });
-    check(bar.n === 16 && bar.fits && bar.rows === 1 && bar.on === "balloon" && bar.mode === "balloon" && bar.labels && bar.file && narrow.labels === 0 && narrow.rows === 1 && narrow.fits,
-      `drawing: the Annotation tab shows its 16 icon commands in one row without scrolling, the running tool pressed; icons only under 1280 px (${JSON.stringify([bar, narrow])})`);
+    check(bar.n === 17 && bar.fits && bar.rows === 1 && bar.on === "balloon" && bar.mode === "balloon" && bar.labels && bar.file && narrow.labels === 0 && narrow.rows === 1 && narrow.fits,
+      `drawing: the Annotation tab shows its 17 icon commands in one row without scrolling, the running tool pressed; icons only under 1280 px (${JSON.stringify([bar, narrow])})`);
     await ap.click('#drw [data-ctab="layout"]');
     // Side panel as feature tree + property panel: the palette folds away; a selected view's properties get a title
     // row (icon, name, kind, ✕ back to the sheet) and their groups fold on the title, remembered.
@@ -13684,8 +13685,16 @@ try {
     // 1.82.0 break view (FR-DRW-015): select the first front view, leave out u = −25…15 mm; it closes up to a 6 mm gap.
     const fv = await ap.evaluate(() => { const v = window.__sv.drw.doc().sheets[0].views[0]; const pl = window.__sv.drw.placement(v.id); return { id: v.id, x: v.x, y: v.y, s: pl.s, w: pl.box[2] - pl.box[0], uc: pl.uc }; });
     const clickAt = async (x, y) => { const q = await ap.evaluate(([a, b]) => window.__sv.drw.sheetPt(a, b), [x, y]); await ap.mouse.click(q[0], q[1]); };
+    // View commands live on the command bar: off with a reason while no view is selected, on once one is (and the side panel has no copies).
+    const vtOff = await ap.evaluate(() => { const b = document.querySelector('#drw .drw-cmds [data-a="crop"]'); return { dis: b.getAttribute("aria-disabled"), why: b.dataset.why, panel: !!document.querySelector('.drw-props [data-a="crop"], .drw-props [data-a="vbreak"], .drw-props [data-a="brokenout"], .drw-props [data-a="del"]') }; });
+    await ap.click('#drw [data-ctab="layout"]');
+    await ap.click('#drw .drw-cmds [data-a="crop"]', { force: true });
+    const vtMode = await ap.evaluate(() => ({ mode: window.__sv.drw.mode(), toast: [...document.querySelectorAll(".toast")].map(e => e.textContent).join("|") }));
     await clickAt(fv.x + (35 - fv.uc) * fv.s, fv.y);
-    await ap.click('.drw-props [data-a="vbreak"]');
+    const vtOn = await ap.evaluate(() => ["crop", "break", "brokenout", "del"].map(a => document.querySelector(`#drw .drw-cmds [data-a="${a}"]`).getAttribute("aria-disabled")));
+    check(vtOff.dis === "true" && vtOff.why === "Select a view on the sheet first." && !vtOff.panel && vtMode.mode === "none" && /Select a view on the sheet first/.test(vtMode.toast) && vtOn.every(x => x === null),
+      `drawing: view commands are on the command bar, off with a reason until a view is selected (${JSON.stringify([vtOff, vtMode, vtOn])})`);
+    await drwCmd(ap, "vbreak");
     await clickAt(fv.x + (-25 - fv.uc) * fv.s, fv.y);
     await clickAt(fv.x + (15 - fv.uc) * fv.s, fv.y);
     const br = await ap.evaluate(id => { const v = window.__sv.drw.doc().sheets[0].views.find(x => x.id === id); const pl = window.__sv.drw.placement(id); return { breaks: v.breaks, w: pl.box[2] - pl.box[0], zig: (window.__sv.drw.svg().match(/<polyline/g) ?? []).length, mode: window.__sv.drw.mode() }; }, fv.id);
@@ -13693,7 +13702,7 @@ try {
       `drawing: break view leaves out the picked band and closes up (${JSON.stringify([fv, br])})`);
     // Crop view: replace the break with a crop around the hole end.
     await ap.click('.drw-props [data-a="unbreak"]');
-    await ap.click('.drw-props [data-a="crop"]');
+    await drwCmd(ap, "crop");
     await clickAt(fv.x + (0 - fv.uc) * fv.s, fv.y - 15 * fv.s);
     await clickAt(fv.x + (40 - fv.uc) * fv.s, fv.y + 15 * fv.s);
     const cr = await ap.evaluate(id => { const v = window.__sv.drw.doc().sheets[0].views.find(x => x.id === id); const pl = window.__sv.drw.placement(id); return { crop: v.crop, breaks: v.breaks ?? null, w: pl.box[2] - pl.box[0], h: pl.box[3] - pl.box[1], ru: !!document.querySelector('.drw-props [data-a="uncrop"]') }; }, fv.id);
@@ -13733,12 +13742,12 @@ try {
     await clickAt(pv0.x, pv0.y);
     const boxes = await ap.evaluate(() => ({ th: !!document.querySelector('.drw-props [data-v="threads"]:checked'), sk: !!document.querySelector('.drw-props [data-v="sketches"]') }));
     await ap.check('.drw-props [data-v="sketches"]');
-    await ap.click('.drw-props [data-a="unalign"]');
+    await drwCmd(ap, "unalign");
     const q0 = await ap.evaluate(([a, b]) => window.__sv.drw.sheetPt(a, b), [pv0.x, pv0.y]);
     await ap.mouse.move(q0[0], q0[1]); await ap.mouse.down();
     await ap.mouse.move(q0[0] + 40, q0[1] + 30, { steps: 5 }); await ap.mouse.up();
     const pv1 = await ap.evaluate(id => { const v = window.__sv.drw.doc().sheets[0].views.find(x => x.id === id); return { free: v.free, sketches: v.sketches, x: v.x, y: v.y }; }, pv0.id);
-    await ap.click('.drw-props [data-a="align"]');
+    await drwCmd(ap, "align");
     const pv2 = await ap.evaluate(id => { const v = window.__sv.drw.doc().sheets[0].views.find(x => x.id === id); return { free: v.free ?? null, x: v.x, y: v.y }; }, pv0.id);
     const inLine = pv0.side[0] ? Math.abs(pv2.y - pv0.py) < 1e-6 : Math.abs(pv2.x - pv0.px) < 1e-6;
     check(boxes.th && boxes.sk && pv1.free && pv1.sketches && Math.abs(pv1.x - pv0.x) > 3 && Math.abs(pv1.y - pv0.y) > 3 && pv2.free === null && inLine,
@@ -13766,7 +13775,7 @@ try {
     const tv = await ap.evaluate(id => { const v = window.__sv.drw.doc().sheets[0].views.find(x => x.id === id); const pl = window.__sv.drw.placement(v.id); return { id: v.id, x: v.x, y: v.y, s: pl.s, uc: pl.uc, vc: pl.vc, w: (pl.box[2] - pl.box[0]) / pl.s, h: (pl.box[3] - pl.box[1]) / pl.s }; }, pv0.id);
     const at2 = (u, v) => clickAt(tv.x + (u - tv.uc) * tv.s, tv.y + (v - tv.vc) * tv.s);
     await at2(tv.uc, tv.vc);
-    await ap.click('.drw-props [data-a="brokenout"]');
+    await drwCmd(ap, "brokenout");
     const bu0 = tv.uc - tv.w * 0.4, bu1 = tv.uc - tv.w * 0.2, bv0 = tv.vc - tv.h * 0.2, bv1 = tv.vc + tv.h * 0.2;
     await at2(bu0, bv0); await at2(bu1, bv0); await at2(bu1, bv1); await at2(bu0, bv1);
     await ap.keyboard.press("Enter");
