@@ -1322,7 +1322,8 @@ export function domainsOf(inp: RunInput) {
   const R = inp.regions;
   if (!R || R.length < 2) return undefined;
   const a = R[0].mat;
-  if (!inp.asm && R.every(r => r.mat.E === a.E && r.mat.nu === a.nu && r.mat.rho === a.rho)) return undefined;
+  // with plasticity bodies that yield at other stresses are kept apart too
+  if (!inp.asm && R.every(r => r.mat.E === a.E && r.mat.nu === a.nu && r.mat.rho === a.rho && (!inp.problem.plastic || r.mat.sy === a.sy))) return undefined;
   return R.map(r => ({ inside: insideOf(new MeshBody(r.tris)), mat: { E: r.mat.E, nu: r.mat.nu, rho: r.mat.rho }, tris: r.tris, ...(r.rigid ? { rigid: true } : {}) }));
 }
 /** `solid` (asked for): 1 where the point is inside the body itself, not only in one of its cells. */
@@ -1392,11 +1393,20 @@ export function tempField(inp: RunInput): TempField {
 }
 
 /** The nonlinear part of a static solve: large deflection, plasticity or both (E-SIM-NOYIELD: no yield strength). */
-function nonlinearOf(inp: RunInput): { nonlinear: NonNullable<StaticProblem["nonlinear"]> } | null {
+function nonlinearOf(inp: RunInput, domains?: unknown[]): { nonlinear: NonNullable<StaticProblem["nonlinear"]> } | null {
   const pl = inp.problem.plastic;
   if (!inp.problem.large && !pl) return null;
-  if (pl && !(inp.mat.sy && inp.mat.sy > 0)) throw new Error("E-SIM-NOYIELD");
-  return { nonlinear: { geo: !!inp.problem.large, ...(pl ? { plastic: { sy: inp.mat.sy!, et: pl.et } } : {}), frames: { pos: inp.pos, nrm: inp.nrm } } };
+  let plastic: { sy: number; et?: number; syDom?: number[] } | undefined;
+  if (pl && domains && inp.regions) {
+    // bodies of their own materials: each yields at its own stress; every body that bends needs one
+    const syDom = inp.regions.map(r => r.mat.sy ?? 0);
+    if (inp.regions.some((r, i) => !r.rigid && !(syDom[i] > 0))) throw new Error("E-SIM-NOYIELD");
+    plastic = { sy: Math.max(...syDom), et: pl.et, syDom };
+  } else if (pl) {
+    if (!(inp.mat.sy && inp.mat.sy > 0)) throw new Error("E-SIM-NOYIELD");
+    plastic = { sy: inp.mat.sy, et: pl.et };
+  }
+  return { nonlinear: { geo: !!inp.problem.large, ...(plastic ? { plastic } : {}), frames: { pos: inp.pos, nrm: inp.nrm } } };
 }
 
 export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number, y: number, z: number) => boolean) => void): Generator<PassResult> {
@@ -1444,7 +1454,7 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
       lo: inp.body.lo, hi: inp.body.hi, inside, h, p, grid, prev, degrees, domains, gap: inp.asm?.gap, links: inp.asm?.links, bolts: inp.bolts, welds: inp.welds, connectors: inp.problem.connectors, masses: inp.problem.masses,
       mat: { E: inp.mat.E, nu: inp.mat.nu, rho: inp.mat.rho }, ...(pfield ? { print: pfield } : {}),
       fixed: inp.problem.fixed, loads: inp.problem.loads, gravity: inp.problem.gravity, spin: inp.problem.spin, relief: inp.problem.relief, memory: inp.memory,
-      ...(nonlinearOf(inp) ?? {}),
+      ...(nonlinearOf(inp, domains) ?? {}),
       ...(field ? { thermo: { alpha: inp.temp!.alpha, ...(domains && inp.temp!.alphas ? { alphas: inp.temp!.alphas } : {}), ref: inp.problem.thermo!.ref, field, tris: inp.problem.thermo!.tris } } : {}),
     });
     grid = r.grid;

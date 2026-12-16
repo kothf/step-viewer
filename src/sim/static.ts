@@ -282,15 +282,17 @@ export interface StaticProblem {
   memory?: number;
   /**
    * Large deflection (FR-SOL-040): total Lagrangian kinematics with a St Venant–Kirchhoff material, loads held
-   * in their direction and size (dead loads), followed in steps. One body of one material: no domains, bolts,
-   * welds, connectors, contact, thermal strain, print rules, inertia relief, modes or buckling (E-SIM-NL…).
+   * in their direction and size (dead loads), followed in steps. Bodies joined by bonded links (1.997.0); no rigid
+   * bodies, sliding/adhesive/contact links, bolts, welds, connectors, thermal strain, print rules, inertia relief,
+   * modes or buckling (E-SIM-NL…).
    */
   nonlinear?: {
     tol?: number; maxIter?: number; maxStep?: number;
     /** false = small strains (only the material is nonlinear). Default true. */
     geo?: boolean;
-    /** Von Mises plasticity (FR-SOL-041): yield stress MPa and tangent modulus MPa (absent or 0 = perfectly plastic). */
-    plastic?: { sy: number; et?: number };
+    /** Von Mises plasticity (FR-SOL-041): yield stress MPa and tangent modulus MPa (absent or 0 = perfectly plastic);
+     * `syDom` = yield per domain (an assembly's bodies; 0 = stays elastic). */
+    plastic?: { sy: number; et?: number; syDom?: ArrayLike<number> };
     /** Results at these points after each load step (FR-RES-050): displacement, von Mises and plastic strain. */
     frames?: { pos: ArrayLike<number>; nrm?: ArrayLike<number> };
   };
@@ -2305,14 +2307,14 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     const lamE = new Float64Array(nel), muE = new Float64Array(nel);
     for (let e = 0; e < nel; e++) { lamE[e] = lames[domE[e]].lam; muE[e] = lames[domE[e]].mu; }
     const model = nonlinearModel(grid, kOf, facePts, located, pb.fixed, A, f, xs, p, nbs, lamE, muE, lin, useCg,
-      (pb.nonlinear.plastic?.sy ?? 0) > 0 ? pb.inside : null);
+      (pb.nonlinear.plastic?.sy ?? 0) > 0 ? insideOfDom : null, joins);
     model.geo = pb.nonlinear.geo !== false;
     const pl = pb.nonlinear.plastic;
     if (pl && pl.sy > 0) {
       const syE = new Float64Array(nel), hpE = new Float64Array(nel);
       for (let e = 0; e < nel; e++) {
         const L = lamE[e], M = muE[e], E = M * (3 * L + 2 * M) / (L + M), et = Math.min(pl.et ?? 0, 0.999 * E);
-        syE[e] = pl.sy; hpE[e] = et > 0 ? E * et / (E - et) : 0;
+        syE[e] = pl.syDom ? pl.syDom[domE[e]] ?? 0 : pl.sy; hpE[e] = et > 0 ? E * et / (E - et) : 0;
       }
       model.sy = syE; model.hp = hpE;
     }
@@ -2863,7 +2865,9 @@ export function wetted(tris: ArrayLike<number>, p: ArrayLike<number>, down: Arra
 
 /** What a large-deflection solve cannot take (FR-SOL-040): E-SIM-NL<what>. */
 function nonlinearRefusal(pb: StaticProblem) {
-  if ((pb.domains?.length ?? 0) > 1) throw new Error("E-SIM-NLBODIES");
+  // bodies may be joined by bonded links (their joins get the same nonlinear face terms as an element face)
+  if (pb.domains?.some(d => d.rigid)) throw new Error("E-SIM-NLRIGID");
+  if (pb.links?.some(l => l.type === "sliding" || l.type === "adhesive")) throw new Error("E-SIM-NLLINKS");
   if (pb.bolts?.length || pb.welds?.length || pb.connectors?.length) throw new Error("E-SIM-NLJOINTS");
   if (pb.links?.some(l => l.type === "contact")) throw new Error("E-SIM-NLCONTACT");
   if (pb.thermo) throw new Error("E-SIM-NLTEMP");
@@ -2878,14 +2882,14 @@ function nonlinearModel(grid: Grid, kOf: (ci: number) => { a: ArrayLike<number>;
   located: (tris: ArrayLike<number>, fn: (e: number, x: number, y: number, z: number, w: number, nrm: number[]) => void) => void,
   fixed: Support[], A: BlockMatrix, f: Float64Array, x0: Float64Array, p: number, nbs: ArrayLike<number>,
   lam: ArrayLike<number>, mu: ArrayLike<number>, solve: (b: Float64Array) => Float64Array, iterative: boolean,
-  plasticIn: Inside | null): NlModel {
+  plasticIn: ((dom: number) => Inside) | null, joins: ArrayLike<number> = []): NlModel {
   const vol: number[] = [];
   for (let e = 0; e < grid.elems.length; e++) for (const ci of grid.elems[e].cells) {
     // a cut cell's fitted points may lie off the body, where the strain is the polynomial carried on: right for the
     // stiffness, wrong for a yield test. With plasticity those cells take points inside the body (degree p + 1 per
     // leaf, one level down), which integrate only the plastic part Q (zero while elastic) a little less exactly.
     const c = grid.cells[ci];
-    const P = plasticIn && c.state !== 1 ? volumePoints(c.lo, c.hi, p + 1, plasticIn, 1) : kOf(ci);
+    const P = plasticIn && c.state !== 1 ? volumePoints(c.lo, c.hi, p + 1, plasticIn(c.dom ?? 0), 1) : kOf(ci);
     for (let k = 0; k < P.n; k++) { const w = P.a[4 * k + 3]; if (w) vol.push(e, P.a[4 * k], P.a[4 * k + 1], P.a[4 * k + 2], w); }
   }
   const faces: number[] = [];
@@ -2898,8 +2902,16 @@ function nonlinearModel(grid: Grid, kOf: (ci: number) => { a: ArrayLike<number>;
       const eb = grid.cells[cb].el;
       if (eb === ea) continue;
       const P = facePts(c, ea, eb, axis);
-      for (let q = 0; q < P.n; q++) { const w = P.a[4 * q + 3]; if (w) faces.push(ea, eb, axis, P.a[4 * q], P.a[4 * q + 1], P.a[4 * q + 2], w); }
+      for (let q = 0; q < P.n; q++) {
+        const w = P.a[4 * q + 3];
+        if (w) faces.push(ea, eb, axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0, P.a[4 * q], P.a[4 * q + 1], P.a[4 * q + 2], w);
+      }
     }
+  }
+  // bonded joins between bodies (11 numbers each, normal from a to b): the same {Q n}·[v] terms as an interior face
+  for (let o = 0; o < joins.length; o += 11) {
+    const w = joins[o + 6];
+    if (w && joins[o + 10] > 0) faces.push(joins[o + 1], joins[o + 2], joins[o + 7], joins[o + 8], joins[o + 9], joins[o + 3], joins[o + 4], joins[o + 5], w);
   }
   const held: number[] = [], P = new Float64Array(9);
   for (const s of fixed) {

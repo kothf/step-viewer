@@ -254,9 +254,9 @@ export interface StudySettings {
   range?: { from: number; to: number };
   /** Static studies: inertia relief (FR-SUP-007). The part is held by nothing, its supports are left out, and the loads are balanced by its own inertia. */
   relief?: boolean;
-  /** Static studies of one-body parts: large deflection (FR-SOL-040). The load is applied in steps and the shape followed as it turns; the material stays elastic. */
+  /** Static studies of parts and of assemblies of bonded bodies: large deflection (FR-SOL-040). The load is applied in steps and the shape followed as it turns; the material stays elastic. */
   large?: boolean;
-  /** Static studies of one-body parts: plasticity (FR-SOL-041). Past the material's yield strength it flows (von Mises), with `tangent` as the slope beyond yield. */
+  /** Static studies of parts and of assemblies of bonded bodies: plasticity (FR-SOL-041). Past the material's yield strength it flows (von Mises), with `tangent` as the slope beyond yield. */
   plastic?: boolean;
   /** Plasticity: the stress–strain slope past yield, MPa (absent or 0 = no hardening). */
   tangent?: number;

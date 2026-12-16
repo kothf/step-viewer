@@ -20971,6 +20971,19 @@ try {
       && a1.maxU > 0.2 && a1.maxU < 0.6 && asRu.length === 0
       && a2.stale && a2.links.length === 1 && /E-SIM-LOOSE/.test(a3.error ?? "") && /Nothing holds/.test(asSaid) && a4.links.length === 0,
       `sim 1.630: an assembly's study joins two bars across a 0.05 mm gap and lists the connection; not joined, the loose bar is named; translated (${JSON.stringify({ asTab, asPick, asSet, error: a1.error, contacts: a1.contacts, comps: a1.comps, maxU: a1.maxU, asTree, asRu, stale: a2.stale, links: [a2.links, a4.links], loose: a3.error, asSaid })})`);
+    // 1.997: plasticity solves an assembly of bonded bodies, each at its own yield strength; under yield it moves as the linear solve
+    {
+      await mp.click('#sim-tree [data-k="plastic"]');
+      await mp.waitForTimeout(400);
+      const note = await mp.evaluate(() => document.querySelector('#sim-tree [data-v="plasticsy"]')?.textContent ?? "");
+      await mp.click('#sim-tools [data-s="solve"]');
+      await solved();
+      const ap = await sim();
+      await mp.click('#sim-tree [data-k="plastic"]');
+      await mp.waitForTimeout(300);
+      check(/own material/.test(note) && !ap.error && ap.plastic?.reached === 1 && ap.plastic.yielded === 0 && Math.abs(ap.maxU / a1.maxU - 1) < 0.003,
+        `sim 1.997: an assembly's static study with plasticity solves its bonded bars at their own yield strength; under yield the result is the linear one (${JSON.stringify({ note, error: ap.error, plastic: ap.plastic, u: [a1.maxU, ap.maxU] })})`);
+    }
     // 1.891: Contact is offered for a pair; picked, the study says what it does (solves in tests/unit/sim-contact.test.ts)
     {
       const opts = await mp.$$eval('#sim-tree select[data-k="link"] option', os => os.map(o => o.value));
