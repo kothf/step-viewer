@@ -3,7 +3,7 @@
 
 import { outputTimes, profileBreaks, profileFactor, profileStep, type PowerProfile } from "./transient";
 import { MeshBody, insideOf } from "./body";
-import { solveStatic, staticMemory, memoryBudget, momentField, triArea, triNormals, type Bolt, type BoltResult, type Weld, type WeldResult, type Connector, type ConnectorResult, type FaceMass, type Contact, type Load, type Reaction, type Support, type TempField, type StaticResult } from "./static";
+import { solveStatic, staticMemory, memoryBudget, momentField, triArea, triNormals, type Bolt, type BoltResult, type Weld, type WeldResult, type Connector, type ConnectorResult, type FaceMass, type Contact, type Load, type Reaction, type Support, type TempField, type StaticResult, type StaticProblem } from "./static";
 import { printField, type PrintField, type PrintSettings } from "./print";
 import { makeGrid, type Grid } from "./grid";
 import { gridTrianglePoints } from "./quad";
@@ -456,6 +456,17 @@ export interface PrintPass {
   coreVm: number; coreAt: number[];
 }
 
+/** Results over the load steps of a nonlinear pass: the share of the load per step and the results there. */
+export interface NlStepResults {
+  lambda: number[];
+  u: Float32Array[];
+  vm: Float32Array[];
+  peq?: Float32Array[];
+  /** Largest displacement (mm) and von Mises (MPa) at each step. */
+  maxU: number[];
+  maxVm: number[];
+}
+
 export interface PassResult {
   /** A 3D printed part (FR-PRT-010). */
   print?: PrintPass;
@@ -476,6 +487,10 @@ export interface PassResult {
   large?: { steps: number; newton: number; reached: number };
   /** Plasticity: load steps, the share of the load reached (1 = all; less = the part gave way), the share of the material yielded and the largest plastic strain. */
   plastic?: { steps: number; newton: number; reached: number; yielded: number; peq: number };
+  /** Large deflection or plasticity: the results at the sample points after each load step (FR-RES-050). */
+  nlSteps?: NlStepResults;
+  /** Plasticity: equivalent plastic strain at the sample points at the load reached. */
+  peq?: Float32Array;
   /** An assembly: the pairs of components found joined (by region index), with the area they share, mm². */
   contacts?: Contact[];
   /** active-set steps of a pass with separating contact, and whether it settled (FR-CON-010) */
@@ -1377,11 +1392,11 @@ export function tempField(inp: RunInput): TempField {
 }
 
 /** The nonlinear part of a static solve: large deflection, plasticity or both (E-SIM-NOYIELD: no yield strength). */
-function nonlinearOf(inp: RunInput): { nonlinear: { geo: boolean; plastic?: { sy: number; et: number } } } | null {
+function nonlinearOf(inp: RunInput): { nonlinear: NonNullable<StaticProblem["nonlinear"]> } | null {
   const pl = inp.problem.plastic;
   if (!inp.problem.large && !pl) return null;
   if (pl && !(inp.mat.sy && inp.mat.sy > 0)) throw new Error("E-SIM-NOYIELD");
-  return { nonlinear: { geo: !!inp.problem.large, ...(pl ? { plastic: { sy: inp.mat.sy!, et: pl.et } } : {}) } };
+  return { nonlinear: { geo: !!inp.problem.large, ...(pl ? { plastic: { sy: inp.mat.sy!, et: pl.et } } : {}), frames: { pos: inp.pos, nrm: inp.nrm } } };
 }
 
 export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number, y: number, z: number) => boolean) => void): Generator<PassResult> {
@@ -1447,6 +1462,8 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
       maxVm = Math.max(maxVm, vm[i]);
       maxU = Math.max(maxU, Math.hypot(u[3 * i], u[3 * i + 1], u[3 * i + 2]));
     }
+    const fr = r.nonlinear?.frames, nlSteps = fr ? stepResults(fr) : undefined;
+    const peq = fr?.peq?.length ? fr.peq[fr.peq.length - 1] : undefined;
     const change = k ? (Math.abs(r.energy - last) / Math.abs(r.energy || 1)) * 100 : null;
     last = r.energy;
     const converged = change != null && change <= inp.energyTol;
@@ -1465,9 +1482,21 @@ export function* runStatic(inp: RunInput, keep?: (s: Sampler, inside: (x: number
       }
       if (need > (inp.memory ?? memoryBudget())) capped = Math.ceil(need / 2 ** 20);
     }
-    yield { ...(print ? { print } : {}), pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, ...(r.nonlinear && inp.problem.large ? { large: { steps: r.nonlinear.steps.length, newton: r.nonlinear.newton, reached: r.nonlinear.reached } } : {}), ...(r.nonlinear?.plastic ? { plastic: { steps: r.nonlinear.steps.length, newton: r.nonlinear.newton, reached: r.nonlinear.reached, yielded: r.nonlinear.plastic.sites ? r.nonlinear.plastic.yielded / r.nonlinear.plastic.sites : 0, peq: r.nonlinear.plastic.peq } } : {}), change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.contactSteps !== undefined ? { contactSteps: r.contactSteps, contactSettled: r.contactSettled, ...(r.contactPts ? { cstate: contactState(r.contactPts, inp.pos, inp.nrm, r.grid.h, inp.asm?.gap ?? 0) } : {}) } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
+    yield { ...(print ? { print } : {}), pass: k + 1, p, raised, dofs: r.dofs, cells: r.grid.elems.length, memory: r.memory, ...(capped ? { capped } : {}), energy: r.energy, ...(r.nonlinear && inp.problem.large ? { large: { steps: r.nonlinear.steps.length, newton: r.nonlinear.newton, reached: r.nonlinear.reached } } : {}), ...(r.nonlinear?.plastic ? { plastic: { steps: r.nonlinear.steps.length, newton: r.nonlinear.newton, reached: r.nonlinear.reached, yielded: r.nonlinear.plastic.sites ? r.nonlinear.plastic.yielded / r.nonlinear.plastic.sites : 0, peq: r.nonlinear.plastic.peq } } : {}), ...(nlSteps ? { nlSteps } : {}), ...(peq ? { peq } : {}), change, ms: Date.now() - t0, reactions: r.reactions, applied: r.applied, ...(r.accel ? { accel: r.accel } : {}), ...(dom ? { dom } : {}), ...(r.contacts ? { contacts: r.contacts } : {}), ...(r.contactSteps !== undefined ? { contactSteps: r.contactSteps, contactSettled: r.contactSettled, ...(r.contactPts ? { cstate: contactState(r.contactPts, inp.pos, inp.nrm, r.grid.h, inp.asm?.gap ?? 0) } : {}) } : {}), ...(r.bolts ? { bolts: r.bolts } : {}), ...(r.welds ? { welds: r.welds } : {}), ...(r.connectors ? { connectors: r.connectors } : {}), u, vm, err, errors, maxU, maxVm, converged, done: converged || capped > 0 || k === passes - 1 || (k >= GLOBAL_PASSES - 1 && k < passes - 1 && !markElements(ind, degrees ?? new Int8Array(ind.length).fill(GLOBAL_PASSES + 1)).length) };
     if (converged || capped) return;
   }
+}
+
+/** Largest displacement and stress per load step. */
+export function stepResults(fr: { lambda: number[]; u: Float32Array[]; vm: Float32Array[]; peq?: Float32Array[] }): NlStepResults {
+  const maxU: number[] = [], maxVm: number[] = [];
+  for (let k = 0; k < fr.lambda.length; k++) {
+    const u = fr.u[k], vm = fr.vm[k];
+    let a = 0, b = 0;
+    for (let i = 0; i < vm.length; i++) { b = Math.max(b, vm[i]); a = Math.max(a, Math.hypot(u[3 * i], u[3 * i + 1], u[3 * i + 2])); }
+    maxU.push(a); maxVm.push(b);
+  }
+  return { lambda: fr.lambda.slice(), u: fr.u, vm: fr.vm, ...(fr.peq ? { peq: fr.peq } : {}), maxU, maxVm };
 }
 
 /** The print's field of a run (FR-PRT-003), kept per settings and body; null when not printed. Refused with bodies of their own. */

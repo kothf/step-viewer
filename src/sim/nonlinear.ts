@@ -62,6 +62,8 @@ export interface NlOptions {
   minStep?: number;
   /** Largest load step (default 1; plasticity 1/8, so the load-deflection curve is traced). */
   maxStep?: number;
+  /** Called after each converged step with the history up to it, so results can be read at that load. */
+  onStep?: (lambda: number, x: Float64Array, cauchyAt: NlResult["cauchyAt"], at: NlResult["at"]) => void;
 }
 
 export interface NlStep {
@@ -695,6 +697,21 @@ export function solveNonlinear(model: NlModel, opts: NlOptions = {}): NlResult {
   ops.apply(model.x0, g0, null, null);
   const ratio = norm(g0) / fn;
   let dl = Math.min(maxStep, Math.max(1 / 64, ratio > 0 ? 0.05 / ratio : 1));
+  const geo = ops.large, Sc = new Float64Array(9), Qc = new Float64Array(9);
+  const at = (e: number, px: number, py: number, pz: number, H: ArrayLike<number>, S: Float64Array, Q: Float64Array) => ops.at(e, px, py, pz, H, S, Q);
+  const cauchyAt = (e: number, px: number, py: number, pz: number, H: ArrayLike<number>, out: Float64Array | number[]) => {
+    ops.at(e, px, py, pz, H, Sc, Qc);
+    if (!geo) { out[0] = Sc[0]; out[1] = Sc[4]; out[2] = Sc[8]; out[3] = Sc[1]; out[4] = Sc[5]; out[5] = Sc[2]; return out; }
+    const F = [H[0] + 1, H[1], H[2], H[3], H[4] + 1, H[5], H[6], H[7], H[8] + 1];
+    const J = F[0] * (F[4] * F[8] - F[5] * F[7]) - F[1] * (F[3] * F[8] - F[5] * F[6]) + F[2] * (F[3] * F[7] - F[4] * F[6]);
+    const s = (i: number, j: number) => {
+      let v = 0;
+      for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) v += F[3 * i + a] * Sc[3 * a + b] * F[3 * j + b];
+      return v / J;
+    };
+    out[0] = s(0, 0); out[1] = s(1, 1); out[2] = s(2, 2); out[3] = s(0, 1); out[4] = s(1, 2); out[5] = s(2, 0);
+    return out;
+  };
   const steps: NlStep[] = [];
   let x = new Float64Array(n), lam = 0, prevX: Float64Array | null = null, prevDl = 0;
   const R = new Float64Array(n), Rt = new Float64Array(n), xt = new Float64Array(n);
@@ -749,26 +766,12 @@ export function solveNonlinear(model: NlModel, opts: NlOptions = {}): NlResult {
     x = x1; lam = target;
     ops.commit(x);
     steps.push({ lambda: lam, iters: its, inner: inn, x: x.slice() });
+    opts.onStep?.(lam, x, cauchyAt, at);
     progress("nonlinear", lam, 1);
     if (its <= 5) dl = Math.min(maxStep, 2 * d);
     else if (its > 8) dl = Math.max(minStep, d / 2);
     else dl = d;
   }
   prec.free();
-  const geo = ops.large, Sc = new Float64Array(9), Qc = new Float64Array(9);
-  const at = (e: number, px: number, py: number, pz: number, H: ArrayLike<number>, S: Float64Array, Q: Float64Array) => ops.at(e, px, py, pz, H, S, Q);
-  const cauchyAt = (e: number, px: number, py: number, pz: number, H: ArrayLike<number>, out: Float64Array | number[]) => {
-    ops.at(e, px, py, pz, H, Sc, Qc);
-    if (!geo) { out[0] = Sc[0]; out[1] = Sc[4]; out[2] = Sc[8]; out[3] = Sc[1]; out[4] = Sc[5]; out[5] = Sc[2]; return out; }
-    const F = [H[0] + 1, H[1], H[2], H[3], H[4] + 1, H[5], H[6], H[7], H[8] + 1];
-    const J = F[0] * (F[4] * F[8] - F[5] * F[7]) - F[1] * (F[3] * F[8] - F[5] * F[6]) + F[2] * (F[3] * F[7] - F[4] * F[6]);
-    const s = (i: number, j: number) => {
-      let v = 0;
-      for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) v += F[3 * i + a] * Sc[3 * a + b] * F[3 * j + b];
-      return v / J;
-    };
-    out[0] = s(0, 0); out[1] = s(1, 1); out[2] = s(2, 2); out[3] = s(0, 1); out[4] = s(1, 2); out[5] = s(2, 0);
-    return out;
-  };
   return { x, steps, reached: lam, factors, newton, gmres: inner, at, cauchyAt, plastic: ops.plastic() };
 }

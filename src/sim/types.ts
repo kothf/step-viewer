@@ -443,7 +443,7 @@ export const DEFAULT_GAP = 0.1;
 /** Thermal assemblies: still air conducts between bodies facing each other up to this far apart, mm (FR-TCON-004): a resistor lying 1 mm over a board. */
 export const DEFAULT_AIR_SPAN = 2;
 
-export type PlotKind = "vm" | "u" | "ux" | "uy" | "uz" | "sf" | "fsf" | "err" | "temp" | "rise" | "flux" | "dmap" | "cstate";
+export type PlotKind = "vm" | "u" | "ux" | "uy" | "uz" | "sf" | "fsf" | "err" | "temp" | "rise" | "flux" | "dmap" | "cstate" | "peq";
 
 export const DEFAULT_SETTINGS: StudySettings = { passes: 3, energyTol: 2 };
 export const GRAVITY = 9806.65;

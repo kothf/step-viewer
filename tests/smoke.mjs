@@ -17730,6 +17730,21 @@ try {
     await solved();
     const pl2 = await sim();
     const plDd2 = await bp.evaluate(() => [document.querySelector('#sim-tree [data-v="plastic"]')?.textContent ?? "", document.querySelector('#sim-tree [data-v="peq"]')?.textContent ?? ""]);
+    // 11c-1: the loading can be stepped through; the "Over the load" chart, yield point and CSV are at full load.
+    if (!(await sim()).plot.shown) { await bp.click('#sim-tools [data-s="results"]'); await bp.waitForTimeout(300); }
+    const nl0 = (await sim()).nl;
+    const ov = await bp.evaluate(() => ({ sec: !!document.querySelector('#sim-tree .sim-overload svg'), y: document.querySelector('#sim-tree [data-v="nlyield"]')?.textContent ?? "", csv: !!document.querySelector('#sim-tree [data-a="nlcsv"]'), slider: !!document.querySelector('#sim-legend [data-k="time"]') }));
+    await bp.evaluate(() => { const r = document.querySelector('#sim-legend [data-k="time"]'); if (r) { r.value = "0"; r.dispatchEvent(new Event("input", { bubbles: true })); } });
+    await bp.waitForTimeout(300);
+    const nl1 = await sim();
+    const st1 = await bp.evaluate(() => ({ note: !document.querySelector('#sim-legend [data-v="stepnote"]')?.hidden, label: document.querySelector('#sim-legend [data-v="ttime"]')?.textContent ?? "" }));
+    await bp.evaluate(() => { const r = document.querySelector('#sim-legend [data-k="time"]'); if (r) { r.value = r.max; r.dispatchEvent(new Event("input", { bubbles: true })); } });
+    await bp.waitForTimeout(300);
+    const nl2 = await sim();
+    check(nl0?.n > 2 && nl0.frame === nl0.n - 1 && Math.abs(nl0.yieldAt - 0.75) < 0.05 && ov.sec && /Yield starts at about/.test(ov.y) && ov.csv && ov.slider
+      && nl1.nl.frame === 0 && nl1.maxU < nl2.maxU / 2 && st1.note && /% of the load/.test(st1.label) && Math.abs(nl2.maxU / pl2.maxU - 1) < 1e-9
+      && nl0.csv.split("\n").length === nl0.n + 2,
+      `sim 1.996: a plastic solve steps through its loading: first step moves less, last is full load, yield found near 75 % (${JSON.stringify({ nl0: nl0 && { ...nl0, csv: undefined }, ov, f1: nl1.nl?.frame, u: [nl1.maxU, nl2.maxU, pl2.maxU], st1 })})`);
     await bp.click("#lang-btn");
     await bp.waitForTimeout(300);
     const plRu = await bp.evaluate(() => [document.querySelector('#sim-tree .sim-plastic')?.textContent ?? "", document.querySelector('#sim-tree [data-v="plastic"]')?.textContent ?? ""]);

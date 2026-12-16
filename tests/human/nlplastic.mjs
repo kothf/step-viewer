@@ -74,9 +74,32 @@ check("PL-3", !r3.error && Math.abs(r3.maxU / PLASTIC - 1) < 0.03 && r3.plastic?
 await pg.locator('#sim-tree [data-v="plastic"]').scrollIntoViewIfNeeded();
 await snap(pg, "results");
 
+// PL-5 (11c-1): the legend's slider walks the loading; the first step moves far less and says it is not full load.
+if (!(await sim()).plot.shown) await pg.click('#sim-tools [data-s="results"]');
+await pg.waitForSelector('#sim-legend [data-k="time"]');
+await pg.locator('#sim-legend [data-k="time"]').fill("0");
+await pg.waitForTimeout(400);
+const s5 = await sim(), lab5 = await text('#sim-legend [data-v="ttime"]'), note5 = await pg.evaluate(() => !document.querySelector('#sim-legend [data-v="stepnote"]')?.hidden);
+check("PL-5", s5.nl?.frame === 0 && s5.maxU < r3.maxU / 3 && /% of the load/.test(lab5) && note5, "the slider shows the first load step, its share of the load and that reactions stay at full load",
+  { frame: s5.nl?.frame, n: s5.nl?.n, u: [s5.maxU, r3.maxU], lab5, note5 }, await snap(pg, "first-step"));
+
+// PL-6: Play runs to the end; the last step is full load again and the note goes.
+await pg.click('#sim-legend [data-a="tplay"]');
+await pg.waitForFunction(() => { const s = window.__sv.sim.state(); return s.nl && !s.nl.playing && s.nl.frame === s.nl.n - 1; }, null, { timeout: 60000 });
+const s6 = await sim(), note6 = await pg.evaluate(() => !document.querySelector('#sim-legend [data-v="stepnote"]')?.hidden);
+check("PL-6", Math.abs(s6.maxU / r3.maxU - 1) < 1e-9 && !note6, "playing the loading ends at full load", { u: [s6.maxU, r3.maxU], note6 }, await snap(pg, "played"));
+
+// PL-7: Over the load: the curve bends where yield starts, at 235 / 300 = 78 % of the load; CSV of the steps downloads.
+await pg.locator('#sim-tree .sim-overload').scrollIntoViewIfNeeded();
+const y7 = await text('#sim-tree [data-v="nlyield"]'), pct = Number((y7.match(/([\d.]+) %/) ?? [])[1]);
+const [dl] = await Promise.all([pg.waitForEvent("download", { timeout: 10000 }).catch(() => null), pg.click('#sim-tree [data-a="nlcsv"]')]);
+const name7 = dl?.suggestedFilename() ?? "";
+check("PL-7", Math.abs(pct - 78.3) < 4 && /load-steps\.csv$/.test(name7) && !!(await pg.$('#sim-tree .sim-overload svg')), "the chart, the yield point near 78 % and the CSV of the steps",
+  { y7, pct, name7 }, await snap(pg, "over-the-load"));
+
 // PL-4: in Russian the switch and the line are translated.
 await pg.click("#lang-btn");
 await pg.waitForTimeout(600);
-const ru = await pg.evaluate(() => ({ sw: document.querySelector('#sim-tree .sim-plastic')?.textContent, line: document.querySelector('#sim-tree [data-v="plastic"]')?.textContent }));
-check("PL-4", /Пластичность/.test(ru.sw ?? "") && /Текучесть/.test(ru.line ?? ""), "the switch and the results line are in Russian", ru, await snap(pg, "russian"));
+const ru = await pg.evaluate(() => ({ sw: document.querySelector('#sim-tree .sim-plastic')?.textContent, line: document.querySelector('#sim-tree [data-v="plastic"]')?.textContent, over: document.querySelector('#sim-tree .sim-overload h4')?.textContent }));
+check("PL-4", /Пластичность/.test(ru.sw ?? "") && /Текучесть/.test(ru.line ?? "") && /нагружения/.test(ru.over ?? ""), "the switch and the results line are in Russian", ru, await snap(pg, "russian"));
 await finish(browser, pg);
