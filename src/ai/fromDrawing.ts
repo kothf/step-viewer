@@ -3,7 +3,7 @@
 // is missing, build it with a fixed script, then compare the part with the table.
 import { t } from "../i18n";
 import {
-  KEYS, KEY_LABEL, cellOff, KIND_LABEL, STOCK, READ_PROMPT, compare, newRow, parseTable, readMessage, rowName, tableProblems,
+  KEYS, KEY_LABEL, cellOff, KIND_LABEL, STOCK, READ_PROMPT, centreBosses, compare, lengthFromPins, newRow, parseTable, readMessage, rowName, tableProblems,
   type Compare, type DrawingTable, type Mark, type Problem, type RowKind,
 } from "./drawingIn";
 import { DRAWING_ACCEPT, readDrawingFile, type DrawingFile } from "./drawingFile";
@@ -253,6 +253,11 @@ export class DrawingSection {
       if (text === c.v) return true;
       c.v = text;
       c.mark = text ? "typed" : "missing";
+      // Positions typed for a terminal block give its length; a first pin placed on the old length is placed again.
+      if (lengthFromPins(this.table.rows)) {
+        for (const r of this.table.rows) if (r.kind === "pins" && r.cells.first.mark === "inferred") r.cells.first = { v: "", mark: "missing" };
+        centreBosses(this.table.rows);
+      }
       this.cmp = null; this.views = null;
       this.host.redraw();
       return true;

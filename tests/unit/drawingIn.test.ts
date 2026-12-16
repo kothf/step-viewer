@@ -8,7 +8,7 @@ import type { PartDoc } from "../../src/model/types";
 import { buildInfo } from "../../src/script/buildInfo";
 import { runMacro } from "../../src/script/run";
 import type { ScriptHost } from "../../src/script/api";
-import { compare, dxfTexts, newRow, parsePts, parseTable, rowFeatures, tableBox, tableProblems, tableScript, tableVolume, type DrawingTable } from "../../src/ai/drawingIn";
+import { centreBosses, compare, dxfTexts, lengthFromPins, newRow, parsePts, parseTable, rowFeatures, tableBox, tableProblems, tableScript, tableVolume, type DrawingTable } from "../../src/ai/drawingIn";
 import { occ } from "./occ";
 
 let modeller: Modeller | null = null;
@@ -223,6 +223,20 @@ test("a spread pin grid stays wholly on the part (MC-33: two rows 9 apart on a 1
     { kind: "pins", d: [0.6, "verified"], len: [3, "verified"], nx: [1, "verified"], ny: [2, "verified"], py: [9, "verified"], first: [null, "missing"] },
   ] }));
   assert.deepEqual(t.rows[2].cells.first, { v: "6.5, 0.5", mark: "inferred" });
+  assert.deepEqual(tableProblems(t), []);
+});
+
+test("a terminal block with no length is places × pitch once the places are known, inferred", () => {
+  const t = parseTable(JSON.stringify({ rows: [
+    { kind: "block", L: [null, "missing"], W: [8.2, "verified"], H: [10, "verified"] },
+    { kind: "pins", d: [1, "verified"], len: [3.8, "verified"], nx: [null, "missing"], ny: [1, "inferred"], px: [5.08, "verified"], first: [null, "missing"] },
+  ] }));
+  assert.equal(t.rows[0].cells.L.mark, "missing", "no places, no length");
+  t.rows[1].cells.nx = { v: "3", mark: "typed" };
+  assert.equal(lengthFromPins(t.rows), true);
+  centreBosses(t.rows);
+  assert.deepEqual(t.rows[0].cells.L, { v: "15.24", mark: "inferred" });
+  assert.deepEqual(t.rows[1].cells.first, { v: "2.54, 4.1", mark: "inferred" });
   assert.deepEqual(tableProblems(t), []);
 });
 

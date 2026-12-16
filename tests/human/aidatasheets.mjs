@@ -218,7 +218,7 @@ const SHEETS4 = [
   T("MC-34", "cui-pj-102a.pdf", "DC jack 9 × 14.4 × 11", [[8.7, 9.3], [14.1, 14.7]], {page: 2, holes: null, pins: true, group: "Jack"}),
   T("MC-35", "cui-pj-202a.pdf", "DC jack 9 × 14.4 × 11", [[8.7, 9.3], [14.1, 14.7]], {page: 2, holes: null, pins: true, group: "Jack"}),
   T("MC-36", "cui-pj002a.pdf", "DC jack 9 × 14.4 × 11", [[8.7, 9.3], [14.1, 14.7]], {page: 2, holes: null, pins: true, group: "Jack"}),
-  T("MC-37", "cui-sj-3524.pdf", "Audio jack SMT 6 × 14.5 × 5", [[5.7, 6.3], [14.2, 14.8]], {page: 2, holes: null, pins: true, group: "Jack"}),
+  T("MC-37", "cui-sj-3524.pdf", "Audio jack SMT 6 × 14.5 × 5 (SMT pads, locating pegs, no through pins)", [[5.7, 6.3], [14.2, 14.8]], {page: 2, holes: null, group: "Jack"}),
   T("MC-38", "cui-sp-3541.pdf", "Audio plug 3.5 mm, 26.6 long", [[26, 27.2]], {page: 2, holes: null, group: "Jack"}),
   T("MC-39", "cui-tb001-500.pdf", "Terminal block 5.00 pitch, 9 deep, 12.5 high", [[8.7, 9.3], [12.2, 12.8]], {page: 2, holes: null, pins: {pitch: [4.9, 5.1]}, group: "Terminal block"}),
   T("MC-40", "cui-tb002-500.pdf", "Terminal block 5.00 pitch, 7.6 deep, 10 high", [[7.3, 7.9], [9.7, 10.3]], {page: 2, holes: null, pins: {pitch: [4.9, 5.1]}, group: "Terminal block"}),
@@ -321,8 +321,8 @@ for (const sh of LIST) {
     table.why2 = await pg.evaluate(() => document.querySelector("[data-v=fdbuildwhy]")?.textContent ?? "");
     typed = (typed ?? "") + "thru ";
   }
-  // A shaft length or pin size the sheet does not print: type a plain one (10 mm shaft, Ø0.6 pin), as a person would.
-  for (const [key, v] of [["h", "10"], ["d", "0.6"]]) {
+  // A shaft length, pin size or place count the sheet does not print (a family table): type a plain one (10 mm shaft, Ø0.6 pin, 2 places), as a person would.
+  for (const [key, v] of [["h", "10"], ["d", "0.6"], ["nx", "2"]]) {
     for (let k = 0; k < 6 && !table.canBuild; k++) {
       const f = (await pg.$$(`[data-fd-v$=":${key}"]`))[k];
       if (!f) break;
@@ -369,7 +369,9 @@ for (const sh of LIST) {
   const holeDs = holes.map(r => parseFloat(r.cells.d));
   const centres = holes.flatMap(r => String(r.cells.at ?? "").replace(/[a-z]$/, "").split(";").map(p => p.split(",").map(Number)).filter(p => p.length === 2 && p.every(Number.isFinite)));
   const blk = table.rows.find(r => /block|cylinder/i.test(r.name));
-  const boxOk = !!built && boxFits(built.ext, sh.box);
+  // A sheet's body sizes leave the leads out: with pins under the part the body box is the built box less the pin length.
+  const pinLen = Math.max(0, ...table.rows.filter(r => /pin grid/i.test(r.name)).map(r => parseFloat(r.cells.len) || 0));
+  const boxOk = !!built && (boxFits(built.ext, sh.box) || (pinLen > 0 && boxFits([built.ext[0], built.ext[1], built.ext[2] - pinLen], sh.box)));
   const holesOk = sh.holes === null || (sh.holes.every(r => holeDs.some(d => inside(d, r))) && (sh.holes.length > 0 || holeDs.length === 0));
   let posOk = true, pos = null;
   if (sh.pitch) {

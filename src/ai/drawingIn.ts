@@ -139,8 +139,25 @@ export function parseTable(answer: string): DrawingTable {
   }
   // Stock first, one of it.
   rows.sort((a, b) => +!STOCK.includes(a.kind) - +!STOCK.includes(b.kind));
+  lengthFromPins(rows);
   centreBosses(rows);
   return { units: inch ? "in" : "mm", scaled: inch, projection: proj.startsWith("f") ? "first" : proj.startsWith("t") ? "third" : "", rows, ...(left.length ? { left } : {}) };
+}
+
+/** A block whose length the drawing leaves to a family table (a terminal block of 2 to 24 places) is as long as its one pin row:
+ *  positions × pitch, inferred, once the positions are known. Returns whether it changed the length. */
+export function lengthFromPins(rows: Row[]): boolean {
+  const s = rows.find(r => r.kind === "block");
+  const grids = rows.filter(r => r.kind === "pins");
+  if (!s || grids.length !== 1) return false;
+  const L = s.cells.L;
+  if (L.mark !== "missing" && L.mark !== "inferred" && L.v.trim()) return false;
+  const g = grids[0], nx = num(g.cells.nx.v), px = num(g.cells.px.v);
+  if (!(Number.isFinite(nx) && nx >= 2 && Number.isFinite(px) && px > 0)) return false;
+  const v = String(+(nx * px).toFixed(4));
+  if (L.v === v && L.mark === "inferred") return false;
+  s.cells.L = { v, mark: "inferred" };
+  return true;
 }
 
 /** A boss the drawing gives no place for stands in the middle of its face (a motor shaft, a pilot ring); pin grids with no first pin are centred: inferred. */
