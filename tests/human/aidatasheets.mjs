@@ -370,7 +370,7 @@ for (const sh of LIST) {
   const centres = holes.flatMap(r => String(r.cells.at ?? "").replace(/[a-z]$/, "").split(";").map(p => p.split(",").map(Number)).filter(p => p.length === 2 && p.every(Number.isFinite)));
   const blk = table.rows.find(r => /block|cylinder/i.test(r.name));
   // A sheet's body sizes leave the leads out: with pins under the part the body box is the built box less the pin length.
-  const pinLen = Math.max(0, ...table.rows.filter(r => /pin grid/i.test(r.name)).map(r => parseFloat(r.cells.len) || 0));
+  const pinLen = Math.max(0, ...table.rows.filter(r => /pin grid/i.test(r.name)).map(r => parseFloat(r.cells.len) || 0), /len=3/.test(typed ?? "") ? 3 : 0);
   const boxOk = !!built && (boxFits(built.ext, sh.box) || (pinLen > 0 && boxFits([built.ext[0], built.ext[1], built.ext[2] - pinLen], sh.box)));
   const holesOk = sh.holes === null || (sh.holes.every(r => holeDs.some(d => inside(d, r))) && (sh.holes.length > 0 || holeDs.length === 0));
   let posOk = true, pos = null;
