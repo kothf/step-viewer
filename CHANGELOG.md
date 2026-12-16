@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.995.0] - 2026-12-16
+
+### Added
+
+- Static studies of parts have a Plasticity switch under Accuracy. Past its yield strength the material flows (von Mises yield, with a slope past yield you can type; 0 keeps the stress at yield), so stresses stop near yield and a part that is loaded too far gives way: the results say what share of the material yielded and the largest plastic strain, or at what share of the load the part gave way. It works with Large deflection on or off. Checked by hand: a bar pulled past yield within 0.1 %, a thick tube under pressure yields first and collapses within 0.2 % of the textbook values, and a beam bent to collapse carries 1.5 × its first-yield moment within 0.01 %. The material needs a yield strength; parts with several bodies or materials, assemblies, contact, temperature loads, 3D printed sections and inertia relief are refused with a message.
+
 ## [1.994.0] - 2026-12-15
 
 ### Added
@@ -7102,7 +7108,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.994.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.995.0...HEAD
+[1.995.0]: https://github.com/kothf/step-viewer/compare/v1.994.0...v1.995.0
 [1.994.0]: https://github.com/kothf/step-viewer/compare/v1.993.0...v1.994.0
 [1.993.0]: https://github.com/kothf/step-viewer/compare/v1.992.0...v1.993.0
 [1.992.0]: https://github.com/kothf/step-viewer/compare/v1.991.0...v1.992.0
