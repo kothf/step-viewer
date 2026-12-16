@@ -216,6 +216,16 @@ test("pin grids with no first pin are centred, spread across the width, inferred
   assert.deepEqual(tableProblems(t), []);
 });
 
+test("a spread pin grid stays wholly on the part (MC-33: two rows 9 apart on a 10 wide jack)", () => {
+  const t = parseTable(JSON.stringify({ rows: [
+    { kind: "block", L: [13, "verified"], W: [10, "verified"], H: [9, "verified"] },
+    { kind: "pins", d: [0.6, "verified"], len: [3, "verified"], nx: [2, "verified"], ny: [1, "verified"], px: [6.5, "verified"], py: [0, "verified"], first: [null, "missing"] },
+    { kind: "pins", d: [0.6, "verified"], len: [3, "verified"], nx: [1, "verified"], ny: [2, "verified"], py: [9, "verified"], first: [null, "missing"] },
+  ] }));
+  assert.deepEqual(t.rows[2].cells.first, { v: "6.5, 0.5", mark: "inferred" });
+  assert.deepEqual(tableProblems(t), []);
+});
+
 test("a centre off the part is a problem that names it", () => {
   const t = parseTable(JSON.stringify({ rows: [
     { kind: "block", L: [12, "verified"], W: [10, "verified"], H: [9, "verified"] },

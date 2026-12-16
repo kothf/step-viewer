@@ -58,7 +58,7 @@ Shapes you may use:
 - {"kind":"hole","d":…,"depth":… or "thru":true,"at":[[x,y],…]} (drilled down from the top; centres from the block's lower-left corner, or from the cylinder's centre).
 - {"kind":"pocket","x":…,"y":…,"w":…,"l":…,"depth":…} (rectangular pocket from the top; x, y = its lower-left corner, w along X, l along Y).
 - {"kind":"fillet","r":…} (rounds the block's four vertical corners), {"kind":"chamfer","c":…} (bevels the block's top edges).
-- {"kind":"boss","d":…,"h":…,"at":[[x,y],…],"side":"top" or "bottom","square":false} (a round stub standing h out of the top or bottom face: a motor shaft, a pilot or centring ring, a post, a peg; "square":true = a square one, d = its side).
+- {"kind":"boss","d":…,"h":…,"at":[[x,y],…],"side":"top" or "bottom","square":false} (a round stub standing h out of the top or bottom face: a motor shaft, a pilot or centring ring, a post, a peg, a threaded panel bushing (M6, M8: d = the thread size); "square":true = a square one, d = its side).
 - {"kind":"pins","d":…,"len":…,"nx":…,"ny":…,"px":…,"py":…,"first":[x,y],"side":"bottom" or "top","square":false} (a grid of nx × ny pins standing len out of the face: a connector's pins, a part's leads; px = pitch along X, py = pitch along Y (0 with one pin that way), first = the centre of the pin nearest the origin, d = pin diameter or, with "square":true, its side).
 A motor: its body is the block (square flange) or the cylinder (round can) without the shaft; the shaft is a boss on top, h = from the body face (or the pilot face it passes through) to the shaft tip; a second shaft out of the back (dual shaft) is a boss with "side":"bottom"; a gearbox stacked on the body is the body's length, not a boss. A connector or a through-hole part: the body is the block, its pins a pins row under it (pins out of both faces: two rows). Counts are plain numbers with a mark like every value.
 A fillet or chamfer the drawing gives no size for: leave it out. A mounting hole through a plate, tab or flange goes through: "thru":true. Hole centres the drawing places by a spacing, a pitch or symmetry (four holes on a 32 mm square, a hole on the centre line) are worked out from those sizes and marked "inferred".
@@ -165,7 +165,13 @@ export function centreBosses(rows: Row[]): void {
     const nx = num(r.cells.nx.v), ny = num(r.cells.ny.v);
     const px = nx > 1 ? num(r.cells.px.v) : 0, py = ny > 1 ? num(r.cells.py.v) : 0;
     if (![nx, ny, px, py].every(Number.isFinite) || nx < 1 || ny < 1) return;
-    const y = loose.length > 1 && Number.isFinite(across) && across > 0 ? mid![1] - across / 2 + across * (k + 1) / (loose.length + 1) : mid![1];
+    let y = loose.length > 1 && Number.isFinite(across) && across > 0 ? mid![1] - across / 2 + across * (k + 1) / (loose.length + 1) : mid![1];
+    // A grid spread to its share of the width still stays wholly on the part: a two-row grid as wide as the body is centred.
+    const span = (ny - 1) * py + (num(r.cells.d.v) || 0);
+    if (Number.isFinite(across) && across > 0) {
+      const lo = mid![1] - across / 2 + span / 2, hi = mid![1] + across / 2 - span / 2;
+      if (y < lo || y > hi) y = lo > hi || (mid![1] >= lo && mid![1] <= hi) ? mid![1] : Math.min(hi, Math.max(lo, y));
+    }
     r.cells.first = { v: ptsText([[mid![0] - (nx - 1) * px / 2, y - (ny - 1) * py / 2]]), mark: "inferred" };
   });
 }
