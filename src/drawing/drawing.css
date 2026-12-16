@@ -17,7 +17,10 @@
 .drw-cb { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; min-width: 50px; max-width: 92px; padding: 4px 5px 3px; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--text); font: inherit; cursor: pointer; }
 .drw-cb svg { width: 20px; height: 20px; flex: none; }
 .drw-cb .mc-l { font-size: 11px; line-height: 1.15; text-align: center; white-space: normal; }
-.drw-cb:hover:not(:disabled), .drw-cb[aria-expanded="true"] { background: var(--panel-2); border-color: var(--line); }
+.drw-cb:hover:not(:disabled):not([aria-disabled="true"]), .drw-cb[aria-expanded="true"] { background: var(--panel-2); border-color: var(--line); }
+/* A view command that cannot run on the selection stays focusable and says why on a click (aria-disabled, not disabled). */
+.drw-cb[aria-disabled="true"], .drw-menu button[aria-disabled="true"] { opacity: .45; cursor: default; }
+.drw-menu button[aria-disabled="true"]:hover { background: transparent; color: inherit; }
 .drw-cb:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .drw-cb.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
 /* Under 1280 px the labels go (the tooltip still names each command), as on the 3D command bar. */
@@ -211,3 +214,6 @@ dialog .gt-rows td, dialog .gt-rows td:first-child { padding: 3px 6px 3px 0; ver
 .drw-assist { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 6px; }
 .drw-assist .drw-note { margin: 2px 0 0 24px; }
 .drw-note.drw-bad { color: var(--danger, #c92a2a); }
+
+/* A view's crop, breaks: what is there now and how to take it off. */
+.drw-state { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
