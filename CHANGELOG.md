@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.997.0] - 2026-12-16
+
+### Added
+
+- Large deflection and Plasticity now work on assemblies and on parts with several bodies or materials, as long as the bodies are joined as bonded. Each body flows at the yield strength of its own material, so a weaker part yields first while a stronger one stays elastic; the Plasticity note says so for assemblies. Checked by hand: two steels end to end in one bar give the yield and stretch of each within the expected bound, and a cantilever made of two bonded bodies bends exactly as the same cantilever in one piece. Rigid components and sliding or glued connections are refused with a message that says what to change, and a component whose material has no yield strength is named.
+
 ## [1.996.0] - 2026-12-16
 
 ### Added
@@ -7115,6 +7121,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.996.0...HEAD
+[1.997.0]: https://github.com/kothf/step-viewer/compare/v1.996.0...v1.997.0
 [1.996.0]: https://github.com/kothf/step-viewer/compare/v1.995.0...v1.996.0
 [1.995.0]: https://github.com/kothf/step-viewer/compare/v1.994.0...v1.995.0
 [1.994.0]: https://github.com/kothf/step-viewer/compare/v1.993.0...v1.994.0

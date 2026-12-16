@@ -19,11 +19,11 @@ import { BlockCholesky } from "./blockchol";
 import { pcgSolver } from "./pcg";
 import { progress } from "./progress";
 
-/** Numbers per volume point (element, x, y, z, weight), per face point (ea, eb, axis, x, y, z, w) and per held point
+/** Numbers per volume point (element, x, y, z, weight), per face point (ea, eb, normal 3 from a to b, x, y, z, w) and per held point
  * (element, x, y, z, w, normal 3, P 9). */
 const NL_LOG = typeof process !== "undefined" && !!process.env?.NL_LOG;
 
-export const NL_VOL = 5, NL_FACE = 7, NL_HELD = 17;
+export const NL_VOL = 5, NL_FACE = 9, NL_HELD = 17;
 
 export interface NlModel {
   /** The linear stiffness (not changed) and the load at factor 1. */
@@ -301,7 +301,7 @@ class NlOps {
     for (let o = 0; o < faces.length; o += NL_FACE) {
       for (const e of [faces[o], faces[o + 1]]) {
         const E = el[e], ne = nbs[e];
-        bas.eval(faces[o + 3], faces[o + 4], faces[o + 5], E.c, E.s, ne);
+        bas.eval(faces[o + 5], faces[o + 6], faces[o + 7], E.c, E.s, ne);
         cf.set(bas.v.subarray(0, ne), k); k += ne;
         cf.set(bas.g.subarray(0, 3 * ne), k); k += 3 * ne;
       }
@@ -388,32 +388,36 @@ class NlOps {
         this.addVol(G, go, ne, q, w, dQ, jv!);
       }
     }
-    // interior faces: t = ½(Q_a + Q_b) n, n = e_axis from a to b; row a −= w N_a t, row b += w N_b t
+    // interior faces and bonded joins: t = ½(Q_a + Q_b) n, n from a to b; row a −= w N_a t, row b += w N_b t
     const cf = this.cf;
     k = 0;
     for (let o = 0; o < faces.length; o += NL_FACE) {
-      const ea = faces[o], eb = faces[o + 1], ax = faces[o + 2], w = faces[o + 6];
+      const ea = faces[o], eb = faces[o + 1], n0 = faces[o + 2], n1 = faces[o + 3], n2 = faces[o + 4], w = faces[o + 8];
       const na = nbs[ea], nb2 = nbs[eb], qa = off[ea], qb = off[eb];
       let VA: Float64Array, GA: Float64Array, VB: Float64Array, GB: Float64Array, va: number, ga: number, vb: number, gb: number;
       if (cf) {
         VA = GA = VB = GB = cf;
         va = k; ga = k + na; vb = ga + 3 * na; gb = vb + nb2; k = gb + 3 * nb2;
       } else {
-        this.evalInto(ea, faces[o + 3], faces[o + 4], faces[o + 5], this.sv, this.sg);
-        this.evalInto(eb, faces[o + 3], faces[o + 4], faces[o + 5], this.sv2, this.sg2);
+        this.evalInto(ea, faces[o + 5], faces[o + 6], faces[o + 7], this.sv, this.sg);
+        this.evalInto(eb, faces[o + 5], faces[o + 6], faces[o + 7], this.sv2, this.sg2);
         VA = this.sv; GA = this.sg; VB = this.sv2; GB = this.sg2; va = ga = vb = gb = 0;
       }
       this.grad(GA, ga, ea, x, H); this.grad(GB, gb, eb, x, H2);
       const fs = this.nV + 2 * (o / NL_FACE); this.mat(ea, fs, H, S, Q, D, wr); this.mat(eb, fs + 1, H2, S2, Q2, D2, wr);
       if (g) {
-        const t0 = 0.5 * (Q[ax] + Q2[ax]), t1 = 0.5 * (Q[3 + ax] + Q2[3 + ax]), t2 = 0.5 * (Q[6 + ax] + Q2[6 + ax]);
+        const t0 = 0.5 * ((Q[0] + Q2[0]) * n0 + (Q[1] + Q2[1]) * n1 + (Q[2] + Q2[2]) * n2);
+        const t1 = 0.5 * ((Q[3] + Q2[3]) * n0 + (Q[4] + Q2[4]) * n1 + (Q[5] + Q2[5]) * n2);
+        const t2 = 0.5 * ((Q[6] + Q2[6]) * n0 + (Q[7] + Q2[7]) * n1 + (Q[8] + Q2[8]) * n2);
         this.addVal(VA, va, na, qa, -w, t0, t1, t2, g);
         this.addVal(VB, vb, nb2, qb, w, t0, t1, t2, g);
       }
       if (jac) {
         this.grad(GA, ga, ea, v!, dH); this.grad(GB, gb, eb, v!, dH2);
         stressDiffD(H, S, D, this.geo, dH, lam[ea], mu[ea], dQ); stressDiffD(H2, S2, D2, this.geo, dH2, lam[eb], mu[eb], dQ2);
-        const t0 = 0.5 * (dQ[ax] + dQ2[ax]), t1 = 0.5 * (dQ[3 + ax] + dQ2[3 + ax]), t2 = 0.5 * (dQ[6 + ax] + dQ2[6 + ax]);
+        const t0 = 0.5 * ((dQ[0] + dQ2[0]) * n0 + (dQ[1] + dQ2[1]) * n1 + (dQ[2] + dQ2[2]) * n2);
+        const t1 = 0.5 * ((dQ[3] + dQ2[3]) * n0 + (dQ[4] + dQ2[4]) * n1 + (dQ[5] + dQ2[5]) * n2);
+        const t2 = 0.5 * ((dQ[6] + dQ2[6]) * n0 + (dQ[7] + dQ2[7]) * n1 + (dQ[8] + dQ2[8]) * n2);
         this.addVal(VA, va, na, qa, -w, t0, t1, t2, jv!);
         this.addVal(VB, vb, nb2, qb, w, t0, t1, t2, jv!);
       }
@@ -534,13 +538,19 @@ class NlOps {
     const { faces, held, nbs, lam, mu } = this.m, { H, S, Q, H2, S2, Q2, D, D2 } = this;
     const nmax = Math.max(...Array.from(nbs));
     const At = new Float64Array(81), At2 = new Float64Array(81), Wa = new Float64Array(9 * nmax), Wb = new Float64Array(9 * nmax);
-    /** W[9j + 3c + d] = Σ_m At[c, ax, d, m] g_jm. */
-    const along = (M: Float64Array, G: Float64Array, go: number, ne: number, ax: number, W: Float64Array) => {
+    /** W[9j + 3c + d] = Σ_k n_k Σ_m At[c, k, d, m] g_jm. */
+    const along = (M: Float64Array, G: Float64Array, go: number, ne: number, n0: number, n1: number, n2: number, W: Float64Array) => {
       for (let j = 0; j < ne; j++) {
         const g0 = G[go + 3 * j], g1 = G[go + 3 * j + 1], g2 = G[go + 3 * j + 2];
         for (let c = 0; c < 3; c++) for (let d = 0; d < 3; d++) {
-          const b = ((c * 3 + ax) * 3 + d) * 3;
-          W[9 * j + 3 * c + d] = M[b] * g0 + M[b + 1] * g1 + M[b + 2] * g2;
+          let v = 0;
+          for (let k = 0; k < 3; k++) {
+            const nk = k === 0 ? n0 : k === 1 ? n1 : n2;
+            if (!nk) continue;
+            const b = ((c * 3 + k) * 3 + d) * 3;
+            v += nk * (M[b] * g0 + M[b + 1] * g1 + M[b + 2] * g2);
+          }
+          W[9 * j + 3 * c + d] = v;
         }
       }
     };
@@ -563,21 +573,21 @@ class NlOps {
     const cf = this.cf;
     let k = 0;
     for (let o = 0; o < faces.length; o += NL_FACE) {
-      const ea = faces[o], eb = faces[o + 1], ax = faces[o + 2], w = faces[o + 6];
+      const ea = faces[o], eb = faces[o + 1], n0 = faces[o + 2], n1 = faces[o + 3], n2 = faces[o + 4], w = faces[o + 8];
       const na = nbs[ea], nb2 = nbs[eb];
       let VA: Float64Array, GA: Float64Array, VB: Float64Array, GB: Float64Array, va: number, ga: number, vb: number, gb: number;
       if (cf) {
         VA = GA = VB = GB = cf;
         va = k; ga = k + na; vb = ga + 3 * na; gb = vb + nb2; k = gb + 3 * nb2;
       } else {
-        this.evalInto(ea, faces[o + 3], faces[o + 4], faces[o + 5], this.sv, this.sg);
-        this.evalInto(eb, faces[o + 3], faces[o + 4], faces[o + 5], this.sv2, this.sg2);
+        this.evalInto(ea, faces[o + 5], faces[o + 6], faces[o + 7], this.sv, this.sg);
+        this.evalInto(eb, faces[o + 5], faces[o + 6], faces[o + 7], this.sv2, this.sg2);
         VA = this.sv; GA = this.sg; VB = this.sv2; GB = this.sg2; va = ga = vb = gb = 0;
       }
       this.grad(GA, ga, ea, x, H); this.grad(GB, gb, eb, x, H2);
       const fs = this.nV + 2 * (o / NL_FACE); this.mat(ea, fs, H, S, Q, D); this.mat(eb, fs + 1, H2, S2, Q2, D2);
       tangentD(H, S, D, this.geo, lam[ea], mu[ea], At); tangentD(H2, S2, D2, this.geo, lam[eb], mu[eb], At2);
-      along(At, GA, ga, na, ax, Wa); along(At2, GB, gb, nb2, ax, Wb);
+      along(At, GA, ga, na, n0, n1, n2, Wa); along(At2, GB, gb, nb2, n0, n1, n2, Wb);
       // row a −= w N_a ½(dQ_a + dQ_b) n, row b += the same
       put(ea, VA, va, -0.5 * w, ea, Wa); put(ea, VA, va, -0.5 * w, eb, Wb);
       put(eb, VB, vb, 0.5 * w, ea, Wa); put(eb, VB, vb, 0.5 * w, eb, Wb);

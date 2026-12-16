@@ -1905,6 +1905,8 @@ export class SimController {
           // a rigid component needs no elastic constants: only its density counts (weight, spinning)
           if (sc?.rigid) { alphas.push({ name: b.name ?? b.key, a: 0 }); return { tris: b.tris, mat: q ? { ...simMat(q), sy: undefined, su: undefined } : { name: "", E: 0, nu: 0.3, rho: 0, sy: undefined, su: undefined }, rigid: true }; }
           if (!q || !q.E || q.nu == null) throw new Error(`E-SIM-COMPMAT: ${b.name ?? b.key}`);
+          // plasticity: each component flows at its own material's yield strength
+          if (st.settings.plastic && isStatic(st) && !(q.sy && q.sy > 0)) throw new Error(`E-SIM-NOYIELD: ${b.name ?? b.key}`);
           alphas.push({ name: b.name ?? b.key, a: q.alpha ?? null });
           return { tris: b.tris, mat: simMat(q) };
         });
@@ -3123,13 +3125,16 @@ export class SimController {
       case "E-SIM-COMPMAT": return t("The component {name} has no material with an elastic modulus and Poisson's ratio. Give its part one (right-click the component, Material…).", { name: msg.split(": ")[1] ?? "" });
       case "E-SIM-LOOSE": return t("Nothing holds {names}: they touch no held component and have no support. Add a support, move them into contact or raise the gap tolerance.", { names: rest.split(",").map(i => this.comps[Number(i)]?.name ?? i).join(", ") });
       case "E-SIM-BODYMAT": return t("The material {name} of a body has no elastic modulus or Poisson's ratio.", { name: msg.split(": ")[1] ?? "" });
-      case "E-SIM-NLBODIES": return t("Large deflection and plasticity work on a part of one body and one material. Turn them off, or join the bodies and give them one material.");
+      case "E-SIM-NLRIGID": return t("Large deflection and plasticity take no rigid components. Turn them off, or make those components elastic.");
+      case "E-SIM-NLLINKS": return t("Large deflection and plasticity need bodies joined as bonded. Turn them off, or set the sliding and glued connections to Bonded.");
       case "E-SIM-NLJOINTS": return t("Large deflection and plasticity take no bolts, welds or connectors yet. Turn them off or leave those out.");
       case "E-SIM-NLCONTACT": return t("Large deflection and plasticity take no contact connections yet. Turn them off or set the connection to Bonded.");
       case "E-SIM-NLTEMP": return t("Large deflection and plasticity take no temperature load yet. Turn them off or leave the temperature load out.");
       case "E-SIM-NLPRINT": return t("Large deflection and plasticity do not work on 3D printed parts yet. Turn off 3D printed, or turn them off.");
       case "E-SIM-NLRELIEF": return t("Large deflection and plasticity need supports: turn off Inertia relief, or turn them off.");
-      case "E-SIM-NOYIELD": return t("Plasticity needs the material's yield strength. Pick a material that has one, or type it in the material (Material…).");
+      case "E-SIM-NOYIELD": return msg.includes(": ")
+        ? t("Plasticity needs a yield strength for every component, and the material of {name} has none. Give its part a material that has one, or make the component rigid.", { name: msg.split(": ")[1] ?? "" })
+        : t("Plasticity needs the material's yield strength. Pick a material that has one, or type it in the material (Material…).");
       case "E-SIM-NLKIND": return t("Large deflection and plasticity are for static studies only.");
       case "E-SIM-NLSTEP": return t("Even the smallest load step did not settle: the part may buckle, snap through or give way under this load. Check the supports, lower the load, or run a buckling study.");
       case "E-SIM-DENSITY": return t("The material has no density: a modal study needs one.");
@@ -5826,7 +5831,8 @@ export class SimController {
     html += `<p class="sim-note muted" data-v="plasticnote">${esc(t(PLASTIC_NOTE))}</p>`;
     html += `<label class="pm-field" title="${esc(t(TANGENT_NOTE))}"><span>${esc(t("Slope past yield"))}, MPa</span><input type="number" data-k="etan" min="0" step="any" value="${sig(st.settings.tangent ?? 0)}" aria-describedby="sim-etan-help"></label>`;
     html += `<p class="sim-note muted" id="sim-etan-help">${esc(t(TANGENT_NOTE))}</p>`;
-    if (!asm) html += sy > 0
+    if (asm) html += `<p class="sim-note muted" data-v="plasticsy">${esc(t("Each component flows at the yield strength of its own material."))}</p>`;
+    else html += sy > 0
       ? `<p class="sim-note muted" data-v="plasticsy">${esc(t("Yield strength of the material: {n} MPa", { n: sig(sy) }))}</p>`
       : `<p class="sim-note sim-warn" data-v="plasticsy" role="status">${esc(t("The material has no yield strength. Pick one that has, or the study cannot be solved."))}</p>`;
     return html;

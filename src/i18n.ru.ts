@@ -6148,7 +6148,8 @@ export const RU: Record<string, string> = {
   "The load is put on in steps and the shape followed as it bends and turns, so stiffening and large rotations count. The material stays elastic. Slower than a plain solve.": "Нагрузка прикладывается шагами, и форма отслеживается по мере изгиба и поворота, поэтому учитываются ужесточение и большие повороты. Материал остаётся упругим. Медленнее обычного расчёта.",
   "{p} % of the load reached in {n} step|{p} % of the load reached in {n} steps": "Достигнуто {p} % нагрузки за {n} шаг|Достигнуто {p} % нагрузки за {n} шага|Достигнуто {p} % нагрузки за {n} шагов",
   "Full load in {n} step|Full load in {n} steps": "Полная нагрузка за {n} шаг|Полная нагрузка за {n} шага|Полная нагрузка за {n} шагов",
-  "Large deflection and plasticity work on a part of one body and one material. Turn them off, or join the bodies and give them one material.": "Большие перемещения и пластичность считаются для детали из одного тела и одного материала. Выключите их или объедините тела и задайте им один материал.",
+  "Large deflection and plasticity take no rigid components. Turn them off, or make those components elastic.": "Большие перемещения и пластичность не работают с жёсткими компонентами. Выключите их или сделайте эти компоненты упругими.",
+  "Large deflection and plasticity need bodies joined as bonded. Turn them off, or set the sliding and glued connections to Bonded.": "Для больших перемещений и пластичности тела должны быть соединены жёстко (склеены). Выключите их или поставьте для скользящих и клеевых соединений тип «Жёсткое».",
   "Large deflection and plasticity take no bolts, welds or connectors yet. Turn them off or leave those out.": "Большие перемещения и пластичность пока не работают с болтами, сварными швами и соединителями. Выключите их или исключите эти элементы.",
   "Large deflection and plasticity take no contact connections yet. Turn them off or set the connection to Bonded.": "Большие перемещения и пластичность пока не работают с контактными соединениями. Выключите их или сделайте соединение связанным.",
   "Large deflection and plasticity take no temperature load yet. Turn them off or leave the temperature load out.": "Большие перемещения и пластичность пока не работают с температурной нагрузкой. Выключите их или уберите температурную нагрузку.",
@@ -9364,4 +9365,6 @@ export const RU: Record<string, string> = {
   "Yield starts at about {p} % of the load": "Текучесть начинается примерно при {p} % нагрузки",
   "Nothing reaches yield up to full load": "До полной нагрузки текучесть нигде не наступает",
   "Save the displacement, stress and plastic strain at each load step as a CSV file": "Сохранить перемещение, напряжение и пластическую деформацию на каждом шаге нагрузки в файл CSV",
+  "Plasticity needs a yield strength for every component, and the material of {name} has none. Give its part a material that has one, or make the component rigid.": "Для пластичности нужен предел текучести у каждого компонента, а у материала {name} его нет. Назначьте его детали материал с пределом текучести или сделайте компонент жёстким.",
+  "Each component flows at the yield strength of its own material.": "Каждый компонент течёт при пределе текучести своего материала.",
 };
