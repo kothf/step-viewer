@@ -17537,7 +17537,7 @@ try {
 
   // --- Buckling study (1.936.0): a 20 × 20 × 200 steel bar held at one end and pushed on the other with 10 kN.
   // Euler, fixed-free: P = π² E I / (4 L²) = π² · 210 000 · 13 333 / 160 000 = 172.7 kN, so the lowest load factor is 17.3. ---
-  if (inShard(1)) {
+  if (inShard(4)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const bp = await ctx.newPage();
     bp.on("pageerror", e => errors.push(e.message));

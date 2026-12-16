@@ -298,7 +298,9 @@ for (const sh of LIST) {
   await pg.click('[data-fd="read"]');
   await pg.waitForSelector("[data-v=fdreading]", { timeout: 10000 }).catch(() => {});
   while (calls.length === n && Date.now() - t0 < 300000) await pg.waitForTimeout(500);
-  await pg.waitForFunction(() => !document.querySelector("[data-v=fdreading]"), null, { timeout: 300000 });
+  // A reading with no answer in 5 minutes is stopped with Stop, as a person would, and counts as a failure.
+  const hung = await pg.waitForFunction(() => !document.querySelector("[data-v=fdreading]"), null, { timeout: 300000 }).then(() => false, () => true);
+  if (hung) { await pg.click('[data-fd="stop"]').catch(() => {}); await pg.waitForTimeout(1000); }
   await idle(pg);
   const table = await pg.evaluate(() => ({
     err: document.querySelector("[data-v=fderr]")?.textContent ?? "",
