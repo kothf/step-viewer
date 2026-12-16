@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1003.0] - 2026-12-16
+
+### Fixed
+
+- Edit in context: the assembly around the part now follows the display style buttons (Shaded with edges, Shaded, Wireframe, Hidden lines removed, X-ray) and the section view, which left it a see-through grey whatever was chosen. Under Return to assembly a new choice says how the assembly is drawn: See-through (as before), Solid or Off; it is kept for the next time. With Off, or where a section cuts it away, its faces and edges can no longer be picked for sketches or converted.
+
 ## [1.1002.0] - 2026-12-16
 
 ### Added
@@ -7162,7 +7168,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1002.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1003.0...HEAD
+[1.1003.0]: https://github.com/kothf/step-viewer/compare/v1.1002.0...v1.1003.0
 [1.1002.0]: https://github.com/kothf/step-viewer/compare/v1.1001.0...v1.1002.0
 [1.1001.0]: https://github.com/kothf/step-viewer/compare/v1.1000.0...v1.1001.0
 [1.1000.0]: https://github.com/kothf/step-viewer/compare/v1.999.0...v1.1000.0
