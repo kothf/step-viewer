@@ -1,0 +1,552 @@
+// Linkage from a path (docs/FRS-linkage.md FR-LS-001..008): the window `#lk-dlg`. Points on a drawing area and
+// in a table, presets, Find linkage in a worker with progress and Stop, up to five results with their numbers,
+// the linkage drawn and turned by a slider, and Make assembly.
+import { t } from "../i18n";
+import { trapFocus } from "../ui";
+import { units, UNITS, fmtLen } from "../tools/units";
+import { pose, rockerPivot, MU_WARN, type Pt, type SynthResult } from "./synth";
+import type { SynthReply, SynthRequest } from "./synth.worker";
+import SynthWorker from "./synth.worker?worker";
+
+export const MIN_POINTS = 5;
+export const MAX_POINTS = 40;
+const STORE = "mc:linkagePath";
+const HIT_PX = 9;
+
+export interface LinkageHost {
+  /** Builds the result as a new assembly; returns false (with the reason toasted) when it cannot. */
+  make(r: SynthResult, theta: number): boolean;
+}
+
+export interface LinkagePath { pts: Pt[]; closed: boolean }
+
+/** The presets (FR-LS-003), in mm. */
+export function presetPath(k: string): LinkagePath | null {
+  const pts: Pt[] = [];
+  if (k === "line") {
+    for (let i = 0; i < 10; i++) pts.push([round((100 * i) / 9), 0]);
+    return { pts, closed: false };
+  }
+  if (k === "oval") {
+    for (let i = 0; i < 16; i++) pts.push([round(50 * Math.cos((2 * Math.PI * i) / 16)), round(25 * Math.sin((2 * Math.PI * i) / 16))]);
+    return { pts, closed: true };
+  }
+  if (k === "step") {
+    for (let i = 0; i < 8; i++) pts.push([round(80 - (80 * i) / 8), 0]);
+    for (let i = 0; i < 8; i++) pts.push([round((80 * i) / 8), round(30 * Math.sin((Math.PI * i) / 8))]);
+    return { pts, closed: true };
+  }
+  if (k === "arc") {
+    for (let i = 0; i < 9; i++) { const a = Math.PI * (0.25 + (0.5 * i) / 8); pts.push([round(80 * Math.cos(a)), round(80 * Math.sin(a) - 60)]); }
+    return { pts, closed: false };
+  }
+  return null;
+}
+const round = (x: number) => Math.round(x * 1000) / 1000;
+
+export function loadPath(): LinkagePath {
+  try {
+    const v = JSON.parse(localStorage.getItem(STORE) ?? "null") as LinkagePath | null;
+    if (v && Array.isArray(v.pts) && v.pts.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) return { pts: v.pts.slice(0, MAX_POINTS), closed: !!v.closed };
+  } catch { /* stored value unreadable: start from the preset */ }
+  return presetPath("step")!;
+}
+function savePath(p: LinkagePath) {
+  try { localStorage.setItem(STORE, JSON.stringify(p)); } catch { /* storage full or off */ }
+}
+
+/** Reads a typed coordinate in the shown unit; null when it is not a number. */
+export function readCoord(s: string): number | null {
+  const v = Number(s.trim().replace(",", ".").replace(/\s+/g, ""));
+  return s.trim() && Number.isFinite(v) ? v / UNITS[units.current].f : null;
+}
+const shown = (mm: number) => String(round(mm * UNITS[units.current].f));
+/** A length in the display unit without the unit (the column head names it). */
+const num = (mm: number) => (mm * UNITS[units.current].f).toFixed(Math.min(3, units.decimals ?? UNITS[units.current].d));
+
+const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const deg = (r: number) => `${Math.round((r * 180) / Math.PI)}°`;
+
+/** Size of the target points: their box diagonal (FRS D). */
+export function pathSize(pts: Pt[]): number {
+  if (!pts.length) return 0;
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  return Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+}
+
+/** Text for one result's line in the list. */
+export function resultLine(r: SynthResult, i: number): string {
+  return t("Linkage {n}: {dev} off at the points, smallest transmission angle {mu}", { n: i + 1, dev: fmtLen(r.pointDev), mu: deg(r.minMu) });
+}
+
+interface State {
+  path: LinkagePath;
+  sel: number;
+  results: SynthResult[];
+  pick: number;
+  theta: number;
+  running: boolean;
+  progress: number;
+  note: { text: string; kind: "info" | "warn" | "error" } | null;
+  undo: LinkagePath | null;
+  bad: string;
+  playing: boolean;
+}
+
+let open: { close(): void } | null = null;
+/** Debug view for tests (`__sv.linkage()`). */
+export const linkageState: { s: State | null } = { s: null };
+
+/** Opens the window (one at a time). */
+export function openLinkage(host: LinkageHost) {
+  if (open) return;
+  const s: State = { path: loadPath(), sel: -1, results: [], pick: 0, theta: 0, running: false, progress: 0, note: null, undo: null, bad: "", playing: false };
+  linkageState.s = s;
+  const d = document.createElement("dialog");
+  d.id = "lk-dlg";
+  d.className = "modal lk-dlg";
+  d.setAttribute("aria-labelledby", "lk-title");
+  d.innerHTML = `<div class="modal-head"><h3 id="lk-title">${esc(t("Linkage from path"))}</h3><button class="btn small" type="button" data-lk="close" aria-label="${esc(t("Close"))}">✕</button></div>`
+    + `<p class="muted lk-intro">${esc(t("Give the points a coupler point should pass through. The app finds four-bar linkages with a crank that turns all the way round, and builds the one you choose as an assembly."))}</p>`
+    + `<div class="lk-body"><div class="lk-left">`
+    + `<canvas class="lk-canvas" width="520" height="380" tabindex="0" role="img" aria-describedby="lk-canvas-help"></canvas>`
+    + `<p class="muted lk-help" id="lk-canvas-help">${esc(t("Click to add a point, drag a point to move it, right-click a point to remove it. With the drawing focused, the arrow keys move the chosen point and Delete removes it."))}</p>`
+    + `<div class="lk-crank" data-v="lkcrank" hidden><label for="lk-theta">${esc(t("Crank angle"))}</label><input type="range" id="lk-theta" data-lk="theta" min="0" max="359" step="1" /><output data-v="lktheta"></output>`
+    + `<button class="btn small" type="button" data-lk="play" aria-pressed="false">${esc(t("Play"))}</button></div>`
+    + `</div><div class="lk-right">`
+    + `<div class="lk-row"><label for="lk-preset">${esc(t("Start from"))}</label><select id="lk-preset" data-lk="preset"><option value="">${esc(t("Choose a shape…"))}</option>`
+    + `<option value="line">${esc(t("Straight line"))}</option><option value="arc">${esc(t("Arc"))}</option><option value="oval">${esc(t("Oval"))}</option><option value="step">${esc(t("Step: straight, then lifted back"))}</option></select></div>`
+    + `<label class="lk-check"><input type="checkbox" data-lk="closed" /> <span>${esc(t("The path closes on itself"))}</span></label>`
+    + `<p class="muted lk-small" data-v="lkkind"></p>`
+    + `<div class="lk-ptswrap"><table class="v-table lk-pts"><caption class="sr-only">${esc(t("Points"))}</caption><thead><tr><th scope="col">#</th><th scope="col" data-v="lkxh"></th><th scope="col" data-v="lkyh"></th><th scope="col"><span class="sr-only">${esc(t("Remove"))}</span></th></tr></thead><tbody></tbody></table></div>`
+    + `<p class="sim-fbad" id="lk-bad" data-v="lkbad" role="alert" hidden></p>`
+    + `<div class="lk-row"><button class="btn small" type="button" data-lk="add">${esc(t("Add point"))}</button><button class="btn small" type="button" data-lk="clear">${esc(t("Remove all"))}</button><span class="muted lk-small" data-v="lkcount"></span></div>`
+    + `<div class="lk-find"><button class="btn primary" type="button" data-lk="find">${esc(t("Find linkage"))}</button><button class="btn" type="button" data-lk="stop" hidden>${esc(t("Stop"))}</button>`
+    + `<progress data-v="lkprog" max="1" value="0" hidden aria-label="${esc(t("Finding linkages"))}"></progress></div>`
+    + `<p class="muted lk-small" data-v="lkwhy" hidden></p>`
+    + `<div class="lk-note" data-v="lknote" role="status" aria-live="polite"></div>`
+    + `<fieldset class="lk-res" data-v="lkres" hidden><legend>${esc(t("Results, best first: closest to the path, then good angles and small size"))}</legend><div data-v="lklist"></div></fieldset>`
+    + `<dl class="lk-facts" data-v="lkfacts" hidden></dl>`
+    + `</div></div>`
+    + `<div class="row end"><button class="btn" type="button" data-lk="cancel">${esc(t("Close"))}</button><button class="btn primary" type="button" data-lk="make" disabled>${esc(t("Make assembly"))}</button></div>`;
+  document.body.appendChild(d);
+  trapFocus(d, () => d.open);
+  const opener = document.activeElement as HTMLElement | null;
+  const q = <T extends HTMLElement>(sel: string) => d.querySelector<T>(sel)!;
+  const cv = q<HTMLCanvasElement>("canvas.lk-canvas");
+  let worker: Worker | null = null, job = 0, anim = 0, view: { s: number; ox: number; oy: number } | null = null, drag = -1, frozen = false, over = false;
+
+  // ---------- drawing ----------
+  const curve = () => s.results[s.pick]?.curve ?? null;
+  const fitView = () => {
+    const ps: Pt[] = [...s.path.pts];
+    const r = s.results[s.pick];
+    if (r) {
+      ps.push(...r.curve, r.linkage.a0, rockerPivot(r.linkage));
+      for (let i = 0; i < 24; i++) { const p = pose(r.linkage, (2 * Math.PI * i) / 24); if (Number.isFinite(p.B[0])) ps.push(p.A, p.B); }
+    }
+    let x0 = -20, x1 = 120, y0 = -50, y1 = 50;
+    if (ps.length) {
+      x0 = Math.min(...ps.map(p => p[0])); x1 = Math.max(...ps.map(p => p[0]));
+      y0 = Math.min(...ps.map(p => p[1])); y1 = Math.max(...ps.map(p => p[1]));
+      const m = Math.max(10, 0.12 * Math.max(x1 - x0, y1 - y0));
+      x0 -= m; x1 += m; y0 -= m; y1 += m;
+    }
+    const sc = Math.min(cv.width / (x1 - x0), cv.height / (y1 - y0));
+    view = { s: sc, ox: cv.width / 2 - (sc * (x0 + x1)) / 2, oy: cv.height / 2 + (sc * (y0 + y1)) / 2 };
+  };
+  const toPx = (p: Pt): Pt => [view!.ox + view!.s * p[0], view!.oy - view!.s * p[1]];
+  const toMm = (x: number, y: number): Pt => [(x - view!.ox) / view!.s, (view!.oy - y) / view!.s];
+  const gridStep = () => {
+    const want = 40 / view!.s;
+    const e = 10 ** Math.floor(Math.log10(want));
+    return [1, 2, 5, 10].map(k => k * e).find(v => v >= want)!;
+  };
+  const css = (name: string, fb: string) => getComputedStyle(d).getPropertyValue(name).trim() || fb;
+  const draw = () => {
+    if (!frozen || !view) fitView();
+    const g = cv.getContext("2d");
+    if (!g) return;
+    const fg = css("--fg", "#222"), muted = css("--muted", "#888"), line = css("--border", "#ccc"), acc = css("--accent", "#1c7ed6");
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.lineWidth = 1;
+    const st = gridStep();
+    const [ax0, ay1] = toMm(0, 0), [ax1, ay0] = toMm(cv.width, cv.height);
+    g.strokeStyle = line;
+    g.globalAlpha = 0.6;
+    g.beginPath();
+    for (let x = Math.ceil(ax0 / st) * st; x <= ax1; x += st) { const [px] = toPx([x, 0]); g.moveTo(px, 0); g.lineTo(px, cv.height); }
+    for (let y = Math.ceil(ay0 / st) * st; y <= ay1; y += st) { const [, py] = toPx([0, y]); g.moveTo(0, py); g.lineTo(cv.width, py); }
+    g.stroke();
+    g.globalAlpha = 1;
+    g.fillStyle = muted;
+    g.font = "11px sans-serif";
+    g.fillText(fmtLen(st), 6, cv.height - 6);
+    // the target path
+    const pts = s.path.pts;
+    if (pts.length > 1) {
+      g.strokeStyle = muted;
+      g.setLineDash([4, 4]);
+      g.beginPath();
+      pts.forEach((p, i) => { const [x, y] = toPx(p); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+      if (s.path.closed) g.closePath();
+      g.stroke();
+      g.setLineDash([]);
+    }
+    // the coupler curve and the linkage
+    const c = curve(), r = s.results[s.pick];
+    if (c && r) {
+      g.strokeStyle = "#e8590c";
+      g.lineWidth = 2;
+      g.beginPath();
+      c.forEach((p, i) => { const [x, y] = toPx(p); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+      g.closePath();
+      g.stroke();
+      const P = pose(r.linkage, s.theta), A0 = r.linkage.a0, B0 = rockerPivot(r.linkage);
+      if (Number.isFinite(P.B[0])) {
+        g.lineWidth = 3;
+        g.strokeStyle = fg;
+        const seg = (a: Pt, b: Pt) => { const [x0, y0] = toPx(a), [x1, y1] = toPx(b); g.moveTo(x0, y0); g.lineTo(x1, y1); };
+        g.beginPath(); seg(A0, P.A); seg(B0, P.B); g.stroke();
+        g.strokeStyle = acc;
+        g.fillStyle = acc;
+        g.globalAlpha = 0.18;
+        g.beginPath(); [P.A, P.B, P.P].forEach((p, i) => { const [x, y] = toPx(p); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.closePath(); g.fill();
+        g.globalAlpha = 1;
+        g.stroke();
+        for (const p of [P.A, P.B]) { const [x, y] = toPx(p); g.beginPath(); g.arc(x, y, 4, 0, 2 * Math.PI); g.fillStyle = css("--bg", "#fff"); g.fill(); g.stroke(); }
+        const [px, py] = toPx(P.P); g.beginPath(); g.arc(px, py, 5, 0, 2 * Math.PI); g.fillStyle = "#e8590c"; g.fill();
+      }
+      g.fillStyle = fg;
+      for (const p of [A0, B0]) { const [x, y] = toPx(p); g.beginPath(); g.moveTo(x, y); g.lineTo(x - 7, y + 10); g.lineTo(x + 7, y + 10); g.closePath(); g.fill(); }
+    }
+    // the target points
+    g.lineWidth = 2;
+    pts.forEach((p, i) => {
+      const [x, y] = toPx(p);
+      g.beginPath();
+      g.arc(x, y, i === s.sel ? 6 : 4.5, 0, 2 * Math.PI);
+      g.fillStyle = i === s.sel ? acc : css("--bg", "#fff");
+      g.fill();
+      g.strokeStyle = i === s.sel ? acc : fg;
+      g.stroke();
+      g.fillStyle = fg;
+      g.fillText(String(i + 1), x + 7, y - 7);
+    });
+    cv.setAttribute("aria-label", t("Path drawing: {n} points", { n: pts.length }) + (r ? `. ${resultLine(r, s.pick)}` : ""));
+  };
+
+  // ---------- the side ----------
+  const unit = units.current;
+  q("[data-v=lkxh]").textContent = `X, ${unit}`;
+  q("[data-v=lkyh]").textContent = `Y, ${unit}`;
+  const renderTable = () => {
+    const keep = document.activeElement as HTMLElement | null, kk = keep?.dataset.lkx ?? keep?.dataset.lky, kind = keep?.dataset.lkx != null ? "x" : keep?.dataset.lky != null ? "y" : "";
+    q("table.lk-pts tbody").innerHTML = s.path.pts.map((p, i) => `<tr data-pt="${i}"${i === s.sel ? ` class="sel"` : ""}><th scope="row">${i + 1}</th>`
+      + `<td><input type="text" inputmode="decimal" data-lkx="${i}" value="${esc(shown(p[0]))}" aria-label="${esc(t("Point {n}, X", { n: i + 1 }))}" /></td>`
+      + `<td><input type="text" inputmode="decimal" data-lky="${i}" value="${esc(shown(p[1]))}" aria-label="${esc(t("Point {n}, Y", { n: i + 1 }))}" /></td>`
+      + `<td><button class="btn small" type="button" data-lkrm="${i}" aria-label="${esc(t("Remove point {n}", { n: i + 1 }))}">✕</button></td></tr>`).join("");
+    if (kind && kk != null) d.querySelector<HTMLInputElement>(`[data-lk${kind}="${kk}"]`)?.focus();
+  };
+  const why = () => s.path.pts.length < MIN_POINTS ? t("Give at least {n} points.", { n: MIN_POINTS }) : "";
+  const renderSide = () => {
+    const n = s.path.pts.length;
+    q<HTMLInputElement>("[data-lk=closed]").checked = s.path.closed;
+    q("[data-v=lkkind]").textContent = s.path.closed ? t("The point goes round the points once per crank turn.") : t("The point passes the points in order within one crank turn, then comes back.");
+    q("[data-v=lkcount]").textContent = t("{n} of up to {max} points", { n, max: MAX_POINTS });
+    q<HTMLButtonElement>("[data-lk=add]").disabled = n >= MAX_POINTS || s.running;
+    q<HTMLButtonElement>("[data-lk=clear]").disabled = !n || s.running;
+    const w = why(), find = q<HTMLButtonElement>("[data-lk=find]");
+    find.disabled = !!w || s.running;
+    if (w) find.setAttribute("aria-description", w); else find.removeAttribute("aria-description");
+    q("[data-v=lkwhy]").hidden = !w;
+    q("[data-v=lkwhy]").textContent = w;
+    q("[data-lk=stop]").hidden = !s.running;
+    const pr = q<HTMLProgressElement>("[data-v=lkprog]");
+    pr.hidden = !s.running;
+    pr.value = s.progress;
+    const bad = q("[data-v=lkbad]");
+    bad.hidden = !s.bad;
+    bad.textContent = s.bad;
+    const note = q("[data-v=lknote]");
+    note.className = `lk-note${s.note ? ` ${s.note.kind}` : ""}`;
+    note.innerHTML = s.note ? `<span>${esc(s.note.text)}</span>${s.undo ? ` <button class="btn small" type="button" data-lk="undo">${esc(t("Undo"))}</button>` : ""}` : "";
+    const res = q("[data-v=lkres]");
+    res.hidden = !s.results.length;
+    // One row per result: the figures the ranking weighs side by side, so "best first" can be checked.
+    q("[data-v=lklist]").innerHTML = s.results.length
+      ? `<table class="v-table lk-rtab"><thead><tr><th scope="col">${esc(t("Linkage"))}</th><th scope="col">${esc(t("At the points"))}, ${unit}</th><th scope="col">${esc(t("Along the path"))}, ${unit}</th><th scope="col">${esc(t("Smallest angle"))}</th><th scope="col">${esc(t("Longest bar"))}, ${unit}</th></tr></thead><tbody>`
+        + s.results.map((r, i) => `<tr class="lk-ritem${r.minMu < MU_WARN || !r.grashof ? " warn" : ""}${i === s.pick ? " sel" : ""}" data-lk-r="${i}"><th scope="row"><label><input type="radio" name="lk-r" value="${i}"${i === s.pick ? " checked" : ""} /> ${i + 1}</label></th>`
+          + `<td>${num(r.pointDev)}</td><td>${num(r.pathDev)}</td><td>${esc(deg(r.minMu))}</td><td>${num(Math.max(r.linkage.a, r.linkage.b, r.linkage.c, r.linkage.d))}</td></tr>`).join("")
+        + `</tbody></table>`
+      : "";
+    const r = s.results[s.pick], facts = q("[data-v=lkfacts]");
+    facts.hidden = !r;
+    if (r) {
+      const L = r.linkage, size = pathSize(s.path.pts);
+      const row = (k: string, v: string, attr = "") => `<dt>${esc(k)}</dt><dd${attr}>${esc(v)}</dd>`;
+      facts.innerHTML = row(t("Crank"), fmtLen(L.a)) + row(t("Coupler"), fmtLen(L.b)) + row(t("Rocker"), fmtLen(L.c)) + row(t("Ground"), fmtLen(L.d))
+        + row(t("Coupler point"), t("{p} from the crank pin, {a} from the coupler", { p: fmtLen(L.p), a: deg(L.al) }))
+        + row(t("Off at the points"), `${fmtLen(r.pointDev)} (${(100 * r.pointDev / Math.max(size, 1e-9)).toFixed(1)} %)`, ` data-v="lkdev"`)
+        + row(t("Off along the path"), `${fmtLen(r.pathDev)} (${(100 * r.pathDev / Math.max(size, 1e-9)).toFixed(1)} %)`, ` data-v="lkpath"`)
+        + row(t("Smallest transmission angle"), deg(r.minMu), ` data-v="lkmu"`)
+        + row(t("Crank turns all the way round"), r.grashof ? t("Yes") : t("No"), ` data-v="lkgrashof"`)
+        + (r.minMu < MU_WARN ? `<dd class="lk-warn" data-v="lkmuwarn">${esc(t("Below 30° the linkage can bind or run rough near that crank angle. Try another result or add points."))}</dd>` : "");
+    }
+    q("[data-v=lkcrank]").hidden = !r;
+    if (r) {
+      const sl = q<HTMLInputElement>("[data-lk=theta]");
+      const a = ((s.theta % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      if (document.activeElement !== sl) sl.value = String(Math.round((a * 180) / Math.PI));
+      q("[data-v=lktheta]").textContent = deg(a);
+      const pl = q<HTMLButtonElement>("[data-lk=play]");
+      pl.setAttribute("aria-pressed", String(s.playing));
+      pl.textContent = s.playing ? t("Pause") : t("Play");
+    }
+    q<HTMLButtonElement>("[data-lk=make]").disabled = !r || s.running;
+    if (!r) q("[data-lk=make]").setAttribute("aria-description", t("Find a linkage first")); else q("[data-lk=make]").removeAttribute("aria-description");
+  };
+  const render = (table = true) => { if (table) renderTable(); renderSide(); draw(); };
+
+  // ---------- changes ----------
+  const stopPlay = () => { if (anim) cancelAnimationFrame(anim); anim = 0; s.playing = false; };
+  const changed = (undo: LinkagePath | null = null, note: string | null = null) => {
+    savePath(s.path);
+    stopPlay();
+    const had = s.results.length > 0;
+    s.results = [];
+    s.pick = 0;
+    s.undo = undo;
+    s.note = note ? { text: note, kind: "info" } : had ? { text: t("The points changed: find the linkage again."), kind: "info" } : null;
+    render();
+  };
+  const copyPath = (): LinkagePath => ({ pts: s.path.pts.map(p => [p[0], p[1]] as Pt), closed: s.path.closed });
+
+  const hitPoint = (x: number, y: number) => {
+    let best = -1, bd = HIT_PX;
+    s.path.pts.forEach((p, i) => { const [px, py] = toPx(p); const dd = Math.hypot(px - x, py - y); if (dd <= bd) { bd = dd; best = i; } });
+    return best;
+  };
+  const local = (e: MouseEvent): [number, number] => {
+    const b = cv.getBoundingClientRect();
+    return [((e.clientX - b.left) * cv.width) / b.width, ((e.clientY - b.top) * cv.height) / b.height];
+  };
+  const snap = (p: Pt): Pt => { const st = gridStep() / 10; return [round(Math.round(p[0] / st) * st), round(Math.round(p[1] / st) * st)]; };
+  cv.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || s.running) return;
+    const [x, y] = local(e);
+    const i = hitPoint(x, y);
+    frozen = true;
+    if (i >= 0) { s.sel = i; drag = i; cv.setPointerCapture(e.pointerId); render(); return; }
+    if (s.path.pts.length >= MAX_POINTS) { s.note = { text: t("A path takes at most {n} points.", { n: MAX_POINTS }), kind: "warn" }; renderSide(); return; }
+    s.path.pts.push(snap(toMm(x, y)));
+    s.sel = s.path.pts.length - 1;
+    drag = s.sel;
+    cv.setPointerCapture(e.pointerId);
+    changed();
+  });
+  cv.addEventListener("pointermove", e => {
+    const [x, y] = local(e);
+    if (drag < 0) { cv.style.cursor = hitPoint(x, y) >= 0 ? "move" : "crosshair"; return; }
+    s.path.pts[drag] = snap(toMm(x, y));
+    if (s.results.length) changed(); else { render(); }
+  });
+  // The view keeps its scale while the pointer is over the drawing, so a new point stays under the cursor and can be
+  // taken again at once; it fits the path again when the pointer leaves.
+  const endDrag = () => { frozen = over; if (drag >= 0) { drag = -1; savePath(s.path); render(); } };
+  cv.addEventListener("pointerenter", () => { over = true; frozen = !!view; });
+  cv.addEventListener("pointerleave", () => { over = false; if (drag < 0) { frozen = false; draw(); } });
+  cv.addEventListener("pointerup", endDrag);
+  cv.addEventListener("pointercancel", endDrag);
+  cv.addEventListener("contextmenu", e => {
+    e.preventDefault();
+    const [x, y] = local(e);
+    const i = hitPoint(x, y);
+    if (i < 0 || s.running) return;
+    s.path.pts.splice(i, 1);
+    s.sel = Math.min(s.sel, s.path.pts.length - 1);
+    changed();
+  });
+  cv.addEventListener("keydown", e => {
+    if (s.running) return;
+    const n = s.path.pts.length;
+    if (!n) return;
+    const mv: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+    if (e.key in mv) {
+      e.preventDefault();
+      if (s.sel < 0) { s.sel = 0; render(); return; }
+      const st = (gridStep() / 10) * (e.shiftKey ? 10 : 1);
+      const p = s.path.pts[s.sel];
+      s.path.pts[s.sel] = [round(p[0] + mv[e.key][0] * st), round(p[1] + mv[e.key][1] * st)];
+      changed();
+    } else if (e.key === "PageDown" || e.key === "PageUp") {
+      e.preventDefault();
+      s.sel = ((s.sel < 0 ? 0 : s.sel + (e.key === "PageDown" ? 1 : -1)) + n) % n;
+      render();
+    } else if ((e.key === "Delete" || e.key === "Backspace") && s.sel >= 0) {
+      e.preventDefault();
+      s.path.pts.splice(s.sel, 1);
+      s.sel = Math.min(s.sel, s.path.pts.length - 1);
+      changed();
+    }
+  });
+
+  d.addEventListener("change", e => {
+    const el = e.target as HTMLInputElement;
+    if (el.dataset.lk === "closed") { s.path.closed = el.checked; changed(); return; }
+    if (el.dataset.lk === "preset") {
+      const p = presetPath(el.value);
+      el.value = "";
+      if (!p) return;
+      const before = copyPath();
+      s.path = p;
+      s.sel = -1;
+      changed(before.pts.length ? before : null, t("Points from the shape."));
+      return;
+    }
+    if (el.name === "lk-r") { stopPlay(); s.pick = Number(el.value); s.theta = s.results[s.pick].thetas[0]; s.note = null; render(false); return; }
+    const ix = el.dataset.lkx, iy = el.dataset.lky;
+    if (ix == null && iy == null) return;
+    const i = Number(ix ?? iy), v = readCoord(el.value);
+    if (v == null) {
+      s.bad = t("Point {n}: type a number.", { n: i + 1 });
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", "lk-bad");
+      renderSide();
+      return;
+    }
+    el.removeAttribute("aria-invalid");
+    s.bad = "";
+    s.path.pts[i][ix != null ? 0 : 1] = v;
+    s.sel = i;
+    changed();
+  });
+  d.addEventListener("input", e => {
+    const el = e.target as HTMLInputElement;
+    if (el.dataset.lk !== "theta") return;
+    stopPlay();
+    s.theta = (Number(el.value) * Math.PI) / 180;
+    renderSide();
+    draw();
+  });
+  d.addEventListener("focusin", e => {
+    const el = e.target as HTMLElement, i = el.dataset.lkx ?? el.dataset.lky;
+    if (i != null && Number(i) !== s.sel) { s.sel = Number(i); draw(); }
+  });
+
+  // ---------- find ----------
+  const stopFind = () => {
+    worker?.terminate();
+    worker = null;
+    job++;
+    s.running = false;
+  };
+  const find = () => {
+    if (why() || s.running) return;
+    stopPlay();
+    s.running = true;
+    s.progress = 0;
+    s.results = [];
+    s.undo = null;
+    s.note = { text: t("Finding linkages…"), kind: "info" };
+    render(false);
+    worker = new SynthWorker();
+    const id = ++job;
+    worker.onmessage = (e: MessageEvent<SynthReply>) => {
+      const m = e.data;
+      if (m.id !== job) return;
+      if ("progress" in m) { s.progress = m.progress; q<HTMLProgressElement>("[data-v=lkprog]").value = m.progress; return; }
+      stopFind();
+      if ("error" in m) { s.note = { text: t("The search failed: {msg}", { msg: m.error }), kind: "error" }; render(false); return; }
+      s.results = m.results;
+      s.pick = 0;
+      const r = m.results[0];
+      s.theta = r ? r.thetas[0] : 0;
+      const size = pathSize(s.path.pts);
+      s.note = !r ? { text: t("No linkage found. Move the points or add some."), kind: "warn" }
+        : r.pointDev > 0.05 * size ? { text: t("No four-bar follows these points closely; the nearest are shown. Smooth sharp corners or add points where the path turns."), kind: "warn" }
+        : { text: t("{n} linkages found.", { n: m.results.length }), kind: "info" };
+      render(false);
+      q<HTMLInputElement>("input[name=lk-r]")?.focus();
+    };
+    worker.onerror = () => { if (id !== job) return; stopFind(); s.note = { text: t("The search stopped with an error."), kind: "error" }; render(false); };
+    worker.postMessage({ id, pts: s.path.pts, closed: s.path.closed, seed: 1 } satisfies SynthRequest);
+  };
+
+  const play = () => {
+    if (s.playing) { stopPlay(); renderSide(); return; }
+    s.playing = true;
+    let last = performance.now();
+    const step = (now: number) => {
+      if (!s.playing) return;
+      const r = s.results[s.pick];
+      s.theta += ((r?.dir ?? 1) * 2 * Math.PI * (now - last)) / 4000;
+      last = now;
+      renderSide();
+      draw();
+      anim = requestAnimationFrame(step);
+    };
+    anim = requestAnimationFrame(step);
+    renderSide();
+  };
+
+  d.addEventListener("click", e => {
+    // A click anywhere on a result row picks it, as a click on its radio does.
+    const tr = (e.target as HTMLElement).closest<HTMLElement>("tr[data-lk-r]");
+    if (tr && !(e.target as HTMLElement).closest("label, input")) {
+      const radio = tr.querySelector<HTMLInputElement>("input[name=lk-r]");
+      if (radio && !radio.checked) radio.click();
+      return;
+    }
+    const b = (e.target as HTMLElement).closest<HTMLElement>("button");
+    if (!b || !d.contains(b)) return;
+    const a = b.dataset.lk;
+    if (b.dataset.lkrm != null) {
+      const i = Number(b.dataset.lkrm);
+      s.path.pts.splice(i, 1);
+      s.sel = -1;
+      changed();
+      (d.querySelector<HTMLElement>(`[data-lkrm="${Math.min(i, s.path.pts.length - 1)}"]`) ?? q("[data-lk=add]")).focus();
+      return;
+    }
+    if (a === "close" || a === "cancel") d.close();
+    else if (a === "add") {
+      const p = s.path.pts, last = p.at(-1);
+      const nx: Pt = last ? [round(last[0] + 10), last[1]] : [0, 0];
+      p.push(nx);
+      s.sel = p.length - 1;
+      changed();
+      d.querySelector<HTMLInputElement>(`[data-lkx="${s.sel}"]`)?.focus();
+    } else if (a === "clear") {
+      const before = copyPath();
+      s.path.pts = [];
+      s.sel = -1;
+      changed(before, t("All points removed."));
+      q<HTMLButtonElement>("[data-lk=undo]")?.focus();
+    } else if (a === "undo" && s.undo) {
+      s.path = s.undo;
+      s.sel = -1;
+      changed(null, t("Points put back."));
+      q<HTMLElement>("canvas.lk-canvas").focus();
+    } else if (a === "find") find();
+    else if (a === "stop") { stopFind(); s.note = { text: t("Stopped."), kind: "info" }; render(false); q<HTMLButtonElement>("[data-lk=find]").focus(); }
+    else if (a === "play") play();
+    else if (a === "make") {
+      const r = s.results[s.pick];
+      if (r && host.make(r, s.theta)) d.close();
+    }
+  });
+
+  d.addEventListener("close", () => {
+    stopFind();
+    stopPlay();
+    d.remove();
+    open = null;
+    linkageState.s = null;
+    opener?.focus?.();
+  });
+  open = { close: () => d.close() };
+  d.showModal();
+  render();
+  q<HTMLElement>(s.path.pts.length >= MIN_POINTS ? "[data-lk=find]" : "canvas.lk-canvas").focus();
+}

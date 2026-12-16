@@ -1,0 +1,92 @@
+# MöbiusCAD Linkage Synthesis: Functional Requirements Specification
+
+| | |
+| --- | --- |
+| Document | FRS-MCAD-LINK, Functional Requirements Specification for designing a four-bar linkage from the path it should follow |
+| Version | 0.1 (draft) |
+| Date | 2026-12-16 |
+| Owner | Andrey Dumchin |
+| Product baseline | MöbiusCAD 1.999.0 (assemblies with mates, motors and motion studies with trace paths, macro API that builds parts and assemblies) |
+| Status | LS1 in progress. |
+
+---
+
+## 1. Introduction
+
+### 1.1 Purpose
+
+An engineer often knows the path a point must follow (a gripper lifting a part, a feeder pushing along a line, a walking foot) and wants a mechanism that makes it. This document specifies **path synthesis of a planar four-bar linkage**: the engineer gives the path as points, the app finds a four-bar whose coupler point passes through them, shows how close it comes and builds it as an assembly with a motor and a trace, ready for a motion study.
+
+### 1.2 Scope
+
+In scope: planar four-bar linkages (crank, coupler, rocker, ground) driven by a crank that turns all the way round, a coupler point on the coupler, paths given as points (typed, clicked, a preset), open and closed paths, free timing (the app chooses at which crank angle each point is passed), the result as an assembly of four parts with hinge mates, a motor and a trace path.
+
+Out of scope for now: six-bar and slider-crank linkages, prescribed timing, function and motion generation (matching angles or the coupler's orientation), spatial linkages, links sized for strength (the structural study does that), cams (built in 1.890.0).
+
+### 1.3 Product principle
+
+Give the path, get a working mechanism. The app says how far the curve passes from each point, whether the crank turns fully, and the worst transmission angle, before anything is built. Every number is shown in the document units. Public text names no other product.
+
+### 1.4 Definitions
+
+- **Ground pivots** A0 (crank) and B0 (rocker). **Crank** A0–A, length a. **Coupler** A–B, length b, carries the **coupler point** P at distance p from A and angle α from A→B. **Rocker** B0–B, length c. **Ground** A0–B0, length d.
+- **Crank-rocker**: the crank is the shortest link and s + l ≤ p + q (Grashof), so the crank turns all the way round.
+- **Transmission angle** μ: the angle between coupler and rocker at B. Mechanisms below about 30° bind or run rough.
+- **Deviation**: the distance from a target point to the coupler curve; **path deviation**: the largest distance from the part of the curve the point runs along to the target path (the polyline through the points).
+
+## 2. Baseline
+
+Assemblies with hinge mates (`src/asm/solver.ts`), motors and trace paths in motion studies (`src/motion/`), the macro API that builds parts, assemblies and mates (`src/script/api.ts`). No synthesis.
+
+## 3. Phases
+
+| Phase | Content |
+| --- | --- |
+| LS1 | Solver for four-bar path synthesis, dialog with points and presets, alternatives, Make assembly (parts, hinge mates, motor, trace). |
+| LS2 | Path from a sketch in the open part (spline or polyline points), fixed ground pivots or a region for them, link length limits. |
+| LS3 | Prescribed timing (crank angle per point), coupler orientation at points (motion generation), slider-crank. |
+
+## 4. Functional requirements (LS1)
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| FR-LS-001 | New ▾ ▸ Linkage from path… opens a window with a drawing area, a point table and options. | P1 |
+| FR-LS-002 | Points are added by clicking the drawing area, typed or edited in the table (X, Y in document units), dragged, and removed. At least 5 and at most 40 points. | P1 |
+| FR-LS-003 | Presets fill the points: straight line, oval, D-shaped step. | P2 |
+| FR-LS-004 | Path kind: closed loop (the point runs round once per crank turn) or open (the points are passed in order within one turn). | P1 |
+| FR-LS-005 | Find linkage runs off the page's thread with progress and Stop, and returns up to 5 different linkages, best first. | P1 |
+| FR-LS-006 | Each result shows: link lengths a, b, c, d, the coupler point (p, α), the largest deviation at the points, the path deviation, crank-rocker yes/no, the smallest transmission angle; the coupler curve and the linkage drawn over the points; the crank turned by a slider. | P1 |
+| FR-LS-007 | A result whose transmission angle falls below 30° says so as a warning. | P1 |
+| FR-LS-008 | Make assembly builds a new assembly: Ground, Crank, Coupler and Rocker parts (bars with holes at the pivots, stacked in layers so they do not clash), hinge mates at A0, A, B and B0, a fixed ground, a motion study with a rotary motor on the crank (one turn in the study) and a trace path at P. | P1 |
+| FR-LS-009 | The assembly's trace passes through the target points within the result's deviation plus 0.1 % of the path size. | P1 |
+| FR-LS-010 | Every string has a Russian entry; Help topic "Linkage from path". | P1 |
+
+## 5. Method
+
+Parameters: A0, ground angle, ln a, ln b, ln c, ln d, ln p, α, the first crank angle and one increment per point (log increments, so the order is kept). Residuals: the coupler point minus the target at each point's crank angle, plus penalties (Grashof crank-rocker with a margin, assembly, link lengths between 0.02 and 4 path sizes, open path within one turn). Starts: random crank-rockers whose coupler curve, sampled at even crank angles, is placed onto the points by the best similarity (rotation, scale, shift; every cyclic shift for a closed path, both directions). Levenberg–Marquardt with a numeric Jacobian on the best starts, then the best few refined. Final numbers on a 720-sample curve.
+
+## 6. Reference cases and pass numbers
+
+Sizes are the target bounding box diagonal D (or the segment length L). All run in node, seed fixed, within 5 s each.
+
+Measured while building LS1: AT-LS1-4 was first set at 2 %. The best sound linkage found is 2.8 % off; dropping the Grashof margin reaches 1.3 % but with a 1.5° transmission angle, which would not run. The pass number was raised to what a working mechanism reaches (the sharp corners of the D are what no four-bar follows).
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-LS1-1 | 12 points on the coupler curve of a known crank-rocker (ground 100, crank 30, coupler 90, rocker 80, p 60, α 30°), closed | point deviation ≤ 0.2 % D, crank-rocker |
+| AT-LS1-2 | straight segment 100 mm, 10 even points, open | point deviation ≤ 0.5 % L, path deviation ≤ 1 % L, crank-rocker |
+| AT-LS1-3 | ellipse 100 × 50, 16 points, closed | point deviation ≤ 3 % D, path deviation ≤ 5 % D |
+| AT-LS1-4 | D-shaped step (straight 80 mm stance, arched return 30 mm high), 16 points, closed | point deviation ≤ 3.5 % D, smallest transmission angle ≥ 30° |
+| AT-LS1-5 | result of AT-LS1-1 built as an assembly, mates solved at 12 crank angles | the coupler point lies on the solver's curve within 1e-3 D |
+
+## 7. Data model
+
+No new document data: the result becomes an ordinary assembly (`AsmDoc` with parts, mates and `motions`). The dialog keeps its last points in localStorage `mc:linkagePath`.
+
+## 8. Risks
+
+| Risk | Answer |
+| --- | --- |
+| Local minima | Many starts placed by similarity before fitting; alternatives shown. |
+| A path no four-bar can follow (a sharp corner, a figure eight with three loops) | The deviation is shown honestly; the window says to add points or accept the closest. |
+| Branch flip during the motion study | Results are crank-rockers with a margin; the study solves frames in order. |

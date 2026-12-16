@@ -41,6 +41,8 @@ export interface FileHost {
   newPart(): void;
   newAsm(): void;
   newDrawing(): void;
+  /** New ▾ Linkage from path… (FR-LS-001). */
+  newLinkage?(): void;
   /** File ▸ Open drawing: the drawing of the open part, assembly or model; absent when none is open. */
   openDrawing: (() => void) | null;
   /** Make assembly from part; absent when no part is open. */
@@ -120,6 +122,7 @@ export class FileMenu {
       { id: "new-part", label: t("New part"), key: "Ctrl+Alt+N", on: true },
       { id: "new-asm", label: t("New assembly"), on: true },
       { id: "new-drawing", label: t("New drawing"), on: doc && k !== "drawing", title: t("Drawing: sheets with views of the open model"), why: k === "drawing" ? t("A drawing is open: go back to its model first") : t("Open or start a part or an assembly first") },
+      { id: "new-linkage", label: t("Linkage from path…"), on: true, hidden: !h.newLinkage, title: t("A four-bar linkage whose coupler point follows a path you draw") },
       { id: "asm-part", label: t("Make assembly from part"), on: true, hidden: !h.asmFromPart },
       { id: "part-model", label: t("Make part from model"), on: !!h.partFromModel?.run, hidden: !h.partFromModel, title: t("The opened model becomes a part you can add features to and save as .mcadprt or to the vault"), why: h.partFromModel?.why },
       "-",
@@ -229,6 +232,7 @@ export class FileMenu {
       case "new-part": h.newPart(); break;
       case "new-asm": h.newAsm(); break;
       case "new-drawing": h.newDrawing(); break;
+      case "new-linkage": h.newLinkage?.(); break;
       case "asm-part": h.asmFromPart?.(); break;
       case "part-model": h.partFromModel?.run?.(); break;
       case "open": h.open(); break;
