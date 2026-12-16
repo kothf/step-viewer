@@ -1751,6 +1751,35 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .sb-dlg .sb-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; margin: 0 0 4px; }
 .sb-dlg .sb-row[hidden] { display: none; }
 .sb-dlg .row.end { margin-top: 12px; }
+/* New ▾ Linkage from path… (FR-LS-002..008). */
+.lk-dlg { width: min(960px, calc(100vw - 32px)); max-width: min(960px, calc(100vw - 32px)); margin-block: max(16px, 4vh) auto; }
+.lk-dlg .lk-body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 14px; align-items: start; }
+.lk-dlg .lk-canvas { display: block; width: 100%; height: auto; aspect-ratio: 520 / 380; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); cursor: crosshair; touch-action: none; }
+.lk-dlg .lk-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lk-dlg .lk-crank { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.lk-dlg .lk-crank input[type="range"] { flex: 1 1 auto; min-width: 0; }
+.lk-dlg .lk-crank output { min-width: 5ch; text-align: right; font-variant-numeric: tabular-nums; }
+.lk-dlg .lk-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
+.lk-dlg .lk-check { display: flex; gap: 6px; align-items: center; }
+.lk-dlg .lk-ptswrap { max-height: 200px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 6px; }
+.lk-dlg .lk-pts { width: 100%; }
+.lk-dlg .lk-pts input { width: 100%; min-width: 7ch; font-variant-numeric: tabular-nums; }
+.lk-dlg .lk-pts tr.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.lk-dlg .lk-find { display: flex; gap: 8px; align-items: center; margin: 10px 0 6px; }
+.lk-dlg .lk-find progress { flex: 1 1 auto; min-width: 0; }
+.lk-dlg .lk-note { margin: 6px 0; min-height: 3em; }
+.lk-dlg .lk-note.warn, .lk-dlg .lk-warn { color: var(--warn-text); }
+.lk-dlg .lk-note.error { color: var(--danger); }
+.lk-dlg .lk-res { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; padding: 6px 10px; }
+.lk-dlg .lk-rtab { width: 100%; font-variant-numeric: tabular-nums; }
+.lk-dlg .lk-rtab th[scope="row"] label { display: inline-flex; gap: 6px; align-items: center; min-height: 28px; cursor: pointer; }
+.lk-dlg .lk-rtab tbody tr { cursor: pointer; }
+.lk-dlg .lk-rtab tr.sel > * { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.lk-dlg .lk-ritem.warn { color: var(--warn-text); }
+.lk-dlg .lk-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; margin: 6px 0; }
+.lk-dlg .lk-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.lk-dlg .row.end { position: sticky; bottom: -16px; margin: 12px -16px -16px; padding: 10px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); z-index: 1; }
+@media (max-width: 767px) { .lk-dlg .lk-body { grid-template-columns: minmax(0, 1fr); } }
 .choose-opts { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 .choose-opts .btn { justify-content: flex-start; text-align: left; }
 

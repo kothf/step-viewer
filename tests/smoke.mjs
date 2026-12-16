@@ -23100,6 +23100,38 @@ return res.maxDisplacement;`);
     check(ok(a) && ok(b), `settings 1.912: View and selection settings apply on OK and after a reload (${JSON.stringify({ a, b })})`);
     await ctx.close();
   }
+  // 1.1001.0: Linkage from a path: the oval preset finds four-bar linkages within 1 % of the path, and Make assembly builds four parts with a crank study.
+  if (inShard(2)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const lp = await ctx.newPage();
+    lp.on("pageerror", e => errors.push(e.message));
+    lp.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+    await lp.addInitScript(() => { try { localStorage.setItem("sv:tips", "off"); } catch {} });
+    await lp.goto(`${origin}/index.html?debug`);
+    await lp.waitForFunction(() => window.__sv);
+    await lp.click("#new-more");
+    await lp.click("#new-linkage");
+    await lp.waitForSelector("dialog.lk-dlg[open]");
+    await lp.selectOption("[data-lk=preset]", "oval");
+    await lp.fill("[data-lkx='0']", "abc");
+    await lp.press("[data-lkx='0']", "Tab");
+    const bad = await lp.evaluate(() => ({ shown: !document.querySelector("[data-v=lkbad]").hidden, inv: document.querySelector("[data-lkx='0']").getAttribute("aria-invalid") }));
+    await lp.selectOption("[data-lk=preset]", "oval");
+    await lp.click("[data-lk=find]");
+    let s = null;
+    for (let i = 0; i < 600; i++) {
+      s = await lp.evaluate(async () => { const x = (await window.__sv.linkage()).s; return x && { running: x.running, n: x.results.length }; });
+      if (s && !s.running && s.n > 0) break;
+      await lp.waitForTimeout(200);
+    }
+    const devText = await lp.$eval("[data-v=lkdev]", e => e.textContent).catch(() => "");
+    await lp.click("[data-lk=make]");
+    await lp.waitForFunction(() => window.__sv.asm?.doc?.components?.length >= 4, null, { timeout: 120000 });
+    const asm = await lp.evaluate(() => { const d = window.__sv.asm.doc, m = d.motions?.[0]; return { comps: d.components.length, study: m?.name, motor: !!m?.tracks?.some(t => t.kind === "motor"), traces: (m?.traces ?? []).length }; });
+    check(bad.shown && bad.inv === "true" && s?.n > 0 && /%/.test(devText) && asm.comps === 4 && asm.study === "Crank turn" && asm.motor && asm.traces === 1,
+      `linkage 1.1001.0: a word as X is refused in place, the oval finds linkages, Make assembly gives four parts and a crank study (${JSON.stringify({ bad, s, devText, asm })})`);
+    await ctx.close();
+  }
   // 1.914: Settings ▸ Performance: Stored now measures the disk cache, the cache can be turned off, and a thread change offers a reload.
   if (inShard(6)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

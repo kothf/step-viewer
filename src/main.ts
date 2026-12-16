@@ -688,6 +688,24 @@ const drawing = new DrawingWorkspace({
   opened: label => docs?.opened("drawing", label),
   onToggle: open => { if (!open) docs?.drawingHidden(); },
 });
+// New ▾ Linkage from path… (FR-LS-001): the dialog and its solver load on first use.
+const linkageHost = {
+  make(r: import("./linkage/synth").SynthResult, theta: number) {
+    if (drawing.open) { toast(t("A drawing is open: go back to its model first"), true); return false; }
+    void import("./linkage/build").then(({ buildLinkage }) => {
+      const b = buildLinkage(r.linkage, theta, r.dir);
+      asm.applyMacro(b.doc, true);
+      toast(t("Linkage made: open the motion study Crank turn and press Play to see the coupler point follow your path."));
+    });
+    return true;
+  },
+};
+const openLinkageDlg = () => { void import("./linkage/ui").then(m => m.openLinkage(linkageHost)); };
+$("#new-linkage").addEventListener("click", () => {
+  $("#new-menu").hidden = true;
+  $("#new-more").setAttribute("aria-expanded", "false");
+  openLinkageDlg();
+});
 $("#new-drawing").addEventListener("click", () => {
   $("#new-menu").hidden = true;
   $("#new-more").setAttribute("aria-expanded", "false");
@@ -4779,6 +4797,7 @@ const fileMenu = new FileMenu({
   newPart: () => $("#new-part").click(),
   newAsm: () => $("#new-asm").click(),
   newDrawing: () => $("#new-drawing").click(),
+  newLinkage: () => openLinkageDlg(),
   get openDrawing() { return liveModelKey() ? () => void openDrawingOf() : null; },
   addThermalMap: () => openPicker(),
   get asmFromPart() { return modeller.active && !drawing.open ? () => $("#new-asm-part").click() : null; },
@@ -4996,5 +5015,5 @@ refreshMeasurements();
 // Orthographic by default (true dimensions on screen); the last choice is remembered.
 setProjection(storage.get("sv:proj") === "perspective" ? "perspective" : "orthographic");
 
-if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, aiHandles: () => aiPanel?.handleState() ?? null, aiPins: () => aiPanel?.pinState() ?? null, aiDraw: () => aiPanel?.drawState() ?? null, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, intent: aiPanel?.intentState() ?? null, study: aiPanel?.studyState() ?? null, asmCheck: aiPanel?.asmCheckState() ?? null, cost: aiPanel?.costState() ?? null, light: aiPanel?.lightState() ?? null, costCsv: aiPanel?.costCsv() ?? "", encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
+if (import.meta.env.DEV || new URLSearchParams(location.search).has("debug")) Object.assign(window, { __sv: { docs: () => docs, aiHandles: () => aiPanel?.handleState() ?? null, aiPins: () => aiPanel?.pinState() ?? null, aiDraw: () => aiPanel?.drawState() ?? null, ai: () => ({ enc: aiPanel?.enclosureState() ?? null, explain: aiPanel?.explainState() ?? null, intent: aiPanel?.intentState() ?? null, study: aiPanel?.studyState() ?? null, asmCheck: aiPanel?.asmCheckState() ?? null, cost: aiPanel?.costState() ?? null, light: aiPanel?.lightState() ?? null, costCsv: aiPanel?.costCsv() ?? "", encMarks: (encMark?.userData.aiEnc as number | undefined) ?? 0 }), tutorial, surfAna, sim, simResults: resultsOf, thermal, pcbThermal, modeller, asm, motion, drawing, drw: drawing.debug(), vault: vaultPanel, vaultFolders: { useMemory: useMemoryFolders }, model: modeller.debug(), gerber, openPcb, toast, viewer, state, snapper, setMode, section, annotations, handlePick, setTool, showBody, setCircleMode, setArcMode, setUnits, setDecimals, setCsys, csysFrom, csys, quadrants, virtualCorners, originAxes, hl, kernel, exportStep, renderSections, buildCache: { stats: cacheStats, size: cacheSize, clear: cacheClear }, timings: () => Object.assign(timings, kernel.timing), split: () => lastSplit, macros: async () => (await import("./script/ui")).macroState, linkage: async () => (await import("./linkage/ui")).linkageState, plugins: async () => (await import("./script/pluginUi")).pluginState, flowBench: async (o?: unknown, log?: unknown[]) => (await import("./flow/bench")).flowBench(o as never, m => log?.push(m)),
   tunnelBench: async (o?: unknown) => (await import("./flow/bench")).tunnelBench(o as never), tubeBench: async (o?: unknown) => (await import("./flow/bench")).tubeBench(o as never), simBench: async (o?: unknown) => (await import("./sim/bench")).simBench(o as never) } });
