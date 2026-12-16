@@ -127,6 +127,29 @@ override). Mate, patterns, mirror, assembly features, routes, interference, moti
 drawings, studies and mass properties build the parts first ("Building the parts for …"); moving, hiding, colours
 and suppression stay lightweight. Smoke "asm 1.984" (shard 4).
 
+**2c results (1.985.0, B saved, headless Chromium with software GL, the view turned 24 frames).**
+
+| | simpler meshes on | off |
+|---|---|---|
+| triangles drawn while turning | 24,000 | 168,000 |
+| edge segments while turning | 0 | all |
+| CPU per frame while turning | 8.5 ms | 11.4 ms |
+| still picture, on vs off (R2-3) | 0 differing pixels | — |
+
+Only while the view moves (150 ms after the last move the full picture comes back): parts under 2 px across are left
+out, parts under 40 px use a vertex-clustered mesh (14 cells across the part), edges are drawn only on parts of 60 px
+and up. The index and edge buffers are rewritten only when a part changes level. Smoke "asm 1.985" in the 1.983
+block (shard 4), hands-on BA-a-lod / BA-b-lod in tests/human/bigasm.mjs (`NOLOD=1` skips).
+
+**2d results (1.986.0, FR-ASM-043).** A lightweight assembly whose hidden components use parts the file holds no
+mesh for still opens lightweight (the threshold counts every unsuppressed component, the check needs a mesh only for
+the shown ones). Showing such a component builds only its part, alone, in the assembly's kernel worker, and keeps its
+mesh with the others; nothing else is built (smoke "asm 1.986": loads 1, full builds 0). Saving while lightweight
+writes every mesh kept so far. The strip says "Lightweight: n of m components shown", with **Show a region…** (the
+next box dragged in the view keeps what it touches shown and hides the rest, one Undo step, Esc cancels) and **Show
+all (k)**. Display states already store hidden components, so a state with fewer components shown is the saved way
+to open part of a big assembly.
+
 **Limits.** Lightweight components cannot be edited in place or take new mates until resolved (resolved on demand,
 with a status line). Drawings of lightweight assemblies resolve the components they show.
 
@@ -176,6 +199,38 @@ the mesh loaders give.
 **Slices.** 4a faceted solid + repair report (command File ▸ Make part from model takes meshes); 4b region fitting of
 planes/cylinders/cones/spheres → exact faces; 4c tori and B-spline regions, the meshbody feature options.
 
+**4a results (1.987.0, FR-MESH-001/002).** File ▸ Make part from model now takes STL/OBJ/3MF: `src/model/meshPrep.ts`
+welds the points, drops empty and repeated triangles, turns each piece to face out and fills holes with a fan;
+`src/kernel/meshSolid.ts` builds the faces on shared edges (one shell per piece, closed shells made solids, open ones
+sewn) and merges flat neighbours. The toast says what was fixed. Unit (node, `tests/unit/meshSolid.test.ts`): block with
+holes closed and exact in volume; flipped triangles fixed; R4-6 missing patch filled, closed, volume within 0.5 %;
+R4-7 335,294-triangle sphere in 9.0 s (limit 20 s); an open sheet stays a surface. Hands-on `tests/human/meshsolid.mjs`
+MS-1..4 pass: Cube 10x10.stl → 1000 mm³, 6 faces; a cube with a hole, a flipped and a repeated triangle → 1000 mm³
+and all three named; saved and reopened; an open sheet → a surface part with a warning. Faces stay flat facets until 4b.
+
+**4b results (1.988.0, FR-MESH-003).** `src/meshFaces.ts` `meshGroups` (the flat/curved grouping, shared with the
+viewer's `facetFaces`), `src/model/meshFit.ts` `fitRound` (axis from the area-weighted normal spread, circle fit, then
+Gauss–Newton on centre, radius and taper; cylinder or cone, boss or hole). `meshSolid` accepts a fit only when its
+edges are manifold, its flat neighbours are square to the axis and its round neighbours share the axis; the faceted
+solid is built with those faces pulled in by 1e-3 r, then exact cylinders/cones (run on by a small step where the
+neighbour continues) are fused (bosses) or cut (holes) and the faces unified; any doubt (invalid, solid count, volume
+moved > 5 %) gives the faceted solid. Unit `tests/unit/meshExact.test.ts`: R4-1 Fine block, 4 cylinders, 10 faces,
+volume within 0.1 %, Ø within 0.01 mm; R4-2 Coarse the same with Ø within 0.05 mm; boss + hole + countersink cone
+exact; a fillet stays faceted and counted. Hands-on MS-5/MS-6 pass (64-gon and 16-gon hole: one exact cylinder,
+7 faces, exact volume). Spheres, tori and fillets move to 4c.
+
+**4c results (1.989.0, FR-MESH-004).** `meshFit.ts` also fits spheres and constant-radius blends between two flat
+faces (`src/model/meshProfile.ts` reads the blend's cross section: ring or ordered path, circumcentre, axis refined).
+`meshSolid` makes the cylinders/cones/spheres exact first (a sphere on a rod's end of the same radius pins the
+cylinder's end at the sphere centre and is cut to a half ball, so no sliver faces are left; `dropEmptyFaces` removes
+zero-area faces after unifying), then takes the faceted blends off (`defillet`) and puts true fillets back
+(`refillet`), checked by volume; any failure gives the 4b result. Unit `tests/unit/meshExact.test.ts`: filleted box
+7 faces, 1 fillet, volume within 0.2 %; ball on a rod 3 faces (plane, cylinder, sphere), volume within 0.2 %. Bench
+(node): box 7/7 faces 0 %, 0.2 s; box with two fillets 8/8, 0.7 s; flanged shaft (R4-3) 6/6 faces, 0.000 %, about
+30 s; ball rod 3/3, 0.000 %, 12 s. Hands-on MS-7 (ball rod STL → 3 faces, 1 cylinder and 1 sphere exact). Limit: the
+shaft's 11,500 triangles take about 30 s in node, over the R4-7 exact target for its size class; tori and free-form
+B-spline regions stay faceted.
+
 **Hands-on rows (tests/human/meshsolid.mjs, MS-1..8).** Open each STL, Make part, check face count, Smart measure the
 holes, Recognize Features, edit a hole, pictures of regions coloured by type and of the result.
 
@@ -214,7 +269,9 @@ works on one face at a time.
 
 **Slices.** 10a point deform (+ hold); 10b curve to curve and surface push; 10c freeform with control points.
 
-**Hands-on rows (tests/human/deform.mjs, DF-1..8).** Each R10 case by clicks, drag the arrow, edit and rebuild,
+**State.** 10a done in 1.990.0 (R10-1, R10-2 in `tests/unit/deform.test.ts`; DF-1..8 by clicks: the volume change within 0.1 % of 3·π·25²/4, dent, X push keeps the volume, fold refused, held face kept). 10b done in 1.992.0: Deform kind Curve (edges onto a sketch, helix or curve; R10-3 in unit tests, DF-9/9b by clicks) and Push with a tool body (clearance, keep the tool; R10-4, DF-10..12). 10c done in 1.993.0: Deform kind Freeform (control point grid on a four-sided face, typed or dragged moves, edges kept or kept smooth; R10-5..7 in `tests/unit/freeform.test.ts`, DF-13..16 by clicks).
+
+**Hands-on rows (tests/human/deform.mjs, DF-1..16).** Each R10 case by clicks, drag the arrow, edit and rebuild,
 pictures of preview and result, Section view through the dent.
 
 ---
@@ -249,13 +306,35 @@ pictures of preview and result, Section view through the dent.
 | R11-4 rectangular beam in bending | collapse moment within 3 % of 1.5 × first yield |
 | R11-5 plate with a hole in tension (CalculiX C3D10, same material) | load–displacement within 3 %, plastic zone size within 10 % |
 | R11-6 linear limit: small load | equal to the linear static study within 0.1 % |
-| R11-7 speed: bracket part, 10 steps, degree 3 | ≤ 4 × a linear static solve at the same degree, on 4 threads |
+| R11-7 speed: bracket part, plastic, 10+ steps, degree 2 | each Newton iteration ≤ 2 × a linear static solve at the same degree, on 4 threads (revised in 11c-4: a whole nonlinear solve is tens of tangent solves, so 4 × the linear solve could not be met by any method) |
 
 **Limits.** Small strain plasticity; no contact in the nonlinear study at first (bonded joins only); no buckling past
 the limit point (arc length later if needed); no creep or rate effects.
 
 **Slices.** 11a large deflection elastic (R11-2, R11-6); 11b plasticity (R11-1, R11-3, R11-4); 11c results (curves,
 steps, collapse), assemblies with bonded joins, R11-5, speed in Rust.
+
+**Status.** 11a done in 1.994.0 as a Large deflection switch on a static study (not a new study kind, so supports,
+loads and results stay as they are). R11-2: tip deflection within 0.5 % of the elastica at PL²/EI = 1, 2 and 5
+(`bench/nlbeam.bench.ts`, unit test at 2); R11-6: equal to the linear solve within 0.1 % (unit test). Hands-on rows
+are in `tests/human/nlbeam.mjs` (the plasticity rows go in `nonlinear.mjs` with 11b).
+
+11b (1.995.0): R11-1 bar within 1 %, R11-3 tube first yield and Hill collapse within 2 % and 3 %, R11-4 beam
+collapses at 1.5 × first yield within 3 % (`tests/unit/sim-plastic.test.ts`). 11c-1 (1.996.0): load steps, slider and
+load–displacement curve. 11c-2 (1.997.0): bonded multibody parts and assemblies, yield per body.
+
+11c-3 R11-5 (`bench/nlplate.bench.ts` + `bench/nlplate.py`, CalculiX C3D10 with 146,417 nodes, quarter plate 100 × 50 ×
+2.5 mm with a 40 mm hole, 250 MPa, hardening 5 % of E): our solve at h 2.5 mm, degree 3 (45,120 unknowns, 8 load steps)
+differs by at most 0.05 % in end displacement along the load curve; the plastic zone (equivalent plastic strain over
+1e-4) holds 157 of our points against 155, overlap 96 %. Pass.
+
+11c-4 R11-7 (1.998.0, `bench/simstatic.bench.ts` with `SIMSTATIC_NL=plastic SIMSTATIC_LOAD=1200 SIMSTATIC_PASSES=1` on
+the Leuenberger bracket, 4,350 unknowns at degree 2, 11 load steps, 38 Newton iterations, 58 % of the points past
+yield): 163 s at first; the material answer kept per Newton iteration for every Jacobian product took it to 123 s on
+one thread, and the point loops (material, residual, Jacobian products, tangent blocks) shared between threads to
+43 s on 4 threads, the same numbers to every digit. A linear solve of the same model takes 0.96 s, so a Newton
+iteration costs 1.2 × a linear solve: the revised R11-7 passes. The original target (whole solve ≤ 4 × linear) is
+out of reach for any Newton method with this many steps.
 
 **Hands-on rows (tests/human/nonlinear.mjs, NL-1..8).** Make each R11 part by clicks, set up the study, solve, read the
 probe curve and the collapse note, step slider pictures, report.

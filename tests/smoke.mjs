@@ -11,7 +11,8 @@
  */
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import { holeBlock, holeBlockVolume, ballRod, ballRodVolume } from "./fixtures/mesh/holeBlock.mjs";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { extname, join, resolve, sep } from "node:path";
 import { chromium } from "playwright";
@@ -11279,6 +11280,76 @@ try {
     check(dm.v > 120000 + 0.3 * 6000 * 4 && dm.v < 120000 + 6000 * 4 && !dm.bad && Math.abs(dent.v - (240000 - dm.v)) < 1 && !dent.bad && /Dome/.test(dpm.title) && dpm.count === "1 face" && dpm.ell
       && dfin.type === "dome" && dfin.name === "Dome1" && dfin.d === 4,
       `model 1.547: Dome bulges the top with a live preview, Reverse direction dents it (FR-FT-103) (${JSON.stringify({ dm, dent, dpm, dfin })})`);
+    // Deform (FR-FT-106, 1.990), Bodies ▾: the top pushed up 3 mm at its middle, fading out over 25 mm: + 3·π·25²/4; Reverse = the same dent.
+    await mp.evaluate(() => window.__sv.model.store.change("Undo dome", d => { d.features.pop(); }));
+    await settle();
+    await runCmd(mp, "Deform");
+    await settle();
+    const dfoc = await mp.evaluate(() => window.__sv.model.mode().focus);
+    await mp.evaluate(() => { const m = window.__sv.model; Object.assign(m.mode().draft, { face: { name: "f1:end", hint: [0, 0, 20] }, at: [0, 0, 20] }); m.panel(); void m.rebuild(); });
+    await settle();
+    await mp.fill('#mc-pm input[data-num="distance"]', "3");
+    await mp.press('#mc-pm input[data-num="distance"]', "Tab");
+    await mp.fill('#mc-pm input[data-num="radius"]', "25");
+    await mp.press('#mc-pm input[data-num="radius"]', "Tab");
+    await settle();
+    const dv = await vol();
+    const dring = await mp.evaluate(() => { let r = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.deformRing) r = o.userData.deformRing; }); return { r, arrow: !!window.__sv.modeller.arrows.find(a => a.key === "distance"), title: document.querySelector("#mc-pm .pm-head h3")?.textContent ?? "" }; });
+    await mp.check('#mc-pm input[data-k="flip"]');
+    await settle();
+    const ddent = await vol();
+    await mp.uncheck('#mc-pm input[data-k="flip"]');
+    await settle();
+    await mp.click("#mc-ok");
+    await settle();
+    const defin = await mp.evaluate(() => { const f = window.__sv.model.store.doc.features.at(-1); return { type: f.type, name: f.name, d: f.distance.v, r: f.radius.v }; });
+    const bump = 3 * Math.PI * 625 / 4;
+    check(dfoc === "faces" && Math.abs(dv.v - (120000 + bump)) < 0.02 * bump && !dv.bad && Math.abs(ddent.v - (120000 - bump)) < 0.02 * bump && !ddent.bad
+      && dring.r === 25 && dring.arrow && /Deform/.test(dring.title) && defin.type === "deform" && defin.name === "Deform1" && defin.d === 3 && defin.r === 25,
+      `model 1.990: Deform pushes the top at a point with a ring and an arrow, Reverse dents it (FR-FT-106) (${JSON.stringify({ dfoc, dv, ddent, dring, defin })})`);
+    // Deform along a curve (1.992): the top front edge moved onto an arc sketched on the front face, 3 mm higher in its middle.
+    await mp.evaluate(() => window.__sv.model.store.change("Curve deform", d => {
+      const r = (2500 + 9) / 6, P = (k, x, y) => ({ id: `dc${k}`, t: "point", x, y });
+      d.features.push({ id: "dcs", type: "sketch", name: "SketchArc", plane: { face: { name: "f1:side:s1l1", hint: [0, -30, 10] } }, rels: [], dims: [],
+        ents: [P("c", 0, 23 - r), P("a", 50, 20), P("b", -50, 20), { id: "dcarc", t: "arc", c: "dcc", a: "dca", b: "dcb" }] },
+        { id: "dcf", type: "deform", name: "DeformArc", kind: "curve", from: [{ faces: ["f1:side:s1l1", "f1:end"], hint: [0, -30, 20] }], to: { sketch: "dcs" }, distance: { v: 0 }, radius: { v: 30 } });
+    }));
+    await settle();
+    const dcv = await vol();
+    await runCmd(mp, "Deform");
+    await settle();
+    await mp.selectOption('#mc-pm select[data-k="defkind"]', "curve");
+    await settle();
+    const dcpanel = await mp.evaluate(() => ({ focus: window.__sv.model.mode().focus, to: [...document.querySelectorAll('#mc-pm select[data-k="dto"] option')].map(o => o.textContent) }));
+    await mp.click("#mc-cancel");
+    await settle();
+    await mp.evaluate(() => window.__sv.model.store.change("Undo curve deform", d => { d.features.splice(-2, 2); }));
+    await settle();
+    check(dcv.v > 120000 + 50 && dcv.v < 120000 + 3 * 100 * 30 && !dcv.bad && dcpanel.focus === "dfrom" && dcpanel.to.includes("SketchArc"),
+      `model 1.992: Deform along a curve lifts the top front edge onto a sketched arc; the panel asks for edges first (FR-FT-106) (${JSON.stringify({ dcv, dcpanel })})`);
+    // Freeform (1.993): the top's 4 × 4 control points; an inner one picked on the model and typed 4 mm along the normal lifts the top.
+    await runCmd(mp, "Deform");
+    await settle();
+    await mp.selectOption('#mc-pm select[data-k="defkind"]', "freeform");
+    await settle();
+    await mp.evaluate(() => { const m = window.__sv.model; Object.assign(m.mode().draft, { face: { name: "f1:end", hint: [0, 0, 20] }, grid: [4, 4] }); m.panel(); void m.rebuild(); });
+    await settle();
+    const ffpts = await mp.evaluate(() => ({ all: document.querySelectorAll(".mc-handle.ff-pt").length, edge: document.querySelectorAll(".mc-handle.ff-pt.edge").length }));
+    await mp.click('.mc-handle.ff-pt[data-ff="1,1"]');
+    await settle();
+    await mp.fill('#mc-pm input[data-k="ffn"]', "4");
+    await mp.press('#mc-pm input[data-k="ffn"]', "Tab");
+    await settle();
+    const ffv = await vol();
+    const ffui = await mp.evaluate(() => ({ arrow: !!window.__sv.modeller.arrows.find(a => a.key === "ffn"), moved: document.querySelector('#mc-pm [data-v="ffmoved"]')?.textContent ?? "", cur: document.querySelectorAll(".mc-handle.ff-pt.cur").length }));
+    await mp.click("#mc-ok");
+    await settle();
+    const fffin = await mp.evaluate(() => { const f = window.__sv.model.store.doc.features.at(-1); return { kind: f.kind, moves: f.moves }; });
+    await mp.evaluate(() => window.__sv.model.store.change("Undo freeform", d => { d.features.pop(); }));
+    await settle();
+    check(ffpts.all === 16 && ffpts.edge === 12 && ffv.v > 120000 + 100 && ffv.v < 120000 + 4 * 6000 && !ffv.bad && ffui.arrow && ffui.cur === 1 && ffui.moved === "1 point moved"
+      && fffin.kind === "freeform" && fffin.moves?.length === 1,
+      `model 1.993: Freeform shows the top's control points, a picked inner point typed 4 mm out lifts the top with an arrow on it (FR-FT-107) (${JSON.stringify({ ffpts, ffv, ffui, fffin })})`);
     // Replace Face (Surface ▾): the top replaced by a flat surface 5 mm above it.
     await mp.evaluate(() => window.__sv.model.store.change("Surface", d => {
       d.features.pop();
@@ -17475,7 +17546,7 @@ try {
 
   // --- Buckling study (1.936.0): a 20 × 20 × 200 steel bar held at one end and pushed on the other with 10 kN.
   // Euler, fixed-free: P = π² E I / (4 L²) = π² · 210 000 · 13 333 / 160 000 = 172.7 kN, so the lowest load factor is 17.3. ---
-  if (inShard(1)) {
+  if (inShard(4)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const bp = await ctx.newPage();
     bp.on("pageerror", e => errors.push(e.message));
@@ -17628,6 +17699,71 @@ try {
       && JSON.stringify(ft2.passes) === fPass && !ft2.stale && Math.abs(ft2.fatigue.life / fEc3 - 1) < 0.01
       && ft3.plot.kind === "fsf" && ft3.plot.shown && Math.abs(ft3.plot.range[0] / ft2.fatigue.factor - 1) < 0.02 && /cycles needed/.test(fNote) && fLeft.length === 0,
       `sim 1.941: a fatigue check of a bar pushed and pulled at 200 MPa reads the steel estimate's life and the detail category's by hand values without solving again, refuses a stress factor under 1 in place, draws the fatigue safety factor; all translated (${JSON.stringify({ fat0, error: ft1.error, fpk, fat: ft1.fatigue, fLife, fEc3, life2: ft2.fatigue?.life, fTab, fBad, plot: ft3.plot, fNote, left: fLeft.slice(0, 6) })})`);
+    // Large deflection (1.994.0): the same pushed bar, stepped; a straight bar below its buckling load moves as in the linear solve
+    await bp.click('#sim-tree .sim-acc [data-k="large"]');
+    await settle();
+    const lg0 = await bp.evaluate(() => ({ on: window.__sv.model.store.doc.studies.at(-1).settings.large === true, note: !!document.querySelector('#sim-tree [data-v="largenote"]') }));
+    const lgStale = (await sim()).stale;
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const lg1 = await sim();
+    const lgDd = await bp.evaluate(() => document.querySelector('#sim-tree [data-v="large"]')?.textContent ?? "");
+    await bp.click("#lang-btn");
+    await bp.waitForTimeout(300);
+    const lgRu = await bp.evaluate(() => [document.querySelector('#sim-tree .sim-large')?.textContent ?? "", document.querySelector('#sim-tree [data-v="large"]')?.textContent ?? ""]);
+    await bp.click("#lang-btn");
+    check(lg0.on && lg0.note && lgStale && !lg1.error && lg1.large?.reached === 1 && lg1.large.steps >= 1 && Math.abs(lg1.maxU / ft1.maxU - 1) < 0.02 && /^Full load in \d+ steps?$/.test(lgDd)
+      && /Большие перемещения/.test(lgRu[0]) && /Полная нагрузка/.test(lgRu[1]),
+      `sim 1.994: Large deflection steps the load; a bar pushed below its buckling load moves as in the linear solve; translated (${JSON.stringify({ lg0, lgStale, error: lg1.error, large: lg1.large, u: [ft1.maxU, lg1.maxU], lgDd, lgRu })})`);
+    // Plasticity (1.995.0): the same bar, Large deflection off. Yield 235 MPa above the 200 MPa in the bar: nothing yields and it moves as in the linear solve.
+    // Yield 150 MPa with a slope of E/10 past it: all of it yields, u = (150/E + 50/(E/10)) / (200/E) = 3.25 × the linear.
+    await bp.click('#sim-tree .sim-acc [data-k="large"]');
+    await settle();
+    await bp.click('#sim-tree .sim-acc [data-k="plastic"]');
+    await settle();
+    const pl0 = await bp.evaluate(() => ({ note: !!document.querySelector('#sim-tree [data-v="plasticnote"]'), sy: document.querySelector('#sim-tree [data-v="plasticsy"]')?.textContent ?? "" }));
+    await bp.fill('#sim-tree [data-k="etan"]', "-5");
+    await bp.keyboard.press("Tab");
+    await bp.waitForTimeout(200);
+    const plBad = await bp.evaluate(() => ({ msg: document.querySelector('#sim-tree [data-v="etanbad"]')?.textContent ?? "", inv: document.querySelector('#sim-tree [data-k="etan"]')?.getAttribute("aria-invalid"), t: window.__sv.model.store.doc.studies.at(-1).settings.tangent ?? null }));
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const pl1 = await sim();
+    const plDd = await bp.evaluate(() => document.querySelector('#sim-tree [data-v="plastic"]')?.textContent ?? "");
+    await bp.evaluate(() => window.__sv.model.store.change("Material", d => { d.material = { ...d.material, sy: 150 }; }));
+    await settle();
+    await bp.fill('#sim-tree [data-k="etan"]', "21000");
+    await bp.keyboard.press("Tab");
+    await settle();
+    await bp.click('#sim-tools [data-s="solve"]');
+    await solved();
+    const pl2 = await sim();
+    const plDd2 = await bp.evaluate(() => [document.querySelector('#sim-tree [data-v="plastic"]')?.textContent ?? "", document.querySelector('#sim-tree [data-v="peq"]')?.textContent ?? ""]);
+    // 11c-1: the loading can be stepped through; the "Over the load" chart, yield point and CSV are at full load.
+    if (!(await sim()).plot.shown) { await bp.click('#sim-tools [data-s="results"]'); await bp.waitForTimeout(300); }
+    const nl0 = (await sim()).nl;
+    const ov = await bp.evaluate(() => ({ sec: !!document.querySelector('#sim-tree .sim-overload svg'), y: document.querySelector('#sim-tree [data-v="nlyield"]')?.textContent ?? "", csv: !!document.querySelector('#sim-tree [data-a="nlcsv"]'), slider: !!document.querySelector('#sim-legend [data-k="time"]') }));
+    await bp.evaluate(() => { const r = document.querySelector('#sim-legend [data-k="time"]'); if (r) { r.value = "0"; r.dispatchEvent(new Event("input", { bubbles: true })); } });
+    await bp.waitForTimeout(300);
+    const nl1 = await sim();
+    const st1 = await bp.evaluate(() => ({ note: !document.querySelector('#sim-legend [data-v="stepnote"]')?.hidden, label: document.querySelector('#sim-legend [data-v="ttime"]')?.textContent ?? "" }));
+    await bp.evaluate(() => { const r = document.querySelector('#sim-legend [data-k="time"]'); if (r) { r.value = r.max; r.dispatchEvent(new Event("input", { bubbles: true })); } });
+    await bp.waitForTimeout(300);
+    const nl2 = await sim();
+    check(nl0?.n > 2 && nl0.frame === nl0.n - 1 && Math.abs(nl0.yieldAt - 0.75) < 0.05 && ov.sec && /Yield starts at about/.test(ov.y) && ov.csv && ov.slider
+      && nl1.nl.frame === 0 && nl1.maxU < nl2.maxU / 2 && st1.note && /% of the load/.test(st1.label) && Math.abs(nl2.maxU / pl2.maxU - 1) < 1e-9
+      && nl0.csv.split("\n").length === nl0.n + 2,
+      `sim 1.996: a plastic solve steps through its loading: first step moves less, last is full load, yield found near 75 % (${JSON.stringify({ nl0: nl0 && { ...nl0, csv: undefined }, ov, f1: nl1.nl?.frame, u: [nl1.maxU, nl2.maxU, pl2.maxU], st1 })})`);
+    await bp.click("#lang-btn");
+    await bp.waitForTimeout(300);
+    const plRu = await bp.evaluate(() => [document.querySelector('#sim-tree .sim-plastic')?.textContent ?? "", document.querySelector('#sim-tree [data-v="plastic"]')?.textContent ?? ""]);
+    await bp.click("#lang-btn");
+    await bp.evaluate(() => window.__sv.model.store.change("Material", d => { d.material = { ...d.material, sy: 235 }; }));
+    check(pl0.note && /235 MPa/.test(pl0.sy) && /0 MPa or more/.test(plBad.msg) && plBad.inv === "true" && plBad.t === null
+      && !pl1.error && pl1.plastic?.reached === 1 && pl1.plastic.yielded === 0 && Math.abs(pl1.maxU / ft1.maxU - 1) < 0.002 && plDd === "No material yielded"
+      && !pl2.error && pl2.plastic?.reached === 1 && pl2.plastic.yielded > 0.9 && Math.abs(pl2.maxU / ft1.maxU / 3.25 - 1) < 0.05 && /yielded/.test(plDd2[0]) && /%/.test(plDd2[1])
+      && /Пластичность/.test(plRu[0]) && /Текучесть/.test(plRu[1]),
+      `sim 1.995: Plasticity leaves a bar under its yield as in the linear solve, and past yield with a slope of E/10 it moves 3.25 × as far; a negative slope is refused in place; translated (${JSON.stringify({ pl0, plBad, error: [pl1.error, pl2.error], plastic: [pl1.plastic, pl2.plastic], u: [ft1.maxU, pl1.maxU, pl2.maxU], plDd, plDd2, plRu })})`);
     await ctx.close();
   }
 
@@ -19057,7 +19193,7 @@ try {
     await ctx.close();
   }
 
-  // --- model 1.932: File ▸ Make part from model turns an opened STEP into a part; a mesh file says why it cannot ---
+  // --- model 1.932: File ▸ Make part from model turns an opened STEP into a part; 1.987: a mesh file into a solid part too ---
   if (inShard(6)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const mm = await ctx.newPage();
@@ -19084,8 +19220,51 @@ try {
     await mm.click('#file-menu [data-f="part-model"]');
     await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
     const made = await mm.evaluate(() => { const d = window.__sv.modeller.store.doc; return { name: d.name, feats: d.features.map(f => f.type).join(), v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]) }; });
-    check(mesh.off && /mesh/i.test(mesh.why) && !step.off && made.name === "Cube 10x10" && made.feats === "import" && Math.abs(made.v - 1000) < 1e-3,
-      `model 1.932: Make part from model turns a STEP into a part with one imported body, and says why a mesh file cannot (${JSON.stringify({ mesh, step, made })})`);
+    // 1.987 (FR-MESH-001): the STL opened again becomes a solid part (faces built from its triangles, flat ones merged)
+    await mm.setInputFiles("#file-input", [join(tf, "Cube 10x10.stl")]);
+    await mm.waitForFunction(() => !window.__sv.modeller.active && window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await mm.waitForTimeout(500);
+    await item();
+    await mm.click('#file-menu [data-f="part-model"]');
+    await mm.waitForFunction(() => [...document.querySelectorAll("#toasts .toast")].some(t => /solid part with/.test(t.textContent)), null, { timeout: 120000 });
+    await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
+    const solid = await mm.evaluate(() => ({ feats: window.__sv.modeller.store.doc.features.map(f => f.type).join(), v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]), toast: [...document.querySelectorAll("#toasts .toast")].map(t => t.textContent).find(t => /solid part with/.test(t)) }));
+    check(!mesh.off && !step.off && made.name === "Cube 10x10" && made.feats === "import" && Math.abs(made.v - 1000) < 1e-3,
+      `model 1.932: Make part from model turns a STEP into a part with one imported body (${JSON.stringify({ mesh, step, made })})`);
+    check(solid.feats === "import" && Math.abs(solid.v - 1000) < 1e-2 && /6 faces/.test(solid.toast ?? ""),
+      `model 1.987: Make part from model turns a cube STL into a solid part of 1000 mm³ with 6 faces (${JSON.stringify(solid)})`);
+    // 1.988 (FR-MESH-003): a block with a round hole as a 64-gon comes back with an exact cylinder, 7 faces, its exact volume
+    const hb = holeBlock(), buf = Buffer.alloc(84 + 50 * hb.length);
+    buf.writeUInt32LE(hb.length, 80);
+    hb.forEach((t, i) => { let o = 84 + 50 * i + 12; for (const q of t) for (const v of q) { buf.writeFloatLE(v, o); o += 4; } });
+    const hbFile = join(tmpdir(), "Hole block.stl");
+    await writeFile(hbFile, buf);
+    await mm.setInputFiles("#file-input", [hbFile]);
+    await mm.waitForFunction(() => !window.__sv.modeller.active && window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await mm.waitForTimeout(500);
+    await item();
+    await mm.click('#file-menu [data-f="part-model"]');
+    await mm.waitForFunction(() => [...document.querySelectorAll("#toasts .toast")].some(t => /Hole block is now a solid part/.test(t.textContent)), null, { timeout: 120000 });
+    await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
+    const exactHole = await mm.evaluate(() => ({ v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]), toast: [...document.querySelectorAll("#toasts .toast")].map(t => t.textContent).find(t => /Hole block is now a solid part/.test(t)) }));
+    check(Math.abs(exactHole.v - holeBlockVolume()) < 0.5 && /7 faces/.test(exactHole.toast ?? "") && /made exact: 1 cylinder/.test(exactHole.toast ?? ""),
+      `model 1.988: a block STL with a round hole becomes a solid with an exact cylinder, 7 faces, ${holeBlockVolume().toFixed(1)} mm³ (${JSON.stringify(exactHole)})`);
+    // 1.989 (FR-MESH-004): a rod with a ball end comes back as one plane, one exact cylinder and one exact sphere
+    const br = ballRod(), bbuf = Buffer.alloc(84 + 50 * br.length);
+    bbuf.writeUInt32LE(br.length, 80);
+    br.forEach((t, i) => { let o = 84 + 50 * i + 12; for (const q of t) for (const v of q) { bbuf.writeFloatLE(v, o); o += 4; } });
+    const brFile = join(tmpdir(), "Ball rod.stl");
+    await writeFile(brFile, bbuf);
+    await mm.setInputFiles("#file-input", [brFile]);
+    await mm.waitForFunction(() => !window.__sv.modeller.active && window.__sv.viewer.parts.length > 0, null, { timeout: 60000 });
+    await mm.waitForTimeout(500);
+    await item();
+    await mm.click('#file-menu [data-f="part-model"]');
+    await mm.waitForFunction(() => [...document.querySelectorAll("#toasts .toast")].some(t => /Ball rod is now a solid part/.test(t.textContent)), null, { timeout: 180000 });
+    await mm.waitForFunction(() => window.__sv.modeller.active && /V [\d.]+ mm/.test(document.querySelector("#st-stats")?.textContent ?? ""), null, { timeout: 120000 });
+    const ball = await mm.evaluate(() => ({ v: parseFloat((document.querySelector("#st-stats").textContent.match(/V ([\d.]+) mm/) ?? [])[1]), toast: [...document.querySelectorAll("#toasts .toast")].map(t => t.textContent).find(t => /Ball rod is now a solid part/.test(t)) }));
+    check(Math.abs(ball.v - ballRodVolume()) < ballRodVolume() * 0.01 && /3 faces/.test(ball.toast ?? "") && /made exact: 1 cylinder, 1 sphere/.test(ball.toast ?? ""),
+      `model 1.989: a rod STL with a ball end becomes 3 faces with an exact cylinder and sphere (${JSON.stringify(ball)})`);
     await ctx.close();
   }
 
@@ -19708,7 +19887,7 @@ try {
   }
 
   // --- forced air 1.667 (FRS-thermal FR-TBC-005): a fan blowing along a heated bar ---
-  if (inShard(1)) {
+  if (inShard(6)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const fp = await ctx.newPage();
     fp.on("pageerror", e => errors.push(e.message));
@@ -20801,6 +20980,19 @@ try {
       && a1.maxU > 0.2 && a1.maxU < 0.6 && asRu.length === 0
       && a2.stale && a2.links.length === 1 && /E-SIM-LOOSE/.test(a3.error ?? "") && /Nothing holds/.test(asSaid) && a4.links.length === 0,
       `sim 1.630: an assembly's study joins two bars across a 0.05 mm gap and lists the connection; not joined, the loose bar is named; translated (${JSON.stringify({ asTab, asPick, asSet, error: a1.error, contacts: a1.contacts, comps: a1.comps, maxU: a1.maxU, asTree, asRu, stale: a2.stale, links: [a2.links, a4.links], loose: a3.error, asSaid })})`);
+    // 1.997: plasticity solves an assembly of bonded bodies, each at its own yield strength; under yield it moves as the linear solve
+    {
+      await mp.click('#sim-tree [data-k="plastic"]');
+      await mp.waitForTimeout(400);
+      const note = await mp.evaluate(() => document.querySelector('#sim-tree [data-v="plasticsy"]')?.textContent ?? "");
+      await mp.click('#sim-tools [data-s="solve"]');
+      await solved();
+      const ap = await sim();
+      await mp.click('#sim-tree [data-k="plastic"]');
+      await mp.waitForTimeout(300);
+      check(/own material/.test(note) && !ap.error && ap.plastic?.reached === 1 && ap.plastic.yielded === 0 && Math.abs(ap.maxU / a1.maxU - 1) < 0.003,
+        `sim 1.997: an assembly's static study with plasticity solves its bonded bars at their own yield strength; under yield the result is the linear one (${JSON.stringify({ note, error: ap.error, plastic: ap.plastic, u: [a1.maxU, ap.maxU] })})`);
+    }
     // 1.891: Contact is offered for a pair; picked, the study says what it does (solves in tests/unit/sim-contact.test.ts)
     {
       const opts = await mp.$$eval('#sim-tree select[data-k="link"] option', os => os.map(o => o.value));
@@ -21965,6 +22157,18 @@ return JSON.stringify({ out, ev, tm });`);
     const added = await mp.evaluate(() => ({ d: document.querySelector('[data-fd-v="2:d"]')?.value, at: document.querySelector('[data-fd-v="2:at"]')?.value }));
     check(holes.at === "10, 10; 90, 10; 10, 50; 90, 50" && holes.mark === "inferred" && holes.note === "found" && holes.extra === 1 && added.d === "10" && added.at === "50, 30",
       `1.982: Find holes fills hole centres from a DXF's lines and offers the other circle (${JSON.stringify({ holes, added })})`);
+    // 1.999: a Boss row added by hand (Ø10 × 5 at 30, 30) builds on top of the plate: the box grows to 100 × 60 × 13.
+    await mp.selectOption('[data-fd="add"]', "boss");
+    for (const [k, v] of [["d", "10"], ["h", "5"], ["at", "30, 30"]]) { await mp.fill(`[data-fd-v="3:${k}"]`, v); await mp.press(`[data-fd-v="3:${k}"]`, "Tab"); }
+    await mp.click('[data-fd="build"]');
+    await mp.waitForFunction(() => document.querySelectorAll("[data-fd-cmp]").length > 0 && !document.querySelector(".ai-fd-cmp [role=status]"), null, { timeout: 180000 }).catch(() => {});
+    const boss = await mp.evaluate(() => ({
+      vol: window.__sv.model?.last()?.props?.volume ?? 0, box: document.querySelector("[data-v=fdbox]")?.textContent ?? "",
+      rows: [...document.querySelectorAll("[data-fd-cmp]")].map(e => e.textContent.trim()),
+    }));
+    const want = 100 * 60 * 8 - Math.PI * 3.3 * 3.3 * 8 * 4 - Math.PI * 25 * 8 + Math.PI * 25 * 5;
+    check(Math.abs(boss.vol - want) < 0.5 && /100 × 60 × 13/.test(boss.box) && boss.rows.some(r => /Boss 1: made/.test(r)),
+      `1.999: a Boss row built by hand stands on the plate (${JSON.stringify({ boss, want })})`);
     await ctx.close();
   }
   if (inShard(6)) {
@@ -22614,7 +22818,7 @@ return res.maxDisplacement;`);
     check(!farHover && /Click an opening/.test(far.toast) && !far.panel && far.n === 1, `flow 1.822: a click on the outside wall, away from any hole, makes no opening and says what to click (${JSON.stringify({ farHover, far })})`);
     await ctx.close();
   }
-  if (inShard(1)) {
+  if (inShard(3)) {
     // flow 1.819: a wind tunnel study: wind, ground, the tunnel box drawn, Solve, forces table, plots around the model.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const wp = await ctx.newPage();
@@ -23472,10 +23676,21 @@ return res.maxDisplacement;`);
       p.material.emissive.setHex(0x334455); v.invalidate(); await frames();
       const left = p.material.visible && v.batch.count === 199;
       p.material.emissive.setHex(0); v.invalidate(); await new Promise(res => setTimeout(res, 600)); await frames();
-      return { on, n, calls, hit: hit?.object?.userData?.partIdx, left, back: v.batch.count, builds: v.batch.builds };
+      // 1.985 (FR-ASM-042): while the view turns, parts too small to see are left out and edges drop; still = every triangle again.
+      const g = v.batch.mesh.geometry, cam = v.camera, t = v.controls.target;
+      const keep = cam.position.clone();
+      cam.position.copy(t).addScaledVector(keep.clone().sub(t), 400); cam.updateMatrixWorld(); if (cam.isOrthographicCamera) { cam.zoom /= 400; cam.updateProjectionMatrix(); }
+      v.lastMoveAt = performance.now(); v.render();
+      const moving = { ...v.batch.lod, count: g.drawRange.count };
+      v.lastMoveAt = -Infinity; v.render();
+      const still = g.drawRange.count;
+      cam.position.copy(keep); if (cam.isOrthographicCamera) { cam.zoom *= 400; cam.updateProjectionMatrix(); } v.invalidate();
+      return { on, n, calls, hit: hit?.object?.userData?.partIdx, left, back: v.batch.count, builds: v.batch.builds, moving, still };
     });
     check(r.on && r.n === 200 && r.calls < 20 && r.hit === 45 && r.left && r.back === 200,
       `asm 1.983: 200 parts are drawn in ${r.calls} draw calls; picking still finds part 45 (${r.hit}); a highlighted part leaves the batch and comes back (${JSON.stringify(r)})`);
+    check(r.moving.tris < 2400 && r.moving.segs === 0 && r.moving.count < 7200 && r.still === Infinity,
+      `asm 1.985: turning a far view draws fewer triangles and no edges; at rest every triangle is drawn again (${JSON.stringify({ moving: r.moving, still: r.still })})`);
     await ctx.close();
   }
   if (inShard(4)) {
@@ -23511,6 +23726,44 @@ return res.maxDisplacement;`);
     const l3 = await lp.evaluate(() => ({ light: window.__sv.asm.isLight, panel: !!window.__sv.asm.mating }));
     check(l1.light && l1.built === 0 && l1.parts === 3 && /lightweight/.test(l1.strip) && l1.mark && !l2.light && !l2.strip && !l2.mark && !l3.light && l3.panel,
       `asm 1.984: a saved assembly opens lightweight (nothing built, strip and tree mark), Build all parts builds it, Mate builds first (${JSON.stringify({ l1, l2, l3 })})`);
+    // 1.986 (FR-ASM-043): a hidden component whose part has no saved mesh is loaded alone when shown (nothing else built);
+    // Show a region keeps what a box touches and hides the rest; Show all brings them back.
+    await lp.goto(`${origin}/index.html?debug`);
+    await lp.waitForFunction(() => window.__sv);
+    await lp.setInputFiles("#file-input", { name: "two-blocks.mcadasm", mimeType: "application/zip", buffer: src });
+    await lp.waitForFunction(() => window.__sv.asm.builtN > 0 && !window.__sv.asm.building, null, { timeout: 120000 });
+    await lp.evaluate(() => window.__sv.asm.change(d => {
+      const c = d.components[d.components.length - 1];
+      d.parts.own = JSON.parse(JSON.stringify(d.parts[c.part]));
+      c.part = "own"; c.hidden = true;
+    }));
+    await lp.waitForFunction(() => !window.__sv.asm.building, null, { timeout: 120000 });
+    await lp.waitForTimeout(300);
+    const saved2 = await lp.evaluate(async () => Array.from(await window.__sv.asm.bytes(false)));
+    saved.splice(0, saved.length, ...saved2);
+    await openLight();
+    const l4 = await lp.evaluate(() => ({ ...window.__sv.asm.lightState(), parts: window.__sv.viewer.parts.length, strip: document.querySelector("#asm-light")?.textContent ?? "" }));
+    await lp.click('#asm-light [data-light="all"]');
+    await lp.waitForFunction(() => window.__sv.asm.lightState().loads > 0 && !window.__sv.asm.building && window.__sv.viewer.parts.length === 3, null, { timeout: 120000 });
+    const l5 = await lp.evaluate(() => window.__sv.asm.lightState());
+    await lp.click('#asm-light [data-light="region"]');
+    const at = await lp.evaluate(() => {
+      const v = window.__sv.viewer, m = v.parts[0].mesh;
+      m.geometry.computeBoundingBox();
+      const c = m.geometry.boundingBox.getCenter(m.position.clone()).applyMatrix4(m.matrixWorld).project(v.camera);
+      const r = v.renderer.domElement.getBoundingClientRect();
+      return { x: r.left + (c.x + 1) / 2 * r.width, y: r.top + (1 - c.y) / 2 * r.height };
+    });
+    await lp.mouse.move(at.x - 6, at.y - 6); await lp.mouse.down();
+    await lp.mouse.move(at.x + 2, at.y + 2, { steps: 4 }); await lp.mouse.move(at.x + 6, at.y + 6, { steps: 4 }); await lp.mouse.up();
+    await lp.waitForTimeout(400);
+    const l6 = await lp.evaluate(() => ({ ...window.__sv.asm.lightState(), hidden: window.__sv.asm.doc.components.filter(c => c.hidden).length }));
+    await lp.click('#asm-light [data-light="all"]');
+    await lp.waitForTimeout(400);
+    const l7 = await lp.evaluate(() => ({ ...window.__sv.asm.lightState(), hidden: window.__sv.asm.doc.components.filter(c => c.hidden).length }));
+    check(l4.light && l4.kept === 1 && l4.parts === 2 && /2 of 3/.test(l4.strip) && l5.light && l5.loads === 1 && l5.built === 0 && l5.kept === 2
+      && !l6.regioning && l6.light && l6.hidden === 2 && l7.light && l7.hidden === 0,
+      `asm 1.986: showing a hidden component loads only its part; Show a region hides what the box misses; Show all brings it back (${JSON.stringify({ l4, l5, l6, l7 })})`);
     await ctx.close();
   }
   // 1.917: Settings ▸ Assemblies and ▸ Analysis: new studies start with the values set there.

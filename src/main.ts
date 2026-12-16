@@ -1367,7 +1367,7 @@ async function openMesh(buffer: ArrayBuffer, name: string) {
   await new Promise(r => setTimeout(r, 0));
   showModel(result.parts, result.tree, name, `sv:m:${name}:${buffer.byteLength || ""}`, t0);
   showKernelStatus();
-  toast(t("Mesh file: faces are found from the triangles, sizes in millimetres. Exact geometry and STEP export need a STEP, IGES or BREP file."));
+  toast(t("Mesh file: faces are found from the triangles, sizes in millimetres. To edit it as a solid or export STEP, use File ▸ Make part from model."));
 }
 
 // ---------- board thermal maps (FRS-thermal section 7) ----------
@@ -2245,6 +2245,7 @@ function updateHint() {
   if (state.tool === "select") {
     h.hidden = true;
     if (asm.active && asm.picking) { st.textContent = asm.pickHint(); return; }
+    if (asm.active && asm.regioning) { st.textContent = asm.regionHint(); return; }
     // Drawing marks for the Assistant: the pen's own prompt, not Smart measure's.
     const pen = aiPanel?.drawing ? aiPanel.penHint() : "";
     if (pen) { st.innerHTML = `<b>${t("Draw on the model")}</b>: ${esc(pen)} · ${t("Esc to end")}`; return; }
@@ -2858,7 +2859,7 @@ canvas.addEventListener("pointerup", e => {
   const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
   const btn = downAt.button;
   downAt = null;
-  if (moved > 4 || btn !== 0 || !viewer.parts.length || modeller.picking || asm.picking || (asm.active && sim.active) || thermal.probingNow() || (asm.active && asm.fillAt(e.clientX, e.clientY) >= 0)) return;
+  if (moved > 4 || btn !== 0 || !viewer.parts.length || modeller.picking || asm.picking || asm.regioning || (asm.active && sim.active) || thermal.probingNow() || (asm.active && asm.fillAt(e.clientX, e.clientY) >= 0)) return;
   lastPointer.x = e.clientX; lastPointer.y = e.clientY;
   const r = canvas.getBoundingClientRect();
   if (state.tool === "sectionFace") { sectionOnFace(faceUnder(e.clientX - r.left, e.clientY - r.top)); return; }
@@ -4461,9 +4462,43 @@ async function partFromModel() {
   if (!src) return;
   setLoading(true, t("Making a part from {name}…", { name: src.name }), 30);
   let ok = false;
+  if (isMeshName(src.name)) { await partFromMesh(src.name); return; }
   try { ok = await modeller.fromModel(src.data.slice(0), src.name); }
   finally { setLoading(false); }
   if (ok) toast(t("{name} is now a part: Save keeps it as a .mcadprt file, and Vault ▸ Save to vault puts it in the vault", { name: src.name.replace(/\.[^.]+$/, "") }), "success");
+}
+/** Mesh to solid (FR-MESH-001/002): the shown triangles of an STL/OBJ/3MF, as placed, become a part with one faceted solid. */
+async function partFromMesh(name: string) {
+  const shown = viewer.parts.filter(p => p.visible);
+  let nv = 0, ni = 0;
+  for (const p of shown) { nv += p.data.positions.length; ni += p.data.index.length; }
+  const pos = new Float32Array(nv), index = new Uint32Array(ni);
+  const v = new THREE.Vector3();
+  let at = 0, ai = 0;
+  for (const p of shown) {
+    const m = viewer.placing(p), d = p.data.positions, base = at / 3;
+    for (let i = 0; i < d.length; i += 3) { v.set(d[i], d[i + 1], d[i + 2]).applyMatrix4(m); pos[at++] = v.x; pos[at++] = v.y; pos[at++] = v.z; }
+    for (const k of p.data.index) index[ai++] = base + k;
+  }
+  let rep = null;
+  try { rep = await modeller.fromMesh(pos, index, name); }
+  finally { setLoading(false); }
+  if (!rep) return;
+  const stem = name.replace(/\.[^.]+$/, "");
+  const fixes: string[] = [];
+  if (rep.triangles > rep.kept) fixes.push(t("{n} empty or repeated triangle dropped|{n} empty or repeated triangles dropped", { n: rep.triangles - rep.kept }));
+  if (rep.flipped) fixes.push(t("{n} triangle turned to face out|{n} triangles turned to face out", { n: rep.flipped }));
+  if (rep.filled) fixes.push(t("{n} hole filled|{n} holes filled", { n: rep.filled }));
+  const exact: string[] = [];
+  if (rep.cylinders) exact.push(t("{n} cylinder|{n} cylinders", { n: rep.cylinders }));
+  if (rep.cones) exact.push(t("{n} cone|{n} cones", { n: rep.cones }));
+  if (rep.spheres) exact.push(t("{n} sphere|{n} spheres", { n: rep.spheres }));
+  if (rep.fillets) exact.push(t("{n} fillet|{n} fillets", { n: rep.fillets }));
+  if (exact.length) fixes.push(t("made exact: {list}", { list: exact.join(", ") }));
+  if (rep.faceted) fixes.push(t("{n} curved face left faceted|{n} curved faces left faceted", { n: rep.faceted }));
+  const what = rep.closed ? t("{name} is now a solid part with {n} face|{name} is now a solid part with {n} faces", { name: stem, n: rep.faces })
+    : t("{name} is now a part, but the mesh is not closed: it is a surface, not a solid", { name: stem });
+  toast(fixes.length ? `${what} (${fixes.join(", ")}).` : `${what}.`, rep.closed ? "success" : "warn");
 }
 function fileMenuLive(): LiveKind {
   if (drawing.open) return "drawing";
@@ -4750,8 +4785,8 @@ const fileMenu = new FileMenu({
   get partFromModel() {
     if (fileMenuLive() !== "model" || !modelSrc) return null;
     const ext = modelSrc.name.split(".").pop()?.toLowerCase() ?? "";
-    if (["step", "stp", "iges", "igs", "brep"].includes(ext)) return { run: () => void partFromModel(), why: "" };
-    return { run: null, why: ["stl", "obj", "3mf"].includes(ext) ? t("A mesh file has triangles, not exact faces: a part needs a STEP, IGES or BREP file") : t("Export this model as STEP, open the STEP file, then make the part from it") };
+    if (["step", "stp", "iges", "igs", "brep", "stl", "obj", "3mf"].includes(ext)) return { run: () => void partFromModel(), why: "" };
+    return { run: null, why: t("Export this model as STEP, open the STEP file, then make the part from it") };
   },
   async close() { const a = docs?.active; if (a) await docs!.close(a.id); },
   async closeAll() {

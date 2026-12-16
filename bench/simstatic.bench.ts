@@ -1,7 +1,7 @@
 // A static study of a part file, solved in node (to time the static solver on real parts):
 //   node bench/run.mjs bench/simstatic.bench.ts <file.mcadprt>
 // Held: the flat face lowest along the longest axis; loaded: 1 kN across on the highest flat face there.
-// SIMSTATIC_PASSES (4), SIMTHREADS (1), STAGES=1 for seconds per stage, PROF=1 for a CPU profile, SIMSTATIC_AGAIN=1 solves once more with another load. Prints each pass's time and energy, so runs can be compared for speed and sameness.
+// SIMSTATIC_PASSES (4), SIMSTATIC_LOAD (N, 1000), SIMSTATIC_NL=large|plastic|both (nonlinear study; yield 250 MPa unless the material has one, SIMSTATIC_ET tangent MPa), SIMTHREADS (1), STAGES=1 for seconds per stage, PROF=1 for a CPU profile, SIMSTATIC_AGAIN=1 solves once more with another load. Prints each pass's time and energy, so runs can be compared for speed and sameness.
 import { readFileSync } from "node:fs";
 import { Modeller } from "../src/kernel/model";
 import { simGeometry } from "../src/kernel/simgeo";
@@ -46,10 +46,13 @@ for (let i = 0; i < n; i++) {
 }
 const st = newStudy([], "static");
 st.supports.push({ id: "s1", type: "fixed", faces: [{ name: `F${lo}` }] } as any);
-const dir = [0, 0, 0]; dir[(ax + 1) % 3] = 1000;
+const dir = [0, 0, 0]; dir[(ax + 1) % 3] = Number(process.env.SIMSTATIC_LOAD ?? 1000);
 st.loads.push({ id: "l1", type: "force", faces: [{ name: `F${hi}` }], comp: dir.map(v => ({ v })) } as any);
 const pm = part.material;
 const mat = pm?.E ? { name: pm.name, E: pm.E * (pm.E < 1000 ? 1000 : 1), nu: pm.nu, rho: pm.density * 1e-9 } : { name: "Steel", E: 210000, nu: 0.3, rho: 7.85e-9 };
+const nl = process.env.SIMSTATIC_NL ?? "";
+if (nl === "large" || nl === "both") st.settings.large = true;
+if (nl === "plastic" || nl === "both") { st.settings.plastic = true; st.settings.tangent = Number(process.env.SIMSTATIC_ET ?? 0); (mat as any).sy = pm?.sy ?? 250; }
 const problem = studyProblem(st, geo);
 if (problem.problems.length) throw new Error(JSON.stringify(problem.problems));
 console.log(`held F${lo}, loaded F${hi}, ${geo.face.length} triangles`);
@@ -62,7 +65,7 @@ let t0 = performance.now(), all = 0;
 for (const p of runStatic({ body: geo, mat, problem, passes: Number(process.env.SIMSTATIC_PASSES ?? 4), energyTol: 0, pos: new Float32Array(3), nrm: new Float32Array(3) } as any)) {
   const t = performance.now();
   all += t - t0;
-  console.log(`pass ${p.pass} p ${p.p}: ${p.dofs} unknowns, ${((t - t0) / 1000).toFixed(2)} s, energy ${p.energy.toPrecision(12)}, max u ${p.maxU.toPrecision(10)}, max vm ${p.maxVm.toPrecision(10)}`);
+  console.log(`pass ${p.pass} p ${p.p}: ${p.dofs} unknowns, ${((t - t0) / 1000).toFixed(2)} s, energy ${p.energy.toPrecision(12)}, max u ${p.maxU.toPrecision(10)}, max vm ${p.maxVm.toPrecision(10)}${p.large ? ` large ${JSON.stringify(p.large)}` : ""}${p.plastic ? ` plastic ${JSON.stringify(p.plastic)}` : ""}`);
   t0 = t;
 }
 console.log(`total ${(all / 1000).toFixed(2)} s ${JSON.stringify(threadStats())}`);

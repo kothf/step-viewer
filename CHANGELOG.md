@@ -5,10 +5,109 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1000.0] - 2026-12-16
+
 ### Changed
 
 - Drawings: the view commands now sit on the View Layout tab of the command bar with icons, as in other CAD apps: Broken-out section, Break (vertical or horizontal), Crop, Alternate position, Alignment (Break alignment, Default alignment) and Delete view. Space dimensions moved to the Annotation tab. They work on the selected view; with no view selected, or on a view they do not fit, they are greyed and their tooltip and a click say why. The side panel keeps only the view's state: Cropped and the number of breaks, each with a button to remove them, and the broken-out section's depth.
 - Command tooltips of greyed commands always end with the reason, in the shown language.
+
+## [1.999.0] - 2026-12-16
+
+### Added
+
+- Part from a drawing reads motors and connectors: the table has two new kinds of row. Boss = a round or square stub standing out of the top or bottom face (a motor shaft, a pilot ring, a post, a peg), with its diameter, height and centres. Pin grid = rows and columns of pins with their size, length, counts, pitch and the first pin's place (a header, a terminal block, a jack's legs). Both can be added by hand from Add a row, have On the bottom and Square boxes, and build as extrusions with their sizes as variables. A boss the drawing gives no place for stands in the middle of its face, and a pin grid with no first pin is centred (several grids spread across the width, each kept wholly on the part: a two-row grid as wide as the body is centred), all marked Inferred. A threaded panel bushing (M6, M8) is read as a boss of the thread size. A terminal block drawn for a whole family (2 to 24 places) gets its length from the places typed: places × pitch, inferred. Typing a grid's pitch, count or pin size places its inferred first pin again, so the grid stays on the part.
+
+### Fixed
+
+- The Assistant asks once more when the provider's answer comes back cut off (not JSON), as it already did for an empty answer.
+- A hole, boss or pin centre that lies off the part is named in the table ("6, -8.8 lies off the part"), where before the build failed without saying which row.
+
+## [1.998.0] - 2026-12-16
+
+### Changed
+
+- Large deflection and Plasticity solve about three times faster on a 4-core computer. The material at each point is worked out once per Newton step instead of for every inner iteration, and the work at the points is shared between all cores, with the same results to every digit. A plastic bracket with 11 load steps went from 163 s to 43 s; each Newton step now costs about 1.2 times a linear solve of the same model.
+- Checked against CalculiX: a plate with a hole pulled past yield gives the same end displacement along the load curve within 0.05 % and the same plastic zone within 2 %.
+
+## [1.997.0] - 2026-12-16
+
+### Added
+
+- Large deflection and Plasticity now work on assemblies and on parts with several bodies or materials, as long as the bodies are joined as bonded. Each body flows at the yield strength of its own material, so a weaker part yields first while a stronger one stays elastic; the Plasticity note says so for assemblies. Checked by hand: two steels end to end in one bar give the yield and stretch of each within the expected bound, and a cantilever made of two bonded bodies bends exactly as the same cantilever in one piece. Rigid components and sliding or glued connections are refused with a message that says what to change, and a component whose material has no yield strength is named.
+
+## [1.996.0] - 2026-12-16
+
+### Added
+
+- Studies with Large deflection or Plasticity keep the results at each load step. A slider under the colour scale steps through the loading (Play runs it), and the plot, deformed shape and labels follow the shown step; reactions and the passes table stay at full load, and a note says so. A new section Over the load draws the largest displacement against the share of the load, says at about what share yield starts, and saves the displacement, stress and plastic strain at each step as a CSV file. The report shows the same chart and line.
+
+## [1.995.0] - 2026-12-16
+
+### Added
+
+- Static studies of parts have a Plasticity switch under Accuracy. Past its yield strength the material flows (von Mises yield, with a slope past yield you can type; 0 keeps the stress at yield), so stresses stop near yield and a part that is loaded too far gives way: the results say what share of the material yielded and the largest plastic strain, or at what share of the load the part gave way. It works with Large deflection on or off. Checked by hand: a bar pulled past yield within 0.1 %, a thick tube under pressure yields first and collapses within 0.2 % of the textbook values, and a beam bent to collapse carries 1.5 × its first-yield moment within 0.01 %. The material needs a yield strength; parts with several bodies or materials, assemblies, contact, temperature loads, 3D printed sections and inertia relief are refused with a message.
+
+## [1.994.0] - 2026-12-15
+
+### Added
+
+- Static studies of parts have a Large deflection switch under Accuracy. With it on, the load is put on in steps and the part's shape is followed as it bends and turns, so a slender part that moves a lot no longer reads too much deflection (a bar bent sideways to half its length moves 22 % less than the plain solve says, matching the elastica within 1 %). The support reactions balance the load on the bent shape, and the deformed picture is drawn at true size. The material stays elastic. The results say how many steps it took, or how much of the load was reached when a step would not settle. Not yet for assemblies, bodies of several materials, contact, temperature loads, 3D printed sections or inertia relief: those are refused with a message.
+
+## [1.993.0] - 2026-12-15
+
+### Added
+
+- Deform has a Freeform type: pick a four-sided face and its control points appear on it as a grid (3 to 9 points each way, 5 × 5 to start). Click a point, then drag its arrow or type how far it moves along the normal or along X, Y and Z; the face follows smoothly through the moved points. Border points stay so the face's edges do not move, and Edges can also keep the faces next to it smooth across the border. Reset all points puts the face back.
+
+## [1.992.0] - 2026-12-15
+
+### Added
+
+- Deform has two more types. Along a curve: pick edges of the body and a sketch, 3D curve or helix they should lie on; the edges move onto the curve and the body around them follows smoothly, fading out at the radius. Push with a body: pick a face and a tool body (a separate body, for example an extrude with Merge result off); the face is pressed in round the tool with a clearance you type, and the tool is used up unless Keep the tool body is ticked. Both refuse a move that would fold the body over itself, with a message.
+
+## [1.991.0] - 2026-12-15
+
+### Fixed
+
+- Part from a drawing no longer stops at a fillet or chamfer the drawing gives no size for: such a row is left out of the table and a line under it says so ("Left out a fillet: the drawing gives no radius"), so Build is not blocked. Checked on 50 real datasheets (TO packages, SOIC/SOT/QFN, DIP, enclosures, fans, jacks, buzzers): 7 of them were blocked by this before.
+- The Assistant asks the provider once more when an answer comes back empty, instead of stopping with "The provider sent an empty answer" (seen on OpenRouter).
+
+## [1.990.0] - 2026-12-15
+
+### Added
+
+- Deform (Bodies ▾, after Flex): push a face at a point. Click the face where it should move, type how far and over what radius the push fades out; the face bulges smoothly and stays joined to its neighbours. Reverse direction makes a dent; Direction takes the face normal or the X, Y or Z axis. Faces to hold stay where they are. A drag arrow on the model sets the distance and an orange ring shows the radius. A push that would fold the face over itself is refused with a message instead of giving a broken body.
+
+## [1.989.0] - 2026-12-15
+
+### Added
+
+- Spheres and fillets from a mesh come back exact: File ▸ Make part from model now also fits round ends and fillets between flat faces. A ball on the end of a rod gives one flat face, one true cylinder and one true sphere; a fillet along an edge of a block becomes a true rounded face of its own radius, which you can measure and edit like a fillet you made. The message counts spheres and fillets made exact beside cylinders and cones. Checked on a filleted block, a flanged shaft and a ball on a rod: every face found and the volume within 0.01 %. A mesh of about 12,000 triangles with many round faces can take half a minute; anything that cannot be made exact stays faceted.
+
+## [1.988.0] - 2026-12-15
+
+### Added
+
+- Round faces of a mesh come back exact: when File ▸ Make part from model turns an STL, OBJ or 3MF into a part, round holes, bosses and countersinks are fitted and rebuilt as true cylinders and cones, so a hole of 64 facets gives one round face of its own diameter that measures, fillets and exports as a real cylinder. The message says how many cylinders and cones were made exact and how many curved faces (fillets, spheres, free-form shapes) stay faceted. A block with four Ø 8 holes exported at Fine comes back with 10 faces, its volume within 0.1 % and each diameter within 0.01 mm.
+
+## [1.987.0] - 2026-12-15
+
+### Added
+
+- Mesh files become solid parts: File ▸ Make part from model now works on STL, OBJ and 3MF files. Corners are joined, empty and repeated triangles dropped, triangles facing the wrong way turned out and holes in the mesh filled, and flat neighbouring triangles are merged into one face. A message says what was fixed. A closed mesh gives a solid you can cut, fillet, measure and export as STEP; a mesh that is not closed gives a surface and says so. A 335,000-triangle mesh takes about 9 seconds.
+
+## [1.986.0] - 2026-12-15
+
+### Added
+
+- Large assemblies load only what is shown: an assembly saved with some components hidden opens lightweight even when the hidden ones have no saved display mesh, and showing one of them builds only its part. The lightweight strip says how many components are shown and has Show a region… (drag a box in the view: what it touches stays shown, the rest is hidden, one Undo step) and Show all. Saving keeps the meshes loaded so far.
+
+## [1.985.0] - 2026-12-15
+
+### Changed
+
+- Large assemblies turn more smoothly: while you turn, pan or zoom the view, parts too small to see are left out, small parts are drawn with simpler shapes and edges are drawn only on larger parts. As soon as the view stops, every part is drawn in full again, so the picture at rest is exactly as before. On a 2000-component assembly about a seventh of the triangles are drawn while turning.
 
 ## [1.984.0] - 2026-12-15
 
@@ -7046,7 +7145,23 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.983.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1000.0...HEAD
+[1.1000.0]: https://github.com/kothf/step-viewer/compare/v1.999.0...v1.1000.0
+[1.999.0]: https://github.com/kothf/step-viewer/compare/v1.998.0...v1.999.0
+[1.998.0]: https://github.com/kothf/step-viewer/compare/v1.997.0...v1.998.0
+[1.997.0]: https://github.com/kothf/step-viewer/compare/v1.996.0...v1.997.0
+[1.996.0]: https://github.com/kothf/step-viewer/compare/v1.995.0...v1.996.0
+[1.995.0]: https://github.com/kothf/step-viewer/compare/v1.994.0...v1.995.0
+[1.994.0]: https://github.com/kothf/step-viewer/compare/v1.993.0...v1.994.0
+[1.993.0]: https://github.com/kothf/step-viewer/compare/v1.992.0...v1.993.0
+[1.992.0]: https://github.com/kothf/step-viewer/compare/v1.991.0...v1.992.0
+[1.991.0]: https://github.com/kothf/step-viewer/compare/v1.990.0...v1.991.0
+[1.990.0]: https://github.com/kothf/step-viewer/compare/v1.989.0...v1.990.0
+[1.989.0]: https://github.com/kothf/step-viewer/compare/v1.988.0...v1.989.0
+[1.988.0]: https://github.com/kothf/step-viewer/compare/v1.987.0...v1.988.0
+[1.987.0]: https://github.com/kothf/step-viewer/compare/v1.986.0...v1.987.0
+[1.986.0]: https://github.com/kothf/step-viewer/compare/v1.985.0...v1.986.0
+[1.985.0]: https://github.com/kothf/step-viewer/compare/v1.984.0...v1.985.0
 [1.984.0]: https://github.com/kothf/step-viewer/compare/v1.983.0...v1.984.0
 [1.983.0]: https://github.com/kothf/step-viewer/compare/v1.982.0...v1.983.0
 [1.982.0]: https://github.com/kothf/step-viewer/compare/v1.981.0...v1.982.0

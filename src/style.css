@@ -1051,6 +1051,11 @@ html.desktop .drw-right [data-a="help"] { display: none; }
 .mc-handle.pat-spot { transform: translate(-50%, -50%); width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 2px solid #c2255c; background: #c2255c; }
 .mc-handle.pat-spot.off { background: #fff; }
 .mc-handle.pat-spot:hover, .mc-handle.pat-spot:focus-visible { background: #f06595; }
+.mc-handle.ff-pt { transform: translate(-50%, -50%); width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 2px solid #7048e8; background: #fff; cursor: pointer; }
+.mc-handle.ff-pt.moved { background: #9775fa; }
+.mc-handle.ff-pt.cur { background: #f08c00; border-color: #e8590c; width: 18px; height: 18px; }
+.mc-handle.ff-pt:hover, .mc-handle.ff-pt:focus-visible { background: #b197fc; }
+.mc-handle.ff-pt.edge { width: 9px; height: 9px; border-color: #868e96; background: #dee2e6; cursor: default; }
 :root[data-theme="dark"] .mc-callout.wld-corner { background: #3b1027; color: #faa2c1; border-color: #f06595; }
 .sk-cursor { position: absolute; pointer-events: none; transform: translate(14px, 10px); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; font: 600 11px var(--mono); padding: 0 4px; color: var(--text); white-space: nowrap; }
 /* Equations panel (FR-PAR-001/005) */
@@ -1998,7 +2003,7 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 #sim-legend .sim-time select { max-width: 64px; }
 #sim-legend .sim-time { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 4px 0; min-width: 0; }
 #sim-legend .sim-time input[type=range] { order: 9; flex: 1 1 100%; min-width: 0; margin: 0; }
-#sim-legend .sim-time [data-v=ttime] { font: 12px var(--mono); margin-right: auto; }
+#sim-legend .sim-time [data-v=ttime] { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; margin-right: auto; }
 #sim-legend > * { min-width: 0; }
 .sim-oldres, .sim-oldres dd, .sim-oldres td, .sim-oldres th, .sim-oldres b { color: var(--muted); }
 .sim-conv circle.x { fill: var(--panel); stroke: var(--accent); stroke-width: 1.5; }

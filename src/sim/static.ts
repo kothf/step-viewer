@@ -5,7 +5,7 @@
 // Units: mm, N, MPa (so E in MPa, density in t/mm³).
 
 import { Basis, basisSize } from "./basis";
-import { gauss, gridTrianglePoints, facePoints, fitFacePoints, fitPlanePoints, smallTriangleDegrees, type Inside } from "./quad";
+import { gauss, gridTrianglePoints, volumePoints, facePoints, fitFacePoints, fitPlanePoints, smallTriangleDegrees, type Inside } from "./quad";
 import { makeGrid, memoryBytes, refit, type Grid } from "./grid";
 import { BlockMatrix, matrixKey } from "./sparse";
 import { BlockCholesky, cholPlan, type CholPlan } from "./blockchol";
@@ -18,6 +18,8 @@ import type { PrintField } from "./print";
 import { kernel, parallelFor, sharedF64, sharedI32, worthSharing, type ParJob } from "./threads";
 import { energyBlock, faceBlock, measureBlock, volumeBlock } from "./simwasm";
 import { PointGrid } from "../thermal/nearest";
+import { solveNonlinear, type NlModel, type NlResult } from "./nonlinear";
+const NL_H = new Float64Array(9), NL_S = new Float64Array(9), NL_Q = new Float64Array(9);
 
 export interface Material {
   /** Young's modulus, MPa. */
@@ -278,7 +280,28 @@ export interface StaticProblem {
   thermo?: { alpha: number; alphas?: ArrayLike<number>; ref: number; field: TempField; tris: ArrayLike<number> };
   /** The most memory the stiffness matrix may take, bytes (default `MEMORY_LIMIT`); more = E-SIM-MEMORY: <MB>. */
   memory?: number;
+  /**
+   * Large deflection (FR-SOL-040): total Lagrangian kinematics with a St Venant–Kirchhoff material, loads held
+   * in their direction and size (dead loads), followed in steps. Bodies joined by bonded links (1.997.0); no rigid
+   * bodies, sliding/adhesive/contact links, bolts, welds, connectors, thermal strain, print rules, inertia relief,
+   * modes or buckling (E-SIM-NL…).
+   */
+  nonlinear?: {
+    tol?: number; maxIter?: number; maxStep?: number;
+    /** false = small strains (only the material is nonlinear). Default true. */
+    geo?: boolean;
+    /** Von Mises plasticity (FR-SOL-041): yield stress MPa and tangent modulus MPa (absent or 0 = perfectly plastic);
+     * `syDom` = yield per domain (an assembly's bodies; 0 = stays elastic). */
+    plastic?: { sy: number; et?: number; syDom?: ArrayLike<number> };
+    /** Results at these points after each load step (FR-RES-050): displacement, von Mises and plastic strain. */
+    frames?: { pos: ArrayLike<number>; nrm?: ArrayLike<number> };
+  };
 }
+
+/** Most load steps kept with their results at the plot points (past it, the last one is replaced). */
+export const NL_FRAMES = 40;
+/** The results at the plot points after each load step. */
+export interface NlFrames { lambda: number[]; u: Float32Array[]; vm: Float32Array[]; peq?: Float32Array[] }
 
 export interface Mode {
   /** Natural frequency, Hz (0 for a rigid-body motion). */
@@ -364,6 +387,13 @@ export interface StaticResult {
    * makes `sample`/`disp` read buckling shape k. `reversed` = the lowest factor met with the loads reversed (< 0).
    */
   buckles?: { factor: number; x: Float64Array }[];
+  /** With `nonlinear`: the load steps (factor reached, Newton and GMRES iterations), the factor reached in all, tangent factorisations. */
+  nonlinear?: {
+    steps: { lambda: number; iters: number; inner: number }[]; reached: number; factors: number; newton: number; gmres: number;
+    /** With plasticity: volume points yielded, of all, and the largest equivalent plastic strain. */
+    plastic?: { yielded: number; sites: number; peq: number };
+    frames?: NlFrames;
+  };
   reversed?: number | null;
   /** Stress at a point [xx, yy, zz, xy, yz, zx], MPa. */
   stress(x: number, y: number, z: number): number[];
@@ -976,6 +1006,7 @@ function heldWrite(K: Float64Array, ne: number, S: Float64Array, G: Float64Array
   S.fill(0, 0, ne * ne); G.fill(0, 0, 3 * ne * ne);
 }
 export function solveStatic(pb: StaticProblem): StaticResult {
+  if (pb.nonlinear) nonlinearRefusal(pb);
   const t0 = now();
   const p = pb.p, q = p + 1;
   let grid = pb.grid;
@@ -2095,6 +2126,8 @@ export function solveStatic(pb: StaticProblem): StaticResult {
   const useCg = pb.solver === "pcg" || (pb.solver !== "direct" && p >= 2 && !(fitsS?.direct ?? A.size <= DIRECT_LIMIT));
   // whether friction let some pairs slip in the last contact step (the loads must then still balance)
   let slid = false;
+  // the solve of the linear system, kept for the large-deflection solve
+  let lin: ((b: Float64Array) => Float64Array) | null = null;
   if (modalRun) {
     t3 = t2;
     xs = modalRun();
@@ -2124,6 +2157,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         tighten(b => { const r = S.solve(b); iterations += r.iterations; return r.x; });
         const r = S.solve(f);
         xs = r.x; iterations += r.iterations;
+        lin = b => { const q = S.solve(b); iterations += q.iterations; return q.x; };
         t3 += S.setup;
         if (reliefM) {
           const y = new Float64Array(f.length);
@@ -2144,6 +2178,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         progress("solve", 0, 1);
         tighten(b => L.solve(b));
         xs = L.solve(f);
+        lin = b => L.solve(b);
         if (reliefM) { const y = new Float64Array(f.length); reliefM(xs, y); for (let i = 0; i < y.length; i++) y[i] += f[i]; xs = L.solve(y); }
       }
       if (!nc) break;
@@ -2266,6 +2301,31 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     }
   }
 
+  // large deflection (FR-SOL-040): Newton from the linear solution, the load followed in steps
+  let nlInfo: StaticResult["nonlinear"], nlRes: NlResult | null = null;
+  if (pb.nonlinear && lin) {
+    const lamE = new Float64Array(nel), muE = new Float64Array(nel);
+    for (let e = 0; e < nel; e++) { lamE[e] = lames[domE[e]].lam; muE[e] = lames[domE[e]].mu; }
+    const model = nonlinearModel(grid, kOf, facePts, located, pb.fixed, A, f, xs, p, nbs, lamE, muE, lin, useCg,
+      (pb.nonlinear.plastic?.sy ?? 0) > 0 ? insideOfDom : null, joins);
+    model.geo = pb.nonlinear.geo !== false;
+    const pl = pb.nonlinear.plastic;
+    if (pl && pl.sy > 0) {
+      const syE = new Float64Array(nel), hpE = new Float64Array(nel);
+      for (let e = 0; e < nel; e++) {
+        const L = lamE[e], M = muE[e], E = M * (3 * L + 2 * M) / (L + M), et = Math.min(pl.et ?? 0, 0.999 * E);
+        syE[e] = pl.syDom ? pl.syDom[domE[e]] ?? 0 : pl.sy; hpE[e] = et > 0 ? E * et / (E - et) : 0;
+      }
+      model.sy = syE; model.hp = hpE;
+    }
+    const fr = pb.nonlinear.frames, frames = fr ? stepFrames(grid, bas, fr.pos, fr.nrm, off, nbs, !!(pl && pl.sy > 0)) : null;
+    const r = solveNonlinear(model, { ...pb.nonlinear, ...(frames ? { onStep: frames.take } : {}) });
+    xs = r.x; nlRes = r;
+    nlInfo = {
+      steps: r.steps.map(q => ({ lambda: q.lambda, iters: q.iters, inner: q.inner })), reached: r.reached, factors: r.factors, newton: r.newton, gmres: r.gmres,
+      ...(r.plastic ? { plastic: r.plastic } : {}), ...(frames ? { frames: frames.out } : {}),
+    };
+  }
   const t4 = now();
   let energy = 0;
   for (let i = 0; i < f.length; i++) energy += f[i] * xs[i];
@@ -2382,6 +2442,13 @@ export function solveStatic(pb: StaticProblem): StaticResult {
           uu[d] += bas.v[b] * v;
           sn[0] += MA[d] * v; sn[1] += MA[3 + d] * v; sn[2] += MA[6 + d] * v;
         }
+      }
+      if (nlInfo) {
+        // large deflection: the first Piola–Kirchhoff traction P n = σ_lin n + Q n
+        NL_H.fill(0);
+        for (let b = 0; b < nb; b++) for (let c = 0; c < 3; c++) { const v = x[e * m + 3 * b + c]; for (let k = 0; k < 3; k++) NL_H[3 * c + k] += v * bas.g[3 * b + k]; }
+        nlRes!.at(e, px, py, pz, NL_H, NL_S, NL_Q);
+        for (let c = 0; c < 3; c++) sn[c] += NL_Q[3 * c] * nrm[0] + NL_Q[3 * c + 1] * nrm[1] + NL_Q[3 * c + 2] * nrm[2];
       }
       if (s.value) for (let c = 0; c < 3; c++) uu[c] -= s.value[c];
       for (let c = 0; c < 3; c++) sn[c] -= 2 * gam[e] * uu[c] + (dT ? betaE![e] * dT * nrm[c] : 0);
@@ -2544,6 +2611,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     setMat(grid.cells[c].el);
     return grid.cells[c].el;
   };
+  const nl = !!nlInfo;
   return {
     ...(pr ? { printVol: { skin: pr.skinVol, core: pr.coreVol } } : {}),
     grid, p, dofs: A.size, memory, x, energy, iterations,
@@ -2556,12 +2624,13 @@ export function solveStatic(pb: StaticProblem): StaticResult {
     ...(connectors ? { connectors } : {}),
     modes, space: space ?? bucklingSpace, mass: modal ? mass : undefined,
     ...(buckles ? { buckles, reversed } : {}),
+    ...(nlInfo ? { nonlinear: nlInfo } : {}),
     use(k) { const v = modes?.[k] ?? buckles?.[k]; if (v) x = v.x; },
     sample(pos, nrm, hits) {
       const n = pos.length / 3, u = new Float32Array(3 * n), vm = new Float32Array(n), err = new Float32Array(n);
       const hit = hits ? new Uint8Array(n) : undefined, dom = doms ? new Uint16Array(n) : undefined;
       const szz = pfd ? new Float32Array(n) : undefined, core = pfd ? new Uint8Array(n) : undefined, up = pfd?.up;
-      const eps = 1e-6 * grid.h, G = new Float64Array(9);
+      const eps = 1e-6 * grid.h, G = new Float64Array(9), s6 = new Float64Array(6);
       const thT = th ? th.field(Float64Array.from(pos), false).t : null;
       const cells = typeof pos === "object" ? grid.cellsOf(pos, nrm, eps) : null;
       for (let i = 0; i < n; i++) {
@@ -2586,7 +2655,8 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         const tr = G[0] + G[4] + G[8];
         // a rigid component's stress is not a result
         const sth = thT ? betaE![e] * (thT[i] - th!.ref) : 0;
-        if (!stiff) vm[i] = vonMises([lam * tr + 2 * mu * G[0] - sth, lam * tr + 2 * mu * G[4] - sth, lam * tr + 2 * mu * G[8] - sth, mu * (G[1] + G[3]), mu * (G[5] + G[7]), mu * (G[6] + G[2])]);
+        if (!stiff && nl) vm[i] = vonMises(Array.from(nlRes!.cauchyAt(e, px, py, pz, G, s6)));
+        else if (!stiff) vm[i] = vonMises([lam * tr + 2 * mu * G[0] - sth, lam * tr + 2 * mu * G[4] - sth, lam * tr + 2 * mu * G[8] - sth, mu * (G[1] + G[3]), mu * (G[5] + G[7]), mu * (G[6] + G[2])]);
         if (up) {
           // a print: the stress is the share of the material's at the point (FR-PRT-005), and the layers part along up
           const fac = facOf(px, py, pz);
@@ -2614,6 +2684,7 @@ export function solveStatic(pb: StaticProblem): StaticResult {
         const v = x[e * m + 3 * a + c];
         for (let j = 0; j < 3; j++) G[c * 3 + j] += v * bas.g[3 * a + j];
       }
+      if (nl) return Array.from(nlRes!.cauchyAt(e, px, py, pz, G, new Float64Array(6)));
       const tr = G[0] + G[4] + G[8], sth = th ? (3 * lam + 2 * mu) * th.alpha * (th.field(Float64Array.of(px, py, pz), false).t[0] - th.ref) : 0;
       const fac = facOf(px, py, pz);
       return [
@@ -2622,6 +2693,44 @@ export function solveStatic(pb: StaticProblem): StaticResult {
       ];
     },
   };
+}
+
+/** Reads displacement, von Mises and plastic strain at the plot points after each load step of a nonlinear solve. */
+function stepFrames(grid: Grid, bas: Basis, pos: ArrayLike<number>, nrm: ArrayLike<number> | undefined, off: ArrayLike<number>, nbs: ArrayLike<number>, plastic: boolean) {
+  const n = pos.length / 3, eps = 1e-6 * grid.h;
+  const P = new Float64Array(3 * n);
+  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) P[3 * i + c] = pos[3 * i + c] - (nrm ? eps * nrm[3 * i + c] : 0);
+  const cells = grid.cellsOf(pos, nrm, eps), E = new Int32Array(n).fill(-1);
+  for (let i = 0; i < n; i++) {
+    const c = cells[i] > -2 ? cells[i] : grid.cellOf(P[3 * i], P[3 * i + 1], P[3 * i + 2]);
+    if (c >= 0) E[i] = grid.cells[c].el;
+  }
+  const out: NlFrames = { lambda: [], u: [], vm: [], ...(plastic ? { peq: [] } : {}) };
+  const G = new Float64Array(9), s6 = new Float64Array(6), S = new Float64Array(9), Q = new Float64Array(9);
+  const take = (lambda: number, x: Float64Array, cauchyAt: NlResult["cauchyAt"], at: NlResult["at"]) => {
+    const u = new Float32Array(3 * n), vm = new Float32Array(n), pq = plastic ? new Float32Array(n) : null;
+    for (let i = 0; i < n; i++) {
+      const e = E[i];
+      if (e < 0) continue;
+      const px = P[3 * i], py = P[3 * i + 1], pz = P[3 * i + 2], El = grid.elems[e];
+      bas.eval(px, py, pz, El.c, El.s);
+      G.fill(0);
+      let ux = 0, uy = 0, uz = 0;
+      for (let a = 0, o = off[e]; a < nbs[e]; a++, o += 3) {
+        const va = bas.v[a];
+        ux += va * x[o]; uy += va * x[o + 1]; uz += va * x[o + 2];
+        for (let c = 0; c < 3; c++) { const v = x[o + c]; G[c * 3] += v * bas.g[3 * a]; G[c * 3 + 1] += v * bas.g[3 * a + 1]; G[c * 3 + 2] += v * bas.g[3 * a + 2]; }
+      }
+      u[3 * i] = ux; u[3 * i + 1] = uy; u[3 * i + 2] = uz;
+      vm[i] = vonMises(Array.from(cauchyAt(e, px, py, pz, G, s6)));
+      if (pq) pq[i] = at(e, px, py, pz, G, S, Q);
+    }
+    // full: every other frame goes (the first stays), so the frames keep spanning the whole load
+    if (out.lambda.length >= NL_FRAMES) for (const a of [out.lambda, out.u, out.vm, out.peq]) if (a) { const k = (a as unknown[]).filter((_, j) => j % 2 === 0); (a as unknown[]).length = 0; (a as unknown[]).push(...k); }
+    out.lambda.push(lambda); out.u.push(u); out.vm.push(vm);
+    if (pq) out.peq!.push(pq);
+  };
+  return { out, take };
 }
 
 /** The loads of a thermal strain (`StaticProblem.thermo`): traction β ΔT n on its surface, body force −β ∇T. */
@@ -2752,6 +2861,67 @@ export function wetted(tris: ArrayLike<number>, p: ArrayLike<number>, down: Arra
     for (let k = 1; k + 1 < poly.length; k++) out.push(...poly[0], ...poly[k], ...poly[k + 1]);
   }
   return Float64Array.from(out);
+}
+
+/** What a large-deflection solve cannot take (FR-SOL-040): E-SIM-NL<what>. */
+function nonlinearRefusal(pb: StaticProblem) {
+  // bodies may be joined by bonded links (their joins get the same nonlinear face terms as an element face)
+  if (pb.domains?.some(d => d.rigid)) throw new Error("E-SIM-NLRIGID");
+  if (pb.links?.some(l => l.type === "sliding" || l.type === "adhesive")) throw new Error("E-SIM-NLLINKS");
+  if (pb.bolts?.length || pb.welds?.length || pb.connectors?.length) throw new Error("E-SIM-NLJOINTS");
+  if (pb.links?.some(l => l.type === "contact")) throw new Error("E-SIM-NLCONTACT");
+  if (pb.thermo) throw new Error("E-SIM-NLTEMP");
+  if (pb.print) throw new Error("E-SIM-NLPRINT");
+  if (pb.relief) throw new Error("E-SIM-NLRELIEF");
+  if (pb.modal || pb.buckling) throw new Error("E-SIM-NLKIND");
+}
+
+/** The points a large-deflection solve sums over: volume, faces between elements and held support faces. */
+function nonlinearModel(grid: Grid, kOf: (ci: number) => { a: ArrayLike<number>; n: number },
+  facePts: (ca: number, ea: number, eb: number, axis: number) => { a: ArrayLike<number>; n: number },
+  located: (tris: ArrayLike<number>, fn: (e: number, x: number, y: number, z: number, w: number, nrm: number[]) => void) => void,
+  fixed: Support[], A: BlockMatrix, f: Float64Array, x0: Float64Array, p: number, nbs: ArrayLike<number>,
+  lam: ArrayLike<number>, mu: ArrayLike<number>, solve: (b: Float64Array) => Float64Array, iterative: boolean,
+  plasticIn: ((dom: number) => Inside) | null, joins: ArrayLike<number> = []): NlModel {
+  const vol: number[] = [];
+  for (let e = 0; e < grid.elems.length; e++) for (const ci of grid.elems[e].cells) {
+    // a cut cell's fitted points may lie off the body, where the strain is the polynomial carried on: right for the
+    // stiffness, wrong for a yield test. With plasticity those cells take points inside the body (degree p + 1 per
+    // leaf, one level down), which integrate only the plastic part Q (zero while elastic) a little less exactly.
+    const c = grid.cells[ci];
+    const P = plasticIn && c.state !== 1 ? volumePoints(c.lo, c.hi, p + 1, plasticIn(c.dom ?? 0), 1) : kOf(ci);
+    for (let k = 0; k < P.n; k++) { const w = P.a[4 * k + 3]; if (w) vol.push(e, P.a[4 * k], P.a[4 * k + 1], P.a[4 * k + 2], w); }
+  }
+  const faces: number[] = [];
+  for (let c = 0; c < grid.cells.length; c++) {
+    const [i, j, k] = grid.cells[c].ijk, d = grid.cells[c].dom, ea = grid.cells[c].el;
+    const nx = [grid.at(i + 1, j, k, d), grid.at(i, j + 1, k, d), grid.at(i, j, k + 1, d)];
+    for (let axis = 0; axis < 3; axis++) {
+      const cb = nx[axis];
+      if (cb < 0) continue;
+      const eb = grid.cells[cb].el;
+      if (eb === ea) continue;
+      const P = facePts(c, ea, eb, axis);
+      for (let q = 0; q < P.n; q++) {
+        const w = P.a[4 * q + 3];
+        if (w) faces.push(ea, eb, axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0, P.a[4 * q], P.a[4 * q + 1], P.a[4 * q + 2], w);
+      }
+    }
+  }
+  // bonded joins between bodies (11 numbers each, normal from a to b): the same {Q n}·[v] terms as an interior face
+  for (let o = 0; o < joins.length; o += 11) {
+    const w = joins[o + 6];
+    if (w && joins[o + 10] > 0) faces.push(joins[o + 1], joins[o + 2], joins[o + 7], joins[o + 8], joins[o + 9], joins[o + 3], joins[o + 4], joins[o + 5], w);
+  }
+  const held: number[] = [], P = new Float64Array(9);
+  for (const s of fixed) {
+    if (s.spring || !s.tris?.length) continue;
+    located(s.tris, (e, x, y, z, w, nrm) => {
+      holdMatrix(s, nrm, P);
+      held.push(e, x, y, z, w, nrm[0], nrm[1], nrm[2], ...P);
+    });
+  }
+  return { A, f, x0, p, nbs, elems: grid.elems, lam, mu, vol: Float64Array.from(vol), faces: Float64Array.from(faces), held: Float64Array.from(held), solve, iterative };
 }
 
 /** P (row-major 3×3): the projector on the directions a support holds at a point with normal n. */

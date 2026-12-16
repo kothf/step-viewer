@@ -254,6 +254,12 @@ export interface StudySettings {
   range?: { from: number; to: number };
   /** Static studies: inertia relief (FR-SUP-007). The part is held by nothing, its supports are left out, and the loads are balanced by its own inertia. */
   relief?: boolean;
+  /** Static studies of parts and of assemblies of bonded bodies: large deflection (FR-SOL-040). The load is applied in steps and the shape followed as it turns; the material stays elastic. */
+  large?: boolean;
+  /** Static studies of parts and of assemblies of bonded bodies: plasticity (FR-SOL-041). Past the material's yield strength it flows (von Mises), with `tangent` as the slope beyond yield. */
+  plastic?: boolean;
+  /** Plasticity: the stress–strain slope past yield, MPa (absent or 0 = no hardening). */
+  tangent?: number;
   /** Thermal studies: the temperature of the air and the surroundings, °C (default `DEFAULT_AMBIENT`). */
   ambient?: number;
   /** Thermal studies: where the model sits (FR-TBC-010); its factor scales natural convection. Absent = open frame. */
@@ -437,7 +443,7 @@ export const DEFAULT_GAP = 0.1;
 /** Thermal assemblies: still air conducts between bodies facing each other up to this far apart, mm (FR-TCON-004): a resistor lying 1 mm over a board. */
 export const DEFAULT_AIR_SPAN = 2;
 
-export type PlotKind = "vm" | "u" | "ux" | "uy" | "uz" | "sf" | "fsf" | "err" | "temp" | "rise" | "flux" | "dmap" | "cstate";
+export type PlotKind = "vm" | "u" | "ux" | "uy" | "uz" | "sf" | "fsf" | "err" | "temp" | "rise" | "flux" | "dmap" | "cstate" | "peq";
 
 export const DEFAULT_SETTINGS: StudySettings = { passes: 3, energyTol: 2 };
 export const GRAVITY = 9806.65;

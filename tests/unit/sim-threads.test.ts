@@ -168,6 +168,27 @@ test("threads: the equations built on several threads are the same bit for bit",
     assert.deepEqual(many, one);
   } finally { setHelpers([]); setLoopFloor(2e7); }
 });
+test("threads: a nonlinear solve (large deflection and plasticity) on several threads is the same bit for bit", async () => {
+  // the bar again, pulled hard past yield: the material points, residual, Jacobian products and tangent blocks run on the helpers
+  const L = 120, W = 20, lo = [0, -W / 2, -W / 2], hi = [L, W / 2, W / 2];
+  const inside = (x: number, y: number, z: number) => x >= -1e-12 && x <= L + 1e-12 && Math.abs(y) <= W / 2 + 1e-12 && Math.abs(z) <= W / 2 + 1e-12;
+  const end = (x: number, out: boolean) => { const q = [x, -W / 2, -W / 2, x, W / 2, -W / 2, x, W / 2, W / 2, x, -W / 2, -W / 2, x, W / 2, W / 2, x, -W / 2, W / 2]; return out ? q : [...q.slice(0, 3), ...q.slice(6, 9), ...q.slice(3, 6), ...q.slice(9, 12), ...q.slice(15, 18), ...q.slice(12, 15)]; };
+  const run = () => {
+    const r = solveStatic({ lo, hi, inside, h: 13, p: 2, mat: { E: 210000, nu: 0.3 }, fixed: [{ tris: end(0, false) }], loads: [{ tris: end(L, true), force: [0, 0, -9000] }], nonlinear: { plastic: { sy: 250, et: 2000 } } });
+    return [Array.from(r.x), r.nonlinear?.steps.length, r.nonlinear?.plastic?.peq];
+  };
+  const one = run();
+  const ws = Array.from({ length: 3 }, () => new Worker(fileURLToPath(import.meta.url)));
+  await Promise.all(ws.map(w => new Promise(r => w.once("online", r))));
+  setHelpers(ws);
+  setLoopFloor(0);
+  try {
+    const before = threadStats().loops;
+    const many = run();
+    assert.ok(threadStats().loops - before >= 10, JSON.stringify(threadStats()));
+    assert.deepEqual(many, one);
+  } finally { setHelpers([]); setLoopFloor(2e7); for (const w of ws) await w.terminate(); }
+});
 test("threads: a thermal study's equations built on several threads are the same bit for bit", async () => {
   // the same bar: held at 20 °C at one end, a film and radiation at the other, heat made throughout
   const L = 120, W = 20, lo = [0, -W / 2, -W / 2], hi = [L, W / 2, W / 2];

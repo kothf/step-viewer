@@ -63,6 +63,21 @@ test("provider errors are plain words", async () => {
   await assert.rejects(chat(t, C, async () => { throw new TypeError("Failed to fetch"); }), /No answer from the provider/);
 });
 
+test("an empty answer is asked for once more", async () => {
+  const t = { dialect: "openai" as const, base: "https://x/v1", key: "k" };
+  const reply = (content: string) => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
+  let n = 0;
+  assert.equal(await chat(t, C, async () => reply(n++ ? "ok" : "")), "ok");
+  assert.equal(n, 2);
+  n = 0;
+  await assert.rejects(chat(t, C, async () => { n++; return reply(""); }), /empty answer/);
+  assert.equal(n, 2);
+  // A cut-off answer that is not JSON is asked for again too.
+  n = 0;
+  assert.equal(await chat(t, C, async () => n++ ? reply("ok") : new Response("  \n{\"choi", { status: 200 })), "ok");
+  assert.equal(n, 2);
+});
+
 function memStore(): TextStore & { map: Map<string, string> } {
   const map = new Map<string, string>();
   return { map, getItem: k => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: k => void map.delete(k) };

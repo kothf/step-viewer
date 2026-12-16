@@ -1100,6 +1100,41 @@ export interface FlexFeature {
 }
 
 /**
+ * Deform (FR-FT-106): the body holding `face` pushed at a point. `kind` "point": the point nearest `at`
+ * on `face` moves `distance` along `dir` (absent = the face normal there; `flip` turns it round) and the
+ * body round it follows within `radius`, falling off smoothly to nothing; `hold` faces (and a thin band
+ * round them) do not move. Topology is kept: faces keep their names.
+ * `kind` "curve": the model edges `from` (one chain) go onto the curve `to`, matched by share of length
+ * (`flip` turns the match round); the body within `radius` of the edges follows, `hold` as above.
+ * `kind` "push": the body holding `tool` (another body of the part) grown by `clearance` is pressed into
+ * the body holding `face` along `dir` (absent = into `face`, against its normal); what the tool covers
+ * goes to its far side. The tool body goes unless `keep`.
+ */
+export interface DeformFeature {
+  id: string; type: "deform"; name: string; suppressed?: boolean;
+  kind: "point" | "curve" | "push" | "freeform";
+  /** Freeform (10c): grid points across × along the face's UV box (3..9 each). */
+  grid?: [number, number];
+  /** Freeform: the face keeps its tangent plane along its edges (smooth with its neighbours). */
+  g1?: boolean;
+  /** Freeform: moved inner grid points, displacement in part mm. */
+  moves?: { i: number; j: number; d: V3 }[];
+  from?: EdgeRef[];
+  to?: SweepPath;
+  tool?: FaceRef;
+  clearance?: Num;
+  keep?: boolean;
+  /** The face pushed; `at` is the clicked point on it (part mm). Absent while the command waits for a click. */
+  face?: FaceRef;
+  at?: V3;
+  dir?: "normal" | "x" | "y" | "z";
+  flip?: boolean;
+  distance: Num;
+  radius: Num;
+  hold?: FaceRef[];
+}
+
+/**
  * Imported body (FR-FT-130, FR-BODY-005): the exact B-rep of a STEP/IGES/BREP file, kept as BREP text
  * in the document. Faces are named `<id>:f<i>` in the file's order. `heal` (FR-FT-131) sews the faces
  * with `tol` and fixes the result into solids; the rebuild reports the check before and after.
@@ -1286,7 +1321,7 @@ export interface FeatureNote {
 export type Feature = (SheetFeature | SketchFeature | ExtrudeFeature | RevolveFeature | FilletFeature | ChamferFeature | PlaneFeature | AxisFeature | PointFeature | CsysFeature
   | ShellFeature | DraftFeature | MirrorFeature | LinearPatternFeature | CircularPatternFeature | SketchPatternFeature | HoleFeature | ThreadFeature
   | HelixFeature | SweepFeature | RouteFeature | LoftFeature | RibFeature | SplitFeature | CurveFeature | SweepSurfFeature | Sketch3dFeature
-  | CombineFeature | IndentFeature | SplitBodyFeature | DeleteBodyFeature | MoveBodyFeature | ImportFeature | HealFeature | ScaleFeature | DeleteFaceFeature | MoveFaceFeature | DomeFeature | WrapFeature | FlexFeature
+  | CombineFeature | IndentFeature | SplitBodyFeature | DeleteBodyFeature | MoveBodyFeature | ImportFeature | HealFeature | ScaleFeature | DeleteFaceFeature | MoveFaceFeature | DomeFeature | WrapFeature | FlexFeature | DeformFeature
   | PlaneSurfFeature | ExtrudeSurfFeature | OffsetSurfFeature | KnitFeature | ThickenFeature | ReplaceFaceFeature | RevolveSurfFeature | LoftSurfFeature | TrimSurfFeature | FillSurfFeature | ExtendSurfFeature | UntrimSurfFeature | IntersectFeature
   | WeldFeature | CustomFeature) & FeatureNote;
 export type FeatureType = Feature["type"];

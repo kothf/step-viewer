@@ -134,8 +134,16 @@ async function send(r: HttpRequest, fetchFn: Fetch, signal?: AbortSignal): Promi
   try { return JSON.parse(text); } catch { throw new ProviderError("The provider's answer is not JSON"); }
 }
 
+/** Hiccups seen on OpenRouter: an empty answer, or a cut-off one that is not JSON. Each is asked for once more. */
+const AGAIN = ["The provider sent an empty answer", "The provider's answer is not JSON"];
+
+/** One answer; a hiccup (AGAIN) is asked for once more. */
 export async function chat(t: Target, c: ChatInput, fetchFn: Fetch = fetch.bind(globalThis), signal?: AbortSignal): Promise<string> {
-  return chatText(t.dialect, await send(chatRequest(t, c), fetchFn, signal));
+  try { return chatText(t.dialect, await send(chatRequest(t, c), fetchFn, signal)); }
+  catch (e) {
+    if (!(e instanceof ProviderError) || !AGAIN.includes(e.message) || signal?.aborted) throw e;
+    return chatText(t.dialect, await send(chatRequest(t, c), fetchFn, signal));
+  }
 }
 
 export async function listModels(t: Target, fetchFn: Fetch = fetch.bind(globalThis), signal?: AbortSignal): Promise<string[]> {

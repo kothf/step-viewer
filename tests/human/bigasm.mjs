@@ -41,6 +41,45 @@ async function fps() {
   const n = await pg.evaluate(() => { cancelAnimationFrame(window.__raf); return window.__frames; });
   return +(n / ((Date.now() - t0) / 1000)).toFixed(1);
 }
+// 2c (FR-ASM-042): time per picture while the view turns, simpler meshes on and off (gl.finish waits for the
+// software GL), and what the batch drew.
+async function turning(lod) {
+  return pg.evaluate(async lod => {
+    const v = window.__sv.viewer, gl = v.renderer.getContext(), T = window.__sv.THREE ?? null;
+    v.batch.lodEnabled = lod;
+    const tgt = v.controls.target, cam = v.camera;
+    const cpu = [], all = [];
+    for (let i = 0; i < 24; i++) {
+      const dx = cam.position.x - tgt.x, dy = cam.position.y - tgt.y, a = 0.03;
+      cam.position.x = tgt.x + dx * Math.cos(a) - dy * Math.sin(a);
+      cam.position.y = tgt.y + dx * Math.sin(a) + dy * Math.cos(a);
+      cam.lookAt(tgt);
+      v.lastMoveAt = performance.now();
+      const t0 = performance.now();
+      v.render();
+      const t1 = performance.now();
+      gl.finish();
+      cpu.push(t1 - t0); all.push(performance.now() - t0);
+      await new Promise(r => setTimeout(r, 0));
+    }
+    const med = a => +a.sort((x, y) => x - y)[a.length >> 1].toFixed(1);
+    const lodInfo = { ...v.batch.lod };
+    v.lastMoveAt = -Infinity; v.batch.lodEnabled = true; v.render();
+    return { cpu: med(cpu), finish: med(all), lod: lodInfo, info: { calls: v.renderer.info.render.calls, tris: v.renderer.info.render.triangles } };
+  }, lod);
+}
+// R2-3: the still picture with simpler meshes on and off (read back right after drawing).
+async function stillDiff() {
+  return pg.evaluate(() => {
+    const v = window.__sv.viewer, gl = v.renderer.getContext();
+    const grab = () => { v.lastMoveAt = -Infinity; v.render(); const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, a = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+    v.batch.lodEnabled = true; const a = grab();
+    v.batch.lodEnabled = false; const b = grab();
+    v.batch.lodEnabled = true; v.render();
+    let d = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 6) d++;
+    return { share: +(100 * d / (a.length / 4)).toFixed(3), pixels: d };
+  });
+}
 const rows = [];
 // SAVED=1 opens the files the app saved (with their display meshes, as users' files are): SAVE=1 writes them first.
 const tag = process.env.SAVED ? "-saved" : "";
@@ -55,6 +94,12 @@ for (const [k, file0, comps] of [["a", "big-a.mcadasm", 500], ["b", "big-b.mcada
   }
   r.fps = await fps();
   await pg.waitForTimeout(800);
+  if (!process.env.NOLOD) {
+    r.turnLod = await turning(true);
+    r.turnFull = await turning(false);
+    r.still = await stillDiff();
+    check(`BA-${k}-lod`, r.turnLod.lod.tris < r.turnFull.info.tris && r.still.share < 0.5, "while turning fewer triangles are drawn; the still picture is the same (R2-3)", { lod: r.turnLod, full: r.turnFull, still: r.still });
+  }
   r.batch = await pg.evaluate(() => ({ on: window.__sv.viewer.batch.active, parts: window.__sv.viewer.batch.count, builds: window.__sv.viewer.batch.builds }));
   // R2-4: a click on a component still picks it (Smart measure shows what was hit).
   const box = await pg.locator("#viewport").boundingBox();
