@@ -1784,6 +1784,15 @@ dialog.wide { width: min(760px, calc(100vw - 32px)); max-width: min(760px, calc(
 .lk-dlg .lk-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; margin: 6px 0; }
 .lk-dlg .lk-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 .lk-dlg .row.end { position: sticky; bottom: -16px; margin: 12px -16px -16px; padding: 10px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); z-index: 1; }
+.lk-dlg .lk-lim { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; padding: 6px 10px; }
+.lk-dlg .lk-lim summary { cursor: pointer; min-height: 28px; display: list-item; }
+.lk-dlg .lk-lrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: end; margin: 6px 0; }
+.lk-dlg .lk-lrow > .lk-check { flex: 1 0 100%; }
+.lk-dlg .lk-lf { display: flex; flex-direction: column; gap: 2px; font-size: 0.9em; }
+.lk-dlg .lk-lf input { width: 9ch; font-variant-numeric: tabular-nums; }
+.lk-dlg .lk-lf input:disabled { opacity: 0.6; }
+.lk-dlg .lk-lf input[aria-invalid="true"] { border-color: var(--danger); }
+.lk-dlg .lk-skn input { width: 7ch; }
 @media (max-width: 767px) { .lk-dlg .lk-body { grid-template-columns: minmax(0, 1fr); } }
 .choose-opts { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 .choose-opts .btn { justify-content: flex-start; text-align: left; }

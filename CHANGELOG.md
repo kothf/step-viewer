@@ -5,11 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1002.0] - 2026-12-16
+## [1.1003.0] - 2026-12-16
 
 ### Fixed
 
 - Edit in context: the assembly around the part now follows the display style buttons (Shaded with edges, Shaded, Wireframe, Hidden lines removed, X-ray) and the section view, which left it a see-through grey whatever was chosen. Under Return to assembly a new choice says how the assembly is drawn: See-through (as before), Solid or Off; it is kept for the next time. With Off, or where a section cuts it away, its faces and edges can no longer be picked for sketches or converted.
+
+## [1.1002.0] - 2026-12-16
+
+### Added
+
+- Linkage from a path, limits: a new Limits section in the window fixes the crank pivot or the rocker pivot at a typed place, keeps both pivots inside a region (drawn on the canvas) and sets the longest and the shortest bar. A limit switched off keeps its values. With limits on, the search tries more linkages, and the results table gets a Limits column that says Kept or names what a result misses when none keeps them all. Limits that cannot all hold (the shortest bar longer than the longest, pivots outside their region, pivots farther apart than the longest bar) are named under the section and keep Find off; a word typed as a limit is refused in its field.
+- Linkage from a path, points from a sketch: with a part open, Choose a shape also lists its sketches; choosing one spreads the number of points you set evenly along its curves, in the sketch's own axes (a closed outline gives a closed path).
+
+### Fixed
+
+- Linkage from a path says "One linkage found." instead of "1 linkages found."
 
 ## [1.1001.0] - 2026-12-16
 
@@ -7157,7 +7168,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1002.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1003.0...HEAD
+[1.1003.0]: https://github.com/kothf/step-viewer/compare/v1.1002.0...v1.1003.0
 [1.1002.0]: https://github.com/kothf/step-viewer/compare/v1.1001.0...v1.1002.0
 [1.1001.0]: https://github.com/kothf/step-viewer/compare/v1.1000.0...v1.1001.0
 [1.1000.0]: https://github.com/kothf/step-viewer/compare/v1.999.0...v1.1000.0
