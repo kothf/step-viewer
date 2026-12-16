@@ -321,8 +321,8 @@ for (const sh of LIST) {
     table.why2 = await pg.evaluate(() => document.querySelector("[data-v=fdbuildwhy]")?.textContent ?? "");
     typed = (typed ?? "") + "thru ";
   }
-  // A shaft length, pin size or place count the sheet does not print (a family table): type a plain one (10 mm shaft, Ø0.6 pin, 2 places), as a person would.
-  for (const [key, v] of [["h", "10"], ["d", "0.6"], ["nx", "2"]]) {
+  // A shaft length, pin size or place count the sheet does not print (a family table): type a plain one (10 mm shaft, Ø0.6 pin, 2 places, 3 mm leads, 2.54 pitch), as a person would.
+  for (const [key, v] of [["h", "10"], ["d", "0.6"], ["nx", "2"], ["len", "3"], ["px", "2.54"]]) {
     for (let k = 0; k < 6 && !table.canBuild; k++) {
       const f = (await pg.$$(`[data-fd-v$=":${key}"]`))[k];
       if (!f) break;
