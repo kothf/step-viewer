@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-16
+
+### Added
+
+- Linkage from a path (New ▾ ▸ Linkage from a path…, also in the File menu): type or click the points a coupler point should pass through (or start from a preset: oval, D-shaped step, straight line, arc), say whether the path is closed, and Find searches for four-bar linkages that follow it. The results come as a table, best first, with how far each is off at the points and along the path, its smallest transmission angle and its longest bar; a linkage with a poor angle (under 30°) or that will not turn fully is marked. The chosen one is drawn over the path and turns with the crank slider or Play. Make assembly builds it: ground, crank, coupler and rocker parts, hinge mates, a motor on the crank and a motion study "Crank turn" that traces the coupler point. A word typed as a coordinate is refused in its field. Help topic "Linkage from a path". Requirements and pass numbers in docs/FRS-linkage.md (LS1; path from a sketch, fixed pivots, timing and slider-crank are the next slices).
+
 ## [1.999.0] - 2026-12-16
 
 ### Added
@@ -7138,7 +7144,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.999.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/kothf/step-viewer/compare/v1.999.0...v2.0.0
 [1.999.0]: https://github.com/kothf/step-viewer/compare/v1.998.0...v1.999.0
 [1.998.0]: https://github.com/kothf/step-viewer/compare/v1.997.0...v1.998.0
 [1.997.0]: https://github.com/kothf/step-viewer/compare/v1.996.0...v1.997.0

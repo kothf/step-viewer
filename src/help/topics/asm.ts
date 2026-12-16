@@ -275,4 +275,31 @@ ${fig("motion-study", "Исследование движения: вращате
 ${tryIt("asm:motion", "Начать исследование движения")}
 `,
   },
+  {
+    id: "linkage", group: "asm", title: ["Linkage from path", "Механизм по траектории"], keys: "four-bar linkage synthesis coupler crank rocker path четырёхзвенник шатун кривошип коромысло синтез",
+    en: `
+<p><b>Linkage from path…</b> in the ▾ menu next to New part (or File ▸ Linkage from path…) designs a four-bar linkage whose coupler point follows the path you want.</p>
+<ul class="hp-pts">
+<li><b>Points</b>: click in the drawing to add a point, drag one to move it, right-click to remove it, or type X and Y in the table (in the units shown in the status bar). Use 5 to 40 points. <b>Choose a shape…</b> fills in a straight line, an oval, a step or an arc to start from; <b>Undo</b> in the note brings the old points back.</li>
+<li><b>The path closes on itself</b>: ticked, the point goes round all the points once per crank turn (an oval, a step); unticked, it passes them in order within one turn and then comes back (a straight line).</li>
+<li><b>Find linkage</b> searches for linkages whose crank turns all the way round and shows up to five, best first, with how far the path is off at your points and along the whole path (as a share of the path's size) and the smallest transmission angle. Below 30° the linkage can bind; such results are marked. <b>Stop</b> ends the search.</li>
+<li>Pick a result to see its path in orange over yours; the <b>Crank angle</b> slider and <b>Play</b> move the linkage.</li>
+<li><b>Make assembly</b> builds it as a new assembly: the ground with both pivots, the crank, the coupler with the coupler point and the rocker, joined by pins, and a motion study <b>Crank turn</b> with a motor on the crank and the coupler point's path traced. Press Play there to see it follow your path.</li>
+<li>Limits: four-bar linkages in one plane only; a path with sharp corners can only be followed roughly; the links are plain bars sized from the linkage.</li>
+</ul>
+${tryIt("file:new-linkage", "Design a linkage")}
+`,
+    ru: `
+<p><b>Механизм по траектории…</b> в меню ▾ рядом с «Новая деталь» (или Файл ▸ Механизм по траектории…) подбирает четырёхзвенник, точка шатуна которого проходит по нужной вам траектории.</p>
+<ul class="hp-pts">
+<li><b>Точки</b>: щелчок по рисунку добавляет точку, перетаскивание двигает её, правый щелчок удаляет, или введите X и Y в таблице (в единицах, показанных в строке состояния). Нужно от 5 до 40 точек. <b>Выберите форму…</b> подставляет прямую, овал, шаг или дугу для начала; <b>Отменить</b> в сообщении возвращает прежние точки.</li>
+<li><b>Траектория замкнута</b>: с отметкой точка обходит все точки за один оборот кривошипа (овал, шаг); без неё проходит их по порядку за один оборот и возвращается (прямая).</li>
+<li><b>Найти механизм</b> ищет механизмы с кривошипом, делающим полный оборот, и показывает до пяти, лучшие первыми, с отклонением в ваших точках и вдоль всей траектории (в долях её размера) и наименьшим углом передачи. Ниже 30° механизм может заклинить; такие результаты отмечены. <b>Стоп</b> прерывает поиск.</li>
+<li>Выберите результат, чтобы увидеть его траекторию оранжевым поверх вашей; ползунок <b>Угол кривошипа</b> и <b>Воспроизвести</b> двигают механизм.</li>
+<li><b>Построить сборку</b> строит его как новую сборку: стойку с двумя шарнирами, кривошип, шатун с точкой шатуна и коромысло, соединённые пальцами, и исследование движения <b>Crank turn</b> с двигателем на кривошипе и траекторией точки шатуна. Нажмите там «Воспроизвести», чтобы увидеть, как она идёт по вашей траектории.</li>
+<li>Ограничения: только плоские четырёхзвенники; траекторию с острыми углами можно пройти лишь приблизительно; звенья — простые планки по размерам механизма.</li>
+</ul>
+${tryIt("file:new-linkage", "Подобрать механизм")}
+`,
+  },
 ];
