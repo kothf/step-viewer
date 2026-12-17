@@ -118,6 +118,8 @@ import { gestureGuide } from "../gestureUi";
 import { onViewItems, viewItemShown } from "../viewItems";
 import { loadMacros } from "../script/macros";
 import { boxFilled, boxItems, boxKeys, clearBox, removeBoxItem, type BoxItem } from "./boxClear";
+import type { Study } from "../sim/types";
+import { lightenedDoc } from "../topo/makePart";
 import { autosaveDelay, getPref, loadPrefs, newPartMaterial, onPrefs, qualityFactor, stepFor, type Prefs } from "../prefs";
 
 /** A drag handle in the view: an arrow, or the revolve angle grip (`ang`: centre on the axis, unit axis, radius vector at 0°). */
@@ -1192,6 +1194,33 @@ export class ModelController {
     doc.features.push({ id: uid("f_"), type: "import", name: "Imported1", file: fileName, brep: r.brep, tol: { v: 0.1 } });
     this.load(doc, "", null);
     return { ...r.report, faces: r.faces };
+  }
+
+  /**
+   * Topology optimisation TO2 (FR-TOP-008/009): the kept shape of study `st` (triangles in this part's mm) becomes a
+   * faceted solid, and a new part = this part + that solid as an Imported body + a Combine common, with a static
+   * study holding the topology study's supports and loads. The new part opens on its own tab; this one stays.
+   */
+  async fromTopology(tris: Float32Array, st: Study): Promise<boolean> {
+    const src = this.store?.doc;
+    if (!src) return false;
+    let r: { brep: string };
+    try { r = await this.kernel.meshBody(tris, null, false); }
+    catch (err) {
+      const msg = (err as Error).message;
+      toast(msg === "E-MESH-EMPTY" ? t("The result keeps nothing to make a part from.") : t("No part could be made from the shape: {msg}", { msg }), true);
+      return false;
+    }
+    let doc: PartDoc;
+    try {
+      doc = lightenedDoc(src, st, r.brep, { part: t("{name} lightened", { name: src.name }), study: t("{name} check", { name: st.name }) });
+    } catch {
+      toast(t("The study names no face, so no part could be made."), true);
+      return false;
+    }
+    this.load(doc, "", null);
+    toast(t("Made {name}: solve its study to check it.", { name: doc.name }));
+    return true;
   }
 
   isPartName(name: string) { return name.toLowerCase().endsWith(PART_EXT); }

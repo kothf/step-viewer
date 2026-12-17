@@ -9,7 +9,7 @@ import type { Viewer } from "../viewer/Viewer";
 import type { SimModel } from "../sim/model";
 import type { Study } from "../sim/types";
 import { TopoClient, TOPO_STOPPED } from "./client";
-import { isoSurface, meshVolume } from "./iso";
+import { isoSurface, largestPiece, meshVolume } from "./iso";
 import type { TopoInput, TopoOutcome, TopoShape } from "./run";
 import { LEVEL_CELLS, LEVEL_LABEL, TARGET_MAX, TARGET_MIN, TOPO_MAX_IT, parseTarget, topoOf, type TopoLevel } from "./study";
 
@@ -28,6 +28,8 @@ export interface TopoHost {
   keyOf(st: Study): string;
   /** The shape went on or off the model (the part's planes are left off while it shows). */
   shapeShown?(on: boolean): void;
+  /** A new part from the kept shape (triangles in part mm) with a static study to check it; false = none made. */
+  makePart?(tris: Float32Array, st: Study): Promise<boolean>;
 }
 
 interface Kept {
@@ -44,6 +46,8 @@ const num = (v: number, digits = 3) => String(Number(v.toPrecision(digits)));
 const pct = (v: number) => `${Math.round(v * 100)} %`;
 const LEVELS: TopoLevel[] = ["coarse", "medium", "fine"];
 export const ISO_MIN = 0.2, ISO_MAX = 0.8, ISO_DEFAULT = 0.5;
+/** Cells the kept shape grows by before it becomes a part: the part's own faces then cut it back exactly. */
+export const PART_GROW = 2;
 const SHAPE_COLOR = 0x5b8def;
 
 /** Mass in kg of a volume in mm³ at a density in g/cm³. */
@@ -55,6 +59,8 @@ export class TopoView {
   private results = new Map<string, Kept>();
   /** The study being solved and the shape so far (drawn while it runs). */
   private solving: string | null = null;
+  /** A part is being made from the result. */
+  private making = false;
   private live: TopoShape | null = null;
   private step = 0;
   private bad = new Map<string, { text: string; msg: string }>();
@@ -111,8 +117,10 @@ export class TopoView {
       + dd("toposteps", t("Steps"), String(o.steps.length))
       + `</dl>`;
     html += `<p class="sim-note muted" data-v="topogrid">${esc(t("{n} cells of {h} mm, {s} s", { n: o.live.toLocaleString(), h: num(o.grid.h, 3), s: num(k.ms / 1000, 3) }))}</p>`;
-    html += `<p class="sim-note muted" data-v="topoadvice">${esc(t("A suggestion to model from: draw the new part after it, then check it with a static study."))}</p>`;
-    html += `<p class="sim-acts"><button class="btn small" data-a="toposhow" aria-pressed="${this.shown}">${esc(t(this.shown ? "Hide the shape" : "Show the shape"))}</button> ${go("Solve again", stale)}</p>`;
+    html += `<p class="sim-note muted" data-v="topoadvice">${esc(t("Opens this shape in a new document with a static study to check it. Its surface is faceted, so model the finished design over it."))}</p>`;
+    const partWhy = !this.host.makePart ? t("Only a part can be made from a part's study.") : stale ? t("Solve again first: the result is out of date.") : this.making ? t("A part is being made.") : "";
+    const part = `<button class="btn small${stale ? "" : " primary"}" data-a="topopart"${partWhy || this.solving ? ` disabled title="${esc(partWhy)}"` : ""}>${esc(t(this.making ? "Making the part…" : "Make a part"))}</button>`;
+    html += `<p class="sim-acts">${part} <button class="btn small" data-a="toposhow" aria-pressed="${this.shown}">${esc(t(this.shown ? "Hide the shape" : "Show the shape"))}</button> ${go("Solve again", stale)}</p>`;
     return html + `</div>`;
   }
 
@@ -154,7 +162,22 @@ export class TopoView {
   /** A button of the Results section; true when it was one of them. */
   treeClick(a: string | undefined): boolean {
     if (a === "toposhow") { this.shown = !this.shown; this.sync(); this.host.render(); this.host.legend(); return true; }
+    if (a === "topopart") { void this.makePart(); return true; }
     return false;
+  }
+
+  /**
+   * TO2 (FR-TOP-008): the kept shape at the shown threshold, grown two cells so the part's own faces cut it back
+   * (the common keeps them exact), handed to the host to make the new part.
+   */
+  private async makePart() {
+    const st = this.host.study(), k = st ? this.kept(st) : null;
+    if (!st || !k || this.making || !this.host.makePart || k.key !== this.host.keyOf(st)) return;
+    this.making = true; this.host.render();
+    try {
+      const tris = largestPiece(isoSurface(k.out.grid, k.out.x, k.out.kind, this.iso, PART_GROW));
+      await this.host.makePart(tris, st);
+    } finally { this.making = false; this.host.render(); }
   }
 
   /** Runs the optimiser on an input made by `topoInput`. Throws the error codes for the caller to show. */

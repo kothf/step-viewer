@@ -128,7 +128,7 @@ let failures = 0;
 const check = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"} ${msg}`); if (!cond) failures++; };
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 // Shards: SMOKE_SHARD=i/n runs only the blocks marked inShard(k) with (k - 1) % n + 1 === i (CI runs
-// 1/6 … 6/6 as parallel jobs); unset, every block runs. A block must not rely on what another block
+// 1/7 … 7/7 as parallel jobs); unset, every block runs. A block must not rely on what another block
 // left behind (blocks 1 and 2 hold several sections that share `page`). A new section goes in its own
 // `if (inShard(k)) { … }` block, k = the shard with the shortest time (printed at the end of a run).
 const [shardI, shardN] = (process.env.SMOKE_SHARD || "1/1").split("/").map(Number);
@@ -17561,7 +17561,7 @@ try {
 
   // --- Buckling study (1.936.0): a 20 × 20 × 200 steel bar held at one end and pushed on the other with 10 kN.
   // Euler, fixed-free: P = π² E I / (4 L²) = π² · 210 000 · 13 333 / 160 000 = 172.7 kN, so the lowest load factor is 17.3. ---
-  if (inShard(4)) {
+  if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const bp = await ctx.newPage();
     bp.on("pageerror", e => errors.push(e.message));
@@ -17888,6 +17888,25 @@ try {
       && res && !res.stale && Math.abs(res.vol - 0.35) < 0.02 && res.c > 1.5 * res.cFull && res.cFull > 20 && res.kept > 0 && res.live > 4000 && r1.drawn && r1.shown && tab.legend && /\d/.test(tab.shown) && tab.wide <= 0 && tab.ghost
       && r2.iso === 0.8 && r2.shapeVol < r1.shapeVol && r3.result.stale && stale && left.length === 0,
       `topology 1.1004: a topology study of a held plate keeps 35 % of it, softer than the whole plate, with the loaded face kept; the threshold shows less; a changed load makes it stale; the tab is translated (${JSON.stringify({ start, set, bad, setup, r1, tab, iso: r2.iso, shape: [r1.shapeVol, r2.shapeVol], stale: [r3.result?.stale, stale], left: left.slice(0, 6) })})`);
+    // TO2: with the load back the shape is current again; Make a part opens a new part cut back to it, with a check study
+    await tp.click('#sim-tree .sim-loads .sim-row [data-a="edit"]');
+    await tp.fill('#sim-pm [data-n="c1"]', "-1 kN");
+    await tp.keyboard.press("Tab");
+    await tp.click("#sim-pm .pm-ok");
+    await settle();
+    await tp.evaluate(() => { const r = document.querySelector('#sim-legend [data-k="topoiso"]'); r.value = "0.5"; r.dispatchEvent(new Event("input", { bubbles: true })); r.dispatchEvent(new Event("change", { bubbles: true })); });
+    const srcVol = await tp.evaluate(() => window.__sv.model.last().props.volume);
+    const partBtn = await tp.evaluate(() => { const b = document.querySelector('#sim-tree [data-a="topopart"]'); return b ? { text: b.textContent.trim(), off: b.disabled } : null; });
+    await tp.click('#sim-tree [data-a="topopart"]');
+    await tp.waitForFunction(() => /lightened/.test(window.__sv.model.store.doc.name), null, { timeout: 120000 });
+    await settle();
+    await tp.waitForFunction(() => window.__sv.model.store.doc.features.length === (window.__sv.model.last()?.statuses ?? []).length, null, { timeout: 120000 });
+    const made = await tp.evaluate(() => { const d = window.__sv.model.store.doc, l = window.__sv.model.last();
+      return { types: d.features.map(f => f.type), bad: l.statuses.filter(x => !x.ok).length, vol: l.props.volume, solids: l.props.bodies ?? null,
+        studies: (d.studies ?? []).map(x => [x.kind, x.supports.length, x.loads.length]) }; });
+    check(partBtn && partBtn.text === "Make a part" && !partBtn.off && made.types.slice(-2).join() === "import,combine" && made.bad === 0
+      && Math.abs(made.vol / srcVol - 0.35) < 0.08 && JSON.stringify(made.studies) === '[["static",1,1]]',
+      `topology 1.1005: Make a part gives the plate cut back to the kept shape with a static check study (${JSON.stringify({ partBtn, made, srcVol })})`);
     await ctx.close();
   }
 
