@@ -8015,7 +8015,7 @@ try {
   }
 
   // --- sim 1.742: results are saved with the part (inside it, or as a .mcadres file beside it) and come back on open ---
-  if (inShard(3)) {
+  if (inShard(5)) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const mp = await ctx.newPage();
     mp.on("pageerror", e => errors.push(e.message));
