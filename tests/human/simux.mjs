@@ -15,7 +15,7 @@ await pg.waitForTimeout(400);
 await snap(pg, "empty-structural");
 console.log("TREE-EMPTY", await text("#sim-tree"));
 const startBtns = () => pg.evaluate(() => [...document.querySelectorAll("#sim-tree .sim-empty .sim-start button")].map(b => `${b.dataset.a}${b.classList.contains("primary") ? "*" : ""}`).join(" "));
-check("UX-1", (await startBtns()) === "new* newmodal newbuckling", "No study, Structural: New static study (primary), New modal study and New buckling study, each with what it answers", await startBtns());
+check("UX-1", (await startBtns()) === "new* newmodal newbuckling newtopology", "No study, Structural: New static study (primary), New modal study, New buckling study and New topology study, each with what it answers", await startBtns());
 console.log("BAR", await text("#sim-tools"));
 await pg.click('#sim-tools [data-s="mode-thermal"]');
 await pg.waitForTimeout(300);
