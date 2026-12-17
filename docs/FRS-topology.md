@@ -59,6 +59,10 @@ Measured (TO1 core, 2026-12-16): R1 157 iterations against 156, final compliance
 
 R5. App bracket (a part with a hole, fixed at the hole, loaded at the far face): the result is one connected body, kept volume share at the target ± 1 %, and the compliance falls with every level (Coarse > Medium > Fine is not required, but each must be lower than the uniform-density design's).
 
+R6 (TO2). Make a part: the kept surface is grown by 2 grid cells (`PART_GROW`, so thin members survive the cut), made a faceted solid by mesh to solid without exact faces, and cut from the part by a Combine common, so the part's own faces (and the study's supports and loads on them) keep their names.
+- Unit: a bar Ø40 × 100 cut by a 50 × 10 slab gives the circular band's volume within 0.2 %, and `f1:start` / `f1:end` are still there (`tests/unit/topoMakePart.test.ts`).
+- App beam 100 × 20 × 20 mm, target 0.4, measured in node: Coarse mesh to solid 2.8 s + common 4.0 s, 3,610 faces, volume share 0.378; Fine 6.4 + 8.3 s, 10,521 faces, 0.402. Pass: the made part's share is within 0.05 of the target, every feature builds, and its static study solves with the same supports and loads, moving more than the whole part does.
+
 ## 5. Limits named up front
 
 - Results depend on the grid: thin members smaller than two elements disappear; Fine (40k elements) is about 2 mm on a 100 mm × 20 mm × 20 mm part.

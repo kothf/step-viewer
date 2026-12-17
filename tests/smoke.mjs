@@ -17888,6 +17888,25 @@ try {
       && res && !res.stale && Math.abs(res.vol - 0.35) < 0.02 && res.c > 1.5 * res.cFull && res.cFull > 20 && res.kept > 0 && res.live > 4000 && r1.drawn && r1.shown && tab.legend && /\d/.test(tab.shown) && tab.wide <= 0 && tab.ghost
       && r2.iso === 0.8 && r2.shapeVol < r1.shapeVol && r3.result.stale && stale && left.length === 0,
       `topology 1.1004: a topology study of a held plate keeps 35 % of it, softer than the whole plate, with the loaded face kept; the threshold shows less; a changed load makes it stale; the tab is translated (${JSON.stringify({ start, set, bad, setup, r1, tab, iso: r2.iso, shape: [r1.shapeVol, r2.shapeVol], stale: [r3.result?.stale, stale], left: left.slice(0, 6) })})`);
+    // TO2: with the load back the shape is current again; Make a part opens a new part cut back to it, with a check study
+    await tp.click('#sim-tree .sim-loads .sim-row [data-a="edit"]');
+    await tp.fill('#sim-pm [data-n="c1"]', "-1 kN");
+    await tp.keyboard.press("Tab");
+    await tp.click("#sim-pm .pm-ok");
+    await settle();
+    await tp.evaluate(() => { const r = document.querySelector('#sim-legend [data-k="topoiso"]'); r.value = "0.5"; r.dispatchEvent(new Event("input", { bubbles: true })); r.dispatchEvent(new Event("change", { bubbles: true })); });
+    const srcVol = await tp.evaluate(() => window.__sv.model.last().props.volume);
+    const partBtn = await tp.evaluate(() => { const b = document.querySelector('#sim-tree [data-a="topopart"]'); return b ? { text: b.textContent.trim(), off: b.disabled } : null; });
+    await tp.click('#sim-tree [data-a="topopart"]');
+    await tp.waitForFunction(() => /lightened/.test(window.__sv.model.store.doc.name), null, { timeout: 120000 });
+    await settle();
+    await tp.waitForFunction(() => window.__sv.model.store.doc.features.length === (window.__sv.model.last()?.statuses ?? []).length, null, { timeout: 120000 });
+    const made = await tp.evaluate(() => { const d = window.__sv.model.store.doc, l = window.__sv.model.last();
+      return { types: d.features.map(f => f.type), bad: l.statuses.filter(x => !x.ok).length, vol: l.props.volume, solids: l.props.bodies ?? null,
+        studies: (d.studies ?? []).map(x => [x.kind, x.supports.length, x.loads.length]) }; });
+    check(partBtn && partBtn.text === "Make a part" && !partBtn.off && made.types.slice(-2).join() === "import,combine" && made.bad === 0
+      && Math.abs(made.vol / srcVol - 0.35) < 0.08 && JSON.stringify(made.studies) === '[["static",1,1]]',
+      `topology 1.1005: Make a part gives the plate cut back to the kept shape with a static check study (${JSON.stringify({ partBtn, made, srcVol })})`);
     await ctx.close();
   }
 

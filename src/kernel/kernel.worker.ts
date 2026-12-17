@@ -62,7 +62,7 @@ export type KernelRequest =
   | { id: number; type: "modelStep"; name: string; color: [number, number, number] }
   | { id: number; type: "importBody"; buffer: ArrayBuffer; name: string }
   | { id: number; type: "importBodies"; buffer: ArrayBuffer; name: string }
-  | { id: number; type: "meshBody"; pos: Float32Array; index: Uint32Array | null }
+  | { id: number; type: "meshBody"; pos: Float32Array; index: Uint32Array | null; exact?: boolean }
   /** Structural analysis (FR-SARC-012): the last evaluated body as fine triangles with their faces' names. */
   | { id: number; type: "simGeo"; lin: number; ang: number }
   /** Structural analysis of an assembly (FR-CON-001): the shown components as fine triangles, each solid also on its own. */
@@ -370,7 +370,7 @@ self.onmessage = async (e: MessageEvent<KernelRequest>) => {
     } else if (r.type === "meshBody") {
       // Mesh to solid (FR-MESH-001/002): triangles from an STL/OBJ/3MF become a faceted solid, written as BREP text
       const oc = kernel.module;
-      const m = meshSolid(oc, r.pos, r.index);
+      const m = meshSolid(oc, r.pos, r.index, r.exact === false ? { exact: false } : {});
       const path = `/mesh${r.id}.brep`;
       oc.BRepTools.Write_4(m.shape, path, false, false, oc.TopTools_FormatVersion.TopTools_FormatVersion_CURRENT, new oc.Message_ProgressRange_1());
       const brep = oc.FS.readFile(path, { encoding: "utf8" }) as string;

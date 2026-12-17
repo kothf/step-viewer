@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1006.0] - 2026-12-17
+
+### Added
+
+- Topology study ▸ Make a part: the shape a topology study found opens as a new part document. It holds the part's own features, the shape as an inserted body (Kept shape) and a Lighten feature that keeps only the material inside it, so the part's faces, holes and kept faces stay exact. The new part comes with a static study ("… check") that has the same supports and loads, so Solve tells at once how far it bends and how stressed it is. When the shape at the chosen threshold falls into pieces, the largest piece is used. The shape's surface is faceted: model the finished design over it.
+
 ## [1.1005.0] - 2026-12-17
 
 ### Added
@@ -7179,7 +7185,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1005.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1006.0...HEAD
+[1.1006.0]: https://github.com/kothf/step-viewer/compare/v1.1005.0...v1.1006.0
 [1.1005.0]: https://github.com/kothf/step-viewer/compare/v1.1004.0...v1.1005.0
 [1.1004.0]: https://github.com/kothf/step-viewer/compare/v1.1003.0...v1.1004.0
 [1.1003.0]: https://github.com/kothf/step-viewer/compare/v1.1002.0...v1.1003.0
