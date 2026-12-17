@@ -12,7 +12,7 @@ import { pose, rockerPivot, type Linkage, type Pt } from "./synth";
 
 export interface LinkageBuild {
   doc: AsmDoc;
-  /** Component ids by role. */
+  /** Component ids by role (`rocker` = the slider block of a slider-crank). */
   ids: { ground: string; crank: string; coupler: string; rocker: string };
   /** Bar width and plate thickness used (mm). */
   w: number;
@@ -59,6 +59,19 @@ export function tfAt(x: number, y: number, z: number, ang: number): Tf {
   return [c, -s, 0, x, s, c, 0, y, 0, 0, 1, z];
 }
 
+/** The slider's travel along its line (from A0, mm): least and most over a crank turn. */
+export function sliderTravel(L: Linkage): [number, number] {
+  const ux = Math.cos(L.th0), uy = Math.sin(L.th0);
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < 360; i++) {
+    const P = pose(L, L.th0 + (i * Math.PI) / 180);
+    if (Math.abs(P.raw) > 1) continue;
+    const x = (P.B[0] - L.a0[0]) * ux + (P.B[1] - L.a0[1]) * uy;
+    lo = Math.min(lo, x); hi = Math.max(hi, x);
+  }
+  return lo <= hi ? [lo, hi] : [0, 0];
+}
+
 /** Where each bar sits with the crank at `theta`: the placements the solver starts from. */
 export function placements(L: Linkage, theta: number, t: number) {
   const P = pose(L, theta), B0 = rockerPivot(L);
@@ -67,7 +80,7 @@ export function placements(L: Linkage, theta: number, t: number) {
     ground: tfAt(L.a0[0], L.a0[1], 0, L.th0),
     crank: tfAt(L.a0[0], L.a0[1], t, theta),
     coupler: tfAt(P.A[0], P.A[1], 2 * t, dir(P.A, P.B)),
-    rocker: tfAt(B0[0], B0[1], t, dir(B0, P.B)),
+    rocker: L.slider ? tfAt(P.B[0], P.B[1], t, L.th0) : tfAt(B0[0], B0[1], t, dir(B0, P.B)),
   };
 }
 
@@ -92,9 +105,36 @@ export function buildLinkage(L: Linkage, theta: number, dir: 1 | -1, name = "Lin
     const body = pt.extrude(s, t);
     return { pt, body, h0, h1 };
   };
-  const ground = bar("Ground", L.d);
+  const slider = !!L.slider;
+  const e = L.e ?? 0, side = e < 0 ? -1 : 1;
   const crank = bar("Crank", L.a);
-  const rocker = bar("Rocker", L.c);
+  let ground: { pt: PartH; body: Feat; h0: { id: string }; h1?: { id: string }; rail?: Feat; railFace?: string };
+  let rocker: { pt: PartH; body: Feat; h0: { id: string }; h1: { id: string }; face?: string };
+  if (!slider) {
+    ground = bar("Ground", L.d);
+    rocker = bar("Rocker", L.c);
+  } else {
+    // Ground: a plate under the crank pivot and the slider's travel, with a raised rail along the slider line
+    // (ground's own X = the line's direction, the line at y = e); the block runs against the rail's side.
+    const [lo, hi] = sliderTravel(L);
+    const x0 = round(Math.min(lo, 0) - 2 * w), x1 = round(Math.max(hi, 0) + 2 * w);
+    const pt = a.newPart("Ground");
+    const s = pt.sketch("XY");
+    s.polyline(hull([[0, 0], [x0, e], [x1, e], [x0, e + side * 1.5 * w], [x1, e + side * 1.5 * w]], r));
+    const h0 = s.circle(0, 0, hole);
+    const body = pt.extrude(s, t);
+    const rs = pt.sketch("XY");
+    const rl = rs.rect(round((x0 + x1) / 2), round(e + side * 1.5 * w), round(x1 - x0), w);
+    const rail = pt.extrude(rs, 2 * t);
+    ground = { pt, body, h0, rail, railFace: side > 0 ? rl[0] : rl[2] };
+    // The block: 2w square about its pin, the side towards the rail is the one held against it.
+    const bp = a.newPart("Slider");
+    const bs = bp.sketch("XY");
+    const bl = bs.rect(0, 0, 2 * w, 2 * w);
+    const bh = bs.circle(0, 0, hole);
+    const bb = bp.extrude(bs, t);
+    rocker = { pt: bp, body: bb, h0: bh, h1: bh, face: side > 0 ? bl[2] : bl[0] };
+  }
 
   // The coupler: a plate round A (0, 0), B (b, 0) and the coupler point, a small hole marking the point.
   const px = round(L.p * Math.cos(L.al)), py = round(L.p * Math.sin(L.al));
@@ -113,21 +153,27 @@ export function buildLinkage(L: Linkage, theta: number, dir: 1 | -1, name = "Lin
   const G = a.insert(ground.pt, { name: "Ground" });
   const C = a.insert(crank.pt, { name: "Crank" });
   const K = a.insert(cp, { name: "Coupler" });
-  const R = a.insert(rocker.pt, { name: "Rocker" });
+  const R = a.insert(rocker.pt, { name: slider ? "Slider" : "Rocker" });
 
   const motor = a.mate("concentric", G.ref(ground.body.face(ground.h0)), C.ref(crank.body.face(crank.h0)), { name: "Crank pivot" });
   a.mate("coincident", G.ref(ground.body.face("top")), C.ref(crank.body.face("bottom")));
   a.mate("concentric", C.ref(crank.body.face(crank.h1)), K.ref(cBody.face(cA)), { name: "Crank pin" });
   a.mate("coincident", C.ref(crank.body.face("top")), K.ref(cBody.face("bottom")));
-  a.mate("concentric", K.ref(cBody.face(cB)), R.ref(rocker.body.face(rocker.h1)), { name: "Rocker pin" });
-  a.mate("concentric", R.ref(rocker.body.face(rocker.h0)), G.ref(ground.body.face(ground.h1)), { name: "Rocker pivot" });
-  a.mate("coincident", G.ref(ground.body.face("top")), R.ref(rocker.body.face("bottom")));
+  if (!slider) {
+    a.mate("concentric", K.ref(cBody.face(cB)), R.ref(rocker.body.face(rocker.h1)), { name: "Rocker pin" });
+    a.mate("concentric", R.ref(rocker.body.face(rocker.h0)), G.ref(ground.body.face(ground.h1!)), { name: "Rocker pivot" });
+    a.mate("coincident", G.ref(ground.body.face("top")), R.ref(rocker.body.face("bottom")));
+  } else {
+    a.mate("concentric", K.ref(cBody.face(cB)), R.ref(rocker.body.face(rocker.h0)), { name: "Slider pin" });
+    a.mate("coincident", G.ref(ground.body.face("top")), R.ref(rocker.body.face("bottom")));
+    a.mate("coincident", G.ref(ground.rail!.face(ground.railFace!)), R.ref(rocker.body.face(rocker.face!)), { name: "Slider rail" });
+  }
 
   const out = run.finishAsm();
   if (!out) throw new Error("linkage: no assembly made");
   const doc = out.doc;
   const byName = (n: string) => doc.components.find(c => c.name === n)!;
-  const ids = { ground: byName("Ground").id, crank: byName("Crank").id, coupler: byName("Coupler").id, rocker: byName("Rocker").id };
+  const ids = { ground: byName("Ground").id, crank: byName("Crank").id, coupler: byName("Coupler").id, rocker: byName(slider ? "Slider" : "Rocker").id };
   const at = placements(L, theta, t);
   for (const k of ["ground", "crank", "coupler", "rocker"] as const) doc.components.find(c => c.id === ids[k])!.tf = at[k];
   const motorMate = (motor as { id: string }).id;
@@ -144,7 +190,7 @@ export function buildLinkage(L: Linkage, theta: number, dir: 1 | -1, name = "Lin
 
 /** The bits of the macro API this file uses. */
 interface Feat { face(which: string | { id: string }): unknown }
-interface Sk { slot(...a: number[]): unknown; circle(x: number, y: number, r: number): { id: string }; polyline(p: Pt[]): unknown }
+interface Sk { slot(...a: number[]): unknown; circle(x: number, y: number, r: number): { id: string }; polyline(p: Pt[]): unknown; rect(cx: number, cy: number, w: number, h: number): string[] }
 interface PartH { sketch(on: string): Sk; extrude(s: Sk, d: number): Feat }
 interface Comp { ref(face: unknown): unknown }
 interface AsmH {

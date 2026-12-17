@@ -276,7 +276,7 @@ ${tryIt("asm:motion", "Начать исследование движения")}
 `,
   },
   {
-    id: "linkage", group: "asm", title: ["Linkage from path", "Механизм по траектории"], keys: "four-bar linkage synthesis coupler crank rocker path четырёхзвенник шатун кривошип коромысло синтез",
+    id: "linkage", group: "asm", title: ["Linkage from path", "Механизм по траектории"], keys: "four-bar linkage synthesis coupler crank rocker path slider-crank slider stroke четырёхзвенник шатун кривошип коромысло синтез кривошипно-ползунный ползун ход",
     en: `
 <p><b>Linkage from path…</b> in the ▾ menu next to New part (or File ▸ Linkage from path…) designs a four-bar linkage whose coupler point follows the path you want.</p>
 <ul class="hp-pts">
@@ -288,7 +288,8 @@ ${tryIt("asm:motion", "Начать исследование движения")}
 <li>Pick a result to see its path in orange over yours; the <b>Crank angle</b> slider and <b>Play</b> move the linkage.</li>
 <li><b>Make assembly</b> builds it as a new assembly: the ground with both pivots, the crank, the coupler with the coupler point and the rocker, joined by pins, and a motion study <b>Crank turn</b> with a motor on the crank and the coupler point's path traced. Press Play there to see it follow your path.</li>
 <li><b>Crank timing</b>: tick it to give the crank angle at each point (from the first point, in the turning direction); the point is then reached at those angles, not only on the way. <b>Coupler angle at the points</b>: give the coupler's angle from the X axis at two points or more (blank = any) to guide a tool along with its direction; the result shows the <b>Tool direction on the coupler</b>, and Make assembly marks it on the coupler with a slot.</li>
-<li>Limits: four-bar linkages in one plane only; a path with sharp corners can only be followed roughly; the links are plain bars sized from the linkage.</li>
+<li><b>Mechanism</b>: <b>Slider-crank</b> finds a crank, a connecting rod and a slider on a straight line (any direction and offset from the crank pivot) instead of a rocker. The results show the <b>Slider offset</b> and <b>Slider stroke</b>, the drawing shows the slider line and block, and Make assembly builds a ground with a rail and a slider block. The rocker pivot limit does not apply; with coupler angles a slider-crank needs at least three.</li>
+<li>Limits: four-bar linkages and slider-cranks in one plane only; a path with sharp corners can only be followed roughly; the links are plain bars sized from the linkage.</li>
 </ul>
 ${tryIt("file:new-linkage", "Design a linkage")}
 `,
@@ -303,7 +304,8 @@ ${tryIt("file:new-linkage", "Design a linkage")}
 <li>Выберите результат, чтобы увидеть его траекторию оранжевым поверх вашей; ползунок <b>Угол кривошипа</b> и <b>Воспроизвести</b> двигают механизм.</li>
 <li><b>Построить сборку</b> строит его как новую сборку: стойку с двумя шарнирами, кривошип, шатун с точкой шатуна и коромысло, соединённые пальцами, и исследование движения <b>Crank turn</b> с двигателем на кривошипе и траекторией точки шатуна. Нажмите там «Воспроизвести», чтобы увидеть, как она идёт по вашей траектории.</li>
 <li><b>Синхронизация кривошипа</b>: отметьте, чтобы задать угол кривошипа в каждой точке (от первой точки по направлению вращения); точка проходится именно при этих углах. <b>Угол шатуна в точках</b>: задайте угол шатуна от оси X хотя бы в двух точках (пусто = любой), чтобы вести инструмент вместе с его направлением; результат показывает <b>Направление инструмента на шатуне</b>, а «Построить сборку» отмечает его пазом на шатуне.</li>
-<li>Ограничения: только плоские четырёхзвенники; траекторию с острыми углами можно пройти лишь приблизительно; звенья — простые планки по размерам механизма.</li>
+<li><b>Механизм</b>: <b>Кривошипно-ползунный</b> подбирает кривошип, шатун и ползун на прямой (любого направления и смещения от опоры кривошипа) вместо коромысла. Результаты показывают <b>Смещение ползуна</b> и <b>Ход ползуна</b>, рисунок — линию и ползун, а «Построить сборку» строит стойку с направляющей и ползуном. Ограничение опоры коромысла к нему не относится; углов шатуна ему нужно не меньше трёх.</li>
+<li>Ограничения: только плоские четырёхзвенники и кривошипно-ползунные механизмы; траекторию с острыми углами можно пройти лишь приблизительно; звенья — простые планки по размерам механизма.</li>
 </ul>
 ${tryIt("file:new-linkage", "Подобрать механизм")}
 `,

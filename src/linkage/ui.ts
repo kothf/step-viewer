@@ -4,8 +4,9 @@
 import { t } from "../i18n";
 import { trapFocus } from "../ui";
 import { units, UNITS, fmtLen } from "../tools/units";
-import { pose, rockerPivot, limitProblem, timingProblem, orientProblem, MU_WARN, type LimitMiss, type Limits, type Pt, type SynthResult } from "./synth";
+import { pose, rockerPivot, limitProblem, timingProblem, orientProblem, sliderOrientProblem, MU_WARN, type MechKind, type LimitMiss, type Limits, type Pt, type SynthResult } from "./synth";
 import { sketchPathProblem, sketchPoints } from "./fromSketch";
+import { sliderTravel } from "./build";
 import type { SketchFeature } from "../model/types";
 import type { SynthReply, SynthRequest } from "./synth.worker";
 import SynthWorker from "./synth.worker?worker";
@@ -14,6 +15,14 @@ export const MIN_POINTS = 5;
 export const MAX_POINTS = 40;
 const STORE = "mc:linkagePath";
 const LIM_STORE = "mc:linkageLimits";
+const MECH_STORE = "mc:linkageKind";
+/** The mechanism chosen last (FR-LS-025). */
+export function loadMech(): MechKind {
+  try { return localStorage.getItem(MECH_STORE) === "slider" ? "slider" : "four"; } catch { return "four"; }
+}
+function saveMech(m: MechKind) {
+  try { localStorage.setItem(MECH_STORE, m); } catch { /* storage off */ }
+}
 export const SKETCH_POINTS = 16;
 const HIT_PX = 9;
 
@@ -106,8 +115,9 @@ export function timingWhy(p: LinkagePath): string {
   return timingProblem(tm.map(v => ((v as number) * Math.PI) / 180), p.pts.length) ? "Crank angles must rise from point to point and span less than one turn." : "";
 }
 /** Why the coupler angles cannot be used, or "" (English key). */
-export function orientWhy(p: LinkagePath): string {
+export function orientWhy(p: LinkagePath, mech: MechKind = "four"): string {
   if (!p.oriented) return "";
+  if (mech === "slider" && sliderOrientProblem(p.pts.map((_, i) => { const v = p.or?.[i]; return v == null ? null : (v * Math.PI) / 180; }))) return "Give the coupler angle at three points or more for a slider-crank.";
   return orientProblem(p.pts.map((_, i) => { const v = p.or?.[i]; return v == null ? null : (v * Math.PI) / 180; }), p.pts.length) ? "Give the coupler angle at two points or more." : "";
 }
 
@@ -199,6 +209,9 @@ interface State {
   /** The shown results were found with crank timing / coupler angles. */
   timedRes: boolean;
   orientRes: boolean;
+  /** Four-bar or slider-crank (FR-LS-025); `slidRes` = the shown results are slider-cranks. */
+  mech: MechKind;
+  slidRes: boolean;
 }
 
 let open: { close(): void } | null = null;
@@ -208,7 +221,7 @@ export const linkageState: { s: State | null } = { s: null };
 /** Opens the window (one at a time). */
 export function openLinkage(host: LinkageHost) {
   if (open) return;
-  const s: State = { path: loadPath(), sel: -1, results: [], pick: 0, theta: 0, running: false, progress: 0, note: null, undo: null, bad: "", playing: false, lim: loadLimits(), limBad: new Set(), skN: SKETCH_POINTS, limited: false, timedRes: false, orientRes: false };
+  const s: State = { path: loadPath(), sel: -1, results: [], pick: 0, theta: 0, running: false, progress: 0, note: null, undo: null, bad: "", playing: false, lim: loadLimits(), limBad: new Set(), skN: SKETCH_POINTS, limited: false, timedRes: false, orientRes: false, mech: loadMech(), slidRes: false };
   linkageState.s = s;
   const d = document.createElement("dialog");
   d.id = "lk-dlg";
@@ -224,7 +237,7 @@ export function openLinkage(host: LinkageHost) {
     return `<details class="lk-lim" data-v="lklim"><summary>${esc(t("Limits (optional)"))} <span class="muted lk-small" data-v="lklimn"></span></summary>`
       + `<p class="muted lk-small">${esc(t("Lengths in {u}. A limit that is switched off keeps its values.", { u }))}</p>`
       + `<div class="lk-lrow">${sw("a0", t("Fixed crank pivot"))}${fld("a0x", "X")}${fld("a0y", "Y")}</div>`
-      + `<div class="lk-lrow">${sw("b0", t("Fixed rocker pivot"))}${fld("b0x", "X")}${fld("b0y", "Y")}</div>`
+      + `<div class="lk-lrow" data-v="lkb0row">${sw("b0", t("Fixed rocker pivot"))}${fld("b0x", "X")}${fld("b0y", "Y")}</div>`
       + `<div class="lk-lrow">${sw("region", t("Pivots inside a region"))}${fld("rx0", t("X from"))}${fld("rx1", t("X to"))}${fld("ry0", t("Y from"))}${fld("ry1", t("Y to"))}</div>`
       + `<div class="lk-lrow">${sw("max", t("Longest bar"))}${fld("max", t("At most"))}</div>`
       + `<div class="lk-lrow">${sw("min", t("Shortest bar"))}${fld("min", t("At least"))}</div>`
@@ -233,13 +246,14 @@ export function openLinkage(host: LinkageHost) {
   d.className = "modal lk-dlg";
   d.setAttribute("aria-labelledby", "lk-title");
   d.innerHTML = `<div class="modal-head"><h3 id="lk-title">${esc(t("Linkage from path"))}</h3><button class="btn small" type="button" data-lk="close" aria-label="${esc(t("Close"))}">✕</button></div>`
-    + `<p class="muted lk-intro">${esc(t("Give the points a coupler point should pass through. The app finds four-bar linkages with a crank that turns all the way round, and builds the one you choose as an assembly."))}</p>`
+    + `<p class="muted lk-intro">${esc(t("Give the points a coupler point should pass through. The app finds four-bar linkages or slider-cranks with a crank that turns all the way round, and builds the one you choose as an assembly."))}</p>`
     + `<div class="lk-body"><div class="lk-left">`
     + `<canvas class="lk-canvas" width="520" height="380" tabindex="0" role="img" aria-describedby="lk-canvas-help"></canvas>`
     + `<p class="muted lk-help" id="lk-canvas-help">${esc(t("Click to add a point, drag a point to move it, right-click a point to remove it. With the drawing focused, the arrow keys move the chosen point and Delete removes it."))}</p>`
     + `<div class="lk-crank" data-v="lkcrank" hidden><label for="lk-theta">${esc(t("Crank angle"))}</label><input type="range" id="lk-theta" data-lk="theta" min="0" max="359" step="1" /><output data-v="lktheta"></output>`
     + `<button class="btn small" type="button" data-lk="play" aria-pressed="false">${esc(t("Play"))}</button></div>`
     + `</div><div class="lk-right">`
+    + `<div class="lk-row"><label for="lk-mech">${esc(t("Mechanism"))}</label><select id="lk-mech" data-lk="mech"><option value="four">${esc(t("Four-bar"))}</option><option value="slider">${esc(t("Slider-crank"))}</option></select></div>`
     + `<div class="lk-row"><label for="lk-preset">${esc(t("Start from"))}</label><select id="lk-preset" data-lk="preset"><option value="">${esc(t("Choose a shape…"))}</option>`
     + `<option value="line">${esc(t("Straight line"))}</option><option value="arc">${esc(t("Arc"))}</option><option value="oval">${esc(t("Oval"))}</option><option value="step">${esc(t("Step: straight, then lifted back"))}</option>${sketchOpts()}</select></div>`
     + (sketches.length ? `<div class="lk-row lk-skn"><label for="lk-skn">${esc(t("Points from a sketch"))}</label><input type="number" id="lk-skn" data-lk="skn" min="${MIN_POINTS}" max="${MAX_POINTS}" step="1" value="${SKETCH_POINTS}" /></div>` : "")
@@ -272,7 +286,7 @@ export function openLinkage(host: LinkageHost) {
   const fitView = () => {
     const ps: Pt[] = [...s.path.pts];
     if (L.a0.on) ps.push(L.a0.p);
-    if (L.b0.on) ps.push(L.b0.p);
+    if (L.b0.on && s.mech !== "slider") ps.push(L.b0.p);
     if (L.region.on) { const g = L.region.r; ps.push([g[0], g[1]], [g[2], g[3]]); }
     const r = s.results[s.pick];
     if (r) {
@@ -323,7 +337,7 @@ export function openLinkage(host: LinkageHost) {
       g2.strokeStyle = acc; g2.setLineDash([6, 4]); g2.lineWidth = 1.5; g2.strokeRect(x0, y0, x1 - x0, y1 - y0); g2.setLineDash([]);
       g2.fillStyle = acc; g2.fillText(t("Pivot region"), x0 + 4, y0 + 13);
     }
-    for (const [on, p, name] of [[L.a0.on, L.a0.p, "A0"], [L.b0.on, L.b0.p, "B0"]] as [boolean, Pt, string][]) {
+    for (const [on, p, name] of [[L.a0.on, L.a0.p, "A0"], [L.b0.on && s.mech !== "slider", L.b0.p, "B0"]] as [boolean, Pt, string][]) {
       if (!on) continue;
       const [x, y] = toPx(p);
       g2.strokeStyle = acc; g2.lineWidth = 2;
@@ -356,7 +370,7 @@ export function openLinkage(host: LinkageHost) {
         g.lineWidth = 3;
         g.strokeStyle = fg;
         const seg = (a: Pt, b: Pt) => { const [x0, y0] = toPx(a), [x1, y1] = toPx(b); g.moveTo(x0, y0); g.lineTo(x1, y1); };
-        g.beginPath(); seg(A0, P.A); seg(B0, P.B); g.stroke();
+        g.beginPath(); seg(A0, P.A); if (!r.linkage.slider) seg(B0, P.B); g.stroke();
         g.strokeStyle = acc;
         g.fillStyle = acc;
         g.globalAlpha = 0.18;
@@ -366,8 +380,20 @@ export function openLinkage(host: LinkageHost) {
         for (const p of [P.A, P.B]) { const [x, y] = toPx(p); g.beginPath(); g.arc(x, y, 4, 0, 2 * Math.PI); g.fillStyle = css("--bg", "#fff"); g.fill(); g.stroke(); }
         const [px, py] = toPx(P.P); g.beginPath(); g.arc(px, py, 5, 0, 2 * Math.PI); g.fillStyle = "#e8590c"; g.fill();
       }
+      if (r.linkage.slider) {
+        // the slider line over the stroke and a little past it, and the block at B
+        const [lo, hi] = sliderTravel(r.linkage), m = 0.15 * Math.max(hi - lo, r.linkage.a), ux = Math.cos(r.linkage.th0), uy = Math.sin(r.linkage.th0);
+        const end = (x: number): Pt => [B0[0] + x * ux, B0[1] + x * uy];
+        g.strokeStyle = muted; g.lineWidth = 1.5; g.setLineDash([8, 4]);
+        g.beginPath(); { const [x0, y0] = toPx(end(lo - m)), [x1, y1] = toPx(end(hi + m)); g.moveTo(x0, y0); g.lineTo(x1, y1); } g.stroke();
+        g.setLineDash([]);
+        if (Number.isFinite(P.B[0])) {
+          const [bx, by] = toPx(P.B), ang = -r.linkage.th0;
+          g.save(); g.translate(bx, by); g.rotate(ang); g.strokeStyle = fg; g.lineWidth = 2; g.strokeRect(-10, -6, 20, 12); g.restore();
+        }
+      }
       g.fillStyle = fg;
-      for (const p of [A0, B0]) { const [x, y] = toPx(p); g.beginPath(); g.moveTo(x, y); g.lineTo(x - 7, y + 10); g.lineTo(x + 7, y + 10); g.closePath(); g.fill(); }
+      for (const p of r.linkage.slider ? [A0] : [A0, B0]) { const [x, y] = toPx(p); g.beginPath(); g.moveTo(x, y); g.lineTo(x - 7, y + 10); g.lineTo(x + 7, y + 10); g.closePath(); g.fill(); }
     }
     // the target points
     g.lineWidth = 2;
@@ -427,17 +453,24 @@ export function openLinkage(host: LinkageHost) {
     }
   };
   /** Why the limits cannot be used as set, or "". */
+  /** The limits that apply to the chosen mechanism: a slider-crank has no rocker pivot. */
+  const limNow = (): Limits | undefined => {
+    const l = limitsOf(L);
+    if (l && s.mech === "slider") { delete l.b0; return Object.keys(l).length ? l : undefined; }
+    return l;
+  };
+  const limOn = (k: keyof LimitSet) => L[k].on && !(k === "b0" && s.mech === "slider");
   const limWhy = () => {
-    const bad = [...s.limBad].find(k => L[FIELDS[k].of].on);
+    const bad = [...s.limBad].find(k => limOn(FIELDS[k].of));
     if (bad) return t("{name}: type a number.", { name: t(LIM_NAMES[FIELDS[bad].of]) });
-    const lim = limitsOf(L), code = limitProblem(lim);
+    const lim = limNow(), code = limitProblem(lim);
     return code && lim ? limitProblemText(code, lim) : "";
   };
   const renderLimits = () => {
     let n = 0;
     for (const k of Object.keys(L) as (keyof LimitSet)[]) {
       const on = L[k].on;
-      if (on) n++;
+      if (limOn(k)) n++;
       d.querySelector<HTMLInputElement>(`[data-lkon="${k}"]`)!.checked = on;
       for (const [fk, f] of Object.entries(FIELDS)) if (f.of === k) {
         const el = d.querySelector<HTMLInputElement>(`[data-lkl="${fk}"]`)!;
@@ -445,6 +478,7 @@ export function openLinkage(host: LinkageHost) {
         if (s.limBad.has(fk) && on) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid");
       }
     }
+    q("[data-v=lkb0row]").hidden = s.mech === "slider";
     q("[data-v=lklimn]").textContent = n ? t("{n} on", { n }) : "";
     const w = limWhy(), bad = q("[data-v=lklimbad]");
     bad.hidden = !w;
@@ -452,11 +486,14 @@ export function openLinkage(host: LinkageHost) {
     if (w) q<HTMLDetailsElement>("details.lk-lim").open = true;
   };
   const pointsWhy = () => s.path.pts.length < MIN_POINTS ? t("Give at least {n} points.", { n: MIN_POINTS }) : "";
-  const colsWhy = () => { const k = timingWhy(s.path) || orientWhy(s.path); return k ? t(k) : ""; };
+  const colsWhy = () => { const k = timingWhy(s.path) || orientWhy(s.path, s.mech); return k ? t(k) : ""; };
   const why = () => pointsWhy() || colsWhy() || limWhy();
   const renderSide = () => {
     const n = s.path.pts.length;
     q<HTMLInputElement>("[data-lk=closed]").checked = s.path.closed;
+    const mech = q<HTMLSelectElement>("[data-lk=mech]");
+    mech.value = s.mech;
+    mech.disabled = s.running;
     q("[data-v=lkkind]").textContent = s.path.closed ? t("The point goes round the points once per crank turn.") : t("The point passes the points in order within one crank turn, then comes back.");
     q("[data-v=lkcount]").textContent = t("{n} of up to {max} points", { n, max: MAX_POINTS });
     q<HTMLButtonElement>("[data-lk=add]").disabled = n >= MAX_POINTS || s.running;
@@ -497,8 +534,11 @@ export function openLinkage(host: LinkageHost) {
     if (r) {
       const L = r.linkage, size = pathSize(s.path.pts);
       const row = (k: string, v: string, attr = "") => `<dt>${esc(k)}</dt><dd${attr}>${esc(v)}</dd>`;
-      facts.innerHTML = row(t("Crank"), fmtLen(L.a)) + row(t("Coupler"), fmtLen(L.b)) + row(t("Rocker"), fmtLen(L.c)) + row(t("Ground"), fmtLen(L.d))
-        + row(t("Coupler point"), t("{p} from the crank pin, {a} from the coupler", { p: fmtLen(L.p), a: deg(L.al) }))
+      const travel = L.slider ? sliderTravel(L) : null;
+      facts.innerHTML = (L.slider
+        ? row(t("Crank"), fmtLen(L.a)) + row(t("Connecting rod"), fmtLen(L.b)) + row(t("Slider offset"), fmtLen(L.e ?? 0), ` data-v="lkoff"`) + row(t("Slider stroke"), fmtLen(travel![1] - travel![0]), ` data-v="lkstroke"`)
+        : row(t("Crank"), fmtLen(L.a)) + row(t("Coupler"), fmtLen(L.b)) + row(t("Rocker"), fmtLen(L.c)) + row(t("Ground"), fmtLen(L.d)))
+        + row(t("Coupler point"), L.slider ? t("{p} from the crank pin, {a} from the connecting rod", { p: fmtLen(L.p), a: deg(L.al) }) : t("{p} from the crank pin, {a} from the coupler", { p: fmtLen(L.p), a: deg(L.al) }))
         + row(t("Off at the points"), `${fmtLen(r.pointDev)} (${(100 * r.pointDev / Math.max(size, 1e-9)).toFixed(1)} %)`, ` data-v="lkdev"`)
         + row(t("Off along the path"), `${fmtLen(r.pathDev)} (${(100 * r.pathDev / Math.max(size, 1e-9)).toFixed(1)} %)`, ` data-v="lkpath"`)
         + (s.timedRes ? row(t("Off at the crank angles"), `${fmtLen(r.timeDev)} (${(100 * r.timeDev / Math.max(size, 1e-9)).toFixed(1)} %)`, ` data-v="lktime"`) : "")
@@ -647,6 +687,15 @@ export function openLinkage(host: LinkageHost) {
       el.value = String(s.skN);
       return;
     }
+    if (el.dataset.lk === "mech") {
+      s.mech = el.value === "slider" ? "slider" : "four";
+      saveMech(s.mech);
+      stopPlay();
+      s.results = [];
+      s.note = null;
+      render(false);
+      return;
+    }
     if (el.dataset.lk === "closed") { s.path.closed = el.checked; changed(); return; }
     if (el.dataset.lk === "timed") {
       s.path.timed = el.checked;
@@ -727,8 +776,9 @@ export function openLinkage(host: LinkageHost) {
   const find = () => {
     if (why() || s.running) return;
     stopPlay();
-    const lim = limitsOf(L);
+    const lim = limNow();
     s.running = true;
+    s.slidRes = s.mech === "slider";
     s.limited = !!lim;
     s.timedRes = !!s.path.timed;
     s.orientRes = !!s.path.oriented;
@@ -752,8 +802,10 @@ export function openLinkage(host: LinkageHost) {
       const size = pathSize(s.path.pts);
       s.note = !r ? { text: t("No linkage found. Move the points or add some."), kind: "warn" }
         : r.misses.length ? { text: t("No linkage keeps every limit; the nearest are shown. The best one misses: {list}. Loosen the limits or move the points.", { list: missText(r.misses) }), kind: "warn" }
-        : (s.timedRes ? r.timeDev : r.pointDev) > 0.05 * size ? { text: s.timedRes ? t("No four-bar meets these points at these crank angles closely; the nearest are shown. Try other crank angles or turn timing off.") : t("No four-bar follows these points closely; the nearest are shown. Smooth sharp corners or add points where the path turns."), kind: "warn" }
-        : s.orientRes && r.angleDev > (5 * Math.PI) / 180 ? { text: t("No four-bar holds these coupler angles closely; the nearest are shown (off by {a}).", { a: degs(r.angleDev) }), kind: "warn" }
+        : (s.timedRes ? r.timeDev : r.pointDev) > 0.05 * size ? { text: s.slidRes
+          ? (s.timedRes ? t("No slider-crank meets these points at these crank angles closely; the nearest are shown. Try other crank angles, turn timing off or try a four-bar.") : t("No slider-crank follows these points closely; the nearest are shown. Try a four-bar, or add points where the path turns."))
+          : s.timedRes ? t("No four-bar meets these points at these crank angles closely; the nearest are shown. Try other crank angles or turn timing off.") : t("No four-bar follows these points closely; the nearest are shown. Smooth sharp corners or add points where the path turns."), kind: "warn" }
+        : s.orientRes && r.angleDev > (5 * Math.PI) / 180 ? { text: s.slidRes ? t("No slider-crank holds these coupler angles closely; the nearest are shown (off by {a}).", { a: degs(r.angleDev) }) : t("No four-bar holds these coupler angles closely; the nearest are shown (off by {a}).", { a: degs(r.angleDev) }), kind: "warn" }
         : { text: m.results.length === 1 ? t("One linkage found.") : t("{n} linkages found.", { n: m.results.length }), kind: "info" };
       render(false);
       q<HTMLInputElement>("input[name=lk-r]")?.focus();
@@ -762,7 +814,7 @@ export function openLinkage(host: LinkageHost) {
     const rad = (v: number | null) => v == null ? null : (v * Math.PI) / 180;
     const timing = s.path.timed ? s.path.tm!.map(v => rad(v) as number) : undefined;
     const orient = s.path.oriented ? s.path.or!.map(rad) : undefined;
-    worker.postMessage({ id, pts: s.path.pts, closed: s.path.closed, seed: 1, limits: lim, timing, orient } satisfies SynthRequest);
+    worker.postMessage({ id, pts: s.path.pts, closed: s.path.closed, seed: 1, limits: lim, timing, orient, kind: s.mech } satisfies SynthRequest);
   };
 
   const play = () => {

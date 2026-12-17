@@ -10,7 +10,9 @@
 // LK-8 (LS2) Limits ▸ Longest bar: a word is refused under the limits, Find linkage is off until it is a number;
 // LK-9 a shortest bar longer than the longest bar is named and keeps Find linkage off;
 // LK-10 a fixed crank pivot is kept by the best result (Limits column says Kept) and drawn on the canvas;
-// LK-11 Start from ▸ a sketch of the open part puts in its points and says they are in the sketch's own axes.
+// LK-11 Start from ▸ a sketch of the open part puts in its points and says they are in the sketch's own axes;
+// LK-12 (LS4) Mechanism ▸ Slider-crank: Find gives slider-cranks with offset and stroke, the rocker pivot limit is hidden, the drawing shows no rocker;
+// LK-13 Make assembly of a slider-crank gives ground with a rail, crank, connecting rod and slider, a rail mate and the crank study.
 import { open, snap, check, finish, makeBlock } from "./lib.mjs";
 import { axeOf } from "./appuxlib.mjs";
 
@@ -164,5 +166,31 @@ await pg.waitForTimeout(200);
 const l11 = { opt, ...(await st()) };
 check("LK-11", !!opt && l11.n === 16 && l11.closed && /own axes/.test(l11.note), "a sketch of the open part gives 16 points on its closed outline, in the sketch's own axes", l11, await snap(pg, "from-sketch"));
 await pg.click("[data-lk=cancel]");
+
+// LK-12
+await openDlg();
+await pg.selectOption("[data-lk=preset]", "oval");
+await pg.selectOption("[data-lk=mech]", "slider");
+const why12 = await pg.evaluate(() => ({ b0: document.querySelector("[data-v=lkb0row]").hidden, res: !!document.querySelector("tr.lk-ritem") }));
+await pg.click("[data-lk=find]");
+await found();
+const l12 = await pg.evaluate(async () => {
+  const s = (await window.__sv.linkage()).s, r = s.results[0];
+  return { slider: !!r.linkage.slider, c: r.linkage.c, off: document.querySelector("[data-v=lkoff]")?.textContent, stroke: document.querySelector("[data-v=lkstroke]")?.textContent, dev: document.querySelector("[data-v=lkdev]")?.textContent, kind: localStorage.getItem("mc:linkageKind") };
+});
+check("LK-12", why12.b0 && !why12.res && l12.slider && l12.c === 0 && /\d/.test(l12.off ?? "") && /\d/.test(l12.stroke ?? "") && /%/.test(l12.dev ?? "") && l12.kind === "slider",
+  "Slider-crank finds slider-cranks with offset and stroke and hides the rocker pivot limit", { ...why12, ...l12 }, await snap(pg, "slider"));
+
+// LK-13
+await pg.click("[data-lk=make]");
+await pg.waitForFunction(() => !document.querySelector(".lk-dlg"), null, { timeout: 20000 });
+await pg.waitForFunction(() => window.__sv.asm.doc && window.__sv.asm.doc.components.length >= 4, null, { timeout: 120000 });
+await pg.waitForTimeout(3000);
+const l13 = await pg.evaluate(() => {
+  const d = window.__sv.asm.doc, m = d.motions?.[0];
+  return { names: d.components.map(c => c.name), mates: d.mates.map(x => x.name), study: m?.name, motor: !!m?.tracks?.some(t => t.kind === "motor"), trace: (m?.traces ?? []).length };
+});
+check("LK-13", l13.names.length === 4 && l13.names.some(n => /Slider/.test(n)) && l13.mates.includes("Slider rail") && l13.study === "Crank turn" && l13.motor && l13.trace === 1,
+  "Make assembly of a slider-crank gives four parts with a slider on a rail and the crank study", l13, await snap(pg, "slider-assembly"));
 
 await finish(browser, pg);

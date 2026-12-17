@@ -18,7 +18,15 @@ export interface Linkage {
   p: number;
   al: number;
   sigma: 1 | -1;
+  /**
+   * Slider-crank (LS4): B slides on the line through A0 at angle th0, offset `e` to its left; c and d
+   * are then 0 and the "rocker pivot" is the foot of A0 on the line.
+   */
+  slider?: boolean;
+  e?: number;
 }
+
+export type MechKind = "four" | "slider";
 
 export interface Pose {
   A: Pt;
@@ -52,6 +60,8 @@ export interface SynthOptions {
    * the coupler takes these angles; its angle on the coupler is found. At least two are needed.
    */
   orient?: (number | null)[];
+  /** Four-bar (default) or slider-crank (LS4). */
+  kind?: MechKind;
 }
 
 /** What the found four-bar must keep to (FR-LS-011…013). */
@@ -105,6 +115,7 @@ export const MU_WARN = (30 * Math.PI) / 180;
 export function pose(L: Linkage, th: number): Pose {
   const ax = L.a0[0] + L.a * Math.cos(th);
   const ay = L.a0[1] + L.a * Math.sin(th);
+  if (L.slider) return slidePose(L, ax, ay);
   const bx0 = L.a0[0] + L.d * Math.cos(L.th0);
   const by0 = L.a0[1] + L.d * Math.sin(L.th0);
   const ex = bx0 - ax, ey = by0 - ay;
@@ -122,12 +133,35 @@ export function pose(L: Linkage, th: number): Pose {
   return { A: [ax, ay], B: [bx, by], P: [px, py], raw };
 }
 
+/** Slider-crank pose: B on the slider line, offset e from A0. */
+function slidePose(L: Linkage, ax: number, ay: number): Pose {
+  const ux = Math.cos(L.th0), uy = Math.sin(L.th0);
+  const nx = -uy, ny = ux;
+  const rx = ax - L.a0[0], ry = ay - L.a0[1];
+  const axl = rx * ux + ry * uy, ayl = rx * nx + ry * ny;
+  const e = L.e ?? 0;
+  const dy = e - ayl;
+  const raw = dy / L.b;
+  const bxl = axl + L.sigma * Math.sqrt(Math.max(0, L.b * L.b - dy * dy));
+  const bx = L.a0[0] + bxl * ux + e * nx, by = L.a0[1] + bxl * uy + e * ny;
+  const vx = (bx - ax) / L.b, vy = (by - ay) / L.b;
+  const ca = Math.cos(L.al), sa = Math.sin(L.al);
+  const px = ax + L.p * (vx * ca - vy * sa);
+  const py = ay + L.p * (vx * sa + vy * ca);
+  return { A: [ax, ay], B: [bx, by], P: [px, py], raw };
+}
+
 export function rockerPivot(L: Linkage): Pt {
+  if (L.slider) {
+    const e = L.e ?? 0;
+    return [L.a0[0] - e * Math.sin(L.th0), L.a0[1] + e * Math.cos(L.th0)];
+  }
   return [L.a0[0] + L.d * Math.cos(L.th0), L.a0[1] + L.d * Math.sin(L.th0)];
 }
 
 /** Crank is the shortest link and s + l ≤ p + q. */
 export function isCrankRocker(L: Linkage, margin = 0): boolean {
+  if (L.slider) return L.a > 0 && L.a + Math.abs(L.e ?? 0) + margin < L.b;
   const others = [L.b, L.c, L.d];
   const l = Math.max(...others);
   const sum = L.b + L.c + L.d;
@@ -137,6 +171,12 @@ export function isCrankRocker(L: Linkage, margin = 0): boolean {
 /** Transmission angle at a crank angle (0..π/2: how far from straight the coupler and rocker are). */
 export function transmission(L: Linkage, th: number): number {
   const q = pose(L, th);
+  if (L.slider) {
+    // rod against the slider line's normal: 90° when the rod lies along the line
+    const n: Pt = [-Math.sin(L.th0), Math.cos(L.th0)];
+    const dy = Math.abs((q.B[0] - q.A[0]) * n[0] + (q.B[1] - q.A[1]) * n[1]) / L.b;
+    return Math.acos(Math.min(1, dy));
+  }
   const B0 = rockerPivot(L);
   const ux = q.A[0] - q.B[0], uy = q.A[1] - q.B[1];
   const vx = B0[0] - q.B[0], vy = B0[1] - q.B[1];
@@ -194,11 +234,19 @@ interface Problem {
   timing?: number[];
   /** Coupler angles per point (LS3). */
   orient?: (number | null)[];
+  /** Slider-crank: x[6] is the offset e (plain), c unused. */
+  slider?: boolean;
 }
 
 /** Fixed pivots replace their parameters, so they hold exactly. */
 function linkOf(x: Float64Array, pb: Problem): Linkage {
   const a0: Pt = pb.lim.a0 ? [pb.lim.a0[0], pb.lim.a0[1]] : [x[0], x[1]];
+  if (pb.slider) {
+    return {
+      a0, th0: x[2], a: Math.exp(x[3]), b: Math.exp(x[4]), c: 0, d: 0,
+      p: Math.exp(x[7]), al: x[8], sigma: pb.sigma, slider: true, e: x[6],
+    };
+  }
   let th0 = x[2], d = Math.exp(x[6]);
   const b0 = pb.lim.b0;
   if (b0) {
@@ -216,7 +264,8 @@ function frozenOf(pb: Problem): Set<number> {
   const lim = pb.lim;
   const s = new Set<number>();
   if (lim.a0) { s.add(0); s.add(1); }
-  if (lim.b0) { s.add(2); s.add(6); }
+  if (lim.b0 && !pb.slider) { s.add(2); s.add(6); }
+  if (pb.slider) s.add(5);
   if (!pb.orient) s.add(10);
   return s;
 }
@@ -278,13 +327,22 @@ function residuals(x: Float64Array, pb: Problem, r: Float64Array): void {
     const phi = o ? o[i] : null;
     r[3 * n + 20 + i] = phi == null ? 0 : WO * wrapAngle(couplerAngle(q) + x[10] - phi);
   }
-  const l = Math.max(L.b, L.c, L.d);
-  const sum = L.a + L.b + L.c + L.d;
-  const m = 0.03 * sum;
-  r[k++] = W * Math.max(0, L.a + m * 0.5 - Math.min(L.b, L.c, L.d));
-  r[k++] = W * Math.max(0, L.a + l + m - (L.b + L.c + L.d - l));
-  r[k++] = W * Math.max(0, 0.02 - L.a);
-  for (const v of [L.b, L.c, L.d, L.p]) r[k++] = W * Math.max(0, v - 4);
+  if (L.slider) {
+    const e = Math.abs(L.e ?? 0);
+    const m = 0.03 * (L.a + L.b + e);
+    r[k++] = W * Math.max(0, L.a + e + m - L.b);
+    r[k++] = 0;
+    r[k++] = W * Math.max(0, 0.02 - L.a);
+    for (const v of [L.b, e, 0, L.p]) r[k++] = W * Math.max(0, v - 4);
+  } else {
+    const l = Math.max(L.b, L.c, L.d);
+    const sum = L.a + L.b + L.c + L.d;
+    const m = 0.03 * sum;
+    r[k++] = W * Math.max(0, L.a + m * 0.5 - Math.min(L.b, L.c, L.d));
+    r[k++] = W * Math.max(0, L.a + l + m - (L.b + L.c + L.d - l));
+    r[k++] = W * Math.max(0, 0.02 - L.a);
+    for (const v of [L.b, L.c, L.d, L.p]) r[k++] = W * Math.max(0, v - 4);
+  }
   if (!pb.closed) r[k++] = W * Math.max(0, Math.abs(th[n - 1] - th[0]) - TAU * 0.97);
   else r[k++] = 0;
   k = limitResiduals(L, pb.lim, r, k);
@@ -293,19 +351,26 @@ function residuals(x: Float64Array, pb: Problem, r: Float64Array): void {
 /** 12 residuals: region (4 per pivot), longest and shortest bar (2 each, for the worst bars). */
 function limitResiduals(L: Linkage, lim: Limits, r: Float64Array, k: number): number {
   const B0 = rockerPivot(L);
-  for (const P of [L.a0, B0]) {
-    const g = lim.region;
+  for (const P of L.slider ? [L.a0, null] : [L.a0, B0]) {
+    const g = P && lim.region;
+    if (!P) { r[k++] = 0; r[k++] = 0; r[k++] = 0; r[k++] = 0; continue; }
     r[k++] = g ? WL * Math.max(0, g[0] - P[0]) : 0;
     r[k++] = g ? WL * Math.max(0, P[0] - g[2]) : 0;
     r[k++] = g ? WL * Math.max(0, g[1] - P[1]) : 0;
     r[k++] = g ? WL * Math.max(0, P[1] - g[3]) : 0;
   }
-  const bars = [L.a, L.b, L.c, L.d].sort((p, q) => q - p);
+  const bars = barsOf(L).sort((p, q) => q - p);
+  if (L.slider) bars.push(bars[1], bars[0]);
   r[k++] = lim.maxLen != null ? WL * Math.max(0, bars[0] - lim.maxLen) : 0;
   r[k++] = lim.maxLen != null ? WL * Math.max(0, bars[1] - lim.maxLen) : 0;
   r[k++] = lim.minLen != null ? WL * Math.max(0, lim.minLen - bars[3]) : 0;
   r[k++] = lim.minLen != null ? WL * Math.max(0, lim.minLen - bars[2]) : 0;
   return k;
+}
+
+/** The bars a length limit applies to: crank and rod of a slider-crank, all four of a four-bar. */
+export function barsOf(L: Linkage): number[] {
+  return L.slider ? [L.a, L.b] : [L.a, L.b, L.c, L.d];
 }
 
 function residualCount(n: number): number {
@@ -469,6 +534,20 @@ function randomShape(rand: () => number): Linkage {
   }
 }
 
+/** A random slider-crank in a frame with A0 at 0 and the slider line along X. */
+function randomSlider(rand: () => number): Linkage {
+  for (;;) {
+    const a = 0.1 + 0.4 * rand();
+    const e = (rand() * 2 - 1) * 0.8;
+    const b = a + Math.abs(e) + 0.2 + 2 * rand();
+    const L: Linkage = {
+      a0: [0, 0], th0: 0, a, b, c: 0, d: 0, slider: true, e,
+      p: 0.2 + 2.3 * rand(), al: (rand() * 2 - 1) * Math.PI, sigma: rand() < 0.5 ? 1 : -1,
+    };
+    if (isCrankRocker(L, 0.05 * (a + b + Math.abs(e)))) return L;
+  }
+}
+
 /** Best tool angle on the coupler for coupler angles `ang` (shape) turned by `rot`, and its misfit. */
 function orientFit(ang: number[], phi: (number | null)[], rot: number): { beta: number; err: number } {
   let c = 0, sn = 0, m = 0;
@@ -492,14 +571,14 @@ function orientFit(ang: number[], phi: (number | null)[], rot: number): { beta: 
 
 function startsOf(
   t: Pt[], closed: boolean, rand: () => number, shapes: number, keep: number, lim: Limits,
-  timing?: number[], orient?: (number | null)[],
+  timing?: number[], orient?: (number | null)[], slider = false,
 ): Start[] {
   const n = t.length;
   const out: Start[] = [];
   // fixed pivots go in as heavily weighted pairs: the shape's A0 = (0, 0), B0 = (1, 0)
   const extraQ: Pt[] = [], extraT: Pt[] = [];
   if (lim.a0) { extraQ.push([0, 0]); extraT.push(lim.a0); }
-  if (lim.b0) { extraQ.push([1, 0]); extraT.push(lim.b0); }
+  if (lim.b0 && !slider) { extraQ.push([1, 0]); extraT.push(lim.b0); }
   const tt = [...t, ...extraT];
   const w = [...t.map(() => 1), ...extraT.map(() => 4 * n)];
   const qq: Pt[] = new Array(n + extraQ.length);
@@ -507,7 +586,7 @@ function startsOf(
   // with timing the crank angle of each point is set: try several angles for the first point instead of shifts
   const FROMS = 12;
   for (let s = 0; s < shapes; s++) {
-    const L = randomShape(rand);
+    const L = slider ? randomSlider(rand) : randomShape(rand);
     type Best = { sim: ReturnType<typeof similarity>; dir: 1 | -1; sh: number; from: number; beta: number; err: number };
     let best: Best | null = null;
     const consider = (sim: ReturnType<typeof similarity>, dir: 1 | -1, sh: number, from: number) => {
@@ -559,8 +638,9 @@ function startsOf(
     const rot = Math.atan2(zi, zr);
     const x = new Float64Array(NP + (timing ? 0 : n - 1));
     x[0] = wx; x[1] = wy; x[2] = rot;
-    x[3] = Math.log(L.a * k); x[4] = Math.log(L.b * k); x[5] = Math.log(L.c * k);
-    x[6] = Math.log(L.d * k); x[7] = Math.log(L.p * k); x[8] = L.al;
+    x[3] = Math.log(L.a * k); x[4] = Math.log(L.b * k);
+    x[5] = slider ? 0 : Math.log(L.c * k);
+    x[6] = slider ? (L.e ?? 0) * k : Math.log(L.d * k); x[7] = Math.log(L.p * k); x[8] = L.al;
     if (timing) x[9] = bb.from + rot;
     else {
       // crank angle of target 0
@@ -570,7 +650,7 @@ function startsOf(
       else for (let i = 0; i < n - 1; i++) x[NP + i] = Math.log(step);
     }
     x[10] = bb.beta;
-    const pb: Problem = { t, closed, sigma: L.sigma, dir: bb.dir, lim, timing, orient };
+    const pb: Problem = { t, closed, sigma: L.sigma, dir: bb.dir, lim, timing, orient, slider };
     // the region and length limits count against a start as they will in the fit
     const r = new Float64Array(12);
     limitResiduals(linkOf(x, pb), lim, r, 0);
@@ -636,10 +716,10 @@ export function limitMisses(L: Linkage, lim: Limits | undefined, tol: number): L
   const B0 = rockerPivot(L);
   const far = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]) > tol;
   if (lim.a0 && far(L.a0, lim.a0)) out.push("a0");
-  if (lim.b0 && far(B0, lim.b0)) out.push("b0");
+  if (lim.b0 && !L.slider && far(B0, lim.b0)) out.push("b0");
   const g = lim.region;
-  if (g && [L.a0, B0].some(P => P[0] < g[0] - tol || P[0] > g[2] + tol || P[1] < g[1] - tol || P[1] > g[3] + tol)) out.push("region");
-  const bars = [L.a, L.b, L.c, L.d];
+  if (g && (L.slider ? [L.a0] : [L.a0, B0]).some(P => P[0] < g[0] - tol || P[0] > g[2] + tol || P[1] < g[1] - tol || P[1] > g[3] + tol)) out.push("region");
+  const bars = barsOf(L);
   if (lim.maxLen != null && Math.max(...bars) > lim.maxLen + tol) out.push("max");
   if (lim.minLen != null && Math.min(...bars) < lim.minLen - tol) out.push("min");
   return out;
@@ -684,6 +764,7 @@ function toWorld(L: Linkage, f: Frame): Linkage {
     ...L,
     a0: [L.a0[0] * f.s + f.cx, L.a0[1] * f.s + f.cy],
     a: L.a * f.s, b: L.b * f.s, c: L.c * f.s, d: L.d * f.s, p: L.p * f.s,
+    ...(L.slider ? { e: (L.e ?? 0) * f.s } : {}),
   };
 }
 
@@ -692,6 +773,8 @@ function sameLinkage(p: SynthResult, q: SynthResult, size: number): boolean {
   return (
     Math.abs(p.linkage.a - q.linkage.a) < tol && Math.abs(p.linkage.b - q.linkage.b) < tol &&
     Math.abs(p.linkage.c - q.linkage.c) < tol && Math.abs(p.linkage.d - q.linkage.d) < tol &&
+    Math.abs((p.linkage.e ?? 0) - (q.linkage.e ?? 0)) < tol &&
+    Math.abs(wrapAngle(p.linkage.th0 - q.linkage.th0)) * size < tol &&
     Math.hypot(p.linkage.a0[0] - q.linkage.a0[0], p.linkage.a0[1] - q.linkage.a0[1]) < tol
   );
 }
@@ -700,7 +783,7 @@ function sameLinkage(p: SynthResult, q: SynthResult, size: number): boolean {
 export function score(r: SynthResult, size: number, timed = false): number {
   const fit = Math.max(timed ? (r.timeDev ?? r.pointDev) : r.pointDev, r.pathDev * 0.5) / size + (r.angleDev || 0) * 0.1;
   const mu = r.minMu < MU_WARN ? (MU_WARN - r.minMu) * 0.05 : 0;
-  const big = (0.0005 * (r.linkage.a + r.linkage.b + r.linkage.c + r.linkage.d + r.linkage.p)) / size;
+  const big = (0.0005 * (r.linkage.a + r.linkage.b + r.linkage.c + r.linkage.d + Math.abs(r.linkage.e ?? 0) + r.linkage.p)) / size;
   return fit + mu + big + (r.grashof ? 0 : 1) + (r.misses.length ? 1 : 0);
 }
 
@@ -727,24 +810,40 @@ export function orientProblem(orient: (number | null)[] | undefined, n: number):
   return null;
 }
 
+/** Slider-crank coupler angles: two are always met (the rod turns freely), so three are needed. */
+export function sliderOrientProblem(orient: (number | null)[] | undefined): string | null {
+  if (!orient || !orient.some(v => v != null)) return null;
+  return orient.filter(v => v != null).length < 3 ? "E-LS-ORIENT3" : null;
+}
+
 /** Find four-bars whose coupler point passes through `pts` (≥ 5 points), best first. */
 export function synthesize(pts: Pt[], o: SynthOptions): SynthResult[] {
   if (pts.length < 5) throw new Error("E-LS-POINTS");
   const tp = timingProblem(o.timing, pts.length) ?? orientProblem(o.orient, pts.length);
   if (tp) throw new Error(tp);
+  const slider = o.kind === "slider";
+  if (slider) {
+    const sp = sliderOrientProblem(o.orient);
+    if (sp) throw new Error(sp);
+  }
   const timing = o.timing ? o.timing.map(v => v - o.timing![0]) : undefined;
   const orient = o.orient && o.orient.some(v => v != null) ? o.orient : undefined;
   const f = frameOf(pts);
   const t: Pt[] = pts.map(([x, y]) => [(x - f.cx) / f.s, (y - f.cy) / f.s]);
-  const bad = limitProblem(o.limits);
+  let limits: Limits | undefined = o.limits;
+  if (slider && limits) {
+    const { b0: _b0, ...rest } = limits;
+    limits = rest;
+  }
+  const bad = limitProblem(limits);
   if (bad) throw new Error(bad);
-  const lim = unitLimits(o.limits, f);
+  const lim = unitLimits(limits, f);
   const rand = rng(o.seed ?? 1);
   // Limits cut out most random shapes, so a wider search pays (measured: D step with A0 fixed 5.2 → 4.8 %).
-  const limited = !!(o.limits && Object.keys(o.limits).length);
+  const limited = !!(limits && Object.keys(limits).length);
   const rough = o.rough ?? (limited ? 96 : 48);
   const fine = o.fine ?? (limited ? 20 : 10);
-  const starts = startsOf(t, o.closed, rand, o.shapes ?? (limited ? 10000 : 3000), rough, lim, timing, orient);
+  const starts = startsOf(t, o.closed, rand, o.shapes ?? (limited ? 10000 : 3000), rough, lim, timing, orient, slider);
   const tick = (v: number) => {
     if (o.progress && o.progress(v) === false) throw new SynthStopped();
   };
@@ -762,15 +861,15 @@ export function synthesize(pts: Pt[], o: SynthOptions): SynthResult[] {
     lm(s.x, s.pb, 400);
     const Lu = linkOf(s.x, s.pb);
     const L = toWorld(Lu, f);
-    if (o.limits?.a0) L.a0 = [o.limits.a0[0], o.limits.a0[1]];
-    if (o.limits?.b0) {
-      const b0 = o.limits.b0;
+    if (limits?.a0) L.a0 = [limits.a0[0], limits.a0[1]];
+    if (limits?.b0) {
+      const b0 = limits.b0;
       L.th0 = Math.atan2(b0[1] - L.a0[1], b0[0] - L.a0[0]);
       L.d = Math.hypot(b0[0] - L.a0[0], b0[1] - L.a0[1]);
     }
     const thetas = thetasOf(s.x, s.pb);
     const m = measure(L, thetas, s.pb.dir, pts, o.closed, orient, s.x[10]);
-    m.misses = limitMisses(L, o.limits, LIMIT_TOL * f.s);
+    m.misses = limitMisses(L, limits, LIMIT_TOL * f.s);
     results.push({ linkage: L, thetas, dir: s.pb.dir, ...m });
     tick(0.5 + (0.5 * (i + 1)) / best.length);
   });
