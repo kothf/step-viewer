@@ -7,7 +7,7 @@
 | Date | 2026-12-16 |
 | Owner | Andrey Dumchin |
 | Product baseline | MöbiusCAD 1.999.0 (assemblies with mates, motors and motion studies with trace paths, macro API that builds parts and assemblies) |
-| Status | LS1 in progress. |
+| Status | LS1 to LS3 built (1.1001.0 to 1.1005.0); LS4 in progress. |
 
 ---
 
@@ -21,7 +21,7 @@ An engineer often knows the path a point must follow (a gripper lifting a part, 
 
 In scope: planar four-bar linkages (crank, coupler, rocker, ground) driven by a crank that turns all the way round, a coupler point on the coupler, paths given as points (typed, clicked, a preset), open and closed paths, free timing (the app chooses at which crank angle each point is passed), the result as an assembly of four parts with hinge mates, a motor and a trace path.
 
-Out of scope for now: six-bar and slider-crank linkages, prescribed timing, function and motion generation (matching angles or the coupler's orientation), spatial linkages, links sized for strength (the structural study does that), cams (built in 1.890.0).
+Out of scope for now: six-bar linkages, function generation (matching input to output angles), spatial linkages, links sized for strength (the structural study does that), cams (built in 1.890.0).
 
 ### 1.3 Product principle
 
@@ -45,7 +45,7 @@ Assemblies with hinge mates (`src/asm/solver.ts`), motors and trace paths in mot
 | LS1 | Solver for four-bar path synthesis, dialog with points and presets, alternatives, Make assembly (parts, hinge mates, motor, trace). |
 | LS2 | Path from a sketch in the open part (spline or polyline points), fixed ground pivots or a region for them, link length limits. |
 | LS3 | Prescribed timing (crank angle per point), coupler orientation at points (motion generation). |
-| LS4 | Slider-crank. |
+| LS4 | Slider-crank: search, results, timing and coupler angles, assembly with a rail and a block. |
 
 ## 4. Functional requirements (LS1)
 
@@ -107,6 +107,29 @@ Slider-crank moves to LS4 with motion generation by three or more poses only.
 | AT-LS3-4 | AT-LS1-3's ellipse, 16 evenly timed points | deviation at the crank angles ≤ 5 % D |
 | AT-LS3-5 | AT-LS3-3's result built with its tool direction | the assembly builds, the coupler holds the slot along β |
 | AT-LS3-6 | falling or over-a-turn crank angles, a wrong count, one coupler angle only | refused (E-LS-TIMING, E-LS-ORIENT) |
+
+## 4c. Functional requirements (LS4)
+
+The slider-crank: crank A0–A (length a), rod A–B (length b) carrying the coupler point P, and a block whose pin B runs along a straight line at offset e from A0. It suits paths with a long straight stretch and gives a cheaper mechanism (one fixed pivot, one rail).
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| FR-LS-025 | A Mechanism choice above the points: Four-bar or Slider-crank. The search, the results, the preview and Make assembly follow it. | P1 |
+| FR-LS-026 | A slider-crank result has a crank that turns all the way round: a + \|e\| < b with a margin, checked like the Grashof margin. | P1 |
+| FR-LS-027 | Results show crank, rod, offset, slider line angle, stroke and the smallest transmission angle (between rod and the slider line's normal), ranked like four-bar results. | P1 |
+| FR-LS-028 | Timing (crank angles) and coupler angles work for the slider-crank too; coupler angles need at least three given (two are always met). The rocker pivot limit does not apply and is hidden; the other limits apply. | P1 |
+| FR-LS-029 | Make assembly builds ground with a rail, crank, rod and slider block: hinge mates at A0, A and B, the block held on the rail by two coincident mates, a motor on the crank and the trace on the rod. | P1 |
+| FR-LS-030 | Every new string has a Russian entry; the Help topic covers the slider-crank. | P1 |
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-LS4-1 | 12 points on the coupler curve of a known offset slider-crank (crank 30, rod 90, offset 15, p 50, α 40°), closed | point deviation ≤ 0.2 % D, full turn |
+| AT-LS4-2 | straight segment 100 mm, 10 even points, open | point deviation ≤ 0.5 % L |
+| AT-LS4-3 | AT-LS1-3's ellipse | point deviation ≤ 5 % D |
+| AT-LS4-4 | AT-LS4-1's linkage, 12 points at 30° crank steps | deviation at the crank angles ≤ 0.2 % D |
+| AT-LS4-5 | five coupler poses of AT-LS4-1's linkage | deviation ≤ 0.2 % D, coupler angle ≤ 0.2° |
+| AT-LS4-6 | two coupler angles only with the slider-crank | refused (E-LS-ORIENT3) |
+| AT-LS4-7 | AT-LS4-1's result built as an assembly, mates solved at 12 crank angles | the coupler point lies on the solver's curve within 1e-3 D |
 
 ## 5. Method
 

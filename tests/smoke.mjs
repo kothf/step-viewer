@@ -23281,6 +23281,18 @@ return res.maxDisplacement;`);
     }
     check(timed?.n > 0 && Number.isFinite(timed.td) && /%/.test(timed.cell ?? ""),
       `linkage LS3: Crank timing finds linkages and shows how far they are off at the crank angles (${JSON.stringify(timed)})`);
+    // LS4: Mechanism = Slider-crank finds slider-cranks for the oval and shows the stroke; Make assembly builds it.
+    await lp.uncheck("[data-lk=timed]");
+    await lp.selectOption("[data-lk=mech]", "slider");
+    await lp.click("[data-lk=find]");
+    let slid = null;
+    for (let i = 0; i < 900; i++) {
+      slid = await lp.evaluate(async () => { const x = (await window.__sv.linkage()).s; const r = x?.results[0]; return x && { running: x.running, n: x.results.length, slider: !!r?.linkage?.slider, stroke: document.querySelector("[data-v=lkstroke]")?.textContent, b0row: !!document.querySelector("[data-v=lkb0row]")?.hidden }; });
+      if (slid && !slid.running && slid.n > 0) break;
+      await lp.waitForTimeout(200);
+    }
+    check(slid?.n > 0 && slid.slider && /\d/.test(slid.stroke ?? "") && slid.b0row,
+      `linkage LS4: Slider-crank finds slider-cranks, shows the stroke and hides the rocker pivot limit (${JSON.stringify(slid)})`);
     await lp.click("[data-lk=make]");
     await lp.waitForFunction(() => window.__sv.asm?.doc?.components?.length >= 4, null, { timeout: 120000 });
     const asm = await lp.evaluate(() => { const d = window.__sv.asm.doc, m = d.motions?.[0]; return { comps: d.components.length, study: m?.name, motor: !!m?.tracks?.some(t => t.kind === "motor"), traces: (m?.traces ?? []).length }; });
