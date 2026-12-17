@@ -3166,6 +3166,7 @@ const sim = new SimController({
   building: () => asm.active && asmSim.building(),
   redraw: () => { if (!asm.active) partSim.redraw(); },
   picked: () => (asm.active ? [] : partSim.picked()),
+  makePart: (tris, st) => (asm.active ? Promise.resolve(false) : modeller.fromTopology(tris, st)),
   clearPick: () => { if (!asm.active) partSim.clearPick(); },
   addSection: axis => {
     if (!section.canAdd) { toast(t("Up to 3 section planes"), true); return; }

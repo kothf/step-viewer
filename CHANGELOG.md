@@ -5,11 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1006.0] - 2026-12-17
+## [1.1007.0] - 2026-12-17
 
 ### Added
 
 - Linkage from a path: slider-crank. A new Mechanism choice in the window (Four-bar or Slider-crank) searches for slider-crank mechanisms instead: a crank, a connecting rod and a block sliding on a straight line, whose slope and offset from the crank pivot are found with the bars. The results give the slider offset and stroke in place of the rocker; the Limits section drops the rocker pivot, which a slider-crank has not. Crank timing works as for a four-bar; coupler angles need at least three set points. Make assembly builds ground with a rail, crank, connecting rod and slider, with hinge mates, the slider held on the rail, a motor on the crank and the motion study tracing the coupler point. Requirements and pass numbers in docs/FRS-linkage.md (LS4).
+
+## [1.1006.0] - 2026-12-17
+
+### Added
+
+- Topology study ▸ Make a part: the shape a topology study found opens as a new part document. It holds the part's own features, the shape as an inserted body (Kept shape) and a Lighten feature that keeps only the material inside it, so the part's faces, holes and kept faces stay exact. The new part comes with a static study ("… check") that has the same supports and loads, so Solve tells at once how far it bends and how stressed it is. When the shape at the chosen threshold falls into pieces, the largest piece is used. The shape's surface is faceted: model the finished design over it.
 
 ## [1.1005.0] - 2026-12-17
 
@@ -7185,7 +7191,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1006.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1007.0...HEAD
+[1.1007.0]: https://github.com/kothf/step-viewer/compare/v1.1006.0...v1.1007.0
 [1.1006.0]: https://github.com/kothf/step-viewer/compare/v1.1005.0...v1.1006.0
 [1.1005.0]: https://github.com/kothf/step-viewer/compare/v1.1004.0...v1.1005.0
 [1.1004.0]: https://github.com/kothf/step-viewer/compare/v1.1003.0...v1.1004.0

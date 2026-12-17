@@ -113,4 +113,39 @@ await pg.waitForFunction(() => !window.__sv.sim.state().topo.solving, null, { ti
 const r7 = await topo();
 check("TP-7", !r7.solving && r7.result?.stale, "Stop ends the solve; the old shape stays, still out of date", { solving: r7.solving, stale: r7.result?.stale }, await snap(pg, "stopped"));
 
+// TP-8: with the load back at 1 kN the shape is current again; Make a part opens a new part: the plate's features,
+// the kept shape as an imported body and a Combine common, with one static study holding the same hold and load.
+await pg.click('#sim-tree .sim-loads .sim-row [data-a="edit"]');
+await pg.fill('#sim-pm [data-n="c1"]', "-1 kN");
+await pg.keyboard.press("Tab");
+await pg.click("#sim-pm .pm-ok");
+await idle(pg);
+// back to the middle threshold (TP-5 left it high, where the shape is thinner)
+await pg.focus('#sim-legend [data-k="topoiso"]');
+for (let i = 0; i < 12 && (await topo()).iso > 0.501; i++) { await pg.keyboard.press("ArrowLeft"); await pg.waitForTimeout(80); }
+const r8a = await topo();
+const srcVol = await pg.evaluate(() => window.__sv.model.last()?.props?.volume ?? window.__sv.model.last()?.volume ?? null);
+const srcName = await pg.evaluate(() => window.__sv.model.store.doc.name);
+const t8 = Date.now();
+await pg.click('#sim-tree [data-a="topopart"]');
+await pg.waitForFunction(n => window.__sv.model.store.doc.name !== n, srcName, { timeout: 120000 });
+await idle(pg);
+await pg.waitForFunction(() => { const l = window.__sv.model.last(); return l && l.props?.volume > 0 && window.__sv.model.store.doc.features.length === (l.statuses ?? []).length; }, null, { timeout: 120000 }).catch(() => {});
+const made = await pg.evaluate(() => { const d = window.__sv.model.store.doc, l = window.__sv.model.last();
+  return { name: d.name, types: d.features.map(f => f.type), bad: (l?.statuses ?? []).filter(s => !s.ok).map(s => s.message), vol: l?.props?.volume ?? l?.volume ?? null,
+    studies: (d.studies ?? []).map(s => ({ kind: s.kind, sup: s.supports.length, loads: s.loads.length, name: s.name })) }; });
+const share = made.vol && srcVol ? made.vol / srcVol : null;
+check("TP-8", !r8a.result?.stale && /lightened/.test(made.name) && made.types.slice(-2).join() === "import,combine" && made.bad.length === 0
+  && share != null && Math.abs(share - 0.35) < 0.08 && made.studies.length === 1 && made.studies[0].kind === "static" && made.studies[0].sup === 1 && made.studies[0].loads === 1,
+  `"${made.name}" made in ${((Date.now() - t8) / 1000).toFixed(0)} s, ${(share * 100).toFixed(1)} % of the plate's volume`, { made, srcVol, share }, await snap(pg, "made"));
+
+// TP-9: its static study solves with the same hold and load, and the lighter part bends more than the whole plate.
+await view(pg, "iso");
+const t9 = Date.now();
+await pg.click('#sim-tools [data-s="solve"]');
+await pg.waitForFunction(() => { const s = window.__sv.sim.state(); return s.done || (s.error && !s.running); }, null, { timeout: 400000 });
+const s9 = await pg.evaluate(() => { const s = window.__sv.sim.state(); return { maxU: s.maxU, maxVm: s.maxVm, error: s.error }; });
+const tipHand = HAND / 1000;
+check("TP-9", s9.maxU > 1.1 * tipHand && s9.maxU < 10 * tipHand, `tip moves ${s9.maxU?.toFixed(4)} mm against ${tipHand.toFixed(4)} mm for the whole plate, solved in ${((Date.now() - t9) / 1000).toFixed(0)} s`, s9, await snap(pg, "check"));
+
 await finish(browser, pg);

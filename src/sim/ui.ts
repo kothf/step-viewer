@@ -86,6 +86,8 @@ export type SimDoc = Pick<PartDoc, "id" | "name"> & Partial<Pick<PartDoc, "studi
 
 export interface SimHost {
   viewer: Viewer;
+  /** TO2: a new part from a topology study's kept shape (triangles in part mm); absent over assemblies. */
+  makePart?(tris: Float32Array, st: Study): Promise<boolean>;
   /** The section planes of the view: their caps are painted with the results (FR-RES-030). */
   section: SectionManager;
   /** The part or assembly the studies live in. */
@@ -524,6 +526,7 @@ export class SimController {
       render: () => this.renderAll(), legend: () => this.renderLegend(),
       keyOf: st => { const doc = this.host.doc(); return doc ? this.keyOf(doc, st) : ""; },
       shapeShown: () => this.host.redraw(),
+      makePart: (tris, st) => (this.host.asm() || !this.host.makePart ? Promise.resolve(false) : this.host.makePart(tris, st)),
     });
     $("#sim-tools").addEventListener("click", e => {
       const f = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-fly]");
