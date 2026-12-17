@@ -694,10 +694,10 @@ const linkageHost = {
     const doc = !drawing.open && modeller.active ? modeller.store?.doc ?? null : null;
     return (doc?.features ?? []).filter((f): f is import("./model/types").SketchFeature => f.type === "sketch");
   },
-  make(r: import("./linkage/synth").SynthResult, theta: number) {
+  make(r: import("./linkage/synth").SynthResult, theta: number, oriented?: boolean) {
     if (drawing.open) { toast(t("A drawing is open: go back to its model first"), true); return false; }
     void import("./linkage/build").then(({ buildLinkage }) => {
-      const b = buildLinkage(r.linkage, theta, r.dir);
+      const b = buildLinkage(r.linkage, theta, r.dir, "Linkage", oriented ? r.beta : undefined);
       asm.applyMacro(b.doc, true);
       toast(t("Linkage made: open the motion study Crank turn and press Play to see the coupler point follow your path."));
     });

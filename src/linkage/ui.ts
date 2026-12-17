@@ -4,7 +4,7 @@
 import { t } from "../i18n";
 import { trapFocus } from "../ui";
 import { units, UNITS, fmtLen } from "../tools/units";
-import { pose, rockerPivot, limitProblem, MU_WARN, type LimitMiss, type Limits, type Pt, type SynthResult } from "./synth";
+import { pose, rockerPivot, limitProblem, timingProblem, orientProblem, MU_WARN, type LimitMiss, type Limits, type Pt, type SynthResult } from "./synth";
 import { sketchPathProblem, sketchPoints } from "./fromSketch";
 import type { SketchFeature } from "../model/types";
 import type { SynthReply, SynthRequest } from "./synth.worker";
@@ -19,7 +19,7 @@ const HIT_PX = 9;
 
 export interface LinkageHost {
   /** Builds the result as a new assembly; returns false (with the reason toasted) when it cannot. */
-  make(r: SynthResult, theta: number): boolean;
+  make(r: SynthResult, theta: number, oriented?: boolean): boolean;
   /** 2D sketches of the open part (none when no part is open). */
   sketches(): SketchFeature[];
 }
@@ -79,7 +79,37 @@ export function limitProblemText(code: string, lim: Limits): string {
 const MISS_NAMES: Record<LimitMiss, string> = { a0: "crank pivot", b0: "rocker pivot", region: "pivot region", max: "longest bar", min: "shortest bar" };
 export const missText = (m: LimitMiss[]) => m.map(k => t(MISS_NAMES[k])).join(", ");
 
-export interface LinkagePath { pts: Pt[]; closed: boolean }
+/** The path; `tm`/`or` (degrees, null = not typed) run beside `pts` when crank timing or coupler angles are on (LS3). */
+export interface LinkagePath { pts: Pt[]; closed: boolean; timed?: boolean; tm?: (number | null)[]; oriented?: boolean; or?: (number | null)[] }
+
+/** Crank angles spread evenly over the points (deg): a full turn for a closed path, 240° for an open one. */
+export function evenTiming(n: number, closed: boolean): number[] {
+  return Array.from({ length: n }, (_, i) => round(closed ? (360 * i) / n : n > 1 ? (240 * i) / (n - 1) : 0));
+}
+/** Keeps the timing and angle columns as long as the points (blanks added, extra dropped). */
+export function alignColumns(p: LinkagePath) {
+  const fit = (a: (number | null)[] | undefined) => { const b = (a ?? []).slice(0, p.pts.length); while (b.length < p.pts.length) b.push(null); return b; };
+  p.tm = fit(p.tm);
+  p.or = fit(p.or);
+}
+/** Removes point i with its timing and angle. */
+export function removePoint(p: LinkagePath, i: number) {
+  p.pts.splice(i, 1);
+  p.tm?.splice(i, 1);
+  p.or?.splice(i, 1);
+}
+/** Why the crank timing cannot be used, or "" (English key). */
+export function timingWhy(p: LinkagePath): string {
+  if (!p.timed) return "";
+  const tm = p.tm ?? [];
+  if (p.pts.some((_, i) => tm[i] == null)) return "Give a crank angle for every point, or turn crank timing off.";
+  return timingProblem(tm.map(v => ((v as number) * Math.PI) / 180), p.pts.length) ? "Crank angles must rise from point to point and span less than one turn." : "";
+}
+/** Why the coupler angles cannot be used, or "" (English key). */
+export function orientWhy(p: LinkagePath): string {
+  if (!p.oriented) return "";
+  return orientProblem(p.pts.map((_, i) => { const v = p.or?.[i]; return v == null ? null : (v * Math.PI) / 180; }), p.pts.length) ? "Give the coupler angle at two points or more." : "";
+}
 
 /** The presets (FR-LS-003), in mm. */
 export function presetPath(k: string): LinkagePath | null {
@@ -108,7 +138,12 @@ const round = (x: number) => Math.round(x * 1000) / 1000;
 export function loadPath(): LinkagePath {
   try {
     const v = JSON.parse(localStorage.getItem(STORE) ?? "null") as LinkagePath | null;
-    if (v && Array.isArray(v.pts) && v.pts.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) return { pts: v.pts.slice(0, MAX_POINTS), closed: !!v.closed };
+    if (v && Array.isArray(v.pts) && v.pts.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) {
+      const col = (a: unknown) => Array.isArray(a) ? a.map(x => typeof x === "number" && Number.isFinite(x) ? x : null) : undefined;
+      const p: LinkagePath = { pts: v.pts.slice(0, MAX_POINTS), closed: !!v.closed, timed: !!v.timed, tm: col(v.tm), oriented: !!v.oriented, or: col(v.or) };
+      alignColumns(p);
+      return p;
+    }
   } catch { /* stored value unreadable: start from the preset */ }
   return presetPath("step")!;
 }
@@ -127,6 +162,8 @@ const num = (mm: number) => (mm * UNITS[units.current].f).toFixed(Math.min(3, un
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const deg = (r: number) => `${Math.round((r * 180) / Math.PI)}°`;
+/** An angle to a tenth of a degree. */
+const degs = (r: number) => `${((r * 180) / Math.PI).toFixed(1)}°`;
 
 /** Size of the target points: their box diagonal (FRS D). */
 export function pathSize(pts: Pt[]): number {
@@ -159,6 +196,9 @@ interface State {
   skN: number;
   /** The shown results were found with limits (their column shows). */
   limited: boolean;
+  /** The shown results were found with crank timing / coupler angles. */
+  timedRes: boolean;
+  orientRes: boolean;
 }
 
 let open: { close(): void } | null = null;
@@ -168,7 +208,7 @@ export const linkageState: { s: State | null } = { s: null };
 /** Opens the window (one at a time). */
 export function openLinkage(host: LinkageHost) {
   if (open) return;
-  const s: State = { path: loadPath(), sel: -1, results: [], pick: 0, theta: 0, running: false, progress: 0, note: null, undo: null, bad: "", playing: false, lim: loadLimits(), limBad: new Set(), skN: SKETCH_POINTS, limited: false };
+  const s: State = { path: loadPath(), sel: -1, results: [], pick: 0, theta: 0, running: false, progress: 0, note: null, undo: null, bad: "", playing: false, lim: loadLimits(), limBad: new Set(), skN: SKETCH_POINTS, limited: false, timedRes: false, orientRes: false };
   linkageState.s = s;
   const d = document.createElement("dialog");
   d.id = "lk-dlg";
@@ -205,7 +245,10 @@ export function openLinkage(host: LinkageHost) {
     + (sketches.length ? `<div class="lk-row lk-skn"><label for="lk-skn">${esc(t("Points from a sketch"))}</label><input type="number" id="lk-skn" data-lk="skn" min="${MIN_POINTS}" max="${MAX_POINTS}" step="1" value="${SKETCH_POINTS}" /></div>` : "")
     + `<label class="lk-check"><input type="checkbox" data-lk="closed" /> <span>${esc(t("The path closes on itself"))}</span></label>`
     + `<p class="muted lk-small" data-v="lkkind"></p>`
-    + `<div class="lk-ptswrap"><table class="v-table lk-pts"><caption class="sr-only">${esc(t("Points"))}</caption><thead><tr><th scope="col">#</th><th scope="col" data-v="lkxh"></th><th scope="col" data-v="lkyh"></th><th scope="col"><span class="sr-only">${esc(t("Remove"))}</span></th></tr></thead><tbody></tbody></table></div>`
+    + `<label class="lk-check"><input type="checkbox" data-lk="timed" /> <span>${esc(t("Crank timing: the crank angle at each point"))}</span></label>`
+    + `<label class="lk-check"><input type="checkbox" data-lk="oriented" /> <span>${esc(t("Coupler angle at the points (tool direction)"))}</span></label>`
+    + `<p class="muted lk-small" data-v="lkcols" hidden></p>`
+    + `<div class="lk-ptswrap"><table class="v-table lk-pts"><caption class="sr-only">${esc(t("Points"))}</caption><thead><tr><th scope="col">#</th><th scope="col" data-v="lkxh"></th><th scope="col" data-v="lkyh"></th><th scope="col" data-v="lkth" hidden>${esc(t("Crank, °"))}</th><th scope="col" data-v="lkoh" hidden>${esc(t("Coupler, °"))}</th><th scope="col"><span class="sr-only">${esc(t("Remove"))}</span></th></tr></thead><tbody></tbody></table></div>`
     + `<p class="sim-fbad" id="lk-bad" data-v="lkbad" role="alert" hidden></p>`
     + `<div class="lk-row"><button class="btn small" type="button" data-lk="add">${esc(t("Add point"))}</button><button class="btn small" type="button" data-lk="clear">${esc(t("Remove all"))}</button><span class="muted lk-small" data-v="lkcount"></span></div>`
     + limitsHtml()
@@ -347,10 +390,18 @@ export function openLinkage(host: LinkageHost) {
   q("[data-v=lkxh]").textContent = `X, ${unit}`;
   q("[data-v=lkyh]").textContent = `Y, ${unit}`;
   const renderTable = () => {
-    const keep = document.activeElement as HTMLElement | null, kk = keep?.dataset.lkx ?? keep?.dataset.lky, kind = keep?.dataset.lkx != null ? "x" : keep?.dataset.lky != null ? "y" : "";
+    const keep = document.activeElement as HTMLElement | null, kk = keep?.dataset.lkx ?? keep?.dataset.lky ?? keep?.dataset.lkt ?? keep?.dataset.lko;
+    const kind = keep?.dataset.lkx != null ? "x" : keep?.dataset.lky != null ? "y" : keep?.dataset.lkt != null ? "t" : keep?.dataset.lko != null ? "o" : "";
+    alignColumns(s.path);
+    const P = s.path;
+    q("[data-v=lkth]").hidden = !P.timed;
+    q("[data-v=lkoh]").hidden = !P.oriented;
+    const ang = (v: number | null | undefined) => v == null ? "" : String(round(v));
     q("table.lk-pts tbody").innerHTML = s.path.pts.map((p, i) => `<tr data-pt="${i}"${i === s.sel ? ` class="sel"` : ""}><th scope="row">${i + 1}</th>`
       + `<td><input type="text" inputmode="decimal" data-lkx="${i}" value="${esc(shown(p[0]))}" aria-label="${esc(t("Point {n}, X", { n: i + 1 }))}" /></td>`
       + `<td><input type="text" inputmode="decimal" data-lky="${i}" value="${esc(shown(p[1]))}" aria-label="${esc(t("Point {n}, Y", { n: i + 1 }))}" /></td>`
+      + (P.timed ? `<td><input type="text" inputmode="decimal" data-lkt="${i}" value="${esc(ang(P.tm![i]))}" aria-label="${esc(t("Point {n}, crank angle in degrees", { n: i + 1 }))}" /></td>` : "")
+      + (P.oriented ? `<td><input type="text" inputmode="decimal" data-lko="${i}" value="${esc(ang(P.or![i]))}" placeholder="${esc(t("any"))}" aria-label="${esc(t("Point {n}, coupler angle in degrees (blank = any)", { n: i + 1 }))}" /></td>` : "")
       + `<td><button class="btn small" type="button" data-lkrm="${i}" aria-label="${esc(t("Remove point {n}", { n: i + 1 }))}">✕</button></td></tr>`).join("");
     if (kind && kk != null) d.querySelector<HTMLInputElement>(`[data-lk${kind}="${kk}"]`)?.focus();
   };
@@ -401,7 +452,8 @@ export function openLinkage(host: LinkageHost) {
     if (w) q<HTMLDetailsElement>("details.lk-lim").open = true;
   };
   const pointsWhy = () => s.path.pts.length < MIN_POINTS ? t("Give at least {n} points.", { n: MIN_POINTS }) : "";
-  const why = () => pointsWhy() || limWhy();
+  const colsWhy = () => { const k = timingWhy(s.path) || orientWhy(s.path); return k ? t(k) : ""; };
+  const why = () => pointsWhy() || colsWhy() || limWhy();
   const renderSide = () => {
     const n = s.path.pts.length;
     q<HTMLInputElement>("[data-lk=closed]").checked = s.path.closed;
@@ -413,8 +465,14 @@ export function openLinkage(host: LinkageHost) {
     find.disabled = !!w || s.running;
     if (w) find.setAttribute("aria-description", w); else find.removeAttribute("aria-description");
     renderLimits();
-    q("[data-v=lkwhy]").hidden = !pointsWhy();
-    q("[data-v=lkwhy]").textContent = pointsWhy();
+    q<HTMLInputElement>("[data-lk=timed]").checked = !!s.path.timed;
+    q<HTMLInputElement>("[data-lk=oriented]").checked = !!s.path.oriented;
+    const cols = q("[data-v=lkcols]");
+    cols.hidden = !s.path.timed && !s.path.oriented;
+    cols.textContent = [s.path.timed ? t("Crank angles count from the first point, in the turning direction.") : "", s.path.oriented ? t("Coupler angles are from the X axis; leave a point blank where any angle will do.") : ""].filter(Boolean).join(" ");
+    const pw = pointsWhy() || colsWhy();
+    q("[data-v=lkwhy]").hidden = !pw;
+    q("[data-v=lkwhy]").textContent = pw;
     q("[data-lk=stop]").hidden = !s.running;
     const pr = q<HTMLProgressElement>("[data-v=lkprog]");
     pr.hidden = !s.running;
@@ -429,9 +487,9 @@ export function openLinkage(host: LinkageHost) {
     res.hidden = !s.results.length;
     // One row per result: the figures the ranking weighs side by side, so "best first" can be checked.
     q("[data-v=lklist]").innerHTML = s.results.length
-      ? `<table class="v-table lk-rtab"><thead><tr><th scope="col">${esc(t("Linkage"))}</th><th scope="col">${esc(t("At the points"))}, ${unit}</th><th scope="col">${esc(t("Along the path"))}, ${unit}</th><th scope="col">${esc(t("Smallest angle"))}</th><th scope="col">${esc(t("Longest bar"))}, ${unit}</th>${s.limited ? `<th scope="col">${esc(t("Limits"))}</th>` : ""}</tr></thead><tbody>`
+      ? `<table class="v-table lk-rtab"><thead><tr><th scope="col">${esc(t("Linkage"))}</th><th scope="col">${esc(s.timedRes ? t("At their crank angles") : t("At the points"))}, ${unit}</th><th scope="col">${esc(t("Along the path"))}, ${unit}</th><th scope="col">${esc(t("Smallest angle"))}</th><th scope="col">${esc(t("Longest bar"))}, ${unit}</th>${s.orientRes ? `<th scope="col">${esc(t("Coupler angle off"))}</th>` : ""}${s.limited ? `<th scope="col">${esc(t("Limits"))}</th>` : ""}</tr></thead><tbody>`
         + s.results.map((r, i) => `<tr class="lk-ritem${r.minMu < MU_WARN || !r.grashof || r.misses.length ? " warn" : ""}${i === s.pick ? " sel" : ""}" data-lk-r="${i}"><th scope="row"><label><input type="radio" name="lk-r" value="${i}"${i === s.pick ? " checked" : ""} /> ${i + 1}</label></th>`
-          + `<td>${num(r.pointDev)}</td><td>${num(r.pathDev)}</td><td>${esc(deg(r.minMu))}</td><td>${num(Math.max(r.linkage.a, r.linkage.b, r.linkage.c, r.linkage.d))}</td>${s.limited ? `<td data-v="lkmiss">${esc(r.misses.length ? t("Misses: {list}", { list: missText(r.misses) }) : t("Kept"))}</td>` : ""}</tr>`).join("")
+          + `<td>${num(s.timedRes ? r.timeDev : r.pointDev)}</td><td>${num(r.pathDev)}</td><td>${esc(deg(r.minMu))}</td><td>${num(Math.max(r.linkage.a, r.linkage.b, r.linkage.c, r.linkage.d))}</td>${s.orientRes ? `<td data-v="lkangoff">${esc(degs(r.angleDev))}</td>` : ""}${s.limited ? `<td data-v="lkmiss">${esc(r.misses.length ? t("Misses: {list}", { list: missText(r.misses) }) : t("Kept"))}</td>` : ""}</tr>`).join("")
         + `</tbody></table>`
       : "";
     const r = s.results[s.pick], facts = q("[data-v=lkfacts]");
@@ -443,6 +501,8 @@ export function openLinkage(host: LinkageHost) {
         + row(t("Coupler point"), t("{p} from the crank pin, {a} from the coupler", { p: fmtLen(L.p), a: deg(L.al) }))
         + row(t("Off at the points"), `${fmtLen(r.pointDev)} (${(100 * r.pointDev / Math.max(size, 1e-9)).toFixed(1)} %)`, ` data-v="lkdev"`)
         + row(t("Off along the path"), `${fmtLen(r.pathDev)} (${(100 * r.pathDev / Math.max(size, 1e-9)).toFixed(1)} %)`, ` data-v="lkpath"`)
+        + (s.timedRes ? row(t("Off at the crank angles"), `${fmtLen(r.timeDev)} (${(100 * r.timeDev / Math.max(size, 1e-9)).toFixed(1)} %)`, ` data-v="lktime"`) : "")
+        + (s.orientRes ? row(t("Coupler angle off"), degs(r.angleDev), ` data-v="lkangle"`) + row(t("Tool direction on the coupler"), t("{a} from the coupler line", { a: degs(r.beta) }), ` data-v="lkbeta"`) : "")
         + row(t("Smallest transmission angle"), deg(r.minMu), ` data-v="lkmu"`)
         + row(t("Crank turns all the way round"), r.grashof ? t("Yes") : t("No"), ` data-v="lkgrashof"`)
         + (r.minMu < MU_WARN ? `<dd class="lk-warn" data-v="lkmuwarn">${esc(t("Below 30° the linkage can bind or run rough near that crank angle. Try another result or add points."))}</dd>` : "");
@@ -474,8 +534,14 @@ export function openLinkage(host: LinkageHost) {
     s.note = note ? { text: note, kind: "info" } : had ? { text: t("The points changed: find the linkage again."), kind: "info" } : null;
     render();
   };
-  const copyPath = (): LinkagePath => ({ pts: s.path.pts.map(p => [p[0], p[1]] as Pt), closed: s.path.closed });
+  const copyPath = (): LinkagePath => ({ pts: s.path.pts.map(p => [p[0], p[1]] as Pt), closed: s.path.closed, timed: s.path.timed, tm: s.path.tm?.slice(), oriented: s.path.oriented, or: s.path.or?.slice() });
 
+  /** A new set of points keeps the timing / angle switches; timing is spread evenly again. */
+  const withSwitches = (p: LinkagePath): LinkagePath => {
+    const q2: LinkagePath = { ...p, timed: s.path.timed, oriented: s.path.oriented, tm: s.path.timed ? evenTiming(p.pts.length, p.closed) : [], or: [] };
+    alignColumns(q2);
+    return q2;
+  };
   const hitPoint = (x: number, y: number) => {
     let best = -1, bd = HIT_PX;
     s.path.pts.forEach((p, i) => { const [px, py] = toPx(p); const dd = Math.hypot(px - x, py - y); if (dd <= bd) { bd = dd; best = i; } });
@@ -517,7 +583,7 @@ export function openLinkage(host: LinkageHost) {
     const [x, y] = local(e);
     const i = hitPoint(x, y);
     if (i < 0 || s.running) return;
-    s.path.pts.splice(i, 1);
+    removePoint(s.path, i);
     s.sel = Math.min(s.sel, s.path.pts.length - 1);
     changed();
   });
@@ -539,7 +605,7 @@ export function openLinkage(host: LinkageHost) {
       render();
     } else if ((e.key === "Delete" || e.key === "Backspace") && s.sel >= 0) {
       e.preventDefault();
-      s.path.pts.splice(s.sel, 1);
+      removePoint(s.path, s.sel);
       s.sel = Math.min(s.sel, s.path.pts.length - 1);
       changed();
     }
@@ -560,7 +626,7 @@ export function openLinkage(host: LinkageHost) {
     let got: { pts: Pt[]; closed: boolean };
     try { got = sketchPoints(sk, s.skN); } catch (err) { s.note = { text: t("Sketch {name} gives no path: {why}", { name: sk.name, why: t(err instanceof Error ? err.message : String(err)) }), kind: "warn" }; renderSide(); return; }
     const before = copyPath();
-    s.path = { pts: got.pts.map(p => [round(p[0]), round(p[1])] as Pt), closed: got.closed };
+    s.path = withSwitches({ pts: got.pts.map(p => [round(p[0]), round(p[1])] as Pt), closed: got.closed });
     s.sel = -1;
     changed(before.pts.length ? before : null, t("{n} points from sketch {name}, in the sketch's own axes.", { n: got.pts.length, name: sk.name }));
   };
@@ -582,13 +648,41 @@ export function openLinkage(host: LinkageHost) {
       return;
     }
     if (el.dataset.lk === "closed") { s.path.closed = el.checked; changed(); return; }
+    if (el.dataset.lk === "timed") {
+      s.path.timed = el.checked;
+      alignColumns(s.path);
+      if (el.checked && s.path.tm!.every(v => v == null)) s.path.tm = evenTiming(s.path.pts.length, s.path.closed);
+      changed();
+      return;
+    }
+    if (el.dataset.lk === "oriented") { s.path.oriented = el.checked; alignColumns(s.path); changed(); return; }
+    const it = el.dataset.lkt ?? el.dataset.lko;
+    if (it != null) {
+      const i = Number(it), txt = el.value.trim();
+      const v = Number(txt.replace(",", ".").replace(/°$/, ""));
+      const blank = !txt;
+      if ((!blank && !Number.isFinite(v))) {
+        s.bad = t("Point {n}: type an angle in degrees.", { n: i + 1 });
+        el.setAttribute("aria-invalid", "true");
+        el.setAttribute("aria-describedby", "lk-bad");
+        renderSide();
+        return;
+      }
+      el.removeAttribute("aria-invalid");
+      s.bad = "";
+      alignColumns(s.path);
+      (el.dataset.lkt != null ? s.path.tm! : s.path.or!)[i] = blank ? null : round(v);
+      s.sel = i;
+      changed();
+      return;
+    }
     if (el.dataset.lk === "preset") {
       if (el.value.startsWith("sk:")) { const id = el.value.slice(3); el.value = ""; fromSketch(id); return; }
       const p = presetPath(el.value);
       el.value = "";
       if (!p) return;
       const before = copyPath();
-      s.path = p;
+      s.path = withSwitches(p);
       s.sel = -1;
       changed(before.pts.length ? before : null, t("Points from the shape."));
       return;
@@ -619,7 +713,7 @@ export function openLinkage(host: LinkageHost) {
     draw();
   });
   d.addEventListener("focusin", e => {
-    const el = e.target as HTMLElement, i = el.dataset.lkx ?? el.dataset.lky;
+    const el = e.target as HTMLElement, i = el.dataset.lkx ?? el.dataset.lky ?? el.dataset.lkt ?? el.dataset.lko;
     if (i != null && Number(i) !== s.sel) { s.sel = Number(i); draw(); }
   });
 
@@ -636,6 +730,8 @@ export function openLinkage(host: LinkageHost) {
     const lim = limitsOf(L);
     s.running = true;
     s.limited = !!lim;
+    s.timedRes = !!s.path.timed;
+    s.orientRes = !!s.path.oriented;
     s.progress = 0;
     s.results = [];
     s.undo = null;
@@ -656,13 +752,17 @@ export function openLinkage(host: LinkageHost) {
       const size = pathSize(s.path.pts);
       s.note = !r ? { text: t("No linkage found. Move the points or add some."), kind: "warn" }
         : r.misses.length ? { text: t("No linkage keeps every limit; the nearest are shown. The best one misses: {list}. Loosen the limits or move the points.", { list: missText(r.misses) }), kind: "warn" }
-        : r.pointDev > 0.05 * size ? { text: t("No four-bar follows these points closely; the nearest are shown. Smooth sharp corners or add points where the path turns."), kind: "warn" }
+        : (s.timedRes ? r.timeDev : r.pointDev) > 0.05 * size ? { text: s.timedRes ? t("No four-bar meets these points at these crank angles closely; the nearest are shown. Try other crank angles or turn timing off.") : t("No four-bar follows these points closely; the nearest are shown. Smooth sharp corners or add points where the path turns."), kind: "warn" }
+        : s.orientRes && r.angleDev > (5 * Math.PI) / 180 ? { text: t("No four-bar holds these coupler angles closely; the nearest are shown (off by {a}).", { a: degs(r.angleDev) }), kind: "warn" }
         : { text: m.results.length === 1 ? t("One linkage found.") : t("{n} linkages found.", { n: m.results.length }), kind: "info" };
       render(false);
       q<HTMLInputElement>("input[name=lk-r]")?.focus();
     };
     worker.onerror = () => { if (id !== job) return; stopFind(); s.note = { text: t("The search stopped with an error."), kind: "error" }; render(false); };
-    worker.postMessage({ id, pts: s.path.pts, closed: s.path.closed, seed: 1, limits: lim } satisfies SynthRequest);
+    const rad = (v: number | null) => v == null ? null : (v * Math.PI) / 180;
+    const timing = s.path.timed ? s.path.tm!.map(v => rad(v) as number) : undefined;
+    const orient = s.path.oriented ? s.path.or!.map(rad) : undefined;
+    worker.postMessage({ id, pts: s.path.pts, closed: s.path.closed, seed: 1, limits: lim, timing, orient } satisfies SynthRequest);
   };
 
   const play = () => {
@@ -695,7 +795,7 @@ export function openLinkage(host: LinkageHost) {
     const a = b.dataset.lk;
     if (b.dataset.lkrm != null) {
       const i = Number(b.dataset.lkrm);
-      s.path.pts.splice(i, 1);
+      removePoint(s.path, i);
       s.sel = -1;
       changed();
       (d.querySelector<HTMLElement>(`[data-lkrm="${Math.min(i, s.path.pts.length - 1)}"]`) ?? q("[data-lk=add]")).focus();
@@ -712,6 +812,8 @@ export function openLinkage(host: LinkageHost) {
     } else if (a === "clear") {
       const before = copyPath();
       s.path.pts = [];
+      s.path.tm = [];
+      s.path.or = [];
       s.sel = -1;
       changed(before, t("All points removed."));
       q<HTMLButtonElement>("[data-lk=undo]")?.focus();
@@ -725,7 +827,7 @@ export function openLinkage(host: LinkageHost) {
     else if (a === "play") play();
     else if (a === "make") {
       const r = s.results[s.pick];
-      if (r && host.make(r, s.theta)) d.close();
+      if (r && host.make(r, s.theta, s.orientRes)) d.close();
     }
   });
 

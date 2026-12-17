@@ -23269,6 +23269,18 @@ return res.maxDisplacement;`);
     }
     check(lim.shown && !lim.find && fixed?.n > 0 && Math.hypot(fixed.a0[0], fixed.a0[1] + 60) < 0.01 && fixed.misses === 0 && fixed.cell === "Kept",
       `linkage 1.1002.0: a word as the longest bar is refused and keeps Find off; the best linkage keeps a fixed crank pivot (${JSON.stringify({ lim, fixed })})`);
+    // LS3: Crank timing finds linkages that reach the points at the given crank angles.
+    await lp.uncheck("[data-lkon=a0]");
+    await lp.check("[data-lk=timed]");
+    await lp.click("[data-lk=find]");
+    let timed = null;
+    for (let i = 0; i < 900; i++) {
+      timed = await lp.evaluate(async () => { const x = (await window.__sv.linkage()).s; const r = x?.results[0]; return x && { running: x.running, n: x.results.length, td: r?.timeDev, cell: document.querySelector("[data-v=lktime]")?.textContent }; });
+      if (timed && !timed.running && timed.n > 0) break;
+      await lp.waitForTimeout(200);
+    }
+    check(timed?.n > 0 && Number.isFinite(timed.td) && /%/.test(timed.cell ?? ""),
+      `linkage LS3: Crank timing finds linkages and shows how far they are off at the crank angles (${JSON.stringify(timed)})`);
     await lp.click("[data-lk=make]");
     await lp.waitForFunction(() => window.__sv.asm?.doc?.components?.length >= 4, null, { timeout: 120000 });
     const asm = await lp.evaluate(() => { const d = window.__sv.asm.doc, m = d.motions?.[0]; return { comps: d.components.length, study: m?.name, motor: !!m?.tracks?.some(t => t.kind === "motor"), traces: (m?.traces ?? []).length }; });

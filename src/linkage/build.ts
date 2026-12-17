@@ -47,6 +47,12 @@ function hull(centres: Pt[], r: number): Pt[] {
 }
 const round = (v: number) => Math.round(v * 1e4) / 1e4;
 
+/** The tool mark of motion generation: from the coupler point 1.5 bar widths along `beta`. */
+export function toolSlot(px: number, py: number, beta: number, w: number): { tip: Pt } {
+  const len = 1.5 * w;
+  return { tip: [round(px + len * Math.cos(beta)), round(py + len * Math.sin(beta))] };
+}
+
 /** A placement: turned by `ang` about Z, origin at (x, y, z). */
 export function tfAt(x: number, y: number, z: number, ang: number): Tf {
   const c = Math.cos(ang), s = Math.sin(ang);
@@ -67,9 +73,11 @@ export function placements(L: Linkage, theta: number, t: number) {
 
 /**
  * The assembly of linkage `L` with the crank at `theta` (the first target point's angle), named `name`.
- * `dir` = the way the crank turns to run along the points (+1 anticlockwise).
+ * `dir` = the way the crank turns to run along the points (+1 anticlockwise). `beta` (motion generation,
+ * FR-LS-021) = the tool's direction in the coupler's own axes (from A towards B = 0): the plate then reaches
+ * past the coupler point along it and a slot from the point marks the direction.
  */
-export function buildLinkage(L: Linkage, theta: number, dir: 1 | -1, name = "Linkage"): LinkageBuild {
+export function buildLinkage(L: Linkage, theta: number, dir: 1 | -1, name = "Linkage", beta?: number): LinkageBuild {
   const w = barWidth(L), t = Math.max(2, Math.round(w / 2)), r = w / 2, hole = Math.max(1, round(w / 4));
   const run = makeMc(null, host, { version: "", log() { /* no console */ } });
   const mc = run.mc as unknown as McLike;
@@ -93,9 +101,13 @@ export function buildLinkage(L: Linkage, theta: number, dir: 1 | -1, name = "Lin
   const cp = a.newPart("Coupler");
   const cs = cp.sketch("XY");
   const far = Math.hypot(px, py) > r && Math.hypot(px - L.b, py) > r;
-  cs.polyline(hull(far ? [[0, 0], [L.b, 0], [px, py]] : [[0, 0], [L.b, 0]], r));
+  const tool = beta === undefined ? null : toolSlot(px, py, beta, w);
+  const centres: Pt[] = far || tool ? [[0, 0], [L.b, 0], [px, py]] : [[0, 0], [L.b, 0]];
+  if (tool) centres.push(tool.tip);
+  cs.polyline(hull(centres, r));
   const cA = cs.circle(0, 0, hole), cB = cs.circle(L.b, 0, hole);
-  if (far) cs.circle(px, py, Math.max(0.5, round(hole / 2)));
+  if (tool) cs.slot(px, py, tool.tip[0], tool.tip[1], Math.max(1, round(hole)));
+  else if (far) cs.circle(px, py, Math.max(0.5, round(hole / 2)));
   const cBody = cp.extrude(cs, t);
 
   const G = a.insert(ground.pt, { name: "Ground" });

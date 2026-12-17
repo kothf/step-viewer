@@ -42,6 +42,16 @@ export interface SynthOptions {
   progress?: (done: number) => boolean | void;
   /** Fixed pivots, a region for them and bar length limits (LS2, in the targets' units). */
   limits?: Limits;
+  /**
+   * Crank angle at each point (rad, LS3), counted from the first point, increasing, less than one turn
+   * from first to last. The crank then turns by these amounts between the points.
+   */
+  timing?: number[];
+  /**
+   * Coupler angle at each point (rad, LS3 motion generation); null = free at that point. A tool fixed on
+   * the coupler takes these angles; its angle on the coupler is found. At least two are needed.
+   */
+  orient?: (number | null)[];
 }
 
 /** What the found four-bar must keep to (FR-LS-011…013). */
@@ -76,6 +86,12 @@ export interface SynthResult {
   curve: Pt[];
   /** Limits not kept (within LIMIT_TOL of the path size); empty when all are kept or none were set. */
   misses: LimitMiss[];
+  /** Largest distance from a target point to where the coupler point is at that point's crank angle. */
+  timeDev: number;
+  /** Largest coupler angle misfit at the points given one (rad, 0 without angles). */
+  angleDev: number;
+  /** Angle of the tool on the coupler, from the crank–coupler joint towards the coupler–rocker joint (rad). */
+  beta: number;
 }
 
 /** A limit counts as kept within this share of the path's size. */
@@ -165,7 +181,7 @@ function frameOf(pts: Pt[]): Frame {
   return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s: Math.hypot(x1 - x0, y1 - y0) || 1 };
 }
 
-const NP = 10; // A0x, A0y, th0, ln a, ln b, ln c, ln d, ln p, al, phi0
+const NP = 11; // A0x, A0y, th0, ln a, ln b, ln c, ln d, ln p, al, phi0, beta
 
 interface Problem {
   t: Pt[];
@@ -174,6 +190,10 @@ interface Problem {
   dir: 1 | -1;
   /** Limits in the unit frame. */
   lim: Limits;
+  /** Crank angles from the first point (LS3); the step parameters are then left out. */
+  timing?: number[];
+  /** Coupler angles per point (LS3). */
+  orient?: (number | null)[];
 }
 
 /** Fixed pivots replace their parameters, so they hold exactly. */
@@ -192,18 +212,37 @@ function linkOf(x: Float64Array, pb: Problem): Linkage {
 }
 
 /** Parameters a limit holds, left out of the fit. */
-function frozenOf(lim: Limits): Set<number> {
+function frozenOf(pb: Problem): Set<number> {
+  const lim = pb.lim;
   const s = new Set<number>();
   if (lim.a0) { s.add(0); s.add(1); }
   if (lim.b0) { s.add(2); s.add(6); }
+  if (!pb.orient) s.add(10);
   return s;
 }
+
+/** Angle of the coupler line A → B at a pose. */
+export function couplerAngle(q: Pose): number {
+  return Math.atan2(q.B[1] - q.A[1], q.B[0] - q.A[0]);
+}
+
+/** Angle wrapped to (−π, π]. */
+export function wrapAngle(a: number): number {
+  a = a % TAU;
+  if (a > Math.PI) a -= TAU;
+  if (a <= -Math.PI) a += TAU;
+  return a;
+}
+
+/** Weight of a coupler angle misfit (rad) against a point misfit (unit frame). */
+const WO = 0.5;
 
 /** Penalty weight of the region and length limits. */
 const WL = 100;
 
 function thetasOf(x: Float64Array, pb: Problem): number[] {
   const n = pb.t.length;
+  if (pb.timing) return pb.timing.map(v => x[9] + pb.dir * v);
   const th: number[] = [x[9]];
   if (pb.closed) {
     let sum = 1; // the wrap step back to the first point has weight 1
@@ -230,11 +269,14 @@ function residuals(x: Float64Array, pb: Problem, r: Float64Array): void {
   const th = thetasOf(x, pb);
   const n = pb.t.length;
   let k = 0;
+  const o = pb.orient;
   for (let i = 0; i < n; i++) {
     const q = pose(L, th[i]);
     r[k++] = q.P[0] - pb.t[i][0];
     r[k++] = q.P[1] - pb.t[i][1];
     r[k++] = W * Math.max(0, Math.abs(q.raw) - 1);
+    const phi = o ? o[i] : null;
+    r[3 * n + 20 + i] = phi == null ? 0 : WO * wrapAngle(couplerAngle(q) + x[10] - phi);
   }
   const l = Math.max(L.b, L.c, L.d);
   const sum = L.a + L.b + L.c + L.d;
@@ -267,7 +309,7 @@ function limitResiduals(L: Linkage, lim: Limits, r: Float64Array, k: number): nu
 }
 
 function residualCount(n: number): number {
-  return 3 * n + 3 + 4 + 1 + 12;
+  return 3 * n + 3 + 4 + 1 + 12 + n;
 }
 
 function cost(r: Float64Array): number {
@@ -311,7 +353,7 @@ function lm(x: Float64Array, pb: Problem, iters: number): number {
   const J = new Float64Array(m * n);
   const A = new Float64Array(n * n), g = new Float64Array(n), dx = new Float64Array(n);
   const xt = new Float64Array(n);
-  const frozen = frozenOf(pb.lim);
+  const frozen = frozenOf(pb);
   residuals(x, pb, r);
   let c = cost(r);
   let lam = 1e-3;
@@ -427,7 +469,31 @@ function randomShape(rand: () => number): Linkage {
   }
 }
 
-function startsOf(t: Pt[], closed: boolean, rand: () => number, shapes: number, keep: number, lim: Limits): Start[] {
+/** Best tool angle on the coupler for coupler angles `ang` (shape) turned by `rot`, and its misfit. */
+function orientFit(ang: number[], phi: (number | null)[], rot: number): { beta: number; err: number } {
+  let c = 0, sn = 0, m = 0;
+  for (let i = 0; i < ang.length; i++) {
+    const f = phi[i];
+    if (f == null) continue;
+    const d = f - ang[i] - rot;
+    c += Math.cos(d); sn += Math.sin(d); m++;
+  }
+  if (!m) return { beta: 0, err: 0 };
+  const beta = Math.atan2(sn, c);
+  let err = 0;
+  for (let i = 0; i < ang.length; i++) {
+    const f = phi[i];
+    if (f == null) continue;
+    const e = wrapAngle(ang[i] + rot + beta - f);
+    err += WO * WO * e * e;
+  }
+  return { beta, err };
+}
+
+function startsOf(
+  t: Pt[], closed: boolean, rand: () => number, shapes: number, keep: number, lim: Limits,
+  timing?: number[], orient?: (number | null)[],
+): Start[] {
   const n = t.length;
   const out: Start[] = [];
   // fixed pivots go in as heavily weighted pairs: the shape's A0 = (0, 0), B0 = (1, 0)
@@ -437,45 +503,78 @@ function startsOf(t: Pt[], closed: boolean, rand: () => number, shapes: number, 
   const tt = [...t, ...extraT];
   const w = [...t.map(() => 1), ...extraT.map(() => 4 * n)];
   const qq: Pt[] = new Array(n + extraQ.length);
+  const aa: number[] = new Array(n);
+  // with timing the crank angle of each point is set: try several angles for the first point instead of shifts
+  const FROMS = 12;
   for (let s = 0; s < shapes; s++) {
     const L = randomShape(rand);
-    const span = closed ? TAU : TAU * (0.2 + 0.75 * rand());
-    const from = rand() * TAU;
-    const step = closed ? TAU / n : span / (n - 1);
-    const q: Pt[] = [];
-    for (let j = 0; j < n; j++) q.push(pose(L, from + j * step).P);
-    let best: { sim: ReturnType<typeof similarity>; dir: 1 | -1; sh: number } | null = null;
-    const shifts = closed ? n : 1;
-    for (const dir of [1, -1] as const) {
-      for (let sh = 0; sh < shifts; sh++) {
-        for (let i = 0; i < n; i++) {
-          const j = (i + sh) % n;
-          qq[i] = q[dir > 0 ? j : (closed ? (n - j) % n : n - 1 - i)];
+    type Best = { sim: ReturnType<typeof similarity>; dir: 1 | -1; sh: number; from: number; beta: number; err: number };
+    let best: Best | null = null;
+    const consider = (sim: ReturnType<typeof similarity>, dir: 1 | -1, sh: number, from: number) => {
+      let beta = 0, err = sim.err;
+      if (orient) {
+        const f = orientFit(aa, orient, Math.atan2(sim.zi, sim.zr));
+        beta = f.beta; err += f.err;
+      }
+      if (!best || err < best.err) best = { sim, dir, sh, from, beta, err };
+    };
+    let step = 0;
+    if (timing) {
+      const f0 = rand() * TAU;
+      for (let k = 0; k < FROMS; k++) {
+        const from = f0 + (TAU * k) / FROMS;
+        for (const dir of [1, -1] as const) {
+          for (let i = 0; i < n; i++) {
+            const q = pose(L, from + dir * timing[i]);
+            qq[i] = q.P; aa[i] = couplerAngle(q);
+          }
+          for (let e = 0; e < extraQ.length; e++) qq[n + e] = extraQ[e];
+          consider(similarity(qq, tt, w), dir, 0, from);
         }
-        for (let e = 0; e < extraQ.length; e++) qq[n + e] = extraQ[e];
-        const sim = similarity(qq, tt, w);
-        if (!best || sim.err < best.sim.err) best = { sim, dir, sh };
+      }
+    } else {
+      const span = closed ? TAU : TAU * (0.2 + 0.75 * rand());
+      const from = rand() * TAU;
+      step = closed ? TAU / n : span / (n - 1);
+      const q: Pose[] = [];
+      for (let j = 0; j < n; j++) q.push(pose(L, from + j * step));
+      const shifts = closed ? n : 1;
+      for (const dir of [1, -1] as const) {
+        for (let sh = 0; sh < shifts; sh++) {
+          for (let i = 0; i < n; i++) {
+            const j = (i + sh) % n;
+            const qj = q[dir > 0 ? j : (closed ? (n - j) % n : n - 1 - i)];
+            qq[i] = qj.P; aa[i] = couplerAngle(qj);
+          }
+          for (let e = 0; e < extraQ.length; e++) qq[n + e] = extraQ[e];
+          consider(similarity(qq, tt, w), dir, sh, from);
+        }
       }
     }
-    if (!best) continue;
-    const { zr, zi, wx, wy } = best.sim;
+    const bb = best as Best | null;
+    if (!bb) continue;
+    const { zr, zi, wx, wy } = bb.sim;
     const k = Math.hypot(zr, zi);
     if (!(k > 1e-6)) continue;
     const rot = Math.atan2(zi, zr);
-    // crank angle of target 0
-    const j0 = best.dir > 0 ? best.sh % n : closed ? (n - best.sh % n) % n : n - 1;
-    const x = new Float64Array(NP + n - 1);
+    const x = new Float64Array(NP + (timing ? 0 : n - 1));
     x[0] = wx; x[1] = wy; x[2] = rot;
     x[3] = Math.log(L.a * k); x[4] = Math.log(L.b * k); x[5] = Math.log(L.c * k);
     x[6] = Math.log(L.d * k); x[7] = Math.log(L.p * k); x[8] = L.al;
-    x[9] = from + j0 * step + rot;
-    if (closed) for (let i = 0; i < n - 1; i++) x[NP + i] = 0;
-    else for (let i = 0; i < n - 1; i++) x[NP + i] = Math.log(step);
-    const pb: Problem = { t, closed, sigma: L.sigma, dir: best.dir, lim };
+    if (timing) x[9] = bb.from + rot;
+    else {
+      // crank angle of target 0
+      const j0 = bb.dir > 0 ? bb.sh % n : closed ? (n - bb.sh % n) % n : n - 1;
+      x[9] = bb.from + j0 * step + rot;
+      if (closed) for (let i = 0; i < n - 1; i++) x[NP + i] = 0;
+      else for (let i = 0; i < n - 1; i++) x[NP + i] = Math.log(step);
+    }
+    x[10] = bb.beta;
+    const pb: Problem = { t, closed, sigma: L.sigma, dir: bb.dir, lim, timing, orient };
     // the region and length limits count against a start as they will in the fit
     const r = new Float64Array(12);
     limitResiduals(linkOf(x, pb), lim, r, 0);
-    out.push({ x, pb, err: best.sim.err + (n * cost(r)) / (WL * WL) });
+    out.push({ x, pb, err: bb.err + (n * cost(r)) / (WL * WL) });
   }
   out.sort((p, q) => p.err - q.err);
   return out.slice(0, keep);
@@ -499,7 +598,10 @@ function polyDist(p: Pt, poly: Pt[], closed: boolean): number {
 }
 
 /** Numbers of a found linkage against the targets (all in the targets' units). */
-export function measure(L: Linkage, thetas: number[], dir: 1 | -1, t: Pt[], closed: boolean): Omit<SynthResult, "linkage" | "thetas" | "dir"> {
+export function measure(
+  L: Linkage, thetas: number[], dir: 1 | -1, t: Pt[], closed: boolean,
+  orient?: (number | null)[], beta = 0,
+): Omit<SynthResult, "linkage" | "thetas" | "dir"> {
   const curve = couplerCurve(L);
   let pointDev = 0;
   for (const p of t) {
@@ -517,7 +619,14 @@ export function measure(L: Linkage, thetas: number[], dir: 1 | -1, t: Pt[], clos
   let minMu = Math.PI / 2;
   for (let i = 0; i < 360; i++) minMu = Math.min(minMu, transmission(L, (TAU * i) / 360));
   void dir;
-  return { pointDev, pathDev, grashof: isCrankRocker(L), minMu, curve, misses: [] };
+  let timeDev = 0, angleDev = 0;
+  t.forEach((p, i) => {
+    const q = pose(L, thetas[i]);
+    timeDev = Math.max(timeDev, Math.hypot(q.P[0] - p[0], q.P[1] - p[1]));
+    const f = orient?.[i];
+    if (f != null) angleDev = Math.max(angleDev, Math.abs(wrapAngle(couplerAngle(q) + beta - f)));
+  });
+  return { pointDev, pathDev, grashof: isCrankRocker(L), minMu, curve, misses: [], timeDev, angleDev, beta: orient ? wrapAngle(beta) : 0 };
 }
 
 /** Limits a linkage does not keep, within `tol` (targets' units). */
@@ -587,9 +696,9 @@ function sameLinkage(p: SynthResult, q: SynthResult, size: number): boolean {
   );
 }
 
-/** Ranking: misfit first, a poor transmission angle counts against. */
-export function score(r: SynthResult, size: number): number {
-  const fit = Math.max(r.pointDev, r.pathDev * 0.5) / size;
+/** Ranking: misfit first, a poor transmission angle counts against. With timing the points must be met at their own crank angles. */
+export function score(r: SynthResult, size: number, timed = false): number {
+  const fit = Math.max(timed ? (r.timeDev ?? r.pointDev) : r.pointDev, r.pathDev * 0.5) / size + (r.angleDev || 0) * 0.1;
   const mu = r.minMu < MU_WARN ? (MU_WARN - r.minMu) * 0.05 : 0;
   const big = (0.0005 * (r.linkage.a + r.linkage.b + r.linkage.c + r.linkage.d + r.linkage.p)) / size;
   return fit + mu + big + (r.grashof ? 0 : 1) + (r.misses.length ? 1 : 0);
@@ -601,9 +710,30 @@ export class SynthStopped extends Error {
   }
 }
 
+/** Why crank angles per point cannot be used (E-LS-TIMING), or null. */
+export function timingProblem(timing: number[] | undefined, n: number): string | null {
+  if (!timing) return null;
+  if (timing.length !== n || timing.some(v => !Number.isFinite(v))) return "E-LS-TIMING";
+  for (let i = 1; i < n; i++) if (!(timing[i] > timing[i - 1])) return "E-LS-TIMING";
+  if (timing[n - 1] - timing[0] >= TAU - 1e-9) return "E-LS-TIMING";
+  return null;
+}
+
+/** Why coupler angles per point cannot be used (E-LS-ORIENT), or null. */
+export function orientProblem(orient: (number | null)[] | undefined, n: number): string | null {
+  if (!orient) return null;
+  if (orient.length !== n || orient.some(v => v != null && !Number.isFinite(v))) return "E-LS-ORIENT";
+  if (orient.filter(v => v != null).length < 2) return "E-LS-ORIENT";
+  return null;
+}
+
 /** Find four-bars whose coupler point passes through `pts` (≥ 5 points), best first. */
 export function synthesize(pts: Pt[], o: SynthOptions): SynthResult[] {
   if (pts.length < 5) throw new Error("E-LS-POINTS");
+  const tp = timingProblem(o.timing, pts.length) ?? orientProblem(o.orient, pts.length);
+  if (tp) throw new Error(tp);
+  const timing = o.timing ? o.timing.map(v => v - o.timing![0]) : undefined;
+  const orient = o.orient && o.orient.some(v => v != null) ? o.orient : undefined;
   const f = frameOf(pts);
   const t: Pt[] = pts.map(([x, y]) => [(x - f.cx) / f.s, (y - f.cy) / f.s]);
   const bad = limitProblem(o.limits);
@@ -614,7 +744,7 @@ export function synthesize(pts: Pt[], o: SynthOptions): SynthResult[] {
   const limited = !!(o.limits && Object.keys(o.limits).length);
   const rough = o.rough ?? (limited ? 96 : 48);
   const fine = o.fine ?? (limited ? 20 : 10);
-  const starts = startsOf(t, o.closed, rand, o.shapes ?? (limited ? 10000 : 3000), rough, lim);
+  const starts = startsOf(t, o.closed, rand, o.shapes ?? (limited ? 10000 : 3000), rough, lim, timing, orient);
   const tick = (v: number) => {
     if (o.progress && o.progress(v) === false) throw new SynthStopped();
   };
@@ -639,12 +769,12 @@ export function synthesize(pts: Pt[], o: SynthOptions): SynthResult[] {
       L.d = Math.hypot(b0[0] - L.a0[0], b0[1] - L.a0[1]);
     }
     const thetas = thetasOf(s.x, s.pb);
-    const m = measure(L, thetas, s.pb.dir, pts, o.closed);
+    const m = measure(L, thetas, s.pb.dir, pts, o.closed, orient, s.x[10]);
     m.misses = limitMisses(L, o.limits, LIMIT_TOL * f.s);
     results.push({ linkage: L, thetas, dir: s.pb.dir, ...m });
     tick(0.5 + (0.5 * (i + 1)) / best.length);
   });
-  results.sort((p, q) => score(p, f.s) - score(q, f.s));
+  results.sort((p, q) => score(p, f.s, !!timing) - score(q, f.s, !!timing));
   const out: SynthResult[] = [];
   for (const r of results) {
     if (out.some((q) => sameLinkage(q, r, f.s))) continue;
