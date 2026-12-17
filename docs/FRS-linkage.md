@@ -44,7 +44,8 @@ Assemblies with hinge mates (`src/asm/solver.ts`), motors and trace paths in mot
 | --- | --- |
 | LS1 | Solver for four-bar path synthesis, dialog with points and presets, alternatives, Make assembly (parts, hinge mates, motor, trace). |
 | LS2 | Path from a sketch in the open part (spline or polyline points), fixed ground pivots or a region for them, link length limits. |
-| LS3 | Prescribed timing (crank angle per point), coupler orientation at points (motion generation), slider-crank. |
+| LS3 | Prescribed timing (crank angle per point), coupler orientation at points (motion generation). |
+| LS4 | Slider-crank. |
 
 ## 4. Functional requirements (LS1)
 
@@ -85,9 +86,31 @@ Measured while building LS2: a fixed pivot costs accuracy (the D step goes from 
 | AT-LS2-5 | a sketch chain line + arc + spline, 16 points | every point within 1e-6 mm of its curve, neighbouring points equally far apart along the chain within 1 % |
 | AT-LS2-6 | limits that cannot hold: A0 fixed at (0, 200) with the region X −60..60, Y −110..−40; a 1 × 1 mm region with the shortest bar 30 mm; shortest above longest | refused before Find (E-LS-PIVOTOUT, E-LS-GROUNDSHORT, E-LS-LENS); a result off a limit is named by `limitMisses` and ranked after every result that keeps its limits |
 
+## 4b. Functional requirements (LS3)
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| FR-LS-019 | Crank timing: a switch adds a Crank, ° column; each point is reached at its crank angle (counted from the first point in the turning direction). Switched on, the column is filled evenly. | P1 |
+| FR-LS-020 | Crank angles must rise from point to point and span less than one turn; a missing angle or a wrong order is refused before Find, under the table, with the reason. | P1 |
+| FR-LS-021 | Coupler angle (motion generation): a switch adds a Coupler, ° column (from the X axis); a blank point takes any angle; at least two given. The coupler's direction at each point is fitted with a tool direction β fixed on the coupler. | P1 |
+| FR-LS-022 | Results show the deviation at the crank angles, the coupler angle error and the tool direction; a search that cannot meet them closely says so. | P1 |
+| FR-LS-023 | Make assembly with coupler angles marks the tool direction on the coupler part (a slot along β at P). | P2 |
+| FR-LS-024 | Every new string has a Russian entry; the Help topic covers timing and coupler angles. | P1 |
+
+Slider-crank moves to LS4 with motion generation by three or more poses only.
+
+| ID | Case | Pass |
+| --- | --- | --- |
+| AT-LS3-1 | AT-LS1-1's known crank-rocker, 12 points at 30° crank steps | deviation at the crank angles ≤ 0.2 % D, the crank steps exactly as given |
+| AT-LS3-2 | straight 100 mm run, 6 points 20° apart, open | deviation at the crank angles ≤ 1 mm |
+| AT-LS3-3 | five coupler poses (point + angle) of a known linkage | deviation ≤ 0.2 % D, coupler angle ≤ 0.2° at every pose |
+| AT-LS3-4 | AT-LS1-3's ellipse, 16 evenly timed points | deviation at the crank angles ≤ 5 % D |
+| AT-LS3-5 | AT-LS3-3's result built with its tool direction | the assembly builds, the coupler holds the slot along β |
+| AT-LS3-6 | falling or over-a-turn crank angles, a wrong count, one coupler angle only | refused (E-LS-TIMING, E-LS-ORIENT) |
+
 ## 5. Method
 
-Parameters: A0, ground angle, ln a, ln b, ln c, ln d, ln p, α, the first crank angle and one increment per point (log increments, so the order is kept). Residuals: the coupler point minus the target at each point's crank angle, plus penalties (Grashof crank-rocker with a margin, assembly, link lengths between 0.02 and 4 path sizes, open path within one turn). Starts: random crank-rockers whose coupler curve, sampled at even crank angles, is placed onto the points by the best similarity (rotation, scale, shift; every cyclic shift for a closed path, both directions). Levenberg–Marquardt with a numeric Jacobian on the best starts, then the best few refined. Final numbers on a 720-sample curve.
+Parameters: A0, ground angle, ln a, ln b, ln c, ln d, ln p, α, the first crank angle and one increment per point (log increments, so the order is kept). Residuals: the coupler point minus the target at each point's crank angle (with timing, the angles are the first angle plus the given steps, and the coupler line plus β minus each given coupler angle is a residual too), plus penalties (Grashof crank-rocker with a margin, assembly, link lengths between 0.02 and 4 path sizes, open path within one turn). Starts: random crank-rockers whose coupler curve, sampled at even crank angles, is placed onto the points by the best similarity (rotation, scale, shift; every cyclic shift for a closed path, both directions). Levenberg–Marquardt with a numeric Jacobian on the best starts, then the best few refined. Final numbers on a 720-sample curve.
 
 ## 6. Reference cases and pass numbers
 

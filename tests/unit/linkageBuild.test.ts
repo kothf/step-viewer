@@ -8,8 +8,8 @@ import type { AsmDoc } from "../../src/asm/types";
 import { partRefs } from "../../src/asm/refGeo";
 import { solve, type Geo } from "../../src/asm/solver";
 import { checkAsm } from "../../src/script/api";
-import { buildLinkage, placements } from "../../src/linkage/build";
-import { pose, type Linkage } from "../../src/linkage/synth";
+import { buildLinkage, placements, toolSlot } from "../../src/linkage/build";
+import { couplerAngle, pose, wrapAngle, type Linkage } from "../../src/linkage/synth";
 import { occ } from "./occ";
 
 const L: Linkage = { a0: [10, 20], th0: 0.2, a: 30, b: 90, c: 80, d: 100, p: 60, al: Math.PI / 6, sigma: 1 };
@@ -59,4 +59,27 @@ test("AT-LS1-5 built linkage: the coupler point follows the solver's curve", asy
   const D = 150;
   console.log(`R5: worst ${worst.toExponential(2)} mm (${(worst / D * 100).toFixed(4)} % D)`);
   assert.ok(worst <= 1e-3 * D, `worst ${worst}`);
+});
+
+test("AT-LS3-5 motion generation: the coupler carries a tool mark along beta and still builds", async () => {
+  const beta = 0.7;
+  const b = buildLinkage(L, 0.4, 1, "Tool", beta);
+  checkAsm(b.doc);
+  const cp = Object.values(b.doc.parts).find(e => e.name === "Coupler")!;
+  const geos = await geosOf(b.doc);
+  assert.ok(geos.size === 4, "every part builds");
+  // The coupler sketch holds a slot from the coupler point along beta.
+  const sk = (cp.doc as PartDoc).features.find(f => f.type === "sketch") as unknown as { ents: { t: string }[] };
+  assert.ok(sk.ents.filter(e => e.t === "arc").length >= 2, "slot ends are arcs");
+  // Placed at each crank angle, the tool points along couplerAngle + beta.
+  for (let k = 0; k < 6; k++) {
+    const th = 0.4 + k;
+    const tf = placements(L, th, b.t).coupler;
+    const ang = Math.atan2(tf[4], tf[0]);
+    const want = couplerAngle(pose(L, th));
+    assert.ok(Math.abs(wrapAngle(ang - want)) < 1e-9, `angle ${k}`);
+    const tip = toolSlot(b.p[0], b.p[1], beta, b.w).tip;
+    const dir = Math.atan2(tip[1] - b.p[1], tip[0] - b.p[0]);
+    assert.ok(Math.abs(wrapAngle(dir - beta)) < 1e-3, "tip along beta");
+  }
 });
