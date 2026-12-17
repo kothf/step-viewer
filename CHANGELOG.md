@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1005.0] - 2026-12-17
+
+### Added
+
+- Linkage from a path: crank timing and coupler angles. Tick Crank timing to give the crank angle at each point (evenly spread to start): the linkage found reaches each point at that crank angle, for a mechanism that must be at a place at a given moment. Tick Coupler angle to give the angle the coupler must have at some points (blank = any): the linkage found also turns the coupler that way there (motion generation, for a gripper or a tool that must face a given way). The results say how far each linkage is off at the crank angles and at the coupler angles, and Make assembly adds a tool slot on the coupler at the angle found. A note says when no four-bar meets the points at those angles closely.
 ## [1.1004.0] - 2026-12-16
 
 ### Added
@@ -7174,7 +7179,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1004.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1005.0...HEAD
+[1.1005.0]: https://github.com/kothf/step-viewer/compare/v1.1004.0...v1.1005.0
 [1.1004.0]: https://github.com/kothf/step-viewer/compare/v1.1003.0...v1.1004.0
 [1.1003.0]: https://github.com/kothf/step-viewer/compare/v1.1002.0...v1.1003.0
 [1.1002.0]: https://github.com/kothf/step-viewer/compare/v1.1001.0...v1.1002.0

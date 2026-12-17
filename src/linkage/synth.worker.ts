@@ -2,19 +2,21 @@
 // The page stops a search by ending this worker and starting a new one.
 import { synthesize, type Limits, type Pt, type SynthResult } from "./synth";
 
-export interface SynthRequest { id: number; pts: Pt[]; closed: boolean; seed?: number; limits?: Limits }
+export interface SynthRequest { id: number; pts: Pt[]; closed: boolean; seed?: number; limits?: Limits;
+  /** Crank angle of each point (rad, FR-LS-019) and the coupler's angle there (FR-LS-021). */
+  timing?: number[]; orient?: (number | null)[] }
 export type SynthReply =
   | { id: number; progress: number }
   | { id: number; results: SynthResult[]; ms: number }
   | { id: number; error: string };
 
 self.onmessage = (e: MessageEvent<SynthRequest>) => {
-  const { id, pts, closed, seed, limits } = e.data;
+  const { id, pts, closed, seed, limits, timing, orient } = e.data;
   const t0 = performance.now();
   let last = 0;
   try {
     const results = synthesize(pts, {
-      closed, seed, limits,
+      closed, seed, limits, timing, orient,
       progress: v => {
         const now = performance.now();
         if (now - last < 100) return;
