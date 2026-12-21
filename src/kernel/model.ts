@@ -604,7 +604,13 @@ export class Modeller {
       if (!f) throw new FeatureError("E-FT-PARENT", "The reference plane is missing or has an error.");
       return f;
     }
-    if ("ctx" in ref) return ctxFrame(ref.ctx);
+    if ("ctx" in ref) {
+      // A plane read from the assembly (FR-ASM-030) that has no direction or holds non-numbers cannot carry a sketch.
+      const { p, n } = ref.ctx;
+      if (![...(p ?? []), ...(n ?? [])].every(Number.isFinite) || (p?.length ?? 0) !== 3 || (n?.length ?? 0) !== 3 || Math.hypot(n[0], n[1], n[2]) < 1e-9)
+        throw new FeatureError("E-FT-CTXPLANE", "The face this sketch stands on in the assembly gives no usable plane.");
+      return ctxFrame(ref.ctx);
+    }
     const oc = this.oc;
     const face = this.resolveFace(body, ref.face);
     const ad = new oc.BRepAdaptor_Surface_2(face, true);

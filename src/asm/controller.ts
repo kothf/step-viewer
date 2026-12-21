@@ -31,7 +31,8 @@ import { stepName } from "./steps";
 import { activateConfig, addConfig, deleteConfig, partUsed } from "./configs";
 import { activate as activatePartConfig } from "../model/configs";
 import { refreshExprs } from "../model/params";
-import { ctxEdgeRefs, ctxRefs, findCtxEdge, moveEdgeGeo, syncCtx, type CtxComp, type CtxEdgeSeen, type PartContext } from "../model/context";
+import { ctxEdgeParts, holdsAssembly, syncAsmContext } from "./ctxSync";
+import { moveEdgeGeo, type CtxComp, type CtxEdgeSeen, type PartContext } from "../model/context";
 import { followMateRefs } from "./mateRefind";
 import { partRefs, refKind, edgeRef, originOf, pathGeo, pathRefOf, ORIGIN_REFS, type OriginRef } from "./refGeo";
 import { routeMetrics, routeOf, routePart, withRoute } from "../route/route";
@@ -2861,8 +2862,7 @@ export class AsmController {
     for (const c of this.doc?.components ?? []) this.builtTf[c.id] = c.tf.slice();
     const seen = new Set<string>();
     // Parts with an edge that an in-context part converted (only those are worth keeping edges for).
-    const edgeParts = new Set<string>();
-    for (const e of Object.values(doc.parts)) if (e.doc && !e.asm) for (const { ext } of ctxEdgeRefs(e.doc)) { const k = this.anyCompIn(doc, ext.ctx.comp)?.part; if (k) edgeParts.add(k); }
+    const edgeParts = ctxEdgeParts(this.doc ?? doc, doc);
     for (const p of parts) {
       const c = doc.components.find(x => x.id === p.id);
       if (!c) continue;
@@ -3787,7 +3787,7 @@ export class AsmController {
       if (low.endsWith(PART_EXT)) return { pd: await unpackPart(await f.arrayBuffer()) };
       if (low.endsWith(ASM_EXT)) {
         const asm = await unpackAsm(await f.arrayBuffer());
-        if (asm.id === this.doc?.id) { toast(t("An assembly cannot contain itself."), true); return null; }
+        if (this.doc && holdsAssembly(asm, this.doc.id)) { toast(t("An assembly cannot contain itself."), true); return null; }
         return { pd: newPart(asm.name), asm };
       }
       if (FOREIGN.test(f.name)) {
@@ -4286,26 +4286,9 @@ export class AsmController {
    * Returns whether a part changed (the document is changed in place).
    */
   private syncContext(doc: AsmDoc): boolean {
-    let any = false;
-    for (const entry of Object.values(doc.parts)) {
-      if (!entry.doc || entry.asm || (!ctxRefs(entry.doc).length && !ctxEdgeRefs(entry.doc).length)) continue;
-      const r = syncCtx(entry.doc, ref => {
-        const host = doc.components.find(x => x.id === ref.host), c = this.anyCompIn(doc, ref.comp);
-        const g = c && this.geo.get(c.part)?.get(ref.face);
-        if (!host || !c || !g || g.k !== "plane") return null;
-        const inv = invert(host.tf), w = placeGeo(g, c.tf) as { p: V3; n: V3 };
-        return { p: applyPoint(inv, w.p), n: unit(applyDir(inv, w.n)) };
-      }, ext => {
-        // A converted edge: found again on its component by faces and place, then seen from the host.
-        const host = doc.components.find(x => x.id === ext.ctx.host), c = this.anyCompIn(doc, ext.ctx.comp);
-        const list = c && this.edgeGeo.get(c.part), e = list && findCtxEdge(list, ext);
-        if (!host || !c || !e) return null;
-        const m = compose(invert(host.tf), c.tf);
-        return { geo: moveEdgeGeo(e.geo, q => applyPoint(m, q), q => applyDir(m, q)), hint: e.geo.mid };
-      });
-      if (r.changed) any = true;
-    }
-    return any;
+    // The flattened document of this very state: a change moves sub-assemblies before the build learns it.
+    const flat = (doc === this.doc && this.expanded ? this.expanded : this.expand(doc)).doc;
+    return syncAsmContext(doc, flat, { face: (k, f) => this.geo.get(k)?.get(f), edges: k => this.edgeGeo.get(k) }).changed > 0;
   }
 
   /** A component of `doc` by id, pattern and sub-assembly instances included. */
