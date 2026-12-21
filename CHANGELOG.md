@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1008.0] - 2026-12-21
+
+### Added
+
+- Mates find their faces again after a part changes. Each mate reference now remembers where its face, edge or point was and what it was (plane, axis with its radius, point). When a part is edited so that a mated face gets a new name (a sketch deleted and drawn again, a feature remade), the assembly looks for the face of the same kind nearest where it was, takes it and says so: "Mates found their faces again: …". A guess is taken only when one face fits clearly; otherwise the mate stays red as before. Several mates on one face all follow it.
+- Reference stress tests: 24 parts from 8 templates (brackets, flanges, housings, shafts with holes, fillets, chamfers, patterns, shells) with every size changed up and down, every sketch drawn again and every feature suppressed and back, and assemblies whose mates sit on faces, edges and axes of other parts. Test list in project files tests/references-tests.md, hands-on tests/human/references.mjs.
+
+### Fixed
+
+- Holes and fillets placed on the flat end faces of a revolve kept their faces when the revolve's sketch changed size (new parts name those faces by the sketch line they come from).
+- A fillet or chamfer that OpenCASCADE returned as a broken body (no volume) after a size change is now reported as failed instead of being kept.
+- A profile line with no face of its own in a sweep or extrude no longer left later features without names to follow.
+
 ## [1.1007.0] - 2026-12-17
 
 ### Added
@@ -7191,7 +7204,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1007.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1008.0...HEAD
+[1.1008.0]: https://github.com/kothf/step-viewer/compare/v1.1007.0...v1.1008.0
 [1.1007.0]: https://github.com/kothf/step-viewer/compare/v1.1006.0...v1.1007.0
 [1.1006.0]: https://github.com/kothf/step-viewer/compare/v1.1005.0...v1.1006.0
 [1.1005.0]: https://github.com/kothf/step-viewer/compare/v1.1004.0...v1.1005.0

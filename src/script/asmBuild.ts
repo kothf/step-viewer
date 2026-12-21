@@ -6,6 +6,7 @@ import type { PartDoc, V3, BodyProps } from "../model/types";
 import type { PartData } from "../topology";
 import type { Inertia } from "./api";
 import { partRefs } from "../asm/refGeo";
+import { followMateRefs } from "../asm/mateRefind";
 import { solve, placeGeo, type Geo } from "../asm/solver";
 import { expandPatterns, flattenSubs } from "../asm/patterns";
 import { applyPoint, poseAngles } from "../asm/math";
@@ -26,6 +27,8 @@ export interface AsmBuildInfo {
   ok: boolean;
   /** Mates the solver could not satisfy (conflict) or whose faces are gone (missing). */
   problems: { mate: string; why: "conflict" | "missing" }[];
+  /** Mates (names) whose face, edge or vertex had gone and was found again on the part (`mateRefind.ts`). */
+  refound: string[];
   /** Parts that failed to build, by name. */
   errors: { part: string; message: string }[];
   /** Degrees of freedom left in the whole assembly. */
@@ -47,7 +50,7 @@ export interface AsmBuildInfo {
   interference?: { a: string; b: string; volume: number }[];
 }
 
-export interface AsmBuilt { info: AsmBuildInfo; tfs: Record<string, Tf> }
+export interface AsmBuilt { info: AsmBuildInfo; tfs: Record<string, Tf>; /** The mates with every reference found again (`refound`) and where each was seen. */ mates?: AsmDoc["mates"] }
 
 const r6 = (v: number) => +v.toPrecision(12);
 const v3 = (v: V3): V3 => [r6(v[0]), r6(v[1]), r6(v[2])];
@@ -77,14 +80,19 @@ export async function buildAsm(b: AsmBuilder, doc0: AsmDoc, o: { interference?: 
   };
   // Mate references of the top level's own parts (sub-assemblies move as one and take no mates here).
   const geos = new Map<string, Map<string, Geo>>();
+  const refound: string[] = [];
   let size = 0;
   for (const [k, e] of Object.entries(doc.parts)) {
     if (e.asm || !doc.components.some(c => c.part === k && !c.suppressed)) continue;
     const r = await partOf(e.doc, e.name);
     if (!r?.data) continue;
-    geos.set(k, partRefs(r.data, r.names, p => p, v => v));
-    const bx = r.props?.box;
-    if (bx) size = Math.max(size, Math.hypot(bx[1][0] - bx[0][0], bx[1][1] - bx[0][1], bx[1][2] - bx[0][2]));
+    const g = partRefs(r.data, r.names, p => p, v => v);
+    geos.set(k, g);
+    const bx = r.props?.box, own = bx ? Math.hypot(bx[1][0] - bx[0][0], bx[1][1] - bx[0][1], bx[1][2] - bx[0][2]) : 100;
+    size = Math.max(size, own);
+    // A face a mate named and the edit took away is found again where it was seen last, as in the app.
+    const comps = new Set(doc.components.filter(c => c.part === k).map(c => c.id));
+    for (const m of followMateRefs(doc, comps, g, Math.max(1, own)).found) if (!refound.includes(m)) refound.push(m);
   }
   const geo = (p: string, f: string) => geos.get(p)?.get(f) ?? null;
   const s = solve({ doc, geo, size: size || 100 });
@@ -135,7 +143,7 @@ export async function buildAsm(b: AsmBuilder, doc0: AsmDoc, o: { interference?: 
   for (const c of doc.components) tfs[c.id] = c.tf;
   const info: AsmBuildInfo = {
     ok: !problems.length && !errors.length,
-    problems, errors, free: s.free,
+    problems, refound, errors, free: s.free,
     components: doc.components.map(c => ({ name: c.name, at: v3([c.tf[3], c.tf[7], c.tf[11]]), rotate: v3(poseAngles(c.tf)), fixed: !!c.fixed, suppressed: !!c.suppressed })),
     instances,
     volume: r6(m?.volume ?? 0),
@@ -146,5 +154,5 @@ export async function buildAsm(b: AsmBuilder, doc0: AsmDoc, o: { interference?: 
     unweighed: [...unweighed],
     ...(interference ? { interference } : {}),
   };
-  return { info, tfs };
+  return { info, tfs, mates: doc.mates };
 }

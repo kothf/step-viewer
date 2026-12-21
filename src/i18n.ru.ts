@@ -9584,4 +9584,5 @@ export const RU: Record<string, string> = {
   "Give a crank angle for every point, or turn crank timing off.": "Задайте угол кривошипа для каждой точки или отключите синхронизацию.",
   "Crank angles must rise from point to point and span less than one turn.": "Углы кривошипа должны расти от точки к точке и укладываться в один оборот.",
   "Give the coupler angle at two points or more.": "Задайте угол шатуна хотя бы в двух точках.",
+  "Mates found their faces again: {names}": "Сопряжения снова нашли свои грани: {names}",
 };
