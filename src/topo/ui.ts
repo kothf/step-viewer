@@ -7,9 +7,10 @@ import { t } from "../i18n";
 import { toast } from "../ui";
 import type { Viewer } from "../viewer/Viewer";
 import type { SimModel } from "../sim/model";
-import type { Study } from "../sim/types";
+import { nextId, type Study } from "../sim/types";
+import type { FaceRef } from "../model/types";
 import { TopoClient, TOPO_STOPPED } from "./client";
-import { isoSurface, largestPiece, meshVolume } from "./iso";
+import { isoSurface, largestPiece, matchIso, meshVolume, nodeField, shareAt } from "./iso";
 import type { TopoInput, TopoOutcome, TopoShape } from "./run";
 import { LEVEL_CELLS, LEVEL_LABEL, TARGET_MAX, TARGET_MIN, TOPO_MAX_IT, parseTarget, topoOf, type TopoLevel } from "./study";
 
@@ -26,10 +27,16 @@ export interface TopoHost {
   legend(): void;
   /** What the result depends on: a result made for another key is out of date. */
   keyOf(st: Study): string;
+  /** The open document's id: study ids repeat across documents ("s1" in every part), so results are kept by both. */
+  docId(): string;
   /** The shape went on or off the model (the part's planes are left off while it shows). */
   shapeShown?(on: boolean): void;
   /** A new part from the kept shape (triangles in part mm) with a static study to check it; false = none made. */
   makePart?(tris: Float32Array, st: Study): Promise<boolean>;
+  /** Round holes nothing in the study keeps yet: how many, and their faces. */
+  holes?(st: Study): { n: number; faces: FaceRef[] };
+  /** The name a new Keep solid item gets. */
+  keepName?(st: Study): string;
 }
 
 interface Kept {
@@ -71,6 +78,8 @@ export class TopoView {
   private ghosts: { m: THREE.Mesh; mat: THREE.Material | THREE.Material[] }[] = [];
   private drawnFor = "";
   private shapeVol = 0;
+  /** Share of the part inside the shown surface (the surface itself stands half a cell out of the part). */
+  private shapeShare = 0;
   private solves = 0;
 
   constructor(private host: TopoHost) {}
@@ -79,7 +88,9 @@ export class TopoView {
   get isShown() { return this.shown; }
 
   /** The kept result of a study, fresh or not. */
-  private kept(st: Study): Kept | null { return this.results.get(st.id) ?? null; }
+  /** A study's place in `results` and `solving`: the document and the study. */
+  private sid(st: Study) { return `${this.host.docId()}|${st.id}`; }
+  private kept(st: Study): Kept | null { return this.results.get(this.sid(st)) ?? null; }
   private fresh(st: Study): Kept | null { const k = this.kept(st); return k && k.key === this.host.keyOf(st) ? k : null; }
 
   /** The Lighten section (target, grid) and the Results section, under the shared Material, Supports and Loads. */
@@ -91,14 +102,17 @@ export class TopoView {
       + `<p class="sim-help muted">${esc(t("Of the part's volume. Less is lighter, but less stiff."))}</p>`;
     const level = `<label class="sim-field"><span>${esc(t("Grid"))}</span><select data-k="topolevel"${dis}>${LEVELS.map(l => `<option value="${l}"${l === tp.level ? " selected" : ""}>${esc(t(LEVEL_LABEL[l]))}</option>`).join("")}</select></label>`
       + `<p class="sim-help muted" data-v="topocells">${esc(t("About {n} cells", { n: LEVEL_CELLS[tp.level].toLocaleString() }))}</p>`;
+    const loose = this.host.holes?.(st).n ?? 0;
     return `<div class="sim-sec sim-topo"><h4>${esc(t("Lighten"))}</h4>${target}${level}`
-      + `<p class="sim-help muted">${esc(t("Faces that must stay, such as bolt holes and mounting faces: Keep solid on the bar. Faces with a support or a load stay anyway."))}</p></div>`
+      + `<p class="sim-help muted">${esc(t("Faces that must stay, such as mounting faces: Keep solid on the bar. Faces with a support or a load stay anyway."))}</p>`
+      + (loose ? `<p class="sim-note" data-v="topoholes">${esc(t("Round holes left free to change: {n}", { n: loose }))} <button class="btn small" data-a="topokeepholes"${dis}>${esc(t("Keep them all"))}</button></p>` : "")
+      + `</div>`
       + this.resultsHtml(st);
   }
 
   private resultsHtml(st: Study): string {
     const head = `<div class="sim-sec sim-topores"><h4>${esc(t("Results"))}</h4>`;
-    if (this.solving === st.id) {
+    if (this.solving === this.sid(st)) {
       return head + `<p class="sim-run"><i class="spin" aria-hidden="true"></i><span class="sim-run-t" role="status">${esc(this.progressText())}</span> <button class="btn small" data-a="stop">${esc(t("Stop"))}</button></p></div>`;
     }
     const go = (label: string, primary: boolean) => `<button class="btn small${primary ? " primary" : ""}" data-a="toposolve"${this.solving ? " disabled" : ""}>${esc(t(label))}</button>`;
@@ -163,6 +177,14 @@ export class TopoView {
   treeClick(a: string | undefined): boolean {
     if (a === "toposhow") { this.shown = !this.shown; this.sync(); this.host.render(); this.host.legend(); return true; }
     if (a === "topopart") { void this.makePart(); return true; }
+    if (a === "topokeepholes") {
+      const st = this.host.study(), got = st ? this.host.holes?.(st) : null;
+      if (!st || !got?.n || this.solving) return true;
+      const name = this.host.keepName?.(st) ?? "Keep solid";
+      this.host.change("Keep all holes", s => { (s.refine ??= []).push({ id: nextId(s, "r"), name, type: "keep", faces: got.faces, level: 1 }); });
+      this.host.render();
+      return true;
+    }
     return false;
   }
 
@@ -183,7 +205,7 @@ export class TopoView {
   /** Runs the optimiser on an input made by `topoInput`. Throws the error codes for the caller to show. */
   async solve(st: Study, input: TopoInput, density: number | null): Promise<void> {
     const key = this.host.keyOf(st), t0 = performance.now();
-    this.solving = st.id; this.live = null; this.step = 0; this.solves++;
+    this.solving = this.sid(st); this.live = null; this.step = 0; this.solves++;
     this.host.running(true);
     this.host.progress(this.progressText(), 0);
     try {
@@ -198,8 +220,8 @@ export class TopoView {
         const p = r.problems[0];
         throw Object.assign(new Error(p.id ? `${p.code}: ${p.id}` : p.code), { problems: r.problems });
       }
-      this.results.set(st.id, { key, out: r.outcome, ms: performance.now() - t0, partVol: meshVolume(f32(input.tris)), density });
-      this.shown = true; this.iso = ISO_DEFAULT; this.drawnFor = "";
+      this.results.set(this.sid(st), { key, out: r.outcome, ms: performance.now() - t0, partVol: meshVolume(f32(input.tris)), density });
+      this.shown = true; this.iso = matchIso(r.outcome.grid, r.outcome.x, r.outcome.kind, ISO_MIN, ISO_MAX); this.drawnFor = "";
     } finally {
       this.solving = null; this.live = null; this.step = 0;
       this.host.running(false);
@@ -217,14 +239,15 @@ export class TopoView {
   sync() {
     const st = this.host.study(), model = this.host.model();
     const k = st ? this.kept(st) : null;
-    const shape: TopoShape | null = this.solving && st?.id === this.solving ? this.live : k && this.shown ? k.out : null;
+    const shape: TopoShape | null = this.solving && st && this.sid(st) === this.solving ? this.live : k && this.shown ? k.out : null;
     if (!shape || !model) { this.clear(); return; }
-    const id = `${this.solves}|${st!.id}|${shape === this.live ? "live" : "done"}|${this.iso}|${shape.x.length}|${shape === this.live ? this.step : k!.ms}`;
+    const id = `${this.solves}|${this.sid(st!)}|${shape === this.live ? "live" : "done"}|${this.iso}|${shape.x.length}|${shape === this.live ? this.step : k!.ms}`;
     if (id === this.drawnFor && this.mesh?.parent === model.frame) return;
     const had = !!this.mesh;
     this.clear(true);
     const tris = isoSurface(shape.grid, shape.x, shape.kind, this.iso);
     this.shapeVol = meshVolume(tris);
+    this.shapeShare = shareAt(shape.grid, shape.kind, nodeField(shape.grid, shape.x, shape.kind), this.iso);
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(tris, 3));
     g.computeVertexNormals();
@@ -262,9 +285,9 @@ export class TopoView {
   legendHtml(): string | null {
     const st = this.host.study(), k = st ? this.kept(st) : null;
     if (!k || !this.shown || this.solving) return null;
-    const share = k.partVol > 0 ? this.shapeVol / k.partVol : 0;
+    const share = this.shapeShare;
     return `<div class="ana-head"><strong>${esc(t("Topology result"))}</strong><button class="sim-ib" data-a="topoclose" title="${esc(t("Hide the shape"))}" aria-label="${esc(t("Hide the shape"))}">×</button></div>`
-      + `<label class="ana-row"><span>${esc(t("Threshold"))}</span><input type="range" data-k="topoiso" min="${ISO_MIN}" max="${ISO_MAX}" step="0.05" value="${this.iso}" aria-valuetext="${num(this.iso, 2)}" /><output data-v="topoiso">${num(this.iso, 2)}</output></label>`
+      + `<label class="ana-row"><span>${esc(t("Threshold"))}</span><input type="range" data-k="topoiso" min="${ISO_MIN}" max="${ISO_MAX}" step="0.01" value="${this.iso}" aria-valuetext="${num(this.iso, 2)}" /><output data-v="topoiso">${num(this.iso, 2)}</output></label>`
       + `<p class="ana-note" data-v="toposhown">${esc(t("Shown: {p} of the part", { p: pct(share) }))}</p>`
       + `<p class="ana-note muted">${esc(t("Higher keeps only the surest material."))}</p>`;
   }
@@ -279,7 +302,7 @@ export class TopoView {
     const out = el.parentElement?.querySelector("[data-v=topoiso]");
     if (out) out.textContent = num(this.iso, 2);
     const st = this.host.study(), k = st ? this.kept(st) : null, shown = document.querySelector("#sim-legend [data-v=toposhown]");
-    if (k && shown) shown.textContent = t("Shown: {p} of the part", { p: pct(k.partVol > 0 ? this.shapeVol / k.partVol : 0) });
+    if (k && shown) shown.textContent = t("Shown: {p} of the part", { p: pct(this.shapeShare) });
     el.setAttribute("aria-valuetext", num(this.iso, 2));
     return true;
   }
@@ -293,7 +316,7 @@ export class TopoView {
   state() {
     const st = this.host.study(), k = st ? this.kept(st) : null;
     return {
-      solving: this.solving, step: this.step, shown: this.shown, iso: this.iso, drawn: !!this.mesh, shapeVol: this.shapeVol, solves: this.solves,
+      solving: this.solving, step: this.step, shown: this.shown, iso: this.iso, drawn: !!this.mesh, shapeVol: this.shapeVol, shapeShare: this.shapeShare, solves: this.solves,
       result: k ? { stale: k.key !== (st ? this.host.keyOf(st) : ""), vol: k.out.vol, c: k.out.c, cFull: k.out.cFull, steps: k.out.steps.length, converged: k.out.converged, live: k.out.live, kept: k.out.kept, h: k.out.grid.h, partVol: k.partVol, density: k.density, ms: k.ms } : null,
     };
   }
@@ -301,7 +324,7 @@ export class TopoView {
   /** Was the stop this view's own error? */
   static stopped(msg: string) { return msg === TOPO_STOPPED; }
 
-  forget(st: Study) { this.results.delete(st.id); }
+  forget(st: Study) { this.results.delete(this.sid(st)); }
   freshOf(st: Study) { return this.fresh(st); }
   noteToast(msg: string) { toast(msg, "warn"); }
 }

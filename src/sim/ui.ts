@@ -71,6 +71,7 @@ import { parseKTable, kTableText, ktFactors, type KTable } from "./ktable";
 import { naturalH } from "./thermal";
 import { filmPieces, pieceSamples, pressureField } from "./flowLoad";
 import { TopoView } from "../topo/ui";
+import { nearHole, roundHoles } from "../topo/holes";
 import { topoInput } from "../topo/prepare";
 import { TOPO_SUPPORTS, TOPO_LOADS } from "../topo/study";
 import { keepsSplit, DEFAULT_CHASSIS_RTH, DEFAULT_GAP, DEFAULT_AIR_SPAN, DEFAULT_MODES, DEFAULT_BUCKLES, MAX_BUCKLES, DEFAULT_REF, GRAVITY, LOAD_LABEL, MAX_MODES, MAX_REFINE, MODAL_PASSES, ON_TYPES, REFINE_LABEL, KEEP_LABEL as KEEP_SOLID, SUPPORT_LABEL, WELD_LABEL, SPOT_LABEL, DEFAULT_SPOT, DEFAULT_GLUE, glueStiffness, DEFAULT_THROAT, CONNECTOR_LABEL, MASS_LABEL, DEFAULT_SPRING, extrasOf, type StudyWeld, type StudyConnector, type StudyMass, type StudyExtra, caseStudy, compOf, offComps, itemName, newCase, newStudy, nextId, pickCount, type LoadType, type PlotKind, type Study, type StudyKind, type StudyComp, type StudyLoad, type StudyRefine, type StudySupport, type SupportType } from "./types";
@@ -525,8 +526,11 @@ export class SimController {
       progress: (text, done) => { if (this.flowProg) { this.flowProg = { text, done }; this.renderStatus(); } },
       render: () => this.renderAll(), legend: () => this.renderLegend(),
       keyOf: st => { const doc = this.host.doc(); return doc ? this.keyOf(doc, st) : ""; },
+      docId: () => this.host.doc()?.id ?? "",
       shapeShown: () => this.host.redraw(),
       makePart: (tris, st) => (this.host.asm() || !this.host.makePart ? Promise.resolve(false) : this.host.makePart(tris, st)),
+      holes: st => this.looseHoles(st),
+      keepName: st => itemName(st, "keep", t),
     });
     $("#sim-tools").addEventListener("click", e => {
       const f = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-fly]");
@@ -1264,6 +1268,47 @@ export class SimController {
       n++;
     }
     return n > 0;
+  }
+
+  private holeMemo = new WeakMap<object, { hole: number; face: number }[]>();
+
+  /** Round holes of the part no support, load or Keep solid item of the study is on: how many, and their faces. */
+  private looseHoles(st: Study): { n: number; faces: FaceRef[] } {
+    const model = this.host.model(), names = this.host.faceNames(), none = { n: 0, faces: [] as FaceRef[] };
+    if (!model) return none;
+    let list = this.holeMemo.get(model.geometry);
+    if (!list) {
+      list = [];
+      const g = model.geometry, pos = g.getAttribute("position"), idx = g.getIndex();
+      const round = model.faces.map((f, i) => ({ f, i })).filter(x => x.f.type === "cylinder");
+      const count = round.reduce((n, x) => n + x.f.triCount, 0);
+      if (pos && count) {
+        const tris = new Float64Array(count * 9);
+        let o = 0;
+        for (const { f } of round) for (let k = f.triStart * 3; k < (f.triStart + f.triCount) * 3; k++) {
+          const v = idx ? idx.getX(k) : k;
+          tris[o++] = pos.getX(v); tris[o++] = pos.getY(v); tris[o++] = pos.getZ(v);
+        }
+        const holes = roundHoles(tris);
+        for (const { f, i } of round) {
+          const c = f.centroid;
+          const h = holes.findIndex(hl => (f.radius === undefined || Math.abs(f.radius - hl.r) <= 0.02 * hl.r) && nearHole(hl, c[0], c[1], c[2], 0.01 * hl.r, 0));
+          if (h >= 0) list.push({ hole: h, face: i });
+        }
+      }
+      this.holeMemo.set(model.geometry, list);
+    }
+    const used = new Set<string>();
+    for (const it of [...st.supports, ...st.loads, ...(st.refine ?? [])]) if (!st.suppressed?.includes(it.id)) for (const f of it.faces ?? []) used.add(f.name);
+    const taken = new Set(list.filter(x => used.has(names[x.face])).map(x => x.hole));
+    const holes = new Set<number>(), faces: FaceRef[] = [];
+    for (const x of list) {
+      const name = names[x.face];
+      if (!name || taken.has(x.hole) || faces.some(f => f.name === name)) continue;
+      holes.add(x.hole);
+      faces.push({ name, hint: this.facePoint(model, model.faces[x.face]) });
+    }
+    return { n: holes.size, faces };
   }
 
   /** A point on a face (the middle of its first triangle), part coordinates: what a click on it would give. */
@@ -2281,6 +2326,8 @@ export class SimController {
       const size = this.host.viewer.modelSize;
       const got = await this.host.simGeo(Math.max(0.002, size * 2e-5), 0.05);
       if (got.solids !== 1) throw new Error("E-SIM-BODIES");
+      // Make a part cuts back one body: a part of several bodies is joined with Combine first
+      if ((got.parts ?? 1) > 1) throw new Error(`E-TOP-BODIES: ${got.parts}`);
       const prep = topoInput(st, got.geo, { E: m.E!, nu: m.nu! });
       if ("problems" in prep) {
         for (const p of prep.problems) if (p.id) this.problems.set(p.id, p.code);
@@ -3232,6 +3279,7 @@ export class SimController {
       case "E-TOP-SUPPORT": return rest ? t("{name}: a topology study takes fixed, sliding and direction supports on faces.", { name }) : t("No support holds the part at this accuracy. Pick a finer accuracy or larger faces.");
       case "E-TOP-LOAD": return rest ? t("{name}: a topology study takes forces and pressures on faces.", { name }) : t("A topology study takes forces and pressures on faces only.");
       case "E-TOP-BODYLOAD": return t("{name}: a topology study takes no weight or spinning loads yet. Leave it out of the analysis.", { name });
+      case "E-TOP-BODIES": return t("The part has {n} bodies. Join them into one with Combine, then solve.", { n: rest });
       case "E-TOP-NOSUPPORT": return t("Add a support first.");
       case "E-TOP-NOLOAD": return t("Add a load first.");
       case "E-TOP-MISS": return t("{name}: its faces are too small for this accuracy. Pick a finer accuracy or larger faces.", { name });

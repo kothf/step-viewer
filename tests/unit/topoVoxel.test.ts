@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { MeshBody } from "../../src/sim/body";
 import { boxTris } from "../../src/flow/cases";
 import { voxelise, facePoints } from "../../src/topo/voxel";
-import { isoSurface, meshVolume } from "../../src/topo/iso";
+import { isoSurface, matchIso, meshVolume, nodeField, shareAt } from "../../src/topo/iso";
 import { optimise } from "../../src/topo/simp";
 import type { StudyProblem } from "../../src/sim/run";
 
@@ -86,5 +86,9 @@ test("optimised beam: kept volume near the target, stiffer than a uniform part o
   // about as well as 2.5 to 3.5 × the full part's.
   assert.ok(r.c < 3.5 * r.cFull, `c ${r.c} full ${r.cFull}`);
   const vol = meshVolume(isoSurface(v.grid, r.x, v.problem!.kind));
-  assert.ok(vol > 0.3 * 40000 && vol < 0.6 * 40000, `iso volume ${vol}`);
+  // the surface stands half a cell out of the part, so its own volume reads high: the share inside the part is the measure
+  assert.ok(vol > 0.3 * 40000 && vol < 0.7 * 40000, `iso volume ${vol}`);
+  const iso = matchIso(v.grid, r.x, v.problem!.kind);
+  const share = shareAt(v.grid, v.problem!.kind, nodeField(v.grid, r.x, v.problem!.kind), iso);
+  assert.ok(Math.abs(share - r.vol) < 0.02, `share ${share} at ${iso}`);
 });
