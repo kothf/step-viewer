@@ -436,6 +436,8 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
     };
     type Handle = ReturnType<typeof featureHandle>;
 
+    /** Per sketch: adds a point tied to the origin (hole positions typed with variables use it). */
+    const pinners = new WeakMap<SketchFeature, (x: NumIn, y: NumIn) => string>();
     const sketchHandle = (sk: SketchFeature) => {
       let n = sk.ents.length;
       const id = (p: string) => { let k: string; do k = `${p}${++n}`; while (sk.ents.some(e => e.id === k)); return k; };
@@ -447,12 +449,19 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
       const ent = (e: SkEnt) => { sk.ents.push(e); return e.id; };
       const rel = (t: SkRel["t"], e: string[]) => { sk.rels.push({ id: id("r"), t, e }); };
       const expr = (x: NumIn) => typeof x === "string" && !!num(x).expr;
-      const dim = (t: SkDim["t"], e: string[], x: NumIn) => {
-        // Only values typed as expressions get a dimension: they must follow the variables (sketches stay under defined otherwise).
-        if (!expr(x)) return;
-        sk.dims.push({ id: id("d"), name: nextDimName(sk), t, e, val: num(x, "length", t) });
-      };
       const lineOf = (a: string, b: string, cons = false) => ent({ id: id("l"), t: "line", a, b, ...(cons ? { cons } : {}) });
+      /** Ties a point to the origin, coordinate by coordinate, so a place typed with variables follows them (0 = on the axis). */
+      const pin = (p: string, x: NumIn, y: NumIn) => {
+        for (const [v, t, rt, what] of [[x, "hdistance", "vertical", "x"], [y, "vdistance", "horizontal", "y"]] as const) {
+          const at = value(v, "length", what);
+          if (Math.abs(at) < 1e-9) { rel(rt, [ORIGIN, p]); continue; }
+          const val = typeof v === "number" || !expr(v) ? num(Math.abs(at), "length", t) : num(at < 0 ? `-(${v})` : v, "length", t);
+          sk.dims.push({ id: id("d"), name: nextDimName(sk), t, e: [ORIGIN, p], val });
+        }
+      };
+      /** A centre: tied to the origin when its place uses variables, else held where it was put. */
+      const hold = (p: string, x: NumIn, y: NumIn) => { if (expr(x) || expr(y)) pin(p, x, y); else rel("fix", [p]); };
+      pinners.set(sk, (x, y) => { const k = pt(x, y); pin(k, x, y); return k; });
       // ---------- SC7 helpers ----------
       const entOf = (k: string): SkEnt => {
         const e = typeof k === "string" ? sk.ents.find(g => g.id === k) : undefined;
@@ -682,12 +691,13 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
           const ps = [pt(X - W / 2, Y - H / 2), pt(X + W / 2, Y - H / 2), pt(X + W / 2, Y + H / 2), pt(X - W / 2, Y + H / 2)];
           const ls = [0, 1, 2, 3].map(i => lineOf(ps[i], ps[(i + 1) % 4]));
           rel("horizontal", [ls[0]]); rel("horizontal", [ls[2]]); rel("vertical", [ls[1]]); rel("vertical", [ls[3]]);
-          if (expr(w) || expr(ht)) {
-            // Driven by variables: both sizes dimensioned and the centre held, so a new width grows both ways and keeps the height.
+          if (expr(w) || expr(ht) || expr(cx) || expr(cy)) {
+            // Driven by variables: both sizes dimensioned and the centre held (or tied to the origin when its place uses
+            // variables), so a new width grows both ways and keeps the height.
             sk.dims.push({ id: id("d"), name: nextDimName(sk), t: "hdistance", e: [ps[0], ps[1]], val: num(w, "length", "width") });
             sk.dims.push({ id: id("d"), name: nextDimName(sk), t: "vdistance", e: [ps[1], ps[2]], val: num(ht, "length", "height") });
             const c = pt(X, Y), diag = lineOf(ps[0], ps[2], true);
-            rel("fix", [c]); rel("midpoint", [c, diag]);
+            hold(c, cx, cy); rel("midpoint", [c, diag]);
           }
           return ls;
         },
@@ -696,8 +706,11 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
           if (!(R > 0)) throw new ScriptError("circle: the radius must be above 0");
           const c = pt(cx, cy);
           const k = ent({ id: id("c"), t: "circle", c, r: R });
-          // A radius that follows a variable keeps its centre where it was put.
-          if (expr(r)) { dim("radius", [k], r); rel("fix", [c]); }
+          // A radius that follows a variable keeps its centre where it was put; a centre typed with variables follows them.
+          if (expr(r) || expr(cx) || expr(cy)) {
+            sk.dims.push({ id: id("d"), name: nextDimName(sk), t: "radius", e: [k], val: num(r, "length", "radius") });
+            hold(c, cx, cy);
+          }
           return k;
         },
         arc(cx: NumIn, cy: NumIn, r: NumIn, from: NumIn, to: NumIn) {
@@ -705,7 +718,12 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
           if (!(R > 0)) throw new ScriptError("arc: the radius must be above 0");
           const c = pt(X, Y);
           const a = pt(X + R * Math.cos(a0), Y + R * Math.sin(a0)), b = pt(X + R * Math.cos(a1), Y + R * Math.sin(a1));
-          return ent({ id: id("a"), t: "arc", c, a, b });
+          const k = ent({ id: id("a"), t: "arc", c, a, b });
+          if (expr(r) || expr(cx) || expr(cy)) {
+            sk.dims.push({ id: id("d"), name: nextDimName(sk), t: "radius", e: [k], val: num(r, "length", "radius") });
+            hold(c, cx, cy);
+          }
+          return k;
         },
         polygon(cx: NumIn, cy: NumIn, r: NumIn, sides: number, rotation: NumIn = 0) {
           const n = Math.round(sides);
@@ -720,7 +738,17 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
           const nx = -(B[1] - A[1]) / L * R, ny = (B[0] - A[0]) / L * R;
           const a1 = pt(A[0] + nx, A[1] + ny), b1 = pt(B[0] + nx, B[1] + ny), b2 = pt(B[0] - nx, B[1] - ny), a2 = pt(A[0] - nx, A[1] - ny);
           const ca = pt(A[0], A[1]), cb = pt(B[0], B[1]);
-          return [lineOf(a1, b1), ent({ id: id("a"), t: "arc", c: cb, a: b2, b: b1 }), lineOf(b2, a2), ent({ id: id("a"), t: "arc", c: ca, a: a1, b: a2 })];
+          const out = [lineOf(a1, b1), ent({ id: id("a"), t: "arc", c: cb, a: b2, b: b1 }), lineOf(b2, a2), ent({ id: id("a"), t: "arc", c: ca, a: a1, b: a2 })];
+          if ([x1, y1, x2, y2, width].some(expr)) {
+            // Typed with variables: tied like the Slot tool (sides tangent to equal ends), centres from the origin, the
+            // width as the ends' radius, so the slot follows its variables.
+            const [top, capB, bottom, capA] = out;
+            for (const l of [top, bottom]) for (const c of [capA, capB]) rel("tangent", [l, c]);
+            rel("equal", [capA, capB]);
+            sk.dims.push({ id: id("d"), name: nextDimName(sk), t: "radius", e: [capA], val: expr(width) ? num(`(${width}) / 2`, "length", "radius") : num(R, "length", "radius") });
+            pin(ca, x1, y1); pin(cb, x2, y2);
+          }
+          return out;
         },
         // ---------- SC7: more entities (FR-SC-121) ----------
         spline(points: [NumIn, NumIn][], closed = false) {
@@ -1195,6 +1223,13 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         if (o.diameter != null) h.diameter = num(o.diameter, "length", "diameter");
         else if (o.size == null) throw new ScriptError("Give a diameter or a size");
         if (!(h.diameter.v > 0)) throw new ScriptError("The diameter must be above 0");
+        if (pts.some(([x, y]) => [x, y].some(v => typeof v === "string" && !!num(v).expr))) {
+          // Centres typed with variables: a position sketch holds them as points tied to the origin, so they follow.
+          const sk = add<SketchFeature>({ type: "sketch", plane: planeOf(on), ents: [], rels: [], dims: [], name: `${o.name ?? "Hole"} positions` });
+          sketchHandle(sk);
+          for (const [x, y] of pts) pinners.get(sk)!(x, y);
+          (h as HoleFeature & { sketch?: string }).sketch = sk.id;
+        }
         return featureHandle(add(h as never));
       },
       shell(faces: FaceIn | FaceIn[], thickness: NumIn, o: { outward?: boolean; name?: string } = {}) {
@@ -1793,6 +1828,7 @@ export function makeMc(start: PartDoc | AsmDoc | null, host: ScriptHost, o: McOp
         if (!host.buildAsm) throw new ScriptError("Assemblies cannot be built here");
         const r = await host.buildAsm(asmCopy(d), { interference: false, touch: false });
         for (const c of d.components) if (r.tfs[c.id]) c.tf = r.tfs[c.id];
+        if (r.mates) d.mates = r.mates;
         return r.info;
       },
       /** Overlapping components after the solve (FR-SC-172): pairs by name with the shared volume in mm³; `touch` also lists pairs that only touch. */

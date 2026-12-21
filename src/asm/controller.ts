@@ -32,7 +32,8 @@ import { activateConfig, addConfig, deleteConfig, partUsed } from "./configs";
 import { activate as activatePartConfig } from "../model/configs";
 import { refreshExprs } from "../model/params";
 import { ctxEdgeRefs, ctxRefs, findCtxEdge, moveEdgeGeo, syncCtx, type CtxComp, type CtxEdgeSeen, type PartContext } from "../model/context";
-import { partRefs, refKind, edgeRef, vertexRef, originOf, pathGeo, pathRefOf, ORIGIN_REFS, type OriginRef } from "./refGeo";
+import { followMateRefs } from "./mateRefind";
+import { partRefs, refKind, edgeRef, originOf, pathGeo, pathRefOf, ORIGIN_REFS, type OriginRef } from "./refGeo";
 import { routeMetrics, routeOf, routePart, withRoute } from "../route/route";
 import { sizeForHole as pipeForHole, sizeRow, sizesOf } from "../route/sizes";
 import { cableDraftOf, cableDraftProblem, cableFeature, cablePath, cableWarnings, newCable, seatClips, type CableDraft } from "../route/asmCable";
@@ -2893,7 +2894,7 @@ export class AsmController {
         }
         this.edgeGeo.set(c.part, list);
       }
-      if (!again) this.keepMateFaces(doc, c.part, this.geo.get(c.part), m);
+      if (!again) this.followRefs(c.part, this.geo.get(c.part), m, p.data);
       this.geo.set(c.part, m);
       if (again) continue;
       this.holeInfo.set(c.part, partHoles(p.data, p.faces, q => applyPoint(inv, q), q => applyDir(inv, q)));
@@ -2904,39 +2905,29 @@ export class AsmController {
   }
 
   /**
-   * Mates keep their faces through a part edit (exam #84): a face whose name went away but whose surface is
-   * still there under another, new name (adding a concentric circle renamed an old part's outer face) is
-   * followed to that name, as a CAD app keeps a mate on the same face after a sketch edit.
+   * Mates keep their faces through a part edit (exam #84, references stress test): a face, edge or vertex whose
+   * name went away is followed to the one of the same kind nearest to where it was (`mateRefind.ts`). Where
+   * each reference is noted on the document; that alone does not make a saved document unsaved.
    */
-  private keepMateFaces(doc: AsmDoc, part: string, prev: Map<string, Geo> | undefined, now: Map<string, Geo>) {
-    if (!prev?.size) return;
-    const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const len = (a: V3) => Math.hypot(a[0], a[1], a[2]), cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    const near = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-5;
-    const same = (g: Geo, h: Geo) => {
-      if (g.k === "plane" && h.k === "plane") return near(g.n, h.n) && Math.abs(dot(g.n, sub(h.p, g.p))) < 1e-5;
-      if (g.k === "axis" && h.k === "axis") return Math.abs(Math.abs(dot(g.d, h.d)) - 1) < 1e-9 && Math.abs(g.r - h.r) < 1e-5 && len(cross(sub(h.p, g.p), g.d)) < 1e-5;
-      return false;
-    };
-    const moved = new Map<string, string>();
-    for (const [name, g] of prev) {
-      if (now.has(name)) continue;
-      const fresh = [...now].filter(([n, h]) => !prev.has(n) && same(g, h));
-      if (fresh.length === 1) moved.set(name, fresh[0][0]);
-    }
-    if (!moved.size) return;
+  private followRefs(part: string, prev: Map<string, Geo> | undefined, now: Map<string, Geo>, data: PartData) {
+    const doc = this.doc;
+    if (!doc?.mates?.length) return;
     const comps = new Set(doc.components.filter(x => x.part === part).map(x => x.id));
-    for (const mt of doc.mates ?? []) for (const r of [mt.a, mt.b, mt.c, mt.d]) {
-      if (!r || !comps.has(r.comp)) continue;
-      if (moved.has(r.face)) r.face = moved.get(r.face)!;
-      // Edges and vertices are named by their faces: follow those too.
-      const kind = refKind(r.face);
-      if (kind === "edge" || kind === "vertex") {
-        const names = r.face.slice(3).split("|").map(n => moved.get(n) ?? n);
-        r.face = kind === "edge" && names.length === 2 ? edgeRef(names[0], names[1]) : vertexRef(names);
-      }
-    }
+    if (!comps.size) return;
+    const clean = !this.dirty;
+    const b0 = data.bboxMin, b1 = data.bboxMax;
+    const r = followMateRefs(doc, comps, now, Math.max(1, Math.hypot(b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2])), prev);
+    if (r.found.length) {
+      this.refound.push(...r.found);
+      queueMicrotask(() => {
+        if (!this.refound.length) return;
+        toast(t("Mates found their faces again: {names}", { names: [...new Set(this.refound)].join(", ") }));
+        this.refound = [];
+        this.renderAll();
+      });
+    } else if (r.noted && clean) this.savedAt = JSON.stringify(doc);
   }
+  private refound: string[] = [];
 
   private size() { return Math.max(10, this.host.viewer.parts.length ? this.host.viewer.modelSize : 100); }
   private solveDoc(doc0: AsmDoc, extra: Mate[] = [], start0?: Record<string, Tf>, dof = true) {

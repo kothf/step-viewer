@@ -225,6 +225,8 @@ export class Modeller {
 
   /** Face naming version 2 (PartDoc.naming): sweep sides matched to sketch curves by a point on the edge. */
   private pointNaming = false;
+  /** Face naming version 3: a revolve's flat faces take the names of the sketch lines they come from. */
+  private flatNaming = false;
   /** The document `evaluate` is building (a line of another sketch is read from it). */
   private evalDoc: PartDoc | null = null;
 
@@ -1010,6 +1012,13 @@ export class Modeller {
     return { target: this.compoundOf(list.filter((_, i) => idx.includes(i))), keep: list.filter((_, i) => !idx.includes(i)) };
   }
 
+  /** A rounded or chamfered body still has about the volume it had (a broken result has none). */
+  private sensible(shape: any, before: number) {
+    if (!(before > 1e-9)) return true;
+    const v = this.volume(shape);
+    return Number.isFinite(v) && v > 1e-9 && Math.abs(v - before) <= 0.5 * Math.max(before, 1e-9);
+  }
+
   /** A cut that takes the whole body away leaves nothing to show or build on (an empty compound crashed the mesher). */
   private notEmptied(out: Named) {
     if (this.volume(out.shape) < 1e-9) throw new FeatureError("E-FT-EMPTY", "The cut removes the whole body.");
@@ -1230,6 +1239,19 @@ export class Modeller {
       if (firstFaces.some(g => g.IsSame(f))) names[i] = `${fid}:start`;
       else if (lastFaces.some(g => g.IsSame(f))) names[i] = `${fid}:end`;
     });
+    // OCCT reports no generated face for a line square to a revolve's axis (the flat ring it sweeps), so
+    // such faces had only `:new:k` names, which change when the profile does. From naming version 3 they
+    // take their line's name: the unnamed face a point of the line lies on.
+    if (this.flatNaming) for (const [e, ent] of edgeEnt) {
+      if (this.list(mk.Generated(e)).length) continue;
+      const p = this.edgeOnPoint(e);
+      let at = -1, best = 1e-6;
+      faces.forEach((f, i) => { if (names[i]) return; const d = Math.hypot(...sub3(this.nearestOn(f, p), p)); if (d < best) { best = d; at = i; } });
+      if (at < 0) continue;
+      const k = count.get(ent) ?? 0;
+      count.set(ent, k + 1);
+      names[at] = k ? `${fid}:side:${ent}:${k}` : `${fid}:side:${ent}`;
+    }
     let k = 0;
     return { shape, faces, names: names.map(n => n ?? `${fid}:new:${k++}`) };
   }
@@ -1433,8 +1455,11 @@ export class Modeller {
         }
       }
       try { mk.Build(new oc.Message_ProgressRange_1()); } catch { /* reported below */ }
-      return mk.IsDone() ? mk : null;
+      // OCCT can report done with a broken body (a fillet foot on an edge that runs off the body's side left
+      // a shell of no volume): such a result counts as failed, so the feature says so instead of later ones.
+      return mk.IsDone() && this.sensible(mk.Shape(), v0) ? mk : null;
     };
+    const v0 = this.volume(prev.shape);
     const all = edges.map((_e, i) => i);
     let used = all;
     let mk = make(all);
@@ -8037,8 +8062,9 @@ export class Modeller {
     // Sheet metal (FR-FT-120): the panels and bends made so far.
     let sm: SheetState | null = null;
     // Face naming version (exam #77): part of the cache key, since it changes the names a sweep gives.
-    this.pointNaming = doc.naming === 2;
-    let chain = this.pointNaming ? "n2" : "";
+    this.pointNaming = (doc.naming ?? 0) >= 2;
+    this.flatNaming = (doc.naming ?? 0) >= 3;
+    let chain = this.flatNaming ? "n3" : this.pointNaming ? "n2" : "";
     const statuses: FeatureStatus[] = [];
     const frames: Record<string, Frame> = {};
     const failed = new Set<string>();

@@ -1076,6 +1076,8 @@ interface AsmBuildInfo {
   readonly ok: boolean;
   /** Mates the solve could not satisfy, or whose faces are gone. */
   readonly problems: { mate: string; why: "conflict" | "missing" }[];
+  /** Mates whose face, edge or vertex was gone under its name and was found again where it was seen last (the references are moved there). */
+  readonly refound: string[];
   /** Parts that failed to build. */
   readonly errors: { part: string; message: string }[];
   /** Degrees of freedom left. */
