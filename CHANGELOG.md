@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1009.0] - 2026-12-21
+
+### Fixed
+
+- In-context sketches follow faces of parts inside sub-assemblies at any depth (up to the 8 levels an assembly flattens), and parts that are themselves inside a sub-assembly now follow the faces and edges they were drawn on. Before, only parts at the top level were kept up to date.
+- Converted edges of a part inside a sub-assembly are now followed when that part moves or changes.
+- A face that gives no usable plane (a broken or zero normal) no longer passes a broken plane to the modeller: the reference counts as out of context in the assembly and only that part's feature fails ("The face this sketch stands on in the assembly gives no usable plane."); the rest builds.
+- Inserting an assembly that holds the open assembly through other files (A in B in A) is refused, not only an assembly inside itself.
+
+### Added
+
+- Test list R-C (in-context references through sub-assemblies, removed and suppressed parts, pattern instances that go, references both ways, 12 levels of nesting) in project files tests/references-tests.md, unit tests tests/unit/ctxNested.test.ts.
+
 ## [1.1008.0] - 2026-12-21
 
 ### Added
@@ -7204,7 +7217,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1008.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1009.0...HEAD
+[1.1009.0]: https://github.com/kothf/step-viewer/compare/v1.1008.0...v1.1009.0
 [1.1008.0]: https://github.com/kothf/step-viewer/compare/v1.1007.0...v1.1008.0
 [1.1007.0]: https://github.com/kothf/step-viewer/compare/v1.1006.0...v1.1007.0
 [1.1006.0]: https://github.com/kothf/step-viewer/compare/v1.1005.0...v1.1006.0
