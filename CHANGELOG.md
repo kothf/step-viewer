@@ -22,6 +22,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - The lightened shape of one part was shown on another part whose study had the same id.
 - A part of several bodies is refused with a reason instead of being lightened as one.
+## [1.1009.0] - 2026-12-21
+
+### Fixed
+
+- In-context sketches follow faces of parts inside sub-assemblies at any depth (up to the 8 levels an assembly flattens), and parts that are themselves inside a sub-assembly now follow the faces and edges they were drawn on. Before, only parts at the top level were kept up to date.
+- Converted edges of a part inside a sub-assembly are now followed when that part moves or changes.
+- A face that gives no usable plane (a broken or zero normal) no longer passes a broken plane to the modeller: the reference counts as out of context in the assembly and only that part's feature fails ("The face this sketch stands on in the assembly gives no usable plane."); the rest builds.
+- Inserting an assembly that holds the open assembly through other files (A in B in A) is refused, not only an assembly inside itself.
+
+### Added
+
+- Test list R-C (in-context references through sub-assemblies, removed and suppressed parts, pattern instances that go, references both ways, 12 levels of nesting) in project files tests/references-tests.md, unit tests tests/unit/ctxNested.test.ts.
+
+## [1.1008.0] - 2026-12-21
+
+### Added
+
+- Mates find their faces again after a part changes. Each mate reference now remembers where its face, edge or point was and what it was (plane, axis with its radius, point). When a part is edited so that a mated face gets a new name (a sketch deleted and drawn again, a feature remade), the assembly looks for the face of the same kind nearest where it was, takes it and says so: "Mates found their faces again: …". A guess is taken only when one face fits clearly; otherwise the mate stays red as before. Several mates on one face all follow it.
+- Reference stress tests: 24 parts from 8 templates (brackets, flanges, housings, shafts with holes, fillets, chamfers, patterns, shells) with every size changed up and down, every sketch drawn again and every feature suppressed and back, and assemblies whose mates sit on faces, edges and axes of other parts. Test list in project files tests/references-tests.md, hands-on tests/human/references.mjs.
+
+### Fixed
+
+- Holes and fillets placed on the flat end faces of a revolve kept their faces when the revolve's sketch changed size (new parts name those faces by the sketch line they come from).
+- A fillet or chamfer that OpenCASCADE returned as a broken body (no volume) after a size change is now reported as failed instead of being kept.
+- A profile line with no face of its own in a sweep or extrude no longer left later features without names to follow.
 
 ## [1.1007.0] - 2026-12-17
 
@@ -7210,7 +7235,9 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1010.0...HEAD
-[1.1010.0]: https://github.com/kothf/step-viewer/compare/v1.1007.0...v1.1010.0
+[1.1010.0]: https://github.com/kothf/step-viewer/compare/v1.1009.0...v1.1010.0
+[1.1009.0]: https://github.com/kothf/step-viewer/compare/v1.1008.0...v1.1009.0
+[1.1008.0]: https://github.com/kothf/step-viewer/compare/v1.1007.0...v1.1008.0
 [1.1007.0]: https://github.com/kothf/step-viewer/compare/v1.1006.0...v1.1007.0
 [1.1006.0]: https://github.com/kothf/step-viewer/compare/v1.1005.0...v1.1006.0
 [1.1005.0]: https://github.com/kothf/step-viewer/compare/v1.1004.0...v1.1005.0

@@ -74,7 +74,15 @@ export interface AsmDoc {
 export interface AsmComponentStatus { id: string; ok: boolean; message?: string }
 
 /** A face of a component, by its persistent name in the part (FR-MATE-010). */
-export interface MateRef { comp: string; face: string }
+export interface MateRef {
+  comp: string;
+  face: string;
+  /** Where the reference was last seen, in its part's coordinates (`mateRefind.ts`): a face, edge or vertex whose
+   * name went away is found again by it, also after the file was closed. */
+  g?: RefSeen;
+}
+/** A reference's geometry as last seen: a plane (point, normal), an axis (point, direction, radius) or a point. */
+export type RefSeen = { k: "plane"; p: [number, number, number]; n: [number, number, number] } | { k: "axis"; p: [number, number, number]; d: [number, number, number]; r: number } | { k: "point"; p: [number, number, number]; r: number };
 
 export type MateType = "coincident" | "parallel" | "perpendicular" | "tangent" | "concentric" | "distance" | "angle" | "lock"
   /** Advanced (FR-MATE-004): limits keep a distance or angle in [min, max]; symmetric uses c as the plane; width centres b (and d) between a and c. */

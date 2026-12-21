@@ -3232,6 +3232,7 @@ Plain objects the API gives back or takes as options.
 |---|---|---|
 | `ok` | `boolean` | Every mate holds and every part built. |
 | `problems` | `{ mate: string; why: "conflict" \| "missing" }[]` | Mates the solve could not satisfy, or whose faces are gone. |
+| `refound` | `string[]` | Mates whose face, edge or vertex was gone under its name and was found again where it was seen last (the references are moved there). |
 | `errors` | `{ part: string; message: string }[]` | Parts that failed to build. |
 | `free` | `number` | Degrees of freedom left. |
 | `components` | `{ name: string; at: V3; rotate: V3; fixed: boolean; suppressed: boolean }[]` | Top-level components where the solve put them (mm, degrees about X, Y, Z). |

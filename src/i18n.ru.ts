@@ -1337,6 +1337,7 @@ export const RU: Record<string, string> = {
   "The extrusion does not reach that face.": "Вытягивание не доходит до этой грани.",
   "The chamfer angle must be between 0° and 90°.": "Угол фаски должен быть от 0° до 90°.",
   "The reference plane is missing or has an error.": "Справочная плоскость отсутствует или содержит ошибку.",
+  "The face this sketch stands on in the assembly gives no usable plane.": "Грань в сборке, на которой стоит этот эскиз, не даёт пригодной плоскости.",
   "A sketch or plane this feature uses has an error.": "Эскиз или плоскость этого элемента содержит ошибку.",
   "Click to type the size": "Щёлкните, чтобы ввести размер",
   "Direction 1": "Направление 1",
@@ -9588,4 +9589,5 @@ export const RU: Record<string, string> = {
   "Give a crank angle for every point, or turn crank timing off.": "Задайте угол кривошипа для каждой точки или отключите синхронизацию.",
   "Crank angles must rise from point to point and span less than one turn.": "Углы кривошипа должны расти от точки к точке и укладываться в один оборот.",
   "Give the coupler angle at two points or more.": "Задайте угол шатуна хотя бы в двух точках.",
+  "Mates found their faces again: {names}": "Сопряжения снова нашли свои грани: {names}",
 };
