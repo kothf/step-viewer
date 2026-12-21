@@ -45,3 +45,19 @@ test("kept elements stay solid and an impossible target is refused", () => {
   for (let e = 0; e < 60; e++) assert.equal(r.x[e], 1);
   assert.throws(() => optimise(p, { target: 0.01, maxIt: 2 }), /E-TOP-KEEP/);
 });
+
+test("project: the sharpened answer is solid or empty, on target, and no softer than the filtered one", () => {
+  const { p, target } = referenceCase("cantilever");
+  const grey = (x: Float32Array) => {
+    let n = 0, g = 0;
+    for (let e = 0; e < x.length; e++) if (p.kind[e] === 1) { n++; if (x[e] > 0.1 && x[e] < 0.9) g++; }
+    return g / n;
+  };
+  const plain = optimise(p, { target, maxIt: 60, settle: 0.002 });
+  const sharp = optimise(p, { target, maxIt: 140, settle: 0.002, project: 8 });
+  assert.ok(grey(plain.x) > 0.2, `plain grey ${grey(plain.x)}`);
+  assert.ok(grey(sharp.x) < 0.08, `sharp grey ${grey(sharp.x)}`);
+  assert.ok(Math.abs(sharp.vol - target) < 0.01, `vol ${sharp.vol}`);
+  assert.ok(sharp.c < plain.c * 1.02, `c ${sharp.c} against ${plain.c}`);
+  assert.equal(sharp.cFull, plain.cFull);
+});

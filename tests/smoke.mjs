@@ -17907,6 +17907,12 @@ try {
     check(partBtn && partBtn.text === "Make a part" && !partBtn.off && made.types.slice(-2).join() === "import,combine" && made.bad === 0
       && Math.abs(made.vol / srcVol - 0.35) < 0.08 && JSON.stringify(made.studies) === '[["static",1,1]]',
       `topology 1.1005: Make a part gives the plate cut back to the kept shape with a static check study (${JSON.stringify({ partBtn, made, srcVol })})`);
+    // A topology study of the new part starts empty: study ids repeat across documents, so the plate's shape must not show here
+    await simCmd(tp, "newtopology");
+    await tp.waitForFunction(() => window.__sv.sim.state().topo);
+    await tp.waitForTimeout(300);
+    const fresh = await tp.evaluate(() => { const s = window.__sv.sim.state().topo; return { result: s.result, drawn: s.drawn, legend: !!document.querySelector('#sim-legend [data-k="topoiso"]') }; });
+    check(fresh.result === null && !fresh.drawn && !fresh.legend, `topology 1.1010: a new part's topology study shows no shape or result from another part (${JSON.stringify(fresh)})`);
     await ctx.close();
   }
 

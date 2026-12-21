@@ -6,11 +6,16 @@
 import { MeshBody } from "../sim/body";
 import type { StudyProblem } from "../sim/run";
 import type { TopoProblem } from "./simp";
+import { nearHole, roundHoles, type RoundHole } from "./holes";
 
 /** Supports and loads look for live nodes within this many cells along their faces' normals, */
 export const RADIUS = 1.5;
 /** and take those no more than this many cells farther along it than the nearest (one layer of nodes). */
 export const LAYER = 0.35;
+/** Rings of kept material around round holes: tried as these shares of the hole radius, widest first. */
+export const RING_STEPS = [0.5, 0.25, 0];
+/** The rings and other kept cells together take at most this share of what the target keeps. */
+export const RING_SHARE = 0.4;
 
 export type TopoCode =
   | "E-TOP-EMPTY" // no element lies inside the part at this size
@@ -38,6 +43,9 @@ export interface Voxelised {
   /** Live elements, and those kept solid next to supports and loads. */
   live: number;
   kept: number;
+  /** Round holes found under supports, loads and keep items, and the cells their rings added. */
+  holes: number;
+  rings: number;
   /** Sum of the nodal forces (N): equals the study's applied force. */
   applied: [number, number, number];
 }
@@ -149,7 +157,7 @@ function alongAxis(n: number[]): number {
  * The study's supports and loads on a voxel grid of the body (`budget` live elements). Kept elements: every live
  * element with a held or loaded node. E0 in MPa, lengths in mm, forces in N.
  */
-export function voxelise(body: MeshBody, pb: StudyProblem, E0: number, nu: number, budget: number, ids: { supports: string[]; loads: string[] } = { supports: [], loads: [] }, keep: ArrayLike<number>[] = []): Voxelised {
+export function voxelise(body: MeshBody, pb: StudyProblem, E0: number, nu: number, budget: number, ids: { supports: string[]; loads: string[] } = { supports: [], loads: [] }, keep: ArrayLike<number>[] = [], opts: { target?: number } = {}): Voxelised {
   const problems: TopoProblemItem[] = [];
   if (pb.gravity || pb.spin || pb.relief || pb.thermo || pb.connectors?.length || pb.masses?.length || pb.flowp?.length)
     problems.push({ code: "E-TOP-BODYLOAD" });
@@ -228,6 +236,30 @@ export function voxelise(body: MeshBody, pb: StudyProblem, E0: number, nu: numbe
     kind[e] = 1;
     for (let c = 0; c < 8; c++) if (touched[i + (c & 1) + mx * (j + ((c >> 1) & 1) + my * (k + (c >> 2)))]) { kind[e] = 2; kept++; break; }
   }
+  // Round holes under a support, a load or a keep item stay whole: a ring of material half the hole's
+  // radius wide is kept around each, narrower when the rings would take most of what may be kept.
+  const holes: RoundHole[] = [];
+  for (const s of pb.fixed) holes.push(...roundHoles(s.tris));
+  for (const l of pb.loads) holes.push(...roundHoles(l.tris));
+  for (const tris of keep) holes.push(...roundHoles(tris));
+  let rings = 0;
+  if (holes.length) {
+    const room = (opts.target ?? 1) * RING_SHARE * nLive;
+    for (const share of RING_STEPS) {
+      const add: number[] = [];
+      for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const e = i + nx * (j + ny * k);
+        if (kind[e] !== 1) continue;
+        const x = grid.o[0] + (i + 0.5) * h, y = grid.o[1] + (j + 0.5) * h, z = grid.o[2] + (k + 0.5) * h;
+        for (const hl of holes) if (nearHole(hl, x, y, z, Math.max(h, share * hl.r), h / 2)) { add.push(e); break; }
+      }
+      // The narrowest ring (one cell) is kept whatever the room: a kept hole never loses its wall.
+      if (kept + add.length > room && share !== RING_STEPS[RING_STEPS.length - 1]) continue;
+      for (const e of add) kind[e] = 2;
+      kept += add.length; rings = add.length;
+      break;
+    }
+  }
   const problem: TopoProblem | null = problems.length ? null : { nx, ny, nz, h, E0, nu, kind, held, f };
-  return { grid, problem, problems, live: nLive, kept, applied };
+  return { grid, problem, problems, live: nLive, kept, applied, holes: holes.length, rings };
 }

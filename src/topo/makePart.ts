@@ -38,7 +38,7 @@ export function lightenedDoc(src: PartDoc, st: Study, brep: string, names: Light
   const id = (p: string) => { let k = uid(p); while (used.has(k)) k = uid(p); used.add(k); return k; };
   const imp = id("f_"), cmb = id("f_");
   doc.features.push({ id: imp, type: "import", name: "Kept shape", file: "", brep, tol: { v: 0.1 } });
-  doc.features.push({ id: cmb, type: "combine", name: "Lighten", op: "common", main: JSON.parse(JSON.stringify(main)), tools: [{ name: `${imp}:f0` }] });
+  doc.features.push({ id: cmb, type: "combine", name: "Lighten", op: "common", main: JSON.parse(JSON.stringify(main)), tools: [{ name: `${imp}:f0` }], largest: true });
   const check = newStudy([], "static");
   check.name = names.study;
   check.supports = JSON.parse(JSON.stringify(st.supports));

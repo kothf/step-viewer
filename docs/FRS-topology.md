@@ -37,6 +37,7 @@ Out of scope for now: stress constraints, several load cases weighted together, 
 | FR-TOP-012 | Pull direction for machining/casting (no undercuts along an axis). | TO3 |
 | FR-TOP-013 | Speed: the element loops in Rust (sim kernel) and on all cores. | TO3 |
 | FR-TOP-014 | Every new UI string has a Russian text. | all |
+| FR-TOP-015 | Round holes on held, loaded and Keep solid faces (fastener holes) stay untouched in every variant of the result: a ring of material half the hole's radius wide (at least one cell) is kept around each, and Make a part leaves their walls exact. The study names round holes that are not marked and offers to keep them all. | TO2 |
 
 ## 4. Reference cases and pass numbers
 

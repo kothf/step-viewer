@@ -1006,6 +1006,8 @@ export interface CombineFeature {
   op: "add" | "subtract" | "common";
   main?: FaceRef;
   tools: FaceRef[];
+  /** Keep only the largest solid of the result (Make a part from a topology study: a thin link the common cuts leaves crumbs). */
+  largest?: boolean;
 }
 /**
  * Dome (FR-FT-110, P5): each picked flat face bulges out by `distance` at its middle (into the body with

@@ -4,7 +4,7 @@ import { MeshBody } from "../sim/body";
 import type { StudyProblem } from "../sim/run";
 import { optimise, type TopoStep } from "./simp";
 import { voxelise, type TopoProblemItem, type VoxelGrid } from "./voxel";
-import { TOPO_MAX_IT, TOPO_SETTLE } from "./study";
+import { TOPO_MAX_IT, TOPO_PROJECT, TOPO_SETTLE } from "./study";
 
 export interface TopoInput {
   /** The part's triangles, mm. */
@@ -22,6 +22,8 @@ export interface TopoInput {
   target: number;
   maxIt?: number;
   settle?: number;
+  /** Sharpness of the answer (0 = as filtered). */
+  project?: number;
 }
 
 export interface TopoShape {
@@ -49,14 +51,14 @@ export type TopoRun = { problems: TopoProblemItem[] } | { outcome: TopoOutcome }
 /** Runs the optimiser; `onStep` gets each step and, at most every `every` ms, the densities so far. */
 export function runTopo(inp: TopoInput, onStep?: (st: TopoStep, shape: TopoShape | null) => boolean | void, every = 1000, now = () => performance.now()): TopoRun {
   const body = new MeshBody(inp.tris);
-  const v = voxelise(body, inp.problem, inp.E, inp.nu, inp.budget, { supports: inp.problem.supportIds, loads: inp.loadIds }, inp.keep);
+  const v = voxelise(body, inp.problem, inp.E, inp.nu, inp.budget, { supports: inp.problem.supportIds, loads: inp.loadIds }, inp.keep, { target: inp.target });
   if (!v.problem) return { problems: v.problems };
   const p = v.problem;
   let kept = 0, design = 0;
   for (let e = 0; e < p.kind.length; e++) { if (p.kind[e] === 2) kept++; else if (p.kind[e] === 1) design++; }
   if (design === 0 || kept >= inp.target * (kept + design)) return { problems: [{ code: "E-TOP-KEEP" }] };
   let last = now();
-  const r = optimise(p, { target: inp.target, maxIt: inp.maxIt ?? TOPO_MAX_IT, settle: inp.settle ?? TOPO_SETTLE }, (st, x) => {
+  const r = optimise(p, { target: inp.target, maxIt: inp.maxIt ?? TOPO_MAX_IT, settle: inp.settle ?? TOPO_SETTLE, project: inp.project ?? TOPO_PROJECT }, (st, x) => {
     const t = now();
     let shape: TopoShape | null = null;
     if (t - last >= every) { last = t; shape = { grid: v.grid, kind: p.kind, x: x.slice() }; }

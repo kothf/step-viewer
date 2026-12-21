@@ -5,6 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1010.0] - 2026-12-21
+
+### Added
+
+- Topology optimisation keeps fastener holes. Round holes on held, loaded and Keep solid faces stay untouched: a ring of material half the hole's radius wide (at least one cell) is kept around each, and Make a part leaves their walls exact. The Lighten section names round holes that are not marked yet and offers Keep them all, which adds one Keep solid item with every such hole.
+- A set of nine test parts for Lighten (piston connecting rod, crane beam, jib, angle bracket, lug, lever, mount, bridge, post), each built, lightened, made into a part and checked through the interface (`tests/human/topology2.mjs`).
+
+### Changed
+
+- Topology optimisation now brings its answer to "solid or empty" before it reports the stiffness, so the stated stiffness fits the part that Make a part gives. Before, thin half-empty members counted as material in the study and were lost or thinned in the made part: on a connecting rod the made shape was 4.2 times softer than the whole part where the study said 2.1; now the study says 1.6 and the shape gives 1.8. A study takes up to 200 steps (150 before).
+- The shown and made shape holds the share of material the study kept (the threshold is matched to the kept volume).
+- Make a part leaves one body: only the largest piece of the common volume stays.
+
+### Fixed
+
+- The lightened shape of one part was shown on another part whose study had the same id.
+- A part of several bodies is refused with a reason instead of being lightened as one.
+
 ## [1.1007.0] - 2026-12-17
 
 ### Added
@@ -7191,7 +7209,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1007.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1010.0...HEAD
+[1.1010.0]: https://github.com/kothf/step-viewer/compare/v1.1007.0...v1.1010.0
 [1.1007.0]: https://github.com/kothf/step-viewer/compare/v1.1006.0...v1.1007.0
 [1.1006.0]: https://github.com/kothf/step-viewer/compare/v1.1005.0...v1.1006.0
 [1.1005.0]: https://github.com/kothf/step-viewer/compare/v1.1004.0...v1.1005.0

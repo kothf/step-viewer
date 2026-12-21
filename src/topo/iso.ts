@@ -21,6 +21,11 @@ export function nodeField(g: VoxelGrid, x: ArrayLike<number>, kind: ArrayLike<nu
     }
   }
   for (let n = 0; n < s.length; n++) if (c[n]) s[n] /= c[n];
+  // Kept cells are solid to their corners, whatever the cells beside them hold: the surface never cuts into them.
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    if (kind[i + nx * (j + ny * k)] !== 2) continue;
+    for (let q = 0; q < 8; q++) s[i + pad + (q & 1) + mx * (j + pad + ((q >> 1) & 1) + my * (k + pad + (q >> 2)))] = 1;
+  }
   // Grown field: nodes beyond the part take the largest value of their face neighbours, `grow` layers out, so a
   // surface that ends at the part's boundary runs on past it (a Boolean common with the part then trims it exactly).
   const st = [1, mx, mx * my];
@@ -123,4 +128,52 @@ export function largestPiece(t: Float32Array): Float32Array {
   const out = new Float32Array(9 * keep.length);
   keep.forEach((f, i) => out.set(t.subarray(9 * f, 9 * f + 9), 9 * i));
   return out;
+}
+
+/**
+ * Share of the part's cells that lies inside the surface at a threshold: every live cell is sampled at 3 × 3 × 3
+ * points of the trilinear node field. Unlike the surface's own volume it does not count the half cell the surface
+ * stands out of the part, which a Boolean common with the part trims anyway.
+ */
+export function shareAt(g: VoxelGrid, kind: ArrayLike<number>, field: { f: Float32Array; mx: number; my: number; pad: number }, iso: number): number {
+  const { nx, ny, nz } = g, { f, mx, my, pad } = field, S = 3;
+  let live = 0, inside = 0;
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    if (!kind[i + nx * (j + ny * k)]) continue;
+    live++;
+    const n = i + pad + mx * (j + pad + my * (k + pad));
+    const v000 = f[n], v100 = f[n + 1], v010 = f[n + mx], v110 = f[n + mx + 1];
+    const m = n + mx * my, v001 = f[m], v101 = f[m + 1], v011 = f[m + mx], v111 = f[m + mx + 1];
+    const lo = Math.min(v000, v100, v010, v110, v001, v101, v011, v111);
+    if (lo > iso) { inside++; continue; }
+    if (Math.max(v000, v100, v010, v110, v001, v101, v011, v111) <= iso) continue;
+    let c = 0;
+    for (let a = 0; a < S; a++) for (let b = 0; b < S; b++) for (let d = 0; d < S; d++) {
+      const u = (a + 0.5) / S, v = (b + 0.5) / S, w = (d + 0.5) / S;
+      const lowZ = (v000 * (1 - u) + v100 * u) * (1 - v) + (v010 * (1 - u) + v110 * u) * v;
+      const highZ = (v001 * (1 - u) + v101 * u) * (1 - v) + (v011 * (1 - u) + v111 * u) * v;
+      if (lowZ * (1 - w) + highZ * w > iso) c++;
+    }
+    inside += c / (S * S * S);
+  }
+  return live ? inside / live : 0;
+}
+
+/**
+ * The threshold at which the surface holds the volume the optimisation kept (Σ density over the part's cells), by
+ * bisection between `lo` and `hi`. A fixed 0.5 cuts grey thin members thinner than their density says.
+ */
+export function matchIso(g: VoxelGrid, x: ArrayLike<number>, kind: ArrayLike<number>, lo = 0.2, hi = 0.8): number {
+  let live = 0, sum = 0;
+  for (let e = 0; e < kind.length; e++) if (kind[e]) { live++; sum += kind[e] === 2 ? 1 : x[e]; }
+  if (!live) return 0.5;
+  const want = sum / live, field = nodeField(g, x, kind);
+  if (shareAt(g, kind, field, lo) <= want) return lo;
+  if (shareAt(g, kind, field, hi) >= want) return hi;
+  let a = lo, b = hi;
+  for (let it = 0; it < 14; it++) {
+    const m = (a + b) / 2;
+    if (shareAt(g, kind, field, m) > want) a = m; else b = m;
+  }
+  return Math.round(((a + b) / 2) * 100) / 100;
 }

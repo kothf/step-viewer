@@ -1,9 +1,13 @@
 // SIMP least-compliance optimiser (docs/FRS-topology.md section 2) on a VoxelSolver: density filter, optimality
-// criteria update. Elements outside the part are not modelled; kept elements stay at density 1 and out of the design.
+// criteria update, and (with `project`) a Heaviside projection sharpened in stages so the answer is solid or empty. Elements outside the part are not modelled; kept elements stay at density 1 and out of the design.
 import { VoxelSolver } from "./core";
 
 /** Steps the compliance is watched over for `settle`. */
 export const SETTLE_RUN = 10;
+/** Most steps of one sharpening stage of `project`. */
+export const PROJECT_STEPS = 15;
+/** Density at which the projection turns between empty and solid. */
+const ETA = 0.5;
 
 export interface TopoProblem {
   nx: number; ny: number; nz: number;
@@ -33,6 +37,12 @@ export interface TopoSettings {
    * and the volume is within 1 % of the target (off when absent; the reference cases run to `change`).
    */
   settle?: number;
+  /**
+   * Sharpness the answer is brought to once the plain run has ended: the filtered densities go through a smoothed
+   * step whose steepness doubles from 1 up to this, each stage at most PROJECT_STEPS steps (absent = none).
+   * Without it a third of the cells stay half full, and a surface drawn through them is not the shape that was rated.
+   */
+  project?: number;
   /** Relative residual of each stiffness solve. */
   tol?: number;
   Emin?: number;
@@ -52,7 +62,7 @@ export interface TopoStep {
 }
 
 export interface TopoResult {
-  /** Filtered density per element (0 outside the part). */
+  /** Density per element as it was rated: filtered, and projected with `project` (0 outside the part). */
   x: Float32Array;
   steps: TopoStep[];
   /** Compliance of the whole part (density 1 everywhere) on the same grid. */
@@ -101,7 +111,8 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
   if (s.solver) Object.assign(solver, s.solver);
   const E = new Float64Array(ne), x = new Float64Array(nd).fill(vf), xP = new Float64Array(nd).fill(vf);
   const u = new Float64Array(p.f.length), ce = new Float64Array(ne), dc = new Float64Array(nd), dv = new Float64Array(nd);
-  const tmp = new Float64Array(nd), xn = new Float64Array(nd);
+  const tmp = new Float64Array(nd), xn = new Float64Array(nd), xt = new Float64Array(nd), dP = new Float64Array(nd).fill(1);
+  let beta = 0, stage = 0;
   const setE = (dens: Float64Array | null) => {
     for (let e = 0; e < ne; e++) E[e] = p.kind[e] ? E0 : 0;
     if (dens) for (let a = 0; a < nd; a++) E[F.design[a]] = Emin + dens[a] ** penal * (E0 - Emin);
@@ -113,6 +124,17 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
       let v = 0;
       for (let t = F.ptr[a]; t < F.ptr[a + 1]; t++) v += F.w[t] * (divide ? src[F.idx[t]] / F.ws[F.idx[t]] : src[F.idx[t]]);
       out[a] = divide ? v : v / F.ws[a];
+    }
+  };
+  // Physical densities of the design values: filtered, then projected once a sharpening stage runs.
+  const phys = (src: Float64Array, slopes: boolean) => {
+    if (!beta) { filter(src, xP, false); return; }
+    filter(src, xt, false);
+    const den = Math.tanh(beta * ETA) + Math.tanh(beta * (1 - ETA)), t0 = Math.tanh(beta * ETA);
+    for (let a = 0; a < nd; a++) {
+      const th = Math.tanh(beta * (xt[a] - ETA));
+      xP[a] = (t0 + th) / den;
+      if (slopes) dP[a] = beta * (1 - th * th) / den;
     }
   };
   const compliance = () => { let c = 0; for (let d = 0; d < u.length; d++) c += p.f[d] * u[d]; return c; };
@@ -128,28 +150,37 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
     return xs;
   };
   let change = 1, it = 0, c = 0, stopped = false, settled = false;
-  while (change > stop && !settled && it < maxIt) {
+  for (;;) {
+    if (!(change > stop && !settled && it < maxIt && (!beta || it - stage < PROJECT_STEPS))) {
+      // The plain run or a stage has ended: sharpen once more, or finish.
+      if (!s.project || beta >= s.project || it >= maxIt) break;
+      beta = beta ? Math.min(s.project, beta * 2) : 1;
+      stage = it;
+      change = 1;
+      settled = false;
+      phys(x, true);
+    }
     it++;
     setE(xP);
     const st = solver.solve(p.f, u, tol);
     c = compliance();
     solver.energies(u, ce);
     for (let a = 0; a < nd; a++) {
-      tmp[a] = -penal * xP[a] ** (penal - 1) * (E0 - Emin) * ce[F.design[a]];
-      dv[a] = 1;
+      tmp[a] = -penal * xP[a] ** (penal - 1) * (E0 - Emin) * ce[F.design[a]] * dP[a];
+      xn[a] = dP[a];
     }
     filter(tmp, dc, true);
-    filter(dv.slice(), dv, true);
+    filter(xn, dv, true);
     if (vf >= 1) { xn.fill(1); }
     else {
       let l1 = 0, l2 = 1e9 * E0;
       while ((l2 - l1) / (l1 + l2) > 1e-3) {
         const lm = 0.5 * (l1 + l2);
         for (let a = 0; a < nd; a++) {
-          const be = Math.sqrt(Math.max(0, -dc[a] / dv[a] / lm));
+          const be = dv[a] > 0 ? Math.sqrt(Math.max(0, -dc[a] / dv[a] / lm)) : 1;
           xn[a] = Math.max(0, Math.max(x[a] - move, Math.min(1, Math.min(x[a] + move, x[a] * be))));
         }
-        filter(xn, xP, false);
+        phys(xn, false);
         let sum = 0;
         for (let a = 0; a < nd; a++) sum += xP[a];
         if (sum > goal) l1 = lm; else l2 = lm;
@@ -157,12 +188,12 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
     }
     change = 0;
     for (let a = 0; a < nd; a++) { change = Math.max(change, Math.abs(xn[a] - x[a])); x[a] = xn[a]; }
-    if (vf >= 1) filter(x, xP, false);
+    phys(x, true);
     let sum = nKeep;
     for (let a = 0; a < nd; a++) sum += xP[a];
     const step: TopoStep = { it, c, vol: sum / nPart, change, cg: st.iterations };
     steps.push(step);
-    if (s.settle && steps.length > SETTLE_RUN && Math.abs(step.vol - s.target) <= 0.01) {
+    if (s.settle && it - stage > SETTLE_RUN && Math.abs(step.vol - s.target) <= 0.01) {
       let most = 0;
       for (let q = steps.length - 1 - SETTLE_RUN; q < steps.length - 1; q++) most = Math.max(most, Math.abs(steps[q].c - c) / c);
       settled = most < s.settle;

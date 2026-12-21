@@ -16,7 +16,9 @@ export const TARGET_MIN = 0.1, TARGET_MAX = 0.9;
 export const LEVEL_CELLS: Record<TopoLevel, number> = { coarse: 8000, medium: 20000, fine: 40000 };
 export const LEVEL_LABEL: Record<TopoLevel, string> = { coarse: "Coarse (fast)", medium: "Medium", fine: "Fine (slow)" };
 /** Optimiser stop: compliance settled to this share over the last steps, else this many steps. */
-export const TOPO_SETTLE = 0.002, TOPO_MAX_IT = 150;
+export const TOPO_SETTLE = 0.002, TOPO_MAX_IT = 200;
+/** Sharpness the answer is brought to after that (simp.ts `project`), so thin members are solid, not half full. */
+export const TOPO_PROJECT = 8;
 
 export function topoOf(st: Study): TopoSetup {
   const t = st.topo;

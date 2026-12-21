@@ -7246,12 +7246,25 @@ export class Modeller {
     const list = this.bodyList(prev);
     if (!f.main) throw new FeatureError("E-CMB-BODIES", "Pick the main body and at least one other body.");
     const mi = this.bodyIndex(list, prev, f.main);
-    const ti = this.pickedBodies(list, prev, f.tools).filter(i => i !== mi);
+    let ti = this.pickedBodies(list, prev, f.tools).filter(i => i !== mi);
     if (!ti.length) throw new FeatureError("E-CMB-BODIES", "Pick the main body and at least one other body.");
+    // A kept shape that came as several solids: its largest solid is the tool, its other solids go.
+    const own = f.tools.map(t => t.name.split(":")[0] + ":");
+    const sibs = f.largest ? list.map((b, i) => i).filter(i => i !== mi && list[i].names.length > 0 && list[i].names.every(n => own.some(o => n.startsWith(o)))) : [];
+    if (sibs.length > 1) {
+      const vols = sibs.map(i => this.volume(list[i].shape));
+      ti = [sibs[vols.indexOf(Math.max(...vols))]];
+    }
     let out = list[mi];
     for (const i of ti) out = this.bool(f.op === "add" ? "fuse" : f.op === "subtract" ? "cut" : "common", out, list[i], f.id);
     if (f.op !== "subtract" && this.volume(out.shape) < 1e-9) throw new FeatureError("E-CMB-EMPTY", "The bodies share no material.");
-    return this.compoundOf([...list.filter((_, i) => i !== mi && !ti.includes(i)), ...this.bodyList(out)]);
+    let made = this.bodyList(out);
+    if (f.largest && made.length > 1) {
+      const vols = made.map(b => this.volume(b.shape));
+      const k = vols.indexOf(Math.max(...vols));
+      made = [made[k]];
+    }
+    return this.compoundOf([...list.filter((_, i) => i !== mi && !ti.includes(i) && !sibs.includes(i)), ...made]);
   }
 
   /** A solid grown (or shrunk) by `d`, with rounded corners; faces named `<tag>:<k>`. */
