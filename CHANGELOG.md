@@ -5,6 +5,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1011.0] - 2026-12-22
+
+### Added
+
+- Topology optimisation for milled parts. In the Lighten section, Made by = Milling asks for the tool direction (X, Y or Z) and the cutter diameter. The result is then the same all along that direction, and Make a part cuts pockets straight through the original part: one sketch of lines and arcs, inside corners rounded to the cutter's radius, faces with supports, loads and Keep solid left whole. A large cutter keeps more material than asked for; the message after Make a part says how much.
+- A topology study that is not ready says what to add (a material, a support, a load) under Results, and a stale one says why Make a part is off.
+
+### Changed
+
+- After Make a part the Simulation tab opens on the new part's check study.
+- Keep solid explains that faces with a support or a load stay anyway.
+- The results texts no longer repeat "part"; the threshold note reads "Shown: n % of the volume".
+
+### Fixed
+
+- A force of 0 N is refused before a topology solve instead of giving an empty answer.
+- A value typed into a load's field was lost when the next field was clicked with the mouse, and the panel's ✓ needed two clicks after typing.
+- "Show the shape" was left in English in the Russian interface.
+
 ## [1.1010.0] - 2026-12-21
 
 ### Added
@@ -7234,7 +7253,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1010.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1011.0...HEAD
+[1.1011.0]: https://github.com/kothf/step-viewer/compare/v1.1010.0...v1.1011.0
 [1.1010.0]: https://github.com/kothf/step-viewer/compare/v1.1009.0...v1.1010.0
 [1.1009.0]: https://github.com/kothf/step-viewer/compare/v1.1008.0...v1.1009.0
 [1.1008.0]: https://github.com/kothf/step-viewer/compare/v1.1007.0...v1.1008.0

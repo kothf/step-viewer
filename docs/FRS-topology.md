@@ -38,6 +38,7 @@ Out of scope for now: stress constraints, several load cases weighted together, 
 | FR-TOP-013 | Speed: the element loops in Rust (sim kernel) and on all cores. | TO3 |
 | FR-TOP-014 | Every new UI string has a Russian text. | all |
 | FR-TOP-015 | Round holes on held, loaded and Keep solid faces (fastener holes) stay untouched in every variant of the result: a ring of material half the hole's radius wide (at least one cell) is kept around each, and Make a part leaves their walls exact. The study names round holes that are not marked and offers to keep them all. | TO2 |
+| FR-TOP-016 | Made by = Milling (tool along X, Y or Z, cutter diameter 0.5 to 100 mm): the optimiser keeps the material the same all along the tool direction, and Make a part cuts through pockets from the original part with one sketch of lines and arcs whose inside corners have at least the cutter's radius; supports, loads and Keep solid faces keep a wall of three cells. Limits: through pockets only, one tool direction, a large cutter keeps more material than asked (the message says how much), and a result that would fall apart is refused. Pass numbers on the 100 × 40 × 10 plate, 35 % kept, 6 mm cutter along the thickness: one body, planes and cylinders only, kept volume within 8 points of the target, check-study move at most 1.3 × the printed variant's. | TO2 |
 
 ## 4. Reference cases and pass numbers
 
