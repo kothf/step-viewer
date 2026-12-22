@@ -86,7 +86,7 @@ check("TP-4", res && Math.abs(res.vol - 0.35) < 0.02 && res.c > 1.2 * res.cFull 
 // TP-5: the threshold slider shows less of the shape as it goes up.
 await view(pg, "top");
 await pg.waitForTimeout(300);
-const before = r4.shapeVol;
+const before = r4.shapeVol, iso0 = r4.iso;
 const slider = await pg.$('#sim-legend [data-k="topoiso"]');
 const box = await slider.boundingBox();
 await pg.mouse.click(box.x + box.width * 0.85, box.y + box.height / 2);
@@ -121,9 +121,9 @@ await pg.fill('#sim-pm [data-n="c1"]', "-1 kN");
 await pg.keyboard.press("Tab");
 await pg.click("#sim-pm .pm-ok");
 await idle(pg);
-// back to the middle threshold (TP-5 left it high, where the shape is thinner)
+// back to the threshold the result opened with (TP-5 left it high, where the shape is thinner)
 await pg.focus('#sim-legend [data-k="topoiso"]');
-for (let i = 0; i < 12 && (await topo()).iso > 0.501; i++) { await pg.keyboard.press("ArrowLeft"); await pg.waitForTimeout(80); }
+for (let i = 0; i < 60 && (await topo()).iso > iso0 + 0.001; i++) { await pg.keyboard.press("ArrowLeft"); await pg.waitForTimeout(80); }
 const r8a = await topo();
 const srcVol = await pg.evaluate(() => window.__sv.model.last()?.props?.volume ?? window.__sv.model.last()?.volume ?? null);
 const srcName = await pg.evaluate(() => window.__sv.model.store.doc.name);

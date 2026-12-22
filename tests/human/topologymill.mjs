@@ -108,6 +108,7 @@ await pg.click("#cm-t-simulation");
 await pg.click('#sim-tools [data-s="solve"]');
 await pg.waitForFunction(() => { const s = window.__sv.sim.state(); return s.done || (s.error && !s.running); }, null, { timeout: 400000 });
 const s5 = await pg.evaluate(() => { const s = window.__sv.sim.state(); return { maxU: s.maxU, maxVm: s.maxVm, error: s.error }; });
-check("TM-5", s5.maxU > 1.1 * TIP && s5.maxU < 10 * TIP, `tip moves ${s5.maxU?.toFixed(4)} mm against ${TIP.toFixed(4)} mm for the whole plate, solved in ${((Date.now() - t5) / 1000).toFixed(0)} s`, s5, await snap(pg, "check"));
+// the printed variant of the same study moves 0.0845 mm (topology.mjs TP-9); the milled part may give up to 1.3 × that
+check("TM-5", s5.maxU > 1.1 * TIP && s5.maxU < 1.3 * 0.0845, `tip moves ${s5.maxU?.toFixed(4)} mm against ${TIP.toFixed(4)} mm for the whole plate, solved in ${((Date.now() - t5) / 1000).toFixed(0)} s`, s5, await snap(pg, "check"));
 
 await finish(browser, pg);
