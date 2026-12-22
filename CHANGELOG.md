@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1014.0] - 2026-12-22
+
+### Changed
+
+- Every menu item now has an icon, as the command bar buttons do: the File, New, Vault and views menus, every ▾ menu of the drawing command bar (Section, Detail, Model view, Break, Alignment, Export and the Annotation menus), the right-click menus on the model, in the Features and Assembly trees, on drawing sheets and vault files, and the motion study key menus. Icons follow the item's meaning in English and in Russian. Hands-on check `tests/human/menuicons.mjs` (MI-1..8).
+
 ## [1.1013.0] - 2026-12-22
 
 ### Changed
@@ -7265,7 +7271,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1013.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1014.0...HEAD
+[1.1014.0]: https://github.com/kothf/step-viewer/compare/v1.1013.0...v1.1014.0
 [1.1013.0]: https://github.com/kothf/step-viewer/compare/v1.1012.0...v1.1013.0
 [1.1012.0]: https://github.com/kothf/step-viewer/compare/v1.1011.0...v1.1012.0
 [1.1011.0]: https://github.com/kothf/step-viewer/compare/v1.1010.0...v1.1011.0
