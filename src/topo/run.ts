@@ -21,7 +21,7 @@ export interface TopoInput {
   budget: number;
   target: number;
   /** Milling: every column of cells along this axis is kept or cut as one. */
-  along?: 0 | 1 | 2;
+  along?: 0 | 1 | 2 | (0 | 1 | 2)[];
   maxIt?: number;
   settle?: number;
   /** Sharpness of the answer (0 = as filtered). */
@@ -46,6 +46,8 @@ export interface TopoOutcome extends TopoShape {
   converged: boolean;
   live: number;
   kept: number;
+  /** Several tool axes: one field per axis, in the order of the axes. */
+  fields?: Float32Array[];
 }
 
 export type TopoRun = { problems: TopoProblemItem[] } | { outcome: TopoOutcome };
@@ -66,5 +68,5 @@ export function runTopo(inp: TopoInput, onStep?: (st: TopoStep, shape: TopoShape
     if (t - last >= every) { last = t; shape = { grid: v.grid, kind: p.kind, x: x.slice() }; }
     return onStep?.(st, shape);
   });
-  return { outcome: { grid: v.grid, kind: p.kind, x: r.x, steps: r.steps, cFull: r.cFull, c: r.c, vol: r.vol, converged: r.converged, live: v.live, kept: v.kept } };
+  return { outcome: { grid: v.grid, kind: p.kind, x: r.x, steps: r.steps, cFull: r.cFull, c: r.c, vol: r.vol, converged: r.converged, live: v.live, kept: v.kept, ...(r.fields ? { fields: r.fields } : {}) } };
 }

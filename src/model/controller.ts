@@ -1229,12 +1229,14 @@ export class ModelController {
    * The milling variant (FR-TOP-016): a new part = this part + a sketch of the pockets on the plane square to the
    * tool + a cut through all both ways, with the same check study. No kernel call here: the sketch is plain lines and arcs.
    */
-  async fromMilling(mill: MillResult, st: Study): Promise<boolean> {
+  async fromMilling(mills: MillResult | MillResult[], st: Study): Promise<boolean> {
+    // with several tool axes every entry carries the share all the pockets leave together
+    const mill = Array.isArray(mills) ? mills[0] ?? null : mills;
     const src = this.store?.doc;
     if (!src) return false;
     let doc: PartDoc;
     try {
-      doc = milledDoc(src, st, mill, { part: t("{name} lightened", { name: src.name }), study: t("{name} check", { name: st.name }) });
+      doc = milledDoc(src, st, mills, { part: t("{name} lightened", { name: src.name }), study: t("{name} check", { name: st.name }) });
     } catch (err) {
       const msg = (err as Error).message;
       toast(msg === "E-TOP-APART" ? t("Pockets for this cutter would cut the part in two. Keep more, or pick a smaller cutter.")
@@ -1243,9 +1245,11 @@ export class ModelController {
       return false;
     }
     this.load(doc, "", null);
-    const a = Math.round(mill.share * 100), b = Math.round(mill.target * 100);
+    const a = mill ? Math.round(mill.share * 100) : 0, b = mill ? Math.round(mill.target * 100) : 0;
     toast(a - b >= 2
-      ? t("Made {name}. It keeps {a} %, not the {b} % asked for: a round cutter cannot follow the shape closer. Solve its study to check it.", { name: doc.name, a, b })
+      ? Array.isArray(mills) && mills.length > 1
+        ? t("Made {name}. It keeps {a} %, not the {b} % asked for: pockets go right through, so each cutter leaves what the others need. Solve its study to check it.", { name: doc.name, a, b })
+        : t("Made {name}. It keeps {a} %, not the {b} % asked for: a round cutter cannot follow the shape closer. Solve its study to check it.", { name: doc.name, a, b })
       : t("Made {name}: solve its study to check it.", { name: doc.name }));
     return true;
   }

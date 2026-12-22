@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1015.0] - 2026-12-22
+
+### Added
+
+- Topology optimisation for parts milled from several sides. In the Lighten section the tool direction is now three boxes, X, Y and Z: tick two or three and the result keeps material only where no cutter takes it. Make a part then gives one pocket sketch and one through cut per axis (Pockets X, Lighten X, and so on). An angle bracket can have its flat leg cut from above and its upright leg from the side.
+
+### Fixed
+
+- Milling: the optimiser no longer plans to cut along a column that passes through a face kept solid, a support or a load. Before, such material came back when the part was made, so the part kept more than the study said.
+
 ## [1.1014.0] - 2026-12-22
 
 ### Changed
@@ -7271,7 +7281,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1014.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1015.0...HEAD
+[1.1015.0]: https://github.com/kothf/step-viewer/compare/v1.1014.0...v1.1015.0
 [1.1014.0]: https://github.com/kothf/step-viewer/compare/v1.1013.0...v1.1014.0
 [1.1013.0]: https://github.com/kothf/step-viewer/compare/v1.1012.0...v1.1013.0
 [1.1012.0]: https://github.com/kothf/step-viewer/compare/v1.1011.0...v1.1012.0

@@ -91,7 +91,7 @@ export interface SimHost {
   /** TO2: a new part from a topology study's kept shape (triangles in part mm); absent over assemblies. */
   makePart?(tris: Float32Array, st: Study): Promise<boolean>;
   /** The milling variant: a new part with the pockets of `mill` cut through it. */
-  makeMilled?(mill: MillResult, st: Study): Promise<boolean>;
+  makeMilled?(mill: MillResult | MillResult[], st: Study): Promise<boolean>;
   /** The section planes of the view: their caps are painted with the results (FR-RES-030). */
   section: SectionManager;
   /** The part or assembly the studies live in. */
@@ -840,7 +840,7 @@ export class SimController {
     const fps = st.kind === "static" ? st.loads.filter(l => l.type === "flowp" && l.from && !(st.suppressed ?? []).includes(l.id)).map(l => [l.id, this.flow.pressureKey(l.from!)]) : [];
     if (fps.length) parts.push(["flowp", fps]);
     if (st.kind === "modal") parts.push("modal");
-    else if (st.kind === "topology") parts.push(["topology", st.topo ? { ...st.topo, mill: st.topo.mill ? st.topo.mill.along : undefined } : null]);
+    else if (st.kind === "topology") parts.push(["topology", st.topo ? { ...st.topo, mill: st.topo.mill ? (st.topo.mill.axes && st.topo.mill.axes.length > 1 ? [...st.topo.mill.axes].sort().join("") : st.topo.mill.along) : undefined } : null]);
     else if (st.kind === "buckling") parts.push("buckling");
     else if (st.kind === "thermal") parts.push(this.powerCases(st).length ? ["thermal", st.cases!.map(c => [c.id, c.off])] : "thermal");
     else if (st.cases?.length) parts.push(st.cases.map(c => [c.id, c.off]));

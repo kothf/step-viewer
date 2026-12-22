@@ -49,7 +49,7 @@ await view(pg, "iso");
 const m0 = await pg.evaluate(() => ({ make: document.querySelector('#sim-tree [data-k="topomake"]')?.value, axis: !!document.querySelector('#sim-tree [data-k="topoaxis"]') }));
 await pg.selectOption(field("topomake"), "mill");
 await idle(pg);
-const m1 = await pg.evaluate(() => ({ make: document.querySelector('#sim-tree [data-k="topomake"]')?.value, axis: document.querySelector('#sim-tree [data-k="topoaxis"]')?.value,
+const m1 = await pg.evaluate(() => ({ make: document.querySelector('#sim-tree [data-k="topomake"]')?.value, axis: [...document.querySelectorAll('#sim-tree [data-k="topoax"]')].filter(b => b.checked).map(b => b.dataset.i).join(),
   dia: document.querySelector('#sim-tree [data-k="topodia"]')?.value, help: document.querySelector('#sim-tree [data-v="topomillhelp"]')?.textContent ?? "" }));
 const st1 = await study();
 check("TM-1", m0.make === "print" && !m0.axis && m1.make === "mill" && m1.axis === "2" && parseFloat(m1.dia) === 6 && m1.help.length > 0 && st1.topo?.mill?.along === 2 && st1.topo.mill.dia === 6

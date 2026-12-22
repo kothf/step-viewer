@@ -46,8 +46,9 @@ export interface TopoSettings {
   /**
    * Axis (0 x, 1 y, 2 z) along which the answer is the same all the way through: every design element takes the mean
    * of its column along it, so the shape can be cut by a tool that comes in along that axis (absent = free shape).
+   * A list of axes = tools from several sides: one such field per axis, and the material is their product.
    */
-  along?: 0 | 1 | 2;
+  along?: 0 | 1 | 2 | (0 | 1 | 2)[];
   /** Relative residual of each stiffness solve. */
   tol?: number;
   Emin?: number;
@@ -77,6 +78,8 @@ export interface TopoResult {
   converged: boolean;
   /** Final displacement (3 per node). */
   u: Float64Array;
+  /** Several tool axes: one field per axis (same order as `along`), each the same along its axis; `x` is their product. */
+  fields?: Float32Array[];
 }
 
 /** Filter neighbours of design elements (CSR over the design list, cone weights). */
@@ -114,33 +117,53 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
   const vf = Math.min(1, goal / nd);
   const solver = new VoxelSolver(p.nx, p.ny, p.nz, p.h, p.nu, p.held);
   if (s.solver) Object.assign(solver, s.solver);
-  const E = new Float64Array(ne), x = new Float64Array(nd).fill(vf), xP = new Float64Array(nd).fill(vf);
-  const u = new Float64Array(p.f.length), ce = new Float64Array(ne), dc = new Float64Array(nd), dv = new Float64Array(nd);
-  const tmp = new Float64Array(nd), xn = new Float64Array(nd), xt = new Float64Array(nd), dP = new Float64Array(nd).fill(1);
+  // Tool axes: none (free shape), one, or several. With several, each axis has its own design field, the same all
+  // along that axis, and the material is their product: it stays only where no tool takes it away.
+  const axes: number[] = s.along === undefined ? [] : Array.isArray(s.along) ? [...s.along] : [s.along];
+  const na = Math.max(1, axes.length), nv = nd * na, v0 = na > 1 ? Math.pow(vf, 1 / na) : vf;
+  const E = new Float64Array(ne), x = new Float64Array(nv).fill(v0), xP = new Float64Array(nd).fill(vf);
+  const u = new Float64Array(p.f.length), ce = new Float64Array(ne), dc = new Float64Array(nv), dv = new Float64Array(nv);
+  const tmp = new Float64Array(nv), xn = new Float64Array(nv), xt = new Float64Array(nd), dP = new Float64Array(nv).fill(1);
+  // per axis: the levelled (and projected) field
+  const pq = new Float64Array(nv).fill(v0);
   let beta = 0, stage = 0;
-  // Columns along `along`: the design elements of one column share one density.
-  const col = s.along === undefined ? null : new Int32Array(nd);
-  let cs = new Float64Array(0), cn = cs;
-  if (col) {
-    const seen = new Map<number, number>();
+  // Columns along each tool axis: the design elements of one column share one density.
+  const cols: Int32Array[] = [], cns: Float64Array[] = [], fulls: Uint8Array[] = [];
+  let cs = new Float64Array(0);
+  for (const ax of axes) {
+    const col = new Int32Array(nd), seen = new Map<number, number>();
     for (let a = 0; a < nd; a++) {
       const e = F.design[a], i = e % p.nx, j = ((e - i) / p.nx) % p.ny, k = Math.floor(e / (p.nx * p.ny));
-      const key = s.along === 0 ? j + p.ny * k : s.along === 1 ? i + p.nx * k : i + p.nx * j;
+      const key = ax === 0 ? j + p.ny * k : ax === 1 ? i + p.nx * k : i + p.nx * j;
       let c = seen.get(key);
       if (c === undefined) { c = seen.size; seen.set(key, c); }
       col[a] = c;
     }
-    cs = new Float64Array(seen.size);
-    cn = new Float64Array(seen.size);
+    const cn = new Float64Array(seen.size);
     for (let a = 0; a < nd; a++) cn[col[a]]++;
+    // A column that passes through a kept element cannot be cut by this tool: its design elements stay full.
+    const full = new Uint8Array(seen.size);
+    for (let e = 0; e < ne; e++) {
+      if (p.kind[e] !== 2) continue;
+      const i = e % p.nx, j = ((e - i) / p.nx) % p.ny, k = Math.floor(e / (p.nx * p.ny));
+      const c = seen.get(ax === 0 ? j + p.ny * k : ax === 1 ? i + p.nx * k : i + p.nx * j);
+      if (c !== undefined) full[c] = 1;
+    }
+    const q = cols.length;
+    for (let a = 0; a < nd; a++) if (full[col[a]]) dP[q * nd + a] = 0;
+    cols.push(col); cns.push(cn); fulls.push(full);
+    if (seen.size > cs.length) cs = new Float64Array(seen.size);
   }
-  // Mean over each column, in place (its own transpose, so it serves densities and sensitivities alike).
-  const level = (v: Float64Array) => {
+  // Mean over each column of axis q, in place (its own transpose, so it serves densities and sensitivities alike).
+  const level = (v: Float64Array, q: number) => {
+    const col = cols[q];
     if (!col) return;
+    const cn = cns[q];
     cs.fill(0);
     for (let a = 0; a < nd; a++) cs[col[a]] += v[a];
     for (let a = 0; a < nd; a++) v[a] = cs[col[a]] / cn[col[a]];
   };
+  const part = (v: Float64Array, q: number) => (na === 1 ? v : v.subarray(q * nd, (q + 1) * nd));
   const setE = (dens: Float64Array | null) => {
     for (let e = 0; e < ne; e++) E[e] = p.kind[e] ? E0 : 0;
     if (dens) for (let a = 0; a < nd; a++) E[F.design[a]] = Emin + dens[a] ** penal * (E0 - Emin);
@@ -154,17 +177,28 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
       out[a] = divide ? v : v / F.ws[a];
     }
   };
-  // Physical densities of the design values: filtered, levelled along the tool axis if asked, then projected once a sharpening stage runs.
+  // Physical densities of the design values: filtered, levelled along the tool axis if asked, then projected once a
+  // sharpening stage runs; with several axes the product of the axes' fields.
   const phys = (src: Float64Array, slopes: boolean) => {
-    if (!beta) { filter(src, xP, false); level(xP); return; }
-    filter(src, xt, false);
-    level(xt);
-    const den = Math.tanh(beta * ETA) + Math.tanh(beta * (1 - ETA)), t0 = Math.tanh(beta * ETA);
-    for (let a = 0; a < nd; a++) {
-      const th = Math.tanh(beta * (xt[a] - ETA));
-      xP[a] = (t0 + th) / den;
-      if (slopes) dP[a] = beta * (1 - th * th) / den;
+    for (let q = 0; q < na; q++) {
+      const sq = part(src, q), out = na === 1 ? xP : part(pq, q), dq = part(dP, q);
+      const col = cols[q], full = fulls[q];
+      if (!beta) {
+        filter(sq, out, false); level(out, q);
+        if (col) for (let a = 0; a < nd; a++) if (full[col[a]]) out[a] = 1;
+        continue;
+      }
+      filter(sq, xt, false);
+      level(xt, q);
+      const den = Math.tanh(beta * ETA) + Math.tanh(beta * (1 - ETA)), t0 = Math.tanh(beta * ETA);
+      for (let a = 0; a < nd; a++) {
+        const th = Math.tanh(beta * (xt[a] - ETA));
+        if (col && full[col[a]]) { out[a] = 1; continue; }
+        out[a] = (t0 + th) / den;
+        if (slopes) dq[a] = beta * (1 - th * th) / den;
+      }
     }
+    if (na > 1) for (let a = 0; a < nd; a++) { let v = pq[a]; for (let q = 1; q < na; q++) v *= pq[q * nd + a]; xP[a] = v; }
   };
   const compliance = () => { let c = 0; for (let d = 0; d < u.length; d++) c += p.f[d] * u[d]; return c; };
   // Stiffness of the whole part on this grid: what the reported stiffness change compares with.
@@ -194,20 +228,31 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
     const st = solver.solve(p.f, u, tol);
     c = compliance();
     solver.energies(u, ce);
-    for (let a = 0; a < nd; a++) {
-      tmp[a] = -penal * xP[a] ** (penal - 1) * (E0 - Emin) * ce[F.design[a]] * dP[a];
-      xn[a] = dP[a];
+    for (let q = 0; q < na; q++) {
+      const tq = part(tmp, q), nq = part(xn, q), dq = part(dP, q);
+      for (let a = 0; a < nd; a++) {
+        // the other axes' fields: what this axis' field is multiplied by
+        let rest = 1;
+        if (na > 1) for (let r = 0; r < na; r++) if (r !== q) rest *= pq[r * nd + a];
+        if (na > 1) {
+          tq[a] = -penal * xP[a] ** (penal - 1) * (E0 - Emin) * ce[F.design[a]] * dq[a] * rest;
+          nq[a] = dq[a] * rest;
+        } else {
+          tq[a] = -penal * xP[a] ** (penal - 1) * (E0 - Emin) * ce[F.design[a]] * dq[a];
+          nq[a] = dq[a];
+        }
+      }
+      level(tq, q);
+      level(nq, q);
+      filter(tq, part(dc, q), true);
+      filter(nq, part(dv, q), true);
     }
-    level(tmp);
-    level(xn);
-    filter(tmp, dc, true);
-    filter(xn, dv, true);
     if (vf >= 1) { xn.fill(1); }
     else {
       let l1 = 0, l2 = 1e9 * E0;
       while ((l2 - l1) / (l1 + l2) > 1e-3) {
         const lm = 0.5 * (l1 + l2);
-        for (let a = 0; a < nd; a++) {
+        for (let a = 0; a < nv; a++) {
           const be = dv[a] > 0 ? Math.sqrt(Math.max(0, -dc[a] / dv[a] / lm)) : 1;
           xn[a] = Math.max(0, Math.max(x[a] - move, Math.min(1, Math.min(x[a] + move, x[a] * be))));
         }
@@ -218,7 +263,7 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
       }
     }
     change = 0;
-    for (let a = 0; a < nd; a++) { change = Math.max(change, Math.abs(xn[a] - x[a])); x[a] = xn[a]; }
+    for (let a = 0; a < nv; a++) { change = Math.max(change, Math.abs(xn[a] - x[a])); x[a] = xn[a]; }
     phys(x, true);
     let sum = nKeep;
     for (let a = 0; a < nd; a++) sum += xP[a];
@@ -233,5 +278,12 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
   }
   let vol = nKeep;
   for (let a = 0; a < nd; a++) vol += xP[a];
-  return { x: out(), steps, cFull, c, vol: vol / nPart, converged: !stopped && (change <= stop || settled), u };
+  // With several tool axes: each axis' own field over the elements (1 in kept ones), for the pockets of that axis.
+  const fields = na > 1 ? axes.map((_, q) => {
+    const xs = new Float32Array(ne);
+    for (let e = 0; e < ne; e++) if (p.kind[e] === 2) xs[e] = 1;
+    for (let a = 0; a < nd; a++) xs[F.design[a]] = pq[q * nd + a];
+    return xs;
+  }) : undefined;
+  return { x: out(), steps, cFull, c, vol: vol / nPart, converged: !stopped && (change <= stop || settled), u, ...(fields ? { fields } : {}) };
 }

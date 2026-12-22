@@ -4,7 +4,7 @@
 import { studyProblem, trisOf, type SimBody } from "../sim/run";
 import type { Study } from "../sim/types";
 import type { TopoInput } from "./run";
-import { LEVEL_CELLS, TOPO_LOADS, TOPO_SUPPORTS, topoOf } from "./study";
+import { LEVEL_CELLS, TOPO_LOADS, TOPO_SUPPORTS, millAxes, topoOf } from "./study";
 
 export interface TopoMaterial { E: number; nu: number }
 export type TopoPrep = { input: TopoInput } | { problems: { id?: string; code: string }[] };
@@ -38,5 +38,5 @@ export function topoInput(st: Study, geo: SimBody, mat: TopoMaterial): TopoPrep 
     keep.push(tris);
   }
   const tp = topoOf(st);
-  return { input: { tris: geo.tris, problem, loadIds, keep, E: mat.E * 1000, nu: mat.nu, budget: LEVEL_CELLS[tp.level], target: tp.target, ...(tp.mill ? { along: tp.mill.along } : {}) } };
+  return { input: { tris: geo.tris, problem, loadIds, keep, E: mat.E * 1000, nu: mat.nu, budget: LEVEL_CELLS[tp.level], target: tp.target, ...(tp.mill ? { along: millAxes(tp.mill).length > 1 ? millAxes(tp.mill) : tp.mill.along } : {}) } };
 }
