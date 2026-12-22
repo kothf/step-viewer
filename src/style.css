@@ -2177,6 +2177,9 @@ canvas[data-flow-lid] { cursor: pointer !important; }
 .sim-contacts tbody tr[data-a="link"]:hover, .sim-contacts tbody tr[data-a="link"]:focus-visible { background: var(--panel-2); }
 /* 3D printed parts (FR-PRT-001) */
 .sim-unit { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sim-axes { border: 0; padding: 0; margin: 4px 0 0; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sim-axes legend { float: left; padding: 0; margin-right: 6px; color: var(--muted); font-size: inherit; }
+.sim-axes label { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; }
 .sim-unit input { flex: 1 1 0; min-width: 0; width: 0; }
 .sim-walls .sim-unit input { min-width: 4.5em; }
 .sim-unit i { font-style: normal; color: var(--muted); font-size: 12px; flex: none; }

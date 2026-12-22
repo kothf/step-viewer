@@ -56,9 +56,11 @@ const MILL_PLANE = ["YZ", "XZ", "XY"] as const;
  * arcs only) on the standard plane square to the tool + a cut through all, both ways. No imported body: the part's
  * own faces and holes stay exact. Its one study is a static study with the topology study's supports and loads.
  */
-export function milledDoc(src: PartDoc, st: Study, mill: MillResult, names: LightenedNames): PartDoc {
-  if (mill.apart) throw new Error("E-TOP-APART");
-  if (!mill.loops.length) throw new Error("E-TOP-NOPOCKET");
+export function milledDoc(src: PartDoc, st: Study, mills: MillResult | MillResult[], names: LightenedNames): PartDoc {
+  // with several tool axes an axis may have nothing to cut: it is left out
+  const list = (Array.isArray(mills) ? mills : [mills]).filter((m, _, all) => all.length === 1 || m.loops.length);
+  if (list.some(m => m.apart)) throw new Error("E-TOP-APART");
+  if (!list.length || !list[0].loops.length) throw new Error("E-TOP-NOPOCKET");
   const doc: PartDoc = JSON.parse(JSON.stringify(src));
   const fresh = newPart(names.part);
   doc.id = fresh.id;
@@ -68,7 +70,8 @@ export function milledDoc(src: PartDoc, st: Study, mill: MillResult, names: Ligh
   delete doc.configs; delete doc.config; delete doc.freezeAfter;
   const used = new Set(doc.features.map(f => f.id));
   const id = (p: string) => { let k = uid(p); while (used.has(k)) k = uid(p); used.add(k); return k; };
-  const along = (3 - mill.u - mill.v) as 0 | 1 | 2;
+  for (const mill of list) {
+  const along = (3 - mill.u - mill.v) as 0 | 1 | 2, many = list.length > 1;
   const ents: SkEnt[] = [];
   let n = 0;
   const point = (p: P2) => { const k = `p${++n}`; ents.push({ id: k, t: "point", x: p[0], y: p[1] }); return k; };
@@ -85,8 +88,9 @@ export function milledDoc(src: PartDoc, st: Study, mill: MillResult, names: Ligh
     });
   }
   const sk = id("f_"), cut = id("f_");
-  doc.features.push({ id: sk, type: "sketch", name: "Pockets", plane: { std: MILL_PLANE[along] }, ents, rels: [], dims: [] });
-  doc.features.push({ id: cut, type: "extrude", name: "Lighten", sketch: sk, op: "cut", end: "through2", depth: { v: 10 } });
+  doc.features.push({ id: sk, type: "sketch", name: many ? `Pockets ${"XYZ"[along]}` : "Pockets", plane: { std: MILL_PLANE[along] }, ents, rels: [], dims: [] });
+  doc.features.push({ id: cut, type: "extrude", name: many ? `Lighten ${"XYZ"[along]}` : "Lighten", sketch: sk, op: "cut", end: "through2", depth: { v: 10 } });
+  }
   const check = newStudy([], "static");
   check.name = names.study;
   check.supports = JSON.parse(JSON.stringify(st.supports));

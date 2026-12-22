@@ -443,3 +443,37 @@ export function millPockets(g: VoxelGrid, x: ArrayLike<number>, kind: ArrayLike<
   }
   return { u, v, loops, iso, share: shareOf(B), target, corner, pockets: loops.filter(l => l.area > 0).length, apart };
 }
+
+/**
+ * Share of the part's cells left once every axis' pockets are cut (cell centres against the outlines; arcs as
+ * eight chords): what a part milled from several sides keeps, before it is built.
+ */
+export function millShare(g: VoxelGrid, kind: ArrayLike<number>, mills: MillResult[]): number {
+  const polys = mills.map(m => m.loops.map(l => {
+    const pts: P2[] = [];
+    for (const sg of l.segs) {
+      pts.push(sg.a);
+      if (sg.t !== "arc") continue;
+      const a0 = Math.atan2(sg.a[1] - sg.c[1], sg.a[0] - sg.c[0]);
+      let d = Math.atan2(sg.b[1] - sg.c[1], sg.b[0] - sg.c[0]) - a0;
+      if (sg.ccw) { while (d <= 0) d += 2 * Math.PI; } else while (d >= 0) d -= 2 * Math.PI;
+      for (let k = 1; k < 8; k++) pts.push([sg.c[0] + sg.r * Math.cos(a0 + d * k / 8), sg.c[1] + sg.r * Math.sin(a0 + d * k / 8)]);
+    }
+    return pts;
+  }));
+  const cut = (q: number, x: number, y: number) => {
+    let odd = false;
+    for (const p of polys[q]) for (let i = 0, j = p.length - 1; i < p.length; j = i++)
+      if ((p[i][1] > y) !== (p[j][1] > y) && x < p[i][0] + (y - p[i][1]) * (p[j][0] - p[i][0]) / (p[j][1] - p[i][1])) odd = !odd;
+    return odd;
+  };
+  let live = 0, left = 0;
+  for (let k = 0; k < g.nz; k++) for (let j = 0; j < g.ny; j++) for (let i = 0; i < g.nx; i++) {
+    const e = i + g.nx * (j + g.ny * k);
+    if (!kind[e]) continue;
+    live++;
+    const c = [g.o[0] + (i + 0.5) * g.h, g.o[1] + (j + 0.5) * g.h, g.o[2] + (k + 0.5) * g.h];
+    if (!mills.some((m, q) => cut(q, c[m.u], c[m.v]))) left++;
+  }
+  return live ? left / live : 1;
+}

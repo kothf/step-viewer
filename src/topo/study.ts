@@ -15,9 +15,14 @@ export interface TopoSetup {
 export interface TopoMill {
   /** The axis the cutter runs along. */
   along: 0 | 1 | 2;
+  /** Tools from several sides: every axis a cutter runs along (2 or 3, `along` is the first). Absent = `along` alone. */
+  axes?: (0 | 1 | 2)[];
   /** Cutter diameter, mm: inside corners of the pockets get its radius. */
   dia: number;
 }
+
+/** The tool axes of a milling set-up, in rising order. */
+export const millAxes = (m: TopoMill): (0 | 1 | 2)[] => (m.axes && m.axes.length > 1 ? [...new Set(m.axes)].sort() as (0 | 1 | 2)[] : [m.along]);
 
 export const DEFAULT_DIA = 6, DIA_MIN = 0.5, DIA_MAX = 100;
 

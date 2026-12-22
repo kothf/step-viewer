@@ -11,9 +11,9 @@ import { nextId, type Study } from "../sim/types";
 import type { FaceRef } from "../model/types";
 import { TopoClient, TOPO_STOPPED } from "./client";
 import { isoSurface, largestPiece, matchIso, meshVolume, nodeField, shareAt } from "./iso";
-import { millPockets, type MillResult } from "./mill";
+import { millPockets, millShare, type MillResult } from "./mill";
 import type { TopoInput, TopoOutcome, TopoShape } from "./run";
-import { DEFAULT_DIA, DIA_MAX, DIA_MIN, LEVEL_CELLS, LEVEL_LABEL, TARGET_MAX, TARGET_MIN, TOPO_MAX_IT, parseDia, parseTarget, topoOf, type TopoLevel } from "./study";
+import { DEFAULT_DIA, DIA_MAX, DIA_MIN, LEVEL_CELLS, LEVEL_LABEL, TARGET_MAX, TARGET_MIN, TOPO_MAX_IT, millAxes, parseDia, parseTarget, topoOf, type TopoLevel } from "./study";
 
 export interface TopoHost {
   viewer: Viewer;
@@ -35,7 +35,7 @@ export interface TopoHost {
   /** A new part from the kept shape (triangles in part mm) with a static study to check it; false = none made. */
   makePart?(tris: Float32Array, st: Study): Promise<boolean>;
   /** The same for milling: a new part with the pockets cut through it. */
-  makeMilled?(mill: MillResult, st: Study): Promise<boolean>;
+  makeMilled?(mill: MillResult | MillResult[], st: Study): Promise<boolean>;
   /** Round holes nothing in the study keeps yet: how many, and their faces. */
   holes?(st: Study): { n: number; faces: FaceRef[] };
   /** What the study still lacks before it can be solved, in the order to add it; each a short phrase such as "a support". */
@@ -110,10 +110,12 @@ export class TopoView {
     const bd = this.bad.get("topodia"), ml = tp.mill;
     const opt = (v: string, label: string, on: boolean) => `<option value="${v}"${on ? " selected" : ""}>${esc(label)}</option>`;
     let make = `<label class="pm-field"><span>${esc(t("Made by"))}</span><select data-k="topomake"${dis}>${opt("print", t("3D printing"), !ml)}${opt("mill", t("Milling"), !!ml)}</select></label>`;
-    if (ml) make += `<label class="pm-field"><span>${esc(t("Tool along"))}</span><select data-k="topoaxis"${dis}>${["X", "Y", "Z"].map((a, i) => opt(String(i), a, i === ml.along)).join("")}</select></label>`
+    const axes = ml ? millAxes(ml) : [], ab = this.bad.get("topoax");
+    if (ml) make += `<fieldset class="sim-axes" data-k="topoaxis"${ab ? ` aria-describedby="topo-ax-bad"` : ""}><legend>${esc(t("Tool along"))}</legend>${["X", "Y", "Z"].map((a, i) => `<label><input type="checkbox" data-k="topoax" data-i="${i}"${axes.includes(i as 0 | 1 | 2) ? " checked" : ""}${dis} /> ${a}</label>`).join("")}</fieldset>`
+      + (ab ? `<p class="sim-fbad" id="topo-ax-bad" data-v="topoaxbad">${esc(ab.msg)}</p>` : "")
       + `<label class="pm-field"><span>${esc(t("Cutter"))}</span><span class="sim-unit"><input type="text" inputmode="decimal" data-k="topodia" value="${esc(bd?.text ?? String(ml.dia))}" aria-label="${esc(t("Cutter diameter, mm"))}"${bd ? ` aria-invalid="true" aria-describedby="topo-dia-bad"` : ""}${dis} /><i>${esc(t("mm"))}</i></span></label>`
       + (bd ? `<p class="sim-fbad" id="topo-dia-bad" data-v="topodiabad">${esc(bd.msg)}</p>` : "")
-      + `<p class="sim-help muted" data-v="topomillhelp">${esc(t("Pockets go straight through along this axis. Their inside corners get the cutter's radius."))}</p>`;
+      + `<p class="sim-help muted" data-v="topomillhelp">${esc(axes.length > 1 ? t("Pockets go straight through along each ticked axis, one sketch per axis. Material stays only where no cutter takes it.") : t("Pockets go straight through along this axis. Their inside corners get the cutter's radius. Tick more axes for a part cut from several sides."))}</p>`;
     const loose = this.host.holes?.(st).n ?? 0;
     return `<div class="sim-sec sim-topo"><h4>${esc(t("Lighten"))}</h4>${target}${level}${make}`
       + (loose ? `<p class="sim-note" data-v="topoholes">${esc(t("Round holes left free to change: {n}", { n: loose }))} <button class="btn small" data-a="topokeepholes"${dis}>${esc(t("Keep them all"))}</button></p>` : "")
@@ -194,10 +196,22 @@ export class TopoView {
       this.refocus(k);
       return true;
     }
-    if (k === "topoaxis") {
-      const v = Number(el.value), m = topoOf(st).mill;
-      if (m && (v === 0 || v === 1 || v === 2) && v !== m.along) this.host.change(t("Tool direction"), s => { s.topo = { ...topoOf(s), mill: { ...m, along: v } }; });
-      this.refocus(k);
+    if (k === "topoax") {
+      const i = Number(el.dataset.i) as 0 | 1 | 2, m = topoOf(st).mill;
+      if (!m) return true;
+      const now = new Set(millAxes(m));
+      if ((el as HTMLInputElement).checked) now.add(i); else now.delete(i);
+      if (!now.size) this.bad.set(k, { text: "", msg: t("The cutter needs at least one direction.") });
+      else {
+        this.bad.delete(k);
+        const list = [...now].sort() as (0 | 1 | 2)[];
+        this.host.change(t("Tool direction"), s => {
+          const { axes: _, ...rest } = m;
+          s.topo = { ...topoOf(s), mill: { ...rest, along: list[0], ...(list.length > 1 ? { axes: list } : {}) } };
+        });
+      }
+      this.host.render();
+      queueMicrotask(() => document.querySelector<HTMLElement>(`#sim-tree [data-k="topoax"][data-i="${i}"]`)?.focus());
       return true;
     }
     if (k === "topodia") {
@@ -262,7 +276,17 @@ export class TopoView {
     try {
       const m = topoOf(st).mill;
       if (m && this.host.makeMilled) {
-        await this.host.makeMilled(millPockets(k.out.grid, k.out.x, k.out.kind, { along: m.along, radius: m.dia / 2, target: topoOf(st).target }), st);
+        const ax = millAxes(m), f = k.out.fields;
+        // several axes: each axis' own field gives that axis' pockets (its share is the field's own)
+        const mills = ax.length > 1 && f && f.length === ax.length
+          ? ax.map((along, q) => millPockets(k.out.grid, f[q], k.out.kind, { along, radius: m.dia / 2 }))
+          : millPockets(k.out.grid, k.out.x, k.out.kind, { along: m.along, radius: m.dia / 2, target: topoOf(st).target });
+        if (Array.isArray(mills)) {
+          // what all the pockets together leave, for the message after the part is made
+          const share = millShare(k.out.grid, k.out.kind, mills);
+          for (const x of mills) { x.share = share; x.target = topoOf(st).target; }
+        }
+        await this.host.makeMilled(mills, st);
         return;
       }
       const tris = largestPiece(isoSurface(k.out.grid, k.out.x, k.out.kind, this.iso, PART_GROW));

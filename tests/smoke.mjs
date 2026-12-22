@@ -17924,6 +17924,19 @@ try {
       mill: window.__sv.model.store.doc.studies.at(-1).topo?.mill ?? null }));
     check(/support/.test(needs.line) && /load/.test(needs.line) && needs.off === true && millUi.axis && /0\.5/.test(millUi.bad) && millUi.mill && millUi.mill.dia > 0,
       `topology 1.1011: an unfinished study names what to add, and Milling asks for a tool axis and refuses a 0 mm cutter in place (${JSON.stringify({ needs, millUi })})`);
+    // 1.1013: the tool axes are three boxes; a second one makes it a part cut from two sides, the last one cannot be unticked
+    const axBoxes = () => tp.evaluate(() => [...document.querySelectorAll('#sim-tree [data-k="topoax"]')].map(b => b.checked));
+    const ax0 = await axBoxes(), one = ax0.indexOf(true), other = one === 0 ? 1 : 0;
+    await tp.click(`#sim-tree [data-k="topoax"][data-i="${other}"]`);
+    await tp.waitForTimeout(300);
+    const two = await tp.evaluate(() => window.__sv.model.store.doc.studies.at(-1).topo?.mill ?? null);
+    await tp.click(`#sim-tree [data-k="topoax"][data-i="${other}"]`);
+    await tp.waitForTimeout(300);
+    await tp.click(`#sim-tree [data-k="topoax"][data-i="${one}"]`);
+    await tp.waitForTimeout(300);
+    const ax1 = await axBoxes(), axBad = await tp.evaluate(() => document.querySelector('#sim-tree [data-v="topoaxbad"]')?.textContent ?? "");
+    check(ax0.length === 3 && ax0.filter(Boolean).length === 1 && two?.axes?.length === 2 && ax1.join() === ax0.join() && axBad.length > 0,
+      `topology 1.1013: tool axes are three boxes, two ticked = cut from two sides, the last one stays with a reason (${JSON.stringify({ ax0, two, ax1, axBad })})`);
     await ctx.close();
   }
 
