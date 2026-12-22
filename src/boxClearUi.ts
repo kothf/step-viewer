@@ -5,6 +5,7 @@
  * with Clear selections, one Remove row per item when it holds two or more, and Pick with this box.
  * The part controller's feature panels do the same through `boxClear.ts`; both use `.pm-boxw` / `.pm-boxx`.
  */
+import { menuIcon } from "./menuIcons";
 import { t } from "./i18n";
 
 export type MenuItem = [string, () => void, string?] | null;
@@ -23,7 +24,7 @@ export function menuAt(items: MenuItem[], x: number, y: number, back: () => void
     bound = true;
     document.addEventListener("pointerdown", e => { if (!(e.target as HTMLElement).closest?.("#mc-menu")) closeMenu(); }, true);
   }
-  menu.innerHTML = items.map((it, k) => (it ? `<button role="menuitem" tabindex="-1" data-k="${k}">${it[2] ? `<span class="mc-i" aria-hidden="true">${it[2]}</span>` : ""}${esc(it[0])}</button>` : `<hr role="separator" />`)).join("");
+  menu.innerHTML = items.map((it, k) => (it ? `<button role="menuitem" tabindex="-1" data-k="${k}"><span class="mc-i" aria-hidden="true">${it[2] || menuIcon(it[0])}</span>${esc(it[0])}</button>` : `<hr role="separator" />`)).join("");
   menu.hidden = false;
   const r = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;

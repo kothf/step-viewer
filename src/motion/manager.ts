@@ -2,6 +2,7 @@
 // distance/angle mates, motors on mates, exploded view and camera keys; play, loop, back and forth; record
 // a WebM video or an animated GIF of the view. Frames are solved in order with the assembly's mate solver
 // (each from the one before, so linkages do not flip) and cached until the study or the assembly changes.
+import { menuIcon } from "../menuIcons";
 import { makeGrip } from "../resize";
 import { t, onLangChange, withLang } from "../i18n";
 import { toast } from "../ui";
@@ -2215,7 +2216,7 @@ export class MotionManager {
     m.setAttribute("aria-label", t("Key point"));
     const real = items.filter((it): it is NonNullable<typeof it> => !!it);
     m.innerHTML = items.map(it => !it ? `<hr role="separator" />`
-      : `<button role="${it.checked == null ? "menuitem" : "menuitemradio"}"${it.checked == null ? "" : ` aria-checked="${it.checked}"`} data-i="${real.indexOf(it)}"${it.off ? " disabled" : ""}><span class="mc-i" aria-hidden="true">${it.checked ? "●" : ""}</span>${esc(it.label)}${it.keys ? `<span class="mo-mk" translate="no">${esc(it.keys)}</span>` : ""}</button>`).join("");
+      : `<button role="${it.checked == null ? "menuitem" : "menuitemradio"}"${it.checked == null ? "" : ` aria-checked="${it.checked}"`} data-i="${real.indexOf(it)}"${it.off ? " disabled" : ""}><span class="mc-i" aria-hidden="true">${it.checked == null ? menuIcon(it.label) : it.checked ? "●" : ""}</span>${esc(it.label)}${it.keys ? `<span class="mo-mk" translate="no">${esc(it.keys)}</span>` : ""}</button>`).join("");
     document.body.appendChild(m);
     const r = m.getBoundingClientRect();
     m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;

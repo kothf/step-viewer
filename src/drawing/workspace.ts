@@ -3,6 +3,7 @@
 // lines as a live preview, then projected views come off it as the cursor moves
 // around (Esc or ✓ ends); views drag on the sheet and projected ones stay lined up
 // with their parent. Lines come from the drawing worker (exact HLR).
+import { MI, menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { keepPlace } from "../keepFocus";
 import { canPaint, paintFormat } from "./formatPaint";
@@ -877,15 +878,15 @@ export class DrawingWorkspace {
           <button class="btn small" data-a="save" title="${esc(t("Save the drawing (Ctrl+S)"))}">${ICON.save}<span>${esc(t("Save"))}</span></button>
           <div class="drw-dd"><button class="btn small" data-a="export" aria-haspopup="menu" aria-expanded="false" title="${esc(t("PDF, SVG, DXF, DWG, PNG or print"))}">${ICON.exp}<span>${esc(t("Export"))}</span> ▾</button>
             <div class="drw-menu right" role="menu" hidden>
-              <button role="menuitem" data-x="pdf">${esc(t("PDF (all sheets)"))}</button>
-              <button role="menuitem" data-x="pdf1">${esc(t("PDF (this sheet)"))}</button>
-              <button role="menuitem" data-x="svg">${esc(t("SVG (this sheet)"))}</button>
-              <button role="menuitem" data-x="dxf">${esc(t("DXF (this sheet)"))}</button>
-              <button role="menuitem" data-x="dxf2000">${esc(t("DXF 2000 (this sheet)"))}</button>
-              <button role="menuitem" data-x="dwg">${esc(t("DWG (this sheet)"))}</button>
-              <button role="menuitem" data-x="dwgall">${esc(t("DWG (all sheets)"))}</button>
-              <button role="menuitem" data-x="png">${esc(t("PNG 300 dpi (this sheet)"))}</button>
-              <button role="menuitem" data-x="print">${esc(t("Print… (Ctrl+P)"))}</button>
+              <button role="menuitem" data-x="pdf">${MI.export}<span>${esc(t("PDF (all sheets)"))}</span></button>
+              <button role="menuitem" data-x="pdf1">${MI.export}<span>${esc(t("PDF (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="svg">${MI.export}<span>${esc(t("SVG (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="dxf">${MI.export}<span>${esc(t("DXF (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="dxf2000">${MI.export}<span>${esc(t("DXF 2000 (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="dwg">${MI.export}<span>${esc(t("DWG (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="dwgall">${MI.export}<span>${esc(t("DWG (all sheets)"))}</span></button>
+              <button role="menuitem" data-x="png">${MI.export}<span>${esc(t("PNG 300 dpi (this sheet)"))}</span></button>
+              <button role="menuitem" data-x="print">${MI.print}<span>${esc(t("Print… (Ctrl+P)"))}</span></button>
             </div></div>
           ${this.host.help ? `<button class="icon" data-a="help" aria-haspopup="dialog" aria-label="${esc(t("Help: features, measuring and shortcuts (F1)"))}" title="${esc(t("Help: features, measuring and shortcuts (F1)"))}">?</button>` : ""}
         </div>
@@ -895,21 +896,21 @@ export class DrawingWorkspace {
           ${cmdButton('data-a="std3"', ICON.std3, "Standard 3 views", "Standard 3 views: front, top and side, lined up")}
           ${cmdButton('data-a="assist"', ICON.assist, "Complete drawing", "Complete drawing: views, a section through the bores, dimensions and the title block, as one Undo step")}
           <div class="drw-dd">${cmdButton('data-a="model"', ICON.model, "Model view", "Model view: pick an orientation, then place it on the sheet", true)}
-            <div class="drw-menu" role="menu" hidden>${(Object.keys(ORIENT_NAMES) as Orient[]).map(o => `<button role="menuitem" data-orient="${o}">${esc(t(ORIENT_NAMES[o]))}</button>`).join("")}</div></div>
+            <div class="drw-menu" role="menu" hidden>${(Object.keys(ORIENT_NAMES) as Orient[]).map(o => `<button role="menuitem" data-orient="${o}">${o === "iso" ? MI.normal : MI.view}<span>${esc(t(ORIENT_NAMES[o]))}</span></button>`).join("")}</div></div>
           ${cmdButton('data-a="proj"', ICON.proj, "Projected view", "Projected view: move the cursor around a view and click")}
           <div class="drw-dd">${cmdButton('data-a="section"', ICON.section, "Section", "Section view: draw the cutting line on a view, then place the section", true)}
             <div class="drw-menu" role="menu" hidden>
-              <button role="menuitem" data-cut="h">${esc(t("Horizontal cutting line"))}</button>
-              <button role="menuitem" data-cut="v">${esc(t("Vertical cutting line"))}</button>
-              <button role="menuitem" data-cut="2p">${esc(t("Cutting line through two points"))}</button>
-              <button role="menuitem" data-cut="off">${esc(t("Offset section"))}</button>
-              <button role="menuitem" data-cut="half">${esc(t("Half section"))}</button>
-              <button role="menuitem" data-cut="aligned">${esc(t("Aligned section"))}</button>
+              <button role="menuitem" data-cut="h">${MI.cutH}<span>${esc(t("Horizontal cutting line"))}</span></button>
+              <button role="menuitem" data-cut="v">${MI.cutV}<span>${esc(t("Vertical cutting line"))}</span></button>
+              <button role="menuitem" data-cut="2p">${MI.cut2p}<span>${esc(t("Cutting line through two points"))}</span></button>
+              <button role="menuitem" data-cut="off">${MI.cutOff}<span>${esc(t("Offset section"))}</span></button>
+              <button role="menuitem" data-cut="half">${MI.cutHalf}<span>${esc(t("Half section"))}</span></button>
+              <button role="menuitem" data-cut="aligned">${MI.cutAligned}<span>${esc(t("Aligned section"))}</span></button>
             </div></div>
           <div class="drw-dd">${cmdButton('data-a="detail"', ICON.detail, "Detail", "Detail view: click the centre of the circle on a view, then its radius, then place the view", true)}
             <div class="drw-menu" role="menu" hidden>
-              <button role="menuitem" data-det="circle">${esc(t("Circle"))}</button>
-              <button role="menuitem" data-det="profile">${esc(t("Profile"))}</button>
+              <button role="menuitem" data-det="circle">${MI.detailCircle}<span>${esc(t("Circle"))}</span></button>
+              <button role="menuitem" data-det="profile">${MI.detailProfile}<span>${esc(t("Profile"))}</span></button>
             </div></div>
           ${cmdButton('data-a="aux"', ICON.aux, "Auxiliary", "Auxiliary view: click a straight edge or a drawn line, then place the view square to it")}
           <span class="drw-sep"></span>
@@ -924,8 +925,8 @@ export class DrawingWorkspace {
           <span class="drw-sep"></span>
           <div class="drw-dd">${cmdButton('data-a="valign" data-vt="valign"', ICON.valign, "Alignment", "Alignment of the selected view with the view it was made from", true)}
             <div class="drw-menu" role="menu" hidden>
-              <button role="menuitem" data-a="unalign">${esc(t("Break alignment"))}</button>
-              <button role="menuitem" data-a="align">${esc(t("Default alignment"))}</button>
+              <button role="menuitem" data-a="unalign">${MI.unlink}<span>${esc(t("Break alignment"))}</span></button>
+              <button role="menuitem" data-a="align">${MI.link}<span>${esc(t("Default alignment"))}</span></button>
             </div></div>
           ${cmdButton('data-a="del" data-vt="delview"', ICON.delview, "Delete view", "Delete the selected view and the views made from it (Delete)")}
         </div>
@@ -2463,7 +2464,7 @@ export class DrawingWorkspace {
     }
     let m = this.el.querySelector<HTMLElement>(".drw-ctx");
     if (!m) { m = document.createElement("div"); m.className = "drw-menu drw-ctx"; m.setAttribute("role", "menu"); this.el.append(m); }
-    m.innerHTML = items.map(([l], i) => `<button role="menuitem" data-ctx="${i}">${esc(l)}</button>`).join("");
+    m.innerHTML = items.map(([l], i) => `<button role="menuitem" data-ctx="${i}">${menuIcon(l)}<span>${esc(l)}</span></button>`).join("");
     m.querySelectorAll<HTMLButtonElement>("[data-ctx]").forEach(b => b.addEventListener("click", () => { this.closeMenus(); items[+b.dataset.ctx!][1](); }));
     m.hidden = false;
     m.style.position = "fixed";
