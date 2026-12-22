@@ -55,6 +55,14 @@ export function t(en: string, params?: Record<string, string | number>): string 
  */
 export function tAs(en: string, key: string): string { return current === "ru" ? DICT.get(key) ?? en : en; }
 
+let back: Map<string, string> | null = null;
+/** The English key of a shown label (the label itself in English or when no entry gives it). */
+export function englishOf(shown: string): string {
+  if (current !== "ru") return shown;
+  if (!back) { back = new Map(); for (const [k, v] of DICT) if (!back.has(v)) back.set(v, k); }
+  return back.get(shown) ?? shown;
+}
+
 /** True when the dictionary has `en` (used by the tests to spot gaps). */
 export const hasKey = (en: string) => DICT.has(en);
 

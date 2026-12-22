@@ -2,6 +2,7 @@
 // view or type the pose), fixed/floating, hide, delete, save and open .mcadasm. The kernel places the
 // components (src/kernel/assembly.ts) and the viewer shows one part per component, so the measuring
 // tools work across components as for an imported assembly.
+import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { wireClearBox } from "../boxClearUi";
 import { getPref, setPrefs } from "../prefs";
@@ -5763,7 +5764,7 @@ export class AsmController {
     m.id = "asm-menu";
     m.className = "mc-menu";
     m.setAttribute("role", "menu");
-    m.innerHTML = items.map(([l], i) => `<button role="menuitem" data-i="${i}">${esc(l)}</button>`).join("");
+    m.innerHTML = items.map(([l], i) => `<button role="menuitem" data-i="${i}"><span class="mc-i" aria-hidden="true">${menuIcon(l)}</span>${esc(l)}</button>`).join("");
     m.style.left = `${x}px`;
     m.style.top = `${y}px`;
     document.body.appendChild(m);

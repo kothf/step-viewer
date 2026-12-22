@@ -2,6 +2,7 @@
 import "./keyLayout";
 import "./userConfig";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
+import { MI, iconSlot } from "./menuIcons";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
 import { showSelStatus } from "./selStatus";
 import { nativeFree, nativeImportOn } from "./nativeImport";
@@ -704,6 +705,10 @@ const linkageHost = {
     return true;
   },
 };
+// Every menu item carries an icon (the New ▾ menu is static markup).
+for (const [id, ic] of [["new-menu-part", MI.part], ["new-asm", MI.assembly], ["new-asm-part", MI.assembly], ["new-linkage", MI.linkage], ["new-drawing", MI.drawing]] as const) {
+  document.getElementById(id)?.insertAdjacentHTML("afterbegin", iconSlot(ic));
+}
 const openLinkageDlg = () => { void import("./linkage/ui").then(m => m.openLinkage(linkageHost)); };
 $("#new-linkage").addEventListener("click", () => {
   $("#new-menu").hidden = true;
@@ -3404,7 +3409,8 @@ function viewsMenu(btn: HTMLElement) {
     const it = document.createElement("button");
     it.setAttribute("role", "menuitem");
     it.dataset.view = v;
-    it.textContent = b.textContent;
+    it.innerHTML = `${iconSlot(v === "normal" ? MI.normal : MI.view)}`;
+    it.append(b.textContent ?? "");
     it.title = b.title;
     it.addEventListener("click", () => { close(); b.click(); });
     m.append(it);

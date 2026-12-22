@@ -1,6 +1,7 @@
 // File menu (FR-UI-010, a CAD app's File menu): New, Open, Close, Save / Save as / Save all, Pack and Go,
 // Export, Print, Properties, the recent documents and Exit, with their shortcuts. The header's File button
 // and the drawing workspace's File button open the same menu; main.ts supplies the actions (`FileHost`).
+import { MI, iconSlot, menuIcon } from "./menuIcons";
 import { tApp } from "./desktop";
 import { t } from "./i18n";
 import { toast, trapFocus } from "./ui";
@@ -74,7 +75,7 @@ const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator
 /** Shortcut text: ⌘ on macOS. */
 const key = (k: string) => (mac ? k.replace(/Ctrl\+/g, "⌘").replace(/Alt\+/g, "⌥").replace(/Shift\+/g, "⇧") : k);
 
-interface Item { id: string; label: string; key?: string; on: boolean; hidden?: boolean; title?: string; /** why it is disabled */ why?: string }
+interface Item { id: string; label: string; key?: string; icon?: string; on: boolean; hidden?: boolean; title?: string; /** why it is disabled */ why?: string }
 
 export class FileMenu {
   readonly el: HTMLElement;
@@ -156,10 +157,10 @@ export class FileMenu {
       if (it.hidden) return "";
       // a disabled item says why (on hover and to a screen reader), in place of what it does
       const tip = !it.on && it.why ? it.why : it.title;
-      return `<button role="menuitem" data-f="${it.id}"${it.on ? "" : " disabled"}${tip ? ` title="${esc(tip)}"` : ""}${!it.on && it.why ? ` aria-description="${esc(it.why)}"` : ""}><span class="fm-l">${esc(it.label)}</span>${it.key ? `<kbd class="fm-k" translate="no">${esc(key(it.key))}</kbd>` : ""}</button>`;
+      return `<button role="menuitem" data-f="${it.id}"${it.on ? "" : " disabled"}${tip ? ` title="${esc(tip)}"` : ""}${!it.on && it.why ? ` aria-description="${esc(it.why)}"` : ""}>${iconSlot(it.icon ?? menuIcon(it.label))}<span class="fm-l">${esc(it.label)}</span>${it.key ? `<kbd class="fm-k" translate="no">${esc(key(it.key))}</kbd>` : ""}</button>`;
     };
     const recent = this.recent.length
-      ? `<hr />${this.recent.map((r, i) => `<button role="menuitem" data-f="recent:${i}" title="${esc(`${r.name}${r.count > 1 ? ` (+${r.count - 1})` : ""} · ${new Date(r.at).toLocaleString()}`)}"><span class="fm-l"><span class="fm-n">${i + 1}</span> <span translate="no">${esc(r.name)}</span>${r.count > 1 ? ` <span class="muted">+${r.count - 1}</span>` : ""}${r.vault ? ` <span class="muted rec-vault">${esc(t("in vault {name}", { name: r.vault.vault }))}</span>` : ""}</span></button>`).join("")}<button role="menuitem" data-f="recent-clear"><span class="fm-l">${esc(t("Clear recent documents"))}</span></button>`
+      ? `<hr />${this.recent.map((r, i) => `<button role="menuitem" data-f="recent:${i}" title="${esc(`${r.name}${r.count > 1 ? ` (+${r.count - 1})` : ""} · ${new Date(r.at).toLocaleString()}`)}">${iconSlot(MI.open)}<span class="fm-l"><span class="fm-n">${i + 1}</span> <span translate="no">${esc(r.name)}</span>${r.count > 1 ? ` <span class="muted">+${r.count - 1}</span>` : ""}${r.vault ? ` <span class="muted rec-vault">${esc(t("in vault {name}", { name: r.vault.vault }))}</span>` : ""}</span></button>`).join("")}<button role="menuitem" data-f="recent-clear">${iconSlot(MI.clear)}<span class="fm-l">${esc(t("Clear recent documents"))}</span></button>`
       : "";
     this.el.innerHTML = this.items().map(it => (it === "-" ? "<hr />" : row(it))).join("")
       + recent + `<hr />${row({ id: "exit", label: t("Exit"), on: true, title: t("Close every document; an installed app window closes too") })}`;
