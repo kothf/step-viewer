@@ -3944,6 +3944,25 @@ export class SketchEditor {
   }
 
   /** The projected outline of a pick, for the preview (kept per pick and inner-loop setting). */
+  /** Whether a Convert pick lies off the sketch plane (more than a hair's breadth of the view), so its curves move to land on it. */
+  private convOffPlane(it: ConvItem): boolean {
+    const k = `${it.key}|${this.convertInner ? 1 : 0}`;
+    let off = this.convOff.get(k);
+    if (off === undefined) {
+      const { o, n } = this.frame, tol = Math.max(1e-6, this.host.viewer.modelSize * 1e-5);
+      off = false;
+      for (const { ed } of pickedEdges([it], this.convertInner)) {
+        const P = ed.pts ?? [...ed.start, ...ed.end];
+        for (let i = 0; i + 2 < P.length && !off; i += 3) off = Math.abs((P[i] - o[0]) * n[0] + (P[i + 1] - o[1]) * n[1] + (P[i + 2] - o[2]) * n[2]) > tol;
+        if (off) break;
+      }
+      if (this.convOff.size > 200) this.convOff.clear();
+      this.convOff.set(k, off);
+    }
+    return off;
+  }
+  private convOff = new Map<string, boolean>();
+
   private convPolysOf(it: ConvItem): V2[][] {
     const k = `${it.key}|${this.convertInner ? 1 : 0}`;
     let out = this.convPolys.get(k);
@@ -4774,10 +4793,29 @@ export class SketchEditor {
       }
     }
     for (const pl of this.offsetPreview) poly(pl, C.pre);
+    // Convert Entities: the curves land on the sketch plane, which may lie far behind the face picked. So the
+    // picked or hovered edges also light up where they are on the model, and the hovered ones' landing place is
+    // dashed while they lie off the plane (a face in front looked as if a face behind it had been taken).
+    const srcSegs: number[] = [], srcCols: number[] = [], landSegs: number[] = [], landCols: number[] = [];
     if (this.converting) {
       const cv = this.converting;
-      for (const it of cv.items) for (const pl of this.convPolysOf(it)) poly(pl, C.pre);
-      if (cv.hover && !cv.items.some(x => x.key === cv.hover!.key)) for (const pl of this.convPolysOf(cv.hover)) poly(pl, C.hover);
+      const src = (it: ConvItem, c: number) => {
+        const k = new THREE.Color(c);
+        for (const { ed } of pickedEdges([it], this.convertInner)) {
+          const P = ed.pts ?? [...ed.start, ...ed.end];
+          for (let i = 0; i + 5 < P.length; i += 3) { srcSegs.push(P[i], P[i + 1], P[i + 2], P[i + 3], P[i + 4], P[i + 5]); srcCols.push(k.r, k.g, k.b, k.r, k.g, k.b); }
+        }
+      };
+      for (const it of cv.items) {
+        for (const pl of this.convPolysOf(it)) poly(pl, C.pre, segs, cols);
+        if (this.convOffPlane(it)) src(it, C.pre);
+      }
+      const h = cv.hover && !cv.items.some(x => x.key === cv.hover!.key) ? cv.hover : null;
+      if (h) {
+        const off = this.convOffPlane(h);
+        for (const pl of this.convPolysOf(h)) poly(pl, C.hover, off ? landSegs : segs, off ? landCols : cols);
+        if (off) src(h, C.hover);
+      }
     }
     if (this.pattern) for (const pl of this.patternPreview()) poly(pl, C.pre);
     if (this.box) {
@@ -4858,6 +4896,8 @@ export class SketchEditor {
     mkLines(consSegs, consCols, 1.6, true);
     mkLines(hotSegs, hotCols, 4);
     mkLines(dimSegs, dimCols, 1.1);
+    mkLines(srcSegs, srcCols, 3.5);
+    mkLines(landSegs, landCols, 2, true);
 
     // Points.
     const pp: number[] = [], pc: number[] = [];

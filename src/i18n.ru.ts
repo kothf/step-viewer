@@ -8438,7 +8438,7 @@ export const RU: Record<string, string> = {
   // Convert entities from faces (1.937.0).
   "Chain of {n} edges": "Цепочка из {n} рёбер",
   "Click a model edge, a face or a curve of another sketch.": "Щёлкните ребро модели, грань или кривую другого эскиза.",
-  "Click faces, edges or curves of other sketches. A face gives all its edges. Click a pick again to drop it.": "Щёлкайте грани, рёбра или кривые других эскизов. Грань даёт все свои рёбра. Повторный щелчок убирает выбранное.",
+  "Click faces, edges or curves of other sketches. A face gives all its edges. Click a pick again to drop it. The curves are copied onto the sketch plane: a face off it lights up where it is, with dashes where its curves land.": "Щёлкайте грани, рёбра или кривые других эскизов. Грань даёт все свои рёбра. Повторный щелчок убирает выбранное. Кривые копируются на плоскость эскиза: грань вне её подсвечивается на своём месте, а штрихами показано, куда лягут её кривые.",
   "Click faces, edges or curves of other sketches; ✓ or Enter copies them into the sketch": "Щёлкайте грани, рёбра или кривые других эскизов; ✓ или Enter копирует их в эскиз",
   "Curve of {sketch}": "Кривая из {sketch}",
   "Edge of {comp}": "Ребро {comp}",

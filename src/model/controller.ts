@@ -734,7 +734,7 @@ export class ModelController {
     const fh = this.host.faceAt(x, y);
     const cf = ctx ? this.ctxFaceAt(x, y) : null;
     const eye = v.camera.position;
-    const ownDist = fh && part ? v.toWorld(part, fh.point).distanceTo(eye) : Infinity;
+    const ownDist = fh ? new THREE.Vector3(...fh.point).distanceTo(eye) : Infinity;
     if (cf && cf.dist < ownDist) {
       const list = (cf.c.edges ?? []).filter(q => q.faces.includes(cf.name));
       if (!list.length) return null;
@@ -11430,7 +11430,7 @@ export class ModelController {
       : n.endOn ? t("{n} curves to copy, {m} seen end-on left out", { n: n.curves, m: n.endOn })
       : t("{n} curves to copy", { n: n.curves });
     pm.innerHTML = okHead(t("Convert entities"), { okKey: "pok", cancelKey: "pcancel" })
-      + `<p class="pm-help muted">${esc(t("Click faces, edges or curves of other sketches. A face gives all its edges. Click a pick again to drop it."))}</p>`
+      + `<p class="pm-help muted">${esc(t("Click faces, edges or curves of other sketches. A face gives all its edges. Click a pick again to drop it. The curves are copied onto the sketch plane: a face off it lights up where it is, with dashes where its curves land."))}</p>`
       + `<fieldset class="pm-group"><legend>${esc(t("Entities to convert"))}</legend>`
       + (rows ? `<ul class="pm-convlist" translate="no">${rows}</ul>` : "")
       + `<p class="muted" data-v="convcount" role="status">${esc(count)}</p></fieldset>`

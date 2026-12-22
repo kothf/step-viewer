@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1011.0] - 2026-12-22
+
+### Fixed
+
+- Convert entities no longer seems to pick the wrong face when the face lies off the sketch plane. The curves of a face are copied onto the sketch plane, so a face in front of a sketch on a plate further back used to light up on that plate, at the spot where its curves would land. Now the face under the pointer lights up where it is on the model, and its landing place on the sketch plane is dashed; once picked, the face stays lit on the model beside its green curves on the sketch plane. In-context faces of other parts are also weighed against the part's own faces by their true distance from the eye.
+
 ## [1.1010.0] - 2026-12-21
 
 ### Added
@@ -7234,7 +7240,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1010.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1011.0...HEAD
+[1.1011.0]: https://github.com/kothf/step-viewer/compare/v1.1010.0...v1.1011.0
 [1.1010.0]: https://github.com/kothf/step-viewer/compare/v1.1009.0...v1.1010.0
 [1.1009.0]: https://github.com/kothf/step-viewer/compare/v1.1008.0...v1.1009.0
 [1.1008.0]: https://github.com/kothf/step-viewer/compare/v1.1007.0...v1.1008.0
