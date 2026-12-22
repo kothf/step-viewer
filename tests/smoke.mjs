@@ -19472,6 +19472,37 @@ try {
     check(JSON.stringify(withHoles.picks) === '["face"]' && withHoles.count === 6 && withHoles.ents === 0 && withHoles.rows === 1 && outline.count === 4
       && done.lines === 4 && done.circles === 2 && done.ext === 6 && done.tool === "select" && done.sketching,
       `model 1.937: a face click in Convert entities takes its outline and holes (Inner loops off: the outline), nothing is copied before ✓, ✓ copies them and the sketch stays open (${JSON.stringify({ withHoles, outline, undo0, done })})`);
+    // 1.1012: a face off the sketch plane lights up where it is on the model; where its curves land is dashed.
+    const lit = () => cp.evaluate(() => {
+      const ed = window.__sv.model.editor(), out = { src: [], land: [], hover: ed.converting?.hover?.kind ?? null };
+      for (const o of ed.group.children) {
+        const a = o.geometry?.attributes?.instanceStart?.data.array, m = o.material;
+        if (!a || !m?.linewidth) continue;
+        const zs = new Set(); for (let i = 2; i < a.length; i += 3) zs.add(Math.round(a[i] * 100) / 100);
+        if (m.linewidth === 3.5) out.src.push([...zs].join());
+        if (m.linewidth === 2 && m.dashed) out.land.push([...zs].join());
+      }
+      return out;
+    });
+    await cp.keyboard.press("Escape");
+    await cp.evaluate(() => window.__sv.model.editor().setTool("convert"));
+    await cp.waitForTimeout(100);
+    await cp.mouse.move(fx + 3, fy + 3); await cp.waitForTimeout(150);
+    const onPlane = await lit();
+    await cp.evaluate(() => { window.__sv.model.editor().setTool("select"); });
+    await cp.click("#mc-ok").catch(() => {});
+    await idle();
+    await cp.evaluate(() => window.__sv.model.store.change("Under", d => { d.features.push({ id: "s3", type: "sketch", name: "Sketch3", plane: { std: "XY" }, rels: [], dims: [], ents: [] }); }));
+    await idle();
+    await cp.evaluate(() => window.__sv.modeller.editSketch("s3"));
+    await cp.waitForTimeout(1200);
+    await idle();
+    await cp.evaluate(() => window.__sv.model.editor().setTool("convert"));
+    await cp.waitForTimeout(100);
+    await cp.mouse.move(fx, fy); await cp.waitForTimeout(150);
+    const offPlane = await lit();
+    check(onPlane.src.length === 0 && offPlane.hover === "face" && offPlane.src.join() === "10" && offPlane.land.join() === "0",
+      `model 1.1012: Convert entities lights a face off the sketch plane where it is (z 10) and dashes its landing place (z 0); a face on the plane needs neither (${JSON.stringify({ onPlane, offPlane })})`);
     await ctx.close();
   }
 
