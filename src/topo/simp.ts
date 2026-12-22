@@ -43,6 +43,11 @@ export interface TopoSettings {
    * Without it a third of the cells stay half full, and a surface drawn through them is not the shape that was rated.
    */
   project?: number;
+  /**
+   * Axis (0 x, 1 y, 2 z) along which the answer is the same all the way through: every design element takes the mean
+   * of its column along it, so the shape can be cut by a tool that comes in along that axis (absent = free shape).
+   */
+  along?: 0 | 1 | 2;
   /** Relative residual of each stiffness solve. */
   tol?: number;
   Emin?: number;
@@ -113,6 +118,29 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
   const u = new Float64Array(p.f.length), ce = new Float64Array(ne), dc = new Float64Array(nd), dv = new Float64Array(nd);
   const tmp = new Float64Array(nd), xn = new Float64Array(nd), xt = new Float64Array(nd), dP = new Float64Array(nd).fill(1);
   let beta = 0, stage = 0;
+  // Columns along `along`: the design elements of one column share one density.
+  const col = s.along === undefined ? null : new Int32Array(nd);
+  let cs = new Float64Array(0), cn = cs;
+  if (col) {
+    const seen = new Map<number, number>();
+    for (let a = 0; a < nd; a++) {
+      const e = F.design[a], i = e % p.nx, j = ((e - i) / p.nx) % p.ny, k = Math.floor(e / (p.nx * p.ny));
+      const key = s.along === 0 ? j + p.ny * k : s.along === 1 ? i + p.nx * k : i + p.nx * j;
+      let c = seen.get(key);
+      if (c === undefined) { c = seen.size; seen.set(key, c); }
+      col[a] = c;
+    }
+    cs = new Float64Array(seen.size);
+    cn = new Float64Array(seen.size);
+    for (let a = 0; a < nd; a++) cn[col[a]]++;
+  }
+  // Mean over each column, in place (its own transpose, so it serves densities and sensitivities alike).
+  const level = (v: Float64Array) => {
+    if (!col) return;
+    cs.fill(0);
+    for (let a = 0; a < nd; a++) cs[col[a]] += v[a];
+    for (let a = 0; a < nd; a++) v[a] = cs[col[a]] / cn[col[a]];
+  };
   const setE = (dens: Float64Array | null) => {
     for (let e = 0; e < ne; e++) E[e] = p.kind[e] ? E0 : 0;
     if (dens) for (let a = 0; a < nd; a++) E[F.design[a]] = Emin + dens[a] ** penal * (E0 - Emin);
@@ -126,10 +154,11 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
       out[a] = divide ? v : v / F.ws[a];
     }
   };
-  // Physical densities of the design values: filtered, then projected once a sharpening stage runs.
+  // Physical densities of the design values: filtered, levelled along the tool axis if asked, then projected once a sharpening stage runs.
   const phys = (src: Float64Array, slopes: boolean) => {
-    if (!beta) { filter(src, xP, false); return; }
+    if (!beta) { filter(src, xP, false); level(xP); return; }
     filter(src, xt, false);
+    level(xt);
     const den = Math.tanh(beta * ETA) + Math.tanh(beta * (1 - ETA)), t0 = Math.tanh(beta * ETA);
     for (let a = 0; a < nd; a++) {
       const th = Math.tanh(beta * (xt[a] - ETA));
@@ -169,6 +198,8 @@ export function optimise(p: TopoProblem, s: TopoSettings, onStep?: (st: TopoStep
       tmp[a] = -penal * xP[a] ** (penal - 1) * (E0 - Emin) * ce[F.design[a]] * dP[a];
       xn[a] = dP[a];
     }
+    level(tmp);
+    level(xn);
     filter(tmp, dc, true);
     filter(xn, dv, true);
     if (vf >= 1) { xn.fill(1); }

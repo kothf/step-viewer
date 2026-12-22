@@ -17913,6 +17913,17 @@ try {
     await tp.waitForTimeout(300);
     const fresh = await tp.evaluate(() => { const s = window.__sv.sim.state().topo; return { result: s.result, drawn: s.drawn, legend: !!document.querySelector('#sim-legend [data-k="topoiso"]') }; });
     check(fresh.result === null && !fresh.drawn && !fresh.legend, `topology 1.1010: a new part's topology study shows no shape or result from another part (${JSON.stringify(fresh)})`);
+    // 1.1011: the study says what it still needs, and Made by = Milling asks for the tool axis and the cutter
+    const needs = await tp.evaluate(() => ({ line: document.querySelector('#sim-tree [data-v="toponeeds"]')?.textContent ?? "", off: document.querySelector('#sim-tree [data-a="toposolve"]')?.disabled ?? null }));
+    await tp.selectOption('#sim-tree [data-k="topomake"]', { index: 1 });
+    await tp.waitForSelector('#sim-tree [data-k="topodia"]');
+    await tp.fill('#sim-tree [data-k="topodia"]', "0");
+    await tp.keyboard.press("Tab");
+    await tp.waitForTimeout(300);
+    const millUi = await tp.evaluate(() => ({ axis: !!document.querySelector('#sim-tree [data-k="topoaxis"]'), bad: document.querySelector('#sim-tree [data-v="topodiabad"]')?.textContent ?? "",
+      mill: window.__sv.model.store.doc.studies.at(-1).topo?.mill ?? null }));
+    check(/support/.test(needs.line) && /load/.test(needs.line) && needs.off === true && millUi.axis && /0\.5/.test(millUi.bad) && millUi.mill && millUi.mill.dia > 0,
+      `topology 1.1011: an unfinished study names what to add, and Milling asks for a tool axis and refuses a 0 mm cutter in place (${JSON.stringify({ needs, millUi })})`);
     await ctx.close();
   }
 

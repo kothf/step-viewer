@@ -39,10 +39,11 @@ await pg.click('#sim-tools [data-s="force"]');
 await clickAt(pg, await screenOf(pg, [50, 0, 5]));
 await pg.waitForTimeout(250);
 if (await pg.isChecked('#sim-pm [data-k="normal"]')) await pg.uncheck('#sim-pm [data-k="normal"]');
-await pg.fill('#sim-pm [data-n="c1"]', "-1 kN");
-await pg.fill('#sim-pm [data-n="c2"]', "0");
-await pg.keyboard.press("Tab");
-await pg.waitForTimeout(250);
+for (const [k, v] of [["c0", "0"], ["c1", "-1 kN"], ["c2", "0"]]) {
+  await pg.fill(`#sim-pm [data-n="${k}"]`, v);
+  await pg.keyboard.press("Tab");
+  await pg.waitForTimeout(250);
+}
 await pg.click("#sim-pm .pm-ok");
 await idle(pg);
 const keepBtn = await pg.$('#sim-tools [data-s="keep"]');

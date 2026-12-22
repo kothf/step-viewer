@@ -52,6 +52,8 @@ test("no support, no load, weight and other supports are refused", () => {
   assert.deepEqual(topoInput(d, box(), steel), { problems: [{ id: "s2", code: "E-TOP-SUPPORT" }] });
   const e = study(); e.loads.push({ id: "l3", type: "moment", faces: [ref("x1")], comp: [{ v: 1 }, { v: 0 }, { v: 0 }] } as Study["loads"][number]);
   assert.deepEqual(topoInput(e, box(), steel), { problems: [{ id: "l3", code: "E-TOP-LOAD" }] });
+  const z = study(); z.loads[0].comp = [{ v: 0 }, { v: 0 }, { v: 0 }];
+  assert.deepEqual(topoInput(z, box(), steel), { problems: [{ id: "l1", code: "E-TOP-ZERO" }] });
   // a left-out item is no problem
   e.suppressed = ["l3"];
   assert.ok("input" in topoInput(e, box(), steel));
