@@ -119,7 +119,8 @@ import { onViewItems, viewItemShown } from "../viewItems";
 import { loadMacros } from "../script/macros";
 import { boxFilled, boxItems, boxKeys, clearBox, removeBoxItem, type BoxItem } from "./boxClear";
 import type { Study } from "../sim/types";
-import { lightenedDoc } from "../topo/makePart";
+import { lightenedDoc, milledDoc } from "../topo/makePart";
+import type { MillResult } from "../topo/mill";
 import { autosaveDelay, getPref, loadPrefs, newPartMaterial, onPrefs, qualityFactor, stepFor, type Prefs } from "../prefs";
 
 /** A drag handle in the view: an arrow, or the revolve angle grip (`ang`: centre on the axis, unit axis, radius vector at 0°). */
@@ -1220,6 +1221,31 @@ export class ModelController {
     }
     this.load(doc, "", null);
     toast(t("Made {name}: solve its study to check it.", { name: doc.name }));
+    return true;
+  }
+
+  /**
+   * The milling variant (FR-TOP-016): a new part = this part + a sketch of the pockets on the plane square to the
+   * tool + a cut through all both ways, with the same check study. No kernel call here: the sketch is plain lines and arcs.
+   */
+  async fromMilling(mill: MillResult, st: Study): Promise<boolean> {
+    const src = this.store?.doc;
+    if (!src) return false;
+    let doc: PartDoc;
+    try {
+      doc = milledDoc(src, st, mill, { part: t("{name} lightened", { name: src.name }), study: t("{name} check", { name: st.name }) });
+    } catch (err) {
+      const msg = (err as Error).message;
+      toast(msg === "E-TOP-APART" ? t("Pockets for this cutter would cut the part in two. Keep more, or pick a smaller cutter.")
+        : msg === "E-TOP-NOPOCKET" ? t("No pocket this cutter can make fits the result. Keep less, or pick a smaller cutter.")
+        : t("The study names no face, so no part could be made."), true);
+      return false;
+    }
+    this.load(doc, "", null);
+    const a = Math.round(mill.share * 100), b = Math.round(mill.target * 100);
+    toast(a - b >= 2
+      ? t("Made {name}. It keeps {a} %, not the {b} % asked for: a round cutter cannot follow the shape closer. Solve its study to check it.", { name: doc.name, a, b })
+      : t("Made {name}: solve its study to check it.", { name: doc.name }));
     return true;
   }
 

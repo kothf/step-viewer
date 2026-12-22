@@ -17913,6 +17913,17 @@ try {
     await tp.waitForTimeout(300);
     const fresh = await tp.evaluate(() => { const s = window.__sv.sim.state().topo; return { result: s.result, drawn: s.drawn, legend: !!document.querySelector('#sim-legend [data-k="topoiso"]') }; });
     check(fresh.result === null && !fresh.drawn && !fresh.legend, `topology 1.1010: a new part's topology study shows no shape or result from another part (${JSON.stringify(fresh)})`);
+    // 1.1011: the study says what it still needs, and Made by = Milling asks for the tool axis and the cutter
+    const needs = await tp.evaluate(() => ({ line: document.querySelector('#sim-tree [data-v="toponeeds"]')?.textContent ?? "", off: document.querySelector('#sim-tree [data-a="toposolve"]')?.disabled ?? null }));
+    await tp.selectOption('#sim-tree [data-k="topomake"]', { index: 1 });
+    await tp.waitForSelector('#sim-tree [data-k="topodia"]');
+    await tp.fill('#sim-tree [data-k="topodia"]', "0");
+    await tp.keyboard.press("Tab");
+    await tp.waitForTimeout(300);
+    const millUi = await tp.evaluate(() => ({ axis: !!document.querySelector('#sim-tree [data-k="topoaxis"]'), bad: document.querySelector('#sim-tree [data-v="topodiabad"]')?.textContent ?? "",
+      mill: window.__sv.model.store.doc.studies.at(-1).topo?.mill ?? null }));
+    check(/support/.test(needs.line) && /load/.test(needs.line) && needs.off === true && millUi.axis && /0\.5/.test(millUi.bad) && millUi.mill && millUi.mill.dia > 0,
+      `topology 1.1011: an unfinished study names what to add, and Milling asks for a tool axis and refuses a 0 mm cutter in place (${JSON.stringify({ needs, millUi })})`);
     await ctx.close();
   }
 
@@ -19461,7 +19472,7 @@ try {
     check(JSON.stringify(withHoles.picks) === '["face"]' && withHoles.count === 6 && withHoles.ents === 0 && withHoles.rows === 1 && outline.count === 4
       && done.lines === 4 && done.circles === 2 && done.ext === 6 && done.tool === "select" && done.sketching,
       `model 1.937: a face click in Convert entities takes its outline and holes (Inner loops off: the outline), nothing is copied before ✓, ✓ copies them and the sketch stays open (${JSON.stringify({ withHoles, outline, undo0, done })})`);
-    // 1.1011: a face off the sketch plane lights up where it is on the model; where its curves land is dashed.
+    // 1.1012: a face off the sketch plane lights up where it is on the model; where its curves land is dashed.
     const lit = () => cp.evaluate(() => {
       const ed = window.__sv.model.editor(), out = { src: [], land: [], hover: ed.converting?.hover?.kind ?? null };
       for (const o of ed.group.children) {
@@ -19491,7 +19502,7 @@ try {
     await cp.mouse.move(fx, fy); await cp.waitForTimeout(150);
     const offPlane = await lit();
     check(onPlane.src.length === 0 && offPlane.hover === "face" && offPlane.src.join() === "10" && offPlane.land.join() === "0",
-      `model 1.1011: Convert entities lights a face off the sketch plane where it is (z 10) and dashes its landing place (z 0); a face on the plane needs neither (${JSON.stringify({ onPlane, offPlane })})`);
+      `model 1.1012: Convert entities lights a face off the sketch plane where it is (z 10) and dashes its landing place (z 0); a face on the plane needs neither (${JSON.stringify({ onPlane, offPlane })})`);
     await ctx.close();
   }
 

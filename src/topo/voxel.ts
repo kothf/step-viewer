@@ -16,6 +16,8 @@ export const LAYER = 0.35;
 export const RING_STEPS = [0.5, 0.25, 0];
 /** The rings and other kept cells together take at most this share of what the target keeps. */
 export const RING_SHARE = 0.4;
+/** Milling: cells of kept material behind supports, loads and kept faces. */
+export const MILL_KEPT = 3;
 
 export type TopoCode =
   | "E-TOP-EMPTY" // no element lies inside the part at this size
@@ -157,7 +159,7 @@ function alongAxis(n: number[]): number {
  * The study's supports and loads on a voxel grid of the body (`budget` live elements). Kept elements: every live
  * element with a held or loaded node. E0 in MPa, lengths in mm, forces in N.
  */
-export function voxelise(body: MeshBody, pb: StudyProblem, E0: number, nu: number, budget: number, ids: { supports: string[]; loads: string[] } = { supports: [], loads: [] }, keep: ArrayLike<number>[] = [], opts: { target?: number } = {}): Voxelised {
+export function voxelise(body: MeshBody, pb: StudyProblem, E0: number, nu: number, budget: number, ids: { supports: string[]; loads: string[] } = { supports: [], loads: [] }, keep: ArrayLike<number>[] = [], opts: { target?: number; wall?: number } = {}): Voxelised {
   const problems: TopoProblemItem[] = [];
   if (pb.gravity || pb.spin || pb.relief || pb.thermo || pb.connectors?.length || pb.masses?.length || pb.flowp?.length)
     problems.push({ code: "E-TOP-BODYLOAD" });
@@ -235,6 +237,19 @@ export function voxelise(body: MeshBody, pb: StudyProblem, E0: number, nu: numbe
     if (!inside[e]) continue;
     kind[e] = 1;
     for (let c = 0; c < 8; c++) if (touched[i + (c & 1) + mx * (j + ((c >> 1) & 1) + my * (k + (c >> 2)))]) { kind[e] = 2; kept++; break; }
+  }
+  // A thicker kept wall (milling): one cell of 8-node elements reads far too stiff in bending, so the result
+  // would hang a face on a skin that bends in the real part.
+  for (let step = 1; step < (opts.wall ?? 1); step++) {
+    const add: number[] = [];
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const e = i + nx * (j + ny * k);
+      if (kind[e] !== 1) continue;
+      if ((i > 0 && kind[e - 1] === 2) || (i < nx - 1 && kind[e + 1] === 2) || (j > 0 && kind[e - nx] === 2) || (j < ny - 1 && kind[e + nx] === 2)
+        || (k > 0 && kind[e - nx * ny] === 2) || (k < nz - 1 && kind[e + nx * ny] === 2)) add.push(e);
+    }
+    for (const e of add) kind[e] = 2;
+    kept += add.length;
   }
   // Round holes under a support, a load or a keep item stay whole: a ring of material half the hole's
   // radius wide is kept around each, narrower when the rings would take most of what may be kept.

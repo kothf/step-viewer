@@ -11,8 +11,9 @@ import { nextId, type Study } from "../sim/types";
 import type { FaceRef } from "../model/types";
 import { TopoClient, TOPO_STOPPED } from "./client";
 import { isoSurface, largestPiece, matchIso, meshVolume, nodeField, shareAt } from "./iso";
+import { millPockets, type MillResult } from "./mill";
 import type { TopoInput, TopoOutcome, TopoShape } from "./run";
-import { LEVEL_CELLS, LEVEL_LABEL, TARGET_MAX, TARGET_MIN, TOPO_MAX_IT, parseTarget, topoOf, type TopoLevel } from "./study";
+import { DEFAULT_DIA, DIA_MAX, DIA_MIN, LEVEL_CELLS, LEVEL_LABEL, TARGET_MAX, TARGET_MIN, TOPO_MAX_IT, parseDia, parseTarget, topoOf, type TopoLevel } from "./study";
 
 export interface TopoHost {
   viewer: Viewer;
@@ -33,8 +34,12 @@ export interface TopoHost {
   shapeShown?(on: boolean): void;
   /** A new part from the kept shape (triangles in part mm) with a static study to check it; false = none made. */
   makePart?(tris: Float32Array, st: Study): Promise<boolean>;
+  /** The same for milling: a new part with the pockets cut through it. */
+  makeMilled?(mill: MillResult, st: Study): Promise<boolean>;
   /** Round holes nothing in the study keeps yet: how many, and their faces. */
   holes?(st: Study): { n: number; faces: FaceRef[] };
+  /** What the study still lacks before it can be solved, in the order to add it; each a short phrase such as "a support". */
+  needs?(st: Study): string[];
   /** The name a new Keep solid item gets. */
   keepName?(st: Study): string;
 }
@@ -97,14 +102,20 @@ export class TopoView {
   treeHtml(st: Study): string {
     const tp = topoOf(st), dis = this.solving ? " disabled" : "";
     const bt = this.bad.get("topotarget");
-    const target = `<label class="sim-field"><span>${esc(t("Keep"))}</span><input type="text" inputmode="decimal" data-k="topotarget" value="${esc(bt?.text ?? String(Math.round(tp.target * 100)))}" aria-label="${esc(t("Share of the volume to keep, %"))}"${bt ? ` aria-invalid="true" aria-describedby="topo-bad"` : ""}${dis} /><span class="sim-u">%</span></label>`
+    const target = `<label class="pm-field"><span>${esc(t("Keep"))}</span><span class="sim-unit"><input type="text" inputmode="decimal" data-k="topotarget" value="${esc(bt?.text ?? String(Math.round(tp.target * 100)))}" aria-label="${esc(t("Share of the volume to keep, %"))}"${bt ? ` aria-invalid="true" aria-describedby="topo-bad"` : ""}${dis} /><i>%</i></span></label>`
       + (bt ? `<p class="sim-fbad" id="topo-bad" data-v="topobad">${esc(bt.msg)}</p>` : "")
       + `<p class="sim-help muted">${esc(t("Of the part's volume. Less is lighter, but less stiff."))}</p>`;
-    const level = `<label class="sim-field"><span>${esc(t("Grid"))}</span><select data-k="topolevel"${dis}>${LEVELS.map(l => `<option value="${l}"${l === tp.level ? " selected" : ""}>${esc(t(LEVEL_LABEL[l]))}</option>`).join("")}</select></label>`
+    const level = `<label class="pm-field"><span>${esc(t("Grid"))}</span><select data-k="topolevel"${dis}>${LEVELS.map(l => `<option value="${l}"${l === tp.level ? " selected" : ""}>${esc(t(LEVEL_LABEL[l]))}</option>`).join("")}</select></label>`
       + `<p class="sim-help muted" data-v="topocells">${esc(t("About {n} cells", { n: LEVEL_CELLS[tp.level].toLocaleString() }))}</p>`;
+    const bd = this.bad.get("topodia"), ml = tp.mill;
+    const opt = (v: string, label: string, on: boolean) => `<option value="${v}"${on ? " selected" : ""}>${esc(label)}</option>`;
+    let make = `<label class="pm-field"><span>${esc(t("Made by"))}</span><select data-k="topomake"${dis}>${opt("print", t("3D printing"), !ml)}${opt("mill", t("Milling"), !!ml)}</select></label>`;
+    if (ml) make += `<label class="pm-field"><span>${esc(t("Tool along"))}</span><select data-k="topoaxis"${dis}>${["X", "Y", "Z"].map((a, i) => opt(String(i), a, i === ml.along)).join("")}</select></label>`
+      + `<label class="pm-field"><span>${esc(t("Cutter"))}</span><span class="sim-unit"><input type="text" inputmode="decimal" data-k="topodia" value="${esc(bd?.text ?? String(ml.dia))}" aria-label="${esc(t("Cutter diameter, mm"))}"${bd ? ` aria-invalid="true" aria-describedby="topo-dia-bad"` : ""}${dis} /><i>${esc(t("mm"))}</i></span></label>`
+      + (bd ? `<p class="sim-fbad" id="topo-dia-bad" data-v="topodiabad">${esc(bd.msg)}</p>` : "")
+      + `<p class="sim-help muted" data-v="topomillhelp">${esc(t("Pockets go straight through along this axis. Their inside corners get the cutter's radius."))}</p>`;
     const loose = this.host.holes?.(st).n ?? 0;
-    return `<div class="sim-sec sim-topo"><h4>${esc(t("Lighten"))}</h4>${target}${level}`
-      + `<p class="sim-help muted">${esc(t("Faces that must stay, such as mounting faces: Keep solid on the bar. Faces with a support or a load stay anyway."))}</p>`
+    return `<div class="sim-sec sim-topo"><h4>${esc(t("Lighten"))}</h4>${target}${level}${make}`
       + (loose ? `<p class="sim-note" data-v="topoholes">${esc(t("Round holes left free to change: {n}", { n: loose }))} <button class="btn small" data-a="topokeepholes"${dis}>${esc(t("Keep them all"))}</button></p>` : "")
       + `</div>`
       + this.resultsHtml(st);
@@ -117,7 +128,13 @@ export class TopoView {
     }
     const go = (label: string, primary: boolean) => `<button class="btn small${primary ? " primary" : ""}" data-a="toposolve"${this.solving ? " disabled" : ""}>${esc(t(label))}</button>`;
     const k = this.kept(st);
-    if (!k) return head + `<p class="sim-note muted" data-v="toponone">${esc(t("Not solved yet."))}</p>${go("Solve", true)}</div>`;
+    if (!k) {
+      const needs = this.host.needs?.(st) ?? [];
+      if (needs.length) return head + `<p class="sim-note muted" data-v="toponone">${esc(t("Not solved yet."))}</p>`
+        + `<p class="sim-note" data-v="toponeeds">${esc(t("Before solving, add: {list}.", { list: needs.join(", ") }))}</p>`
+        + `<button class="btn small" data-a="toposolve" disabled title="${esc(t("Before solving, add: {list}.", { list: needs.join(", ") }))}">${esc(t("Solve"))}</button></div>`;
+      return head + `<p class="sim-note muted" data-v="toponone">${esc(t("Not solved yet."))}</p>${go("Solve", true)}</div>`;
+    }
     const stale = k.key !== this.host.keyOf(st), o = k.out;
     let html = head;
     if (stale) html += `<p class="sim-prob" data-v="topostale">${esc(t("Out of date: the model or the study changed."))}</p>`;
@@ -131,9 +148,13 @@ export class TopoView {
       + dd("toposteps", t("Steps"), String(o.steps.length))
       + `</dl>`;
     html += `<p class="sim-note muted" data-v="topogrid">${esc(t("{n} cells of {h} mm, {s} s", { n: o.live.toLocaleString(), h: num(o.grid.h, 3), s: num(k.ms / 1000, 3) }))}</p>`;
-    html += `<p class="sim-note muted" data-v="topoadvice">${esc(t("Opens this shape in a new document with a static study to check it. Its surface is faceted, so model the finished design over it."))}</p>`;
-    const partWhy = !this.host.makePart ? t("Only a part can be made from a part's study.") : stale ? t("Solve again first: the result is out of date.") : this.making ? t("A part is being made.") : "";
+    const mill = topoOf(st).mill;
+    html += `<p class="sim-note muted" data-v="topoadvice">${esc(mill
+      ? t("Opens a new document with the pockets cut through and a static study to check it. They are one sketch, so they can be edited.")
+      : t("Opens this shape in a new document with a static study to check it. Its surface is faceted, so model the finished design over it."))}</p>`;
+    const partWhy = !this.host.makePart || (mill && !this.host.makeMilled) ? t("Only a part can be made from a part's study.") : stale ? t("Solve again first: the result is out of date.") : this.making ? t("A part is being made.") : "";
     const part = `<button class="btn small${stale ? "" : " primary"}" data-a="topopart"${partWhy || this.solving ? ` disabled title="${esc(partWhy)}"` : ""}>${esc(t(this.making ? "Making the part…" : "Make a part"))}</button>`;
+    if (stale) html += `<p class="sim-note muted" data-v="topopartwhy">${esc(t("Make a part is off until the study is solved again."))}</p>`;
     html += `<p class="sim-acts">${part} <button class="btn small" data-a="toposhow" aria-pressed="${this.shown}">${esc(t(this.shown ? "Hide the shape" : "Show the shape"))}</button> ${go("Solve again", stale)}</p>`;
     return html + `</div>`;
   }
@@ -160,6 +181,39 @@ export class TopoView {
       this.refocus(k);
       return true;
     }
+    if (k === "topomake") {
+      const on = el.value === "mill";
+      if (on !== !!topoOf(st).mill) {
+        const along = this.thinAxis();
+        this.bad.delete("topodia");
+        this.host.change(t(on ? "Made by milling" : "Made by 3D printing"), s => {
+          const { mill: _, ...rest } = topoOf(s);
+          s.topo = on ? { ...rest, mill: { along, dia: DEFAULT_DIA } } : rest;
+        });
+      }
+      this.refocus(k);
+      return true;
+    }
+    if (k === "topoaxis") {
+      const v = Number(el.value), m = topoOf(st).mill;
+      if (m && (v === 0 || v === 1 || v === 2) && v !== m.along) this.host.change(t("Tool direction"), s => { s.topo = { ...topoOf(s), mill: { ...m, along: v } }; });
+      this.refocus(k);
+      return true;
+    }
+    if (k === "topodia") {
+      const v = parseDia(el.value), m = topoOf(st).mill;
+      if (!m) return true;
+      if (v == null) {
+        this.bad.set(k, { text: el.value, msg: t("Type a diameter from {a} to {b} mm.", { a: DIA_MIN, b: DIA_MAX }) });
+        this.host.render(); this.refocus(k);
+        return true;
+      }
+      this.bad.delete(k);
+      if (v !== m.dia) this.host.change(t("Cutter diameter"), s => { s.topo = { ...topoOf(s), mill: { ...m, dia: v } }; });
+      else this.host.render();
+      this.refocus(k);
+      return true;
+    }
     if (k === "topolevel") {
       const v = el.value as TopoLevel;
       if (LEVELS.includes(v)) this.host.change(t("Grid"), s => { s.topo = { ...topoOf(s), level: v }; });
@@ -167,6 +221,15 @@ export class TopoView {
       return true;
     }
     return false;
+  }
+
+  /** The axis the part is thinnest along: the usual way to lay a plate on the machine's table. */
+  private thinAxis(): 0 | 1 | 2 {
+    const g = this.host.model()?.geometry;
+    if (!g) return 2;
+    g.computeBoundingBox();
+    const s = g.boundingBox!.getSize(new THREE.Vector3()).toArray();
+    return s[0] < s[1] && s[0] < s[2] ? 0 : s[1] < s[2] ? 1 : 2;
   }
 
   private refocus(k: string) {
@@ -197,6 +260,11 @@ export class TopoView {
     if (!st || !k || this.making || !this.host.makePart || k.key !== this.host.keyOf(st)) return;
     this.making = true; this.host.render();
     try {
+      const m = topoOf(st).mill;
+      if (m && this.host.makeMilled) {
+        await this.host.makeMilled(millPockets(k.out.grid, k.out.x, k.out.kind, { along: m.along, radius: m.dia / 2, target: topoOf(st).target }), st);
+        return;
+      }
       const tris = largestPiece(isoSurface(k.out.grid, k.out.x, k.out.kind, this.iso, PART_GROW));
       await this.host.makePart(tris, st);
     } finally { this.making = false; this.host.render(); }
@@ -288,7 +356,7 @@ export class TopoView {
     const share = this.shapeShare;
     return `<div class="ana-head"><strong>${esc(t("Topology result"))}</strong><button class="sim-ib" data-a="topoclose" title="${esc(t("Hide the shape"))}" aria-label="${esc(t("Hide the shape"))}">×</button></div>`
       + `<label class="ana-row"><span>${esc(t("Threshold"))}</span><input type="range" data-k="topoiso" min="${ISO_MIN}" max="${ISO_MAX}" step="0.01" value="${this.iso}" aria-valuetext="${num(this.iso, 2)}" /><output data-v="topoiso">${num(this.iso, 2)}</output></label>`
-      + `<p class="ana-note" data-v="toposhown">${esc(t("Shown: {p} of the part", { p: pct(share) }))}</p>`
+      + `<p class="ana-note" data-v="toposhown">${esc(t("Shown: {p} of the volume", { p: pct(share) }))}</p>`
       + `<p class="ana-note muted">${esc(t("Higher keeps only the surest material."))}</p>`;
   }
 
@@ -302,7 +370,7 @@ export class TopoView {
     const out = el.parentElement?.querySelector("[data-v=topoiso]");
     if (out) out.textContent = num(this.iso, 2);
     const st = this.host.study(), k = st ? this.kept(st) : null, shown = document.querySelector("#sim-legend [data-v=toposhown]");
-    if (k && shown) shown.textContent = t("Shown: {p} of the part", { p: pct(this.shapeShare) });
+    if (k && shown) shown.textContent = t("Shown: {p} of the volume", { p: pct(this.shapeShare) });
     el.setAttribute("aria-valuetext", num(this.iso, 2));
     return true;
   }

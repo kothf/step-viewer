@@ -71,6 +71,7 @@ import { parseKTable, kTableText, ktFactors, type KTable } from "./ktable";
 import { naturalH } from "./thermal";
 import { filmPieces, pieceSamples, pressureField } from "./flowLoad";
 import { TopoView } from "../topo/ui";
+import type { MillResult } from "../topo/mill";
 import { nearHole, roundHoles } from "../topo/holes";
 import { topoInput } from "../topo/prepare";
 import { TOPO_SUPPORTS, TOPO_LOADS } from "../topo/study";
@@ -89,6 +90,8 @@ export interface SimHost {
   viewer: Viewer;
   /** TO2: a new part from a topology study's kept shape (triangles in part mm); absent over assemblies. */
   makePart?(tris: Float32Array, st: Study): Promise<boolean>;
+  /** The milling variant: a new part with the pockets of `mill` cut through it. */
+  makeMilled?(mill: MillResult, st: Study): Promise<boolean>;
   /** The section planes of the view: their caps are painted with the results (FR-RES-030). */
   section: SectionManager;
   /** The part or assembly the studies live in. */
@@ -528,9 +531,11 @@ export class SimController {
       keyOf: st => { const doc = this.host.doc(); return doc ? this.keyOf(doc, st) : ""; },
       docId: () => this.host.doc()?.id ?? "",
       shapeShown: () => this.host.redraw(),
-      makePart: (tris, st) => (this.host.asm() || !this.host.makePart ? Promise.resolve(false) : this.host.makePart(tris, st)),
+      makePart: (tris, st) => (this.host.asm() || !this.host.makePart ? Promise.resolve(false) : this.host.makePart(tris, st).then(ok => this.madePart(ok))),
+      makeMilled: (mill, st) => (this.host.asm() || !this.host.makeMilled ? Promise.resolve(false) : this.host.makeMilled(mill, st).then(ok => this.madePart(ok))),
       holes: st => this.looseHoles(st),
       keepName: st => itemName(st, "keep", t),
+      needs: st => this.topoNeeds(st),
     });
     $("#sim-tools").addEventListener("click", e => {
       const f = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-fly]");
@@ -561,6 +566,26 @@ export class SimController {
       e.preventDefault(); row.click();
     });
     const pm = $("#sim-pm");
+    // ✓ / ✕ work on the first click after typing a value: pressing them keeps the focus in the field, so its change
+    // (which redraws the panel) does not replace the button under the pointer; ✓ takes the typed value first
+    // a click into another field of the panel: the field left fires change, the panel is drawn again and the clicked field is gone, so it is found again and focused
+    pm.addEventListener("pointerdown", e => {
+      const f = e.target as HTMLElement | null;
+      if (e.button !== 0 || !f || !/^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)) return;
+      const key = f.tagName + Object.entries(f.dataset).map(([k, v]) => `[data-${k.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}="${CSS.escape(v ?? "")}"]`).join("");
+      setTimeout(() => {
+        if (f.isConnected) return;
+        const now = pm.querySelector<HTMLElement>(key), a = document.activeElement;
+        if (now && !(a && a !== document.body && pm.contains(a))) now.focus();
+      }, 0);
+    }, true);
+    const okBtn = (e: Event) => (e.target as Element | null)?.closest?.(".pm-ok, .pm-cancel");
+    pm.addEventListener("pointerdown", e => { if (e.button === 0 && okBtn(e)) e.preventDefault(); }, true);
+    pm.addEventListener("click", e => {
+      const b = okBtn(e), f = document.activeElement;
+      if (!b || b.matches(".pm-cancel") || !(f instanceof HTMLInputElement) || !pm.contains(f)) return;
+      if (f.type !== "checkbox" && f.type !== "radio" && f.value !== f.defaultValue) f.dispatchEvent(new Event("change", { bubbles: true }));
+    }, true);
     pm.addEventListener("click", e => this.panelClick(e));
     pm.addEventListener("change", e => { if (e.target === this.tabbed) { this.tabbed = null; return; } this.panelChange(e.target as HTMLInputElement); });
     // Tab out of a changed value: the change redraws the panel, which lost the browser's place in the tab order
@@ -815,7 +840,7 @@ export class SimController {
     const fps = st.kind === "static" ? st.loads.filter(l => l.type === "flowp" && l.from && !(st.suppressed ?? []).includes(l.id)).map(l => [l.id, this.flow.pressureKey(l.from!)]) : [];
     if (fps.length) parts.push(["flowp", fps]);
     if (st.kind === "modal") parts.push("modal");
-    else if (st.kind === "topology") parts.push(["topology", st.topo ?? null]);
+    else if (st.kind === "topology") parts.push(["topology", st.topo ? { ...st.topo, mill: st.topo.mill ? st.topo.mill.along : undefined } : null]);
     else if (st.kind === "buckling") parts.push("buckling");
     else if (st.kind === "thermal") parts.push(this.powerCases(st).length ? ["thermal", st.cases!.map(c => [c.id, c.off])] : "thermal");
     else if (st.cases?.length) parts.push(st.cases.map(c => [c.id, c.off]));
@@ -2318,6 +2343,20 @@ export class SimController {
    * FR-FCPL-002, Solve together: the flow studies (walls at this study's temperatures) and this thermal study
    * (films from them) in turn, until the hottest point moves less than `rec.tol` K, at most `TOGETHER_ROUNDS` rounds.
    */
+  /** What a topology study lacks before Solve can run, as short phrases in the order to add them. */
+  /** After Make a part: the new part's check study is what comes next, so its Study tab is shown, not the Features tree. */
+  private madePart(ok: boolean): boolean {
+    if (ok) setTimeout(() => this.open(), 0);
+    return ok;
+  }
+
+  private topoNeeds(st: Study): string[] {
+    const doc = this.host.doc(), off = new Set(st.suppressed ?? []), out: string[] = [];
+    if (doc && !this.host.asm() && !this.matOf(doc)) out.push(t("a material"));
+    if (!st.supports.some(s => !off.has(s.id))) out.push(t("a support"));
+    if (!st.loads.some(l => !off.has(l.id))) out.push(t("a load"));
+    return out;
+  }
   /** A topology study: the part's faces as the solver reads them, checked, then the voxel solve in its own worker. */
   private async solveTopo(st: Study, m: NonNullable<ReturnType<SimController["matOf"]>>) {
     if (this.topo.busy) return;
@@ -3275,16 +3314,17 @@ export class SimController {
       case "E-SIM-ONESPIN": return t("{name}: a study takes one centrifugal load.", { name });
       case "E-SIM-HINGE": return t("{name}: a hinge needs cylindrical faces on one axis.", { name });
       case "E-SIM-SINGULAR": return t("The solver could not solve this set-up. Check the supports.");
-      case "E-TOP-EMPTY": return t("The part is too thin for this accuracy: no cell lies inside it. Pick a finer accuracy.");
-      case "E-TOP-SUPPORT": return rest ? t("{name}: a topology study takes fixed, sliding and direction supports on faces.", { name }) : t("No support holds the part at this accuracy. Pick a finer accuracy or larger faces.");
+      case "E-TOP-EMPTY": return t("The part is too thin for this grid: no cell lies inside it. Pick a finer grid.");
+      case "E-TOP-SUPPORT": return rest ? t("{name}: a topology study takes fixed, sliding and direction supports on faces.", { name }) : t("No support holds the part on this grid. Pick a finer grid or larger faces.");
       case "E-TOP-LOAD": return rest ? t("{name}: a topology study takes forces and pressures on faces.", { name }) : t("A topology study takes forces and pressures on faces only.");
       case "E-TOP-BODYLOAD": return t("{name}: a topology study takes no weight or spinning loads yet. Leave it out of the analysis.", { name });
       case "E-TOP-BODIES": return t("The part has {n} bodies. Join them into one with Combine, then solve.", { n: rest });
       case "E-TOP-NOSUPPORT": return t("Add a support first.");
       case "E-TOP-NOLOAD": return t("Add a load first.");
-      case "E-TOP-MISS": return t("{name}: its faces are too small for this accuracy. Pick a finer accuracy or larger faces.", { name });
+      case "E-TOP-ZERO": return t("{name} is 0, so there is nothing to carry. Type its size, then solve.", { name });
+      case "E-TOP-MISS": return t("{name}: its faces are too small for this grid. Pick a finer grid or larger faces.", { name });
       case "E-TOP-KEEP": return t("The faces kept solid already hold more material than the share to keep. Raise the share to keep, or keep fewer faces.");
-      case "E-TOP-WORKER": return t("The topology solve stopped with an error. Try a coarser accuracy.");
+      case "E-TOP-WORKER": return t("The topology solve stopped with an error. Try a coarser grid.");
       default: return t("The analysis failed: {msg}", { msg });
     }
   }
@@ -5796,7 +5836,7 @@ export class SimController {
     }
     if (st?.kind === "topology" && !away && !asm) {
       const fresh = !!this.topo.freshOf(st), tBusy = busy || this.topo.busy;
-      el.innerHTML = pick + sep + group(t("Study"), btn("new", t("New study"), t("New static study of this part"), { dis: tBusy }) + btn("newtopology", t("Topology study"), t(TOPO_TIP), { dis: tBusy }) + btn("mat", t("Material"), t("The part's material: elastic modulus, Poisson's ratio, strength"), { dis: tBusy }))
+      el.innerHTML = pick + sep + group(t("Study"), btn("new", t("Static study"), t("New static study of this part"), { dis: tBusy }) + btn("newtopology", t("Topology study"), t(TOPO_TIP), { dis: tBusy }) + btn("mat", t("Material"), t("The part's material: elastic modulus, Poisson's ratio, strength"), { dis: tBusy }))
         + sep + group(t("Supports"), (["fixed", "sliding", "dirs"] as SupportType[]).map(k => btn(k, t(SUPPORT_LABEL[k]), t(TIP[k]), { dis: tBusy })).join(""))
         + sep + group(t("Loads"), (["force", "pressure"] as LoadType[]).map(k => btn(k, t(LOAD_LABEL[k]), t(TIP[k]), { dis: tBusy })).join(""))
         + sep + group(t("Lighten"), btn("keep", t(KEEP_SOLID), t("Faces that must stay as they are, such as bolt holes and mounting faces"), { dis: tBusy }))
@@ -5890,7 +5930,7 @@ export class SimController {
       // topology: supports, loads and faces to keep, then the Lighten and Results sections of its own
       html += `<div class="sim-sec"><h4>${esc(t("Supports"))}</h4><ul class="sim-list">${st.supports.map(s => row(s, false)).join("") || none(this.addFromBar([...TOPO_SUPPORTS]))}</ul></div>`
         + `<div class="sim-sec sim-loads"><h4>${esc(t("Loads"))}</h4><ul class="sim-list">${st.loads.map(l => row(l, true)).join("") || none(this.addFromBar([...TOPO_LOADS]))}</ul></div>`
-        + `<div class="sim-sec sim-keep"><h4>${esc(t(KEEP_SOLID))}</h4><ul class="sim-list">${(st.refine ?? []).map(r => row(r, false)).join("") || none(t("None: every face may change. Pick the faces that must stay in the Simulation tab."))}</ul></div>`
+        + `<div class="sim-sec sim-keep"><h4>${esc(t(KEEP_SOLID))}</h4><ul class="sim-list">${(st.refine ?? []).map(r => row(r, false)).join("") || none(t("Faces with a support or a load stay anyway. To keep others, such as mounting faces: Keep solid on the bar."))}</ul></div>`
         + this.topo.treeHtml(st);
       el.innerHTML = html;
       this.foldSections(el, "structural");

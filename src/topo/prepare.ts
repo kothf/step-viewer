@@ -24,6 +24,11 @@ export function topoInput(st: Study, geo: SimBody, mat: TopoMaterial): TopoPrep 
   if (problem.problems.length) return { problems: problem.problems };
   const loadIds = loads.map(l => l.id);
   if (problem.loads.length !== loadIds.length) return { problems: [{ code: "E-TOP-LOAD" }] };
+  // a load of nothing gives no shape (every cell would be as good as any other)
+  for (let i = 0; i < problem.loads.length; i++) {
+    const l = problem.loads[i], f = l.force;
+    if (!(f ? Math.hypot(f[0], f[1], f[2]) > 0 : Math.abs(l.pressure ?? 0) > 0)) return { problems: [{ id: loadIds[i], code: "E-TOP-ZERO" }] };
+  }
   const keep: Float64Array[] = [];
   for (const r of st.refine ?? []) {
     if (r.type !== "keep" || off.has(r.id)) continue;
@@ -33,5 +38,5 @@ export function topoInput(st: Study, geo: SimBody, mat: TopoMaterial): TopoPrep 
     keep.push(tris);
   }
   const tp = topoOf(st);
-  return { input: { tris: geo.tris, problem, loadIds, keep, E: mat.E * 1000, nu: mat.nu, budget: LEVEL_CELLS[tp.level], target: tp.target } };
+  return { input: { tris: geo.tris, problem, loadIds, keep, E: mat.E * 1000, nu: mat.nu, budget: LEVEL_CELLS[tp.level], target: tp.target, ...(tp.mill ? { along: tp.mill.along } : {}) } };
 }

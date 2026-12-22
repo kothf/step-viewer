@@ -8,6 +8,25 @@ export interface TopoSetup {
   /** Share of the part's volume to keep, 0.1..0.9. */
   target: number;
   level: TopoLevel;
+  /** FR-TOP-016: made by milling (pockets through the part along the tool); absent = 3D printing, any shape. */
+  mill?: TopoMill;
+}
+
+export interface TopoMill {
+  /** The axis the cutter runs along. */
+  along: 0 | 1 | 2;
+  /** Cutter diameter, mm: inside corners of the pockets get its radius. */
+  dia: number;
+}
+
+export const DEFAULT_DIA = 6, DIA_MIN = 0.5, DIA_MAX = 100;
+
+/** A typed cutter diameter in mm; null when it is not a number in range. */
+export function parseDia(text: string): number | null {
+  const s = text.replace(",", ".").replace(/mm$/i, "").replace(/мм$/i, "").trim();
+  if (!/^\d*\.?\d+$/.test(s)) return null;
+  const v = Number(s);
+  return v >= DIA_MIN && v <= DIA_MAX ? Math.round(v * 1000) / 1000 : null;
 }
 
 export const DEFAULT_TOPO: TopoSetup = { target: 0.4, level: "medium" };
@@ -22,7 +41,7 @@ export const TOPO_PROJECT = 8;
 
 export function topoOf(st: Study): TopoSetup {
   const t = st.topo;
-  return { target: t?.target ?? DEFAULT_TOPO.target, level: t?.level ?? DEFAULT_TOPO.level };
+  return { target: t?.target ?? DEFAULT_TOPO.target, level: t?.level ?? DEFAULT_TOPO.level, ...(t?.mill ? { mill: t.mill } : {}) };
 }
 
 /** A typed share: "40", "40 %" or "0.4" all mean 40 %; null when it is not a number in range. */
