@@ -1,6 +1,7 @@
 // The Vault menu (FR-PDM-002/080): the header's Vault button. With no vault open it creates or opens one, in
 // a folder on disk or in the browser; with a vault open it has the commands for the document on screen
 // (Save to vault, Check out, Check in, History…) and the vault itself. The Vault tab stays the file list.
+import { MI, iconSlot, menuIcon } from "../menuIcons";
 import { tApp } from "../desktop";
 import { t } from "../i18n";
 import { vaultFolders } from "./folders";
@@ -127,7 +128,7 @@ export class VaultMenu {
     this.el.innerHTML = items.map(it => {
       if (it === "-") return "<hr />";
       if ("head" in it) return `<div class="vm-h">${esc(it.head)}${it.name ? `: <b translate="no">${esc(it.name)}</b>` : ""}</div>`;
-      return `<button role="menuitem" data-v="${esc(it.id)}"${it.on === false ? " disabled" : ""}${it.title ? ` title="${esc(it.title)}"` : ""}${it.title && it.on === false ? ` aria-description="${esc(it.title)}"` : ""}><span class="fm-l"${it.name ? ' translate="no"' : ""}>${esc(it.label)}</span>${it.note ? `<span class="fm-k">${esc(it.note)}</span>` : ""}</button>`;
+      return `<button role="menuitem" data-v="${esc(it.id)}"${it.on === false ? " disabled" : ""}${it.title ? ` title="${esc(it.title)}"` : ""}${it.title && it.on === false ? ` aria-description="${esc(it.title)}"` : ""}>${iconSlot(it.id.startsWith("folder:") ? MI.folder : it.id.startsWith("ws:") ? MI.vault : menuIcon(it.label))}<span class="fm-l"${it.name ? ' translate="no"' : ""}>${esc(it.label)}</span>${it.note ? `<span class="fm-k">${esc(it.note)}</span>` : ""}</button>`;
     }).join("");
     this.el.hidden = false;
     btn.setAttribute("aria-expanded", "true");

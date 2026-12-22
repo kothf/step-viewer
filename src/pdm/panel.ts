@@ -1,6 +1,7 @@
 // The Vault tab (FR-PDM-002, 080): create or open a vault, list its files with their state, version and lock,
 // and the commands Check out, Check in, Undo check-out, Get latest, History (open a version, roll back),
 // Add files, Save the open part to the vault, the audit trail and the integrity check.
+import { menuIcon } from "../menuIcons";
 import { tApp } from "../desktop";
 import { onLangChange, t, tAs } from "../i18n";
 import { confirmModal, storage, toast, trapFocus } from "../ui";
@@ -1682,7 +1683,7 @@ export class VaultPanel {
     const menu = this.menuEl();
     // No separators at the ends or twice in a row.
     const list = items.filter((it, k, a) => it || (k > 0 && k < a.length - 1 && a[k - 1] && a.slice(k + 1).some(Boolean)));
-    menu.innerHTML = list.map((it, k) => (it ? `<button role="menuitem" tabindex="-1" data-k="${k}"${it[3] ? ` data-v="${it[3]}"` : ""}${it[2] ? ' class="v-menu-main"' : ""}>${esc(it[0])}</button>` : `<hr role="separator" />`)).join("");
+    menu.innerHTML = list.map((it, k) => (it ? `<button role="menuitem" tabindex="-1" data-k="${k}"${it[3] ? ` data-v="${it[3]}"` : ""}${it[2] ? ' class="v-menu-main"' : ""}><span class="mc-i" aria-hidden="true">${menuIcon(it[0])}</span>${esc(it[0])}</button>` : `<hr role="separator" />`)).join("");
     menu.hidden = false;
     // Measured at the corner, so the last place does not squeeze it; a window resize closes it.
     menu.style.left = menu.style.top = "0px";
