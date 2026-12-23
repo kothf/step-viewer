@@ -8,7 +8,7 @@
 
 import { englishOf } from "./i18n";
 
-const S = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const S = (d: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 
 /** The menu glyphs by name. */
 export const MI = {
@@ -28,6 +28,13 @@ export const MI = {
   unsuppress: S('<circle cx="8" cy="8" r="5.5"/><path d="M5.5 8.2l1.8 1.8 3.4-3.6"/>'),
   fit: S('<path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/><rect x="5" y="5" width="6" height="6"/>'),
   zoom: S('<circle cx="7" cy="7" r="4.5"/><path d="M10.3 10.3L14 14M5 7h4M7 5v4"/>'),
+  // a standard view: the cube with the face looked at filled (back, left and bottom: seen through the cube)
+  viewFront: S('<path d="M8 1.8l5.5 3.1v6.2L8 14.2l-5.5-3.1V4.9z"/><path d="M2.5 4.9L8 8l5.5-3.1M8 8v6.2"/><path d="M2.5 4.9L8 8v6.2l-5.5-3.1z" fill="currentColor"/>'),
+  viewRight: S('<path d="M8 1.8l5.5 3.1v6.2L8 14.2l-5.5-3.1V4.9z"/><path d="M2.5 4.9L8 8l5.5-3.1M8 8v6.2"/><path d="M13.5 4.9L8 8v6.2l5.5-3.1z" fill="currentColor"/>'),
+  viewTop: S('<path d="M8 1.8l5.5 3.1v6.2L8 14.2l-5.5-3.1V4.9z"/><path d="M2.5 4.9L8 8l5.5-3.1M8 8v6.2"/><path d="M8 1.8l5.5 3.1L8 8 2.5 4.9z" fill="currentColor"/>'),
+  viewBack: S('<path d="M8 1.8l5.5 3.1v6.2L8 14.2l-5.5-3.1V4.9z"/><path d="M2.5 11.1L8 8l5.5 3.1M8 8V1.8"/><path d="M8 1.8l5.5 3.1v6.2L8 8z" fill="currentColor"/>'),
+  viewLeft: S('<path d="M8 1.8l5.5 3.1v6.2L8 14.2l-5.5-3.1V4.9z"/><path d="M2.5 11.1L8 8l5.5 3.1M8 8V1.8"/><path d="M8 1.8L2.5 4.9v6.2L8 8z" fill="currentColor"/>'),
+  viewBottom: S('<path d="M8 1.8l5.5 3.1v6.2L8 14.2l-5.5-3.1V4.9z"/><path d="M2.5 11.1L8 8l5.5 3.1M8 8V1.8"/><path d="M2.5 11.1L8 8l5.5 3.1L8 14.2z" fill="currentColor"/>'),
   normal: S('<path d="M2 12l4-3h8l-4 3z"/><path d="M9 10.5V2.5M7 4.5l2-2 2 2"/>'),
   view: S('<path d="M8 1.8l5.5 3.1v6.2L8 14.2l-5.5-3.1V4.9z"/><path d="M2.5 4.9L8 8l5.5-3.1M8 8v6.2"/>'),
   sketch: S('<path d="M2 13h12"/><path d="M3 11l3-7 3 5 2-3 2 5"/>'),
@@ -123,6 +130,13 @@ export const MI = {
   points: S('<circle cx="3.5" cy="12" r="1.2"/><circle cx="8" cy="5" r="1.2"/><circle cx="12.5" cy="9" r="1.2"/>'),
   units: S('<path d="M1.5 6h13v4h-13z"/><path d="M4 6v2M6.5 6v1.5M9 6v2M11.5 6v1.5"/>'),
   lang: S('<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12"/>'),
+  scissors: S('<circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.8 10L12 2.5M10.2 10L4 2.5"/>'),
+  panelLeft: S('<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M6 2.5v11"/><path d="M3 5h1.5M3 7h1.5M3 9h1.5"/>'),
+  panelRight: S('<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M10 2.5v11"/><path d="M11.5 5H13M11.5 7H13M11.5 9H13"/>'),
+  fullscreen: S('<path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/>'),
+  keyboard: S('<rect x="1.5" y="4" width="13" height="8" rx="1"/><path d="M4 6.5h.01M6.5 6.5h.01M9 6.5h.01M11.5 6.5h.01M5 9.5h6"/>'),
+  news: S('<path d="M2.5 3h9v10h-9z"/><path d="M11.5 6h2v6a1 1 0 0 1-2 0"/><path d="M4.5 5.5h5M4.5 8h5M4.5 10.5h3"/>'),
+  bug: S('<path d="M3 14V2.5"/><path d="M3 3h9l-2 3 2 3H3"/>'),
   theme: S('<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor"/>'),
   sheet: S('<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/>'),
   sheetAdd: S('<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M8 7.5v5M5.5 10h5"/>'),
@@ -147,9 +161,23 @@ export type MenuIconName = keyof typeof MI;
 // Rules in order: the first whose pattern matches the label's English text wins.
 const RULES: [RegExp, MenuIconName][] = [
   [/assistant/, "ai"],
+  // the desktop app's own menu bar
+  [/^(light|dark) theme/, "theme"],
+  [/full screen/, "fullscreen"],
+  [/^left panel/, "panelLeft"],
+  [/^right panel/, "panelRight"],
+  [/^english$|^русский$|language|website/, "lang"],
+  [/keyboard/, "keyboard"],
+  [/what's new/, "news"],
+  [/report a problem/, "bug"],
+  [/^about/, "info"],
+  [/^contents$|getting started/, "help"],
+  [/^linkage/, "linkage"],
+  [/^make part/, "part"],
   [/^pack and go/, "pack"],
   [/^macros?\b/, "macro"],
   [/^plugins?\b/, "plugin"],
+  [/^cut$|^cut to clipboard/, "scissors"],
   [/^undo check-?out/, "undo"],
   [/^undo\b/, "undo"],
   [/^redo\b/, "redo"],
@@ -181,6 +209,12 @@ const RULES: [RegExp, MenuIconName][] = [
   [/zoom to fit|^fit\b/, "fit"],
   [/^zoom/, "zoom"],
   [/normal to/, "normal"],
+  [/^front$/, "viewFront"],
+  [/^right$/, "viewRight"],
+  [/^top$/, "viewTop"],
+  [/^back$/, "viewBack"],
+  [/^left$/, "viewLeft"],
+  [/^bottom$/, "viewBottom"],
   [/isometric|^front|^back$|^top$|^bottom$|^left$|^right$|trimetric|dimetric|current view/, "view"],
   [/^roll back|roll to previous/, "rollUp"],
   [/^roll forward|roll to end/, "rollDown"],

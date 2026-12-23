@@ -918,7 +918,7 @@ export class DrawingWorkspace {
           ${cmdButton('data-a="std3"', ICON.std3, "Standard 3 views", "Standard 3 views: front, top and side, lined up")}
           ${cmdButton('data-a="assist"', ICON.assist, "Complete drawing", "Complete drawing: views, a section through the bores, dimensions and the title block, as one Undo step")}
           <div class="drw-dd">${cmdButton('data-a="model"', ICON.model, "Model view", "Model view: pick an orientation, then place it on the sheet", true)}
-            <div class="drw-menu" role="menu" hidden>${(Object.keys(ORIENT_NAMES) as Orient[]).map(o => `<button role="menuitem" data-orient="${o}">${o === "iso" ? MI.normal : MI.view}<span>${esc(t(ORIENT_NAMES[o]))}</span></button>`).join("")}</div></div>
+            <div class="drw-menu" role="menu" hidden>${(Object.keys(ORIENT_NAMES) as Orient[]).map(o => `<button role="menuitem" data-orient="${o}">${menuIcon(ORIENT_NAMES[o])}<span>${esc(t(ORIENT_NAMES[o]))}</span></button>`).join("")}</div></div>
           ${cmdButton('data-a="proj"', ICON.proj, "Projected view", "Projected view: move the cursor around a view and click")}
           <div class="drw-dd">${cmdButton('data-a="section"', ICON.section, "Section", "Section view: draw the cutting line on a view, then place the section", true)}
             <div class="drw-menu" role="menu" hidden>

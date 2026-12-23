@@ -24376,7 +24376,7 @@ return res.maxDisplacement;`);
     await ctx.close();
   }
   if (inShard(7)) {
-    // model 1.1026: Merge result joins the faces a boss leaves flush with the body; older parts join them when opened, if nothing else changes.
+    // model 1.1027: Merge result joins the faces a boss leaves flush with the body; older parts join them when opened, if nothing else changes.
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const jp = await ctx.newPage();
     jp.on("pageerror", e => errors.push(e.message));
@@ -24415,7 +24415,7 @@ return res.maxDisplacement;`);
     const tinted = { ...(await facts()), flag: await jp.evaluate(() => window.__sv.model.store.doc.joinFaces ?? null) };
     check(joined.ok && joined.n === 6 && !joined.end && Math.abs(joined.v - 144000) < 0.5 && after.ok && after.n === 6 && after.end === "f1:end" && !after.dirty && !after.toasts && Math.abs(after.v - 144000) < 0.5
       && tinted.ok && tinted.n === 10 && tinted.flag === null,
-      `model 1.1026: a boss flush with the body leaves one face per side; an older part opens joined, one with a colour on the boss's face keeps its seams (${JSON.stringify({ joined, after, tinted })})`);
+      `model 1.1027: a boss flush with the body leaves one face per side; an older part opens joined, one with a colour on the boss's face keeps its seams (${JSON.stringify({ joined, after, tinted })})`);
     await ctx.close();
   }
 } catch (err) {
