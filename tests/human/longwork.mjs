@@ -4,10 +4,10 @@
 // N = edits in A (default 120), BIG = folder of big-a/big-b, PLATE = the plate STEP of tests/fixtures/big/make-big.ts.
 import { execSync } from "node:child_process";
 import { mkdirSync, writeFileSync, existsSync } from "node:fs";
-import { open, snap, check, idle, results, OUT, finish, makeBlock, openFiles } from "./lib.mjs";
+import { open, snap, check, idle, results, OUT, finish, makeBlock, openFiles, saveModel } from "./lib.mjs";
 import { num } from "./funclib.mjs";
 
-const ONLY = (process.env.ONLY ?? "ABCEG").toUpperCase();
+const ONLY = (process.env.ONLY ?? "ABCEFG").toUpperCase();
 const N = +(process.env.N ?? 120);
 const BIG = process.env.BIG ?? "/mnt/project-files/improvements/bigasm";
 const PLATE = process.env.PLATE ?? "/tmp/lw/large/big-many.step";
@@ -201,6 +201,33 @@ async function sectionE() {
   await finish(browser, pg);
 }
 
+async function sectionF() {
+  const { browser, pg } = await open("lw-f", "&nolight");
+  await makeBlock(pg, 60, 40, 10);
+  for (let i = 0; i < 20; i++) await editDepth(pg, 11 + i);
+  const pdirty = () => pg.evaluate(() => window.__sv.model.store.dirty);
+  const saved = await saveModel(pg, `${OUT}/lw-saved`, "Long session");
+  const p0 = await pdirty();
+  await editDepth(pg, 55);
+  const p1 = await pdirty();
+  await key(pg, "Control+z"); await idle(pg);
+  const p2 = await pdirty();
+  check("F2", !p0 && p1 && !p2, "part: clean after save, dirty after an edit, clean again after undoing it", { saved: !!saved, after: [p0, p1, p2] }, await snap(pg, "f2"));
+  // the same on an assembly after a long session of hides
+  await openFiles(pg, [`${BIG}/big-a.mcadasm`]);
+  await pg.waitForFunction(() => window.__sv.asm?.active && window.__sv.asm.doc?.components?.length > 0, null, { timeout: 600000 });
+  await idle(pg);
+  const adirty = () => pg.evaluate(() => window.__sv.asm.dirty);
+  const a0 = await adirty();
+  const id = await pg.evaluate(() => window.__sv.asm.doc.components[3].id), row = pg.locator(`#asm-tree .ft-row[data-id="${id}"]`);
+  await row.scrollIntoViewIfNeeded(); await row.hover(); await row.locator('[data-a="hide"]').click(); await idle(pg);
+  const a1 = await adirty();
+  await key(pg, "Control+z"); await idle(pg);
+  const a2 = await adirty();
+  check("F2b", !a0 && a1 && !a2, "assembly: clean when opened, dirty after a hide, clean again after undoing it", { after: [a0, a1, a2] }, await snap(pg, "f2b"));
+  await finish(browser, pg);
+}
+
 async function sectionG() {
   const { browser, pg } = await open("lw-g", "&nolight&nocache");
   const heaps = [], rs = [], times = [];
@@ -229,6 +256,7 @@ try {
   if (ONLY.includes("B")) await sectionB();
   if (ONLY.includes("C")) { await sectionC("big-a", "C", 40); if (!process.env.NOBIG) await sectionC("big-b", "C6", 30); }
   if (ONLY.includes("E")) await sectionE();
+  if (ONLY.includes("F")) await sectionF();
   if (ONLY.includes("G")) await sectionG();
 } finally {
   const md = ["# Long work on big projects: results", "", `Run ${new Date().toISOString()}`, "",
