@@ -3,7 +3,7 @@ import "./keyLayout";
 import "./userConfig";
 import { isSnapOf } from "./undoSnap";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
-import { MI, iconSlot } from "./menuIcons";
+import { MI, iconSlot, menuIcon } from "./menuIcons";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
 import { showSelStatus } from "./selStatus";
 import { nativeFree, nativeImportOn } from "./nativeImport";
@@ -3531,7 +3531,7 @@ function viewsMenu(btn: HTMLElement) {
     const it = document.createElement("button");
     it.setAttribute("role", "menuitem");
     it.dataset.view = v;
-    it.innerHTML = `${iconSlot(v === "normal" ? MI.normal : MI.view)}`;
+    it.innerHTML = iconSlot(v === "iso" ? MI.view : menuIcon(b.textContent ?? ""));
     it.append(b.textContent ?? "");
     it.title = b.title;
     it.addEventListener("click", () => { close(); b.click(); });
