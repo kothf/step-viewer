@@ -56,6 +56,45 @@ if (want("I4")) await err("I4", async () => {
   await pg.click('#hud [data-hud="section"]'); await sleep(600);
 });
 
+if (want("I2")) await err("I2", async () => {
+  // fillet, hole and shell made by the Macros window's example and the Shell command (real input), statuses read
+  await a.js(`window.__mcDesktopMenu("f:macros")`); await pg.waitForSelector("#mac-dlg[open]");
+  await pg.selectOption('#mac-dlg [data-a="example"]', "fillet"); await sleep(500);
+  await pg.click('#mac-dlg [data-a="run"]');
+  await pg.waitForFunction(() => /Volume/.test(document.querySelector("#mac-dlg .mac-out")?.textContent ?? ""), null, { timeout: 120000 });
+  const out = await pg.evaluate(() => document.querySelector("#mac-dlg .mac-out").textContent.replace(/\s+/g, " ").slice(0, 160));
+  await pg.click('#mac-dlg [data-a="close"]').catch(() => {}); await pg.idle();
+  const st = await pg.evaluate(() => { const l = window.__sv.model.last(); return { ok: (l?.statuses ?? []).every((s) => !s.error && s.status !== "error"), n: l?.statuses?.length ?? 0, v: l?.props?.volume }; });
+  shot("I2-fillet");
+  const v = Number(/Volume, mm³:\s*([\d.]+)/.exec(out)?.[1]);
+  row("I2", st.ok && Math.abs(v - (125000 - 4 * 25 * (4 - Math.PI) * 50)) < 1, `Box with rounded vertical edges (R5): "${out}", ${st.n} features, all rebuilt ${st.ok}`);
+});
+
+if (want("I11")) await err("I11", async () => {
+  await a.js(`window.__mcDesktopMenu("c:#help-btn")`);
+  await pg.waitForSelector("#help-q", { timeout: 20000 });
+  await pg.fill("#help-q", "fillet"); await sleep(1500);
+  const found = await pg.evaluate(() => ({ n: document.querySelector("#help-n")?.textContent ?? "", hits: document.querySelectorAll("#help-found [data-go], #help-found [data-topic]").length }));
+  const tryIt = await pg.evaluate(() => document.querySelectorAll(".hp-try[data-try]").length);
+  shot("I11-help");
+  row("I11", found.hits > 0, `Help search "fillet": ${found.hits} results (${found.n}); Try it buttons on the page ${tryIt}`);
+  await pg.press("Escape"); await sleep(500);
+});
+
+if (want("I13")) await err("I13", async () => {
+  // a Russian layout: the key labelled Я sits where Z is; Ctrl+Z (sent as the Cyrillic key) still undoes
+  await a.js(`window.__mcDesktopMenu("f:new-part")`); await pg.idle();
+  await pg.click("#cm-t-features"); await pg.click('#mc-tools [data-c="plane"]'); await sleep(1200);
+  if (await pg.isVisible("#mc-ok")) await pg.click("#mc-ok"); await pg.idle();
+  const n0 = await pg.evaluate(() => window.__sv.model.store.doc.features.length);
+  x("setxkbmap -layout us,ru -option grp:alt_shift_toggle"); x("xdotool key --clearmodifiers ISO_Next_Group");
+  await a.js(`document.querySelector("canvas")?.focus(); document.activeElement?.blur?.()`);
+  x("xdotool key --clearmodifiers ctrl+Cyrillic_ya"); await sleep(1500);
+  const n1 = await pg.evaluate(() => window.__sv.model.store.doc.features.length);
+  x("setxkbmap -layout us");
+  row("I13", n1 === n0 - 1, `features ${n0} → ${n1} after Ctrl+Я in a Russian layout`);
+});
+
 if (want("I14")) await err("I14", async () => {
   const fps = await a.ajs(`const d = arguments[arguments.length - 1]; const v = window.__sv.viewer; let n = 0; const t0 = performance.now(); (function f() { v.controls?.rotateLeft?.(0.02); v.render?.(); n++; if (performance.now() - t0 < 3000) requestAnimationFrame(f); else d(n / ((performance.now() - t0) / 1000)); })();`);
   row("I14", fps >= 10, `${fps.toFixed(1)} frames per second while turning (software GL in Xvfb)`);

@@ -32,7 +32,7 @@ import { activate, addConfig, applyConfigTable, configTable, nextConfigName, rem
 import { download } from "../tools/exporters";
 import { evaluate, ExprError, isPlain } from "./expr";
 import { packPart, unpackPart, unpackPartFile, PART_EXT } from "./file";
-import { saveFailText, writeHandle } from "../saveFile";
+import { overwriteAsk, saveFailText, writeHandle } from "../saveFile";
 import { journalDrop, journalKeep, journalList, type JournalEntry } from "./journal";
 import { resultsOf, takeResults } from "../sim/resultsFile";
 import { decodePreview, encodePreview } from "./preview";
@@ -3453,6 +3453,10 @@ export class ModelController {
       if (w.showSaveFilePicker) {
         if (!this.handle || as) {
           this.handle = await w.showSaveFilePicker({ suggestedName: suggested, types: [{ description: "MöbiusCAD part", accept: { "application/zip": [PART_EXT] } }] });
+        } else {
+          const c = await overwriteAsk(this.handle, this.handle.name);
+          if (c === "as") { await this.save(true); return; }
+          if (!c) return;
         }
         named(this.handle.name);
         await this.beforeSave(this.handle.name);
