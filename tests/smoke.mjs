@@ -13054,6 +13054,7 @@ try {
     await mp.waitForFunction(() => window.__sv.model?.store);
     // Two 10 mm blocks side by side: their top, bottom and two sides stay split in two.
     await mp.evaluate(() => window.__sv.model.store.change("Two blocks", d => {
+      d.naming = 3; // keeps the seam between the flush blocks, for the heal to merge
       const P = (id, x, y) => ({ id, t: "point", x, y }), Ln = (id, a, b) => ({ id, t: "line", a, b });
       const sq = (id, x0, x1) => ({ id, type: "sketch", name: id, plane: { std: "XY" }, rels: [], dims: [], ents: [P(id + "1", x0, 0), P(id + "2", x1, 0), P(id + "3", x1, 10), P(id + "4", x0, 10), Ln(id + "a", id + "1", id + "2"), Ln(id + "b", id + "2", id + "3"), Ln(id + "c", id + "3", id + "4"), Ln(id + "d", id + "4", id + "1")] });
       d.features.push({ ...sq("a", 0, 10), name: "Sketch1" }, { id: "ea", type: "extrude", name: "Boss-Extrude1", sketch: "a", op: "boss", end: "blind", depth: { v: 5 } },
