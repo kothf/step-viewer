@@ -10778,7 +10778,7 @@ try {
     await mp.evaluate(() => window.__sv.asm.undo());
     await shown(2);
     await mp.waitForFunction(id => { const a = window.__sv.asm, i = a.shownIds.indexOf(id), d = window.__sv.viewer.parts[i]?.data; return d && Math.abs(d.bboxMax[2] - d.bboxMin[2] - 10) < 1e-3; }, boxId, { timeout: 60000 });
-    // 1.1033: the part has a tab of its own beside the assembly's, and the assembly's Undo reaches it.
+    // 1.1034: the part has a tab of its own beside the assembly's, and the assembly's Undo reaches it.
     const sep = await mp.evaluate(() => [...document.querySelectorAll("#doc-tabs [data-dt]")].map(b => b.title));
     await mp.locator('#doc-tabs .dt:not(.on) [data-dt][title*="opened from"]').first().click();
     await mp.waitForFunction(() => document.querySelector("#app").classList.contains("model") && document.querySelector("#mc-ret"));
@@ -10788,7 +10788,7 @@ try {
     await shown(2);
     const redo = await mp.evaluate(() => window.__sv.asm.redoStack.length);
     check(sep.length === own.tabs && sep.some(x => /^Assembly: /.test(x)) && sep.some(x => /^Part: .*opened from /.test(x)) && own.depth === 10 && redo === 1,
-      `asm 1.1033: Open part keeps the assembly's tab and gives the part its own; Undo in the assembly shows in the part's tab (FR-ASM-007, FR-DOC-003) (${JSON.stringify({ sep, own, redo })})`);
+      `asm 1.1034: Open part keeps the assembly's tab and gives the part its own; Undo in the assembly shows in the part's tab (FR-ASM-007, FR-DOC-003) (${JSON.stringify({ sep, own, redo })})`);
     check(lim.adv && lim.max === "25" && lim.sym === false && /^LimitDistance1 /.test(mated.row) && Math.abs(mated.z - 13) < 1e-3
       && st2.rows.join() === "Default,Display State 2" && st2.on === "Display State 2" && st2.op === 0.35 && st2.tr === true
       && !st1.hid && st1.op === 1 && st1.vop === 1 && st1.on === "Default"
@@ -23773,6 +23773,24 @@ return res.maxDisplacement;`);
   // 1.940: the Assistant (docs/FRS-ai.md AI1) with a stand-in OpenAI-compatible model: the reply's macro makes the
   // bracket in a new part, a Parameters edit rebuilds it with no request, Keep leaves one "AI: …" undo step.
   if (inShard(3)) {
+    // 1.1033: with no provider set up the request box still takes text; Enter keeps it and says what is missing.
+    {
+      const c0 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const p0 = await c0.newPage();
+      p0.on("pageerror", e => errors.push(e.message));
+      await p0.goto(`${origin}/index.html?debug`);
+      await p0.waitForFunction(() => window.__sv);
+      await p0.keyboard.press("Control+i");
+      await p0.waitForSelector("#rp-ai.on .ai-setup");
+      await p0.click("#ai-q");
+      await p0.keyboard.type("a plate");
+      await p0.keyboard.press("Enter");
+      await p0.waitForSelector("#ai-unsent");
+      await p0.keyboard.type(" 5 mm");
+      const r = await p0.evaluate(() => ({ q: document.querySelector("#ai-q").value, why: document.querySelector("#ai-unsent").textContent, setup: !!document.querySelector(".ai-unsent [data-ai=settings]") }));
+      check(r.q === "a plate 5 mm" && /Not sent yet.*Choose a provider/.test(r.why) && r.setup, `1.1033: the Assistant's box takes text before the set-up and keeps it (${JSON.stringify(r)})`);
+      await c0.close();
+    }
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const ap = await ctx.newPage();
     ap.on("pageerror", e => errors.push(e.message));
@@ -23798,7 +23816,7 @@ return res.maxDisplacement;`);
     await ap.waitForFunction(() => window.__sv);
     const dot = await ap.getAttribute("#ai-btn", "data-state");
     await ap.keyboard.press("Control+i");
-    await ap.waitForSelector("#rp-ai.on #ai-q:not([disabled])");
+    await ap.waitForSelector("#rp-ai.on #ai-q");
     await ap.fill("#ai-q", "an L bracket 60 x 40 mm, 4 mm thick, upright 30 mm high, two 5.5 mm holes");
     await ap.press("#ai-q", "Enter");
     await ap.waitForSelector(".ai-review", { timeout: 120000 });

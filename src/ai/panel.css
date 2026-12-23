@@ -30,7 +30,9 @@
 .ai-pbad:empty { display: none; }
 .ai-script textarea { width: 100%; min-height: 160px; font-family: var(--mono); font-size: var(--fs-caption); box-sizing: border-box; resize: vertical; }
 .ai-compose { display: flex; flex-direction: column; gap: 4px; }
-.ai-compose textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+.ai-compose textarea { width: 100%; overflow-x: hidden; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border: 1px solid var(--line-strong, var(--line)); border-radius: 6px; background: var(--panel); color: var(--text); }
+.ai-unsent { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--panel-2); }
+.ai-unsent p { margin: 0; flex: 1 1 160px; }
 .ai-compose > .btn { align-self: flex-end; }
 .ai-qhelp { margin: 0; font-size: var(--fs-caption); }
 .ai-compose kbd, .ai-review kbd { font-size: .8em; opacity: .75; margin-left: 2px; }

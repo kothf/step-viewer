@@ -1,6 +1,6 @@
 // Assistant by hand (docs/FRS-ai.md AI1): every step is a click or key press; the model is a stand-in
 // OpenAI-compatible server (page.route), so no key or paid service is used.
-// AI-1 not set up: amber dot, the page says what to do, the request box is off;
+// AI-1 not set up: amber dot, the page says what to do, the request box takes text and Send says what is missing;
 // AI-2 Settings ▸ Assistant: gateway address, Test connection lists the models, OK turns the dot green;
 // AI-3 a request with no part open makes the L bracket (15,649.934 mm³) in a new part; H 30 → 40 in the Parameters
 //      card gives 18,049.934 mm³ with no request sent; Keep leaves one undo step "AI: …";
@@ -61,11 +61,22 @@ const dot0 = await pg.getAttribute("#ai-btn", "data-state");
 await pg.keyboard.press("Control+i");
 await pg.waitForSelector("#rp-ai.on .ai-setup");
 const s1 = await pg.evaluate(() => ({ text: document.querySelector(".ai-setup").textContent, off: document.querySelector("#ai-q").disabled, tab: document.querySelector("#rt-ai").getAttribute("aria-selected") }));
-check("AI-1", dot0 === "setup" && s1.off && /Choose a provider/.test(s1.text) && s1.tab === "true",
-  "not set up: amber dot, Ctrl+I opens the Assistant page that says what to do, the request box is off", { dot0, s1 }, await snap(pg, "setup"));
+check("AI-1", dot0 === "setup" && !s1.off && /Choose a provider/.test(s1.text) && s1.tab === "true",
+  "not set up: amber dot, Ctrl+I opens the Assistant page that says what to do, the request box can be typed into", { dot0, s1 }, await snap(pg, "setup"));
+
+// AI-1b: typing before the set-up: Enter says why nothing went, the text stays and is there after Settings.
+await pg.click("#ai-q");
+await pg.keyboard.type("a plate");
+const u0 = await pg.evaluate(() => ({ note: !!document.querySelector(".ai-unsent"), q: document.querySelector("#ai-q").value }));
+await pg.keyboard.press("Enter");
+await pg.waitForSelector(".ai-unsent");
+await pg.keyboard.type(" 5 mm");
+const u1 = await pg.evaluate(() => { const q = document.querySelector("#ai-q"); return { note: document.querySelector("#ai-unsent").textContent, q: q.value, focus: document.activeElement?.id, described: q.getAttribute("aria-describedby"), wide: document.querySelector("#rp-ai").scrollWidth > document.querySelector("#rp-ai").clientWidth + 1 || q.scrollWidth > q.clientWidth + 1 }; });
+check("AI-1b", !u0.note && u0.q === "a plate" && /Not sent yet.*Choose a provider/.test(u1.note) && u1.q === "a plate 5 mm" && u1.focus === "ai-q" && /ai-unsent/.test(u1.described) && !u1.wide && !seen.length,
+  "not set up: the request can be typed; Enter keeps it, says why it was not sent and offers the set-up", { u0, u1 }, await snap(pg, "unsent"));
 
 // AI-2
-await pg.click(".ai-setup [data-ai=settings]");
+await pg.click(".ai-unsent [data-ai=settings]");
 await pg.waitForSelector("#prefs-dlg[open] #pp-assistant:not([hidden])");
 await pg.selectOption("#pp-assistant [data-ai=provider]", "gateway");
 await pg.fill("#pp-assistant [data-ai=base]", BASE_URL);
@@ -77,13 +88,13 @@ await pg.fill("#pp-assistant [data-ai=reasoning]", "stand-think");
 const img2 = await snap(pg, "settings");
 await pg.click("#prefs-dlg [data-a=ok]");
 await pg.waitForFunction(() => document.querySelector("#ai-btn").dataset.state === "ready");
-const s2 = await pg.evaluate(() => ({ who: document.querySelector(".ai-who").textContent, off: document.querySelector("#ai-q").disabled }));
-check("AI-2", opts.join() === "stand-fast,stand-think" && !s2.off && /stand-think/.test(s2.who),
-  "Settings ▸ Assistant: Test connection lists the models; after OK the dot is green and the request box is on", { opts, s2 }, img2);
+const s2 = await pg.evaluate(() => ({ who: document.querySelector(".ai-who").textContent, off: document.querySelector("#ai-q").disabled, note: !!document.querySelector(".ai-unsent"), q: document.querySelector("#ai-q").value }));
+check("AI-2", opts.join() === "stand-fast,stand-think" && !s2.off && !s2.note && s2.q === "a plate 5 mm" && /stand-think/.test(s2.who),
+  "Settings ▸ Assistant: Test connection lists the models; after OK the dot is green and the text typed before is still in the box", { opts, s2 }, img2);
 
 // AI-3
 replies = ["Here is the bracket.\n```js\n" + BRACKET + "\n```"];
-await pg.click("#ai-q");
+await pg.fill("#ai-q", "");
 await pg.keyboard.type("an L bracket 60 x 40 mm, 4 mm thick, upright 30 mm high, two 5.5 mm holes");
 await pg.keyboard.press("Enter");
 const midStage = await stage();
