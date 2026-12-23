@@ -64,7 +64,8 @@
     <comment xml:lang="ru">3D-модель OBJ</comment>
     <icon name="application-x-mobiuscad-obj"/>
     <generic-icon name="application-x-mobiuscad-obj"/>
-    <glob pattern="*.obj"/>
+    <!-- over the *.obj of application/x-tgif, a drawing program of the 1990s -->
+    <glob pattern="*.obj" weight="60"/>
   </mime-type>
   <mime-type type="model/3mf">
     <comment>3MF 3D model</comment>
@@ -109,6 +110,13 @@
     <icon name="application-x-mobiuscad-gerber"/>
     <generic-icon name="application-x-mobiuscad-gerber"/>
     <sub-class-of type="text/plain"/>
+    <!-- *.gbr is a GIMP brush too: the content says which -->
+    <magic priority="50">
+      <match type="string" offset="0" value="G04 "/>
+      <match type="string" offset="0" value="%FS"/>
+      <match type="string" offset="0" value="%TF."/>
+      <match type="string" offset="0" value="%MO"/>
+    </magic>
     <glob pattern="*.gbr"/>
     <glob pattern="*.ger"/>
     <glob pattern="*.gbx"/>
