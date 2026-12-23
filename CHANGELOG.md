@@ -5,6 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1032.0] - 2026-12-23
+
+### Added
+
+- Open sub-assembly in a component's menu opens the sub-assembly in a tab of its own. Components inside a sub-assembly have Open part too.
+
+### Changed
+
+- Open part, Edit in context and New part open the part in its own document tab; the assembly stays in its tab. Several parts and sub-assemblies of one assembly can be open together. Showing the assembly takes in the changes as one undo step, and the part stays open.
+- What the assembly changes in a part (its material, an undo, a newer file) shows in the part's tab.
+- Closing a part or sub-assembly opened from an assembly asks nothing: the assembly keeps the changes, and saving it writes them to the files.
+- Edit in context shows the assembly as it is now each time the part's tab is opened.
+- Save all writes an assembly before its parts, so files the assembly wrote are not written twice.
+
+### Fixed
+
+- The first items of a long component menu, Open part among them, were hidden under the header.
+- An assembly no longer reports a sub-assembly as changed in its file when only the parts' fingerprints inside it moved on.
+- The tab on screen scrolls into sight when many documents are open, and screen readers hear which tabs have unsaved changes.
+
 ## [1.1029.0] - 2026-12-23
 
 ### Fixed

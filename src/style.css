@@ -951,7 +951,7 @@ canvas.mc-stale { filter: grayscale(0.85) opacity(0.6); transition: filter .2s; 
 .ft-ren { flex: 1; min-width: 0; padding: 1px 4px; border: 1px solid var(--accent); border-radius: 4px; font: inherit; background: var(--panel); color: var(--text); }
 .ft-warn { color: #b35c00; }
 :root[data-theme="dark"] .ft-warn { color: #ffb44d; }
-.mc-menu { position: fixed; z-index: 60; min-width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; display: flex; flex-direction: column; }
+.mc-menu { position: fixed; z-index: 1200; min-width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; display: flex; flex-direction: column; }
 .mc-menu button { text-align: left; background: none; border: 0; padding: 6px 10px; border-radius: 5px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
 .mc-menu button:hover, .mc-menu button:focus-visible { background: var(--accent-soft); color: var(--accent-text); outline: none; }
 .mc-menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; width: 100%; }

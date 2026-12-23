@@ -34,6 +34,8 @@ export const joinPath = (dir: string, p: string) => {
 const keyOf = (p: string) => p.toLowerCase();
 // key order does not matter (files are written with sorted keys)
 const jsonOf = (e: Entry) => toJson(e.asm ?? e.doc);
+/** A document's JSON without the file hashes of the parts in it: they move on with every save and are no change. */
+export const bare = (json: string) => json.replace(/"hash": "[0-9a-f]*"/g, '"hash": ""');
 
 /** Toolbox fasteners are made from a table (like other CAD apps' toolbox parts): they stay inside the assembly. */
 export function staysInside(e: Entry): boolean { return !e.asm && /^fastener:/.test(e.doc?.id ?? ""); }
@@ -89,8 +91,8 @@ async function resolveInto(doc: AsmDoc, dir: RefDir, base: RefBase, at: string, 
       const want = e.asm?.id ?? e.doc?.id, has = got.asm?.id ?? got.doc?.id;
       if (want && has && want !== has) { if (top) out.foreign.push(key); continue; }
       const was = base.get(k), now = jsonOf(e), disk = toJson(got.asm ?? got.doc);
-      if (disk === now) { /* the same document (saved from here): only the hash moves on */ }
-      else if (was !== undefined && was !== now) { out.conflicts.push(e.name); base.set(k, disk); continue; }
+      if (bare(disk) === bare(now)) { /* the same document (saved from here): only the hashes move on */ if (got.asm) e.asm = got.asm; }
+      else if (was !== undefined && bare(was) !== bare(now)) { out.conflicts.push(e.name); base.set(k, disk); continue; }
       else {
         if (got.asm) e.asm = got.asm; else e.doc = got.doc!;
         out.updated.push(e.name);
@@ -306,6 +308,22 @@ export async function fileIn(root: FileSystemDirectoryHandle, p: string): Promis
     for (const s of parts) d = await d.getDirectoryHandle(s);
     return await d.getFileHandle(name);
   } catch { return null; }
+}
+
+/** The folder a file at path `p` lies in, or null when it is not there. */
+export async function folderIn(root: FileSystemDirectoryHandle, p: string): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    let d = root;
+    for (const s of norm(p).split("/").slice(0, -1)) d = await d.getDirectoryHandle(s);
+    return d;
+  } catch { return null; }
+}
+
+/** `base` as seen from a sub-assembly whose file is at path `p`: the files in its own folder and below. */
+export function baseFrom(base: RefBase, p: string): RefBase {
+  const dir = dirOf(keyOf(norm(p)));
+  if (!dir) return new Map(base);
+  return new Map([...base].filter(([k]) => k.startsWith(`${dir}/`)).map(([k, v]) => [k.slice(dir.length + 1), v]));
 }
 
 /** Does the document reference any file (or have parts that would get one on Save)? */

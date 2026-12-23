@@ -10778,6 +10778,17 @@ try {
     await mp.evaluate(() => window.__sv.asm.undo());
     await shown(2);
     await mp.waitForFunction(id => { const a = window.__sv.asm, i = a.shownIds.indexOf(id), d = window.__sv.viewer.parts[i]?.data; return d && Math.abs(d.bboxMax[2] - d.bboxMin[2] - 10) < 1e-3; }, boxId, { timeout: 60000 });
+    // 1.1032: the part has a tab of its own beside the assembly's, and the assembly's Undo reaches it.
+    const sep = await mp.evaluate(() => [...document.querySelectorAll("#doc-tabs [data-dt]")].map(b => b.title));
+    await mp.locator('#doc-tabs .dt:not(.on) [data-dt][title*="opened from"]').first().click();
+    await mp.waitForFunction(() => document.querySelector("#app").classList.contains("model") && document.querySelector("#mc-ret"));
+    const own = await mp.evaluate(() => ({ depth: window.__sv.model.store.doc.features.find(f => f.type === "extrude").depth.v, tabs: document.querySelectorAll("#doc-tabs [data-dt]").length }));
+    await mp.click("#mc-ret button");
+    await mp.waitForFunction(() => window.__sv.asm.doc && document.querySelector("#app").classList.contains("asm"));
+    await shown(2);
+    const redo = await mp.evaluate(() => window.__sv.asm.redoStack.length);
+    check(sep.length === own.tabs && sep.some(x => /^Assembly: /.test(x)) && sep.some(x => /^Part: .*opened from /.test(x)) && own.depth === 10 && redo === 1,
+      `asm 1.1032: Open part keeps the assembly's tab and gives the part its own; Undo in the assembly shows in the part's tab (FR-ASM-007, FR-DOC-003) (${JSON.stringify({ sep, own, redo })})`);
     check(lim.adv && lim.max === "25" && lim.sym === false && /^LimitDistance1 /.test(mated.row) && Math.abs(mated.z - 13) < 1e-3
       && st2.rows.join() === "Default,Display State 2" && st2.on === "Display State 2" && st2.op === 0.35 && st2.tr === true
       && !st1.hid && st1.op === 1 && st1.vop === 1 && st1.on === "Default"

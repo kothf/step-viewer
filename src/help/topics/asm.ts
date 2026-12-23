@@ -78,8 +78,10 @@ ${fig("mate-concentric", "Mate: click the pin, then the hole; the bar offers Con
 <li><b>Symmetric</b> mirrors two faces in a plane you click third.</li>
 <li><b>Width</b> centres a tab in a slot: selection 1 and the next click are the slot faces, selection 2 (and the click after) the tab.</li>
 <li><b>Display states</b> (right-click the assembly) keep visibility, colour and transparency per component; click one in the tree to switch.</li>
-<li><b>Open part</b> edits a component's part in the modeller.</li>
-<li><b>Return to assembly</b> brings the change back.</li>
+<li><b>Open part</b> (right-click a component) opens its part in a tab of its own; the assembly stays in its tab. Components inside a sub-assembly have it too.</li>
+<li><b>Open sub-assembly</b> does the same for a sub-assembly.</li>
+<li>Click the assembly's tab, or <b>Return to assembly</b>, to see the change there: it comes in as one undo step. The part stays open in its tab. A change the assembly makes to the part (its material, an undo) shows in the part's tab the same way.</li>
+<li>Closing such a tab asks nothing: the assembly keeps the changes, and saving the assembly writes them to the part's file.</li>
 </ul></li>
 </ul>
 <p><b>Mechanical mates</b> (Mate panel).</p>
@@ -110,8 +112,10 @@ ${fig("mate-concentric", "Сопряжение: щёлкните штифт, з�
 <li><b>Симметричность</b> отражает две грани относительно плоскости, которую вы щёлкаете третьей.</li>
 <li><b>Ширина</b> центрирует выступ в пазу: выбор 1 и следующий щелчок — грани паза, выбор 2 (и щелчок после него) — выступ.</li>
 <li><b>Состояния отображения</b> (правый щелчок по сборке) хранят видимость, цвет и прозрачность компонентов; щёлкните состояние в дереве, чтобы переключиться.</li>
-<li><b>Открыть деталь</b> открывает деталь компонента в редакторе.</li>
-<li><b>Вернуться в сборку</b> переносит изменения обратно.</li>
+<li><b>Открыть деталь</b> (правый щелчок по компоненту) открывает его деталь в отдельной вкладке; сборка остаётся в своей. То же есть у компонентов внутри подсборки.</li>
+<li><b>Открыть подсборку</b> делает то же с подсборкой.</li>
+<li>Щёлкните вкладку сборки или <b>Вернуться в сборку</b>, чтобы увидеть изменение в сборке: оно входит одним шагом отмены. Деталь остаётся открытой в своей вкладке. Изменение детали, сделанное в сборке (материал, отмена), так же появляется во вкладке детали.</li>
+<li>Закрытие такой вкладки ни о чём не спрашивает: изменения остаются в сборке, а сохранение сборки записывает их в файл детали.</li>
 </ul></li>
 </ul>
 <p><b>Механические сопряжения</b> (панель «Сопряжение»).</p>

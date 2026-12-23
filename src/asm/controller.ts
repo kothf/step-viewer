@@ -28,7 +28,8 @@ import { ModifyBox } from "../modifyBox";
 import { ASM_EXT, packAsm, unpackAsm, unpackAsmFile } from "./file";
 import { encodeAsmPreview, packAsmPreview, placedPreview, placedText, readAsmPreview } from "./preview";
 import { encodePreview } from "../model/preview";
-import { asmCtxMark, BAD_FILE_CHARS, hasContent, nextPartName } from "./inPlace";
+import { asmCtxMark, BAD_FILE_CHARS, nextPartName } from "./inPlace";
+import { copyDoc, entryAt, linkPath } from "../docLinks";
 import { IDENTITY, applyDir, applyPoint, compose, fromPose, invert, poseAngles, reflection, rotation, translation } from "./math";
 import { activateState, addState, deleteState } from "./states";
 import { stepName } from "./steps";
@@ -51,7 +52,7 @@ import { pathNearestWorld } from "./pathCurve";
 import { matchingHoles, partHoles, swapRef, usedFaces, type HoleInfo } from "./similarHoles";
 import { camLoop, camRefOf, camGeoOf } from "./camProfile";
 import { folderPath, hashBytes, planLinks, type LinkFile } from "./links";
-import { fileIn, fsaDir, hasRefs, resolveRefs, findMoved, writeRefs, type RefBase, type ResolveResult } from "./refs";
+import { baseFrom, joinPath, fileIn, folderIn, fsaDir, hasRefs, resolveRefs, findMoved, writeRefs, type RefBase, type ResolveResult } from "./refs";
 import { asmFolder, folderAccess, foldersOk, pickFolder, rememberAsmFolder } from "./folders";
 import { folderOf } from "../desktop";
 import { resultsName, resultsOf, stableJson, takeResults } from "../sim/resultsFile";
@@ -73,6 +74,26 @@ import type { PartData, TreeNode } from "../topology";
 import type { Viewer } from "../viewer/Viewer";
 import { snap, restore, sameSnap, isSnapOf, snapSize, type Snap } from "../undoSnap";
 
+/** Open part, Edit in context, Insert part in place or Open sub-assembly: the document that gets a tab of its own. */
+export interface OpenRequest {
+  doc: PartDoc | AsmDoc;
+  fileName: string;
+  /** The entry in the assembly's `parts` (`<key>/<key>` inside a sub-assembly). */
+  key: string;
+  /** The assembly around the part (Edit in context). */
+  ctx?: PartContext;
+  /** Its own file, when the assembly's folder is open: Save writes there. */
+  handle?: FileSystemFileHandle;
+  /** The assembly holds changes that file does not have yet. */
+  unsaved?: boolean;
+  /** A sub-assembly's folder and its files as last read. */
+  folder?: FileSystemDirectoryHandle;
+  refBase?: RefBase;
+  /** A new part: the plane its first sketch goes on, and the component it becomes. */
+  first?: PlaneRef;
+  place?: { id: string };
+}
+
 export interface AsmHost {
   viewer: Viewer;
   /** Names of the open documents (tab labels less the extension), so a new assembly takes a free name. */
@@ -80,7 +101,7 @@ export interface AsmHost {
   /** An assembly was saved to a file (File ▸ recent documents). */
   saved?(name: string, bytes: Uint8Array): void;
   /** The assembly wrote these part files: open tabs of the same parts save to them from now on. */
-  partFiles?(files: { id: string; json: string; name: string; handle: FileSystemFileHandle }[]): void;
+  partFiles?(files: { id: string; json: string; name: string; handle: FileSystemFileHandle }[], subs: AsmDoc[]): void;
   vp: HTMLElement;
   /** Shows the placed components (one part each); `first` fits the view like a newly opened file. */
   show(parts: PartData[], tree: TreeNode, first: boolean): void;
@@ -98,8 +119,8 @@ export interface AsmHost {
   opened?(label: string): void;
   /** Parts open in other document tabs, for Insert component. */
   openParts?(): { doc: PartDoc; fileName: string }[];
-  /** Opens a part in the modeller (edit part in place); `back` is called with the edited part. */
-  editPart?(doc: PartDoc, fileName: string, label: string, back: (doc: PartDoc) => void, ctx?: PartContext, handle?: FileSystemFileHandle, first?: PlaneRef): void;
+  /** Shows a component's part or sub-assembly in a tab of its own (the one it is open in already, if any). */
+  openLinked?(r: OpenRequest): void;
   /** The part open in the modeller, if any (Make assembly from part). */
   openPart?(): { doc: PartDoc; fileName: string } | null;
   /** The Smart measure tool in use ("select" = the default); box selection only runs with it. */
@@ -142,7 +163,11 @@ let compClip: { comps: Component[]; parts: Record<string, AsmDoc["parts"][string
 /** Why a part file's copy is shown: its file holds another part, or could not be read. */
 type RefWhy = "foreign" | "damaged";
 
-export interface AsmTab { doc: AsmDoc; fileName: string; handle: FileSystemFileHandle | null; undo: Snap[]; redo: Snap[]; savedAt: Snap; sel: string | null; vault: VaultTie | null; folder: FileSystemDirectoryHandle | null; refBase: RefBase; light?: Map<string, Uint8Array> | null; preview?: Uint8Array | null }
+export interface AsmTab { doc: AsmDoc; fileName: string; handle: FileSystemFileHandle | null; undo: Snap[]; redo: Snap[]; savedAt: Snap; sel: string | null; vault: VaultTie | null; folder: FileSystemDirectoryHandle | null; refBase: RefBase; light?: Map<string, Uint8Array> | null; preview?: Uint8Array | null;
+  /** Counts edits (docLinks.ts). */
+  rev: number;
+  /** Face geometry of the parts as last built, so mates can follow a face an edit renames. */
+  geo?: Map<string, Map<string, Geo>> }
 
 /** Opacity of the components left out by Make others transparent. */
 const ISO_FADE = 0.12;
@@ -161,6 +186,8 @@ export class AsmController {
   private undoStack: Snap[] = [];
   private redoStack: Snap[] = [];
   private savedAt: Snap = "";
+  /** Counts edits (changes, undo and redo): the document tabs compare it (src/docLinks.ts). */
+  rev = 0;
   private fileName = "";
   private handle: FileSystemFileHandle | null = null;
   /** The folder the assembly is saved in: its part and sub-assembly files are read from and written to it. */
@@ -405,6 +432,8 @@ export class AsmController {
     if (doc === this.doc) this.expanded = e;
     return e;
   }
+  /** Save writes a file or vault of its own. */
+  get savesItself() { return !!(this.handle || this.vault); }
   get dirty() { return !!this.doc && !isSnapOf(this.doc, this.savedAt); }
   /** The unsaved assembly for the autosave journal (FR-STO-003); null when it is saved. */
   journalEntry(): { doc: AsmDoc; fileName: string } | null { return this.doc && this.dirty ? { doc: this.doc, fileName: this.fileName } : null; }
@@ -661,7 +690,7 @@ export class AsmController {
     if (!this.doc) return null;
     this.closeTools();
     this.hideCrumbs();
-    const tab: AsmTab = { doc: this.doc, fileName: this.fileName, handle: this.handle, undo: this.undoStack, redo: this.redoStack, savedAt: this.savedAt, sel: this.selected, vault: this.vault, folder: this.folder, refBase: this.refBase, light: this.light, preview: this.light ? this.filePreview : null };
+    const tab: AsmTab = { doc: this.doc, fileName: this.fileName, handle: this.handle, undo: this.undoStack, redo: this.redoStack, savedAt: this.savedAt, sel: this.selected, vault: this.vault, folder: this.folder, refBase: this.refBase, light: this.light, preview: this.light ? this.filePreview : null, rev: this.rev, geo: new Map(this.geo) };
     this.close();
     return tab;
   }
@@ -670,6 +699,8 @@ export class AsmController {
   resume(tab: AsmTab) {
     this.load(tab.doc, tab.fileName, tab.handle, tab.folder, tab.refBase, tab.light ?? null);
     if (tab.light) this.filePreview = tab.preview ?? null;
+    for (const [k, g] of tab.geo ?? []) this.geo.set(k, g);
+    this.rev = tab.rev;
     this.undoStack = tab.undo;
     this.redoStack = tab.redo;
     this.savedAt = tab.savedAt;
@@ -828,6 +859,7 @@ export class AsmController {
     if (this.undoStack.length > 100) this.undoStack.shift();
     this.redoStack = [];
     this.doc = next;
+    this.rev++;
     this.renderAll();
     this.rebuild();
   }
@@ -860,6 +892,7 @@ export class AsmController {
     if (!s || !this.doc) return;
     this.dropFill();
     this.fillFrom = null;
+    this.rev++;
     to.push(snap(this.doc));
     const views = this.doc.views;
     this.doc = restore<AsmDoc>(s);
@@ -4078,29 +4111,71 @@ export class AsmController {
     inp.addEventListener("blur", () => finish(true));
   }
 
-  /** Open part (FR-ASM-007): the part goes to the modeller; Return to assembly brings the edit back as one undo step. */
-  editPart(id: string, inContext = false) {
-    const c = this.comp(id), doc = this.doc, entry = c && doc?.parts[c.part];
-    if (!c || !doc || !entry || !this.host.editPart) return;
-    if (entry.asm) { toast(t("Open the sub-assembly's own file to edit it."), true); return; }
-    const parked = { doc, fileName: this.fileName, handle: this.handle, undo: this.undoStack, savedAt: this.savedAt, key: c.part, sel: id, folder: this.folder, refBase: this.refBase, missing: this.missingLinks, why: this.refWhy };
-    const file = entry.file?.toLowerCase().endsWith(PART_EXT) ? entry.file : `${entry.name}${PART_EXT}`;
-    void this.partHandle(c.part).then(ph => this.host.editPart!(JSON.parse(JSON.stringify(entry.doc)) as PartDoc, file, this.label().replace(/ •$/, ""), pd => {
-      // The faces as they were, so mates can follow a face the edit renamed (exam #84).
-      const faces = new Map(this.geo);
-      this.load(parked.doc, parked.fileName, parked.handle, parked.folder, parked.refBase);
-      this.missingLinks = parked.missing;
-      this.refWhy = parked.why;
-      for (const [k, g] of faces) this.geo.set(k, g);
-      this.undoStack = parked.undo;
-      this.savedAt = parked.savedAt;
-      this.selected = parked.sel;
-      if (JSON.stringify(pd) !== JSON.stringify(parked.doc.parts[parked.key]?.doc)) this.change(d => { if (d.parts[parked.key]) d.parts[parked.key].doc = pd; });
-      else this.renderAll();
-      // a part saved into its file while open there: the reference follows (hash), nothing else changes
-      if (this.folder) void this.refreshRefs();
-    }, inContext ? this.contextOf(c.id) : undefined, ph ?? undefined));
+  /** The assembly this sub-assembly was opened from, and how to show it again (set by the document tabs). */
+  returnTo: { label: string; back(): void } | null = null;
+  setReturn(r: { label: string; back(): void } | null) {
+    this.returnTo = r;
+    let bar = document.getElementById("asm-ret");
+    if (!r || !this.doc) { bar?.remove(); return; }
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "asm-ret";
+      bar.className = "mc-ro";
+      bar.setAttribute("role", "status");
+      document.getElementById("tab-asm")!.prepend(bar);
+      bar.addEventListener("click", e => { if ((e.target as Element).closest("[data-a=ret]")) this.returnTo?.back(); });
+    }
+    if (bar.dataset.of === r.label + t("Return to assembly")) return;
+    bar.dataset.of = r.label + t("Return to assembly");
+    bar.innerHTML = `<span>${esc(t("Editing a sub-assembly of {asm}", { asm: r.label }))}</span><button class="btn small primary" data-a="ret">${esc(t("Return to assembly"))}</button>`;
   }
+
+  /** The part entry a shown component stands for, sub-assembly components included; null for a derived one (a mirrored copy). */
+  private entryOf(id: string) {
+    const c = this.anyComp(id), e = c && this.doc ? entryAt(this.doc, c.part) : null;
+    return c && e ? { c, e } : null;
+  }
+
+  /**
+   * Open part, Edit in context and Open sub-assembly (FR-ASM-007): the document gets a tab of its own beside the
+   * assembly's. What is edited there is in the assembly as soon as the assembly is shown again, as one undo step.
+   */
+  editPart(id: string, inContext = false) {
+    const doc = this.doc, got = this.entryOf(id);
+    if (!doc || !got || !this.host.openLinked) return;
+    const { c, e } = got, key = c.part, ext = e.asm ? ASM_EXT : PART_EXT;
+    // the ghosts are taken while the view still shows this assembly
+    const ctx = inContext && !e.asm ? this.contextOf(c.id) : undefined;
+    void (async () => {
+      const path = linkPath(doc, key), at = path && this.folder && await folderAccess(this.folder, false) === "granted" ? this.folder : null;
+      const handle = at ? await fileIn(at, path!) : null, folder = at && e.asm ? await folderIn(at, path!) : null;
+      if (this.doc !== doc) return;
+      const own = copyDoc(e.asm ?? e.doc), was = path ? this.refBase.get(path.toLowerCase()) : undefined;
+      this.host.openLinked!({
+        doc: own, key, ctx, handle: handle ?? undefined, folder: folder ?? undefined,
+        refBase: folder ? baseFrom(this.refBase, path!) : undefined,
+        fileName: handle?.name ?? (e.file?.toLowerCase().endsWith(ext) ? e.file.split("/").at(-1)! : `${e.name}${ext}`),
+        unsaved: !!handle && was !== undefined && was !== toJson(own),
+      });
+    })();
+  }
+
+  /** A sub-assembly of another open assembly, in this tab: Save writes its own file when it has one. */
+  openLinked(r: OpenRequest) {
+    this.load(r.doc as AsmDoc, r.fileName, r.handle ?? null, r.folder ?? null, r.refBase ?? new Map());
+    if (r.unsaved) { this.savedAt = ""; this.renderAll(); }
+    if (r.folder) { void rememberAsmFolder(r.doc.id, r.folder); void this.refreshRefs(); }
+  }
+
+  /** Whether the entry's copy in the assembly is what its file holds, as last read or written. */
+  private static fileHolds(base: RefBase, doc: AsmDoc, key: string) {
+    const path = linkPath(doc, key), e = entryAt(doc, key);
+    return !!path && !!e && base.get(path.toLowerCase()) === toJson(e.asm ?? e.doc);
+  }
+  static savedEntry(tab: AsmTab, key: string) { return AsmController.fileHolds(tab.refBase, tab.doc, key); }
+
+  /** Edit in context on a part open in a tab: the components around it as this assembly shows them now. */
+  freshContext(host: string): PartContext | null { return this.building || !this.comp(host) ? null : this.contextOf(host) ?? null; }
 
   // ---------- Insert part in place (FR-ASM-031) ----------
 
@@ -4156,7 +4231,7 @@ export class AsmController {
       + `<p class="pm-help muted">${esc(t("Or sketch on a plane of the assembly origin:"))}</p>`
       + `<div class="pm-planes">${(["XY", "XZ", "YZ"] as const).map(s => `<button class="btn small" data-std="${s}">${esc(t(STD_PLANE_NAMES[s]))}</button>`).join("")}</div>`
       + `<div class="pm-bare"><button class="btn small" data-a="origin">${esc(t("Start without a sketch"))}</button></div>`
-      + `<p class="pm-help muted">${esc(t("Return to assembly adds it, fixed in place, and Save writes its own file beside the assembly."))}</p></fieldset>`;
+      + `<p class="pm-help muted">${esc(t("It opens in its own tab. Return to assembly adds it, fixed in place, and Save writes its own file beside the assembly."))}</p></fieldset>`;
     const ni = pm.querySelector<HTMLInputElement>("[data-pn]")!;
     ni.addEventListener("input", () => {
       r.name = ni.value;
@@ -4211,7 +4286,7 @@ export class AsmController {
   /** Makes the new part and opens it in context; `on` = the face its first sketch goes on (world mm). */
   private placePart(on?: { comp: string; face: string; label: string; p: V3; n: V3 } | { std: "XY" | "XZ" | "YZ" }) {
     const r = this.placing, doc = this.doc;
-    if (!r || !doc || !this.host.editPart) return;
+    if (!r || !doc || !this.host.openLinked) return;
     const err = this.partNameProblem(r.name);
     if (err) { r.err = err; this.renderPanel(); document.querySelector<HTMLInputElement>("#asm-pm [data-pn]")?.focus(); return; }
     const name = r.name.trim(), file = `${name}${PART_EXT}`;
@@ -4224,34 +4299,7 @@ export class AsmController {
     this.renderAll();
     // The part's origin is the assembly's, so an assembly origin plane is the part's own standard plane.
     const first: PlaneRef | undefined = !on ? undefined : "std" in on ? { std: on.std } : { ctx: { comp: on.comp, face: on.face, host: id, label: on.label, p: on.p, n: on.n } };
-    const parked = { doc, fileName: this.fileName, handle: this.handle, undo: this.undoStack, savedAt: this.savedAt, sel: this.selected, folder: this.folder, refBase: this.refBase, missing: this.missingLinks, why: this.refWhy };
-    this.host.editPart(pd, file, this.label().replace(/ •$/, ""), back => {
-      const faces = new Map(this.geo);
-      this.load(parked.doc, parked.fileName, parked.handle, parked.folder, parked.refBase);
-      this.missingLinks = parked.missing;
-      this.refWhy = parked.why;
-      for (const [k, g] of faces) this.geo.set(k, g);
-      this.undoStack = parked.undo;
-      this.savedAt = parked.savedAt;
-      this.selected = parked.sel;
-      // An empty part is left out: Insert part in place then changes nothing.
-      if (!hasContent(back)) { this.renderAll(); toast(t("{name} has nothing in it, so it was not added.", { name: back.name || name })); return; }
-      const base = (back.name || name).trim() || name, n = this.doc!.components.filter(c => c.name.startsWith(`${base}<`)).length + 1;
-      this.change(d => {
-        d.parts[key] = { name: base, file: `${base}${PART_EXT}`, doc: back };
-        d.components.push({ id, name: `${base}<${n}>`, part: key, tf: IDENTITY, fixed: true });
-      });
-      this.selected = id;
-      this.renderTree();
-      toast(this.folder ? t("{name} added, fixed in place. Save the assembly to write {file} beside it.", { name: base, file: `${base}${PART_EXT}` }) : t("{name} added, fixed in place. It is kept in the assembly until you save it into a folder.", { name: base }));
-    }, ctx, undefined, first);
-  }
-
-  /** The file a referenced part is in (Open part saves into it), when the assembly's folder is open. */
-  private async partHandle(key: string): Promise<FileSystemFileHandle | null> {
-    const link = this.doc?.parts[key]?.link;
-    if (!link || !this.folder || await folderAccess(this.folder, false) !== "granted") return null;
-    return fileIn(this.folder, link.path);
+    this.host.openLinked({ doc: pd, fileName: file, key, ctx, first, place: { id } });
   }
 
   /**
@@ -5072,7 +5120,7 @@ export class AsmController {
     this.renderAll();
     this.renderRefsBar();
     this.host.saved?.(name, bytes);
-    void this.tieOpenParts(folder);
+    await this.tieOpenParts(folder);
     toast(written.length ? t("Saved {name} and {n} part files in {folder}", { name, n: written.length, folder: folder.name }) : t("Saved {name}", { name }), "success");
     return true;
   }
@@ -5081,12 +5129,18 @@ export class AsmController {
   private async tieOpenParts(folder: FileSystemDirectoryHandle) {
     if (!this.doc || !this.host.partFiles) return;
     const files: { id: string; json: string; name: string; handle: FileSystemFileHandle }[] = [];
-    for (const e of Object.values(this.doc.parts)) {
-      if (!e.link || e.asm || !e.doc) continue;
-      const handle = await fileIn(folder, e.link.path).catch(() => null);
-      if (handle) files.push({ id: e.doc.id, json: toJson(e.doc), name: handle.name, handle });
-    }
-    if (files.length) this.host.partFiles(files);
+    const subs: AsmDoc[] = [];
+    const level = async (doc: AsmDoc, at: string) => {
+      for (const e of Object.values(doc.parts)) {
+        if (!e.link) continue;
+        const path = joinPath(at, e.link.path);
+        if (e.asm) { subs.push(e.asm); await level(e.asm, path.split("/").slice(0, -1).join("/")); continue; }
+        const handle = e.doc ? await fileIn(folder, path).catch(() => null) : null;
+        if (handle) files.push({ id: e.doc.id, json: toJson(e.doc), name: handle.name, handle });
+      }
+    };
+    await level(this.doc, "");
+    if (files.length || subs.length) this.host.partFiles(files, subs);
   }
 
   async save(as = false) {
@@ -5705,6 +5759,9 @@ export class AsmController {
         const c = this.comp(id), mt = this.doc?.mates?.find(x => x.id === id);
         if (c && this.picked.length > 1 && this.picked.includes(id)) { this.multiMenu(this.selection(), e.clientX, e.clientY); return; }
         if (c) this.menu(c, e.clientX, e.clientY);
+        // a component of a sub-assembly or a pattern copy: its document opens too
+        const inner = c ? null : this.entryOf(id);
+        if (inner) { this.popup([[inner.e.asm ? t("Open sub-assembly") : t("Open part"), () => this.editPart(id)]], e.clientX, e.clientY); return; }
         const ds = this.doc?.states?.find(x => x.id === id);
         if (ds) { this.popup([[t("Activate"), () => this.activateDisplayState(id)], [t("Rename"), () => this.renameState(id)], [t("Add display state"), () => this.addDisplayState()], [t("Delete"), () => this.deleteDisplayState(id)]], e.clientX, e.clientY); return; }
         const cf = this.doc?.configs?.find(x => x.id === id);
@@ -5757,7 +5814,7 @@ export class AsmController {
     this.popup([
       ...(routeOf(this.doc?.parts[c.part]?.doc)?.f.kind === "cable" ? [[t("Edit cable…"), () => this.editCable(c.id)], [t("Cut list…"), () => this.showRouteCutList(c.id)]] as [string, () => void][]
         : routeOf(this.doc?.parts[c.part]?.doc) ? [[t("Edit route…"), () => this.editRoute(c.id)], [t("Edit path"), () => this.editRoutePath(c.id)], [t("Cut list…"), () => this.showRouteCutList(c.id)]] as [string, () => void][] : []),
-      ...(this.doc?.parts[c.part]?.asm ? [[c.flexible ? t("Make rigid") : t("Make flexible"), () => this.setFlexible(c.id, !c.flexible)] as [string, () => void]] : [[t("Open part"), () => this.editPart(c.id)] as [string, () => void], [t("Edit in context"), () => this.editPart(c.id, true)] as [string, () => void]]),
+      ...(this.doc?.parts[c.part]?.asm ? [[t("Open sub-assembly"), () => this.editPart(c.id)] as [string, () => void], [c.flexible ? t("Make rigid") : t("Make flexible"), () => this.setFlexible(c.id, !c.flexible)] as [string, () => void]] : [[t("Open part"), () => this.editPart(c.id)] as [string, () => void], [t("Edit in context"), () => this.editPart(c.id, true)] as [string, () => void]]),
       ...(this.doc?.parts[c.part]?.asm ? [] : [[t("Mate references…"), () => this.startMateRef(c.id)] as [string, () => void]]),
       [t("View mates"), () => this.showMatesOf(c.id)],
       ...(this.partConfigs(c.id).names.length > 1 ? [[t("Configuration…"), () => this.popup(this.partConfigs(c.id).names.map(n => [`${n === this.partConfigs(c.id).current ? "● " : ""}${n}`, () => this.setComponentConfig(c.id, n)] as [string, () => void]), x, y)] as [string, () => void]] : []),

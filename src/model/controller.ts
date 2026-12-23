@@ -304,7 +304,7 @@ function statusText(s: FeatureStatus) {
 }
 
 /** A part kept in a document tab while another document is shown. */
-export interface PartTab { store: DocStore; fileName: string; handle: FileSystemFileHandle | null; vault: ModelController["vault"]; returnTo: ModelController["returnTo"]; context: PartContext | null; sel: string | null }
+export interface PartTab { store: DocStore; fileName: string; handle: FileSystemFileHandle | null; vault: ModelController["vault"]; context: PartContext | null; sel: string | null }
 
 /**
  * Hole positions in the panel (FR-FT-052): on a face square to a world axis they show as the world coordinates
@@ -398,17 +398,23 @@ export class ModelController {
     return this.store && !this.store.dirty ? this.filePreview : null;
   }
 
-  /** Edit part in place (FR-ASM-007): the assembly the part came from, and how to go back to it with the edited part. */
-  returnTo: { label: string; back(doc: PartDoc): void } | null = null;
+  /**
+   * The assembly this part was opened from (FR-ASM-007), and how to show it again. Set by the document tabs, which
+   * keep the two documents in step (src/docLinks.ts).
+   */
+  returnTo: { label: string; back(): void } | null = null;
+  setReturn(r: { label: string; back(): void } | null) {
+    const same = this.returnTo?.label === r?.label && !!document.getElementById("mc-ret") === !!r;
+    this.returnTo = r;
+    if (!same) this.renderReturnBar();
+  }
 
-  /** Opens a component's part for editing; Return to assembly hands the edited part back. */
-  editIn(doc: PartDoc, fileName: string, ret: { label: string; back(doc: PartDoc): void }, ctx?: PartContext, handle?: FileSystemFileHandle, first?: PlaneRef) {
+  /** Opens a component's part for editing; `unsaved` = the assembly holds changes its file does not have yet. */
+  editIn(doc: PartDoc, fileName: string, ctx?: PartContext, handle?: FileSystemFileHandle, first?: PlaneRef, unsaved = false) {
     // a part the assembly references: Save writes its own file
     this.load(doc, fileName, handle ?? null);
-    this.store!.markSaved();
-    this.returnTo = ret;
+    if (unsaved) this.store!.markUnsaved(); else this.store!.markSaved();
     this.setContext(ctx ?? null);
-    this.renderReturnBar();
     // Insert part in place (FR-ASM-031): the first sketch on the face clicked in the assembly.
     if (first) { this.warm(); void this.createSketch(first); }
   }
@@ -419,6 +425,13 @@ export class ModelController {
    */
   private context: PartContext | null = null;
   private ctxView = new THREE.Group();
+
+  /** Edit in context on a part that is open already: the assembly around it as it is now (null = the part alone). */
+  showContext(ctx: PartContext | null) {
+    if (!this.store || (!ctx && !this.context)) return;
+    this.setContext(ctx);
+    this.renderReturnBar();
+  }
 
   private setContext(ctx: PartContext | null) {
     this.context = ctx;
@@ -786,19 +799,14 @@ export class ModelController {
     return loopOf((c.edges ?? []).filter(q => q.faces.includes(name)), ed) ?? [ed];
   }
 
-  /** Back to the assembly with the part as it is now. */
-  returnToAssembly() {
-    const r = this.returnTo;
-    if (!r || !this.store) return;
+  /** Shows the assembly the part was opened from; the part stays open in its tab. */
+  returnToAssembly() { if (this.store) this.returnTo?.back(); }
+
+  /** Closes a sketch or command that is open, as leaving the tab does (an open sketch is kept). */
+  settle() {
+    if (!this.store) return;
     if (this.mode.kind === "sketch") this.ok();
     else if (this.mode.kind !== "none") this.exitMode(false);
-    const doc = JSON.parse(JSON.stringify(this.doc)) as PartDoc;
-    // The assembly keeps the edit; the recovery journal does not need it.
-    this.store.markSaved();
-    journalDrop(this.doc.id);
-    this.returnTo = null;
-    this.setContext(null);
-    r.back(doc);
   }
 
   private renderReturnBar() {
@@ -1299,9 +1307,8 @@ export class ModelController {
   /** Document tabs (FR-DOC-003): the open part with its undo history, kept while another document is shown. */
   park(): PartTab | null {
     if (!this.store) return null;
-    if (this.mode.kind === "sketch") this.ok();
-    else if (this.mode.kind !== "none") this.exitMode(false);
-    const tab: PartTab = { store: this.store, fileName: this.fileName, handle: this.handle, vault: this.vault, returnTo: this.returnTo, context: this.context, sel: this.selected };
+    this.settle();
+    const tab: PartTab = { store: this.store, fileName: this.fileName, handle: this.handle, vault: this.vault, context: this.context, sel: this.selected };
     this.close();
     return tab;
   }
@@ -1311,14 +1318,14 @@ export class ModelController {
     this.load(tab.store.doc, tab.fileName, tab.handle, tab.store);
     this.vault = tab.vault;
     this.renderVaultBar();
-    this.returnTo = tab.returnTo;
     this.setContext(tab.context);
-    this.renderReturnBar();
     this.host.setDoc(this.docLabel());
     // The row that was selected when the tab was left (FR-DOC-003).
     if (tab.sel && (tab.sel.includes(":") || this.store?.feature(tab.sel))) { this.selected = tab.sel; this.renderTree(); this.drawDecor(); }
   }
 
+  /** Save writes a file or vault of its own (else the part lives in the assembly it was opened from). */
+  get savesItself() { return !!(this.handle || this.vault); }
   /** Whether the part has unsaved changes. */
   get dirty() { return !!this.store?.dirty; }
   /** The unsaved part for the autosave journal (FR-STO-003); null when it is saved. */
