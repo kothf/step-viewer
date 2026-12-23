@@ -13175,7 +13175,9 @@ try {
     await mp.click("#new-part");
     await mp.waitForFunction(() => window.__sv.model?.store);
     // Two stacked 100 × 60 × 10 blocks: the edge between their −Y sides is the parting line.
+    // (face naming 3 keeps the seam between the flush sides; new parts join them, and a split line makes the edge).
     await mp.evaluate(() => window.__sv.model.store.change("Blocks", d => {
+      d.naming = 3;
       const P = (id, x, y) => ({ id, t: "point", x, y }), Ln = (id, a, b) => ({ id, t: "line", a, b });
       const box = (k, plane) => ({ id: k, type: "sketch", name: k, plane, rels: [], dims: [], ents: [P(k + "1", -50, -30), P(k + "2", 50, -30), P(k + "3", 50, 30), P(k + "4", -50, 30), Ln(k + "l1", k + "1", k + "2"), Ln(k + "l2", k + "2", k + "3"), Ln(k + "l3", k + "3", k + "4"), Ln(k + "l4", k + "4", k + "1")] });
       d.features.push(box("a", { std: "XY" }), { id: "ea", type: "extrude", name: "Boss-Extrude1", sketch: "a", op: "boss", end: "blind", depth: { v: 10 } },
@@ -24374,7 +24376,7 @@ return res.maxDisplacement;`);
     await ctx.close();
   }
   if (inShard(7)) {
-    // model 1.1026: Merge result joins the faces a boss leaves flush with the body; older parts keep theirs until Join flush faces.
+    // model 1.1026: Merge result joins the faces a boss leaves flush with the body; older parts join them when opened, if nothing else changes.
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const jp = await ctx.newPage();
     jp.on("pageerror", e => errors.push(e.message));
@@ -24395,14 +24397,25 @@ return res.maxDisplacement;`);
     }));
     await settle();
     const joined = await facts();
-    await jp.evaluate(() => window.__sv.model.store.change("Old", doc => { doc.naming = 3; }));
-    await settle();
-    const old = await facts();
-    await jp.evaluate(() => window.__sv.model.joinFlushFaces());
-    await settle();
-    const after = { ...(await facts()), flag: await jp.evaluate(() => window.__sv.model.store.doc.joinFaces) };
-    check(joined.ok && joined.n === 6 && !joined.end && Math.abs(joined.v - 144000) < 0.5 && old.ok && old.n === 10 && old.end === 1 && after.ok && after.flag && after.n === 6 && Math.abs(after.v - 144000) < 0.5,
-      `model 1.1026: a boss flush with the body leaves one face per side; an older part joins them on Join flush faces (${JSON.stringify({ joined, old, after })})`);
+    // The same part as an older version saved it: opened, it comes up joined, saved as it was opened; with a face
+    // colour on the bar alone it keeps its seams.
+    const file = async tint => {
+      const d = JSON.parse(await jp.evaluate(() => JSON.stringify(window.__sv.model.store.doc)));
+      d.id = tint ? "oldtint" : "oldplain"; d.name = tint ? "Tinted" : "Old"; d.naming = 3; delete d.joinFaces; delete d.faceColors;
+      if (tint) d.faceColors = { "f2:end": "#ff0000" };
+      const manifest = { format: "mobiuscad", schema: 1, kind: "part", app: "MöbiusCAD", modified: "2026-12-01T00:00:00Z" };
+      await jp.setInputFiles("#file-input", { name: `${d.name}.mcadprt`, mimeType: "application/zip", buffer: zip(Object.entries({ "manifest.json": JSON.stringify(manifest), "document.json": JSON.stringify(d) })) });
+      await jp.waitForFunction(id => window.__sv.model.store?.doc.id === id && window.__sv.model.last()?.props, d.id, { timeout: 120000 });
+    };
+    await file(false);
+    await jp.waitForFunction(() => window.__sv.model.store.doc.joinFaces && window.__sv.model.last().faceNames.length === 6, null, { timeout: 60000 }).catch(() => {});
+    const after = { ...(await facts()), end: await jp.evaluate(() => window.__sv.model.store.doc.joinFaces?.["f2:end"]), dirty: await jp.evaluate(() => window.__sv.model.store.dirty), toasts: await jp.evaluate(() => [...document.querySelectorAll(".toast")].map(x => x.textContent).filter(x => /found again/.test(x)).length) };
+    await file(true);
+    await jp.waitForTimeout(1500); await settle();
+    const tinted = { ...(await facts()), flag: await jp.evaluate(() => window.__sv.model.store.doc.joinFaces ?? null) };
+    check(joined.ok && joined.n === 6 && !joined.end && Math.abs(joined.v - 144000) < 0.5 && after.ok && after.n === 6 && after.end === "f1:end" && !after.dirty && !after.toasts && Math.abs(after.v - 144000) < 0.5
+      && tinted.ok && tinted.n === 10 && tinted.flag === null,
+      `model 1.1026: a boss flush with the body leaves one face per side; an older part opens joined, one with a colour on the boss's face keeps its seams (${JSON.stringify({ joined, after, tinted })})`);
     await ctx.close();
   }
 } catch (err) {

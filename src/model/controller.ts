@@ -5,6 +5,7 @@
 // The document (DocStore) is the source of truth; every rebuild sends it to the
 // kernel worker and shows the returned body with the viewer's own pipeline, so
 // the measuring tools work on modelled parts unchanged.
+import { joinPart, mayJoin } from "./joined";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { tApp } from "../desktop";
@@ -1382,6 +1383,7 @@ export class ModelController {
       this.host.viewer.viewFrom(new THREE.Vector3(1, -1, 0.8), false);
       this.drawDecor();
     }
+    this.joinTry = !keep && (doc.naming ?? 0) < 4;
     void this.rebuild();
     this.syncCustom();
   }
@@ -1552,6 +1554,33 @@ export class ModelController {
       const fr = r.frames[hm.draft.id];
       if (fr) { const ws = this.pendingHole; this.pendingHole = []; for (const w of ws) this.placeHole(hm.draft, this.holeSnap(w.at, fr) ?? w.p, fr); }
     } else this.pendingHole = [];
+    if (this.joinTry && gen === this.rebuildGen) void this.joinOlder(r);
+  }
+
+  /** An older part just opened: its flush faces are still to be joined (`joinOlder`). */
+  private joinTry = false;
+
+  /**
+   * Parts made before face naming 4 kept a seam between flush faces of merged features. Once such a part is open it is
+   * built with them joined too, and takes that over (no undo step, a saved part stays saved) when nothing else changes
+   * (`mayJoin`); otherwise it stays as it was.
+   */
+  private async joinOlder(shown: Rebuild) {
+    const store = this.store, doc = store?.doc;
+    if (!store || !doc || this.mode.kind !== "none" || this.instantDoc) return;
+    this.joinTry = false;
+    const merging = new Set(["extrude", "revolve", "sweep", "loft", "rib", "mirror", "lpattern", "cpattern", "spattern"]);
+    // Rolled back, not everything is built; other configurations could come out differently.
+    if ((doc.naming ?? 0) >= 4 || doc.joinFaces !== undefined || doc.rollback != null || (doc.configs?.length ?? 0) > 1 || !shown.data
+      || doc.features.filter(f => merging.has(f.type) && !f.suppressed).length < 2) return;
+    const was = JSON.stringify(doc), gen = this.rebuildGen;
+    const r = await this.kernel.rebuild({ ...doc, joinFaces: {} }, doc.color ?? DEFAULT_COLOR, qualityFactor(getPref("quality")), undefined, getPref("verify"));
+    if (this.store !== store) return;
+    // Edited meanwhile: looked at again after the rebuild that follows.
+    if (!r || gen !== this.rebuildGen || JSON.stringify(store.doc) !== was) { this.joinTry = true; return; }
+    if (mayJoin(doc, shown, r)) store.amendQuiet(d => { for (const f of d.features) fixRefsIn(f, r.refs?.[f.id] ?? []); joinPart(d, r.joins!); });
+    // Either way the kernel goes back to the part as the document has it.
+    void this.rebuild();
   }
 
   /**
@@ -3330,13 +3359,6 @@ export class ModelController {
     const rest = d.features.filter(x => !block.has(x.id));
     const i = rest.findIndex(x => x.id === target);
     return i < 0 ? -1 : i + (after ? 1 : 0);
-  }
-
-  /** Turns an older part to joining the faces a merged boss or a cut leaves flush (one undo step). */
-  private joinFlushFaces() {
-    if (!this.store) return;
-    this.store.change(t("Join flush faces"), d => { d.joinFaces = true; });
-    toast(t("Flush faces are joined."), "success", { label: t("Undo"), run: () => this.undo() });
   }
 
   editProps() {
@@ -9108,8 +9130,6 @@ export class ModelController {
     const end = this.doc.rollback ?? this.doc.features.length;
     const items: ([string, () => void] | null)[] = [];
     if (id === "part" || id === "material") items.push([t("Properties…"), () => this.editProps()]);
-    // Parts made before 1.1026.0 keep the seams between flush faces until asked (face names change).
-    if (id === "part" && (this.doc.naming ?? 0) < 4 && !this.doc.joinFaces) items.push([t("Join flush faces"), () => this.joinFlushFaces()]);
     // Rows picked together (Ctrl+click): the menu acts on all of them.
     const rows = this.treePicks.size && (id === this.selected || this.treePicks.has(id)) ? [this.selected!, ...this.treePicks] : [id];
     if (rows.length > 1) {

@@ -9639,6 +9639,4 @@ export const RU: Record<string, string> = {
   "Give the coupler angle at two points or more.": "Задайте угол шатуна хотя бы в двух точках.",
   "Mates found their faces again: {names}": "Сопряжения снова нашли свои грани: {names}",
   "Annotations found their model edges again: {n} ({kinds})": "Обозначения снова нашли свои рёбра модели: {n} ({kinds})",
-  "Join flush faces": "Объединить грани заподлицо",
-  "Flush faces are joined.": "Грани заподлицо объединены.",
 };

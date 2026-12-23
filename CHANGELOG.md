@@ -11,9 +11,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Merge result joins faces that end up flush: a boss level with the body leaves one face per side with no seam between them, where before the two looked like separate bodies. This covers extrudes, cuts, revolves, sweeps, lofts and ribs, and the copies made by mirrors and patterns.
 
-### Added
+- Seams left on the body's own faces where a feature runs into it (a wall drawn through its base) go as well. Split lines stay.
 
-- Parts made in earlier versions keep their faces as they were. To join them, right-click the part at the top of the Features tree and choose Join flush faces (one undo step). Fillets, mates and drawing dimensions on the faces that joined are found again.
+### Changed
+
+- Parts made in earlier versions join their flush faces when they are opened. Fillets, sketches, mates, in-context references and drawing annotations follow to the joined faces. A part keeps its seams when something is attached to one: a parting line, a load or a colour on one of the two faces, a mate or a dimension on the seam.
 
 ## [1.1025.0] - 2026-12-23
 

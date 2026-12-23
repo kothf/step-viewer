@@ -236,7 +236,6 @@ const RULES: [RegExp, MenuIconName][] = [
   [/vault/, "vault"],
   [/user|account|log ?in|log ?out/, "user"],
   [/lock/, "lock"],
-  [/^join/, "merge"],
   [/relation|merge/, "relation"],
   [/dimension/, "dim"],
   [/construction/, "construction"],

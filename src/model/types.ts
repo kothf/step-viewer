@@ -1394,8 +1394,12 @@ export interface PartDoc {
    * faces it leaves flush with the body's into one face (no seam), and the joined face keeps the body's older name.
    */
   naming?: 2 | 3 | 4;
-  /** An older part (naming below 4) turned to joining flush faces as naming 4 does (part menu Join flush faces). */
-  joinFaces?: boolean;
+  /**
+   * An older part (naming below 4) that joins flush faces as naming 4 does: the names that went, each with the joined
+   * face's. Set when the part opens and comes out the same (src/model/joined.ts); false = something outside the part
+   * needs its seams, so it is never joined.
+   */
+  joinFaces?: Record<string, string> | false;
   /** Global variables (Equations). */
   vars?: GlobalVar[];
   /** Configurations; absent: only the default one. */

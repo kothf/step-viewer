@@ -18,6 +18,7 @@ import type { RouteFeature, FlexFeature, DeformFeature, WrapFeature, DomeFeature
 import { dir2Apart, dir2Feature, threadThrough, holeExits, headKind } from "../model/types";
 import { featureRefs } from "../model/doc";
 import { applyRefFixes, type RefFix } from "../model/refFix";
+import { joinMap } from "../model/joined";
 import { recognizedHoleFeatures, TAPER } from "../model/holes";
 import { holeSketchPoints } from "../model/holePos";
 import { advProfile, captiveStack } from "../model/advHole";
@@ -53,7 +54,7 @@ export interface Named { shape: any; faces: any[]; names: string[] }
 type Tool = { shape: Named; op: "fuse" | "cut" };
 /** A curve feature's result (helix): the OCCT wire and points along it for the view. */
 interface Curve { wire: any; pts: V3[] }
-interface CacheEntry { key: string; alt?: string; fixed?: Feature; fixes?: RefFix[]; body: Named | null; sheets: Named | null; status: FeatureStatus; frame?: Frame; tools?: Tool[]; sketch?: SketchFeature; curve?: Curve; regions?: IntersectRegion[]; spots?: PatternSpot[]; sm?: SheetState | null }
+interface CacheEntry { joins?: [string, string][]; key: string; alt?: string; fixed?: Feature; fixes?: RefFix[]; body: Named | null; sheets: Named | null; status: FeatureStatus; frame?: Frame; tools?: Tool[]; sketch?: SketchFeature; curve?: Curve; regions?: IntersectRegion[]; spots?: PatternSpot[]; sm?: SheetState | null }
 
 export interface ModelMesh {
   name: string;
@@ -234,6 +235,10 @@ export class Modeller {
   private flatNaming = false;
   /** Face naming version 4: faces a merged boss or a cut leaves flush with the body's are joined (no seam). */
   private joinNaming = false;
+  /** Faces the feature being built joined: [name that went, name of the joined face]. */
+  private joins: [string, string][] = [];
+  /** The same for every feature evaluated so far. */
+  private joined: [string, string][] = [];
   /** The document `evaluate` is building (a line of another sketch is read from it). */
   private evalDoc: PartDoc | null = null;
 
@@ -361,10 +366,16 @@ export class Modeller {
     return this.nearest(body, cands, !!ref.g) ?? -1;
   }
 
+  /** A face's name now: its own, or that of the face it was joined with (naming 4). */
+  private nameNow(body: Named, name: string): string {
+    return !this.joined.length || body.names.includes(name) ? name : joinMap(this.joined, body.names)[name] || name;
+  }
+
   resolveFace(body: Named | null, ref: FaceRef): any {
     if (!body) throw new FeatureError("E-TN-LOST", `Reference lost: face ${ref.name}`);
-    const idx = body.names.map((n, i) => (n === ref.name ? i : -1)).filter(i => i >= 0);
-    let best = idx[0] ?? -1, found = false;
+    const name = this.nameNow(body, ref.name);
+    const idx = body.names.map((n, i) => (n === name ? i : -1)).filter(i => i >= 0);
+    let best = idx[0] ?? -1, found = name !== ref.name;
     if (!idx.length) { best = this.refindFace(body, ref); found = true; }
     if (best < 0) throw new FeatureError("E-TN-LOST", `Reference lost: face ${ref.name}`);
     if (idx.length > 1 && ref.hint) {
@@ -433,7 +444,7 @@ export class Modeller {
 
   resolveEdge(body: Named | null, ref: EdgeRef): any {
     if (!body) throw new FeatureError("E-TN-LOST", "Reference lost: edge (no body)");
-    const [na, nb] = ref.faces;
+    const na = this.nameNow(body, ref.faces[0]), nb = this.nameNow(body, ref.faces[1]);
     const fa = body.faces.filter((_f, i) => body.names[i] === na);
     const fb = body.faces.filter((_f, i) => body.names[i] === nb);
     const cands: any[] = [];
@@ -444,7 +455,7 @@ export class Modeller {
         for (const e of this.sub(b, "EDGE")) if (ea.some(x => x.IsSame(e)) && !cands.some(c => c.IsSame(e))) cands.push(e);
       }
     }
-    let best = cands[0], found = false;
+    let best = cands[0], found = na !== ref.faces[0] || nb !== ref.faces[1];
     if (!cands.length) { best = this.refindEdge(body, ref, fa, fb); found = true; }
     if (!best) throw new FeatureError("E-TN-LOST", `Reference lost: edge between ${na} and ${nb}`);
     if (cands.length > 1 && ref.hint) {
@@ -1060,14 +1071,14 @@ export class Modeller {
       const ahead = mul(frame.n, f.flip ? -1 : 1);
       const back = f.end === "mid" ? f.depth.v / 2 : f.end === "blind" ? f.depth2?.v ?? 0 : 0;
       const start = add(add(frame.o, so), mul(ahead, -back));
-      if (!dir2Apart(f) && this.reach(prev.shape, start, ahead) < 1e-5 && this.reach(tool.shape, start, mul(ahead, -1)) < 1e-5) return this.joinFlush(this.bool("fuse", prev, tool, f.id, true), f.id);
+      if (!dir2Apart(f) && this.reach(prev.shape, start, ahead) < 1e-5 && this.reach(tool.shape, start, mul(ahead, -1)) < 1e-5) return this.joinFlush(this.bool("fuse", prev, tool, f.id, true), f.id, prev);
     }
-    if (f.op === "boss") return prev ? this.joinFlush(this.bool("fuse", prev, tool, f.id), f.id) : tool;
+    if (f.op === "boss") return prev ? this.joinFlush(this.bool("fuse", prev, tool, f.id), f.id, prev) : tool;
     if (!prev) throw new FeatureError("E-FT-NOBODY", "There is no body to cut yet.");
     const out = this.bool(f.type === "extrude" && f.outside ? "common" : "cut", prev, tool, f.id);
     if (Math.abs(this.volume(out.shape) - this.volume(prev.shape)) < 1e-9) throw new FeatureError("E-FT-NOCHANGE", "The cut does not touch the body.");
     this.notEmptied(out);
-    return this.joinFlush(out, f.id);
+    return this.joinFlush(out, f.id, prev);
   }
 
   /** The tool solids of a one- or two-way (blind) extrusion, one per profile region. */
@@ -3519,18 +3530,43 @@ export class Modeller {
     return { shape, faces, names: names.map((n, i) => n || `${b.names[0]?.split(":")[0]}:new:${i}`) };
   }
 
+  /** Edges between two faces of one name that the body before the feature did not have between two such faces. */
+  private newSeams(b: Named, prev: Named): any[] {
+    const seams = (x: Named) => {
+      const twice = new Set(x.names.filter((n, i) => x.names.indexOf(n) !== i));
+      const met = new Map<number, { e: any; f: number }[]>(), out: any[] = [];
+      x.faces.forEach((f, i) => {
+        if (!twice.has(x.names[i])) return;
+        for (const e of this.sub(f, "EDGE")) {
+          const h = e.HashCode(1 << 30), at = met.get(h) ?? [];
+          if (at.some(q => q.f !== i && x.names[q.f] === x.names[i] && q.e.IsSame(e))) out.push(e);
+          at.push({ e, f: i });
+          met.set(h, at);
+        }
+      });
+      return out;
+    };
+    const now = seams(b);
+    if (!now.length) return now;
+    const had = seams(prev);
+    return had.length ? now.filter(e => { const m = this.edgeMid(e); return !had.some(o => this.pointEdgeDist(o, m) < 1e-5); }) : now;
+  }
+
   /**
    * Face naming 4: the faces a merged boss or a cut `fid` leaves flush with the body's (a bar beside a frame, a pocket
    * floor level with a step) become one face, as in other CAD apps, keeping the body's older name. Nothing else is
-   * touched; a result with another solid count or volume is not taken.
+   * touched; a result with another solid count or volume is not taken. Where the feature ran into the body, the Boolean
+   * also splits the body's own faces along it: those seams go too, seams the body had before (split lines) stay.
    */
-  private joinFlush(b: Named, fid: string): Named {
+  private joinFlush(b: Named, fid: string, prev: Named): Named {
     if (!this.joinNaming) return b;
-    const out = this.mergeSides(b, fid);
+    const went: [string, string][] = [];
+    const out = this.mergeSides(b, fid, went, this.newSeams(b, prev));
     if (out === b || out.faces.length === b.faces.length) return b;
     if (this.solids(out.shape) !== this.solids(b.shape)) return b;
     const v0 = this.volume(b.shape), v1 = this.volume(out.shape);
     if (Math.abs(v1 - v0) > 1e-6 * Math.max(1, Math.abs(v0))) return b;
+    this.joins.push(...went);
     return out;
   }
 
@@ -3538,11 +3574,12 @@ export class Modeller {
    * Merges the new side faces `fid:side:*` into the coplanar faces next to them (ShapeUpgrade_UnifySameDomain,
    * only across their edges, so split lines and other seams stay). A merged face keeps the older name.
    */
-  private mergeSides(b: Named, fid: string): Named {
+  private mergeSides(b: Named, fid: string, went?: [string, string][], seams: any[] = []): Named {
     const oc = this.oc;
     const own = (n: string) => n.startsWith(`${fid}:`);
     const sideEdges = new oc.TopTools_IndexedMapOfShape_1();
     b.faces.forEach((x, i) => { if (own(b.names[i])) oc.TopExp.MapShapes_1(x, oc.TopAbs_ShapeEnum.TopAbs_EDGE, sideEdges); });
+    for (const e of seams) sideEdges.Add(e);
     if (!sideEdges.Extent()) return b;
     const u = new oc.ShapeUpgrade_UnifySameDomain_2(b.shape, true, true, false);
     for (const e of this.sub(b.shape, "EDGE")) if (!sideEdges.Contains(e)) u.KeepShape(e);
@@ -3550,14 +3587,17 @@ export class Modeller {
     const shape = u.Shape(), h = u.History_1().get();
     const faces = this.sub(shape, "FACE");
     const names: (string | null)[] = faces.map(() => null);
+    const at: number[][] = b.faces.map(() => []);
     b.faces.forEach((f, i) => {
       const mods = this.list(h.Modified(f));
       for (const m of mods.length ? mods : [f]) {
         const j = faces.findIndex(x => x.IsSame(m));
+        if (j >= 0) at[i].push(j);
         if (j >= 0 && (!names[j] || (own(names[j]!) && !own(b.names[i])))) names[j] = b.names[i];
       }
     });
     let k = 0;
+    if (went) at.forEach((js, i) => { for (const j of js) if (names[j] && (names[j] !== b.names[i] || at.some((o, k) => k !== i && o.includes(j)))) went.push([b.names[i], names[j]!]); });
     return { shape, faces, names: names.map(n => n ?? `${fid}:new:${k++}`) };
   }
 
@@ -5327,7 +5367,7 @@ export class Modeller {
         rib = this.applyDraft(rib, walls, along!, f.draftOut ? -da : da, frame.o, f.id);
       }
       this.tools.set(f.id, [{ shape: rib, op: "fuse" }]);
-      return this.joinFlush(this.bool("fuse", prev, rib, f.id), f.id);
+      return this.joinFlush(this.bool("fuse", prev, rib, f.id), f.id, prev);
     }
     throw new FeatureError("E-RIB-MISS", "The rib does not reach the body. Does the sketch sit next to the part, or should the direction flip?");
   }
@@ -7484,12 +7524,12 @@ export class Modeller {
     if (f.op === "boss" && prev && f.merge === false) return this.compoundOf([...this.bodyList(prev), tool]);
     const sc = this.scoped(f, prev);
     if (sc.keep.length) return this.compoundOf([...sc.keep, ...this.bodyList(this.applyTool({ ...f, scope: undefined }, [tool], sc.target))]);
-    if (f.op === "boss") return prev ? this.joinFlush(this.bool("fuse", prev, tool, f.id), f.id) : tool;
+    if (f.op === "boss") return prev ? this.joinFlush(this.bool("fuse", prev, tool, f.id), f.id, prev) : tool;
     if (!prev) throw new FeatureError("E-FT-NOBODY", "There is no body to cut yet.");
     const out = this.bool("cut", prev, tool, f.id);
     if (Math.abs(this.volume(out.shape) - this.volume(prev.shape)) < 1e-9) throw new FeatureError("E-FT-NOCHANGE", "The cut does not touch the body.");
     this.notEmptied(out);
-    return this.joinFlush(out, f.id);
+    return this.joinFlush(out, f.id, prev);
   }
 
   /** A direction or an axis from a line reference: point and unit direction. */
@@ -7579,6 +7619,7 @@ export class Modeller {
    */
   private applyCopies(body: Named | null, copies: { tool: Tool; label: string }[], fid: string, seeds: Tool[] = []): Named {
     if (!body) throw new FeatureError("E-FT-NOBODY", "There is no body yet.");
+    const prev = body;
     const skipped: string[] = [];
     const used: Tool[] = [];
     // Copies that all cut go into one Boolean: one cut per copy made a pattern of n holes cost n whole-body cuts
@@ -7603,7 +7644,7 @@ export class Modeller {
     // Copying this feature later copies its seeds too (a mirror of a pattern mirrors every instance).
     this.tools.set(fid, [...seeds, ...used]);
     if (skipped.length) this.warning = `${skipped.length} of ${copies.length} copies fall outside the body and were skipped: ${[...new Set(skipped)].join("; ")}.`;
-    return this.joinFlush(body, fid);
+    return this.joinFlush(body, fid, prev);
   }
 
   /**
@@ -8093,7 +8134,7 @@ export class Modeller {
    * Builds the part. Custom features (scripting SC11) are built as their kept output: the statuses come
    * back one per feature of `doc`, and sketches or references inside an output are not handed back.
    */
-  evaluate(doc: PartDoc): { body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
+  evaluate(doc: PartDoc): { joins: Record<string, string>; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
     if (!hasCustom(doc)) return this.evaluateFlat(doc);
     const ex = expandCustom(doc);
     const r = this.evaluateFlat(ex.doc);
@@ -8103,7 +8144,7 @@ export class Modeller {
     return { ...r, statuses: foldStatuses(doc, ex, r.statuses) };
   }
 
-  private evaluateFlat(doc: PartDoc): { body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
+  private evaluateFlat(doc: PartDoc): { joins: Record<string, string>; body: Named | null; sheets: Named | null; statuses: FeatureStatus[]; frames: Record<string, Frame>; sketches: Record<string, SketchFeature | Sketch3dFeature>; refs: Record<string, RefFix[]>; curves: Record<string, V3[]>; regions: Record<string, IntersectRegion[]>; spots: Record<string, PatternSpot[]>; sheet: SheetState | null } {
     const end = doc.rollback ?? doc.features.length;
     // Sketches whose On edge curves moved with the model (FR-SK-064): later features use the moved copy.
     doc = { ...doc, features: [...doc.features] };
@@ -8125,6 +8166,7 @@ export class Modeller {
     const frames: Record<string, Frame> = {};
     const failed = new Set<string>();
     const next: CacheEntry[] = [];
+    const joins: [string, string][] = this.joined = [];
     this.tools = new Map();
     this.curves = new Map();
     this.regions = new Map();
@@ -8151,6 +8193,7 @@ export class Modeller {
         if (hit.curve) this.curves.set(f.id, hit.curve);
         if (hit.regions) this.regions.set(f.id, hit.regions);
         if (hit.spots) this.spots.set(f.id, hit.spots);
+        if (hit.joins) joins.push(...hit.joins);
         if (!hit.status.ok) failed.add(f.id);
         body = hit.body;
         sheets = hit.sheets;
@@ -8167,6 +8210,7 @@ export class Modeller {
           if (featureRefs(f).features.some(p => failed.has(p))) throw new FeatureError("E-FT-PARENT", "A sketch or plane this feature uses has an error.");
           this.warning = "";
           this.fixes = [];
+          this.joins = [];
           this.refind = true;
           const before = body;
           if (f.type === "sketch") {
@@ -8274,12 +8318,15 @@ export class Modeller {
         refs[f.id] = fixes;
       }
       statuses.push(status);
-      next.push({ key: chain, alt, fixed, fixes: fixes.length ? fixes : undefined, body, sheets, status, frame: frame ?? frames[f.id], tools: this.tools.get(f.id), sketch: moved, curve: this.curves.get(f.id), regions: this.regions.get(f.id), spots: this.spots.get(f.id), sm });
+      const joined = status.ok && this.joins.length ? this.joins : undefined;
+      this.joins = [];
+      if (joined) joins.push(...joined);
+      next.push({ joins: joined, key: chain, alt, fixed, fixes: fixes.length ? fixes : undefined, body, sheets, status, frame: frame ?? frames[f.id], tools: this.tools.get(f.id), sketch: moved, curve: this.curves.get(f.id), regions: this.regions.get(f.id), spots: this.spots.get(f.id), sm });
     });
     this.cache = next;
     const curves: Record<string, V3[]> = {};
     for (const [id, c] of this.curves) curves[id] = c.pts;
-    return { body, sheets, statuses, frames, sketches, refs, curves, regions: Object.fromEntries(this.regions), spots: Object.fromEntries(this.spots), sheet: sm };
+    return { body, sheets, statuses, frames, sketches, refs, curves, regions: Object.fromEntries(this.regions), spots: Object.fromEntries(this.spots), sheet: sm, joins: joinMap(joins, body ? (body as Named).names : []) };
   }
 
   /** The helpers sheet metal (src/sheetmetal) builds its solids with. */

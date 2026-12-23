@@ -3,6 +3,7 @@
 // lines as a live preview, then projected views come off it as the cursor moves
 // around (Esc or ✓ ends); views drag on the sheet and projected ones stay lined up
 // with their parent. Lines come from the drawing worker (exact HLR).
+import { seamed, settleDrawing } from "../model/joined";
 import { MI, menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { keepPlace } from "../keepFocus";
@@ -724,8 +725,8 @@ export class DrawingWorkspace {
     this.renderStatus();
     try {
       // A drawing of the assembly open in 3D: its kernel has built the parts already (engine: 11 s → 0.1 s).
-      const pre = src.kind === "asm" ? await this.host.asmSnap?.(src.flat).catch(() => null) : null;
-      this.facts = await this.kernel.load(src.kind === "part" ? { part: src.doc } : src.kind === "asm" ? { asm: src.flat } : { file: { name: src.name, bytes: this.model! } }, pre);
+      const pre = src.kind === "asm" && !src.seams?.length ? await this.host.asmSnap?.(src.flat).catch(() => null) : null;
+      this.facts = await this.kernel.load(src.kind === "part" ? { part: seamed(src.doc, src.seams) } : src.kind === "asm" ? { asm: seamed(src.flat, src.seams) } : { file: { name: src.name, bytes: this.model! } }, pre);
       this.boms = src.kind === "asm" ? new Map() : null;
       this.stale = false;
       this.followModel();
@@ -871,13 +872,13 @@ export class DrawingWorkspace {
     if (!this.store || this.doc.source.kind === "file") return;
     if (this.doc.source.kind === "asm") {
       const la = this.host.liveAsm?.(this.doc.source.doc.id);
-      if (la) this.store.change("Update from model", d => { if (d.source.kind === "asm") { d.source.doc = JSON.parse(JSON.stringify(la.doc)); d.source.flat = JSON.parse(JSON.stringify(la.flat)); } });
+      if (la) this.store.change("Update from model", d => { if (d.source.kind === "asm") { const was = { ...d.source }; d.source.doc = JSON.parse(JSON.stringify(la.doc)); d.source.flat = JSON.parse(JSON.stringify(la.flat)); settleDrawing(was, d); } });
       await this.loadModel();
       return;
     }
     const live = this.host.livePart(this.doc.source.doc.id);
     if (live) {
-      this.store.change("Update from model", d => { if (d.source.kind === "part") d.source.doc = JSON.parse(JSON.stringify(live)); });
+      this.store.change("Update from model", d => { if (d.source.kind === "part") { const was = { ...d.source }; d.source.doc = JSON.parse(JSON.stringify(live)); settleDrawing(was, d); } });
       this.info = partInfo(live);
     }
     await this.loadModel();

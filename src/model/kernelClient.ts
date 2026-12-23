@@ -25,6 +25,8 @@ export interface Rebuild {
   sketches?: Record<string, SketchFeature | Sketch3dFeature>;
   /** References that resolved under other names or at another place than the document stores, per feature (1.586.0). */
   refs?: Record<string, RefFix[]>;
+  /** Face names that went when flush faces were joined, with the joined face's name (src/model/joined.ts). */
+  joins?: Record<string, string>;
   /** Points along curve features (helix), for the view. */
   curves?: Record<string, V3[]>;
   /** Sheet metal panels and bends (FR-FT-120), for the flat pattern and its DXF. */
