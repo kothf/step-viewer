@@ -9,7 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- Installed Linux app: STEP (`.step`, `.stp`) and STL files have their own icons too. STEP is a green block with steps, STL a violet body of flat triangles, each with the format's name on a band. In small sizes the band is left out.
+- Installed Linux app: every file format the app works with has its own icon now, not only parts, assemblies and drawings: STEP, STL, IGES, BREP, OBJ, 3MF, glTF, SLDPRT, SLDASM, Gerber, drill files, DXF, DWG and VTU, each with its name on a band, and the app's simulation results, plugins and sketch blocks. In small sizes the band is left out.
+- Installed Linux app: the file manager offers MöbiusCAD for all the formats it opens (OBJ, 3MF, glTF, SLDPRT, SLDASM, Gerber, drill files, VTU, simulation results and plugins too).
 
 ## [1.1032.0] - 2026-12-23
 

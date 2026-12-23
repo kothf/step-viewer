@@ -23,6 +23,8 @@
   <mime-type type="model/x-brep">
     <comment>OpenCASCADE BREP model</comment>
     <comment xml:lang="ru">Модель OpenCASCADE BREP</comment>
+    <icon name="application-x-mobiuscad-brep"/>
+    <generic-icon name="application-x-mobiuscad-brep"/>
     <glob pattern="*.brep"/>
   </mime-type>
   <mime-type type="application/x-mobiuscad-part">
@@ -48,5 +50,132 @@
     <generic-icon name="application-x-mobiuscad-drawing"/>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.mcaddrw"/>
+  </mime-type>
+  <mime-type type="model/iges">
+    <comment>IGES 3D model</comment>
+    <comment xml:lang="ru">3D-модель IGES</comment>
+    <icon name="application-x-mobiuscad-iges"/>
+    <generic-icon name="application-x-mobiuscad-iges"/>
+    <glob pattern="*.iges"/>
+    <glob pattern="*.igs"/>
+  </mime-type>
+  <mime-type type="model/obj">
+    <comment>OBJ 3D model</comment>
+    <comment xml:lang="ru">3D-модель OBJ</comment>
+    <icon name="application-x-mobiuscad-obj"/>
+    <generic-icon name="application-x-mobiuscad-obj"/>
+    <glob pattern="*.obj"/>
+  </mime-type>
+  <mime-type type="model/3mf">
+    <comment>3MF 3D model</comment>
+    <comment xml:lang="ru">3D-модель 3MF</comment>
+    <icon name="application-x-mobiuscad-3mf"/>
+    <generic-icon name="application-x-mobiuscad-3mf"/>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.3mf"/>
+  </mime-type>
+  <mime-type type="model/gltf-binary">
+    <comment>glTF 3D model (binary)</comment>
+    <comment xml:lang="ru">3D-модель glTF (двоичная)</comment>
+    <icon name="application-x-mobiuscad-gltf"/>
+    <generic-icon name="application-x-mobiuscad-gltf"/>
+    <glob pattern="*.glb"/>
+  </mime-type>
+  <mime-type type="model/gltf+json">
+    <comment>glTF 3D model</comment>
+    <comment xml:lang="ru">3D-модель glTF</comment>
+    <icon name="application-x-mobiuscad-gltf"/>
+    <generic-icon name="application-x-mobiuscad-gltf"/>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.gltf"/>
+  </mime-type>
+  <mime-type type="application/x-sldprt">
+    <comment>SLDPRT part</comment>
+    <comment xml:lang="ru">Деталь SLDPRT</comment>
+    <icon name="application-x-mobiuscad-sldprt"/>
+    <generic-icon name="application-x-mobiuscad-sldprt"/>
+    <glob pattern="*.sldprt"/>
+  </mime-type>
+  <mime-type type="application/x-sldasm">
+    <comment>SLDASM assembly</comment>
+    <comment xml:lang="ru">Сборка SLDASM</comment>
+    <icon name="application-x-mobiuscad-sldasm"/>
+    <generic-icon name="application-x-mobiuscad-sldasm"/>
+    <glob pattern="*.sldasm"/>
+  </mime-type>
+  <mime-type type="application/vnd.gerber">
+    <comment>Gerber PCB layer</comment>
+    <comment xml:lang="ru">Слой платы Gerber</comment>
+    <icon name="application-x-mobiuscad-gerber"/>
+    <generic-icon name="application-x-mobiuscad-gerber"/>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.gbr"/>
+    <glob pattern="*.ger"/>
+    <glob pattern="*.gbx"/>
+    <glob pattern="*.gtl"/>
+    <glob pattern="*.gbl"/>
+    <glob pattern="*.gts"/>
+    <glob pattern="*.gbs"/>
+    <glob pattern="*.gto"/>
+    <glob pattern="*.gbo"/>
+    <glob pattern="*.gtp"/>
+    <glob pattern="*.gbp"/>
+    <glob pattern="*.gko"/>
+    <glob pattern="*.gm1"/>
+  </mime-type>
+  <mime-type type="application/x-excellon">
+    <comment>Drill file of a PCB</comment>
+    <comment xml:lang="ru">Файл сверловки платы</comment>
+    <icon name="application-x-mobiuscad-drill"/>
+    <generic-icon name="application-x-mobiuscad-drill"/>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.drl"/>
+    <glob pattern="*.xln"/>
+    <glob pattern="*.exc"/>
+  </mime-type>
+  <mime-type type="image/vnd.dxf">
+    <comment>DXF drawing</comment>
+    <comment xml:lang="ru">Чертёж DXF</comment>
+    <icon name="application-x-mobiuscad-dxf"/>
+    <generic-icon name="application-x-mobiuscad-dxf"/>
+    <glob pattern="*.dxf"/>
+  </mime-type>
+  <mime-type type="image/vnd.dwg">
+    <comment>DWG drawing</comment>
+    <comment xml:lang="ru">Чертёж DWG</comment>
+    <icon name="application-x-mobiuscad-dwg"/>
+    <generic-icon name="application-x-mobiuscad-dwg"/>
+    <glob pattern="*.dwg"/>
+  </mime-type>
+  <mime-type type="application/x-vtk-unstructured-grid">
+    <comment>Temperature map (VTU)</comment>
+    <comment xml:lang="ru">Карта температур (VTU)</comment>
+    <icon name="application-x-mobiuscad-vtu"/>
+    <generic-icon name="application-x-mobiuscad-vtu"/>
+    <glob pattern="*.vtu"/>
+  </mime-type>
+  <mime-type type="application/x-mobiuscad-results">
+    <comment>MöbiusCAD simulation results</comment>
+    <comment xml:lang="ru">Результаты расчёта MöbiusCAD</comment>
+    <icon name="application-x-mobiuscad-results"/>
+    <generic-icon name="application-x-mobiuscad-results"/>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.mcadres"/>
+  </mime-type>
+  <mime-type type="application/x-mobiuscad-plugin">
+    <comment>MöbiusCAD plugin</comment>
+    <comment xml:lang="ru">Плагин MöbiusCAD</comment>
+    <icon name="application-x-mobiuscad-plugin"/>
+    <generic-icon name="application-x-mobiuscad-plugin"/>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.mcadplugin"/>
+  </mime-type>
+  <mime-type type="application/x-mobiuscad-block">
+    <comment>MöbiusCAD sketch block</comment>
+    <comment xml:lang="ru">Блок эскиза MöbiusCAD</comment>
+    <icon name="application-x-mobiuscad-block"/>
+    <generic-icon name="application-x-mobiuscad-block"/>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.mcadblk"/>
   </mime-type>
 </mime-info>
