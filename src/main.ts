@@ -80,7 +80,7 @@ import { isPluginFile } from "./script/plugins";
 import { eventRun, hasEventMacros } from "./script/events";
 import { bindCommandBar, cmTab, onCmTab, relabelCmTabs, selectCmTab, setCmTabs, type CmTabId } from "./commandBar";
 import { initHelp } from "./help";
-import { hint, relocalizeHint, setTips, tipsOn } from "./hints";
+import { hint, hintFitsView, relocalizeHint, setTips, tipsOn } from "./hints";
 import { initTutorial } from "./tutorialUi";
 import { sparesOn, warmSpare } from "./kernel/spare";
 import { KernelClient, type KernelStatus } from "./kernel/client";
@@ -1944,7 +1944,12 @@ vpEl.addEventListener("dragover", e => {
 // The user is about to open a file: start the exact-geometry kernel now (it takes seconds to set up).
 $("#file-input").addEventListener("click", () => warmKernel());
 // the desktop app: native file dialogs, files given at start or by a double-click on a file
-installDesktop(fs => { warmKernel(); void openFiles(fs); });
+installDesktop(fs => {
+  warmKernel();
+  // several plain models from the command line or a file manager are separate documents: one tab each
+  const apart = fs.length > 1 && fs.every(f => (is3dName(f.name) && !isSldName(f.name)) || modeller.isPartName(f.name) || isDrawingName(f.name));
+  void (apart ? fs.reduce((p, f) => p.then(() => openFiles([f])), Promise.resolve()) : openFiles(fs));
+});
 window.addEventListener("dragenter", e => { if (e.dataTransfer?.types.includes("Files")) warmKernel(); });
 vpEl.addEventListener("dragleave", () => { vpEl.classList.remove("drag"); asm.toolboxDragLeave(); });
 vpEl.addEventListener("drop", e => {
@@ -3170,6 +3175,7 @@ const showLeftTab = bindTabs($("#left-tabs"), tab => { $$(".tab").forEach(t => t
  */
 function syncDocTabs() {
   const app = $("#app"), isAsm = app.classList.contains("asm"), own = isAsm || app.classList.contains("model");
+  hintFitsView(app.classList.contains("gerber"));
   const tree = $("#t-tree");
   if (tree.hidden !== own) {
     tree.hidden = own;

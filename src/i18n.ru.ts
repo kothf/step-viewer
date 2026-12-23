@@ -355,6 +355,7 @@ export const RU: Record<string, string> = {
   "The reader stopped before it finished: the computer may not have enough memory for this model.": "Чтение прервалось, не закончившись: возможно, компьютеру не хватает памяти для этой модели.",
   "Could not open {name}: {err}": "Не удалось открыть {name}: {err}",
   "Could not open {url}": "Не удалось открыть {url}",
+  "Could not open {name}: the file is gone or cannot be read.": "Не удалось открыть {name}: файла нет или его нельзя прочитать.",
   "Edit menu": "Правка",
   "Cut to clipboard": "Вырезать",
   "Full screen": "Во весь экран",
