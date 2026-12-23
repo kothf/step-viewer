@@ -115,6 +115,10 @@ export interface AsmHost {
   edgeAt?(x: number, y: number): { idx: number; edge: number; end?: 0 | 1 } | null;
   /** Every component face along the ray under a screen point, front to back (Select Other). */
   facesAt?(x: number, y: number): { idx: number; face: number }[];
+  /** Select other (FR-SEL-004), as in the part controller: how many faces and edges lie under a point, the list of them, and whether one is being picked. */
+  othersUnder?(x: number, y: number): number;
+  selectOther?(x: number, y: number): void;
+  forced?(): boolean;
   setDoc(label: string): void;
   selectLeftTab(tab: string): void;
   /** Another document kind takes over (the part modeller closes). */
@@ -4727,6 +4731,24 @@ export class AsmController {
   }
 
   /** The right-click menu in the view: the picked components' when one of them is under the pointer, else that component's. */
+  /** The name of the component a shown part belongs to, for Select other. */
+  shownName(idx: number): string { return this.anyComp(this.shownIds[idx] ?? "")?.name ?? this.comp(topOf(this.shownIds[idx] ?? ""))?.name ?? ""; }
+
+  /** "Select other…" when more than one face or edge lies under the pointer. */
+  private otherRow(x: number, y: number): [string, () => void][] {
+    return (this.host.othersUnder?.(x, y) ?? 0) > 1 ? [[t("Select other…"), () => this.host.selectOther!(x, y)]] : [];
+  }
+
+  /** Right-click while a panel picks in the view: its ✓ and ✕, and Select other for a face hidden behind the front one. */
+  private pickMenu(x: number, y: number) {
+    const btn = (k: string) => document.querySelector<HTMLButtonElement>(`#asm-pm .pm-top .pm-${k}`), ok = btn("ok");
+    this.popup([
+      ...(ok && !ok.disabled ? [[t("OK"), () => btn("ok")?.click()] as [string, () => void]] : []),
+      [t("Cancel"), () => this.closeTools()],
+      ...this.otherRow(x, y),
+    ], x, y);
+  }
+
   private viewMenu(x: number, y: number) {
     const hit = this.host.partAt(x, y), at = hit ? this.shownIds[hit.idx] ?? "" : "", id = topOf(at), c = this.comp(id);
     if (!c) return;
@@ -4736,7 +4758,7 @@ export class AsmController {
     this.selected = id;
     this.renderTree();
     this.renderBar();
-    this.menu(c, x, y, at);
+    this.menu(c, x, y, at, this.otherRow(x, y));
   }
 
   /** Deletes several components with their mates as one undo step. */
@@ -5273,7 +5295,8 @@ export class AsmController {
         && (((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) || (e.key === "Escape" && !this.picking && !e.ctrlKey && !e.metaKey && !document.querySelector(".mag-lens, #asm-menu")))) {
         e.preventDefault(); e.stopImmediatePropagation(); this.closeTools(); return;
       }
-      if (this.doc && this.picking && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("input, textarea, select, dialog[open]")) {
+      // (a menu open over the panel keeps its own keys)
+      if (this.doc && this.picking && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("input, textarea, select, dialog[open], .mc-menu")) {
         if (e.key === "Enter") { e.preventDefault(); if (this.mating) this.okMate(); else if (this.patterning) this.okPattern(); else if (this.exploding) this.okExplode(); else if (this.refing) this.okMateRef(); else if (this.featuring) this.okFeature(); else if (this.placing) this.placePart(); else if (this.routing) this.okRoute(); else if (this.cabling) this.okCable(); else this.closeTools(); return; }
         if (e.key === "Escape") { e.preventDefault(); this.closeTools(); return; }
       }
@@ -5346,7 +5369,7 @@ export class AsmController {
       this.selected = id;
       this.showCrumbs(hit);
       this.renderStatus();
-      if (c.fixed) { this.renderTree(); return; }
+      if (c.fixed || this.host.forced?.()) { this.renderTree(); return; }
       // An open motion study shows the mechanism where the mates put it: dragging a part the mates move would change the
       // assembly under the study, so the drag orbits the view instead.
       if (this.motion?.holdsDrag?.(id)) {
@@ -5396,11 +5419,12 @@ export class AsmController {
       if (d && e.button === 0 && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) setTimeout(() => this.showCompBar(d.id, d), 0);
     }, true);
     vp.addEventListener("pointerdown", e => { rdown = e.button === 2 && e.target === canvas() ? { x: e.clientX, y: e.clientY } : null; }, true);
-    canvas().addEventListener("contextmenu", e => { if (isLongPress(e) && this.doc && !this.picking && !this.moving) this.viewMenu(e.clientX, e.clientY); });
+    canvas().addEventListener("contextmenu", e => { if (!isLongPress(e) || !this.doc || this.moving) return; if (this.picking) { this.mateDown = null; this.pickMenu(e.clientX, e.clientY); } else this.viewMenu(e.clientX, e.clientY); });
     vp.addEventListener("pointerup", e => {
       const d0 = rdown;
       rdown = null;
-      if (e.button !== 2 || !d0 || !this.doc || this.picking || this.moving || Math.hypot(e.clientX - d0.x, e.clientY - d0.y) > 4) return;
+      if (e.button !== 2 || !d0 || !this.doc || this.moving || Math.hypot(e.clientX - d0.x, e.clientY - d0.y) > 4) return;
+      if (this.picking) { this.pickMenu(e.clientX, e.clientY); return; }
       this.viewMenu(e.clientX, e.clientY);
     }, true);
     vp.addEventListener("pointermove", e => {
@@ -5908,8 +5932,9 @@ export class AsmController {
   }
 
   /** The right-click menu; `at` = the component under the pointer when it lies inside `c`. */
-  private menu(c: Component, x: number, y: number, at = c.id) {
+  private menu(c: Component, x: number, y: number, at = c.id, first: [string, () => void][] = []) {
     this.popup([
+      ...first,
       ...(routeOf(this.doc?.parts[c.part]?.doc)?.f.kind === "cable" ? [[t("Edit cable…"), () => this.editCable(c.id)], [t("Cut list…"), () => this.showRouteCutList(c.id)]] as [string, () => void][]
         : routeOf(this.doc?.parts[c.part]?.doc) ? [[t("Edit route…"), () => this.editRoute(c.id)], [t("Edit path"), () => this.editRoutePath(c.id)], [t("Cut list…"), () => this.showRouteCutList(c.id)]] as [string, () => void][] : []),
       ...(this.doc?.parts[c.part]?.asm ? [[c.flexible ? t("Make rigid") : t("Make flexible"), () => this.setFlexible(c.id, !c.flexible)] as [string, () => void]] : []),

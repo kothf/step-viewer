@@ -24534,6 +24534,55 @@ return res.maxDisplacement;`);
     await ctx.close();
   }
 
+  // ---------- select other: a face hidden behind the front one, from the list on a right-click and with Alt+click in a command ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const op = await ctx.newPage();
+    const errs = [];
+    op.on("pageerror", e => errs.push(e.message));
+    await op.goto(`${origin}/index.html?debug`);
+    await op.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await op.goto(`${origin}/index.html?debug`);
+    await op.waitForFunction(() => window.__sv);
+    await op.click("#new-part");
+    await op.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    const settle = async () => { await op.waitForTimeout(150); await op.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 }); await op.waitForTimeout(100); };
+    await op.evaluate(() => window.__sv.model.store.change("Part", doc => {
+      const P = (id, x, y) => ({ id, t: "point", x, y }), L = (id, a, b) => ({ id, t: "line", a, b });
+      doc.features.push({ id: "s1", type: "sketch", name: "Sketch1", plane: { std: "XY" }, rels: [], dims: [], ents: [P("a", 0, 0), P("b", 100, 0), P("c", 100, 60), P("d", 0, 60), L("l1", "a", "b"), L("l2", "b", "c"), L("l3", "c", "d"), L("l4", "d", "a")] },
+        { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await settle();
+    await op.evaluate(() => { const v = window.__sv.viewer; v.viewFrom(new (v.camera.position.constructor)(0.3, -0.5, 1), false); v.fit(false); });
+    await op.waitForTimeout(300);
+    const at = p => op.evaluate(p => { const v = window.__sv.viewer, q = new (v.camera.position.constructor)(...p).project(v.camera), r = v.renderer.domElement.getBoundingClientRect(); return [r.left + (q.x + 1) / 2 * r.width, r.top + (1 - q.y) / 2 * r.height]; }, p);
+    const top = await at([75, 40, 20]); // clear of the Thickness label over the middle
+    const openList = async () => { await op.mouse.click(...top, { button: "right" }); await op.locator("#mc-menu button").filter({ hasText: "Select other…" }).click(); await op.waitForTimeout(100); };
+    await openList();
+    const list = await op.evaluate(() => { let lit = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.selectOther) lit++; }); const b = [...document.querySelectorAll("#sel-other button")]; return { n: b.length, at: b.indexOf(document.activeElement), lit }; });
+    await op.keyboard.press("Enter"); await op.waitForTimeout(200);
+    const picked = await op.evaluate(() => window.__sv.state.selection?.face?.normal?.map(v => Math.round(v)).join());
+    const gone = await op.evaluate(() => { let lit = 0; window.__sv.viewer.scene.traverse(o => { if (o.userData.selectOther) lit++; }); return !lit && !document.querySelector("#sel-other"); });
+    await op.keyboard.press("Escape"); await op.keyboard.press("Escape");
+    // inside Shell: the hidden bottom from the list; Alt+click twice at one spot = the bottom, then the top instead
+    const shell = async () => { await op.evaluate(() => window.__sv.modeller.command("shell")); await settle(); };
+    const faces = () => op.evaluate(() => window.__sv.modeller.mode.draft?.faces?.map(f => f.name));
+    await shell();
+    await openList();
+    await op.keyboard.press("Escape"); await op.waitForTimeout(100);
+    const stays = await op.evaluate(() => window.__sv.modeller.mode.kind === "feature" && !document.querySelector("#sel-other"));
+    await openList();
+    await op.locator("#sel-other button").nth(1).click(); await settle();
+    const fromList = await faces();
+    await op.keyboard.press("Escape"); await settle(); await op.keyboard.press("Escape");
+    await shell();
+    const alt = async () => { await op.keyboard.down("Alt"); await op.mouse.click(...top); await op.keyboard.up("Alt"); await settle(); return faces(); };
+    const alt1 = await alt(), alt2 = await alt();
+    check(list.n === 2 && list.at === 1 && list.lit === 1 && picked === "0,0,-1" && gone && stays && fromList?.join() === "f1:start" && alt1?.join() === "f1:start" && alt2?.join() === "f1:end" && !errs.length,
+      `select other: a hidden face from the right-click list and with Alt+click, while measuring and in Shell (${JSON.stringify({ list, picked, gone, stays, fromList, alt1, alt2, errs })})`);
+    await ctx.close();
+  }
+
   // ---------- desktop row 1.1027: no header row in the desktop app, its buttons sit in the row of tabs ----------
   if (inShard(7)) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });

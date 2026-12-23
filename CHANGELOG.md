@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Select other…: right-click a face or an edge to pick one hidden behind it, as in other CAD apps. The list shows every face and edge under the cursor, front to back, and the row you point at lights up through the model. It works while measuring, inside commands (Fillet, Shell, Sketch, Convert entities and the rest), in assemblies, in the Mate panel and other assembly commands that pick in the view, on the parts around a part edited in context, and on STEP files.
+- Alt+click for the face behind works inside part commands too; again at the same spot it takes the next one instead.
+- A right-click while an assembly command picks in the view offers OK and Cancel, as in parts.
+
 ## [1.1033.0] - 2026-12-23
 
 ### Added
