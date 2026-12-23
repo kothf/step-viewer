@@ -2,6 +2,7 @@
 // support and load panels with face picking), Solve with progress, and the result plot on the model.
 // The study lives in `PartDoc.studies` (undo steps like any edit); results are view-only and go out of
 // date when the model, the material or the study changes.
+import { askFiles } from "../pickFile";
 import { getPref, studyDefaults } from "../prefs";
 import { airBalance, type AirBalance } from "./airBalance";
 import * as THREE from "three";
@@ -2803,13 +2804,9 @@ export class SimController {
 
   /** Reads Gerber files picked by the user into the board's copper map. */
   private pickGerber(id: string) {
-    const inp = document.createElement("input");
-    inp.type = "file"; inp.multiple = true;
-    inp.onchange = async () => {
-      const files = [...(inp.files ?? [])];
-      if (files.length) await this.readGerber(id, await Promise.all(files.map(async f => ({ name: f.name, data: await f.arrayBuffer() }))));
-    };
-    inp.click();
+    askFiles({ multiple: true }, async files => {
+      await this.readGerber(id, await Promise.all(files.map(async f => ({ name: f.name, data: await f.arrayBuffer() }))));
+    });
   }
 
   /** The board's copper map from Gerber files (or zips of them); `null` = even copper again. */

@@ -98,7 +98,7 @@ await pg.click("#new-asm");
 await pg.waitForFunction(() => window.__sv.asm?.doc && !window.__sv.asm.doc.components.length);
 await pg.click('#asm-tools [data-ac="insert"]');
 await pg.waitForSelector("#asm-menu");
-await pg.locator("#asm-menu button", { hasText: /Open document: (Chamber|Part1)/ }).first().click();
+await pg.locator('#asm-menu [data-doc^="Chamber"], #asm-menu [data-doc^="Part1"]').first().click();
 await pg.waitForFunction(() => window.__sv.asm.doc?.components.length === 1 && !window.__sv.asm.building, null, { timeout: 300000 });
 await idle(pg);
 await pg.keyboard.press("Escape");
