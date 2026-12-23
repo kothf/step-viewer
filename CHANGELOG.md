@@ -5,11 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1016.0] - 2026-12-23
+## [1.1017.0] - 2026-12-23
 
 ### Fixed
 
 - Drawings keep their dimensions and other annotations when the model is changed a lot. Before, an annotation knew its model edge only by the names of the two faces that meet there. Drawing a sketch again or deleting and remaking a hole gives those faces new names, so the annotation was left hanging with a "?". Now each annotation also remembers the edge itself: whether it is a line or a circle, its direction, centre and radius. When the old names are gone, it takes the nearest edge of the same kind. That edge must be clearly the nearest one; when two are about as near, nothing is guessed and the annotation stays hanging. A message says how many annotations found their edges again. This is not an undo step, and a saved drawing stays saved.
+
+## [1.1016.0] - 2026-12-23
+
+### Fixed
+
+- Vault shared by two people: Get latest on a file someone else has checked out no longer overwrites their unsaved work in the vault folder. It now says who holds it, and Get latest for several files skips those files.
+- Vault shared by two people: when both add a file with the same name at the same moment, only one record is kept, and the other person is told it is already in the vault.
+- Checking in a document that did not change no longer makes a new version, even though saving it again gives it new time stamps.
+
+### Changed
+
+- A shared vault reads the files list again when you come back to its window, so another person's check-out or check-in shows at once.
+- When Check out is unavailable, the Vault menu says who has the file checked out.
 
 ## [1.1015.0] - 2026-12-22
 
@@ -7287,7 +7300,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1016.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1017.0...HEAD
+[1.1017.0]: https://github.com/kothf/step-viewer/compare/v1.1016.0...v1.1017.0
 [1.1016.0]: https://github.com/kothf/step-viewer/compare/v1.1015.0...v1.1016.0
 [1.1015.0]: https://github.com/kothf/step-viewer/compare/v1.1014.0...v1.1015.0
 [1.1014.0]: https://github.com/kothf/step-viewer/compare/v1.1013.0...v1.1014.0

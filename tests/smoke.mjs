@@ -17559,7 +17559,7 @@ try {
     await ctx.close();
   }
 
-  // --- Drawing references follow the model (1.1016.0): a dimension on the front view's top edge and a diameter on the
+  // --- Drawing references follow the model (1.1017.0): a dimension on the front view's top edge and a diameter on the
   // hole stay put after Sketch1 is drawn again (new entity ids = new face names) and the hole is deleted and made again;
   // a toast says so, nothing dangles, and the drawing stays saved. ---
   if (inShard(7)) {
@@ -17620,7 +17620,49 @@ try {
     const toastMsg = await dp.evaluate(() => [...document.querySelectorAll("#toasts .toast")].map(t => t.dataset.msg ?? "").find(m => m.startsWith("Annotations found their model edges again")) ?? "");
     const moved = before.length === 2 && after.length === 2 && before.every((b, i) => b.e !== after[i].e && after[i].g && b.k === after[i].k);
     check(moved && dangle === 0 && tx1.filter(s => s === "100").length >= 1 && tx1.includes("Ø16") && toastMsg.includes("2 (Dimension)"),
-      `drawing 1.1016: dimensions follow a redrawn sketch and a hole made again, no warnings, a toast says so (${JSON.stringify({ before, after, dangle, toastMsg, tx0, tx1 })})`);
+      `drawing 1.1017: dimensions follow a redrawn sketch and a hole made again, no warnings, a toast says so (${JSON.stringify({ before, after, dangle, toastMsg, tx0, tx1 })})`);
+    await ctx.close();
+  }
+
+  // --- 1.1016.0: a shared vault worked on by two people (two windows of one profile, own user and computer names) ---
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const two = async (user, pc) => {
+      const pg = await ctx.newPage();
+      pg.on("pageerror", e => errors.push(e.message));
+      await pg.addInitScript(([u, c]) => {
+        const get = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (k) { return k === "mc:vaultUser" ? u : k === "mc:computer" ? c : get.call(this, k); };
+        localStorage.setItem("sv:tips", "off");
+      }, [user, pc]);
+      await pg.goto(`${origin}/index.html?debug`);
+      await pg.waitForFunction(() => window.__sv);
+      return pg;
+    };
+    const menuOf = async (pg, id) => { await pg.click("#vault-btn"); await pg.waitForSelector(`#vault-menu [data-v="${id}"]`); await pg.click(`#vault-menu [data-v="${id}"]`); };
+    const vname = `Two${Date.now() % 100000}`;
+    const A = await two("Andrey", "PC-A");
+    await menuOf(A, "new-ws");
+    await A.waitForTimeout(400);
+    await A.keyboard.type(vname);
+    await A.keyboard.press("Enter");
+    await A.waitForFunction(() => document.querySelector("#vault-btn").classList.contains("on"));
+    const id = await A.evaluate(async () => {
+      const v = window.__sv.vault.vault;
+      await v.saveSettings({ shared: true, roles: { Andrey: ["Designer", "Admin"], Olga: ["Designer"] } });
+      return (await v.add("Plate.step", new TextEncoder().encode("v1"))).id;
+    });
+    const B = await two("Olga", "PC-O");
+    await menuOf(B, `ws:${vname}`);
+    await B.waitForFunction(() => document.querySelector("#vault-btn").classList.contains("on"));
+    const race = await Promise.allSettled([A.evaluate(i => window.__sv.vault.vault.checkOut(i), id), B.evaluate(i => window.__sv.vault.vault.checkOut(i), id)]);
+    const won = race.filter(r => r.status === "fulfilled").length;
+    const holder = await A.evaluate(async i => (await window.__sv.vault.vault.file(i)).checkout?.user, id);
+    const other = holder === "Andrey" ? B : A;
+    const latest = await other.evaluate(i => window.__sv.vault.vault.getLatest(i).then(() => "ok", e => e.message), id);
+    const twin = await other.evaluate(() => window.__sv.vault.vault.add("plate.step", new TextEncoder().encode("x")).then(() => "ok", e => e.message));
+    check(won === 1 && /Checked out by/.test(latest) && /already in the vault/.test(twin),
+      `vault two users: one check-out wins a race, the other user's Get latest and a second file of the same path are refused (${won} | ${latest} | ${twin})`);
     await ctx.close();
   }
 
