@@ -10,6 +10,8 @@ import { cacheGet, cacheKey, cacheOn, cachePut } from "../buildCache";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { tApp } from "../desktop";
+import { docRowHtml, docRows, type DocRow, type OpenDoc } from "../openDocs";
+import { askFile } from "../pickFile";
 import { commandFor, comboOf, loadShortcuts } from "../shortcuts";
 import { showSelStatus } from "../selStatus";
 import type { ExportMesh } from "../kernel/occ";
@@ -137,6 +139,8 @@ type DragArrow = { obj: THREE.Group; pick: THREE.Mesh; base: THREE.Vector3; dir:
 const recoverName = (j: JournalEntry) => j.fileName || (j.kind === "drawing" ? `${j.doc.name}.mcaddrw` : j.kind === "assembly" ? `${j.doc.name}.mcadasm` : j.doc.name);
 
 export interface ModelHost {
+  /** Documents open in other tabs, for Insert body. */
+  openDocs?(): OpenDoc[];
   /** Opens an assembly or a drawing kept by the autosave journal (the start screen's recovery list); false = not opened. */
   recover?(j: JournalEntry): Promise<boolean>;
   /** Runs a custom feature's plugin command again (SC11): its new output, or why not. */
@@ -3108,11 +3112,7 @@ export class ModelController {
       this.renderPanel();
     };
     if (file) { void run(file); return; }
-    const inp = document.createElement("input");
-    inp.type = "file";
-    inp.accept = "image/png,image/jpeg,image/gif,image/bmp,image/webp,image/svg+xml";
-    inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) void run(f); });
-    inp.click();
+    askFile("image/png,image/jpeg,image/gif,image/bmp,image/webp,image/svg+xml", f => void run(f));
   }
 
   /** Blocks of every sketch of the part, one per name and contents (the open sketch's own first). */
@@ -3140,13 +3140,7 @@ export class ModelController {
       this.renderPanel();
     });
     if (file) { fromFile(file); return; }
-    const pick = () => {
-      const inp = document.createElement("input");
-      inp.type = "file";
-      inp.accept = ".mcadblk,application/json";
-      inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) fromFile(f); });
-      inp.click();
-    };
+    const pick = () => askFile(".mcadblk,.json", fromFile);
     const defs = this.partBlocks(ed);
     if (!defs.length) { pick(); return; }
     const b = document.querySelector<HTMLElement>('#mc-tools [data-c="skinsblk"]')?.getBoundingClientRect();
@@ -3223,11 +3217,7 @@ export class ModelController {
       this.renderBar();
     };
     if (file) { void run(file); return; }
-    const inp = document.createElement("input");
-    inp.type = "file";
-    inp.accept = ".dxf";
-    inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) void run(f); });
-    inp.click();
+    askFile(".dxf", f => void run(f));
   }
 
   /**
@@ -3256,11 +3246,17 @@ export class ModelController {
       this.editFeature(id);
     };
     if (file) { void run(file); return; }
-    const inp = document.createElement("input");
-    inp.type = "file";
-    inp.accept = `.step,.stp,.iges,.igs,.brep,${PART_EXT}`;
-    inp.addEventListener("change", () => { const f = inp.files?.[0]; if (f) void run(f); });
-    inp.click();
+    const browse = () => askFile(`.step,.stp,.iges,.igs,.brep,${PART_EXT}`, f => void run(f));
+    // Documents open in other tabs come first, as in Insert component.
+    const open = (this.host.openDocs?.() ?? []).filter(o => !o.asm);
+    if (!open.length) { browse(); return; }
+    const r = document.querySelector<HTMLElement>('#mc-tools [data-c="import"], #mc-tools [data-fly="bodies"]')?.getBoundingClientRect();
+    const back = document.activeElement as HTMLElement | null;
+    this.showMenu([
+      ...docRows(open, o => o.part && !o.part.features.length ? "the part is empty" : "",
+        o => void (async () => run(new File([o.part ? (await packPart(o.part, "")) as BlobPart : o.data!], o.name)))()),
+      [t("Browse…"), browse],
+    ], r?.width ? r.left : innerWidth / 2, r?.width ? r.bottom + 4 : innerHeight / 3, () => back?.focus());
   }
 
   /**
@@ -9299,21 +9295,27 @@ export class ModelController {
   }
 
   /** A pop-up menu at x, y; Esc or Tab closes it and calls `back` (focus returns there). */
-  private showMenu(items: ([string, () => void, string?] | null)[], x: number, y: number, back: () => void) {
+  private showMenu(items: ([string, () => void, string?] | DocRow | null)[], x: number, y: number, back: () => void) {
     const menu = $("#mc-menu");
-    menu.innerHTML = items.map((it, k) => (it ? `<button role="menuitem" tabindex="-1" data-k="${k}"><span class="mc-i" aria-hidden="true">${it[2] || menuIcon(it[0])}</span>${esc(it[0])}</button>` : `<hr role="separator" />`)).join("");
+    const heading = items.some(it => it && typeof it[2] === "object") ? `<div class="mc-menu-h" role="presentation">${esc(t("Open documents"))}</div>` : "";
+    menu.innerHTML = heading + items.map((it, k) => {
+      if (!it) return `<hr role="separator" />`;
+      const at = `role="menuitem" tabindex="-1" data-k="${k}"`;
+      return typeof it[2] === "object" ? docRowHtml(it[0], it[2], at)
+        : `<button ${at}><span class="mc-i" aria-hidden="true">${it[2] || menuIcon(it[0])}</span>${esc(it[0])}</button>`;
+    }).join("");
     menu.hidden = false;
     const r = menu.getBoundingClientRect();
     menu.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
     menu.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
     const btns = [...menu.querySelectorAll<HTMLButtonElement>("button")];
-    btns.forEach(b => b.addEventListener("click", () => { this.closeMenu(); items[+b.dataset.k!]![1](); }));
+    btns.forEach(b => b.addEventListener("click", () => { const it = items[+b.dataset.k!]!; if (typeof it[2] === "object" && it[2].why) return; this.closeMenu(); it[1](); }));
     menu.onkeydown = e => {
       const k = btns.indexOf(document.activeElement as HTMLButtonElement);
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); btns[(k + (e.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length].focus(); }
       else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); this.closeMenu(); back(); }
     };
-    btns[0]?.focus();
+    (btns.find(b => !b.hasAttribute("aria-disabled")) ?? btns[0])?.focus();
   }
 
   private closeMenu() { const m = document.getElementById("mc-menu"); if (m && !m.hidden) { m.hidden = true; m.innerHTML = ""; } }
@@ -11074,13 +11076,7 @@ export class ModelController {
       inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commit(); } });
     });
     pm.querySelector("[data-a=cfgcsv]")!.addEventListener("click", () => download(new Blob([configTable(this.doc)], { type: "text/csv" }), `${this.doc.name || "part"}-configurations.csv`));
-    pm.querySelector("[data-a=cfgin]")!.addEventListener("click", () => {
-      const inp = document.createElement("input");
-      inp.type = "file";
-      inp.accept = ".csv,.txt,text/csv";
-      inp.onchange = async () => { const f = inp.files?.[0]; if (f) this.importConfigTable(await f.text()); };
-      inp.click();
-    });
+    pm.querySelector("[data-a=cfgin]")!.addEventListener("click", () => askFile(".csv,.txt", async f => this.importConfigTable(await f.text())));
     pm.querySelector("[data-a=add]")!.addEventListener("click", () => {
       const name = nextConfigName(d);
       this.store!.change(`Add configuration ${name}`, dd => addConfig(dd, name));
@@ -12511,17 +12507,12 @@ export class ModelController {
       else if (a === "clear") upd(() => { f.edges = []; }, true);
       else if (a === "clearf") upd(() => { f.faces = []; }, true);
       else if (a === "csv") {
-        const input = document.createElement("input");
-        input.type = "file"; input.accept = ".csv,.txt,.xyz,text/csv,text/plain";
-        input.addEventListener("change", async () => {
-          const file = input.files?.[0];
-          if (!file) return;
+        askFile(".csv,.txt,.xyz", async file => {
           const pts = parseXyz(await file.text(), 1 / UNITS[units.current].f);
           if (pts.length < 2) { toast(t("The file has fewer than two points (x, y, z per line)."), true); return; }
           upd(() => { f.pts = pts; }, true);
           toast(t("{n} point read|{n} points read", { n: pts.length }));
         });
-        input.click();
       }
     }));
   }

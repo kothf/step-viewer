@@ -22,6 +22,7 @@ const call = <T>(cmd: string, args?: unknown, opts?: { headers?: Record<string, 
   (internals()!.invoke(cmd, args, opts) as Promise<T>).catch((e: unknown) => { throw e instanceof Error ? e : new Error(String(e)); });
 
 
+import { openTypes, type PickerType } from "./openTypes";
 import { baseOf, dirOf, joinPath } from "./desktopPath";
 export { baseOf, dirOf, joinPath };
 const join = joinPath;
@@ -154,7 +155,6 @@ export function folderOf(h: unknown): FileSystemDirectoryHandle | null {
   return h instanceof DesktopFile ? h.parent() as unknown as FileSystemDirectoryHandle : null;
 }
 
-interface PickerType { description?: string; accept?: Record<string, string | string[]> }
 interface PickerOpts { types?: PickerType[]; multiple?: boolean; suggestedName?: string; startIn?: unknown; id?: string; excludeAcceptAllOption?: boolean }
 
 /** GTK matches file patterns by exact case, so every extension goes in as written, lower, UPPER and Capitalised. */
@@ -203,30 +203,10 @@ export async function filesAt(paths: string[]): Promise<File[]> {
   return out;
 }
 
-/** The Open dialog's file types: everything first, then one entry per kind of file, then all files. */
-export function openTypes(accept: string): PickerType[] {
-  const exts = [...new Set(accept.split(",").map(s => s.trim().replace(/^\./, "").toLowerCase()).filter(Boolean))];
-  const groups: [string, string[]][] = [
-    [tr("MöbiusCAD parts, assemblies and drawings"), ["mcadprt", "mcadasm", "mcaddrw"]],
-    [tr("STEP, IGES and BREP models"), ["step", "stp", "iges", "igs", "brep"]],
-    [tr("SLDPRT and SLDASM models"), ["sldprt", "sldasm"]],
-    [tr("STL, OBJ, 3MF and glTF meshes"), ["stl", "obj", "3mf", "glb", "gltf"]],
-  ];
-  const named = new Set(groups.flatMap(g => g[1]).concat(["mcadres", "mcadplugin", "vtu", "json", "csv"]));
-  const pcb = exts.filter(e => !named.has(e));
-  const of = (name: string, list: string[]): PickerType => ({ description: name, accept: { "*/*": list } });
-  return [
-    of(tr("All files the app opens"), exts),
-    ...groups.map(([name, list]) => of(name, list.filter(e => exts.includes(e)))),
-    of(tr("PCB files: Gerber, drill, ZIP"), pcb),
-    of(tr("All files"), ["*"]),
-  ];
-}
-
 /** Asks for files to open (the file input's accept list as the filter). */
-export async function pickFiles(accept: string): Promise<File[]> {
+export async function pickFiles(accept: string, multiple = true): Promise<File[]> {
   let hs: DesktopFile[];
-  try { hs = await showOpenFilePicker({ multiple: true, types: openTypes(accept) }); }
+  try { hs = await showOpenFilePicker({ multiple, types: openTypes(accept) }); }
   catch { return []; }
   return filesAt(hs.map(h => h.path));
 }
