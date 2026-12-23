@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { docRows, modelWhy, openDocs } from "../../src/openDocs";
-import { openTypes } from "../../src/openTypes";
 import type { DocTab } from "../../src/docTabs";
+
+// The language module reads the page's address and storage when it loads.
+Object.assign(globalThis, { location: { search: "?lang=en" }, localStorage: { getItem: () => null, setItem() {} } });
+const { docRows, modelWhy, openDocs } = await import("../../src/openDocs");
+const { openTypes } = await import("../../src/openTypes");
 
 const tab = (kind: DocTab["kind"], state: unknown) => ({ id: kind, kind, label: "", state }) as DocTab;
 

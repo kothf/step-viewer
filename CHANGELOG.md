@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1031.0] - 2026-12-23
+
+### Fixed
+
+- Insert component offers every document open in another tab: parts, STEP, IGES and BREP files, and assemblies (as sub-assemblies). Before, only open parts were listed; with a STEP file open, nothing but a file from disk was offered. An open document that cannot go in stays in the list and says why.
+- Replace component and Insert body offer the open documents too.
+- A replaced component gets the next free number, so two components no longer share one name.
+- Commands that read a file (Insert component, Insert body, DXF, pictures, tables, blocks, Gerber) use one file dialog. In the installed app it is the system's own, with the file types named.
+
 ## [1.1030.0] - 2026-12-23
 
 ### Added
@@ -7442,7 +7451,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1030.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1031.0...HEAD
+[1.1031.0]: https://github.com/kothf/step-viewer/compare/v1.1030.0...v1.1031.0
 [1.1030.0]: https://github.com/kothf/step-viewer/compare/v1.1029.0...v1.1030.0
 [1.1029.0]: https://github.com/kothf/step-viewer/compare/v1.1028.0...v1.1029.0
 [1.1028.0]: https://github.com/kothf/step-viewer/compare/v1.1027.0...v1.1028.0
