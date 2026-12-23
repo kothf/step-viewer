@@ -24373,6 +24373,33 @@ return res.maxDisplacement;`);
       `file safety 1.1017: a cut file and a failed save say so plainly, closing with unsaved work asks and keeps it, a drawing saves in place (${JSON.stringify({ cut, failed, close, drw, downloads, errs: errs.slice(0, 3) })})`);
     await ctx.close();
   }
+  // ---------- desktop row 1.1026: no header row in the desktop app, its buttons sit in the row of tabs ----------
+  if (inShard(7)) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const dp = await ctx.newPage();
+    const errs = [];
+    dp.on("pageerror", e => errs.push(e.message));
+    await dp.addInitScript(() => { window.__TAURI_INTERNALS__ = { transformCallback: () => 0, invoke: async c => /launch_files|list_dir|pick_/.test(c) ? [] : null }; });
+    await dp.goto(`${origin}/index.html?debug`);
+    await dp.waitForFunction(() => window.__sv);
+    const look = () => dp.evaluate(() => {
+      const box = s => { const r = document.querySelector(s).getBoundingClientRect(); return r.width ? r : null; };
+      const foot = box(".cm-foot"), ids = ["#nav-toggle", "#display-btn", "#ai-btn", "#panel-toggle"];
+      return { header: !!box(".topbar"), top: Math.round(box("#viewport").top), row: !!foot && ids.every(s => { const r = box(s); return !!r && r.top >= foot.top - 1 && r.bottom <= foot.bottom + 1; }), styles: !!document.querySelector("#hud:not([hidden]) #display-mode") };
+    });
+    const start = await look();
+    await dp.setInputFiles("#file-input", resolve("node_modules/occt-import-js/test/testfiles/simple-basic-cube/cube.stp"));
+    await dp.waitForFunction(() => window.__sv.viewer.parts.length > 0 && !document.querySelector("#cm").hidden, null, { timeout: 60000 });
+    await dp.waitForTimeout(300);
+    const step = await look();
+    await dp.evaluate(() => void window.__sv.modeller.newPart("Row"));
+    await dp.waitForFunction(() => document.querySelector("#app").classList.contains("model"), null, { timeout: 60000 });
+    await dp.waitForTimeout(300);
+    const part = await look();
+    check(!start.header && start.top === 0 && !step.header && step.row && step.styles && !part.header && part.row && part.styles && !errs.length,
+      `desktop row 1.1026: no header row in the desktop app; panels, Display and Assistant in the row of tabs, display styles over the model (${JSON.stringify({ start, step, part, errs })})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;

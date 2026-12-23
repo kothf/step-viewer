@@ -53,6 +53,8 @@ function select(id: CmTabId | null) {
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", String(on));
     b.tabIndex = on ? 0 : -1;
+    // On a narrow window the tabs scroll: the one in use stays in view.
+    if (on && changed) b.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   document.querySelectorAll<HTMLElement>("#cm-body [data-cm-pane]").forEach(p => {
     p.hidden = !id || !p.dataset.cmPane!.split(" ").includes(id);
