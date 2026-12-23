@@ -129,6 +129,10 @@ import { autosaveDelay, getPref, loadPrefs, newPartMaterial, onPrefs, qualityFac
 /** A drag handle in the view: an arrow, or the revolve angle grip (`ang`: centre on the axis, unit axis, radius vector at 0°). */
 type DragArrow = { obj: THREE.Group; pick: THREE.Mesh; base: THREE.Vector3; dir: THREE.Vector3; scale: number; mid: boolean; key: string; label?: HTMLElement; ang?: { c: THREE.Vector3; u: THREE.Vector3; r: THREE.Vector3; arc: THREE.Line; head: THREE.Group } };
 
+/** The name a journal entry goes by on the recovery list: its file, else its name with the kind's extension, so a drawing
+ * and its part (both "Part1" until saved) can be told apart. */
+const recoverName = (j: JournalEntry) => j.fileName || (j.kind === "drawing" ? `${j.doc.name}.mcaddrw` : j.kind === "assembly" ? `${j.doc.name}.mcadasm` : j.doc.name);
+
 export interface ModelHost {
   /** Opens an assembly or a drawing kept by the autosave journal (the start screen's recovery list); false = not opened. */
   recover?(j: JournalEntry): Promise<boolean>;
@@ -3609,13 +3613,13 @@ export class ModelController {
     const list = journalList().slice(0, 3);
     box.hidden = !list.length;
     box.innerHTML = list.length ? `<p class="muted">${esc(t("Unsaved work from an earlier session:"))}</p>` + list.map((j, i) =>
-      `<div class="mc-rec"><button class="btn small" data-rec="${i}">${esc(t("Recover {name}", { name: j.fileName || j.doc.name }))}</button><span class="muted">${esc(new Date(j.at).toLocaleString())}</span><button class="icon" data-drop="${i}" title="${esc(t("Discard"))}" aria-label="${esc(t("Discard"))}">✕</button></div>`).join("") : "";
+      `<div class="mc-rec"><button class="btn small" data-rec="${i}">${esc(t("Recover {name}", { name: recoverName(j) }))}</button><span class="muted">${esc(new Date(j.at).toLocaleString())}</span><button class="icon" data-drop="${i}" title="${esc(t("Discard"))}" aria-label="${esc(t("Discard"))}">✕</button></div>`).join("") : "";
     box.querySelectorAll<HTMLElement>("[data-rec]").forEach(b => b.addEventListener("click", () => this.recover(list[+b.dataset.rec!])));
     box.querySelectorAll<HTMLElement>("[data-drop]").forEach(b => b.addEventListener("click", () => { journalDrop(list[+b.dataset.drop!].doc.id); this.renderRecovery(); }));
   }
 
   private async recover(j: JournalEntry) {
-    const name = j.fileName || j.doc.name;
+    const name = recoverName(j);
     if (j.kind === "part") {
       this.load(j.doc, j.fileName, null);
       // Recovered work is unsaved until saved again.

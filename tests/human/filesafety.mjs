@@ -24,17 +24,19 @@ const fileMenu = async (pg, id) => { await pg.click("#file-btn"); await pg.waitF
 const RAW = /QuotaExceeded|DOMException|NotReadable|TypeError|undefined|\bat \w+ \(|JSON|position \d+/;
 // A save dialog whose file cannot be written (`fail` = DOMException name) or one that writes into window.__written.
 // The failure is read at write time, so a handle kept from the failed save works once the disk has room again.
-const stubSave = (pg, fail) => pg.evaluate(fail => {
+const stubSave = (pg, fail, at = "write") => pg.evaluate(([fail, at]) => {
   window.__written = window.__written ?? []; window.__aborted = window.__aborted ?? 0; window.__fail = fail;
   window.showDirectoryPicker = undefined;
   window.showSaveFilePicker = async o => ({
     kind: "file", name: o.suggestedName,
     createWritable: async () => ({
-      write: async b => { const fail = window.__fail; if (fail) throw new DOMException(fail === "QuotaExceededError" ? "The operation failed because the quota was exceeded." : "An operation that depends on state cached in an interface object was made but the state had changed since it was read from disk.", fail); window.__written.push({ name: o.suggestedName, size: b.size }); },
-      close: async () => {}, abort: async () => { window.__aborted++; },
+      write: async b => { const fail = window.__fail; if (window.__failAt === "close") { window.__written.push({ name: o.suggestedName, size: b.size }); return; } if (fail) throw new DOMException(fail === "QuotaExceededError" ? "The operation failed because the quota was exceeded." : "An operation that depends on state cached in an interface object was made but the state had changed since it was read from disk.", fail); window.__written.push({ name: o.suggestedName, size: b.size }); },
+      close: async () => { if (window.__failAt === "close" && window.__fail) { window.__written.pop(); throw new DOMException("The file could not be written.", window.__fail); } }, abort: async () => { window.__aborted++; },
     }),
   });
-}, fail);
+  window.__failAt = at;
+  if (fail === "AbortError") window.showSaveFilePicker = async () => { throw new DOMException("The user aborted a request.", "AbortError"); };
+}, [fail, at]);
 const step = async (pg, id, fn) => { if (!want(id)) return; try { await fn(); } catch (e) { check(id, false, "step threw", { e: e.message.split("\n")[0] }, await snap(pg, `${id}-err`)); } };
 
 // ---------- S: save failures ----------
@@ -213,6 +215,172 @@ const step = async (pg, id, fn) => { if (!want(id)) return; try { await fn(); } 
     check("B1", err.some(m => /damaged or incomplete/.test(m)) && !err.some(m => RAW.test(m.replace(/cut short\.mcadprt/, ""))) && before === after, "a cut file says it is damaged or incomplete; the open part stays", { err, before, after }, await snap(pg, "B1"));
   });
   if (pg.errors.length) check("O-errors", false, "no errors in the page", pg.errors.slice(0, 5));
+  await pg.close({ runBeforeUnload: false }).catch(() => {});
+  await browser.close();
+}
+
+
+// ---------- the rest of the list (second run) ----------
+const dialogOn = pg => { pg.__asked = []; pg.on("dialog", async d => { pg.__asked.push(d.type()); await d.dismiss().catch(() => {}); }); };
+const closeAsks = async pg => { pg.__asked = pg.__asked ?? []; await pg.close({ runBeforeUnload: true }); await new Promise(r => setTimeout(r, 1500)); return pg.__asked.includes("beforeunload"); };
+const errOf = async pg => (await toasts(pg)).filter(x => x.kind === "error").map(x => x.msg);
+{
+  const { browser, pg } = await open("filesafety");
+  await step(pg, "S1", async () => {
+    await makeBlock(pg, 40, 30, 10);
+    await stubSave(pg, "NoModificationAllowedError");
+    await clearToasts(pg);
+    await pg.keyboard.press("Control+s"); await pg.waitForTimeout(1500);
+    const err = (await errOf(pg)).join(" ");
+    const st = await pg.evaluate(() => ({ dirty: window.__sv.modeller.store.dirty, aborted: window.__aborted, act: document.querySelector("#toasts .toast.error .toast-act")?.textContent ?? "" }));
+    check("S1", /not changed/.test(err) && !RAW.test(err) && st.dirty && st.aborted === 1 && /Save as/.test(st.act), "a write the file system refuses: plain words, file not changed, Save as… offered, part unsaved", { err, st }, await snap(pg, "S1-generic"));
+  });
+  await step(pg, "S4", async () => {
+    await pg.evaluate(() => { window.__sv.modeller.handle = null; });
+    await stubSave(pg, "AbortError");
+    await clearToasts(pg);
+    await pg.keyboard.press("Control+Shift+s"); await pg.waitForTimeout(1200);
+    const t1 = await toasts(pg), dirty = await pg.evaluate(() => window.__sv.modeller.store.dirty);
+    check("S4", !t1.some(x => x.kind === "error") && dirty, "Save as cancelled in the dialog: no message, the part stays unsaved", { t1, dirty }, await snap(pg, "S4"));
+  });
+  await step(pg, "S9", async () => {
+    await stubSave(pg, "InvalidStateError", "close");
+    await pg.evaluate(() => { window.__aborted = 0; });
+    await clearToasts(pg);
+    await pg.keyboard.press("Control+Shift+s"); await pg.waitForTimeout(1500);
+    const err = (await errOf(pg)).join(" ");
+    const st = await pg.evaluate(() => ({ dirty: window.__sv.modeller.store.dirty, aborted: window.__aborted }));
+    check("S9", /not changed/.test(err) && st.dirty && st.aborted === 1, "a write that fails at the end (close): treated as a failed save, copy dropped, part unsaved", { err, st }, await snap(pg, "S9"));
+  });
+  await step(pg, "S6", async () => {
+    await stubSave(pg, null);
+    await pg.keyboard.press("Control+s"); await pg.waitForTimeout(1500);
+    await fileMenu(pg, "asm-part");
+    await pg.waitForFunction(() => window.__sv.asm.doc && window.__sv.viewer.parts.length > 0, null, { timeout: 90000 });
+    await idle(pg); await pg.waitForTimeout(1500);
+    await stubSave(pg, "QuotaExceededError");
+    await clearToasts(pg);
+    await pg.keyboard.press("Control+s"); await pg.waitForTimeout(2000);
+    const err = (await errOf(pg)).join(" "), dirty = await pg.evaluate(() => window.__sv.asm.dirty);
+    check("S6", /Not enough space/.test(err) && /not changed/.test(err) && dirty, "an assembly save on a full disk says there is no room, assembly unsaved", { err, dirty }, await snap(pg, "S6"));
+  });
+  await step(pg, "S7", async () => {
+    await stubSave(pg, null);
+    await pg.keyboard.press("Control+s"); await pg.waitForTimeout(2000);
+    await fileMenu(pg, "new-drawing");
+    await pg.waitForFunction(() => document.getElementById("app").classList.contains("drawing"), null, { timeout: 60000 });
+    await pg.waitForTimeout(2500);
+    await pg.click('[data-a="std3"]'); await pg.waitForTimeout(3000);
+    await stubSave(pg, "InvalidStateError");
+    await clearToasts(pg);
+    await pg.keyboard.press("Control+s"); await pg.waitForTimeout(3500);
+    const err = (await errOf(pg)).join(" "), dirty = await pg.evaluate(() => window.__sv.drawing.dirty);
+    check("S7", /not changed/.test(err) && !RAW.test(err) && dirty, "a drawing save that fails: plain words, drawing unsaved", { err, dirty }, await snap(pg, "S7"));
+  });
+  await step(pg, "C3", async () => {
+    // the part and assembly behind are saved; only the drawing is unsaved
+    const others = await pg.evaluate(() => ({ part: window.__sv.docs().dirtyTabs().map(t => t.kind) }));
+    dialogOn(pg);
+    const asked = await closeAsks(pg);
+    check("C3", asked && others.part.join() === "drawing", "closing the window with only a drawing unsaved asks first", { asked, others });
+  });
+  await browser.close();
+}
+{
+  const { browser, pg } = await open("filesafety");
+  await step(pg, "C5", async () => {
+    await makeBlock(pg, 20, 20, 3);
+    await stubSave(pg, null);
+    await pg.keyboard.press("Control+s"); await pg.waitForTimeout(1500);
+    dialogOn(pg);
+    const dirty = await pg.evaluate(() => window.__sv.modeller.store.dirty);
+    const asked = await closeAsks(pg);
+    check("C5", !dirty && !asked, "everything saved: closing the window asks nothing", { dirty, asked });
+  });
+  await browser.close();
+}
+{
+  const { browser, pg } = await open("filesafety");
+  await step(pg, "C1", async () => {
+    await makeBlock(pg, 20, 20, 3);
+    dialogOn(pg);
+    const asked = await closeAsks(pg);
+    check("C1", asked, "closing the window with an unsaved part asks first", { asked });
+  });
+  await browser.close();
+}
+{
+  const { browser, pg } = await open("filesafety");
+  await step(pg, "C6", async () => {
+    await makeBlock(pg, 30, 20, 3);
+    await makeBlock(pg, 20, 20, 6);
+    const tab = await pg.evaluate(() => window.__sv.docs().tabs.find(t => t.kind === "part" && t.state)?.id);
+    await pg.hover(`#doc-tabs [data-dt="${tab}"]`).catch(() => {});
+    await pg.click(`#doc-tabs [data-dtx="${tab}"]`);
+    await pg.waitForSelector("#confirm[open]", { timeout: 5000 }).catch(() => {});
+    const text = await pg.$eval("#confirm", d => d.open ? d.textContent.replace(/\s+/g, " ") : "").catch(() => "");
+    const img = await snap(pg, "C6-ask");
+    await pg.click('#confirm [data-a="cancel"]').catch(() => {});
+    await pg.waitForTimeout(500);
+    const still = await pg.evaluate(id => !!window.__sv.docs().tabs.find(t => t.id === id), tab);
+    check("C6", /unsaved changes/.test(text) && still, "closing the tab of an unsaved part asks; Cancel keeps it", { text, still }, img);
+  });
+  await step(pg, "J9", async () => {
+    await pg.waitForTimeout(2500);
+    await pg.reload(); await pg.waitForFunction(() => window.__sv); await pg.waitForTimeout(1500);
+    const card = await pg.$$eval("#mc-recover [data-rec]", b => b.map(x => x.textContent));
+    check("J9", card.length >= 2, "two unsaved parts in tabs: both offered after a reload", { card }, await snap(pg, "J9"));
+  });
+  await step(pg, "J2", async () => {
+    const before = await pg.$$eval("#mc-recover [data-rec]", b => b.length);
+    await pg.click("#mc-recover [data-drop]"); await pg.waitForTimeout(400);
+    const after = await pg.$$eval("#mc-recover [data-rec]", b => b.length);
+    await pg.reload(); await pg.waitForFunction(() => window.__sv); await pg.waitForTimeout(1500);
+    const again = await pg.$$eval("#mc-recover [data-rec]", b => b.length);
+    check("J2", after === before - 1 && again === after, "Discard on the card removes the entry for good", { before, after, again }, await snap(pg, "J2"));
+    await pg.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("mcad:journal:")) localStorage.removeItem(k); });
+  });
+  await step(pg, "J3", async () => {
+    await pg.reload(); await pg.waitForFunction(() => window.__sv); await pg.waitForTimeout(800);
+    await makeBlock(pg, 30, 20, 4);
+    await stubSave(pg, null);
+    await pg.keyboard.press("Control+s"); await pg.waitForTimeout(1500);
+    // the saved part is changed: the extrude is undone
+    await pg.keyboard.press("Control+z"); await idle(pg); await pg.waitForTimeout(2500);
+    await pg.reload(); await pg.waitForFunction(() => window.__sv); await pg.waitForTimeout(1500);
+    const card = await pg.$$eval("#mc-recover [data-rec]", b => b.map(x => x.textContent));
+    if (card.length) { await pg.click("#mc-recover [data-rec]"); await idle(pg); await pg.waitForTimeout(800); }
+    const st = await pg.evaluate(() => ({ feats: window.__sv.modeller.store?.doc.features.length, dirty: window.__sv.modeller.store?.dirty }));
+    check("J3", card.length === 1 && st.feats === 1 && st.dirty, "a saved part changed and reloaded: the changed version comes back, unsaved", { card, st }, await snap(pg, "J3"));
+  });
+  await step(pg, "J4", async () => {
+    await stubSave(pg, null);
+    await pg.keyboard.press("Control+s"); await pg.waitForTimeout(1500);
+    await pg.reload(); await pg.waitForFunction(() => window.__sv); await pg.waitForTimeout(1500);
+    const card = await pg.$$eval("#mc-recover [data-rec]", b => b.map(x => x.textContent));
+    check("J4", !card.length, "after Save nothing is offered for recovery", { card }, await snap(pg, "J4"));
+  });
+  await pg.close({ runBeforeUnload: false }).catch(() => {});
+  await browser.close();
+}
+{
+  const { browser, pg } = await open("filesafety");
+  await step(pg, "J6", async () => {
+    await makeBlock(pg, 40, 20, 5);
+    await stubSave(pg, null);
+    await pg.keyboard.press("Control+s"); await pg.waitForTimeout(1500);
+    await fileMenu(pg, "new-drawing");
+    await pg.waitForFunction(() => document.getElementById("app").classList.contains("drawing"), null, { timeout: 60000 });
+    await pg.waitForTimeout(2500);
+    await pg.click('[data-a="std3"]'); await pg.waitForTimeout(5000);
+    const views = await pg.evaluate(() => document.querySelectorAll("#drw .drw-view").length);
+    await pg.reload(); await pg.waitForFunction(() => window.__sv); await pg.waitForTimeout(1500);
+    const card = await pg.$$eval("#mc-recover [data-rec]", b => b.map(x => x.textContent));
+    const i = card.findIndex(c => /\.mcaddrw/.test(c));
+    if (i >= 0) { await pg.locator("#mc-recover [data-rec]").nth(i).click(); await pg.waitForTimeout(5000); }
+    const st = await pg.evaluate(() => ({ drawing: document.getElementById("app").classList.contains("drawing"), views: document.querySelectorAll("#drw .drw-view").length, dirty: window.__sv.drawing.dirty }));
+    check("J6", card.length >= 1 && st.drawing && st.views === views && views > 0 && st.dirty, "an unsaved drawing comes back after a reload with its views, unsaved", { card, views, st }, await snap(pg, "J6"));
+  });
   await pg.close({ runBeforeUnload: false }).catch(() => {});
   await browser.close();
 }
