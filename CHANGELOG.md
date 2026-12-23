@@ -5,12 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1033.0] - 2026-12-24
+## [1.1034.0] - 2026-12-24
 
 ### Added
 
 - Installed Linux app: every file format the app works with has its own icon now, not only parts, assemblies and drawings: STEP, STL, IGES, BREP, OBJ, 3MF, glTF, SLDPRT, SLDASM, Gerber, drill files, DXF, DWG and VTU, each with its name on a band, and the app's simulation results, plugins and sketch blocks. In small sizes the band is left out.
 - Installed Linux app: the file manager offers MöbiusCAD for all the formats it opens (OBJ, 3MF, glTF, SLDPRT, SLDASM, Gerber, drill files, VTU, simulation results and plugins too).
+
+## [1.1033.0] - 2026-12-23
+
+### Fixed
+
+- Assistant: you can type a request before a provider is set up. The box was switched off without saying so. Send now keeps the text, says beside the box what is missing and offers the set-up; the text is still there afterwards.
+- Assistant: the cursor stays where it was when the panel redraws while you type. It jumped to the start of the text.
 
 ## [1.1032.0] - 2026-12-23
 
@@ -7474,7 +7481,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1033.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1034.0...HEAD
+[1.1034.0]: https://github.com/kothf/step-viewer/compare/v1.1033.0...v1.1034.0
 [1.1033.0]: https://github.com/kothf/step-viewer/compare/v1.1032.0...v1.1033.0
 [1.1032.0]: https://github.com/kothf/step-viewer/compare/v1.1031.0...v1.1032.0
 [1.1031.0]: https://github.com/kothf/step-viewer/compare/v1.1030.0...v1.1031.0
