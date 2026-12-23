@@ -82,7 +82,7 @@ await pg.selectOption('#sim-tree select[data-k="link"]', "contact");
 await pg.waitForTimeout(400);
 const s0 = await sim();
 const note = await pg.evaluate(() => document.querySelector('#sim-tree [data-v="contactnote"]')?.textContent ?? "");
-check("CT-2", options.includes("Contact") && s0.links.length === 1 && s0.links[0].type === "contact" && /do not stick/.test(note), "Connections offers Contact; picked, the pair is a contact and a note says what it does", { options, links: s0.links, note }, await snap(pg, "contact-picked"));
+check("CT-2", options.includes("Contact") && s0.links.length === 1 && s0.links[0].type === "contact" && /not glued/.test(note), "Connections offers Contact; picked, the pair is a contact and a note says what it does", { options, links: s0.links, note }, await snap(pg, "contact-picked"));
 
 await pg.click('#sim-tools [data-s="solve"]');
 await solved();

@@ -139,7 +139,7 @@ the bug: which other place to check, which test to add, what to document. Every 
 - **E9** · Overwrite an existing file through Save as → the GTK dialog asks to replace.
 - **E10** · Open a part, edit the file on disk with another program, Ctrl+S in the app → the app asks
   "File changed by another program" with Save as… / Replace the file; nothing is written until one is chosen.
-  (1.1023.0: before, the app wrote over the other program's change without a word.)
+  (1.1024.0: before, the app wrote over the other program's change without a word.)
 - **E11** · Assembly: new assembly, insert two new parts, Save → asked for a folder once; parts written
   beside it as `.mcadprt`; reopen the assembly from the file manager (argument) → parts load without any
   folder prompt.

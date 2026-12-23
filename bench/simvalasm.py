@@ -89,10 +89,20 @@ if loaded:
         for m in tri[3:]: load[m] += np.array(job["force"]) * a / 3 / areas.sum()
 gmsh.finalize()
 
+# a rigid body is tied to a reference node at its centre and a rotation node (CalculiX *RIGID BODY); a load on it goes
+# there as its resultant and moment, so nothing depends on how CalculiX treats forces on the body's own nodes
+rigid = job.get("rigid", [])
+extra = {}
+for b in rigid:
+    extra[b] = (len(xyz) + 1 + 2 * len(extra), len(xyz) + 2 + 2 * len(extra))
+nl = job.get("nlgeom") or job.get("plastic")
 inp = os.path.join(work, name + ".inp")
 with open(inp, "w") as f:
     f.write("*NODE, NSET=NALL\n")
     for i, q in enumerate(xyz): f.write(f"{i + 1}, {q[0]:.12g}, {q[1]:.12g}, {q[2]:.12g}\n")
+    for b, (rn, qn) in extra.items():
+        c = job["bodies"][b]["c"]
+        for nn in (rn, qn): f.write(f"{nn}, {c[0]:.12g}, {c[1]:.12g}, {c[2]:.12g}\n")
     for b in range(len(job["bodies"])):
         f.write(f"*ELEMENT, TYPE=C3D10, ELSET=E{b}\n")
         for i in np.nonzero(tbody == b)[0]: f.write(f"{i + 1}, " + ", ".join(str(v + 1) for v in tets[i]) + "\n")
@@ -101,21 +111,37 @@ with open(inp, "w") as f:
     for b, body in enumerate(job["bodies"]):
         m = body["mat"]
         f.write(f"*MATERIAL, NAME=M{b}\n*ELASTIC\n{m['E']}, {m['nu']}\n*DENSITY\n{m['rho']}\n")
+        pl = (job.get("plastic") or [None] * len(job["bodies"]))[b]
+        if pl: f.write(f"*PLASTIC\n{pl['sy']}, 0\n{pl['sy'] + pl['H'] * 0.5}, 0.5\n")
         if "alpha" in m and "temp" in job: f.write(f"*EXPANSION, ZERO={job.get('ref', 20)}\n{m['alpha']}\n")
         f.write(f"*SOLID SECTION, ELSET=E{b}, MATERIAL=M{b}\n")
     if "temp" in job: f.write(f"*INITIAL CONDITIONS, TYPE=TEMPERATURE\nNALL, {job.get('ref', 20)}\n")
-    f.write("*BOUNDARY\nNFIX, 1, 3\n*STEP\n")
+    for b, (rn, qn) in extra.items(): f.write(f"*RIGID BODY, ELSET=E{b}, REF NODE={rn}, ROT NODE={qn}\n")
+    f.write("*BOUNDARY\nNFIX, 1, 3\n")
+    f.write(("*STEP, NLGEOM, INC=2000\n" if job.get("nlgeom") else "*STEP, INC=2000\n") if nl else "*STEP\n")
     if kind == "modal":
         f.write(f"*FREQUENCY\n{job['modes']}\n*NODE PRINT, NSET=NALL\nU\n*END STEP\n")
     else:
-        f.write("*STATIC\n")
+        f.write("*STATIC\n0.05, 1.0, 1e-6, 0.1\n" if nl else "*STATIC\n")
         if "temp" in job: f.write(f"*TEMPERATURE\nNALL, {job['temp']}\n")
+        rl = {}
+        for b, (rn, qn) in extra.items():
+            on = np.zeros(len(xyz), dtype=bool); on[np.unique(tets[tbody == b].ravel())] = True
+            mask = on & (np.abs(load).sum(axis=1) > 0)
+            if mask.any():
+                c = np.array(job["bodies"][b]["c"]); F = load[mask].sum(axis=0); M = np.cross(xyz[mask] - c, load[mask]).sum(axis=0)
+                load[mask] = 0; rl[rn] = F; rl[qn] = M
         rows = np.nonzero(np.abs(load).sum(axis=1))[0]
         if len(rows):
             f.write("*CLOAD\n")
             for i in rows:
                 for k in range(3):
                     if load[i, k]: f.write(f"{i + 1}, {k + 1}, {load[i, k]:.12g}\n")
+        if rl:
+            f.write("*CLOAD\n")
+            for nn, v in rl.items():
+                for k in range(3):
+                    if v[k]: f.write(f"{nn}, {k + 1}, {v[k]:.12g}\n")
         f.write("*NODE PRINT, NSET=NALL\nU\n*NODE PRINT, NSET=NFIX, TOTALS=ONLY\nRF\n*EL PRINT, ELSET=EALL\nS\n*EL PRINT, ELSET=EALL\nCOORD\n*END STEP\n")
 env = dict(os.environ, OMP_NUM_THREADS=str(os.cpu_count() or 2))
 r = subprocess.run(["ccx", name], cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -134,16 +160,19 @@ if kind == "modal":
     json.dump({"nodes": len(xyz), "elements": len(tets), "hz": hz}, open(job["out"], "w"))
     print(f"{name}: CalculiX {len(xyz)} nodes, {len(tets)} elements, modes {[round(h, 3) for h in hz]} Hz")
     sys.exit(0)
-u = np.zeros((len(xyz), 3)); S, C, RF = [], [], None
+u = np.zeros((len(xyz) + 2 * len(extra), 3)); S, C, RF = [], [], None
 mode = None
 for line in open(os.path.join(work, name + ".dat")):
     s = line.split()
     if not s: continue
     if s[0] == "displacements": mode = "u"; continue
-    if s[0] == "stresses": mode = "s"; continue
+    # a nonlinear step prints every increment: keep the last
+    if s[0] == "stresses": mode = "s"; S = []; continue
     if s[0] == "total" and s[1] == "force": mode = "rf"; continue
     if s[0] == "forces": mode = None; continue
-    if s[0] == "global" or s[0] == "coordinates": mode = "c" if "coordinates" in line else mode; continue
+    if s[0] == "global" or s[0] == "coordinates":
+        if "coordinates" in line: mode = "c"; C = []
+        continue
     try: v = [float(x) for x in s]
     except ValueError: mode = None; continue
     if mode == "u" and len(v) == 4: u[int(v[0]) - 1] = v[1:]
@@ -161,5 +190,5 @@ for a in range(0, len(C), 4000):
     c = C[a:a + 4000]
     d = np.min(np.linalg.norm(c[:, None, :] - fx[None, ::max(1, len(fx) // 400), :], axis=2), axis=1)
     far[a:a + 4000] = d > 0.1 * diag
-json.dump({"nodes": len(xyz), "elements": len(tets), "pos": xyz[corner].ravel().tolist(), "u": u[corner].ravel().tolist(), "ip": C.ravel().tolist(), "vm": vm.tolist(), "body": ipbody.tolist(), "far": far.astype(int).tolist(), "reaction": RF}, open(job["out"], "w"))
+json.dump({"nodes": len(xyz), "elements": len(tets), "pos": xyz[corner].ravel().tolist(), "u": u[:len(xyz)][corner].ravel().tolist(), "ip": C.ravel().tolist(), "vm": vm.tolist(), "body": ipbody.tolist(), "far": far.astype(int).tolist(), "reaction": RF}, open(job["out"], "w"))
 print(f"{name}: CalculiX {len(xyz)} nodes, {len(tets)} elements, largest displacement {np.linalg.norm(u, axis=1).max():.6g} mm, reaction {RF}")
