@@ -67,7 +67,7 @@ if (want("I2")) await err("I2", async () => {
   const st = await pg.evaluate(() => { const l = window.__sv.model.last(); return { ok: (l?.statuses ?? []).every((s) => !s.error && s.status !== "error"), n: l?.statuses?.length ?? 0, v: l?.props?.volume }; });
   shot("I2-fillet");
   const v = Number(/Volume, mm³:\s*([\d.]+)/.exec(out)?.[1]);
-  row("I2", st.ok && Math.abs(v - (125000 - 4 * 25 * (4 - Math.PI) * 50)) < 1, `Box with rounded vertical edges (R5): "${out}", ${st.n} features, all rebuilt ${st.ok}`);
+  row("I2", st.ok && Math.abs(v - (125000 - 25 * (4 - Math.PI) * 50)) < 1, `Box with rounded vertical edges (R5): "${out}", ${st.n} features, all rebuilt ${st.ok}`);
 });
 
 if (want("I11")) await err("I11", async () => {
@@ -83,9 +83,10 @@ if (want("I11")) await err("I11", async () => {
 
 if (want("I13")) await err("I13", async () => {
   // a Russian layout: the key labelled Я sits where Z is; Ctrl+Z (sent as the Cyrillic key) still undoes
+  await a.js(`document.querySelectorAll("dialog[open]").forEach(d => d.close())`);
   await a.js(`window.__mcDesktopMenu("f:new-part")`); await pg.idle();
-  await pg.click("#cm-t-features"); await pg.click('#mc-tools [data-c="plane"]'); await sleep(1200);
-  if (await pg.isVisible("#mc-ok")) await pg.click("#mc-ok"); await pg.idle();
+  await a.js(`document.querySelector("#cm-t-features")?.click()`); await sleep(300); await a.js(`document.querySelector('#mc-tools [data-c="plane"]')?.click()`); await sleep(1500);
+  await a.js(`(document.querySelector("#mc-ok") ?? document.querySelector("#mc-pm .pm-ok"))?.click()`); await pg.idle(); await sleep(1500);
   const n0 = await pg.evaluate(() => window.__sv.model.store.doc.features.length);
   x("setxkbmap -layout us,ru -option grp:alt_shift_toggle"); x("xdotool key --clearmodifiers ISO_Next_Group");
   await a.js(`document.querySelector("canvas")?.focus(); document.activeElement?.blur?.()`);

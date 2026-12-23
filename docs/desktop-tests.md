@@ -230,6 +230,6 @@ All runners need `bash tests/desktop/rig.sh` first (Xvfb :99, openbox, D-Bus ses
 write their reports and pictures to `/mnt/project-files/tests/desktop-run/`.
 
 Rows not run in the container, and what they need: A9's size check is by hand (`ls -l`); H4 (Stop a flow solve)
-needs a flow study set up by clicks (covered in the browser by `tests/human/flowux.mjs`); I2, I9, I11, I13 are
-covered by the browser hands-on runners named in their rows and differ in the desktop only by the engine, which
-I1–I8, I10, I12 and I14 already exercise.
+needs a flow study set up by clicks (covered in the browser by `tests/human/flowux.mjs`; the desktop's own flow
+solver is checked by H3); I9 likewise (flow openings are picked by hovering hole rims, which the runner's whole-pixel
+pointer cannot do reliably yet).
