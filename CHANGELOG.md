@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1024.0] - 2026-12-23
+
+### Added
+
+- Installed Linux app tests: the rest of the list now runs too (`tests/desktop/more.mjs` for a file changed by another program, saving an assembly into a folder, editing its part, drawings, Pack and Go, drops from a file manager, a 109 MB STEP and opening the app's files in the browser; `tests/desktop/long.mjs` for 30 minutes of work), and the list says which runner covers each row.
+
+### Fixed
+
+- Saving a part, assembly or drawing in place no longer writes over changes another program made to the file meanwhile without a word: the app asks whether to replace the file or save it under another name.
+- Opening a second model file renamed the tab of the model shown before it.
+- Several models, parts or drawings opened together (picked, given on the command line or in a dropped folder) open each in its own tab; before, only the first opened. A text file beside them no longer counts as a board's drill file unless its content says so.
+- A file dropped on a drawing sheet or a side panel opens, as on the 3D view.
+- The window title names the drawing on screen.
+
 ## [1.1023.0] - 2026-12-23
 
 ### Fixed
@@ -7377,7 +7391,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1023.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1024.0...HEAD
+[1.1024.0]: https://github.com/kothf/step-viewer/compare/v1.1023.0...v1.1024.0
 [1.1023.0]: https://github.com/kothf/step-viewer/compare/v1.1022.0...v1.1023.0
 [1.1022.0]: https://github.com/kothf/step-viewer/compare/v1.1021.0...v1.1022.0
 [1.1021.0]: https://github.com/kothf/step-viewer/compare/v1.1020.0...v1.1021.0

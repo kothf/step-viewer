@@ -18,7 +18,7 @@ import type { ModelSnap } from "../drawing/drawing.worker";
 import { newPart, uid } from "../model/doc";
 import { PART_EXT, toJson, unpackPart } from "../model/file";
 import { journalDrop } from "../model/journal";
-import { saveFailText, writeHandle } from "../saveFile";
+import { overwriteAsk, saveFailText, writeHandle } from "../saveFile";
 import { t, onLangChange } from "../i18n";
 import { featureLabel } from "../model/controller";
 import { askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
@@ -5108,6 +5108,11 @@ export class AsmController {
     try {
       if (w.showSaveFilePicker) {
         if (!this.handle || as) this.handle = await w.showSaveFilePicker({ suggestedName: suggested, types: [{ description: "MöbiusCAD assembly", accept: { "application/zip": [ASM_EXT] } }] });
+        else {
+          const c = await overwriteAsk(this.handle, this.handle.name);
+          if (c === "as") { await this.save(true); return; }
+          if (!c) return;
+        }
         bytes = await pack();
         await writeHandle(this.handle, new Blob([bytes as BlobPart], { type: "application/zip" }));
         this.fileName = this.handle.name;

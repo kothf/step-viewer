@@ -939,7 +939,9 @@ docs = new DocTabs({
     else if (kind === "asm") { const id = asm.doc?.id; asm.close(); if (id) journalDrop(id); }
     clearModelView();
   },
-  label: kind => (kind === "drawing" ? (drawing.title ? `${drawing.title}${drawing.vault ? ` · ${drawing.vault.label}` : ""}` : null) : docState[0] || null),
+  // while the next file loads, the header already names it: the tab still on screen keeps its own name (desktop
+  // test E17: opening a second model renamed the first one's tab)
+  label: kind => (kind === "drawing" ? (drawing.title ? `${drawing.title}${drawing.vault ? ` · ${drawing.vault.label}` : ""}` : null) : docState[1] === "loading" ? null : docState[0] || null),
   dirty(tab) {
     const st = tab.state;
     if (tab.kind === "part") return st ? (st as PartTab).store.dirty : modeller.dirty;
@@ -1137,6 +1139,19 @@ async function openFiles(files: File[]) {
       if (pcb.length && step) boardGerbers.set(`sv:m:${step.name}:${step.size || ""}`, await gerberData(pcb));
       await openThermal(th.files, th.name, step, th.zip);
       if (pcb.length && !step) await useBoardGerber(await gerberData(pcb));
+      return;
+    }
+  }
+  // several plain models, parts or drawings (picked together, given on the command line, or a dropped folder): each
+  // its own document tab, as a CAD app opens them (desktop tests B8 and E17: only the first opened)
+  {
+    const plain = files.filter(f => (is3dName(f.name) && !isSldName(f.name)) || modeller.isPartName(f.name) || isDrawingName(f.name));
+    // a .txt is a drill file only when its content says so (a folder's readme is not a board)
+    const board = (await pcbFilesOf(files)).filter(f => !/\.txt$/i.test(f.name) || f.size > 0);
+    let drill = false;
+    for (const f of board.filter(f => /\.txt$/i.test(f.name))) if (sniff(new Uint8Array(await f.slice(0, 8192).arrayBuffer()))) drill = true;
+    if (plain.length > 1 && !files.some(f => asm.isAsmName(f.name)) && !board.some(f => !/\.txt$/i.test(f.name)) && !drill) {
+      for (const f of plain) await openFiles([f]);
       return;
     }
   }
@@ -1970,13 +1985,20 @@ vpEl.addEventListener("dragover", e => {
 // The user is about to open a file: start the exact-geometry kernel now (it takes seconds to set up).
 $("#file-input").addEventListener("click", () => warmKernel());
 // the desktop app: native file dialogs, files given at start or by a double-click on a file
-installDesktop(fs => {
-  warmKernel();
-  // several plain models from the command line or a file manager are separate documents: one tab each
-  const apart = fs.length > 1 && fs.every(f => (is3dName(f.name) && !isSldName(f.name)) || modeller.isPartName(f.name) || isDrawingName(f.name));
-  void (apart ? fs.reduce((p, f) => p.then(() => openFiles([f])), Promise.resolve()) : openFiles(fs));
-});
+installDesktop(fs => { warmKernel(); void openFiles(fs); });
 window.addEventListener("dragenter", e => { if (e.dataTransfer?.types.includes("Files")) warmKernel(); });
+// Files dropped anywhere else in the window (on a drawing sheet, a side panel) open as well, instead of nothing (desktop
+// test E16); a place that takes files itself (the vault explorer's folders) handles them first.
+window.addEventListener("dragover", e => { if (e.dataTransfer?.types.includes("Files") && !vpEl.contains(e.target as Node)) e.preventDefault(); });
+window.addEventListener("drop", e => {
+  const fs = [...(e.dataTransfer?.files ?? [])];
+  if (!fs.length || e.defaultPrevented || vpEl.contains(e.target as Node)) return;
+  e.preventDefault();
+  warmKernel();
+  const entries = [...(e.dataTransfer?.items ?? [])].map(i => i.webkitGetAsEntry?.()).filter((x): x is FileSystemEntry => !!x);
+  if (entries.some(x => x.isDirectory)) { void filesOf(entries).then(got => { if (got.length) void openFiles(got); }); return; }
+  void openFiles(fs);
+});
 vpEl.addEventListener("dragleave", () => { vpEl.classList.remove("drag"); asm.toolboxDragLeave(); });
 vpEl.addEventListener("drop", e => {
   e.preventDefault();
@@ -3216,6 +3238,23 @@ function syncDocTabs() {
 }
 new MutationObserver(syncDocTabs).observe($("#app"), { attributes: true, attributeFilter: ["class"] });
 syncDocTabs();
+
+// The page's (and the desktop window's) title names the drawing while one is on screen, as it does a part or an
+// assembly (desktop test E13: it stayed "MöbiusCAD"); the 3D document's title comes back when the drawing goes.
+let titleUnder: string | null = null;
+function syncDrawingTitle() {
+  const on = $("#app").classList.contains("drawing") && !!drawing.title;
+  if (on) {
+    if (titleUnder === null) titleUnder = document.title;
+    const t = `${drawing.title} · MöbiusCAD`;
+    if (document.title !== t) document.title = t;
+  } else if (titleUnder !== null) {
+    document.title = titleUnder;
+    titleUnder = null;
+  }
+}
+new MutationObserver(syncDrawingTitle).observe($("#app"), { attributes: true, attributeFilter: ["class"] });
+setInterval(syncDrawingTitle, 700);
 // Structural analysis (FRS-structural, SA1): the Simulation tab and the Study side tab of a part.
 const partSim = modeller.simAccess(), asmSim = asm.simAccess();
 // An assembly's study is drawn on its shown components joined into one model (made again when the view's parts are).

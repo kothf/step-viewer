@@ -137,8 +137,9 @@ the bug: which other place to check, which test to add, what to document. Every 
 - **E8** · Save onto a full disk (small tmpfs) → error toast; the old file on disk is unchanged
   (atomic write: `.mc-saving` then rename).
 - **E9** · Overwrite an existing file through Save as → the GTK dialog asks to replace.
-- **E10** · Open a part, edit the file on disk with another program, Ctrl+S in the app → note what happens
-  (expected: the app's version written; no crash).
+- **E10** · Open a part, edit the file on disk with another program, Ctrl+S in the app → the app asks
+  "File changed by another program" with Save as… / Replace the file; nothing is written until one is chosen.
+  (1.1024.0: before, the app wrote over the other program's change without a word.)
 - **E11** · Assembly: new assembly, insert two new parts, Save → asked for a folder once; parts written
   beside it as `.mcadprt`; reopen the assembly from the file manager (argument) → parts load without any
   folder prompt.
@@ -205,4 +206,30 @@ Each row: done by clicks/keys, picture of the result, number checked where there
 ## J. Long session (short form; the long form is point 7 of the round)
 
 - **J1** · 30 minutes of mixed work: memory of the WebKit process does not grow without limit after
-  closing documents (noted every 5 minutes).
+  closing documents (noted after each round). Runner `tests/desktop/long.mjs` (`MIN` minutes): each round opens
+  seven files (STEP, IGES, STL, part, assembly, drawing), changes the part and closes everything; growth from the
+  early to the late rounds must stay under a quarter.
+
+## Runners
+
+| Rows | Runner |
+|---|---|
+| A7, A8 | `tests/desktop/upgrade.mjs` (`OLD` = previous release's .deb, `NEW` = this build's) |
+| B, C1, C2 | `tests/desktop/start.mjs` |
+| C3, C5–C8 | `tests/desktop/window.mjs` |
+| D | `tests/desktop/menus.mjs` |
+| E1–E9, E14, E20 | `tests/desktop/files.mjs` |
+| E10–E13, E15–E19 | `tests/desktop/more.mjs` (E16/E17: a GTK drag source in python3-gi, `/usr/bin/python3.12` in the container) |
+| F | `tests/desktop/storage.mjs`, and with no network `tests/desktop/offline.sh` |
+| G | `tests/desktop/storage.mjs` |
+| B11, H1–H3 | `mobiuscad --self-test out.json` + `scripts/self-test-check.mjs` |
+| I | `tests/desktop/areas.mjs` |
+| J1 | `tests/desktop/long.mjs` |
+
+All runners need `bash tests/desktop/rig.sh` first (Xvfb :99, openbox, D-Bus session, tauri-driver on :4444) and
+write their reports and pictures to `/mnt/project-files/tests/desktop-run/`.
+
+Rows not run in the container, and what they need: A9's size check is by hand (`ls -l`); H4 (Stop a flow solve)
+needs a flow study set up by clicks (covered in the browser by `tests/human/flowux.mjs`; the desktop's own flow
+solver is checked by H3); I9 likewise (flow openings are picked by hovering hole rims, which the runner's whole-pixel
+pointer cannot do reliably yet).
