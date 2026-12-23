@@ -5,12 +5,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1031.0] - 2026-12-23
+## [1.1032.0] - 2026-12-23
 
 ### Fixed
 
 - Assistant: you can type a request before a provider is set up. The box was switched off without saying so. Send now keeps the text, says beside the box what is missing and offers the set-up; the text is still there afterwards.
 - Assistant: the cursor stays where it was when the panel redraws while you type. It jumped to the start of the text.
+
+## [1.1031.0] - 2026-12-23
+
+### Fixed
+
+- Edit in context: the centre of a hole in another part is caught while sketching. Only its rim was within reach before, so a point placed at the centre stayed loose. It works with every drawing tool, Dimension, quick snaps, the Hole command and 3D sketch points, on a turned view as well as straight on, and also when the edited part hides the hole. The sketch follows when the other part moves.
+- The centre of a hole tilted to the sketch plane is caught as well, and so are the ends of tilted arcs and other curved edges. The point is held to that centre and follows it when the hole moves or its tilt changes.
+- On a turned view the snaps look at where a vertex, midpoint or centre really is on screen. The ring shows where the point lands on the sketch plane, and a dashed line joins the two.
+- A click on an edge of another part picks that edge and lights it up where it is, instead of a copy on the edited part. The nearest edge on screen wins, and the panel names it ("Edge of Fan").
+- A loose sketch point dragged onto a vertex, midpoint or hole centre of the model is held there, of the edited part too.
+- The Point tool on a hole centre or on the end of a line makes a point there. Before, nothing appeared, so the Hole command got no position.
+
+### Added
+
+- The message line says what a click would take and on which part, for example "Centre point · Fan".
 
 ## [1.1030.0] - 2026-12-23
 
@@ -7449,7 +7464,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1031.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1032.0...HEAD
+[1.1032.0]: https://github.com/kothf/step-viewer/compare/v1.1031.0...v1.1032.0
 [1.1031.0]: https://github.com/kothf/step-viewer/compare/v1.1030.0...v1.1031.0
 [1.1030.0]: https://github.com/kothf/step-viewer/compare/v1.1029.0...v1.1030.0
 [1.1029.0]: https://github.com/kothf/step-viewer/compare/v1.1028.0...v1.1029.0
