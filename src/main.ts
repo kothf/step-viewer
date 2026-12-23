@@ -1,6 +1,7 @@
 // Desktop app: the config folder fills localStorage before any other module reads it (userConfig.ts).
 import "./keyLayout";
 import "./userConfig";
+import { isSnapOf } from "./undoSnap";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
 import { MI, iconSlot } from "./menuIcons";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
@@ -941,7 +942,7 @@ docs = new DocTabs({
   dirty(tab) {
     const st = tab.state;
     if (tab.kind === "part") return st ? (st as PartTab).store.dirty : modeller.dirty;
-    if (tab.kind === "asm") return st ? JSON.stringify((st as AsmTab).doc) !== (st as AsmTab).savedAt : asm.dirty;
+    if (tab.kind === "asm") return st ? !isSnapOf((st as AsmTab).doc, (st as AsmTab).savedAt) : asm.dirty;
     if (tab.kind === "drawing") return st ? (st as DrawingTab).store.dirty : drawing.dirty;
     return false;
   },

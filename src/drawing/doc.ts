@@ -1,6 +1,7 @@
 // Drawing document store: changes go through `change()` with a label, giving undo,
 // redo and dirty tracking (same model as the part DocStore, kept separate).
 import type { DrawingDoc, Sheet } from "./types";
+import { snap, restore, sameSnap, isSnapOf, type Snap } from "../undoSnap";
 
 export const uid = (p = "") => p + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3);
 
@@ -14,23 +15,23 @@ export function newSheet(n: number, base?: Partial<Sheet>): Sheet {
 }
 
 export class DrawingStore {
-  private undoStack: { doc: string; label: string }[] = [];
-  private redoStack: { doc: string; label: string }[] = [];
-  private savedAt: string;
+  private undoStack: { doc: Snap; label: string }[] = [];
+  private redoStack: { doc: Snap; label: string }[] = [];
+  private savedAt: Snap;
   private listeners: ((why: string) => void)[] = [];
   doc: DrawingDoc;
 
-  constructor(doc: DrawingDoc) { this.doc = doc; this.savedAt = JSON.stringify(doc); }
+  constructor(doc: DrawingDoc) { this.doc = doc; this.savedAt = snap(doc); }
 
   onChange(fn: (why: string) => void) { this.listeners.push(fn); }
   private emit(why: string) { for (const l of this.listeners) l(why); }
 
   /** Applies a change; `merge` folds it into the last step with the same label (a drag). */
   change(label: string, fn: (d: DrawingDoc) => void, merge = false) {
-    const before = JSON.stringify(this.doc);
-    const next = JSON.parse(before) as DrawingDoc;
+    const before = snap(this.doc);
+    const next = restore<DrawingDoc>(before);
     fn(next);
-    if (JSON.stringify(next) === before) return false;
+    if (sameSnap(snap(next), before)) return false;
     if (!(merge && this.undoStack.at(-1)?.label === label)) this.undoStack.push({ doc: before, label });
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
@@ -43,24 +44,24 @@ export class DrawingStore {
    * saved, and the steps before keep the change, so Undo does not bring the dangling references back.
    */
   amend(fn: (d: DrawingDoc) => void) {
-    const before = JSON.stringify(this.doc), clean = before === this.savedAt;
-    const next = JSON.parse(before) as DrawingDoc;
+    const before = snap(this.doc), clean = isSnapOf(this.doc, this.savedAt);
+    const next = restore<DrawingDoc>(before);
     fn(next);
-    const after = JSON.stringify(next);
-    if (after === before) return false;
+    const after = snap(next);
+    if (sameSnap(after, before)) return false;
     this.doc = next;
     if (clean) this.savedAt = after;
-    const redo = (list: { doc: string; label: string }[]) => list.forEach(s => { const d = JSON.parse(s.doc) as DrawingDoc; fn(d); s.doc = JSON.stringify(d); });
+    const redo = (list: { doc: Snap; label: string }[]) => list.forEach(s => { const d = restore<DrawingDoc>(s.doc); fn(d); s.doc = snap(d); });
     redo(this.undoStack); redo(this.redoStack);
     this.emit("amend");
     return true;
   }
-  undo() { const s = this.undoStack.pop(); if (!s) return; this.redoStack.push({ doc: JSON.stringify(this.doc), label: s.label }); this.doc = JSON.parse(s.doc); this.emit("undo"); }
-  redo() { const s = this.redoStack.pop(); if (!s) return; this.undoStack.push({ doc: JSON.stringify(this.doc), label: s.label }); this.doc = JSON.parse(s.doc); this.emit("redo"); }
+  undo() { const s = this.undoStack.pop(); if (!s) return; this.redoStack.push({ doc: snap(this.doc), label: s.label }); this.doc = restore<DrawingDoc>(s.doc); this.emit("undo"); }
+  redo() { const s = this.redoStack.pop(); if (!s) return; this.undoStack.push({ doc: snap(this.doc), label: s.label }); this.doc = restore<DrawingDoc>(s.doc); this.emit("redo"); }
   get undoLabel() { return this.undoStack.at(-1)?.label ?? null; }
   get redoLabel() { return this.redoStack.at(-1)?.label ?? null; }
-  get dirty() { return JSON.stringify(this.doc) !== this.savedAt; }
-  markSaved() { this.savedAt = JSON.stringify(this.doc); }
+  get dirty() { return !isSnapOf(this.doc, this.savedAt); }
+  markSaved() { this.savedAt = snap(this.doc); }
   /** Recovered work: unsaved until saved, whatever it holds. */
   markUnsaved() { this.savedAt = ""; }
 }

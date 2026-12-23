@@ -126,6 +126,11 @@ const THREAD_FAIL = "The thread groove could not be cut into the body. Try a sho
 /** How far short of a hold line that is also a face edge a held face fillet stops, as a share of the radius. */
 const HOLD_SHORT = 1e-4;
 
+/** A feature as its rebuild chain key sees it: its comment, who suppressed it and its own name change nothing built. */
+function chainPart(f: object): string {
+  return JSON.stringify(f, function (this: unknown, k, v) { return this === f && (k === "comment" || k === "supBy" || k === "name") ? undefined : v; });
+}
+
 export class Modeller {
   private cache: CacheEntry[] = [];
   /** Tools of the features evaluated so far in this evaluation (by feature id). */
@@ -8099,8 +8104,9 @@ export class Modeller {
       const hit = this.cache[i];
       const keep = i < frozen && hit && hit.status.id === f.id && next.length === i;
       const prior = chain;
-      // A feature comment (gap list M5) and who suppressed it change nothing built.
-      chain = keep ? hit.key : `${chain}|${JSON.stringify(f, (k, v) => (k === "comment" || k === "supBy" ? undefined : v))}`;
+      // A feature comment (gap list M5), who suppressed it and its own name (a rename) change nothing built; names
+      // inside the feature (face references) still count.
+      chain = keep ? hit.key : `${chain}|${chainPart(f)}`;
       if (hit && (hit.key === chain || (hit.alt !== undefined && hit.alt === chain))) {
         // The document may already hold the references as they resolved (`alt`): the same result, the same chain on.
         chain = hit.key;
@@ -8230,7 +8236,7 @@ export class Modeller {
       this.fixes = [];
       if (fixes.length) {
         fixed = applyRefFixes(doc.features[i], fixes);
-        alt = `${prior}|${JSON.stringify(applyRefFixes(f, fixes))}`;
+        alt = `${prior}|${chainPart(applyRefFixes(f, fixes))}`;
         doc.features[i] = fixed;
         if (moved) { moved = fixed as SketchFeature; sketches[f.id] = moved; }
         refs[f.id] = fixes;

@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1021.0] - 2026-12-23
+
+### Fixed
+
+- Long sessions no longer fill the memory. Every undo step kept its own copy of the whole document, so a part made from a STEP file (whose body sits in the document) or an assembly of such parts grew by the size of that body with every edit: a part with a 4 MB body took 900 MB after 200 edits. Undo steps of parts, assemblies and drawings now share one copy of long unchanged text, and the same part stays at its opening size.
+- Renaming a feature and undoing the rename no longer rebuild the model. On a part made from a STEP file a rename took about 8 s; it now takes well under a second, and a rebuild that makes the same body no longer meshes it again.
+
+### Added
+
+- Test list for long work on big projects (`docs/long-work-tests.md`) and its hands-on runner `tests/human/longwork.mjs`: hundreds of edits, undo and redo of all of them, assemblies of 500 and 2000 parts, several open documents and repeated open and close, with the memory measured as it goes.
+
 ## [1.1020.0] - 2026-12-23
 
 ### Added
@@ -18,7 +29,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Desktop app: several model files given on the command line or dropped together open one after another, each in its own tab (only the last one opened before).
 - Desktop app: "Saved …" no longer shows while the native save dialog for an export is still open; it shows once the file is written.
 - The tip about the board's Gerber files no longer stays over an assembly opened after the board.
-=======
 
 ## [1.1019.0] - 2026-12-23
 
@@ -7337,7 +7347,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1020.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1021.0...HEAD
+[1.1021.0]: https://github.com/kothf/step-viewer/compare/v1.1020.0...v1.1021.0
 [1.1020.0]: https://github.com/kothf/step-viewer/compare/v1.1019.0...v1.1020.0
 [1.1019.0]: https://github.com/kothf/step-viewer/compare/v1.1018.0...v1.1019.0
 [1.1018.0]: https://github.com/kothf/step-viewer/compare/v1.1017.0...v1.1018.0
