@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1031.0] - 2026-12-23
+
+### Fixed
+
+- Shared vault: two people checking out the same file at the same moment could both be told they had it, when the earlier lock record reached the folder only after the other person had read the locks back. A check-out now reads the locks again a moment later, and the one that lost takes its claim back, so it is not listed as a conflict.
+
 ## [1.1030.0] - 2026-12-23
 
 ### Added
@@ -7443,6 +7449,7 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
 [Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1030.0...HEAD
+[1.1031.0]: https://github.com/kothf/step-viewer/compare/v1.1030.0...v1.1031.0
 [1.1030.0]: https://github.com/kothf/step-viewer/compare/v1.1029.0...v1.1030.0
 [1.1029.0]: https://github.com/kothf/step-viewer/compare/v1.1028.0...v1.1029.0
 [1.1028.0]: https://github.com/kothf/step-viewer/compare/v1.1027.0...v1.1028.0

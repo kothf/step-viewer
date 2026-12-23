@@ -54,7 +54,7 @@ export interface VersionRec {
 }
 export interface CheckOut { user: string; at: string; computer: string; /** The latest version when it was checked out (FR-PDM-070). */ base?: number }
 /** A lock record (FR-PDM-071): append-only, one file each; the holder is worked out from all of them in time order. */
-export interface LockRec { kind: "lock" | "free"; user: string; computer: string; at: string; base?: number; broken?: boolean; by?: string }
+export interface LockRec { kind: "lock" | "free"; user: string; computer: string; at: string; base?: number; broken?: boolean; by?: string; /** A check-out that lost the race taking its claim back. */ retract?: boolean }
 /** A change request / change order (FR-PDM-053). */
 export interface ChangeOrder {
   id: string; number: string; title: string; reason: string; files: string[]; requester: string; at: string;
@@ -370,12 +370,16 @@ export class Vault {
   }
 
   /** Works out the lock from the records in time order: the earliest lock wins, later ones while it holds are conflicts. */
+  /** How long a check-out in a shared vault waits before reading the locks again (a record time-stamped earlier may still be landing). */
+  static settleMs = 150;
+
   static lockState(recs: LockRec[]) {
     let holder: LockRec | null = null;
     const conflicts: LockRec[] = [];
     for (const r of recs) {
       const same = holder && holder.user === r.user && holder.computer === r.computer;
       if (r.kind === "lock") { if (!holder) holder = r; else if (!same) conflicts.push(r); }
+      else if (r.retract) { for (let i = conflicts.length; i--;) if (conflicts[i].user === r.user && conflicts[i].computer === r.computer) conflicts.splice(i, 1); }
       else if (holder && (same || r.broken)) holder = null;
     }
     // A conflict only matters while the lock it lost to still holds.
@@ -638,9 +642,19 @@ export class Vault {
     if (!this.stateOf(f.state).checkout) throw new VaultError("A file in the state {state} cannot be checked out.", { state: f.state });
     const base = this.latest(f).n;
     await this.writeLock(id, { kind: "lock", base });
-    // Someone else's lock record may have arrived first (a synced folder): the earliest wins.
-    const now = await this.file(id);
-    if (now.checkout && (now.checkout.user !== this.user || now.checkout.computer !== this.computer)) throw new VaultError("Checked out by {user}.", { user: now.checkout.user });
+    // Someone else's lock record may have arrived first (a synced folder): the earliest wins. A record time-stamped
+    // before ours can still be on its way (taken, not yet written) when we read back, so a shared vault reads again
+    // after `Vault.settleMs`; whoever loses takes its claim back, so it never shows as a conflict.
+    let now = await this.file(id);
+    const theirs = (r: FileRec) => !!r.checkout && (r.checkout.user !== this.user || r.checkout.computer !== this.computer);
+    if (!theirs(now) && this.info.shared && Vault.settleMs > 0) {
+      await new Promise(r => setTimeout(r, Vault.settleMs));
+      now = await this.file(id);
+    }
+    if (theirs(now)) {
+      await this.writeLock(id, { kind: "free", retract: true });
+      throw new VaultError("Checked out by {user}.", { user: now.checkout!.user });
+    }
     now.checkout = { user: this.user, at: new Date().toISOString(), computer: this.computer, base };
     await this.saveRec(now);
     await this.log("check out", { file: id, path: f.path, version: base });
