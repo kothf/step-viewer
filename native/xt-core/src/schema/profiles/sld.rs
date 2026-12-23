@@ -6,7 +6,7 @@
 //! public reference, `WORLD`, the reviewed `TORUS`, blend, offset, swept and
 //! spun surfaces, and the assembly structure (`ASSEMBLY`, `INSTANCE`,
 //! `TRANSFORM`) seen in a SLDPRT 2020 assembly export, and the
-//! reference's helical curve descriptor (`HELIX_CU_FORM`, 163). Version
+//! reference's helical curve and surface descriptors (163, 184). Version
 //! differences arrive as each stream's embedded edits; a nearby key is never
 //! selected.
 
@@ -149,39 +149,49 @@ pub(crate) fn sld_definitions() -> Vec<TypeDefinition> {
     definitions.extend(super::icad_legacy::reviewed_extra_definitions());
     definitions.push(swept_surface());
     definitions.extend(super::assembly_definitions());
-    definitions.push(helix_curve_form());
+    definitions.push(helix_form(163, false));
+    definitions.push(helix_form(184, true));
     definitions
 }
 
-/// Public XT Format Reference, April 2008, printed pp. 43-44 and 118.
-/// `HELIX_CU_FORM` (163) is the optional analytic descriptor referenced by
-/// `CURVE_DATA` (135), not a curve with the common geometry header. In
-/// particular, `turns` is one interval field, not two scalar field groups;
-/// embedded edits address these seven base fields.
-fn helix_curve_form() -> TypeDefinition {
+/// Parasolid's helical forms: the analytic descriptors a `CURVE_DATA` (135)
+/// or `SURFACE_DATA` (125) points at, with no geometry header. The public
+/// XT Format Reference (pp. 41 and 69-70) gives the layouts, but its node
+/// table (p. 114) numbers them `HELIX_CU_FORM` 163 and `HELIX_SU_FORM` 184.
+/// SLDPRT 13006 streams (catalogue screws) have them the other way round:
+/// `CURVE_DATA` points at a 184 node with the curve form's representative
+/// point, `SURFACE_DATA` at a 163 node with the surface form's `gap`; both
+/// read field by field up to the next node. Embedded edits address these
+/// base fields.
+fn helix_form(node_type: u16, curve: bool) -> TypeDefinition {
     use FieldType::{Character as C, Double as F, Interval as I, Vector as V};
-    let fields = [
-        ("axis_point", V),
-        ("axis_direction", V),
-        ("point", V),
-        ("hand", C),
-        ("turns", I),
-        ("pitch", F),
-        ("tolerance", F),
-    ]
-    .into_iter()
-    .map(|(name, field_type)| FieldDefinition {
-        name: name.into(),
-        field_type,
-        pointer_class: 0,
-        element_count: 0,
-        transmitted: true,
-    })
-    .collect();
+    let mut fields = vec![("axis_point", V), ("axis_direction", V)];
+    if curve {
+        fields.push(("point", V));
+    }
+    fields.extend([("hand", C), ("turns", I), ("pitch", F)]);
+    if !curve {
+        fields.push(("gap", F));
+    }
+    fields.push(("tolerance", F));
+    let fields = fields
+        .into_iter()
+        .map(|(name, field_type)| FieldDefinition {
+            name: name.into(),
+            field_type,
+            pointer_class: 0,
+            element_count: 0,
+            transmitted: true,
+        })
+        .collect();
     TypeDefinition::from_fields(
-        163,
-        "sch13006_type_163",
-        "Reviewed helical curve descriptor",
+        node_type,
+        format!("sch13006_type_{node_type}"),
+        if curve {
+            "Reviewed helical curve descriptor"
+        } else {
+            "Reviewed helical surface descriptor"
+        },
         fields,
         SchemaSource::Base,
     )
@@ -287,4 +297,77 @@ fn world() -> TypeDefinition {
         fields,
         SchemaSource::Base,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sld_definitions;
+    use crate::document::{DocumentLimits, FieldValue, parse_xb};
+    use crate::schema::InMemorySchemaProvider;
+
+    fn i16be(out: &mut Vec<u8>, value: i16) {
+        out.extend_from_slice(&value.to_be_bytes());
+    }
+
+    fn doubles(out: &mut Vec<u8>, values: &[f64]) {
+        for value in values {
+            out.extend_from_slice(&value.to_be_bytes());
+        }
+    }
+
+    /// A catalogue screw's thread: a 184 helical curve (with its point)
+    /// followed by a 163 helical surface (with its gap) must both read.
+    #[test]
+    fn reads_helical_curve_184_and_surface_163() {
+        let mut provider = InMemorySchemaProvider::new();
+        for definition in sld_definitions() {
+            provider.insert("30000", definition);
+        }
+        let modeller = b": TRANSMIT FILE created by modeller version 3000000";
+        let schema = b"SCH_3000000_30000";
+        let mut data = b"PS\0\0".to_vec();
+        data.extend_from_slice(&u16::try_from(modeller.len()).unwrap_or(0).to_be_bytes());
+        data.extend_from_slice(modeller);
+        data.extend_from_slice(&i32::try_from(schema.len()).unwrap_or(0).to_be_bytes());
+        data.extend_from_slice(schema);
+        data.extend_from_slice(&0_i32.to_be_bytes());
+        // Curve: axis point, axis direction, point, hand, turns, pitch, tol.
+        i16be(&mut data, 184);
+        i16be(&mut data, 2);
+        doubles(&mut data, &[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0]);
+        data.push(b'+');
+        doubles(&mut data, &[0.0, 12.0, 0.7, 1e-6]);
+        // Surface: axis point, axis direction, hand, turns, pitch, gap, tol.
+        i16be(&mut data, 163);
+        i16be(&mut data, 3);
+        doubles(&mut data, &[0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        data.push(b'-');
+        doubles(&mut data, &[0.0, 12.0, 0.7, 0.35, 1e-6]);
+        i16be(&mut data, 1);
+        i16be(&mut data, 1);
+
+        let parsed = parse_xb(&data, &provider, DocumentLimits::default());
+        assert!(parsed.is_ok(), "{parsed:?}");
+        if let Ok(document) = parsed {
+            assert_eq!(document.nodes.len(), 2);
+            let names = |i: usize| {
+                document.nodes[i]
+                    .fields
+                    .iter()
+                    .map(|field| field.definition.name.clone())
+                    .collect::<Vec<_>>()
+            };
+            assert!(names(0).contains(&"point".to_owned()));
+            assert!(names(1).contains(&"gap".to_owned()));
+            let value = |i: usize, name: &str| {
+                document.nodes[i]
+                    .fields
+                    .iter()
+                    .find(|field| field.definition.name == name)
+                    .map(|field| field.values.clone())
+            };
+            assert_eq!(value(0, "pitch"), Some(vec![FieldValue::Double(Some(0.7))]));
+            assert_eq!(value(1, "gap"), Some(vec![FieldValue::Double(Some(0.35))]));
+        }
+    }
 }

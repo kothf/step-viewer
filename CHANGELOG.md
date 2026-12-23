@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1025.0] - 2026-12-23
+
+### Fixed
+
+- SLDPRT / SLDASM catalogue fasteners (screws and nuts with modelled threads) open. The reader had the two helical thread records, curve and surface, the wrong way round for these files and did not know one of them, so every such screw and nut read as empty. A NIST box assembly now opens with all 36 parts instead of 4, its 32 screws and nuts as valid solids.
+
 ## [1.1024.0] - 2026-12-23
 
 ### Added
@@ -7391,7 +7397,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1024.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1025.0...HEAD
+[1.1025.0]: https://github.com/kothf/step-viewer/compare/v1.1024.0...v1.1025.0
 [1.1024.0]: https://github.com/kothf/step-viewer/compare/v1.1023.0...v1.1024.0
 [1.1023.0]: https://github.com/kothf/step-viewer/compare/v1.1022.0...v1.1023.0
 [1.1022.0]: https://github.com/kothf/step-viewer/compare/v1.1021.0...v1.1022.0

@@ -143,13 +143,12 @@ Looked at again after 1.1022.0 (K-cutprofile passes: 182,571.44 mm³ against 182
 - SLDPRT CTC 03, 0.16 % light against the NIST STEP: not a reader fault. All 139 faces are there and each face's
   area is within about 2 mm² of the STEP's; the box differs by about 6 µm and the two NIST STEP files of this part
   differ from each other by 0.056 % in volume. The SLDPRT is a remodel whose sizes differ by microns.
-- The catalogue fasteners in the NIST box assembly (four SLDPRT files, a vendor's downloads) are not read; the
-  assembly opens with 4 of 8 parts and a warning. Three carry an embedded schema change of node type 184, the last
-  type of the 13006 base schema, whose field layout no public source gives: `native/xt-core` refuses to guess it
-  (`schema.unknown_base_type`). The nut's stream names node type 2879, above the embedded schema's own maximum
-  (`node.invalid_type`). Their other streams hold only one-face sheet bodies, not the parts. Reading them needs the
-  layout of type 184 found from such files and checked against parts whose geometry is known: several days, and
-  only these vendor files are known to need it.
+- The catalogue fasteners in the NIST box assembly (four SLDPRT files) read since 1.1025.0. Their thread records
+  are the two helical forms of the public XT Format Reference, but numbered the other way round from its node table:
+  node 184 holds the helical curve (with its point), node 163 the helical surface (with its gap). The nut's type
+  2879 was only a misread past a 163 record. The assembly now opens with all 36 parts; the three screws and the nut
+  are valid solids (M4 nut 102.3 mm³, M4 and M6 cap screws 261.6 and 824.8 mm³, M4 flat head screw 144.8 mm³). The
+  other 15 SLDPRT files read the same as before.
 - The desktop app's native reader (`native/occt-import/main.cpp`) has the same volume and area changes; it is built
   in CI only.
 
