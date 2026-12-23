@@ -2,6 +2,7 @@
 // view or type the pose), fixed/floating, hide, delete, save and open .mcadasm. The kernel places the
 // components (src/kernel/assembly.ts) and the viewer shows one part per component, so the measuring
 // tools work across components as for an imported assembly.
+import { settleJoins } from "../model/joined";
 import { menuIcon } from "../menuIcons";
 import { syncReadOnlyBar, readOnlySaveToast } from "../pdm/roBar";
 import { wireClearBox } from "../boxClearUi";
@@ -813,6 +814,8 @@ export class AsmController {
     const before = snap(this.doc);
     const next = restore<AsmDoc>(before);
     fn(next);
+    // A part edited meanwhile may have come back with its flush faces joined: mates and external references follow.
+    settleJoins(this.doc, next);
     // A lightweight assembly builds its parts first when the change needs their faces (FR-ASM-041).
     if (this.light && !this.lightSafe(restore<AsmDoc>(before), next)) { this.light = null; this.lightParts = ""; this.kernel.warm(); }
     if (!this.light) {
@@ -4830,7 +4833,9 @@ export class AsmController {
     else {
       // hashes moved on, or the assembly was just opened: no undo step, and an unsaved assembly stays unsaved
       const changed = JSON.stringify(r.doc.parts) !== JSON.stringify(this.doc.parts);
+      const was = { ...this.doc };
       this.doc.parts = r.doc.parts;
+      settleJoins(was, this.doc);
       if (clean) this.savedAt = snap(this.doc);
       if (changed && r.updated.length) this.rebuild();
       this.renderAll();

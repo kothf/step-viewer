@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- File types MöbiusCAD opens, so a double-click opens them in it (installed into /usr/share/mime/packages). -->
+<!-- File types MöbiusCAD opens, so a double-click opens them in it (installed into /usr/share/mime/packages).
+     The generic icon is the file's own too: GTK looks for every name in the desktop's theme before it looks in hicolor,
+     where ours are, so a theme's own application-x-generic (Adwaita has one) would win over them. -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="model/step">
     <comment>STEP 3D model</comment>
@@ -17,18 +19,24 @@
   <mime-type type="application/x-mobiuscad-part">
     <comment>MöbiusCAD part</comment>
     <comment xml:lang="ru">Деталь MöbiusCAD</comment>
+    <icon name="application-x-mobiuscad-part"/>
+    <generic-icon name="application-x-mobiuscad-part"/>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.mcadprt"/>
   </mime-type>
   <mime-type type="application/x-mobiuscad-assembly">
     <comment>MöbiusCAD assembly</comment>
     <comment xml:lang="ru">Сборка MöbiusCAD</comment>
+    <icon name="application-x-mobiuscad-assembly"/>
+    <generic-icon name="application-x-mobiuscad-assembly"/>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.mcadasm"/>
   </mime-type>
   <mime-type type="application/x-mobiuscad-drawing">
     <comment>MöbiusCAD drawing</comment>
     <comment xml:lang="ru">Чертёж MöbiusCAD</comment>
+    <icon name="application-x-mobiuscad-drawing"/>
+    <generic-icon name="application-x-mobiuscad-drawing"/>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.mcaddrw"/>
   </mime-type>
