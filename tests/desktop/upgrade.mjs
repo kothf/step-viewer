@@ -31,7 +31,7 @@ row("A7", v0 !== v1 && s1[1] === "kept" && s1[0] === "0" && r1.length >= r0.leng
 await a.quit(); await sleep(1500);
 
 sh("dpkg -r mobiuscad");
-const gone = ["/usr/bin/mobiuscad", "/usr/share/applications/mobiuscad.desktop", "/usr/share/mime/packages/mobiuscad.xml", "/usr/lib/mobiuscad/mobiuscad-import"].filter((f) => fs.existsSync(f));
+const gone = ["/usr/bin/mobiuscad", "/usr/share/applications/mobiuscad.desktop", "/usr/share/mime/packages/mobiuscad.xml", "/usr/lib/mobiuscad/mobiuscad-import", "/usr/share/icons/hicolor/48x48/mimetypes/application-x-mobiuscad-part.png"].filter((f) => fs.existsSync(f));
 const kept = fs.existsSync(`${os.homedir()}/.config/tech.aerocat.mobiuscad`) && fs.existsSync(`${DATA}/a7-probe.txt`);
 const mime = sh("xdg-mime query filetype /tmp/dt/fx/plate.mcadprt");
 sh(`dpkg -i ${NEW}`);
