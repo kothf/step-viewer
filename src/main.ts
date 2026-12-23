@@ -4,6 +4,7 @@ import "./userConfig";
 import { isSnapOf } from "./undoSnap";
 import { RESULTS_EXT, resultsHead, resultsName, resultsOf, takeResults } from "./sim/resultsFile";
 import { MI, iconSlot, menuIcon } from "./menuIcons";
+import { rgbOf } from "./colorPick";
 import { onViewItems, setViewItem, viewItems, VIEW_ITEMS, type ViewItem } from "./viewItems";
 import { showSelStatus } from "./selStatus";
 import { nativeFree, nativeImportOn } from "./nativeImport";
@@ -1901,6 +1902,8 @@ function showModelled(parts: PartData[], tree: TreeNode, name: string, first: bo
     showEntity(hl.selFace, hl.selEdge, null);
     showEntity(hl.hoverFace, hl.hoverEdge, null);
   }
+  // The part Properties shows stays the one shown (a colour set there rebuilds): the new part in its place.
+  const was = !first && state.selectedParts.length === 1 && viewer.parts.length === parts.length ? state.selectedParts[0] : null;
   viewer.load(parts, tree, first && parts.length > 0);
   // the section caps' stencil passes hang on the part groups load just replaced
   if (!first && section.planes.some(p => p.enabled)) section.rebuild();
@@ -1913,6 +1916,9 @@ function showModelled(parts: PartData[], tree: TreeNode, name: string, first: bo
   $("#empty").hidden = true;
   setLoading(false);
   buildTree();
+  const now = was && viewer.parts[was.idx]?.data.name === was.data.name ? viewer.parts[was.idx] : null;
+  state.selectedNode = now ? nodeForPart(now) : null;
+  state.selectedParts = now && state.selectedNode ? [now] : [];
   renderProps();
   updateHint();
   if (first && parts.length) viewer.viewFrom(new THREE.Vector3(1, -1, 0.8), false);
@@ -2311,10 +2317,18 @@ function renderProps() {
 
 function bindPropControls() {
   const ps = state.selectedParts;
+  // In an assembly the colour is the component's (its other shown parts follow), in a part the part's: both are kept.
+  const own = asm.active ? asm.colourOwners(ps.map(p => viewer.parts.indexOf(p))) : null;
+  const tinted = own ? [...new Set([...ps, ...own.parts.map(i => viewer.parts[i]).filter(Boolean)])] : ps;
   $("#p-color")?.addEventListener("input", e => {
     const c = (e.target as HTMLInputElement).value;
-    ps.forEach(p => { p.baseColor.set(c); p.material.color.set(c); p.material.vertexColors = false; p.material.needsUpdate = true; });
+    tinted.forEach(p => { p.baseColor.set(c); p.material.color.set(c); p.material.vertexColors = false; p.material.needsUpdate = true; });
     viewer.invalidate();
+  });
+  $("#p-color")?.addEventListener("change", e => {
+    const c = rgbOf((e.target as HTMLInputElement).value);
+    if (own?.ids.length) asm.setColors(own.ids, c);
+    else if (modeller.active) modeller.setPartColor(c);
   });
   $("#p-opacity")?.addEventListener("input", e => {
     const o = parseFloat((e.target as HTMLInputElement).value);
@@ -2326,6 +2340,7 @@ function bindPropControls() {
   $("#p-showall")?.addEventListener("click", showAll);
   $("#p-fit")?.addEventListener("click", () => { const b = new THREE.Box3(); ps.forEach(p => b.expandByObject(p.mesh)); viewer.fit(true, b); });
   $("#p-reset")?.addEventListener("click", () => {
+    if (own?.ids.length && asm.doc?.components.some(c => c.color && own.ids.includes(c.id))) asm.setColors(own.ids, null);
     ps.forEach(p => {
       p.baseColor.setRGB(...p.data.color, THREE.SRGBColorSpace);
       p.material.color.set(p.data.colors ? 0xffffff : p.baseColor);
