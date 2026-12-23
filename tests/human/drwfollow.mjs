@@ -1,4 +1,4 @@
-// Drawings after model changes (1.1017.0): dimensions placed by hand on a drawing of the Plate keep their model edges
+// Drawings after model changes (1.1018.0): dimensions placed by hand on a drawing of the Plate keep their model edges
 // when the base sketch is drawn again (new face names), when a hole is deleted and made again in the same place and
 // when the block gets taller. Rows DF-1..DF-6, all through the interface.
 import { open, snap, check, finish, idle, clickAt, screenOf, cmd, makeBlock } from "./lib.mjs";

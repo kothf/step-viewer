@@ -61,4 +61,6 @@ export class DrawingStore {
   get redoLabel() { return this.redoStack.at(-1)?.label ?? null; }
   get dirty() { return JSON.stringify(this.doc) !== this.savedAt; }
   markSaved() { this.savedAt = JSON.stringify(this.doc); }
+  /** Recovered work: unsaved until saved, whatever it holds. */
+  markUnsaved() { this.savedAt = ""; }
 }
