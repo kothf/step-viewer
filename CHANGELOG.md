@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1034.0] - 2026-12-23
+
+### Changed
+
+- New 3D icons all over the app: command bars, menus, trees, side tabs, panels, the view bar, the start screen, Settings, the vault, drawings, simulation, motion studies and the menus of the Linux app. Each is a small shaded solid with the same view, light and colours as the file icons of parts and assemblies.
+- The colours say what a command does: cyan is the geometry you make, steel is what is already there, amber is the action, red takes something away, green holds or confirms, violet is a load or a surface.
+- Icons on the command bars are 24 px (16 before) and 18 px in menus and trees. A command that is off is grey.
+- Tree rows, mates, studies and motion tracks have pictures in place of typed signs. The three standard planes each show which one they are.
+
 ## [1.1033.0] - 2026-12-23
 
 ### Fixed
@@ -7474,7 +7483,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1033.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1034.0...HEAD
+[1.1034.0]: https://github.com/kothf/step-viewer/compare/v1.1033.0...v1.1034.0
 [1.1033.0]: https://github.com/kothf/step-viewer/compare/v1.1032.0...v1.1033.0
 [1.1032.0]: https://github.com/kothf/step-viewer/compare/v1.1031.0...v1.1032.0
 [1.1031.0]: https://github.com/kothf/step-viewer/compare/v1.1030.0...v1.1031.0
