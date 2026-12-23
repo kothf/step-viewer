@@ -71,7 +71,7 @@ held to, its reference, the settings used, the result, the margin and how to run
 | VM-S25 | Aluminium post on a steel plate | same | −0.25 % | +1.41 % | pass | same |
 | VM-S26 | Steel pin bonded in an aluminium lug | same | −0.22 % | −0.08 % / −0.52 % | pass | same |
 | VM-S27 | Heated lap joint (bimetal bending) | same | +0.73 % | +0.38 % / −0.90 % | pass | same |
-| VM-S28 | Lap, post, pin: first six modes | 3 passes | frequencies within 1.4 % | | pass | same |
+| VM-S28 | Lap, post, pin: first six modes | 3 passes | frequencies within 1.4 %; lap again in 1.1023.0 on a 1.1 mm CalculiX mesh (114,734 nodes): all six within 0.4 % (a 1.5 mm mesh from Gmsh 5 gave the 6th mode 3431 Hz, 5 % off the converged 3264) | | pass | same |
 | VM-S29 | Printed beam (gyroid 15 %) and plate (grid 30 %), skin/core model | 6 passes, 600 cells | +0.69 % / −0.34 % | skin +6.1 % at a singular corner / +0.66 % | pass (beam peak: limit) | same, 1.801.0 |
 | VM-S30 | Contact: two steel blocks stacked, the upper pressed by 10 kN | CalculiX, penalty contact | top −0.24 % (−0.0011438 vs −0.0011465 mm); whole face closed | | pass (1 %) | CI `sim-contact.test.ts`, `contactcheck.bench.ts`, 1.883.0 |
 | VM-S31 | Contact: the same stack pulled apart, upper block held by springs | force through the contact = 0 | < 1 N of 1 kN; opening reported | | pass | CI `sim-contact.test.ts` |
@@ -87,7 +87,7 @@ held to, its reference, the settings used, the result, the margin and how to run
 | VM-S41 | Lap, post, pin, heated lap at the app's own level (3 passes, stop at 2 %) | CalculiX as VM-S24 to S27 | largest displacement −0.32, −0.84, −1.13, +1.18 %; peaks steel −0.04 %, aluminium +5.1 %, +4.3 % (thin plate and bore) | | pass (displacement 2 %); aluminium peaks: limit (5 %) | `simvalasm.bench.ts` with `SIMVAL_PASSES=3 SIMVAL_TOL=2`, 1.1023.0 |
 | VM-S42 | Lap joint with the aluminium plate rigid | CalculiX `*RIGID BODY` | steel end −0.23 %, field 0.23 %, peak −0.04 % | | pass (3 %) | `simvalasm.bench.ts lap-rigid`, 3 passes |
 | VM-S43 | Lap joint pushed down 600 N, large deflection (tip 14 % of the length) | CalculiX `NLGEOM`, dead load | tip −0.29 % (23.255 vs 23.323 mm); small deflection gives 23.59 | | pass (3 %) | `simvalasm.bench.ts lap-large`, 3 passes |
-| VM-S44 | Lap joint pushed down 2.5 kN, large deflection (tip about a third of the length) | CalculiX `NLGEOM` | BEND | | BENDV | `simvalasm.bench.ts lap-bend`, 3 passes |
+| VM-S44 | Lap joint pushed down 2.5 kN, large deflection (tip about a third of the length) | CalculiX `NLGEOM` | tip −0.22 % (79.71 vs 79.89 mm); small deflection would give 98.6 mm (19 % more) | | pass (3 %) | `simvalasm.bench.ts lap-bend`, 3 passes |
 | VM-S45 | Aluminium post (yield 150 MPa, tangent 700 MPa) bonded on a steel plate, 2.5 kN sideways: the foot yields | CalculiX `*PLASTIC`, linear hardening | top −1.12 % (0.3728 vs 0.3770 mm), field 1.32 %, peak −0.02 %; full load in 8 steps, 414 s in node | | pass (5 %) | `simvalasm.bench.ts post-plastic`, 3 passes; CI `sim-nlround.test.ts` |
 | VM-S46 | Buckling of a column of two bonded bodies: steel + steel, steel + aluminium | Euler; stepped cantilever tan(k₁a)·tan(k₂b) = k₂/k₁ | 10.803 vs 10.795; 7.675 vs 7.682 | | pass (3 %) | CI `sim-buckling-asm.test.ts` |
 
