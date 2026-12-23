@@ -151,6 +151,8 @@ export function installDesktopMenu(h: MenuHost) {
     const on: Record<string, boolean> = {};
     for (const m of s) for (const i of m.items) if (i.id) on[i.id] = i.on ?? true;
     const st = JSON.stringify(on);
+    // what the shell was last sent, for the installed-app tests (tests/desktop/menus.mjs)
+    w.__mcMenuSent = s;
     if (sh !== shape) { shape = sh; state = st; await desktopCall("set_menu", { menus: s }); }
     else if (st !== state) { state = st; await desktopCall("menu_state", { on }); }
   };
