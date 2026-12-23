@@ -3332,6 +3332,13 @@ export class ModelController {
     return i < 0 ? -1 : i + (after ? 1 : 0);
   }
 
+  /** Turns an older part to joining the faces a merged boss or a cut leaves flush (one undo step). */
+  private joinFlushFaces() {
+    if (!this.store) return;
+    this.store.change(t("Join flush faces"), d => { d.joinFaces = true; });
+    toast(t("Flush faces are joined."), "success", { label: t("Undo"), run: () => this.undo() });
+  }
+
   editProps() {
     if (!this.store) return;
     this.exitMode(false);
@@ -9101,6 +9108,8 @@ export class ModelController {
     const end = this.doc.rollback ?? this.doc.features.length;
     const items: ([string, () => void] | null)[] = [];
     if (id === "part" || id === "material") items.push([t("Properties…"), () => this.editProps()]);
+    // Parts made before 1.1026.0 keep the seams between flush faces until asked (face names change).
+    if (id === "part" && (this.doc.naming ?? 0) < 4 && !this.doc.joinFaces) items.push([t("Join flush faces"), () => this.joinFlushFaces()]);
     // Rows picked together (Ctrl+click): the menu acts on all of them.
     const rows = this.treePicks.size && (id === this.selected || this.treePicks.has(id)) ? [this.selected!, ...this.treePicks] : [id];
     if (rows.length > 1) {

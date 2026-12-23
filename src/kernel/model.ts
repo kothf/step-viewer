@@ -232,6 +232,8 @@ export class Modeller {
   private pointNaming = false;
   /** Face naming version 3: a revolve's flat faces take the names of the sketch lines they come from. */
   private flatNaming = false;
+  /** Face naming version 4: faces a merged boss or a cut leaves flush with the body's are joined (no seam). */
+  private joinNaming = false;
   /** The document `evaluate` is building (a line of another sketch is read from it). */
   private evalDoc: PartDoc | null = null;
 
@@ -381,6 +383,16 @@ export class Modeller {
     return out;
   }
 
+  /** The exact distance of a point from an edge. */
+  private pointEdgeDist(e: any, p: V3): number {
+    const oc = this.oc;
+    const v = new oc.BRepBuilderAPI_MakeVertex(this.P(p));
+    const d = new oc.BRepExtrema_DistShapeShape_2(v.Vertex(), e, oc.Extrema_ExtFlag.Extrema_ExtFlag_MIN, oc.Extrema_ExtAlgo.Extrema_ExtAlgo_Grad, new oc.Message_ProgressRange_1());
+    const out = d.IsDone() && d.NbSolution() > 0 ? d.Value() : Infinity;
+    d.delete(); v.delete();
+    return out;
+  }
+
   /** How far a point is from an edge: the nearest of its centre of mass and points along it. */
   private edgeDist(e: any, p: V3): number {
     let best = d3(this.edgeMid(e), p);
@@ -405,6 +417,9 @@ export class Modeller {
       return { c: e, d: fits ? this.edgeDist(e, ref.hint!) : Infinity, near: false, fits };
     });
     // Only the few nearest need their faces looked up: an edge between faces of the same features is the likelier one.
+    cands.sort((x, y) => x.d - y.d);
+    // Their distance exactly (the samples lie up to 1/32 of the edge apart: a long edge that faces joined into missed its hint).
+    for (const c of cands.slice(0, 6)) if (c.fits) c.d = Math.min(c.d, this.pointEdgeDist(c.c, ref.hint!));
     cands.sort((x, y) => x.d - y.d);
     for (const c of cands.slice(0, 6)) {
       if (!c.fits) continue;
@@ -1045,14 +1060,14 @@ export class Modeller {
       const ahead = mul(frame.n, f.flip ? -1 : 1);
       const back = f.end === "mid" ? f.depth.v / 2 : f.end === "blind" ? f.depth2?.v ?? 0 : 0;
       const start = add(add(frame.o, so), mul(ahead, -back));
-      if (!dir2Apart(f) && this.reach(prev.shape, start, ahead) < 1e-5 && this.reach(tool.shape, start, mul(ahead, -1)) < 1e-5) return this.bool("fuse", prev, tool, f.id, true);
+      if (!dir2Apart(f) && this.reach(prev.shape, start, ahead) < 1e-5 && this.reach(tool.shape, start, mul(ahead, -1)) < 1e-5) return this.joinFlush(this.bool("fuse", prev, tool, f.id, true), f.id);
     }
-    if (f.op === "boss") return prev ? this.bool("fuse", prev, tool, f.id) : tool;
+    if (f.op === "boss") return prev ? this.joinFlush(this.bool("fuse", prev, tool, f.id), f.id) : tool;
     if (!prev) throw new FeatureError("E-FT-NOBODY", "There is no body to cut yet.");
     const out = this.bool(f.type === "extrude" && f.outside ? "common" : "cut", prev, tool, f.id);
     if (Math.abs(this.volume(out.shape) - this.volume(prev.shape)) < 1e-9) throw new FeatureError("E-FT-NOCHANGE", "The cut does not touch the body.");
     this.notEmptied(out);
-    return out;
+    return this.joinFlush(out, f.id);
   }
 
   /** The tool solids of a one- or two-way (blind) extrusion, one per profile region. */
@@ -3505,16 +3520,32 @@ export class Modeller {
   }
 
   /**
+   * Face naming 4: the faces a merged boss or a cut `fid` leaves flush with the body's (a bar beside a frame, a pocket
+   * floor level with a step) become one face, as in other CAD apps, keeping the body's older name. Nothing else is
+   * touched; a result with another solid count or volume is not taken.
+   */
+  private joinFlush(b: Named, fid: string): Named {
+    if (!this.joinNaming) return b;
+    const out = this.mergeSides(b, fid);
+    if (out === b || out.faces.length === b.faces.length) return b;
+    if (this.solids(out.shape) !== this.solids(b.shape)) return b;
+    const v0 = this.volume(b.shape), v1 = this.volume(out.shape);
+    if (Math.abs(v1 - v0) > 1e-6 * Math.max(1, Math.abs(v0))) return b;
+    return out;
+  }
+
+  /**
    * Merges the new side faces `fid:side:*` into the coplanar faces next to them (ShapeUpgrade_UnifySameDomain,
    * only across their edges, so split lines and other seams stay). A merged face keeps the older name.
    */
   private mergeSides(b: Named, fid: string): Named {
     const oc = this.oc;
     const own = (n: string) => n.startsWith(`${fid}:`);
-    const sideEdges = b.faces.filter((_, i) => own(b.names[i])).flatMap(x => this.sub(x, "EDGE"));
-    if (!sideEdges.length) return b;
+    const sideEdges = new oc.TopTools_IndexedMapOfShape_1();
+    b.faces.forEach((x, i) => { if (own(b.names[i])) oc.TopExp.MapShapes_1(x, oc.TopAbs_ShapeEnum.TopAbs_EDGE, sideEdges); });
+    if (!sideEdges.Extent()) return b;
     const u = new oc.ShapeUpgrade_UnifySameDomain_2(b.shape, true, true, false);
-    for (const e of this.sub(b.shape, "EDGE")) if (!sideEdges.some(x => x.IsSame(e))) u.KeepShape(e);
+    for (const e of this.sub(b.shape, "EDGE")) if (!sideEdges.Contains(e)) u.KeepShape(e);
     try { u.Build(); } catch { return b; }
     const shape = u.Shape(), h = u.History_1().get();
     const faces = this.sub(shape, "FACE");
@@ -5296,7 +5327,7 @@ export class Modeller {
         rib = this.applyDraft(rib, walls, along!, f.draftOut ? -da : da, frame.o, f.id);
       }
       this.tools.set(f.id, [{ shape: rib, op: "fuse" }]);
-      return this.bool("fuse", prev, rib, f.id);
+      return this.joinFlush(this.bool("fuse", prev, rib, f.id), f.id);
     }
     throw new FeatureError("E-RIB-MISS", "The rib does not reach the body. Does the sketch sit next to the part, or should the direction flip?");
   }
@@ -7453,12 +7484,12 @@ export class Modeller {
     if (f.op === "boss" && prev && f.merge === false) return this.compoundOf([...this.bodyList(prev), tool]);
     const sc = this.scoped(f, prev);
     if (sc.keep.length) return this.compoundOf([...sc.keep, ...this.bodyList(this.applyTool({ ...f, scope: undefined }, [tool], sc.target))]);
-    if (f.op === "boss") return prev ? this.bool("fuse", prev, tool, f.id) : tool;
+    if (f.op === "boss") return prev ? this.joinFlush(this.bool("fuse", prev, tool, f.id), f.id) : tool;
     if (!prev) throw new FeatureError("E-FT-NOBODY", "There is no body to cut yet.");
     const out = this.bool("cut", prev, tool, f.id);
     if (Math.abs(this.volume(out.shape) - this.volume(prev.shape)) < 1e-9) throw new FeatureError("E-FT-NOCHANGE", "The cut does not touch the body.");
     this.notEmptied(out);
-    return out;
+    return this.joinFlush(out, f.id);
   }
 
   /** A direction or an axis from a line reference: point and unit direction. */
@@ -7572,7 +7603,7 @@ export class Modeller {
     // Copying this feature later copies its seeds too (a mirror of a pattern mirrors every instance).
     this.tools.set(fid, [...seeds, ...used]);
     if (skipped.length) this.warning = `${skipped.length} of ${copies.length} copies fall outside the body and were skipped: ${[...new Set(skipped)].join("; ")}.`;
-    return body;
+    return this.joinFlush(body, fid);
   }
 
   /**
@@ -8088,7 +8119,8 @@ export class Modeller {
     // Face naming version (exam #77): part of the cache key, since it changes the names a sweep gives.
     this.pointNaming = (doc.naming ?? 0) >= 2;
     this.flatNaming = (doc.naming ?? 0) >= 3;
-    let chain = this.flatNaming ? "n3" : this.pointNaming ? "n2" : "";
+    this.joinNaming = (doc.naming ?? 0) >= 4 || !!doc.joinFaces;
+    let chain = (this.flatNaming ? "n3" : this.pointNaming ? "n2" : "") + (this.joinNaming ? "j" : "");
     const statuses: FeatureStatus[] = [];
     const frames: Record<string, Frame> = {};
     const failed = new Set<string>();

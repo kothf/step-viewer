@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1026.0] - 2026-12-23
+
+### Fixed
+
+- Merge result joins faces that end up flush: a boss level with the body leaves one face per side with no seam between them, where before the two looked like separate bodies. This covers extrudes, cuts, revolves, sweeps, lofts and ribs, and the copies made by mirrors and patterns.
+
+### Added
+
+- Parts made in earlier versions keep their faces as they were. To join them, right-click the part at the top of the Features tree and choose Join flush faces (one undo step). Fillets, mates and drawing dimensions on the faces that joined are found again.
+
 ## [1.1025.0] - 2026-12-23
 
 ### Fixed
@@ -7397,7 +7407,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1025.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1026.0...HEAD
+[1.1026.0]: https://github.com/kothf/step-viewer/compare/v1.1025.0...v1.1026.0
 [1.1025.0]: https://github.com/kothf/step-viewer/compare/v1.1024.0...v1.1025.0
 [1.1024.0]: https://github.com/kothf/step-viewer/compare/v1.1023.0...v1.1024.0
 [1.1023.0]: https://github.com/kothf/step-viewer/compare/v1.1022.0...v1.1023.0

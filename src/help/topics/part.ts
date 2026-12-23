@@ -286,7 +286,7 @@ ${tryIt("cmd:sketch3d", "Начать 3D-эскиз")}
     id: "bodies", group: "part", title: ["Multibody parts", "Многотельные детали"],
     en: `
 <ul>
-<li><b>Multibody</b>: untick <b>Merge result</b> on an extrude or revolve to make a new body. With several bodies, <b>Feature scope</b> on an extrude, revolve, sweep, loft (a cut, or a boss that merges) or hole can act on picked bodies only: untick All bodies and click a face of each body; the others stay as they are.<ul class="hp-sub">
+<li><b>Multibody</b>: untick <b>Merge result</b> on an extrude or revolve to make a new body. With it on, faces that end up flush become one face; in a part from an older version, right-click the part at the top of the tree and choose <b>Join flush faces</b>. With several bodies, <b>Feature scope</b> on an extrude, revolve, sweep, loft (a cut, or a boss that merges) or hole can act on picked bodies only: untick All bodies and click a face of each body; the others stay as they are.<ul class="hp-sub">
 <li><b>Combine</b> adds bodies, subtracts tool bodies from a main body or keeps what they share.</li>
 <li><b>Split</b> cuts bodies with a plane into separate bodies.</li>
 <li><b>Body-Move/Copy</b> translates and rotates bodies (or copies them).</li>
@@ -309,7 +309,7 @@ ${tryIt("cmd:sketch3d", "Начать 3D-эскиз")}
 `,
     ru: `
 <ul>
-<li><b>Несколько тел</b>: снимите <b>Объединить результат</b> у вытягивания или вращения, чтобы создать новое тело. Если тел несколько, <b>Область действия</b> у вытягивания, вращения, заметания, лофта (выреза или объединяемой бобышки) или отверстия ограничивает их выбранными телами: снимите «Все тела» и щёлкните грань каждого тела; остальные не меняются.<ul class="hp-sub">
+<li><b>Несколько тел</b>: снимите <b>Объединить результат</b> у вытягивания или вращения, чтобы создать новое тело. Если он включён, грани заподлицо становятся одной гранью; в детали из старой версии щёлкните правой кнопкой деталь вверху дерева и выберите <b>Объединить грани заподлицо</b>. Если тел несколько, <b>Область действия</b> у вытягивания, вращения, заметания, лофта (выреза или объединяемой бобышки) или отверстия ограничивает их выбранными телами: снимите «Все тела» и щёлкните грань каждого тела; остальные не меняются.<ul class="hp-sub">
 <li><b>Комбинировать</b> складывает тела, вычитает тела-инструменты из основного или оставляет общее.</li>
 <li><b>Разбить</b> режет тела плоскостью на отдельные тела.</li>
 <li><b>Переместить/копировать тело</b> сдвигает и поворачивает тела (или копирует их).</li>

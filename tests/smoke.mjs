@@ -24373,6 +24373,38 @@ return res.maxDisplacement;`);
       `file safety 1.1017: a cut file and a failed save say so plainly, closing with unsaved work asks and keeps it, a drawing saves in place (${JSON.stringify({ cut, failed, close, drw, downloads, errs: errs.slice(0, 3) })})`);
     await ctx.close();
   }
+  if (inShard(7)) {
+    // model 1.1026: Merge result joins the faces a boss leaves flush with the body; older parts keep theirs until Join flush faces.
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const jp = await ctx.newPage();
+    jp.on("pageerror", e => errors.push(e.message));
+    await jp.goto(`${origin}/index.html?debug`);
+    await jp.evaluate(() => localStorage.setItem("sv:tips", "off"));
+    await jp.goto(`${origin}/index.html?debug`);
+    await jp.waitForFunction(() => window.__sv);
+    await jp.click("#new-part");
+    await jp.waitForFunction(() => window.__sv.model?.store && !window.__sv.model.store.doc.features.length);
+    const settle = async () => { await jp.waitForTimeout(150); await jp.waitForFunction(() => document.querySelector("#mc-busy").hidden && window.__sv.model.last()?.props, null, { timeout: 120000 }); };
+    const facts = () => jp.evaluate(() => { const r = window.__sv.model.last(); return { n: r.faceNames.length, end: r.faceNames.filter(n => n === "f2:end").length, v: r.props.volume, ok: r.statuses.every(s => s.ok) }; });
+    await jp.evaluate(() => window.__sv.model.store.change("Part", doc => {
+      const rect = (id, x0, y0, x1, y1) => ({ id, type: "sketch", name: id === "s1" ? "Sketch1" : "Sketch2", plane: { std: "XY" }, rels: [], dims: [],
+        ents: [{ id: id + "a", t: "point", x: x0, y: y0 }, { id: id + "b", t: "point", x: x1, y: y0 }, { id: id + "c", t: "point", x: x1, y: y1 }, { id: id + "d", t: "point", x: x0, y: y1 },
+          { id: id + "l1", t: "line", a: id + "a", b: id + "b" }, { id: id + "l2", t: "line", a: id + "b", b: id + "c" }, { id: id + "l3", t: "line", a: id + "c", b: id + "d" }, { id: id + "l4", t: "line", a: id + "d", b: id + "a" }] });
+      doc.features.push(rect("s1", 0, 0, 100, 60), { id: "f1", type: "extrude", name: "Extrude1", sketch: "s1", op: "boss", end: "blind", depth: { v: 20 } },
+        rect("s2", 100, 0, 120, 60), { id: "f2", type: "extrude", name: "Extrude2", sketch: "s2", op: "boss", end: "blind", depth: { v: 20 } });
+    }));
+    await settle();
+    const joined = await facts();
+    await jp.evaluate(() => window.__sv.model.store.change("Old", doc => { doc.naming = 3; }));
+    await settle();
+    const old = await facts();
+    await jp.evaluate(() => window.__sv.model.joinFlushFaces());
+    await settle();
+    const after = { ...(await facts()), flag: await jp.evaluate(() => window.__sv.model.store.doc.joinFaces) };
+    check(joined.ok && joined.n === 6 && !joined.end && Math.abs(joined.v - 144000) < 0.5 && old.ok && old.n === 10 && old.end === 1 && after.ok && after.flag && after.n === 6 && Math.abs(after.v - 144000) < 0.5,
+      `model 1.1026: a boss flush with the body leaves one face per side; an older part joins them on Join flush faces (${JSON.stringify({ joined, old, after })})`);
+    await ctx.close();
+  }
 } catch (err) {
   console.error(err);
   failures++;
