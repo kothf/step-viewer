@@ -5,12 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1032.0] - 2026-12-23
+## [1.1033.0] - 2026-12-23
 
 ### Fixed
 
 - Assistant: you can type a request before a provider is set up. The box was switched off without saying so. Send now keeps the text, says beside the box what is missing and offers the set-up; the text is still there afterwards.
 - Assistant: the cursor stays where it was when the panel redraws while you type. It jumped to the start of the text.
+
+## [1.1032.0] - 2026-12-23
+
+### Fixed
+
+- Insert component offers every document open in another tab: parts, STEP, IGES and BREP files, and assemblies (as sub-assemblies). Before, only open parts were listed; with a STEP file open, nothing but a file from disk was offered. An open document that cannot go in stays in the list and says why.
+- Linux app: a file picked in Insert component is inserted. Before, the dialog closed and nothing happened, since the browser engine dropped its answer.
+- Replace component and Insert body offer the open documents too.
+- A replaced component gets the next free number, so two components no longer share one name.
+- Commands that read a file (Insert component, Insert body, DXF, pictures, tables, blocks, Gerber) use one file dialog. In the Linux app it names the file types.
 
 ## [1.1031.0] - 2026-12-23
 
@@ -7464,7 +7474,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1032.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1033.0...HEAD
+[1.1033.0]: https://github.com/kothf/step-viewer/compare/v1.1032.0...v1.1033.0
 [1.1032.0]: https://github.com/kothf/step-viewer/compare/v1.1031.0...v1.1032.0
 [1.1031.0]: https://github.com/kothf/step-viewer/compare/v1.1030.0...v1.1031.0
 [1.1030.0]: https://github.com/kothf/step-viewer/compare/v1.1029.0...v1.1030.0
