@@ -56,6 +56,9 @@ the bug: which other place to check, which test to add, what to document. Every 
   *If it fails:* storage moved between versions: add a migration and a test here.
 - **A8** · `apt-get remove mobiuscad` → binary, menu entry and mime XML gone; `~/.config/tech.aerocat.mobiuscad`
   and `~/.local/share/tech.aerocat.mobiuscad` kept (user data). Reinstall → data comes back.
+- **A10** · Part, assembly and drawing files (`.mcadprt`, `.mcadasm`, `.mcaddrw`) in the file manager → each kind has its
+  own icon (blue bracket, bracket with a pin, white sheet with views), in icon and list view and in a theme with its own
+  file icons (Adwaita, Papirus); after `dpkg -r` they are plain files again.
 - **A9** · Package size and start: .deb ≤ 60 MB, installed size reported by `dpkg -s` matches.
 
 ## B. Start-up
@@ -215,6 +218,7 @@ Each row: done by clicks/keys, picture of the result, number checked where there
 | Rows | Runner |
 |---|---|
 | A7, A8 | `tests/desktop/upgrade.mjs` (`OLD` = previous release's .deb, `NEW` = this build's) |
+| A10 | the Desktop workflow (icons installed, `gio info` names them); the look by eye in a file manager |
 | B, C1, C2 | `tests/desktop/start.mjs` |
 | C3, C5–C8 | `tests/desktop/window.mjs` |
 | D | `tests/desktop/menus.mjs` |
