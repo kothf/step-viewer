@@ -5,11 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.1026.0] - 2026-12-23
+## [1.1027.0] - 2026-12-23
 
 ### Added
 
 - Installed Linux app: part, assembly and drawing files have their own icons in the file manager, the desktop and file dialogs. A part is a bracket, an assembly the same bracket with a pin on a plate, a drawing a white sheet with views; small sizes are drawn simpler so the three stay easy to tell apart.
+
+## [1.1026.0] - 2026-12-23
+
+### Added
+
+- Installed Linux app: every command in the File, Edit, View, Vault and Help menus has an icon, the same one the menus in the browser show. The icons take the text colour of the system theme, so they read on light and dark themes.
+- Front, Back, Left, Right, Top and Bottom each have their own icon, a cube with that face filled, in the installed app's View menu, the views menu and a drawing's Model view menu.
 
 ## [1.1025.0] - 2026-12-23
 
@@ -7403,7 +7410,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1026.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1027.0...HEAD
+[1.1027.0]: https://github.com/kothf/step-viewer/compare/v1.1026.0...v1.1027.0
 [1.1026.0]: https://github.com/kothf/step-viewer/compare/v1.1025.0...v1.1026.0
 [1.1025.0]: https://github.com/kothf/step-viewer/compare/v1.1024.0...v1.1025.0
 [1.1024.0]: https://github.com/kothf/step-viewer/compare/v1.1023.0...v1.1024.0

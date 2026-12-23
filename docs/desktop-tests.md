@@ -122,6 +122,8 @@ the bug: which other place to check, which test to add, what to document. Every 
   Clear recent empties the list; the list survives a restart.
 - **D13** · Right-click on the model, tree, text field: app menus or the text menu, never WebKit's
   "Back / Reload / Inspect" menu.
+- **D14** · Every command in the five native menus has the icon the page's menus give it, readable on a
+  light and a dark system theme (`GTK_THEME=Adwaita:dark`); headings have none.
 
 ## E. Files
 

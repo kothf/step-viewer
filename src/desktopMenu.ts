@@ -1,7 +1,9 @@
 import { lang, onLangChange, t, tAs } from "./i18n";
 import { desktopCall, isDesktop } from "./desktop";
-import type { VaultEntry } from "./pdm/menu";
-// The desktop app's menu bar (File, Edit, View, Help) as native menus. The page builds the items in its own
+import { vaultIcon, type VaultEntry } from "./pdm/menu";
+import { MI, menuIcon } from "./menuIcons";
+// The desktop app's menu bar (File, Edit, View, Vault, Help) as native menus, each item with the icon the
+// page's own menus give it (`menuIcon`). The page builds the items in its own
 // language and sends them to the shell (`set_menu`); a click comes back as `__mcDesktopMenu(id)`:
 //   f:<id>    a File menu command (FileMenu.run), so it acts and is turned off exactly as in the page's menu
 //   k:<keys>  the same as pressing those keys where the focus is (Undo, standard views, panels)
@@ -13,7 +15,7 @@ import type { VaultEntry } from "./pdm/menu";
 // Shortcuts are shown beside an item (`key`) only where the shell may take the key for the menu without
 // changing what it does: never for keys a text field needs (Ctrl+Z, Ctrl+C, ...), which stay with the page.
 
-export interface FileEntry { id: string; label: string; key?: string; on: boolean; hidden?: boolean }
+export interface FileEntry { id: string; label: string; key?: string; on: boolean; hidden?: boolean; icon?: string }
 export interface MenuHost {
   /** Opens Help at a topic. */
   help?(topic: string): void;
@@ -27,7 +29,7 @@ export interface MenuHost {
   runVault?(id: string): void;
 }
 
-interface Item { id?: string; label?: string; key?: string; on?: boolean }
+interface Item { id?: string; label?: string; key?: string; on?: boolean; glyph?: string; icon?: number[] }
 interface Spec { label: string; items: Item[] }
 
 const SITE = "https://aerocat.tech/tools/mobiuscad/";
@@ -46,16 +48,16 @@ function vaultItems(rows: VaultEntry[]): Item[] {
   let n = 0;
   return rows.map(r => r === "-" ? {}
     : "head" in r ? { id: `v:-${n++}`, label: r.name ? `${r.head}: ${r.name}` : r.head, on: false }
-    : { id: `v:${r.id}`, label: r.note ? `${r.label}  (${r.note})` : r.label, on: r.on ?? true });
+    : { id: `v:${r.id}`, label: r.note ? `${r.label}  (${r.note})` : r.label, on: r.on ?? true, glyph: vaultIcon(r) });
 }
 
 async function spec(h: MenuHost, fresh = false): Promise<Spec[]> {
   // File ▸ Vault… is the menu bar's own Vault menu here, and Settings… sits in Edit (the app menu on macOS)
   const file: Item[] = h.fileItems().filter(it => it === "-" || (!it.hidden && !(h.vault && it.id === "vault") && it.id !== "settings")).map(it => (it === "-" ? {} : {
-    id: `f:${it.id}`, label: it.label, on: it.on, key: it.key && SHELL_KEYS.has(it.key) ? it.key : undefined,
+    id: `f:${it.id}`, label: it.label, on: it.on, glyph: it.icon, key: it.key && SHELL_KEYS.has(it.key) ? it.key : undefined,
   }));
   const rec = await h.recent();
-  if (rec.length) file.push({}, ...rec.map((n, i) => ({ id: `f:recent:${i}`, label: `${i + 1}  ${n}` })), { id: "f:recent-clear", label: t("Clear recent documents") });
+  if (rec.length) file.push({}, ...rec.map((n, i) => ({ id: `f:recent:${i}`, label: `${i + 1}  ${n}`, glyph: MI.open })), { id: "f:recent-clear", label: t("Clear recent documents") });
   if (!MAC) file.push({}, { id: "f:exit", label: t("Exit"), key: "Ctrl+Q" });
   // drop doubled and edge separators (hidden items leave them)
   const tidy = (xs: Item[]) => xs.filter((x, i) => x.id || (i > 0 && i < xs.length - 1 && xs[i - 1].id));
@@ -94,6 +96,46 @@ async function spec(h: MenuHost, fresh = false): Promise<Spec[]> {
   if (h.vault) specs.splice(specs.length - 1, 0, { label: t("Vault"), items: vaultItems(await h.vault(fresh)) });
   if (MAC) specs.splice(specs.length - 1, 0, { label: t("Window"), items: [{ id: "p:minimize" }, { id: "p:maximize" }] });
   return specs;
+}
+
+/** Menu icons are drawn at this size (GTK shows them at 16 px). */
+const ICON = 16;
+const covers = new Map<string, Promise<number[] | undefined>>();
+
+/** A menu glyph as coverage, 0..255 per pixel row by row: the shell paints it in the theme's text colour,
+ * so the same icons as the page's menus read on a light and on a dark system theme. */
+function coverOf(svg: string): Promise<number[] | undefined> {
+  let p = covers.get(svg);
+  if (!p) {
+    p = new Promise(res => {
+      const img = new Image(ICON, ICON);
+      img.onload = () => {
+        const c = document.createElement("canvas");
+        c.width = c.height = ICON;
+        const g = c.getContext("2d", { willReadFrequently: true });
+        if (!g) { res(undefined); return; }
+        try {
+          g.drawImage(img, 0, 0, ICON, ICON);
+          const d = g.getImageData(0, 0, ICON, ICON).data;
+          const out: number[] = [];
+          for (let i = 3; i < d.length; i += 4) out.push(d[i]);
+          res(out);
+        } catch { res(undefined); /* a canvas the engine will not read back: the item goes without */ }
+      };
+      img.onerror = () => res(undefined);
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg.replace(/currentColor/g, "#000"));
+    });
+    covers.set(svg, p);
+  }
+  return p;
+}
+
+/** Every command gets its icon: the one the page's menus show for it. Headings (Vault) have none, as in the page. */
+async function withIcons(specs: Spec[]) {
+  await Promise.all(specs.flatMap(m => m.items.filter(i => i.label && !i.id?.startsWith("v:-")).map(async i => {
+    i.icon = await coverOf(i.glyph ?? menuIcon(i.label!));
+    delete i.glyph;
+  })));
 }
 
 /** Keys as a keydown on the focused element (or the page), as if pressed. */
@@ -147,6 +189,7 @@ export function installDesktopMenu(h: MenuHost) {
   let shape = "", state = "";
   const sync = async () => {
     const s = await spec(h);
+    await withIcons(s);
     const sh = JSON.stringify(s.map(m => [m.label, m.items.map(i => [i.id, i.label, i.key])]));
     const on: Record<string, boolean> = {};
     for (const m of s) for (const i of m.items) if (i.id) on[i.id] = i.on ?? true;
