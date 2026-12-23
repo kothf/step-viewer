@@ -102,7 +102,7 @@ export class VaultMenu {
     return [
       { head: t("Vault"), name: v.info.name },
       { id: "save", label: t("Save to vault"), on: !!doc && !st, title: t("The open part, assembly or drawing becomes a vault file, checked out to you") },
-      { id: "co", label: t("Check out"), on: !!st?.canCheckOut, title: !st ? t("For the open document, once it is in the vault") : st.mine ? t("It is checked out to you already") : st.canCheckOut ? undefined : t("Someone else has it checked out, or its state does not allow changes") },
+      { id: "co", label: t("Check out"), on: !!st?.canCheckOut, title: !st ? t("For the open document, once it is in the vault") : st.mine ? t("It is checked out to you already") : st.canCheckOut ? undefined : st.file.checkout ? t("{user} has it checked out", { user: st.file.checkout.user }) : t("Its state does not allow changes") },
       { id: "ci", label: t("Check in…"), on: !!st?.mine, title: t("Stores the open document as the next version, with a comment") },
       { id: "undo", label: t("Undo check-out"), on: !!st?.mine, title: st?.mine ? t("Throws away the changes since the check-out") : t("For the open document, once it is checked out to you") },
       { id: "latest", label: t("Get latest"), on: !!st, title: st ? t("Replaces the open document with the newest version in the vault") : t("For the open document, once it is in the vault") },
