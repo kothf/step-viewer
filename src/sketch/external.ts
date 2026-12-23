@@ -103,14 +103,18 @@ export function edgeLine(ed: ModelEdge): ArrayLike<number> {
 }
 
 /** A point of a projected edge a sketch snap can take: its place on the sketch plane, which one it is, and the model point it comes from. */
-export interface ExtPoint { p: V2; at: "a" | "b" | "mid" | "c"; w?: V3 }
+export interface ExtPoint { p: V2; at: "a" | "b" | "mid" | "c"; w?: V3; /** Held as a point of the edge (`EdgeRef.pt`), not through a copy of its curve. */ pt?: "c" | "end" }
 
 /**
  * The ends, middle and centre of a projected edge, each with the model point behind it: on a turned view the
  * model point and its place on the sketch plane are apart on screen, and the cursor aims at the model point.
  */
-export function extPoints(ed: ModelEdge, g: ExtGeo, f: Frame): ExtPoint[] {
-  if (g.t === "spline") return [];
+export function extPoints(ed: ModelEdge, g: ExtGeo | null, f: Frame): ExtPoint[] {
+  // A circle or arc tilted to the plane, another curve, or a straight edge square to the plane: its own points.
+  if (!g || g.t === "spline") {
+    return [...(ed.center ? [{ p: uvOf(f, ed.center), at: "c" as const, w: ed.center, pt: "c" as const }] : []),
+      ...(ed.closed ? [] : [ed.start, ed.end].map((w, i) => ({ p: uvOf(f, w), at: i ? "b" as const : "a" as const, w, pt: "end" as const })))];
+  }
   if (g.t === "circle") return [{ p: g.c, at: "c", w: ed.center }];
   // Which end of the edge a projected end is (an arc may run the other way round; none for a curve seen edge-on).
   const end = (q: V2): V3 | undefined => [ed.start, ed.end].find(w => { const u = uvOf(f, w); return Math.hypot(u[0] - q[0], u[1] - q[1]) < 1e-6 * (1 + Math.hypot(q[0], q[1])); });
@@ -141,6 +145,17 @@ export function applyExt(sk: SketchFeature, ent: SkEnt, g: ExtGeo): boolean {
     return ent.pts.every((id, i) => set(id, q[i]));
   }
   return false;
+}
+
+/** Puts a sketch entity where its On edge reference is on the edge as it is now: a point on the edge's centre or nearer end (`EdgeRef.pt`), else the whole curve. */
+export function followExt(sk: SketchFeature, ent: SkEnt, ref: { pt?: "c" | "end" }, ed: ModelEdge, f: Frame): boolean {
+  if (!ref.pt) { const g = projectEdge(ed, f); return !!g && applyExt(sk, ent, g); }
+  if (ent.t !== "point") return false;
+  const far = (q: V2) => Math.hypot(q[0] - ent.x, q[1] - ent.y);
+  const q = ref.pt === "c" ? (ed.center ? uvOf(f, ed.center) : null) : ed.closed ? null : [ed.start, ed.end].map(w => uvOf(f, w)).reduce((a, b) => (far(b) < far(a) ? b : a));
+  if (!q) return false;
+  ent.x = q[0]; ent.y = q[1];
+  return true;
 }
 
 /** How many On edge relations of a sketch have lost their edge. */

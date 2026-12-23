@@ -204,7 +204,8 @@ export interface SketchPicture { id: string; name?: string; src: string; c: V2; 
 export type RefSig = (string | number)[];
 export interface FaceRef { name: string; hint?: V3; g?: RefSig }
 /** An edge between two named faces; the hint picks between several shared edges. */
-export interface EdgeRef { faces: [string, string]; hint?: V3; g?: RefSig; /** An edge of another component (edit in context, sketch On edge relations only). */ ctx?: CtxEdge; /** The outline of the round face `faces[0]` seen along the sketch normal, on the side nearer `hint` (sketch On edge relations only; both faces name that face). */ sil?: true; /** A curve of an earlier sketch (Convert Entities): the copy follows it; `faces` are empty then. */ sk?: { sketch: string; ent: string } }
+export interface EdgeRef { faces: [string, string]; hint?: V3; g?: RefSig; /** An edge of another component (edit in context, sketch On edge relations only). */ ctx?: CtxEdge; /** The outline of the round face `faces[0]` seen along the sketch normal, on the side nearer `hint` (sketch On edge relations only; both faces name that face). */ sil?: true; /** A curve of an earlier sketch (Convert Entities): the copy follows it; `faces` are empty then. */ sk?: { sketch: string; ent: string };
+  /** One point of the edge instead of its curve (sketch On edge relation on a point): its centre, or the end nearest where the point was. For edges that do not show as a line, circle or arc on the sketch plane, such as a hole tilted to it. */ pt?: "c" | "end" }
 
 // ---------- features ----------
 

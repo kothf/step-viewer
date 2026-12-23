@@ -15,6 +15,9 @@
 //   CS-12 the Hole command: a click over the fan's hole puts the hole there, held to it
 //   CS-13 a 3D sketch point lands on the hole centre
 //   CS-14 back in the assembly the fan moves 1 mm: the cover's hole follows
+//   CS-15 a hole tilted 30° to the sketch (the lug): the Point tool catches its centre, held there, and names it
+//   CS-16 a circle and a dimension from the tilted hole's centre
+//   CS-17 the Hole command over the tilted hole; the lug turned to 45°: the cover's hole follows
 import { resolve } from "node:path";
 import { open, snap, check, finish, idle, openFiles, clickAt, screenOf, cmd } from "./lib.mjs";
 
@@ -22,7 +25,7 @@ const { browser, pg } = await open("ctxsnap");
 const only = (process.env.ONLY || "").split(",").filter(Boolean);
 const ed = () => pg.evaluate(() => {
   const m = window.__sv.modeller.mode; if (m.kind !== "sketch") return null;
-  const e = m.editor, s = e.sk, used = new Set(s.ents.flatMap(x => [x.a, x.b, x.c]).filter(Boolean));
+  const e = m.editor, s = e.sk, used = new Set(s.ents.flatMap(x => [x.a, x.b, x.c]).filter(Boolean)); s.ents.filter(x => x.t === 'point' && x.ref).forEach(x => used.add(x.id));
   const P = id => { const q = s.ents.find(x => x.id === id); return q ? [q.x, q.y] : null; };
   return { free: s.ents.filter(x => x.t === "point" && !used.has(x.id)).map(x => [x.x, x.y]), circles: s.ents.filter(x => x.t === "circle" && !x.cons).map(x => P(x.c)), lines: s.ents.filter(x => x.t === "line" && !x.cons).map(x => [P(x.a), P(x.b)]),
     refs: s.ents.filter(x => x.ref).length, ctx: s.rels.filter(r => r.ext?.ctx).map(r => r.ext.ctx.label), rels: s.rels.filter(r => !r.ext).map(r => r.t), dof: e.info.dof, lit: e.litCount, sel: e.selection.size, marker: e.marker.visible, says: document.querySelector('#mc-status').textContent, head: document.querySelector('.pm-entprops h4')?.textContent,
@@ -131,6 +134,26 @@ await row("CS-10", async () => {
   check("CS-10", s.free.length === 1 && near(s.free[0], [-20, 0]) && s.dof === 0, "the Point tool on the cover's own hole centre makes a point held there", s, await snap(pg, "own-centre"));
   await undoAll();
 });
+const T = a => [20, -56 - 4 * Math.sin(a * Math.PI / 180), 8 + 4 * Math.cos(a * Math.PI / 180) - 20], L = T(30);
+await row("CS-15", async () => {
+  await tool("point"); await hover(L);
+  const h = await ed(), im = await snap(pg, "tilted-hover");
+  await clickAt(pg, await screenOf(pg, L));
+  const s = await ed();
+  check("CS-15", h.lit === 1 && /Centre point · Lug/.test(h.says) && s.free.length === 1 && near(s.free[0], [20, L[1]], 1e-5) && s.dof === 0 && s.ctx.join() === "Lug", "the centre of a hole tilted to the sketch plane is caught and held", { h: h.says, s }, im);
+  await undoAll();
+});
+await row("CS-16", async () => {
+  await tool("circle"); await clickAt(pg, await screenOf(pg, L)); await clickAt(pg, await screenOf(pg, [26, L[1], 3]));
+  const s = await ed();
+  await undoAll();
+  await tool("point"); await clickAt(pg, await screenOf(pg, [10, 25, 3])); await pg.keyboard.press("Escape");
+  await tool("dim"); await clickAt(pg, await screenOf(pg, [10, 25, 3])); await clickAt(pg, await screenOf(pg, L)); await clickAt(pg, await screenOf(pg, [45, -10, 3]));
+  await pg.waitForTimeout(200); await pg.keyboard.press("Enter"); await pg.waitForTimeout(200);
+  const d = await ed(), v = d.dims[0]?.[1], want = [10, 25 - L[1], Math.hypot(10, 25 - L[1])];
+  check("CS-16", s.circles.length === 1 && near(s.circles[0], [20, L[1]], 1e-5) && s.dof === 1 && d.dims.length === 1 && want.some(w => Math.abs(w - v) < 0.02) && d.ctx.join() === "Lug", "a circle and a dimension start from the tilted hole's centre", { s, d, want }, await snap(pg, "tilted-dim"));
+  await undoAll();
+});
 await row("CS-9", async () => {
   await tool("point");
   await pg.click('#mc-quick [data-fly="qsnap"]'); await pg.locator("#mc-menu button").filter({ hasText: "Centre point" }).click();
@@ -186,10 +209,13 @@ await row("CS-12", async () => {
   const s2 = await ed();
   const img = await snap(pg, "hole-positions");
   if (s2) { await pg.click("#mc-ok"); await pg.waitForTimeout(800); await idle(pg); }
+  await clickAt(pg, await screenOf(pg, L)); await pg.waitForTimeout(1000); await idle(pg);
+  const s3 = await ed();
+  if (s3) { await pg.click("#mc-ok"); await pg.waitForTimeout(800); await idle(pg); }
   if (await pg.isVisible("#mc-ok")) await pg.click("#mc-ok");
   await idle(pg);
   const hole = await pg.evaluate(() => { const h = window.__sv.modeller.doc.features.find(f => f.type === "hole"); return h && { pts: h.pts, volume: window.__sv.model.last().props.volume }; });
-  check("CS-12", s?.free.length === 1 && near(s.free[0], [35, 35]) && hole?.pts.length === 2 && near(hole.pts[1], [35, -35], 1e-6) && s2?.dof === 0, "the Hole command puts holes over the fan's holes, held to them", { s, again, s2, hole }, img);
+  check("CS-12", s?.free.length === 1 && near(s.free[0], [35, 35]) && hole?.pts.length === 3 && near(hole.pts[1], [35, -35], 1e-6) && near(hole.pts[2], [20, L[1]], 1e-5) && s2?.dof === 0, "the Hole command puts holes over the fan's holes, held to them", { s, again, s2, hole }, img);
 });
 await row("CS-14", async () => {
   await pg.locator("#mc-ret button").filter({ hasText: "Return to assembly" }).click();
@@ -203,5 +229,17 @@ await row("CS-14", async () => {
   // the walls of the cover's new holes as built
   const xs = await pg.evaluate(() => window.__sv.viewer.parts.flatMap(p => p.data.faces.filter(f => f.type === "cylinder" && f.centroid[2] > 19).map(f => (f.center ?? f.centroid)[0])).filter(x => x > 30));
   check("CS-14", xs.length >= 2 && xs.every(x => Math.abs(x - 36) < 1e-3), "back in the assembly the fan moves 1 mm along X: the cover's holes follow", { xs }, await snap(pg, "follows"));
+});
+await row("CS-17", async () => {
+  await pg.locator("#asm-pm [data-a=ok]").click().catch(() => {});
+  await pg.locator("#asm-tree .ft-row").filter({ hasText: /\) Lug/ }).first().click();
+  if (await pg.locator("#asm-tools button").filter({ hasText: "Float" }).count()) { await pg.locator("#asm-tools button").filter({ hasText: "Float" }).click(); await idle(pg); }
+  await pg.click('#asm-tools [data-ac="move"]');
+  const x = pg.locator('#asm-pm input[data-pose="rx"]'); await x.fill("45"); await x.press("Enter");
+  await pg.waitForTimeout(1500); await pg.waitForFunction(() => !window.__sv.asm.building, null, { timeout: 60000 }); await idle(pg);
+  // the hole lies outside the cover, so its place is read from the part's position sketch as rebuilt
+  const got = await pg.evaluate(() => { const d = window.__sv.asm.doc; for (const k in d.parts) { const s = d.parts[k].doc?.features.find(f => f.type === "sketch" && f.rels.some(r => r.ext?.pt)); if (s) return s.rels.find(r => r.ext?.pt).ext.ctx.geo.center; } return null; });
+  const w = T(45);
+  check("CS-17", got && Math.abs(got[1] - w[1]) < 1e-4 && Math.abs(got[2] - w[2]) < 1e-4, "the lug turned to 45°: the reference in the cover follows its hole's centre", { got, w }, await snap(pg, "tilt-follows"));
 });
 await finish(browser, pg);

@@ -12,7 +12,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { Viewer } from "../viewer/Viewer";
 import type { ArcCond, EdgeRef, Frame, RelKind, SkDim, SkEnt, SketchFeature, SketchPicture, SkRel, TextFont, TextOutline, V2, V3 } from "../model/types";
-import { applyExt, edgeLine, extPoints, piercePoint, projectEdge, type ExtGeo, type ExtPoint, type ModelEdge } from "./external";
+import { edgeLine, extPoints, followExt, piercePoint, projectEdge, type ExtGeo, type ExtPoint, type ModelEdge } from "./external";
 import { SNAP_FILTERS } from "../tools/Snapper";
 import { extPoly, pickedEdges, type ConvItem } from "./convert";
 import { renameIn } from "../model/params";
@@ -116,7 +116,7 @@ const HV_TOL = (3 * Math.PI) / 180;
 type Hit = { id: string; kind: "point" | "line" | "circle" | "arc" | "ellipse" | "spline" | "origin" | "dim" | "rel"; d: number };
 /** A snapped cursor point: an existing point, a curve, horizontal/vertical or an inferred relation (FR-SK-052). */
 /** A model edge at the cursor (`at` "on"), or one of its points: `w` = that point on the model, `p` = its place on the sketch plane. */
-type ModelSnap = { p: V2; ed: ModelEdge; g: ExtGeo; at: ExtPoint["at"] | "on"; w?: V3 };
+type ModelSnap = { p: V2; ed: ModelEdge; g: ExtGeo | null; at: ExtPoint["at"] | "on"; w?: V3; pt?: "c" | "end" };
 type Snap = { p: V2; id: string | null; curve: string | null; hv: "horizontal" | "vertical" | null; rel?: { t: "perpendicular" | "parallel" | "tangent"; ref: string } };
 
 /** Under-defined analysis arrows (FR-SLV-010). */
@@ -1336,16 +1336,16 @@ export class SketchEditor {
     const last = this.lastModel && !under.includes(this.lastModel) ? [this.lastModel] : [];
     for (const ed of [...under, ...last]) {
       const g = projectEdge(ed, this.frame);
-      // Snaps take edges that show as straight or round: other curves (splines) are converted with Convert Entities.
       // A round or curved edge seen edge-on (an arc of a fillet's end face) shows as a line between its extremes.
-      if (!g || g.t === "spline") continue;
       const away = ed.away ?? 0;
       for (const c of extPoints(ed, g, this.frame)) {
         if (!kind(c.at)) continue;
         const d = Math.min(far(this.screen(c.p)), c.w ? far(this.screen3(c.w)) : Infinity);
-        if (d < reach && d + away < bd) { bd = d + away; best = { p: c.p, ed, g, at: c.at, w: c.w }; }
+        if (d < reach && d + away < bd) { bd = d + away; best = { p: c.p, ed, g, at: c.at, w: c.w, pt: c.pt }; }
       }
-      if (pointsOnly || last.includes(ed)) continue;
+      // Whole edges are taken when they show as straight or round: other curves are converted with Convert Entities,
+      // and only give their ends and centre here (a hole tilted to the sketch plane).
+      if (pointsOnly || last.includes(ed) || !g || g.t === "spline") continue;
       const d = this.linePx(edgeLine(ed), cur) + away;
       if (d < ed0) { ed0 = d; edge = { p, ed, g, at: "on" }; }
     }
@@ -1393,9 +1393,20 @@ export class SketchEditor {
     const ref = this.host.edgeRef?.(ms.ed) ?? null;
     const same = (r: EdgeRef) => !!ref && r.ctx?.comp === ref.ctx?.comp && [...r.faces].sort().join("|") === [...ref.faces].sort().join("|")
       && (!r.hint || !ref.hint || Math.hypot(r.hint[0] - ref.hint[0], r.hint[1] - ref.hint[1], r.hint[2] - ref.hint[2]) < 1e-3);
-    let ent = ref ? this.sk.ents.find(x => this.sk.rels.some(r => r.ext && r.e[0] === x.id && same(r.ext))) : undefined;
+    if (ms.pt) {
+      // No line, circle or arc on this plane to copy: a hidden point follows the edge's centre or end by itself.
+      const had = this.sk.rels.find(r => r.ext?.pt === ms.pt && same(r.ext!) && (() => { const q = this.pt(r.e[0]); return Math.hypot(q[0] - ms.p[0], q[1] - ms.p[1]) < 1e-6; })());
+      if (had) return { id: had.e[0], curve: null };
+      if (!ref) return { id: null, curve: null };
+      const id = uid("p");
+      this.sk.ents.push({ id, t: "point", x: ms.p[0], y: ms.p[1], cons: true, ref: true } as SkEnt);
+      this.sk.rels.push({ id: uid("r"), t: "fix", e: [id], ext: { ...ref, pt: ms.pt } });
+      this.refEdges.set(id, ms.ed);
+      return { id, curve: null };
+    }
+    let ent = ref ? this.sk.ents.find(x => this.sk.rels.some(r => r.ext && !r.ext.pt && r.e[0] === x.id && same(r.ext))) : undefined;
     if (!ent) {
-      ent = this.entFrom(ms.g, true);
+      ent = this.entFrom(ms.g!, true);
       ent.cons = true;
       // Hidden: a snap or a pick holds the relation to the model edge, it does not draw the edge into the sketch.
       (ent as { ref?: boolean }).ref = true;
@@ -1699,7 +1710,7 @@ export class SketchEditor {
    * that belongs to a curve is no hole position and shows as nothing new). On a lone point it stays that point.
    */
   private ownPoint(p: V2, snapId: string | null, curve: string | null, rels: SkRel[]): string {
-    if (!snapId || snapId === ORIGIN || !this.sk.ents.some(e => e.t !== "point" && refPts(e).includes(snapId))) return this.usePoint(p, snapId, curve, rels);
+    if (!snapId || snapId === ORIGIN || (!this.isRef(snapId) && !this.sk.ents.some(e => e.t !== "point" && refPts(e).includes(snapId)))) return this.usePoint(p, snapId, curve, rels);
     const id = uid("p");
     this.sk.ents.push({ id, t: "point", x: p[0], y: p[1] });
     rels.push({ id: uid("r"), t: "coincident", e: [id, snapId] });
@@ -4179,6 +4190,8 @@ export class SketchEditor {
     for (const e of this.sk.ents) if (e.t !== "point" && !out.has(e.id)) for (const p of refPts(e)) used.add(p);
     for (const r of this.sk.rels) if (!(r.t === "fix" && r.ext && out.has(r.e[0]))) for (const id of r.e) used.add(id);
     for (const d of this.sk.dims) for (const id of d.e) used.add(id);
+    // A hidden point (the centre of a tilted hole) shows once something is drawn or measured from it, or it is picked.
+    for (const e of refs) if (e.t === "point" && (used.has(e.id) || this.selection.has(e.id) || this.hover?.id === e.id)) out.delete(e.id);
     for (const e of refs) for (const p of refPts(e)) if (!used.has(p) && !this.selection.has(p) && this.hover?.id !== p) out.add(p);
     return out;
   }
@@ -4198,7 +4211,7 @@ export class SketchEditor {
       const pts = new Set(refPts(e));
       const used = this.sk.rels.some(r => !own(r, e.id) && r.e.some(x => x === e.id || pts.has(x)))
         || this.sk.dims.some(d => d.e.some(x => x === e.id || pts.has(x)))
-        || this.sk.ents.some(o => o.id !== e.id && o.t !== "point" && (refPts(o).some(p => pts.has(p)) || (o.t === "text" && o.along === e.id)))
+        || this.sk.ents.some(o => o.id !== e.id && o.t !== "point" && (refPts(o).some(p => p === e.id || pts.has(p)) || (o.t === "text" && o.along === e.id)))
         || [...pts].some(p => this.selection.has(p));
       if (!used) gone.add(e.id);
     }
@@ -4242,11 +4255,10 @@ export class SketchEditor {
       if (!q || !ref || ne?.t !== "point") { this.host.toast(t("That edge does not cross the sketch plane."), "warn"); return false; }
       ne.x = q[0]; ne.y = q[1];
     } else {
-      const g = projectEdge(ed[0], this.frame);
-      if (!g || !ref || !ne || !applyExt(next, ne, g)) { this.host.toast(t("That edge is a different kind of curve: pick a {kind}.", { kind: t(ent?.t === "line" ? "straight edge" : ent?.t === "circle" ? "circular edge" : ent?.t === "spline" ? "curved edge" : "arc edge") }), "warn"); return false; }
+      if (!ref || !ne || !followExt(next, ne, rel.ext ?? {}, ed[0], this.frame)) { this.host.toast(t("That edge is a different kind of curve: pick a {kind}.", { kind: t(ent?.t === "line" ? "straight edge" : ent?.t === "circle" || rel.ext?.pt === "c" ? "circular edge" : ent?.t === "spline" ? "curved edge" : "arc edge") }), "warn"); return false; }
     }
     const nr = next.rels.find(r => r.id === id)!;
-    nr.ext = ref!;
+    nr.ext = { ...ref!, ...(rel.ext?.pt ? { pt: rel.ext.pt } : {}) };
     delete nr.dangling;
     this.reattaching = null;
     this.sk = next;
@@ -4825,7 +4837,7 @@ export class SketchEditor {
     if (this.lit) { line3(edgeLine(this.lit), C.hover); this.litCount++; }
     for (const e of this.sk.ents) {
       const sel = this.selection.has(e.id);
-      if (!hidden.has(e.id) || !("ref" in e && e.ref) || !(sel || this.hover?.id === e.id || this.relHot.has(e.id))) continue;
+      if ((!hidden.has(e.id) && e.t !== "point") || !("ref" in e && e.ref) || !(sel || this.hover?.id === e.id || this.relHot.has(e.id))) continue;
       const L = this.refLine(e.id);
       if (L) { line3(L, sel ? C.sel : C.hover); this.litCount++; }
     }

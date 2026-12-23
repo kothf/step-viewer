@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Edit in context: the centre of a hole in another part is caught while sketching. Only its rim was within reach before, so a point placed at the centre stayed loose. It works with every drawing tool, Dimension, quick snaps, the Hole command and 3D sketch points, on a turned view as well as straight on, and also when the edited part hides the hole. The sketch follows when the other part moves.
+- The centre of a hole tilted to the sketch plane is caught as well, and so are the ends of tilted arcs and other curved edges. The point is held to that centre and follows it when the hole moves or its tilt changes.
 - On a turned view the snaps look at where a vertex, midpoint or centre really is on screen. The ring shows where the point lands on the sketch plane, and a dashed line joins the two.
 - A click on an edge of another part picks that edge and lights it up where it is, instead of a copy on the edited part. The nearest edge on screen wins, and the panel names it ("Edge of Fan").
 - A loose sketch point dragged onto a vertex, midpoint or hole centre of the model is held there, of the edited part too.

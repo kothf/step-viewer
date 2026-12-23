@@ -30,7 +30,7 @@ import { fraction, freeField, freeSpans, gridOf, keepMoves } from "../model/free
 import { FlexError, flexAffine, flexIdle, flexLinear, flexMap, flexPoint, type FlexMap } from "../model/flex";
 import { fillPlaces } from "../model/fill";
 import { arc3, chain3d, fillets3d, segPoints, solve3d } from "../sketch/sketch3d";
-import { applyExt, piercePoint, projectEdge, uvOf, type ModelEdge } from "../sketch/external";
+import { applyExt, piercePoint, projectEdge, uvOf, type ModelEdge, followExt } from "../sketch/external";
 import { circleEdge, lineEdge } from "../sketch/silhouette";
 import { sketchEntEdge } from "../sketch/convert";
 import { solve } from "../sketch/solver";
@@ -492,13 +492,10 @@ export class Modeller {
           const g = ed && ent && r.t !== "pierce" ? projectEdge(ed, frame) : null;
           ok = !!g && applyExt(out, ent!, g);
         }
-        else if (r.ext.ctx) { const g = ent && r.t !== "pierce" ? projectEdge(r.ext.ctx.geo, frame) : null; ok = !!g && applyExt(out, ent!, g); }
+        else if (r.ext.ctx) ok = !!ent && r.t !== "pierce" && followExt(out, ent, r.ext, r.ext.ctx.geo, frame);
         else if (r.ext.sil) { const g = body && ent && r.t !== "pierce" ? this.silhouette(body, r.ext, frame) : null; ok = !!g && applyExt(out, ent!, g); }
         else if (r.t === "pierce") ok = !!body && ent?.t === "point" && this.pierce(body, r.ext, frame, ent);
-        else {
-          const g = body && ent ? projectEdge(this.modelEdge(this.resolveEdge(body, r.ext)), frame) : null;
-          ok = !!g && applyExt(out, ent!, g);
-        }
+        else ok = !!body && !!ent && followExt(out, ent, r.ext, this.modelEdge(this.resolveEdge(body, r.ext)), frame);
       } catch { ok = false; }
       if (ok) delete r.dangling; else { r.dangling = true; lost++; }
     }

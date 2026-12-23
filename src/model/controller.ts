@@ -11403,7 +11403,7 @@ export class ModelController {
       const ro = k === "sweep" || comp != null;
       return `<label class="pm-field"><span>${esc(t(LABEL[k]))}</span><span class="pm-in"><input type="text" inputmode="decimal" class="pm-n" data-ep="${k}" value="${val}"${ro ? " readonly" : ""} /><span class="muted">${angle ? "°" : units.current}</span></span></label>`;
     };
-    return `<div class="pm-sec pm-entprops"><h4>${esc(comp == null ? t(TITLE[pr.kind]) : comp ? t("Edge of {comp}", { comp }) : t("Edge"))}</h4>${Object.keys(pr.v).map(field).join("")}`
+    return `<div class="pm-sec pm-entprops"><h4>${esc(comp == null ? t(TITLE[pr.kind]) : comp ? pr.kind === "point" ? `${t("Point")} · ${comp}` : t("Edge of {comp}", { comp }) : t(pr.kind === "point" ? "Point" : "Edge"))}</h4>${Object.keys(pr.v).map(field).join("")}`
       + (comp != null ? "</div>" : `<p class="muted pm-help">${esc(t("Type a value to move it; relations and dimensions still hold."))}</p></div>`);
   }
 

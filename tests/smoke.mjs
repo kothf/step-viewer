@@ -24384,7 +24384,7 @@ return res.maxDisplacement;`);
     await cp.goto(`${origin}/index.html?debug`);
     await cp.waitForFunction(() => window.__sv);
     await cp.setInputFiles("#file-input", resolve("tests/fixtures/ai/fan-cover.mcadasm"));
-    await cp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.building && window.__sv.viewer.parts.length === 2, null, { timeout: 90000 });
+    await cp.waitForFunction(() => window.__sv.asm.doc && !window.__sv.asm.building && window.__sv.viewer.parts.length === 3, null, { timeout: 90000 });
     await cp.locator("#asm-tree .ft-row").filter({ hasText: /\) Cover/ }).first().click({ button: "right" });
     await cp.locator(".mc-menu button").filter({ hasText: "Edit in context" }).first().click();
     await cp.waitForFunction(() => document.querySelector("#mc-ret .mc-ctxlook") && window.__sv.model.last()?.data, null, { timeout: 90000 });
@@ -24406,6 +24406,15 @@ return res.maxDisplacement;`);
     await cp.keyboard.press("Escape"); await cp.keyboard.press("Control+z"); await cp.waitForTimeout(300);
     await cp.mouse.move(rim[0], rim[1] + 3); await cp.mouse.click(rim[0], rim[1] + 3); await cp.waitForTimeout(200);
     const edge = await state();
+    // the lug's hole is tilted 30° to the sketch: its centre is held by itself (no circle to copy)
+    await cp.keyboard.press("Control+z"); await cp.waitForTimeout(300);
+    const top = [20, -56 - 4 * Math.sin(Math.PI / 6), 8 + 4 * Math.cos(Math.PI / 6) - 20], tc = await scr(top);
+    await cp.click('#mc-tools [data-c="sk:point"]');
+    await cp.mouse.move(tc[0] - 3, tc[1] - 2); await cp.mouse.move(tc[0], tc[1]); await cp.waitForTimeout(150);
+    await cp.mouse.click(tc[0], tc[1]); await cp.waitForTimeout(200);
+    const tilted = await state();
+    check(tilted.free.length === 1 && Math.hypot(tilted.free[0][0] - 20, tilted.free[0][1] + 58) < 1e-4 && tilted.ctx === 1 && tilted.dof === 0 && /Centre point · Lug/.test(tilted.says),
+      `sketch in context: the centre of a hole tilted to the sketch plane is caught (${JSON.stringify(tilted)})`);
     check(hover.lit === 1 && /Centre point · Fan · x -35, y -35/.test(hover.says) && placed.free.join() === "-35,-35" && placed.ctx === 1 && placed.dof === 0
       && edge.free.length === 0 && edge.ctx === 1 && edge.head === "Edge of Fan" && !errs.length,
       `sketch in context: another part's hole centre is caught on a turned view and its edge is picked where it is (${JSON.stringify({ hover, placed, edge, errs: errs.slice(0, 3) })})`);
