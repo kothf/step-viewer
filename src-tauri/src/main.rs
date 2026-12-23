@@ -316,9 +316,19 @@ async fn write_file(request: Request<'_>) -> Result<(), String> {
     let path = percent_decode(raw);
     let InvokeBody::Raw(bytes) = request.body() else { return Err("expected bytes".into()) };
     // write beside, then rename: a crash mid-write never leaves half a file
+    // (a full disk or a refused rename leaves the old file, and the half-written copy is removed)
     let tmp = format!("{path}.mc-saving");
-    std::fs::write(&tmp, bytes).map_err(err)?;
-    std::fs::rename(&tmp, &path).map_err(err)
+    let done = write_synced(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path));
+    if done.is_err() { let _ = std::fs::remove_file(&tmp); }
+    done.map_err(err)
+}
+
+/// Writes a file and waits until the disk holds it, so a power cut after the rename cannot leave an empty file.
+fn write_synced(path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
 }
 
 fn percent_decode(s: &str) -> String {

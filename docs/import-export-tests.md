@@ -107,7 +107,7 @@ Each row: what is checked, what must hold, and what to change when it does not.
 | K-gasket | the gasket DXF imported into a sketch | every LINE, ARC, CIRCLE and SPLINE comes in | `sketch/dxf.ts` |
 | K-cutprofile | the section profile DXF the app wrote, imported and extruded 10 mm | volume = cut area × 10 within 0.2 % | the DXF reader's units or loop joining |
 
-## Found and fixed (1.1017.0)
+## Found and fixed (1.1022.0)
 
 1. Volume and area of spline faces: the quick integration read threaded bolts' area 0.1 % (up to 0.27 % a face)
    large and B-spline nuts' volume 7e-5 off; the volume was judged at 1e-4 only, the area never. Now the

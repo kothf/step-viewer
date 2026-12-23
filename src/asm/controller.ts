@@ -17,6 +17,8 @@ import { KERNEL_OFFLINE_TEXT, kernelOffline, ModelKernel, type ImportedBody } fr
 import type { ModelSnap } from "../drawing/drawing.worker";
 import { newPart, uid } from "../model/doc";
 import { PART_EXT, toJson, unpackPart } from "../model/file";
+import { journalDrop } from "../model/journal";
+import { saveFailText, writeHandle } from "../saveFile";
 import { t, onLangChange } from "../i18n";
 import { featureLabel } from "../model/controller";
 import { askFileName, confirmModal, focusPanel, toast, untoast } from "../ui";
@@ -68,6 +70,7 @@ import type { BodyProps, PartDoc, PlaneRef, RouteEnd, V3 } from "../model/types"
 import { bodyMasses, combine, rotateSym, type MassBody, type OwnBody } from "../tools/inertia";
 import type { PartData, TreeNode } from "../topology";
 import type { Viewer } from "../viewer/Viewer";
+import { snap, restore, sameSnap, isSnapOf, snapSize, type Snap } from "../undoSnap";
 
 export interface AsmHost {
   viewer: Viewer;
@@ -138,7 +141,7 @@ let compClip: { comps: Component[]; parts: Record<string, AsmDoc["parts"][string
 /** Why a part file's copy is shown: its file holds another part, or could not be read. */
 type RefWhy = "foreign" | "damaged";
 
-export interface AsmTab { doc: AsmDoc; fileName: string; handle: FileSystemFileHandle | null; undo: string[]; redo: string[]; savedAt: string; sel: string | null; vault: VaultTie | null; folder: FileSystemDirectoryHandle | null; refBase: RefBase; light?: Map<string, Uint8Array> | null; preview?: Uint8Array | null }
+export interface AsmTab { doc: AsmDoc; fileName: string; handle: FileSystemFileHandle | null; undo: Snap[]; redo: Snap[]; savedAt: Snap; sel: string | null; vault: VaultTie | null; folder: FileSystemDirectoryHandle | null; refBase: RefBase; light?: Map<string, Uint8Array> | null; preview?: Uint8Array | null }
 
 /** Opacity of the components left out by Make others transparent. */
 const ISO_FADE = 0.12;
@@ -154,9 +157,9 @@ const FILL_MAX = 500;
 
 export class AsmController {
   doc: AsmDoc | null = null;
-  private undoStack: string[] = [];
-  private redoStack: string[] = [];
-  private savedAt = "";
+  private undoStack: Snap[] = [];
+  private redoStack: Snap[] = [];
+  private savedAt: Snap = "";
   private fileName = "";
   private handle: FileSystemFileHandle | null = null;
   /** The folder the assembly is saved in: its part and sub-assembly files are read from and written to it. */
@@ -319,9 +322,9 @@ export class AsmController {
       /** A study change is an undo step, but nothing is built again. */
       change: (fn: (d: AsmDoc) => void) => {
         if (!this.doc) return;
-        const before = JSON.stringify(this.doc), next = JSON.parse(before) as AsmDoc;
+        const before = snap(this.doc), next = restore<AsmDoc>(before);
         fn(next);
-        if (JSON.stringify(next) === before) return;
+        if (sameSnap(snap(next), before)) return;
         this.undoStack.push(before);
         if (this.undoStack.length > 100) this.undoStack.shift();
         this.redoStack = [];
@@ -401,7 +404,15 @@ export class AsmController {
     if (doc === this.doc) this.expanded = e;
     return e;
   }
-  get dirty() { return !!this.doc && JSON.stringify(this.doc) !== this.savedAt; }
+  get dirty() { return !!this.doc && !isSnapOf(this.doc, this.savedAt); }
+  /** The unsaved assembly for the autosave journal (FR-STO-003); null when it is saved. */
+  journalEntry(): { doc: AsmDoc; fileName: string } | null { return this.doc && this.dirty ? { doc: this.doc, fileName: this.fileName } : null; }
+  /** Opens an assembly kept by the autosave journal; it stays unsaved until it is saved again. */
+  recover(doc: AsmDoc, fileName: string) {
+    this.load(doc, fileName, null, null, new Map());
+    this.savedAt = "";
+    this.renderAll();
+  }
 
   /**
    * A drawing of this assembly (FR-DRW-030): the shown components' shape from this kernel, which has built the parts
@@ -680,7 +691,7 @@ export class AsmController {
   /** Marks the open assembly saved (the vault wrote it). */
   markSaved() {
     if (!this.doc) return;
-    this.savedAt = JSON.stringify(this.doc);
+    this.savedAt = snap(this.doc); journalDrop(this.doc.id);
     this.renderAll();
   }
 
@@ -693,7 +704,7 @@ export class AsmController {
     document.getElementById("asm-refs")?.remove();
     this.motion?.close();
     this.doc = doc;
-    this.savedAt = JSON.stringify(doc);
+    this.savedAt = snap(doc);
     this.undoStack = [];
     this.redoStack = [];
     this.fileName = fileName;
@@ -798,18 +809,18 @@ export class AsmController {
   change(fn: (d: AsmDoc) => void) {
     if (!this.doc) return;
     this.dropFill();
-    const before = JSON.stringify(this.doc);
-    const next = JSON.parse(before) as AsmDoc;
+    const before = snap(this.doc);
+    const next = restore<AsmDoc>(before);
     fn(next);
     // A lightweight assembly builds its parts first when the change needs their faces (FR-ASM-041).
-    if (this.light && !this.lightSafe(JSON.parse(before) as AsmDoc, next)) { this.light = null; this.lightParts = ""; this.kernel.warm(); }
+    if (this.light && !this.lightSafe(restore<AsmDoc>(before), next)) { this.light = null; this.lightParts = ""; this.kernel.warm(); }
     if (!this.light) {
       this.applySolve(next);
       this.syncContext(next);
       this.syncRoutes(next);
     }
     if (this.interfere?.pairs) { this.interfere.pairs = null; this.clearOverlay(); }
-    if (JSON.stringify(next) === before) { this.renderTree(); return; }
+    if (sameSnap(snap(next), before)) { this.renderTree(); return; }
     this.undoStack.push(before);
     if (this.undoStack.length > 100) this.undoStack.shift();
     this.redoStack = [];
@@ -822,7 +833,7 @@ export class AsmController {
   private undoTip(redo: boolean) {
     const top = (redo ? this.redoStack : this.undoStack).at(-1);
     if (!top || !this.doc) return t(redo ? "Redo (Ctrl+Y)" : "Undo (Ctrl+Z)");
-    const other = JSON.parse(top) as AsmDoc;
+    const other = restore<AsmDoc>(top);
     const n = redo ? stepName(this.doc, other) : stepName(other, this.doc);
     return t(redo ? "Redo: {what} (Ctrl+Y)" : "Undo: {what} (Ctrl+Z)", { what: t(n.key, n.params) });
   }
@@ -837,16 +848,18 @@ export class AsmController {
       remove: name => set((this.doc?.views ?? []).filter(x => x.name !== name)),
     };
   }
+  /** What the undo history holds, long strings counted once (tests, debug handle). */
+  historySize() { return snapSize([...this.undoStack, ...this.redoStack, this.savedAt]); }
   undo() { this.step(this.undoStack, this.redoStack); }
   redo() { this.step(this.redoStack, this.undoStack); }
-  private step(from: string[], to: string[]) {
+  private step(from: Snap[], to: Snap[]) {
     const s = from.pop();
     if (!s || !this.doc) return;
     this.dropFill();
     this.fillFrom = null;
-    to.push(JSON.stringify(this.doc));
+    to.push(snap(this.doc));
     const views = this.doc.views;
-    this.doc = JSON.parse(s);
+    this.doc = restore<AsmDoc>(s);
     // Named views are view data (FR-UI-104): undo keeps the current ones.
     if (views?.length) this.doc!.views = views; else delete this.doc!.views;
     // Typed angles belong to the pose undone; the Move panel shows the restored pose afresh (exam #73).
@@ -2926,7 +2939,7 @@ export class AsmController {
         this.refound = [];
         this.renderAll();
       });
-    } else if (r.noted && clean) this.savedAt = JSON.stringify(doc);
+    } else if (r.noted && clean) this.savedAt = snap(doc);
   }
   private refound: string[] = [];
 
@@ -4803,7 +4816,7 @@ export class AsmController {
       // hashes moved on, or the assembly was just opened: no undo step, and an unsaved assembly stays unsaved
       const changed = JSON.stringify(r.doc.parts) !== JSON.stringify(this.doc.parts);
       this.doc.parts = r.doc.parts;
-      if (clean) this.savedAt = JSON.stringify(this.doc);
+      if (clean) this.savedAt = snap(this.doc);
       if (changed && r.updated.length) this.rebuild();
       this.renderAll();
     }
@@ -5042,7 +5055,7 @@ export class AsmController {
       if (this.doc !== doc) return false;
       if (pre.updated.length) this.change(d => { d.parts = w.doc.parts; });
       else this.doc.parts = w.doc.parts;
-    } catch (err) { toast(t("Could not save: {err}", { err: t((err as Error).message) }), true); return false; }
+    } catch (err) { toast(saveFailText(err, name, true), true, { label: t("Save as…"), run: () => void this.save(true) }); return false; }
     finally { $("#asm-busy").hidden = true; this.refsBusy = false; }
     this.folder = folder;
     this.fileName = name;
@@ -5050,7 +5063,7 @@ export class AsmController {
     this.missingLinks.clear();
     this.refWhy.clear();
     void rememberAsmFolder(this.doc.id, folder);
-    this.savedAt = JSON.stringify(this.doc);
+    this.savedAt = snap(this.doc); journalDrop(this.doc.id);
     this.renderAll();
     this.renderRefsBar();
     this.host.saved?.(name, bytes);
@@ -5081,7 +5094,7 @@ export class AsmController {
       if (this.vault.readOnly) { readOnlySaveToast(this.vault); return; }
       try { await this.vault.save(await pack()); }
       catch (err) { toast(t("Could not save: {err}", { err: t((err as Error).message) }), true); return; }
-      this.savedAt = JSON.stringify(this.doc);
+      this.savedAt = snap(this.doc); journalDrop(this.doc.id);
       this.renderAll();
       toast(t("Saved {name}", { name: this.title }), "success");
       return;
@@ -5096,9 +5109,7 @@ export class AsmController {
       if (w.showSaveFilePicker) {
         if (!this.handle || as) this.handle = await w.showSaveFilePicker({ suggestedName: suggested, types: [{ description: "MöbiusCAD assembly", accept: { "application/zip": [ASM_EXT] } }] });
         bytes = await pack();
-        const out = await (this.handle as FileSystemFileHandle & { createWritable(): Promise<FileSystemWritableFileStream> }).createWritable();
-        await out.write(new Blob([bytes as BlobPart], { type: "application/zip" }));
-        await out.close();
+        await writeHandle(this.handle, new Blob([bytes as BlobPart], { type: "application/zip" }));
         this.fileName = this.handle.name;
       } else {
         // No save dialog in this browser: ask for the name on the first save and on Save as (exam #9).
@@ -5112,8 +5123,8 @@ export class AsmController {
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         this.fileName = file;
       }
-    } catch (err) { if ((err as Error).name !== "AbortError") toast(t("Could not save: {err}", { err: (err as Error).message }), true); return; }
-    this.savedAt = JSON.stringify(this.doc);
+    } catch (err) { if ((err as Error).name !== "AbortError") toast(saveFailText(err, this.handle?.name || this.fileName || suggested), true, { label: t("Save as…"), run: () => void this.save(true) }); return; }
+    this.savedAt = snap(this.doc); journalDrop(this.doc.id);
     this.renderAll();
     this.host.saved?.(this.fileName, bytes);
     toast(t("Saved {name}", { name: this.fileName }), "success");
@@ -6422,14 +6433,14 @@ export class AsmController {
 
   /** Changes the motion studies as one undo step, without placing the components again. */
   /** The last motion change that later ones of the same property may join (see `changeMotions`). */
-  private motionMerge: { key: string; len: number; top: string; at: number } | null = null;
+  private motionMerge: { key: string; len: number; top: Snap | undefined; at: number } | null = null;
 
   changeMotions(fn: (d: AsmDoc) => void, merge?: string) {
     if (!this.doc) return;
-    const before = JSON.stringify(this.doc);
-    const next = JSON.parse(before) as AsmDoc;
+    const before = snap(this.doc);
+    const next = restore<AsmDoc>(before);
     fn(next);
-    if (JSON.stringify(next) === before) return;
+    if (sameSnap(snap(next), before)) return;
     // The same property changed again within a moment (a spin box turned by the wheel) stays in the step before it.
     const now = performance.now(), m = this.motionMerge;
     const same = !!merge && !!m && m.key === merge && m.len === this.undoStack.length && m.top === this.undoStack[this.undoStack.length - 1] && now - m.at < 1500 && !this.redoStack.length;

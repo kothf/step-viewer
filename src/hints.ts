@@ -64,6 +64,12 @@ export function hide() {
   shown = null;
 }
 
+/** The board tips belong to the PCB view: closes one that is still up once the board is gone (a document closed or another opened). */
+export function hintFitsView(board: boolean) {
+  if ((shown === "pcb" || shown === "pcb3d") && !board) hide();
+  else if (shown === "model" && board) hide();
+}
+
 /** Re-renders the tip on screen in the current language. */
 export const relocalizeHint = render;
 
