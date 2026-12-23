@@ -5,6 +5,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.1022.0] - 2026-12-23
+
+### Added
+
+- Opens STEP files whose shape is stored only as facets (AP242 tessellated geometry, such as lightweight exports). Before, such a file opened empty without a word; a file with no shape at all now says so.
+- Opens glTF files (.glb, .gltf) as meshes, so a model exported as GLB can be opened again.
+- Import and export test list (docs/import-export-tests.md) and its runner: STEP, IGES, BREP, SLDPRT and SLDASM from other people (the NIST MBE PMI models and the CAx-IF files) are checked against OpenCASCADE's own values, and every export is read back by another program (OpenCASCADE, trimesh, ezdxf, LibreDWG, Pillow, pdfinfo).
+
+### Fixed
+
+- Volume and area of parts with spline faces: the quick integration read threaded bolts' area up to 0.27 % large and B-spline nuts' volume 7e-5 off. The volume is now checked to 1e-7 and spline faces take the adaptive area.
+- Opening a STEP file with threaded bolts (CAx-IF dm1) took 160 s before its exact values came: 2 s now.
+- Surfaces and supplemental geometry in a STEP file (open shells, datum discs in NIST AP242 files) no longer count a volume: one NIST part read 6 % heavy.
+- A solid whose display mesh had small gaps kept the mesh's approximate volume instead of the exact one.
+- A STEP file with AP242 edition 3 PMI that the reader gave up on (NIST STC 07) now opens: the full geometry kernel reads and shows it.
+- SLDPRT: a fillet that runs all the way round a boss lost its area on its surface's join, so a NIST part read 9 % light; it is now 4.7 % light, and faces that still cannot be rebuilt exactly are named in a warning.
+- SLDASM: parts that cannot be read are named in a warning instead of being left out silently.
+- GLB export is now in metres, as glTF asks: web and AR viewers showed models 1000 times too big.
+
 ## [1.1021.0] - 2026-12-23
 
 ### Fixed
@@ -7347,7 +7366,8 @@ Found while modelling the Leuenberger steam engine through the UI only:
 - STEP header, schema, product revisions, materials and PMI entity counts shown as model metadata.
 - Export: PNG (2-4x, optional transparent background, with labels), STL, OBJ, glTF (GLB), PDF inspection report.
 
-[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1021.0...HEAD
+[Unreleased]: https://github.com/kothf/step-viewer/compare/v1.1022.0...HEAD
+[1.1022.0]: https://github.com/kothf/step-viewer/compare/v1.1021.0...v1.1022.0
 [1.1021.0]: https://github.com/kothf/step-viewer/compare/v1.1020.0...v1.1021.0
 [1.1020.0]: https://github.com/kothf/step-viewer/compare/v1.1019.0...v1.1020.0
 [1.1019.0]: https://github.com/kothf/step-viewer/compare/v1.1018.0...v1.1019.0

@@ -59,7 +59,8 @@ import type { ExportMesh } from "./kernel/occ";
 import { csys, makeCsys, type Csys } from "./tools/csys";
 import { fmtArea, fmtLen, fmtMass, fmtNum, fmtVec, fmtVol, unitMm, units, type Unit } from "./tools/units";
 import { readStepMeta, type StepMeta } from "./stepMeta";
-import { analyzeMesh, type EdgeInfo, type PartData, type TreeNode, type V3 } from "./topology";
+import { analyzeMesh, convertTree, type EdgeInfo, type PartData, type TreeNode, type V3 } from "./topology";
+import { IMPORT_QUALITY } from "./importQuality";
 import ImportWorker from "./worker/import.worker?worker";
 import { GerberView } from "./gerber/GerberView";
 import { bindGerberPanel } from "./gerber/panel";
@@ -1099,7 +1100,7 @@ function pcbStats() {
   $("#st-stats").textContent = `${t("{n} layer|{n} layers", { n })} · ${t("{n} objects", { n: gerber.layers.reduce((s, l) => s + l.L.objs.length, 0).toLocaleString() })}`;
 }
 
-const is3dName = (n: string) => /\.(step|stp|p21|iges|igs|brep|stl|obj|3mf|sldprt|sldasm)$/i.test(n);
+const is3dName = (n: string) => /\.(step|stp|p21|iges|igs|brep|stl|obj|3mf|glb|gltf|sldprt|sldasm)$/i.test(n);
 
 /** Opens dropped or chosen files: one 3D model, an SLDASM assembly with its parts, or any number of PCB layers / zips. */
 async function openFiles(files: File[]) {
@@ -1238,6 +1239,8 @@ async function openSldFiles(files: File[]) {
   if (loadToken !== token + 1) return;
   if (report.missing.length) toast(t("{n} part file is missing and left out: {list}. Drop the assembly together with its parts, or the whole folder.|{n} part files are missing and left out: {list}. Drop the assembly together with its parts, or the whole folder.|{n} part files are missing and left out: {list}. Drop the assembly together with its parts, or the whole folder.", { n: report.missing.length, list: listNames(report.missing) }), "warn");
   else if (report.failedFaces) toast(t("{n} face could not be rebuilt and is left out.|{n} faces could not be rebuilt and are left out.|{n} faces could not be rebuilt and are left out.", { n: report.failedFaces }), "warn");
+  else if (report.empty.length) toast(t("{n} part could not be read and is left out: {list}.|{n} parts could not be read and are left out: {list}.|{n} parts could not be read and are left out: {list}.", { n: report.empty.length, list: listNames(report.empty) }), "warn");
+  else if (report.inexactFaces) toast(t("{n} face could not be rebuilt exactly: the volume and area shown may be off.|{n} faces could not be rebuilt exactly: the volume and area shown may be off.|{n} faces could not be rebuilt exactly: the volume and area shown may be off.", { n: report.inexactFaces }), "warn");
   if (report.notes.length) console.info("SLDPRT/SLDASM import notes:", report.notes);
 }
 const listNames = (a: string[]) => (a.length > 4 ? `${a.slice(0, 4).join(", ")} (+${a.length - 4})` : a.join(", "));
@@ -1317,9 +1320,15 @@ async function openFile(file: File) {
   await openBuffer(buffer, file.name);
 }
 
+/** An import error in words: an OpenCASCADE exception reaches the page as a bare object or number. */
+function readerMessage(err: Error) {
+  const m = err.message ?? "";
+  return !m || /^\[object|^\d+$|Exception/.test(m) ? "OpenCASCADE could not read this file." : m;
+}
+
 /** Runs the import worker on one request; null when it failed (the error is shown). */
 let importSeq = 0;
-function runImport(name: string, msg: unknown, transfer: Transferable[]) {
+function runImport(name: string, msg: unknown, transfer: Transferable[], onError?: (err: Error) => void) {
   const seq = ++importSeq;
   return new Promise<{ parts: PartData[]; tree: TreeNode; timing?: Record<string, number> }>((resolve, reject) => {
     worker.onmessage = (e: MessageEvent) => {
@@ -1333,7 +1342,10 @@ function runImport(name: string, msg: unknown, transfer: Transferable[]) {
       else reject(new Error(d.text));
     };
     worker.postMessage({ ...(msg as object), id: seq, cacheLimit: cacheLimit() }, transfer);
-  }).catch(err => { setLoading(false); setDoc(name, "error"); toast(t("Could not open {name}: {err}", { name, err: t(err.message) }), true); return null; });
+  }).catch(err => {
+    if (onError) { onError(err); return null; }
+    setLoading(false); setDoc(name, "error"); toast(t("Could not open {name}: {err}", { name, err: t(err.message) }), true); return null;
+  });
 }
 
 type Imported = { parts: PartData[]; tree: TreeNode; timing?: Record<string, number> };
@@ -1373,11 +1385,11 @@ let lastSplit: { pieces: number; reason?: string; ms: number } | null = null;
 /** Desktop app: the path each opened file's bytes were read from (the native reader reads it there). */
 const bufferPaths = new WeakMap<ArrayBuffer, string>();
 
-async function importModel(name: string, buffer: ArrayBuffer, occtBase: string, quality: string, key: string | null): Promise<Imported | null> {
+async function importModel(name: string, buffer: ArrayBuffer, occtBase: string, quality: string, key: string | null, onError?: (err: Error) => void): Promise<Imported | null> {
   // desktop app: its native reader when it answers (the worker asks; `?nonative` = WebAssembly only)
   const native = nativeWanted() !== false;
   const path = bufferPaths.get(buffer);
-  const whole = (b: ArrayBuffer) => runImport(name, { buffer: b, name, occtBase, quality, cacheKey: key, native, path }, [b]);
+  const whole = (b: ArrayBuffer) => runImport(name, { buffer: b, name, occtBase, quality, cacheKey: key, native, path }, [b], onError);
   // the native reader takes the file whole (it meshes on every core and has no heap limit); cutting a big file
   // into pieces in the page first only costs memory there (a 228 MB file ran the desktop page out of it)
   const k = native && await nativeImportOn() ? 0 : splitPieces(name, buffer.byteLength);
@@ -1678,7 +1690,21 @@ async function openBuffer(buffer: ArrayBuffer, name: string) {
   if (cached) timings.cached = 1;
   // Its exact values are most likely on disk too: no need to let the first frames draw before reading them.
   const parts = startKernel(src.slice(0), name, token, t0, quality, !!cached);
-  const result = cached ?? (token === loadToken ? await importModel(name, buffer, occtBase, quality, key) : null);
+  let failed: Error | null = null;
+  let result = cached ?? (token === loadToken ? await importModel(name, buffer, occtBase, quality, key, err => (failed = err)) : null);
+  // occt-import-js gave up on the file (it throws on some AP242 edition 3 PMI): the full kernel, which reads it
+  // alongside, meshes it instead, and its exact values then match those meshes (import tests 2026-12-23)
+  if (!result && failed && token === loadToken && !kernelOff) {
+    setLoading(true, t("Reading {name} with the full geometry kernel…", { name }), 60);
+    const q = IMPORT_QUALITY[quality as keyof typeof IMPORT_QUALITY] ?? IMPORT_QUALITY.normal;
+    const got = await kernel.meshes(q.linearDeflection, q.angularDeflection);
+    if (got && got.meshes.length && token === loadToken) {
+      const ps = got.meshes.map(m => analyzeMesh(m as Parameters<typeof analyzeMesh>[0]));
+      result = { parts: ps, tree: convertTree({ ...got.root, name: got.root.name || name.replace(/\.[^.]+$/, "") }), timing: { kernelMesh: 1 } };
+      void cachePut(key, { parts: ps, tree: result.tree });
+    }
+  }
+  if (!result && failed && token === loadToken) { setLoading(false); setDoc(name, "error"); toast(t("Could not open {name}: {err}", { name, err: t(readerMessage(failed)) }), true); }
   parts(result?.parts ?? null, result?.timing?.nativeJob ?? null);
   if (!result || token !== loadToken) return;
   Object.assign(timings, result.timing, { worker: performance.now() - t0 });
@@ -4873,7 +4899,7 @@ const fileMenu = new FileMenu({
   get partFromModel() {
     if (fileMenuLive() !== "model" || !modelSrc) return null;
     const ext = modelSrc.name.split(".").pop()?.toLowerCase() ?? "";
-    if (["step", "stp", "iges", "igs", "brep", "stl", "obj", "3mf"].includes(ext)) return { run: () => void partFromModel(), why: "" };
+    if (["step", "stp", "iges", "igs", "brep", "stl", "obj", "3mf", "glb", "gltf"].includes(ext)) return { run: () => void partFromModel(), why: "" };
     return { run: null, why: t("Export this model as STEP, open the STEP file, then make the part from it") };
   },
   async close() { const a = docs?.active; if (a) await docs!.close(a.id); },

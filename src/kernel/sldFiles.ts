@@ -17,6 +17,8 @@ export interface SwReport {
   faces: number;
   /** Faces that could not be rebuilt and were left out. */
   failedFaces: number;
+  /** Faces rebuilt with wrong bounds: volume and area are off. */
+  inexactFaces?: number;
   /** Part files the assembly needs that were not given. */
   missing: string[];
   /** Parts that had no readable geometry. */
@@ -76,6 +78,7 @@ export async function sldToStep(oc: any, reader: XtReader, inputs: SwInput[], ma
         report.bodies++;
         report.faces += body.faces;
         report.failedFaces += body.failed;
+        report.inexactFaces = (report.inexactFaces ?? 0) + (body.inexact ?? 0);
       }
       for (const n of b.notes.slice(0, 5)) report.notes.push(`${sw.name}: ${n}`);
     }

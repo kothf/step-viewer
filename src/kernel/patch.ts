@@ -35,7 +35,12 @@ const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 /** Writes exact values into the part. Returns false when nothing could be used. */
 export function applyPatch(d: PartData, p: PartPatch): boolean {
   if (!p.ok) return false;
-  if (p.volume !== undefined && d.closed) { d.volume = p.volume; if (p.com) d.com = p.com; if (p.inertia) d.inertia = p.inertia; }
+  // The kernel gives a volume only for a solid: its tessellation may still leave gaps between faces (NIST CTC 02
+  // read 5e-5 light from the mesh), so the solid's own values win and the part counts as closed.
+  if (p.volume !== undefined) { d.volume = p.volume; d.closed = true; if (p.com) d.com = p.com; if (p.inertia) d.inertia = p.inertia; }
+  // Surfaces and open shells enclose nothing: the mesh's signed volume about the origin is no volume (a NIST
+  // AP242 file's supplemental discs added 6 % to the part's, import tests 2026-12-23).
+  else if (p.sheet) { d.volume = 0; d.inertia = undefined; }
   if (p.area !== undefined) d.area = p.area;
   p.faces?.forEach((fp, i) => { const f = d.faces[i]; if (fp && f) patchFace(f, fp); });
   p.edges?.forEach((ep, i) => { const e = d.edges[i]; if (ep && e) patchEdge(e, ep); });
